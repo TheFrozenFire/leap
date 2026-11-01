@@ -1824,7 +1824,8 @@ impl<'a> Engine<'a> {
         } else {
             self.head_type(h)?
         };
-        let mut cur = self.head_value(h);
+        // The prefix of the spine, needed only to type projections.
+        let mut cur = self.has_projections(sp).then(|| self.head_value(h));
         for e in self.elims(sp) {
             match e {
                 Elim::App(a) => {
@@ -1841,9 +1842,14 @@ impl<'a> Engine<'a> {
                     }
                     t = self.instantiate(p, a)?;
                 }
-                Elim::Proj(n, i) => t = self.projection_type(cur, t, n, i, check)?,
+                Elim::Proj(n, i) => {
+                    let s = cur.expect("a spine with projections has its prefix");
+                    t = self.projection_type(s, t, n, i, check)?;
+                }
             }
-            cur = self.neutral_app(cur, e);
+            if let Some(c) = cur {
+                cur = Some(self.neutral_app(c, e));
+            }
         }
         Ok(t)
     }
