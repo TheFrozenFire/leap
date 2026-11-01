@@ -4,6 +4,11 @@ use num_integer::Integer;
 use num_traits::{One, ToPrimitive, Zero};
 use rustc_hash::{FxHashMap, FxHashSet};
 pub type Result<T> = std::result::Result<T, crate::error::Error>;
+/// One step of conversion checking: a verdict, or an equivalent pair to compare next.
+enum Step {
+    Done(bool),
+    Next(Expr, Expr),
+}
 pub struct Checker<'a> {
     pub t: &'a mut Terms,
     pub env: &'a Environment,
@@ -1026,36 +1031,68 @@ impl<'a> Checker<'a> {
             _ => None,
         }
     }
-    pub fn defeq(&mut self, a: Expr, b: Expr) -> Result<bool> {
-        #[cfg(feature = "diagnostic")]
-        let _guard = crate::diagnostic::enter("defeq", a);
-        if a == b
-            || crate::verified_node_eq::same(&self.t.nodes[a as usize], &self.t.nodes[b as usize])
-        {
-            return Ok(true);
-        }
-        let key = if a < b {
+    fn defeq_key(&self, a: Expr, b: Expr) -> (Expr, Expr, bool) {
+        if a < b {
             (a, b, self.eager)
         } else {
             (b, a, self.eager)
+        }
+    }
+    /// Conversion iterates over the steps that replace the compared pair by
+    /// an equivalent one (reductions, unfoldings, proof irrelevance), so the
+    /// native stack does not grow with the length of a reduction sequence.
+    /// Every pair visited this way has the same verdict and is cached with it.
+    pub fn defeq(&mut self, a: Expr, b: Expr) -> Result<bool> {
+        #[cfg(feature = "diagnostic")]
+        let _guard = crate::diagnostic::enter("defeq", a);
+        let (mut a, mut b) = (a, b);
+        let mut visited = Vec::new();
+        let result = loop {
+            if a == b
+                || crate::verified_node_eq::same(
+                    &self.t.nodes[a as usize],
+                    &self.t.nodes[b as usize],
+                )
+            {
+                break Ok(true);
+            }
+            let key = self.defeq_key(a, b);
+            if let Some(&r) = self.equal.get(&key) {
+                break Ok(r);
+            }
+            if !self.active.insert(key) {
+                break Ok(false);
+            }
+            visited.push(key);
+            match self.defeq_step(a, b) {
+                Ok(Step::Done(r)) => break Ok(r),
+                Ok(Step::Next(x, y)) => (a, b) = (x, y),
+                Err(e) => break Err(e),
+            }
         };
-        if let Some(&r) = self.equal.get(&key) {
-            return Ok(r);
-        }
-        if !self.active.insert(key) {
-            return Ok(false);
-        }
-        let r = self.defeq_inner(a, b);
-        self.active.remove(&key);
-        if let Ok(r) = r {
-            self.equal.insert(key, r);
-            if !r && std::env::var_os("KERNEL_TRACE_DEFEQ").is_some() {
-                eprintln!("defeq false: {} ~ {}", self.show(a, 5), self.show(b, 5));
+        for key in visited {
+            self.active.remove(&key);
+            if let Ok(r) = result {
+                self.equal.insert(key, r);
             }
         }
-        r
+        if matches!(result, Ok(false)) && std::env::var_os("KERNEL_TRACE_DEFEQ").is_some() {
+            eprintln!("defeq false: {} ~ {}", self.show(a, 5), self.show(b, 5));
+        }
+        result
     }
-    fn compare_pi_chain(&mut self, mut a: Expr, mut b: Expr) -> Result<bool> {
+    /// Compare two argument lists from the last argument to the first, as the
+    /// official kernel does: trailing arguments are usually the cheap ones to
+    /// tell apart.
+    fn defeq_args(&mut self, xs: &[Expr], ys: &[Expr]) -> Result<bool> {
+        for (&x, &y) in xs.iter().zip(ys.iter()).rev() {
+            if !self.defeq(x, y)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    fn compare_pi_chain(&mut self, mut a: Expr, mut b: Expr) -> Result<Step> {
         let mut locals = Vec::new();
         let mut floor = 0;
         while let (Node::Pi(ad, ab), Node::Pi(bd, bb)) = (
@@ -1065,7 +1102,7 @@ impl<'a> Checker<'a> {
             let ad = self.t.subst_many(ad, &locals);
             let bd = self.t.subst_many(bd, &locals);
             if !self.defeq(ad, bd)? {
-                return Ok(false);
+                return Ok(Step::Done(false));
             }
             let minimum = floor
                 .max(self.t.free[ab as usize])
@@ -1079,9 +1116,9 @@ impl<'a> Checker<'a> {
         }
         let a = self.t.subst_many(a, &locals);
         let b = self.t.subst_many(b, &locals);
-        self.defeq(a, b)
+        Ok(Step::Next(a, b))
     }
-    fn defeq_inner(&mut self, a: Expr, b: Expr) -> Result<bool> {
+    fn defeq_step(&mut self, a: Expr, b: Expr) -> Result<Step> {
         // Binding comparison precedes proof irrelevance, as in the kernel.
         if matches!(self.t.nodes[a as usize], Node::Pi(..))
             && matches!(self.t.nodes[b as usize], Node::Pi(..))
@@ -1093,7 +1130,7 @@ impl<'a> Checker<'a> {
             self.t.nodes[b as usize].clone(),
         ) {
             if !self.defeq(ad, bd)? {
-                return Ok(false);
+                return Ok(Step::Done(false));
             }
             let minimum = self.t.free[ab as usize]
                 .max(self.t.free[bb as usize])
@@ -1104,32 +1141,32 @@ impl<'a> Checker<'a> {
             if matches!(self.t.nodes[a as usize], Node::Lam(..)) {
                 return self.compare_lambda_bodies(ab, bb);
             }
-            return self.defeq(ab, bb);
+            return Ok(Step::Next(ab, bb));
         }
         if let (Node::Sort(u), Node::Sort(v)) =
             (&self.t.nodes[a as usize], &self.t.nodes[b as usize])
         {
-            return Ok(self.t.level_eq(*u, *v));
+            return Ok(Step::Done(self.t.level_eq(*u, *v)));
         }
         if let (Node::Nat(x), Node::Nat(y)) = (&self.t.nodes[a as usize], &self.t.nodes[b as usize])
         {
-            return Ok(x == y);
+            return Ok(Step::Done(x == y));
         }
         if let (Some(x), Some(y)) = (self.nat_predecessor(a), self.nat_predecessor(b)) {
-            return self.defeq(x, y);
+            return Ok(Step::Next(x, y));
         }
         let at = self.infer(a, false)?;
         if self.is_prop(at)? {
             let bt = self.infer(b, false)?;
-            return self.defeq(at, bt);
+            return Ok(Step::Next(at, bt));
         }
         let an = self.whnf_core_mode(a, true)?;
         let bn = self.whnf_core_mode(b, true)?;
         if an == bn {
-            return Ok(true);
+            return Ok(Step::Done(true));
         }
         if an != a || bn != b {
-            return self.defeq(an, bn);
+            return Ok(Step::Next(an, bn));
         }
         // Compare equally headed applications before unfolding large definitions.
         let (af, aa) = self.t.spine(a);
@@ -1146,18 +1183,13 @@ impl<'a> Checker<'a> {
                 }
                 _ => false,
             };
-        if aa.len() == ba.len() && same_head && !aa.is_empty() && self.delta_rank(a) != Some((2, 0))
+        if aa.len() == ba.len()
+            && same_head
+            && !aa.is_empty()
+            && self.delta_rank(a) != Some((2, 0))
+            && self.defeq_args(&aa, &ba)?
         {
-            let mut equal = true;
-            for (&x, &y) in aa.iter().zip(ba.iter()) {
-                if !self.defeq(x, y)? {
-                    equal = false;
-                    break;
-                }
-            }
-            if equal {
-                return Ok(true);
-            }
+            return Ok(Step::Done(true));
         }
         match (
             self.t.nodes[a as usize].clone(),
@@ -1169,29 +1201,21 @@ impl<'a> Checker<'a> {
                     .zip(vs.iter())
                     .all(|(&u, &v)| self.t.level_eq(u, v))
                 {
-                    return Ok(true);
+                    return Ok(Step::Done(true));
                 }
             }
             (Node::Proj(n, i, mut x), Node::Proj(m, j, mut y)) if n == m && i == j => loop {
                 if x == y {
-                    return Ok(true);
+                    return Ok(Step::Done(true));
                 }
                 let (xf, xa) = self.t.spine(x);
                 let (yf, ya) = self.t.spine(y);
                 if xf == yf
                     && xa.len() == ya.len()
                     && self.delta_rank(x).is_some_and(|(k, _)| k == 1)
+                    && self.defeq_args(&xa, &ya)?
                 {
-                    let mut same = true;
-                    for (&a, &b) in xa.iter().zip(ya.iter()) {
-                        if !self.defeq(a, b)? {
-                            same = false;
-                            break;
-                        }
-                    }
-                    if same {
-                        return Ok(true);
-                    }
+                    return Ok(Step::Done(true));
                 }
                 if let Some((nx, ny)) = self.delta_step(x, y)? {
                     x = self.whnf_core_mode(nx, true)?;
@@ -1203,32 +1227,32 @@ impl<'a> Checker<'a> {
                 let nx = self.whnf_core(px)?;
                 let ny = self.whnf_core(py)?;
                 if nx != px || ny != py {
-                    return self.defeq(nx, ny);
+                    return Ok(Step::Next(nx, ny));
                 }
                 if self.defeq(x, y)? {
-                    return Ok(true);
+                    return Ok(Step::Done(true));
                 }
                 break;
             },
-            (Node::Nat(x), Node::Nat(y)) => return Ok(x == y),
-            (Node::Str(x), Node::Str(y)) => return Ok(x == y),
+            (Node::Nat(x), Node::Nat(y)) => return Ok(Step::Done(x == y)),
+            (Node::Str(x), Node::Str(y)) => return Ok(Step::Done(x == y)),
             _ => {}
         }
         if self.eager || (!self.t.has_free(a) && !self.t.has_free(b)) {
             if let Some(v) = self.reduce_nat(a)? {
-                return self.defeq(v, b);
+                return Ok(Step::Next(v, b));
             }
             if let Some(v) = self.reduce_nat(b)? {
-                return self.defeq(a, v);
+                return Ok(Step::Next(a, v));
             }
         }
         if let Some((au, bu)) = self.delta_step(a, b)? {
-            return self.defeq(au, bu);
+            return Ok(Step::Next(au, bu));
         }
         let an = self.whnf_core(a)?;
         let bn = self.whnf_core(b)?;
         if an != a || bn != b {
-            return self.defeq(an, bn);
+            return Ok(Step::Next(an, bn));
         }
         match (
             self.t.nodes[a as usize].clone(),
@@ -1238,10 +1262,10 @@ impl<'a> Checker<'a> {
                 let bt = self.infer(b, false)?;
                 let bt = self.whnf(bt)?;
                 let Node::Pi(bdom, _) = self.t.nodes[bt as usize] else {
-                    return Ok(false);
+                    return Ok(Step::Done(false));
                 };
                 if !self.defeq(dom, bdom)? {
-                    return Ok(false);
+                    return Ok(Step::Done(false));
                 }
                 let minimum = self.t.free[body as usize]
                     .max(self.t.free[b as usize])
@@ -1255,10 +1279,10 @@ impl<'a> Checker<'a> {
                 let at = self.infer(a, false)?;
                 let at = self.whnf(at)?;
                 let Node::Pi(adom, _) = self.t.nodes[at as usize] else {
-                    return Ok(false);
+                    return Ok(Step::Done(false));
                 };
                 if !self.defeq(dom, adom)? {
-                    return Ok(false);
+                    return Ok(Step::Done(false));
                 }
                 let minimum = self.t.free[body as usize]
                     .max(self.t.free[a as usize])
@@ -1270,33 +1294,28 @@ impl<'a> Checker<'a> {
             }
             (Node::Nat(_), _) => {
                 let a = self.literal_constructor(a)?;
-                return self.defeq(a, b);
+                return Ok(Step::Next(a, b));
             }
             (_, Node::Nat(_)) => {
                 let b = self.literal_constructor(b)?;
-                return self.defeq(a, b);
+                return Ok(Step::Next(a, b));
             }
             (Node::Str(_), _) => {
                 let a = self.expand_string(a)?;
-                return self.defeq(a, b);
+                return Ok(Step::Next(a, b));
             }
             (_, Node::Str(_)) => {
                 let b = self.expand_string(b)?;
-                return self.defeq(a, b);
+                return Ok(Step::Next(a, b));
             }
             _ => {}
         }
-        if !aa.is_empty() && aa.len() == ba.len() && self.defeq(af, bf)? {
-            let mut equal = true;
-            for (&x, &y) in aa.iter().zip(ba.iter()) {
-                if !self.defeq(x, y)? {
-                    equal = false;
-                    break;
-                }
-            }
-            if equal {
-                return Ok(true);
-            }
+        if !aa.is_empty()
+            && aa.len() == ba.len()
+            && self.defeq(af, bf)?
+            && self.defeq_args(&aa, &ba)?
+        {
+            return Ok(Step::Done(true));
         }
         // Structural eta and the field-free unit rule require no indices and no recursion.
         let at = self.whnf(at)?;
@@ -1311,42 +1330,37 @@ impl<'a> Checker<'a> {
             let c = self.env.get(ctors[0])?;
             if matches!(c.kind, Kind::Constructor { fields: 0, .. }) {
                 let bt = self.infer(b, false)?;
-                return self.defeq(at, bt);
+                return Ok(Step::Next(at, bt));
             }
             let a_ctor = matches!(self.t.nodes[af as usize],Node::Const(cn,_) if cn==c.name);
             let b_ctor = matches!(self.t.nodes[bf as usize],Node::Const(cn,_) if cn==c.name);
             if a_ctor || b_ctor {
                 let bt = self.infer(b, false)?;
                 if !self.defeq(at, bt)? {
-                    return Ok(false);
+                    return Ok(Step::Done(false));
                 }
                 let (ctor, other) = if a_ctor { (a, b) } else { (b, a) };
                 let expanded = self.eta_structure(other, at, n, &ta)?;
                 let (_, ca) = self.t.spine(ctor);
                 let (_, ea) = self.t.spine(expanded);
                 if ca.len() != ea.len() {
-                    return Ok(false);
+                    return Ok(Step::Done(false));
                 }
-                for (&x, &y) in ca.iter().zip(ea.iter()) {
-                    if !self.defeq(x, y)? {
-                        return Ok(false);
-                    }
-                }
-                return Ok(true);
+                return Ok(Step::Done(self.defeq_args(&ca, &ea)?));
             }
         }
-        Ok(false)
+        Ok(Step::Done(false))
     }
 
     /// Lambda denotation collapses to the proof element over empty domains.
     /// A common fully checked body type prevents proof/data comparisons from
     /// treating this collapse as an extensional equality. For telescopes the
     /// comparison can be postponed until the innermost lambda pair.
-    fn compare_lambda_bodies(&mut self, a: Expr, b: Expr) -> Result<bool> {
+    fn compare_lambda_bodies(&mut self, a: Expr, b: Expr) -> Result<Step> {
         if a == b
             || crate::verified_node_eq::same(&self.t.nodes[a as usize], &self.t.nodes[b as usize])
         {
-            return Ok(true);
+            return Ok(Step::Done(true));
         }
         if !matches!(
             (&self.t.nodes[a as usize], &self.t.nodes[b as usize]),
@@ -1355,10 +1369,10 @@ impl<'a> Checker<'a> {
             let at = self.infer(a, true)?;
             let bt = self.infer(b, true)?;
             if !self.defeq(at, bt)? {
-                return Ok(false);
+                return Ok(Step::Done(false));
             }
         }
-        self.defeq(a, b)
+        Ok(Step::Next(a, b))
     }
 }
 
