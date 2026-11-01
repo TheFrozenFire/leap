@@ -43,6 +43,8 @@ pub struct EnvId(u32);
 pub struct List(u32);
 
 const ROOT: EnvId = EnvId(0);
+/// The checking scope of terms whose checks no declaration context affects.
+const ANY_SCOPE: u32 = u32::MAX;
 /// The `Val::Unused` value.
 const UNUSED: V = V(0);
 
@@ -189,7 +191,7 @@ pub struct Store {
     unequal: FxHashSet<(V, V, bool)>,
     scopes: FxHashMap<(Vec<Name>, bool, bool), u32>,
     native: FxHashMap<Name, bool>,
-    signatures: FxHashMap<(Name, List), Signature>,
+    signatures: FxHashMap<Name, Signature>,
 }
 
 impl Default for Store {
@@ -259,13 +261,48 @@ impl Default for Store {
 }
 
 impl Store {
-    /// A rough count of the bytes the store holds.
+    /// Start afresh, keeping what is known about constants independently of
+    /// any value: relevance signatures and arithmetic authorizations.
+    pub fn clear(&mut self) {
+        let signatures = std::mem::take(&mut self.signatures);
+        let native = std::mem::take(&mut self.native);
+        *self = Self::default();
+        self.signatures = signatures;
+        self.native = native;
+    }
+
+    /// The bytes the store's tables have allocated.
     pub fn size(&self) -> usize {
-        self.vals.len() * 28
-            + self.spines.len() * 20
-            + self.envs.len() * 16
-            + (self.apps.len() + self.extended.len() + self.eval.len() + self.infer.len()) * 24
-            + (self.equal.len() + self.unequal.len() + self.types.len() + self.checked.len()) * 16
+        fn vec<T>(v: &Vec<T>) -> usize {
+            v.capacity() * std::mem::size_of::<T>()
+        }
+        fn map<K, T>(m: &FxHashMap<K, T>) -> usize {
+            m.capacity() * (std::mem::size_of::<(K, T)>() + 1)
+        }
+        fn set<K>(m: &FxHashSet<K>) -> usize {
+            m.capacity() * (std::mem::size_of::<K>() + 1)
+        }
+        vec(&self.vals)
+            + vec(&self.whnf)
+            + vec(&self.red)
+            + vec(&self.dom)
+            + vec(&self.spines)
+            + vec(&self.envs)
+            + vec(&self.frames)
+            + vec(&self.frame_values)
+            + map(&self.frame_ids)
+            + map(&self.pruned)
+            + map(&self.apps)
+            + map(&self.extended)
+            + map(&self.eval)
+            + map(&self.infer)
+            + map(&self.types)
+            + map(&self.checked)
+            + map(&self.props)
+            + map(&self.const_types)
+            + map(&self.unfolded)
+            + set(&self.equal)
+            + set(&self.unequal)
     }
 }
 
@@ -2013,20 +2050,27 @@ impl<'a> Engine<'a> {
                 } else {
                     env
                 };
+                // A closed term without universe parameters checks the same
+                // way under any declaration's parameters.
+                let scope = if self.t.loose[e as usize] == 0 && !self.t.polymorphic[e as usize] {
+                    ANY_SCOPE
+                } else {
+                    self.scope
+                };
                 if cacheable
-                    && let Some(&(t, scope)) = self.s.infer.get(&(key, e))
-                    && (!check || scope == self.scope)
+                    && let Some(&(t, s)) = self.s.infer.get(&(key, e))
+                    && (!check || s == scope)
                 {
                     return Ok(t);
                 }
                 let t = self.guarded(|en| en.infer_compound(check, key, e))?;
                 if cacheable {
-                    let scope = if check { self.scope } else { 0 };
-                    match self.s.infer.get(&(key, e)) {
-                        Some(&(_, s)) if s != 0 && !check => {}
-                        _ => {
-                            self.s.infer.insert((key, e), (t, scope));
-                        }
+                    let checked =
+                        check || self.s.infer.get(&(key, e)).is_some_and(|&(_, s)| s != 0);
+                    if check || !checked {
+                        self.s
+                            .infer
+                            .insert((key, e), (t, if check { scope } else { 0 }));
                     }
                 }
                 Ok(t)
@@ -2316,7 +2360,7 @@ impl<'a> Engine<'a> {
         // equal, they are proofs of the same proposition.
         let first_projection = ex.iter().position(|e| matches!(e, Elim::Proj(..)));
         let proofs = match self.val(x) {
-            Val::Neutral(Head::Const(n, l, _), _) => self.signature(n, l).argument_props,
+            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).argument_props,
             _ => 0,
         };
         for (i, (&a, &b)) in ex.iter().zip(ey.iter()).enumerate().rev() {
@@ -2510,31 +2554,42 @@ impl<'a> Engine<'a> {
 
     /// Whether a constant application is a proof, when its type decides it.
     fn static_proof(&mut self, v: V) -> Option<bool> {
-        let Val::Neutral(Head::Const(n, l, _), sp) = self.val(v) else {
+        let Val::Neutral(Head::Const(n, _, _), sp) = self.val(v) else {
             return None;
         };
         let k = self.spine_len(sp);
         if k >= 64 || self.has_projections(sp) {
             return None;
         }
-        let sig = self.signature(n, l);
+        let sig = self.signature(n);
         (sig.known & (1 << k) != 0).then_some(sig.proofs & (1 << k) != 0)
     }
 
-    /// The signature of constant `n` at universe arguments `l`. Universe
-    /// levels do not depend on terms, so the sorts computed on fresh
-    /// variables are the sorts at any arguments.
-    fn signature(&mut self, n: Name, l: List) -> Signature {
-        if let Some(&sig) = self.s.signatures.get(&(n, l)) {
+    /// The signature of constant `n`, computed at its own universe
+    /// parameters: a level that is zero (or positive) for every value of the
+    /// parameters is so at every instance. Universe levels do not depend on
+    /// terms, so the sorts computed on fresh variables are the sorts at any
+    /// arguments.
+    fn signature(&mut self, n: Name) -> Signature {
+        if let Some(&sig) = self.s.signatures.get(&n) {
             return sig;
         }
         let saved = (self.probe.take(), self.exhausted);
         let sig = self
-            .const_type(n, l)
+            .decl(n)
+            .map(|d| d.params.clone())
+            .and_then(|params| {
+                let levels: Vec<Level> = params
+                    .iter()
+                    .map(|&p| self.t.level(Univ::Param(p)))
+                    .collect();
+                let l = self.list(&levels);
+                self.const_type(n, l)
+            })
             .and_then(|t| self.telescope_signature(t, 0))
             .unwrap_or_default();
         (self.probe, self.exhausted) = saved;
-        self.s.signatures.insert((n, l), sig);
+        self.s.signatures.insert(n, sig);
         sig
     }
 

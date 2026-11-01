@@ -409,17 +409,18 @@ impl Input {
                 } else {
                     Some(self.expr(field(v, "value")?)?)
                 };
-                self.check_dependencies(d.ty)?;
+                let mut size = self.check_dependencies(d.ty)?;
                 if let Some(value) = value {
-                    self.check_dependencies(value)?;
+                    size += self.check_dependencies(value)?;
                 }
                 self.jobs.push(Job {
                     decl: d.clone(),
                     value,
                     theorem: key == "thm",
+                    size,
                 });
                 self.env.insert(d)?;
-                if self.jobs.len() >= 16384 {
+                if self.jobs.len() >= BATCH {
                     self.submit()?;
                 }
                 self.count += 1;
@@ -428,12 +429,16 @@ impl Input {
         }
         Err("unknown record".into())
     }
-    fn check_dependencies(&mut self, e: Expr) -> Result<()> {
+    /// Check that every constant `e` mentions is declared; return the number
+    /// of nodes not visited for an earlier declaration.
+    fn check_dependencies(&mut self, e: Expr) -> Result<usize> {
         let mut todo = vec![e];
+        let mut new = 0;
         while let Some(e) = todo.pop() {
             if self.dependencies.get(e as usize).copied().unwrap_or(false) {
                 continue;
             }
+            new += 1;
             match self.t.nodes[e as usize] {
                 Node::Nat(_) => self.literal_dependencies(&["Nat", "Nat.zero", "Nat.succ"])?,
                 Node::Str(_) => self.literal_dependencies(&[
@@ -467,7 +472,7 @@ impl Input {
             }
             self.dependencies[e as usize] = true;
         }
-        Ok(())
+        Ok(new)
     }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
@@ -498,9 +503,13 @@ impl Input {
             return Ok(());
         }
         self.t.freeze();
-        let jobs = std::sync::Arc::new(std::mem::take(&mut self.jobs));
+        // Largest first, so that no long declaration starts near the end of
+        // the batch while the other workers wait.
+        let mut jobs = std::mem::take(&mut self.jobs);
+        jobs.sort_by_key(|job| std::cmp::Reverse(job.size));
+        let jobs = std::sync::Arc::new(jobs);
         let env = std::sync::Arc::new(self.env.snapshot_for_checking());
-        let workers = crate::verified_driver::workers(self.threads.min(8), jobs.len());
+        let workers = crate::verified_driver::workers(self.threads, jobs.len());
         let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         for _ in 0..workers {
             let mut terms = self.t.fork();
@@ -524,7 +533,7 @@ impl Input {
                         check_job(&mut terms, &env, &mut store, job)
                             .map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
                         if store.size() > STORE_BYTES {
-                            store = Store::default();
+                            store.clear();
                             terms.rewind(base);
                         }
                     }
@@ -542,10 +551,16 @@ pub const STACK_BYTES: usize = 1 << 30;
 /// Size at which a worker starts its value store afresh.
 const STORE_BYTES: usize = 256 << 20;
 
+/// Declarations checked between two snapshots of the environment.
+const BATCH: usize = 32768;
+
 struct Job {
     decl: Decl,
     value: Option<Expr>,
     theorem: bool,
+    /// The number of term nodes the declaration introduced: an estimate of
+    /// its checking cost.
+    size: usize,
 }
 fn check_job(t: &mut Terms, env: &Environment, store: &mut Store, job: &Job) -> Result<()> {
     crate::builtins::validate(t, env, &job.decl)?;
