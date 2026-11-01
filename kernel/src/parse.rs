@@ -103,7 +103,9 @@ pub struct Input {
     pub count: usize,
     threads: usize,
     jobs: Vec<Job>,
-    pending: Vec<std::thread::JoinHandle<Result<()>>>,
+    pending: Vec<std::thread::JoinHandle<(Result<()>, Store)>>,
+    /// Value stores kept from batch to batch, one per worker.
+    stores: Vec<Store>,
     dependencies: Vec<bool>,
 }
 pub fn number(v: &Value) -> Result<u64> {
@@ -144,6 +146,7 @@ impl Input {
             threads,
             jobs: Vec::new(),
             pending: Vec::new(),
+            stores: Vec::new(),
             dependencies: Vec::new(),
         }
     }
@@ -209,7 +212,7 @@ impl Input {
             eprintln!(
                 "interned objects: nodes {}, levels {}, names {}, declarations {}; node bytes {}",
                 self.t.nodes.len(),
-                self.t.levels.len(),
+                self.t.u.levels.len(),
                 self.env.names.len(),
                 self.env.decls.len(),
                 std::mem::size_of::<Node>()
@@ -488,8 +491,13 @@ impl Input {
     fn finish(&mut self) -> Result<()> {
         let mut result = crate::verified_driver::Results::default();
         for handle in std::mem::take(&mut self.pending) {
-            let r = handle.join().unwrap_or_else(|_| Err("worker panic".into()));
-            result.add(r);
+            match handle.join() {
+                Ok((r, store)) => {
+                    result.add(r);
+                    self.stores.push(store);
+                }
+                Err(_) => result.add(Err("worker panic".into())),
+            }
         }
         crate::verified_driver::Results::finish(result)
     }
@@ -516,28 +524,31 @@ impl Input {
             let env = env.clone();
             let jobs = jobs.clone();
             let next = next.clone();
+            // A store refers only to frozen terms and its own universe levels,
+            // so it keeps its values and caches from one batch to the next.
+            let mut store = self.stores.pop().unwrap_or_default();
             let handle = std::thread::Builder::new()
                 .name("check".into())
                 .stack_size(STACK_BYTES)
-                .spawn(move || -> Result<()> {
-                    // Values and caches serve many declarations; they are
-                    // dropped together with the terms they refer to.
+                .spawn(move || {
                     let base = terms.checkpoint();
-                    let mut store = Store::default();
-                    loop {
-                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(job) = jobs.get(idx) else { break };
-                        if std::env::var_os("KERNEL_PROGRESS").is_some() {
-                            eprintln!("checking {}", env.names[job.decl.name as usize]);
+                    let r = (|| {
+                        loop {
+                            let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(job) = jobs.get(idx) else { break };
+                            if std::env::var_os("KERNEL_PROGRESS").is_some() {
+                                eprintln!("checking {}", env.names[job.decl.name as usize]);
+                            }
+                            check_job(&mut terms, &env, &mut store, job)
+                                .map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
+                            if store.size() > STORE_BYTES {
+                                store.clear();
+                                terms.rewind(base);
+                            }
                         }
-                        check_job(&mut terms, &env, &mut store, job)
-                            .map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
-                        if store.size() > STORE_BYTES {
-                            store.clear();
-                            terms.rewind(base);
-                        }
-                    }
-                    Ok(())
+                        Ok(())
+                    })();
+                    (r, store)
                 })
                 .map_err(|e| e.to_string())?;
             self.pending.push(handle);
@@ -549,7 +560,7 @@ impl Input {
 /// Stack of every checking thread; the engine's recursion is bounded.
 pub const STACK_BYTES: usize = 1 << 30;
 /// Size at which a worker starts its value store afresh.
-const STORE_BYTES: usize = 256 << 20;
+const STORE_BYTES: usize = 512 << 20;
 
 /// Declarations checked between two snapshots of the environment.
 const BATCH: usize = 32768;

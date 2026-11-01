@@ -151,8 +151,8 @@ impl Match<'_> {
             return true;
         }
         match (
-            &self.actual.levels[actual as usize],
-            &self.reference.input.t.levels[expected as usize],
+            &self.actual.u.levels[actual as usize],
+            &self.reference.input.t.u.levels[expected as usize],
         ) {
             (Univ::Zero, Univ::Zero) => true,
             (Univ::Param(a), Univ::Param(b)) => {

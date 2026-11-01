@@ -3,13 +3,13 @@ use crate::term::Univ;
 use crate::term::{Level, Name, Terms};
 impl Terms {
     pub fn level_le(&self, a: Level, b: Level) -> bool {
-        crate::verified_universe::less_or_equal(&self.levels, a, b)
+        self.u.level_le(a, b)
     }
     pub fn level_eq(&self, a: Level, b: Level) -> bool {
-        crate::verified_universe::equivalent(&self.levels, a, b)
+        self.u.level_eq(a, b)
     }
     pub fn level_allowed(&self, l: Level, params: &[Name]) -> bool {
-        crate::verified_level_scope::allowed(&self.levels, l, params)
+        self.u.level_allowed(l, params)
     }
 }
 #[cfg(test)]
@@ -17,7 +17,7 @@ mod tests {
     use super::*;
     /// Independent evaluation, without polynomial normalization or comparison.
     fn read(t: &Terms, e: Level, values: &[u64; 3]) -> u64 {
-        match t.levels[e as usize] {
+        match t.u.levels[e as usize] {
             Univ::Zero => 0,
             Univ::Param(n) => values[n as usize - 1],
             Univ::Succ(a) => read(t, a, values) + 1,

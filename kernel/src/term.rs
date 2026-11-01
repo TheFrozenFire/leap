@@ -46,8 +46,7 @@ pub struct Terms {
     /// step with the nodes lazily, as some nodes are appended by the scope
     /// engine directly.
     masks: Arena<u64>,
-    pub levels: Arena<Univ>,
-    level_map: Interner<Univ>,
+    pub u: Universes,
     instantiated: FxHashMap<Expr, Expr>,
     instance_params: Vec<Name>,
     instance_levels: Vec<Level>,
@@ -65,9 +64,7 @@ impl std::ops::DerefMut for Terms {
 }
 impl Terms {
     pub fn new() -> Self {
-        let mut s = Self::default();
-        s.level(Univ::Zero);
-        s
+        Self::default()
     }
     pub fn has_free(&self, e: Expr) -> bool {
         self.free[e as usize] > 0
@@ -76,8 +73,7 @@ impl Terms {
         Self {
             scope: self.scope.fork(),
             masks: self.masks.fork(),
-            levels: self.levels.fork(),
-            level_map: self.level_map.fork(),
+            u: self.u.fork(),
             instantiated: FxHashMap::default(),
             instance_params: Vec::new(),
             instance_levels: Vec::new(),
@@ -87,11 +83,10 @@ impl Terms {
         assert!(self.scope.freeze(), "cannot freeze expression storage");
         self.sync_masks();
         assert!(self.masks.freeze(), "cannot freeze expression masks");
-        assert!(self.levels.freeze(), "cannot freeze universe storage");
-        assert!(self.level_map.freeze(), "cannot freeze universe hints");
+        self.u.freeze();
     }
     pub fn checkpoint(&self) -> (usize, usize) {
-        (self.nodes.len(), self.levels.len())
+        (self.nodes.len(), self.u.levels.len())
     }
     pub fn rewind(&mut self, (nodes, levels): (usize, usize)) {
         self.instantiated.clear();
@@ -102,21 +97,18 @@ impl Terms {
             self.masks.truncate(nodes.min(self.masks.len())),
             "cannot rewind expression masks"
         );
-        assert!(
-            crate::verified_level_store::rewind(&mut self.levels, &mut self.level_map, levels),
-            "cannot rewind universe storage"
-        );
+        self.u.rewind(levels);
     }
 
     pub fn node(&mut self, n: Node) -> Expr {
         self.scope
-            .construct(n, &self.levels)
+            .construct(n, &self.u.levels)
             .expect("expression construction exhausted its representation or used an invalid child")
     }
     pub fn import_node(&mut self, n: Node) -> Expr {
         let e = self
             .scope
-            .import(n, &self.levels)
+            .import(n, &self.u.levels)
             .expect("expression import exhausted its representation or used an invalid child");
         self.sync_masks();
         e
@@ -161,23 +153,20 @@ impl Terms {
         crate::verified_structural::same(&self.nodes, a, b)
     }
     pub fn level(&mut self, n: Univ) -> Level {
-        crate::verified_level_store::intern(&mut self.levels, &mut self.level_map, n)
-            .expect("universe construction exhausted its representation or used an invalid child")
+        self.u.level(n)
     }
 
     pub fn succ(&mut self, a: Level) -> Level {
-        self.level(Univ::Succ(a))
+        self.u.succ(a)
     }
     pub fn max(&mut self, a: Level, b: Level) -> Level {
-        crate::verified_level_store::make_max(&mut self.levels, &mut self.level_map, a, b)
-            .expect("universe maximum construction exhausted its representation")
+        self.u.max(a, b)
     }
     pub fn imax(&mut self, a: Level, b: Level) -> Level {
-        crate::verified_level_store::make_imax(&mut self.levels, &mut self.level_map, a, b)
-            .expect("universe imax construction exhausted its representation")
+        self.u.imax(a, b)
     }
     pub fn positive(&self, a: Level) -> bool {
-        crate::verified_universe::definitely_positive(&self.levels, a)
+        self.u.positive(a)
     }
     pub fn app(&mut self, f: Expr, a: Expr) -> Expr {
         self.node(Node::App(f, a))
@@ -253,7 +242,7 @@ impl Terms {
         }
         if ps.is_empty()
             || !self.polymorphic[e as usize]
-            || crate::verified_level_subst::identity(&self.levels, ps, us)
+            || crate::verified_level_subst::identity(&self.u.levels, ps, us)
         {
             e
         } else {
@@ -271,8 +260,72 @@ impl Terms {
         }
     }
     pub fn subst_level(&mut self, l: Level, ps: &[Name], us: &[Level]) -> Level {
+        self.u.subst_level(l, ps, us)
+    }
+}
+
+/// Interned universe levels.
+pub struct Universes {
+    pub levels: Arena<Univ>,
+    map: Interner<Univ>,
+}
+impl Default for Universes {
+    fn default() -> Self {
+        let mut u = Self {
+            levels: Arena::default(),
+            map: Interner::default(),
+        };
+        u.level(Univ::Zero);
+        u
+    }
+}
+impl Universes {
+    pub fn fork(&self) -> Self {
+        Self {
+            levels: self.levels.fork(),
+            map: self.map.fork(),
+        }
+    }
+    pub fn freeze(&mut self) {
+        assert!(self.levels.freeze(), "cannot freeze universe storage");
+        assert!(self.map.freeze(), "cannot freeze universe hints");
+    }
+    pub fn rewind(&mut self, len: usize) {
+        assert!(
+            crate::verified_level_store::rewind(&mut self.levels, &mut self.map, len),
+            "cannot rewind universe storage"
+        );
+    }
+    pub fn level(&mut self, n: Univ) -> Level {
+        crate::verified_level_store::intern(&mut self.levels, &mut self.map, n)
+            .expect("universe construction exhausted its representation or used an invalid child")
+    }
+    pub fn succ(&mut self, a: Level) -> Level {
+        self.level(Univ::Succ(a))
+    }
+    pub fn max(&mut self, a: Level, b: Level) -> Level {
+        crate::verified_level_store::make_max(&mut self.levels, &mut self.map, a, b)
+            .expect("universe maximum construction exhausted its representation")
+    }
+    pub fn imax(&mut self, a: Level, b: Level) -> Level {
+        crate::verified_level_store::make_imax(&mut self.levels, &mut self.map, a, b)
+            .expect("universe imax construction exhausted its representation")
+    }
+    pub fn positive(&self, a: Level) -> bool {
+        crate::verified_universe::definitely_positive(&self.levels, a)
+    }
+    pub fn level_le(&self, a: Level, b: Level) -> bool {
+        crate::verified_universe::less_or_equal(&self.levels, a, b)
+    }
+    pub fn level_eq(&self, a: Level, b: Level) -> bool {
+        crate::verified_universe::equivalent(&self.levels, a, b)
+    }
+    pub fn level_allowed(&self, l: Level, params: &[Name]) -> bool {
+        crate::verified_level_scope::allowed(&self.levels, l, params)
+    }
+    pub fn subst_level(&mut self, l: Level, ps: &[Name], us: &[Level]) -> Level {
         assert_eq!(ps.len(), us.len(), "universe substitution arity mismatch");
-        crate::verified_level_subst::substitute(&mut self.levels, &mut self.level_map, l, ps, us)
+        crate::verified_level_subst::substitute(&mut self.levels, &mut self.map, l, ps, us)
             .expect("universe substitution exhausted its representation")
     }
 }

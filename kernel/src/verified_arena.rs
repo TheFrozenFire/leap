@@ -11,6 +11,10 @@ impl<T> Arena<T> {
     pub fn allocation_counts(&self) -> (usize, usize) {
         (self.base.capacity(), self.tail.capacity())
     }
+    /// The length of the frozen prefix, shared with every fork.
+    pub fn base_len(&self) -> usize {
+        self.base.len()
+    }
 }
 
 verified_items! {

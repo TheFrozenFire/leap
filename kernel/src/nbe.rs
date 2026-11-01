@@ -147,10 +147,17 @@ struct LocalInfo {
     value: Option<Expr>,
 }
 
-/// Values and every cache over them. A store may serve many declarations of
-/// one environment snapshot; it must be cleared together with any expression
-/// or universe storage its values refer to.
+/// Values and every cache over them. A store serves many declarations, also
+/// across environment snapshots: its values refer only to terms of the
+/// frozen (shared, append-only) term storage, never to terms an engine
+/// creates, and to the store's own universe levels. Read-back, which creates
+/// terms, is only used by the term-level interface with stores of its own.
 pub struct Store {
+    /// The universe levels of values; independent of any term storage, so
+    /// that a store can outlive the term snapshots it evaluated.
+    u: Universes,
+    /// Levels imported from frozen term storage.
+    imported: FxHashMap<Level, Level>,
     vals: Vec<Val>,
     whnf: Vec<u32>,
     red: Vec<u32>,
@@ -179,6 +186,8 @@ pub struct Store {
     subst_levels: FxHashMap<(u32, Level), Level>,
     subst_lists: FxHashMap<(u32, List), List>,
     eval: FxHashMap<(EnvId, Expr), V>,
+    /// The universe argument list of each constant term.
+    const_lists: FxHashMap<Expr, List>,
     const_types: FxHashMap<(Name, List), V>,
     unfolded: FxHashMap<(Name, List), V>,
     rules: FxHashMap<(Expr, u32), V>,
@@ -197,6 +206,8 @@ pub struct Store {
 impl Default for Store {
     fn default() -> Self {
         let mut store = Self {
+            u: Universes::default(),
+            imported: FxHashMap::default(),
             vals: Vec::new(),
             whnf: Vec::new(),
             red: Vec::new(),
@@ -237,6 +248,7 @@ impl Default for Store {
             subst_levels: FxHashMap::default(),
             subst_lists: FxHashMap::default(),
             eval: FxHashMap::default(),
+            const_lists: FxHashMap::default(),
             const_types: FxHashMap::default(),
             unfolded: FxHashMap::default(),
             rules: FxHashMap::default(),
@@ -795,7 +807,7 @@ impl<'a> Engine<'a> {
             && d.params
                 .iter()
                 .zip(self.levels(levels))
-                .all(|(&p, &l)| matches!(self.t.levels[l as usize], Univ::Param(q) if q == p));
+                .all(|(&p, &l)| matches!(self.s.u.levels[l as usize], Univ::Param(q) if q == p));
         if identity {
             return Ok(ROOT);
         }
@@ -834,7 +846,7 @@ impl<'a> Engine<'a> {
         let params = subst.params.clone();
         let levels: Vec<Level> = self.levels(subst.levels).to_vec();
         let r = if params.len() == levels.len() {
-            self.t.subst_level(l, &params, &levels)
+            self.s.u.subst_level(l, &params, &levels)
         } else {
             l
         };
@@ -857,12 +869,53 @@ impl<'a> Engine<'a> {
         r
     }
 
+    /// A level of the term storage as a level of the store.
+    fn import_level(&mut self, l: Level) -> Level {
+        if let Some(&r) = self.s.imported.get(&l) {
+            return r;
+        }
+        let node = match self.t.u.levels[l as usize] {
+            Univ::Zero => Univ::Zero,
+            Univ::Param(p) => Univ::Param(p),
+            Univ::Succ(a) => Univ::Succ(self.import_level(a)),
+            Univ::Max(a, b) => Univ::Max(self.import_level(a), self.import_level(b)),
+            Univ::IMax(a, b) => Univ::IMax(self.import_level(a), self.import_level(b)),
+        };
+        let r = self.s.u.level(node);
+        // Only the frozen levels keep their meaning in later term snapshots.
+        if (l as usize) < self.t.u.levels.base_len() {
+            self.s.imported.insert(l, r);
+        }
+        r
+    }
+
+    /// A level of the store as a level of the term storage.
+    pub fn export_level(&mut self, l: Level) -> Level {
+        let node = match self.s.u.levels[l as usize] {
+            Univ::Zero => Univ::Zero,
+            Univ::Param(p) => Univ::Param(p),
+            Univ::Succ(a) => Univ::Succ(self.export_level(a)),
+            Univ::Max(a, b) => Univ::Max(self.export_level(a), self.export_level(b)),
+            Univ::IMax(a, b) => Univ::IMax(self.export_level(a), self.export_level(b)),
+        };
+        self.t.level(node)
+    }
+
     fn const_levels(&mut self, e: Expr) -> List {
+        if let Some(&l) = self.s.const_lists.get(&e) {
+            return l;
+        }
         let Node::Const(_, us) = &self.t.nodes[e as usize] else {
             unreachable!("universe arguments of a non-constant")
         };
         let levels: SmallVec<[Level; 4]> = us.iter().copied().collect();
-        self.list(&levels)
+        let levels: SmallVec<[Level; 4]> =
+            levels.into_iter().map(|l| self.import_level(l)).collect();
+        let l = self.list(&levels);
+        if (e as usize) < self.t.nodes.base_len() {
+            self.s.const_lists.insert(e, l);
+        }
+        l
     }
 
     // ------------------------------------------------------------ evaluation
@@ -872,6 +925,7 @@ impl<'a> Engine<'a> {
             Node::Bound(i) => self.lookup(env, i),
             Node::Free(i) => self.local(i),
             Node::Sort(l) => {
+                let l = self.import_level(l);
                 let l = self.subst_level(env, l);
                 Ok(self.sort(l))
             }
@@ -1495,7 +1549,7 @@ impl<'a> Engine<'a> {
             let expected = self.major_premise(n, levels, &args[..major_index])?;
             let sort = self.value_type(expected)?;
             let level = self.sort_level(sort)?;
-            if !self.t.positive(level) {
+            if !self.s.u.positive(level) {
                 let actual = self.checked_type(major)?;
                 if !self.same_family_instance(actual, expected)? {
                     return Err("recursor constructor does not inhabit the major premise".into());
@@ -1691,7 +1745,7 @@ impl<'a> Engine<'a> {
         }
         let level = self.levels(levels).first().copied();
         if let Some(level) = level
-            && !self.t.positive(level)
+            && !self.s.u.positive(level)
         {
             let expected = self.major_premise(n, levels, &args[..major_index])?;
             let actual = self.checked_type(m)?;
@@ -1734,7 +1788,7 @@ impl<'a> Engine<'a> {
         match self.val(v) {
             Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => {
-                let l = self.t.succ(l);
+                let l = self.s.u.succ(l);
                 Ok(self.sort(l))
             }
             Val::Nat(_) => {
@@ -1810,7 +1864,7 @@ impl<'a> Engine<'a> {
             return Err("safe declaration uses unsafe or partial constant".into());
         }
         let ls = self.levels(levels).to_vec();
-        if ls.iter().any(|&l| !self.t.level_allowed(l, self.params)) {
+        if ls.iter().any(|&l| !self.s.u.level_allowed(l, self.params)) {
             return Err("undeclared universe parameter".into());
         }
         Ok(())
@@ -1825,7 +1879,7 @@ impl<'a> Engine<'a> {
         let t = self.guarded(|en| match en.val(v) {
             Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => {
-                if !en.t.level_allowed(l, en.params) {
+                if !en.s.u.level_allowed(l, en.params) {
                     return Err("undeclared universe parameter".into());
                 }
                 en.value_type(v)
@@ -1851,7 +1905,7 @@ impl<'a> Engine<'a> {
                     let bt = en.infer(true, inner, body)?;
                     en.sort_level(bt)
                 })?;
-                let l = en.t.imax(l1, l2);
+                let l = en.s.u.imax(l1, l2);
                 Ok(en.sort(l))
             }
             Val::LamType(dom, ..) => {
@@ -1862,7 +1916,7 @@ impl<'a> Engine<'a> {
                     let bt = en.checked_type(body)?;
                     en.sort_level(bt)
                 })?;
-                let l = en.t.imax(l1, l2);
+                let l = en.s.u.imax(l1, l2);
                 Ok(en.sort(l))
             }
             Val::Neutral(h, sp) => en.spine_type(h, sp, true),
@@ -1884,7 +1938,7 @@ impl<'a> Engine<'a> {
         self.guarded(|en| {
             let ty = en.whnf(ty)?;
             match en.val(ty) {
-                Val::Sort(l) => Ok(en.t.succ(l)),
+                Val::Sort(l) => Ok(en.s.u.succ(l)),
                 Val::Pi(..) | Val::LamType(..) => {
                     let dom = en.lam_domain(ty)?;
                     let l1 = en.type_level(dom)?;
@@ -1892,7 +1946,7 @@ impl<'a> Engine<'a> {
                         let body = en.instantiate(ty, x)?;
                         en.type_level(body)
                     })?;
-                    Ok(en.t.imax(l1, l2))
+                    Ok(en.s.u.imax(l1, l2))
                 }
                 Val::Neutral(..) => {
                     let s = en.value_type(ty)?;
@@ -1921,7 +1975,7 @@ impl<'a> Engine<'a> {
             Val::Neutral(..) => {
                 let s = en.value_type(ty)?;
                 let l = en.sort_level(s)?;
-                Ok(en.t.level_eq(l, 0))
+                Ok(en.s.u.level_eq(l, 0))
             }
             _ => Err("type expected".into()),
         })?;
@@ -2020,11 +2074,12 @@ impl<'a> Engine<'a> {
                 self.value_type(v)
             }
             Node::Sort(l) => {
+                let l = self.import_level(l);
                 let l = self.subst_level(env, l);
-                if check && !self.t.level_allowed(l, self.params) {
+                if check && !self.s.u.level_allowed(l, self.params) {
                     return Err("undeclared universe parameter".into());
                 }
-                let l = self.t.succ(l);
+                let l = self.s.u.succ(l);
                 Ok(self.sort(l))
             }
             Node::Const(n, _) => {
@@ -2142,7 +2197,7 @@ impl<'a> Engine<'a> {
                     let bt = en.infer(check, inner, body)?;
                     en.sort_level(bt)
                 })?;
-                let l = self.t.imax(l1, l2);
+                let l = self.s.u.imax(l1, l2);
                 Ok(self.sort(l))
             }
             Node::Let(ty, value, body) => {
@@ -2266,7 +2321,7 @@ impl<'a> Engine<'a> {
 
     fn conv_step(&mut self, x: V, y: V) -> Result<Step> {
         match (self.val(x), self.val(y)) {
-            (Val::Sort(a), Val::Sort(b)) => return Ok(Step::Done(self.t.level_eq(a, b))),
+            (Val::Sort(a), Val::Sort(b)) => return Ok(Step::Done(self.s.u.level_eq(a, b))),
             (Val::Nat(a), Val::Nat(b)) => {
                 return Ok(Step::Done(
                     self.s.nats[a as usize] == self.s.nats[b as usize],
@@ -2332,7 +2387,7 @@ impl<'a> Engine<'a> {
             return true;
         }
         let (x, y) = (self.levels(a), self.levels(b));
-        x.len() == y.len() && x.iter().zip(y).all(|(&u, &v)| self.t.level_eq(u, v))
+        x.len() == y.len() && x.iter().zip(y).all(|(&u, &v)| self.s.u.level_eq(u, v))
     }
 
     fn same_head(&self, x: V, y: V) -> bool {
@@ -2581,7 +2636,7 @@ impl<'a> Engine<'a> {
             .and_then(|params| {
                 let levels: Vec<Level> = params
                     .iter()
-                    .map(|&p| self.t.level(Univ::Param(p)))
+                    .map(|&p| self.s.u.level(Univ::Param(p)))
                     .collect();
                 let l = self.list(&levels);
                 self.const_type(n, l)
@@ -2599,10 +2654,10 @@ impl<'a> Engine<'a> {
             return Ok(sig);
         }
         let level = self.type_level(t)?;
-        if self.t.level_eq(level, 0) {
+        if self.s.u.level_eq(level, 0) {
             sig.known |= 1 << k;
             sig.proofs |= 1 << k;
-        } else if self.t.positive(level) {
+        } else if self.s.u.positive(level) {
             sig.known |= 1 << k;
         }
         let w = self.whnf(t)?;
@@ -2611,7 +2666,7 @@ impl<'a> Engine<'a> {
         }
         let dom = self.lam_domain(w)?;
         let dom_level = self.type_level(dom)?;
-        if self.t.level_eq(dom_level, 0) {
+        if self.s.u.level_eq(dom_level, 0) {
             sig.argument_props |= 1 << k;
         }
         let rest = self.under(dom, |en, x| {
@@ -2765,7 +2820,10 @@ impl<'a> Engine<'a> {
     pub fn quote(&mut self, v: V) -> Result<Expr> {
         self.guarded(|en| match en.val(v) {
             Val::Unused => Err("an unused argument was used".into()),
-            Val::Sort(l) => Ok(en.t.node(Node::Sort(l))),
+            Val::Sort(l) => {
+                let l = en.export_level(l);
+                Ok(en.t.node(Node::Sort(l)))
+            }
             Val::Nat(i) => Ok(en.t.node(Node::Nat(en.s.nats[i as usize].clone()))),
             Val::Str(e) => Ok(e),
             Val::Lam(..) | Val::Pi(..) | Val::LamType(..) => {
@@ -2799,6 +2857,8 @@ impl<'a> Engine<'a> {
                     }
                     Head::Const(n, l, _) => {
                         let levels = en.levels(l).to_vec();
+                        let levels: Vec<Level> =
+                            levels.into_iter().map(|l| en.export_level(l)).collect();
                         en.t.constant(n, &levels)
                     }
                 };
@@ -2856,6 +2916,6 @@ impl<'a> Engine<'a> {
     /// Whether `v` reduces to `Prop`.
     pub fn is_sort_zero(&mut self, v: V) -> Result<bool> {
         let w = self.whnf(v)?;
-        Ok(matches!(self.val(w), Val::Sort(l) if self.t.level_eq(l, 0)))
+        Ok(matches!(self.val(w), Val::Sort(l) if self.s.u.level_eq(l, 0)))
     }
 }

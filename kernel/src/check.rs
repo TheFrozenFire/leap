@@ -18,8 +18,8 @@ pub fn check_declaration(
 ) -> Result<()> {
     let mut en = Engine::new(t, env, store, &d.params, &[], d.unsafe_, d.partial);
     let tt = en.infer_term(true, d.ty)?;
-    let level = en.level_of_sort(tt)?;
-    if theorem && !en.t.level_eq(level, 0) {
+    en.level_of_sort(tt)?;
+    if theorem && !en.is_sort_zero(tt)? {
         return Err("theorem type is not a proposition".into());
     }
     if let Some(value) = value {
@@ -75,7 +75,7 @@ impl<'a> Checker<'a> {
         match &self.t.nodes[e as usize] {
             Node::Bound(i) => format!("b{i}"),
             Node::Free(i) => format!("x{i}"),
-            Node::Sort(l) => format!("Sort({:?})", self.t.levels[*l as usize]),
+            Node::Sort(l) => format!("Sort({:?})", self.t.u.levels[*l as usize]),
             Node::Const(n, us) => format!("{}.{us:?}", self.env.names[*n as usize]),
             Node::App(f, a) => format!("({} {})", sub(*f), sub(*a)),
             Node::Pi(a, b) => format!("(Pi {} {})", sub(*a), sub(*b)),
@@ -109,8 +109,10 @@ impl<'a> Checker<'a> {
     pub fn sort(&mut self, e: Expr) -> Result<Level> {
         let mut en = self.engine();
         let v = en.eval_term(e)?;
-        en.level_of_sort(v)
-            .map_err(|_| format!("sort expected at expression {e}").into())
+        let l = en
+            .level_of_sort(v)
+            .map_err(|_| crate::error::Error::from(format!("sort expected at expression {e}")))?;
+        Ok(en.export_level(l))
     }
     /// The domain and body (with loose bound variable 0) of a function type.
     pub fn pi(&mut self, e: Expr) -> Result<(Expr, Expr)> {
