@@ -1,0 +1,5 @@
+This independent Rust implementation was developed using Lean 4's official kernel
+sources and the supplied type-theory descriptions as references. Lean 4's kernel
+algorithms are copyright Microsoft Corporation and the Lean contributors, and are
+licensed under Apache License 2.0. No Lean runtime or independent checker is linked
+or invoked by this program.

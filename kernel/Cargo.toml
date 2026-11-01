@@ -1,0 +1,18 @@
+[package]
+name = "independent-kernel"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+description = "Independent checker for Lean 4 declaration exports"
+
+[dependencies]
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+num-bigint = "0.4"
+num-traits = "0.2"
+num-integer = "0.1"
+rustc-hash = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
