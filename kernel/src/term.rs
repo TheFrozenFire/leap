@@ -5,6 +5,8 @@ use crate::arena::{Arena, Interner};
 use rustc_hash::FxHashMap;
 
 pub type Expr = u32;
+/// The variable set of a term whose loose variables are not all below 64.
+pub const ALL_VARIABLES: u64 = u64::MAX;
 pub type Level = u32;
 pub type Name = u32;
 
@@ -40,6 +42,10 @@ pub use crate::expr_ast::Node;
 #[derive(Default)]
 pub struct Terms {
     scope: crate::scope_backend::Storage,
+    /// Per node, its loose bound variables as a bit set; see `mask`. Kept in
+    /// step with the nodes lazily, as some nodes are appended by the scope
+    /// engine directly.
+    masks: Arena<u64>,
     pub levels: Arena<Univ>,
     level_map: Interner<Univ>,
     instantiated: FxHashMap<Expr, Expr>,
@@ -69,6 +75,7 @@ impl Terms {
     pub fn fork(&self) -> Self {
         Self {
             scope: self.scope.fork(),
+            masks: self.masks.fork(),
             levels: self.levels.fork(),
             level_map: self.level_map.fork(),
             instantiated: FxHashMap::default(),
@@ -78,6 +85,8 @@ impl Terms {
     }
     pub fn freeze(&mut self) {
         assert!(self.scope.freeze(), "cannot freeze expression storage");
+        self.sync_masks();
+        assert!(self.masks.freeze(), "cannot freeze expression masks");
         assert!(self.levels.freeze(), "cannot freeze universe storage");
         assert!(self.level_map.freeze(), "cannot freeze universe hints");
     }
@@ -90,6 +99,10 @@ impl Terms {
         self.instance_levels.clear();
         assert!(self.scope.rewind(nodes), "cannot rewind expression storage");
         assert!(
+            self.masks.truncate(nodes.min(self.masks.len())),
+            "cannot rewind expression masks"
+        );
+        assert!(
             crate::verified_level_store::rewind(&mut self.levels, &mut self.level_map, levels),
             "cannot rewind universe storage"
         );
@@ -101,10 +114,49 @@ impl Terms {
             .expect("expression construction exhausted its representation or used an invalid child")
     }
     pub fn import_node(&mut self, n: Node) -> Expr {
-        self.scope
+        let e = self
+            .scope
             .import(n, &self.levels)
-            .expect("expression import exhausted its representation or used an invalid child")
+            .expect("expression import exhausted its representation or used an invalid child");
+        self.sync_masks();
+        e
     }
+    /// The loose bound variables of `e` as a bit set (`ALL_VARIABLES` when
+    /// some are 64 or beyond).
+    pub fn mask(&mut self, e: Expr) -> u64 {
+        if e as usize >= self.masks.len() {
+            self.sync_masks();
+        }
+        self.masks[e as usize]
+    }
+    /// Compute the masks of nodes appended since the last call.
+    fn sync_masks(&mut self) {
+        while self.masks.len() < self.nodes.len() {
+            let m = self.mask_of(&self.nodes[self.masks.len()]);
+            self.masks.push(m);
+        }
+    }
+    fn mask_of(&self, n: &Node) -> u64 {
+        let m = |e: &Expr| self.masks[*e as usize];
+        let union = |a: u64, b: u64| {
+            if a == ALL_VARIABLES || b == ALL_VARIABLES {
+                ALL_VARIABLES
+            } else {
+                a | b
+            }
+        };
+        let under = |a: u64| if a == ALL_VARIABLES { a } else { a >> 1 };
+        match n {
+            Node::Bound(i) if *i < 64 => 1 << i,
+            Node::Bound(_) => ALL_VARIABLES,
+            Node::App(a, b) => union(m(a), m(b)),
+            Node::Lam(a, b) | Node::Pi(a, b) => union(m(a), under(m(b))),
+            Node::Let(a, v, b) => union(union(m(a), m(v)), under(m(b))),
+            Node::Proj(_, _, a) => m(a),
+            _ => 0,
+        }
+    }
+
     pub fn same_structure(&self, a: Expr, b: Expr) -> bool {
         crate::verified_structural::same(&self.nodes, a, b)
     }

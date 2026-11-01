@@ -43,6 +43,8 @@ pub struct EnvId(u32);
 pub struct List(u32);
 
 const ROOT: EnvId = EnvId(0);
+/// The `Val::Unused` value.
+const UNUSED: V = V(0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Elim {
@@ -86,6 +88,9 @@ enum Val {
     Nat(u32),
     /// A string literal: its literal term.
     Str(Expr),
+    /// Stands for an argument the term it is bound in never mentions; never
+    /// looked up, since term masks are exact.
+    Unused,
 }
 
 #[derive(Clone, Copy)]
@@ -105,21 +110,33 @@ struct EnvNode {
     subst: u32,
     /// For a pruned environment, an index into `Store::frames`.
     frame: u32,
+    /// The last pruning of this environment: its mask and result.
+    pruned_mask: u64,
+    pruned: EnvId,
 }
 
-/// A pruned environment: the values of just the variables of `mask`.
+/// A pruned environment: the values of just the variables of `mask`, stored
+/// from `start` in `Store::frame_values`.
 struct Frame {
     mask: u64,
-    values: Box<[V]>,
+    start: u32,
 }
-
-/// The variable set of a term too deep to have a 64-bit mask.
-const ALL_VARIABLES: u64 = u64::MAX;
 
 struct Subst {
     params: Arc<[Name]>,
     levels: List,
     root: EnvId,
+}
+
+/// What a constant's type says about its applications: bit `i` of
+/// `argument_props` when argument `i` is a proof; bit `k` of `known` when
+/// whether an application to `k` arguments is a proof is known, and then bit
+/// `k` of `proofs` when it is.
+#[derive(Clone, Copy, Default)]
+struct Signature {
+    argument_props: u64,
+    known: u64,
+    proofs: u64,
 }
 
 struct LocalInfo {
@@ -139,9 +156,10 @@ pub struct Store {
     spines: Vec<SpineNode>,
     envs: Vec<EnvNode>,
     frames: Vec<Frame>,
-    frame_ids: FxHashMap<(u32, u64, Box<[V]>), EnvId>,
+    frame_values: Vec<V>,
+    /// Frames by a hash of their substitution, mask and values.
+    frame_ids: FxHashMap<u64, EnvId>,
     pruned: FxHashMap<(EnvId, u64), EnvId>,
-    masks: FxHashMap<Expr, u64>,
     lists: Vec<Box<[Level]>>,
     list_ids: FxHashMap<Box<[Level]>, List>,
     nats: Vec<Arc<BigUint>>,
@@ -171,6 +189,7 @@ pub struct Store {
     unequal: FxHashSet<(V, V, bool)>,
     scopes: FxHashMap<(Vec<Name>, bool, bool), u32>,
     native: FxHashMap<Name, bool>,
+    signatures: FxHashMap<(Name, List), Signature>,
 }
 
 impl Default for Store {
@@ -192,11 +211,13 @@ impl Default for Store {
                 len: 0,
                 subst: NONE,
                 frame: NONE,
+                pruned_mask: 0,
+                pruned: ROOT,
             }],
             frames: Vec::new(),
+            frame_values: Vec::new(),
             frame_ids: FxHashMap::default(),
             pruned: FxHashMap::default(),
-            masks: FxHashMap::default(),
             lists: vec![Box::new([])],
             list_ids: FxHashMap::default(),
             nats: Vec::new(),
@@ -226,8 +247,13 @@ impl Default for Store {
             unequal: FxHashSet::default(),
             scopes: FxHashMap::default(),
             native: FxHashMap::default(),
+            signatures: FxHashMap::default(),
         };
         store.list_ids.insert(Box::new([]), List(0));
+        store.vals.push(Val::Unused);
+        store.whnf.push(NONE);
+        store.red.push(NONE);
+        store.dom.push(NONE);
         store
     }
 }
@@ -614,6 +640,8 @@ impl<'a> Engine<'a> {
             len: p.len + 1,
             subst: p.subst,
             frame: NONE,
+            pruned_mask: 0,
+            pruned: ROOT,
         });
         self.s.extended.insert((parent, value), e);
         e
@@ -631,7 +659,7 @@ impl<'a> Engine<'a> {
                     return Err("variable outside its pruned environment".into());
                 }
                 let below = frame.mask & ((1u64 << i) - 1);
-                return Ok(frame.values[below.count_ones() as usize]);
+                return Ok(self.s.frame_values[(frame.start + below.count_ones()) as usize]);
             }
             if i == 0 {
                 return Ok(node.value);
@@ -643,62 +671,7 @@ impl<'a> Engine<'a> {
 
     /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
     fn mask(&mut self, e: Expr) -> u64 {
-        let loose = self.t.loose[e as usize];
-        if loose == 0 {
-            return 0;
-        }
-        if loose > 64 {
-            return ALL_VARIABLES;
-        }
-        if let Some(&m) = self.s.masks.get(&e) {
-            return m;
-        }
-        // Post-order over the subterms with loose variables, without recursion.
-        let mut todo = vec![(e, false)];
-        while let Some((x, expanded)) = todo.pop() {
-            if self.t.loose[x as usize] == 0 || self.s.masks.contains_key(&x) {
-                continue;
-            }
-            let children: SmallVec<[(Expr, bool); 3]> = match self.t.nodes[x as usize] {
-                Node::App(a, b) => [(a, false), (b, false)].into_iter().collect(),
-                Node::Lam(a, b) | Node::Pi(a, b) => [(a, false), (b, true)].into_iter().collect(),
-                Node::Let(a, v, b) => [(a, false), (v, false), (b, true)].into_iter().collect(),
-                Node::Proj(_, _, a) => [(a, false)].into_iter().collect(),
-                _ => SmallVec::new(),
-            };
-            if !expanded && !children.is_empty() {
-                todo.push((x, true));
-                todo.extend(children.iter().map(|&(c, _)| (c, false)));
-                continue;
-            }
-            let child_mask = |en: &Self, c: Expr| -> u64 {
-                match en.t.loose[c as usize] {
-                    0 => 0,
-                    l if l > 64 => ALL_VARIABLES,
-                    _ => en.s.masks[&c],
-                }
-            };
-            let m = match self.t.nodes[x as usize] {
-                Node::Bound(i) => 1u64.checked_shl(i).unwrap_or(ALL_VARIABLES),
-                _ => children.iter().fold(0, |acc, &(c, binder)| {
-                    let m = child_mask(self, c);
-                    if acc == ALL_VARIABLES || m == ALL_VARIABLES {
-                        ALL_VARIABLES
-                    } else if binder {
-                        acc | (m >> 1)
-                    } else {
-                        acc | m
-                    }
-                }),
-            };
-            let m = if self.t.loose[x as usize] > 64 {
-                ALL_VARIABLES
-            } else {
-                m
-            };
-            self.s.masks.insert(x, m);
-        }
-        self.s.masks[&e]
+        self.t.mask(e)
     }
 
     /// The environment to evaluate (and key) `e` under: just the values of
@@ -716,6 +689,9 @@ impl<'a> Engine<'a> {
         {
             return Ok(env);
         }
+        if node.pruned_mask == m && node.pruned != ROOT {
+            return Ok(node.pruned);
+        }
         if let Some(&f) = self.s.pruned.get(&(env, m)) {
             return Ok(f);
         }
@@ -725,9 +701,22 @@ impl<'a> Engine<'a> {
             values.push(self.lookup(env, bits.trailing_zeros())?);
             bits &= bits - 1;
         }
-        let key = (node.subst, m, Box::<[V]>::from(&values[..]));
-        let f = match self.s.frame_ids.get(&key) {
-            Some(&f) => f,
+        let hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = rustc_hash::FxHasher::default();
+            (node.subst, m, &values[..]).hash(&mut h);
+            h.finish()
+        };
+        let existing = self.s.frame_ids.get(&hash).copied().filter(|&f| {
+            let fnode = self.s.envs[f.0 as usize];
+            let frame = &self.s.frames[fnode.frame as usize];
+            let start = frame.start as usize;
+            fnode.subst == node.subst
+                && frame.mask == m
+                && self.s.frame_values[start..start + values.len()] == values[..]
+        });
+        let f = match existing {
+            Some(f) => f,
             None => {
                 let f = EnvId(self.s.envs.len() as u32);
                 self.s.envs.push(EnvNode {
@@ -736,15 +725,21 @@ impl<'a> Engine<'a> {
                     len: 64 - m.leading_zeros(),
                     subst: node.subst,
                     frame: self.s.frames.len() as u32,
+                    pruned_mask: 0,
+                    pruned: ROOT,
                 });
                 self.s.frames.push(Frame {
                     mask: m,
-                    values: key.2.clone(),
+                    start: self.s.frame_values.len() as u32,
                 });
-                self.s.frame_ids.insert(key, f);
+                self.s.frame_values.extend_from_slice(&values);
+                self.s.frame_ids.entry(hash).or_insert(f);
                 f
             }
         };
+        let node = &mut self.s.envs[env.0 as usize];
+        node.pruned_mask = m;
+        node.pruned = f;
         self.s.pruned.insert((env, m), f);
         Ok(f)
     }
@@ -778,6 +773,8 @@ impl<'a> Engine<'a> {
             len: 0,
             subst: s,
             frame: NONE,
+            pruned_mask: 0,
+            pruned: ROOT,
         });
         self.s.substs.push(Subst {
             params: d.params.clone().into(),
@@ -1366,7 +1363,10 @@ impl<'a> Engine<'a> {
                     while self.s.envs[e.0 as usize].len > 0 {
                         let node = self.s.envs[e.0 as usize];
                         if node.frame != NONE {
-                            todo.extend(self.s.frames[node.frame as usize].values.iter().copied());
+                            let frame = &self.s.frames[node.frame as usize];
+                            let start = frame.start as usize;
+                            let len = frame.mask.count_ones() as usize;
+                            todo.extend(self.s.frame_values[start..start + len].iter().copied());
                             break;
                         }
                         todo.push(node.value);
@@ -1695,6 +1695,7 @@ impl<'a> Engine<'a> {
     /// The type of a value, trusting its applications to be well typed.
     fn value_type(&mut self, v: V) -> Result<V> {
         match self.val(v) {
+            Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => {
                 let l = self.t.succ(l);
                 Ok(self.sort(l))
@@ -1785,6 +1786,7 @@ impl<'a> Engine<'a> {
             return Ok(t);
         }
         let t = self.guarded(|en| match en.val(v) {
+            Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => {
                 if !en.t.level_allowed(l, en.params) {
                     return Err("undeclared universe parameter".into());
@@ -1945,6 +1947,15 @@ impl<'a> Engine<'a> {
         Ok(r)
     }
 
+    /// Whether a Pi's (or lambda type's) body certainly does not mention its
+    /// bound variable.
+    fn binds_unused(&mut self, p: V) -> bool {
+        match self.val(p) {
+            Val::Pi(_, _, body) | Val::LamType(_, _, body) => self.mask(body) & 1 == 0,
+            _ => false,
+        }
+    }
+
     /// Whether a Pi's codomain may mention its bound variable.
     fn depends_on_binder(&self, p: V) -> bool {
         match self.val(p) {
@@ -2055,7 +2066,11 @@ impl<'a> Engine<'a> {
                             .into());
                         }
                     }
-                    let av = self.eval(env, a)?;
+                    let av = if self.binds_unused(p) {
+                        UNUSED
+                    } else {
+                        self.eval(env, a)?
+                    };
                     t = self.instantiate(p, av)?;
                 }
                 Ok(t)
@@ -2297,7 +2312,17 @@ impl<'a> Engine<'a> {
             return Ok(false);
         }
         let (ex, ey) = (self.elims(sx), self.elims(sy));
-        for (&a, &b) in ex.iter().zip(ey.iter()).rev() {
+        // Proof arguments need no comparison: once the other arguments are
+        // equal, they are proofs of the same proposition.
+        let first_projection = ex.iter().position(|e| matches!(e, Elim::Proj(..)));
+        let proofs = match self.val(x) {
+            Val::Neutral(Head::Const(n, l, _), _) => self.signature(n, l).argument_props,
+            _ => 0,
+        };
+        for (i, (&a, &b)) in ex.iter().zip(ey.iter()).enumerate().rev() {
+            if i < 64 && proofs & (1 << i) != 0 && first_projection.is_none_or(|p| i < p) {
+                continue;
+            }
             let same = match (a, b) {
                 (Elim::App(a), Elim::App(b)) => self.conv(a, b)?,
                 (Elim::Proj(..), Elim::Proj(..)) => a == b,
@@ -2468,7 +2493,11 @@ impl<'a> Engine<'a> {
                 Val::Sort(_) | Val::Pi(..) | Val::LamType(..) | Val::Nat(_) | Val::Str(_)
             )
         };
-        if not_proof(self, x) || not_proof(self, y) {
+        if not_proof(self, x)
+            || not_proof(self, y)
+            || self.static_proof(x) == Some(false)
+            || self.static_proof(y) == Some(false)
+        {
             return Ok(None);
         }
         let tx = self.value_type(x)?;
@@ -2477,6 +2506,67 @@ impl<'a> Engine<'a> {
         }
         let ty = self.value_type(y)?;
         self.conv_types(tx, ty).map(Some)
+    }
+
+    /// Whether a constant application is a proof, when its type decides it.
+    fn static_proof(&mut self, v: V) -> Option<bool> {
+        let Val::Neutral(Head::Const(n, l, _), sp) = self.val(v) else {
+            return None;
+        };
+        let k = self.spine_len(sp);
+        if k >= 64 || self.has_projections(sp) {
+            return None;
+        }
+        let sig = self.signature(n, l);
+        (sig.known & (1 << k) != 0).then_some(sig.proofs & (1 << k) != 0)
+    }
+
+    /// The signature of constant `n` at universe arguments `l`. Universe
+    /// levels do not depend on terms, so the sorts computed on fresh
+    /// variables are the sorts at any arguments.
+    fn signature(&mut self, n: Name, l: List) -> Signature {
+        if let Some(&sig) = self.s.signatures.get(&(n, l)) {
+            return sig;
+        }
+        let saved = (self.probe.take(), self.exhausted);
+        let sig = self
+            .const_type(n, l)
+            .and_then(|t| self.telescope_signature(t, 0))
+            .unwrap_or_default();
+        (self.probe, self.exhausted) = saved;
+        self.s.signatures.insert((n, l), sig);
+        sig
+    }
+
+    fn telescope_signature(&mut self, t: V, k: u32) -> Result<Signature> {
+        let mut sig = Signature::default();
+        if k >= 64 {
+            return Ok(sig);
+        }
+        let level = self.type_level(t)?;
+        if self.t.level_eq(level, 0) {
+            sig.known |= 1 << k;
+            sig.proofs |= 1 << k;
+        } else if self.t.positive(level) {
+            sig.known |= 1 << k;
+        }
+        let w = self.whnf(t)?;
+        if !self.is_pi(w) {
+            return Ok(sig);
+        }
+        let dom = self.lam_domain(w)?;
+        let dom_level = self.type_level(dom)?;
+        if self.t.level_eq(dom_level, 0) {
+            sig.argument_props |= 1 << k;
+        }
+        let rest = self.under(dom, |en, x| {
+            let body = en.instantiate(w, x)?;
+            en.telescope_signature(body, k + 1)
+        })?;
+        sig.argument_props |= rest.argument_props;
+        sig.known |= rest.known;
+        sig.proofs |= rest.proofs;
+        Ok(sig)
     }
 
     fn conv_pis(&mut self, x: V, y: V) -> Result<bool> {
@@ -2619,6 +2709,7 @@ impl<'a> Engine<'a> {
     /// The term a value denotes at the current binder depth.
     pub fn quote(&mut self, v: V) -> Result<Expr> {
         self.guarded(|en| match en.val(v) {
+            Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => Ok(en.t.node(Node::Sort(l))),
             Val::Nat(i) => Ok(en.t.node(Node::Nat(en.s.nats[i as usize].clone()))),
             Val::Str(e) => Ok(e),
