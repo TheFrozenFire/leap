@@ -120,7 +120,7 @@ impl Environment {
         } else {
             format!("{}.{part}", self.names[pre as usize])
         };
-        let n = self.names.len() as Name;
+        let n = Name::try_from(self.names.len()).expect("name arena exhausted its index type");
         self.names.push(display.clone());
         self.name_map.insert(display, n);
         self.name_keys.push(key.clone());
@@ -156,6 +156,14 @@ impl Environment {
                 NameKey::Str(pre, _) | NameKey::Num(pre, _) => n = *pre,
                 NameKey::Root => return false,
             }
+        }
+    }
+    pub fn same_name(&self, n: Name, other: &Self, m: Name) -> bool {
+        match (&self.name_keys[n as usize], &other.name_keys[m as usize]) {
+            (NameKey::Root, NameKey::Root) => true,
+            (NameKey::Str(p, a), NameKey::Str(q, b)) => a == b && self.same_name(*p, other, *q),
+            (NameKey::Num(p, a), NameKey::Num(q, b)) => a == b && self.same_name(*p, other, *q),
+            _ => false,
         }
     }
     pub fn get(&self, n: Name) -> crate::check::Result<Arc<Decl>> {

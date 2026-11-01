@@ -131,10 +131,16 @@ impl Input {
             }
             line_no += 1;
             let result = (|| {
+                crate::json_guard::check(&line)?;
                 let v: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
                 if line_no == 1 {
+                    if v.as_object().is_none_or(|object| object.len() != 1) {
+                        return Err("initial record must contain only metadata".into());
+                    }
                     let version = string(field(field(field(&v, "meta")?, "format")?, "version")?)?;
-                    if !version.starts_with("3.1.") {
+                    if !version.strip_prefix("3.1.").is_some_and(|patch| {
+                        !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit())
+                    }) {
                         return Err("unsupported export format".into());
                     }
                     Ok(())
@@ -362,6 +368,15 @@ impl Input {
                 continue;
             }
             match self.t.nodes[e as usize] {
+                Node::Nat(_) => self.literal_dependencies(&["Nat", "Nat.zero", "Nat.succ"])?,
+                Node::Str(_) => self.literal_dependencies(&[
+                    "String",
+                    "String.ofList",
+                    "Char",
+                    "Char.ofNat",
+                    "List.nil",
+                    "List.cons",
+                ])?,
                 Node::Const(n, _) => {
                     self.env.get(n)?;
                 }
@@ -384,12 +399,23 @@ impl Input {
         }
         Ok(())
     }
+    fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
+        for name in names {
+            let n = self
+                .env
+                .name_map
+                .get(*name)
+                .ok_or_else(|| format!("missing literal support: {name}"))?;
+            self.env.get(*n)?;
+        }
+        Ok(())
+    }
     fn flush(&mut self) -> Result<()> {
         if self.jobs.is_empty() {
             return Ok(());
         }
         let jobs = std::mem::take(&mut self.jobs);
-        let workers = self.threads.min(jobs.len());
+        let workers = crate::verified_driver::workers(self.threads, jobs.len());
         let next = std::sync::atomic::AtomicUsize::new(0);
         let forks = (0..workers).map(|_| self.t.fork()).collect::<Vec<_>>();
         std::thread::scope(|scope| -> Result<()> {
@@ -418,14 +444,12 @@ impl Input {
                         .map_err(|e| e.to_string())?,
                 );
             }
-            let mut result = Ok(());
+            let mut result = crate::verified_driver::Results::default();
             for h in handles {
                 let r = h.join().unwrap_or_else(|_| Err("worker panic".into()));
-                if result.is_ok() {
-                    result = r;
-                }
+                result.add(r);
             }
-            result
+            crate::verified_driver::Results::finish(result)
         })
     }
     fn binder(&self, a: &Value, lam: bool) -> Result<Node> {
@@ -449,6 +473,7 @@ struct Job {
 }
 fn check_job(t: &mut Terms, env: &Environment, job: &Job) -> Result<()> {
     let d = &job.decl;
+    crate::builtins::validate(t, env, d)?;
     let mut ck = Checker::new(t, env, d.params.clone());
     let tt = ck.infer(d.ty, true)?;
     let tl = ck.sort(tt)?;
@@ -472,13 +497,113 @@ fn check_job(t: &mut Terms, env: &Environment, job: &Job) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_records_preserve_all_written_keys() {
+        let metadata = "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n";
+        let bad = [
+            include_str!("../verification/driver-cases/duplicate-record.ndjson").to_owned(),
+            include_str!("../verification/driver-cases/duplicate-escaped-record.ndjson").to_owned(),
+            "{\"meta\":{\"format\":{\"version\":\"3.1.bad\",\"version\":\"3.1.0\"}}}\n".to_owned(),
+            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"😀\":0,\"\\ud83d\\ude00\":1}}\n"
+                .to_owned(),
+            format!(
+                "{metadata}{{\"in\":{{\"$serde_json::private::Number\":\"1\"}},\"str\":{{\"pre\":0,\"str\":\"A\"}}}}\n"
+            ),
+        ];
+        for source in bad {
+            assert!(Input::new(16).read(source.as_bytes()).is_err());
+        }
+        for source in [
+            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"left\":{\"shared\":0},\"right\":{\"shared\":1}}}\n".to_owned(),
+            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"text\":\"{\\\"x\\\":1,\\\"x\\\":2}\"}}\n".to_owned(),
+            format!("{metadata}{{\"in\":1,\"str\":{{\"pre\":0,\"str\":\"$serde_json::private::Number\"}}}}\n"),
+        ] {assert!(Input::new(16).read(source.as_bytes()).is_ok());}
+    }
+
+    #[test]
+    fn let_annotations_are_checked_even_when_unused() {
+        for (source, valid) in [
+            (
+                include_str!("../verification/typing-cases/bad-let-annotation.ndjson"),
+                false,
+            ),
+            (
+                include_str!("../verification/typing-cases/good-let-annotation.ndjson"),
+                true,
+            ),
+        ] {
+            for threads in [1, 16] {
+                assert_eq!(Input::new(threads).read(source.as_bytes()).is_ok(), valid);
+            }
+        }
+    }
+
+    #[test]
+    fn counterexamples_have_no_accepted_set_theoretic_model() {
+        for threads in [1, 2, 16, 256] {
+            for source in [
+                include_str!("../verification/counterexamples/arithmetic-false.ndjson"),
+                include_str!("../verification/counterexamples/universe-membership.ndjson"),
+                include_str!("../verification/counterexamples/nat-false.ndjson"),
+                include_str!("../verification/counterexamples/false-constructor.ndjson"),
+                include_str!("../verification/counterexamples/string-false.ndjson"),
+                include_str!("../verification/counterexamples/string-wrong-constructor.ndjson"),
+            ] {
+                assert!(Input::new(threads).read(source.as_bytes()).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn excluded_axioms_are_still_accepted() {
+        for source in [
+            include_str!("../verification/counterexamples/axiom-false.ndjson"),
+            include_str!("../verification/counterexamples/sorry-axiom.ndjson"),
+        ] {
+            for threads in [1, 2, 16] {
+                Input::new(threads).read(source.as_bytes()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn custom_nat_definition_uses_its_supplied_computation_rules() {
+        let source = include_str!("../verification/counterexamples/arithmetic-ordinary.ndjson");
+        for threads in [1, 2, 16] {
+            Input::new(threads).read(source.as_bytes()).unwrap();
+        }
+    }
+    #[test]
+    fn literal_constructor_typing_accepts_valid_custom_string_definitions() {
+        let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
+        for threads in [1, 2, 16] {
+            Input::new(threads).read(source.as_bytes()).unwrap();
+        }
+    }
+    #[test]
+    fn long_string_constructor_inference_uses_checked_tail_results() {
+        let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
+        let mut generated = String::new();
+        for line in source.lines() {
+            let mut record: Value = serde_json::from_str(line).unwrap();
+            if let Some(value) = record.get_mut("strVal") {
+                *value = Value::String("a".repeat(20_000));
+            }
+            generated.push_str(&serde_json::to_string(&record).unwrap());
+            generated.push('\n');
+        }
+        Input::new(2).read(generated.as_bytes()).unwrap();
+    }
     #[test]
     fn indices_and_numeric_name_components_are_unbounded_naturals() {
         let source = r#"{"meta":{"format":{"version":"3.1.0"}}}
 {"in":184467440737095516160,"str":{"pre":0,"str":"test"}}
 {"in":2,"num":{"pre":184467440737095516160,"i":340282366920938463463374607431768211456}}
 {"ie":184467440737095516161,"sort":0}
-{"axiom":{"name":2,"levelParams":[],"type":184467440737095516161,"isUnsafe":false}}
+{"il":1,"succ":0}
+{"ie":1,"sort":1}
+{"def":{"name":2,"levelParams":[],"type":1,"value":184467440737095516161,"hints":"abbrev","safety":"safe","all":[2]}}
 "#;
         let mut input = Input::new(1);
         input.read(source.as_bytes()).unwrap();

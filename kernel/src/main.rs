@@ -1,12 +1,43 @@
+#[macro_use]
+mod verified_macros;
+#[macro_use]
+mod verified_engine_macros;
 mod arena;
+mod builtins;
 mod check;
+#[cfg(feature = "diagnostic")]
+mod diagnostic;
 mod env;
 mod error;
+mod error_ast;
+mod expr_ast;
 mod inductive;
+mod json_guard;
+mod level_ast;
+#[cfg(test)]
+mod model_tests;
+mod native;
 mod parse;
 mod quotient;
+mod scope_backend;
+mod scope_store;
 mod term;
 mod universe;
+mod verified_arena;
+mod verified_cache;
+mod verified_driver;
+mod verified_interner;
+mod verified_leaf_scope;
+mod verified_level;
+mod verified_level_scope;
+mod verified_level_store;
+mod verified_level_subst;
+mod verified_metadata;
+mod verified_node_eq;
+mod verified_scope;
+mod verified_scope_engine;
+mod verified_shift;
+mod verified_universe;
 fn main() {
     let threads = match std::env::var("KERNEL_THREADS") {
         Ok(v) => match v.parse::<usize>() {
@@ -24,19 +55,19 @@ fn main() {
             let mut input = parse::Input::new(threads);
             let stdin = std::io::stdin();
             let r = input.read(std::io::BufReader::with_capacity(1024 * 1024, stdin.lock()));
+            let status = verified_driver::status(r.as_ref().err());
             match r {
                 Ok(()) => {
                     eprintln!(
                         "checked {} declaration groups ({} threads configured)",
                         input.count, threads
                     );
-                    0
                 }
                 Err(e) => {
                     eprintln!("{e}");
-                    e.exit_code()
                 }
             }
+            status
         });
     let result = match worker {
         Ok(worker) => worker.join(),

@@ -1,0 +1,373 @@
+//! Structural authorization of arithmetic shortcuts against pinned definitions.
+//! The reference is data from the supplied Init export. It is not another
+//! checker, an executable oracle, a list of accepted input hashes, or an axiom.
+use crate::{
+    env::{Decl, Environment, Hints, Kind, Rule},
+    parse::{Input, array, field, flag, string, uint},
+    term::*,
+};
+#[cfg(test)]
+use num_bigint::BigUint;
+#[cfg(test)]
+use num_traits::Zero;
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::Value;
+use std::sync::OnceLock;
+
+pub use crate::verified_shift::shift_right;
+
+struct Reference {
+    input: Input,
+    declarations: FxHashMap<Name, Decl>,
+    group: FxHashMap<Name, Vec<Name>>,
+}
+
+impl Reference {
+    fn load() -> Self {
+        let mut input = Input::new(1);
+        let mut declarations = FxHashMap::default();
+        let mut group = FxHashMap::default();
+        for line in include_str!("nat_reference.ndjson").lines() {
+            let v: Value = serde_json::from_str(line).expect("invalid built-in reference JSON");
+            if v.get("meta").is_some() {
+                continue;
+            }
+            if ["in", "il", "ie"].iter().any(|k| v.get(k).is_some()) {
+                input.record(&v).expect("invalid built-in reference term");
+                continue;
+            }
+            let mut members = Vec::new();
+            if let Some(v) = v.get("inductive") {
+                for d in array(field(v, "types").unwrap()).unwrap() {
+                    let d = input
+                        .base_decl(
+                            d,
+                            Kind::Inductive {
+                                params: uint(d, "numParams").unwrap(),
+                                indices: uint(d, "numIndices").unwrap(),
+                                ctors: input.names(field(d, "ctors").unwrap()).unwrap(),
+                                recursive: flag(d, "isRec").unwrap(),
+                                all: input.names(field(d, "all").unwrap()).unwrap(),
+                            },
+                        )
+                        .unwrap();
+                    members.push(d.name);
+                    declarations.insert(d.name, d);
+                }
+                for d in array(field(v, "ctors").unwrap()).unwrap() {
+                    let d = input
+                        .base_decl(
+                            d,
+                            Kind::Constructor {
+                                induct: input.name(field(d, "induct").unwrap()).unwrap(),
+                                params: uint(d, "numParams").unwrap(),
+                                fields: uint(d, "numFields").unwrap(),
+                            },
+                        )
+                        .unwrap();
+                    members.push(d.name);
+                    declarations.insert(d.name, d);
+                }
+                for d in array(field(v, "recs").unwrap()).unwrap() {
+                    let rules = array(field(d, "rules").unwrap())
+                        .unwrap()
+                        .iter()
+                        .map(|r| Rule {
+                            ctor: input.name(field(r, "ctor").unwrap()).unwrap(),
+                            nfields: uint(r, "nfields").unwrap(),
+                            rhs: input.expr(field(r, "rhs").unwrap()).unwrap(),
+                        })
+                        .collect();
+                    let d = input
+                        .base_decl(
+                            d,
+                            Kind::Recursor {
+                                params: uint(d, "numParams").unwrap(),
+                                indices: uint(d, "numIndices").unwrap(),
+                                motives: uint(d, "numMotives").unwrap(),
+                                minors: uint(d, "numMinors").unwrap(),
+                                rules,
+                                k: flag(d, "k").unwrap(),
+                                induct: 0,
+                            },
+                        )
+                        .unwrap();
+                    members.push(d.name);
+                    declarations.insert(d.name, d);
+                }
+            } else {
+                let (key, v) = v.as_object().unwrap().iter().next().unwrap();
+                let kind = match key.as_str() {
+                    "def" => Kind::Definition {
+                        value: input.expr(field(v, "value").unwrap()).unwrap(),
+                        hints: Hints::Opaque,
+                    },
+                    "axiom" => Kind::Axiom,
+                    "thm" | "opaque" => Kind::Opaque,
+                    "quot" => Kind::Quot(string(field(v, "kind").unwrap()).unwrap().into()),
+                    _ => panic!("unknown reference declaration"),
+                };
+                let d = input.base_decl(v, kind).unwrap();
+                members.push(d.name);
+                declarations.insert(d.name, d);
+            }
+            for &n in &members {
+                group.insert(n, members.clone());
+            }
+        }
+        Self {
+            input,
+            declarations,
+            group,
+        }
+    }
+}
+
+struct Match<'a> {
+    actual: &'a Terms,
+    env: &'a Environment,
+    reference: &'a Reference,
+    dependencies: Vec<Name>,
+    expressions: FxHashSet<(Expr, Expr)>,
+    levels: FxHashSet<(Level, Level)>,
+    params: &'a [Name],
+    reference_params: &'a [Name],
+}
+impl Match<'_> {
+    fn name(&self, actual: Name, expected: Name) -> bool {
+        self.env
+            .same_name(actual, &self.reference.input.env, expected)
+    }
+    fn level(&mut self, actual: Level, expected: Level) -> bool {
+        if !self.levels.insert((actual, expected)) {
+            return true;
+        }
+        match (
+            &self.actual.levels[actual as usize],
+            &self.reference.input.t.levels[expected as usize],
+        ) {
+            (Univ::Zero, Univ::Zero) => true,
+            (Univ::Param(a), Univ::Param(b)) => {
+                match (
+                    self.params.iter().position(|p| p == a),
+                    self.reference_params.iter().position(|p| p == b),
+                ) {
+                    (Some(i), Some(j)) => i == j,
+                    (None, None) => self.name(*a, *b),
+                    _ => false,
+                }
+            }
+            (Univ::Succ(a), Univ::Succ(b)) => self.level(*a, *b),
+            (Univ::Max(a, b), Univ::Max(c, d)) | (Univ::IMax(a, b), Univ::IMax(c, d)) => {
+                self.level(*a, *c) && self.level(*b, *d)
+            }
+            _ => false,
+        }
+    }
+    fn expr(&mut self, actual: Expr, expected: Expr) -> bool {
+        if !self.expressions.insert((actual, expected)) {
+            return true;
+        }
+        match (
+            &self.actual.nodes[actual as usize],
+            &self.reference.input.t.nodes[expected as usize],
+        ) {
+            (Node::Bound(a), Node::Bound(b)) => a == b,
+            (Node::Sort(a), Node::Sort(b)) => self.level(*a, *b),
+            (Node::Const(a, us), Node::Const(b, vs)) => {
+                self.dependencies.push(*b);
+                self.name(*a, *b)
+                    && us.len() == vs.len()
+                    && us.iter().zip(vs.iter()).all(|(&u, &v)| self.level(u, v))
+            }
+            (Node::App(a, b), Node::App(c, d))
+            | (Node::Pi(a, b), Node::Pi(c, d))
+            | (Node::Lam(a, b), Node::Lam(c, d)) => self.expr(*a, *c) && self.expr(*b, *d),
+            (Node::Let(a, b, c), Node::Let(d, e, f)) => {
+                self.expr(*a, *d) && self.expr(*b, *e) && self.expr(*c, *f)
+            }
+            (Node::Proj(a, i, x), Node::Proj(b, j, y)) => {
+                self.dependencies.push(*b);
+                self.name(*a, *b) && i == j && self.expr(*x, *y)
+            }
+            (Node::Nat(a), Node::Nat(b)) => {
+                if let Some(&n) = self.reference.input.env.name_map.get("Nat") {
+                    self.dependencies.push(n);
+                }
+                a == b
+            }
+            (Node::Str(a), Node::Str(b)) => a == b,
+            _ => false,
+        }
+    }
+    fn names(&mut self, a: &[Name], b: &[Name]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| self.name(a, b))
+    }
+    fn kind(&mut self, a: &Kind, b: &Kind) -> bool {
+        match (a, b) {
+            (Kind::Definition { value: a, .. }, Kind::Definition { value: b, .. }) => {
+                self.expr(*a, *b)
+            }
+            (Kind::Axiom, Kind::Axiom) | (Kind::Opaque, Kind::Opaque) => true,
+            (
+                Kind::Inductive {
+                    params: ap,
+                    indices: ai,
+                    ctors: ac,
+                    recursive: ar,
+                    all: aa,
+                },
+                Kind::Inductive {
+                    params: bp,
+                    indices: bi,
+                    ctors: bc,
+                    recursive: br,
+                    all: ba,
+                },
+            ) => ap == bp && ai == bi && ar == br && self.names(ac, bc) && self.names(aa, ba),
+            (
+                Kind::Constructor {
+                    induct: a,
+                    params: ap,
+                    fields: af,
+                },
+                Kind::Constructor {
+                    induct: b,
+                    params: bp,
+                    fields: bf,
+                },
+            ) => self.name(*a, *b) && ap == bp && af == bf,
+            (
+                Kind::Recursor {
+                    params: ap,
+                    indices: ai,
+                    motives: am,
+                    minors: an,
+                    rules: ar,
+                    k: ak,
+                    ..
+                },
+                Kind::Recursor {
+                    params: bp,
+                    indices: bi,
+                    motives: bm,
+                    minors: bn,
+                    rules: br,
+                    k: bk,
+                    ..
+                },
+            ) => {
+                (ap, ai, am, an, ak) == (bp, bi, bm, bn, bk)
+                    && ar.len() == br.len()
+                    && ar.iter().zip(br).all(|(a, b)| {
+                        self.name(a.ctor, b.ctor)
+                            && a.nfields == b.nfields
+                            && self.expr(a.rhs, b.rhs)
+                    })
+            }
+            (Kind::Quot(a), Kind::Quot(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+pub fn authorized(t: &Terms, env: &Environment, name: Name) -> bool {
+    static REFERENCE: OnceLock<Reference> = OnceLock::new();
+    let reference = REFERENCE.get_or_init(Reference::load);
+    let Some(&root) = reference.input.env.name_map.get(&env.names[name as usize]) else {
+        return false;
+    };
+    let mut todo = vec![root];
+    let mut visited = FxHashSet::default();
+    while let Some(n) = todo.pop() {
+        if !visited.insert(n) {
+            continue;
+        }
+        let Some(expected) = reference.declarations.get(&n) else {
+            return false;
+        };
+        let Some(&actual_name) = env.name_map.get(&reference.input.env.names[n as usize]) else {
+            return false;
+        };
+        let Some(actual) = env.decls.get(&actual_name) else {
+            return false;
+        };
+        if actual.params.len() != expected.params.len() || actual.unsafe_ || actual.partial {
+            return false;
+        }
+        let mut matcher = Match {
+            actual: t,
+            env,
+            reference,
+            dependencies: Vec::new(),
+            expressions: FxHashSet::default(),
+            levels: FxHashSet::default(),
+            params: &actual.params,
+            reference_params: &expected.params,
+        };
+        if !matcher.name(actual_name, n)
+            || !matcher.expr(actual.ty, expected.ty)
+            || !matcher.kind(&actual.kind, &expected.kind)
+        {
+            if std::env::var_os("KERNEL_NATIVE_TRACE").is_some() {
+                eprintln!(
+                    "native package mismatch: {}",
+                    env.names[actual_name as usize]
+                );
+            }
+            return false;
+        }
+        todo.extend(matcher.dependencies);
+        if let Some(group) = reference.group.get(&n) {
+            todo.extend(group);
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn arbitrary_right_shift_uses_word_and_bit_parts() {
+        let value = BigUint::new(vec![0x12345678, 0x9abcdef0, 0x87654321, 1]);
+        // All counts use the same digit algorithm, including nonzero results
+        // and whole-word boundaries.
+        for count in [
+            0usize, 1, 7, 31, 32, 33, 63, 64, 65, 95, 96, 97, 127, 128, 200,
+        ] {
+            assert_eq!(shift_right(value.clone(), &count.into()), &value >> count);
+        }
+        let huge = BigUint::from(1u32) << 128usize;
+        assert_eq!(shift_right(value, &huge), BigUint::zero());
+    }
+    #[test]
+    fn pinned_arithmetic_package_authorizes_its_operations() {
+        let mut input = Input::new(1);
+        let source = if let Ok(path) = std::env::var("KERNEL_REFERENCE_EXPORT") {
+            std::fs::read(path).unwrap()
+        } else {
+            include_bytes!("nat_reference.ndjson").to_vec()
+        };
+        input.read(&source[..]).unwrap();
+        for operation in [
+            "add",
+            "sub",
+            "mul",
+            "pow",
+            "div",
+            "mod",
+            "gcd",
+            "beq",
+            "ble",
+            "land",
+            "lor",
+            "xor",
+            "shiftLeft",
+            "shiftRight",
+        ] {
+            let name = input.env.name_map[&format!("Nat.{operation}")];
+            assert!(authorized(&input.t, &input.env, name), "Nat.{operation}");
+        }
+    }
+}

@@ -312,7 +312,12 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     {
         return Err("recursion metadata mismatch".into());
     }
-    verify_recs(input, &recs, &generated, &names)
+    verify_recs(input, &recs, &generated, &names)?;
+    for name in used {
+        let declaration = input.env.get(name)?;
+        crate::builtins::validate(&mut input.t, &input.env, &declaration)?;
+    }
+    Ok(())
 }
 fn generate(
     input: &mut Input,

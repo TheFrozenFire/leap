@@ -6,6 +6,13 @@ rust-version = "1.88"
 license = "Apache-2.0"
 description = "Independent checker for Lean 4 declaration exports"
 
+[features]
+diagnostic = []
+
+[lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus)'] }
+
 [dependencies]
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 num-bigint = "0.4"
@@ -16,3 +23,4 @@ rustc-hash = "2"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+overflow-checks = true

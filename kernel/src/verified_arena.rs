@@ -1,0 +1,137 @@
+//! Sequence contracts for the actual immutable-prefix/private-suffix arena.
+// Explicit branches keep mutable-borrow contracts local. Verus currently
+// rejects let chains and need not reason through Option::map's closure here.
+#![allow(clippy::collapsible_if, clippy::manual_map)]
+use std::sync::Arc;
+#[cfg(verus)]
+use vstd::prelude::*;
+
+verified_items! {
+    pub struct Arena<T> {
+        base: Arc<Vec<T>>,
+        tail: Vec<T>,
+    }
+}
+
+#[cfg(verus)]
+verus! {
+    impl<T> View for Arena<T> {
+        type V = Seq<T>;
+        closed spec fn view(&self) -> Seq<T> { self.base@ + self.tail@ }
+    }
+    impl<T> Arena<T> {
+        pub closed spec fn wf(&self) -> bool { self@.len() <= usize::MAX }
+        pub closed spec fn frozen(&self) -> bool { self.tail.len() == 0 }
+    }
+    impl<T> vstd::std_specs::core::IndexSpecImpl<usize> for Arena<T> {
+        open spec fn index_req(&self,i:&usize) -> bool { *i < self@.len() }
+    }
+}
+
+verified_impl! {
+    [impl<T> Default for Arena<T>] {
+        fn default() -> (result: Self)
+        [ ensures result.wf(), result@.len() == 0, ]
+        { Self { base: Arc::new(Vec::new()), tail: Vec::new() } }
+    }
+}
+
+verified_impl! {
+    [impl<T> Arena<T>] {
+        pub fn len(&self) -> (result: usize)
+        [ requires self.wf(), ensures result == self@.len(), ]
+        { self.base.len() + self.tail.len() }
+
+        pub fn push(&mut self, value: T) -> (result: ())
+        [ requires self.wf(), self@.len() < usize::MAX,
+          ensures final(self).wf(), final(self)@ == old(self)@.push(value), ]
+        {
+            if self.tail.is_empty() {
+                if let Some(base) = Arc::get_mut(&mut self.base) {
+                    base.push(value);
+                    return;
+                }
+            }
+            self.tail.push(value);
+        }
+
+        pub fn truncate(&mut self, n: usize) -> (result: bool)
+        [ requires self.wf(),
+          ensures final(self).wf(),
+              result ==> final(self)@ == old(self)@.take(
+                  if n < old(self)@.len() { n as int } else { old(self)@.len() as int }),
+              !result ==> final(self)@ == old(self)@, ]
+        {
+            if n >= self.base.len() {
+                self.tail.truncate(n - self.base.len());
+                true
+            } else if !self.tail.is_empty() {
+                false
+            } else if let Some(base) = Arc::get_mut(&mut self.base) {
+                base.truncate(n);
+                true
+            } else {
+                false
+            }
+        }
+
+        pub fn drain_from(&mut self, n: usize) -> (result: Option<Vec<T>>)
+        [ requires self.wf(), n <= self@.len(),
+          ensures final(self).wf(), match result {
+              Some(removed) => final(self)@ == old(self)@.take(n as int)
+                  && removed@ == old(self)@.skip(n as int),
+              None => final(self)@ == old(self)@,
+          }, ]
+        {
+            if n >= self.base.len() {
+                Some(self.tail.split_off(n - self.base.len()))
+            } else if !self.tail.is_empty() {
+                None
+            } else if let Some(base) = Arc::get_mut(&mut self.base) {
+                Some(base.split_off(n))
+            } else {
+                None
+            }
+        }
+
+        pub fn fork(&self) -> (result: Self)
+        [ requires self.wf(), self.frozen(),
+          ensures result.wf(), result@ == self@, ]
+        {
+            assert!(self.tail.is_empty());
+            Self { base: self.base.clone(), tail: Vec::new() }
+        }
+
+        pub fn get(&self, i: usize) -> (result: &T)
+        [ requires i < self@.len(),
+          ensures *result == self@[i as int], ]
+        {
+            if i < self.base.len() { &self.base[i] }
+            else { &self.tail[i - self.base.len()] }
+        }
+
+        pub fn try_get(&self, i: usize) -> (result: Option<&T>)
+        [ ensures match result {
+            Some(value) => i < self@.len() && *value == self@[i as int],
+            None => i >= self@.len(),
+          }, ]
+        {
+            if i < self.base.len() {
+                Some(&self.base[i])
+            } else if i - self.base.len() < self.tail.len() {
+                Some(&self.tail[i - self.base.len()])
+            } else {
+                None
+            }
+        }
+    }
+}
+
+verified_impl! {
+    [impl<T> std::ops::Index<usize> for Arena<T>] {
+        type Output = T;
+        fn index(&self, i: usize) -> (result: &Self::Output)
+        [ ensures *result == self@[i as int], ]
+        { self.get(i) }
+    }
+}

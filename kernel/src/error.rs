@@ -1,21 +1,11 @@
 use std::fmt;
 
-#[derive(Debug)]
-pub enum Error {
-    Invalid(String),
-    Unsupported(String),
-}
+pub use crate::error_ast::Error;
 impl Error {
     pub fn context(self, prefix: &str) -> Self {
         match self {
             Self::Invalid(message) => Self::Invalid(format!("{prefix}: {message}")),
             Self::Unsupported(message) => Self::Unsupported(format!("{prefix}: {message}")),
-        }
-    }
-    pub fn exit_code(&self) -> i32 {
-        match self {
-            Self::Invalid(_) => 1,
-            Self::Unsupported(_) => 2,
         }
     }
 }

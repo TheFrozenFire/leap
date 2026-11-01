@@ -19,6 +19,7 @@ pub struct Checker<'a> {
     active: FxHashSet<(Expr, Expr, bool)>,
     eager: bool,
     normalizing: FxHashSet<Expr>,
+    native: FxHashMap<Name, bool>,
 }
 impl<'a> Checker<'a> {
     pub fn new(t: &'a mut Terms, env: &'a Environment, params: Vec<Name>) -> Self {
@@ -37,6 +38,7 @@ impl<'a> Checker<'a> {
             active: FxHashSet::default(),
             eager: false,
             normalizing: FxHashSet::default(),
+            native: FxHashMap::default(),
         }
     }
     pub fn show(&self, e: Expr, depth: usize) -> String {
@@ -59,7 +61,7 @@ impl<'a> Checker<'a> {
         }
     }
     pub fn local(&mut self, ty: Expr, val: Option<Expr>) -> Expr {
-        let i = self.locals.len() as u32;
+        let i = u32::try_from(self.locals.len()).expect("local context exhausted its index type");
         self.locals.push((ty, val));
         self.t.node(Node::Free(i))
     }
@@ -100,6 +102,8 @@ impl<'a> Checker<'a> {
         Ok(matches!(self.t.nodes[ty as usize],Node::Sort(l) if self.t.level_eq(l,0)))
     }
     pub fn infer(&mut self, e: Expr, check: bool) -> Result<Expr> {
+        #[cfg(feature = "diagnostic")]
+        let _guard = crate::diagnostic::enter("infer", e);
         if self.t.loose[e as usize] > 0 {
             return Err("loose bound variable".into());
         }
@@ -196,7 +200,15 @@ impl<'a> Checker<'a> {
             }
             Node::Proj(n, i, s) => self.infer_proj(n, i, s, check)?,
             Node::Nat(_) => self.named_const("Nat", &[])?,
-            Node::Str(_) => self.named_const("String", &[])?,
+            Node::Str(_) => {
+                let constructor = self.string_constructor(e, check)?;
+                let actual = self.infer(constructor, check)?;
+                let expected = self.named_const("String", &[])?;
+                if check && !self.defeq(actual, expected)? {
+                    return Err("String literal constructor form does not have type String".into());
+                }
+                expected
+            }
         };
         self.infer.insert((e, check), r);
         Ok(r)
@@ -259,6 +271,8 @@ impl<'a> Checker<'a> {
         Ok(r)
     }
     pub fn whnf(&mut self, e: Expr) -> Result<Expr> {
+        #[cfg(feature = "diagnostic")]
+        let _guard = crate::diagnostic::enter("whnf", e);
         if let Some(&r) = self.whnf.get(&e) {
             return Ok(r);
         }
@@ -443,8 +457,39 @@ impl<'a> Checker<'a> {
             if let Node::Const(c, _) = self.t.nodes[cf as usize]
                 && let Some(rule) = rules.iter().find(|r| r.ctor == c)
             {
-                if ca.len() < rule.nfields {
+                let constructor_decl = self.env.get(c)?;
+                let Kind::Constructor {
+                    params: ctor_params,
+                    fields,
+                    ..
+                } = constructor_decl.kind
+                else {
                     return Ok(None);
+                };
+                if fields != rule.nfields || ca.len() != ctor_params + fields {
+                    return Ok(None);
+                }
+                // A proposition's proofs all denote the same element. Normalizing
+                // a proof therefore does not, by itself, identify its constructor
+                // parameters or indices. Establish that the constructor really
+                // inhabits the recursor's major premise before using its fields.
+                // A universe parameter can be zero, so testing `is_prop` alone
+                // would miss polymorphic families. Read the expected premise's
+                // universe: normalization of a proof need not retain the
+                // constructor's original parameters or universe arguments.
+                if !*k {
+                    let expected = self.major_premise(&d, &us, &args[..major])?;
+                    let major_sort = self.infer(expected, false)?;
+                    let major_level = self.sort(major_sort)?;
+                    if !self.t.positive(major_level) {
+                        let constructor = self.t.apps(cf, &ca);
+                        let actual = self.infer(constructor, true)?;
+                        if !self.same_family_instance(actual, expected)? {
+                            return Err(
+                                "recursor constructor does not inhabit the major premise".into()
+                            );
+                        }
+                    }
                 }
                 let rhs = self.t.instantiate_levels(rule.rhs, &d.params, &us);
                 let rhs = self.t.apps(rhs, &args[..params + motives + minors]);
@@ -466,6 +511,15 @@ impl<'a> Checker<'a> {
                     && self.env.names[c as usize] == "Quot.mk"
                     && ma.len() == 3
                 {
+                    if !self.t.positive(us[0]) {
+                        let expected = self.major_premise(&d, &us, &args[..major])?;
+                        let actual = self.infer(m, true)?;
+                        if !self.same_family_instance(actual, expected)? {
+                            return Err(
+                                "quotient constructor does not inhabit the major premise".into()
+                            );
+                        }
+                    }
                     let v = self.t.app(args[fun], ma[2]);
                     return Ok(Some(self.t.apps(v, &args[major + 1..])));
                 }
@@ -473,6 +527,55 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         Ok(None)
+    }
+
+    // Keep the family, universe instances, parameters and indices as explicit
+    // premises. Equality of two proposition-valued types alone does not identify
+    // the constructor parameters needed to justify using its fields.
+    fn same_family_instance(&mut self, actual: Expr, expected: Expr) -> Result<bool> {
+        let actual = self.whnf(actual)?;
+        let expected = self.whnf(expected)?;
+        let (af, aa) = self.t.spine(actual);
+        let (ef, ea) = self.t.spine(expected);
+        let (Node::Const(an, au), Node::Const(en, eu)) = (
+            self.t.nodes[af as usize].clone(),
+            self.t.nodes[ef as usize].clone(),
+        ) else {
+            return Ok(false);
+        };
+        if an != en || au.len() != eu.len() || aa.len() != ea.len() {
+            return Ok(false);
+        }
+        if !au
+            .iter()
+            .zip(eu.iter())
+            .all(|(&a, &e)| self.t.level_eq(a, e))
+        {
+            return Ok(false);
+        }
+        for (&a, &e) in aa.iter().zip(&ea) {
+            if !self.defeq(a, e)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn major_premise(
+        &mut self,
+        declaration: &Decl,
+        levels: &[Level],
+        prefix: &[Expr],
+    ) -> Result<Expr> {
+        let mut ty = self
+            .t
+            .instantiate_levels(declaration.ty, &declaration.params, levels);
+        for &argument in prefix {
+            let (_, body) = self.pi(ty)?;
+            ty = self.t.subst(body, argument);
+        }
+        let (expected, _) = self.pi(ty)?;
+        Ok(expected)
     }
     fn reduce_nat(&mut self, e: Expr) -> Result<Option<Expr>> {
         let (f, args) = self.t.spine(e);
@@ -515,6 +618,20 @@ impl<'a> Checker<'a> {
                 | "shiftLeft"
                 | "shiftRight"
         ) {
+            return Ok(None);
+        }
+        // Binary arithmetic is an optimization of the supplied definitions,
+        // not an additional equation authorized by their names. When their
+        // transitive defining packages differ from the pinned copies, use
+        // ordinary delta/iota reduction instead.
+        let authorized = if let Some(&yes) = self.native.get(&n) {
+            yes
+        } else {
+            let yes = crate::native::authorized(self.t, self.env, n);
+            self.native.insert(n, yes);
+            yes
+        };
+        if !authorized {
             return Ok(None);
         }
         let Some(a) = self.nat_value(args[0])? else {
@@ -565,13 +682,7 @@ impl<'a> Checker<'a> {
                     a << b.to_u32().ok_or("shift too large")?
                 }
             }
-            "shiftRight" => {
-                if let Some(b) = b.to_usize() {
-                    a >> b
-                } else {
-                    BigUint::zero()
-                }
-            }
+            "shiftRight" => crate::native::shift_right(a, &b),
             _ => unreachable!(),
         };
         Ok(Some(self.t.node(Node::Nat(v))))
@@ -602,23 +713,32 @@ impl<'a> Checker<'a> {
         }
     }
     fn expand_string(&mut self, e: Expr) -> Result<Expr> {
+        let constructor = self.string_constructor(e, false)?;
+        self.whnf(constructor)
+    }
+    fn string_constructor(&mut self, e: Expr, check: bool) -> Result<Expr> {
         let Node::Str(s) = self.t.nodes[e as usize].clone() else {
             return Ok(e);
         };
-        let one = self.t.succ(0);
         let char_ty = self.named_const("Char", &[])?;
-        let nil = self.named_const("List.nil", &[one])?;
+        let nil = self.named_const("List.nil", &[0])?;
         let mut list = self.t.app(nil, char_ty);
+        // Check from the tail outward. Each later application finds its tail's
+        // inference result in the ordinary cache, so a long string does not
+        // require a call stack proportional to its length. These are full
+        // inference calls in checking mode, not trusted cache insertions.
+        self.infer(list, check)?;
         for c in s.chars().rev() {
             let cmk = self.named_const("Char.ofNat", &[])?;
             let nat = self.t.node(Node::Nat(BigUint::from(c as u32)));
             let ch = self.t.app(cmk, nat);
-            let cons = self.named_const("List.cons", &[one])?;
+            let cons = self.named_const("List.cons", &[0])?;
             list = self.t.apps(cons, &[char_ty, ch, list]);
+            self.infer(list, check)?;
         }
         let mk = self.named_const("String.ofList", &[])?;
         let s = self.t.app(mk, list);
-        self.whnf(s)
+        Ok(s)
     }
     pub fn nonrec_structure(&self, n: Name) -> Result<bool> {
         Ok(
@@ -738,6 +858,8 @@ impl<'a> Checker<'a> {
         }
     }
     pub fn defeq(&mut self, a: Expr, b: Expr) -> Result<bool> {
+        #[cfg(feature = "diagnostic")]
+        let _guard = crate::diagnostic::enter("defeq", a);
         if a == b {
             return Ok(true);
         }
@@ -774,6 +896,9 @@ impl<'a> Checker<'a> {
             let x = self.local(ad, None);
             let ab = self.t.subst(ab, x);
             let bb = self.t.subst(bb, x);
+            if matches!(self.t.nodes[a as usize], Node::Lam(..)) {
+                return self.compare_lambda_bodies(ab, bb);
+            }
             return self.defeq(ab, bb);
         }
         if let (Node::Sort(u), Node::Sort(v)) =
@@ -916,7 +1041,7 @@ impl<'a> Checker<'a> {
                 let x = self.local(dom, None);
                 let ax = self.t.subst(body, x);
                 let bx = self.t.app(b, x);
-                return self.defeq(ax, bx);
+                return self.compare_lambda_bodies(ax, bx);
             }
             (_, Node::Lam(dom, body)) => {
                 let at = self.infer(a, false)?;
@@ -930,7 +1055,7 @@ impl<'a> Checker<'a> {
                 let x = self.local(dom, None);
                 let bx = self.t.subst(body, x);
                 let ax = self.t.app(a, x);
-                return self.defeq(ax, bx);
+                return self.compare_lambda_bodies(ax, bx);
             }
             (Node::Nat(_), _) => {
                 let a = self.literal_constructor(a)?;
@@ -1000,6 +1125,27 @@ impl<'a> Checker<'a> {
             }
         }
         Ok(false)
+    }
+
+    /// Lambda denotation collapses to the proof element over empty domains.
+    /// A common fully checked body type prevents proof/data comparisons from
+    /// treating this collapse as an extensional equality. For telescopes the
+    /// comparison can be postponed until the innermost lambda pair.
+    fn compare_lambda_bodies(&mut self, a: Expr, b: Expr) -> Result<bool> {
+        if a == b {
+            return Ok(true);
+        }
+        if !matches!(
+            (&self.t.nodes[a as usize], &self.t.nodes[b as usize]),
+            (Node::Lam(..), Node::Lam(..))
+        ) {
+            let at = self.infer(a, true)?;
+            let bt = self.infer(b, true)?;
+            if !self.defeq(at, bt)? {
+                return Ok(false);
+            }
+        }
+        self.defeq(a, b)
     }
 }
 

@@ -1,45 +1,58 @@
+#[path = "scope_adapter.rs"]
+mod scope_adapter;
+
 use crate::arena::{Arena, Interner};
-use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
-use std::sync::Arc;
 
 pub type Expr = u32;
 pub type Level = u32;
 pub type Name = u32;
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub enum Univ {
-    Zero,
-    Param(Name),
-    Succ(Level),
-    Max(Level, Level),
-    IMax(Level, Level),
+pub use crate::level_ast::Univ;
+
+#[cfg(kani)]
+mod symbolic_verification {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(16)]
+    fn substitution_under_one_binder() {
+        let i = u32::from(kani::any::<u16>());
+        let j = u32::from(kani::any::<u16>());
+        kani::assume(i < 4 && j < 4);
+        let mut terms = Terms::new();
+        let sort = terms.node(Node::Sort(0));
+        let variable = terms.node(Node::Bound(i));
+        let body = terms.node(Node::Lam(sort, variable));
+        let value = terms.node(Node::Bound(j));
+        let result = terms.subst(body, value);
+        let expected_index = match i {
+            0 => 0,
+            1 => j + 1,
+            _ => i - 1,
+        };
+        let expected_variable = terms.node(Node::Bound(expected_index));
+        let expected = terms.node(Node::Lam(sort, expected_variable));
+        assert_eq!(result, expected);
+    }
 }
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub enum Node {
-    Bound(u32),
-    Free(u32),
-    Sort(Level),
-    Const(Name, Arc<[Level]>),
-    App(Expr, Expr),
-    Lam(Expr, Expr),
-    Pi(Expr, Expr),
-    Let(Expr, Expr, Expr),
-    Proj(Name, u32, Expr),
-    Nat(BigUint),
-    Str(Arc<str>),
-}
+pub use crate::expr_ast::Node;
 #[derive(Default)]
 pub struct Terms {
-    pub nodes: Arena<Node>,
+    scope: crate::scope_backend::Storage,
     pub levels: Arena<Univ>,
-    node_map: Interner<Node>,
     level_map: Interner<Univ>,
-    pub loose: Arena<u32>,
-    free: Arena<u32>,
-    polymorphic: Arena<bool>,
-    abstract_cache: FxHashMap<(Expr, u32, u32), Expr>,
-    subst_cache: FxHashMap<(Expr, Expr, u32), Expr>,
+}
+impl std::ops::Deref for Terms {
+    type Target = crate::scope_backend::Storage;
+    fn deref(&self) -> &Self::Target {
+        &self.scope
+    }
+}
+impl std::ops::DerefMut for Terms {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.scope
+    }
 }
 impl Terms {
     pub fn new() -> Self {
@@ -52,130 +65,45 @@ impl Terms {
     }
     pub fn fork(&self) -> Self {
         Self {
-            nodes: self.nodes.fork(),
+            scope: self.scope.fork(),
             levels: self.levels.fork(),
-            node_map: self.node_map.fork(),
             level_map: self.level_map.fork(),
-            loose: self.loose.fork(),
-            free: self.free.fork(),
-            polymorphic: self.polymorphic.fork(),
-            abstract_cache: FxHashMap::default(),
-            subst_cache: FxHashMap::default(),
         }
     }
     pub fn checkpoint(&self) -> (usize, usize) {
         (self.nodes.len(), self.levels.len())
     }
     pub fn rewind(&mut self, (nodes, levels): (usize, usize)) {
-        self.subst_cache.clear();
-        self.abstract_cache.clear();
-        for n in self.nodes.drain_from(nodes) {
-            self.node_map.remove(&n);
-        }
-        self.loose.truncate(nodes);
-        self.free.truncate(nodes);
-        self.polymorphic.truncate(nodes);
-        for l in self.levels.drain_from(levels) {
-            self.level_map.remove(&l);
-        }
+        assert!(self.scope.rewind(nodes), "cannot rewind expression storage");
+        assert!(
+            crate::verified_level_store::rewind(&mut self.levels, &mut self.level_map, levels),
+            "cannot rewind universe storage"
+        );
     }
+
     pub fn node(&mut self, n: Node) -> Expr {
-        if let Some(&id) = self.node_map.get(&n) {
-            return id;
-        }
-        let l = match &n {
-            Node::Bound(i) => i.saturating_add(1),
-            Node::App(a, b) => self.loose[*a as usize].max(self.loose[*b as usize]),
-            Node::Pi(a, b) | Node::Lam(a, b) => {
-                self.loose[*a as usize].max(self.loose[*b as usize].saturating_sub(1))
-            }
-            Node::Let(a, b, c) => self.loose[*a as usize]
-                .max(self.loose[*b as usize])
-                .max(self.loose[*c as usize].saturating_sub(1)),
-            Node::Proj(_, _, a) => self.loose[*a as usize],
-            _ => 0,
-        };
-        let free = match &n {
-            Node::Free(i) => i + 1,
-            Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
-                self.free[*a as usize].max(self.free[*b as usize])
-            }
-            Node::Let(a, b, c) => self.free[*a as usize]
-                .max(self.free[*b as usize])
-                .max(self.free[*c as usize]),
-            Node::Proj(_, _, a) => self.free[*a as usize],
-            _ => 0,
-        };
-        fn has_param(t: &Terms, l: Level) -> bool {
-            match t.levels[l as usize] {
-                Univ::Zero => false,
-                Univ::Param(_) => true,
-                Univ::Succ(a) => has_param(t, a),
-                Univ::Max(a, b) | Univ::IMax(a, b) => has_param(t, a) || has_param(t, b),
-            }
-        }
-        let poly = match &n {
-            Node::Sort(l) => has_param(self, *l),
-            Node::Const(_, us) => us.iter().any(|&l| has_param(self, l)),
-            Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
-                self.polymorphic[*a as usize] || self.polymorphic[*b as usize]
-            }
-            Node::Let(a, b, c) => {
-                self.polymorphic[*a as usize]
-                    || self.polymorphic[*b as usize]
-                    || self.polymorphic[*c as usize]
-            }
-            Node::Proj(_, _, a) => self.polymorphic[*a as usize],
-            _ => false,
-        };
-        let id = self.nodes.len() as Expr;
-        self.nodes.push(n.clone());
-        self.loose.push(l);
-        self.free.push(free);
-        self.polymorphic.push(poly);
-        self.node_map.insert(n, id);
-        id
+        self.scope
+            .construct(n, &self.levels)
+            .expect("expression construction exhausted its representation or used an invalid child")
     }
     pub fn level(&mut self, n: Univ) -> Level {
-        if let Some(&id) = self.level_map.get(&n) {
-            return id;
-        }
-        let id = self.levels.len() as Level;
-        self.levels.push(n.clone());
-        self.level_map.insert(n, id);
-        id
+        crate::verified_level_store::intern(&mut self.levels, &mut self.level_map, n)
+            .expect("universe construction exhausted its representation or used an invalid child")
     }
+
     pub fn succ(&mut self, a: Level) -> Level {
         self.level(Univ::Succ(a))
     }
     pub fn max(&mut self, a: Level, b: Level) -> Level {
-        if a == 0 || a == b {
-            return b;
-        }
-        if b == 0 {
-            return a;
-        }
-        self.level(Univ::Max(a, b))
+        crate::verified_level_store::make_max(&mut self.levels, &mut self.level_map, a, b)
+            .expect("universe maximum construction exhausted its representation")
     }
     pub fn imax(&mut self, a: Level, b: Level) -> Level {
-        if b == 0 {
-            return 0;
-        }
-        if a == 0 || a == b {
-            return b;
-        }
-        if self.positive(b) {
-            return self.max(a, b);
-        }
-        self.level(Univ::IMax(a, b))
+        crate::verified_level_store::make_imax(&mut self.levels, &mut self.level_map, a, b)
+            .expect("universe imax construction exhausted its representation")
     }
     pub fn positive(&self, a: Level) -> bool {
-        match self.levels[a as usize] {
-            Univ::Succ(_) => true,
-            Univ::Max(a, b) => self.positive(a) || self.positive(b),
-            Univ::IMax(_, b) => self.positive(b),
-            _ => false,
-        }
+        crate::verified_universe::definitely_positive(&self.levels, a)
     }
     pub fn app(&mut self, f: Expr, a: Expr) -> Expr {
         self.node(Node::App(f, a))
@@ -201,153 +129,18 @@ impl Terms {
     pub fn subst(&mut self, e: Expr, val: Expr) -> Expr {
         self.subst_at(e, val, 0)
     }
-    /// Simultaneous instantiation avoids copying a binder body once per argument.
+    /// Simultaneous instantiation uses the shared verified scope traversal.
     pub fn subst_many(&mut self, e: Expr, values: &[Expr]) -> Expr {
-        fn go(
-            t: &mut Terms,
-            e: Expr,
-            values: &[Expr],
-            depth: u32,
-            cache: &mut FxHashMap<(Expr, u32), Expr>,
-        ) -> Expr {
-            if t.loose[e as usize] <= depth {
-                return e;
-            }
-            if let Some(&r) = cache.get(&(e, depth)) {
-                return r;
-            }
-            let n = match t.nodes[e as usize].clone() {
-                Node::Bound(i) => {
-                    let i = i - depth;
-                    if (i as usize) < values.len() {
-                        return t.shift(values[values.len() - 1 - i as usize], 0, depth);
-                    }
-                    Node::Bound(i + depth - values.len() as u32)
-                }
-                Node::App(a, b) => Node::App(
-                    go(t, a, values, depth, cache),
-                    go(t, b, values, depth, cache),
-                ),
-                Node::Lam(a, b) => Node::Lam(
-                    go(t, a, values, depth, cache),
-                    go(t, b, values, depth + 1, cache),
-                ),
-                Node::Pi(a, b) => Node::Pi(
-                    go(t, a, values, depth, cache),
-                    go(t, b, values, depth + 1, cache),
-                ),
-                Node::Let(a, b, c) => Node::Let(
-                    go(t, a, values, depth, cache),
-                    go(t, b, values, depth, cache),
-                    go(t, c, values, depth + 1, cache),
-                ),
-                Node::Proj(n, i, a) => Node::Proj(n, i, go(t, a, values, depth, cache)),
-                n => n,
-            };
-            let r = t.node(n);
-            cache.insert((e, depth), r);
-            r
-        }
-        if values.len() == 1 {
-            return self.subst(e, values[0]);
-        }
-        go(self, e, values, 0, &mut FxHashMap::default())
+        scope_adapter::many(self, e, values)
     }
     fn subst_at(&mut self, e: Expr, val: Expr, depth: u32) -> Expr {
-        if self.loose[e as usize] <= depth {
-            return e;
-        }
-        if let Some(&r) = self.subst_cache.get(&(e, val, depth)) {
-            return r;
-        }
-        let n = match self.nodes[e as usize].clone() {
-            Node::Bound(i) if i == depth => return self.shift(val, 0, depth),
-            Node::Bound(i) => Node::Bound(i - 1),
-            Node::App(a, b) => {
-                Node::App(self.subst_at(a, val, depth), self.subst_at(b, val, depth))
-            }
-            Node::Pi(a, b) => Node::Pi(
-                self.subst_at(a, val, depth),
-                self.subst_at(b, val, depth + 1),
-            ),
-            Node::Lam(a, b) => Node::Lam(
-                self.subst_at(a, val, depth),
-                self.subst_at(b, val, depth + 1),
-            ),
-            Node::Let(a, b, c) => Node::Let(
-                self.subst_at(a, val, depth),
-                self.subst_at(b, val, depth),
-                self.subst_at(c, val, depth + 1),
-            ),
-            Node::Proj(n, i, a) => Node::Proj(n, i, self.subst_at(a, val, depth)),
-            n => n,
-        };
-        let r = self.node(n);
-        if self.subst_cache.len() > 1_000_000 {
-            self.subst_cache.clear();
-        }
-        self.subst_cache.insert((e, val, depth), r);
-        r
-    }
-    fn shift(&mut self, e: Expr, cutoff: u32, amount: u32) -> Expr {
-        if amount == 0 || self.loose[e as usize] <= cutoff {
-            return e;
-        }
-        let n = match self.nodes[e as usize].clone() {
-            Node::Bound(i) => Node::Bound(i + amount),
-            Node::App(a, b) => {
-                Node::App(self.shift(a, cutoff, amount), self.shift(b, cutoff, amount))
-            }
-            Node::Pi(a, b) => Node::Pi(
-                self.shift(a, cutoff, amount),
-                self.shift(b, cutoff + 1, amount),
-            ),
-            Node::Lam(a, b) => Node::Lam(
-                self.shift(a, cutoff, amount),
-                self.shift(b, cutoff + 1, amount),
-            ),
-            Node::Let(a, b, c) => Node::Let(
-                self.shift(a, cutoff, amount),
-                self.shift(b, cutoff, amount),
-                self.shift(c, cutoff + 1, amount),
-            ),
-            Node::Proj(n, i, a) => Node::Proj(n, i, self.shift(a, cutoff, amount)),
-            n => n,
-        };
-        self.node(n)
+        scope_adapter::single(self, e, val, depth)
     }
     pub fn abstract_free(&mut self, e: Expr, var: u32, depth: u32) -> Expr {
         if self.free[e as usize] <= var {
             return e;
         }
-        if let Some(&r) = self.abstract_cache.get(&(e, var, depth)) {
-            return r;
-        }
-        let n = match self.nodes[e as usize].clone() {
-            Node::Free(i) if i == var => Node::Bound(depth),
-            Node::App(a, b) => Node::App(
-                self.abstract_free(a, var, depth),
-                self.abstract_free(b, var, depth),
-            ),
-            Node::Pi(a, b) => Node::Pi(
-                self.abstract_free(a, var, depth),
-                self.abstract_free(b, var, depth + 1),
-            ),
-            Node::Lam(a, b) => Node::Lam(
-                self.abstract_free(a, var, depth),
-                self.abstract_free(b, var, depth + 1),
-            ),
-            Node::Let(a, b, c) => Node::Let(
-                self.abstract_free(a, var, depth),
-                self.abstract_free(b, var, depth),
-                self.abstract_free(c, var, depth + 1),
-            ),
-            Node::Proj(n, i, a) => Node::Proj(n, i, self.abstract_free(a, var, depth)),
-            n => n,
-        };
-        let r = self.node(n);
-        self.abstract_cache.insert((e, var, depth), r);
-        r
+        scope_adapter::close(self, e, var, depth)
     }
     pub fn instantiate_levels(&mut self, e: Expr, ps: &[Name], us: &[Level]) -> Expr {
         fn go(
@@ -390,24 +183,9 @@ impl Terms {
         }
     }
     pub fn subst_level(&mut self, l: Level, ps: &[Name], us: &[Level]) -> Level {
-        match self.levels[l as usize] {
-            Univ::Zero => 0,
-            Univ::Param(n) => ps.iter().position(|&p| p == n).map_or(l, |i| us[i]),
-            Univ::Succ(a) => {
-                let a = self.subst_level(a, ps, us);
-                self.succ(a)
-            }
-            Univ::Max(a, b) => {
-                let a = self.subst_level(a, ps, us);
-                let b = self.subst_level(b, ps, us);
-                self.max(a, b)
-            }
-            Univ::IMax(a, b) => {
-                let a = self.subst_level(a, ps, us);
-                let b = self.subst_level(b, ps, us);
-                self.imax(a, b)
-            }
-        }
+        assert_eq!(ps.len(), us.len(), "universe substitution arity mismatch");
+        crate::verified_level_subst::substitute(&mut self.levels, &mut self.level_map, l, ps, us)
+            .expect("universe substitution exhausted its representation")
     }
 }
 
@@ -428,6 +206,18 @@ mod tests {
         let shifted = terms.node(Node::Bound(1));
         let app = terms.app(shifted, free);
         let expected = terms.node(Node::Lam(sort, app));
+        assert_eq!(result, expected);
+    }
+    #[test]
+    fn maximum_variable_index_retains_its_scope_under_a_binder() {
+        let mut terms = Terms::new();
+        let domain = terms.node(Node::Sort(0));
+        let variable = terms.node(Node::Bound(u32::MAX));
+        let body = terms.node(Node::Lam(domain, variable));
+        assert_eq!(terms.loose[variable as usize], u64::from(u32::MAX) + 1);
+        assert_eq!(terms.loose[body as usize], u64::from(u32::MAX));
+        let result = terms.subst_at(body, domain, u32::MAX - 1);
+        let expected = terms.node(Node::Lam(domain, domain));
         assert_eq!(result, expected);
     }
     #[test]
