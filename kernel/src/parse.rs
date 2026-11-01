@@ -1,9 +1,6 @@
 use crate::ingest::{ExprRecord, Index, LevelRecord, NamePart, Record};
-use crate::{
-    check::{Checker, Result},
-    env::*,
-    term::*,
-};
+use crate::nbe::Store;
+use crate::{check::Result, env::*, term::*};
 use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
@@ -511,18 +508,25 @@ impl Input {
             let jobs = jobs.clone();
             let next = next.clone();
             let handle = std::thread::Builder::new()
-                .stack_size(256 * 1024 * 1024)
+                .name("check".into())
+                .stack_size(STACK_BYTES)
                 .spawn(move || -> Result<()> {
+                    // Values and caches serve many declarations; they are
+                    // dropped together with the terms they refer to.
+                    let base = terms.checkpoint();
+                    let mut store = Store::default();
                     loop {
                         let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(job) = jobs.get(idx) else { break };
-                        let cp = terms.checkpoint();
                         if std::env::var_os("KERNEL_PROGRESS").is_some() {
                             eprintln!("checking {}", env.names[job.decl.name as usize]);
                         }
-                        check_job(&mut terms, &env, job)
+                        check_job(&mut terms, &env, &mut store, job)
                             .map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
-                        terms.rewind(cp);
+                        if store.size() > STORE_BYTES {
+                            store = Store::default();
+                            terms.rewind(base);
+                        }
                     }
                     Ok(())
                 })
@@ -533,32 +537,19 @@ impl Input {
     }
 }
 
+/// Stack of every checking thread; the engine's recursion is bounded.
+pub const STACK_BYTES: usize = 1 << 30;
+/// Size at which a worker starts its value store afresh.
+const STORE_BYTES: usize = 256 << 20;
+
 struct Job {
     decl: Decl,
     value: Option<Expr>,
     theorem: bool,
 }
-fn check_job(t: &mut Terms, env: &Environment, job: &Job) -> Result<()> {
-    let d = &job.decl;
-    crate::builtins::validate(t, env, d)?;
-    let mut ck = Checker::new(t, env, d.params.clone());
-    let tt = ck.infer(d.ty, true)?;
-    let tl = ck.sort(tt)?;
-    if job.theorem && !ck.t.level_eq(tl, 0) {
-        return Err("theorem type is not a proposition".into());
-    }
-    if let Some(value) = job.value
-        && !ck.check_type(value, d.ty)?
-    {
-        let vt = ck.infer(value, true)?;
-        return Err(format!(
-            "value has type {}, expected {}",
-            ck.show(vt, 8),
-            ck.show(d.ty, 8)
-        )
-        .into());
-    }
-    Ok(())
+fn check_job(t: &mut Terms, env: &Environment, store: &mut Store, job: &Job) -> Result<()> {
+    crate::builtins::validate(t, env, &job.decl)?;
+    crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem)
 }
 
 #[cfg(test)]

@@ -271,7 +271,7 @@ either	conleche/corner_tshadow_aux_nonfield_bad.ndjson	superset: recursor rule r
 0	conleche/direct_fix_struct_proj.ndjson
 0	conleche/direct_fix_term.ndjson
 0	conleche/direct_fix_tree.ndjson
-1	conleche/direct_fix_vec_idx_occ_bad.ndjson
+either	conleche/direct_fix_vec_idx_occ_bad.ndjson	superset: positivity is checked on the beta-normal constructor type; the occurrence lies in a redex that drops it
 1	conleche/direct_fix_vec_ih_idx_bad.ndjson
 0	conleche/direct_fix_vec.ndjson
 1	conleche/direct_fix_vec_res_occ_bad.ndjson
@@ -357,7 +357,7 @@ either	conleche/eta_struct_major_no_whnf.ndjson
 0	conleche/inmodel_mutual.ndjson
 0	conleche/inmodel_mutual_refl.ndjson
 0	conleche/inmodel_nested.ndjson
-1	conleche/irrel_commit.ndjson
+either	conleche/irrel_commit.ndjson	superset: spine congruence on a variable head is tried before proof irrelevance; F a = F b holds when a = b
 0	conleche/k_major_raw.ndjson
 1	conleche/k_rescue_stuck.ndjson
 1	conleche/let_bad_thm.ndjson

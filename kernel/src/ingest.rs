@@ -245,21 +245,27 @@ pub fn records(
     let chunk_rx = Mutex::new(chunk_rx);
     let (decoded_tx, decoded_rx) = mpsc::sync_channel::<Decoded>(2 * threads);
     std::thread::scope(|scope| {
-        let reader = scope.spawn(move || read_chunks(input, chunk_tx));
+        let reader = std::thread::Builder::new()
+            .name("read".into())
+            .spawn_scoped(scope, move || read_chunks(input, chunk_tx))
+            .map_err(|e| e.to_string())?;
         for _ in 0..threads {
             let decoded_tx = decoded_tx.clone();
             let chunk_rx = &chunk_rx;
-            scope.spawn(move || {
-                let mut doc = json::Document::default();
-                loop {
-                    let next = chunk_rx.lock().map(|rx| rx.recv());
-                    let Ok(Ok(chunk)) = next else { break };
-                    let decoded = decode_chunk(&mut doc, &chunk);
-                    if decoded_tx.send((chunk.seq, decoded)).is_err() {
-                        break;
+            let decoder = std::thread::Builder::new().name("decode".into());
+            decoder
+                .spawn_scoped(scope, move || {
+                    let mut doc = json::Document::default();
+                    loop {
+                        let next = chunk_rx.lock().map(|rx| rx.recv());
+                        let Ok(Ok(chunk)) = next else { break };
+                        let decoded = decode_chunk(&mut doc, &chunk);
+                        if decoded_tx.send((chunk.seq, decoded)).is_err() {
+                            break;
+                        }
                     }
-                }
-            });
+                })
+                .map_err(|e| e.to_string())?;
         }
         drop(decoded_tx);
         let mut pending = BTreeMap::new();

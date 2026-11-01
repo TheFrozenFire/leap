@@ -19,6 +19,7 @@ mod level_ast;
 #[cfg(test)]
 mod model_tests;
 mod native;
+mod nbe;
 mod parse;
 mod quotient;
 mod scope_backend;
@@ -54,7 +55,8 @@ fn main() {
         Err(_) => std::thread::available_parallelism().map_or(1, usize::from),
     };
     let worker = std::thread::Builder::new()
-        .stack_size(256 * 1024 * 1024)
+        .name("commit".into())
+        .stack_size(parse::STACK_BYTES)
         .spawn(move || {
             let mut input = parse::Input::new(threads);
             let r = input.read(std::io::stdin());
