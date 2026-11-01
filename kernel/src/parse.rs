@@ -1,3 +1,4 @@
+use crate::ingest::{ExprRecord, Index, LevelRecord, NamePart, Record};
 use crate::{
     check::{Checker, Result},
     env::*,
@@ -6,13 +7,7 @@ use crate::{
 use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
-use std::io::BufRead;
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-enum Index {
-    Small(u64),
-    Big(Box<BigUint>),
-}
+use std::io::Read;
 
 /// Exporters normally number records consecutively from zero. Store that
 /// prefix directly; arbitrary sparse and unbounded indices keep their exact
@@ -82,6 +77,26 @@ fn index(v: &Value) -> Result<Index> {
     }
 }
 
+/// Check the initial record: format metadata and nothing else.
+fn metadata(record: Record) -> Result<()> {
+    let Record::Other(line) = record else {
+        return Err("initial record must contain only metadata".into());
+    };
+    crate::json_guard::check(&line)?;
+    let v: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+    if v.as_object().is_none_or(|object| object.len() != 1) {
+        return Err("initial record must contain only metadata".into());
+    }
+    let version = string(field(field(field(&v, "meta")?, "format")?, "version")?)?;
+    if !version
+        .strip_prefix("3.1.")
+        .is_some_and(|patch| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err("unsupported export format".into());
+    }
+    Ok(())
+}
+
 pub struct Input {
     pub t: Terms,
     pub env: Environment,
@@ -147,12 +162,6 @@ impl Input {
             .copied()
             .ok_or_else(|| "unknown expression index".into())
     }
-    fn level(&self, v: &Value) -> Result<Level> {
-        self.levels
-            .get(&index(v)?)
-            .copied()
-            .ok_or_else(|| "unknown universe index".into())
-    }
     pub fn names(&self, v: &Value) -> Result<Vec<Name>> {
         array(v)?.iter().map(|v| self.name(v)).collect()
     }
@@ -175,46 +184,19 @@ impl Input {
             partial: false,
         })
     }
-    pub fn read(&mut self, r: impl BufRead) -> Result<()> {
-        let mut line = String::new();
-        let mut r = r;
-        let mut line_no = 0;
-        loop {
-            line.clear();
-            if r.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-                break;
-            }
-            line_no += 1;
-            let result = (|| {
-                crate::json_guard::check(&line)?;
-                let v: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-                if line_no == 1 {
-                    if v.as_object().is_none_or(|object| object.len() != 1) {
-                        return Err("initial record must contain only metadata".into());
-                    }
-                    let version = string(field(field(field(&v, "meta")?, "format")?, "version")?)?;
-                    if !version.strip_prefix("3.1.").is_some_and(|patch| {
-                        !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit())
-                    }) {
-                        return Err("unsupported export format".into());
-                    }
-                    Ok(())
-                } else {
-                    let cp = self.t.checkpoint();
-                    let decl =
-                        v.get("ie").is_none() && v.get("il").is_none() && v.get("in").is_none();
-                    let r = self.record(&v);
-                    if decl && r.is_ok() {
-                        self.t.rewind(cp);
-                    }
-                    r
-                }
-            })();
-            if let Err(e) = result {
-                return Err(e.context(&format!("line {line_no}")));
-            }
-        }
-        if line_no == 0 {
+    pub fn read(&mut self, input: impl Read + Send) -> Result<()> {
+        let mut lines = 0;
+        let threads = self.threads;
+        crate::ingest::records(input, threads, |line_no, record| {
+            lines = line_no;
+            let result = if line_no == 1 {
+                metadata(record)
+            } else {
+                self.commit(record)
+            };
+            result.map_err(|e| e.context(&format!("line {line_no}")))
+        })?;
+        if lines == 0 {
             return Err("missing metadata".into());
         }
         if std::env::var_os("KERNEL_INDEX_STATS").is_some() {
@@ -246,122 +228,128 @@ impl Input {
         }
         self.flush()
     }
-    pub fn record(&mut self, v: &Value) -> Result<()> {
-        let object = v.as_object().ok_or("export record must be an object")?;
-        let indexed =
-            object.contains_key("in") || object.contains_key("il") || object.contains_key("ie");
-        if object.len() != if indexed { 2 } else { 1 } {
-            return Err("record must contain exactly one constructor and its index".into());
-        }
-        if let Some(id) = v.get("in") {
-            let id = index(id)?;
-            if self.names.contains_key(&id) {
-                return Err("duplicate name index".into());
+    pub fn commit(&mut self, record: Record) -> Result<()> {
+        match record {
+            Record::Name(id, prefix, part) => self.name_record(id, prefix, part),
+            Record::Level(id, level) => self.level_record(id, level),
+            Record::Expr(id, expr) => self.expr_record(id, expr),
+            Record::Other(line) => {
+                crate::json_guard::check(&line)?;
+                let v: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+                let cp = self.t.checkpoint();
+                self.record(&v)?;
+                self.t.rewind(cp);
+                Ok(())
             }
-            let n = if let Some(s) = v.get("str") {
-                let p = self.name(field(s, "pre")?)?;
-                let part = string(field(s, "str")?)?;
-                self.env.str_name(p, part)
-            } else if let Some(s) = v.get("num") {
-                let p = self.name(field(s, "pre")?)?;
-                let i = natural(field(s, "i")?)?;
-                self.env.num_name(p, i)
-            } else {
-                return Err("unknown name constructor".into());
-            };
-            self.names.insert(id, n);
-            return Ok(());
         }
-        if let Some(id) = v.get("il") {
-            let id = index(id)?;
-            if self.levels.contains_key(&id) {
-                return Err("duplicate universe index".into());
-            }
-            let l = if let Some(a) = v.get("succ") {
-                let a = self.level(a)?;
+    }
+    fn name_index(&self, i: &Index) -> Result<Name> {
+        self.names
+            .get(i)
+            .copied()
+            .ok_or_else(|| "unknown name index".into())
+    }
+    fn level_index(&self, i: &Index) -> Result<Level> {
+        self.levels
+            .get(i)
+            .copied()
+            .ok_or_else(|| "unknown universe index".into())
+    }
+    fn expr_index(&self, i: &Index) -> Result<Expr> {
+        self.exprs
+            .get(i)
+            .copied()
+            .ok_or_else(|| "unknown expression index".into())
+    }
+    fn name_record(&mut self, id: Index, prefix: Index, part: NamePart) -> Result<()> {
+        if self.names.contains_key(&id) {
+            return Err("duplicate name index".into());
+        }
+        let p = self.name_index(&prefix)?;
+        let n = match part {
+            NamePart::Str(part) => self.env.str_name(p, &part),
+            NamePart::Num(i) => self.env.num_name(p, i),
+        };
+        self.names.insert(id, n);
+        Ok(())
+    }
+    fn level_record(&mut self, id: Index, level: LevelRecord) -> Result<()> {
+        if self.levels.contains_key(&id) {
+            return Err("duplicate universe index".into());
+        }
+        let l = match level {
+            LevelRecord::Succ(a) => {
+                let a = self.level_index(&a)?;
                 self.t.succ(a)
-            } else if let Some(a) = v.get("param") {
-                let a = self.name(a)?;
-                self.t.level(Univ::Param(a))
-            } else if let Some(a) = v.get("max") {
-                let a = array(a)?;
-                if a.len() != 2 {
-                    return Err("invalid max".into());
-                }
-                let x = self.level(&a[0])?;
-                let y = self.level(&a[1])?;
-                self.t.max(x, y)
-            } else if let Some(a) = v.get("imax") {
-                let a = array(a)?;
-                if a.len() != 2 {
-                    return Err("invalid imax".into());
-                }
-                let x = self.level(&a[0])?;
-                let y = self.level(&a[1])?;
-                self.t.imax(x, y)
-            } else {
-                return Err("unknown universe constructor".into());
-            };
-            self.levels.insert(id, l);
-            return Ok(());
-        }
-        if let Some(id) = v.get("ie") {
-            let id = index(id)?;
-            if self.exprs.contains_key(&id) {
-                return Err("duplicate expression index".into());
             }
-            let n = if let Some(a) = v.get("bvar") {
-                Node::Bound(u32::try_from(number(a)?).map_err(|_| "bound variable too large")?)
-            } else if let Some(a) = v.get("sort") {
-                Node::Sort(self.level(a)?)
-            } else if let Some(a) = v.get("const") {
-                let n = self.name(field(a, "name")?)?;
-                let us = array(field(a, "us")?)?
+            LevelRecord::Param(a) => {
+                let a = self.name_index(&a)?;
+                self.t.level(Univ::Param(a))
+            }
+            LevelRecord::Max(a, b) => {
+                let (x, y) = (self.level_index(&a)?, self.level_index(&b)?);
+                self.t.max(x, y)
+            }
+            LevelRecord::IMax(a, b) => {
+                let (x, y) = (self.level_index(&a)?, self.level_index(&b)?);
+                self.t.imax(x, y)
+            }
+        };
+        self.levels.insert(id, l);
+        Ok(())
+    }
+    fn expr_record(&mut self, id: Index, expr: ExprRecord) -> Result<()> {
+        if self.exprs.contains_key(&id) {
+            return Err("duplicate expression index".into());
+        }
+        let n = match expr {
+            ExprRecord::BVar(i) => Node::Bound(i),
+            ExprRecord::Sort(l) => Node::Sort(self.level_index(&l)?),
+            ExprRecord::Const(n, us) => {
+                let n = self.name_index(&n)?;
+                let us = us
                     .iter()
-                    .map(|v| self.level(v))
+                    .map(|l| self.level_index(l))
                     .collect::<Result<Vec<_>>>()?;
                 Node::Const(n, us.into())
-            } else if let Some(a) = v.get("app") {
-                Node::App(self.expr(field(a, "fn")?)?, self.expr(field(a, "arg")?)?)
-            } else if let Some(a) = v.get("lam") {
-                self.binder(a, true)?
-            } else if let Some(a) = v.get("forallE") {
-                self.binder(a, false)?
-            } else if let Some(a) = v.get("letE") {
-                self.name(field(a, "name")?)?;
-                flag(a, "nondep")?;
-                Node::Let(
-                    self.expr(field(a, "type")?)?,
-                    self.expr(field(a, "value")?)?,
-                    self.expr(field(a, "body")?)?,
-                )
-            } else if let Some(a) = v.get("proj") {
-                Node::Proj(
-                    self.name(field(a, "typeName")?)?,
-                    u32::try_from(uint(a, "idx")?)
-                        .map_err(|_| "projection index exceeds 32 bits")?,
-                    self.expr(field(a, "struct")?)?,
-                )
-            } else if let Some(a) = v.get("natVal") {
-                let s = string(a)?;
-                if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-                    return Err("invalid Nat literal".into());
+            }
+            ExprRecord::App(f, a) => Node::App(self.expr_index(&f)?, self.expr_index(&a)?),
+            ExprRecord::Binder(name, lambda, d, b) => {
+                self.name_index(&name)?;
+                let (d, b) = (self.expr_index(&d)?, self.expr_index(&b)?);
+                if lambda {
+                    Node::Lam(d, b)
+                } else {
+                    Node::Pi(d, b)
                 }
-                Node::Nat(std::sync::Arc::new(
-                    s.parse::<BigUint>().map_err(|e| e.to_string())?,
-                ))
-            } else if let Some(a) = v.get("strVal") {
-                Node::Str(std::sync::Arc::new(string(a)?.to_owned()))
-            } else if let Some(a) = v.get("mdata") {
-                let e = self.expr(field(a, "expr")?)?;
+            }
+            ExprRecord::Let(name, t, v, b) => {
+                self.name_index(&name)?;
+                Node::Let(
+                    self.expr_index(&t)?,
+                    self.expr_index(&v)?,
+                    self.expr_index(&b)?,
+                )
+            }
+            ExprRecord::Proj(n, i, e) => Node::Proj(self.name_index(&n)?, i, self.expr_index(&e)?),
+            ExprRecord::Nat(n) => Node::Nat(std::sync::Arc::new(n)),
+            ExprRecord::Str(s) => Node::Str(std::sync::Arc::new(s.into())),
+            ExprRecord::MData(e) => {
+                let e = self.expr_index(&e)?;
                 self.exprs.insert(id, e);
                 return Ok(());
-            } else {
-                return Err("unknown expression constructor".into());
-            };
-            let e = self.t.import_node(n);
-            self.exprs.insert(id, e);
-            return Ok(());
+            }
+        };
+        let e = self.t.import_node(n);
+        self.exprs.insert(id, e);
+        Ok(())
+    }
+    /// Add a declaration record (anything but a name, universe or
+    /// expression record).
+    pub fn record(&mut self, v: &Value) -> Result<()> {
+        let object = v.as_object().ok_or("export record must be an object")?;
+        if object.len() != 1 {
+            return Err("record must contain exactly one constructor".into());
         }
         if let Some(v) = v.get("inductive") {
             crate::inductive::add(self, v)?;
@@ -542,18 +530,6 @@ impl Input {
             self.pending.push(handle);
         }
         Ok(())
-    }
-    fn binder(&self, a: &Value, lam: bool) -> Result<Node> {
-        self.name(field(a, "name")?)?;
-        if !matches!(
-            string(field(a, "binderInfo")?)?,
-            "default" | "implicit" | "strictImplicit" | "instImplicit"
-        ) {
-            return Err("unknown binder info".into());
-        }
-        let d = self.expr(field(a, "type")?)?;
-        let b = self.expr(field(a, "body")?)?;
-        Ok(if lam { Node::Lam(d, b) } else { Node::Pi(d, b) })
     }
 }
 

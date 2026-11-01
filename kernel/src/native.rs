@@ -3,6 +3,7 @@
 //! checker, an executable oracle, a list of accepted input hashes, or an axiom.
 use crate::{
     env::{Decl, Environment, Hints, Kind, Rule},
+    ingest::Record,
     parse::{Input, array, field, flag, string, uint},
     term::*,
 };
@@ -27,13 +28,20 @@ impl Reference {
         let mut input = Input::new(1);
         let mut declarations = FxHashMap::default();
         let mut group = FxHashMap::default();
+        let mut doc = crate::json::Document::default();
         for line in include_str!("nat_reference.ndjson").lines() {
-            let v: Value = serde_json::from_str(line).expect("invalid built-in reference JSON");
+            let line = match crate::ingest::decode(&mut doc, line) {
+                Ok(Record::Other(line)) => line,
+                Ok(record) => {
+                    input
+                        .commit(record)
+                        .expect("invalid built-in reference term");
+                    continue;
+                }
+                Err(e) => panic!("invalid built-in reference record: {e}"),
+            };
+            let v: Value = serde_json::from_str(&line).expect("invalid built-in reference JSON");
             if v.get("meta").is_some() {
-                continue;
-            }
-            if ["in", "il", "ie"].iter().any(|k| v.get(k).is_some()) {
-                input.record(&v).expect("invalid built-in reference term");
                 continue;
             }
             let mut members = Vec::new();

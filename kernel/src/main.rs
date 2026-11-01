@@ -12,6 +12,8 @@ mod error;
 mod error_ast;
 mod expr_ast;
 mod inductive;
+mod ingest;
+mod json;
 mod json_guard;
 mod level_ast;
 #[cfg(test)]
@@ -55,8 +57,7 @@ fn main() {
         .stack_size(256 * 1024 * 1024)
         .spawn(move || {
             let mut input = parse::Input::new(threads);
-            let stdin = std::io::stdin();
-            let r = input.read(std::io::BufReader::with_capacity(1024 * 1024, stdin.lock()));
+            let r = input.read(std::io::stdin());
             let status = verified_driver::status(r.as_ref().err());
             match r {
                 Ok(()) => {
