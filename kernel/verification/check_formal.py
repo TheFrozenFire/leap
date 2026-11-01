@@ -36,6 +36,9 @@ paths = ['src/verified_macros.rs', 'src/verified_level.rs', 'src/verified_scope.
          'verification/check_formal.py','verification/verifier_result.py',
          'verification/test_verifier_result.py','.github/workflows/verification.yml']
 paths += ['verification/fuzz_false.py','verification/summarize_results.py','build.sh','run.sh','verification/verus/fold_constancy.rs','src/verified_level_subst.rs','verification/verus/level_subst_model.rs','verification/verus/marker_obstruction.rs','src/verified_node_eq.rs', 'verification/verus/node_eq.rs', 'verification/verus/node_model.rs', 'verification/verus/biguint_eq.rs', 'verification/verus/level_reading.rs', 'verification/verus/level_scope_model.rs', 'verification/verus/level_scope.rs', 'src/verified_level_scope.rs', 'verification/verus/factory_model.rs', 'src/verified_leaf_scope.rs', 'verification/verus/level_store_model.rs', 'verification/verus/level_store.rs', 'src/verified_level_store.rs']
+paths += ['src/small_args.rs', 'verification/verus/small_args.rs']
+paths += ['src/universe_args.rs','verification/verus/universe_args.rs', 'src/verified_structural.rs', 'verification/verus/structural.rs', 'verification/verus/structural_model.rs']
+paths += ['verification/performance/check_arena_cases.py','verification/performance/arena-case-index.json']
 snapshot = {p:(ROOT/p).read_text() for p in paths}
 if not VERUS.is_file():
     raise SystemExit('Verus is required. Set VERUS to the pinned verifier executable.')
@@ -43,13 +46,14 @@ version = subprocess.run([str(VERUS),'--version'],capture_output=True,text=True,
 if 'Version: 0.2026.10.18.7d82994' not in version:
     raise SystemExit('The pinned Verus version is required.')
 minimum_verified = {
-    'node-equality-production':16,'level-scope-production':15,'level-store-production':79,
+    'universe-args-production':7,
+    'small-args-production':9,'structural-production':59,'node-equality-production':30,'level-scope-production':16,'level-store-production':95,
     'fold-constancy-model':4,
     'marker-obstruction-model':3,
-    'arena-production':9,'production':10,'cache-production':13,'driver-production':16,
-    'lambda-model':2,'scope-production':9,'substitution-model':32,'dag-model':45,
-    'abstraction-model':55,'engine-model':89,'normalization-production':55,
-    'shift-production':18,'metadata-production':88,'interner-production':5,'backend-production':181,'product-model':9,
+    'arena-production':10,'production':10,'cache-production':14,'driver-production':16,
+    'lambda-model':2,'scope-production':9,'substitution-model':34,'dag-model':47,
+    'abstraction-model':57,'engine-model':91,'normalization-production':56,
+    'shift-production':18,'metadata-production':98,'interner-production':16,'backend-production':216,'product-model':9,
     'quotient-model':22,'fixed-point-model':10,'logical-model':14,
 }
 
@@ -65,8 +69,11 @@ assert len(biguint_externs) == 3
 rows = []
 with tempfile.TemporaryDirectory(prefix='verus-run-',dir=ROOT/'target') as temp:
     work = Path(temp)
+    (work/'universe_args.rs').write_text(snapshot['src/universe_args.rs'])
     macros = work/'macros.rs'
     macros.write_text(snapshot['src/verified_macros.rs'])
+    engine_macros=work/'engine_macros.rs'
+    engine_macros.write_text(snapshot['src/verified_engine_macros.rs'])
 
     def verify(name, proof, expected, changed=True, function=None, standard_library=False,
                shared_macros=False, level_macros=False, function_module=None,
@@ -124,9 +131,26 @@ with tempfile.TemporaryDirectory(prefix='verus-run-',dir=ROOT/'target') as temp:
             raise SystemExit('Proof hole or extra assumption in '+path)
     std = work/'std_arc.rs'
     std.write_text(snapshot['verification/verus/std_arc.rs'])
+    small=snapshot['src/small_args.rs']
+    for name,body,expected,function in [
+        ('small-args-production',small,0,None),
+        ('small-args-wrong-inline-value',small.replace('data[*length]=value','data[*length]=0'),1,'push'),
+        ('small-args-wrong-spill',small.replace('values.push(data[i])','values.push(0)'),1,'spilled'),
+        ('small-args-skip-reverse',small.replace('{self.as_mut_slice().reverse();}','{}'),1,'reverse'),
+        ('small-args-short-read',small.replace('&data[..length]','&data[..0]'),1,'as_slice'),
+        ('small-args-short-write',small.replace('&mut data[..length]','&mut data[..0]'),1,'as_mut_slice'),
+        ('small-args-nonempty-default',small.replace('Repr::Inline([0;INLINE],0)','Repr::Inline([0;INLINE],1)'),1,'new'),
+    ]:
+        source=work/(name+'-body.rs');source.write_text(body)
+        proof=snapshot['verification/verus/small_args.rs'].replace('include!("../../src/verified_macros.rs");','include!("'+str(macros)+'");').replace(
+            'include!("../../src/verified_engine_macros.rs");','include!("'+str(engine_macros)+'");').replace('"../../src/small_args.rs"','"'+str(source)+'"')
+        verify(name,proof,expected,body!=small,function=function,function_module='small_args')
+
     arena = snapshot['src/verified_arena.rs']
     for name, body, expected in [
         ('arena-production',arena,0),
+        ('arena-freeze-drops-tail',arena.replace('base.append(&mut self.tail);','self.tail.clear();'),1),
+        ('arena-freeze-claims-private-ready',arena.replace('if self.private {return false;}','if self.private {return true;}'),1),
         ('arena-wrong-index',arena.replace('&self.base[i]', '&self.base[0]'),1),
         ('arena-wrong-index-adapter',arena.replace('{ self.get(i) }','{ self.get(0) }'),1),
         ('arena-wrong-rewind',arena.replace('self.tail.split_off(n - self.base.len())',
@@ -171,6 +195,8 @@ with tempfile.TemporaryDirectory(prefix='verus-run-',dir=ROOT/'target') as temp:
              cache_proof,1,'insert','verified_cache'),
         ('cache-no-clear',cache_body.replace('{self.data.clear();}','{}'),
              cache_proof,1,'clear','verified_cache'),
+        ('cache-no-release',cache_body.replace('{self.data=HashMap::new();}','{}'),
+             cache_proof,1,'release','verified_cache'),
         ('cache-unchecked-insert',cache_body,cache_proof.replace(
             'requires consistent(cache,meaning),meaning(key,result),',
             'requires consistent(cache,meaning),'),1,'correct_insert',None),
@@ -184,6 +210,26 @@ with tempfile.TemporaryDirectory(prefix='verus-run-',dir=ROOT/'target') as temp:
         verify(name,proof,expected,body!=cache_body or model!=cache_proof,
                function=function,function_module=function_module)
 
+
+    args_body=snapshot['src/universe_args.rs']
+    for name,body,expected,function in [
+        ('universe-args-production',args_body,0,None),
+        ('universe-args-discard-values',args_body.replace(
+            '{if values.is_empty() {Self(None)} else {Self(Some(Arc::new(values)))}}',
+            '{let _=values;Self(None)}'),1,'new'),
+        ('universe-args-copy-zero',args_body.replace('copied.push(values[i]);','copied.push(0);'),1,'from_slice'),
+        ('universe-args-empty-clone',args_body.replace(
+            '{Self(match &self.0 {Some(values)=>Some(values.clone()),None=>None})}',
+            '{Self(None)}'),1,'clone'),
+        ('universe-args-empty-slice',args_body.replace(
+            '{match &self.0 {Some(values)=>values.as_slice(),None=>&[]}}','{&[]}'),1,'as_slice'),
+    ]:
+        source=work/(name+'-body.rs');source.write_text(body)
+        proof=snapshot['verification/verus/universe_args.rs'].replace(
+            'include!("../../src/verified_macros.rs");','include!("'+str(macros)+'");').replace(
+            'include!("../../src/verified_engine_macros.rs");','include!("'+str(engine_macros)+'");').replace(
+            '#[path="../../src/universe_args.rs"]','#[path="'+str(source)+'"]')
+        verify(name,proof,expected,body!=args_body,function=function,function_module='universe_args')
 
     driver_body=snapshot['src/verified_driver.rs']
     error_body=snapshot['src/error_ast.rs']
@@ -274,8 +320,6 @@ verus! {
     (work/'scope.rs').write_text(snapshot['verification/verus/scope.rs'].replace(
         'include!("../../src/verified_macros.rs");','include!("'+str(macros)+'");').replace(
         'include!("../../src/verified_scope.rs");','include!("'+str(scope_body)+'");'))
-    engine_macros=work/'engine_macros.rs'
-    engine_macros.write_text(snapshot['src/verified_engine_macros.rs'])
     store=work/'scope_store.rs'
     store.write_text(snapshot['src/scope_store.rs'])
     engine_body=snapshot['src/verified_scope_engine.rs']
@@ -383,7 +427,10 @@ verus! {
              'let found=false;'),
              snapshot['verification/verus/metadata_model.rs'],1,'may_contain_free','verified_metadata'),
         ('metadata-unchecked-free-bound',metadata,
-             snapshot['verification/verus/metadata_model.rs'].replace('read_free(nodes,e as nat)<=var,','true,'),
+             # A single free variable is the counterexample to omitting the
+             # bound. Fixing that witness avoids inconclusive SMT model search
+             # over arbitrary sequences; the production proof body is retained.
+             snapshot['verification/verus/metadata_model.rs'].replace('read_free(nodes,e as nat)<=var,','nodes.len()==1,e==0,target==0,var==0,'),
              1,'free_absent','metadata_model'),
     ]:
         source=work/(name+'-body.rs');source.write_text(body)
@@ -405,11 +452,13 @@ verus! {
     (work/'verified_interner.rs').write_text(interner)
     for name,body,expected,function in [
         ('interner-production',interner,0,None),
+        ('interner-freeze-retains-private-tail',interner.replace('self.tail=FxHashMap::default();\n                true','true'),1,'freeze'),
         ('interner-unchecked-fork',interner.replace('requires self.frozen(),','requires true,'),1,'fork'),
     ]:
         source=work/(name+'-body.rs');source.write_text(body)
         proof=snapshot['verification/verus/interner.rs'].replace(
             'include!("../../src/verified_macros.rs");','include!("'+str(macros)+'");').replace(
+            'include!("../../src/verified_engine_macros.rs");','include!("'+str(engine_macros)+'");').replace(
             '#[path="../../src/verified_interner.rs"]','#[path="'+str(source)+'"]')
         verify(name,proof,expected,body!=interner,function=function,function_module='verified_interner',
                standard_library=True,opaque_fx=True)
@@ -423,7 +472,7 @@ verus! {
                  'verification/verus/level_scope_model.rs','verification/verus/factory_model.rs',
                  'verification/verus/level_store_model.rs','src/verified_node_eq.rs',
                  'src/verified_level_scope.rs','src/verified_leaf_scope.rs','src/verified_level_store.rs',
-                 'src/verified_level_subst.rs','src/verified_universe.rs','verification/verus/level_subst_model.rs']:
+                 'src/verified_level_subst.rs','src/verified_universe.rs','verification/verus/level_subst_model.rs','src/small_args.rs']:
         (work/Path(path).name).write_text(snapshot[path])
 
     def factory_wrapper(root,helper,body):
@@ -432,7 +481,7 @@ verus! {
             'include!("../../src/verified_engine_macros.rs");','include!("'+str(engine_macros)+'");')
         for path in ['src/verified_arena.rs','src/expr_ast.rs','src/level_ast.rs',
                      'src/verified_interner.rs','src/verified_node_eq.rs','src/verified_level_scope.rs','src/verified_level_store.rs',
-                     'src/verified_universe.rs','src/verified_level_subst.rs']:
+                     'src/verified_universe.rs','src/verified_level_subst.rs', 'src/verified_structural.rs','src/small_args.rs']:
             target=source if path==helper else work/Path(path).name
             if path=='src/verified_arena.rs':target=work/'normalization-arena.rs'
             proof=proof.replace('"../../'+path+'"','"'+str(target)+'"')
@@ -441,13 +490,29 @@ verus! {
     eq=snapshot['src/verified_node_eq.rs']
     for name,body,expected,function in [
         ('node-equality-production',eq,0,None),
-        ('node-equality-ignore-levels',eq.replace('a==b && (&**x)==(&**y)','a==b'),1,'same'),
+        ('node-equality-ignore-levels',eq.replace('a==b && same_indices(x.as_slice(),y.as_slice())','a==b'),1,'same'),
         ('node-equality-every-natural-equal',eq.replace('<BigUint as PartialEq>::eq(a,b)','true'),1,'same'),
         ('node-equality-clone-wrong-bound',eq.replace('Node::Bound(i)=>Node::Bound(*i)','Node::Bound(i)=>Node::Bound(0)'),1,'clone_hint'),
         ('node-equality-unchecked-children',eq.replace('(*a as usize)<length && (*b as usize)<length','true'),1,'children_before'),
     ]:
         verify(name,factory_wrapper('verification/verus/node_eq.rs','src/verified_node_eq.rs',body),expected,body!=eq,
                function=function,function_module='verified_node_eq',standard_library=True,bigint_library=True,node_library=True,arc_library=False)
+    structural=snapshot['src/verified_structural.rs']
+    (work/'structural_model.rs').write_text(snapshot['verification/verus/structural_model.rs'])
+    for name,body,expected,function in [
+        ('structural-production',structural,0,None),
+        ('spine-count-twice',structural.replace('head=f;count+=1;','head=f;count+=2;'),1,'head_arity'),
+        ('spine-pushes-function',structural.replace('args.push(a);','args.push(f);'),1,'spine'),
+        ('spine-reverses-twice',structural.replace('args.reverse();','args.reverse();args.reverse();'),1,'spine'),
+        ('structural-skip-second-child',structural.replace('same(nodes,*x,*u)&&same(nodes,*y,*v)','same(nodes,*x,*u)'),1,'same'),
+        ('structural-ignore-projection-index',structural.replace('n==m&&i==j&&same(nodes,*x,*y)','n==m&&same(nodes,*x,*y)'),1,'same'),
+        ('structural-everything-equal',structural.replace('if a==b {return true;}','return true;'),1,'same'),
+        ('telescope-ignores-binder',structural.replace('count+=1;body=tail;','body=tail;'),1,'sort_telescope'),
+        ('telescope-wrong-sort',structural.replace('Node::Sort(level)=>return Some((count,level))','Node::Sort(level)=>return Some((count,0))'),1,'sort_telescope'),
+        ('structural-reject-identical',structural.replace('if a==b {return true;}','if a==b {return false;}'),1,'same'),
+    ]:
+        verify(name,factory_wrapper('verification/verus/structural.rs','src/verified_structural.rs',body),expected,body!=structural,
+            function=function,function_module='verified_structural',standard_library=True,bigint_library=True,node_library=True,arc_library=True)
     level_scope=snapshot['src/verified_level_scope.rs']
     for name,body,expected in [
         ('level-scope-production',level_scope,0),
@@ -472,6 +537,8 @@ verus! {
 
     level_subst=snapshot['src/verified_level_subst.rs']
     for name,body,function in [
+        ('level-identity-ignores-name',level_subst.replace('if *name!=params[i] {return false;}',''), 'identity'),
+        ('level-identity-rejects-everything',level_subst.replace('if params.len()!=args.len() {return false;}','return false;'), 'identity'),
         ('level-subst-wrong-lookup',level_subst.replace('return Some(args[i]);','return Some(args[0]);'),'lookup'),
         ('level-subst-ignore-parameter',level_subst.replace('let result=lookup(params,args,name);','let result=None::<u32>;'),'substitute'),
         ('level-subst-ignore-successor',level_subst.replace('let Some(a)=substitute(source,hints,child,params,args)','let Some(a)=Some(child)'),'substitute'),
@@ -483,9 +550,16 @@ verus! {
     backend=snapshot['src/scope_backend.rs']
     for name,body,expected,function in [
         ('backend-production',backend,0,None),
-        ('backend-extra-factory-allocation',backend.replace('let result=self.node(node,leaf);','let result=self.node(node,leaf); let _extra=self.free_variable(0);'),1,'construct'),
+        ('backend-scope-one-wrong-value',backend.replace('let value=values[values.len()-1];','let value=values[0];'),1,'many'),
+        ('backend-scope-one-allows-two',backend.replace('if self.bound(e)==1','if self.bound(e)<=2'),1,'many'),
+        ('backend-empty-block-allows-singleton',backend.replace('if values.is_empty() {','if values.len()<2 {'),1,'many'),
+        ('backend-closed-block-allows-loose',backend.replace('if self.bound(e)==0','if self.bound(e)<=1'),1,'many'),
+        ('backend-freeze-skips-free',backend.replace('self.free.freeze() && ',''),1,'freeze'),
+        ('backend-extra-import-allocation',backend.replace('let result=self.node(node,leaf,hints);','let result=self.node(node,leaf,hints); let _extra=self.free_variable(0);'),1,'import'),
+        ('backend-import-parameters-ignored',backend.replace('let leaf=crate::verified_leaf_scope::parameters(&node,levels);','let leaf=false;'),1,'import'),
+        ('backend-extra-factory-allocation',backend.replace('let result=self.node(node,leaf,true);','let result=self.node(node,leaf,true); let _extra=self.free_variable(0);'),1,'construct'),
         ('backend-fork-forgot-free-names',backend.replace('free_names:self.free_names.fork()','free_names:Cache::default()'),1,'fork'),
-        ('backend-rewind-stale-caches',backend.replace('self.subst_cache.clear();self.abstract_cache.clear();self.block_cache.clear();self.values.clear();','self.values.clear();'),1,'rewind'),
+        ('backend-rewind-stale-caches',backend.replace('self.subst_cache.release();self.abstract_cache.release();self.block_cache.release();self.values.clear();','self.values.clear();'),1,'rewind'),
         ('backend-rewind-wrong-prefix',backend.replace('self.nodes.drain_from(length)','self.nodes.drain_from(0)'),1,'rewind'),
         ('backend-wrong-free-identity',backend.replace('if *found==var','if true'),1,'free_variable'),
         ('backend-unchecked-general-hint',backend.replace('if crate::verified_node_eq::same(old,&node) && respects','if respects'),1,'Storage::node'),
@@ -501,8 +575,8 @@ verus! {
         ('backend-wrong-cache-insert',backend.replace('self.subst_cache.insert((e,value,depth),result);',
              'self.subst_cache.insert((e,value,depth),e);'),1,'save_subst'),
         ('backend-stale-block-arguments',backend.replace('self.block_cache.clear();',''),1,'set_arguments'),
-        ('backend-skip-polymorphic-subtree',backend.replace('self.polymorphic.push(true);',
-             'self.polymorphic.push(false);'),1,'intern'),
+        ('backend-skip-polymorphic-subtree',backend.replace('self.polymorphic.push(flag);',
+             'self.polymorphic.push(false);',1),1,'intern'),
     ]:
         source=work/(name+'-body.rs');source.write_text(body)
         proof=snapshot['verification/verus/backend.rs'].replace(

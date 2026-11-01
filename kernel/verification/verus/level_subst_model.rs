@@ -24,6 +24,34 @@ verus! {
     pub open spec fn substituted(source:Seq<Univ>,params:Seq<u32>,args:Seq<u32>,values:Valuation) -> Valuation {
         |name:u32|match selected(params,args,name) {None=>values(name),Some(index)=>read(source,index as nat,values)}
     }
+    pub open spec fn identity_args(source:Seq<Univ>,params:Seq<u32>,args:Seq<u32>) -> bool {
+        params.len()==args.len() && forall |i:int| 0<=i<params.len() ==>
+            #[trigger] args[i]<source.len() && source[args[i] as int]==Univ::Param(params[i])
+    }
+    pub proof fn identity_selected(source:Seq<Univ>,params:Seq<u32>,args:Seq<u32>,name:u32)
+        requires identity_args(source,params,args),
+        ensures match selected(params,args,name) {None=>true,Some(index)=>index<source.len() && source[index as int]==Univ::Param(name)},
+        decreases params.len(),
+    {
+        if params.len()>0 && params[0]!=name {
+            assert(identity_args(source,params.skip(1),args.skip(1))) by {
+                assert forall |i:int| 0<=i<params.skip(1).len() implies
+                    args.skip(1)[i]<source.len() && #[trigger] source[args.skip(1)[i] as int]==Univ::Param(params.skip(1)[i]) by {
+                    assert(params.skip(1)[i]==params[i+1]);assert(args.skip(1)[i]==args[i+1]);
+                }
+            }
+            identity_selected(source,params.skip(1),args.skip(1),name);
+        }
+    }
+    pub proof fn identity_reading(source:Seq<Univ>,params:Seq<u32>,args:Seq<u32>,values:Valuation)
+        requires identity_args(source,params,args),
+        ensures forall |name:u32| #[trigger] substituted(source,params,args,values)(name)==values(name),
+    {
+        assert forall |name:u32| #[trigger] substituted(source,params,args,values)(name)==values(name) by {
+            identity_selected(source,params,args,name);
+            if let Some(index)=selected(params,args,name) {reveal_with_fuel(read,2);}
+        }
+    }
     pub proof fn values_agree(source:Seq<Univ>,index:nat,a:Valuation,b:Valuation)
         requires forall |name:u32| #[trigger] a(name)==b(name),
         ensures read(source,index,a)==read(source,index,b),decreases index,

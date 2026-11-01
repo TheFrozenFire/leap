@@ -22,15 +22,15 @@ verus! {
             match nodes[i] {Node::Bound(_)|Node::App(..)|Node::Lam(..)|Node::Pi(..)|Node::Let(..)|Node::Proj(..)=>{},_=>{}}
         }
     }
-    pub proof fn payloads_append(nodes:Seq<Node>,flags:Seq<bool>,node:Node)
+    pub proof fn payloads_append(nodes:Seq<Node>,flags:Seq<bool>,node:Node,flag:bool)
         requires nodes.len()<=u32::MAX,flags.len()==nodes.len(),!rigid(node),
-        ensures payloads(nodes.push(node),flags.push(true))==payloads(nodes,flags),
+        ensures payloads(nodes.push(node),flags.push(flag))==payloads(nodes,flags),
     {
-        assert forall |key:u32| #[trigger] payloads(nodes.push(node),flags.push(true)).contains_key(key)
+        assert forall |key:u32| #[trigger] payloads(nodes.push(node),flags.push(flag)).contains_key(key)
             ==payloads(nodes,flags).contains_key(key) by {
             if key as nat==nodes.len() {assert(!rigid(nodes.push(node)[key as int]));}
         }
-        assert(payloads(nodes.push(node),flags.push(true)) =~= payloads(nodes,flags));
+        assert(payloads(nodes.push(node),flags.push(flag)) =~= payloads(nodes,flags));
     }
     pub open spec fn meaning(nodes:Seq<dag::Cell>,args:Seq<u32>,kind:u8,key:(u32,u32,u32),result:u32) -> bool {
         if kind==0 {dag::cache_entry(nodes,(key.0 as nat,key.1 as nat,key.2 as nat),result as nat)}

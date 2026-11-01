@@ -366,7 +366,7 @@ mod tests {
             "shiftLeft",
             "shiftRight",
         ] {
-            let name = input.env.name_map[&format!("Nat.{operation}")];
+            let name = input.env.name_map[format!("Nat.{operation}").as_str()];
             assert!(authorized(&input.t, &input.env, name), "Nat.{operation}");
         }
     }

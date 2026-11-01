@@ -131,6 +131,7 @@ verus! {
             },
             Node::Proj(_,_,a)=>{free_absent(nodes,a,target,var);},
             Node::Bound(_)=>{},
+            Node::Free(_)=>{assert(e!=target);},
             _=>{assert(e!=target);},
         }
     }

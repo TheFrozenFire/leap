@@ -5,8 +5,8 @@ verus! {
     pub open spec fn leaf_scoped(node:Node,levels:Seq<Univ>) -> bool {
         match node {
             Node::Sort(index)=>uses_only(levels,index as nat,Seq::empty()),
-            Node::Const(_,indices)=>forall |i:int| 0<=i<(&*indices)@.len()
-                ==> #[trigger] uses_only(levels,(&*indices)@[i] as nat,Seq::empty()),
+            Node::Const(_,indices)=>forall |i:int| 0<=i<indices@.len()
+                ==> #[trigger] uses_only(levels,indices@[i] as nat,Seq::empty()),
             _=>true,
         }
     }
@@ -15,7 +15,7 @@ verus! {
         ensures leaf_scoped(a,levels)==leaf_scoped(b,levels),
     {
         match (a,b) {
-            (Node::Const(_,x),Node::Const(_,y))=>{assert((&*x)@==(&*y)@);},
+            (Node::Const(_,x),Node::Const(_,y))=>{assert(x@==y@);},
             _=>{},
         }
     }
@@ -58,10 +58,10 @@ verus! {
         match node {
             Node::Sort(index)=>{crate::level_scope_model::allowed_prefix(old,new,index as nat,Seq::empty());},
             Node::Const(_,indices)=>{
-                assert forall |i:int| 0<=i<(&*indices)@.len() implies
-                    #[trigger] uses_only(new,(&*indices)@[i] as nat,Seq::empty()) by {
-                    assert(uses_only(old,(&*indices)@[i] as nat,Seq::empty()));
-                    crate::level_scope_model::allowed_prefix(old,new,(&*indices)@[i] as nat,Seq::empty());
+                assert forall |i:int| 0<=i<indices@.len() implies
+                    #[trigger] uses_only(new,indices@[i] as nat,Seq::empty()) by {
+                    assert(uses_only(old,indices@[i] as nat,Seq::empty()));
+                    crate::level_scope_model::allowed_prefix(old,new,indices@[i] as nat,Seq::empty());
                 }
             },_=>{},
         }

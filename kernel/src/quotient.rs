@@ -15,7 +15,7 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
         "ind" => "Quot.ind",
         _ => return Err("unknown quotient kind".into()),
     };
-    if input.env.names[d.name as usize] != expected {
+    if input.env.names[d.name as usize].as_ref() != expected {
         return Err("invalid quotient name".into());
     }
     // Quotient package types are built from the primitive dependent type operations.
@@ -54,7 +54,7 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     let x = eqcheck.local(a, None);
     let y = eqcheck.local(a, None);
     let expected_eq = eqcheck.bind(&[a, x, y], prop, false);
-    if expected_eq != eq_info.ty {
+    if !eqcheck.t.same_structure(expected_eq, eq_info.ty) {
         return Err("quotient package Eq type mismatch".into());
     }
     let ef = eqcheck.t.constant(eq, &[eu]);
@@ -63,7 +63,7 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     let actual_ctor = eqcheck
         .t
         .instantiate_levels(eq_ctor.ty, &eq_ctor.params, &[eu]);
-    if expected_ctor != actual_ctor {
+    if !eqcheck.t.same_structure(expected_ctor, actual_ctor) {
         return Err("quotient package Eq constructor type mismatch".into());
     }
     drop(eqcheck);

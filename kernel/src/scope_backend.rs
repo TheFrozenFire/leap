@@ -9,7 +9,7 @@ use crate::{
     expr_ast::Node,
     scope_store::{Shape, Store, StoreView},
     verified_cache::Cache,
-    verified_interner::Interner,
+    verified_interner::{HintBucket, Interner},
 };
 #[cfg(verus)]
 use crate::{
@@ -20,8 +20,8 @@ use vstd::prelude::*;
 verified_items! {
     pub struct Storage {
         pub nodes:Arena<Node>,pub loose:Arena<u64>,pub free:Arena<u32>,pub polymorphic:Arena<bool>,
-        pub hints:Interner<Node>,pub free_names:Cache,pub subst_cache:Cache,pub abstract_cache:Cache,
-        pub block_cache:Cache,pub values:Vec<u32>,
+        pub hints:Interner<u64,HintBucket>,pub free_names:Cache,pub subst_cache:Cache,pub abstract_cache:Cache,
+        pub block_cache:Cache,pub values:Vec<u32>,pub base_len:usize,
     }
 }
 #[cfg(not(verus))]
@@ -174,19 +174,29 @@ verified_impl! {
                 };
             }
             let Some(candidate)=make_node(shape) else {return None;};
-            if let Some(index)=self.hints.get(&candidate) {
-                let index=*index;
+            let hash=crate::verified_node_eq::fingerprint(&candidate);
+            let include_base=self.base_len==0 || crate::verified_node_eq::children_before(&candidate,self.base_len);
+            let mut phase=0usize;
+            verified_while! { (phase<2) [invariant phase<=2,scope_store::valid(self),self.nodes@==old(self).nodes@,self.polymorphic@==old(self).polymorphic@,forall |i:nat| #[trigger] metadata_model::cell(candidate,i)==scope_store::cell(shape),decreases 2-phase,] {
+                let mut bucket=if phase==0 {self.hints.get_local(&hash)} else if include_base {self.hints.get_base(&hash)} else {None};
+                let mut remaining=self.nodes.len();
+                verified_while! { (remaining>0) [invariant remaining<=self.nodes@.len(),scope_store::valid(self),self.nodes@==old(self).nodes@,self.polymorphic@==old(self).polymorphic@,forall |i:nat| #[trigger] metadata_model::cell(candidate,i)==scope_store::cell(shape),decreases remaining,] {
+                let Some(found)=bucket else {break;};let index=found.id;
                 if let Some(node)=self.nodes.try_get(index as usize) {
                     if same_node(node,&candidate) {
                         proof! {scope_store::source_expansion(self.nodes(),index,shape);}
                         return Some(index);
                     }
                 }
-            }
+                bucket=match &found.rest {Some(next)=>Some(&**next),None=>None};remaining-=1;
+                }}
+                phase+=1;
+            }}
             let length=self.nodes.len();
             if length==usize::MAX || length>u32::MAX as usize {return None;}
-            let Some(hint)=make_node(shape) else {return None;};
+            let hint=HintBucket::extend(self.hints.get_for_insert(&hash),length as u32);
             let Some((bound,atoms))=crate::verified_metadata::scopes(&self.loose,&self.free,&candidate) else {return None;};
+            let flag=self.parameter_flag(&candidate,false);
             let _nodes=snapshot!(self.nodes@);
             let _cells=snapshot!(self.nodes());
             let _bounds=snapshot!(self.loose@.map(|i:int,x:u64|x as nat));
@@ -198,10 +208,9 @@ verified_impl! {
             self.nodes.push(candidate);
             self.loose.push(bound);
             self.free.push(atoms);
-            // A true flag is conservative: universe instantiation may traverse
-            // the new node, but may never skip a parameter-bearing subtree.
-            self.polymorphic.push(true);
-            self.hints.insert(hint,index);
+            // Non-rigid nodes inherit the disjunction of their child flags.
+            self.polymorphic.push(flag);
+            self.hints.insert(hash,hint);
             proof! {
                 assert(self.loose@.map(|i:int,x:u64|x as nat) =~= _bounds@.push(bound as nat));
                 assert(self.free@.map(|i:int,x:u32|x as nat) =~= _free@.push(atoms as nat));
@@ -210,8 +219,8 @@ verified_impl! {
                 dag::append_preserves_acyclicity(_cells@,scope_store::cell(shape));
                 dag::append_metadata(_cells@,_bounds@,scope_store::cell(shape));
                 metadata_model::append_free(_nodes@,_free@,_node@);
-                payloads_append(_nodes@,_flags@,_node@);
-                poly_append(_nodes@,_flags@,_node@);
+                payloads_append(_nodes@,_flags@,_node@,flag);
+                poly_append_step(_nodes@,_flags@,_node@,false);
                 free_named_append(_nodes@,self.free_names@,_node@);
                 payloads_valid(self.nodes@,self.polymorphic@);
                 assert(dag::agrees(_cells@,self.nodes(),_cells@.len()));
@@ -248,7 +257,7 @@ verified_impl! {
         {
             Self {nodes:Arena::default(),loose:Arena::default(),free:Arena::default(),polymorphic:Arena::default(),
                 hints:Interner::default(),free_names:Cache::default(),subst_cache:Cache::default(),abstract_cache:Cache::default(),
-                block_cache:Cache::default(),values:Vec::new()}
+                block_cache:Cache::default(),values:Vec::new(),base_len:0}
         }
     }
 }
@@ -267,6 +276,7 @@ verified_impl! {
                 final(self).loose@==old(self).loose@,final(self).free@==old(self).free@,
                 final(self).polymorphic@==old(self).polymorphic@,final(self).values@==values@,]
         {
+            if crate::verified_node_eq::same_indices(self.values.as_slice(),values.as_slice()) {return;}
             let _args=snapshot!(self.values@);
             self.block_cache.clear();
             self.values=values;
@@ -292,7 +302,6 @@ verified_impl! {
                     && dag::unfold(final(self).nodes(),r as nat)==dag::syntax::substitute_at(
                         dag::unfold(old(self).nodes(),e as nat),dag::unfold(old(self).nodes(),value as nat),depth as nat)},]
         {
-            self.set_arguments(Vec::new());
             crate::verified_scope_engine::subst(self,e,value,depth)
         }
         pub fn many(&mut self,e:u32,values:Vec<u32>) -> (result:Option<u32>)
@@ -304,6 +313,21 @@ verified_impl! {
                     && dag::unfold(final(self).nodes(),r as nat)==dag::syntax::substitute_block(
                         dag::unfold(old(self).nodes(),e as nat),scope_store::arguments_meaning(old(self).nodes(),values@),0)},]
         {
+            if values.is_empty() {
+                proof! {assert(scope_store::arguments_meaning(self.nodes(),values@) =~= Seq::<dag::syntax::Tree>::empty());dag::syntax::empty_block_identity(dag::unfold(self.nodes(),e as nat),0);}
+                return Some(e);
+            }
+            if self.bound(e)==0 {
+                proof! {dag::syntax::closed_block_identity(dag::unfold(self.nodes(),e as nat),scope_store::arguments_meaning(self.nodes(),values@),0);}
+                return Some(e);
+            }
+            if self.bound(e)==1 {
+                let value=values[values.len()-1];
+                let _nodes=snapshot!(self.nodes());
+                proof! {dag::syntax::singleton_scope_block(dag::unfold(self.nodes(),e as nat),scope_store::arguments_meaning(self.nodes(),values@),0);
+                    assert(scope_store::arguments_meaning(self.nodes(),values@).last()==dag::unfold(self.nodes(),value as nat));}
+                return self.single(e,value,0);
+            }
             self.set_arguments(values);
             crate::verified_scope_engine::block(self,e,0)
         }
@@ -315,7 +339,6 @@ verified_impl! {
                     && dag::unfold(final(self).nodes(),r as nat)==crate::abstraction::abstract_atom(
                         dag::unfold(old(self).nodes(),e as nat),target,depth as nat)},]
         {
-            self.set_arguments(Vec::new());
             crate::verified_scope_engine::close_atom(self,e,target,depth)
         }
     }
@@ -388,7 +411,7 @@ verified_impl! {
                 Node::Proj(_,_,a)=>self.polymorphic[*a as usize],_=>false,
             }
         }
-        fn node(&mut self,node:Node,leaf:bool) -> (result:Option<u32>)
+        fn node(&mut self,node:Node,leaf:bool,use_hints:bool) -> (result:Option<u32>)
         [requires scope_store::valid(self),
             ensures scope_store::valid(final(self)), factory_model::extension(old(self).nodes@,final(self).nodes@,old(self).polymorphic@,final(self).polymorphic@,result),
                 dag::agrees(old(self).nodes(),final(self).nodes(),old(self).nodes().len()),
@@ -398,21 +421,30 @@ verified_impl! {
         {
             proof! {factory_model::extension_same(self.nodes@,self.polymorphic@);} if let Node::Free(var)=&node {return self.free_variable(*var);}
             if !crate::verified_node_eq::children_before(&node,self.nodes.len()) {return None;}
-            if let Some(index)=self.hints.get(&node) {
-                let index=*index;
+            let hash=if use_hints {crate::verified_node_eq::fingerprint(&node)} else {0};
+            let include_base=self.base_len==0 || crate::verified_node_eq::children_before(&node,self.base_len);
+            let mut phase=if use_hints {0usize} else {2usize};
+            verified_while! { (phase<2) [invariant phase<=2,scope_store::valid(self),self.nodes@==old(self).nodes@,self.polymorphic@==old(self).polymorphic@,decreases 2-phase,] {
+                let mut bucket=if phase==0 {self.hints.get_local(&hash)} else if include_base {self.hints.get_base(&hash)} else {None};
+                let mut remaining=self.nodes.len();
+                verified_while! { (remaining>0) [invariant remaining<=self.nodes@.len(),scope_store::valid(self),self.nodes@==old(self).nodes@,self.polymorphic@==old(self).polymorphic@,decreases remaining,] {
+                let Some(found)=bucket else {break;};let index=found.id;
                 if let Some(old)=self.nodes.try_get(index as usize) {
                     let respects=match &node {
                         Node::Sort(_)|Node::Const(..)=>!leaf || self.polymorphic[index as usize],_=>true,
                     };
-                    if crate::verified_node_eq::same(old,&node) && respects {return Some(index);}
+                    if crate::verified_node_eq::same(old,&node) && respects {proof! {factory_model::extension_same(self.nodes@,self.polymorphic@);} return Some(index);}
                 }
-            }
+                bucket=match &found.rest {Some(next)=>Some(&**next),None=>None};remaining-=1;
+                }}
+                phase+=1;
+            }}
             let length=self.nodes.len();
             if length==usize::MAX || length>u32::MAX as usize {return None;}
             proof! {assert(dag::earlier(metadata_model::cell(node,length as nat),length as nat));}
             let Some((bound,atoms))=crate::verified_metadata::scopes(&self.loose,&self.free,&node) else {return None;};
             let flag=self.parameter_flag(&node,leaf);
-            let hint=crate::verified_node_eq::clone_hint(&node);
+            let hint=if use_hints {Some(HintBucket::extend(self.hints.get_for_insert(&hash),length as u32))} else {None};
             let _node=snapshot!(node);
             let _nodes=snapshot!(self.nodes@);
             let _cells=snapshot!(self.nodes());
@@ -425,7 +457,7 @@ verified_impl! {
             self.loose.push(bound);
             self.free.push(atoms);
             self.polymorphic.push(flag);
-            self.hints.insert(hint,index);
+            if let Some(hint)=hint {self.hints.insert(hash,hint);}
             proof! {
                 let new=metadata_model::cell(_node@,length as nat);
                 assert(self.loose@.map(|i:int,x:u64|x as nat) =~= _bounds@.push(bound as nat));
@@ -459,7 +491,27 @@ verified_impl! {
         {
             let leaf=crate::verified_leaf_scope::parameters(&node,levels);
             let _node=snapshot!(node); let _before_nodes=snapshot!(self.nodes@); let _before_flags=snapshot!(self.polymorphic@);
-            let result=self.node(node,leaf);
+            let result=self.node(node,leaf,true);
+            proof! {if let Some(index)=result {
+                if !self.polymorphic@[index as int] {
+                    assert(!leaf);
+                    factory_model::description_scoped(self.nodes@[index as int],_node@,levels@);
+                }
+            } if factory_model::monomorphic_leaves(_before_nodes@,_before_flags@,levels@) {factory_model::preserves_leaves(_before_nodes@,self.nodes@,_before_flags@,self.polymorphic@,levels@,result);} }
+            result
+        }
+        pub fn import(&mut self,node:Node,levels:&Arena<crate::level_ast::Univ>) -> (result:Option<u32>)
+        [requires scope_store::valid(self),
+            ensures scope_store::valid(final(self)), (factory_model::monomorphic_leaves(old(self).nodes@,old(self).polymorphic@,levels@) ==> factory_model::monomorphic_leaves(final(self).nodes@,final(self).polymorphic@,levels@)), factory_model::extension(old(self).nodes@,final(self).nodes@,old(self).polymorphic@,final(self).polymorphic@,result),
+                dag::agrees(old(self).nodes(),final(self).nodes(),old(self).nodes().len()),
+                match result {None=>final(self).nodes@==old(self).nodes@,
+                    Some(r)=>r<final(self).nodes@.len() && node_model::description(final(self).nodes@[r as int])==node_model::description(node)
+                        && (!final(self).polymorphic@[r as int] ==> factory_model::leaf_scoped(final(self).nodes@[r as int],levels@))},]
+        {
+            let leaf=crate::verified_leaf_scope::parameters(&node,levels);
+            let _node=snapshot!(node); let _before_nodes=snapshot!(self.nodes@); let _before_flags=snapshot!(self.polymorphic@);
+            let hints=matches!(node,Node::Bound(_)|Node::Sort(_)|Node::Const(..)|Node::Nat(_)|Node::Str(_));
+            let result=self.node(node,leaf,hints);
             proof! {if let Some(index)=result {
                 if !self.polymorphic@[index as int] {
                     assert(!leaf);
@@ -473,6 +525,14 @@ verified_impl! {
 
 verified_impl! {
     [impl Storage] {
+        pub fn freeze(&mut self) -> (result:bool)
+        [requires scope_store::valid(self),
+            ensures scope_store::valid(final(self)),final(self).nodes@==old(self).nodes@,
+                final(self).loose@==old(self).loose@,final(self).free@==old(self).free@,final(self).polymorphic@==old(self).polymorphic@,
+                result ==> final(self).nodes.frozen() && final(self).loose.frozen() && final(self).free.frozen() && final(self).polymorphic.frozen() && final(self).hints.frozen(),]
+        {
+            self.nodes.freeze() && self.loose.freeze() && self.free.freeze() && self.polymorphic.freeze() && self.hints.freeze()
+        }
         pub fn fork(&self) -> (result:Self)
         [requires scope_store::valid(self),self.nodes.frozen(),self.loose.frozen(),self.free.frozen(),self.polymorphic.frozen(),self.hints.frozen(),
             ensures scope_store::valid(&result),result.nodes@==self.nodes@,result.loose@==self.loose@,
@@ -480,7 +540,7 @@ verified_impl! {
         {
             Self {nodes:self.nodes.fork(),loose:self.loose.fork(),free:self.free.fork(),polymorphic:self.polymorphic.fork(),
                 hints:self.hints.fork(),free_names:self.free_names.fork(),subst_cache:Cache::default(),abstract_cache:Cache::default(),
-                block_cache:Cache::default(),values:Vec::new()}
+                block_cache:Cache::default(),values:Vec::new(),base_len:self.nodes.len()}
         }
         pub fn rewind(&mut self,length:usize) -> (result:bool)
         [requires scope_store::valid(self),length<=self.nodes@.len(),
@@ -491,7 +551,21 @@ verified_impl! {
             let _bounds=snapshot!(self.loose@);
             let _free=snapshot!(self.free@);
             let _flags=snapshot!(self.polymorphic@);
-            self.subst_cache.clear();self.abstract_cache.clear();self.block_cache.clear();self.values.clear();
+            self.subst_cache.release();self.abstract_cache.release();self.block_cache.release();self.values.clear();
+            if self.base_len>0 && length==self.base_len {
+                if !self.nodes.truncate(length) {return false;}
+                if !self.loose.truncate(length) {return false;}
+                if !self.free.truncate(length) {return false;}
+                if !self.polymorphic.truncate(length) {return false;}
+                self.hints.clear_local();
+                proof! {
+                retained_invariant(_nodes@,_bounds@,_free@,_flags@,self.free_names@,length as nat);
+                payloads_valid(self.nodes@,self.polymorphic@);
+                assert(self.nodes().len()<=u32::MAX as nat+1);
+                assert(dag::agrees(metadata_model::cells(_nodes@),self.nodes(),length as nat));
+            }
+                return true;
+            }
             let Some(mut removed)=self.nodes.drain_from(length) else {return false;};
             if !self.loose.truncate(length) {return false;}
             if !self.free.truncate(length) {return false;}
@@ -503,7 +577,9 @@ verified_impl! {
                     self.values@.len()==0,self.subst_cache@.is_empty(),self.abstract_cache@.is_empty(),self.block_cache@.is_empty(),
                 decreases removed.len(), ]
             {
-                let node=removed.pop().unwrap();let _ignored=self.hints.remove(&node);
+                let node=removed.pop().unwrap();let hash=crate::verified_node_eq::fingerprint(&node);
+                let retained=match self.hints.get(&hash) {Some(bucket)=>bucket.below(length,usize::MAX),None=>None};
+                match retained {Some(bucket)=>self.hints.insert(hash,bucket),None=>{let _ignored=self.hints.remove(&hash);}}
             }}
             proof! {
                 retained_invariant(_nodes@,_bounds@,_free@,_flags@,self.free_names@,length as nat);

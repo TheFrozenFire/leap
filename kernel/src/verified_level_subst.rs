@@ -10,6 +10,28 @@ use crate::{
 #[cfg(verus)]
 use vstd::prelude::*;
 verified_fn! {
+    pub fn identity(source:&Arena<Univ>,params:&[u32],args:&[u32]) -> (result:bool)
+    [requires source.wf(),
+        ensures result==identity_args(source@,params@,args@),
+            result ==> forall |values:Valuation,name:u32| #[trigger] substituted(source@,params@,args@,values)(name)==values(name),]
+    {
+        if params.len()!=args.len() {return false;}
+        let mut i=0usize;
+        verified_while! {(i<params.len()) [invariant i<=params.len(),params.len()==args.len(),source.wf(),
+            forall |j:int| 0<=j<i ==> args@[j]<source@.len() && #[trigger] source@[args@[j] as int]==Univ::Param(params@[j]),decreases params.len()-i,] {
+            if args[i] as usize>=source.len() {return false;}
+            match source.get(args[i] as usize) {Univ::Param(name)=>{if *name!=params[i] {return false;}},_=>return false}
+            i+=1;
+        }}
+        proof! {assert(identity_args(source@,params@,args@));
+            assert forall |values:Valuation,name:u32| #[trigger] substituted(source@,params@,args@,values)(name)==values(name) by {
+                identity_reading(source@,params@,args@,values);
+            }
+        }
+        true
+    }
+}
+verified_fn! {
     pub fn lookup(params:&[u32],args:&[u32],name:u32) -> (result:Option<u32>)
     [requires params.len()==args.len(),ensures result==selected(params@,args@,name),]
     {

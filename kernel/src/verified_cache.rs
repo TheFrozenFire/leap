@@ -54,6 +54,9 @@ verified_impl! {
         pub fn clear(&mut self) -> (_done:())
         [ensures final(self)@==Map::<u128,u32>::empty(),]
         {self.data.clear();}
+        pub fn release(&mut self) -> (_done:())
+        [ensures final(self)@==Map::<u128,u32>::empty(),]
+        {if self.data.capacity()<=16384 {self.data.clear();} else {self.data=HashMap::new();}}
     }
 }
 verified_impl! {

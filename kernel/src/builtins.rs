@@ -16,7 +16,7 @@ enum Shape {
 /// The independent inductive validator additionally checks the complete package,
 /// including universes, positivity, elimination permissions and recursor rules.
 pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
-    let name = env.names[d.name as usize].as_str();
+    let name = env.names[d.name as usize].as_ref();
     // Other axioms and every constant depending on them are excluded from the
     // membership conclusion. They still undergo ordinary signature checking.
     if matches!(d.kind, Kind::Axiom)
@@ -72,7 +72,7 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
                 || ctors
                     .iter()
                     .zip(expected)
-                    .any(|(&c, n)| env.names[c as usize] != *n)
+                    .any(|(&c, n)| env.names[c as usize].as_ref() != *n)
             {
                 return Err(format!("reserved inductive package mismatch: {name}").into());
             }
@@ -85,7 +85,7 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
                 fields,
             },
         ) => {
-            if env.names[*induct as usize] != parent || *params != np || *fields != nf {
+            if env.names[*induct as usize].as_ref() != parent || *params != np || *fields != nf {
                 return Err(format!("reserved constructor mismatch: {name}").into());
             }
         }
@@ -185,7 +185,7 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
         "Lean.trustCompiler" => ck.named_const("True", &[])?,
         _ => unreachable!(),
     };
-    if d.ty != expected {
+    if !ck.t.same_structure(d.ty, expected) {
         return Err(format!("reserved declaration signature mismatch: {name}").into());
     }
     Ok(())

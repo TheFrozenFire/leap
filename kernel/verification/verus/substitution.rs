@@ -487,6 +487,31 @@ verus! {
         substitution_at_refines_general(t,value,depth);
         closed_substitution_identity(t,at_depth(value,depth),depth);
     }
+    pub proof fn singleton_scope_block(t:Tree,values:Seq<Tree>,depth:nat)
+        requires loose(t)<=depth+1,values.len()>0,
+        ensures substitute_block(t,values,depth)==substitute_at(t,values.last(),depth),
+        decreases t,
+    {
+        reveal_with_fuel(substitute_block,2);reveal_with_fuel(substitute_at,2);
+        match t {
+            Tree::App(a,b)=>{singleton_scope_block(*a,values,depth);singleton_scope_block(*b,values,depth);},
+            Tree::Bind(_,a,b)=>{singleton_scope_block(*a,values,depth);singleton_scope_block(*b,values,depth+1);},
+            Tree::Let(a,v,b)=>{singleton_scope_block(*a,values,depth);singleton_scope_block(*v,values,depth);singleton_scope_block(*b,values,depth+1);},
+            Tree::Proj(_,_,a)=>singleton_scope_block(*a,values,depth),_=>{},
+        }
+    }
+    pub proof fn empty_block_identity(t:Tree,depth:nat)
+        ensures substitute_block(t,Seq::empty(),depth)==t,
+        decreases t,
+    {
+        reveal_with_fuel(substitute_block,2);
+        match t {
+            Tree::App(a,b)=>{empty_block_identity(*a,depth);empty_block_identity(*b,depth);},
+            Tree::Bind(_,a,b)=>{empty_block_identity(*a,depth);empty_block_identity(*b,depth+1);},
+            Tree::Let(a,v,b)=>{empty_block_identity(*a,depth);empty_block_identity(*v,depth);empty_block_identity(*b,depth+1);},
+            Tree::Proj(_,_,a)=>empty_block_identity(*a,depth),_=>{},
+        }
+    }
     pub proof fn closed_block_identity(t:Tree,values:Seq<Tree>,depth:nat)
         requires loose(t) <= depth,
         ensures substitute_block(t,values,depth) == t,

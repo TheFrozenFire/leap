@@ -21,6 +21,7 @@ mod parse;
 mod quotient;
 mod scope_backend;
 mod scope_store;
+mod small_args;
 mod term;
 mod universe;
 mod verified_arena;
@@ -37,6 +38,7 @@ mod verified_node_eq;
 mod verified_scope;
 mod verified_scope_engine;
 mod verified_shift;
+mod verified_structural;
 mod verified_universe;
 fn main() {
     let threads = match std::env::var("KERNEL_THREADS") {

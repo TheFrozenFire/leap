@@ -315,7 +315,7 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     verify_recs(input, &recs, &generated, &names)?;
     for name in used {
         let declaration = input.env.get(name)?;
-        crate::builtins::validate(&mut input.t, &input.env, &declaration)?;
+        crate::builtins::validate(&mut input.t, &input.env, declaration)?;
     }
     Ok(())
 }
@@ -480,7 +480,10 @@ fn generate(
     } else {
         let mut s = "u".to_string();
         let mut idx = 1;
-        while ps.iter().any(|&p| input.env.names[p as usize] == s) {
+        while ps
+            .iter()
+            .any(|&p| input.env.names[p as usize].as_ref() == s)
+        {
             s = format!("u{idx}");
             idx += 1;
         }
@@ -853,14 +856,18 @@ impl Nested {
                     return Err("nested parameters contain local variables".into());
                 }
                 let nested = input.t.apps(f, &args[..np]);
-                if let Some(&(aux, _)) = self.mapping.iter().find(|(_, x)| *x == nested) {
+                if let Some(&(aux, _)) = self
+                    .mapping
+                    .iter()
+                    .find(|(_, x)| input.t.same_structure(*x, nested))
+                {
                     let aux = input.t.constant(aux, &self.levels);
                     let aux = input.t.apps(aux, &self.params);
                     return Ok(input.t.apps(aux, &args[np..]));
                 }
                 let mut result = None;
                 for &j in all {
-                    let jd = input.env.get(j)?;
+                    let jd = input.env.get(j)?.clone();
                     let Kind::Inductive {
                         indices, ctors: cs, ..
                     } = &jd.kind
@@ -886,7 +893,7 @@ impl Nested {
                     ty = self.bind(input, ty, false);
                     let mut auxctors = Vec::new();
                     for (idx, &cn) in cs.iter().enumerate() {
-                        let cd = input.env.get(cn)?;
+                        let cd = input.env.get(cn)?.clone();
                         let an = input
                             .env
                             .replace_prefix(cn, j, aux)
@@ -1164,7 +1171,7 @@ fn generate_nested(
             .iter()
             .find(|(aux, _)| *aux == induct)
             .map_or(induct, |(_, e)| {
-                let (f, _) = input.t.spine(*e);
+                let (f, _) = input.t.head_arity(*e);
                 if let Node::Const(n, _) = input.t.nodes[f as usize] {
                     n
                 } else {

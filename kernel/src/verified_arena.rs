@@ -6,10 +6,18 @@ use std::sync::Arc;
 #[cfg(verus)]
 use vstd::prelude::*;
 
+#[cfg(not(verus))]
+impl<T> Arena<T> {
+    pub fn allocation_counts(&self) -> (usize, usize) {
+        (self.base.capacity(), self.tail.capacity())
+    }
+}
+
 verified_items! {
     pub struct Arena<T> {
         base: Arc<Vec<T>>,
         tail: Vec<T>,
+        private: bool,
     }
 }
 
@@ -32,7 +40,7 @@ verified_impl! {
     [impl<T> Default for Arena<T>] {
         fn default() -> (result: Self)
         [ ensures result.wf(), result@.len() == 0, ]
-        { Self { base: Arc::new(Vec::new()), tail: Vec::new() } }
+        { Self { base: Arc::new(Vec::new()), tail: Vec::new(), private: false } }
     }
 }
 
@@ -42,11 +50,22 @@ verified_impl! {
         [ requires self.wf(), ensures result == self@.len(), ]
         { self.base.len() + self.tail.len() }
 
+        pub fn freeze(&mut self) -> (result:bool)
+        [requires self.wf(),ensures final(self).wf(),final(self)@==old(self)@,result ==> final(self).frozen(),]
+        {
+            if self.tail.is_empty() {return true;}
+            if self.private {return false;}
+            if let Some(base)=Arc::get_mut(&mut self.base) {
+                base.append(&mut self.tail);
+                true
+            } else {false}
+        }
+
         pub fn push(&mut self, value: T) -> (result: ())
         [ requires self.wf(), self@.len() < usize::MAX,
           ensures final(self).wf(), final(self)@ == old(self)@.push(value), ]
         {
-            if self.tail.is_empty() {
+            if !self.private && self.tail.is_empty() {
                 if let Some(base) = Arc::get_mut(&mut self.base) {
                     base.push(value);
                     return;
@@ -65,7 +84,7 @@ verified_impl! {
             if n >= self.base.len() {
                 self.tail.truncate(n - self.base.len());
                 true
-            } else if !self.tail.is_empty() {
+            } else if self.private || !self.tail.is_empty() {
                 false
             } else if let Some(base) = Arc::get_mut(&mut self.base) {
                 base.truncate(n);
@@ -85,7 +104,7 @@ verified_impl! {
         {
             if n >= self.base.len() {
                 Some(self.tail.split_off(n - self.base.len()))
-            } else if !self.tail.is_empty() {
+            } else if self.private || !self.tail.is_empty() {
                 None
             } else if let Some(base) = Arc::get_mut(&mut self.base) {
                 Some(base.split_off(n))
@@ -99,7 +118,7 @@ verified_impl! {
           ensures result.wf(), result@ == self@, ]
         {
             assert!(self.tail.is_empty());
-            Self { base: self.base.clone(), tail: Vec::new() }
+            Self { base: self.base.clone(), tail: Vec::new(), private: true }
         }
 
         pub fn get(&self, i: usize) -> (result: &T)

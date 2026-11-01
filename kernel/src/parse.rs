@@ -13,6 +13,54 @@ enum Index {
     Small(u64),
     Big(Box<BigUint>),
 }
+
+/// Exporters normally number records consecutively from zero. Store that
+/// prefix directly; arbitrary sparse and unbounded indices keep their exact
+/// original keys in the fallback map. No input index controls an allocation.
+#[derive(Default)]
+struct IndexMap {
+    dense: Vec<u32>,
+    sparse: FxHashMap<Index, u32>,
+}
+impl IndexMap {
+    fn get(&self, index: &Index) -> Option<&u32> {
+        if let Index::Small(n) = index
+            && let Ok(n) = usize::try_from(*n)
+            && let Some(value) = self.dense.get(n)
+        {
+            return Some(value);
+        }
+        self.sparse.get(index)
+    }
+    fn contains_key(&self, index: &Index) -> bool {
+        self.get(index).is_some()
+    }
+    fn insert(&mut self, index: Index, value: u32) {
+        if let Index::Small(n) = &index
+            && let Ok(n) = usize::try_from(*n)
+        {
+            if n < self.dense.len() {
+                self.dense[n] = value;
+                return;
+            }
+            if n == self.dense.len() {
+                self.sparse.remove(&index);
+                self.dense.push(value);
+                return;
+            }
+        }
+        self.sparse.insert(index, value);
+    }
+}
+impl FromIterator<(Index, u32)> for IndexMap {
+    fn from_iter<T: IntoIterator<Item = (Index, u32)>>(values: T) -> Self {
+        let mut result = Self::default();
+        for (index, value) in values {
+            result.insert(index, value);
+        }
+        result
+    }
+}
 fn natural(v: &Value) -> Result<BigUint> {
     if let Some(n) = v.as_u64() {
         return Ok(n.into());
@@ -37,13 +85,14 @@ fn index(v: &Value) -> Result<Index> {
 pub struct Input {
     pub t: Terms,
     pub env: Environment,
-    names: FxHashMap<Index, Name>,
-    levels: FxHashMap<Index, Level>,
-    exprs: FxHashMap<Index, Expr>,
+    names: IndexMap,
+    levels: IndexMap,
+    exprs: IndexMap,
     pub count: usize,
     threads: usize,
     jobs: Vec<Job>,
-    dependencies: FxHashSet<Expr>,
+    pending: Vec<std::thread::JoinHandle<Result<()>>>,
+    dependencies: Vec<bool>,
 }
 pub fn number(v: &Value) -> Result<u64> {
     v.as_u64()
@@ -66,18 +115,24 @@ pub fn array(v: &Value) -> Result<&Vec<Value>> {
 pub fn string(v: &Value) -> Result<&str> {
     v.as_str().ok_or_else(|| "expected string".into())
 }
+impl Drop for Input {
+    fn drop(&mut self) {
+        let _ = self.finish();
+    }
+}
 impl Input {
     pub fn new(threads: usize) -> Self {
         Self {
             t: Terms::new(),
             env: Environment::new(),
-            names: FxHashMap::from_iter([(Index::Small(0), 0)]),
-            levels: FxHashMap::from_iter([(Index::Small(0), 0)]),
-            exprs: FxHashMap::default(),
+            names: IndexMap::from_iter([(Index::Small(0), 0)]),
+            levels: IndexMap::from_iter([(Index::Small(0), 0)]),
+            exprs: IndexMap::default(),
             count: 0,
             threads,
             jobs: Vec::new(),
-            dependencies: FxHashSet::default(),
+            pending: Vec::new(),
+            dependencies: Vec::new(),
         }
     }
     pub fn name(&self, v: &Value) -> Result<Name> {
@@ -161,6 +216,33 @@ impl Input {
         }
         if line_no == 0 {
             return Err("missing metadata".into());
+        }
+        if std::env::var_os("KERNEL_INDEX_STATS").is_some() {
+            eprintln!(
+                "export index counts (dense / sparse): names {} / {}, levels {} / {}, expressions {} / {}",
+                self.names.dense.len(),
+                self.names.sparse.len(),
+                self.levels.dense.len(),
+                self.levels.sparse.len(),
+                self.exprs.dense.len(),
+                self.exprs.sparse.len()
+            );
+            eprintln!(
+                "interned objects: nodes {}, levels {}, names {}, declarations {}; node bytes {}",
+                self.t.nodes.len(),
+                self.t.levels.len(),
+                self.env.names.len(),
+                self.env.decls.len(),
+                std::mem::size_of::<Node>()
+            );
+            eprintln!(
+                "arena capacities (base / private): nodes {:?}, loose {:?}, free {:?}, polymorphic {:?}; expression interner (base len/cap, private len/cap) {:?}",
+                self.t.nodes.allocation_counts(),
+                self.t.loose.allocation_counts(),
+                self.t.free.allocation_counts(),
+                self.t.polymorphic.allocation_counts(),
+                self.t.hints.allocation_counts()
+            );
         }
         self.flush()
     }
@@ -265,9 +347,11 @@ impl Input {
                 if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
                     return Err("invalid Nat literal".into());
                 }
-                Node::Nat(s.parse::<BigUint>().map_err(|e| e.to_string())?)
+                Node::Nat(std::sync::Arc::new(
+                    s.parse::<BigUint>().map_err(|e| e.to_string())?,
+                ))
             } else if let Some(a) = v.get("strVal") {
-                Node::Str(string(a)?.into())
+                Node::Str(std::sync::Arc::new(string(a)?.to_owned()))
             } else if let Some(a) = v.get("mdata") {
                 let e = self.expr(field(a, "expr")?)?;
                 self.exprs.insert(id, e);
@@ -275,18 +359,16 @@ impl Input {
             } else {
                 return Err("unknown expression constructor".into());
             };
-            let e = self.t.node(n);
+            let e = self.t.import_node(n);
             self.exprs.insert(id, e);
             return Ok(());
         }
         if let Some(v) = v.get("inductive") {
-            self.flush()?;
             crate::inductive::add(self, v)?;
             self.count += 1;
             return Ok(());
         }
         if let Some(v) = v.get("quot") {
-            self.flush()?;
             crate::quotient::add(self, v)?;
             self.count += 1;
             return Ok(());
@@ -352,8 +434,8 @@ impl Input {
                     theorem: key == "thm",
                 });
                 self.env.insert(d)?;
-                if self.jobs.len() >= 256 {
-                    self.flush()?;
+                if self.jobs.len() >= 16384 {
+                    self.submit()?;
                 }
                 self.count += 1;
                 return Ok(());
@@ -364,7 +446,7 @@ impl Input {
     fn check_dependencies(&mut self, e: Expr) -> Result<()> {
         let mut todo = vec![e];
         while let Some(e) = todo.pop() {
-            if self.dependencies.contains(&e) {
+            if self.dependencies.get(e as usize).copied().unwrap_or(false) {
                 continue;
             }
             match self.t.nodes[e as usize] {
@@ -395,7 +477,10 @@ impl Input {
                 }
                 _ => {}
             }
-            self.dependencies.insert(e);
+            if self.dependencies.len() <= e as usize {
+                self.dependencies.resize(e as usize + 1, false);
+            }
+            self.dependencies[e as usize] = true;
         }
         Ok(())
     }
@@ -410,47 +495,53 @@ impl Input {
         }
         Ok(())
     }
+    fn finish(&mut self) -> Result<()> {
+        let mut result = crate::verified_driver::Results::default();
+        for handle in std::mem::take(&mut self.pending) {
+            let r = handle.join().unwrap_or_else(|_| Err("worker panic".into()));
+            result.add(r);
+        }
+        crate::verified_driver::Results::finish(result)
+    }
     fn flush(&mut self) -> Result<()> {
+        self.submit()?;
+        self.finish()
+    }
+    fn submit(&mut self) -> Result<()> {
+        self.finish()?;
         if self.jobs.is_empty() {
             return Ok(());
         }
-        let jobs = std::mem::take(&mut self.jobs);
-        let workers = crate::verified_driver::workers(self.threads, jobs.len());
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let forks = (0..workers).map(|_| self.t.fork()).collect::<Vec<_>>();
-        std::thread::scope(|scope| -> Result<()> {
-            let mut handles = Vec::new();
-            for mut terms in forks {
-                let env = &self.env;
-                let jobs = &jobs;
-                let next = &next;
-                handles.push(
-                    std::thread::Builder::new()
-                        .stack_size(256 * 1024 * 1024)
-                        .spawn_scoped(scope, move || -> Result<()> {
-                            loop {
-                                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                let Some(job) = jobs.get(idx) else { break };
-                                let cp = terms.checkpoint();
-                                if std::env::var_os("KERNEL_PROGRESS").is_some() {
-                                    eprintln!("checking {}", env.names[job.decl.name as usize]);
-                                }
-                                check_job(&mut terms, env, job)
-                                    .map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
-                                terms.rewind(cp);
-                            }
-                            Ok(())
-                        })
-                        .map_err(|e| e.to_string())?,
-                );
-            }
-            let mut result = crate::verified_driver::Results::default();
-            for h in handles {
-                let r = h.join().unwrap_or_else(|_| Err("worker panic".into()));
-                result.add(r);
-            }
-            crate::verified_driver::Results::finish(result)
-        })
+        self.t.freeze();
+        let jobs = std::sync::Arc::new(std::mem::take(&mut self.jobs));
+        let env = std::sync::Arc::new(self.env.snapshot_for_checking());
+        let workers = crate::verified_driver::workers(self.threads.min(8), jobs.len());
+        let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for _ in 0..workers {
+            let mut terms = self.t.fork();
+            let env = env.clone();
+            let jobs = jobs.clone();
+            let next = next.clone();
+            let handle = std::thread::Builder::new()
+                .stack_size(256 * 1024 * 1024)
+                .spawn(move || -> Result<()> {
+                    loop {
+                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(job) = jobs.get(idx) else { break };
+                        let cp = terms.checkpoint();
+                        if std::env::var_os("KERNEL_PROGRESS").is_some() {
+                            eprintln!("checking {}", env.names[job.decl.name as usize]);
+                        }
+                        check_job(&mut terms, &env, job)
+                            .map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
+                        terms.rewind(cp);
+                    }
+                    Ok(())
+                })
+                .map_err(|e| e.to_string())?;
+            self.pending.push(handle);
+        }
+        Ok(())
     }
     fn binder(&self, a: &Value, lam: bool) -> Result<Node> {
         self.name(field(a, "name")?)?;
@@ -480,16 +571,16 @@ fn check_job(t: &mut Terms, env: &Environment, job: &Job) -> Result<()> {
     if job.theorem && !ck.t.level_eq(tl, 0) {
         return Err("theorem type is not a proposition".into());
     }
-    if let Some(value) = job.value {
+    if let Some(value) = job.value
+        && !ck.check_type(value, d.ty)?
+    {
         let vt = ck.infer(value, true)?;
-        if !ck.defeq(vt, d.ty)? {
-            return Err(format!(
-                "value has type {}, expected {}",
-                ck.show(vt, 8),
-                ck.show(d.ty, 8)
-            )
-            .into());
-        }
+        return Err(format!(
+            "value has type {}, expected {}",
+            ck.show(vt, 8),
+            ck.show(d.ty, 8)
+        )
+        .into());
     }
     Ok(())
 }
@@ -497,6 +588,38 @@ fn check_job(t: &mut Terms, env: &Environment, job: &Job) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_indices_match_an_exact_map_under_sparse_and_dense_updates() {
+        let mut table = IndexMap::default();
+        let mut reference = FxHashMap::default();
+        let mut keys = (0..300).map(Index::Small).collect::<Vec<_>>();
+        keys.push(Index::Small(u64::MAX));
+        keys.push(Index::Big(Box::new(BigUint::from(1u32) << 100usize)));
+        let mut state = 0x9e3779b97f4a7c15u64;
+        for step in 0..3000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let key = keys[if step < 300 {
+                step
+            } else {
+                state as usize % keys.len()
+            }]
+            .clone();
+            let value = if step % 7 == 0 {
+                u32::MAX
+            } else {
+                state as u32
+            };
+            reference.insert(key.clone(), value);
+            table.insert(key, value);
+            for key in &keys {
+                assert_eq!(table.get(key), reference.get(key));
+                assert_eq!(table.contains_key(key), reference.contains_key(key));
+            }
+        }
+    }
 
     #[test]
     fn json_records_preserve_all_written_keys() {

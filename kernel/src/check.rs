@@ -20,6 +20,8 @@ pub struct Checker<'a> {
     eager: bool,
     normalizing: FxHashSet<Expr>,
     native: FxHashMap<Name, bool>,
+    reusable_locals: FxHashMap<Expr, Vec<u32>>,
+    result_sorts: FxHashMap<Name, Option<(usize, Level)>>,
 }
 impl<'a> Checker<'a> {
     pub fn new(t: &'a mut Terms, env: &'a Environment, params: Vec<Name>) -> Self {
@@ -39,6 +41,8 @@ impl<'a> Checker<'a> {
             eager: false,
             normalizing: FxHashSet::default(),
             native: FxHashMap::default(),
+            reusable_locals: FxHashMap::default(),
+            result_sorts: FxHashMap::default(),
         }
     }
     pub fn show(&self, e: Expr, depth: usize) -> String {
@@ -63,7 +67,24 @@ impl<'a> Checker<'a> {
     pub fn local(&mut self, ty: Expr, val: Option<Expr>) -> Expr {
         let i = u32::try_from(self.locals.len()).expect("local context exhausted its index type");
         self.locals.push((ty, val));
+        if val.is_none() {
+            self.reusable_locals.entry(ty).or_default().push(i);
+        }
         self.t.node(Node::Free(i))
+    }
+    /// Reuse an arbitrary local of exactly the same type only when its index
+    /// is above every free index in the expressions being opened. Its type is
+    /// immutable, and the checked bound guarantees freshness for those terms.
+    fn fresh_local(&mut self, ty: Expr, minimum: u32) -> Expr {
+        let minimum = minimum.max(self.t.free[ty as usize]);
+        if let Some(candidates) = self.reusable_locals.get(&ty) {
+            for &i in candidates {
+                if i >= minimum && self.locals.get(i as usize) == Some(&(ty, None)) {
+                    return self.t.node(Node::Free(i));
+                }
+            }
+        }
+        self.local(ty, None)
     }
     pub fn bind(&mut self, vars: &[Expr], mut body: Expr, lambda: bool) -> Expr {
         for &v in vars.iter().rev() {
@@ -97,6 +118,25 @@ impl<'a> Checker<'a> {
         }
     }
     pub fn is_prop(&mut self, e: Expr) -> Result<bool> {
+        if self.t.loose[e as usize] > 0 {
+            return Err("loose bound variable".into());
+        }
+        let (head, arity) = self.t.head_arity(e);
+        if let Node::Const(name, levels) = &self.t.nodes[head as usize] {
+            let declaration = self.env.get(*name)?;
+            if declaration.params.len() == levels.len() {
+                let shape = *self.result_sorts.entry(*name).or_insert_with(|| {
+                    crate::verified_structural::sort_telescope(&self.t.nodes, declaration.ty)
+                });
+                if let Some((count, result)) = shape
+                    && count == arity
+                {
+                    let levels = levels.clone();
+                    let result = self.t.subst_level(result, &declaration.params, &levels);
+                    return Ok(self.t.level_eq(result, 0));
+                }
+            }
+        }
         let ty = self.infer(e, false)?;
         let ty = self.whnf(ty)?;
         Ok(matches!(self.t.nodes[ty as usize],Node::Sort(l) if self.t.level_eq(l,0)))
@@ -109,6 +149,14 @@ impl<'a> Checker<'a> {
         }
         if let Some(&r) = self.infer.get(&(e, check)) {
             return Ok(r);
+        }
+        if !check && let Some(&r) = self.infer.get(&(e, true)) {
+            return Ok(r);
+        }
+        if matches!(self.t.nodes[e as usize], Node::Nat(_)) {
+            let ty = self.named_const("Nat", &[])?;
+            self.infer.insert((e, check), ty);
+            return Ok(ty);
         }
         let r = match self.t.nodes[e as usize].clone() {
             Node::Bound(_) => return Err("loose bound variable".into()),
@@ -142,50 +190,9 @@ impl<'a> Checker<'a> {
                 }
                 self.t.instantiate_levels(d.ty, &d.params, &us)
             }
-            Node::App(f, a) => {
-                let ft = self.infer(f, check)?;
-                let (dom, body) = self.pi(ft)?;
-                if check {
-                    let at = self.infer(a, true)?;
-                    let (marker, marker_args) = self.t.spine(a);
-                    let eager = matches!(self.t.nodes[marker as usize],Node::Const(n,_) if self.env.names[n as usize]=="eagerReduce")
-                        && marker_args.len() == 2;
-                    let previous = self.eager;
-                    self.eager |= eager;
-                    let same = self.defeq(at, dom);
-                    self.eager = previous;
-                    if !same? {
-                        return Err(format!(
-                            "application type mismatch at {}: inferred {}, expected {}",
-                            self.show(e, 8),
-                            self.show(at, 12),
-                            self.show(dom, 12)
-                        )
-                        .into());
-                    }
-                }
-                self.t.subst(body, a)
-            }
-            Node::Lam(dom, body) => {
-                if check {
-                    let dt = self.infer(dom, true)?;
-                    self.sort(dt)?;
-                }
-                let x = self.local(dom, None);
-                let body = self.t.subst(body, x);
-                let bt = self.infer(body, check)?;
-                self.bind(&[x], bt, false)
-            }
-            Node::Pi(dom, body) => {
-                let dt = self.infer(dom, check)?;
-                let u = self.sort(dt)?;
-                let x = self.local(dom, None);
-                let body = self.t.subst(body, x);
-                let bt = self.infer(body, check)?;
-                let v = self.sort(bt)?;
-                let l = self.t.imax(u, v);
-                self.t.node(Node::Sort(l))
-            }
+            Node::App(..) => self.infer_application(e, check)?,
+            Node::Lam(..) => self.infer_binders(e, true, check)?,
+            Node::Pi(..) => self.infer_binders(e, false, check)?,
             Node::Let(dom, val, body) => {
                 if check {
                     let dt = self.infer(dom, true)?;
@@ -195,8 +202,19 @@ impl<'a> Checker<'a> {
                         return Err("let value type mismatch".into());
                     }
                 }
-                let body = self.t.subst(body, val);
-                self.infer(body, check)?
+                if check {
+                    let local = self.local(dom, Some(val));
+                    let Node::Free(index) = self.t.nodes[local as usize] else {
+                        unreachable!()
+                    };
+                    let opened = self.t.subst(body, local);
+                    let ty = self.infer(opened, true)?;
+                    let closed = self.t.abstract_free(ty, index, 0);
+                    self.t.subst(closed, val)
+                } else {
+                    let body = self.t.subst(body, val);
+                    self.infer(body, false)?
+                }
             }
             Node::Proj(n, i, s) => self.infer_proj(n, i, s, check)?,
             Node::Nat(_) => self.named_const("Nat", &[])?,
@@ -212,6 +230,135 @@ impl<'a> Checker<'a> {
         };
         self.infer.insert((e, check), r);
         Ok(r)
+    }
+    /// Instantiate a function telescope once, rather than repeatedly copying
+    /// its entire remaining type after every argument. Domains are instantiated
+    /// in their preceding argument context before the ordinary checking step.
+    fn infer_application(&mut self, e: Expr, check: bool) -> Result<Expr> {
+        let mut head = e;
+        let mut args = crate::small_args::Arguments::new();
+        while let Node::App(f, a) = self.t.nodes[head as usize] {
+            args.push(a);
+            head = f;
+            if self.infer.contains_key(&(head, check))
+                || (!check && self.infer.contains_key(&(head, true)))
+            {
+                break;
+            }
+        }
+        args.reverse();
+        let mut ty = self.infer(head, check)?;
+        let mut pending = Vec::new();
+        for &a in args.iter() {
+            let (domain, body) = match self.t.nodes[ty as usize] {
+                Node::Pi(domain, body) => (domain, body),
+                _ => {
+                    ty = self.t.subst_many(ty, &pending);
+                    pending.clear();
+                    self.pi(ty)?
+                }
+            };
+            if check {
+                let domain = if pending.is_empty() {
+                    domain
+                } else {
+                    self.t.subst_many(domain, &pending)
+                };
+                let (marker, marker_arity) = self.t.head_arity(a);
+                let eager = matches!(self.t.nodes[marker as usize],Node::Const(n,_) if self.env.names[n as usize].as_ref()=="eagerReduce")
+                    && marker_arity == 2;
+                let previous = self.eager;
+                self.eager |= eager;
+                let same = self.check_type(a, domain);
+                self.eager = previous;
+                if !same? {
+                    return Err(format!(
+                        "application type mismatch at {}: argument {}, expected type {}",
+                        self.show(e, 8),
+                        self.show(a, 12),
+                        self.show(domain, 12)
+                    )
+                    .into());
+                }
+            }
+            pending.push(a);
+            ty = body;
+        }
+        Ok(self.t.subst_many(ty, &pending))
+    }
+    /// Check lambdas against their expected function type without building and
+    /// then re-opening a second copy of the whole inferred telescope.
+    pub fn check_type(&mut self, e: Expr, expected: Expr) -> Result<bool> {
+        if let Some(&actual) = self.infer.get(&(e, true)) {
+            return self.defeq(actual, expected);
+        }
+        let mut body = e;
+        let mut ty = expected;
+        let mut locals = Vec::new();
+        let mut floor = 0;
+        while let Node::Lam(domain, next) = self.t.nodes[body as usize] {
+            let normalized = self.whnf(ty)?;
+            let Node::Pi(expected_domain, expected_body) = self.t.nodes[normalized as usize] else {
+                break;
+            };
+            let domain = self.t.subst_many(domain, &locals);
+            let domain_type = self.infer(domain, true)?;
+            self.sort(domain_type)?;
+            if !self.defeq(domain, expected_domain)? {
+                return Ok(false);
+            }
+            let minimum = floor
+                .max(self.t.free[next as usize])
+                .max(self.t.free[expected_body as usize]);
+            let local = self.fresh_local(domain, minimum);
+            floor = self.t.free[local as usize];
+            locals.push(local);
+            ty = self.t.subst(expected_body, local);
+            body = next;
+        }
+        let body = self.t.subst_many(body, &locals);
+        let actual = self.infer(body, true)?;
+        let accepted = self.defeq(actual, ty)?;
+        if accepted {
+            self.infer.entry((e, true)).or_insert(expected);
+        }
+        Ok(accepted)
+    }
+    /// Open a consecutive binder chain simultaneously. Traversing the entire
+    /// remaining body once per binder needlessly makes long telescopes quadratic.
+    /// Each domain is still checked in its preceding context, and the final body
+    /// receives exactly the fresh locals in outermost-to-innermost order.
+    fn infer_binders(&mut self, mut e: Expr, lambda: bool, check: bool) -> Result<Expr> {
+        let mut locals = Vec::new();
+        let mut universes = Vec::new();
+        let mut floor = 0;
+        loop {
+            let (domain, body) = match self.t.nodes[e as usize] {
+                Node::Lam(a, b) if lambda => (a, b),
+                Node::Pi(a, b) if !lambda => (a, b),
+                _ => break,
+            };
+            let domain = self.t.subst_many(domain, &locals);
+            if !lambda || check {
+                let ty = self.infer(domain, check)?;
+                universes.push(self.sort(ty)?);
+            }
+            let local = self.fresh_local(domain, floor.max(self.t.free[body as usize]));
+            floor = self.t.free[local as usize];
+            locals.push(local);
+            e = body;
+        }
+        let body = self.t.subst_many(e, &locals);
+        let ty = self.infer(body, check)?;
+        if lambda {
+            Ok(self.bind(&locals, ty, false))
+        } else {
+            let mut level = self.sort(ty)?;
+            for domain in universes.into_iter().rev() {
+                level = self.t.imax(domain, level);
+            }
+            Ok(self.t.node(Node::Sort(level)))
+        }
     }
     pub fn named_const(&mut self, n: &str, us: &[Level]) -> Result<Expr> {
         let n = *self
@@ -301,6 +448,22 @@ impl<'a> Checker<'a> {
         self.whnf.insert(e, r);
         Ok(r)
     }
+    /// Fuse a syntactic run of beta steps with rebuilding an application.
+    /// This is the same simultaneous substitution used by whnf_core_inner.
+    fn beta_apps(&mut self, mut function: Expr, args: &[Expr]) -> Expr {
+        let mut count = 0;
+        while count < args.len() {
+            let Node::Lam(_, body) = self.t.nodes[function as usize] else {
+                break;
+            };
+            function = body;
+            count += 1;
+        }
+        if count > 0 {
+            function = self.t.subst_many(function, &args[..count]);
+        }
+        self.t.apps(function, &args[count..])
+    }
     pub fn unfold(&mut self, e: Expr) -> Result<Option<Expr>> {
         let (f, args) = self.t.spine(e);
         if let Node::Const(n, us) = self.t.nodes[f as usize].clone() {
@@ -316,7 +479,7 @@ impl<'a> Checker<'a> {
                     self.unfolded.insert(f, v);
                     v
                 };
-                return Ok(Some(self.t.apps(v, &args)));
+                return Ok(Some(self.beta_apps(v, &args)));
             }
         }
         Ok(None)
@@ -335,7 +498,7 @@ impl<'a> Checker<'a> {
     fn whnf_core_inner(&mut self, e: Expr, cheap_proj: bool) -> Result<Expr> {
         let mut r = e;
         loop {
-            match self.t.nodes[r as usize].clone() {
+            match self.t.nodes[r as usize] {
                 Node::Let(_, v, b) => r = self.t.subst(b, v),
                 Node::Free(i) => {
                     if let Some(v) = self.locals[i as usize].1 {
@@ -478,7 +641,7 @@ impl<'a> Checker<'a> {
                 // universe: normalization of a proof need not retain the
                 // constructor's original parameters or universe arguments.
                 if !*k {
-                    let expected = self.major_premise(&d, &us, &args[..major])?;
+                    let expected = self.major_premise(d, &us, &args[..major])?;
                     let major_sort = self.infer(expected, false)?;
                     let major_level = self.sort(major_sort)?;
                     if !self.t.positive(major_level) {
@@ -492,9 +655,13 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let rhs = self.t.instantiate_levels(rule.rhs, &d.params, &us);
-                let rhs = self.t.apps(rhs, &args[..params + motives + minors]);
-                let rhs = self.t.apps(rhs, &ca[ca.len() - rule.nfields..]);
-                return Ok(Some(self.t.apps(rhs, &args[major + 1..])));
+                let applied = args[..params + motives + minors]
+                    .iter()
+                    .chain(&ca[ca.len() - rule.nfields..])
+                    .chain(&args[major + 1..])
+                    .copied()
+                    .collect::<Vec<_>>();
+                return Ok(Some(self.beta_apps(rhs, &applied)));
             }
             return Ok(None);
         }
@@ -508,11 +675,11 @@ impl<'a> Checker<'a> {
                 let m = self.whnf(args[major])?;
                 let (mf, ma) = self.t.spine(m);
                 if let Node::Const(c, _) = self.t.nodes[mf as usize]
-                    && self.env.names[c as usize] == "Quot.mk"
+                    && self.env.names[c as usize].as_ref() == "Quot.mk"
                     && ma.len() == 3
                 {
                     if !self.t.positive(us[0]) {
-                        let expected = self.major_premise(&d, &us, &args[..major])?;
+                        let expected = self.major_premise(d, &us, &args[..major])?;
                         let actual = self.infer(m, true)?;
                         if !self.same_family_instance(actual, expected)? {
                             return Err(
@@ -553,7 +720,7 @@ impl<'a> Checker<'a> {
         {
             return Ok(false);
         }
-        for (&a, &e) in aa.iter().zip(&ea) {
+        for (&a, &e) in aa.iter().zip(ea.iter()) {
             if !self.defeq(a, e)? {
                 return Ok(false);
             }
@@ -582,7 +749,7 @@ impl<'a> Checker<'a> {
         let Node::Const(n, _) = self.t.nodes[f as usize] else {
             return Ok(None);
         };
-        let name = self.env.names[n as usize].as_str();
+        let name = self.env.names[n as usize].as_ref();
         if matches!(name, "Lean.reduceNat" | "Lean.reduceBool") && args.len() == 1 {
             if !matches!(self.t.nodes[args[0] as usize], Node::Const(..)) {
                 return Ok(None);
@@ -595,7 +762,7 @@ impl<'a> Checker<'a> {
             && args.len() == 1
             && let Some(v) = self.nat_value(args[0])?
         {
-            return Ok(Some(self.t.node(Node::Nat(v + BigUint::one()))));
+            return Ok(Some(self.t.node(Node::Nat((v + BigUint::one()).into()))));
         }
         if !name.starts_with("Nat.") || args.len() != 2 {
             return Ok(None);
@@ -685,25 +852,25 @@ impl<'a> Checker<'a> {
             "shiftRight" => crate::native::shift_right(a, &b),
             _ => unreachable!(),
         };
-        Ok(Some(self.t.node(Node::Nat(v))))
+        Ok(Some(self.t.node(Node::Nat(v.into()))))
     }
     fn nat_value(&mut self, e: Expr) -> Result<Option<BigUint>> {
         let e = self.whnf(e)?;
-        match self.t.nodes[e as usize].clone() {
-            Node::Nat(v) => Ok(Some(v)),
-            Node::Const(n, _) if self.env.names[n as usize] == "Nat.zero" => {
+        match &self.t.nodes[e as usize] {
+            Node::Nat(v) => Ok(Some((**v).clone())),
+            Node::Const(n, _) if self.env.names[*n as usize].as_ref() == "Nat.zero" => {
                 Ok(Some(BigUint::zero()))
             }
             _ => Ok(None),
         }
     }
     fn literal_constructor(&mut self, e: Expr) -> Result<Expr> {
-        match self.t.nodes[e as usize].clone() {
+        match &self.t.nodes[e as usize] {
             Node::Nat(v) => {
                 if v.is_zero() {
                     self.named_const("Nat.zero", &[])
                 } else {
-                    let p = self.t.node(Node::Nat(v - BigUint::one()));
+                    let p = self.t.node(Node::Nat((&**v - BigUint::one()).into()));
                     let s = self.named_const("Nat.succ", &[])?;
                     Ok(self.t.app(s, p))
                 }
@@ -730,7 +897,7 @@ impl<'a> Checker<'a> {
         self.infer(list, check)?;
         for c in s.chars().rev() {
             let cmk = self.named_const("Char.ofNat", &[])?;
-            let nat = self.t.node(Node::Nat(BigUint::from(c as u32)));
+            let nat = self.t.node(Node::Nat(BigUint::from(c as u32).into()));
             let ch = self.t.app(cmk, nat);
             let cons = self.named_const("List.cons", &[0])?;
             list = self.t.apps(cons, &[char_ty, ch, list]);
@@ -756,7 +923,7 @@ impl<'a> Checker<'a> {
             return Ok(false);
         }
         let c = self.env.get(ctors[0])?;
-        let (f, _) = self.t.spine(ty);
+        let (f, _) = self.t.head_arity(ty);
         let Node::Const(_, us) = self.t.nodes[f as usize].clone() else {
             return Ok(false);
         };
@@ -773,7 +940,7 @@ impl<'a> Checker<'a> {
             if !self.is_prop(a)? {
                 return Ok(false);
             }
-            let p = self.local(a, None);
+            let p = self.fresh_local(a, self.t.free[ct as usize]);
             ct = self.t.subst(b, p);
         }
     }
@@ -786,7 +953,7 @@ impl<'a> Checker<'a> {
         let Kind::Constructor { fields, .. } = c.kind else {
             unreachable!()
         };
-        let (f, _) = self.t.spine(ty);
+        let (f, _) = self.t.head_arity(ty);
         let Node::Const(_, us) = self.t.nodes[f as usize].clone() else {
             unreachable!()
         };
@@ -799,10 +966,12 @@ impl<'a> Checker<'a> {
         Ok(r)
     }
     fn nat_predecessor(&mut self, e: Expr) -> Option<Expr> {
-        match self.t.nodes[e as usize].clone() {
-            Node::Nat(v) if !v.is_zero() => Some(self.t.node(Node::Nat(v - BigUint::one()))),
-            Node::App(f, a) => match self.t.nodes[f as usize] {
-                Node::Const(n, _) if self.env.names[n as usize] == "Nat.succ" => Some(a),
+        match &self.t.nodes[e as usize] {
+            Node::Nat(v) if !v.is_zero() => {
+                Some(self.t.node(Node::Nat((&**v - BigUint::one()).into())))
+            }
+            Node::App(f, a) => match self.t.nodes[*f as usize] {
+                Node::Const(n, _) if self.env.names[n as usize].as_ref() == "Nat.succ" => Some(*a),
                 _ => None,
             },
             _ => None,
@@ -815,7 +984,7 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         if ar.is_some() && br.is_none() {
-            let (bf, _) = self.t.spine(b);
+            let (bf, _) = self.t.head_arity(b);
             if matches!(self.t.nodes[bf as usize], Node::Proj(..)) {
                 let bn = self.whnf_core(b)?;
                 if bn != b {
@@ -825,7 +994,7 @@ impl<'a> Checker<'a> {
             return Ok(Some((self.unfold(a)?.unwrap(), b)));
         }
         if br.is_some() && ar.is_none() {
-            let (af, _) = self.t.spine(a);
+            let (af, _) = self.t.head_arity(a);
             if matches!(self.t.nodes[af as usize], Node::Proj(..)) {
                 let an = self.whnf_core(a)?;
                 if an != a {
@@ -843,7 +1012,7 @@ impl<'a> Checker<'a> {
         }
     }
     fn delta_rank(&self, e: Expr) -> Option<(u8, u32)> {
-        let (f, _) = self.t.spine(e);
+        let (f, _) = self.t.head_arity(e);
         let Node::Const(n, _) = self.t.nodes[f as usize] else {
             return None;
         };
@@ -860,7 +1029,9 @@ impl<'a> Checker<'a> {
     pub fn defeq(&mut self, a: Expr, b: Expr) -> Result<bool> {
         #[cfg(feature = "diagnostic")]
         let _guard = crate::diagnostic::enter("defeq", a);
-        if a == b {
+        if a == b
+            || crate::verified_node_eq::same(&self.t.nodes[a as usize], &self.t.nodes[b as usize])
+        {
             return Ok(true);
         }
         let key = if a < b {
@@ -884,16 +1055,50 @@ impl<'a> Checker<'a> {
         }
         r
     }
+    fn compare_pi_chain(&mut self, mut a: Expr, mut b: Expr) -> Result<bool> {
+        let mut locals = Vec::new();
+        let mut floor = 0;
+        while let (Node::Pi(ad, ab), Node::Pi(bd, bb)) = (
+            self.t.nodes[a as usize].clone(),
+            self.t.nodes[b as usize].clone(),
+        ) {
+            let ad = self.t.subst_many(ad, &locals);
+            let bd = self.t.subst_many(bd, &locals);
+            if !self.defeq(ad, bd)? {
+                return Ok(false);
+            }
+            let minimum = floor
+                .max(self.t.free[ab as usize])
+                .max(self.t.free[bb as usize])
+                .max(self.t.free[bd as usize]);
+            let local = self.fresh_local(ad, minimum);
+            floor = self.t.free[local as usize];
+            locals.push(local);
+            a = ab;
+            b = bb;
+        }
+        let a = self.t.subst_many(a, &locals);
+        let b = self.t.subst_many(b, &locals);
+        self.defeq(a, b)
+    }
     fn defeq_inner(&mut self, a: Expr, b: Expr) -> Result<bool> {
         // Binding comparison precedes proof irrelevance, as in the kernel.
-        if let (Node::Pi(ad, ab), Node::Pi(bd, bb)) | (Node::Lam(ad, ab), Node::Lam(bd, bb)) = (
+        if matches!(self.t.nodes[a as usize], Node::Pi(..))
+            && matches!(self.t.nodes[b as usize], Node::Pi(..))
+        {
+            return self.compare_pi_chain(a, b);
+        }
+        if let (Node::Lam(ad, ab), Node::Lam(bd, bb)) = (
             self.t.nodes[a as usize].clone(),
             self.t.nodes[b as usize].clone(),
         ) {
             if !self.defeq(ad, bd)? {
                 return Ok(false);
             }
-            let x = self.local(ad, None);
+            let minimum = self.t.free[ab as usize]
+                .max(self.t.free[bb as usize])
+                .max(self.t.free[bd as usize]);
+            let x = self.fresh_local(ad, minimum);
             let ab = self.t.subst(ab, x);
             let bb = self.t.subst(bb, x);
             if matches!(self.t.nodes[a as usize], Node::Lam(..)) {
@@ -944,7 +1149,7 @@ impl<'a> Checker<'a> {
         if aa.len() == ba.len() && same_head && !aa.is_empty() && self.delta_rank(a) != Some((2, 0))
         {
             let mut equal = true;
-            for (&x, &y) in aa.iter().zip(&ba) {
+            for (&x, &y) in aa.iter().zip(ba.iter()) {
                 if !self.defeq(x, y)? {
                     equal = false;
                     break;
@@ -978,7 +1183,7 @@ impl<'a> Checker<'a> {
                     && self.delta_rank(x).is_some_and(|(k, _)| k == 1)
                 {
                     let mut same = true;
-                    for (&a, &b) in xa.iter().zip(&ya) {
+                    for (&a, &b) in xa.iter().zip(ya.iter()) {
                         if !self.defeq(a, b)? {
                             same = false;
                             break;
@@ -1038,7 +1243,10 @@ impl<'a> Checker<'a> {
                 if !self.defeq(dom, bdom)? {
                     return Ok(false);
                 }
-                let x = self.local(dom, None);
+                let minimum = self.t.free[body as usize]
+                    .max(self.t.free[b as usize])
+                    .max(self.t.free[bt as usize]);
+                let x = self.fresh_local(dom, minimum);
                 let ax = self.t.subst(body, x);
                 let bx = self.t.app(b, x);
                 return self.compare_lambda_bodies(ax, bx);
@@ -1052,7 +1260,10 @@ impl<'a> Checker<'a> {
                 if !self.defeq(dom, adom)? {
                     return Ok(false);
                 }
-                let x = self.local(dom, None);
+                let minimum = self.t.free[body as usize]
+                    .max(self.t.free[a as usize])
+                    .max(self.t.free[at as usize]);
+                let x = self.fresh_local(dom, minimum);
                 let bx = self.t.subst(body, x);
                 let ax = self.t.app(a, x);
                 return self.compare_lambda_bodies(ax, bx);
@@ -1077,7 +1288,7 @@ impl<'a> Checker<'a> {
         }
         if !aa.is_empty() && aa.len() == ba.len() && self.defeq(af, bf)? {
             let mut equal = true;
-            for (&x, &y) in aa.iter().zip(&ba) {
+            for (&x, &y) in aa.iter().zip(ba.iter()) {
                 if !self.defeq(x, y)? {
                     equal = false;
                     break;
@@ -1116,7 +1327,7 @@ impl<'a> Checker<'a> {
                 if ca.len() != ea.len() {
                     return Ok(false);
                 }
-                for (&x, &y) in ca.iter().zip(&ea) {
+                for (&x, &y) in ca.iter().zip(ea.iter()) {
                     if !self.defeq(x, y)? {
                         return Ok(false);
                     }
@@ -1132,7 +1343,9 @@ impl<'a> Checker<'a> {
     /// treating this collapse as an extensional equality. For telescopes the
     /// comparison can be postponed until the innermost lambda pair.
     fn compare_lambda_bodies(&mut self, a: Expr, b: Expr) -> Result<bool> {
-        if a == b {
+        if a == b
+            || crate::verified_node_eq::same(&self.t.nodes[a as usize], &self.t.nodes[b as usize])
+        {
             return Ok(true);
         }
         if !matches!(
@@ -1167,6 +1380,59 @@ mod tests {
         name
     }
 
+    #[test]
+    fn proposition_families_require_their_full_arity_and_universe() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let one = t.succ(0);
+        let sort_one = t.node(Node::Sort(one));
+        let nat_name = env.name("Nat");
+        env.insert(Decl {
+            name: nat_name,
+            params: vec![],
+            ty: sort_one,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+        })
+        .unwrap();
+        let nat = t.constant(nat_name, &[]);
+        let z_name = env.name("z");
+        env.insert(Decl {
+            name: z_name,
+            params: vec![],
+            ty: nat,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+        })
+        .unwrap();
+        let z = t.constant(z_name, &[]);
+        let u_name = env.name("u");
+        let u = t.level(Univ::Param(u_name));
+        let sort_u = t.node(Node::Sort(u));
+        let family_type = t.node(Node::Pi(nat, sort_u));
+        let family_name = env.name("P");
+        env.insert(Decl {
+            name: family_name,
+            params: vec![u_name],
+            ty: family_type,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+        })
+        .unwrap();
+        let prop_family = t.constant(family_name, &[0]);
+        let data_family = t.constant(family_name, &[one]);
+        let proposition = t.app(prop_family, z);
+        let data_type = t.app(data_family, z);
+        let overapplied = t.app(proposition, z);
+        let mut checker = Checker::new(&mut t, &env, vec![]);
+        assert!(!checker.is_prop(prop_family).unwrap());
+        assert!(checker.is_prop(proposition).unwrap());
+        assert!(!checker.is_prop(data_type).unwrap());
+        assert!(checker.is_prop(overapplied).is_err());
+    }
     #[test]
     fn recursor_can_discard_the_fields_of_a_proof_only_structure() {
         let mut t = Terms::new();
@@ -1254,7 +1520,7 @@ mod tests {
         })
         .unwrap();
         let motive = t.node(Node::Lam(both_expr, nat));
-        let zero = t.node(Node::Nat(BigUint::zero()));
+        let zero = t.node(Node::Nat(BigUint::zero().into()));
         let tail = t.node(Node::Lam(q, zero));
         let minor = t.node(Node::Lam(p, tail));
         let rf = t.constant(rec, &[]);

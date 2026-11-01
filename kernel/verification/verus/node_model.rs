@@ -9,10 +9,10 @@ verus! {
     pub open spec fn description(node:Node) -> Description {
         match node {
             Node::Bound(i)=>Description::Bound(i),Node::Free(i)=>Description::Free(i),Node::Sort(i)=>Description::Sort(i),
-            Node::Const(n,levels)=>Description::Const(n,(&*levels)@),
+            Node::Const(n,levels)=>Description::Const(n,levels@),
             Node::App(a,b)=>Description::App(a,b),Node::Lam(a,b)=>Description::Lam(a,b),Node::Pi(a,b)=>Description::Pi(a,b),
             Node::Let(a,v,b)=>Description::Let(a,v,b),Node::Proj(n,i,a)=>Description::Proj(n,i,a),
-            Node::Nat(n)=>Description::Nat(biguint_api::number(n)),Node::Str(s)=>Description::Str((&*s)@),
+            Node::Nat(n)=>Description::Nat(biguint_api::number(*n)),Node::Str(s)=>Description::Str((&*s)@),
         }
     }
     pub open spec fn children_before(node:Node,length:nat) -> bool {

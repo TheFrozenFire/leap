@@ -282,7 +282,7 @@ fn accepted_inference_and_conversion_obey_finite_set_reading() {
     let mut membership = 0;
     let mut skipped = 0;
     let mut ck = Checker::new(&mut t, &env, vec![]);
-    for e in initial {
+    for &e in &initial {
         let Ok(ty) = ck.infer(e, true) else {
             continue;
         };
@@ -323,6 +323,35 @@ fn accepted_inference_and_conversion_obey_finite_set_reading() {
         "insufficient semantic coverage: {}",
         typed.len()
     );
+    // Exercise the separate checking entry point on both inferred terms and
+    // arbitrary ill-typed candidates. Successful checking must imply model
+    // membership, independently of what inference reports for the candidate.
+    let mut checking_membership = 0;
+    for &(e, ty, _) in &typed {
+        assert!(ck.check_type(e, ty).unwrap());
+    }
+    for &e in &initial {
+        for _ in 0..3 {
+            let (_, expected, _) = typed[random(&mut state, typed.len())];
+            if ck.check_type(e, expected).unwrap_or(false) {
+                match (model.closed(ck.t, e), model.closed(ck.t, expected)) {
+                    (Ok(value), Ok(ty)) => {
+                        assert!(
+                            model.sets.contains(ty, value),
+                            "checking admitted nonmember: {} : {}",
+                            ck.show(e, 20),
+                            ck.show(expected, 20)
+                        );
+                        checking_membership += 1;
+                    }
+                    (Err(Outside::HigherUniverse | Outside::TooLarge), _)
+                    | (_, Err(Outside::HigherUniverse | Outside::TooLarge)) => skipped += 1,
+                    (value, ty) => panic!("accepted checking lacks a reading: {value:?}, {ty:?}"),
+                }
+            }
+        }
+    }
+    assert!(checking_membership > 100);
     let mut comparisons = 0;
     for &(e, ty, value) in &typed {
         // Checking a lambda/application/let expansion guards more than identities.
@@ -356,6 +385,35 @@ fn accepted_inference_and_conversion_obey_finite_set_reading() {
         "finite-set model: {} finite-denotation terms, {membership} membership cases, {comparisons} conversion pairs, {skipped} higher-universe/size skips",
         typed.len()
     );
+}
+
+#[test]
+fn reused_locals_stay_fresh_for_open_terms_and_nested_binders() {
+    let mut terms = Terms::new();
+    let env = Environment::new();
+    let prop = terms.node(Node::Sort(0));
+    let zero = terms.node(Node::Bound(0));
+    let one = terms.node(Node::Bound(1));
+    let inner_type = terms.node(Node::Pi(one, one));
+    let middle_type = terms.node(Node::Pi(prop, inner_type));
+    let impossible = terms.node(Node::Pi(prop, middle_type));
+    let inner_value = terms.node(Node::Lam(one, zero));
+    let middle_value = terms.node(Node::Lam(prop, inner_value));
+    let value = terms.node(Node::Lam(prop, middle_value));
+    let mut reading = Reading::new();
+    assert_eq!(reading.closed(&terms, impossible).unwrap(), reading.false_);
+    let denotation = reading.closed(&terms, value).unwrap();
+    assert!(!reading.sets.contains(reading.false_, denotation));
+    let mut checker = Checker::new(&mut terms, &env, vec![]);
+    checker.infer(impossible, true).unwrap();
+    checker.infer(value, true).unwrap();
+    assert!(!checker.check_type(value, impossible).unwrap_or(false));
+    let outer = checker.local(prop, None);
+    let constant = checker.t.node(Node::Lam(prop, outer));
+    let identity = checker.t.node(Node::Lam(prop, zero));
+    checker.infer(constant, true).unwrap();
+    checker.infer(identity, true).unwrap();
+    assert!(!checker.defeq(constant, identity).unwrap_or(false));
 }
 
 #[test]
@@ -402,4 +460,43 @@ fn lambda_conversion_checks_the_body_before_untyped_beta() {
     assert!(checker.infer(right, true).is_ok());
     assert!(checker.infer(left, true).is_err());
     assert!(!checker.defeq(left, right).unwrap_or(false));
+}
+
+#[test]
+fn checked_lambda_proofs_still_require_a_common_proposition() {
+    let mut t = Terms::new();
+    let mut env = Environment::new();
+    let mut reading = Reading::new();
+    let one = t.succ(0);
+    let type_ = t.node(Node::Sort(one));
+    let prop = t.node(Node::Sort(0));
+    let truth = reading.true_;
+    let marker = reading.proof;
+    let empty = reading.false_;
+    let data_set = reading.sets.set(vec![empty]);
+    let p = constant(&mut t, &mut env, &mut reading, "ProofDomain", prop, truth);
+    let witness = constant(&mut t, &mut env, &mut reading, "ProofMember", p, marker);
+    let data = constant(
+        &mut t,
+        &mut env,
+        &mut reading,
+        "DataDomain",
+        type_,
+        data_set,
+    );
+    let datum = constant(&mut t, &mut env, &mut reading, "DataMember", data, empty);
+    let left = t.node(Node::Lam(p, witness));
+    let right = t.node(Node::Lam(p, datum));
+    let bound = t.node(Node::Bound(0));
+    let body = t.node(Node::Let(p, witness, bound));
+    let same_proof = t.node(Node::Lam(p, body));
+    assert_eq!(reading.closed(&t, left).unwrap(), marker);
+    assert_eq!(reading.closed(&t, same_proof).unwrap(), marker);
+    assert_ne!(reading.closed(&t, right).unwrap(), marker);
+    let mut checker = Checker::new(&mut t, &env, vec![]);
+    checker.infer(left, true).unwrap();
+    checker.infer(right, true).unwrap();
+    checker.infer(same_proof, true).unwrap();
+    assert!(!checker.defeq(left, right).unwrap());
+    assert!(checker.defeq(left, same_proof).unwrap());
 }

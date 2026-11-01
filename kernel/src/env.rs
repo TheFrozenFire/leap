@@ -57,25 +57,38 @@ pub struct Decl {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum NameKey {
     Root,
-    Str(Name, String),
+    Str(Name, Arc<str>),
     Num(Name, BigUint),
 }
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub struct Environment {
     pub decls: FxHashMap<Name, Arc<Decl>>,
-    pub names: Vec<String>,
-    pub name_map: FxHashMap<String, Name>,
-    name_keys: Vec<NameKey>,
+    pub names: crate::arena::Arena<Arc<str>>,
+    pub name_map: FxHashMap<Arc<str>, Name>,
+    name_keys: crate::arena::Arena<NameKey>,
     name_intern: FxHashMap<NameKey, Name>,
 }
 impl Environment {
     pub fn new() -> Self {
         let mut e = Self::default();
-        e.names.push(String::new());
+        e.names.push(Arc::from(""));
         e.name_keys.push(NameKey::Root);
         e.name_intern.insert(NameKey::Root, 0);
-        e.name_map.insert(String::new(), 0);
+        e.name_map.insert(Arc::from(""), 0);
         e
+    }
+    /// Immutable checker view. Structural name records are shared through
+    /// the same append-only arena as expressions. Only the parser interns names.
+    pub fn snapshot_for_checking(&mut self) -> Self {
+        assert!(self.names.freeze(), "cannot freeze displayed names");
+        assert!(self.name_keys.freeze(), "cannot freeze structural names");
+        Self {
+            decls: self.decls.clone(),
+            names: self.names.fork(),
+            name_map: self.name_map.clone(),
+            name_keys: self.name_keys.fork(),
+            name_intern: FxHashMap::default(),
+        }
     }
     pub fn name(&mut self, s: &str) -> Name {
         if let Some(&n) = self.name_map.get(s) {
@@ -108,17 +121,17 @@ impl Environment {
                     || part.starts_with('#')
                     || part.contains(['«', '»'])
                 {
-                    format!("«{part}»")
+                    Arc::<str>::from(format!("«{part}»"))
                 } else {
                     part.clone()
                 },
             ),
-            NameKey::Num(pre, n) => (*pre, format!("#{n}")),
+            NameKey::Num(pre, n) => (*pre, Arc::<str>::from(format!("#{n}"))),
         };
-        let display = if pre == 0 {
+        let display: Arc<str> = if pre == 0 {
             part
         } else {
-            format!("{}.{part}", self.names[pre as usize])
+            format!("{}.{part}", self.names[pre as usize]).into()
         };
         let n = Name::try_from(self.names.len()).expect("name arena exhausted its index type");
         self.names.push(display.clone());
@@ -152,7 +165,7 @@ impl Environment {
     pub fn has_root(&self, mut n: Name, root: &str) -> bool {
         loop {
             match &self.name_keys[n as usize] {
-                NameKey::Str(0, s) => return s == root,
+                NameKey::Str(0, s) => return s.as_ref() == root,
                 NameKey::Str(pre, _) | NameKey::Num(pre, _) => n = *pre,
                 NameKey::Root => return false,
             }
@@ -166,10 +179,10 @@ impl Environment {
             _ => false,
         }
     }
-    pub fn get(&self, n: Name) -> crate::check::Result<Arc<Decl>> {
+    pub fn get(&self, n: Name) -> crate::check::Result<&Decl> {
         self.decls
             .get(&n)
-            .cloned()
+            .map(Arc::as_ref)
             .ok_or_else(|| format!("unknown constant {}", self.names[n as usize]).into())
     }
     pub fn insert(&mut self, d: Decl) -> crate::check::Result<()> {
@@ -184,6 +197,25 @@ impl Environment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn immutable_name_snapshots_preserve_structural_identity() {
+        let mut env = Environment::new();
+        let a = env.name("a");
+        let text = env.str_name(a, "#0");
+        let numeric = env.num_name(a, 0u8.into());
+        let snapshot = env.snapshot_for_checking();
+        let _new = env.name("later.added");
+        assert!(snapshot.same_name(text, &env, text));
+        assert!(snapshot.same_name(numeric, &env, numeric));
+        assert!(!snapshot.same_name(text, &env, numeric));
+        assert_eq!(snapshot.names.len(), 4);
+        drop(snapshot);
+        let snapshot = env.snapshot_for_checking();
+        assert_eq!(
+            snapshot.name_map.get("later.added"),
+            env.name_map.get("later.added")
+        );
+    }
     #[test]
     fn name_components_are_distinct() {
         let mut e = Environment::new();
