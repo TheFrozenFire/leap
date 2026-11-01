@@ -21,11 +21,13 @@ pub enum Index {
     Big(Box<BigUint>),
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum NamePart {
     Str(Box<str>),
     Num(BigUint),
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum LevelRecord {
     Succ(Index),
     Param(Index),
@@ -33,6 +35,7 @@ pub enum LevelRecord {
     IMax(Index, Index),
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum ExprRecord {
     BVar(u32),
     Sort(Index),
@@ -48,6 +51,7 @@ pub enum ExprRecord {
     MData(Index),
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum Record {
     Name(Index, Index, NamePart),
     Level(Index, LevelRecord),
@@ -78,6 +82,13 @@ fn pair(v: json::Value<'_>) -> Result<(Index, Index)> {
 /// Decode one line. Records other than names, universes and expressions are
 /// returned as [`Record::Other`] for the caller to interpret.
 pub fn decode(doc: &mut json::Document, line: &str) -> Result<Record> {
+    match decode_common(line.as_bytes()) {
+        Some(record) => Ok(record),
+        None => decode_general(doc, line),
+    }
+}
+
+fn decode_general(doc: &mut json::Document, line: &str) -> Result<Record> {
     let v = doc.parse(line)?;
     let key = |k: &str| v.get(k);
     let (Some(id), kind) = (
@@ -192,6 +203,153 @@ fn expression(v: json::Value<'_>) -> Result<ExprRecord> {
     } else {
         return Err("unknown expression constructor".into());
     })
+}
+
+/// A cursor over the bytes of a line in exactly the layout lean4export
+/// writes. It recognizes only plain JSON (no whitespace, escapes or unusual
+/// numbers); anything else goes to the general reader.
+struct Exact<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Exact<'_> {
+    fn literal(&mut self, s: &[u8]) -> Option<()> {
+        let end = self.at + s.len();
+        (self.bytes.get(self.at..end)? == s).then(|| self.at = end)
+    }
+    /// A natural number of at most 19 digits, without leading zeros.
+    fn natural(&mut self) -> Option<u64> {
+        let start = self.at;
+        while self.bytes.get(self.at).is_some_and(u8::is_ascii_digit) {
+            self.at += 1;
+        }
+        let digits = &self.bytes[start..self.at];
+        if digits.is_empty() || digits.len() > 19 || (digits.len() > 1 && digits[0] == b'0') {
+            return None;
+        }
+        Some(digits.iter().fold(0, |n, &d| n * 10 + u64::from(d - b'0')))
+    }
+    fn index(&mut self) -> Option<Index> {
+        self.natural().map(Index::Small)
+    }
+    /// A string without escapes or control characters.
+    fn plain_string(&mut self) -> Option<&str> {
+        self.literal(b"\"")?;
+        let start = self.at;
+        while let Some(&b) = self.bytes.get(self.at) {
+            match b {
+                b'"' => {
+                    let s = std::str::from_utf8(&self.bytes[start..self.at]).ok()?;
+                    self.at += 1;
+                    return Some(s);
+                }
+                b'\\' | 0..0x20 => return None,
+                _ => self.at += 1,
+            }
+        }
+        None
+    }
+    fn binder_info(&mut self) -> Option<()> {
+        let start = self.at;
+        for info in [
+            &b"\"default\""[..],
+            b"\"implicit\"",
+            b"\"instImplicit\"",
+            b"\"strictImplicit\"",
+        ] {
+            self.at = start;
+            if self.literal(info).is_some() {
+                return Some(());
+            }
+        }
+        None
+    }
+    fn end(&self) -> Option<()> {
+        (self.at == self.bytes.len()).then_some(())
+    }
+}
+
+/// The record of a line in one of the layouts that make up nearly all of an
+/// export, if it is in one.
+fn decode_common(line: &[u8]) -> Option<Record> {
+    let mut c = Exact { bytes: line, at: 0 };
+    let r = match line.get(2)? {
+        b'a' => {
+            c.literal(b"{\"app\":{\"arg\":")?;
+            let arg = c.index()?;
+            c.literal(b",\"fn\":")?;
+            let f = c.index()?;
+            c.literal(b"},\"ie\":")?;
+            Record::Expr(c.index()?, ExprRecord::App(f, arg))
+        }
+        b'f' => {
+            c.literal(b"{\"forallE\":{\"binderInfo\":")?;
+            c.binder_info()?;
+            let (body, name, ty) = binder_fields(&mut c)?;
+            c.literal(b",\"ie\":")?;
+            Record::Expr(c.index()?, ExprRecord::Binder(name, false, ty, body))
+        }
+        b'c' => {
+            c.literal(b"{\"const\":{\"name\":")?;
+            let name = c.index()?;
+            c.literal(b",\"us\":[")?;
+            let mut us = Vec::new();
+            if c.literal(b"]").is_none() {
+                loop {
+                    us.push(c.index()?);
+                    if c.literal(b"]").is_some() {
+                        break;
+                    }
+                    c.literal(b",")?;
+                }
+            }
+            c.literal(b"},\"ie\":")?;
+            Record::Expr(c.index()?, ExprRecord::Const(name, us.into()))
+        }
+        b'i' if line.get(3) == Some(&b'e') => {
+            c.literal(b"{\"ie\":")?;
+            let id = c.index()?;
+            c.literal(b",\"lam\":{\"binderInfo\":")?;
+            c.binder_info()?;
+            let (body, name, ty) = binder_fields(&mut c)?;
+            Record::Expr(id, ExprRecord::Binder(name, true, ty, body))
+        }
+        b'i' if line.get(3) == Some(&b'n') => {
+            c.literal(b"{\"in\":")?;
+            let id = c.index()?;
+            if c.literal(b",\"str\":{\"pre\":").is_some() {
+                let pre = c.index()?;
+                c.literal(b",\"str\":")?;
+                let part = c.plain_string()?.into();
+                c.literal(b"}")?;
+                Record::Name(id, pre, NamePart::Str(part))
+            } else {
+                c.literal(b",\"num\":{\"i\":")?;
+                let i = c.natural()?;
+                c.literal(b",\"pre\":")?;
+                let pre = c.index()?;
+                c.literal(b"}")?;
+                Record::Name(id, pre, NamePart::Num(BigUint::from(i)))
+            }
+        }
+        _ => return None,
+    };
+    c.literal(b"}")?;
+    c.end()?;
+    Some(r)
+}
+
+/// The `,"body":…,"name":…,"type":…}` tail of a binder.
+fn binder_fields(c: &mut Exact<'_>) -> Option<(Index, Index, Index)> {
+    c.literal(b",\"body\":")?;
+    let body = c.index()?;
+    c.literal(b",\"name\":")?;
+    let name = c.index()?;
+    c.literal(b",\"type\":")?;
+    let ty = c.index()?;
+    c.literal(b"}")?;
+    Some((body, name, ty))
 }
 
 /// A chunk of whole lines and the number of its first line.
@@ -328,4 +486,47 @@ fn read_chunks(mut input: impl Read, chunks: mpsc::SyncSender<Chunk>) -> Result<
         }
     }
     unreachable!()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn general(line: &str) -> Result<Record> {
+        decode_general(&mut json::Document::default(), line)
+    }
+
+    #[test]
+    fn exact_layouts_decode_as_the_general_reader_does() {
+        let lines = [
+            r#"{"app":{"arg":12,"fn":0},"ie":345}"#,
+            r#"{"forallE":{"binderInfo":"instImplicit","body":3,"name":2,"type":1},"ie":4}"#,
+            r#"{"ie":7,"lam":{"binderInfo":"default","body":3,"name":2,"type":1}}"#,
+            r#"{"ie":7,"lam":{"binderInfo":"strictImplicit","body":3,"name":2,"type":1}}"#,
+            r#"{"const":{"name":5,"us":[]},"ie":9}"#,
+            r#"{"const":{"name":5,"us":[1,2,3]},"ie":9}"#,
+            r#"{"in":3,"str":{"pre":1,"str":"Nat.Linear é"}}"#,
+            r#"{"in":3,"num":{"i":9999999999999999999,"pre":1}}"#,
+        ];
+        for line in lines {
+            let fast = decode_common(line.as_bytes()).expect(line);
+            assert_eq!(fast, general(line).unwrap(), "{line}");
+        }
+    }
+
+    #[test]
+    fn other_layouts_go_to_the_general_reader() {
+        for line in [
+            r#"{"app":{"arg":012,"fn":0},"ie":345}"#,
+            r#"{"app":{"arg":1, "fn":0},"ie":345}"#,
+            r#"{"app":{"arg":1,"fn":0},"ie":345} "#,
+            r#"{"app":{"arg":1,"fn":0,"fn":0},"ie":345}"#,
+            r#"{"app":{"arg":12345678901234567890,"fn":0},"ie":345}"#,
+            r#"{"in":3,"str":{"pre":1,"str":"a\"b"}}"#,
+            r#"{"forallE":{"binderInfo":"other","body":3,"name":2,"type":1},"ie":4}"#,
+            r#"{"ie":7,"lam":{"binderInfo":"default","body":3,"name":2,"type":1}}}"#,
+        ] {
+            assert!(decode_common(line.as_bytes()).is_none(), "{line}");
+        }
+    }
 }

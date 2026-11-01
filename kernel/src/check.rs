@@ -133,10 +133,41 @@ impl<'a> Checker<'a> {
         en.quote(ty)
     }
     pub fn whnf(&mut self, e: Expr) -> Result<Expr> {
+        if self.is_whnf(e) {
+            return Ok(e);
+        }
         let mut en = self.engine();
         let v = en.eval_term(e)?;
         let w = en.whnf(v)?;
         en.quote(w)
+    }
+    /// Whether `e` is syntactically in weak head normal form: a binder, sort
+    /// or literal, or an application of a constant that neither unfolds nor
+    /// eliminates, or of a local without a value.
+    fn is_whnf(&self, e: Expr) -> bool {
+        match self.t.nodes[e as usize] {
+            Node::Pi(..) | Node::Lam(..) | Node::Sort(_) | Node::Nat(_) | Node::Str(_) => true,
+            Node::App(..) | Node::Const(..) | Node::Free(_) => {
+                let (head, _) = self.t.head_arity(e);
+                match self.t.nodes[head as usize] {
+                    Node::Const(n, _) => matches!(
+                        self.env.decls.get(&n).map(|d| &d.kind),
+                        Some(
+                            Kind::Inductive { .. }
+                                | Kind::Constructor { .. }
+                                | Kind::Axiom
+                                | Kind::Opaque
+                        )
+                    ),
+                    Node::Free(i) => self
+                        .locals
+                        .get(i as usize)
+                        .is_some_and(|(_, v)| v.is_none()),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
     }
     #[cfg(test)]
     pub fn check_type(&mut self, e: Expr, expected: Expr) -> Result<bool> {
