@@ -559,9 +559,9 @@ impl Input {
 
 /// Stack of every checking thread; the engine's recursion is bounded.
 pub const STACK_BYTES: usize = 1 << 30;
-/// Size at which a worker starts its value store afresh. Small stores stay in
-/// cache: lookups dominate the engine, and recomputing beats missing.
-const STORE_BYTES: usize = 64 << 20;
+/// Size of the entries at which a worker starts its value store afresh: large
+/// enough that little is recomputed, small enough to bound each worker's memory.
+const STORE_BYTES: usize = 256 << 20;
 
 /// Declarations checked between two snapshots of the environment.
 const BATCH: usize = 32768;
