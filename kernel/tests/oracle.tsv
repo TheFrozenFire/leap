@@ -104,7 +104,7 @@
 1	catalog/ts-unsafe-partial-recursive-loop/partial-false.ndjson
 1	catalog/ts-unsafe-partial-recursive-loop/unsafe-false.ndjson
 0	conleche/acc_major_reduce.ndjson
-0	conleche/acc_rec_opaque.ndjson
+1	conleche/acc_rec_opaque.ndjson	theorems are opaque to reduction (as in con-leche and lean4#14896): Acc.rec on a theorem-proved major stays stuck
 0	conleche/and_rec_def.ndjson
 0	conleche/and_rec_opaque.ndjson
 1	conleche/and_rec_opaque_noand.ndjson
@@ -535,7 +535,7 @@ either	conleche/stack_fuel_offset.ndjson
 0	conleche/str_lit.ndjson
 1	conleche/str_proj_declined.ndjson
 1	conleche/str_proj.ndjson
-0	conleche/subject_reduction_redex.ndjson
+1	conleche/subject_reduction_redex.ndjson	theorems are opaque to reduction (as in con-leche and lean4#14896): the Acc iota step needs a theorem to unfold; the Arena allows either verdict
 0	conleche/tolerated_axiom_unused.ndjson
 0	conleche/tolerated_axiom_use.ndjson
 1	conleche/tower_axiom.ndjson
