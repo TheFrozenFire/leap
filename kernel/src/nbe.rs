@@ -16,11 +16,11 @@
 //! are fully inferred and compared, and iota and quotient reduction on families
 //! that may be propositions check that the constructor application really
 //! inhabits the major premise.
+use crate::table::{Probe, Table, pack};
 use crate::{env::*, error::Error, term::*};
 use num_bigint::BigUint;
 use num_integer::Integer;
 use num_traits::{One, ToPrimitive, Zero};
-use crate::table::{Probe, Table, pack};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -411,7 +411,12 @@ impl Store {
             + map(&self.props)
             + map(&self.const_types)
             + map(&self.unfolded)
-            + self.equal.iter().chain(&self.unequal).map(table).sum::<usize>()
+            + self
+                .equal
+                .iter()
+                .chain(&self.unequal)
+                .map(table)
+                .sum::<usize>()
             + map(&self.proj_apps)
     }
 }
@@ -1074,9 +1079,20 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ evaluation
 
+    #[inline]
     fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
         match self.t.nodes[e as usize] {
             Node::Bound(i) => self.lookup(env, i),
+            Node::App(..) | Node::Lam(..) | Node::Pi(..) | Node::Let(..) | Node::Proj(..) => {
+                self.eval_memo(env, e)
+            }
+            _ => self.eval_leaf(env, e),
+        }
+    }
+
+    #[inline(never)]
+    fn eval_leaf(&mut self, env: EnvId, e: Expr) -> Result<V> {
+        match self.t.nodes[e as usize] {
             Node::Free(i) => self.local(i),
             Node::Sort(l) => {
                 let l = self.import_level(l);
@@ -1089,19 +1105,24 @@ impl<'a> Engine<'a> {
                 Ok(self.constant(n, levels))
             }
             Node::Nat(_) | Node::Str(_) => Ok(self.literal(e)),
-            _ => {
-                if self.t.free[e as usize] > 0 {
-                    return self.guarded(|en| en.eval_compound(env, e));
-                }
-                let key = self.key_env(env, e)?;
-                if let Some(v) = self.s.eval.get(pack(key.0, e)) {
-                    return Ok(v);
-                }
-                let v = self.guarded(|en| en.eval_compound(key, e))?;
-                self.s.eval.insert(pack(key.0, e), v);
-                Ok(v)
-            }
+            _ => unreachable!("eval_leaf of a compound term"),
         }
+    }
+
+    /// Evaluate a compound term, memoized under the environment of just the
+    /// variables it mentions.
+    #[inline(never)]
+    fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
+        if self.t.free[e as usize] > 0 {
+            return self.guarded(|en| en.eval_compound(env, e));
+        }
+        let key = self.key_env(env, e)?;
+        if let Some(v) = self.s.eval.get(pack(key.0, e)) {
+            return Ok(v);
+        }
+        let v = self.guarded(|en| en.eval_compound(key, e))?;
+        self.s.eval.insert(pack(key.0, e), v);
+        Ok(v)
     }
 
     fn literal(&mut self, e: Expr) -> V {
@@ -2280,8 +2301,12 @@ impl<'a> Engine<'a> {
                 }
                 let t = self.guarded(|en| en.infer_compound(check, key, e))?;
                 if cacheable {
-                    let checked =
-                        check || self.s.infer.get(pack(key.0, e)).is_some_and(|(_, s)| s != 0);
+                    let checked = check
+                        || self
+                            .s
+                            .infer
+                            .get(pack(key.0, e))
+                            .is_some_and(|(_, s)| s != 0);
                     if check || !checked {
                         self.s
                             .infer
@@ -2420,7 +2445,11 @@ impl<'a> Engine<'a> {
                 }
                 self.probe = Some(left - 1);
             }
-            let key = if x < y { pack(x.0, y.0) } else { pack(y.0, x.0) };
+            let key = if x < y {
+                pack(x.0, y.0)
+            } else {
+                pack(y.0, x.0)
+            };
             if self.s.equal[eager].get(key).is_some() {
                 break true;
             }

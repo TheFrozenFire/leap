@@ -150,7 +150,9 @@ mod tests {
         let mut m = std::collections::HashMap::new();
         let mut x: u64 = 1;
         for i in 0..20_000u32 {
-            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let key = x % 5000;
             match t.probe(key) {
                 Probe::Found(v) => assert_eq!(Some(&v), m.get(&key)),

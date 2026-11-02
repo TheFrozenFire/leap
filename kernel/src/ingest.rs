@@ -481,7 +481,9 @@ fn read_chunks(mut input: impl Read, chunks: mpsc::SyncSender<Chunk>) -> Result<
             if bytes.len() < filled + CHUNK_BYTES / 4 {
                 bytes.resize(filled + CHUNK_BYTES, 0);
             }
-            let n = input.read(&mut bytes[filled..]).map_err(|e| e.to_string())?;
+            let n = input
+                .read(&mut bytes[filled..])
+                .map_err(|e| e.to_string())?;
             filled += n;
             if n == 0 {
                 bytes.truncate(filled);
