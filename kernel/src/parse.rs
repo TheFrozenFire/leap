@@ -188,7 +188,16 @@ impl Input {
             partial: false,
         })
     }
-    pub fn read(&mut self, input: impl Read + Send) -> Result<()> {
+    /// Read and check an export. `size` is its length in bytes, if known: the
+    /// term tables are allocated for it at once, as growing them by copying
+    /// would briefly hold them twice.
+    pub fn read(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+        if let Some(size) = size {
+            // An export spends more than 48 bytes on each expression record.
+            let nodes = usize::try_from(size / 48).unwrap_or(usize::MAX);
+            self.t.reserve(nodes);
+            self.exprs.dense.reserve(nodes);
+        }
         let mut lines = 0;
         let threads = self.threads;
         crate::ingest::records(input, threads, |line_no, record| {
@@ -643,13 +652,13 @@ mod tests {
             ),
         ];
         for source in bad {
-            assert!(Input::new(16).read(source.as_bytes()).is_err());
+            assert!(Input::new(16).read(source.as_bytes(), None).is_err());
         }
         for source in [
             "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"left\":{\"shared\":0},\"right\":{\"shared\":1}}}\n".to_owned(),
             "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"text\":\"{\\\"x\\\":1,\\\"x\\\":2}\"}}\n".to_owned(),
             format!("{metadata}{{\"in\":1,\"str\":{{\"pre\":0,\"str\":\"$serde_json::private::Number\"}}}}\n"),
-        ] {assert!(Input::new(16).read(source.as_bytes()).is_ok());}
+        ] {assert!(Input::new(16).read(source.as_bytes(), None).is_ok());}
     }
 
     #[test]
@@ -665,7 +674,10 @@ mod tests {
             ),
         ] {
             for threads in [1, 16] {
-                assert_eq!(Input::new(threads).read(source.as_bytes()).is_ok(), valid);
+                assert_eq!(
+                    Input::new(threads).read(source.as_bytes(), None).is_ok(),
+                    valid
+                );
             }
         }
     }
@@ -681,7 +693,7 @@ mod tests {
                 include_str!("../verification/counterexamples/string-false.ndjson"),
                 include_str!("../verification/counterexamples/string-wrong-constructor.ndjson"),
             ] {
-                assert!(Input::new(threads).read(source.as_bytes()).is_err());
+                assert!(Input::new(threads).read(source.as_bytes(), None).is_err());
             }
         }
     }
@@ -693,7 +705,7 @@ mod tests {
             include_str!("../verification/counterexamples/sorry-axiom.ndjson"),
         ] {
             for threads in [1, 2, 16] {
-                Input::new(threads).read(source.as_bytes()).unwrap();
+                Input::new(threads).read(source.as_bytes(), None).unwrap();
             }
         }
     }
@@ -702,14 +714,14 @@ mod tests {
     fn custom_nat_definition_uses_its_supplied_computation_rules() {
         let source = include_str!("../verification/counterexamples/arithmetic-ordinary.ndjson");
         for threads in [1, 2, 16] {
-            Input::new(threads).read(source.as_bytes()).unwrap();
+            Input::new(threads).read(source.as_bytes(), None).unwrap();
         }
     }
     #[test]
     fn literal_constructor_typing_accepts_valid_custom_string_definitions() {
         let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
         for threads in [1, 2, 16] {
-            Input::new(threads).read(source.as_bytes()).unwrap();
+            Input::new(threads).read(source.as_bytes(), None).unwrap();
         }
     }
     #[test]
@@ -724,7 +736,7 @@ mod tests {
             generated.push_str(&serde_json::to_string(&record).unwrap());
             generated.push('\n');
         }
-        Input::new(2).read(generated.as_bytes()).unwrap();
+        Input::new(2).read(generated.as_bytes(), None).unwrap();
     }
     #[test]
     fn indices_and_numeric_name_components_are_unbounded_naturals() {
@@ -737,7 +749,7 @@ mod tests {
 {"def":{"name":2,"levelParams":[],"type":1,"value":184467440737095516161,"hints":"abbrev","safety":"safe","all":[2]}}
 "#;
         let mut input = Input::new(1);
-        input.read(source.as_bytes()).unwrap();
+        input.read(source.as_bytes(), None).unwrap();
         assert_eq!(input.count, 1);
     }
 
@@ -754,7 +766,7 @@ mod tests {
         let mut input = Input::new(2);
         assert!(
             input
-                .read(text.as_bytes())
+                .read(text.as_bytes(), None)
                 .unwrap_err()
                 .to_string()
                 .contains("unknown constant")

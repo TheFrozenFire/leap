@@ -113,6 +113,14 @@ impl Terms {
         self.sync_masks();
         e
     }
+    /// Make room for `n` more nodes.
+    pub fn reserve(&mut self, n: usize) {
+        self.scope.nodes.reserve(n);
+        self.scope.loose.reserve(n);
+        self.scope.free.reserve(n);
+        self.scope.polymorphic.reserve(n);
+        self.masks.reserve(n);
+    }
     /// The loose bound variables of `e` as a bit set (`ALL_VARIABLES` when
     /// some are 64 or beyond).
     pub fn mask(&mut self, e: Expr) -> u64 {

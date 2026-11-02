@@ -63,7 +63,12 @@ fn main() {
         .stack_size(parse::STACK_BYTES)
         .spawn(move || {
             let mut input = parse::Input::new(threads);
-            let r = input.read(std::io::stdin());
+            // The export's size, when standard input is a file.
+            let size = std::fs::metadata("/dev/stdin")
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| m.len());
+            let r = input.read(std::io::stdin(), size);
             let status = verified_driver::status(r.as_ref().err());
             match r {
                 Ok(()) => {

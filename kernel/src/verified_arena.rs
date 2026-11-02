@@ -15,6 +15,15 @@ impl<T> Arena<T> {
     pub fn base_len(&self) -> usize {
         self.base.len()
     }
+    /// Make room for `n` more elements in an unshared arena; the contents do
+    /// not change.
+    pub fn reserve(&mut self, n: usize) {
+        if !self.private && self.tail.is_empty() {
+            if let Some(base) = Arc::get_mut(&mut self.base) {
+                base.reserve(n);
+            }
+        }
+    }
 }
 
 verified_items! {

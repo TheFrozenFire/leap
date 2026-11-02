@@ -357,7 +357,7 @@ mod tests {
         } else {
             include_bytes!("nat_reference.ndjson").to_vec()
         };
-        input.read(&source[..]).unwrap();
+        input.read(&source[..], None).unwrap();
         for operation in [
             "add",
             "sub",
