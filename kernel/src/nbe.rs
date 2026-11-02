@@ -20,6 +20,7 @@ use crate::{env::*, error::Error, term::*};
 use num_bigint::BigUint;
 use num_integer::Integer;
 use num_traits::{One, ToPrimitive, Zero};
+use crate::table::{Probe, Table, pack};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -34,9 +35,9 @@ const DEPTH_LIMIT: u32 = 100_000;
 /// heads are unfolded instead.
 const PROBE_BUDGET: u32 = 2048;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub struct V(u32);
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct EnvId(u32);
 /// An interned universe argument list.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -112,6 +113,8 @@ struct EnvNode {
     subst: u32,
     /// For a pruned environment, an index into `Store::frames`.
     frame: u32,
+    /// The variables below 64 that have values here.
+    presence: u64,
     /// The last pruning of this environment: its mask and result.
     pruned_mask: u64,
     pruned: EnvId,
@@ -167,7 +170,7 @@ pub struct Store {
     frames: Vec<Frame>,
     frame_values: Vec<V>,
     /// Frames by a hash of their substitution, mask and values.
-    frame_ids: FxHashMap<u64, EnvId>,
+    frame_ids: Table<EnvId>,
     pruned: FxHashMap<(EnvId, u64), EnvId>,
     lists: Vec<Box<[Level]>>,
     list_ids: FxHashMap<Box<[Level]>, List>,
@@ -175,29 +178,32 @@ pub struct Store {
     nat_ids: FxHashMap<BigUint, V>,
     substs: Vec<Subst>,
     locals: Vec<LocalInfo>,
-    apps: FxHashMap<(V, Elim), V>,
-    heads: FxHashMap<(Name, List), V>,
-    vars: FxHashMap<(u32, V), V>,
+    /// Applications by function and argument; projections by `projections`.
+    apps: Table<V>,
+    proj_apps: FxHashMap<(V, Elim), V>,
+    heads: Table<V>,
+    vars: Table<V>,
     sorts: FxHashMap<Level, V>,
-    extended: FxHashMap<(EnvId, V), EnvId>,
+    extended: Table<EnvId>,
     subst_ids: FxHashMap<(Name, List), u32>,
     local_ids: FxHashMap<(u32, Expr, Option<Expr>), V>,
     literals: FxHashMap<Expr, V>,
     subst_levels: FxHashMap<(u32, Level), Level>,
     subst_lists: FxHashMap<(u32, List), List>,
-    eval: FxHashMap<(EnvId, Expr), V>,
+    eval: Table<V>,
     /// The universe argument list of each constant term.
     const_lists: FxHashMap<Expr, List>,
     const_types: FxHashMap<(Name, List), V>,
     unfolded: FxHashMap<(Name, List), V>,
     rules: FxHashMap<(Expr, u32), V>,
-    infer: FxHashMap<(EnvId, Expr), (V, u32)>,
+    infer: Table<(V, u32)>,
     types: FxHashMap<V, V>,
-    checked: FxHashMap<(V, u32), V>,
+    checked: Table<V>,
     string_types: FxHashMap<(Expr, u32), V>,
     props: FxHashMap<V, bool>,
-    equal: FxHashSet<(V, V, bool)>,
-    unequal: FxHashSet<(V, V, bool)>,
+    /// Conversion verdicts by ordered pair, for lazy and eager comparison.
+    equal: [Table<()>; 2],
+    unequal: [Table<()>; 2],
     scopes: FxHashMap<(Vec<Name>, bool, bool), u32>,
     native: FxHashMap<Name, bool>,
     signatures: FxHashMap<Name, Signature>,
@@ -207,92 +213,189 @@ impl Default for Store {
     fn default() -> Self {
         let mut store = Self {
             u: Universes::default(),
-            imported: FxHashMap::default(),
-            vals: Vec::new(),
-            whnf: Vec::new(),
-            red: Vec::new(),
-            dom: Vec::new(),
-            spines: vec![SpineNode {
-                prev: 0,
-                elim: Elim::Proj(0, 0),
-                len: 0,
-                projections: 0,
-            }],
-            envs: vec![EnvNode {
-                parent: ROOT,
-                value: V(0),
-                len: 0,
-                subst: NONE,
-                frame: NONE,
-                pruned_mask: 0,
-                pruned: ROOT,
-            }],
-            frames: Vec::new(),
-            frame_values: Vec::new(),
-            frame_ids: FxHashMap::default(),
-            pruned: FxHashMap::default(),
-            lists: vec![Box::new([])],
-            list_ids: FxHashMap::default(),
-            nats: Vec::new(),
-            nat_ids: FxHashMap::default(),
-            substs: Vec::new(),
-            locals: Vec::new(),
-            apps: FxHashMap::default(),
-            heads: FxHashMap::default(),
-            vars: FxHashMap::default(),
-            sorts: FxHashMap::default(),
-            extended: FxHashMap::default(),
-            subst_ids: FxHashMap::default(),
-            local_ids: FxHashMap::default(),
-            literals: FxHashMap::default(),
-            subst_levels: FxHashMap::default(),
-            subst_lists: FxHashMap::default(),
-            eval: FxHashMap::default(),
-            const_lists: FxHashMap::default(),
-            const_types: FxHashMap::default(),
-            unfolded: FxHashMap::default(),
-            rules: FxHashMap::default(),
-            infer: FxHashMap::default(),
-            types: FxHashMap::default(),
-            checked: FxHashMap::default(),
-            string_types: FxHashMap::default(),
-            props: FxHashMap::default(),
-            equal: FxHashSet::default(),
-            unequal: FxHashSet::default(),
-            scopes: FxHashMap::default(),
-            native: FxHashMap::default(),
-            signatures: FxHashMap::default(),
+            imported: Default::default(),
+            vals: Default::default(),
+            whnf: Default::default(),
+            red: Default::default(),
+            dom: Default::default(),
+            spines: Default::default(),
+            envs: Default::default(),
+            frames: Default::default(),
+            frame_values: Default::default(),
+            frame_ids: Default::default(),
+            pruned: Default::default(),
+            lists: Default::default(),
+            list_ids: Default::default(),
+            nats: Default::default(),
+            nat_ids: Default::default(),
+            substs: Default::default(),
+            locals: Default::default(),
+            apps: Default::default(),
+            proj_apps: Default::default(),
+            heads: Default::default(),
+            vars: Default::default(),
+            sorts: Default::default(),
+            extended: Default::default(),
+            subst_ids: Default::default(),
+            local_ids: Default::default(),
+            literals: Default::default(),
+            subst_levels: Default::default(),
+            subst_lists: Default::default(),
+            eval: Default::default(),
+            const_lists: Default::default(),
+            const_types: Default::default(),
+            unfolded: Default::default(),
+            rules: Default::default(),
+            infer: Default::default(),
+            types: Default::default(),
+            checked: Default::default(),
+            string_types: Default::default(),
+            props: Default::default(),
+            equal: Default::default(),
+            unequal: Default::default(),
+            scopes: Default::default(),
+            native: Default::default(),
+            signatures: Default::default(),
         };
-        store.list_ids.insert(Box::new([]), List(0));
-        store.vals.push(Val::Unused);
-        store.whnf.push(NONE);
-        store.red.push(NONE);
-        store.dom.push(NONE);
+        store.init();
         store
     }
 }
 
 impl Store {
     /// Start afresh, keeping what is known about constants independently of
-    /// any value: relevance signatures and arithmetic authorizations.
+    /// any value (relevance signatures and arithmetic authorizations) and the
+    /// tables' allocations.
     pub fn clear(&mut self) {
-        let signatures = std::mem::take(&mut self.signatures);
-        let native = std::mem::take(&mut self.native);
-        *self = Self::default();
-        self.signatures = signatures;
-        self.native = native;
+        let Store {
+            u,
+            imported,
+            vals,
+            whnf,
+            red,
+            dom,
+            spines,
+            envs,
+            frames,
+            frame_values,
+            frame_ids,
+            pruned,
+            lists,
+            list_ids,
+            nats,
+            nat_ids,
+            substs,
+            locals,
+            apps,
+            proj_apps,
+            heads,
+            vars,
+            sorts,
+            extended,
+            subst_ids,
+            local_ids,
+            literals,
+            subst_levels,
+            subst_lists,
+            eval,
+            const_lists,
+            const_types,
+            unfolded,
+            rules,
+            infer,
+            types,
+            checked,
+            string_types,
+            props,
+            equal,
+            unequal,
+            scopes,
+            native: _,
+            signatures: _,
+        } = self;
+        *u = Universes::default();
+        imported.clear();
+        vals.clear();
+        whnf.clear();
+        red.clear();
+        dom.clear();
+        spines.clear();
+        envs.clear();
+        frames.clear();
+        frame_values.clear();
+        frame_ids.clear();
+        pruned.clear();
+        lists.clear();
+        list_ids.clear();
+        nats.clear();
+        nat_ids.clear();
+        substs.clear();
+        locals.clear();
+        apps.clear();
+        proj_apps.clear();
+        heads.clear();
+        vars.clear();
+        sorts.clear();
+        extended.clear();
+        subst_ids.clear();
+        local_ids.clear();
+        literals.clear();
+        subst_levels.clear();
+        subst_lists.clear();
+        eval.clear();
+        const_lists.clear();
+        const_types.clear();
+        unfolded.clear();
+        rules.clear();
+        infer.clear();
+        types.clear();
+        checked.clear();
+        string_types.clear();
+        props.clear();
+        for t in equal.iter_mut().chain(unequal.iter_mut()) {
+            t.clear();
+        }
+        scopes.clear();
+        self.init();
     }
 
-    /// The bytes the store's tables have allocated.
+    /// The entries every store starts with: the unused value, the empty
+    /// spine, the root environment and the empty level list.
+    fn init(&mut self) {
+        self.vals.push(Val::Unused);
+        self.whnf.push(NONE);
+        self.red.push(NONE);
+        self.dom.push(NONE);
+        self.spines.push(SpineNode {
+            prev: 0,
+            elim: Elim::Proj(0, 0),
+            len: 0,
+            projections: 0,
+        });
+        self.envs.push(EnvNode {
+            parent: ROOT,
+            value: V(0),
+            len: 0,
+            subst: NONE,
+            frame: NONE,
+            presence: 0,
+            pruned_mask: 0,
+            pruned: ROOT,
+        });
+        self.lists.push(Box::new([]));
+        self.list_ids.insert(Box::new([]), List(0));
+    }
+
+    /// The bytes the store's table entries occupy.
     pub fn size(&self) -> usize {
         fn vec<T>(v: &Vec<T>) -> usize {
-            v.capacity() * std::mem::size_of::<T>()
+            v.len() * std::mem::size_of::<T>()
         }
         fn map<K, T>(m: &FxHashMap<K, T>) -> usize {
-            m.capacity() * (std::mem::size_of::<(K, T)>() + 1)
+            m.len() * (std::mem::size_of::<(K, T)>() + 1)
         }
-        fn set<K>(m: &FxHashSet<K>) -> usize {
-            m.capacity() * (std::mem::size_of::<K>() + 1)
+        fn table<T: Copy + Default>(t: &Table<T>) -> usize {
+            t.len() * std::mem::size_of::<(u64, T)>()
         }
         vec(&self.vals)
             + vec(&self.whnf)
@@ -302,19 +405,19 @@ impl Store {
             + vec(&self.envs)
             + vec(&self.frames)
             + vec(&self.frame_values)
-            + map(&self.frame_ids)
+            + table(&self.frame_ids)
             + map(&self.pruned)
-            + map(&self.apps)
-            + map(&self.extended)
-            + map(&self.eval)
-            + map(&self.infer)
+            + table(&self.apps)
+            + table(&self.extended)
+            + table(&self.eval)
+            + table(&self.infer)
             + map(&self.types)
-            + map(&self.checked)
+            + table(&self.checked)
             + map(&self.props)
             + map(&self.const_types)
             + map(&self.unfolded)
-            + set(&self.equal)
-            + set(&self.unequal)
+            + self.equal.iter().chain(&self.unequal).map(table).sum::<usize>()
+            + map(&self.proj_apps)
     }
 }
 
@@ -546,12 +649,15 @@ impl<'a> Engine<'a> {
     }
 
     fn fresh(&mut self, level: u32, ty: V) -> V {
-        if let Some(&v) = self.s.vars.get(&(level, ty)) {
-            return v;
+        let key = pack(level, ty.0);
+        match self.s.vars.probe(key) {
+            Probe::Found(v) => v,
+            Probe::Vacant(slot) => {
+                let v = self.push(Val::Neutral(Head::Var(level, ty), 0));
+                self.s.vars.insert_at(slot, key, v);
+                v
+            }
         }
-        let v = self.push(Val::Neutral(Head::Var(level, ty), 0));
-        self.s.vars.insert((level, ty), v);
-        v
     }
 
     fn class(&self, n: Name) -> Class {
@@ -573,13 +679,13 @@ impl<'a> Engine<'a> {
     /// A constant as a value: a neutral with an empty spine. A constant not
     /// (yet) declared is an opaque atom; inferring its type fails.
     fn constant(&mut self, n: Name, levels: List) -> V {
-        if let Some(&v) = self.s.heads.get(&(n, levels)) {
+        if let Some(v) = self.s.heads.get(pack(n, levels.0)) {
             return v;
         }
         let declared = self.env.decls.contains_key(&n);
         let v = self.push(Val::Neutral(Head::Const(n, levels, self.class(n)), 0));
         if declared {
-            self.s.heads.insert((n, levels), v);
+            self.s.heads.insert(pack(n, levels.0), v);
         }
         v
     }
@@ -645,9 +751,18 @@ impl<'a> Engine<'a> {
     }
 
     fn neutral_app(&mut self, f: V, elim: Elim) -> V {
-        if let Some(&v) = self.s.apps.get(&(f, elim)) {
-            return v;
-        }
+        let slot = match elim {
+            Elim::App(a) => match self.s.apps.probe(pack(f.0, a.0)) {
+                Probe::Found(v) => return v,
+                Probe::Vacant(slot) => Some(slot),
+            },
+            Elim::Proj(..) => {
+                if let Some(&v) = self.s.proj_apps.get(&(f, elim)) {
+                    return v;
+                }
+                None
+            }
+        };
         let (head, prev) = self.spine(f);
         let node = self.s.spines[prev as usize];
         let sp = self.s.spines.len() as u32;
@@ -658,7 +773,12 @@ impl<'a> Engine<'a> {
             projections: node.projections + u32::from(matches!(elim, Elim::Proj(..))),
         });
         let v = self.push(Val::Neutral(head, sp));
-        self.s.apps.insert((f, elim), v);
+        match (slot, elim) {
+            (Some(slot), Elim::App(a)) => self.s.apps.insert_at(slot, pack(f.0, a.0), v),
+            _ => {
+                self.s.proj_apps.insert((f, elim), v);
+            }
+        }
         v
     }
 
@@ -678,9 +798,11 @@ impl<'a> Engine<'a> {
     // ------------------------------------------------------------ environments
 
     fn extend(&mut self, parent: EnvId, value: V) -> EnvId {
-        if let Some(&e) = self.s.extended.get(&(parent, value)) {
-            return e;
-        }
+        let key = pack(parent.0, value.0);
+        let slot = match self.s.extended.probe(key) {
+            Probe::Found(e) => return e,
+            Probe::Vacant(slot) => slot,
+        };
         let p = self.s.envs[parent.0 as usize];
         let e = EnvId(self.s.envs.len() as u32);
         self.s.envs.push(EnvNode {
@@ -689,10 +811,11 @@ impl<'a> Engine<'a> {
             len: p.len + 1,
             subst: p.subst,
             frame: NONE,
+            presence: (p.presence << 1) | 1,
             pruned_mask: 0,
             pruned: ROOT,
         });
-        self.s.extended.insert((parent, value), e);
+        self.s.extended.insert_at(slot, key, e);
         e
     }
 
@@ -732,10 +855,7 @@ impl<'a> Engine<'a> {
         }
         let m = self.mask(e);
         let node = self.s.envs[env.0 as usize];
-        if m == ALL_VARIABLES
-            || (node.frame != NONE && self.s.frames[node.frame as usize].mask == m)
-            || (node.frame == NONE && node.len < 64 && m == (1u64 << node.len) - 1)
-        {
+        if m == ALL_VARIABLES || m == node.presence {
             return Ok(env);
         }
         if node.pruned_mask == m && node.pruned != ROOT {
@@ -744,19 +864,14 @@ impl<'a> Engine<'a> {
         if let Some(&f) = self.s.pruned.get(&(env, m)) {
             return Ok(f);
         }
-        let mut values = SmallVec::<[V; 8]>::new();
-        let mut bits = m;
-        while bits != 0 {
-            values.push(self.lookup(env, bits.trailing_zeros())?);
-            bits &= bits - 1;
-        }
+        let values = self.values_of(env, m)?;
         let hash = {
             use std::hash::{Hash, Hasher};
             let mut h = rustc_hash::FxHasher::default();
             (node.subst, m, &values[..]).hash(&mut h);
-            h.finish()
+            h.finish() >> 1
         };
-        let existing = self.s.frame_ids.get(&hash).copied().filter(|&f| {
+        let existing = self.s.frame_ids.get(hash).filter(|&f| {
             let fnode = self.s.envs[f.0 as usize];
             let frame = &self.s.frames[fnode.frame as usize];
             let start = frame.start as usize;
@@ -774,6 +889,7 @@ impl<'a> Engine<'a> {
                     len: 64 - m.leading_zeros(),
                     subst: node.subst,
                     frame: self.s.frames.len() as u32,
+                    presence: m,
                     pruned_mask: 0,
                     pruned: ROOT,
                 });
@@ -782,7 +898,9 @@ impl<'a> Engine<'a> {
                     start: self.s.frame_values.len() as u32,
                 });
                 self.s.frame_values.extend_from_slice(&values);
-                self.s.frame_ids.entry(hash).or_insert(f);
+                if let Probe::Vacant(slot) = self.s.frame_ids.probe(hash) {
+                    self.s.frame_ids.insert_at(slot, hash, f);
+                }
                 f
             }
         };
@@ -791,6 +909,39 @@ impl<'a> Engine<'a> {
         node.pruned = f;
         self.s.pruned.insert((env, m), f);
         Ok(f)
+    }
+
+    /// The values of the variables of `m` in `env`, in increasing order, from
+    /// one walk down the environment.
+    fn values_of(&self, env: EnvId, m: u64) -> Result<SmallVec<[V; 8]>> {
+        if 64 - m.leading_zeros() > self.s.envs[env.0 as usize].len {
+            return Err("loose bound variable".into());
+        }
+        let mut values = SmallVec::new();
+        let (mut bits, mut node, mut base) = (m, self.s.envs[env.0 as usize], 0);
+        while bits != 0 {
+            if node.frame != NONE {
+                let frame = &self.s.frames[node.frame as usize];
+                let rest = bits >> base;
+                if rest & !frame.mask != 0 {
+                    return Err("variable outside its pruned environment".into());
+                }
+                let mut bits = rest;
+                while bits != 0 {
+                    let below = frame.mask & ((1u64 << bits.trailing_zeros()) - 1);
+                    values.push(self.s.frame_values[(frame.start + below.count_ones()) as usize]);
+                    bits &= bits - 1;
+                }
+                break;
+            }
+            if bits & 1 << base != 0 {
+                values.push(node.value);
+                bits &= !(1 << base);
+            }
+            base += 1;
+            node = self.s.envs[node.parent.0 as usize];
+        }
+        Ok(values)
     }
 
     fn root_of(&self, env: EnvId) -> EnvId {
@@ -822,6 +973,7 @@ impl<'a> Engine<'a> {
             len: 0,
             subst: s,
             frame: NONE,
+            presence: 0,
             pruned_mask: 0,
             pruned: ROOT,
         });
@@ -940,11 +1092,11 @@ impl<'a> Engine<'a> {
                     return self.guarded(|en| en.eval_compound(env, e));
                 }
                 let key = self.key_env(env, e)?;
-                if let Some(&v) = self.s.eval.get(&(key, e)) {
+                if let Some(v) = self.s.eval.get(pack(key.0, e)) {
                     return Ok(v);
                 }
                 let v = self.guarded(|en| en.eval_compound(key, e))?;
-                self.s.eval.insert((key, e), v);
+                self.s.eval.insert(pack(key.0, e), v);
                 Ok(v)
             }
         }
@@ -1879,7 +2031,7 @@ impl<'a> Engine<'a> {
     /// The type of a value by full inference: what inferring its read-back
     /// term in checking mode would give.
     fn checked_type(&mut self, v: V) -> Result<V> {
-        if let Some(&t) = self.s.checked.get(&(v, self.scope)) {
+        if let Some(t) = self.s.checked.get(pack(v.0, self.scope)) {
             return Ok(t);
         }
         let t = self.guarded(|en| match en.val(v) {
@@ -1927,7 +2079,7 @@ impl<'a> Engine<'a> {
             }
             Val::Neutral(h, sp) => en.spine_type(h, sp, true),
         })?;
-        self.s.checked.insert((v, self.scope), t);
+        self.s.checked.insert(pack(v.0, self.scope), t);
         Ok(t)
     }
 
@@ -2119,7 +2271,7 @@ impl<'a> Engine<'a> {
                     self.scope
                 };
                 if cacheable
-                    && let Some(&(t, s)) = self.s.infer.get(&(key, e))
+                    && let Some((t, s)) = self.s.infer.get(pack(key.0, e))
                     && (!check || s == scope)
                 {
                     return Ok(t);
@@ -2127,11 +2279,11 @@ impl<'a> Engine<'a> {
                 let t = self.guarded(|en| en.infer_compound(check, key, e))?;
                 if cacheable {
                     let checked =
-                        check || self.s.infer.get(&(key, e)).is_some_and(|&(_, s)| s != 0);
+                        check || self.s.infer.get(pack(key.0, e)).is_some_and(|(_, s)| s != 0);
                     if check || !checked {
                         self.s
                             .infer
-                            .insert((key, e), (t, if check { scope } else { 0 }));
+                            .insert(pack(key.0, e), (t, if check { scope } else { 0 }));
                     }
                 }
                 Ok(t)
@@ -2253,7 +2405,8 @@ impl<'a> Engine<'a> {
     /// Every pair visited this way has the same verdict and is cached with it.
     fn conv(&mut self, x: V, y: V) -> Result<bool> {
         let (mut x, mut y) = (x, y);
-        let mut visited = SmallVec::<[(V, V, bool); 4]>::new();
+        let mut visited = SmallVec::<[u64; 4]>::new();
+        let eager = usize::from(self.eager);
         let verdict = loop {
             if x == y || self.same_closure(x, y)? {
                 break true;
@@ -2265,15 +2418,11 @@ impl<'a> Engine<'a> {
                 }
                 self.probe = Some(left - 1);
             }
-            let key = if x < y {
-                (x, y, self.eager)
-            } else {
-                (y, x, self.eager)
-            };
-            if self.s.equal.contains(&key) {
+            let key = if x < y { pack(x.0, y.0) } else { pack(y.0, x.0) };
+            if self.s.equal[eager].get(key).is_some() {
                 break true;
             }
-            if self.s.unequal.contains(&key) {
+            if self.s.unequal[eager].get(key).is_some() {
                 break false;
             }
             visited.push(key);
@@ -2284,9 +2433,9 @@ impl<'a> Engine<'a> {
         };
         for key in visited {
             if verdict {
-                self.s.equal.insert(key);
+                self.s.equal[eager].insert(key, ());
             } else if !self.exhausted {
-                self.s.unequal.insert(key);
+                self.s.unequal[eager].insert(key, ());
             }
         }
         Ok(verdict)

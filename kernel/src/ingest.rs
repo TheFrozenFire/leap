@@ -214,21 +214,30 @@ struct Exact<'a> {
 }
 
 impl Exact<'_> {
+    #[inline]
     fn literal(&mut self, s: &[u8]) -> Option<()> {
         let end = self.at + s.len();
         (self.bytes.get(self.at..end)? == s).then(|| self.at = end)
     }
     /// A natural number of at most 19 digits, without leading zeros.
+    #[inline]
     fn natural(&mut self) -> Option<u64> {
-        let start = self.at;
-        while self.bytes.get(self.at).is_some_and(u8::is_ascii_digit) {
-            self.at += 1;
+        let rest = &self.bytes[self.at..];
+        let (mut n, mut len) = (0u64, 0);
+        for &b in rest.iter().take(20) {
+            let d = b.wrapping_sub(b'0');
+            if d > 9 {
+                break;
+            }
+            // Nineteen digits stay below 2^64.
+            n = n.wrapping_mul(10).wrapping_add(u64::from(d));
+            len += 1;
         }
-        let digits = &self.bytes[start..self.at];
-        if digits.is_empty() || digits.len() > 19 || (digits.len() > 1 && digits[0] == b'0') {
+        if len == 0 || len > 19 || (len > 1 && rest[0] == b'0') {
             return None;
         }
-        Some(digits.iter().fold(0, |n, &d| n * 10 + u64::from(d - b'0')))
+        self.at += len;
+        Some(n)
     }
     fn index(&mut self) -> Option<Index> {
         self.natural().map(Index::Small)
@@ -365,14 +374,18 @@ type Decoded = (usize, Result<Vec<(u64, Record)>>);
 fn decode_chunk(doc: &mut json::Document, chunk: &Chunk) -> Result<Vec<(u64, Record)>> {
     let mut records = Vec::new();
     let mut line_no = chunk.first_line;
-    let last = chunk.first_line + chunk.lines();
-    for line in chunk.bytes.split(|&b| b == b'\n') {
-        if line.is_empty() && line_no == last {
-            break;
-        }
-        let record = std::str::from_utf8(line)
-            .map_err(|_| Error::from("input is not valid UTF-8"))
-            .and_then(|line| decode(doc, line));
+    let bytes = chunk.bytes.strip_suffix(b"\n").unwrap_or(&chunk.bytes);
+    let mut start = 0;
+    while start <= bytes.len() {
+        let end = memchr::memchr(b'\n', &bytes[start..]).map_or(bytes.len(), |i| start + i);
+        let line = &bytes[start..end];
+        start = end + 1;
+        let record = match decode_common(line) {
+            Some(record) => Ok(record),
+            None => std::str::from_utf8(line)
+                .map_err(|_| Error::from("input is not valid UTF-8"))
+                .and_then(|line| decode_general(doc, line)),
+        };
         records.push((
             line_no,
             record.map_err(|e| e.context(&format!("line {line_no}")))?,
@@ -386,7 +399,7 @@ impl Chunk {
     /// The number of complete lines: every line but the input's last ends
     /// with a newline.
     fn lines(&self) -> u64 {
-        self.bytes.iter().filter(|&&b| b == b'\n').count() as u64
+        memchr::memchr_iter(b'\n', &self.bytes).count() as u64
     }
 }
 
@@ -458,7 +471,7 @@ fn read_chunks(mut input: impl Read, chunks: mpsc::SyncSender<Chunk>) -> Result<
         // than a chunk keeps the chunk growing until the line ends.
         loop {
             if bytes.len() >= CHUNK_BYTES
-                && let Some(last) = bytes.iter().rposition(|&b| b == b'\n')
+                && let Some(last) = memchr::memrchr(b'\n', &bytes)
             {
                 carry = bytes.split_off(last + 1);
                 break;

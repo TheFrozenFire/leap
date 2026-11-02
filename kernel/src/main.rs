@@ -25,6 +25,7 @@ mod quotient;
 mod scope_backend;
 mod scope_store;
 mod small_args;
+mod table;
 mod term;
 mod universe;
 mod verified_arena;
@@ -43,6 +44,9 @@ mod verified_scope_engine;
 mod verified_shift;
 mod verified_structural;
 mod verified_universe;
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let threads = match std::env::var("KERNEL_THREADS") {
         Ok(v) => match v.parse::<usize>() {
