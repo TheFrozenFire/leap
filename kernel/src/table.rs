@@ -11,6 +11,8 @@ const MIN_SLOTS: usize = 1 << 10;
 pub struct Table<T: Copy> {
     slots: Vec<(u64, T)>,
     len: usize,
+    /// The length at which the table grows.
+    limit: usize,
     shift: u32,
     filler: T,
 }
@@ -31,6 +33,7 @@ impl<T: Copy + Default> Default for Table<T> {
         Self {
             slots: Vec::new(),
             len: 0,
+            limit: 0,
             shift: 64,
             filler: T::default(),
         }
@@ -45,10 +48,10 @@ impl<T: Copy + Default> Table<T> {
 
     /// Look `key` up; on a miss, return the slot `insert_at` fills, valid
     /// until the next insertion.
-    #[inline]
+    #[inline(always)]
     pub fn probe(&mut self, key: u64) -> Probe<T> {
         debug_assert!(key != EMPTY);
-        if 4 * (self.len + 1) > 3 * self.slots.len() {
+        if self.len >= self.limit {
             self.grow();
         }
         let mask = self.slots.len() - 1;
@@ -65,14 +68,14 @@ impl<T: Copy + Default> Table<T> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn insert_at(&mut self, slot: usize, key: u64, value: T) {
         debug_assert!(self.slots[slot].0 == EMPTY);
         self.slots[slot] = (key, value);
         self.len += 1;
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn get(&self, key: u64) -> Option<T> {
         if self.len == 0 {
             return None;
@@ -117,10 +120,13 @@ impl<T: Copy + Default> Table<T> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn grow(&mut self) {
         let size = (2 * self.slots.len()).max(MIN_SLOTS);
         let old = std::mem::replace(&mut self.slots, vec![(EMPTY, self.filler); size]);
         self.shift = 64 - size.trailing_zeros();
+        self.limit = size / 4 * 3;
         let mask = size - 1;
         for (k, v) in old {
             if k != EMPTY {

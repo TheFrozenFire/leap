@@ -171,7 +171,6 @@ pub struct Store {
     frame_values: Vec<V>,
     /// Frames by a hash of their substitution, mask and values.
     frame_ids: Table<EnvId>,
-    pruned: FxHashMap<(EnvId, u64), EnvId>,
     lists: Vec<Box<[Level]>>,
     list_ids: FxHashMap<Box<[Level]>, List>,
     nats: Vec<Arc<BigUint>>,
@@ -223,7 +222,6 @@ impl Default for Store {
             frames: Default::default(),
             frame_values: Default::default(),
             frame_ids: Default::default(),
-            pruned: Default::default(),
             lists: Default::default(),
             list_ids: Default::default(),
             nats: Default::default(),
@@ -279,7 +277,6 @@ impl Store {
             frames,
             frame_values,
             frame_ids,
-            pruned,
             lists,
             list_ids,
             nats,
@@ -324,7 +321,6 @@ impl Store {
         frames.clear();
         frame_values.clear();
         frame_ids.clear();
-        pruned.clear();
         lists.clear();
         list_ids.clear();
         nats.clear();
@@ -406,7 +402,6 @@ impl Store {
             + vec(&self.frames)
             + vec(&self.frame_values)
             + table(&self.frame_ids)
-            + map(&self.pruned)
             + table(&self.apps)
             + table(&self.extended)
             + table(&self.eval)
@@ -849,6 +844,7 @@ impl<'a> Engine<'a> {
     /// The environment to evaluate (and key) `e` under: just the values of
     /// the variables `e` mentions, so that every context agreeing on them
     /// shares the result.
+    #[inline]
     fn key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
         if self.t.loose[e as usize] == 0 {
             return Ok(self.root_of(env));
@@ -861,15 +857,22 @@ impl<'a> Engine<'a> {
         if node.pruned_mask == m && node.pruned != ROOT {
             return Ok(node.pruned);
         }
-        if let Some(&f) = self.s.pruned.get(&(env, m)) {
-            return Ok(f);
-        }
+        self.prune(env, m)
+    }
+
+    /// The environment of just the variables of `m` in `env`, shared by
+    /// every environment that gives them the same values.
+    #[inline(never)]
+    fn prune(&mut self, env: EnvId, m: u64) -> Result<EnvId> {
+        let node = self.s.envs[env.0 as usize];
         let values = self.values_of(env, m)?;
         let hash = {
-            use std::hash::{Hash, Hasher};
-            let mut h = rustc_hash::FxHasher::default();
-            (node.subst, m, &values[..]).hash(&mut h);
-            h.finish() >> 1
+            const K: u64 = 0x517c_c1b7_2722_0a95;
+            let mut h = (u64::from(node.subst) ^ m.rotate_left(32)).wrapping_mul(K);
+            for v in &values {
+                h = (h.rotate_left(5) ^ u64::from(v.0)).wrapping_mul(K);
+            }
+            h >> 1
         };
         let existing = self.s.frame_ids.get(hash).filter(|&f| {
             let fnode = self.s.envs[f.0 as usize];
@@ -907,7 +910,6 @@ impl<'a> Engine<'a> {
         let node = &mut self.s.envs[env.0 as usize];
         node.pruned_mask = m;
         node.pruned = f;
-        self.s.pruned.insert((env, m), f);
         Ok(f)
     }
 

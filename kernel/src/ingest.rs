@@ -466,21 +466,25 @@ fn read_chunks(mut input: impl Read, chunks: mpsc::SyncSender<Chunk>) -> Result<
     let mut first_line = 1;
     for seq in 0.. {
         let mut bytes = std::mem::take(&mut carry);
+        let mut filled = bytes.len();
         let mut eof = false;
         // Fill a chunk, then cut it after its last newline; a line longer
         // than a chunk keeps the chunk growing until the line ends.
         loop {
-            if bytes.len() >= CHUNK_BYTES
-                && let Some(last) = memchr::memrchr(b'\n', &bytes)
+            if filled >= CHUNK_BYTES
+                && let Some(last) = memchr::memrchr(b'\n', &bytes[..filled])
             {
+                bytes.truncate(filled);
                 carry = bytes.split_off(last + 1);
                 break;
             }
-            let start = bytes.len();
-            bytes.resize(start + CHUNK_BYTES, 0);
-            let n = input.read(&mut bytes[start..]).map_err(|e| e.to_string())?;
-            bytes.truncate(start + n);
+            if bytes.len() < filled + CHUNK_BYTES / 4 {
+                bytes.resize(filled + CHUNK_BYTES, 0);
+            }
+            let n = input.read(&mut bytes[filled..]).map_err(|e| e.to_string())?;
+            filled += n;
             if n == 0 {
+                bytes.truncate(filled);
                 eof = true;
                 break;
             }
