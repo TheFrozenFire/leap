@@ -28,6 +28,15 @@ use std::sync::Arc;
 pub type Result<T> = std::result::Result<T, Error>;
 
 const NONE: u32 = u32::MAX;
+
+/// The next index of a store table of `len` entries. Indices stay below the
+/// sentinels; a store that outgrows them is exhausted.
+fn id(len: usize) -> u32 {
+    match u32::try_from(len) {
+        Ok(i) if i < STUCK => i,
+        _ => panic!("value store exhausted"),
+    }
+}
 const STUCK: u32 = u32::MAX - 1;
 /// Nesting limit of the engine's recursion; deeper inputs are declined.
 const DEPTH_LIMIT: u32 = 100_000;
@@ -535,7 +544,7 @@ impl<'a> Engine<'a> {
         unsafe_: bool,
         partial: bool,
     ) -> Self {
-        let next = s.scopes.len() as u32 + 1;
+        let next = id(s.scopes.len()) + 1;
         let scope = *s
             .scopes
             .entry((params.to_vec(), unsafe_, partial))
@@ -583,7 +592,7 @@ impl<'a> Engine<'a> {
     }
 
     fn push(&mut self, val: Val) -> V {
-        let v = V(u32::try_from(self.s.vals.len()).expect("value store exhausted"));
+        let v = V(id(self.s.vals.len()));
         self.s.vals.push(val);
         self.s.whnf.push(NONE);
         self.s.red.push(NONE);
@@ -595,7 +604,7 @@ impl<'a> Engine<'a> {
         if let Some(&l) = self.s.list_ids.get(levels) {
             return l;
         }
-        let l = List(self.s.lists.len() as u32);
+        let l = List(id(self.s.lists.len()));
         self.s.lists.push(levels.into());
         self.s.list_ids.insert(levels.into(), l);
         l
@@ -634,7 +643,7 @@ impl<'a> Engine<'a> {
         if let Some(&v) = self.s.nat_ids.get(&n) {
             return v;
         }
-        let i = self.s.nats.len() as u32;
+        let i = id(self.s.nats.len());
         self.s.nats.push(Arc::new(n.clone()));
         let v = self.push(Val::Nat(i));
         self.s.nat_ids.insert(n, v);
@@ -765,7 +774,7 @@ impl<'a> Engine<'a> {
         };
         let (head, prev) = self.spine(f);
         let node = self.s.spines[prev as usize];
-        let sp = self.s.spines.len() as u32;
+        let sp = id(self.s.spines.len());
         self.s.spines.push(SpineNode {
             prev,
             elim,
@@ -804,7 +813,7 @@ impl<'a> Engine<'a> {
             Probe::Vacant(slot) => slot,
         };
         let p = self.s.envs[parent.0 as usize];
-        let e = EnvId(self.s.envs.len() as u32);
+        let e = EnvId(id(self.s.envs.len()));
         self.s.envs.push(EnvNode {
             parent,
             value,
@@ -890,20 +899,20 @@ impl<'a> Engine<'a> {
         let f = match existing {
             Some(f) => f,
             None => {
-                let f = EnvId(self.s.envs.len() as u32);
+                let f = EnvId(id(self.s.envs.len()));
                 self.s.envs.push(EnvNode {
                     parent: ROOT,
                     value: V(0),
                     len: 64 - m.leading_zeros(),
                     subst: node.subst,
-                    frame: self.s.frames.len() as u32,
+                    frame: id(self.s.frames.len()),
                     presence: m,
                     pruned_mask: 0,
                     pruned: ROOT,
                 });
                 self.s.frames.push(Frame {
                     mask: m,
-                    start: self.s.frame_values.len() as u32,
+                    start: id(self.s.frame_values.len()),
                 });
                 self.s.frame_values.extend_from_slice(&values);
                 if let Probe::Vacant(slot) = self.s.frame_ids.probe(hash) {
@@ -972,8 +981,8 @@ impl<'a> Engine<'a> {
         if let Some(&s) = self.s.subst_ids.get(&(n, levels)) {
             return Ok(self.s.substs[s as usize].root);
         }
-        let s = self.s.substs.len() as u32;
-        let root = EnvId(self.s.envs.len() as u32);
+        let s = id(self.s.substs.len());
+        let root = EnvId(id(self.s.envs.len()));
         self.s.envs.push(EnvNode {
             parent: root,
             value: V(0),
@@ -1149,7 +1158,7 @@ impl<'a> Engine<'a> {
             return Ok(v);
         }
         let ty = self.eval(ROOT, ty)?;
-        let id = self.s.locals.len() as u32;
+        let id = id(self.s.locals.len());
         self.s.locals.push(LocalInfo {
             index: i,
             ty,

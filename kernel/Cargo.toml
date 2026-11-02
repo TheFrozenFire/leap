@@ -26,4 +26,8 @@ mimalloc = { version = "0.1", default-features = false }
 [profile.release]
 lto = "thin"
 codegen-units = 1
-overflow-checks = true
+# Arithmetic stays in range without runtime checks: the verified modules prove
+# it, input counts are bounded where they are read (parse::uint), store indices
+# are checked where they are allocated (nbe::id), and every other subtraction
+# is guarded by a comparison.
+overflow-checks = false

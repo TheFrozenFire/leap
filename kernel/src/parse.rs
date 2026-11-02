@@ -115,8 +115,12 @@ pub fn number(v: &Value) -> Result<u64> {
 pub fn field<'a>(v: &'a Value, k: &str) -> Result<&'a Value> {
     v.get(k).ok_or_else(|| format!("missing field {k}").into())
 }
+/// A count from the input. Counts are at most `u32::MAX`, so sums of a few
+/// of them cannot overflow.
 pub fn uint(v: &Value, k: &str) -> Result<usize> {
-    usize::try_from(number(field(v, k)?)?).map_err(|_| "integer too large".into())
+    u32::try_from(number(field(v, k)?)?)
+        .map(|n| n as usize)
+        .map_err(|_| "integer too large".into())
 }
 pub fn flag(v: &Value, k: &str) -> Result<bool> {
     field(v, k)?
