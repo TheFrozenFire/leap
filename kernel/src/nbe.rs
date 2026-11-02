@@ -2586,6 +2586,65 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Whether `x` and `y` are equal by structure, comparing at most `budget`
+    /// pairs: known equal, or equal heads with congruent spines, closures with
+    /// congruent domains and bodies, equal sorts and literals. Nothing is
+    /// reduced.
+    fn congruent(&mut self, x: V, y: V, budget: &mut u32) -> Result<bool> {
+        if x == y {
+            return Ok(true);
+        }
+        if *budget == 0 {
+            return Ok(false);
+        }
+        *budget -= 1;
+        let key = if x < y {
+            pack(x.0, y.0)
+        } else {
+            pack(y.0, x.0)
+        };
+        if self.s.equal[usize::from(self.eager)].get(key).is_some() || self.same_closure(x, y)? {
+            return Ok(true);
+        }
+        match (self.val(x), self.val(y)) {
+            (Val::Neutral(_, sx), Val::Neutral(_, sy)) => {
+                if !self.same_head(x, y) || self.spine_len(sx) != self.spine_len(sy) {
+                    return Ok(false);
+                }
+                let (ex, ey) = (self.elims(sx), self.elims(sy));
+                for (a, b) in ex.into_iter().zip(ey).rev() {
+                    let same = match (a, b) {
+                        (Elim::App(a), Elim::App(b)) => self.congruent(a, b, budget)?,
+                        (Elim::Proj(..), Elim::Proj(..)) => a == b,
+                        _ => false,
+                    };
+                    if !same {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (Val::Sort(a), Val::Sort(b)) => Ok(self.s.u.level_eq(a, b)),
+            (Val::Nat(a), Val::Nat(b)) => Ok(self.s.nats[a as usize] == self.s.nats[b as usize]),
+            (Val::Lam(..), Val::Lam(..)) | (Val::Pi(..), Val::Pi(..)) => {
+                let (dx, dy) = (self.lam_domain(x)?, self.lam_domain(y)?);
+                if !self.congruent(dx, dy, budget)? {
+                    return Ok(false);
+                }
+                let lambda = matches!(self.val(x), Val::Lam(..));
+                self.under(dx, |en, v| {
+                    let (bx, by) = if lambda {
+                        (en.apply(x, v)?, en.apply(y, v)?)
+                    } else {
+                        (en.instantiate(x, v)?, en.instantiate(y, v)?)
+                    };
+                    en.congruent(bx, by, budget)
+                })
+            }
+            _ => Ok(false),
+        }
+    }
+
     /// Compare two spines of equal heads, from the last elimination to the
     /// first, as the official kernel compares arguments.
     fn conv_spines(&mut self, x: V, y: V) -> Result<bool> {
@@ -2662,11 +2721,18 @@ impl<'a> Engine<'a> {
         {
             return Ok(Step::Next(x, r));
         }
-        // Equally headed regular definitions: compare the arguments first,
-        // under a budget. Abbreviations are unfolded instead, as the official
-        // kernel does.
+        // Equally headed definitions: compare the arguments first, as equal
+        // arguments make equal applications. Arguments of the same structure
+        // are found without reducing them; regular definitions, which may be
+        // costly to unfold, then have their arguments compared in full, both
+        // under a budget.
         let same = self.same_head(x, y);
-        if same && matches!(self.delta_rank(x), (1, _)) && self.probe_spines(x, y)? {
+        let rank = self.delta_rank(x).0;
+        let mut budget = PROBE_BUDGET;
+        if same
+            && rank > 0
+            && (self.congruent(x, y, &mut budget)? || rank == 1 && self.probe_spines(x, y)?)
+        {
             return Ok(Step::Done(true));
         }
         if let Some(r) = self.proof_irrelevant(x, y)? {
