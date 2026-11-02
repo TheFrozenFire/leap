@@ -38,8 +38,10 @@ fn id(len: usize) -> u32 {
     }
 }
 const STUCK: u32 = u32::MAX - 1;
-/// Nesting limit of the engine's recursion; deeper inputs are declined.
-const DEPTH_LIMIT: u32 = 100_000;
+/// Nesting limit of the engine's recursion; deeper inputs are declined. A
+/// level takes about 800 bytes of stack, so the limit stays well within
+/// `parse::STACK_BYTES`; real exports reach about 100,000 levels.
+const DEPTH_LIMIT: u32 = 500_000;
 /// Conversion steps an argument-by-argument comparison may take before the
 /// heads are unfolded instead.
 const PROBE_BUDGET: u32 = 2048;

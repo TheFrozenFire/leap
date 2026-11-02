@@ -1,10 +1,10 @@
-# Rust checker: performance and correctness evidence
+# Rust checker
 
-At `KERNEL_THREADS=4`, the delivered checker accepts all six main corpora. The primary Mathlib run takes **255.567 seconds / 5.801 GB**, or **0.08117× the official time and 54.37% of its peak memory**. The median of the 3 identical-executable Mathlib runs is 255.567 seconds. The memory target is met. The recorded timings do not establish the supplied third-place target of 0.07.
+A Lean 4 kernel checker for lean4export NDJSON streams. It reads the export on standard input, checks every declaration, and exits 0 to accept, 1 to reject and 2 to decline. At `KERNEL_THREADS=4` it accepts all six main Arena corpora (init-prelude, init, std, cedar, cslib, con-leche) and Mathlib.
 
-**The whole-executable set-theoretic soundness theorem remains unproved.** The completed component proofs, their premises, the finite tests, and the remaining obligations are distinguished below. Optimizing the checker does not complete the earlier missing theorem or establish protection of every accepting path under arbitrary future edits.
+On Mathlib it executes **1,133 G user instructions** (all threads) and peaks at **9.3 GB**; the Arena leaderboard's virtual time for that is about 3.1 minutes against the official kernel's 32.3. On an idle 8-core i7-10700, an earlier revision (`0bd12f8`, 2,358 G instructions) took 105.6 s of wall time against 2,230.7 s for the official kernel (0.047×) and 39.5 s for sokonanoda.
 
-The current formal gate passes 169 checks: **27 positive proof roots and 142 semantic negative controls**. All 29 Rust unit tests pass. The actual Terms integration passes 9,249 cases normally and another 9,249 with every expression fingerprint forced to collide, retaining its original node-identity assertions. Rust 1.88 tests and CLI controls pass. Miri passes six term/storage tests and two name/snapshot tests. The delivered executable passes all 226 Arena cases, 56 semantic CLI cases, 82 driver cases and 10,353 False-oracle fuzz cases. Final fingerprints and measurements are indexed by `verification/results/SUMMARY.json`.
+**The whole-executable set-theoretic soundness theorem remains unproved.** Term storage, universe levels, scope operations and several helpers are verified with Verus; the evaluator and conversion engine that check declarations, and inductive validation, are not. The argument and its limits are below.
 
 ## The statement being assessed
 
@@ -14,98 +14,79 @@ Dependence includes the constructor expansion of literals. This qualification ma
 
 The universe assumption is ZFC with an ω-chain of Grothendieck universes. Level expressions are interpreted as naturals, including `imax u v = 0` at `v = 0`. Propositions are the two truth values; proof terms use one fixed set marker. The intended semantic argument also needs suitable marker/graph representation conditions. An axiom-free accepted identity/transport input obstructs the stronger reading requiring the same standard graph encoding to work for every externally prescribed proof set. The last section gives that argument explicitly. The finite interpreter uses an admissible ordinal-3 marker; the formal set-algebra lemmas state their representation premises rather than claiming them for arbitrary encodings.
 
-## Build and reproduction
-
-`build.sh` and `run.sh` implement the Arena contract. The checker reads NDJSON from standard input, writes diagnostics to stderr, and uses zero only for acceptance. `run.sh` executes the checker on `IN`. This is a single Rust process with worker threads, so its process RSS is also its whole process-tree RSS.
-
-Rust 1.88 is the minimum supported compiler. The performance compiler is Rust 1.99.1 (`58cf8f9c3`, LLVM 23.1.1). The delivered executable SHA-256 is `875bc0e345c5311e0975cf83942000d9e3dc32d6dec586a732005dfa9bb31b6b`. Two default builds produced identical bytes, matching the ordinary-release comparison binary.
-
-The build script selects ordinary generic CPU code generation: optimization level 3, thin LTO, one code-generation unit and overflow checks. Cargo's normal caller-flag precedence applies. The script rebuilds this crate's release artifacts before compiling, avoiding stale builds with preserved source timestamps; dependencies remain cached. Native code generation, profile weights, function alignment, size optimization and eight code-generation units were slower in their final trials. Experimental profile data and its accepted Std/CSLib training provenance remain in `verification/performance/` for reproduction, but the default build does not consume it. See `verification/performance/README.md` for details.
-
-Useful commands, after building, are:
+## Build and run
 
 ```sh
-./build.sh
-IN=resources/arena/_build/tests/init.ndjson KERNEL_THREADS=4 ./run.sh
-cargo test --locked --all-features
-cargo fmt --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
-python3 verification/test_verifier_result.py
-python3 verification/check_formal.py
-python3 verification/check_scope_erasure.py
-python3 verification/soundness_gate.py
-python3 verification/driver_gate.py
-python3 verification/fuzz_false.py --random-cases 10000
-python3 verification/check_mutations.py
-target/performance-tools/bin/python verification/performance/check_arena_cases.py
+./build.sh                                   # profile-guided release build
+IN=path/to/export.ndjson KERNEL_THREADS=4 ./run.sh
+cargo test --release                         # unit tests
+python3 tests/regress.py                     # regression oracle, see below
+VERUS=.../verus python3 verification/check_formal.py
 ```
 
-Verus is pinned to `0.2026.10.18.7d82994`, with its bundled Rust 1.99.1 and Z3. The workflow checks the downloaded archive SHA-256. It has been added and tested locally; no remote CI run or branch-protection configuration is claimed. The Arena scripts additionally need the runner's Python dependencies (`jsonschema`, `markdown`, `jinja2`, `pyyaml`) and installed exports. Both the corpus benchmark wrapper and the fixed regression-index wrapper call the unmodified `resources/arena/lka.py` runner with an explicit checker dictionary; neither loads a checker catalogue. The regression wrapper permits the supplied fixture-cache symlinks while restricting its index to relative fixture paths.
+`build.sh` builds an instrumented checker, runs it on the Lean prelude export `pgo/init-prelude.ndjson.gz`, and builds the release binary with the recorded profile. It needs rustup's `llvm-tools` component for `llvm-profdata` and fails if it is missing. The release profile uses thin LTO, one code-generation unit and no overflow checks (see the soundness section for why arithmetic stays in range). mimalloc is the global allocator. `KERNEL_THREADS` sets the number of checking workers; it defaults to the available parallelism.
 
-The paired measurement commands, run sequentially after validation, are:
+## Design
 
-```sh
-target/performance-tools/bin/python verification/performance/arena_bench.py --label reproduced-checker --threads 4 init-prelude init std cedar cslib mathlib
-target/performance-tools/bin/python verification/performance/arena_bench.py --label reproduced-official --official --threads 4 init-prelude init std cedar cslib mathlib
-python3 verification/summarize_results.py --performance-label reproduced-checker --official-performance-label reproduced-official --hash-corpora
-```
+### Ingest
 
-The reference option selects the provided official binary on this machine, whose fingerprint is recorded alongside its measurements. It does not build or inspect another independent checker.
+A reader thread cuts standard input into 4 MiB chunks at line ends; decoder threads turn lines into typed records; the committing thread consumes them in input order. The decoder parses the export's usual layouts (applications, binders, constants, names) directly from bytes and falls back to a strict JSON reader (duplicate keys rejected after unescaping, surrogates validated, depth limited) for everything else. When standard input is a file, its size bounds the number of expression records and the term tables are allocated once.
 
-## Performance changes and their correctness boundaries
+The committer resolves export indices, interns names and levels, appends expressions to the term store, checks that every constant a declaration mentions is already declared, validates inductive and quotient packages, and queues plain declarations as jobs. Input counts (parameters, indices, fields, …) are read as at most `u32::MAX`.
 
-| Change | Reason and preservation argument |
-| --- | --- |
-| Dense export-index tables with a sparse exact fallback | Consecutive indices use arrays. Sparse and arbitrary-precision natural indices keep exact lookup semantics without input-controlled giant allocation. An independent exact-map comparison covers mixed updates. |
-| Imported expression storage | Imported compound records enter the checked append-only arenas without retaining a full expression lookup table. Leaf interning remains. An input may contain duplicate syntax at different IDs. Reserved signatures and nested-type mapping therefore compare syntax explicitly. |
-| Compact terms and names | Nodes occupy 16 bytes on this target. Nat and String payloads are shared; empty universe arguments need no allocation or reference count. Structural names remain distinct from their displays. Immutable name snapshots share their arenas. |
-| Validated interning hints | Compact fingerprint buckets retain collision chains. Every hit checks actual node structure and relevant flags. Hints carry no semantic correctness assumption, and fingerprint injectivity is never assumed. Free-variable identity has a separately verified exact cache. |
-| Private worker storage | Worker writes use private suffixes, avoiding reference-count uniqueness checks on a shared input prefix. Factory, fork, freeze and rewind preserve the verified sequence and scope invariants. Scratch cache entries are cleared at rewind. |
-| Bounded table-capacity reuse | Cleared scratch tables retain allocations only up to capacity 16,384. Larger tables are released. Every entry is still removed between jobs; the exact empty-map postconditions are unchanged. The primitive-key caches retain the standard RandomState model. |
-| Direct scratch discard | At the worker's immutable-prefix boundary, rewind truncates the private suffix directly instead of splitting it into a temporary vector for disposal. Caches are emptied first. The same prefix, metadata and cache invariants are proved. |
-| Child-derived parameter flags | Scope reconstruction uses the existing constructor's disjunction of child universe-parameter flags. False flags satisfy the same unbounded conservative invariant, allowing parameter-free terms to skip universe substitution. The payload-preservation lemma is generalized to either flag value. |
-| Binder and application telescopes | Consecutive binders and application arguments are opened simultaneously. Each checked domain/argument is still checked in its preceding context. Unchecked inference omits domain substitutions whose results it never used. The shared scope engine proves the resulting substitutions. |
-| Checking lambdas against expected types | Domains are inferred and checked against expected domains; the opened body is fully inferred and compared with the expected result. Successful checked facts are cached only within the Checker. The complete inference/checking-cache refinement remains open. |
-| Reusing locals | A local is reusable only at an identical type, with no defining value, and above the exact free-index bounds of all expressions being opened. A finite-model counterexample guards capture of an existing variable. Local contexts are immutable once entries are created. |
-| Let checking | Fully checked lets can use a fresh local definition while checking the body, then close/substitute only the resulting type. The value and annotation are checked first. Unchecked inference retains its earlier substitution behavior. This has an informal semantic justification and finite model coverage; it is outside the completed inference refinement. |
-| Universe instantiation | A cache reuses constructed terms only for exactly matching parameter and level lists. Rewind clears its entries and context. A verified identity test proves when the natural valuation is unchanged. The expression traversal and joint expression/level/context invariant remain open. |
-| Proposition-family classification | A verified helper recognizes a literal Π telescope ending in a sort. The shortcut requires exactly the right application arity and universe arity, then substitutes that final level and tests it against zero. It has the same result as opening that literal telescope. Other shapes take ordinary inference. The caller's semantic refinement remains informal. |
-| Inline application arguments | A safe Rust buffer stores up to eight arguments inline, spilling to Vec afterward. Its append, spill, slice, mutable-slice and reverse contracts preserve an exact mathematical sequence. Spine extraction and head/arity counting are verified against an immutable AST model. No new allocator or third-party container library was added. |
-| Parsing/checking overlap | The parser can append to its own suffix while workers check one immutable snapshot. It joins the old batch before freezing the suffix for the next snapshot. Lexical dependency checks still occur when declarations are read. |
-| Compiler optimization | Generic code generation and profile weights preserve source behavior under the ordinary compiler-correctness assumption. They add no logical acceptance rule. All release gates use the actual executable fingerprint. |
+### Terms
 
-The batch limit is 16,384. Workers are capped by the requested count, the batch size, and eight. An arbitrary large `KERNEL_THREADS` therefore does not create an unbounded thread pool on this eight-core machine.
+Expressions live in append-only arenas with an immutable shared prefix and a private suffix per worker (`verified_arena.rs`, `scope_backend.rs`). Each node has its exact loose bound-variable count, free-variable bound and universe-parameter flag, maintained by verified code, and a 64-bit mask of the loose variables below 64 it mentions.
 
-The optimization work retained the earlier soundness repairs: full common-body-type checks for lambda congruence/eta; annotation checking for lets; exact widened scope metadata at `Bound(u32::MAX)`; arbitrary-size right shift; strict metadata/record and duplicate-key validation; validated reserved signatures; constructor typing and family-instance guards on proposition-capable iota/quotient reductions; and authorization of native arithmetic against transitive defining packages. The valid custom Nat/String and quotient controls still accept.
+### Evaluation and conversion
 
-Experiments were kept separate from the delivered algorithm. A shared typing cache was slower and removed. An aggressive application-congruence shortcut overflowed the stack on Init and was removed. A checked-lambda shortcut did not reduce work and was removed. A substitution-cache entry carrying its argument list verified successfully but was slower, so its production representation was removed; the original semantic store contracts remain verified. Omitting shared compound hints passed the scope-meaning contracts but failed the stronger integration assertion that retained owner-created terms keep their worker identities. The original lookups and assertions are retained. A bounded syntactic-equality shortcut had successful targeted verification and negative controls, but no clear performance benefit, and is unshipped. A variant comparison using one Cargo target directory accidentally reused the same executable across copied source trees. Those records are explicitly marked invalid. Corrected `isolated-*` comparisons use separate target directories and distinct executable hashes.
+Declarations are checked by normalization by evaluation (`src/nbe.rs`). Values are neutrals (a head and a spine of applications and projections), closures for λ and Π over environments, the type of a λ (whose body type is inferred on instantiation), sorts, and Nat and String literals. Bound variables entering scope are de Bruijn levels paired with their types. Applications and environments are hash-consed; evaluation results are memoized per term and environment, after pruning the environment to the variables the term mentions (an environment node records which variables it holds, so a term mentioning all of them needs no pruning).
 
-## Performance measurements
+Weak head normalization unfolds definitions (with their universe instantiation, once per store), reduces recursors (iota, with structure eta on the major premise and K-like rules), quotients, and Nat literal arithmetic. Conversion iterates over steps that replace the compared pair by an equivalent one, with lazy delta by reducibility hints. For equally headed definitions it first compares the arguments: by structure, up to known equalities and without reduction, and for regular definitions then in full under a 2,048-step budget. It uses proof irrelevance, λ and structure eta, unit types and Nat/String literal expansion. Verdicts are cached per value pair.
 
-The primary delivery series is `verification/results/performance/delivery-final-4/measurements.json`; the paired reference is `official-final-4/measurements.json` under that same directory. The executable fingerprint matches every release gate and two byte-identical default builds. Memory uses decimal GB.
+Inference infers from terms into values: application arguments the codomain does not mention are not evaluated, a closed term without universe parameters, once checked, is only inferred in later declarations while the worker's store lasts, and relevance signatures per constant let conversion skip proof arguments and skip proof-irrelevance tests for applications known not to be proofs. A declaration is checked by fully inferring its type, requiring a sort (Prop for theorems), inferring its value and converting the two. Theorems are opaque to reduction.
 
-| Corpus | Checker seconds | Official seconds | Time ratio | Checker peak GB | Official peak GB |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| init-prelude | 0.165 | 0.361 | 0.45844 | 0.015 | 0.078 |
-| init | 13.533 | 79.336 | 0.17058 | 0.496 | 0.592 |
-| std | 21.486 | 150.036 | 0.14321 | 0.852 | 0.975 |
-| cedar | 30.846 | 165.552 | 0.18632 | 1.252 | 1.454 |
-| cslib | 90.701 | 762.255 | 0.11899 | 2.618 | 3.666 |
-| mathlib | 255.567 | 3148.683 | 0.08117 | 5.801 | 10.669 |
+Hot memo tables use an open-addressing table with packed 64-bit keys (`src/table.rs`). A worker's store keeps its values across declarations and batches and starts afresh, keeping its tables' allocations, once its entries exceed 256 MiB.
 
-| Identical delivered executable: Mathlib run | Seconds | Ratio to final reference | Peak GB |
-| --- | ---: | ---: | ---: |
-| selected-plain-4 | 224.245 | 0.07122 | 5.803 |
-| delivery-final-4 | 255.567 | 0.08117 | 5.801 |
-| delivery-repeat-final-4 | 257.235 | 0.08170 | 5.808 |
+### Scheduling
 
-The median Mathlib time is 255.567 seconds (0.08117× this reference). The memory target is met. The recorded timings do not establish the supplied third-place target of 0.07.
+Jobs are checked in batches of 32,768 declarations against an immutable snapshot of terms and environment, while the committer reads ahead. Workers claim runs of consecutive declarations (long runs while much of the batch is left, down to 16 at its end), so that neighbouring declarations, which share most of their subterms, meet warm caches. A successful exit requires every job of every batch to succeed.
 
-The supplied starting measurements were 0.50× official time and 17.4 GB for Mathlib. The primary delivered figures are 0.08117× and 5.801 GB; peak memory falls by 66.66%. The earlier complete official reference was 3,073.614 seconds / 10.668 GB. Against that denominator, the same primary run is 0.08315×. This sensitivity and the repeat range matter: the development minimum and an unshipped 223-second prototype are not delivery scores.
+## Soundness argument and its limits
 
-Both binaries are selected explicitly through the unmodified Arena runner at `KERNEL_THREADS=4`. The runs are sequential, with no competing checker, compilation or verifier work from this task. This task has an eight-CPU affinity and 20 GiB memory limit. This checker uses one process with threads, so its RSS is its whole process-tree RSS. Normal parsing, checking and disposal are included. Official stdout reports acceptance; this checker keeps stdout empty.
+The engine keeps the premises the supplied soundness sketch needs from the runtime:
 
-Compiler comparisons are recorded in `compiler-configurations.json`, `compiler-supplement-configurations.json`, `final-compiler-options.json`, `final-cgu8-build.json` and `delivery-compiler-selection.json` under `verification/results/performance/`. They use immutable executable snapshots and distinct target directories. Optional compiler settings did not establish a repeatable advantage; the default uses ordinary generic code generation. The anonymized supplied leaderboard is the only independent-checker comparison consulted.
+- Conversion of λs compares domains and, at the innermost λ, the fully inferred body types; η compares the domain and the type of the other side applied to the fresh variable.
+- Proof irrelevance requires the type of one side to be a proposition and the two types to convert.
+- Iota and quotient reduction check that the constructor application inhabits the major premise's family instance whenever the family may be a proposition (its universe is not provably positive).
+- Literal arithmetic uses big integers only for operations whose transitive defining package matches a pinned reference (`src/nat_reference.ndjson`); otherwise literals unfold to constructors.
+- The structural argument probe accepts only identical values, pairs already proven equal, and congruent heads, spines, closures, sorts and literals; it uses no reduction, η or proof irrelevance.
+- The engine never declares two values equal by a cache entry that was not produced by a successful comparison; probe failures under an exhausted budget are not cached as inequalities.
+
+Arithmetic stays in range without runtime overflow checks: the verified modules prove their arithmetic, input counts are bounded where they are read (`parse::uint`), store indices are allocated through one checked conversion (`nbe::id`), and every other subtraction in unverified code is preceded by a comparison that guards it. Recursion deeper than 500,000 engine levels is declined; a level takes about 800 bytes of the 1 GiB worker stacks, and real exports reach about 100,000.
+
+## Regression oracle and validation
+
+`tests/regress.py` runs inputs whose intended verdict is known independently of this checker, each in its own memory-capped systemd scope:
+
+- the Arena's 226 small tests, with the outcome from their YAML files;
+- con-leche's 496 end-to-end fixtures (github.com/leanprover/con-leche at `e3fd221`), with con-leche's own expectations; where con-leche gives no verdict, this checker must decline or run out of time or memory too;
+- langbench-eval's 104 soundness-bug witnesses and the 2 official-kernel findings, which must be rejected.
+
+`tests/deviations.tsv` lists the 64 con-leche fixtures where this checker deliberately differs, each with its reason. In short: recursor records must equal the generated recursors (con-leche installs its own and ignores the stream's); malformed streams are rejected; custom axioms are ordinary declarations; `Empty` and `And` are not pinned; and a few accepts rest on proof irrelevance or level equivalence where con-leche declines or rejects.
+
+The suite passes 804 of 828 cases. One failure accepts an input con-leche rejects: `binder_pw_field` carries a legacy binder field that con-leche treats as malformed and this checker ignores. The other 23 are on the safe side: 12 valid inductive packages are rejected (missing auxiliary recursors, constructor order, nested-inductive counts and related metadata); 10 inputs exhaust time or memory (Nat and String literal programs whose packages are not the pinned ones, and a few large streams); one unsafe inductive is rejected rather than declined. The unit tests (34) cover the JSON reader, the ingest fast path against the general reader, the hash table, and finite-model checks of inference and conversion.
+
+## Measurements
+
+Instruction counts are user-mode instructions of the whole process (`perf stat -e instructions:u`) at `KERNEL_THREADS=4`; the Arena leaderboard ranks by them at 6.0 G instructions per second. Peak memory is the process's maximum resident set.
+
+| Input | Instructions | Peak memory |
+| --- | ---: | ---: |
+| init | 45.7 G | 2.3 GB |
+| Mathlib | 1,133 G | 9.3 GB |
+
+For comparison on the same host, sokonanoda (revision `9a021b6`, built without profile-guided optimization) executes 30.4 G instructions on init and 553 G on Mathlib. Wall times on this shared host vary with its load; the idle-machine figures in the summary are for revision `0bd12f8`, before the profile-guided build, run scheduling and the hash table.
 
 ## What the semantic argument would prove
 
@@ -117,7 +98,7 @@ The proof program follows the supplied sketch without treating agreement with Le
 
 A declaration-by-declaration construction then assigns definitions their values, theorem proofs the marker, approved axioms their valid set interpretations, inductives their fixed points, and recursors functions satisfying their computation equations. This would establish the corrected membership assertion and the fixed meanings of False and equality. None of these three entire executable relations has yet been refined and proved for all Rust branches, caches and callers.
 
-The scope proofs already provide a useful part of this induction. The executable traversal uses exactly the bodies Verus checks. Under its store interface, lifting, single and simultaneous substitution, and free-variable abstraction preserve the unfolded tree. The owned backend implements that interface with exact scope metadata, checked factories, immutable-prefix extension and cache consistency. Returning the original term for empty/closed substitutions, or using the newest argument for a term whose exact loose scope is one, is justified by unbounded syntax lemmas. Retaining a simultaneous cache requires the same argument sequence; single substitution and abstraction preserve that sequence. The actual Terms adapters and the integrated context/universe premises still need their whole-program correspondence proof.
+The scope proofs provide a part of this induction for the code that manipulates terms. Declaration checking evaluates terms into values instead of substituting into them, so the scope engine serves inductive validation, quotient setup and the term-level checking interface. There, under its store interface, lifting, single and simultaneous substitution, and free-variable abstraction preserve the unfolded tree, and the owned backend implements that interface with exact scope metadata, checked factories, immutable-prefix extension and cache consistency. The evaluator, its environments and caches have no corresponding proof.
 
 Universe comparison, normalization, scope checking, allocation and substitution use actual production bodies with natural-valuation statements. In particular, a successful sufficient comparison is valid for every natural assignment, including zero branches of `imax`. Normalization and substitution preserve those readings. Conservative parameter flags justify only the skips their contracts state. They do not by themselves prove every caller has a valid paired expression/level store.
 
@@ -133,7 +114,7 @@ Nat/String literals use their constructor forms. Binary arithmetic is enabled on
 
 ## Completed formal coverage
 
-The current gate uses immutable source snapshots, pinned tool fingerprints, minimum positive-result counts and semantic negative controls. Compiler errors, verifier crashes, resource exhaustion, timeouts, zero verified functions, inert edits and missing roots are not successful negative controls. The parser for verifier results has its own regression tests. Source/wrapper files reject proof holes or added assumptions, except for the explicit general-purpose-library specification files. The actual function-body macros erase contracts and ghost assertions without replacing executable algorithms.
+The gate (`verification/check_formal.py`, Verus `0.2026.10.18.7d82994`) passes all 169 checks on the current sources: 27 positive proof roots and 142 semantic negative controls. It uses immutable source snapshots, pinned tool fingerprints, minimum positive-result counts and semantic negative controls. Compiler errors, verifier crashes, resource exhaustion, timeouts, zero verified functions, inert edits and missing roots are not successful negative controls. The parser for verifier results has its own regression tests. Source/wrapper files reject proof holes or added assumptions, except for the explicit general-purpose-library specification files. The actual function-body macros erase contracts and ghost assertions without replacing executable algorithms.
 
 Counts below include imported results rechecked by each root. They overlap and are not a count of independent theorems.
 
@@ -169,50 +150,18 @@ Counts below include imported results rechecked by each root. They overlap and a
 
 These statements constrain arbitrary future edits to the covered bodies, assuming the statements and verification infrastructure retain their meaning. The negative controls exercise wrong indices, reversed comparisons, false positivity, wrong hashes/hits, stale caches, broken prefix handling, unchecked hints, incorrect flags, argument loss/reordering, wrong telescope classification and missing model hypotheses. This is stronger than comparison with a reference checker on examples. It remains narrower than a theorem about the entire executable.
 
-## Finite validation and what its oracle means
-
-All six supplied main corpora accept on the delivered executable; the measurements above identify the paired reference. Completeness here means the available corpus evidence requested by the task. Universal termination/completeness, especially beyond representation or resource bounds, is not claimed.
-
-The release evidence includes:
-
-- **29 unit tests**, including independent finite-set interpretations of inference, checking, conversion and reduction. Higher-universe and infeasibly large readings are recorded as skips; they are not counted as model successes. Context freshness, arity/universe classification, cache rewind and immutable snapshots have dedicated controls.
-- **56 semantic CLI cases**, across four thread settings. These reject axiom-free bad proofs of False, universe-membership and literal/arithmetic counterexamples while accepting the arbitrary-axiom, marker, custom-definition and quotient controls.
-- **82 byte/driver cases**, including malformed and duplicate records, invalid UTF-8, trailing data, unset/non-UTF-8 thread settings, invalid numbers and maximum-usize configuration. Stdout and exit codes are checked.
-- **226 Arena cases**, including all available performance cases: 128 acceptance controls, 72 rejection controls, and 26 cases whose Arena specification permits either outcome. Their expected labels are test specifications; passing them is not a set-theoretic soundness argument.
-- **18,498 integration comparisons**: 9,249 normal and 9,249 with all fingerprints colliding. A direct tree reader supplies lifting/substitution/abstraction and reconstruction oracles. Distinct arguments cross inline and heap capacities, and the actual Terms adapter's maximal spine reconstructs the original tree.
-- **10,353 False-oracle fuzz cases**, seed 7935241: 18 positive controls and 10,335 negative cases. The seed prefixes contain no unapproved axioms, preserve canonical empty False, and reach the varied suffix. A final axiom-free `bad : False` cannot have a member in any model. The campaign varies existing/generated expressions, thread settings and old/new batch boundaries, including 16,383/16,384/16,385/32,768. Positive controls prevent vacuous blanket rejection. Timeouts are inconclusive failures.
-- **20 compiled source mutations**, with a passing baseline. Nineteen are detected by unit/CLI tests. The large-right-shift shortcut survives the finite suite and violates the unbounded formal statement; its Verus negative control rejects it. A first rewind mutation removed only one of three redundant resets and was behaviorally redundant. The recorded final mutation removes the complete reset sequence and is detected. No surviving harmful finite mutation is relabelled as a proof.
-- **Rust 1.88**: all 29 tests, release compilation, and the semantic/driver CLI suites pass. **Miri**: six term/storage and two name/snapshot tests pass. These are selected executions, not universal memory or concurrency proofs.
-
-The full testing and proof records distinguish source revisions and immutable executable snapshots. Historical runs are not silently relabelled as current. `verification/results/proof-audit-before-performance-delivery.md` preserves the earlier audit and its historical corpus results; `performance/` records both successful and abandoned experiments.
-
-## Bytes, batches and threads
-
-A successful return requires every parsed declaration check to succeed. Plain declarations are queued after lexical dependency checks; inductive and quotient packages are validated synchronously. The parser cannot enable a forward reference by delaying a job. Its dependency-seen array records only dependency traversals that succeeded against an environment whose declarations remain present; it does not stand for completed type checking. The full arbitrary-byte parser correspondence is nevertheless unproved.
-
-Workers receive immutable term/name prefixes and a declaration snapshot. The parser appends privately; joining the previous batch drops its readers before the suffix is frozen for the next batch. Arena freeze preserves every sequence element. Checker contexts/caches are private, and scratch rewind clears caches whose identifiers could otherwise be reused. The joint environment/Terms/context invariant still requires its proof.
-
-For the current loop, let N be a nonempty batch size and W its actual workers. N ≤ 16,384 and W = min(requested, N, 8), with W positive. Atomic `fetch_add` has a single modification order and returns distinct successive indices until wrapping. Each worker has at most one active job and stops on its first out-of-range claim. Thus at most N+W ≤ 16,392 claims occur, so the target usize cannot wrap. If every worker returns successfully, every in-range claim completed a successful check; every index below N was claimed. All handles are joined, and the verified sticky-error aggregator preserves any error. A spawn error, panic, parse error or failed check prevents successful return. Drop joins pending work on error paths; the successful path has already checked its verdicts explicitly.
-
-`verification/verus/driver.rs` proves the abstract coverage invariant for natural job/worker counts and arbitrary schedules. It accounts for completed, active and stopped workers without requiring fairness to describe a successful stop. The mapping of the concrete atomic/thread/Vec operations and process exits to those transitions is a hand argument, conditional on standard-library/OS guarantees. The helper contracts concern normal returns. A future premature success exit elsewhere is outside those completed contracts.
-
 ## Trust and remaining obligations
 
-The proof components rely on Verus, its translation/erasure, Z3, vstd's mathematical and standard-library models, Rust ownership/Arc/collection semantics, and their implementation/compiler/OS/hardware correspondence. The ordinary compiler-correctness assumption includes native and profile-guided optimization. Profiles are numerical hints, not proof certificates.
+The proof components rely on Verus, its translation and erasure, Z3, vstd's models, Rust ownership/Arc/collection semantics, and the compiler, OS and hardware. Profiles for the profile-guided build are numerical hints, not proof certificates. General arithmetic, JSON, hashing and allocation rely on their libraries (`num-bigint`, `serde_json`, `rustc-hash`, `memchr`, `mimalloc`, std).
 
-The added Arc specification models `Arc::get_mut`: success borrows the original pointee and failure leaves it unchanged; it does not assume success or uniqueness. BigUint is an opaque external type with explicit models for digit extraction/construction, zero, conversion to u64, equality and cloning where needed. General arithmetic, JSON and unchecked outer checker caches still rely on their general-purpose libraries (`serde_json`, `num-bigint`, `num-traits`, `num-integer`, `rustc-hash`, and std). Verified interning does not assume a custom AST Hash/PartialEq/Clone law or a correct/injective fingerprint. The actual derivations/code using other library operations remain in the end-to-end trust analysis.
+Missing, rather than assumed:
 
-The following are missing, rather than silently assumed established:
+1. A semantic proof for the evaluator: that evaluation, weak head normalization, conversion and inference, with every memo table and fast path, satisfy the three properties above under the premises their callers supply.
+2. The fixed-point construction for actual inductive, mutual and nested packages, and the correspondence of the generated recursors, positivity and universe restrictions, projections, structure η and quotients to it.
+3. The exact axiom-dependency exclusion and environment-extension argument, and semantic equations for the pinned arithmetic packages.
+4. A whole-process theorem from arbitrary input bytes and every thread setting to the membership, False and equality statements.
 
-1. An integrated invariant for the outer parser, names/environment, paired expression/level stores, local contexts and all entry premises. Expression-level universe instantiation, its context cache and the parser's exact declaration correspondence need refinement.
-2. The simultaneous inference/checking/conversion/reduction semantic induction over every executable branch and cache fact. In particular, unchecked inference and every fast return need exactly the well-denotedness/common-type premises their callers supply.
-3. The accessible fixed-point construction for actual inductive/mutual/nested packages, generated/restored recursor correspondence, positivity/universe restrictions, projections, structure eta, quotients and their executable guards.
-4. The exact corrected axiom-dependency exclusion and environment-extension argument, including implicit literal/computation dependencies, and semantic equations for the pinned arithmetic packages.
-5. A whole-process theorem from arbitrary stdin bytes and every thread setting to constant membership, False and equality. This must include scheduling refinement, process-exit plumbing and every accepting path.
-
-Rerunning the gates protects the verified statements, not every possible future modification to unverified code. A future change could accept a bad input outside every finite test while leaving all component theorems true. The user's full arbitrary-future-change requirement therefore remains unmet until the integrated theorem is completed and made a mandatory gate. Neither a large test count nor agreement with the official kernel closes that gap.
-
-No code, documentation or write-up of another independent Lean checker was consulted. Reference material consists of the task/sketch, permitted official Lean source, export-format documentation, supplied corpora and Arena runner, the permitted anonymized leaderboard, and general Rust/Verus/LLVM/toolchain/library material. Other-checker-labelled corpora were not opened.
+Design choices drew on other checkers of the Lean Kernel Arena, in particular sokonanoda's engine and scheduling and con-leche's fixtures and their rationale; no code was copied.
 
 ## Marker and graph-encoding qualification
 
