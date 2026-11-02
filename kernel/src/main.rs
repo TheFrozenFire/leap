@@ -14,7 +14,6 @@ mod expr_ast;
 mod inductive;
 mod ingest;
 mod json;
-mod json_guard;
 mod level_ast;
 #[cfg(test)]
 mod model_tests;

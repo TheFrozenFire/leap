@@ -30,8 +30,8 @@ impl Reference {
         let mut group = FxHashMap::default();
         let mut doc = crate::json::Document::default();
         for line in include_str!("nat_reference.ndjson").lines() {
-            let line = match crate::ingest::decode(&mut doc, line) {
-                Ok(Record::Other(line)) => line,
+            let v: Value = match crate::ingest::decode(&mut doc, line) {
+                Ok(Record::Other(v)) => *v,
                 Ok(record) => {
                     input
                         .commit(record)
@@ -40,7 +40,6 @@ impl Reference {
                 }
                 Err(e) => panic!("invalid built-in reference record: {e}"),
             };
-            let v: Value = serde_json::from_str(&line).expect("invalid built-in reference JSON");
             if v.get("meta").is_some() {
                 continue;
             }

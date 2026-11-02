@@ -76,11 +76,9 @@ fn index(v: &Value) -> Result<Index> {
 
 /// Check the initial record: format metadata and nothing else.
 fn metadata(record: Record) -> Result<()> {
-    let Record::Other(line) = record else {
+    let Record::Other(v) = record else {
         return Err("initial record must contain only metadata".into());
     };
-    crate::json_guard::check(&line)?;
-    let v: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
     if v.as_object().is_none_or(|object| object.len() != 1) {
         return Err("initial record must contain only metadata".into());
     }
@@ -246,9 +244,7 @@ impl Input {
             Record::Name(id, prefix, part) => self.name_record(id, prefix, part),
             Record::Level(id, level) => self.level_record(id, level),
             Record::Expr(id, expr) => self.expr_record(id, expr),
-            Record::Other(line) => {
-                crate::json_guard::check(&line)?;
-                let v: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            Record::Other(v) => {
                 let cp = self.t.checkpoint();
                 self.record(&v)?;
                 self.t.rewind(cp);

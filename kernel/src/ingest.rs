@@ -56,8 +56,9 @@ pub enum Record {
     Name(Index, Index, NamePart),
     Level(Index, LevelRecord),
     Expr(Index, ExprRecord),
-    /// Any other record (metadata or a declaration), as its line text.
-    Other(String),
+    /// Any other record (metadata or a declaration), parsed after its line
+    /// passed the strict reader.
+    Other(Box<serde_json::Value>),
 }
 
 fn index(v: json::Value<'_>) -> Result<Index> {
@@ -101,7 +102,8 @@ fn decode_general(doc: &mut json::Document, line: &str) -> Result<Record> {
             2
         },
     ) else {
-        return Ok(Record::Other(line.to_owned()));
+        let value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        return Ok(Record::Other(Box::new(value)));
     };
     if v.len() != 2 {
         return Err("record must contain exactly one constructor and its index".into());
