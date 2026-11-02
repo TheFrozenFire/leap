@@ -62,7 +62,29 @@ impl std::ops::DerefMut for Terms {
         &mut self.scope
     }
 }
+/// The frozen prefix of a term store, held apart from the store so that
+/// readers can index it directly while the store itself is borrowed mutably.
+/// The prefix cannot change while it is held, so new nodes go to the store's
+/// private suffix; only a forked store, whose prefix is shared anyway, should
+/// be read this way. The empty view reads everything through the store.
+#[derive(Default)]
+pub struct Frozen {
+    pub nodes: std::sync::Arc<Vec<Node>>,
+    pub loose: std::sync::Arc<Vec<u64>>,
+    pub free: std::sync::Arc<Vec<u32>>,
+    pub polymorphic: std::sync::Arc<Vec<bool>>,
+    pub masks: std::sync::Arc<Vec<u64>>,
+}
 impl Terms {
+    pub fn frozen(&self) -> Frozen {
+        Frozen {
+            nodes: self.scope.nodes.base().clone(),
+            loose: self.scope.loose.base().clone(),
+            free: self.scope.free.base().clone(),
+            polymorphic: self.scope.polymorphic.base().clone(),
+            masks: self.masks.base().clone(),
+        }
+    }
     pub fn new() -> Self {
         Self::default()
     }

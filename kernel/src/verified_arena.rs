@@ -15,6 +15,10 @@ impl<T> Arena<T> {
     pub fn base_len(&self) -> usize {
         self.base.len()
     }
+    /// The frozen prefix, shared with every fork.
+    pub fn base(&self) -> &Arc<Vec<T>> {
+        &self.base
+    }
     /// Make room for `n` more elements in an unshared arena; the contents do
     /// not change.
     pub fn reserve(&mut self, n: usize) {

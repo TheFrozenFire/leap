@@ -517,6 +517,12 @@ enum Step {
 
 pub struct Engine<'a> {
     pub t: &'a mut Terms,
+    /// The frozen terms, indexed directly; later terms are read through `t`.
+    nodes: &'a [Node],
+    loose: &'a [u64],
+    free: &'a [u32],
+    polymorphic: &'a [bool],
+    masks: &'a [u64],
     pub env: &'a Environment,
     s: &'a mut Store,
     params: &'a [Name],
@@ -539,6 +545,7 @@ impl<'a> Engine<'a> {
     /// locals of the term-level interface, which `Node::Free` refers to.
     pub fn new(
         t: &'a mut Terms,
+        frozen: &'a Frozen,
         env: &'a Environment,
         s: &'a mut Store,
         params: &'a [Name],
@@ -553,6 +560,11 @@ impl<'a> Engine<'a> {
             .or_insert(next);
         Self {
             t,
+            nodes: &frozen.nodes,
+            loose: &frozen.loose,
+            free: &frozen.free,
+            polymorphic: &frozen.polymorphic,
+            masks: &frozen.masks,
             env,
             s,
             params,
@@ -854,7 +866,53 @@ impl<'a> Engine<'a> {
 
     /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
     fn mask(&mut self, e: Expr) -> u64 {
-        self.t.mask(e)
+        match self.masks.get(e as usize) {
+            Some(&m) => m,
+            None => self.t.mask(e),
+        }
+    }
+
+    #[inline]
+    fn node(&self, e: Expr) -> &Node {
+        match self.nodes.get(e as usize) {
+            Some(n) => n,
+            None => &self.t.nodes[e as usize],
+        }
+    }
+
+    #[inline]
+    fn loose(&self, e: Expr) -> u64 {
+        match self.loose.get(e as usize) {
+            Some(&l) => l,
+            None => self.t.loose[e as usize],
+        }
+    }
+
+    #[inline]
+    fn free(&self, e: Expr) -> u32 {
+        match self.free.get(e as usize) {
+            Some(&f) => f,
+            None => self.t.free[e as usize],
+        }
+    }
+
+    #[inline]
+    fn polymorphic(&self, e: Expr) -> bool {
+        match self.polymorphic.get(e as usize) {
+            Some(&p) => p,
+            None => self.t.polymorphic[e as usize],
+        }
+    }
+
+    /// The head of an application and its arguments, first to last.
+    fn spine_of(&self, mut e: Expr) -> (Expr, SmallVec<[Expr; 8]>) {
+        let mut args = SmallVec::new();
+        while let Node::App(f, a) = *self.node(e) {
+            args.push(a);
+            e = f;
+        }
+        args.reverse();
+        (e, args)
     }
 
     /// The environment to evaluate (and key) `e` under: just the values of
@@ -862,7 +920,7 @@ impl<'a> Engine<'a> {
     /// shares the result.
     #[inline]
     fn key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
-        if self.t.loose[e as usize] == 0 {
+        if self.loose(e) == 0 {
             return Ok(self.root_of(env));
         }
         let m = self.mask(e);
@@ -1075,7 +1133,7 @@ impl<'a> Engine<'a> {
         if let Some(&l) = self.s.const_lists.get(&e) {
             return l;
         }
-        let Node::Const(_, us) = &self.t.nodes[e as usize] else {
+        let Node::Const(_, us) = self.node(e) else {
             unreachable!("universe arguments of a non-constant")
         };
         let levels: SmallVec<[Level; 4]> = us.iter().copied().collect();
@@ -1092,7 +1150,7 @@ impl<'a> Engine<'a> {
 
     #[inline]
     fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match self.t.nodes[e as usize] {
+        match *self.node(e) {
             Node::Bound(i) => self.lookup(env, i),
             Node::App(..) | Node::Lam(..) | Node::Pi(..) | Node::Let(..) | Node::Proj(..) => {
                 self.eval_memo(env, e)
@@ -1103,7 +1161,7 @@ impl<'a> Engine<'a> {
 
     #[inline(never)]
     fn eval_leaf(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match self.t.nodes[e as usize] {
+        match *self.node(e) {
             Node::Free(i) => self.local(i),
             Node::Sort(l) => {
                 let l = self.import_level(l);
@@ -1124,7 +1182,7 @@ impl<'a> Engine<'a> {
     /// variables it mentions.
     #[inline(never)]
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        if self.t.free[e as usize] > 0 {
+        if self.free(e) > 0 {
             return self.guarded(|en| en.eval_compound(env, e));
         }
         let key = self.key_env(env, e)?;
@@ -1140,7 +1198,7 @@ impl<'a> Engine<'a> {
         if let Some(&v) = self.s.literals.get(&e) {
             return v;
         }
-        let v = match &self.t.nodes[e as usize] {
+        let v = match self.node(e) {
             Node::Nat(n) => {
                 let n = (**n).clone();
                 self.nat(n)
@@ -1174,9 +1232,9 @@ impl<'a> Engine<'a> {
     }
 
     fn eval_compound(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match self.t.nodes[e as usize] {
+        match *self.node(e) {
             Node::App(..) => {
-                let (head, args) = self.t.spine(e);
+                let (head, args) = self.spine_of(e);
                 let f = self.eval(env, head)?;
                 let mut values = SmallVec::<[V; 8]>::new();
                 for &a in args.iter() {
@@ -1191,7 +1249,7 @@ impl<'a> Engine<'a> {
                 loop {
                     let v = self.eval(env, value)?;
                     env = self.extend(env, v);
-                    match self.t.nodes[body as usize] {
+                    match *self.node(body) {
                         Node::Let(_, v, b) => (value, body) = (v, b),
                         _ => return self.eval(env, body),
                     }
@@ -1229,7 +1287,7 @@ impl<'a> Engine<'a> {
                 let mut env = self.extend(env, args[i]);
                 i += 1;
                 while i < args.len()
-                    && let Node::Lam(_, b) = self.t.nodes[body as usize]
+                    && let Node::Lam(_, b) = *self.node(body)
                 {
                     env = self.extend(env, args[i]);
                     body = b;
@@ -1335,7 +1393,7 @@ impl<'a> Engine<'a> {
         let Val::Str(e) = self.val(s) else {
             unreachable!("string_list of a non-string")
         };
-        let Node::Str(text) = self.t.nodes[e as usize].clone() else {
+        let Node::Str(text) = self.node(e).clone() else {
             unreachable!("string literal term")
         };
         let (char_, nil, cons, of_nat, _) = self.string_parts()?;
@@ -2242,7 +2300,7 @@ impl<'a> Engine<'a> {
     /// Whether a Pi's codomain may mention its bound variable.
     fn depends_on_binder(&self, p: V) -> bool {
         match self.val(p) {
-            Val::Pi(_, _, body) => self.t.loose[body as usize] > 0,
+            Val::Pi(_, _, body) => self.loose(body) > 0,
             _ => true,
         }
     }
@@ -2252,7 +2310,7 @@ impl<'a> Engine<'a> {
     /// Infer the type of term `e` under `env`; with `check`,
     /// fully check it.
     fn infer(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
-        match self.t.nodes[e as usize] {
+        match *self.node(e) {
             Node::Bound(i) => {
                 let v = self.lookup(env, i)?;
                 if check {
@@ -2291,7 +2349,7 @@ impl<'a> Engine<'a> {
                 self.string_type(s, check)
             }
             _ => {
-                let cacheable = self.t.free[e as usize] == 0;
+                let cacheable = self.free(e) == 0;
                 let key = if cacheable {
                     self.key_env(env, e)?
                 } else {
@@ -2299,7 +2357,7 @@ impl<'a> Engine<'a> {
                 };
                 // A closed term without universe parameters checks the same
                 // way under any declaration's parameters.
-                let scope = if self.t.loose[e as usize] == 0 && !self.t.polymorphic[e as usize] {
+                let scope = if self.loose(e) == 0 && !self.polymorphic(e) {
                     ANY_SCOPE
                 } else {
                     self.scope
@@ -2330,9 +2388,9 @@ impl<'a> Engine<'a> {
     }
 
     fn infer_compound(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
-        match self.t.nodes[e as usize] {
+        match *self.node(e) {
             Node::App(..) => {
-                let (head, args) = self.t.spine(e);
+                let (head, args) = self.spine_of(e);
                 let mut t = self.infer(check, env, head)?;
                 for &a in args.iter() {
                     let p = self.whnf(t)?;
@@ -2422,7 +2480,7 @@ impl<'a> Engine<'a> {
     fn is_eager_argument(&self, a: Expr) -> bool {
         let (head, arity) = self.t.head_arity(a);
         arity == 2
-            && matches!(self.t.nodes[head as usize], Node::Const(n, _) if Some(n) == self.known.eager_reduce)
+            && matches!(*self.node(head), Node::Const(n, _) if Some(n) == self.known.eager_reduce)
     }
 
     // ------------------------------------------------------------ conversion
@@ -2525,9 +2583,7 @@ impl<'a> Engine<'a> {
                 ));
             }
             (Val::Str(a), Val::Str(b)) => {
-                return Ok(Step::Done(
-                    self.t.nodes[a as usize] == self.t.nodes[b as usize],
-                ));
+                return Ok(Step::Done(*self.node(a) == *self.node(b)));
             }
             (Val::Lam(..), Val::Lam(..)) => return self.conv_lambdas(x, y).map(Step::Done),
             _ => {}
@@ -3144,7 +3200,7 @@ impl<'a> Engine<'a> {
             return format!("#{e}");
         }
         let sub = |e| self.show_expr(e, depth - 1);
-        match &self.t.nodes[e as usize] {
+        match self.node(e) {
             Node::Bound(i) => format!("b{i}"),
             Node::Free(i) => format!("x{i}"),
             Node::Sort(l) => format!("Sort({l})"),

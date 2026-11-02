@@ -16,7 +16,8 @@ pub fn check_declaration(
     value: Option<Expr>,
     theorem: bool,
 ) -> Result<()> {
-    let mut en = Engine::new(t, env, store, &d.params, &[], d.unsafe_, d.partial);
+    let frozen = t.frozen();
+    let mut en = Engine::new(t, &frozen, env, store, &d.params, &[], d.unsafe_, d.partial);
     let tt = en.infer_term(true, d.ty)?;
     en.level_of_sort(tt)?;
     if theorem && !en.is_sort_zero(tt)? {
@@ -42,6 +43,7 @@ pub struct Checker<'a> {
     pub partial: bool,
     pub locals: Vec<(Expr, Option<Expr>)>,
     store: Store,
+    frozen: Frozen,
 }
 impl<'a> Checker<'a> {
     pub fn new(t: &'a mut Terms, env: &'a Environment, params: Vec<Name>) -> Self {
@@ -53,11 +55,13 @@ impl<'a> Checker<'a> {
             partial: false,
             locals: Vec::new(),
             store: Store::default(),
+            frozen: Frozen::default(),
         }
     }
     fn engine(&mut self) -> Engine<'_> {
         Engine::new(
             self.t,
+            &self.frozen,
             self.env,
             &mut self.store,
             &self.params,
