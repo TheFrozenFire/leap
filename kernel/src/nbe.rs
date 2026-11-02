@@ -154,6 +154,7 @@ struct EnvNode {
 
 /// A pruned environment: the values of just the variables of `mask`, stored
 /// from `start` in `Store::frame_values`.
+#[derive(Clone, Copy)]
 struct Frame {
     mask: u64,
     start: u32,
@@ -939,25 +940,35 @@ impl<'a> Engine<'a> {
     #[inline(never)]
     fn prune(&mut self, env: EnvId, m: u64) -> Result<EnvId> {
         let node = self.s.envs[env.0 as usize];
-        let values = self.values_of(env, m)?;
+        // The values go to the end of the frame table, where a new frame
+        // keeps them; they are dropped again if an equal frame exists.
+        let start = self.s.frame_values.len();
+        if let Err(e) = self.push_values(env, m) {
+            self.s.frame_values.truncate(start);
+            return Err(e);
+        }
         let hash = {
             const K: u64 = 0x517c_c1b7_2722_0a95;
             let mut h = (u64::from(node.subst) ^ m.rotate_left(32)).wrapping_mul(K);
-            for v in &values {
+            for v in &self.s.frame_values[start..] {
                 h = (h.rotate_left(5) ^ u64::from(v.0)).wrapping_mul(K);
             }
             h >> 1
         };
+        let n = self.s.frame_values.len() - start;
         let existing = self.s.frame_ids.get(hash).filter(|&f| {
             let fnode = self.s.envs[f.0 as usize];
             let frame = &self.s.frames[fnode.frame as usize];
-            let start = frame.start as usize;
+            let old = frame.start as usize;
             fnode.subst == node.subst
                 && frame.mask == m
-                && self.s.frame_values[start..start + values.len()] == values[..]
+                && self.s.frame_values[old..old + n] == self.s.frame_values[start..]
         });
         let f = match existing {
-            Some(f) => f,
+            Some(f) => {
+                self.s.frame_values.truncate(start);
+                f
+            }
             None => {
                 let f = EnvId(id(self.s.envs.len()));
                 self.s.envs.push(EnvNode {
@@ -972,9 +983,8 @@ impl<'a> Engine<'a> {
                 });
                 self.s.frames.push(Frame {
                     mask: m,
-                    start: id(self.s.frame_values.len()),
+                    start: id(start),
                 });
-                self.s.frame_values.extend_from_slice(&values);
                 if let Probe::Vacant(slot) = self.s.frame_ids.probe(hash) {
                     self.s.frame_ids.insert_at(slot, hash, f);
                 }
@@ -987,17 +997,16 @@ impl<'a> Engine<'a> {
         Ok(f)
     }
 
-    /// The values of the variables of `m` in `env`, in increasing order, from
-    /// one walk down the environment.
-    fn values_of(&self, env: EnvId, m: u64) -> Result<SmallVec<[V; 8]>> {
+    /// Append the values of the variables of `m` in `env` to the frame table,
+    /// in increasing order, from one walk down the environment.
+    fn push_values(&mut self, env: EnvId, m: u64) -> Result<()> {
         if 64 - m.leading_zeros() > self.s.envs[env.0 as usize].len {
             return Err("loose bound variable".into());
         }
-        let mut values = SmallVec::new();
         let (mut bits, mut node, mut base) = (m, self.s.envs[env.0 as usize], 0);
         while bits != 0 {
             if node.frame != NONE {
-                let frame = &self.s.frames[node.frame as usize];
+                let frame = self.s.frames[node.frame as usize];
                 let rest = bits >> base;
                 if rest & !frame.mask != 0 {
                     return Err("variable outside its pruned environment".into());
@@ -1005,19 +1014,20 @@ impl<'a> Engine<'a> {
                 let mut bits = rest;
                 while bits != 0 {
                     let below = frame.mask & ((1u64 << bits.trailing_zeros()) - 1);
-                    values.push(self.s.frame_values[(frame.start + below.count_ones()) as usize]);
+                    let v = self.s.frame_values[(frame.start + below.count_ones()) as usize];
+                    self.s.frame_values.push(v);
                     bits &= bits - 1;
                 }
                 break;
             }
             if bits & 1 << base != 0 {
-                values.push(node.value);
+                self.s.frame_values.push(node.value);
                 bits &= !(1 << base);
             }
             base += 1;
             node = self.s.envs[node.parent.0 as usize];
         }
-        Ok(values)
+        Ok(())
     }
 
     fn root_of(&self, env: EnvId) -> EnvId {
