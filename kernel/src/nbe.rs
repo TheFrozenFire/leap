@@ -107,6 +107,27 @@ enum Val {
     Unused,
 }
 
+/// A value with what is known about it: its weak head normal form, its head
+/// reduct (`STUCK` if none) and, for a binder, its domain; `NONE` until known.
+#[derive(Clone, Copy)]
+struct Slot {
+    val: Val,
+    whnf: u32,
+    red: u32,
+    dom: u32,
+}
+
+impl Slot {
+    fn new(val: Val) -> Self {
+        Slot {
+            val,
+            whnf: NONE,
+            red: NONE,
+            dom: NONE,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct SpineNode {
     prev: u32,
@@ -172,10 +193,7 @@ pub struct Store {
     u: Universes,
     /// Levels imported from frozen term storage.
     imported: FxHashMap<Level, Level>,
-    vals: Vec<Val>,
-    whnf: Vec<u32>,
-    red: Vec<u32>,
-    dom: Vec<u32>,
+    vals: Vec<Slot>,
     spines: Vec<SpineNode>,
     envs: Vec<EnvNode>,
     frames: Vec<Frame>,
@@ -225,9 +243,6 @@ impl Default for Store {
             u: Universes::default(),
             imported: Default::default(),
             vals: Default::default(),
-            whnf: Default::default(),
-            red: Default::default(),
-            dom: Default::default(),
             spines: Default::default(),
             envs: Default::default(),
             frames: Default::default(),
@@ -280,9 +295,6 @@ impl Store {
             u,
             imported,
             vals,
-            whnf,
-            red,
-            dom,
             spines,
             envs,
             frames,
@@ -324,9 +336,6 @@ impl Store {
         *u = Universes::default();
         imported.clear();
         vals.clear();
-        whnf.clear();
-        red.clear();
-        dom.clear();
         spines.clear();
         envs.clear();
         frames.clear();
@@ -369,10 +378,7 @@ impl Store {
     /// The entries every store starts with: the unused value, the empty
     /// spine, the root environment and the empty level list.
     fn init(&mut self) {
-        self.vals.push(Val::Unused);
-        self.whnf.push(NONE);
-        self.red.push(NONE);
-        self.dom.push(NONE);
+        self.vals.push(Slot::new(Val::Unused));
         self.spines.push(SpineNode {
             prev: 0,
             elim: Elim::Proj(0, 0),
@@ -405,9 +411,6 @@ impl Store {
             t.len() * std::mem::size_of::<(u64, T)>()
         }
         vec(&self.vals)
-            + vec(&self.whnf)
-            + vec(&self.red)
-            + vec(&self.dom)
             + vec(&self.spines)
             + vec(&self.envs)
             + vec(&self.frames)
@@ -602,15 +605,12 @@ impl<'a> Engine<'a> {
     }
 
     fn val(&self, v: V) -> Val {
-        self.s.vals[v.0 as usize]
+        self.s.vals[v.0 as usize].val
     }
 
     fn push(&mut self, val: Val) -> V {
         let v = V(id(self.s.vals.len()));
-        self.s.vals.push(val);
-        self.s.whnf.push(NONE);
-        self.s.red.push(NONE);
-        self.s.dom.push(NONE);
+        self.s.vals.push(Slot::new(val));
         v
     }
 
@@ -1340,15 +1340,15 @@ impl<'a> Engine<'a> {
     }
 
     fn lam_domain(&mut self, v: V) -> Result<V> {
-        if self.s.dom[v.0 as usize] != NONE {
-            return Ok(V(self.s.dom[v.0 as usize]));
+        if self.s.vals[v.0 as usize].dom != NONE {
+            return Ok(V(self.s.vals[v.0 as usize].dom));
         }
         let d = match self.val(v) {
             Val::Lam(d, env, _) | Val::Pi(d, env, _) => self.eval(env, d)?,
             Val::LamType(d, ..) => d,
             _ => unreachable!("domain of a non-binder"),
         };
-        self.s.dom[v.0 as usize] = d.0;
+        self.s.vals[v.0 as usize].dom = d.0;
         Ok(d)
     }
 
@@ -1496,13 +1496,13 @@ impl<'a> Engine<'a> {
         if !matches!(self.val(v), Val::Neutral(..)) {
             return Ok(v);
         }
-        if self.s.whnf[v.0 as usize] != NONE {
-            return Ok(V(self.s.whnf[v.0 as usize]));
+        if self.s.vals[v.0 as usize].whnf != NONE {
+            return Ok(V(self.s.vals[v.0 as usize].whnf));
         }
         let mut cur = v;
         loop {
-            if self.s.whnf[cur.0 as usize] != NONE {
-                cur = V(self.s.whnf[cur.0 as usize]);
+            if self.s.vals[cur.0 as usize].whnf != NONE {
+                cur = V(self.s.vals[cur.0 as usize].whnf);
                 break;
             }
             match self.step(cur)? {
@@ -1514,7 +1514,7 @@ impl<'a> Engine<'a> {
                 None => break,
             }
         }
-        self.s.whnf[v.0 as usize] = cur.0;
+        self.s.vals[v.0 as usize].whnf = cur.0;
         Ok(cur)
     }
 
@@ -1534,7 +1534,7 @@ impl<'a> Engine<'a> {
         let Val::Neutral(head, sp) = self.val(v) else {
             return Ok(None);
         };
-        match self.s.red[v.0 as usize] {
+        match self.s.vals[v.0 as usize].red {
             NONE => {}
             STUCK => return Ok(None),
             r => return Ok(Some(V(r))),
@@ -1553,7 +1553,7 @@ impl<'a> Engine<'a> {
             Head::Const(n, levels, Class::QuotLift | Class::QuotInd) => en.quot(n, levels, sp),
             _ => Ok(None),
         })?;
-        self.s.red[v.0 as usize] = r.map_or(STUCK, |r| r.0);
+        self.s.vals[v.0 as usize].red = r.map_or(STUCK, |r| r.0);
         Ok(r)
     }
 
