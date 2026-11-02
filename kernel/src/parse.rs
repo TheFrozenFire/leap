@@ -532,11 +532,23 @@ impl Input {
                     let base = terms.checkpoint();
                     let r = (|| {
                         loop {
-                            let start = next.fetch_add(RUN, std::sync::atomic::Ordering::Relaxed);
-                            if start >= jobs.len() {
-                                break;
-                            }
-                            for job in &jobs[start..(start + RUN).min(jobs.len())] {
+                            // Long runs while much of the batch is left, short
+                            // ones towards its end, so that workers finish together.
+                            let claim = next.fetch_update(
+                                std::sync::atomic::Ordering::Relaxed,
+                                std::sync::atomic::Ordering::Relaxed,
+                                |start| {
+                                    let left = jobs.len().saturating_sub(start);
+                                    (left > 0).then(|| {
+                                        start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN)
+                                    })
+                                },
+                            );
+                            let Ok(start) = claim else { break };
+                            let left = jobs.len() - start;
+                            let end =
+                                start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
+                            for job in &jobs[start..end] {
                                 if std::env::var_os("KERNEL_PROGRESS").is_some() {
                                     eprintln!("checking {}", env.names[job.decl.name as usize]);
                                 }
@@ -567,8 +579,9 @@ const STORE_BYTES: usize = 256 << 20;
 
 /// Declarations checked between two snapshots of the environment.
 const BATCH: usize = 32768;
-/// Consecutive declarations a worker takes at a time.
-const RUN: usize = 64;
+/// Bounds on the consecutive declarations a worker takes at a time.
+const MIN_RUN: usize = 16;
+const MAX_RUN: usize = 512;
 
 struct Job {
     decl: Decl,
