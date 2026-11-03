@@ -223,8 +223,9 @@ pub struct Store {
     /// The value of each constant term under each universe substitution.
     consts: Table<V>,
     /// The type and universe arguments of each constant term under each
-    /// universe substitution.
-    const_infer: Table<(V, List)>,
+    /// universe substitution, and the scope it was last checked in (0 for
+    /// none).
+    const_infer: Table<(V, List, u32)>,
     /// The universe argument list of each constant term.
     const_lists: FxHashMap<Expr, List>,
     const_types: FxHashMap<(Name, List), V>,
@@ -856,6 +857,7 @@ impl<'a> Engine<'a> {
         e
     }
 
+    #[inline]
     fn lookup(&self, mut env: EnvId, mut i: u32) -> Result<V> {
         if i >= self.s.envs[env.0 as usize].len {
             return Err("loose bound variable".into());
@@ -879,11 +881,18 @@ impl<'a> Engine<'a> {
     }
 
     /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
+    #[inline]
     fn mask(&mut self, e: Expr) -> u64 {
         match self.masks.get(e as usize) {
             Some(&m) => m,
-            None => self.t.mask(e),
+            None => self.store_mask(e),
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn store_mask(&mut self, e: Expr) -> u64 {
+        self.t.mask(e)
     }
 
     #[inline]
@@ -2370,9 +2379,10 @@ impl<'a> Engine<'a> {
             }
             Node::Const(n, _) => {
                 let key = pack(self.s.envs[env.0 as usize].subst, e);
-                if let Some((t, levels)) = self.s.const_infer.get(key) {
-                    if check {
+                if let Some((t, levels, checked)) = self.s.const_infer.get(key) {
+                    if check && checked != self.scope {
                         self.check_constant(n, levels)?;
+                        self.s.const_infer.insert(key, (t, levels, self.scope));
                     }
                     return Ok(t);
                 }
@@ -2383,7 +2393,8 @@ impl<'a> Engine<'a> {
                 }
                 let t = self.const_type(n, levels)?;
                 if (e as usize) < self.t.nodes.base_len() {
-                    self.s.const_infer.insert(key, (t, levels));
+                    let checked = if check { self.scope } else { 0 };
+                    self.s.const_infer.insert(key, (t, levels, checked));
                 }
                 Ok(t)
             }
@@ -2778,16 +2789,20 @@ impl<'a> Engine<'a> {
                 if !self.same_head(x, y) || self.spine_len(sx) != self.spine_len(sy) {
                     return Ok(false);
                 }
-                let (ex, ey) = (self.elims(sx), self.elims(sy));
-                for (a, b) in ex.into_iter().zip(ey).rev() {
-                    let same = match (a, b) {
+                // From the last elimination to the first; a shared prefix is
+                // equal.
+                let (mut sx, mut sy) = (sx, sy);
+                while sx != sy {
+                    let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
+                    let same = match (nx.elim, ny.elim) {
                         (Elim::App(a), Elim::App(b)) => self.congruent(a, b, budget)?,
-                        (Elim::Proj(..), Elim::Proj(..)) => a == b,
+                        (a @ Elim::Proj(..), b @ Elim::Proj(..)) => a == b,
                         _ => false,
                     };
                     if !same {
                         return Ok(false);
                     }
+                    (sx, sy) = (nx.prev, ny.prev);
                 }
                 Ok(true)
             }
@@ -2822,26 +2837,29 @@ impl<'a> Engine<'a> {
         if self.spine_len(sx) != self.spine_len(sy) {
             return Ok(false);
         }
-        let (ex, ey) = (self.elims(sx), self.elims(sy));
         // Proof arguments need no comparison: once the other arguments are
-        // equal, they are proofs of the same proposition.
-        let first_projection = ex.iter().position(|e| matches!(e, Elim::Proj(..)));
+        // equal, they are proofs of the same proposition. Arguments are
+        // compared from the last to the first; a shared prefix is equal.
         let proofs = match self.val(x) {
             Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).argument_props,
             _ => 0,
         };
-        for (i, (&a, &b)) in ex.iter().zip(ey.iter()).enumerate().rev() {
-            if i < 64 && proofs & (1 << i) != 0 && first_projection.is_none_or(|p| i < p) {
-                continue;
-            }
-            let same = match (a, b) {
-                (Elim::App(a), Elim::App(b)) => self.conv(a, b)?,
-                (Elim::Proj(..), Elim::Proj(..)) => a == b,
-                _ => false,
-            };
+        let (mut sx, mut sy) = (sx, sy);
+        while sx != sy {
+            let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
+            let i = nx.len - 1;
+            let leading = nx.projections == 0;
+            let proof = i < 64 && proofs & (1 << i) != 0 && leading;
+            let same = proof
+                || match (nx.elim, ny.elim) {
+                    (Elim::App(a), Elim::App(b)) => self.conv(a, b)?,
+                    (a @ Elim::Proj(..), b @ Elim::Proj(..)) => a == b,
+                    _ => false,
+                };
             if !same {
                 return Ok(false);
             }
+            (sx, sy) = (nx.prev, ny.prev);
         }
         Ok(true)
     }
