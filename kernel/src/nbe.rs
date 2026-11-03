@@ -1427,6 +1427,11 @@ impl<'a> Engine<'a> {
                 Elim::Proj(n, i) => {
                     f = self.apply_many(f, &args)?;
                     args.clear();
+                    // A reduction projects out of the structure's weak head
+                    // normal form; evaluation leaves projections lazy.
+                    if self.reducible(f) {
+                        f = self.whnf(f)?;
+                    }
                     f = self.project(f, n, i)?;
                 }
             }
@@ -3017,15 +3022,19 @@ impl<'a> Engine<'a> {
     }
 
     fn conv_delta(&mut self, x: V, y: V) -> Result<Step> {
-        let let_local = |en: &Self, v: V| {
-            matches!(en.val(v), Val::Neutral(Head::Local(_), _)) && en.reducible(v)
+        // Let-bound locals, and projections out of definitions, reduce
+        // before any comparison of heads.
+        let first = |en: &Self, v: V| match en.val(v) {
+            Val::Neutral(Head::Local(_), _) => en.reducible(v),
+            Val::Neutral(Head::Const(_, _, Class::Definition), sp) => en.has_projections(sp),
+            _ => false,
         };
-        if let_local(self, x)
+        if first(self, x)
             && let Some(r) = self.step(x)?
         {
             return Ok(Step::Next(r, y));
         }
-        if let_local(self, y)
+        if first(self, y)
             && let Some(r) = self.step(y)?
         {
             return Ok(Step::Next(x, r));
