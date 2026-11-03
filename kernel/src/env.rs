@@ -109,10 +109,12 @@ impl Environment {
         self.intern_name(NameKey::Num(pre, num))
     }
     fn intern_name(&mut self, key: NameKey) -> Name {
-        if let Some(&n) = self.name_intern.get(&key) {
-            return n;
-        }
-        let (pre, part) = match &key {
+        let n = Name::try_from(self.names.len()).expect("name arena exhausted its index type");
+        let entry = match self.name_intern.entry(key) {
+            std::collections::hash_map::Entry::Occupied(found) => return *found.get(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry,
+        };
+        let (pre, part) = match entry.key() {
             NameKey::Root => return 0,
             NameKey::Str(pre, part) => (
                 *pre,
@@ -126,18 +128,22 @@ impl Environment {
                     part.clone()
                 },
             ),
-            NameKey::Num(pre, n) => (*pre, Arc::<str>::from(format!("#{n}"))),
+            NameKey::Num(pre, i) => (*pre, Arc::<str>::from(format!("#{i}"))),
         };
         let display: Arc<str> = if pre == 0 {
             part
         } else {
-            format!("{}.{part}", self.names[pre as usize]).into()
+            let prefix = &self.names[pre as usize];
+            let mut text = String::with_capacity(prefix.len() + 1 + part.len());
+            text.push_str(prefix);
+            text.push('.');
+            text.push_str(&part);
+            text.into()
         };
-        let n = Name::try_from(self.names.len()).expect("name arena exhausted its index type");
+        self.name_keys.push(entry.key().clone());
+        entry.insert(n);
         self.names.push(display.clone());
         self.name_map.insert(display, n);
-        self.name_keys.push(key.clone());
-        self.name_intern.insert(key, n);
         n
     }
     pub fn replace_prefix(&mut self, n: Name, old: Name, new: Name) -> Option<Name> {

@@ -214,7 +214,7 @@ impl<'a> Exact<'a> {
         (self.bytes.get(self.at..end)? == s).then(|| self.at = end)
     }
     /// A natural number of at most 19 digits, without leading zeros.
-    #[inline]
+    #[inline(always)]
     pub fn natural(&mut self) -> Option<u64> {
         let rest = &self.bytes[self.at..];
         let (n, len) = match swar_natural(rest) {
