@@ -928,6 +928,13 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Whether `e` mentions a local; only an engine with locals evaluates
+    /// such terms.
+    #[inline]
+    fn has_free(&self, e: Expr) -> bool {
+        !self.locals.is_empty() && self.free(e) > 0
+    }
+
     #[inline]
     fn free(&self, e: Expr) -> u32 {
         match self.free.get(e as usize) {
@@ -1241,7 +1248,7 @@ impl<'a> Engine<'a> {
     /// variables it mentions.
     #[inline(never)]
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        if self.free(e) > 0 {
+        if self.has_free(e) {
             return self.guarded(|en| en.eval_compound(env, e));
         }
         let key = self.key_env(env, e)?;
@@ -1294,12 +1301,28 @@ impl<'a> Engine<'a> {
         match *self.node(e) {
             Node::App(..) => {
                 let (head, args) = self.spine_of(e);
-                let f = self.eval(env, head)?;
-                let mut values = SmallVec::<[V; 8]>::new();
-                for &a in args.iter() {
-                    values.push(self.eval(env, a)?);
+                let mut f = self.eval(env, head)?;
+                let mut i = 0;
+                while i < args.len() {
+                    let a = self.eval(env, args[i])?;
+                    i += 1;
+                    let Val::Lam(_, lenv, mut body) = self.val(f) else {
+                        f = self.apply(f, a)?;
+                        continue;
+                    };
+                    // Consecutive lambdas take their arguments at once.
+                    let mut lenv = self.extend(lenv, a);
+                    while i < args.len()
+                        && let Node::Lam(_, b) = *self.node(body)
+                    {
+                        let a = self.eval(env, args[i])?;
+                        lenv = self.extend(lenv, a);
+                        body = b;
+                        i += 1;
+                    }
+                    f = self.eval(lenv, body)?;
                 }
-                self.apply_many(f, &values)
+                Ok(f)
             }
             Node::Lam(d, b) => Ok(self.push(Val::Lam(d, env, b))),
             Node::Pi(d, b) => Ok(self.push(Val::Pi(d, env, b))),
@@ -2459,15 +2482,18 @@ impl<'a> Engine<'a> {
                 self.string_type(s, check)
             }
             _ => {
-                let cacheable = self.free(e) == 0;
+                let cacheable = !self.has_free(e);
                 let key = if cacheable {
                     self.key_env(env, e)?
                 } else {
                     env
                 };
                 // A closed term without universe parameters checks the same
-                // way under any declaration's parameters.
-                let scope = if self.loose(e) == 0 && !self.polymorphic(e) {
+                // way under any declaration's parameters. An unchecked entry
+                // has scope 0.
+                let scope = if !check {
+                    0
+                } else if self.loose(e) == 0 && !self.polymorphic(e) {
                     ANY_SCOPE
                 } else {
                     self.scope
@@ -2480,17 +2506,7 @@ impl<'a> Engine<'a> {
                 }
                 let t = self.guarded(|en| en.infer_compound(check, key, e))?;
                 if cacheable {
-                    let checked = check
-                        || self
-                            .s
-                            .infer
-                            .get(pack(key.0, e))
-                            .is_some_and(|(_, s)| s != 0);
-                    if check || !checked {
-                        self.s
-                            .infer
-                            .insert(pack(key.0, e), (t, if check { scope } else { 0 }));
-                    }
+                    self.s.infer.insert(pack(key.0, e), (t, scope));
                 }
                 Ok(t)
             }
