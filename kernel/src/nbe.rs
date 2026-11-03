@@ -72,6 +72,8 @@ enum Pi {
 pub struct List(u32);
 
 const ROOT: EnvId = EnvId(0);
+/// The number of arguments an application is taken apart into on the stack.
+const SPINE: usize = 16;
 /// The checking scope of terms whose checks no declaration context affects.
 const ANY_SCOPE: u32 = u32::MAX;
 /// The `Val::Unused` value.
@@ -951,15 +953,30 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// The head of an application and its arguments, first to last.
-    fn spine_of(&self, mut e: Expr) -> (Expr, SmallVec<[Expr; 8]>) {
-        let mut args = SmallVec::new();
+    /// The head of an application and its arguments, last to first: in
+    /// `buf` when there are at most `SPINE`, otherwise in `spill`.
+    #[inline(always)]
+    fn peel_apps<'b>(
+        &self,
+        mut e: Expr,
+        buf: &'b mut [Expr; SPINE],
+        spill: &'b mut Vec<Expr>,
+    ) -> (Expr, &'b [Expr]) {
+        let mut n = 0;
         while let Node::App(f, a) = *self.node(e) {
-            args.push(a);
+            if n == SPINE {
+                spill.extend_from_slice(buf);
+                while let Node::App(f, a) = *self.node(e) {
+                    spill.push(a);
+                    e = f;
+                }
+                return (e, spill);
+            }
+            buf[n] = a;
+            n += 1;
             e = f;
         }
-        args.reverse();
-        (e, args)
+        (e, &buf[..n])
     }
 
     /// The environment to evaluate (and key) `e` under: just the values of
@@ -1300,25 +1317,27 @@ impl<'a> Engine<'a> {
     fn eval_compound(&mut self, env: EnvId, e: Expr) -> Result<V> {
         match *self.node(e) {
             Node::App(..) => {
-                let (head, args) = self.spine_of(e);
+                let (mut buf, mut spill) = ([0; SPINE], Vec::new());
+                let (head, args) = self.peel_apps(e, &mut buf, &mut spill);
                 let mut f = self.eval(env, head)?;
-                let mut i = 0;
-                while i < args.len() {
+                // The arguments are last to first.
+                let mut i = args.len();
+                while i > 0 {
+                    i -= 1;
                     let a = self.eval(env, args[i])?;
-                    i += 1;
                     let Val::Lam(_, lenv, mut body) = self.val(f) else {
                         f = self.apply(f, a)?;
                         continue;
                     };
                     // Consecutive lambdas take their arguments at once.
                     let mut lenv = self.extend(lenv, a);
-                    while i < args.len()
+                    while i > 0
                         && let Node::Lam(_, b) = *self.node(body)
                     {
+                        i -= 1;
                         let a = self.eval(env, args[i])?;
                         lenv = self.extend(lenv, a);
                         body = b;
-                        i += 1;
                     }
                     f = self.eval(lenv, body)?;
                 }
@@ -2516,9 +2535,10 @@ impl<'a> Engine<'a> {
     fn infer_compound(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
         match *self.node(e) {
             Node::App(..) => {
-                let (head, args) = self.spine_of(e);
+                let (mut buf, mut spill) = ([0; SPINE], Vec::new());
+                let (head, args) = self.peel_apps(e, &mut buf, &mut spill);
                 let mut t = Ty::Value(self.infer(check, env, head)?);
-                for &a in args.iter() {
+                for &a in args.iter().rev() {
                     let pi = self.ty_pi(t)?;
                     if check {
                         let dom = self.pi_domain(pi)?;
