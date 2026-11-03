@@ -14,3 +14,4 @@ Candidate workloads:
 Measurements:
 
 - [Kernel share](kernel-share.md): the kernel is about 5% of CPU time on a random sample of Mathlib and CompPoly files and roughly 10 to 20% of a full Mathlib build; import and elaboration dominate.
+- [Certificate size](certificate-size.md): a Mathlib check by rust-opus is about 770 M judgments plus 500 M cache hits, at about 1,350 instructions per judgment; at most 2% lies in failed search.
