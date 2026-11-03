@@ -580,6 +580,9 @@ fn generate(
         });
     }
     let mut minors = Vec::new();
+    // Each constructor's fields, and its recursive ones with their
+    // arguments, for its minor premise and its computation rule.
+    let mut ctor_args = Vec::new();
     for c in ctors {
         let (fields, ret) = ctor_fields(&mut ck, c, &params)?;
         let (idx, is) =
@@ -590,6 +593,7 @@ fn generate(
         let mt = ck.t.apps(motives[idx], &is);
         let mt = ck.t.app(mt, cv);
         let mut ihs = Vec::new();
+        let mut recursive = Vec::new();
         for &f in &fields {
             let ft = ck.infer(f, false)?;
             if let Some((idx, is, xs)) = rec_arg(&mut ck, ft, inds, &params, &levels)? {
@@ -598,11 +602,13 @@ fn generate(
                 let it = ck.t.app(m, fx);
                 let it = ck.bind(&xs, it, false);
                 ihs.push(ck.local(it, None));
+                recursive.push((f, idx, is, xs));
             }
         }
         let mt = ck.bind(&ihs, mt, false);
         let mt = ck.bind(&fields, mt, false);
         minors.push(ck.local(mt, None));
+        ctor_args.push((fields, recursive));
     }
     let mut generated = Vec::new();
     let mut minor_idx = 0;
@@ -616,23 +622,22 @@ fn generate(
         let ty = ck.bind(&motives, ty, false);
         let ty = ck.bind(&params, ty, false);
         let mut rules = Vec::new();
-        for c in ctors.iter().filter(|c| c.induct == i.d.name) {
-            let (fields, _) = ctor_fields(&mut ck, c, &params)?;
-            let mut ihs = Vec::new();
-            for &f in &fields {
-                let ft = ck.infer(f, false)?;
-                if let Some((j, is, xs)) = rec_arg(&mut ck, ft, inds, &params, &levels)? {
-                    let r = ck.t.constant(recnames[j], &reclevels);
-                    let r = ck.t.apps(r, &params);
-                    let r = ck.t.apps(r, &motives);
-                    let r = ck.t.apps(r, &minors);
-                    let r = ck.t.apps(r, &is);
-                    let fx = ck.t.apps(f, &xs);
-                    let r = ck.t.app(r, fx);
-                    ihs.push(ck.bind(&xs, r, true));
-                }
+        for (c, (fields, recursive)) in ctors.iter().zip(&ctor_args) {
+            if c.induct != i.d.name {
+                continue;
             }
-            let rhs = ck.t.apps(minors[minor_idx], &fields);
+            let mut ihs = Vec::new();
+            for (f, j, is, xs) in recursive {
+                let r = ck.t.constant(recnames[*j], &reclevels);
+                let r = ck.t.apps(r, &params);
+                let r = ck.t.apps(r, &motives);
+                let r = ck.t.apps(r, &minors);
+                let r = ck.t.apps(r, is);
+                let fx = ck.t.apps(*f, xs);
+                let r = ck.t.app(r, fx);
+                ihs.push(ck.bind(xs, r, true));
+            }
+            let rhs = ck.t.apps(minors[minor_idx], fields);
             let rhs = ck.t.apps(rhs, &ihs);
             let rhs = ck.bind(&fields, rhs, true);
             let rhs = ck.bind(&minors, rhs, true);
