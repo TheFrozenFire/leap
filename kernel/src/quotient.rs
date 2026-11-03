@@ -125,8 +125,7 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     if !ck.defeq(d.ty, expected)? {
         return Err("quotient declaration type mismatch".into());
     }
-    let dt = ck.infer(d.ty, true)?;
-    ck.sort(dt)?;
+    ck.infer_sort(d.ty, true)?;
     drop(ck);
     input.env.insert(d)
 }

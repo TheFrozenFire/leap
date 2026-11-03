@@ -168,6 +168,15 @@ impl<'a> Checker<'a> {
         let rest = self.t.subst_many(body, &values);
         Ok((values, rest))
     }
+    /// The universe level of `e`'s type, which must be a sort.
+    pub fn infer_sort(&mut self, e: Expr, check: bool) -> Result<Level> {
+        let mut en = self.engine();
+        let ty = en.infer_term(check, e)?;
+        let l = en.level_of_sort(ty).map_err(|_| {
+            crate::error::Error::from(format!("sort expected as the type of expression {e}"))
+        })?;
+        Ok(en.export_level(l))
+    }
     pub fn sort(&mut self, e: Expr) -> Result<Level> {
         let mut en = self.engine();
         let v = en.eval_term(e)?;

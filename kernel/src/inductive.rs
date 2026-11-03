@@ -371,8 +371,7 @@ fn generate(
     let mut params = Vec::new();
     let mut result = 0;
     for (idx, i) in inds.iter().enumerate() {
-        let it = ck.infer(i.d.ty, true)?;
-        ck.sort(it)?;
+        ck.infer_sort(i.d.ty, true)?;
         let mut ty = ck.whnf(i.d.ty)?;
         let mut count = 0;
         while let Node::Pi(a, b) = ck.t.nodes[ty as usize] {
@@ -441,8 +440,7 @@ fn generate(
     ck.locals = saved_locals;
     let mut reflexive = false;
     for c in ctors {
-        let ct = ck.infer(c.d.ty, true)?;
-        ck.sort(ct)?;
+        ck.infer_sort(c.d.ty, true)?;
         let (values, ty) = ck.telescope(c.d.ty, |ck, count, a| {
             if count < np {
                 let p = params[count];
@@ -452,8 +450,7 @@ fn generate(
                 }
                 return Ok(Some(p));
             }
-            let at = ck.infer(a, false)?;
-            let u = ck.sort(at)?;
+            let u = ck.infer_sort(a, false)?;
             if !ck.t.level_eq(result, 0) && !ck.t.level_le(u, result) {
                 return Err("constructor field universe too large".into());
             }
@@ -693,8 +690,7 @@ fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
             &mut input.checks,
             d.params.clone(),
         );
-        let dt = ck.infer(d.ty, true)?;
-        ck.sort(dt)?;
+        ck.infer_sort(d.ty, true)?;
         let leading = params + motives + minors + indices;
         let (mut prefix, rest) =
             ck.telescope(
@@ -837,8 +833,7 @@ fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Nam
             expected.params.clone(),
         );
         if !ty_same {
-            let at = ck.infer(actual_ty, true)?;
-            ck.sort(at)?;
+            ck.infer_sort(actual_ty, true)?;
             if !ck.defeq(actual_ty, expected.ty)? {
                 return Err(format!(
                     "recursor type mismatch for {}",
@@ -1304,8 +1299,7 @@ fn generate_nested(
         inds[0].d.params.clone(),
     );
     for c in ctors {
-        let ct = ck.infer(c.d.ty, true)?;
-        ck.sort(ct)?;
+        ck.infer_sort(c.d.ty, true)?;
     }
     drop(ck);
     for d in &restored {
@@ -1315,8 +1309,7 @@ fn generate_nested(
             &mut input.checks,
             d.params.clone(),
         );
-        let dt = ck.infer(d.ty, true)?;
-        ck.sort(dt)?;
+        ck.infer_sort(d.ty, true)?;
         if let Kind::Recursor { rules, .. } = &d.kind {
             for rule in rules {
                 ck.infer(rule.rhs, true)?;
