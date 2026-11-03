@@ -2,7 +2,7 @@
 
 A Lean 4 kernel checker for lean4export NDJSON streams. It reads the export on standard input, checks every declaration, and exits 0 to accept, 1 to reject and 2 to decline. At `KERNEL_THREADS=4` it accepts all six main Arena corpora (init-prelude, init, std, cedar, cslib, con-leche) and Mathlib.
 
-On Mathlib it executes **835 G user instructions** (all threads) and peaks at **9.1 GB**; the Arena leaderboard's virtual time for that is about 2.3 minutes against the official kernel's 32.3. On an idle 8-core i7-10700, an earlier revision (`0bd12f8`, 2,358 G instructions) took 105.6 s of wall time against 2,230.7 s for the official kernel (0.047×) and 39.5 s for sokonanoda.
+On Mathlib it executes **745 G user instructions** (all threads) and peaks at **8.7 GB**; the Arena leaderboard's virtual time for that is about 2.1 minutes against the official kernel's 32.3. On an idle 8-core i7-10700, an earlier revision (`0bd12f8`, 2,358 G instructions) took 105.6 s of wall time against 2,230.7 s for the official kernel (0.047×) and 39.5 s for sokonanoda.
 
 **The whole-executable set-theoretic soundness theorem remains unproved.** Term storage, universe levels, scope operations and several helpers are verified with Verus; the evaluator and conversion engine that check declarations, and inductive validation, are not. The argument and its limits are below.
 
@@ -42,7 +42,7 @@ Expressions live in append-only arenas with an immutable shared prefix and a pri
 
 Declarations are checked by normalization by evaluation (`src/nbe.rs`). Values are neutrals (a head and a spine of applications and projections), closures for λ and Π over environments, the type of a λ (whose body type is inferred on instantiation), sorts, and Nat and String literals. Bound variables entering scope are de Bruijn levels paired with their types. Applications and environments are hash-consed; evaluation results are memoized per term and environment, after pruning the environment to the variables the term mentions (an environment node records which variables it holds, so a term mentioning all of them needs no pruning).
 
-Weak head normalization unfolds definitions (with their universe instantiation, once per store), reduces recursors (iota, with structure eta on the major premise and K-like rules), quotients, and Nat literal arithmetic. Conversion iterates over steps that replace the compared pair by an equivalent one, with lazy delta by reducibility hints. For equally headed definitions it first compares the arguments: by structure, up to known equalities and without reduction, then in full, first to last, each pair under a 2,048-step budget that also counts reductions (a probe that runs out inside a reduction is abandoned without recording anything). Arguments that are proofs, or that the definition's value and type never mention, are not compared. It uses proof irrelevance, λ and structure eta, unit types and Nat/String literal expansion. Verdicts are cached per value pair.
+Weak head normalization unfolds definitions (with their universe instantiation, once per store), reduces recursors (iota, with structure eta on the major premise and K-like rules), quotients, and Nat literal arithmetic. Evaluation leaves a projection out of a definition application pending; reducing it normalizes the structure first, so a chain of instance projections resolves in one step. Conversion iterates over steps that replace the compared pair by an equivalent one, with lazy delta by reducibility hints. For equally headed definitions it first compares the arguments: by structure, up to known equalities and without reduction, then in full, first to last, each pair under a 2,048-step budget that also counts reductions (a probe that runs out inside a reduction is abandoned without recording anything). Arguments that are proofs, or that the definition's value and type never mention, are not compared. It uses proof irrelevance, λ and structure eta, unit types and Nat/String literal expansion. Verdicts are cached per value pair.
 
 Inference infers from terms into values: the types of applications, neutral spines and structure projections follow the function type's Π telescope syntactically, extending its environment by the arguments and evaluating only the domains to check and the final codomain; arguments the codomain does not mention are not evaluated; constant terms keep their value and type per universe substitution; a closed term without universe parameters, once checked, is only inferred in later declarations while the worker's store lasts, and relevance signatures per constant let conversion skip proof arguments and skip proof-irrelevance tests for applications known not to be proofs. A declaration is checked by fully inferring its type, requiring a sort (Prop for theorems), inferring its value and converting the two. Theorems are opaque to reduction.
 
@@ -85,8 +85,8 @@ Instruction counts are user-mode instructions of the whole process (`perf stat -
 
 | Input | Instructions | Peak memory |
 | --- | ---: | ---: |
-| init | 32.9 G | 2.3 GB |
-| Mathlib | 835 G | 9.1 GB |
+| init | 32.6 G | 2.2 GB |
+| Mathlib | 745 G | 8.7 GB |
 
 For comparison on the same host, sokonanoda (revision `9a021b6`, built without profile-guided optimization) executes 30.4 G instructions on init and 553 G on Mathlib. Wall times on this shared host vary with its load; the idle-machine figures in the summary are for revision `0bd12f8`, before the profile-guided build, run scheduling and the hash table.
 
