@@ -271,8 +271,12 @@ impl<'a> Exact<'a> {
         }
         None
     }
-    pub fn end(&self) -> Option<()> {
-        (self.at == self.bytes.len()).then_some(())
+    /// The end of the line, if the cursor is there: the length of the line.
+    pub fn line_end(&self) -> Option<usize> {
+        match self.bytes.get(self.at) {
+            None | Some(b'\n') => Some(self.at),
+            Some(_) => None,
+        }
     }
 }
 
@@ -327,11 +331,12 @@ fn swar_natural(s: &[u8]) -> Option<(u64, usize)> {
 const BLOCK_BYTES: usize = 4 << 20;
 
 /// Read `input` on a separate thread and pass its lines to `consume` in
-/// order, each with its number. Stops at the first error, from reading or
-/// from `consume`.
+/// order, each with its number. `consume` gets the input from the start of
+/// a line to the end of its block and returns the length of the line. Stops
+/// at the first error, from reading or from `consume`.
 pub fn lines(
     input: impl Read + Send,
-    mut consume: impl FnMut(u64, &[u8]) -> Result<()>,
+    mut consume: impl FnMut(u64, &[u8]) -> Result<usize>,
 ) -> Result<()> {
     let (block_tx, block_rx) = mpsc::sync_channel::<Vec<u8>>(2);
     let (spent_tx, spent_rx) = mpsc::channel::<Vec<u8>>();
@@ -345,10 +350,13 @@ pub fn lines(
             for block in &block_rx {
                 let bytes = block.strip_suffix(b"\n").unwrap_or(&block);
                 let mut start = 0;
-                for end in memchr::memchr_iter(b'\n', bytes).chain([bytes.len()]) {
+                loop {
                     line_no += 1;
-                    consume(line_no, &bytes[start..end])?;
-                    start = end + 1;
+                    start += consume(line_no, &bytes[start..])?;
+                    if start >= bytes.len() {
+                        break;
+                    }
+                    start += 1;
                 }
                 let _ = spent_tx.send(block);
             }
