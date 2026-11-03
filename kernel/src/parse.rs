@@ -759,6 +759,67 @@ mod tests {
     }
 
     #[test]
+    fn fast_lines_commit_what_the_general_reader_commits() {
+        let lines = [
+            r#"{"in":1,"str":{"pre":0,"str":"Nat"}}"#,
+            r#"{"in":2,"str":{"pre":1,"str":"Linear é"}}"#,
+            r#"{"in":3,"num":{"i":9999999999999999999,"pre":2}}"#,
+            r#"{"il":1,"param":1}"#,
+            r#"{"ie":0,"sort":1}"#,
+            r#"{"bvar":0,"ie":1}"#,
+            r#"{"const":{"name":1,"us":[]},"ie":2}"#,
+            r#"{"const":{"name":2,"us":[1,0,1]},"ie":3}"#,
+            r#"{"app":{"arg":1,"fn":3},"ie":4}"#,
+            r#"{"forallE":{"binderInfo":"instImplicit","body":4,"name":3,"type":0},"ie":5}"#,
+            r#"{"ie":6,"lam":{"binderInfo":"default","body":1,"name":2,"type":5}}"#,
+            r#"{"ie":7,"lam":{"binderInfo":"strictImplicit","body":6,"name":1,"type":2}}"#,
+            r#"{"app":{"arg":7,"fn":6},"ie":8}"#,
+        ];
+        let (mut fast, mut general) = (Input::new(1), Input::new(1));
+        let mut doc = crate::json::Document::default();
+        let mut fast_lines = 0;
+        for line in lines {
+            match fast.fast_line(line.as_bytes()) {
+                Some(result) => {
+                    result.unwrap();
+                    fast_lines += 1;
+                }
+                None => fast.commit(crate::ingest::decode(&mut doc, line).unwrap()).unwrap(),
+            }
+            general
+                .commit(crate::ingest::decode(&mut doc, line).unwrap())
+                .unwrap();
+        }
+        assert_eq!(fast_lines, lines.len() - 3);
+        let (f, g) = (&mut fast.t, &mut general.t);
+        let n = g.nodes.len();
+        assert_eq!(f.nodes.len(), n);
+        for e in 0..n {
+            assert_eq!(f.nodes[e], g.nodes[e]);
+            assert_eq!(f.loose[e], g.loose[e]);
+            assert_eq!(f.free[e], g.free[e]);
+            assert_eq!(f.polymorphic[e], g.polymorphic[e]);
+            assert_eq!(f.mask(e as Expr), g.mask(e as Expr));
+        }
+        assert_eq!(fast.exprs.dense, general.exprs.dense);
+        assert_eq!(fast.names.dense, general.names.dense);
+        let names = |i: &Input| (0..i.env.names.len()).map(|k| i.env.names[k].clone()).collect::<Vec<_>>();
+        assert_eq!(names(&fast), names(&general));
+        for other in [
+            r#"{"app":{"arg":1, "fn":3},"ie":9}"#,
+            r#"{"app":{"arg":1,"fn":3},"ie":10}"#,
+            r#"{"app":{"arg":1,"fn":3},"ie":8}"#,
+            r#"{"app":{"arg":01,"fn":3},"ie":9}"#,
+            r#"{"app":{"arg":99,"fn":3},"ie":9}"#,
+            r#"{"in":4,"str":{"pre":1,"str":"a\"b"}}"#,
+            r#"{"forallE":{"binderInfo":"other","body":4,"name":3,"type":0},"ie":9}"#,
+        ] {
+            assert!(fast.fast_line(other.as_bytes()).is_none(), "{other}");
+        }
+        assert_eq!(fast.t.nodes.len(), n);
+    }
+
+    #[test]
     fn json_records_preserve_all_written_keys() {
         let metadata = "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n";
         let bad = [

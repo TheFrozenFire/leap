@@ -2,7 +2,7 @@
 
 A Lean 4 kernel checker for lean4export NDJSON streams. It reads the export on standard input, checks every declaration, and exits 0 to accept, 1 to reject and 2 to decline. At `KERNEL_THREADS=4` it accepts all six main Arena corpora (init-prelude, init, std, cedar, cslib, con-leche) and Mathlib.
 
-On Mathlib it executes **1,078 G user instructions** (all threads) and peaks at **9.2 GB**; the Arena leaderboard's virtual time for that is about 3.0 minutes against the official kernel's 32.3. On an idle 8-core i7-10700, an earlier revision (`0bd12f8`, 2,358 G instructions) took 105.6 s of wall time against 2,230.7 s for the official kernel (0.047×) and 39.5 s for sokonanoda.
+On Mathlib it executes **980 G user instructions** (all threads) and peaks at **9.2 GB**; the Arena leaderboard's virtual time for that is about 2.7 minutes against the official kernel's 32.3. On an idle 8-core i7-10700, an earlier revision (`0bd12f8`, 2,358 G instructions) took 105.6 s of wall time against 2,230.7 s for the official kernel (0.047×) and 39.5 s for sokonanoda.
 
 **The whole-executable set-theoretic soundness theorem remains unproved.** Term storage, universe levels, scope operations and several helpers are verified with Verus; the evaluator and conversion engine that check declarations, and inductive validation, are not. The argument and its limits are below.
 
@@ -30,13 +30,13 @@ VERUS=.../verus python3 verification/check_formal.py
 
 ### Ingest
 
-A reader thread cuts standard input into 4 MiB chunks at line ends; decoder threads turn lines into typed records; the committing thread consumes them in input order. The decoder parses the export's usual layouts (applications, binders, constants, names) directly from bytes and falls back to a strict JSON reader (duplicate keys rejected after unescaping, surrogates validated, depth limited) for everything else. When standard input is a file, its size bounds the number of expression records and the term tables are allocated once.
+A reader thread cuts standard input into 4 MiB blocks at line ends for the committing thread. The committer reads the export's usual layouts (applications, binders, constants, names, each numbered next) directly from bytes into the term store, reading naturals eight digits at a time, and sends every other line through a strict JSON reader (duplicate keys rejected after unescaping, surrogates validated, depth limited) and typed records. When standard input is a file, its size bounds the number of expression records and the term tables are allocated once.
 
 The committer resolves export indices, interns names and levels, appends expressions to the term store, checks that every constant a declaration mentions is already declared, validates inductive and quotient packages, and queues plain declarations as jobs. Input counts (parameters, indices, fields, …) are read as at most `u32::MAX`.
 
 ### Terms
 
-Expressions live in append-only arenas with an immutable shared prefix and a private suffix per worker (`verified_arena.rs`, `scope_backend.rs`). Each node has its exact loose bound-variable count, free-variable bound and universe-parameter flag, maintained by verified code, and a 64-bit mask of the loose variables below 64 it mentions.
+Expressions live in append-only arenas with an immutable shared prefix and a private suffix per worker (`verified_arena.rs`, `scope_backend.rs`). Each node has its exact loose bound-variable count, free-variable bound and universe-parameter flag, maintained by verified code except for imported applications and binders, whose metadata the importer computes with the verified combining functions, and a 64-bit mask of the loose variables below 64 it mentions. Arena pushes go to the suffix; freezing moves it into the shared prefix.
 
 ### Evaluation and conversion
 
@@ -44,7 +44,7 @@ Declarations are checked by normalization by evaluation (`src/nbe.rs`). Values a
 
 Weak head normalization unfolds definitions (with their universe instantiation, once per store), reduces recursors (iota, with structure eta on the major premise and K-like rules), quotients, and Nat literal arithmetic. Conversion iterates over steps that replace the compared pair by an equivalent one, with lazy delta by reducibility hints. For equally headed definitions it first compares the arguments: by structure, up to known equalities and without reduction, and for regular definitions then in full under a 2,048-step budget. It uses proof irrelevance, λ and structure eta, unit types and Nat/String literal expansion. Verdicts are cached per value pair.
 
-Inference infers from terms into values: application arguments the codomain does not mention are not evaluated, a closed term without universe parameters, once checked, is only inferred in later declarations while the worker's store lasts, and relevance signatures per constant let conversion skip proof arguments and skip proof-irrelevance tests for applications known not to be proofs. A declaration is checked by fully inferring its type, requiring a sort (Prop for theorems), inferring its value and converting the two. Theorems are opaque to reduction.
+Inference infers from terms into values: an application's type follows the function type's Π telescope syntactically, extending its environment by the arguments and evaluating only the domains to check and the final codomain; arguments the codomain does not mention are not evaluated; constant terms keep their value and type per universe substitution; a closed term without universe parameters, once checked, is only inferred in later declarations while the worker's store lasts, and relevance signatures per constant let conversion skip proof arguments and skip proof-irrelevance tests for applications known not to be proofs. A declaration is checked by fully inferring its type, requiring a sort (Prop for theorems), inferring its value and converting the two. Theorems are opaque to reduction.
 
 Hot memo tables use an open-addressing table with packed 64-bit keys (`src/table.rs`). A worker's store keeps its values across declarations and batches and starts afresh, keeping its tables' allocations, once its entries exceed 256 MiB.
 
@@ -77,14 +77,16 @@ Arithmetic stays in range without runtime overflow checks: the verified modules 
 
 The suite passes 804 of 828 cases. One failure accepts an input con-leche rejects: `binder_pw_field` carries a legacy binder field that con-leche treats as malformed and this checker ignores. The other 23 are on the safe side: 12 valid inductive packages are rejected (missing auxiliary recursors, constructor order, nested-inductive counts and related metadata); 10 inputs exhaust time or memory (Nat and String literal programs whose packages are not the pinned ones, and a few large streams); one unsafe inductive is rejected rather than declined. The unit tests (34) cover the JSON reader, the ingest fast path against the general reader, the hash table, and finite-model checks of inference and conversion.
 
+On the same suite, sokonanoda (revision `9a021b6`, with the Arena's flags) passes 714 of 828. It accepts 81 inputs that must be rejected: 58 con-leche fixtures, among them recursors with a K flag their inductive does not admit, swapped or missing recursor rules and large elimination from a nested Prop inductive, and 23 soundness witnesses, mostly counterfeit or redefined axioms and `False`, which its all-axioms mode admits. It exits with an internal error on 12 inputs, among them forged Nat and String literal packages.
+
 ## Measurements
 
 Instruction counts are user-mode instructions of the whole process (`perf stat -e instructions:u`) at `KERNEL_THREADS=4`; the Arena leaderboard ranks by them at 6.0 G instructions per second. Peak memory is the process's maximum resident set.
 
 | Input | Instructions | Peak memory |
 | --- | ---: | ---: |
-| init | 43.5 G | 2.3 GB |
-| Mathlib | 1,078 G | 9.2 GB |
+| init | 37.0 G | 2.3 GB |
+| Mathlib | 980 G | 9.2 GB |
 
 For comparison on the same host, sokonanoda (revision `9a021b6`, built without profile-guided optimization) executes 30.4 G instructions on init and 553 G on Mathlib. Wall times on this shared host vary with its load; the idle-machine figures in the summary are for revision `0bd12f8`, before the profile-guided build, run scheduling and the hash table.
 
