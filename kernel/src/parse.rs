@@ -217,10 +217,16 @@ impl Input {
         };
         crate::ingest::lines(input, |line_no, rest| {
             lines = line_no;
-            if line_no > 1
-                && let Some(len) = self.fast_line(rest)
-            {
-                return Ok(len);
+            if line_no > 1 {
+                if let Some(len) = self.fast_line(rest) {
+                    return Ok(len);
+                }
+                if let Some((d, value, theorem, len)) = self.fast_declaration(rest) {
+                    return self
+                        .declaration(d, Some(value), theorem)
+                        .map(|()| len)
+                        .map_err(|e| e.context(&format!("line {line_no}")));
+                }
             }
             let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
             let line = &rest[..len];
@@ -543,39 +549,114 @@ impl Input {
                         _ => return Err("unknown definition safety".into()),
                     }
                 }
-                if self.env.decls.contains_key(&d.name) {
-                    return Err(format!(
-                        "duplicate declaration {}",
-                        self.env.names[d.name as usize]
-                    )
-                    .into());
-                }
-                if d.unsafe_ || d.partial {
-                    return Err("unsafe or partial declaration".into());
-                }
                 let value = if key == "axiom" {
                     None
                 } else {
                     Some(self.expr(field(v, "value")?)?)
                 };
-                self.check_dependencies(d.ty)?;
-                if let Some(value) = value {
-                    self.check_dependencies(value)?;
-                }
-                self.jobs.push(Job {
-                    decl: d.clone(),
-                    value,
-                    theorem: key == "thm",
-                });
-                self.env.insert(d)?;
-                if self.jobs.len() >= BATCH {
-                    self.submit()?;
-                }
-                self.count += 1;
-                return Ok(());
+                return self.declaration(d, value, key == "thm");
             }
         }
         Err("unknown record".into())
+    }
+    /// Add an axiom, definition, opaque constant or theorem and queue it for
+    /// checking.
+    fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
+        if self.env.decls.contains_key(&d.name) {
+            return Err(format!(
+                "duplicate declaration {}",
+                self.env.names[d.name as usize]
+            )
+            .into());
+        }
+        if d.unsafe_ || d.partial {
+            return Err("unsafe or partial declaration".into());
+        }
+        self.check_dependencies(d.ty)?;
+        if let Some(value) = value {
+            self.check_dependencies(value)?;
+        }
+        self.jobs.push(Job {
+            decl: d.clone(),
+            value,
+            theorem,
+        });
+        self.env.insert(d)?;
+        if self.jobs.len() >= BATCH {
+            self.submit()?;
+        }
+        self.count += 1;
+        Ok(())
+    }
+    /// Read the theorem or safe definition at the start of `rest`, if its
+    /// line has the layout of nearly all of them: the declaration and the
+    /// length of the line. Any other line is left to the general reader.
+    fn fast_declaration(&self, rest: &[u8]) -> Option<(Decl, Expr, bool, usize)> {
+        let mut c = Exact::new(rest);
+        let theorem = c.literal(b"{\"thm\":{\"all\":[").is_some();
+        if !theorem {
+            c.literal(b"{\"def\":{\"all\":[")?;
+        }
+        self.name_list(&mut c)?;
+        let hints = if theorem {
+            None
+        } else {
+            c.literal(b",\"hints\":")?;
+            Some(if c.literal(b"\"abbrev\"").is_some() {
+                Hints::Abbrev
+            } else if c.literal(b"\"opaque\"").is_some() {
+                Hints::Opaque
+            } else {
+                c.literal(b"{\"regular\":")?;
+                let height = u32::try_from(c.natural()?).ok()?;
+                c.literal(b"}")?;
+                Hints::Regular(height)
+            })
+        };
+        c.literal(b",\"levelParams\":[")?;
+        let params = self.name_list(&mut c)?;
+        let mut seen = FxHashSet::default();
+        if params.iter().any(|n| !seen.insert(*n)) {
+            return None;
+        }
+        c.literal(b",\"name\":")?;
+        let name = self.names.next(c.natural()?)?;
+        if !theorem {
+            c.literal(b",\"safety\":\"safe\"")?;
+        }
+        c.literal(b",\"type\":")?;
+        let ty = self.exprs.next(c.natural()?)?;
+        c.literal(b",\"value\":")?;
+        let value = self.exprs.next(c.natural()?)?;
+        c.literal(b"}}")?;
+        let len = c.line_end()?;
+        let kind = match hints {
+            None => Kind::Opaque,
+            Some(hints) => Kind::Definition { value, hints },
+        };
+        let d = Decl {
+            name,
+            params,
+            ty,
+            kind,
+            unsafe_: false,
+            partial: false,
+        };
+        Some((d, value, theorem, len))
+    }
+    /// The names of a list of dense name indices, up to its closing `]`.
+    fn name_list(&self, c: &mut Exact<'_>) -> Option<Vec<Name>> {
+        let mut names = Vec::new();
+        if c.literal(b"]").is_some() {
+            return Some(names);
+        }
+        loop {
+            names.push(self.names.next(c.natural()?)?);
+            if c.literal(b"]").is_some() {
+                return Some(names);
+            }
+            c.literal(b",")?;
+        }
     }
     /// Check that every constant `e` mentions is declared.
     fn check_dependencies(&mut self, e: Expr) -> Result<()> {
@@ -830,6 +911,56 @@ mod tests {
             assert!(fast.fast_line(other.as_bytes()).is_none(), "{other}");
         }
         assert_eq!(fast.t.nodes.len(), n);
+    }
+
+    #[test]
+    fn fast_declarations_commit_what_the_general_reader_commits() {
+        let setup = [
+            r#"{"in":1,"str":{"pre":0,"str":"A"}}"#,
+            r#"{"in":2,"str":{"pre":0,"str":"B"}}"#,
+            r#"{"in":3,"str":{"pre":0,"str":"u"}}"#,
+            r#"{"in":4,"str":{"pre":0,"str":"C"}}"#,
+            r#"{"il":1,"param":3}"#,
+            r#"{"ie":0,"sort":1}"#,
+            r#"{"forallE":{"binderInfo":"default","body":0,"name":3,"type":0},"ie":1}"#,
+            r#"{"ie":2,"lam":{"binderInfo":"default","body":0,"name":3,"type":0}}"#,
+        ];
+        let declarations = [
+            r#"{"def":{"all":[1],"hints":{"regular":7},"levelParams":[3],"name":1,"safety":"safe","type":1,"value":2}}"#,
+            r#"{"def":{"all":[2],"hints":"abbrev","levelParams":[],"name":2,"safety":"safe","type":1,"value":2}}"#,
+            r#"{"thm":{"all":[4],"levelParams":[3],"name":4,"type":1,"value":2}}"#,
+        ];
+        let (mut fast, mut general) = (Input::new(1), Input::new(1));
+        let mut doc = crate::json::Document::default();
+        for line in setup {
+            for input in [&mut fast, &mut general] {
+                input
+                    .commit(crate::ingest::decode(&mut doc, line).unwrap())
+                    .unwrap();
+            }
+        }
+        for line in declarations {
+            let (d, value, theorem, len) = fast.fast_declaration(line.as_bytes()).unwrap();
+            assert_eq!(len, line.len());
+            fast.declaration(d, Some(value), theorem).unwrap();
+            general
+                .commit(crate::ingest::decode(&mut doc, line).unwrap())
+                .unwrap();
+        }
+        assert_eq!(general.env.decls.len(), declarations.len());
+        for (n, d) in &general.env.decls {
+            assert_eq!(format!("{:?}", fast.env.decls[n]), format!("{d:?}"));
+        }
+        for other in [
+            r#"{"def":{"all":[1],"hints":{"regular":7},"levelParams":[3],"name":1,"safety":"partial","type":1,"value":2}}"#,
+            r#"{"def":{"all":[1],"hints":"other","levelParams":[3],"name":1,"safety":"safe","type":1,"value":2}}"#,
+            r#"{"thm":{"all":[4],"levelParams":[3,3],"name":4,"type":1,"value":2}}"#,
+            r#"{"thm":{"all":[9],"levelParams":[3],"name":4,"type":1,"value":2}}"#,
+            r#"{"thm":{"all":[4],"levelParams":[3],"name":4,"type":1,"value":2},"x":0}"#,
+            r#"{"thm":{"all":[4],"isUnsafe":false,"levelParams":[3],"name":4,"type":1,"value":2}}"#,
+        ] {
+            assert!(fast.fast_declaration(other.as_bytes()).is_none(), "{other}");
+        }
     }
 
     #[test]
