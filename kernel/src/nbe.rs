@@ -269,6 +269,8 @@ pub struct Store {
     /// Conversion verdicts by ordered pair, for lazy and eager comparison.
     equal: [Table<()>; 2],
     unequal: [Table<()>; 2],
+    /// Pairs found structurally different by `congruent`.
+    incongruent: [Table<()>; 2],
     scopes: FxHashMap<(Vec<Name>, bool, bool), u32>,
     native: FxHashMap<Name, bool>,
     signatures: FxHashMap<Name, Signature>,
@@ -316,6 +318,7 @@ impl Default for Store {
             props: Default::default(),
             equal: Default::default(),
             unequal: Default::default(),
+            incongruent: Default::default(),
             scopes: Default::default(),
             native: Default::default(),
             signatures: Default::default(),
@@ -370,6 +373,7 @@ impl Store {
             props,
             equal,
             unequal,
+            incongruent,
             scopes,
             native: _,
             signatures: _,
@@ -411,7 +415,11 @@ impl Store {
         checked.clear();
         string_types.clear();
         props.clear();
-        for t in equal.iter_mut().chain(unequal.iter_mut()) {
+        for t in equal
+            .iter_mut()
+            .chain(unequal.iter_mut())
+            .chain(incongruent.iter_mut())
+        {
             t.clear();
         }
         scopes.clear();
@@ -474,6 +482,7 @@ impl Store {
                 .equal
                 .iter()
                 .chain(&self.unequal)
+                .chain(&self.incongruent)
                 .map(table)
                 .sum::<usize>()
             + map(&self.proj_apps)
@@ -2862,9 +2871,25 @@ impl<'a> Engine<'a> {
         } else {
             pack(y.0, x.0)
         };
-        if self.s.equal[usize::from(self.eager)].get(key).is_some() || self.same_closure(x, y)? {
+        let eager = usize::from(self.eager);
+        if self.s.equal[eager].get(key).is_some() || self.same_closure(x, y)? {
             return Ok(true);
         }
+        if self.s.incongruent[eager].get(key).is_some() {
+            return Ok(false);
+        }
+        let r = self.congruent_step(x, y, budget)?;
+        // Equal structure is conversion; a difference found with budget to
+        // spare is found again.
+        if r {
+            self.s.equal[eager].insert(key, ());
+        } else if *budget > 0 {
+            self.s.incongruent[eager].insert(key, ());
+        }
+        Ok(r)
+    }
+
+    fn congruent_step(&mut self, x: V, y: V, budget: &mut u32) -> Result<bool> {
         match (self.val(x), self.val(y)) {
             (Val::Neutral(_, sx), Val::Neutral(_, sy)) => {
                 if !self.same_head(x, y) || self.spine_len(sx) != self.spine_len(sy) {
