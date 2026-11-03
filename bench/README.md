@@ -10,3 +10,7 @@ Candidate workloads:
 - better.codes submissions, where verification takes hours.
 - Mathlib slices of increasing size.
 - Aegis verification tasks from [EasyProver](../refs/easyprover.md): Rust translated to Lean with Aeneas.
+
+Measurements:
+
+- [Kernel share](kernel-share.md): the kernel is 4 to 6% of CPU time when building Mathlib and CompPoly files, up to 20% in proof-by-evaluation files.
