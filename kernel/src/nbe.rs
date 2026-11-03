@@ -51,7 +51,7 @@ pub struct V(u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct EnvId(u32);
 /// An interned universe argument list.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct List(u32);
 
 const ROOT: EnvId = EnvId(0);
@@ -220,6 +220,11 @@ pub struct Store {
     subst_levels: FxHashMap<(u32, Level), Level>,
     subst_lists: FxHashMap<(u32, List), List>,
     eval: Table<V>,
+    /// The value of each constant term under each universe substitution.
+    consts: Table<V>,
+    /// The type and universe arguments of each constant term under each
+    /// universe substitution.
+    const_infer: Table<(V, List)>,
     /// The universe argument list of each constant term.
     const_lists: FxHashMap<Expr, List>,
     const_types: FxHashMap<(Name, List), V>,
@@ -267,6 +272,8 @@ impl Default for Store {
             subst_levels: Default::default(),
             subst_lists: Default::default(),
             eval: Default::default(),
+            consts: Default::default(),
+            const_infer: Default::default(),
             const_lists: Default::default(),
             const_types: Default::default(),
             unfolded: Default::default(),
@@ -319,6 +326,8 @@ impl Store {
             subst_levels,
             subst_lists,
             eval,
+            consts,
+            const_infer,
             const_lists,
             const_types,
             unfolded,
@@ -360,6 +369,8 @@ impl Store {
         subst_levels.clear();
         subst_lists.clear();
         eval.clear();
+        consts.clear();
+        const_infer.clear();
         const_lists.clear();
         const_types.clear();
         unfolded.clear();
@@ -420,6 +431,8 @@ impl Store {
             + table(&self.apps)
             + table(&self.extended)
             + table(&self.eval)
+            + table(&self.consts)
+            + table(&self.const_infer)
             + table(&self.infer)
             + map(&self.types)
             + table(&self.checked)
@@ -1179,9 +1192,19 @@ impl<'a> Engine<'a> {
                 Ok(self.sort(l))
             }
             Node::Const(n, _) => {
+                let key = pack(self.s.envs[env.0 as usize].subst, e);
+                if let Some(v) = self.s.consts.get(key) {
+                    return Ok(v);
+                }
                 let levels = self.const_levels(e);
                 let levels = self.subst_list(env, levels);
-                Ok(self.constant(n, levels))
+                let v = self.constant(n, levels);
+                // Like `constant`, only declared constants of frozen terms
+                // keep their value.
+                if (e as usize) < self.t.nodes.base_len() && self.env.decls.contains_key(&n) {
+                    self.s.consts.insert(key, v);
+                }
+                Ok(v)
             }
             Node::Nat(_) | Node::Str(_) => Ok(self.literal(e)),
             _ => unreachable!("eval_leaf of a compound term"),
@@ -2123,8 +2146,11 @@ impl<'a> Engine<'a> {
         if d.unsafe_ || d.partial {
             return Err("safe declaration uses unsafe or partial constant".into());
         }
-        let ls = self.levels(levels).to_vec();
-        if ls.iter().any(|&l| !self.s.u.level_allowed(l, self.params)) {
+        if self
+            .levels(levels)
+            .iter()
+            .any(|&l| !self.s.u.level_allowed(l, self.params))
+        {
             return Err("undeclared universe parameter".into());
         }
         Ok(())
@@ -2343,12 +2369,23 @@ impl<'a> Engine<'a> {
                 Ok(self.sort(l))
             }
             Node::Const(n, _) => {
+                let key = pack(self.s.envs[env.0 as usize].subst, e);
+                if let Some((t, levels)) = self.s.const_infer.get(key) {
+                    if check {
+                        self.check_constant(n, levels)?;
+                    }
+                    return Ok(t);
+                }
                 let levels = self.const_levels(e);
                 let levels = self.subst_list(env, levels);
                 if check {
                     self.check_constant(n, levels)?;
                 }
-                self.const_type(n, levels)
+                let t = self.const_type(n, levels)?;
+                if (e as usize) < self.t.nodes.base_len() {
+                    self.s.const_infer.insert(key, (t, levels));
+                }
+                Ok(t)
             }
             Node::Nat(_) => {
                 let nat = self.known(self.known.nat, "Nat")?;
@@ -2402,39 +2439,56 @@ impl<'a> Engine<'a> {
             Node::App(..) => {
                 let (head, args) = self.spine_of(e);
                 let mut t = self.infer(check, env, head)?;
+                // While the function's type is a syntactic Pi telescope, its
+                // instances are the telescope's terms under environments
+                // extended by the arguments, evaluated only where needed.
+                let mut telescope: Option<(EnvId, Expr)> = None;
                 for &a in args.iter() {
-                    let p = self.whnf(t)?;
-                    if !self.is_pi(p) {
-                        return Err("function type expected".into());
-                    }
-                    if check {
-                        let dom = self.lam_domain(p)?;
-                        let previous = self.eager;
-                        self.eager |= self.is_eager_argument(a);
-                        let r = self
-                            .infer(true, env, a)
-                            .and_then(|at| self.conv_types(dom, at));
-                        self.eager = previous;
-                        if !r? {
-                            let at = self.infer(true, env, a)?;
-                            let (qd, qa) = (self.quote(dom), self.quote(at));
-                            let (qd, qa) = (
-                                qd.map(|x| self.show_expr(x, 12)),
-                                qa.map(|x| self.show_expr(x, 12)),
-                            );
-                            return Err(format!(
-                                "application type mismatch at {}: argument {} expected {:?} got {:?} (depth {})",
-                                self.show_expr(e, 6), self.show_expr(a, 6), qd, qa, self.d
-                            )
-                            .into());
+                    let (dom, codomain) = match telescope {
+                        Some((tenv, body)) if let Node::Pi(d, b) = *self.node(body) => {
+                            let dom = if check { Some(self.eval(tenv, d)?) } else { None };
+                            (dom, (tenv, b))
                         }
+                        _ => {
+                            if let Some((tenv, body)) = telescope.take() {
+                                t = self.eval(tenv, body)?;
+                            }
+                            let p = self.whnf(t)?;
+                            if !self.is_pi(p) {
+                                return Err("function type expected".into());
+                            }
+                            let dom = if check { Some(self.lam_domain(p)?) } else { None };
+                            match self.val(p) {
+                                Val::Pi(_, penv, body) => (dom, (penv, body)),
+                                Val::LamType(..) => {
+                                    if let Some(dom) = dom {
+                                        self.check_argument(e, env, a, dom)?;
+                                    }
+                                    let av = if self.binds_unused(p) {
+                                        UNUSED
+                                    } else {
+                                        self.eval(env, a)?
+                                    };
+                                    t = self.instantiate(p, av)?;
+                                    continue;
+                                }
+                                _ => unreachable!("instantiating a non-Pi"),
+                            }
+                        }
+                    };
+                    if let Some(dom) = dom {
+                        self.check_argument(e, env, a, dom)?;
                     }
-                    let av = if self.binds_unused(p) {
+                    let (tenv, body) = codomain;
+                    let av = if self.mask(body) & 1 == 0 {
                         UNUSED
                     } else {
                         self.eval(env, a)?
                     };
-                    t = self.instantiate(p, av)?;
+                    telescope = Some((self.extend(tenv, av), body));
+                }
+                if let Some((tenv, body)) = telescope {
+                    t = self.eval(tenv, body)?;
                 }
                 Ok(t)
             }
@@ -2487,10 +2541,43 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Check argument `a` of application `e` against domain `dom`.
+    fn check_argument(&mut self, e: Expr, env: EnvId, a: Expr, dom: V) -> Result<()> {
+        let previous = self.eager;
+        self.eager |= self.is_eager_argument(a);
+        let r = self
+            .infer(true, env, a)
+            .and_then(|at| self.conv_types(dom, at));
+        self.eager = previous;
+        if r? {
+            return Ok(());
+        }
+        let at = self.infer(true, env, a)?;
+        let (qd, qa) = (self.quote(dom), self.quote(at));
+        let (qd, qa) = (
+            qd.map(|x| self.show_expr(x, 12)),
+            qa.map(|x| self.show_expr(x, 12)),
+        );
+        Err(format!(
+            "application type mismatch at {}: argument {} expected {:?} got {:?} (depth {})",
+            self.show_expr(e, 6),
+            self.show_expr(a, 6),
+            qd,
+            qa,
+            self.d
+        )
+        .into())
+    }
+
+    /// Whether `a` is `eagerReduce _ x`.
     fn is_eager_argument(&self, a: Expr) -> bool {
-        let (head, arity) = self.t.head_arity(a);
-        arity == 2
-            && matches!(*self.node(head), Node::Const(n, _) if Some(n) == self.known.eager_reduce)
+        let Node::App(f, _) = *self.node(a) else {
+            return false;
+        };
+        let Node::App(head, _) = *self.node(f) else {
+            return false;
+        };
+        matches!(*self.node(head), Node::Const(n, _) if Some(n) == self.known.eager_reduce)
     }
 
     // ------------------------------------------------------------ conversion
@@ -2498,6 +2585,9 @@ impl<'a> Engine<'a> {
     /// Definitional equality of two types (or two terms of a common type),
     /// outside any argument probe.
     pub fn conv_types(&mut self, x: V, y: V) -> Result<bool> {
+        if x == y {
+            return Ok(true);
+        }
         let saved = (self.probe.take(), self.exhausted);
         self.exhausted = false;
         let r = self.conv(x, y);
