@@ -43,3 +43,14 @@ Follow-up: the honest circuit proof verified, while changing the public type ind
 SP1 follow-up completed: the hash-pinned zklean guest (6.10.0) executed a stock-Lean-accepted export of the same conjunction-commutativity source, reporting 5,081,408 instructions in 0.330 s and about 112 MB peak RSS. Its statement digest matched native checking and reported no axioms. Both native and guest checking rejected replacing the theorem's proof with expression zero. See [raw SP1 results](../protos/custom-kernel/sp1-results.json).
 
 This is real guest execution, not SP1 proof generation. It uses Lean 4.35 rather than the bundled zkPi export's 4.8.0-rc1, and its public commitment and preprocessing differ. The next experiment must match those choices before comparing proving costs; the instruction/constraint counts are not a speedup ratio. The SP1 compiler/prover toolchain was unnecessary: a release guest and the lightweight executor sufficed, after a temporary protoc dependency installation.
+
+
+## 2026-11-03 — Codex — controlled coverage probes
+
+[Seven selected probes](../protos/custom-kernel/coverage/README.md) compile in stock Lean 4.8.0-rc1 and 4.35.0 and execute successfully in the real SP1 guest, with matching native statements. Original zkPi fails on quotient lift/soundness and structure eta; function eta passes its native checker but certificate generation reports `eta unsupported`. A `Nat.le_trans` wrapper passes native checking and certificate generation but its simulation fails a context assertion. This shows why exporter success or `count` alone cannot establish support.
+
+The identity control produced a verified zk proof (11,364 constraints; 0.283 s proving). A shallow indexed `Chain` case passes simulation and compiles to 2,769,591 constraints; its proof was deliberately not attempted under a 200,000-constraint budget. No unsupported-feature or timeout claim is made for that circuit.
+
+The newer zkPi+ fork was fetched for comparison, but its pinned custom nanoda parser dependency was unavailable through the attempted public HTTPS remotes. It was not built or benchmarked. The acquisition blocker is recorded separately from checker outcomes.
+
+Negative controls also completed: stock Lean, native zklean and the real SP1 guest each rejected all seven root-proof mutations (21 checks). Next requirement for a candidate custom checker: publish acceptance by stage, validate generated certificates, and run difficult feature/invalid-input corpora before interpreting proof-cost wins. This seven-case probe is not a library coverage estimate or a checker soundness audit.

@@ -88,3 +88,5 @@ Replacing the claim's proof with expression zero was rejected by both native che
 ## Next comparison
 
 Use these as reproducible certificate-circuit and VM-execution baselines. Match export semantics, supported features, preprocessing and public claims, then generate an actual SP1 proof for the matched example and compare proving costs. Profile certificate-circuit indexing and memory checks before designing a new checker: a small certificate need not imply a small R1CS. Add larger supported examples, computation-heavy inputs, and the shared malformed-environment corpus before making coverage or speed claims.
+
+The [controlled coverage follow-up](coverage/README.md) tests quotients, eta conversion and indexed recursion, including a case where native checking succeeds but certificate simulation fails.

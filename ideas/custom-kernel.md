@@ -35,6 +35,8 @@ A proposed signed receipt binds the exact declaration/closure digest, statement 
 
 The signature attests that a particular operator says a particular checker accepted these inputs. It does not establish the checker's soundness or prove that the operator ran the claimed binary. Hardware execution attestation or a proof of checking would be separate extensions. Initially keep custom-checker receipts experimental and compare against stock Lean before permitting them to authorize cache admissions.
 
+The [coverage follow-up](../protos/custom-kernel/coverage/README.md) exposes concrete boundaries in original zkPi: quotient/eta failures and a recursive proof whose generated certificate fails simulation. A proposed checker must pass certificate validation, not merely native type inference or witness generation. A large compiled indexed example remains unproved under the experiment's configured budget.
+
 ## Builds on
 
 [Lean Kernel Arena and our checkers](../refs/lean-kernel-arena.md), [checking without a small kernel](beyond-the-kernel.md), [disable local kernel checking](skip-local-type-checking.md), [faster decide](faster-decide.md), [dean lookup](dean-lookup.md), and [zk kernel checking](zk-kernel.md).

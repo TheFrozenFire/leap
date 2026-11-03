@@ -6,7 +6,11 @@
 
 ## Claims
 
-From the abstract: proves 57.9% of the theorems in Lean's standard library and 14.1% of Mathlib's, within 4.5 minutes per theorem, with proofs short enough to fit in a margin.
+The paper's §7.2 evaluates 2,000 sampled theorems, half from each library: 57.9% of the standard-library sample and 14.1% of the Mathlib sample succeeded. Missing features include quotients, inductive families and eta expansion; memory/time exhaustion also causes failures. These are sample success rates under its resource limits, not feature-completeness claims. Reported proof generation is at most about 4.5 minutes; the pipeline allows 30 minutes and setup can dominate.
+
+## Verified
+
+Our [controlled coverage probes](../protos/custom-kernel/coverage/README.md) reproduce quotient and eta failures in the pinned implementation. A small indexed case reaches circuit compilation, while a `Nat.le_trans` certificate fails native simulation despite passing the native checker. The identity control produces a verified proof. These are seven selected cases, not a reproduction of the paper's library-wide sample.
 
 ## Relevance
 
