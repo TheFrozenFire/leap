@@ -813,7 +813,7 @@ const STORE_BYTES: usize = 256 << 20;
 const BATCH: usize = 32768;
 /// Bounds on the consecutive declarations a worker takes at a time.
 const MIN_RUN: usize = 16;
-const MAX_RUN: usize = 512;
+const MAX_RUN: usize = 4096;
 
 struct Job {
     decl: Decl,
