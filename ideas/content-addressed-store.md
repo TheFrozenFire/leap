@@ -17,7 +17,7 @@ Several goals reduce to operations on that store:
 
 ## Builds on
 
-[dean](../refs/dean.md), [zklean](../refs/zklean.md), [EasyProver](../refs/easyprover.md).
+[dean](../refs/dean.md), [zklean](../refs/zklean.md), [EasyProver](../refs/easyprover.md), [Ix](../refs/ix.md), [Lean's build pipeline](../refs/lean-build-pipeline.md).
 
 ## Open questions
 

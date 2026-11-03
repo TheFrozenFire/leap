@@ -1,0 +1,28 @@
+# zk proofs of kernel checking
+
+## Goals
+
+2 (zk), 1 (fast checking).
+
+## Sketch
+
+Prove "a Lean kernel accepted this environment, and these claims with these statement keys are theorems in it" with a succinct proof, revealing statements but not proofs. Three routes exist:
+
+- **A general zkVM running a native checker**: [zklean](../refs/zklean.md) runs nanoda in SP1. Full coverage of what the checker accepts, but proving a check that takes 40 ms natively takes 5 to 20 minutes and about 20 GB.
+- **A dedicated zkDSL for a dedicated checker**: [Ix](../refs/ix.md) compiles Lean to content-addressed ixon and type-checks it in an IxVM written in its Aiur zkDSL, sharding environments (Init in 21 shards, Mathlib planned in about 239).
+- **A custom circuit for typing derivations**: [zkPi](../refs/zkpi.md) checks prover-supplied inference trees, covering a subset of Lean.
+
+Two facts shape the design. First, prover cost tracks the checker's work, and checkers differ by an order of magnitude in instructions for the same input (on Lean's `Std`, nano-lean 53 G against the official kernel's 631 G, see the [Kernel Arena](../refs/lean-kernel-arena.md)), so the fastest native checker is also the cheapest zk guest, if its memory behaviour (hash-consing tables of 5 to 10 GB on Mathlib) can be made to fit a zkVM. Second, checking composes along the declaration graph: a shard can take its dependencies' statements as axioms, exactly as zklean takes Init's and dean's attested bases do, so per-shard proofs keyed by declaration address can be cached and aggregated recursively, and only changed declarations get re-proved. That is the [content-addressed store](content-addressed-store.md) with zk proofs as one of its facts.
+
+Not public: Attestable (Shahar Papini and Shahar Samocha, previously StarkWare) reportedly has an efficient proof of Lean kernel execution, per Kobi on zkSecurity's Slack.
+
+## Builds on
+
+[zklean](../refs/zklean.md), [Ix](../refs/ix.md), [zkPi](../refs/zkpi.md), [con-leche](../refs/con-leche.md), [dean](../refs/dean.md), [Lean Kernel Arena](../refs/lean-kernel-arena.md).
+
+## Open questions
+
+- What does a checker cost per native instruction inside a zkVM? Run zklean's guest in SP1's executor (no proving) on its bundled exports and compare cycle counts with native instruction counts.
+- How small can shards get before the repeated statements of their dependencies dominate? Count, for Mathlib, the statement closure of each module against the module's own size.
+- Can a fast checker be specialized for proving: fewer hash tables, bounded memory, deterministic scheduling? The langbench Rust checker is a candidate starting point.
+- What is Attestable's approach and cost? Ask Kobi for the source.

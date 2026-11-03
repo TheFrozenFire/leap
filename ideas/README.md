@@ -10,3 +10,5 @@ One page per idea, named `<short-name>.md`. Each page has:
 ## Index
 
 - [Content-addressed declaration store](content-addressed-store.md)
+- [Checking without a small kernel](beyond-the-kernel.md)
+- [zk proofs of kernel checking](zk-kernel.md)
