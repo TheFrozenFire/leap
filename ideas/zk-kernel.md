@@ -24,6 +24,8 @@ Not public: Attestable (Shahar Papini and Shahar Samocha, previously StarkWare) 
 
 ## Open questions
 
+The [custom-kernel evaluation](custom-kernel.md) proposes a shared-input comparison of zkVM kernel execution and a zk-oriented certificate checker, followed by an actual shard proof. Native checking is a related track, with separate performance criteria.
+
 - What does a checker cost per native instruction inside a zkVM? Run zklean's guest in SP1's executor (no proving) on its bundled exports and compare cycle counts with native instruction counts.
 - How small can shards get before the repeated statements of their dependencies dominate? Count, for Mathlib, the statement closure of each module against the module's own size.
 - Can a fast checker be specialized for proving: fewer hash tables, bounded memory, deterministic scheduling? The langbench Rust checker is a candidate starting point.
