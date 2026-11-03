@@ -5,3 +5,5 @@ One directory per prototype, named `<short-name>/`, with a README that states th
 - [Skipping local kernel checking](skip-local-type-checking/README.md): measured synthetic CLI latency and acceptance boundaries on Lean 4.35.0.
 
 - [Custom kernel for zk verification](custom-kernel/README.md): actual zkPi circuit proof, rejection tests and a real SP1 guest execution baseline.
+
+- [Full Mathlib kernel baseline](mathlib-kernel/README.md): audited complete safe environment, native replay, invalid-input gate and real Mathlib guest probes.

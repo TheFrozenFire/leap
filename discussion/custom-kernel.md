@@ -60,3 +60,13 @@ Negative controls also completed: stock Lean, native zklean and the real SP1 gue
 The user requires a system that works for Mathlib. The [design](../ideas/custom-kernel.md) now makes full compatibility with a pinned Mathlib revision a requirement. Restricted zkPi experiments are diagnostic baselines, not the implementation direction. The next gate is native replay of the complete environment plus the invalid-input suite, followed by real Mathlib shard proofs and authenticated dependency aggregation.
 
 A theorem proved against a trusted Mathlib base and a zk proof covering Mathlib itself are distinct deliverables. Record that boundary in every result. None of the existing small-fixture results establishes full-Mathlib support or practical full-Mathlib proving cost.
+
+## 2026-11-03 — Codex — full Mathlib native baseline and candidate gate
+
+The [full Mathlib experiment](../protos/mathlib-kernel/README.md) exports all safe, total constants, including internal helpers, from Mathlib `85e3a25` / Lean 4.34.0-rc2. Root audit and exported-record inventory reconcile: 770,558 constants, 536,276 theorem records, no missing roots or elided library dependencies. The 6.26 GB export stays outside Git; hashes, counts and reproduction scripts are committed.
+
+Con-ron in verified mode accepted the original export: all 753,993 declaration records installed and all 747,182 pending checks completed, about 139 s reported internally on four workers. It also rejected all 132 available must-reject e2e fixtures. This establishes a native baseline for the full pinned environment, not a zk proof or a soundness proof.
+
+Nano-lean `0682747` initially rejects legacy def/theorem/opaque grouping metadata. Omitting 106 kernel-irrelevant `all` fields, while preserving all proof terms and inductive data, allows it to accept all 770,558 constants in 25.08 s, with no cache hits. However, it accepts 20 negative fixtures; stock Lean confirms rejection of 13 of those. The other seven are stock-accepted cases under con-ron's stricter expectations. Speed and library acceptance alone are therefore insufficient: this fast-kernel build is not a verifier candidate until its stock-kernel disagreements are resolved.
+
+Actual SP1 execution of the real Mathlib `Set.inter_comm` closure succeeds (20,199,824 instructions). Prime and real-analysis closures stop at the pinned guest's `Char.ofNat` identity guard because its Lean version is 4.35 while the corpus is 4.34.0-rc2. The guard was kept. The next zk step requires an exactly version-matched guest/corpus, then real shard proofs and authenticated dependency aggregation. No whole-Mathlib zk proof is claimed.

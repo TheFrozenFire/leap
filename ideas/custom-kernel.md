@@ -2,7 +2,7 @@
 
 ## Goals
 
-2 (zk), 1 (fast building and checking), 4 (tooling), 5 (formal theory of Lean). Status: [zkPi proof and SP1 execution baseline measured](../protos/custom-kernel/README.md); a matched-export proving comparison and new checker remain proposed work. [Discussion](../discussion/custom-kernel.md).
+2 (zk), 1 (fast building and checking), 4 (tooling), 5 (formal theory of Lean). Status: [complete pinned Mathlib native replay measured](../protos/mathlib-kernel/README.md), with real Mathlib SP1 closure probes; whole-Mathlib zk proving remains unestablished. [Discussion](../discussion/custom-kernel.md).
 
 ## Sketch
 
@@ -46,6 +46,8 @@ A proposed signed receipt binds the exact declaration/closure digest, statement 
 The signature attests that a particular operator says a particular checker accepted these inputs. It does not establish the checker's soundness or prove that the operator ran the claimed binary. Hardware execution attestation or a proof of checking would be separate extensions. Initially keep custom-checker receipts experimental and compare against stock Lean before permitting them to authorize cache admissions.
 
 The [coverage follow-up](../protos/custom-kernel/coverage/README.md) exposes concrete boundaries in original zkPi: quotient/eta failures and a recursive proof whose generated certificate fails simulation. A proposed checker must pass certificate validation, not merely native type inference or witness generation. A large compiled indexed example remains unproved under the experiment's configured budget.
+
+The [full Mathlib baseline](../protos/mathlib-kernel/README.md) now demonstrates native coverage of the complete pinned safe environment with con-ron, plus rejection of 132 available negative fixtures. A faster kernel accepts that environment after metadata adaptation but disagrees with stock Lean on 13 rejected inputs, so it is not yet eligible as the zk verifier. Real Mathlib guest probes also expose a toolchain-identity mismatch; matching guest and corpus versions is the next prerequisite.
 
 ## Builds on
 
