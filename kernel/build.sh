@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-# Profile-guided build: an instrumented checker checks the Lean prelude, and
-# the profile it records steers the optimized build. Needs rustup's llvm-tools.
+# Profile-guided build for this machine's processor: an instrumented checker
+# checks the Lean prelude, and the profile it records steers the optimized
+# build. Needs rustup's llvm-tools.
 host=$(rustc -vV | sed -n 's/^host: //p')
 profdata="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-profdata"
 if [ ! -x "$profdata" ]; then
@@ -15,8 +16,8 @@ profile=$work/profile
 # Cargo does not reliably track preserved source mtimes.
 # Rebuild this crate while retaining its general-purpose dependencies.
 cargo clean --release --package independent-kernel --target-dir target
-RUSTFLAGS="-Cprofile-generate=$profile" cargo build --release --locked --target-dir target/pgo-generate
+RUSTFLAGS="-Ctarget-cpu=native -Cprofile-generate=$profile" cargo build --release --locked --target-dir target/pgo-generate
 gzip -dc pgo/init-prelude.ndjson.gz > "$work/init-prelude.ndjson"
 KERNEL_THREADS=4 target/pgo-generate/release/independent-kernel < "$work/init-prelude.ndjson" >/dev/null
 "$profdata" merge -o "$work/merged.profdata" "$profile"
-RUSTFLAGS="-Cprofile-use=$work/merged.profdata" cargo build --release --locked --target-dir target
+RUSTFLAGS="-Ctarget-cpu=native -Cprofile-use=$work/merged.profdata" cargo build --release --locked --target-dir target
