@@ -185,15 +185,26 @@ struct Subst {
     root: EnvId,
 }
 
-/// What a constant's type says about its applications: bit `i` of
-/// `argument_props` when argument `i` is a proof; bit `k` of `known` when
-/// whether an application to `k` arguments is a proof is known, and then bit
-/// `k` of `proofs` when it is.
+/// What a constant's type and value say about its applications: bit `i` of
+/// `argument_props` when argument `i` is a proof; bit `i` of `absent` when
+/// the constant is a definition that unfolds to a function whose value and
+/// type never mention argument `i`; bit `k` of `known` when whether an
+/// application to `k` arguments is a proof is known, and then bit `k` of
+/// `proofs` when it is.
 #[derive(Clone, Copy, Default)]
 struct Signature {
     argument_props: u64,
+    absent: u64,
     known: u64,
     proofs: u64,
+}
+
+impl Signature {
+    /// The arguments two equally headed applications need not agree on:
+    /// proofs are equal by irrelevance, absent arguments by unfolding.
+    fn ignorable(&self) -> u64 {
+        self.argument_props | self.absent
+    }
 }
 
 struct LocalInfo {
@@ -572,9 +583,13 @@ pub struct Engine<'a> {
     /// Binder depth: every variable in scope has a smaller level.
     d: u32,
     depth: u32,
-    /// Remaining conversion steps of the current argument probe.
+    /// Remaining conversion and reduction steps of the current argument
+    /// probe.
     probe: Option<u32>,
     exhausted: bool,
+    /// Whether the current probe ran out of steps inside a reduction, which
+    /// it then abandons with an error.
+    aborted: bool,
 }
 
 impl<'a> Engine<'a> {
@@ -613,6 +628,7 @@ impl<'a> Engine<'a> {
             depth: 0,
             probe: None,
             exhausted: false,
+            aborted: false,
         }
     }
 
@@ -1687,6 +1703,16 @@ impl<'a> Engine<'a> {
             NONE => {}
             STUCK => return Ok(None),
             r => return Ok(Some(V(r))),
+        }
+        // A probe's reductions count against its budget. One that runs out
+        // is abandoned through an error, so that no reduction it cut short
+        // is recorded.
+        if let Some(left) = self.probe {
+            if left == 0 {
+                self.aborted = true;
+                return Err(Error::Unsupported("argument probe exhausted".into()));
+            }
+            self.probe = Some(left - 1);
         }
         let r = self.guarded(|en| match head {
             Head::Local(id) => match en.s.locals[id as usize].value {
@@ -2887,45 +2913,94 @@ impl<'a> Engine<'a> {
         if self.spine_len(sx) != self.spine_len(sy) {
             return Ok(false);
         }
-        // Proof arguments need no comparison: once the other arguments are
-        // equal, they are proofs of the same proposition. Arguments are
-        // compared from the last to the first; a shared prefix is equal.
-        let proofs = match self.val(x) {
-            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).argument_props,
+        // Ignorable arguments need no comparison: proofs, of the same
+        // proposition once the other arguments are equal, and arguments the
+        // definition never uses. Past a shared prefix, arguments are compared
+        // from the first to the last: a pair that differs is usually found
+        // among the smaller leading arguments.
+        let ignorable = match self.val(x) {
+            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).ignorable(),
             _ => 0,
         };
+        let mut pairs = SmallVec::<[(u32, Elim, Elim); 8]>::new();
         let (mut sx, mut sy) = (sx, sy);
         while sx != sy {
             let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
             let i = nx.len - 1;
-            let leading = nx.projections == 0;
-            let proof = i < 64 && proofs & (1 << i) != 0 && leading;
-            let same = proof
-                || match (nx.elim, ny.elim) {
-                    (Elim::App(a), Elim::App(b)) => self.conv(a, b)?,
-                    (a @ Elim::Proj(..), b @ Elim::Proj(..)) => a == b,
-                    _ => false,
-                };
+            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0) {
+                pairs.push((i, nx.elim, ny.elim));
+            }
+            (sx, sy) = (nx.prev, ny.prev);
+        }
+        for &(_, ex, ey) in pairs.iter().rev() {
+            let same = match (ex, ey) {
+                (Elim::App(a), Elim::App(b)) => self.conv(a, b)?,
+                (a @ Elim::Proj(..), b @ Elim::Proj(..)) => a == b,
+                _ => false,
+            };
             if !same {
                 return Ok(false);
             }
-            (sx, sy) = (nx.prev, ny.prev);
         }
         Ok(true)
     }
 
-    /// Compare the spines of two equally headed terms under a step budget,
-    /// before deciding to unfold them.
+    /// Compare the spines of two equally headed terms before deciding to
+    /// unfold them, each pair of arguments under its own step budget: true
+    /// only when every pair is decided equal. Inside a probe, the spines are
+    /// compared under the probe's remaining budget.
     fn probe_spines(&mut self, x: V, y: V) -> Result<bool> {
         if self.probe.is_some() {
             return self.conv_spines(x, y);
         }
-        self.probe = Some(PROBE_BUDGET);
-        self.exhausted = false;
-        let r = self.conv_spines(x, y);
-        self.probe = None;
-        self.exhausted = false;
-        r
+        let ((_, sx), (_, sy)) = (self.spine(x), self.spine(y));
+        if self.spine_len(sx) != self.spine_len(sy) {
+            return Ok(false);
+        }
+        let ignorable = match self.val(x) {
+            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).ignorable(),
+            _ => 0,
+        };
+        // From the first argument to the last: a pair that differs is
+        // usually found among the smaller leading arguments.
+        let mut pairs = SmallVec::<[(u32, Elim, Elim); 8]>::new();
+        let (mut sx, mut sy) = (sx, sy);
+        while sx != sy {
+            let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
+            let i = nx.len - 1;
+            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0) {
+                pairs.push((i, nx.elim, ny.elim));
+            }
+            (sx, sy) = (nx.prev, ny.prev);
+        }
+        let mut decided = true;
+        for &(_, ex, ey) in pairs.iter().rev() {
+            let (a, b) = match (ex, ey) {
+                (Elim::App(a), Elim::App(b)) => (a, b),
+                (a @ Elim::Proj(..), b @ Elim::Proj(..)) if a == b => continue,
+                _ => return Ok(false),
+            };
+            self.probe = Some(PROBE_BUDGET);
+            self.exhausted = false;
+            let r = self.conv(a, b);
+            self.probe = None;
+            if std::mem::take(&mut self.aborted) {
+                decided = false;
+                continue;
+            }
+            let equal = r?;
+            // An equality found is proved; an inequality only if the probe
+            // did not run out on the way.
+            if !equal && std::mem::take(&mut self.exhausted) {
+                decided = false;
+                continue;
+            }
+            self.exhausted = false;
+            if !equal {
+                return Ok(false);
+            }
+        }
+        Ok(decided)
     }
 
     fn delta_rank(&self, v: V) -> (u8, u32) {
@@ -2966,7 +3041,7 @@ impl<'a> Engine<'a> {
         let mut budget = PROBE_BUDGET;
         if same
             && rank > 0
-            && (self.congruent(x, y, &mut budget)? || rank == 1 && self.probe_spines(x, y)?)
+            && (self.congruent(x, y, &mut budget)? || self.probe_spines(x, y)?)
         {
             return Ok(Step::Done(true));
         }
@@ -3130,9 +3205,50 @@ impl<'a> Engine<'a> {
             })
             .and_then(|t| self.telescope_signature(t, 0))
             .unwrap_or_default();
+        let sig = Signature {
+            absent: self.absent_arguments(n),
+            ..sig
+        };
         (self.probe, self.exhausted) = saved;
         self.s.signatures.insert(n, sig);
         sig
+    }
+
+    /// The arguments below 64 of a definition that its value, a function of
+    /// them, and the rest of its type after them never mention. The
+    /// definition must be one `definition` unfolds.
+    fn absent_arguments(&mut self, n: Name) -> u64 {
+        let Ok(d) = self.decl(n) else {
+            return 0;
+        };
+        let Kind::Definition { value, .. } = d.kind else {
+            return 0;
+        };
+        if d.unsafe_ || d.partial {
+            return 0;
+        }
+        let (mut body, mut arity) = (value, 0);
+        while arity < 64
+            && let Node::Lam(_, b) = *self.node(body)
+        {
+            body = b;
+            arity += 1;
+        }
+        let used = self.mask(body);
+        if used == ALL_VARIABLES {
+            return 0;
+        }
+        let (mut ty, mut absent) = (d.ty, 0);
+        for i in 0..arity {
+            let Node::Pi(_, rest) = *self.node(ty) else {
+                break;
+            };
+            if used >> (arity - 1 - i) & 1 == 0 && self.mask(rest) & 1 == 0 {
+                absent |= 1 << i;
+            }
+            ty = rest;
+        }
+        absent
     }
 
     fn telescope_signature(&mut self, t: V, k: u32) -> Result<Signature> {
