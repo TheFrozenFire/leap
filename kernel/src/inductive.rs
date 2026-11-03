@@ -4,7 +4,7 @@ use crate::{
     parse::*,
     term::*,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 #[derive(Clone)]
 struct Ind {
@@ -53,6 +53,9 @@ fn has_occ(t: &Terms, e: Expr, names: &[Name]) -> bool {
     }
     false
 }
+/// Check that the inductives `names` occur in `e`, under `depth` binders,
+/// only applied to their parameters as bound variables. `seen` holds the
+/// subterms and depths already checked.
 fn uniform(
     t: &Terms,
     e: Expr,
@@ -60,7 +63,11 @@ fn uniform(
     levels: &[Level],
     np: usize,
     depth: u32,
+    seen: &mut FxHashSet<(Expr, u32)>,
 ) -> Result<()> {
+    if !seen.insert((e, depth)) {
+        return Ok(());
+    }
     let (f, args) = t.spine(e);
     if let Node::Const(n, us) = &t.nodes[f as usize]
         && names.contains(n)
@@ -78,19 +85,19 @@ fn uniform(
     }
     match t.nodes[e as usize] {
         Node::Pi(a, b) | Node::Lam(a, b) => {
-            uniform(t, a, names, levels, np, depth)?;
-            uniform(t, b, names, levels, np, depth + 1)?;
+            uniform(t, a, names, levels, np, depth, seen)?;
+            uniform(t, b, names, levels, np, depth + 1, seen)?;
         }
         Node::App(a, b) => {
-            uniform(t, a, names, levels, np, depth)?;
-            uniform(t, b, names, levels, np, depth)?;
+            uniform(t, a, names, levels, np, depth, seen)?;
+            uniform(t, b, names, levels, np, depth, seen)?;
         }
         Node::Let(a, b, c) => {
-            uniform(t, a, names, levels, np, depth)?;
-            uniform(t, b, names, levels, np, depth)?;
-            uniform(t, c, names, levels, np, depth + 1)?;
+            uniform(t, a, names, levels, np, depth, seen)?;
+            uniform(t, b, names, levels, np, depth, seen)?;
+            uniform(t, c, names, levels, np, depth + 1, seen)?;
         }
-        Node::Proj(_, _, a) => uniform(t, a, names, levels, np, depth)?,
+        Node::Proj(_, _, a) => uniform(t, a, names, levels, np, depth, seen)?,
         _ => {}
     }
     Ok(())
@@ -258,11 +265,12 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
             return Err("inconsistent mutual inductive metadata".into());
         }
     }
+    let mut seen = FxHashSet::default();
     for c in &ctors {
         if c.d.unsafe_ || c.d.params != ps || c.params != np {
             return Err("inconsistent constructor parameters".into());
         }
-        uniform(&input.t, c.d.ty, &names, &levels, np, 0)?;
+        uniform(&input.t, c.d.ty, &names, &levels, np, 0, &mut seen)?;
     }
     for e in inds
         .iter()
@@ -820,6 +828,9 @@ struct Nested {
     mapping: Vec<(Name, Expr)>,
     ctor_mapping: Vec<(Name, Name, Name)>,
     next: usize,
+    /// Results of `replace`, which do not change once computed: a nested
+    /// occurrence met again finds the auxiliary made for it.
+    replaced: FxHashMap<Expr, Expr>,
 }
 impl Nested {
     fn bind(&self, input: &mut Input, e: Expr, lambda: bool) -> Expr {
@@ -837,6 +848,14 @@ impl Nested {
         Ok(e)
     }
     fn replace(&mut self, input: &mut Input, e: Expr) -> Result<Expr> {
+        if let Some(&r) = self.replaced.get(&e) {
+            return Ok(r);
+        }
+        let r = self.replace_uncached(input, e)?;
+        self.replaced.insert(e, r);
+        Ok(r)
+    }
+    fn replace_uncached(&mut self, input: &mut Input, e: Expr) -> Result<Expr> {
         let (f, args) = input.t.spine(e);
         if let Node::Const(n, us) = input.t.nodes[f as usize].clone()
             && let Some(d) = input.env.decls.get(&n).cloned()
@@ -1098,6 +1117,7 @@ fn generate_nested(
         mapping: Vec::new(),
         ctor_mapping: Vec::new(),
         next: 1,
+        replaced: FxHashMap::default(),
     };
     let mut idx = 0;
     while idx < nested.ctors.len() {
