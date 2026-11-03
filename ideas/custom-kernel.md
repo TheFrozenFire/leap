@@ -2,7 +2,7 @@
 
 ## Goals
 
-2 (zk), 1 (fast building and checking), 4 (tooling), 5 (formal theory of Lean). Status: proposal; existing checker measurements are motivation, not a measurement of this workflow. [Discussion](../discussion/custom-kernel.md).
+2 (zk), 1 (fast building and checking), 4 (tooling), 5 (formal theory of Lean). Status: [zkPi proof and SP1 execution baseline measured](../protos/custom-kernel/README.md); a matched-export proving comparison and new checker remain proposed work. [Discussion](../discussion/custom-kernel.md).
 
 ## Sketch
 

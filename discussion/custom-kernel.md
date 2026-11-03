@@ -26,3 +26,20 @@ The user meant a custom kernel for **zk verification**. The [updated design](../
 Coordinate with the [existing zk-kernel design](../ideas/zk-kernel.md) and [certificate-size measurements](../bench/certificate-size.md). First compare traces on the same inputs/backend, then generate one actual shard proof. Report constraints/cycles, witness size, prover memory/time, verification cost and semantic coverage; native checker speed alone is insufficient evidence of cheaper proving.
 
 Open choices: which zk backend, which baseline checker, and whether witness-guided certificate checking reduces backend cost enough to justify its additional rules. Include dependency binding, invalid certificates and changed public statements in the first proof experiment. General-purpose native performance remains worth measuring in parallel.
+
+
+## 2026-11-03 — Codex — measured first certificate-circuit proof
+
+The [first prototype](../protos/custom-kernel/README.md) uses the existing zkPi/Mirage backend on bundled `and_comm_custom`, proving conjunction commutativity. The certificate has 242 rules and 288 terms; CirC lowers it to 646,909 R1CS constraints. One honest run generated and verified: compilation 19.952 s, fresh setup 152.416 s, proof generation 24.459 s, verification 16.2 ms, total command 197.531 s and peak RSS 6.31 GB.
+
+This measures a real custom-circuit proof, not a new kernel implementation or a zkVM comparison. The locally available export is from the Lean 4.8.0-rc1 examples, not the Lean 4.35 skipped-checking fixtures. Native checking/simulation include export loading. No serialized proof is retained by upstream's `oneshot` path.
+
+Hypothesis for further work: generic circuit indexing contributes substantial overhead even for a small typing certificate. Profile lookup/memory costs before choosing a zk-oriented checker design. The next comparative step needs a zkVM checker with matched input semantics and dependency policy; no installed zkVM toolchain was available for this first run.
+
+
+Follow-up: the honest circuit proof verified, while changing the public type index or replacing the private root typing rule both reached Mirage verification and failed with `InvalidProof`. These are two concrete rejection checks, not a soundness audit. A lightweight SP1 baseline executor is being built using zklean's published, hash-pinned guest, so VM instruction counts can be collected without a full prover installation.
+
+
+SP1 follow-up completed: the hash-pinned zklean guest (6.10.0) executed a stock-Lean-accepted export of the same conjunction-commutativity source, reporting 5,081,408 instructions in 0.330 s and about 112 MB peak RSS. Its statement digest matched native checking and reported no axioms. Both native and guest checking rejected replacing the theorem's proof with expression zero. See [raw SP1 results](../protos/custom-kernel/sp1-results.json).
+
+This is real guest execution, not SP1 proof generation. It uses Lean 4.35 rather than the bundled zkPi export's 4.8.0-rc1, and its public commitment and preprocessing differ. The next experiment must match those choices before comparing proving costs; the instruction/constraint counts are not a speedup ratio. The SP1 compiler/prover toolchain was unnecessary: a release guest and the lightweight executor sufficed, after a temporary protoc dependency installation.
