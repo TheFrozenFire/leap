@@ -1,0 +1,12 @@
+# Benchmarks
+
+Real workloads that every speed claim in leap is measured against, and the tooling to measure them. A workload is pinned to exact revisions and a toolchain so results stay comparable.
+
+Each measurement reports where time goes: Lake and dependency resolution, elaboration, loading compiled files, export, and kernel replay, cold and warm.
+
+Candidate workloads:
+
+- Proximity Prize submissions on Lean 4.34 ([zksecurity/dean-agents](https://github.com/zksecurity/dean-agents)), the workload dean's production numbers come from.
+- better.codes submissions, where verification takes hours.
+- Mathlib slices of increasing size.
+- Aegis verification tasks from [EasyProver](../refs/easyprover.md): Rust translated to Lean with Aeneas.
