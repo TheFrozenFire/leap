@@ -2903,8 +2903,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Compare two spines of equal heads, from the last elimination to the
-    /// first, as the official kernel compares arguments.
+    /// Compare two spines of equal heads.
     fn conv_spines(&mut self, x: V, y: V) -> Result<bool> {
         let ((_, sx), (_, sy)) = (self.spine(x), self.spine(y));
         if sx == sy {
