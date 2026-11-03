@@ -13,4 +13,4 @@ Candidate workloads:
 
 Measurements:
 
-- [Kernel share](kernel-share.md): the kernel is 4 to 6% of CPU time when building Mathlib and CompPoly files, up to 20% in proof-by-evaluation files.
+- [Kernel share](kernel-share.md): the kernel is about 5% of CPU time on a random sample of Mathlib and CompPoly files and roughly 10 to 20% of a full Mathlib build; import and elaboration dominate.
