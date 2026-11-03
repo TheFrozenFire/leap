@@ -135,6 +135,38 @@ impl Terms {
         self.sync_masks();
         e
     }
+    /// Append an imported application, binder, let or projection whose
+    /// children are stored, with the metadata `import_node` computes for it.
+    /// Unlike leaves, such nodes are not shared with equal ones.
+    pub fn import_compound(&mut self, n: Node) -> Expr {
+        use crate::verified_metadata::max_free;
+        use crate::verified_scope::*;
+        self.sync_masks();
+        let s = &mut self.scope;
+        let (l, f, p) = (&s.loose, &s.free, &s.polymorphic);
+        let (bound, atoms, flag) = match n {
+            Node::App(a, b) => (
+                scope_join(l[a as usize], l[b as usize]),
+                max_free(f[a as usize], f[b as usize]),
+                p[a as usize] || p[b as usize],
+            ),
+            Node::Lam(a, b) | Node::Pi(a, b) => (
+                binder_bound(l[a as usize], l[b as usize]),
+                max_free(f[a as usize], f[b as usize]),
+                p[a as usize] || p[b as usize],
+            ),
+            _ => unreachable!("import_compound of a leaf"),
+        };
+        let mask = self.mask_of(&n);
+        let s = &mut self.scope;
+        let e = u32::try_from(s.nodes.len()).expect("expression store exhausted");
+        s.nodes.push(n);
+        s.loose.push(bound);
+        s.free.push(atoms);
+        s.polymorphic.push(flag);
+        self.masks.push(mask);
+        e
+    }
     /// Make room for `n` more nodes.
     pub fn reserve(&mut self, n: usize) {
         self.scope.nodes.reserve(n);
@@ -405,6 +437,7 @@ mod tests {
         let mut t = Terms::new();
         let sort = t.import_node(Node::Sort(0));
         let first = t.import_node(Node::Pi(sort, sort));
+        t.freeze();
         let worker = t.fork();
         let second = t.import_node(Node::Lam(sort, first));
         assert_eq!(worker.nodes.len(), 2);
@@ -459,6 +492,7 @@ mod tests {
     fn worker_scratch_is_isolated_and_can_be_reused() {
         let mut input = Terms::new();
         let sort = input.node(Node::Sort(0));
+        input.freeze();
         let mut left = input.fork();
         let mut right = input.fork();
         let checkpoint = left.checkpoint();

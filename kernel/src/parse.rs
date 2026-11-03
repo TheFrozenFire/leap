@@ -1,4 +1,4 @@
-use crate::ingest::{ExprRecord, Index, LevelRecord, NamePart, Record};
+use crate::ingest::{Exact, ExprRecord, Index, LevelRecord, NamePart, Record};
 use crate::nbe::Store;
 use crate::{check::Result, env::*, term::*};
 use num_bigint::BigUint;
@@ -42,6 +42,19 @@ impl IndexMap {
             }
         }
         self.sparse.insert(index, value);
+    }
+}
+impl IndexMap {
+    /// The value of an index numbered in the dense prefix.
+    #[inline]
+    fn next(&self, n: u64) -> Option<u32> {
+        self.dense.get(usize::try_from(n).ok()?).copied()
+    }
+    /// Whether `n` is the next index of the dense prefix and no other index
+    /// is mapped.
+    #[inline]
+    fn fresh(&self, n: u64) -> Option<()> {
+        (self.sparse.is_empty() && usize::try_from(n).ok()? == self.dense.len()).then_some(())
     }
 }
 impl FromIterator<(Index, u32)> for IndexMap {
@@ -197,13 +210,19 @@ impl Input {
             self.exprs.dense.reserve(nodes);
         }
         let mut lines = 0;
-        let threads = self.threads;
-        crate::ingest::records(input, threads, |line_no, record| {
+        let mut doc = crate::json::Document::default();
+        let mut decode = |line: &[u8]| {
+            let line = std::str::from_utf8(line).map_err(|_| "input is not valid UTF-8")?;
+            crate::ingest::decode(&mut doc, line)
+        };
+        crate::ingest::lines(input, |line_no, line| {
             lines = line_no;
             let result = if line_no == 1 {
-                metadata(record)
+                decode(line).and_then(metadata)
+            } else if let Some(result) = self.fast_line(line) {
+                result
             } else {
-                self.commit(record)
+                decode(line).and_then(|record| self.commit(record))
             };
             result.map_err(|e| e.context(&format!("line {line_no}")))
         })?;
@@ -251,6 +270,111 @@ impl Input {
                 Ok(())
             }
         }
+    }
+    /// Commit a line in one of the layouts that make up nearly all of an
+    /// export (applications, binders, constants and names, each new and
+    /// numbered next) without an intermediate record. Any other line is left
+    /// to the general reader: `None`, with nothing committed.
+    fn fast_line(&mut self, line: &[u8]) -> Option<Result<()>> {
+        let mut c = Exact::new(line);
+        match line.get(2)? {
+            b'a' => {
+                c.literal(b"{\"app\":{\"arg\":")?;
+                let a = self.exprs.next(c.natural()?)?;
+                c.literal(b",\"fn\":")?;
+                let f = self.exprs.next(c.natural()?)?;
+                c.literal(b"},\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b"}")?;
+                c.end()?;
+                self.exprs.fresh(id)?;
+                let e = self.t.import_compound(Node::App(f, a));
+                self.exprs.dense.push(e);
+            }
+            b'f' => {
+                c.literal(b"{\"forallE\":{\"binderInfo\":")?;
+                c.binder_info()?;
+                let (d, b) = self.binder_fields(&mut c)?;
+                c.literal(b",\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b"}")?;
+                c.end()?;
+                self.exprs.fresh(id)?;
+                let e = self.t.import_compound(Node::Pi(d, b));
+                self.exprs.dense.push(e);
+            }
+            b'i' if line.get(3) == Some(&b'e') => {
+                c.literal(b"{\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b",\"lam\":{\"binderInfo\":")?;
+                c.binder_info()?;
+                let (d, b) = self.binder_fields(&mut c)?;
+                c.literal(b"}")?;
+                c.end()?;
+                self.exprs.fresh(id)?;
+                let e = self.t.import_compound(Node::Lam(d, b));
+                self.exprs.dense.push(e);
+            }
+            b'c' => {
+                c.literal(b"{\"const\":{\"name\":")?;
+                let n = self.names.next(c.natural()?)?;
+                c.literal(b",\"us\":[")?;
+                let mut us = Vec::new();
+                if c.literal(b"]").is_none() {
+                    loop {
+                        us.push(self.levels.next(c.natural()?)?);
+                        if c.literal(b"]").is_some() {
+                            break;
+                        }
+                        c.literal(b",")?;
+                    }
+                }
+                c.literal(b"},\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b"}")?;
+                c.end()?;
+                self.exprs.fresh(id)?;
+                let e = self.t.import_node(Node::Const(n, us.into()));
+                self.exprs.dense.push(e);
+            }
+            b'i' if line.get(3) == Some(&b'n') => {
+                c.literal(b"{\"in\":")?;
+                let id = c.natural()?;
+                let n = if c.literal(b",\"str\":{\"pre\":").is_some() {
+                    let pre = self.names.next(c.natural()?)?;
+                    c.literal(b",\"str\":")?;
+                    let part = c.plain_string()?;
+                    c.literal(b"}}")?;
+                    c.end()?;
+                    self.names.fresh(id)?;
+                    self.env.str_name(pre, part)
+                } else {
+                    c.literal(b",\"num\":{\"i\":")?;
+                    let i = c.natural()?;
+                    c.literal(b",\"pre\":")?;
+                    let pre = self.names.next(c.natural()?)?;
+                    c.literal(b"}}")?;
+                    c.end()?;
+                    self.names.fresh(id)?;
+                    self.env.num_name(pre, BigUint::from(i))
+                };
+                self.names.dense.push(n);
+            }
+            _ => return None,
+        }
+        Some(Ok(()))
+    }
+    /// The `,"body":…,"name":…,"type":…}` tail of a binder: its domain and
+    /// body.
+    fn binder_fields(&self, c: &mut Exact<'_>) -> Option<(Expr, Expr)> {
+        c.literal(b",\"body\":")?;
+        let b = self.exprs.next(c.natural()?)?;
+        c.literal(b",\"name\":")?;
+        self.names.next(c.natural()?)?;
+        c.literal(b",\"type\":")?;
+        let d = self.exprs.next(c.natural()?)?;
+        c.literal(b"}")?;
+        Some((d, b))
     }
     fn name_index(&self, i: &Index) -> Result<Name> {
         self.names

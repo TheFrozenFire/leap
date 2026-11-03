@@ -1,18 +1,14 @@
-//! Parallel decoding of export lines into typed records.
+//! Reading export lines.
 //!
-//! A reader thread cuts the input into line-aligned chunks, decoder threads
-//! turn each line into a [`Record`], and the caller consumes the records in
-//! input order. Name, universe and expression records (nearly all lines) are
-//! decoded completely here; declaration records are passed on as text.
+//! A reader thread cuts the input into line-aligned blocks for the caller.
+//! [`Exact`] reads the layouts lean4export writes for nearly every line;
+//! [`decode`] reads any line into a typed [`Record`].
 use crate::{error::Error, json};
 use num_bigint::BigUint;
-use std::collections::BTreeMap;
 use std::io::Read;
-use std::sync::{Mutex, mpsc};
+use std::sync::mpsc;
 
 type Result<T> = std::result::Result<T, Error>;
-
-const CHUNK_BYTES: usize = 4 << 20;
 
 /// An export index: almost always a small natural, but the format allows any.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -83,13 +79,6 @@ fn pair(v: json::Value<'_>) -> Result<(Index, Index)> {
 /// Decode one line. Records other than names, universes and expressions are
 /// returned as [`Record::Other`] for the caller to interpret.
 pub fn decode(doc: &mut json::Document, line: &str) -> Result<Record> {
-    match decode_common(line.as_bytes()) {
-        Some(record) => Ok(record),
-        None => decode_general(doc, line),
-    }
-}
-
-fn decode_general(doc: &mut json::Document, line: &str) -> Result<Record> {
     let v = doc.parse(line)?;
     let key = |k: &str| v.get(k);
     let (Some(id), kind) = (
@@ -210,42 +199,48 @@ fn expression(v: json::Value<'_>) -> Result<ExprRecord> {
 /// A cursor over the bytes of a line in exactly the layout lean4export
 /// writes. It recognizes only plain JSON (no whitespace, escapes or unusual
 /// numbers); anything else goes to the general reader.
-struct Exact<'a> {
+pub struct Exact<'a> {
     bytes: &'a [u8],
     at: usize,
 }
 
-impl Exact<'_> {
+impl<'a> Exact<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, at: 0 }
+    }
     #[inline]
-    fn literal(&mut self, s: &[u8]) -> Option<()> {
+    pub fn literal(&mut self, s: &[u8]) -> Option<()> {
         let end = self.at + s.len();
         (self.bytes.get(self.at..end)? == s).then(|| self.at = end)
     }
     /// A natural number of at most 19 digits, without leading zeros.
     #[inline]
-    fn natural(&mut self) -> Option<u64> {
+    pub fn natural(&mut self) -> Option<u64> {
         let rest = &self.bytes[self.at..];
-        let (mut n, mut len) = (0u64, 0);
-        for &b in rest.iter().take(20) {
-            let d = b.wrapping_sub(b'0');
-            if d > 9 {
-                break;
+        let (n, len) = match swar_natural(rest) {
+            Some(parsed) => parsed,
+            None => {
+                let (mut n, mut len) = (0u64, 0);
+                for &b in rest.iter().take(20) {
+                    let d = b.wrapping_sub(b'0');
+                    if d > 9 {
+                        break;
+                    }
+                    // Nineteen digits stay below 2^64.
+                    n = n.wrapping_mul(10).wrapping_add(u64::from(d));
+                    len += 1;
+                }
+                (n, len)
             }
-            // Nineteen digits stay below 2^64.
-            n = n.wrapping_mul(10).wrapping_add(u64::from(d));
-            len += 1;
-        }
+        };
         if len == 0 || len > 19 || (len > 1 && rest[0] == b'0') {
             return None;
         }
         self.at += len;
         Some(n)
     }
-    fn index(&mut self) -> Option<Index> {
-        self.natural().map(Index::Small)
-    }
     /// A string without escapes or control characters.
-    fn plain_string(&mut self) -> Option<&str> {
+    pub fn plain_string(&mut self) -> Option<&'a str> {
         self.literal(b"\"")?;
         let start = self.at;
         while let Some(&b) = self.bytes.get(self.at) {
@@ -261,7 +256,7 @@ impl Exact<'_> {
         }
         None
     }
-    fn binder_info(&mut self) -> Option<()> {
+    pub fn binder_info(&mut self) -> Option<()> {
         let start = self.at;
         for info in [
             &b"\"default\""[..],
@@ -276,186 +271,90 @@ impl Exact<'_> {
         }
         None
     }
-    fn end(&self) -> Option<()> {
+    pub fn end(&self) -> Option<()> {
         (self.at == self.bytes.len()).then_some(())
     }
 }
 
-/// The record of a line in one of the layouts that make up nearly all of an
-/// export, if it is in one.
-fn decode_common(line: &[u8]) -> Option<Record> {
-    let mut c = Exact { bytes: line, at: 0 };
-    let r = match line.get(2)? {
-        b'a' => {
-            c.literal(b"{\"app\":{\"arg\":")?;
-            let arg = c.index()?;
-            c.literal(b",\"fn\":")?;
-            let f = c.index()?;
-            c.literal(b"},\"ie\":")?;
-            Record::Expr(c.index()?, ExprRecord::App(f, arg))
-        }
-        b'f' => {
-            c.literal(b"{\"forallE\":{\"binderInfo\":")?;
-            c.binder_info()?;
-            let (body, name, ty) = binder_fields(&mut c)?;
-            c.literal(b",\"ie\":")?;
-            Record::Expr(c.index()?, ExprRecord::Binder(name, false, ty, body))
-        }
-        b'c' => {
-            c.literal(b"{\"const\":{\"name\":")?;
-            let name = c.index()?;
-            c.literal(b",\"us\":[")?;
-            let mut us = Vec::new();
-            if c.literal(b"]").is_none() {
-                loop {
-                    us.push(c.index()?);
-                    if c.literal(b"]").is_some() {
-                        break;
-                    }
-                    c.literal(b",")?;
-                }
-            }
-            c.literal(b"},\"ie\":")?;
-            Record::Expr(c.index()?, ExprRecord::Const(name, us.into()))
-        }
-        b'i' if line.get(3) == Some(&b'e') => {
-            c.literal(b"{\"ie\":")?;
-            let id = c.index()?;
-            c.literal(b",\"lam\":{\"binderInfo\":")?;
-            c.binder_info()?;
-            let (body, name, ty) = binder_fields(&mut c)?;
-            Record::Expr(id, ExprRecord::Binder(name, true, ty, body))
-        }
-        b'i' if line.get(3) == Some(&b'n') => {
-            c.literal(b"{\"in\":")?;
-            let id = c.index()?;
-            if c.literal(b",\"str\":{\"pre\":").is_some() {
-                let pre = c.index()?;
-                c.literal(b",\"str\":")?;
-                let part = c.plain_string()?.into();
-                c.literal(b"}")?;
-                Record::Name(id, pre, NamePart::Str(part))
-            } else {
-                c.literal(b",\"num\":{\"i\":")?;
-                let i = c.natural()?;
-                c.literal(b",\"pre\":")?;
-                let pre = c.index()?;
-                c.literal(b"}")?;
-                Record::Name(id, pre, NamePart::Num(BigUint::from(i)))
-            }
-        }
-        _ => return None,
+const ZEROS: u64 = 0x3030_3030_3030_3030;
+
+/// The number of leading decimal digits in the eight bytes `w - ZEROS`.
+/// A byte below `'0'` borrows from the bytes after it, which only matters
+/// past the first non-digit.
+#[inline(always)]
+fn digit_run(w: u64) -> usize {
+    let non_digit = (w.wrapping_add(0x7676_7676_7676_7676) | w) & 0x8080_8080_8080_8080;
+    (non_digit.trailing_zeros() / 8) as usize
+}
+
+/// The value of the first `run` (1 to 8) digits of `w - ZEROS`: shifted to
+/// the top, the digits are combined pairwise, then the pairs in two
+/// multiplications.
+#[inline(always)]
+fn digits_value(w: u64, run: usize) -> u64 {
+    let v = w << (64 - 8 * run);
+    let pairs = v.wrapping_mul(10).wrapping_add(v >> 8);
+    let low = (pairs & 0x0000_00FF_0000_00FF).wrapping_mul(100 + (1_000_000 << 32));
+    let high = ((pairs >> 16) & 0x0000_00FF_0000_00FF).wrapping_mul(1 + (10_000 << 32));
+    low.wrapping_add(high) >> 32
+}
+
+/// A run of at most 15 leading digits read eight bytes at a time, if `s`
+/// has the bytes for it: its value and length.
+#[inline(always)]
+fn swar_natural(s: &[u8]) -> Option<(u64, usize)> {
+    let word = |i: usize| -> Option<u64> {
+        let bytes = s.get(i..i + 8)?;
+        Some(u64::from_le_bytes(bytes.try_into().ok()?).wrapping_sub(ZEROS))
     };
-    c.literal(b"}")?;
-    c.end()?;
-    Some(r)
-}
-
-/// The `,"body":…,"name":…,"type":…}` tail of a binder.
-fn binder_fields(c: &mut Exact<'_>) -> Option<(Index, Index, Index)> {
-    c.literal(b",\"body\":")?;
-    let body = c.index()?;
-    c.literal(b",\"name\":")?;
-    let name = c.index()?;
-    c.literal(b",\"type\":")?;
-    let ty = c.index()?;
-    c.literal(b"}")?;
-    Some((body, name, ty))
-}
-
-/// A chunk of whole lines and the number of its first line.
-struct Chunk {
-    seq: usize,
-    first_line: u64,
-    bytes: Vec<u8>,
-}
-
-/// Decoded records of one chunk, each with its line number.
-type Decoded = (usize, Result<Vec<(u64, Record)>>);
-
-fn decode_chunk(doc: &mut json::Document, chunk: &Chunk) -> Result<Vec<(u64, Record)>> {
-    let mut records = Vec::new();
-    let mut line_no = chunk.first_line;
-    let bytes = chunk.bytes.strip_suffix(b"\n").unwrap_or(&chunk.bytes);
-    let mut start = 0;
-    while start <= bytes.len() {
-        let end = memchr::memchr(b'\n', &bytes[start..]).map_or(bytes.len(), |i| start + i);
-        let line = &bytes[start..end];
-        start = end + 1;
-        let record = match decode_common(line) {
-            Some(record) => Ok(record),
-            None => std::str::from_utf8(line)
-                .map_err(|_| Error::from("input is not valid UTF-8"))
-                .and_then(|line| decode_general(doc, line)),
-        };
-        records.push((
-            line_no,
-            record.map_err(|e| e.context(&format!("line {line_no}")))?,
-        ));
-        line_no += 1;
+    let w0 = word(0)?;
+    let r0 = digit_run(w0);
+    if r0 < 8 {
+        return Some((if r0 == 0 { 0 } else { digits_value(w0, r0) }, r0));
     }
-    Ok(records)
-}
-
-impl Chunk {
-    /// The number of complete lines: every line but the input's last ends
-    /// with a newline.
-    fn lines(&self) -> u64 {
-        memchr::memchr_iter(b'\n', &self.bytes).count() as u64
+    let w1 = word(8)?;
+    let r1 = digit_run(w1);
+    match r1 {
+        0 => Some((digits_value(w0, 8), 8)),
+        8 => None,
+        _ => Some((
+            digits_value(w0, 8) * 10u64.pow(r1 as u32) + digits_value(w1, r1),
+            8 + r1,
+        )),
     }
 }
 
-/// Read `input`, decode its lines on `threads` threads, and pass every record
-/// to `consume` in input order with its line number. Stops at the first
-/// error, from decoding or from `consume`.
-pub fn records(
+const BLOCK_BYTES: usize = 4 << 20;
+
+/// Read `input` on a separate thread and pass its lines to `consume` in
+/// order, each with its number. Stops at the first error, from reading or
+/// from `consume`.
+pub fn lines(
     input: impl Read + Send,
-    threads: usize,
-    mut consume: impl FnMut(u64, Record) -> Result<()>,
+    mut consume: impl FnMut(u64, &[u8]) -> Result<()>,
 ) -> Result<()> {
-    let threads = threads.max(1);
-    let (chunk_tx, chunk_rx) = mpsc::sync_channel::<Chunk>(2 * threads);
-    let chunk_rx = Mutex::new(chunk_rx);
-    let (decoded_tx, decoded_rx) = mpsc::sync_channel::<Decoded>(2 * threads);
+    let (block_tx, block_rx) = mpsc::sync_channel::<Vec<u8>>(2);
+    let (spent_tx, spent_rx) = mpsc::channel::<Vec<u8>>();
     std::thread::scope(|scope| {
         let reader = std::thread::Builder::new()
             .name("read".into())
-            .spawn_scoped(scope, move || read_chunks(input, chunk_tx))
+            .spawn_scoped(scope, move || read_blocks(input, block_tx, spent_rx))
             .map_err(|e| e.to_string())?;
-        for _ in 0..threads {
-            let decoded_tx = decoded_tx.clone();
-            let chunk_rx = &chunk_rx;
-            let decoder = std::thread::Builder::new().name("decode".into());
-            decoder
-                .spawn_scoped(scope, move || {
-                    let mut doc = json::Document::default();
-                    loop {
-                        let next = chunk_rx.lock().map(|rx| rx.recv());
-                        let Ok(Ok(chunk)) = next else { break };
-                        let decoded = decode_chunk(&mut doc, &chunk);
-                        if decoded_tx.send((chunk.seq, decoded)).is_err() {
-                            break;
-                        }
-                    }
-                })
-                .map_err(|e| e.to_string())?;
-        }
-        drop(decoded_tx);
-        let mut pending = BTreeMap::new();
-        let mut next = 0;
+        let mut line_no = 0;
         let result = (|| {
-            for (seq, decoded) in &decoded_rx {
-                pending.insert(seq, decoded);
-                while let Some(decoded) = pending.remove(&next) {
-                    for (line, record) in decoded? {
-                        consume(line, record)?;
-                    }
-                    next += 1;
+            for block in &block_rx {
+                let bytes = block.strip_suffix(b"\n").unwrap_or(&block);
+                let mut start = 0;
+                for end in memchr::memchr_iter(b'\n', bytes).chain([bytes.len()]) {
+                    line_no += 1;
+                    consume(line_no, &bytes[start..end])?;
+                    start = end + 1;
                 }
+                let _ = spent_tx.send(block);
             }
             Ok(())
         })();
-        drop(decoded_rx);
+        drop(block_rx);
         let read = reader
             .join()
             .unwrap_or_else(|_| Err("input reader panicked".into()));
@@ -463,91 +362,71 @@ pub fn records(
     })
 }
 
-fn read_chunks(mut input: impl Read, chunks: mpsc::SyncSender<Chunk>) -> Result<()> {
-    let mut carry = Vec::new();
-    let mut first_line = 1;
-    for seq in 0.. {
-        let mut bytes = std::mem::take(&mut carry);
-        let mut filled = bytes.len();
-        let mut eof = false;
-        // Fill a chunk, then cut it after its last newline; a line longer
-        // than a chunk keeps the chunk growing until the line ends.
-        loop {
-            if filled >= CHUNK_BYTES
-                && let Some(last) = memchr::memrchr(b'\n', &bytes[..filled])
-            {
-                bytes.truncate(filled);
-                carry = bytes.split_off(last + 1);
-                break;
-            }
-            if bytes.len() < filled + CHUNK_BYTES / 4 {
-                bytes.resize(filled + CHUNK_BYTES, 0);
-            }
-            let n = input
-                .read(&mut bytes[filled..])
-                .map_err(|e| e.to_string())?;
-            filled += n;
-            if n == 0 {
-                bytes.truncate(filled);
-                eof = true;
-                break;
-            }
+/// Send `input` in blocks of whole lines; the input's last line need not
+/// end with a newline. Blocks come back through `spent` for reuse.
+fn read_blocks(
+    mut input: impl Read,
+    blocks: mpsc::SyncSender<Vec<u8>>,
+    spent: mpsc::Receiver<Vec<u8>>,
+) -> Result<()> {
+    let mut block = Vec::new();
+    let mut filled = 0;
+    loop {
+        if block.len() < filled + BLOCK_BYTES {
+            block.resize(filled + BLOCK_BYTES, 0);
         }
-        if bytes.is_empty() {
+        let n = input
+            .read(&mut block[filled..])
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            block.truncate(filled);
+            if !block.is_empty() {
+                let _ = blocks.send(block);
+            }
             return Ok(());
         }
-        let chunk = Chunk {
-            seq,
-            first_line,
-            bytes,
-        };
-        first_line += chunk.lines();
-        if chunks.send(chunk).is_err() || eof {
-            return Ok(());
+        let start = filled;
+        filled += n;
+        // A line longer than a block keeps the block growing until it ends.
+        if filled >= BLOCK_BYTES
+            && let Some(last) = memchr::memrchr(b'\n', &block[start..filled])
+        {
+            let cut = start + last + 1;
+            // A returned block keeps its length, so only its growth is zeroed.
+            let mut next = spent.try_recv().unwrap_or_default();
+            let carry = filled - cut;
+            if next.len() < carry {
+                next.resize(carry, 0);
+            }
+            next[..carry].copy_from_slice(&block[cut..filled]);
+            filled = carry;
+            block.truncate(cut);
+            if blocks.send(std::mem::replace(&mut block, next)).is_err() {
+                return Ok(());
+            }
         }
     }
-    unreachable!()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn general(line: &str) -> Result<Record> {
-        decode_general(&mut json::Document::default(), line)
-    }
-
     #[test]
-    fn exact_layouts_decode_as_the_general_reader_does() {
-        let lines = [
-            r#"{"app":{"arg":12,"fn":0},"ie":345}"#,
-            r#"{"forallE":{"binderInfo":"instImplicit","body":3,"name":2,"type":1},"ie":4}"#,
-            r#"{"ie":7,"lam":{"binderInfo":"default","body":3,"name":2,"type":1}}"#,
-            r#"{"ie":7,"lam":{"binderInfo":"strictImplicit","body":3,"name":2,"type":1}}"#,
-            r#"{"const":{"name":5,"us":[]},"ie":9}"#,
-            r#"{"const":{"name":5,"us":[1,2,3]},"ie":9}"#,
-            r#"{"in":3,"str":{"pre":1,"str":"Nat.Linear é"}}"#,
-            r#"{"in":3,"num":{"i":9999999999999999999,"pre":1}}"#,
-        ];
-        for line in lines {
-            let fast = decode_common(line.as_bytes()).expect(line);
-            assert_eq!(fast, general(line).unwrap(), "{line}");
+    fn naturals_read_as_decimal() {
+        for text in ["0", "7", "10", "1234567", "12345678", "123456789", "999999999999999", "1000000000000000", "18446744073709551615", "9999999999999999999"] {
+            for tail in ["", "}", ",\"fn\":12345678}", "]}"] {
+                let line = format!("{text}{tail}");
+                let mut c = Exact::new(line.as_bytes());
+                let expected = text.parse::<u64>().ok().filter(|_| text.len() <= 19);
+                assert_eq!(c.natural(), expected, "{line}");
+                if expected.is_some() {
+                    assert_eq!(c.at, text.len());
+                }
+            }
         }
-    }
-
-    #[test]
-    fn other_layouts_go_to_the_general_reader() {
-        for line in [
-            r#"{"app":{"arg":012,"fn":0},"ie":345}"#,
-            r#"{"app":{"arg":1, "fn":0},"ie":345}"#,
-            r#"{"app":{"arg":1,"fn":0},"ie":345} "#,
-            r#"{"app":{"arg":1,"fn":0,"fn":0},"ie":345}"#,
-            r#"{"app":{"arg":12345678901234567890,"fn":0},"ie":345}"#,
-            r#"{"in":3,"str":{"pre":1,"str":"a\"b"}}"#,
-            r#"{"forallE":{"binderInfo":"other","body":3,"name":2,"type":1},"ie":4}"#,
-            r#"{"ie":7,"lam":{"binderInfo":"default","body":3,"name":2,"type":1}}}"#,
-        ] {
-            assert!(decode_common(line.as_bytes()).is_none(), "{line}");
+        for text in ["", "01", "00", "x1", "20000000000000000000"] {
+            assert_eq!(Exact::new(format!("{text}}}").as_bytes()).natural(), None, "{text}");
         }
     }
 }

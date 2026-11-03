@@ -82,12 +82,6 @@ verified_impl! {
         [ requires self.wf(), self@.len() < usize::MAX,
           ensures final(self).wf(), final(self)@ == old(self)@.push(value), ]
         {
-            if !self.private && self.tail.is_empty() {
-                if let Some(base) = Arc::get_mut(&mut self.base) {
-                    base.push(value);
-                    return;
-                }
-            }
             self.tail.push(value);
         }
 
