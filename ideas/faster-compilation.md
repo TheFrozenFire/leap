@@ -18,6 +18,8 @@ Investigate in this order, revising the order if measurement disagrees:
 4. **Tune code generation and scheduling where they matter.** Separate proof feedback from runnable artifacts when the workflow permits it; build required metaprogram/native dependencies before use. Measure job counts, critical path and memory pressure. More workers can increase wall time through contention.
 5. **Reuse dean results.** Add [statement lookup](dean-lookup.md) for repeated proof work and [decide optimizations](faster-decide.md) for costly fresh computation. Report their contribution separately from general compilation changes.
 
+An additional workflow experiment is to [disable local kernel type checking](skip-local-type-checking.md) during iteration and defer or offload full validation. Measure both local feedback and time to a checked result.
+
 ## Builds on
 
 [Lean build pipeline](../refs/lean-build-pipeline.md), [turbo-lean](../refs/turbo-lean.md), [EasyProver](../refs/easyprover.md), [content-addressed store](content-addressed-store.md), and the shared [benchmarks](../bench/README.md).

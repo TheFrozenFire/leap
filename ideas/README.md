@@ -12,6 +12,7 @@ One page per idea, named `<short-name>.md`. Each page has:
 - [Faster `decide`](faster-decide.md)
 - [Look up checked work in dean before compiling locally](dean-lookup.md)
 - [Faster compilation and the development loop](faster-compilation.md)
+- [Disable local kernel type checking during iteration](skip-local-type-checking.md)
 - [Content-addressed declaration store](content-addressed-store.md)
 - [Checking without a small kernel](beyond-the-kernel.md)
 - [zk proofs of kernel checking](zk-kernel.md)
