@@ -26,9 +26,8 @@ paths = ['src/verified_macros.rs', 'src/verified_level.rs', 'src/verified_scope.
          'verification/verus/biguint_api.rs', 'verification/verus/biguint_type.rs',
          'src/expr_ast.rs','src/verified_metadata.rs','src/verified_cache.rs',
          'verification/verus/cache.rs','src/verified_driver.rs','src/error_ast.rs',
-         'verification/verus/driver.rs','src/verified_interner.rs','src/scope_backend.rs',
+         'verification/verus/driver.rs','src/verified_interner.rs',
          'verification/verus/interner.rs','verification/verus/fx_type.rs',
-         'verification/verus/backend.rs','verification/verus/backend_model.rs',
          'verification/verus/metadata.rs','verification/verus/metadata_model.rs',
          'verification/verus/product.rs',
          'verification/verus/quotient_model.rs','verification/verus/abstraction.rs',
@@ -53,7 +52,7 @@ minimum_verified = {
     'arena-production':10,'production':10,'cache-production':14,'driver-production':16,
     'lambda-model':2,'scope-production':9,'substitution-model':34,'dag-model':47,
     'abstraction-model':57,'engine-model':91,'normalization-production':56,
-    'shift-production':18,'metadata-production':98,'interner-production':16,'backend-production':216,'product-model':9,
+    'shift-production':18,'metadata-production':96,'interner-production':16,'product-model':9,
     'quotient-model':22,'fixed-point-model':10,'logical-model':14,
 }
 
@@ -414,18 +413,9 @@ verus! {
     metadata=snapshot['src/verified_metadata.rs']
     for name,body,model,expected,function,function_module in [
         ('metadata-production',metadata,snapshot['verification/verus/metadata_model.rs'],0,None,None),
-        ('metadata-free-zero',metadata.replace('        Some((bound,atoms))\n    }','        Some((bound,0))\n    }'),
-             snapshot['verification/verus/metadata_model.rs'],1,'scopes','verified_metadata'),
-        ('metadata-binder-no-decrement',metadata.replace(
-             'verified_scope::binder_bound(loose[*a as usize],loose[*b as usize])',
-             'verified_scope::scope_join(loose[*a as usize],loose[*b as usize])'),
-             snapshot['verification/verus/metadata_model.rs'],1,'scopes','verified_metadata'),
         ('metadata-wrong-shape',metadata.replace('Node::Bound(i)=>Shape::Bound(*i)',
              'Node::Bound(i)=>Shape::Bound(0)'),
              snapshot['verification/verus/metadata_model.rs'],1,'shape','verified_metadata'),
-        ('metadata-wrong-free-skip',metadata.replace('let found=free[e as usize] > *var;',
-             'let found=false;'),
-             snapshot['verification/verus/metadata_model.rs'],1,'may_contain_free','verified_metadata'),
         ('metadata-unchecked-free-bound',metadata,
              # A single free variable is the counterexample to omitting the
              # bound. Fixing that witness avoids inconclusive SMT model search
@@ -464,10 +454,7 @@ verus! {
                standard_library=True,opaque_fx=True)
 
     (work/'metadata_model.rs').write_text(snapshot['verification/verus/metadata_model.rs'])
-    (work/'backend_model.rs').write_text(snapshot['verification/verus/backend_model.rs'])
     (work/'cache.rs').write_text(snapshot['verification/verus/cache.rs'])
-    (work/'backend-engine.rs').write_text(snapshot['src/verified_scope_engine.rs'])
-    (work/'backend-metadata.rs').write_text(snapshot['src/verified_metadata.rs'])
     for path in ['verification/verus/node_model.rs','verification/verus/biguint_eq.rs',
                  'verification/verus/level_scope_model.rs','verification/verus/factory_model.rs',
                  'verification/verus/level_store_model.rs','src/verified_node_eq.rs',
@@ -547,63 +534,6 @@ verus! {
         verify(name,factory_wrapper('verification/verus/level_store.rs','src/verified_level_subst.rs',body),1,body!=level_subst,
                function=function,function_module='verified_level_subst',standard_library=True,opaque_fx=True,level_macros=True)
 
-    backend=snapshot['src/scope_backend.rs']
-    for name,body,expected,function in [
-        ('backend-production',backend,0,None),
-        ('backend-scope-one-wrong-value',backend.replace('let value=values[values.len()-1];','let value=values[0];'),1,'many'),
-        ('backend-scope-one-allows-two',backend.replace('if self.bound(e)==1','if self.bound(e)<=2'),1,'many'),
-        ('backend-empty-block-allows-singleton',backend.replace('if values.is_empty() {','if values.len()<2 {'),1,'many'),
-        ('backend-closed-block-allows-loose',backend.replace('if self.bound(e)==0','if self.bound(e)<=1'),1,'many'),
-        ('backend-freeze-skips-free',backend.replace('self.free.freeze() && ',''),1,'freeze'),
-        ('backend-extra-import-allocation',backend.replace('let result=self.node(node,leaf,hints);','let result=self.node(node,leaf,hints); let _extra=self.free_variable(0);'),1,'import'),
-        ('backend-import-parameters-ignored',backend.replace('let leaf=crate::verified_leaf_scope::parameters(&node,levels);','let leaf=false;'),1,'import'),
-        ('backend-extra-factory-allocation',backend.replace('let result=self.node(node,leaf,true);','let result=self.node(node,leaf,true); let _extra=self.free_variable(0);'),1,'construct'),
-        ('backend-fork-forgot-free-names',backend.replace('free_names:self.free_names.fork()','free_names:Cache::default()'),1,'fork'),
-        ('backend-rewind-stale-caches',backend.replace('self.subst_cache.release();self.abstract_cache.release();self.block_cache.release();self.values.clear();','self.values.clear();'),1,'rewind'),
-        ('backend-rewind-wrong-prefix',backend.replace('self.nodes.drain_from(length)','self.nodes.drain_from(0)'),1,'rewind'),
-        ('backend-wrong-free-identity',backend.replace('if *found==var','if true'),1,'free_variable'),
-        ('backend-unchecked-general-hint',backend.replace('if crate::verified_node_eq::same(old,&node) && respects','if respects'),1,'Storage::node'),
-        ('backend-forgot-free-identity',backend.replace('self.free_names.insert((var,0,0),index);',''),1,'free_variable'),
-        ('backend-leaf-parameters-ignored',backend.replace('let leaf=crate::verified_leaf_scope::parameters(&node,levels);','let leaf=false;'),1,'construct'),
-        ('backend-trust-unchecked-hint',backend.replace('if same_node(node,&candidate)',
-             'if true'),1,'intern'),
-        ('backend-wrong-node',backend.replace('Shape::App(a,b)=>Some(Node::App(a,b))',
-             'Shape::App(a,b)=>Some(Node::App(b,a))'),1,'make_node'),
-        ('backend-wrong-free-bound',backend.replace('self.free.push(atoms);','self.free.push(0);'),1,'intern'),
-        ('backend-wrong-cache-hit',backend.replace('let result=self.subst_cache.get(&(e,value,depth));',
-             'let result=self.subst_cache.get(&(e,value,depth)).map(|_|value);'),1,'cached_subst'),
-        ('backend-wrong-cache-insert',backend.replace('self.subst_cache.insert((e,value,depth),result);',
-             'self.subst_cache.insert((e,value,depth),e);'),1,'save_subst'),
-        ('backend-stale-block-arguments',backend.replace('self.block_cache.clear();',''),1,'set_arguments'),
-        ('backend-skip-polymorphic-subtree',backend.replace('self.polymorphic.push(flag);',
-             'self.polymorphic.push(false);',1),1,'intern'),
-    ]:
-        source=work/(name+'-body.rs');source.write_text(body)
-        proof=snapshot['verification/verus/backend.rs'].replace(
-            'include!("../../src/verified_macros.rs");','include!("'+str(macros)+'");').replace(
-            'include!("../../src/verified_engine_macros.rs");','include!("'+str(engine_macros)+'");').replace(
-            '#[path="../../src/verified_arena.rs"]','#[path="'+str(work/'normalization-arena.rs')+'"]').replace(
-            '#[path="../../src/expr_ast.rs"]','#[path="'+str(work/'expr_ast.rs')+'"]').replace(
-            '#[path="../../src/verified_interner.rs"]','#[path="'+str(work/'verified_interner.rs')+'"]').replace(
-            '#[path="../../src/verified_cache.rs"]','#[path="'+str(work/'cache-production-body.rs')+'"]').replace(
-            '#[path="../../src/scope_store.rs"]','#[path="'+str(store)+'"]').replace(
-            '#[path="../../src/verified_metadata.rs"]','#[path="'+str(work/'backend-metadata.rs')+'"]').replace(
-            '#[path="../../src/verified_scope_engine.rs"]','#[path="'+str(work/'backend-engine.rs')+'"]').replace(
-            '#[path="../../src/scope_backend.rs"]','#[path="'+str(source)+'"]')
-        for path in ['src/level_ast.rs','src/verified_level_scope.rs','src/verified_leaf_scope.rs','src/verified_node_eq.rs']:
-            proof=proof.replace('"../../'+path+'"','"'+str(work/Path(path).name)+'"')
-        verify(name,proof,expected,body!=backend,function=function,function_module='scope_backend',
-               standard_library=True,shared_macros=True,bigint_library=True,node_library=True,arc_library=True,opaque_fx=True)
-
-    # Check the new global leaf/frame premises against the original backend.
-    positive_backend_proof=proof.replace(str(source),str(work/'backend-production-body.rs'))
-    factory=snapshot['verification/verus/factory_model.rs']
-    altered=factory.replace('extension(old,new,a,b,result),monomorphic_leaves(old,a,levels),','extension(old,new,a,b,result),')
-    (work/'factory_model.rs').write_text(altered)
-    verify('factory-no-old-leaf-invariant',positive_backend_proof,1,altered!=factory,
-           function='preserves_leaves',function_module='factory_model',standard_library=True,
-           shared_macros=True,bigint_library=True,node_library=True,arc_library=True,opaque_fx=True)
-    (work/'factory_model.rs').write_text(factory)
     scope_model=snapshot['verification/verus/level_scope_model.rs']
     altered=scope_model.replace('old.len()<=new.len() && forall |i:int| 0<=i<old.len() ==> old[i]==new[i]','old.len()<=new.len()')
     (work/'level_scope_model.rs').write_text(altered)

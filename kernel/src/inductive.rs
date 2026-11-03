@@ -921,7 +921,7 @@ impl Nested {
                     )
                 })
             {
-                if args[..np].iter().any(|&a| input.t.loose[a as usize] > 0) {
+                if args[..np].iter().any(|&a| input.t.meta[a as usize].loose > 0) {
                     return Err("nested parameters contain local variables".into());
                 }
                 let nested = input.t.apps(f, &args[..np]);

@@ -265,11 +265,9 @@ impl Input {
                 std::mem::size_of::<Node>()
             );
             eprintln!(
-                "arena capacities (base / private): nodes {:?}, loose {:?}, free {:?}, polymorphic {:?}; expression interner (base len/cap, private len/cap) {:?}",
+                "arena capacities (base / private): nodes {:?}, metadata {:?}; expression interner (base len/cap, private len/cap) {:?}",
                 self.t.nodes.allocation_counts(),
-                self.t.loose.allocation_counts(),
-                self.t.free.allocation_counts(),
-                self.t.polymorphic.allocation_counts(),
+                self.t.meta.allocation_counts(),
                 self.t.hints.allocation_counts()
             );
         }
@@ -901,10 +899,7 @@ mod tests {
         assert_eq!(f.nodes.len(), n);
         for e in 0..n {
             assert_eq!(f.nodes[e], g.nodes[e]);
-            assert_eq!(f.loose[e], g.loose[e]);
-            assert_eq!(f.free[e], g.free[e]);
-            assert_eq!(f.polymorphic[e], g.polymorphic[e]);
-            assert_eq!(f.mask(e as Expr), g.mask(e as Expr));
+            assert_eq!(f.meta[e], g.meta[e]);
         }
         assert_eq!(fast.exprs.dense, general.exprs.dense);
         assert_eq!(fast.names.dense, general.names.dense);

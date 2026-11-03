@@ -4,7 +4,7 @@ A Lean 4 kernel checker for lean4export NDJSON streams. It reads the export on s
 
 On Mathlib it executes **637 G user instructions** (all threads) and peaks at **9.1 GB**; the Arena leaderboard's virtual time for that is about 1.8 minutes against the official kernel's 32.3. On an idle 8-core i7-10700, an earlier revision (`0bd12f8`, 2,358 G instructions) took 105.6 s of wall time against 2,230.7 s for the official kernel (0.047×) and 39.5 s for sokonanoda.
 
-**The whole-executable set-theoretic soundness theorem remains unproved.** Term storage, universe levels, scope operations and several helpers are verified with Verus; the evaluator and conversion engine that check declarations, and inductive validation, are not. The argument and its limits are below.
+**The whole-executable set-theoretic soundness theorem remains unproved.** Term arenas, universe levels, the generic scope operations and several helpers are verified with Verus; the term store that implements those operations' interface, the evaluator and conversion engine that check declarations, and inductive validation are not. The argument and its limits are below.
 
 ## The statement being assessed
 
@@ -36,7 +36,7 @@ The committer resolves export indices, interns names and levels, appends express
 
 ### Terms
 
-Expressions live in append-only arenas with an immutable shared prefix and a private suffix per worker (`verified_arena.rs`, `scope_backend.rs`). Each node has its exact loose bound-variable count, free-variable bound and universe-parameter flag, maintained by verified code except for imported applications and binders, whose metadata the importer computes with the verified combining functions, and a 64-bit mask of the loose variables below 64 it mentions. Arena pushes go to the suffix; freezing moves it into the shared prefix.
+Expressions live in append-only arenas with an immutable shared prefix and a private suffix per worker (`verified_arena.rs`, `scope_backend.rs`). Each node has one metadata record beside it: its loose bound-variable count, free-variable bound, universe-parameter flag and a 64-bit mask of the loose variables below 64 it mentions, computed from its children's records with the verified scope combinators when the node is appended. Arena pushes go to the suffix; freezing moves it into the shared prefix.
 
 ### Evaluation and conversion
 
@@ -100,7 +100,7 @@ The proof program follows the supplied sketch without treating agreement with Le
 
 A declaration-by-declaration construction then assigns definitions their values, theorem proofs the marker, approved axioms their valid set interpretations, inductives their fixed points, and recursors functions satisfying their computation equations. This would establish the corrected membership assertion and the fixed meanings of False and equality. None of these three entire executable relations has yet been refined and proved for all Rust branches, caches and callers.
 
-The scope proofs provide a part of this induction for the code that manipulates terms. Declaration checking evaluates terms into values instead of substituting into them, so the scope engine serves inductive validation, quotient setup and the term-level checking interface. There, under its store interface, lifting, single and simultaneous substitution, and free-variable abstraction preserve the unfolded tree, and the owned backend implements that interface with exact scope metadata, checked factories, immutable-prefix extension and cache consistency. The evaluator, its environments and caches have no corresponding proof.
+The scope proofs provide a part of this induction for the code that manipulates terms. Declaration checking evaluates terms into values instead of substituting into them, so the scope engine serves inductive validation, quotient setup and the term-level checking interface. There, under its store interface, lifting, single and simultaneous substitution, and free-variable abstraction preserve the unfolded tree, The storage that implements that interface for the checker (`scope_backend.rs`, which keeps a node's metadata in one record) and the evaluator, its environments and caches have no corresponding proof.
 
 Universe comparison, normalization, scope checking, allocation and substitution use actual production bodies with natural-valuation statements. In particular, a successful sufficient comparison is valid for every natural assignment, including zero branches of `imax`. Normalization and substitution preserve those readings. Conservative parameter flags justify only the skips their contracts state. They do not by themselves prove every caller has a valid paired expression/level store.
 
@@ -116,7 +116,7 @@ Nat/String literals use their constructor forms. Binary arithmetic is enabled on
 
 ## Completed formal coverage
 
-The gate (`verification/check_formal.py`, Verus `0.2026.10.18.7d82994`) passes all 169 checks on the current sources: 27 positive proof roots and 142 semantic negative controls. It uses immutable source snapshots, pinned tool fingerprints, minimum positive-result counts and semantic negative controls. Compiler errors, verifier crashes, resource exhaustion, timeouts, zero verified functions, inert edits and missing roots are not successful negative controls. The parser for verifier results has its own regression tests. Source/wrapper files reject proof holes or added assumptions, except for the explicit general-purpose-library specification files. The actual function-body macros erase contracts and ghost assertions without replacing executable algorithms.
+The gate (`verification/check_formal.py`, Verus `0.2026.10.18.7d82994`) passes all 142 checks on the current sources: 26 positive proof roots and 116 semantic negative controls. It uses immutable source snapshots, pinned tool fingerprints, minimum positive-result counts and semantic negative controls. Compiler errors, verifier crashes, resource exhaustion, timeouts, zero verified functions, inert edits and missing roots are not successful negative controls. The parser for verifier results has its own regression tests. Source/wrapper files reject proof holes or added assumptions, except for the explicit general-purpose-library specification files. The actual function-body macros erase contracts and ghost assertions without replacing executable algorithms.
 
 Counts below include imported results rechecked by each root. They overlap and are not a count of independent theorems.
 
@@ -135,8 +135,7 @@ Counts below include imported results rechecked by each root. They overlap and a
 | structural comparison/spines | 59 | Acyclic immutable AST; exact syntax, Π tails, head, arity and argument order |
 | empty universe arguments | 7 | Exact sequence through construction, access and cloning |
 | inline arguments | 9 | Exact sequence through inline/heap operations and slice borrowing |
-| metadata | 98 | Exact loose/free counts, shapes and justified skips |
-| owned backend | 216 | Actual construction, caches, traversal interface, fork/freeze/rewind |
+| metadata | 96 | Exact shapes and free-variable bounds |
 | driver helpers/schedule model | 16 | Actual count/error/status helpers; abstract all-schedule model |
 | substitution model | 34 | Unbounded trees, binders, readings and block/single scope identities |
 | DAG model | 47 | Prefix, unfolding, metadata and cache lemmas |

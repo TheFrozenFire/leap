@@ -5,8 +5,7 @@ use crate::arena::{Arena, Interner};
 use rustc_hash::FxHashMap;
 
 pub type Expr = u32;
-/// The variable set of a term whose loose variables are not all below 64.
-pub const ALL_VARIABLES: u64 = u64::MAX;
+pub use crate::scope_backend::{ALL_VARIABLES, Meta};
 pub type Level = u32;
 pub type Name = u32;
 
@@ -42,10 +41,6 @@ pub use crate::expr_ast::Node;
 #[derive(Default)]
 pub struct Terms {
     scope: crate::scope_backend::Storage,
-    /// Per node, its loose bound variables as a bit set; see `mask`. Kept in
-    /// step with the nodes lazily, as some nodes are appended by the scope
-    /// engine directly.
-    masks: Arena<u64>,
     pub u: Universes,
     instantiated: FxHashMap<Expr, Expr>,
     instance_params: Vec<Name>,
@@ -70,31 +65,21 @@ impl std::ops::DerefMut for Terms {
 #[derive(Default)]
 pub struct Frozen {
     pub nodes: std::sync::Arc<Vec<Node>>,
-    pub loose: std::sync::Arc<Vec<u64>>,
-    pub free: std::sync::Arc<Vec<u32>>,
-    pub polymorphic: std::sync::Arc<Vec<bool>>,
-    pub masks: std::sync::Arc<Vec<u64>>,
+    pub meta: std::sync::Arc<Vec<Meta>>,
 }
 impl Terms {
     pub fn frozen(&self) -> Frozen {
         Frozen {
             nodes: self.scope.nodes.base().clone(),
-            loose: self.scope.loose.base().clone(),
-            free: self.scope.free.base().clone(),
-            polymorphic: self.scope.polymorphic.base().clone(),
-            masks: self.masks.base().clone(),
+            meta: self.scope.meta.base().clone(),
         }
     }
     pub fn new() -> Self {
         Self::default()
     }
-    pub fn has_free(&self, e: Expr) -> bool {
-        self.free[e as usize] > 0
-    }
     pub fn fork(&self) -> Self {
         Self {
             scope: self.scope.fork(),
-            masks: self.masks.fork(),
             u: self.u.fork(),
             instantiated: FxHashMap::default(),
             instance_params: Vec::new(),
@@ -103,8 +88,6 @@ impl Terms {
     }
     pub fn freeze(&mut self) {
         assert!(self.scope.freeze(), "cannot freeze expression storage");
-        self.sync_masks();
-        assert!(self.masks.freeze(), "cannot freeze expression masks");
         self.u.freeze();
     }
     pub fn checkpoint(&self) -> (usize, usize) {
@@ -115,10 +98,6 @@ impl Terms {
         self.instance_params.clear();
         self.instance_levels.clear();
         assert!(self.scope.rewind(nodes), "cannot rewind expression storage");
-        assert!(
-            self.masks.truncate(nodes.min(self.masks.len())),
-            "cannot rewind expression masks"
-        );
         self.u.rewind(levels);
     }
 
@@ -132,92 +111,46 @@ impl Terms {
             .scope
             .import(n, &self.u.levels)
             .expect("expression import exhausted its representation or used an invalid child");
-        self.sync_masks();
         e
     }
-    /// Append an imported application, binder, let or projection whose
-    /// children are stored, with the metadata `import_node` computes for it.
-    /// Unlike leaves, such nodes are not shared with equal ones.
+    /// Append an imported application or binder whose children are stored,
+    /// with the metadata `import_node` computes for it. Unlike leaves, such
+    /// nodes are not shared with equal ones.
     pub fn import_compound(&mut self, n: Node) -> Expr {
         use crate::verified_scope::*;
-        self.sync_masks();
         let (a, b, binder) = match n {
-            Node::App(a, b) => (a as usize, b as usize, false),
-            Node::Lam(a, b) | Node::Pi(a, b) => (a as usize, b as usize, true),
+            Node::App(a, b) => (a, b, false),
+            Node::Lam(a, b) | Node::Pi(a, b) => (a, b, true),
             _ => unreachable!("import_compound of a leaf"),
         };
-        let s = &mut self.scope;
-        let (la, lb) = (s.loose[a], s.loose[b]);
-        let bound = if binder {
-            binder_bound(la, lb)
+        let (a, b) = (self.scope.meta[a as usize], self.scope.meta[b as usize]);
+        let mb = if binder && b.mask != ALL_VARIABLES {
+            b.mask >> 1
         } else {
-            scope_join(la, lb)
+            b.mask
         };
-        let flag = s.polymorphic[a] || s.polymorphic[b];
-        let (ma, mb) = (self.masks[a], self.masks[b]);
-        let mb = if binder && mb != ALL_VARIABLES {
-            mb >> 1
-        } else {
-            mb
+        let meta = Meta {
+            loose: if binder {
+                binder_bound(a.loose, b.loose)
+            } else {
+                scope_join(a.loose, b.loose)
+            },
+            mask: if a.mask == ALL_VARIABLES || mb == ALL_VARIABLES {
+                ALL_VARIABLES
+            } else {
+                a.mask | mb
+            },
+            // Exports have no locals.
+            free: 0,
+            polymorphic: a.polymorphic || b.polymorphic,
         };
-        let mask = if ma == ALL_VARIABLES || mb == ALL_VARIABLES {
-            ALL_VARIABLES
-        } else {
-            ma | mb
-        };
-        let e = u32::try_from(s.nodes.len()).expect("expression store exhausted");
-        s.nodes.push(n);
-        s.loose.push(bound);
-        // Exports have no locals.
-        s.free.push(0);
-        s.polymorphic.push(flag);
-        self.masks.push(mask);
-        e
+        self.scope.append(n, meta)
     }
     /// Make room for `n` more nodes.
     pub fn reserve(&mut self, n: usize) {
         self.scope.nodes.reserve(n);
-        self.scope.loose.reserve(n);
-        self.scope.free.reserve(n);
-        self.scope.polymorphic.reserve(n);
-        self.masks.reserve(n);
+        self.scope.meta.reserve(n);
     }
-    /// The loose bound variables of `e` as a bit set (`ALL_VARIABLES` when
-    /// some are 64 or beyond).
-    pub fn mask(&mut self, e: Expr) -> u64 {
-        if e as usize >= self.masks.len() {
-            self.sync_masks();
-        }
-        self.masks[e as usize]
-    }
-    /// Compute the masks of nodes appended since the last call.
-    fn sync_masks(&mut self) {
-        while self.masks.len() < self.nodes.len() {
-            let m = self.mask_of(&self.nodes[self.masks.len()]);
-            self.masks.push(m);
-        }
-    }
-    fn mask_of(&self, n: &Node) -> u64 {
-        let m = |e: &Expr| self.masks[*e as usize];
-        let union = |a: u64, b: u64| {
-            if a == ALL_VARIABLES || b == ALL_VARIABLES {
-                ALL_VARIABLES
-            } else {
-                a | b
-            }
-        };
-        let under = |a: u64| if a == ALL_VARIABLES { a } else { a >> 1 };
-        match n {
-            Node::Bound(i) if *i < 64 => 1 << i,
-            Node::Bound(_) => ALL_VARIABLES,
-            Node::App(a, b) => union(m(a), m(b)),
-            Node::Lam(a, b) | Node::Pi(a, b) => union(m(a), under(m(b))),
-            Node::Let(a, v, b) => union(union(m(a), m(v)), under(m(b))),
-            Node::Proj(_, _, a) => m(a),
-            _ => 0,
-        }
-    }
-
     pub fn same_structure(&self, a: Expr, b: Expr) -> bool {
         crate::verified_structural::same(&self.nodes, a, b)
     }
@@ -266,7 +199,7 @@ impl Terms {
         scope_adapter::single(self, e, val, depth)
     }
     pub fn abstract_free(&mut self, e: Expr, var: u32, depth: u32) -> Expr {
-        if self.free[e as usize] <= var {
+        if self.meta[e as usize].free <= var {
             return e;
         }
         scope_adapter::close(self, e, var, depth)
@@ -282,7 +215,7 @@ impl Terms {
             depth: u32,
             cache: &mut FxHashMap<(Expr, u32), Expr>,
         ) -> Expr {
-            if t.free[e as usize] <= lo {
+            if t.meta[e as usize].free <= lo {
                 return e;
             }
             if let Some(&r) = cache.get(&(e, depth)) {
@@ -324,7 +257,7 @@ impl Terms {
             us: &[Level],
             cache: &mut FxHashMap<Expr, Expr>,
         ) -> Expr {
-            if !t.polymorphic[e as usize] {
+            if !t.meta[e as usize].polymorphic {
                 return e;
             }
             if let Some(&r) = cache.get(&e) {
@@ -355,7 +288,7 @@ impl Terms {
             r
         }
         if ps.is_empty()
-            || !self.polymorphic[e as usize]
+            || !self.meta[e as usize].polymorphic
             || crate::verified_level_subst::identity(&self.u.levels, ps, us)
         {
             e
@@ -534,8 +467,8 @@ mod tests {
         let domain = terms.node(Node::Sort(0));
         let variable = terms.node(Node::Bound(u32::MAX));
         let body = terms.node(Node::Lam(domain, variable));
-        assert_eq!(terms.loose[variable as usize], u64::from(u32::MAX) + 1);
-        assert_eq!(terms.loose[body as usize], u64::from(u32::MAX));
+        assert_eq!(terms.meta[variable as usize].loose, u64::from(u32::MAX) + 1);
+        assert_eq!(terms.meta[body as usize].loose, u64::from(u32::MAX));
         let result = terms.subst_at(body, domain, u32::MAX - 1);
         let expected = terms.node(Node::Lam(domain, domain));
         assert_eq!(result, expected);

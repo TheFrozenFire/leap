@@ -596,10 +596,7 @@ pub struct Engine<'a> {
     pub t: &'a mut Terms,
     /// The frozen terms, indexed directly; later terms are read through `t`.
     nodes: &'a [Node],
-    loose: &'a [u64],
-    free: &'a [u32],
-    polymorphic: &'a [bool],
-    masks: &'a [u64],
+    meta: &'a [Meta],
     pub env: &'a Environment,
     s: &'a mut Store,
     params: &'a [Name],
@@ -642,10 +639,7 @@ impl<'a> Engine<'a> {
         Self {
             t,
             nodes: &frozen.nodes,
-            loose: &frozen.loose,
-            free: &frozen.free,
-            polymorphic: &frozen.polymorphic,
-            masks: &frozen.masks,
+            meta: &frozen.meta,
             env,
             s,
             params,
@@ -940,19 +934,18 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
     #[inline]
-    fn mask(&mut self, e: Expr) -> u64 {
-        match self.masks.get(e as usize) {
+    fn meta(&self, e: Expr) -> Meta {
+        match self.meta.get(e as usize) {
             Some(&m) => m,
-            None => self.store_mask(e),
+            None => self.t.meta[e as usize],
         }
     }
 
-    #[cold]
-    #[inline(never)]
-    fn store_mask(&mut self, e: Expr) -> u64 {
-        self.t.mask(e)
+    /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
+    #[inline]
+    fn mask(&self, e: Expr) -> u64 {
+        self.meta(e).mask
     }
 
     #[inline]
@@ -965,10 +958,7 @@ impl<'a> Engine<'a> {
 
     #[inline]
     fn loose(&self, e: Expr) -> u64 {
-        match self.loose.get(e as usize) {
-            Some(&l) => l,
-            None => self.t.loose[e as usize],
-        }
+        self.meta(e).loose
     }
 
     /// Whether `e` mentions a local; only an engine with locals evaluates
@@ -980,18 +970,12 @@ impl<'a> Engine<'a> {
 
     #[inline]
     fn free(&self, e: Expr) -> u32 {
-        match self.free.get(e as usize) {
-            Some(&f) => f,
-            None => self.t.free[e as usize],
-        }
+        self.meta(e).free
     }
 
     #[inline]
     fn polymorphic(&self, e: Expr) -> bool {
-        match self.polymorphic.get(e as usize) {
-            Some(&p) => p,
-            None => self.t.polymorphic[e as usize],
-        }
+        self.meta(e).polymorphic
     }
 
     /// The head of an application and its arguments, last to first: in
