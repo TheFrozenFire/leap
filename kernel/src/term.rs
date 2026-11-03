@@ -139,30 +139,37 @@ impl Terms {
     /// children are stored, with the metadata `import_node` computes for it.
     /// Unlike leaves, such nodes are not shared with equal ones.
     pub fn import_compound(&mut self, n: Node) -> Expr {
-        use crate::verified_metadata::max_free;
         use crate::verified_scope::*;
         self.sync_masks();
-        let s = &mut self.scope;
-        let (l, f, p) = (&s.loose, &s.free, &s.polymorphic);
-        let (bound, atoms, flag) = match n {
-            Node::App(a, b) => (
-                scope_join(l[a as usize], l[b as usize]),
-                max_free(f[a as usize], f[b as usize]),
-                p[a as usize] || p[b as usize],
-            ),
-            Node::Lam(a, b) | Node::Pi(a, b) => (
-                binder_bound(l[a as usize], l[b as usize]),
-                max_free(f[a as usize], f[b as usize]),
-                p[a as usize] || p[b as usize],
-            ),
+        let (a, b, binder) = match n {
+            Node::App(a, b) => (a as usize, b as usize, false),
+            Node::Lam(a, b) | Node::Pi(a, b) => (a as usize, b as usize, true),
             _ => unreachable!("import_compound of a leaf"),
         };
-        let mask = self.mask_of(&n);
         let s = &mut self.scope;
+        let (la, lb) = (s.loose[a], s.loose[b]);
+        let bound = if binder {
+            binder_bound(la, lb)
+        } else {
+            scope_join(la, lb)
+        };
+        let flag = s.polymorphic[a] || s.polymorphic[b];
+        let (ma, mb) = (self.masks[a], self.masks[b]);
+        let mb = if binder && mb != ALL_VARIABLES {
+            mb >> 1
+        } else {
+            mb
+        };
+        let mask = if ma == ALL_VARIABLES || mb == ALL_VARIABLES {
+            ALL_VARIABLES
+        } else {
+            ma | mb
+        };
         let e = u32::try_from(s.nodes.len()).expect("expression store exhausted");
         s.nodes.push(n);
         s.loose.push(bound);
-        s.free.push(atoms);
+        // Exports have no locals.
+        s.free.push(0);
         s.polymorphic.push(flag);
         self.masks.push(mask);
         e
