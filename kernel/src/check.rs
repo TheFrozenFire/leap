@@ -96,6 +96,34 @@ impl<'a> Checker<'a> {
         self.t.node(Node::Free(i))
     }
     pub fn bind(&mut self, vars: &[Expr], mut body: Expr, lambda: bool) -> Expr {
+        let free = |c: &Self, v: Expr| match c.t.nodes[v as usize] {
+            Node::Free(i) => i,
+            _ => unreachable!(),
+        };
+        // Consecutive locals are abstracted in one pass over the body, and
+        // each binder type over the locals before it.
+        if let (Some(&first), Some(&last)) = (vars.first(), vars.last())
+            && vars
+                .windows(2)
+                .all(|w| free(self, w[1]) == free(self, w[0]) + 1)
+        {
+            let lo = free(self, first);
+            body = self.t.abstract_range(body, lo, free(self, last));
+            for i in (lo..lo + vars.len() as u32).rev() {
+                let ty = self.locals[i as usize].0;
+                let ty = if i > lo {
+                    self.t.abstract_range(ty, lo, i - 1)
+                } else {
+                    ty
+                };
+                body = self.t.node(if lambda {
+                    Node::Lam(ty, body)
+                } else {
+                    Node::Pi(ty, body)
+                });
+            }
+            return body;
+        }
         for &v in vars.iter().rev() {
             let Node::Free(i) = self.t.nodes[v as usize] else {
                 unreachable!()

@@ -264,6 +264,51 @@ impl Terms {
         }
         scope_adapter::close(self, e, var, depth)
     }
+    /// `e` with the locals `lo..=hi` made bound variables, the last one
+    /// innermost: under `depth` binders, `Free(i)` becomes
+    /// `Bound(depth + hi - i)`.
+    pub fn abstract_range(&mut self, e: Expr, lo: u32, hi: u32) -> Expr {
+        fn go(
+            t: &mut Terms,
+            e: Expr,
+            (lo, hi): (u32, u32),
+            depth: u32,
+            cache: &mut FxHashMap<(Expr, u32), Expr>,
+        ) -> Expr {
+            if t.free[e as usize] <= lo {
+                return e;
+            }
+            if let Some(&r) = cache.get(&(e, depth)) {
+                return r;
+            }
+            let n = match t.nodes[e as usize].clone() {
+                Node::Free(i) if i <= hi => Node::Bound(depth + (hi - i)),
+                Node::App(a, b) => Node::App(
+                    go(t, a, (lo, hi), depth, cache),
+                    go(t, b, (lo, hi), depth, cache),
+                ),
+                Node::Lam(a, b) => Node::Lam(
+                    go(t, a, (lo, hi), depth, cache),
+                    go(t, b, (lo, hi), depth + 1, cache),
+                ),
+                Node::Pi(a, b) => Node::Pi(
+                    go(t, a, (lo, hi), depth, cache),
+                    go(t, b, (lo, hi), depth + 1, cache),
+                ),
+                Node::Let(a, v, b) => Node::Let(
+                    go(t, a, (lo, hi), depth, cache),
+                    go(t, v, (lo, hi), depth, cache),
+                    go(t, b, (lo, hi), depth + 1, cache),
+                ),
+                Node::Proj(n, i, a) => Node::Proj(n, i, go(t, a, (lo, hi), depth, cache)),
+                _ => return e,
+            };
+            let r = t.node(n);
+            cache.insert((e, depth), r);
+            r
+        }
+        go(self, e, (lo, hi), 0, &mut FxHashMap::default())
+    }
     pub fn instantiate_levels(&mut self, e: Expr, ps: &[Name], us: &[Level]) -> Expr {
         fn go(
             t: &mut Terms,
