@@ -2,7 +2,7 @@
 
 A Lean 4 kernel checker for lean4export NDJSON streams. It reads the export on standard input, checks every declaration, and exits 0 to accept, 1 to reject and 2 to decline. At `KERNEL_THREADS=4` it accepts all six main Arena corpora (init-prelude, init, std, cedar, cslib, con-leche) and Mathlib.
 
-On Mathlib it executes **682 G user instructions** (all threads) and peaks at **9.1 GB**; the Arena leaderboard's virtual time for that is about 1.9 minutes against the official kernel's 32.3. On an idle 8-core i7-10700, an earlier revision (`0bd12f8`, 2,358 G instructions) took 105.6 s of wall time against 2,230.7 s for the official kernel (0.047×) and 39.5 s for sokonanoda.
+On Mathlib it executes **651 G user instructions** (all threads) and peaks at **8.8 GB**; the Arena leaderboard's virtual time for that is about 1.8 minutes against the official kernel's 32.3. On an idle 8-core i7-10700, an earlier revision (`0bd12f8`, 2,358 G instructions) took 105.6 s of wall time against 2,230.7 s for the official kernel (0.047×) and 39.5 s for sokonanoda.
 
 **The whole-executable set-theoretic soundness theorem remains unproved.** Term storage, universe levels, scope operations and several helpers are verified with Verus; the evaluator and conversion engine that check declarations, and inductive validation, are not. The argument and its limits are below.
 
@@ -85,10 +85,10 @@ Instruction counts are user-mode instructions of the whole process (`perf stat -
 
 | Input | Instructions | Peak memory |
 | --- | ---: | ---: |
-| init | 30.3 G | 2.2 GB |
-| Mathlib | 682 G | 9.1 GB |
+| init | 29.4 G | 2.1 GB |
+| Mathlib | 651 G | 8.8 GB |
 
-For comparison on the same host, sokonanoda (revision `9a021b6`, built without profile-guided optimization) executes 30.4 G instructions on init and 553 G on Mathlib. Wall times on this shared host vary with its load; the idle-machine figures in the summary are for revision `0bd12f8`, before the profile-guided build, run scheduling and the hash table.
+For comparison on the same host, sokonanoda (revision `9a021b6`, built as the Arena builds it, for the native processor and profile-guided) executes 30.0 G instructions on init and 540 G on Mathlib. Wall times on this shared host vary with its load; the idle-machine figures in the summary are for revision `0bd12f8`, before the profile-guided build, run scheduling and the hash table.
 
 ## What the semantic argument would prove
 
