@@ -1,6 +1,11 @@
 //! Checked three-index cache using a primitive key with verified encoding.
 #![allow(clippy::manual_map)]
-use std::collections::HashMap;
+// Verus reasons about the standard map; the executable hashes with Fx, which
+// keeps the same map behavior.
+#[cfg(verus)]
+type CacheMap = std::collections::HashMap<u128, u32>;
+#[cfg(not(verus))]
+type CacheMap = rustc_hash::FxHashMap<u128, u32>;
 #[cfg(verus)]
 use vstd::prelude::*;
 #[cfg(verus)]
@@ -15,7 +20,7 @@ verified_fn! {
     {((a as u128)<<64) | ((b as u128)<<32) | c as u128}
 }
 verified_items! {
-    pub struct Cache {data:HashMap<u128,u32>}
+    pub struct Cache {data:CacheMap}
 }
 #[cfg(verus)]
 verus! {
@@ -28,7 +33,7 @@ verified_impl! {
     [impl Default for Cache] {
         fn default() -> (result:Self)
         [ensures result@==Map::<u128,u32>::empty(),]
-        {Self {data:HashMap::new()}}
+        {Self {data:CacheMap::default()}}
     }
 }
 verified_impl! {
@@ -56,7 +61,7 @@ verified_impl! {
         {self.data.clear();}
         pub fn release(&mut self) -> (_done:())
         [ensures final(self)@==Map::<u128,u32>::empty(),]
-        {if self.data.capacity()<=16384 {self.data.clear();} else {self.data=HashMap::new();}}
+        {if self.data.capacity()<=16384 {self.data.clear();} else {self.data=CacheMap::default();}}
     }
 }
 verified_impl! {

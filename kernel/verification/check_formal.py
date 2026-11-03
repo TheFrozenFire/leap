@@ -195,7 +195,7 @@ with tempfile.TemporaryDirectory(prefix='verus-run-',dir=ROOT/'target') as temp:
              cache_proof,1,'insert','verified_cache'),
         ('cache-no-clear',cache_body.replace('{self.data.clear();}','{}'),
              cache_proof,1,'clear','verified_cache'),
-        ('cache-no-release',cache_body.replace('{self.data=HashMap::new();}','{}'),
+        ('cache-no-release',cache_body.replace('{self.data=CacheMap::default();}','{}'),
              cache_proof,1,'release','verified_cache'),
         ('cache-unchecked-insert',cache_body,cache_proof.replace(
             'requires consistent(cache,meaning),meaning(key,result),',
