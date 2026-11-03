@@ -222,6 +222,8 @@ pub struct Store {
     /// The universe levels of values; independent of any term storage, so
     /// that a store can outlive the term snapshots it evaluated.
     u: Universes,
+    /// Whether two levels are equivalent, by ordered pair.
+    level_eqs: FxHashMap<(Level, Level), bool>,
     /// Levels imported from frozen term storage.
     imported: FxHashMap<Level, Level>,
     vals: Vec<Slot>,
@@ -281,6 +283,7 @@ impl Default for Store {
     fn default() -> Self {
         let mut store = Self {
             u: Universes::default(),
+            level_eqs: Default::default(),
             imported: Default::default(),
             vals: Default::default(),
             spines: Default::default(),
@@ -336,6 +339,7 @@ impl Store {
     pub fn clear(&mut self) {
         let Store {
             u,
+            level_eqs,
             imported,
             vals,
             spines,
@@ -380,6 +384,7 @@ impl Store {
             signatures: _,
         } = self;
         *u = Universes::default();
+        level_eqs.clear();
         imported.clear();
         vals.clear();
         spines.clear();
@@ -2425,7 +2430,7 @@ impl<'a> Engine<'a> {
             Val::Neutral(..) => {
                 let s = en.value_type(ty)?;
                 let l = en.sort_level(s)?;
-                Ok(en.s.u.level_eq(l, 0))
+                Ok(en.level_eq(l, 0))
             }
             _ => Err("type expected".into()),
         })?;
@@ -2786,7 +2791,7 @@ impl<'a> Engine<'a> {
 
     fn conv_step(&mut self, x: V, y: V) -> Result<Step> {
         match (self.val(x), self.val(y)) {
-            (Val::Sort(a), Val::Sort(b)) => return Ok(Step::Done(self.s.u.level_eq(a, b))),
+            (Val::Sort(a), Val::Sort(b)) => return Ok(Step::Done(self.level_eq(a, b))),
             (Val::Nat(a), Val::Nat(b)) => {
                 return Ok(Step::Done(
                     self.s.nats[a as usize] == self.s.nats[b as usize],
@@ -2845,15 +2850,33 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn levels_eq(&self, a: List, b: List) -> bool {
+    /// Whether levels `a` and `b` are equivalent, decided once per pair.
+    fn level_eq(&mut self, a: Level, b: Level) -> bool {
         if a == b {
             return true;
         }
-        let (x, y) = (self.levels(a), self.levels(b));
-        x.len() == y.len() && x.iter().zip(y).all(|(&u, &v)| self.s.u.level_eq(u, v))
+        let key = (a.min(b), a.max(b));
+        if let Some(&r) = self.s.level_eqs.get(&key) {
+            return r;
+        }
+        let r = self.s.u.level_eq(a, b);
+        self.s.level_eqs.insert(key, r);
+        r
     }
 
-    fn same_head(&self, x: V, y: V) -> bool {
+    fn levels_eq(&mut self, a: List, b: List) -> bool {
+        if a == b {
+            return true;
+        }
+        let n = self.levels(a).len();
+        n == self.levels(b).len()
+            && (0..n).all(|i| {
+                let (u, v) = (self.levels(a)[i], self.levels(b)[i]);
+                self.level_eq(u, v)
+            })
+    }
+
+    fn same_head(&mut self, x: V, y: V) -> bool {
         let (Val::Neutral(hx, _), Val::Neutral(hy, _)) = (self.val(x), self.val(y)) else {
             return false;
         };
@@ -2921,7 +2944,7 @@ impl<'a> Engine<'a> {
                 }
                 Ok(true)
             }
-            (Val::Sort(a), Val::Sort(b)) => Ok(self.s.u.level_eq(a, b)),
+            (Val::Sort(a), Val::Sort(b)) => Ok(self.level_eq(a, b)),
             (Val::Nat(a), Val::Nat(b)) => Ok(self.s.nats[a as usize] == self.s.nats[b as usize]),
             (Val::Lam(..), Val::Lam(..)) | (Val::Pi(..), Val::Pi(..)) => {
                 let (dx, dy) = (self.lam_domain(x)?, self.lam_domain(y)?);
@@ -3299,7 +3322,7 @@ impl<'a> Engine<'a> {
             return Ok(sig);
         }
         let level = self.type_level(t)?;
-        if self.s.u.level_eq(level, 0) {
+        if self.level_eq(level, 0) {
             sig.known |= 1 << k;
             sig.proofs |= 1 << k;
         } else if self.s.u.positive(level) {
@@ -3311,7 +3334,7 @@ impl<'a> Engine<'a> {
         }
         let dom = self.lam_domain(w)?;
         let dom_level = self.type_level(dom)?;
-        if self.s.u.level_eq(dom_level, 0) {
+        if self.level_eq(dom_level, 0) {
             sig.argument_props |= 1 << k;
         }
         let rest = self.under(dom, |en, x| {
@@ -3561,6 +3584,6 @@ impl<'a> Engine<'a> {
     /// Whether `v` reduces to `Prop`.
     pub fn is_sort_zero(&mut self, v: V) -> Result<bool> {
         let w = self.whnf(v)?;
-        Ok(matches!(self.val(w), Val::Sort(l) if self.s.u.level_eq(l, 0)))
+        Ok(matches!(self.val(w), Val::Sort(l) if self.level_eq(l, 0)))
     }
 }
