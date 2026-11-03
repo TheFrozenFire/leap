@@ -218,22 +218,11 @@ impl<'a> Exact<'a> {
     pub fn natural(&mut self) -> Option<u64> {
         let rest = &self.bytes[self.at..];
         let (n, len) = match swar_natural(rest) {
+            Some((_, 0)) => return None,
             Some(parsed) => parsed,
-            None => {
-                let (mut n, mut len) = (0u64, 0);
-                for &b in rest.iter().take(20) {
-                    let d = b.wrapping_sub(b'0');
-                    if d > 9 {
-                        break;
-                    }
-                    // Nineteen digits stay below 2^64.
-                    n = n.wrapping_mul(10).wrapping_add(u64::from(d));
-                    len += 1;
-                }
-                (n, len)
-            }
+            None => bytewise_natural(rest)?,
         };
-        if len == 0 || len > 19 || (len > 1 && rest[0] == b'0') {
+        if len > 1 && rest[0] == b'0' {
             return None;
         }
         self.at += len;
@@ -280,7 +269,26 @@ impl<'a> Exact<'a> {
     }
 }
 
+/// The leading run of 1 to 19 digits of `s`, read a byte at a time: its
+/// value and length.
+#[cold]
+fn bytewise_natural(s: &[u8]) -> Option<(u64, usize)> {
+    let (mut n, mut len) = (0u64, 0);
+    for &b in s.iter().take(20) {
+        let d = b.wrapping_sub(b'0');
+        if d > 9 {
+            break;
+        }
+        // Nineteen digits stay below 2^64.
+        n = n.wrapping_mul(10).wrapping_add(u64::from(d));
+        len += 1;
+    }
+    (1..=19).contains(&len).then_some((n, len))
+}
+
 const ZEROS: u64 = 0x3030_3030_3030_3030;
+
+const POWERS_OF_TEN: [u64; 8] = [1, 10, 100, 1_000, 10_000, 100_000, 1_000_000, 10_000_000];
 
 /// The number of leading decimal digits in the eight bytes `w - ZEROS`.
 /// A byte below `'0'` borrows from the bytes after it, which only matters
@@ -322,7 +330,7 @@ fn swar_natural(s: &[u8]) -> Option<(u64, usize)> {
         0 => Some((digits_value(w0, 8), 8)),
         8 => None,
         _ => Some((
-            digits_value(w0, 8) * 10u64.pow(r1 as u32) + digits_value(w1, r1),
+            digits_value(w0, 8) * POWERS_OF_TEN[r1] + digits_value(w1, r1),
             8 + r1,
         )),
     }

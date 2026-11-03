@@ -662,12 +662,39 @@ impl Input {
     }
     /// Check that every constant `e` mentions is declared.
     fn check_dependencies(&mut self, e: Expr) -> Result<()> {
+        let nodes = self.t.nodes.len();
+        if self.dependencies.len() < nodes {
+            self.dependencies.resize(nodes, false);
+        }
+        // An expression is marked when it is first reached: a missing
+        // constant rejects the whole export.
+        if std::mem::replace(&mut self.dependencies[e as usize], true) {
+            return Ok(());
+        }
         let mut todo = vec![e];
         while let Some(e) = todo.pop() {
-            if self.dependencies.get(e as usize).copied().unwrap_or(false) {
-                continue;
-            }
+            let mut visit = |e: Expr| {
+                if !std::mem::replace(&mut self.dependencies[e as usize], true) {
+                    todo.push(e);
+                }
+            };
             match self.t.nodes[e as usize] {
+                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+                    visit(a);
+                    visit(b);
+                }
+                Node::Let(a, b, c) => {
+                    visit(a);
+                    visit(b);
+                    visit(c);
+                }
+                Node::Proj(n, _, a) => {
+                    visit(a);
+                    self.env.get(n)?;
+                }
+                Node::Const(n, _) => {
+                    self.env.get(n)?;
+                }
                 Node::Nat(_) => self.literal_dependencies(&["Nat", "Nat.zero", "Nat.succ"])?,
                 Node::Str(_) => self.literal_dependencies(&[
                     "String",
@@ -677,28 +704,8 @@ impl Input {
                     "List.nil",
                     "List.cons",
                 ])?,
-                Node::Const(n, _) => {
-                    self.env.get(n)?;
-                }
-                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
-                    todo.push(a);
-                    todo.push(b);
-                }
-                Node::Let(a, b, c) => {
-                    todo.push(a);
-                    todo.push(b);
-                    todo.push(c);
-                }
-                Node::Proj(n, _, a) => {
-                    self.env.get(n)?;
-                    todo.push(a);
-                }
                 _ => {}
             }
-            if self.dependencies.len() <= e as usize {
-                self.dependencies.resize(e as usize + 1, false);
-            }
-            self.dependencies[e as usize] = true;
         }
         Ok(())
     }
