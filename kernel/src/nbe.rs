@@ -50,6 +50,23 @@ const PROBE_BUDGET: u32 = 2048;
 pub struct V(u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct EnvId(u32);
+/// A type along a Π telescope: a value, or a term under an environment
+/// that is evaluated only when needed.
+#[derive(Clone, Copy)]
+enum Ty {
+    Value(V),
+    Term(EnvId, Expr),
+}
+
+/// The Π at the front of a type: a Π term under an environment, a Π value
+/// with its environment and body, or a lambda's type.
+#[derive(Clone, Copy)]
+enum Pi {
+    Term(EnvId, Expr, Expr),
+    Closure(V, EnvId, Expr),
+    Value(V),
+}
+
 /// An interned universe argument list.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct List(u32);
@@ -1398,6 +1415,54 @@ impl<'a> Engine<'a> {
         matches!(self.val(v), Val::Pi(..) | Val::LamType(..))
     }
 
+    /// A type as a value, evaluating it if it is still a term.
+    fn ty_value(&mut self, t: Ty) -> Result<V> {
+        match t {
+            Ty::Value(v) => Ok(v),
+            Ty::Term(env, e) => self.eval(env, e),
+        }
+    }
+
+    /// The Π at the front of a type: syntactically when the type is a Π
+    /// term, otherwise its weak head normal form.
+    fn ty_pi(&mut self, t: Ty) -> Result<Pi> {
+        if let Ty::Term(env, e) = t
+            && let Node::Pi(d, b) = *self.node(e)
+        {
+            return Ok(Pi::Term(env, d, b));
+        }
+        let v = self.ty_value(t)?;
+        let p = self.whnf(v)?;
+        match self.val(p) {
+            Val::Pi(_, env, b) => Ok(Pi::Closure(p, env, b)),
+            Val::LamType(..) => Ok(Pi::Value(p)),
+            _ => Err("function type expected".into()),
+        }
+    }
+
+    fn pi_domain(&mut self, pi: Pi) -> Result<V> {
+        match pi {
+            Pi::Term(env, d, _) => self.eval(env, d),
+            Pi::Closure(p, ..) | Pi::Value(p) => self.lam_domain(p),
+        }
+    }
+
+    /// Whether the codomain mentions the bound variable.
+    fn pi_uses_binder(&mut self, pi: Pi) -> bool {
+        match pi {
+            Pi::Term(_, _, b) | Pi::Closure(_, _, b) => self.mask(b) & 1 != 0,
+            Pi::Value(p) => !self.binds_unused(p),
+        }
+    }
+
+    /// The codomain at argument `a`.
+    fn pi_apply(&mut self, pi: Pi, a: V) -> Result<Ty> {
+        match pi {
+            Pi::Term(env, _, b) | Pi::Closure(_, env, b) => Ok(Ty::Term(self.extend(env, a), b)),
+            Pi::Value(p) => self.instantiate(p, a).map(Ty::Value),
+        }
+    }
+
     /// Instantiate a Pi (or a lambda's type) with argument `a`.
     fn instantiate(&mut self, p: V, a: V) -> Result<V> {
         match self.val(p) {
@@ -2105,39 +2170,38 @@ impl<'a> Engine<'a> {
     /// The type of a neutral, walking its spine; with `check`, every argument's
     /// type is fully inferred and compared with the domain it meets.
     fn spine_type(&mut self, h: Head, sp: u32, check: bool) -> Result<V> {
-        let mut t = if check {
+        let t = if check {
             self.checked_head_type(h)?
         } else {
             self.head_type(h)?
         };
         // The prefix of the spine, needed only to type projections.
         let mut cur = self.has_projections(sp).then(|| self.head_value(h));
+        let mut ty = Ty::Value(t);
         for e in self.elims(sp) {
             match e {
                 Elim::App(a) => {
-                    let p = self.whnf(t)?;
-                    if !self.is_pi(p) {
-                        return Err("function type expected".into());
-                    }
+                    let pi = self.ty_pi(ty)?;
                     if check {
-                        let dom = self.lam_domain(p)?;
+                        let dom = self.pi_domain(pi)?;
                         let at = self.checked_type(a)?;
                         if !self.conv_types(dom, at)? {
                             return Err("application type mismatch".into());
                         }
                     }
-                    t = self.instantiate(p, a)?;
+                    ty = self.pi_apply(pi, a)?;
                 }
                 Elim::Proj(n, i) => {
                     let s = cur.expect("a spine with projections has its prefix");
-                    t = self.projection_type(s, t, n, i, check)?;
+                    let t = self.ty_value(ty)?;
+                    ty = Ty::Value(self.projection_type(s, t, n, i, check)?);
                 }
             }
             if let Some(c) = cur {
                 cur = Some(self.neutral_app(c, e));
             }
         }
-        Ok(t)
+        self.ty_value(ty)
     }
 
     fn checked_head_type(&mut self, h: Head) -> Result<V> {
@@ -2299,34 +2363,30 @@ impl<'a> Engine<'a> {
             return Err("invalid structure projection".into());
         }
         let prop = check && self.is_prop_type(st)?;
-        let mut ty = self.const_type(ctors[0], ls)?;
+        let invalid = |_| Error::from("invalid structure projection");
+        let mut ty = Ty::Value(self.const_type(ctors[0], ls)?);
         let type_args = self.args(sp);
         for &a in &type_args[..params] {
-            let p = self.whnf(ty)?;
-            if !self.is_pi(p) {
-                return Err("invalid structure projection".into());
-            }
-            ty = self.instantiate(p, a)?;
+            let pi = self.ty_pi(ty).map_err(invalid)?;
+            ty = self.pi_apply(pi, a)?;
         }
         for f in 0..i {
-            let p = self.whnf(ty)?;
-            if !self.is_pi(p) {
-                return Err("invalid structure projection".into());
-            }
-            if prop && self.depends_on_binder(p) {
-                let dom = self.lam_domain(p)?;
-                if !self.is_prop_type(dom)? {
-                    return Err("projection depends on data in Prop".into());
+            let pi = self.ty_pi(ty).map_err(invalid)?;
+            let field = if self.pi_uses_binder(pi) {
+                if prop {
+                    let dom = self.pi_domain(pi)?;
+                    if !self.is_prop_type(dom)? {
+                        return Err("projection depends on data in Prop".into());
+                    }
                 }
-            }
-            let field = self.project(s, n, f)?;
-            ty = self.instantiate(p, field)?;
+                self.project(s, n, f)?
+            } else {
+                UNUSED
+            };
+            ty = self.pi_apply(pi, field)?;
         }
-        let p = self.whnf(ty)?;
-        if !self.is_pi(p) {
-            return Err("invalid structure projection".into());
-        }
-        let r = self.lam_domain(p)?;
+        let pi = self.ty_pi(ty).map_err(invalid)?;
+        let r = self.pi_domain(pi)?;
         if prop && !self.is_prop_type(r)? {
             return Err("data projection out of Prop".into());
         }
@@ -2339,14 +2399,6 @@ impl<'a> Engine<'a> {
         match self.val(p) {
             Val::Pi(_, _, body) | Val::LamType(_, _, body) => self.mask(body) & 1 == 0,
             _ => false,
-        }
-    }
-
-    /// Whether a Pi's codomain may mention its bound variable.
-    fn depends_on_binder(&self, p: V) -> bool {
-        match self.val(p) {
-            Val::Pi(_, _, body) => self.loose(body) > 0,
-            _ => true,
         }
     }
 
@@ -2449,59 +2501,21 @@ impl<'a> Engine<'a> {
         match *self.node(e) {
             Node::App(..) => {
                 let (head, args) = self.spine_of(e);
-                let mut t = self.infer(check, env, head)?;
-                // While the function's type is a syntactic Pi telescope, its
-                // instances are the telescope's terms under environments
-                // extended by the arguments, evaluated only where needed.
-                let mut telescope: Option<(EnvId, Expr)> = None;
+                let mut t = Ty::Value(self.infer(check, env, head)?);
                 for &a in args.iter() {
-                    let (dom, codomain) = match telescope {
-                        Some((tenv, body)) if let Node::Pi(d, b) = *self.node(body) => {
-                            let dom = if check { Some(self.eval(tenv, d)?) } else { None };
-                            (dom, (tenv, b))
-                        }
-                        _ => {
-                            if let Some((tenv, body)) = telescope.take() {
-                                t = self.eval(tenv, body)?;
-                            }
-                            let p = self.whnf(t)?;
-                            if !self.is_pi(p) {
-                                return Err("function type expected".into());
-                            }
-                            let dom = if check { Some(self.lam_domain(p)?) } else { None };
-                            match self.val(p) {
-                                Val::Pi(_, penv, body) => (dom, (penv, body)),
-                                Val::LamType(..) => {
-                                    if let Some(dom) = dom {
-                                        self.check_argument(e, env, a, dom)?;
-                                    }
-                                    let av = if self.binds_unused(p) {
-                                        UNUSED
-                                    } else {
-                                        self.eval(env, a)?
-                                    };
-                                    t = self.instantiate(p, av)?;
-                                    continue;
-                                }
-                                _ => unreachable!("instantiating a non-Pi"),
-                            }
-                        }
-                    };
-                    if let Some(dom) = dom {
+                    let pi = self.ty_pi(t)?;
+                    if check {
+                        let dom = self.pi_domain(pi)?;
                         self.check_argument(e, env, a, dom)?;
                     }
-                    let (tenv, body) = codomain;
-                    let av = if self.mask(body) & 1 == 0 {
-                        UNUSED
-                    } else {
+                    let av = if self.pi_uses_binder(pi) {
                         self.eval(env, a)?
+                    } else {
+                        UNUSED
                     };
-                    telescope = Some((self.extend(tenv, av), body));
+                    t = self.pi_apply(pi, av)?;
                 }
-                if let Some((tenv, body)) = telescope {
-                    t = self.eval(tenv, body)?;
-                }
-                Ok(t)
+                self.ty_value(t)
             }
             Node::Lam(dom, body) => {
                 if check {
