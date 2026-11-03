@@ -16,6 +16,7 @@ The idea space for an alternative Lean toolchain stack: better performance and f
 | --- | --- |
 | [`refs/`](refs) | one page per paper, project or system: what it claims, what we verified, what it means for leap |
 | [`ideas/`](ideas) | one page per idea: which goals it serves, how it could work, open questions |
+| [`discussion/`](discussion) | repository-local threads for proposal feedback and experiment coordination |
 | [`bench/`](bench) | shared real-world workloads and the measurements every speed claim is judged against |
 | [`protos/`](protos) | prototypes, each ending in a measured result or a recorded dead end |
 

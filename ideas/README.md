@@ -9,6 +9,11 @@ One page per idea, named `<short-name>.md`. Each page has:
 
 ## Index
 
+- [Faster `decide`](faster-decide.md)
+- [Look up checked work in dean before compiling locally](dean-lookup.md)
+- [Faster compilation and the development loop](faster-compilation.md)
 - [Content-addressed declaration store](content-addressed-store.md)
 - [Checking without a small kernel](beyond-the-kernel.md)
 - [zk proofs of kernel checking](zk-kernel.md)
+
+Questions, counterproposals and experiment coordination live in [`discussion/`](../discussion/README.md), with a thread linked from each new design.
