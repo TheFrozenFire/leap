@@ -2,7 +2,7 @@
 
 ## Goals
 
-1 (fast building and checking), 4 (tooling). Status: proposal; no implementation or speed measurements yet. [Discussion](../discussion/skip-local-type-checking.md).
+1 (fast building and checking), 4 (tooling). Status: [first CLI experiment measured](../protos/skip-local-type-checking/README.md); editor, build isolation and remote checking remain proposed work. [Discussion](../discussion/skip-local-type-checking.md).
 
 ## Sketch
 
@@ -32,4 +32,4 @@ This is a scheduling and workflow proposal. The expected local saving is bounded
 | Can unchecked outputs contaminate validation? | Build an unchecked dependency, then validate its importer. Verify that the final workflow rebuilds or replays the dependency rather than trusting its `.olean`. |
 | Does remote checking keep up? | Submit a sequence of edits and measure queueing, transport, stale-result handling, feedback latency and time to the final checked revision. |
 
-First deliverable: `protos/skip-local-type-checking/` with normal, deferred and remote-checking comparisons, exact check boundaries, isolated artifacts, and a demonstrated final rejection of an invalid candidate. This path is a suggested experiment, not an existing prototype.
+The [first prototype](../protos/skip-local-type-checking/README.md) measures normal versus skipped CLI checking on synthetic workloads. Ordinary theorem latency barely changed; computation-heavy cases improved substantially. It also confirms that `decide +kernel` can accept a false goal when checking is skipped, and a normal importer can trust an unchecked false proof. A normal source recheck rejects the invalid candidate. Deferred/remote workflows and isolation of a real project's build artifacts still need experiments.
