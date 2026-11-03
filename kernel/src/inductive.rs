@@ -202,18 +202,11 @@ fn rec_arg(
     Ok(ind_app(ck, e, inds, params, levels).map(|(i, is)| (i, is, xs)))
 }
 fn ctor_fields(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Result<(Vec<Expr>, Expr)> {
-    let mut ty = c.d.ty;
-    for &p in params {
-        let (_, b) = ck.pi(ty)?;
-        ty = ck.t.subst(b, p);
+    let (ps, ty) = ck.telescope(c.d.ty, |_, i, _| Ok(params.get(i).copied()))?;
+    if ps.len() < params.len() {
+        return Err("constructor has fewer parameters than its inductive".into());
     }
-    let mut fields = Vec::new();
-    while let Node::Pi(a, b) = ck.t.nodes[ty as usize] {
-        let x = ck.local(a, None);
-        fields.push(x);
-        ty = ck.t.subst(b, x);
-    }
-    Ok((fields, ty))
+    ck.telescope(ty, |ck, _, a| Ok(Some(ck.local(a, None))))
 }
 pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     let mut inds = Vec::new();
@@ -445,31 +438,27 @@ fn generate(
     for c in ctors {
         let ct = ck.infer(c.d.ty, true)?;
         ck.sort(ct)?;
-        let mut ty = c.d.ty;
-        let mut count = 0;
-        while let Node::Pi(a, b) = ck.t.nodes[ty as usize] {
-            let x = if count < np {
+        let (values, ty) = ck.telescope(c.d.ty, |ck, count, a| {
+            if count < np {
                 let p = params[count];
                 let pt = ck.infer(p, false)?;
                 if !ck.defeq(a, pt)? {
                     return Err("constructor parameter type mismatch".into());
                 }
-                p
-            } else {
-                let at = ck.infer(a, false)?;
-                let u = ck.sort(at)?;
-                if !ck.t.level_eq(result, 0) && !ck.t.level_le(u, result) {
-                    return Err("constructor field universe too large".into());
-                }
-                positive(&mut ck, a, inds, &params, &levels)?;
-                if matches!(ck.t.nodes[a as usize], Node::Pi(..)) && has_occ(ck.t, a, &names) {
-                    reflexive = true;
-                }
-                ck.local(a, None)
-            };
-            ty = ck.t.subst(b, x);
-            count += 1;
-        }
+                return Ok(Some(p));
+            }
+            let at = ck.infer(a, false)?;
+            let u = ck.sort(at)?;
+            if !ck.t.level_eq(result, 0) && !ck.t.level_le(u, result) {
+                return Err("constructor field universe too large".into());
+            }
+            positive(ck, a, inds, &params, &levels)?;
+            if matches!(ck.t.nodes[a as usize], Node::Pi(..)) && has_occ(ck.t, a, &names) {
+                reflexive = true;
+            }
+            Ok(Some(ck.local(a, None)))
+        })?;
+        let count = values.len();
         let Some((idx, _)) = ind_app(&mut ck, ty, inds, &params, &levels) else {
             return Err("invalid constructor result".into());
         };
@@ -696,21 +685,17 @@ fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
         let mut ck = Checker::new(&mut input.t, &input.env, d.params.clone());
         let dt = ck.infer(d.ty, true)?;
         ck.sort(dt)?;
-        let mut ty = d.ty;
-        let mut prefix = Vec::new();
-        for _ in 0..params + motives + minors {
-            let (a, b) = ck.pi(ty)?;
-            let x = ck.local(a, None);
-            prefix.push(x);
-            ty = ck.t.subst(b, x);
+        let leading = params + motives + minors + indices;
+        let (mut prefix, rest) =
+            ck.telescope(
+                d.ty,
+                |ck, i, a| Ok((i < leading).then(|| ck.local(a, None))),
+            )?;
+        if prefix.len() < leading {
+            return Err("recursor type has fewer binders than its arguments".into());
         }
-        let mut major_ty = ty;
-        for _ in 0..*indices {
-            let (a, b) = ck.pi(major_ty)?;
-            let x = ck.local(a, None);
-            major_ty = ck.t.subst(b, x);
-        }
-        let (major_ty, _) = ck.pi(major_ty)?;
+        prefix.truncate(params + motives + minors);
+        let (major_ty, _) = ck.pi(rest)?;
         let (major_fn, major_args) = ck.t.spine(major_ty);
         let Node::Const(major_name, cls) = ck.t.nodes[major_fn as usize].clone() else {
             return Err("recursor major is not inductive".into());
@@ -728,20 +713,20 @@ fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
             if induct != major_name || major_args.len() < ctor_params {
                 return Err("computation rule constructor belongs to another inductive".into());
             }
-            let mut cty = ck.t.instantiate_levels(ctor.ty, &ctor.params, &cls);
-            for &p in &major_args[..ctor_params] {
-                let (_, b) = ck.pi(cty)?;
-                cty = ck.t.subst(b, p);
+            let cty = ck.t.instantiate_levels(ctor.ty, &ctor.params, &cls);
+            let (ps, mut cty) =
+                ck.telescope(cty, |_, i, _| Ok(major_args[..ctor_params].get(i).copied()))?;
+            if ps.len() < ctor_params {
+                return Err("constructor has fewer parameters than its inductive".into());
             }
             let mut fields = Vec::new();
             loop {
-                cty = ck.whnf(cty)?;
-                let Node::Pi(a, b) = ck.t.nodes[cty as usize] else {
+                let (fs, rest) = ck.telescope(cty, |ck, _, a| Ok(Some(ck.local(a, None))))?;
+                fields.extend(fs);
+                cty = ck.whnf(rest)?;
+                if !matches!(ck.t.nodes[cty as usize], Node::Pi(..)) {
                     break;
-                };
-                let x = ck.local(a, None);
-                fields.push(x);
-                cty = ck.t.subst(b, x);
+                }
             }
             let (_, retargs) = ck.t.spine(cty);
             if retargs.len() < ctor_params {

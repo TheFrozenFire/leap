@@ -138,6 +138,28 @@ impl<'a> Checker<'a> {
         }
         body
     }
+    /// Walk the Π binders of `e` while `next` gives a value for each: it
+    /// gets the binder's position and its domain with the earlier binders
+    /// replaced by their values. The values, and the rest of `e` with them
+    /// replaced. Each part of `e` is instantiated once.
+    pub fn telescope(
+        &mut self,
+        e: Expr,
+        mut next: impl FnMut(&mut Self, usize, Expr) -> Result<Option<Expr>>,
+    ) -> Result<(Vec<Expr>, Expr)> {
+        let mut values = Vec::new();
+        let mut body = e;
+        while let Node::Pi(a, b) = self.t.nodes[body as usize] {
+            let domain = self.t.subst_many(a, &values);
+            let Some(v) = next(self, values.len(), domain)? else {
+                break;
+            };
+            values.push(v);
+            body = b;
+        }
+        let rest = self.t.subst_many(body, &values);
+        Ok((values, rest))
+    }
     pub fn sort(&mut self, e: Expr) -> Result<Level> {
         let mut en = self.engine();
         let v = en.eval_term(e)?;
