@@ -211,6 +211,8 @@ struct LocalInfo {
     index: u32,
     ty: V,
     value: Option<Expr>,
+    /// The local as a value.
+    head: V,
 }
 
 /// Values and every cache over them. A store serves many declarations, also
@@ -247,7 +249,11 @@ pub struct Store {
     sorts: FxHashMap<Level, V>,
     extended: Table<EnvId>,
     subst_ids: FxHashMap<(Name, List), u32>,
-    local_ids: FxHashMap<(u32, Expr, Option<Expr>), V>,
+    /// Locals by local context, index, type and value.
+    local_ids: FxHashMap<(u32, u32, Expr, Option<Expr>), V>,
+    /// The local context in force: locals of different contexts are
+    /// different values, whatever their indices.
+    context: u32,
     literals: FxHashMap<Expr, V>,
     subst_levels: FxHashMap<(u32, Level), Level>,
     subst_lists: FxHashMap<(u32, List), List>,
@@ -305,6 +311,7 @@ impl Default for Store {
             extended: Default::default(),
             subst_ids: Default::default(),
             local_ids: Default::default(),
+            context: 0,
             literals: Default::default(),
             subst_levels: Default::default(),
             subst_lists: Default::default(),
@@ -361,6 +368,7 @@ impl Store {
             extended,
             subst_ids,
             local_ids,
+            context,
             literals,
             subst_levels,
             subst_lists,
@@ -406,6 +414,7 @@ impl Store {
         extended.clear();
         subst_ids.clear();
         local_ids.clear();
+        *context = 0;
         literals.clear();
         subst_levels.clear();
         subst_lists.clear();
@@ -457,6 +466,11 @@ impl Store {
     }
 
     /// The bytes the store's table entries occupy.
+    /// Start a local context whose locals are new values.
+    pub fn new_local_context(&mut self) {
+        self.context += 1;
+    }
+
     pub fn size(&self) -> usize {
         fn vec<T>(v: &Vec<T>) -> usize {
             v.len() * std::mem::size_of::<T>()
@@ -874,11 +888,7 @@ impl<'a> Engine<'a> {
     fn head_value(&mut self, h: Head) -> V {
         match h {
             Head::Var(level, ty) => self.fresh(level, ty),
-            Head::Local(id) => {
-                let info = &self.s.locals[id as usize];
-                let key = (info.index, self.locals[info.index as usize].0, info.value);
-                self.s.local_ids[&key]
-            }
+            Head::Local(id) => self.s.locals[id as usize].head,
             Head::Const(n, l, _) => self.constant(n, l),
         }
     }
@@ -1336,20 +1346,20 @@ impl<'a> Engine<'a> {
             .locals
             .get(i as usize)
             .ok_or_else(|| Error::from("unknown local"))?;
-        if let Some(&v) = self.s.local_ids.get(&(i, ty, value)) {
+        let key = (self.s.context, i, ty, value);
+        if let Some(&v) = self.s.local_ids.get(&key) {
             return Ok(v);
         }
         let ty = self.eval(ROOT, ty)?;
         let id = id(self.s.locals.len());
+        let v = self.push(Val::Neutral(Head::Local(id), 0));
         self.s.locals.push(LocalInfo {
             index: i,
             ty,
             value,
+            head: v,
         });
-        let v = self.push(Val::Neutral(Head::Local(id), 0));
-        self.s
-            .local_ids
-            .insert((i, self.locals[i as usize].0, value), v);
+        self.s.local_ids.insert(key, v);
         Ok(v)
     }
 

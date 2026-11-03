@@ -117,6 +117,9 @@ pub struct Input {
     pending: Vec<std::thread::JoinHandle<(Result<()>, Store)>>,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
+    /// The value store of the term-level checks of one inductive or
+    /// quotient declaration.
+    pub checks: Store,
     dependencies: Vec<bool>,
 }
 pub fn number(v: &Value) -> Result<u64> {
@@ -162,6 +165,7 @@ impl Input {
             jobs: Vec::new(),
             pending: Vec::new(),
             stores: Vec::new(),
+            checks: Store::default(),
             dependencies: Vec::new(),
         }
     }
@@ -563,11 +567,9 @@ impl Input {
     /// checking.
     fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
         if self.env.decls.contains_key(&d.name) {
-            return Err(format!(
-                "duplicate declaration {}",
-                self.env.names[d.name as usize]
-            )
-            .into());
+            return Err(
+                format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
+            );
         }
         if d.unsafe_ || d.partial {
             return Err("unsafe or partial declaration".into());
@@ -878,7 +880,9 @@ mod tests {
                     assert_eq!(len, line.len());
                     fast_lines += 1;
                 }
-                None => fast.commit(crate::ingest::decode(&mut doc, line).unwrap()).unwrap(),
+                None => fast
+                    .commit(crate::ingest::decode(&mut doc, line).unwrap())
+                    .unwrap(),
             }
             general
                 .commit(crate::ingest::decode(&mut doc, line).unwrap())
@@ -897,7 +901,11 @@ mod tests {
         }
         assert_eq!(fast.exprs.dense, general.exprs.dense);
         assert_eq!(fast.names.dense, general.names.dense);
-        let names = |i: &Input| (0..i.env.names.len()).map(|k| i.env.names[k].clone()).collect::<Vec<_>>();
+        let names = |i: &Input| {
+            (0..i.env.names.len())
+                .map(|k| i.env.names[k].clone())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(names(&fast), names(&general));
         for other in [
             r#"{"app":{"arg":1, "fn":3},"ie":9}"#,

@@ -42,11 +42,19 @@ pub struct Checker<'a> {
     pub unsafe_: bool,
     pub partial: bool,
     pub locals: Vec<(Expr, Option<Expr>)>,
-    store: Store,
+    store: &'a mut Store,
     frozen: Frozen,
 }
 impl<'a> Checker<'a> {
-    pub fn new(t: &'a mut Terms, env: &'a Environment, params: Vec<Name>) -> Self {
+    /// A checker with no locals, keeping its values in `store`, which may
+    /// hold values of earlier checkers over the same terms.
+    pub fn new(
+        t: &'a mut Terms,
+        env: &'a Environment,
+        store: &'a mut Store,
+        params: Vec<Name>,
+    ) -> Self {
+        store.new_local_context();
         Self {
             t,
             env,
@@ -54,7 +62,7 @@ impl<'a> Checker<'a> {
             unsafe_: false,
             partial: false,
             locals: Vec::new(),
-            store: Store::default(),
+            store,
             frozen: Frozen::default(),
         }
     }
@@ -63,7 +71,7 @@ impl<'a> Checker<'a> {
             self.t,
             &self.frozen,
             self.env,
-            &mut self.store,
+            &mut *self.store,
             &self.params,
             &self.locals,
             self.unsafe_,
@@ -316,7 +324,8 @@ mod tests {
         let proposition = t.app(prop_family, z);
         let data_type = t.app(data_family, z);
         let overapplied = t.app(proposition, z);
-        let mut checker = Checker::new(&mut t, &env, vec![]);
+        let mut store = crate::nbe::Store::default();
+        let mut checker = Checker::new(&mut t, &env, &mut store, vec![]);
         assert!(!checker.is_prop(prop_family).unwrap());
         assert!(checker.is_prop(proposition).unwrap());
         assert!(!checker.is_prop(data_type).unwrap());
@@ -371,7 +380,8 @@ mod tests {
         .unwrap();
         let h = axiom(&mut env, "h", both_expr);
         let h = t.constant(h, &[]);
-        let mut ck = Checker::new(&mut t, &env, vec![]);
+        let mut store = crate::nbe::Store::default();
+        let mut ck = Checker::new(&mut t, &env, &mut store, vec![]);
         let motive_type = ck.t.node(Node::Pi(both_expr, type_));
         let motive = ck.local(motive_type, None);
         let x = ck.local(p, None);
@@ -414,7 +424,8 @@ mod tests {
         let minor = t.node(Node::Lam(p, tail));
         let rf = t.constant(rec, &[]);
         let call = t.apps(rf, &[motive, minor, h]);
-        let mut ck = Checker::new(&mut t, &env, vec![]);
+        let mut store = crate::nbe::Store::default();
+        let mut ck = Checker::new(&mut t, &env, &mut store, vec![]);
         let ty = ck.infer(call, true).unwrap();
         assert!(ck.defeq(ty, nat).unwrap());
         assert!(ck.defeq(call, zero).unwrap());
@@ -435,7 +446,8 @@ mod tests {
         let g = axiom(&mut env, "g", function_type);
         let g = terms.constant(g, &[]);
         let lambda = terms.node(Node::Lam(p, h));
-        let mut checker = Checker::new(&mut terms, &env, vec![]);
+        let mut store = crate::nbe::Store::default();
+        let mut checker = Checker::new(&mut terms, &env, &mut store, vec![]);
         checker.infer(lambda, true).unwrap();
         assert!(!checker.defeq(lambda, g).unwrap());
     }

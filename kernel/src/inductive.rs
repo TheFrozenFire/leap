@@ -1,6 +1,7 @@
 use crate::{
     check::{Checker, Result},
     env::*,
+    nbe::Store,
     parse::*,
     term::*,
 };
@@ -209,6 +210,10 @@ fn ctor_fields(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Result<(Vec<E
     ck.telescope(ty, |ck, _, a| Ok(Some(ck.local(a, None))))
 }
 pub fn add(input: &mut Input, v: &Value) -> Result<()> {
+    // The declaration's checks share values over its terms, which the
+    // committer reclaims after it, and over constants, which the nested
+    // auxiliaries of another declaration may name differently.
+    input.checks = Store::default();
     let mut inds = Vec::new();
     for i in array(field(v, "types")?)? {
         let d = input.base_decl(i, Kind::Axiom)?;
@@ -362,7 +367,7 @@ fn generate(
         .map(|&n| input.t.level(Univ::Param(n)))
         .collect::<Vec<_>>();
     // Type formers are checked before putting any member of the group in scope.
-    let mut ck = Checker::new(&mut input.t, &input.env, ps.clone());
+    let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
     let mut params = Vec::new();
     let mut result = 0;
     for (idx, i) in inds.iter().enumerate() {
@@ -432,7 +437,7 @@ fn generate(
         };
         input.env.insert(d)?;
     }
-    let mut ck = Checker::new(&mut input.t, &input.env, ps.clone());
+    let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
     ck.locals = saved_locals;
     let mut reflexive = false;
     for c in ctors {
@@ -481,7 +486,7 @@ fn generate(
         };
         input.env.insert(d)?;
     }
-    let mut ck = Checker::new(&mut input.t, &input.env, ps.clone());
+    let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
     ck.locals = saved_locals;
     let mut only_prop = !ck.t.positive(result);
     if only_prop && inds.len() == 1 {
@@ -520,7 +525,7 @@ fn generate(
         .iter()
         .map(|&n| input.t.level(Univ::Param(n)))
         .collect::<Vec<_>>();
-    let mut ck = Checker::new(&mut input.t, &input.env, recps.clone());
+    let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, recps.clone());
     // Recreate the global parameters in this fresh local context.
     let mut params = Vec::new();
     let mut ty = inds[0].d.ty;
@@ -682,7 +687,12 @@ fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
             .iter()
             .map(|&p| input.t.level(Univ::Param(p)))
             .collect::<Vec<_>>();
-        let mut ck = Checker::new(&mut input.t, &input.env, d.params.clone());
+        let mut ck = Checker::new(
+            &mut input.t,
+            &input.env,
+            &mut input.checks,
+            d.params.clone(),
+        );
         let dt = ck.infer(d.ty, true)?;
         ck.sort(dt)?;
         let leading = params + motives + minors + indices;
@@ -820,7 +830,12 @@ fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Nam
         if ty_same && rules_same.iter().all(|&same| same) {
             continue;
         }
-        let mut ck = Checker::new(&mut input.t, &input.env, expected.params.clone());
+        let mut ck = Checker::new(
+            &mut input.t,
+            &input.env,
+            &mut input.checks,
+            expected.params.clone(),
+        );
         if !ty_same {
             let at = ck.infer(actual_ty, true)?;
             ck.sort(at)?;
@@ -874,7 +889,7 @@ struct Nested {
 }
 impl Nested {
     fn bind(&self, input: &mut Input, e: Expr, lambda: bool) -> Expr {
-        let mut ck = Checker::new(&mut input.t, &input.env, self.ps.clone());
+        let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, self.ps.clone());
         ck.locals = self.locals.clone();
         ck.bind(&self.params, e, lambda)
     }
@@ -1133,7 +1148,7 @@ fn generate_nested(
         .iter()
         .map(|&n| input.t.level(Univ::Param(n)))
         .collect::<Vec<_>>();
-    let mut ck = Checker::new(&mut input.t, &input.env, ps.clone());
+    let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
     let mut params = Vec::new();
     let mut ty = inds[0].d.ty;
     for _ in 0..np {
@@ -1256,6 +1271,8 @@ fn generate_nested(
         });
     }
     input.env.decls = original;
+    // The group's recursors are declared again, with their own types.
+    input.checks = Store::default();
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     for i in inds {
         let mut d = i.d.clone();
@@ -1280,14 +1297,24 @@ fn generate_nested(
     for d in &restored {
         input.env.insert(d.clone())?;
     }
-    let mut ck = Checker::new(&mut input.t, &input.env, inds[0].d.params.clone());
+    let mut ck = Checker::new(
+        &mut input.t,
+        &input.env,
+        &mut input.checks,
+        inds[0].d.params.clone(),
+    );
     for c in ctors {
         let ct = ck.infer(c.d.ty, true)?;
         ck.sort(ct)?;
     }
     drop(ck);
     for d in &restored {
-        let mut ck = Checker::new(&mut input.t, &input.env, d.params.clone());
+        let mut ck = Checker::new(
+            &mut input.t,
+            &input.env,
+            &mut input.checks,
+            d.params.clone(),
+        );
         let dt = ck.infer(d.ty, true)?;
         ck.sort(dt)?;
         if let Kind::Recursor { rules, .. } = &d.kind {

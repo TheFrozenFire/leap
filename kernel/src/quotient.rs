@@ -6,6 +6,7 @@ use crate::{
 };
 use serde_json::Value;
 pub fn add(input: &mut Input, v: &Value) -> Result<()> {
+    input.checks = crate::nbe::Store::default();
     let kind = string(field(v, "kind")?)?;
     let d = input.base_decl(v, Kind::Quot(kind.into()))?;
     let expected = match kind {
@@ -47,7 +48,12 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     }
     let eq_ctor = input.env.get(ctors[0])?;
     let eu = input.t.level(Univ::Param(eq_info.params[0]));
-    let mut eqcheck = Checker::new(&mut input.t, &input.env, eq_info.params.clone());
+    let mut eqcheck = Checker::new(
+        &mut input.t,
+        &input.env,
+        &mut input.checks,
+        eq_info.params.clone(),
+    );
     let sort = eqcheck.t.node(Node::Sort(eu));
     let prop = eqcheck.t.node(Node::Sort(0));
     let a = eqcheck.local(sort, None);
@@ -67,7 +73,12 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
         return Err("quotient package Eq constructor type mismatch".into());
     }
     drop(eqcheck);
-    let mut ck = Checker::new(&mut input.t, &input.env, d.params.clone());
+    let mut ck = Checker::new(
+        &mut input.t,
+        &input.env,
+        &mut input.checks,
+        d.params.clone(),
+    );
     let su = ck.t.node(Node::Sort(u));
     let prop = ck.t.node(Node::Sort(0));
     let alpha = ck.local(su, None);

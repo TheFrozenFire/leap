@@ -98,7 +98,8 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
         0
     };
     let one = t.succ(0);
-    let mut ck = Checker::new(t, env, d.params.clone());
+    let mut store = crate::nbe::Store::default();
+    let mut ck = Checker::new(t, env, &mut store, d.params.clone());
     let prop = ck.t.node(Node::Sort(0));
     let type_ = ck.t.node(Node::Sort(one));
     let sort_u = ck.t.node(Node::Sort(u));
