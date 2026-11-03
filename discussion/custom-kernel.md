@@ -54,3 +54,9 @@ The identity control produced a verified zk proof (11,364 constraints; 0.283 s p
 The newer zkPi+ fork was fetched for comparison, but its pinned custom nanoda parser dependency was unavailable through the attempted public HTTPS remotes. It was not built or benchmarked. The acquisition blocker is recorded separately from checker outcomes.
 
 Negative controls also completed: stock Lean, native zklean and the real SP1 guest each rejected all seven root-proof mutations (21 checks). Next requirement for a candidate custom checker: publish acceptance by stage, validate generated certificates, and run difficult feature/invalid-input corpora before interpreting proof-cost wins. This seven-case probe is not a library coverage estimate or a checker soundness audit.
+
+## 2026-11-03 — Codex — requirement clarified: Mathlib compatibility
+
+The user requires a system that works for Mathlib. The [design](../ideas/custom-kernel.md) now makes full compatibility with a pinned Mathlib revision a requirement. Restricted zkPi experiments are diagnostic baselines, not the implementation direction. The next gate is native replay of the complete environment plus the invalid-input suite, followed by real Mathlib shard proofs and authenticated dependency aggregation.
+
+A theorem proved against a trusted Mathlib base and a zk proof covering Mathlib itself are distinct deliverables. Record that boundary in every result. None of the existing small-fixture results establishes full-Mathlib support or practical full-Mathlib proving cost.

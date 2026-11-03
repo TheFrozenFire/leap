@@ -10,6 +10,16 @@ The primary proposal is a custom Lean-compatible kernel or certificate checker o
 
 ### Primary track: zk verification
 
+**Requirement: work for Mathlib.** The target is the full Lean kernel language used by a pinned Mathlib revision, not a restricted theorem language. zkPi remains a historical cost/architecture baseline; extending that implementation is not the default route. Start with an existing Lean-compatible kernel and preserve its semantics while optimizing how its execution is proved. A candidate that omits quotients, indexed inductives, eta conversion or other required features does not meet this requirement.
+
+Acceptance gates, in order:
+
+1. Replay the complete pinned Mathlib environment natively, including its required dependencies, with every declaration accounted for. Unsupported declarations, skips, crashes and resource exhaustion are failures to complete this gate. Also run the expanded invalid-input suite: accepting Mathlib alone does not establish soundness.
+2. Execute real Mathlib theorem/module closures in the zk backend and produce actual proofs for representative shards, including expensive reduction and difficult kernel features. Preserve the original statements and allowed axioms.
+3. Scale by sharding and binding the dependency graph. Each shard must authenticate the exact dependencies checked by other proofs; aggregate those obligations into a checked environment root. Prove that omitted declarations are outside the requested claim's closure, rather than silently dropping work.
+
+Distinguish two supported claims: checking a new theorem against an explicitly trusted Mathlib base, and proving the entire Mathlib dependency closure in zk. A trusted-base experiment can be useful early, but does not satisfy the latter claim. The existing seven-case probes and SP1 executions satisfy neither full-Mathlib gate, and a zkVM instruction count is not a proof-generation measurement.
+
 Compare an existing kernel running in a zkVM with a checker designed for the proving backend: bounded memory, cheaper term representation, witness-supplied references and reduction choices, and specialized arithmetic where appropriate. An untrusted producer may emit a certificate; the constrained checker must validate every rule and reference needed to establish the claim. Moving work outside the circuit helps only when the circuit can cheaply and soundly verify its result.
 
 Bind the public claim to the exact Lean statement and dependency identities, supported semantics/version, axiom policy, and any trusted base. Proof terms and certificates can remain private. Verify that the proved program or circuit identity is the intended checker. If checking is sharded, dependency obligations must be discharged by other verified proofs or be explicitly part of the trusted base; treating arbitrary dependencies as axioms does not establish the original theorem.
@@ -45,6 +55,7 @@ The [coverage follow-up](../protos/custom-kernel/coverage/README.md) exposes con
 
 | Question | Cheapest experiment |
 | --- | --- |
+| Does the baseline actually handle Mathlib? | Pin a toolchain and complete Mathlib export; replay every declaration and dependencies, report acceptance/skip/failure counts, and run the expanded must-reject corpus before selecting the kernel. |
 | Which checker design is cheapest to prove? | On the same small export, compare a stock checker guest with a certificate-checking guest in one pinned zk backend; collect execution traces before attempting a full proof. |
 | Does a smaller trace give a practical proof? | Prove one representative shard end to end, recording witness generation, prover memory/time, verifier time and public-input bindings. Test a changed statement and a malformed certificate. |
 | Does sharding preserve the theorem's dependencies? | Check a two-shard example where the second depends on the first; require the aggregate to bind the exact dependency claim and reject an unmatched dependency. |
