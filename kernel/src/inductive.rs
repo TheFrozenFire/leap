@@ -53,6 +53,34 @@ fn has_occ(t: &Terms, e: Expr, names: &[Name]) -> bool {
     }
     false
 }
+/// Whether `a` and `b` are the same term, whatever their sharing. `seen`
+/// holds pairs already found the same.
+fn same_term(t: &Terms, a: Expr, b: Expr, seen: &mut FxHashSet<(Expr, Expr)>) -> bool {
+    if a == b || seen.contains(&(a, b)) {
+        return true;
+    }
+    let same = match (&t.nodes[a as usize], &t.nodes[b as usize]) {
+        (Node::App(x, y), Node::App(u, v))
+        | (Node::Lam(x, y), Node::Lam(u, v))
+        | (Node::Pi(x, y), Node::Pi(u, v)) => {
+            let (x, y, u, v) = (*x, *y, *u, *v);
+            same_term(t, x, u, seen) && same_term(t, y, v, seen)
+        }
+        (Node::Let(x, y, z), Node::Let(u, v, w)) => {
+            let (x, y, z, u, v, w) = (*x, *y, *z, *u, *v, *w);
+            same_term(t, x, u, seen) && same_term(t, y, v, seen) && same_term(t, z, w, seen)
+        }
+        (Node::Proj(n, i, x), Node::Proj(m, j, y)) => {
+            let (x, y) = (*x, *y);
+            n == m && i == j && same_term(t, x, y, seen)
+        }
+        (l, r) => l == r,
+    };
+    if same {
+        seen.insert((a, b));
+    }
+    same
+}
 /// Check that the inductives `names` occur in `e`, under `depth` binders,
 /// only applied to their parameters as bound variables. `seen` holds the
 /// subterms and depths already checked.
@@ -747,24 +775,6 @@ fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Nam
         if actual.d.params.len() != expected.params.len() {
             return Err("recursor universe arity mismatch".into());
         }
-        let us = expected
-            .params
-            .iter()
-            .map(|&n| input.t.level(Univ::Param(n)))
-            .collect::<Vec<_>>();
-        let actual_ty = input
-            .t
-            .instantiate_levels(actual.d.ty, &actual.d.params, &us);
-        let mut ck = Checker::new(&mut input.t, &input.env, expected.params.clone());
-        let at = ck.infer(actual_ty, true)?;
-        ck.sort(at)?;
-        if !ck.defeq(actual_ty, expected.ty)? {
-            return Err(format!(
-                "recursor type mismatch for {}",
-                input.env.names[expected.name as usize]
-            )
-            .into());
-        }
         let (
             Kind::Recursor {
                 params: ap,
@@ -795,7 +805,47 @@ fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Nam
             if a.ctor != e.ctor || a.nfields != e.nfields {
                 return Err("recursor rule metadata mismatch".into());
             }
-            let rhs = ck.t.instantiate_levels(a.rhs, &actual.d.params, &us);
+        }
+        let us = expected
+            .params
+            .iter()
+            .map(|&n| input.t.level(Univ::Param(n)))
+            .collect::<Vec<_>>();
+        let actual_ty = input
+            .t
+            .instantiate_levels(actual.d.ty, &actual.d.params, &us);
+        let rhss = ar
+            .iter()
+            .map(|a| input.t.instantiate_levels(a.rhs, &actual.d.params, &us))
+            .collect::<Vec<_>>();
+        // A supplied term that is the generated one is as well typed; any
+        // other is checked and compared with it.
+        let mut seen = FxHashSet::default();
+        let ty_same = same_term(&input.t, actual_ty, expected.ty, &mut seen);
+        let rules_same = rhss
+            .iter()
+            .zip(er)
+            .map(|(&rhs, e)| same_term(&input.t, rhs, e.rhs, &mut seen))
+            .collect::<Vec<_>>();
+        if ty_same && rules_same.iter().all(|&same| same) {
+            continue;
+        }
+        let mut ck = Checker::new(&mut input.t, &input.env, expected.params.clone());
+        if !ty_same {
+            let at = ck.infer(actual_ty, true)?;
+            ck.sort(at)?;
+            if !ck.defeq(actual_ty, expected.ty)? {
+                return Err(format!(
+                    "recursor type mismatch for {}",
+                    input.env.names[expected.name as usize]
+                )
+                .into());
+            }
+        }
+        for ((&rhs, e), same) in rhss.iter().zip(er).zip(rules_same) {
+            if same {
+                continue;
+            }
             ck.infer(rhs, true)?;
             if !ck.defeq(rhs, e.rhs)? {
                 return Err("recursor reduction rule mismatch".into());
