@@ -250,7 +250,8 @@ pub struct Store {
     subst_levels: FxHashMap<(u32, Level), Level>,
     subst_lists: FxHashMap<(u32, List), List>,
     eval: Table<V>,
-    /// The value of each constant term under each universe substitution.
+    /// The value of each constant or sort term under each universe
+    /// substitution.
     consts: Table<V>,
     /// The type and universe arguments of each constant term under each
     /// universe substitution, and the scope it was last checked in (0 for
@@ -1262,9 +1263,17 @@ impl<'a> Engine<'a> {
         match *self.node(e) {
             Node::Free(i) => self.local(i),
             Node::Sort(l) => {
+                let key = pack(self.s.envs[env.0 as usize].subst, e);
+                if let Some(v) = self.s.consts.get(key) {
+                    return Ok(v);
+                }
                 let l = self.import_level(l);
                 let l = self.subst_level(env, l);
-                Ok(self.sort(l))
+                let v = self.sort(l);
+                if (e as usize) < self.t.nodes.base_len() {
+                    self.s.consts.insert(key, v);
+                }
+                Ok(v)
             }
             Node::Const(n, _) => {
                 let key = pack(self.s.envs[env.0 as usize].subst, e);
