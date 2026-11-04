@@ -8,6 +8,9 @@
 - `catalog/`: langbench-eval's soundness-bug witnesses, which must be rejected.
 - `official-findings/`: inputs the official kernel wrongly accepts, which must be rejected.
 
+A rejected input that declares unsafe or partial constants may be declined instead: this
+checker does not vouch for unsafe code, and declining does not accept it.
+
 `tests/deviations.tsv` lists the fixtures where we deliberately give a different outcome
 than con-leche, each with its reason.
 
@@ -72,9 +75,12 @@ def conleche_cases():
 
 
 def rejected_cases():
+    unsafe = [b'"isUnsafe":true', b'"safety":"unsafe"', b'"safety":"partial"']
     for prefix, root in [("catalog", CATALOG), ("official-findings", FINDINGS)]:
         for path in sorted(root.rglob("*.ndjson")):
-            yield REJECT, f"{prefix}/{path.relative_to(root)}", path, TIMEOUT
+            data = path.read_bytes()
+            expected = REJECT | DECLINE if any(u in data for u in unsafe) else REJECT
+            yield expected, f"{prefix}/{path.relative_to(root)}", path, TIMEOUT
 
 
 def run(case):

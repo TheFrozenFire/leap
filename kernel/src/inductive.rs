@@ -214,8 +214,25 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     // committer reclaims after it, and over constants, which the nested
     // auxiliaries of another declaration may name differently.
     input.checks = Store::default();
+    exactly(v, &["types", "ctors", "recs"])?;
     let mut inds = Vec::new();
     for i in array(field(v, "types")?)? {
+        exactly(
+            i,
+            &[
+                "name",
+                "levelParams",
+                "type",
+                "numParams",
+                "numIndices",
+                "all",
+                "ctors",
+                "numNested",
+                "isRec",
+                "isUnsafe",
+                "isReflexive",
+            ],
+        )?;
         let d = input.base_decl(i, Kind::Axiom)?;
         inds.push(Ind {
             d,
@@ -240,6 +257,19 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
         .collect::<Vec<_>>();
     let mut ctors = Vec::new();
     for c in array(field(v, "ctors")?)? {
+        exactly(
+            c,
+            &[
+                "name",
+                "levelParams",
+                "type",
+                "induct",
+                "cidx",
+                "numParams",
+                "numFields",
+                "isUnsafe",
+            ],
+        )?;
         ctors.push(Ctor {
             d: input.base_decl(c, Kind::Axiom)?,
             induct: input.name(field(c, "induct")?)?,
@@ -250,8 +280,25 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     }
     let mut recs = Vec::new();
     for r in array(field(v, "recs")?)? {
+        exactly(
+            r,
+            &[
+                "name",
+                "levelParams",
+                "type",
+                "all",
+                "numParams",
+                "numIndices",
+                "numMotives",
+                "numMinors",
+                "rules",
+                "k",
+                "isUnsafe",
+            ],
+        )?;
         let mut rules = Vec::new();
         for rule in array(field(r, "rules")?)? {
+            exactly(rule, &["ctor", "nfields", "rhs"])?;
             rules.push(Rule {
                 ctor: input.name(field(rule, "ctor")?)?,
                 nfields: uint(rule, "nfields")?,
@@ -284,8 +331,11 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
         }
     }
     for i in &inds {
+        // Unsafe inductive types are outside the logic this checker vouches for.
         if i.d.unsafe_ {
-            return Err("unsafe inductive".into());
+            return Err(crate::error::Error::Unsupported(
+                "unsafe inductive declaration".into(),
+            ));
         }
         if i.params != np || i.d.params != ps || i.all != names {
             return Err("inconsistent mutual inductive metadata".into());

@@ -126,6 +126,13 @@ pub fn number(v: &Value) -> Result<u64> {
     v.as_u64()
         .ok_or_else(|| "expected nonnegative integer".into())
 }
+/// Fail unless `v` is an object whose members are exactly `keys`.
+pub fn exactly(v: &Value, keys: &[&str]) -> Result<()> {
+    match v.as_object() {
+        Some(o) if o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)) => Ok(()),
+        _ => Err(format!("expected an object with exactly the members {keys:?}").into()),
+    }
+}
 pub fn field<'a>(v: &'a Value, k: &str) -> Result<&'a Value> {
     v.get(k).ok_or_else(|| format!("missing field {k}").into())
 }
@@ -515,8 +522,28 @@ impl Input {
             self.count += 1;
             return Ok(());
         }
-        for key in ["axiom", "def", "opaque", "thm"] {
+        for (key, members) in [
+            ("axiom", &["name", "levelParams", "type", "isUnsafe"][..]),
+            (
+                "def",
+                &[
+                    "name",
+                    "levelParams",
+                    "type",
+                    "value",
+                    "hints",
+                    "safety",
+                    "all",
+                ],
+            ),
+            (
+                "opaque",
+                &["name", "levelParams", "type", "value", "isUnsafe", "all"],
+            ),
+            ("thm", &["name", "levelParams", "type", "value", "all"]),
+        ] {
             if let Some(v) = v.get(key) {
+                exactly(v, members)?;
                 let kind = if key == "def" {
                     let value = self.expr(field(v, "value")?)?;
                     let h = field(v, "hints")?;
@@ -525,6 +552,7 @@ impl Input {
                     } else if h == "opaque" {
                         Hints::Opaque
                     } else {
+                        exactly(h, &["regular"])?;
                         Hints::Regular(
                             u32::try_from(uint(h, "regular")?)
                                 .map_err(|_| "definition height too big")?,
@@ -994,6 +1022,31 @@ mod tests {
             "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"text\":\"{\\\"x\\\":1,\\\"x\\\":2}\"}}\n".to_owned(),
             format!("{metadata}{{\"in\":1,\"str\":{{\"pre\":0,\"str\":\"$serde_json::private::Number\"}}}}\n"),
         ] {assert!(Input::new(16).read(source.as_bytes(), None).is_ok());}
+    }
+
+    #[test]
+    fn records_with_members_outside_the_format_are_malformed() {
+        let prefix = concat!(
+            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n",
+            "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"A\"}}\n",
+            "{\"il\":1,\"succ\":0}\n",
+            "{\"ie\":0,\"sort\":1}\n",
+        );
+        for (valid, extended) in [
+            (
+                r#"{"forallE":{"binderInfo":"default","body":0,"name":1,"type":0},"ie":1}"#,
+                r#"{"forallE":{"binderInfo":"default","body":0,"name":1,"type":0,"pw":"never"},"ie":1}"#,
+            ),
+            (
+                r#"{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}"#,
+                r#"{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0,"value":0}}"#,
+            ),
+        ] {
+            let read =
+                |line: &str| Input::new(1).read(format!("{prefix}{line}\n").as_bytes(), None);
+            assert!(read(valid).is_ok(), "{valid}");
+            assert!(read(extended).is_err(), "{extended}");
+        }
     }
 
     #[test]

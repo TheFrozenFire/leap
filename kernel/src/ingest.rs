@@ -68,6 +68,14 @@ fn index_field(v: json::Value<'_>, key: &str) -> Result<Index> {
     index(v.field(key)?)
 }
 
+/// `v` as an object whose members are exactly `keys`.
+fn exactly<'a>(v: json::Value<'a>, keys: &[&str]) -> Result<json::Value<'a>> {
+    if v.len() != keys.len() || keys.iter().any(|k| v.get(k).is_none()) {
+        return Err(format!("expected an object with exactly the members {keys:?}").into());
+    }
+    Ok(v)
+}
+
 fn pair(v: json::Value<'_>) -> Result<(Index, Index)> {
     let elements: Vec<_> = v.elements()?.collect();
     let [a, b] = elements[..] else {
@@ -101,11 +109,13 @@ pub fn decode(doc: &mut json::Document, line: &str) -> Result<Record> {
     match kind {
         0 => {
             let (prefix, part) = if let Some(s) = key("str") {
+                let s = exactly(s, &["pre", "str"])?;
                 (
                     s.field("pre")?,
                     NamePart::Str(s.field("str")?.as_str()?.into()),
                 )
             } else if let Some(s) = key("num") {
+                let s = exactly(s, &["pre", "i"])?;
                 let i = match s.field("i")?.as_natural()? {
                     Ok(n) => BigUint::from(n),
                     Err(n) => n,
@@ -138,6 +148,7 @@ pub fn decode(doc: &mut json::Document, line: &str) -> Result<Record> {
 
 fn expression(v: json::Value<'_>) -> Result<ExprRecord> {
     let binder = |a: json::Value<'_>, lambda: bool| -> Result<ExprRecord> {
+        let a = exactly(a, &["name", "type", "body", "binderInfo"])?;
         let info = a.field("binderInfo")?.as_str()?;
         if !matches!(
             &*info,
@@ -157,6 +168,7 @@ fn expression(v: json::Value<'_>) -> Result<ExprRecord> {
     } else if let Some(a) = v.get("sort") {
         ExprRecord::Sort(index(a)?)
     } else if let Some(a) = v.get("const") {
+        let a = exactly(a, &["name", "us"])?;
         let us = a
             .field("us")?
             .elements()?
@@ -164,12 +176,14 @@ fn expression(v: json::Value<'_>) -> Result<ExprRecord> {
             .collect::<Result<_>>()?;
         ExprRecord::Const(index_field(a, "name")?, us)
     } else if let Some(a) = v.get("app") {
+        let a = exactly(a, &["fn", "arg"])?;
         ExprRecord::App(index_field(a, "fn")?, index_field(a, "arg")?)
     } else if let Some(a) = v.get("lam") {
         binder(a, true)?
     } else if let Some(a) = v.get("forallE") {
         binder(a, false)?
     } else if let Some(a) = v.get("letE") {
+        let a = exactly(a, &["name", "type", "value", "body", "nondep"])?;
         a.field("nondep")?.as_bool()?;
         ExprRecord::Let(
             index_field(a, "name")?,
@@ -178,6 +192,7 @@ fn expression(v: json::Value<'_>) -> Result<ExprRecord> {
             index_field(a, "body")?,
         )
     } else if let Some(a) = v.get("proj") {
+        let a = exactly(a, &["typeName", "idx", "struct"])?;
         let idx = u32::try_from(a.field("idx")?.as_u64()?)
             .map_err(|_| "projection index exceeds 32 bits")?;
         ExprRecord::Proj(index_field(a, "typeName")?, idx, index_field(a, "struct")?)
@@ -190,6 +205,7 @@ fn expression(v: json::Value<'_>) -> Result<ExprRecord> {
     } else if let Some(a) = v.get("strVal") {
         ExprRecord::Str(a.as_str()?.into())
     } else if let Some(a) = v.get("mdata") {
+        let a = exactly(a, &["expr", "data"])?;
         ExprRecord::MData(index_field(a, "expr")?)
     } else {
         return Err("unknown expression constructor".into());

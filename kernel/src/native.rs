@@ -1,5 +1,5 @@
 //! Structural authorization of arithmetic shortcuts against pinned definitions.
-//! The reference is data from the supplied Init export. It is not another
+//! Each reference is data from one Lean release's Init export. It is not another
 //! checker, an executable oracle, a list of accepted input hashes, or an axiom.
 use crate::{
     env::{Decl, Environment, Hints, Kind, Rule},
@@ -23,13 +23,19 @@ struct Reference {
     group: FxHashMap<Name, Vec<Name>>,
 }
 
+/// The pinned arithmetic packages, one per supported Lean release.
+const REFERENCES: [&str; 2] = [
+    include_str!("nat_reference/v4.34.1.ndjson"),
+    include_str!("nat_reference/v4.29.1.ndjson"),
+];
+
 impl Reference {
-    fn load() -> Self {
+    fn load(text: &str) -> Self {
         let mut input = Input::new(1);
         let mut declarations = FxHashMap::default();
         let mut group = FxHashMap::default();
         let mut doc = crate::json::Document::default();
-        for line in include_str!("nat_reference.ndjson").lines() {
+        for line in text.lines() {
             let v: Value = match crate::ingest::decode(&mut doc, line) {
                 Ok(Record::Other(v)) => *v,
                 Ok(record) => {
@@ -278,9 +284,17 @@ impl Match<'_> {
     }
 }
 
+/// Whether operation `name`'s whole defining package is one of the pinned
+/// references.
 pub fn authorized(t: &Terms, env: &Environment, name: Name) -> bool {
-    static REFERENCE: OnceLock<Reference> = OnceLock::new();
-    let reference = REFERENCE.get_or_init(Reference::load);
+    static LOADED: OnceLock<Vec<Reference>> = OnceLock::new();
+    LOADED
+        .get_or_init(|| REFERENCES.map(Reference::load).into())
+        .iter()
+        .any(|reference| matches(reference, t, env, name))
+}
+
+fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> bool {
     let Some(&root) = reference.input.env.name_map.get(&env.names[name as usize]) else {
         return false;
     };
@@ -349,14 +363,14 @@ mod tests {
         assert_eq!(shift_right(value, &huge), BigUint::zero());
     }
     #[test]
-    fn pinned_arithmetic_package_authorizes_its_operations() {
+    fn pinned_arithmetic_packages_authorize_their_operations() {
+        for source in REFERENCES {
+            pinned_arithmetic_package_authorizes_its_operations(source);
+        }
+    }
+    fn pinned_arithmetic_package_authorizes_its_operations(source: &str) {
         let mut input = Input::new(1);
-        let source = if let Ok(path) = std::env::var("KERNEL_REFERENCE_EXPORT") {
-            std::fs::read(path).unwrap()
-        } else {
-            include_bytes!("nat_reference.ndjson").to_vec()
-        };
-        input.read(&source[..], None).unwrap();
+        input.read(source.as_bytes(), None).unwrap();
         for operation in [
             "add",
             "sub",

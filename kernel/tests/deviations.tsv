@@ -5,6 +5,7 @@ native_decide_axiom.ndjson	accept	custom axioms are ordinary declarations; con-l
 decide_native_axiom.ndjson	accept	custom axioms are ordinary declarations; con-leche declines any axiom outside its trust list
 render_name_axiom.ndjson	accept	custom axioms are ordinary declarations; con-leche declines any axiom outside its trust list
 trust_reduce_perturbed.ndjson	accept	custom axioms are ordinary declarations; con-leche declines any axiom outside its trust list
+sorry_use.ndjson	accept	custom axioms are ordinary declarations; con-leche declines any axiom outside its trust list
 nat_mod_perturbed.ndjson	accept	the perturbed operation is checked by unfolding its stored definition; native arithmetic is authorized only for the pinned definitions
 nat_gcd_perturbed.ndjson	accept	the perturbed operation is checked by unfolding its stored definition; native arithmetic is authorized only for the pinned definitions
 nat_land_perturbed.ndjson	accept	the perturbed operation is checked by unfolding its stored definition; native arithmetic is authorized only for the pinned definitions
@@ -26,6 +27,7 @@ and_rec_opaque_noand.ndjson	reject	a stream must declare every constant it uses;
 natop_booltrue_alias.ndjson	reject	a stream must declare every constant it uses; there is no built-in prelude
 natop_typepin_foreign.ndjson	reject	a stream must declare every constant it uses; there is no built-in prelude
 str_lit_declined.ndjson	reject	a string literal's type String is not declared
+str_proj_declined.ndjson	accept	the empty string literal's constructor form does not mention Char.ofNat, whose added universe parameter con-leche's literal guard declines
 nat_ops_nonstandard.ndjson	reject	Nat.add with another definition: its theorem is false under the stored definition, which is what we evaluate
 nat_add_levelpoly.ndjson	reject	Nat.add is reserved for literal arithmetic and must have the standard shape, as in the official kernel
 budget_block.ndjson	reject	malformed: the metadata record carries no format version

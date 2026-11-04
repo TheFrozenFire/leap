@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Extract reference *data* for native reductions from the supplied Lean export.
+"""Extract reference *data* for native reductions from a Lean export of Init.
 
 The full transitive defining packages are pinned, not merely operation names or
 hashes. This script never reads any checker source.
 """
-from generate_witnesses import ROOT, trim
+from generate_witnesses import trim
 import json
 import argparse
 from pathlib import Path
 parser = argparse.ArgumentParser()
-parser.add_argument("--corpus", choices=["init", "std", "mathlib", "cslib"], default="init")
-parser.add_argument("--output", type=Path)
+parser.add_argument("source", type=Path, help="export of Init")
+parser.add_argument("output", type=Path, help="reference to write, src/nat_reference/<Lean version>.ndjson")
 args = parser.parse_args()
-source_path = ROOT / "resources/arena/_build/tests" / (args.corpus + ".ndjson")
+source_path = args.source
 
 
 roots = {'Nat.' + op for op in ['add', 'sub', 'mul', 'pow', 'div', 'mod', 'gcd', 'beq', 'ble', 'land', 'lor', 'xor', 'shiftLeft', 'shiftRight']}
@@ -92,6 +92,7 @@ selected = {id(decls[idx]) for idx in needed_decls}
 # Re-read in source order, retaining only needed declaration packages. Indexed
 # records are subsequently pruned to their reachable DAG.
 result = []
+missing = set(needed_decls)
 for line in source_path.open():
     row = json.loads(line)
     if any(key in row for key in ['meta', 'in', 'il', 'ie']):
@@ -100,11 +101,12 @@ for line in source_path.open():
         values = [rec for entries in row['inductive'].values() for rec in entries] if 'inductive' in row else list(row.values())
         if any(rec['name'] in needed_decls for rec in values):
             result.append(row)
-    if row.get('def', {}).get('name') == name_ids['Nat.xor']:
+            missing.difference_update(rec['name'] for rec in values)
+    if not missing:
         break
 # trim also handles opaque values, which may occur in a transitive package.
 result = trim(result)
-out = args.output or (ROOT / ('src/nat_reference.ndjson' if args.corpus == 'init' else 'target/'+args.corpus+'-nat.ndjson'))
+out = args.output
 out.write_text(''.join(json.dumps(row, separators=(',', ':')) + '\n' for row in result))
 print(f'{len(needed_decls)} declarations, {len(result)} records, {out.stat().st_size} bytes')
 print('axioms:', [names[row['axiom']['name']] for row in result if 'axiom' in row])

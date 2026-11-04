@@ -1937,8 +1937,15 @@ impl<'a> Engine<'a> {
             return Ok(None);
         }
         let mut major = args[major_index];
-        if k && let Some(c) = self.k_constructor(induct, params, major)? {
-            major = c;
+        // A K-like recursor reduces on the constructor its major premise's
+        // type forces. When the type forces none, the application is stuck:
+        // a constructor the major premise reduced to would have that type,
+        // and the major premise, a proof, need not have a weak head normal form.
+        if k {
+            match self.k_constructor(induct, params, major)? {
+                Some(c) => major = c,
+                None => return Ok(None),
+            }
         }
         // A structure's major premise is expanded into its projections before
         // it is reduced: the result is the same (eta holds for structures),

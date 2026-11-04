@@ -30,7 +30,7 @@ VERUS=.../verus python3 verification/check_formal.py
 
 ### Ingest
 
-A reader thread cuts standard input into 4 MiB blocks at line ends for the committing thread. The committer reads the export's usual layouts (applications, binders, constants, names, each numbered next) directly from bytes into the term store, reading naturals eight digits at a time, and sends every other line through a strict JSON reader (duplicate keys rejected after unescaping, surrogates validated, depth limited) and typed records. When standard input is a file, its size bounds the number of expression records and the term tables are allocated once.
+A reader thread cuts standard input into 4 MiB blocks at line ends for the committing thread. The committer reads the export's usual layouts (applications, binders, constants, names, each numbered next) directly from bytes into the term store, reading naturals eight digits at a time, and sends every other line through a strict JSON reader (duplicate keys rejected after unescaping, surrogates validated, depth limited) and typed records. Every object must have exactly the members the format defines; an unknown member makes the stream malformed. When standard input is a file, its size bounds the number of expression records and the term tables are allocated once.
 
 The committer resolves export indices, interns names and levels, appends expressions to the term store, checks that every constant a declaration mentions is already declared, validates inductive and quotient packages, and queues plain declarations as jobs. Input counts (parameters, indices, fields, …) are read as at most `u32::MAX`.
 
@@ -59,7 +59,9 @@ The engine keeps the premises the supplied soundness sketch needs from the runti
 - Conversion of λs compares domains and, at the innermost λ, the fully inferred body types; η compares the domain and the type of the other side applied to the fresh variable.
 - Proof irrelevance requires the type of one side to be a proposition and the two types to convert.
 - Iota and quotient reduction check that the constructor application inhabits the major premise's family instance whenever the family may be a proposition (its universe is not provably positive).
-- Literal arithmetic uses big integers only for operations whose transitive defining package matches a pinned reference (`src/nat_reference.ndjson`); otherwise literals unfold to constructors.
+- Literal arithmetic uses big integers only for operations whose transitive defining package matches a pinned reference, one per supported Lean release (`src/nat_reference/`: 4.34.1 and 4.29.1, extracted from each release's Init export by `verification/extract_nat_reference.py`); otherwise literals unfold to constructors.
+- A K-like recursor reduces only on the constructor its major premise's type forces; when the type forces none, the application is stuck, and the major premise, a proof, is never normalized.
+- Unsafe inductive declarations are declined.
 - The structural argument probe accepts only identical values, pairs already proven equal, and congruent heads, spines, closures, sorts and literals; it uses no reduction, η or proof irrelevance.
 - The engine never declares two values equal by a cache entry that was not produced by a successful comparison; probe failures under an exhausted budget are not cached as inequalities.
 
@@ -71,11 +73,11 @@ Arithmetic stays in range without runtime overflow checks: the verified modules 
 
 - the Arena's 226 small tests, with the outcome from their YAML files;
 - con-leche's 496 end-to-end fixtures (github.com/leanprover/con-leche at `e3fd221`), with con-leche's own expectations; where con-leche gives no verdict, this checker must decline or run out of time or memory too;
-- langbench-eval's 104 soundness-bug witnesses and the 2 official-kernel findings, which must be rejected.
+- langbench-eval's 104 soundness-bug witnesses and the 2 official-kernel findings, which must be rejected; those that declare unsafe or partial constants may be declined instead.
 
-`tests/deviations.tsv` lists the 64 con-leche fixtures where this checker deliberately differs, each with its reason. In short: recursor records must equal the generated recursors (con-leche installs its own and ignores the stream's); malformed streams are rejected; custom axioms are ordinary declarations; `Empty` and `And` are not pinned; and a few accepts rest on proof irrelevance or level equivalence where con-leche declines or rejects.
+`tests/deviations.tsv` lists the 66 con-leche fixtures where this checker deliberately differs, each with its reason. In short: recursor records must equal the generated recursors (con-leche installs its own and ignores the stream's); malformed streams are rejected; custom axioms are ordinary declarations; `Empty` and `And` are not pinned; and a few accepts rest on proof irrelevance or level equivalence where con-leche declines or rejects.
 
-The suite passes 804 of 828 cases. One failure accepts an input con-leche rejects: `binder_pw_field` carries a legacy binder field that con-leche treats as malformed and this checker ignores. The other 23 are on the safe side: 12 valid inductive packages are rejected (missing auxiliary recursors, constructor order, nested-inductive counts and related metadata); 10 inputs exhaust time or memory (Nat and String literal programs whose packages are not the pinned ones, and a few large streams); one unsafe inductive is rejected rather than declined. The unit tests (34) cover the JSON reader, the ingest fast path against the general reader, the hash table, and finite-model checks of inference and conversion.
+The suite passes 816 of 828 cases. All 12 failures are on the safe side: valid inductive packages are rejected (missing auxiliary recursors, constructor order, nested-inductive counts and related metadata). The unit tests (35) cover the JSON reader, the ingest fast path against the general reader, the hash table, both pinned arithmetic references, and finite-model checks of inference and conversion.
 
 On the same suite, sokonanoda (revision `9a021b6`, with the Arena's flags) passes 714 of 828. It accepts 81 inputs that must be rejected: 58 con-leche fixtures, among them recursors with a K flag their inductive does not admit, swapped or missing recursor rules and large elimination from a nested Prop inductive, and 23 soundness witnesses, mostly counterfeit or redefined axioms and `False`, which its all-axioms mode admits. It exits with an internal error on 12 inputs, among them forged Nat and String literal packages.
 
