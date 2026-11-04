@@ -29,7 +29,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path.home()
-BINARY = Path(os.environ.get("CHECKER", ROOT / "target/release/independent-kernel"))
+BINARY = Path(os.environ.get("CHECKER", ROOT / "target/release/leap-kernel"))
 ARENA = Path(os.environ.get("ARENA", HOME / "bench/arena"))
 CONLECHE = Path(os.environ.get("CONLECHE", "/tmp/lka-src/con-leche"))
 CATALOG = Path(os.environ.get("CATALOG_WITNESSES", HOME / "code/langbench-eval/soundness-bugs/witnesses"))

@@ -1,6 +1,6 @@
-# Rust checker
+# leap-kernel
 
-A Lean 4 kernel checker for lean4export NDJSON streams. It reads the export on standard input, checks every declaration, and exits 0 to accept, 1 to reject and 2 to decline. At `KERNEL_THREADS=4` it accepts all six main Arena corpora (init-prelude, init, std, cedar, cslib, con-leche) and Mathlib.
+A Lean 4 kernel checker for lean4export NDJSON streams, part of leap, a faster Lean stack. It reads the export on standard input, checks every declaration, and exits 0 to accept, 1 to reject and 2 to decline. At `KERNEL_THREADS=4` it accepts all six main Arena corpora (init-prelude, init, std, cedar, cslib, con-leche) and Mathlib.
 
 On Mathlib it executes **626 G user instructions** (all threads) and peaks at **9.2 GB**; the Arena leaderboard's virtual time for that is about 1.7 minutes against the official kernel's 32.3. On an idle 8-core i7-10700, an earlier revision (`0bd12f8`, 2,358 G instructions) took 105.6 s of wall time against 2,230.7 s for the official kernel (0.047×) and 39.5 s for sokonanoda.
 

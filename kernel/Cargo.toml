@@ -1,10 +1,10 @@
 [package]
-name = "independent-kernel"
+name = "leap-kernel"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
-description = "Independent checker for Lean 4 declaration exports"
+description = "Lean 4 kernel checker for lean4export streams, part of leap, a faster Lean stack"
 
 [features]
 diagnostic = []

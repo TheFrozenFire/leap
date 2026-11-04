@@ -15,9 +15,9 @@ trap 'rm -rf "$work"' EXIT
 profile=$work/profile
 # Cargo does not reliably track preserved source mtimes.
 # Rebuild this crate while retaining its general-purpose dependencies.
-cargo clean --release --package independent-kernel --target-dir target
+cargo clean --release --package leap-kernel --target-dir target
 RUSTFLAGS="-Ctarget-cpu=native -Cprofile-generate=$profile" cargo build --release --locked --target-dir target/pgo-generate
 gzip -dc pgo/init-prelude.ndjson.gz > "$work/init-prelude.ndjson"
-KERNEL_THREADS=4 target/pgo-generate/release/independent-kernel < "$work/init-prelude.ndjson" >/dev/null
+KERNEL_THREADS=4 target/pgo-generate/release/leap-kernel < "$work/init-prelude.ndjson" >/dev/null
 "$profdata" merge -o "$work/merged.profdata" "$profile"
 RUSTFLAGS="-Ctarget-cpu=native -Cprofile-use=$work/merged.profdata" cargo build --release --locked --target-dir target
