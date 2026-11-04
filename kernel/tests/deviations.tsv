@@ -65,3 +65,12 @@ corner_rec_call_redex.ndjson	reject	malformed: a name index is used before its r
 corner_rec_wtype_redex.ndjson	reject	malformed: a name index is used before its record; con-leche ignores these records' recursor rules entirely
 corner_rec_redex_nonindex.ndjson	reject	malformed: a name index is used before its record; con-leche ignores these records' recursor rules entirely
 corner_rec_body_redex.ndjson	reject	malformed: a name index is used before its record; con-leche ignores these records' recursor rules entirely
+ind_numparams_indices.ndjson	reject	an inductive record must carry the block's true metadata; its numIndices is false here, a field con-leche and the official kernel never read
+nested_pin_collide_nomodel.ndjson	reject	an inductive record must carry the block's true metadata; the spliced J._model._impl.tag claims isRec for constructors without fields
+nested_pin_collide2_nomodel.ndjson	reject	an inductive record must carry the block's true metadata; the spliced J._model._impl.tag claims isRec for constructors without fields
+corner_nestind_k53_callee_bad.ndjson	reject	auxiliary recursors are identified by name and nested occurrences structurally, as in the official kernel, which rejects this; con-leche identifies them up to definitional equality
+corner_checkdel_d_anc_bad.ndjson	reject	auxiliary recursors are identified by name and nested occurrences structurally, as in the official kernel, which rejects this; con-leche identifies them up to definitional equality
+corner_checkdel_d_anc_nocall_bad.ndjson	reject	auxiliary recursors are identified by name and nested occurrences structurally, as in the official kernel, which rejects this; con-leche identifies them up to definitional equality
+corner_recpos_perm_names.ndjson	reject	auxiliary recursors are identified by name and nested occurrences structurally, as in the official kernel, which rejects this; con-leche identifies them up to definitional equality
+corner_recpos_split_copy.ndjson	reject	auxiliary recursors are identified by name and nested occurrences structurally, as in the official kernel, which rejects this; con-leche identifies them up to definitional equality
+corner_recpos_merge_defeq.ndjson	reject	auxiliary recursors are identified by name and nested occurrences structurally, as in the official kernel, which rejects this; con-leche identifies them up to definitional equality

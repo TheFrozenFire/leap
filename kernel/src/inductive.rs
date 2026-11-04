@@ -278,6 +278,20 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
             fields: uint(c, "numFields")?,
         });
     }
+    // The block's constructor order is the type records' `ctors` lists,
+    // not the order of the constructor records.
+    let order = inds
+        .iter()
+        .flat_map(|i| i.ctors.iter().copied())
+        .collect::<Vec<_>>();
+    if order.len() != ctors.len() {
+        return Err("constructor list or recursion metadata mismatch".into());
+    }
+    let position = |c: &Ctor| order.iter().position(|&n| n == c.d.name);
+    if ctors.iter().any(|c| position(c).is_none()) {
+        return Err("constructor list or recursion metadata mismatch".into());
+    }
+    ctors.sort_by_key(|c| position(c));
     let mut recs = Vec::new();
     for r in array(field(v, "recs")?)? {
         exactly(
@@ -807,8 +821,20 @@ fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
     Ok(())
 }
 fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Name]) -> Result<()> {
-    if recs.len() != generated.len() {
-        return Err("recursor count mismatch".into());
+    // The stream may leave out recursors of the block, as long as the ones
+    // it declares do not reduce to them.
+    let omitted = generated
+        .iter()
+        .map(|g| g.name)
+        .filter(|&n| recs.iter().all(|r| r.d.name != n))
+        .collect::<Vec<_>>();
+    for actual in recs {
+        let Kind::Recursor { rules, .. } = &actual.d.kind else {
+            unreachable!()
+        };
+        if rules.iter().any(|r| has_occ(&input.t, r.rhs, &omitted)) {
+            return Err("recursor reduces to an undeclared recursor".into());
+        }
     }
     for actual in recs {
         if actual.all != names || actual.d.unsafe_ {
