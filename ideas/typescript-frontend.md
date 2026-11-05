@@ -29,12 +29,6 @@ TypeScript's own type system is deliberately unsound (`any`, `as`, bivariant met
 
 **APIs outside the program** (web APIs, Node, the JavaScript standard library) are modelled the way Lean treats `@[extern]` functions: each gets a Lean model, a reference implementation or a specification, that proofs reason about, while the real implementation runs. Code parameterized by such an interface is verified for every implementation that meets the specification.
 
-**Exhibit: React** ([facebook/react](https://github.com/facebook/react)). React's source is JavaScript with Flow types, not TypeScript: 995 of its 1,272 non-test source files are `@flow`; the React Compiler (`compiler/`, 71k lines) is TypeScript. Flow's annotation syntax is close to TypeScript's, so the frontend either parses Flow too or starts from a mechanical conversion. Targets, by tier:
-
-- Lanes (`react-reconciler/src/ReactFiberLane.js`): render priorities as 31-bit masks with pure functions such as `getHighestPriorityLane(lanes) = lanes & -lanes`, `isSubsetOfLanes` and `mergeLanes`. Tier 1; JavaScript's bitwise operators work on 32-bit integers, so `number` is exact here. Invariants: the highest-priority lane is the lowest set bit and is a member of the set; the lane-set operations form a Boolean algebra.
-- The scheduler's task queue (`scheduler/src/SchedulerMinHeap.js`, 95 lines): an array-based binary min-heap with in-place `push`, `pop` and sift loops, ordered by `sortIndex` and then `id`. Tier 2, the array being the only mutated object. Invariants: the heap property is preserved and `pop` returns a minimal task.
-- Update queues (`react-reconciler/src/ReactFiberClassUpdateQueue.js`, and the hook queues in `ReactFiberHooks.js`): updates are applied in insertion order, and those skipped for insufficient priority are later rebased together with all updates after them. The source states the theorem in a comment: "the final result is deterministic regardless of priority". Tier 3: the current and work-in-progress queues share one linked list.
-- The reconciler against its host: `react-reconciler` is parameterized by a host configuration (about 185 exports in `forks/ReactFiberConfig.custom.js`: creating instances, appending children, committing updates, scheduling timeouts), which `react-dom` implements with the DOM. That interface is where the `@[extern]`-style models go, so a theorem about reconciliation holds for every renderer whose host functions meet the specification. Tier 3, with fibers linked in both directions and an alternate per fiber.
 
 ## Builds on
 
