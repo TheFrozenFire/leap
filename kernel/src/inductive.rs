@@ -435,87 +435,14 @@ fn generate(
     // Type formers are checked before putting any member of the group in scope.
     let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
     let mut params = Vec::new();
-    let mut result = 0;
-    for (idx, i) in inds.iter().enumerate() {
-        ck.infer_sort(i.d.ty, true)?;
-        let (count, ty) = type_former_telescope(&mut ck, i.d.ty, np, idx == 0, &mut params)?;
-        if count < np || count - np != i.indices {
-            return Err("inductive arity metadata mismatch".into());
-        }
-        let l = ck.sort(ty)?;
-        if idx == 0 {
-            result = l;
-        } else if !ck.t.level_eq(l, result) {
-            return Err("mutual result universe mismatch".into());
-        }
-    }
+    let result = check_type_formers(&mut ck, inds, np, &mut params)?;
     let saved_locals = ck.locals.clone();
     drop(ck);
-    let recursive = ctors.iter().any(|c| {
-        let mut ty = c.d.ty;
-        while let Node::Pi(a, b) = input.t.nodes[ty as usize] {
-            if has_occ(&input.t, a, &names) {
-                return true;
-            }
-            ty = b;
-        }
-        false
-    });
-    for i in inds {
-        let actual = ctors
-            .iter()
-            .filter(|c| c.induct == i.d.name)
-            .map(|c| c.d.name)
-            .collect::<Vec<_>>();
-        if actual != i.ctors {
-            return Err("constructor list or recursion metadata mismatch".into());
-        }
-        let mut d = i.d.clone();
-        d.kind = Kind::Inductive {
-            params: np,
-            indices: i.indices,
-            ctors: i.ctors.clone(),
-            recursive,
-            all: names.clone(),
-        };
-        input.env.insert(d)?;
-    }
+    let recursive = has_recursive_ctor(&input.t, ctors, &names);
+    declare_checked_inductives(input, inds, ctors, &names, recursive)?;
     let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
     ck.locals = saved_locals;
-    let mut reflexive = false;
-    for c in ctors {
-        ck.infer_sort(c.d.ty, true)?;
-        let (values, ty) = ck.telescope(c.d.ty, |ck, count, a| {
-            if count < np {
-                let p = params[count];
-                let pt = ck.infer(p, false)?;
-                if !ck.defeq(a, pt)? {
-                    return Err("constructor parameter type mismatch".into());
-                }
-                return Ok(Some(p));
-            }
-            let u = ck.infer_sort(a, false)?;
-            if !ck.t.level_eq(result, 0) && !ck.t.level_le(u, result) {
-                return Err("constructor field universe too large".into());
-            }
-            positive(ck, a, inds, &params, &levels)?;
-            if matches!(ck.t.nodes[a as usize], Node::Pi(..)) && has_occ(ck.t, a, &names) {
-                reflexive = true;
-            }
-            Ok(Some(ck.local(a, None)))
-        })?;
-        let count = values.len();
-        let Some((idx, _)) = ind_app(&mut ck, ty, inds, &params, &levels) else {
-            return Err("invalid constructor result".into());
-        };
-        if inds[idx].d.name != c.induct
-            || count < np
-            || count - np != c.fields
-            || inds[idx].ctors.get(c.index) != Some(&c.d.name)
-        {
-            return Err("constructor metadata mismatch".into());
-        }
-    }
+    let reflexive = check_ctors(&mut ck, ctors, inds, &params, &levels, result, &names)?;
     let saved_locals = ck.locals.clone();
     drop(ck);
     declare_constructors(input, ctors, np)?;
@@ -559,6 +486,147 @@ fn generate(
     declare(input, &generated)?;
     check_computation_rules(input, &generated)?;
     Ok((generated, recursive, reflexive))
+}
+/// Check the block's type formers, introducing its parameters into `params`.
+/// Returns their common result universe.
+fn check_type_formers(
+    ck: &mut Checker<'_>,
+    inds: &[Ind],
+    np: usize,
+    params: &mut Vec<Expr>,
+) -> Result<Level> {
+    let mut result = 0;
+    for (idx, i) in inds.iter().enumerate() {
+        ck.infer_sort(i.d.ty, true)?;
+        let (count, ty) = type_former_telescope(ck, i.d.ty, np, idx == 0, params)?;
+        if count < np || count - np != i.indices {
+            return Err("inductive arity metadata mismatch".into());
+        }
+        let l = ck.sort(ty)?;
+        if idx == 0 {
+            result = l;
+        } else if !ck.t.level_eq(l, result) {
+            return Err("mutual result universe mismatch".into());
+        }
+    }
+    Ok(result)
+}
+/// Whether a binder of a constructor's type mentions the block's types.
+fn has_recursive_ctor(t: &Terms, ctors: &[Ctor], names: &[Name]) -> bool {
+    for c in ctors {
+        if has_recursive_binder(t, c.d.ty, names) {
+            return true;
+        }
+    }
+    false
+}
+fn has_recursive_binder(t: &Terms, mut ty: Expr, names: &[Name]) -> bool {
+    while let Node::Pi(a, b) = t.nodes[ty as usize] {
+        if has_occ(t, a, names) {
+            return true;
+        }
+        ty = b;
+    }
+    false
+}
+/// Declare the block's inductive types, after checking each one's
+/// constructor list against the constructor records.
+fn declare_checked_inductives(
+    input: &mut Input,
+    inds: &[Ind],
+    ctors: &[Ctor],
+    names: &[Name],
+    recursive: bool,
+) -> Result<()> {
+    for i in inds {
+        if ctors_of(ctors, i.d.name) != i.ctors {
+            return Err("constructor list or recursion metadata mismatch".into());
+        }
+        let mut d = i.d.clone();
+        d.kind = Kind::Inductive {
+            params: inds[0].params,
+            indices: i.indices,
+            ctors: i.ctors.clone(),
+            recursive,
+            all: names.to_vec(),
+        };
+        input.env.insert(d)?;
+    }
+    Ok(())
+}
+/// The names of the constructors of `induct`, in order.
+fn ctors_of(ctors: &[Ctor], induct: Name) -> Vec<Name> {
+    let mut names = Vec::new();
+    for c in ctors {
+        if c.induct == induct {
+            names.push(c.d.name);
+        }
+    }
+    names
+}
+/// Check the constructors' types. Returns whether one is reflexive.
+fn check_ctors(
+    ck: &mut Checker<'_>,
+    ctors: &[Ctor],
+    inds: &[Ind],
+    params: &[Expr],
+    levels: &[Level],
+    result: Level,
+    names: &[Name],
+) -> Result<bool> {
+    let mut reflexive = false;
+    for c in ctors {
+        if check_ctor(ck, c, inds, params, levels, result, names)? {
+            reflexive = true;
+        }
+    }
+    Ok(reflexive)
+}
+/// Check a constructor's type. Returns whether it is reflexive: whether a
+/// field is a function into one of the block's types.
+fn check_ctor(
+    ck: &mut Checker<'_>,
+    c: &Ctor,
+    inds: &[Ind],
+    params: &[Expr],
+    levels: &[Level],
+    result: Level,
+    names: &[Name],
+) -> Result<bool> {
+    let np = inds[0].params;
+    ck.infer_sort(c.d.ty, true)?;
+    let mut reflexive = false;
+    let (values, ty) = ck.telescope(c.d.ty, |ck, count, a| {
+        if count < np {
+            let p = params[count];
+            let pt = ck.infer(p, false)?;
+            if !ck.defeq(a, pt)? {
+                return Err("constructor parameter type mismatch".into());
+            }
+            return Ok(Some(p));
+        }
+        let u = ck.infer_sort(a, false)?;
+        if !ck.t.level_eq(result, 0) && !ck.t.level_le(u, result) {
+            return Err("constructor field universe too large".into());
+        }
+        positive(ck, a, inds, params, levels)?;
+        if matches!(ck.t.nodes[a as usize], Node::Pi(..)) && has_occ(ck.t, a, names) {
+            reflexive = true;
+        }
+        Ok(Some(ck.local(a, None)))
+    })?;
+    let count = values.len();
+    let Some((idx, _)) = ind_app(ck, ty, inds, params, levels) else {
+        return Err("invalid constructor result".into());
+    };
+    if inds[idx].d.name != c.induct
+        || count < np
+        || count - np != c.fields
+        || inds[idx].ctors.get(c.index) != Some(&c.d.name)
+    {
+        return Err("constructor metadata mismatch".into());
+    }
+    Ok(reflexive)
 }
 /// Whether the single constructor `c` of a proposition has a field that is
 /// not a proof and does not occur in the constructor's result type.
