@@ -806,17 +806,7 @@ impl Input {
                             let left = jobs.len() - start;
                             let end =
                                 start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
-                            for job in &jobs[start..end] {
-                                if std::env::var_os("KERNEL_PROGRESS").is_some() {
-                                    eprintln!("checking {}", env.names[job.decl.name as usize]);
-                                }
-                                check_job(&mut terms, &env, &mut store, job)
-                                    .map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
-                                if store.size() > STORE_BYTES {
-                                    store.clear();
-                                    terms.rewind(base);
-                                }
-                            }
+                            check_run(&mut terms, &env, &mut store, &jobs[start..end], base)?;
                         }
                         Ok(())
                     })();
@@ -846,6 +836,28 @@ struct Job {
     value: Option<Expr>,
     theorem: bool,
 }
+/// Check a run of jobs on one worker, clearing the store (and the terms
+/// added since `base`) when it outgrows its budget.
+fn check_run(
+    t: &mut Terms,
+    env: &Environment,
+    store: &mut Store,
+    jobs: &[Job],
+    base: (usize, usize),
+) -> Result<()> {
+    for job in jobs {
+        if std::env::var_os("KERNEL_PROGRESS").is_some() {
+            eprintln!("checking {}", env.names[job.decl.name as usize]);
+        }
+        check_job(t, env, store, job).map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
+        if store.size() > STORE_BYTES {
+            store.clear();
+            t.rewind(base);
+        }
+    }
+    Ok(())
+}
+
 fn check_job(t: &mut Terms, env: &Environment, store: &mut Store, job: &Job) -> Result<()> {
     crate::builtins::validate(t, env, &job.decl)?;
     crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem)
