@@ -636,6 +636,7 @@ struct View<'v, 'a: 'v> {
 }
 
 impl<'v, 'a> View<'v, 'a> {
+    #[inline(always)]
     fn val(self, v: V) -> Val {
         self.s.vals[v.0 as usize].val
     }
@@ -736,7 +737,7 @@ impl<'v, 'a> View<'v, 'a> {
         (args, Elims::from_slice(&elims[split..]))
     }
 
-    #[inline]
+    #[inline(always)]
     fn lookup(self, mut env: EnvId, mut i: u32) -> Result<V> {
         if i >= self.s.envs[env.0 as usize].len {
             return Err("loose bound variable".into());
@@ -759,7 +760,7 @@ impl<'v, 'a> View<'v, 'a> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn meta(self, e: Expr) -> Meta {
         match self.meta.get(e as usize) {
             Some(&m) => m,
@@ -773,7 +774,7 @@ impl<'v, 'a> View<'v, 'a> {
         self.meta(e).mask
     }
 
-    #[inline]
+    #[inline(always)]
     fn node(self, e: Expr) -> &'v Node {
         match self.nodes.get(e as usize) {
             Some(n) => n,
@@ -1058,7 +1059,7 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ plumbing
 
-    #[inline]
+    #[inline(always)]
     fn view(&self) -> View<'_, 'a> {
         View {
             t: &*self.t,
@@ -1466,7 +1467,7 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ evaluation
 
-    #[inline]
+    #[inline(always)]
     fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
         match *self.view().node(e) {
             Node::Bound(i) => self.view().lookup(env, i),
