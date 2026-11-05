@@ -778,6 +778,14 @@ impl<'v, 'a> View<'v, 'a> {
         }
     }
 
+    /// The universe arguments of constant `e`.
+    fn universe_args(self, e: Expr) -> SmallVec<[Level; 4]> {
+        let Node::Const(_, us) = self.node(e) else {
+            unreachable!("universe arguments of a non-constant")
+        };
+        SmallVec::from_slice(us)
+    }
+
     #[inline]
     fn loose(self, e: Expr) -> u64 {
         self.meta(e).loose
@@ -1430,12 +1438,10 @@ impl<'a> Engine<'a> {
         if let Some(&l) = self.s.const_lists.get(&e) {
             return l;
         }
-        let Node::Const(_, us) = self.view().node(e) else {
-            unreachable!("universe arguments of a non-constant")
-        };
-        let mut levels = SmallVec::<[Level; 4]>::from_slice(&us);
-        for i in 0..levels.len() {
-            levels[i] = self.import_level(levels[i]);
+        let us = self.view().universe_args(e);
+        let mut levels = SmallVec::<[Level; 4]>::with_capacity(us.len());
+        for &l in &us {
+            levels.push(self.import_level(l));
         }
         let l = self.list(&levels);
         if (e as usize) < self.t.nodes.base_len() {
