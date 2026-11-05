@@ -32,12 +32,10 @@ paths = ['src/verified_macros.rs', 'src/verified_level.rs', 'src/verified_scope.
          'verification/verus/product.rs',
          'verification/verus/quotient_model.rs','verification/verus/abstraction.rs',
          'verification/verus/fixed_point.rs', 'verification/verus/logical_model.rs', 'Cargo.toml', 'Cargo.lock',
-         'verification/check_formal.py','verification/verifier_result.py',
-         'verification/test_verifier_result.py','.github/workflows/verification.yml']
-paths += ['verification/fuzz_false.py','verification/summarize_results.py','build.sh','run.sh','verification/verus/fold_constancy.rs','src/verified_level_subst.rs','verification/verus/level_subst_model.rs','verification/verus/marker_obstruction.rs','src/verified_node_eq.rs', 'verification/verus/node_eq.rs', 'verification/verus/node_model.rs', 'verification/verus/biguint_eq.rs', 'verification/verus/level_reading.rs', 'verification/verus/level_scope_model.rs', 'verification/verus/level_scope.rs', 'src/verified_level_scope.rs', 'verification/verus/factory_model.rs', 'src/verified_leaf_scope.rs', 'verification/verus/level_store_model.rs', 'verification/verus/level_store.rs', 'src/verified_level_store.rs']
+         'verification/check_formal.py','verification/verifier_result.py']
+paths += ['build.sh','run.sh','verification/verus/fold_constancy.rs','src/verified_level_subst.rs','verification/verus/level_subst_model.rs','verification/verus/marker_obstruction.rs','src/verified_node_eq.rs', 'verification/verus/node_eq.rs', 'verification/verus/node_model.rs', 'verification/verus/biguint_eq.rs', 'verification/verus/level_reading.rs', 'verification/verus/level_scope_model.rs', 'verification/verus/level_scope.rs', 'src/verified_level_scope.rs', 'verification/verus/factory_model.rs', 'src/verified_leaf_scope.rs', 'verification/verus/level_store_model.rs', 'verification/verus/level_store.rs', 'src/verified_level_store.rs']
 paths += ['src/small_args.rs', 'verification/verus/small_args.rs']
 paths += ['src/universe_args.rs','verification/verus/universe_args.rs', 'src/verified_structural.rs', 'verification/verus/structural.rs', 'verification/verus/structural_model.rs']
-paths += ['verification/performance/check_arena_cases.py','verification/performance/arena-case-index.json']
 snapshot = {p:(ROOT/p).read_text() for p in paths}
 if not VERUS.is_file():
     raise SystemExit('Verus is required. Set VERUS to the pinned verifier executable.')
