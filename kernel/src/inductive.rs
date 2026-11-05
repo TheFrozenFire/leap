@@ -1005,19 +1005,29 @@ fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Nam
         .map(|g| g.name)
         .filter(|&n| recs.iter().all(|r| r.d.name != n))
         .collect::<Vec<_>>();
-    for actual in recs {
-        let Kind::Recursor { rules, .. } = &actual.d.kind else {
-            unreachable!()
-        };
-        if rules.iter().any(|r| has_occ(&input.t, r.rhs, &omitted)) {
-            return Err("recursor reduces to an undeclared recursor".into());
-        }
-    }
+    reject_omitted_reductions(input, recs, &omitted)?;
     for actual in recs {
         verify_rec(input, actual, generated, names)?;
     }
     // The supplied terms have now been checked against the independently generated package.
     // Keep them so the scratch expressions produced by elaboration can be reclaimed.
+    declare_supplied(input, recs, generated);
+    Ok(())
+}
+fn reject_omitted_reductions(input: &Input, recs: &[Rec], omitted: &[Name]) -> Result<()> {
+    for actual in recs {
+        let Kind::Recursor { rules, .. } = &actual.d.kind else {
+            unreachable!()
+        };
+        if rules.iter().any(|r| has_occ(&input.t, r.rhs, omitted)) {
+            return Err("recursor reduces to an undeclared recursor".into());
+        }
+    }
+    Ok(())
+}
+/// Declare the supplied recursors, with the inductive types the generated
+/// ones of their names eliminate.
+fn declare_supplied(input: &mut Input, recs: &[Rec], generated: &[Decl]) {
     for actual in recs {
         let mut d = actual.d.clone();
         let generated = generated.iter().find(|g| g.name == d.name).unwrap();
@@ -1028,7 +1038,6 @@ fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Nam
         }
         input.env.decls.insert(d.name, std::sync::Arc::new(d));
     }
-    Ok(())
 }
 
 /// Check a supplied recursor against the generated one of its name.
