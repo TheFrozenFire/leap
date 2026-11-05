@@ -19,7 +19,7 @@ Lean 4.35 exposes several heuristics of unification and instance search as `back
 | `backward.isDefEq.respectTransparency.instanceSearchTypes` | no type check on instance metavariable assignments | 0 |
 | `backward.dsimp.instances` | `dsimp` and `simp` simplify instance terms | 0 |
 
-15 of the 96 files (16%) break under at least one option. Category theory is hit hardest: 6 of its 10 files break, against 9 of the other 86. Per-file results are in [results.txt](elaborator-sensitivity/results.txt).
+15 of the 96 files (16%) break under at least one option. Category theory is hit hardest: 6 of its 10 files break, against 9 of the other 86.
 
 ## Reading
 
