@@ -848,6 +848,55 @@ impl<'v, 'a> View<'v, 'a> {
         }
     }
 
+    fn is_constructor(self, v: V) -> bool {
+        matches!(
+            self.val(v),
+            Val::Neutral(Head::Const(_, _, Class::Constructor), _)
+        )
+    }
+
+    fn is_definition(self, v: V) -> bool {
+        matches!(
+            self.val(v),
+            Val::Neutral(Head::Const(_, _, Class::Definition), _)
+        )
+    }
+
+    /// Whether `v` is an application of a recursor or a quotient eliminator.
+    fn is_eliminator(self, v: V) -> bool {
+        matches!(
+            self.val(v),
+            Val::Neutral(
+                Head::Const(_, _, Class::Recursor | Class::QuotLift | Class::QuotInd),
+                _
+            )
+        )
+    }
+
+    /// Whether `v` is a let-bound local or a projection out of a definition,
+    /// which reduce before any comparison of heads.
+    fn reduces_first(self, v: V) -> bool {
+        match self.val(v) {
+            Val::Neutral(Head::Local(_), _) => self.reducible(v),
+            Val::Neutral(Head::Const(_, _, Class::Definition), sp) => self.has_projections(sp),
+            _ => false,
+        }
+    }
+
+    /// Whether `v` is a sort or a function type.
+    fn is_type(self, v: V) -> bool {
+        matches!(self.val(v), Val::Sort(_) | Val::Pi(..) | Val::LamType(..))
+    }
+
+    /// Whether `v` is a sort, a function type or a literal, none of which
+    /// is a proof.
+    fn is_type_or_literal(self, v: V) -> bool {
+        matches!(
+            self.val(v),
+            Val::Sort(_) | Val::Pi(..) | Val::LamType(..) | Val::Nat(_) | Val::Str(_)
+        )
+    }
+
     /// Whether a value mentions no bound variable.
     fn closed(self, v: V) -> bool {
         let mut todo = vec![v];
@@ -2042,13 +2091,7 @@ impl<'a> Engine<'a> {
         // A structure's major premise is expanded into its projections before
         // it is reduced: the result is the same (eta holds for structures),
         // and a major premise without a weak head normal form needs none.
-        let constructor = |en: &Self, v: V| {
-            matches!(
-                en.view().val(v),
-                Val::Neutral(Head::Const(_, _, Class::Constructor), _)
-            )
-        };
-        if !constructor(self, major) {
+        if !self.view().is_constructor(major) {
             major = self.structure_eta(induct, major)?;
         }
         major = self.whnf(major)?;
@@ -3135,17 +3178,12 @@ impl<'a> Engine<'a> {
     fn conv_delta(&mut self, x: V, y: V) -> Result<Step> {
         // Let-bound locals, and projections out of definitions, reduce
         // before any comparison of heads.
-        let first = |en: &Self, v: V| match en.view().val(v) {
-            Val::Neutral(Head::Local(_), _) => en.view().reducible(v),
-            Val::Neutral(Head::Const(_, _, Class::Definition), sp) => en.view().has_projections(sp),
-            _ => false,
-        };
-        if first(self, x)
+        if self.view().reduces_first(x)
             && let Some(r) = self.step(x)?
         {
             return Ok(Step::Next(r, y));
         }
-        if first(self, y)
+        if self.view().reduces_first(y)
             && let Some(r) = self.step(y)?
         {
             return Ok(Step::Next(x, r));
@@ -3167,32 +3205,17 @@ impl<'a> Engine<'a> {
         if let Some(r) = self.proof_irrelevant(x, y)? {
             return Ok(Step::Done(r));
         }
-        let elim = |en: &Self, v: V| {
-            matches!(
-                en.view().val(v),
-                Val::Neutral(
-                    Head::Const(_, _, Class::Recursor | Class::QuotLift | Class::QuotInd),
-                    _
-                )
-            )
-        };
-        if elim(self, x)
+        if self.view().is_eliminator(x)
             && let Some(r) = self.step(x)?
         {
             return Ok(Step::Next(r, y));
         }
-        if elim(self, y)
+        if self.view().is_eliminator(y)
             && let Some(r) = self.step(y)?
         {
             return Ok(Step::Next(x, r));
         }
-        let def = |en: &Self, v: V| {
-            matches!(
-                en.view().val(v),
-                Val::Neutral(Head::Const(_, _, Class::Definition), _)
-            )
-        };
-        match (def(self, x), def(self, y)) {
+        match (self.view().is_definition(x), self.view().is_definition(y)) {
             (true, true) => {
                 let (rx, ry) = (self.view().delta_rank(x), self.view().delta_rank(y));
                 let (sx, sy) = if self.same_head(x, y) || rx == ry {
@@ -3267,14 +3290,8 @@ impl<'a> Engine<'a> {
 
     /// `Some(verdict)` when `x` is a proof: proofs of the same proposition are equal.
     fn proof_irrelevant(&mut self, x: V, y: V) -> Result<Option<bool>> {
-        let not_proof = |en: &Self, v: V| {
-            matches!(
-                en.view().val(v),
-                Val::Sort(_) | Val::Pi(..) | Val::LamType(..) | Val::Nat(_) | Val::Str(_)
-            )
-        };
-        if not_proof(self, x)
-            || not_proof(self, y)
+        if self.view().is_type_or_literal(x)
+            || self.view().is_type_or_literal(y)
             || self.static_proof(x) == Some(false)
             || self.static_proof(y) == Some(false)
         {
@@ -3478,8 +3495,7 @@ impl<'a> Engine<'a> {
         let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.view().val(y) else {
             return Ok(false);
         };
-        if matches!(self.view().val(x), Val::Sort(_) | Val::Pi(..) | Val::LamType(..))
-            || self.view().has_projections(sp)
+        if self.view().is_type(x) || self.view().has_projections(sp)
         {
             return Ok(false);
         }
@@ -3511,9 +3527,7 @@ impl<'a> Engine<'a> {
 
     /// Terms of a field-free, index-free, non-recursive structure are equal.
     fn conv_unit(&mut self, x: V, y: V) -> Result<bool> {
-        let not_term =
-            |en: &Self, v: V| matches!(en.view().val(v), Val::Sort(_) | Val::Pi(..) | Val::LamType(..));
-        if not_term(self, x) || not_term(self, y) {
+        if self.view().is_type(x) || self.view().is_type(y) {
             return Ok(false);
         }
         let t = self.value_type(x)?;
