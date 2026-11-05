@@ -565,7 +565,10 @@ enum NatOp {
 }
 
 fn nat_op(name: &str) -> Option<NatOp> {
-    Some(match name.strip_prefix("Nat.")? {
+    if !name.as_bytes().starts_with(b"Nat.") {
+        return None;
+    }
+    Some(match &name["Nat.".len()..] {
         "add" => NatOp::Add,
         "sub" => NatOp::Sub,
         "mul" => NatOp::Mul,

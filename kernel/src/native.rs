@@ -31,109 +31,135 @@ const REFERENCES: [&str; 2] = [
 
 impl Reference {
     fn load(text: &str) -> Self {
-        let mut input = Input::new(1);
-        let mut declarations = FxHashMap::default();
-        let mut group = FxHashMap::default();
+        let mut reference = Self {
+            input: Input::new(1),
+            declarations: FxHashMap::default(),
+            group: FxHashMap::default(),
+        };
         let mut doc = crate::json::Document::default();
-        for line in text.lines() {
-            let v: Value = match crate::ingest::decode(&mut doc, line) {
-                Ok(Record::Other(v)) => *v,
-                Ok(record) => {
-                    input
-                        .commit(record)
-                        .expect("invalid built-in reference term");
-                    continue;
-                }
-                Err(e) => panic!("invalid built-in reference record: {e}"),
-            };
-            if v.get("meta").is_some() {
-                continue;
-            }
-            let mut members = Vec::new();
-            if let Some(v) = v.get("inductive") {
-                for d in array(field(v, "types").unwrap()).unwrap() {
-                    let d = input
-                        .base_decl(
-                            d,
-                            Kind::Inductive {
-                                params: uint(d, "numParams").unwrap(),
-                                indices: uint(d, "numIndices").unwrap(),
-                                ctors: input.names(field(d, "ctors").unwrap()).unwrap(),
-                                recursive: flag(d, "isRec").unwrap(),
-                                all: input.names(field(d, "all").unwrap()).unwrap(),
-                            },
-                        )
-                        .unwrap();
-                    members.push(d.name);
-                    declarations.insert(d.name, d);
-                }
-                for d in array(field(v, "ctors").unwrap()).unwrap() {
-                    let d = input
-                        .base_decl(
-                            d,
-                            Kind::Constructor {
-                                induct: input.name(field(d, "induct").unwrap()).unwrap(),
-                                params: uint(d, "numParams").unwrap(),
-                                fields: uint(d, "numFields").unwrap(),
-                            },
-                        )
-                        .unwrap();
-                    members.push(d.name);
-                    declarations.insert(d.name, d);
-                }
-                for d in array(field(v, "recs").unwrap()).unwrap() {
-                    let rules = array(field(d, "rules").unwrap())
-                        .unwrap()
-                        .iter()
-                        .map(|r| Rule {
-                            ctor: input.name(field(r, "ctor").unwrap()).unwrap(),
-                            nfields: uint(r, "nfields").unwrap(),
-                            rhs: input.expr(field(r, "rhs").unwrap()).unwrap(),
-                        })
-                        .collect();
-                    let d = input
-                        .base_decl(
-                            d,
-                            Kind::Recursor {
-                                params: uint(d, "numParams").unwrap(),
-                                indices: uint(d, "numIndices").unwrap(),
-                                motives: uint(d, "numMotives").unwrap(),
-                                minors: uint(d, "numMinors").unwrap(),
-                                rules,
-                                k: flag(d, "k").unwrap(),
-                                induct: 0,
-                            },
-                        )
-                        .unwrap();
-                    members.push(d.name);
-                    declarations.insert(d.name, d);
-                }
+        let bytes = text.as_bytes();
+        let mut start = 0;
+        while start < bytes.len() {
+            let end = line_end(bytes, start);
+            // A line ends at `\n` or `\r\n`; the last line may lack its ending.
+            let line = if end < bytes.len() && end > start && bytes[end - 1] == b'\r' {
+                &text[start..end - 1]
             } else {
-                let (key, v) = v.as_object().unwrap().iter().next().unwrap();
-                let kind = match key.as_str() {
-                    "def" => Kind::Definition {
-                        value: input.expr(field(v, "value").unwrap()).unwrap(),
-                        hints: Hints::Opaque,
-                    },
-                    "axiom" => Kind::Axiom,
-                    "thm" | "opaque" => Kind::Opaque,
-                    "quot" => Kind::Quot(string(field(v, "kind").unwrap()).unwrap().into()),
-                    _ => panic!("unknown reference declaration"),
-                };
-                let d = input.base_decl(v, kind).unwrap();
-                members.push(d.name);
-                declarations.insert(d.name, d);
-            }
-            for &n in &members {
-                group.insert(n, members.clone());
-            }
+                &text[start..end]
+            };
+            reference.record(&mut doc, line);
+            start = end + 1;
         }
-        Self {
+        reference
+    }
+
+    fn record(&mut self, doc: &mut crate::json::Document, line: &str) {
+        let Self {
             input,
             declarations,
             group,
+        } = self;
+        let v: Value = match crate::ingest::decode(doc, line) {
+            Ok(Record::Other(v)) => *v,
+            Ok(record) => {
+                input
+                    .commit(record)
+                    .expect("invalid built-in reference term");
+                return;
+            }
+            Err(e) => panic!("invalid built-in reference record: {e}"),
+        };
+        if v.get("meta").is_some() {
+            return;
+        }
+        let mut members = Vec::new();
+        if let Some(v) = v.get("inductive") {
+            for d in array(field(v, "types").unwrap()).unwrap() {
+                let d = input
+                    .base_decl(
+                        d,
+                        Kind::Inductive {
+                            params: uint(d, "numParams").unwrap(),
+                            indices: uint(d, "numIndices").unwrap(),
+                            ctors: input.names(field(d, "ctors").unwrap()).unwrap(),
+                            recursive: flag(d, "isRec").unwrap(),
+                            all: input.names(field(d, "all").unwrap()).unwrap(),
+                        },
+                    )
+                    .unwrap();
+                members.push(d.name);
+                declarations.insert(d.name, d);
+            }
+            for d in array(field(v, "ctors").unwrap()).unwrap() {
+                let d = input
+                    .base_decl(
+                        d,
+                        Kind::Constructor {
+                            induct: input.name(field(d, "induct").unwrap()).unwrap(),
+                            params: uint(d, "numParams").unwrap(),
+                            fields: uint(d, "numFields").unwrap(),
+                        },
+                    )
+                    .unwrap();
+                members.push(d.name);
+                declarations.insert(d.name, d);
+            }
+            for d in array(field(v, "recs").unwrap()).unwrap() {
+                let rules = array(field(d, "rules").unwrap())
+                    .unwrap()
+                    .iter()
+                    .map(|r| Rule {
+                        ctor: input.name(field(r, "ctor").unwrap()).unwrap(),
+                        nfields: uint(r, "nfields").unwrap(),
+                        rhs: input.expr(field(r, "rhs").unwrap()).unwrap(),
+                    })
+                    .collect();
+                let d = input
+                    .base_decl(
+                        d,
+                        Kind::Recursor {
+                            params: uint(d, "numParams").unwrap(),
+                            indices: uint(d, "numIndices").unwrap(),
+                            motives: uint(d, "numMotives").unwrap(),
+                            minors: uint(d, "numMinors").unwrap(),
+                            rules,
+                            k: flag(d, "k").unwrap(),
+                            induct: 0,
+                        },
+                    )
+                    .unwrap();
+                members.push(d.name);
+                declarations.insert(d.name, d);
+            }
+        } else {
+            let (key, v) = v.as_object().unwrap().iter().next().unwrap();
+            let kind = match key.as_str() {
+                "def" => Kind::Definition {
+                    value: input.expr(field(v, "value").unwrap()).unwrap(),
+                    hints: Hints::Opaque,
+                },
+                "axiom" => Kind::Axiom,
+                "thm" | "opaque" => Kind::Opaque,
+                "quot" => Kind::Quot(string(field(v, "kind").unwrap()).unwrap().into()),
+                _ => panic!("unknown reference declaration"),
+            };
+            let d = input.base_decl(v, kind).unwrap();
+            members.push(d.name);
+            declarations.insert(d.name, d);
+        }
+        for &n in &members {
+            group.insert(n, members.clone());
         }
     }
+}
+
+/// The index of the first `\n` in `bytes` at or after `start`, or the length.
+fn line_end(bytes: &[u8], start: usize) -> usize {
+    let mut i = start;
+    while i < bytes.len() && bytes[i] != b'\n' {
+        i += 1;
+    }
+    i
 }
 
 struct Match<'a> {

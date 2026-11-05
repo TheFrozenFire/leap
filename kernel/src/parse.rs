@@ -96,9 +96,10 @@ fn metadata(record: Record) -> Result<()> {
         return Err("initial record must contain only metadata".into());
     }
     let version = string(field(field(field(&v, "meta")?, "format")?, "version")?)?;
-    if !version
-        .strip_prefix("3.1.")
-        .is_some_and(|patch| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()))
+    let version = version.as_bytes();
+    if !(version.len() > 4
+        && version.starts_with(b"3.1.")
+        && version[4..].iter().all(u8::is_ascii_digit))
     {
         return Err("unsupported export format".into());
     }
