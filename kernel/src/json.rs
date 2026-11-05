@@ -308,43 +308,43 @@ fn decode(text: &str, item: Item) -> Result<Cow<'_, str>> {
     if !escaped {
         return Ok(Cow::Borrowed(raw));
     }
+    // Escapes are ASCII, so the runs between them lie on character boundaries.
+    let bytes = raw.as_bytes();
     let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
+    let mut run = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'\\' {
+            at += 1;
             continue;
         }
-        let c = match chars.next() {
-            Some('b') => '\u{8}',
-            Some('f') => '\u{c}',
-            Some('n') => '\n',
-            Some('r') => '\r',
-            Some('t') => '\t',
-            Some('u') => {
+        out.push_str(&raw[run..at]);
+        let c = match bytes[at + 1] {
+            b'b' => '\u{8}',
+            b'f' => '\u{c}',
+            b'n' => '\n',
+            b'r' => '\r',
+            b't' => '\t',
+            b'u' => {
                 // Surrogate pairing was validated while scanning.
-                let unit = hex4(&mut chars);
+                let unit = unicode_escape(bytes, at)?;
                 let code = if (0xD800..0xDC00).contains(&unit) {
-                    chars.nth(1);
-                    0x10000 + ((unit - 0xD800) << 10) + (hex4(&mut chars) - 0xDC00)
+                    at += 6;
+                    0x10000 + ((unit - 0xD800) << 10) + (unicode_escape(bytes, at)? - 0xDC00)
                 } else {
                     unit
                 };
+                at += 4;
                 char::from_u32(code).expect("scanned escapes denote characters")
             }
-            Some(c) => c,
-            None => unreachable!("escapes are validated while scanning"),
+            c => char::from(c),
         };
         out.push(c);
+        at += 2;
+        run = at;
     }
+    out.push_str(&raw[run..]);
     Ok(Cow::Owned(out))
-}
-
-fn hex4(chars: &mut std::str::Chars<'_>) -> u32 {
-    (0..4).fold(0, |value, _| {
-        let digit = chars.next().and_then(|c| c.to_digit(16));
-        value * 16 + digit.expect("scanned escapes have four hex digits")
-    })
 }
 
 impl<'a> Value<'a> {
@@ -486,5 +486,14 @@ mod tests {
         assert!(b[0].as_bool().unwrap());
         assert!(b[2].as_u64().is_err());
         assert!(v.get("missing").is_none());
+    }
+
+    #[test]
+    fn decodes_escapes() {
+        let mut doc = Document::default();
+        let text = r#"["é\b\f\n\r\t\"\\\/\u00e9\ud83d\ude00x", "\u0041"]"#;
+        let v: Vec<_> = doc.parse(text).unwrap().elements().unwrap().collect();
+        assert_eq!(v[0].as_str().unwrap(), "é\u{8}\u{c}\n\r\t\"\\/é😀x");
+        assert_eq!(v[1].as_str().unwrap(), "A");
     }
 }
