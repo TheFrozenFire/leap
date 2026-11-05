@@ -19,7 +19,7 @@ The idea space for an alternative Lean toolchain stack: better performance and f
 | [`discussion/`](discussion) | repository-local threads for proposal feedback and experiment coordination |
 | [`bench/`](bench) | shared real-world workloads and the measurements every speed claim is judged against |
 | [`protos/`](protos) | prototypes, each ending in a measured result or a recorded dead end |
-| [`kernel/`](kernel) | leap-kernel, a Lean kernel in Rust that checks lean4export streams; see its [REPORT.md](kernel/REPORT.md) |
+| [`kernel/`](kernel) | leap-kernel, a fast Lean kernel in Rust |
 
 ## Related repositories
 

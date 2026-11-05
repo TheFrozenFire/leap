@@ -1,6 +1,8 @@
 # leap-kernel
 
-A fast Lean 4 kernel in Rust. It reads a [lean4export](https://github.com/leanprover/lean4export) NDJSON stream on standard input, type-checks every declaration in parallel, and exits 0 to accept, 1 to reject and 2 to decline. It checks all of Mathlib and is designed around normalization by evaluation instead of the official kernel's substitution, with hash-consed values and memoized evaluation and conversion. It has no `unsafe` code.
+A fast Lean 4 kernel in Rust. It type-checks declarations in parallel and checks all of Mathlib. It is designed around normalization by evaluation instead of the official kernel's substitution, with hash-consed values and memoized evaluation and conversion. It has no `unsafe` code.
+
+The command-line checker reads a [lean4export](https://github.com/leanprover/lean4export) NDJSON stream on standard input and exits 0 to accept, 1 to reject and 2 to decline.
 
 ```sh
 ./build.sh                                          # profile-guided release build
