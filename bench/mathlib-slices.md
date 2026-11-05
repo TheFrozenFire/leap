@@ -1,0 +1,29 @@
+# Mathlib slices for hill climbing
+
+Two fixed numbers to drive a faster Lean build stack, in the way Mathlib's instruction count drove the kernel: a ~10 s `check` to run constantly and a ~1 min cold `build`. Both are on Mathlib at the `v4.35.0` toolchain bump (`56a005855e`), which is clean code for this purpose: all 8,624 files use the module system and 11 use `import all`. Scripts and data are in [mathlib-slices/](mathlib-slices); [run.sh](mathlib-slices/run.sh) runs each mode.
+
+## The numbers
+
+| benchmark | what | stock Lean 4.35 / Lake | metric |
+| --- | --- | ---: | --- |
+| `check` | re-elaborate 16 Mathlib files against built imports, 16 in parallel | 10.9 s, 273 G instructions | user instructions |
+| `build` | cold `lake build` of a 240-module slice, dependency packages prebuilt | 79 s, 1,109 G instructions | user instructions |
+
+The hill-climbing metric is user-mode instructions (`perf stat -e instructions:u`), as wall time on this shared 16-core host varies with load; wall time at 16 cores is reported alongside, because a stack can save work while lengthening the critical path. A result counts only if every declaration was elaborated and kernel-checked, with the same statements as the stock build.
+
+**`check`** is the agent's feedback loop: import, elaboration and kernel checking of one file. The 16 files are a seeded random sample ([check-files.txt](mathlib-slices/check-files.txt)) of the 576 files that the 88 Mathlib commits after the pin edited, restricted to files under 50 G instructions (55 of a random 60; the largest, `Analysis/Calculus/FDeriv/Mul`, takes 117 G). They span algebra, analysis, topology, measure theory, probability, order and ring theory, at 7 to 41 G each. Over the random 60, re-elaboration takes a median of 14.6 G instructions and about 4 s.
+
+**`build`** is the import closure of `Algebra.Group.Basic`, `Order.Basic`, `Data.Nat.Basic` and `Data.List.Basic`: 240 modules, of which 199 are tactic and metaprogramming infrastructure (`Mathlib.Tactic`, `Lean`, `Util`; 84% of module time) and 41 the foundations of algebra, order, naturals and lists. Every Mathlib build starts with this base, but the slice weights metaprogram elaboration and compilation far above its share in Mathlib; the mathematical breadth is in `check`. A slice with more mathematics costs more wall time: the union with `Data.Finset.Basic`, `Order.Filter.Basic`, `Tactic.Ring`, `Data.Rat.Defs` and `GroupTheory.Perm.Basic` has 550 modules and a 49-module import chain. The measured run had a load average of 10. Its longest import chain sums to 58 s of the 79 s, and module times add up to 591 s: a cold Mathlib build is bound by its critical path, not by total work. A 94-module slice (`Algebra.Group.Basic` alone) took 90 s at load 18 with an 84 s critical path. A faster stack has to make each module on the chain faster; more cores do not help.
+
+## Replay of real commits
+
+The 88 first-parent commits between the pin and the next toolchain bump, applied one by one to the built slice, cost 268 s and 1,989 G instructions in total ([replay-results.txt](mathlib-slices/replay-results.txt)):
+
+- 79 commits do not touch the slice; Lake's no-op check costs about 1 s and 1.9 G instructions each.
+- 7 commits rebuild 4 to 46 modules, in 5 to 39 s. Four of them are edits to `Mathlib.Tactic.Translate.Core` (the `to_additive` and `to_dual` implementation), each rebuilding the same 46 modules: a change to a metaprogram reruns every module that uses it. One is the refactor making `Set` a structure (255 files, 39 modules rebuilt).
+
+The replay takes about 4.5 minutes, too slow for the inner loop, and is dominated by one pattern, so it serves as a periodic check rather than a third hill-climbing number. Full Mathlib and the [CompPoly edit loop](edit-loop.md) serve as held-out workloads, to catch overfitting to the slices.
+
+## Setup
+
+The measurements used a clone of Mathlib at `56a005855e` with its dependency packages (batteries, aesop, Qq, plausible, proofwidgets, importGraph, LeanSearchClient, Cli) symlinked from a prebuilt project, and a shallow clone of mathlib4 history for the replay. [mgraph.py](mathlib-slices/mgraph.py) reads the import graph from file headers; [build-modules.txt](mathlib-slices/build-modules.txt) has per-module build times of the measured `build` run.
