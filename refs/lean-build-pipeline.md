@@ -24,6 +24,35 @@ What one `lean` process does for one module, in Lean 4.35 (`src/lean/Lean/Elab/F
 7. **Attributes, extensions and linters** (`attribute application`, `linting`). Record `@[simp]`, `@[instance]` and other attributes in their environment extensions, store docstrings and positions, and run linters on the command.
 8. **Write outputs**. When the file is done and all tasks have finished, export each extension's entries, then write `.olean`, `.olean.server` and `.olean.private` in one compaction, plus `.ilean`, `.ir` and `.c`.
 
+### What is not written in Lean
+
+Lean 4.35 is about 717k lines of Lean (`Init` 214k, `Std` 197k, `Lean` 274k, Lake 31k) on 42k lines of C and C++ (`.cpp`, `.h`, `.c` under `src/`, including comments). The Lean part is compiled to C by Lean itself; the repository bootstraps from `stage0/`, which holds the whole Lean part as 12.2M lines of generated C. Code that is not part of the toolchain (Batteries, Aesop, Mathlib, any project) is compiled only to IR, and the IR interpreter runs it whenever the elaborator evaluates a declaration: tactics, term and command elaborators, macros and notations, parser descriptions of new `syntax`, simprocs, `norm_num` and `positivity` extensions, attribute handlers such as `to_additive`, linters, delaborators, `initialize` blocks and environment extensions' import functions. Calls into toolchain code jump to native code. Lake's `precompileModules` compiles a package to a shared library instead; Mathlib does not use it.
+
+| part | C/C++ lines | what |
+| --- | ---: | --- |
+| runtime | 13,786 | objects and reference counting, closures, thunks, tasks and threads, bignums on top of GMP, IO and processes, the compactor behind `.olean`, sharing of common subterms, UTF-8 |
+| kernel | 8,028 | type checker, inductive types, quotients, universe levels, expressions |
+| `library/` | 7,905 | IR interpreter (1,234), `instantiateMVars` (884), `.olean` save and load (648), LLVM bindings (1,451, only built with `-DLLVM=ON`), helpers |
+| libuv bindings | 3,994 | sockets, DNS, timers and signals for `Std.Internal` |
+| `util/` | 3,947 | names, options and containers for the C++ side |
+| `lean.h` | 3,590 | the object layout and inline primitives that generated C compiles against |
+| startup | 243 | initialization and the `lean` executable's `main` |
+
+The boundary is the set of `@[extern]` declarations without a Lean `@[export]` implementation: 562 in `Init` (290 integer operations, 108 float and libm functions, 29 string and 28 array operations, 74 IO, task, reference and runtime operations), 100 in `Std` (libuv and mutexes) and 168 in `Lean` (89 LLVM bindings; the kernel entry points; the `Expr` primitives instantiate, abstract, loose bound variable operations, equality, ordering and cached data; `instantiateMVars`; `.olean` regions; evaluation of constants through the interpreter; loading shared libraries; `casesOn` construction). Lean's own `whnf`, `isDefEq`, `inferType`, `simp` and `grind` entry points are also `@[extern]`, but implemented in Lean with `@[export]` to break import cycles.
+
+| dependency | role | in the 4.35 toolchain |
+| --- | --- | --- |
+| GMP | `Nat` and `Int` bignums | static in `libleanshared.so` (1.6 MB archive) |
+| mimalloc 3.4.5 | allocator | static |
+| libuv 1.48 | event loop, networking, timers | static (0.36 MB archive) |
+| OpenSSL 3 | linked; only exposes its version | static (13 MB archives) |
+| libc++, libunwind | C++ runtime | bundled |
+| clang, LLD, LLVM 23 | compile emitted C to native code: executables, Lake itself, `precompileModules`, shared libraries; not used for building a library's `.olean` files | bundled (141 MB) |
+| CaDiCaL 2.1.2 | SAT solver run as a process by `bv_decide` | bundled binary (1.1 MB) |
+| lean4lean, nanoda, con-leche, con-ron | independent kernels for `lake check --paranoid` | bundled binaries |
+| leantar | Mathlib's cache archive format | bundled binary |
+| git, curl | Lake: fetching dependencies, downloading caches | system |
+
 ## Claims
 
 - Mathlib's 9,000+ files build in 9 min 30 s at 2300% CPU on an AMD EPYC 9455 (FRO talk).
