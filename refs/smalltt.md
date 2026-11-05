@@ -33,6 +33,8 @@ Lean 4.35.0 on smalltt's own Lean benchmark files (`bench/`, at smalltt `ea99b0f
 | `stlc_small10k` | 9.6 s | 16.6 s | 4.2 s | 3.1 s | 1.9 s | 0.84 s | 0.54 s | 0.59 s |
 | `stlc10k` | 31.3 s | 40.9 s | 7.0 s | 5.9 s | 2.1 s | 1.3 s | 1.2 s | 1.2 s |
 
+smalltt at the same revision, built with GHC 9.4.7 (`stack build`, no LLVM), on the same host and files' `.stt` versions, first load and then reload in its REPL: `stlc` 0.013 s, `stlc5k` 0.43 s then 0.19 s, `stlc_small10k` 0.21 s then 0.07 to 0.20 s, `stlc10k` 0.61 s then 0.40 s (68,000 metavariables, 3,120 definitions). On `stlc10k` that is 51 times faster than Lean's wall time, and 11 times faster than Lean's elaboration category alone.
+
 Lean 4.35 takes longer on `stlc10k` than the README's 2021 nightly (31 s against 13 s, on a different and loaded machine). Code generation is about as large as elaboration: Lean compiles every definition, including Church-encoded types that are never run.
 
 ## Relevance
