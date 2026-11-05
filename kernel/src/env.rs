@@ -121,7 +121,8 @@ impl Environment {
             std::collections::hash_map::Entry::Occupied(found) => return *found.get(),
             std::collections::hash_map::Entry::Vacant(entry) => entry,
         };
-        let (pre, part) = match entry.key() {
+        let key = entry.key().clone();
+        let (pre, part) = match &key {
             NameKey::Root => return 0,
             NameKey::Str(pre, part) => (
                 *pre,
@@ -143,8 +144,8 @@ impl Environment {
             text.push_str(&part);
             text.into()
         };
-        self.name_keys.push(entry.key().clone());
         entry.insert(n);
+        self.name_keys.push(key);
         self.names.push(display.clone());
         self.name_map.insert(display, n);
         n

@@ -78,10 +78,10 @@ fn exactly<'a>(v: json::Value<'a>, keys: &[&str]) -> Result<json::Value<'a>> {
 
 fn pair(v: json::Value<'_>) -> Result<(Index, Index)> {
     let elements: Vec<_> = v.elements()?.collect();
-    let [a, b] = elements[..] else {
+    if elements.len() != 2 {
         return Err("expected a pair of universe indices".into());
-    };
-    Ok((index(a)?, index(b)?))
+    }
+    Ok((index(elements[0])?, index(elements[1])?))
 }
 
 /// Decode one line. Records other than names, universes and expressions are
