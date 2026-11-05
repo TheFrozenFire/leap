@@ -9,6 +9,7 @@ The idea space for an alternative Lean toolchain stack: better performance and f
 3. **Scaling Lean for end-to-end software verification.** Toward verification at the assembly level and formally verified compilers.
 4. **Developer tooling and agent skills.** "Bun, but for Lean": a formatter, fast package and build tooling, skills that make agents better at Lean.
 5. **The formal theory of Lean itself.** Beyond formalized kernels: an end-to-end formalized Lean compiler.
+6. **Formal verification for more languages and ecosystems.** Bring formal verification to a wider set of languages and ecosystems.
 
 ## Layout
 
