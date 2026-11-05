@@ -29,7 +29,6 @@ TypeScript's own type system is deliberately unsound (`any`, `as`, bivariant met
 
 **APIs outside the program** (web APIs, Node, the JavaScript standard library) are modelled the way Lean treats `@[extern]` functions: each gets a Lean model, a reference implementation or a specification, that proofs reason about, while the real implementation runs. Code parameterized by such an interface is verified for every implementation that meets the specification.
 
-
 ## Builds on
 
 [Aeneas](../refs/aeneas.md) for proving properties of a mechanical functional model of real code. Verus, Creusot and Dafny for verification in the source language's own syntax. Refined TypeScript (Vekris, Cosman and Jhala, PLDI 2016) for refinement types on a TypeScript subset. JSCert (Bodin et al., POPL 2014) and KJS (Park, Stefănescu and Roşu, PLDI 2015) for mechanized JavaScript semantics. Lean's extensible syntax, which ProofWidgets already uses to embed JSX in Lean. The [content-addressed store](content-addressed-store.md), so that editing a `.ts` file rechecks only the proofs about declarations whose meaning changed.
