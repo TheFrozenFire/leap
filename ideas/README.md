@@ -17,5 +17,6 @@ One page per idea, named `<short-name>.md`. Each page has:
 - [Content-addressed declaration store](content-addressed-store.md)
 - [Checking without a small kernel](beyond-the-kernel.md)
 - [zk proofs of kernel checking](zk-kernel.md)
+- [TypeScript as a Lean frontend](typescript-frontend.md)
 
 Questions, counterproposals and experiment coordination live in [`discussion/`](../discussion/README.md), with a thread linked from each new design.
