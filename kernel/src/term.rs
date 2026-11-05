@@ -288,7 +288,12 @@ impl Terms {
             cache.insert(e, r);
             r
         }
-        fn subst_levels(t: &mut Terms, ls: &[Level], ps: &[Name], us: &[Level]) -> crate::expr_ast::UniverseArgs {
+        fn subst_levels(
+            t: &mut Terms,
+            ls: &[Level],
+            ps: &[Name],
+            us: &[Level],
+        ) -> crate::expr_ast::UniverseArgs {
             let mut out = Vec::with_capacity(ls.len());
             for &l in ls {
                 out.push(t.subst_level(l, ps, us));

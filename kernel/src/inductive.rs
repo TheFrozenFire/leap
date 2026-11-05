@@ -215,8 +215,42 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     // auxiliaries of another declaration may name differently.
     input.checks = Store::default();
     exactly(v, &["types", "ctors", "recs"])?;
+    let inds = read_inds(input, field(v, "types")?)?;
+    if inds.is_empty() {
+        return Err("empty inductive declaration".into());
+    }
+    let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
+    let np = inds[0].params;
+    let ps = inds[0].d.params.clone();
+    let levels = input.t.param_levels(&ps);
+    let mut ctors = read_ctors(input, field(v, "ctors")?)?;
+    // The block's constructor order is the type records' `ctors` lists,
+    // not the order of the constructor records.
+    let order = ctor_order(&inds);
+    if order.len() != ctors.len() || !all_ordered(&order, &ctors) {
+        return Err("constructor list or recursion metadata mismatch".into());
+    }
+    ctors.sort_by_key(|c| ctor_position(&order, c));
+    let recs = read_recs(input, field(v, "recs")?)?;
+    let used = reserve_names(input, &inds, &ctors, &recs)?;
+    check_ind_metadata(&inds, np, &ps, &names)?;
+    check_ctor_params(input, &ctors, &ps, np, &names, &levels)?;
+    reject_block_nested_names(input, &inds, &ctors)?;
+    let recnames = reserved_recursor_names(input, &names);
+    check_recursor_names(input, &recnames, &names, &ctors)?;
+    let (generated, recursive, reflexive) = generate_nested(input, &inds, &ctors, &recnames)?;
+    if inds
+        .iter()
+        .any(|i| i.recursive != recursive || i.reflexive != reflexive)
+    {
+        return Err("recursion metadata mismatch".into());
+    }
+    verify_recs(input, &recs, &generated, &names)?;
+    validate_all(input, used)
+}
+fn read_inds(input: &mut Input, types: &Value) -> Result<Vec<Ind>> {
     let mut inds = Vec::new();
-    for i in array(field(v, "types")?)? {
+    for i in array(types)? {
         exactly(
             i,
             &[
@@ -245,15 +279,11 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
             all: input.names(field(i, "all")?)?,
         });
     }
-    if inds.is_empty() {
-        return Err("empty inductive declaration".into());
-    }
-    let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
-    let np = inds[0].params;
-    let ps = inds[0].d.params.clone();
-    let levels = input.t.param_levels(&ps);
+    Ok(inds)
+}
+fn read_ctors(input: &mut Input, records: &Value) -> Result<Vec<Ctor>> {
     let mut ctors = Vec::new();
-    for c in array(field(v, "ctors")?)? {
+    for c in array(records)? {
         exactly(
             c,
             &[
@@ -275,24 +305,42 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
             fields: uint(c, "numFields")?,
         });
     }
-    // The block's constructor order is the type records' `ctors` lists,
-    // not the order of the constructor records.
-    let mut order = Vec::new();
-    for i in &inds {
-        order.extend_from_slice(&i.ctors);
-    }
-    if order.len() != ctors.len() {
-        return Err("constructor list or recursion metadata mismatch".into());
-    }
-    let position = |c: &Ctor| order.iter().position(|&n| n == c.d.name);
-    if ctors.iter().any(|c| position(c).is_none()) {
-        return Err("constructor list or recursion metadata mismatch".into());
-    }
-    ctors.sort_by_key(|c| position(c));
+    Ok(ctors)
+}
+fn read_recs(input: &mut Input, records: &Value) -> Result<Vec<Rec>> {
     let mut recs = Vec::new();
-    for r in array(field(v, "recs")?)? {
+    for r in array(records)? {
         recs.push(read_rec(input, r)?);
     }
+    Ok(recs)
+}
+/// The block's constructor names, in the order of the type records' `ctors` lists.
+fn ctor_order(inds: &[Ind]) -> Vec<Name> {
+    let mut order = Vec::new();
+    for i in inds {
+        order.extend_from_slice(&i.ctors);
+    }
+    order
+}
+fn ctor_position(order: &[Name], c: &Ctor) -> Option<usize> {
+    order.iter().position(|&n| n == c.d.name)
+}
+/// Whether every constructor record is in `order`.
+fn all_ordered(order: &[Name], ctors: &[Ctor]) -> bool {
+    for c in ctors {
+        if ctor_position(order, c).is_none() {
+            return false;
+        }
+    }
+    true
+}
+/// The names the block declares, which must be distinct and new.
+fn reserve_names(
+    input: &Input,
+    inds: &[Ind],
+    ctors: &[Ctor],
+    recs: &[Rec],
+) -> Result<FxHashSet<Name>> {
     let mut used = FxHashSet::default();
     for n in inds
         .iter()
@@ -304,7 +352,10 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
             return Err("inductive declaration name collision".into());
         }
     }
-    for i in &inds {
+    Ok(used)
+}
+fn check_ind_metadata(inds: &[Ind], np: usize, ps: &[Name], names: &[Name]) -> Result<()> {
+    for i in inds {
         // Unsafe inductive types are outside the logic this checker vouches for.
         if i.d.unsafe_ {
             return Err(crate::error::Error::Unsupported(
@@ -315,13 +366,26 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
             return Err("inconsistent mutual inductive metadata".into());
         }
     }
+    Ok(())
+}
+fn check_ctor_params(
+    input: &Input,
+    ctors: &[Ctor],
+    ps: &[Name],
+    np: usize,
+    names: &[Name],
+    levels: &[Level],
+) -> Result<()> {
     let mut seen = FxHashSet::default();
-    for c in &ctors {
+    for c in ctors {
         if c.d.unsafe_ || c.d.params != ps || c.params != np {
             return Err("inconsistent constructor parameters".into());
         }
-        uniform(&input.t, c.d.ty, &names, &levels, np, 0, &mut seen)?;
+        uniform(&input.t, c.d.ty, names, levels, np, 0, &mut seen)?;
     }
+    Ok(())
+}
+fn reject_block_nested_names(input: &Input, inds: &[Ind], ctors: &[Ctor]) -> Result<()> {
     for e in inds
         .iter()
         .map(|i| i.d.ty)
@@ -329,11 +393,23 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     {
         reject_nested_names(input, e)?;
     }
+    Ok(())
+}
+/// The reserved recursor name of each of the block's types.
+fn reserved_recursor_names(input: &mut Input, names: &[Name]) -> Vec<Name> {
     let mut recnames = Vec::with_capacity(names.len());
-    for &n in &names {
+    for &n in names {
         recnames.push(input.env.str_name(n, "rec"));
     }
-    for &rn in &recnames {
+    recnames
+}
+fn check_recursor_names(
+    input: &Input,
+    recnames: &[Name],
+    names: &[Name],
+    ctors: &[Ctor],
+) -> Result<()> {
+    for &rn in recnames {
         if input.env.decls.contains_key(&rn)
             || names.contains(&rn)
             || ctors.iter().any(|c| c.d.name == rn)
@@ -341,14 +417,10 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
             return Err("reserved recursor name collision".into());
         }
     }
-    let (generated, recursive, reflexive) = generate_nested(input, &inds, &ctors, &recnames)?;
-    if inds
-        .iter()
-        .any(|i| i.recursive != recursive || i.reflexive != reflexive)
-    {
-        return Err("recursion metadata mismatch".into());
-    }
-    verify_recs(input, &recs, &generated, &names)?;
+    Ok(())
+}
+/// Validate the block's declarations against the builtins they define.
+fn validate_all(input: &mut Input, used: FxHashSet<Name>) -> Result<()> {
     for name in used {
         let declaration = input.env.get(name)?;
         crate::builtins::validate(&mut input.t, &input.env, declaration)?;
