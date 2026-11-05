@@ -2,7 +2,7 @@
 
 ## Goals
 
-6 (more languages and ecosystems), 3 (scaling Lean for software verification), 4 (tooling).
+6 (verification beyond Lean), 3 (scaling Lean for software verification), 4 (tooling).
 
 ## Sketch
 
