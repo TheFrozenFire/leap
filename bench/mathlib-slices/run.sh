@@ -2,7 +2,8 @@
 # Hill-climbing benchmarks on Mathlib v4.35.0 (56a005855e).
 #
 #   run.sh build MATHLIB   cold build of the slice; prints wall and user instructions
-#   run.sh check MATHLIB   re-elaborate check-files.txt against built imports, 16 in parallel
+#   run.sh check MATHLIB   re-elaborate check-files.txt against built imports with lake lean,
+#                          which applies the lakefile's Lean options, 16 in parallel
 #   run.sh replay MATHLIB HISTORY
 #                          apply replay-commits.txt from the git repository HISTORY one by
 #                          one, rebuilding the slice after each
@@ -36,7 +37,7 @@ case $mode in
   check)
     export -f measure
     s=$(date +%s.%N)
-    xargs -P16 -I{} bash -c 'measure {} lake env lean {}' < "$here/check-files.txt"
+    xargs -P16 -I{} bash -c 'measure {} lake lean {}' < "$here/check-files.txt"
     echo "check wall=$(echo "$(date +%s.%N) - $s" | bc)"
     ;;
   replay)
