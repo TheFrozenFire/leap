@@ -116,6 +116,15 @@ fn metadata(record: Record) -> Result<()> {
     Ok(())
 }
 
+/// The kinds of declaration records besides inductives and quotients.
+#[derive(Clone, Copy, PartialEq)]
+enum Constant {
+    Axiom,
+    Definition,
+    Opaque,
+    Theorem,
+}
+
 pub struct Input {
     pub t: Terms,
     pub env: Environment,
@@ -532,10 +541,25 @@ impl Input {
             self.count += 1;
             return Ok(());
         }
-        for (key, members) in [
-            ("axiom", &["name", "levelParams", "type", "isUnsafe"][..]),
-            (
-                "def",
+        for (key, c) in [
+            ("axiom", Constant::Axiom),
+            ("def", Constant::Definition),
+            ("opaque", Constant::Opaque),
+            ("thm", Constant::Theorem),
+        ] {
+            if let Some(v) = v.get(key) {
+                return self.constant(v, c);
+            }
+        }
+        Err("unknown record".into())
+    }
+    /// Add the record `v` of an axiom, definition, opaque constant or
+    /// theorem.
+    fn constant(&mut self, v: &Value, c: Constant) -> Result<()> {
+        match c {
+            Constant::Axiom => exactly(v, &["name", "levelParams", "type", "isUnsafe"])?,
+            Constant::Definition => exactly(
+                v,
                 &[
                     "name",
                     "levelParams",
@@ -545,59 +569,54 @@ impl Input {
                     "safety",
                     "all",
                 ],
-            ),
-            (
-                "opaque",
+            )?,
+            Constant::Opaque => exactly(
+                v,
                 &["name", "levelParams", "type", "value", "isUnsafe", "all"],
-            ),
-            ("thm", &["name", "levelParams", "type", "value", "all"]),
-        ] {
-            if let Some(v) = v.get(key) {
-                exactly(v, members)?;
-                let kind = if key == "def" {
-                    let value = self.expr(field(v, "value")?)?;
-                    let h = field(v, "hints")?;
-                    let hints = if h == "abbrev" {
-                        Hints::Abbrev
-                    } else if h == "opaque" {
-                        Hints::Opaque
-                    } else {
-                        exactly(h, &["regular"])?;
-                        Hints::Regular(
-                            u32::try_from(uint(h, "regular")?)
-                                .map_err(|_| "definition height too big")?,
-                        )
-                    };
-                    Kind::Definition { value, hints }
-                } else if key == "axiom" {
-                    Kind::Axiom
+            )?,
+            Constant::Theorem => exactly(v, &["name", "levelParams", "type", "value", "all"])?,
+        }
+        let kind = match c {
+            Constant::Definition => {
+                let value = self.expr(field(v, "value")?)?;
+                let h = field(v, "hints")?;
+                let hints = if h == "abbrev" {
+                    Hints::Abbrev
+                } else if h == "opaque" {
+                    Hints::Opaque
                 } else {
-                    Kind::Opaque
+                    exactly(h, &["regular"])?;
+                    Hints::Regular(
+                        u32::try_from(uint(h, "regular")?)
+                            .map_err(|_| "definition height too big")?,
+                    )
                 };
-                if matches!(key, "axiom" | "opaque") {
-                    flag(v, "isUnsafe")?;
-                }
-                if key != "axiom" {
-                    self.names(field(v, "all")?)?;
-                }
-                let mut d = self.base_decl(v, kind)?;
-                if key == "def" {
-                    match string(field(v, "safety")?)? {
-                        "safe" => {}
-                        "unsafe" => d.unsafe_ = true,
-                        "partial" => d.partial = true,
-                        _ => return Err("unknown definition safety".into()),
-                    }
-                }
-                let value = if key == "axiom" {
-                    None
-                } else {
-                    Some(self.expr(field(v, "value")?)?)
-                };
-                return self.declaration(d, value, key == "thm");
+                Kind::Definition { value, hints }
+            }
+            Constant::Axiom => Kind::Axiom,
+            Constant::Opaque | Constant::Theorem => Kind::Opaque,
+        };
+        if matches!(c, Constant::Axiom | Constant::Opaque) {
+            flag(v, "isUnsafe")?;
+        }
+        if c != Constant::Axiom {
+            self.names(field(v, "all")?)?;
+        }
+        let mut d = self.base_decl(v, kind)?;
+        if c == Constant::Definition {
+            match string(field(v, "safety")?)? {
+                "safe" => {}
+                "unsafe" => d.unsafe_ = true,
+                "partial" => d.partial = true,
+                _ => return Err("unknown definition safety".into()),
             }
         }
-        Err("unknown record".into())
+        let value = if c == Constant::Axiom {
+            None
+        } else {
+            Some(self.expr(field(v, "value")?)?)
+        };
+        self.declaration(d, value, c == Constant::Theorem)
     }
     /// Add an axiom, definition, opaque constant or theorem and queue it for
     /// checking.
