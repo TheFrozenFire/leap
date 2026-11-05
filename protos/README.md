@@ -7,3 +7,5 @@ One directory per prototype, named `<short-name>/`, with a README that states th
 - [Custom kernel for zk verification](custom-kernel/README.md): actual zkPi circuit proof, rejection tests and a real SP1 guest execution baseline.
 
 - [Full Mathlib kernel baseline](mathlib-kernel/README.md): audited complete safe environment, native replay, invalid-input gate and real Mathlib guest probes.
+
+- [TypeScript as a Lean frontend](typescript-frontend/README.md): a Lean file imports a TypeScript insertion sort and proves it returns a sorted rearrangement when no element is NaN.
