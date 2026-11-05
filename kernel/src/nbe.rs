@@ -618,6 +618,53 @@ pub struct Engine<'a> {
     aborted: bool,
 }
 
+/// Shared access to an engine's state, for its read-only operations. The
+/// term storage and the store are borrowed for `'v`; the frozen terms keep the
+/// engine's lifetime `'a`.
+#[derive(Clone, Copy)]
+struct View<'v, 'a: 'v> {
+    t: &'v Terms,
+    s: &'v Store,
+    nodes: &'a [Node],
+    known: &'v Known,
+}
+
+impl<'v, 'a> View<'v, 'a> {
+    #[inline]
+    fn val(self, v: V) -> Val {
+        self.s.vals[v.0 as usize].val
+    }
+
+    #[inline]
+    fn node(self, e: Expr) -> &'v Node {
+        match self.nodes.get(e as usize) {
+            Some(n) => n,
+            None => &self.t.nodes[e as usize],
+        }
+    }
+
+    /// Whether `a` is `eagerReduce _ x`.
+    fn is_eager_argument(self, a: Expr) -> bool {
+        let Node::App(f, _) = *self.node(a) else {
+            return false;
+        };
+        let Node::App(head, _) = *self.node(f) else {
+            return false;
+        };
+        matches!(*self.node(head), Node::Const(n, _) if Some(n) == self.known.eager_reduce)
+    }
+
+    fn nat_zero(self, v: V) -> bool {
+        match self.val(v) {
+            Val::Nat(i) => self.s.nats[i as usize].is_zero(),
+            Val::Neutral(Head::Const(c, _, Class::Constructor), 0) => {
+                Some(c) == self.known.nat_zero
+            }
+            _ => false,
+        }
+    }
+}
+
 impl<'a> Engine<'a> {
     /// An engine checking under universe parameters `params`; `locals` are the
     /// locals of the term-level interface, which `Node::Free` refers to.
@@ -657,6 +704,16 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ plumbing
 
+    #[inline]
+    fn view(&self) -> View<'_, 'a> {
+        View {
+            t: &*self.t,
+            s: &*self.s,
+            nodes: self.nodes,
+            known: &self.known,
+        }
+    }
+
     fn guarded<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.depth += 1;
         if self.depth > DEPTH_LIMIT {
@@ -678,7 +735,7 @@ impl<'a> Engine<'a> {
     }
 
     fn val(&self, v: V) -> Val {
-        self.s.vals[v.0 as usize].val
+        self.view().val(v)
     }
 
     fn push(&mut self, val: Val) -> V {
@@ -950,10 +1007,7 @@ impl<'a> Engine<'a> {
 
     #[inline]
     fn node(&self, e: Expr) -> &Node {
-        match self.nodes.get(e as usize) {
-            Some(n) => n,
-            None => &self.t.nodes[e as usize],
-        }
+        self.view().node(e)
     }
 
     #[inline]
@@ -2663,7 +2717,7 @@ impl<'a> Engine<'a> {
     /// Check argument `a` of application `e` against domain `dom`.
     fn check_argument(&mut self, e: Expr, env: EnvId, a: Expr, dom: V) -> Result<()> {
         let previous = self.eager;
-        self.eager |= self.is_eager_argument(a);
+        self.eager |= self.view().is_eager_argument(a);
         let r = self
             .infer(true, env, a)
             .and_then(|at| self.conv_types(dom, at));
@@ -2686,17 +2740,6 @@ impl<'a> Engine<'a> {
             self.d
         )
         .into())
-    }
-
-    /// Whether `a` is `eagerReduce _ x`.
-    fn is_eager_argument(&self, a: Expr) -> bool {
-        let Node::App(f, _) = *self.node(a) else {
-            return false;
-        };
-        let Node::App(head, _) = *self.node(f) else {
-            return false;
-        };
-        matches!(*self.node(head), Node::Const(n, _) if Some(n) == self.known.eager_reduce)
     }
 
     // ------------------------------------------------------------ conversion
@@ -2813,7 +2856,7 @@ impl<'a> Engine<'a> {
         if let (Some(px), Some(py)) = (self.nat_predecessor(x), self.nat_predecessor(y)) {
             return Ok(Step::Next(px, py));
         }
-        if self.nat_zero(x) && self.nat_zero(y) {
+        if self.view().nat_zero(x) && self.view().nat_zero(y) {
             return Ok(Step::Done(true));
         }
         let neutrals =
@@ -2825,16 +2868,6 @@ impl<'a> Engine<'a> {
             return self.conv_delta(x, y);
         }
         self.conv_cold(x, y)
-    }
-
-    fn nat_zero(&self, v: V) -> bool {
-        match self.val(v) {
-            Val::Nat(i) => self.s.nats[i as usize].is_zero(),
-            Val::Neutral(Head::Const(c, _, Class::Constructor), 0) => {
-                Some(c) == self.known.nat_zero
-            }
-            _ => false,
-        }
     }
 
     fn nat_predecessor(&mut self, v: V) -> Option<V> {
