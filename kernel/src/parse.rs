@@ -87,6 +87,16 @@ fn index(v: &Value) -> Result<Index> {
     }
 }
 
+fn has_duplicates(names: &[Name]) -> bool {
+    let mut seen = FxHashSet::default();
+    for &n in names {
+        if !seen.insert(n) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Check the initial record: format metadata and nothing else.
 fn metadata(record: Record) -> Result<()> {
     let Record::Other(v) = record else {
@@ -96,13 +106,23 @@ fn metadata(record: Record) -> Result<()> {
         return Err("initial record must contain only metadata".into());
     }
     let version = string(field(field(field(&v, "meta")?, "format")?, "version")?)?;
-    if !version
-        .strip_prefix("3.1.")
-        .is_some_and(|patch| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()))
+    let version = version.as_bytes();
+    if !(version.len() > 4
+        && version.starts_with(b"3.1.")
+        && version[4..].iter().all(u8::is_ascii_digit))
     {
         return Err("unsupported export format".into());
     }
     Ok(())
+}
+
+/// The kinds of declaration records besides inductives and quotients.
+#[derive(Clone, Copy, PartialEq)]
+enum Constant {
+    Axiom,
+    Definition,
+    Opaque,
+    Theorem,
 }
 
 pub struct Input {
@@ -193,8 +213,7 @@ impl Input {
     }
     pub fn base_decl(&self, v: &Value, kind: Kind) -> Result<Decl> {
         let ps = self.names(field(v, "levelParams")?)?;
-        let mut seen = FxHashSet::default();
-        if ps.iter().any(|n| !seen.insert(*n)) {
+        if has_duplicates(&ps) {
             return Err("duplicate universe parameters".into());
         }
         Ok(Decl {
@@ -522,10 +541,25 @@ impl Input {
             self.count += 1;
             return Ok(());
         }
-        for (key, members) in [
-            ("axiom", &["name", "levelParams", "type", "isUnsafe"][..]),
-            (
-                "def",
+        for (key, c) in [
+            ("axiom", Constant::Axiom),
+            ("def", Constant::Definition),
+            ("opaque", Constant::Opaque),
+            ("thm", Constant::Theorem),
+        ] {
+            if let Some(v) = v.get(key) {
+                return self.constant(v, c);
+            }
+        }
+        Err("unknown record".into())
+    }
+    /// Add the record `v` of an axiom, definition, opaque constant or
+    /// theorem.
+    fn constant(&mut self, v: &Value, c: Constant) -> Result<()> {
+        match c {
+            Constant::Axiom => exactly(v, &["name", "levelParams", "type", "isUnsafe"])?,
+            Constant::Definition => exactly(
+                v,
                 &[
                     "name",
                     "levelParams",
@@ -535,59 +569,54 @@ impl Input {
                     "safety",
                     "all",
                 ],
-            ),
-            (
-                "opaque",
+            )?,
+            Constant::Opaque => exactly(
+                v,
                 &["name", "levelParams", "type", "value", "isUnsafe", "all"],
-            ),
-            ("thm", &["name", "levelParams", "type", "value", "all"]),
-        ] {
-            if let Some(v) = v.get(key) {
-                exactly(v, members)?;
-                let kind = if key == "def" {
-                    let value = self.expr(field(v, "value")?)?;
-                    let h = field(v, "hints")?;
-                    let hints = if h == "abbrev" {
-                        Hints::Abbrev
-                    } else if h == "opaque" {
-                        Hints::Opaque
-                    } else {
-                        exactly(h, &["regular"])?;
-                        Hints::Regular(
-                            u32::try_from(uint(h, "regular")?)
-                                .map_err(|_| "definition height too big")?,
-                        )
-                    };
-                    Kind::Definition { value, hints }
-                } else if key == "axiom" {
-                    Kind::Axiom
+            )?,
+            Constant::Theorem => exactly(v, &["name", "levelParams", "type", "value", "all"])?,
+        }
+        let kind = match c {
+            Constant::Definition => {
+                let value = self.expr(field(v, "value")?)?;
+                let h = field(v, "hints")?;
+                let hints = if h == "abbrev" {
+                    Hints::Abbrev
+                } else if h == "opaque" {
+                    Hints::Opaque
                 } else {
-                    Kind::Opaque
+                    exactly(h, &["regular"])?;
+                    Hints::Regular(
+                        u32::try_from(uint(h, "regular")?)
+                            .map_err(|_| "definition height too big")?,
+                    )
                 };
-                if matches!(key, "axiom" | "opaque") {
-                    flag(v, "isUnsafe")?;
-                }
-                if key != "axiom" {
-                    self.names(field(v, "all")?)?;
-                }
-                let mut d = self.base_decl(v, kind)?;
-                if key == "def" {
-                    match string(field(v, "safety")?)? {
-                        "safe" => {}
-                        "unsafe" => d.unsafe_ = true,
-                        "partial" => d.partial = true,
-                        _ => return Err("unknown definition safety".into()),
-                    }
-                }
-                let value = if key == "axiom" {
-                    None
-                } else {
-                    Some(self.expr(field(v, "value")?)?)
-                };
-                return self.declaration(d, value, key == "thm");
+                Kind::Definition { value, hints }
+            }
+            Constant::Axiom => Kind::Axiom,
+            Constant::Opaque | Constant::Theorem => Kind::Opaque,
+        };
+        if matches!(c, Constant::Axiom | Constant::Opaque) {
+            flag(v, "isUnsafe")?;
+        }
+        if c != Constant::Axiom {
+            self.names(field(v, "all")?)?;
+        }
+        let mut d = self.base_decl(v, kind)?;
+        if c == Constant::Definition {
+            match string(field(v, "safety")?)? {
+                "safe" => {}
+                "unsafe" => d.unsafe_ = true,
+                "partial" => d.partial = true,
+                _ => return Err("unknown definition safety".into()),
             }
         }
-        Err("unknown record".into())
+        let value = if c == Constant::Axiom {
+            None
+        } else {
+            Some(self.expr(field(v, "value")?)?)
+        };
+        self.declaration(d, value, c == Constant::Theorem)
     }
     /// Add an axiom, definition, opaque constant or theorem and queue it for
     /// checking.
@@ -643,8 +672,7 @@ impl Input {
         };
         c.literal(b",\"levelParams\":[")?;
         let params = self.name_list(&mut c)?;
-        let mut seen = FxHashSet::default();
-        if params.iter().any(|n| !seen.insert(*n)) {
+        if has_duplicates(&params) {
             return None;
         }
         c.literal(b",\"name\":")?;
@@ -806,17 +834,7 @@ impl Input {
                             let left = jobs.len() - start;
                             let end =
                                 start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
-                            for job in &jobs[start..end] {
-                                if std::env::var_os("KERNEL_PROGRESS").is_some() {
-                                    eprintln!("checking {}", env.names[job.decl.name as usize]);
-                                }
-                                check_job(&mut terms, &env, &mut store, job)
-                                    .map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
-                                if store.size() > STORE_BYTES {
-                                    store.clear();
-                                    terms.rewind(base);
-                                }
-                            }
+                            check_run(&mut terms, &env, &mut store, &jobs[start..end], base)?;
                         }
                         Ok(())
                     })();
@@ -846,6 +864,28 @@ struct Job {
     value: Option<Expr>,
     theorem: bool,
 }
+/// Check a run of jobs on one worker, clearing the store (and the terms
+/// added since `base`) when it outgrows its budget.
+fn check_run(
+    t: &mut Terms,
+    env: &Environment,
+    store: &mut Store,
+    jobs: &[Job],
+    base: (usize, usize),
+) -> Result<()> {
+    for job in jobs {
+        if std::env::var_os("KERNEL_PROGRESS").is_some() {
+            eprintln!("checking {}", env.names[job.decl.name as usize]);
+        }
+        check_job(t, env, store, job).map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
+        if store.size() > STORE_BYTES {
+            store.clear();
+            t.rewind(base);
+        }
+    }
+    Ok(())
+}
+
 fn check_job(t: &mut Terms, env: &Environment, store: &mut Store, job: &Job) -> Result<()> {
     crate::builtins::validate(t, env, &job.decl)?;
     crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem)

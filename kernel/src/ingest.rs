@@ -248,18 +248,10 @@ impl<'a> Exact<'a> {
     pub fn plain_string(&mut self) -> Option<&'a str> {
         self.literal(b"\"")?;
         let start = self.at;
-        while let Some(&b) = self.bytes.get(self.at) {
-            match b {
-                b'"' => {
-                    let s = std::str::from_utf8(&self.bytes[start..self.at]).ok()?;
-                    self.at += 1;
-                    return Some(s);
-                }
-                b'\\' | 0..0x20 => return None,
-                _ => self.at += 1,
-            }
-        }
-        None
+        let end = plain_end(self.bytes, start)?;
+        let s = std::str::from_utf8(&self.bytes[start..end]).ok()?;
+        self.at = end + 1;
+        Some(s)
     }
     pub fn binder_info(&mut self) -> Option<()> {
         let start = self.at;
@@ -283,6 +275,20 @@ impl<'a> Exact<'a> {
             Some(_) => None,
         }
     }
+}
+
+/// The index of the closing quote of a string without escapes or control
+/// characters that starts at `at`.
+#[inline]
+fn plain_end(bytes: &[u8], mut at: usize) -> Option<usize> {
+    while let Some(&b) = bytes.get(at) {
+        match b {
+            b'"' => return Some(at),
+            b'\\' | 0..0x20 => return None,
+            _ => at += 1,
+        }
+    }
+    None
 }
 
 /// The leading run of 1 to 19 digits of `s`, read a byte at a time: its
