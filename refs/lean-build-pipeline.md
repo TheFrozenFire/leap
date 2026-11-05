@@ -11,6 +11,19 @@ How stock Lean builds and checks code, and where upstream is taking it. Sources:
 - **Incrementality**, in the language server: purely syntactic; parser and elaborator results are reused strictly above a change, and tactic combinators can opt into nested incrementality inside a proof. Saving the incremental state to disk is in progress.
 - **Independent checking**: Lean 4.35 adds `lake check` (build in a `bubblewrap` sandbox, export, replay through the kernel, fail on non-standard axioms) and `--paranoid`, which also runs four external checkers ([Kernel Arena](lean-kernel-arena.md)), plus `lake comparator` for challenge/solution statement matching.
 
+### From `.lean` to `.olean`
+
+What one `lean` process does for one module, in Lean 4.35 (`src/lean/Lean/Elab/Frontend.lean`, `Lean/Elab/PreDefinition`, `Lean/AddDecl.lean`, `Lean/Environment.lean`); the names in parentheses are the categories of Lean's profiler, as in [kernel share](../bench/kernel-share.md) and [edit loop](../bench/edit-loop.md).
+
+1. **Header and import** (`import`). Read the `import` lines, map the `.olean` files of the whole import closure, insert all their constants into the environment's maps and replay every environment extension's entries into its state ([`.olean` format](olean.md)).
+2. **Parse one command** (`parsing`). The parser is extensible: the tables of syntax, notation and macros come from the imported environment and from earlier commands in the file, so parsing and elaboration alternate command by command.
+3. **Expand macros and elaborate the command** (`elaboration`). For a `def` or `theorem`: elaborate the binders and the type, then the body. Term elaboration is bidirectional and creates metavariables for unknown terms, solved by unification (`isDefEq`, which reduces terms with the elaborator's own `whnf`, separate from the kernel's), typeclass resolution (`typeclass inference`), coercions and postponed problems. `by` blocks run tactics, which are Lean programs: built-in ones run as compiled code, Mathlib's run in the interpreter from their `.ir` (`interpretation`), and the heavy ones call `simp`, `omega`, `norm_num` and the like (`tactic execution`, `simp`). All of this is Lean code in `Lean.Meta` and `Lean.Elab` (unification alone is 2,585 lines in `ExprDefEq.lean`); `instantiateMVars` is one of the few parts in C++.
+4. **Turn the pre-definition into a declaration** (`process pre-definitions`). Instantiate metavariables, fix universe parameters, and compile recursive definitions into the kernel's primitives: structural recursion into recursors, well-founded recursion into `WellFounded.fix`, with equation lemmas generated on demand.
+5. **Kernel check** (`type checking`). `addDecl` hands the declaration to the kernel in a task chained after the previous declaration's check, concurrently with later commands.
+6. **Compile** (`compilation (LCNF …)`, `compilation (IR)`). Definitions (not theorems) go through the code generator: LCNF base, mono and impure phases, then IR, which the interpreter runs and from which C is emitted. This is what makes definitions executable by `#eval`, `decide +native` and as tactics.
+7. **Attributes, extensions and linters** (`attribute application`, `linting`). Record `@[simp]`, `@[instance]` and other attributes in their environment extensions, store docstrings and positions, and run linters on the command.
+8. **Write outputs**. When the file is done and all tasks have finished, export each extension's entries, then write `.olean`, `.olean.server` and `.olean.private` in one compaction, plus `.ilean`, `.ir` and `.c`.
+
 ## Claims
 
 - Mathlib's 9,000+ files build in 9 min 30 s at 2300% CPU on an AMD EPYC 9455 (FRO talk).

@@ -27,3 +27,4 @@ One page per paper, project or system, named `<short-name>.md`. Each page has:
 - [Ix](ix.md): content-addressed Lean environments and zk proofs of type checking
 - [Lean's build pipeline](lean-build-pipeline.md): Lake, caches, module system, parallel and incremental elaboration, `lake check`
 - [The `.olean` format](olean.md): Lean's compiled-module files, a memory image mapped at import; module-system split into exported, server and private parts
+- [smalltt](smalltt.md): fast dependently typed elaboration by NbE, glued evaluation and bounded speculative unification
