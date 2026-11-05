@@ -347,6 +347,29 @@ fn decode(text: &str, item: Item) -> Result<Cow<'_, str>> {
     Ok(Cow::Owned(out))
 }
 
+/// The elements of an array.
+pub struct Elements<'a> {
+    array: Value<'a>,
+    /// The range of the remaining elements' links.
+    next: usize,
+    end: usize,
+}
+
+impl<'a> Iterator for Elements<'a> {
+    type Item = Value<'a>;
+    fn next(&mut self) -> Option<Value<'a>> {
+        if self.next == self.end {
+            return None;
+        }
+        let i = self.array.doc.links[self.next];
+        self.next += 1;
+        Some(self.array.at(i))
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.end - self.next, Some(self.end - self.next))
+    }
+}
+
 impl<'a> Value<'a> {
     fn item(self) -> Item {
         self.doc.items[self.index as usize]
@@ -388,12 +411,15 @@ impl<'a> Value<'a> {
             .ok_or_else(|| format!("missing field {key}").into())
     }
 
-    pub fn elements(self) -> Result<impl Iterator<Item = Value<'a>>> {
+    pub fn elements(self) -> Result<Elements<'a>> {
         let Item::Array { first, len } = self.item() else {
             return Err("expected array".into());
         };
-        let links = &self.doc.links[first as usize..(first + len) as usize];
-        Ok(links.iter().map(move |&i| self.at(i)))
+        Ok(Elements {
+            array: self,
+            next: first as usize,
+            end: (first + len) as usize,
+        })
     }
 
     pub fn as_str(self) -> Result<Cow<'a, str>> {
