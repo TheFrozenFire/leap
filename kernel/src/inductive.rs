@@ -251,10 +251,7 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     let np = inds[0].params;
     let ps = inds[0].d.params.clone();
-    let levels = ps
-        .iter()
-        .map(|&n| input.t.level(Univ::Param(n)))
-        .collect::<Vec<_>>();
+    let levels = input.t.param_levels(&ps);
     let mut ctors = Vec::new();
     for c in array(field(v, "ctors")?)? {
         exactly(
@@ -391,10 +388,10 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
             }
         }
     }
-    let recnames = names
-        .iter()
-        .map(|&n| input.env.str_name(n, "rec"))
-        .collect::<Vec<_>>();
+    let mut recnames = Vec::with_capacity(names.len());
+    for &n in &names {
+        recnames.push(input.env.str_name(n, "rec"));
+    }
     for &rn in &recnames {
         if input.env.decls.contains_key(&rn)
             || names.contains(&rn)
@@ -426,10 +423,7 @@ fn generate(
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     let np = inds[0].params;
     let ps = inds[0].d.params.clone();
-    let levels = ps
-        .iter()
-        .map(|&n| input.t.level(Univ::Param(n)))
-        .collect::<Vec<_>>();
+    let levels = input.t.param_levels(&ps);
     // Type formers are checked before putting any member of the group in scope.
     let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
     let mut params = Vec::new();
@@ -582,10 +576,7 @@ fn generate(
         recps.insert(0, n);
         input.t.level(Univ::Param(n))
     };
-    let reclevels = recps
-        .iter()
-        .map(|&n| input.t.level(Univ::Param(n)))
-        .collect::<Vec<_>>();
+    let reclevels = input.t.param_levels(&recps);
     let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, recps.clone());
     // Recreate the global parameters in this fresh local context.
     let mut params = Vec::new();
@@ -743,11 +734,7 @@ fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
         else {
             unreachable!()
         };
-        let us = d
-            .params
-            .iter()
-            .map(|&p| input.t.level(Univ::Param(p)))
-            .collect::<Vec<_>>();
+        let us = input.t.param_levels(&d.params);
         let mut ck = Checker::new(
             &mut input.t,
             &input.env,
@@ -878,27 +865,22 @@ fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Nam
                 return Err("recursor rule metadata mismatch".into());
             }
         }
-        let us = expected
-            .params
-            .iter()
-            .map(|&n| input.t.level(Univ::Param(n)))
-            .collect::<Vec<_>>();
+        let us = input.t.param_levels(&expected.params);
         let actual_ty = input
             .t
             .instantiate_levels(actual.d.ty, &actual.d.params, &us);
-        let rhss = ar
-            .iter()
-            .map(|a| input.t.instantiate_levels(a.rhs, &actual.d.params, &us))
-            .collect::<Vec<_>>();
+        let mut rhss = Vec::with_capacity(ar.len());
+        for a in ar {
+            rhss.push(input.t.instantiate_levels(a.rhs, &actual.d.params, &us));
+        }
         // A supplied term that is the generated one is as well typed; any
         // other is checked and compared with it.
         let mut seen = FxHashSet::default();
         let ty_same = same_term(&input.t, actual_ty, expected.ty, &mut seen);
-        let rules_same = rhss
-            .iter()
-            .zip(er)
-            .map(|(&rhs, e)| same_term(&input.t, rhs, e.rhs, &mut seen))
-            .collect::<Vec<_>>();
+        let mut rules_same = Vec::with_capacity(rhss.len());
+        for i in 0..rhss.len() {
+            rules_same.push(same_term(&input.t, rhss[i], er[i].rhs, &mut seen));
+        }
         if ty_same && rules_same.iter().all(|&same| same) {
             continue;
         }
@@ -1113,15 +1095,24 @@ impl Nested {
         };
         Ok(input.t.node(node))
     }
+    fn restore_all(
+        &self,
+        input: &mut Input,
+        es: &[Expr],
+        recmap: &[(Name, Name)],
+    ) -> Result<Vec<Expr>> {
+        let mut out = Vec::with_capacity(es.len());
+        for &e in es {
+            out.push(self.restore(input, e, recmap)?);
+        }
+        Ok(out)
+    }
     fn restore(&self, input: &mut Input, e: Expr, recmap: &[(Name, Name)]) -> Result<Expr> {
         let (f, args) = input.t.spine(e);
         if let Node::Const(n, us) = input.t.nodes[f as usize].clone() {
             if let Some(&(_, new)) = recmap.iter().find(|(old, _)| *old == n) {
                 let nf = input.t.constant(new, &us);
-                let args = args
-                    .iter()
-                    .map(|&a| self.restore(input, a, recmap))
-                    .collect::<Result<Vec<_>>>()?;
+                let args = self.restore_all(input, &args, recmap)?;
                 return Ok(input.t.apps(nf, &args));
             }
             let (aux, nf) = if let Some(&(_, base)) = self.mapping.iter().find(|(aux, _)| *aux == n)
@@ -1159,10 +1150,7 @@ impl Nested {
                     let a = self.restore(input, a, recmap)?;
                     nf = input.t.subst(body, a);
                 }
-                let extra = args[self.np..]
-                    .iter()
-                    .map(|&a| self.restore(input, a, recmap))
-                    .collect::<Result<Vec<_>>>()?;
+                let extra = self.restore_all(input, &args[self.np..], recmap)?;
                 return Ok(input.t.apps(nf, &extra));
             }
         }
@@ -1215,10 +1203,7 @@ fn generate_nested(
 ) -> Result<(Vec<Decl>, bool, bool)> {
     let np = inds[0].params;
     let ps = inds[0].d.params.clone();
-    let levels = ps
-        .iter()
-        .map(|&n| input.t.level(Univ::Param(n)))
-        .collect::<Vec<_>>();
+    let levels = input.t.param_levels(&ps);
     let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
     let mut params = Vec::new();
     let mut ty = inds[0].d.ty;

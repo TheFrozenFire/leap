@@ -1433,9 +1433,10 @@ impl<'a> Engine<'a> {
         let Node::Const(_, us) = self.view().node(e) else {
             unreachable!("universe arguments of a non-constant")
         };
-        let levels: SmallVec<[Level; 4]> = us.iter().copied().collect();
-        let levels: SmallVec<[Level; 4]> =
-            levels.into_iter().map(|l| self.import_level(l)).collect();
+        let mut levels = SmallVec::<[Level; 4]>::from_slice(&us);
+        for i in 0..levels.len() {
+            levels[i] = self.import_level(levels[i]);
+        }
         let l = self.list(&levels);
         if (e as usize) < self.t.nodes.base_len() {
             self.s.const_lists.insert(e, l);
@@ -2792,18 +2793,20 @@ impl<'a> Engine<'a> {
     fn check_argument(&mut self, e: Expr, env: EnvId, a: Expr, dom: V) -> Result<()> {
         let previous = self.eager;
         self.eager |= self.view().is_eager_argument(a);
-        let r = self
-            .infer(true, env, a)
-            .and_then(|at| self.conv_types(dom, at));
+        let r = match self.infer(true, env, a) {
+            Ok(at) => self.conv_types(dom, at),
+            Err(e) => Err(e),
+        };
         self.eager = previous;
         if r? {
             return Ok(());
         }
         let at = self.infer(true, env, a)?;
         let (qd, qa) = (self.quote(dom), self.quote(at));
+        let w = self.view();
         let (qd, qa) = (
-            qd.map(|x| self.view().show_expr(x, 12)),
-            qa.map(|x| self.view().show_expr(x, 12)),
+            qd.map(|x| w.show_expr(x, 12)),
+            qa.map(|x| w.show_expr(x, 12)),
         );
         Err(format!(
             "application type mismatch at {}: argument {} expected {:?} got {:?} (depth {})",
@@ -2980,11 +2983,16 @@ impl<'a> Engine<'a> {
             return true;
         }
         let n = self.view().levels(a).len();
-        n == self.view().levels(b).len()
-            && (0..n).all(|i| {
-                let (u, v) = (self.view().levels(a)[i], self.view().levels(b)[i]);
-                self.level_eq(u, v)
-            })
+        if n != self.view().levels(b).len() {
+            return false;
+        }
+        for i in 0..n {
+            let (u, v) = (self.view().levels(a)[i], self.view().levels(b)[i]);
+            if !self.level_eq(u, v) {
+                return false;
+            }
+        }
+        true
     }
 
     fn same_head(&mut self, x: V, y: V) -> bool {
@@ -3328,20 +3336,7 @@ impl<'a> Engine<'a> {
             return sig;
         }
         let saved = (self.probe.take(), self.exhausted);
-        let sig = self
-            .view()
-            .decl(n)
-            .map(|d| d.params.clone())
-            .and_then(|params| {
-                let levels: Vec<Level> = params
-                    .iter()
-                    .map(|&p| self.s.u.level(Univ::Param(p)))
-                    .collect();
-                let l = self.list(&levels);
-                self.const_type(n, l)
-            })
-            .and_then(|t| self.telescope_signature(t, 0))
-            .unwrap_or_default();
+        let sig = self.declared_signature(n).unwrap_or_default();
         let sig = Signature {
             absent: self.absent_arguments(n),
             ..sig
@@ -3349,6 +3344,15 @@ impl<'a> Engine<'a> {
         (self.probe, self.exhausted) = saved;
         self.s.signatures.insert(n, sig);
         sig
+    }
+
+    /// The signature computed from constant `n`'s type at its own universe
+    /// parameters.
+    fn declared_signature(&mut self, n: Name) -> Result<Signature> {
+        let levels = self.s.u.param_levels(&self.view().decl(n)?.params);
+        let l = self.list(&levels);
+        let t = self.const_type(n, l)?;
+        self.telescope_signature(t, 0)
     }
 
     /// The arguments below 64 of a definition that its value, a function of
@@ -3593,9 +3597,10 @@ impl<'a> Engine<'a> {
                         en.t.node(Node::Free(index))
                     }
                     Head::Const(n, l, _) => {
-                        let levels = en.view().levels(l).to_vec();
-                        let levels: Vec<Level> =
-                            levels.into_iter().map(|l| en.export_level(l)).collect();
+                        let mut levels = en.view().levels(l).to_vec();
+                        for i in 0..levels.len() {
+                            levels[i] = en.export_level(levels[i]);
+                        }
                         en.t.constant(n, &levels)
                     }
                 };

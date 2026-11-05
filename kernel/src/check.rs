@@ -103,20 +103,32 @@ impl<'a> Checker<'a> {
         self.locals.push((ty, val));
         self.t.node(Node::Free(i))
     }
-    pub fn bind(&mut self, vars: &[Expr], mut body: Expr, lambda: bool) -> Expr {
-        let free = |c: &Self, v: Expr| match c.t.nodes[v as usize] {
+    /// The index of local `v`.
+    fn free(&self, v: Expr) -> u32 {
+        match self.t.nodes[v as usize] {
             Node::Free(i) => i,
             _ => unreachable!(),
-        };
+        }
+    }
+    /// Whether the locals `vars` have consecutive indices.
+    fn consecutive(&self, vars: &[Expr]) -> bool {
+        let mut i = 1;
+        while i < vars.len() {
+            if self.free(vars[i]) != self.free(vars[i - 1]) + 1 {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+    pub fn bind(&mut self, vars: &[Expr], mut body: Expr, lambda: bool) -> Expr {
         // Consecutive locals are abstracted in one pass over the body, and
         // each binder type over the locals before it.
         if let (Some(&first), Some(&last)) = (vars.first(), vars.last())
-            && vars
-                .windows(2)
-                .all(|w| free(self, w[1]) == free(self, w[0]) + 1)
+            && self.consecutive(vars)
         {
-            let lo = free(self, first);
-            body = self.t.abstract_range(body, lo, free(self, last));
+            let lo = self.free(first);
+            body = self.t.abstract_range(body, lo, self.free(last));
             for i in (lo..lo + vars.len() as u32).rev() {
                 let ty = self.locals[i as usize].0;
                 let ty = if i > lo {

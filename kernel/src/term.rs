@@ -157,6 +157,9 @@ impl Terms {
     pub fn level(&mut self, n: Univ) -> Level {
         self.u.level(n)
     }
+    pub fn param_levels(&mut self, ps: &[Name]) -> Vec<Level> {
+        self.u.param_levels(ps)
+    }
 
     pub fn succ(&mut self, a: Level) -> Level {
         self.u.succ(a)
@@ -346,6 +349,14 @@ impl Universes {
     pub fn level(&mut self, n: Univ) -> Level {
         crate::verified_level_store::intern(&mut self.levels, &mut self.map, n)
             .expect("universe construction exhausted its representation or used an invalid child")
+    }
+    /// The levels of the universe parameters `ps`.
+    pub fn param_levels(&mut self, ps: &[Name]) -> Vec<Level> {
+        let mut levels = Vec::with_capacity(ps.len());
+        for &p in ps {
+            levels.push(self.level(Univ::Param(p)));
+        }
+        levels
     }
     pub fn succ(&mut self, a: Level) -> Level {
         self.level(Univ::Succ(a))
