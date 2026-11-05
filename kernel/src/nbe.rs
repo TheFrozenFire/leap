@@ -1189,7 +1189,10 @@ impl<'a> Engine<'a> {
             return r;
         }
         let levels = self.levels(list).to_vec();
-        let substituted: Vec<Level> = levels.iter().map(|&l| self.subst_level(env, l)).collect();
+        let mut substituted = Vec::with_capacity(levels.len());
+        for &l in &levels {
+            substituted.push(self.subst_level(env, l));
+        }
         let r = self.list(&substituted);
         self.s.subst_lists.insert((s, list), r);
         r
