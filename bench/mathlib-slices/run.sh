@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hill-climbing benchmarks on Mathlib v4.35.0 (56a005855e).
 #
-#   run.sh build MATHLIB   cold build of the slice; prints wall and user instructions
+#   run.sh build MATHLIB   cold build of the slice; prints user instructions
 #   run.sh check MATHLIB   re-elaborate check-files.txt against built imports with lake lean,
 #                          which applies the lakefile's Lean options, 16 in parallel
 #   run.sh replay MATHLIB HISTORY
@@ -17,14 +17,12 @@ mode=$1 mathlib=$(cd "$2" && pwd)
 slice=(Mathlib.Algebra.Group.Basic Mathlib.Order.Basic Mathlib.Data.Nat.Basic Mathlib.Data.List.Basic)
 cd "$mathlib"
 
-measure() {  # measure LABEL CMD...: one line with wall seconds and user instructions
+measure() {  # measure LABEL CMD...: one line with exit code and user instructions
   local label=$1 out; shift
   out=$(mktemp)
-  local s e rc=0
-  s=$(date +%s.%N)
+  local rc=0
   perf stat -x, -e instructions:u -o "$out" -- "$@" >/dev/null 2>&1 || rc=$?
-  e=$(date +%s.%N)
-  echo "$label rc=$rc wall=$(echo "$e - $s" | bc) instr=$(grep instructions "$out" | cut -d, -f1)"
+  echo "$label rc=$rc instr=$(grep instructions "$out" | cut -d, -f1)"
   rm -f "$out"
   return $rc
 }
@@ -36,9 +34,8 @@ case $mode in
     ;;
   check)
     export -f measure
-    s=$(date +%s.%N)
-    xargs -P16 -I{} bash -c 'measure {} lake lean {}' < "$here/check-files.txt"
-    echo "check wall=$(echo "$(date +%s.%N) - $s" | bc)"
+    xargs -P16 -I{} bash -c 'measure {} lake lean {}' < "$here/check-files.txt" |
+      tee /dev/stderr | awk -F'instr=' '{s += $2} END {printf "check instr=%.0f\n", s}'
     ;;
   replay)
     history=$3
