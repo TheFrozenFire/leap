@@ -846,7 +846,7 @@ impl<'a> Engine<'a> {
                 Elim::Proj(..) => unreachable!(),
             })
             .collect();
-        (args, elims[split..].iter().copied().collect())
+        (args, Elims::from_slice(&elims[split..]))
     }
 
     fn neutral_app(&mut self, f: V, elim: Elim) -> V {
@@ -1237,7 +1237,7 @@ impl<'a> Engine<'a> {
         let Node::Const(_, us) = self.node(e) else {
             unreachable!("universe arguments of a non-constant")
         };
-        let levels: SmallVec<[Level; 4]> = us.iter().copied().collect();
+        let levels = SmallVec::<[Level; 4]>::from_slice(&us);
         let levels: SmallVec<[Level; 4]> =
             levels.into_iter().map(|l| self.import_level(l)).collect();
         let l = self.list(&levels);
@@ -1901,7 +1901,7 @@ impl<'a> Engine<'a> {
                             let frame = &self.s.frames[node.frame as usize];
                             let start = frame.start as usize;
                             let len = frame.mask.count_ones() as usize;
-                            todo.extend(self.s.frame_values[start..start + len].iter().copied());
+                            todo.extend_from_slice(&self.s.frame_values[start..start + len]);
                             break;
                         }
                         todo.push(node.value);
@@ -2017,8 +2017,7 @@ impl<'a> Engine<'a> {
             }
         };
         let ctor_args = self.args(csp);
-        let mut applied: SmallVec<[V; 16]> =
-            args[..params + motives + minors].iter().copied().collect();
+        let mut applied = SmallVec::<[V; 16]>::from_slice(&args[..params + motives + minors]);
         applied.extend_from_slice(&ctor_args[ctor_args.len() - rule.nfields..]);
         applied.extend_from_slice(&args[major_index + 1..]);
         let r = self.apply_many(rhs, &applied)?;

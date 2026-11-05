@@ -87,6 +87,16 @@ fn index(v: &Value) -> Result<Index> {
     }
 }
 
+fn has_duplicates(names: &[Name]) -> bool {
+    let mut seen = FxHashSet::default();
+    for &n in names {
+        if !seen.insert(n) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Check the initial record: format metadata and nothing else.
 fn metadata(record: Record) -> Result<()> {
     let Record::Other(v) = record else {
@@ -194,8 +204,7 @@ impl Input {
     }
     pub fn base_decl(&self, v: &Value, kind: Kind) -> Result<Decl> {
         let ps = self.names(field(v, "levelParams")?)?;
-        let mut seen = FxHashSet::default();
-        if ps.iter().any(|n| !seen.insert(*n)) {
+        if has_duplicates(&ps) {
             return Err("duplicate universe parameters".into());
         }
         Ok(Decl {
@@ -644,8 +653,7 @@ impl Input {
         };
         c.literal(b",\"levelParams\":[")?;
         let params = self.name_list(&mut c)?;
-        let mut seen = FxHashSet::default();
-        if params.iter().any(|n| !seen.insert(*n)) {
+        if has_duplicates(&params) {
             return None;
         }
         c.literal(b",\"name\":")?;

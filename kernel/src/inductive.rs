@@ -280,10 +280,10 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     }
     // The block's constructor order is the type records' `ctors` lists,
     // not the order of the constructor records.
-    let order = inds
-        .iter()
-        .flat_map(|i| i.ctors.iter().copied())
-        .collect::<Vec<_>>();
+    let mut order = Vec::new();
+    for i in &inds {
+        order.extend_from_slice(&i.ctors);
+    }
     if order.len() != ctors.len() {
         return Err("constructor list or recursion metadata mismatch".into());
     }
