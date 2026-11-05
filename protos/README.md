@@ -8,4 +8,4 @@ One directory per prototype, named `<short-name>/`, with a README that states th
 
 - [Full Mathlib kernel baseline](mathlib-kernel/README.md): audited complete safe environment, native replay, invalid-input gate and real Mathlib guest probes.
 
-- [TypeScript as a Lean frontend](typescript-frontend/README.md): a Lean file imports a TypeScript insertion sort and proves it returns a sorted rearrangement when no element is NaN.
+- [TypeScript as a Lean frontend](typescript-frontend/README.md): Lean files import a TypeScript insertion sort and a loop-based merge sort and prove each returns a sorted rearrangement when no element is NaN.

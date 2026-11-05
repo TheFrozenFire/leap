@@ -39,7 +39,8 @@ elab tk:"import_ts " path:str : command => do
     state := state'
     messages := messages'
     if messages.hasErrors then
-      throwErrorAt tk "translated code does not parse:\n{out.stdout}"
+      let errors ← messages.toList.mapM (·.toString)
+      throwErrorAt tk "translated code does not parse:\n{String.intercalate "\n" errors}\n{out.stdout}"
     if stx.isOfKind ``Parser.Command.eoi then break
     elabCommand (withPositionOf tk stx)
 
