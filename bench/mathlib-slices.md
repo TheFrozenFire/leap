@@ -9,7 +9,10 @@ Two fixed numbers to drive a faster Lean build stack, in the way Mathlib's instr
 | `check` | re-elaborate 16 Mathlib files against built imports, 16 in parallel | 10.9 s, 273 G instructions | user instructions |
 | `build` | cold `lake build` of a 240-module slice, dependency packages prebuilt | 79 s, 1,109 G instructions | user instructions |
 
-The hill-climbing metric is user-mode instructions (`perf stat -e instructions:u`), as wall time on this shared 16-core host varies with load; wall time at 16 cores is reported alongside, because a stack can save work while lengthening the critical path. A result counts only if every declaration was elaborated and kernel-checked, with the same statements as the stock build.
+The hill-climbing metric is user-mode instructions (`perf stat -e instructions:u`), as wall time on this shared 16-core host varies with load; wall time at 16 cores is reported alongside, because a stack can save work while lengthening the critical path. The result of a run is the environment it produces, not its files: a stack is free to choose its own intermediate formats, compilation of metaprograms and artifacts, and need not write `.olean` files. A result counts only if both of the following hold:
+
+- Its environment, exported in lean4export's NDJSON format, has the same declarations as the stock build's, with the same names, kinds, types and definition bodies; proofs may differ.
+- An independent kernel (the leap Rust kernel) accepts the export. This check is not timed.
 
 **`check`** is the agent's feedback loop: import, elaboration and kernel checking of one file. The 16 files are a seeded random sample ([check-files.txt](mathlib-slices/check-files.txt)) of the 576 files that the 88 Mathlib commits after the pin edited, restricted to files under 50 G instructions (55 of a random 60; the largest, `Analysis/Calculus/FDeriv/Mul`, takes 117 G). They span algebra, analysis, topology, measure theory, probability, order and ring theory, at 7 to 41 G each. Over the random 60, re-elaboration takes a median of 14.6 G instructions and about 4 s.
 
