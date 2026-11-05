@@ -1090,6 +1090,16 @@ impl<'a> Engine<'a> {
 
     /// Append the values of the variables of `m` in `env` to the frame table,
     /// in increasing order, from one walk down the environment.
+    /// Pushes the values of `frame` at the positions in `bits`.
+    #[inline]
+    fn push_frame_values(&mut self, frame: Frame, mut bits: u64) {
+        while bits != 0 {
+            let below = frame.mask & ((1u64 << bits.trailing_zeros()) - 1);
+            let v = self.s.frame_values[(frame.start + below.count_ones()) as usize];
+            self.s.frame_values.push(v);
+            bits &= bits - 1;
+        }
+    }
     fn push_values(&mut self, env: EnvId, m: u64) -> Result<()> {
         if 64 - m.leading_zeros() > self.s.envs[env.0 as usize].len {
             return Err("loose bound variable".into());
@@ -1102,13 +1112,7 @@ impl<'a> Engine<'a> {
                 if rest & !frame.mask != 0 {
                     return Err("variable outside its pruned environment".into());
                 }
-                let mut bits = rest;
-                while bits != 0 {
-                    let below = frame.mask & ((1u64 << bits.trailing_zeros()) - 1);
-                    let v = self.s.frame_values[(frame.start + below.count_ones()) as usize];
-                    self.s.frame_values.push(v);
-                    bits &= bits - 1;
-                }
+                self.push_frame_values(frame, rest);
                 break;
             }
             if bits & 1 << base != 0 {
@@ -1352,46 +1356,10 @@ impl<'a> Engine<'a> {
 
     fn eval_compound(&mut self, env: EnvId, e: Expr) -> Result<V> {
         match *self.node(e) {
-            Node::App(..) => {
-                let (mut buf, mut spill) = ([0; SPINE], Vec::new());
-                let (head, args) = self.peel_apps(e, &mut buf, &mut spill);
-                let mut f = self.eval(env, head)?;
-                // The arguments are last to first.
-                let mut i = args.len();
-                while i > 0 {
-                    i -= 1;
-                    let a = self.eval(env, args[i])?;
-                    let Val::Lam(_, lenv, mut body) = self.val(f) else {
-                        f = self.apply(f, a)?;
-                        continue;
-                    };
-                    // Consecutive lambdas take their arguments at once.
-                    let mut lenv = self.extend(lenv, a);
-                    while i > 0
-                        && let Node::Lam(_, b) = *self.node(body)
-                    {
-                        i -= 1;
-                        let a = self.eval(env, args[i])?;
-                        lenv = self.extend(lenv, a);
-                        body = b;
-                    }
-                    f = self.eval(lenv, body)?;
-                }
-                Ok(f)
-            }
+            Node::App(..) => self.eval_app(env, e),
             Node::Lam(d, b) => Ok(self.push(Val::Lam(d, env, b))),
             Node::Pi(d, b) => Ok(self.push(Val::Pi(d, env, b))),
-            Node::Let(_, mut value, mut body) => {
-                let mut env = env;
-                loop {
-                    let v = self.eval(env, value)?;
-                    env = self.extend(env, v);
-                    match *self.node(body) {
-                        Node::Let(_, v, b) => (value, body) = (v, b),
-                        _ => return self.eval(env, body),
-                    }
-                }
-            }
+            Node::Let(_, value, body) => self.eval_let(env, value, body),
             Node::Proj(n, i, s) => {
                 let s = self.eval(env, s)?;
                 self.project(s, n, i)
@@ -1417,19 +1385,68 @@ impl<'a> Engine<'a> {
         }
     }
 
+    #[inline]
+    fn eval_app(&mut self, env: EnvId, e: Expr) -> Result<V> {
+        let (mut buf, mut spill) = ([0; SPINE], Vec::new());
+        let (head, args) = self.peel_apps(e, &mut buf, &mut spill);
+        let mut f = self.eval(env, head)?;
+        // The arguments are last to first.
+        let mut i = args.len();
+        while i > 0 {
+            i -= 1;
+            let a = self.eval(env, args[i])?;
+            let Val::Lam(_, lenv, body) = self.val(f) else {
+                f = self.apply(f, a)?;
+                continue;
+            };
+            let lenv = self.extend(lenv, a);
+            let (lenv, body, next) = self.eval_lam_args(env, args, i, lenv, body)?;
+            i = next;
+            f = self.eval(lenv, body)?;
+        }
+        Ok(f)
+    }
+    /// Extends `lenv` by the arguments before `args[i]`, last to first,
+    /// while `body` is a λ, as consecutive λs take their arguments at once.
+    /// Returns the environment, the remaining body and the number of
+    /// arguments left.
+    #[inline]
+    fn eval_lam_args(
+        &mut self,
+        env: EnvId,
+        args: &[Expr],
+        mut i: usize,
+        mut lenv: EnvId,
+        mut body: Expr,
+    ) -> Result<(EnvId, Expr, usize)> {
+        while i > 0
+            && let Node::Lam(_, b) = *self.node(body)
+        {
+            i -= 1;
+            let a = self.eval(env, args[i])?;
+            lenv = self.extend(lenv, a);
+            body = b;
+        }
+        Ok((lenv, body, i))
+    }
+    /// Evaluates a chain of `let`s, the first binding `value` in `body`.
+    #[inline]
+    fn eval_let(&mut self, mut env: EnvId, mut value: Expr, mut body: Expr) -> Result<V> {
+        loop {
+            let v = self.eval(env, value)?;
+            env = self.extend(env, v);
+            match *self.node(body) {
+                Node::Let(_, v, b) => (value, body) = (v, b),
+                _ => return self.eval(env, body),
+            }
+        }
+    }
     fn apply_many(&mut self, mut f: V, args: &[V]) -> Result<V> {
         let mut i = 0;
         while i < args.len() {
-            if let Val::Lam(_, env, mut body) = self.val(f) {
-                let mut env = self.extend(env, args[i]);
-                i += 1;
-                while i < args.len()
-                    && let Node::Lam(_, b) = *self.node(body)
-                {
-                    env = self.extend(env, args[i]);
-                    body = b;
-                    i += 1;
-                }
+            if let Val::Lam(_, env, body) = self.val(f) {
+                let (env, body, next) = self.enter_lams(env, body, args, i);
+                i = next;
                 f = self.eval(env, body)?;
             } else {
                 f = self.apply(f, args[i])?;
@@ -1437,6 +1454,28 @@ impl<'a> Engine<'a> {
             }
         }
         Ok(f)
+    }
+    /// Extends `env` by `args[i]` and the following arguments while `body`
+    /// is a λ, as consecutive λs take their arguments at once. Returns the
+    /// environment, the remaining body and the index of the next argument.
+    #[inline]
+    fn enter_lams(
+        &mut self,
+        env: EnvId,
+        mut body: Expr,
+        args: &[V],
+        mut i: usize,
+    ) -> (EnvId, Expr, usize) {
+        let mut env = self.extend(env, args[i]);
+        i += 1;
+        while i < args.len()
+            && let Node::Lam(_, b) = *self.node(body)
+        {
+            env = self.extend(env, args[i]);
+            body = b;
+            i += 1;
+        }
+        (env, body, i)
     }
 
     fn apply_elims(&mut self, mut f: V, elims: &[Elim]) -> Result<V> {
@@ -1874,6 +1913,31 @@ impl<'a> Engine<'a> {
         Ok(Some(self.nat(result)))
     }
 
+    /// Pushes the arguments of spine `sp`.
+    fn push_spine_args(&self, mut sp: u32, todo: &mut Vec<V>) {
+        while sp != 0 {
+            let node = self.s.spines[sp as usize];
+            if let Elim::App(a) = node.elim {
+                todo.push(a);
+            }
+            sp = node.prev;
+        }
+    }
+    /// Pushes the values `env` holds.
+    fn push_env_values(&self, mut e: EnvId, todo: &mut Vec<V>) {
+        while self.s.envs[e.0 as usize].len > 0 {
+            let node = self.s.envs[e.0 as usize];
+            if node.frame != NONE {
+                let frame = &self.s.frames[node.frame as usize];
+                let start = frame.start as usize;
+                let len = frame.mask.count_ones() as usize;
+                todo.extend_from_slice(&self.s.frame_values[start..start + len]);
+                return;
+            }
+            todo.push(node.value);
+            e = node.parent;
+        }
+    }
     /// Whether a value mentions no bound variable.
     fn closed(&self, v: V) -> bool {
         let mut todo = vec![v];
@@ -1884,29 +1948,9 @@ impl<'a> Engine<'a> {
             }
             match self.val(v) {
                 Val::Neutral(Head::Var(..), _) => return false,
-                Val::Neutral(_, mut sp) => {
-                    while sp != 0 {
-                        let node = self.s.spines[sp as usize];
-                        if let Elim::App(a) = node.elim {
-                            todo.push(a);
-                        }
-                        sp = node.prev;
-                    }
-                }
+                Val::Neutral(_, sp) => self.push_spine_args(sp, &mut todo),
                 Val::Lam(_, env, _) | Val::Pi(_, env, _) | Val::LamType(_, env, _) => {
-                    let mut e = env;
-                    while self.s.envs[e.0 as usize].len > 0 {
-                        let node = self.s.envs[e.0 as usize];
-                        if node.frame != NONE {
-                            let frame = &self.s.frames[node.frame as usize];
-                            let start = frame.start as usize;
-                            let len = frame.mask.count_ones() as usize;
-                            todo.extend_from_slice(&self.s.frame_values[start..start + len]);
-                            break;
-                        }
-                        todo.push(node.value);
-                        e = node.parent;
-                    }
+                    self.push_env_values(env, &mut todo);
                     if let Val::LamType(d, ..) = self.val(v) {
                         todo.push(d);
                     }
