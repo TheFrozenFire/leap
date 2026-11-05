@@ -1,0 +1,1163 @@
+use crate::ingest::{Exact, ExprRecord, Index, LevelRecord, NamePart, Record};
+use crate::nbe::Store;
+use crate::{check::Result, env::*, term::*};
+use num_bigint::BigUint;
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::Value;
+use std::io::Read;
+
+/// Exporters normally number records consecutively from zero. Store that
+/// prefix directly; arbitrary sparse and unbounded indices keep their exact
+/// original keys in the fallback map. No input index controls an allocation.
+#[derive(Default)]
+struct IndexMap {
+    dense: Vec<u32>,
+    sparse: FxHashMap<Index, u32>,
+}
+impl IndexMap {
+    fn get(&self, index: &Index) -> Option<&u32> {
+        if let Index::Small(n) = index
+            && let Ok(n) = usize::try_from(*n)
+            && let Some(value) = self.dense.get(n)
+        {
+            return Some(value);
+        }
+        self.sparse.get(index)
+    }
+    fn contains_key(&self, index: &Index) -> bool {
+        self.get(index).is_some()
+    }
+    fn insert(&mut self, index: Index, value: u32) {
+        if let Index::Small(n) = &index
+            && let Ok(n) = usize::try_from(*n)
+        {
+            if n < self.dense.len() {
+                self.dense[n] = value;
+                return;
+            }
+            if n == self.dense.len() {
+                self.sparse.remove(&index);
+                self.dense.push(value);
+                return;
+            }
+        }
+        self.sparse.insert(index, value);
+    }
+}
+impl IndexMap {
+    /// The value of an index numbered in the dense prefix.
+    #[inline]
+    fn next(&self, n: u64) -> Option<u32> {
+        self.dense.get(usize::try_from(n).ok()?).copied()
+    }
+    /// Whether `n` is the next index of the dense prefix and no other index
+    /// is mapped.
+    #[inline]
+    fn fresh(&self, n: u64) -> Option<()> {
+        (self.sparse.is_empty() && usize::try_from(n).ok()? == self.dense.len()).then_some(())
+    }
+}
+impl FromIterator<(Index, u32)> for IndexMap {
+    fn from_iter<T: IntoIterator<Item = (Index, u32)>>(values: T) -> Self {
+        let mut result = Self::default();
+        for (index, value) in values {
+            result.insert(index, value);
+        }
+        result
+    }
+}
+fn natural(v: &Value) -> Result<BigUint> {
+    if let Some(n) = v.as_u64() {
+        return Ok(n.into());
+    }
+    let Some(n) = v.as_number() else {
+        return Err("expected natural number".into());
+    };
+    let text = n.to_string();
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("expected natural number".into());
+    }
+    text.parse().map_err(|_| "invalid natural number".into())
+}
+fn index(v: &Value) -> Result<Index> {
+    if let Some(n) = v.as_u64() {
+        Ok(Index::Small(n))
+    } else {
+        Ok(Index::Big(Box::new(natural(v)?)))
+    }
+}
+
+/// Check the initial record: format metadata and nothing else.
+fn metadata(record: Record) -> Result<()> {
+    let Record::Other(v) = record else {
+        return Err("initial record must contain only metadata".into());
+    };
+    if v.as_object().is_none_or(|object| object.len() != 1) {
+        return Err("initial record must contain only metadata".into());
+    }
+    let version = string(field(field(field(&v, "meta")?, "format")?, "version")?)?;
+    if !version
+        .strip_prefix("3.1.")
+        .is_some_and(|patch| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err("unsupported export format".into());
+    }
+    Ok(())
+}
+
+pub struct Input {
+    pub t: Terms,
+    pub env: Environment,
+    names: IndexMap,
+    levels: IndexMap,
+    exprs: IndexMap,
+    pub count: usize,
+    threads: usize,
+    jobs: Vec<Job>,
+    pending: Vec<std::thread::JoinHandle<(Result<()>, Store)>>,
+    /// Value stores kept from batch to batch, one per worker.
+    stores: Vec<Store>,
+    /// The value store of the term-level checks of one inductive or
+    /// quotient declaration.
+    pub checks: Store,
+    dependencies: Vec<bool>,
+}
+pub fn number(v: &Value) -> Result<u64> {
+    v.as_u64()
+        .ok_or_else(|| "expected nonnegative integer".into())
+}
+/// Fail unless `v` is an object whose members are exactly `keys`.
+pub fn exactly(v: &Value, keys: &[&str]) -> Result<()> {
+    match v.as_object() {
+        Some(o) if o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)) => Ok(()),
+        _ => Err(format!("expected an object with exactly the members {keys:?}").into()),
+    }
+}
+pub fn field<'a>(v: &'a Value, k: &str) -> Result<&'a Value> {
+    v.get(k).ok_or_else(|| format!("missing field {k}").into())
+}
+/// A count from the input. Counts are at most `u32::MAX`, so sums of a few
+/// of them cannot overflow.
+pub fn uint(v: &Value, k: &str) -> Result<usize> {
+    u32::try_from(number(field(v, k)?)?)
+        .map(|n| n as usize)
+        .map_err(|_| "integer too large".into())
+}
+pub fn flag(v: &Value, k: &str) -> Result<bool> {
+    field(v, k)?
+        .as_bool()
+        .ok_or_else(|| format!("expected boolean {k}").into())
+}
+pub fn array(v: &Value) -> Result<&Vec<Value>> {
+    v.as_array().ok_or_else(|| "expected array".into())
+}
+pub fn string(v: &Value) -> Result<&str> {
+    v.as_str().ok_or_else(|| "expected string".into())
+}
+impl Drop for Input {
+    fn drop(&mut self) {
+        let _ = self.finish();
+    }
+}
+impl Input {
+    pub fn new(threads: usize) -> Self {
+        Self {
+            t: Terms::new(),
+            env: Environment::new(),
+            names: IndexMap::from_iter([(Index::Small(0), 0)]),
+            levels: IndexMap::from_iter([(Index::Small(0), 0)]),
+            exprs: IndexMap::default(),
+            count: 0,
+            threads,
+            jobs: Vec::new(),
+            pending: Vec::new(),
+            stores: Vec::new(),
+            checks: Store::default(),
+            dependencies: Vec::new(),
+        }
+    }
+    pub fn name(&self, v: &Value) -> Result<Name> {
+        self.names
+            .get(&index(v)?)
+            .copied()
+            .ok_or_else(|| "unknown name index".into())
+    }
+    pub fn expr(&self, v: &Value) -> Result<Expr> {
+        self.exprs
+            .get(&index(v)?)
+            .copied()
+            .ok_or_else(|| "unknown expression index".into())
+    }
+    pub fn names(&self, v: &Value) -> Result<Vec<Name>> {
+        array(v)?.iter().map(|v| self.name(v)).collect()
+    }
+    pub fn base_decl(&self, v: &Value, kind: Kind) -> Result<Decl> {
+        let ps = self.names(field(v, "levelParams")?)?;
+        let mut seen = FxHashSet::default();
+        if ps.iter().any(|n| !seen.insert(*n)) {
+            return Err("duplicate universe parameters".into());
+        }
+        Ok(Decl {
+            name: self.name(field(v, "name")?)?,
+            params: ps,
+            ty: self.expr(field(v, "type")?)?,
+            kind,
+            unsafe_: v
+                .get("isUnsafe")
+                .map(|v| v.as_bool().ok_or("invalid isUnsafe"))
+                .transpose()?
+                .unwrap_or(false),
+            partial: false,
+        })
+    }
+    /// Read and check an export. `size` is its length in bytes, if known: the
+    /// term tables are allocated for it at once, as growing them by copying
+    /// would briefly hold them twice.
+    pub fn read(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+        if let Some(size) = size {
+            // An export spends more than 48 bytes on each expression record.
+            let nodes = usize::try_from(size / 48).unwrap_or(usize::MAX);
+            self.t.reserve(nodes);
+            self.exprs.dense.reserve(nodes);
+        }
+        let mut lines = 0;
+        let mut doc = crate::json::Document::default();
+        let mut decode = |line: &[u8]| {
+            let line = std::str::from_utf8(line).map_err(|_| "input is not valid UTF-8")?;
+            crate::ingest::decode(&mut doc, line)
+        };
+        crate::ingest::lines(input, |line_no, rest| {
+            lines = line_no;
+            if line_no > 1 {
+                if let Some(len) = self.fast_line(rest) {
+                    return Ok(len);
+                }
+                if let Some((d, value, theorem, len)) = self.fast_declaration(rest) {
+                    return self
+                        .declaration(d, Some(value), theorem)
+                        .map(|()| len)
+                        .map_err(|e| e.context(&format!("line {line_no}")));
+                }
+            }
+            let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
+            let line = &rest[..len];
+            let result = if line_no == 1 {
+                decode(line).and_then(metadata)
+            } else {
+                decode(line).and_then(|record| self.commit(record))
+            };
+            result
+                .map(|()| len)
+                .map_err(|e| e.context(&format!("line {line_no}")))
+        })?;
+        if lines == 0 {
+            return Err("missing metadata".into());
+        }
+        if std::env::var_os("KERNEL_INDEX_STATS").is_some() {
+            eprintln!(
+                "export index counts (dense / sparse): names {} / {}, levels {} / {}, expressions {} / {}",
+                self.names.dense.len(),
+                self.names.sparse.len(),
+                self.levels.dense.len(),
+                self.levels.sparse.len(),
+                self.exprs.dense.len(),
+                self.exprs.sparse.len()
+            );
+            eprintln!(
+                "interned objects: nodes {}, levels {}, names {}, declarations {}; node bytes {}",
+                self.t.nodes.len(),
+                self.t.u.levels.len(),
+                self.env.names.len(),
+                self.env.decls.len(),
+                std::mem::size_of::<Node>()
+            );
+            eprintln!(
+                "arena capacities (base / private): nodes {:?}, metadata {:?}; expression interner (base len/cap, private len/cap) {:?}",
+                self.t.nodes.allocation_counts(),
+                self.t.meta.allocation_counts(),
+                self.t.hints.allocation_counts()
+            );
+        }
+        self.flush()
+    }
+    pub fn commit(&mut self, record: Record) -> Result<()> {
+        match record {
+            Record::Name(id, prefix, part) => self.name_record(id, prefix, part),
+            Record::Level(id, level) => self.level_record(id, level),
+            Record::Expr(id, expr) => self.expr_record(id, expr),
+            Record::Other(v) => {
+                let cp = self.t.checkpoint();
+                self.record(&v)?;
+                self.t.rewind(cp);
+                Ok(())
+            }
+        }
+    }
+    /// Commit the line at the start of `rest` if it has one of the layouts
+    /// that make up nearly all of an export (applications, binders,
+    /// constants and names, each new and numbered next), without an
+    /// intermediate record: the length of the line. Any other line is left to
+    /// the general reader: `None`, with nothing committed.
+    fn fast_line(&mut self, rest: &[u8]) -> Option<usize> {
+        let mut c = Exact::new(rest);
+        let len = match rest.get(2)? {
+            b'a' => {
+                c.literal(b"{\"app\":{\"arg\":")?;
+                let a = self.exprs.next(c.natural()?)?;
+                c.literal(b",\"fn\":")?;
+                let f = self.exprs.next(c.natural()?)?;
+                c.literal(b"},\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b"}")?;
+                let len = c.line_end()?;
+                self.exprs.fresh(id)?;
+                let e = self.t.import_compound(Node::App(f, a));
+                self.exprs.dense.push(e);
+                len
+            }
+            b'f' => {
+                c.literal(b"{\"forallE\":{\"binderInfo\":")?;
+                c.binder_info()?;
+                let (d, b) = self.binder_fields(&mut c)?;
+                c.literal(b",\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b"}")?;
+                let len = c.line_end()?;
+                self.exprs.fresh(id)?;
+                let e = self.t.import_compound(Node::Pi(d, b));
+                self.exprs.dense.push(e);
+                len
+            }
+            b'i' if rest.get(3) == Some(&b'e') => {
+                c.literal(b"{\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b",\"lam\":{\"binderInfo\":")?;
+                c.binder_info()?;
+                let (d, b) = self.binder_fields(&mut c)?;
+                c.literal(b"}")?;
+                let len = c.line_end()?;
+                self.exprs.fresh(id)?;
+                let e = self.t.import_compound(Node::Lam(d, b));
+                self.exprs.dense.push(e);
+                len
+            }
+            b'c' => {
+                c.literal(b"{\"const\":{\"name\":")?;
+                let n = self.names.next(c.natural()?)?;
+                c.literal(b",\"us\":[")?;
+                let mut us = Vec::new();
+                if c.literal(b"]").is_none() {
+                    loop {
+                        us.push(self.levels.next(c.natural()?)?);
+                        if c.literal(b"]").is_some() {
+                            break;
+                        }
+                        c.literal(b",")?;
+                    }
+                }
+                c.literal(b"},\"ie\":")?;
+                let id = c.natural()?;
+                c.literal(b"}")?;
+                let len = c.line_end()?;
+                self.exprs.fresh(id)?;
+                let e = self.t.import_node(Node::Const(n, us.into()));
+                self.exprs.dense.push(e);
+                len
+            }
+            b'i' if rest.get(3) == Some(&b'n') => {
+                c.literal(b"{\"in\":")?;
+                let id = c.natural()?;
+                let (n, len) = if c.literal(b",\"str\":{\"pre\":").is_some() {
+                    let pre = self.names.next(c.natural()?)?;
+                    c.literal(b",\"str\":")?;
+                    let part = c.plain_string()?;
+                    c.literal(b"}}")?;
+                    let len = c.line_end()?;
+                    self.names.fresh(id)?;
+                    (self.env.str_name(pre, part), len)
+                } else {
+                    c.literal(b",\"num\":{\"i\":")?;
+                    let i = c.natural()?;
+                    c.literal(b",\"pre\":")?;
+                    let pre = self.names.next(c.natural()?)?;
+                    c.literal(b"}}")?;
+                    let len = c.line_end()?;
+                    self.names.fresh(id)?;
+                    (self.env.num_name(pre, BigUint::from(i)), len)
+                };
+                self.names.dense.push(n);
+                len
+            }
+            _ => return None,
+        };
+        Some(len)
+    }
+    /// The `,"body":…,"name":…,"type":…}` tail of a binder: its domain and
+    /// body.
+    fn binder_fields(&self, c: &mut Exact<'_>) -> Option<(Expr, Expr)> {
+        c.literal(b",\"body\":")?;
+        let b = self.exprs.next(c.natural()?)?;
+        c.literal(b",\"name\":")?;
+        self.names.next(c.natural()?)?;
+        c.literal(b",\"type\":")?;
+        let d = self.exprs.next(c.natural()?)?;
+        c.literal(b"}")?;
+        Some((d, b))
+    }
+    fn name_index(&self, i: &Index) -> Result<Name> {
+        self.names
+            .get(i)
+            .copied()
+            .ok_or_else(|| "unknown name index".into())
+    }
+    fn level_index(&self, i: &Index) -> Result<Level> {
+        self.levels
+            .get(i)
+            .copied()
+            .ok_or_else(|| "unknown universe index".into())
+    }
+    fn expr_index(&self, i: &Index) -> Result<Expr> {
+        self.exprs
+            .get(i)
+            .copied()
+            .ok_or_else(|| "unknown expression index".into())
+    }
+    fn name_record(&mut self, id: Index, prefix: Index, part: NamePart) -> Result<()> {
+        if self.names.contains_key(&id) {
+            return Err("duplicate name index".into());
+        }
+        let p = self.name_index(&prefix)?;
+        let n = match part {
+            NamePart::Str(part) => self.env.str_name(p, &part),
+            NamePart::Num(i) => self.env.num_name(p, i),
+        };
+        self.names.insert(id, n);
+        Ok(())
+    }
+    fn level_record(&mut self, id: Index, level: LevelRecord) -> Result<()> {
+        if self.levels.contains_key(&id) {
+            return Err("duplicate universe index".into());
+        }
+        let l = match level {
+            LevelRecord::Succ(a) => {
+                let a = self.level_index(&a)?;
+                self.t.succ(a)
+            }
+            LevelRecord::Param(a) => {
+                let a = self.name_index(&a)?;
+                self.t.level(Univ::Param(a))
+            }
+            LevelRecord::Max(a, b) => {
+                let (x, y) = (self.level_index(&a)?, self.level_index(&b)?);
+                self.t.max(x, y)
+            }
+            LevelRecord::IMax(a, b) => {
+                let (x, y) = (self.level_index(&a)?, self.level_index(&b)?);
+                self.t.imax(x, y)
+            }
+        };
+        self.levels.insert(id, l);
+        Ok(())
+    }
+    fn expr_record(&mut self, id: Index, expr: ExprRecord) -> Result<()> {
+        if self.exprs.contains_key(&id) {
+            return Err("duplicate expression index".into());
+        }
+        let n = match expr {
+            ExprRecord::BVar(i) => Node::Bound(i),
+            ExprRecord::Sort(l) => Node::Sort(self.level_index(&l)?),
+            ExprRecord::Const(n, us) => {
+                let n = self.name_index(&n)?;
+                let us = us
+                    .iter()
+                    .map(|l| self.level_index(l))
+                    .collect::<Result<Vec<_>>>()?;
+                Node::Const(n, us.into())
+            }
+            ExprRecord::App(f, a) => Node::App(self.expr_index(&f)?, self.expr_index(&a)?),
+            ExprRecord::Binder(name, lambda, d, b) => {
+                self.name_index(&name)?;
+                let (d, b) = (self.expr_index(&d)?, self.expr_index(&b)?);
+                if lambda {
+                    Node::Lam(d, b)
+                } else {
+                    Node::Pi(d, b)
+                }
+            }
+            ExprRecord::Let(name, t, v, b) => {
+                self.name_index(&name)?;
+                Node::Let(
+                    self.expr_index(&t)?,
+                    self.expr_index(&v)?,
+                    self.expr_index(&b)?,
+                )
+            }
+            ExprRecord::Proj(n, i, e) => Node::Proj(self.name_index(&n)?, i, self.expr_index(&e)?),
+            ExprRecord::Nat(n) => Node::Nat(std::sync::Arc::new(n)),
+            ExprRecord::Str(s) => Node::Str(std::sync::Arc::new(s.into())),
+            ExprRecord::MData(e) => {
+                let e = self.expr_index(&e)?;
+                self.exprs.insert(id, e);
+                return Ok(());
+            }
+        };
+        let e = self.t.import_node(n);
+        self.exprs.insert(id, e);
+        Ok(())
+    }
+    /// Add a declaration record (anything but a name, universe or
+    /// expression record).
+    pub fn record(&mut self, v: &Value) -> Result<()> {
+        let object = v.as_object().ok_or("export record must be an object")?;
+        if object.len() != 1 {
+            return Err("record must contain exactly one constructor".into());
+        }
+        if let Some(v) = v.get("inductive") {
+            crate::inductive::add(self, v)?;
+            self.count += 1;
+            return Ok(());
+        }
+        if let Some(v) = v.get("quot") {
+            crate::quotient::add(self, v)?;
+            self.count += 1;
+            return Ok(());
+        }
+        for (key, members) in [
+            ("axiom", &["name", "levelParams", "type", "isUnsafe"][..]),
+            (
+                "def",
+                &[
+                    "name",
+                    "levelParams",
+                    "type",
+                    "value",
+                    "hints",
+                    "safety",
+                    "all",
+                ],
+            ),
+            (
+                "opaque",
+                &["name", "levelParams", "type", "value", "isUnsafe", "all"],
+            ),
+            ("thm", &["name", "levelParams", "type", "value", "all"]),
+        ] {
+            if let Some(v) = v.get(key) {
+                exactly(v, members)?;
+                let kind = if key == "def" {
+                    let value = self.expr(field(v, "value")?)?;
+                    let h = field(v, "hints")?;
+                    let hints = if h == "abbrev" {
+                        Hints::Abbrev
+                    } else if h == "opaque" {
+                        Hints::Opaque
+                    } else {
+                        exactly(h, &["regular"])?;
+                        Hints::Regular(
+                            u32::try_from(uint(h, "regular")?)
+                                .map_err(|_| "definition height too big")?,
+                        )
+                    };
+                    Kind::Definition { value, hints }
+                } else if key == "axiom" {
+                    Kind::Axiom
+                } else {
+                    Kind::Opaque
+                };
+                if matches!(key, "axiom" | "opaque") {
+                    flag(v, "isUnsafe")?;
+                }
+                if key != "axiom" {
+                    self.names(field(v, "all")?)?;
+                }
+                let mut d = self.base_decl(v, kind)?;
+                if key == "def" {
+                    match string(field(v, "safety")?)? {
+                        "safe" => {}
+                        "unsafe" => d.unsafe_ = true,
+                        "partial" => d.partial = true,
+                        _ => return Err("unknown definition safety".into()),
+                    }
+                }
+                let value = if key == "axiom" {
+                    None
+                } else {
+                    Some(self.expr(field(v, "value")?)?)
+                };
+                return self.declaration(d, value, key == "thm");
+            }
+        }
+        Err("unknown record".into())
+    }
+    /// Add an axiom, definition, opaque constant or theorem and queue it for
+    /// checking.
+    fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
+        if self.env.decls.contains_key(&d.name) {
+            return Err(
+                format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
+            );
+        }
+        if d.unsafe_ || d.partial {
+            return Err("unsafe or partial declaration".into());
+        }
+        self.check_dependencies(d.ty)?;
+        if let Some(value) = value {
+            self.check_dependencies(value)?;
+        }
+        self.jobs.push(Job {
+            decl: d.clone(),
+            value,
+            theorem,
+        });
+        self.env.insert(d)?;
+        if self.jobs.len() >= BATCH {
+            self.submit()?;
+        }
+        self.count += 1;
+        Ok(())
+    }
+    /// Read the theorem or safe definition at the start of `rest`, if its
+    /// line has the layout of nearly all of them: the declaration and the
+    /// length of the line. Any other line is left to the general reader.
+    fn fast_declaration(&self, rest: &[u8]) -> Option<(Decl, Expr, bool, usize)> {
+        let mut c = Exact::new(rest);
+        let theorem = c.literal(b"{\"thm\":{\"all\":[").is_some();
+        if !theorem {
+            c.literal(b"{\"def\":{\"all\":[")?;
+        }
+        self.name_list(&mut c)?;
+        let hints = if theorem {
+            None
+        } else {
+            c.literal(b",\"hints\":")?;
+            Some(if c.literal(b"\"abbrev\"").is_some() {
+                Hints::Abbrev
+            } else if c.literal(b"\"opaque\"").is_some() {
+                Hints::Opaque
+            } else {
+                c.literal(b"{\"regular\":")?;
+                let height = u32::try_from(c.natural()?).ok()?;
+                c.literal(b"}")?;
+                Hints::Regular(height)
+            })
+        };
+        c.literal(b",\"levelParams\":[")?;
+        let params = self.name_list(&mut c)?;
+        let mut seen = FxHashSet::default();
+        if params.iter().any(|n| !seen.insert(*n)) {
+            return None;
+        }
+        c.literal(b",\"name\":")?;
+        let name = self.names.next(c.natural()?)?;
+        if !theorem {
+            c.literal(b",\"safety\":\"safe\"")?;
+        }
+        c.literal(b",\"type\":")?;
+        let ty = self.exprs.next(c.natural()?)?;
+        c.literal(b",\"value\":")?;
+        let value = self.exprs.next(c.natural()?)?;
+        c.literal(b"}}")?;
+        let len = c.line_end()?;
+        let kind = match hints {
+            None => Kind::Opaque,
+            Some(hints) => Kind::Definition { value, hints },
+        };
+        let d = Decl {
+            name,
+            params,
+            ty,
+            kind,
+            unsafe_: false,
+            partial: false,
+        };
+        Some((d, value, theorem, len))
+    }
+    /// The names of a list of dense name indices, up to its closing `]`.
+    fn name_list(&self, c: &mut Exact<'_>) -> Option<Vec<Name>> {
+        let mut names = Vec::new();
+        if c.literal(b"]").is_some() {
+            return Some(names);
+        }
+        loop {
+            names.push(self.names.next(c.natural()?)?);
+            if c.literal(b"]").is_some() {
+                return Some(names);
+            }
+            c.literal(b",")?;
+        }
+    }
+    /// Check that every constant `e` mentions is declared.
+    fn check_dependencies(&mut self, e: Expr) -> Result<()> {
+        let nodes = self.t.nodes.len();
+        if self.dependencies.len() < nodes {
+            self.dependencies.resize(nodes, false);
+        }
+        // An expression is marked when it is first reached: a missing
+        // constant rejects the whole export.
+        if std::mem::replace(&mut self.dependencies[e as usize], true) {
+            return Ok(());
+        }
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            let mut visit = |e: Expr| {
+                if !std::mem::replace(&mut self.dependencies[e as usize], true) {
+                    todo.push(e);
+                }
+            };
+            match self.t.nodes[e as usize] {
+                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+                    visit(a);
+                    visit(b);
+                }
+                Node::Let(a, b, c) => {
+                    visit(a);
+                    visit(b);
+                    visit(c);
+                }
+                Node::Proj(n, _, a) => {
+                    visit(a);
+                    self.env.get(n)?;
+                }
+                Node::Const(n, _) => {
+                    self.env.get(n)?;
+                }
+                Node::Nat(_) => self.literal_dependencies(&["Nat", "Nat.zero", "Nat.succ"])?,
+                Node::Str(_) => self.literal_dependencies(&[
+                    "String",
+                    "String.ofList",
+                    "Char",
+                    "Char.ofNat",
+                    "List.nil",
+                    "List.cons",
+                ])?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
+        for name in names {
+            let n = self
+                .env
+                .name_map
+                .get(*name)
+                .ok_or_else(|| format!("missing literal support: {name}"))?;
+            self.env.get(*n)?;
+        }
+        Ok(())
+    }
+    fn finish(&mut self) -> Result<()> {
+        let mut result = crate::verified_driver::Results::default();
+        for handle in std::mem::take(&mut self.pending) {
+            match handle.join() {
+                Ok((r, store)) => {
+                    result.add(r);
+                    self.stores.push(store);
+                }
+                Err(_) => result.add(Err("worker panic".into())),
+            }
+        }
+        crate::verified_driver::Results::finish(result)
+    }
+    fn flush(&mut self) -> Result<()> {
+        self.submit()?;
+        self.finish()
+    }
+    fn submit(&mut self) -> Result<()> {
+        self.finish()?;
+        if self.jobs.is_empty() {
+            return Ok(());
+        }
+        self.t.freeze();
+        // Workers take runs of consecutive declarations: neighbours in an
+        // export share most of their subterms, and so the worker's caches.
+        let jobs = std::sync::Arc::new(std::mem::take(&mut self.jobs));
+        let env = std::sync::Arc::new(self.env.snapshot_for_checking());
+        let workers = crate::verified_driver::workers(self.threads, jobs.len());
+        let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for _ in 0..workers {
+            let mut terms = self.t.fork();
+            let env = env.clone();
+            let jobs = jobs.clone();
+            let next = next.clone();
+            // A store refers only to frozen terms and its own universe levels,
+            // so it keeps its values and caches from one batch to the next.
+            let mut store = self.stores.pop().unwrap_or_default();
+            let handle = std::thread::Builder::new()
+                .name("check".into())
+                .stack_size(STACK_BYTES)
+                .spawn(move || {
+                    let base = terms.checkpoint();
+                    let r = (|| {
+                        loop {
+                            // Long runs while much of the batch is left, short
+                            // ones towards its end, so that workers finish together.
+                            let claim = next.fetch_update(
+                                std::sync::atomic::Ordering::Relaxed,
+                                std::sync::atomic::Ordering::Relaxed,
+                                |start| {
+                                    let left = jobs.len().saturating_sub(start);
+                                    (left > 0).then(|| {
+                                        start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN)
+                                    })
+                                },
+                            );
+                            let Ok(start) = claim else { break };
+                            let left = jobs.len() - start;
+                            let end =
+                                start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
+                            for job in &jobs[start..end] {
+                                if std::env::var_os("KERNEL_PROGRESS").is_some() {
+                                    eprintln!("checking {}", env.names[job.decl.name as usize]);
+                                }
+                                check_job(&mut terms, &env, &mut store, job)
+                                    .map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
+                                if store.size() > STORE_BYTES {
+                                    store.clear();
+                                    terms.rewind(base);
+                                }
+                            }
+                        }
+                        Ok(())
+                    })();
+                    (r, store)
+                })
+                .map_err(|e| e.to_string())?;
+            self.pending.push(handle);
+        }
+        Ok(())
+    }
+}
+
+/// Stack of every checking thread; the engine's recursion is bounded.
+pub const STACK_BYTES: usize = 1 << 30;
+/// Size of the entries at which a worker starts its value store afresh: large
+/// enough that little is recomputed, small enough to bound each worker's memory.
+const STORE_BYTES: usize = 256 << 20;
+
+/// Declarations checked between two snapshots of the environment.
+const BATCH: usize = 32768;
+/// Bounds on the consecutive declarations a worker takes at a time.
+const MIN_RUN: usize = 16;
+const MAX_RUN: usize = 4096;
+
+struct Job {
+    decl: Decl,
+    value: Option<Expr>,
+    theorem: bool,
+}
+fn check_job(t: &mut Terms, env: &Environment, store: &mut Store, job: &Job) -> Result<()> {
+    crate::builtins::validate(t, env, &job.decl)?;
+    crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_indices_match_an_exact_map_under_sparse_and_dense_updates() {
+        let mut table = IndexMap::default();
+        let mut reference = FxHashMap::default();
+        let mut keys = (0..300).map(Index::Small).collect::<Vec<_>>();
+        keys.push(Index::Small(u64::MAX));
+        keys.push(Index::Big(Box::new(BigUint::from(1u32) << 100usize)));
+        let mut state = 0x9e3779b97f4a7c15u64;
+        for step in 0..3000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let key = keys[if step < 300 {
+                step
+            } else {
+                state as usize % keys.len()
+            }]
+            .clone();
+            let value = if step % 7 == 0 {
+                u32::MAX
+            } else {
+                state as u32
+            };
+            reference.insert(key.clone(), value);
+            table.insert(key, value);
+            for key in &keys {
+                assert_eq!(table.get(key), reference.get(key));
+                assert_eq!(table.contains_key(key), reference.contains_key(key));
+            }
+        }
+    }
+
+    #[test]
+    fn fast_lines_commit_what_the_general_reader_commits() {
+        let lines = [
+            r#"{"in":1,"str":{"pre":0,"str":"Nat"}}"#,
+            r#"{"in":2,"str":{"pre":1,"str":"Linear é"}}"#,
+            r#"{"in":3,"num":{"i":9999999999999999999,"pre":2}}"#,
+            r#"{"il":1,"param":1}"#,
+            r#"{"ie":0,"sort":1}"#,
+            r#"{"bvar":0,"ie":1}"#,
+            r#"{"const":{"name":1,"us":[]},"ie":2}"#,
+            r#"{"const":{"name":2,"us":[1,0,1]},"ie":3}"#,
+            r#"{"app":{"arg":1,"fn":3},"ie":4}"#,
+            r#"{"forallE":{"binderInfo":"instImplicit","body":4,"name":3,"type":0},"ie":5}"#,
+            r#"{"ie":6,"lam":{"binderInfo":"default","body":1,"name":2,"type":5}}"#,
+            r#"{"ie":7,"lam":{"binderInfo":"strictImplicit","body":6,"name":1,"type":2}}"#,
+            r#"{"app":{"arg":7,"fn":6},"ie":8}"#,
+        ];
+        let (mut fast, mut general) = (Input::new(1), Input::new(1));
+        let mut doc = crate::json::Document::default();
+        let mut fast_lines = 0;
+        for line in lines {
+            match fast.fast_line(line.as_bytes()) {
+                Some(len) => {
+                    assert_eq!(len, line.len());
+                    fast_lines += 1;
+                }
+                None => fast
+                    .commit(crate::ingest::decode(&mut doc, line).unwrap())
+                    .unwrap(),
+            }
+            general
+                .commit(crate::ingest::decode(&mut doc, line).unwrap())
+                .unwrap();
+        }
+        assert_eq!(fast_lines, lines.len() - 3);
+        let (f, g) = (&mut fast.t, &mut general.t);
+        let n = g.nodes.len();
+        assert_eq!(f.nodes.len(), n);
+        for e in 0..n {
+            assert_eq!(f.nodes[e], g.nodes[e]);
+            assert_eq!(f.meta[e], g.meta[e]);
+        }
+        assert_eq!(fast.exprs.dense, general.exprs.dense);
+        assert_eq!(fast.names.dense, general.names.dense);
+        let names = |i: &Input| {
+            (0..i.env.names.len())
+                .map(|k| i.env.names[k].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&fast), names(&general));
+        for other in [
+            r#"{"app":{"arg":1, "fn":3},"ie":9}"#,
+            r#"{"app":{"arg":1,"fn":3},"ie":10}"#,
+            r#"{"app":{"arg":1,"fn":3},"ie":8}"#,
+            r#"{"app":{"arg":01,"fn":3},"ie":9}"#,
+            r#"{"app":{"arg":99,"fn":3},"ie":9}"#,
+            r#"{"in":4,"str":{"pre":1,"str":"a\"b"}}"#,
+            r#"{"forallE":{"binderInfo":"other","body":4,"name":3,"type":0},"ie":9}"#,
+        ] {
+            assert!(fast.fast_line(other.as_bytes()).is_none(), "{other}");
+        }
+        assert_eq!(fast.t.nodes.len(), n);
+    }
+
+    #[test]
+    fn fast_declarations_commit_what_the_general_reader_commits() {
+        let setup = [
+            r#"{"in":1,"str":{"pre":0,"str":"A"}}"#,
+            r#"{"in":2,"str":{"pre":0,"str":"B"}}"#,
+            r#"{"in":3,"str":{"pre":0,"str":"u"}}"#,
+            r#"{"in":4,"str":{"pre":0,"str":"C"}}"#,
+            r#"{"il":1,"param":3}"#,
+            r#"{"ie":0,"sort":1}"#,
+            r#"{"forallE":{"binderInfo":"default","body":0,"name":3,"type":0},"ie":1}"#,
+            r#"{"ie":2,"lam":{"binderInfo":"default","body":0,"name":3,"type":0}}"#,
+        ];
+        let declarations = [
+            r#"{"def":{"all":[1],"hints":{"regular":7},"levelParams":[3],"name":1,"safety":"safe","type":1,"value":2}}"#,
+            r#"{"def":{"all":[2],"hints":"abbrev","levelParams":[],"name":2,"safety":"safe","type":1,"value":2}}"#,
+            r#"{"thm":{"all":[4],"levelParams":[3],"name":4,"type":1,"value":2}}"#,
+        ];
+        let (mut fast, mut general) = (Input::new(1), Input::new(1));
+        let mut doc = crate::json::Document::default();
+        for line in setup {
+            for input in [&mut fast, &mut general] {
+                input
+                    .commit(crate::ingest::decode(&mut doc, line).unwrap())
+                    .unwrap();
+            }
+        }
+        for line in declarations {
+            let (d, value, theorem, len) = fast.fast_declaration(line.as_bytes()).unwrap();
+            assert_eq!(len, line.len());
+            fast.declaration(d, Some(value), theorem).unwrap();
+            general
+                .commit(crate::ingest::decode(&mut doc, line).unwrap())
+                .unwrap();
+        }
+        assert_eq!(general.env.decls.len(), declarations.len());
+        for (n, d) in &general.env.decls {
+            assert_eq!(format!("{:?}", fast.env.decls[n]), format!("{d:?}"));
+        }
+        for other in [
+            r#"{"def":{"all":[1],"hints":{"regular":7},"levelParams":[3],"name":1,"safety":"partial","type":1,"value":2}}"#,
+            r#"{"def":{"all":[1],"hints":"other","levelParams":[3],"name":1,"safety":"safe","type":1,"value":2}}"#,
+            r#"{"thm":{"all":[4],"levelParams":[3,3],"name":4,"type":1,"value":2}}"#,
+            r#"{"thm":{"all":[9],"levelParams":[3],"name":4,"type":1,"value":2}}"#,
+            r#"{"thm":{"all":[4],"levelParams":[3],"name":4,"type":1,"value":2},"x":0}"#,
+            r#"{"thm":{"all":[4],"isUnsafe":false,"levelParams":[3],"name":4,"type":1,"value":2}}"#,
+        ] {
+            assert!(fast.fast_declaration(other.as_bytes()).is_none(), "{other}");
+        }
+    }
+
+    #[test]
+    fn json_records_preserve_all_written_keys() {
+        let metadata = "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n";
+        let bad = [
+            include_str!("../verification/driver-cases/duplicate-record.ndjson").to_owned(),
+            include_str!("../verification/driver-cases/duplicate-escaped-record.ndjson").to_owned(),
+            "{\"meta\":{\"format\":{\"version\":\"3.1.bad\",\"version\":\"3.1.0\"}}}\n".to_owned(),
+            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"😀\":0,\"\\ud83d\\ude00\":1}}\n"
+                .to_owned(),
+            format!(
+                "{metadata}{{\"in\":{{\"$serde_json::private::Number\":\"1\"}},\"str\":{{\"pre\":0,\"str\":\"A\"}}}}\n"
+            ),
+        ];
+        for source in bad {
+            assert!(Input::new(16).read(source.as_bytes(), None).is_err());
+        }
+        for source in [
+            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"left\":{\"shared\":0},\"right\":{\"shared\":1}}}\n".to_owned(),
+            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"text\":\"{\\\"x\\\":1,\\\"x\\\":2}\"}}\n".to_owned(),
+            format!("{metadata}{{\"in\":1,\"str\":{{\"pre\":0,\"str\":\"$serde_json::private::Number\"}}}}\n"),
+        ] {assert!(Input::new(16).read(source.as_bytes(), None).is_ok());}
+    }
+
+    #[test]
+    fn records_with_members_outside_the_format_are_malformed() {
+        let prefix = concat!(
+            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n",
+            "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"A\"}}\n",
+            "{\"il\":1,\"succ\":0}\n",
+            "{\"ie\":0,\"sort\":1}\n",
+        );
+        for (valid, extended) in [
+            (
+                r#"{"forallE":{"binderInfo":"default","body":0,"name":1,"type":0},"ie":1}"#,
+                r#"{"forallE":{"binderInfo":"default","body":0,"name":1,"type":0,"pw":"never"},"ie":1}"#,
+            ),
+            (
+                r#"{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}"#,
+                r#"{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0,"value":0}}"#,
+            ),
+        ] {
+            let read =
+                |line: &str| Input::new(1).read(format!("{prefix}{line}\n").as_bytes(), None);
+            assert!(read(valid).is_ok(), "{valid}");
+            assert!(read(extended).is_err(), "{extended}");
+        }
+    }
+
+    #[test]
+    fn let_annotations_are_checked_even_when_unused() {
+        for (source, valid) in [
+            (
+                include_str!("../verification/typing-cases/bad-let-annotation.ndjson"),
+                false,
+            ),
+            (
+                include_str!("../verification/typing-cases/good-let-annotation.ndjson"),
+                true,
+            ),
+        ] {
+            for threads in [1, 16] {
+                assert_eq!(
+                    Input::new(threads).read(source.as_bytes(), None).is_ok(),
+                    valid
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn counterexamples_have_no_accepted_set_theoretic_model() {
+        for threads in [1, 2, 16, 256] {
+            for source in [
+                include_str!("../verification/counterexamples/arithmetic-false.ndjson"),
+                include_str!("../verification/counterexamples/universe-membership.ndjson"),
+                include_str!("../verification/counterexamples/nat-false.ndjson"),
+                include_str!("../verification/counterexamples/false-constructor.ndjson"),
+                include_str!("../verification/counterexamples/string-false.ndjson"),
+                include_str!("../verification/counterexamples/string-wrong-constructor.ndjson"),
+            ] {
+                assert!(Input::new(threads).read(source.as_bytes(), None).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn excluded_axioms_are_still_accepted() {
+        for source in [
+            include_str!("../verification/counterexamples/axiom-false.ndjson"),
+            include_str!("../verification/counterexamples/sorry-axiom.ndjson"),
+        ] {
+            for threads in [1, 2, 16] {
+                Input::new(threads).read(source.as_bytes(), None).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn custom_nat_definition_uses_its_supplied_computation_rules() {
+        let source = include_str!("../verification/counterexamples/arithmetic-ordinary.ndjson");
+        for threads in [1, 2, 16] {
+            Input::new(threads).read(source.as_bytes(), None).unwrap();
+        }
+    }
+    #[test]
+    fn literal_constructor_typing_accepts_valid_custom_string_definitions() {
+        let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
+        for threads in [1, 2, 16] {
+            Input::new(threads).read(source.as_bytes(), None).unwrap();
+        }
+    }
+    #[test]
+    fn long_string_constructor_inference_uses_checked_tail_results() {
+        let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
+        let mut generated = String::new();
+        for line in source.lines() {
+            let mut record: Value = serde_json::from_str(line).unwrap();
+            if let Some(value) = record.get_mut("strVal") {
+                *value = Value::String("a".repeat(20_000));
+            }
+            generated.push_str(&serde_json::to_string(&record).unwrap());
+            generated.push('\n');
+        }
+        Input::new(2).read(generated.as_bytes(), None).unwrap();
+    }
+    #[test]
+    fn indices_and_numeric_name_components_are_unbounded_naturals() {
+        let source = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":184467440737095516160,"str":{"pre":0,"str":"test"}}
+{"in":2,"num":{"pre":184467440737095516160,"i":340282366920938463463374607431768211456}}
+{"ie":184467440737095516161,"sort":0}
+{"il":1,"succ":0}
+{"ie":1,"sort":1}
+{"def":{"name":2,"levelParams":[],"type":1,"value":184467440737095516161,"hints":"abbrev","safety":"safe","all":[2]}}
+"#;
+        let mut input = Input::new(1);
+        input.read(source.as_bytes(), None).unwrap();
+        assert_eq!(input.count, 1);
+    }
+
+    #[test]
+    fn batches_do_not_allow_forward_references() {
+        let text = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"future"}}
+{"in":2,"str":{"pre":0,"str":"bad"}}
+{"ie":0,"sort":0}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"def":{"name":2,"levelParams":[],"type":0,"value":1,"hints":"abbrev","safety":"safe","all":[2]}}
+{"axiom":{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}
+"#;
+        let mut input = Input::new(2);
+        assert!(
+            input
+                .read(text.as_bytes(), None)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown constant")
+        );
+    }
+}

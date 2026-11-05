@@ -1,0 +1,492 @@
+#[path = "scope_adapter.rs"]
+mod scope_adapter;
+
+use crate::arena::{Arena, Interner};
+use rustc_hash::FxHashMap;
+
+pub type Expr = u32;
+pub use crate::scope_backend::{ALL_VARIABLES, Meta};
+pub type Level = u32;
+pub type Name = u32;
+
+pub use crate::level_ast::Univ;
+
+#[cfg(kani)]
+mod symbolic_verification {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(16)]
+    fn substitution_under_one_binder() {
+        let i = u32::from(kani::any::<u16>());
+        let j = u32::from(kani::any::<u16>());
+        kani::assume(i < 4 && j < 4);
+        let mut terms = Terms::new();
+        let sort = terms.node(Node::Sort(0));
+        let variable = terms.node(Node::Bound(i));
+        let body = terms.node(Node::Lam(sort, variable));
+        let value = terms.node(Node::Bound(j));
+        let result = terms.subst(body, value);
+        let expected_index = match i {
+            0 => 0,
+            1 => j + 1,
+            _ => i - 1,
+        };
+        let expected_variable = terms.node(Node::Bound(expected_index));
+        let expected = terms.node(Node::Lam(sort, expected_variable));
+        assert_eq!(result, expected);
+    }
+}
+pub use crate::expr_ast::Node;
+#[derive(Default)]
+pub struct Terms {
+    scope: crate::scope_backend::Storage,
+    pub u: Universes,
+    instantiated: FxHashMap<Expr, Expr>,
+    instance_params: Vec<Name>,
+    instance_levels: Vec<Level>,
+}
+impl std::ops::Deref for Terms {
+    type Target = crate::scope_backend::Storage;
+    fn deref(&self) -> &Self::Target {
+        &self.scope
+    }
+}
+impl std::ops::DerefMut for Terms {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.scope
+    }
+}
+/// The frozen prefix of a term store, held apart from the store so that
+/// readers can index it directly while the store itself is borrowed mutably.
+/// The prefix cannot change while it is held, so new nodes go to the store's
+/// private suffix; only a forked store, whose prefix is shared anyway, should
+/// be read this way. The empty view reads everything through the store.
+#[derive(Default)]
+pub struct Frozen {
+    pub nodes: std::sync::Arc<Vec<Node>>,
+    pub meta: std::sync::Arc<Vec<Meta>>,
+}
+impl Terms {
+    pub fn frozen(&self) -> Frozen {
+        Frozen {
+            nodes: self.scope.nodes.base().clone(),
+            meta: self.scope.meta.base().clone(),
+        }
+    }
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn fork(&self) -> Self {
+        Self {
+            scope: self.scope.fork(),
+            u: self.u.fork(),
+            instantiated: FxHashMap::default(),
+            instance_params: Vec::new(),
+            instance_levels: Vec::new(),
+        }
+    }
+    pub fn freeze(&mut self) {
+        assert!(self.scope.freeze(), "cannot freeze expression storage");
+        self.u.freeze();
+    }
+    pub fn checkpoint(&self) -> (usize, usize) {
+        (self.nodes.len(), self.u.levels.len())
+    }
+    pub fn rewind(&mut self, (nodes, levels): (usize, usize)) {
+        self.instantiated.clear();
+        self.instance_params.clear();
+        self.instance_levels.clear();
+        assert!(self.scope.rewind(nodes), "cannot rewind expression storage");
+        self.u.rewind(levels);
+    }
+
+    pub fn node(&mut self, n: Node) -> Expr {
+        self.scope
+            .construct(n, &self.u.levels)
+            .expect("expression construction exhausted its representation or used an invalid child")
+    }
+    pub fn import_node(&mut self, n: Node) -> Expr {
+        let e = self
+            .scope
+            .import(n, &self.u.levels)
+            .expect("expression import exhausted its representation or used an invalid child");
+        e
+    }
+    /// Append an imported application or binder whose children are stored,
+    /// with the metadata `import_node` computes for it. Unlike leaves, such
+    /// nodes are not shared with equal ones.
+    pub fn import_compound(&mut self, n: Node) -> Expr {
+        use crate::verified_scope::*;
+        let (a, b, binder) = match n {
+            Node::App(a, b) => (a, b, false),
+            Node::Lam(a, b) | Node::Pi(a, b) => (a, b, true),
+            _ => unreachable!("import_compound of a leaf"),
+        };
+        let (a, b) = (self.scope.meta[a as usize], self.scope.meta[b as usize]);
+        let mb = if binder && b.mask != ALL_VARIABLES {
+            b.mask >> 1
+        } else {
+            b.mask
+        };
+        let meta = Meta {
+            loose: if binder {
+                binder_bound(a.loose, b.loose)
+            } else {
+                scope_join(a.loose, b.loose)
+            },
+            mask: if a.mask == ALL_VARIABLES || mb == ALL_VARIABLES {
+                ALL_VARIABLES
+            } else {
+                a.mask | mb
+            },
+            // Exports have no locals.
+            free: 0,
+            polymorphic: a.polymorphic || b.polymorphic,
+        };
+        self.scope.append(n, meta)
+    }
+    /// Make room for `n` more nodes.
+    pub fn reserve(&mut self, n: usize) {
+        self.scope.nodes.reserve(n);
+        self.scope.meta.reserve(n);
+    }
+    pub fn same_structure(&self, a: Expr, b: Expr) -> bool {
+        crate::verified_structural::same(&self.nodes, a, b)
+    }
+    pub fn level(&mut self, n: Univ) -> Level {
+        self.u.level(n)
+    }
+
+    pub fn succ(&mut self, a: Level) -> Level {
+        self.u.succ(a)
+    }
+    pub fn max(&mut self, a: Level, b: Level) -> Level {
+        self.u.max(a, b)
+    }
+    pub fn imax(&mut self, a: Level, b: Level) -> Level {
+        self.u.imax(a, b)
+    }
+    pub fn positive(&self, a: Level) -> bool {
+        self.u.positive(a)
+    }
+    pub fn app(&mut self, f: Expr, a: Expr) -> Expr {
+        self.node(Node::App(f, a))
+    }
+    pub fn apps(&mut self, mut f: Expr, args: &[Expr]) -> Expr {
+        for &a in args {
+            f = self.app(f, a);
+        }
+        f
+    }
+    pub fn head_arity(&self, e: Expr) -> (Expr, usize) {
+        crate::verified_structural::head_arity(&self.nodes, e)
+    }
+    pub fn spine(&self, e: Expr) -> (Expr, crate::small_args::Arguments) {
+        crate::verified_structural::spine(&self.nodes, e)
+    }
+    pub fn constant(&mut self, n: Name, us: &[Level]) -> Expr {
+        self.node(Node::Const(n, universe_args(us)))
+    }
+    pub fn subst(&mut self, e: Expr, val: Expr) -> Expr {
+        self.subst_at(e, val, 0)
+    }
+    /// Simultaneous instantiation uses the shared verified scope traversal.
+    pub fn subst_many(&mut self, e: Expr, values: &[Expr]) -> Expr {
+        scope_adapter::many(self, e, values)
+    }
+    fn subst_at(&mut self, e: Expr, val: Expr, depth: u32) -> Expr {
+        scope_adapter::single(self, e, val, depth)
+    }
+    pub fn abstract_free(&mut self, e: Expr, var: u32, depth: u32) -> Expr {
+        if self.meta[e as usize].free <= var {
+            return e;
+        }
+        scope_adapter::close(self, e, var, depth)
+    }
+    /// `e` with the locals `lo..=hi` made bound variables, the last one
+    /// innermost: under `depth` binders, `Free(i)` becomes
+    /// `Bound(depth + hi - i)`.
+    pub fn abstract_range(&mut self, e: Expr, lo: u32, hi: u32) -> Expr {
+        fn go(
+            t: &mut Terms,
+            e: Expr,
+            (lo, hi): (u32, u32),
+            depth: u32,
+            cache: &mut FxHashMap<(Expr, u32), Expr>,
+        ) -> Expr {
+            if t.meta[e as usize].free <= lo {
+                return e;
+            }
+            if let Some(&r) = cache.get(&(e, depth)) {
+                return r;
+            }
+            let n = match t.nodes[e as usize].clone() {
+                Node::Free(i) if i <= hi => Node::Bound(depth + (hi - i)),
+                Node::App(a, b) => Node::App(
+                    go(t, a, (lo, hi), depth, cache),
+                    go(t, b, (lo, hi), depth, cache),
+                ),
+                Node::Lam(a, b) => Node::Lam(
+                    go(t, a, (lo, hi), depth, cache),
+                    go(t, b, (lo, hi), depth + 1, cache),
+                ),
+                Node::Pi(a, b) => Node::Pi(
+                    go(t, a, (lo, hi), depth, cache),
+                    go(t, b, (lo, hi), depth + 1, cache),
+                ),
+                Node::Let(a, v, b) => Node::Let(
+                    go(t, a, (lo, hi), depth, cache),
+                    go(t, v, (lo, hi), depth, cache),
+                    go(t, b, (lo, hi), depth + 1, cache),
+                ),
+                Node::Proj(n, i, a) => Node::Proj(n, i, go(t, a, (lo, hi), depth, cache)),
+                _ => return e,
+            };
+            let r = t.node(n);
+            cache.insert((e, depth), r);
+            r
+        }
+        go(self, e, (lo, hi), 0, &mut FxHashMap::default())
+    }
+    pub fn instantiate_levels(&mut self, e: Expr, ps: &[Name], us: &[Level]) -> Expr {
+        fn go(
+            t: &mut Terms,
+            e: Expr,
+            ps: &[Name],
+            us: &[Level],
+            cache: &mut FxHashMap<Expr, Expr>,
+        ) -> Expr {
+            if !t.meta[e as usize].polymorphic {
+                return e;
+            }
+            if let Some(&r) = cache.get(&e) {
+                return r;
+            }
+            let n = match t.nodes[e as usize].clone() {
+                Node::Sort(l) => Node::Sort(t.subst_level(l, ps, us)),
+                Node::Const(n, ls) => {
+                    Node::Const(n, ls.iter().map(|&l| t.subst_level(l, ps, us)).collect())
+                }
+                Node::App(a, b) => Node::App(go(t, a, ps, us, cache), go(t, b, ps, us, cache)),
+                Node::Pi(a, b) => Node::Pi(go(t, a, ps, us, cache), go(t, b, ps, us, cache)),
+                Node::Lam(a, b) => Node::Lam(go(t, a, ps, us, cache), go(t, b, ps, us, cache)),
+                Node::Let(a, b, c) => Node::Let(
+                    go(t, a, ps, us, cache),
+                    go(t, b, ps, us, cache),
+                    go(t, c, ps, us, cache),
+                ),
+                Node::Proj(n, i, a) => Node::Proj(n, i, go(t, a, ps, us, cache)),
+                n => n,
+            };
+            let r = if crate::verified_node_eq::same(&t.nodes[e as usize], &n) {
+                e
+            } else {
+                t.node(n)
+            };
+            cache.insert(e, r);
+            r
+        }
+        if ps.is_empty()
+            || !self.meta[e as usize].polymorphic
+            || crate::verified_level_subst::identity(&self.u.levels, ps, us)
+        {
+            e
+        } else {
+            let mut cache = std::mem::take(&mut self.instantiated);
+            if self.instance_params != ps || self.instance_levels != us {
+                cache.clear();
+                self.instance_params.clear();
+                self.instance_params.extend_from_slice(ps);
+                self.instance_levels.clear();
+                self.instance_levels.extend_from_slice(us);
+            }
+            let result = go(self, e, ps, us, &mut cache);
+            self.instantiated = cache;
+            result
+        }
+    }
+    pub fn subst_level(&mut self, l: Level, ps: &[Name], us: &[Level]) -> Level {
+        self.u.subst_level(l, ps, us)
+    }
+}
+
+/// Interned universe levels.
+pub struct Universes {
+    pub levels: Arena<Univ>,
+    map: Interner<Univ>,
+}
+impl Default for Universes {
+    fn default() -> Self {
+        let mut u = Self {
+            levels: Arena::default(),
+            map: Interner::default(),
+        };
+        u.level(Univ::Zero);
+        u
+    }
+}
+impl Universes {
+    pub fn fork(&self) -> Self {
+        Self {
+            levels: self.levels.fork(),
+            map: self.map.fork(),
+        }
+    }
+    pub fn freeze(&mut self) {
+        assert!(self.levels.freeze(), "cannot freeze universe storage");
+        assert!(self.map.freeze(), "cannot freeze universe hints");
+    }
+    pub fn rewind(&mut self, len: usize) {
+        assert!(
+            crate::verified_level_store::rewind(&mut self.levels, &mut self.map, len),
+            "cannot rewind universe storage"
+        );
+    }
+    pub fn level(&mut self, n: Univ) -> Level {
+        crate::verified_level_store::intern(&mut self.levels, &mut self.map, n)
+            .expect("universe construction exhausted its representation or used an invalid child")
+    }
+    pub fn succ(&mut self, a: Level) -> Level {
+        self.level(Univ::Succ(a))
+    }
+    pub fn max(&mut self, a: Level, b: Level) -> Level {
+        crate::verified_level_store::make_max(&mut self.levels, &mut self.map, a, b)
+            .expect("universe maximum construction exhausted its representation")
+    }
+    pub fn imax(&mut self, a: Level, b: Level) -> Level {
+        crate::verified_level_store::make_imax(&mut self.levels, &mut self.map, a, b)
+            .expect("universe imax construction exhausted its representation")
+    }
+    pub fn positive(&self, a: Level) -> bool {
+        crate::verified_universe::definitely_positive(&self.levels, a)
+    }
+    pub fn level_le(&self, a: Level, b: Level) -> bool {
+        crate::verified_universe::less_or_equal(&self.levels, a, b)
+    }
+    pub fn level_eq(&self, a: Level, b: Level) -> bool {
+        crate::verified_universe::equivalent(&self.levels, a, b)
+    }
+    pub fn level_allowed(&self, l: Level, params: &[Name]) -> bool {
+        crate::verified_level_scope::allowed(&self.levels, l, params)
+    }
+    pub fn subst_level(&mut self, l: Level, ps: &[Name], us: &[Level]) -> Level {
+        assert_eq!(ps.len(), us.len(), "universe substitution arity mismatch");
+        crate::verified_level_subst::substitute(&mut self.levels, &mut self.map, l, ps, us)
+            .expect("universe substitution exhausted its representation")
+    }
+}
+
+pub fn universe_args(levels: &[Level]) -> crate::expr_ast::UniverseArgs {
+    crate::expr_ast::UniverseArgs::from_slice(levels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn universe_instances_change_context_and_survive_rewinding() {
+        let mut t = Terms::new();
+        let u = t.level(Univ::Param(17));
+        let v = t.level(Univ::Param(18));
+        let one = t.succ(0);
+        let source = t.constant(7, &[u, v]);
+        for (params, values, expected) in [
+            (vec![17], vec![0], vec![0, v]),
+            (vec![17], vec![one], vec![one, v]),
+            (vec![18], vec![0], vec![u, 0]),
+            (vec![17, 18], vec![one, 0], vec![one, 0]),
+            (vec![17, 18], vec![u, v], vec![u, v]),
+            (vec![17], vec![0], vec![0, v]),
+        ] {
+            let result = t.instantiate_levels(source, &params, &values);
+            let Node::Const(name, levels) = &t.nodes[result as usize] else {
+                panic!("wrong syntax")
+            };
+            assert_eq!(*name, 7);
+            assert_eq!(levels.as_slice(), expected);
+        }
+        let checkpoint = t.checkpoint();
+        let temporary = t.constant(8, &[u]);
+        let _ = t.instantiate_levels(temporary, &[17], &[0]);
+        t.rewind(checkpoint);
+        let replacement = t.constant(9, &[u]);
+        assert_eq!(temporary, replacement);
+        let actual = t.instantiate_levels(replacement, &[17], &[0]);
+        assert!(
+            matches!(&t.nodes[actual as usize],Node::Const(9,levels) if levels.as_slice()==[0])
+        );
+    }
+    #[test]
+    fn appending_and_freezing_preserve_active_worker_prefixes() {
+        let mut t = Terms::new();
+        let sort = t.import_node(Node::Sort(0));
+        let first = t.import_node(Node::Pi(sort, sort));
+        t.freeze();
+        let worker = t.fork();
+        let second = t.import_node(Node::Lam(sort, first));
+        assert_eq!(worker.nodes.len(), 2);
+        assert!(matches!(worker.nodes[first as usize],Node::Pi(a,b) if a==sort && b==sort));
+        drop(worker);
+        t.freeze();
+        let worker = t.fork();
+        assert!(matches!(worker.nodes[second as usize],Node::Lam(a,b) if a==sort && b==first));
+        let checkpoint = t.checkpoint();
+        let _temporary = t.node(Node::Free(40));
+        t.rewind(checkpoint);
+        assert_eq!(t.nodes.len(), 3);
+        drop(worker);
+        t.freeze();
+        assert_eq!(t.nodes.len(), 3);
+    }
+    #[test]
+    fn node_layout_stays_compact() {
+        if cfg!(target_pointer_width = "64") {
+            assert_eq!(std::mem::size_of::<Node>(), 16);
+        }
+    }
+    #[test]
+    fn simultaneous_substitution_preserves_binder_scope() {
+        let mut terms = Terms::new();
+        let sort = terms.node(Node::Sort(0));
+        let inner = terms.node(Node::Bound(1));
+        let outer = terms.node(Node::Bound(2));
+        let app = terms.app(outer, inner);
+        let body = terms.node(Node::Lam(sort, app));
+        let loose = terms.node(Node::Bound(0));
+        let free = terms.node(Node::Free(0));
+        let result = terms.subst_many(body, &[loose, free]);
+        let shifted = terms.node(Node::Bound(1));
+        let app = terms.app(shifted, free);
+        let expected = terms.node(Node::Lam(sort, app));
+        assert_eq!(result, expected);
+    }
+    #[test]
+    fn maximum_variable_index_retains_its_scope_under_a_binder() {
+        let mut terms = Terms::new();
+        let domain = terms.node(Node::Sort(0));
+        let variable = terms.node(Node::Bound(u32::MAX));
+        let body = terms.node(Node::Lam(domain, variable));
+        assert_eq!(terms.meta[variable as usize].loose, u64::from(u32::MAX) + 1);
+        assert_eq!(terms.meta[body as usize].loose, u64::from(u32::MAX));
+        let result = terms.subst_at(body, domain, u32::MAX - 1);
+        let expected = terms.node(Node::Lam(domain, domain));
+        assert_eq!(result, expected);
+    }
+    #[test]
+    fn worker_scratch_is_isolated_and_can_be_reused() {
+        let mut input = Terms::new();
+        let sort = input.node(Node::Sort(0));
+        input.freeze();
+        let mut left = input.fork();
+        let mut right = input.fork();
+        let checkpoint = left.checkpoint();
+        let a = left.node(Node::Free(5));
+        let b = right.node(Node::Free(8));
+        assert_eq!(a, b);
+        assert_ne!(left.nodes[a as usize], right.nodes[b as usize]);
+        left.rewind(checkpoint);
+        assert_eq!(left.node(Node::Sort(0)), sort);
+        assert_eq!(input.nodes.len(), 1);
+    }
+}

@@ -1,0 +1,369 @@
+//! Owned scope storage: hash-consed nodes, each with the metadata the
+//! checker reads without walking it, and the scope engine's caches.
+//! Interning hits are validated against the actual nodes.
+use crate::{
+    arena::Arena,
+    expr_ast::Node,
+    scope_store::{Shape, Store, StoreView},
+    verified_cache::Cache,
+    verified_interner::{HintBucket, Interner},
+    verified_metadata::max_free,
+    verified_scope,
+};
+
+/// The loose bound variables of every index from 64 on, as a bit set.
+pub const ALL_VARIABLES: u64 = u64::MAX;
+
+/// What is known about a node without walking it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Meta {
+    /// One more than the greatest loose bound variable (0 when there is none).
+    pub loose: u64,
+    /// The loose bound variables as a bit set, `ALL_VARIABLES` when some are
+    /// 64 or beyond.
+    pub mask: u64,
+    /// One more than the greatest local (0 when there is none).
+    pub free: u32,
+    /// Whether a sort or constant in it mentions a universe parameter.
+    pub polymorphic: bool,
+}
+
+pub struct Storage {
+    pub nodes: Arena<Node>,
+    pub meta: Arena<Meta>,
+    pub hints: Interner<u64, HintBucket>,
+    pub free_names: Cache,
+    pub subst_cache: Cache,
+    pub abstract_cache: Cache,
+    pub block_cache: Cache,
+    pub values: Vec<u32>,
+    pub base_len: usize,
+}
+
+impl StoreView for Storage {}
+
+fn union(a: u64, b: u64) -> u64 {
+    if a == ALL_VARIABLES || b == ALL_VARIABLES {
+        ALL_VARIABLES
+    } else {
+        a | b
+    }
+}
+
+fn under(a: u64) -> u64 {
+    if a == ALL_VARIABLES { a } else { a >> 1 }
+}
+
+pub fn is_rigid(node: &Node) -> bool {
+    !matches!(
+        node,
+        Node::Bound(_)
+            | Node::App(..)
+            | Node::Lam(..)
+            | Node::Pi(..)
+            | Node::Let(..)
+            | Node::Proj(..)
+    )
+}
+
+pub fn make_node(shape: Shape) -> Option<Node> {
+    match shape {
+        Shape::Bound(i) => Some(Node::Bound(i)),
+        Shape::App(a, b) => Some(Node::App(a, b)),
+        Shape::Bind(true, a, b) => Some(Node::Lam(a, b)),
+        Shape::Bind(false, a, b) => Some(Node::Pi(a, b)),
+        Shape::Let(a, v, b) => Some(Node::Let(a, v, b)),
+        Shape::Proj(n, i, a) => Some(Node::Proj(n, i, a)),
+        Shape::Rigid(_) => None,
+    }
+}
+
+impl Store for Storage {
+    fn shape(&self, e: u32) -> Shape {
+        crate::verified_metadata::shape(&self.nodes[e as usize], e)
+    }
+    fn bound(&self, e: u32) -> u64 {
+        self.meta[e as usize].loose
+    }
+    fn argument_count(&self) -> usize {
+        self.values.len()
+    }
+    fn argument(&self, index: usize) -> u32 {
+        self.values[index]
+    }
+    fn may_contain_atom(&self, e: u32, target: u32) -> bool {
+        match self.nodes.try_get(target as usize) {
+            Some(Node::Free(var)) => self.meta[e as usize].free > *var,
+            _ => true,
+        }
+    }
+    fn cached_subst(&self, e: u32, value: u32, depth: u32) -> Option<u32> {
+        self.subst_cache.get(&(e, value, depth))
+    }
+    fn save_subst(&mut self, e: u32, value: u32, depth: u32, result: u32) {
+        if self.subst_cache.len() > 1_000_000 {
+            self.subst_cache.clear();
+        }
+        self.subst_cache.insert((e, value, depth), result);
+    }
+    fn cached_abstract(&self, e: u32, target: u32, depth: u32) -> Option<u32> {
+        self.abstract_cache.get(&(e, target, depth))
+    }
+    fn save_abstract(&mut self, e: u32, target: u32, depth: u32, result: u32) {
+        self.abstract_cache.insert((e, target, depth), result);
+    }
+    fn cached_block(&self, e: u32, depth: u32) -> Option<u32> {
+        self.block_cache.get(&(e, 0, depth))
+    }
+    fn save_block(&mut self, e: u32, depth: u32, result: u32) {
+        self.block_cache.insert((e, 0, depth), result);
+    }
+    fn intern(&mut self, shape: Shape) -> Option<u32> {
+        if let Shape::Rigid(key) = shape {
+            return match self.nodes.try_get(key as usize) {
+                Some(node) if is_rigid(node) => Some(key),
+                _ => None,
+            };
+        }
+        let candidate = make_node(shape)?;
+        // Non-rigid nodes inherit the disjunction of their child flags.
+        self.node(candidate, false, true)
+    }
+}
+
+impl Default for Storage {
+    fn default() -> Self {
+        Self {
+            nodes: Arena::default(),
+            meta: Arena::default(),
+            hints: Interner::default(),
+            free_names: Cache::default(),
+            subst_cache: Cache::default(),
+            abstract_cache: Cache::default(),
+            block_cache: Cache::default(),
+            values: Vec::new(),
+            base_len: 0,
+        }
+    }
+}
+
+impl Storage {
+    pub fn set_arguments(&mut self, values: Vec<u32>) {
+        if crate::verified_node_eq::same_indices(self.values.as_slice(), values.as_slice()) {
+            return;
+        }
+        self.block_cache.clear();
+        self.values = values;
+    }
+    pub fn single(&mut self, e: u32, value: u32, depth: u32) -> Option<u32> {
+        crate::verified_scope_engine::subst(self, e, value, depth)
+    }
+    pub fn many(&mut self, e: u32, values: Vec<u32>) -> Option<u32> {
+        if values.is_empty() || self.bound(e) == 0 {
+            return Some(e);
+        }
+        if self.bound(e) == 1 {
+            let value = values[values.len() - 1];
+            return self.single(e, value, 0);
+        }
+        self.set_arguments(values);
+        crate::verified_scope_engine::block(self, e, 0)
+    }
+    pub fn close(&mut self, e: u32, target: u32, depth: u32) -> Option<u32> {
+        crate::verified_scope_engine::close_atom(self, e, target, depth)
+    }
+    pub fn free_variable(&mut self, var: u32) -> Option<u32> {
+        if let Some(index) = self.free_names.get(&(var, 0, 0))
+            && let Some(Node::Free(found)) = self.nodes.try_get(index as usize)
+            && *found == var
+        {
+            return Some(index);
+        }
+        let free = var.checked_add(1)?;
+        let index = u32::try_from(self.nodes.len()).ok()?;
+        self.nodes.push(Node::Free(var));
+        self.meta.push(Meta {
+            loose: 0,
+            mask: 0,
+            free,
+            polymorphic: false,
+        });
+        self.free_names.insert((var, 0, 0), index);
+        Some(index)
+    }
+    /// The metadata of a node with these children; `leaf` is whether a sort
+    /// or constant mentions universe parameters.
+    fn meta_of(&self, node: &Node, leaf: bool) -> Option<Meta> {
+        let m = |e: &u32| self.meta[*e as usize];
+        Some(match node {
+            Node::Bound(i) => Meta {
+                loose: verified_scope::variable_bound(*i),
+                mask: if *i < 64 { 1 << i } else { ALL_VARIABLES },
+                free: 0,
+                polymorphic: false,
+            },
+            Node::App(a, b) => {
+                let (a, b) = (m(a), m(b));
+                Meta {
+                    loose: verified_scope::scope_join(a.loose, b.loose),
+                    mask: union(a.mask, b.mask),
+                    free: max_free(a.free, b.free),
+                    polymorphic: a.polymorphic || b.polymorphic,
+                }
+            }
+            Node::Lam(a, b) | Node::Pi(a, b) => {
+                let (a, b) = (m(a), m(b));
+                Meta {
+                    loose: verified_scope::binder_bound(a.loose, b.loose),
+                    mask: union(a.mask, under(b.mask)),
+                    free: max_free(a.free, b.free),
+                    polymorphic: a.polymorphic || b.polymorphic,
+                }
+            }
+            Node::Let(a, v, b) => {
+                let (a, v, b) = (m(a), m(v), m(b));
+                Meta {
+                    loose: verified_scope::let_bound(a.loose, v.loose, b.loose),
+                    mask: union(union(a.mask, v.mask), under(b.mask)),
+                    free: max_free(a.free, max_free(v.free, b.free)),
+                    polymorphic: a.polymorphic || v.polymorphic || b.polymorphic,
+                }
+            }
+            Node::Proj(_, _, a) => m(a),
+            Node::Free(i) => Meta {
+                loose: 0,
+                mask: 0,
+                free: i.checked_add(1)?,
+                polymorphic: false,
+            },
+            Node::Sort(_) | Node::Const(..) => Meta {
+                polymorphic: leaf,
+                ..Meta::default()
+            },
+            Node::Nat(_) | Node::Str(_) => Meta::default(),
+        })
+    }
+    /// The node equal to `node`, appending it if there is none; `hints` is
+    /// whether to look for an equal one and record it for later lookups.
+    fn node(&mut self, node: Node, leaf: bool, use_hints: bool) -> Option<u32> {
+        if let Node::Free(var) = &node {
+            return self.free_variable(*var);
+        }
+        if !crate::verified_node_eq::children_before(&node, self.nodes.len()) {
+            return None;
+        }
+        let hash = if use_hints {
+            crate::verified_node_eq::fingerprint(&node)
+        } else {
+            0
+        };
+        if use_hints {
+            let include_base = self.base_len == 0
+                || crate::verified_node_eq::children_before(&node, self.base_len);
+            for phase in 0..2 {
+                let mut bucket = if phase == 0 {
+                    self.hints.get_local(&hash)
+                } else if include_base {
+                    self.hints.get_base(&hash)
+                } else {
+                    None
+                };
+                while let Some(found) = bucket {
+                    let index = found.id;
+                    if let Some(old) = self.nodes.try_get(index as usize) {
+                        // A leaf is shared only with one of the same
+                        // parameter flag.
+                        let respects = match &node {
+                            Node::Sort(_) | Node::Const(..) => {
+                                !leaf || self.meta[index as usize].polymorphic
+                            }
+                            _ => true,
+                        };
+                        if crate::verified_node_eq::same(old, &node) && respects {
+                            return Some(index);
+                        }
+                    }
+                    bucket = found.rest.as_deref();
+                }
+            }
+        }
+        let index = u32::try_from(self.nodes.len()).ok()?;
+        let meta = self.meta_of(&node, leaf)?;
+        let hint = use_hints.then(|| HintBucket::extend(self.hints.get_for_insert(&hash), index));
+        self.nodes.push(node);
+        self.meta.push(meta);
+        if let Some(hint) = hint {
+            self.hints.insert(hash, hint);
+        }
+        Some(index)
+    }
+    /// Append an imported compound node of stored children, with no lookup
+    /// for an equal one.
+    pub fn append(&mut self, node: Node, meta: Meta) -> u32 {
+        let index = u32::try_from(self.nodes.len()).expect("expression store exhausted");
+        self.nodes.push(node);
+        self.meta.push(meta);
+        index
+    }
+    pub fn construct(&mut self, node: Node, levels: &Arena<crate::level_ast::Univ>) -> Option<u32> {
+        let leaf = crate::verified_leaf_scope::parameters(&node, levels);
+        self.node(node, leaf, true)
+    }
+    pub fn import(&mut self, node: Node, levels: &Arena<crate::level_ast::Univ>) -> Option<u32> {
+        let leaf = crate::verified_leaf_scope::parameters(&node, levels);
+        let hints = matches!(
+            node,
+            Node::Bound(_) | Node::Sort(_) | Node::Const(..) | Node::Nat(_) | Node::Str(_)
+        );
+        self.node(node, leaf, hints)
+    }
+    pub fn freeze(&mut self) -> bool {
+        self.nodes.freeze() && self.meta.freeze() && self.hints.freeze()
+    }
+    pub fn fork(&self) -> Self {
+        Self {
+            nodes: self.nodes.fork(),
+            meta: self.meta.fork(),
+            hints: self.hints.fork(),
+            free_names: self.free_names.fork(),
+            subst_cache: Cache::default(),
+            abstract_cache: Cache::default(),
+            block_cache: Cache::default(),
+            values: Vec::new(),
+            base_len: self.nodes.len(),
+        }
+    }
+    pub fn rewind(&mut self, length: usize) -> bool {
+        self.subst_cache.release();
+        self.abstract_cache.release();
+        self.block_cache.release();
+        self.values.clear();
+        if self.base_len > 0 && length == self.base_len {
+            if !self.nodes.truncate(length) || !self.meta.truncate(length) {
+                return false;
+            }
+            self.hints.clear_local();
+            return true;
+        }
+        let Some(mut removed) = self.nodes.drain_from(length) else {
+            return false;
+        };
+        if !self.meta.truncate(length) {
+            return false;
+        }
+        while let Some(node) = removed.pop() {
+            let hash = crate::verified_node_eq::fingerprint(&node);
+            match self
+                .hints
+                .get(&hash)
+                .and_then(|bucket| bucket.below(length, usize::MAX))
+            {
+                Some(bucket) => self.hints.insert(hash, bucket),
+                None => {
+                    self.hints.remove(&hash);
+                }
+            }
+        }
+        true
+    }
+}

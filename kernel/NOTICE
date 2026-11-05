@@ -1,0 +1,13 @@
+This independent Rust implementation was developed using Lean 4's official kernel
+sources and the supplied type-theory descriptions as references. Lean 4's kernel
+algorithms are copyright Microsoft Corporation and the Lean contributors, and are
+licensed under Apache License 2.0. No Lean runtime or independent checker is linked
+or invoked by this program.
+
+The compiled arithmetic reference data in src/nat_reference.ndjson was extracted
+from the supplied export of Lean 4 Init definitions (Apache License 2.0). It is
+matched structurally to authorize arithmetic optimizations; it is not executable
+Lean code or an independent checker.
+
+The profile-guided build trains on pgo/init-prelude.ndjson.gz, an export of Lean 4's
+prelude declarations (Apache License 2.0) produced by lean4export.

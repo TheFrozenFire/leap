@@ -1,0 +1,33 @@
+[package]
+name = "leap-kernel"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+description = "Lean 4 kernel checker for lean4export streams, part of leap, a faster Lean stack"
+
+[features]
+diagnostic = []
+
+[lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus)'] }
+
+[dependencies]
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+num-bigint = "0.4"
+num-traits = "0.2"
+num-integer = "0.1"
+rustc-hash = "2"
+memchr = "2"
+smallvec = "1"
+mimalloc = { version = "0.1", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+# Arithmetic stays in range without runtime checks: the verified modules prove
+# it, input counts are bounded where they are read (parse::uint), store indices
+# are checked where they are allocated (nbe::id), and every other subtraction
+# is guarded by a comparison.
+overflow-checks = false

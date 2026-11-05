@@ -1,0 +1,237 @@
+use crate::term::*;
+use num_bigint::BigUint;
+use rustc_hash::FxHashMap;
+use std::sync::Arc;
+#[derive(Clone, Debug)]
+pub struct Rule {
+    pub ctor: Name,
+    pub nfields: usize,
+    pub rhs: Expr,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Hints {
+    Opaque,
+    Abbrev,
+    Regular(u32),
+}
+#[derive(Clone, Debug)]
+pub enum Kind {
+    Axiom,
+    Definition {
+        value: Expr,
+        hints: Hints,
+    },
+    Opaque,
+    Inductive {
+        params: usize,
+        indices: usize,
+        ctors: Vec<Name>,
+        recursive: bool,
+        all: Vec<Name>,
+    },
+    Constructor {
+        induct: Name,
+        params: usize,
+        fields: usize,
+    },
+    Recursor {
+        params: usize,
+        indices: usize,
+        motives: usize,
+        minors: usize,
+        rules: Vec<Rule>,
+        k: bool,
+        induct: Name,
+    },
+    Quot(String),
+}
+#[derive(Clone, Debug)]
+pub struct Decl {
+    pub name: Name,
+    pub params: Vec<Name>,
+    pub ty: Expr,
+    pub kind: Kind,
+    pub unsafe_: bool,
+    pub partial: bool,
+}
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+enum NameKey {
+    Root,
+    Str(Name, Arc<str>),
+    Num(Name, BigUint),
+}
+#[derive(Default)]
+pub struct Environment {
+    pub decls: FxHashMap<Name, Arc<Decl>>,
+    pub names: crate::arena::Arena<Arc<str>>,
+    pub name_map: FxHashMap<Arc<str>, Name>,
+    name_keys: crate::arena::Arena<NameKey>,
+    name_intern: FxHashMap<NameKey, Name>,
+}
+impl Environment {
+    pub fn new() -> Self {
+        let mut e = Self::default();
+        e.names.push(Arc::from(""));
+        e.name_keys.push(NameKey::Root);
+        e.name_intern.insert(NameKey::Root, 0);
+        e.name_map.insert(Arc::from(""), 0);
+        e
+    }
+    /// Immutable checker view. Structural name records are shared through
+    /// the same append-only arena as expressions. Only the parser interns names.
+    pub fn snapshot_for_checking(&mut self) -> Self {
+        assert!(self.names.freeze(), "cannot freeze displayed names");
+        assert!(self.name_keys.freeze(), "cannot freeze structural names");
+        Self {
+            decls: self.decls.clone(),
+            names: self.names.fork(),
+            name_map: self.name_map.clone(),
+            name_keys: self.name_keys.fork(),
+            name_intern: FxHashMap::default(),
+        }
+    }
+    pub fn name(&mut self, s: &str) -> Name {
+        if let Some(&n) = self.name_map.get(s) {
+            return n;
+        }
+        let mut n = 0;
+        for part in s.split('.') {
+            if !part.is_empty() {
+                n = self.str_name(n, part);
+            }
+        }
+        n
+    }
+    pub fn str_name(&mut self, pre: Name, part: &str) -> Name {
+        self.intern_name(NameKey::Str(pre, part.into()))
+    }
+    pub fn num_name(&mut self, pre: Name, num: BigUint) -> Name {
+        self.intern_name(NameKey::Num(pre, num))
+    }
+    fn intern_name(&mut self, key: NameKey) -> Name {
+        let n = Name::try_from(self.names.len()).expect("name arena exhausted its index type");
+        let entry = match self.name_intern.entry(key) {
+            std::collections::hash_map::Entry::Occupied(found) => return *found.get(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry,
+        };
+        let (pre, part) = match entry.key() {
+            NameKey::Root => return 0,
+            NameKey::Str(pre, part) => (
+                *pre,
+                if part.is_empty()
+                    || part.contains('.')
+                    || part.starts_with('#')
+                    || part.contains(['«', '»'])
+                {
+                    Arc::<str>::from(format!("«{part}»"))
+                } else {
+                    part.clone()
+                },
+            ),
+            NameKey::Num(pre, i) => (*pre, Arc::<str>::from(format!("#{i}"))),
+        };
+        let display: Arc<str> = if pre == 0 {
+            part
+        } else {
+            let prefix = &self.names[pre as usize];
+            let mut text = String::with_capacity(prefix.len() + 1 + part.len());
+            text.push_str(prefix);
+            text.push('.');
+            text.push_str(&part);
+            text.into()
+        };
+        self.name_keys.push(entry.key().clone());
+        entry.insert(n);
+        self.names.push(display.clone());
+        self.name_map.insert(display, n);
+        n
+    }
+    pub fn replace_prefix(&mut self, n: Name, old: Name, new: Name) -> Option<Name> {
+        if n == old {
+            return Some(new);
+        }
+        match self.name_keys[n as usize].clone() {
+            NameKey::Root => None,
+            NameKey::Str(pre, s) => {
+                let pre = self.replace_prefix(pre, old, new)?;
+                Some(self.str_name(pre, &s))
+            }
+            NameKey::Num(pre, i) => {
+                let pre = self.replace_prefix(pre, old, new)?;
+                Some(self.num_name(pre, i))
+            }
+        }
+    }
+    pub fn append_after(&mut self, n: Name, suffix: &str) -> Name {
+        match self.name_keys[n as usize].clone() {
+            NameKey::Str(pre, s) => self.str_name(pre, &format!("{s}{suffix}")),
+            _ => self.str_name(n, suffix),
+        }
+    }
+    pub fn has_root(&self, mut n: Name, root: &str) -> bool {
+        loop {
+            match &self.name_keys[n as usize] {
+                NameKey::Str(0, s) => return s.as_ref() == root,
+                NameKey::Str(pre, _) | NameKey::Num(pre, _) => n = *pre,
+                NameKey::Root => return false,
+            }
+        }
+    }
+    pub fn same_name(&self, n: Name, other: &Self, m: Name) -> bool {
+        match (&self.name_keys[n as usize], &other.name_keys[m as usize]) {
+            (NameKey::Root, NameKey::Root) => true,
+            (NameKey::Str(p, a), NameKey::Str(q, b)) => a == b && self.same_name(*p, other, *q),
+            (NameKey::Num(p, a), NameKey::Num(q, b)) => a == b && self.same_name(*p, other, *q),
+            _ => false,
+        }
+    }
+    pub fn get(&self, n: Name) -> crate::check::Result<&Decl> {
+        self.decls
+            .get(&n)
+            .map(Arc::as_ref)
+            .ok_or_else(|| format!("unknown constant {}", self.names[n as usize]).into())
+    }
+    pub fn insert(&mut self, d: Decl) -> crate::check::Result<()> {
+        if self.decls.contains_key(&d.name) {
+            return Err(format!("duplicate declaration {}", self.names[d.name as usize]).into());
+        }
+        self.decls.insert(d.name, Arc::new(d));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn immutable_name_snapshots_preserve_structural_identity() {
+        let mut env = Environment::new();
+        let a = env.name("a");
+        let text = env.str_name(a, "#0");
+        let numeric = env.num_name(a, 0u8.into());
+        let snapshot = env.snapshot_for_checking();
+        let _new = env.name("later.added");
+        assert!(snapshot.same_name(text, &env, text));
+        assert!(snapshot.same_name(numeric, &env, numeric));
+        assert!(!snapshot.same_name(text, &env, numeric));
+        assert_eq!(snapshot.names.len(), 4);
+        drop(snapshot);
+        let snapshot = env.snapshot_for_checking();
+        assert_eq!(
+            snapshot.name_map.get("later.added"),
+            env.name_map.get("later.added")
+        );
+    }
+    #[test]
+    fn name_components_are_distinct() {
+        let mut e = Environment::new();
+        let flat = e.str_name(0, "a.b");
+        let path = e.name("a.b");
+        assert_ne!(flat, path);
+        let a = e.name("a");
+        let number = e.num_name(a, 0u8.into());
+        let text = e.str_name(a, "#0");
+        assert_ne!(number, text);
+        assert_eq!(path, e.str_name(a, "b"));
+    }
+}

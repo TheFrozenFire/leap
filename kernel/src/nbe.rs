@@ -1,0 +1,3590 @@
+//! The checking engine: normalization by evaluation.
+//!
+//! Terms are evaluated into values: closures over environments, neutral terms
+//! (a head with a spine of eliminations), sorts and literals. Beta reduction
+//! extends an environment instead of substituting, and a definition stays
+//! folded in a neutral's head until conversion or a recursor needs it unfolded
+//! (lazy delta). Reduction results are memoised on the values themselves.
+//!
+//! A bound variable entering scope is a de Bruijn *level* together with its
+//! type, so a value's meaning never depends on the context it is used in. This
+//! lets every cache live for a whole [`Store`], across many declarations.
+//!
+//! Beyond the official kernel's algorithm the engine checks the premises the
+//! semantic soundness argument needs (`resources/soundness-sketch.md`): at the
+//! innermost level of a lambda comparison (and for eta) the two bodies' types
+//! are fully inferred and compared, and iota and quotient reduction on families
+//! that may be propositions check that the constructor application really
+//! inhabits the major premise.
+use crate::table::{Probe, Table, pack};
+use crate::{env::*, error::Error, term::*};
+use num_bigint::BigUint;
+use num_integer::Integer;
+use num_traits::{One, ToPrimitive, Zero};
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
+use std::sync::Arc;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+const NONE: u32 = u32::MAX;
+
+/// The next index of a store table of `len` entries. Indices stay below the
+/// sentinels; a store that outgrows them is exhausted.
+fn id(len: usize) -> u32 {
+    match u32::try_from(len) {
+        Ok(i) if i < STUCK => i,
+        _ => panic!("value store exhausted"),
+    }
+}
+const STUCK: u32 = u32::MAX - 1;
+/// Nesting limit of the engine's recursion; deeper inputs are declined. A
+/// level takes about 800 bytes of stack, so the limit stays well within
+/// `parse::STACK_BYTES`; real exports reach about 100,000 levels.
+const DEPTH_LIMIT: u32 = 500_000;
+/// Conversion steps an argument-by-argument comparison may take before the
+/// heads are unfolded instead.
+const PROBE_BUDGET: u32 = 2048;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
+pub struct V(u32);
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct EnvId(u32);
+/// A type along a Π telescope: a value, or a term under an environment
+/// that is evaluated only when needed.
+#[derive(Clone, Copy)]
+enum Ty {
+    Value(V),
+    Term(EnvId, Expr),
+}
+
+/// The Π at the front of a type: a Π term under an environment, a Π value
+/// with its environment and body, or a lambda's type.
+#[derive(Clone, Copy)]
+enum Pi {
+    Term(EnvId, Expr, Expr),
+    Closure(V, EnvId, Expr),
+    Value(V),
+}
+
+/// An interned universe argument list.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct List(u32);
+
+const ROOT: EnvId = EnvId(0);
+/// The number of arguments an application is taken apart into on the stack.
+const SPINE: usize = 16;
+/// The checking scope of terms whose checks no declaration context affects.
+const ANY_SCOPE: u32 = u32::MAX;
+/// The `Val::Unused` value.
+const UNUSED: V = V(0);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Elim {
+    App(V),
+    Proj(Name, u32),
+}
+
+/// What a constant is, as far as evaluation is concerned.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Class {
+    Definition,
+    Recursor,
+    QuotLift,
+    QuotInd,
+    QuotMk,
+    Constructor,
+    Inductive,
+    Opaque,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Head {
+    /// A bound variable that entered scope at binder depth `.0`, of type `.1`.
+    Var(u32, V),
+    /// A local of the term-level interface; an index into `Store::locals`.
+    Local(u32),
+    Const(Name, List, Class),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Val {
+    /// A head and a spine (an index into `Store::spines`, 0 for none).
+    Neutral(Head, u32),
+    Lam(Expr, EnvId, Expr),
+    Pi(Expr, EnvId, Expr),
+    /// The type of a lambda: a domain value, and the lambda's body term whose
+    /// type, inferred on instantiation, is the codomain.
+    LamType(V, EnvId, Expr),
+    Sort(Level),
+    /// A natural number literal; an index into `Store::nats`.
+    Nat(u32),
+    /// A string literal: its literal term.
+    Str(Expr),
+    /// Stands for an argument the term it is bound in never mentions; never
+    /// looked up, since term masks are exact.
+    Unused,
+}
+
+/// A value with what is known about it: its weak head normal form, its head
+/// reduct (`STUCK` if none) and, for a binder, its domain; `NONE` until known.
+#[derive(Clone, Copy)]
+struct Slot {
+    val: Val,
+    whnf: u32,
+    red: u32,
+    dom: u32,
+}
+
+impl Slot {
+    fn new(val: Val) -> Self {
+        Slot {
+            val,
+            whnf: NONE,
+            red: NONE,
+            dom: NONE,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SpineNode {
+    prev: u32,
+    elim: Elim,
+    len: u32,
+    projections: u32,
+}
+
+#[derive(Clone, Copy)]
+struct EnvNode {
+    parent: EnvId,
+    value: V,
+    len: u32,
+    /// The universe substitution in force, an index into `Store::substs`.
+    subst: u32,
+    /// For a pruned environment, an index into `Store::frames`.
+    frame: u32,
+    /// The variables below 64 that have values here.
+    presence: u64,
+    /// The last pruning of this environment: its mask and result.
+    pruned_mask: u64,
+    pruned: EnvId,
+}
+
+/// A pruned environment: the values of just the variables of `mask`, stored
+/// from `start` in `Store::frame_values`.
+#[derive(Clone, Copy)]
+struct Frame {
+    mask: u64,
+    start: u32,
+}
+
+struct Subst {
+    params: Arc<[Name]>,
+    levels: List,
+    root: EnvId,
+}
+
+/// What a constant's type and value say about its applications: bit `i` of
+/// `argument_props` when argument `i` is a proof; bit `i` of `absent` when
+/// the constant is a definition that unfolds to a function whose value and
+/// type never mention argument `i`; bit `k` of `known` when whether an
+/// application to `k` arguments is a proof is known, and then bit `k` of
+/// `proofs` when it is.
+#[derive(Clone, Copy, Default)]
+struct Signature {
+    argument_props: u64,
+    absent: u64,
+    known: u64,
+    proofs: u64,
+}
+
+impl Signature {
+    /// The arguments two equally headed applications need not agree on:
+    /// proofs are equal by irrelevance, absent arguments by unfolding.
+    fn ignorable(&self) -> u64 {
+        self.argument_props | self.absent
+    }
+}
+
+struct LocalInfo {
+    index: u32,
+    ty: V,
+    value: Option<Expr>,
+    /// The local as a value.
+    head: V,
+}
+
+/// Values and every cache over them. A store serves many declarations, also
+/// across environment snapshots: its values refer only to terms of the
+/// frozen (shared, append-only) term storage, never to terms an engine
+/// creates, and to the store's own universe levels. Read-back, which creates
+/// terms, is only used by the term-level interface with stores of its own.
+pub struct Store {
+    /// The universe levels of values; independent of any term storage, so
+    /// that a store can outlive the term snapshots it evaluated.
+    u: Universes,
+    /// Whether two levels are equivalent, by ordered pair.
+    level_eqs: FxHashMap<(Level, Level), bool>,
+    /// Levels imported from frozen term storage.
+    imported: FxHashMap<Level, Level>,
+    vals: Vec<Slot>,
+    spines: Vec<SpineNode>,
+    envs: Vec<EnvNode>,
+    frames: Vec<Frame>,
+    frame_values: Vec<V>,
+    /// Frames by a hash of their substitution, mask and values.
+    frame_ids: Table<EnvId>,
+    lists: Vec<Box<[Level]>>,
+    list_ids: FxHashMap<Box<[Level]>, List>,
+    nats: Vec<Arc<BigUint>>,
+    nat_ids: FxHashMap<BigUint, V>,
+    substs: Vec<Subst>,
+    locals: Vec<LocalInfo>,
+    /// Applications by function and argument; projections by `projections`.
+    apps: Table<V>,
+    proj_apps: FxHashMap<(V, Elim), V>,
+    heads: Table<V>,
+    vars: Table<V>,
+    sorts: FxHashMap<Level, V>,
+    extended: Table<EnvId>,
+    subst_ids: FxHashMap<(Name, List), u32>,
+    /// Locals by local context, index, type and value.
+    local_ids: FxHashMap<(u32, u32, Expr, Option<Expr>), V>,
+    /// The local context in force: locals of different contexts are
+    /// different values, whatever their indices.
+    context: u32,
+    literals: FxHashMap<Expr, V>,
+    subst_levels: FxHashMap<(u32, Level), Level>,
+    subst_lists: FxHashMap<(u32, List), List>,
+    eval: Table<V>,
+    /// The value of each constant or sort term under each universe
+    /// substitution.
+    consts: Table<V>,
+    /// The type and universe arguments of each constant term under each
+    /// universe substitution, and the scope it was last checked in (0 for
+    /// none).
+    const_infer: Table<(V, List, u32)>,
+    /// The universe argument list of each constant term.
+    const_lists: FxHashMap<Expr, List>,
+    const_types: FxHashMap<(Name, List), V>,
+    unfolded: FxHashMap<(Name, List), V>,
+    rules: FxHashMap<(Expr, u32), V>,
+    infer: Table<(V, u32)>,
+    types: FxHashMap<V, V>,
+    checked: Table<V>,
+    string_types: FxHashMap<(Expr, u32), V>,
+    props: FxHashMap<V, bool>,
+    /// Conversion verdicts by ordered pair, for lazy and eager comparison.
+    equal: [Table<()>; 2],
+    unequal: [Table<()>; 2],
+    /// Pairs found structurally different by `congruent`.
+    incongruent: [Table<()>; 2],
+    scopes: FxHashMap<(Vec<Name>, bool, bool), u32>,
+    native: FxHashMap<Name, bool>,
+    signatures: FxHashMap<Name, Signature>,
+}
+
+impl Default for Store {
+    fn default() -> Self {
+        let mut store = Self {
+            u: Universes::default(),
+            level_eqs: Default::default(),
+            imported: Default::default(),
+            vals: Default::default(),
+            spines: Default::default(),
+            envs: Default::default(),
+            frames: Default::default(),
+            frame_values: Default::default(),
+            frame_ids: Default::default(),
+            lists: Default::default(),
+            list_ids: Default::default(),
+            nats: Default::default(),
+            nat_ids: Default::default(),
+            substs: Default::default(),
+            locals: Default::default(),
+            apps: Default::default(),
+            proj_apps: Default::default(),
+            heads: Default::default(),
+            vars: Default::default(),
+            sorts: Default::default(),
+            extended: Default::default(),
+            subst_ids: Default::default(),
+            local_ids: Default::default(),
+            context: 0,
+            literals: Default::default(),
+            subst_levels: Default::default(),
+            subst_lists: Default::default(),
+            eval: Default::default(),
+            consts: Default::default(),
+            const_infer: Default::default(),
+            const_lists: Default::default(),
+            const_types: Default::default(),
+            unfolded: Default::default(),
+            rules: Default::default(),
+            infer: Default::default(),
+            types: Default::default(),
+            checked: Default::default(),
+            string_types: Default::default(),
+            props: Default::default(),
+            equal: Default::default(),
+            unequal: Default::default(),
+            incongruent: Default::default(),
+            scopes: Default::default(),
+            native: Default::default(),
+            signatures: Default::default(),
+        };
+        store.init();
+        store
+    }
+}
+
+impl Store {
+    /// Start afresh, keeping what is known about constants independently of
+    /// any value (relevance signatures and arithmetic authorizations) and the
+    /// tables' allocations.
+    pub fn clear(&mut self) {
+        let Store {
+            u,
+            level_eqs,
+            imported,
+            vals,
+            spines,
+            envs,
+            frames,
+            frame_values,
+            frame_ids,
+            lists,
+            list_ids,
+            nats,
+            nat_ids,
+            substs,
+            locals,
+            apps,
+            proj_apps,
+            heads,
+            vars,
+            sorts,
+            extended,
+            subst_ids,
+            local_ids,
+            context,
+            literals,
+            subst_levels,
+            subst_lists,
+            eval,
+            consts,
+            const_infer,
+            const_lists,
+            const_types,
+            unfolded,
+            rules,
+            infer,
+            types,
+            checked,
+            string_types,
+            props,
+            equal,
+            unequal,
+            incongruent,
+            scopes,
+            native: _,
+            signatures: _,
+        } = self;
+        *u = Universes::default();
+        level_eqs.clear();
+        imported.clear();
+        vals.clear();
+        spines.clear();
+        envs.clear();
+        frames.clear();
+        frame_values.clear();
+        frame_ids.clear();
+        lists.clear();
+        list_ids.clear();
+        nats.clear();
+        nat_ids.clear();
+        substs.clear();
+        locals.clear();
+        apps.clear();
+        proj_apps.clear();
+        heads.clear();
+        vars.clear();
+        sorts.clear();
+        extended.clear();
+        subst_ids.clear();
+        local_ids.clear();
+        *context = 0;
+        literals.clear();
+        subst_levels.clear();
+        subst_lists.clear();
+        eval.clear();
+        consts.clear();
+        const_infer.clear();
+        const_lists.clear();
+        const_types.clear();
+        unfolded.clear();
+        rules.clear();
+        infer.clear();
+        types.clear();
+        checked.clear();
+        string_types.clear();
+        props.clear();
+        for t in equal
+            .iter_mut()
+            .chain(unequal.iter_mut())
+            .chain(incongruent.iter_mut())
+        {
+            t.clear();
+        }
+        scopes.clear();
+        self.init();
+    }
+
+    /// The entries every store starts with: the unused value, the empty
+    /// spine, the root environment and the empty level list.
+    fn init(&mut self) {
+        self.vals.push(Slot::new(Val::Unused));
+        self.spines.push(SpineNode {
+            prev: 0,
+            elim: Elim::Proj(0, 0),
+            len: 0,
+            projections: 0,
+        });
+        self.envs.push(EnvNode {
+            parent: ROOT,
+            value: V(0),
+            len: 0,
+            subst: NONE,
+            frame: NONE,
+            presence: 0,
+            pruned_mask: 0,
+            pruned: ROOT,
+        });
+        self.lists.push(Box::new([]));
+        self.list_ids.insert(Box::new([]), List(0));
+    }
+
+    /// The bytes the store's table entries occupy.
+    /// Start a local context whose locals are new values.
+    pub fn new_local_context(&mut self) {
+        self.context += 1;
+    }
+
+    pub fn size(&self) -> usize {
+        fn vec<T>(v: &Vec<T>) -> usize {
+            v.len() * std::mem::size_of::<T>()
+        }
+        fn map<K, T>(m: &FxHashMap<K, T>) -> usize {
+            m.len() * (std::mem::size_of::<(K, T)>() + 1)
+        }
+        fn table<T: Copy + Default>(t: &Table<T>) -> usize {
+            t.len() * std::mem::size_of::<(u64, T)>()
+        }
+        vec(&self.vals)
+            + vec(&self.spines)
+            + vec(&self.envs)
+            + vec(&self.frames)
+            + vec(&self.frame_values)
+            + table(&self.frame_ids)
+            + table(&self.apps)
+            + table(&self.extended)
+            + table(&self.eval)
+            + table(&self.consts)
+            + table(&self.const_infer)
+            + table(&self.infer)
+            + map(&self.types)
+            + table(&self.checked)
+            + map(&self.props)
+            + map(&self.const_types)
+            + map(&self.unfolded)
+            + self
+                .equal
+                .iter()
+                .chain(&self.unequal)
+                .chain(&self.incongruent)
+                .map(table)
+                .sum::<usize>()
+            + map(&self.proj_apps)
+    }
+}
+
+/// Names the engine treats specially, resolved once per engine.
+#[derive(Clone, Copy)]
+struct Known {
+    nat: Option<Name>,
+    nat_zero: Option<Name>,
+    nat_succ: Option<Name>,
+    string: Option<Name>,
+    string_of_list: Option<Name>,
+    char_: Option<Name>,
+    char_of_nat: Option<Name>,
+    list_nil: Option<Name>,
+    list_cons: Option<Name>,
+    bool_true: Option<Name>,
+    bool_false: Option<Name>,
+    eager_reduce: Option<Name>,
+}
+
+impl Known {
+    fn new(env: &Environment) -> Self {
+        let name = |s: &str| env.name_map.get(s).copied();
+        Self {
+            nat: name("Nat"),
+            nat_zero: name("Nat.zero"),
+            nat_succ: name("Nat.succ"),
+            string: name("String"),
+            string_of_list: name("String.ofList"),
+            char_: name("Char"),
+            char_of_nat: name("Char.ofNat"),
+            list_nil: name("List.nil"),
+            list_cons: name("List.cons"),
+            bool_true: name("Bool.true"),
+            bool_false: name("Bool.false"),
+            eager_reduce: name("eagerReduce"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NatOp {
+    Add,
+    Sub,
+    Mul,
+    Pow,
+    Div,
+    Mod,
+    Gcd,
+    Beq,
+    Ble,
+    Land,
+    Lor,
+    Xor,
+    ShiftLeft,
+    ShiftRight,
+}
+
+fn nat_op(name: &str) -> Option<NatOp> {
+    Some(match name.strip_prefix("Nat.")? {
+        "add" => NatOp::Add,
+        "sub" => NatOp::Sub,
+        "mul" => NatOp::Mul,
+        "pow" => NatOp::Pow,
+        "div" => NatOp::Div,
+        "mod" => NatOp::Mod,
+        "gcd" => NatOp::Gcd,
+        "beq" => NatOp::Beq,
+        "ble" => NatOp::Ble,
+        "land" => NatOp::Land,
+        "lor" => NatOp::Lor,
+        "xor" => NatOp::Xor,
+        "shiftLeft" => NatOp::ShiftLeft,
+        "shiftRight" => NatOp::ShiftRight,
+        _ => return None,
+    })
+}
+
+type Elims = SmallVec<[Elim; 8]>;
+
+/// One step of conversion: a verdict, or an equivalent pair to compare next.
+enum Step {
+    Done(bool),
+    Next(V, V),
+}
+
+pub struct Engine<'a> {
+    pub t: &'a mut Terms,
+    /// The frozen terms, indexed directly; later terms are read through `t`.
+    nodes: &'a [Node],
+    meta: &'a [Meta],
+    pub env: &'a Environment,
+    s: &'a mut Store,
+    params: &'a [Name],
+    locals: &'a [(Expr, Option<Expr>)],
+    scope: u32,
+    known: Known,
+    /// Conversion may compute Nat arithmetic on terms with variables
+    /// (an `eagerReduce` argument is being checked).
+    eager: bool,
+    /// Binder depth: every variable in scope has a smaller level.
+    d: u32,
+    depth: u32,
+    /// Remaining conversion and reduction steps of the current argument
+    /// probe.
+    probe: Option<u32>,
+    exhausted: bool,
+    /// Whether the current probe ran out of steps inside a reduction, which
+    /// it then abandons with an error.
+    aborted: bool,
+}
+
+impl<'a> Engine<'a> {
+    /// An engine checking under universe parameters `params`; `locals` are the
+    /// locals of the term-level interface, which `Node::Free` refers to.
+    pub fn new(
+        t: &'a mut Terms,
+        frozen: &'a Frozen,
+        env: &'a Environment,
+        s: &'a mut Store,
+        params: &'a [Name],
+        locals: &'a [(Expr, Option<Expr>)],
+        unsafe_: bool,
+        partial: bool,
+    ) -> Self {
+        let next = id(s.scopes.len()) + 1;
+        let scope = *s
+            .scopes
+            .entry((params.to_vec(), unsafe_, partial))
+            .or_insert(next);
+        Self {
+            t,
+            nodes: &frozen.nodes,
+            meta: &frozen.meta,
+            env,
+            s,
+            params,
+            locals,
+            scope,
+            known: Known::new(env),
+            eager: false,
+            d: 0,
+            depth: 0,
+            probe: None,
+            exhausted: false,
+            aborted: false,
+        }
+    }
+
+    // ------------------------------------------------------------ plumbing
+
+    fn guarded<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.depth += 1;
+        if self.depth > DEPTH_LIMIT {
+            self.depth -= 1;
+            return Err(Error::Unsupported("recursion depth limit exceeded".into()));
+        }
+        let r = f(self);
+        self.depth -= 1;
+        r
+    }
+
+    /// Run `f` under a binder of type `dom`, with a fresh variable for it.
+    fn under<T>(&mut self, dom: V, f: impl FnOnce(&mut Self, V) -> Result<T>) -> Result<T> {
+        let x = self.fresh(self.d, dom);
+        self.d += 1;
+        let r = f(self, x);
+        self.d -= 1;
+        r
+    }
+
+    fn val(&self, v: V) -> Val {
+        self.s.vals[v.0 as usize].val
+    }
+
+    fn push(&mut self, val: Val) -> V {
+        let v = V(id(self.s.vals.len()));
+        self.s.vals.push(Slot::new(val));
+        v
+    }
+
+    fn list(&mut self, levels: &[Level]) -> List {
+        if let Some(&l) = self.s.list_ids.get(levels) {
+            return l;
+        }
+        let l = List(id(self.s.lists.len()));
+        self.s.lists.push(levels.into());
+        self.s.list_ids.insert(levels.into(), l);
+        l
+    }
+
+    fn levels(&self, l: List) -> &[Level] {
+        &self.s.lists[l.0 as usize]
+    }
+
+    fn decl(&self, n: Name) -> Result<&'a Decl> {
+        self.env.get(n)
+    }
+
+    fn name(&self, n: Name) -> &str {
+        &self.env.names[n as usize]
+    }
+
+    fn known(&self, n: Option<Name>, what: &str) -> Result<Name> {
+        let n = n.ok_or_else(|| format!("missing literal support: {what}"))?;
+        self.decl(n)?;
+        Ok(n)
+    }
+
+    // ------------------------------------------------------------ values
+
+    fn sort(&mut self, l: Level) -> V {
+        if let Some(&v) = self.s.sorts.get(&l) {
+            return v;
+        }
+        let v = self.push(Val::Sort(l));
+        self.s.sorts.insert(l, v);
+        v
+    }
+
+    fn nat(&mut self, n: BigUint) -> V {
+        if let Some(&v) = self.s.nat_ids.get(&n) {
+            return v;
+        }
+        let i = id(self.s.nats.len());
+        self.s.nats.push(Arc::new(n.clone()));
+        let v = self.push(Val::Nat(i));
+        self.s.nat_ids.insert(n, v);
+        v
+    }
+
+    fn nat_value(&self, v: V) -> Option<&BigUint> {
+        match self.val(v) {
+            Val::Nat(i) => Some(&self.s.nats[i as usize]),
+            _ => None,
+        }
+    }
+
+    fn fresh(&mut self, level: u32, ty: V) -> V {
+        let key = pack(level, ty.0);
+        match self.s.vars.probe(key) {
+            Probe::Found(v) => v,
+            Probe::Vacant(slot) => {
+                let v = self.push(Val::Neutral(Head::Var(level, ty), 0));
+                self.s.vars.insert_at(slot, key, v);
+                v
+            }
+        }
+    }
+
+    fn class(&self, n: Name) -> Class {
+        match self.env.decls.get(&n).map(|d| &d.kind) {
+            Some(Kind::Definition { .. }) => Class::Definition,
+            Some(Kind::Recursor { .. }) => Class::Recursor,
+            Some(Kind::Constructor { .. }) => Class::Constructor,
+            Some(Kind::Inductive { .. }) => Class::Inductive,
+            Some(Kind::Quot(kind)) => match kind.as_str() {
+                "lift" => Class::QuotLift,
+                "ind" => Class::QuotInd,
+                "ctor" => Class::QuotMk,
+                _ => Class::Opaque,
+            },
+            _ => Class::Opaque,
+        }
+    }
+
+    /// A constant as a value: a neutral with an empty spine. A constant not
+    /// (yet) declared is an opaque atom; inferring its type fails.
+    fn constant(&mut self, n: Name, levels: List) -> V {
+        if let Some(v) = self.s.heads.get(pack(n, levels.0)) {
+            return v;
+        }
+        let declared = self.env.decls.contains_key(&n);
+        let v = self.push(Val::Neutral(Head::Const(n, levels, self.class(n)), 0));
+        if declared {
+            self.s.heads.insert(pack(n, levels.0), v);
+        }
+        v
+    }
+
+    fn named(&mut self, n: Name, levels: &[Level]) -> V {
+        let l = self.list(levels);
+        self.constant(n, l)
+    }
+
+    fn spine(&self, v: V) -> (Head, u32) {
+        match self.val(v) {
+            Val::Neutral(h, sp) => (h, sp),
+            _ => unreachable!("spine of a non-neutral value"),
+        }
+    }
+
+    fn spine_len(&self, sp: u32) -> u32 {
+        self.s.spines[sp as usize].len
+    }
+
+    fn has_projections(&self, sp: u32) -> bool {
+        self.s.spines[sp as usize].projections > 0
+    }
+
+    /// The eliminations of a spine, oldest first.
+    fn elims(&self, mut sp: u32) -> Elims {
+        let mut out = Elims::new();
+        while sp != 0 {
+            let node = self.s.spines[sp as usize];
+            out.push(node.elim);
+            sp = node.prev;
+        }
+        out.reverse();
+        out
+    }
+
+    fn args(&self, sp: u32) -> SmallVec<[V; 8]> {
+        self.elims(sp)
+            .into_iter()
+            .map(|e| match e {
+                Elim::App(a) => a,
+                Elim::Proj(..) => unreachable!("arguments of a spine with projections"),
+            })
+            .collect()
+    }
+
+    /// The arguments before a spine's first projection, and the eliminations
+    /// from there on.
+    fn leading_args(&self, sp: u32) -> (SmallVec<[V; 8]>, Elims) {
+        let elims = self.elims(sp);
+        let split = elims
+            .iter()
+            .position(|e| matches!(e, Elim::Proj(..)))
+            .unwrap_or(elims.len());
+        let args = elims[..split]
+            .iter()
+            .map(|e| match e {
+                Elim::App(a) => *a,
+                Elim::Proj(..) => unreachable!(),
+            })
+            .collect();
+        (args, elims[split..].iter().copied().collect())
+    }
+
+    fn neutral_app(&mut self, f: V, elim: Elim) -> V {
+        let slot = match elim {
+            Elim::App(a) => match self.s.apps.probe(pack(f.0, a.0)) {
+                Probe::Found(v) => return v,
+                Probe::Vacant(slot) => Some(slot),
+            },
+            Elim::Proj(..) => {
+                if let Some(&v) = self.s.proj_apps.get(&(f, elim)) {
+                    return v;
+                }
+                None
+            }
+        };
+        let (head, prev) = self.spine(f);
+        let node = self.s.spines[prev as usize];
+        let sp = id(self.s.spines.len());
+        self.s.spines.push(SpineNode {
+            prev,
+            elim,
+            len: node.len + 1,
+            projections: node.projections + u32::from(matches!(elim, Elim::Proj(..))),
+        });
+        let v = self.push(Val::Neutral(head, sp));
+        match (slot, elim) {
+            (Some(slot), Elim::App(a)) => self.s.apps.insert_at(slot, pack(f.0, a.0), v),
+            _ => {
+                self.s.proj_apps.insert((f, elim), v);
+            }
+        }
+        v
+    }
+
+    /// The neutral with the same head and an empty spine.
+    fn head_value(&mut self, h: Head) -> V {
+        match h {
+            Head::Var(level, ty) => self.fresh(level, ty),
+            Head::Local(id) => self.s.locals[id as usize].head,
+            Head::Const(n, l, _) => self.constant(n, l),
+        }
+    }
+
+    // ------------------------------------------------------------ environments
+
+    fn extend(&mut self, parent: EnvId, value: V) -> EnvId {
+        let key = pack(parent.0, value.0);
+        let slot = match self.s.extended.probe(key) {
+            Probe::Found(e) => return e,
+            Probe::Vacant(slot) => slot,
+        };
+        let p = self.s.envs[parent.0 as usize];
+        let e = EnvId(id(self.s.envs.len()));
+        self.s.envs.push(EnvNode {
+            parent,
+            value,
+            len: p.len + 1,
+            subst: p.subst,
+            frame: NONE,
+            presence: (p.presence << 1) | 1,
+            pruned_mask: 0,
+            pruned: ROOT,
+        });
+        self.s.extended.insert_at(slot, key, e);
+        e
+    }
+
+    #[inline]
+    fn lookup(&self, mut env: EnvId, mut i: u32) -> Result<V> {
+        if i >= self.s.envs[env.0 as usize].len {
+            return Err("loose bound variable".into());
+        }
+        loop {
+            let node = self.s.envs[env.0 as usize];
+            if node.frame != NONE {
+                let frame = &self.s.frames[node.frame as usize];
+                if i >= 64 || frame.mask & (1 << i) == 0 {
+                    return Err("variable outside its pruned environment".into());
+                }
+                let below = frame.mask & ((1u64 << i) - 1);
+                return Ok(self.s.frame_values[(frame.start + below.count_ones()) as usize]);
+            }
+            if i == 0 {
+                return Ok(node.value);
+            }
+            i -= 1;
+            env = node.parent;
+        }
+    }
+
+    #[inline]
+    fn meta(&self, e: Expr) -> Meta {
+        match self.meta.get(e as usize) {
+            Some(&m) => m,
+            None => self.t.meta[e as usize],
+        }
+    }
+
+    /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
+    #[inline]
+    fn mask(&self, e: Expr) -> u64 {
+        self.meta(e).mask
+    }
+
+    #[inline]
+    fn node(&self, e: Expr) -> &Node {
+        match self.nodes.get(e as usize) {
+            Some(n) => n,
+            None => &self.t.nodes[e as usize],
+        }
+    }
+
+    #[inline]
+    fn loose(&self, e: Expr) -> u64 {
+        self.meta(e).loose
+    }
+
+    /// Whether `e` mentions a local; only an engine with locals evaluates
+    /// such terms.
+    #[inline]
+    fn has_free(&self, e: Expr) -> bool {
+        !self.locals.is_empty() && self.free(e) > 0
+    }
+
+    #[inline]
+    fn free(&self, e: Expr) -> u32 {
+        self.meta(e).free
+    }
+
+    #[inline]
+    fn polymorphic(&self, e: Expr) -> bool {
+        self.meta(e).polymorphic
+    }
+
+    /// The head of an application and its arguments, last to first: in
+    /// `buf` when there are at most `SPINE`, otherwise in `spill`.
+    #[inline(always)]
+    fn peel_apps<'b>(
+        &self,
+        mut e: Expr,
+        buf: &'b mut [Expr; SPINE],
+        spill: &'b mut Vec<Expr>,
+    ) -> (Expr, &'b [Expr]) {
+        let mut n = 0;
+        while let Node::App(f, a) = *self.node(e) {
+            if n == SPINE {
+                spill.extend_from_slice(buf);
+                while let Node::App(f, a) = *self.node(e) {
+                    spill.push(a);
+                    e = f;
+                }
+                return (e, spill);
+            }
+            buf[n] = a;
+            n += 1;
+            e = f;
+        }
+        (e, &buf[..n])
+    }
+
+    /// The environment to evaluate (and key) `e` under: just the values of
+    /// the variables `e` mentions, so that every context agreeing on them
+    /// shares the result.
+    #[inline]
+    fn key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
+        if self.loose(e) == 0 {
+            return Ok(self.root_of(env));
+        }
+        let m = self.mask(e);
+        let node = self.s.envs[env.0 as usize];
+        if m == ALL_VARIABLES || m == node.presence {
+            return Ok(env);
+        }
+        if node.pruned_mask == m && node.pruned != ROOT {
+            return Ok(node.pruned);
+        }
+        self.prune(env, m)
+    }
+
+    /// The environment of just the variables of `m` in `env`, shared by
+    /// every environment that gives them the same values.
+    #[inline(never)]
+    fn prune(&mut self, env: EnvId, m: u64) -> Result<EnvId> {
+        let node = self.s.envs[env.0 as usize];
+        // The values go to the end of the frame table, where a new frame
+        // keeps them; they are dropped again if an equal frame exists.
+        let start = self.s.frame_values.len();
+        if let Err(e) = self.push_values(env, m) {
+            self.s.frame_values.truncate(start);
+            return Err(e);
+        }
+        let hash = {
+            const K: u64 = 0x517c_c1b7_2722_0a95;
+            let mut h = (u64::from(node.subst) ^ m.rotate_left(32)).wrapping_mul(K);
+            for v in &self.s.frame_values[start..] {
+                h = (h.rotate_left(5) ^ u64::from(v.0)).wrapping_mul(K);
+            }
+            h >> 1
+        };
+        let n = self.s.frame_values.len() - start;
+        let existing = self.s.frame_ids.get(hash).filter(|&f| {
+            let fnode = self.s.envs[f.0 as usize];
+            let frame = &self.s.frames[fnode.frame as usize];
+            let old = frame.start as usize;
+            fnode.subst == node.subst
+                && frame.mask == m
+                && self.s.frame_values[old..old + n] == self.s.frame_values[start..]
+        });
+        let f = match existing {
+            Some(f) => {
+                self.s.frame_values.truncate(start);
+                f
+            }
+            None => {
+                let f = EnvId(id(self.s.envs.len()));
+                self.s.envs.push(EnvNode {
+                    parent: ROOT,
+                    value: V(0),
+                    len: 64 - m.leading_zeros(),
+                    subst: node.subst,
+                    frame: id(self.s.frames.len()),
+                    presence: m,
+                    pruned_mask: 0,
+                    pruned: ROOT,
+                });
+                self.s.frames.push(Frame {
+                    mask: m,
+                    start: id(start),
+                });
+                if let Probe::Vacant(slot) = self.s.frame_ids.probe(hash) {
+                    self.s.frame_ids.insert_at(slot, hash, f);
+                }
+                f
+            }
+        };
+        let node = &mut self.s.envs[env.0 as usize];
+        node.pruned_mask = m;
+        node.pruned = f;
+        Ok(f)
+    }
+
+    /// Append the values of the variables of `m` in `env` to the frame table,
+    /// in increasing order, from one walk down the environment.
+    fn push_values(&mut self, env: EnvId, m: u64) -> Result<()> {
+        if 64 - m.leading_zeros() > self.s.envs[env.0 as usize].len {
+            return Err("loose bound variable".into());
+        }
+        let (mut bits, mut node, mut base) = (m, self.s.envs[env.0 as usize], 0);
+        while bits != 0 {
+            if node.frame != NONE {
+                let frame = self.s.frames[node.frame as usize];
+                let rest = bits >> base;
+                if rest & !frame.mask != 0 {
+                    return Err("variable outside its pruned environment".into());
+                }
+                let mut bits = rest;
+                while bits != 0 {
+                    let below = frame.mask & ((1u64 << bits.trailing_zeros()) - 1);
+                    let v = self.s.frame_values[(frame.start + below.count_ones()) as usize];
+                    self.s.frame_values.push(v);
+                    bits &= bits - 1;
+                }
+                break;
+            }
+            if bits & 1 << base != 0 {
+                self.s.frame_values.push(node.value);
+                bits &= !(1 << base);
+            }
+            base += 1;
+            node = self.s.envs[node.parent.0 as usize];
+        }
+        Ok(())
+    }
+
+    fn root_of(&self, env: EnvId) -> EnvId {
+        match self.s.envs[env.0 as usize].subst {
+            NONE => ROOT,
+            s => self.s.substs[s as usize].root,
+        }
+    }
+
+    /// The root environment of constant `n`'s universe substitution.
+    fn subst_root(&mut self, n: Name, levels: List) -> Result<EnvId> {
+        let d = self.decl(n)?;
+        let identity = d.params.len() == self.levels(levels).len()
+            && d.params
+                .iter()
+                .zip(self.levels(levels))
+                .all(|(&p, &l)| matches!(self.s.u.levels[l as usize], Univ::Param(q) if q == p));
+        if identity {
+            return Ok(ROOT);
+        }
+        if let Some(&s) = self.s.subst_ids.get(&(n, levels)) {
+            return Ok(self.s.substs[s as usize].root);
+        }
+        let s = id(self.s.substs.len());
+        let root = EnvId(id(self.s.envs.len()));
+        self.s.envs.push(EnvNode {
+            parent: root,
+            value: V(0),
+            len: 0,
+            subst: s,
+            frame: NONE,
+            presence: 0,
+            pruned_mask: 0,
+            pruned: ROOT,
+        });
+        self.s.substs.push(Subst {
+            params: d.params.clone().into(),
+            levels,
+            root,
+        });
+        self.s.subst_ids.insert((n, levels), s);
+        Ok(root)
+    }
+
+    fn subst_level(&mut self, env: EnvId, l: Level) -> Level {
+        let s = self.s.envs[env.0 as usize].subst;
+        if s == NONE {
+            return l;
+        }
+        if let Some(&r) = self.s.subst_levels.get(&(s, l)) {
+            return r;
+        }
+        let subst = &self.s.substs[s as usize];
+        let params = subst.params.clone();
+        let levels: Vec<Level> = self.levels(subst.levels).to_vec();
+        let r = if params.len() == levels.len() {
+            self.s.u.subst_level(l, &params, &levels)
+        } else {
+            l
+        };
+        self.s.subst_levels.insert((s, l), r);
+        r
+    }
+
+    fn subst_list(&mut self, env: EnvId, list: List) -> List {
+        let s = self.s.envs[env.0 as usize].subst;
+        if s == NONE || list.0 == 0 {
+            return list;
+        }
+        if let Some(&r) = self.s.subst_lists.get(&(s, list)) {
+            return r;
+        }
+        let levels = self.levels(list).to_vec();
+        let substituted: Vec<Level> = levels.iter().map(|&l| self.subst_level(env, l)).collect();
+        let r = self.list(&substituted);
+        self.s.subst_lists.insert((s, list), r);
+        r
+    }
+
+    /// A level of the term storage as a level of the store.
+    fn import_level(&mut self, l: Level) -> Level {
+        if let Some(&r) = self.s.imported.get(&l) {
+            return r;
+        }
+        let node = match self.t.u.levels[l as usize] {
+            Univ::Zero => Univ::Zero,
+            Univ::Param(p) => Univ::Param(p),
+            Univ::Succ(a) => Univ::Succ(self.import_level(a)),
+            Univ::Max(a, b) => Univ::Max(self.import_level(a), self.import_level(b)),
+            Univ::IMax(a, b) => Univ::IMax(self.import_level(a), self.import_level(b)),
+        };
+        let r = self.s.u.level(node);
+        // Only the frozen levels keep their meaning in later term snapshots.
+        if (l as usize) < self.t.u.levels.base_len() {
+            self.s.imported.insert(l, r);
+        }
+        r
+    }
+
+    /// A level of the store as a level of the term storage.
+    pub fn export_level(&mut self, l: Level) -> Level {
+        let node = match self.s.u.levels[l as usize] {
+            Univ::Zero => Univ::Zero,
+            Univ::Param(p) => Univ::Param(p),
+            Univ::Succ(a) => Univ::Succ(self.export_level(a)),
+            Univ::Max(a, b) => Univ::Max(self.export_level(a), self.export_level(b)),
+            Univ::IMax(a, b) => Univ::IMax(self.export_level(a), self.export_level(b)),
+        };
+        self.t.level(node)
+    }
+
+    fn const_levels(&mut self, e: Expr) -> List {
+        if let Some(&l) = self.s.const_lists.get(&e) {
+            return l;
+        }
+        let Node::Const(_, us) = self.node(e) else {
+            unreachable!("universe arguments of a non-constant")
+        };
+        let levels: SmallVec<[Level; 4]> = us.iter().copied().collect();
+        let levels: SmallVec<[Level; 4]> =
+            levels.into_iter().map(|l| self.import_level(l)).collect();
+        let l = self.list(&levels);
+        if (e as usize) < self.t.nodes.base_len() {
+            self.s.const_lists.insert(e, l);
+        }
+        l
+    }
+
+    // ------------------------------------------------------------ evaluation
+
+    #[inline]
+    fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
+        match *self.node(e) {
+            Node::Bound(i) => self.lookup(env, i),
+            Node::App(..) | Node::Lam(..) | Node::Pi(..) | Node::Let(..) | Node::Proj(..) => {
+                self.eval_memo(env, e)
+            }
+            _ => self.eval_leaf(env, e),
+        }
+    }
+
+    #[inline(never)]
+    fn eval_leaf(&mut self, env: EnvId, e: Expr) -> Result<V> {
+        match *self.node(e) {
+            Node::Free(i) => self.local(i),
+            Node::Sort(l) => {
+                let key = pack(self.s.envs[env.0 as usize].subst, e);
+                if let Some(v) = self.s.consts.get(key) {
+                    return Ok(v);
+                }
+                let l = self.import_level(l);
+                let l = self.subst_level(env, l);
+                let v = self.sort(l);
+                if (e as usize) < self.t.nodes.base_len() {
+                    self.s.consts.insert(key, v);
+                }
+                Ok(v)
+            }
+            Node::Const(n, _) => {
+                let key = pack(self.s.envs[env.0 as usize].subst, e);
+                if let Some(v) = self.s.consts.get(key) {
+                    return Ok(v);
+                }
+                let levels = self.const_levels(e);
+                let levels = self.subst_list(env, levels);
+                let v = self.constant(n, levels);
+                // Like `constant`, only declared constants of frozen terms
+                // keep their value.
+                if (e as usize) < self.t.nodes.base_len() && self.env.decls.contains_key(&n) {
+                    self.s.consts.insert(key, v);
+                }
+                Ok(v)
+            }
+            Node::Nat(_) | Node::Str(_) => Ok(self.literal(e)),
+            _ => unreachable!("eval_leaf of a compound term"),
+        }
+    }
+
+    /// Evaluate a compound term, memoized under the environment of just the
+    /// variables it mentions.
+    #[inline(never)]
+    fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
+        if self.has_free(e) {
+            return self.guarded(|en| en.eval_compound(env, e));
+        }
+        let key = self.key_env(env, e)?;
+        if let Some(v) = self.s.eval.get(pack(key.0, e)) {
+            return Ok(v);
+        }
+        let v = self.guarded(|en| en.eval_compound(key, e))?;
+        self.s.eval.insert(pack(key.0, e), v);
+        Ok(v)
+    }
+
+    fn literal(&mut self, e: Expr) -> V {
+        if let Some(&v) = self.s.literals.get(&e) {
+            return v;
+        }
+        let v = match self.node(e) {
+            Node::Nat(n) => {
+                let n = (**n).clone();
+                self.nat(n)
+            }
+            _ => self.push(Val::Str(e)),
+        };
+        self.s.literals.insert(e, v);
+        v
+    }
+
+    fn local(&mut self, i: u32) -> Result<V> {
+        let &(ty, value) = self
+            .locals
+            .get(i as usize)
+            .ok_or_else(|| Error::from("unknown local"))?;
+        let key = (self.s.context, i, ty, value);
+        if let Some(&v) = self.s.local_ids.get(&key) {
+            return Ok(v);
+        }
+        let ty = self.eval(ROOT, ty)?;
+        let id = id(self.s.locals.len());
+        let v = self.push(Val::Neutral(Head::Local(id), 0));
+        self.s.locals.push(LocalInfo {
+            index: i,
+            ty,
+            value,
+            head: v,
+        });
+        self.s.local_ids.insert(key, v);
+        Ok(v)
+    }
+
+    fn eval_compound(&mut self, env: EnvId, e: Expr) -> Result<V> {
+        match *self.node(e) {
+            Node::App(..) => {
+                let (mut buf, mut spill) = ([0; SPINE], Vec::new());
+                let (head, args) = self.peel_apps(e, &mut buf, &mut spill);
+                let mut f = self.eval(env, head)?;
+                // The arguments are last to first.
+                let mut i = args.len();
+                while i > 0 {
+                    i -= 1;
+                    let a = self.eval(env, args[i])?;
+                    let Val::Lam(_, lenv, mut body) = self.val(f) else {
+                        f = self.apply(f, a)?;
+                        continue;
+                    };
+                    // Consecutive lambdas take their arguments at once.
+                    let mut lenv = self.extend(lenv, a);
+                    while i > 0
+                        && let Node::Lam(_, b) = *self.node(body)
+                    {
+                        i -= 1;
+                        let a = self.eval(env, args[i])?;
+                        lenv = self.extend(lenv, a);
+                        body = b;
+                    }
+                    f = self.eval(lenv, body)?;
+                }
+                Ok(f)
+            }
+            Node::Lam(d, b) => Ok(self.push(Val::Lam(d, env, b))),
+            Node::Pi(d, b) => Ok(self.push(Val::Pi(d, env, b))),
+            Node::Let(_, mut value, mut body) => {
+                let mut env = env;
+                loop {
+                    let v = self.eval(env, value)?;
+                    env = self.extend(env, v);
+                    match *self.node(body) {
+                        Node::Let(_, v, b) => (value, body) = (v, b),
+                        _ => return self.eval(env, body),
+                    }
+                }
+            }
+            Node::Proj(n, i, s) => {
+                let s = self.eval(env, s)?;
+                self.project(s, n, i)
+            }
+            _ => unreachable!("eval_compound of a leaf"),
+        }
+    }
+
+    fn apply(&mut self, f: V, a: V) -> Result<V> {
+        match self.val(f) {
+            Val::Lam(_, env, body) => {
+                let env = self.extend(env, a);
+                self.eval(env, body)
+            }
+            Val::Neutral(Head::Const(n, _, Class::Constructor), 0)
+                if Some(n) == self.known.nat_succ && self.nat_value(a).is_some() =>
+            {
+                let n = self.nat_value(a).unwrap() + BigUint::one();
+                Ok(self.nat(n))
+            }
+            Val::Neutral(..) => Ok(self.neutral_app(f, Elim::App(a))),
+            _ => Err("application of a non-function".into()),
+        }
+    }
+
+    fn apply_many(&mut self, mut f: V, args: &[V]) -> Result<V> {
+        let mut i = 0;
+        while i < args.len() {
+            if let Val::Lam(_, env, mut body) = self.val(f) {
+                let mut env = self.extend(env, args[i]);
+                i += 1;
+                while i < args.len()
+                    && let Node::Lam(_, b) = *self.node(body)
+                {
+                    env = self.extend(env, args[i]);
+                    body = b;
+                    i += 1;
+                }
+                f = self.eval(env, body)?;
+            } else {
+                f = self.apply(f, args[i])?;
+                i += 1;
+            }
+        }
+        Ok(f)
+    }
+
+    fn apply_elims(&mut self, mut f: V, elims: &[Elim]) -> Result<V> {
+        let mut args = SmallVec::<[V; 8]>::new();
+        for &e in elims {
+            match e {
+                Elim::App(a) => args.push(a),
+                Elim::Proj(n, i) => {
+                    f = self.apply_many(f, &args)?;
+                    args.clear();
+                    // A reduction projects out of the structure's weak head
+                    // normal form; evaluation leaves projections lazy.
+                    if self.reducible(f) {
+                        f = self.whnf(f)?;
+                    }
+                    f = self.project(f, n, i)?;
+                }
+            }
+        }
+        self.apply_many(f, &args)
+    }
+
+    fn project(&mut self, s: V, n: Name, i: u32) -> Result<V> {
+        let s = match self.val(s) {
+            Val::Str(_) => {
+                let c = self.string_constructor(s)?;
+                self.whnf(c)?
+            }
+            _ => s,
+        };
+        let Val::Neutral(head, sp) = self.val(s) else {
+            return Err("projection of a non-structure value".into());
+        };
+        if let Head::Const(c, _, Class::Constructor) = head
+            && !self.has_projections(sp)
+            && let Kind::Constructor { induct, params, .. } = self.decl(c)?.kind
+            && induct == n
+            && ((params + i as usize) as u32) < self.spine_len(sp)
+        {
+            return Ok(self.args(sp)[params + i as usize]);
+        }
+        Ok(self.neutral_app(s, Elim::Proj(n, i)))
+    }
+
+    fn lam_domain(&mut self, v: V) -> Result<V> {
+        if self.s.vals[v.0 as usize].dom != NONE {
+            return Ok(V(self.s.vals[v.0 as usize].dom));
+        }
+        let d = match self.val(v) {
+            Val::Lam(d, env, _) | Val::Pi(d, env, _) => self.eval(env, d)?,
+            Val::LamType(d, ..) => d,
+            _ => unreachable!("domain of a non-binder"),
+        };
+        self.s.vals[v.0 as usize].dom = d.0;
+        Ok(d)
+    }
+
+    fn is_pi(&self, v: V) -> bool {
+        matches!(self.val(v), Val::Pi(..) | Val::LamType(..))
+    }
+
+    /// A type as a value, evaluating it if it is still a term.
+    fn ty_value(&mut self, t: Ty) -> Result<V> {
+        match t {
+            Ty::Value(v) => Ok(v),
+            Ty::Term(env, e) => self.eval(env, e),
+        }
+    }
+
+    /// The Π at the front of a type: syntactically when the type is a Π
+    /// term, otherwise its weak head normal form.
+    fn ty_pi(&mut self, t: Ty) -> Result<Pi> {
+        if let Ty::Term(env, e) = t
+            && let Node::Pi(d, b) = *self.node(e)
+        {
+            return Ok(Pi::Term(env, d, b));
+        }
+        let v = self.ty_value(t)?;
+        let p = self.whnf(v)?;
+        match self.val(p) {
+            Val::Pi(_, env, b) => Ok(Pi::Closure(p, env, b)),
+            Val::LamType(..) => Ok(Pi::Value(p)),
+            _ => Err("function type expected".into()),
+        }
+    }
+
+    fn pi_domain(&mut self, pi: Pi) -> Result<V> {
+        match pi {
+            Pi::Term(env, d, _) => self.eval(env, d),
+            Pi::Closure(p, ..) | Pi::Value(p) => self.lam_domain(p),
+        }
+    }
+
+    /// Whether the codomain mentions the bound variable.
+    fn pi_uses_binder(&mut self, pi: Pi) -> bool {
+        match pi {
+            Pi::Term(_, _, b) | Pi::Closure(_, _, b) => self.mask(b) & 1 != 0,
+            Pi::Value(p) => !self.binds_unused(p),
+        }
+    }
+
+    /// The codomain at argument `a`.
+    fn pi_apply(&mut self, pi: Pi, a: V) -> Result<Ty> {
+        match pi {
+            Pi::Term(env, _, b) | Pi::Closure(_, env, b) => Ok(Ty::Term(self.extend(env, a), b)),
+            Pi::Value(p) => self.instantiate(p, a).map(Ty::Value),
+        }
+    }
+
+    /// Instantiate a Pi (or a lambda's type) with argument `a`.
+    fn instantiate(&mut self, p: V, a: V) -> Result<V> {
+        match self.val(p) {
+            Val::Pi(_, env, body) => {
+                let env = self.extend(env, a);
+                self.eval(env, body)
+            }
+            Val::LamType(_, env, body) => {
+                let env = self.extend(env, a);
+                self.infer(false, env, body)
+            }
+            _ => unreachable!("instantiate a non-Pi"),
+        }
+    }
+
+    // ------------------------------------------------------------ literals
+
+    fn string_parts(&mut self) -> Result<(Name, Name, Name, Name, Name)> {
+        Ok((
+            self.known(self.known.char_, "Char")?,
+            self.known(self.known.list_nil, "List.nil")?,
+            self.known(self.known.list_cons, "List.cons")?,
+            self.known(self.known.char_of_nat, "Char.ofNat")?,
+            self.known(self.known.string_of_list, "String.ofList")?,
+        ))
+    }
+
+    /// The list of characters of a string literal, built from the tail; each
+    /// prefix is passed to `visit` as it is built.
+    fn string_list(
+        &mut self,
+        s: V,
+        mut visit: impl FnMut(&mut Self, V) -> Result<()>,
+    ) -> Result<V> {
+        let Val::Str(e) = self.val(s) else {
+            unreachable!("string_list of a non-string")
+        };
+        let Node::Str(text) = self.node(e).clone() else {
+            unreachable!("string literal term")
+        };
+        let (char_, nil, cons, of_nat, _) = self.string_parts()?;
+        let char_ty = self.named(char_, &[]);
+        let nil = self.named(nil, &[0]);
+        let cons = self.named(cons, &[0]);
+        let of_nat = self.named(of_nat, &[]);
+        let mut list = self.apply(nil, char_ty)?;
+        visit(self, list)?;
+        let cons = self.apply(cons, char_ty)?;
+        for c in text.chars().rev() {
+            let code = self.nat(BigUint::from(c as u32));
+            let ch = self.apply(of_nat, code)?;
+            let partial = self.apply(cons, ch)?;
+            list = self.apply(partial, list)?;
+            visit(self, list)?;
+        }
+        Ok(list)
+    }
+
+    /// A string literal's constructor form `String.ofList [c₁, …]`.
+    fn string_constructor(&mut self, s: V) -> Result<V> {
+        let list = self.string_list(s, |_, _| Ok(()))?;
+        let (.., of_list) = self.string_parts()?;
+        let of_list = self.named(of_list, &[]);
+        self.apply(of_list, list)
+    }
+
+    /// The type of a string literal: `String`, after checking (in checking
+    /// mode) that its constructor form has type `String`.
+    fn string_type(&mut self, s: V, check: bool) -> Result<V> {
+        let string = self.known(self.known.string, "String")?;
+        let string = self.named(string, &[]);
+        if !check {
+            return Ok(string);
+        }
+        let Val::Str(e) = self.val(s) else {
+            unreachable!("string_type of a non-string")
+        };
+        if self.s.string_types.contains_key(&(e, self.scope)) {
+            return Ok(string);
+        }
+        // Check from the tail outward, so each step finds its tail's type cached.
+        let list = self.string_list(s, |en, l| en.checked_type(l).map(|_| ()))?;
+        let (.., of_list) = self.string_parts()?;
+        let of_list = self.named(of_list, &[]);
+        let constructor = self.apply(of_list, list)?;
+        let actual = self.checked_type(constructor)?;
+        if !self.conv_types(actual, string)? {
+            return Err("String literal constructor form does not have type String".into());
+        }
+        self.s.string_types.insert((e, self.scope), string);
+        Ok(string)
+    }
+
+    /// A natural number as a constructor application, for iota reduction.
+    fn nat_constructor(&mut self, v: V) -> Result<V> {
+        let n = self.nat_value(v).unwrap().clone();
+        if n.is_zero() {
+            let zero = self.known(self.known.nat_zero, "Nat.zero")?;
+            Ok(self.named(zero, &[]))
+        } else {
+            let succ = self.known(self.known.nat_succ, "Nat.succ")?;
+            let succ = self.named(succ, &[]);
+            let pred = self.nat(n - BigUint::one());
+            Ok(self.neutral_app(succ, Elim::App(pred)))
+        }
+    }
+
+    /// `v` as a numeral after reduction: a literal, `Nat.zero` or `Nat.succ` of one.
+    fn as_nat(&mut self, v: V) -> Result<Option<BigUint>> {
+        let mut v = v;
+        let mut succs = 0u64;
+        loop {
+            v = self.whnf(v)?;
+            if let Some(n) = self.nat_value(v) {
+                return Ok(Some(n + succs));
+            }
+            let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.val(v) else {
+                return Ok(None);
+            };
+            if Some(c) == self.known.nat_zero && sp == 0 {
+                return Ok(Some(BigUint::from(succs)));
+            }
+            if Some(c) == self.known.nat_succ
+                && self.spine_len(sp) == 1
+                && !self.has_projections(sp)
+            {
+                succs += 1;
+                v = self.args(sp)[0];
+                continue;
+            }
+            return Ok(None);
+        }
+    }
+
+    // ------------------------------------------------------------ reduction
+
+    pub fn whnf(&mut self, v: V) -> Result<V> {
+        if !matches!(self.val(v), Val::Neutral(..)) {
+            return Ok(v);
+        }
+        if self.s.vals[v.0 as usize].whnf != NONE {
+            return Ok(V(self.s.vals[v.0 as usize].whnf));
+        }
+        let mut cur = v;
+        loop {
+            if self.s.vals[cur.0 as usize].whnf != NONE {
+                cur = V(self.s.vals[cur.0 as usize].whnf);
+                break;
+            }
+            match self.step(cur)? {
+                Some(r) if matches!(self.val(r), Val::Neutral(..)) => cur = r,
+                Some(r) => {
+                    cur = r;
+                    break;
+                }
+                None => break,
+            }
+        }
+        self.s.vals[v.0 as usize].whnf = cur.0;
+        Ok(cur)
+    }
+
+    fn reducible(&self, v: V) -> bool {
+        match self.val(v) {
+            Val::Neutral(Head::Const(_, _, c), _) => matches!(
+                c,
+                Class::Definition | Class::Recursor | Class::QuotLift | Class::QuotInd
+            ),
+            Val::Neutral(Head::Local(id), _) => self.s.locals[id as usize].value.is_some(),
+            _ => false,
+        }
+    }
+
+    /// One head reduction step (delta, iota, quotient, let-local), if any.
+    fn step(&mut self, v: V) -> Result<Option<V>> {
+        let Val::Neutral(head, sp) = self.val(v) else {
+            return Ok(None);
+        };
+        match self.s.vals[v.0 as usize].red {
+            NONE => {}
+            STUCK => return Ok(None),
+            r => return Ok(Some(V(r))),
+        }
+        // A probe's reductions count against its budget. One that runs out
+        // is abandoned through an error, so that no reduction it cut short
+        // is recorded.
+        if let Some(left) = self.probe {
+            if left == 0 {
+                self.aborted = true;
+                return Err(Error::Unsupported("argument probe exhausted".into()));
+            }
+            self.probe = Some(left - 1);
+        }
+        let r = self.guarded(|en| match head {
+            Head::Local(id) => match en.s.locals[id as usize].value {
+                Some(value) => {
+                    let h = en.eval(ROOT, value)?;
+                    let elims = en.elims(sp);
+                    en.apply_elims(h, &elims).map(Some)
+                }
+                None => Ok(None),
+            },
+            Head::Const(n, levels, Class::Definition) => en.unfold(v, n, levels, sp),
+            Head::Const(n, levels, Class::Recursor) => en.iota(n, levels, sp),
+            Head::Const(n, levels, Class::QuotLift | Class::QuotInd) => en.quot(n, levels, sp),
+            _ => Ok(None),
+        })?;
+        self.s.vals[v.0 as usize].red = r.map_or(STUCK, |r| r.0);
+        Ok(r)
+    }
+
+    /// The value of definition `n` at `levels`, evaluated once per store.
+    fn definition(&mut self, n: Name, levels: List) -> Result<Option<V>> {
+        if let Some(&v) = self.s.unfolded.get(&(n, levels)) {
+            return Ok(Some(v));
+        }
+        let d = self.decl(n)?;
+        let Kind::Definition { value, .. } = d.kind else {
+            return Ok(None);
+        };
+        if d.unsafe_ || d.partial || d.params.len() != self.levels(levels).len() {
+            return Ok(None);
+        }
+        let root = self.subst_root(n, levels)?;
+        let v = self.eval(root, value)?;
+        self.s.unfolded.insert((n, levels), v);
+        Ok(Some(v))
+    }
+
+    fn unfold(&mut self, _v: V, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
+        if let Some(r) = self.native_arithmetic(n, sp)? {
+            return Ok(Some(r));
+        }
+        let Some(h) = self.definition(n, levels)? else {
+            return Ok(None);
+        };
+        let elims = self.elims(sp);
+        self.apply_elims(h, &elims).map(Some)
+    }
+
+    /// Binary Nat operations on numerals, computed with big integers when the
+    /// operation's whole defining package is the pinned reference.
+    fn native_arithmetic(&mut self, n: Name, sp: u32) -> Result<Option<V>> {
+        if self.spine_len(sp) != 2 || self.has_projections(sp) {
+            return Ok(None);
+        }
+        let Some(op) = nat_op(self.name(n)) else {
+            return Ok(None);
+        };
+        let authorized = match self.s.native.get(&n) {
+            Some(&yes) => yes,
+            None => {
+                let yes = crate::native::authorized(self.t, self.env, n);
+                self.s.native.insert(n, yes);
+                yes
+            }
+        };
+        if !authorized {
+            return Ok(None);
+        }
+        let args = self.args(sp);
+        if !self.eager && !(self.closed(args[0]) && self.closed(args[1])) {
+            return Ok(None);
+        }
+        let Some(a) = self.as_nat(args[0])? else {
+            return Ok(None);
+        };
+        let Some(b) = self.as_nat(args[1])? else {
+            return Ok(None);
+        };
+        let result = match op {
+            NatOp::Beq | NatOp::Ble => {
+                let yes = if op == NatOp::Beq { a == b } else { a <= b };
+                let k = if yes {
+                    self.known(self.known.bool_true, "Bool.true")?
+                } else {
+                    self.known(self.known.bool_false, "Bool.false")?
+                };
+                return Ok(Some(self.named(k, &[])));
+            }
+            NatOp::Add => a + b,
+            NatOp::Sub => {
+                if a >= b {
+                    a - b
+                } else {
+                    BigUint::zero()
+                }
+            }
+            NatOp::Mul => a * b,
+            NatOp::Div => {
+                if b.is_zero() {
+                    BigUint::zero()
+                } else {
+                    a / b
+                }
+            }
+            NatOp::Mod => {
+                if b.is_zero() {
+                    a
+                } else {
+                    a % b
+                }
+            }
+            NatOp::Gcd => a.gcd(&b),
+            NatOp::Land => a & b,
+            NatOp::Lor => a | b,
+            NatOp::Xor => a ^ b,
+            NatOp::Pow => {
+                let Some(e) = b.to_u32().filter(|&e| e <= 1 << 24) else {
+                    return Ok(None);
+                };
+                a.pow(e)
+            }
+            NatOp::ShiftLeft => {
+                if a.is_zero() {
+                    a
+                } else {
+                    let Some(e) = b.to_u32().filter(|&e| e <= 1 << 26) else {
+                        return Ok(None);
+                    };
+                    a << e
+                }
+            }
+            NatOp::ShiftRight => crate::native::shift_right(a, &b),
+        };
+        Ok(Some(self.nat(result)))
+    }
+
+    /// Whether a value mentions no bound variable.
+    fn closed(&self, v: V) -> bool {
+        let mut todo = vec![v];
+        let mut seen = FxHashSet::default();
+        while let Some(v) = todo.pop() {
+            if !seen.insert(v) {
+                continue;
+            }
+            match self.val(v) {
+                Val::Neutral(Head::Var(..), _) => return false,
+                Val::Neutral(_, mut sp) => {
+                    while sp != 0 {
+                        let node = self.s.spines[sp as usize];
+                        if let Elim::App(a) = node.elim {
+                            todo.push(a);
+                        }
+                        sp = node.prev;
+                    }
+                }
+                Val::Lam(_, env, _) | Val::Pi(_, env, _) | Val::LamType(_, env, _) => {
+                    let mut e = env;
+                    while self.s.envs[e.0 as usize].len > 0 {
+                        let node = self.s.envs[e.0 as usize];
+                        if node.frame != NONE {
+                            let frame = &self.s.frames[node.frame as usize];
+                            let start = frame.start as usize;
+                            let len = frame.mask.count_ones() as usize;
+                            todo.extend(self.s.frame_values[start..start + len].iter().copied());
+                            break;
+                        }
+                        todo.push(node.value);
+                        e = node.parent;
+                    }
+                    if let Val::LamType(d, ..) = self.val(v) {
+                        todo.push(d);
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
+    fn iota(&mut self, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
+        let d = self.decl(n)?;
+        let Kind::Recursor {
+            params,
+            indices,
+            motives,
+            minors,
+            ref rules,
+            k,
+            induct,
+        } = d.kind
+        else {
+            return Ok(None);
+        };
+        if d.params.len() != self.levels(levels).len() {
+            return Ok(None);
+        }
+        let (args, rest) = self.leading_args(sp);
+        let major_index = params + motives + minors + indices;
+        if args.len() <= major_index {
+            return Ok(None);
+        }
+        let mut major = args[major_index];
+        // A K-like recursor reduces on the constructor its major premise's
+        // type forces. When the type forces none, the application is stuck:
+        // a constructor the major premise reduced to would have that type,
+        // and the major premise, a proof, need not have a weak head normal form.
+        if k {
+            match self.k_constructor(induct, params, major)? {
+                Some(c) => major = c,
+                None => return Ok(None),
+            }
+        }
+        // A structure's major premise is expanded into its projections before
+        // it is reduced: the result is the same (eta holds for structures),
+        // and a major premise without a weak head normal form needs none.
+        let constructor = |en: &Self, v: V| {
+            matches!(
+                en.val(v),
+                Val::Neutral(Head::Const(_, _, Class::Constructor), _)
+            )
+        };
+        if !constructor(self, major) {
+            major = self.structure_eta(induct, major)?;
+        }
+        major = self.whnf(major)?;
+        major = match self.val(major) {
+            Val::Nat(_) => self.nat_constructor(major)?,
+            Val::Str(_) => {
+                let c = self.string_constructor(major)?;
+                self.whnf(c)?
+            }
+            _ => major,
+        };
+        let Val::Neutral(Head::Const(c, _, Class::Constructor), csp) = self.val(major) else {
+            return Ok(None);
+        };
+        let Some(rule) = rules.iter().find(|r| r.ctor == c) else {
+            return Ok(None);
+        };
+        let Kind::Constructor {
+            params: ctor_params,
+            fields,
+            ..
+        } = self.decl(c)?.kind
+        else {
+            return Ok(None);
+        };
+        if self.has_projections(csp)
+            || fields != rule.nfields
+            || self.spine_len(csp) as usize != ctor_params + fields
+        {
+            return Ok(None);
+        }
+        // A proposition's proofs all denote the same element, so normalizing a
+        // proof does not by itself identify its constructor's parameters or
+        // indices. Establish that the constructor application really inhabits
+        // the major premise before using its fields. A universe parameter can
+        // be zero, so the premise's universe decides, not `is_prop` alone.
+        if !k {
+            let expected = self.major_premise(n, levels, &args[..major_index])?;
+            let sort = self.value_type(expected)?;
+            let level = self.sort_level(sort)?;
+            if !self.s.u.positive(level) {
+                let actual = self.checked_type(major)?;
+                if !self.same_family_instance(actual, expected)? {
+                    return Err("recursor constructor does not inhabit the major premise".into());
+                }
+            }
+        }
+        let rhs = match self.s.rules.get(&(rule.rhs, levels.0)) {
+            Some(&v) => v,
+            None => {
+                let root = self.subst_root(n, levels)?;
+                let v = self.eval(root, rule.rhs)?;
+                self.s.rules.insert((rule.rhs, levels.0), v);
+                v
+            }
+        };
+        let ctor_args = self.args(csp);
+        let mut applied: SmallVec<[V; 16]> =
+            args[..params + motives + minors].iter().copied().collect();
+        applied.extend_from_slice(&ctor_args[ctor_args.len() - rule.nfields..]);
+        applied.extend_from_slice(&args[major_index + 1..]);
+        let r = self.apply_many(rhs, &applied)?;
+        self.apply_elims(r, &rest).map(Some)
+    }
+
+    /// For a K-like recursor: the constructor its major premise's type forces.
+    fn k_constructor(&mut self, induct: Name, params: usize, major: V) -> Result<Option<V>> {
+        let ty = self.value_type(major)?;
+        let ty = self.whnf(ty)?;
+        let Val::Neutral(Head::Const(i, ls, _), sp) = self.val(ty) else {
+            return Ok(None);
+        };
+        if i != induct || self.has_projections(sp) || (self.spine_len(sp) as usize) < params {
+            return Ok(None);
+        }
+        let Kind::Inductive { ref ctors, .. } = self.decl(i)?.kind else {
+            return Ok(None);
+        };
+        let Some(&ctor) = ctors.first() else {
+            return Ok(None);
+        };
+        let c = self.constant(ctor, ls);
+        let type_args = self.args(sp);
+        let c = self.apply_many(c, &type_args[..params])?;
+        let ct = self.value_type(c)?;
+        Ok(if self.conv_types(ct, ty)? {
+            Some(c)
+        } else {
+            None
+        })
+    }
+
+    fn nonrec_structure(&self, n: Name) -> bool {
+        matches!(&self.env.decls.get(&n).map(|d| &d.kind),
+            Some(Kind::Inductive { indices: 0, ctors, recursive: false, .. }) if ctors.len() == 1)
+    }
+
+    /// A structure's major premise as its constructor applied to projections,
+    /// when the structure is not a proposition or has only proof fields.
+    fn structure_eta(&mut self, induct: Name, major: V) -> Result<V> {
+        if !self.nonrec_structure(induct) || !matches!(self.val(major), Val::Neutral(..)) {
+            return Ok(major);
+        }
+        let ty = self.value_type(major)?;
+        let ty = self.whnf(ty)?;
+        let Val::Neutral(Head::Const(i, ls, _), sp) = self.val(ty) else {
+            return Ok(major);
+        };
+        if i != induct || self.has_projections(sp) {
+            return Ok(major);
+        }
+        if self.is_prop_type(ty)? && !self.proof_only_structure(induct, ls, sp)? {
+            return Ok(major);
+        }
+        let Kind::Inductive {
+            params, ref ctors, ..
+        } = self.decl(induct)?.kind
+        else {
+            return Ok(major);
+        };
+        let ctor = ctors[0];
+        let Kind::Constructor { fields, .. } = self.decl(ctor)?.kind else {
+            return Ok(major);
+        };
+        let type_args = self.args(sp);
+        if type_args.len() < params {
+            return Ok(major);
+        }
+        let c = self.constant(ctor, ls);
+        let mut r = self.apply_many(c, &type_args[..params])?;
+        for f in 0..fields {
+            let p = self.project(major, induct, f as u32)?;
+            r = self.apply(r, p)?;
+        }
+        Ok(r)
+    }
+
+    /// Proof irrelevance permits replacing a proof-only structure by its
+    /// projections. Data fields in Prop cannot be projected.
+    fn proof_only_structure(&mut self, induct: Name, ls: List, sp: u32) -> Result<bool> {
+        let Kind::Inductive {
+            params, ref ctors, ..
+        } = self.decl(induct)?.kind
+        else {
+            return Ok(false);
+        };
+        let mut ty = self.const_type(ctors[0], ls)?;
+        let type_args = self.args(sp);
+        for &a in &type_args[..params] {
+            let p = self.whnf(ty)?;
+            if !self.is_pi(p) {
+                return Ok(false);
+            }
+            ty = self.instantiate(p, a)?;
+        }
+        self.fields_are_proofs(ty)
+    }
+
+    /// Whether every binder of the telescope `ty` has a proposition as its type.
+    fn fields_are_proofs(&mut self, ty: V) -> Result<bool> {
+        let p = self.whnf(ty)?;
+        if !self.is_pi(p) {
+            return Ok(true);
+        }
+        let dom = self.lam_domain(p)?;
+        if !self.is_prop_type(dom)? {
+            return Ok(false);
+        }
+        self.under(dom, |en, x| {
+            let body = en.instantiate(p, x)?;
+            en.fields_are_proofs(body)
+        })
+    }
+
+    /// The type of the major premise of recursor (or quotient eliminator) `n`
+    /// applied to `prefix`.
+    fn major_premise(&mut self, n: Name, levels: List, prefix: &[V]) -> Result<V> {
+        let mut ty = self.const_type(n, levels)?;
+        for &a in prefix {
+            let p = self.whnf(ty)?;
+            if !self.is_pi(p) {
+                return Err("function type expected".into());
+            }
+            ty = self.instantiate(p, a)?;
+        }
+        let p = self.whnf(ty)?;
+        if !self.is_pi(p) {
+            return Err("function type expected".into());
+        }
+        self.lam_domain(p)
+    }
+
+    /// Same family, universe instances, parameters and indices.
+    fn same_family_instance(&mut self, actual: V, expected: V) -> Result<bool> {
+        let actual = self.whnf(actual)?;
+        let expected = self.whnf(expected)?;
+        let (Val::Neutral(Head::Const(an, al, _), asp), Val::Neutral(Head::Const(en, el, _), esp)) =
+            (self.val(actual), self.val(expected))
+        else {
+            return Ok(false);
+        };
+        if an != en
+            || self.has_projections(asp)
+            || self.has_projections(esp)
+            || self.spine_len(asp) != self.spine_len(esp)
+            || !self.levels_eq(al, el)
+        {
+            return Ok(false);
+        }
+        let (aa, ea) = (self.args(asp), self.args(esp));
+        for (&a, &e) in aa.iter().zip(ea.iter()) {
+            if !self.conv_types(a, e)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn quot(&mut self, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
+        let major_index = match self.class(n) {
+            Class::QuotLift => 5,
+            _ => 4,
+        };
+        let (args, rest) = self.leading_args(sp);
+        if args.len() <= major_index {
+            return Ok(None);
+        }
+        let m = self.whnf(args[major_index])?;
+        let Val::Neutral(Head::Const(_, _, Class::QuotMk), msp) = self.val(m) else {
+            return Ok(None);
+        };
+        if self.spine_len(msp) != 3 || self.has_projections(msp) {
+            return Ok(None);
+        }
+        let level = self.levels(levels).first().copied();
+        if let Some(level) = level
+            && !self.s.u.positive(level)
+        {
+            let expected = self.major_premise(n, levels, &args[..major_index])?;
+            let actual = self.checked_type(m)?;
+            if !self.same_family_instance(actual, expected)? {
+                return Err("quotient constructor does not inhabit the major premise".into());
+            }
+        }
+        let rep = self.args(msp)[2];
+        let r = self.apply(args[3], rep)?;
+        let r = self.apply_many(r, &args[major_index + 1..])?;
+        self.apply_elims(r, &rest).map(Some)
+    }
+
+    // ------------------------------------------------------------ types of values
+
+    fn const_type(&mut self, n: Name, levels: List) -> Result<V> {
+        if let Some(&v) = self.s.const_types.get(&(n, levels)) {
+            return Ok(v);
+        }
+        let d = self.decl(n)?;
+        if d.params.len() != self.levels(levels).len() {
+            return Err(format!("universe arity mismatch for {}", self.name(n)).into());
+        }
+        let root = self.subst_root(n, levels)?;
+        let v = self.eval(root, d.ty)?;
+        self.s.const_types.insert((n, levels), v);
+        Ok(v)
+    }
+
+    fn head_type(&mut self, h: Head) -> Result<V> {
+        match h {
+            Head::Var(_, ty) => Ok(ty),
+            Head::Local(id) => Ok(self.s.locals[id as usize].ty),
+            Head::Const(n, levels, _) => self.const_type(n, levels),
+        }
+    }
+
+    /// The type of a value, trusting its applications to be well typed.
+    fn value_type(&mut self, v: V) -> Result<V> {
+        match self.val(v) {
+            Val::Unused => Err("an unused argument was used".into()),
+            Val::Sort(l) => {
+                let l = self.s.u.succ(l);
+                Ok(self.sort(l))
+            }
+            Val::Nat(_) => {
+                let nat = self.known(self.known.nat, "Nat")?;
+                Ok(self.named(nat, &[]))
+            }
+            Val::Str(_) => self.string_type(v, false),
+            Val::Pi(..) | Val::LamType(..) => {
+                let l = self.type_level(v)?;
+                Ok(self.sort(l))
+            }
+            Val::Lam(_, env, body) => {
+                let dom = self.lam_domain(v)?;
+                Ok(self.push(Val::LamType(dom, env, body)))
+            }
+            Val::Neutral(h, 0) => self.head_type(h),
+            Val::Neutral(h, sp) => {
+                if let Some(&t) = self.s.types.get(&v) {
+                    return Ok(t);
+                }
+                let t = self.guarded(|en| en.spine_type(h, sp, false))?;
+                self.s.types.insert(v, t);
+                Ok(t)
+            }
+        }
+    }
+
+    /// The type of a neutral, walking its spine; with `check`, every argument's
+    /// type is fully inferred and compared with the domain it meets.
+    fn spine_type(&mut self, h: Head, sp: u32, check: bool) -> Result<V> {
+        let t = if check {
+            self.checked_head_type(h)?
+        } else {
+            self.head_type(h)?
+        };
+        // The prefix of the spine, needed only to type projections.
+        let mut cur = self.has_projections(sp).then(|| self.head_value(h));
+        let mut ty = Ty::Value(t);
+        for e in self.elims(sp) {
+            match e {
+                Elim::App(a) => {
+                    let pi = self.ty_pi(ty)?;
+                    if check {
+                        let dom = self.pi_domain(pi)?;
+                        let at = self.checked_type(a)?;
+                        if !self.conv_types(dom, at)? {
+                            return Err("application type mismatch".into());
+                        }
+                    }
+                    ty = self.pi_apply(pi, a)?;
+                }
+                Elim::Proj(n, i) => {
+                    let s = cur.expect("a spine with projections has its prefix");
+                    let t = self.ty_value(ty)?;
+                    ty = Ty::Value(self.projection_type(s, t, n, i, check)?);
+                }
+            }
+            if let Some(c) = cur {
+                cur = Some(self.neutral_app(c, e));
+            }
+        }
+        self.ty_value(ty)
+    }
+
+    fn checked_head_type(&mut self, h: Head) -> Result<V> {
+        if let Head::Const(n, levels, _) = h {
+            self.check_constant(n, levels)?;
+        }
+        self.head_type(h)
+    }
+
+    fn check_constant(&mut self, n: Name, levels: List) -> Result<()> {
+        let d = self.decl(n)?;
+        if d.params.len() != self.levels(levels).len() {
+            return Err(format!("universe arity mismatch for {}", self.name(n)).into());
+        }
+        if d.unsafe_ || d.partial {
+            return Err("safe declaration uses unsafe or partial constant".into());
+        }
+        if self
+            .levels(levels)
+            .iter()
+            .any(|&l| !self.s.u.level_allowed(l, self.params))
+        {
+            return Err("undeclared universe parameter".into());
+        }
+        Ok(())
+    }
+
+    /// The type of a value by full inference: what inferring its read-back
+    /// term in checking mode would give.
+    fn checked_type(&mut self, v: V) -> Result<V> {
+        if let Some(t) = self.s.checked.get(pack(v.0, self.scope)) {
+            return Ok(t);
+        }
+        let t = self.guarded(|en| match en.val(v) {
+            Val::Unused => Err("an unused argument was used".into()),
+            Val::Sort(l) => {
+                if !en.s.u.level_allowed(l, en.params) {
+                    return Err("undeclared universe parameter".into());
+                }
+                en.value_type(v)
+            }
+            Val::Nat(_) => en.value_type(v),
+            Val::Str(_) => en.string_type(v, true),
+            Val::Lam(dom, env, body) => {
+                let dt = en.infer(true, env, dom)?;
+                en.sort_level(dt)?;
+                let dv = en.lam_domain(v)?;
+                en.under(dv, |en, x| {
+                    let inner = en.extend(env, x);
+                    en.infer(true, inner, body)
+                })?;
+                Ok(en.push(Val::LamType(dv, env, body)))
+            }
+            Val::Pi(dom, env, body) => {
+                let dt = en.infer(true, env, dom)?;
+                let l1 = en.sort_level(dt)?;
+                let dv = en.lam_domain(v)?;
+                let l2 = en.under(dv, |en, x| {
+                    let inner = en.extend(env, x);
+                    let bt = en.infer(true, inner, body)?;
+                    en.sort_level(bt)
+                })?;
+                let l = en.s.u.imax(l1, l2);
+                Ok(en.sort(l))
+            }
+            Val::LamType(dom, ..) => {
+                let dt = en.checked_type(dom)?;
+                let l1 = en.sort_level(dt)?;
+                let l2 = en.under(dom, |en, x| {
+                    let body = en.instantiate(v, x)?;
+                    let bt = en.checked_type(body)?;
+                    en.sort_level(bt)
+                })?;
+                let l = en.s.u.imax(l1, l2);
+                Ok(en.sort(l))
+            }
+            Val::Neutral(h, sp) => en.spine_type(h, sp, true),
+        })?;
+        self.s.checked.insert(pack(v.0, self.scope), t);
+        Ok(t)
+    }
+
+    fn sort_level(&mut self, t: V) -> Result<Level> {
+        let s = self.whnf(t)?;
+        match self.val(s) {
+            Val::Sort(l) => Ok(l),
+            _ => Err("type expected".into()),
+        }
+    }
+
+    /// The universe level of type `ty`.
+    fn type_level(&mut self, ty: V) -> Result<Level> {
+        self.guarded(|en| {
+            let ty = en.whnf(ty)?;
+            match en.val(ty) {
+                Val::Sort(l) => Ok(en.s.u.succ(l)),
+                Val::Pi(..) | Val::LamType(..) => {
+                    let dom = en.lam_domain(ty)?;
+                    let l1 = en.type_level(dom)?;
+                    let l2 = en.under(dom, |en, x| {
+                        let body = en.instantiate(ty, x)?;
+                        en.type_level(body)
+                    })?;
+                    Ok(en.s.u.imax(l1, l2))
+                }
+                Val::Neutral(..) => {
+                    let s = en.value_type(ty)?;
+                    en.sort_level(s)
+                }
+                _ => Err("type expected".into()),
+            }
+        })
+    }
+
+    /// Whether type `ty` is a proposition.
+    fn is_prop_type(&mut self, ty: V) -> Result<bool> {
+        let ty = self.whnf(ty)?;
+        if let Some(&r) = self.s.props.get(&ty) {
+            return Ok(r);
+        }
+        let r = self.guarded(|en| match en.val(ty) {
+            Val::Sort(_) => Ok(false),
+            Val::Pi(..) | Val::LamType(..) => {
+                let dom = en.lam_domain(ty)?;
+                en.under(dom, |en, x| {
+                    let body = en.instantiate(ty, x)?;
+                    en.is_prop_type(body)
+                })
+            }
+            Val::Neutral(..) => {
+                let s = en.value_type(ty)?;
+                let l = en.sort_level(s)?;
+                Ok(en.level_eq(l, 0))
+            }
+            _ => Err("type expected".into()),
+        })?;
+        self.s.props.insert(ty, r);
+        Ok(r)
+    }
+
+    fn projection_type(&mut self, s: V, st: V, n: Name, i: u32, check: bool) -> Result<V> {
+        let st = self.whnf(st)?;
+        let Val::Neutral(Head::Const(sn, ls, _), sp) = self.val(st) else {
+            return Err("projection from non-structure".into());
+        };
+        if sn != n || self.has_projections(sp) {
+            return Err("projection structure name mismatch".into());
+        }
+        let Kind::Inductive {
+            params,
+            indices,
+            ref ctors,
+            ..
+        } = self.decl(n)?.kind
+        else {
+            return Err("projection from non-inductive".into());
+        };
+        if ctors.len() != 1 || self.spine_len(sp) as usize != params + indices {
+            return Err("invalid structure projection".into());
+        }
+        let prop = check && self.is_prop_type(st)?;
+        let invalid = |_| Error::from("invalid structure projection");
+        let mut ty = Ty::Value(self.const_type(ctors[0], ls)?);
+        let type_args = self.args(sp);
+        for &a in &type_args[..params] {
+            let pi = self.ty_pi(ty).map_err(invalid)?;
+            ty = self.pi_apply(pi, a)?;
+        }
+        for f in 0..i {
+            let pi = self.ty_pi(ty).map_err(invalid)?;
+            let field = if self.pi_uses_binder(pi) {
+                if prop {
+                    let dom = self.pi_domain(pi)?;
+                    if !self.is_prop_type(dom)? {
+                        return Err("projection depends on data in Prop".into());
+                    }
+                }
+                self.project(s, n, f)?
+            } else {
+                UNUSED
+            };
+            ty = self.pi_apply(pi, field)?;
+        }
+        let pi = self.ty_pi(ty).map_err(invalid)?;
+        let r = self.pi_domain(pi)?;
+        if prop && !self.is_prop_type(r)? {
+            return Err("data projection out of Prop".into());
+        }
+        Ok(r)
+    }
+
+    /// Whether a Pi's (or lambda type's) body certainly does not mention its
+    /// bound variable.
+    fn binds_unused(&mut self, p: V) -> bool {
+        match self.val(p) {
+            Val::Pi(_, _, body) | Val::LamType(_, _, body) => self.mask(body) & 1 == 0,
+            _ => false,
+        }
+    }
+
+    // ------------------------------------------------------------ inference
+
+    /// Infer the type of term `e` under `env`; with `check`,
+    /// fully check it.
+    fn infer(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
+        match *self.node(e) {
+            Node::Bound(i) => {
+                let v = self.lookup(env, i)?;
+                if check {
+                    self.checked_type(v)
+                } else {
+                    self.value_type(v)
+                }
+            }
+            Node::Free(i) => {
+                let v = self.local(i)?;
+                self.value_type(v)
+            }
+            Node::Sort(l) => {
+                let l = self.import_level(l);
+                let l = self.subst_level(env, l);
+                if check && !self.s.u.level_allowed(l, self.params) {
+                    return Err("undeclared universe parameter".into());
+                }
+                let l = self.s.u.succ(l);
+                Ok(self.sort(l))
+            }
+            Node::Const(n, _) => {
+                let key = pack(self.s.envs[env.0 as usize].subst, e);
+                if let Some((t, levels, checked)) = self.s.const_infer.get(key) {
+                    if check && checked != self.scope {
+                        self.check_constant(n, levels)?;
+                        self.s.const_infer.insert(key, (t, levels, self.scope));
+                    }
+                    return Ok(t);
+                }
+                let levels = self.const_levels(e);
+                let levels = self.subst_list(env, levels);
+                if check {
+                    self.check_constant(n, levels)?;
+                }
+                let t = self.const_type(n, levels)?;
+                if (e as usize) < self.t.nodes.base_len() {
+                    let checked = if check { self.scope } else { 0 };
+                    self.s.const_infer.insert(key, (t, levels, checked));
+                }
+                Ok(t)
+            }
+            Node::Nat(_) => {
+                let nat = self.known(self.known.nat, "Nat")?;
+                Ok(self.named(nat, &[]))
+            }
+            Node::Str(_) => {
+                let s = self.literal(e);
+                self.string_type(s, check)
+            }
+            _ => {
+                let cacheable = !self.has_free(e);
+                let key = if cacheable {
+                    self.key_env(env, e)?
+                } else {
+                    env
+                };
+                // A closed term without universe parameters checks the same
+                // way under any declaration's parameters. An unchecked entry
+                // has scope 0.
+                let scope = if !check {
+                    0
+                } else if self.loose(e) == 0 && !self.polymorphic(e) {
+                    ANY_SCOPE
+                } else {
+                    self.scope
+                };
+                if cacheable
+                    && let Some((t, s)) = self.s.infer.get(pack(key.0, e))
+                    && (!check || s == scope)
+                {
+                    return Ok(t);
+                }
+                let t = self.guarded(|en| en.infer_compound(check, key, e))?;
+                if cacheable {
+                    self.s.infer.insert(pack(key.0, e), (t, scope));
+                }
+                Ok(t)
+            }
+        }
+    }
+
+    fn infer_compound(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
+        match *self.node(e) {
+            Node::App(..) => {
+                let (mut buf, mut spill) = ([0; SPINE], Vec::new());
+                let (head, args) = self.peel_apps(e, &mut buf, &mut spill);
+                let mut t = Ty::Value(self.infer(check, env, head)?);
+                for &a in args.iter().rev() {
+                    let pi = self.ty_pi(t)?;
+                    if check {
+                        let dom = self.pi_domain(pi)?;
+                        self.check_argument(e, env, a, dom)?;
+                    }
+                    let av = if self.pi_uses_binder(pi) {
+                        self.eval(env, a)?
+                    } else {
+                        UNUSED
+                    };
+                    t = self.pi_apply(pi, av)?;
+                }
+                self.ty_value(t)
+            }
+            Node::Lam(dom, body) => {
+                if check {
+                    let dt = self.infer(true, env, dom)?;
+                    self.sort_level(dt)?;
+                }
+                let dv = self.eval(env, dom)?;
+                if check {
+                    self.under(dv, |en, x| {
+                        let inner = en.extend(env, x);
+                        en.infer(true, inner, body)
+                    })?;
+                }
+                Ok(self.push(Val::LamType(dv, env, body)))
+            }
+            Node::Pi(dom, body) => {
+                let dt = self.infer(check, env, dom)?;
+                let l1 = self.sort_level(dt)?;
+                let dv = self.eval(env, dom)?;
+                let l2 = self.under(dv, |en, x| {
+                    let inner = en.extend(env, x);
+                    let bt = en.infer(check, inner, body)?;
+                    en.sort_level(bt)
+                })?;
+                let l = self.s.u.imax(l1, l2);
+                Ok(self.sort(l))
+            }
+            Node::Let(ty, value, body) => {
+                if check {
+                    let tt = self.infer(true, env, ty)?;
+                    self.sort_level(tt)?;
+                    let vt = self.infer(true, env, value)?;
+                    let tv = self.eval(env, ty)?;
+                    if !self.conv_types(tv, vt)? {
+                        return Err("let value type mismatch".into());
+                    }
+                }
+                let v = self.eval(env, value)?;
+                let inner = self.extend(env, v);
+                self.infer(check, inner, body)
+            }
+            Node::Proj(n, i, s) => {
+                let st = self.infer(check, env, s)?;
+                let sv = self.eval(env, s)?;
+                self.projection_type(sv, st, n, i, check)
+            }
+            _ => unreachable!("infer_compound of a leaf"),
+        }
+    }
+
+    /// Check argument `a` of application `e` against domain `dom`.
+    fn check_argument(&mut self, e: Expr, env: EnvId, a: Expr, dom: V) -> Result<()> {
+        let previous = self.eager;
+        self.eager |= self.is_eager_argument(a);
+        let r = self
+            .infer(true, env, a)
+            .and_then(|at| self.conv_types(dom, at));
+        self.eager = previous;
+        if r? {
+            return Ok(());
+        }
+        let at = self.infer(true, env, a)?;
+        let (qd, qa) = (self.quote(dom), self.quote(at));
+        let (qd, qa) = (
+            qd.map(|x| self.show_expr(x, 12)),
+            qa.map(|x| self.show_expr(x, 12)),
+        );
+        Err(format!(
+            "application type mismatch at {}: argument {} expected {:?} got {:?} (depth {})",
+            self.show_expr(e, 6),
+            self.show_expr(a, 6),
+            qd,
+            qa,
+            self.d
+        )
+        .into())
+    }
+
+    /// Whether `a` is `eagerReduce _ x`.
+    fn is_eager_argument(&self, a: Expr) -> bool {
+        let Node::App(f, _) = *self.node(a) else {
+            return false;
+        };
+        let Node::App(head, _) = *self.node(f) else {
+            return false;
+        };
+        matches!(*self.node(head), Node::Const(n, _) if Some(n) == self.known.eager_reduce)
+    }
+
+    // ------------------------------------------------------------ conversion
+
+    /// Definitional equality of two types (or two terms of a common type),
+    /// outside any argument probe.
+    pub fn conv_types(&mut self, x: V, y: V) -> Result<bool> {
+        if x == y {
+            return Ok(true);
+        }
+        let saved = (self.probe.take(), self.exhausted);
+        self.exhausted = false;
+        let r = self.conv(x, y);
+        (self.probe, self.exhausted) = saved;
+        r
+    }
+
+    /// Conversion iterates over steps that replace the compared pair by an
+    /// equivalent one (unfolding, reduction, proof irrelevance), so the
+    /// native stack does not grow with the length of a reduction sequence.
+    /// Every pair visited this way has the same verdict and is cached with it.
+    fn conv(&mut self, x: V, y: V) -> Result<bool> {
+        let (mut x, mut y) = (x, y);
+        let mut visited = SmallVec::<[u64; 4]>::new();
+        let eager = usize::from(self.eager);
+        let verdict = loop {
+            if x == y || self.same_closure(x, y)? {
+                break true;
+            }
+            if let Some(left) = self.probe {
+                if left == 0 {
+                    self.exhausted = true;
+                    break false;
+                }
+                self.probe = Some(left - 1);
+            }
+            let key = if x < y {
+                pack(x.0, y.0)
+            } else {
+                pack(y.0, x.0)
+            };
+            if self.s.equal[eager].get(key).is_some() {
+                break true;
+            }
+            if self.s.unequal[eager].get(key).is_some() {
+                break false;
+            }
+            visited.push(key);
+            match self.guarded(|en| en.conv_step(x, y))? {
+                Step::Done(r) => break r,
+                Step::Next(a, b) => (x, y) = (a, b),
+            }
+        };
+        for key in visited {
+            if verdict {
+                self.s.equal[eager].insert(key, ());
+            } else if !self.exhausted {
+                self.s.unequal[eager].insert(key, ());
+            }
+        }
+        Ok(verdict)
+    }
+
+    /// Two closures of the same terms whose environments give the variables
+    /// those terms mention the same values.
+    fn same_closure(&mut self, x: V, y: V) -> Result<bool> {
+        let ((d1, e1, b1), (d2, e2, b2)) = match (self.val(x), self.val(y)) {
+            (Val::Lam(a, e, b), Val::Lam(c, f, d)) | (Val::Pi(a, e, b), Val::Pi(c, f, d)) => {
+                ((a, e, b), (c, f, d))
+            }
+            _ => return Ok(false),
+        };
+        if d1 != d2 || b1 != b2 {
+            return Ok(false);
+        }
+        if e1 == e2 {
+            return Ok(true);
+        }
+        if self.s.envs[e1.0 as usize].subst != self.s.envs[e2.0 as usize].subst {
+            return Ok(false);
+        }
+        let (md, mb) = (self.mask(d1), self.mask(b1));
+        if md == ALL_VARIABLES || mb == ALL_VARIABLES {
+            return Ok(false);
+        }
+        let mut bits = md | (mb >> 1);
+        while bits != 0 {
+            let i = bits.trailing_zeros();
+            if self.lookup(e1, i)? != self.lookup(e2, i)? {
+                return Ok(false);
+            }
+            bits &= bits - 1;
+        }
+        Ok(true)
+    }
+
+    fn conv_step(&mut self, x: V, y: V) -> Result<Step> {
+        match (self.val(x), self.val(y)) {
+            (Val::Sort(a), Val::Sort(b)) => return Ok(Step::Done(self.level_eq(a, b))),
+            (Val::Nat(a), Val::Nat(b)) => {
+                return Ok(Step::Done(
+                    self.s.nats[a as usize] == self.s.nats[b as usize],
+                ));
+            }
+            (Val::Str(a), Val::Str(b)) => {
+                return Ok(Step::Done(*self.node(a) == *self.node(b)));
+            }
+            (Val::Lam(..), Val::Lam(..)) => return self.conv_lambdas(x, y).map(Step::Done),
+            _ => {}
+        }
+        if self.is_pi(x) && self.is_pi(y) {
+            return self.conv_pis(x, y).map(Step::Done);
+        }
+        if let (Some(px), Some(py)) = (self.nat_predecessor(x), self.nat_predecessor(y)) {
+            return Ok(Step::Next(px, py));
+        }
+        if self.nat_zero(x) && self.nat_zero(y) {
+            return Ok(Step::Done(true));
+        }
+        let neutrals =
+            matches!(self.val(x), Val::Neutral(..)) && matches!(self.val(y), Val::Neutral(..));
+        if neutrals && !self.reducible(x) && self.same_head(x, y) && self.conv_spines(x, y)? {
+            return Ok(Step::Done(true));
+        }
+        if self.reducible(x) || self.reducible(y) {
+            return self.conv_delta(x, y);
+        }
+        self.conv_cold(x, y)
+    }
+
+    fn nat_zero(&self, v: V) -> bool {
+        match self.val(v) {
+            Val::Nat(i) => self.s.nats[i as usize].is_zero(),
+            Val::Neutral(Head::Const(c, _, Class::Constructor), 0) => {
+                Some(c) == self.known.nat_zero
+            }
+            _ => false,
+        }
+    }
+
+    fn nat_predecessor(&mut self, v: V) -> Option<V> {
+        match self.val(v) {
+            Val::Nat(i) if !self.s.nats[i as usize].is_zero() => {
+                let n = &*self.s.nats[i as usize] - BigUint::one();
+                Some(self.nat(n))
+            }
+            Val::Neutral(Head::Const(c, _, Class::Constructor), sp)
+                if Some(c) == self.known.nat_succ
+                    && self.spine_len(sp) == 1
+                    && !self.has_projections(sp) =>
+            {
+                Some(self.args(sp)[0])
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether levels `a` and `b` are equivalent, decided once per pair.
+    fn level_eq(&mut self, a: Level, b: Level) -> bool {
+        if a == b {
+            return true;
+        }
+        let key = (a.min(b), a.max(b));
+        if let Some(&r) = self.s.level_eqs.get(&key) {
+            return r;
+        }
+        let r = self.s.u.level_eq(a, b);
+        self.s.level_eqs.insert(key, r);
+        r
+    }
+
+    fn levels_eq(&mut self, a: List, b: List) -> bool {
+        if a == b {
+            return true;
+        }
+        let n = self.levels(a).len();
+        n == self.levels(b).len()
+            && (0..n).all(|i| {
+                let (u, v) = (self.levels(a)[i], self.levels(b)[i]);
+                self.level_eq(u, v)
+            })
+    }
+
+    fn same_head(&mut self, x: V, y: V) -> bool {
+        let (Val::Neutral(hx, _), Val::Neutral(hy, _)) = (self.val(x), self.val(y)) else {
+            return false;
+        };
+        match (hx, hy) {
+            (Head::Const(a, la, _), Head::Const(b, lb, _)) => a == b && self.levels_eq(la, lb),
+            _ => hx == hy,
+        }
+    }
+
+    /// Whether `x` and `y` are equal by structure, comparing at most `budget`
+    /// pairs: known equal, or equal heads with congruent spines, closures with
+    /// congruent domains and bodies, equal sorts and literals. Nothing is
+    /// reduced.
+    fn congruent(&mut self, x: V, y: V, budget: &mut u32) -> Result<bool> {
+        if x == y {
+            return Ok(true);
+        }
+        if *budget == 0 {
+            return Ok(false);
+        }
+        *budget -= 1;
+        let key = if x < y {
+            pack(x.0, y.0)
+        } else {
+            pack(y.0, x.0)
+        };
+        let eager = usize::from(self.eager);
+        if self.s.equal[eager].get(key).is_some() || self.same_closure(x, y)? {
+            return Ok(true);
+        }
+        if self.s.incongruent[eager].get(key).is_some() {
+            return Ok(false);
+        }
+        let r = self.congruent_step(x, y, budget)?;
+        // Equal structure is conversion; a difference found with budget to
+        // spare is found again.
+        if r {
+            self.s.equal[eager].insert(key, ());
+        } else if *budget > 0 {
+            self.s.incongruent[eager].insert(key, ());
+        }
+        Ok(r)
+    }
+
+    fn congruent_step(&mut self, x: V, y: V, budget: &mut u32) -> Result<bool> {
+        match (self.val(x), self.val(y)) {
+            (Val::Neutral(_, sx), Val::Neutral(_, sy)) => {
+                if !self.same_head(x, y) || self.spine_len(sx) != self.spine_len(sy) {
+                    return Ok(false);
+                }
+                // From the last elimination to the first; a shared prefix is
+                // equal.
+                let (mut sx, mut sy) = (sx, sy);
+                while sx != sy {
+                    let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
+                    let same = match (nx.elim, ny.elim) {
+                        (Elim::App(a), Elim::App(b)) => self.congruent(a, b, budget)?,
+                        (a @ Elim::Proj(..), b @ Elim::Proj(..)) => a == b,
+                        _ => false,
+                    };
+                    if !same {
+                        return Ok(false);
+                    }
+                    (sx, sy) = (nx.prev, ny.prev);
+                }
+                Ok(true)
+            }
+            (Val::Sort(a), Val::Sort(b)) => Ok(self.level_eq(a, b)),
+            (Val::Nat(a), Val::Nat(b)) => Ok(self.s.nats[a as usize] == self.s.nats[b as usize]),
+            (Val::Lam(..), Val::Lam(..)) | (Val::Pi(..), Val::Pi(..)) => {
+                let (dx, dy) = (self.lam_domain(x)?, self.lam_domain(y)?);
+                if !self.congruent(dx, dy, budget)? {
+                    return Ok(false);
+                }
+                let lambda = matches!(self.val(x), Val::Lam(..));
+                self.under(dx, |en, v| {
+                    let (bx, by) = if lambda {
+                        (en.apply(x, v)?, en.apply(y, v)?)
+                    } else {
+                        (en.instantiate(x, v)?, en.instantiate(y, v)?)
+                    };
+                    en.congruent(bx, by, budget)
+                })
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Compare two spines of equal heads.
+    fn conv_spines(&mut self, x: V, y: V) -> Result<bool> {
+        let ((_, sx), (_, sy)) = (self.spine(x), self.spine(y));
+        if sx == sy {
+            return Ok(true);
+        }
+        if self.spine_len(sx) != self.spine_len(sy) {
+            return Ok(false);
+        }
+        // Ignorable arguments need no comparison: proofs, of the same
+        // proposition once the other arguments are equal, and arguments the
+        // definition never uses. Past a shared prefix, arguments are compared
+        // from the first to the last: a pair that differs is usually found
+        // among the smaller leading arguments.
+        let ignorable = match self.val(x) {
+            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).ignorable(),
+            _ => 0,
+        };
+        let mut pairs = SmallVec::<[(u32, Elim, Elim); 8]>::new();
+        let (mut sx, mut sy) = (sx, sy);
+        while sx != sy {
+            let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
+            let i = nx.len - 1;
+            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0) {
+                pairs.push((i, nx.elim, ny.elim));
+            }
+            (sx, sy) = (nx.prev, ny.prev);
+        }
+        for &(_, ex, ey) in pairs.iter().rev() {
+            let same = match (ex, ey) {
+                (Elim::App(a), Elim::App(b)) => self.conv(a, b)?,
+                (a @ Elim::Proj(..), b @ Elim::Proj(..)) => a == b,
+                _ => false,
+            };
+            if !same {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Compare the spines of two equally headed terms before deciding to
+    /// unfold them, each pair of arguments under its own step budget: true
+    /// only when every pair is decided equal. Inside a probe, the spines are
+    /// compared under the probe's remaining budget.
+    fn probe_spines(&mut self, x: V, y: V) -> Result<bool> {
+        if self.probe.is_some() {
+            return self.conv_spines(x, y);
+        }
+        let ((_, sx), (_, sy)) = (self.spine(x), self.spine(y));
+        if self.spine_len(sx) != self.spine_len(sy) {
+            return Ok(false);
+        }
+        let ignorable = match self.val(x) {
+            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).ignorable(),
+            _ => 0,
+        };
+        // From the first argument to the last: a pair that differs is
+        // usually found among the smaller leading arguments.
+        let mut pairs = SmallVec::<[(u32, Elim, Elim); 8]>::new();
+        let (mut sx, mut sy) = (sx, sy);
+        while sx != sy {
+            let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
+            let i = nx.len - 1;
+            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0) {
+                pairs.push((i, nx.elim, ny.elim));
+            }
+            (sx, sy) = (nx.prev, ny.prev);
+        }
+        let mut decided = true;
+        for &(_, ex, ey) in pairs.iter().rev() {
+            let (a, b) = match (ex, ey) {
+                (Elim::App(a), Elim::App(b)) => (a, b),
+                (a @ Elim::Proj(..), b @ Elim::Proj(..)) if a == b => continue,
+                _ => return Ok(false),
+            };
+            self.probe = Some(PROBE_BUDGET);
+            self.exhausted = false;
+            let r = self.conv(a, b);
+            self.probe = None;
+            if std::mem::take(&mut self.aborted) {
+                decided = false;
+                continue;
+            }
+            let equal = r?;
+            // An equality found is proved; an inequality only if the probe
+            // did not run out on the way.
+            if !equal && std::mem::take(&mut self.exhausted) {
+                decided = false;
+                continue;
+            }
+            self.exhausted = false;
+            if !equal {
+                return Ok(false);
+            }
+        }
+        Ok(decided)
+    }
+
+    fn delta_rank(&self, v: V) -> (u8, u32) {
+        let Val::Neutral(Head::Const(n, _, Class::Definition), _) = self.val(v) else {
+            return (0, 0);
+        };
+        match self.env.decls.get(&n).map(|d| &d.kind) {
+            Some(Kind::Definition { hints, .. }) => match hints {
+                Hints::Abbrev => (2, 0),
+                Hints::Opaque => (0, 0),
+                Hints::Regular(h) => (1, *h),
+            },
+            _ => (0, 0),
+        }
+    }
+
+    fn conv_delta(&mut self, x: V, y: V) -> Result<Step> {
+        // Let-bound locals, and projections out of definitions, reduce
+        // before any comparison of heads.
+        let first = |en: &Self, v: V| match en.val(v) {
+            Val::Neutral(Head::Local(_), _) => en.reducible(v),
+            Val::Neutral(Head::Const(_, _, Class::Definition), sp) => en.has_projections(sp),
+            _ => false,
+        };
+        if first(self, x)
+            && let Some(r) = self.step(x)?
+        {
+            return Ok(Step::Next(r, y));
+        }
+        if first(self, y)
+            && let Some(r) = self.step(y)?
+        {
+            return Ok(Step::Next(x, r));
+        }
+        // Equally headed definitions: compare the arguments first, as equal
+        // arguments make equal applications. Arguments of the same structure
+        // are found without reducing them; regular definitions, which may be
+        // costly to unfold, then have their arguments compared in full, both
+        // under a budget.
+        let same = self.same_head(x, y);
+        let rank = self.delta_rank(x).0;
+        let mut budget = PROBE_BUDGET;
+        if same
+            && rank > 0
+            && (self.congruent(x, y, &mut budget)? || self.probe_spines(x, y)?)
+        {
+            return Ok(Step::Done(true));
+        }
+        if let Some(r) = self.proof_irrelevant(x, y)? {
+            return Ok(Step::Done(r));
+        }
+        let elim = |en: &Self, v: V| {
+            matches!(
+                en.val(v),
+                Val::Neutral(
+                    Head::Const(_, _, Class::Recursor | Class::QuotLift | Class::QuotInd),
+                    _
+                )
+            )
+        };
+        if elim(self, x)
+            && let Some(r) = self.step(x)?
+        {
+            return Ok(Step::Next(r, y));
+        }
+        if elim(self, y)
+            && let Some(r) = self.step(y)?
+        {
+            return Ok(Step::Next(x, r));
+        }
+        let def = |en: &Self, v: V| {
+            matches!(
+                en.val(v),
+                Val::Neutral(Head::Const(_, _, Class::Definition), _)
+            )
+        };
+        match (def(self, x), def(self, y)) {
+            (true, true) => {
+                let (rx, ry) = (self.delta_rank(x), self.delta_rank(y));
+                let (sx, sy) = if self.same_head(x, y) || rx == ry {
+                    (self.step(x)?, self.step(y)?)
+                } else if rx > ry {
+                    (self.step(x)?, None)
+                } else {
+                    (None, self.step(y)?)
+                };
+                match (sx, sy) {
+                    (None, None) => {
+                        // The preferred side did not unfold; try the other.
+                        let (sx, sy) = (self.step(x)?, self.step(y)?);
+                        if sx.is_some() || sy.is_some() {
+                            return Ok(Step::Next(sx.unwrap_or(x), sy.unwrap_or(y)));
+                        }
+                    }
+                    (sx, sy) => return Ok(Step::Next(sx.unwrap_or(x), sy.unwrap_or(y))),
+                }
+            }
+            (true, false) => {
+                if let Some(r) = self.step(x)? {
+                    return Ok(Step::Next(r, y));
+                }
+            }
+            (false, true) => {
+                if let Some(r) = self.step(y)? {
+                    return Ok(Step::Next(x, r));
+                }
+            }
+            (false, false) => {}
+        }
+        if same && self.conv_spines(x, y)? {
+            return Ok(Step::Done(true));
+        }
+        self.conv_cold(x, y)
+    }
+
+    fn conv_cold(&mut self, x: V, y: V) -> Result<Step> {
+        if let Some(r) = self.proof_irrelevant(x, y)? {
+            return Ok(Step::Done(r));
+        }
+        match (self.val(x), self.val(y)) {
+            (Val::Lam(..), Val::Lam(..)) => return self.conv_lambdas(x, y).map(Step::Done),
+            (Val::Lam(..), Val::Neutral(..)) => return self.conv_eta(x, y).map(Step::Done),
+            (Val::Neutral(..), Val::Lam(..)) => return self.conv_eta(y, x).map(Step::Done),
+            (Val::Nat(_), Val::Neutral(..)) => {
+                let c = self.nat_constructor(x)?;
+                return Ok(Step::Next(c, y));
+            }
+            (Val::Neutral(..), Val::Nat(_)) => {
+                let c = self.nat_constructor(y)?;
+                return Ok(Step::Next(x, c));
+            }
+            (Val::Str(_), Val::Neutral(..)) => {
+                let c = self.string_constructor(x)?;
+                let c = self.whnf(c)?;
+                return Ok(Step::Next(c, y));
+            }
+            (Val::Neutral(..), Val::Str(_)) => {
+                let c = self.string_constructor(y)?;
+                let c = self.whnf(c)?;
+                return Ok(Step::Next(x, c));
+            }
+            _ => {}
+        }
+        if self.conv_structure_eta(x, y)? || self.conv_structure_eta(y, x)? {
+            return Ok(Step::Done(true));
+        }
+        self.conv_unit(x, y).map(Step::Done)
+    }
+
+    /// `Some(verdict)` when `x` is a proof: proofs of the same proposition are equal.
+    fn proof_irrelevant(&mut self, x: V, y: V) -> Result<Option<bool>> {
+        let not_proof = |en: &Self, v: V| {
+            matches!(
+                en.val(v),
+                Val::Sort(_) | Val::Pi(..) | Val::LamType(..) | Val::Nat(_) | Val::Str(_)
+            )
+        };
+        if not_proof(self, x)
+            || not_proof(self, y)
+            || self.static_proof(x) == Some(false)
+            || self.static_proof(y) == Some(false)
+        {
+            return Ok(None);
+        }
+        let tx = self.value_type(x)?;
+        if !self.is_prop_type(tx)? {
+            return Ok(None);
+        }
+        let ty = self.value_type(y)?;
+        self.conv_types(tx, ty).map(Some)
+    }
+
+    /// Whether a constant application is a proof, when its type decides it.
+    fn static_proof(&mut self, v: V) -> Option<bool> {
+        let Val::Neutral(Head::Const(n, _, _), sp) = self.val(v) else {
+            return None;
+        };
+        let k = self.spine_len(sp);
+        if k >= 64 || self.has_projections(sp) {
+            return None;
+        }
+        let sig = self.signature(n);
+        (sig.known & (1 << k) != 0).then_some(sig.proofs & (1 << k) != 0)
+    }
+
+    /// The signature of constant `n`, computed at its own universe
+    /// parameters: a level that is zero (or positive) for every value of the
+    /// parameters is so at every instance. Universe levels do not depend on
+    /// terms, so the sorts computed on fresh variables are the sorts at any
+    /// arguments.
+    fn signature(&mut self, n: Name) -> Signature {
+        if let Some(&sig) = self.s.signatures.get(&n) {
+            return sig;
+        }
+        let saved = (self.probe.take(), self.exhausted);
+        let sig = self
+            .decl(n)
+            .map(|d| d.params.clone())
+            .and_then(|params| {
+                let levels: Vec<Level> = params
+                    .iter()
+                    .map(|&p| self.s.u.level(Univ::Param(p)))
+                    .collect();
+                let l = self.list(&levels);
+                self.const_type(n, l)
+            })
+            .and_then(|t| self.telescope_signature(t, 0))
+            .unwrap_or_default();
+        let sig = Signature {
+            absent: self.absent_arguments(n),
+            ..sig
+        };
+        (self.probe, self.exhausted) = saved;
+        self.s.signatures.insert(n, sig);
+        sig
+    }
+
+    /// The arguments below 64 of a definition that its value, a function of
+    /// them, and the rest of its type after them never mention. The
+    /// definition must be one `definition` unfolds.
+    fn absent_arguments(&mut self, n: Name) -> u64 {
+        let Ok(d) = self.decl(n) else {
+            return 0;
+        };
+        let Kind::Definition { value, .. } = d.kind else {
+            return 0;
+        };
+        if d.unsafe_ || d.partial {
+            return 0;
+        }
+        let (mut body, mut arity) = (value, 0);
+        while arity < 64
+            && let Node::Lam(_, b) = *self.node(body)
+        {
+            body = b;
+            arity += 1;
+        }
+        let used = self.mask(body);
+        if used == ALL_VARIABLES {
+            return 0;
+        }
+        let (mut ty, mut absent) = (d.ty, 0);
+        for i in 0..arity {
+            let Node::Pi(_, rest) = *self.node(ty) else {
+                break;
+            };
+            if used >> (arity - 1 - i) & 1 == 0 && self.mask(rest) & 1 == 0 {
+                absent |= 1 << i;
+            }
+            ty = rest;
+        }
+        absent
+    }
+
+    fn telescope_signature(&mut self, t: V, k: u32) -> Result<Signature> {
+        let mut sig = Signature::default();
+        if k >= 64 {
+            return Ok(sig);
+        }
+        let level = self.type_level(t)?;
+        if self.level_eq(level, 0) {
+            sig.known |= 1 << k;
+            sig.proofs |= 1 << k;
+        } else if self.s.u.positive(level) {
+            sig.known |= 1 << k;
+        }
+        let w = self.whnf(t)?;
+        if !self.is_pi(w) {
+            return Ok(sig);
+        }
+        let dom = self.lam_domain(w)?;
+        let dom_level = self.type_level(dom)?;
+        if self.level_eq(dom_level, 0) {
+            sig.argument_props |= 1 << k;
+        }
+        let rest = self.under(dom, |en, x| {
+            let body = en.instantiate(w, x)?;
+            en.telescope_signature(body, k + 1)
+        })?;
+        sig.argument_props |= rest.argument_props;
+        sig.known |= rest.known;
+        sig.proofs |= rest.proofs;
+        Ok(sig)
+    }
+
+    fn conv_pis(&mut self, x: V, y: V) -> Result<bool> {
+        let dx = self.lam_domain(x)?;
+        let dy = self.lam_domain(y)?;
+        if !self.conv(dx, dy)? {
+            return Ok(false);
+        }
+        self.under(dx, |en, v| {
+            let bx = en.instantiate(x, v)?;
+            let by = en.instantiate(y, v)?;
+            en.conv(bx, by)
+        })
+    }
+
+    /// The type of a lambda's body at variable `v`, by full inference.
+    fn body_type(&mut self, lam: V, v: V) -> Result<V> {
+        let Val::Lam(_, env, body) = self.val(lam) else {
+            unreachable!("body_type of a non-lambda")
+        };
+        let env = self.extend(env, v);
+        self.infer(true, env, body)
+    }
+
+    /// Lambda denotations collapse to the proof element over empty domains, so
+    /// at the innermost level of two lambda telescopes the bodies must have a
+    /// common, fully checked type before they are compared.
+    fn conv_lambdas(&mut self, x: V, y: V) -> Result<bool> {
+        let dx = self.lam_domain(x)?;
+        let dy = self.lam_domain(y)?;
+        if !self.conv(dx, dy)? {
+            return Ok(false);
+        }
+        self.under(dx, |en, v| {
+            let bx = en.apply(x, v)?;
+            let by = en.apply(y, v)?;
+            if !matches!((en.val(bx), en.val(by)), (Val::Lam(..), Val::Lam(..))) {
+                let tx = en.body_type(x, v)?;
+                let ty = en.body_type(y, v)?;
+                if !en.conv_types(tx, ty)? {
+                    return Ok(false);
+                }
+            }
+            en.conv(bx, by)
+        })
+    }
+
+    /// Eta: a lambda against a neutral `other`, whose function type must have
+    /// the lambda's domain; then the bodies as in `conv_lambdas`.
+    fn conv_eta(&mut self, lam: V, other: V) -> Result<bool> {
+        let t = self.value_type(other)?;
+        let t = self.whnf(t)?;
+        if !self.is_pi(t) {
+            return Ok(false);
+        }
+        let dl = self.lam_domain(lam)?;
+        let dt = self.lam_domain(t)?;
+        if !self.conv(dl, dt)? {
+            return Ok(false);
+        }
+        self.under(dl, |en, v| {
+            let bl = en.apply(lam, v)?;
+            let bo = en.apply(other, v)?;
+            let tl = en.body_type(lam, v)?;
+            let to = en.checked_type(bo)?;
+            if !en.conv_types(tl, to)? {
+                return Ok(false);
+            }
+            en.conv(bl, bo)
+        })
+    }
+
+    /// Eta for structures: a constructor application `y` against any `x` of
+    /// the same structure type.
+    fn conv_structure_eta(&mut self, x: V, y: V) -> Result<bool> {
+        let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.val(y) else {
+            return Ok(false);
+        };
+        if matches!(self.val(x), Val::Sort(_) | Val::Pi(..) | Val::LamType(..))
+            || self.has_projections(sp)
+        {
+            return Ok(false);
+        }
+        let Kind::Constructor {
+            induct,
+            params,
+            fields,
+        } = self.decl(c)?.kind
+        else {
+            return Ok(false);
+        };
+        if !self.nonrec_structure(induct) || self.spine_len(sp) as usize != params + fields {
+            return Ok(false);
+        }
+        let tx = self.value_type(x)?;
+        let ty = self.value_type(y)?;
+        if !self.conv_types(tx, ty)? {
+            return Ok(false);
+        }
+        let args = self.args(sp);
+        for f in 0..fields {
+            let p = self.project(x, induct, f as u32)?;
+            if !self.conv(p, args[params + f])? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Terms of a field-free, index-free, non-recursive structure are equal.
+    fn conv_unit(&mut self, x: V, y: V) -> Result<bool> {
+        let not_term =
+            |en: &Self, v: V| matches!(en.val(v), Val::Sort(_) | Val::Pi(..) | Val::LamType(..));
+        if not_term(self, x) || not_term(self, y) {
+            return Ok(false);
+        }
+        let t = self.value_type(x)?;
+        let t = self.whnf(t)?;
+        let Val::Neutral(Head::Const(i, _, Class::Inductive), _) = self.val(t) else {
+            return Ok(false);
+        };
+        if !self.nonrec_structure(i) {
+            return Ok(false);
+        }
+        let Kind::Inductive { ref ctors, .. } = self.decl(i)?.kind else {
+            return Ok(false);
+        };
+        if !matches!(
+            self.decl(ctors[0])?.kind,
+            Kind::Constructor { fields: 0, .. }
+        ) {
+            return Ok(false);
+        }
+        let ty = self.value_type(y)?;
+        self.conv_types(t, ty)
+    }
+
+    // ------------------------------------------------------------ read-back
+
+    /// The term a value denotes at the current binder depth.
+    pub fn quote(&mut self, v: V) -> Result<Expr> {
+        self.guarded(|en| match en.val(v) {
+            Val::Unused => Err("an unused argument was used".into()),
+            Val::Sort(l) => {
+                let l = en.export_level(l);
+                Ok(en.t.node(Node::Sort(l)))
+            }
+            Val::Nat(i) => Ok(en.t.node(Node::Nat(en.s.nats[i as usize].clone()))),
+            Val::Str(e) => Ok(e),
+            Val::Lam(..) | Val::Pi(..) | Val::LamType(..) => {
+                let dom = en.lam_domain(v)?;
+                let de = en.quote(dom)?;
+                let be = en.under(dom, |en, x| {
+                    let body = if matches!(en.val(v), Val::Lam(..)) {
+                        en.apply(v, x)?
+                    } else {
+                        en.instantiate(v, x)?
+                    };
+                    en.quote(body)
+                })?;
+                Ok(en.t.node(if matches!(en.val(v), Val::Lam(..)) {
+                    Node::Lam(de, be)
+                } else {
+                    Node::Pi(de, be)
+                }))
+            }
+            Val::Neutral(h, sp) => {
+                let mut e = match h {
+                    Head::Var(level, _) => {
+                        if level >= en.d {
+                            return Err("read-back of a variable out of scope".into());
+                        }
+                        en.t.node(Node::Bound(en.d - 1 - level))
+                    }
+                    Head::Local(id) => {
+                        let index = en.s.locals[id as usize].index;
+                        en.t.node(Node::Free(index))
+                    }
+                    Head::Const(n, l, _) => {
+                        let levels = en.levels(l).to_vec();
+                        let levels: Vec<Level> =
+                            levels.into_iter().map(|l| en.export_level(l)).collect();
+                        en.t.constant(n, &levels)
+                    }
+                };
+                for elim in en.elims(sp) {
+                    e = match elim {
+                        Elim::App(a) => {
+                            let a = en.quote(a)?;
+                            en.t.app(e, a)
+                        }
+                        Elim::Proj(n, i) => en.t.node(Node::Proj(n, i, e)),
+                    };
+                }
+                Ok(e)
+            }
+        })
+    }
+
+    fn show_expr(&self, e: Expr, depth: usize) -> String {
+        if depth == 0 {
+            return format!("#{e}");
+        }
+        let sub = |e| self.show_expr(e, depth - 1);
+        match self.node(e) {
+            Node::Bound(i) => format!("b{i}"),
+            Node::Free(i) => format!("x{i}"),
+            Node::Sort(l) => format!("Sort({l})"),
+            Node::Const(n, _) => self.name(*n).to_string(),
+            Node::App(f, a) => format!("({} {})", sub(*f), sub(*a)),
+            Node::Pi(a, b) => format!("(Pi {} {})", sub(*a), sub(*b)),
+            Node::Lam(a, b) => format!("(fun {} {})", sub(*a), sub(*b)),
+            Node::Let(a, v, b) => format!("(let {} := {}; {})", sub(*a), sub(*v), sub(*b)),
+            Node::Proj(n, i, a) => format!("{}.{}({})", self.name(*n), i, sub(*a)),
+            Node::Nat(n) => n.to_string(),
+            Node::Str(s) => format!("{s:?}"),
+        }
+    }
+
+    // ------------------------------------------------------------ entry points
+
+    /// The value of a term without loose bound variables.
+    pub fn eval_term(&mut self, e: Expr) -> Result<V> {
+        self.eval(ROOT, e)
+    }
+
+    /// The type of a term without loose bound variables.
+    pub fn infer_term(&mut self, check: bool, e: Expr) -> Result<V> {
+        self.infer(check, ROOT, e)
+    }
+
+    /// The sort level of a type value.
+    pub fn level_of_sort(&mut self, v: V) -> Result<Level> {
+        self.sort_level(v)
+    }
+
+    /// Whether `v` reduces to `Prop`.
+    pub fn is_sort_zero(&mut self, v: V) -> Result<bool> {
+        let w = self.whnf(v)?;
+        Ok(matches!(self.val(w), Val::Sort(l) if self.level_eq(l, 0)))
+    }
+}

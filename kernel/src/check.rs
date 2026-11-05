@@ -1,0 +1,463 @@
+//! The term-level interface to the checking engine, and declaration checking.
+use crate::{
+    env::*,
+    nbe::{Engine, Store},
+    term::*,
+};
+pub type Result<T> = std::result::Result<T, crate::error::Error>;
+
+/// Check a definition, theorem, opaque constant or axiom: its type is a type
+/// (a proposition for a theorem) and its value, if any, has that type.
+pub fn check_declaration(
+    t: &mut Terms,
+    env: &Environment,
+    store: &mut Store,
+    d: &Decl,
+    value: Option<Expr>,
+    theorem: bool,
+) -> Result<()> {
+    let frozen = t.frozen();
+    let mut en = Engine::new(t, &frozen, env, store, &d.params, &[], d.unsafe_, d.partial);
+    let tt = en.infer_term(true, d.ty)?;
+    en.level_of_sort(tt)?;
+    if theorem && !en.is_sort_zero(tt)? {
+        return Err("theorem type is not a proposition".into());
+    }
+    if let Some(value) = value {
+        let vt = en.infer_term(true, value)?;
+        let ty = en.eval_term(d.ty)?;
+        if !en.conv_types(vt, ty)? {
+            return Err("value does not have the declared type".into());
+        }
+    }
+    Ok(())
+}
+
+/// Type checking on terms, for checking inductive types, quotients and
+/// reserved declarations. Locals are `Node::Free` indices into `locals`.
+pub struct Checker<'a> {
+    pub t: &'a mut Terms,
+    pub env: &'a Environment,
+    pub params: Vec<Name>,
+    pub unsafe_: bool,
+    pub partial: bool,
+    pub locals: Vec<(Expr, Option<Expr>)>,
+    store: &'a mut Store,
+    frozen: Frozen,
+}
+impl<'a> Checker<'a> {
+    /// A checker with no locals, keeping its values in `store`, which may
+    /// hold values of earlier checkers over the same terms.
+    pub fn new(
+        t: &'a mut Terms,
+        env: &'a Environment,
+        store: &'a mut Store,
+        params: Vec<Name>,
+    ) -> Self {
+        store.new_local_context();
+        Self {
+            t,
+            env,
+            params,
+            unsafe_: false,
+            partial: false,
+            locals: Vec::new(),
+            store,
+            frozen: Frozen::default(),
+        }
+    }
+    fn engine(&mut self) -> Engine<'_> {
+        Engine::new(
+            self.t,
+            &self.frozen,
+            self.env,
+            &mut *self.store,
+            &self.params,
+            &self.locals,
+            self.unsafe_,
+            self.partial,
+        )
+    }
+    #[cfg(test)]
+    pub fn show(&self, e: Expr, depth: usize) -> String {
+        if depth == 0 {
+            return format!("#{e}");
+        }
+        let sub = |e| self.show(e, depth - 1);
+        match &self.t.nodes[e as usize] {
+            Node::Bound(i) => format!("b{i}"),
+            Node::Free(i) => format!("x{i}"),
+            Node::Sort(l) => format!("Sort({:?})", self.t.u.levels[*l as usize]),
+            Node::Const(n, us) => format!("{}.{us:?}", self.env.names[*n as usize]),
+            Node::App(f, a) => format!("({} {})", sub(*f), sub(*a)),
+            Node::Pi(a, b) => format!("(Pi {} {})", sub(*a), sub(*b)),
+            Node::Lam(a, b) => format!("(fun {} {})", sub(*a), sub(*b)),
+            Node::Let(a, v, b) => format!("(let {} := {}; {})", sub(*a), sub(*v), sub(*b)),
+            Node::Proj(n, i, a) => format!("{}.{}({})", self.env.names[*n as usize], i, sub(*a)),
+            Node::Nat(n) => n.to_string(),
+            Node::Str(s) => format!("{s:?}"),
+        }
+    }
+    pub fn local(&mut self, ty: Expr, val: Option<Expr>) -> Expr {
+        let i = u32::try_from(self.locals.len()).expect("local context exhausted its index type");
+        self.locals.push((ty, val));
+        self.t.node(Node::Free(i))
+    }
+    pub fn bind(&mut self, vars: &[Expr], mut body: Expr, lambda: bool) -> Expr {
+        let free = |c: &Self, v: Expr| match c.t.nodes[v as usize] {
+            Node::Free(i) => i,
+            _ => unreachable!(),
+        };
+        // Consecutive locals are abstracted in one pass over the body, and
+        // each binder type over the locals before it.
+        if let (Some(&first), Some(&last)) = (vars.first(), vars.last())
+            && vars
+                .windows(2)
+                .all(|w| free(self, w[1]) == free(self, w[0]) + 1)
+        {
+            let lo = free(self, first);
+            body = self.t.abstract_range(body, lo, free(self, last));
+            for i in (lo..lo + vars.len() as u32).rev() {
+                let ty = self.locals[i as usize].0;
+                let ty = if i > lo {
+                    self.t.abstract_range(ty, lo, i - 1)
+                } else {
+                    ty
+                };
+                body = self.t.node(if lambda {
+                    Node::Lam(ty, body)
+                } else {
+                    Node::Pi(ty, body)
+                });
+            }
+            return body;
+        }
+        for &v in vars.iter().rev() {
+            let Node::Free(i) = self.t.nodes[v as usize] else {
+                unreachable!()
+            };
+            body = self.t.abstract_free(body, i, 0);
+            let ty = self.locals[i as usize].0;
+            body = self.t.node(if lambda {
+                Node::Lam(ty, body)
+            } else {
+                Node::Pi(ty, body)
+            });
+        }
+        body
+    }
+    /// Walk the Π binders of `e` while `next` gives a value for each: it
+    /// gets the binder's position and its domain with the earlier binders
+    /// replaced by their values. The values, and the rest of `e` with them
+    /// replaced. Each part of `e` is instantiated once.
+    pub fn telescope(
+        &mut self,
+        e: Expr,
+        mut next: impl FnMut(&mut Self, usize, Expr) -> Result<Option<Expr>>,
+    ) -> Result<(Vec<Expr>, Expr)> {
+        let mut values = Vec::new();
+        let mut body = e;
+        while let Node::Pi(a, b) = self.t.nodes[body as usize] {
+            let domain = self.t.subst_many(a, &values);
+            let Some(v) = next(self, values.len(), domain)? else {
+                break;
+            };
+            values.push(v);
+            body = b;
+        }
+        let rest = self.t.subst_many(body, &values);
+        Ok((values, rest))
+    }
+    /// The universe level of `e`'s type, which must be a sort.
+    pub fn infer_sort(&mut self, e: Expr, check: bool) -> Result<Level> {
+        let mut en = self.engine();
+        let ty = en.infer_term(check, e)?;
+        let l = en.level_of_sort(ty).map_err(|_| {
+            crate::error::Error::from(format!("sort expected as the type of expression {e}"))
+        })?;
+        Ok(en.export_level(l))
+    }
+    pub fn sort(&mut self, e: Expr) -> Result<Level> {
+        let mut en = self.engine();
+        let v = en.eval_term(e)?;
+        let l = en
+            .level_of_sort(v)
+            .map_err(|_| crate::error::Error::from(format!("sort expected at expression {e}")))?;
+        Ok(en.export_level(l))
+    }
+    /// The domain and body (with loose bound variable 0) of a function type.
+    pub fn pi(&mut self, e: Expr) -> Result<(Expr, Expr)> {
+        let w = self.whnf(e)?;
+        if let Node::Pi(a, b) = self.t.nodes[w as usize] {
+            Ok((a, b))
+        } else {
+            Err(format!("function type expected at expression {e}").into())
+        }
+    }
+    /// Whether `e`'s type is `Prop`.
+    pub fn is_prop(&mut self, e: Expr) -> Result<bool> {
+        let mut en = self.engine();
+        let ty = en.infer_term(false, e)?;
+        en.is_sort_zero(ty)
+    }
+    pub fn infer(&mut self, e: Expr, check: bool) -> Result<Expr> {
+        let mut en = self.engine();
+        let ty = en.infer_term(check, e)?;
+        en.quote(ty)
+    }
+    pub fn whnf(&mut self, e: Expr) -> Result<Expr> {
+        if self.is_whnf(e) {
+            return Ok(e);
+        }
+        let mut en = self.engine();
+        let v = en.eval_term(e)?;
+        let w = en.whnf(v)?;
+        en.quote(w)
+    }
+    /// Whether `e` is syntactically in weak head normal form: a binder, sort
+    /// or literal, or an application of a constant that neither unfolds nor
+    /// eliminates, or of a local without a value.
+    fn is_whnf(&self, e: Expr) -> bool {
+        match self.t.nodes[e as usize] {
+            Node::Pi(..) | Node::Lam(..) | Node::Sort(_) | Node::Nat(_) | Node::Str(_) => true,
+            Node::App(..) | Node::Const(..) | Node::Free(_) => {
+                let (head, _) = self.t.head_arity(e);
+                match self.t.nodes[head as usize] {
+                    Node::Const(n, _) => matches!(
+                        self.env.decls.get(&n).map(|d| &d.kind),
+                        Some(
+                            Kind::Inductive { .. }
+                                | Kind::Constructor { .. }
+                                | Kind::Axiom
+                                | Kind::Opaque
+                        )
+                    ),
+                    Node::Free(i) => self
+                        .locals
+                        .get(i as usize)
+                        .is_some_and(|(_, v)| v.is_none()),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+    #[cfg(test)]
+    pub fn check_type(&mut self, e: Expr, expected: Expr) -> Result<bool> {
+        let mut en = self.engine();
+        let actual = en.infer_term(true, e)?;
+        let expected = en.eval_term(expected)?;
+        en.conv_types(actual, expected)
+    }
+    pub fn defeq(&mut self, a: Expr, b: Expr) -> Result<bool> {
+        let mut en = self.engine();
+        let a = en.eval_term(a)?;
+        let b = en.eval_term(b)?;
+        en.conv_types(a, b)
+    }
+    pub fn named_const(&mut self, n: &str, us: &[Level]) -> Result<Expr> {
+        let n = *self
+            .env
+            .name_map
+            .get(n)
+            .ok_or_else(|| format!("missing literal support: {n}"))?;
+        self.env.get(n)?;
+        Ok(self.t.constant(n, us))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use num_bigint::BigUint;
+    use num_traits::Zero;
+
+    fn axiom(env: &mut Environment, name: &str, ty: Expr) -> Name {
+        let name = env.name(name);
+        env.insert(Decl {
+            name,
+            params: vec![],
+            ty,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+        })
+        .unwrap();
+        name
+    }
+
+    #[test]
+    fn proposition_families_require_their_full_arity_and_universe() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let one = t.succ(0);
+        let sort_one = t.node(Node::Sort(one));
+        let nat_name = env.name("Nat");
+        env.insert(Decl {
+            name: nat_name,
+            params: vec![],
+            ty: sort_one,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+        })
+        .unwrap();
+        let nat = t.constant(nat_name, &[]);
+        let z_name = env.name("z");
+        env.insert(Decl {
+            name: z_name,
+            params: vec![],
+            ty: nat,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+        })
+        .unwrap();
+        let z = t.constant(z_name, &[]);
+        let u_name = env.name("u");
+        let u = t.level(Univ::Param(u_name));
+        let sort_u = t.node(Node::Sort(u));
+        let family_type = t.node(Node::Pi(nat, sort_u));
+        let family_name = env.name("P");
+        env.insert(Decl {
+            name: family_name,
+            params: vec![u_name],
+            ty: family_type,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+        })
+        .unwrap();
+        let prop_family = t.constant(family_name, &[0]);
+        let data_family = t.constant(family_name, &[one]);
+        let proposition = t.app(prop_family, z);
+        let data_type = t.app(data_family, z);
+        let overapplied = t.app(proposition, z);
+        let mut store = crate::nbe::Store::default();
+        let mut checker = Checker::new(&mut t, &env, &mut store, vec![]);
+        assert!(!checker.is_prop(prop_family).unwrap());
+        assert!(checker.is_prop(proposition).unwrap());
+        assert!(!checker.is_prop(data_type).unwrap());
+        assert!(checker.is_prop(overapplied).is_err());
+    }
+    #[test]
+    fn recursor_can_discard_the_fields_of_a_proof_only_structure() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let prop = t.node(Node::Sort(0));
+        let one = t.succ(0);
+        let type_ = t.node(Node::Sort(one));
+        let nat = axiom(&mut env, "Nat", type_);
+        let nat = t.constant(nat, &[]);
+        let p = axiom(&mut env, "P", prop);
+        let p = t.constant(p, &[]);
+        let q = axiom(&mut env, "Q", prop);
+        let q = t.constant(q, &[]);
+        let both = env.name("Both");
+        let ctor = env.name("Both.mk");
+        let rec = env.name("Both.rec");
+        let both_expr = t.constant(both, &[]);
+        env.insert(Decl {
+            name: both,
+            params: vec![],
+            ty: prop,
+            kind: Kind::Inductive {
+                params: 0,
+                indices: 0,
+                ctors: vec![ctor],
+                recursive: false,
+                all: vec![both],
+            },
+            unsafe_: false,
+            partial: false,
+        })
+        .unwrap();
+        let tail = t.node(Node::Pi(q, both_expr));
+        let ctor_type = t.node(Node::Pi(p, tail));
+        env.insert(Decl {
+            name: ctor,
+            params: vec![],
+            ty: ctor_type,
+            kind: Kind::Constructor {
+                induct: both,
+                params: 0,
+                fields: 2,
+            },
+            unsafe_: false,
+            partial: false,
+        })
+        .unwrap();
+        let h = axiom(&mut env, "h", both_expr);
+        let h = t.constant(h, &[]);
+        let mut store = crate::nbe::Store::default();
+        let mut ck = Checker::new(&mut t, &env, &mut store, vec![]);
+        let motive_type = ck.t.node(Node::Pi(both_expr, type_));
+        let motive = ck.local(motive_type, None);
+        let x = ck.local(p, None);
+        let y = ck.local(q, None);
+        let cf = ck.t.constant(ctor, &[]);
+        let constructed = ck.t.apps(cf, &[x, y]);
+        let result = ck.t.app(motive, constructed);
+        let minor_type = ck.bind(&[x, y], result, false);
+        let minor = ck.local(minor_type, None);
+        let major = ck.local(both_expr, None);
+        let result = ck.t.app(motive, major);
+        let rec_type = ck.bind(&[motive, minor, major], result, false);
+        let rhs = ck.t.apps(minor, &[x, y]);
+        let rhs = ck.bind(&[motive, minor, x, y], rhs, true);
+        drop(ck);
+        env.insert(Decl {
+            name: rec,
+            params: vec![],
+            ty: rec_type,
+            kind: Kind::Recursor {
+                params: 0,
+                indices: 0,
+                motives: 1,
+                minors: 1,
+                rules: vec![Rule {
+                    ctor,
+                    nfields: 2,
+                    rhs,
+                }],
+                k: false,
+                induct: both,
+            },
+            unsafe_: false,
+            partial: false,
+        })
+        .unwrap();
+        let motive = t.node(Node::Lam(both_expr, nat));
+        let zero = t.node(Node::Nat(BigUint::zero().into()));
+        let tail = t.node(Node::Lam(q, zero));
+        let minor = t.node(Node::Lam(p, tail));
+        let rf = t.constant(rec, &[]);
+        let call = t.apps(rf, &[motive, minor, h]);
+        let mut store = crate::nbe::Store::default();
+        let mut ck = Checker::new(&mut t, &env, &mut store, vec![]);
+        let ty = ck.infer(call, true).unwrap();
+        assert!(ck.defeq(ty, nat).unwrap());
+        assert!(ck.defeq(call, zero).unwrap());
+    }
+
+    #[test]
+    fn function_eta_checks_the_domain_even_when_results_are_proofs() {
+        let mut terms = Terms::new();
+        let mut env = Environment::new();
+        let prop = terms.node(Node::Sort(0));
+        let p = axiom(&mut env, "p", prop);
+        let q = axiom(&mut env, "q", prop);
+        let p = terms.constant(p, &[]);
+        let q = terms.constant(q, &[]);
+        let h = axiom(&mut env, "h", p);
+        let h = terms.constant(h, &[]);
+        let function_type = terms.node(Node::Pi(q, p));
+        let g = axiom(&mut env, "g", function_type);
+        let g = terms.constant(g, &[]);
+        let lambda = terms.node(Node::Lam(p, h));
+        let mut store = crate::nbe::Store::default();
+        let mut checker = Checker::new(&mut terms, &env, &mut store, vec![]);
+        checker.infer(lambda, true).unwrap();
+        assert!(!checker.defeq(lambda, g).unwrap());
+    }
+}
