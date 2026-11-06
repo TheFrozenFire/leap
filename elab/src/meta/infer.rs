@@ -428,7 +428,7 @@ impl Meta {
             _ => LB3::Undef,
         }
     }
-    pub(crate) fn is_proof_quick_app(&mut self, f: Expr, n: u32) -> LB3 {
+    fn is_proof_quick_app(&mut self, f: Expr, n: u32) -> LB3 {
         match self.st.get(f) {
             E::Const(..) | E::FVar(_) | E::MVar(_) => match self.quick_head_type(f) {
                 Some((t, s2)) => self.is_arrow_proposition(t, n, &s2).unwrap_or(LB3::Undef),

@@ -803,7 +803,7 @@ impl Meta {
                 self.mvars[gm as usize].instance_typed = true;
             }
             let i0 = if self.trace_tc { crate::instr::count() } else { 0 };
-            let ok = self.nbe_is_def_eq(body, ity);
+            let ok = self.is_def_eq(body, ity);
             if self.trace_tc {
                 let di = crate::instr::count() - i0;
                 eprintln!("TC   [{}K] {} =?= {} : {:?}", di / 1000, crate::pp::pp(self, body, 6), crate::pp::pp(self, ity, 6), ok);

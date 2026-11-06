@@ -539,7 +539,7 @@ impl Meta {
 
     // Delta.
 
-    pub(crate) fn is_proj_inst(&self, n: Name) -> bool {
+    fn is_proj_inst(&self, n: Name) -> bool {
         self.info.projections.get(&n).is_some_and(|p| p.from_class)
     }
 
@@ -634,7 +634,7 @@ impl Meta {
     }
 
     /// The `_sunfold` auxiliary definition of `c`, if any.
-    pub(crate) fn smart_unfolding(&mut self, c: Name) -> Option<Name> {
+    fn smart_unfolding(&mut self, c: Name) -> Option<Name> {
         if let Some(&r) = self.caches.sunfold.get(&c) {
             return r;
         }
