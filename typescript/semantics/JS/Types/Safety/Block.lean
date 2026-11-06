@@ -272,9 +272,23 @@ theorem BindingAt.outer_rec {s : State} {env n l : EnvLoc} {x : String} {b : Bin
     (hu : r.unmodelled = []) (ho : r.outer = some env) : BindingAt s n x l b :=
   ⟨.outer hn (by simp [hx]) (by simp [hu]) ho h.1, h.2⟩
 
+theorem fresh_arguments {Γ : Ctx} {decls : List (String × VarTy)}
+    (h : Γ.fresh (decls.map (·.1)) = true) : decls.lookup "arguments" = none := by
+  unfold Ctx.fresh at h
+  have h2 := List.all_eq_true.mp ((Bool.and_eq_true _ _).mp h).2
+  apply List.lookup_eq_none_iff.mpr
+  intro p hp
+  have := ((Bool.and_eq_true _ _).mp (h2 p.1 (List.mem_map_of_mem hp))).2
+  rw [bne_iff_ne] at this ⊢
+  exact fun he => this he.symm
+
 theorem Ctx.WF.extend {Γ : Ctx} {decls : List (String × VarTy)} (h : Γ.WF)
-    (hd : decls.all (Γ.wf ·.2.ty) = true) : (Γ.extend decls).WF := by
-  refine ⟨fun x vt hx => ?_, h.2⟩
+    (hd : decls.all (Γ.wf ·.2.ty) = true) (hfa : decls.lookup "arguments" = none) :
+    (Γ.extend decls).WF := by
+  refine ⟨fun x vt hx => ?_, h.2.1, ?_⟩
+  rotate_left
+  · simp only [Ctx.extend, Ctx.lookup, List.lookup_append]
+    rw [hfa, Option.none_or]; exact h.2.2
   simp only [Ctx.extend, Ctx.lookup, List.lookup_append] at hx
   cases hl : decls.lookup x with
   | none => rw [hl, Option.none_or] at hx; exact h.1 x vt hx

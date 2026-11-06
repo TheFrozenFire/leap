@@ -150,8 +150,10 @@ def closureKindOf : FunctionKind → ClosureKind
 /-- A substitution of closed types. -/
 def Closed (σ : List (String × Ty)) : Prop := ∀ p ∈ σ, p.2.freeVars = []
 
-/-- A context's variable and receiver types mention only its type parameters. -/
-def Ctx.WF (Γ : Ctx) : Prop := (∀ x vt, Γ.lookup x = some vt → Γ.wf vt.ty = true) ∧ Γ.wf Γ.this = true
+/-- A context's variable and receiver types mention only its type parameters, and it does not
+bind `arguments`, which a function's own environment binds. -/
+def Ctx.WF (Γ : Ctx) : Prop :=
+  (∀ x vt, Γ.lookup x = some vt → Γ.wf vt.ty = true) ∧ Γ.wf Γ.this = true ∧ Γ.lookup "arguments" = none
 
 /-- A closure has a function type: its code is typed in a well-formed context its captured
 environment matches, under a substitution of closed types for the context's type parameters, and

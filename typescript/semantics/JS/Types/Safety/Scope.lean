@@ -182,7 +182,7 @@ theorem safe_block {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
     simp [blockRec, lookup_declared, hvt]
   have ho := safe_stmts (n := k) ihe ihs (Nat.le_succ k) hfo hbody hc hd
     ⟨ht.tvars, hen.ok, ht.library.step hen, FlowOK.enter ht.store hfresh ht.flow rfl rfl, ht.closed,
-      hen.closures ht.closures, ht.wf.extend hdw⟩
+      hen.closures ht.closures, ht.wf.extend hdw (fresh_arguments hfresh)⟩
   generalize run (evalStmts k s.envs.size body) (s.pushEnv (blockRec env decls)) = r at ho ⊢
   rcases r with ⟨res, s₃⟩
   cases res with

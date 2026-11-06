@@ -359,7 +359,7 @@ inductive HasFunction : Ctx → Function → Ty → Prop
         (Function.mk name params restPat body kind).summary.innerAssigned →
       BindsParams Γ' (some (entryFlow (pdecls.map (·.1)))) params ps Φp →
       BindsRest Γ' Φp restPat rest Φr →
-      HasScope Γ' Φr body Φend J →
+      HasScope Γ' Φr body Φend [] →
       (Φend.isSome → sub .undefined res = true) →
       (Function.mk name params restPat body kind).summary.closure.innerAssigned.all
         (fun y => (Γ.lookup y).all (·.mutable)) = true →

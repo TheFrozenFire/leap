@@ -759,7 +759,9 @@ def checkFunction (Γ : Ctx) (f : Function) (F : Ty) (p : Path) : CheckM (PLift 
     let ⟨hw⟩ ← need (pdecls.all (Γ'.wf ·.2.ty) = true) p "a parameter type mentions type parameters not in scope"
     let ⟨Φp, hp⟩ ← bindParams Γ' (some (entryFlow (pdecls.map (·.1)))) params ps (p ++ [1]) 0
     let ⟨Φr, hrest⟩ ← bindRest Γ' Φp restPat rest (p ++ [2])
-    let ⟨⟨Φend, _⟩, hb⟩ ← checkScope Γ' Φr body (p ++ [3])
+    let ⟨⟨Φend, J⟩, hb⟩ ← checkScope Γ' Φr body (p ++ [3])
+    let ⟨hJ⟩ ← need (J = []) p "a break or continue leaves the function"
+    have hb : HasScope Γ' Φr body Φend [] := hJ ▸ hb
     let ⟨he⟩ ← need (Φend.isSome → sub .undefined res = true) p
       s!"the end of the function body is reachable, and the result type '{res}' does not accept undefined"
     let ⟨ha⟩ ← need ((Function.mk name params restPat body kind).summary.closure.innerAssigned.all
