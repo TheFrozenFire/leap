@@ -625,4 +625,135 @@ theorem safe_forOfBody {k : Nat} (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) {�
     rw [run_pure]
     exact ⟨W, hst', (show EnvMatches W s' env Γ σ (some Φh) from ht'.flow).join_left _ hst'.ok⟩
 
+/-! ## The statement -/
+
+theorem evalLabeled_forOf {k : Nat} {env : EnvLoc} {L : List String} {kd : DeclKind} {target : Pattern}
+    {iter : Expr} {body : Stmt} (hk : kd = .let ∨ kd = .const) :
+    evalLabeled (k + 1) env L (.forOf (some kd) target iter body) = (do
+      let tdz ← allocEnv { outer := some env }
+      for x in target.boundNames do declare tdz x true none
+      let v ← evalExpr k tdz iter
+      let r ← getIterator (callFunction k) v
+      evalForOf k env L (some kd) target r body) := by
+  rcases hk with rfl | rfl <;> simp only [evalLabeled] <;> rfl
+
+theorem Ty.restElem_of_iterElem {t u : Ty} (h : t.iterElem = some u) : t.restElem 0 ≠ none := by
+  cases t with
+  | lit l => cases l <;> simp_all [Ty.iterElem, Ty.restElem]
+  | _ => simp_all [Ty.iterElem, Ty.restElem]
+
+/-- `for`-`of` loops with `let` or `const` targets of names of the fragment are safe with fuel
+`k + 1`. -/
+theorem safe_forOfStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
+    (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
+    {L : List String} {kd : DeclKind} {target : Pattern} {iter : Expr} {body : Stmt} {Φ' : Fl} {J : Jumps}
+    {W : StoreTy} {s : State} {env : EnvLoc} (hp : target.isNames = true) (hPi : FragmentExpr iter)
+    (hQ : FragmentStmt body) (hd : HasStmt Γ (some Φ) L (.forOf (some kd) target iter body) Φ' J)
+    (hc : Γ.Covers (Stmt.forOf (some kd) target iter body).summary) (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Stmt.forOf (some kd) target iter body).summary [] (StmtR env Γ σ Φ' J)
+      (run (evalLabeled (k + 1) env L (.forOf (some kd) target iter body)) s) := by
+  cases hd with
+  | forOf hk hn hmut hfresh hwfd hde hu hle₀ hbp hdb hle₁ hle₂ =>
+  rename_i src t f u Φh decls Φb Φe J₀
+  have hS' : (Stmt.forOf (some kd) target iter body).summary = target.summary ++ iter.summary ++ body.summary := by
+    simp only [Stmt.summary]
+  have hiS : (∀ x ∈ iter.summary.assigned, x ∈ (Stmt.forOf (some kd) target iter body).summary.assigned) ∧
+      (iter.summary.calls = true → (Stmt.forOf (some kd) target iter body).summary.calls = true) :=
+    ⟨fun x hx => by rw [hS']; simp [hx], fun h => by rw [hS']; simp [h]⟩
+  have hci : Γ.Covers iter.summary := fun y hy => hc y (by rw [hS']; simp [hy])
+  have hbn : target.boundNames = decls.map (·.1) := by rw [boundNames_isNames hp, hn]
+  have hnd := fresh_nodup hfresh
+  -- the head's record, with the loop's names in their temporal dead zone
+  let rt : EnvRec := { outer := some env, vars := declared (target.boundNames.map (·, true)) }
+  obtain ⟨e₀, he₀⟩ := ht.env
+  have hwft : Logic.EnvWF s s.envs.size rt := by
+    refine ⟨fun o ho => by cases ho; exact Logic.lt_of_env? he₀, fun xb hxb v hv => ?_, fun _ h => by cases h⟩
+    simp only [rt, declared, List.map_map, List.mem_map] at hxb
+    obtain ⟨y, _, rfl⟩ := hxb
+    simp at hv
+  have hok : StoreOK (W.withEnv s.envs.size [] []) (s.pushEnv rt) :=
+    ht.store.pushEnv (by simp) (fun _ _ h => by cases h) hwft
+  have hen : Step W s (W.withEnv s.envs.size [] []) (s.pushEnv rt) env {} [] :=
+    Step.call_entry ht.store (Grows.refl s) (fun l o c ho hk => ⟨o, ho, hk⟩) hok
+  have hrt : ∀ x, (Γ.lookup x).isSome = true → rt.vars.lookup x = none := by
+    intro x hx
+    apply Logic.lookup_none_of_not_mem
+    have hxd := fresh_lookup hfresh hx
+    intro hm
+    have hm' : x ∈ decls.map (·.1) := by
+      rw [← hbn]; simpa [rt, declared, List.map_map, Function.comp_def] using hm
+    obtain ⟨⟨y', vt⟩, hm2, rfl⟩ := List.mem_map.mp hm'
+    have := List.lookup_eq_none_iff.mp hxd _ hm2
+    simp at this
+  have hthis : ∃ v, ThisIs (s.pushEnv rt) s.envs.size v ∧
+      ValueHasType (W.withEnv s.envs.size [] []) v (Γ.this.subst σ) := by
+    obtain ⟨v, hv, hvt⟩ := ht.flow.this
+    exact ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv),
+      ValueHasType.mono (ht.store.withEnv_ext [] []) _ hvt⟩
+  have hflowT : FlowOK (W.withEnv s.envs.size [] []) (s.pushEnv rt) s.envs.size Γ σ Φ := by
+    have h₂ := FlowOK.pushEnv (r := rt) (bs := []) (sh := []) ht.store ht.flow
+    have := FlowOK.enter_rec (env := env) (Φ := Φ) (Ψ := Φ) (decls := []) (by simp [Ctx.fresh]) h₂.vars h₂.scope
+      h₂.types h₂.bounds pushEnv_env?_new rfl rfl (fun x _ hx => hrt x hx) (fun x vt h => by cases h)
+      (by simp [StoreTy.withEnv, blockTy]) (by simp [StoreTy.withEnv, blockShared]) rfl rfl hthis
+    rwa [Ctx.extend_nil] at this
+  have htT : Typed (W.withEnv s.envs.size [] []) (s.pushEnv rt) s.envs.size Γ σ Φ :=
+    ⟨ht.tvars, hok, ht.library.step hen, hflowT, ht.closed, hen.closures ht.closures, ht.wf⟩
+  let r₀ : EnvRec := { outer := some env }
+  let rd : EnvRec := { r₀ with vars := r₀.vars ++ declared (target.boundNames.map (·, true)) }
+  have hstate : ({ s.pushEnv r₀ with envs := (s.pushEnv r₀).envs.set! s.envs.size rd } : State) = s.pushEnv rt := by
+    simp [rd, rt, r₀, Logic.push_setIfInBounds]
+  rw [evalLabeled_forOf hk, run_bind, Logic.run_allocEnv]
+  dsimp only
+  rw [run_bind, run_declare_names (m := true) _ _ r₀ pushEnv_env?_new (fun x _ => rfl) (hbn ▸ hnd), hstate]
+  dsimp only
+  have hSS : ∀ (S : Summary), (∀ x ∈ (S ++ S).assigned, x ∈ S.assigned) ∧ ((S ++ S).calls = true → S.calls = true) :=
+    fun S => ⟨fun x hx => by rw [Summary.append_assigned, List.mem_append] at hx; rcases hx with h | h <;> exact h,
+      fun h => by rw [Summary.append_calls, Bool.or_eq_true] at h; rcases h with h | h <;> exact h⟩
+  -- the iterable, in the head's record
+  refine Out.bindFrom ((Out.scope ht.store ht.env hen pushEnv_env?_new rfl (Step.refl hok _ {} [])
+      (ihe k (Nat.le_refl k) hPi hde hci htT)).mono (fun x hx => hiS.1 x (by simpa using hx))
+      (fun h => hiS.2 (by simpa using h)) (fun _ h => h) (fun _ _ _ _ h => h))
+    (fun W₂ v s₂ hstb ⟨hin₂, hst₂, _, hvt, hfv⟩ => ?_) (fun _ h => h) (fun h => h)
+  have hs₂ := hstb.ok
+  -- leaving the head's record
+  have hflow₂ : FlowOK W₂ s₂ env Γ σ Φh := by
+    obtain ⟨rn, hrn, ho, hthis', _, hmut', _⟩ := hin₂.preserves.envs _ rt pushEnv_env?_new
+    have hnames : ∀ x, (Γ.lookup x).isSome = true → rn.vars.lookup x = none := by
+      intro x hx
+      have := hmut' x
+      rw [hrt x hx, Option.map_none] at this
+      cases h : rn.vars.lookup x with
+      | none => rfl
+      | some _ => rw [h] at this; cases this
+    obtain ⟨Ψ, hΨ, hfΨ⟩ := (hfv.val hst₂.ok).some_of
+    have hx := FlowOK.exit (decls := []) hrn ho hthis' hnames (by simp [Ctx.fresh])
+      (by rw [Ctx.extend_nil]; exact hfΨ) ht.flow ht.store hstb.preserves hstb.ext hstb.newEnvs
+    have hx' : FlowOK W₂ s₂ env Γ σ Ψ := hx.congr
+      (by simp [Flow.drop, Flow.forget]; exact (List.filter_eq_self.mpr fun _ _ => rfl).symm)
+      (by simp [Flow.drop, Flow.forget]; exact (List.filter_eq_self.mpr fun _ _ => rfl).symm)
+    rw [hΨ] at hle₀
+    exact EnvMatches.le (show EnvMatches W₂ s₂ env Γ σ (some Ψ) from hx') hs₂ hle₀
+  have hl₂ : LibraryOK W₂ s₂ := ht.library.step hstb
+  have henv₂ : ∃ e, s₂.env? env = some e := by
+    obtain ⟨e', he', _⟩ := hstb.preserves.envs env e₀ he₀
+    exact ⟨e', he'⟩
+  -- the iterator, and the loop from before it
+  cases k with
+  | zero =>
+    rw [run_bind, run_getIterator_zero hs₂ hl₂ hvt (Ty.restElem_of_iterElem hu)]
+    trivial
+  | succ k =>
+  obtain ⟨nf, o, hrunI, hko, hwfo, hit⟩ := OfIter.start hs₂ hl₂ hvt hu k
+  rw [run_bind, hrunI]
+  dsimp only
+  have hsI : Step W₂ s₂ W₂ { s₂ with objs := s₂.objs.push o } env {} [] :=
+    (Grows.push s₂ o).step hs₂ hit.2.1 (ClosuresFrom.push s₂ o hko) env {} []
+  have htI : Typed W₂ { s₂ with objs := s₂.objs.push o } env Γ σ Φh :=
+    ⟨ht.tvars, hsI.ok, hl₂.step hsI, (Grows.push s₂ o).flowOK hflow₂, ht.closed,
+      hsI.closures (hstb.closures ht.closures), ht.wf⟩
+  exact (Out.of_step ht.store ht.env hstb (safe_forOfBody ihs hk hp hn hmut hfresh hwfd hbp hQ hdb hle₁ hle₂ hc hu
+    hs₂ henv₂ hl₂ (hstb.closures ht.closures) (Nat.le_refl _) (k + 1) (Nat.le_refl _)
+    (hsI.mono (fun _ h => by simp at h) (fun h => by simp at h) (fun _ h => h)) hit htI)).mono
+    (hSS _).1 (hSS _).2 (fun _ h => h) (fun _ _ _ _ h => h)
+
 end JS.Types
