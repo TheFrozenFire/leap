@@ -250,16 +250,16 @@ theorem Kept.write {s s' : State} (h : Kept s s') {l : EnvLoc} (hl : l ≠ s.glo
 /-- `let x = e;` or `const x = e;` at the top of a function body: the binding is initialized with
 the value of `e`. -/
 theorem Frame.declIdent {kind : DeclKind} {x : String} {m : Bool} {e : Expr} {rest : List Stmt}
-    (_ : Frame c Γ c.fenv σ) (hk : kind ≠ .var) (hx : Γ.lookup x = some ⟨none, m⟩) (hf : ∀ f, e ≠ .function f)
+    (_ : Frame c Γ c.fenv σ) (hk : kind ≠ .var) (_hx : Γ.lookup x = some ⟨none, m⟩) (hf : ∀ f, e ≠ .function f)
     (hc : ∀ n cl, e ≠ .class n cl)
-    (he : Total (evalExpr · c.fenv e) ⟨fun v σ1 => Frame c Γ c.fenv σ1 ∧ v.Valid σ1 ∧
-      ∀ σ2, Frame c (updateVars Γ x ⟨some v, m⟩) c.fenv σ2 → Kept σ1 σ2 →
+    (he : Total (evalExpr · c.fenv e) ⟨fun v σ1 => ∃ Γ1, Frame c Γ1 c.fenv σ1 ∧ Γ1.lookup x = some ⟨none, m⟩ ∧ v.Valid σ1 ∧
+      ∀ σ2, Frame c (updateVars Γ1 x ⟨some v, m⟩) c.fenv σ2 → Kept σ1 σ2 →
         Total (evalStmts · c.fenv rest) Q.post σ2, Q.throw⟩ σ) :
     Total (evalStmts · c.fenv (.decl kind [(.ident x, some e)] :: rest)) Q.post σ := by
   refine evalStmts_cons (evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk
     (evalNamed_expr hf hc (Total.mono he (fun v σ1 hv => ?_) (fun _ _ h => h))))))
-  obtain ⟨hF1, hv, hk1⟩ := hv
-  refine bindPattern_ident hF1.record hx (evalDecls_nil ?_)
+  obtain ⟨Γ1, hF1, hx1, hv, hk1⟩ := hv
+  refine bindPattern_ident hF1.record hx1 (evalDecls_nil ?_)
   exact hk1 _ (hF1.write (b := ⟨some v, m⟩) fun w hw => by cases hw; exact hv)
     ((Kept.refl σ1).write hF1.fenv_ne_global _ _ _)
 
@@ -473,10 +473,10 @@ def ReturnsNumbers (s : State) (ys : Array Number) (fresh : Loc → Prop) : Post
     Extends s s', fun _ _ => False⟩
 
 /-- A total call with `ReturnsNumbers` has, for all fuel above some bound, exactly this outcome. -/
-theorem Total.returnsNumbers {c : Nat → M Value} {s : State} {ys : Array Number}
-    {fresh : Loc → Prop} (h : Total c (ReturnsNumbers s ys fresh) s) :
+theorem Total.returnsNumbers {c : Nat → M Value} {s s₀ : State} {ys : Array Number}
+    {fresh : Loc → Prop} (h : Total c (ReturnsNumbers s₀ ys fresh) s) :
     ∃ k₀ out s', (∀ k, k₀ ≤ k → run (c k) s = (.ok (.object out), s')) ∧
-      DenseNumbers s' out ys ∧ fresh out ∧ World s' ∧ Extends s s' := by
+      DenseNumbers s' out ys ∧ fresh out ∧ World s' ∧ Extends s₀ s' := by
   obtain ⟨k₀, ⟨r, s'⟩, hk, hq⟩ := h.converges
   rcases r with e | v
   · cases e <;> cases hq

@@ -13,3 +13,10 @@ import JS.Logic.Module
 import JS.Logic.Initial
 import JS.Logic.Fuel
 import JS.Logic.Certified
+import JS.Logic.Assign
+import JS.Logic.Loop
+import JS.Logic.Values
+import JS.Logic.String
+import JS.Logic.Template
+import JS.Logic.Record
+import JS.Logic.Effect
