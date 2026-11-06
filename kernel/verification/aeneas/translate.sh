@@ -12,7 +12,7 @@ mkdir -p "$(dirname "$llbc")"
 
 # The translation covers the sequential semantics of reading and checking an export. These items
 # are the concurrent and process-level shell around it, which Aeneas does not model; they stay
-# opaque and are trusted:
+# opaque and are trusted, under the contract lean/Kernel/Shell.lean states:
 # - main: process entry, thread and exit-status plumbing;
 # - ingest::lines: the reader thread handing blocks of lines to the line consumer in order;
 # - Input::submit and Input::finish: scheduling runs of jobs on worker threads (each run is
