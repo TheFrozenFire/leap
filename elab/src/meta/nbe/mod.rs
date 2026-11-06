@@ -134,6 +134,11 @@ pub struct Arena {
     /// by term and recursive function.
     sunfold_marked: FxHashMap<(Expr, Name), bool>,
     sunfold_contains: FxHashMap<(Expr, Name), bool>,
+    /// The heads of terms (`hview`), direct-mapped, for the declaration: a term's head does not
+    /// depend on the query.
+    term_heads: Vec<(Expr, u32, H)>,
+    /// The declaration's generation, which stamps `term_heads`.
+    decl: u32,
     /// Matcher values with nested `dite` unfolded.
     dite: FxHashMap<Expr, Expr>,
 }
@@ -177,6 +182,7 @@ impl Arena {
     /// Forget the previous declaration's caches.
     pub fn reset(&mut self) {
         self.clear();
+        self.decl += 1;
         self.rhs.clear();
         self.sunfold_marked.clear();
         self.sunfold_contains.clear();
@@ -430,23 +436,24 @@ impl Nbe {
     /// The head of `v` and its number of arguments, as `view` gives them, without making the spine.
     pub(crate) fn hview(&mut self, v: V) -> H {
         if let Some(e) = v.term() {
-            let (mut f, mut n) = (e, 0);
-            while let E::App(g, _) = self.st.get(f) {
-                f = g;
-                n += 1;
+            const BITS: u32 = 14;
+            let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - BITS)) as usize;
+            if self.a.term_heads.is_empty() {
+                self.a.term_heads = vec![(NOT_QUOTED, 0, H::Atom(NOT_QUOTED)); 1 << BITS];
             }
-            return match self.st.get(f) {
-                E::Const(c, us) => H::App(Head::Const(c, us), n),
-                E::FVar(x) => H::App(Head::FVar(x), n),
-                E::MVar(m) => H::App(Head::MVar(m), n),
-                E::Proj(s, i, x) => H::Proj(s, i, V::ex(x), n),
-                E::Lam(..) | E::Pi(..) if n == 0 => H::Bind(e, 0),
-                E::Lam(..) | E::Let(..) => {
+            let (k, d, h) = self.a.term_heads[slot];
+            if k == e && d == self.a.decl {
+                return h;
+            }
+            return match self.hview_term(e) {
+                Some(h) => {
+                    self.a.term_heads[slot] = (e, self.a.decl, h);
+                    h
+                }
+                None => {
                     let w = self.view(v);
                     Self::h_of(&w)
                 }
-                _ if n == 0 => H::Atom(e),
-                _ => H::App(Head::Atom(f), n),
             };
         }
         match self.a.nodes[v.idx()] {
@@ -458,6 +465,24 @@ impl Nbe {
                 self.hview(r)
             }
         }
+    }
+    /// The head of a term, unless its head is a redex.
+    fn hview_term(&self, e: Expr) -> Option<H> {
+        let (mut f, mut n) = (e, 0);
+        while let E::App(g, _) = self.st.get(f) {
+            f = g;
+            n += 1;
+        }
+        Some(match self.st.get(f) {
+            E::Const(c, us) => H::App(Head::Const(c, us), n),
+            E::FVar(x) => H::App(Head::FVar(x), n),
+            E::MVar(m) => H::App(Head::MVar(m), n),
+            E::Proj(s, i, x) => H::Proj(s, i, V::ex(x), n),
+            E::Lam(..) | E::Pi(..) if n == 0 => H::Bind(e, 0),
+            E::Lam(..) | E::Let(..) => return None,
+            _ if n == 0 => H::Atom(e),
+            _ => H::App(Head::Atom(f), n),
+        })
     }
     /// The spine of `v` as `view` gives it.
     pub(crate) fn spine(&mut self, v: V) -> Sp {
