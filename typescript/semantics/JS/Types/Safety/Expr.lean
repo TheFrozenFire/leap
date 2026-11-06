@@ -151,6 +151,220 @@ theorem safe_this (ht : Typed W s env Γ σ Φ) :
   rw [run_resolveThis ht.store hv]
   exact Out.pure ht.store (.of_flow (hv.valid ht.store) hty ht.flow)
 
+theorem nonNullish_subst {v : Value} {t : Ty} (hv : ValueHasType W v (t.subst σ))
+    (hu : v ≠ .undefined) (hn : v ≠ .null) : ValueHasType W v (t.nonNullish.subst σ) := by
+  obtain ⟨m, hm, hmv⟩ := (ValueHasType.subst_members_iff W v σ t).mp hv
+  unfold Ty.nonNullish
+  refine ValueHasType.subst_ofMembers_iff.mpr ⟨m, List.mem_filter.mpr ⟨hm, ?_⟩, hmv⟩
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq]
+  constructor
+  · rintro rfl; exact hu (by simpa [ValueHasType] using hmv)
+  · rintro rfl; exact hn (by simpa [ValueHasType] using hmv)
+
+theorem run_getObj {l : Loc} {o : Obj} (ho : s.obj? l = some o) : run (getObj l) s = (.ok o, s) := by
+  simp [getObj, run_bind, Logic.run_get, ho]
+
+theorem Value.Valid.obj? {v : Value} {l : Loc} (hv : v.Valid s) (h : v = .object l) :
+    ∃ o, s.obj? l = some o := by
+  subst h
+  have hl : l < s.objs.size := hv
+  exact ⟨s.objs[l], by simp [State.obj?, hl]⟩
+
+theorem run_isCallable {v : Value} (hv : v.Valid s) : ∃ b, run (isCallable v) s = (.ok b, s) := by
+  cases v with
+  | object l =>
+    obtain ⟨o, ho⟩ := Value.Valid.obj? (v := .object l) hv rfl
+    simp only [isCallable, run_bind, run_getObj ho]
+    split <;> exact ⟨_, rfl⟩
+  | _ => exact ⟨false, rfl⟩
+
+theorem safe_seq (ih : ExprSafe k) {a b : Expr} {sa t : Ty} {at' af bt bf : Fl}
+    (ha : HasType Γ (some Φ) a sa at' af) (hb : HasType Γ (Fl.val at' af) b t bt bf)
+    (hc : Γ.Covers (Expr.seq a b).summary) (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.seq a b).summary [] (ExprR env Γ σ t bt bf)
+      (run (evalExpr (k + 1) env (.seq a b)) s) := by
+  simp only [evalExpr]
+  simp only [Expr.summary] at hc ⊢
+  refine Out.bind_into ht.store ht.env (ih ha hc.left ht) (fun W₁ v s₁ hst ⟨_, _, hf⟩ => ?_)
+    (fun _ h => h) (fun h => h)
+  obtain ⟨Φ₁, heq, hf₁⟩ := (hf.val hst.ok).some_of
+  rw [heq] at hb
+  exact ih hb hc.right (ht.next hst hf₁)
+
+theorem safe_numeric (ih : ExprSafe k) {op : UnaryOp} {e : Expr} {τ : Ty} {t f : Fl}
+    (hop : op = .neg ∨ op = .plus ∨ op = .bitNot) (he : HasType Γ (some Φ) e τ t f)
+    (hsub : sub τ .number = true) (hc : Γ.Covers (Expr.unary op e).summary)
+    (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.unary op e).summary [] (ExprR env Γ σ .number (Fl.val t f) (Fl.val t f))
+      (run (evalExpr (k + 1) env (.unary op e)) s) := by
+  simp only [evalExpr]
+  simp only [Expr.summary] at hc ⊢
+  refine Out.bind_into (sm₂ := {}) ht.store ht.env (ih he hc ht)
+    (fun W₁ v s₁ hst ⟨_, hty, hf⟩ => ?_) (by simp) (by simp)
+  have hnum := hty.of_subtype (sub_subst σ _ _ hsub)
+  rw [Ty.subst_number] at hnum
+  obtain ⟨n, rfl⟩ := hnum
+  have hR := ExprR.of_val (τ := .number) (σ := σ) (env := env) (Γ := Γ) (v := .number n) trivial
+    (by rw [Ty.subst_number]; exact ⟨_, rfl⟩) (hf.val hst.ok)
+  rcases hop with rfl | rfl | rfl <;> simp only [unaryOp, toNumber, run_bind, run_pure]
+  · exact Out.pure hst.ok (.of_val trivial (by rw [Ty.subst_number]; exact ⟨_, rfl⟩) (hf.val hst.ok))
+  · exact Out.pure hst.ok hR
+  · exact Out.pure hst.ok (.of_val trivial (by rw [Ty.subst_number]; exact ⟨_, rfl⟩) (hf.val hst.ok))
+
+theorem safe_not (ih : ExprSafe k) {e : Expr} {τ : Ty} {t f : Fl}
+    (he : HasType Γ (some Φ) e τ t f) (hc : Γ.Covers (Expr.unary .not e).summary)
+    (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.unary .not e).summary [] (ExprR env Γ σ .boolean f t)
+      (run (evalExpr (k + 1) env (.unary .not e)) s) := by
+  simp only [evalExpr]
+  simp only [Expr.summary] at hc ⊢
+  refine Out.bind_into (sm₂ := {}) ht.store ht.env (ih he hc ht)
+    (fun W₁ v s₁ hst ⟨_, _, hf⟩ => ?_) (by simp) (by simp)
+  simp only [unaryOp, run_pure]
+  refine Out.pure hst.ok ⟨trivial, by rw [Ty.subst_boolean]; exact ⟨_, rfl⟩, ?_⟩
+  cases hb : toBoolean v <;> simp_all [toBoolean]
+
+theorem safe_void (ih : ExprSafe k) {e : Expr} {τ : Ty} {t f : Fl}
+    (he : HasType Γ (some Φ) e τ t f) (hc : Γ.Covers (Expr.unary .void e).summary)
+    (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.unary .void e).summary [] (ExprR env Γ σ .undefined (Fl.val t f) (Fl.val t f))
+      (run (evalExpr (k + 1) env (.unary .void e)) s) := by
+  simp only [evalExpr]
+  simp only [Expr.summary] at hc ⊢
+  refine Out.bind_into (sm₂ := {}) ht.store ht.env (ih he hc ht)
+    (fun W₁ v s₁ hst ⟨_, _, hf⟩ => ?_) (by simp) (by simp)
+  simp only [unaryOp, run_pure]
+  exact Out.pure hst.ok (.of_val trivial (by rw [Ty.subst_undefined]; rfl) (hf.val hst.ok))
+
+theorem safe_typeof (ih : ExprSafe k) {e : Expr} {τ : Ty} {t f : Fl}
+    (he : HasType Γ (some Φ) e τ t f) (hc : Γ.Covers (Expr.unary .typeof e).summary)
+    (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.unary .typeof e).summary [] (ExprR env Γ σ .string (Fl.val t f) (Fl.val t f))
+      (run (evalExpr (k + 1) env (.unary .typeof e)) s) := by
+  simp only [evalExpr]
+  simp only [Expr.summary] at hc ⊢
+  refine Out.bind_into (sm₂ := {}) ht.store ht.env (ih he hc ht)
+    (fun W₁ v s₁ hst ⟨hv, _, hf⟩ => ?_) (by simp) (by simp)
+  obtain ⟨b, hb⟩ := run_isCallable (s := s₁) hv
+  simp only [unaryOp, typeOf, run_bind, hb, run_pure]
+  exact Out.pure hst.ok (.of_val trivial (by rw [Ty.subst_string]; exact ⟨_, rfl⟩) (hf.val hst.ok))
+
+theorem safe_cond (ih : ExprSafe k) {c a b : Expr} {sc t u : Ty} {ct cf at' af bt bf : Fl}
+    (hdc : HasType Γ (some Φ) c sc ct cf) (hda : HasType Γ ct a t at' af)
+    (hdb : HasType Γ cf b u bt bf) (hc : Γ.Covers (Expr.cond c a b).summary)
+    (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.cond c a b).summary []
+      (ExprR env Γ σ (Ty.join t u) (Fl.join at' bt) (Fl.join af bf))
+      (run (evalExpr (k + 1) env (.cond c a b)) s) := by
+  simp only [evalExpr]
+  simp only [Expr.summary] at hc ⊢
+  refine Out.bind_into (sm₂ := a.summary ++ b.summary) ht.store ht.env (ih hdc hc.left.left ht)
+    (fun W₁ v s₁ hst ⟨_, _, hf⟩ => ?_)
+    (fun x hx => by
+      simp only [Summary.append_assigned, List.mem_append] at hx ⊢
+      rcases hx with h | h | h <;> simp [h])
+    (fun h => by
+      simp only [Summary.append_calls, Bool.or_eq_true] at h ⊢
+      rcases h with h | h | h <;> simp [h])
+  cases hb : toBoolean v
+  · simp only [hb, Bool.false_eq_true, ↓reduceIte] at hf ⊢
+    obtain ⟨Φ₁, rfl, hf₁⟩ := hf.some_of
+    refine (ih hdb hc.right (ht.next hst hf₁)).mono (fun _ hx => List.mem_append_right _ hx)
+      (fun h => by simp [h]) (fun _ h => h) ?_
+    intro W₂ v₂ s₂ hst₂ ⟨hv₂, hty₂, hf₂⟩
+    refine ⟨hv₂, ValueHasType.subst_join_iff.mpr (.inr hty₂), ?_⟩
+    split
+    · rename_i h; simp only [h, ↓reduceIte] at hf₂; exact hf₂.join_right _ hst₂.ok
+    · rename_i h; simp only [h, Bool.false_eq_true, ↓reduceIte] at hf₂; exact hf₂.join_right _ hst₂.ok
+  · simp only [hb, ↓reduceIte] at hf ⊢
+    obtain ⟨Φ₁, rfl, hf₁⟩ := hf.some_of
+    refine (ih hda hc.left.right (ht.next hst hf₁)).mono (fun _ hx => List.mem_append_left _ hx)
+      (fun h => by simp [h]) (fun _ h => h) ?_
+    intro W₂ v₂ s₂ hst₂ ⟨hv₂, hty₂, hf₂⟩
+    refine ⟨hv₂, ValueHasType.subst_join_iff.mpr (.inl hty₂), ?_⟩
+    split
+    · rename_i h; simp only [h, ↓reduceIte] at hf₂; exact hf₂.join_left _ hst₂.ok
+    · rename_i h; simp only [h, Bool.false_eq_true, ↓reduceIte] at hf₂; exact hf₂.join_left _ hst₂.ok
+
+theorem safe_and (ih : ExprSafe k) {a b : Expr} {sa t : Ty} {at' af bt bf : Fl}
+    (hda : HasType Γ (some Φ) a sa at' af) (hdb : HasType Γ at' b t bt bf)
+    (hc : Γ.Covers (Expr.logical .and a b).summary) (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.logical .and a b).summary []
+      (ExprR env Γ σ (Ty.join (sa.narrowTruthy false) t) bt (Fl.join af bf))
+      (run (evalExpr (k + 1) env (.logical .and a b)) s) := by
+  simp only [evalExpr]
+  simp only [Expr.summary] at hc ⊢
+  refine Out.bind_into (sm₂ := b.summary) ht.store ht.env (ih hda hc.left ht)
+    (fun W₁ v s₁ hst ⟨hv, hty, hf⟩ => ?_) (fun _ h => h) (fun h => h)
+  cases hb : toBoolean v
+  · simp only [hb, Bool.false_eq_true, ↓reduceIte] at hf ⊢
+    refine Out.pure hst.ok ⟨hv, ValueHasType.subst_join_iff.mpr (.inl (hty.narrowTruthy_subst hb)), ?_⟩
+    simp only [hb, Bool.false_eq_true, ↓reduceIte]
+    exact hf.join_left _ hst.ok
+  · simp only [hb, ↓reduceIte] at hf ⊢
+    obtain ⟨Φ₁, rfl, hf₁⟩ := hf.some_of
+    refine (ih hdb hc.right (ht.next hst hf₁)).mono (fun _ h => h) (fun h => h) (fun _ h => h) ?_
+    intro W₂ v₂ s₂ hst₂ ⟨hv₂, hty₂, hf₂⟩
+    refine ⟨hv₂, ValueHasType.subst_join_iff.mpr (.inr hty₂), ?_⟩
+    split
+    · rename_i h; simp only [h, ↓reduceIte] at hf₂; exact hf₂
+    · rename_i h; simp only [h, Bool.false_eq_true, ↓reduceIte] at hf₂; exact hf₂.join_right _ hst₂.ok
+
+theorem safe_or (ih : ExprSafe k) {a b : Expr} {sa t : Ty} {at' af bt bf : Fl}
+    (hda : HasType Γ (some Φ) a sa at' af) (hdb : HasType Γ af b t bt bf)
+    (hc : Γ.Covers (Expr.logical .or a b).summary) (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.logical .or a b).summary []
+      (ExprR env Γ σ (Ty.join (sa.narrowTruthy true) t) (Fl.join at' bt) bf)
+      (run (evalExpr (k + 1) env (.logical .or a b)) s) := by
+  simp only [evalExpr]
+  simp only [Expr.summary] at hc ⊢
+  refine Out.bind_into (sm₂ := b.summary) ht.store ht.env (ih hda hc.left ht)
+    (fun W₁ v s₁ hst ⟨hv, hty, hf⟩ => ?_) (fun _ h => h) (fun h => h)
+  cases hb : toBoolean v
+  · simp only [hb, Bool.false_eq_true, ↓reduceIte] at hf ⊢
+    obtain ⟨Φ₁, rfl, hf₁⟩ := hf.some_of
+    refine (ih hdb hc.right (ht.next hst hf₁)).mono (fun _ h => h) (fun h => h) (fun _ h => h) ?_
+    intro W₂ v₂ s₂ hst₂ ⟨hv₂, hty₂, hf₂⟩
+    refine ⟨hv₂, ValueHasType.subst_join_iff.mpr (.inr hty₂), ?_⟩
+    split
+    · rename_i h; simp only [h, ↓reduceIte] at hf₂; exact hf₂.join_right _ hst₂.ok
+    · rename_i h; simp only [h, Bool.false_eq_true, ↓reduceIte] at hf₂; exact hf₂
+  · simp only [hb, ↓reduceIte] at hf ⊢
+    refine Out.pure hst.ok ⟨hv, ValueHasType.subst_join_iff.mpr (.inl (hty.narrowTruthy_subst hb)), ?_⟩
+    simp only [hb, ↓reduceIte]
+    exact hf.join_left _ hst.ok
+
+theorem safe_nullish (ih : ExprSafe k) {a b : Expr} {sa t : Ty} {at' af bt bf : Fl}
+    (hda : HasType Γ (some Φ) a sa at' af) (hdb : HasType Γ (Fl.val at' af) b t bt bf)
+    (hc : Γ.Covers (Expr.logical .nullish a b).summary) (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.logical .nullish a b).summary []
+      (ExprR env Γ σ (Ty.join sa.nonNullish t) (Fl.join (Fl.val at' af) (Fl.val bt bf))
+        (Fl.join (Fl.val at' af) (Fl.val bt bf)))
+      (run (evalExpr (k + 1) env (.logical .nullish a b)) s) := by
+  simp only [evalExpr]
+  simp only [Expr.summary] at hc ⊢
+  refine Out.bind_into (sm₂ := b.summary) ht.store ht.env (ih hda hc.left ht)
+    (fun W₁ v s₁ hst ⟨hv, hty, hf⟩ => ?_) (fun _ h => h) (fun h => h)
+  have hval := hf.val hst.ok
+  have nullish : Out W₁ s₁ env b.summary []
+      (ExprR env Γ σ (Ty.join sa.nonNullish t) (Fl.join (Fl.val at' af) (Fl.val bt bf))
+        (Fl.join (Fl.val at' af) (Fl.val bt bf))) (run (evalExpr k env b) s₁) := by
+    obtain ⟨Φ₁, heq, hf₁⟩ := hval.some_of
+    rw [heq] at hdb
+    refine (ih hdb hc.right (ht.next hst hf₁)).mono (fun _ h => h) (fun h => h) (fun _ h => h) ?_
+    intro W₂ v₂ s₂ hst₂ ⟨hv₂, hty₂, hf₂⟩
+    refine .of_val hv₂ (ValueHasType.subst_join_iff.mpr (.inr hty₂)) ?_
+    exact (hf₂.val hst₂.ok).join_right _ hst₂.ok
+  have other (hu : v ≠ .undefined) (hn : v ≠ .null) : Out W₁ s₁ env b.summary []
+      (ExprR env Γ σ (Ty.join sa.nonNullish t) (Fl.join (Fl.val at' af) (Fl.val bt bf))
+        (Fl.join (Fl.val at' af) (Fl.val bt bf))) (run (pure v : M Value) s₁) :=
+    Out.pure hst.ok (.of_val hv (ValueHasType.subst_join_iff.mpr
+      (.inl (nonNullish_subst hty hu hn))) (hval.join_left _ hst.ok))
+  cases v with
+  | undefined => exact nullish
+  | null => exact nullish
+  | _ => exact other (by simp) (by simp)
+
 end cases
 
 end JS.Types
