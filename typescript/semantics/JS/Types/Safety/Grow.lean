@@ -92,8 +92,8 @@ theorem Grows.envMatches {W : StoreTy} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Fl}
 
 theorem Grows.closureHasType {W : StoreTy} {c : Closure} {F : Ty} (h : ClosureHasType W s c F) :
     ClosureHasType W s' c F := by
-  obtain ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, he, hsh⟩ := h
-  exact ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, hg.envMatches he,
+  obtain ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, hcl, he, hsh⟩ := h
+  exact ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, hcl, hg.envMatches he,
     fun y hy l bs t hr => hsh y hy l bs t (hg.resolves_back hr)⟩
 
 theorem Grows.objOK {W : StoreTy} {o : Obj} {d : ObjTy} (h : ObjOK W s o d) : ObjOK W s' o d := by

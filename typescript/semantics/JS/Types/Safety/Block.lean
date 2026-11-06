@@ -200,9 +200,9 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
     have := h.2
     revert this
     split
-    · intro ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, henv, hsh⟩
+    · intro ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, hcl, henv, hsh⟩
       have henv' : FlowOK W s _ Γc σ (entryFlow []) := henv
-      refine ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, henv'.pushEnv hs, fun y hy l bs' t hr hwl hm => ?_⟩
+      refine ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, hcl, henv'.pushEnv hs, fun y hy l bs' t hr hwl hm => ?_⟩
       have hr0 := (Preserves.pushEnv (W := W) (r := r)).resolves_back hs hr
         (henv'.this.elim fun _ hv => hv.1.exists_env)
       obtain ⟨e, he⟩ := hr0.exists_target

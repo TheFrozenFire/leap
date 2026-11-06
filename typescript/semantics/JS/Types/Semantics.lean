@@ -147,12 +147,15 @@ def closureKindOf : FunctionKind → ClosureKind
   | .method => .method
   | _ => .normal
 
+/-- A substitution of closed types. -/
+def Closed (σ : List (String × Ty)) : Prop := ∀ p ∈ σ, p.2.freeVars = []
+
 /-- A closure has a function type: its code is typed in a context its captured environment
-matches, under a substitution for the context's type parameters, and the bindings it may assign
-are shared. -/
+matches, under a substitution of closed types for the context's type parameters, and the bindings
+it may assign are shared. -/
 def ClosureHasType (W : StoreTy) (s : State) (c : Closure) (F : Ty) : Prop :=
   ∃ f Γc F₀ σ, c.code = .function f ∧ c.kind = closureKindOf f.kind ∧ HasFunction Γc f F₀ ∧
-    F₀.subst σ = F ∧ σ.map (·.1) = Γc.tvars ∧
+    F₀.subst σ = F ∧ σ.map (·.1) = Γc.tvars ∧ Closed σ ∧
     EnvMatches W s c.env Γc σ (some (entryFlow [])) ∧
     ∀ y ∈ f.summary.closure.innerAssigned, ∀ l bs t, Resolves s c.env y l → W.envs l = some bs →
       (y, t) ∈ bs → y ∈ W.shared l
@@ -253,32 +256,36 @@ def Unshared (W : StoreTy) (s s' : State) : Prop :=
   ∀ l bs x t e e', W.envs l = some bs → (x, t) ∈ bs → x ∉ W.shared l → s.env? l = some e →
     s'.env? l = some e' → e'.vars.lookup x = e.vars.lookup x
 
+/-- The store typing grows by new cells only, none of them a built-in function. -/
+def NewCells (W : StoreTy) (s : State) (W' : StoreTy) : Prop :=
+  (∀ l d, W'.objs l = some d → W.objs l = none → s.objs.size ≤ l ∧ ∀ name F, d ≠ .builtin name F) ∧
+  (∀ l bs, W'.envs l = some bs → W.envs l = none → s.envs.size ≤ l)
+
 /-- The outcome of a call of a function of type `fn [] recv ps rest res` (instantiated), from a
 state typed by `W`. -/
 def CallOutcome (W : StoreTy) (s : State) (res : Ty) : Except Abort Value × State → Prop
-  | (.ok v, s') => ∃ W', W ≼ W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧ Unshared W s s' ∧
-      ValueHasType W' v res
-  | (.error (.throw _), s') => ∃ W', W ≼ W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧ Unshared W s s'
+  | (.ok v, s') => ∃ W', W ≼ W' ∧ NewCells W s W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧
+      Unshared W s s' ∧ ValueHasType W' v res ∧ v.Valid s'
+  | (.error (.throw _), s') => ∃ W', W ≼ W' ∧ NewCells W s W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧
+      Unshared W s s'
   | (.error .outOfFuel, _) => True
   | (.error (.unsupported _), _) => False
 
+/-- A call creates no closures: each closure object afterwards was one before. -/
+def KeepsClosures (s : State) : Except Abort Value × State → Prop :=
+  fun (_, s') => ∀ l o c, s'.obj? l = some o → o.kind = .closure c →
+    ∃ o', s.obj? l = some o' ∧ o'.kind = .closure c
+
 /-- The built-in function of the given name behaves as `F` says when called through the
-interpreter, wherever an object holds it, for every argument and receiver of the parameter
-types. -/
+interpreter, wherever an object holds it, for every valid argument and receiver of the parameter
+types, and creates no closures. -/
 def BuiltinOK (name : String) (F : Ty) : Prop :=
   ∀ tps recv ps rest res σ, F = .fn tps recv ps rest res → σ.map (·.1) = tps →
   ∀ W s k l o thisV args, StoreOK W s → s.obj? l = some o → o.kind = .builtin name →
-    ValueHasType W thisV (recv.subst σ) →
-    ArgsHaveTypes W args (ps.map (·.subst σ)) (rest.map (·.subst σ)) →
-    CallOutcome W s (res.subst σ) ((callFunction k (.object l) thisV args).run s)
-
-/-- A function object behaves as its type says when called through the interpreter, for every
-argument and receiver of the parameter types, in every later world. -/
-def CallOK (W : StoreTy) (f : Value) (F : Ty) : Prop :=
-  ∀ tps recv ps rest res σ, F = .fn tps recv ps rest res → σ.map (·.1) = tps →
-  ∀ W' s k thisV args, W ≼ W' → StoreOK W' s → ValueHasType W' thisV (recv.subst σ) →
-    ArgsHaveTypes W' args (ps.map (·.subst σ)) (rest.map (·.subst σ)) →
-    CallOutcome W' s (res.subst σ) ((callFunction k f thisV args).run s)
+    ValueHasType W thisV (recv.subst σ) → thisV.Valid s →
+    ArgsHaveTypes W args (ps.map (·.subst σ)) (rest.map (·.subst σ)) → (∀ a ∈ args, a.Valid s) →
+    CallOutcome W s (res.subst σ) ((callFunction k (.object l) thisV args).run s) ∧
+      KeepsClosures s ((callFunction k (.object l) thisV args).run s)
 
 /-- The library objects of a realm: prototypes whose built-in methods typed code calls, and the
 functions typed code reaches through the global bindings. -/
@@ -322,5 +329,15 @@ def LibraryOK (W : StoreTy) (s : State) : Prop :=
   (∀ l ∈ [s.intrinsics.functionPrototype, s.intrinsics.typeErrorPrototype,
     s.intrinsics.rangeErrorPrototype, s.intrinsics.referenceErrorPrototype,
     s.intrinsics.syntaxErrorPrototype], l < s.objs.size)
+
+/-- A function object behaves as its type says when called through the interpreter, for every
+valid argument and receiver of the parameter types and closed type arguments, in every later
+world whose realm is typed. -/
+def CallOK (W : StoreTy) (f : Value) (F : Ty) : Prop :=
+  ∀ tps recv ps rest res σ, F = .fn tps recv ps rest res → σ.map (·.1) = tps → Closed σ →
+  ∀ W' s k thisV args, W ≼ W' → StoreOK W' s → LibraryOK W' s →
+    ValueHasType W' thisV (recv.subst σ) → thisV.Valid s →
+    ArgsHaveTypes W' args (ps.map (·.subst σ)) (rest.map (·.subst σ)) → (∀ a ∈ args, a.Valid s) →
+    CallOutcome W' s (res.subst σ) ((callFunction k f thisV args).run s)
 
 end JS.Types
