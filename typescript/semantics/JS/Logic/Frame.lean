@@ -263,10 +263,11 @@ theorem Frame.declIdent {kind : DeclKind} {x : String} {m : Bool} {e : Expr} {re
   exact hk1 _ (hF1.write (b := ⟨some v, m⟩) fun w hw => by cases hw; exact hv)
     ((Kept.refl σ1).write hF1.fenv_ne_global _ _ _)
 
-theorem run_allocArray {s : State} (vals : List Value) :
+theorem run_allocArray {s : State} {vals : List Value} (h : vals.length ≤ 2^32 - 1) :
     run (allocArray vals) s =
       (.ok s.objs.size, { s with objs := s.objs.push (denseArray s.intrinsics.arrayPrototype vals) }) := by
-  simp [allocArray, intrinsics, run_bind, run_allocObj, zipIdx_denseProps, denseArray, arrayPrefix]
+  simp [allocArray, intrinsics, run_bind, run_allocObj, zipIdx_denseProps, denseArray, arrayPrefix,
+    show ¬ vals.length > 4294967295 by omega]
 
 /-- An iteration is kept by a write of a binding of another record than the global one. -/
 theorem Iterating.write {s₀ σ : State} {r : IteratorRecord} {l : Loc} {vals : List Value} {i : Nat}
@@ -331,7 +332,9 @@ theorem Frame.declHeadRest {kind : DeclKind} {h t : String} {mh mt : Bool} {e : 
       run_tryCatch, run_initializeBinding hRB hh, hv0, hσC]
     have hRE : σE.env? c.fenv = some R' := by rw [← hσE]; exact hRD
     rw [hlistD (k + 1) k (by lomega)]
-    simp only [run_allocArray, hσE, run_initializeBinding hRE ht, hσF]
+    have hlen : (vals.drop 1).length ≤ 2^32 - 1 := by
+      have := hd.length_le hw; simp; omega
+    simp only [run_allocArray hlen, hσE, run_initializeBinding hRE ht, hσF]
   -- The state after the declaration.
   have hwD : World σD := hw.of_kept hkD hcD
   have hcE : CellsWF σE := by
@@ -384,7 +387,7 @@ theorem Frame.array {elems : List ArrayElem} {Q : Post Value} (_ : Frame c Γ en
         Q.ok (.object σ1.objs.size) σ2, Q.throw⟩ σ) :
     Total (evalExpr · env (.array elems)) Q σ := by
   refine evalExpr_array (Total.mono h (fun vals σ1 ⟨ws, hvals, hF, hws, hlen, hk⟩ => ?_) (fun _ _ h => h))
-  show Q.ok _ _
+  refine ⟨by rw [hvals, List.length_map]; exact hlen, ?_⟩
   rw [hvals, literalArray_some]
   refine hk _ (hF.alloc (ObjWF.denseArray hF.world.arrayPrototype_lt hlen
     fun w hw => (hws w hw).mono (by simp))) (Extends.pushObj _).kept ?_

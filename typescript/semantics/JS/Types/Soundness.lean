@@ -32,6 +32,7 @@ def ExprOutcome (W : StoreTy) (env : EnvLoc) (Γ : Ctx) (σ : List (String × Ty
       EnvMatches W' s' env Γ σ (if toBoolean v then Φt else Φf)
   | (.error (.throw _), s') => ∃ W', W ≼ W' ∧ StoreOK W' s' ∧ EnvMatches W' s' env Γ σ (some Φx)
   | (.error .outOfFuel, _) => True
+  | (.error (.limit _), _) => True
   | (.error (.unsupported _), _) => False
 
 /-- The outcome of a statement: normal completion establishes `Φ'`, a `break` or `continue`
@@ -46,6 +47,7 @@ def StmtOutcome (W : StoreTy) (env : EnvLoc) (Γ : Ctx) (σ : List (String × Ty
   | (.ok (.ret v), s') => ∃ W', W ≼ W' ∧ StoreOK W' s' ∧ ValueHasType W' v (Γ.ret.subst σ)
   | (.error (.throw _), s') => ∃ W', W ≼ W' ∧ StoreOK W' s' ∧ EnvMatches W' s' env Γ σ (some Φx)
   | (.error .outOfFuel, _) => True
+  | (.error (.limit _), _) => True
   | (.error (.unsupported _), _) => False
 
 /-- Typed expressions are safe, for every fuel. -/
@@ -73,6 +75,7 @@ def ModuleOutcome (m : Module) (sig : List (String × Ty)) : Except Abort EnvLoc
       (e, t) ∈ sig → ∃ b v, BindingAt s' menv l menv b ∧ b.value = some v ∧ ValueHasType W v t
   | (.error (.throw _), _) => True
   | (.error .outOfFuel, _) => True
+  | (.error (.limit _), _) => True
   | (.error (.unsupported _), _) => False
 
 /-- A typed module evaluates, from the initial realm, without reaching an unmodelled case, to

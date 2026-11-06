@@ -30,7 +30,7 @@ theorem ArrayView.symbol_none {l : Loc} {t : Ty} (h : ArrayView W s l t) {o : Ob
   · rename_i h; cases h
   apply List.lookup_eq_none_iff.mpr
   intro p hp
-  obtain ⟨⟨i, _, hki⟩, _⟩ := hr p.1 p.2 hp
+  obtain ⟨⟨i, hki⟩, _⟩ := hr p.1 p.2 hp
   simp only [bne_iff_ne, ne_eq]
   intro he
   rw [← he, PropertyKey.ofNat] at hki

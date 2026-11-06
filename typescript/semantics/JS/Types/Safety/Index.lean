@@ -128,7 +128,7 @@ structure ArrayView (W : StoreTy) (s : State) (l : Loc) (t : Ty) : Prop where
   obj : ∃ o len w, s.obj? l = some o ∧ o.kind = .array len w ∧ len < 2^32 ∧
     (∀ i < len, ∃ v, o.props.lookup (.ofNat i) = some (.data v true true true) ∧ ValueHasType W v t) ∧
     o.proto = some s.intrinsics.arrayPrototype ∧ o.unmodelled = [] ∧
-    ∀ k p, (k, p) ∈ o.props → (∃ i, i < 2^32 - 1 ∧ k = .ofNat i) ∧
+    ∀ k p, (k, p) ∈ o.props → (∃ i, k = .ofNat i) ∧
       ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
 
 /-- A value of an array type is an array object whose elements have the element type. -/

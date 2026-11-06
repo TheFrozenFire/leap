@@ -73,6 +73,7 @@ async function evaluate(source) {
   let result;
   if (actual === 'out-of-fuel') result = { category: 'out-of-fuel', reason: '100000 fuel' };
   else if (actual.startsWith('unsupported:')) result = { category: 'unsupported', reason: actual.slice('unsupported:'.length).trim() };
+  else if (actual.startsWith('limit:')) result = { category: 'limit', reason: actual.slice('limit:'.length).trim() };
   else result = { category: actual === expected ? 'pass' : 'mismatch', node: expected, lean: actual };
   cache.set(source, result);
   return result;

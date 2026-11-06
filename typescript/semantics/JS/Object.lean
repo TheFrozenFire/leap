@@ -382,8 +382,13 @@ def ordinaryObjectCreate (proto : Option Loc) : M Loc :=
 def allocOrdinary : M Loc := do
   ordinaryObjectCreate (some (← intrinsics).objectPrototype)
 
+/-- An array of more elements than array indices can address: the model's array representation
+cannot hold it. -/
+def arrayLimit : String := "an array of more than 2^32 - 1 elements"
+
 /-- CreateArrayFromList (§7.3.17). -/
 def allocArray (vals : List Value) : M Loc := do
+  if vals.length > 4294967295 then throw (.limit arrayLimit)
   let props := vals.zipIdx |>.map fun (v, i) => (PropertyKey.ofNat i, Property.data v)
   allocObj { kind := .array vals.length true, props, proto := some (← intrinsics).arrayPrototype }
 

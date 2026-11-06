@@ -31,25 +31,25 @@ theorem denseProps_lookup_ofNat {vals : List Value} (h : vals.length < 2^32 - 1)
   simp [List.getElem?_eq_getElem hi]
 
 /-- The rest of a dense array of values of a type: index keys holding values of the type. -/
-theorem ArrayRest.dense {t : Ty} {vals : List Value} (h : vals.length < 2^32 - 1)
+theorem ArrayRest.dense {t : Ty} {vals : List Value}
     (hv : ∀ v ∈ vals, ValueHasType W v t) :
     ArrayRest W s (denseArray s.intrinsics.arrayPrototype vals) t := by
   refine ⟨rfl, rfl, rfl, fun k p hkp => ?_⟩
   obtain ⟨i, hi, rfl, rfl⟩ := mem_denseProps_inv hkp
-  exact ⟨⟨i, by omega, by simp⟩, vals[i], true, true, true, rfl, hv _ (List.getElem_mem hi)⟩
+  exact ⟨⟨i, by simp⟩, vals[i], true, true, true, rfl, hv _ (List.getElem_mem hi)⟩
 
 /-- A dense array of values of a type is an array of the type. -/
 theorem ObjOK.dense_array {t : Ty} {vals : List Value} (h : vals.length < 2^32 - 1)
     (hv : ∀ v ∈ vals, ValueHasType W v t) :
     ObjOK W s (denseArray s.intrinsics.arrayPrototype vals) (.array t) :=
   ⟨⟨vals.length, rfl, by omega, fun i hi =>
-    ⟨vals[i], denseProps_lookup_ofNat h hi, hv _ (List.getElem_mem hi)⟩⟩, ArrayRest.dense h hv⟩
+    ⟨vals[i], denseProps_lookup_ofNat h hi, hv _ (List.getElem_mem hi)⟩⟩, ArrayRest.dense hv⟩
 
 /-- A dense array of values of the types of a tuple is a tuple of them. -/
 theorem ObjOK.dense_tuple {ts : List Ty} {vals : List Value} (hl : vals.length = ts.length)
     (h : vals.length < 2^32 - 1) (hv : ∀ i (hi : i < vals.length), ValueHasType W vals[i] (ts[i]'(hl ▸ hi))) :
     ObjOK W s (denseArray s.intrinsics.arrayPrototype vals) (.tuple ts) := by
-  refine ⟨⟨by simp [denseArray, Logic.arrayPrefix, hl], by omega, fun i hi => ?_⟩, ArrayRest.dense h ?_⟩
+  refine ⟨⟨by simp [denseArray, Logic.arrayPrefix, hl], by omega, fun i hi => ?_⟩, ArrayRest.dense ?_⟩
   · exact ⟨vals[i], denseProps_lookup_ofNat h (hl ▸ hi), hv i (hl ▸ hi)⟩
   · intro v hmem
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hmem
@@ -179,14 +179,16 @@ theorem LibraryOK.arrayPrototype_lt {W : StoreTy} {s : State} (hl : LibraryOK W 
   obtain ⟨o, ho, _⟩ := hl.2.2.2.2.2.2.2.1
   exact Logic.lt_of_obj? ho
 
-theorem run_array_alloc (vs : List Value) (s : State) :
+theorem run_array_alloc {vs : List Value} (s : State) (hlen : vs.length < 2^32 - 1) :
     run (do
+      if (vs.map some).length > 4294967295 then throw (.limit arrayLimit)
       let props := (vs.map some).zipIdx.filterMap fun (v, i) => v.map fun v => ((JSString.ofNat i : PropertyKey), Property.data v)
       let l ← allocObj { kind := .array (vs.map some).length true, props, proto := some (← intrinsics).arrayPrototype }
       pure (Value.object l)) s =
       (.ok (.object s.objs.size), { s with objs := s.objs.push (denseArray s.intrinsics.arrayPrototype vs) }) := by
   rw [← Logic.literalArray_some]
-  simp [run_bind, JS.intrinsics, Logic.literalArray, Logic.run_map, Logic.run_allocObj]
+  simp [run_bind, JS.intrinsics, Logic.literalArray, Logic.run_map, Logic.run_allocObj,
+    show ¬ vs.length > 4294967295 by omega]
 
 /-- The cells of a state that gains a dense array of valid values. -/
 theorem cells_dense {W : StoreTy} {s : State} (hs : StoreOK W s) (hl : LibraryOK W s) {vs : List Value}
@@ -208,6 +210,7 @@ variable {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreTy} {s : St
 theorem evalExpr_array {k : Nat} {elems : List ArrayElem} :
     evalExpr (k + 1) env (.array elems) = (do
       let vals ← evalElems k env elems
+      if vals.length > 4294967295 then throw (.limit arrayLimit)
       let props := vals.zipIdx.filterMap fun (v, i) => v.map fun v => ((JSString.ofNat i : PropertyKey), Property.data v)
       let l ← allocObj { kind := .array vals.length true, props, proto := some (← intrinsics).arrayPrototype }
       pure (Value.object l)) := by
@@ -228,8 +231,8 @@ theorem safe_array_lit {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe
   subst hvs
   have hs₁ := hst.ok
   have hlib := ht.library.step hst
-  rw [run_array_alloc]
   have hl' : vs.length < 2^32 - 1 := by rw [hl]; exact hlen
+  rw [run_array_alloc _ hl']
   have hcells := cells_dense hs₁ hlib hl' hvv
   let s₂ : State := { s₁ with objs := s₁.objs.push (denseArray s₁.intrinsics.arrayPrototype vs) }
   have hd' : ObjOK (W₁.withObj s₁.objs.size (.array (τ.subst σ))) s₂ (denseArray s₁.intrinsics.arrayPrototype vs)
@@ -258,8 +261,8 @@ theorem safe_tuple_lit {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe
   subst hvs
   have hs₁ := hst.ok
   have hlib := ht.library.step hst
-  rw [run_array_alloc]
   have hl' : vs.length < 2^32 - 1 := by rw [hl]; exact hlen
+  rw [run_array_alloc _ hl']
   have hcells := cells_dense hs₁ hlib hl' hvv
   have htl : vs.length = (ts.map (·.subst σ)).length := htys.length
   let s₂ : State := { s₁ with objs := s₁.objs.push (denseArray s₁.intrinsics.arrayPrototype vs) }

@@ -271,9 +271,10 @@ theorem safe_block {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
   | error a =>
     cases a with
     | throw v =>
-      obtain ⟨W₃, hst⟩ := ho
-      exact ⟨W₃, Step.scope ht.store ht.env hen scopeState_env?_new rfl hst⟩
+      obtain ⟨W₃, hst, hthv⟩ := ho
+      exact ⟨W₃, Step.scope ht.store ht.env hen scopeState_env?_new rfl hst, hthv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported _ => exact ho
 
 end JS.Types

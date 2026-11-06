@@ -35,7 +35,7 @@ export const fuel = 10000;
 export const timeoutMs = 20000;
 export const memoryBytes = 4 * 1024 ** 3;
 export const nodeArgs = ['--max-old-space-size=256', '--max-semi-space-size=16', '--disable-wasm-trap-handler'];
-export const categories = ['pass', 'fail', 'unsupported', 'frontend-rejected', 'out-of-fuel',
+export const categories = ['pass', 'fail', 'unsupported', 'limit', 'frontend-rejected', 'out-of-fuel',
   'resource-limit', 'module-incompatible', 'early-negative', 'skipped'];
 
 // Serialized UTF-16 strings are made readable in reports; the raw outcome is retained too.

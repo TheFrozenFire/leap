@@ -26,6 +26,7 @@ def moduleOutcome (fuel : Nat) (state : State) (outcome : Outcome) : Lean.Json :
   | .pending => Lean.Json.mkObj [("status", .str "pending"), ("output", output)]
   | .outOfFuel => Lean.Json.mkObj [("status", .str "out-of-fuel")]
   | .unsupported what => Lean.Json.mkObj [("status", .str "unsupported"), ("reason", .str what)]
+  | .limit what => Lean.Json.mkObj [("status", .str "limit"), ("reason", .str what)]
 
 def main (args : List String) : IO UInt32 := do
   try

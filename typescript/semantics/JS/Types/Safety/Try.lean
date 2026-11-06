@@ -13,11 +13,11 @@ namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_bind_error run_pure run_throw)
 
-/-- The outcome of a part of a `try` statement, with a `throw` turned into a value. -/
+/-- The outcome of a part of a `try` statement, with a `throw` turned into a valid value. -/
 def TryR (R : StoreTy → Completion → State → Prop) : StoreTy → Except Value Completion → State → Prop :=
   fun W r s => match r with
   | .ok c => R W c s
-  | .error _ => True
+  | .error v => v.Valid s
 
 /-- A `throw` turned into a value; other aborts propagate. -/
 def catchAbort : Abort → M (Except Value Completion)
@@ -33,9 +33,10 @@ theorem Out.catchThrow {W : StoreTy} {s : State} {env : EnvLoc} {sm : Summary}
   rcases r with e | a
   · cases e with
     | throw v =>
-      obtain ⟨W', hst⟩ := h
-      exact ⟨W', hst, trivial⟩
+      obtain ⟨W', hst, hthv⟩ := h
+      exact ⟨W', hst, hthv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h
   · obtain ⟨W', hst, hr⟩ := h
     exact ⟨W', hst, hr⟩
@@ -52,8 +53,9 @@ theorem Out.bind_wide {α β : Type} {W : StoreTy} {s : State} {env : EnvLoc} {s
   rw [hc] at h₁
   rcases r with e | a
   · cases e with
-    | throw v => obtain ⟨W₁, hst⟩ := h₁; exact ⟨W₁, hst.mono ha hca (fun _ h => h)⟩
+    | throw v => obtain ⟨W₁, hst, hthv⟩ := h₁; exact ⟨W₁, hst.mono ha hca (fun _ h => h), hthv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h₁
   · obtain ⟨W₁, hst, hr⟩ := h₁
     exact h₂ W₁ a s₁ hst hr
@@ -153,9 +155,10 @@ theorem safe_catch {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
   | error a =>
     cases a with
     | throw v =>
-      obtain ⟨W₃, hst⟩ := ho
-      exact ⟨W₃, Step.scope ht.store ht.env hen hn₁ rfl hst⟩
+      obtain ⟨W₃, hst, hthv⟩ := ho
+      exact ⟨W₃, Step.scope ht.store ht.env hen hn₁ rfl hst, hthv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported _ => exact ho
 
 /-- What a `try` statement does after its block: the finalizer, then the earlier completion. -/
@@ -204,7 +207,7 @@ theorem finNone_out {k : Nat} {sm : Summary} {Φ' : Fl} {J : Jumps} {W₂ : Stor
     Out W s env sm [] (StmtR env Γ σ Φ' J) (run (finRest k env none r) s₂) := by
   cases r with
   | ok c => exact ⟨W₂, hst, hr⟩
-  | error v => exact ⟨W₂, hst⟩
+  | error v => exact ⟨W₂, hst, hr⟩
 
 /-- A statement result survives a later step of code with summary `sf`, its facts weakened by
 it. -/
@@ -255,7 +258,7 @@ theorem finSome_out {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs 
       | brk l => obtain ⟨Ψ, hm, hf⟩ := this; exact ⟨Ψ, List.mem_append_left _ hm, hf⟩
       | cont l => obtain ⟨Ψ, hm, hf⟩ := this; exact ⟨Ψ, List.mem_append_left _ hm, hf⟩
       | ret v => exact this
-    | error v => exact ⟨W₃, hst₃⟩
+    | error v => exact ⟨W₃, hst₃, Value.Valid.of_step hst₂₃ hr⟩
   | brk l =>
     obtain ⟨Ψ, hm, hf⟩ := hRf
     exact ⟨W₃, hst₃, Ψ, List.mem_append_right _ hm, hf⟩
@@ -297,7 +300,7 @@ theorem handler_out {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs 
     refine hfin W₁ rv s₁ mono₁ ?_
     cases rv with
     | ok c => exact StmtR.join_left hst₁.ok hR₁
-    | error _ => trivial
+    | error _ => exact hR₁
   cases rv with
   | ok c => exact plain _ rfl (fun _ _ _ h => by cases h)
   | error v =>
@@ -330,7 +333,7 @@ theorem handler_out {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs 
             (fun h => by simpa using h) (fun _ h => h)
         · cases rv₂ with
           | ok c => exact StmtR.join_right hst₂.ok hR₂
-          | error _ => trivial
+          | error _ => exact hR₂
 
 /-- `try` statements of the fragment are safe with fuel `k + 1`. -/
 theorem safe_try {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j)

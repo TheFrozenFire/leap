@@ -132,7 +132,7 @@ test('differential harness reports out of fuel without running an infinite Node 
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /out of fuel fixture\.js/);
-    assert.match(result.stdout, /pass: 0, fail: 0, unsupported: 0, out of fuel: 1/);
+    assert.match(result.stdout, /pass: 0, fail: 0, unsupported: 0, limit: 0, out of fuel: 1/);
   });
 });
 

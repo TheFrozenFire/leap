@@ -62,8 +62,8 @@ process.on('message', task => {
       process.send({ category: 'out-of-fuel', reason: outcome.status });
       return;
     }
-    if (outcome.status === 'unsupported') {
-      process.send({ category: 'unsupported', reason: outcome.reason });
+    if (outcome.status === 'unsupported' || outcome.status === 'limit') {
+      process.send({ category: outcome.status, reason: outcome.reason });
       return;
     }
     const expected = async ? 'Test262:AsyncTestComplete' : negative ? `throw ${negative.type}` : 'normal completion';

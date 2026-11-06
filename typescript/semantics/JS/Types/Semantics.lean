@@ -166,10 +166,11 @@ def ClosureHasType (W : StoreTy) (s : State) (c : Closure) (F : Ty) : Prop :=
       (y, t) ∈ bs → y ∈ W.shared l
 
 /-- The parts of an array's representation its storage type fixes beyond its elements: own
-properties are array indices holding values of the element type. -/
+properties are canonical numeric keys, array indices or beyond, holding values of the element
+type. -/
 def ArrayRest (W : StoreTy) (s : State) (o : Obj) (t : Ty) : Prop :=
   o.proto = some s.intrinsics.arrayPrototype ∧ o.extensible = true ∧ o.unmodelled = [] ∧
-  ∀ k p, (k, p) ∈ o.props → (∃ i, i < 2^32 - 1 ∧ k = .ofNat i) ∧
+  ∀ k p, (k, p) ∈ o.props → (∃ i, k = .ofNat i) ∧
     ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
 
 /-- A named property is absent throughout a prototype chain. -/
@@ -274,9 +275,10 @@ state typed by `W`. -/
 def CallOutcome (W : StoreTy) (s : State) (res : Ty) : Except Abort Value × State → Prop
   | (.ok v, s') => ∃ W', W ≼ W' ∧ NewCells W s W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧
       Unshared W s s' ∧ ValueHasType W' v res ∧ v.Valid s'
-  | (.error (.throw _), s') => ∃ W', W ≼ W' ∧ NewCells W s W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧
-      Unshared W s s'
+  | (.error (.throw v), s') => ∃ W', W ≼ W' ∧ NewCells W s W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧
+      Unshared W s s' ∧ v.Valid s'
   | (.error .outOfFuel, _) => True
+  | (.error (.limit _), _) => True
   | (.error (.unsupported _), _) => False
 
 /-- A call creates no closures: each closure object afterwards was one before. -/

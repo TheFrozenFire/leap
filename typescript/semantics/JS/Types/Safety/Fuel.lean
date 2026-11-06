@@ -60,9 +60,10 @@ theorem CallOut.callOutcome {W : StoreTy} {s : State} {τ : Ty} {o : Except Abor
   rcases r with e | v
   · cases e with
     | throw v =>
-      obtain ⟨W', hst⟩ := h
-      exact ⟨W', hst.ext, ⟨hst.newObjs, hst.newEnvs⟩, hst.ok, hst.preserves, hst.unshared⟩
+      obtain ⟨W', hst, hthv⟩ := h
+      exact ⟨W', hst.ext, ⟨hst.newObjs, hst.newEnvs⟩, hst.ok, hst.preserves, hst.unshared, hthv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h
   · obtain ⟨W', hst, hv, hvv⟩ := h
     exact ⟨W', hst.ext, ⟨hst.newObjs, hst.newEnvs⟩, hst.ok, hst.preserves, hst.unshared, hv, hvv⟩
