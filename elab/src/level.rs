@@ -1,0 +1,452 @@
+//! Interned universe levels and level lists.
+use crate::name::{Name, Names, Part};
+use rustc_hash::FxHashMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
+pub struct Level(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum LNode {
+    Zero,
+    Succ(Level),
+    Max(Level, Level),
+    IMax(Level, Level),
+    Param(Name),
+    MVar(u32),
+}
+
+/// An interned list of levels; 0 is the empty list.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Levels(pub u32);
+
+pub const HAS_MVAR: u8 = 1;
+pub const HAS_PARAM: u8 = 2;
+
+pub struct LevelStore {
+    nodes: Vec<LNode>,
+    flags: Vec<u8>,
+    map: FxHashMap<LNode, Level>,
+    lists: Vec<(u32, u32)>,
+    list_data: Vec<Level>,
+    list_flags: Vec<u8>,
+    list_map: FxHashMap<Box<[Level]>, Levels>,
+    /// Checkpoint for per-declaration truncation.
+    base: (usize, usize, usize),
+}
+
+impl Default for LevelStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LevelStore {
+    pub const ZERO: Level = Level(0);
+    pub fn new() -> Self {
+        let mut s = LevelStore {
+            nodes: Vec::new(),
+            flags: Vec::new(),
+            map: FxHashMap::default(),
+            lists: vec![(0, 0)],
+            list_data: Vec::new(),
+            list_flags: vec![0],
+            list_map: FxHashMap::default(),
+            base: (0, 0, 0),
+        };
+        s.mk(LNode::Zero);
+        s.list_map.insert(Box::new([]), Levels(0));
+        s
+    }
+    pub fn mk(&mut self, n: LNode) -> Level {
+        if let Some(&l) = self.map.get(&n) {
+            return l;
+        }
+        let f = match n {
+            LNode::Zero => 0,
+            LNode::Succ(a) => self.flags[a.0 as usize],
+            LNode::Max(a, b) | LNode::IMax(a, b) => self.flags[a.0 as usize] | self.flags[b.0 as usize],
+            LNode::Param(_) => HAS_PARAM,
+            LNode::MVar(_) => HAS_MVAR,
+        };
+        let l = Level(self.nodes.len() as u32);
+        self.nodes.push(n);
+        self.flags.push(f);
+        self.map.insert(n, l);
+        l
+    }
+    pub fn get(&self, l: Level) -> LNode {
+        self.nodes[l.0 as usize]
+    }
+    pub fn flags(&self, l: Level) -> u8 {
+        self.flags[l.0 as usize]
+    }
+    pub fn has_mvar(&self, l: Level) -> bool {
+        self.flags(l) & HAS_MVAR != 0
+    }
+    pub fn has_param(&self, l: Level) -> bool {
+        self.flags(l) & HAS_PARAM != 0
+    }
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+    pub fn succ(&mut self, l: Level) -> Level {
+        self.mk(LNode::Succ(l))
+    }
+    pub fn param(&mut self, n: Name) -> Level {
+        self.mk(LNode::Param(n))
+    }
+    pub fn mvar(&mut self, i: u32) -> Level {
+        self.mk(LNode::MVar(i))
+    }
+    pub fn one(&mut self) -> Level {
+        self.succ(Self::ZERO)
+    }
+    pub fn of_nat(&mut self, k: u64) -> Level {
+        let mut l = Self::ZERO;
+        for _ in 0..k {
+            l = self.succ(l);
+        }
+        l
+    }
+    pub fn add_offset(&mut self, mut l: Level, k: u64) -> Level {
+        for _ in 0..k {
+            l = self.succ(l);
+        }
+        l
+    }
+    pub fn max_raw(&mut self, a: Level, b: Level) -> Level {
+        self.mk(LNode::Max(a, b))
+    }
+    pub fn imax_raw(&mut self, a: Level, b: Level) -> Level {
+        self.mk(LNode::IMax(a, b))
+    }
+    /// The offset view: `l = base + k`.
+    pub fn offset(&self, mut l: Level) -> (Level, u64) {
+        let mut k = 0;
+        while let LNode::Succ(a) = self.get(l) {
+            l = a;
+            k += 1;
+        }
+        (l, k)
+    }
+    pub fn is_zero(&self, l: Level) -> bool {
+        l == Self::ZERO
+    }
+    pub fn is_never_zero(&self, l: Level) -> bool {
+        match self.get(l) {
+            LNode::Zero | LNode::Param(_) | LNode::MVar(_) => false,
+            LNode::Succ(_) => true,
+            LNode::Max(a, b) => self.is_never_zero(a) || self.is_never_zero(b),
+            LNode::IMax(_, b) => self.is_never_zero(b),
+        }
+    }
+    pub fn to_nat(&self, l: Level) -> Option<u64> {
+        let (b, k) = self.offset(l);
+        (b == Self::ZERO).then_some(k)
+    }
+    /// `max` with Lean's cheap simplifications (`mkLevelMax'`).
+    pub fn max(&mut self, u: Level, v: Level) -> Level {
+        let subsumes = |s: &Self, u: Level, v: Level| -> bool {
+            // v ≤ u syntactically
+            if let (Some(a), Some(b)) = (s.to_nat(u), s.to_nat(v)) {
+                return b <= a;
+            }
+            if v == Self::ZERO {
+                return true;
+            }
+            let (ub, uk) = s.offset(u);
+            let (vb, vk) = s.offset(v);
+            if ub == vb && vk <= uk {
+                return true;
+            }
+            if let LNode::Max(a, b) = s.get(u)
+                && (a == v || b == v)
+            {
+                return true;
+            }
+            false
+        };
+        if u == v {
+            return u;
+        }
+        if subsumes(self, u, v) {
+            return u;
+        }
+        if subsumes(self, v, u) {
+            return v;
+        }
+        self.max_raw(u, v)
+    }
+    pub fn imax(&mut self, u: Level, v: Level) -> Level {
+        if self.is_never_zero(v) {
+            self.max(u, v)
+        } else if self.is_zero(v) || self.is_zero(u) {
+            v
+        } else if u == v {
+            u
+        } else {
+            self.imax_raw(u, v)
+        }
+    }
+    pub fn list(&mut self, ls: &[Level]) -> Levels {
+        if let Some(&l) = self.list_map.get(ls) {
+            return l;
+        }
+        let id = Levels(self.lists.len() as u32);
+        let start = self.list_data.len() as u32;
+        self.list_data.extend_from_slice(ls);
+        self.lists.push((start, ls.len() as u32));
+        let f = ls.iter().fold(0, |f, l| f | self.flags[l.0 as usize]);
+        self.list_flags.push(f);
+        self.list_map.insert(ls.into(), id);
+        id
+    }
+    pub fn list_get(&self, l: Levels) -> &[Level] {
+        let (s, n) = self.lists[l.0 as usize];
+        &self.list_data[s as usize..(s + n) as usize]
+    }
+    pub fn list_flags(&self, l: Levels) -> u8 {
+        self.list_flags[l.0 as usize]
+    }
+    pub fn list_len(&self) -> usize {
+        self.lists.len()
+    }
+    /// Substitute parameters.
+    pub fn instantiate(&mut self, l: Level, ps: &[Name], us: &[Level]) -> Level {
+        if !self.has_param(l) {
+            return l;
+        }
+        match self.get(l) {
+            LNode::Param(n) => match ps.iter().position(|p| *p == n) {
+                Some(i) => us[i],
+                None => l,
+            },
+            LNode::Succ(a) => {
+                let a = self.instantiate(a, ps, us);
+                self.succ(a)
+            }
+            LNode::Max(a, b) => {
+                let a = self.instantiate(a, ps, us);
+                let b = self.instantiate(b, ps, us);
+                self.max(a, b)
+            }
+            LNode::IMax(a, b) => {
+                let a = self.instantiate(a, ps, us);
+                let b = self.instantiate(b, ps, us);
+                self.imax(a, b)
+            }
+            _ => l,
+        }
+    }
+    pub fn checkpoint(&mut self) {
+        self.base = (self.nodes.len(), self.lists.len(), self.list_data.len());
+    }
+    /// Forget levels and lists made since the checkpoint.
+    pub fn rewind(&mut self) {
+        let (n, l, d) = self.base;
+        for i in n..self.nodes.len() {
+            self.map.remove(&self.nodes[i]);
+        }
+        self.nodes.truncate(n);
+        self.flags.truncate(n);
+        for i in l..self.lists.len() {
+            let (s, k) = self.lists[i];
+            let key: Box<[Level]> = self.list_data[s as usize..(s + k) as usize].into();
+            self.list_map.remove(&key);
+        }
+        self.lists.truncate(l);
+        self.list_flags.truncate(l);
+        self.list_data.truncate(d);
+    }
+
+    // Normalization, after Lean's `Level.normalize`.
+
+    fn ctor_rank(&self, l: Level) -> u8 {
+        match self.get(l) {
+            LNode::Zero => 0,
+            LNode::Param(_) => 1,
+            LNode::MVar(_) => 2,
+            LNode::Succ(_) => 3,
+            LNode::Max(..) => 4,
+            LNode::IMax(..) => 5,
+        }
+    }
+    fn norm_lt_aux(&self, names: &Names, l1: Level, k1: u64, l2: Level, k2: u64) -> bool {
+        match (self.get(l1), self.get(l2)) {
+            (LNode::Succ(a), _) => self.norm_lt_aux(names, a, k1 + 1, l2, k2),
+            (_, LNode::Succ(b)) => self.norm_lt_aux(names, l1, k1, b, k2 + 1),
+            (LNode::Max(a1, a2), LNode::Max(b1, b2)) | (LNode::IMax(a1, a2), LNode::IMax(b1, b2)) => {
+                if l1 == l2 {
+                    k1 < k2
+                } else if a1 != b1 {
+                    self.norm_lt_aux(names, a1, 0, b1, 0)
+                } else {
+                    self.norm_lt_aux(names, a2, 0, b2, 0)
+                }
+            }
+            (LNode::Param(n1), LNode::Param(n2)) => {
+                if n1 == n2 {
+                    k1 < k2
+                } else {
+                    name_lt(names, n1, n2)
+                }
+            }
+            (LNode::MVar(a), LNode::MVar(b)) => {
+                if a == b {
+                    k1 < k2
+                } else {
+                    a < b
+                }
+            }
+            _ => {
+                if l1 == l2 {
+                    k1 < k2
+                } else {
+                    self.ctor_rank(l1) < self.ctor_rank(l2)
+                }
+            }
+        }
+    }
+    fn max_args(&mut self, names: &Names, l: Level, normalized: bool, out: &mut Vec<Level>) {
+        match self.get(l) {
+            LNode::Max(a, b) => {
+                self.max_args(names, a, normalized, out);
+                self.max_args(names, b, normalized, out);
+            }
+            _ if !normalized => {
+                let n = self.normalize(names, l);
+                self.max_args(names, n, true, out);
+            }
+            _ => out.push(l),
+        }
+    }
+    fn acc_max(&mut self, result: Level, prev: Level, k: u64) -> Level {
+        let p = self.add_offset(prev, k);
+        if self.is_zero(result) { p } else { self.max_raw(result, p) }
+    }
+    pub fn normalize(&mut self, names: &Names, l: Level) -> Level {
+        let (u, k) = self.offset(l);
+        match self.get(u) {
+            LNode::Zero | LNode::Param(_) | LNode::MVar(_) => l,
+            LNode::Max(a, b) => {
+                let mut lvls = Vec::new();
+                self.max_args(names, a, false, &mut lvls);
+                self.max_args(names, b, false, &mut lvls);
+                // Stable insertion sort with normLt.
+                for i in 1..lvls.len() {
+                    let mut j = i;
+                    while j > 0 && self.norm_lt_aux(names, lvls[j], 0, lvls[j - 1], 0) {
+                        lvls.swap(j, j - 1);
+                        j -= 1;
+                    }
+                }
+                let mut first_non_explicit = 0;
+                while first_non_explicit < lvls.len() && self.offset(lvls[first_non_explicit]).0 == Self::ZERO {
+                    first_non_explicit += 1;
+                }
+                let subsumed = first_non_explicit != 0 && {
+                    let max = self.offset(lvls[first_non_explicit - 1]).1;
+                    lvls[first_non_explicit..].iter().any(|&l| self.offset(l).1 >= max)
+                };
+                let i = if subsumed { first_non_explicit } else { first_non_explicit.saturating_sub(1) };
+                let (mut prev, mut prev_k) = self.offset(lvls[i]);
+                let mut result = Self::ZERO;
+                for &lvl in &lvls[i + 1..] {
+                    let (curr, curr_k) = self.offset(lvl);
+                    if curr != prev {
+                        result = self.acc_max(result, prev, k + prev_k);
+                    }
+                    prev = curr;
+                    prev_k = curr_k;
+                }
+                self.acc_max(result, prev, k + prev_k)
+            }
+            LNode::IMax(a, b) => {
+                if self.is_never_zero(b) {
+                    let m = self.max_raw(a, b);
+                    let n = self.normalize(names, m);
+                    self.add_offset(n, k)
+                } else {
+                    let a = self.normalize(names, a);
+                    let b = self.normalize(names, b);
+                    let r = if b == Self::ZERO {
+                        Self::ZERO
+                    } else if a == Self::ZERO || self.to_nat(a) == Some(1) {
+                        b
+                    } else if a == b {
+                        a
+                    } else {
+                        self.imax_raw(a, b)
+                    };
+                    self.add_offset(r, k)
+                }
+            }
+            LNode::Succ(_) => unreachable!(),
+        }
+    }
+    pub fn is_equiv(&mut self, names: &Names, a: Level, b: Level) -> bool {
+        a == b || self.normalize(names, a) == self.normalize(names, b)
+    }
+    /// `u ≥ v` for all parameter values (Lean's incomplete `Level.geq`).
+    pub fn geq(&mut self, names: &Names, u: Level, v: Level) -> bool {
+        let u = self.normalize(names, u);
+        let v = self.normalize(names, v);
+        self.geq_go(u, v)
+    }
+    fn geq_go(&self, u: Level, v: Level) -> bool {
+        if u == v {
+            return true;
+        }
+        let k = || match self.get(v) {
+            LNode::IMax(v1, v2) => self.geq_go(u, v1) && self.geq_go(u, v2),
+            _ => {
+                let (vb, vk) = self.offset(v);
+                let (ub, uk) = self.offset(u);
+                (ub == vb || vb == Self::ZERO) && uk >= vk
+            }
+        };
+        match (self.get(u), self.get(v)) {
+            (_, LNode::Zero) => true,
+            (_, LNode::Max(v1, v2)) => self.geq_go(u, v1) && self.geq_go(u, v2),
+            (LNode::Max(u1, u2), _) => self.geq_go(u1, v) || self.geq_go(u2, v) || k(),
+            (LNode::IMax(_, u2), _) => self.geq_go(u2, v),
+            (LNode::Succ(a), LNode::Succ(b)) => self.geq_go(a, b),
+            _ => k(),
+        }
+    }
+    pub fn display(&self, names: &Names, l: Level) -> String {
+        let (b, k) = self.offset(l);
+        let base = match self.get(b) {
+            LNode::Zero => return k.to_string(),
+            LNode::Param(n) => names.display(n),
+            LNode::MVar(i) => format!("?u{i}"),
+            LNode::Max(x, y) => format!("(max {} {})", self.display(names, x), self.display(names, y)),
+            LNode::IMax(x, y) => format!("(imax {} {})", self.display(names, x), self.display(names, y)),
+            LNode::Succ(_) => unreachable!(),
+        };
+        if k == 0 { base } else { format!("{base}+{k}") }
+    }
+}
+
+/// Lean's lexicographic `Name.lt`.
+pub fn name_lt(names: &Names, a: Name, b: Name) -> bool {
+    let pa = names.parts(a);
+    let pb = names.parts(b);
+    for (x, y) in pa.iter().zip(pb.iter()) {
+        match (x, y) {
+            (Part::Num(i), Part::Num(j)) => {
+                if i != j {
+                    return i < j;
+                }
+            }
+            (Part::Num(_), Part::Str(_)) => return true,
+            (Part::Str(_), Part::Num(_)) => return false,
+            (Part::Str(i), Part::Str(j)) => {
+                if i != j {
+                    return names.sym_str(*i) < names.sym_str(*j);
+                }
+            }
+        }
+    }
+    pa.len() < pb.len()
+}

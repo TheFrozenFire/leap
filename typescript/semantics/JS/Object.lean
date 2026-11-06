@@ -59,7 +59,9 @@ def findProperty? (l : Loc) (k : JSString) : M (Option Property) := do
     let o ← getObj cur
     match o.ownProperty? k with
     | some p => return some p
-    | none => match o.proto with
+    | none =>
+      if o.unmodelled.contains k then unsupported s!"the built-in property {k.toString}"
+      match o.proto with
       | some p => cur := p
       | none => return none
   unsupported "a cyclic prototype chain"
@@ -94,7 +96,9 @@ def errorPrototype (kind : ErrorKind) : M Loc := do
 def throwError (kind : ErrorKind) (msg : String) : M α := do
   let proto ← errorPrototype kind
   let message : Property := .data (.string (ofString msg)) (enumerable := false)
-  let l ← allocObj { kind := .error, proto := some proto, props := [(ofString "message", message)] }
+  -- V8 gives error objects an own `stack` property, which is not modelled.
+  let l ← allocObj { kind := .error, proto := some proto, props := [(ofString "message", message)],
+                     unmodelled := [ofString "stack"] }
   throw (.throw (.object l))
 
 /-- A Property Descriptor (§6.2.6): the attributes it has fields for. -/

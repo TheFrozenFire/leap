@@ -103,12 +103,14 @@ inductive ObjKind where
   | stringWrapper (s : JSString)
 
 /-- An object: its kind, its own properties in creation order, [[Prototype]] and
-[[Extensible]]. -/
+[[Extensible]]. `unmodelled` lists the keys of properties the specification (or the host)
+gives the object that the semantics does not model; looking one of them up aborts. -/
 structure Obj where
   kind : ObjKind
   props : List (JSString × Property) := []
   proto : Option Loc
   extensible : Bool := true
+  unmodelled : List JSString := []
 
 /-- A binding of a declarative environment record (§9.1.1.1): uninitialized (`value = none`) in
 the temporal dead zone, and immutable for `const`. -/
@@ -129,11 +131,13 @@ structure ThisBinding where
 
 /-- A declarative environment record with its outer environment (§9.1). The environment records
 with a `this` binding (HasThisBinding) are those of functions other than arrow functions and the
-module's. -/
+module's. `unmodelled` lists names the record binds in the specification that the semantics
+does not model, such as a function's `arguments`; resolving one of them aborts. -/
 structure EnvRec where
   vars : List (String × Binding) := []
   outer : Option EnvLoc
   thisBinding : Option ThisBinding := none
+  unmodelled : List String := []
   deriving Inhabited
 
 /-- The intrinsic objects (§6.1.7.4) the semantics refers to directly. -/

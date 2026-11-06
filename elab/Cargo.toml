@@ -1,0 +1,24 @@
+[package]
+name = "leap-elab"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+description = "Lean 4 term elaborator in Rust, part of leap, a faster Lean stack"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+num-bigint = "0.4"
+num-traits = "0.2"
+num-integer = "0.1"
+rustc-hash = "2"
+hashbrown = "0.15"
+memmap2 = "0.9"
+bytemuck = { version = "1", features = ["derive"] }
+smallvec = "1"
+mimalloc = { version = "0.1", default-features = false }
+libc = "0.2"
+
+[profile.release]
+debug = 1
+codegen-units = 16
