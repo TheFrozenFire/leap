@@ -1,5 +1,6 @@
 -- [leap_kernel]: the external functions the translation leaves opaque, as
--- axioms. Aeneas generates them in FunsExternal_Template.lean.
+-- axioms but for `NonZero<usize>::MIN`, defined as in Rust. Aeneas
+-- generates them in FunsExternal_Template.lean.
 module
 public import Aeneas
 public import Kernel.Types
@@ -1255,6 +1256,18 @@ axiom core.num.U32.from_str_radix
   :
   Str → Std.U32 → Result (core.result.Result Std.U32
     core.num.error.ParseIntError)
+
+/-- [core::num::nonzero::{core::num::nonzero::NonZero<usize, core::num::niche_types::NonZeroUsizeInner>}::MIN]
+    Source: '/rustc/library/core/src/num/nonzero.rs', lines 1612:8-1612:27; this code is generated from a macro invocation at: '/rustc/library/core/src/num/nonzero.rs', lines 2512:0-2522:1
+    Name pattern: [core::num::nonzero::{core::num::nonzero::NonZero<usize, core::num::niche_types::NonZeroUsizeInner>}::MIN]
+    Visibility: public -/
+@[rust_const
+  "core::num::nonzero::{core::num::nonzero::NonZero<usize, core::num::niche_types::NonZeroUsizeInner>}::MIN"]
+def core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN
+  :
+  Result (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) :=
+  ok ⟨⟨1#usize, by simp⟩⟩
 
 /-- [core::ops::arith::{impl core::ops::arith::Add<&'_0 usize, usize> for &'_1 usize}::add]:
     Source: '/rustc/library/core/src/internal_macros.rs', lines 49:12-49:68; this code is generated from a macro invocation at: '/rustc/library/core/src/ops/arith.rs', lines 113:0-113:82

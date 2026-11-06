@@ -261,10 +261,13 @@ axiom read_lines_spec : ReadLinesSpec.{u} @ingest.linesT0readclosure.{u}
 `finish` joins the workers. Thread handles are opaque: what joining one yields is
 `joinResult`, which only these axioms constrain. The specifications take it as a parameter
 `joined`; `submit_consistent` shows `SubmitSpec` satisfiable for every `joined` under which
-any outcome is that of some handle, as when handles are read as their outcomes. -/
+any outcome is that of some handle, as when handles are read as their outcomes.
+`finish_first_error` states what the two promise together: the result of a batch is the error
+of its first failing job, as one worker checking the jobs in order finds it. -/
 
-/-- What a worker yields: its result and its value store. -/
-abbrev Outcome := core.result.Result Unit error_ast.Error × nbe.Store
+/-- What a worker yields: its first error, keyed by the first job of the run it occurred in,
+and its value store. -/
+abbrev Outcome := core.result.Result Unit (Std.Usize × error_ast.Error) × nbe.Store
 
 abbrev Handle := std.thread.join_handle.JoinHandle Outcome
 
@@ -279,8 +282,13 @@ def caught {α : Type u} (x : Result α) : Result (Option α) :=
   | .vis _ _ => ok none
   | .div => div
 
+/-- The error of a panicked worker. -/
+def workerPanic : Result error_ast.Error :=
+  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str (toStr "worker panic")
+
 /-- Join the handles in order onto the combined result `acc` and the kept `stores`: each
-worker's result is added to `acc` and its store kept; a panicked worker adds an error. -/
+worker's result is added to `acc` and its store kept; a panicked worker adds an error before
+every job's. -/
 def joinAll (joined : Handle → Result (Option Outcome)) :
     List Handle → verified_driver.Results error_ast.Error → alloc.vec.Vec nbe.Store →
     Result (verified_driver.Results error_ast.Error × alloc.vec.Vec nbe.Store)
@@ -293,9 +301,8 @@ def joinAll (joined : Handle → Result (Option Outcome)) :
       let stores ← stores.push store
       joinAll joined hs acc stores
     | none => do
-      let e ← core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
-        (toStr "worker panic")
-      let acc ← acc.add (.Err e)
+      let e ← workerPanic
+      let acc ← acc.add (.Err (0#usize, e))
       joinAll joined hs acc stores
 
 /-- `finish`: join the pending workers in order, combining their results as `Results::add` and
@@ -345,51 +352,63 @@ freeze the terms, take the jobs, snapshot the environment and set up the workers
 def prepare (i : parse.Input) : Result Batch := do
   let t ← term.Terms.freeze i.t
   let (snapshot, e) ← env.Environment.snapshot_for_checking i.env
-  let n ← verified_driver.workers i.threads (alloc.vec.Vec.len i.jobs)
+  let n ← verified_driver.workers i.threads.inner.val (alloc.vec.Vec.len i.jobs)
   let (workers, stores) ← forkWorkers t n.val i.stores
   ok { jobs := i.jobs, env := snapshot, workers,
        input := { i with t, env := e, jobs := alloc.vec.Vec.new _, stores } }
 
 /-- A worker checking the runs `runs` (each the jobs from `a` to `b`) in order with
-`check_run`, stopping at the first error: its result and final store. -/
+`check_run`, stopping at the first error, which it reports keyed by `a`: its result and final
+store. A store left by a panic is not kept. -/
 def checkRuns (snapshot : env.Environment) (jobs : alloc.vec.Vec parse.Job)
     (base : Std.Usize × Std.Usize) :
-    List (Nat × Nat) → term.Terms → nbe.Store → Result Outcome
+    List (Std.Usize × Std.Usize) → term.Terms → nbe.Store → Result Outcome
   | [], _, store => ok (.Ok (), store)
   | (a, b) :: runs, t, store => do
-    let run := Slice.from ((jobs.val.drop a).take (b - a)) (by have := jobs.property; simp; omega)
-    let (r, t, store) ← parse.check_run t snapshot store run base
-    match r with
-    | .Err e => ok (.Err e, store)
-    | .Ok () => checkRuns snapshot jobs base runs t store
+    let run := Slice.from ((jobs.val.drop a.val).take (b.val - a.val))
+      (by have := jobs.property; simp; omega)
+    let o ← caught (parse.check_run t snapshot store run base)
+    match o with
+    | some (.Ok (), t, store) => checkRuns snapshot jobs base runs t store
+    | some (.Err e, _, store) => ok (.Err (a, e), store)
+    | none => do
+      let e ← workerPanic
+      let store ← nbe.Store.Insts.CoreDefaultDefault.default
+      ok (.Err (a, e), store)
 
 /-- A worker from its terms and store; `check_run` rewinds its terms to their checkpoint at
 the worker's start. -/
-def worker (snapshot : env.Environment) (jobs : alloc.vec.Vec parse.Job) (runs : List (Nat × Nat))
-    (w : term.Terms × nbe.Store) : Result Outcome := do
+def worker (snapshot : env.Environment) (jobs : alloc.vec.Vec parse.Job)
+    (runs : List (Std.Usize × Std.Usize)) (w : term.Terms × nbe.Store) : Result Outcome := do
   let base ← term.Terms.checkpoint w.1
   checkRuns snapshot jobs base runs w.1 w.2
 
 /-- `L` cuts the jobs from `a` to `n` into runs of consecutive jobs, in order. -/
-inductive Runs : Nat → Nat → List (Nat × Nat) → Prop
+inductive Runs : Nat → Nat → List (Std.Usize × Std.Usize) → Prop
   | nil {n} : Runs n n []
-  | cons {a b n L} : a < b → Runs b n L → Runs a n ((a, b) :: L)
+  | cons {a b : Std.Usize} {n L} : a.val < b.val → Runs b.val n L → Runs a.val n ((a, b) :: L)
 
 /-- The runs among the first `owner.length` of `L` that worker `w` claimed: run `k` went to
 worker `owner[k]`. -/
-def claims (L : List (Nat × Nat)) (owner : List Nat) (w : Nat) : List (Nat × Nat) :=
+def claims (L : List (Std.Usize × Std.Usize)) (owner : List Nat) (w : Nat) :
+    List (Std.Usize × Std.Usize) :=
   (L.zip owner).filterMap fun (run, o) => if o = w then some run else none
 
-/-- The handles `hs` are batch `b`'s workers at work: the jobs are cut into runs of consecutive
-jobs (of unspecified lengths); the workers claim runs in order, each run going to one worker
-(`owner`), until all are claimed or every worker has stopped at an error; each worker checks the
-runs it claimed in order. -/
-def Spawned (joined : Handle → Result (Option Outcome)) (b : Batch) (hs : List Handle) : Prop :=
-  hs.length = b.workers.length ∧ ∃ L owner, Runs 0 b.jobs.length L ∧ owner.length ≤ L.length ∧
+/-- The handles `hs` are batch `b`'s workers at work on the runs `L`, which cut the jobs into
+runs of consecutive jobs (of unspecified lengths): the workers claim runs in order, run `k`
+going to worker `owner[k]`, until all are claimed or every worker has stopped at an error; each
+worker checks the runs it claimed in order. -/
+def SpawnedOn (joined : Handle → Result (Option Outcome)) (b : Batch) (hs : List Handle)
+    (L : List (Std.Usize × Std.Usize)) (owner : List Nat) : Prop :=
+  hs.length = b.workers.length ∧ Runs 0 b.jobs.length L ∧ owner.length ≤ L.length ∧
     (∀ o ∈ owner, o < hs.length) ∧
     (∀ w h ws, hs[w]? = some h → b.workers[w]? = some ws →
       joined h = caught (worker b.env b.jobs (claims L owner w) ws)) ∧
     (owner.length < L.length → ∀ h ∈ hs, ∀ store, joined h ≠ ok (some (.Ok (), store)))
+
+/-- The handles `hs` are batch `b`'s workers at work on some cut of its jobs. -/
+def Spawned (joined : Handle → Result (Option Outcome)) (b : Batch) (hs : List Handle) : Prop :=
+  ∃ L owner, SpawnedOn joined b hs L owner
 
 /-- `submit` given the hand-off of a batch to new workers `spawn`. -/
 def submitModel (finish : parse.Input → Result (core.result.Result Unit error_ast.Error × parse.Input))
@@ -415,7 +434,8 @@ def SubmitSpec (joined : Handle → Result (Option Outcome))
     submit = submitModel finish spawn
 
 /-- The reference cut of a batch: one run of all its jobs. -/
-def wholeRun (b : Batch) : List (Nat × Nat) := if b.jobs.length = 0 then [] else [(0, b.jobs.length)]
+def wholeRun (b : Batch) : List (Std.Usize × Std.Usize) :=
+  if b.jobs.length = 0 then [] else [(0#usize, alloc.vec.Vec.len b.jobs)]
 
 /-- The reference claims: worker 0 claims the one run. -/
 def firstWorker (b : Batch) : List Nat := if b.jobs.length = 0 ∨ b.workers = [] then [] else [0]
@@ -442,12 +462,16 @@ theorem submit_consistent (joined : Handle → Result (Option Outcome))
     refine ⟨_, ?_, rfl⟩
     simp only [alloc.vec.Vec.from_val]
     clear hlen
-    refine ⟨by rw [List.length_map, List.length_zipIdx], wholeRun b, firstWorker b,
+    refine ⟨wholeRun b, firstWorker b, by rw [List.length_map, List.length_zipIdx],
       ?_, ?_, ?_, ?_, ?_⟩
     · unfold wholeRun
       split
       · rename_i h0; rw [h0]; exact .nil
-      · exact .cons (by omega) .nil
+      · rename_i h0
+        have hl := alloc.vec.Vec.len_val b.jobs
+        have : Runs (0#usize).val b.jobs.length [(0#usize, alloc.vec.Vec.len b.jobs)] :=
+          .cons (by rw [hl]; exact Nat.pos_of_ne_zero h0) (by rw [hl]; exact .nil)
+        simpa using this
     · unfold wholeRun firstWorker
       split <;> split <;> simp_all
     · intro o ho
@@ -474,6 +498,321 @@ theorem submit_consistent (joined : Handle → Result (Option Outcome))
       · simp [h0, hw] at hlt
   · right
     exact ⟨_, _, rfl⟩
+
+/-! ### The first failing job
+
+What `finish` reports for a batch `submit` handed to workers (`finish_first_error`): if the
+batch succeeds, every run was claimed and every worker checked all its runs without error; if
+it fails with `e`, some worker reported `e` at key `k` (or panicked outside its runs, at key 0),
+no worker reported an error before `k`, and every run before `k` was claimed. A worker goes past
+a run only if `check_run` accepts it (`checkRuns`), so every job before `k` was checked without
+error: `e` is the error of the first failing job, the one a single worker finds. -/
+
+theorem caught_some {α : Type u} {x : Result α} {v : α} (h : caught x = ok (some v)) :
+    x = ok v := by
+  rcases result_cases x with ⟨w, rfl⟩ | ⟨e, rfl⟩ | rfl
+  · simp [caught] at h; rw [h]
+  · simp [caught] at h
+  · simp [caught] at h
+
+theorem bind_eq_ok {α : Type u} {β : Type v} {x : Result α} {f : α → Result β} {v : β}
+    (h : bind x f = ok v) : ∃ a, x = ok a ∧ f a = ok v := by
+  rcases result_cases x with ⟨w, rfl⟩ | ⟨e, rfl⟩ | rfl
+  · exact ⟨w, rfl, by simpa using h⟩
+  · simp at h
+  · simp at h
+
+/-- The result `Results::add` keeps of the current `c` and the next `n`: the error with the
+lesser key, the current one on a tie. -/
+def keep {E : Type} :
+    core.result.Result Unit (Std.Usize × E) → core.result.Result Unit (Std.Usize × E) →
+    core.result.Result Unit (Std.Usize × E)
+  | .Ok (), n => n
+  | .Err c, .Ok () => .Err c
+  | .Err c, .Err n => if n.1.val < c.1.val then .Err n else .Err c
+
+theorem add_eq {E : Type} (s : verified_driver.Results E) (n) :
+    verified_driver.Results.add s n = ok { result := keep s.result n } := by
+  rcases s with ⟨_ | ⟨k, e⟩⟩ <;> rcases n with _ | ⟨j, e'⟩ <;>
+    simp [verified_driver.Results.add, keep]
+  by_cases h : j.val < k.val <;> simp [h]
+
+/-- A key no greater than every error key of the result `r`. -/
+def KeyBelow {E : Type} (k : Std.Usize) : core.result.Result Unit (Std.Usize × E) → Prop
+  | .Ok () => True
+  | .Err (j, _) => k.val ≤ j.val
+
+/-- `k` is no greater than the key of what a joined worker reports: its error, or 0 for a
+panic. -/
+def ReportBelow (k : Std.Usize) : Option Outcome → Prop
+  | some (r, _) => KeyBelow k r
+  | none => k.val = 0
+
+/-- The joined worker `o` reports the error `e` at key `k`. -/
+def Reports (k : Std.Usize) (e : error_ast.Error) : Option Outcome → Prop
+  | some (r, _) => r = .Err (k, e)
+  | none => k.val = 0
+
+/-- What `joinAll` adds to the combined result for the joined worker `o`. -/
+def Yields : Option Outcome → core.result.Result Unit (Std.Usize × error_ast.Error) → Prop
+  | some (r, _), n => n = r
+  | none, n => ∃ e, n = .Err (0#usize, e)
+
+theorem keep_ok {E : Type} {c n : core.result.Result Unit (Std.Usize × E)}
+    (h : keep c n = .Ok ()) : c = .Ok () ∧ n = .Ok () := by
+  rcases c with _ | ⟨k, e⟩ <;> rcases n with _ | ⟨j, e'⟩ <;> simp [keep] at h ⊢
+  split at h <;> simp at h
+
+theorem keep_err {E : Type} {c n : core.result.Result Unit (Std.Usize × E)} {k e}
+    (h : keep c n = .Err (k, e)) : c = .Err (k, e) ∨ n = .Err (k, e) := by
+  rcases c with _ | ⟨k0, e0⟩ <;> rcases n with _ | ⟨j, e'⟩ <;> simp [keep] at h
+  · obtain ⟨rfl, rfl⟩ := h; exact .inr rfl
+  · obtain ⟨rfl, rfl⟩ := h; exact .inl rfl
+  · split at h
+    · exact .inr (by rw [← h])
+    · exact .inl (by rw [← h])
+
+theorem keep_below {E : Type} {c n : core.result.Result Unit (Std.Usize × E)} {k : Std.Usize}
+    (h : KeyBelow k (keep c n)) : KeyBelow k c ∧ KeyBelow k n := by
+  rcases c with _ | ⟨k0, e0⟩ <;> rcases n with _ | ⟨j, e'⟩
+  · exact ⟨trivial, trivial⟩
+  · exact ⟨trivial, h⟩
+  · exact ⟨h, trivial⟩
+  · simp only [keep] at h
+    split at h <;> simp only [KeyBelow] at h ⊢ <;> constructor <;> omega
+
+theorem yields_ok {o n} (hy : Yields o n) (h : n = .Ok ()) : ∃ s, o = some (.Ok (), s) := by
+  rcases o with _ | ⟨r, s⟩
+  · obtain ⟨e, rfl⟩ := hy; simp at h
+  · simp only [Yields] at hy; subst hy h; exact ⟨s, rfl⟩
+
+theorem yields_err {o n k e} (hy : Yields o n) (h : n = .Err (k, e)) : Reports k e o := by
+  rcases o with _ | ⟨r, s⟩
+  · obtain ⟨e', rfl⟩ := hy; simp at h; simp [Reports, ← h.1]
+  · simp only [Yields] at hy; subst hy; exact h
+
+theorem yields_below {o n k} (hy : Yields o n) (h : KeyBelow k n) : ReportBelow k o := by
+  rcases o with _ | ⟨r, s⟩
+  · obtain ⟨e', rfl⟩ := hy; simp [KeyBelow] at h; simp [ReportBelow]; omega
+  · simp only [Yields] at hy; subst hy; exact h
+
+/-- Joining the handles keeps the error with the least key over the start `acc` and every
+worker's report. -/
+theorem joinAll_first {joined : Handle → Result (Option Outcome)} :
+    ∀ {hs acc stores acc' stores'}, joinAll joined hs acc stores = ok (acc', stores') →
+    (∀ h ∈ hs, ∃ o, joined h = ok o) ∧
+    (acc'.result = .Ok () →
+      acc.result = .Ok () ∧ ∀ h ∈ hs, ∃ s, joined h = ok (some (.Ok (), s))) ∧
+    (∀ k e, acc'.result = .Err (k, e) →
+      (acc.result = .Err (k, e) ∨ ∃ h ∈ hs, ∃ o, joined h = ok o ∧ Reports k e o) ∧
+      KeyBelow k acc.result ∧ ∀ h ∈ hs, ∀ o, joined h = ok o → ReportBelow k o)
+  | [], acc, stores, acc', stores', h => by
+    simp only [joinAll, Result.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨by simp, fun h => ⟨h, by simp⟩, fun k e h => ⟨.inl h, ?_, by simp⟩⟩
+    rw [h]; simp [KeyBelow]
+  | h :: hs, acc, stores, acc', stores', hj => by
+    simp only [joinAll] at hj
+    obtain ⟨o, ho, hj⟩ := bind_eq_ok hj
+    obtain ⟨n, hy, stores1, hrest⟩ : ∃ n, Yields o n ∧ ∃ stores1,
+        joinAll joined hs { result := keep acc.result n } stores1 = ok (acc', stores') := by
+      rcases o with _ | ⟨r, store⟩
+      · obtain ⟨e0, -, hj⟩ := bind_eq_ok hj
+        rw [add_eq, bind_ok] at hj
+        exact ⟨_, ⟨e0, rfl⟩, _, hj⟩
+      · simp only at hj
+        rw [add_eq, bind_ok] at hj
+        obtain ⟨stores1, -, hj⟩ := bind_eq_ok hj
+        exact ⟨r, rfl, stores1, hj⟩
+    obtain ⟨ih1, ih2, ih3⟩ := joinAll_first hrest
+    refine ⟨?_, fun hok => ?_, fun k e herr => ?_⟩
+    · intro h' hh'
+      rcases List.mem_cons.mp hh' with rfl | hh'
+      · exact ⟨o, ho⟩
+      · exact ih1 h' hh'
+    · obtain ⟨hacc, hrs⟩ := ih2 hok
+      obtain ⟨hc, hn⟩ := keep_ok hacc
+      refine ⟨hc, fun h' hh' => ?_⟩
+      rcases List.mem_cons.mp hh' with rfl | hh'
+      · obtain ⟨s, rfl⟩ := yields_ok hy hn; exact ⟨s, ho⟩
+      · exact hrs h' hh'
+    · obtain ⟨hwit, hb, hrs⟩ := ih3 k e herr
+      obtain ⟨hbc, hbn⟩ := keep_below hb
+      refine ⟨?_, hbc, fun h' hh' o' ho' => ?_⟩
+      · rcases hwit with hw | ⟨h', hh', o', ho', hr⟩
+        · rcases keep_err hw with hc | hn
+          · exact .inl hc
+          · exact .inr ⟨h, List.mem_cons_self, o, ho, yields_err hy hn⟩
+        · exact .inr ⟨h', List.mem_cons_of_mem _ hh', o', ho', hr⟩
+      · rcases List.mem_cons.mp hh' with rfl | hh'
+        · rw [ho, Result.ok.injEq] at ho'; subst ho'; exact yields_below hy hbn
+        · exact hrs h' hh' o' ho'
+
+theorem runs_ge : ∀ {a n L}, Runs a n L → a ≤ n ∧ ∀ x ∈ L, a ≤ x.1.val
+  | _, _, _, .nil => ⟨Nat.le_refl _, by simp⟩
+  | _, _, _, .cons hab hr => by
+    obtain ⟨h1, h2⟩ := runs_ge hr
+    refine ⟨by omega, fun x hx => ?_⟩
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact Nat.le_refl _
+    · have := h2 x hx; omega
+
+theorem runs_sorted : ∀ {a n L}, Runs a n L → ∀ i j (hi : i < L.length) (hj : j < L.length),
+    i < j → L[i].1.val < L[j].1.val
+  | _, _, _, .nil => by simp
+  | _, _, _, .cons hab hr => by
+    intro i j hi hj hij
+    obtain ⟨-, hge⟩ := runs_ge hr
+    cases j with
+    | zero => omega
+    | succ j =>
+      cases i with
+      | zero =>
+        simp only [List.getElem_cons_zero, List.getElem_cons_succ]
+        have := hge _ (List.getElem_mem (l := _) (by simp at hj; omega))
+        omega
+      | succ i =>
+        simp only [List.getElem_cons_succ]
+        exact runs_sorted hr i j _ _ (by omega)
+
+theorem claims_mem {L : List (Std.Usize × Std.Usize)} {owner w x} (h : x ∈ claims L owner w) :
+    ∃ i, i < owner.length ∧ ∃ hi : i < L.length, L[i] = x := by
+  simp only [claims, List.mem_filterMap] at h
+  obtain ⟨⟨run, o⟩, hm, hx⟩ := h
+  split at hx
+  · simp only [Option.some.injEq] at hx
+    subst hx
+    obtain ⟨i, hi, he⟩ := List.getElem_of_mem hm
+    simp only [List.getElem_zip, Prod.mk.injEq] at he
+    simp only [List.length_zip] at hi
+    exact ⟨i, by omega, by omega, he.1⟩
+  · simp at hx
+
+theorem checkRuns_key {snapshot jobs base} :
+    ∀ {runs t store k e s}, checkRuns snapshot jobs base runs t store = ok (.Err (k, e), s) →
+    ∃ b, (k, b) ∈ runs
+  | [], t, store, k, e, s, h => by simp [checkRuns] at h
+  | (a, b) :: runs, t, store, k, e, s, h => by
+    simp only [checkRuns] at h
+    obtain ⟨o, -, h⟩ := bind_eq_ok h
+    rcases o with _ | ⟨_ | e', t', st'⟩
+    · obtain ⟨e0, -, h⟩ := bind_eq_ok h
+      obtain ⟨s0, -, h⟩ := bind_eq_ok h
+      simp only [Result.ok.injEq, Prod.mk.injEq, core.result.Result.Err.injEq] at h
+      exact ⟨b, by simp [← h.1.1]⟩
+    · obtain ⟨b', hb'⟩ := checkRuns_key h
+      exact ⟨b', List.mem_cons_of_mem _ hb'⟩
+    · simp only [Result.ok.injEq, Prod.mk.injEq, core.result.Result.Err.injEq] at h
+      exact ⟨b, by simp [← h.1.1]⟩
+
+theorem worker_key {snapshot jobs runs ws k e s}
+    (h : caught (worker snapshot jobs runs ws) = ok (some (.Err (k, e), s))) :
+    ∃ b, (k, b) ∈ runs := by
+  have h := caught_some h
+  simp only [worker] at h
+  obtain ⟨base, -, h⟩ := bind_eq_ok h
+  exact checkRuns_key h
+
+theorem runs_nil {a L} (h : Runs a a L) : L = [] := by
+  cases h with
+  | nil => rfl
+  | cons hab hr => have := (runs_ge hr).1; omega
+
+/-- What `finish` reports for the workers `hs` at work on batch `b`, given that a batch with
+jobs has workers (`prepare_workers`): success only if every run was claimed and every worker
+succeeded; otherwise the error some worker reported at a key `k` no worker's report exceeds,
+every run before `k` having been claimed. -/
+theorem finish_first_error {joined : Handle → Result (Option Outcome)} {b : Batch}
+    {hs : alloc.vec.Vec Handle} {L owner r i'} (hw : b.jobs.length ≠ 0 → b.workers ≠ [])
+    (hsp : SpawnedOn joined b hs.val L owner)
+    (hf : finishModel joined { b.input with pending := hs } = ok (r, i')) :
+    (r = .Ok () → owner.length = L.length ∧ ∀ h ∈ hs.val, ∃ s, joined h = ok (some (.Ok (), s))) ∧
+    (∀ e, r = .Err e → ∃ k, (∃ h ∈ hs.val, ∃ o, joined h = ok o ∧ Reports k e o) ∧
+      (∀ h ∈ hs.val, ∀ o, joined h = ok o → ReportBelow k o) ∧
+      ∀ run ∈ L, run.1.val < k.val → run ∈ L.take owner.length) := by
+  obtain ⟨hlen, hruns, hown, -, hjoin, hstop⟩ := hsp
+  simp only [finishModel, verified_driver.Results.Insts.CoreDefaultDefault.default, bind_ok] at hf
+  obtain ⟨⟨acc, stores⟩, hj, hf⟩ := bind_eq_ok hf
+  obtain ⟨r', hr', hf⟩ := bind_eq_ok hf
+  simp only [Result.ok.injEq, Prod.mk.injEq] at hf
+  obtain ⟨rfl, -⟩ := hf
+  obtain ⟨-, J2, J3⟩ := joinAll_first hj
+  rcases acc with ⟨_ | ⟨k, e⟩⟩ <;> simp [verified_driver.Results.finish] at hr' <;> subst hr'
+  · refine ⟨fun _ => ?_, fun e he => by simp at he⟩
+    obtain ⟨-, hok⟩ := J2 rfl
+    refine ⟨?_, hok⟩
+    apply Classical.byContradiction
+    intro hne
+    have hlt : owner.length < L.length := Nat.lt_of_le_of_ne hown hne
+    have hnil : hs.val = [] := by
+      apply List.eq_nil_iff_forall_not_mem.mpr
+      intro h hh
+      obtain ⟨s, hs'⟩ := hok h hh
+      exact hstop hlt h hh s hs'
+    have hwn : b.workers = [] := by
+      rw [hnil, List.length_nil] at hlen; exact List.length_eq_zero_iff.mp hlen.symm
+    have hj0 : b.jobs.length = 0 := Classical.byContradiction fun h => hw h hwn
+    rw [hj0] at hruns
+    rw [runs_nil hruns] at hlt
+    simp at hlt
+  · refine ⟨fun h => by simp at h, fun e' he => ?_⟩
+    simp only [core.result.Result.Err.injEq] at he
+    subst he
+    obtain ⟨hwit, -, hbelow⟩ := J3 k e rfl
+    rcases hwit with h0 | hwit
+    · simp at h0
+    refine ⟨k, hwit, hbelow, fun run hrun hk => ?_⟩
+    obtain ⟨h, hh, o, ho, hrep⟩ := hwit
+    rcases o with _ | ⟨r0, s0⟩
+    · simp only [Reports] at hrep; omega
+    simp only [Reports] at hrep
+    subst hrep
+    obtain ⟨w, hw', hhw⟩ := List.getElem_of_mem hh
+    have hww : w < b.workers.length := hlen ▸ hw'
+    have hj' := hjoin w h b.workers[w] (by rw [List.getElem?_eq_getElem hw', hhw])
+      (List.getElem?_eq_getElem hww)
+    rw [ho] at hj'
+    obtain ⟨b', hb'⟩ := worker_key hj'.symm
+    obtain ⟨i, hio, hil, hi⟩ := claims_mem hb'
+    obtain ⟨i', hi'l, hi'⟩ := List.getElem_of_mem hrun
+    have : i' < i := by
+      rcases Nat.lt_or_ge i' i with h | h
+      · exact h
+      · rcases Nat.lt_or_eq_of_le h with h | rfl
+        · have := runs_sorted hruns i i' hil hi'l h
+          rw [hi, hi'] at this; simp at this; omega
+        · rw [hi] at hi'; rw [← hi'] at hk; simp at hk
+    exact List.mem_take_iff_getElem.mpr ⟨i', by omega, hi'⟩
+
+theorem forkWorkers_length {t} : ∀ {k stores workers stores'},
+    forkWorkers t k stores = ok (workers, stores') → workers.length = k
+  | 0, stores, workers, stores', h => by
+    simp only [forkWorkers, Result.ok.injEq, Prod.mk.injEq] at h
+    rw [← h.1]; rfl
+  | k + 1, stores, workers, stores', h => by
+    simp only [forkWorkers] at h
+    obtain ⟨terms, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨store, stores1⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨ws, stores2⟩, hws, h⟩ := bind_eq_ok h
+    simp at h
+    rw [← h.1, List.length_cons, forkWorkers_length hws]
+
+/-- A prepared batch with jobs has workers: the thread count is nonzero by type. -/
+theorem prepare_workers {i b} (h : prepare i = ok b) (hj : b.jobs.length ≠ 0) : b.workers ≠ [] := by
+  simp only [prepare] at h
+  obtain ⟨t, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨snapshot, e⟩, -, h⟩ := bind_eq_ok h
+  obtain ⟨n, hn, h⟩ := bind_eq_ok h
+  obtain ⟨⟨ws, stores⟩, hws, h⟩ := bind_eq_ok h
+  simp at h
+  subst h
+  have hpos := i.threads.inner.ne_zero
+  have hlen := alloc.vec.Vec.len_val i.jobs
+  simp only [verified_driver.workers] at hn
+  have hn0 : n.val ≠ 0 := by
+    split at hn <;> simp only [Result.ok.injEq] at hn <;> subst hn <;> simp_all
+  rw [← List.length_pos_iff, forkWorkers_length hws]
+  omega
 
 /-- The trusted contract of `Input::finish`. -/
 axiom finish_spec : FinishSpec joinResult parse.Input.finish

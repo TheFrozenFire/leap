@@ -1,5 +1,6 @@
 -- [leap_kernel]: the external types the translation leaves opaque, as
--- axioms. Aeneas generates them in TypesExternal_Template.lean.
+-- axioms but for `NonZero<usize>`, defined as in Rust. Aeneas generates
+-- them in TypesExternal_Template.lean.
 module
 public import Aeneas
 @[expose] public section
@@ -74,6 +75,23 @@ axiom core.io.error.Error : Type
     Visibility: public -/
 @[rust_type "std::thread::join_handle::JoinHandle"]
 axiom std.thread.join_handle.JoinHandle (T : Type _) : Type
+
+/-- [core::num::nonzero::NonZero]: a `T` other than zero, held as a `T::NonZeroInner`.
+    Source: '/rustc/library/core/src/num/nonzero.rs', lines 112:0-112:40
+    Name pattern: [core::num::nonzero::NonZero]
+    Visibility: public -/
+@[rust_type "core::num::nonzero::NonZero"]
+structure core.num.nonzero.NonZero (T : Type _) (Clause0_NonZeroInner : Type _) : Type where
+  inner : Clause0_NonZeroInner
+
+/-- [core::num::niche_types::NonZeroUsizeInner]: a `usize` other than zero.
+    Source: '/rustc/library/core/src/num/niche_types.rs', lines 20:8-20:55; this code is generated from a macro invocation at: '/rustc/library/core/src/num/niche_types.rs', lines 115:0-139:1
+    Name pattern: [core::num::niche_types::NonZeroUsizeInner]
+    Visibility: public -/
+@[rust_type "core::num::niche_types::NonZeroUsizeInner"]
+structure core.num.niche_types.NonZeroUsizeInner : Type where
+  val : Std.Usize
+  ne_zero : val.val ≠ 0
 
 /-- [std::collections::hash::set::HashSet]
     Source: '/rustc/library/std/src/collections/hash/set.rs', lines 126:0-130:1

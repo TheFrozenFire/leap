@@ -16952,7 +16952,7 @@ def env.Environment.same_name
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::name]:
-    Source: 'src/native.rs', lines 176:4-179:5 -/
+    Source: 'src/native.rs', lines 177:4-180:5 -/
 def native.Match.name
   (self : native.Match) (actual : Std.U32) (expected : Std.U32) :
   Result Bool
@@ -16960,7 +16960,7 @@ def native.Match.name
   env.Environment.same_name self.env actual self.reference.input.env expected
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{impl core::ops::function::FnMut<((&'_2 u32, &'_3 u32),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/native.rs', lines 243:50-243:76 -/
+    Source: 'src/native.rs', lines 244:50-244:76 -/
 def
   native.Match.names.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool.call_mut
   (c : native.Match.names.closure) (tupled_args : (Std.U32 × Std.U32)) :
@@ -16971,7 +16971,7 @@ def
   ok (b1, c)
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{impl core::ops::function::FnOnce<((&'_2 u32, &'_3 u32),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/native.rs', lines 243:50-243:76 -/
+    Source: 'src/native.rs', lines 244:50-244:76 -/
 def
   native.Match.names.closure.Insts.CoreOpsFunctionFnOnceTuplePairShared2U32Shared3U32Bool.call_once
   (c : native.Match.names.closure) (p : (Std.U32 × Std.U32)) :
@@ -16983,7 +16983,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{impl core::ops::function::FnOnce<((&'_2 u32, &'_3 u32),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/native.rs', lines 243:50-243:76 -/
+    Source: 'src/native.rs', lines 244:50-244:76 -/
 @[reducible]
 def
   native.Match.names.closure.Insts.CoreOpsFunctionFnOnceTuplePairShared2U32Shared3U32Bool
@@ -16994,7 +16994,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{impl core::ops::function::FnMut<((&'_2 u32, &'_3 u32),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/native.rs', lines 243:50-243:76 -/
+    Source: 'src/native.rs', lines 244:50-244:76 -/
 @[reducible]
 def
   native.Match.names.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool
@@ -17007,7 +17007,7 @@ def
 }
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::names]:
-    Source: 'src/native.rs', lines 242:4-244:5 -/
+    Source: 'src/native.rs', lines 243:4-245:5 -/
 def native.Match.names
   (self : native.Match) (a : Slice Std.U32) (b : Slice Std.U32) :
   Result (Bool × native.Match)
@@ -17035,7 +17035,7 @@ def native.Match.names
   ok (b1, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure#1}<'_0, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/native.rs', lines 192:58-192:68 -/
+    Source: 'src/native.rs', lines 193:58-193:68 -/
 def
   native.Match.level.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool.call_mut
   (c : native.Match.level.closure_1) (tupled_args : Std.U32) :
@@ -17045,7 +17045,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure#1}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/native.rs', lines 192:58-192:68 -/
+    Source: 'src/native.rs', lines 193:58-193:68 -/
 def
   native.Match.level.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool.call_once
   (c : native.Match.level.closure_1) (i : Std.U32) : Result Bool := do
@@ -17055,7 +17055,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure#1}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/native.rs', lines 192:58-192:68 -/
+    Source: 'src/native.rs', lines 193:58-193:68 -/
 @[reducible]
 def native.Match.level.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool
   : core.ops.function.FnOnce native.Match.level.closure_1 Std.U32 Bool := {
@@ -17064,7 +17064,7 @@ def native.Match.level.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool
 }
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure#1}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/native.rs', lines 192:58-192:68 -/
+    Source: 'src/native.rs', lines 193:58-193:68 -/
 @[reducible]
 def native.Match.level.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool
   : core.ops.function.FnMut native.Match.level.closure_1 Std.U32 Bool := {
@@ -17075,7 +17075,7 @@ def native.Match.level.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool
 }
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/native.rs', lines 191:48-191:58 -/
+    Source: 'src/native.rs', lines 192:48-192:58 -/
 def
   native.Match.level.closure.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool.call_mut
   (c : native.Match.level.closure) (tupled_args : Std.U32) :
@@ -17085,7 +17085,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/native.rs', lines 191:48-191:58 -/
+    Source: 'src/native.rs', lines 192:48-192:58 -/
 def
   native.Match.level.closure.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool.call_once
   (c : native.Match.level.closure) (i : Std.U32) : Result Bool := do
@@ -17095,7 +17095,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/native.rs', lines 191:48-191:58 -/
+    Source: 'src/native.rs', lines 192:48-192:58 -/
 @[reducible]
 def native.Match.level.closure.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool :
   core.ops.function.FnOnce native.Match.level.closure Std.U32 Bool := {
@@ -17104,7 +17104,7 @@ def native.Match.level.closure.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool :
 }
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/native.rs', lines 191:48-191:58 -/
+    Source: 'src/native.rs', lines 192:48-192:58 -/
 @[reducible]
 def native.Match.level.closure.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool :
   core.ops.function.FnMut native.Match.level.closure Std.U32 Bool := {
@@ -17115,7 +17115,7 @@ def native.Match.level.closure.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool :
 }
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level]:
-    Source: 'src/native.rs', lines 180:4-205:5 -/
+    Source: 'src/native.rs', lines 181:4-206:5 -/
 def native.Match.level
   (self : native.Match) (actual : Std.U32) (expected : Std.U32) :
   Result (Bool × native.Match)
@@ -17261,7 +17261,7 @@ def native.Match.level
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::expr]:
-    Source: 'src/native.rs', lines 206:4-241:5 -/
+    Source: 'src/native.rs', lines 207:4-242:5 -/
 def native.Match.expr
   (self : native.Match) (actual : Std.U32) (expected : Std.U32) :
   Result (Bool × native.Match)
@@ -17623,7 +17623,7 @@ def native.Match.expr
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::kind]:
-    Source: 'src/native.rs', lines 245:4-310:5 -/
+    Source: 'src/native.rs', lines 246:4-311:5 -/
 def native.Match.kind
   (self : native.Match) (a : env.Kind) (b : env.Kind) :
   Result (Bool × native.Match)
@@ -17886,7 +17886,7 @@ def native.Match.kind
                      (b1, m))
 
 /-- [leap_kernel::native::matches]: loop 0:
-    Source: 'src/native.rs', lines 329:4-373:1 -/
+    Source: 'src/native.rs', lines 330:4-374:1 -/
 @[rust_loop]
 def native.matches_loop
   (todo : alloc.vec.Vec Std.U32) (t : term.Terms)
@@ -17899,10 +17899,11 @@ def native.matches_loop
   (hm2 : std.collections.hash.map.HashMap env.NameKey Std.U32
   rustc_hash.FxBuildHasher alloc.alloc.Global) (im : parse.IndexMap)
   (im1 : parse.IndexMap) (im2 : parse.IndexMap) (i : Std.Usize)
-  (i1 : Std.Usize) (v : alloc.vec.Vec parse.Job)
+  (nz : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) (v : alloc.vec.Vec parse.Job)
   (v1 : alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
-  Unit error_ast.Error) × nbe.Store))) (v2 : alloc.vec.Vec nbe.Store)
-  (s : nbe.Store) (v3 : alloc.vec.Vec Bool)
+  Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+  (v2 : alloc.vec.Vec nbe.Store) (s : nbe.Store) (v3 : alloc.vec.Vec Bool)
   (hm3 : std.collections.hash.map.HashMap Std.U32 env.Decl
   rustc_hash.FxBuildHasher alloc.alloc.Global)
   (hm4 : std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
@@ -17925,10 +17926,11 @@ def native.matches_loop
     rustc_hash.FxBuildHasher alloc.alloc.Global) × (verified_arena.Arena
     env.NameKey) × (std.collections.hash.map.HashMap env.NameKey Std.U32
     rustc_hash.FxBuildHasher alloc.alloc.Global) × parse.IndexMap ×
-    parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+    parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+    Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
     parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-    ((core.result.Result Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec
-    nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
+    ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+    (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
     (std.collections.hash.map.HashMap Std.U32 env.Decl rustc_hash.FxBuildHasher
     alloc.alloc.Global) × (std.collections.hash.map.HashMap Std.U32
     (alloc.vec.Vec Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global) ×
@@ -17945,10 +17947,11 @@ def native.matches_loop
     Str) Std.U32 rustc_hash.FxBuildHasher alloc.alloc.Global) ×
     (verified_arena.Arena env.NameKey) × (std.collections.hash.map.HashMap
     env.NameKey Std.U32 rustc_hash.FxBuildHasher alloc.alloc.Global) ×
-    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-    (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+    (core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner)
+    × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+    (std.thread.join_handle.JoinHandle ((core.result.Result Unit (Std.Usize ×
+    error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
     (alloc.vec.Vec Bool) × (std.collections.hash.map.HashMap Std.U32 env.Decl
     rustc_hash.FxBuildHasher alloc.alloc.Global) ×
     (std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
@@ -17965,7 +17968,7 @@ def native.matches_loop
   let (o, todo1) ← alloc.vec.Vec.pop alloc.alloc.Global todo
   match o with
   | none =>
-    ok (Sum.inl (t, hm, a, hm1, a1, hm2, im, im1, im2, i, i1, v, v1, v2, s, v3,
+    ok (Sum.inl (t, hm, a, hm1, a1, hm2, im, im1, im2, i, nz, v, v1, v2, s, v3,
       hm3, hm4, t1, hm5, a2, hm6, a3, hm7, «name»))
   | some n =>
     let (b, visited1) ←
@@ -17989,12 +17992,13 @@ def native.matches_loop
         rustc_hash.FxBuildHasher alloc.alloc.Global) × (verified_arena.Arena
         env.NameKey) × (std.collections.hash.map.HashMap env.NameKey Std.U32
         rustc_hash.FxBuildHasher alloc.alloc.Global) × parse.IndexMap ×
-        parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-        (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-        (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-        error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store
-        × (alloc.vec.Vec Bool) × (std.collections.hash.map.HashMap Std.U32
-        env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+        parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+        Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+        parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
+        ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+        × (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
+        (std.collections.hash.map.HashMap Std.U32 env.Decl
+        rustc_hash.FxBuildHasher alloc.alloc.Global) ×
         (std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
         rustc_hash.FxBuildHasher alloc.alloc.Global) × term.Terms ×
         (std.collections.hash.map.HashMap Std.U32 (alloc.sync.Arc env.Decl)
@@ -18010,9 +18014,9 @@ def native.matches_loop
         | none => ok (Sum.inl (todo1, visited1))
         | some expected =>
           do
-          let i2 ← lift (UScalar.cast .Usize n)
+          let i1 ← lift (UScalar.cast .Usize n)
           let a4 ←
-            verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i2
+            verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i1
           let o2 ←
             std.collections.hash.map.HashMap.get
               (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global
@@ -18035,13 +18039,14 @@ def native.matches_loop
             (verified_arena.Arena env.NameKey) ×
             (std.collections.hash.map.HashMap env.NameKey Std.U32
             rustc_hash.FxBuildHasher alloc.alloc.Global) × parse.IndexMap ×
-            parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-            (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-            (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-            error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
-            nbe.Store × (alloc.vec.Vec Bool) ×
-            (std.collections.hash.map.HashMap Std.U32 env.Decl
-            rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+            parse.IndexMap × parse.IndexMap × Std.Usize ×
+            (core.num.nonzero.NonZero Std.Usize
+            core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job)
+            × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
+            ((core.result.Result Unit (Std.Usize × error_ast.Error)) ×
+            nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+            (alloc.vec.Vec Bool) × (std.collections.hash.map.HashMap Std.U32
+            env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global) ×
             (std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
             rustc_hash.FxBuildHasher alloc.alloc.Global) × term.Terms ×
             (std.collections.hash.map.HashMap Std.U32 (alloc.sync.Arc env.Decl)
@@ -18079,13 +18084,14 @@ def native.matches_loop
                 (verified_arena.Arena env.NameKey) ×
                 (std.collections.hash.map.HashMap env.NameKey Std.U32
                 rustc_hash.FxBuildHasher alloc.alloc.Global) × parse.IndexMap ×
-                parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-                (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-                (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-                error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
-                nbe.Store × (alloc.vec.Vec Bool) ×
-                (std.collections.hash.map.HashMap Std.U32 env.Decl
-                rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+                parse.IndexMap × parse.IndexMap × Std.Usize ×
+                (core.num.nonzero.NonZero Std.Usize
+                core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+                parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
+                ((core.result.Result Unit (Std.Usize × error_ast.Error)) ×
+                nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+                (alloc.vec.Vec Bool) × (std.collections.hash.map.HashMap
+                Std.U32 env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global) ×
                 (std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec
                 Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global) ×
                 term.Terms × (std.collections.hash.map.HashMap Std.U32
@@ -18107,8 +18113,8 @@ def native.matches_loop
                 | some actual =>
                   do
                   let d ← lift (alloc.sync.Arc.deref actual)
-                  let i3 := alloc.vec.Vec.len d.params
-                  let i4 := alloc.vec.Vec.len expected.params
+                  let i2 := alloc.vec.Vec.len d.params
+                  let i3 := alloc.vec.Vec.len expected.params
                   let s4 : _root_.Sum ((alloc.vec.Vec Std.U32) ×
                     (std.collections.hash.set.HashSet Std.U32
                     rustc_hash.FxBuildHasher alloc.alloc.Global)) (_root_.Sum
@@ -18121,9 +18127,11 @@ def native.matches_loop
                     (std.collections.hash.map.HashMap env.NameKey Std.U32
                     rustc_hash.FxBuildHasher alloc.alloc.Global) ×
                     parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-                    Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
-                    (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-                    ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
+                    Std.Usize × (core.num.nonzero.NonZero Std.Usize
+                    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+                    parse.Job) × (alloc.vec.Vec
+                    (std.thread.join_handle.JoinHandle ((core.result.Result
+                    Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
                     (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
                     Bool) × (std.collections.hash.map.HashMap Std.U32 env.Decl
                     rustc_hash.FxBuildHasher alloc.alloc.Global) ×
@@ -18143,7 +18151,7 @@ def native.matches_loop
                     ((alloc.vec.Vec Std.U32) ×
                     (std.collections.hash.set.HashSet Std.U32
                     rustc_hash.FxBuildHasher alloc.alloc.Global))) ←
-                    if i3 != i4
+                    if i2 != i3
                     then ok (Sum.inl (todo1, visited1))
                     else
                       do
@@ -18191,7 +18199,7 @@ def native.matches_loop
                                         levels := im1,
                                         exprs := im2,
                                         count := i,
-                                        threads := i1,
+                                        threads := nz,
                                         jobs := v,
                                         pending := v1,
                                         stores := v2,
@@ -18222,11 +18230,13 @@ def native.matches_loop
                             env.NameKey Std.U32 rustc_hash.FxBuildHasher
                             alloc.alloc.Global) × parse.IndexMap ×
                             parse.IndexMap × parse.IndexMap × Std.Usize ×
-                            Std.Usize × (alloc.vec.Vec parse.Job) ×
-                            (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-                            ((core.result.Result Unit error_ast.Error) ×
-                            nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
-                            nbe.Store × (alloc.vec.Vec Bool) ×
+                            (core.num.nonzero.NonZero Std.Usize
+                            core.num.niche_types.NonZeroUsizeInner) ×
+                            (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+                            (std.thread.join_handle.JoinHandle
+                            ((core.result.Result Unit (Std.Usize ×
+                            error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec
+                            nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
                             (std.collections.hash.map.HashMap Std.U32 env.Decl
                             rustc_hash.FxBuildHasher alloc.alloc.Global) ×
                             (std.collections.hash.map.HashMap Std.U32
@@ -18278,7 +18288,7 @@ def native.matches_loop
                                             levels := im1,
                                             exprs := im2,
                                             count := i,
-                                            threads := i1,
+                                            threads := nz,
                                             jobs := v,
                                             pending := v1,
                                             stores := v2,
@@ -18317,7 +18327,7 @@ def native.matches_loop
                                   match o4 with
                                   | none =>
                                     ok (Sum.inr (t, hm, a, hm1, a1, hm2, im,
-                                      im1, im2, i, i1, v, v1, v2, s, v3, hm3,
+                                      im1, im2, i, nz, v, v1, v2, s, v3, hm3,
                                       hm4, t1, hm5, a2, hm6, a3, hm7, «name»,
                                       root, todo2, visited1))
                                   | some group =>
@@ -18327,7 +18337,7 @@ def native.matches_loop
                                         (SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter
                                         Std.U32 alloc.alloc.Global) todo2 group
                                     ok (Sum.inr (t, hm, a, hm1, a1, hm2, im,
-                                      im1, im2, i, i1, v, v1, v2, s, v3, hm3,
+                                      im1, im2, i, nz, v, v1, v2, s, v3, hm3,
                                       hm4, t1, hm5, a2, hm6, a3, hm7, «name»,
                                       root, todo3, visited1))
                                 else ok (Sum.inl (todo1, visited1, matcher1))
@@ -18361,7 +18371,7 @@ def native.matches_loop
                                            levels := im1,
                                            exprs := im2,
                                            count := i,
-                                           threads := i1,
+                                           threads := nz,
                                            jobs := v,
                                            pending := v1,
                                            stores := v2,
@@ -18387,10 +18397,10 @@ def native.matches_loop
                             let b2 := core.option.Option.is_some o4
                             if b2
                             then
-                              let i5 ← lift (UScalar.cast .Usize actual_name)
+                              let i4 ← lift (UScalar.cast .Usize actual_name)
                               let args ←
                                 verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-                                  a2 i5
+                                  a2 i4
                               let a5 ←
                                 core.fmt.rt.Argument.new_display
                                   (alloc.sync.Arc.Insts.CoreFmtDisplay
@@ -18422,9 +18432,11 @@ def native.matches_loop
                     (std.collections.hash.map.HashMap env.NameKey Std.U32
                     rustc_hash.FxBuildHasher alloc.alloc.Global) ×
                     parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-                    Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
-                    (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-                    ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
+                    Std.Usize × (core.num.nonzero.NonZero Std.Usize
+                    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+                    parse.Job) × (alloc.vec.Vec
+                    (std.thread.join_handle.JoinHandle ((core.result.Result
+                    Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
                     (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
                     Bool) × (std.collections.hash.map.HashMap Std.U32 env.Decl
                     rustc_hash.FxBuildHasher alloc.alloc.Global) ×
@@ -18465,22 +18477,22 @@ def native.matches_loop
       match s1 with
       | Sum.inl p =>
         let (todo2, visited2) := p
-        ok (Sum.inr (t, hm, a, hm1, a1, hm2, im, im1, im2, i, i1, v, v1, v2, s,
+        ok (Sum.inr (t, hm, a, hm1, a1, hm2, im, im1, im2, i, nz, v, v1, v2, s,
           v3, hm3, hm4, t1, hm5, a2, hm6, a3, hm7, «name», root, todo2,
           visited2, n, n))
       | Sum.inr t2 =>
-        let (t3, hm8, a4, hm9, a5, hm10, im3, im4, im5, i2, i3, v4, v5, v6, s2,
-          v7, hm11, hm12, t4, hm13, a6, hm14, a7, hm15, i4, i5, v8, hs) :=
+        let (t3, hm8, a4, hm9, a5, hm10, im3, im4, im5, i1, nz1, v4, v5, v6,
+          s2, v7, hm11, hm12, t4, hm13, a6, hm14, a7, hm15, i2, i3, v8, hs) :=
           t2
-        native.matches_loop v8 t3 hm8 a4 hm9 a5 hm10 im3 im4 im5 i2 i3 v4 v5 v6
-          s2 v7 hm11 hm12 t4 hm13 a6 hm14 a7 hm15 i4 i5 hs
+        native.matches_loop v8 t3 hm8 a4 hm9 a5 hm10 im3 im4 im5 i1 nz1 v4 v5
+          v6 s2 v7 hm11 hm12 t4 hm13 a6 hm14 a7 hm15 i2 i3 hs
     else
-      native.matches_loop todo1 t hm a hm1 a1 hm2 im im1 im2 i i1 v v1 v2 s v3
+      native.matches_loop todo1 t hm a hm1 a1 hm2 im im1 im2 i nz v v1 v2 s v3
         hm3 hm4 t1 hm5 a2 hm6 a3 hm7 «name» root visited1
 partial_fixpoint
 
 /-- [leap_kernel::native::matches]:
-    Source: 'src/native.rs', lines 323:0-373:1 -/
+    Source: 'src/native.rs', lines 324:0-374:1 -/
 def native.matches
   (reference : native.Reference) (t : term.Terms) (env1 : env.Environment)
   («name» : Std.U32) :
@@ -18515,9 +18527,10 @@ def native.matches
       rustc_hash.FxBuildHasher alloc.alloc.Global) × (verified_arena.Arena
       env.NameKey) × (std.collections.hash.map.HashMap env.NameKey Std.U32
       rustc_hash.FxBuildHasher alloc.alloc.Global) × parse.IndexMap ×
-      parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+      parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+      Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
       parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-      ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
+      ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
       (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
       (std.collections.hash.map.HashMap Std.U32 env.Decl
       rustc_hash.FxBuildHasher alloc.alloc.Global) ×
@@ -18536,9 +18549,10 @@ def native.matches
       rustc_hash.FxBuildHasher alloc.alloc.Global) × (verified_arena.Arena
       env.NameKey) × (std.collections.hash.map.HashMap env.NameKey Std.U32
       rustc_hash.FxBuildHasher alloc.alloc.Global) × parse.IndexMap ×
-      parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+      parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+      Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
       parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-      ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
+      ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
       (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
       (std.collections.hash.map.HashMap Std.U32 env.Decl
       rustc_hash.FxBuildHasher alloc.alloc.Global) ×
@@ -18567,7 +18581,7 @@ def native.matches
     | Sum.inr _ => ok false
 
 /-- [leap_kernel::native::authorized::{impl core::ops::function::FnMut<(&'_0 leap_kernel::native::Reference,), bool> for leap_kernel::native::authorized::{closure#1}<'_0, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/native.rs', lines 320:13-320:57 -/
+    Source: 'src/native.rs', lines 321:13-321:57 -/
 def
   native.authorized.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0ReferenceBool.call_mut
   (c : native.authorized.closure_1) (tupled_args : native.Reference) :
@@ -18578,7 +18592,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::native::authorized::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::native::Reference,), bool> for leap_kernel::native::authorized::{closure#1}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/native.rs', lines 320:13-320:57 -/
+    Source: 'src/native.rs', lines 321:13-321:57 -/
 def
   native.authorized.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0ReferenceBool.call_once
   (c : native.authorized.closure_1) (r : native.Reference) : Result Bool := do
@@ -18588,7 +18602,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::native::authorized::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::native::Reference,), bool> for leap_kernel::native::authorized::{closure#1}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/native.rs', lines 320:13-320:57 -/
+    Source: 'src/native.rs', lines 321:13-321:57 -/
 @[reducible]
 def
   native.authorized.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0ReferenceBool
@@ -18599,7 +18613,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::native::authorized::{impl core::ops::function::FnMut<(&'_0 leap_kernel::native::Reference,), bool> for leap_kernel::native::authorized::{closure#1}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/native.rs', lines 320:13-320:57 -/
+    Source: 'src/native.rs', lines 321:13-321:57 -/
 @[reducible]
 def
   native.authorized.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0ReferenceBool
@@ -18749,7 +18763,7 @@ def ingest.Index.Insts.CoreHashHash : core.hash.Hash ingest.Index := {
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::IndexMap}::insert]:
-    Source: 'src/parse.rs', lines 30:4-45:5 -/
+    Source: 'src/parse.rs', lines 31:4-46:5 -/
 def parse.IndexMap.insert
   (self : parse.IndexMap) (index : ingest.Index) (value : Std.U32) :
   Result parse.IndexMap
@@ -18802,7 +18816,7 @@ def parse.IndexMap.insert
   ok { dense := v, sparse := hm }
 
 /-- [leap_kernel::parse::{impl core::default::Default for leap_kernel::parse::IndexMap}::default]:
-    Source: 'src/parse.rs', lines 12:9-12:16
+    Source: 'src/parse.rs', lines 13:9-13:16
     Visibility: public -/
 def parse.IndexMap.Insts.CoreDefaultDefault.default
   : Result parse.IndexMap := do
@@ -18813,7 +18827,7 @@ def parse.IndexMap.Insts.CoreDefaultDefault.default
   ok { dense := v, sparse := hm }
 
 /-- [leap_kernel::parse::{impl core::iter::traits::collect::FromIterator<(leap_kernel::ingest::Index, u32)> for leap_kernel::parse::IndexMap}::from_iter]: loop 0:
-    Source: 'src/parse.rs', lines 63:8-65:9
+    Source: 'src/parse.rs', lines 64:8-66:9
     Visibility: public -/
 @[rust_loop]
 def
@@ -18838,7 +18852,7 @@ def
 partial_fixpoint
 
 /-- [leap_kernel::parse::{impl core::iter::traits::collect::FromIterator<(leap_kernel::ingest::Index, u32)> for leap_kernel::parse::IndexMap}::from_iter]:
-    Source: 'src/parse.rs', lines 61:4-67:5
+    Source: 'src/parse.rs', lines 62:4-68:5
     Visibility: public -/
 def
   parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32.from_iter
@@ -19000,9 +19014,13 @@ def env.Environment.new : Result env.Environment := do
     { e with names := a1, name_map := hm1, name_keys := a2, name_intern := hm }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::new]:
-    Source: 'src/parse.rs', lines 150:4-165:5
+    Source: 'src/parse.rs', lines 151:4-166:5
     Visibility: public -/
-def parse.Input.new (threads : Std.Usize) : Result parse.Input := do
+def parse.Input.new
+  (threads : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) :
+  Result parse.Input
+  := do
   let t ← term.Terms.new
   let e ← env.Environment.new
   let im ←
@@ -19027,7 +19045,9 @@ def parse.Input.new (threads : Std.Usize) : Result parse.Input := do
           (std.thread.join_handle.JoinHandle
           ((core.result.Result
           Unit
-          error_ast.Error)
+          (Std.Usize
+          ×
+          error_ast.Error))
           ×
           nbe.Store))),
       stores := (alloc.vec.Vec.new nbe.Store),
@@ -19036,7 +19056,7 @@ def parse.Input.new (threads : Std.Usize) : Result parse.Input := do
     }
 
 /-- [leap_kernel::parse::{impl core::ops::drop::Drop for leap_kernel::parse::Input}::drop]:
-    Source: 'src/parse.rs', lines 145:4-147:5
+    Source: 'src/parse.rs', lines 146:4-148:5
     Visibility: public -/
 def parse.Input.Insts.CoreOpsDropDrop.drop
   (self : parse.Input) : Result parse.Input := do
@@ -19044,7 +19064,7 @@ def parse.Input.Insts.CoreOpsDropDrop.drop
   ok self1
 
 /-- [leap_kernel::native::line_end]: loop 0:
-    Source: 'src/native.rs', lines 159:10-159:25 -/
+    Source: 'src/native.rs', lines 160:10-160:25 -/
 @[rust_loop]
 def native.line_end_loop
   (bytes : Slice Std.U8) (start : Std.Usize) (i : Std.Usize) :
@@ -19068,7 +19088,7 @@ def native.line_end_loop
 partial_fixpoint
 
 /-- [leap_kernel::native::line_end]:
-    Source: 'src/native.rs', lines 157:0-163:1 -/
+    Source: 'src/native.rs', lines 158:0-164:1 -/
 @[reducible]
 def native.line_end
   (bytes : Slice Std.U8) (start : Std.Usize) : Result Std.Usize := do
@@ -19129,7 +19149,7 @@ def term.Terms.import_node
   ok (e, { self with scope := s })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::level_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::level_index::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 421:24-421:58 -/
+    Source: 'src/parse.rs', lines 422:24-422:58 -/
 def
   parse.Input.level_index.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : parse.Input.level_index.closure) (_ : Unit) :
@@ -19139,7 +19159,7 @@ def
     (toStr "unknown universe index")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::level_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::level_index::{closure}}]
-    Source: 'src/parse.rs', lines 421:24-421:58 -/
+    Source: 'src/parse.rs', lines 422:24-422:58 -/
 @[reducible]
 def parse.Input.level_index.closure.Insts.CoreOpsFunctionFnOnceTupleError :
   core.ops.function.FnOnce parse.Input.level_index.closure Unit error_ast.Error
@@ -19149,7 +19169,7 @@ def parse.Input.level_index.closure.Insts.CoreOpsFunctionFnOnceTupleError :
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::IndexMap}::get]:
-    Source: 'src/parse.rs', lines 18:4-26:5 -/
+    Source: 'src/parse.rs', lines 19:4-27:5 -/
 def parse.IndexMap.get
   (self : parse.IndexMap) (index : ingest.Index) :
   Result (Option Std.U32)
@@ -19198,7 +19218,7 @@ def parse.IndexMap.get
                      o)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::level_index]:
-    Source: 'src/parse.rs', lines 417:4-422:5 -/
+    Source: 'src/parse.rs', lines 418:4-423:5 -/
 def parse.Input.level_index
   (self : parse.Input) (i : ingest.Index) :
   Result (core.result.Result Std.U32 error_ast.Error)
@@ -19209,7 +19229,7 @@ def parse.Input.level_index
     parse.Input.level_index.closure.Insts.CoreOpsFunctionFnOnceTupleError o1 ()
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{impl core::ops::function::FnMut<(&'_0 leap_kernel::ingest::Index,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/parse.rs', lines 477:25-477:48 -/
+    Source: 'src/parse.rs', lines 478:25-478:48 -/
 def
   parse.Input.expr_record.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndexResultU32Error.call_mut
   (c : parse.Input.expr_record.closure) (tupled_args : ingest.Index) :
@@ -19220,7 +19240,7 @@ def
   ok (r, c)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::ingest::Index,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse.rs', lines 477:25-477:48 -/
+    Source: 'src/parse.rs', lines 478:25-478:48 -/
 def
   parse.Input.expr_record.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndexResultU32Error.call_once
   (c : parse.Input.expr_record.closure) (i : ingest.Index) :
@@ -19232,7 +19252,7 @@ def
   ok r
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::ingest::Index,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 477:25-477:48 -/
+    Source: 'src/parse.rs', lines 478:25-478:48 -/
 @[reducible]
 def
   parse.Input.expr_record.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndexResultU32Error
@@ -19243,7 +19263,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{impl core::ops::function::FnMut<(&'_0 leap_kernel::ingest::Index,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 477:25-477:48 -/
+    Source: 'src/parse.rs', lines 478:25-478:48 -/
 @[reducible]
 def
   parse.Input.expr_record.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndexResultU32Error
@@ -19256,7 +19276,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_index::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 427:24-427:60 -/
+    Source: 'src/parse.rs', lines 428:24-428:60 -/
 def
   parse.Input.expr_index.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : parse.Input.expr_index.closure) (_ : Unit) :
@@ -19266,7 +19286,7 @@ def
     (toStr "unknown expression index")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::expr_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_index::{closure}}]
-    Source: 'src/parse.rs', lines 427:24-427:60 -/
+    Source: 'src/parse.rs', lines 428:24-428:60 -/
 @[reducible]
 def parse.Input.expr_index.closure.Insts.CoreOpsFunctionFnOnceTupleError :
   core.ops.function.FnOnce parse.Input.expr_index.closure Unit error_ast.Error
@@ -19276,7 +19296,7 @@ def parse.Input.expr_index.closure.Insts.CoreOpsFunctionFnOnceTupleError :
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr_index]:
-    Source: 'src/parse.rs', lines 423:4-428:5 -/
+    Source: 'src/parse.rs', lines 424:4-429:5 -/
 def parse.Input.expr_index
   (self : parse.Input) (i : ingest.Index) :
   Result (core.result.Result Std.U32 error_ast.Error)
@@ -19287,7 +19307,7 @@ def parse.Input.expr_index
     parse.Input.expr_index.closure.Insts.CoreOpsFunctionFnOnceTupleError o1 ()
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::name_index::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 415:24-415:54 -/
+    Source: 'src/parse.rs', lines 416:24-416:54 -/
 def
   parse.Input.name_index.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : parse.Input.name_index.closure) (_ : Unit) :
@@ -19297,7 +19317,7 @@ def
     (toStr "unknown name index")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::name_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::name_index::{closure}}]
-    Source: 'src/parse.rs', lines 415:24-415:54 -/
+    Source: 'src/parse.rs', lines 416:24-416:54 -/
 @[reducible]
 def parse.Input.name_index.closure.Insts.CoreOpsFunctionFnOnceTupleError :
   core.ops.function.FnOnce parse.Input.name_index.closure Unit error_ast.Error
@@ -19307,7 +19327,7 @@ def parse.Input.name_index.closure.Insts.CoreOpsFunctionFnOnceTupleError :
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_index]:
-    Source: 'src/parse.rs', lines 411:4-416:5 -/
+    Source: 'src/parse.rs', lines 412:4-417:5 -/
 def parse.Input.name_index
   (self : parse.Input) (i : ingest.Index) :
   Result (core.result.Result Std.U32 error_ast.Error)
@@ -19318,14 +19338,14 @@ def parse.Input.name_index
     parse.Input.name_index.closure.Insts.CoreOpsFunctionFnOnceTupleError o1 ()
 
 /-- [leap_kernel::parse::{leap_kernel::parse::IndexMap}::contains_key]:
-    Source: 'src/parse.rs', lines 27:4-29:5 -/
+    Source: 'src/parse.rs', lines 28:4-30:5 -/
 def parse.IndexMap.contains_key
   (self : parse.IndexMap) (index : ingest.Index) : Result Bool := do
   let o ← parse.IndexMap.get self index
   ok (core.option.Option.is_some o)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr_record]:
-    Source: 'src/parse.rs', lines 466:4-511:5 -/
+    Source: 'src/parse.rs', lines 467:4-512:5 -/
 def parse.Input.expr_record
   (self : parse.Input) (id : ingest.Index) (expr : ingest.ExprRecord) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -19623,7 +19643,7 @@ def term.Terms.max
   ok (i, { self with u })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::level_record]:
-    Source: 'src/parse.rs', lines 441:4-465:5 -/
+    Source: 'src/parse.rs', lines 442:4-466:5 -/
 def parse.Input.level_record
   (self : parse.Input) (id : ingest.Index) (level : ingest.LevelRecord) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -19984,7 +20004,7 @@ def env.Environment.str_name
   env.Environment.intern_name self (env.NameKey.Str pre a)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_record]:
-    Source: 'src/parse.rs', lines 429:4-440:5 -/
+    Source: 'src/parse.rs', lines 430:4-441:5 -/
 def parse.Input.name_record
   (self : parse.Input) (id : ingest.Index) («prefix» : ingest.Index)
   (part : ingest.NamePart) :
@@ -20032,7 +20052,7 @@ def parse.Input.name_record
   ok (r, { self with env := e, names := im })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::commit_term]:
-    Source: 'src/parse.rs', lines 291:4-299:5
+    Source: 'src/parse.rs', lines 292:4-300:5
     Visibility: public -/
 def parse.Input.commit_term
   (self : parse.Input) (record : ingest.Record) :
@@ -20091,7 +20111,7 @@ def parse.Input.commit_term
   | Sum.inr p => ok p
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{closure}<'_0>}::call_once]:
-    Source: 'src/parse.rs', lines 193:43-193:65 -/
+    Source: 'src/parse.rs', lines 194:43-194:65 -/
 def
   parse.Input.base_decl.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str.call_once
   (c : parse.Input.base_decl.closure) (tupled_args : error_ast.Error) :
@@ -20100,7 +20120,7 @@ def
   ok (toStr "invalid isUnsafe")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{closure}<'_0>}]
-    Source: 'src/parse.rs', lines 193:43-193:65 -/
+    Source: 'src/parse.rs', lines 194:43-194:65 -/
 @[reducible]
 def
   parse.Input.base_decl.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str
@@ -20111,14 +20131,14 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::name::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 170:24-170:54 -/
+    Source: 'src/parse.rs', lines 171:24-171:54 -/
 def parse.Input.name.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : parse.Input.name.closure) (_ : Unit) : Result error_ast.Error := do
   core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
     (toStr "unknown name index")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::name::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::name::{closure}}]
-    Source: 'src/parse.rs', lines 170:24-170:54 -/
+    Source: 'src/parse.rs', lines 171:24-171:54 -/
 @[reducible]
 def parse.Input.name.closure.Insts.CoreOpsFunctionFnOnceTupleError :
   core.ops.function.FnOnce parse.Input.name.closure Unit error_ast.Error := {
@@ -20299,7 +20319,7 @@ def ingest.index
       ingest.Index (core.convert.FromSame error_ast.Error) residual
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name]:
-    Source: 'src/parse.rs', lines 166:4-171:5
+    Source: 'src/parse.rs', lines 167:4-172:5
     Visibility: public -/
 def parse.Input.name
   (self : parse.Input) (v : json.Value) :
@@ -20401,7 +20421,7 @@ impl_def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue :
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::names]: loop 0:
-    Source: 'src/parse.rs', lines 180:8-182:9
+    Source: 'src/parse.rs', lines 181:8-183:9
     Visibility: public -/
 @[rust_loop]
 def parse.Input.impl.names_loop
@@ -20433,7 +20453,7 @@ def parse.Input.impl.names_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::names]:
-    Source: 'src/parse.rs', lines 178:4-184:5
+    Source: 'src/parse.rs', lines 179:4-185:5
     Visibility: public -/
 def parse.Input.impl.names
   (self : parse.Input) (v : json.Value) :
@@ -20476,14 +20496,14 @@ def parse.Input.impl.names
                      r1)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::expr::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 176:24-176:60 -/
+    Source: 'src/parse.rs', lines 177:24-177:60 -/
 def parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : parse.Input.expr.closure) (_ : Unit) : Result error_ast.Error := do
   core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
     (toStr "unknown expression index")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::expr::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::expr::{closure}}]
-    Source: 'src/parse.rs', lines 176:24-176:60 -/
+    Source: 'src/parse.rs', lines 177:24-177:60 -/
 @[reducible]
 def parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleError :
   core.ops.function.FnOnce parse.Input.expr.closure Unit error_ast.Error := {
@@ -20492,7 +20512,7 @@ def parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleError :
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr]:
-    Source: 'src/parse.rs', lines 172:4-177:5
+    Source: 'src/parse.rs', lines 173:4-178:5
     Visibility: public -/
 def parse.Input.expr
   (self : parse.Input) (v : json.Value) :
@@ -20511,7 +20531,7 @@ def parse.Input.expr
       Std.U32 (core.convert.FromSame error_ast.Error) residual
 
 /-- [leap_kernel::parse::has_duplicates]: loop 0:
-    Source: 'src/parse.rs', lines 71:14-77:1 -/
+    Source: 'src/parse.rs', lines 72:14-78:1 -/
 @[rust_loop]
 def parse.has_duplicates_loop
   (names : Slice Std.U32)
@@ -20546,7 +20566,7 @@ def parse.has_duplicates_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::has_duplicates]:
-    Source: 'src/parse.rs', lines 69:0-77:1 -/
+    Source: 'src/parse.rs', lines 70:0-78:1 -/
 def parse.has_duplicates (names : Slice Std.U32) : Result Bool := do
   let seen ←
     std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
@@ -21168,7 +21188,7 @@ def json.Value.field
     json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError o key
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::base_decl]:
-    Source: 'src/parse.rs', lines 185:4-204:5
+    Source: 'src/parse.rs', lines 186:4-205:5
     Visibility: public -/
 def parse.Input.base_decl
   (self : parse.Input) (v : json.Value) (kind : env.Kind) :
@@ -21339,7 +21359,7 @@ def parse.Input.base_decl
                      r1)
 
 /-- [leap_kernel::parse::flag::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::flag::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse.rs', lines 142:17-142:59 -/
+    Source: 'src/parse.rs', lines 143:17-143:59 -/
 def parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
   (c : parse.flag.closure) (tupled_args : error_ast.Error) :
   Result error_ast.Error
@@ -21359,7 +21379,7 @@ def parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
   core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromString s1
 
 /-- Trait implementation: [leap_kernel::parse::flag::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::flag::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 142:17-142:59 -/
+    Source: 'src/parse.rs', lines 143:17-143:59 -/
 @[reducible]
 def parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError :
   core.ops.function.FnOnce parse.flag.closure error_ast.Error error_ast.Error
@@ -21369,7 +21389,7 @@ def parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError :
 }
 
 /-- [leap_kernel::parse::flag]:
-    Source: 'src/parse.rs', lines 139:0-143:1
+    Source: 'src/parse.rs', lines 140:0-144:1
     Visibility: public -/
 def parse.flag
   (v : json.Value) (k : Str) :
@@ -21387,7 +21407,7 @@ def parse.flag
       Bool (core.convert.FromSame error_ast.Error) residual
 
 /-- [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), leap_kernel::error_ast::Error> for leap_kernel::parse::uint::{closure#2}}::call_once]:
-    Source: 'src/parse.rs', lines 137:17-137:47 -/
+    Source: 'src/parse.rs', lines 138:17-138:47 -/
 def
   parse.uint.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorError.call_once
   (c : parse.uint.closure_2) (tupled_args : core.num.error.TryFromIntError) :
@@ -21397,7 +21417,7 @@ def
     (toStr "integer too large")
 
 /-- Trait implementation: [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), leap_kernel::error_ast::Error> for leap_kernel::parse::uint::{closure#2}}]
-    Source: 'src/parse.rs', lines 137:17-137:47 -/
+    Source: 'src/parse.rs', lines 138:17-138:47 -/
 @[reducible]
 def parse.uint.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorError :
   core.ops.function.FnOnce parse.uint.closure_2 core.num.error.TryFromIntError
@@ -21407,13 +21427,13 @@ def parse.uint.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorError :
 }
 
 /-- [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(u32,), usize> for leap_kernel::parse::uint::{closure#1}}::call_once]:
-    Source: 'src/parse.rs', lines 136:13-136:27 -/
+    Source: 'src/parse.rs', lines 137:13-137:27 -/
 def parse.uint.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Usize.call_once
   (c : parse.uint.closure_1) (tupled_args : Std.U32) : Result Std.Usize := do
   ok (UScalar.cast .Usize tupled_args)
 
 /-- Trait implementation: [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(u32,), usize> for leap_kernel::parse::uint::{closure#1}}]
-    Source: 'src/parse.rs', lines 136:13-136:27 -/
+    Source: 'src/parse.rs', lines 137:13-137:27 -/
 @[reducible]
 def parse.uint.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Usize :
   core.ops.function.FnOnce parse.uint.closure_1 Std.U32 Std.Usize := {
@@ -21422,14 +21442,14 @@ def parse.uint.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Usize :
 }
 
 /-- [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), &'_0 str> for leap_kernel::parse::uint::{closure}<'_0>}::call_once]:
-    Source: 'src/parse.rs', lines 134:17-134:51 -/
+    Source: 'src/parse.rs', lines 135:17-135:51 -/
 def
   parse.uint.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str.call_once
   (c : parse.uint.closure) (tupled_args : error_ast.Error) : Result Str := do
   ok (toStr "expected nonnegative integer")
 
 /-- Trait implementation: [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), &'_0 str> for leap_kernel::parse::uint::{closure}<'_0>}]
-    Source: 'src/parse.rs', lines 134:17-134:51 -/
+    Source: 'src/parse.rs', lines 135:17-135:51 -/
 @[reducible]
 def parse.uint.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str :
   core.ops.function.FnOnce parse.uint.closure error_ast.Error Str := {
@@ -21479,7 +21499,7 @@ def json.Value.as_u64
       Std.U64 (core.convert.FromSame error_ast.Error) residual
 
 /-- [leap_kernel::parse::uint]:
-    Source: 'src/parse.rs', lines 130:0-138:1
+    Source: 'src/parse.rs', lines 131:0-139:1
     Visibility: public -/
 def parse.uint
   (v : json.Value) (k : Str) :
@@ -21539,7 +21559,7 @@ def error_ast.Error.Insts.CoreFmtDebug : core.fmt.Debug error_ast.Error := {
 }
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnMut<(leap_kernel::json::Value<'_0>,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/native.rs', lines 111:25-115:21 -/
+    Source: 'src/native.rs', lines 112:25-116:21 -/
 def
   native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleValueRule.call_mut
   (c : native.Reference.record.closure) (tupled_args : json.Value) :
@@ -21558,7 +21578,7 @@ def
   ok ({ ctor := i, nfields := i1, rhs := i2 }, c)
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnOnce<(leap_kernel::json::Value<'_0>,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/native.rs', lines 111:25-115:21 -/
+    Source: 'src/native.rs', lines 112:25-116:21 -/
 def
   native.Reference.record.closure.Insts.CoreOpsFunctionFnOnceTupleValueRule.call_once
   (c : native.Reference.record.closure) (v : json.Value) :
@@ -21570,7 +21590,7 @@ def
   ok r
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnOnce<(leap_kernel::json::Value<'_0>,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}]
-    Source: 'src/native.rs', lines 111:25-115:21 -/
+    Source: 'src/native.rs', lines 112:25-116:21 -/
 @[reducible]
 def native.Reference.record.closure.Insts.CoreOpsFunctionFnOnceTupleValueRule :
   core.ops.function.FnOnce native.Reference.record.closure json.Value env.Rule
@@ -21580,7 +21600,7 @@ def native.Reference.record.closure.Insts.CoreOpsFunctionFnOnceTupleValueRule :
 }
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnMut<(leap_kernel::json::Value<'_0>,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}]
-    Source: 'src/native.rs', lines 111:25-115:21 -/
+    Source: 'src/native.rs', lines 112:25-116:21 -/
 @[reducible]
 def native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleValueRule :
   core.ops.function.FnMut native.Reference.record.closure json.Value env.Rule
@@ -24487,7 +24507,7 @@ def error_ast.Error.Insts.CoreFmtDisplay : core.fmt.Display error_ast.Error
 }
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record]: loop 0:
-    Source: 'src/native.rs', lines 75:12-90:13 -/
+    Source: 'src/native.rs', lines 76:12-91:13 -/
 @[rust_loop]
 def native.Reference.record_loop0
   (line : Str) (input : parse.Input)
@@ -24541,7 +24561,7 @@ def native.Reference.record_loop0
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record]: loop 1:
-    Source: 'src/native.rs', lines 91:12-104:13 -/
+    Source: 'src/native.rs', lines 92:12-105:13 -/
 @[rust_loop]
 def native.Reference.record_loop1
   (line : Str) (input : parse.Input)
@@ -24589,7 +24609,7 @@ def native.Reference.record_loop1
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record]: loop 2:
-    Source: 'src/native.rs', lines 105:12-133:13 -/
+    Source: 'src/native.rs', lines 106:12-134:13 -/
 @[rust_loop]
 def native.Reference.record_loop2
   (line : Str) (input : parse.Input)
@@ -24655,7 +24675,7 @@ def native.Reference.record_loop2
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record]: loop 3:
-    Source: 'src/native.rs', lines 150:8-152:9 -/
+    Source: 'src/native.rs', lines 151:8-153:9 -/
 @[rust_loop]
 def native.Reference.record_loop3
   (iter : core.slice.iter.Iter Std.U32) (line : Str) (input : parse.Input)
@@ -24688,7 +24708,7 @@ def native.Reference.record_loop3
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record]:
-    Source: 'src/native.rs', lines 54:4-153:5 -/
+    Source: 'src/native.rs', lines 55:4-154:5 -/
 def native.Reference.record
   (self : native.Reference) (doc : json.Document) (line : Str) :
   Result (native.Reference × json.Document)
@@ -24859,7 +24879,7 @@ def json.Document.Insts.CoreDefaultDefault.default : Result json.Document := do
   ok { items := v, links := v1, stack := v1 }
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::load]: loop 0:
-    Source: 'src/native.rs', lines 40:8-50:9 -/
+    Source: 'src/native.rs', lines 41:8-51:9 -/
 @[rust_loop]
 def native.Reference.load_loop
   (text : Str) (reference : native.Reference) (doc : json.Document)
@@ -24908,9 +24928,10 @@ def native.Reference.load_loop
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::load]:
-    Source: 'src/native.rs', lines 31:4-52:5 -/
+    Source: 'src/native.rs', lines 32:4-53:5 -/
 def native.Reference.load (text : Str) : Result native.Reference := do
-  let i ← parse.Input.new 1#usize
+  let nz ← core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN
+  let i ← parse.Input.new nz
   let hm ←
     std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
       Std.U32 env.Decl rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
@@ -24924,7 +24945,7 @@ def native.Reference.load (text : Str) : Result native.Reference := do
     { input := i, declarations := hm, group := hm1 } doc bytes 0#usize
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::{impl core::ops::function::FnMut<(&'_0 str,), leap_kernel::native::Reference> for for<'_0_1> leap_kernel::native::{leap_kernel::native::Reference}::load<'_0_1>}::call_mut]:
-    Source: 'src/native.rs', lines 31:4-52:5 -/
+    Source: 'src/native.rs', lines 32:4-53:5 -/
 def
   native.Reference.load.Insts.CoreOpsFunctionFnMutTupleShared0StrReference.call_mut
   (_ : Unit) (args : Str) : Result (native.Reference × Unit) := do
@@ -24932,14 +24953,14 @@ def
   ok (r, ())
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::{impl core::ops::function::FnOnce<(&'_0 str,), leap_kernel::native::Reference> for for<'_0_1> leap_kernel::native::{leap_kernel::native::Reference}::load<'_0_1>}::call_once]:
-    Source: 'src/native.rs', lines 31:4-52:5 -/
+    Source: 'src/native.rs', lines 32:4-53:5 -/
 def
   native.Reference.load.Insts.CoreOpsFunctionFnOnceTupleShared0StrReference.call_once
   (_ : Unit) (args : Str) : Result native.Reference := do
   native.Reference.load args
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Reference}::{impl core::ops::function::FnOnce<(&'_0 str,), leap_kernel::native::Reference> for for<'_0_1> leap_kernel::native::{leap_kernel::native::Reference}::load<'_0_1>}]
-    Source: 'src/native.rs', lines 31:4-52:5 -/
+    Source: 'src/native.rs', lines 32:4-53:5 -/
 @[reducible]
 def native.Reference.load.Insts.CoreOpsFunctionFnOnceTupleShared0StrReference :
   core.ops.function.FnOnce Unit Str native.Reference := {
@@ -24948,7 +24969,7 @@ def native.Reference.load.Insts.CoreOpsFunctionFnOnceTupleShared0StrReference :
 }
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Reference}::{impl core::ops::function::FnMut<(&'_0 str,), leap_kernel::native::Reference> for for<'_0_1> leap_kernel::native::{leap_kernel::native::Reference}::load<'_0_1>}]
-    Source: 'src/native.rs', lines 31:4-52:5 -/
+    Source: 'src/native.rs', lines 32:4-53:5 -/
 @[reducible]
 def native.Reference.load.Insts.CoreOpsFunctionFnMutTupleShared0StrReference :
   core.ops.function.FnMut Unit Str native.Reference := {
@@ -24959,7 +24980,7 @@ def native.Reference.load.Insts.CoreOpsFunctionFnMutTupleShared0StrReference :
 }
 
 /-- [leap_kernel::native::REFERENCES]
-    Source: 'src/native.rs', lines 25:0-28:2 -/
+    Source: 'src/native.rs', lines 26:0-29:2 -/
 @[global_simps, irreducible]
 def native.REFERENCES : Array Str 2#usize :=
   Array.make 2#usize [
@@ -24970,7 +24991,7 @@ def native.REFERENCES : Array Str 2#usize :=
     ]
 
 /-- [leap_kernel::native::authorized::{impl core::ops::function::FnOnce<(), alloc::vec::Vec<leap_kernel::native::Reference>> for leap_kernel::native::authorized::{closure}}::call_once]:
-    Source: 'src/native.rs', lines 318:21-318:62 -/
+    Source: 'src/native.rs', lines 319:21-319:62 -/
 def
   native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleVecReference.call_once
   (c : native.authorized.closure) (_ : Unit) :
@@ -24984,7 +25005,7 @@ def
     2#usize) a
 
 /-- Trait implementation: [leap_kernel::native::authorized::{impl core::ops::function::FnOnce<(), alloc::vec::Vec<leap_kernel::native::Reference>> for leap_kernel::native::authorized::{closure}}]
-    Source: 'src/native.rs', lines 318:21-318:62 -/
+    Source: 'src/native.rs', lines 319:21-319:62 -/
 @[reducible]
 def native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleVecReference :
   core.ops.function.FnOnce native.authorized.closure Unit (alloc.vec.Vec
@@ -24994,14 +25015,14 @@ def native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleVecReference :
 }
 
 /-- [leap_kernel::native::authorized::LOADED]
-    Source: 'src/native.rs', lines 316:4-316:62 -/
+    Source: 'src/native.rs', lines 317:4-317:62 -/
 @[global_simps, irreducible]
 def native.authorized.LOADED
   : Result (std.sync.once_lock.OnceLock (alloc.vec.Vec native.Reference)) :=
   std.sync.once_lock.OnceLock.new (alloc.vec.Vec native.Reference)
 
 /-- [leap_kernel::native::authorized]:
-    Source: 'src/native.rs', lines 315:0-321:1
+    Source: 'src/native.rs', lines 316:0-322:1
     Visibility: public -/
 def native.authorized
   (t : term.Terms) (env1 : env.Environment) («name» : Std.U32) :
@@ -50023,17 +50044,21 @@ def inductive.check_restored_loop
   (iter : core.slice.iter.Iter env.Rule)
   (back : check.Checker → (term.Terms × nbe.Store)) (e : env.Environment)
   (im : parse.IndexMap) (im1 : parse.IndexMap) (im2 : parse.IndexMap)
-  (i : Std.Usize) (i1 : Std.Usize) (v : alloc.vec.Vec parse.Job)
+  (i : Std.Usize)
+  (nz : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) (v : alloc.vec.Vec parse.Job)
   (v1 : alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
-  Unit error_ast.Error) × nbe.Store))) (v2 : alloc.vec.Vec nbe.Store)
-  (v3 : alloc.vec.Vec Bool) (i2 : Std.U32) (v4 : alloc.vec.Vec Std.U32)
-  (i3 : Std.U32) (i4 : Std.Usize) (i5 : Std.Usize) (i6 : Std.Usize)
-  (i7 : Std.Usize) (rules : alloc.vec.Vec env.Rule) (b : Bool) (i8 : Std.U32)
-  (b1 : Bool) (b2 : Bool) (ck : check.Checker) (e1 : env.Environment) :
+  Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+  (v2 : alloc.vec.Vec nbe.Store) (v3 : alloc.vec.Vec Bool) (i1 : Std.U32)
+  (v4 : alloc.vec.Vec Std.U32) (i2 : Std.U32) (i3 : Std.Usize) (i4 : Std.Usize)
+  (i5 : Std.Usize) (i6 : Std.Usize) (rules : alloc.vec.Vec env.Rule) 
+  (b : Bool) (i7 : Std.U32) (b1 : Bool) (b2 : Bool) (ck : check.Checker)
+  (e1 : env.Environment) :
   Result (_root_.Sum (env.Environment × parse.IndexMap × parse.IndexMap ×
-    parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
+    parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
     (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
     (alloc.vec.Vec Bool) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 ×
     Std.Usize × Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec env.Rule) ×
     Bool × Std.U32 × Bool × Bool × term.Terms × env.Environment ×
@@ -50042,9 +50067,10 @@ def inductive.check_restored_loop
     env.Environment × env.Environment × (Option env.Rule) × (term.Terms →
     nbe.Store → (term.Terms × nbe.Store))) ((core.result.Result Unit
     error_ast.Error) × env.Environment × parse.IndexMap × parse.IndexMap ×
-    parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
+    parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
     (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
     (alloc.vec.Vec Bool) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 ×
     Std.Usize × Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec env.Rule) ×
     Bool × Std.U32 × Bool × Bool × check.Checker × env.Environment × Std.U32 ×
@@ -50055,8 +50081,8 @@ def inductive.check_restored_loop
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   match o with
   | none =>
-    ok (Sum.inl (e, im, im1, im2, i, i1, v, v1, v2, v3, i2, v4, i3, i4, i5, i6,
-      i7, rules, b, i8, b1, b2, ck.t, ck.env, ck.params, ck.unsafe_,
+    ok (Sum.inl (e, im, im1, im2, i, nz, v, v1, v2, v3, i1, v4, i2, i3, i4, i5,
+      i6, rules, b, i7, b1, b2, ck.t, ck.env, ck.params, ck.unsafe_,
       ck.partial, ck.locals, ck.store, ck.frozen, iter1, e1, ck.env, o,
       fun t s => back { ck with t, store := s }))
   | some rule =>
@@ -50067,14 +50093,14 @@ def inductive.check_restored_loop
       inductive.check_restored_loop iter1
         (fun c =>
           let c1 := infer_back c
-          back { ck with t := c1.t, store := c1.store }) e im im1 im2 i i1 v v1
-        v2 v3 i2 v4 i3 i4 i5 i6 i7 rules b i8 b1 b2 ck1 e1
+          back { ck with t := c1.t, store := c1.store }) e im im1 im2 i nz v v1
+        v2 v3 i1 v4 i2 i3 i4 i5 i6 rules b i7 b1 b2 ck1 e1
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           Unit (core.convert.FromSame error_ast.Error) residual
-      ok (Sum.inr (r1, e, im, im1, im2, i, i1, v, v1, v2, v3, i2, v4, i3, i4,
-        i5, i6, i7, rules, b, i8, b1, b2, ck1, e1, rule.rhs, r, ck.env,
+      ok (Sum.inr (r1, e, im, im1, im2, i, nz, v, v1, v2, v3, i1, v4, i2, i3,
+        i4, i5, i6, rules, b, i7, b1, b2, ck1, e1, rule.rhs, r, ck.env,
         ck.params, ck.unsafe_, ck.partial, ck.locals, ck.frozen,
         fun c =>
           let c1 := infer_back c
@@ -50130,28 +50156,31 @@ def inductive.check_restored
           SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
             alloc.alloc.Global rules
         let s1 : _root_.Sum (env.Environment × parse.IndexMap × parse.IndexMap
-          × parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job)
-          × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-          ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
-          (alloc.vec.Vec nbe.Store) × (alloc.vec.Vec Bool) × Std.U32 ×
-          (alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize × Std.Usize × Std.Usize
-          × Std.Usize × (alloc.vec.Vec env.Rule) × Bool × Std.U32 × Bool × Bool
-          × term.Terms × env.Environment × (alloc.vec.Vec Std.U32) × Bool ×
-          Bool × (alloc.vec.Vec (Std.U32 × (Option Std.U32))) × nbe.Store ×
-          term.Frozen × (core.slice.iter.Iter env.Rule) × env.Environment ×
-          env.Environment × (Option env.Rule) × (term.Terms → nbe.Store →
-          (term.Terms × nbe.Store))) ((core.result.Result Unit error_ast.Error)
-          × env.Environment × parse.IndexMap × parse.IndexMap × parse.IndexMap
-          × Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-          (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-          error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
-          (alloc.vec.Vec Bool) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 ×
-          Std.Usize × Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec
-          env.Rule) × Bool × Std.U32 × Bool × Bool × check.Checker ×
-          env.Environment × Std.U32 × (core.result.Result Std.U32
-          error_ast.Error) × env.Environment × (alloc.vec.Vec Std.U32) × Bool ×
-          Bool × (alloc.vec.Vec (Std.U32 × (Option Std.U32))) × term.Frozen ×
-          (check.Checker → (term.Terms × nbe.Store))) ←
+          × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+          core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+          (alloc.vec.Vec (std.thread.join_handle.JoinHandle
+          ((core.result.Result Unit (Std.Usize × error_ast.Error)) ×
+          nbe.Store))) × (alloc.vec.Vec nbe.Store) × (alloc.vec.Vec Bool) ×
+          Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize × Std.Usize ×
+          Std.Usize × Std.Usize × (alloc.vec.Vec env.Rule) × Bool × Std.U32 ×
+          Bool × Bool × term.Terms × env.Environment × (alloc.vec.Vec Std.U32)
+          × Bool × Bool × (alloc.vec.Vec (Std.U32 × (Option Std.U32))) ×
+          nbe.Store × term.Frozen × (core.slice.iter.Iter env.Rule) ×
+          env.Environment × env.Environment × (Option env.Rule) × (term.Terms →
+          nbe.Store → (term.Terms × nbe.Store))) ((core.result.Result Unit
+          error_ast.Error) × env.Environment × parse.IndexMap × parse.IndexMap
+          × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+          core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+          (alloc.vec.Vec (std.thread.join_handle.JoinHandle
+          ((core.result.Result Unit (Std.Usize × error_ast.Error)) ×
+          nbe.Store))) × (alloc.vec.Vec nbe.Store) × (alloc.vec.Vec Bool) ×
+          Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize × Std.Usize ×
+          Std.Usize × Std.Usize × (alloc.vec.Vec env.Rule) × Bool × Std.U32 ×
+          Bool × Bool × check.Checker × env.Environment × Std.U32 ×
+          (core.result.Result Std.U32 error_ast.Error) × env.Environment ×
+          (alloc.vec.Vec Std.U32) × Bool × Bool × (alloc.vec.Vec (Std.U32 ×
+          (Option Std.U32))) × term.Frozen × (check.Checker → (term.Terms ×
+          nbe.Store))) ←
           inductive.check_restored_loop iter
             (fun c => let c1 := infer_sort_back c
                       (c1.t, c1.store)) input.env input.names input.levels
@@ -50255,40 +50284,45 @@ def inductive.check_ctor_types_loop
   (ck : check.Checker) (new_back : check.Checker → (term.Terms × nbe.Store))
   (back : check.Checker → (term.Terms × nbe.Store)) (e : env.Environment)
   (im : parse.IndexMap) (im1 : parse.IndexMap) (im2 : parse.IndexMap)
-  (i : Std.Usize) (i1 : Std.Usize) (v : alloc.vec.Vec parse.Job)
+  (i : Std.Usize)
+  (nz : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) (v : alloc.vec.Vec parse.Job)
   (v1 : alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
-  Unit error_ast.Error) × nbe.Store))) (v2 : alloc.vec.Vec nbe.Store)
-  (v3 : alloc.vec.Vec Bool) (ctors : Slice inductive.Ctor)
-  (ck1 : check.Checker) (iter : core.slice.iter.Iter inductive.Ctor)
-  (e1 : env.Environment) :
+  Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+  (v2 : alloc.vec.Vec nbe.Store) (v3 : alloc.vec.Vec Bool)
+  (ctors : Slice inductive.Ctor) (ck1 : check.Checker)
+  (iter : core.slice.iter.Iter inductive.Ctor) (e1 : env.Environment) :
   Result ((core.result.Result Unit error_ast.Error) × term.Terms ×
     env.Environment × parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-    Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
-    (alloc.vec.Vec Bool))
+    Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+    (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    nbe.Store × (alloc.vec.Vec Bool))
   := do
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   let s : _root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms ×
     nbe.Store) (_root_.Sum ((check.Checker → (term.Terms × nbe.Store)) ×
     env.Environment × parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-    Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+    (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
     (alloc.vec.Vec Bool) × (Slice inductive.Ctor) × check.Checker ×
     (core.slice.iter.Iter inductive.Ctor) × env.Environment)
     ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment ×
-    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-    (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+    (core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner)
+    × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+    (std.thread.join_handle.JoinHandle ((core.result.Result Unit (Std.Usize ×
+    error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
     (alloc.vec.Vec Bool) × (Slice inductive.Ctor))) ←
     match o with
     | none =>
       let (t, s1) := back ck1
       let (t1, s2) := new_back { ck with t, env := e1, store := s1 }
       ok (Sum.inr (Sum.inr (core.result.Result.Ok (), t1, e, im, im1, im2, i,
-        i1, v, v1, v2, s2, v3, ctors)))
+        nz, v, v1, v2, s2, v3, ctors)))
     | some c =>
       do
       let (r, ck2, infer_sort_back) ← check.Checker.infer_sort ck1 c.d.ty true
@@ -50299,7 +50333,7 @@ def inductive.check_ctor_types_loop
           (fun c1 =>
              let c2 := infer_sort_back c1
              back { ck1 with t := c2.t, store := c2.store }, e, im, im1, im2,
-          i, i1, v, v1, v2, v3, ctors, ck2, iter1, e1)))
+          i, nz, v, v1, v2, v3, ctors, ck2, iter1, e1)))
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -50311,16 +50345,16 @@ def inductive.check_ctor_types_loop
   match s with
   | Sum.inl t =>
     let (r, t1, s1) := t
-    ok (r, t1, e, im, im1, im2, i, i1, v, v1, v2, s1, v3)
+    ok (r, t1, e, im, im1, im2, i, nz, v, v1, v2, s1, v3)
   | Sum.inr s1 =>
     match s1 with
     | Sum.inl t =>
-      let (f, e2, im3, im4, im5, i2, i3, v4, v5, v6, v7, s2, c, i4, e3) := t
-      inductive.check_ctor_types_loop ck new_back f e2 im3 im4 im5 i2 i3 v4 v5
-        v6 v7 s2 c i4 e3
+      let (f, e2, im3, im4, im5, i1, nz1, v4, v5, v6, v7, s2, c, i2, e3) := t
+      inductive.check_ctor_types_loop ck new_back f e2 im3 im4 im5 i1 nz1 v4 v5
+        v6 v7 s2 c i2 e3
     | Sum.inr t =>
-      let (r, t1, e2, im3, im4, im5, i2, i3, v4, v5, v6, s2, v7, _) := t
-      ok (r, t1, e2, im3, im4, im5, i2, i3, v4, v5, v6, s2, v7)
+      let (r, t1, e2, im3, im4, im5, i1, nz1, v4, v5, v6, s2, v7, _) := t
+      ok (r, t1, e2, im3, im4, im5, i1, nz1, v4, v5, v6, s2, v7)
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_ctor_types]:
@@ -50334,7 +50368,7 @@ def inductive.check_ctor_types
   let iter ←
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
       ctors
-  let (r, t, e, im, im1, im2, i, i1, v, v1, v2, s, v3) ←
+  let (r, t, e, im, im1, im2, i, nz, v, v1, v2, s, v3) ←
     inductive.check_ctor_types_loop ck new_back
       (fun (c : check.Checker) =>
         let ⟨ t1, _, _, _, _, _, s1, _ ⟩ := c
@@ -50349,7 +50383,7 @@ def inductive.check_ctor_types
       levels := im1,
       exprs := im2,
       count := i,
-      threads := i1,
+      threads := nz,
       jobs := v,
       pending := v1,
       stores := v2,
@@ -50368,12 +50402,13 @@ def inductive.declare_loop
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   let s : _root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms ×
     env.Environment × parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-    Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
-    (alloc.vec.Vec Bool)) (_root_.Sum (parse.Input × (Slice env.Decl) ×
-    (core.slice.iter.Iter env.Decl)) ((core.result.Result Unit error_ast.Error)
-    × parse.Input × (Slice env.Decl))) ←
+    Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+    (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    nbe.Store × (alloc.vec.Vec Bool)) (_root_.Sum (parse.Input × (Slice
+    env.Decl) × (core.slice.iter.Iter env.Decl)) ((core.result.Result Unit
+    error_ast.Error) × parse.Input × (Slice env.Decl))) ←
     match o with
     | none => ok (Sum.inr (Sum.inr (core.result.Result.Ok (), input, decls)))
     | some d =>
@@ -50393,7 +50428,7 @@ def inductive.declare_loop
           input.checks, input.dependencies))
   match s with
   | Sum.inl t =>
-    let (r, t1, e, im, im1, im2, i, i1, v, v1, v2, s1, v3) := t
+    let (r, t1, e, im, im1, im2, i, nz, v, v1, v2, s1, v3) := t
     ok (r,
       {
         t := t1,
@@ -50402,7 +50437,7 @@ def inductive.declare_loop
         levels := im1,
         exprs := im2,
         count := i,
-        threads := i1,
+        threads := nz,
         jobs := v,
         pending := v1,
         stores := v2,
@@ -50439,13 +50474,14 @@ def inductive.declare_constructors_loop
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   let s : _root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms ×
     env.Environment × parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-    Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
-    (alloc.vec.Vec Bool)) (_root_.Sum (parse.Input × (Slice inductive.Ctor) ×
-    Std.Usize × (core.slice.iter.Iter inductive.Ctor)) ((core.result.Result
-    Unit error_ast.Error) × parse.Input × (Slice inductive.Ctor) × Std.Usize))
-    ←
+    Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+    (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    nbe.Store × (alloc.vec.Vec Bool)) (_root_.Sum (parse.Input × (Slice
+    inductive.Ctor) × Std.Usize × (core.slice.iter.Iter inductive.Ctor))
+    ((core.result.Result Unit error_ast.Error) × parse.Input × (Slice
+    inductive.Ctor) × Std.Usize)) ←
     match o with
     | none =>
       ok (Sum.inr (Sum.inr (core.result.Result.Ok (), input, ctors, np)))
@@ -50468,7 +50504,7 @@ def inductive.declare_constructors_loop
           input.checks, input.dependencies))
   match s with
   | Sum.inl t =>
-    let (r, t1, e, im, im1, im2, i, i1, v, v1, v2, s1, v3) := t
+    let (r, t1, e, im, im1, im2, i, nz, v, v1, v2, s1, v3) := t
     ok (r,
       {
         t := t1,
@@ -50477,7 +50513,7 @@ def inductive.declare_constructors_loop
         levels := im1,
         exprs := im2,
         count := i,
-        threads := i1,
+        threads := nz,
         jobs := v,
         pending := v1,
         stores := v2,
@@ -50560,14 +50596,16 @@ def inductive.declare_inductives_loop
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   let s : _root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms ×
     env.Environment × parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-    Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
-    (alloc.vec.Vec Bool) × env.Decl × Std.Usize × Std.Usize × (alloc.vec.Vec
-    Std.U32) × Std.Usize × Bool × Bool × (alloc.vec.Vec Std.U32)) (_root_.Sum
-    (parse.Input × (Slice inductive.Ind) × Bool × (alloc.vec.Vec Std.U32) ×
-    (core.slice.iter.Iter inductive.Ind)) ((core.result.Result Unit
-    error_ast.Error) × parse.Input × (Slice inductive.Ind) × Bool)) ←
+    Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+    (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    nbe.Store × (alloc.vec.Vec Bool) × env.Decl × Std.Usize × Std.Usize ×
+    (alloc.vec.Vec Std.U32) × Std.Usize × Bool × Bool × (alloc.vec.Vec
+    Std.U32)) (_root_.Sum (parse.Input × (Slice inductive.Ind) × Bool ×
+    (alloc.vec.Vec Std.U32) × (core.slice.iter.Iter inductive.Ind))
+    ((core.result.Result Unit error_ast.Error) × parse.Input × (Slice
+    inductive.Ind) × Bool)) ←
     match o with
     | none =>
       ok (Sum.inr (Sum.inr (core.result.Result.Ok (), input, inds, recursive)))
@@ -50599,7 +50637,7 @@ def inductive.declare_inductives_loop
           i1.ctors, i1.nested, i1.recursive, i1.reflexive, i1.all))
   match s with
   | Sum.inl t =>
-    let (r, t1, e, im, im1, im2, i, i1, v, v1, v2, s1, v3, _, _, _, _, _, _, _,
+    let (r, t1, e, im, im1, im2, i, nz, v, v1, v2, s1, v3, _, _, _, _, _, _, _,
       _) :=
       t
     ok (r,
@@ -50610,7 +50648,7 @@ def inductive.declare_inductives_loop
         levels := im1,
         exprs := im2,
         count := i,
-        threads := i1,
+        threads := nz,
         jobs := v,
         pending := v1,
         stores := v2,
@@ -51784,12 +51822,13 @@ def inductive.Nested.restore_binders_loop
   (hm : std.collections.hash.map.HashMap Std.U32 Std.U32
   rustc_hash.FxBuildHasher alloc.alloc.Global) (t : term.Terms)
   (e : env.Environment) (im : parse.IndexMap) (im1 : parse.IndexMap)
-  (im2 : parse.IndexMap) (i2 : Std.Usize) (i3 : Std.Usize)
-  (v8 : alloc.vec.Vec parse.Job)
+  (im2 : parse.IndexMap) (i2 : Std.Usize)
+  (nz : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) (v8 : alloc.vec.Vec parse.Job)
   (v9 : alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
-  Unit error_ast.Error) × nbe.Store))) (v10 : alloc.vec.Vec nbe.Store)
-  (s : nbe.Store) (v11 : alloc.vec.Vec Bool) (e1 : Std.U32)
-  (recmap : Slice (Std.U32 × Std.U32)) (lambda : Bool)
+  Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+  (v10 : alloc.vec.Vec nbe.Store) (s : nbe.Store) (v11 : alloc.vec.Vec Bool)
+  (e1 : Std.U32) (recmap : Slice (Std.U32 × Std.U32)) (lambda : Bool)
   (iter : core.slice.iter.Iter Std.U32) :
   Result ((core.result.Result Std.U32 error_ast.Error) × parse.Input)
   := do
@@ -51801,10 +51840,11 @@ def inductive.Nested.restore_binders_loop
     × (alloc.vec.Vec (Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32 × Std.U32 ×
     Std.U32)) × Std.Usize × (std.collections.hash.map.HashMap Std.U32 Std.U32
     rustc_hash.FxBuildHasher alloc.alloc.Global) × term.Terms × env.Environment
-    × parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize
+    × parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+    (core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner)
     × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+    (std.thread.join_handle.JoinHandle ((core.result.Result Unit (Std.Usize ×
+    error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
     (alloc.vec.Vec Bool) × Std.U32 × (Slice (Std.U32 × Std.U32)) × Bool ×
     (core.slice.iter.Iter Std.U32)) (Std.U32 × parse.Input)) ←
     match o with
@@ -51832,7 +51872,7 @@ def inductive.Nested.restore_binders_loop
             levels := im1,
             exprs := im2,
             count := i2,
-            threads := i3,
+            threads := nz,
             jobs := v8,
             pending := v9,
             stores := v10,
@@ -51842,7 +51882,7 @@ def inductive.Nested.restore_binders_loop
       let cf ← core.result.Result.Insts.CoreOpsTry.branch r
       match cf with
       | core.ops.control_flow.ControlFlow.Continue val =>
-        let (i4, input1) ←
+        let (i3, input1) ←
           inductive.Nested.bind
             {
               params := v,
@@ -51857,7 +51897,7 @@ def inductive.Nested.restore_binders_loop
               next := i1,
               replaced := hm
             } input val lambda
-        ok (Sum.inr (Sum.inr (i4, input1)))
+        ok (Sum.inr (Sum.inr (i3, input1)))
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -51866,9 +51906,9 @@ def inductive.Nested.restore_binders_loop
     | some p =>
       do
       let s2 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref t
-      let i4 ← lift (UScalar.cast .Usize e1)
+      let i3 ← lift (UScalar.cast .Usize e1)
       let n ←
-        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s2.nodes i4
+        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s2.nodes i3
       let s3 : _root_.Sum ((core.slice.iter.Iter Std.U32) × expr_ast.Node ×
         Std.U32) ((core.result.Result Std.U32 error_ast.Error) × parse.Input) ←
         match n with
@@ -51886,7 +51926,7 @@ def inductive.Nested.restore_binders_loop
                levels := im1,
                exprs := im2,
                count := i2,
-               threads := i3,
+               threads := nz,
                jobs := v8,
                pending := v9,
                stores := v10,
@@ -51907,7 +51947,7 @@ def inductive.Nested.restore_binders_loop
                levels := im1,
                exprs := im2,
                count := i2,
-               threads := i3,
+               threads := nz,
                jobs := v8,
                pending := v9,
                stores := v10,
@@ -51928,7 +51968,7 @@ def inductive.Nested.restore_binders_loop
                levels := im1,
                exprs := im2,
                count := i2,
-               threads := i3,
+               threads := nz,
                jobs := v8,
                pending := v9,
                stores := v10,
@@ -51949,7 +51989,7 @@ def inductive.Nested.restore_binders_loop
                levels := im1,
                exprs := im2,
                count := i2,
-               threads := i3,
+               threads := nz,
                jobs := v8,
                pending := v9,
                stores := v10,
@@ -51970,7 +52010,7 @@ def inductive.Nested.restore_binders_loop
                levels := im1,
                exprs := im2,
                count := i2,
-               threads := i3,
+               threads := nz,
                jobs := v8,
                pending := v9,
                stores := v10,
@@ -51993,7 +52033,7 @@ def inductive.Nested.restore_binders_loop
                levels := im1,
                exprs := im2,
                count := i2,
-               threads := i3,
+               threads := nz,
                jobs := v8,
                pending := v9,
                stores := v10,
@@ -52014,7 +52054,7 @@ def inductive.Nested.restore_binders_loop
                levels := im1,
                exprs := im2,
                count := i2,
-               threads := i3,
+               threads := nz,
                jobs := v8,
                pending := v9,
                stores := v10,
@@ -52035,7 +52075,7 @@ def inductive.Nested.restore_binders_loop
                levels := im1,
                exprs := im2,
                count := i2,
-               threads := i3,
+               threads := nz,
                jobs := v8,
                pending := v9,
                stores := v10,
@@ -52056,7 +52096,7 @@ def inductive.Nested.restore_binders_loop
                levels := im1,
                exprs := im2,
                count := i2,
-               threads := i3,
+               threads := nz,
                jobs := v8,
                pending := v9,
                stores := v10,
@@ -52068,7 +52108,7 @@ def inductive.Nested.restore_binders_loop
         let (iter2, _, body) := t1
         let (e2, t2) ← term.Terms.subst t body p
         ok (Sum.inr (Sum.inl (v, v1, v2, v3, i, v4, v5, v6, v7, i1, hm, t2, e,
-          im, im1, im2, i2, i3, v8, v9, v10, s, v11, e2, recmap, lambda,
+          im, im1, im2, i2, nz, v8, v9, v10, s, v11, e2, recmap, lambda,
           iter2)))
       | Sum.inr p1 => ok (Sum.inl p1)
   let s2 : _root_.Sum (Std.U32 × parse.Input) (_root_.Sum ((alloc.vec.Vec
@@ -52078,16 +52118,17 @@ def inductive.Nested.restore_binders_loop
     Std.U32)) × (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)) × Std.Usize ×
     (std.collections.hash.map.HashMap Std.U32 Std.U32 rustc_hash.FxBuildHasher
     alloc.alloc.Global) × term.Terms × env.Environment × parse.IndexMap ×
-    parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+    parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+    Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
     parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-    ((core.result.Result Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec
-    nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × Std.U32 × (Slice (Std.U32 ×
-    Std.U32)) × Bool × (core.slice.iter.Iter Std.U32)) ((core.result.Result
-    Std.U32 error_ast.Error) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
-    (Std.U32 × (Option Std.U32))) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
-    Std.U32) × Std.Usize × (alloc.vec.Vec inductive.Ind) × (alloc.vec.Vec
-    inductive.Ctor) × (alloc.vec.Vec (Std.U32 × Std.U32)) × (alloc.vec.Vec
-    (Std.U32 × Std.U32 × Std.U32)) × Std.Usize ×
+    ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+    (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × Std.U32 ×
+    (Slice (Std.U32 × Std.U32)) × Bool × (core.slice.iter.Iter Std.U32))
+    ((core.result.Result Std.U32 error_ast.Error) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec (Std.U32 × (Option Std.U32))) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × Std.Usize × (alloc.vec.Vec inductive.Ind) ×
+    (alloc.vec.Vec inductive.Ctor) × (alloc.vec.Vec (Std.U32 × Std.U32)) ×
+    (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)) × Std.Usize ×
     (std.collections.hash.map.HashMap Std.U32 Std.U32 rustc_hash.FxBuildHasher
     alloc.alloc.Global) × parse.Input × Std.U32 × (Slice (Std.U32 × Std.U32))))
     ←
@@ -52101,19 +52142,19 @@ def inductive.Nested.restore_binders_loop
       | Sum.inl t1 => ok (Sum.inr (Sum.inl t1))
       | Sum.inr p => ok (Sum.inl p)
   match s2 with
-  | Sum.inl p => let (i4, input) := p
-                 ok (core.result.Result.Ok i4, input)
+  | Sum.inl p => let (i3, input) := p
+                 ok (core.result.Result.Ok i3, input)
   | Sum.inr s3 =>
     match s3 with
     | Sum.inl t1 =>
-      let (v12, v13, v14, v15, i4, v16, v17, v18, v19, i5, hm1, t2, e2, im3,
-        im4, im5, i6, i7, v20, v21, v22, s4, v23, i8, s5, b, i9) :=
+      let (v12, v13, v14, v15, i3, v16, v17, v18, v19, i4, hm1, t2, e2, im3,
+        im4, im5, i5, nz1, v20, v21, v22, s4, v23, i6, s5, b, i7) :=
         t1
-      inductive.Nested.restore_binders_loop v12 v13 v14 v15 i4 v16 v17 v18 v19
-        i5 hm1 t2 e2 im3 im4 im5 i6 i7 v20 v21 v22 s4 v23 i8 s5 b i9
+      inductive.Nested.restore_binders_loop v12 v13 v14 v15 i3 v16 v17 v18 v19
+        i4 hm1 t2 e2 im3 im4 im5 i5 nz1 v20 v21 v22 s4 v23 i6 s5 b i7
     | Sum.inr t1 =>
-      let (r, _, _, _, _, _, _, _, _, _, _, _, i4, _, _) := t1
-      ok (r, i4)
+      let (r, _, _, _, _, _, _, _, _, _, _, _, i3, _, _) := t1
+      ok (r, i3)
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_binders]:
@@ -52639,10 +52680,11 @@ def inductive.Nested.recursor_names_loop
     Str) Std.U32 rustc_hash.FxBuildHasher alloc.alloc.Global) ×
     (verified_arena.Arena env.NameKey) × (std.collections.hash.map.HashMap
     env.NameKey Std.U32 rustc_hash.FxBuildHasher alloc.alloc.Global) ×
-    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-    (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+    (core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner)
+    × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+    (std.thread.join_handle.JoinHandle ((core.result.Result Unit (Std.Usize ×
+    error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
     (alloc.vec.Vec Bool) × (Array Std.U8 7#usize) × Std.U32 × (alloc.vec.Vec
     Std.U32) × Std.U32 × env.Kind × Bool × Bool × Std.Usize × Std.Usize ×
     (alloc.vec.Vec Std.U32) × Std.Usize × Bool × Bool × (alloc.vec.Vec Std.U32)
@@ -52714,7 +52756,7 @@ def inductive.Nested.recursor_names_loop
           iter1)))
   match s1 with
   | Sum.inl t =>
-    let (e, t1, hm1, a, hm2, a1, hm3, im, im1, im2, i2, i3, v8, v9, v10, s2,
+    let (e, t1, hm1, a, hm2, a1, hm3, im, im1, im2, i2, nz, v8, v9, v10, s2,
       v11, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) :=
       t
     ok (core.result.Result.Err e,
@@ -52732,7 +52774,7 @@ def inductive.Nested.recursor_names_loop
         levels := im1,
         exprs := im2,
         count := i2,
-        threads := i3,
+        threads := nz,
         jobs := v8,
         pending := v9,
         stores := v10,
@@ -53102,10 +53144,11 @@ def inductive.Nested.instantiate_params_loop
   := do
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   let s : _root_.Sum (error_ast.Error × term.Terms × env.Environment ×
-    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-    (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+    (core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner)
+    × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+    (std.thread.join_handle.JoinHandle ((core.result.Result Unit (Std.Usize ×
+    error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
     (alloc.vec.Vec Bool) × Str) (_root_.Sum (inductive.Nested × parse.Input ×
     Std.U32 × (Slice Std.U32) × (core.slice.iter.Iter Std.U32))
     ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
@@ -53215,7 +53258,7 @@ def inductive.Nested.instantiate_params_loop
           "nested type has fewer parameters than declared"))
   match s with
   | Sum.inl t =>
-    let (e1, t1, e2, im, im1, im2, i, i1, v, v1, v2, s1, v3, _) := t
+    let (e1, t1, e2, im, im1, im2, i, nz, v, v1, v2, s1, v3, _) := t
     ok (core.result.Result.Err e1,
       {
         t := t1,
@@ -53224,7 +53267,7 @@ def inductive.Nested.instantiate_params_loop
         levels := im1,
         exprs := im2,
         count := i,
-        threads := i1,
+        threads := nz,
         jobs := v,
         pending := v1,
         stores := v2,
@@ -53444,10 +53487,11 @@ def inductive.Nested.auxiliary_name_loop
     Str) Std.U32 rustc_hash.FxBuildHasher alloc.alloc.Global) ×
     (verified_arena.Arena env.NameKey) × (std.collections.hash.map.HashMap
     env.NameKey Std.U32 rustc_hash.FxBuildHasher alloc.alloc.Global) ×
-    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-    (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+    (core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner)
+    × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+    (std.thread.join_handle.JoinHandle ((core.result.Result Unit (Std.Usize ×
+    error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
     (alloc.vec.Vec Bool) × Std.U32)
   := do
   let («prefix», e) ← env.Environment.name input.env (toStr "_nested")
@@ -53496,7 +53540,7 @@ def inductive.Nested.auxiliary_name
   Result (Std.U32 × inductive.Nested × parse.Input)
   := do
   let (v, v1, v2, v3, i, v4, v5, v6, v7, i1, hm, t, hm1, a, hm2, a1, hm3, im,
-    im1, im2, i2, i3, v8, v9, v10, s, v11, aux) ←
+    im1, im2, i2, nz, v8, v9, v10, s, v11, aux) ←
     inductive.Nested.auxiliary_name_loop self input j
   ok (aux,
     {
@@ -53526,7 +53570,7 @@ def inductive.Nested.auxiliary_name
       levels := im1,
       exprs := im2,
       count := i2,
-      threads := i3,
+      threads := nz,
       jobs := v8,
       pending := v9,
       stores := v10,
@@ -55531,25 +55575,28 @@ def inductive.check_recursor_rules_loop
   (iter : core.slice.iter.Iter env.Rule)
   (back : check.Checker → (term.Terms × nbe.Store)) (e : env.Environment)
   (im : parse.IndexMap) (im1 : parse.IndexMap) (im2 : parse.IndexMap)
-  (i : Std.Usize) (i1 : Std.Usize) (v : alloc.vec.Vec parse.Job)
+  (i : Std.Usize)
+  (nz : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) (v : alloc.vec.Vec parse.Job)
   (v1 : alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
-  Unit error_ast.Error) × nbe.Store))) (v2 : alloc.vec.Vec nbe.Store)
-  (v3 : alloc.vec.Vec Bool) (i2 : Std.U32) (v4 : alloc.vec.Vec Std.U32)
-  (i3 : Std.U32) (k : env.Kind) (b : Bool) (b1 : Bool) (params : Std.Usize)
-  (indices : Std.Usize) (motives : Std.Usize) (minors : Std.Usize)
-  (rules : alloc.vec.Vec env.Rule) (us : alloc.vec.Vec Std.U32)
-  (ck : check.Checker) (leading : Std.Usize) («prefix» : alloc.vec.Vec Std.U32)
-  (rest : Std.U32) (major_ty : Std.U32) (major_fn : Std.U32)
-  (major_args : small_args.Arguments) (major_name : Std.U32)
-  (cls : expr_ast.universe_args.UniverseArgs) (i4 : Std.U32)
-  (s : Slice Std.U32) (s1 : Slice Std.U32) (major_name1 : Std.U32)
-  (s2 : Slice Std.U32) (s3 : Slice Std.U32) (b2 : Bool) (i5 : Std.U32)
-  (e1 : env.Environment) (e2 : env.Environment) (e3 : env.Environment)
-  (e4 : env.Environment) :
+  Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+  (v2 : alloc.vec.Vec nbe.Store) (v3 : alloc.vec.Vec Bool) (i1 : Std.U32)
+  (v4 : alloc.vec.Vec Std.U32) (i2 : Std.U32) (k : env.Kind) (b : Bool)
+  (b1 : Bool) (params : Std.Usize) (indices : Std.Usize) (motives : Std.Usize)
+  (minors : Std.Usize) (rules : alloc.vec.Vec env.Rule)
+  (us : alloc.vec.Vec Std.U32) (ck : check.Checker) (leading : Std.Usize)
+  («prefix» : alloc.vec.Vec Std.U32) (rest : Std.U32) (major_ty : Std.U32)
+  (major_fn : Std.U32) (major_args : small_args.Arguments)
+  (major_name : Std.U32) (cls : expr_ast.universe_args.UniverseArgs)
+  (i3 : Std.U32) (s : Slice Std.U32) (s1 : Slice Std.U32)
+  (major_name1 : Std.U32) (s2 : Slice Std.U32) (s3 : Slice Std.U32) (b2 : Bool)
+  (i4 : Std.U32) (e1 : env.Environment) (e2 : env.Environment)
+  (e3 : env.Environment) (e4 : env.Environment) :
   Result (_root_.Sum (env.Environment × parse.IndexMap × parse.IndexMap ×
-    parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
+    parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
     (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
     (alloc.vec.Vec Bool) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 ×
     env.Kind × Bool × Bool × Std.Usize × Std.Usize × Std.Usize × Std.Usize ×
     (alloc.vec.Vec env.Rule) × (alloc.vec.Vec Std.U32) × term.Terms ×
@@ -55562,10 +55609,11 @@ def inductive.check_recursor_rules_loop
     env.Environment × env.Environment × env.Environment × env.Environment ×
     env.Environment × (Option env.Rule) × (term.Terms → nbe.Store → (term.Terms
     × nbe.Store))) ((core.result.Result Unit error_ast.Error) × env.Environment
-    × parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize
+    × parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+    (core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner)
     × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    (std.thread.join_handle.JoinHandle ((core.result.Result Unit (Std.Usize ×
+    error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
     (alloc.vec.Vec Bool) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 ×
     env.Kind × Bool × Bool × Std.Usize × Std.Usize × Std.Usize × Std.Usize ×
     (alloc.vec.Vec env.Rule) × (alloc.vec.Vec Std.U32) × check.Checker ×
@@ -55579,17 +55627,17 @@ def inductive.check_recursor_rules_loop
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   match o with
   | none =>
-    ok (Sum.inl (e, im, im1, im2, i, i1, v, v1, v2, v3, i2, v4, i3, k, b, b1,
+    ok (Sum.inl (e, im, im1, im2, i, nz, v, v1, v2, v3, i1, v4, i2, k, b, b1,
       params, indices, motives, minors, rules, us, ck.t, ck.env, ck.params,
       ck.unsafe_, ck.partial, ck.locals, ck.store, ck.frozen, leading,
-      «prefix», rest, major_ty, major_fn, major_args, major_name, cls, i4, s,
-      s1, major_name1, s2, s3, iter1, b2, i5, e1, e2, e3, e4, ck.env, o,
+      «prefix», rest, major_ty, major_fn, major_args, major_name, cls, i3, s,
+      s1, major_name1, s2, s3, iter1, b2, i4, e1, e2, e3, e4, ck.env, o,
       fun t s4 => back { ck with t, store := s4 }))
   | some rule =>
     let (r, ck1, check_rule_back) ←
       inductive.RecursorApp.check_rule
         {
-          «name» := i4,
+          «name» := i3,
           levels := s,
           «prefix» := s1,
           induct := major_name1,
@@ -55602,17 +55650,17 @@ def inductive.check_recursor_rules_loop
       inductive.check_recursor_rules_loop iter1
         (fun c =>
           let c1 := check_rule_back c
-          back { ck with t := c1.t, store := c1.store }) e im im1 im2 i i1 v v1
-        v2 v3 i2 v4 i3 k b b1 params indices motives minors rules us ck1
-        leading «prefix» rest major_ty major_fn major_args major_name cls i4 s
-        s1 major_name1 s2 s3 b2 i5 e1 e2 e3 e4
+          back { ck with t := c1.t, store := c1.store }) e im im1 im2 i nz v v1
+        v2 v3 i1 v4 i2 k b b1 params indices motives minors rules us ck1
+        leading «prefix» rest major_ty major_fn major_args major_name cls i3 s
+        s1 major_name1 s2 s3 b2 i4 e1 e2 e3 e4
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           Unit (core.convert.FromSame error_ast.Error) residual
-      ok (Sum.inr (r1, e, im, im1, im2, i, i1, v, v1, v2, v3, i2, v4, i3, k, b,
+      ok (Sum.inr (r1, e, im, im1, im2, i, nz, v, v1, v2, v3, i1, v4, i2, k, b,
         b1, params, indices, motives, minors, rules, us, ck1, leading,
-        «prefix», rest, major_ty, major_fn, major_args, b2, i5, e1, e2, e3, e4,
+        «prefix», rest, major_ty, major_fn, major_args, b2, i4, e1, e2, e3, e4,
         rule, r, ck.env, ck.params, ck.unsafe_, ck.partial, ck.locals,
         ck.frozen,
         fun c =>
@@ -55747,19 +55795,21 @@ def inductive.check_recursor_rules
                         SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
                           alloc.alloc.Global rules
                       let s10 : _root_.Sum (env.Environment × parse.IndexMap ×
-                        parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize
-                        × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+                        parse.IndexMap × parse.IndexMap × Std.Usize ×
+                        (core.num.nonzero.NonZero Std.Usize
+                        core.num.niche_types.NonZeroUsizeInner) ×
+                        (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
                         (std.thread.join_handle.JoinHandle ((core.result.Result
-                        Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec
-                        nbe.Store) × (alloc.vec.Vec Bool) × Std.U32 ×
-                        (alloc.vec.Vec Std.U32) × Std.U32 × env.Kind × Bool ×
-                        Bool × Std.Usize × Std.Usize × Std.Usize × Std.Usize ×
-                        (alloc.vec.Vec env.Rule) × (alloc.vec.Vec Std.U32) ×
-                        term.Terms × env.Environment × (alloc.vec.Vec Std.U32)
-                        × Bool × Bool × (alloc.vec.Vec (Std.U32 × (Option
-                        Std.U32))) × nbe.Store × term.Frozen × Std.Usize ×
-                        (alloc.vec.Vec Std.U32) × Std.U32 × Std.U32 × Std.U32 ×
-                        small_args.Arguments × Std.U32 ×
+                        Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+                        (alloc.vec.Vec nbe.Store) × (alloc.vec.Vec Bool) ×
+                        Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 × env.Kind
+                        × Bool × Bool × Std.Usize × Std.Usize × Std.Usize ×
+                        Std.Usize × (alloc.vec.Vec env.Rule) × (alloc.vec.Vec
+                        Std.U32) × term.Terms × env.Environment ×
+                        (alloc.vec.Vec Std.U32) × Bool × Bool × (alloc.vec.Vec
+                        (Std.U32 × (Option Std.U32))) × nbe.Store × term.Frozen
+                        × Std.Usize × (alloc.vec.Vec Std.U32) × Std.U32 ×
+                        Std.U32 × Std.U32 × small_args.Arguments × Std.U32 ×
                         expr_ast.universe_args.UniverseArgs × Std.U32 × (Slice
                         Std.U32) × (Slice Std.U32) × Std.U32 × (Slice Std.U32)
                         × (Slice Std.U32) × (core.slice.iter.Iter env.Rule) ×
@@ -55768,19 +55818,21 @@ def inductive.check_recursor_rules
                         (Option env.Rule) × (term.Terms → nbe.Store →
                         (term.Terms × nbe.Store))) ((core.result.Result Unit
                         error_ast.Error) × env.Environment × parse.IndexMap ×
-                        parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize
-                        × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+                        parse.IndexMap × parse.IndexMap × Std.Usize ×
+                        (core.num.nonzero.NonZero Std.Usize
+                        core.num.niche_types.NonZeroUsizeInner) ×
+                        (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
                         (std.thread.join_handle.JoinHandle ((core.result.Result
-                        Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec
-                        nbe.Store) × (alloc.vec.Vec Bool) × Std.U32 ×
-                        (alloc.vec.Vec Std.U32) × Std.U32 × env.Kind × Bool ×
-                        Bool × Std.Usize × Std.Usize × Std.Usize × Std.Usize ×
-                        (alloc.vec.Vec env.Rule) × (alloc.vec.Vec Std.U32) ×
-                        check.Checker × Std.Usize × (alloc.vec.Vec Std.U32) ×
-                        Std.U32 × Std.U32 × Std.U32 × small_args.Arguments ×
-                        Bool × Std.U32 × env.Environment × env.Environment ×
-                        env.Environment × env.Environment × env.Rule ×
-                        (core.result.Result Unit error_ast.Error) ×
+                        Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+                        (alloc.vec.Vec nbe.Store) × (alloc.vec.Vec Bool) ×
+                        Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 × env.Kind
+                        × Bool × Bool × Std.Usize × Std.Usize × Std.Usize ×
+                        Std.Usize × (alloc.vec.Vec env.Rule) × (alloc.vec.Vec
+                        Std.U32) × check.Checker × Std.Usize × (alloc.vec.Vec
+                        Std.U32) × Std.U32 × Std.U32 × Std.U32 ×
+                        small_args.Arguments × Bool × Std.U32 × env.Environment
+                        × env.Environment × env.Environment × env.Environment ×
+                        env.Rule × (core.result.Result Unit error_ast.Error) ×
                         env.Environment × (alloc.vec.Vec Std.U32) × Bool × Bool
                         × (alloc.vec.Vec (Std.U32 × (Option Std.U32))) ×
                         term.Frozen × (check.Checker → (term.Terms ×
@@ -59910,44 +59962,49 @@ def
 def inductive.verify_rec_loop0_loop0
   (iter : core.slice.iter.Iter env.Rule) (t : term.Terms) (e : env.Environment)
   (im : parse.IndexMap) (im1 : parse.IndexMap) (im2 : parse.IndexMap)
-  (i : Std.Usize) (i1 : Std.Usize) (v : alloc.vec.Vec parse.Job)
+  (i : Std.Usize)
+  (nz : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) (v : alloc.vec.Vec parse.Job)
   (v1 : alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
-  Unit error_ast.Error) × nbe.Store))) (v2 : alloc.vec.Vec nbe.Store)
-  (s : nbe.Store) (v3 : alloc.vec.Vec Bool) (i2 : Std.U32)
-  (v4 : alloc.vec.Vec Std.U32) (i3 : Std.U32) (ap : Std.Usize) (ai : Std.Usize)
-  (am : Std.Usize) (an : Std.Usize) (ar : alloc.vec.Vec env.Rule) (ak : Bool)
-  (i4 : Std.U32) (b : Bool) (b1 : Bool) (v5 : alloc.vec.Vec Std.U32)
-  (generated : Slice env.Decl) (names : Slice Std.U32) (i5 : Std.U32)
-  (v6 : alloc.vec.Vec Std.U32) (i6 : Std.U32) (ep : Std.Usize) (ei : Std.Usize)
-  (em : Std.Usize) (en : Std.Usize) (er : alloc.vec.Vec env.Rule) (ek : Bool)
-  (i7 : Std.U32) (b2 : Bool) (b3 : Bool) (us : alloc.vec.Vec Std.U32)
-  (actual_ty : Std.U32) (rhss : alloc.vec.Vec Std.U32) (s1 : Str) :
+  Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+  (v2 : alloc.vec.Vec nbe.Store) (s : nbe.Store) (v3 : alloc.vec.Vec Bool)
+  (i1 : Std.U32) (v4 : alloc.vec.Vec Std.U32) (i2 : Std.U32) (ap : Std.Usize)
+  (ai : Std.Usize) (am : Std.Usize) (an : Std.Usize)
+  (ar : alloc.vec.Vec env.Rule) (ak : Bool) (i3 : Std.U32) (b : Bool)
+  (b1 : Bool) (v5 : alloc.vec.Vec Std.U32) (generated : Slice env.Decl)
+  (names : Slice Std.U32) (i4 : Std.U32) (v6 : alloc.vec.Vec Std.U32)
+  (i5 : Std.U32) (ep : Std.Usize) (ei : Std.Usize) (em : Std.Usize)
+  (en : Std.Usize) (er : alloc.vec.Vec env.Rule) (ek : Bool) (i6 : Std.U32)
+  (b2 : Bool) (b3 : Bool) (us : alloc.vec.Vec Std.U32) (actual_ty : Std.U32)
+  (rhss : alloc.vec.Vec Std.U32) (s1 : Str) :
   Result (term.Terms × env.Environment × parse.IndexMap × parse.IndexMap ×
-    parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
+    parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
     (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
-    (alloc.vec.Vec Bool) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 ×
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    nbe.Store × (alloc.vec.Vec Bool) × Std.U32 × (alloc.vec.Vec Std.U32) ×
+    Std.U32 × Std.Usize × Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec
+    env.Rule) × Bool × Std.U32 × Bool × Bool × (alloc.vec.Vec Std.U32) × (Slice
+    env.Decl) × (Slice Std.U32) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 ×
     Std.Usize × Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec env.Rule) ×
-    Bool × Std.U32 × Bool × Bool × (alloc.vec.Vec Std.U32) × (Slice env.Decl) ×
-    (Slice Std.U32) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize ×
-    Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec env.Rule) × Bool ×
-    Std.U32 × Bool × Bool × (alloc.vec.Vec Std.U32) × Std.U32 × (alloc.vec.Vec
-    Std.U32) × (core.slice.iter.Iter env.Rule) × Str × (Option env.Rule))
+    Bool × Std.U32 × Bool × Bool × (alloc.vec.Vec Std.U32) × Std.U32 ×
+    (alloc.vec.Vec Std.U32) × (core.slice.iter.Iter env.Rule) × Str × (Option
+    env.Rule))
   := do
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   match o with
   | none =>
-    ok (t, e, im, im1, im2, i, i1, v, v1, v2, s, v3, i2, v4, i3, ap, ai, am,
-      an, ar, ak, i4, b, b1, v5, generated, names, i5, v6, i6, ep, ei, em, en,
-      er, ek, i7, b2, b3, us, actual_ty, rhss, iter1, s1, o)
+    ok (t, e, im, im1, im2, i, nz, v, v1, v2, s, v3, i1, v4, i2, ap, ai, am,
+      an, ar, ak, i3, b, b1, v5, generated, names, i4, v6, i5, ep, ei, em, en,
+      er, ek, i6, b2, b3, us, actual_ty, rhss, iter1, s1, o)
   | some a =>
     let s2 := alloc.vec.Vec.deref v4
     let s3 := alloc.vec.Vec.deref us
-    let (i8, t1) ← term.Terms.instantiate_levels t a.rhs s2 s3
-    let rhss1 ← alloc.vec.Vec.push rhss i8
-    inductive.verify_rec_loop0_loop0 iter1 t1 e im im1 im2 i i1 v v1 v2 s v3 i2
-      v4 i3 ap ai am an ar ak i4 b b1 v5 generated names i5 v6 i6 ep ei em en
-      er ek i7 b2 b3 us actual_ty rhss1 s1
+    let (i7, t1) ← term.Terms.instantiate_levels t a.rhs s2 s3
+    let rhss1 ← alloc.vec.Vec.push rhss i7
+    inductive.verify_rec_loop0_loop0 iter1 t1 e im im1 im2 i nz v v1 v2 s v3 i1
+      v4 i2 ap ai am an ar ak i3 b b1 v5 generated names i4 v6 i5 ep ei em en
+      er ek i6 b2 b3 us actual_ty rhss1 s1
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_rec]: loop 2:
@@ -59956,56 +60013,59 @@ partial_fixpoint
 def inductive.verify_rec_loop0_loop1
   (iter : core.ops.range.Range Std.Usize) (t : term.Terms)
   (e : env.Environment) (im : parse.IndexMap) (im1 : parse.IndexMap)
-  (im2 : parse.IndexMap) (i : Std.Usize) (i1 : Std.Usize)
-  (v : alloc.vec.Vec parse.Job)
+  (im2 : parse.IndexMap) (i : Std.Usize)
+  (nz : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) (v : alloc.vec.Vec parse.Job)
   (v1 : alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
-  Unit error_ast.Error) × nbe.Store))) (v2 : alloc.vec.Vec nbe.Store)
-  (s : nbe.Store) (v3 : alloc.vec.Vec Bool) (i2 : Std.U32)
-  (v4 : alloc.vec.Vec Std.U32) (i3 : Std.U32) (ap : Std.Usize) (ai : Std.Usize)
-  (am : Std.Usize) (an : Std.Usize) (ar : alloc.vec.Vec env.Rule) (ak : Bool)
-  (i4 : Std.U32) (b : Bool) (b1 : Bool) (v5 : alloc.vec.Vec Std.U32)
-  (generated : Slice env.Decl) (names : Slice Std.U32) (i5 : Std.U32)
-  (v6 : alloc.vec.Vec Std.U32) (i6 : Std.U32) (ep : Std.Usize) (ei : Std.Usize)
-  (em : Std.Usize) (en : Std.Usize) (er : alloc.vec.Vec env.Rule) (ek : Bool)
-  (i7 : Std.U32) (b2 : Bool) (b3 : Bool) (us : alloc.vec.Vec Std.U32)
-  (actual_ty : Std.U32) (rhss : alloc.vec.Vec Std.U32)
+  Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+  (v2 : alloc.vec.Vec nbe.Store) (s : nbe.Store) (v3 : alloc.vec.Vec Bool)
+  (i1 : Std.U32) (v4 : alloc.vec.Vec Std.U32) (i2 : Std.U32) (ap : Std.Usize)
+  (ai : Std.Usize) (am : Std.Usize) (an : Std.Usize)
+  (ar : alloc.vec.Vec env.Rule) (ak : Bool) (i3 : Std.U32) (b : Bool)
+  (b1 : Bool) (v5 : alloc.vec.Vec Std.U32) (generated : Slice env.Decl)
+  (names : Slice Std.U32) (i4 : Std.U32) (v6 : alloc.vec.Vec Std.U32)
+  (i5 : Std.U32) (ep : Std.Usize) (ei : Std.Usize) (em : Std.Usize)
+  (en : Std.Usize) (er : alloc.vec.Vec env.Rule) (ek : Bool) (i6 : Std.U32)
+  (b2 : Bool) (b3 : Bool) (us : alloc.vec.Vec Std.U32) (actual_ty : Std.U32)
+  (rhss : alloc.vec.Vec Std.U32)
   (seen : std.collections.hash.set.HashSet (Std.U32 × Std.U32)
   rustc_hash.FxBuildHasher alloc.alloc.Global) (ty_same : Bool)
   (rules_same : alloc.vec.Vec Bool) (s1 : Str) :
   Result (term.Terms × env.Environment × parse.IndexMap × parse.IndexMap ×
-    parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
+    parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
     (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
-    (alloc.vec.Vec Bool) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 ×
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    nbe.Store × (alloc.vec.Vec Bool) × Std.U32 × (alloc.vec.Vec Std.U32) ×
+    Std.U32 × Std.Usize × Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec
+    env.Rule) × Bool × Std.U32 × Bool × Bool × (alloc.vec.Vec Std.U32) × (Slice
+    env.Decl) × (Slice Std.U32) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 ×
     Std.Usize × Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec env.Rule) ×
-    Bool × Std.U32 × Bool × Bool × (alloc.vec.Vec Std.U32) × (Slice env.Decl) ×
-    (Slice Std.U32) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize ×
-    Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec env.Rule) × Bool ×
-    Std.U32 × Bool × Bool × (alloc.vec.Vec Std.U32) × Std.U32 × (alloc.vec.Vec
-    Std.U32) × (std.collections.hash.set.HashSet (Std.U32 × Std.U32)
-    rustc_hash.FxBuildHasher alloc.alloc.Global) × Bool × (alloc.vec.Vec Bool)
-    × (core.ops.range.Range Std.Usize) × Str)
+    Bool × Std.U32 × Bool × Bool × (alloc.vec.Vec Std.U32) × Std.U32 ×
+    (alloc.vec.Vec Std.U32) × (std.collections.hash.set.HashSet (Std.U32 ×
+    Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global) × Bool ×
+    (alloc.vec.Vec Bool) × (core.ops.range.Range Std.Usize) × Str)
   := do
   let (o, iter1) ←
     core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
   match o with
   | none =>
-    ok (t, e, im, im1, im2, i, i1, v, v1, v2, s, v3, i2, v4, i3, ap, ai, am,
-      an, ar, ak, i4, b, b1, v5, generated, names, i5, v6, i6, ep, ei, em, en,
-      er, ek, i7, b2, b3, us, actual_ty, rhss, seen, ty_same, rules_same,
+    ok (t, e, im, im1, im2, i, nz, v, v1, v2, s, v3, i1, v4, i2, ap, ai, am,
+      an, ar, ak, i3, b, b1, v5, generated, names, i4, v6, i5, ep, ei, em, en,
+      er, ek, i6, b2, b3, us, actual_ty, rhss, seen, ty_same, rules_same,
       iter1, s1)
-  | some i8 =>
-    let i9 ←
+  | some i7 =>
+    let i8 ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) rhss
-        i8
+        i7
     let r ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice env.Rule) er
-        i8
-    let (b4, seen1) ← inductive.same_term t i9 r.rhs seen
+        i7
+    let (b4, seen1) ← inductive.same_term t i8 r.rhs seen
     let rules_same1 ← alloc.vec.Vec.push rules_same b4
-    inductive.verify_rec_loop0_loop1 iter1 t e im im1 im2 i i1 v v1 v2 s v3 i2
-      v4 i3 ap ai am an ar ak i4 b b1 v5 generated names i5 v6 i6 ep ei em en
-      er ek i7 b2 b3 us actual_ty rhss seen1 ty_same rules_same1 s1
+    inductive.verify_rec_loop0_loop1 iter1 t e im im1 im2 i nz v v1 v2 s v3 i1
+      v4 i2 ap ai am an ar ak i3 b b1 v5 generated names i4 v6 i5 ep ei em en
+      er ek i6 b2 b3 us actual_ty rhss seen1 ty_same rules_same1 s1
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_rec]: loop 0:
@@ -60029,13 +60089,14 @@ def inductive.verify_rec_loop0
     Std.Usize × Std.Usize × (alloc.vec.Vec env.Rule) × Bool × Std.U32 × Bool ×
     Bool × Str) ((core.result.Result Unit error_ast.Error) × term.Terms ×
     env.Environment × parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-    Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
-    (alloc.vec.Vec Bool) × Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 ×
-    Std.Usize × Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec env.Rule) ×
-    Bool × Std.U32 × Bool × Bool × (alloc.vec.Vec Std.U32) × (Slice env.Decl) ×
-    (Slice Std.U32) × Str))
+    Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+    (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    nbe.Store × (alloc.vec.Vec Bool) × Std.U32 × (alloc.vec.Vec Std.U32) ×
+    Std.U32 × Std.Usize × Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec
+    env.Rule) × Bool × Std.U32 × Bool × Bool × (alloc.vec.Vec Std.U32) × (Slice
+    env.Decl) × (Slice Std.U32) × Str))
   := do
   let (o, iter1) ←
     core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.next
@@ -60053,10 +60114,10 @@ def inductive.verify_rec_loop0
     let iter2 ←
       SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
         alloc.alloc.Global ar
-    let (t2, e, im, im1, im2, i7, i8, v3, v4, v5, s5, v6, i9, v7, i10, ap1,
-      ai1, am1, an1, ar1, ak1, i11, b4, b5, v8, generated1, names1, i12, v9,
-      i13, ep1, ei1, em1, en1, er1, ek1, i14, b6, b7, us1, actual_ty1, rhss1,
-      _, s6, _) ←
+    let (t2, e, im, im1, im2, i7, nz, v3, v4, v5, s5, v6, i8, v7, i9, ap1, ai1,
+      am1, an1, ar1, ak1, i10, b4, b5, v8, generated1, names1, i11, v9, i12,
+      ep1, ei1, em1, en1, er1, ek1, i13, b6, b7, us1, actual_ty1, rhss1, _, s6,
+      _) ←
       inductive.verify_rec_loop0_loop0 iter2 t1 input.env input.names
         input.levels input.exprs input.count input.threads input.jobs
         input.pending input.stores input.checks input.dependencies i v i1 ap ai
@@ -60065,17 +60126,17 @@ def inductive.verify_rec_loop0
     let seen ←
       std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
         (Std.U32 × Std.U32) rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-    let (ty_same, seen1) ← inductive.same_term t2 actual_ty1 i13 seen
+    let (ty_same, seen1) ← inductive.same_term t2 actual_ty1 i12 seen
+    let i14 := alloc.vec.Vec.len rhss1
+    let rules_same := alloc.vec.Vec.with_capacity Bool i14
     let i15 := alloc.vec.Vec.len rhss1
-    let rules_same := alloc.vec.Vec.with_capacity Bool i15
-    let i16 := alloc.vec.Vec.len rhss1
-    let (t3, e1, im3, im4, im5, i17, i18, v10, v11, v12, s7, v13, i19, v14,
-      i20, ap2, ai2, am2, an2, ar2, ak2, i21, b8, b9, v15, generated2, names2,
-      i22, v16, i23, ep2, ei2, em2, en2, er2, ek2, i24, b10, b11, _,
+    let (t3, e1, im3, im4, im5, i16, nz1, v10, v11, v12, s7, v13, i17, v14,
+      i18, ap2, ai2, am2, an2, ar2, ak2, i19, b8, b9, v15, generated2, names2,
+      i20, v16, i21, ep2, ei2, em2, en2, er2, ek2, i22, b10, b11, _,
       actual_ty2, rhss2, _, ty_same1, rules_same1, _, s8) ←
-      inductive.verify_rec_loop0_loop1 { start := 0#usize, «end» := i16 } t2 e
-        im im1 im2 i7 i8 v3 v4 v5 s5 v6 i9 v7 i10 ap1 ai1 am1 an1 ar1 ak1 i11
-        b4 b5 v8 generated1 names1 i12 v9 i13 ep1 ei1 em1 en1 er1 ek1 i14 b6 b7
+      inductive.verify_rec_loop0_loop1 { start := 0#usize, «end» := i15 } t2 e
+        im im1 im2 i7 nz v3 v4 v5 s5 v6 i8 v7 i9 ap1 ai1 am1 an1 ar1 ak1 i10 b4
+        b5 v8 generated1 names1 i11 v9 i12 ep1 ei1 em1 en1 er1 ek1 i13 b6 b7
         us1 actual_ty1 rhss1 seen1 ty_same rules_same s6
     let s9 : _root_.Sum Unit ((core.result.Result Unit error_ast.Error) ×
       term.Terms × env.Environment × nbe.Store) ←
@@ -60083,11 +60144,11 @@ def inductive.verify_rec_loop0
       then
         do
         let s10 := alloc.vec.Vec.deref rules_same1
-        let i25 ← core.slice.Slice.iter s10
+        let i23 ← core.slice.Slice.iter s10
         let (b12, _) ←
           core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.all
             inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool
-            i25 ()
+            i23 ()
         if b12
         then ok (Sum.inr (core.result.Result.Ok (), t3, e1, s7))
         else ok (Sum.inl ())
@@ -60095,9 +60156,10 @@ def inductive.verify_rec_loop0
     let s10 : _root_.Sum ((core.result.Result Unit error_ast.Error) ×
       term.Terms × env.Environment × nbe.Store) ((core.result.Result Unit
       error_ast.Error) × term.Terms × env.Environment × parse.IndexMap ×
-      parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+      parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+      Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
       parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-      ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
+      ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
       (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × Std.U32 ×
       (alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize × Std.Usize × Std.Usize ×
       Std.Usize × (alloc.vec.Vec env.Rule) × Bool × Std.U32 × Bool × Bool ×
@@ -60129,7 +60191,7 @@ def inductive.verify_rec_loop0
               | core.ops.control_flow.ControlFlow.Continue _ =>
                 do
                 let (r1, ck2, defeq_back) ←
-                  check.Checker.defeq ck1 actual_ty2 i23
+                  check.Checker.defeq ck1 actual_ty2 i21
                 let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
                 let s13 : _root_.Sum ((core.result.Result Unit error_ast.Error)
                   × env.Environment × check.Checker × (check.Checker →
@@ -60148,10 +60210,10 @@ def inductive.verify_rec_loop0
                           (c2.t, c2.store)))
                     else
                       do
-                      let i25 ← lift (UScalar.cast .Usize i22)
+                      let i23 ← lift (UScalar.cast .Usize i20)
                       let args ←
                         verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-                          e1.names i25
+                          e1.names i23
                       let a ←
                         core.fmt.rt.Argument.new_display
                           (alloc.sync.Arc.Insts.CoreFmtDisplay
@@ -60218,8 +60280,8 @@ def inductive.verify_rec_loop0
           let c1 := check_supplied_rules_back c
           let (t4, s15) := back { ck1 with t := c1.t, store := c1.store }
           let (t5, s16) := new_back { ck with t := t4, store := s15 }
-          ok (Sum.inr (r, t5, e1, im3, im4, im5, i17, i18, v10, v11, v12, s16,
-            v13, i19, v14, i20, ap2, ai2, am2, an2, ar2, ak2, i21, b8, b9, v15,
+          ok (Sum.inr (r, t5, e1, im3, im4, im5, i16, nz1, v10, v11, v12, s16,
+            v13, i17, v14, i18, ap2, ai2, am2, an2, ar2, ak2, i19, b8, b9, v15,
             generated2, names2, s8))
         | Sum.inr t4 => ok (Sum.inl t4)
       | Sum.inr t4 => ok (Sum.inl t4)
@@ -60233,15 +60295,15 @@ def inductive.verify_rec_loop0
           names := im3,
           levels := im4,
           exprs := im5,
-          count := i17,
-          threads := i18,
+          count := i16,
+          threads := nz1,
           jobs := v10,
           pending := v11,
           stores := v12,
           checks := s11,
           dependencies := v13
-        }, i19, v14, i20, ap2, ai2, am2, an2, ar2, ak2, i21, b8, b9, v15,
-        generated2, names2, i22, v16, i23, ep2, ei2, em2, en2, er2, ek2, i24,
+        }, i17, v14, i18, ap2, ai2, am2, an2, ar2, ak2, i19, b8, b9, v15,
+        generated2, names2, i20, v16, i21, ep2, ei2, em2, en2, er2, ek2, i22,
         b10, b11, s8))
     | Sum.inr t4 => ok (Sum.inr t4)
   | some p =>
@@ -60416,17 +60478,19 @@ def inductive.verify_rec
                             Std.U32 × Bool × Bool × Str) ((core.result.Result
                             Unit error_ast.Error) × term.Terms ×
                             env.Environment × parse.IndexMap × parse.IndexMap ×
-                            parse.IndexMap × Std.Usize × Std.Usize ×
+                            parse.IndexMap × Std.Usize ×
+                            (core.num.nonzero.NonZero Std.Usize
+                            core.num.niche_types.NonZeroUsizeInner) ×
                             (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
                             (std.thread.join_handle.JoinHandle
-                            ((core.result.Result Unit error_ast.Error) ×
-                            nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
-                            nbe.Store × (alloc.vec.Vec Bool) × Std.U32 ×
-                            (alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize ×
-                            Std.Usize × Std.Usize × Std.Usize × (alloc.vec.Vec
-                            env.Rule) × Bool × Std.U32 × Bool × Bool ×
-                            (alloc.vec.Vec Std.U32) × (Slice env.Decl) × (Slice
-                            Std.U32) × Str) ←
+                            ((core.result.Result Unit (Std.Usize ×
+                            error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec
+                            nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
+                            Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 ×
+                            Std.Usize × Std.Usize × Std.Usize × Std.Usize ×
+                            (alloc.vec.Vec env.Rule) × Bool × Std.U32 × Bool ×
+                            Bool × (alloc.vec.Vec Std.U32) × (Slice env.Decl) ×
+                            (Slice Std.U32) × Str) ←
                             inductive.verify_rec_loop0 iter input actual.d.name
                               actual.d.params actual.d.ty ap ai am an ar ak i3
                               actual.d.unsafe_ actual.d.partial actual.all
@@ -60441,9 +60505,9 @@ def inductive.verify_rec
                               t
                             ok (Sum.inr (Sum.inr (r1, input1)))
                           | Sum.inr t =>
-                            let (r1, t1, e, im, im1, im2, i8, i9, v, v1, v2,
-                              s6, v3, i10, v4, i11, i12, i13, i14, i15, v5, b2,
-                              i16, b3, b4, v6, generated1, names1, _) :=
+                            let (r1, t1, e, im, im1, im2, i8, nz, v, v1, v2,
+                              s6, v3, i9, v4, i10, i11, i12, i13, i14, v5, b2,
+                              i15, b3, b4, v6, generated1, names1, _) :=
                               t
                             ok (Sum.inr (Sum.inl (r1,
                               ({
@@ -60453,15 +60517,15 @@ def inductive.verify_rec
                                  levels := im1,
                                  exprs := im2,
                                  count := i8,
-                                 threads := i9,
+                                 threads := nz,
                                  jobs := v,
                                  pending := v1,
                                  stores := v2,
                                  checks := s6,
                                  dependencies := v3
-                               } : parse.Input), i10, v4, i11,
-                              env.Kind.Recursor i12 i13 i14 i15 v5 b2 i16, b3,
-                              b4, v6, generated1, names1)))
+                               } : parse.Input), i9, v4, i10, env.Kind.Recursor
+                              i11 i12 i13 i14 v5 b2 i15, b3, b4, v6,
+                              generated1, names1)))
                     let s4 : _root_.Sum ((core.result.Result Unit
                       error_ast.Error) × parse.Input) ((core.result.Result Unit
                       error_ast.Error) × parse.Input × Std.U32 × (alloc.vec.Vec
@@ -61545,15 +61609,15 @@ def inductive.check_ctor_params_loop
         Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global) ×
         (core.slice.iter.Iter inductive.Ctor)) ((core.result.Result Unit
         error_ast.Error) × term.Terms × env.Environment × parse.IndexMap ×
-        parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-        (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-        (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-        error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store
-        × (alloc.vec.Vec Bool) × (std.collections.hash.set.HashSet (Std.U32 ×
-        Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global) × Std.U32 ×
-        (alloc.vec.Vec Std.U32) × Std.U32 × env.Kind × Bool × Bool × Std.U32 ×
-        Std.Usize × Std.Usize × Std.Usize × (core.slice.iter.Iter
-        inductive.Ctor))) ←
+        parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+        Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+        parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
+        ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+        × (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
+        (std.collections.hash.set.HashSet (Std.U32 × Std.U32)
+        rustc_hash.FxBuildHasher alloc.alloc.Global) × Std.U32 × (alloc.vec.Vec
+        Std.U32) × Std.U32 × env.Kind × Bool × Bool × Std.U32 × Std.Usize ×
+        Std.Usize × Std.Usize × (core.slice.iter.Iter inductive.Ctor))) ←
         if c.d.unsafe_
         then
           ok (Sum.inl (c.d.name, c.d.params, c.d.ty, c.d.kind, c.d.unsafe_,
@@ -61592,18 +61656,19 @@ def inductive.check_ctor_params_loop
                   c.params, c.fields, iter1)))
       let s2 : _root_.Sum ((core.result.Result Unit error_ast.Error) ×
         term.Terms × env.Environment × parse.IndexMap × parse.IndexMap ×
-        parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
+        parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+        core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
         (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
-        Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
-        nbe.Store × (alloc.vec.Vec Bool) × (std.collections.hash.set.HashSet
-        (Std.U32 × Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global) ×
-        Std.U32 × (alloc.vec.Vec Std.U32) × Std.U32 × env.Kind × Bool × Bool ×
-        Std.U32 × Std.Usize × Std.Usize × Std.Usize × (core.slice.iter.Iter
-        inductive.Ctor)) (parse.Input × (Slice inductive.Ctor) × (Slice
-        Std.U32) × Std.Usize × (Slice Std.U32) × (Slice Std.U32) ×
+        Unit (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec
+        nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
         (std.collections.hash.set.HashSet (Std.U32 × Std.U32)
-        rustc_hash.FxBuildHasher alloc.alloc.Global) × (core.slice.iter.Iter
-        inductive.Ctor)) ←
+        rustc_hash.FxBuildHasher alloc.alloc.Global) × Std.U32 × (alloc.vec.Vec
+        Std.U32) × Std.U32 × env.Kind × Bool × Bool × Std.U32 × Std.Usize ×
+        Std.Usize × Std.Usize × (core.slice.iter.Iter inductive.Ctor))
+        (parse.Input × (Slice inductive.Ctor) × (Slice Std.U32) × Std.Usize ×
+        (Slice Std.U32) × (Slice Std.U32) × (std.collections.hash.set.HashSet
+        (Std.U32 × Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+        (core.slice.iter.Iter inductive.Ctor)) ←
         match s1 with
         | Sum.inl t =>
           do
@@ -61622,7 +61687,7 @@ def inductive.check_ctor_params_loop
           | Sum.inr t => ok (Sum.inl t)
       match s2 with
       | Sum.inl t =>
-        let (r, t1, e, im, im1, im2, i, i1, v, v1, v2, s3, v3, _, _, _, _, _,
+        let (r, t1, e, im, im1, im2, i, nz, v, v1, v2, s3, v3, _, _, _, _, _,
           _, _, _, _, _, _, _) :=
           t
         ok (Sum.inr (Sum.inr (r,
@@ -61633,7 +61698,7 @@ def inductive.check_ctor_params_loop
              levels := im1,
              exprs := im2,
              count := i,
-             threads := i1,
+             threads := nz,
              jobs := v,
              pending := v1,
              stores := v2,
@@ -64623,7 +64688,7 @@ def _.__rust_alloc_zeroed
 @[global_simps, irreducible] def «_» : Unit := ()
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::expr::{impl core::ops::function::FnMut<((&'_2 u32, &'_3 u32),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::expr::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/native.rs', lines 220:52-220:79 -/
+    Source: 'src/native.rs', lines 221:52-221:79 -/
 def
   native.Match.expr.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool.call_mut
   (c : native.Match.expr.closure) (tupled_args : (Std.U32 × Std.U32)) :
@@ -64636,7 +64701,7 @@ def
   ok (b, m, back)
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::kind::{impl core::ops::function::FnMut<((&'_2 leap_kernel::env::Rule, &'_3 leap_kernel::env::Rule),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::kind::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/native.rs', lines 301:45-305:21 -/
+    Source: 'src/native.rs', lines 302:45-306:21 -/
 def
   native.Match.kind.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2RuleShared3RuleBool.call_mut
   (c : native.Match.kind.closure) (tupled_args : (env.Rule × env.Rule)) :
@@ -65704,7 +65769,7 @@ def nbe.Engine.spine_type.closure.Insts.CoreOpsFunctionFnOnceTupleV.call_once
   ok (v, (e1, h), back)
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::default::Default for leap_kernel::parse::IndexMap}]
-    Source: 'src/parse.rs', lines 12:9-12:16 -/
+    Source: 'src/parse.rs', lines 13:9-13:16 -/
 @[reducible]
 def parse.IndexMap.Insts.CoreDefaultDefault : core.default.Default
   parse.IndexMap := {
@@ -65712,7 +65777,7 @@ def parse.IndexMap.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::IndexMap}::next]:
-    Source: 'src/parse.rs', lines 50:4-52:5 -/
+    Source: 'src/parse.rs', lines 51:4-53:5 -/
 def parse.IndexMap.next
   (self : parse.IndexMap) (n : Std.U64) : Result (Option Std.U32) := do
   let s := alloc.vec.Vec.deref self.dense
@@ -65730,7 +65795,7 @@ def parse.IndexMap.next
       Std.U32 residual
 
 /-- [leap_kernel::parse::{leap_kernel::parse::IndexMap}::fresh]:
-    Source: 'src/parse.rs', lines 56:4-58:5 -/
+    Source: 'src/parse.rs', lines 57:4-59:5 -/
 def parse.IndexMap.fresh
   (self : parse.IndexMap) (n : Std.U64) : Result (Option Unit) := do
   let b ← std.collections.hash.map.HashMap.is_empty self.sparse
@@ -65759,7 +65824,7 @@ def parse.IndexMap.fresh
                      o)
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::iter::traits::collect::FromIterator<(leap_kernel::ingest::Index, u32)> for leap_kernel::parse::IndexMap}]
-    Source: 'src/parse.rs', lines 60:0-68:1 -/
+    Source: 'src/parse.rs', lines 61:0-69:1 -/
 @[reducible]
 def parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32 :
   core.iter.traits.collect.FromIterator parse.IndexMap (ingest.Index × Std.U32)
@@ -65773,7 +65838,7 @@ def parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32 :
 }
 
 /-- [leap_kernel::parse::metadata]:
-    Source: 'src/parse.rs', lines 80:0-100:1 -/
+    Source: 'src/parse.rs', lines 81:0-101:1 -/
 def parse.metadata
   (record : ingest.Record) :
   Result (core.result.Result Unit error_ast.Error)
@@ -65929,35 +65994,35 @@ def parse.metadata
                        r)
 
 /-- [leap_kernel::parse::{impl core::clone::Clone for leap_kernel::parse::Constant}::clone]:
-    Source: 'src/parse.rs', lines 103:9-103:14
+    Source: 'src/parse.rs', lines 104:9-104:14
     Visibility: public -/
 def parse.Constant.Insts.CoreCloneClone.clone
   (self : parse.Constant) : Result parse.Constant := do
   ok self
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::clone::Clone for leap_kernel::parse::Constant}]
-    Source: 'src/parse.rs', lines 103:9-103:14 -/
+    Source: 'src/parse.rs', lines 104:9-104:14 -/
 @[reducible]
 def parse.Constant.Insts.CoreCloneClone : core.clone.Clone parse.Constant := {
   clone := parse.Constant.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::marker::Copy for leap_kernel::parse::Constant}]
-    Source: 'src/parse.rs', lines 103:16-103:20 -/
+    Source: 'src/parse.rs', lines 104:16-104:20 -/
 @[reducible]
 def parse.Constant.Insts.CoreMarkerCopy : core.marker.Copy parse.Constant := {
   cloneInst := parse.Constant.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::marker::StructuralPartialEq for leap_kernel::parse::Constant}]
-    Source: 'src/parse.rs', lines 103:22-103:31 -/
+    Source: 'src/parse.rs', lines 104:22-104:31 -/
 @[reducible]
 def parse.Constant.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq parse.Constant := {
 }
 
 /-- [leap_kernel::parse::{impl core::cmp::PartialEq<leap_kernel::parse::Constant> for leap_kernel::parse::Constant}::eq]:
-    Source: 'src/parse.rs', lines 103:22-103:31
+    Source: 'src/parse.rs', lines 104:22-104:31
     Visibility: public -/
 def parse.Constant.Insts.CoreCmpPartialEqConstant.eq
   (self : parse.Constant) (other : parse.Constant) : Result Bool := do
@@ -65966,7 +66031,7 @@ def parse.Constant.Insts.CoreCmpPartialEqConstant.eq
   ok (decide (self1 = other1))
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::cmp::PartialEq<leap_kernel::parse::Constant> for leap_kernel::parse::Constant}]
-    Source: 'src/parse.rs', lines 103:22-103:31 -/
+    Source: 'src/parse.rs', lines 104:22-104:31 -/
 @[reducible]
 impl_def parse.Constant.Insts.CoreCmpPartialEqConstant : core.cmp.PartialEq
   parse.Constant parse.Constant := {
@@ -65976,7 +66041,7 @@ impl_def parse.Constant.Insts.CoreCmpPartialEqConstant : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::ops::drop::Drop for leap_kernel::parse::Input}]
-    Source: 'src/parse.rs', lines 144:0-148:1 -/
+    Source: 'src/parse.rs', lines 145:0-149:1 -/
 @[reducible]
 def parse.Input.Insts.CoreOpsDropDrop : core.ops.drop.Drop parse.Input := {
   drop := parse.Input.Insts.CoreOpsDropDrop.drop
@@ -66052,7 +66117,7 @@ def term.Terms.reserve
   ok { self with scope := { self.scope with nodes := a, «meta» := a1 } }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush]:
-    Source: 'src/parse.rs', lines 778:4-781:5 -/
+    Source: 'src/parse.rs', lines 781:4-784:5 -/
 def parse.Input.flush
   (self : parse.Input) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -66068,7 +66133,7 @@ def parse.Input.flush
     ok (r1, self1)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::read]:
-    Source: 'src/parse.rs', lines 208:4-264:5
+    Source: 'src/parse.rs', lines 209:4-265:5
     Visibility: public -/
 def parse.Input.read
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
@@ -66241,7 +66306,7 @@ def parse.Input.read
   | Sum.inr p => ok p
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_list]: loop 0:
-    Source: 'src/parse.rs', lines 697:8-703:9 -/
+    Source: 'src/parse.rs', lines 698:8-704:9 -/
 @[rust_loop]
 def parse.Input.name_list_loop
   (self : parse.Input) (c : ingest.Exact) (names : alloc.vec.Vec Std.U32) :
@@ -66286,7 +66351,7 @@ def parse.Input.name_list_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_list]:
-    Source: 'src/parse.rs', lines 692:4-704:5 -/
+    Source: 'src/parse.rs', lines 693:4-705:5 -/
 def parse.Input.name_list
   (self : parse.Input) (c : ingest.Exact) :
   Result ((Option (alloc.vec.Vec Std.U32)) × ingest.Exact)
@@ -66299,7 +66364,7 @@ def parse.Input.name_list
   else parse.Input.name_list_loop self c1 (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::fast_declaration]:
-    Source: 'src/parse.rs', lines 639:4-690:5 -/
+    Source: 'src/parse.rs', lines 640:4-691:5 -/
 def parse.Input.fast_declaration
   (self : parse.Input) (rest : Slice Std.U8) :
   Result (Option (env.Decl × Std.U32 × Bool × Std.Usize))
@@ -66315,11 +66380,12 @@ def parse.Input.fast_declaration
   let «theorem» := core.option.Option.is_some o
   let s1 : _root_.Sum ingest.Exact ((Option (env.Decl × Std.U32 × Bool ×
     Std.Usize)) × term.Terms × env.Environment × parse.IndexMap ×
-    parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+    parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+    Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
     parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-    ((core.result.Result Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec
-    nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × (Slice Std.U8) ×
-    ingest.Exact) ←
+    ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+    (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × (Slice
+    Std.U8) × ingest.Exact) ←
     if «theorem»
     then ok (Sum.inl c1)
     else
@@ -66343,15 +66409,17 @@ def parse.Input.fast_declaration
           self.checks, self.dependencies, rest, c2))
   let s2 : _root_.Sum ((Option (env.Decl × Std.U32 × Bool × Std.Usize)) ×
     term.Terms × env.Environment × parse.IndexMap × parse.IndexMap ×
-    parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
+    parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
     (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
-    (alloc.vec.Vec Bool) × (Slice Std.U8) × ingest.Exact) ((Option (env.Decl ×
-    Std.U32 × Bool × Std.Usize)) × term.Terms × env.Environment ×
-    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-    (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    nbe.Store × (alloc.vec.Vec Bool) × (Slice Std.U8) × ingest.Exact) ((Option
+    (env.Decl × Std.U32 × Bool × Std.Usize)) × term.Terms × env.Environment ×
+    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+    (core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner)
+    × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+    (std.thread.join_handle.JoinHandle ((core.result.Result Unit (Std.Usize ×
+    error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
     (alloc.vec.Vec Bool) × (Slice Std.U8)) ←
     match s1 with
     | Sum.inl c2 =>
@@ -66363,10 +66431,12 @@ def parse.Input.fast_declaration
         let s3 : _root_.Sum (ingest.Exact × (Option env.Hints)) ((Option
           (env.Decl × Std.U32 × Bool × Std.Usize)) × term.Terms ×
           env.Environment × parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-          Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-          (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-          error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
-          nbe.Store × (alloc.vec.Vec Bool) × ingest.Exact) ←
+          Std.Usize × (core.num.nonzero.NonZero Std.Usize
+          core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+          (alloc.vec.Vec (std.thread.join_handle.JoinHandle
+          ((core.result.Result Unit (Std.Usize × error_ast.Error)) ×
+          nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
+          Bool) × ingest.Exact) ←
           if «theorem»
           then ok (Sum.inl (c3, none))
           else
@@ -66497,17 +66567,20 @@ def parse.Input.fast_declaration
             | Sum.inr p => ok (Sum.inl p)
         let s4 : _root_.Sum ((Option (env.Decl × Std.U32 × Bool × Std.Usize)) ×
           term.Terms × env.Environment × parse.IndexMap × parse.IndexMap ×
-          parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
+          parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+          core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
           (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-          ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
-          (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
-          ingest.Exact) ((Option (env.Decl × Std.U32 × Bool × Std.Usize)) ×
-          term.Terms × env.Environment × parse.IndexMap × parse.IndexMap ×
-          parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
+          ((core.result.Result Unit (Std.Usize × error_ast.Error)) ×
+          nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
+          Bool) × ingest.Exact) ((Option (env.Decl × Std.U32 × Bool ×
+          Std.Usize)) × term.Terms × env.Environment × parse.IndexMap ×
+          parse.IndexMap × parse.IndexMap × Std.Usize ×
+          (core.num.nonzero.NonZero Std.Usize
+          core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
           (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-          ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
-          (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × (Slice
-          Std.U8)) ←
+          ((core.result.Result Unit (Std.Usize × error_ast.Error)) ×
+          nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
+          Bool) × (Slice Std.U8)) ←
           match s3 with
           | Sum.inl p =>
             do
@@ -66526,18 +66599,21 @@ def parse.Input.fast_declaration
               let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
               let s6 : _root_.Sum ((Option (env.Decl × Std.U32 × Bool ×
                 Std.Usize)) × term.Terms × env.Environment × parse.IndexMap ×
-                parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-                (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-                (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-                error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
-                nbe.Store × (alloc.vec.Vec Bool) × ingest.Exact) ((Option
-                (env.Decl × Std.U32 × Bool × Std.Usize)) × term.Terms ×
-                env.Environment × parse.IndexMap × parse.IndexMap ×
-                parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+                parse.IndexMap × parse.IndexMap × Std.Usize ×
+                (core.num.nonzero.NonZero Std.Usize
+                core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
                 parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-                ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
-                (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
-                (Slice Std.U8)) ←
+                ((core.result.Result Unit (Std.Usize × error_ast.Error)) ×
+                nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+                (alloc.vec.Vec Bool) × ingest.Exact) ((Option (env.Decl ×
+                Std.U32 × Bool × Std.Usize)) × term.Terms × env.Environment ×
+                parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+                (core.num.nonzero.NonZero Std.Usize
+                core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+                parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
+                ((core.result.Result Unit (Std.Usize × error_ast.Error)) ×
+                nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+                (alloc.vec.Vec Bool) × (Slice Std.U8)) ←
                 match cf2 with
                 | core.ops.control_flow.ControlFlow.Continue val =>
                   do
@@ -66568,12 +66644,13 @@ def parse.Input.fast_declaration
                         Std.Usize)) × ingest.Exact) ((Option (env.Decl ×
                         Std.U32 × Bool × Std.Usize)) × term.Terms ×
                         env.Environment × parse.IndexMap × parse.IndexMap ×
-                        parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
-                        parse.Job) × (alloc.vec.Vec
+                        parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+                        Std.Usize core.num.niche_types.NonZeroUsizeInner) ×
+                        (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
                         (std.thread.join_handle.JoinHandle ((core.result.Result
-                        Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec
-                        nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × (Slice
-                        Std.U8)) ←
+                        Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+                        (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
+                        Bool) × (Slice Std.U8)) ←
                         match cf4 with
                         | core.ops.control_flow.ControlFlow.Continue val1 =>
                           do
@@ -66636,13 +66713,15 @@ def parse.Input.fast_declaration
                                   ((Option (env.Decl × Std.U32 × Bool ×
                                   Std.Usize)) × term.Terms × env.Environment ×
                                   parse.IndexMap × parse.IndexMap ×
-                                  parse.IndexMap × Std.Usize × Std.Usize ×
+                                  parse.IndexMap × Std.Usize ×
+                                  (core.num.nonzero.NonZero Std.Usize
+                                  core.num.niche_types.NonZeroUsizeInner) ×
                                   (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
                                   (std.thread.join_handle.JoinHandle
-                                  ((core.result.Result Unit error_ast.Error) ×
-                                  nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
-                                  nbe.Store × (alloc.vec.Vec Bool) × (Slice
-                                  Std.U8)) ←
+                                  ((core.result.Result Unit (Std.Usize ×
+                                  error_ast.Error)) × nbe.Store))) ×
+                                  (alloc.vec.Vec nbe.Store) × nbe.Store ×
+                                  (alloc.vec.Vec Bool) × (Slice Std.U8)) ←
                                   match cf7 with
                                   | core.ops.control_flow.ControlFlow.Continue
                                     val3 =>
@@ -66684,11 +66763,13 @@ def parse.Input.fast_declaration
                                           term.Terms × env.Environment ×
                                           parse.IndexMap × parse.IndexMap ×
                                           parse.IndexMap × Std.Usize ×
-                                          Std.Usize × (alloc.vec.Vec parse.Job)
-                                          × (alloc.vec.Vec
+                                          (core.num.nonzero.NonZero Std.Usize
+                                          core.num.niche_types.NonZeroUsizeInner)
+                                          × (alloc.vec.Vec parse.Job) ×
+                                          (alloc.vec.Vec
                                           (std.thread.join_handle.JoinHandle
-                                          ((core.result.Result Unit
-                                          error_ast.Error) × nbe.Store))) ×
+                                          ((core.result.Result Unit (Std.Usize
+                                          × error_ast.Error)) × nbe.Store))) ×
                                           (alloc.vec.Vec nbe.Store) × nbe.Store
                                           × (alloc.vec.Vec Bool) × (Slice
                                           Std.U8)) ←
@@ -66874,8 +66955,8 @@ def parse.Input.fast_declaration
           | Sum.inr t => ok (Sum.inl t)
         match s4 with
         | Sum.inl t =>
-          let (o2, t1, e, im, im1, im2, i, i1, v, v1, v2, s5, v3, c4) := t
-          ok (Sum.inl (o2, t1, e, im, im1, im2, i, i1, v, v1, v2, s5, v3, rest,
+          let (o2, t1, e, im, im1, im2, i, nz, v, v1, v2, s5, v3, c4) := t
+          ok (Sum.inl (o2, t1, e, im, im1, im2, i, nz, v, v1, v2, s5, v3, rest,
             c4))
         | Sum.inr t => ok (Sum.inr t)
       | core.ops.control_flow.ControlFlow.Break residual =>
@@ -66893,11 +66974,11 @@ def parse.Input.fast_declaration
                      o1)
 
 /-- [leap_kernel::parse::BATCH]
-    Source: 'src/parse.rs', lines 845:0-845:27 -/
+    Source: 'src/parse.rs', lines 861:0-861:27 -/
 @[global_simps, irreducible] def parse.BATCH : Std.Usize := 32768#usize
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse.rs', lines 760:28-760:73 -/
+    Source: 'src/parse.rs', lines 761:28-761:73 -/
 def
   parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
   (c : parse.Input.literal_dependencies.closure) (_ : Unit) :
@@ -66918,7 +66999,7 @@ def
   core.hint.must_use s
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse.rs', lines 760:28-760:73 -/
+    Source: 'src/parse.rs', lines 761:28-761:73 -/
 @[reducible]
 def
   parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString
@@ -66929,7 +67010,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies]: loop 0:
-    Source: 'src/parse.rs', lines 755:8-764:5 -/
+    Source: 'src/parse.rs', lines 756:8-765:5 -/
 @[rust_loop]
 def parse.Input.literal_dependencies_loop
   (self : parse.Input) (iter : core.slice.iter.Iter Str) :
@@ -66992,7 +67073,7 @@ def parse.Input.literal_dependencies_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies]:
-    Source: 'src/parse.rs', lines 754:4-764:5 -/
+    Source: 'src/parse.rs', lines 755:4-765:5 -/
 def parse.Input.literal_dependencies
   (self : parse.Input) (names : Slice Str) :
   Result (core.result.Result Unit error_ast.Error)
@@ -67003,7 +67084,7 @@ def parse.Input.literal_dependencies
   parse.Input.literal_dependencies_loop self iter
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies::{impl core::ops::function::FnMut<(u32,), ()> for leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/parse.rs', lines 718:28-722:13 -/
+    Source: 'src/parse.rs', lines 719:28-723:13 -/
 def
   parse.Input.check_dependencies.closure.Insts.CoreOpsFunctionFnMutTupleU32Tuple.call_mut
   (c : parse.Input.check_dependencies.closure) (tupled_args : Std.U32) :
@@ -67038,26 +67119,30 @@ def
   ok ((), (v2, v3), back, back1)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies]: loop 0:
-    Source: 'src/parse.rs', lines 717:8-753:5 -/
+    Source: 'src/parse.rs', lines 718:8-754:5 -/
 @[rust_loop]
 def parse.Input.check_dependencies_loop
   (todo : alloc.vec.Vec Std.U32) (t : term.Terms) (e : env.Environment)
   (im : parse.IndexMap) (im1 : parse.IndexMap) (im2 : parse.IndexMap)
-  (i : Std.Usize) (i1 : Std.Usize) (v : alloc.vec.Vec parse.Job)
+  (i : Std.Usize)
+  (nz : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) (v : alloc.vec.Vec parse.Job)
   (v1 : alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
-  Unit error_ast.Error) × nbe.Store))) (v2 : alloc.vec.Vec nbe.Store)
-  (s : nbe.Store) (v3 : alloc.vec.Vec Bool) (e1 : Std.U32) (nodes : Std.Usize)
-  :
+  Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+  (v2 : alloc.vec.Vec nbe.Store) (s : nbe.Store) (v3 : alloc.vec.Vec Bool)
+  (e1 : Std.U32) (nodes : Std.Usize) :
   Result (_root_.Sum (term.Terms × env.Environment × parse.IndexMap ×
-    parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+    parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+    Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
     parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-    ((core.result.Result Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec
-    nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × Std.U32)
+    ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+    (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × Std.U32)
     ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment ×
-    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-    (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+    (core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner)
+    × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+    (std.thread.join_handle.JoinHandle ((core.result.Result Unit (Std.Usize ×
+    error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
     (alloc.vec.Vec Bool) × Std.U32 × Std.Usize × Std.U32 × Std.U32 ×
     (alloc.vec.Vec Std.U32) × expr_ast.Node × (verified_arena.Arena
     expr_ast.Node) × (verified_arena.Arena scope_backend.Meta) ×
@@ -67068,12 +67153,12 @@ def parse.Input.check_dependencies_loop
   := do
   let (o, todo1) ← alloc.vec.Vec.pop alloc.alloc.Global todo
   match o with
-  | none => ok (Sum.inl (t, e, im, im1, im2, i, i1, v, v1, v2, s, v3, e1))
+  | none => ok (Sum.inl (t, e, im, im1, im2, i, nz, v, v1, v2, s, v3, e1))
   | some e2 =>
     let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref t
-    let i2 ← lift (UScalar.cast .Usize e2)
+    let i1 ← lift (UScalar.cast .Usize e2)
     let n ←
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s1.nodes i2
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s1.nodes i1
     let s2 : _root_.Sum (expr_ast.Node × Std.U32 × Std.U32) (_root_.Sum
       ((alloc.vec.Vec Bool) × (alloc.vec.Vec Std.U32) × expr_ast.Node ×
       (alloc.vec.Vec Std.U32 → alloc.vec.Vec Std.U32)) ((core.result.Result
@@ -67162,7 +67247,7 @@ def parse.Input.check_dependencies_loop
               levels := im1,
               exprs := im2,
               count := i,
-              threads := i1,
+              threads := nz,
               jobs := v,
               pending := v1,
               stores := v2,
@@ -67195,7 +67280,7 @@ def parse.Input.check_dependencies_loop
               levels := im1,
               exprs := im2,
               count := i,
-              threads := i1,
+              threads := nz,
               jobs := v,
               pending := v1,
               stores := v2,
@@ -67243,21 +67328,22 @@ def parse.Input.check_dependencies_loop
       expr_ast.Node × (alloc.vec.Vec Std.U32 → alloc.vec.Vec Std.U32))
       ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment
       × parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
-      Std.Usize × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-      (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-      error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
-      (alloc.vec.Vec Bool) × Std.U32 × Std.Usize × Std.U32 × Std.U32 ×
-      (alloc.vec.Vec Std.U32) × expr_ast.Node × (verified_arena.Arena
-      expr_ast.Node) × (verified_arena.Arena scope_backend.Meta) ×
-      (verified_interner.Interner Std.U64 verified_interner.HintBucket) ×
+      (core.num.nonzero.NonZero Std.Usize
+      core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+      (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
+      Unit (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec
+      nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × Std.U32 × Std.Usize ×
+      Std.U32 × Std.U32 × (alloc.vec.Vec Std.U32) × expr_ast.Node ×
+      (verified_arena.Arena expr_ast.Node) × (verified_arena.Arena
+      scope_backend.Meta) × (verified_interner.Interner Std.U64
+      verified_interner.HintBucket) × verified_cache.Cache ×
       verified_cache.Cache × verified_cache.Cache × verified_cache.Cache ×
-      verified_cache.Cache × (alloc.vec.Vec Std.U32) × Std.Usize ×
-      scope_backend.Storage × (alloc.vec.Vec Std.U32 → alloc.vec.Vec Std.U32))
-      ←
+      (alloc.vec.Vec Std.U32) × Std.Usize × scope_backend.Storage ×
+      (alloc.vec.Vec Std.U32 → alloc.vec.Vec Std.U32)) ←
       match s3 with
       | Sum.inl t1 =>
         let (r, v4, v5, n1, back) := t1
-        ok (Sum.inr (r, t, e, im, im1, im2, i, i1, v, v1, v2, s, v4, e1, nodes,
+        ok (Sum.inr (r, t, e, im, im1, im2, i, nz, v, v1, v2, s, v4, e1, nodes,
           e2, e2, v5, n1, s1.nodes, s1.meta, s1.hints, s1.free_names,
           s1.subst_cache, s1.abstract_cache, s1.block_cache, s1.values,
           s1.base_len, s1, back))
@@ -67266,13 +67352,13 @@ def parse.Input.check_dependencies_loop
     | Sum.inl t1 =>
       let (v4, v5, _, back) := t1
       let todo2 := back v5
-      parse.Input.check_dependencies_loop todo2 t e im im1 im2 i i1 v v1 v2 s
+      parse.Input.check_dependencies_loop todo2 t e im im1 im2 i nz v v1 v2 s
         v4 e1 nodes
     | Sum.inr t1 => ok (Sum.inr t1)
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies]:
-    Source: 'src/parse.rs', lines 706:4-753:5 -/
+    Source: 'src/parse.rs', lines 707:4-754:5 -/
 def parse.Input.check_dependencies
   (self : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -67304,24 +67390,25 @@ def parse.Input.check_dependencies
       let ret := alloc.slice.Slice.into_vec y
       let v1 := index_mut_back b2
       let s2 : _root_.Sum (term.Terms × env.Environment × parse.IndexMap ×
-        parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-        (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-        (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-        error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store
-        × (alloc.vec.Vec Bool) × Std.U32) ((core.result.Result Unit
-        error_ast.Error) × term.Terms × env.Environment × parse.IndexMap ×
-        parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-        (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-        (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-        error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store
-        × (alloc.vec.Vec Bool) × Std.U32 × Std.Usize × Std.U32 × Std.U32 ×
-        (alloc.vec.Vec Std.U32) × expr_ast.Node × (verified_arena.Arena
-        expr_ast.Node) × (verified_arena.Arena scope_backend.Meta) ×
-        (verified_interner.Interner Std.U64 verified_interner.HintBucket) ×
+        parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+        Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+        parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
+        ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+        × (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
+        Std.U32) ((core.result.Result Unit error_ast.Error) × term.Terms ×
+        env.Environment × parse.IndexMap × parse.IndexMap × parse.IndexMap ×
+        Std.Usize × (core.num.nonzero.NonZero Std.Usize
+        core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+        (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
+        Unit (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec
+        nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × Std.U32 × Std.Usize ×
+        Std.U32 × Std.U32 × (alloc.vec.Vec Std.U32) × expr_ast.Node ×
+        (verified_arena.Arena expr_ast.Node) × (verified_arena.Arena
+        scope_backend.Meta) × (verified_interner.Interner Std.U64
+        verified_interner.HintBucket) × verified_cache.Cache ×
         verified_cache.Cache × verified_cache.Cache × verified_cache.Cache ×
-        verified_cache.Cache × (alloc.vec.Vec Std.U32) × Std.Usize ×
-        scope_backend.Storage × (alloc.vec.Vec Std.U32 → alloc.vec.Vec
-        Std.U32)) ←
+        (alloc.vec.Vec Std.U32) × Std.Usize × scope_backend.Storage ×
+        (alloc.vec.Vec Std.U32 → alloc.vec.Vec Std.U32)) ←
         parse.Input.check_dependencies_loop ret self.t self.env self.names
           self.levels self.exprs self.count self.threads self.jobs self.pending
           self.stores self.checks v1 e nodes
@@ -67340,7 +67427,7 @@ def parse.Input.check_dependencies
   ok (r, { self with dependencies := v1 })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::declaration]:
-    Source: 'src/parse.rs', lines 611:4-635:5 -/
+    Source: 'src/parse.rs', lines 612:4-636:5 -/
 def parse.Input.declaration
   (self : parse.Input) (d : env.Decl) (value : Option Std.U32)
   («theorem» : Bool) :
@@ -67544,7 +67631,7 @@ def term.Terms.import_compound
   ok (i4, { self with scope := s })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::binder_fields]:
-    Source: 'src/parse.rs', lines 401:4-410:5 -/
+    Source: 'src/parse.rs', lines 402:4-411:5 -/
 def parse.Input.binder_fields
   (self : parse.Input) (c : ingest.Exact) :
   Result ((Option (Std.U32 × Std.U32)) × ingest.Exact)
@@ -67562,9 +67649,10 @@ def parse.Input.binder_fields
     let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
     let s1 : _root_.Sum ((Option (Std.U32 × Std.U32)) × ingest.Exact) ((Option
       (Std.U32 × Std.U32)) × term.Terms × env.Environment × parse.IndexMap ×
-      parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+      parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+      Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
       parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-      ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
+      ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
       (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
       ingest.Exact) ←
       match cf1 with
@@ -67608,12 +67696,13 @@ def parse.Input.binder_fields
                   let s4 : _root_.Sum ((Option (Std.U32 × Std.U32)) ×
                     ingest.Exact) ((Option (Std.U32 × Std.U32)) × term.Terms ×
                     env.Environment × parse.IndexMap × parse.IndexMap ×
-                    parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
-                    parse.Job) × (alloc.vec.Vec
+                    parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+                    Std.Usize core.num.niche_types.NonZeroUsizeInner) ×
+                    (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
                     (std.thread.join_handle.JoinHandle ((core.result.Result
-                    Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec
-                    nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
-                    ingest.Exact) ←
+                    Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+                    (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
+                    Bool) × ingest.Exact) ←
                     match cf7 with
                     | core.ops.control_flow.ControlFlow.Continue val3 =>
                       do
@@ -67696,32 +67785,35 @@ def parse.Input.binder_fields
     ok (o1, c1)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::fast_line]: loop 0:
-    Source: 'src/parse.rs', lines 353:16-361:17 -/
+    Source: 'src/parse.rs', lines 354:16-362:17 -/
 @[rust_loop]
 def parse.Input.fast_line_loop
   (t : term.Terms) (e : env.Environment) (im : parse.IndexMap)
   (im1 : parse.IndexMap) (im2 : parse.IndexMap) (i : Std.Usize)
-  (i1 : Std.Usize) (v : alloc.vec.Vec parse.Job)
+  (nz : core.num.nonzero.NonZero Std.Usize
+  core.num.niche_types.NonZeroUsizeInner) (v : alloc.vec.Vec parse.Job)
   (v1 : alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result
-  Unit error_ast.Error) × nbe.Store))) (v2 : alloc.vec.Vec nbe.Store)
-  (s : nbe.Store) (v3 : alloc.vec.Vec Bool) (rest : Slice Std.U8)
-  (c : ingest.Exact) (val : Std.U8) (n : Std.U32) (us : alloc.vec.Vec Std.U32)
-  (a : Array Std.U8 17#usize) (a1 : Array Std.U8 7#usize)
-  (a2 : Array Std.U8 1#usize) (s1 : Slice Std.U8) (s2 : Slice Std.U8)
-  (s3 : Slice Std.U8) (s4 : Slice Std.U8) :
+  Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+  (v2 : alloc.vec.Vec nbe.Store) (s : nbe.Store) (v3 : alloc.vec.Vec Bool)
+  (rest : Slice Std.U8) (c : ingest.Exact) (val : Std.U8) (n : Std.U32)
+  (us : alloc.vec.Vec Std.U32) (a : Array Std.U8 17#usize)
+  (a1 : Array Std.U8 7#usize) (a2 : Array Std.U8 1#usize) (s1 : Slice Std.U8)
+  (s2 : Slice Std.U8) (s3 : Slice Std.U8) (s4 : Slice Std.U8) :
   Result (_root_.Sum ((Option Std.Usize) × term.Terms × env.Environment ×
-    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-    (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+    (core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner)
+    × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+    (std.thread.join_handle.JoinHandle ((core.result.Result Unit (Std.Usize ×
+    error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
     (alloc.vec.Vec Bool) × (Slice Std.U8) × (Slice Std.U8) × Std.Usize × Std.U8
     × Std.U32 × (alloc.vec.Vec Std.U32) × (Array Std.U8 17#usize) × (Array
     Std.U8 7#usize) × (Array Std.U8 1#usize) × (Slice Std.U8) × (Slice Std.U8)
     × (Slice Std.U8) × (Slice Std.U8)) (term.Terms × env.Environment ×
-    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-    (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+    parse.IndexMap × parse.IndexMap × parse.IndexMap × Std.Usize ×
+    (core.num.nonzero.NonZero Std.Usize core.num.niche_types.NonZeroUsizeInner)
+    × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+    (std.thread.join_handle.JoinHandle ((core.result.Result Unit (Std.Usize ×
+    error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
     (alloc.vec.Vec Bool) × (Slice Std.U8) × ingest.Exact × Std.U8 × Std.U32 ×
     (alloc.vec.Vec Std.U32) × (Array Std.U8 17#usize) × (Array Std.U8 7#usize)
     × (Array Std.U8 1#usize) × (Array Std.U8 1#usize) × (Slice Std.U8) × (Slice
@@ -67732,22 +67824,24 @@ def parse.Input.fast_line_loop
   let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
   let s5 : _root_.Sum ((Option Std.Usize) × ingest.Exact × (alloc.vec.Vec
     Std.U32)) (_root_.Sum (term.Terms × env.Environment × parse.IndexMap ×
-    parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+    parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+    Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
     parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-    ((core.result.Result Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec
-    nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × (Slice Std.U8) ×
-    ingest.Exact × Std.U8 × Std.U32 × (alloc.vec.Vec Std.U32) × (Array Std.U8
-    17#usize) × (Array Std.U8 7#usize) × (Array Std.U8 1#usize) × (Slice
-    Std.U8) × (Slice Std.U8) × (Slice Std.U8) × (Slice Std.U8)) (term.Terms ×
-    env.Environment × parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-    Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-    (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-    error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
-    (alloc.vec.Vec Bool) × (Slice Std.U8) × ingest.Exact × Std.U8 × Std.U32 ×
-    (alloc.vec.Vec Std.U32) × (Array Std.U8 17#usize) × (Array Std.U8 7#usize)
-    × (Array Std.U8 1#usize) × (Array Std.U8 1#usize) × (Slice Std.U8) × (Slice
-    Std.U8) × (Slice Std.U8) × (Slice Std.U8) × (Option Unit) × (Option
-    Std.U64))) ←
+    ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+    (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × (Slice
+    Std.U8) × ingest.Exact × Std.U8 × Std.U32 × (alloc.vec.Vec Std.U32) ×
+    (Array Std.U8 17#usize) × (Array Std.U8 7#usize) × (Array Std.U8 1#usize) ×
+    (Slice Std.U8) × (Slice Std.U8) × (Slice Std.U8) × (Slice Std.U8))
+    (term.Terms × env.Environment × parse.IndexMap × parse.IndexMap ×
+    parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec parse.Job) ×
+    (alloc.vec.Vec (std.thread.join_handle.JoinHandle ((core.result.Result Unit
+    (Std.Usize × error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
+    nbe.Store × (alloc.vec.Vec Bool) × (Slice Std.U8) × ingest.Exact × Std.U8 ×
+    Std.U32 × (alloc.vec.Vec Std.U32) × (Array Std.U8 17#usize) × (Array Std.U8
+    7#usize) × (Array Std.U8 1#usize) × (Array Std.U8 1#usize) × (Slice Std.U8)
+    × (Slice Std.U8) × (Slice Std.U8) × (Slice Std.U8) × (Option Unit) ×
+    (Option Std.U64))) ←
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val1 =>
       do
@@ -67761,7 +67855,7 @@ def parse.Input.fast_line_loop
         let b := core.option.Option.is_some o2
         if b
         then
-          ok (Sum.inr (Sum.inr (t, e, im, im1, im2, i, i1, v, v1, v2, s, v3,
+          ok (Sum.inr (Sum.inr (t, e, im, im1, im2, i, nz, v, v1, v2, s, v3,
             rest, c2, val, n, us1, a, a1, a2, (Array.make 1#usize [ 93#u8 ] :
             Array Std.U8 1#usize), s1, s2, s3, s4, o2, o)))
         else
@@ -67770,7 +67864,7 @@ def parse.Input.fast_line_loop
           let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
           match cf2 with
           | core.ops.control_flow.ControlFlow.Continue _ =>
-            ok (Sum.inr (Sum.inl (t, e, im, im1, im2, i, i1, v, v1, v2, s, v3,
+            ok (Sum.inr (Sum.inl (t, e, im, im1, im2, i, nz, v, v1, v2, s, v3,
               rest, c3, val, n, us1, a, a1, a2, s1, s2, s3, s4)))
           | core.ops.control_flow.ControlFlow.Break residual =>
             let o4 ←
@@ -67791,21 +67885,21 @@ def parse.Input.fast_line_loop
   match s5 with
   | Sum.inl t1 =>
     let (o1, c2, us1) := t1
-    ok (Sum.inl (o1, t, e, im, im1, im2, i, i1, v, v1, v2, s, v3, rest,
+    ok (Sum.inl (o1, t, e, im, im1, im2, i, nz, v, v1, v2, s, v3, rest,
       c2.bytes, c2.at, val, n, us1, a, a1, a2, s1, s2, s3, s4))
   | Sum.inr s6 =>
     match s6 with
     | Sum.inl t1 =>
-      let (t2, e1, im3, im4, im5, i2, i3, v4, v5, v6, s7, v7, s8, e2, i4, i5,
+      let (t2, e1, im3, im4, im5, i1, nz1, v4, v5, v6, s7, v7, s8, e2, i2, i3,
         v8, a3, a4, a5, s9, s10, s11, s12) :=
         t1
-      parse.Input.fast_line_loop t2 e1 im3 im4 im5 i2 i3 v4 v5 v6 s7 v7 s8 e2
-        i4 i5 v8 a3 a4 a5 s9 s10 s11 s12
+      parse.Input.fast_line_loop t2 e1 im3 im4 im5 i1 nz1 v4 v5 v6 s7 v7 s8 e2
+        i2 i3 v8 a3 a4 a5 s9 s10 s11 s12
     | Sum.inr t1 => ok (Sum.inr t1)
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::fast_line]:
-    Source: 'src/parse.rs', lines 305:4-398:5 -/
+    Source: 'src/parse.rs', lines 306:4-399:5 -/
 def parse.Input.fast_line
   (self : parse.Input) (rest : Slice Std.U8) :
   Result ((Option Std.Usize) × parse.Input)
@@ -67822,14 +67916,14 @@ def parse.Input.fast_line
     | core.ops.control_flow.ControlFlow.Continue val =>
       do
       let s1 : _root_.Sum (term.Terms × env.Environment × parse.IndexMap ×
-        parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-        (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
-        (std.thread.join_handle.JoinHandle ((core.result.Result Unit
-        error_ast.Error) × nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store
-        × (alloc.vec.Vec Bool) × (Slice Std.U8) × Std.Usize × Std.Usize)
-        (_root_.Sum ((Option Std.Usize) × parse.Input × (Slice Std.U8) ×
-        ingest.Exact × (core.ops.control_flow.ControlFlow (Option Never)
-        Std.U8)) Unit) ←
+        parse.IndexMap × parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero
+        Std.Usize core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+        parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
+        ((core.result.Result Unit (Std.Usize × error_ast.Error)) × nbe.Store)))
+        × (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × (Slice
+        Std.U8) × Std.Usize × Std.Usize) (_root_.Sum ((Option Std.Usize) ×
+        parse.Input × (Slice Std.U8) × ingest.Exact ×
+        (core.ops.control_flow.ControlFlow (Option Never) Std.U8)) Unit) ←
         match val with
         | 97#uscalar =>
           do
@@ -67847,11 +67941,12 @@ def parse.Input.fast_line
             let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
             let s3 : _root_.Sum ((Option Std.Usize) × ingest.Exact) (term.Terms
               × env.Environment × parse.IndexMap × parse.IndexMap ×
-              parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+              parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+              core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
               parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-              ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
-              (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
-              (Slice Std.U8) × Std.Usize × Std.Usize) ←
+              ((core.result.Result Unit (Std.Usize × error_ast.Error)) ×
+              nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+              (alloc.vec.Vec Bool) × (Slice Std.U8) × Std.Usize × Std.Usize) ←
               match cf2 with
               | core.ops.control_flow.ControlFlow.Continue val1 =>
                 do
@@ -67875,12 +67970,14 @@ def parse.Input.fast_line
                       core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
                     let s5 : _root_.Sum ((Option Std.Usize) × ingest.Exact)
                       (term.Terms × env.Environment × parse.IndexMap ×
-                      parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize ×
-                      (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+                      parse.IndexMap × parse.IndexMap × Std.Usize ×
+                      (core.num.nonzero.NonZero Std.Usize
+                      core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+                      parse.Job) × (alloc.vec.Vec
                       (std.thread.join_handle.JoinHandle ((core.result.Result
-                      Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec
-                      nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × (Slice
-                      Std.U8) × Std.Usize × Std.Usize) ←
+                      Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+                      (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
+                      Bool) × (Slice Std.U8) × Std.Usize × Std.Usize) ←
                       match cf5 with
                       | core.ops.control_flow.ControlFlow.Continue val3 =>
                         do
@@ -68264,9 +68361,11 @@ def parse.Input.fast_line
                   let b2 := core.option.Option.is_some o4
                   let s4 : _root_.Sum (term.Terms × env.Environment ×
                     parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-                    Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
-                    (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-                    ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
+                    Std.Usize × (core.num.nonzero.NonZero Std.Usize
+                    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+                    parse.Job) × (alloc.vec.Vec
+                    (std.thread.join_handle.JoinHandle ((core.result.Result
+                    Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
                     (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
                     Bool) × (Slice Std.U8) × Std.Usize × Std.U32 × Std.Usize)
                     ((Option Std.Usize) × parse.Input × ingest.Exact) ←
@@ -68278,12 +68377,15 @@ def parse.Input.fast_line
                         core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
                       let s5 : _root_.Sum ((Option Std.Usize) × ingest.Exact)
                         (term.Terms × env.Environment × parse.IndexMap ×
-                        parse.IndexMap × parse.IndexMap × Std.Usize × Std.Usize
-                        × (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+                        parse.IndexMap × parse.IndexMap × Std.Usize ×
+                        (core.num.nonzero.NonZero Std.Usize
+                        core.num.niche_types.NonZeroUsizeInner) ×
+                        (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
                         (std.thread.join_handle.JoinHandle ((core.result.Result
-                        Unit error_ast.Error) × nbe.Store))) × (alloc.vec.Vec
-                        nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) × (Slice
-                        Std.U8) × Std.Usize × Std.U32 × Std.Usize) ←
+                        Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+                        (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
+                        Bool) × (Slice Std.U8) × Std.Usize × Std.U32 ×
+                        Std.Usize) ←
                         match cf3 with
                         | core.ops.control_flow.ControlFlow.Continue val2 =>
                           do
@@ -68431,13 +68533,15 @@ def parse.Input.fast_line
                             let s7 : _root_.Sum ((Option Std.Usize) ×
                               ingest.Exact) (term.Terms × env.Environment ×
                               parse.IndexMap × parse.IndexMap × parse.IndexMap
-                              × Std.Usize × Std.Usize × (alloc.vec.Vec
-                              parse.Job) × (alloc.vec.Vec
+                              × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+                              core.num.niche_types.NonZeroUsizeInner) ×
+                              (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
                               (std.thread.join_handle.JoinHandle
-                              ((core.result.Result Unit error_ast.Error) ×
-                              nbe.Store))) × (alloc.vec.Vec nbe.Store) ×
-                              nbe.Store × (alloc.vec.Vec Bool) × (Slice Std.U8)
-                              × Std.Usize × Std.U32 × Std.Usize) ←
+                              ((core.result.Result Unit (Std.Usize ×
+                              error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec
+                              nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
+                              (Slice Std.U8) × Std.Usize × Std.U32 × Std.Usize)
+                              ←
                               match cf6 with
                               | core.ops.control_flow.ControlFlow.Continue val3
                                 =>
@@ -68542,20 +68646,22 @@ def parse.Input.fast_line
                   let s5 : _root_.Sum ((Option Std.Usize) × parse.Input ×
                     ingest.Exact) (term.Terms × env.Environment ×
                     parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-                    Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
-                    (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-                    ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
+                    Std.Usize × (core.num.nonzero.NonZero Std.Usize
+                    core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+                    parse.Job) × (alloc.vec.Vec
+                    (std.thread.join_handle.JoinHandle ((core.result.Result
+                    Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
                     (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
                     Bool) × (Slice Std.U8) × Std.Usize × Std.Usize) ←
                     match s4 with
                     | Sum.inl t =>
                       do
-                      let (t1, e, im, im1, im2, i, i1, v, v1, v2, s6, v3, s7,
-                        i2, n, len) :=
+                      let (t1, e, im, im1, im2, i, nz, v, v1, v2, s6, v3, s7,
+                        i1, n, len) :=
                         t
                       let v4 ← alloc.vec.Vec.push im.dense n
                       ok (Sum.inr (t1, e, { im with dense := v4 }, im1, im2, i,
-                        i1, v, v1, v2, s6, v3, s7, i2, len))
+                        nz, v, v1, v2, s6, v3, s7, i1, len))
                     | Sum.inr t => ok (Sum.inl t)
                   match s5 with
                   | Sum.inl t =>
@@ -68590,11 +68696,12 @@ def parse.Input.fast_line
             let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
             let s3 : _root_.Sum ((Option Std.Usize) × ingest.Exact) (term.Terms
               × env.Environment × parse.IndexMap × parse.IndexMap ×
-              parse.IndexMap × Std.Usize × Std.Usize × (alloc.vec.Vec
+              parse.IndexMap × Std.Usize × (core.num.nonzero.NonZero Std.Usize
+              core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
               parse.Job) × (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-              ((core.result.Result Unit error_ast.Error) × nbe.Store))) ×
-              (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
-              (Slice Std.U8) × Std.Usize × Std.Usize) ←
+              ((core.result.Result Unit (Std.Usize × error_ast.Error)) ×
+              nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store ×
+              (alloc.vec.Vec Bool) × (Slice Std.U8) × Std.Usize × Std.Usize) ←
               match cf2 with
               | core.ops.control_flow.ControlFlow.Continue val1 =>
                 do
@@ -68625,29 +68732,34 @@ def parse.Input.fast_line
                         do
                         let s7 : _root_.Sum ((Option Std.Usize) × term.Terms ×
                           env.Environment × parse.IndexMap × parse.IndexMap ×
-                          parse.IndexMap × Std.Usize × Std.Usize ×
+                          parse.IndexMap × Std.Usize ×
+                          (core.num.nonzero.NonZero Std.Usize
+                          core.num.niche_types.NonZeroUsizeInner) ×
                           (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
                           (std.thread.join_handle.JoinHandle
-                          ((core.result.Result Unit error_ast.Error) ×
-                          nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store
-                          × (alloc.vec.Vec Bool) × (Slice Std.U8) × (Slice
-                          Std.U8) × Std.Usize × Std.U8 × Std.U32 ×
+                          ((core.result.Result Unit (Std.Usize ×
+                          error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec
+                          nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
+                          (Slice Std.U8) × (Slice Std.U8) × Std.Usize × Std.U8
+                          × Std.U32 × (alloc.vec.Vec Std.U32) × (Array Std.U8
+                          17#usize) × (Array Std.U8 7#usize) × (Array Std.U8
+                          1#usize) × (Slice Std.U8) × (Slice Std.U8) × (Slice
+                          Std.U8) × (Slice Std.U8)) (term.Terms ×
+                          env.Environment × parse.IndexMap × parse.IndexMap ×
+                          parse.IndexMap × Std.Usize ×
+                          (core.num.nonzero.NonZero Std.Usize
+                          core.num.niche_types.NonZeroUsizeInner) ×
+                          (alloc.vec.Vec parse.Job) × (alloc.vec.Vec
+                          (std.thread.join_handle.JoinHandle
+                          ((core.result.Result Unit (Std.Usize ×
+                          error_ast.Error)) × nbe.Store))) × (alloc.vec.Vec
+                          nbe.Store) × nbe.Store × (alloc.vec.Vec Bool) ×
+                          (Slice Std.U8) × ingest.Exact × Std.U8 × Std.U32 ×
                           (alloc.vec.Vec Std.U32) × (Array Std.U8 17#usize) ×
                           (Array Std.U8 7#usize) × (Array Std.U8 1#usize) ×
-                          (Slice Std.U8) × (Slice Std.U8) × (Slice Std.U8) ×
-                          (Slice Std.U8)) (term.Terms × env.Environment ×
-                          parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-                          Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
-                          (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-                          ((core.result.Result Unit error_ast.Error) ×
-                          nbe.Store))) × (alloc.vec.Vec nbe.Store) × nbe.Store
-                          × (alloc.vec.Vec Bool) × (Slice Std.U8) ×
-                          ingest.Exact × Std.U8 × Std.U32 × (alloc.vec.Vec
-                          Std.U32) × (Array Std.U8 17#usize) × (Array Std.U8
-                          7#usize) × (Array Std.U8 1#usize) × (Array Std.U8
-                          1#usize) × (Slice Std.U8) × (Slice Std.U8) × (Slice
-                          Std.U8) × (Slice Std.U8) × (Option Unit) × (Option
-                          Std.U64)) ←
+                          (Array Std.U8 1#usize) × (Slice Std.U8) × (Slice
+                          Std.U8) × (Slice Std.U8) × (Slice Std.U8) × (Option
+                          Unit) × (Option Std.U64)) ←
                           parse.Input.fast_line_loop self.t self.env 
                             self.names self.levels self.exprs self.count
                             self.threads self.jobs self.pending self.stores
@@ -68678,10 +68790,12 @@ def parse.Input.fast_line
                     let s7 : _root_.Sum ((Option Std.Usize) × ingest.Exact ×
                       (alloc.vec.Vec Std.U32)) (term.Terms × env.Environment ×
                       parse.IndexMap × parse.IndexMap × parse.IndexMap ×
-                      Std.Usize × Std.Usize × (alloc.vec.Vec parse.Job) ×
-                      (alloc.vec.Vec (std.thread.join_handle.JoinHandle
-                      ((core.result.Result Unit error_ast.Error) × nbe.Store)))
-                      × (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
+                      Std.Usize × (core.num.nonzero.NonZero Std.Usize
+                      core.num.niche_types.NonZeroUsizeInner) × (alloc.vec.Vec
+                      parse.Job) × (alloc.vec.Vec
+                      (std.thread.join_handle.JoinHandle ((core.result.Result
+                      Unit (Std.Usize × error_ast.Error)) × nbe.Store))) ×
+                      (alloc.vec.Vec nbe.Store) × nbe.Store × (alloc.vec.Vec
                       Bool) × (Slice Std.U8) × Std.Usize × Std.Usize) ←
                       match s6 with
                       | Sum.inl p =>
@@ -68808,7 +68922,7 @@ def parse.Input.fast_line
         Std.U8))) ←
         match s1 with
         | Sum.inl t =>
-          let (t1, e, im, im1, im2, i, i1, v, v1, v2, s3, v3, _, _, len) := t
+          let (t1, e, im, im1, im2, i, nz, v, v1, v2, s3, v3, _, _, len) := t
           ok (Sum.inr (Sum.inl (some len,
             ({
                t := t1,
@@ -68817,7 +68931,7 @@ def parse.Input.fast_line
                levels := im1,
                exprs := im2,
                count := i,
-               threads := i1,
+               threads := nz,
                jobs := v,
                pending := v1,
                stores := v2,
@@ -69721,7 +69835,7 @@ def quotient.add (input : parse.Input) (v : json.Value) : Result ((core.result.R
   ok (r1, { input with t, env := e, checks := s2 })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::constant::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::constant::{closure}<'_0>}::call_once]:
-    Source: 'src/parse.rs', lines 579:37-579:68 -/
+    Source: 'src/parse.rs', lines 580:37-580:68 -/
 def
   parse.Input.constant.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str.call_once
   (c : parse.Input.constant.closure)
@@ -69731,7 +69845,7 @@ def
   ok (toStr "definition height too big")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::constant::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::constant::{closure}<'_0>}]
-    Source: 'src/parse.rs', lines 579:37-579:68 -/
+    Source: 'src/parse.rs', lines 580:37-580:68 -/
 @[reducible]
 def
   parse.Input.constant.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
@@ -69742,7 +69856,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::constant]:
-    Source: 'src/parse.rs', lines 545:4-608:5 -/
+    Source: 'src/parse.rs', lines 546:4-609:5 -/
 def parse.Input.constant
   (self : parse.Input) (v : json.Value) (c : parse.Constant) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -70204,7 +70318,7 @@ def parse.Input.constant
                      (r, i))
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::record]: loop 0:
-    Source: 'src/parse.rs', lines 531:8-540:9
+    Source: 'src/parse.rs', lines 532:8-541:9
     Visibility: public -/
 @[rust_loop]
 def parse.Input.record_loop
@@ -70232,7 +70346,7 @@ def parse.Input.record_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::record]:
-    Source: 'src/parse.rs', lines 514:4-542:5
+    Source: 'src/parse.rs', lines 515:4-543:5
     Visibility: public -/
 def parse.Input.record
   (self : parse.Input) (v : json.Value) :
@@ -70314,7 +70428,7 @@ def parse.Input.record
     ok (core.result.Result.Err e, self)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::commit]:
-    Source: 'src/parse.rs', lines 281:4-288:5
+    Source: 'src/parse.rs', lines 282:4-289:5
     Visibility: public -/
 def parse.Input.commit
   (self : parse.Input) (record : ingest.Record) :
@@ -70353,7 +70467,7 @@ def parse.Input.commit
   | Sum.inr p => ok p
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::general_line::{impl core::ops::function::FnOnce<(core::str::error::Utf8Error,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::general_line::{closure}<'_0>}::call_once]:
-    Source: 'src/parse.rs', lines 273:53-273:83 -/
+    Source: 'src/parse.rs', lines 274:53-274:83 -/
 def
   parse.Input.general_line.closure.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorShared0Str.call_once
   (c : parse.Input.general_line.closure)
@@ -70363,7 +70477,7 @@ def
   ok (toStr "input is not valid UTF-8")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::general_line::{impl core::ops::function::FnOnce<(core::str::error::Utf8Error,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::general_line::{closure}<'_0>}]
-    Source: 'src/parse.rs', lines 273:53-273:83 -/
+    Source: 'src/parse.rs', lines 274:53-274:83 -/
 @[reducible]
 def
   parse.Input.general_line.closure.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorShared0Str
@@ -70374,7 +70488,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::general_line]:
-    Source: 'src/parse.rs', lines 267:4-280:5 -/
+    Source: 'src/parse.rs', lines 268:4-281:5 -/
 def parse.Input.general_line
   (self : parse.Input) (doc : json.Document) (first : Bool)
   (line : Slice Std.U8) :
@@ -70421,7 +70535,7 @@ def parse.Input.general_line
                      (r2, i, d))
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#3}<'_0, T0>}::call_once]:
-    Source: 'src/parse.rs', lines 233:25-233:66 -/
+    Source: 'src/parse.rs', lines 234:25-234:66 -/
 def
   parse.Input.read.closure.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
@@ -70440,7 +70554,7 @@ def
   error.Error.context tupled_args s2
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#3}<'_0, T0>}]
-    Source: 'src/parse.rs', lines 233:25-233:66 -/
+    Source: 'src/parse.rs', lines 234:25-234:66 -/
 @[reducible]
 def
   parse.Input.read.closure.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorError
@@ -70453,7 +70567,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#2}<'_0, T0>}::call_once]:
-    Source: 'src/parse.rs', lines 232:21-232:29 -/
+    Source: 'src/parse.rs', lines 233:21-233:29 -/
 def
   parse.Input.read.closure.closure_2.Insts.CoreOpsFunctionFnOnceTupleTupleUsize.call_once
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
@@ -70463,7 +70577,7 @@ def
   ok c
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#2}<'_0, T0>}]
-    Source: 'src/parse.rs', lines 232:21-232:29 -/
+    Source: 'src/parse.rs', lines 233:21-233:29 -/
 @[reducible]
 def
   parse.Input.read.closure.closure_2.Insts.CoreOpsFunctionFnOnceTupleTupleUsize
@@ -70476,7 +70590,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#1}<'_0, T0>}::call_once]:
-    Source: 'src/parse.rs', lines 227:33-227:74 -/
+    Source: 'src/parse.rs', lines 228:33-228:74 -/
 def
   parse.Input.read.closure.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
@@ -70495,7 +70609,7 @@ def
   error.Error.context tupled_args s2
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#1}<'_0, T0>}]
-    Source: 'src/parse.rs', lines 227:33-227:74 -/
+    Source: 'src/parse.rs', lines 228:33-228:74 -/
 @[reducible]
 def
   parse.Input.read.closure.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorError
@@ -70508,7 +70622,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure}<'_0, T0>}::call_once]:
-    Source: 'src/parse.rs', lines 226:29-226:37 -/
+    Source: 'src/parse.rs', lines 227:29-227:37 -/
 def
   parse.Input.read.closure.closure.Insts.CoreOpsFunctionFnOnceTupleTupleUsize.call_once
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
@@ -70518,7 +70632,7 @@ def
   ok c
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure}<'_0, T0>}]
-    Source: 'src/parse.rs', lines 226:29-226:37 -/
+    Source: 'src/parse.rs', lines 227:29-227:37 -/
 @[reducible]
 def parse.Input.read.closure.closure.Insts.CoreOpsFunctionFnOnceTupleTupleUsize
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
@@ -70530,7 +70644,7 @@ def parse.Input.read.closure.closure.Insts.CoreOpsFunctionFnOnceTupleTupleUsize
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{impl core::ops::function::FnMut<(u64, &'_3 [u8]), core::result::Result<usize, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}<'_0, '_1, '_2, T0>}::call_mut]:
-    Source: 'src/parse.rs', lines 217:36-234:9 -/
+    Source: 'src/parse.rs', lines 218:36-235:9 -/
 def
   parse.Input.read.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeError.call_mut
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
@@ -70614,26 +70728,26 @@ def
   ok (r, (i2, i3, d1), back, back1, back2)
 
 /-- [leap_kernel::parse::STACK_BYTES]
-    Source: 'src/parse.rs', lines 839:0-839:39
+    Source: 'src/parse.rs', lines 855:0-855:39
     Visibility: public -/
 @[global_simps, irreducible]
 def parse.STACK_BYTES : Result Std.Usize := 1#usize <<< 30#i32
 
 /-- [leap_kernel::parse::STORE_BYTES]
-    Source: 'src/parse.rs', lines 842:0-842:37 -/
+    Source: 'src/parse.rs', lines 858:0-858:37 -/
 @[global_simps, irreducible]
 def parse.STORE_BYTES : Result Std.Usize := 256#usize <<< 20#i32
 
 /-- [leap_kernel::parse::MIN_RUN]
-    Source: 'src/parse.rs', lines 847:0-847:26 -/
+    Source: 'src/parse.rs', lines 863:0-863:26 -/
 @[global_simps, irreducible] def parse.MIN_RUN : Std.Usize := 16#usize
 
 /-- [leap_kernel::parse::MAX_RUN]
-    Source: 'src/parse.rs', lines 848:0-848:28 -/
+    Source: 'src/parse.rs', lines 864:0-864:28 -/
 @[global_simps, irreducible] def parse.MAX_RUN : Std.Usize := 4096#usize
 
 /-- [leap_kernel::parse::check_job]:
-    Source: 'src/parse.rs', lines 877:0-880:1 -/
+    Source: 'src/parse.rs', lines 897:0-900:1 -/
 def parse.check_job
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (job : parse.Job) :
@@ -70651,7 +70765,7 @@ def parse.check_job
     ok (r1, t1, store)
 
 /-- [leap_kernel::parse::check_run::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::check_run::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse.rs', lines 868:46-868:95 -/
+    Source: 'src/parse.rs', lines 888:46-888:95 -/
 def
   parse.check_run.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
   (c : parse.check_run.closure) (tupled_args : error_ast.Error) :
@@ -70664,7 +70778,7 @@ def
   error.Error.context tupled_args s
 
 /-- Trait implementation: [leap_kernel::parse::check_run::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::check_run::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 868:46-868:95 -/
+    Source: 'src/parse.rs', lines 888:46-888:95 -/
 @[reducible]
 def parse.check_run.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError :
   core.ops.function.FnOnce parse.check_run.closure error_ast.Error
@@ -70674,7 +70788,7 @@ def parse.check_run.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError :
 }
 
 /-- [leap_kernel::parse::check_run]: loop 0:
-    Source: 'src/parse.rs', lines 864:15-875:1 -/
+    Source: 'src/parse.rs', lines 884:15-895:1 -/
 @[rust_loop]
 def parse.check_run_loop
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
@@ -70758,7 +70872,7 @@ def parse.check_run_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::check_run]:
-    Source: 'src/parse.rs', lines 857:0-875:1 -/
+    Source: 'src/parse.rs', lines 877:0-895:1 -/
 def parse.check_run
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (jobs : Slice parse.Job) (base : (Std.Usize × Std.Usize)) :
@@ -71281,14 +71395,14 @@ def verified_driver.workers
   else ok jobs
 
 /-- [leap_kernel::verified_driver::{impl core::default::Default for leap_kernel::verified_driver::Results<E>}::default]:
-    Source: 'src/verified_macros.rs', lines 48:8-48:51; this code is generated from a macro invocation at: 'src/verified_driver.rs', lines 20:0-26:1
+    Source: 'src/verified_macros.rs', lines 48:8-48:51; this code is generated from a macro invocation at: 'src/verified_driver.rs', lines 29:0-35:1
     Visibility: public -/
 def verified_driver.Results.Insts.CoreDefaultDefault.default
   (E : Type _) : Result (verified_driver.Results E) := do
   ok { result := (core.result.Result.Ok ()) }
 
 /-- Trait implementation: [leap_kernel::verified_driver::{impl core::default::Default for leap_kernel::verified_driver::Results<E>}]
-    Source: 'src/verified_macros.rs', lines 55:57-55:58; this code is generated from a macro invocation at: 'src/verified_driver.rs', lines 20:0-26:1 -/
+    Source: 'src/verified_macros.rs', lines 55:57-55:58; this code is generated from a macro invocation at: 'src/verified_driver.rs', lines 29:0-35:1 -/
 @[reducible]
 def verified_driver.Results.Insts.CoreDefaultDefault (E : Type _) :
   core.default.Default (verified_driver.Results E) := {
@@ -71296,29 +71410,45 @@ def verified_driver.Results.Insts.CoreDefaultDefault (E : Type _) :
 }
 
 /-- [leap_kernel::verified_driver::{leap_kernel::verified_driver::Results<E>}::add]:
-    Source: 'src/verified_macros.rs', lines 43:8-43:63; this code is generated from a macro invocation at: 'src/verified_driver.rs', lines 27:0-37:1
+    Source: 'src/verified_macros.rs', lines 43:8-43:63; this code is generated from a macro invocation at: 'src/verified_driver.rs', lines 36:0-52:1
     Visibility: public -/
 def verified_driver.Results.add
   {E : Type _} (self : verified_driver.Results E)
-  (next : core.result.Result Unit E) :
+  (next : core.result.Result Unit (Std.Usize × E)) :
   Result (verified_driver.Results E)
   := do
-  let b ← core.result.Result.is_ok self.result
-  if b
-  then ok { result := next }
-  else ok self
+  let (r, next1, replace) ←
+    match self.result with
+    | core.result.Result.Ok _ => ok (core.result.Result.Ok (), next, true)
+    | core.result.Result.Err p =>
+      do
+      let (p1, r1, b) ←
+        match next with
+        | core.result.Result.Ok _ => ok (p, core.result.Result.Ok (), false)
+        | core.result.Result.Err p2 =>
+          let (k, _) := p
+          let (j, _) := p2
+          ok (p, next, decide (j < k))
+      ok (core.result.Result.Err p1, r1, b)
+  let r1 ← if replace
+           then ok next1
+           else ok r
+  ok { result := r1 }
 
 /-- [leap_kernel::verified_driver::{leap_kernel::verified_driver::Results<E>}::finish]:
-    Source: 'src/verified_macros.rs', lines 48:8-48:51; this code is generated from a macro invocation at: 'src/verified_driver.rs', lines 27:0-37:1
+    Source: 'src/verified_macros.rs', lines 48:8-48:51; this code is generated from a macro invocation at: 'src/verified_driver.rs', lines 36:0-52:1
     Visibility: public -/
 def verified_driver.Results.finish
   {E : Type _} (this : verified_driver.Results E) :
   Result (core.result.Result Unit E)
   := do
-  ok this.result
+  match this.result with
+  | core.result.Result.Ok _ => ok (core.result.Result.Ok ())
+  | core.result.Result.Err p => let (_, e) := p
+                                ok (core.result.Result.Err e)
 
 /-- [leap_kernel::verified_driver::status]:
-    Source: 'src/verified_macros.rs', lines 12:21-12:64; this code is generated from a macro invocation at: 'src/verified_driver.rs', lines 38:0-42:1
+    Source: 'src/verified_macros.rs', lines 12:21-12:64; this code is generated from a macro invocation at: 'src/verified_driver.rs', lines 53:0-57:1
     Visibility: public -/
 def verified_driver.status
   (error1 : Option error_ast.Error) : Result Std.I32 := do
