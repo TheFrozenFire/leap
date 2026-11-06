@@ -26,7 +26,6 @@ pub enum OpenDecl {
 pub struct Scope {
     pub ns: Name,
     pub opens: Vec<OpenDecl>,
-    pub vars: Vec<Syntax>,
     pub univs: Vec<Name>,
     pub includes: Vec<Name>,
     pub omits: Vec<Name>,
@@ -82,7 +81,6 @@ pub struct Elab {
     pub expr_stx: Vec<Expr>,
 }
 
-pub type Res<T> = R<T>;
 
 impl Elab {
     pub fn new(mut m: Meta) -> Elab {
@@ -418,14 +416,6 @@ impl Elab {
             return err("universe level constraints could not be solved");
         }
         Ok(())
-    }
-
-    /// Synthesize what can be synthesized without default instances.
-    pub fn synthesize_no_postpone(&mut self) -> R<()> {
-        self.synthesize(Postpone::No)
-    }
-    pub fn synthesize_using_default_loop(&mut self) -> R<()> {
-        self.synthesize(Postpone::Partial)
     }
 
     // Elaboration entry points.
@@ -852,7 +842,7 @@ impl Elab {
         if !self.m.st.ex.has_lmvar(e) || !seen.insert(e) {
             return;
         }
-        let mut lv = |me: &mut Self, l: Level, out: &mut Vec<u32>| {
+        let lv = |me: &mut Self, l: Level, out: &mut Vec<u32>| {
             let l = me.m.instantiate_level(l);
             me.level_mvars_of(l, out);
         };

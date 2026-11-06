@@ -70,7 +70,7 @@ enum Step {
     Eq,
     Unknown,
     Cont(Expr, Expr),
-    Diff(Expr, Expr),
+    Diff,
 }
 
 impl Meta {
@@ -1622,7 +1622,7 @@ impl Meta {
             let s = me.whnf_core(s);
             Ok(match me.quick(t, s)? {
                 LB::True => Step::Eq,
-                LB::False => Step::Diff(t, s),
+                LB::False => Step::Diff,
                 LB::Undef => Step::Cont(t, s),
             })
         };
@@ -1681,7 +1681,7 @@ impl Meta {
                     s = b;
                 }
                 Step::Eq => return Ok(true),
-                Step::Unknown | Step::Diff(..) => {
+                Step::Unknown | Step::Diff => {
                     let (a, b) = match self.delta_step_last(t, s) {
                         Some(x) => x,
                         None => (t, s),
