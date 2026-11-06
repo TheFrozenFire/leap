@@ -78,6 +78,9 @@ impl Meta {
             return r;
         }
         let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
+        if self.imv_done[slot] == (e.0, self.assign_epoch) {
+            return e;
+        }
         let (k, v, ep) = self.imv_memo[slot];
         if k == e.0 && ep == self.assign_epoch {
             return Expr(v);
@@ -191,6 +194,8 @@ impl Meta {
             _ => e,
         };
         cache.put(e, 0, r);
+        // `r` is instantiated as of this epoch, and so is every subterm of it later put to `instantiate_mvars`.
+        self.imv_done[(r.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize] = (r.0, self.assign_epoch);
         r
     }
 

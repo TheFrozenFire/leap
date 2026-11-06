@@ -19,21 +19,6 @@ def Expr.unnamed : Expr → Bool
   | .function (.mk none _ _ _ _) | .class none _ => false
   | _ => true
 
-/-- Whether a pattern is a name, or an array pattern of names with an optional rest name. -/
-def Pattern.isNames : Pattern → Bool
-  | .ident _ => true
-  | .array elems rest =>
-    elems.all (fun | some (.ident _) => true | _ => false) &&
-      match rest with
-      | none | some (.ident _) => true
-      | some _ => false
-  | _ => false
-
-/-- Whether a statement is a function declaration. -/
-def Stmt.isFunDecl : Stmt → Bool
-  | .funDecl .. => true
-  | _ => false
-
 mutual
 
 /-- An expression of the fragment. -/
@@ -45,6 +30,8 @@ def Expr.inFragment : Expr → Bool
   | .assign _ (.ident _) v => v.inFragment
   | .assign _ (.member o _) v => o.inFragment && v.inFragment
   | .assign _ (.index o k) v => o.inFragment && k.inFragment && v.inFragment
+  | .assign none (.array elems) v => ArrayElem.targetsInFragment elems && v.inFragment
+  | .assign none (.object props) v => PropDef.targetsInFragment props && v.inFragment
   | .update _ _ (.ident _) => true
   | .update _ _ (.member o _) => o.inFragment
   | .update _ _ (.index o k) => o.inFragment && k.inFragment
@@ -55,6 +42,36 @@ def Expr.inFragment : Expr → Bool
   | .array elems => ArrayElem.elemsInFragment elems
   | .object props => PropDef.initsInFragment props
   | _ => false
+
+/-- A target of an assignment pattern of the fragment: a variable or a nested pattern. -/
+def Expr.targetInFragment : Expr → Bool
+  | .ident _ => true
+  | .array elems => ArrayElem.targetsInFragment elems
+  | .object props => PropDef.targetsInFragment props
+  | _ => false
+
+/-- An element of an assignment pattern of the fragment: a target, with a default of the fragment. -/
+def Expr.elemTargetInFragment : Expr → Bool
+  | .assign none t d => t.targetInFragment && d.inFragment
+  | .ident _ => true
+  | .array elems => ArrayElem.targetsInFragment elems
+  | .object props => PropDef.targetsInFragment props
+  | _ => false
+
+/-- The elements of an array assignment pattern of the fragment: elements, holes and a last rest
+target. -/
+def ArrayElem.targetsInFragment : List ArrayElem → Bool
+  | [] => true
+  | .hole :: es => ArrayElem.targetsInFragment es
+  | .expr e :: es => e.elemTargetInFragment && ArrayElem.targetsInFragment es
+  | [.spread e] => e.targetInFragment
+  | .spread _ :: _ => false
+
+/-- The properties of an object assignment pattern of the fragment: literal keys with elements. -/
+def PropDef.targetsInFragment : List PropDef → Bool
+  | [] => true
+  | .init (.lit _) e :: ps => e.elemTargetInFragment && PropDef.targetsInFragment ps
+  | _ :: _ => false
 
 /-- Elements of the fragment: expressions. -/
 def ArrayElem.exprsInFragment : List ArrayElem → Bool
@@ -74,12 +91,33 @@ def PropDef.initsInFragment : List PropDef → Bool
   | .init (.lit _) e :: ps => e.inFragment && PropDef.initsInFragment ps
   | _ :: _ => false
 
+/-- A binding pattern of the fragment: names, defaults of the fragment, and array and object
+patterns of such patterns, without an object rest. -/
+def Pattern.inFragment : Pattern → Bool
+  | .ident _ => true
+  | .default p d => p.inFragment && d.inFragment
+  | .array elems rest => Pattern.elemsInFragment elems && Pattern.optInFragment rest
+  | .object props none => Pattern.propsInFragment props
+  | .object _ (some _) => false
+
+def Pattern.elemsInFragment : List (Option Pattern) → Bool
+  | [] => true
+  | p :: ps => Pattern.optInFragment p && Pattern.elemsInFragment ps
+
+def Pattern.optInFragment : Option Pattern → Bool
+  | none => true
+  | some p => p.inFragment
+
+def Pattern.propsInFragment : List (PropName × Pattern) → Bool
+  | [] => true
+  | (_, p) :: ps => p.inFragment && Pattern.propsInFragment ps
+
 /-- A function of the fragment: an ordinary or arrow function with named parameters and no rest
-parameter, whose body declares no functions directly. -/
+parameter, whose body is of the fragment. -/
 def Function.inFragment : Function → Bool
   | .mk _ params rest body kind =>
     (kind == .normal || kind == .arrow) && params.all Pattern.isIdent && rest.isNone &&
-      Stmt.listInFragment body && body.all (!·.isFunDecl)
+      Stmt.listInFragment body
 
 /-- A statement of the fragment. -/
 def Stmt.inFragment : Stmt → Bool
@@ -96,7 +134,7 @@ def Stmt.inFragment : Stmt → Bool
     e.inFragment && Stmt.optExprInFragment t && Stmt.optExprInFragment u && b.inFragment
   | .for (some (.decl .let ds)) t u b | .for (some (.decl .const ds)) t u b =>
     Stmt.declsInFragment ds && Stmt.optExprInFragment t && Stmt.optExprInFragment u && b.inFragment
-  | .forOf (some .let) p e b | .forOf (some .const) p e b => p.isNames && e.inFragment && b.inFragment
+  | .forOf (some .let) p e b | .forOf (some .const) p e b => p.inFragment && e.inFragment && b.inFragment
   | .switch d cases => d.inFragment && Stmt.casesInFragment cases
   | .labeled _ b => b.inFragment
   | .funDecl _ (.mk n ps r b .normal) => Function.inFragment (.mk n ps r b .normal)
@@ -104,12 +142,12 @@ def Stmt.inFragment : Stmt → Bool
     Stmt.listInFragment block && Stmt.handlerInFragment handler && Stmt.finInFragment fin
   | _ => false
 
-/-- Declarators of the fragment: names, and array patterns of names with initializers, initialized
+/-- Declarators of the fragment: names, and patterns of the fragment with initializers, initialized
 by expressions of the fragment. -/
 def Stmt.declsInFragment : List (Pattern × Option Expr) → Bool
   | [] => true
   | (p, none) :: ds => p.isIdent && Stmt.declsInFragment ds
-  | (p, some e) :: ds => p.isNames && e.inFragment && Stmt.declsInFragment ds
+  | (p, some e) :: ds => p.inFragment && e.inFragment && Stmt.declsInFragment ds
 
 def Stmt.listInFragment : List Stmt → Bool
   | [] => true
@@ -142,3 +180,10 @@ def Stmt.casesInFragment : List (Option Expr × List Stmt) → Bool
 end
 
 end JS
+
+namespace JS.Types
+
+/-- Expressions of the fragment. -/
+def FragmentExpr (e : Expr) : Prop := e.inFragment = true
+
+end JS.Types

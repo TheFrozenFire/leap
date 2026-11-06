@@ -1,0 +1,631 @@
+//! `induction` and `cases` (Lean's `Elab/Tactic/Induction.lean` with `Meta/Tactic/ElimInfo.lean`,
+//! `UnifyEq.lean` and `Injection.lean`): an eliminator application whose motive abstracts the
+//! targets in the goal, one goal per alternative, and for `cases` the index equations unified away.
+use super::Elab;
+use super::goal::FVarSubst;
+use super::tactic::Goals;
+use crate::core::Core;
+use crate::expr::{BI, E, Expr};
+use crate::meta::{MKind, R, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+#[derive(Clone, Copy)]
+struct AltInfo {
+    num_fields: usize,
+    proves_motive: bool,
+}
+
+/// Lean's `ElimInfo`.
+struct ElimInfo {
+    elim: Expr,
+    elim_ty: Expr,
+    motive_pos: usize,
+    targets_pos: Vec<usize>,
+    alts: Vec<AltInfo>,
+}
+
+struct Alt {
+    name: Name,
+    info: AltInfo,
+    goal: u32,
+}
+
+/// Lean's `ElimApp.Result`.
+struct ElimApp {
+    app: Expr,
+    args: Vec<Expr>,
+    motive: u32,
+    alts: Vec<Alt>,
+    others: Vec<u32>,
+}
+
+impl<C: Core> Elab<C> {
+    /// Lean's `getElimExprInfo`.
+    fn tac_elim_info(&mut self, elim: Expr) -> R<ElimInfo> {
+        let elim_ty = self.m.infer(elim)?;
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, body) = self.m.forall_telescope_reducing(elim_ty);
+            let (motive, margs) = self.m.st_ref().app_args(body);
+            let Some(motive_pos) = xs.iter().position(|&x| x == motive) else {
+                return err("induction: the eliminator's conclusion is not an application of its motive");
+            };
+            let targets: Vec<Expr> = margs.iter().copied().take_while(|&a| matches!(self.m.st_ref().get(a), E::FVar(_))).collect();
+            let mut targets_pos = Vec::new();
+            for &t in &targets {
+                let Some(p) = xs.iter().position(|&x| x == t) else { return err("induction: unexpected eliminator type") };
+                targets_pos.push(p);
+            }
+            let mut alts = Vec::new();
+            for &x in &xs {
+                if x == motive || targets.contains(&x) {
+                    continue;
+                }
+                let d = self.m.fdecl(self.m.fvar_id(x));
+                let (bi, mut t) = (d.bi, d.ty);
+                if bi != BI::Default {
+                    continue;
+                }
+                let mut n = 0;
+                loop {
+                    match self.m.st_ref().get(t) {
+                        E::Pi(_, _, _, b) | E::Let(_, _, _, b, _) => {
+                            n += 1;
+                            t = b;
+                        }
+                        _ => break,
+                    }
+                }
+                let proves_motive = self.m.st_ref().app_fn(t) == motive;
+                alts.push(AltInfo { num_fields: n, proves_motive });
+            }
+            Ok(ElimInfo { elim, elim_ty, motive_pos, targets_pos, alts })
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `addImplicitTargets`: the eliminator's targets, the implicit ones (indices) inferred.
+    fn add_implicit_targets(&mut self, info: &ElimInfo, targets: &[Expr]) -> R<Vec<Expr>> {
+        let mut t = info.elim_ty;
+        let mut out = Vec::new();
+        let mut implicits = Vec::new();
+        let mut ti = 0;
+        let mut i = 0;
+        loop {
+            t = self.m.whnf(t);
+            let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { break };
+            let a = if info.targets_pos.contains(&i) {
+                if bi == BI::Default {
+                    let Some(&target) = targets.get(ti) else { return err("induction: insufficient number of targets") };
+                    ti += 1;
+                    let tt = self.m.infer(target)?;
+                    if !self.m.is_def_eq(d, tt)? {
+                        return err(format!("induction: invalid target {}", self.show(target)));
+                    }
+                    out.push(target);
+                    target
+                } else {
+                    let mv = self.m.new_mvar(d, MKind::Natural);
+                    implicits.push(self.mvar_id(mv));
+                    out.push(mv);
+                    mv
+                }
+            } else {
+                self.m.new_mvar(d, MKind::Natural)
+            };
+            t = self.m.st().instantiate1(b, a);
+            i += 1;
+        }
+        if ti != targets.len() {
+            return err("induction: too many targets");
+        }
+        for m in implicits {
+            if !self.m.is_assigned(m) {
+                return err("induction: failed to infer implicit target");
+            }
+        }
+        Ok(out.into_iter().map(|e| self.m.instantiate_mvars(e)).collect())
+    }
+
+    /// Lean's `ElimApp.mkElimApp`.
+    fn mk_elim_app(&mut self, info: &ElimInfo, targets: &[Expr]) -> R<ElimApp> {
+        let mut f = info.elim;
+        let mut ft = info.elim_ty;
+        let mut motive = None;
+        let mut alts = Vec::new();
+        let mut insts = Vec::new();
+        let mut ti = 0;
+        let mut pos = 0;
+        let elim_nargs = self.m.st_ref().app_args(info.elim).1.len();
+        loop {
+            if !matches!(self.m.st_ref().get(ft), E::Pi(..)) {
+                ft = self.m.whnf(ft);
+            }
+            let E::Pi(bn, bi, d, b) = self.m.st_ref().get(ft) else { break };
+            let a = if pos == info.motive_pos {
+                let m = self.m.new_mvar(d, MKind::SyntheticOpaque);
+                motive = Some(self.mvar_id(m));
+                m
+            } else if info.targets_pos.contains(&pos) {
+                let Some(&target) = targets.get(ti) else { return err("induction: insufficient number of targets") };
+                ti += 1;
+                let tt = self.m.infer(target)?;
+                let old = self.m.cfg_mut().assign_synthetic_opaque;
+                self.m.cfg_mut().assign_synthetic_opaque = true;
+                let ok = self.m.is_def_eq(tt, d);
+                self.m.cfg_mut().assign_synthetic_opaque = old;
+                if !ok? {
+                    return err(format!("induction: type mismatch at target {}", self.show(target)));
+                }
+                target
+            } else {
+                match bi {
+                    BI::Implicit | BI::StrictImplicit => self.m.new_mvar(d, MKind::Natural),
+                    BI::Inst => {
+                        let m = self.m.new_mvar(d, MKind::Synthetic);
+                        insts.push(self.mvar_id(m));
+                        m
+                    }
+                    BI::Default => {
+                        let m = self.m.new_mvar(d, MKind::SyntheticOpaque);
+                        let k = alts.len();
+                        let Some(&ai) = info.alts.get(k) else { return err("induction: ill-formed eliminator") };
+                        alts.push(Alt { name: bn, info: ai, goal: self.mvar_id(m) });
+                        m
+                    }
+                }
+            };
+            f = self.m.st().app(f, a);
+            ft = self.m.st().instantiate1(b, a);
+            pos += 1;
+        }
+        if ti != targets.len() {
+            return err("induction: unexpected number of targets");
+        }
+        let mut others = Vec::new();
+        for m in insts {
+            let s = self.m.save();
+            if !self.synth_inst_core(m).unwrap_or(false) {
+                self.m.restore(s);
+                others.push(m);
+            }
+        }
+        let alts = alts.into_iter().filter(|a| !self.m.is_assigned(a.goal)).collect();
+        let Some(motive) = motive else { return err("induction: motive not found") };
+        let app = self.m.instantiate_mvars(f);
+        let args = self.m.st_ref().app_args(app).1[elim_nargs..].to_vec();
+        Ok(ElimApp { app, args, motive, alts, others })
+    }
+
+    /// Lean's `setMotiveArg` (no complex motive arguments): the motive abstracts the targets in
+    /// the goal.
+    fn set_motive_arg(&mut self, g: u32, motive: u32, targets: &[u32]) -> R<()> {
+        let ty = self.goal_type(g);
+        let xs: Vec<Expr> = targets.iter().map(|&x| self.m.st().fvar(x)).collect();
+        let m = self.m.mk_lambda(&xs, ty)?;
+        let mt = self.m.infer(m)?;
+        let expected = self.m.mdecl(motive).ty;
+        if !self.m.is_def_eq(mt, expected)? {
+            return err("induction: type mismatch when assigning the motive");
+        }
+        self.m.assign(motive, m);
+        Ok(())
+    }
+
+    /// The fvars `targets` depend on, with the targets (Lean's `mkGeneralizationForbiddenSet`).
+    fn generalization_forbidden(&mut self, targets: &[Expr]) -> R<Vec<u32>> {
+        let mut s: Vec<u32> = Vec::new();
+        let mut todo: Vec<u32> = Vec::new();
+        for &t in targets {
+            if let E::FVar(x) = self.m.st_ref().get(t) {
+                todo.push(x);
+            }
+            let tt = self.m.infer(t)?;
+            todo.extend(self.fvars_of(tt));
+        }
+        while let Some(x) = todo.pop() {
+            if s.contains(&x) {
+                continue;
+            }
+            s.push(x);
+            let d = self.m.fdecl(x);
+            let (t, v) = (d.ty, d.val);
+            todo.extend(self.fvars_of(t));
+            if let Some(v) = v {
+                todo.extend(self.fvars_of(v));
+            }
+        }
+        Ok(s)
+    }
+
+    /// Lean's `generalizeVars`: revert the hypotheses that depend on the targets, and those named
+    /// by `generalizing`.
+    fn generalize_vars(&mut self, g: u32, user: &[u32], targets: &[Expr], elim: Expr) -> R<(Vec<u32>, u32)> {
+        self.goal_type(g);
+        let mut forbidden = self.generalization_forbidden(targets)?;
+        let ef = self.fvars_of(elim);
+        forbidden.extend(ef);
+        let mut s: Vec<u32> = targets.iter().filter_map(|&t| match self.m.st_ref().get(t) {
+            E::FVar(x) => Some(x),
+            _ => None,
+        }).collect();
+        let mut r = Vec::new();
+        for y in self.m.ctx_fvars(self.m.lctx()) {
+            if forbidden.contains(&y) {
+                continue;
+            }
+            let d = self.m.fdecl(y);
+            let (t, v) = (d.ty, d.val);
+            let mut fs = self.fvars_of(t);
+            if let Some(v) = v {
+                fs.extend(self.fvars_of(v));
+            }
+            if fs.iter().any(|f| s.contains(f)) {
+                r.push(y);
+                s.push(y);
+            }
+        }
+        for &u in user {
+            if forbidden.contains(&u) {
+                return err("induction: a generalized variable is a target or a dependency of one");
+            }
+            if !r.contains(&u) {
+                r.push(u);
+            }
+        }
+        let order = self.m.ctx_fvars(self.m.lctx());
+        r.sort_by_key(|x| order.iter().position(|y| y == x));
+        self.revert(g, &r, false)
+    }
+
+    /// Lean's `generalizeTargetsEq`: `∀ ys, targets = ys → goal`, applied to the targets and
+    /// reflexivity proofs.
+    fn generalize_targets_eq(&mut self, g: u32, motive_ty: Expr, targets: &[Expr]) -> R<u32> {
+        let goal = self.goal_type(g);
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (ys, _) = self.m.forall_telescope_reducing(motive_ty);
+            if ys.len() != targets.len() {
+                return err("cases: unexpected number of targets");
+            }
+            let mut eqs = Vec::new();
+            let mut refls = Vec::new();
+            for (&t, &y) in targets.iter().zip(&ys) {
+                let tt = self.m.infer(t)?;
+                let yt = self.m.infer(y)?;
+                if self.m.is_def_eq(tt, yt)? {
+                    eqs.push(self.mk_eq(t, y)?);
+                    let u = self.m.get_level(tt)?;
+                    refls.push(self.mk_const_app("Eq.refl", &[u], &[tt, t]));
+                } else {
+                    let u = self.m.get_level(tt)?;
+                    eqs.push(self.mk_const_app("HEq", &[u], &[tt, t, yt, y]));
+                    refls.push(self.mk_const_app("HEq.refl", &[u], &[tt, t]));
+                }
+            }
+            let mut body = goal;
+            for &e in eqs.iter().rev() {
+                let x = self.m.n("x");
+                let n = self.inaccessible(x);
+                body = self.m.st().pi(n, BI::Default, e, body);
+            }
+            let ty = self.m.mk_forall(&ys, body)?;
+            Ok((ty, refls))
+        })();
+        self.m.set_lctx(saved);
+        let (ty, refls) = r?;
+        let ng = self.m.new_mvar(ty, MKind::SyntheticOpaque);
+        let v = self.m.st().apps(ng, targets);
+        let v = self.m.st().apps(v, &refls);
+        self.m.assign(g, v);
+        Ok(self.mvar_id(ng))
+    }
+
+    /// Lean's `Cases.unifyEqs?`: introduce and solve `n` equations; `None` when the goal is closed.
+    fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst) -> R<Option<(u32, FVarSubst)>> {
+        while n > 0 {
+            let (h, g2) = self.intro_n(g, 1, &[], false, false)?;
+            match self.unify_eq(g2, h[0], fsub)? {
+                None => return Ok(None),
+                Some((g3, s, k)) => {
+                    g = g3;
+                    fsub = s;
+                    n = n - 1 + k;
+                }
+            }
+        }
+        Ok(Some((g, fsub)))
+    }
+
+    /// Lean's `unifyEq?`: the new goal, substitution and number of new equations, or `None` when
+    /// the goal is closed.
+    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<Option<(u32, FVarSubst, usize)>> {
+        self.goal_type(g);
+        let (hname, hty) = {
+            let d = self.m.fdecl(h);
+            (d.name, d.ty)
+        };
+        let hw = self.m.whnf_r(hty);
+        let (f, args) = self.m.st_ref().app_args(hw);
+        if self.m.st_ref().const_name(f).is_some_and(|c| self.m.st_ref().names.display(c) == "HEq") && args.len() == 4 {
+            let he = self.m.st().fvar(h);
+            let us = match self.m.st_ref().get(f) {
+                E::Const(_, us) => self.m.st_ref().lv.list_get(us).to_vec(),
+                _ => unreachable!(),
+            };
+            let prf = self.mk_const_app("eq_of_heq", &us, &[args[0], args[1], args[3], he]);
+            let t = self.m.infer(prf)?;
+            let t = self.m.whnf(t);
+            let g = self.assert_hyp(g, hname, t, prf)?;
+            let g = self.clear(g, h)?;
+            return Ok(Some((g, fsub, 1)));
+        }
+        let Some((_, a, b)) = self.match_eq(hty) else { return err("cases: equality expected") };
+        let a = self.m.instantiate_mvars(a);
+        let b = self.m.instantiate_mvars(b);
+        let subst = |me: &mut Self, symm: bool, fsub: FVarSubst| -> R<Option<(u32, FVarSubst, usize)>> {
+            let s = me.m.save();
+            match me.subst_core(g, h, symm, fsub.clone(), true) {
+                Ok((fs, g2)) => Ok(Some((g2, fs, 0))),
+                Err(_) => {
+                    me.m.restore(s);
+                    me.goal_type(g);
+                    if me.m.is_def_eq(a, b)? {
+                        let g2 = me.clear(g, h)?;
+                        Ok(Some((g2, fsub, 0)))
+                    } else {
+                        err(format!("cases: dependent elimination failed, failed to solve equation {}", me.show(hty)))
+                    }
+                }
+            }
+        };
+        match (self.m.st_ref().get(a), self.m.st_ref().get(b)) {
+            (E::FVar(x), E::FVar(y)) => {
+                let order = self.m.ctx_fvars(self.m.lctx());
+                let px = order.iter().position(|&z| z == x);
+                let py = order.iter().position(|&z| z == y);
+                subst(self, px < py, fsub)
+            }
+            (E::FVar(_), _) => subst(self, false, fsub),
+            (_, E::FVar(_)) => subst(self, true, fsub),
+            _ => {
+                if self.m.is_def_eq(a, b)? {
+                    let g2 = self.clear(g, h)?;
+                    return Ok(Some((g2, fsub, 0)));
+                }
+                let ac = self.m.is_constructor_app(a);
+                let bc = self.m.is_constructor_app(b);
+                if ac.is_some() && bc.is_some() {
+                    return Ok(self.injection_core(g, h)?.map(|(g, k)| (g, fsub, k)));
+                }
+                let a2 = self.m.whnf(a);
+                let b2 = self.m.whnf(b);
+                if a2 != a || b2 != b {
+                    let eq = self.mk_eq(a2, b2)?;
+                    let he = self.m.st().fvar(h);
+                    let g = self.assert_hyp(g, hname, eq, he)?;
+                    let g = self.clear(g, h)?;
+                    return Ok(Some((g, fsub, 1)));
+                }
+                err(format!("cases: dependent elimination failed, failed to solve equation {}", self.show(hty)))
+            }
+        }
+    }
+
+    /// Lean's `injectionCore`: `C as = D bs` closes the goal when the constructors differ, else
+    /// `noConfusion` leaves the goal with the field equations as premises.
+    fn injection_core(&mut self, g: u32, h: u32) -> R<Option<(u32, usize)>> {
+        let target = self.goal_type(g);
+        let hty = self.m.fdecl(h).ty;
+        let Some((alpha, a, b)) = self.match_eq(hty) else { return err("injection: equality expected") };
+        let a = self.m.whnf(a);
+        let b = self.m.whnf(b);
+        let (Some(ac), Some(bc)) = (self.m.is_constructor_app(a), self.m.is_constructor_app(b)) else {
+            return err("injection: equality of constructor applications expected");
+        };
+        let nfields = match self.m.const_kind(ac) {
+            Some(crate::env::Kind::Ctor { nfields, .. }) => *nfields as usize,
+            _ => return err("injection: constructor expected"),
+        };
+        let alpha = self.m.whnf(alpha);
+        let (ind, iargs) = self.m.st_ref().app_args(alpha);
+        let E::Const(iname, us) = self.m.st_ref().get(ind) else { return err("injection: inductive type expected") };
+        let u = self.m.get_level(target)?;
+        let mut levels = vec![u];
+        levels.extend_from_slice(self.m.st_ref().lv.list_get(us));
+        let nc = self.m.st().names.str(iname, "noConfusion");
+        let ncc = self.m.st().cnst(nc, &levels);
+        let he = self.m.st().fvar(h);
+        let mut all = iargs.to_vec();
+        all.extend([target, a, b, he]);
+        let val = self.m.st().apps(ncc, &all);
+        if ac != bc {
+            self.m.assign(g, val);
+            return Ok(None);
+        }
+        let vt = self.m.infer(val)?;
+        let vt = self.m.whnf(vt);
+        let E::Pi(_, _, nt, _) = self.m.st_ref().get(vt) else { return err("injection: ill-formed noConfusion") };
+        let nt = self.m.st().head_beta(nt);
+        let ng = self.m.new_mvar(nt, MKind::SyntheticOpaque);
+        let v = self.m.st().app(val, ng);
+        self.m.assign(g, v);
+        Ok(Some((self.mvar_id(ng), nfields)))
+    }
+
+    /// Lean's `evalAlts`.
+    #[allow(clippy::too_many_arguments)]
+    fn eval_alts(&mut self, alts: Vec<Alt>, alts_stx: Option<&Syntax>, num_eqs: usize, generalized: usize, to_clear: &[u32], goals: &mut Goals) -> R<()> {
+        let mut pending: Vec<Alt> = alts;
+        let mut out: Goals = Vec::new();
+        if let Some(stx) = alts_stx {
+            let alt_stxs: Vec<Syntax> = stx.arg(2).args().to_vec();
+            for a in &alt_stxs {
+                let lhs = a.arg(0).arg(0);
+                let head = lhs.arg(1);
+                let explicit = head.arg(0).nargs() > 0;
+                let id = head.arg(1);
+                let vars: Vec<Name> = lhs.arg(2).args().iter().map(|v| v.ident_name().unwrap_or_else(|| self.m.n("_"))).collect();
+                let rhs = a.arg(1).arg(1);
+                let chosen: Vec<Alt> = if let Some(n) = id.ident_name() {
+                    let n = self.m.st_ref().names.erase_macro_scopes(n);
+                    let Some(i) = pending.iter().position(|alt| alt.name == n) else {
+                        let have: Vec<String> = pending.iter().map(|a| self.m.st_ref().names.display(a.name)).collect();
+                        return err(format!("invalid alternative name {}, expected one of {}", self.m.st_ref().names.display(n), have.join(", ")));
+                    };
+                    vec![pending.remove(i)]
+                } else {
+                    std::mem::take(&mut pending)
+                };
+                for alt in chosen {
+                    let Some(g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)? else { continue };
+                    let mut gs = vec![g];
+                    self.eval_tactic(&rhs, &mut gs)?;
+                    gs.retain(|&g| !self.m.is_assigned(g));
+                    if let Some(&g) = gs.first() {
+                        let ty = self.m.mdecl(g).ty;
+                        let ty = self.m.instantiate_mvars(ty);
+                        return err(format!("unsolved goals: {}", self.show(ty)));
+                    }
+                }
+            }
+            if let Some(a) = pending.first() {
+                return err(format!("alternative {} has not been provided", self.m.st_ref().names.display(a.name)));
+            }
+        }
+        for alt in pending {
+            if let Some(g) = self.alt_goal(&alt, &[], false, num_eqs, generalized, to_clear)? {
+                out.push(g);
+            }
+        }
+        goals.splice(0..0, out);
+        Ok(())
+    }
+
+    /// An alternative's goal with its fields introduced, the equations unified, the generalized
+    /// variables reintroduced and the targets cleared; `None` when unreachable.
+    fn alt_goal(&mut self, alt: &Alt, vars: &[Name], explicit: bool, num_eqs: usize, generalized: usize, to_clear: &[u32]) -> R<Option<u32>> {
+        let (_, g) = self.intro_n(alt.goal, alt.info.num_fields, vars, !explicit, false)?;
+        let Some((g, fsub)) = self.unify_eqs(num_eqs, g, FVarSubst::default())? else { return Ok(None) };
+        let mut g = g;
+        if alt.info.proves_motive && generalized > 0 {
+            g = self.intro_n(g, generalized, &[], false, true)?.1;
+        }
+        for &x in to_clear {
+            let x = match fsub.get(&x).map(|&e| self.m.st_ref().get(e)) {
+                Some(E::FVar(y)) => y,
+                Some(_) => continue,
+                None => x,
+            };
+            g = self.try_clear(g, x);
+        }
+        Ok(Some(g))
+    }
+
+    /// Lean's `elabElimTargets` without generalization: the targets, which must be variables.
+    fn elim_targets(&mut self, stx: &Syntax) -> R<Vec<Expr>> {
+        let mut out = Vec::new();
+        for t in stx.args().iter().filter(|t| t.atom_val().is_none()) {
+            if t.arg(0).nargs() > 0 {
+                return err("induction: named targets (`h : e`) are not supported");
+            }
+            let e = self.with_synthesize(|el| el.elab_term(&t.arg(1), None, true, true))?;
+            let e = self.m.instantiate_mvars(e);
+            let is_var = matches!(self.m.st_ref().get(e), E::FVar(x) if self.m.fdecl(x).val.is_none());
+            if !is_var {
+                return err("induction: a target that is not a variable needs generalization, not supported");
+            }
+            out.push(e);
+        }
+        Ok(out)
+    }
+
+    /// The default eliminator: `T.rec` for `induction`, `T.casesOn` for `cases`.
+    fn default_elim(&mut self, target: Expr, induction: bool) -> R<Expr> {
+        let t = self.m.infer(target)?;
+        let t = self.m.whnf(t);
+        let f = self.m.st_ref().app_fn(t);
+        let E::Const(ind, _) = self.m.st_ref().get(f) else { return err("induction: major premise type is not an inductive type") };
+        if !matches!(self.m.const_kind(ind), Some(crate::env::Kind::Induct { .. })) {
+            return err("induction: major premise type is not an inductive type");
+        }
+        let name = self.m.st().names.str(ind, if induction { "rec" } else { "casesOn" });
+        let Some(ci) = self.m.find(name) else { return err("induction: eliminator not found") };
+        let n = ci.lparams.len();
+        let us: Vec<crate::level::Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
+        Ok(self.m.st().cnst(name, &us))
+    }
+
+    /// `induction x (generalizing ys)? (with alts)?` (Lean's `evalInduction`).
+    pub(super) fn tac_induction(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        if stx.arg(2).nargs() > 0 {
+            return err("induction: `using` is not supported");
+        }
+        let targets = self.elim_targets(&stx.arg(1))?;
+        if targets.len() != 1 {
+            return err("induction: several targets need an eliminator");
+        }
+        let elim = self.default_elim(targets[0], true)?;
+        let info = self.tac_elim_info(elim)?;
+        let targets = self.add_implicit_targets(&info, &targets)?;
+        let mut ids = Vec::new();
+        for &t in &targets {
+            let E::FVar(x) = self.m.st_ref().get(t) else { return err("induction: index in target's type is not a variable") };
+            if ids.contains(&x) {
+                return err("induction: target (or one of its indices) occurs more than once");
+            }
+            ids.push(x);
+        }
+        let mut user = Vec::new();
+        if stx.arg(3).nargs() > 0 {
+            for v in stx.arg(3).arg(1).args() {
+                let Some(n) = v.ident_name() else { continue };
+                let Some((x, _)) = self.resolve_local(n) else { return err("induction: unknown generalized variable") };
+                user.push(self.m.fvar_id(x));
+            }
+        }
+        let (generalized, g) = self.generalize_vars(g, &user, &targets, elim)?;
+        self.goal_type(g);
+        let app = self.mk_elim_app(&info, &targets)?;
+        self.set_motive_arg(g, app.motive, &ids)?;
+        self.m.assign(g, app.app);
+        goals.remove(0);
+        let alts_stx = stx.arg(4);
+        let alts_stx = (alts_stx.nargs() > 0).then(|| alts_stx.arg(0));
+        let others = app.others.clone();
+        self.eval_alts(app.alts, alts_stx.as_ref(), 0, generalized.len(), &ids, goals)?;
+        goals.extend(others);
+        Ok(())
+    }
+
+    /// `cases x (with alts)?` (Lean's `evalCases`).
+    pub(super) fn tac_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        if stx.arg(2).nargs() > 0 {
+            return err("cases: `using` is not supported");
+        }
+        let targets = self.elim_targets(&stx.arg(1))?;
+        if targets.len() != 1 {
+            return err("cases: several targets need an eliminator");
+        }
+        let elim = self.default_elim(targets[0], false)?;
+        let info = self.tac_elim_info(elim)?;
+        let targets = self.add_implicit_targets(&info, &targets)?;
+        let app = self.mk_elim_app(&info, &targets)?;
+        let ts: Vec<Expr> = info.targets_pos.iter().map(|&i| self.m.instantiate_mvars(app.args[i])).collect();
+        let motive_ty = self.m.infer(app.args[info.motive_pos])?;
+        let g = self.generalize_targets_eq(g, motive_ty, &ts)?;
+        let (news, g) = self.intro_n(g, ts.len(), &[], false, false)?;
+        self.set_motive_arg(g, app.motive, &news)?;
+        self.m.assign(g, app.app);
+        goals.remove(0);
+        let alts_stx = stx.arg(3);
+        let alts_stx = (alts_stx.nargs() > 0).then(|| alts_stx.arg(0));
+        self.eval_alts(app.alts, alts_stx.as_ref(), ts.len(), 0, &news, goals)
+    }
+}

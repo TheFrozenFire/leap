@@ -53,11 +53,33 @@ def Expr.summary : Expr → Summary
   | _ => {}
 termination_by e => 2 * sizeOf e
 
-/-- The summary of an assignment target: an assigned name, or a property reference. -/
+/-- The summary of an assignment target: an assigned name, a property reference, or an
+assignment pattern, which assigns the names of its targets. -/
 def Expr.targetSummary : Expr → Summary
   | .ident x => { reads := [x], assigned := [x] }
+  | .array elems => ArrayElem.targetSummaries elems
+  | .object props => PropDef.targetSummaries props
   | e => e.summary
 termination_by e => 2 * sizeOf e + 1
+
+/-- The summary of an element of an assignment pattern: its target and its default. -/
+def Expr.elemTargetSummary : Expr → Summary
+  | .assign none t d => t.targetSummary ++ d.summary
+  | e => e.targetSummary
+termination_by e => 2 * sizeOf e + 2
+
+def ArrayElem.targetSummaries : List ArrayElem → Summary
+  | [] => {}
+  | .expr e :: es | .spread e :: es => e.elemTargetSummary ++ ArrayElem.targetSummaries es
+  | .hole :: es => ArrayElem.targetSummaries es
+termination_by x => 2 * sizeOf x + 1
+
+def PropDef.targetSummaries : List PropDef → Summary
+  | [] => {}
+  | .init k v :: ps => k.summary ++ v.elemTargetSummary ++ PropDef.targetSummaries ps
+  | .method _ k f :: ps => k.summary ++ f.summary.closure ++ PropDef.targetSummaries ps
+  | .spread e :: ps => e.targetSummary ++ PropDef.targetSummaries ps
+termination_by x => 2 * sizeOf x + 1
 
 def Expr.summaries : List Expr → Summary
   | [] => {}
