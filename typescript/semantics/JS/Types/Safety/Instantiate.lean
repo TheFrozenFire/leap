@@ -386,6 +386,125 @@ theorem scopeState_cells (hc : Logic.CellsWF s)
 
 end cells
 
+/-- A state with a new record that also binds function declarations to new closures over it,
+and the closure and prototype objects pushed in order. -/
+def fnState (s : State) (r : EnvRec) (fds : List (String × Function)) : State :=
+  { s with
+    envs := s.envs.push { r with vars := r.vars ++ Logic.functionBindings s.objs.size fds },
+    objs := s.objs ++ (fnObjs s.intrinsics.functionPrototype s.intrinsics.objectPrototype s.envs.size
+      s.objs.size fds).toArray }
+
+section fnState
+
+variable {s : State} {r : EnvRec} {fds : List (String × Function)}
+
+theorem fnState_obj?_old {l : Loc} (hl : l < s.objs.size) : (fnState s r fds).obj? l = s.obj? l := by
+  simp [fnState, State.obj?, Array.getElem?_append_left hl]
+
+theorem fnState_obj?_new (j : Nat) :
+    (fnState s r fds).obj? (s.objs.size + j) =
+      (fnObjs s.intrinsics.functionPrototype s.intrinsics.objectPrototype s.envs.size s.objs.size fds)[j]? := by
+  simp [fnState, State.obj?, Array.getElem?_append_right]
+
+theorem fnState_objs_size : (fnState s r fds).objs.size = s.objs.size + 2 * fds.length := by
+  simp [fnState, fnObjs_length]
+
+theorem fnState_env?_old {l : EnvLoc} (hl : l < s.envs.size) : (fnState s r fds).env? l = s.env? l := by
+  simp [fnState, State.env?, Array.getElem?_push, Nat.ne_of_lt hl]
+
+theorem fnState_env?_new :
+    (fnState s r fds).env? s.envs.size = some { r with vars := r.vars ++ Logic.functionBindings s.objs.size fds } := by
+  simp [fnState, State.env?]
+
+theorem fnState_grows :
+    Grows (s.pushEnv { r with vars := r.vars ++ Logic.functionBindings s.objs.size fds }) (fnState s r fds) where
+  envs := fun _ => rfl
+  objs := fun l o h => by
+    have hl : l < s.objs.size := Logic.lt_of_obj? h
+    rw [fnState_obj?_old hl]; exact h
+  objs_size := by simp [fnState]
+  envs_size := rfl
+  intrinsics := rfl
+  globalEnv := rfl
+
+/-- The cells of the state are well-formed. -/
+theorem fnState_cells (hc : Logic.CellsWF s) (hwf : Logic.EnvWF s s.envs.size r)
+    (hfp : s.intrinsics.functionPrototype < s.objs.size) (hop : s.intrinsics.objectPrototype < s.objs.size) :
+    Logic.CellsWF (fnState s r fds) := by
+  have hsz := fnState_objs_size (s := s) (r := r) (fds := fds)
+  have hes : (fnState s r fds).envs.size = s.envs.size + 1 := by simp [fnState]
+  have hle : s.objs.size ≤ (fnState s r fds).objs.size := by rw [hsz]; omega
+  have hle' : s.envs.size ≤ (fnState s r fds).envs.size := by rw [hes]; omega
+  constructor
+  · intro l o ho
+    by_cases hl : l < s.objs.size
+    · rw [fnState_obj?_old hl] at ho
+      exact (hc.objs l o ho).mono hle hle'
+    · obtain ⟨j, rfl⟩ : ∃ j, l = s.objs.size + j := ⟨l - s.objs.size, by lomega⟩
+      rw [fnState_obj?_new] at ho
+      have hj := (List.getElem?_eq_some_iff.mp ho).1
+      rw [fnObjs_length] at hj
+      obtain ⟨i, hi, hc'⟩ := fnObjs_mem ho
+      rcases hc' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · refine ⟨fun p hp => ?_, fun kp hkp => ?_, ?_⟩
+        · cases hp; lomega
+        · simp only [Logic.closureObj, List.mem_cons, List.not_mem_nil, or_false] at hkp
+          rcases hkp with rfl | rfl | rfl <;> simp [Property.Valid, Value.Valid] <;> rw [hsz] <;> lomega
+        · simp [Logic.closureObj, Logic.KindWF, Logic.ClosureWF, hes]
+      · refine ⟨fun p hp => ?_, fun kp hkp => ?_, trivial⟩
+        · cases hp; lomega
+        · simp only [Logic.prototypeObj, List.mem_cons, List.not_mem_nil, or_false] at hkp
+          subst hkp
+          simp [Property.Valid, Value.Valid]; rw [hsz]; lomega
+  · intro e r' he
+    by_cases hl : e < s.envs.size
+    · rw [fnState_env?_old hl] at he
+      exact (hc.envs e r' he).mono hle
+    · have he' : e = s.envs.size := by
+        have := Logic.lt_of_env? he; rw [hes] at this; lomega
+      subst he'
+      rw [fnState_env?_new] at he
+      cases he
+      refine ⟨fun o ho => hwf.outer o ho, fun xb hxb v hv => ?_, fun b hb => ?_⟩
+      · rcases List.mem_append.mp hxb with hxb | hxb
+        · exact (hwf.vars xb hxb v hv).mono hle
+        · obtain ⟨i, hi, hxb⟩ := functionBindings_mem hxb
+          rw [hxb] at hv
+          cases hv
+          simp only [Value.Valid]
+          rw [hsz]; lomega
+      · obtain ⟨h1, h2, h3⟩ := hwf.this b hb
+        exact ⟨fun v hv => (h1 v hv).mono hle, fun f hf => Nat.lt_of_lt_of_le (h2 f hf) hle, h3.mono hle⟩
+
+/-- The closures of the state run functions of the fragment when the declared functions are. -/
+theorem fnState_closures (hfr : ∀ p ∈ fds, p.2.inFragment = true) (hf : FragmentClosures s) :
+    FragmentClosures (fnState s r fds) := by
+  intro l o c ho hk
+  by_cases hl : l < s.objs.size
+  · rw [fnState_obj?_old hl] at ho
+    exact hf l o c ho hk
+  · obtain ⟨j, rfl⟩ : ∃ j, l = s.objs.size + j := ⟨l - s.objs.size, by lomega⟩
+    rw [fnState_obj?_new] at ho
+    obtain ⟨i, hi, hc⟩ := fnObjs_mem ho
+    rcases hc with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · simp only [Logic.closureObj, ObjKind.closure.injEq] at hk
+      subst hk
+      exact ⟨_, rfl, hfr _ (List.getElem_mem hi)⟩
+    · simp [Logic.prototypeObj] at hk
+
+/-- The function declarations of a scope, in a record just pushed. -/
+theorem run_fn_loop_push (hnone : ∀ p ∈ fds, r.vars.lookup p.1 = none) (hnd : (fds.map (·.1)).Nodup)
+    (hnorm : ∀ p ∈ fds, Logic.IsNormalFunction p.2) :
+    run (forIn fds PUnit.unit fun p _ => do
+        declare s.envs.size p.fst true none
+        let v ← makeClosure p.snd s.envs.size (ofString p.fst)
+        initializeBinding s.envs.size p.fst v
+        pure (ForInStep.yield PUnit.unit)) (s.pushEnv r) = (.ok PUnit.unit, fnState s r fds) := by
+  rw [run_fn_loop fds _ r pushEnv_env?_new hnone hnd hnorm]
+  simp only [fnState, Logic.push_set]
+
+end fnState
+
 theorem lookup_declared_mem : ∀ {names : List (String × Bool)} {x : String} {m : Bool},
     (names.map (·.1)).Nodup → (x, m) ∈ names → (declared names).lookup x = some ⟨none, m⟩
   | [], _, _, _, h => by cases h
@@ -681,5 +800,136 @@ theorem scope_entry (hs : StoreOK W s) (hl : LibraryOK W s) (henv : ∃ e, s.env
       · simp [Logic.prototypeObj] at hk
 
 end entry
+
+section fnEntry
+
+variable {W : StoreTy} {s : State} {r : EnvRec} {fds : List (String × Function)} {bs : List (String × Ty)}
+  {sh : List String} {σ : List (String × Ty)} {decls : List (String × VarTy)}
+
+/-- The store typing of a new record typed `bs` and of the closures of its function declarations,
+typed with their declared types. -/
+abbrev fnTy (W : StoreTy) (s : State) (bs : List (String × Ty)) (sh : List String) (σ : List (String × Ty))
+    (decls : List (String × VarTy)) (fds : List (String × Function)) : StoreTy :=
+  (W.withEnv s.envs.size bs sh).withFns σ decls s.objs.size fds
+
+theorem fnTy_free (hs : StoreOK W s) : ∀ l, s.objs.size ≤ l → (W.withEnv s.envs.size bs sh).objs l = none := by
+  intro l hl
+  cases h : W.objs l with
+  | none => exact h
+  | some d =>
+    obtain ⟨o, ho, _⟩ := hs.objs l d h
+    exact absurd (Logic.lt_of_obj? ho) (by lomega)
+
+theorem fnTy_ext (hs : StoreOK W s) : W ≼ fnTy W s bs sh σ decls fds :=
+  (hs.withEnv_ext bs sh).trans (withFns_ext _ _ _ (fnTy_free hs))
+
+/-- The state's store typing: the new record by `bs`, whose bindings hold values of their types,
+and the closures by their declared types, their code typed in the context the record matches. -/
+theorem fnState_storeOK {Γ : Ctx} {Ψ : Flow} (hs : StoreOK W s) (hl : LibraryOK W s)
+    (hwf : Logic.EnvWF s s.envs.size r) (hbs : (bs.map (·.1)).Nodup)
+    (hrec : ∀ x t, (x, t) ∈ bs → ∃ b, (r.vars ++ Logic.functionBindings s.objs.size fds).lookup x = some b ∧
+      ∀ v, b.value = some v → ValueHasType (fnTy W s bs sh σ decls fds) v t)
+    (hflow : FlowOK (fnTy W s bs sh σ decls fds) (fnState s r fds) s.envs.size Γ σ Ψ)
+    (hfd : ∀ p ∈ fds, ∃ vt, decls.lookup p.1 = some vt ∧ HasFunction Γ p.2 vt.ty ∧ Γ.wf vt.ty = true ∧
+      Γ.Covers p.2.summary.closure)
+    (hnorm : ∀ p ∈ fds, Logic.IsNormalFunction p.2) (hΓ : Γ.WF) (hσ : σ.map (·.1) = Γ.tvars)
+    (hcl : Closed σ) : StoreOK (fnTy W s bs sh σ decls fds) (fnState s r fds) := by
+  have hfree := fnTy_free (bs := bs) (sh := sh) hs
+  have hext : W ≼ fnTy W s bs sh σ decls fds := fnTy_ext hs
+  have hWenv := withFns_envs (σ := σ) (decls := decls) (W.withEnv s.envs.size bs sh) s.objs.size fds
+  have hgrow : Grows (s.pushEnv { r with vars := r.vars ++ Logic.functionBindings s.objs.size fds })
+    (fnState s r fds) := fnState_grows
+  have henvs : ∀ l bs', (fnTy W s bs sh σ decls fds).envs l = some bs' → (bs'.map (·.1)).Nodup ∧
+      ∃ e, (fnState s r fds).env? l = some e ∧ ∀ x t, (x, t) ∈ bs' → ∃ b, e.vars.lookup x = some b ∧
+        ∀ v, b.value = some v → ValueHasType (fnTy W s bs sh σ decls fds) v t := by
+    intro l bs' h
+    rw [hWenv.1] at h
+    simp only [StoreTy.withEnv] at h
+    split at h
+    · rename_i hl'
+      subst hl'
+      cases h
+      exact ⟨hbs, _, fnState_env?_new, fun x t hm => hrec x t hm⟩
+    · obtain ⟨hnd', e, he, hv⟩ := hs.envs l bs' h
+      refine ⟨hnd', e, by rw [fnState_env?_old (Logic.lt_of_env? he)]; exact he, fun x t hm => ?_⟩
+      obtain ⟨b, hb, hvb⟩ := hv x t hm
+      exact ⟨b, hb, fun v h => ValueHasType.mono hext _ (hvb v h)⟩
+  have hentry := FlowOK.entry_of henvs hflow
+  refine ⟨fun l d hd => ?_, henvs, fnState_cells hs.cells hwf hl.functionPrototype_lt hl.objectPrototype_lt⟩
+  rcases withFns_objs_cases _ s.objs.size fds l with h | ⟨i, hi, rfl, h⟩
+  · rw [h] at hd
+    obtain ⟨o, ho, hok⟩ := hs.objs l d hd
+    exact ⟨o, by rw [fnState_obj?_old (Logic.lt_of_obj? ho)]; exact ho,
+      ObjOK.withFns _ _ _ hfree (hgrow.objOK (hok.pushEnv hs))⟩
+  · rw [h] at hd
+    cases hd
+    obtain ⟨vt, hvt, hf, hwft, hcov⟩ := hfd _ (List.getElem_mem hi)
+    obtain ⟨nm, ps, rp, b, hfn⟩ := hnorm _ (List.getElem_mem hi)
+    have ho := fnState_obj?_new (s := s) (r := r) (fds := fds) (2 * i)
+    rw [(fnObjs_get _ _ _ _ _ i hi).1] at ho
+    refine ⟨_, ho, ?_, ?_⟩
+    · obtain ⟨a, r', ps', rest, res, hF⟩ : ∃ a r ps rest res, vt.ty = .fn a r ps rest res := by
+        generalize hT : vt.ty = T at hf
+        generalize hg : fds[i].2 = g at hf
+        cases hf; exact ⟨_, _, _, _, _, rfl⟩
+      simp only [declTy, hvt, Option.map_some, Option.getD_some, hF, Ty.subst_fn]
+      exact ⟨_, _, _, _, _, rfl⟩
+    simp only [Logic.closureObj]
+    have hdt : declTy decls fds[i].1 = vt.ty := by simp [declTy, hvt]
+    refine ⟨fds[i].2, Γ, vt.ty, σ, rfl, by rw [hfn]; rfl, hf, hΓ, hwft, by rw [hdt], hσ, hcl, hentry, ?_⟩
+    intro y hy l bs' t hr hw hm
+    obtain ⟨vt', hvt'⟩ := Option.isSome_iff_exists.mp (hflow.scope y l bs' t hr hw hm)
+    have hmut : vt'.mutable = true := by
+      generalize hT : vt.ty = T at hf
+      generalize hg : fds[i].2 = g at hf hy
+      cases hf with
+      | mk _ _ _ _ _ _ _ _ _ _ _ _ _ ha =>
+        have := List.all_eq_true.mp ha y hy
+        simpa [hvt'] using this
+    obtain ⟨l', b', bs'', hb', _, _, _, _, _, hsh⟩ := hflow.vars y vt' hvt'
+    rw [Resolves.unique hr hb'.1]
+    exact hsh hmut (hcov y hy)
+
+/-- Entering the new record after growing `s` to `sa`: a step from `s` that types the record and
+the closures, changing nothing typed. -/
+theorem Step.fnState_entry {sa : State} {env : EnvLoc} (hsa : StoreOK W sa) (hg : Grows s sa)
+    (hcl : ClosuresFrom s sa) (hok : StoreOK (fnTy W sa bs sh σ decls fds) (fnState sa r fds))
+    (hfr : ∀ p ∈ fds, p.2.inFragment = true) :
+    Step W s (fnTy W sa bs sh σ decls fds) (fnState sa r fds) env {} [] where
+  ext := fnTy_ext hsa
+  ok := hok
+  preserves := by
+    have hpa : Preserves W s sa := hg.preserves W
+    have hpb : Preserves W sa (sa.pushEnv { r with vars := r.vars ++ Logic.functionBindings sa.objs.size fds }) :=
+      Preserves.pushEnv
+    have hpc : Preserves W (sa.pushEnv { r with vars := r.vars ++ Logic.functionBindings sa.objs.size fds })
+      (fnState sa r fds) := fnState_grows.preserves W
+    exact (hpa.trans (WorldExtends.refl W) (fun _ _ h h' => by rw [h] at h'; cases h') hpb).trans
+      (WorldExtends.refl W) (fun _ _ h h' => by rw [h] at h'; cases h') hpc
+  assigns := by
+    intro l bs' x t e e' _ _ he he'
+    have hlt := Logic.lt_of_env? he
+    have : (fnState sa r fds).env? l = s.env? l := by
+      rw [fnState_env?_old (by rw [hg.envs_size]; exact hlt), hg.envs]
+    rw [this, he] at he'
+    cases he'
+    exact .inl rfl
+  newObjs := by
+    intro l d h h'
+    rcases withFns_objs_cases _ sa.objs.size fds l with h1 | ⟨i, hi, rfl, h2⟩
+    · rw [h1] at h; simp only [StoreTy.withEnv] at h; rw [h] at h'; cases h'
+    · rw [h2] at h
+      cases h
+      exact ⟨Nat.le_trans hg.objs_size (by omega), fun _ _ h => by cases h⟩
+  newEnvs := by
+    intro l bs' h h'
+    rw [(withFns_envs _ _ _).1] at h
+    simp only [StoreTy.withEnv] at h
+    split at h
+    · rename_i hl; exact Nat.le_of_eq (by rw [hl, hg.envs_size])
+    · rw [h] at h'; cases h'
+  closures := fun hf => fnState_closures hfr (hcl.fragment hf)
+
+end fnEntry
 
 end JS.Types

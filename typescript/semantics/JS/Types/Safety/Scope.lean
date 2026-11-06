@@ -36,35 +36,6 @@ theorem lookup_isSome_of_mem {β : Type} : ∀ {l : List (String × β)} {x : St
       · simp at hne
       · exact lookup_isSome_of_mem h
 
-theorem functionDecls_nil : ∀ {body : List Stmt}, body.all (!·.isFunDecl) = true →
-    functionDecls body = []
-  | [], _ => rfl
-  | st :: body, h => by
-    simp only [List.all_cons, Bool.and_eq_true] at h
-    have ih := functionDecls_nil h.2
-    cases st <;> simp_all [functionDecls, Stmt.isFunDecl]
-
-theorem lexicalNames_scopeNames : ∀ {body : List Stmt}, Stmt.listInFragment body = true →
-    body.all (!·.isFunDecl) = true → lexicalNames body = scopeNames body
-  | [], _, _ => rfl
-  | st :: body, h, hf => by
-    simp only [Stmt.listInFragment, Bool.and_eq_true] at h
-    simp only [List.all_cons, Bool.and_eq_true] at hf
-    have ih := lexicalNames_scopeNames h.2 hf.2
-    have hcons : scopeNames (st :: body) = scopeNames [st] ++ scopeNames body := by
-      simp [scopeNames]
-    rw [lexicalNames_cons, hcons, ih]
-    congr 1
-    have h₁ := h.1
-    cases st with
-    | decl kind ds =>
-      cases kind
-      all_goals first
-        | (simp only [Stmt.inFragment] at h₁; simp [lexicalNames, scopeNames, names_ident h₁]; done)
-        | simp [Stmt.inFragment] at h₁
-    | funDecl => simp [Stmt.isFunDecl] at hf
-    | _ => simp_all [lexicalNames, scopeNames, Stmt.inFragment]
-
 /-- A scope's names are its lexical declarations and its function declarations. -/
 theorem scopeNames_perm : ∀ {body : List Stmt}, Stmt.listInFragment body = true →
     (scopeNames body).Perm (lexicalNames body ++ (functionDecls body).map fun p => (p.1, false))

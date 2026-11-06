@@ -29,11 +29,6 @@ def Pattern.isNames : Pattern → Bool
       | some _ => false
   | _ => false
 
-/-- Whether a statement is a function declaration. -/
-def Stmt.isFunDecl : Stmt → Bool
-  | .funDecl .. => true
-  | _ => false
-
 mutual
 
 /-- An expression of the fragment. -/
@@ -75,11 +70,11 @@ def PropDef.initsInFragment : List PropDef → Bool
   | _ :: _ => false
 
 /-- A function of the fragment: an ordinary or arrow function with named parameters and no rest
-parameter, whose body declares no functions directly. -/
+parameter, whose body is of the fragment. -/
 def Function.inFragment : Function → Bool
   | .mk _ params rest body kind =>
     (kind == .normal || kind == .arrow) && params.all Pattern.isIdent && rest.isNone &&
-      Stmt.listInFragment body && body.all (!·.isFunDecl)
+      Stmt.listInFragment body
 
 /-- A statement of the fragment. -/
 def Stmt.inFragment : Stmt → Bool
