@@ -28,20 +28,23 @@ inductive Completion where
 
 /-! ## Environments -/
 
-/-- The environment record that binds a name, from `env` outwards (ResolveBinding, §9.4.2). -/
-def resolve (env : EnvLoc) (x : String) : M (Option EnvLoc) := do
+/-- The environment record that binds a name, from `env` outwards (ResolveBinding, §9.4.2). A
+name that no record binds is a property of the global object or of the host in ECMAScript,
+which the semantics does not model, so resolving it aborts. -/
+def resolve (env : EnvLoc) (x : String) : M EnvLoc := do
   let mut cur := env
   for _ in [0:(← get).envs.size + 1] do
     let e ← getEnv cur
-    if (e.vars.lookup x).isSome then return some cur
+    if (e.vars.lookup x).isSome then return cur
+    if e.unmodelled.contains x then unsupported s!"the binding {x}"
     match e.outer with
     | some o => cur := o
-    | none => return none
+    | none => unsupported s!"the global {x}"
   unsupported "a cyclic environment chain"
 
 /-- GetBindingValue (§9.1.1.1.6) of a resolved name. -/
 def getBinding (env : EnvLoc) (x : String) : M Value := do
-  let some l ← resolve env x | throwError .reference s!"{x} is not defined"
+  let l ← resolve env x
   match ((← getEnv l).vars.lookup x).bind (·.value) with
   | some v => pure v
   | none => throwError .reference s!"Cannot access '{x}' before initialization"
@@ -52,7 +55,7 @@ def updateBinding (l : EnvLoc) (x : String) (b : Binding) : M Unit := do
 
 /-- SetMutableBinding (§9.1.1.1.5), in strict mode. -/
 def setBinding (env : EnvLoc) (x : String) (v : Value) : M Unit := do
-  let some l ← resolve env x | throwError .reference s!"{x} is not defined"
+  let l ← resolve env x
   let some b := (← getEnv l).vars.lookup x | throwError .reference s!"{x} is not defined"
   if b.value.isNone then throwError .reference s!"Cannot access '{x}' before initialization"
   unless b.mutable do throwError .type "Assignment to constant variable."
@@ -130,12 +133,12 @@ def expectedArgumentCount (params : List Pattern) : Nat :=
 
 /-- OrdinaryFunctionCreate with SetFunctionName and, for non-arrow functions, MakeConstructor
 (§10.2.3, §10.2.9, §10.2.5): a new function object closing over `env`. -/
-def makeClosure (f : Function) (env : EnvLoc) (name : String) : M Value := do
+def makeClosure (f : Function) (env : EnvLoc) (name : JSString) : M Value := do
   let .mk _ params _ _ arrow := f
   let i ← intrinsics
   let lengthProp : Property :=
     { value := .number (.ofNat (expectedArgumentCount params)), writable := false, enumerable := false }
-  let nameProp : Property := { value := .string (ofString name), writable := false, enumerable := false }
+  let nameProp : Property := { value := .string name, writable := false, enumerable := false }
   let props := [(lengthKey, lengthProp), (ofString "name", nameProp)]
   let l ← allocObj { kind := .closure { fn := f, env }, proto := some i.functionPrototype, props }
   unless arrow do
@@ -147,9 +150,22 @@ def makeClosure (f : Function) (env : EnvLoc) (name : String) : M Value := do
   pure (.object l)
 
 /-- The name a function created by `f` gets: its own, or the one NamedEvaluation gives it. -/
-def Function.nameOr (f : Function) (dflt : String) : String :=
+def Function.nameOr (f : Function) (dflt : JSString) : JSString :=
   let .mk name _ _ _ _ := f
-  name.getD dflt
+  (name.map ofString).getD dflt
+
+/-- InstantiateOrdinaryFunctionExpression and InstantiateArrowFunctionExpression (§15.2.5,
+§15.3.4): a named function expression binds its own name, immutably, in an environment of its
+own between the closure and `env`. -/
+def makeFunctionExpression (f : Function) (env : EnvLoc) (dflt : JSString) : M Value := do
+  match f with
+  | .mk (some name) _ _ _ false =>
+    let funcEnv ← allocEnv { outer := some env }
+    declare funcEnv name false none
+    let closure ← makeClosure f funcEnv (ofString name)
+    initializeBinding funcEnv name closure
+    pure closure
+  | _ => makeClosure f env (f.nameOr dflt)
 
 /-- Instantiates the declarations of a statement list in `env`: `let` and `const` bindings
 uninitialized, and function declarations initialized (BlockDeclarationInstantiation, §14.2.3,
@@ -159,7 +175,7 @@ def instantiateLexical (env : EnvLoc) (body : List Stmt) : M Unit := do
   for (x, mutable) in lexicalNames body do declare env x mutable none
   for (x, f) in functionDecls body do
     declare env x true none
-    initializeBinding env x (← makeClosure f env x)
+    initializeBinding env x (← makeClosure f env (ofString x))
 
 /-! ## Iteration -/
 
@@ -269,9 +285,21 @@ def anonymousFunction? : Expr → Option Function
   | .function f@(.mk none _ _ _ _) => some f
   | _ => none
 
-def Pattern.name? : Pattern → Option String
-  | .ident x => some x
-  | _ => none
+/-- The name NamedEvaluation gives an anonymous function bound to a pattern. -/
+def Pattern.name : Pattern → JSString
+  | .ident x => ofString x
+  | _ => ofString ""
+
+/-- Whether a parameter list contains expressions, defaults or computed keys
+(ContainsExpression, §8.5.2). -/
+partial def Pattern.containsExpression : Pattern → Bool
+  | .ident _ => false
+  | .default _ _ => true
+  | .array elems rest => elems.any (·.elim false Pattern.containsExpression) ||
+      rest.elim false Pattern.containsExpression
+  | .object props _ => props.any fun
+      | (.computed _, _) => true
+      | (.lit _, p) => p.containsExpression
 
 /-- CreatePerIterationEnvironment (§14.7.4.4): a copy of the loop's `let` bindings for the next
 iteration, so that closures of one iteration keep its values. -/
@@ -318,15 +346,11 @@ def evalExpr : Nat → EnvLoc → Expr → M Value
         match p with
         | .init key value => do
           let k ← evalPropName fuel env key
-          let v ← evalNamed fuel env value k.toString
+          let v ← evalNamed fuel env value k
           createDataPropertyOrThrow l k v
         | .spread src => copyDataProperties l (← evalExpr fuel env src) []
       pure (.object l)
-    | .function f => makeClosure f env (f.nameOr "")
-    | .unary .typeof (.ident x) => do
-      -- An unresolvable reference has type "undefined" (§13.5.3.1).
-      if (← resolve env x).isNone then pure (.string (ofString "undefined"))
-      else pure (.string (← typeOf (← getBinding env x)))
+    | .function f => makeFunctionExpression f env (ofString "")
     | .unary op arg => do unaryOp (callFunction fuel) op (← evalExpr fuel env arg)
     | .binary .instanceof lhs rhs => do
       let x ← evalExpr fuel env lhs
@@ -354,7 +378,7 @@ def evalExpr : Nat → EnvLoc → Expr → M Value
       -- Simple assignment (§13.15.2): the target's base and key, then the value, then PutValue.
       let r ← evalRef fuel env target
       let v ← match r, anonymousFunction? value with
-        | .binding x, some f => makeClosure f env x
+        | .binding x, some f => makeClosure f env (ofString x)
         | _, _ => evalExpr fuel env value
       putRef fuel env r v
       pure v
@@ -402,7 +426,7 @@ def evalExpr : Nat → EnvLoc → Expr → M Value
 termination_by structural fuel => fuel
 
 /-- NamedEvaluation (§8.4.5): an anonymous function definition gets the given name. -/
-def evalNamed : Nat → EnvLoc → Expr → String → M Value
+def evalNamed : Nat → EnvLoc → Expr → JSString → M Value
   | 0, _, _, _ => throw .outOfFuel
   | fuel + 1, env, e, name =>
     match anonymousFunction? e with
@@ -486,14 +510,26 @@ def callFunction : Nat → Value → Value → List Value → M Value
     match (← getObj l).kind with
     | .closure c =>
       let .mk _ params rest body arrow := c.fn
-      let fenv ← allocEnv { outer := some c.env, thisValue := if arrow then none else some thisV }
-      -- FunctionDeclarationInstantiation (§10.2.11), strict mode, no `arguments` object.
-      for p in params ++ rest.toList do
-        for x in p.boundNames do declare fenv x true none
+      -- FunctionDeclarationInstantiation (§10.2.11), strict mode. The `arguments` object of a
+      -- non-arrow function is not modelled: the name aborts unless a parameter or a
+      -- declaration of the body takes it (steps 15 to 18).
+      let paramNames := (params ++ rest.toList).flatMap (·.boundNames)
+      let bodyNames := varNames body ++ (lexicalNames body).map (·.1) ++ (functionDecls body).map (·.1)
+      let argumentsUnmodelled := !arrow && !(paramNames ++ bodyNames).contains "arguments"
+      let fenv ← allocEnv { outer := some c.env, thisValue := if arrow then none else some thisV,
+                            unmodelled := if argumentsUnmodelled then ["arguments"] else [] }
+      for x in paramNames do declare fenv x true none
       bindParams fuel fenv params rest args
-      for x in varNames body do declare fenv x true (some .undefined)
-      instantiateLexical fenv body
-      match ← evalStmts fuel fenv body with
+      -- With parameter expressions, the body's declarations get their own environment, a `var`
+      -- named like a parameter starting with the parameter's value (steps 27 and 28).
+      let hasParameterExpressions := (params ++ rest.toList).any (·.containsExpression)
+      let venv ← if hasParameterExpressions then allocEnv { outer := some fenv } else pure fenv
+      for x in varNames body do
+        let initial ← if hasParameterExpressions && paramNames.contains x then getBinding fenv x
+          else pure .undefined
+        declare venv x true (some initial)
+      instantiateLexical venv body
+      match ← evalStmts fuel venv body with
       | .ret v => pure v
       | _ => pure .undefined
     | .builtin name =>
@@ -553,7 +589,7 @@ def bindPattern : Nat → EnvLoc → BindMode → Pattern → Value → M Unit
       | .init => initializeBinding env x v
       | .assign => setBinding env x v
     | .default p dflt => do
-      let v ← if v matches .undefined then evalNamed fuel env dflt (p.name?.getD "") else pure v
+      let v ← if v matches .undefined then evalNamed fuel env dflt p.name else pure v
       bindPattern fuel env mode p v
     | .array elems rest => do
       let mut it ← getIterator v
@@ -700,7 +736,7 @@ def evalDecls : Nat → EnvLoc → DeclKind → List (Pattern × Option Expr) �
   | fuel + 1, env, kind, (p, init) :: rest => do
     let mode := if kind = .var then BindMode.assign else .init
     match init with
-    | some e => bindPattern fuel env mode p (← evalNamed fuel env e (p.name?.getD ""))
+    | some e => bindPattern fuel env mode p (← evalNamed fuel env e p.name)
     | none => if kind ≠ .var then bindPattern fuel env mode p .undefined
     evalDecls fuel env kind rest
 termination_by structural fuel => fuel

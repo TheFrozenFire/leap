@@ -1,0 +1,444 @@
+//! Metavariable instantiation and abstraction over free variables
+//! (Lean's `instantiateMVars` and `MetavarContext.mkBinding`).
+use super::{Ctx, MKind, Meta, R, Transparency};
+use crate::expr::{E, Expr, BI};
+use crate::level::{Level, Levels};
+use crate::name::Name;
+use rustc_hash::FxHashMap;
+
+pub struct Caches {
+    pub whnf: FxHashMap<(Expr, Transparency), Expr>,
+    pub infer: FxHashMap<Expr, Expr>,
+    pub const_type: FxHashMap<(Expr, Levels), Expr>,
+    pub is_class: FxHashMap<Expr, Option<Name>>,
+    pub sunfold: FxHashMap<Name, bool>,
+    pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
+    pub fuel: u64,
+}
+
+pub const FUEL: u64 = 20_000_000;
+
+impl Default for Caches {
+    fn default() -> Self {
+        Caches {
+            whnf: FxHashMap::default(),
+            infer: FxHashMap::default(),
+            const_type: FxHashMap::default(),
+            is_class: FxHashMap::default(),
+            sunfold: FxHashMap::default(),
+            defeq: FxHashMap::default(),
+            fuel: FUEL,
+        }
+    }
+}
+
+impl Meta {
+    pub fn instantiate_mvars(&mut self, e: Expr) -> Expr {
+        if !self.st.ex.has_any_mvar(e) {
+            return e;
+        }
+        let mut cache = FxHashMap::default();
+        self.imv(e, &mut cache)
+    }
+    pub fn instantiate_levels(&mut self, us: Levels) -> Levels {
+        if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
+            return us;
+        }
+        let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
+        let v: Vec<Level> = v.into_iter().map(|l| self.instantiate_level(l)).collect();
+        self.st.lv.list(&v)
+    }
+    fn imv(&mut self, e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+        if !self.st.ex.has_any_mvar(e) {
+            return e;
+        }
+        if let Some(&r) = cache.get(&e) {
+            return r;
+        }
+        let r = match self.st.get(e) {
+            E::Sort(l) => {
+                let l2 = self.instantiate_level(l);
+                self.st.sort(l2)
+            }
+            E::Const(c, us) => {
+                let us2 = self.instantiate_levels(us);
+                self.st.cnst_l(c, us2)
+            }
+            E::MVar(m) => match self.assignment(m) {
+                Some(v) => {
+                    let v2 = self.imv(v, cache);
+                    if v2 != v {
+                        self.reassign_pub(m, v2);
+                    }
+                    v2
+                }
+                None => e,
+            },
+            E::App(..) => {
+                let (f, args) = self.st.app_args(e);
+                match self.st.get(f) {
+                    E::MVar(m) => {
+                        let args2: Vec<Expr> = args.iter().map(|&a| self.imv(a, cache)).collect();
+                        if let Some(v) = self.assignment(m) {
+                            let v2 = self.imv(v, cache);
+                            if v2 != v {
+                                self.reassign_pub(m, v2);
+                            }
+                            let r = self.st.beta(v2, &args2);
+                            // Beta may expose new assigned heads.
+                            if self.st.ex.has_any_mvar(r) { self.imv(r, cache) } else { r }
+                        } else if let Some(d) = self.dassign.get(&m).cloned() {
+                            if d.fvars.len() > args2.len() {
+                                self.st.apps(f, &args2)
+                            } else {
+                                let pm = self.st.mvar(d.pending);
+                                let pv = self.imv(pm, cache);
+                                if self.st.has_mvar(pv) {
+                                    self.st.apps(f, &args2)
+                                } else {
+                                    let ab = self.st.abstract_fvars(pv, &d.fvars);
+                                    let n = d.fvars.len();
+                                    let body = self.st.instantiate_rev(ab, &args2[..n]);
+                                    let r = self.st.beta(body, &args2[n..]);
+                                    r
+                                }
+                            }
+                        } else {
+                            self.st.apps(f, &args2)
+                        }
+                    }
+                    _ => {
+                        let f2 = self.imv(f, cache);
+                        let args2: Vec<Expr> = args.iter().map(|&a| self.imv(a, cache)).collect();
+                        if f2 != f && matches!(self.st.get(f2), E::Lam(..)) {
+                            self.st.beta(f2, &args2)
+                        } else {
+                            self.st.apps(f2, &args2)
+                        }
+                    }
+                }
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.imv(t, cache);
+                let b2 = self.imv(b, cache);
+                self.st.lam(x, bi, t2, b2)
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.imv(t, cache);
+                let b2 = self.imv(b, cache);
+                self.st.pi(x, bi, t2, b2)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.imv(t, cache);
+                let v2 = self.imv(v, cache);
+                let b2 = self.imv(b, cache);
+                self.st.mk(E::Let(x, t2, v2, b2, nd))
+            }
+            E::Proj(s, i, x) => {
+                let x2 = self.imv(x, cache);
+                self.st.mk(E::Proj(s, i, x2))
+            }
+            _ => e,
+        };
+        cache.insert(e, r);
+        r
+    }
+
+    /// Whether `e` mentions an unassigned (and not delayed-instantiable) metavariable.
+    pub fn has_unassigned_mvar(&mut self, e: Expr) -> bool {
+        let e = self.instantiate_mvars(e);
+        self.st.ex.has_any_mvar(e)
+    }
+
+    /// The unassigned expression metavariables of `e`, in order of occurrence.
+    pub fn collect_mvars(&mut self, e: Expr) -> Vec<u32> {
+        let e = self.instantiate_mvars(e);
+        let mut out = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        self.collect_mvars_go(e, &mut out, &mut seen);
+        out
+    }
+    fn collect_mvars_go(&mut self, e: Expr, out: &mut Vec<u32>, seen: &mut rustc_hash::FxHashSet<Expr>) {
+        if !self.st.has_mvar(e) || !seen.insert(e) {
+            return;
+        }
+        match self.st.get(e) {
+            E::MVar(m) => {
+                if !out.contains(&m) {
+                    // Delayed-assigned metavariables stand for their pending one.
+                    if let Some(d) = self.dassign.get(&m) {
+                        let p = d.pending;
+                        let pm = self.st.mvar(p);
+                        self.collect_mvars_go(pm, out, seen);
+                    }
+                    out.push(m);
+                }
+                let t = self.mvars[m as usize].ty;
+                let t = self.instantiate_mvars(t);
+                self.collect_mvars_go(t, out, seen);
+            }
+            E::App(f, a) => {
+                self.collect_mvars_go(f, out, seen);
+                self.collect_mvars_go(a, out, seen);
+            }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                self.collect_mvars_go(t, out, seen);
+                self.collect_mvars_go(b, out, seen);
+            }
+            E::Let(_, t, v, b, _) => {
+                self.collect_mvars_go(t, out, seen);
+                self.collect_mvars_go(v, out, seen);
+                self.collect_mvars_go(b, out, seen);
+            }
+            E::Proj(_, _, x) => self.collect_mvars_go(x, out, seen),
+            _ => {}
+        }
+    }
+
+    // mkBinding with elimination of metavariable dependencies.
+
+    /// `fun xs => e` (or `∀ xs, e`), eliminating metavariables of `e` whose
+    /// context contains some of `xs`.
+    pub fn mk_binding(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool) -> R<Expr> {
+        if xs.is_empty() {
+            return Ok(e);
+        }
+        let mut cache = FxHashMap::default();
+        let e = self.elim(xs, e, &mut cache)?;
+        let mut r = self.st.abstract_fvars(e, xs);
+        for i in (0..xs.len()).rev() {
+            let d = self.fvars[xs[i] as usize].clone();
+            let mut cache = FxHashMap::default();
+            match d.val {
+                Some(v) if !d.nondep => {
+                    if !self.st.has_loose_bvar(r, 0) {
+                        r = self.st.lower_loose(r, 1, 1);
+                        continue;
+                    }
+                    let t = self.elim(xs, d.ty, &mut cache)?;
+                    let t = self.st.abstract_fvars(t, &xs[..i]);
+                    let v = self.elim(xs, v, &mut cache)?;
+                    let v = self.st.abstract_fvars(v, &xs[..i]);
+                    r = self.st.mk(E::Let(d.name, t, v, r, false));
+                }
+                _ => {
+                    if used_only && !self.st.has_loose_bvar(r, 0) {
+                        r = self.st.lower_loose(r, 1, 1);
+                        continue;
+                    }
+                    let t = self.st.head_beta(d.ty);
+                    let t = self.elim(xs, t, &mut cache)?;
+                    let t = self.st.abstract_fvars(t, &xs[..i]);
+                    let bi = if d.val.is_some() { BI::Default } else { d.bi };
+                    r = if lambda { self.st.lam(d.name, bi, t, r) } else { self.st.pi(d.name, bi, t, r) };
+                }
+            }
+        }
+        Ok(r)
+    }
+    pub fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr> {
+        let ids: Vec<u32> = xs.iter().map(|&x| self.fvar_id(x)).collect();
+        self.mk_binding(true, &ids, e, false)
+    }
+    pub fn mk_forall(&mut self, xs: &[Expr], e: Expr) -> R<Expr> {
+        let ids: Vec<u32> = xs.iter().map(|&x| self.fvar_id(x)).collect();
+        self.mk_binding(false, &ids, e, false)
+    }
+
+    fn elim(&mut self, xs: &[u32], e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
+        if !self.st.has_mvar(e) {
+            return Ok(e);
+        }
+        if let Some(&r) = cache.get(&e) {
+            return Ok(r);
+        }
+        let r = match self.st.get(e) {
+            E::Proj(s, i, x) => {
+                let x2 = self.elim(xs, x, cache)?;
+                self.st.mk(E::Proj(s, i, x2))
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.elim(xs, t, cache)?;
+                let b2 = self.elim(xs, b, cache)?;
+                self.st.pi(x, bi, t2, b2)
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.elim(xs, t, cache)?;
+                let b2 = self.elim(xs, b, cache)?;
+                self.st.lam(x, bi, t2, b2)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.elim(xs, t, cache)?;
+                let v2 = self.elim(xs, v, cache)?;
+                let b2 = self.elim(xs, b, cache)?;
+                self.st.mk(E::Let(x, t2, v2, b2, nd))
+            }
+            E::App(..) | E::MVar(_) => {
+                let (f, args) = self.st.app_args(e);
+                self.elim_app(xs, f, &args, cache)?
+            }
+            _ => e,
+        };
+        cache.insert(e, r);
+        Ok(r)
+    }
+
+    fn elim_app(&mut self, xs: &[u32], f: Expr, args: &[Expr], cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
+        if let E::MVar(m) = self.st.get(f) {
+            if let Some(v) = self.assignment(m) {
+                if matches!(self.st.get(v), E::Lam(..)) {
+                    let args2: Vec<Expr> = args.iter().map(|&a| self.elim(xs, a, cache)).collect::<R<_>>()?;
+                    let b = self.st.beta(v, &args2);
+                    return self.elim(xs, b, cache);
+                }
+                let (vf, vargs) = self.st.app_args(v);
+                let mut all: Vec<Expr> = vargs.to_vec();
+                all.extend_from_slice(args);
+                return self.elim_app(xs, vf, &all, cache);
+            }
+            return self.elim_mvar(xs, m, args, cache);
+        }
+        let f2 = self.elim(xs, f, cache)?;
+        let args2: Vec<Expr> = args.iter().map(|&a| self.elim(xs, a, cache)).collect::<R<_>>()?;
+        Ok(self.st.apps(f2, &args2))
+    }
+
+    fn elim_mvar(&mut self, xs: &[u32], m: u32, args: &[Expr], cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
+        let decl = self.mvars[m as usize].clone();
+        let to_revert: Vec<u32> = xs.iter().copied().filter(|&x| self.ctx_contains(decl.lctx, x)).collect();
+        let args2: Vec<Expr> = args.iter().map(|&a| self.elim(xs, a, cache)).collect::<R<_>>()?;
+        let mv = self.st.mvar(m);
+        if to_revert.is_empty() {
+            return Ok(self.st.apps(mv, &args2));
+        }
+        let new_kind = if !self.is_assignable(m) { MKind::SyntheticOpaque } else { decl.kind };
+        let to_revert = self.collect_forward_deps(decl.lctx, &to_revert);
+        let new_lctx = self.ctx_erase(decl.lctx, &to_revert);
+        // The new metavariable's type abstracts the reverted variables.
+        let mut fresh = FxHashMap::default();
+        let ty = self.elim(&to_revert, decl.ty, &mut fresh)?;
+        let mut t = self.st.abstract_fvars(ty, &to_revert);
+        for i in (0..to_revert.len()).rev() {
+            let d = self.fvars[to_revert[i] as usize].clone();
+            let dt = self.st.head_beta(d.ty);
+            let dt = self.elim(&to_revert, dt, &mut fresh)?;
+            let dt = self.st.abstract_fvars(dt, &to_revert[..i]);
+            match d.val {
+                Some(v) if !d.nondep => {
+                    if self.st.has_loose_bvar(t, 0) || new_kind == MKind::SyntheticOpaque {
+                        let vv = self.elim(&to_revert, v, &mut fresh)?;
+                        let vv = self.st.abstract_fvars(vv, &to_revert[..i]);
+                        let l = self.st.mk(E::Let(d.name, dt, vv, t, false));
+                        t = if new_kind == MKind::SyntheticOpaque {
+                            let l2 = self.st.lift_loose(l, 0, 1);
+                            self.st.pi(d.name, BI::Default, dt, l2)
+                        } else {
+                            l
+                        };
+                    } else {
+                        t = self.st.lower_loose(t, 1, 1);
+                    }
+                }
+                Some(_) => t = self.st.pi(d.name, BI::Default, dt, t),
+                None => t = self.st.pi(d.name, d.bi, dt, t),
+            }
+        }
+        let nm = self.new_mvar_in(t, new_lctx, new_kind, Name::ANON);
+        let n_id = match self.st.get(nm) {
+            E::MVar(i) => i,
+            _ => unreachable!(),
+        };
+        let mut result = nm;
+        for &x in &to_revert {
+            let d = &self.fvars[x as usize];
+            if new_kind == MKind::SyntheticOpaque || d.val.is_none() || d.nondep {
+                let fx = self.st.fvar(x);
+                result = self.st.app(result, fx);
+            }
+        }
+        let nscope = decl.num_scope_args + self.st.app_nargs(result) as u32;
+        self.mvars[n_id as usize].num_scope_args = nscope;
+        if decl.kind != MKind::SyntheticOpaque {
+            self.assign(m, result);
+        } else {
+            let (pending, nested) = match self.dassign.get(&m) {
+                Some(d) => (d.pending, d.fvars.clone()),
+                None => (m, Vec::new()),
+            };
+            let mut fv = to_revert.clone();
+            fv.extend(nested);
+            self.assign_delayed(n_id, fv, pending);
+        }
+        Ok(self.st.apps(result, &args2))
+    }
+
+    /// `to_revert` extended by the later variables of `lctx` that depend on it.
+    fn collect_forward_deps(&mut self, lctx: Ctx, to_revert: &[u32]) -> Vec<u32> {
+        let all = self.ctx_fvars(lctx);
+        let Some(start) = all.iter().position(|x| to_revert.contains(x)) else { return to_revert.to_vec() };
+        let mut out: Vec<u32> = Vec::new();
+        for &x in &all[start..] {
+            if to_revert.contains(&x) {
+                out.push(x);
+                continue;
+            }
+            let d = self.fvars[x as usize].clone();
+            let mut dep = self.depends_on_any(d.ty, &out);
+            if !dep && let Some(v) = d.val {
+                dep = self.depends_on_any(v, &out);
+            }
+            if dep {
+                out.push(x);
+            }
+        }
+        out
+    }
+
+    /// Whether `e` (with metavariables instantiated) mentions one of `xs`,
+    /// directly or through an unassigned metavariable whose context has it.
+    pub fn depends_on_any(&mut self, e: Expr, xs: &[u32]) -> bool {
+        if xs.is_empty() {
+            return false;
+        }
+        let e = self.instantiate_mvars(e);
+        if !self.st.has_fvar(e) && !self.st.has_mvar(e) {
+            return false;
+        }
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            if (!self.st.has_fvar(e) && !self.st.has_mvar(e)) || !seen.insert(e) {
+                continue;
+            }
+            match self.st.get(e) {
+                E::FVar(x) => {
+                    if xs.contains(&x) {
+                        return true;
+                    }
+                }
+                E::MVar(m) => {
+                    let c = self.mvars[m as usize].lctx;
+                    if xs.iter().any(|&x| self.ctx_contains(c, x)) {
+                        return true;
+                    }
+                }
+                E::App(f, a) => {
+                    todo.push(f);
+                    todo.push(a);
+                }
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                    todo.push(t);
+                    todo.push(b);
+                }
+                E::Let(_, t, v, b, _) => {
+                    todo.push(t);
+                    todo.push(v);
+                    todo.push(b);
+                }
+                E::Proj(_, _, x) => todo.push(x),
+                _ => {}
+            }
+        }
+        false
+    }
+}

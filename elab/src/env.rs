@@ -1,0 +1,376 @@
+//! The environment: constants with their kernel data, the store holding
+//! their terms, and the snapshot that maps it from disk.
+use crate::expr::{self, Base, Expr, Exprs, Info, Node};
+use crate::level::{LNode, Level, LevelStore, Levels};
+use crate::name::{Name, Names, Part};
+use num_bigint::BigUint;
+use rustc_hash::FxHashMap;
+use std::io::Write;
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hints {
+    Opaque,
+    Abbrev,
+    Regular(u32),
+}
+
+#[derive(Clone, Debug)]
+pub struct RecRule {
+    pub ctor: Name,
+    pub nfields: u32,
+    pub rhs: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub enum Kind {
+    Axiom,
+    Def { value: Expr, hints: Hints },
+    Thm { value: Expr },
+    Opaque { value: Expr },
+    /// 0 type, 1 ctor, 2 lift, 3 ind
+    Quot(u8),
+    Induct { nparams: u32, nindices: u32, all: Vec<Name>, ctors: Vec<Name>, is_rec: bool, reflexive: bool, nnested: u32 },
+    Ctor { induct: Name, cidx: u32, nparams: u32, nfields: u32 },
+    Rec { all: Vec<Name>, nparams: u32, nindices: u32, nmotives: u32, nminors: u32, rules: Vec<RecRule>, k: bool },
+}
+
+#[derive(Clone, Debug)]
+pub struct Const {
+    pub name: Name,
+    pub lparams: Vec<Name>,
+    pub ty: Expr,
+    pub kind: Kind,
+    pub unsafe_: bool,
+}
+
+impl Const {
+    pub fn value(&self) -> Option<Expr> {
+        match self.kind {
+            Kind::Def { value, .. } | Kind::Thm { value } | Kind::Opaque { value } => Some(value),
+            _ => None,
+        }
+    }
+    pub fn height(&self) -> u32 {
+        match self.kind {
+            Kind::Def { hints: Hints::Regular(h), .. } => h,
+            Kind::Def { hints: Hints::Abbrev, .. } => u32::MAX,
+            _ => 0,
+        }
+    }
+}
+
+/// Terms, levels and names, shared by the whole elaborator.
+pub struct Store {
+    pub names: Names,
+    pub lv: LevelStore,
+    pub ex: Exprs,
+}
+
+pub struct Env {
+    pub consts: Vec<Const>,
+    pub index: FxHashMap<Name, u32>,
+}
+
+impl Env {
+    pub fn get(&self, n: Name) -> Option<&Const> {
+        self.index.get(&n).map(|&i| &self.consts[i as usize])
+    }
+}
+
+// Snapshot format: little-endian u32 streams.
+
+struct W(Vec<u8>);
+impl W {
+    fn u32(&mut self, x: u32) {
+        self.0.extend_from_slice(&x.to_le_bytes());
+    }
+    fn u64(&mut self, x: u64) {
+        self.0.extend_from_slice(&x.to_le_bytes());
+    }
+    fn bytes(&mut self, b: &[u8]) {
+        self.u32(b.len() as u32);
+        self.0.extend_from_slice(b);
+    }
+    fn names(&mut self, ns: &[Name]) {
+        self.u32(ns.len() as u32);
+        for n in ns {
+            self.u32(n.0);
+        }
+    }
+}
+
+struct R<'a>(&'a [u8], usize);
+impl R<'_> {
+    fn u32(&mut self) -> u32 {
+        let x = u32::from_le_bytes(self.0[self.1..self.1 + 4].try_into().unwrap());
+        self.1 += 4;
+        x
+    }
+    fn u64(&mut self) -> u64 {
+        let x = u64::from_le_bytes(self.0[self.1..self.1 + 8].try_into().unwrap());
+        self.1 += 8;
+        x
+    }
+    fn bytes(&mut self) -> &[u8] {
+        let n = self.u32() as usize;
+        let b = &self.0[self.1..self.1 + n];
+        self.1 += n;
+        b
+    }
+    fn names(&mut self) -> Vec<Name> {
+        let n = self.u32();
+        (0..n).map(|_| Name(self.u32())).collect()
+    }
+    fn done(&self) -> bool {
+        self.1 >= self.0.len()
+    }
+}
+
+pub fn save(dir: &Path, st: &Store, env: &Env) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    // Names.
+    let mut w = W(Vec::new());
+    w.u32(st.names.strs().len() as u32);
+    for s in st.names.strs() {
+        w.bytes(s.as_bytes());
+    }
+    w.u32(st.names.nodes().len() as u32 - 1);
+    for &(pre, p) in &st.names.nodes()[1..] {
+        w.u32(pre.0);
+        match p {
+            Part::Str(s) => {
+                w.u32(0);
+                w.u64(s as u64);
+            }
+            Part::Num(k) => {
+                w.u32(1);
+                w.u64(k);
+            }
+        }
+    }
+    // Levels and level lists.
+    w.u32(st.lv.len() as u32 - 1);
+    for i in 1..st.lv.len() {
+        match st.lv.get(Level(i as u32)) {
+            LNode::Zero => unreachable!(),
+            LNode::Succ(a) => {
+                w.u32(0);
+                w.u32(a.0);
+                w.u32(0);
+            }
+            LNode::Max(a, b) => {
+                w.u32(1);
+                w.u32(a.0);
+                w.u32(b.0);
+            }
+            LNode::IMax(a, b) => {
+                w.u32(2);
+                w.u32(a.0);
+                w.u32(b.0);
+            }
+            LNode::Param(n) => {
+                w.u32(3);
+                w.u32(n.0);
+                w.u32(0);
+            }
+            LNode::MVar(_) => unreachable!(),
+        }
+    }
+    w.u32(st.lv.list_len() as u32 - 1);
+    for i in 1..st.lv.list_len() {
+        let ls = st.lv.list_get(Levels(i as u32));
+        w.u32(ls.len() as u32);
+        for l in ls {
+            w.u32(l.0);
+        }
+    }
+    // Literals.
+    w.u32(st.ex.bignats.len() as u32);
+    for n in &st.ex.bignats {
+        w.bytes(&n.to_bytes_le());
+    }
+    w.u32(st.ex.strs.len() as u32);
+    for s in &st.ex.strs {
+        w.bytes(s.as_bytes());
+    }
+    // Constants.
+    w.u32(env.consts.len() as u32);
+    for c in &env.consts {
+        w.u32(c.name.0);
+        w.names(&c.lparams);
+        w.u32(c.ty.0);
+        w.u32(c.unsafe_ as u32);
+        match &c.kind {
+            Kind::Axiom => w.u32(0),
+            Kind::Def { value, hints } => {
+                w.u32(1);
+                w.u32(value.0);
+                match hints {
+                    Hints::Opaque => w.u32(0),
+                    Hints::Abbrev => w.u32(1),
+                    Hints::Regular(h) => {
+                        w.u32(2);
+                        w.u32(*h)
+                    }
+                }
+            }
+            Kind::Thm { value } => {
+                w.u32(2);
+                w.u32(value.0);
+            }
+            Kind::Opaque { value } => {
+                w.u32(3);
+                w.u32(value.0);
+            }
+            Kind::Quot(k) => {
+                w.u32(4);
+                w.u32(*k as u32);
+            }
+            Kind::Induct { nparams, nindices, all, ctors, is_rec, reflexive, nnested } => {
+                w.u32(5);
+                w.u32(*nparams);
+                w.u32(*nindices);
+                w.names(all);
+                w.names(ctors);
+                w.u32(*is_rec as u32);
+                w.u32(*reflexive as u32);
+                w.u32(*nnested);
+            }
+            Kind::Ctor { induct, cidx, nparams, nfields } => {
+                w.u32(6);
+                w.u32(induct.0);
+                w.u32(*cidx);
+                w.u32(*nparams);
+                w.u32(*nfields);
+            }
+            Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
+                w.u32(7);
+                w.names(all);
+                w.u32(*nparams);
+                w.u32(*nindices);
+                w.u32(*nmotives);
+                w.u32(*nminors);
+                w.u32(*k as u32);
+                w.u32(rules.len() as u32);
+                for r in rules {
+                    w.u32(r.ctor.0);
+                    w.u32(r.nfields);
+                    w.u32(r.rhs.0);
+                }
+            }
+        }
+    }
+    std::fs::write(dir.join("env.bin"), &w.0)?;
+    // Expression nodes, infos and their index.
+    let n = st.ex.local_len();
+    let nodes: Vec<Node> = (0..n).map(|i| *st.ex.node(Expr(i as u32))).collect();
+    let info: Vec<Info> = (0..n).map(|i| st.ex.info(Expr(i as u32))).collect();
+    let table = expr::build_table(&info);
+    let mut f = std::fs::File::create(dir.join("nodes.bin"))?;
+    f.write_all(bytemuck::cast_slice(&nodes))?;
+    let mut f = std::fs::File::create(dir.join("info.bin"))?;
+    f.write_all(bytemuck::cast_slice(&info))?;
+    let mut f = std::fs::File::create(dir.join("table.bin"))?;
+    f.write_all(bytemuck::cast_slice(&table))?;
+    Ok(())
+}
+
+fn map(path: &Path) -> &'static [u8] {
+    let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    // SAFETY: the snapshot files are written once by `save` and not modified
+    // while mapped.
+    let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
+    let m: &'static memmap2::Mmap = Box::leak(Box::new(m));
+    &m[..]
+}
+
+pub fn load(dir: &Path) -> (Store, Env) {
+    let data = std::fs::read(dir.join("env.bin")).expect("env.bin");
+    let mut r = R(&data, 0);
+    let mut names = Names::new();
+    let nstr = r.u32();
+    let strs: Vec<u32> = (0..nstr).map(|_| names.sym(std::str::from_utf8(r.bytes()).unwrap())).collect();
+    let nn = r.u32();
+    for _ in 0..nn {
+        let pre = Name(r.u32());
+        let tag = r.u32();
+        let x = r.u64();
+        let p = if tag == 0 { Part::Str(strs[x as usize]) } else { Part::Num(x) };
+        names.mk(pre, p);
+    }
+    let mut lv = LevelStore::new();
+    let nl = r.u32();
+    for _ in 0..nl {
+        let (t, a, b) = (r.u32(), r.u32(), r.u32());
+        lv.mk(match t {
+            0 => LNode::Succ(Level(a)),
+            1 => LNode::Max(Level(a), Level(b)),
+            2 => LNode::IMax(Level(a), Level(b)),
+            _ => LNode::Param(Name(a)),
+        });
+    }
+    let nlists = r.u32();
+    for _ in 0..nlists {
+        let k = r.u32();
+        let ls: Vec<Level> = (0..k).map(|_| Level(r.u32())).collect();
+        lv.list(&ls);
+    }
+    let nb = r.u32();
+    let bignats = (0..nb).map(|_| BigUint::from_bytes_le(r.bytes())).collect();
+    let ns = r.u32();
+    let lit_strs = (0..ns).map(|_| std::str::from_utf8(r.bytes()).unwrap().into()).collect();
+    let nc = r.u32();
+    let mut consts = Vec::with_capacity(nc as usize);
+    let mut index = FxHashMap::default();
+    for i in 0..nc {
+        let name = Name(r.u32());
+        let lparams = r.names();
+        let ty = Expr(r.u32());
+        let unsafe_ = r.u32() != 0;
+        let kind = match r.u32() {
+            0 => Kind::Axiom,
+            1 => {
+                let value = Expr(r.u32());
+                let hints = match r.u32() {
+                    0 => Hints::Opaque,
+                    1 => Hints::Abbrev,
+                    _ => Hints::Regular(r.u32()),
+                };
+                Kind::Def { value, hints }
+            }
+            2 => Kind::Thm { value: Expr(r.u32()) },
+            3 => Kind::Opaque { value: Expr(r.u32()) },
+            4 => Kind::Quot(r.u32() as u8),
+            5 => Kind::Induct {
+                nparams: r.u32(),
+                nindices: r.u32(),
+                all: r.names(),
+                ctors: r.names(),
+                is_rec: r.u32() != 0,
+                reflexive: r.u32() != 0,
+                nnested: r.u32(),
+            },
+            6 => Kind::Ctor { induct: Name(r.u32()), cidx: r.u32(), nparams: r.u32(), nfields: r.u32() },
+            _ => {
+                let all = r.names();
+                let nparams = r.u32();
+                let nindices = r.u32();
+                let nmotives = r.u32();
+                let nminors = r.u32();
+                let k = r.u32() != 0;
+                let nr = r.u32();
+                let rules = (0..nr).map(|_| RecRule { ctor: Name(r.u32()), nfields: r.u32(), rhs: Expr(r.u32()) }).collect();
+                Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k }
+            }
+        };
+        index.insert(name, i);
+        consts.push(Const { name, lparams, ty, kind, unsafe_ });
+    }
+    assert!(r.done());
+    let nodes: &'static [Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
+    let info: &'static [Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
+    let table: &'static [u32] = bytemuck::cast_slice(map(&dir.join("table.bin")));
+    let ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs);
+    (Store { names, lv, ex }, Env { consts, index })
+}

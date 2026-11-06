@@ -1,0 +1,373 @@
+//! Type inference (Lean's `InferType.lean`).
+use super::{Ex, Meta, R, err};
+use crate::env::Kind;
+use crate::expr::{E, Expr, BI};
+use crate::level::{Level, LNode};
+use crate::name::Name;
+use rustc_hash::FxHashMap;
+
+impl Meta {
+    /// `instantiateBetaRevRange`: instantiate loose bvars with `args`
+    /// (`#0` is the last), beta-reducing applications whose head is a
+    /// substituted variable.
+    pub fn instantiate_beta_rev(&mut self, e: Expr, args: &[Expr]) -> Expr {
+        if args.is_empty() || self.st.ex.closed(e) {
+            return e;
+        }
+        if !args.iter().any(|&a| matches!(self.st.get(a), E::Lam(..))) {
+            return self.st.instantiate_rev(e, args);
+        }
+        let mut cache = FxHashMap::default();
+        self.ibr(e, 0, args, &mut cache)
+    }
+    fn ibr(&mut self, e: Expr, off: u32, args: &[Expr], cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
+        if self.st.ex.lbr(e) <= off {
+            return e;
+        }
+        if let Some(&r) = cache.get(&(e, off)) {
+            return r;
+        }
+        let n = args.len() as u32;
+        let r = match self.st.get(e) {
+            E::BVar(i) => {
+                if i < off + n {
+                    let v = args[(n - 1 - (i - off)) as usize];
+                    self.st.lift_loose(v, 0, off)
+                } else {
+                    self.st.bvar(i - n)
+                }
+            }
+            E::App(..) => {
+                let (f, xs) = self.st.app_args(e);
+                if let E::BVar(_) = self.st.get(f) {
+                    let f2 = self.ibr(f, off, args, cache);
+                    let xs2: Vec<Expr> = xs.iter().map(|&x| self.ibr(x, off, args, cache)).collect();
+                    self.st.beta(f2, &xs2)
+                } else {
+                    let f2 = self.ibr(f, off, args, cache);
+                    let xs2: Vec<Expr> = xs.iter().map(|&x| self.ibr(x, off, args, cache)).collect();
+                    self.st.apps(f2, &xs2)
+                }
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.ibr(t, off, args, cache);
+                let b2 = self.ibr(b, off + 1, args, cache);
+                self.st.lam(x, bi, t2, b2)
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.ibr(t, off, args, cache);
+                let b2 = self.ibr(b, off + 1, args, cache);
+                self.st.pi(x, bi, t2, b2)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.ibr(t, off, args, cache);
+                let v2 = self.ibr(v, off, args, cache);
+                let b2 = self.ibr(b, off + 1, args, cache);
+                self.st.mk(E::Let(x, t2, v2, b2, nd))
+            }
+            E::Proj(s, i, x) => {
+                let x2 = self.ibr(x, off, args, cache);
+                self.st.mk(E::Proj(s, i, x2))
+            }
+            _ => e,
+        };
+        cache.insert((e, off), r);
+        r
+    }
+
+    pub fn infer(&mut self, e: Expr) -> R<Expr> {
+        match self.st.get(e) {
+            E::BVar(_) => err("unexpected bound variable"),
+            E::FVar(x) => Ok(self.fvars[x as usize].ty),
+            E::MVar(m) => Ok(self.mvars[m as usize].ty),
+            E::Sort(l) => {
+                let l2 = self.st.lv.succ(l);
+                Ok(self.st.sort(l2))
+            }
+            E::Nat(_) | E::BigNat(_) => {
+                let n = self.k.nat;
+                Ok(self.st.cnst(n, &[]))
+            }
+            E::Str(_) => {
+                let n = self.k.string;
+                Ok(self.st.cnst(n, &[]))
+            }
+            E::Const(c, us) => match self.instantiate_type(c, us) {
+                Some(t) => Ok(t),
+                None => err(format!("unknown constant {}", self.st.names.display(c))),
+            },
+            _ => {
+                let cache = !self.st.has_mvar(e);
+                if cache && let Some(&t) = self.caches.infer.get(&e) {
+                    return Ok(t);
+                }
+                let old = self.transparency;
+                if old < super::Transparency::Default {
+                    self.transparency = super::Transparency::Default;
+                }
+                let r = self.infer_core(e);
+                self.transparency = old;
+                let t = r?;
+                if cache && !self.st.has_mvar(t) {
+                    self.caches.infer.insert(e, t);
+                }
+                Ok(t)
+            }
+        }
+    }
+
+    fn infer_core(&mut self, e: Expr) -> R<Expr> {
+        match self.st.get(e) {
+            E::App(..) => {
+                let (f, args) = self.st.app_args(e);
+                self.infer_app(f, &args)
+            }
+            E::Pi(..) => self.infer_pi(e),
+            E::Lam(..) | E::Let(..) => self.infer_lambda(e),
+            E::Proj(s, i, x) => self.infer_proj(s, i, x),
+            _ => unreachable!(),
+        }
+    }
+
+    pub fn infer_app(&mut self, f: Expr, args: &[Expr]) -> R<Expr> {
+        let mut ft = self.infer(f)?;
+        let mut j = 0;
+        for i in 0..args.len() {
+            match self.st.get(ft) {
+                E::Pi(_, _, _, b) => ft = b,
+                _ => {
+                    let t = self.instantiate_beta_rev(ft, &args[j..i]);
+                    let t = self.whnf(t);
+                    match self.st.get(t) {
+                        E::Pi(_, _, _, b) => {
+                            j = i;
+                            ft = b;
+                        }
+                        _ => return err("function expected"),
+                    }
+                }
+            }
+        }
+        Ok(self.instantiate_beta_rev(ft, &args[j..]))
+    }
+
+    fn infer_pi(&mut self, e: Expr) -> R<Expr> {
+        let saved = self.lctx;
+        let mut lvls = Vec::new();
+        let mut t = e;
+        let r = (|| {
+            while let E::Pi(x, bi, d, b) = self.st.get(t) {
+                let l = self.get_level(d)?;
+                lvls.push(l);
+                let h = self.push_local_raw(x, d, None, bi);
+                t = self.st.instantiate1(b, h);
+            }
+            let mut l = self.get_level(t)?;
+            for &u in lvls.iter().rev() {
+                l = self.st.lv.imax(u, l);
+            }
+            let l = self.normalize_level(l);
+            Ok(self.st.sort(l))
+        })();
+        self.lctx = saved;
+        r
+    }
+
+    fn infer_lambda(&mut self, e: Expr) -> R<Expr> {
+        let saved = self.lctx;
+        let mut xs = Vec::new();
+        let mut t = e;
+        let r = (|| {
+            loop {
+                match self.st.get(t) {
+                    E::Lam(x, bi, d, b) => {
+                        let h = self.push_local_raw(x, d, None, bi);
+                        xs.push(self.fvar_id(h));
+                        t = self.st.instantiate1(b, h);
+                    }
+                    E::Let(x, ty, v, b, nd) => {
+                        let h = self.push_local(x, ty, Some(v), BI::Default, nd);
+                        xs.push(self.fvar_id(h));
+                        t = self.st.instantiate1(b, h);
+                    }
+                    _ => break,
+                }
+            }
+            let ty = self.infer(t)?;
+            self.mk_binding(false, &xs, ty, false)
+        })();
+        self.lctx = saved;
+        r
+    }
+
+    fn infer_proj(&mut self, s: Name, i: u32, x: Expr) -> R<Expr> {
+        let t = self.infer(x)?;
+        let t = self.whnf(t);
+        let (tf, targs) = self.st.app_args(t);
+        let E::Const(c, us) = self.st.get(tf) else { return err("invalid projection") };
+        if c != s {
+            return err("invalid projection: structure mismatch");
+        }
+        let Some((ctor, nparams, _)) = self.is_structure_like(c) else { return err("invalid projection: not a structure") };
+        let cf = self.st.cnst_l(ctor, us);
+        let mut ct = self.infer_app(cf, &targs[..nparams as usize])?;
+        for k in 0..i {
+            ct = self.whnf(ct);
+            let E::Pi(_, _, _, b) = self.st.get(ct) else { return err("invalid projection") };
+            ct = if self.st.ex.closed(b) {
+                b
+            } else {
+                let p = self.st.mk(E::Proj(s, k, x));
+                self.st.instantiate1(b, p)
+            };
+        }
+        ct = self.whnf(ct);
+        let E::Pi(_, _, d, _) = self.st.get(ct) else { return err("invalid projection") };
+        Ok(self.consume_type_annotations(d))
+    }
+
+    /// Strip `optParam`, `autoParam`, `outParam` and `semiOutParam`.
+    pub fn consume_type_annotations(&mut self, mut e: Expr) -> Expr {
+        loop {
+            let (f, args) = self.st.app_args(e);
+            let Some(c) = self.st.const_name(f) else { return e };
+            if (c == self.k.opt_param || c == self.k.auto_param) && args.len() == 2 {
+                e = args[0];
+            } else if (c == self.k.out_param || c == self.k.semi_out_param) && args.len() == 1 {
+                e = args[0];
+            } else {
+                return e;
+            }
+        }
+    }
+
+    /// The universe of a type.
+    pub fn get_level(&mut self, ty: Expr) -> R<Level> {
+        let tt = self.infer(ty)?;
+        let tt = self.whnf_d(tt);
+        match self.st.get(tt) {
+            E::Sort(l) => Ok(l),
+            E::MVar(m) if self.is_assignable(m) && self.mvars[m as usize].kind != super::MKind::SyntheticOpaque => {
+                let l = self.new_lmvar();
+                let s = self.st.sort(l);
+                self.assign(m, s);
+                Ok(l)
+            }
+            _ => Err(Ex::Error("type expected".into())),
+        }
+    }
+
+    fn is_always_zero(&mut self, l: Level) -> bool {
+        let l = self.instantiate_level(l);
+        fn go(m: &Meta, l: Level) -> bool {
+            match m.st.lv.get(l) {
+                LNode::Zero => true,
+                LNode::Max(a, b) => go(m, a) && go(m, b),
+                LNode::IMax(_, b) => go(m, b),
+                _ => false,
+            }
+        }
+        go(self, l)
+    }
+
+    /// Whether `e` is a proposition.
+    pub fn is_prop(&mut self, e: Expr) -> bool {
+        let Ok(t) = self.infer(e) else { return false };
+        let t = self.whnf_d(t);
+        match self.st.get(t) {
+            E::Sort(l) => self.is_always_zero(l),
+            _ => false,
+        }
+    }
+    /// Whether `e` is a proof.
+    pub fn is_proof(&mut self, e: Expr) -> bool {
+        match self.st.get(e) {
+            E::Sort(_) | E::Pi(..) | E::Nat(_) | E::BigNat(_) | E::Str(_) => return false,
+            E::Lam(..) => {}
+            _ => {}
+        }
+        let Ok(t) = self.infer(e) else { return false };
+        self.is_prop(t)
+    }
+    /// Whether `e` is a type (its type is a sort).
+    pub fn is_type(&mut self, e: Expr) -> bool {
+        let Ok(t) = self.infer(e) else { return false };
+        let t = self.whnf_d(t);
+        matches!(self.st.get(t), E::Sort(_))
+    }
+
+    /// The class at the head of `ty` (after binders), if any (Lean's `isClass?`).
+    pub fn is_class(&mut self, ty: Expr) -> Option<Name> {
+        if let Some(&r) = self.caches.is_class.get(&ty) {
+            return r;
+        }
+        let r = self.is_class_go(ty, 0);
+        if !self.st.has_mvar(ty) {
+            self.caches.is_class.insert(ty, r);
+        }
+        r
+    }
+    fn is_class_go(&mut self, ty: Expr, depth: u32) -> Option<Name> {
+        if depth > 64 {
+            return None;
+        }
+        match self.st.get(ty) {
+            E::Pi(_, _, _, b) => self.is_class_go(b, depth + 1),
+            E::Sort(_) | E::Lam(..) | E::Nat(_) | E::BigNat(_) | E::Str(_) => None,
+            E::MVar(m) => {
+                let v = self.assignment(m)?;
+                self.is_class_go(v, depth + 1)
+            }
+            _ => {
+                let f = self.st.app_fn(ty);
+                if let E::Const(c, _) = self.st.get(f) {
+                    if self.info.is_class(c) {
+                        return Some(c);
+                    }
+                    if self.st.ex.closed(ty) {
+                        let t2 = self.whnf_r(ty);
+                        if t2 != ty {
+                            return self.is_class_go(t2, depth + 1);
+                        }
+                    }
+                    // A reducible definition may unfold to a class even
+                    // under binders (loose bvars): unfold the head.
+                    let (f, args) = self.st.app_args(ty);
+                    if let E::Const(c, us) = self.st.get(f)
+                        && self.info.red(c) == crate::info::Red::Reducible
+                        && let Some(v) = self.instantiate_value(c, us)
+                    {
+                        let t2 = self.st.beta(v, &args);
+                        return self.is_class_go(t2, depth + 1);
+                    }
+                    None
+                } else if let E::MVar(m) = self.st.get(f) {
+                    let v = self.assignment(m)?;
+                    let e2 = self.instantiate_mvars(ty);
+                    if e2 == ty {
+                        let _ = v;
+                        return None;
+                    }
+                    self.is_class_go(e2, depth + 1)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// A local declaration that is not registered as a local instance.
+    pub fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr {
+        let id = self.fvars.len() as u32;
+        self.fvars.push(super::FVarDecl { name, ty, val, bi, nondep: false, home: super::Ctx(0), inst: false });
+        let c = self.push_node_pub(self.lctx, id);
+        self.fvars[id as usize].home = c;
+        self.lctx = c;
+        self.st.fvar(id)
+    }
+
+    /// The type of a constant, if it is one.
+    pub fn const_kind(&self, n: Name) -> Option<&Kind> {
+        self.find(n).map(|c| &c.kind)
+    }
+}

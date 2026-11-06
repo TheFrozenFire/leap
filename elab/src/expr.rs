@@ -1,0 +1,361 @@
+//! Hash-consed expressions in one store: an immutable base holding the
+//! environment's terms (mapped from a snapshot) and a growable local part for
+//! the terms made while elaborating, discarded after each declaration.
+use crate::level::{self, Level, LevelStore, Levels};
+use crate::name::Name;
+use bytemuck::{Pod, Zeroable};
+use num_bigint::BigUint;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
+pub struct Expr(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum BI {
+    Default,
+    Implicit,
+    StrictImplicit,
+    Inst,
+}
+
+impl BI {
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+    pub fn of_code(c: u8) -> BI {
+        match c {
+            0 => BI::Default,
+            1 => BI::Implicit,
+            2 => BI::StrictImplicit,
+            _ => BI::Inst,
+        }
+    }
+    pub fn is_explicit(self) -> bool {
+        self == BI::Default
+    }
+}
+
+/// The view of a node.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum E {
+    BVar(u32),
+    FVar(u32),
+    MVar(u32),
+    Sort(Level),
+    Const(Name, Levels),
+    App(Expr, Expr),
+    Lam(Name, BI, Expr, Expr),
+    Pi(Name, BI, Expr, Expr),
+    /// A let: name, type, value, body, and whether it is non-dependent.
+    Let(Name, Expr, Expr, Expr, bool),
+    /// A natural number literal that fits in 64 bits.
+    Nat(u64),
+    /// A larger natural number literal, an index into the store's big numbers.
+    BigNat(u32),
+    Str(u32),
+    Proj(Name, u32, Expr),
+}
+
+/// The stored form of a node.
+#[derive(Clone, Copy, PartialEq, Eq, Pod, Zeroable, Hash, Debug)]
+#[repr(C)]
+pub struct Node {
+    pub tag: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+}
+
+const T_BVAR: u32 = 0;
+const T_FVAR: u32 = 1;
+const T_MVAR: u32 = 2;
+const T_SORT: u32 = 3;
+const T_CONST: u32 = 4;
+const T_APP: u32 = 5;
+const T_LAM: u32 = 6;
+const T_PI: u32 = 7;
+const T_LET: u32 = 8;
+const T_NAT: u32 = 9;
+const T_BIGNAT: u32 = 10;
+const T_STR: u32 = 11;
+const T_PROJ: u32 = 12;
+
+impl Node {
+    pub fn of(e: E) -> Node {
+        let n = |tag, a, b, c, d| Node { tag, a, b, c, d };
+        match e {
+            E::BVar(i) => n(T_BVAR, i, 0, 0, 0),
+            E::FVar(i) => n(T_FVAR, i, 0, 0, 0),
+            E::MVar(i) => n(T_MVAR, i, 0, 0, 0),
+            E::Sort(l) => n(T_SORT, l.0, 0, 0, 0),
+            E::Const(c, us) => n(T_CONST, c.0, us.0, 0, 0),
+            E::App(f, a) => n(T_APP, f.0, a.0, 0, 0),
+            E::Lam(x, bi, t, b) => n(T_LAM | (bi.code() as u32) << 8, x.0, t.0, b.0, 0),
+            E::Pi(x, bi, t, b) => n(T_PI | (bi.code() as u32) << 8, x.0, t.0, b.0, 0),
+            E::Let(x, t, v, b, nd) => n(T_LET | (nd as u32) << 8, x.0, t.0, v.0, b.0),
+            E::Nat(k) => n(T_NAT, k as u32, (k >> 32) as u32, 0, 0),
+            E::BigNat(i) => n(T_BIGNAT, i, 0, 0, 0),
+            E::Str(i) => n(T_STR, i, 0, 0, 0),
+            E::Proj(s, i, x) => n(T_PROJ, s.0, i, x.0, 0),
+        }
+    }
+    pub fn view(&self) -> E {
+        let bi = BI::of_code((self.tag >> 8) as u8);
+        match self.tag & 0xff {
+            T_BVAR => E::BVar(self.a),
+            T_FVAR => E::FVar(self.a),
+            T_MVAR => E::MVar(self.a),
+            T_SORT => E::Sort(Level(self.a)),
+            T_CONST => E::Const(Name(self.a), Levels(self.b)),
+            T_APP => E::App(Expr(self.a), Expr(self.b)),
+            T_LAM => E::Lam(Name(self.a), bi, Expr(self.b), Expr(self.c)),
+            T_PI => E::Pi(Name(self.a), bi, Expr(self.b), Expr(self.c)),
+            T_LET => E::Let(Name(self.a), Expr(self.b), Expr(self.c), Expr(self.d), (self.tag >> 8) != 0),
+            T_NAT => E::Nat(self.a as u64 | (self.b as u64) << 32),
+            T_BIGNAT => E::BigNat(self.a),
+            T_STR => E::Str(self.a),
+            T_PROJ => E::Proj(Name(self.a), self.b, Expr(self.c)),
+            _ => unreachable!("bad node tag"),
+        }
+    }
+}
+
+pub const F_FVAR: u32 = 1;
+pub const F_MVAR: u32 = 2;
+pub const F_LMVAR: u32 = 4;
+pub const F_LPARAM: u32 = 8;
+pub const F_LET: u32 = 16;
+pub const F_PROJ: u32 = 32;
+
+/// Cached data of a node: its hash and `(loose bvar range << 8) | flags`.
+#[derive(Clone, Copy, PartialEq, Eq, Pod, Zeroable, Debug, Default)]
+#[repr(C)]
+pub struct Info {
+    pub hash: u32,
+    pub data: u32,
+}
+
+impl Info {
+    pub fn lbr(self) -> u32 {
+        self.data >> 8
+    }
+    pub fn flags(self) -> u32 {
+        self.data & 0xff
+    }
+}
+
+fn mix(h: u64, x: u32) -> u64 {
+    (h.rotate_left(5) ^ x as u64).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95)
+}
+
+pub fn hash_node(n: &Node) -> u32 {
+    let mut h = mix(0, n.tag);
+    h = mix(h, n.a);
+    h = mix(h, n.b);
+    h = mix(h, n.c);
+    h = mix(h, n.d);
+    (h ^ (h >> 29)) as u32
+}
+
+/// The environment's part of the store, as slices (from a mapped snapshot).
+pub struct Base<'a> {
+    pub nodes: &'a [Node],
+    pub info: &'a [Info],
+    /// Open-addressing index of `nodes` by hash: slot holds `id + 1`, 0 empty.
+    pub table: &'a [u32],
+}
+
+pub struct Exprs {
+    base_nodes: &'static [Node],
+    base_info: &'static [Info],
+    base_table: &'static [u32],
+    nodes: Vec<Node>,
+    info: Vec<Info>,
+    local: hashbrown::HashTable<u32>,
+    pub bignats: Vec<BigUint>,
+    pub strs: Vec<Box<str>>,
+    base_len: u32,
+    checkpoint: (usize, usize, usize),
+}
+
+impl Exprs {
+    pub fn new(base: Base<'static>, bignats: Vec<BigUint>, strs: Vec<Box<str>>) -> Exprs {
+        let base_len = base.nodes.len() as u32;
+        let mut e = Exprs {
+            base_nodes: base.nodes,
+            base_info: base.info,
+            base_table: base.table,
+            nodes: Vec::new(),
+            info: Vec::new(),
+            local: hashbrown::HashTable::new(),
+            bignats,
+            strs,
+            base_len,
+            checkpoint: (0, 0, 0),
+        };
+        e.checkpoint = (0, e.bignats.len(), e.strs.len());
+        e
+    }
+    #[inline]
+    pub fn node(&self, e: Expr) -> &Node {
+        if e.0 < self.base_len {
+            &self.base_nodes[e.0 as usize]
+        } else {
+            &self.nodes[(e.0 - self.base_len) as usize]
+        }
+    }
+    #[inline]
+    pub fn get(&self, e: Expr) -> E {
+        self.node(e).view()
+    }
+    #[inline]
+    pub fn info(&self, e: Expr) -> Info {
+        if e.0 < self.base_len {
+            self.base_info[e.0 as usize]
+        } else {
+            self.info[(e.0 - self.base_len) as usize]
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.base_len as usize + self.nodes.len()
+    }
+    pub fn local_len(&self) -> usize {
+        self.nodes.len()
+    }
+    pub fn is_base(&self, e: Expr) -> bool {
+        e.0 < self.base_len
+    }
+    #[inline]
+    pub fn lbr(&self, e: Expr) -> u32 {
+        self.info(e).lbr()
+    }
+    #[inline]
+    pub fn flags(&self, e: Expr) -> u32 {
+        self.info(e).flags()
+    }
+    pub fn has_fvar(&self, e: Expr) -> bool {
+        self.flags(e) & F_FVAR != 0
+    }
+    pub fn has_mvar(&self, e: Expr) -> bool {
+        self.flags(e) & F_MVAR != 0
+    }
+    pub fn has_lmvar(&self, e: Expr) -> bool {
+        self.flags(e) & F_LMVAR != 0
+    }
+    pub fn has_any_mvar(&self, e: Expr) -> bool {
+        self.flags(e) & (F_MVAR | F_LMVAR) != 0
+    }
+    pub fn has_lparam(&self, e: Expr) -> bool {
+        self.flags(e) & F_LPARAM != 0
+    }
+    pub fn closed(&self, e: Expr) -> bool {
+        self.lbr(e) == 0
+    }
+
+    /// The cached data of a node from its children's.
+    pub fn compute_info(&self, lv: &LevelStore, n: &Node) -> Info {
+        let lflags = |f: u8| {
+            (if f & level::HAS_MVAR != 0 { F_LMVAR } else { 0 }) | (if f & level::HAS_PARAM != 0 { F_LPARAM } else { 0 })
+        };
+        let (lbr, flags) = match n.view() {
+            E::BVar(i) => (i + 1, 0),
+            E::FVar(_) => (0, F_FVAR),
+            E::MVar(_) => (0, F_MVAR),
+            E::Sort(l) => (0, lflags(lv.flags(l))),
+            E::Const(_, us) => (0, lflags(lv.list_flags(us))),
+            E::App(f, a) => {
+                let (x, y) = (self.info(f), self.info(a));
+                (x.lbr().max(y.lbr()), x.flags() | y.flags())
+            }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                let (x, y) = (self.info(t), self.info(b));
+                (x.lbr().max(y.lbr().saturating_sub(1)), x.flags() | y.flags())
+            }
+            E::Let(_, t, v, b, _) => {
+                let (x, y, z) = (self.info(t), self.info(v), self.info(b));
+                (x.lbr().max(y.lbr()).max(z.lbr().saturating_sub(1)), x.flags() | y.flags() | z.flags() | F_LET)
+            }
+            E::Nat(_) | E::BigNat(_) | E::Str(_) => (0, 0),
+            E::Proj(_, _, x) => {
+                let x = self.info(x);
+                (x.lbr(), x.flags() | F_PROJ)
+            }
+        };
+        Info { hash: hash_node(n), data: (lbr.min(0xff_ffff) << 8) | flags }
+    }
+
+    fn base_find(&self, n: &Node, h: u32) -> Option<Expr> {
+        let t = self.base_table;
+        if t.is_empty() {
+            return None;
+        }
+        let mask = t.len() - 1;
+        let mut i = h as usize & mask;
+        loop {
+            let s = t[i];
+            if s == 0 {
+                return None;
+            }
+            let id = s - 1;
+            if self.base_nodes[id as usize] == *n {
+                return Some(Expr(id));
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
+        let info = self.compute_info(lv, &n);
+        let h = info.hash;
+        if let Some(e) = self.base_find(&n, h) {
+            return e;
+        }
+        let base_len = self.base_len;
+        let nodes = &self.nodes;
+        if let Some(&id) = self.local.find(h as u64, |&id| nodes[(id - base_len) as usize] == n) {
+            return Expr(id);
+        }
+        let id = base_len + self.nodes.len() as u32;
+        self.nodes.push(n);
+        self.info.push(info);
+        let infos = &self.info;
+        self.local.insert_unique(h as u64, id, |&id| infos[(id - base_len) as usize].hash as u64);
+        Expr(id)
+    }
+
+    pub fn set_checkpoint(&mut self) {
+        self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len());
+    }
+    /// Forget the terms made since the checkpoint.
+    pub fn rewind(&mut self) {
+        let (n, b, s) = self.checkpoint;
+        let base_len = self.base_len;
+        let nodes = &self.nodes;
+        for i in n..nodes.len() {
+            let id = base_len + i as u32;
+            let h = self.info[i].hash as u64;
+            if let Ok(entry) = self.local.find_entry(h, |&x| x == id) {
+                entry.remove();
+            }
+        }
+        self.nodes.truncate(n);
+        self.info.truncate(n);
+        self.bignats.truncate(b);
+        self.strs.truncate(s);
+    }
+}
+
+/// Build the open-addressing table for base nodes.
+pub fn build_table(info: &[Info]) -> Vec<u32> {
+    let cap = (info.len() * 2).next_power_of_two().max(16);
+    let mut t = vec![0u32; cap];
+    let mask = cap - 1;
+    for (id, inf) in info.iter().enumerate() {
+        let mut i = inf.hash as usize & mask;
+        while t[i] != 0 {
+            i = (i + 1) & mask;
+        }
+        t[i] = id as u32 + 1;
+    }
+    t
+}
