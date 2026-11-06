@@ -465,6 +465,65 @@ impl Store {
         cache.put(e, 0, r);
         r
     }
+    /// `instantiate_rev` and `instantiate_lparams` in one traversal.
+    pub fn instantiate_rev_lparams(&mut self, e: Expr, subst: &[Expr], ps: &[Name], us: &[Level]) -> Expr {
+        if ps.is_empty() {
+            return self.instantiate_rev(e, subst);
+        }
+        let mut cache = self.pool.take();
+        let r = self.irl_go(e, 0, subst, ps, us, &mut cache);
+        self.pool.give(cache);
+        r
+    }
+    fn irl_go(&mut self, e: Expr, off: u32, subst: &[Expr], ps: &[Name], us: &[Level], cache: &mut TCache) -> Expr {
+        let has_bvar = self.ex.lbr(e) > off && !subst.is_empty();
+        if !has_bvar {
+            return self.ilp_go(e, ps, us, cache);
+        }
+        if let Some(r) = cache.get(e, off | 1 << 31) {
+            return r;
+        }
+        let n = subst.len() as u32;
+        let r = match self.get(e) {
+            E::BVar(i) => {
+                let j = i - off;
+                if j < n {
+                    let v = subst[(n - 1 - j) as usize];
+                    self.lift_loose(v, 0, off)
+                } else {
+                    self.bvar(i - n)
+                }
+            }
+            E::App(f, a) => {
+                let f2 = self.irl_go(f, off, subst, ps, us, cache);
+                let a2 = self.irl_go(a, off, subst, ps, us, cache);
+                self.app(f2, a2)
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.irl_go(t, off, subst, ps, us, cache);
+                let b2 = self.irl_go(b, off + 1, subst, ps, us, cache);
+                self.lam(x, bi, t2, b2)
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.irl_go(t, off, subst, ps, us, cache);
+                let b2 = self.irl_go(b, off + 1, subst, ps, us, cache);
+                self.pi(x, bi, t2, b2)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.irl_go(t, off, subst, ps, us, cache);
+                let v2 = self.irl_go(v, off, subst, ps, us, cache);
+                let b2 = self.irl_go(b, off + 1, subst, ps, us, cache);
+                self.mk(E::Let(x, t2, v2, b2, nd))
+            }
+            E::Proj(s, i, x) => {
+                let x2 = self.irl_go(x, off, subst, ps, us, cache);
+                self.mk(E::Proj(s, i, x2))
+            }
+            _ => e,
+        };
+        cache.put(e, off | 1 << 31, r);
+        r
+    }
     /// Beta-reduce `f` applied to `args` (Lean's `betaRev` on the head).
     pub fn beta(&mut self, mut f: Expr, args: &[Expr]) -> Expr {
         let mut i = 0;

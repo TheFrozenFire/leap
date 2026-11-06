@@ -709,21 +709,23 @@ impl Meta {
             let lctx = self.lctx;
             let (xs, body) = self.forall_telescope_reducing(mt);
             // getSubgoals
-            let mut val = match inst.val {
+            // The instance's type with its universe parameters `ps` still to be replaced by `us`.
+            let (mut val, mut cur, mut ps, us) = match inst.val {
                 CandVal::Const(n, nl) => {
                     let us: Vec<Level> = (0..nl).map(|_| self.new_lmvar()).collect();
-                    self.st.cnst(n, &us)
+                    let c = self.find(n).expect("instance constant");
+                    let (ty, ps) = (c.ty, c.lparams.clone());
+                    (self.st.cnst(n, &us), ty, ps, us)
                 }
-                CandVal::FVar(x) => self.st.fvar(x),
+                CandVal::FVar(x) => (self.st.fvar(x), self.fvars[x as usize].ty, Vec::new(), Vec::new()),
             };
             let mut mvars = Vec::new();
             // The binders of `cur` refer to `apps[start..]`, which are substituted lazily.
-            let mut cur = self.infer(val)?;
             let mut apps: Vec<Expr> = Vec::new();
             let mut start = 0;
             let ity = loop {
                 if let E::Pi(_, _, d, b) = self.st.get(cur) {
-                    let d = self.st.instantiate_rev(d, &apps[start..]);
+                    let d = self.st.instantiate_rev_lparams(d, &apps[start..], &ps, &us);
                     let dt = self.mk_forall(&xs, d)?;
                     let mv = self.new_mvar_in(dt, lctx, MKind::Natural, Name::ANON);
                     let app = self.st.apps(mv, &xs);
@@ -733,13 +735,14 @@ impl Meta {
                     cur = b;
                     continue;
                 }
-                let t = self.st.instantiate_rev(cur, &apps[start..]);
+                let t = self.st.instantiate_rev_lparams(cur, &apps[start..], &ps, &us);
                 let t2 = self.whnf(t);
                 if !matches!(self.st.get(t2), E::Pi(..)) {
                     break t;
                 }
                 cur = t2;
                 start = apps.len();
+                ps.clear();
             };
             let subgoals: Vec<Expr> = inst.synth_order.iter().filter_map(|&i| mvars.get(i as usize).copied()).collect();
             let i0 = if self.trace_tc { crate::instr::count() } else { 0 };
