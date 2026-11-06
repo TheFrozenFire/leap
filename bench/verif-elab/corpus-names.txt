@@ -334,7 +334,7 @@ comppoly KoalaBear.sextic_trace_chain
 comppoly CompPoly.GuruswamiSudan.leeOSullivanWidth
 comppoly CompPoly.PolynomialMatrix.Approximant.maxShiftDegree
 comppoly CompPoly.GuruswamiSudan.LeeOSullivan.leeOSullivanInterpolate
-comppoly one_le_two_pow_n
+comppoly self_sum_eq_zero
 comppoly CompPoly.GuruswamiSudan.rootsInFieldForNonzeroEquation
 comppoly CompPoly.CPolynomial.NTTFast.Packed.foldl_encode
 comppoly CPoly.Unlawful.addMonoR
@@ -454,6 +454,7 @@ compstark CompStark.Iop.eval_terminal_of_passes
 compstark CompStark.Lookup.ExtExpr.eval_hAdd
 compstark CompStark.Fs.fixFree_lookupWitnessElems
 compstark CompStark.Iop.Batch.Statement.knowledgeError_le_of_secure
+compstark CompStark.Iop.Statement.verifierCallsMax
 compstark CompStark.Batch.preprocessedLogHeight
 compstark CompStark.Stark.Prog.kSE
 compstark CompStark.Merkle.log2Ceil
@@ -524,6 +525,7 @@ compstark CompStark.Fs.finMod
 compstark CompStark.Fs.queryBody_ok
 compstark CompStark.DomainSeparator.keccak
 compstark CompStark.Iop.batchKnowledgeSoundness_inclusion
+compstark CompStark.Iop.wideBatch5Statement_verifierQueries_le
 compstark CompStark.Iop.Batch.Statement.Input
 compstark CompStark.Iop.friErrorWith_eq
 compstark CompStark.Iop.Statement.zero_mem_capOffsets
@@ -613,6 +615,7 @@ compstark CompStark.Lookup.sum_flatMap
 compstark CompStark.Iop.Setup.quotientMessageOf
 compstark CompStark.Poseidon2.BabyBear.diagonal24
 compstark CompStark.Fri.rowOf
+compstark CompStark.Iop.Statement.verifierQueries
 compstark CompStark.Fs.prepDigest
 compstark CompStark.Sound.McaBound.johnsonLineCount
 compstark CompStark.Stark.Fast.tables_next
