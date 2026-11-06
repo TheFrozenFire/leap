@@ -485,7 +485,7 @@ impl Elab {
             self.try_postpone_if_mvar(et)?;
             let et2 = self.m.instantiate_mvars(et);
             if matches!(self.m.st.get(self.m.st.app_fn(et2)), E::MVar(_)) {
-                self.synthesize(Postpone::Partial)?;
+                self.synthesize_with_defaults()?;
             }
             let et2 = self.m.instantiate_mvars(et2);
             match self.resolve_lval_aux(e, et2, lval) {
@@ -909,7 +909,7 @@ impl Elab {
             self.synth_app_inst_mvars(s)?;
             let et2 = self.m.instantiate_mvars(et);
             if !self.m.is_assigned(om) && self.m.st.get(et2) == E::MVar(om) {
-                self.synthesize(Postpone::Partial)?;
+                self.synthesize_with_defaults()?;
             }
             return Ok(e);
         }

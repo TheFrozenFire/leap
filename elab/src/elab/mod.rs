@@ -418,6 +418,16 @@ impl Elab {
         Ok(())
     }
 
+    /// `synthesizeSyntheticMVarsUsingDefault`: synthesize with postponement, then apply default instances while
+    /// they make progress.
+    pub fn synthesize_with_defaults(&mut self) -> R<()> {
+        self.synthesize(Postpone::Yes)?;
+        while self.synthesize_using_default()? {
+            self.synthesize(Postpone::Yes)?;
+        }
+        Ok(())
+    }
+
     // Elaboration entry points.
 
     /// Postpone if `e` (instantiated) is a metavariable.
