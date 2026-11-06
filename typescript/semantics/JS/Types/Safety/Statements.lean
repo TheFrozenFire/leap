@@ -1,11 +1,10 @@
 import JS.Types.Safety.Loop
 
 /-!
-# Statement safety for the first-order fragment
+# Statements of the fragment
 
-Statements of the first-order fragment are safe, by induction on fuel: expression statements,
-`let` and `const` declarations of names in blocks, blocks, `if`, `while`, labels, `break`,
-`continue`, `return` and `throw`, over first-order expressions.
+Expression statements, `let` and `const` declarations of names in blocks, blocks, `if`, `while`,
+labels, `break`, `continue`, `return` and `throw`: each is safe with one more fuel than its parts.
 -/
 
 namespace JS.Types
@@ -33,20 +32,15 @@ theorem StmtOutcome.of_out {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {
     | cont l => obtain ⟨Ψ, hm, hf⟩ := hR; exact ⟨W', Ψ, hst.ext, hst.ok, hm, hf⟩
     | ret v => exact ⟨W', hst.ext, hst.ok, hR.2⟩
 
-/-- Statements of the fragment are safe with every fuel. -/
-theorem fragment_stmt_safe : ∀ k, StmtSafe FragmentStmt k := by
-  intro k
-  induction k using Nat.strongRecOn with
-  | _ k ih =>
-  cases k with
-  | zero => exact stmt_zero _
-  | succ j =>
-  have ihs : ∀ i ≤ j, StmtSafe FragmentStmt i := fun i hi => ih i (by omega)
-  have ihe : ∀ i ≤ j, ExprSafe FragmentExpr i := fun i _ => fragment_safe i
+/-- The induction step for statements: safety at fuel `j + 1` from that of expressions and
+statements with each fuel up to `j`. -/
+theorem fragment_stmt_step {j : Nat} (ihe : ∀ i ≤ j, ExprSafe FragmentExpr i)
+    (ihs : ∀ i ≤ j, StmtSafe FragmentStmt i) : StmtSafe FragmentStmt (j + 1) := by
   intro Γ σ Φ L st Φ' J W s env hfo hd hc ht
   simp only [FragmentStmt] at hfo
   cases hd with
-  | expr hde => exact safe_exprStmt (fragment_safe j) (by simpa [FragmentExpr, Stmt.inFragment] using hfo) hde hc ht
+  | expr hde =>
+    exact safe_exprStmt (ihe j (Nat.le_refl j)) (by simpa [FragmentExpr, Stmt.inFragment] using hfo) hde hc ht
   | funDecl => simp [Stmt.inFragment] at hfo
   | empty => exact safe_empty ht
   | block hsc =>
@@ -57,35 +51,26 @@ theorem fragment_stmt_safe : ∀ k, StmtSafe FragmentStmt k := by
     cases j with
     | zero => simp only [evalLabeled, evalExpr, run_bind, run_throw]; trivial
     | succ i =>
-      exact safe_ite (fragment_safe (i + 1)) (ihs i (by omega)) hfo.1.1 hfo.1.2 hfo.2 hdc hd₁
+      exact safe_ite (ihe (i + 1) (Nat.le_refl _)) (ihs i (by omega)) hfo.1.1 hfo.1.2 hfo.2 hdc hd₁
         hd₂ hc ht
   | ifThen hdc hd₁ =>
     simp only [Stmt.inFragment, Stmt.optInFragment, Bool.and_eq_true] at hfo
     cases j with
     | zero => simp only [evalLabeled, evalExpr, run_bind, run_throw]; trivial
     | succ i =>
-      exact safe_ifThen (fragment_safe (i + 1)) (ihs i (by omega)) hfo.1.1 hfo.1.2 hdc hd₁ hc ht
+      exact safe_ifThen (ihe (i + 1) (Nat.le_refl _)) (ihs i (by omega)) hfo.1.1 hfo.1.2 hdc hd₁ hc ht
   | whileLoop hle hdc hdb hle₁ hle₂ =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
     exact safe_whileStmt ihe ihs hfo.1 hfo.2 hle hdc hdb hle₁ hle₂ hc ht
   | ret hde hsub _ =>
-    exact safe_ret (fragment_safe j) (by simpa [FragmentExpr, Stmt.inFragment] using hfo) hde hsub hc ht
+    exact safe_ret (ihe j (Nat.le_refl j)) (by simpa [FragmentExpr, Stmt.inFragment] using hfo) hde hsub hc ht
   | retUndefined hu _ => exact safe_retUndefined hu ht
   | brk _ _ => exact safe_brk ht
   | cont _ _ => exact safe_cont ht
-  | throw hde _ => exact safe_throw (fragment_safe j) (by simpa [FragmentExpr, Stmt.inFragment] using hfo) hde hc ht
+  | throw hde _ =>
+    exact safe_throw (ihe j (Nat.le_refl j)) (by simpa [FragmentExpr, Stmt.inFragment] using hfo) hde hc ht
   | labeled hdl =>
     exact safe_labeled (ihs j (Nat.le_refl j)) (by simpa [FragmentStmt, Stmt.inFragment] using hfo) hdl hc ht
   | _ => simp [Stmt.inFragment] at hfo
-
-/-- `StatementSafety` for statements of the first-order fragment. -/
-theorem fragment_statementSafety :
-    ∀ Γ σ Φ L st Φ' J W s env, st.inFragment = true → HasStmt Γ (some Φ) L st Φ' J →
-      Γ.WF → σ.map (·.1) = Γ.tvars → Closed σ → Γ.Covers st.summary → StoreOK W s → LibraryOK W s →
-      EnvMatches W s env Γ σ (some Φ) → FragmentClosures s →
-      ∀ k, StmtOutcome W env Γ σ Φ' J (Φ.weaken Γ st.summary) ((evalLabeled k env L st).run s) := by
-  intro Γ σ Φ L st Φ' J W s env hfo hd hwf hσ hcl hc hs hl he hfc k
-  have ht : Typed W s env Γ σ Φ := ⟨hσ, hs, hl, he, hcl, hfc, hwf⟩
-  exact StmtOutcome.of_out ht (fragment_stmt_safe k hfo hd hc ht)
 
 end JS.Types

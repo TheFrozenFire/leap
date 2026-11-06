@@ -33,21 +33,38 @@ theorem lexicalNames_single_nil {st : Stmt} (h : st.inFragment = true) (hd : ∀
     lexicalNames [st] = [] := by
   cases st <;> simp_all [lexicalNames, Stmt.inFragment]
 
-theorem names_ident {ds : List (Pattern × Option Expr)}
-    (h : ds.all (fun d => d.1.isIdent && d.2.all Expr.inFragment) = true) :
-    ds.flatMap (·.1.boundNames) = declNames ds := by
-  induction ds with
-  | nil => rfl
-  | cons d ds ih =>
-    rcases d with ⟨p, e⟩
-    simp only [List.all_cons, Bool.and_eq_true] at h
-    obtain ⟨⟨hp, _⟩, hrest⟩ := h
+theorem declsInFragment_cons {p : Pattern} {e : Option Expr} {ds : List (Pattern × Option Expr)}
+    (h : Stmt.declsInFragment ((p, e) :: ds) = true) :
+    p.isIdent = true ∧ (∀ e', e = some e' → e'.inFragment = true ∧ e'.unnamed = true) ∧
+      Stmt.declsInFragment ds = true := by
+  cases e with
+  | none =>
+    simp only [Stmt.declsInFragment, Bool.and_eq_true] at h
+    exact ⟨h.1, fun _ h' => (by cases h'), h.2⟩
+  | some e =>
+    simp only [Stmt.declsInFragment, Bool.and_eq_true] at h
+    exact ⟨h.1.1.1, fun _ h' => (by cases h'; exact ⟨h.1.1.2, h.1.2⟩), h.2⟩
+
+theorem declsInFragment_declFO : ∀ {ds : List (Pattern × Option Expr)},
+    Stmt.declsInFragment ds = true → ∀ d ∈ ds, DeclFO d
+  | [], _, _, hd => by cases hd
+  | (p, e) :: ds, h, d, hd => by
+    obtain ⟨hp, he, hrest⟩ := declsInFragment_cons h
+    rcases List.mem_cons.mp hd with rfl | hd
+    · cases p <;> simp at hp
+      exact ⟨_, rfl, he⟩
+    · exact declsInFragment_declFO hrest d hd
+
+theorem names_ident : ∀ {ds : List (Pattern × Option Expr)}, Stmt.declsInFragment ds = true →
+    ds.flatMap (·.1.boundNames) = declNames ds
+  | [], _ => rfl
+  | (p, e) :: ds, h => by
+    obtain ⟨hp, _, hrest⟩ := declsInFragment_cons h
     cases p <;> simp at hp
-    simp [declNames, Pattern.listNames, Pattern.boundNames, Pattern.names, ih hrest] at *
+    simp [declNames, Pattern.listNames, Pattern.boundNames, Pattern.names, names_ident hrest] at *
 
 theorem lexNames_cons_decl {kind : DeclKind} {ds : List (Pattern × Option Expr)} {ss : List Stmt}
-    (hk : kind = .let ∨ kind = .const)
-    (h : ds.all (fun d => d.1.isIdent && d.2.all Expr.inFragment) = true) :
+    (hk : kind = .let ∨ kind = .const) (h : Stmt.declsInFragment ds = true) :
     lexNames (.decl kind ds :: ss) = declNames ds ++ lexNames ss := by
   rcases hk with rfl | rfl <;>
     simp [lexNames, lexicalNames, names_ident h, List.map_append, List.flatMap_cons, Function.comp_def]
@@ -145,7 +162,7 @@ theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc
             (hdecl.preserve hst.preserves) (ht.next hst hf)
       | decl hk hds hrest =>
         rename_i kind ds Φ₁
-        have hfod : ds.all (fun d => d.1.isIdent && d.2.all Expr.inFragment) = true := by
+        have hfod : Stmt.declsInFragment ds = true := by
           rcases hk with rfl | rfl <;> simpa [Stmt.inFragment] using hfo.1
         rw [lexNames_cons_decl hk hfod] at hdecl ⊢
         have hkv : kind ≠ .var := by rcases hk with rfl | rfl <;> simp
@@ -159,14 +176,7 @@ theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc
             | zero => simp only [evalLabeled, run_throw]; trivial
             | succ n =>
               rw [evalLabeled_decl]
-              have hdfo : ∀ d ∈ ds, DeclFO d := by
-                intro d hd'
-                have := List.all_eq_true.mp hfod d hd'
-                simp only [Bool.and_eq_true] at this
-                obtain ⟨hp, he⟩ := this
-                rcases d with ⟨p, e⟩
-                cases p <;> simp at hp
-                exact ⟨_, rfl, fun e' he' => by simp_all⟩
+              have hdfo : ∀ d ∈ ds, DeclFO d := declsInFragment_declFO hfod
               simp only [Stmt.summary] at hc ⊢
               refine (Out.bind (sm₂ := {}) ht.store ht.env
                 ((safe_decls ihe hkv (by omega) hdfo hds hc.left (hdecl.sub fun _ h => List.mem_append_left _ h)

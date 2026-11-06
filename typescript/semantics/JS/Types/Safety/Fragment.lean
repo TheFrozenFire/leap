@@ -1,11 +1,12 @@
-import JS.Types.Safety.Assign
+import JS.Types.Safety.CallExpr
 
 /-!
-# First-order expressions
+# Expressions of the fragment
 
-Expressions without calls, allocation or functions: literals, variables, `this`, the operators
-and tests, conditionals and logical operators, property reads, and assignments and updates of
-variables. Their safety holds at every fuel.
+Literals, variables, `this`, the operators and tests, conditionals and logical operators, property
+reads, assignments and updates of variables, anonymous function literals, and calls of variables.
+The safety of an expression at one more fuel follows from that of expressions with each fuel up
+to it and from that of calls with as much fuel.
 -/
 
 
@@ -13,11 +14,22 @@ namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_bind_error run_pure run_throw)
 
-/-- First-order expressions. -/
+/-- Expressions of the fragment. -/
 def FragmentExpr (e : Expr) : Prop := e.inFragment = true
 
-theorem Expr.inFragment_unnamed {e : Expr} (h : e.inFragment = true) : e.unnamed = true := by
-  cases e <;> simp_all [Expr.inFragment, Expr.unnamed]
+theorem ArrayElem.exprsInFragment_mem {args : List ArrayElem} (h : ArrayElem.exprsInFragment args = true) :
+    ∀ el ∈ args, ∃ e, el = .expr e ∧ FragmentExpr e := by
+  induction args with
+  | nil => intro el hel; cases hel
+  | cons a args ih =>
+    intro el hel
+    cases a with
+    | expr e =>
+      simp only [ArrayElem.exprsInFragment, Bool.and_eq_true] at h
+      rcases List.mem_cons.mp hel with rfl | hel
+      · exact ⟨e, rfl, h.1⟩
+      · exact ih h.2 el hel
+    | _ => simp [ArrayElem.exprsInFragment] at h
 
 /-- The place an identifier target denotes: its variable. -/
 theorem HasPlace.ident_inv {Γ : Ctx} {Φ : Flow} {x : String} {pl : Place} {r w : Ty} {Φ₁ : Fl}
@@ -28,9 +40,10 @@ theorem HasPlace.ident_inv {Γ : Ctx} {Φ : Flow} {x : String} {pl : Place} {r w
   | var hx hm _ hr => exact ⟨_, hx, hm, hr, rfl, rfl, rfl⟩
 
 set_option maxHeartbeats 8000000 in
-/-- The induction step for first-order expressions: safety at fuel `k + 1` from safety at every
-smaller fuel, by recursion over the derivation for subsumption. -/
-theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) {Γ : Ctx} {Φ' : Fl}
+/-- The induction step for expressions: safety at fuel `k + 1` from safety at every smaller fuel and
+that of calls with fuel `k`, by recursion over the derivation for subsumption. -/
+theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hcall : CallSafe k)
+    {Γ : Ctx} {Φ' : Fl}
     {e : Expr} {τ : Ty} {Φt Φf : Fl} (hd : HasType Γ Φ' e τ Φt Φf) :
     ∀ (Φ : Flow) (σ : List (String × Ty)) (W : StoreTy) (s : State) (env : EnvLoc), some Φ = Φ' →
       FragmentExpr e → Γ.Covers e.summary → Typed W s env Γ σ Φ →
@@ -125,7 +138,8 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) {Γ 
         rw [run_bind, run_throw]; trivial
       | succ k =>
         have ihk' : ExprSafe FragmentExpr k := ih k (Nat.le_succ k)
-        exact safe_assign_var ihk' hx hmut hfo (Expr.inFragment_unnamed hfo) hdv hsub hc ht
+        simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+        exact safe_assign_var ihk' hx hmut hfo.1 hfo.2 hdv hsub hc ht
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case assignOp =>
     intro Γ Φ target pl r w Φ₁ v s t f op τ hpl hdv hop hsub _ _ _ Φ₀ σ W st env hΦ hfo hc ht
@@ -138,7 +152,8 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) {Γ 
         simp only [evalExpr, evalRef]
         rw [run_bind, run_throw]; trivial
       | succ k =>
-        exact safe_assignOp_var ihk hx hmut hr hfo hdv hop hsub hc ht
+        simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+        exact safe_assignOp_var ihk hx hmut hr hfo.1 hdv hop hsub hc ht
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case update =>
     intro Γ Φ target pl r w Φ₁ n incr pre hpl hr hn hsub _ _ Φ₀ σ W st env hΦ hfo hc ht
@@ -153,6 +168,24 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) {Γ 
       | succ k =>
         exact safe_update_var hx hmut hτ hr hn hsub ht
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
+  case function =>
+    intro f Γ F Φ _ _ hwF hf _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
+    rcases f with ⟨nm, ps, r, b, kd⟩
+    cases nm with
+    | none =>
+      simp only [FragmentExpr, Expr.inFragment] at hfo
+      exact safe_function hfo hwF hf hc ht
+    | some _ => simp [FragmentExpr, Expr.inFragment] at hfo
+  case call =>
+    intro callee tps recv ps rest res targs args Φa Γ Φ ct cf _ hdf hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
+      hΦ hfo hc ht
+    cases hΦ
+    cases callee with
+    | ident x =>
+      simp only [FragmentExpr, Expr.inFragment] at hfo
+      exact safe_call_ident ih hcall (by simp [FragmentExpr, Expr.inFragment])
+        (ArrayElem.exprsInFragment_mem hfo) hdf hlen hwf hav hr ha hc ht
+    | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   all_goals intros
   all_goals first
     | trivial
@@ -161,34 +194,3 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) {Γ 
 
 end JS.Types
 
-namespace JS.Types
-
-open JS.Logic (run)
-
-/-- First-order expressions are safe at every fuel. -/
-theorem fragment_safe_le : ∀ k, ∀ j ≤ k, ExprSafe FragmentExpr j
-  | 0, j, hj => by
-    rw [Nat.le_zero.mp hj]
-    exact expr_zero _
-  | k + 1, j, hj => by
-    rcases Nat.lt_or_eq_of_le hj with hj | rfl
-    · exact fragment_safe_le k j (Nat.le_of_lt_succ hj)
-    · exact fun hfo hd hc ht =>
-        fragment_step (fragment_safe_le k) hd _ _ _ _ _ rfl hfo hc ht
-
-theorem fragment_safe (k : Nat) : ExprSafe FragmentExpr k :=
-  fragment_safe_le k k (Nat.le_refl k)
-
-/-- `ExpressionSafety` for first-order expressions: literals, variables, `this`, operators and
-tests, conditionals and logical operators, property reads, and assignments and updates of
-variables. -/
-theorem fragment_expressionSafety :
-    ∀ Γ σ Φ e τ Φt Φf W s env, e.inFragment = true → HasType Γ (some Φ) e τ Φt Φf →
-      Γ.WF → σ.map (·.1) = Γ.tvars → Closed σ → Γ.Covers e.summary → StoreOK W s → LibraryOK W s →
-      EnvMatches W s env Γ σ (some Φ) → FragmentClosures s →
-      ∀ k, ExprOutcome W env Γ σ τ Φt Φf (Φ.weaken Γ e.summary) ((evalExpr k env e).run s) := by
-  intro Γ σ Φ e τ Φt Φf W s env hfo hd hwf hσ hcl hc hs hl he hfc k
-  have ht : Typed W s env Γ σ Φ := ⟨hσ, hs, hl, he, hcl, hfc, hwf⟩
-  exact ExprOutcome.of_out ht (fragment_safe k hfo hd hc ht)
-
-end JS.Types

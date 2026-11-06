@@ -14,6 +14,11 @@ namespace JS
   | .ident _ => true
   | _ => false
 
+/-- A value that `evalNamed` evaluates as an expression. -/
+def Expr.unnamed : Expr → Bool
+  | .function (.mk none _ _ _ _) | .class none _ => false
+  | _ => true
+
 mutual
 
 /-- An expression of the fragment. -/
@@ -22,9 +27,17 @@ def Expr.inFragment : Expr → Bool
   | .unary _ e | .member e _ => e.inFragment
   | .binary _ a b | .logical _ a b | .seq a b => a.inFragment && b.inFragment
   | .cond a b c => a.inFragment && b.inFragment && c.inFragment
-  | .assign _ (.ident _) v => v.inFragment
+  | .assign _ (.ident _) v => v.inFragment && v.unnamed
   | .update _ _ (.ident _) => true
+  | .function (.mk none ps r b k) => Function.inFragment (.mk none ps r b k)
+  | .call (.ident _) args => ArrayElem.exprsInFragment args
   | _ => false
+
+/-- Elements of the fragment: expressions. -/
+def ArrayElem.exprsInFragment : List ArrayElem → Bool
+  | [] => true
+  | .expr e :: es => e.inFragment && ArrayElem.exprsInFragment es
+  | _ :: _ => false
 
 /-- A function of the fragment: an ordinary or arrow function with named parameters and no rest
 parameter. -/
@@ -36,7 +49,7 @@ def Function.inFragment : Function → Bool
 /-- A statement of the fragment. -/
 def Stmt.inFragment : Stmt → Bool
   | .expr e | .throw e => e.inFragment
-  | .decl .let ds | .decl .const ds => ds.all fun d => d.1.isIdent && d.2.all Expr.inFragment
+  | .decl .let ds | .decl .const ds => Stmt.declsInFragment ds
   | .empty | .break _ | .continue _ | .return none => true
   | .return (some e) => e.inFragment
   | .block body => Stmt.listInFragment body
@@ -44,6 +57,13 @@ def Stmt.inFragment : Stmt → Bool
   | .while c b => c.inFragment && b.inFragment
   | .labeled _ b => b.inFragment
   | _ => false
+
+/-- Declarators of the fragment: names, initialized by expressions of the fragment that are not
+anonymous functions. -/
+def Stmt.declsInFragment : List (Pattern × Option Expr) → Bool
+  | [] => true
+  | (p, none) :: ds => p.isIdent && Stmt.declsInFragment ds
+  | (p, some e) :: ds => p.isIdent && e.inFragment && e.unnamed && Stmt.declsInFragment ds
 
 def Stmt.listInFragment : List Stmt → Bool
   | [] => true

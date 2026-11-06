@@ -285,3 +285,29 @@ theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
 end make
 
 end JS.Types
+
+namespace JS.Types
+
+open JS.Logic (run)
+
+/-- An anonymous function literal of the fragment evaluates to a closure of its type. -/
+theorem safe_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx}
+    {σ : List (String × Ty)} {Φ : Flow} {ps : List Pattern} {r : Option Pattern} {b : List Stmt}
+    {kd : FunctionKind} {F : Ty} (hfrag : (Function.mk none ps r b kd).inFragment = true)
+    (hwF : Γ.wf F = true) (hf : HasFunction Γ (.mk none ps r b kd) F)
+    (hc : Γ.Covers (Expr.function (.mk none ps r b kd)).summary) (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.function (.mk none ps r b kd)).summary []
+      (ExprR env Γ σ F (some (Φ.capture (Function.mk none ps r b kd).summary.closure.inner))
+        (some (Φ.capture (Function.mk none ps r b kd).summary.closure.inner)))
+      (run (evalExpr (k + 1) env (.function (.mk none ps r b kd))) s) := by
+  have heval : evalExpr (k + 1) env (.function (.mk none ps r b kd)) =
+      makeClosure (.mk none ps r b kd) env (Function.nameOr (.mk none ps r b kd) (JSString.ofString "")) := by
+    simp only [evalExpr, makeFunctionExpression]
+  rw [heval]
+  simp only [Expr.summary] at hc ⊢
+  refine (makeClosure_out ht hfrag hf hwF hc).mono (fun _ h => h) (fun h => h) (fun _ h => h)
+    (fun W' v s' _ ⟨hv, hty, hfl⟩ => ⟨hv, hty, ?_⟩)
+  simp only [ite_self]
+  exact FlowOK.congr hfl rfl rfl
+
+end JS.Types

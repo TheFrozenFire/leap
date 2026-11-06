@@ -109,7 +109,7 @@ theorem bindPattern_ident {k : Nat} {x : String} {v : Value} :
 
 /-- A declaration of the first-order fragment: a name, with a first-order initializer. -/
 def DeclFO (d : Pattern × Option Expr) : Prop :=
-  ∃ x, d.1 = .ident x ∧ ∀ e, d.2 = some e → e.inFragment = true
+  ∃ x, d.1 = .ident x ∧ ∀ e, d.2 = some e → e.inFragment = true ∧ e.unnamed = true
 
 theorem declSummaries_cons (p : Pattern) (e : Option Expr) (ds : List (Pattern × Option Expr)) :
     Stmt.declSummaries ((p, e) :: ds) = p.summary ++ Expr.optSummary e ++ Stmt.declSummaries ds := by
@@ -166,8 +166,8 @@ theorem safe_decls {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) {kind 
           simp only [evalDecls, hmode, evalNamed]
           simp only [run_bind, run_throw]; trivial
         | succ n =>
-          have hfoe : e.inFragment = true := he e rfl
-          simp only [evalDecls, hmode, Pattern.name, evalNamed_unnamed (Expr.inFragment_unnamed hfoe),
+          have hfoe : e.inFragment = true := (he e rfl).1
+          simp only [evalDecls, hmode, Pattern.name, evalNamed_unnamed (he e rfl).2,
             bindPattern_ident]
           have ihn : ExprSafe FragmentExpr n := ihe n (by omega)
           have hce : Γ.Covers e.summary := by simpa [Expr.optSummary] using hc.left.right

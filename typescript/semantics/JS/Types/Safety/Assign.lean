@@ -108,11 +108,6 @@ theorem putRef_binding {k : Nat} {x : String} {v : Value} :
     putRef (k + 1) env (.binding x) v = setBinding env x v := by
   simp only [putRef]
 
-/-- A value that `evalNamed` evaluates as an expression. -/
-def _root_.JS.Expr.unnamed : Expr → Bool
-  | .function (.mk none _ _ _ _) | .class none _ => false
-  | _ => true
-
 theorem evalNamed_unnamed {k : Nat} {e : Expr} {name : JSString} (h : e.unnamed = true) :
     evalNamed (k + 1) env e name = evalExpr k env e := by
   unfold evalNamed

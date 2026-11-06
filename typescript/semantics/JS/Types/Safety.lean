@@ -10,3 +10,4 @@ import JS.Types.Safety.Decls
 import JS.Types.Safety.Scope
 import JS.Types.Safety.Loop
 import JS.Types.Safety.Statements
+import JS.Types.Safety.Fuel
