@@ -131,7 +131,7 @@ impl Meta {
         if let Some(c) = self.synth.cache.get(&key).cloned() {
             return self.use_cached(ty, c);
         }
-        let xk = if self.xcache_on { self.xkey(key_ty, &key.0) } else { None };
+        let xk = self.xkey(key_ty, &key.0);
         if let Some(k) = &xk
             && let Some(c) = self.xcache_get(k)
         {

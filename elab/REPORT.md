@@ -56,6 +56,7 @@ Elaboration does what Lean does, so instructions are saved by doing each step wi
 - Instance search builds a candidate's value, with fresh universe metavariables, only when it tries the candidate; instance telescopes substitute universe parameters and bound variables in one linear pass; returning to a search state undoes and replays only the snapshot levels that differ from the current state.
 - Lean's quick predicates (`isProofQuick`, `isPropQuick`) avoid type inference in proof irrelevance checks.
 - `build.sh` compiles with profile guidance from the declarations 5, 15, 25, … of the corpus; on declarations outside that tenth it saves about a sixth of the instructions.
+- Instance answers are shared across declarations: a problem is keyed by its goal and local instances with free variables and metavariables numbered by first occurrence, the types and values of those variables, the scoped and local instances in scope, the options and the `synthPending` depth, and its answer is reused unless it mentions metavariables or the declaration being elaborated is an instance. On the term-mode Mathlib corpus this is a quarter of all instructions, nearly all of it reuse between declarations of the same module.
 
 ### Gate
 

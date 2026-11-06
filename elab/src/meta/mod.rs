@@ -222,7 +222,6 @@ pub struct Meta {
     pub dirty_l: Vec<u32>,
     /// Instance answers shared across declarations.
     pub xcache: xcache::XCache,
-    pub xcache_on: bool,
 }
 
 impl Meta {
@@ -281,7 +280,6 @@ impl Meta {
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
-            xcache_on: std::env::var_os("LEAP_XCACHE").is_some(),
         };
         m.st.lv.checkpoint();
         m.st.ex.set_checkpoint();

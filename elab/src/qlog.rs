@@ -825,6 +825,8 @@ pub struct Reuse {
     pub repeated: [(u64, u64); 7],
     memo: FxHashMap<Expr, u64>,
     decl: u64,
+    /// When given, the module of each declaration: only reuse within a module counts.
+    pub modules: Option<Vec<u64>>,
 }
 
 const REUSE_ROWS: [&str; 7] = [
@@ -921,6 +923,10 @@ fn level_canon(m: &Meta, l: Level) -> u64 {
 
 impl Reuse {
     fn count(&mut self, row: usize, key: (u8, u64, u64), instr: u64, decl: u64) {
+        let key = match &self.modules {
+            Some(ms) => (key.0, mix(key.1, ms[decl as usize]), key.2),
+            None => key,
+        };
         self.closed[row].0 += 1;
         self.closed[row].1 += instr;
         match self.seen.get(&key) {
