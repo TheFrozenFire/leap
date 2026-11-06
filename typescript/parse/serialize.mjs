@@ -24,7 +24,7 @@ function serializeAt(value, depth) {
     return '[' + elems.join(',') + ']';
   }
   if (typeof value === 'function') return 'function';
-  if (value instanceof Error) return 'error:' + serializeAt(Object.hasOwn(value, 'message') ? value.message : undefined, depth - 1);
+  if (value instanceof Error) return 'error:' + serializeAt(value.name, depth - 1);
   if (typeof value === 'object') return '{' + Object.keys(value).map(k => serializeString(k) + ':' + serializeAt(value[k], depth - 1)).join(',') + '}';
   throw new Error(`unsupported serialization type: ${typeof value}`);
 }
