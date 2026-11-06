@@ -13,10 +13,13 @@ mathlib=$(cd "$1" && pwd)
 files=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 mkdir -p "$3/extract"
 out=$(cd "$3" && pwd)
-toolchain=$(dirname "$(dirname "$(cd "$mathlib" && elan which lean)")")
-cc -O2 -shared -fPIC -I"$toolchain/include" -o "$out/libinstructions.so" "$here/instructions.c"
-run() { (cd "$mathlib" && lake env lean --load-dynlib="$out/libinstructions.so" --run "$here/TermElab.lean" "$@"); }
-export -f run; export mathlib out here
+lean=$(cd "$mathlib" && elan which lean)
+cc -O2 -shared -fPIC -I"$(dirname "$(dirname "$lean")")/include" -o "$out/libinstructions.so" "$here/instructions.c"
+export LEAN_PATH=$(cd "$mathlib" && lake env printenv LEAN_PATH)
+# Mathlib's lakefile options that affect elaboration.
+run() { (cd "$mathlib" && "$lean" --load-dynlib="$out/libinstructions.so" --run "$here/TermElab.lean" \
+  -DmaxSynthPendingDepth=3 -DautoImplicit=false "$@"); }
+export -f run; export mathlib out here lean
 
 xargs -P8 -I{} bash -c 'f={}; m=${f%.lean}; m=${m//\//.}; run extract "$m" "$mathlib/$f" "$out/extract/$m.jsonl" 2>"$out/extract/$m.err" || echo "extract failed: $f"' < "$files"
 
@@ -26,7 +29,8 @@ out = sys.argv[1]
 by_file = collections.defaultdict(list)
 for path in sorted(glob.glob(f'{out}/extract/*.jsonl')):
     for line in open(path):
-        by_file[path].append(line)
+        if not json.loads(line)['tactics']:
+            by_file[path].append(line)
 rng = random.Random(20261106)
 lines = []
 for path in sorted(by_file):
@@ -38,7 +42,7 @@ open(f'{out}/sample.jsonl', 'w').writelines(lines[:1000])
 print(f'{sum(map(len, by_file.values()))} term-mode declarations in {len(by_file)} files; sampled {min(1000, len(lines))}')
 EOF
 
-run replay "$out/sample.jsonl" "$out/replay.jsonl"
+run replay "$out/sample.jsonl" "$out/replay.jsonl" Mathlib
 
 python3 - "$out" <<'EOF'
 import json, sys, collections
