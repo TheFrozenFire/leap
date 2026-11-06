@@ -1,5 +1,15 @@
 import JS.Logic.Basic
 import JS.Logic.State
 import JS.Logic.Env
+import JS.Logic.Object
+import JS.Logic.Array
+import JS.Logic.Iterator
+import JS.Logic.Expr
+import JS.Logic.Stmt
+import JS.Logic.World
+import JS.Logic.Methods
+import JS.Logic.Frame
+import JS.Logic.Module
+import JS.Logic.Initial
 import JS.Logic.Fuel
 import JS.Logic.Certified

@@ -192,6 +192,21 @@ theorem run_getBinding {v : Value} (h : lookupBinding s env x = some (l, b))
   obtain ⟨r, hr, hb⟩ := lookupBinding_record h
   simp [getBinding, run_bind, run_resolve h, run_getEnv hr, hb, hv]
 
+theorem lookupVar_here {r : EnvRec} (he : s.env? env = some r) (hb : r.vars.lookup x = some b) :
+    lookupVar s env x = b.value := by
+  simp [lookupVar, lookupBinding_here he hb]
+
+theorem lookupVar_of_env {r : EnvRec} (he : s.env? env = some r) (hb : (r.vars.lookup x).isSome) :
+    lookupVar s env x = (r.vars.lookup x).bind (·.value) := by
+  cases h : r.vars.lookup x with
+  | none => simp [h] at hb
+  | some b => rw [lookupVar_here he h]; rfl
+
+theorem lookupVar_outer {r : EnvRec} {o : EnvLoc} (he : s.env? env = some r)
+    (hb : r.vars.lookup x = none) (hu : r.unmodelled.contains x = false) (ho : r.outer = some o)
+    (hlt : o < env) : lookupVar s env x = lookupVar s o x := by
+  simp [lookupVar, lookupBinding_outer he hb hu ho hlt]
+
 theorem run_getBinding_of_lookupVar {v : Value} (h : lookupVar s env x = some v) :
     run (getBinding env x) s = (.ok v, s) := by
   simp only [lookupVar, Option.bind_eq_some_iff] at h
