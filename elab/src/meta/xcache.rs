@@ -21,6 +21,7 @@ use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 #[derive(Default)]
 pub struct XCache {
@@ -29,6 +30,10 @@ pub struct XCache {
     hidden_inst: Option<(Name, bool)>,
     /// The instances' names and all their prefixes.
     inst_prefixes: Option<rustc_hash::FxHashSet<Name>>,
+    /// The serialized local instances of the contexts met in this declaration (see `xkey`).
+    inst_blocks: FxHashMap<Vec<u32>, Rc<InstBlock>>,
+    /// The declaration `inst_blocks` belong to, by its set of looked-up constants.
+    blocks_of: super::Found,
     /// The namespaces that have scoped instances.
     scoped: Option<rustc_hash::FxHashSet<Name>>,
     pub hits: u64,
@@ -36,6 +41,8 @@ pub struct XCache {
     /// Answers not read because the declaration that found them looked up the hidden target.
     pub refused: u64,
 }
+
+type InstBlock = (Vec<u32>, Vec<(bool, u32)>, Vec<u32>);
 
 #[derive(Clone)]
 struct XAnswer {
@@ -82,37 +89,30 @@ impl Meta {
         if !self.xcache_usable() {
             return None;
         }
-        let mut toks = Vec::with_capacity(64);
-        let mut vars: Vec<(bool, u32)> = insts.iter().map(|&x| (true, x)).collect();
-        let mut lvars: Vec<u32> = Vec::new();
-        self.ser(key_ty, &mut toks, &mut vars, &mut lvars)?;
-        let mut k = 0;
-        while k < vars.len() {
-            let (fv, i) = vars[k];
-            toks.push(u32::MAX);
-            if fv {
-                let d = &self.fvars[i as usize];
-                let (ty, val, bi) = (d.ty, d.val, d.bi);
-                let ty = self.instantiate_mvars(ty);
-                let val = val.map(|v| self.instantiate_mvars(v));
-                toks.push(bi_code(bi));
-                self.ser(ty, &mut toks, &mut vars, &mut lvars)?;
-                if let Some(v) = val {
-                    self.ser(v, &mut toks, &mut vars, &mut lvars)?;
-                }
-            } else {
-                let d = &self.mvars[i as usize];
-                let (ty, kind, depth) = (d.ty, d.kind, d.depth);
-                let ty = self.instantiate_mvars(ty);
-                toks.push(kind as u32);
-                toks.push(self.depth.saturating_sub(depth));
-                if self.assignment(i).is_some() || self.dassign.contains_key(&i) {
-                    return None;
-                }
-                self.ser(ty, &mut toks, &mut vars, &mut lvars)?;
-            }
-            k += 1;
+        // The local instances and the variables they mention, the same for every problem in this context, then
+        // the goal and the variables it adds.
+        if !Rc::ptr_eq(&self.xcache.blocks_of, &self.found) {
+            self.xcache.inst_blocks.clear();
+            self.xcache.blocks_of = self.found.clone();
         }
+        let (mut toks, mut vars, mut lvars) = match self.xcache.inst_blocks.get(insts) {
+            Some(b) => (b.0.clone(), b.1.clone(), b.2.clone()),
+            None => {
+                let mut toks = Vec::with_capacity(64);
+                let mut vars: Vec<(bool, u32)> = insts.iter().map(|&x| (true, x)).collect();
+                let mut lvars: Vec<u32> = Vec::new();
+                self.ser_vars(0, &mut toks, &mut vars, &mut lvars)?;
+                // Types with metavariables may change; others are fixed for the declaration.
+                if lvars.is_empty() && vars.iter().all(|v| v.0) {
+                    self.xcache.inst_blocks.insert(insts.to_vec(), Rc::new((toks.clone(), vars.clone(), lvars.clone())));
+                }
+                (toks, vars, lvars)
+            }
+        };
+        toks.push(u32::MAX - 2);
+        let from = vars.len();
+        self.ser(key_ty, &mut toks, &mut vars, &mut lvars)?;
+        self.ser_vars(from, &mut toks, &mut vars, &mut lvars)?;
         toks.push(u32::MAX);
         for &u in &lvars {
             toks.push(self.depth.saturating_sub(self.lmvars[u as usize].depth));
@@ -135,6 +135,39 @@ impl Meta {
             toks.extend(ns.iter().map(|n| n.0));
         }
         Some(XKey { toks, vars, lvars })
+    }
+
+    /// The types (and values, kinds and depths) of the variables from `vars[from]` on, adding the variables
+    /// they mention.
+    fn ser_vars(&mut self, from: usize, toks: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>) -> Option<()> {
+        let mut k = from;
+        while k < vars.len() {
+            let (fv, i) = vars[k];
+            toks.push(u32::MAX);
+            if fv {
+                let d = &self.fvars[i as usize];
+                let (ty, val, bi) = (d.ty, d.val, d.bi);
+                let ty = self.instantiate_mvars(ty);
+                let val = val.map(|v| self.instantiate_mvars(v));
+                toks.push(bi_code(bi));
+                self.ser(ty, toks, vars, lvars)?;
+                if let Some(v) = val {
+                    self.ser(v, toks, vars, lvars)?;
+                }
+            } else {
+                let d = &self.mvars[i as usize];
+                let (ty, kind, depth) = (d.ty, d.kind, d.depth);
+                let ty = self.instantiate_mvars(ty);
+                toks.push(kind as u32);
+                toks.push(self.depth.saturating_sub(depth));
+                if self.assignment(i).is_some() || self.dassign.contains_key(&i) {
+                    return None;
+                }
+                self.ser(ty, toks, vars, lvars)?;
+            }
+            k += 1;
+        }
+        Some(())
     }
 
     pub(crate) fn xcache_get(&mut self, k: &XKey) -> Option<Option<Cached>> {
