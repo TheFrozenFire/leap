@@ -9,6 +9,10 @@ import JS.Builtins.Boolean
 import JS.Builtins.Math
 import JS.Builtins.JSON
 import JS.Builtins.Global
+import JS.Builtins.Iterator
+import JS.Builtins.Symbol
+import JS.Builtins.Map
+import JS.Builtins.Set
 
 /-!
 # The built-in functions of the realm
@@ -30,7 +34,11 @@ def builtins : List Builtin :=
   Builtins.Boolean.builtins ++
   Builtins.Math.builtins ++
   Builtins.JSON.builtins ++
-  Builtins.Global.builtins
+  Builtins.Global.builtins ++
+  Builtins.Iterator.builtins ++
+  Builtins.Symbol.builtins ++
+  Builtins.Map.builtins ++
+  Builtins.Set.builtins
 
 def findBuiltin (name : String) : Option Builtin := builtins.find? (·.name = name)
 
@@ -47,5 +55,9 @@ def installBuiltins (global : EnvLoc) : M Unit := do
   Builtins.Math.install global
   Builtins.JSON.install global
   Builtins.Global.install global
+  Builtins.Iterator.install global
+  Builtins.Symbol.install global
+  Builtins.Map.install global
+  Builtins.Set.install global
 
 end JS

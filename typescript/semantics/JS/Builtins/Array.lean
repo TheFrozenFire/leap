@@ -1,4 +1,4 @@
-import JS.Builtins.Object
+import JS.Builtins.Iterator
 
 namespace JS.Builtins.Array
 
@@ -34,12 +34,28 @@ def isArrayConstructor (v : Value) : M Bool := do
   let .object l := v | return false
   pure <| match (← getObj l).kind with | .builtin "Array" => true | _ => false
 
-/-- ArraySpeciesCreate (§7.3.22), without custom @@species constructors. -/
+/-- IsConstructor (§7.2.4) of the built-in and ECMAScript function objects Array built-ins
+construct with. -/
+def isConstructorValue (v : Value) : M Bool := do
+  let .object l := v | return false
+  match (← getObj l).kind with
+  | .closure c => pure (c.kind matches .normal | .classConstructor ..)
+  | .builtin name => pure (["Object", "Error", "TypeError", "RangeError", "ReferenceError",
+      "SyntaxError", "String", "Number", "Boolean", "Function", "Array", "Map", "Set",
+      "Symbol"].contains name)
+  | _ => pure false
+
+/-- ArraySpeciesCreate (§10.4.2.3). Construct of a species constructor other than %Array%, which
+is ArrayCreate, is not in the subset. -/
 def speciesCreate (call : CallFn) (o len : Nat) : M Loc := do
-  if ← isArrayValue (.object o) then
-    let c ← getProp call o (ofString "constructor")
-    unless c == .undefined || (← isArrayConstructor c) do
-      unsupported "a non-intrinsic Array species constructor"
+  unless ← isArrayValue (.object o) do return ← arrayCreate len
+  let mut c ← getProp call o (ofString "constructor")
+  if let .object cl := c then
+    c ← getProp call cl (.ofWellKnown .species)
+    if c matches .null then c := .undefined
+  if c matches .undefined then return ← arrayCreate len
+  unless ← isConstructorValue c do throwError .type "Species is not a constructor"
+  unless ← isArrayConstructor c do unsupported "a non-intrinsic Array species constructor"
   arrayCreate len
 
 /-- ToIntegerOrInfinity (§7.1.5), clamped to a finite interval. -/
@@ -80,19 +96,11 @@ def create (proto : Loc) (call : CallFn) (args : List Value) : M Value := do
 /-- Array.isArray (§23.1.2.2). -/
 def isArray : Native := fun _ _ args => do pure (.bool (← isArrayValue (arg args 0)))
 
-/-- IsConstructor (§7.2.4) for deciding whether Array.from/of require custom construction. -/
+/-- IsConstructor (§7.2.4) for deciding whether Array.from/of construct with the `this` value:
+Construct of %Array% is ArrayCreate, and other constructors are not in the subset. -/
 def checkConstructor (this : Value) : M Unit := do
   if ← isArrayConstructor this then return
-  if let .object l := this then
-    match (← getObj l).kind with
-    | .closure c =>
-      unless c.kind matches .arrow | .method do
-        unsupported "custom construction in Array.from or Array.of"
-    | .builtin name =>
-      if ["Object", "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError",
-          "String", "Number", "Boolean", "Function"].contains name then
-        unsupported "custom construction in Array.from or Array.of"
-    | _ => pure ()
+  if ← isConstructorValue this then unsupported "custom construction in Array.from or Array.of"
 
 /-- Array.of (§23.1.2.3). -/
 def of : Native := fun call this args => do
@@ -102,53 +110,36 @@ def of : Native := fun call this args => do
   setLength call a args.length
   pure (.object a)
 
-/-- Array.from (§23.1.2.1), with intrinsic array and string iterators and array-like objects. -/
-partial def fromArray : Native := fun call this args => do
+/-- Array.from (§23.1.2.1). -/
+def fromArray : Native := fun call this args => do
   let items := arg args 0
   let mapper := arg args 1
   let mapping := mapper != .undefined
   if mapping then
     unless ← isCallable mapper do throwError .type "Array.from mapper is not callable"
-  let source ← toObject items
-  let iterator ← intrinsicIteratorKind call items
-  let iterable := iterator != .absent
-  checkConstructor this
-  if iterable then
+  let usingIterator ← getMethod call items (.ofWellKnown .iterator)
+  if usingIterator != .undefined then
+    checkConstructor this
     let a ← arrayCreate 0
-    let string ← if iterator == .string then pure (some (← toJSString call items)) else pure none
-    let mut k := 0
-    let mut position := 0
-    repeat
-      if k ≥ 9007199254740991 then throwError .type "Array.from exceeds maximum length"
-      let next ← match string with
-        | some s => do
-          if position ≥ s.length then pure none
-          else
-            let c := s.codeUnitAt? position |>.getD 0
-            let d := s.codeUnitAt? (position + 1) |>.getD 0
-            let width := if c.toNat ≥ 55296 && c.toNat ≤ 56319 &&
-              d.toNat ≥ 56320 && d.toNat ≤ 57343 then 2 else 1
-            let str := s.substring position (position + width)
-            position := position + width
-            pure (some (.string str))
-        | none => do
-          if k ≥ (← lengthOfArrayLike call source) then pure none
-          else pure (some (← getIndex call source k))
-      let some value := next | break
-      let value ← if mapping then callValue call mapper (arg args 2) [value, num k] else pure value
-      createIndex call a k value
-      k := k + 1
-    setLength call a k
-    pure (.object a)
-  else
-    let len ← lengthOfArrayLike call source
-    let a ← arrayCreate len
-    for k in [0:len] do
-      let value ← getIndex call source k
-      let value ← if mapping then callValue call mapper (arg args 2) [value, num k] else pure value
-      createIndex call a k value
-    setLength call a len
-    pure (.object a)
+    let r ← getIteratorFromMethod call items usingIterator
+    for k in [0:← builtinFuel] do
+      let some next ← iteratorStepValue call r | do
+        setLength call a k
+        return .object a
+      closeIfAbrupt call r do
+        let mapped ← if mapping then callValue call mapper (arg args 2) [next, num k] else pure next
+        createIndex call a k mapped
+    throw .outOfFuel
+  let source ← toObject items
+  let len ← lengthOfArrayLike call source
+  checkConstructor this
+  let a ← arrayCreate len
+  for k in [0:len] do
+    let value ← getIndex call source k
+    let value ← if mapping then callValue call mapper (arg args 2) [value, num k] else pure value
+    createIndex call a k value
+  setLength call a len
+  pure (.object a)
 
 /-- Array.prototype.push (§23.1.3.23): Set each argument then Set length. -/
 def push : Native := fun call this args => do
@@ -247,14 +238,21 @@ def splice : Native := fun call this args => do
   setLength call o (len - count + added)
   pure (.object a)
 
-/-- Array.prototype.concat (§23.1.3.2), with IsConcatSpreadable's intrinsic array behavior. -/
+/-- IsConcatSpreadable (§23.1.3.2.1). -/
+def isConcatSpreadable (call : CallFn) (o : Value) : M Bool := do
+  let .object l := o | return false
+  let spreadable ← getProp call l (.ofWellKnown .isConcatSpreadable)
+  if spreadable != .undefined then return toBoolean spreadable
+  isArrayValue o
+
+/-- Array.prototype.concat (§23.1.3.2). -/
 def concat : Native := fun call this args => do
   let o ← toObject this
   let a ← speciesCreate call o 0
   let mut n := 0
   for item in .object o :: args do
-    if ← isArrayValue item then
-      let .object source := item | unsupported "array without object identity"
+    if ← isConcatSpreadable call item then
+      let .object source := item | unsupported "a spreadable primitive"
       let len ← lengthOfArrayLike call source
       if n + len > 9007199254740991 then throwError .type "Invalid array-like length"
       for k in [0:len] do
@@ -523,6 +521,13 @@ def withValue : Native := fun call this args => do
     createIndex call a k (← if k == actual.toNat then pure (arg args 1) else getIndex call o k)
   pure (.object a)
 
+/-- Array.prototype.keys/values/entries (§23.1.3.19, §23.1.3.38, §23.1.3.5) with
+CreateArrayIterator (§23.1.5.1). -/
+def iterator (kind : IterationKind) : Native := fun _ this _ => do
+  let o ← toObject this
+  Iterator.createIteratorFromClosure .arrayIterator (← intrinsics).arrayIteratorPrototype
+    (.array o kind 0)
+
 def methods : List (String × Nat × Native) :=
   [("push", 1, push), ("pop", 0, pop), ("shift", 0, shift), ("unshift", 1, unshift),
    ("slice", 2, slice), ("splice", 2, splice), ("concat", 1, concat), ("join", 1, join),
@@ -535,7 +540,7 @@ def methods : List (String × Nat × Native) :=
    ("findLast", 1, iterate "findLast"), ("findLastIndex", 1, iterate "findLastIndex"),
    ("sort", 1, sort false), ("at", 1, atIndex), ("flat", 0, flat false), ("flatMap", 1, flat true),
    ("toReversed", 0, toReversed), ("toSorted", 1, sort true), ("toSpliced", 2, toSpliced),
-   ("with", 2, withValue)]
+   ("with", 2, withValue), ("keys", 0, iterator .key), ("entries", 0, iterator .keyValue)]
 
 def statics : List (String × Nat × Native) :=
   [("isArray", 1, isArray), ("of", 0, of), ("from", 1, fromArray)]
@@ -545,15 +550,28 @@ def builtins : List Builtin :=
      construct := some fun call args newTarget => do
        create (← getPrototypeFromConstructor call newTarget (← intrinsics).arrayPrototype) call args }] ++
   methods.map (fun (name, _, call) => { name := "Array.prototype." ++ name, call }) ++
-  statics.map (fun (name, _, call) => { name := "Array." ++ name, call })
+  statics.map (fun (name, _, call) => { name := "Array." ++ name, call }) ++
+  [{ name := "Array.prototype.values", call := iterator .value },
+   { name := "get Array[@@species]", call := fun _ this _ => pure this }]
+
+/-- The names in Array.prototype[@@unscopables] (§23.1.3.41), in order. -/
+def unscopables : List String :=
+  ["at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat",
+   "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"]
 
 /-- Installs Array (§23.1) and the specified lengths of its methods. -/
 def install (global : EnvLoc) : M Unit := do
   let proto := (← intrinsics).arrayPrototype
-  defineBuiltinProperty proto "values" (.object (← intrinsics).arrayValues)
+  let values := Value.object (← intrinsics).arrayValues
   let ctor ← makeConstructor "Array" "Array" 1 proto
   Object.declareGlobal global "Array" (.object ctor)
   for (name, len, _) in statics do defineMethod ctor name ("Array." ++ name) len
+  defineGetter ctor (.ofWellKnown .species) "[Symbol.species]" "get Array[@@species]"
   for (name, len, _) in methods do defineMethod proto name ("Array.prototype." ++ name) len
+  defineBuiltinProperty proto "values" values
+  defineOwnBuiltin proto (.ofWellKnown .iterator) (.data values true false true)
+  let list ← ordinaryObjectCreate none
+  for name in unscopables do defineOwnBuiltin list (ofString name) (.data (.bool true))
+  defineOwnBuiltin proto (.ofWellKnown .unscopables) (.data (.object list) false false true)
 
 end JS.Builtins.Array

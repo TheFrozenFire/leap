@@ -36,7 +36,7 @@ def arrayLength (call : CallFn) (l : Loc) : M Nat := do
 /-- EnumerableOwnProperties' key selection (§7.3.23). -/
 def enumerableKeys (l : Loc) : M (List JSString) := do
   let mut keys := []
-  for key in ← enumerationKeys l do
+  for key in stringKeys (← enumerationKeys l) do
     if (← getOwnProperty? l key).any (·.enumerable) then keys := keys ++ [key]
   return keys
 
@@ -69,7 +69,7 @@ def serialize : Nat → CallFn → StringifyState → List Loc → JSString → 
     | .bool b => return some (ofString (if b then "true" else "false"))
     | .string s => return some (quote s)
     | .number n => return some (if n.isFinite then n.toJSString else ofString "null")
-    | .undefined => return none
+    | .undefined | .symbol _ => return none
     | .object l =>
       if ← isCallable value then return none
       if stack.contains l then throwError .type "Converting circular structure to JSON"
@@ -278,8 +278,8 @@ def builtins : List Builtin := [
 /-- JSON object properties (§25.5). -/
 def install (global : EnvLoc) : M Unit := do
   let obj ← allocOrdinary
-  modifyObj obj fun o => { o with toStringTag := some (JSString.ofString "JSON") }
   Global.bindGlobal global "JSON" (.object obj)
   defineMethod obj "parse" "JSON.parse" 2
   defineMethod obj "stringify" "JSON.stringify" 3
+  defineToStringTag obj "JSON"
 end JS.Builtins.JSON
