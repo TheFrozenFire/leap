@@ -23,8 +23,10 @@ def unsupportedCases : List (M Value) := [
   (do JS.construct 10000 (← getBinding (← get).globalEnv "Number") []),
   (do JS.construct 10000 (← getBinding (← get).globalEnv "Boolean") [])]
 
-#eval do
+def checkUnsupported : IO Unit := do
   for computation in unsupportedCases do
     match (computation.run initialState).run.fst with
     | .error (.unsupported _) => pure ()
     | _ => throw (IO.userError "Expected unsupported primitive operation")
+
+#eval checkUnsupported
