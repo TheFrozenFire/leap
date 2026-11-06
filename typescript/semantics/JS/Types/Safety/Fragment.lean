@@ -8,19 +8,6 @@ and tests, conditionals and logical operators, property reads, and assignments a
 variables. Their safety holds at every fuel.
 -/
 
-namespace JS
-
-/-- An expression of the first-order fragment. -/
-def Expr.inFragment : Expr → Bool
-  | .num _ | .str _ | .bool _ | .null | .undefined | .ident _ | .this => true
-  | .unary _ e | .member e _ => e.inFragment
-  | .binary _ a b | .logical _ a b | .seq a b => a.inFragment && b.inFragment
-  | .cond a b c => a.inFragment && b.inFragment && c.inFragment
-  | .assign _ (.ident _) v => v.inFragment
-  | .update _ _ (.ident _) => true
-  | _ => false
-
-end JS
 
 namespace JS.Types
 

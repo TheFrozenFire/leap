@@ -8,34 +8,6 @@ that is not normal; its declarations initialize its scope's bindings. A block ru
 new record.
 -/
 
-namespace JS
-
-mutual
-
-/-- A statement of the first-order fragment: first-order expressions, `let` and `const`
-declarations of names, blocks, `if`, `while`, labels and the jumps. -/
-def Stmt.inFragment : Stmt → Bool
-  | .expr e | .throw e => e.inFragment
-  | .decl .let ds | .decl .const ds => ds.all fun d => (d.1 matches .ident _) && d.2.all Expr.inFragment
-  | .empty | .break _ | .continue _ | .return none => true
-  | .return (some e) => e.inFragment
-  | .block body => Stmt.listInFragment body
-  | .if c a b => c.inFragment && a.inFragment && Stmt.optInFragment b
-  | .while c b => c.inFragment && b.inFragment
-  | .labeled _ b => b.inFragment
-  | _ => false
-
-def Stmt.listInFragment : List Stmt → Bool
-  | [] => true
-  | s :: ss => s.inFragment && Stmt.listInFragment ss
-
-def Stmt.optInFragment : Option Stmt → Bool
-  | none => true
-  | some s => s.inFragment
-
-end
-
-end JS
 
 namespace JS.Types
 
@@ -62,7 +34,7 @@ theorem lexicalNames_single_nil {st : Stmt} (h : st.inFragment = true) (hd : ∀
   cases st <;> simp_all [lexicalNames, Stmt.inFragment]
 
 theorem names_ident {ds : List (Pattern × Option Expr)}
-    (h : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.inFragment) = true) :
+    (h : ds.all (fun d => d.1.isIdent && d.2.all Expr.inFragment) = true) :
     ds.flatMap (·.1.boundNames) = declNames ds := by
   induction ds with
   | nil => rfl
@@ -75,7 +47,7 @@ theorem names_ident {ds : List (Pattern × Option Expr)}
 
 theorem lexNames_cons_decl {kind : DeclKind} {ds : List (Pattern × Option Expr)} {ss : List Stmt}
     (hk : kind = .let ∨ kind = .const)
-    (h : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.inFragment) = true) :
+    (h : ds.all (fun d => d.1.isIdent && d.2.all Expr.inFragment) = true) :
     lexNames (.decl kind ds :: ss) = declNames ds ++ lexNames ss := by
   rcases hk with rfl | rfl <;>
     simp [lexNames, lexicalNames, names_ident h, List.map_append, List.flatMap_cons, Function.comp_def]
@@ -173,7 +145,7 @@ theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc
             (hdecl.preserve hst.preserves) (ht.next hst hf)
       | decl hk hds hrest =>
         rename_i kind ds Φ₁
-        have hfod : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.inFragment) = true := by
+        have hfod : ds.all (fun d => d.1.isIdent && d.2.all Expr.inFragment) = true := by
           rcases hk with rfl | rfl <;> simpa [Stmt.inFragment] using hfo.1
         rw [lexNames_cons_decl hk hfod] at hdecl ⊢
         have hkv : kind ≠ .var := by rcases hk with rfl | rfl <;> simp
