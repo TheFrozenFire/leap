@@ -305,7 +305,7 @@ theorem Frame.declHeadRest {kind : DeclKind} {h t : String} {mh mt : Bool} {e : 
   have hv0 : vals[0] = v₀ := by simpa [hne] using h₀
   have hglob : c.fenv ≠ σ.globalEnv := hF.fenv_ne_global
   obtain ⟨r, σA, -, hget, hitA, heA⟩ := run_getIterator hw (Kept.refl σ) hw.cells hd
-  obtain ⟨σB, hstepB, hitB, heB⟩ := hitA.step hne
+  obtain ⟨σB, -, hstepB, hitB, heB⟩ := hitA.step hne
   have hRB : σB.env? c.fenv = some (c.record Γ) := by
     simp only [State.env?, heB, heA]; exact hF.record
   have hvalid0 : v₀.Valid σB := by

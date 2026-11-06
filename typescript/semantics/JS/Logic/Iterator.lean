@@ -3,11 +3,11 @@ import JS.Logic.Array
 /-!
 # The iterator protocol on dense arrays
 
-Specifications of GetIterator, IteratorStepValue, IteratorToList and IteratorClose (§7.4) on a
-dense array in a world whose realm has its unmodified `Array.prototype[@@iterator]`
-(`Array.prototype.values`) and `%ArrayIteratorPrototype%.next`: the iterator is a new
-generator object over the array (`arrayIterator`), each step allocates an iterator result
-object and advances the iterator, and closing a running iterator finds no `return` method.
+Specifications of GetIterator, IteratorStep, IteratorStepValue, IteratorToList and IteratorClose
+(§7.4) on a dense array in a world whose realm has its unmodified `Array.prototype[@@iterator]`
+(`Array.prototype.values`) and `%ArrayIteratorPrototype%.next`: the iterator is a new generator
+object over the array (`arrayIterator`), each step allocates an iterator result object and
+advances the iterator, and closing a running iterator finds no `return` method.
 
 `Iterating s₀ σ r l vals i` is the invariant of an iteration: the record `r` is an iterator
 over the dense array of `vals` at `l`, allocated after the world `s₀` and now at index `i`, and
@@ -190,9 +190,11 @@ theorem run_generatorResume {k : Nat} {it : Loc} {l : Loc} {i : Nat} {proto : Lo
     simp [run_bind, run_createIteratorResultObject, stepped, run_getObj h1,
       Array.setIfInBounds_setIfInBounds]
 
-/-- A step of an iteration before its end: the next element, and the iterator advanced. -/
+/-- A step of an iteration before its end: the next element, and the iterator advanced.
+IteratorStep gives the new iterator result object, IteratorStepValue its value. -/
 theorem step (h : Iterating s₀ σ r l vals i) (hi : i < vals.length) :
-    ∃ σ', (∀ k, run (iteratorStepValue (callFunction (k + 1)) r) σ = (.ok (some vals[i]), σ')) ∧
+    ∃ σ', (∀ k, run (iteratorStep (callFunction (k + 1)) r) σ = (.ok (some σ.objs.size), σ')) ∧
+      (∀ k, run (iteratorStepValue (callFunction (k + 1)) r) σ = (.ok (some vals[i]), σ')) ∧
       Iterating s₀ σ' r l vals (i + 1) ∧ σ'.envs = σ.envs := by
   obtain ⟨nf, fo, hnf, hfo, hfk⟩ := h.next
   have hw := h.world
@@ -221,13 +223,15 @@ theorem step (h : Iterating s₀ σ r l vals i) (hi : i < vals.length) :
   have hvalue : getPropP σ' σ.objs.size (ofString "value") = some vals[i] := by
     rw [getPropP, findPropertyP_own hro (p := .data vals[i])
       (by simp [iterResult, Obj.ownProperty?, PropertyKey.ofString])]; rfl
-  refine ⟨σ', fun k => ?_, ?_, by rw [← hσ']; rfl⟩
-  · have hc : run (Builtins.Iterator.generatorResume (callFunction k) (.object r.iterator) .arrayIterator) σ =
+  have hstep : ∀ k, run (iteratorStep (callFunction (k + 1)) r) σ = (.ok (some σ.objs.size), σ') := by
+    intro k
+    have hc : run (Builtins.Iterator.generatorResume (callFunction k) (.object r.iterator) .arrayIterator) σ =
         (.ok (.object σ.objs.size), σ') := by
       rw [← hσ']; exact run_generatorResume h.iter (hres k)
-    simp [iteratorStepValue, callValue, run_bind, run_isCallable_builtin hfo hfk, hnf,
-      run_callFunction_builtin hfo hfk findBuiltin_next, hc, run_getProp hdone, run_getProp hvalue,
-      toBoolean, run_map]
+    simp [iteratorStep, callValue, run_bind, run_isCallable_builtin hfo hfk, hnf,
+      run_callFunction_builtin hfo hfk findBuiltin_next, hc, run_getProp hdone, toBoolean]
+  refine ⟨σ', hstep, fun k => ?_, ?_, by rw [← hσ']; rfl⟩
+  · simp [iteratorStepValue, run_bind, hstep k, run_getProp hvalue, run_map]
   · subst hσ'
     have hv : vals[i].Valid σ := h.array.valid hw _ (List.getElem_mem hi)
     obtain ⟨hc, hk⟩ := h.setPush (o := arrayIterator s₀.intrinsics.arrayIteratorPrototype l (i + 1))
@@ -245,9 +249,10 @@ theorem step (h : Iterating s₀ σ r l vals i) (hi : i < vals.length) :
       simp only [obj?_stepped hitl, Nat.ne_of_lt hnfl, hnfi, ↓reduceIte]
       exact hfo'
 
-/-- The step of an iteration at its end: no value, and the iterator completed. -/
+/-- The step of an iteration at its end: no result, and the iterator completed. -/
 theorem finish (h : Iterating s₀ σ r l vals vals.length) :
-    ∃ σ', (∀ k, run (iteratorStepValue (callFunction (k + 1)) r) σ = (.ok none, σ')) ∧
+    ∃ σ', (∀ k, run (iteratorStep (callFunction (k + 1)) r) σ = (.ok none, σ')) ∧
+      (∀ k, run (iteratorStepValue (callFunction (k + 1)) r) σ = (.ok none, σ')) ∧
       CellsWF σ' ∧ Kept s₀ σ' ∧ σ'.envs = σ.envs := by
   obtain ⟨nf, fo, hnf, hfo, hfk⟩ := h.next
   have hw := h.world
@@ -273,12 +278,15 @@ theorem finish (h : Iterating s₀ σ r l vals vals.length) :
   have hdone : getPropP σ' σ.objs.size (ofString "done") = some (.bool true) := by
     rw [getPropP, findPropertyP_own hro (p := .data (.bool true))
       (by simp [iterResult, Obj.ownProperty?, PropertyKey.ofString, List.lookup_cons, hdv])]; rfl
-  refine ⟨σ', fun k => ?_, ?_⟩
-  · have hc : run (Builtins.Iterator.generatorResume (callFunction k) (.object r.iterator) .arrayIterator) σ =
+  have hstep : ∀ k, run (iteratorStep (callFunction (k + 1)) r) σ = (.ok none, σ') := by
+    intro k
+    have hc : run (Builtins.Iterator.generatorResume (callFunction k) (.object r.iterator) .arrayIterator) σ =
         (.ok (.object σ.objs.size), σ') := by
       rw [← hσ']; exact run_generatorResume h.iter (hres k)
-    simp [iteratorStepValue, callValue, run_bind, run_isCallable_builtin hfo hfk, hnf,
+    simp [iteratorStep, callValue, run_bind, run_isCallable_builtin hfo hfk, hnf,
       run_callFunction_builtin hfo hfk findBuiltin_next, hc, run_getProp hdone, toBoolean]
+  refine ⟨σ', hstep, fun k => ?_, ?_⟩
+  · simp [iteratorStepValue, run_bind, hstep k]
   · subst hσ'
     obtain ⟨hc, hk⟩ := h.setPush (o := completedIterator s₀.intrinsics.arrayIteratorPrototype)
       (res := iterResult σ.intrinsics.objectPrototype .undefined true)
@@ -295,13 +303,13 @@ theorem toList (h : Iterating s₀ σ r l vals i) :
   | zero =>
     have hi : i = vals.length := by have := h.le; omega
     subst hi
-    obtain ⟨σ', hrun, hc, hk, he⟩ := h.finish
+    obtain ⟨σ', -, hrun, hc, hk, he⟩ := h.finish
     refine ⟨σ', fun n k hn => ?_, hc, hk, he⟩
     obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
     simp [iteratorToList, run_bind, hrun k]
   | succ d ih =>
     have hi : i < vals.length := by omega
-    obtain ⟨σ1, hrun1, h1, he1⟩ := h.step hi
+    obtain ⟨σ1, -, hrun1, h1, he1⟩ := h.step hi
     obtain ⟨σ2, hrun2, hc, hk, he2⟩ := ih h1 (by omega)
     refine ⟨σ2, fun n k hn => ?_, hc, hk, he2.trans he1⟩
     obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
