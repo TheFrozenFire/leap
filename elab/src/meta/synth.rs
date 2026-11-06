@@ -705,24 +705,31 @@ impl Meta {
             let (xs, body) = self.forall_telescope_reducing(mt);
             // getSubgoals
             let mut val = inst.val;
-            let mut ity = self.infer(val)?;
             let mut mvars = Vec::new();
-            loop {
-                if !matches!(self.st.get(ity), E::Pi(..)) {
-                    let t2 = self.whnf(ity);
-                    if !matches!(self.st.get(t2), E::Pi(..)) {
-                        break;
-                    }
-                    ity = t2;
+            // The binders of `cur` refer to `apps[start..]`, which are substituted lazily.
+            let mut cur = self.infer(val)?;
+            let mut apps: Vec<Expr> = Vec::new();
+            let mut start = 0;
+            let ity = loop {
+                if let E::Pi(_, _, d, b) = self.st.get(cur) {
+                    let d = self.st.instantiate_rev(d, &apps[start..]);
+                    let dt = self.mk_forall(&xs, d)?;
+                    let mv = self.new_mvar_in(dt, lctx, MKind::Natural, Name::ANON);
+                    let app = self.st.apps(mv, &xs);
+                    val = self.st.app(val, app);
+                    apps.push(app);
+                    mvars.push(mv);
+                    cur = b;
+                    continue;
                 }
-                let E::Pi(_, _, d, b) = self.st.get(ity) else { unreachable!() };
-                let dt = self.mk_forall(&xs, d)?;
-                let mv = self.new_mvar_in(dt, lctx, MKind::Natural, Name::ANON);
-                let app = self.st.apps(mv, &xs);
-                val = self.st.app(val, app);
-                ity = self.st.instantiate1(b, app);
-                mvars.push(mv);
-            }
+                let t = self.st.instantiate_rev(cur, &apps[start..]);
+                let t2 = self.whnf(t);
+                if !matches!(self.st.get(t2), E::Pi(..)) {
+                    break t;
+                }
+                cur = t2;
+                start = apps.len();
+            };
             let subgoals: Vec<Expr> = inst.synth_order.iter().filter_map(|&i| mvars.get(i as usize).copied()).collect();
             let i0 = if self.trace_tc { crate::instr::count() } else { 0 };
             let ok = self.is_def_eq(body, ity);
