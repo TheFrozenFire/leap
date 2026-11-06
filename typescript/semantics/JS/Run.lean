@@ -1,0 +1,85 @@
+import JS.Realm
+
+/-!
+# Running modules
+
+Evaluating a module and calling one of its exports, and a serialization of the result that a
+JavaScript engine can produce too, for differential testing.
+-/
+
+namespace JS
+
+open JSString (ofString)
+
+/-- The outcome of running a program: a value, a thrown exception, or no result. -/
+inductive Outcome where
+  | value (v : Value)
+  | exception (v : Value)
+  | outOfFuel
+  | unsupported (what : String)
+
+/-- Evaluates the module and calls its export `entry` with the arguments. -/
+def runExport (fuel : Nat) (m : Module) (entry : String) (args : List Value) : Outcome × State :=
+  let prog : M Value := do
+    let menv ← evalModule fuel m
+    let some (_, localName) := m.exports.find? (·.1 = entry) | unsupported s!"no export {entry}"
+    let f ← getBinding menv localName
+    callFunction fuel f .undefined args
+  match (prog.run initialState).run with
+  | (.ok v, s) => (.value v, s)
+  | (.error (.throw v), s) => (.exception v, s)
+  | (.error .outOfFuel, s) => (.outOfFuel, s)
+  | (.error (.unsupported what), s) => (.unsupported what, s)
+
+def hexDigits (n : Nat) (width : Nat) : String :=
+  let s := String.ofList (Nat.toDigits 16 n)
+  String.ofList (List.replicate (width - s.length) '0') ++ s
+
+/-- The serialization of a string: its code units in hexadecimal, so that lone surrogates are
+exact. -/
+def serializeString (s : JSString) : String :=
+  "\"" ++ String.join (s.units.map fun c => hexDigits c.toNat 4) ++ "\""
+
+/-- A serialization of a value that a JavaScript engine can compute too:
+`u` undefined, `null`, `true`, `false`, `n:` and the 16 hexadecimal digits of a Number's bits
+(NaN as `n:nan`), strings as their code units in hexadecimal, arrays as `[e,…]` with holes
+empty, functions as `function`, error objects as `error:` and the serialization of their
+`message`, other objects as `{key:value,…}` over their own enumerable properties in
+[[OwnPropertyKeys]] order. Nesting deeper than `depth` is `…`. -/
+partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
+  match v with
+  | .undefined => "u"
+  | .null => "null"
+  | .bool b => if b then "true" else "false"
+  | .number n => if n.isNaN then "n:nan" else "n:" ++ hexDigits n.bits.toNat 16
+  | .string str => serializeString str
+  | .object l =>
+    if depth = 0 then "…" else
+    match s.obj? l with
+    | none => "dangling"
+    | some o =>
+      match o.kind with
+      | .array elems =>
+        "[" ++ ",".intercalate (elems.toList.map fun e => e.elim "" (serialize s (depth - 1))) ++ "]"
+      | .closure _ | .builtin _ => "function"
+      | .error =>
+        "error:" ++ (match o.props.lookup (ofString "message") with
+          | some p => serialize s (depth - 1) p.value
+          | none => "u")
+      | _ =>
+        let keys := ((ownPropertyKeys l).run.run s).1
+        match keys with
+        | .ok keys =>
+          let fields := keys.filterMap fun k => match o.ownProperty? k with
+            | some p => if p.enumerable then some (serializeString k ++ ":" ++ serialize s (depth - 1) p.value) else none
+            | none => none
+          "{" ++ ",".intercalate fields ++ "}"
+        | .error _ => "dangling"
+
+def Outcome.serialize (s : State) : Outcome → String
+  | .value v => JS.serialize s 8 v
+  | .exception v => "throw:" ++ JS.serialize s 8 v
+  | .outOfFuel => "out-of-fuel"
+  | .unsupported what => "unsupported:" ++ what
+
+end JS
