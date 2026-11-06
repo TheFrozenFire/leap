@@ -1,0 +1,837 @@
+//! Type class instance synthesis by tabled resolution (Lean's `SynthInstance.lean`).
+use super::{Ex, MKind, Meta, R, Saved, Snap, Transparency as T};
+use crate::expr::{E, Expr, BI};
+use crate::level::Level;
+use crate::name::Name;
+use rustc_hash::FxHashMap;
+use std::rc::Rc;
+
+pub const MAX_RESULT_SIZE: u32 = 128;
+pub const MAX_PENDING_DEPTH: u32 = 3;
+const MAX_STEPS: u32 = 200_000;
+
+#[derive(Clone)]
+pub struct Cached {
+    pub expr: Expr,
+    pub num_mvars: u32,
+    pub lparams: Vec<Name>,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub cache: FxHashMap<(Vec<u32>, Expr, u32), Option<Cached>>,
+    pub pending_depth: u32,
+}
+
+#[derive(Clone)]
+struct Cand {
+    val: Expr,
+    synth_order: Rc<Vec<u32>>,
+}
+
+struct GNode {
+    mvar: Expr,
+    key: Expr,
+    snap: Snap,
+    insts: Vec<Cand>,
+    idx: usize,
+    type_has_mvars: bool,
+}
+
+#[derive(Clone)]
+struct CNode {
+    mvar: Expr,
+    key: Expr,
+    snap: Snap,
+    subgoals: Vec<Expr>,
+    size: u32,
+}
+
+enum Waiter {
+    Root,
+    Consumer(CNode),
+}
+
+#[derive(Clone)]
+struct Answer {
+    res: Cached,
+    ty: Expr,
+    size: u32,
+}
+
+struct Entry {
+    waiters: Vec<Waiter>,
+    answers: Vec<Rc<Answer>>,
+}
+
+struct Search {
+    base: Saved,
+    result: Option<Cached>,
+    gstack: Vec<GNode>,
+    rstack: Vec<(CNode, Rc<Answer>)>,
+    table: FxHashMap<Expr, Entry>,
+}
+
+/// Placeholder free variables `_tc.i` in table keys.
+const TC_FVAR_BASE: u32 = 0xF000_0000;
+
+impl Meta {
+    /// `synthInstance?`: an instance of the class `ty`, if one is found.
+    pub fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
+        let old_cfg = self.cfg;
+        let old_t = self.transparency;
+        self.cfg.stuck_ex = true;
+        self.cfg.fo_approx = true;
+        self.cfg.ctx_approx = true;
+        self.cfg.const_approx = false;
+        self.cfg.univ_approx = false;
+        self.cfg.in_tc = true;
+        self.transparency = T::Instances;
+        let r = self.synth_core(ty);
+        self.cfg = old_cfg;
+        self.transparency = old_t;
+        r
+    }
+
+    fn synth_core(&mut self, ty: Expr) -> R<Option<Expr>> {
+        let ty = self.instantiate_mvars(ty);
+        let (ty, key_ty, has_outs) = self.tc_preprocess(ty)?;
+        let insts = self.ctx_insts(self.lctx);
+        let key = (insts, key_ty, self.synth.pending_depth);
+        if let Some(c) = self.synth.cache.get(&key).cloned() {
+            return match c {
+                None => Ok(None),
+                Some(c) => {
+                    if c.num_mvars == 0 && c.lparams.is_empty() {
+                        if self.assign_out_params(ty, c.expr)? { Ok(Some(c.expr)) } else { Ok(None) }
+                    } else {
+                        self.apply_abstract(ty, &c)
+                    }
+                }
+            };
+        }
+        let saved = self.save();
+        let old_allow = self.allow_level_assign;
+        self.depth += 1;
+        self.allow_level_assign = true;
+        let r = (|| {
+            let goal = if has_outs || !self.st.ex.has_any_mvar(ty) { self.preprocess_out_param(ty)? } else { ty };
+            self.tc_main(goal)
+        })();
+        self.depth -= 1;
+        self.allow_level_assign = old_allow;
+        self.restore(saved);
+        let abst = r?;
+        let result = match &abst {
+            None => None,
+            Some(c) => self.apply_abstract(ty, c)?,
+        };
+        let cache_val = match (&abst, result) {
+            (None, _) => Some(None),
+            (Some(c), Some(res)) if c.num_mvars == 0 && c.lparams.is_empty() && !has_outs => {
+                Some(Some(Cached { expr: res, num_mvars: 0, lparams: Vec::new() }))
+            }
+            (Some(_), None) if !has_outs => Some(None),
+            (Some(c), _) => Some(Some(c.clone())),
+        };
+        if let Some(v) = cache_val {
+            self.synth.cache.insert(key, v);
+        }
+        Ok(result)
+    }
+
+    /// `preprocess`: the goal with its binders' body in whnf, the type used
+    /// in the cache key (out-params replaced by a wildcard), and whether the
+    /// class has out-params and the goal has metavariables.
+    fn tc_preprocess(&mut self, ty: Expr) -> R<(Expr, Expr, bool)> {
+        let saved = self.lctx;
+        let r = (|| {
+            let (xs, body) = self.forall_telescope_reducing(ty);
+            let body = self.whnf(body);
+            let ty2 = self.mk_forall(&xs, body)?;
+            if !self.st.ex.has_any_mvar(ty2) {
+                return Ok((ty2, ty2, false));
+            }
+            let (f, args) = self.st.app_args(body);
+            let E::Const(c, us) = self.st.get(f) else { return Ok((ty2, ty2, false)) };
+            let outs = match self.info.classes.get(&c) {
+                Some(ci) if !ci.out_params.is_empty() => ci.out_params.clone(),
+                _ => return Ok((ty2, ty2, false)),
+            };
+            let wild = self.st.fvar(TC_FVAR_BASE - 1);
+            let mut nargs = args.to_vec();
+            for &i in &outs {
+                if (i as usize) < nargs.len() {
+                    nargs[i as usize] = wild;
+                }
+            }
+            let f2 = self.st.cnst_l(c, us);
+            let body2 = self.st.apps(f2, &nargs);
+            let key = self.mk_forall(&xs, body2)?;
+            Ok((ty2, key, true))
+        })();
+        self.lctx = saved;
+        r
+    }
+
+    fn preprocess_out_param(&mut self, ty: Expr) -> R<Expr> {
+        let saved = self.lctx;
+        let r = (|| {
+            let (xs, body) = self.forall_telescope(ty);
+            let (f, args) = self.st.app_args(body);
+            let E::Const(c, _) = self.st.get(f) else { return Ok(ty) };
+            let outs = match self.info.classes.get(&c) {
+                Some(ci) if !ci.out_params.is_empty() => ci.out_params.clone(),
+                _ => return Ok(ty),
+            };
+            let mut ct = self.infer(f)?;
+            let mut nargs = args.to_vec();
+            for i in 0..nargs.len() {
+                ct = self.whnf(ct);
+                let E::Pi(_, _, d, b) = self.st.get(ct) else { return Err(Ex::Error("type class resolution failed, insufficient number of arguments".into())) };
+                if outs.contains(&(i as u32)) {
+                    nargs[i] = self.new_mvar(d, MKind::Natural);
+                }
+                ct = self.st.instantiate1(b, nargs[i]);
+            }
+            let body2 = self.st.apps(f, &nargs);
+            self.mk_forall(&xs, body2)
+        })();
+        self.lctx = saved;
+        r
+    }
+
+    fn assign_out_params(&mut self, ty: Expr, result: Expr) -> R<bool> {
+        let rt = self.infer(result)?;
+        let old_cfg = self.cfg;
+        self.cfg.assign_synthetic_opaque = true;
+        self.cfg.stuck_ex = false;
+        let r = self.with_transparency(T::Default, |m| m.is_def_eq(ty, rt));
+        self.cfg = old_cfg;
+        r
+    }
+
+    fn apply_abstract(&mut self, ty: Expr, c: &Cached) -> R<Option<Expr>> {
+        let res = self.open_abstract(c);
+        if !self.assign_out_params(ty, res)? {
+            return Ok(None);
+        }
+        let res = self.instantiate_mvars(res);
+        if self.st.ex.has_any_mvar(res) {
+            let old_cfg = self.cfg;
+            self.cfg.stuck_ex = false;
+            let ok = self.with_transparency(T::Default, |m| m.check(res));
+            self.cfg = old_cfg;
+            if ok.is_err() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(res))
+    }
+
+    fn open_abstract(&mut self, c: &Cached) -> Expr {
+        let us: Vec<Level> = c.lparams.iter().map(|_| self.new_lmvar()).collect();
+        let mut e = self.st.instantiate_lparams(c.expr, &c.lparams, &us);
+        for _ in 0..c.num_mvars {
+            let E::Lam(x, _, d, b) = self.st.get(e) else { break };
+            let mv = self.new_mvar_in(d, self.lctx, MKind::Natural, x);
+            e = self.st.instantiate1(b, mv);
+        }
+        e
+    }
+
+    /// Abstract the metavariables of the current depth in `e`.
+    fn abstract_mvars(&mut self, e: Expr) -> R<Cached> {
+        let e = self.instantiate_mvars(e);
+        if !self.st.ex.has_any_mvar(e) {
+            return Ok(Cached { expr: e, num_mvars: 0, lparams: Vec::new() });
+        }
+        let mut emap: FxHashMap<u32, Expr> = FxHashMap::default();
+        let mut lmap: FxHashMap<u32, Level> = FxHashMap::default();
+        let mut fvars: Vec<Expr> = Vec::new();
+        let mut lparams: Vec<Name> = Vec::new();
+        let saved = self.lctx;
+        let r = self.abst_go(e, &mut emap, &mut lmap, &mut fvars, &mut lparams);
+        let r = r.and_then(|body| self.mk_lambda(&fvars, body));
+        self.lctx = saved;
+        Ok(Cached { expr: r?, num_mvars: fvars.len() as u32, lparams })
+    }
+    fn abst_level(&mut self, l: Level, lmap: &mut FxHashMap<u32, Level>, lparams: &mut Vec<Name>) -> Level {
+        let l = self.instantiate_level(l);
+        if !self.st.lv.has_mvar(l) {
+            return l;
+        }
+        let mut cache = FxHashMap::default();
+        self.abst_level_go(l, lmap, lparams, &mut cache)
+    }
+    fn abst_level_go(&mut self, l: Level, lmap: &mut FxHashMap<u32, Level>, lparams: &mut Vec<Name>, c: &mut FxHashMap<Level, Level>) -> Level {
+        use crate::level::LNode;
+        if !self.st.lv.has_mvar(l) {
+            return l;
+        }
+        if let Some(&r) = c.get(&l) {
+            return r;
+        }
+        let r = match self.st.lv.get(l) {
+            LNode::MVar(m) => {
+                if self.lmvars[m as usize].depth != self.depth {
+                    l
+                } else if let Some(&p) = lmap.get(&m) {
+                    p
+                } else {
+                    let n = self.fresh_name("_abstMVar");
+                    lparams.push(n);
+                    let p = self.st.lv.param(n);
+                    lmap.insert(m, p);
+                    p
+                }
+            }
+            LNode::Succ(a) => {
+                let a = self.abst_level_go(a, lmap, lparams, c);
+                self.st.lv.succ(a)
+            }
+            LNode::Max(a, b) => {
+                let a = self.abst_level_go(a, lmap, lparams, c);
+                let b = self.abst_level_go(b, lmap, lparams, c);
+                self.st.lv.max(a, b)
+            }
+            LNode::IMax(a, b) => {
+                let a = self.abst_level_go(a, lmap, lparams, c);
+                let b = self.abst_level_go(b, lmap, lparams, c);
+                self.st.lv.imax(a, b)
+            }
+            _ => l,
+        };
+        c.insert(l, r);
+        r
+    }
+    fn abst_go(
+        &mut self,
+        e: Expr,
+        emap: &mut FxHashMap<u32, Expr>,
+        lmap: &mut FxHashMap<u32, Level>,
+        fvars: &mut Vec<Expr>,
+        lparams: &mut Vec<Name>,
+    ) -> R<Expr> {
+        if !self.st.ex.has_any_mvar(e) {
+            return Ok(e);
+        }
+        Ok(match self.st.get(e) {
+            E::Sort(l) => {
+                let l = self.abst_level(l, lmap, lparams);
+                self.st.sort(l)
+            }
+            E::Const(c, us) => {
+                let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
+                let v: Vec<Level> = v.into_iter().map(|l| self.abst_level(l, lmap, lparams)).collect();
+                self.st.cnst(c, &v)
+            }
+            E::MVar(m) => {
+                if let Some(v) = self.assignment(m) {
+                    return self.abst_go(v, emap, lmap, fvars, lparams);
+                }
+                if self.mvars[m as usize].depth != self.depth {
+                    return Ok(e);
+                }
+                if let Some(&x) = emap.get(&m) {
+                    return Ok(x);
+                }
+                let t = self.mvars[m as usize].ty;
+                let t = self.instantiate_mvars(t);
+                let t = self.abst_go(t, emap, lmap, fvars, lparams)?;
+                let n = self.mvars[m as usize].user_name;
+                let x = self.push_local_raw(n, t, None, BI::Default);
+                fvars.push(x);
+                emap.insert(m, x);
+                x
+            }
+            E::App(f, a) => {
+                let f = self.abst_go(f, emap, lmap, fvars, lparams)?;
+                let a = self.abst_go(a, emap, lmap, fvars, lparams)?;
+                self.st.app(f, a)
+            }
+            E::Lam(x, bi, t, b) => {
+                let t = self.abst_go(t, emap, lmap, fvars, lparams)?;
+                let b = self.abst_go(b, emap, lmap, fvars, lparams)?;
+                self.st.lam(x, bi, t, b)
+            }
+            E::Pi(x, bi, t, b) => {
+                let t = self.abst_go(t, emap, lmap, fvars, lparams)?;
+                let b = self.abst_go(b, emap, lmap, fvars, lparams)?;
+                self.st.pi(x, bi, t, b)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t = self.abst_go(t, emap, lmap, fvars, lparams)?;
+                let v = self.abst_go(v, emap, lmap, fvars, lparams)?;
+                let b = self.abst_go(b, emap, lmap, fvars, lparams)?;
+                self.st.mk(E::Let(x, t, v, b, nd))
+            }
+            E::Proj(s, i, x) => {
+                let x = self.abst_go(x, emap, lmap, fvars, lparams)?;
+                self.st.mk(E::Proj(s, i, x))
+            }
+            _ => e,
+        })
+    }
+
+    /// `mkTableKey`: assignable metavariables become `_tc` placeholders.
+    fn table_key(&mut self, ty: Expr) -> Expr {
+        let ty = self.instantiate_mvars(ty);
+        if !self.st.ex.has_any_mvar(ty) {
+            return ty;
+        }
+        let mut next = 0u32;
+        let mut emap: FxHashMap<u32, Expr> = FxHashMap::default();
+        let mut lmap: FxHashMap<u32, Level> = FxHashMap::default();
+        self.tk_go(ty, &mut next, &mut emap, &mut lmap)
+    }
+    fn tk_level(&mut self, l: Level, next: &mut u32, lmap: &mut FxHashMap<u32, Level>) -> Level {
+        use crate::level::LNode;
+        if !self.st.lv.has_mvar(l) {
+            return l;
+        }
+        match self.st.lv.get(l) {
+            LNode::MVar(m) => {
+                if self.lmvars[m as usize].depth != self.depth {
+                    return l;
+                }
+                if let Some(&p) = lmap.get(&m) {
+                    return p;
+                }
+                let n = self.st.names.of("_tc");
+                let n = self.st.names.num(n, *next as u64);
+                *next += 1;
+                let p = self.st.lv.param(n);
+                lmap.insert(m, p);
+                p
+            }
+            LNode::Succ(a) => {
+                let a = self.tk_level(a, next, lmap);
+                self.st.lv.succ(a)
+            }
+            LNode::Max(a, b) => {
+                let a = self.tk_level(a, next, lmap);
+                let b = self.tk_level(b, next, lmap);
+                self.st.lv.max_raw(a, b)
+            }
+            LNode::IMax(a, b) => {
+                let a = self.tk_level(a, next, lmap);
+                let b = self.tk_level(b, next, lmap);
+                self.st.lv.imax_raw(a, b)
+            }
+            _ => l,
+        }
+    }
+    fn tk_go(&mut self, e: Expr, next: &mut u32, emap: &mut FxHashMap<u32, Expr>, lmap: &mut FxHashMap<u32, Level>) -> Expr {
+        if !self.st.ex.has_any_mvar(e) {
+            return e;
+        }
+        match self.st.get(e) {
+            E::Sort(l) => {
+                let l = self.tk_level(l, next, lmap);
+                self.st.sort(l)
+            }
+            E::Const(c, us) => {
+                let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
+                let v: Vec<Level> = v.into_iter().map(|l| self.tk_level(l, next, lmap)).collect();
+                self.st.cnst(c, &v)
+            }
+            E::MVar(m) => {
+                if !self.is_assignable(m) || self.mvars[m as usize].kind == MKind::SyntheticOpaque {
+                    return e;
+                }
+                if let Some(&x) = emap.get(&m) {
+                    return x;
+                }
+                let x = self.st.fvar(TC_FVAR_BASE + *next);
+                *next += 1;
+                emap.insert(m, x);
+                x
+            }
+            E::App(f, a) => {
+                let f = self.tk_go(f, next, emap, lmap);
+                let a = self.tk_go(a, next, emap, lmap);
+                self.st.app(f, a)
+            }
+            E::Lam(x, bi, t, b) => {
+                let t = self.tk_go(t, next, emap, lmap);
+                let b = self.tk_go(b, next, emap, lmap);
+                self.st.lam(x, bi, t, b)
+            }
+            E::Pi(x, bi, t, b) => {
+                let t = self.tk_go(t, next, emap, lmap);
+                let b = self.tk_go(b, next, emap, lmap);
+                self.st.pi(x, bi, t, b)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t = self.tk_go(t, next, emap, lmap);
+                let v = self.tk_go(v, next, emap, lmap);
+                let b = self.tk_go(b, next, emap, lmap);
+                self.st.mk(E::Let(x, t, v, b, nd))
+            }
+            E::Proj(s, i, x) => {
+                let x = self.tk_go(x, next, emap, lmap);
+                self.st.mk(E::Proj(s, i, x))
+            }
+            _ => e,
+        }
+    }
+
+    /// Introduce the binders of `t` (reducing to expose them) as locals.
+    pub fn forall_telescope_reducing(&mut self, mut t: Expr) -> (Vec<Expr>, Expr) {
+        let mut xs = Vec::new();
+        loop {
+            if !matches!(self.st.get(t), E::Pi(..)) {
+                let t2 = self.whnf(t);
+                if !matches!(self.st.get(t2), E::Pi(..)) {
+                    return (xs, t);
+                }
+                t = t2;
+            }
+            let E::Pi(x, bi, d, b) = self.st.get(t) else { unreachable!() };
+            let h = self.push_local(x, d, None, bi, false);
+            xs.push(h);
+            t = self.st.instantiate1(b, h);
+        }
+    }
+    pub fn forall_telescope(&mut self, mut t: Expr) -> (Vec<Expr>, Expr) {
+        let mut xs = Vec::new();
+        while let E::Pi(x, bi, d, b) = self.st.get(t) {
+            let h = self.push_local(x, d, None, bi, false);
+            xs.push(h);
+            t = self.st.instantiate1(b, h);
+        }
+        (xs, t)
+    }
+
+    fn get_instances(&mut self, ty: Expr) -> R<Vec<Cand>> {
+        let saved = self.lctx;
+        let lctx = self.lctx;
+        let r = (|| {
+            let (_, body) = self.forall_telescope_reducing(ty);
+            let Some(class) = self.is_class(body) else {
+                return Err(Ex::Error("type class instance expected".into()));
+            };
+            let trie = std::mem::take(&mut self.inst_trie);
+            let found = self.dt_get_unify(&trie, body);
+            self.inst_trie = trie;
+            let mut found = found?;
+            found.retain(|&i| !self.is_hidden(self.info.instances[i as usize].name));
+            // Stable sort by priority, ascending.
+            found.sort_by_key(|&i| self.info.instances[i as usize].prio);
+            let mut out = Vec::with_capacity(found.len());
+            for i in found {
+                let e = &self.info.instances[i as usize];
+                let (name, so) = (e.name, e.synth_order.clone());
+                let Some(c) = self.find(name) else { continue };
+                let n = c.lparams.len();
+                let us: Vec<Level> = (0..n).map(|_| self.new_lmvar()).collect();
+                let val = self.st.cnst(name, &us);
+                out.push(Cand { val, synth_order: Rc::new(so) });
+            }
+            let mut locals = self.ctx_insts(lctx);
+            locals.reverse();
+            for x in locals {
+                let xt = self.fvars[x as usize].ty;
+                if self.is_class(xt) != Some(class) {
+                    continue;
+                }
+                let s2 = self.lctx;
+                let (xs, _) = self.forall_telescope_reducing(xt);
+                let order: Vec<u32> = xs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, x)| self.fvars[self.fvar_id(**x) as usize].bi == BI::Inst)
+                    .map(|(i, _)| i as u32)
+                    .collect();
+                self.lctx = s2;
+                let val = self.st.fvar(x);
+                out.push(Cand { val, synth_order: Rc::new(order) });
+            }
+            Ok(out)
+        })();
+        self.lctx = saved;
+        r
+    }
+
+    fn tc_main(&mut self, ty: Expr) -> R<Option<Cached>> {
+        let mvar = self.new_mvar(ty, MKind::Natural);
+        let key = self.table_key(ty);
+        let base = self.save();
+        let mut s = Search { base, result: None, gstack: Vec::new(), rstack: Vec::new(), table: FxHashMap::default() };
+        let snap = Snap::default();
+        self.new_subgoal(&mut s, snap, key, mvar, Waiter::Root)?;
+        let mut steps = 0;
+        loop {
+            steps += 1;
+            if steps > MAX_STEPS || !self.tick() {
+                return Err(Ex::Error("instance search: too many steps".into()));
+            }
+            if let Some((cn, ans)) = s.rstack.pop() {
+                self.tc_resume(&mut s, cn, ans)?;
+            } else if !s.gstack.is_empty() {
+                self.tc_generate(&mut s)?;
+            } else {
+                return Ok(None);
+            }
+            if let Some(r) = s.result.take() {
+                return Ok(Some(r));
+            }
+        }
+    }
+
+    fn new_subgoal(&mut self, s: &mut Search, snap: Snap, key: Expr, mvar: Expr, w: Waiter) -> R<()> {
+        self.goto(&s.base, &snap);
+        let E::MVar(m) = self.st.get(mvar) else { unreachable!() };
+        let mt = self.mvars[m as usize].ty;
+        let mt = self.instantiate_mvars(mt);
+        let saved = self.lctx;
+        self.lctx = self.mvars[m as usize].lctx;
+        let insts = self.get_instances(mt);
+        self.lctx = saved;
+        let insts = insts?;
+        if insts.is_empty() {
+            return Ok(());
+        }
+        let has = self.st.ex.has_any_mvar(mt);
+        let snap = self.snapshot(&s.base);
+        let n = insts.len();
+        s.gstack.push(GNode { mvar, key, snap, insts, idx: n, type_has_mvars: has });
+        s.table.insert(key, Entry { waiters: vec![w], answers: Vec::new() });
+        Ok(())
+    }
+
+    fn tc_generate(&mut self, s: &mut Search) -> R<()> {
+        let top = s.gstack.len() - 1;
+        if s.gstack[top].idx == 0 {
+            s.gstack.pop();
+            return Ok(());
+        }
+        let key = s.gstack[top].key;
+        if !s.gstack[top].type_has_mvars
+            && let Some(e) = s.table.get(&key)
+            && e.answers.iter().any(|a| a.res.num_mvars == 0)
+        {
+            s.gstack.pop();
+            return Ok(());
+        }
+        s.gstack[top].idx -= 1;
+        let idx = s.gstack[top].idx;
+        let inst = s.gstack[top].insts[idx].clone();
+        let mvar = s.gstack[top].mvar;
+        let snap = s.gstack[top].snap.clone();
+        self.goto(&s.base, &snap);
+        if let Some(subgoals) = self.try_resolve(mvar, &inst)? {
+            let snap = self.snapshot(&s.base);
+            self.consume(s, CNode { mvar, key, snap, subgoals, size: 0 })?;
+        }
+        Ok(())
+    }
+
+    fn try_resolve(&mut self, mvar: Expr, inst: &Cand) -> R<Option<Vec<Expr>>> {
+        let E::MVar(m) = self.st.get(mvar) else { unreachable!() };
+        let mt = self.mvars[m as usize].ty;
+        let saved = self.lctx;
+        self.lctx = self.mvars[m as usize].lctx;
+        let r = (|| {
+            let (xs, body) = self.forall_telescope_reducing(mt);
+            let lctx = self.lctx;
+            // getSubgoals
+            let mut val = inst.val;
+            let mut ity = self.infer(val)?;
+            let mut mvars = Vec::new();
+            loop {
+                if !matches!(self.st.get(ity), E::Pi(..)) {
+                    let t2 = self.whnf(ity);
+                    if !matches!(self.st.get(t2), E::Pi(..)) {
+                        break;
+                    }
+                    ity = t2;
+                }
+                let E::Pi(_, _, d, b) = self.st.get(ity) else { unreachable!() };
+                let dt = self.mk_forall(&xs, d)?;
+                let mv = self.new_mvar_in(dt, lctx, MKind::Natural, Name::ANON);
+                let app = self.st.apps(mv, &xs);
+                val = self.st.app(val, app);
+                ity = self.st.instantiate1(b, app);
+                mvars.push(mv);
+            }
+            let subgoals: Vec<Expr> = inst.synth_order.iter().filter_map(|&i| mvars.get(i as usize).copied()).collect();
+            if !self.is_def_eq(body, ity)? {
+                return Ok(None);
+            }
+            let lam = self.mk_lambda_eta_pub(&xs, val)?;
+            let body_i = self.instantiate_mvars(body);
+            if !self.st.has_mvar(body_i) {
+                if !self.is_assigned(m) {
+                    self.assign(m, lam);
+                }
+            } else if !self.is_def_eq(mvar, lam)? {
+                return Ok(None);
+            }
+            Ok(Some(subgoals))
+        })();
+        self.lctx = saved;
+        r
+    }
+
+    fn consume(&mut self, s: &mut Search, mut cn: CNode) -> R<()> {
+        self.goto(&s.base, &cn.snap);
+        cn.subgoals.retain(|&g| match self.st.get(g) {
+            E::MVar(m) => !self.is_assigned(m),
+            _ => true,
+        });
+        let Some(&g) = cn.subgoals.first() else {
+            return self.add_answer(s, cn);
+        };
+        let E::MVar(gm) = self.st.get(g) else { unreachable!() };
+        let gt = self.mvars[gm as usize].ty;
+        let key = self.table_key(gt);
+        if let Some(entry) = s.table.get_mut(&key) {
+            for a in entry.answers.clone() {
+                s.rstack.push((cn.clone(), a));
+            }
+            entry.waiters.push(Waiter::Consumer(cn));
+            return Ok(());
+        }
+        let snap = cn.snap.clone();
+        self.new_subgoal(s, snap, key, g, Waiter::Consumer(cn))
+    }
+
+    fn add_answer(&mut self, s: &mut Search, cn: CNode) -> R<()> {
+        if cn.size >= MAX_RESULT_SIZE {
+            return Ok(());
+        }
+        self.goto(&s.base, &cn.snap);
+        let v = self.instantiate_mvars(cn.mvar);
+        let res = self.abstract_mvars(v)?;
+        let ty = self.infer(res.expr)?;
+        let ans = Rc::new(Answer { res, ty, size: cn.size + 1 });
+        let Some(entry) = s.table.get_mut(&cn.key) else { return Ok(()) };
+        if entry.answers.iter().any(|a| a.ty == ans.ty) {
+            return Ok(());
+        }
+        entry.answers.push(ans.clone());
+        let n = entry.waiters.len();
+        for i in 0..n {
+            match &entry.waiters[i] {
+                Waiter::Root => {
+                    if ans.res.num_mvars == 0 {
+                        s.result = Some(ans.res.clone());
+                    }
+                }
+                Waiter::Consumer(c) => s.rstack.push((c.clone(), ans.clone())),
+            }
+        }
+        Ok(())
+    }
+
+    fn tc_resume(&mut self, s: &mut Search, cn: CNode, ans: Rc<Answer>) -> R<()> {
+        let g = cn.subgoals[0];
+        self.goto(&s.base, &cn.snap);
+        let E::MVar(gm) = self.st.get(g) else { unreachable!() };
+        let saved = self.lctx;
+        self.lctx = self.mvars[gm as usize].lctx;
+        let val = self.open_abstract(&ans.res);
+        self.lctx = saved;
+        if !self.is_def_eq(g, val)? {
+            return Ok(());
+        }
+        let snap = self.snapshot(&s.base);
+        let rest = cn.subgoals[1..].to_vec();
+        self.consume(s, CNode { mvar: cn.mvar, key: cn.key, snap, subgoals: rest, size: cn.size + ans.size })
+    }
+
+    pub fn mk_lambda_eta_pub(&mut self, xs: &[Expr], v: Expr) -> R<Expr> {
+        let mut r = self.mk_lambda(xs, v)?;
+        // Eta-reduce `fun xs => f xs`.
+        if let Some(g) = self.eta_reduce(r) {
+            r = g;
+        }
+        Ok(r)
+    }
+    pub fn eta_reduce(&mut self, e: Expr) -> Option<Expr> {
+        let mut n = 0u32;
+        let mut b = e;
+        while let E::Lam(_, _, _, body) = self.st.get(b) {
+            b = body;
+            n += 1;
+        }
+        if n == 0 {
+            return None;
+        }
+        let (f, args) = self.st.app_args(b);
+        if args.len() < n as usize {
+            return None;
+        }
+        let k = args.len() - n as usize;
+        for (i, &a) in args[k..].iter().enumerate() {
+            if self.st.get(a) != E::BVar(n - 1 - i as u32) {
+                return None;
+            }
+        }
+        let g = self.st.apps(f, &args[..k]);
+        if self.st.ex.lbr(g) > 0 {
+            return None;
+        }
+        Some(g)
+    }
+
+    /// Lean's `synthPending`: try to synthesize the instance metavariable `m` now.
+    pub fn synth_pending(&mut self, m: u32) -> R<bool> {
+        let d = &self.mvars[m as usize];
+        if d.kind == MKind::SyntheticOpaque || self.is_assigned(m) {
+            return Ok(false);
+        }
+        let ty = d.ty;
+        let lctx = d.lctx;
+        if self.is_class(ty).is_none() {
+            return Ok(false);
+        }
+        if self.synth.pending_depth >= MAX_PENDING_DEPTH {
+            return Ok(false);
+        }
+        self.synth.pending_depth += 1;
+        let saved = self.lctx;
+        self.lctx = lctx;
+        let r = self.synth_instance(ty);
+        self.lctx = saved;
+        self.synth.pending_depth -= 1;
+        match r {
+            Ok(Some(v)) => {
+                if self.is_assigned(m) {
+                    return Ok(false);
+                }
+                self.assign(m, v);
+                Ok(true)
+            }
+            Ok(None) | Err(Ex::Stuck) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Build the instance index from the exported keys.
+    pub fn build_instance_index(&mut self, keys: &[Vec<super::discr::Key>]) {
+        let mut trie = super::discr::Trie::new();
+        // Re-registered instances keep their first slot with the last priority.
+        let mut first: FxHashMap<Name, u32> = FxHashMap::default();
+        for (i, e) in self.info.instances.iter().enumerate() {
+            first.entry(e.name).or_insert(i as u32);
+        }
+        let mut last_prio: FxHashMap<Name, u32> = FxHashMap::default();
+        for e in &self.info.instances {
+            last_prio.insert(e.name, e.prio);
+        }
+        for (i, ks) in keys.iter().enumerate() {
+            let e = &self.info.instances[i];
+            if first[&e.name] != i as u32 {
+                continue;
+            }
+            trie.insert(ks, i as u32);
+        }
+        for e in self.info.instances.iter_mut() {
+            e.prio = last_prio[&e.name];
+        }
+        self.inst_trie = trie;
+    }
+}

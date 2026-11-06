@@ -1,0 +1,573 @@
+//! The metaprogramming core: local contexts, metavariables, and the
+//! operations of Lean's `MetaM` (`whnf`, `inferType`, `isDefEq`, instance
+//! synthesis) on the store's terms.
+pub mod defeq;
+pub mod discr;
+pub mod infer;
+pub mod inst;
+pub mod levels;
+pub mod synth;
+pub mod whnf;
+
+use crate::env::{Env, Store};
+use crate::expr::{Expr, BI, E};
+use crate::info::Info;
+use crate::level::{LNode, Level};
+use crate::name::Name;
+use rustc_hash::FxHashMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+pub enum Transparency {
+    Reducible,
+    Instances,
+    Implicit,
+    Default,
+    All,
+}
+
+#[derive(Debug, Clone)]
+pub enum Ex {
+    Error(String),
+    /// Elaboration must wait for more information (Lean's `postpone`).
+    Postpone,
+    /// Unification is stuck on an unassigned metavariable (`isDefEqStuck`).
+    Stuck,
+}
+
+pub type R<T> = Result<T, Ex>;
+
+pub fn err<T>(s: impl Into<String>) -> R<T> {
+    Err(Ex::Error(s.into()))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MKind {
+    Natural,
+    Synthetic,
+    SyntheticOpaque,
+}
+
+/// A local context: the last node of a chain, 0 for the empty context.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub struct Ctx(pub u32);
+
+#[derive(Clone, Debug)]
+pub struct FVarDecl {
+    pub name: Name,
+    pub ty: Expr,
+    pub val: Option<Expr>,
+    pub bi: BI,
+    pub nondep: bool,
+    /// The context node that first added this variable.
+    pub home: Ctx,
+    /// Whether its type is a class (a local instance).
+    pub inst: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CtxNode {
+    pub fvar: u32,
+    pub prev: Ctx,
+    pub len: u32,
+    /// The latest node at or before this one holding a local instance.
+    pub last_inst: Ctx,
+}
+
+#[derive(Clone, Debug)]
+pub struct MVarDecl {
+    pub ty: Expr,
+    pub lctx: Ctx,
+    pub kind: MKind,
+    pub depth: u32,
+    pub user_name: Name,
+    pub num_scope_args: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Delayed {
+    pub fvars: Vec<u32>,
+    pub pending: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LMVarDecl {
+    pub depth: u32,
+}
+
+enum Undo {
+    Assign(u32),
+    LAssign(u32),
+    Delayed(u32),
+    Kind(u32, MKind),
+    Reassign(u32, Expr),
+    LReassign(u32, Level),
+}
+
+/// Assignments made since a saved state, to re-establish it later
+/// (instance search jumps between such states).
+#[derive(Clone, Debug, Default)]
+pub struct Snap {
+    entries: Vec<SnapEntry>,
+    postponed: Vec<Postponed>,
+}
+
+#[derive(Clone, Debug)]
+enum SnapEntry {
+    Assign(u32, Expr),
+    LAssign(u32, Level),
+    Delayed(u32, Delayed),
+    Kind(u32, MKind),
+    Reassign(u32, Expr),
+    LReassign(u32, Level),
+}
+
+#[derive(Clone, Debug)]
+pub struct Saved {
+    trail: usize,
+    postponed: Vec<Postponed>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Postponed {
+    pub lhs: Level,
+    pub rhs: Level,
+}
+
+pub struct Meta {
+    pub st: Store,
+    pub env: Env,
+    pub info: Info,
+    pub fvars: Vec<FVarDecl>,
+    pub ctx_nodes: Vec<CtxNode>,
+    pub lctx: Ctx,
+    pub mvars: Vec<MVarDecl>,
+    pub massign: Vec<Option<Expr>>,
+    pub dassign: FxHashMap<u32, Delayed>,
+    pub lmvars: Vec<LMVarDecl>,
+    pub lassign: Vec<Option<Level>>,
+    trail: Vec<Undo>,
+    pub postponed: Vec<Postponed>,
+    pub depth: u32,
+    pub allow_level_assign: bool,
+    pub transparency: Transparency,
+    pub cfg: defeq::Cfg,
+    pub dq: defeq::DefEqState,
+    pub k: crate::known::Known,
+    /// Global instances, indexed by their discrimination tree keys.
+    pub inst_trie: discr::Trie,
+    /// Constants the elaborator must not see (the declaration being elaborated
+    /// and its auxiliary constants).
+    pub hidden: Option<Name>,
+    pub caches: inst::Caches,
+    pub synth: synth::State,
+    pub fresh: u64,
+}
+
+impl Meta {
+    pub fn new(mut st: Store, env: Env, info: Info) -> Meta {
+        let k = crate::known::Known::new(&mut st.names);
+        let mut m = Meta {
+            st,
+            env,
+            info,
+            fvars: vec![FVarDecl {
+                name: Name::ANON,
+                ty: Expr(0),
+                val: None,
+                bi: BI::Default,
+                nondep: false,
+                home: Ctx(0),
+                inst: false,
+            }],
+            ctx_nodes: vec![CtxNode { fvar: 0, prev: Ctx(0), len: 0, last_inst: Ctx(0) }],
+            lctx: Ctx(0),
+            mvars: Vec::new(),
+            massign: Vec::new(),
+            dassign: FxHashMap::default(),
+            lmvars: Vec::new(),
+            lassign: Vec::new(),
+            trail: Vec::new(),
+            postponed: Vec::new(),
+            depth: 0,
+            allow_level_assign: false,
+            transparency: Transparency::Default,
+            cfg: defeq::Cfg::default(),
+            dq: defeq::DefEqState::default(),
+            k,
+            inst_trie: discr::Trie::new(),
+            hidden: None,
+            caches: inst::Caches::default(),
+            synth: synth::State::default(),
+            fresh: 0,
+        };
+        m.st.lv.checkpoint();
+        m.st.ex.set_checkpoint();
+        m
+    }
+
+    /// Forget everything about the previous declaration.
+    pub fn reset(&mut self) {
+        self.fvars.truncate(1);
+        self.ctx_nodes.truncate(1);
+        self.lctx = Ctx(0);
+        self.mvars.clear();
+        self.massign.clear();
+        self.dassign.clear();
+        self.lmvars.clear();
+        self.lassign.clear();
+        self.trail.clear();
+        self.postponed.clear();
+        self.depth = 0;
+        self.allow_level_assign = false;
+        self.transparency = Transparency::Default;
+        self.cfg = defeq::Cfg::default();
+        self.dq = defeq::DefEqState::default();
+        self.caches = inst::Caches::default();
+        self.synth = synth::State::default();
+        self.st.ex.rewind();
+        self.st.lv.rewind();
+    }
+
+    // Constants.
+
+    /// A constant visible to the elaborator.
+    pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
+        if let Some(h) = self.hidden
+            && self.st.names.is_prefix_of(h, n)
+        {
+            return None;
+        }
+        self.env.get(n)
+    }
+    pub fn is_hidden(&self, n: Name) -> bool {
+        self.hidden.is_some_and(|h| self.st.names.is_prefix_of(h, n))
+    }
+
+    // Local context.
+
+    pub fn ctx_len(&self, c: Ctx) -> u32 {
+        self.ctx_nodes[c.0 as usize].len
+    }
+    pub fn push_node_pub(&mut self, prev: Ctx, fvar: u32) -> Ctx {
+        self.push_node(prev, fvar)
+    }
+    fn push_node(&mut self, prev: Ctx, fvar: u32) -> Ctx {
+        let p = self.ctx_nodes[prev.0 as usize];
+        let id = Ctx(self.ctx_nodes.len() as u32);
+        let last_inst = if self.fvars[fvar as usize].inst { id } else { p.last_inst };
+        self.ctx_nodes.push(CtxNode { fvar, prev, len: p.len + 1, last_inst });
+        id
+    }
+    /// Add a local declaration to the current context; returns the fvar.
+    pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
+        let inst = val.is_none() && self.is_class(ty).is_some();
+        let id = self.fvars.len() as u32;
+        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst });
+        let c = self.push_node(self.lctx, id);
+        self.fvars[id as usize].home = c;
+        self.lctx = c;
+        self.st.fvar(id)
+    }
+    pub fn fvar_id(&self, e: Expr) -> u32 {
+        match self.st.get(e) {
+            E::FVar(i) => i,
+            _ => panic!("not an fvar"),
+        }
+    }
+    pub fn fdecl(&self, x: u32) -> &FVarDecl {
+        &self.fvars[x as usize]
+    }
+    /// Whether fvar `x` is in context `c`.
+    pub fn ctx_contains(&self, c: Ctx, x: u32) -> bool {
+        let home = self.fvars[x as usize].home;
+        let hl = self.ctx_len(home);
+        let mut n = c;
+        while self.ctx_len(n) > hl {
+            if self.ctx_nodes[n.0 as usize].fvar == x {
+                return true;
+            }
+            n = self.ctx_nodes[n.0 as usize].prev;
+        }
+        if n == home {
+            return true;
+        }
+        // A context rebuilt by erasing variables shares no nodes with the
+        // variable's home; scan the rest.
+        while n.0 != 0 {
+            if self.ctx_nodes[n.0 as usize].fvar == x {
+                return true;
+            }
+            n = self.ctx_nodes[n.0 as usize].prev;
+        }
+        false
+    }
+    /// The fvars of a context, oldest first.
+    pub fn ctx_fvars(&self, c: Ctx) -> Vec<u32> {
+        let mut v = Vec::with_capacity(self.ctx_len(c) as usize);
+        let mut n = c;
+        while n.0 != 0 {
+            v.push(self.ctx_nodes[n.0 as usize].fvar);
+            n = self.ctx_nodes[n.0 as usize].prev;
+        }
+        v.reverse();
+        v
+    }
+    /// The local instances of a context, newest first.
+    pub fn ctx_insts(&self, c: Ctx) -> Vec<u32> {
+        let mut v = Vec::new();
+        let mut n = self.ctx_nodes[c.0 as usize].last_inst;
+        while n.0 != 0 {
+            let node = self.ctx_nodes[n.0 as usize];
+            v.push(node.fvar);
+            n = self.ctx_nodes[node.prev.0 as usize].last_inst;
+        }
+        v
+    }
+    /// A context with the given fvars removed.
+    pub fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
+        let all = self.ctx_fvars(c);
+        let mut n = Ctx(0);
+        for x in all {
+            if !xs.contains(&x) {
+                n = self.push_node(n, x);
+            }
+        }
+        n
+    }
+
+    // Metavariables.
+
+    pub fn new_mvar_in(&mut self, ty: Expr, lctx: Ctx, kind: MKind, user_name: Name) -> Expr {
+        let id = self.mvars.len() as u32;
+        self.mvars.push(MVarDecl { ty, lctx, kind, depth: self.depth, user_name, num_scope_args: 0 });
+        self.massign.push(None);
+        self.st.mvar(id)
+    }
+    pub fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr {
+        self.new_mvar_in(ty, self.lctx, kind, Name::ANON)
+    }
+    pub fn new_lmvar(&mut self) -> Level {
+        let id = self.lmvars.len() as u32;
+        self.lmvars.push(LMVarDecl { depth: self.depth });
+        self.lassign.push(None);
+        self.st.lv.mvar(id)
+    }
+    /// A fresh `Sort ?u`.
+    pub fn new_sort_mvar(&mut self) -> Expr {
+        let u = self.new_lmvar();
+        self.st.sort(u)
+    }
+    /// A fresh type `?α : Sort ?u`.
+    pub fn new_type_mvar(&mut self) -> Expr {
+        let s = self.new_sort_mvar();
+        self.new_mvar(s, MKind::Natural)
+    }
+    pub fn mdecl(&self, m: u32) -> &MVarDecl {
+        &self.mvars[m as usize]
+    }
+    pub fn assignment(&self, m: u32) -> Option<Expr> {
+        self.massign[m as usize]
+    }
+    pub fn is_assigned(&self, m: u32) -> bool {
+        self.massign[m as usize].is_some()
+    }
+    pub fn is_delayed(&self, m: u32) -> bool {
+        self.dassign.contains_key(&m)
+    }
+    pub fn assign(&mut self, m: u32, v: Expr) {
+        debug_assert!(self.massign[m as usize].is_none());
+        self.massign[m as usize] = Some(v);
+        self.trail.push(Undo::Assign(m));
+    }
+    /// Replace an assignment by an equivalent one (path compression).
+    pub fn reassign_pub(&mut self, m: u32, v: Expr) {
+        let old = self.massign[m as usize].unwrap();
+        self.massign[m as usize] = Some(v);
+        self.trail.push(Undo::Reassign(m, old));
+    }
+    pub fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
+        self.dassign.insert(m, Delayed { fvars, pending });
+        self.trail.push(Undo::Delayed(m));
+    }
+    pub fn set_kind(&mut self, m: u32, k: MKind) {
+        let old = self.mvars[m as usize].kind;
+        self.mvars[m as usize].kind = k;
+        self.trail.push(Undo::Kind(m, old));
+    }
+    pub fn is_assignable(&self, m: u32) -> bool {
+        self.mvars[m as usize].depth == self.depth
+    }
+    pub fn lassignment(&self, m: u32) -> Option<Level> {
+        self.lassign[m as usize]
+    }
+    pub fn lassign_set(&mut self, m: u32, l: Level) {
+        self.lassign[m as usize] = Some(l);
+        self.trail.push(Undo::LAssign(m));
+    }
+    pub fn is_lassignable(&self, m: u32) -> bool {
+        let d = self.lmvars[m as usize].depth;
+        d == self.depth || (self.allow_level_assign && d <= self.depth)
+    }
+    pub fn save(&self) -> Saved {
+        Saved { trail: self.trail.len(), postponed: self.postponed.clone() }
+    }
+    pub fn restore(&mut self, s: Saved) {
+        while self.trail.len() > s.trail {
+            match self.trail.pop().unwrap() {
+                Undo::Assign(m) => self.massign[m as usize] = None,
+                Undo::LAssign(m) => self.lassign[m as usize] = None,
+                Undo::Delayed(m) => {
+                    self.dassign.remove(&m);
+                }
+                Undo::Kind(m, k) => self.mvars[m as usize].kind = k,
+                Undo::Reassign(m, v) => self.massign[m as usize] = Some(v),
+                Undo::LReassign(m, l) => self.lassign[m as usize] = Some(l),
+            }
+        }
+        self.postponed = s.postponed;
+    }
+    /// The assignments made since `base`.
+    pub fn snapshot(&self, base: &Saved) -> Snap {
+        let mut entries = Vec::with_capacity(self.trail.len() - base.trail);
+        for u in &self.trail[base.trail..] {
+            entries.push(match *u {
+                Undo::Assign(m) => SnapEntry::Assign(m, self.massign[m as usize].unwrap()),
+                Undo::LAssign(m) => SnapEntry::LAssign(m, self.lassign[m as usize].unwrap()),
+                Undo::Delayed(m) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
+                Undo::Kind(m, _) => SnapEntry::Kind(m, self.mvars[m as usize].kind),
+                Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),
+                Undo::LReassign(m, _) => SnapEntry::LReassign(m, self.lassign[m as usize].unwrap()),
+            });
+        }
+        Snap { entries, postponed: self.postponed.clone() }
+    }
+    /// Return to the state `base` extended by `snap`.
+    pub fn goto(&mut self, base: &Saved, snap: &Snap) {
+        self.restore(base.clone());
+        for e in &snap.entries {
+            match e {
+                SnapEntry::Assign(m, v) => {
+                    if self.massign[*m as usize].is_none() {
+                        self.assign(*m, *v)
+                    }
+                }
+                SnapEntry::LAssign(m, l) => {
+                    if self.lassign[*m as usize].is_none() {
+                        self.lassign_set(*m, *l)
+                    }
+                }
+                SnapEntry::Delayed(m, d) => self.assign_delayed(*m, d.fvars.clone(), d.pending),
+                SnapEntry::Kind(m, k) => self.set_kind(*m, *k),
+                SnapEntry::Reassign(m, v) => self.reassign_pub(*m, *v),
+                SnapEntry::LReassign(m, l) => {
+                    let old = self.lassign[*m as usize].unwrap();
+                    self.lassign[*m as usize] = Some(*l);
+                    self.trail.push(Undo::LReassign(*m, old));
+                }
+            }
+        }
+        self.postponed = snap.postponed.clone();
+    }
+    pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
+        self.postponed.push(Postponed { lhs, rhs });
+    }
+    pub fn take_postponed(&mut self) -> Vec<Postponed> {
+        std::mem::take(&mut self.postponed)
+    }
+
+    // Universe levels.
+
+    pub fn instantiate_level(&mut self, l: Level) -> Level {
+        if !self.st.lv.has_mvar(l) {
+            return l;
+        }
+        match self.st.lv.get(l) {
+            LNode::MVar(m) => match self.lassign[m as usize] {
+                Some(v) => {
+                    let v2 = self.instantiate_level(v);
+                    if v2 != v {
+                        self.lassign[m as usize] = Some(v2);
+                        self.trail.push(Undo::LReassign(m, v));
+                    }
+                    v2
+                }
+                None => l,
+            },
+            LNode::Succ(a) => {
+                let a = self.instantiate_level(a);
+                self.st.lv.succ(a)
+            }
+            LNode::Max(a, b) => {
+                let a = self.instantiate_level(a);
+                let b = self.instantiate_level(b);
+                self.st.lv.max(a, b)
+            }
+            LNode::IMax(a, b) => {
+                let a = self.instantiate_level(a);
+                let b = self.instantiate_level(b);
+                self.st.lv.imax(a, b)
+            }
+            _ => l,
+        }
+    }
+    pub fn normalize_level(&mut self, l: Level) -> Level {
+        let l = self.instantiate_level(l);
+        self.st.lv.normalize(&self.st.names, l)
+    }
+
+    pub fn fresh_name(&mut self, base: &str) -> Name {
+        self.fresh += 1;
+        let n = self.st.names.of(base);
+        self.st.names.num(n, self.fresh)
+    }
+
+    pub fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {
+        let old = self.transparency;
+        self.transparency = t;
+        let r = f(self);
+        self.transparency = old;
+        r
+    }
+    /// Run `f` with the current local context restored afterwards.
+    pub fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let old = self.lctx;
+        let r = f(self);
+        self.lctx = old;
+        r
+    }
+    /// Run `f` at a new metavariable depth: metavariables made outside are
+    /// read-only in it.
+    pub fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.depth += 1;
+        let r = f(self);
+        self.depth -= 1;
+        r
+    }
+    /// Run `f`; restore the metavariable state if it fails or returns false.
+    pub fn commit_when(&mut self, f: impl FnOnce(&mut Self) -> R<bool>) -> R<bool> {
+        let s = self.save();
+        match f(self) {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                self.restore(s);
+                Ok(false)
+            }
+            Err(e) => {
+                self.restore(s);
+                Err(e)
+            }
+        }
+    }
+    pub fn try_or_restore<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let s = self.save();
+        let r = f(self);
+        if r.is_err() {
+            self.restore(s);
+        }
+        r
+    }
+
+    pub fn n(&mut self, s: &str) -> Name {
+        self.st.names.of(s)
+    }
+}

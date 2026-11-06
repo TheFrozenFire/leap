@@ -1,0 +1,176 @@
+//! The gate of the term-elab benchmark (bench/term-elab.md).
+//!
+//! Reads Mathlib's export, checking it, then one block per corpus
+//! declaration from the elaborator's fragments: a header line
+//! `{"leapGate":{"index":I,"target":NAME,"error":null|STRING}}` and three parts, each
+//! introduced by `{"leapPart":"decl"|"ty"|"val"}` and holding export records:
+//!
+//! - `decl`: the elaborated declaration `leap.gate.I`;
+//! - `ty`: `leap.gate.I.ty : T := @X.{us}`, which checks that the elaborated type `T` is
+//!   definitionally equal to the type of the stock declaration `X`;
+//! - `val` (not for theorems): `leap.gate.I.val : ∀ P : T → Prop, P X → P v := fun _ h => h`,
+//!   which checks that the elaborated value `v` is definitionally equal to `X`'s value.
+//!
+//! A declaration passes when the kernel accepts all parts, the universe parameters of
+//! `leap.gate.I` are those of `X`, and the `decl` part mentions neither `X` nor a constant
+//! under `X`'s name. Writes one verdict line per block.
+use crate::parse::Input;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+
+const META: &str = "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n";
+
+fn name_str(v: &Value) -> String {
+    v.as_array()
+        .expect("name")
+        .iter()
+        .map(|c| match c {
+            Value::String(s) => s.clone(),
+            n => n.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+struct Block {
+    index: u64,
+    target: String,
+    error: Option<String>,
+    parts: Vec<(String, String)>,
+}
+
+fn blocks(path: &str) -> Vec<Block> {
+    let f = std::fs::File::open(path).expect("fragments");
+    let mut out: Vec<Block> = Vec::new();
+    for line in std::io::BufReader::new(f).lines() {
+        let line = line.expect("read fragments");
+        if line.starts_with("{\"leapGate\"") {
+            let v: Value = serde_json::from_str(&line).expect("header");
+            let h = &v["leapGate"];
+            out.push(Block {
+                index: h["index"].as_u64().expect("index"),
+                target: name_str(&h["target"]),
+                error: h["error"].as_str().map(String::from),
+                parts: Vec::new(),
+            });
+        } else if line.starts_with("{\"leapPart\"") {
+            let v: Value = serde_json::from_str(&line).expect("part");
+            let b = out.last_mut().expect("part before header");
+            b.parts.push((v["leapPart"].as_str().unwrap().to_string(), String::new()));
+        } else if !line.is_empty() {
+            let b = out.last_mut().expect("record before header");
+            let p = b.parts.last_mut().expect("record before part");
+            p.1.push_str(&line);
+            p.1.push('\n');
+        }
+    }
+    out
+}
+
+/// Names defined by a part's name records, and the constants and universe
+/// parameters of its declaration records.
+struct Scan {
+    names: HashMap<u64, String>,
+}
+
+impl Scan {
+    fn add(&mut self, records: &str) -> (Vec<String>, Option<Vec<String>>) {
+        let mut consts = Vec::new();
+        let mut params = None;
+        for line in records.lines() {
+            let v: Value = serde_json::from_str(line).expect("record");
+            if let Some(i) = v.get("in") {
+                let (pre, part) = if let Some(s) = v.get("str") {
+                    (s["pre"].as_u64().unwrap(), s["str"].as_str().unwrap().to_string())
+                } else {
+                    let s = &v["num"];
+                    (s["pre"].as_u64().unwrap(), s["i"].to_string())
+                };
+                let n = if pre == 0 { part } else { format!("{}.{}", self.names[&pre], part) };
+                self.names.insert(i.as_u64().unwrap(), n);
+            } else if let Some(c) = v.get("const") {
+                consts.push(self.names[&c["name"].as_u64().unwrap()].clone());
+            } else if let Some(d) = v.get("def").or(v.get("thm")) {
+                params = Some(
+                    d["levelParams"].as_array().unwrap().iter().map(|p| self.names[&p.as_u64().unwrap()].clone()).collect(),
+                );
+            }
+        }
+        (consts, params)
+    }
+}
+
+fn feed(input: &mut Input, records: &str) -> Result<(), String> {
+    let text = format!("{META}{records}");
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| input.read(text.as_bytes(), None)))
+        .map_err(|_| "kernel panic".to_string())?
+        .map_err(|e| e.to_string())
+}
+
+pub fn run(export: &str, fragments: &str, out: &str) -> i32 {
+    let threads = std::env::var("KERNEL_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+    let blocks = blocks(fragments);
+    let mut input = Input::new(threads);
+    let f = std::fs::File::open(export).expect("export");
+    let size = f.metadata().ok().map(|m| m.len());
+    if let Err(e) = input.read(std::io::BufReader::with_capacity(1 << 22, f), size) {
+        eprintln!("export rejected: {e}");
+        return 1;
+    }
+    eprintln!("export checked: {} declaration groups", input.count);
+    let mut w = std::io::BufWriter::new(std::fs::File::create(out).expect("out"));
+    let mut pass = 0;
+    for b in &blocks {
+        let verdict = check(&mut input, b);
+        if verdict.is_ok() {
+            pass += 1;
+        }
+        let (ok, stage, reason) = match verdict {
+            Ok(()) => (true, "", String::new()),
+            Err((s, r)) => (false, s, r),
+        };
+        let line = serde_json::json!({"index": b.index, "name": b.target, "pass": ok, "stage": stage, "reason": reason});
+        writeln!(w, "{line}").unwrap();
+        w.flush().unwrap();
+    }
+    eprintln!("gate: {pass} of {} pass", blocks.len());
+    0
+}
+
+fn check(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {
+    if let Some(e) = &b.error {
+        return Err(("elab", e.clone()));
+    }
+    let stock = {
+        let n = *input.env.name_map.get(b.target.as_str()).ok_or(("stock", "stock declaration not found".to_string()))?;
+        input.env.get(n).map_err(|e| ("stock", e.to_string()))?.clone()
+    };
+    let stock_params: Vec<String> = stock.params.iter().map(|p| input.env.names[*p as usize].to_string()).collect();
+    let mut scan = Scan { names: HashMap::new() };
+    let mut seen_decl = false;
+    for (part, records) in &b.parts {
+        let (consts, params) = scan.add(records);
+        if part == "decl" {
+            seen_decl = true;
+            let params = params.ok_or(("decl", "no declaration record".to_string()))?;
+            if params != stock_params {
+                return Err(("lparams", format!("{params:?} vs stock {stock_params:?}")));
+            }
+            let prefix = format!("{}.", b.target);
+            if let Some(c) = consts.iter().find(|c| **c == b.target || c.starts_with(&prefix)) {
+                return Err(("hidden", format!("mentions {c}")));
+            }
+        }
+        let stage: &'static str = match part.as_str() {
+            "decl" => "decl",
+            "ty" => "ty",
+            _ => "val",
+        };
+        feed(input, records).map_err(|e| (stage, e))?;
+    }
+    if !seen_decl {
+        return Err(("decl", "no decl part".to_string()));
+    }
+    Ok(())
+}
