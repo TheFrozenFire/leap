@@ -109,14 +109,14 @@ theorem bindPattern_ident {k : Nat} {x : String} {v : Value} :
 
 /-- A declaration of the first-order fragment: a name, with a first-order initializer. -/
 def DeclFO (d : Pattern × Option Expr) : Prop :=
-  ∃ x, d.1 = .ident x ∧ ∀ e, d.2 = some e → e.firstOrder = true
+  ∃ x, d.1 = .ident x ∧ ∀ e, d.2 = some e → e.inFragment = true
 
 theorem declSummaries_cons (p : Pattern) (e : Option Expr) (ds : List (Pattern × Option Expr)) :
     Stmt.declSummaries ((p, e) :: ds) = p.summary ++ Expr.optSummary e ++ Stmt.declSummaries ds := by
   simp only [Stmt.declSummaries]
 
 /-- `let` and `const` declarations of the fragment evaluate to typed outcomes. -/
-theorem safe_decls {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FirstOrder j) {kind : DeclKind}
+theorem safe_decls {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) {kind : DeclKind}
     (hk : kind ≠ .var) :
     ∀ {ds : List (Pattern × Option Expr)} {n : Nat} {Φ : Flow} {Φ' : Fl} {W : StoreTy} {s : State},
     n ≤ k + 1 → (∀ d ∈ ds, DeclFO d) → HasDecls Γ (some Φ) kind ds Φ' →
@@ -166,10 +166,10 @@ theorem safe_decls {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FirstOrder j) {kind : 
           simp only [evalDecls, hmode, evalNamed]
           simp only [run_bind, run_throw]; trivial
         | succ n =>
-          have hfoe : e.firstOrder = true := he e rfl
-          simp only [evalDecls, hmode, Pattern.name, evalNamed_unnamed (Expr.firstOrder_unnamed hfoe),
+          have hfoe : e.inFragment = true := he e rfl
+          simp only [evalDecls, hmode, Pattern.name, evalNamed_unnamed (Expr.inFragment_unnamed hfoe),
             bindPattern_ident]
-          have ihn : ExprSafe FirstOrder n := ihe n (by omega)
+          have ihn : ExprSafe FragmentExpr n := ihe n (by omega)
           have hce : Γ.Covers e.summary := by simpa [Expr.optSummary] using hc.left.right
           refine (Out.bind (sm₂ := {} ++ Stmt.declSummaries ds) ht.store ht.env
             ((ihn hfoe hde hce ht).mono (fun _ h => h) (fun h => h) (fun _ h => by simp at h)

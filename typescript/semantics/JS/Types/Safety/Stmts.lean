@@ -14,24 +14,24 @@ mutual
 
 /-- A statement of the first-order fragment: first-order expressions, `let` and `const`
 declarations of names, blocks, `if`, `while`, labels and the jumps. -/
-def Stmt.firstOrder : Stmt → Bool
-  | .expr e | .throw e => e.firstOrder
-  | .decl .let ds | .decl .const ds => ds.all fun d => (d.1 matches .ident _) && d.2.all Expr.firstOrder
+def Stmt.inFragment : Stmt → Bool
+  | .expr e | .throw e => e.inFragment
+  | .decl .let ds | .decl .const ds => ds.all fun d => (d.1 matches .ident _) && d.2.all Expr.inFragment
   | .empty | .break _ | .continue _ | .return none => true
-  | .return (some e) => e.firstOrder
-  | .block body => Stmt.listFirstOrder body
-  | .if c a b => c.firstOrder && a.firstOrder && Stmt.optFirstOrder b
-  | .while c b => c.firstOrder && b.firstOrder
-  | .labeled _ b => b.firstOrder
+  | .return (some e) => e.inFragment
+  | .block body => Stmt.listInFragment body
+  | .if c a b => c.inFragment && a.inFragment && Stmt.optInFragment b
+  | .while c b => c.inFragment && b.inFragment
+  | .labeled _ b => b.inFragment
   | _ => false
 
-def Stmt.listFirstOrder : List Stmt → Bool
+def Stmt.listInFragment : List Stmt → Bool
   | [] => true
-  | s :: ss => s.firstOrder && Stmt.listFirstOrder ss
+  | s :: ss => s.inFragment && Stmt.listInFragment ss
 
-def Stmt.optFirstOrder : Option Stmt → Bool
+def Stmt.optInFragment : Option Stmt → Bool
   | none => true
-  | some s => s.firstOrder
+  | some s => s.inFragment
 
 end
 
@@ -46,23 +46,23 @@ def lexNames (ss : List Stmt) : List String := (lexicalNames ss).map (·.1)
 
 /-- Typed statement lists of the first-order fragment are safe with fuel `k`. -/
 def StmtsSafe (k : Nat) : Prop :=
-  ∀ {Γ σ Φ ss Φ' J W s env}, Stmt.listFirstOrder ss = true → HasStmts Γ (some Φ) ss Φ' J →
+  ∀ {Γ σ Φ ss Φ' J W s env}, Stmt.listInFragment ss = true → HasStmts Γ (some Φ) ss Φ' J →
     Γ.Covers (Stmt.summaries ss) → DeclaredIn s env (lexNames ss) → Typed W s env Γ σ Φ →
     Out W s env (Stmt.summaries ss) (lexNames ss) (StmtR env Γ σ Φ' J) (run (evalStmts k env ss) s)
 
 /-- First-order statements. -/
-def StmtFO (st : Stmt) : Prop := st.firstOrder = true
+def FragmentStmt (st : Stmt) : Prop := st.inFragment = true
 
 theorem lexicalNames_cons (st : Stmt) (ss : List Stmt) :
     lexicalNames (st :: ss) = lexicalNames [st] ++ lexicalNames ss := by
   simp [lexicalNames]
 
-theorem lexicalNames_single_nil {st : Stmt} (h : st.firstOrder = true) (hd : ∀ k ds, st ≠ .decl k ds) :
+theorem lexicalNames_single_nil {st : Stmt} (h : st.inFragment = true) (hd : ∀ k ds, st ≠ .decl k ds) :
     lexicalNames [st] = [] := by
-  cases st <;> simp_all [lexicalNames, Stmt.firstOrder]
+  cases st <;> simp_all [lexicalNames, Stmt.inFragment]
 
 theorem names_ident {ds : List (Pattern × Option Expr)}
-    (h : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.firstOrder) = true) :
+    (h : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.inFragment) = true) :
     ds.flatMap (·.1.boundNames) = declNames ds := by
   induction ds with
   | nil => rfl
@@ -75,12 +75,12 @@ theorem names_ident {ds : List (Pattern × Option Expr)}
 
 theorem lexNames_cons_decl {kind : DeclKind} {ds : List (Pattern × Option Expr)} {ss : List Stmt}
     (hk : kind = .let ∨ kind = .const)
-    (h : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.firstOrder) = true) :
+    (h : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.inFragment) = true) :
     lexNames (.decl kind ds :: ss) = declNames ds ++ lexNames ss := by
   rcases hk with rfl | rfl <;>
     simp [lexNames, lexicalNames, names_ident h, List.map_append, List.flatMap_cons, Function.comp_def]
 
-theorem lexNames_cons_other {st : Stmt} {ss : List Stmt} (h : st.firstOrder = true)
+theorem lexNames_cons_other {st : Stmt} {ss : List Stmt} (h : st.inFragment = true)
     (hd : ∀ k ds, st ≠ .decl k ds) : lexNames (st :: ss) = lexNames ss := by
   simp only [lexNames, lexicalNames_cons st ss, lexicalNames_single_nil h hd, List.nil_append]
 
@@ -133,9 +133,9 @@ theorem evalLabeled_decl {n : Nat} {env : EnvLoc} {L : List String} {kind : Decl
 /-- Statement lists of the fragment, with their declarations, are safe with each fuel up to
 `k + 1`. -/
 theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc}
-    (ihe : ∀ j ≤ k, ExprSafe FirstOrder j) (ihs : ∀ j ≤ k, StmtSafe StmtFO j) :
+    (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) :
     ∀ {ss : List Stmt} {n : Nat} {Φ : Flow} {Φ' : Fl} {J : Jumps} {W : StoreTy} {s : State},
-    n ≤ k + 1 → Stmt.listFirstOrder ss = true → HasStmts Γ (some Φ) ss Φ' J →
+    n ≤ k + 1 → Stmt.listInFragment ss = true → HasStmts Γ (some Φ) ss Φ' J →
     Γ.Covers (Stmt.summaries ss) → DeclaredIn s env (lexNames ss) → Typed W s env Γ σ Φ →
     Out W s env (Stmt.summaries ss) (lexNames ss) (StmtR env Γ σ Φ' J) (run (evalStmts n env ss) s)
   | [], n, Φ, Φ', J, W, s, _, _, hd, _, _, ht => by
@@ -146,7 +146,7 @@ theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc
       simp only [evalStmts]
       exact Out.pure ht.store (show EnvMatches W s env Γ σ (some Φ) from ht.flow)
   | st :: ss, n, Φ, Φ', J, W, s, hn, hfo, hd, hc, hdecl, ht => by
-    simp only [Stmt.listFirstOrder, Bool.and_eq_true] at hfo
+    simp only [Stmt.listInFragment, Bool.and_eq_true] at hfo
     rw [summaries_cons] at hc ⊢
     cases n with
     | zero => simp only [evalStmts, run_throw]; trivial
@@ -173,8 +173,8 @@ theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc
             (hdecl.preserve hst.preserves) (ht.next hst hf)
       | decl hk hds hrest =>
         rename_i kind ds Φ₁
-        have hfod : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.firstOrder) = true := by
-          rcases hk with rfl | rfl <;> simpa [Stmt.firstOrder] using hfo.1
+        have hfod : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.inFragment) = true := by
+          rcases hk with rfl | rfl <;> simpa [Stmt.inFragment] using hfo.1
         rw [lexNames_cons_decl hk hfod] at hdecl ⊢
         have hkv : kind ≠ .var := by rcases hk with rfl | rfl <;> simp
         have ho : Out W s env (Stmt.decl kind ds).summary (declNames ds ++ lexNames ss)
