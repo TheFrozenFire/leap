@@ -430,6 +430,18 @@ theorem evalArgs_pure {s : State} {env : EnvLoc} {Q : Post (List Value)} {args :
     Total (evalArgs · env args) Q s :=
   evalArgs_total (evalElems_pure h (by simpa [Function.comp_def] using hq))
 
+/-! ## Conditional expressions -/
+
+theorem evalExpr_cond {s : State} {env : EnvLoc} {Q : Post Value} {t c a : Expr}
+    (h : Total (evalExpr · env t) ⟨fun v s1 => if toBoolean v then Total (evalExpr · env c) Q s1
+      else Total (evalExpr · env a) Q s1, Q.throw⟩ s) :
+    Total (evalExpr · env (.cond t c a)) Q s := by
+  apply Total.of_succ
+  apply Total.bind
+  refine Total.mono h (fun v s1 hv => ?_) (fun _ _ h => h)
+  show Total (fun k => if toBoolean v then evalExpr k env c else evalExpr k env a) Q s1
+  by_cases hb : toBoolean v <;> simp only [hb, Bool.false_eq_true, ↓reduceIte] at hv ⊢ <;> exact hv
+
 /-! ## Updates -/
 
 /-- `x++`, `x--`, `++x` and `--x` on a mutable binding holding a Number. -/
