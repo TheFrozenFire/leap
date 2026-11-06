@@ -21,6 +21,7 @@ The idea space for an alternative Lean toolchain stack: better performance and f
 | [`bench/`](bench) | shared real-world workloads and the measurements every speed claim is judged against |
 | [`protos/`](protos) | prototypes, each ending in a measured result or a recorded dead end |
 | [`kernel/`](kernel) | leap-kernel, a fast Lean kernel in Rust |
+| [`typescript/`](typescript) | TypeScript in Lean: a reference semantics for JavaScript, models for proofs, and a frontend that imports `.ts` modules |
 
 ## Related repositories
 
