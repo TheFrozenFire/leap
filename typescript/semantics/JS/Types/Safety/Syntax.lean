@@ -26,11 +26,12 @@ def Expr.inFragment : Expr → Bool
   | .update _ _ (.ident _) => true
   | _ => false
 
-/-- A function of the fragment: an ordinary or arrow function with named parameters. -/
+/-- A function of the fragment: an ordinary or arrow function with named parameters and no rest
+parameter. -/
 def Function.inFragment : Function → Bool
   | .mk _ params rest body kind =>
-    (kind == .normal || kind == .arrow) && params.all Pattern.isIdent &&
-      rest.all Pattern.isIdent && Stmt.listInFragment body
+    (kind == .normal || kind == .arrow) && params.all Pattern.isIdent && rest.isNone &&
+      Stmt.listInFragment body
 
 /-- A statement of the fragment. -/
 def Stmt.inFragment : Stmt → Bool

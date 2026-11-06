@@ -242,4 +242,126 @@ theorem run_callFunction_closure {s : State} {l : Loc} {o : Obj} {c : Closure} {
       rcases r with e | a
       · rfl
       · cases a <;> rfl
+theorem exists_idents : ∀ {params : List Pattern}, params.all Pattern.isIdent = true →
+    ∃ names : List String, params = names.map .ident
+  | [], _ => ⟨[], rfl⟩
+  | p :: ps, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    obtain ⟨names, rfl⟩ := exists_idents h.2
+    cases p with
+    | ident x => exact ⟨x :: names, rfl⟩
+    | _ => simp at h
+
+theorem listNames_idents (names : List String) : Pattern.listNames (names.map .ident) = names := by
+  induction names with
+  | nil => rfl
+  | cons x xs ih => simp [Pattern.listNames, Pattern.names, ih]
+
+mutual
+
+theorem varNames_stmt_nil : ∀ {st : Stmt}, st.inFragment = true → varNames.stmt st = []
+  | .expr _, _ | .empty, _ | .break _, _ | .continue _, _ | .return _, _ | .throw _, _ => by
+    simp [varNames.stmt]
+  | .decl .let _, _ | .decl .const _, _ => by simp [varNames.stmt]
+  | .block body, h => by
+    simp only [varNames.stmt]
+    exact varNames_nil (by simpa [Stmt.inFragment] using h)
+  | .if _ a b, h => by
+    simp only [Stmt.inFragment, Bool.and_eq_true] at h
+    simp only [varNames.stmt, varNames_stmt_nil h.1.2, List.nil_append]
+    cases b with
+    | none => rfl
+    | some b => exact varNames_stmt_nil (by simpa [Stmt.optInFragment] using h.2)
+  | .while _ b, h => by
+    simp only [Stmt.inFragment, Bool.and_eq_true] at h
+    simp only [varNames.stmt]
+    exact varNames_stmt_nil h.2
+  | .labeled _ b, h => by
+    simp only [varNames.stmt]
+    exact varNames_stmt_nil (by simpa [Stmt.inFragment] using h)
+  | .decl .var _, h | .funDecl _ _, h | .classDecl _ _, h | .doWhile _ _, h | .for _ _ _ _, h
+  | .forOf _ _ _ _, h | .try _ _ _, h | .switch _ _, h => by simp [Stmt.inFragment] at h
+
+theorem varNames_nil : ∀ {body : List Stmt}, Stmt.listInFragment body = true → varNames body = []
+  | [], _ => rfl
+  | st :: body, h => by
+    simp only [Stmt.listInFragment, Bool.and_eq_true] at h
+    simp only [varNames, varNames_stmt_nil h.1, varNames_nil h.2, List.append_nil]
+
+end
+
+/-- Binding named parameters: each parameter's current type holds of its argument, and of its
+declared type; the facts about other names are unchanged. -/
+theorem bindsParams_idents {Γ : Ctx} {σ : List (String × Ty)} {W : StoreTy} :
+    ∀ (names : List String) (args : List Value) (ps : List Ty) (Φ : Flow) (Φ' : Fl),
+    BindsParams Γ (some Φ) (names.map .ident) ps Φ' → names.Nodup →
+    ArgsHaveTypes W args (ps.map (·.subst σ)) none →
+    ∃ Ψ, Φ' = some Ψ ∧ (∀ y, y ∉ names → Ψ.typeOf Γ y = Φ.typeOf Γ y) ∧
+      (∀ y t b, (paramBindings names args).lookup y = some b → Ψ.typeOf Γ y = some t →
+        ∀ v, b.value = some v → ValueHasType W v (t.subst σ)) ∧
+      (∀ y vt b, Γ.lookup y = some vt → (paramBindings names args).lookup y = some b →
+        ∀ v, b.value = some v → ValueHasType W v (vt.ty.subst σ)) ∧
+      (∀ p ∈ Ψ.types, p ∈ Φ.types ∨ p.1 ∈ names) ∧ (∀ p ∈ Ψ.bounds, p ∈ Φ.bounds)
+  | [], args, ps, Φ, Φ', h, _, _ => by
+    cases h
+    exact ⟨Φ, rfl, fun _ _ => rfl, fun y t b hb => by simp [paramBindings] at hb,
+      fun y vt b _ hb => by simp [paramBindings] at hb, fun p hp => .inl hp, fun p hp => hp⟩
+  | x :: xs, args, τ :: ps, Φ, Φ', h, hnd, ha => by
+    cases h with
+    | cons hp hrest =>
+    cases hp with
+    | ident hx hsub _ =>
+    rename_i vt
+    have hxs : x ∉ xs := (List.nodup_cons.1 hnd).1
+    have hv : ∀ v, (args.headD .undefined) = v → ValueHasType W v (τ.subst σ) := by
+      intro v hv; subst hv
+      cases args with
+      | nil => exact ha _ (by simp)
+      | cons a as => exact ha.1
+    have ha' : ArgsHaveTypes W args.tail (ps.map (·.subst σ)) none := by
+      cases args with
+      | nil => exact fun p hp => ha p (List.mem_cons_of_mem _ hp)
+      | cons a as => exact ha.2
+    obtain ⟨Ψ, rfl, hoth, hcur, hdecl, htys, hbds⟩ :=
+      bindsParams_idents xs args.tail ps (Φ.init x τ) Φ' hrest (List.nodup_cons.1 hnd).2 ha'
+    have hpb : paramBindings (x :: xs) args = (x, ⟨some (args.headD .undefined), true⟩) ::
+        paramBindings xs args.tail := by
+      cases args <;> rfl
+    refine ⟨Ψ, rfl, fun y hy => ?_, fun y t b hb ht v hbv => ?_, fun y vt' b hy hb v hbv => ?_,
+      fun p hp => ?_, fun p hp => ?_⟩
+    · simp only [List.mem_cons, not_or] at hy
+      rw [hoth y hy.2]
+      exact Flow.assign_typeOf_other Γ Φ x y τ hy.1
+    · rw [hpb] at hb
+      by_cases hyx : y = x
+      · subst hyx
+        simp only [List.lookup_cons, beq_self_eq_true, Option.some.injEq] at hb
+        subst hb
+        rw [hoth y hxs, show (Φ.init y τ).typeOf Γ y = some τ from Flow.assign_typeOf_self Γ Φ y τ] at ht
+        cases ht; cases hbv
+        exact hv _ rfl
+      · have : (y == x) = false := by simpa using hyx
+        simp only [List.lookup_cons, this] at hb
+        exact hcur y t b hb ht v hbv
+    · rw [hpb] at hb
+      by_cases hyx : y = x
+      · subst hyx
+        simp only [List.lookup_cons, beq_self_eq_true, Option.some.injEq] at hb
+        subst hb; cases hbv
+        rw [hx] at hy; cases hy
+        exact (hv _ rfl).of_subtype (sub_subst σ _ _ hsub)
+      · have : (y == x) = false := by simpa using hyx
+        simp only [List.lookup_cons, this] at hb
+        exact hdecl y vt' b hy hb v hbv
+    · rcases htys p hp with hp | hp
+      · simp only [Flow.init, Flow.assign, Flow.forget, List.mem_cons] at hp
+        rcases hp with rfl | hp
+        · exact .inr (by simp)
+        · exact .inl (List.mem_filter.mp hp).1
+      · exact .inr (List.mem_cons_of_mem _ hp)
+    · have := hbds p hp
+      simp only [Flow.init, Flow.assign, Flow.forget] at this
+      exact (List.mem_filter.mp this).1
+  | _ :: _, _, [], _, _, h, _, _ => by cases h
+
 end JS.Types

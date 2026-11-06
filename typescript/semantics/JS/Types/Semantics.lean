@@ -315,7 +315,7 @@ is typed with the globals typed code may name, which are initialized; the built-
 typed code can reach satisfy their contracts, the array and string methods the library admits
 for every element type; the prototypes of arrays and strings end in `Object.prototype`, have no
 numeric keys, and are not storage typed code may write; and the prototypes of functions and of
-the errors the interpreter throws exist. -/
+the errors the interpreter throws, and the functions `arguments` objects hold, exist. -/
 def LibraryOK (W : StoreTy) (s : State) : Prop :=
   W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty)) ∧ W.shared s.globalEnv = [] ∧
   (∀ x vt, globals.lookup x = some vt → ∃ b, BindingAt s s.globalEnv x s.globalEnv b ∧
@@ -333,7 +333,8 @@ def LibraryOK (W : StoreTy) (s : State) : Prop :=
   (∀ l ∈ libraryObjects s, ∀ d, W.objs l = some d → d.storage = false) ∧
   (∀ l ∈ [s.intrinsics.functionPrototype, s.intrinsics.typeErrorPrototype,
     s.intrinsics.rangeErrorPrototype, s.intrinsics.referenceErrorPrototype,
-    s.intrinsics.syntaxErrorPrototype], l < s.objs.size)
+    s.intrinsics.syntaxErrorPrototype, s.intrinsics.arrayValues, s.intrinsics.throwTypeError],
+    l < s.objs.size)
 
 /-- A function object behaves as its type says when called through the interpreter, for every
 valid argument and receiver of the parameter types and closed type arguments, in every later
