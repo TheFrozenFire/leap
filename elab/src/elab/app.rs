@@ -551,7 +551,12 @@ impl Elab {
                 let _ = e;
                 Err(Ex::Postpone).or_else(|_: Ex| err("invalid field notation: type is not known"))
             }
-            _ => err("invalid field notation: type is not of the form C ..."),
+            _ => {
+                if self.trace {
+                    eprintln!("field notation on {} : {}", self.show(e), self.show(et));
+                }
+                err("invalid field notation: type is not of the form C ...")
+            }
         }
     }
 
