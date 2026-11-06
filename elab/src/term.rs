@@ -431,9 +431,17 @@ impl Store {
                 self.sort(l2)
             }
             E::Const(n, ls) => {
-                let v: SmallVec<[Level; 4]> = self.lv.list_get(ls).iter().copied().collect();
-                let v: SmallVec<[Level; 4]> = v.iter().map(|&l| self.lv.instantiate(l, ps, us)).collect();
-                self.cnst(n, &v)
+                let ls2 = match cache.lists.iter().find(|(a, _)| *a == ls.0) {
+                    Some(&(_, b)) => Levels(b),
+                    None => {
+                        let v: SmallVec<[Level; 4]> = self.lv.list_get(ls).iter().copied().collect();
+                        let v: SmallVec<[Level; 4]> = v.iter().map(|&l| self.lv.instantiate(l, ps, us)).collect();
+                        let ls2 = self.lv.list(&v);
+                        cache.lists.push((ls.0, ls2.0));
+                        ls2
+                    }
+                };
+                self.cnst_l(n, ls2)
             }
             E::App(f, a) => {
                 let f2 = self.ilp_go(f, ps, us, cache);
@@ -525,6 +533,19 @@ impl Store {
         r
     }
     /// Beta-reduce `f` applied to `args` (Lean's `betaRev` on the head).
+    /// `beta` of `f` with its universe parameters `ps` replaced by `us`, substituting both in one pass.
+    pub fn beta_lparams(&mut self, f: Expr, args: &[Expr], ps: &[Name], us: &[Level]) -> Expr {
+        let mut body = f;
+        let mut k = 0;
+        while k < args.len()
+            && let E::Lam(_, _, _, b) = self.get(body)
+        {
+            body = b;
+            k += 1;
+        }
+        let f = self.instantiate_rev_lparams(body, &args[..k], ps, us);
+        self.beta(f, &args[k..])
+    }
     pub fn beta(&mut self, mut f: Expr, args: &[Expr]) -> Expr {
         let mut i = 0;
         while i < args.len() {

@@ -1,4 +1,5 @@
 import JS.Logic.Fuel
+import JS.Logic.Methods
 
 /-!
 # Admissible built-ins
@@ -46,7 +47,6 @@ theorem arrayIteratorNext_admissible :
     intro c; cases c <;> (unfold resumeClosure; mono)
   unfold Builtins.Iterator.generatorResume; mono
 
-set_option maxRecDepth 100000 in
 /-- The built-ins the sorts call are the admissible ones above. -/
 theorem certified_builtins :
     findBuiltin "Array.prototype.push" = some { name := "Array.prototype.push", call := fun _ => push } ∧
@@ -55,7 +55,7 @@ theorem certified_builtins :
     findBuiltin "Array.prototype.values" = some { name := "Array.prototype.values", call := fun _ => iterator .value } ∧
     findBuiltin "%ArrayIteratorPrototype%.next" =
       some { name := "%ArrayIteratorPrototype%.next", call := fun _ call this _ => Builtins.Iterator.generatorResume call this .arrayIterator } :=
-  ⟨rfl, rfl, rfl, rfl, rfl⟩
+  ⟨findBuiltin_push, findBuiltin_slice, findBuiltin_floor, findBuiltin_values, findBuiltin_next⟩
 
 end certified
 

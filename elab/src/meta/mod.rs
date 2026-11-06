@@ -131,6 +131,8 @@ const IMV_MEMO_BITS: u32 = 14;
 pub struct Snap {
     /// Entries after those of `parent`.
     entries: Rc<Vec<SnapEntry>>,
+    /// Number of ancestors.
+    depth: u32,
     parent: Option<Rc<Snap>>,
     postponed: Vec<Postponed>,
 }
@@ -537,33 +539,40 @@ impl Meta {
             && *b == base.trail
             && *mark <= self.trail.len()
         {
-            return Snap { entries: Rc::new(self.snap_entries(*mark)), parent: Some(parent.clone()), postponed: self.postponed.clone() };
+            return Snap {
+                entries: Rc::new(self.snap_entries(*mark)),
+                depth: parent.depth + 1,
+                parent: Some(parent.clone()),
+                postponed: self.postponed.clone(),
+            };
         }
-        Snap { entries: Rc::new(self.snap_entries(base.trail)), parent: None, postponed: self.postponed.clone() }
+        Snap { entries: Rc::new(self.snap_entries(base.trail)), depth: 0, parent: None, postponed: self.postponed.clone() }
     }
     /// Return to the state `base` extended by `snap`.
     pub fn goto(&mut self, base: &Saved, snap: &Snap) {
-        let mut chain: Vec<Rc<Vec<SnapEntry>>> = vec![snap.entries.clone()];
-        let mut p = snap.parent.clone();
-        while let Some(s) = p {
-            chain.push(s.entries.clone());
-            p = s.parent.clone();
-        }
-        chain.reverse();
-        // The levels of the chain the state already holds since the last `goto` need no replay.
+        // The levels the state already holds since the last `goto` (a level determines its ancestors) need no
+        // replay; collect the others, deepest first.
+        let path_valid = self.snap_path.0 == base.trail;
+        let mut chain: smallvec::SmallVec<[Rc<Vec<SnapEntry>>; 16]> = smallvec::SmallVec::new();
         let mut k = 0;
-        if self.snap_path.0 == base.trail {
-            let path = &self.snap_path.1;
-            while k < path.len() && k < chain.len() && Rc::ptr_eq(&path[k].0, &chain[k]) {
-                k += 1;
+        let mut cur = Some(snap);
+        while let Some(s) = cur {
+            let d = s.depth as usize;
+            if path_valid && d < self.snap_path.1.len() && Rc::ptr_eq(&self.snap_path.1[d].0, &s.entries) {
+                k = d + 1;
+                break;
             }
+            chain.push(s.entries.clone());
+            cur = s.parent.as_deref();
         }
         let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
         self.restore(Saved { trail, postponed: base.postponed.clone() });
         if k == 0 {
             self.snap_path = (base.trail, Vec::new());
+        } else {
+            self.snap_path.1.truncate(k);
         }
-        for entries in &chain[k..] {
+        for entries in chain.iter().rev() {
             for e in entries.iter() {
                 self.replay(e);
             }

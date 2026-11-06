@@ -4,10 +4,11 @@ import JS.Logic.Basic
 # Well-formed states
 
 `Extends s s'`: `s'` keeps every object and environment record of `s`, its intrinsics and its
-global environment; evaluation only adds cells and writes cells it added. `World s`: every
-reference in `s` is valid, prototype and outer-environment chains point to older cells (so they are
-acyclic), every array length is at most 2^32 − 1, and the realm has the built-ins whose
-specifications the logic proves (`Realm`).
+global environment; evaluation only adds cells and writes cells it added. `Kept s s'`: `s'` keeps
+the objects of `s`, its intrinsics and its global environment record, which is what its realm
+consists of. `World s`: every reference in `s` is valid, prototype and outer-environment chains
+point to older cells (so they are acyclic), every array length is at most 2^32 − 1, and the realm
+has the built-ins whose specifications the logic proves (`Realm`).
 -/
 
 namespace JS
@@ -40,6 +41,9 @@ namespace JS.Logic
 
 open JSString (ofString)
 
+/-- `omega` for facts about object and environment addresses, which it does not see through. -/
+macro "lomega" : tactic => `(tactic| ((try dsimp only [Loc, EnvLoc] at *); omega))
+
 /-- `s'` keeps every object and environment record of `s`, the intrinsics and the global
 environment. -/
 structure Extends (s s' : State) : Prop where
@@ -49,6 +53,16 @@ structure Extends (s s' : State) : Prop where
   env : ∀ e, e < s.envs.size → s'.env? e = s.env? e
   intrinsics : s'.intrinsics = s.intrinsics
   globalEnv : s'.globalEnv = s.globalEnv
+
+/-- `s'` keeps every object of `s`, the intrinsics and the global environment record: what the
+realm consists of. Unlike `Extends`, it allows writes to environment records other than the
+global one. -/
+structure Kept (s s' : State) : Prop where
+  objs_size : s.objs.size ≤ s'.objs.size
+  obj : ∀ l, l < s.objs.size → s'.obj? l = s.obj? l
+  intrinsics : s'.intrinsics = s.intrinsics
+  globalEnv : s'.globalEnv = s.globalEnv
+  global : ∀ g, s.env? s.globalEnv = some g → s'.env? s.globalEnv = some g
 
 /-- A closure's environment, home object and field initializers exist. -/
 def ClosureWF (s : State) (c : Closure) : Prop :=
@@ -87,15 +101,33 @@ def HasBuiltinMethod (s : State) (o : Obj) (key : PropertyKey) (name : String) :
   ∃ f w e c fo, o.ownProperty? key = some (.data (.object f) w e c) ∧
     s.obj? f = some fo ∧ fo.kind = .builtin name
 
+/-- An own accessor property `key` of the object has the built-in function object of the given
+name as its getter and no setter. -/
+def HasBuiltinGetter (s : State) (o : Obj) (key : PropertyKey) (name : String) : Prop :=
+  ∃ g e c go, o.ownProperty? key = some (.accessor (.object g) .undefined e c) ∧
+    s.obj? g = some go ∧ go.kind = .builtin name
+
+/-- The object's own property `constructor` holds the built-in `Array`, whose `@@species` getter
+is the built-in one. -/
+def HasArrayConstructor (s : State) (o : Obj) : Prop :=
+  ∃ f w e c fo, o.ownProperty? (ofString "constructor") = some (.data (.object f) w e c) ∧
+    s.obj? f = some fo ∧ fo.kind = .builtin "Array" ∧
+    HasBuiltinGetter s fo (.ofWellKnown .species) "get Array[@@species]"
+
+/-- The object neither has nor marks as unmodelled the own property `key`. -/
+def Lacks (o : Obj) (key : PropertyKey) : Prop :=
+  o.ownProperty? key = none ∧ o.unmodelled.contains key = false
+
 /-- No array-index key is an own property of the object or unmodelled on it. -/
 def NoIndexProps (o : Obj) : Prop :=
-  ∀ i, i < 2^32 - 1 → o.ownProperty? (JSString.ofNat i) = none ∧
-    o.unmodelled.contains (JSString.ofNat i) = false
+  ∀ i, i < 2^32 - 1 → Lacks o (.ofNat i)
 
 /-- The realm has the built-ins whose specifications the logic proves: `Object.prototype` ends
-prototype chains, `Array.prototype` inherits from it and has `push`, `slice`, `constructor` and
-`@@iterator` (`Array.prototype.values`), neither has array-index properties,
-`%ArrayIteratorPrototype%` has `next`, and the global `Math` has `floor`. -/
+prototype chains, `Array.prototype` inherits from it and has `push`, `slice`, `constructor`
+(`Array`, with its `@@species` getter) and `@@iterator` (`Array.prototype.values`), neither has
+array-index properties, `%ArrayIteratorPrototype%` has `next` and inherits from
+`%IteratorPrototype%`, which inherits from `Object.prototype`, none of the three having `return`;
+the global `Math` has `floor`; and the intrinsics an arguments object refers to exist. -/
 structure Realm (s : State) : Prop where
   objectPrototype : ∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ o.proto = none ∧
     NoIndexProps o
@@ -103,11 +135,17 @@ structure Realm (s : State) : Prop where
     o.proto = some s.intrinsics.objectPrototype ∧ NoIndexProps o ∧
     HasBuiltinMethod s o (ofString "push") "Array.prototype.push" ∧
     HasBuiltinMethod s o (ofString "slice") "Array.prototype.slice" ∧
-    HasBuiltinMethod s o (ofString "constructor") "Array" ∧
+    HasArrayConstructor s o ∧
     HasBuiltinMethod s o (.ofWellKnown .iterator) "Array.prototype.values"
   arrayIteratorPrototype : ∃ o, s.obj? s.intrinsics.arrayIteratorPrototype = some o ∧
-    HasBuiltinMethod s o (ofString "next") "%ArrayIteratorPrototype%.next"
+    HasBuiltinMethod s o (ofString "next") "%ArrayIteratorPrototype%.next" ∧
+    o.proto = some s.intrinsics.iteratorPrototype ∧ Lacks o (ofString "return")
+  iteratorPrototype : ∃ o, s.obj? s.intrinsics.iteratorPrototype = some o ∧
+    o.proto = some s.intrinsics.objectPrototype ∧ Lacks o (ofString "return")
+  objectPrototypeReturn : ∀ o, s.obj? s.intrinsics.objectPrototype = some o → Lacks o (ofString "return")
   functionPrototype : s.intrinsics.functionPrototype < s.objs.size
+  throwTypeError : s.intrinsics.throwTypeError < s.objs.size
+  arrayValues : s.intrinsics.arrayValues < s.objs.size
   math : ∃ g b m mo, s.env? s.globalEnv = some g ∧ g.vars.lookup "Math" = some b ∧
     b.value = some (.object m) ∧ s.obj? m = some mo ∧
     HasBuiltinMethod s mo (ofString "floor") "Math.floor"
@@ -203,7 +241,48 @@ theorem setEnv (h : Extends s s') {e : EnvLoc} (he : s.envs.size ≤ e) (r : Env
 theorem valid (h : Extends s s') {v : Value} (hv : v.Valid s) : v.Valid s' :=
   hv.mono h.objs_size
 
+theorem kept (h : Extends s s') : Kept s s' :=
+  ⟨h.objs_size, h.obj, h.intrinsics, h.globalEnv, fun _ hg => (h.env _ (lt_of_env? hg)).trans hg⟩
+
 end Extends
+
+namespace Kept
+
+variable {s s' s'' : State}
+
+@[refl] theorem refl (s : State) : Kept s s := ⟨Nat.le_refl _, fun _ _ => rfl, rfl, rfl, fun _ h => h⟩
+
+
+theorem trans (h : Kept s s') (h' : Kept s' s'') : Kept s s'' :=
+  ⟨Nat.le_trans h.objs_size h'.objs_size,
+   fun l hl => (h'.obj l (Nat.lt_of_lt_of_le hl h.objs_size)).trans (h.obj l hl),
+   h'.intrinsics.trans h.intrinsics, h'.globalEnv.trans h.globalEnv,
+   fun g hg => by
+     have := h.global g hg
+     rw [← h.globalEnv] at this ⊢
+     exact h'.global g this⟩
+
+/-- Writing an object `s` does not have keeps what `s` keeps. -/
+theorem setObj (h : Kept s s') {l : Loc} (hl : s.objs.size ≤ l) (o : Obj) :
+    Kept s { s' with objs := s'.objs.set! l o } :=
+  ⟨by simpa using h.objs_size,
+   fun l' hl' => by
+     simp only [obj?_setObj, Nat.ne_of_gt (Nat.lt_of_lt_of_le hl' hl), ite_false]; exact h.obj l' hl',
+   h.intrinsics, h.globalEnv, h.global⟩
+
+theorem pushObj (h : Kept s s') (o : Obj) : Kept s { s' with objs := s'.objs.push o } :=
+  h.trans (Extends.pushObj o).kept
+
+/-- Writing an environment record other than the global one. -/
+theorem setEnv (h : Kept s s') {e : EnvLoc} (he : e ≠ s.globalEnv) (r : EnvRec) :
+    Kept s { s' with envs := s'.envs.set! e r } :=
+  ⟨h.objs_size, h.obj, h.intrinsics, h.globalEnv, fun g hg => by
+    simp only [env?_setEnv, he, ite_false]; exact h.global g hg⟩
+
+theorem valid (h : Kept s s') {v : Value} (hv : v.Valid s) : v.Valid s' :=
+  hv.mono h.objs_size
+
+end Kept
 
 /-! ## Well-formedness -/
 
@@ -282,29 +361,50 @@ theorem setEnv (h : CellsWF s) {e : EnvLoc} {r : EnvRec} (hr : EnvWF s e r) :
 
 end CellsWF
 
-theorem HasBuiltinMethod.extend {s s' : State} {o : Obj} {key : PropertyKey} {name : String} (hx : Extends s s')
+theorem HasBuiltinMethod.extend {s s' : State} {o : Obj} {key : PropertyKey} {name : String} (hx : Kept s s')
     (h : HasBuiltinMethod s o key name) : HasBuiltinMethod s' o key name := by
   obtain ⟨f, w, e, c, fo, hp, hf, hk⟩ := h
   exact ⟨f, w, e, c, fo, hp, (hx.obj f (lt_of_obj? hf)).trans hf, hk⟩
 
-theorem Realm.extend {s s' : State} (h : Realm s) (hx : Extends s s') : Realm s' := by
-  obtain ⟨⟨oo, hoo, hop, hoi⟩, ⟨ao, hao, hap, hai, hpush, hslice, hctor, hiter⟩, ⟨io, hio, hnext⟩,
-    hfp, ⟨g, b, m, mo, hg, hb, hbv, hm, hfloor⟩⟩ := h
+theorem HasBuiltinGetter.extend {s s' : State} {o : Obj} {key : PropertyKey} {name : String}
+    (hx : Kept s s') (h : HasBuiltinGetter s o key name) : HasBuiltinGetter s' o key name := by
+  obtain ⟨g, e, c, go, hp, hg, hk⟩ := h
+  exact ⟨g, e, c, go, hp, (hx.obj g (lt_of_obj? hg)).trans hg, hk⟩
+
+theorem HasArrayConstructor.extend {s s' : State} {o : Obj} (hx : Kept s s')
+    (h : HasArrayConstructor s o) : HasArrayConstructor s' o := by
+  obtain ⟨f, w, e, c, fo, hp, hf, hk, hg⟩ := h
+  exact ⟨f, w, e, c, fo, hp, (hx.obj f (lt_of_obj? hf)).trans hf, hk, hg.extend hx⟩
+
+theorem Realm.kept {s s' : State} (h : Realm s) (hx : Kept s s') : Realm s' := by
+  obtain ⟨⟨oo, hoo, hop, hoi⟩, ⟨ao, hao, hap, hai, hpush, hslice, hctor, hiter⟩,
+    ⟨io, hio, hnext, hiop, hior⟩, ⟨po, hpo, hpop, hpor⟩, hor, hfp, htt, hav,
+    ⟨g, b, m, mo, hg, hb, hbv, hm, hfloor⟩⟩ := h
   have ho : ∀ {l o}, s.obj? l = some o → s'.obj? l = some o :=
     fun hl => (hx.obj _ (lt_of_obj? hl)).trans hl
-  refine ⟨⟨oo, ?_, hop, hoi⟩, ⟨ao, ?_, ?_, hai, hpush.extend hx, hslice.extend hx,
-    hctor.extend hx, hiter.extend hx⟩, ⟨io, ?_, hnext.extend hx⟩, ?_,
-    ⟨g, b, m, mo, ?_, hb, hbv, ho hm, hfloor.extend hx⟩⟩
-  · rw [hx.intrinsics]; exact ho hoo
-  · rw [hx.intrinsics]; exact ho hao
-  · rw [hx.intrinsics]; exact hap
-  · rw [hx.intrinsics]; exact ho hio
-  · rw [hx.intrinsics]; exact Nat.lt_of_lt_of_le hfp hx.objs_size
-  · rw [hx.globalEnv]; exact (hx.env _ (lt_of_env? hg)).trans hg
+  have hlt : ∀ {l}, l < s.objs.size → l < s'.objs.size := fun hl => Nat.lt_of_lt_of_le hl hx.objs_size
+  have hi := hx.intrinsics
+  constructor <;> simp only [hi, hx.globalEnv]
+  · exact ⟨oo, ho hoo, hop, hoi⟩
+  · exact ⟨ao, ho hao, hap, hai, hpush.extend hx, hslice.extend hx, hctor.extend hx, hiter.extend hx⟩
+  · exact ⟨io, ho hio, hnext.extend hx, hiop, hior⟩
+  · exact ⟨po, ho hpo, hpop, hpor⟩
+  · intro o h'
+    rw [ho hoo] at h'
+    cases h'
+    exact hor oo hoo
+  · exact hlt hfp
+  · exact hlt htt
+  · exact hlt hav
+  · exact ⟨g, b, m, mo, hx.global g hg, hb, hbv, ho hm, hfloor.extend hx⟩
+
+/-- A state that keeps the realm of a world and whose cells are well-formed is a world. -/
+theorem World.of_kept {s s' : State} (h : World s) (hx : Kept s s') (hc : CellsWF s') :
+    World s' := ⟨hc, h.realm.kept hx⟩
 
 /-- A state that keeps the cells of a world and whose cells are well-formed is a world. -/
 theorem World.of_extends {s s' : State} (h : World s) (hx : Extends s s') (hc : CellsWF s') :
-    World s' := ⟨hc, h.realm.extend hx⟩
+    World s' := h.of_kept hx.kept hc
 
 theorem World.arrayPrototype_lt {s : State} (h : World s) :
     s.intrinsics.arrayPrototype < s.objs.size := by

@@ -13,7 +13,7 @@ A deep embedding of a subset of JavaScript in Lean: the strict-mode semantics of
 | `JS/Host.lean` | the host-defined globals, as specifications separate from ECMA-262: `console.log` and its output trace, `setTimeout` and `clearTimeout` |
 | `JS/Run.lean`, `JSRun.lean` | running a module's export and the host's event loop (the job queue, then the timers), and `jsrun`, the executable the differential tests use |
 | `JS/Json.lean`, `JS/Import.lean` | decoding the frontend's JSON AST, and `import_js "file.ts"`, which defines `<stem>.module : JS.Module` |
-| `JS/Logic/` | the metatheory for proofs about programs: fuel stability, and the admissibility of built-ins |
+| `JS/Logic/` | the program logic for proofs about programs: weakest preconditions and total correctness; specifications of the object operations, dense arrays, `push`, `slice`, `Math.floor` and the iterator protocol over arrays; rules for expressions, statements, calls, function bodies (`Frame`) and modules; that the initial realm is a well-formed world; fuel stability, and the admissibility of built-ins |
 | `JS/Types/` | the typing layer for TypeScript's annotations: types, the typing judgment, a checker proved sound against it, value and store typing |
 
 The semantics is validated three ways, from `typescript/parse/` after `lake build` here: `node difftest.mjs ../semantics/test/programs/<suite>` runs the corpus programs in Node and through `jsrun` and compares their results; `test/test262/` runs the official conformance suite (see its README); and `test/number/`, `test/string/` check the Number and String modules against hardware floating point and Node.
