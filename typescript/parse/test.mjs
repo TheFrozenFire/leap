@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { translate } from './ts2ast.ts';
+import { translateTyped } from './typed.ts';
 import { serialize, serializeString, numberBits } from './serialize.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -134,5 +135,19 @@ test('differential harness reports out of fuel without running an infinite Node 
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /out of fuel fixture\.js/);
     assert.match(result.stdout, /pass: 0, fail: 0, unsupported: 0, out of fuel: 1/);
+  });
+});
+
+test('typed mode keeps the module and annotates functions, bindings and literals by path', () => {
+  const file = resolve(here, '../examples/sorting/sort.ts');
+  const typed = translateTyped(file);
+  assert.deepEqual(typed.module, translate(file));
+  const at = path => typed.types.find(([p]) => p.join() === path.join())?.[1];
+  const numberArray = { tag: 'array', args: [{ tag: 'number', args: [] }, false] };
+  assert.deepEqual(at([0, 1]), { tag: 'fn', args: [[], { tag: 'unknown', args: [] }, [{ tag: 'number', args: [] }, numberArray], null, numberArray] });
+  assert.deepEqual(at([0, 1, 1, 1]), numberArray);
+  assert.ok(typed.positions.length > typed.types.length);
+  fixture('ts', 'export function main(x: any): number { return x; }', file => {
+    assert.throws(() => translateTyped(file), /fixture\.ts:1:25: 'any' is unsupported in typed code/);
   });
 });
