@@ -27,6 +27,7 @@ fn main() {
             eprintln!("{} constants, {} nodes, {} names, {} levels", env.consts.len(), st.ex.len(), st.names.len(), st.lv.len());
             env::save(std::path::Path::new(&args[3]), &st, &env).expect("save");
         }
+        Some("rehash") => env::rehash(std::path::Path::new(&args[2])).expect("rehash"),
         Some("lparams") => {
             let (mut st, env) = env::load(std::path::Path::new(&args[2]));
             for a in &args[3..] {

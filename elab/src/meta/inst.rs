@@ -13,6 +13,7 @@ pub struct Caches {
     pub is_class: FxHashMap<Expr, Option<Name>>,
     pub sunfold: FxHashMap<Name, bool>,
     pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
+    pub inst_pos: FxHashMap<Expr, Vec<u32>>,
     pub fuel: u64,
 }
 
@@ -29,6 +30,7 @@ impl Default for Caches {
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
             defeq: FxHashMap::default(),
+            inst_pos: FxHashMap::default(),
             fuel: FUEL,
         }
     }

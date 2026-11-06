@@ -145,5 +145,7 @@ kinds! {
     eventually_le = "Filter.eventuallyLEStx",
     delta_stx = "Mathlib.Util.TermReduce.deltaStx",
     group = "group",
+    expr_stx = "leap.exprStx",
+    bundle_of = "CategoryTheory.term↧_",
     scoped_ = "Lean.Parser.Term.scoped",
 }

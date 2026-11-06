@@ -478,30 +478,75 @@ impl Meta {
     }
 
     /// Introduce the binders of `t` (reducing to expose them) as locals.
-    pub fn forall_telescope_reducing(&mut self, mut t: Expr) -> (Vec<Expr>, Expr) {
+    pub fn forall_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
         let mut xs = Vec::new();
+        let mut t = t;
         loop {
-            if !matches!(self.st.get(t), E::Pi(..)) {
-                let t2 = self.whnf(t);
-                if !matches!(self.st.get(t2), E::Pi(..)) {
-                    return (xs, t);
-                }
-                t = t2;
+            t = self.telescope_run(t, &mut xs, true);
+            let t2 = self.whnf(t);
+            if !matches!(self.st.get(t2), E::Pi(..)) {
+                return (xs, t);
             }
-            let E::Pi(x, bi, d, b) = self.st.get(t) else { unreachable!() };
-            let h = self.push_local(x, d, None, bi, false);
-            xs.push(h);
-            t = self.st.instantiate1(b, h);
+            t = t2;
         }
     }
-    pub fn forall_telescope(&mut self, mut t: Expr) -> (Vec<Expr>, Expr) {
+    pub fn forall_telescope(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
         let mut xs = Vec::new();
-        while let E::Pi(x, bi, d, b) = self.st.get(t) {
-            let h = self.push_local(x, d, None, bi, false);
-            xs.push(h);
-            t = self.st.instantiate1(b, h);
-        }
+        let t = self.telescope_run(t, &mut xs, true);
         (xs, t)
+    }
+    /// Introduce the consecutive binders at the head of `t`, instantiating
+    /// each domain with the variables before it and the body once.
+    pub fn telescope_run(&mut self, t: Expr, xs: &mut Vec<Expr>, inst: bool) -> Expr {
+        let start = xs.len();
+        let mut body = t;
+        while let E::Pi(x, bi, d, b) = self.st.get(body) {
+            let d = self.st.instantiate_rev(d, &xs[start..]);
+            let h = if inst { self.push_local(x, d, None, bi, false) } else { self.push_local_raw(x, d, None, bi) };
+            xs.push(h);
+            body = b;
+        }
+        self.st.instantiate_rev(body, &xs[start..])
+    }
+    /// Positions of the instance-implicit binders of `t` (whnf-ing to expose binders).
+    pub fn inst_binder_positions(&mut self, t: Expr) -> Vec<u32> {
+        if let Some(v) = self.caches.inst_pos.get(&t) {
+            return v.clone();
+        }
+        let saved = self.lctx;
+        let mut out = Vec::new();
+        let mut xs = Vec::new();
+        let mut cur = t;
+        loop {
+            let start = xs.len();
+            let mut body = cur;
+            while let E::Pi(_, bi, _, b) = self.st.get(body) {
+                if bi == BI::Inst {
+                    out.push(xs.len() as u32);
+                }
+                let n = Name::ANON;
+                let h = self.push_local_raw(n, body, None, bi);
+                xs.push(h);
+                body = b;
+            }
+            if xs.len() == start {
+                let w = self.whnf(cur);
+                if !matches!(self.st.get(w), E::Pi(..)) {
+                    break;
+                }
+                cur = w;
+                continue;
+            }
+            let rest = self.st.instantiate_rev(body, &xs[start..]);
+            let w = self.whnf(rest);
+            if !matches!(self.st.get(w), E::Pi(..)) {
+                break;
+            }
+            cur = w;
+        }
+        self.lctx = saved;
+        self.caches.inst_pos.insert(t, out.clone());
+        out
     }
 
     fn get_instances(&mut self, ty: Expr) -> R<Vec<Cand>> {
@@ -540,25 +585,12 @@ impl Meta {
                 }
                 let Some(c) = self.find(n) else { continue };
                 let (ty, nl) = (c.ty, c.lparams.len());
-                let s2 = self.lctx;
-                let (_, body) = self.forall_telescope_reducing(ty);
-                let cls = self.is_class(body);
-                self.lctx = s2;
-                if cls != Some(class) {
+                if self.is_class(ty) != Some(class) {
                     continue;
                 }
                 let us: Vec<Level> = (0..nl).map(|_| self.new_lmvar()).collect();
                 let val = self.st.cnst(n, &us);
-                let ity = self.infer(val)?;
-                let s3 = self.lctx;
-                let (xs, _) = self.forall_telescope_reducing(ity);
-                let order: Vec<u32> = xs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, x)| self.fvars[self.fvar_id(**x) as usize].bi == BI::Inst)
-                    .map(|(i, _)| i as u32)
-                    .collect();
-                self.lctx = s3;
+                let order = self.inst_binder_positions(ty);
                 out.push(Cand { val, synth_order: Rc::new(order) });
             }
             let mut locals = self.ctx_insts(lctx);
@@ -568,15 +600,7 @@ impl Meta {
                 if self.is_class(xt) != Some(class) {
                     continue;
                 }
-                let s2 = self.lctx;
-                let (xs, _) = self.forall_telescope_reducing(xt);
-                let order: Vec<u32> = xs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, x)| self.fvars[self.fvar_id(**x) as usize].bi == BI::Inst)
-                    .map(|(i, _)| i as u32)
-                    .collect();
-                self.lctx = s2;
+                let order = self.inst_binder_positions(xt);
                 let val = self.st.fvar(x);
                 out.push(Cand { val, synth_order: Rc::new(order) });
             }
@@ -672,8 +696,8 @@ impl Meta {
         let saved = self.lctx;
         self.lctx = self.mvars[m as usize].lctx;
         let r = (|| {
-            let (xs, body) = self.forall_telescope_reducing(mt);
             let lctx = self.lctx;
+            let (xs, body) = self.forall_telescope_reducing(mt);
             // getSubgoals
             let mut val = inst.val;
             let mut ity = self.infer(val)?;
@@ -695,7 +719,11 @@ impl Meta {
                 mvars.push(mv);
             }
             let subgoals: Vec<Expr> = inst.synth_order.iter().filter_map(|&i| mvars.get(i as usize).copied()).collect();
-            if !self.is_def_eq(body, ity)? {
+            let ok = self.is_def_eq(body, ity);
+            if self.trace_tc {
+                eprintln!("TC   {} =?= {} : {:?}", crate::pp::pp(self, body, 6), crate::pp::pp(self, ity, 6), ok);
+            }
+            if !ok? {
                 return Ok(None);
             }
             let lam = self.mk_lambda_eta_pub(&xs, val)?;

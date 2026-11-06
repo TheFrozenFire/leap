@@ -58,7 +58,10 @@ pub struct Elab {
     pub pending: Vec<u32>,
     pub synth: FxHashMap<u32, SynthKind>,
     /// Universe names usable in the declaration, in order.
+    /// Universe names of the declaration, oldest first (Lean keeps them newest first).
     pub level_names: Vec<Name>,
+    /// Parameters made from level metavariables of the final declaration.
+    pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
     pub may_postpone: bool,
     pub module: Name,
@@ -68,6 +71,8 @@ pub struct Elab {
     pub depth: usize,
     /// Metavariables named by `let_mvar%`.
     pub named_mvars: Vec<(Name, Expr)>,
+    /// Terms embedded in syntax by `leap.exprStx` nodes.
+    pub expr_stx: Vec<Expr>,
 }
 
 pub type Res<T> = R<T>;
@@ -82,6 +87,7 @@ impl Elab {
             pending: Vec::new(),
             synth: FxHashMap::default(),
             level_names: Vec::new(),
+            extra_level_names: Vec::new(),
             next_param_idx: 1,
             may_postpone: true,
             module: Name::ANON,
@@ -89,6 +95,7 @@ impl Elab {
             trace: std::env::var_os("LEAP_TRACE").is_some(),
             depth: 0,
             named_mvars: Vec::new(),
+            expr_stx: Vec::new(),
         }
     }
 
@@ -97,10 +104,19 @@ impl Elab {
         self.pending.clear();
         self.synth.clear();
         self.level_names.clear();
+        self.extra_level_names.clear();
         self.next_param_idx = 1;
         self.may_postpone = true;
         self.errors.clear();
         self.named_mvars.clear();
+        self.expr_stx.clear();
+    }
+
+    /// Syntax standing for an elaborated term.
+    pub fn expr_syntax(&mut self, e: Expr) -> Syntax {
+        let i = self.expr_stx.len();
+        self.expr_stx.push(e);
+        Syntax::node(self.k.expr_stx, vec![Syntax::atom(&i.to_string())])
     }
 
     pub fn n(&mut self, s: &str) -> Name {
@@ -749,33 +765,57 @@ impl Elab {
         err(format!("unsupported level syntax {}", self.m.st.names.display(k)))
     }
 
-    /// A fresh universe parameter `u_i` (as `Type*` makes).
-    pub fn fresh_level_param(&mut self) -> Level {
+    /// A fresh universe parameter `prefix_i`, the first unused (Mathlib's
+    /// `mkFreshLevelParam`), placed in `level_names` (oldest first) at `at`,
+    /// or as the newest.
+    pub fn fresh_level_param_named(&mut self, prefix: &str, at: Option<usize>) -> Level {
+        let mut i = 1;
         loop {
-            let s = format!("u_{}", self.next_param_idx);
-            self.next_param_idx += 1;
-            let n = self.m.st.names.of(&s);
+            let n = self.m.st.names.of(&format!("{prefix}_{i}"));
             if !self.level_names.contains(&n) {
-                self.level_names.push(n);
+                match at {
+                    Some(k) => self.level_names.insert(k, n),
+                    None => self.level_names.push(n),
+                }
                 return self.m.st.lv.param(n);
             }
+            i += 1;
         }
     }
+    pub fn fresh_level_param(&mut self) -> Level {
+        self.fresh_level_param_named("u", None)
+    }
 
-    /// Replace level metavariables in `e` by fresh parameters (`levelMVarToParam`).
-    pub fn level_mvar_to_param(&mut self, e: Expr) -> Expr {
+    /// Replace level metavariables in `e` by fresh parameters `u_i`
+    /// (`levelMVarToParam`); with `record`, they join `level_names`.
+    pub fn level_mvar_to_param(&mut self, e: Expr, record: bool) -> Expr {
         let e = self.m.instantiate_mvars(e);
         if !self.m.st.ex.has_lmvar(e) {
             return e;
         }
         let mut seen: Vec<u32> = Vec::new();
         self.collect_level_mvars(e, &mut seen, &mut rustc_hash::FxHashSet::default());
+        let mut taken: Vec<Name> = Vec::new();
         for lm in seen {
             if self.m.lassignment(lm).is_some() || !self.m.is_lassignable(lm) {
                 continue;
             }
-            let p = self.fresh_level_param();
+            let mut i = 1;
+            let n = loop {
+                let n = self.m.st.names.of(&format!("u_{i}"));
+                if !self.level_names.contains(&n) && !taken.contains(&n) {
+                    break n;
+                }
+                i += 1;
+            };
+            taken.push(n);
+            let p = self.m.st.lv.param(n);
             self.m.lassign_set(lm, p);
+        }
+        if record {
+            self.level_names.extend(taken);
+        } else {
+            self.extra_level_names.extend(taken);
         }
         self.m.instantiate_mvars(e)
     }

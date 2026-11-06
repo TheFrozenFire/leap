@@ -192,10 +192,10 @@ impl Meta {
         match self.st.get(e) {
             E::Nat(k) => {
                 if k == 0 {
-                    let z = self.n("Nat.zero");
+                    let z = self.k.nat_zero;
                     self.st.cnst(z, &[])
                 } else {
-                    let s = self.n("Nat.succ");
+                    let s = self.k.nat_succ;
                     let s = self.st.cnst(s, &[]);
                     let p = self.st.nat_lit(k - 1);
                     self.st.app(s, p)
@@ -204,7 +204,7 @@ impl Meta {
             E::BigNat(i) => {
                 let n = self.st.ex.bignats[i as usize].clone() - 1u32;
                 let p = self.mk_nat_big(n);
-                let s = self.n("Nat.succ");
+                let s = self.k.nat_succ;
                 let s = self.st.cnst(s, &[]);
                 self.st.app(s, p)
             }
@@ -239,10 +239,7 @@ impl Meta {
         }
         let induct = self.rec_major_induct(rec, all);
         let mut major = args[major_idx];
-        let wf = {
-            let s = self.st.names.display(rec);
-            s == "Acc.rec" || s == "WellFounded.rec"
-        };
+        let wf = rec == self.k.acc_rec || rec == self.k.wf_rec;
         major = if wf && self.transparency == T::Default {
             self.with_transparency(T::All, |m| m.whnf(major))
         } else {
@@ -282,12 +279,12 @@ impl Meta {
         if let Some((a, k)) = self.is_nat_offset(e)
             && k > 0
         {
-            let s = self.n("Nat.succ");
+            let s = self.k.nat_succ;
             let s = self.st.cnst(s, &[]);
             let inner = if k == 1 {
                 a
             } else {
-                let add = self.n("Nat.add");
+                let add = self.k.nat_add;
                 let add = self.st.cnst(add, &[]);
                 let lit = self.st.nat_lit(k - 1);
                 self.st.apps(add, &[a, lit])
@@ -301,16 +298,14 @@ impl Meta {
     pub fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
         let (f, args) = self.st.app_args(e);
         let c = self.st.const_name(f)?;
-        let s = self.st.names.display(c);
-        if s == "Nat.succ" && args.len() == 1 {
+        if c == self.k.nat_succ && args.len() == 1 {
             let (a, k) = self.is_nat_offset(args[0]).unwrap_or((args[0], 0));
             return Some((a, k + 1));
         }
-        let (a, b) = if s == "Nat.add" && args.len() == 2 {
+        let (a, b) = if c == self.k.nat_add && args.len() == 2 {
             (args[0], args[1])
-        } else if s == "HAdd.hAdd" && args.len() == 6 {
-            let nat = self.n("Nat");
-            if !self.st.is_const_of(args[0], nat) {
+        } else if c == self.k.hadd && args.len() == 6 {
+            if !self.st.is_const_of(args[0], self.k.nat) {
                 return None;
             }
             (args[4], args[5])
@@ -328,7 +323,7 @@ impl Meta {
             _ => {
                 let (f, args) = self.st.app_args(e);
                 let c = self.st.const_name(f)?;
-                if self.st.names.display(c) == "OfNat.ofNat" && args.len() == 3 {
+                if c == self.k.of_nat && args.len() == 3 {
                     if let E::Nat(k) = self.st.get(args[1]) {
                         return Some(k);
                     }
@@ -373,8 +368,8 @@ impl Meta {
 
     pub fn is_constructor_app(&mut self, e: Expr) -> Option<Name> {
         match self.st.get(e) {
-            E::Nat(k) => Some(if k == 0 { self.n("Nat.zero") } else { self.n("Nat.succ") }),
-            E::BigNat(_) => Some(self.n("Nat.succ")),
+            E::Nat(k) => Some(if k == 0 { self.k.nat_zero } else { self.k.nat_succ }),
+            E::BigNat(_) => Some(self.k.nat_succ),
             _ => {
                 let (f, args) = self.st.app_args(e);
                 let c = self.st.const_name(f)?;
@@ -484,7 +479,7 @@ impl Meta {
     }
 
     fn unfold_nested_dite(&mut self, e: Expr) -> Expr {
-        let dite = self.n("dite");
+        let dite = self.k.dite;
         if self.st.find_const(e, &mut |n| n == dite).is_none() {
             return e;
         }
@@ -593,12 +588,47 @@ impl Meta {
     pub fn reduce_nat(&mut self, e: Expr) -> Option<Expr> {
         let (f, args) = self.st.app_args(e);
         let c = self.st.const_name(f)?;
-        let s = self.st.names.display(c);
-        let s = s.strip_prefix("Nat.")?;
-        if !(s == "succ" && args.len() == 1 || args.len() == 2) {
+        if self.st.names.prefix(c) != self.k.nat {
             return None;
         }
-        let op = s.to_string();
+        let k = &self.k;
+        let op = if c == k.nat_succ {
+            "succ"
+        } else if c == k.nat_add {
+            "add"
+        } else if c == k.nat_sub {
+            "sub"
+        } else if c == k.nat_mul {
+            "mul"
+        } else if c == k.nat_div {
+            "div"
+        } else if c == k.nat_mod {
+            "mod"
+        } else if c == k.nat_pow {
+            "pow"
+        } else if c == k.nat_gcd {
+            "gcd"
+        } else if c == k.nat_beq {
+            "beq"
+        } else if c == k.nat_ble {
+            "ble"
+        } else if c == k.nat_land {
+            "land"
+        } else if c == k.nat_lor {
+            "lor"
+        } else if c == k.nat_xor {
+            "xor"
+        } else if c == k.nat_shl {
+            "shiftLeft"
+        } else if c == k.nat_shr {
+            "shiftRight"
+        } else {
+            return None;
+        };
+        if !(op == "succ" && args.len() == 1 || op != "succ" && args.len() == 2) {
+            return None;
+        }
+        let op = op.to_string();
         let mut vals = Vec::with_capacity(2);
         for &a in &args {
             if self.st.has_fvar(a) && !self.st.has_mvar(a) {
@@ -610,13 +640,13 @@ impl Meta {
             }
             let a = self.whnf(a);
             let v = match self.st.get(a) {
-                E::Const(z, _) if self.st.names.display(z) == "Nat.zero" => BigUint::from(0u32),
+                E::Const(z, _) if z == self.k.nat_zero => BigUint::from(0u32),
                 _ => self.nat_value(a)?,
             };
             vals.push(v);
         }
         let b = |me: &mut Self, v: bool| {
-            let n = me.n(if v { "Bool.true" } else { "Bool.false" });
+            let n = if v { me.k.bool_true } else { me.k.bool_false };
             me.st.cnst(n, &[])
         };
         let r = match (op.as_str(), vals.as_slice()) {
@@ -790,24 +820,31 @@ impl Meta {
     }
 
     /// Binder infos of the first `n` binders of a function type.
-    pub fn binder_infos(&mut self, mut t: Expr, n: usize) -> Vec<crate::expr::BI> {
+    pub fn binder_infos(&mut self, t: Expr, n: usize) -> Vec<crate::expr::BI> {
         let mut v = Vec::with_capacity(n);
         let saved = self.lctx;
+        let mut xs = Vec::new();
+        let mut cur = t;
         while v.len() < n {
-            match self.st.get(t) {
-                E::Pi(x, bi, d, b) => {
-                    v.push(bi);
-                    let h = self.push_local(x, d, None, bi, false);
-                    t = self.st.instantiate1(b, h);
-                }
-                _ => {
-                    let t2 = self.whnf(t);
-                    if t2 == t || !matches!(self.st.get(t2), E::Pi(..)) {
-                        break;
-                    }
-                    t = t2;
-                }
+            let start = xs.len();
+            let mut body = cur;
+            while v.len() < n
+                && let E::Pi(_, bi, _, b) = self.st.get(body)
+            {
+                v.push(bi);
+                let h = self.push_local_raw(Name::ANON, body, None, bi);
+                xs.push(h);
+                body = b;
             }
+            if v.len() >= n {
+                break;
+            }
+            let rest = self.st.instantiate_rev(body, &xs[start..]);
+            let w = self.whnf(rest);
+            if !matches!(self.st.get(w), E::Pi(..)) {
+                break;
+            }
+            cur = w;
         }
         self.lctx = saved;
         v

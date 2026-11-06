@@ -374,3 +374,16 @@ pub fn load(dir: &Path) -> (Store, Env) {
     let ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs);
     (Store { names, lv, ex }, Env { consts, index })
 }
+
+/// Recompute the hashes of a snapshot's nodes and its index (after a change of `hash_node`).
+pub fn rehash(dir: &Path) -> std::io::Result<()> {
+    let nodes: &[Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
+    let old: &[Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
+    let info: Vec<Info> = nodes.iter().zip(old).map(|(n, i)| Info { hash: expr::hash_node(n), data: i.data }).collect();
+    let table = expr::build_table(&info);
+    std::fs::File::create(dir.join("info.bin.new"))?.write_all(bytemuck::cast_slice(&info))?;
+    std::fs::File::create(dir.join("table.bin.new"))?.write_all(bytemuck::cast_slice(&table))?;
+    std::fs::rename(dir.join("info.bin.new"), dir.join("info.bin"))?;
+    std::fs::rename(dir.join("table.bin.new"), dir.join("table.bin"))?;
+    Ok(())
+}

@@ -153,15 +153,19 @@ impl Meta {
 
     fn infer_pi(&mut self, e: Expr) -> R<Expr> {
         let saved = self.lctx;
-        let mut lvls = Vec::new();
-        let mut t = e;
         let r = (|| {
-            while let E::Pi(x, bi, d, b) = self.st.get(t) {
+            let mut lvls = Vec::new();
+            let mut xs: Vec<Expr> = Vec::new();
+            let mut body = e;
+            while let E::Pi(x, bi, d, b) = self.st.get(body) {
+                let d = self.st.instantiate_rev(d, &xs);
                 let l = self.get_level(d)?;
                 lvls.push(l);
                 let h = self.push_local_raw(x, d, None, bi);
-                t = self.st.instantiate1(b, h);
+                xs.push(h);
+                body = b;
             }
+            let t = self.st.instantiate_rev(body, &xs);
             let mut l = self.get_level(t)?;
             for &u in lvls.iter().rev() {
                 l = self.st.lv.imax(u, l);
@@ -175,26 +179,33 @@ impl Meta {
 
     fn infer_lambda(&mut self, e: Expr) -> R<Expr> {
         let saved = self.lctx;
-        let mut xs = Vec::new();
-        let mut t = e;
         let r = (|| {
+            let mut xs: Vec<Expr> = Vec::new();
+            let mut ids = Vec::new();
+            let mut body = e;
             loop {
-                match self.st.get(t) {
+                match self.st.get(body) {
                     E::Lam(x, bi, d, b) => {
+                        let d = self.st.instantiate_rev(d, &xs);
                         let h = self.push_local_raw(x, d, None, bi);
-                        xs.push(self.fvar_id(h));
-                        t = self.st.instantiate1(b, h);
+                        ids.push(self.fvar_id(h));
+                        xs.push(h);
+                        body = b;
                     }
                     E::Let(x, ty, v, b, nd) => {
+                        let ty = self.st.instantiate_rev(ty, &xs);
+                        let v = self.st.instantiate_rev(v, &xs);
                         let h = self.push_local(x, ty, Some(v), BI::Default, nd);
-                        xs.push(self.fvar_id(h));
-                        t = self.st.instantiate1(b, h);
+                        ids.push(self.fvar_id(h));
+                        xs.push(h);
+                        body = b;
                     }
                     _ => break,
                 }
             }
+            let t = self.st.instantiate_rev(body, &xs);
             let ty = self.infer(t)?;
-            self.mk_binding(false, &xs, ty, false)
+            self.mk_binding(false, &ids, ty, false)
         })();
         self.lctx = saved;
         r

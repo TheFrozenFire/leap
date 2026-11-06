@@ -170,8 +170,9 @@ pub struct Meta {
     pub local_insts: Vec<Name>,
     pub erased_insts: Vec<Name>,
     pub fresh: u64,
-    /// The trail length right after the last `goto`, and its snapshot.
-    snap_mark: Option<(usize, Rc<Snap>)>,
+    /// The base trail length of the last `goto`, the trail length right
+    /// after it, and its snapshot.
+    snap_mark: Option<(usize, usize, Rc<Snap>)>,
     pub trace_tc: bool,
 }
 
@@ -436,7 +437,7 @@ impl Meta {
         Saved { trail: self.trail.len(), postponed: self.postponed.clone() }
     }
     pub fn restore(&mut self, s: Saved) {
-        if let Some((mark, _)) = &self.snap_mark
+        if let Some((_, mark, _)) = &self.snap_mark
             && *mark > s.trail
         {
             self.snap_mark = None;
@@ -472,8 +473,8 @@ impl Meta {
     /// The assignments made since `base`: a delta on the snapshot last
     /// returned to, when the state still extends it.
     pub fn snapshot(&self, base: &Saved) -> Snap {
-        if let Some((mark, parent)) = &self.snap_mark
-            && *mark >= base.trail
+        if let Some((b, mark, parent)) = &self.snap_mark
+            && *b == base.trail
             && *mark <= self.trail.len()
         {
             return Snap { entries: Rc::new(self.snap_entries(*mark)), parent: Some(parent.clone()), postponed: self.postponed.clone() };
@@ -495,7 +496,7 @@ impl Meta {
             }
         }
         self.postponed = snap.postponed.clone();
-        self.snap_mark = Some((self.trail.len(), Rc::new(snap.clone())));
+        self.snap_mark = Some((base.trail, self.trail.len(), Rc::new(snap.clone())));
     }
     fn replay(&mut self, e: &SnapEntry) {
         match e {

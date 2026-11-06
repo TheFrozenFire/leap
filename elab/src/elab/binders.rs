@@ -141,10 +141,10 @@ impl Elab {
         let body = b.arg(3);
         // `fun x y : T => b`: the type applies to every binder.
         let mut views = Vec::new();
+        if binders.iter().any(|bd| bd.kind() == self.k.anonymous_ctor) {
+            return self.elab_fun_patterns(&binders, &body, expected);
+        }
         for bd in &binders {
-            if bd.kind() == self.k.anonymous_ctor || bd.kind() == self.k.paren && false {
-                return err("unsupported fun binder pattern");
-            }
             if bd.kind() == self.k.type_ascription || bd.kind() == self.k.tuple {
                 return err("unsupported fun binder pattern");
             }
@@ -191,7 +191,15 @@ impl Elab {
         let body = stx.arg(4);
         let d = decl.arg(0);
         if d.kind() == self.k.let_pat_decl {
-            return err("unsupported let pattern");
+            if d.arg(1).nargs() > 0 || d.arg(2).nargs() > 0 {
+                return err("unsupported let pattern with binders or type");
+            }
+            self.try_postpone_if_none_or_mvar(expected)?;
+            let Some(et) = expected else { return err("let pattern: expected type is not known") };
+            let v = self.elab(&d.arg(4), None)?;
+            self.synthesize(super::Postpone::Yes)?;
+            let pat = d.arg(0);
+            return self.destructure(&pat, v, et, &mut |me, et| me.elab_ensuring(&body, Some(et)));
         }
         if d.kind() != self.k.let_id_decl {
             return err("unsupported let declaration");
@@ -231,6 +239,173 @@ impl Elab {
         })();
         self.m.lctx = saved;
         r
+    }
+
+    /// `fun p₁ ... pₙ => b` with anonymous-constructor patterns: binders
+    /// whose values are destructured with `casesOn`.
+    fn elab_fun_patterns(&mut self, binders: &[Syntax], body: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        self.try_postpone_if_none_or_mvar(expected)?;
+        let Some(et) = expected else { return err("fun pattern: expected type is not known") };
+        let saved = self.m.lctx;
+        let r = (|| {
+            let mut t = self.m.instantiate_mvars(et);
+            let mut xs = Vec::new();
+            let mut pats: Vec<(Syntax, Expr)> = Vec::new();
+            for bd in binders {
+                t = self.m.whnf(t);
+                let E::Pi(x, bi, d, b) = self.m.st.get(t) else { return err("fun pattern: function type expected") };
+                let d = self.m.consume_type_annotations(d);
+                let name = if bd.kind() == self.k.anonymous_ctor {
+                    self.m.fresh_name("x._@._hyg")
+                } else {
+                    let v = self.binder_views(bd)?;
+                    if v.len() != 1 {
+                        return err("fun pattern: unsupported binder");
+                    }
+                    let ty = self.elab_type(&v[0].ty)?;
+                    let _ = self.m.is_def_eq(ty, d)?;
+                    v[0].id
+                };
+                let h = self.m.push_local(name, d, None, bi, false);
+                if bd.kind() == self.k.anonymous_ctor {
+                    pats.push((bd.clone(), h));
+                }
+                xs.push(h);
+                t = self.m.st.instantiate1(b, h);
+                let _ = x;
+            }
+            let e = self.destructure_all(&pats, t, body)?;
+            self.m.mk_lambda(&xs, e)
+        })();
+        self.m.lctx = saved;
+        r
+    }
+
+    fn destructure_all(&mut self, pats: &[(Syntax, Expr)], et: Expr, body: &Syntax) -> R<Expr> {
+        match pats.split_first() {
+            None => self.elab_ensuring(body, Some(et)),
+            Some(((p, v), rest)) => {
+                let rest = rest.to_vec();
+                let body = body.clone();
+                self.destructure(p, *v, et, &mut |me, et| me.destructure_all(&rest, et, &body))
+            }
+        }
+    }
+
+    /// `match v with | ⟨x₁, …, xₙ⟩ => k` for a one-constructor type, as `casesOn`.
+    pub fn destructure(&mut self, pat: &Syntax, v: Expr, et: Expr, k: &mut dyn FnMut(&mut Self, Expr) -> R<Expr>) -> R<Expr> {
+        if pat.is_ident() || pat.kind() == self.k.hole {
+            // A variable pattern: bind it.
+            let name = match pat.ident_name() {
+                Some(n) => n,
+                None => self.m.fresh_name("x._@._hyg"),
+            };
+            let vt = self.m.infer(v)?;
+            let saved = self.m.lctx;
+            let r = (|| {
+                let x = self.m.push_local(name, vt, Some(v), BI::Default, false);
+                let b = k(self, et)?;
+                let xid = self.m.fvar_id(x);
+                let b = self.m.elim_mvar_deps(&[xid], b)?;
+                let b = self.m.instantiate_mvars(b);
+                let ab = self.m.st.abstract_fvars(b, &[xid]);
+                Ok(self.m.st.instantiate1(ab, v))
+            })();
+            self.m.lctx = saved;
+            return r;
+        }
+        if pat.kind() != self.k.anonymous_ctor {
+            return err("unsupported pattern");
+        }
+        let vt = self.m.infer(v)?;
+        let vt = self.m.instantiate_mvars(vt);
+        let vt = self.m.whnf(vt);
+        let (h, params) = self.m.st.app_args(vt);
+        let E::Const(ind, us) = self.m.st.get(h) else { return err("pattern: inductive type expected") };
+        let Some((ctor, nparams, nfields)) = self.m.is_structure_like(ind) else {
+            return err("pattern: one-constructor type expected");
+        };
+        let mut args: Vec<Syntax> = pat.arg(1).args().iter().filter(|a| a.atom_val() != Some(",")).cloned().collect();
+        if args.len() > nfields as usize && nfields > 0 {
+            let rest: Vec<Syntax> = args.split_off(nfields as usize - 1);
+            let mut inner = Vec::new();
+            for (i, r) in rest.into_iter().enumerate() {
+                if i > 0 {
+                    inner.push(Syntax::atom(","));
+                }
+                inner.push(r);
+            }
+            args.push(Syntax::node(self.k.anonymous_ctor, vec![Syntax::atom("⟨"), Syntax::node(self.k.null, inner), Syntax::atom("⟩")]));
+        }
+        if args.len() != nfields as usize {
+            return err("pattern: wrong number of fields");
+        }
+        let us_v: Vec<crate::level::Level> = self.m.st.lv.list_get(us).to_vec();
+        let saved = self.m.lctx;
+        let r = (|| {
+            // The motive, abstracting the discriminant when it is a variable.
+            let mn = self.m.fresh_name("x._@._hyg");
+            let mx = self.m.push_local_raw(mn, vt, None, BI::Default);
+            let mbody = match self.m.st.get(v) {
+                E::FVar(_) => self.m.kabstract(et, v)?,
+                _ => et,
+            };
+            let mbody = if self.m.st.ex.lbr(mbody) > 0 { self.m.st.instantiate1(mbody, mx) } else { mbody };
+            let motive = self.m.mk_lambda(&[mx], mbody)?;
+            self.m.lctx = saved;
+            // The minor premise.
+            let c = self.m.st.cnst(ctor, &us_v);
+            let capp = self.m.st.apps(c, &params[..nparams as usize]);
+            let mut ct = self.m.infer(capp)?;
+            let mut fs = Vec::new();
+            for a in &args {
+                ct = self.m.whnf(ct);
+                let E::Pi(x, bi, d, b) = self.m.st.get(ct) else { return err("pattern: constructor type") };
+                let name = match a.ident_name() {
+                    Some(n) => n,
+                    None => {
+                        let _ = x;
+                        self.m.fresh_name("x._@._hyg")
+                    }
+                };
+                let f = self.m.push_local(name, d, None, bi, false);
+                fs.push((a.clone(), f));
+                ct = self.m.st.instantiate1(b, f);
+            }
+            let fvars: Vec<Expr> = fs.iter().map(|(_, f)| *f).collect();
+            let ctor_app = self.m.st.apps(capp, &fvars);
+            let et2 = self.m.st.beta(motive, &[ctor_app]);
+            let nested: Vec<(Syntax, Expr)> = fs.into_iter().filter(|(a, _)| a.kind() == self.k.anonymous_ctor).collect();
+            let inner = if nested.is_empty() { k(self, et2)? } else { self.destructure_nested(&nested, et2, k)? };
+            let minor = self.m.mk_lambda(&fvars, inner)?;
+            self.m.lctx = saved;
+            // `@ind.casesOn params motive v minor`.
+            let cases = self.m.st.names.str(ind, "casesOn");
+            let Some(cinfo) = self.m.find(cases) else { return err("casesOn not found") };
+            let n_cases = cinfo.lparams.len();
+            let mut cus = Vec::new();
+            if n_cases > us_v.len() {
+                let mt = self.m.infer(et)?;
+                let mt = self.m.whnf(mt);
+                let E::Sort(l) = self.m.st.get(mt) else { return err("motive sort") };
+                cus.push(l);
+            }
+            cus.extend_from_slice(&us_v);
+            let cc = self.m.st.cnst(cases, &cus);
+            Ok(self.m.st.apps(cc, &[&params[..nparams as usize], &[motive, v, minor]].concat()))
+        })();
+        self.m.lctx = saved;
+        r
+    }
+
+    fn destructure_nested(&mut self, nested: &[(Syntax, Expr)], et: Expr, k: &mut dyn FnMut(&mut Self, Expr) -> R<Expr>) -> R<Expr> {
+        match nested.split_first() {
+            None => k(self, et),
+            Some(((p, v), rest)) => {
+                let rest = rest.to_vec();
+                self.destructure(p, *v, et, &mut |me, et| me.destructure_nested(&rest, et, k))
+            }
+        }
     }
 
     /// `show T from e` / `show T by tac`.

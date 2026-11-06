@@ -144,17 +144,22 @@ impl Info {
     }
 }
 
-fn mix(h: u64, x: u32) -> u64 {
-    (h.rotate_left(5) ^ x as u64).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95)
+pub fn hash_node(n: &Node) -> u32 {
+    let mut h: u64 = (n.tag as u64) ^ ((n.a as u64) << 32);
+    h = h.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h ^= (n.b as u64) | ((n.c as u64) << 32);
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 31;
+    h ^= n.d as u64;
+    h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^= h >> 29;
+    (h >> 32) as u32
 }
 
-pub fn hash_node(n: &Node) -> u32 {
-    let mut h = mix(0, n.tag);
-    h = mix(h, n.a);
-    h = mix(h, n.b);
-    h = mix(h, n.c);
-    h = mix(h, n.d);
-    (h ^ (h >> 29)) as u32
+/// The 64-bit hash the local table uses (hashbrown takes control bits from the top).
+#[inline]
+fn wide(h: u32) -> u64 {
+    (h as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ h as u64
 }
 
 /// The environment's part of the store, as slices (from a mapped snapshot).
@@ -312,14 +317,14 @@ impl Exprs {
         }
         let base_len = self.base_len;
         let nodes = &self.nodes;
-        if let Some(&id) = self.local.find(h as u64, |&id| nodes[(id - base_len) as usize] == n) {
+        if let Some(&id) = self.local.find(wide(h), |&id| nodes[(id - base_len) as usize] == n) {
             return Expr(id);
         }
         let id = base_len + self.nodes.len() as u32;
         self.nodes.push(n);
         self.info.push(info);
         let infos = &self.info;
-        self.local.insert_unique(h as u64, id, |&id| infos[(id - base_len) as usize].hash as u64);
+        self.local.insert_unique(wide(h), id, |&id| wide(infos[(id - base_len) as usize].hash));
         Expr(id)
     }
 
@@ -333,7 +338,7 @@ impl Exprs {
         let nodes = &self.nodes;
         for i in n..nodes.len() {
             let id = base_len + i as u32;
-            let h = self.info[i].hash as u64;
+            let h = wide(self.info[i].hash);
             if let Ok(entry) = self.local.find_entry(h, |&x| x == id) {
                 entry.remove();
             }
