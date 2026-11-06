@@ -128,7 +128,8 @@ structure ArrayView (W : StoreTy) (s : State) (l : Loc) (t : Ty) : Prop where
   obj : ∃ o len w, s.obj? l = some o ∧ o.kind = .array len w ∧ len < 2^32 ∧
     (∀ i < len, ∃ v, o.props.lookup (.ofNat i) = some (.data v true true true) ∧ ValueHasType W v t) ∧
     o.proto = some s.intrinsics.arrayPrototype ∧ o.unmodelled = [] ∧
-    ∀ k p, (k, p) ∈ o.props → ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
+    ∀ k p, (k, p) ∈ o.props → (∃ i, i < 2^32 - 1 ∧ k = .ofNat i) ∧
+      ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
 
 /-- A value of an array type is an array object whose elements have the element type. -/
 theorem ValueHasType.arrayView {σ : List (String × Ty)} {b : Value} {e : Ty} {ro : Bool}
@@ -149,8 +150,8 @@ theorem ValueHasType.arrayView {σ : List (String × Ty)} {b : Value} {e : Ty} {
     refine ⟨⟨o, len, true, ho, hk, hlen, fun i hi => ?_, hp, hu, fun k p hkp => ?_⟩⟩
     · obtain ⟨v, hv, ht⟩ := hel i hi
       exact ⟨v, hv, ht.of_subtype hsub⟩
-    · obtain ⟨_, v, w, e', c, rfl, ht⟩ := hr k p hkp
-      exact ⟨v, w, e', c, rfl, ht.of_subtype hsub⟩
+    · obtain ⟨hk', v, w, e', c, rfl, ht⟩ := hr k p hkp
+      exact ⟨hk', v, w, e', c, rfl, ht.of_subtype hsub⟩
   | tuple ts =>
     have hall : ∀ t ∈ ts, sub t (e.subst σ) = true := by
       simp only [ObjTy.view] at hview
@@ -165,8 +166,8 @@ theorem ValueHasType.arrayView {σ : List (String × Ty)} {b : Value} {e : Ty} {
     refine ⟨⟨o, ts.length, true, ho, hk, hlen, fun i hi => ?_, hp, hu, fun k p hkp => ?_⟩⟩
     · obtain ⟨v, hv, ht⟩ := hel i hi
       exact ⟨v, hv, ht.of_subtype (hall _ (List.getElem_mem hi))⟩
-    · obtain ⟨_, v, w, e', c, rfl, ht⟩ := hr k p hkp
-      exact ⟨v, w, e', c, rfl, hof v ht⟩
+    · obtain ⟨hk', v, w, e', c, rfl, ht⟩ := hr k p hkp
+      exact ⟨hk', v, w, e', c, rfl, hof v ht⟩
   | record _ => simp [ObjTy.view, sub] at hview
   | function F | builtin _ F =>
     obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
@@ -192,7 +193,7 @@ theorem ArrayView.finds {l : Loc} {t : Ty} (hl : LibraryOK W s) (h : ArrayView W
     · rfl
   cases hl' : o.props.lookup (.string x.toJSString) with
   | some p =>
-    obtain ⟨v, w', e', c, rfl, hvt⟩ := hr _ p (lookup_mem_beq hl')
+    obtain ⟨_, v, w', e', c, rfl, hvt⟩ := hr _ p (lookup_mem_beq hl')
     exact ⟨_, .own ho (hown.trans hl'), .inr ⟨v, w', e', c, rfl, hvt⟩⟩
   | none =>
     refine ⟨none, .proto ho (hown.trans hl') (by rw [hu]; rfl) hp

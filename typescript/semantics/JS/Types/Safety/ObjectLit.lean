@@ -327,7 +327,7 @@ theorem safe_object_lit {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → N
       obtain ⟨hopt, hres⟩ := this
       simp only [Option.map_none]
       refine ⟨hopt, by simp [litObj], ?_⟩
-      obtain ⟨o, hop, hown⟩ := hlib'.2.2.2.2.2.2.2.2.2.2.2
+      obtain ⟨o, hop, hown⟩ := hlib'.2.2.2.2.2.2.2.2.2.2.2.1
       obtain ⟨o₁, hop₁, hopp, _⟩ := hlib'.2.2.2.2.2.2.1
       rw [hop] at hop₁
       cases hop₁

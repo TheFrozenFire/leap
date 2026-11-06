@@ -298,15 +298,20 @@ def BuiltinOK (name : String) (F : Ty) : Prop :=
 /-- The library objects of a realm: prototypes whose built-in methods typed code calls, and the
 functions typed code reaches through the global bindings. -/
 def libraryObjects (s : State) : List Loc :=
-  [s.intrinsics.objectPrototype, s.intrinsics.arrayPrototype, s.intrinsics.stringPrototype]
+  [s.intrinsics.objectPrototype, s.intrinsics.arrayPrototype, s.intrinsics.stringPrototype,
+    s.intrinsics.arrayIteratorPrototype, s.intrinsics.iteratorPrototype]
 
-/-- A prototype holds the built-in function `builtin` under a name, which is not unmodelled; the
+/-- A prototype holds the built-in function `builtin` under a key, which is not unmodelled; the
 store typing does not make it storage. -/
-def MethodAt (W : StoreTy) (s : State) (proto : Loc) (name builtin : String) : Prop :=
+def MethodAtKey (W : StoreTy) (s : State) (proto : Loc) (key : PropertyKey) (builtin : String) : Prop :=
   ∃ o w e c f fo, s.obj? proto = some o ∧
-    o.ownProperty? (.ofString name) = some (.data (.object f) w e c) ∧
-    o.unmodelled.contains (.ofString name) = false ∧ s.obj? f = some fo ∧ fo.kind = .builtin builtin ∧
+    o.ownProperty? key = some (.data (.object f) w e c) ∧
+    o.unmodelled.contains key = false ∧ s.obj? f = some fo ∧ fo.kind = .builtin builtin ∧
     ∀ d, W.objs f = some d → d.storage = false
+
+/-- A prototype holds the built-in function `builtin` under a name. -/
+abbrev MethodAt (W : StoreTy) (s : State) (proto : Loc) (name builtin : String) : Prop :=
+  MethodAtKey W s proto (.ofString name) builtin
 
 /-- No canonical numeric key is a property of an object, own or unmodelled. -/
 def NoNumericKeys (o : Obj) : Prop :=
@@ -318,8 +323,9 @@ is typed with the globals typed code may name, which are initialized; the built-
 typed code can reach satisfy their contracts, the array and string methods the library admits
 for every element type; the prototypes of arrays and strings end in `Object.prototype`, have no
 numeric keys, and are not storage typed code may write; the prototypes of functions and of the
-errors the interpreter throws, and the functions `arguments` objects hold, exist; and
-`Object.prototype` has no property, modelled or not, outside the reserved names. -/
+errors the interpreter throws, and the functions `arguments` objects hold, exist;
+`Object.prototype` has no property, modelled or not, outside the reserved names; and arrays
+iterate with the built-in array iterator, whose prototypes have no `return` method. -/
 def LibraryOK (W : StoreTy) (s : State) : Prop :=
   W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty)) ∧ W.shared s.globalEnv = [] ∧
   (∀ x vt, globals.lookup x = some vt → ∃ b, BindingAt s s.globalEnv x s.globalEnv b ∧
@@ -340,7 +346,13 @@ def LibraryOK (W : StoreTy) (s : State) : Prop :=
     s.intrinsics.syntaxErrorPrototype, s.intrinsics.arrayValues, s.intrinsics.throwTypeError],
     l < s.objs.size) ∧
   (∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ ∀ n, n ∉ reservedNames →
-    o.ownProperty? (.ofString n) = none ∧ o.unmodelled.contains (.ofString n) = false)
+    o.ownProperty? (.ofString n) = none ∧ o.unmodelled.contains (.ofString n) = false) ∧
+  (MethodAtKey W s s.intrinsics.arrayPrototype (.ofWellKnown .iterator) "Array.prototype.values" ∧
+    MethodAt W s s.intrinsics.arrayIteratorPrototype "next" "%ArrayIteratorPrototype%.next" ∧
+    (∃ o, s.obj? s.intrinsics.arrayIteratorPrototype = some o ∧
+      o.proto = some s.intrinsics.iteratorPrototype ∧ Logic.Lacks o (.ofString "return")) ∧
+    (∃ o, s.obj? s.intrinsics.iteratorPrototype = some o ∧
+      o.proto = some s.intrinsics.objectPrototype ∧ Logic.Lacks o (.ofString "return")))
 
 /-- A function object behaves as its type says when called through the interpreter, for every
 valid argument and receiver of the parameter types and closed type arguments, in every later
