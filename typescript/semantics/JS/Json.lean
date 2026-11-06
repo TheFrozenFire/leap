@@ -201,6 +201,21 @@ partial def functionKind : Decoder FunctionKind := fun p j => do
   | "classConstructor" => do
     arity p tag args 0
     pure (.«classConstructor»)
+  | "generator" => do
+    arity p tag args 0
+    pure (.«generator»)
+  | "generatorMethod" => do
+    arity p tag args 0
+    pure (.«generatorMethod»)
+  | "async" => do
+    arity p tag args 0
+    pure (.«async»)
+  | "asyncArrow" => do
+    arity p tag args 0
+    pure (.«asyncArrow»)
+  | "asyncMethod" => do
+    arity p tag args 0
+    pure (.«asyncMethod»)
   | _ => bad p s!"unknown FunctionKind constructor {tag}"
 
 partial def methodKind : Decoder MethodKind := fun p j => do
@@ -301,6 +316,15 @@ partial def expr : Decoder Expr := fun p j => do
   | "optionalChain" => do
     arity p tag args 2
     pure (.«optionalChain» (← expr s!"{p}.args[0]" args[0]!) (← (list chainLink) s!"{p}.args[1]" args[1]!))
+  | "yield" => do
+    arity p tag args 1
+    pure (.«yield» (← (option expr) s!"{p}.args[0]" args[0]!))
+  | "yieldStar" => do
+    arity p tag args 1
+    pure (.«yieldStar» (← expr s!"{p}.args[0]" args[0]!))
+  | "await" => do
+    arity p tag args 1
+    pure (.«await» (← expr s!"{p}.args[0]" args[0]!))
   | _ => bad p s!"unknown Expr constructor {tag}"
 
 partial def chainLink : Decoder ChainLink := fun p j => do

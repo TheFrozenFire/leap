@@ -46,7 +46,12 @@ def prototypeProperties : List (String × List String) := [
     "set", "size", "values"]),
   ("Set.prototype", ["add", "clear", "constructor", "delete", "difference", "entries", "forEach",
     "has", "intersection", "isDisjointFrom", "isSubsetOf", "isSupersetOf", "keys", "size",
-    "symmetricDifference", "union", "values"])]
+    "symmetricDifference", "union", "values"]),
+  ("AggregateError.prototype", ["constructor", "message", "name"]),
+  ("Promise.prototype", ["catch", "constructor", "finally", "then"]),
+  ("GeneratorFunction.prototype", ["constructor", "prototype"]),
+  ("Generator.prototype", ["constructor", "next", "return", "throw"]),
+  ("AsyncFunction.prototype", ["constructor"])]
 
 /-- The String-keyed properties of the global constructors and namespace objects in ECMA-262
 and, for `Error`, in V8. -/
@@ -75,7 +80,10 @@ def globalObjectProperties : List (String × List String) := [
     "match", "matchAll", "prototype", "replace", "search", "species", "split", "toPrimitive",
     "toStringTag", "unscopables", "length", "name"]),
   ("Map", ["groupBy", "prototype", "length", "name"]),
-  ("Set", ["prototype", "length", "name"])]
+  ("Set", ["prototype", "length", "name"]),
+  ("AggregateError", ["prototype", "length", "name"]),
+  ("Promise", ["all", "allSettled", "any", "prototype", "race", "reject", "resolve", "try",
+    "withResolvers", "length", "name"])]
 
 /-- Marks the listed properties an object does not have as unmodelled. -/
 def markUnmodelled (l : Loc) (keys : List String) : M Unit := do
@@ -94,7 +102,11 @@ def markRealmUnmodelled : M Unit := do
     ("ReferenceError.prototype", i.referenceErrorPrototype),
     ("SyntaxError.prototype", i.syntaxErrorPrototype), ("Symbol.prototype", i.symbolPrototype),
     ("Iterator.prototype", i.iteratorPrototype), ("Map.prototype", i.mapPrototype),
-    ("Set.prototype", i.setPrototype)]
+    ("Set.prototype", i.setPrototype), ("AggregateError.prototype", i.aggregateErrorPrototype),
+    ("Promise.prototype", i.promisePrototype),
+    ("GeneratorFunction.prototype", i.generatorFunctionPrototype),
+    ("Generator.prototype", i.generatorPrototype),
+    ("AsyncFunction.prototype", i.asyncFunctionPrototype)]
   for (name, l) in prototypes do
     markUnmodelled l ((prototypeProperties.lookup name).getD [])
   let global ← getEnv (← get).globalEnv
@@ -135,6 +147,14 @@ def setupRealm : M Unit := do
   let setIteratorPrototype ← iteratorKindPrototype
   let mapPrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
   let setPrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
+  let generatorFunctionPrototype ← allocObj { kind := .ordinary, proto := some functionPrototype }
+  let generatorPrototype ← allocObj { kind := .ordinary, proto := some iteratorPrototype }
+  let asyncFunctionPrototype ← allocObj { kind := .ordinary, proto := some functionPrototype }
+  let promise ← allocObj { kind := .builtin "Promise", proto := some functionPrototype }
+  let promisePrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
+  let aggregateErrorPrototype ← allocObj { kind := .ordinary, proto := some errorPrototype }
+  let construct ← allocObj { kind := .builtinClosure .construct, proto := some functionPrototype }
+  let isConstructor ← allocObj { kind := .builtinClosure .isConstructor, proto := some functionPrototype }
   let arrayValues ← allocObj {
     kind := .builtin "Array.prototype.values", proto := some functionPrototype, props := [
       (.string lengthKey, .data (.number (.ofNat 0)) false false true),
@@ -144,10 +164,12 @@ def setupRealm : M Unit := do
       numberPrototype, booleanPrototype, errorPrototype, typeErrorPrototype, rangeErrorPrototype,
       referenceErrorPrototype, syntaxErrorPrototype, throwTypeError, symbolPrototype,
       iteratorPrototype, arrayIteratorPrototype, stringIteratorPrototype, mapPrototype,
-      setPrototype, mapIteratorPrototype, setIteratorPrototype, arrayValues⟩ }
+      setPrototype, mapIteratorPrototype, setIteratorPrototype, arrayValues,
+      generatorFunctionPrototype, generatorPrototype, asyncFunctionPrototype, promise,
+      promisePrototype, aggregateErrorPrototype, construct, isConstructor⟩ }
   for (l, name) in [(errorPrototype, "Error"), (typeErrorPrototype, "TypeError"),
       (rangeErrorPrototype, "RangeError"), (referenceErrorPrototype, "ReferenceError"),
-      (syntaxErrorPrototype, "SyntaxError")] do
+      (syntaxErrorPrototype, "SyntaxError"), (aggregateErrorPrototype, "AggregateError")] do
     defineBuiltinProperty l "name" (.string (ofString name))
     defineBuiltinProperty l "message" (.string (ofString ""))
   let global ← allocEnv { outer := none }

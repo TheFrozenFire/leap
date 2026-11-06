@@ -299,6 +299,8 @@ def synth (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
   | some _, .superMember _, p | some _, .superIndex _, p | some _, .superCall _, p =>
     fail p "'super' is unsupported in typed code"
   | some _, .optionalChain .., p => fail p "optional chaining is unsupported in typed code"
+  | some _, .yield _, p | some _, .yieldStar _, p | some _, .await _, p =>
+    fail p "generators and async functions are unsupported in typed code"
 termination_by _ e => 8 * sizeOf e
 decreasing_by all_goals check_decreasing
 
@@ -737,7 +739,8 @@ decreasing_by all_goals check_decreasing
 def checkFunction (Γ : Ctx) (f : Function) (F : Ty) (p : Path) : CheckM (PLift (HasFunction Γ f F)) :=
   match f, F with
   | .mk name params restPat body kind, .fn tps recv ps rest res => do
-    let ⟨hk⟩ ← need (kind ≠ .classConstructor) p "classes are unsupported in typed code"
+    let ⟨hk⟩ ← need (kind = .normal ∨ kind = .arrow ∨ kind = .method) p
+      "classes, generators and async functions are unsupported in typed code"
     let ⟨hl⟩ ← need (params.length = ps.length) p s!"the function has {params.length} parameters but its type '{F}' has {ps.length}"
     let ⟨hr⟩ ← need (restPat.isSome = rest.isSome) p s!"the rest parameter does not match the function type '{F}'"
     let ⟨htps⟩ ← need (tps.all (!Γ.tvars.contains ·) = true) p "a type parameter shadows one in scope"

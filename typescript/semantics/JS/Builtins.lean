@@ -13,13 +13,16 @@ import JS.Builtins.Iterator
 import JS.Builtins.Symbol
 import JS.Builtins.Map
 import JS.Builtins.Set
+import JS.Builtins.Promise
+import JS.Builtins.Generator
+import JS.Host
 
 /-!
 # The built-in functions of the realm
 
 Every built-in function object's behavior, by name, and the installation of the built-in
 properties into the realm's intrinsic and global objects. Each module under `JS/Builtins/`
-contributes its built-ins and their installation.
+contributes its built-ins and their installation, and `JS.Host` the host-defined globals.
 -/
 
 namespace JS
@@ -38,7 +41,10 @@ def builtins : List Builtin :=
   Builtins.Iterator.builtins ++
   Builtins.Symbol.builtins ++
   Builtins.Map.builtins ++
-  Builtins.Set.builtins
+  Builtins.Set.builtins ++
+  Builtins.Promise.builtins ++
+  Builtins.Generator.builtins ++
+  Host.builtins
 
 def findBuiltin (name : String) : Option Builtin := builtins.find? (·.name = name)
 
@@ -59,5 +65,8 @@ def installBuiltins (global : EnvLoc) : M Unit := do
   Builtins.Symbol.install global
   Builtins.Map.install global
   Builtins.Set.install global
+  Builtins.Promise.install global
+  Builtins.Generator.install global
+  Host.install global
 
 end JS

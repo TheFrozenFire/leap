@@ -47,10 +47,14 @@ inductive DeclKind where
 
 /-- What kind of function a function definition creates: a function declaration or expression
 (§15.2), an arrow function (§15.3), a method, getter or setter of an object literal or class
-(§15.4), or a class constructor (§15.7). Only `normal` functions and class constructors are
-constructors; methods and arrow functions have no [[Construct]] and no `prototype` property. -/
+(§15.4), a class constructor (§15.7), a generator declaration or expression (§15.5), a generator
+method (§15.5), an async function declaration or expression (§15.8), an async arrow function
+(§15.9) or an async method (§15.8). Only `normal` functions and class constructors are
+constructors; the other kinds have no [[Construct]], and only `normal` functions and generators
+have a `prototype` property. Async generators are not in the subset. -/
 inductive FunctionKind where
   | normal | arrow | method | classConstructor
+  | generator | generatorMethod | async | asyncArrow | asyncMethod
   deriving DecidableEq, Repr, Inhabited
 
 /-- The kind of a method definition (§15.4): a method, a getter (`get k() {…}`) or a setter
@@ -124,6 +128,12 @@ inductive Expr where
   A chain with a second `?.`, as in `a?.b?.c`, nests: `optionalChain (optionalChain a [.member "b"]) [.member "c"]`.
   Parentheses end a chain: `(a?.b).c` is `member (optionalChain a [.member "b"]) "c"`. -/
   | optionalChain (base : Expr) (chain : List ChainLink)
+  /-- `yield` or `yield arg` in the body of a generator (§15.5). -/
+  | yield (arg : Option Expr)
+  /-- `yield* arg` in the body of a generator (§15.5). -/
+  | yieldStar (arg : Expr)
+  /-- `await arg` in the body of an async function or at the top level of a module (§15.8). -/
+  | await (arg : Expr)
 
 /-- A link of an optional chain: a property access by name or by key, or a call. -/
 inductive ChainLink where

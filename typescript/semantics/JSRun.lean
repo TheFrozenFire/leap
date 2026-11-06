@@ -14,12 +14,16 @@ def exceptionType (fuel : Nat) (state : State) (v : Value) : Option String :=
   | (.ok (.string name), _) => some name.toString
   | _ => none
 
-/-- Structured module completion reporting, including user-defined error constructors. -/
-def moduleOutcome (fuel : Nat) (state : State) : Outcome → Lean.Json
-  | .value _ => Lean.Json.mkObj [("status", .str "completed")]
+/-- Structured module completion reporting, including user-defined error constructors, with the
+output trace. -/
+def moduleOutcome (fuel : Nat) (state : State) (outcome : Outcome) : Lean.Json :=
+  let output : Lean.Json := .arr (state.host.output.map fun line => .str line.toString)
+  match outcome with
+  | .value _ => Lean.Json.mkObj [("status", .str "completed"), ("output", output)]
   | .exception v => Lean.Json.mkObj [
       ("status", .str "threw"), ("value", .str (JS.serialize state 8 v)),
-      ("errorType", (exceptionType fuel state v).elim .null Lean.Json.str)]
+      ("errorType", (exceptionType fuel state v).elim .null Lean.Json.str), ("output", output)]
+  | .pending => Lean.Json.mkObj [("status", .str "pending"), ("output", output)]
   | .outOfFuel => Lean.Json.mkObj [("status", .str "out-of-fuel")]
   | .unsupported what => Lean.Json.mkObj [("status", .str "unsupported"), ("reason", .str what)]
 
@@ -30,7 +34,7 @@ def main (args : List String) : IO UInt32 := do
     let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile file))
     let ast ← IO.ofExcept (Module.ofJson json)
     let (outcome, state) := if entry == "--module" then runModule fuel ast else runExport fuel ast entry []
-    IO.println (if entry == "--module" then (moduleOutcome fuel state outcome).compress else outcome.serialize state)
+    IO.println (if entry == "--module" then (moduleOutcome fuel state outcome).compress else outcome.serializeRun state)
     return 0
   catch e =>
     IO.eprintln e.toString

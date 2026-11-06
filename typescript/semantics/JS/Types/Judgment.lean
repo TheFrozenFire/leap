@@ -351,7 +351,7 @@ its body typed in a context where every binding in scope is initialized; a body 
 normally returns `undefined`. -/
 inductive HasFunction : Ctx → Function → Ty → Prop
   | mk : params.length = ps.length → restPat.isSome = rest.isSome →
-      kind ≠ .classConstructor → tps.all (!Γ.tvars.contains ·) = true →
+      (kind = .normal ∨ kind = .arrow ∨ kind = .method) → tps.all (!Γ.tvars.contains ·) = true →
       pdecls.map (·.1) = Pattern.listNames params ++ Pattern.restNames restPat →
       pdecls.all (·.2.mutable) = true → Γ.fresh (pdecls.map (·.1)) = true →
       pdecls.all (Γ'.wf ·.2.ty) = true →

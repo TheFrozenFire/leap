@@ -8,6 +8,19 @@ classes (§15.7), and binding initialization (§8.6.2, §14.3.3), as a definitio
 step consumes one unit of fuel; an evaluation that runs out of fuel has no result, and one that
 terminates has the same result with any larger amount of fuel.
 
+The bodies of generators, async functions and modules with top-level `await` (§15.5, §15.8,
+§16.2.1.5.3) suspend at `yield` and `await`, so they are evaluated by a small-step machine
+(`runMachine`) whose state is first-order data: what it does next (`Ctrl`) and the continuation,
+a list of `Frame`s (see `JS.Value`). A suspended body is its continuation, stored in the
+generator object or in the async evaluation's context object, and resuming it runs the machine
+from there. The machine takes one step per unit of fuel, so it is a total function like the rest
+of the interpreter, and its runs between suspensions satisfy the same fuel monotonicity. It
+evaluates only the parts of the body on the way to a `yield` or `await`: an expression or
+statement that does not contain one (`Expr.suspends`, `Stmt.suspends`) is evaluated by the
+recursive evaluator in one step, so the frames cover the constructs that can contain `yield` or
+`await`. The constructs without frames, such as a `yield` in a computed key, a binding
+pattern's default or an optional chain, are unsupported.
+
 The interpreter assumes the early errors of §13 to §16 have been checked, as a TypeScript
 compiler checks them: for example, `break` targets an enclosing statement, and bindings are not
 declared twice in one scope.
@@ -16,15 +29,6 @@ declared twice in one scope.
 namespace JS
 
 open JSString (ofString)
-
-/-- Completion records of statements (§6.2.4) other than throw completions, which are aborts.
-The values of normal completions are not observable in modules and are not kept. -/
-inductive Completion where
-  | normal
-  | ret (v : Value)
-  | brk (label : Option String)
-  | cont (label : Option String)
-  deriving Inhabited
 
 /-! ## Environments -/
 
@@ -178,9 +182,26 @@ def makeOrdinaryConstructor (f : Loc) : M Unit := do
   let _ ← defineInProps f (← getObj f) (ofString "prototype")
     { value := some (.object proto), writable := some true, enumerable := some false, configurable := some false }
 
+/-- The [[Prototype]] of a function object of the kind: %Function.prototype%,
+%GeneratorFunction.prototype% (§15.5.3) or %AsyncFunction.prototype% (§15.8.3, §15.9.3). -/
+def functionPrototypeOf (kind : ClosureKind) : M Loc := do
+  let i ← intrinsics
+  pure <| match kind with
+    | .generator => i.generatorFunctionPrototype
+    | .async | .asyncArrow => i.asyncFunctionPrototype
+    | _ => i.functionPrototype
+
+/-- The `prototype` property of a generator function or method (§15.5.3, §15.5.4): a new object
+inheriting from %GeneratorPrototype%, writable but not enumerable or configurable. -/
+def makeGeneratorPrototype (f : Loc) : M Unit := do
+  let proto ← ordinaryObjectCreate (some (← intrinsics).generatorPrototype)
+  let _ ← defineInProps f (← getObj f) (ofString "prototype")
+    { value := some (.object proto), writable := some true, enumerable := some false, configurable := some false }
+
 /-- OrdinaryFunctionCreate with SetFunctionName and, for a function of kind `normal`,
-MakeConstructor (§10.2.3, §10.2.9, §10.2.5): a new function object closing over `env`. An arrow
-function or a method is not a constructor; a method created here has no [[HomeObject]]. Class
+MakeConstructor (§10.2.3, §10.2.9, §10.2.5), and for a generator its `prototype` object
+(InstantiateGeneratorFunctionObject, §15.5.3): a new function object closing over `env`. Only a
+function of kind `normal` is a constructor; a method created here has no [[HomeObject]]. Class
 constructors are created by ClassDefinitionEvaluation only. -/
 def makeClosure (f : Function) (env : EnvLoc) (name : JSString) : M Value := do
   let .mk _ params _ _ kind := f
@@ -188,10 +209,14 @@ def makeClosure (f : Function) (env : EnvLoc) (name : JSString) : M Value := do
     | .normal => pure .normal
     | .arrow => pure .arrow
     | .method => pure .method
+    | .generator | .generatorMethod => pure .generator
+    | .async | .asyncMethod => pure .async
+    | .asyncArrow => pure .asyncArrow
     | .classConstructor => unsupported "a class constructor outside its class"
   let c : Closure := { code := .function f, env, kind := closureKind, homeObject := none }
-  let l ← ordinaryFunctionCreate (← intrinsics).functionPrototype c (expectedArgumentCount params) name
+  let l ← ordinaryFunctionCreate (← functionPrototypeOf closureKind) c (expectedArgumentCount params) name
   if kind = .normal then makeOrdinaryConstructor l
+  if closureKind matches .generator then makeGeneratorPrototype l
   pure (.object l)
 
 /-- The name a function created by `f` gets: its own, or the one NamedEvaluation gives it. -/
@@ -213,7 +238,7 @@ environment record of a call of the function object `l`, with the `this` value (
 derived constructor, whose `this` is bound by `super(…)`) and [[NewTarget]]. An arrow function's
 environment has no `this` binding. -/
 def newFunctionEnv (l : Loc) (c : Closure) (thisValue : Option Value) (newTarget : Value) : M EnvLoc :=
-  let thisBinding : Option ThisBinding := if c.kind matches .arrow then none else
+  let thisBinding : Option ThisBinding := if c.kind matches .arrow | .asyncArrow then none else
     some { value := thisValue, functionObject := some l, newTarget }
   allocEnv { outer := some c.env, thisBinding }
 
@@ -222,12 +247,15 @@ def ordinaryCreateFromConstructor (call : CallFn) (newTarget : Value) : M Loc :=
   let .object nt := newTarget | unsupported "a new.target that is not an object"
   ordinaryObjectCreate (some (← getPrototypeFromConstructor call nt (← intrinsics).objectPrototype))
 
-/-- InstantiateOrdinaryFunctionExpression and InstantiateArrowFunctionExpression (§15.2.5,
-§15.3.4): a named function expression binds its own name, immutably, in an environment of its
-own between the closure and `env`. -/
+/-- InstantiateOrdinaryFunctionExpression, InstantiateArrowFunctionExpression,
+InstantiateGeneratorFunctionExpression, InstantiateAsyncFunctionExpression and
+InstantiateAsyncArrowFunctionExpression (§15.2.5, §15.3.4, §15.5.4, §15.8.3, §15.9.4): a named
+function expression binds its own name, immutably, in an environment of its own between the
+closure and `env`. -/
 def makeFunctionExpression (f : Function) (env : EnvLoc) (dflt : JSString) : M Value := do
   match f with
-  | .mk (some name) _ _ _ .normal =>
+  | .mk (some name) _ _ _ .normal | .mk (some name) _ _ _ .generator
+  | .mk (some name) _ _ _ .async =>
     let funcEnv ← allocEnv { outer := some env }
     declare funcEnv name false none
     let closure ← makeClosure f funcEnv (ofString name)
@@ -266,19 +294,6 @@ def copyDataProperties (call : CallFn) (target : Loc) (source : Value) (excluded
 parameters, `catch`), or by assignment (`var`, assignment targets). -/
 inductive BindMode where
   | init | assign
-
-/-- A Reference Record (§6.2.5), or the value of an expression that is not a reference: a name,
-or a property of a base value with a key, converted to a property key when the reference is
-used, and [[ThisValue]] (the base itself, except for `super` references). -/
-inductive Ref where
-  | binding (x : String)
-  | prop (base : Value) (key : Value) (thisValue : Value)
-  | value (v : Value)
-
-/-- The `this` value of a call through the reference (EvaluateCall, §13.3.6.2, step 1). -/
-def Ref.thisValue : Ref → Value
-  | .prop _ _ t => t
-  | _ => .undefined
 
 /-- The value of a property reference whose base is its [[ThisValue]] (GetValue, §6.2.5.5): the
 base is checked before the key is converted. -/
@@ -337,6 +352,240 @@ def perIterationEnv (env : EnvLoc) (names : List String) : M EnvLoc := do
     let v ← getBinding env x
     declare next x true (some v)
   pure next
+
+/-! ## Suspension -/
+
+mutual
+
+/-- Whether evaluating an expression can suspend: it contains `yield` or `await` outside nested
+functions, whose bodies are evaluated separately. -/
+def Expr.suspends : Expr → Bool
+  | .yield _ | .yieldStar _ | .await _ => true
+  | .template _ subs => Expr.listSuspends subs
+  | .array elems => ArrayElem.listSuspends elems
+  | .object props => PropDef.listSuspends props
+  | .unary _ a | .update _ _ a | .member a _ | .superIndex a => a.suspends
+  | .binary _ l r | .logical _ l r | .seq l r | .index l r | .assign _ l r => l.suspends || r.suspends
+  | .cond t c a => t.suspends || c.suspends || a.suspends
+  | .call c args | .new c args => c.suspends || ArrayElem.listSuspends args
+  | .superCall args => ArrayElem.listSuspends args
+  | .class _ c => Class.suspends c
+  | .optionalChain b links => b.suspends || ChainLink.listSuspends links
+  | .num _ | .str _ | .bool _ | .null | .undefined | .ident _ | .this | .function _
+  | .superMember _ => false
+
+def Expr.listSuspends : List Expr → Bool
+  | [] => false
+  | e :: es => e.suspends || Expr.listSuspends es
+
+def ArrayElem.listSuspends : List ArrayElem → Bool
+  | [] => false
+  | .expr e :: es | .spread e :: es => e.suspends || ArrayElem.listSuspends es
+  | .hole :: es => ArrayElem.listSuspends es
+
+def PropName.suspends : PropName → Bool
+  | .lit _ => false
+  | .computed e => e.suspends
+
+def PropDef.listSuspends : List PropDef → Bool
+  | [] => false
+  | .init k v :: ps => k.suspends || v.suspends || PropDef.listSuspends ps
+  | .spread e :: ps => e.suspends || PropDef.listSuspends ps
+  | .method _ k _ :: ps => k.suspends || PropDef.listSuspends ps
+
+def ChainLink.listSuspends : List ChainLink → Bool
+  | [] => false
+  | .member _ :: ls => ChainLink.listSuspends ls
+  | .index k :: ls => k.suspends || ChainLink.listSuspends ls
+  | .call args :: ls => ArrayElem.listSuspends args || ChainLink.listSuspends ls
+
+/-- Whether a class definition's heritage or computed keys suspend; its methods and field
+initializers are functions. -/
+def Class.suspends : Class → Bool
+  | .mk none _ elems => ClassElem.listSuspends elems
+  | .mk (some h) _ elems => h.suspends || ClassElem.listSuspends elems
+
+def ClassElem.listSuspends : List ClassElem → Bool
+  | [] => false
+  | .method _ _ k _ :: es | .field _ k _ :: es => k.suspends || ClassElem.listSuspends es
+
+end
+
+mutual
+
+/-- Whether a binding pattern's defaults or computed keys suspend. -/
+def Pattern.suspends : Pattern → Bool
+  | .ident _ => false
+  | .array elems rest => Pattern.elemsSuspend elems || Pattern.restSuspends rest
+  | .object props _ => Pattern.propsSuspend props
+  | .default p d => p.suspends || d.suspends
+
+def Pattern.elemsSuspend : List (Option Pattern) → Bool
+  | [] => false
+  | none :: es => Pattern.elemsSuspend es
+  | some p :: es => p.suspends || Pattern.elemsSuspend es
+
+def Pattern.restSuspends : Option Pattern → Bool
+  | none => false
+  | some p => p.suspends
+
+def Pattern.propsSuspend : List (PropName × Pattern) → Bool
+  | [] => false
+  | (k, p) :: ps => k.suspends || p.suspends || Pattern.propsSuspend ps
+
+end
+
+/-- Whether the declarators of a declaration suspend. -/
+def declsSuspend (decls : List (Pattern × Option Expr)) : Bool :=
+  decls.any fun (p, init) => p.suspends || init.any Expr.suspends
+
+mutual
+
+/-- Whether evaluating a statement can suspend (`Expr.suspends`). -/
+def Stmt.suspends : Stmt → Bool
+  | .expr e | .throw e => e.suspends
+  | .decl _ decls => declsSuspend decls
+  | .classDecl _ c => c.suspends
+  | .block body => Stmt.listSuspends body
+  | .if t c a => t.suspends || c.suspends || Stmt.optionSuspends a
+  | .while t b | .doWhile b t => t.suspends || b.suspends
+  | .for init t u b => Stmt.initSuspends init || t.any Expr.suspends || u.any Expr.suspends || b.suspends
+  | .forOf _ p it b => p.suspends || it.suspends || b.suspends
+  | .return a => a.any Expr.suspends
+  | .try b h f => Stmt.listSuspends b || Stmt.handlerSuspends h || Stmt.finalizerSuspends f
+  | .labeled _ b => b.suspends
+  | .switch d cases => d.suspends || Stmt.casesSuspend cases
+  | .funDecl _ _ | .empty | .break _ | .continue _ => false
+
+def Stmt.listSuspends : List Stmt → Bool
+  | [] => false
+  | s :: ss => s.suspends || Stmt.listSuspends ss
+
+def Stmt.optionSuspends : Option Stmt → Bool
+  | none => false
+  | some s => s.suspends
+
+def Stmt.initSuspends : Option ForInit → Bool
+  | none => false
+  | some (.decl _ decls) => declsSuspend decls
+  | some (.expr e) => e.suspends
+
+def Stmt.handlerSuspends : Option (Option Pattern × List Stmt) → Bool
+  | none => false
+  | some (p, body) => p.any Pattern.suspends || Stmt.listSuspends body
+
+def Stmt.finalizerSuspends : Option (List Stmt) → Bool
+  | none => false
+  | some body => Stmt.listSuspends body
+
+def Stmt.casesSuspend : List (Option Expr × List Stmt) → Bool
+  | [] => false
+  | (t, body) :: cs => t.any Expr.suspends || Stmt.listSuspends body || Stmt.casesSuspend cs
+
+end
+
+/-- What the machine does next: evaluate an expression, a statement with the labels that directly
+precede it, a statement list, the declarators of a declaration, the rest of an argument list,
+array literal, object literal or template; or deliver a value, a completion or a throw
+completion to the innermost frame. -/
+inductive Ctrl where
+  | expr (env : EnvLoc) (e : Expr)
+  | stmt (env : EnvLoc) (labels : List String) (s : Stmt)
+  | stmts (env : EnvLoc) (body : List Stmt)
+  | decls (env : EnvLoc) (kind : DeclKind) (decls : List (Pattern × Option Expr))
+  | elems (env : EnvLoc) (target : ElemsTarget) (done : List (Option Value)) (rest : List ArrayElem)
+  | props (env : EnvLoc) (obj : Loc) (rest : List PropDef)
+  | template (env : EnvLoc) (acc : JSString) (rest : List (Expr × JSString))
+  | value (v : Value)
+  | complete (c : Completion)
+  | throw (v : Value)
+
+/-- The completion a suspended evaluation resumes with, delivered to its continuation. -/
+def Ctrl.resume : ResumeType → Value → Ctrl
+  | .normal, v => .value v
+  | .ret, v => .complete (.ret v)
+  | .throw, v => .throw v
+
+/-- What a body suspends for: a generator's GeneratorYield (§27.5.3.7), or an async evaluation's
+Await (§27.7.5.3). -/
+inductive Coroutine where
+  | generator
+  | async (context : Loc)
+
+/-- How a run of the machine ends: GeneratorYield of the iterator result object with the
+continuation, an Await whose reactions are registered (the continuation is in the context), or
+the end of the body with a return completion (`undefined` for a normal one) or a throw
+completion. -/
+inductive Suspension where
+  | yield (result : Value) (k : List Frame)
+  | await
+  | returned (v : Value)
+  | threw (v : Value)
+
+/-- One step of the machine: the next state, or the end of the run. -/
+inductive Step where
+  | next (c : Ctrl) (k : List Frame)
+  | stop (s : Suspension)
+
+/-- A step whose throw completion goes to the continuation `k`. -/
+abbrev orThrow (k : List Frame) (x : M Step) : M Step :=
+  tryCatch x fun
+    | .throw v => pure (.next (.throw v) k)
+    | a => throw a
+
+/-- The value of an array literal from its elements, holes as `none` (§13.2.4.1). -/
+def arrayOfElems (vals : List (Option Value)) : M Value := do
+  let props := vals.zipIdx |>.filterMap fun (v, i) => v.map fun v => (JSString.ofNat i, Property.data v)
+  let l ← allocObj { kind := .array vals.length true, props, proto := some (← intrinsics).arrayPrototype }
+  pure (.object l)
+
+/-- The machine's step to the test of a `for` loop's iteration, or to its body without a test
+(ForBodyEvaluation, §14.7.4.3, steps 2 and 3). -/
+def forTestStep (env : EnvLoc) (labels perIteration : List String) (test update : Option Expr)
+    (body : Stmt) (k : List Frame) : Step :=
+  match test with
+  | some t => .next (.expr env t) (.forTest env labels perIteration test update body :: k)
+  | none => .next (.stmt env [] body) (.forBody env labels perIteration test update body :: k)
+
+/-- The `finally` block of a `try` statement with the completion of its block or catch clause
+(§14.15.3), or that completion without one. -/
+def tryFinally (env : EnvLoc) (finalizer : Option (List Stmt)) (pending : Pending) (k : List Frame) :
+    M Step := do
+  match finalizer with
+  | none => pure <| match pending with
+    | .ok c => .next (.complete c) k
+    | .error v => .next (.throw v) k
+  | some fbody =>
+    let fenv ← allocEnv { outer := some env }
+    instantiateLexical fenv fbody
+    pure (.next (.stmts fenv fbody) (.tryFinalizer pending :: k))
+
+/-- The steps of `yield*` (§15.5.5, step 7) after a call of the iterator's `next`, `throw` or
+`return` method: the result must be an object; when it is done, its value ends the delegation
+(as a normal completion, or a return completion after `return`), and otherwise the generator
+yields the result itself (GeneratorYield). -/
+def yieldStarResult (call : CallFn) (r : IteratorRecord) (innerResult : Value)
+    (done : Value → Ctrl) (k : List Frame) : M Step := do
+  let .object result := innerResult | throwError .type "Iterator result is not an object"
+  if toBoolean (← getProp call result (ofString "done")) then
+    return .next (done (← getProp call result (ofString "value"))) k
+  pure (.stop (.yield innerResult (.yieldStar r :: k)))
+
+/-- Await (§27.7.5.3), steps 2 to 10: the reactions of the promise of the value resume the async
+evaluation `context`, which is suspended with the continuation. -/
+def awaitValue (call : CallFn) (context : Loc) (v : Value) (k : List Frame) : M Step := do
+  let promise ← Builtins.Promise.promiseResolve call (.object (← intrinsics).promise) v
+  let .object p := promise | unsupported "a promise that is not an object"
+  let onFulfilled ← Builtins.Promise.createClosure (.awaitResume context .normal) 1
+  let onRejected ← Builtins.Promise.createClosure (.awaitResume context .throw) 1
+  let _ ← Builtins.Promise.performPromiseThen p onFulfilled onRejected none
+  modifyObj context fun o => match o.kind with
+    | .asyncContext capability _ => { o with kind := .asyncContext capability (some k) }
+    | _ => o
+  pure (.stop .await)
+
+def setGeneratorObjectState (g : Loc) (state : GeneratorObjectState) : M Unit :=
+  modifyObj g fun o => { o with kind := .generatorObject state }
 
 mutual
 
@@ -473,6 +722,8 @@ def evalExpr : Nat → EnvLoc → Expr → M Value
     | .seq first second => do
       let _ ← evalExpr fuel env first
       evalExpr fuel env second
+    | .yield _ | .yieldStar _ | .await _ =>
+      unsupported "yield or await outside the body of a generator, async function or module"
 termination_by structural fuel => fuel
 
 /-- NamedEvaluation (§8.4.5): an anonymous function or class definition gets the given name
@@ -612,42 +863,89 @@ def callFunction : Nat → Value → Value → List Value → M Value
         modify fun s => { s with builtinFuel := fuel }
         b.call (callFunction fuel) thisV args
       | none => unsupported s!"the built-in {name}"
+    | .builtinClosure bc =>
+      match bc, args with
+      | .construct, ctor :: rest => do
+        unless ← isConstructor ctor do throwError .type "Value is not a constructor"
+        construct fuel ctor rest ctor
+      | .isConstructor, _ => do pure (.bool (← isConstructor (arg args 0)))
+      | .generatorResume type, _ => generatorResume fuel thisV type (arg args 0)
+      | .awaitResume context type, _ => do
+        -- The closures of Await (§27.7.5.3, steps 3 and 5): resume the async evaluation with the
+        -- normal or throw completion of the argument.
+        let .asyncContext _ (some k) := (← getObj context).kind
+          | unsupported "resuming an async evaluation that is not suspended"
+        asyncRun fuel context (.resume type (arg args 0)) k
+        pure .undefined
+      | _, _ =>
+        modify fun s => { s with builtinFuel := fuel }
+        Builtins.Promise.callClosure (callFunction fuel) l bc args
     | _ => throwError .type "Value is not a function"
 termination_by structural fuel => fuel
 
-/-- OrdinaryCallEvaluateBody (§10.2.1.4) in the function's new environment: the value of the
-return completion, `undefined` when the body completes normally. -/
+/-- OrdinaryCallEvaluateBody (§10.2.1.4) in the function's new environment: EvaluateBody of a
+FunctionBody (§10.2.1.3) with FunctionDeclarationInstantiation, the value of the return
+completion, `undefined` when the body completes normally; EvaluateGeneratorBody (§15.5.2), the
+new generator object; EvaluateAsyncFunctionBody and EvaluateAsyncConciseBody (§15.8.4, §15.9.4),
+the promise of the body's completion. -/
 def evalBody : Nat → Closure → EnvLoc → List Value → M Value
   | 0, _, _, _ => throw .outOfFuel
   | fuel + 1, c, fenv, args => do
-    match c.code with
-    | .function (.mk _ params rest body _) =>
-      -- FunctionDeclarationInstantiation (§10.2.11), steps 15 to 22, strict mode.
-      let paramNames := (params ++ rest.toList).flatMap (·.boundNames)
-      let hasParameterExpressions := (params ++ rest.toList).any (·.containsExpression)
-      let bodyNames := (lexicalNames body).map (·.1) ++ (functionDecls body).map (·.1)
-      let argumentsNeeded := !(c.kind matches .arrow) && !paramNames.contains "arguments" &&
-        (hasParameterExpressions || !bodyNames.contains "arguments")
-      if argumentsNeeded then
-        let arguments ← createUnmappedArgumentsObject args
-        declare fenv "arguments" false (some (.object arguments))
-      for x in paramNames do declare fenv x true none
-      bindParams fuel fenv params rest args
-      -- With parameter expressions, the body's declarations get their own environment, a `var`
-      -- named like a parameter starting with the parameter's value (steps 27 and 28).
-      let venv ← if hasParameterExpressions then allocEnv { outer := some fenv } else pure fenv
-      for x in varNames body do
-        let initial ← if hasParameterExpressions && (paramNames.contains x || (x == "arguments" && argumentsNeeded)) then getBinding fenv x
-          else pure .undefined
-        declare venv x true (some initial)
-      instantiateLexical venv body
+    match c.kind, c.code with
+    | .generator, .function (.mk _ _ _ body _) =>
+      let venv ← instantiateFunction fuel c fenv args
+      let some { functionObject := some f, .. } := (← getEnv fenv).thisBinding
+        | unsupported "a generator without a function environment"
+      let proto ← getPrototypeFromConstructor (callFunction fuel) f (← intrinsics).generatorPrototype
+      -- GeneratorStart (§27.5.3.1): the generator is suspended at the start of its body.
+      let g ← allocObj { kind := .generatorObject (.suspendedStart venv body), proto := some proto }
+      pure (.object g)
+    | .async, .function (.mk _ _ _ body _) | .asyncArrow, .function (.mk _ _ _ body _) =>
+      let capability ← Builtins.Promise.newPromiseCapability (callFunction fuel) (.object (← intrinsics).promise)
+      match ← Builtins.Promise.catchThrow (instantiateFunction fuel c fenv args) with
+      | .error v => let _ ← callValue (callFunction fuel) capability.reject .undefined [v]
+      | .ok venv =>
+        -- AsyncFunctionStart (§27.7.5.1) and AsyncBlockStart (§27.7.5.2).
+        let context ← allocObj { kind := .asyncContext capability none, proto := none }
+        asyncRun fuel context (.stmts venv body) []
+      pure capability.promise
+    | _, .function (.mk _ _ _ body _) =>
+      let venv ← instantiateFunction fuel c fenv args
       match ← evalStmts fuel venv body with
       | .ret v => pure v
       | _ => pure .undefined
-    | .fieldInitializer init name =>
+    | _, .fieldInitializer init name =>
       -- EvaluateBody of an Initializer (§10.2.1.3).
       evalNamed fuel fenv init (← functionName name)
-    | .defaultConstructor => unsupported "the body of a default constructor"
+    | _, .defaultConstructor => unsupported "the body of a default constructor"
+termination_by structural fuel => fuel
+
+/-- FunctionDeclarationInstantiation (§10.2.11), steps 15 to 36, strict mode: binds the
+parameters and declares the body's variables, lexical declarations and functions; the result is
+the environment the body runs in. -/
+def instantiateFunction : Nat → Closure → EnvLoc → List Value → M EnvLoc
+  | 0, _, _, _ => throw .outOfFuel
+  | fuel + 1, c, fenv, args => do
+    let .function (.mk _ params rest body _) := c.code | unsupported "instantiating a function without a body"
+    let paramNames := (params ++ rest.toList).flatMap (·.boundNames)
+    let hasParameterExpressions := (params ++ rest.toList).any (·.containsExpression)
+    let bodyNames := (lexicalNames body).map (·.1) ++ (functionDecls body).map (·.1)
+    let argumentsNeeded := !(c.kind matches .arrow | .asyncArrow) && !paramNames.contains "arguments" &&
+      (hasParameterExpressions || !bodyNames.contains "arguments")
+    if argumentsNeeded then
+      let arguments ← createUnmappedArgumentsObject args
+      declare fenv "arguments" false (some (.object arguments))
+    for x in paramNames do declare fenv x true none
+    bindParams fuel fenv params rest args
+    -- With parameter expressions, the body's declarations get their own environment, a `var`
+    -- named like a parameter starting with the parameter's value (steps 27 and 28).
+    let venv ← if hasParameterExpressions then allocEnv { outer := some fenv } else pure fenv
+    for x in varNames body do
+      let initial ← if hasParameterExpressions && (paramNames.contains x || (x == "arguments" && argumentsNeeded)) then getBinding fenv x
+        else pure .undefined
+      declare venv x true (some initial)
+    instantiateLexical venv body
+    pure venv
 termination_by structural fuel => fuel
 
 /-- Binds the parameters to the arguments (IteratorBindingInitialization of the formal
@@ -676,7 +974,8 @@ def construct : Nat → Value → List Value → Value → M Value
     match (← getObj l).kind with
     | .closure c =>
       match c.kind, c.code with
-      | .arrow, _ | .method, _ => throwError .type "Value is not a constructor"
+      | .arrow, _ | .method, _ | .generator, _ | .async, _ | .asyncArrow, _ =>
+        throwError .type "Value is not a constructor"
       | .classConstructor .derived _, .defaultConstructor =>
         -- Step 14.a.iv: construct the parent with the same new.target.
         let func : Value := match (← getObj l).proto with
@@ -743,12 +1042,18 @@ def evalMethodDefinition : Nat → EnvLoc → Loc → MethodKind → PropName �
     let propKey ← evalPropName fuel env key
     let name ← functionName propKey
     let .mk _ params _ _ fkind := f
-    unless fkind = .method do unsupported "a method definition whose function is not a method"
-    let c : Closure := { code := .function f, env, kind := .method, homeObject := some object }
-    let proto := (← intrinsics).functionPrototype
+    -- Generator and async methods (§15.5.5, §15.8.5) are methods, not getters or setters.
+    let closureKind : ClosureKind ← match kind, fkind with
+      | _, .method => pure .method
+      | .method, .generatorMethod => pure .generator
+      | .method, .asyncMethod => pure .async
+      | _, _ => unsupported "a method definition whose function is not a method"
+    let c : Closure := { code := .function f, env, kind := closureKind, homeObject := some object }
+    let proto ← functionPrototypeOf closureKind
     match kind with
     | .method =>
       let closure ← ordinaryFunctionCreate proto c (expectedArgumentCount params) name
+      if closureKind matches .generator then makeGeneratorPrototype closure
       definePropertyOrThrow (callFunction fuel) object propKey
         { value := some (.object closure), writable := some true,
           enumerable := some enumerable, configurable := some true }
@@ -1201,6 +1506,487 @@ def selectCase : Nat → EnvLoc → Value → List (Option Expr × List Stmt) �
     | none => pure ((· + 1) <$> (← selectCase fuel env v rest))
 termination_by structural fuel => fuel
 
+
+/-- Runs the machine until the body suspends or ends. -/
+def runMachine : Nat → Coroutine → Ctrl → List Frame → M Suspension
+  | 0, _, _, _ => throw .outOfFuel
+  | fuel + 1, co, ctrl, k => do
+    match ← machineStep fuel co ctrl k with
+    | .next ctrl k => runMachine fuel co ctrl k
+    | .stop s => pure s
+termination_by structural fuel => fuel
+
+/-- One step of the machine: a throw completion of the step goes to the continuation in which
+the step's evaluation happens. -/
+def machineStep : Nat → Coroutine → Ctrl → List Frame → M Step
+  | 0, _, _, _ => throw .outOfFuel
+  | fuel + 1, co, ctrl, k =>
+    match ctrl, k with
+    | .expr env e, k => orThrow k (stepExpr fuel env e k)
+    | .stmt env labels s, k => orThrow k (stepStmt fuel env labels s k)
+    | .value v, f :: rest => orThrow rest (frameValue fuel co f v rest)
+    | .complete c, f :: rest => orThrow rest (frameComplete fuel f c rest)
+    | .throw v, f :: rest => orThrow rest (frameThrow fuel f v rest)
+    | .complete .normal, [] => pure (.stop (.returned .undefined))
+    | .complete (.ret v), [] => pure (.stop (.returned v))
+    | .throw v, [] => pure (.stop (.threw v))
+    | .complete _, [] => unsupported "a break or continue completion of a body"
+    | .value _, [] => unsupported "a value at the end of a body"
+    | ctrl, k => orThrow k (stepList fuel ctrl k)
+termination_by structural fuel => fuel
+
+/-- The evaluation of an expression that may suspend: one that does not is evaluated at once;
+otherwise its first subexpression to evaluate, with a frame for the rest. -/
+def stepExpr : Nat → EnvLoc → Expr → List Frame → M Step
+  | 0, _, _, _ => throw .outOfFuel
+  | fuel + 1, env, e, k => do
+    if !e.suspends then return .next (.value (← evalExpr fuel env e)) k
+    match e with
+    | .yield none => pure (.next (.value .undefined) (.yield :: k))
+    | .yield (some a) => pure (.next (.expr env a) (.yield :: k))
+    | .yieldStar a => pure (.next (.expr env a) (.yieldStarArg :: k))
+    | .await a => pure (.next (.expr env a) (.await :: k))
+    | .unary op a => pure (.next (.expr env a) (.unary op :: k))
+    | .binary op l r => pure (.next (.expr env l) (.binaryLeft env op r :: k))
+    | .logical op l r => pure (.next (.expr env l) (.logical env op r :: k))
+    | .cond t c a => pure (.next (.expr env t) (.cond env c a :: k))
+    | .seq a b => pure (.next (.expr env a) (.seq env b :: k))
+    | .assign none target value =>
+      if target.suspends then unsupported "yield or await in an assignment target"
+      else if target.isPattern then pure (.next (.expr env value) (.destructure env target :: k))
+      else do
+        let r ← evalRef fuel env target
+        pure (.next (.expr env value) (.assign env r :: k))
+    | .assign (some op) target value => do
+      if target.suspends then unsupported "yield or await in an assignment target"
+      let r ← evalRef fuel env target
+      let (r, old) ← getRef fuel env r
+      pure (.next (.expr env value) (.compoundAssign env op r old :: k))
+    | .member obj name => pure (.next (.expr env obj) (.member name :: k))
+    | .index obj key => pure (.next (.expr env obj) (.indexObject env key :: k))
+    | .call callee args =>
+      if callee.suspends then
+        match callee with
+        | .member obj name => pure (.next (.expr env obj) (.callMember env name args :: k))
+        | .index obj key => pure (.next (.expr env obj) (.callIndexObject env key args :: k))
+        | .superIndex _ | .optionalChain _ _ => unsupported "yield or await in a super or optional callee"
+        | _ => pure (.next (.expr env callee) (.callee env args :: k))
+      else do
+        let r ← evalRef fuel env callee
+        let (r, f) ← getRef fuel env r
+        pure (.next (.elems env (.call f r.thisValue) [] args) k)
+    | .new callee args =>
+      if callee.suspends then pure (.next (.expr env callee) (.newCallee env args :: k))
+      else do pure (.next (.elems env (.new (← evalExpr fuel env callee)) [] args) k)
+    | .array elems => pure (.next (.elems env .array [] elems) k)
+    | .object props => do pure (.next (.props env (← allocOrdinary) props) k)
+    | .template strs subs => pure (.next (.template env (strs.headD default) (subs.zip strs.tail)) k)
+    | _ => unsupported "yield or await in an update, class, super call, super property or optional chain"
+termination_by structural fuel => fuel
+
+/-- LabelledEvaluation (§14.13.4) of a statement that may suspend: one that does not is evaluated
+at once; otherwise as `evalLabeled`, with frames for the rest. -/
+def stepStmt : Nat → EnvLoc → List String → Stmt → List Frame → M Step
+  | 0, _, _, _, _ => throw .outOfFuel
+  | fuel + 1, env, labels, s, k => do
+    if !s.suspends then return .next (.complete (← evalLabeled fuel env labels s)) k
+    match s with
+    | .labeled l body => pure (.next (.stmt env (labels ++ [l]) body) (.labeled l :: k))
+    | .expr e => pure (.next (.expr env e) (.exprStmt :: k))
+    | .decl kind decls => pure (.next (.decls env kind decls) k)
+    | .block body => do
+      let benv ← allocEnv { outer := some env }
+      instantiateLexical benv body
+      pure (.next (.stmts benv body) k)
+    | .if test cons alt => pure (.next (.expr env test) (.ifTest env cons alt :: k))
+    | .while test body => pure (.next (.expr env test) (.whileTest env labels test body :: k))
+    | .doWhile body test => pure (.next (.stmt env [] body) (.doWhileBody env labels body test :: k))
+    | .for init test update body =>
+      match init with
+      | some (.decl .var decls) =>
+        pure (.next (.decls env .var decls) (.forInit env labels [] test update body :: k))
+      | some (.decl kind decls) => do
+        -- ForLoopEvaluation (§14.7.4.2).
+        let loopEnv ← allocEnv { outer := some env }
+        let names := decls.flatMap (·.1.boundNames)
+        for x in names do declare loopEnv x (kind = .let) none
+        let perIteration := if kind = .let then names else []
+        pure (.next (.decls loopEnv kind decls) (.forInit loopEnv labels perIteration test update body :: k))
+      | some (.expr e) =>
+        pure (.next (.expr env e) (.exprStmt :: .forInit env labels [] test update body :: k))
+      | none => pure (.next (.complete .normal) (.forInit env labels [] test update body :: k))
+    | .forOf kind target iterable body => do
+      if target.suspends then unsupported "yield or await in a for-of binding"
+      -- ForIn/OfHeadEvaluation (§14.7.5.6).
+      let names := target.boundNames
+      let headEnv ← if kind matches some .let | some .const then do
+          let tdz ← allocEnv { outer := some env }
+          for x in names do declare tdz x true none
+          pure tdz
+        else pure env
+      pure (.next (.expr headEnv iterable) (.forOfHead env labels kind target body :: k))
+    | .return (some e) => pure (.next (.expr env e) (.returnStmt :: k))
+    | .throw e => pure (.next (.expr env e) (.throwStmt :: k))
+    | .try block handler finalizer => do
+      let benv ← allocEnv { outer := some env }
+      instantiateLexical benv block
+      pure (.next (.stmts benv block) (.tryBlock env handler finalizer :: k))
+    | .switch disc cases => pure (.next (.expr env disc) (.switchDisc env cases :: k))
+    | _ => unsupported "yield or await in a class declaration"
+termination_by structural fuel => fuel
+
+/-- A step of a statement list, declaration list, argument list, array literal, object literal
+or template: the next element that does not suspend is evaluated at once; one that suspends is
+evaluated with a frame for the rest. -/
+def stepList : Nat → Ctrl → List Frame → M Step
+  | 0, _, _ => throw .outOfFuel
+  | fuel + 1, ctrl, k => do
+    let call := callFunction fuel
+    match ctrl with
+    | .stmts env body =>
+      -- §14.2.2.
+      match body with
+      | [] => pure (.next (.complete .normal) k)
+      | s :: rest =>
+        if s.suspends then pure (.next (.stmt env [] s) (.stmts env rest :: k))
+        else do
+          match ← evalStmt fuel env s with
+          | .normal => pure (.next (.stmts env rest) k)
+          | c => pure (.next (.complete c) k)
+    | .decls env kind decls =>
+      -- §14.3.1.2, §14.3.2.1.
+      match decls with
+      | [] => pure (.next (.complete .normal) k)
+      | (p, init) :: rest => do
+        if p.suspends then unsupported "yield or await in a binding pattern"
+        if init.any Expr.suspends then
+          return .next (.expr env (init.getD .undefined)) (.decl env kind p rest :: k)
+        evalDecls fuel env kind [(p, init)]
+        pure (.next (.decls env kind rest) k)
+    | .elems env target done rest =>
+      -- ArrayAccumulation (§13.2.4.1) and ArgumentListEvaluation (§13.3.8.1), then the rest of
+      -- EvaluateCall (§13.3.6.2) or EvaluateNew (§13.3.5.1.1).
+      match rest with
+      | [] => do
+        let argv := done.map (·.getD .undefined)
+        match target with
+        | .array => pure (.next (.value (← arrayOfElems done)) k)
+        | .call f thisValue =>
+          unless ← isCallable f do throwError .type "Value is not a function"
+          pure (.next (.value (← callFunction fuel f thisValue argv)) k)
+        | .new f =>
+          unless ← isConstructor f do throwError .type "Value is not a constructor"
+          pure (.next (.value (← construct fuel f argv f)) k)
+      | .hole :: rest => pure (.next (.elems env target (done ++ [none]) rest) k)
+      | .expr e :: rest =>
+        if e.suspends then pure (.next (.expr env e) (.elems env target done false rest :: k))
+        else do pure (.next (.elems env target (done ++ [some (← evalExpr fuel env e)]) rest) k)
+      | .spread e :: rest =>
+        if e.suspends then pure (.next (.expr env e) (.elems env target done true rest :: k))
+        else do
+          let r ← getIterator call (← evalExpr fuel env e)
+          let vals ← iteratorToList fuel call r
+          pure (.next (.elems env target (done ++ vals.map some) rest) k)
+    | .props env obj rest =>
+      -- PropertyDefinitionEvaluation (§13.2.5.5).
+      match rest with
+      | [] => pure (.next (.value (.object obj)) k)
+      | p :: rest => do
+        if let .init (.lit key) _ := p then
+          if key = ofString "__proto__" then unsupported "__proto__ in an object literal"
+        match p with
+        | .init key value =>
+          if key.suspends then unsupported "yield or await in a computed key"
+          let pk ← evalPropName fuel env key
+          if value.suspends then return .next (.expr env value) (.objectProp env obj (some pk) rest :: k)
+          createDataPropertyOrThrow call obj pk (← evalNamed fuel env value (← functionName pk))
+          pure (.next (.props env obj rest) k)
+        | .spread e =>
+          if e.suspends then return .next (.expr env e) (.objectProp env obj none rest :: k)
+          copyDataProperties call obj (← evalExpr fuel env e) []
+          pure (.next (.props env obj rest) k)
+        | .method kind key f =>
+          if key.suspends then unsupported "yield or await in a computed key"
+          evalMethodDefinition fuel env obj kind key f true
+          pure (.next (.props env obj rest) k)
+    | .template env acc rest =>
+      -- §13.2.8.6.
+      match rest with
+      | [] => pure (.next (.value (.string acc)) k)
+      | (sub, str) :: rest =>
+        if sub.suspends then pure (.next (.expr env sub) (.template env acc str rest :: k))
+        else do
+          let s ← toJSString call (← evalExpr fuel env sub)
+          pure (.next (.template env (acc ++ s ++ str) rest) k)
+    | _ => unsupported "a list step of a state that is not a list"
+termination_by structural fuel => fuel
+
+/-- Delivers the value of an evaluation to its innermost frame, whose continuation is `k`. -/
+def frameValue : Nat → Coroutine → Frame → Value → List Frame → M Step
+  | 0, _, _, _, _ => throw .outOfFuel
+  | fuel + 1, co, f, v, k => do
+    let call := callFunction fuel
+    match f with
+    | .unary op => pure (.next (.value (← unaryOp call op v)) k)
+    | .binaryLeft env op rhs => pure (.next (.expr env rhs) (.binaryRight op v :: k))
+    | .binaryRight .instanceof x => pure (.next (.value (.bool (← instanceOf call x v))) k)
+    | .binaryRight .in x =>
+      let .object l := v | throwError .type "Cannot use 'in' operator to search for a key in a primitive"
+      pure (.next (.value (.bool (← hasProperty l (← toPropertyKey call x)))) k)
+    | .binaryRight op x => pure (.next (.value (← binaryOp call op x v)) k)
+    | .logical env op rhs =>
+      -- §13.13.1.
+      let short := match op with
+        | .and => !toBoolean v
+        | .or => toBoolean v
+        | .nullish => !(v matches .undefined | .null)
+      pure (if short then .next (.value v) k else .next (.expr env rhs) k)
+    | .cond env cons alt => pure (.next (.expr env (if toBoolean v then cons else alt)) k)
+    | .assign env r =>
+      putRef fuel env r v
+      pure (.next (.value v) k)
+    | .compoundAssign env op r old =>
+      let result ← binaryOp call op old v
+      putRef fuel env r result
+      pure (.next (.value result) k)
+    | .destructure env pattern =>
+      destructure fuel env pattern v
+      pure (.next (.value v) k)
+    | .member name => pure (.next (.value (← getMember call v (.string (ofString name)))) k)
+    | .indexObject env key => pure (.next (.expr env key) (.indexKey v :: k))
+    | .indexKey base => pure (.next (.value (← getMember call base v)) k)
+    | .callMember env name args =>
+      let (r, func) ← getRef fuel env (.prop v (.string (ofString name)) v)
+      pure (.next (.elems env (.call func r.thisValue) [] args) k)
+    | .callIndexObject env key args => pure (.next (.expr env key) (.callIndexKey env v args :: k))
+    | .callIndexKey env base args =>
+      let (r, func) ← getRef fuel env (.prop base v base)
+      pure (.next (.elems env (.call func r.thisValue) [] args) k)
+    | .callee env args => pure (.next (.elems env (.call v .undefined) [] args) k)
+    | .newCallee env args => pure (.next (.elems env (.new v) [] args) k)
+    | .elems env target done spread rest =>
+      let vals ← if spread then do
+          let r ← getIterator call v
+          pure ((← iteratorToList fuel call r).map some)
+        else pure [some v]
+      pure (.next (.elems env target (done ++ vals) rest) k)
+    | .objectProp env obj key rest =>
+      match key with
+      | some pk => createDataPropertyOrThrow call obj pk v
+      | none => copyDataProperties call obj v []
+      pure (.next (.props env obj rest) k)
+    | .template env acc str rest =>
+      pure (.next (.template env (acc ++ (← toJSString call v) ++ str) rest) k)
+    | .seq env second => pure (.next (.expr env second) k)
+    | .yield =>
+      -- Yield (§27.5.3.7) with GeneratorYield (§27.5.3.6).
+      match co with
+      | .generator => pure (.stop (.yield (← createIteratorResultObject v false) k))
+      | .async _ => unsupported "yield in an async function"
+    | .yieldStarArg =>
+      -- §15.5.5, steps 3 to 5: received is a normal completion of undefined.
+      let r ← getIterator call v
+      pure (.next (.value .undefined) (.yieldStar r :: k))
+    | .yieldStar r =>
+      -- §15.5.5, step 7.a.
+      let innerResult ← callValue call r.nextMethod (.object r.iterator) [v]
+      yieldStarResult call r innerResult .value k
+    | .await =>
+      match co with
+      | .async context => awaitValue call context v k
+      | .generator => unsupported "await in a generator"
+    | .exprStmt => pure (.next (.complete .normal) k)
+    | .decl env kind p rest =>
+      bindPattern fuel env (if kind = .var then .assign else .init) p v
+      pure (.next (.decls env kind rest) k)
+    | .ifTest env cons alt =>
+      if toBoolean v then pure (.next (.stmt env [] cons) k)
+      else match alt with
+        | some a => pure (.next (.stmt env [] a) k)
+        | none => pure (.next (.complete .normal) k)
+    | .whileTest env labels test body =>
+      if toBoolean v then pure (.next (.stmt env [] body) (.whileBody env labels test body :: k))
+      else pure (.next (.complete .normal) k)
+    | .doWhileTest env labels body test =>
+      if toBoolean v then pure (.next (.stmt env [] body) (.doWhileBody env labels body test :: k))
+      else pure (.next (.complete .normal) k)
+    | .forTest env labels per test update body =>
+      if toBoolean v then pure (.next (.stmt env [] body) (.forBody env labels per test update body :: k))
+      else pure (.next (.complete .normal) k)
+    | .forUpdate env labels per test update body => pure (forTestStep env labels per test update body k)
+    | .forOfHead env labels kind target body =>
+      let r ← getIterator call v
+      forOfNext fuel env labels kind target r body k
+    | .returnStmt => pure (.next (.complete (.ret v)) k)
+    | .throwStmt => pure (.next (.throw v) k)
+    | .switchDisc env cases =>
+      -- §14.12.4 with CaseBlockEvaluation (§14.12.2).
+      if cases.any (fun (c : Option Expr × List Stmt) => c.1.any Expr.suspends) then
+        unsupported "yield or await in a case test"
+      let benv ← allocEnv { outer := some env }
+      instantiateLexical benv (cases.flatMap fun (c : Option Expr × List Stmt) => c.2)
+      let start := match ← selectCase fuel benv v cases with
+        | some i => some i
+        | none => cases.findIdx? fun (c : Option Expr × List Stmt) => c.1.isNone
+      match start with
+      | none => pure (.next (.complete .normal) k)
+      | some i =>
+        pure (.next (.stmts benv ((cases.drop i).flatMap fun (c : Option Expr × List Stmt) => c.2)) (.breakable :: k))
+    | _ => unsupported "a value delivered to a statement frame"
+termination_by structural fuel => fuel
+
+/-- Delivers a completion other than a throw completion to the innermost frame. The frames of
+expressions pass on the return completions that resuming a generator with `return` produces. -/
+def frameComplete : Nat → Frame → Completion → List Frame → M Step
+  | 0, _, _, _ => throw .outOfFuel
+  | fuel + 1, f, c, k => do
+    match f, c with
+    | .stmts env rest, .normal => pure (.next (.stmts env rest) k)
+    | .labeled l, .brk (some l') => pure (.next (.complete (if l' = l then .normal else c)) k)
+    | .whileBody env labels test body, c =>
+      if loopContinues c labels then pure (.next (.expr env test) (.whileTest env labels test body :: k))
+      else pure (.next (.complete (exitBreakable c)) k)
+    | .doWhileBody env labels body test, c =>
+      if loopContinues c labels then pure (.next (.expr env test) (.doWhileTest env labels body test :: k))
+      else pure (.next (.complete (exitBreakable c)) k)
+    | .forInit env labels per test update body, .normal =>
+      let env ← perIterationEnv env per
+      pure (forTestStep env labels per test update body k)
+    | .forBody env labels per test update body, c =>
+      if !loopContinues c labels then return .next (.complete (exitBreakable c)) k
+      let env ← perIterationEnv env per
+      match update with
+      | some u => pure (.next (.expr env u) (.forUpdate env labels per test update body :: k))
+      | none => pure (forTestStep env labels per test update body k)
+    | .forOfBody env labels kind target r body, c =>
+      if !loopContinues c labels then
+        iteratorClose (callFunction fuel) r
+        return .next (.complete (exitBreakable c)) k
+      forOfNext fuel env labels kind target r body k
+    | .tryBlock env _ finalizer, c | .tryHandler env finalizer, c => tryFinally env finalizer (.ok c) k
+    | .tryFinalizer pending, .normal => pure <| match pending with
+      | .ok c => .next (.complete c) k
+      | .error v => .next (.throw v) k
+    | .breakable, c => pure (.next (.complete (exitBreakable c)) k)
+    | .yieldStar r, .ret v =>
+      -- §15.5.5, step 7.c.
+      let call := callFunction fuel
+      let ret ← getMethod call (.object r.iterator) (ofString "return")
+      if ret matches .undefined then return .next (.complete (.ret v)) k
+      let innerReturnResult ← callValue call ret (.object r.iterator) [v]
+      yieldStarResult call r innerReturnResult (.complete ∘ .ret) k
+    | _, c => pure (.next (.complete c) k)
+termination_by structural fuel => fuel
+
+/-- Delivers a throw completion to the innermost frame: a `for-of` loop closes its iterator, a
+`try` statement runs its catch clause or `finally` block, and `yield*` passes it to the
+iterator's `throw` method; other frames pass it on. -/
+def frameThrow : Nat → Frame → Value → List Frame → M Step
+  | 0, _, _, _ => throw .outOfFuel
+  | fuel + 1, f, v, k => do
+    let call := callFunction fuel
+    match f with
+    | .forOfBody _ _ _ _ r _ => iteratorCloseThrow call r v
+    | .tryBlock env (some (param, hbody)) finalizer =>
+      -- CatchClauseEvaluation (§14.15.2): an abrupt completion of the binding is the clause's.
+      let cenv ← allocEnv { outer := some env }
+      let bound ← Builtins.Promise.catchThrow do
+        if let some p := param then
+          if p.suspends then unsupported "yield or await in a catch parameter"
+          for x in p.boundNames do declare cenv x true none
+          bindPattern fuel cenv .init p v
+      match bound with
+      | .error v => tryFinally env finalizer (.error v) k
+      | .ok () =>
+        let benv ← allocEnv { outer := some cenv }
+        instantiateLexical benv hbody
+        pure (.next (.stmts benv hbody) (.tryHandler env finalizer :: k))
+    | .tryBlock env none finalizer | .tryHandler env finalizer => tryFinally env finalizer (.error v) k
+    | .yieldStar r =>
+      -- §15.5.5, step 7.b.
+      let thr ← getMethod call (.object r.iterator) (ofString "throw")
+      if thr matches .undefined then
+        iteratorClose call r
+        throwError .type "The iterator does not provide a 'throw' method"
+      let innerResult ← callValue call thr (.object r.iterator) [v]
+      yieldStarResult call r innerResult .value k
+    | _ => pure (.next (.throw v) k)
+termination_by structural fuel => fuel
+
+/-- The start of an iteration of ForIn/OfBodyEvaluation (§14.7.5.7): the next value bound to the
+target, then the body. -/
+def forOfNext : Nat → EnvLoc → List String → Option DeclKind → Pattern → IteratorRecord → Stmt →
+    List Frame → M Step
+  | 0, _, _, _, _, _, _, _ => throw .outOfFuel
+  | fuel + 1, env, labels, kind, target, r, body, k => do
+    let call := callFunction fuel
+    let some v ← iteratorStepValue call r | return .next (.complete .normal) k
+    let ienv ← closeIfAbrupt call r do
+      match kind with
+      | some .let | some .const =>
+        let ienv ← allocEnv { outer := some env }
+        for x in target.boundNames do declare ienv x (kind = some .let) none
+        bindPattern fuel ienv .init target v
+        pure ienv
+      | _ =>
+        bindPattern fuel env .assign target v
+        pure env
+    pure (.next (.stmt ienv [] body) (.forOfBody env labels kind target r body :: k))
+termination_by structural fuel => fuel
+
+/-- %GeneratorPrototype%.next, return and throw (§27.5.1.2 to §27.5.1.4): GeneratorResume
+(§27.5.3.3) or GeneratorResumeAbrupt (§27.5.3.4) with GeneratorValidate (§27.5.3.2) for an empty
+[[GeneratorBrand]]; when the body ends, the steps of GeneratorStart (§27.5.3.1, steps 4.f to
+4.l). -/
+def generatorResume : Nat → Value → ResumeType → Value → M Value
+  | 0, _, _, _ => throw .outOfFuel
+  | fuel + 1, this, type, value => do
+    let .object g := this | throwError .type "Generator method called on incompatible receiver"
+    let .generatorObject state := (← getObj g).kind
+      | throwError .type "Generator method called on incompatible receiver"
+    let resumed : Option (Ctrl × List Frame) ← match state, type with
+      | .executing, _ => throwError .type "Generator is already running"
+      | .completed, _ | .suspendedStart _ _, .ret | .suspendedStart _ _, .throw => pure none
+      | .suspendedStart env body, .normal => pure (some (.stmts env body, []))
+      | .suspendedYield k, type => pure (some (.resume type value, k))
+    match resumed with
+    | none =>
+      setGeneratorObjectState g .completed
+      match type with
+      | .normal => createIteratorResultObject .undefined true
+      | .ret => createIteratorResultObject value true
+      | .throw => throw (.throw value)
+    | some (ctrl, k) =>
+      setGeneratorObjectState g .executing
+      match ← runMachine fuel .generator ctrl k with
+      | .yield result k =>
+        setGeneratorObjectState g (.suspendedYield k)
+        pure result
+      | .returned v =>
+        setGeneratorObjectState g .completed
+        createIteratorResultObject v true
+      | .threw v =>
+        setGeneratorObjectState g .completed
+        throw (.throw v)
+      | .await => unsupported "await in a generator"
+termination_by structural fuel => fuel
+
+/-- Runs an async evaluation until it awaits or ends (AsyncBlockStart, §27.7.5.2, from step 2.b,
+and its resumption by the closures of Await, §27.7.5.3); at its end the promise capability is
+resolved with the return value or rejected with the thrown value (steps 2.f to 2.h). -/
+def asyncRun : Nat → Loc → Ctrl → List Frame → M Unit
+  | 0, _, _, _ => throw .outOfFuel
+  | fuel + 1, context, ctrl, k => do
+    let .asyncContext capability _ := (← getObj context).kind
+      | unsupported "an async evaluation without its context"
+    modifyObj context fun o => { o with kind := .asyncContext capability none }
+    match ← runMachine fuel (.async context) ctrl k with
+    | .await => pure ()
+    | .returned v => let _ ← callValue (callFunction fuel) capability.resolve .undefined [v]
+    | .threw v => let _ ← callValue (callFunction fuel) capability.reject .undefined [v]
+    | .yield .. => unsupported "yield in an async function"
+termination_by structural fuel => fuel
+
 end
 
 /-- A module (§16.2.1.6.4, §16.2.1.6.5): instantiates its declarations in a new module
@@ -1213,5 +1999,18 @@ def evalModule (fuel : Nat) (m : Module) : M EnvLoc := do
   match ← evalStmts fuel menv m.body with
   | .normal => pure menv
   | _ => unsupported "a module body that completes abruptly"
+
+/-- A module whose body contains `await` at the top level (§16.2.1.5.3): ExecuteAsyncModule runs
+the body as an async evaluation (AsyncBlockStart) with a new promise capability, whose promise,
+settled by the job queue, is the module's evaluation result; with the module environment. -/
+def evalAsyncModule (fuel : Nat) (m : Module) : M (EnvLoc × Value) := do
+  let thisBinding : ThisBinding := { value := some .undefined, functionObject := none, newTarget := .undefined }
+  let menv ← allocEnv { outer := some (← get).globalEnv, thisBinding := some thisBinding }
+  for x in varNames m.body do declare menv x true (some .undefined)
+  instantiateLexical menv m.body
+  let capability ← Builtins.Promise.newPromiseCapability (callFunction fuel) (.object (← intrinsics).promise)
+  let context ← allocObj { kind := .asyncContext capability none, proto := none }
+  asyncRun fuel context (.stmts menv m.body) []
+  pure (menv, capability.promise)
 
 end JS

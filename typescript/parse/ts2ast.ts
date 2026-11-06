@@ -63,6 +63,7 @@ export function translateModule(file: string): Translation {
       if (member && (m.kind === ts.SyntaxKind.PublicKeyword || m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword || m.kind === ts.SyntaxKind.OverrideKeyword)) continue;
       if (ts.isPropertyDeclaration(node) && m.kind === ts.SyntaxKind.ReadonlyKeyword) continue;
       if (member && m.kind === ts.SyntaxKind.StaticKeyword) continue;
+      if (m.kind === ts.SyntaxKind.AsyncKeyword && (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isMethodDeclaration(node))) continue;
       if (m.kind !== ts.SyntaxKind.ExportKeyword) fail(m, `unsupported modifier ${m.getText(source)}`);
     }
     if (ts.canHaveDecorators(node) && ts.getDecorators(node)?.length) fail(node, 'decorators are unsupported');
@@ -125,7 +126,9 @@ export function translateModule(file: string): Translation {
   }
   function funcNode(node: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration): Node {
     modifiers(node);
-    if ('asteriskToken' in node && node.asteriskToken) fail(node, 'generators are unsupported');
+    const generator = 'asteriskToken' in node && !!node.asteriskToken;
+    const async = !!(ts.canHaveModifiers(node) && ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword));
+    if (generator && async) fail(node, 'async generators are unsupported');
     if (!node.body) fail(node, 'a function must have a body');
     const params: Node[] = []; let rest: Node | null = null;
     for (const p of node.parameters) {
@@ -136,7 +139,11 @@ export function translateModule(file: string): Translation {
       if (p.dotDotDotToken) rest = pat; else params.push(pat);
     }
     const name = node.name && ts.isIdentifier(node.name) && (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) ? id(node.name) : null;
-    const kind = ts.isArrowFunction(node) ? 'arrow' : ts.isMethodDeclaration(node) || ts.isAccessor(node) ? 'method' : ts.isConstructorDeclaration(node) ? isStatic(node) ? 'method' : 'classConstructor' : 'normal';
+    const kind = ts.isArrowFunction(node) ? async ? 'asyncArrow' : 'arrow'
+      : ts.isMethodDeclaration(node) ? generator ? 'generatorMethod' : async ? 'asyncMethod' : 'method'
+      : ts.isAccessor(node) ? 'method'
+      : ts.isConstructorDeclaration(node) ? isStatic(node) ? 'method' : 'classConstructor'
+      : generator ? 'generator' : async ? 'async' : 'normal';
     return n('mk', name, params, rest, ts.isBlock(node.body) ? statements(node.body.statements) : [n('return', expr(node.body))], n(kind));
   }
   function elem(node: ts.Expression): Node {
@@ -288,6 +295,11 @@ export function translateModule(file: string): Translation {
     if (ts.isElementAccessExpression(node)) return n('index', expr(node.expression), expr(node.argumentExpression));
     if (ts.isCallExpression(node)) return n('call', expr(node.expression), node.arguments.map(elem));
     if (ts.isNewExpression(node)) return n('new', expr(node.expression), (node.arguments ?? []).map(elem));
+    if (ts.isYieldExpression(node)) {
+      if (node.asteriskToken) return n('yieldStar', expr(node.expression!));
+      return n('yield', node.expression ? expr(node.expression) : null);
+    }
+    if (ts.isAwaitExpression(node)) return n('await', expr(node.expression));
     return fail(node, `unsupported expression ${ts.SyntaxKind[node.kind]}`);
   }
   function decl(node: ts.VariableDeclarationList): unknown[] {

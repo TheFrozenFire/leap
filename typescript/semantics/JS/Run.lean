@@ -3,7 +3,8 @@ import JS.Realm
 /-!
 # Running modules
 
-Evaluating a module and calling one of its exports, and a serialization of the result that a
+Evaluating a module and calling one of its exports, the host's event loop that runs the jobs and
+timers afterwards (`JS.Host`), and a serialization of the result and the output trace that a
 JavaScript engine can produce too, for differential testing.
 -/
 
@@ -11,33 +12,133 @@ namespace JS
 
 open JSString (ofString)
 
-/-- The outcome of running a program: a value, a thrown exception, or no result. -/
+/-- The outcome of running a program: a value, a thrown exception, a promise that never settles,
+or no result. -/
 inductive Outcome where
   | value (v : Value)
   | exception (v : Value)
+  | pending
   | outOfFuel
   | unsupported (what : String)
 
-/-- Evaluates a module body without calling an export. Normal completion returns undefined. -/
-def runModule (fuel : Nat) (m : Module) : Outcome × State :=
-  match ((evalModule fuel m).run initialState).run with
-  | (.ok _, s) => (.value .undefined, s)
+/-- Runs the jobs of the job queue in order until it is empty (§9.5): the agent's jobs run to
+completion one at a time, oldest first. Each job runs with the fuel of a call, and the number of
+jobs is bounded by the fuel. -/
+def runJobs (fuel : Nat) : M Unit := do
+  for _ in [0:fuel] do
+    match (← get).jobs with
+    | [] => return
+    | job :: rest =>
+      modify fun s => { s with jobs := rest }
+      Builtins.Promise.runJob (callFunction fuel) job
+  throw .outOfFuel
+
+/-- The timer that runs next: the earliest due, and the first created among those. -/
+def nextTimer (timers : List Timer) : Option Timer :=
+  timers.foldl (fun best t => match best with
+    | some b => if t.due < b.due then some t else some b
+    | none => some t) none
+
+/-- Runs a timer's callback at its due time (`JS.Host`), with the handle as `this`. -/
+def runTimer (fuel : Nat) (t : Timer) : M Unit := do
+  modify fun s => { s with host := { s.host with
+    timers := s.host.timers.filter (·.id != t.id), now := max s.host.now t.due } }
+  let _ ← callValue (callFunction fuel) t.callback (.object t.handle) t.args
+
+/-- The host's event loop (`JS.Host`): the job queue is drained, then the timers run in order,
+each followed by draining the job queue, until no timer is left. -/
+def runEventLoop (fuel : Nat) : M Unit := do
+  runJobs fuel
+  for _ in [0:fuel] do
+    let some t := nextTimer (← get).host.timers | return
+    runTimer fuel t
+    runJobs fuel
+  throw .outOfFuel
+
+/-- The state of a promise. -/
+def promiseState (p : Value) : M (Option PromiseState) := do
+  let .object l := p | return none
+  match (← getObj l).kind with
+  | .promise state .. => pure (some state)
+  | _ => pure none
+
+/-- Runs the event loop one job or timer at a time until the promise settles, and tells whether
+it does. The promise of an asynchronous module's evaluation must settle with an empty job queue:
+Node then calls the export before any other job, which the run does too; otherwise the run is
+unsupported. -/
+def runUntilSettled (fuel : Nat) (p : Value) : M Bool := do
+  for _ in [0:fuel] do
+    if !((← promiseState p) matches some .pending) then
+      unless (← get).jobs.isEmpty do unsupported "jobs pending when an asynchronous module settles"
+      return true
+    match (← get).jobs with
+    | job :: rest =>
+      modify fun s => { s with jobs := rest }
+      Builtins.Promise.runJob (callFunction fuel) job
+    | [] =>
+      let some t := nextTimer (← get).host.timers | return false
+      runTimer fuel t
+  throw .outOfFuel
+
+/-- Evaluates the module: its environment, and for a module with top-level `await` the promise of
+its evaluation. -/
+def evaluateModule (fuel : Nat) (m : Module) : M (EnvLoc × Option Value) := do
+  if Stmt.listSuspends m.body then
+    let (menv, p) ← evalAsyncModule fuel m
+    pure (menv, some p)
+  else
+    pure (← evalModule fuel m, none)
+
+/-- The observable result of a run whose value is `result`, after the event loop: the value, or
+for a promise its fulfillment value or rejection reason, or `pending`; a JavaScript exception
+from the event loop is the outcome. -/
+def finishRun (fuel : Nat) (result : M Value) : M Outcome := do
+  let r ← Builtins.Promise.catchThrow result
+  runEventLoop fuel
+  match r with
+  | .error v => pure (.exception v)
+  | .ok v =>
+    match ← promiseState v with
+    | some (.fulfilled x) => pure (.value x)
+    | some (.rejected x) => pure (.exception x)
+    | some .pending => pure .pending
+    | none => pure (.value v)
+
+def runOutcome (prog : M Outcome) : Outcome × State :=
+  match (prog.run initialState).run with
+  | (.ok o, s) => (o, s)
   | (.error (.throw v), s) => (.exception v, s)
   | (.error .outOfFuel, s) => (.outOfFuel, s)
   | (.error (.unsupported what), s) => (.unsupported what, s)
 
-/-- Evaluates the module and calls its export `entry` with the arguments. -/
+/-- Evaluates a module body without calling an export, then runs the event loop. The outcome of
+a module that completes is `undefined`; of a module with top-level `await`, the settlement of its
+evaluation's promise. -/
+def runModule (fuel : Nat) (m : Module) : Outcome × State :=
+  runOutcome do
+    finishRun fuel do
+      let (_, p) ← evaluateModule fuel m
+      pure (p.getD .undefined)
+
+/-- Evaluates the module, calls its export `entry` with the arguments and runs the event loop; a
+promise the export returns is awaited. A module with top-level `await` is evaluated before the
+call as Node imports it (`runUntilSettled`). -/
 def runExport (fuel : Nat) (m : Module) (entry : String) (args : List Value) : Outcome × State :=
-  let prog : M Value := do
-    let menv ← evalModule fuel m
-    let some (_, localName) := m.exports.find? (·.1 = entry) | unsupported s!"no export {entry}"
-    let f ← getBinding menv localName
-    callFunction fuel f .undefined args
-  match (prog.run initialState).run with
-  | (.ok v, s) => (.value v, s)
-  | (.error (.throw v), s) => (.exception v, s)
-  | (.error .outOfFuel, s) => (.outOfFuel, s)
-  | (.error (.unsupported what), s) => (.unsupported what, s)
+  runOutcome do
+    let r ← Builtins.Promise.catchThrow do
+      let (menv, p) ← evaluateModule fuel m
+      if let some p := p then
+        if !(← runUntilSettled fuel p) then return none
+        if let some (.rejected x) ← promiseState p then throw (.throw x)
+      pure (some menv)
+    match r with
+    | .ok none => pure .pending
+    | .error v => finishRun fuel (throw (.throw v))
+    | .ok (some menv) =>
+      finishRun fuel do
+        let some (_, localName) := m.exports.find? (·.1 = entry) | unsupported s!"no export {entry}"
+        let f ← getBinding menv localName
+        callFunction fuel f .undefined args
 
 def hexDigits (n : Nat) (width : Nat) : String :=
   let s := String.ofList (Nat.toDigits 16 n)
@@ -79,7 +180,7 @@ partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
           | some (.data v ..) => serialize s (depth - 1) v
           | some (.accessor ..) => "accessor"
         "[" ++ ",".intercalate elems ++ "]"
-      | .closure _ | .builtin _ => "function"
+      | .closure _ | .builtin _ | .builtinClosure _ => "function"
       | .error =>
         "error:" ++ (match ((findProperty? l (ofString "name")).run.run s).1 with
           | .ok (some (.data v ..)) => serialize s (depth - 1) v
@@ -100,7 +201,15 @@ partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
 def Outcome.serialize (s : State) : Outcome → String
   | .value v => JS.serialize s 8 v
   | .exception v => "throw:" ++ JS.serialize s 8 v
+  | .pending => "pending"
   | .outOfFuel => "out-of-fuel"
   | .unsupported what => "unsupported:" ++ what
+
+/-- The serialization of a run: the lines of the output trace as `log:` and the serialization of
+each line, then the outcome. A run without a result is its outcome only. -/
+def Outcome.serializeRun (s : State) : Outcome → String
+  | .outOfFuel => "out-of-fuel"
+  | .unsupported what => "unsupported:" ++ what
+  | o => String.join (s.host.output.toList.map fun line => "log:" ++ serializeString line ++ "\n") ++ o.serialize s
 
 end JS

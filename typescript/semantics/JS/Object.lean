@@ -179,7 +179,7 @@ def validateAndApply (extensible : Bool) (d : Descriptor) : Option Property → 
 def isCallable : Value → M Bool
   | .object l => do
     match (← getObj l).kind with
-    | .closure _ | .builtin _ => pure true
+    | .closure _ | .builtin _ | .builtinClosure _ => pure true
     | _ => pure false
   | _ => pure false
 

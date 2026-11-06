@@ -15,11 +15,6 @@ namespace JS
 
 open JSString (ofString)
 
-/-- An Iterator Record (§7.4.1) without its [[Done]] field. -/
-structure IteratorRecord where
-  iterator : Loc
-  nextMethod : Value
-
 /-- GetIteratorDirect (§7.4.2). -/
 def getIteratorDirect (call : CallFn) (obj : Loc) : M IteratorRecord := do
   pure { iterator := obj, nextMethod := ← getProp call obj (ofString "next") }

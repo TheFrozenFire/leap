@@ -12,6 +12,7 @@ def intrinsicPrototype (name : String) : M Loc := do
     | "RangeError" => i.rangeErrorPrototype
     | "ReferenceError" => i.referenceErrorPrototype
     | "SyntaxError" => i.syntaxErrorPrototype
+    | "AggregateError" => i.aggregateErrorPrototype
     | _ => i.errorPrototype
 
 /-- Error (§20.5.1.1), NativeError (§20.5.6.1.1), and InstallErrorCause (§20.5.8.1), creating
@@ -45,8 +46,32 @@ def constructor (name : String) : Builtin where
 
 def names : List String := ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError"]
 
+/-- Defines the `errors` property of an AggregateError (§20.5.7.1, step 6). -/
+def defineErrors (o : Loc) (errors : List Value) : M Unit := do
+  let errorsArray ← allocArray errors
+  defineBuiltinProperty o "errors" (.object errorsArray)
+
+/-- AggregateError (§20.5.7.1), creating the error with the given prototype. -/
+def createAggregate (proto : Loc) (call : CallFn) (args : List Value) : M Value := do
+  let .object o ← create proto call (args.drop 1) | unsupported "an error that is not an object"
+  let errorsList ← iteratorToList (← builtinFuel) call (← getIterator call (arg args 0))
+  defineErrors o errorsList
+  pure (.object o)
+
+/-- A newly created AggregateError object with the errors (Promise.any, §27.2.4.3.1 and
+§27.2.4.3.2). -/
+def newAggregateError (errors : List Value) : M Value := do
+  let proto := (← intrinsics).aggregateErrorPrototype
+  let o ← allocObj { kind := .error, proto := some proto, unmodelled := [ofString "stack"] }
+  defineErrors o errors
+  pure (.object o)
+
 def builtins : List Builtin :=
   names.map constructor ++
+  [{ name := "AggregateError",
+     call := fun call _ args => do createAggregate (← intrinsicPrototype "AggregateError") call args,
+     construct := some fun call args newTarget => do
+       createAggregate (← getPrototypeFromConstructor call newTarget (← intrinsicPrototype "AggregateError")) call args }] ++
   [{ name := "Error.prototype.toString", call := toString }]
 
 /-- Installs Error and the NativeError constructors (§20.5). -/
@@ -60,6 +85,9 @@ def install (global : EnvLoc) : M Unit := do
     let ctor ← makeConstructor name name 1 proto
     modifyObj ctor fun o => { o with proto := some errorCtor }
     Object.declareGlobal global name (.object ctor)
+  let aggregate ← makeConstructor "AggregateError" "AggregateError" 2 i.aggregateErrorPrototype
+  modifyObj aggregate fun o => { o with proto := some errorCtor }
+  Object.declareGlobal global "AggregateError" (.object aggregate)
   defineMethod i.errorPrototype "toString" "Error.prototype.toString" 0
 
 end JS.Builtins.Error
