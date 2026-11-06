@@ -53,12 +53,20 @@ impl Meta {
     pub fn instantiate_value(&mut self, n: Name, us: crate::level::Levels) -> Option<Expr> {
         let c = self.find(n)?;
         let v = c.value()?;
+        if c.lparams.is_empty() {
+            return Some(v);
+        }
+        if let Some(&r) = self.caches.const_value.get(&(n, us)) {
+            return Some(r);
+        }
         let ps = c.lparams.clone();
-        let us: Vec<Level> = self.st.lv.list_get(us).to_vec();
-        if ps.len() != us.len() {
+        let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+        if ps.len() != usv.len() {
             return None;
         }
-        Some(self.st.instantiate_lparams(v, &ps, &us))
+        let r = self.st.instantiate_lparams(v, &ps, &usv);
+        self.caches.const_value.insert((n, us), r);
+        Some(r)
     }
     pub fn instantiate_type(&mut self, n: Name, us: crate::level::Levels) -> Option<Expr> {
         let c = self.find(n)?;

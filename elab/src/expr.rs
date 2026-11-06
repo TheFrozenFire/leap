@@ -21,6 +21,7 @@ impl BI {
     pub fn code(self) -> u8 {
         self as u8
     }
+    #[inline]
     pub fn of_code(c: u8) -> BI {
         match c {
             0 => BI::Default,
@@ -99,8 +100,9 @@ impl Node {
             E::Proj(s, i, x) => n(T_PROJ, s.0, i, x.0, 0),
         }
     }
+    #[inline]
     pub fn view(&self) -> E {
-        let bi = BI::of_code((self.tag >> 8) as u8);
+        let bi = || BI::of_code((self.tag >> 8) as u8);
         match self.tag & 0xff {
             T_BVAR => E::BVar(self.a),
             T_FVAR => E::FVar(self.a),
@@ -108,8 +110,8 @@ impl Node {
             T_SORT => E::Sort(Level(self.a)),
             T_CONST => E::Const(Name(self.a), Levels(self.b)),
             T_APP => E::App(Expr(self.a), Expr(self.b)),
-            T_LAM => E::Lam(Name(self.a), bi, Expr(self.b), Expr(self.c)),
-            T_PI => E::Pi(Name(self.a), bi, Expr(self.b), Expr(self.c)),
+            T_LAM => E::Lam(Name(self.a), bi(), Expr(self.b), Expr(self.c)),
+            T_PI => E::Pi(Name(self.a), bi(), Expr(self.b), Expr(self.c)),
             T_LET => E::Let(Name(self.a), Expr(self.b), Expr(self.c), Expr(self.d), (self.tag >> 8) != 0),
             T_NAT => E::Nat(self.a as u64 | (self.b as u64) << 32),
             T_BIGNAT => E::BigNat(self.a),
@@ -177,6 +179,8 @@ pub struct Exprs {
     nodes: Vec<Node>,
     info: Vec<Info>,
     local: hashbrown::HashTable<u32>,
+    /// Direct-mapped cache in front of both tables: the last node interned per hash slot.
+    front: Box<[u32]>,
     pub bignats: Vec<BigUint>,
     pub strs: Vec<Box<str>>,
     base_len: u32,
@@ -196,6 +200,7 @@ impl Exprs {
             nodes: Vec::new(),
             info: Vec::new(),
             local: hashbrown::HashTable::new(),
+            front: vec![FRONT_EMPTY; FRONT_SIZE].into_boxed_slice(),
             bignats,
             strs,
             base_len,
@@ -334,8 +339,18 @@ impl Exprs {
     }
 
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
-        let info = self.compute_info(lv, &n);
-        let h = info.hash;
+        let h = hash_node(&n);
+        let slot = (h >> (32 - FRONT_BITS)) as usize;
+        let f = self.front[slot];
+        if f != FRONT_EMPTY && *self.node(Expr(f)) == n {
+            return Expr(f);
+        }
+        let e = self.intern_slow(lv, n, h);
+        self.front[slot] = e.0;
+        e
+    }
+
+    fn intern_slow(&mut self, lv: &LevelStore, n: Node, h: u32) -> Expr {
         if self.may_be_base(&n)
             && let Some(e) = self.base_find(&n, h)
         {
@@ -346,6 +361,7 @@ impl Exprs {
         if let Some(&id) = self.local.find(wide(h), |&id| nodes[(id - base_len) as usize] == n) {
             return Expr(id);
         }
+        let info = self.compute_info(lv, &n);
         let id = base_len + self.nodes.len() as u32;
         self.nodes.push(n);
         self.info.push(info);
@@ -371,10 +387,15 @@ impl Exprs {
         }
         self.nodes.truncate(n);
         self.info.truncate(n);
+        self.front.fill(FRONT_EMPTY);
         self.bignats.truncate(b);
         self.strs.truncate(s);
     }
 }
+
+const FRONT_BITS: u32 = 18;
+const FRONT_SIZE: usize = 1 << FRONT_BITS;
+const FRONT_EMPTY: u32 = u32::MAX;
 
 /// Build the open-addressing table for base nodes.
 pub fn build_table(info: &[Info]) -> Vec<u32> {

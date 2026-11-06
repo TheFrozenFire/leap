@@ -121,8 +121,10 @@ impl Store {
         if subst.is_empty() || self.ex.closed(e) {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.inst_go(e, 0, subst, &mut cache)
+        let mut cache = self.pool.scoped();
+        let r = self.inst_go(e, 0, subst, &mut cache);
+        self.pool.give_scoped(cache);
+        r
     }
     /// Replace `#0` by `v`.
     pub fn instantiate1(&mut self, e: Expr, v: Expr) -> Expr {
@@ -182,8 +184,10 @@ impl Store {
         if k == 0 || self.ex.lbr(e) <= s {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.lift_go(e, s, k, &mut cache)
+        let mut cache = self.pool.scoped();
+        let r = self.lift_go(e, s, k, &mut cache);
+        self.pool.give_scoped(cache);
+        r
     }
     fn lift_go(&mut self, e: Expr, s: u32, k: u32, cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
         if self.ex.lbr(e) <= s {
@@ -229,8 +233,10 @@ impl Store {
         if k == 0 || self.ex.lbr(e) <= s {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.lower_go(e, s, k, &mut cache)
+        let mut cache = self.pool.scoped();
+        let r = self.lower_go(e, s, k, &mut cache);
+        self.pool.give_scoped(cache);
+        r
     }
     fn lower_go(&mut self, e: Expr, s: u32, k: u32, cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
         if self.ex.lbr(e) <= s {
@@ -304,8 +310,10 @@ impl Store {
         if xs.is_empty() || !self.ex.has_fvar(e) {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.abs_go(e, 0, xs, &mut cache)
+        let mut cache = self.pool.scoped();
+        let r = self.abs_go(e, 0, xs, &mut cache);
+        self.pool.give_scoped(cache);
+        r
     }
     fn abs_go(&mut self, e: Expr, off: u32, xs: &[u32], cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
         if !self.ex.has_fvar(e) {
@@ -352,8 +360,10 @@ impl Store {
     /// Replace every subterm for which `f` returns `Some`, top-down, with
     /// the binder depth passed to `f`; results are cached per `(term, depth)`.
     pub fn replace(&mut self, e: Expr, f: &mut dyn FnMut(&mut Store, Expr, u32) -> Option<Expr>) -> Expr {
-        let mut cache = FxHashMap::default();
-        self.replace_go(e, 0, f, &mut cache)
+        let mut cache = self.pool.scoped();
+        let r = self.replace_go(e, 0, f, &mut cache);
+        self.pool.give_scoped(cache);
+        r
     }
     fn replace_go(
         &mut self,
@@ -405,8 +415,10 @@ impl Store {
         if ps.is_empty() || !self.ex.has_lparam(e) {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.ilp_go(e, ps, us, &mut cache)
+        let mut cache = self.pool.terms();
+        let r = self.ilp_go(e, ps, us, &mut cache);
+        self.pool.give_terms(cache);
+        r
     }
     fn ilp_go(&mut self, e: Expr, ps: &[Name], us: &[Level], cache: &mut FxHashMap<Expr, Expr>) -> Expr {
         if self.ex.flags(e) & F_LPARAM == 0 {

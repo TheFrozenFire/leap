@@ -3,7 +3,6 @@
 use super::{Ex, MKind, Meta, R, Transparency as T};
 use crate::expr::{E, Expr};
 use crate::name::{Name, Names};
-use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {

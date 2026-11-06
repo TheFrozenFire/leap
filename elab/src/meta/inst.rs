@@ -10,6 +10,7 @@ pub struct Caches {
     pub whnf: FxHashMap<(Expr, Transparency), Expr>,
     pub infer: FxHashMap<Expr, Expr>,
     pub const_type: FxHashMap<(Expr, Levels), Expr>,
+    pub const_value: FxHashMap<(Name, Levels), Expr>,
     pub is_class: FxHashMap<Expr, Option<Name>>,
     pub sunfold: FxHashMap<Name, Option<Name>>,
     pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
@@ -27,6 +28,7 @@ impl Default for Caches {
             whnf: FxHashMap::default(),
             infer: FxHashMap::default(),
             const_type: FxHashMap::default(),
+            const_value: FxHashMap::default(),
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
             defeq: FxHashMap::default(),
@@ -41,8 +43,10 @@ impl Meta {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.imv(e, &mut cache)
+        let mut cache = self.st.pool.terms();
+        let r = self.imv(e, &mut cache);
+        self.st.pool.give_terms(cache);
+        r
     }
     pub fn instantiate_levels(&mut self, us: Levels) -> Levels {
         if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {

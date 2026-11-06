@@ -17,8 +17,10 @@ impl Meta {
         if !args.iter().any(|&a| matches!(self.st.get(a), E::Lam(..))) {
             return self.st.instantiate_rev(e, args);
         }
-        let mut cache = FxHashMap::default();
-        self.ibr(e, 0, args, &mut cache)
+        let mut cache = self.st.pool.scoped();
+        let r = self.ibr(e, 0, args, &mut cache);
+        self.st.pool.give_scoped(cache);
+        r
     }
     fn ibr(&mut self, e: Expr, off: u32, args: &[Expr], cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
         if self.st.ex.lbr(e) <= off {
