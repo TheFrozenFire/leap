@@ -173,9 +173,9 @@ theorem ClosureHasType.write_declared {c : Closure} {F : Ty} {bs : List (String 
     (h : ClosureHasType W s c F) : ClosureHasType W (writeBinding s l e x { b with value := some v }) c F := by
   have hp : Preserves W s (writeBinding s l e x { b with value := some v }) :=
     Preserves.write he hb rfl rfl
-  obtain ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, henv, hsh⟩ := h
+  obtain ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, henv, hsh⟩ := h
   have henv' : FlowOK W s c.env Γc σ (entryFlow []) := henv
-  refine ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ,
+  refine ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl,
     henv'.write_declared hs he hb hw hm hv rfl rfl, fun y hy l' bs' t' hr => hsh y hy l' bs' t'
       (hp.resolves_back hs hr (henv'.this.elim fun _ hv => hv.1.exists_env))⟩
 

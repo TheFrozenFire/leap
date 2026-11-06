@@ -101,8 +101,8 @@ theorem run_getMember_object {call : CallFn} {W : StoreTy} {s : State} {l : Loc}
 
 theorem Number.isNatValued_ofNat {n : Nat} (h : n ≤ 2^53) : Number.isNatValued (.ofNat n) = true := by
   simp only [Number.isNatValued, Number.toRat?_ofNat h, Rat.den_natCast, beq_self_eq_true,
-    Bool.true_and, decide_eq_true_eq]
-  exact_mod_cast Nat.zero_le n
+    Bool.true_and, Bool.and_eq_true, decide_eq_true_eq]
+  exact ⟨by exact_mod_cast Nat.zero_le n, by exact_mod_cast h⟩
 
 /-- The length a typed array view reads. -/
 theorem ValueHasType.array_length_finds {W : StoreTy} {s : State} {σ : List (String × Ty)}

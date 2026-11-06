@@ -333,3 +333,15 @@ decreasing_by
     | (have := LeftTypes.size ha; have := size_params hb; simp; omega)
 
 end JS.Types
+
+namespace JS.Types
+
+/-- Parameter subtyping under a substitution. -/
+theorem paramsSub_subst_of (σ : List (String × Ty)) {ps : List Ty} {rest : Option Ty}
+    {ps' : List Ty} {rest' : Option Ty} (h : paramsSub ps rest ps' rest' = true) :
+    paramsSub (ps.map (·.subst σ)) (rest.map (·.subst σ)) (ps'.map (·.subst σ))
+      (rest'.map (·.subst σ)) = true :=
+  paramsSub_subst σ (ps.length + ps'.length) ps rest ps' rest' (Nat.le_refl _)
+    (fun a _ b _ hab => sub_subst σ a b hab) h
+
+end JS.Types

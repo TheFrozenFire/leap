@@ -19,11 +19,22 @@ theorem run_callFunction_builtin {k : Nat} {l : Loc} {o : Obj} {name : String} {
       run (b.call k (callFunction k) thisV args) s := by
   simp [callFunction, run_bind, run_getObj ho, hk, hb]
 
+/-- A call that changes nothing and returns a valid value of the type. -/
+theorem CallOutcome.unchanged {W : StoreTy} {s : State} {v : Value} {τ : Ty} (hs : StoreOK W s)
+    (hv : ValueHasType W v τ) (hvv : v.Valid s) :
+    CallOutcome W s τ (.ok v, s) ∧ KeepsClosures s (.ok v, s) :=
+  ⟨⟨W, WorldExtends.refl W, ⟨fun _ _ h h' => (by rw [h] at h'; cases h'), fun _ _ h h' => (by
+    rw [h] at h'; cases h')⟩, hs, Preserves.refl W s, fun _ _ _ _ e e' _ _ _ he he' => (by
+    rw [he] at he'; cases he'; rfl), hv, hvv⟩, fun _ o _ h hk => ⟨o, h, hk⟩⟩
+
 /-- A call that changes nothing and returns a Number. -/
 theorem CallOutcome.number {W : StoreTy} {s : State} {n : Number} (hs : StoreOK W s) :
-    CallOutcome W s .number (.ok (.number n), s) :=
-  ⟨W, WorldExtends.refl W, hs, Preserves.refl W s, fun _ _ _ _ e e' _ _ _ he he' => by
-    rw [he] at he'; cases he'; rfl, ⟨_, rfl⟩⟩
+    CallOutcome W s .number (.ok (.number n), s) ∧ KeepsClosures s (.ok (.number n), s) :=
+  CallOutcome.unchanged hs ⟨_, rfl⟩ trivial
+
+/-- A call out of fuel creates no closures. -/
+theorem KeepsClosures.self {s : State} {a : Abort} : KeepsClosures s (.error a, s) :=
+  fun _ o _ h hk => ⟨o, h, hk⟩
 
 /-- The arguments of `(x: number) => number`: a Number first. -/
 theorem ArgsHaveTypes.first_number {W : StoreTy} {args : List Value}
@@ -58,7 +69,7 @@ theorem findBuiltin_exactUnary {name : String}
 theorem builtinOK_exactUnary {name : String}
     (h : name ∈ ["abs", "floor", "ceil", "round", "trunc", "sign"]) :
     BuiltinOK ("Math." ++ name) numberFn := by
-  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs ho hk _ hargs
+  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs ho hk _ _ hargs _
   simp only [numberFn, Ty.fn.injEq] at hF
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
   have := typed_fn_nil hσ
@@ -66,9 +77,10 @@ theorem builtinOK_exactUnary {name : String}
   simp only [List.map_cons, List.map_nil, Ty.subst_nil, Option.map_none] at hargs ⊢
   obtain ⟨n, vs, rfl⟩ := hargs.first_number
   cases k with
-  | zero => trivial
+  | zero => exact ⟨trivial, KeepsClosures.self⟩
   | succ k =>
-    show CallOutcome W s .number (run (callFunction (k + 1) (.object l) thisV (.number n :: vs)) s)
+    show CallOutcome W s .number (run (callFunction (k + 1) (.object l) thisV (.number n :: vs)) s) ∧
+      KeepsClosures s (run (callFunction (k + 1) (.object l) thisV (.number n :: vs)) s)
     rw [run_callFunction_builtin ho hk (findBuiltin_exactUnary h)]
     simp only [Builtins.Math.exactUnary, run_bind, toNumber, arg, List.getD_cons_zero, run_pure]
     exact CallOutcome.number hs
@@ -127,7 +139,7 @@ theorem findBuiltin_extremum (b : Bool) :
 /-- `Math.max` and `Math.min`. -/
 theorem builtinOK_extremum (b : Bool) :
     BuiltinOK (if b then "Math.max" else "Math.min") (.fn [] .unknown [] (some .number) .number) := by
-  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs ho hk _ hargs
+  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs ho hk _ _ hargs _
   simp only [Ty.fn.injEq] at hF
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
   have := typed_fn_nil hσ
@@ -135,15 +147,17 @@ theorem builtinOK_extremum (b : Bool) :
   simp only [List.map_nil, Ty.subst_nil, Option.map_some] at hargs ⊢
   have hnum := hargs.all_number
   cases k with
-  | zero => trivial
+  | zero => exact ⟨trivial, KeepsClosures.self⟩
   | succ k =>
-    show CallOutcome W s .number (run (callFunction (k + 1) (.object l) thisV args) s)
+    show CallOutcome W s .number (run (callFunction (k + 1) (.object l) thisV args) s) ∧
+      KeepsClosures s (run (callFunction (k + 1) (.object l) thisV args) s)
     rw [run_callFunction_builtin ho hk (findBuiltin_extremum b)]
     obtain ⟨nums, hnums⟩ := run_forIn_numbers (call := callFunction k) (s := s) (acc := []) hnum
     simp only [Builtins.Math.extremum, run_bind]
     rw [hnums]
     dsimp only
-    refine forIn_then (fun acc : Option Value × Number => acc.1 = none ∨ acc.1 = some (.number .nan))
+    refine forIn_then (Q := fun r => CallOutcome W s .number r ∧ KeepsClosures s r)
+      (fun acc : Option Value × Number => acc.1 = none ∨ acc.1 = some (.number .nan))
       (fun x acc _ => ?_) (.inl rfl) (fun r hp => ?_)
     · by_cases hn : x.isNaN = true
       · exact ⟨_, by simp only [hn, ↓reduceIte, run_pure]; rfl, .inr rfl⟩

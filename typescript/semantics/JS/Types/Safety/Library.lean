@@ -11,8 +11,8 @@ namespace JS.Types
 
 theorem CallOK.mono {W W' : StoreTy} {f : Value} {F : Ty} (h : CallOK W f F) (hw : W ≼ W') :
     CallOK W' f F := by
-  intro tps recv ps rest res σ hF hσ W'' s k thisV args hw' hs ht ha
-  exact h tps recv ps rest res σ hF hσ W'' s k thisV args (hw.trans hw') hs ht ha
+  intro tps recv ps rest res σ hF hσ hcl W'' s k thisV args hw' hs hl ht htv ha hav
+  exact h tps recv ps rest res σ hF hσ hcl W'' s k thisV args (hw.trans hw') hs hl ht htv ha hav
 
 theorem MethodAt.step {W W' : StoreTy} {s s' : State} {proto : Loc} {name b : String}
     (h : MethodAt W s proto name b) (hp : Preserves W s s') (hw : W ≼ W')

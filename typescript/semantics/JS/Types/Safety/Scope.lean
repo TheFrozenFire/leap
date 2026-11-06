@@ -35,11 +35,11 @@ theorem lookup_isSome_of_mem {β : Type} : ∀ {l : List (String × β)} {x : St
       · simp at hne
       · exact lookup_isSome_of_mem h
 
-theorem lexicalNames_scopeNames : ∀ {body : List Stmt}, Stmt.listFirstOrder body = true →
+theorem lexicalNames_scopeNames : ∀ {body : List Stmt}, Stmt.listInFragment body = true →
     lexicalNames body = scopeNames body
   | [], _ => rfl
   | st :: body, h => by
-    simp only [Stmt.listFirstOrder, Bool.and_eq_true] at h
+    simp only [Stmt.listInFragment, Bool.and_eq_true] at h
     have ih := lexicalNames_scopeNames h.2
     have hcons : scopeNames (st :: body) = scopeNames [st] ++ scopeNames body := by
       simp [scopeNames]
@@ -50,17 +50,17 @@ theorem lexicalNames_scopeNames : ∀ {body : List Stmt}, Stmt.listFirstOrder bo
     | decl kind ds =>
       cases kind
       all_goals first
-        | (simp only [Stmt.firstOrder] at h₁; simp [lexicalNames, scopeNames, names_ident h₁]; done)
-        | simp [Stmt.firstOrder] at h₁
-    | _ => simp_all [lexicalNames, scopeNames, Stmt.firstOrder]
+        | (simp only [Stmt.inFragment] at h₁; simp [lexicalNames, scopeNames, names_ident h₁]; done)
+        | simp [Stmt.inFragment] at h₁
+    | _ => simp_all [lexicalNames, scopeNames, Stmt.inFragment]
 
-theorem functionDecls_nil : ∀ {body : List Stmt}, Stmt.listFirstOrder body = true →
+theorem functionDecls_nil : ∀ {body : List Stmt}, Stmt.listInFragment body = true →
     functionDecls body = []
   | [], _ => rfl
   | st :: body, h => by
-    simp only [Stmt.listFirstOrder, Bool.and_eq_true] at h
+    simp only [Stmt.listInFragment, Bool.and_eq_true] at h
     have ih := functionDecls_nil h.2
-    cases st <;> simp_all [functionDecls, Stmt.firstOrder]
+    cases st <;> simp_all [functionDecls, Stmt.inFragment]
 
 theorem push_set_size {α : Type} (a : Array α) (x y : α) : (a.push x).set! a.size y = a.push y := by
   rw [Array.set!_eq_setIfInBounds]
@@ -75,7 +75,7 @@ theorem push_set_size {α : Type} (a : Array α) (x y : α) : (a.push x).set! a.
 
 /-- A block of the fragment runs its statements in the record of its declarations. -/
 theorem run_block {n : Nat} {env : EnvLoc} {L : List String} {body : List Stmt} {s : State}
-    {decls : List (String × VarTy)} (hfo : Stmt.listFirstOrder body = true)
+    {decls : List (String × VarTy)} (hfo : Stmt.listInFragment body = true)
     (hnames : decls.map (fun d => (d.1, d.2.mutable)) = scopeNames body)
     (hnd : (decls.map (·.1)).Nodup) :
     run (evalLabeled (n + 1) env L (.block body)) s =
@@ -107,7 +107,8 @@ theorem Step.enter {decls : List (String × VarTy)} (hs : StoreOK W s) (henv : �
     · have hx : x ∈ decls.map (·.1) := by
         rw [← blockTy_names σ]; exact List.mem_map_of_mem (f := (·.1)) hm
       obtain ⟨vt, hvt⟩ := Option.isSome_iff_exists.mp (lookup_isSome_of_mem hx)
-      exact ⟨{ value := none, mutable := vt.mutable }, by simp only [blockRec, lookup_declared, hvt, Option.map_some], rfl⟩
+      exact ⟨{ value := none, mutable := vt.mutable }, by simp only [blockRec, lookup_declared, hvt, Option.map_some],
+        fun v h => by cases h⟩
     · obtain ⟨e, he⟩ := henv
       refine ⟨fun o ho => ?_, fun xb hxb v hv => ?_, fun b hb => ?_⟩
       · cases ho; simpa using Logic.lt_of_env? he
@@ -123,6 +124,7 @@ theorem Step.enter {decls : List (String × VarTy)} (hs : StoreOK W s) (henv : �
     split at h
     · rename_i hl; exact Nat.le_of_eq hl.symm
     · rw [h] at h'; cases h'
+  closures := id
 
 /-- A block's result, seen from the enclosing environment. -/
 theorem StmtR.exit {decls : List (String × VarTy)} {Ψ : Fl} {J : Jumps} {W₃ : StoreTy} {s₃ : State}
@@ -160,15 +162,15 @@ theorem StmtR.exit {decls : List (String × VarTy)} {Ψ : Fl} {J : Jumps} {W₃ 
 end scope
 
 /-- Blocks of the fragment are safe with fuel `k + 1`. -/
-theorem safe_block {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FirstOrder j) (ihs : ∀ j ≤ k, StmtSafe StmtFO j)
+theorem safe_block {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j)
     {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {L : List String} {body : List Stmt} {Φ' : Fl}
     {J : Jumps} {W : StoreTy} {s : State} {env : EnvLoc}
-    (hfo : Stmt.listFirstOrder body = true) (hsc : HasScope Γ (some Φ) body Φ' J)
+    (hfo : Stmt.listInFragment body = true) (hsc : HasScope Γ (some Φ) body Φ' J)
     (hc : Γ.Covers (Stmt.summaries body)) (ht : Typed W s env Γ σ Φ) :
     Out W s env (Stmt.summaries body) [] (StmtR env Γ σ Φ' J)
       (run (evalLabeled (k + 1) env L (.block body)) s) := by
   cases hsc with
-  | @mk _ Φend _ _ _ decls hn hm hfresh _ _ hbody =>
+  | @mk _ Φend _ _ _ decls hn hm hfresh hdw _ hbody =>
   have hnd := fresh_nodup hfresh
   have hpairs := map_pair_eq _ _ decls _ hn hm
   rw [run_block hfo hpairs hnd]
@@ -180,7 +182,8 @@ theorem safe_block {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FirstOrder j) (ihs : �
     obtain ⟨vt, hvt⟩ := Option.isSome_iff_exists.mp (lookup_isSome_of_mem hx')
     simp [blockRec, lookup_declared, hvt]
   have ho := safe_stmts (n := k) ihe ihs (Nat.le_succ k) hfo hbody hc hd
-    ⟨ht.tvars, hen.ok, ht.library.step hen, FlowOK.enter ht.store hfresh ht.flow rfl rfl⟩
+    ⟨ht.tvars, hen.ok, ht.library.step hen, FlowOK.enter ht.store hfresh ht.flow rfl rfl, ht.closed,
+      hen.closures ht.closures, ht.wf.extend hdw (fresh_arguments hfresh)⟩
   generalize run (evalStmts k s.envs.size body) (s.pushEnv (blockRec env decls)) = r at ho ⊢
   rcases r with ⟨res, s₃⟩
   cases res with

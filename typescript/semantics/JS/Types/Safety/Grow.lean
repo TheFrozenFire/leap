@@ -33,6 +33,15 @@ theorem Grows.push (s : State) (o : Obj) : Grows s { s with objs := s.objs.push 
     simp only [Logic.obj?_pushObj, Nat.ne_of_lt (obj?_lt h), ↓reduceIte]; exact h,
     by simp, rfl, rfl, rfl⟩
 
+/-- Pushing an object that is not a closure keeps the closures. -/
+theorem ClosuresFrom.push (s : State) (o : Obj) (hk : ∀ c, o.kind ≠ .closure c) :
+    ClosuresFrom s { s with objs := s.objs.push o } := by
+  intro l o' c h hc
+  simp only [Logic.obj?_pushObj] at h
+  split at h
+  · cases h; exact absurd hc (hk c)
+  · exact ⟨o', h, hc⟩
+
 section grows
 
 variable {s s' : State} (hg : Grows s s')
@@ -92,8 +101,8 @@ theorem Grows.envMatches {W : StoreTy} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Fl}
 
 theorem Grows.closureHasType {W : StoreTy} {c : Closure} {F : Ty} (h : ClosureHasType W s c F) :
     ClosureHasType W s' c F := by
-  obtain ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, he, hsh⟩ := h
-  exact ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, hg.envMatches he,
+  obtain ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, he, hsh⟩ := h
+  exact ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, hg.envMatches he,
     fun y hy l bs t hr => hsh y hy l bs t (hg.resolves_back hr)⟩
 
 theorem Grows.objOK {W : StoreTy} {o : Obj} {d : ObjTy} (h : ObjOK W s o d) : ObjOK W s' o d := by
@@ -149,15 +158,16 @@ theorem Grows.assigns (W : StoreTy) (env : EnvLoc) (sm : Summary) (inits : List 
   cases he'
   exact .inl rfl
 
-/-- A step that only allocates objects. -/
-theorem Grows.step {W : StoreTy} (h : StoreOK W s) (hc : Logic.CellsWF s') (env : EnvLoc)
-    (sm : Summary) (inits : List String) : Step W s W s' env sm inits where
+/-- A step that only allocates objects other than closures. -/
+theorem Grows.step {W : StoreTy} (h : StoreOK W s) (hc : Logic.CellsWF s') (hcl : ClosuresFrom s s')
+    (env : EnvLoc) (sm : Summary) (inits : List String) : Step W s W s' env sm inits where
   ext := WorldExtends.refl W
   ok := hg.storeOK h hc
   preserves := hg.preserves W
   assigns := hg.assigns W env sm inits
   newObjs := fun _ _ h h' => by rw [h] at h'; cases h'
   newEnvs := fun _ _ h h' => by rw [h] at h'; cases h'
+  closures := hcl.fragment
 
 end grows
 

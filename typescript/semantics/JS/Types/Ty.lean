@@ -172,10 +172,11 @@ instance : DecidableEq Ty := fun s t => decidable_of_iff ((s == t) = true) (Ty.b
 
 /-! ## Numbers in types -/
 
-/-- Whether a Number is finite, non-negative (or `-0`) and integral. -/
+/-- Whether a Number is a non-negative (or `-0`) integer up to `2^53`, where adding one stays in
+range: `2^53 + 1` rounds to `2^53`. -/
 def Number.isNatValued (x : Number) : Bool :=
   match x.toRat? with
-  | some r => r.den == 1 && decide (0 ≤ r)
+  | some r => r.den == 1 && decide (0 ≤ r) && decide (r ≤ 2^53)
   | none => false
 
 /-- The literal type of a Number, normalizing `-0`; NaN has none. -/
@@ -292,6 +293,24 @@ def Ty.freeVars : Ty → List String
   | _ => []
 termination_by t => sizeOf t
 decreasing_by all_goals ty_decreasing
+
+/-- The type parameters a type binds inside it. -/
+def Ty.binders : Ty → List String
+  | .union ms => ms.attach.flatMap fun ⟨m, _⟩ => m.binders
+  | .array t _ => t.binders
+  | .tuple ts _ => ts.attach.flatMap fun ⟨t, _⟩ => t.binders
+  | .object fs => fs.attach.flatMap fun ⟨(_, _, t), _⟩ => t.binders
+  | .fn tps recv ps rest res =>
+    tps ++ recv.binders ++ res.binders ++ ps.attach.flatMap (fun ⟨p, _⟩ => p.binders) ++
+      (rest.attach.map fun ⟨r, _⟩ => r.binders).getD []
+  | _ => []
+termination_by t => sizeOf t
+decreasing_by all_goals ty_decreasing
+
+/-- Whether type arguments substitute into the parts of a function type without a binder inside
+the parts capturing their type variables. -/
+def Ty.argsAvoid (recv : Ty) (ps : List Ty) (rest : Option Ty) (res : Ty) (targs : List Ty) : Bool :=
+  targs.all fun u => u.freeVars.all fun a => (recv :: res :: ps ++ rest.toList).all fun t => !t.binders.contains a
 
 /-! ## Subtyping -/
 

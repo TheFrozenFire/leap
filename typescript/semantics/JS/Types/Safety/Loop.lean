@@ -57,10 +57,10 @@ theorem EnvMatches.le {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {
 
 /-- Iterations of a `while` loop of the fragment from its invariant facts are safe with each fuel
 up to `k`. -/
-theorem safe_while {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FirstOrder j) (ihs : ∀ j ≤ k, StmtSafe StmtFO j)
+theorem safe_while {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j)
     {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc} {L : List String} {c : Expr} {body : Stmt}
     {τ : Ty} {Φh : Flow} {t f Φe : Fl} {J : Jumps}
-    (hPc : FirstOrder c) (hQ : StmtFO body) (hdc : HasType Γ (some Φh) c τ t f)
+    (hPc : FragmentExpr c) (hQ : FragmentStmt body) (hdc : HasType Γ (some Φh) c τ t f)
     (hdb : HasStmt (Γ.pushJump (.loop L)) t [] body Φe J) (hle₁ : Fl.le Γ Φe (some Φh) = true)
     (hle₂ : Fl.le Γ (J.flow (isContinue L)) (some Φh) = true)
     (hc : Γ.Covers (Stmt.while c body).summary) :
@@ -153,11 +153,11 @@ theorem safe_while {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FirstOrder j) (ihs : �
           exact ih (by omega) (ht₁.next hst₂ hinv)
 
 /-- `while` loops of the fragment are safe with fuel `k + 1`. -/
-theorem safe_whileStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FirstOrder j)
-    (ihs : ∀ j ≤ k, StmtSafe StmtFO j) {Γ : Ctx} {σ : List (String × Ty)} {Φ Φh : Flow}
+theorem safe_whileStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
+    (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) {Γ : Ctx} {σ : List (String × Ty)} {Φ Φh : Flow}
     {L : List String} {c : Expr} {body : Stmt} {τ : Ty} {t f Φe : Fl} {J : Jumps} {W : StoreTy}
     {s : State} {env : EnvLoc}
-    (hPc : FirstOrder c) (hQ : StmtFO body) (hle : Flow.le Γ Φ Φh = true)
+    (hPc : FragmentExpr c) (hQ : FragmentStmt body) (hle : Flow.le Γ Φ Φh = true)
     (hdc : HasType Γ (some Φh) c τ t f) (hdb : HasStmt (Γ.pushJump (.loop L)) t [] body Φe J)
     (hle₁ : Fl.le Γ Φe (some Φh) = true) (hle₂ : Fl.le Γ (J.flow (isContinue L)) (some Φh) = true)
     (hc : Γ.Covers (Stmt.while c body).summary) (ht : Typed W s env Γ σ Φ) :
@@ -166,6 +166,6 @@ theorem safe_whileStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FirstOrder j)
       (run (evalLabeled (k + 1) env L (.while c body)) s) := by
   simp only [evalLabeled]
   exact safe_while ihe ihs hPc hQ hdc hdb hle₁ hle₂ hc k (Nat.le_refl k)
-    ⟨ht.tvars, ht.store, ht.library, ht.flow.le ht.store hle⟩
+    ⟨ht.tvars, ht.store, ht.library, ht.flow.le ht.store hle, ht.closed, ht.closures, ht.wf⟩
 
 end JS.Types

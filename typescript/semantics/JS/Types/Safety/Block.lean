@@ -111,15 +111,6 @@ theorem Assigns.pushEnv (env : EnvLoc) (sm : Summary) (inits : List String) :
   exact .inl rfl
 
 /-- Flow facts depend only on the current types and the bounds. -/
-theorem FlowOK.congr {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ Ψ : Flow}
-    (h : FlowOK W s env Γ σ Φ) (ht : Ψ.types = Φ.types) (hb : Ψ.bounds = Φ.bounds) :
-    FlowOK W s env Γ σ Ψ := by
-  have hty : ∀ x, Ψ.typeOf Γ x = Φ.typeOf Γ x := fun x => by simp [Flow.typeOf, ht]
-  refine ⟨fun x vt hx => ?_, h.scope, fun x t hx => h.types x t (ht ▸ hx),
-    fun i a hi => h.bounds i a (hb ▸ hi), h.this⟩
-  obtain ⟨l, b, bs, hb', hw, hm, hmut, hval, hst, hsh⟩ := h.vars x vt hx
-  exact ⟨l, b, bs, hb', hw, hm, hmut, fun v hv t ht' => hval v hv t (hty x ▸ ht'), hst, hsh⟩
-
 theorem Flow.weaken_empty_types (Γ : Ctx) (Φ : Flow) : ((Φ.weaken Γ {}).forget []).types = Φ.types := by
   simp only [Flow.forget, Flow.weaken, Flow.capture, List.contains_nil, Bool.not_false,
     Bool.false_eq_true, ↓reduceIte]
@@ -200,9 +191,9 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
     have := h.2
     revert this
     split
-    · intro ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, henv, hsh⟩
+    · intro ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, henv, hsh⟩
       have henv' : FlowOK W s _ Γc σ (entryFlow []) := henv
-      refine ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, henv'.pushEnv hs, fun y hy l bs' t hr hwl hm => ?_⟩
+      refine ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, henv'.pushEnv hs, fun y hy l bs' t hr hwl hm => ?_⟩
       have hr0 := (Preserves.pushEnv (W := W) (r := r)).resolves_back hs hr
         (henv'.this.elim fun _ hv => hv.1.exists_env)
       obtain ⟨e, he⟩ := hr0.exists_target
@@ -215,7 +206,7 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
 
 theorem StoreOK.pushEnv {bs : List (String × Ty)} {sh : List String} (hs : StoreOK W s)
     (hnd : (bs.map (·.1)).Nodup)
-    (hb : ∀ x t, (x, t) ∈ bs → ∃ b, r.vars.lookup x = some b ∧ b.value = none)
+    (hb : ∀ x t, (x, t) ∈ bs → ∃ b, r.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t)
     (hwf : Logic.EnvWF s s.envs.size r) :
     StoreOK (W.withEnv s.envs.size bs sh) (s.pushEnv r) := by
   have hw := hs.withEnv_ext (s := s) bs sh
@@ -229,7 +220,7 @@ theorem StoreOK.pushEnv {bs : List (String × Ty)} {sh : List String} (hs : Stor
       cases hw'
       refine ⟨hnd, r, pushEnv_env?_new, fun x t hm => ?_⟩
       obtain ⟨b, hbx, hv⟩ := hb x t hm
-      exact ⟨b, hbx, fun v h => by rw [hv] at h; cases h⟩
+      exact ⟨b, hbx, fun v h => ValueHasType.mono hw _ (hv v h)⟩
     · obtain ⟨hnd', e, he, hvars⟩ := hs.envs l bs' hw'
       refine ⟨hnd', e, by rw [pushEnv_env?_old (Logic.lt_of_env? he)]; exact he, fun x t hm => ?_⟩
       obtain ⟨b, hbx, hv⟩ := hvars x t hm
@@ -271,6 +262,31 @@ theorem BindingAt.outer_rec {s : State} {env n l : EnvLoc} {x : String} {b : Bin
     (h : BindingAt s env x l b) (hn : s.env? n = some r) (hx : r.vars.lookup x = none)
     (hu : r.unmodelled = []) (ho : r.outer = some env) : BindingAt s n x l b :=
   ⟨.outer hn (by simp [hx]) (by simp [hu]) ho h.1, h.2⟩
+
+theorem fresh_arguments {Γ : Ctx} {decls : List (String × VarTy)}
+    (h : Γ.fresh (decls.map (·.1)) = true) : decls.lookup "arguments" = none := by
+  unfold Ctx.fresh at h
+  have h2 := List.all_eq_true.mp ((Bool.and_eq_true _ _).mp h).2
+  apply List.lookup_eq_none_iff.mpr
+  intro p hp
+  have := ((Bool.and_eq_true _ _).mp (h2 p.1 (List.mem_map_of_mem hp))).2
+  rw [bne_iff_ne] at this ⊢
+  exact fun he => this he.symm
+
+theorem Ctx.WF.extend {Γ : Ctx} {decls : List (String × VarTy)} (h : Γ.WF)
+    (hd : decls.all (Γ.wf ·.2.ty) = true) (hfa : decls.lookup "arguments" = none) :
+    (Γ.extend decls).WF := by
+  refine ⟨fun x vt hx => ?_, h.2.1, ?_⟩
+  rotate_left
+  · simp only [Ctx.extend, Ctx.lookup, List.lookup_append]
+    rw [hfa, Option.none_or]; exact h.2.2
+  simp only [Ctx.extend, Ctx.lookup, List.lookup_append] at hx
+  cases hl : decls.lookup x with
+  | none => rw [hl, Option.none_or] at hx; exact h.1 x vt hx
+  | some vt' =>
+    rw [hl, Option.some_or] at hx
+    cases hx
+    exact List.all_eq_true.mp hd _ (lookup_mem hl)
 
 theorem Ctx.extend_lookup (Γ : Ctx) (decls : List (String × VarTy)) (x : String) :
     (Γ.extend decls).lookup x = (decls.lookup x).or (Γ.lookup x) := by
@@ -600,5 +616,6 @@ theorem Step.block {W W₃ : StoreTy} {s s₃ : State} {env : EnvLoc} {r : EnvRe
       split at h₂
       · rename_i he; subst he; exact Nat.le_refl _
       · rw [h₂] at h'; cases h'
+  closures := hst.closures
 
 end JS.Types

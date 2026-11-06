@@ -2,8 +2,15 @@ import JS.Types.Safety.Fragment
 import JS.Types.Safety.MathLib
 import JS.Types.Safety.Bindings
 import JS.Types.Safety.Assign
+import JS.Types.Safety.Closure
+import JS.Types.Safety.Call
+import JS.Types.Safety.CallExpr
+import JS.Types.Safety.Method
+import JS.Types.Safety.ArrayLit
+import JS.Types.Safety.Body
 import JS.Types.Safety.Stmt
 import JS.Types.Safety.Decls
 import JS.Types.Safety.Scope
 import JS.Types.Safety.Loop
 import JS.Types.Safety.Statements
+import JS.Types.Safety.Fuel
