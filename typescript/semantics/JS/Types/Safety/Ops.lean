@@ -44,7 +44,8 @@ theorem Out.throwError {α : Type} {W : StoreTy} {s : State} {env : EnvLoc} {sm 
     {inits : List String} {R : StoreTy → α → State → Prop} (hs : StoreOK W s) (hl : LibraryOK W s)
     (kind : ErrorKind) (msg : String) : Out W s env sm inits R (run (JS.throwError kind msg : M α) s) := by
   rw [run_throwError]
-  exact ⟨W, (Grows.push s _ (fun _ h => by simp [errorObj] at h)).step hs (cells_pushError hs hl kind) env sm inits⟩
+  exact ⟨W, (Grows.push s _).step hs (cells_pushError hs hl kind)
+    (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env sm inits⟩
 
 /-- Resolution as the logic's `lookupBinding`, in a well-formed state. -/
 theorem BindingAt.lookupBinding {W : StoreTy} {s : State} {env l : EnvLoc} {x : String}

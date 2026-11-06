@@ -19,27 +19,28 @@ structure Grows (s s' : State) : Prop where
   envs_size : s'.envs.size = s.envs.size
   intrinsics : s'.intrinsics = s.intrinsics
   globalEnv : s'.globalEnv = s.globalEnv
-  closures : ClosuresFrom s s'
 
 theorem Grows.refl (s : State) : Grows s s :=
-  ⟨fun _ => rfl, fun _ _ h => h, Nat.le_refl _, rfl, rfl, rfl, fun _ o _ h hk => ⟨o, h, hk⟩⟩
+  ⟨fun _ => rfl, fun _ _ h => h, Nat.le_refl _, rfl, rfl, rfl⟩
 
 theorem Grows.trans {s₁ s₂ s₃ : State} (h₁ : Grows s₁ s₂) (h₂ : Grows s₂ s₃) : Grows s₁ s₃ :=
   ⟨fun l => (h₂.envs l).trans (h₁.envs l), fun l o h => h₂.objs l o (h₁.objs l o h),
     Nat.le_trans h₁.objs_size h₂.objs_size, h₂.envs_size.trans h₁.envs_size,
-    h₂.intrinsics.trans h₁.intrinsics, h₂.globalEnv.trans h₁.globalEnv, fun l o c h hk => by
-      obtain ⟨o', h', hk'⟩ := h₂.closures l o c h hk
-      exact h₁.closures l o' c h' hk'⟩
+    h₂.intrinsics.trans h₁.intrinsics, h₂.globalEnv.trans h₁.globalEnv⟩
 
-theorem Grows.push (s : State) (o : Obj) (hk : ∀ c, o.kind ≠ .closure c) :
-    Grows s { s with objs := s.objs.push o } :=
+theorem Grows.push (s : State) (o : Obj) : Grows s { s with objs := s.objs.push o } :=
   ⟨fun _ => rfl, fun l o' h => by
     simp only [Logic.obj?_pushObj, Nat.ne_of_lt (obj?_lt h), ↓reduceIte]; exact h,
-    by simp, rfl, rfl, rfl, fun l o' c h hc => by
-      simp only [Logic.obj?_pushObj] at h
-      split at h
-      · cases h; exact absurd hc (hk c)
-      · exact ⟨o', h, hc⟩⟩
+    by simp, rfl, rfl, rfl⟩
+
+/-- Pushing an object that is not a closure keeps the closures. -/
+theorem ClosuresFrom.push (s : State) (o : Obj) (hk : ∀ c, o.kind ≠ .closure c) :
+    ClosuresFrom s { s with objs := s.objs.push o } := by
+  intro l o' c h hc
+  simp only [Logic.obj?_pushObj] at h
+  split at h
+  · cases h; exact absurd hc (hk c)
+  · exact ⟨o', h, hc⟩
 
 section grows
 
@@ -157,16 +158,16 @@ theorem Grows.assigns (W : StoreTy) (env : EnvLoc) (sm : Summary) (inits : List 
   cases he'
   exact .inl rfl
 
-/-- A step that only allocates objects. -/
-theorem Grows.step {W : StoreTy} (h : StoreOK W s) (hc : Logic.CellsWF s') (env : EnvLoc)
-    (sm : Summary) (inits : List String) : Step W s W s' env sm inits where
+/-- A step that only allocates objects other than closures. -/
+theorem Grows.step {W : StoreTy} (h : StoreOK W s) (hc : Logic.CellsWF s') (hcl : ClosuresFrom s s')
+    (env : EnvLoc) (sm : Summary) (inits : List String) : Step W s W s' env sm inits where
   ext := WorldExtends.refl W
   ok := hg.storeOK h hc
   preserves := hg.preserves W
   assigns := hg.assigns W env sm inits
   newObjs := fun _ _ h h' => by rw [h] at h'; cases h'
   newEnvs := fun _ _ h h' => by rw [h] at h'; cases h'
-  closures := hg.closures.fragment
+  closures := hcl.fragment
 
 end grows
 

@@ -184,7 +184,8 @@ theorem safe_update_var {k : Nat} {x : String} {vt : VarTy} {r n : Ty}
   cases hval : b.value with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
-    exact ⟨W, (Grows.push s _ (fun _ h => by simp [errorObj] at h)).step ht.store (cells_pushError ht.store ht.library _) env _ []⟩
+    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
+      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ []⟩
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval
     obtain ⟨m, rfl⟩ := hu.number_of_sub hr
@@ -240,7 +241,8 @@ theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)
   cases hval : b.value with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
-    exact ⟨W, (Grows.push s _ (fun _ h => by simp [errorObj] at h)).step ht.store (cells_pushError ht.store ht.library _) env _ []⟩
+    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
+      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ []⟩
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval
     rw [Logic.run_bind, Logic.run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hval]

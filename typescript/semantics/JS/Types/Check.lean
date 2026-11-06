@@ -762,7 +762,9 @@ def checkFunction (Γ : Ctx) (f : Function) (F : Ty) (p : Path) : CheckM (PLift 
     let ⟨⟨Φend, _⟩, hb⟩ ← checkScope Γ' Φr body (p ++ [3])
     let ⟨he⟩ ← need (Φend.isSome → sub .undefined res = true) p
       s!"the end of the function body is reachable, and the result type '{res}' does not accept undefined"
-    pure ⟨.mk hl hr hk htps hn hm hf hw rfl hp hrest hb he⟩
+    let ⟨ha⟩ ← need ((Function.mk name params restPat body kind).summary.closure.innerAssigned.all
+      (fun y => (Γ.lookup y).all (·.mutable)) = true) p "the function assigns a constant"
+    pure ⟨.mk hl hr hk htps hn hm hf hw rfl hp hrest hb he ha⟩
   | _, F => fail p s!"a function annotated with '{F}'"
 termination_by 8 * sizeOf f + 7
 decreasing_by all_goals check_decreasing

@@ -361,6 +361,8 @@ inductive HasFunction : Ctx → Function → Ty → Prop
       BindsRest Γ' Φp restPat rest Φr →
       HasScope Γ' Φr body Φend J →
       (Φend.isSome → sub .undefined res = true) →
+      (Function.mk name params restPat body kind).summary.closure.innerAssigned.all
+        (fun y => (Γ.lookup y).all (·.mutable)) = true →
       HasFunction Γ (.mk name params restPat body kind) (.fn tps recv ps rest res)
 
 /-- A statement list in a new scope: its `let`, `const` and function declarations get types,
