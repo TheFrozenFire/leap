@@ -204,6 +204,12 @@ theorem ownProperty?_array_length {o : Obj} {elems : Array (Option Value)}
   rw [show lengthKey.isArrayIndex? = none by decide]
   simp
 
+/-- An own property that is not an array index or `length` is an ordinary property of an array. -/
+theorem ownProperty?_array_other {o : Obj} {elems : Array (Option Value)} {k : JSString}
+    (hk : o.kind = .array elems) (hi : k.isArrayIndex? = none) (hl : k ≠ lengthKey) :
+    o.ownProperty? k = o.props.lookup k := by
+  simp [Obj.ownProperty?, hk, hi, hl]
+
 theorem ofNat_ne_lengthKey {i : Nat} (hi : i < 2^32 - 1) : JSString.ofNat i ≠ lengthKey := by
   intro h
   have := JSString.isArrayIndex?_ofNat i hi

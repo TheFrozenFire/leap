@@ -138,6 +138,16 @@ variable {s : State}
       if e = e' then (if e < s.envs.size then some r else none) else s.env? e' := by
   simp [State.env?, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
 
+@[simp] theorem obj?_setIfInBounds {o : Obj} {l l' : Loc} :
+    ({ s with objs := s.objs.setIfInBounds l o } : State).obj? l' =
+      if l = l' then (if l < s.objs.size then some o else none) else s.obj? l' := by
+  simp [State.obj?, Array.getElem?_setIfInBounds]
+
+@[simp] theorem env?_setIfInBounds {r : EnvRec} {e e' : EnvLoc} :
+    ({ s with envs := s.envs.setIfInBounds e r } : State).env? e' =
+      if e = e' then (if e < s.envs.size then some r else none) else s.env? e' := by
+  simp [State.env?, Array.getElem?_setIfInBounds]
+
 theorem lt_of_obj? {l : Loc} {o : Obj} (h : s.obj? l = some o) : l < s.objs.size := by
   simp only [State.obj?] at h
   exact (Array.getElem?_eq_some_iff.1 h).1

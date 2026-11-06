@@ -250,7 +250,7 @@ section calls
 
 variable {s : State}
 
-theorem push_setIfInBounds (a : Array EnvRec) (r r' : EnvRec) :
+theorem push_setIfInBounds {α : Type} (a : Array α) (r r' : α) :
     (a.push r).setIfInBounds a.size r' = a.push r' := by
   apply Array.ext_getElem?
   intro j
@@ -259,7 +259,7 @@ theorem push_setIfInBounds (a : Array EnvRec) (r r' : EnvRec) :
   · subst hj; simp
   · simp [hj, Ne.symm hj]
 
-theorem push_set (a : Array EnvRec) (r r' : EnvRec) : (a.push r).set! a.size r' = a.push r' := by
+theorem push_set {α : Type} (a : Array α) (r r' : α) : (a.push r).set! a.size r' = a.push r' := by
   rw [Array.set!_eq_setIfInBounds, push_setIfInBounds]
 
 theorem env?_top {R : EnvRec} : ({ s with envs := s.envs.push R } : State).env? s.envs.size = some R := by

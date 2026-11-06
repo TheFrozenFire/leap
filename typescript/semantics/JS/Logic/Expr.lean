@@ -406,6 +406,30 @@ theorem evalExpr_call_member {obj : Expr} {name : String} {args : List ArrayElem
 
 end calls
 
+/-! ## Arguments without effects -/
+
+/-- The values of an argument list whose elements are expressions without effects. -/
+def evalPureArgs (s : State) (env : EnvLoc) : List ArrayElem → Option (List Value)
+  | [] => some []
+  | .expr e :: rest => (evalPure s env e).bind fun v => (evalPureArgs s env rest).map (v :: ·)
+  | _ :: _ => none
+
+theorem evalElems_pure {s : State} {env : EnvLoc} {Q : Post (List (Option Value))} :
+    ∀ {args : List ArrayElem} {vs : List Value}, evalPureArgs s env args = some vs →
+      Q.ok (vs.map some) s → Total (evalElems · env args) Q s
+  | [], vs, h, hq => by
+    simp only [evalPureArgs, Option.some.injEq] at h; subst h; exact evalElems_nil hq
+  | .expr e :: rest, vs, h, hq => by
+    simp only [evalPureArgs, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+    obtain ⟨v, hv, vs', hvs, rfl⟩ := h
+    exact evalElems_expr (Total.evalPure hv (evalElems_pure hvs hq))
+  | .spread _ :: _, _, h, _ | .hole :: _, _, h, _ => by simp [evalPureArgs] at h
+
+theorem evalArgs_pure {s : State} {env : EnvLoc} {Q : Post (List Value)} {args : List ArrayElem}
+    {vs : List Value} (h : evalPureArgs s env args = some vs) (hq : Q.ok vs s) :
+    Total (evalArgs · env args) Q s :=
+  evalArgs_total (evalElems_pure h (by simpa [Function.comp_def] using hq))
+
 /-! ## Updates -/
 
 /-- `x++`, `x--`, `++x` and `--x` on a mutable binding holding a Number. -/
