@@ -778,6 +778,10 @@ impl Meta {
                 ps.clear();
             };
             let subgoals: Vec<Expr> = inst.synth_order.iter().filter_map(|&i| mvars.get(i as usize).copied()).collect();
+            for &g in &subgoals {
+                let E::MVar(gm) = self.st.get(g) else { unreachable!() };
+                self.mvars[gm as usize].instance_typed = true;
+            }
             let i0 = if self.trace_tc { crate::instr::count() } else { 0 };
             let ok = self.is_def_eq(body, ity);
             if self.trace_tc {

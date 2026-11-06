@@ -83,6 +83,24 @@ pub struct MVarDecl {
     pub depth: u32,
     pub user_name: Name,
     pub num_scope_args: u32,
+    /// An instance argument of an instance being tried: assignments must keep its type up to instances
+    /// transparency (Lean's `markInstanceTyped`).
+    pub instance_typed: bool,
+}
+
+/// The options of the declaration being elaborated that change `isDefEq`.
+#[derive(Clone, Copy, Debug)]
+pub struct Opts {
+    /// `backward.isDefEq.respectTransparency`
+    pub respect_transparency: bool,
+    /// `backward.isDefEq.respectTransparency.types`
+    pub respect_transparency_types: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts { respect_transparency: true, respect_transparency_types: true }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -155,6 +173,7 @@ pub struct Meta {
     pub allow_level_assign: bool,
     pub transparency: Transparency,
     pub cfg: defeq::Cfg,
+    pub opts: Opts,
     pub dq: defeq::DefEqState,
     pub k: crate::known::Known,
     /// Global instances, indexed by their discrimination tree keys.
@@ -211,6 +230,7 @@ impl Meta {
             allow_level_assign: false,
             transparency: Transparency::Default,
             cfg: defeq::Cfg::default(),
+            opts: Opts::default(),
             dq: defeq::DefEqState::default(),
             k,
             inst_trie: discr::Trie::new(),
@@ -235,6 +255,7 @@ impl Meta {
 
     /// Forget everything about the previous declaration.
     pub fn reset(&mut self) {
+        self.opts = Opts::default();
         self.fvars.truncate(1);
         self.ctx_nodes.truncate(1);
         self.lctx = Ctx(0);
@@ -376,7 +397,7 @@ impl Meta {
 
     pub fn new_mvar_in(&mut self, ty: Expr, lctx: Ctx, kind: MKind, user_name: Name) -> Expr {
         let id = self.mvars.len() as u32;
-        self.mvars.push(MVarDecl { ty, lctx, kind, depth: self.depth, user_name, num_scope_args: 0 });
+        self.mvars.push(MVarDecl { ty, lctx, kind, depth: self.depth, user_name, num_scope_args: 0, instance_typed: false });
         self.massign.push(None);
         self.st.mvar(id)
     }

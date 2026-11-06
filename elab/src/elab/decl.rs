@@ -76,6 +76,13 @@ impl Elab {
             } else if k == self.k.attribute {
                 self.process_attribute(c)?;
             } else if k == self.k.set_option {
+                let name = c.arg(1).ident_name().map(|n| self.m.st.names.display(n)).unwrap_or_default();
+                let on = self.text(&c.arg(2)).trim() == "true";
+                match name.as_str() {
+                    "backward.isDefEq.respectTransparency" => self.m.opts.respect_transparency = on,
+                    "backward.isDefEq.respectTransparency.types" => self.m.opts.respect_transparency_types = on,
+                    _ => {}
+                }
             }
         }
         Ok(vars)
