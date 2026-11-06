@@ -195,55 +195,7 @@ def scopeNames (body : List Stmt) : List (String × Bool) :=
     | .funDecl x _ => [(x, false)]
     | _ => []
 
-/-! ## Escaping jumps -/
-
 /-- A `break` (`true`) or `continue` (`false`) with its label. -/
 abbrev JumpRef := Bool × Option String
-
-mutual
-
-/-- The `break` and `continue` statements that escape a statement: those not caught by an
-enclosing loop, switch or label within it, and not inside nested functions. -/
-def Stmt.escapes : Stmt → List JumpRef
-  | .break l => [(true, l)]
-  | .continue l => [(false, l)]
-  | .block body => Stmt.escapesList body
-  | .if _ c a => c.escapes ++ Stmt.escapesOpt a
-  | .while _ b | .doWhile b _ | .for _ _ _ b | .forOf _ _ _ b =>
-    b.escapes.filter fun (_, l) => l.isSome
-  | .try b h f => Stmt.escapesList b ++ Stmt.escapesHandler h ++ Stmt.escapesFinally f
-  | .labeled l b => b.escapes.filter fun (_, l') => l' != some l
-  | .switch _ cases => (Stmt.escapesCases cases).filter fun (brk, l) => !(brk && l.isNone)
-  | _ => []
-
-def Stmt.escapesOpt : Option Stmt → List JumpRef
-  | none => []
-  | some s => s.escapes
-
-def Stmt.escapesList : List Stmt → List JumpRef
-  | [] => []
-  | s :: ss => s.escapes ++ Stmt.escapesList ss
-
-def Stmt.escapesHandler : Option (Option Pattern × List Stmt) → List JumpRef
-  | none => []
-  | some (_, ss) => Stmt.escapesList ss
-
-def Stmt.escapesFinally : Option (List Stmt) → List JumpRef
-  | none => []
-  | some ss => Stmt.escapesList ss
-
-def Stmt.escapesCases : List (Option Expr × List Stmt) → List JumpRef
-  | [] => []
-  | (_, ss) :: cs => Stmt.escapesList ss ++ Stmt.escapesCases cs
-
-end
-
-/-- Whether a loop body has an unlabeled `break`, which ends the loop. -/
-def breaksLoop (body : Stmt) : Bool :=
-  body.escapes.any fun (brk, l) => brk && l.isNone
-
-/-- Whether a loop body has a `continue` of the loop with the given labels. -/
-def continuesLoop (labels : List String) (body : Stmt) : Bool :=
-  body.escapes.any fun (brk, l) => !brk && (l.isNone || l.any labels.contains)
 
 end JS

@@ -239,6 +239,10 @@ def synth (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
   | some Φ, .unary .void e, p => do
     let ⟨⟨_, _, _⟩, h⟩ ← synth Γ (some Φ) e (p ++ [1])
     pure (ok (.void h))
+  | some Φ, .unary .neg (.num n), p =>
+    match h : Lit.ofNumber? n.neg with
+    | some l => pure (ok (.negLit h))
+    | none => synthNumeric Γ Φ .neg (.num n) (Or.inl rfl) p
   | some Φ, .unary .neg e, p => synthNumeric Γ Φ .neg e (Or.inl rfl) p
   | some Φ, .unary .plus e, p => synthNumeric Γ Φ .plus e (Or.inr (Or.inl rfl)) p
   | some Φ, .unary .bitNot e, p => synthNumeric Γ Φ .bitNot e (Or.inr (Or.inr rfl)) p
@@ -751,7 +755,7 @@ def checkFunction (Γ : Ctx) (f : Function) (F : Ty) (p : Path) : CheckM (PLift 
     let ⟨hw⟩ ← need (pdecls.all (Γ'.wf ·.2.ty) = true) p "a parameter type mentions type parameters not in scope"
     let ⟨Φp, hp⟩ ← bindParams Γ' (some (entryFlow (pdecls.map (·.1)))) params ps (p ++ [1]) 0
     let ⟨Φr, hrest⟩ ← bindRest Γ' Φp restPat rest (p ++ [2])
-    let ⟨Φend, hb⟩ ← checkScope Γ' Φr body (p ++ [3])
+    let ⟨⟨Φend, _⟩, hb⟩ ← checkScope Γ' Φr body (p ++ [3])
     let ⟨he⟩ ← need (Φend.isSome → sub .undefined res = true) p
       s!"the end of the function body is reachable, and the result type '{res}' does not accept undefined"
     pure ⟨.mk hl hr hk htps hn hm hf hw rfl hp hrest hb he⟩
@@ -759,8 +763,8 @@ def checkFunction (Γ : Ctx) (f : Function) (F : Ty) (p : Path) : CheckM (PLift 
 termination_by 8 * sizeOf f + 7
 decreasing_by all_goals check_decreasing
 
-def checkScope (Γ : Ctx) : (Φ : Fl) → (body : List Stmt) → Path → CheckM {Φ' // HasScope Γ Φ body Φ'}
-  | none, _, _ => pure ⟨none, .dead⟩
+def checkScope (Γ : Ctx) : (Φ : Fl) → (body : List Stmt) → Path → CheckM {r : Fl × Jumps // HasScope Γ Φ body r.1 r.2}
+  | none, _, _ => pure ⟨(none, []), .dead⟩
   | some Φ, body, p => do
     let decls ← scopeDecls body p
     let ⟨h1⟩ ← need (decls.map (·.1) = (scopeNames body).map (·.1)) p "internal: scope names"
@@ -768,8 +772,10 @@ def checkScope (Γ : Ctx) : (Φ : Fl) → (body : List Stmt) → Path → CheckM
     let ⟨h3⟩ ← need (Γ.fresh (decls.map (·.1)) = true) p (shadowError Γ (decls.map (·.1)))
     let ⟨h4⟩ ← need (decls.all (Γ.wf ·.2.ty) = true) p "a declared type mentions type parameters not in scope"
     let ⟨hf⟩ ← checkFunDecls (Γ.extend decls) body p 0
-    let ⟨Φend, hs⟩ ← checkStmts (Γ.extend decls) _ body p 0
-    pure ⟨_, .mk h1 h2 h3 h4 hf hs⟩
+    let ⟨_, hs⟩ ← checkStmts (Γ.extend decls)
+      (some ((Φ.declare ((lexicalNames body).map (·.1))).capture
+        (Stmt.summaries (body.filter (· matches .funDecl ..))).inner)) body p 0
+    pure ⟨(_, _), .mk h1 h2 h3 h4 hf hs⟩
 termination_by _ body => 8 * sizeOf body + 6
 decreasing_by all_goals check_decreasing
 
@@ -799,52 +805,52 @@ def checkFunDecl (Γ : Ctx) (s : Stmt) (p : Path) :
 termination_by 8 * sizeOf s + 4
 decreasing_by all_goals (have := Stmt.funDecl?_eq hs; subst this; check_decreasing)
 
-def checkStmts (Γ : Ctx) (Φ : Fl) : (ss : List Stmt) → Path → Nat → CheckM {Φ' // HasStmts Γ Φ ss Φ'}
-  | [], _, _ => pure ⟨Φ, .nil⟩
+def checkStmts (Γ : Ctx) (Φ : Fl) : (ss : List Stmt) → Path → Nat → CheckM {r : Fl × Jumps // HasStmts Γ Φ ss r.1 r.2}
+  | [], _, _ => pure ⟨(Φ, []), .nil⟩
   | s :: ss, p, i => do
-    let ⟨Φ₁, h⟩ ← checkStmt Γ Φ [] s (p ++ [i])
-    let ⟨Φ', hs⟩ ← checkStmts Γ Φ₁ ss p (i + 1)
-    pure ⟨Φ', .cons h hs⟩
+    let ⟨⟨Φ₁, _⟩, h⟩ ← checkStmt Γ Φ [] s (p ++ [i])
+    let ⟨_, hs⟩ ← checkStmts Γ Φ₁ ss p (i + 1)
+    pure ⟨(_, _), .cons h hs⟩
 termination_by ss => 8 * sizeOf ss + 5
 decreasing_by all_goals check_decreasing
 
 def checkStmt (Γ : Ctx) : (Φ : Fl) → (L : List String) → (s : Stmt) → Path →
-    CheckM {Φ' // HasStmt Γ Φ L s Φ'}
-  | none, _, _, _ => pure ⟨none, .dead⟩
+    CheckM {r : Fl × Jumps // HasStmt Γ Φ L s r.1 r.2}
+  | none, _, _, _ => pure ⟨(none, []), .dead⟩
   | some Φ, _, .expr e, p => do
     let ⟨⟨_, _, _⟩, h⟩ ← synth Γ (some Φ) e (p ++ [0])
-    pure ⟨_, .expr h⟩
+    pure ⟨(_, _), .expr h⟩
   | some Φ, _, .decl .let ds, p => do
-    let ⟨Φ', h⟩ ← checkDecls Γ (some Φ) .let ds (p ++ [1]) 0
-    pure ⟨Φ', .decl (Or.inl rfl) h⟩
+    let ⟨_, h⟩ ← checkDecls Γ (some Φ) .let ds (p ++ [1]) 0
+    pure ⟨(_, _), .decl (Or.inl rfl) h⟩
   | some Φ, _, .decl .const ds, p => do
-    let ⟨Φ', h⟩ ← checkDecls Γ (some Φ) .const ds (p ++ [1]) 0
-    pure ⟨Φ', .decl (Or.inr rfl) h⟩
+    let ⟨_, h⟩ ← checkDecls Γ (some Φ) .const ds (p ++ [1]) 0
+    pure ⟨(_, _), .decl (Or.inr rfl) h⟩
   | some _, _, .decl .var _, p => fail p "'var' declarations are unsupported in typed code; use 'let' or 'const'"
-  | some Φ, _, .funDecl _ _, _ => pure ⟨_, .funDecl⟩
-  | some Φ, _, .empty, _ => pure ⟨_, .empty⟩
+  | some Φ, _, .funDecl _ _, _ => pure ⟨(_, _), .funDecl⟩
+  | some Φ, _, .empty, _ => pure ⟨(_, _), .empty⟩
   | some Φ, _, .block body, p => do
-    let ⟨Φ', h⟩ ← checkScope Γ (some Φ) body (p ++ [0])
-    pure ⟨Φ', .block h⟩
+    let ⟨_, h⟩ ← checkScope Γ (some Φ) body (p ++ [0])
+    pure ⟨(_, _), .block h⟩
   | some Φ, _, .if c s₁ (some s₂), p => do
     let ⟨⟨_, t, f⟩, hc⟩ ← synth Γ (some Φ) c (p ++ [0])
     let ⟨_, h₁⟩ ← checkStmt Γ t [] s₁ (p ++ [1])
     let ⟨_, h₂⟩ ← checkStmt Γ f [] s₂ (p ++ [2])
-    pure ⟨_, .ite hc h₁ h₂⟩
+    pure ⟨(_, _), .ite hc h₁ h₂⟩
   | some Φ, _, .if c s₁ none, p => do
     let ⟨⟨_, t, _⟩, hc⟩ ← synth Γ (some Φ) c (p ++ [0])
     let ⟨_, h₁⟩ ← checkStmt Γ t [] s₁ (p ++ [1])
-    pure ⟨_, .ifThen hc h₁⟩
+    pure ⟨(_, _), .ifThen hc h₁⟩
   | some Φ, L, .while c body, p => checkWhile Γ Φ L c body p
   | some Φ, L, .doWhile body c, p => checkDoWhile Γ Φ L body c p
   | some Φ, L, .for none test update body, p => do
-    let ⟨Φ', h⟩ ← checkFor Γ Φ L none test update body p
-    pure ⟨Φ', .forLoop h⟩
+    let ⟨_, h⟩ ← checkFor Γ Φ L none test update body p
+    pure ⟨(_, _), .forLoop h⟩
   | some Φ, L, .for (some (.expr e)) test update body, p => do
     let ⟨⟨_, t, f⟩, he⟩ ← synth Γ (some Φ) e (p ++ [0, 0])
     let ⟨Φ₀, h₀⟩ ← needSome (Fl.val t f) p "unreachable loop"
-    let ⟨Φ', h⟩ ← checkFor Γ Φ₀ L (some (.expr e)) test update body p
-    pure ⟨Φ', .forExpr he h₀ h⟩
+    let ⟨_, h⟩ ← checkFor Γ Φ₀ L (some (.expr e)) test update body p
+    pure ⟨(_, _), .forExpr he h₀ h⟩
   | some Φ, L, .for (some (.decl k ds)) test update body, p => do
     let ⟨hk⟩ ← need (k = .let ∨ k = .const) p "'var' declarations are unsupported in typed code; use 'let' or 'const'"
     let mut acc := #[]
@@ -858,8 +864,8 @@ def checkStmt (Γ : Ctx) : (Φ : Fl) → (L : List String) → (s : Stmt) → Pa
     let ⟨Φ₀?, hd⟩ ← checkDecls (Γ.extend decls) (some (Φ.declare (declNames ds))) k ds (p ++ [0, 1]) 0
     match Φ₀?, hd with
     | some Φ₀, hd =>
-      let ⟨Φ', h⟩ ← checkFor (Γ.extend decls) Φ₀ L (some (.decl k ds)) test update body p
-      pure ⟨_, .forDecl hk h1 h2 h3 h4 hd h⟩
+      let ⟨_, h⟩ ← checkFor (Γ.extend decls) Φ₀ L (some (.decl k ds)) test update body p
+      pure ⟨(_, _), .forDecl hk h1 h2 h3 h4 hd h⟩
     | none, _ => fail p "unreachable loop"
   | some Φ, L, .forOf (some k) target iter body, p => checkForOf Γ Φ L k target iter body p
   | some _, _, .classDecl _ _, p => fail p "classes are unsupported in typed code"
@@ -868,35 +874,35 @@ def checkStmt (Γ : Ctx) : (Φ : Fl) → (L : List String) → (s : Stmt) → Pa
     let ⟨⟨s, t, f⟩, h⟩ ← synthOrCheck Γ (some Φ) e Γ.ret (p ++ [0])
     let ⟨hs⟩ ← need (sub s Γ.ret = true) (p ++ [0]) (explain s Γ.ret)
     let ⟨hc⟩ ← need (Fl.callable (Fl.val t f) = true) p (callableError (Fl.val t f))
-    pure ⟨_, .ret h hs hc⟩
+    pure ⟨(_, _), .ret h hs hc⟩
   | some Φ, _, .return none, p => do
     let ⟨hs⟩ ← need (sub .undefined Γ.ret = true) p (explain .undefined Γ.ret)
     let ⟨hc⟩ ← need (Φ.callable = true) p (callableError (some Φ))
-    pure ⟨_, .retUndefined hs hc⟩
+    pure ⟨(_, _), .retUndefined hs hc⟩
   | some Φ, _, .break l, p => do
     let ⟨hb⟩ ← need (Γ.canBreak l = true) p "a 'break' without a target"
     let ⟨hc⟩ ← need (Φ.callable = true) p (callableError (some Φ))
-    pure ⟨_, .brk hb hc⟩
+    pure ⟨(_, _), .brk hb hc⟩
   | some Φ, _, .continue l, p => do
     let ⟨hb⟩ ← need (Γ.canContinue l = true) p "a 'continue' without a target loop"
     let ⟨hc⟩ ← need (Φ.callable = true) p (callableError (some Φ))
-    pure ⟨_, .cont hb hc⟩
+    pure ⟨(_, _), .cont hb hc⟩
   | some Φ, _, .throw e, p => do
     let ⟨⟨_, t, f⟩, h⟩ ← synth Γ (some Φ) e (p ++ [0])
     let ⟨hc⟩ ← need (Fl.callable (Fl.val t f) = true) p (callableError (Fl.val t f))
-    pure ⟨_, .throw h hc⟩
+    pure ⟨(_, _), .throw h hc⟩
   | some Φ, _, .try block handler none, p => do
     let ⟨_, hb⟩ ← checkScope Γ (some Φ) block (p ++ [0])
     let ⟨_, hh⟩ ← checkHandler Γ (Φ.weaken Γ (Stmt.summaries block)) handler (p ++ [1])
-    pure ⟨_, .tryCatch hb hh⟩
+    pure ⟨(_, _), .tryCatch hb hh⟩
   | some Φ, _, .try block handler (some fin), p => do
     let ⟨_, hb⟩ ← checkScope Γ (some Φ) block (p ++ [0])
     let ⟨_, hh⟩ ← checkHandler Γ (Φ.weaken Γ (Stmt.summaries block)) handler (p ++ [1])
     let ⟨_, hf⟩ ← checkScope Γ (some (Φ.weaken Γ (Stmt.summaries block ++ Stmt.handlerSummary handler))) fin (p ++ [2])
-    pure ⟨_, .tryFinally hb hh hf⟩
+    pure ⟨(_, _), .tryFinally hb hh hf⟩
   | some Φ, L, .labeled l s, p => do
     let ⟨_, h⟩ ← checkStmt (Γ.pushJump (.label l)) (some Φ) (L ++ [l]) s (p ++ [1])
-    pure ⟨_, .labeled h⟩
+    pure ⟨(_, _), .labeled h⟩
   | some Φ, _, .switch d cases, p => do
     let ⟨⟨_, t, f⟩, hd⟩ ← synth Γ (some Φ) d (p ++ [0])
     let ⟨Φd, hΦ⟩ ← needSome (Fl.val t f) p "unreachable switch"
@@ -906,22 +912,22 @@ def checkStmt (Γ : Ctx) : (Φ : Fl) → (L : List String) → (s : Stmt) → Pa
       "declarations directly in case clauses are unsupported in typed code; use a block"
     let ⟨h3⟩ ← need ((cases.filter (·.1.isNone)).length ≤ 1) p "duplicate default clauses"
     let ⟨_, hc⟩ ← checkCases (Γ.pushJump .switch) Φd d none cases (p ++ [1]) 0
-    pure ⟨_, .switch hd hΦ h1 h2 h3 hc⟩
+    pure ⟨(_, _), .switch hd hΦ h1 h2 h3 hc⟩
 termination_by _ _ s => 8 * sizeOf s + 4
 decreasing_by all_goals check_decreasing
 
 def checkWhile (Γ : Ctx) (Φ : Flow) (L : List String) (c : Expr) (body : Stmt) (p : Path) :
-    CheckM {Φ' // HasStmt Γ (some Φ) L (.while c body) Φ'} := do
+    CheckM {r : Fl × Jumps // HasStmt Γ (some Φ) L (.while c body) r.1 r.2} := do
   let sm := (Stmt.while c body).summary
-  let attempt (Φh : Flow) : CheckM (Except Fl {Φ' // HasStmt Γ (some Φ) L (.while c body) Φ'}) := do
+  let attempt (Φh : Flow) : CheckM (Except Fl {r : Fl × Jumps // HasStmt Γ (some Φ) L (.while c body) r.1 r.2}) := do
     let ⟨⟨_, t, f⟩, hc⟩ ← synth Γ (some Φh) c (p ++ [0])
-    let ⟨Φe, hb⟩ ← checkStmt (Γ.pushJump (.loop L)) t [] body (p ++ [1])
+    let ⟨⟨Φe, J⟩, hb⟩ ← checkStmt (Γ.pushJump (.loop L)) t [] body (p ++ [1])
     if hle : Flow.le Γ Φ Φh = true then
       if hinv : Fl.le Γ Φe (some Φh) = true then
-        if hcont : (continuesLoop L body = true → Flow.le Γ (Φh.weaken Γ sm) Φh = true) then
-          return .ok ⟨_, .whileLoop hle hc hb hinv hcont⟩
-    return .error Φe
-  let rec go (Φh : Flow) (ends : List Fl) : Nat → CheckM {Φ' // HasStmt Γ (some Φ) L (.while c body) Φ'}
+        if hcont : Fl.le Γ (J.flow (isContinue L)) (some Φh) = true then
+          return .ok ⟨(_, _), .whileLoop hle hc hb hinv hcont⟩
+    return .error (Fl.join Φe (J.flow (isContinue L)))
+  let rec go (Φh : Flow) (ends : List Fl) : Nat → CheckM {r : Fl × Jumps // HasStmt Γ (some Φ) L (.while c body) r.1 r.2}
     | 0 => fail p "the loop's flow facts do not stabilize"
     | n + 1 => do
       match ← attempt Φh with
@@ -932,16 +938,16 @@ termination_by 8 * (sizeOf c + sizeOf body) + 5
 decreasing_by all_goals check_decreasing
 
 def checkDoWhile (Γ : Ctx) (Φ : Flow) (L : List String) (body : Stmt) (c : Expr) (p : Path) :
-    CheckM {Φ' // HasStmt Γ (some Φ) L (.doWhile body c) Φ'} := do
+    CheckM {r : Fl × Jumps // HasStmt Γ (some Φ) L (.doWhile body c) r.1 r.2} := do
   let sm := (Stmt.doWhile body c).summary
-  let attempt (Φh : Flow) : CheckM (Except Fl {Φ' // HasStmt Γ (some Φ) L (.doWhile body c) Φ'}) := do
-    let ⟨Φe, hb⟩ ← checkStmt (Γ.pushJump (.loop L)) (some Φh) [] body (p ++ [0])
-    let ⟨⟨_, t, f⟩, hc⟩ ← synth Γ (Fl.join Φe (if continuesLoop L body then some (Φh.weaken Γ sm) else none)) c (p ++ [1])
+  let attempt (Φh : Flow) : CheckM (Except Fl {r : Fl × Jumps // HasStmt Γ (some Φ) L (.doWhile body c) r.1 r.2}) := do
+    let ⟨⟨Φe, J⟩, hb⟩ ← checkStmt (Γ.pushJump (.loop L)) (some Φh) [] body (p ++ [0])
+    let ⟨⟨_, t, f⟩, hc⟩ ← synth Γ (Fl.join Φe (J.flow (isContinue L))) c (p ++ [1])
     if hle : Flow.le Γ Φ Φh = true then
       if hinv : Fl.le Γ t (some Φh) = true then
-        return .ok ⟨_, .doWhileLoop hle hb hc hinv⟩
+        return .ok ⟨(_, _), .doWhileLoop hle hb hc hinv⟩
     return .error t
-  let rec go (Φh : Flow) (ends : List Fl) : Nat → CheckM {Φ' // HasStmt Γ (some Φ) L (.doWhile body c) Φ'}
+  let rec go (Φh : Flow) (ends : List Fl) : Nat → CheckM {r : Fl × Jumps // HasStmt Γ (some Φ) L (.doWhile body c) r.1 r.2}
     | 0 => fail p "the loop's flow facts do not stabilize"
     | n + 1 => do
       match ← attempt Φh with
@@ -952,17 +958,17 @@ termination_by 8 * (sizeOf c + sizeOf body) + 5
 decreasing_by all_goals check_decreasing
 
 def checkFor (Γ : Ctx) (Φ : Flow) (L : List String) (init : Option ForInit) (test update : Option Expr)
-    (body : Stmt) (p : Path) : CheckM {Φ' // HasFor Γ Φ L (.for init test update body) Φ'} := do
+    (body : Stmt) (p : Path) : CheckM {r : Fl × Jumps // HasFor Γ Φ L (.for init test update body) r.1 r.2} := do
   let sm := (Stmt.for init test update body).summary
-  let attempt (Φh : Flow) : CheckM (Except Fl {Φ' // HasFor Γ Φ L (.for init test update body) Φ'}) := do
+  let attempt (Φh : Flow) : CheckM (Except Fl {r : Fl × Jumps // HasFor Γ Φ L (.for init test update body) r.1 r.2}) := do
     let ⟨⟨t, f⟩, ht⟩ ← checkTest Γ Φh test (p ++ [1])
-    let ⟨Φe, hb⟩ ← checkStmt (Γ.pushJump (.loop L)) t [] body (p ++ [3])
-    let ⟨Φu, hu⟩ ← checkUpdate Γ (Fl.join Φe (if continuesLoop L body then some (Φh.weaken Γ sm) else none)) update (p ++ [2])
+    let ⟨⟨Φe, J⟩, hb⟩ ← checkStmt (Γ.pushJump (.loop L)) t [] body (p ++ [3])
+    let ⟨Φu, hu⟩ ← checkUpdate Γ (Fl.join Φe (J.flow (isContinue L))) update (p ++ [2])
     if hle : Flow.le Γ Φ Φh = true then
       if hinv : Fl.le Γ Φu (some Φh) = true then
-        return .ok ⟨_, .mk hle ht hb hu hinv⟩
+        return .ok ⟨(_, _), .mk hle ht hb hu hinv⟩
     return .error Φu
-  let rec go (Φh : Flow) (ends : List Fl) : Nat → CheckM {Φ' // HasFor Γ Φ L (.for init test update body) Φ'}
+  let rec go (Φh : Flow) (ends : List Fl) : Nat → CheckM {r : Fl × Jumps // HasFor Γ Φ L (.for init test update body) r.1 r.2}
     | 0 => fail p "the loop's flow facts do not stabilize"
     | n + 1 => do
       match ← attempt Φh with
@@ -989,7 +995,7 @@ termination_by update => 8 * sizeOf update + 1
 decreasing_by all_goals check_decreasing
 
 def checkForOf (Γ : Ctx) (Φ : Flow) (L : List String) (k : DeclKind) (target : Pattern) (iter : Expr)
-    (body : Stmt) (p : Path) : CheckM {Φ' // HasStmt Γ (some Φ) L (.forOf (some k) target iter body) Φ'} := do
+    (body : Stmt) (p : Path) : CheckM {r : Fl × Jumps // HasStmt Γ (some Φ) L (.forOf (some k) target iter body) r.1 r.2} := do
   let ⟨hk⟩ ← need (k = .let ∨ k = .const) p "'var' declarations are unsupported in typed code; use 'let' or 'const'"
   let decls ← patternDecls target (p ++ [1]) (k == .let)
   let ⟨h1⟩ ← need (decls.map (·.1) = target.names) p "internal: loop declaration names"
@@ -1000,16 +1006,16 @@ def checkForOf (Γ : Ctx) (Φ : Flow) (L : List String) (k : DeclKind) (target :
   let ⟨u, hu⟩ ← needSome s.iterElem (p ++ [2]) s!"type '{s}' is not an array or string"
   let ⟨Φ₀, _⟩ ← needSome (Fl.val t f) p "unreachable loop"
   let sm := (Stmt.forOf (some k) target iter body).summary
-  let attempt (Φh : Flow) : CheckM (Except Fl {Φ' // HasStmt Γ (some Φ) L (.forOf (some k) target iter body) Φ'}) := do
+  let attempt (Φh : Flow) : CheckM (Except Fl {r : Fl × Jumps // HasStmt Γ (some Φ) L (.forOf (some k) target iter body) r.1 r.2}) := do
     let ⟨Φb, hb⟩ ← bindPattern (Γ.extend decls) (some (Φh.declare target.names)) target u 0 (p ++ [1])
-    let ⟨Φe, he⟩ ← checkStmt ((Γ.extend decls).pushJump (.loop L)) Φb [] body (p ++ [3])
+    let ⟨⟨Φe, J⟩, he⟩ ← checkStmt ((Γ.extend decls).pushJump (.loop L)) Φb [] body (p ++ [3])
     if hle : Fl.le Γ (Fl.val t f) (some Φh) = true then
       if hinv : Fl.le Γ (Φe.map (·.drop target.names)) (some Φh) = true then
-        if hcont : (continuesLoop L body = true → Flow.le Γ (Φh.weaken Γ sm) Φh = true) then
-          return .ok ⟨_, .forOf hk h1 h2 h3 h4 hi hu hle hb he hinv hcont⟩
-    return .error (Φe.map (·.drop target.names))
+        if hcont : Fl.le Γ ((J.flow (isContinue L)).map (·.drop target.names)) (some Φh) = true then
+          return .ok ⟨(_, _), .forOf hk h1 h2 h3 h4 hi hu hle hb he hinv hcont⟩
+    return .error ((Fl.join Φe (J.flow (isContinue L))).map (·.drop target.names))
   let rec go (Φh : Flow) (ends : List Fl) : Nat →
-      CheckM {Φ' // HasStmt Γ (some Φ) L (.forOf (some k) target iter body) Φ'}
+      CheckM {r : Fl × Jumps // HasStmt Γ (some Φ) L (.forOf (some k) target iter body) r.1 r.2}
     | 0 => fail p "the loop's flow facts do not stabilize"
     | n + 1 => do
       match ← attempt Φh with
@@ -1020,29 +1026,29 @@ termination_by 8 * (sizeOf target + sizeOf iter + sizeOf body) + 5
 decreasing_by all_goals check_decreasing
 
 def checkCases (Γ : Ctx) (Φd : Flow) (d : Expr) (fall : Fl) : (cases : List (Option Expr × List Stmt)) →
-    Path → Nat → CheckM {Φ' // HasCases Γ Φd d fall cases Φ'}
-  | [], _, _ => pure ⟨fall, .nil⟩
+    Path → Nat → CheckM {r : Fl × Jumps // HasCases Γ Φd d fall cases r.1 r.2}
+  | [], _, _ => pure ⟨(fall, []), .nil⟩
   | (test, body) :: cs, p, i => do
-    let ⟨Φs, hs⟩ ← checkStmts Γ (Fl.join (clauseFlow Γ Φd d test) fall) body (p ++ [i, 1]) 0
-    let ⟨Φ', hc⟩ ← checkCases Γ Φd d Φs cs p (i + 1)
-    pure ⟨Φ', .cons hs hc⟩
+    let ⟨⟨Φs, _⟩, hs⟩ ← checkStmts Γ (Fl.join (clauseFlow Γ Φd d test) fall) body (p ++ [i, 1]) 0
+    let ⟨_, hc⟩ ← checkCases Γ Φd d Φs cs p (i + 1)
+    pure ⟨(_, _), .cons hs hc⟩
 termination_by cases => 8 * sizeOf cases + 3
 decreasing_by all_goals check_decreasing
 
 def checkHandler (Γ : Ctx) (Φ : Flow) : (h : Option (Option Pattern × List Stmt)) → Path →
-    CheckM {Φ' // HasHandler Γ Φ h Φ'}
-  | none, _ => pure ⟨none, .none⟩
+    CheckM {r : Fl × Jumps // HasHandler Γ Φ h r.1 r.2}
+  | none, _ => pure ⟨(none, []), .none⟩
   | some (none, body), p => do
-    let ⟨Φ', h⟩ ← checkScope Γ (some Φ) body (p ++ [1])
-    pure ⟨Φ', .noParam h⟩
+    let ⟨_, h⟩ ← checkScope Γ (some Φ) body (p ++ [1])
+    pure ⟨(_, _), .noParam h⟩
   | some (some q, body), p => do
     let decls := q.names.map fun x => (x, (⟨.unknown, true⟩ : VarTy))
     let ⟨h1⟩ ← need (decls.map (·.1) = q.names) p "internal: catch names"
     let ⟨h2⟩ ← need (decls.all (fun d => d.2.mutable && d.2.ty == .unknown) = true) p "internal: catch types"
     let ⟨h3⟩ ← need (Γ.fresh (decls.map (·.1)) = true) p (shadowError Γ (decls.map (·.1)))
     let ⟨Φ₁, hb⟩ ← bindPattern (Γ.extend decls) (some (Φ.declare q.names)) q .unknown 0 (p ++ [0])
-    let ⟨Φ', hs⟩ ← checkScope (Γ.extend decls) Φ₁ body (p ++ [1])
-    pure ⟨_, .param h1 h2 h3 hb hs⟩
+    let ⟨_, hs⟩ ← checkScope (Γ.extend decls) Φ₁ body (p ++ [1])
+    pure ⟨(_, _), .param h1 h2 h3 hb hs⟩
 termination_by h => 8 * sizeOf h + 3
 decreasing_by all_goals check_decreasing
 
@@ -1058,7 +1064,9 @@ def checkModule (m : Module) : CheckM {sig // HasModule m sig} := do
   let ⟨h4⟩ ← need (decls.all (moduleCtx.wf ·.2.ty) = true) [] "a declared type mentions type parameters"
   let Γ : Ctx := { moduleCtx.extend decls with closureWritten := (Stmt.summaries m.body).innerAssigned }
   let ⟨hf⟩ ← checkFunDecls Γ m.body [] 0
-  let ⟨_, hs⟩ ← checkStmts Γ _ m.body [] 0
+  let ⟨_, hs⟩ ← checkStmts Γ
+    (some ((Flow.declare {} ((lexicalNames m.body).map (·.1))).capture
+      (Stmt.summaries (m.body.filter (· matches .funDecl ..))).inner)) m.body [] 0
   let ⟨he⟩ ← need (m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true) [] "an export of an undeclared name"
   pure ⟨_, .mk h1 h2 h3 h4 rfl hf hs rfl he⟩
 

@@ -3,6 +3,7 @@ import { numberBits } from './serialize.mjs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { translateTyped } from './typed.ts';
 
 type Node = { tag: string; args: unknown[] };
 const n = (tag: string, ...args: unknown[]): Node => ({ tag, args });
@@ -14,8 +15,20 @@ const binary = new Map<string, string>(Object.entries({
   '<<': 'shl', '>>': 'sar', '>>>': 'shr', 'instanceof': 'instanceof', 'in': 'in',
 }));
 
-export function translate(file: string): { body: Node[]; exports: string[][] } {
+type Module = { body: Node[]; exports: string[][] };
+
+/** A translated module with what typed mode needs: the TypeScript node each syntax node comes
+from, and the program. */
+type Translation = { module: Module; origins: Map<Node, ts.Node>; checker: ts.TypeChecker; program: ts.Program; source: ts.SourceFile; file: string; fail: (node: ts.Node, message: string) => never };
+
+export function translate(file: string): Module {
+  return translateModule(file).module;
+}
+
+export function translateModule(file: string): Translation {
   file = resolve(file);
+  const origins = new Map<Node, ts.Node>();
+  const at = <T extends Node>(origin: ts.Node, node: T): T => { origins.set(node, origin); return node; };
   if (!/\.(ts|js)$/.test(file) || /\.d\.ts$/.test(file)) throw new Error(`${file}:1:1: expected a .ts or .js module`);
   const options: ts.CompilerOptions = { strict: true, noEmit: true, types: [], target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleDetection: ts.ModuleDetectionKind.Force };
   const program = ts.createProgram([file], { ...options, allowJs: file.endsWith('.js'), checkJs: false, noLib: file.endsWith('.js'), noResolve: file.endsWith('.js') });
@@ -60,6 +73,9 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
     return fail(node, 'unsupported property name');
   }
   function pattern(node: ts.Node): Node {
+    return at(node, patternNode(node));
+  }
+  function patternNode(node: ts.Node): Node {
     if (ts.isIdentifier(node)) return n('ident', id(node));
     if (ts.isArrayBindingPattern(node) || ts.isArrayLiteralExpression(node)) {
       const elems: (Node | null)[] = []; let rest: Node | null = null;
@@ -87,7 +103,7 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
           if (e.initializer) p = n('default', p, expr(e.initializer));
           props.push([key(k), p]);
         } else if (ts.isShorthandPropertyAssignment(e)) {
-          const p = n('ident', id(e.name));
+          const p = at(e.name, n('ident', id(e.name)));
           props.push([key(e.name), e.objectAssignmentInitializer ? n('default', p, expr(e.objectAssignmentInitializer)) : p]);
         } else if (ts.isPropertyAssignment(e)) props.push([key(e.name), pattern(e.initializer)]);
         else if (ts.isSpreadAssignment(e) && ts.isIdentifier(e.expression)) rest = id(e.expression);
@@ -100,6 +116,9 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
     return fail(node, 'unsupported binding pattern');
   }
   function func(node: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration): Node {
+    return at(node, funcNode(node));
+  }
+  function funcNode(node: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration): Node {
     modifiers(node);
     if ('asteriskToken' in node && node.asteriskToken) fail(node, 'generators are unsupported');
     if (!node.body) fail(node, 'a function must have a body');
@@ -126,6 +145,9 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
     return expr(node);
   }
   function expr(node: ts.Expression): Node {
+    return at(node, exprNode(node));
+  }
+  function exprNode(node: ts.Expression): Node {
     if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node)) return expr(node.expression);
     if ('questionDotToken' in node && node.questionDotToken) fail(node, 'optional chaining is unsupported');
     if (ts.isNumericLiteral(node)) return n('num', numberBits(Number(node.text)));
@@ -185,6 +207,9 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
     return nodes.flatMap(s => ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s) ? (modifiers(s), []) : ts.isExportDeclaration(s) ? [] : [stmt(s)]);
   }
   function stmt(s: ts.Statement): Node {
+    return at(s, stmtNode(s));
+  }
+  function stmtNode(s: ts.Statement): Node {
     modifiers(s);
     if (ts.isVariableStatement(s)) return n('decl', ...decl(s.declarationList));
     if (ts.isFunctionDeclaration(s)) {
@@ -232,13 +257,15 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
       } else if (!ts.isInterfaceDeclaration(s) && !ts.isTypeAliasDeclaration(s)) fail(s, 'unsupported export');
     }
   }
-  return { body: statements(source.statements), exports };
+  return { module: { body: statements(source.statements), exports }, origins, checker, program, source, file, fail };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    if (process.argv.length !== 3) throw new Error('usage: node ts2ast.ts FILE.ts|FILE.js');
-    console.log(JSON.stringify(translate(process.argv[2])));
+    const args = process.argv.slice(2);
+    if (args.length === 2 && args[0] === '--typed') console.log(JSON.stringify(translateTyped(args[1])));
+    else if (args.length === 1) console.log(JSON.stringify(translate(args[0])));
+    else throw new Error('usage: node ts2ast.ts [--typed] FILE.ts|FILE.js');
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e)); process.exitCode = 1;
   }

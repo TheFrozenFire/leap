@@ -113,6 +113,26 @@ def Fl.placeAfter : Fl → Ty → Place → Fl
   | none, _, _ => none
   | some Φ, t, p => some (p.after Φ t)
 
+/-- The facts at the `break` and `continue` statements that leave a statement. -/
+abbrev Jumps := List (JumpRef × Flow)
+
+/-- The facts at the jumps that satisfy `p`, joined. -/
+def Jumps.flow (J : Jumps) (p : JumpRef → Bool) : Fl :=
+  J.foldl (fun acc (j, Φ) => if p j then Fl.join acc (some Φ) else acc) none
+
+def Jumps.rest (J : Jumps) (p : JumpRef → Bool) : Jumps := J.filter (!p ·.1)
+
+def Jumps.mapFlows (J : Jumps) (g : Flow → Flow) : Jumps := J.map fun (j, Φ) => (j, g Φ)
+
+def isBreak : JumpRef → Bool := fun (b, l) => b && l.isNone
+
+/-- A `continue` of the loop with labels `L`. -/
+def isContinue (L : List String) : JumpRef → Bool := fun (b, l) => !b && (l.isNone || l.any L.contains)
+
+def isLoopJump (L : List String) (j : JumpRef) : Bool := isBreak j || isContinue L j
+
+def isBreakOf (l : String) : JumpRef → Bool := fun (b, l') => b && l' == some l
+
 /-- Whether a callee is a property reference, which passes its base as the receiver. -/
 def isPropRef : Expr → Bool
   | .member .. | .index .. => true
@@ -124,6 +144,9 @@ inductive HasType : Ctx → Fl → Expr → Ty → Fl → Fl → Prop
   | dead : HasType Γ none e .never none none
   | subsume : HasType Γ Φ e s t f → sub s τ = true → HasType Γ Φ e τ t f
   | num : Lit.ofNumber? n = some l → HasType Γ (some Φ) (.num n) (.lit l) (some Φ) (some Φ)
+  /-- A negated literal, such as `-1`, has a literal type. -/
+  | negLit : Lit.ofNumber? n.neg = some l →
+      HasType Γ (some Φ) (.unary .neg (.num n)) (.lit l) (some Φ) (some Φ)
   | nan : n.isNaN = true → HasType Γ (some Φ) (.num n) .number (some Φ) (some Φ)
   | str : HasType Γ (some Φ) (.str s) (.lit (.str s)) (some Φ) (some Φ)
   | bool : HasType Γ (some Φ) (.bool b) (.lit (.bool b)) (some Φ) (some Φ)
@@ -336,14 +359,14 @@ inductive HasFunction : Ctx → Function → Ty → Prop
         (Function.mk name params restPat body kind).summary.innerAssigned →
       BindsParams Γ' (some (entryFlow (pdecls.map (·.1)))) params ps Φp →
       BindsRest Γ' Φp restPat rest Φr →
-      HasScope Γ' Φr body Φend →
+      HasScope Γ' Φr body Φend J →
       (Φend.isSome → sub .undefined res = true) →
       HasFunction Γ (.mk name params restPat body kind) (.fn tps recv ps rest res)
 
 /-- A statement list in a new scope: its `let`, `const` and function declarations get types,
 the functions are typed, and the declarations are in their temporal dead zone until reached. -/
-inductive HasScope : Ctx → Fl → List Stmt → Fl → Prop
-  | dead : HasScope Γ none body none
+inductive HasScope : Ctx → Fl → List Stmt → Fl → Jumps → Prop
+  | dead : HasScope Γ none body none []
   | mk : decls.map (·.1) = (scopeNames body).map (·.1) →
       (decls.map (·.2.mutable)) = (scopeNames body).map (·.2) →
       Γ.fresh (decls.map (·.1)) = true → decls.all (Γ.wf ·.2.ty) = true →
@@ -351,111 +374,109 @@ inductive HasScope : Ctx → Fl → List Stmt → Fl → Prop
         HasFunction (Γ.extend decls) g vt.ty) →
       HasStmts (Γ.extend decls)
         (some ((Φ.declare ((lexicalNames body).map (·.1))).capture
-          (Stmt.summaries (body.filter (· matches .funDecl ..))).inner)) body Φend →
+          (Stmt.summaries (body.filter (· matches .funDecl ..))).inner)) body Φend J →
       HasScope Γ (some Φ) body (Φend.map (·.drop (decls.map (·.1))))
+        (J.mapFlows (·.drop (decls.map (·.1))))
 
-inductive HasStmts : Ctx → Fl → List Stmt → Fl → Prop
-  | nil : HasStmts Γ Φ [] Φ
-  | cons : HasStmt Γ Φ [] s Φ₁ → HasStmts Γ Φ₁ ss Φ' → HasStmts Γ Φ (s :: ss) Φ'
+inductive HasStmts : Ctx → Fl → List Stmt → Fl → Jumps → Prop
+  | nil : HasStmts Γ Φ [] Φ []
+  | cons : HasStmt Γ Φ [] s Φ₁ J₁ → HasStmts Γ Φ₁ ss Φ' J₂ → HasStmts Γ Φ (s :: ss) Φ' (J₁ ++ J₂)
 
-/-- A statement with the labels directly preceding it, and the facts after it completes
-normally. -/
-inductive HasStmt : Ctx → Fl → List String → Stmt → Fl → Prop
-  | dead : HasStmt Γ none L s none
-  | expr : HasType Γ (some Φ) e τ t f → HasStmt Γ (some Φ) L (.expr e) (Fl.val t f)
-  | decl : k = .let ∨ k = .const → HasDecls Γ (some Φ) k decls Φ' → HasStmt Γ (some Φ) L (.decl k decls) Φ'
-  | funDecl : HasStmt Γ (some Φ) L (.funDecl x f) (some Φ)
-  | empty : HasStmt Γ (some Φ) L .empty (some Φ)
-  | block : HasScope Γ (some Φ) body Φ' → HasStmt Γ (some Φ) L (.block body) Φ'
-  | ite : HasType Γ (some Φ) c τ t f → HasStmt Γ t [] s₁ Φ₁ → HasStmt Γ f [] s₂ Φ₂ →
-      HasStmt Γ (some Φ) L (.if c s₁ (some s₂)) (Fl.join Φ₁ Φ₂)
-  | ifThen : HasType Γ (some Φ) c τ t f → HasStmt Γ t [] s₁ Φ₁ →
-      HasStmt Γ (some Φ) L (.if c s₁ none) (Fl.join Φ₁ f)
-  /-- A loop with invariant facts `Φh` at the test. -/
+/-- A statement with the labels directly preceding it: the facts after it completes normally,
+and those at the `break` and `continue` statements that leave it. -/
+inductive HasStmt : Ctx → Fl → List String → Stmt → Fl → Jumps → Prop
+  | dead : HasStmt Γ none L s none []
+  | expr : HasType Γ (some Φ) e τ t f → HasStmt Γ (some Φ) L (.expr e) (Fl.val t f) []
+  | decl : k = .let ∨ k = .const → HasDecls Γ (some Φ) k decls Φ' →
+      HasStmt Γ (some Φ) L (.decl k decls) Φ' []
+  | funDecl : HasStmt Γ (some Φ) L (.funDecl x f) (some Φ) []
+  | empty : HasStmt Γ (some Φ) L .empty (some Φ) []
+  | block : HasScope Γ (some Φ) body Φ' J → HasStmt Γ (some Φ) L (.block body) Φ' J
+  | ite : HasType Γ (some Φ) c τ t f → HasStmt Γ t [] s₁ Φ₁ J₁ → HasStmt Γ f [] s₂ Φ₂ J₂ →
+      HasStmt Γ (some Φ) L (.if c s₁ (some s₂)) (Fl.join Φ₁ Φ₂) (J₁ ++ J₂)
+  | ifThen : HasType Γ (some Φ) c τ t f → HasStmt Γ t [] s₁ Φ₁ J₁ →
+      HasStmt Γ (some Φ) L (.if c s₁ none) (Fl.join Φ₁ f) J₁
+  /-- A loop with invariant facts `Φh` at the test, which the facts at the end of the body and
+  at its `continue` statements imply. -/
   | whileLoop : Flow.le Γ Φ Φh = true → HasType Γ (some Φh) c τ t f →
-      HasStmt (Γ.pushJump (.loop L)) t [] body Φe → Fl.le Γ Φe (some Φh) = true →
-      (continuesLoop L body = true → Flow.le Γ (Φh.weaken Γ (Stmt.while c body).summary) Φh = true) →
-      HasStmt Γ (some Φ) L (.while c body)
-        (Fl.join f (if breaksLoop body then some (Φh.weaken Γ (Stmt.while c body).summary) else none))
-  | doWhileLoop : Flow.le Γ Φ Φh = true → HasStmt (Γ.pushJump (.loop L)) (some Φh) [] body Φe →
-      HasType Γ (Fl.join Φe (if continuesLoop L body then some (Φh.weaken Γ (Stmt.doWhile body c).summary) else none))
-        c τ t f →
-      Fl.le Γ t (some Φh) = true →
-      HasStmt Γ (some Φ) L (.doWhile body c)
-        (Fl.join f (if breaksLoop body then some (Φh.weaken Γ (Stmt.doWhile body c).summary) else none))
-  | forLoop : HasFor Γ Φ L (.for none test update body) Φ' →
-      HasStmt Γ (some Φ) L (.for none test update body) Φ'
+      HasStmt (Γ.pushJump (.loop L)) t [] body Φe J → Fl.le Γ Φe (some Φh) = true →
+      Fl.le Γ (J.flow (isContinue L)) (some Φh) = true →
+      HasStmt Γ (some Φ) L (.while c body) (Fl.join f (J.flow isBreak)) (J.rest (isLoopJump L))
+  | doWhileLoop : Flow.le Γ Φ Φh = true → HasStmt (Γ.pushJump (.loop L)) (some Φh) [] body Φe J →
+      HasType Γ (Fl.join Φe (J.flow (isContinue L))) c τ t f → Fl.le Γ t (some Φh) = true →
+      HasStmt Γ (some Φ) L (.doWhile body c) (Fl.join f (J.flow isBreak)) (J.rest (isLoopJump L))
+  | forLoop : HasFor Γ Φ L (.for none test update body) Φ' J →
+      HasStmt Γ (some Φ) L (.for none test update body) Φ' J
   | forExpr : HasType Γ (some Φ) e τ t f → Fl.val t f = some Φ₀ →
-      HasFor Γ Φ₀ L (.for (some (.expr e)) test update body) Φ' →
-      HasStmt Γ (some Φ) L (.for (some (.expr e)) test update body) Φ'
+      HasFor Γ Φ₀ L (.for (some (.expr e)) test update body) Φ' J →
+      HasStmt Γ (some Φ) L (.for (some (.expr e)) test update body) Φ' J
   | forDecl : k = .let ∨ k = .const → decls.map (·.1) = declNames ds →
       decls.all (fun d => d.2.mutable == (k == .let)) = true → Γ.fresh (decls.map (·.1)) = true →
       decls.all (Γ.wf ·.2.ty) = true →
       HasDecls (Γ.extend decls) (some (Φ.declare (declNames ds))) k ds (some Φ₀) →
-      HasFor (Γ.extend decls) Φ₀ L (.for (some (.decl k ds)) test update body) Φ' →
-      HasStmt Γ (some Φ) L (.for (some (.decl k ds)) test update body) (Φ'.map (·.drop (declNames ds)))
+      HasFor (Γ.extend decls) Φ₀ L (.for (some (.decl k ds)) test update body) Φ' J →
+      HasStmt Γ (some Φ) L (.for (some (.decl k ds)) test update body)
+        (Φ'.map (·.drop (declNames ds))) (J.mapFlows (·.drop (declNames ds)))
   | forOf : k = .let ∨ k = .const → decls.map (·.1) = target.names →
       decls.all (fun d => d.2.mutable == (k == .let)) = true → Γ.fresh (decls.map (·.1)) = true →
       decls.all (Γ.wf ·.2.ty) = true →
       HasType Γ (some Φ) iter s t f → s.iterElem = some u → Fl.le Γ (Fl.val t f) (some Φh) = true →
       BindsPattern (Γ.extend decls) (some (Φh.declare target.names)) target u 0 Φb →
-      HasStmt ((Γ.extend decls).pushJump (.loop L)) Φb [] body Φe →
+      HasStmt ((Γ.extend decls).pushJump (.loop L)) Φb [] body Φe J →
       Fl.le Γ (Φe.map (·.drop target.names)) (some Φh) = true →
-      (continuesLoop L body = true →
-        Flow.le Γ (Φh.weaken Γ (Stmt.forOf (some k) target iter body).summary) Φh = true) →
+      Fl.le Γ ((J.flow (isContinue L)).map (·.drop target.names)) (some Φh) = true →
       HasStmt Γ (some Φ) L (.forOf (some k) target iter body)
-        (Fl.join (some Φh) (if breaksLoop body then
-          some (Φh.weaken Γ (Stmt.forOf (some k) target iter body).summary) else none))
+        (Fl.join (some Φh) ((J.flow isBreak).map (·.drop target.names)))
+        ((J.rest (isLoopJump L)).mapFlows (·.drop target.names))
   | ret : HasType Γ (some Φ) e s t f → sub s Γ.ret = true → Fl.callable (Fl.val t f) = true →
-      HasStmt Γ (some Φ) L (.return (some e)) none
+      HasStmt Γ (some Φ) L (.return (some e)) none []
   | retUndefined : sub .undefined Γ.ret = true → Φ.callable = true →
-      HasStmt Γ (some Φ) L (.return none) none
-  | brk : Γ.canBreak l = true → Φ.callable = true → HasStmt Γ (some Φ) L (.break l) none
-  | cont : Γ.canContinue l = true → Φ.callable = true → HasStmt Γ (some Φ) L (.continue l) none
+      HasStmt Γ (some Φ) L (.return none) none []
+  | brk : Γ.canBreak l = true → Φ.callable = true → HasStmt Γ (some Φ) L (.break l) none [((true, l), Φ)]
+  | cont : Γ.canContinue l = true → Φ.callable = true →
+      HasStmt Γ (some Φ) L (.continue l) none [((false, l), Φ)]
   | throw : HasType Γ (some Φ) e s t f → Fl.callable (Fl.val t f) = true →
-      HasStmt Γ (some Φ) L (.throw e) none
+      HasStmt Γ (some Φ) L (.throw e) none []
   /-- `try`: a handler starts from the facts that hold anywhere in the block, and a finalizer
-  from those that hold anywhere in the block and handler. -/
-  | tryCatch : HasScope Γ (some Φ) block Φb →
-      HasHandler Γ (Φ.weaken Γ (Stmt.summaries block)) handler Φh →
-      HasStmt Γ (some Φ) L (.try block handler none) (Fl.join Φb Φh)
-  | tryFinally : HasScope Γ (some Φ) block Φb →
-      HasHandler Γ (Φ.weaken Γ (Stmt.summaries block)) handler Φh →
-      HasScope Γ (some (Φ.weaken Γ (Stmt.summaries block ++ Stmt.handlerSummary handler))) fin Φf →
+  from those that hold anywhere in the block and handler; leaving through the finalizer weakens
+  facts by it. -/
+  | tryCatch : HasScope Γ (some Φ) block Φb Jb →
+      HasHandler Γ (Φ.weaken Γ (Stmt.summaries block)) handler Φh Jh →
+      HasStmt Γ (some Φ) L (.try block handler none) (Fl.join Φb Φh) (Jb ++ Jh)
+  | tryFinally : HasScope Γ (some Φ) block Φb Jb →
+      HasHandler Γ (Φ.weaken Γ (Stmt.summaries block)) handler Φh Jh →
+      HasScope Γ (some (Φ.weaken Γ (Stmt.summaries block ++ Stmt.handlerSummary handler))) fin Φf Jf →
       HasStmt Γ (some Φ) L (.try block handler (some fin))
-        (if Φf.isSome then (Fl.join Φb Φh).map (·.weaken Γ (Stmt.summaries fin)) else none)
-  | labeled : HasStmt (Γ.pushJump (.label l)) (some Φ) (L ++ [l]) s Φs →
-      HasStmt Γ (some Φ) L (.labeled l s)
-        (Fl.join Φs (if s.escapes.contains (true, some l) then some (Φ.weaken Γ s.summary) else none))
+        (bif Φf.isSome then (Fl.join Φb Φh).map (·.weaken Γ (Stmt.summaries fin)) else none)
+        ((bif Φf.isSome then (Jb ++ Jh).mapFlows (·.weaken Γ (Stmt.summaries fin)) else []) ++ Jf)
+  | labeled : HasStmt (Γ.pushJump (.label l)) (some Φ) (L ++ [l]) s Φs J →
+      HasStmt Γ (some Φ) L (.labeled l s) (Fl.join Φs (J.flow (isBreakOf l))) (J.rest (isBreakOf l))
   /-- `switch` with literal case tests and no declarations in its clauses. -/
   | switch : HasType Γ (some Φ) d δ t f → Fl.val t f = some Φd →
       cases.all (fun c => c.1.all (litExprTy · |>.isSome)) = true →
       scopeNames (cases.flatMap (·.2)) = [] → (cases.filter (·.1.isNone)).length ≤ 1 →
-      HasCases (Γ.pushJump .switch) Φd d none cases Φend →
+      HasCases (Γ.pushJump .switch) Φd d none cases Φend J →
       HasStmt Γ (some Φ) L (.switch d cases)
         (Fl.join Φend (Fl.join
-          (if cases.any (·.1.isNone) then none else noMatchFlow Γ Φd d (cases.map (·.1)))
-          (if (Stmt.escapesCases cases).contains (true, none) then
-            some (Φd.weaken Γ (Stmt.caseSummaries cases)) else none)))
+          (bif cases.any (·.1.isNone) then none else noMatchFlow Γ Φd d (cases.map (·.1)))
+          (J.flow isBreak)))
+        (J.rest isBreak)
 
 /-- The clauses of a switch, each entered by its test or by falling through from the previous
 clause. -/
-inductive HasCases : Ctx → Flow → Expr → Fl → List (Option Expr × List Stmt) → Fl → Prop
-  | nil : HasCases Γ Φd d fall [] fall
-  | cons : HasStmts Γ (Fl.join (clauseFlow Γ Φd d test) fall) body Φs → HasCases Γ Φd d Φs cs Φ' →
-      HasCases Γ Φd d fall ((test, body) :: cs) Φ'
+inductive HasCases : Ctx → Flow → Expr → Fl → List (Option Expr × List Stmt) → Fl → Jumps → Prop
+  | nil : HasCases Γ Φd d fall [] fall []
+  | cons : HasStmts Γ (Fl.join (clauseFlow Γ Φd d test) fall) body Φs J₁ →
+      HasCases Γ Φd d Φs cs Φ' J₂ → HasCases Γ Φd d fall ((test, body) :: cs) Φ' (J₁ ++ J₂)
 
 /-- The part of a `for` statement after its initialization, with invariant facts `Φh` at the
 test. -/
-inductive HasFor : Ctx → Flow → List String → Stmt → Fl → Prop
+inductive HasFor : Ctx → Flow → List String → Stmt → Fl → Jumps → Prop
   | mk : Flow.le Γ Φ Φh = true → HasTest Γ Φh test t f →
-      HasStmt (Γ.pushJump (.loop L)) t [] body Φe →
-      HasUpdate Γ (Fl.join Φe (if continuesLoop L body then
-        some (Φh.weaken Γ (Stmt.for init test update body).summary) else none)) update Φu →
+      HasStmt (Γ.pushJump (.loop L)) t [] body Φe J →
+      HasUpdate Γ (Fl.join Φe (J.flow (isContinue L))) update Φu →
       Fl.le Γ Φu (some Φh) = true →
-      HasFor Γ Φ L (.for init test update body)
-        (Fl.join f (if breaksLoop body then
-          some (Φh.weaken Γ (Stmt.for init test update body).summary) else none))
+      HasFor Γ Φ L (.for init test update body) (Fl.join f (J.flow isBreak)) (J.rest (isLoopJump L))
 
 /-- The test of a `for` statement; a missing test is true. -/
 inductive HasTest : Ctx → Flow → Option Expr → Fl → Fl → Prop
@@ -468,14 +489,14 @@ inductive HasUpdate : Ctx → Fl → Option Expr → Fl → Prop
   | some : HasType Γ Φ u τ t f → HasUpdate Γ Φ (some u) (Fl.val t f)
 
 /-- A `catch` clause: its parameter binds the thrown value, of type `unknown`. -/
-inductive HasHandler : Ctx → Flow → Option (Option Pattern × List Stmt) → Fl → Prop
-  | none : HasHandler Γ Φ none none
-  | noParam : HasScope Γ (some Φ) body Φ' → HasHandler Γ Φ (some (none, body)) Φ'
+inductive HasHandler : Ctx → Flow → Option (Option Pattern × List Stmt) → Fl → Jumps → Prop
+  | none : HasHandler Γ Φ none none []
+  | noParam : HasScope Γ (some Φ) body Φ' J → HasHandler Γ Φ (some (none, body)) Φ' J
   | param : decls.map (·.1) = p.names → decls.all (fun d => d.2.mutable && d.2.ty == .unknown) = true →
       Γ.fresh (decls.map (·.1)) = true →
       BindsPattern (Γ.extend decls) (some (Φ.declare p.names)) p .unknown 0 Φ₁ →
-      HasScope (Γ.extend decls) Φ₁ body Φ' →
-      HasHandler Γ Φ (some (some p, body)) (Φ'.map (·.drop p.names))
+      HasScope (Γ.extend decls) Φ₁ body Φ' J →
+      HasHandler Γ Φ (some (some p, body)) (Φ'.map (·.drop p.names)) (J.mapFlows (·.drop p.names))
 
 end
 
@@ -488,7 +509,7 @@ inductive HasModule : Module → List (String × Ty) → Prop
       Γ = { moduleCtx.extend decls with closureWritten := (Stmt.summaries m.body).innerAssigned } →
       (∀ x g vt, Stmt.funDecl x g ∈ m.body → Γ.lookup x = some vt → HasFunction Γ g vt.ty) →
       HasStmts Γ (some ((Flow.declare {} ((lexicalNames m.body).map (·.1))).capture
-          (Stmt.summaries (m.body.filter (· matches .funDecl ..))).inner)) m.body Φend →
+          (Stmt.summaries (m.body.filter (· matches .funDecl ..))).inner)) m.body Φend J →
       sig = m.exports.map (fun (e, l) => (e, ((decls.lookup l).map (·.ty)).getD .never)) →
       m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true →
       HasModule m sig
