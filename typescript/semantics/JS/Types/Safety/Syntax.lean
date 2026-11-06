@@ -32,7 +32,7 @@ def Expr.inFragment : Expr → Bool
   | .unary _ e | .member e _ => e.inFragment
   | .binary _ a b | .logical _ a b | .seq a b | .index a b => a.inFragment && b.inFragment
   | .cond a b c => a.inFragment && b.inFragment && c.inFragment
-  | .assign _ (.ident _) v => v.inFragment && v.unnamed
+  | .assign _ (.ident _) v => v.inFragment
   | .assign none (.member o _) v => o.inFragment && v.inFragment
   | .assign none (.index o k) v => o.inFragment && k.inFragment && v.inFragment
   | .update _ _ (.ident _) => true
@@ -49,11 +49,10 @@ def ArrayElem.exprsInFragment : List ArrayElem → Bool
   | .expr e :: es => e.inFragment && ArrayElem.exprsInFragment es
   | _ :: _ => false
 
-/-- Properties of the fragment: literal keys initialized by expressions of the fragment that are
-not anonymous functions. -/
+/-- Properties of the fragment: literal keys initialized by expressions of the fragment. -/
 def PropDef.initsInFragment : List PropDef → Bool
   | [] => true
-  | .init (.lit _) e :: ps => e.inFragment && e.unnamed && PropDef.initsInFragment ps
+  | .init (.lit _) e :: ps => e.inFragment && PropDef.initsInFragment ps
   | _ :: _ => false
 
 /-- A function of the fragment: an ordinary or arrow function with named parameters and no rest
@@ -76,12 +75,11 @@ def Stmt.inFragment : Stmt → Bool
   | .funDecl _ (.mk n ps r b .normal) => Function.inFragment (.mk n ps r b .normal)
   | _ => false
 
-/-- Declarators of the fragment: names, initialized by expressions of the fragment that are not
-anonymous functions. -/
+/-- Declarators of the fragment: names, initialized by expressions of the fragment. -/
 def Stmt.declsInFragment : List (Pattern × Option Expr) → Bool
   | [] => true
   | (p, none) :: ds => p.isIdent && Stmt.declsInFragment ds
-  | (p, some e) :: ds => p.isIdent && e.inFragment && e.unnamed && Stmt.declsInFragment ds
+  | (p, some e) :: ds => p.isIdent && e.inFragment && Stmt.declsInFragment ds
 
 def Stmt.listInFragment : List Stmt → Bool
   | [] => true

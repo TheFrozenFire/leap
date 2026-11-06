@@ -35,7 +35,7 @@ theorem lexicalNames_single_nil {st : Stmt} (h : st.inFragment = true) (hd : ∀
 
 theorem declsInFragment_cons {p : Pattern} {e : Option Expr} {ds : List (Pattern × Option Expr)}
     (h : Stmt.declsInFragment ((p, e) :: ds) = true) :
-    p.isIdent = true ∧ (∀ e', e = some e' → e'.inFragment = true ∧ e'.unnamed = true) ∧
+    p.isIdent = true ∧ (∀ e', e = some e' → e'.inFragment = true) ∧
       Stmt.declsInFragment ds = true := by
   cases e with
   | none =>
@@ -43,7 +43,7 @@ theorem declsInFragment_cons {p : Pattern} {e : Option Expr} {ds : List (Pattern
     exact ⟨h.1, fun _ h' => (by cases h'), h.2⟩
   | some e =>
     simp only [Stmt.declsInFragment, Bool.and_eq_true] at h
-    exact ⟨h.1.1.1, fun _ h' => (by cases h'; exact ⟨h.1.1.2, h.1.2⟩), h.2⟩
+    exact ⟨h.1.1, fun _ h' => (by cases h'; exact h.1.2), h.2⟩
 
 theorem declsInFragment_declFO : ∀ {ds : List (Pattern × Option Expr)},
     Stmt.declsInFragment ds = true → ∀ d ∈ ds, DeclFO d

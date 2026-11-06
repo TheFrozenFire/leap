@@ -36,7 +36,7 @@ theorem ArrayElem.exprsInFragment_mem {args : List ArrayElem} (h : ArrayElem.exp
 
 theorem PropDef.initsInFragment_parts {props : List PropDef} (h : PropDef.initsInFragment props = true) :
     ∃ parts : List (JSString × Expr), props = parts.map (fun ke => .init (.lit ke.1) ke.2) ∧
-      ∀ ke ∈ parts, FragmentExpr ke.2 ∧ ke.2.unnamed = true := by
+      ∀ ke ∈ parts, FragmentExpr ke.2 := by
   induction props with
   | nil => exact ⟨[], rfl, fun _ h => by cases h⟩
   | cons p ps ih =>
@@ -46,7 +46,7 @@ theorem PropDef.initsInFragment_parts {props : List PropDef} (h : PropDef.initsI
       obtain ⟨parts, rfl, hparts⟩ := ih h.2
       refine ⟨(k, e) :: parts, rfl, fun ke hke => ?_⟩
       rcases List.mem_cons.mp hke with rfl | hke
-      · exact ⟨h.1.1, h.1.2⟩
+      · exact h.1
       · exact hparts ke hke
     | .init (.computed _) _, h | .spread _, h | .method .., h => simp [PropDef.initsInFragment] at h
 
@@ -57,6 +57,34 @@ theorem HasPlace.ident_inv {Γ : Ctx} {Φ : Flow} {x : String} {pl : Place} {r w
       w = vt.ty ∧ Φ₁ = some Φ := by
   cases h with
   | var hx hm _ hr => exact ⟨_, hx, hm, hr, rfl, rfl, rfl⟩
+
+/-- Expressions of the fragment are safe when evaluated with a name: an anonymous function gets
+the name, and anything else evaluates as itself. -/
+theorem namedSafe {k : Nat} (ih : ExprSafe FragmentExpr k) : NamedSafe FragmentExpr k := by
+  intro Γ σ Φ e τ Φt Φf W s env name hfo hd hc ht
+  by_cases hun : e.unnamed = true
+  · rw [evalNamed_unnamed hun]
+    exact ih hfo hd hc ht
+  · obtain ⟨nm, ps, r, b, kd, rfl⟩ : ∃ nm ps r b kd, e = .function (.mk nm ps r b kd) := by
+      cases e <;> simp_all [Expr.unnamed, FragmentExpr, Expr.inFragment]
+      rename_i f
+      rcases f with ⟨nm, ps, r, b, kd⟩
+      exact ⟨_, _, _, _, _, rfl⟩
+    cases nm with
+    | some _ => simp [Expr.unnamed] at hun
+    | none =>
+      obtain ⟨F, hwF, hf, hsub, rfl, rfl⟩ := hd.function_inv _ rfl Φ rfl
+      have heval : evalNamed (k + 1) env (.function (.mk none ps r b kd)) name =
+          makeClosure (.mk none ps r b kd) env name := by
+        simp only [evalNamed]
+      rw [heval]
+      simp only [FragmentExpr, Expr.inFragment] at hfo
+      simp only [Expr.summary] at hc ⊢
+      refine (makeClosure_out ht hfo hf hwF hc).mono (fun _ h => h) (fun h => h) (fun _ h => h)
+        (fun W' v s' _ ⟨hv, hty, hfl⟩ => ⟨hv, hty.of_subtype (sub_subst σ _ _ hsub), ?_⟩)
+      simp only [ite_self]
+      exact FlowOK.congr hfl rfl rfl
+
 
 set_option maxHeartbeats 8000000 in
 /-- The induction step for expressions: safety at fuel `k + 1` from safety at every smaller fuel and
@@ -164,8 +192,8 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
         rw [run_bind, run_throw]; trivial
       | succ k =>
         have ihk' : ExprSafe FragmentExpr k := ih k (Nat.le_succ k)
-        simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
-        exact safe_assign_var ihk' hx hmut hfo.1 hfo.2 hdv hsub hc ht
+        simp only [FragmentExpr, Expr.inFragment] at hfo
+        exact safe_assign_var (namedSafe ihk') hx hmut hfo hdv hsub hc ht
     | member o name =>
       cases hpl with
       | prop hdo hw _ =>
@@ -200,8 +228,8 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
         simp only [evalExpr, evalRef]
         rw [run_bind, run_throw]; trivial
       | succ k =>
-        simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
-        exact safe_assignOp_var ihk hx hmut hr hfo.1 hdv hop hsub hc ht
+        simp only [FragmentExpr, Expr.inFragment] at hfo
+        exact safe_assignOp_var ihk hx hmut hr hfo hdv hop hsub hc ht
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case update =>
     intro Γ Φ target pl r w Φ₁ n incr pre hpl hr hn hsub _ _ Φ₀ σ W st env hΦ hfo hc ht
@@ -234,7 +262,7 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
     cases hΦ
     simp only [FragmentExpr, Expr.inFragment] at hfo
     obtain ⟨parts, rfl, hparts⟩ := PropDef.initsInFragment_parts hfo
-    exact safe_object_lit (fun j' hj => ih j' (by omega)) hparts hprops hso hc ht
+    exact safe_object_lit (fun j' hj => namedSafe (ih j' (by omega))) hparts hprops hso hc ht
   case tuple =>
     intro elems Γ Φ ts Φ' hde _ _ Φ₀ σ W st env hΦ hfo hc ht
     cases hΦ

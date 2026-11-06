@@ -135,11 +135,11 @@ section parts
 
 variable {Γ : Ctx} {σ : List (String × Ty)} {W : StoreTy} {st : State} {env : EnvLoc}
 
-theorem parts_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → ExprSafe P j') {l : Loc}
+theorem parts_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → NamedSafe P j') {l : Loc}
     {sm : Summary} {Φ₀ : Flow} {Φ' : Fl} (ht₀ : Typed W st env Γ σ Φ₀) (hl : st.objs.size ≤ l) :
     ∀ (parts : List (JSString × Expr)) (present : List (String × Ty))
       (dl : List (String × Ty × Value)) (Φ₁ : Flow) (W₁ : StoreTy) (s₁ : State),
-    (∀ ke ∈ parts, P ke.2 ∧ ke.2.unnamed = true) →
+    (∀ ke ∈ parts, P ke.2) →
     HasProps Γ (some Φ₁) (parts.map fun ke => .init (.lit ke.1) ke.2) present Φ' →
     (dl.map (·.1) ++ present.map (·.1)).Nodup →
     Γ.Covers (PropDef.summaries (parts.map fun ke => .init (.lit ke.1) ke.2)) →
@@ -157,7 +157,7 @@ theorem parts_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → ExprSaf
     simp only [Logic.recordParts, run_pure]
     exact ⟨W₁, hst, dl, by simp, hw, ho, hok, ht.flow⟩
   | (key, e) :: rest, present, dl, Φ₁, W₁, s₁, hP, hd, hnd, hc, ha, hca, hst, ht, hw, ho, hok => by
-    obtain ⟨hPe, hun⟩ := hP (key, e) (by simp)
+    have hPe := hP (key, e) (by simp)
     simp only [List.map_cons] at hd hc ha hca
     cases hd with
     | init hkn hne hde hrest =>
@@ -167,13 +167,13 @@ theorem parts_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → ExprSaf
         simp only [evalPropName]
         rw [run_bind, run_throw]; trivial
       | succ j =>
-        simp only [evalPropName, pure_bind, functionName, evalNamed_unnamed hun]
+        simp only [evalPropName, pure_bind, functionName]
         simp only [PropDef.summaries, PropName.summary] at hc ha hca
         rename_i n s t f present'
         have hkey : (PropertyKey.string key) = .ofString n := by
           rw [keyName_eq hkn]; rfl
         rw [hkey]
-        refine Out.after ht₀.store ht₀.env hst (ih j (by omega) hPe hde hc.left.right ht)
+        refine Out.after ht₀.store ht₀.env hst (ih j (by omega) key hPe hde hc.left.right ht)
           (fun x hx => ha x (by simp [hx])) (fun h => hca (by simp [h]))
           (fun W₂ v s₂ hstW hst₂ ⟨hvv, hvt, hvf⟩ => ?_)
         obtain ⟨Φ₂, heq, hf₂⟩ := (hvf.val hst₂.ok).some_of
@@ -244,8 +244,8 @@ theorem parts_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → ExprSaf
         exact ⟨dl', by rw [hdl']; simp, hrest'⟩
 
 /-- An object literal of initialized properties evaluates to a new record of its object type. -/
-theorem safe_object_lit {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → ExprSafe P j') {Φ : Flow}
-    {parts : List (JSString × Expr)} (hP : ∀ ke ∈ parts, P ke.2 ∧ ke.2.unnamed = true)
+theorem safe_object_lit {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → NamedSafe P j') {Φ : Flow}
+    {parts : List (JSString × Expr)} (hP : ∀ ke ∈ parts, P ke.2)
     {present : List (String × Ty)} {fs : List Field} {Φ' : Fl}
     (hd : HasProps Γ (some Φ) (parts.map fun ke => .init (.lit ke.1) ke.2) present Φ')
     (hso : storageOK present fs = true)

@@ -107,9 +107,9 @@ theorem bindPattern_ident {k : Nat} {x : String} {v : Value} :
     bindPattern (k + 1) env .init (.ident x) v = initializeBinding env x v := by
   simp only [bindPattern]
 
-/-- A declaration of the first-order fragment: a name, with a first-order initializer. -/
+/-- A declaration of the fragment: a name, with an initializer of the fragment. -/
 def DeclFO (d : Pattern × Option Expr) : Prop :=
-  ∃ x, d.1 = .ident x ∧ ∀ e, d.2 = some e → e.inFragment = true ∧ e.unnamed = true
+  ∃ x, d.1 = .ident x ∧ ∀ e, d.2 = some e → e.inFragment = true
 
 theorem declSummaries_cons (p : Pattern) (e : Option Expr) (ds : List (Pattern × Option Expr)) :
     Stmt.declSummaries ((p, e) :: ds) = p.summary ++ Expr.optSummary e ++ Stmt.declSummaries ds := by
@@ -166,13 +166,12 @@ theorem safe_decls {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) {kind 
           simp only [evalDecls, hmode, evalNamed]
           simp only [run_bind, run_throw]; trivial
         | succ n =>
-          have hfoe : e.inFragment = true := (he e rfl).1
-          simp only [evalDecls, hmode, Pattern.name, evalNamed_unnamed (he e rfl).2,
-            bindPattern_ident]
-          have ihn : ExprSafe FragmentExpr n := ihe n (by omega)
+          have hfoe : e.inFragment = true := he e rfl
+          simp only [evalDecls, hmode, Pattern.name, bindPattern_ident]
+          have ihn : NamedSafe FragmentExpr n := namedSafe (ihe n (by omega))
           have hce : Γ.Covers e.summary := by simpa [Expr.optSummary] using hc.left.right
           refine (Out.bind (sm₂ := {} ++ Stmt.declSummaries ds) ht.store ht.env
-            ((ihn hfoe hde hce ht).mono (fun _ h => h) (fun h => h) (fun _ h => by simp at h)
+            ((ihn _ hfoe hde hce ht).mono (fun _ h => h) (fun h => h) (fun _ h => by simp at h)
               (fun _ _ _ _ h => h)) (fun W₁ v s₁ hst ⟨hvv, hty, hf⟩ => ?_)).mono ?_ ?_
             (fun _ h => h) (fun _ _ _ _ h => h)
           · obtain ⟨Φv, heq, hfv⟩ := (hf.val hst.ok).some_of

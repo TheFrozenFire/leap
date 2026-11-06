@@ -136,21 +136,20 @@ theorem setBinding_then {x : String} {vt : VarTy} {v : Value} {tnew : Ty} {res :
     (fun W' _ s' hst hf => Out.pure hst.ok (hR W' s' hst hf))
   exact h.mono (by simp) (by simp [assignsTo]) (fun _ h => h) (fun _ _ _ _ h => h)
 
-theorem safe_assign_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P k) {x : String} {vt : VarTy}
+theorem safe_assign_var {k : Nat} {P : Expr → Prop} (ih : NamedSafe P k) {x : String} {vt : VarTy}
     {v : Expr} {sv : Ty} {t f : Fl} (hx : Γ.lookup x = some vt) (hmut : vt.mutable = true)
-    (hPv : P v) (hun : v.unnamed = true) (hdv : HasType Γ (some Φ) v sv t f)
+    (hPv : P v) (hdv : HasType Γ (some Φ) v sv t f)
     (hsub : sub sv vt.ty = true) (hc : Γ.Covers (Expr.assign none (.ident x) v).summary)
     (ht : Typed W s env Γ σ Φ) :
     Out W s env (Expr.assign none (.ident x) v).summary []
       (ExprR env Γ σ sv (Fl.placeAfter (Fl.val t f) sv (.var x)) (Fl.placeAfter (Fl.val t f) sv (.var x)))
       (run (evalExpr (k + 2) env (.assign none (.ident x) v)) s) := by
-  simp only [evalExpr, Expr.isPattern, Bool.false_eq_true, ↓reduceIte, evalRef_ident,
-    evalNamed_unnamed hun]
+  simp only [evalExpr, Expr.isPattern, Bool.false_eq_true, ↓reduceIte, evalRef_ident]
   simp only [Expr.summary, Expr.targetSummary] at hc ⊢
   rw [Logic.run_bind, run_pure]
   dsimp only
   simp only [putRef_binding]
-  refine Out.bind_into (sm₂ := assignsTo x) ht.store ht.env (ih hPv hdv hc.right ht)
+  refine Out.bind_into (sm₂ := assignsTo x) ht.store ht.env (ih (JSString.ofString x) hPv hdv hc.right ht)
     (fun W₁ val s₁ hst ⟨hvv, hty, hf⟩ => ?_)
     (fun y hy => by
       simp only [assignsTo, Summary.append_assigned, List.mem_append, List.mem_singleton] at hy ⊢

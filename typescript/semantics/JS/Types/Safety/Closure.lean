@@ -363,3 +363,29 @@ theorem Step.alloc_storage {W : StoreTy} {s : State} {o : Obj} {d : ObjTy} {env 
   closures := (ClosuresFrom.push s o hk).fragment
 
 end JS.Types
+
+namespace JS.Types
+
+/-- A function literal has the type of its function, up to subtyping. -/
+theorem HasType.function_inv {Γ : Ctx} {Φ : Fl} {e : Expr} {τ : Ty} {t f : Fl}
+    (hd : HasType Γ Φ e τ t f) : ∀ g, e = .function g → ∀ Φ₀, Φ = some Φ₀ →
+      ∃ F, Γ.wf F = true ∧ HasFunction (Γ.withSelf g F) g F ∧ sub F τ = true ∧
+        t = some (Φ₀.capture g.summary.closure.inner) ∧ f = t := by
+  has_type_rec (fun Γ Φ e τ t f _ => ∀ g, e = .function g → ∀ Φ₀, Φ = some Φ₀ →
+      ∃ F, Γ.wf F = true ∧ HasFunction (Γ.withSelf g F) g F ∧ sub F τ = true ∧
+        t = some (Φ₀.capture g.summary.closure.inner) ∧ f = t) using hd
+  case dead => intro _ _ _ _ _ hΦ; cases hΦ
+  case subsume =>
+    intro _ _ _ s _ _ _ _ hsub ih g he Φ₀ hΦ
+    obtain ⟨F, hwF, hf, hF, ht, hft⟩ := ih g he Φ₀ hΦ
+    exact ⟨F, hwF, hf, sub_trans _ _ _ hF hsub, ht, hft⟩
+  case function =>
+    intro _ _ _ _ _ _ hwF hf _ g he Φ₀ hΦ
+    cases he; cases hΦ
+    exact ⟨_, hwF, hf, sub_refl _, rfl, rfl⟩
+  all_goals intros
+  all_goals first
+    | exact True.intro
+    | (rename_i he _ _; cases he)
+
+end JS.Types

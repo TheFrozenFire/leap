@@ -42,6 +42,13 @@ def ExprSafe (P : Expr → Prop) (k : Nat) : Prop :=
   ∀ {Γ σ Φ e τ Φt Φf W s env}, P e → HasType Γ (some Φ) e τ Φt Φf → Γ.Covers e.summary →
     Typed W s env Γ σ Φ → Out W s env e.summary [] (ExprR env Γ σ τ Φt Φf) (run (evalExpr k env e) s)
 
+/-- Typed expressions satisfying `P` are safe with fuel `k + 1` when evaluated with a name for an
+anonymous function they may be. -/
+def NamedSafe (P : Expr → Prop) (k : Nat) : Prop :=
+  ∀ {Γ σ Φ e τ Φt Φf W s env} (name : JSString), P e → HasType Γ (some Φ) e τ Φt Φf →
+    Γ.Covers e.summary → Typed W s env Γ σ Φ →
+    Out W s env e.summary [] (ExprR env Γ σ τ Φt Φf) (run (evalNamed (k + 1) env e name) s)
+
 theorem Ctx.Covers.left {Γ : Ctx} {a b : Summary} (h : Γ.Covers (a ++ b)) : Γ.Covers a :=
   fun y hy => h y (List.mem_append_left _ hy)
 
