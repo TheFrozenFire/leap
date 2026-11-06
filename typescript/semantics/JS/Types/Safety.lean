@@ -16,6 +16,8 @@ import JS.Types.Safety.Instantiate
 import JS.Types.Safety.NamedFunction
 import JS.Types.Safety.Try
 import JS.Types.Safety.ArrayIter
+import JS.Types.Safety.StringIter
+import JS.Types.Safety.Spread
 import JS.Types.Safety.Body
 import JS.Types.Safety.Stmt
 import JS.Types.Safety.Decls

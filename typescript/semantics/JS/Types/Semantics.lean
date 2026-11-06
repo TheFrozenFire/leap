@@ -301,7 +301,7 @@ def BuiltinOK (name : String) (F : Ty) : Prop :=
 functions typed code reaches through the global bindings. -/
 def libraryObjects (s : State) : List Loc :=
   [s.intrinsics.objectPrototype, s.intrinsics.arrayPrototype, s.intrinsics.stringPrototype,
-    s.intrinsics.arrayIteratorPrototype, s.intrinsics.iteratorPrototype]
+    s.intrinsics.arrayIteratorPrototype, s.intrinsics.iteratorPrototype, s.intrinsics.stringIteratorPrototype]
 
 /-- A prototype holds the built-in function `builtin` under a key, which is not unmodelled; the
 store typing does not make it storage. -/
@@ -326,8 +326,9 @@ typed code can reach satisfy their contracts, the array and string methods the l
 for every element type; the prototypes of arrays and strings end in `Object.prototype`, have no
 numeric keys, and are not storage typed code may write; the prototypes of functions and of the
 errors the interpreter throws, and the functions `arguments` objects hold, exist;
-`Object.prototype` has no property, modelled or not, outside the reserved names; and arrays
-iterate with the built-in array iterator, whose prototypes have no `return` method. -/
+`Object.prototype` has no property, modelled or not, outside the reserved names; and arrays and
+strings iterate with the built-in array and string iterators, whose prototypes have no `return`
+method. -/
 def LibraryOK (W : StoreTy) (s : State) : Prop :=
   W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty)) ∧ W.shared s.globalEnv = [] ∧
   (∀ x vt, globals.lookup x = some vt → ∃ b, BindingAt s s.globalEnv x s.globalEnv b ∧
@@ -354,7 +355,11 @@ def LibraryOK (W : StoreTy) (s : State) : Prop :=
     (∃ o, s.obj? s.intrinsics.arrayIteratorPrototype = some o ∧
       o.proto = some s.intrinsics.iteratorPrototype ∧ Logic.Lacks o (.ofString "return")) ∧
     (∃ o, s.obj? s.intrinsics.iteratorPrototype = some o ∧
-      o.proto = some s.intrinsics.objectPrototype ∧ Logic.Lacks o (.ofString "return")))
+      o.proto = some s.intrinsics.objectPrototype ∧ Logic.Lacks o (.ofString "return")) ∧
+    MethodAtKey W s s.intrinsics.stringPrototype (.ofWellKnown .iterator) "String.prototype[@@iterator]" ∧
+    MethodAt W s s.intrinsics.stringIteratorPrototype "next" "%StringIteratorPrototype%.next" ∧
+    (∃ o, s.obj? s.intrinsics.stringIteratorPrototype = some o ∧
+      o.proto = some s.intrinsics.iteratorPrototype ∧ Logic.Lacks o (.ofString "return")))
 
 /-- A function object behaves as its type says when called through the interpreter, for every
 valid argument and receiver of the parameter types and closed type arguments, in every later

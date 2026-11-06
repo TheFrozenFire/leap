@@ -37,7 +37,7 @@ theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summ
     {inits : List String} (h : LibraryOK W s) (hst : Step W s W' s' env sm inits) :
     LibraryOK W' s' := by
   obtain ⟨hgt, hgs, hgb, hbuiltin, harr, hstr, hobj, harrp, hstrp, hstorage, hprotos, hres,
-    hvalues, hnext, haip, hip⟩ := h
+    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip⟩ := h
   have hp := hst.preserves
   have hi := hp.intrinsics
   have hg := hp.globalEnv
@@ -47,7 +47,7 @@ theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summ
     · rw [hstorage l hl d hd] at hs; cases hs
     · exact ho'
   have hlib : libraryObjects s' = libraryObjects s := by simp [libraryObjects, hi]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [hg]; exact (hst.ext.2 _ _ hgt).1
   · rw [hg, (hst.ext.2 _ _ hgt).2]; exact hgs
   · intro x vt hx
@@ -93,12 +93,14 @@ theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summ
       obtain ⟨os, hos, _⟩ := hstrp
       obtain ⟨oi, hoi, _⟩ := haip
       obtain ⟨oj, hoj, _⟩ := hip
-      rcases hl with rfl | rfl | rfl | rfl | rfl
+      obtain ⟨osi, hosi, _⟩ := hsip
+      rcases hl with rfl | rfl | rfl | rfl | rfl | rfl
       · exact absurd (obj?_lt ho) (Nat.not_lt.mpr hge)
       · exact absurd (obj?_lt hoa) (Nat.not_lt.mpr hge)
       · exact absurd (obj?_lt hos) (Nat.not_lt.mpr hge)
       · exact absurd (obj?_lt hoi) (Nat.not_lt.mpr hge)
       · exact absurd (obj?_lt hoj) (Nat.not_lt.mpr hge)
+      · exact absurd (obj?_lt hosi) (Nat.not_lt.mpr hge)
     | some d₀ =>
       have hd' := hst.ext.1 l d₀ hw
       rw [hd] at hd'
@@ -117,6 +119,14 @@ theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summ
   · obtain ⟨o, ho, hp', hn⟩ := haip
     exact ⟨o, by rw [hi]; exact unchanged _ (by simp [libraryObjects]) o ho, by rw [hi]; exact hp', hn⟩
   · obtain ⟨o, ho, hp', hn⟩ := hip
+    exact ⟨o, by rw [hi]; exact unchanged _ (by simp [libraryObjects]) o ho, by rw [hi]; exact hp', hn⟩
+  · rw [hi]
+    exact MethodAtKey.step hsvalues hp hst.ext (fun l d h h' => (hst.newObjs l d h h').1)
+      (hstorage _ (by simp [libraryObjects]))
+  · rw [hi]
+    exact MethodAtKey.step hsnext hp hst.ext (fun l d h h' => (hst.newObjs l d h h').1)
+      (hstorage _ (by simp [libraryObjects]))
+  · obtain ⟨o, ho, hp', hn⟩ := hsip
     exact ⟨o, by rw [hi]; exact unchanged _ (by simp [libraryObjects]) o ho, by rw [hi]; exact hp', hn⟩
 
 end JS.Types

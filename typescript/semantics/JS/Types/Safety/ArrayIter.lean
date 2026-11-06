@@ -177,7 +177,7 @@ theorem run_iteratorClose_array (hcells : Logic.CellsWF s) (hl : LibraryOK W s) 
     (hit : s.obj? it = some { kind := .generator .arrayIterator g, proto := some s.intrinsics.arrayIteratorPrototype })
     (nm : Value) (k : Nat) : run (iteratorClose (callFunction k) ⟨it, nm⟩) s = (.ok ⟨⟩, s) := by
   obtain ⟨ao, hao, haop, haor⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  obtain ⟨io, hio, hiop, hior⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  obtain ⟨io, hio, hiop, hior⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   obtain ⟨oo, hoo, hoop, _⟩ := hl.2.2.2.2.2.2.1
   obtain ⟨oo', hoo', hres⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.1
   rw [hoo] at hoo'
@@ -192,27 +192,38 @@ theorem run_iteratorClose_array (hcells : Logic.CellsWF s) (hl : LibraryOK W s) 
   simp [iteratorClose, getMethod, getV, getPropOf, objGet, run_bind, Logic.run_findProperty hf',
     propertyValue]
 
-/-- A state that differs from `s` only in the iterator object `it` and in new objects. -/
+/-- A state that differs from `s` only in the iterator object `it` and in new objects, none of
+them a closure. -/
 structure IterOnly (s s' : State) (it : Loc) : Prop where
   envs : s'.envs = s.envs
   intrinsics : s'.intrinsics = s.intrinsics
   globalEnv : s'.globalEnv = s.globalEnv
   size : s.objs.size ≤ s'.objs.size
   objs : ∀ l, l < s.objs.size → l ≠ it → s'.obj? l = s.obj? l
+  closures : ClosuresFrom s s'
 
 theorem IterOnly.refl (s : State) (it : Loc) : IterOnly s s it :=
-  ⟨rfl, rfl, rfl, Nat.le_refl _, fun _ _ _ => rfl⟩
+  ⟨rfl, rfl, rfl, Nat.le_refl _, fun _ _ _ => rfl, fun _ o _ h hk => ⟨o, h, hk⟩⟩
 
 theorem IterOnly.trans {s₁ s₂ s₃ : State} {it : Loc} (h₁ : IterOnly s₁ s₂ it) (h₂ : IterOnly s₂ s₃ it) :
     IterOnly s₁ s₃ it :=
   ⟨h₂.envs.trans h₁.envs, h₂.intrinsics.trans h₁.intrinsics, h₂.globalEnv.trans h₁.globalEnv,
-    Nat.le_trans h₁.size h₂.size, fun l hl hne => (h₂.objs l (Nat.lt_of_lt_of_le hl h₁.size) hne).trans (h₁.objs l hl hne)⟩
+    Nat.le_trans h₁.size h₂.size, fun l hl hne => (h₂.objs l (Nat.lt_of_lt_of_le hl h₁.size) hne).trans (h₁.objs l hl hne),
+    fun l o c h hk => by
+      obtain ⟨o', h', hk'⟩ := h₂.closures l o c h hk
+      exact h₁.closures l o' c h' hk'⟩
 
-theorem IterOnly.stepped {it : Loc} {o res : Obj} (hit : it < s.objs.size) :
-    IterOnly s (Logic.stepped s it o res) it := by
-  refine ⟨rfl, rfl, rfl, by simp [Logic.stepped], fun l hl hne => ?_⟩
-  rw [Logic.Iterating.obj?_stepped hit]
-  simp [Nat.ne_of_lt hl, hne]
+theorem IterOnly.stepped {it : Loc} {o res : Obj} (hit : it < s.objs.size) (ho : ∀ c, o.kind ≠ .closure c)
+    (hres : ∀ c, res.kind ≠ .closure c) : IterOnly s (Logic.stepped s it o res) it := by
+  refine ⟨rfl, rfl, rfl, by simp [Logic.stepped], fun l hl hne => ?_, fun l o' c h hk => ?_⟩
+  · rw [Logic.Iterating.obj?_stepped hit]
+    simp [Nat.ne_of_lt hl, hne]
+  · rw [Logic.Iterating.obj?_stepped hit] at h
+    split at h
+    · cases h; exact absurd hk (hres c)
+    split at h
+    · cases h; exact absurd hk (ho c)
+    · exact ⟨o', h, hk⟩
 
 /-- The cells stay well-formed when the iterator moves and a result object is allocated. -/
 theorem cells_stepped (hc : Logic.CellsWF s) {it : Loc} {o res : Obj}
@@ -262,7 +273,8 @@ theorem run_iteratorToList_array {t : Ty} {it l nf : Loc} {len : Nat} {w : Bool}
     rcases run_iterStep_array hc hit hv ho hk hne hfo hfk k with ⟨v, hi, hrun, hvv, hvt⟩ | ⟨hi, hrun⟩
     · let s₁ := Logic.stepped s it (Logic.arrayIterator s.intrinsics.arrayIteratorPrototype l (i + 1))
         (Logic.iterResult s.intrinsics.objectPrototype v false)
-      have hr₁ : IterOnly s s₁ it := IterOnly.stepped hitl
+      have hr₁ : IterOnly s s₁ it := IterOnly.stepped hitl (fun _ h => by simp [Logic.arrayIterator] at h)
+        (fun _ h => by simp [Logic.iterResult] at h)
       have hc₁ : Logic.CellsWF s₁ := cells_stepped hc (hiterWF _) (hresWF _ v false hvv)
       have hit₁ : s₁.obj? it = some (Logic.arrayIterator s₁.intrinsics.arrayIteratorPrototype l (i + 1)) := by
         simp [s₁, Logic.Iterating.obj?_stepped hitl, Nat.ne_of_lt hitl]
@@ -287,7 +299,8 @@ theorem run_iteratorToList_array {t : Ty} {it l nf : Loc} {len : Nat} {w : Bool}
     · refine .inr ⟨[], Logic.stepped s it (Logic.completedIterator s.intrinsics.arrayIteratorPrototype)
         (Logic.iterResult s.intrinsics.objectPrototype .undefined true),
         by simp [iteratorToList, run_bind, hrun, run_pure], fun _ h => by simp at h,
-        IterOnly.stepped hitl, cells_stepped hc (hiterWF _) (hresWF _ .undefined true trivial), .completed, ?_⟩
+        IterOnly.stepped hitl (fun _ h => by simp [Logic.completedIterator] at h)
+          (fun _ h => by simp [Logic.iterResult] at h), cells_stepped hc (hiterWF _) (hresWF _ .undefined true trivial), .completed, ?_⟩
       simp [Logic.Iterating.obj?_stepped hitl, Nat.ne_of_lt hitl, Logic.completedIterator]
 
 end iter

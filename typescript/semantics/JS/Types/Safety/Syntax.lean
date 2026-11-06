@@ -40,7 +40,7 @@ def Expr.inFragment : Expr → Bool
   | .function (.mk (some x) ps r b .normal) => Function.inFragment (.mk (some x) ps r b .normal)
   | .call (.ident _) args => ArrayElem.exprsInFragment args
   | .call (.member o _) args => o.inFragment && ArrayElem.exprsInFragment args
-  | .array elems => ArrayElem.exprsInFragment elems && decide (elems.length < 2^32 - 1)
+  | .array elems => ArrayElem.elemsInFragment elems
   | .object props => PropDef.initsInFragment props
   | _ => false
 
@@ -49,6 +49,12 @@ def ArrayElem.exprsInFragment : List ArrayElem → Bool
   | [] => true
   | .expr e :: es => e.inFragment && ArrayElem.exprsInFragment es
   | _ :: _ => false
+
+/-- Array literal elements of the fragment: expressions and spreads of expressions. -/
+def ArrayElem.elemsInFragment : List ArrayElem → Bool
+  | [] => true
+  | .expr e :: es | .spread e :: es => e.inFragment && ArrayElem.elemsInFragment es
+  | .hole :: _ => false
 
 /-- Properties of the fragment: literal keys initialized by expressions of the fragment. -/
 def PropDef.initsInFragment : List PropDef → Bool
