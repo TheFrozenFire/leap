@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
-# corpus.sh MATHLIB OUT: build the term-mode corpus and stock Lean's baseline.
+# corpus.sh MATHLIB FILES OUT: build a term-mode corpus and stock Lean's baseline.
 #
 # MATHLIB is a Mathlib checkout at 56a005855e with all of Mathlib built (`lake exe cache get`).
-# Extracts term-mode declarations from the files in files.txt, samples 1,000 of them (at most 12 per
+# Extracts term-mode declarations from the Mathlib files listed in FILES (files.txt for the
+# benchmark corpus, heldout-files.txt for the held-out one), samples 1,000 of them (at most 12 per
 # file, seeded), replays the sample against all of Mathlib, and keeps the declarations whose replay
 # reproduces the original. Writes OUT/corpus.jsonl (the benchmark input) and OUT/baseline.jsonl
 # (stock Lean's instructions per declaration), and prints the totals.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 mathlib=$(cd "$1" && pwd)
-mkdir -p "$2/extract"
-out=$(cd "$2" && pwd)
+files=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+mkdir -p "$3/extract"
+out=$(cd "$3" && pwd)
 toolchain=$(dirname "$(dirname "$(cd "$mathlib" && elan which lean)")")
 cc -O2 -shared -fPIC -I"$toolchain/include" -o "$out/libinstructions.so" "$here/instructions.c"
 run() { (cd "$mathlib" && lake env lean --load-dynlib="$out/libinstructions.so" --run "$here/TermElab.lean" "$@"); }
 export -f run; export mathlib out here
 
-xargs -P8 -I{} bash -c 'f={}; m=${f%.lean}; m=${m//\//.}; run extract "$m" "$mathlib/$f" "$out/extract/$m.jsonl" 2>"$out/extract/$m.err" || echo "extract failed: $f"' < "$here/files.txt"
+xargs -P8 -I{} bash -c 'f={}; m=${f%.lean}; m=${m//\//.}; run extract "$m" "$mathlib/$f" "$out/extract/$m.jsonl" 2>"$out/extract/$m.err" || echo "extract failed: $f"' < "$files"
 
 python3 - "$out" <<'EOF'
 import json, random, sys, collections, glob
