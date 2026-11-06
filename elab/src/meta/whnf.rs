@@ -114,12 +114,6 @@ impl Meta {
     // Easy cases and whnfCore.
 
     pub fn whnf_core(&mut self, e: Expr) -> Expr {
-        if self.values {
-            return self.v_scope(|m| {
-                let v = m.v_whnf_core(crate::meta::nbe::V::ex(e));
-                m.quote(v)
-            });
-        }
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) | E::Const(..) => e,
             E::FVar(x) => match self.fvars[x as usize].val {
@@ -583,12 +577,6 @@ impl Meta {
     }
 
     fn unfold_definition_core(&mut self, e: Expr) -> Option<Expr> {
-        if self.values {
-            return self.v_scope(|m| {
-                let v = m.v_unfold(crate::meta::nbe::V::ex(e))?;
-                Some(m.quote(v))
-            });
-        }
         match self.st.get(e) {
             E::App(..) => {
                 let f = self.st.app_fn(e);
@@ -914,20 +902,13 @@ impl Meta {
                 return Expr(r);
             }
         }
-        let r = if self.values {
-            self.v_scope(|m| {
-                let v = m.v_whnf(crate::meta::nbe::V::ex(e));
-                m.quote(v)
-            })
+        let e1 = self.whnf_core(e);
+        let r = if let Some(v) = self.reduce_nat(e1) {
+            v
+        } else if let Some(e2) = self.unfold_definition(e1) {
+            self.whnf(e2)
         } else {
-            let e1 = self.whnf_core(e);
-            if let Some(v) = self.reduce_nat(e1) {
-                v
-            } else if let Some(e2) = self.unfold_definition(e1) {
-                self.whnf(e2)
-            } else {
-                e1
-            }
+            e1
         };
         if use_cache {
             self.caches.whnf.insert((e, self.transparency), r);

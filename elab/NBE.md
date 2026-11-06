@@ -1,6 +1,6 @@
 # The value core
 
-A second implementation of the elaborator's core queries (`whnf`, `inferType`, `isDefEq` with metavariable assignment, and instance synthesis through them) on values instead of terms, in the style of [smalltt](../refs/smalltt.md), to race the term-based reference core ([REPORT.md](REPORT.md)). It lives in [`src/meta/nbe/`](src/meta/nbe); `Meta::values` switches the reference's entry points to it, so the elaborator, instance search and the meta helpers all run on it.
+A second implementation of the elaborator's core queries (`whnf`, `inferType`, `isDefEq` with metavariable assignment, and instance synthesis through them) on values instead of terms, in the style of [smalltt](../refs/smalltt.md), to race the term-based reference core ([REPORT.md](REPORT.md)). It lives in [`src/meta/nbe/`](src/meta/nbe) as its own [`Core`](src/core.rs), `Nbe`, selected with `--core nbe` (`leap-elab run`, `leap-elab replay`). `Nbe` wraps the reference core `Meta` and shares its state; its queries, and the tabled instance resolution that runs on them ([synth.rs](src/meta/nbe/synth.rs)), are its own, while the trait's other operations (abstraction, telescopes, `kabstract`, discrimination trees, `funInfo`) and the reference helpers the value core calls (`checkAssignment`, binder inference, candidate retrieval) are the reference's.
 
 ## Design
 
@@ -12,11 +12,11 @@ Quotation turns a suspended term back into exactly the term it stands for (`inst
 
 What the reference gets from hash-consing the value core recovers explicitly: equality of values (same term, same suspended term in the same environment, or after head beta the same head and pairwise-equal spines) memoized per pair; per node and environment cell, whether metavariables or free variables may occur; and before the expensive steps, values whose terms are cheap to make are quoted and instantiated, which gives the reference's cache keys and its instantiated terms to go on with.
 
-The metavariable context, local contexts, saved states, caches keyed by terms and the tabled instance resolution are the reference's.
+The metavariable context, local contexts, saved states and caches keyed by terms are the reference's.
 
 ## Query logs
 
-`leap-elab replay ENV META LOG --values` runs the value core over a [query log](REPORT.md#query-log), checks each answer and state change exactly, and checks mismatches up to definitional equality with the reference in the logged state. Instructions are counted in-process, without profile guidance; ratios are value core over reference.
+`leap-elab replay ENV META LOG --core nbe` runs the value core over a [query log](REPORT.md#query-log), checks each answer and state change exactly, and checks mismatches up to definitional equality with the reference in the logged state. Instructions are counted in-process, without profile guidance; ratios are value core over reference.
 
 Term-mode Mathlib log (991 declarations):
 

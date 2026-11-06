@@ -220,9 +220,6 @@ pub struct Meta {
     pub track: bool,
     pub dirty_m: Vec<u32>,
     pub dirty_l: Vec<u32>,
-    /// Whether the queries run on the value core.
-    pub values: bool,
-    pub nbe: nbe::Arena,
     /// The number of names right after the environment and elaboration data were loaded.
     pub data_names: u32,
 }
@@ -282,8 +279,6 @@ impl Meta {
             track: false,
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
-            values: false,
-            nbe: nbe::Arena::default(),
             data_names: 0,
         };
         m.st.lv.checkpoint();
@@ -314,7 +309,6 @@ impl Meta {
         self.dq = defeq::DefEqState::default();
         self.caches = inst::Caches::default();
         self.synth = synth::State::default();
-        self.nbe.reset();
         self.st.ex.rewind();
         self.st.lv.rewind();
     }

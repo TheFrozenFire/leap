@@ -11,13 +11,17 @@
 //! stands for, so a value taken from one of the elaborator's terms quotes back for free.
 //!
 //! The decisions follow the reference core's (Lean's) step by step, so the value core elaborates
-//! the same terms; its metavariable context, local contexts and saved states are the reference's.
+//! the same terms. `Nbe` wraps the reference core `Meta`, whose metavariable context, local
+//! contexts, saved states and caches keyed by terms it shares; it plugs into the elaborator as its
+//! own `Core`, with its own queries and instance synthesis.
 pub mod assign;
+pub mod core;
 pub mod defeq;
 pub mod infer;
+pub mod synth;
 pub mod whnf;
 
-use super::Meta;
+use super::{Meta, R, Transparency};
 use crate::expr::{E, Expr, F_FVAR, F_MVAR};
 use crate::level::Levels;
 use crate::name::Name;
@@ -125,6 +129,29 @@ pub struct Arena {
     dite: FxHashMap<Expr, Expr>,
 }
 
+/// The value core: the reference core's state and the arena of values.
+pub struct Nbe {
+    pub m: Meta,
+    a: Arena,
+}
+
+impl std::ops::Deref for Nbe {
+    type Target = Meta;
+    fn deref(&self) -> &Meta {
+        &self.m
+    }
+}
+impl std::ops::DerefMut for Nbe {
+    fn deref_mut(&mut self) -> &mut Meta {
+        &mut self.m
+    }
+}
+impl AsMut<Meta> for Nbe {
+    fn as_mut(&mut self) -> &mut Meta {
+        &mut self.m
+    }
+}
+
 impl Arena {
     fn clear(&mut self) {
         self.nodes.clear();
@@ -147,18 +174,75 @@ impl Arena {
     }
 }
 
-impl Meta {
+impl Nbe {
+    pub fn new(m: Meta) -> Nbe {
+        Nbe { m, a: Arena::default() }
+    }
+    pub fn reset(&mut self) {
+        self.a.reset();
+        self.m.reset();
+    }
+
+    // The reference's helpers that run a continuation, for continuations on the value core.
+
+    pub(crate) fn with_transparency<X>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> X) -> X {
+        let old = self.transparency;
+        self.transparency = t;
+        let r = f(self);
+        self.transparency = old;
+        r
+    }
+    pub(crate) fn with_at_least<X>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> X) -> X {
+        let t = self.transparency.max(t);
+        self.with_transparency(t, f)
+    }
+    pub(crate) fn new_depth<X>(&mut self, f: impl FnOnce(&mut Self) -> X) -> X {
+        self.depth += 1;
+        let r = f(self);
+        self.depth -= 1;
+        r
+    }
+    /// Lean's `checkpointDefEq`.
+    pub(crate) fn checkpoint_defeq(&mut self, may_postpone: bool, f: impl FnOnce(&mut Self) -> R<bool>) -> R<bool> {
+        let saved = self.save();
+        self.dq.transient.clear();
+        let postponed = self.take_postponed();
+        let r = f(self);
+        match r {
+            Ok(true) => {
+                if self.process_postponed_cfg(may_postpone) {
+                    let mut newp = std::mem::take(&mut self.postponed);
+                    let mut all = postponed;
+                    all.append(&mut newp);
+                    self.postponed = all;
+                    Ok(true)
+                } else {
+                    self.restore(saved);
+                    Ok(false)
+                }
+            }
+            Ok(false) => {
+                self.restore(saved);
+                Ok(false)
+            }
+            Err(e) => {
+                self.restore(saved);
+                Err(e)
+            }
+        }
+    }
+
     /// Run a query of the value core: its values live until the outermost query ends.
     pub(crate) fn v_scope<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        if self.nbe.envs.is_empty() {
-            self.nbe.envs.push((V(0), 0));
-            self.nbe.env_flags.push(0);
+        if self.a.envs.is_empty() {
+            self.a.envs.push((V(0), 0));
+            self.a.env_flags.push(0);
         }
-        self.nbe.depth += 1;
+        self.a.depth += 1;
         let r = f(self);
-        self.nbe.depth -= 1;
-        if self.nbe.depth == 0 {
-            self.nbe.clear();
+        self.a.depth -= 1;
+        if self.a.depth == 0 {
+            self.a.clear();
         }
         r
     }
@@ -172,15 +256,15 @@ impl Meta {
                     Head::Atom(e) => self.term_vflags(e),
                     Head::Const(..) => 0,
                 };
-                (a..a + k).fold(hf, |f, i| f | self.vflags(self.nbe.spine[i as usize]))
+                (a..a + k).fold(hf, |f, i| f | self.vflags(self.a.spine[i as usize]))
             }
-            N::Proj(_, _, x, a, k) => (a..a + k).fold(self.vflags(x), |f, i| f | self.vflags(self.nbe.spine[i as usize])),
-            N::Bind(e, env) | N::Thunk(e, env, _) | N::Forced(e, env, _, _) => self.term_vflags(e) | self.nbe.env_flags[env as usize],
+            N::Proj(_, _, x, a, k) => (a..a + k).fold(self.vflags(x), |f, i| f | self.vflags(self.a.spine[i as usize])),
+            N::Bind(e, env) | N::Thunk(e, env, _) | N::Forced(e, env, _, _) => self.term_vflags(e) | self.a.env_flags[env as usize],
         };
-        let v = V(self.nbe.nodes.len() as u32);
-        self.nbe.nodes.push(n);
-        self.nbe.quoted.push(NOT_QUOTED);
-        self.nbe.flags.push(f);
+        let v = V(self.a.nodes.len() as u32);
+        self.a.nodes.push(n);
+        self.a.quoted.push(NOT_QUOTED);
+        self.a.flags.push(f);
         v
     }
     fn term_vflags(&self, e: Expr) -> u8 {
@@ -191,7 +275,7 @@ impl Meta {
     pub(crate) fn vflags(&self, v: V) -> u8 {
         match v.term() {
             Some(e) => self.term_vflags(e),
-            None => self.nbe.flags[v.idx()],
+            None => self.a.flags[v.idx()],
         }
     }
     pub(crate) fn mk_app(&mut self, h: Head, args: &[V]) -> V {
@@ -204,31 +288,31 @@ impl Meta {
                 Head::Alt(_) => {}
             }
         }
-        let start = self.nbe.spine.len() as u32;
-        self.nbe.spine.extend_from_slice(args);
+        let start = self.a.spine.len() as u32;
+        self.a.spine.extend_from_slice(args);
         self.node(N::App(h, start, args.len() as u32))
     }
     pub(crate) fn mk_proj(&mut self, s: Name, i: u32, x: V, args: &[V]) -> V {
-        let start = self.nbe.spine.len() as u32;
-        self.nbe.spine.extend_from_slice(args);
+        let start = self.a.spine.len() as u32;
+        self.a.spine.extend_from_slice(args);
         self.node(N::Proj(s, i, x, start, args.len() as u32))
     }
     pub(crate) fn cons(&mut self, v: V, env: Env) -> Env {
-        let i = self.nbe.envs.len() as Env;
-        let f = self.vflags(v) | self.nbe.env_flags[env as usize];
-        self.nbe.envs.push((v, env));
-        self.nbe.env_flags.push(f);
+        let i = self.a.envs.len() as Env;
+        let f = self.vflags(v) | self.a.env_flags[env as usize];
+        self.a.envs.push((v, env));
+        self.a.env_flags.push(f);
         i
     }
     fn lookup(&self, mut env: Env, mut i: u32) -> V {
         while i > 0 {
-            env = self.nbe.envs[env as usize].1;
+            env = self.a.envs[env as usize].1;
             i -= 1;
         }
-        self.nbe.envs[env as usize].0
+        self.a.envs[env as usize].0
     }
     fn sp(&self, a: u32, n: u32) -> Sp {
-        Sp::from_slice(&self.nbe.spine[a as usize..(a + n) as usize])
+        Sp::from_slice(&self.a.spine[a as usize..(a + n) as usize])
     }
 
     /// The value of `e` in `env`.
@@ -272,11 +356,11 @@ impl Meta {
         if v.term().is_some() {
             return v;
         }
-        match self.nbe.nodes[v.idx()] {
+        match self.a.nodes[v.idx()] {
             N::Thunk(e, env, b) => {
                 let r = self.eval(e, env);
                 let r = self.force_thunk(r);
-                self.nbe.nodes[v.idx()] = N::Forced(e, env, b, r);
+                self.a.nodes[v.idx()] = N::Forced(e, env, b, r);
                 r
             }
             N::Forced(.., r) => r,
@@ -324,7 +408,7 @@ impl Meta {
         if let Some(e) = v.term() {
             return self.view_term(e);
         }
-        match self.nbe.nodes[v.idx()] {
+        match self.a.nodes[v.idx()] {
             N::App(h, a, n) => W::App(h, self.sp(a, n)),
             N::Bind(e, env) => W::Bind(e, env),
             N::Proj(s, i, x, a, n) => W::Proj(s, i, x, self.sp(a, n)),
@@ -356,7 +440,7 @@ impl Meta {
             }
             return (v, self.view_term(e));
         }
-        match self.nbe.nodes[v.idx()] {
+        match self.a.nodes[v.idx()] {
             N::Thunk(..) | N::Forced(..) => {
                 let r = self.force_thunk(v);
                 self.whnf_view(r)
@@ -410,8 +494,8 @@ impl Meta {
 
     /// The local of alternative `a`, made with those of its matcher as Lean's `reduceMatcher?` makes them.
     pub(crate) fn alt_fvar(&mut self, a: u32) -> u32 {
-        let (set, j) = self.nbe.alts[a as usize];
-        let (aux, n, made) = self.nbe.alt_sets[set as usize].clone();
+        let (set, j) = self.a.alts[a as usize];
+        let (aux, n, made) = self.a.alt_sets[set as usize].clone();
         if let Some(xs) = made {
             return xs[j as usize];
         }
@@ -436,7 +520,7 @@ impl Meta {
         }
         self.lctx = saved;
         let r = xs[j as usize];
-        self.nbe.alt_sets[set as usize].2 = Some(xs);
+        self.a.alt_sets[set as usize].2 = Some(xs);
         r
     }
 
@@ -445,16 +529,16 @@ impl Meta {
         if let Some(e) = v.term() {
             return e;
         }
-        let q = self.nbe.quoted[v.idx()];
+        let q = self.a.quoted[v.idx()];
         if q != NOT_QUOTED {
             return q;
         }
         let q = self.quote_node(v);
-        self.nbe.quoted[v.idx()] = q;
+        self.a.quoted[v.idx()] = q;
         q
     }
     fn quote_node(&mut self, v: V) -> Expr {
-        match self.nbe.nodes[v.idx()] {
+        match self.a.nodes[v.idx()] {
             N::App(h, a, n) => {
                 let f = self.head_expr(h);
                 self.quote_apps(f, a, n)
@@ -470,7 +554,7 @@ impl Meta {
     }
     fn quote_apps(&mut self, mut f: Expr, a: u32, n: u32) -> Expr {
         for k in a..a + n {
-            let x = self.nbe.spine[k as usize];
+            let x = self.a.spine[k as usize];
             let q = self.quote(x);
             f = self.st.app(f, q);
         }
@@ -484,7 +568,7 @@ impl Meta {
         let mut sub: SmallVec<[Expr; 8]> = SmallVec::with_capacity(k as usize);
         let mut c = env;
         for _ in 0..k {
-            let (x, next) = self.nbe.envs[c as usize];
+            let (x, next) = self.a.envs[c as usize];
             sub.push(self.quote(x));
             c = next;
         }
@@ -498,18 +582,18 @@ impl Meta {
         if let Some(e) = v.term() {
             return Some(e);
         }
-        let q = self.nbe.quoted[v.idx()];
+        let q = self.a.quoted[v.idx()];
         if q != NOT_QUOTED {
             return Some(q);
         }
-        let shallow = |me: &Self, x: V| x.term().is_some() || me.nbe.quoted[x.idx()] != NOT_QUOTED;
-        let ok = match self.nbe.nodes[v.idx()] {
-            N::App(h, a, n) => !matches!(h, Head::Alt(_)) && (a..a + n).all(|k| shallow(self, self.nbe.spine[k as usize])),
-            N::Proj(_, _, x, a, n) => shallow(self, x) && (a..a + n).all(|k| shallow(self, self.nbe.spine[k as usize])),
+        let shallow = |me: &Self, x: V| x.term().is_some() || me.a.quoted[x.idx()] != NOT_QUOTED;
+        let ok = match self.a.nodes[v.idx()] {
+            N::App(h, a, n) => !matches!(h, Head::Alt(_)) && (a..a + n).all(|k| shallow(self, self.a.spine[k as usize])),
+            N::Proj(_, _, x, a, n) => shallow(self, x) && (a..a + n).all(|k| shallow(self, self.a.spine[k as usize])),
             N::Bind(e, env) | N::Thunk(e, env, _) | N::Forced(e, env, _, _) => {
                 let mut c = env;
                 (0..self.st.ex.lbr(e)).all(|_| {
-                    let (x, next) = self.nbe.envs[c as usize];
+                    let (x, next) = self.a.envs[c as usize];
                     c = next;
                     shallow(self, x)
                 })
@@ -529,16 +613,16 @@ impl Meta {
             return false;
         }
         let key = if a.0 < b.0 { (a.0, b.0) } else { (b.0, a.0) };
-        if let Some(&r) = self.nbe.same.get(&key) {
+        if let Some(&r) = self.a.same.get(&key) {
             return r;
         }
         let r = self.v_same_go(a, b);
-        self.nbe.same.insert(key, r);
+        self.a.same.insert(key, r);
         r
     }
     fn v_same_go(&mut self, a: V, b: V) -> bool {
         if let (None, None) = (a.term(), b.term()) {
-            match (self.nbe.nodes[a.idx()], self.nbe.nodes[b.idx()]) {
+            match (self.a.nodes[a.idx()], self.a.nodes[b.idx()]) {
                 (N::Thunk(e1, v1, _) | N::Forced(e1, v1, _, _) | N::Bind(e1, v1), N::Thunk(e2, v2, _) | N::Forced(e2, v2, _, _) | N::Bind(e2, v2))
                     if e1 == e2 && self.env_same(v1, v2, self.st.ex.lbr(e1)) =>
                 {
@@ -570,8 +654,8 @@ impl Meta {
             if a == b {
                 return true;
             }
-            let (x, na) = self.nbe.envs[a as usize];
-            let (y, nb) = self.nbe.envs[b as usize];
+            let (x, na) = self.a.envs[a as usize];
+            let (y, nb) = self.a.envs[b as usize];
             if !self.v_same(x, y) {
                 return false;
             }

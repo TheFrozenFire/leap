@@ -104,9 +104,6 @@ impl Meta {
         if let Some(r) = self.q_defeq(t, s) {
             return r;
         }
-        if self.values {
-            return self.v_is_def_eq_top(t, s);
-        }
         self.checkpoint_defeq(true, |m| m.defeq(t, s))
     }
     /// Like `is_def_eq`, treating stuck problems as failure.
@@ -142,7 +139,7 @@ impl Meta {
             }
         }
     }
-    fn process_postponed_cfg(&mut self, may_postpone: bool) -> bool {
+    pub(crate) fn process_postponed_cfg(&mut self, may_postpone: bool) -> bool {
         if self.postponed.is_empty() {
             return true;
         }
@@ -444,9 +441,6 @@ impl Meta {
     // Assignment.
 
     pub(crate) fn check_types_and_assign(&mut self, mvar: Expr, v: Expr) -> R<bool> {
-        if self.values {
-            return self.v_check_types_and_assign(mvar, v);
-        }
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
         let mt = self.mvars[m as usize].ty;
         if self.mvars[m as usize].instance_typed {
@@ -960,9 +954,6 @@ impl Meta {
     }
     /// Type-check `e` (Lean's `Meta.check`).
     pub fn check(&mut self, e: Expr) -> R<()> {
-        if self.values {
-            return self.v_check(e);
-        }
         let mut seen = rustc_hash::FxHashSet::default();
         self.check_go(e, &mut seen)
     }
@@ -1262,22 +1253,14 @@ impl Meta {
     // The main loop.
 
     pub fn defeq(&mut self, t: Expr, s: Expr) -> R<bool> {
-        if self.trace_defeq && t != s {
-            eprintln!("{:w$}. {} =?= {}", "", crate::pp::pp(self, t, 3), crate::pp::pp(self, s, 3), w = self.defeq_depth);
-            self.defeq_depth += 1;
-            let r = self.defeq_go(t, s);
-            self.defeq_depth -= 1;
-            eprintln!("{:w$}=> {:?}", "", r, w = self.defeq_depth);
-            return r;
-        }
-        self.defeq_go(t, s)
-    }
-    fn defeq_go(&mut self, t: Expr, s: Expr) -> R<bool> {
         if t == s {
             return Ok(true);
         }
         if !self.tick() {
             return Err(Ex::Error("isDefEq: out of fuel".into()));
+        }
+        if self.trace_defeq {
+            eprintln!("{:w$}. {} =?= {}", "", crate::pp::pp(self, t, 3), crate::pp::pp(self, s, 3), w = self.defeq_depth);
         }
         match self.quick(t, s)? {
             LB::True => return Ok(true),
@@ -1306,7 +1289,16 @@ impl Meta {
             return Ok(r);
         }
         let np = self.postponed.len();
-        let r = self.expensive(t, s)?;
+        if self.trace_defeq {
+            eprintln!("{:w$}{} =?= {}", "", crate::pp::pp(self, t, 6), crate::pp::pp(self, s, 6), w = self.defeq_depth);
+        }
+        self.defeq_depth += 1;
+        let r = self.expensive(t, s);
+        self.defeq_depth -= 1;
+        if self.trace_defeq {
+            eprintln!("{:w$}=> {:?}", "", r, w = self.defeq_depth);
+        }
+        let r = r?;
         if np == self.postponed.len() {
             if perm {
                 self.caches.defeq.insert(key, r);

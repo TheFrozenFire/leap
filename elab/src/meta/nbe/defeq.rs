@@ -1,12 +1,12 @@
 //! Definitional equality on values (Lean's `ExprDefEq.lean`): the reference's order of quick
 //! checks, proof irrelevance, `whnfCore`, eta, projections, literals, lazy delta reduction and the
 //! comparison of applications, with unfolding done by evaluation instead of substitution.
-use super::{Head, Sp, V, W};
+use super::{Head, Nbe, Sp, V, W};
 use crate::env::{Hints, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Levels;
 use crate::meta::defeq::LB;
-use crate::meta::{Ex, MKind, Meta, R, Transparency as T};
+use crate::meta::{Ex, MKind, R, Transparency as T};
 use crate::name::Name;
 
 fn lb(b: bool) -> LB {
@@ -20,7 +20,7 @@ enum Step {
     Diff,
 }
 
-impl Meta {
+impl Nbe {
     /// The trait's `isDefEq`.
     pub(crate) fn v_is_def_eq_top(&mut self, t: Expr, s: Expr) -> R<bool> {
         self.v_scope(|m| m.v_is_def_eq(V::ex(t), V::ex(s)))
@@ -104,7 +104,7 @@ impl Meta {
             && let Some((a, b, perm)) = key
         {
             if perm {
-                self.caches.defeq.insert((a, b, self.transparency), r);
+                self.m.caches.defeq.insert((a, b, self.m.transparency), r);
             } else {
                 let a2 = self.instantiate_mvars(a);
                 let b2 = self.instantiate_mvars(b);
@@ -436,7 +436,7 @@ impl Meta {
     }
     fn v_is_nat(&mut self, v: V) -> R<bool> {
         let ty = self.v_infer(v)?;
-        let nat = V::ex(self.st.cnst(self.k.nat, &[]));
+        let nat = V::ex(self.m.st.cnst(self.m.k.nat, &[]));
         Ok(self.new_depth(|me| me.v_defeq(ty, nat)).unwrap_or(false))
     }
     fn v_offset(&mut self, s: V, t: V) -> R<LB> {
@@ -597,13 +597,13 @@ impl Meta {
 
     fn v_unfold_defeq(&mut self, th: Hints, sh: Hints, t: V, s: V) -> R<LB> {
         if !self.v_has_mvar(t) && !self.v_has_mvar(s) {
-            if Self::hints_lt(th, sh) {
+            if crate::meta::Meta::hints_lt(th, sh) {
                 return match self.v_unfold(t) {
                     Some(t2) => Ok(lb(self.v_defeq(t2, s)?)),
                     None => self.v_unfold_comparing_heads(t, s),
                 };
             }
-            if Self::hints_lt(sh, th) {
+            if crate::meta::Meta::hints_lt(sh, th) {
                 return match self.v_unfold(s) {
                     Some(s2) => Ok(lb(self.v_defeq(t, s2)?)),
                     None => self.v_unfold_comparing_heads(t, s),
@@ -718,12 +718,12 @@ impl Meta {
                 None => Ok(Step::Unknown),
             },
             (Some((tc, th)), Some((sc, sh))) => {
-                if Self::hints_lt(th, sh) {
+                if crate::meta::Meta::hints_lt(th, sh) {
                     match self.v_unfold(t) {
                         Some(t2) => k(self, t2, s),
                         None => Ok(Step::Unknown),
                     }
-                } else if Self::hints_lt(sh, th) {
+                } else if crate::meta::Meta::hints_lt(sh, th) {
                     match self.v_unfold(s) {
                         Some(s2) => k(self, t, s2),
                         None => Ok(Step::Unknown),

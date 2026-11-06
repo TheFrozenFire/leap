@@ -9,6 +9,7 @@
 //! metavariable declarations are appended as they appear; assignments, delayed assignments and
 //! kinds are written whenever they change. A query record carries the core's configuration and
 //! inputs and is followed by its result and the state changes it made.
+use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level, Levels};
 use crate::meta::{Ctx, CtxNode, Delayed, Ex, FVarDecl, LMVarDecl, MKind, MVarDecl, Meta, Postponed, R, Transparency};
@@ -817,10 +818,10 @@ pub struct Stats {
     pub first_defeq: Vec<String>,
 }
 
-/// Replay one declaration's log on the reference core `m`, checking each answer and state change
+/// Replay one declaration's log on the core `c`, checking each answer and state change
 /// exactly.
 /// `names` is the number of names `m` had right after loading its environment.
-pub fn replay_file(m: &mut Meta, names: u32, bytes: &[u8], stats: &mut Stats) {
+pub fn replay_file<C: Core + AsMut<Meta>>(c: &mut C, names: u32, bytes: &[u8], stats: &mut Stats) {
     let mut d = Dec { b: bytes, p: 0 };
     assert_eq!(d.b(), T_DECL);
     let index = d.u();
@@ -830,7 +831,8 @@ pub fn replay_file(m: &mut Meta, names: u32, bytes: &[u8], stats: &mut Stats) {
     }
     let bases_logged = Bases { name: bs[0], level: bs[1], list: bs[2], expr: bs[3], str_: bs[4], big: bs[5] };
     let (n_fvars, n_ctx) = (d.u() as usize, d.u() as usize);
-    m.reset();
+    c.reset();
+    let m = c.as_mut();
     m.track = true;
     assert_eq!(bases(m, names), bases_logged, "log {index} was written against a different environment");
     assert_eq!((m.fvars.len(), m.ctx_nodes.len()), (n_fvars, n_ctx));
@@ -850,17 +852,17 @@ pub fn replay_file(m: &mut Meta, names: u32, bytes: &[u8], stats: &mut Stats) {
                     T_RESULT => res = Some(read_res(&mut d, &ids, q.kind)),
                     T_END => break,
                     _ => {
-                        if let Some(c) = read_rec(t, &mut d, m, &mut ids) {
-                            changes.push(c);
+                        if let Some(ch) = read_rec(t, &mut d, c.as_mut(), &mut ids) {
+                            changes.push(ch);
                         }
                     }
                 }
             }
-            run_query(m, &q, res.unwrap(), changes, &mut lens, stats, index);
+            run_query(c, &q, res.unwrap(), changes, &mut lens, stats, index);
         } else if t == T_HIDDEN {
-            m.hidden = Some(ids.name(d.u32()));
-        } else if let Some(c) = read_rec(t, &mut d, m, &mut ids) {
-            apply(m, c, &mut lens);
+            c.as_mut().hidden = Some(ids.name(d.u32()));
+        } else if let Some(ch) = read_rec(t, &mut d, c.as_mut(), &mut ids) {
+            apply(c.as_mut(), ch, &mut lens);
         }
     }
 }
@@ -1136,7 +1138,8 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
     m.bump_epoch();
 }
 
-fn run_query(m: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &mut (usize, usize, usize, usize), stats: &mut Stats, index: u64) {
+fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: Vec<Change>, lens: &mut (usize, usize, usize, usize), stats: &mut Stats, index: u64) {
+    let m = c.as_mut();
     m.transparency = q.transparency;
     m.cfg = crate::meta::defeq::Cfg::of_bits(q.cfg as u32);
     m.opts.respect_transparency = q.opts & 1 != 0;
@@ -1151,21 +1154,22 @@ fn run_query(m: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
     let saved = m.save();
     let i0 = crate::instr::count();
     let got = match q.kind {
-        Q_DEFEQ => match m.is_def_eq(q.ins[0], q.ins[1]) {
+        Q_DEFEQ => match c.is_def_eq(q.ins[0], q.ins[1]) {
             Ok(b) => Res::Bool(b),
             Err(x) => Res::Err(err_tag(&x)),
         },
-        Q_WHNF => Res::Expr(m.whnf(q.ins[0])),
-        Q_INFER => match m.infer(q.ins[0]) {
+        Q_WHNF => Res::Expr(c.whnf(q.ins[0])),
+        Q_INFER => match c.infer(q.ins[0]) {
             Ok(e) => Res::Expr(e),
             Err(x) => Res::Err(err_tag(&x)),
         },
-        Q_IMV => Res::Expr(m.instantiate_mvars(q.ins[0])),
-        _ => match m.synth_instance(q.ins[0]) {
+        Q_IMV => Res::Expr(c.instantiate_mvars(q.ins[0])),
+        _ => match c.synth_instance(q.ins[0]) {
             Ok(e) => Res::Opt(e),
             Err(x) => Res::Err(err_tag(&x)),
         },
     };
+    let m = c.as_mut();
     let instr = crate::instr::count() - i0;
     if let Some(t) = std::env::var("LEAP_QSTATS").ok().and_then(|x| x.parse::<u64>().ok())
         && instr >= t
@@ -1281,14 +1285,17 @@ fn defeq_in_logged_state(m: &mut Meta, a: Expr, b: Expr, nmvars: usize) -> bool 
     if m.collect_mvars(a).iter().any(|&i| i as usize >= nmvars) {
         return false;
     }
-    let values = m.values;
-    m.values = false;
     let saved = m.save();
     let b = m.instantiate_mvars(b);
     let r = m.new_depth(|m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(a, b)));
     m.restore(saved);
-    m.values = values;
     matches!(r, Ok(true))
+}
+
+impl AsMut<Meta> for Meta {
+    fn as_mut(&mut self) -> &mut Meta {
+        self
+    }
 }
 
 fn err_tag(x: &Ex) -> u8 {

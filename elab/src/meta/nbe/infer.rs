@@ -1,12 +1,12 @@
 //! Type inference on values (Lean's `inferType`): the type of an application is its head's type
 //! with the arguments put in the binders' environment, not substituted.
-use super::{Head, Sp, V, W};
+use super::{Head, Nbe, Sp, V, W};
 use crate::expr::{E, Expr};
 use crate::meta::infer::{LB3, LSub};
-use crate::meta::{Ex, Meta, R, Transparency as T, err};
+use crate::meta::{Ex, R, Transparency as T, err};
 use crate::name::Name;
 
-impl Meta {
+impl Nbe {
     /// The trait's `inferType`, with the reference's caches.
     pub(crate) fn v_infer_top(&mut self, e: Expr) -> R<Expr> {
         if let Some(t) = self.infer_atom(e)? {

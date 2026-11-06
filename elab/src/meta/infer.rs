@@ -80,9 +80,6 @@ impl Meta {
         if let Some(r) = self.q_infer(e) {
             return r;
         }
-        if self.values {
-            return self.v_infer_top(e);
-        }
         match self.st.get(e) {
             E::BVar(_) => err("unexpected bound variable"),
             E::FVar(x) => Ok(self.fvars[x as usize].ty),

@@ -1,10 +1,10 @@
 //! Weak head normalization on values (Lean's `whnfCore`, `unfoldDefinition?` and `whnf`).
-use super::{Head, Sp, V, W};
+use super::{Head, Nbe, Sp, V, W};
 use crate::env::Kind;
 use crate::expr::{E, Expr};
 use crate::info::Red;
 use crate::level::{Level, Levels};
-use crate::meta::{Meta, Transparency as T};
+use crate::meta::Transparency as T;
 use crate::name::Name;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
@@ -16,7 +16,7 @@ pub(crate) enum MatchV {
     NotMatcher,
 }
 
-impl Meta {
+impl Nbe {
     /// `whnfCore`: beta, zeta, solved metavariables, let-variables, matchers, recursors, quotients
     /// and projections, no delta.
     pub(crate) fn v_whnf_core(&mut self, v: V) -> V {
@@ -156,13 +156,13 @@ impl Meta {
             return None;
         };
         let rule = rules.iter().find(|r| r.ctor == ctor)?.clone();
-        let rhs = match self.nbe.rhs.get(&(rule.rhs, us)) {
+        let rhs = match self.a.rhs.get(&(rule.rhs, us)) {
             Some(&r) => r,
             None => {
                 let ps = self.find(rec)?.lparams.clone();
                 let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
                 let r = self.st.instantiate_lparams(rule.rhs, &ps, &usv);
-                self.nbe.rhs.insert((rule.rhs, us), r);
+                self.a.rhs.insert((rule.rhs, us), r);
                 r
             }
         };
@@ -367,22 +367,22 @@ impl Meta {
             return MatchV::NotMatcher;
         };
         if matches!(self.transparency, T::Reducible | T::Instances | T::Implicit) {
-            fv = match self.nbe.dite.get(&fv) {
+            fv = match self.a.dite.get(&fv) {
                 Some(&r) => r,
                 None => {
                     let r = self.unfold_nested_dite(fv);
-                    self.nbe.dite.insert(fv, r);
+                    self.a.dite.insert(fv, r);
                     r
                 }
             };
         }
         let aux = self.apply(V::ex(fv), &sp[..prefix]);
-        let set = self.nbe.alt_sets.len() as u32;
-        self.nbe.alt_sets.push((aux, nalts as u32, None));
-        let base = self.nbe.alts.len() as u32;
+        let set = self.a.alt_sets.len() as u32;
+        self.a.alt_sets.push((aux, nalts as u32, None));
+        let base = self.a.alts.len() as u32;
         let mut alts: Sp = Sp::new();
         for j in 0..nalts {
-            self.nbe.alts.push((set, j as u32));
+            self.a.alts.push((set, j as u32));
             alts.push(self.mk_app(Head::Alt(base + j as u32), &[]));
         }
         let app = self.apply(aux, &alts);
@@ -579,15 +579,15 @@ impl Meta {
         }
     }
     fn v_sunfold_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
-        if let Some(&r) = self.nbe.sunfold_marked.get(&(e, f)) {
+        if let Some(&r) = self.a.sunfold_marked.get(&(e, f)) {
             return r;
         }
         let r = self.sunfold_marked(e, f, pos);
-        self.nbe.sunfold_marked.insert((e, f), r);
+        self.a.sunfold_marked.insert((e, f), r);
         r
     }
     fn v_sunfold_contains_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
-        if let Some(&r) = self.nbe.sunfold_contains.get(&(e, f)) {
+        if let Some(&r) = self.a.sunfold_contains.get(&(e, f)) {
             return r;
         }
         let r = match self.st.get(e) {
@@ -602,7 +602,7 @@ impl Meta {
             E::Proj(_, _, x) => self.v_sunfold_contains_marked(x, f, pos),
             _ => false,
         };
-        self.nbe.sunfold_contains.insert((e, f), r);
+        self.a.sunfold_contains.insert((e, f), r);
         r
     }
 
@@ -828,17 +828,17 @@ impl Meta {
             return self.term_flags(e, only_mvar);
         }
         let key = (v.0, only_mvar);
-        if let Some(&(r, ep)) = self.nbe.flag_memo.get(&key)
+        if let Some(&(r, ep)) = self.a.flag_memo.get(&key)
             && ep == self.assign_epoch
         {
             return r;
         }
         let r = self.v_flags_go(v, only_mvar);
-        self.nbe.flag_memo.insert(key, (r, self.assign_epoch));
+        self.a.flag_memo.insert(key, (r, self.assign_epoch));
         r
     }
     fn v_flags_go(&mut self, v: V, only_mvar: bool) -> bool {
-        match self.nbe.nodes[v.idx()] {
+        match self.a.nodes[v.idx()] {
             super::N::App(h, a, n) => {
                 match h {
                     Head::MVar(m) => match self.assignment(m) {
@@ -853,7 +853,7 @@ impl Meta {
                     _ => {}
                 }
                 (a..a + n).any(|i| {
-                    let x = self.nbe.spine[i as usize];
+                    let x = self.a.spine[i as usize];
                     self.v_flags(x, only_mvar)
                 })
             }
@@ -864,7 +864,7 @@ impl Meta {
                 let k = self.st.ex.lbr(e);
                 let mut c = env;
                 for _ in 0..k {
-                    let (x, next) = self.nbe.envs[c as usize];
+                    let (x, next) = self.a.envs[c as usize];
                     if self.v_flags(x, only_mvar) {
                         return true;
                     }
@@ -875,7 +875,7 @@ impl Meta {
             super::N::Proj(_, _, x, a, n) => {
                 self.v_flags(x, only_mvar)
                     || (a..a + n).any(|i| {
-                        let y = self.nbe.spine[i as usize];
+                        let y = self.a.spine[i as usize];
                         self.v_flags(y, only_mvar)
                     })
             }

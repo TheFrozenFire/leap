@@ -1,11 +1,11 @@
 //! Metavariable assignment on values (Lean's `processAssignment`). A solution is stored as a term:
 //! the value is quoted, which gives its unreduced form, and Lean's `checkAssignment` checks scope
 //! and occurrences on that term.
-use super::{Head, Sp, V, W};
+use super::{Head, Nbe, Sp, V, W};
 use crate::expr::{BI, E, Expr};
-use crate::meta::{Ex, Meta, R, Transparency as T};
+use crate::meta::{Ex, R, Transparency as T};
 
-impl Meta {
+impl Nbe {
     pub(crate) fn v_process_assignment2(&mut self, m: u32, args: &[V], v: V) -> R<bool> {
         if self.v_process_assignment(m, args, v)? {
             return Ok(true);
