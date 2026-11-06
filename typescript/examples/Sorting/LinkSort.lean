@@ -264,7 +264,7 @@ declarations in the new module environment record, and ends in a world that keep
 theorem sort_module {s : State} (hw : World s) :
     ∃ s', Converges (evalModule · sort.module) s (.ok s.envs.size, s') ∧ World s' ∧ Extends s s' ∧
       SortEnv s' s.envs.size s.objs.size (s.objs.size + 2) := by
-  obtain ⟨s', hc, hw', hx, hb⟩ := evalModule_functions (fs := [("insert", insertFn), ("sort", sortFn)])
+  obtain ⟨s', hc, hw', hx, -, hb⟩ := evalModule_functions (fs := [("insert", insertFn), ("sort", sortFn)])
     hw sort_module_body (by decide) (by
       intro p hp
       simp only [List.mem_cons, List.mem_nil_iff, or_false] at hp

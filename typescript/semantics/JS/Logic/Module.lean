@@ -307,6 +307,11 @@ theorem evalStmts_funDecls {σ : State} {env : EnvLoc} (fs : List (String × Fun
       (c := fun k => evalLabeled (k + 1) env [] (.funDecl p.1 p.2)) (fun _ => rfl) ?_))
     exact ih
 
+/-- The module environment record with the given bindings. -/
+def moduleEnvRec (global : EnvLoc) (vars : List (String × Binding)) : EnvRec :=
+  { vars, outer := some global,
+    thisBinding := some { value := some .undefined, functionObject := none, newTarget := .undefined } }
+
 /-- A module whose body declares ordinary functions with distinct names: its evaluation, from a
 world, allocates the module environment record, binds each name to a new closure over it, and
 ends in a world that keeps every cell of the initial state. -/
@@ -314,6 +319,7 @@ theorem evalModule_functions {s : State} {m : Module} {fs : List (String × Func
     (hw : World s) (hbody : m.body = fs.map fun p => .funDecl p.1 p.2)
     (hnd : (fs.map Prod.fst).Nodup) (hnormal : ∀ p ∈ fs, IsNormalFunction p.2) :
     ∃ s', Converges (evalModule · m) s (.ok s.envs.size, s') ∧ World s' ∧ Extends s s' ∧
+      s'.env? s.envs.size = some (moduleEnvRec s.globalEnv (functionBindings s.objs.size fs)) ∧
       ∀ i (hi : i < fs.length), lookupVar s' s.envs.size fs[i].1 = some (.object (s.objs.size + 2 * i)) ∧
         ClosureAt s' (s.objs.size + 2 * i) fs[i].2 s.envs.size := by
   let tb : ThisBinding := { value := some .undefined, functionObject := none, newTarget := .undefined }
@@ -336,8 +342,7 @@ theorem evalModule_functions {s : State} {m : Module} {fs : List (String × Func
   rcases r with e | c
   · cases e <;> simp [Post.holds] at hq
   obtain ⟨rfl, rfl⟩ := hq
-  refine ⟨σ', ⟨k₀, fun k hk => ?_⟩, hinv.world, hinv.ext.trans (Extends.refl _) |>.trans (Extends.refl _),
-    fun i hi => ⟨?_, hinv.closures i hi⟩⟩
+  refine ⟨σ', ⟨k₀, fun k hk => ?_⟩, hinv.world, hinv.ext, hinv.env, fun i hi => ⟨?_, hinv.closures i hi⟩⟩
   · simp only [R₀, tb] at hloop
     simp only [evalModule, instantiateLexical, hbody, varNames_funDecls, lexicalNames_funDecls,
       functionDecls_funDecls, run_bind, run_get, run_allocEnv, List.forIn_nil, run_pure]

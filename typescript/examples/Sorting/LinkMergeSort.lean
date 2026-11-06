@@ -331,4 +331,243 @@ theorem merge_link {s : State} {menv : EnvLoc} {msL mergeL leftL rightL : Loc}
     · rw [merge_size]; omega
     · have := hx1.objs_size; simp at this ⊢; omega
 
+theorem mergeSort_size (xs : Array JS.Number) : (mergeSort xs).size = xs.size := by
+  have := (mergeSort_perm xs).length_eq
+  simpa using this
+
+/-- `mergeSort(xs)` returns an array holding `mergeSort xs`: `xs` itself when it has at most one
+element, a new array otherwise. -/
+theorem mergeSort_link : ∀ (n : Nat) (xs : Array JS.Number), xs.size = n →
+    ∀ {s : State} {menv : EnvLoc} {msL mergeL xsL : Loc},
+    World s → MergeSortEnv s menv msL mergeL → DenseNumbers s xsL xs →
+    Total (callFunction · (.object msL) .undefined [.object xsL])
+      (ReturnsNumbers s (mergeSort xs)
+        fun out => (xs.size ≤ 1 → out = xsL) ∧ (1 < xs.size → s.objs.size ≤ out)) s := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | _ n ih =>
+  intro xs hn s menv msL mergeL xsL hw henv ha
+  have hsz : xs.size ≤ 2^32 - 1 := ha.size_le hw
+  obtain ⟨o, c, ho, hk, hcode, hcenv, hkind⟩ := henv.mergeSortClosure
+  refine callFunction_closure ho hk (mergeSort_simple hcode hkind) ?_
+  rw [mergeSortBody_lexical]
+  generalize hRdef : callEnvRec c msL .undefined ["xs"] [.object xsL]
+    [("mid", false), ("left", false), ("right", false)] = R
+  have hRv : R.vars = [("xs", ⟨some (.object xsL), true⟩), ("mid", ⟨none, false⟩),
+      ("left", ⟨none, false⟩), ("right", ⟨none, false⟩)] := by subst hRdef; rfl
+  have hRo : R.outer = some menv := by subst hRdef; simp [callEnvRec, hcenv]
+  have hRu : R.unmodelled = ["arguments"] := by subst hRdef; rfl
+  have hR := env?_top (s := s) (R := R)
+  have ha1 : DenseNumbers { s with envs := s.envs.push R } xsL xs := ha
+  have hxs : lookupVar { s with envs := s.envs.push R } s.envs.size "xs" = some (.object xsL) := by
+    rw [lookupVar_of_env hR (by rw [hRv]; rfl), hRv]; rfl
+  have hlo := lt_of_obj? ho
+  have hw1 : World { s with envs := s.envs.push R } := hw.pushEnv (by
+    subst hRdef; exact EnvWF.callEnvRec (hw.closure_env ho hk) hlo trivial (by
+      simp only [List.mem_cons, List.mem_nil_iff, or_false]
+      rintro a rfl; exact lt_of_obj? ha))
+  have hx1 : Extends s { s with envs := s.envs.push R } := Extends.pushEnv R
+  have hmenv : menv < s.envs.size := hcenv ▸ hw.closure_env ho hk
+  refine evalStmts_cons (evalStmt_labeled (evalLabeled_if (Total.evalPure (v := .bool (decide (xs.size ≤ 1))) ?_ ?_)))
+  · have h1 : JS.Number.lessThan (.ofNat 1) (.ofNat xs.size) = some (decide (1 < xs.size)) :=
+      Number.lessThan_ofNat (by omega) (by omega)
+    simp [evalPure, hxs, getMemberP_length ha1, binaryP, number_one, h1]
+    by_cases h : xs.size ≤ 1 <;> simp [h] <;> omega
+  simp only [toBoolean]
+  by_cases h1 : xs.size ≤ 1
+  · simp only [h1, decide_true, ↓reduceIte]
+    refine evalStmt_labeled (evalLabeled_return (Total.evalPure (v := .object xsL) (by simp [evalPure, hxs]) ?_))
+    have hms : mergeSort xs = xs := by rw [mergeSort]; simp [h1]
+    exact ⟨xsL, rfl, by rw [hms]; exact ha1, ⟨fun _ => rfl, fun h => absurd h (by omega)⟩, hw1, hx1⟩
+  · simp only [h1, decide_false, Bool.false_eq_true, ↓reduceIte]
+    have hn2 : 2 ≤ xs.size := by omega
+    obtain ⟨m, f, fo, hm, hf, hfo, hkf⟩ := henv.math
+    have hmath1 : lookupVar { s with envs := s.envs.push R } s.envs.size "Math" = some (.object m) := by
+      rw [lookupVar_outer hR (by rw [hRv]; rfl) (by rw [hRu]; rfl) hRo hmenv]
+      exact lookupVar_extends hx1 hm
+    -- `const mid = Math.floor(xs.length / 2);`
+    have hdiv : binaryP .div (.number (.ofNat xs.size)) (.number (.ofNat 2)) =
+        some (.number (JS.Number.div (.ofNat xs.size) (.ofNat 2))) := rfl
+    refine evalStmts_cons (evalStmt_labeled (evalLabeled_decl (evalDecls_cons (by decide)
+      (evalNamed_expr (by simp) (by simp) (evalExpr_call_floor
+        (x := JS.Number.div (.ofNat xs.size) (.ofNat 2)) (by simp [evalPure, hmath1])
+        (getPropP_extends hx1 hf) ((hx1.obj f (lt_of_obj? hfo)).trans hfo) hkf
+        (by simp [evalPure, hxs, getMemberP_length ha1, number_two, hdiv]) ?_)))))
+    rw [Number.floor_div_ofNat_two _ (by omega)]
+    refine bindIdent_world hw hx1 hw1 (Nat.le_refl _) hR (by rw [hRv]; rfl) trivial ?_
+    intro σM hwM hxM hobjsM hintM heM _
+    refine evalDecls_nil ?_
+    simp only [hRv, updateVars] at heM
+    generalize hRMdef : ({ R with vars := _ } : EnvRec) = RM at heM
+    have hRMv : RM.vars = [("xs", ⟨some (.object xsL), true⟩), ("mid", ⟨some (.number (.ofNat (xs.size / 2))), false⟩),
+        ("left", ⟨none, false⟩), ("right", ⟨none, false⟩)] := by rw [← hRMdef]; rfl
+    have hRMo : RM.outer = some menv := by rw [← hRMdef]; exact hRo
+    have hRMu : RM.unmodelled = ["arguments"] := by rw [← hRMdef]; exact hRu
+    have hxsM : lookupVar σM s.envs.size "xs" = some (.object xsL) := by
+      rw [lookupVar_of_env heM (by rw [hRMv]; rfl), hRMv]; rfl
+    have hmidM : lookupVar σM s.envs.size "mid" = some (.number (.ofNat (xs.size / 2))) := by
+      rw [lookupVar_of_env heM (by rw [hRMv]; rfl), hRMv]; rfl
+    have hmsM : lookupVar σM s.envs.size "mergeSort" = some (.object msL) := by
+      rw [lookupVar_outer heM (by rw [hRMv]; rfl) (by rw [hRMu]; rfl) hRMo hmenv]
+      exact lookupVar_extends hxM henv.mergeSort
+    have haM := ha.extends hxM
+    have hapM : σM.intrinsics.arrayPrototype < σM.objs.size := hwM.arrayPrototype_lt
+    have hfenvM : s.envs.size < σM.envs.size := lt_of_env? heM
+    -- `const left = mergeSort(xs.slice(0, mid));`
+    refine evalStmts_cons (evalStmt_labeled (evalLabeled_decl (evalDecls_cons (by decide)
+      (evalNamed_expr (by simp) (by simp) (evalExpr_call_ident hmsM (evalArgs_total (evalElems_expr
+        (evalExpr_call_slice (vs := [.number ⟨0⟩, .number (.ofNat (xs.size / 2))]) (a := 0) hwM
+          (by simp [evalPure, hxsM]) haM (by simp [evalPureArgs, evalPure, hmidM])
+          (by simp [arg, number_zero]) (by omega) (Or.inr ⟨xs.size / 2, rfl, by omega, rfl⟩)
+          (evalElems_nil ?_)))))))))
+    have hslice1 : xs.extract (min 0 xs.size) (min (xs.size / 2) xs.size) = xs.extract 0 (xs.size / 2) := by
+      rw [Nat.min_eq_left (Nat.zero_le _), Nat.min_eq_left (by omega)]
+    simp only [hslice1, List.map_cons, List.map_nil, Option.getD_some]
+    have hwS := hwM.pushObj (o := numberArray σM.intrinsics.arrayPrototype (xs.extract 0 (xs.size / 2)))
+      (ObjWF.numberArray hapM (by simp; omega))
+    have hxS' : Extends σM
+        ({ σM with objs := σM.objs.push (numberArray σM.intrinsics.arrayPrototype (xs.extract 0 (xs.size / 2))) } : State) := Extends.pushObj _
+    generalize hσS :
+        ({ σM with objs := σM.objs.push (numberArray σM.intrinsics.arrayPrototype (xs.extract 0 (xs.size / 2))) } : State)
+        = σS at hwS hxS' ⊢
+    have hdS : DenseNumbers σS σM.objs.size (xs.extract 0 (xs.size / 2)) := by
+      rw [← hσS]; simp [DenseNumbers]
+    refine ⟨(henv.mergeSortClosure.extends (hxM.trans hxS')).callable, ?_⟩
+    have hih := ih (xs.size / 2) (by omega) (xs.extract 0 (xs.size / 2)) (by simp; omega) hwS
+      (henv.extends (hxM.trans hxS')) hdS
+    refine Total.mono hih ?_ (fun _ _ h => h.elim)
+    rintro v σL1 ⟨outL, rfl, hdL, -, hwL1, hxL1⟩
+    have heL1 : σL1.env? s.envs.size = some RM := by
+      rw [hxL1.env _ (by rw [← hσS]; exact hfenvM), ← hσS]; exact heM
+    refine bindIdent_world hw (hxM.trans (hxS'.trans hxL1)) hwL1 (Nat.le_refl _) heL1
+      (by rw [hRMv]; rfl) (lt_of_obj? hdL) ?_
+    intro σL hwL hxL hobjsL hintL heL _
+    refine evalDecls_nil ?_
+    simp only [hRMv, updateVars] at heL
+    generalize hRLdef : ({ RM with vars := _ } : EnvRec) = RL at heL
+    have hRLv : RL.vars = [("xs", ⟨some (.object xsL), true⟩), ("mid", ⟨some (.number (.ofNat (xs.size / 2))), false⟩),
+        ("left", ⟨some (.object outL), false⟩), ("right", ⟨none, false⟩)] := by rw [← hRLdef]; rfl
+    have hRLo : RL.outer = some menv := by rw [← hRLdef]; exact hRMo
+    have hRLu : RL.unmodelled = ["arguments"] := by rw [← hRLdef]; exact hRMu
+    have hdLL : DenseNumbers σL outL (mergeSort (xs.extract 0 (xs.size / 2))) := by
+      unfold DenseNumbers at hdL ⊢; rw [show σL.obj? outL = σL1.obj? outL by simp [State.obj?, hobjsL], hdL, hintL]
+    have hxsL : lookupVar σL s.envs.size "xs" = some (.object xsL) := by
+      rw [lookupVar_of_env heL (by rw [hRLv]; rfl), hRLv]; rfl
+    have hmidL : lookupVar σL s.envs.size "mid" = some (.number (.ofNat (xs.size / 2))) := by
+      rw [lookupVar_of_env heL (by rw [hRLv]; rfl), hRLv]; rfl
+    have hmsL : lookupVar σL s.envs.size "mergeSort" = some (.object msL) := by
+      rw [lookupVar_outer heL (by rw [hRLv]; rfl) (by rw [hRLu]; rfl) hRLo hmenv]
+      exact lookupVar_extends hxL henv.mergeSort
+    have haL := ha.extends hxL
+    have hapL : σL.intrinsics.arrayPrototype < σL.objs.size := hwL.arrayPrototype_lt
+    have hfenvL : s.envs.size < σL.envs.size := lt_of_env? heL
+    -- `const right = mergeSort(xs.slice(mid));`
+    refine evalStmts_cons (evalStmt_labeled (evalLabeled_decl (evalDecls_cons (by decide)
+      (evalNamed_expr (by simp) (by simp) (evalExpr_call_ident hmsL (evalArgs_total (evalElems_expr
+        (evalExpr_call_slice (vs := [.number (.ofNat (xs.size / 2))]) (a := xs.size / 2) hwL
+          (by simp [evalPure, hxsL]) haL (by simp [evalPureArgs, evalPure, hmidL])
+          rfl (by omega) (Or.inl ⟨rfl, rfl⟩) (evalElems_nil ?_)))))))))
+    have hslice2 : xs.extract (min (xs.size / 2) xs.size) xs.size = xs.extract (xs.size / 2) xs.size := by
+      rw [Nat.min_eq_left (by omega)]
+    simp only [hslice2, List.map_cons, List.map_nil, Option.getD_some]
+    have hwS2 := hwL.pushObj (o := numberArray σL.intrinsics.arrayPrototype (xs.extract (xs.size / 2) xs.size))
+      (ObjWF.numberArray hapL (by simp; omega))
+    have hxS2' : Extends σL
+        ({ σL with objs := σL.objs.push (numberArray σL.intrinsics.arrayPrototype (xs.extract (xs.size / 2) xs.size)) } : State) :=
+      Extends.pushObj _
+    generalize hσS2 :
+        ({ σL with objs := σL.objs.push (numberArray σL.intrinsics.arrayPrototype (xs.extract (xs.size / 2) xs.size)) } : State)
+        = σS2 at hwS2 hxS2' ⊢
+    have hdS2 : DenseNumbers σS2 σL.objs.size (xs.extract (xs.size / 2) xs.size) := by
+      rw [← hσS2]; simp [DenseNumbers]
+    refine ⟨(henv.mergeSortClosure.extends (hxL.trans hxS2')).callable, ?_⟩
+    have hih2 := ih (xs.size - xs.size / 2) (by omega) (xs.extract (xs.size / 2) xs.size) (by simp) hwS2
+      (henv.extends (hxL.trans hxS2')) hdS2
+    refine Total.mono hih2 ?_ (fun _ _ h => h.elim)
+    rintro v σR1 ⟨outR, rfl, hdR, -, hwR1, hxR1⟩
+    have heR1 : σR1.env? s.envs.size = some RL := by
+      rw [hxR1.env _ (by rw [← hσS2]; exact hfenvL), ← hσS2]; exact heL
+    refine bindIdent_world hw (hxL.trans (hxS2'.trans hxR1)) hwR1 (Nat.le_refl _) heR1
+      (by rw [hRLv]; rfl) (lt_of_obj? hdR) ?_
+    intro σR hwR hxR hobjsR hintR heR _
+    refine evalDecls_nil ?_
+    simp only [hRLv, updateVars] at heR
+    generalize hRRdef : ({ RL with vars := _ } : EnvRec) = RR at heR
+    have hRRv : RR.vars = [("xs", ⟨some (.object xsL), true⟩), ("mid", ⟨some (.number (.ofNat (xs.size / 2))), false⟩),
+        ("left", ⟨some (.object outL), false⟩), ("right", ⟨some (.object outR), false⟩)] := by rw [← hRRdef]; rfl
+    have hRRo : RR.outer = some menv := by rw [← hRRdef]; exact hRLo
+    have hRRu : RR.unmodelled = ["arguments"] := by rw [← hRRdef]; exact hRLu
+    have hleftR : lookupVar σR s.envs.size "left" = some (.object outL) := by
+      rw [lookupVar_of_env heR (by rw [hRRv]; rfl), hRRv]; rfl
+    have hrightR : lookupVar σR s.envs.size "right" = some (.object outR) := by
+      rw [lookupVar_of_env heR (by rw [hRRv]; rfl), hRRv]; rfl
+    have hmergeR : lookupVar σR s.envs.size "merge" = some (.object mergeL) := by
+      rw [lookupVar_outer heR (by rw [hRRv]; rfl) (by rw [hRRu]; rfl) hRRo hmenv]
+      exact lookupVar_extends hxR henv.merge
+    have hdRR : DenseNumbers σR outR (mergeSort (xs.extract (xs.size / 2) xs.size)) := by
+      unfold DenseNumbers at hdR ⊢; rw [show σR.obj? outR = σR1.obj? outR by simp [State.obj?, hobjsR], hdR, hintR]
+    have hdLR : DenseNumbers σR outL (mergeSort (xs.extract 0 (xs.size / 2))) := by
+      have hx : Extends σL σR1 := hxS2'.trans hxR1
+      unfold DenseNumbers at hdLL ⊢
+      rw [show σR.obj? outL = σR1.obj? outL by simp [State.obj?, hobjsR], hx.obj _ (lt_of_obj? hdLL), hdLL,
+        hintR, hx.intrinsics]
+    refine evalStmts_cons (evalStmt_labeled (evalLabeled_return (evalExpr_call_ident hmergeR
+      (evalArgs_pure (vs := [.object outL, .object outR]) (by simp [evalPureArgs, evalPure, hleftR, hrightR])
+        ⟨(henv.mergeClosure.extends hxR).callable, ?_⟩))))
+    have hm := merge_link hwR (henv.extends hxR) hdLR hdRR (by
+      rw [mergeSort_size, mergeSort_size]; simp; omega)
+    refine Total.mono hm ?_ (fun _ _ h => h.elim)
+    rintro v σF ⟨out, rfl, hdF, hfF, hwF, hxF⟩
+    have hms : mergeSort xs = merge (mergeSort (xs.extract 0 (xs.size / 2)))
+        (mergeSort (xs.extract (xs.size / 2) xs.size)) := by
+      rw [mergeSort]; simp [h1]
+    refine ⟨out, rfl, by rw [hms]; exact hdF, ⟨fun h => h.elim, fun _ => ?_⟩, hwF, hxR.trans hxF⟩
+    exact Nat.le_trans hxR.objs_size hfF
+
+/-- Evaluating `sorting/mergeSort.ts` in a world binds `mergeSort` and `merge` to closures of their
+declarations in the new module environment record, through which `Math` resolves to the realm's
+`Math`, and ends in a world that keeps every cell. -/
+theorem mergeSort_module {s : State} (hw : World s) :
+    ∃ s', Converges (evalModule · mergeSort.module) s (.ok s.envs.size, s') ∧ World s' ∧ Extends s s' ∧
+      MergeSortEnv s' s.envs.size s.objs.size (s.objs.size + 2) := by
+  obtain ⟨s', hc, hw', hx, hrec, hb⟩ := evalModule_functions
+    (fs := [("mergeSort", mergeSortFn), ("merge", mergeFn)]) hw mergeSort_module_body (by decide) (by
+      intro p hp
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at hp
+      rcases hp with rfl | rfl
+      · exact ⟨_, _, _, _, mergeSortFn_eq⟩
+      · exact ⟨_, _, _, _, mergeFn_eq⟩)
+  obtain ⟨hi1, hi2⟩ := hb 0 (by decide)
+  obtain ⟨hs1, hs2⟩ := hb 1 (by decide)
+  obtain ⟨g, b, m, f, fo, hg, hgb, hbv, hf, hfo, hk⟩ := hw'.mathFloor
+  have hglob : s.globalEnv < s.envs.size := by
+    obtain ⟨g', _, _, _, hg', _⟩ := hw.realm.math; exact lt_of_env? hg'
+  have hmath : lookupVar s' s.envs.size "Math" = some (.object m) := by
+    rw [lookupVar_outer hrec rfl rfl rfl hglob, ← hx.globalEnv, lookupVar_here hg hgb, hbv]
+  exact ⟨s', hc, hw', hx, ⟨hi1, hs1, hi2, hs2, ⟨m, f, fo, hmath, hf, hfo, hk⟩⟩⟩
+
+/-- The link theorem of `mergeSort`: in every world where `mergeSort` is bound as by module
+evaluation, a call on a dense array of Numbers returns, for all sufficiently large fuel, an array that
+represents the shallow `mergeSort` of its elements: the input itself when it has at most one
+element, a new array otherwise; every existing cell is kept. -/
+theorem mergeSort_call {s : State} {menv : EnvLoc} {msL mergeL xsL : Loc} {xs : Array JS.Number}
+    (hw : World s) (henv : MergeSortEnv s menv msL mergeL) (ha : DenseNumbers s xsL xs) :
+    ∃ k₀ out s', (∀ k, k₀ ≤ k → run (callFunction k (.object msL) .undefined [.object xsL]) s =
+        (.ok (.object out), s')) ∧
+      DenseNumbers s' out (mergeSort xs) ∧ (xs.size ≤ 1 → out = xsL) ∧ (1 < xs.size → s.objs.size ≤ out) ∧
+      World s' ∧ Extends s s' := by
+  obtain ⟨k₀, out, s', hk, hd, ⟨h1, h2⟩, hw', hx⟩ := (mergeSort_link _ xs rfl hw henv ha).returnsNumbers
+  exact ⟨k₀, out, s', hk, hd, h1, h2, hw', hx⟩
+
+/-- The deep `mergeSort` sorts: its result is a sorted permutation of the input when no element is
+NaN. -/
+theorem mergeSort_sorts {s : State} {menv : EnvLoc} {msL mergeL xsL : Loc} {xs : Array JS.Number}
+    (hw : World s) (henv : MergeSortEnv s menv msL mergeL) (ha : DenseNumbers s xsL xs) (hn : NoNaN xs) :
+    ∃ k₀ out s' ys, (∀ k, k₀ ≤ k → run (callFunction k (.object msL) .undefined [.object xsL]) s =
+        (.ok (.object out), s')) ∧
+      DenseNumbers s' out ys ∧ Sorted ys ∧ ys.toList.Perm xs.toList ∧
+      (xs.size ≤ 1 → out = xsL) ∧ (1 < xs.size → s.objs.size ≤ out) ∧ World s' ∧ Extends s s' := by
+  obtain ⟨k₀, out, s', hk, hd, h1, h2, hw', hx⟩ := mergeSort_call hw henv ha
+  exact ⟨k₀, out, s', mergeSort xs, hk, hd, mergeSort_sorted hn, mergeSort_perm xs, h1, h2, hw', hx⟩
+
 end Sorting
