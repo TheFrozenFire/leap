@@ -525,6 +525,19 @@ impl Store {
         r
     }
     /// Beta-reduce `f` applied to `args` (Lean's `betaRev` on the head).
+    /// `beta` of `f` with its universe parameters `ps` replaced by `us`, substituting both in one pass.
+    pub fn beta_lparams(&mut self, f: Expr, args: &[Expr], ps: &[Name], us: &[Level]) -> Expr {
+        let mut body = f;
+        let mut k = 0;
+        while k < args.len()
+            && let E::Lam(_, _, _, b) = self.get(body)
+        {
+            body = b;
+            k += 1;
+        }
+        let f = self.instantiate_rev_lparams(body, &args[..k], ps, us);
+        self.beta(f, &args[k..])
+    }
     pub fn beta(&mut self, mut f: Expr, args: &[Expr]) -> Expr {
         let mut i = 0;
         while i < args.len() {
