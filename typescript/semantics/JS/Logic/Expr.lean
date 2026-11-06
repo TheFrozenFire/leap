@@ -86,6 +86,7 @@ def binaryP : BinaryOp → Value → Value → Option Value
   | .gt, .number a, .number b => some (.bool (Number.lessThan b a == some true))
   | .le, .number a, .number b => some (.bool (Number.lessThan b a == some false))
   | .ge, .number a, .number b => some (.bool (Number.lessThan a b == some false))
+  | .add, .string a, .string b => some (.string (a ++ b))
   | .add, .number a, .number b => some (.number (Number.add a b))
   | .sub, .number a, .number b => some (.number (Number.sub a b))
   | .mul, .number a, .number b => some (.number (Number.mul a b))
@@ -96,7 +97,7 @@ theorem run_binaryOp {s : State} {call : CallFn} {op : BinaryOp} {x y v : Value}
     (h : binaryP op x y = some v) : run (binaryOp call op x y) s = (.ok v, s) := by
   unfold binaryP at h
   split at h <;> cases h <;>
-    simp [binaryOp, toPrimitive, isLessThan, toNumber, numberOp]
+    simp [binaryOp, toPrimitive, isLessThan, toNumber, numberOp, primitiveToString]
 
 /-! ## Expressions without effects -/
 

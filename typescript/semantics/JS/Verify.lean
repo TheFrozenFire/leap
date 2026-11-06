@@ -93,8 +93,8 @@ private partial def arithmeticFact (type : Lean.Expr) : MetaM Bool := do
   if let .forallE _ p (.const ``False _) _ := type then return ← arithmeticFact p
   let args := type.getAppArgs
   match type.getAppFn.constName? with
-  | some ``Eq => return args.size == 3 && (args[0]!.isConstOf ``Nat || args[0]!.isConstOf ``Int || args[0]!.isConstOf ``Bool)
-  | some ``LE.le | some ``LT.lt => return args.size == 4 && (args[0]!.isConstOf ``Nat || args[0]!.isConstOf ``Int)
+  | some ``Eq | some ``Ne => return args.size == 3 && ((← whnf args[0]!).isConstOf ``Nat || (← whnf args[0]!).isConstOf ``Int || (← whnf args[0]!).isConstOf ``Bool)
+  | some ``LE.le | some ``LT.lt => return args.size == 4 && ((← whnf args[0]!).isConstOf ``Nat || (← whnf args[0]!).isConstOf ``Int)
   | some ``Nat.le | some ``Nat.lt | some ``Int.le | some ``Int.lt => return true
   | some ``Not => arithmeticFact args[0]!
   | some ``And | some ``Or => return (← arithmeticFact args[0]!) && (← arithmeticFact args[1]!)
@@ -103,6 +103,7 @@ private partial def arithmeticFact (type : Lean.Expr) : MetaM Bool := do
 /-- Numeric side conditions use arithmetic facts without unfolding simulation invariants. -/
 elab "ts_omega " pos:str : tactic => do
   try
+    evalTactic (← `(tactic| try simp only [JS.Loc, JS.EnvLoc, JS.Logic.Ctx.call_s₀] at *))
     liftMetaFinishingTactic fun goal => do
       let some goal ← goal.falseOrByContra | return ()
       goal.withContext do
