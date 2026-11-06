@@ -17,6 +17,7 @@ function serializeAt(value, depth) {
   if (typeof value === 'boolean') return String(value);
   if (typeof value === 'number') return Number.isNaN(value) ? 'n:nan' : 'n:' + numberBits(value);
   if (typeof value === 'string') return serializeString(value);
+  if (typeof value === 'symbol') return 'symbol:' + (value.description === undefined ? 'u' : serializeString(value.description));
   if (depth === 0) return '…';
   if (Array.isArray(value)) {
     const elems = [];

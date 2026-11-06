@@ -10,6 +10,7 @@ def toObject (v : Value) : M Loc := do
   | .object l => pure l
   | .undefined | .null => throwError .type "Cannot convert undefined or null to object"
   | .string s => allocObj { kind := .stringWrapper s, proto := some (← intrinsics).stringPrototype }
+  | .symbol s => allocObj { kind := .symbolWrapper s, proto := some (← intrinsics).symbolPrototype }
   | _ => unsupported "Number or Boolean wrapper internal slots"
 
 /-- Creates a mutable declarative global binding (§9.1.1.1). -/
@@ -31,7 +32,7 @@ def lengthOfArrayLike (call : CallFn) (o : Loc) : M Nat := do
   toLength call (← getProp call o lengthKey)
 
 /-- [[Delete]] (§10.1.10), including Array and String exotic own properties. -/
-def deleteProperty (o : Loc) (key : JSString) : M Bool := do
+def deleteProperty (o : Loc) (key : PropertyKey) : M Bool := do
   let obj ← getObj o
   let some prop := obj.ownProperty? key | do
     if obj.unmodelled.contains key then unsupported "deleting an unmodelled own property"
@@ -41,11 +42,11 @@ def deleteProperty (o : Loc) (key : JSString) : M Bool := do
   pure true
 
 /-- DeletePropertyOrThrow (§7.3.10). -/
-def deletePropertyOrThrow (o : Loc) (key : JSString) : M Unit := do
+def deletePropertyOrThrow (o : Loc) (key : PropertyKey) : M Unit := do
   unless ← deleteProperty o key do throwError .type "Cannot delete property"
 
 /-- Set with Throw true (§7.3.4). -/
-def set (call : CallFn) (o : Loc) (key : JSString) (v : Value) : M Unit := do
+def set (call : CallFn) (o : Loc) (key : PropertyKey) (v : Value) : M Unit := do
   unless ← objSet call o key v (.object o) do throwError .type "Cannot assign property"
 
 /-- Object (§20.1.1.1) when called or constructed with NewTarget Object, steps 2 and 3. -/
@@ -57,7 +58,7 @@ def constructor (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
 /-- EnumerableOwnProperties (§7.3.23), used by Object.keys/values/entries (§20.1.2.19, §20.1.2.24, §20.1.2.5). -/
 def enumerable (mode : String) (call : CallFn) (_ : Value) (args : List Value) : M Value := do
   let o ← toObject (arg args 0)
-  let keys ← enumerationKeys o
+  let keys := stringKeys (← enumerationKeys o)
   let mut values := []
   for k in keys do
     if let some p ← getOwnProperty? o k then
@@ -74,38 +75,27 @@ def assign (call : CallFn) (_ : Value) (args : List Value) : M Value := do
   for source in args.drop 1 do
     unless source == .undefined || source == .null do
       let sourceObj ← toObject source
-      let hasIterator := (← getObj sourceObj).iteratorProperty.isSome
       for key in ← enumerationKeys sourceObj do
         if let some p ← getOwnProperty? sourceObj key then
           if p.enumerable then set call target key (← getProp call sourceObj key)
-      if hasIterator then
-        if let some p := (← getObj sourceObj).iteratorProperty then
-          if p.enumerable then setIteratorProperty call target (← propertyValue call (some p) source)
   pure (.object target)
 
-/-- Object.fromEntries (§20.1.2.7), with the intrinsic array iterator (§23.1.5.2.1). -/
-partial def fromEntries (call : CallFn) (_ : Value) (args : List Value) : M Value := do
+/-- Object.fromEntries (§20.1.2.7). -/
+def fromEntries (call : CallFn) (_ : Value) (args : List Value) : M Value := do
   let iterable := arg args 0
-  if iterable == .undefined || iterable == .null then throwError .type "Value is not iterable"
-  let result ← allocOrdinary
-  let source ← match iterable with
-    | .object source => pure source
-    | .string _ => unsupported "fromEntries on a string iterable"
-    | _ => throwError .type "Value is not iterable"
-  match ← intrinsicIteratorKind call (.object source) with
-  | .array => pure ()
-  | .string => unsupported "fromEntries on a string iterable"
-  | .absent => throwError .type "Value is not iterable"
-  let mut i := 0
-  repeat
-    let len ← lengthOfArrayLike call source
-    if i ≥ len then break
-    let .object pair ← getProp call source (.ofNat i) | throwError .type "Iterator value is not an object"
-    let key ← getProp call pair (.ofNat 0)
-    let value ← getProp call pair (.ofNat 1)
-    createDataPropertyOrThrow call result (← toPropertyKey call key) value
-    i := i + 1
-  pure (.object result)
+  if iterable matches .undefined | .null then throwError .type "Cannot convert undefined or null to object"
+  let obj ← allocOrdinary
+  addEntriesFromIterable call iterable fun key value => do
+    createDataPropertyOrThrow call obj (← toPropertyKey call key) value
+  pure (.object obj)
+
+/-- Object.groupBy (§20.1.2.13). -/
+def groupBy (call : CallFn) (_ : Value) (args : List Value) : M Value := do
+  let groups ← JS.groupBy call (arg args 0) (arg args 1) .property
+  let obj ← ordinaryObjectCreate none
+  for (key, elements) in groups do
+    createDataPropertyOrThrow call obj (← toPropertyKey call key) (.object (← allocArray elements))
+  pure (.object obj)
 
 /-- FromPropertyDescriptor (§6.2.6.4). Only present fields are created, in specification order. -/
 def fromPropertyDescriptor (call : CallFn) (desc : Option Descriptor) : M Value := do
@@ -161,9 +151,6 @@ def getOwnPropertyDescriptors (call : CallFn) (_ : Value) (args : List Value) : 
   for key in keys do
     let desc ← fromPropertyDescriptor call ((← getOwnProperty? obj key).map Property.toDescriptor)
     unless desc == .undefined do createDataPropertyOrThrow call result key desc
-  if let some p := (← getObj obj).iteratorProperty then
-    let desc ← fromPropertyDescriptor call (some p.toDescriptor)
-    unless ← defineIteratorProperty result (.ofValue desc) do throwError .type "Cannot define iterator descriptor"
   pure (.object result)
 
 /-- Object.defineProperty (§20.1.2.4). -/
@@ -178,23 +165,12 @@ def defineProperty (call : CallFn) (_ : Value) (args : List Value) : M Value := 
 def objectDefineProperties (call : CallFn) (obj : Loc) (properties : Value) : M Unit := do
   let props ← toObject properties
   let keys ← enumerationKeys props
-  let hasIterator := (← getObj props).iteratorProperty.isSome
   let mut descriptors := []
   for key in keys do
     if (← getOwnProperty? props key).any (·.enumerable) then
       let desc ← toPropertyDescriptor call (← getProp call props key)
       descriptors := descriptors ++ [(key, desc)]
-  let iteratorProperty := (← getObj props).iteratorProperty
-  let iteratorDesc ← match iteratorProperty with
-    | some p =>
-      if hasIterator && p.enumerable then do
-        let value ← propertyValue call (some p) (.object props)
-        pure (some (← toPropertyDescriptor call value))
-      else pure none
-    | none => pure none
   for (key, desc) in descriptors do definePropertyOrThrow call obj key desc
-  if let some desc := iteratorDesc then
-    unless ← defineIteratorProperty obj desc do throwError .type "Cannot define iterator property"
 
 /-- Object.defineProperties (§20.1.2.3). -/
 def defineProperties (call : CallFn) (_ : Value) (args : List Value) : M Value := do
@@ -202,10 +178,18 @@ def defineProperties (call : CallFn) (_ : Value) (args : List Value) : M Value :
   objectDefineProperties call obj (arg args 1)
   pure (.object obj)
 
-/-- Object.getOwnPropertyNames (§20.1.2.10), GetOwnPropertyKeys (§20.1.2.11.1), string keys. -/
+/-- Object.getOwnPropertyNames (§20.1.2.10), GetOwnPropertyKeys (§20.1.2.11.1) of type string. -/
 def getOwnPropertyNames (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
   let obj ← toObject (arg args 0)
-  pure (.object (← allocArray ((← ownPropertyKeys obj).map Value.string)))
+  pure (.object (← allocArray ((stringKeys (← ownPropertyKeys obj)).map Value.string)))
+
+/-- Object.getOwnPropertySymbols (§20.1.2.11), GetOwnPropertyKeys (§20.1.2.11.1) of type symbol. -/
+def getOwnPropertySymbols (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
+  let obj ← toObject (arg args 0)
+  let symbols := (← ownPropertyKeys obj).filterMap fun
+    | .symbol s => some (Value.symbol s)
+    | .string _ => none
+  pure (.object (← allocArray symbols))
 
 /-- Object.is (§20.1.2.15). -/
 def is (_ : CallFn) (_ : Value) (args : List Value) : M Value :=
@@ -236,11 +220,6 @@ def setIntegrityLevel (frozen : Bool) (call : CallFn) (_ : Value) (args : List V
         | .accessor .. => { configurable := some false }
         | .data .. => { configurable := some false, writable := some false }
       definePropertyOrThrow call obj key desc
-  if let some p := (← getObj obj).iteratorProperty then
-    let desc : Descriptor := match p with
-      | .data .. => { configurable := some false, writable := if frozen then some false else none }
-      | .accessor .. => { configurable := some false }
-    unless ← defineIteratorProperty obj desc do throwError .type "Cannot set iterator integrity"
   pure value
 
 /-- Object.isFrozen (§20.1.2.17), Object.isSealed (§20.1.2.18), TestIntegrityLevel (§7.3.16). -/
@@ -251,9 +230,6 @@ def testIntegrityLevel (frozen : Bool) (_ : CallFn) (_ : Value) (args : List Val
     if let some prop ← getOwnProperty? obj key then
       if prop.configurable then return .bool false
       if frozen && (prop matches .data _ true _ _) then return .bool false
-  if let some p := (← getObj obj).iteratorProperty then
-    if p.configurable then return .bool false
-    if frozen && (p matches .data _ true _ _) then return .bool false
   pure (.bool true)
 
 /-- Object.hasOwn (§20.1.2.14). -/
@@ -314,29 +290,17 @@ def ownTest (enumerableOnly : Bool) (call : CallFn) (this : Value) (args : List 
     unsupported "an unmodelled own property descriptor"
   pure (.bool (p.any fun p => !enumerableOnly || p.enumerable))
 
-/-- Get(O, @@toStringTag) for the objects of the subset, whose only @@toStringTag properties
-are the intrinsics' own ones. -/
-def stringTag? (l : Loc) : M (Option JSString) := do
-  let mut cur := l
-  for _ in [0:(← get).objs.size + 1] do
-    let o ← getObj cur
-    if let some t := o.toStringTag then return some t
-    match o.proto with
-    | some p => cur := p
-    | none => return none
-  unsupported "a cyclic prototype chain"
-
-/-- Object.prototype.toString (§20.1.3.6). -/
-def toString (_ : CallFn) (this : Value) (_ : List Value) : M Value := do
-  if let .object l := this then
-    if let some t ← stringTag? l then
-      return .string (ofString "[object " ++ t ++ ofString "]")
-  let tag ← match this with
-    | .undefined => pure "Undefined"
-    | .null => pure "Null"
+/-- Object.prototype.toString (§20.1.3.6). ToObject of a Number or Boolean is outside the heap
+model, so @@toStringTag is read from their prototype chains, where an accessor would receive the
+wrapper object. -/
+def toString (call : CallFn) (this : Value) (_ : List Value) : M Value := do
+  let builtinTag ← match this with
+    | .undefined => return .string (ofString "[object Undefined]")
+    | .null => return .string (ofString "[object Null]")
     | .bool _ => pure "Boolean"
     | .number _ => pure "Number"
     | .string _ => pure "String"
+    | .symbol _ => pure "Object"
     | .object l => do
       let i ← intrinsics
       if l == i.numberPrototype then pure "Number"
@@ -348,7 +312,16 @@ def toString (_ : CallFn) (this : Value) (_ : List Value) : M Value := do
         | .error => "Error"
         | .stringWrapper _ => "String"
         | _ => "Object"
-  pure (.string (ofString ("[object " ++ tag ++ "]")))
+  let tag ← match this with
+    | .bool _ | .number _ =>
+      match ← findPrimitiveProperty? this (.ofWellKnown .toStringTag) with
+      | some (.accessor ..) => unsupported "Number or Boolean wrapper internal slots"
+      | p => propertyValue call p this
+    | _ => getProp call (← toObject this) (.ofWellKnown .toStringTag)
+  let tag := match tag with
+    | .string t => t
+    | _ => ofString builtinTag
+  pure (.string (ofString "[object " ++ tag ++ ofString "]"))
 
 /-- Object.prototype.valueOf (§20.1.3.7). -/
 def valueOf (_ : CallFn) (this : Value) (_ : List Value) : M Value := do
@@ -376,6 +349,7 @@ def statics : List (String × Nat × (CallFn → Value → List Value → M Valu
    ("create", 2, create), ("getOwnPropertyDescriptor", 2, getOwnPropertyDescriptor),
    ("getOwnPropertyDescriptors", 1, getOwnPropertyDescriptors), ("defineProperty", 3, defineProperty),
    ("defineProperties", 2, defineProperties), ("getOwnPropertyNames", 1, getOwnPropertyNames),
+   ("getOwnPropertySymbols", 1, getOwnPropertySymbols), ("groupBy", 2, groupBy),
    ("is", 2, is), ("isExtensible", 1, isExtensible), ("preventExtensions", 1, preventExtensions),
    ("seal", 1, setIntegrityLevel false), ("isSealed", 1, testIntegrityLevel false),
    ("hasOwn", 2, hasOwn), ("setPrototypeOf", 2, setPrototypeOf)]
@@ -404,7 +378,6 @@ def install (global : EnvLoc) : M Unit := do
   for (name, len, _) in methods do defineMethod proto name ("Object.prototype." ++ name) len
   let getter ← makeBuiltinFunction "Object.prototype.get __proto__" "get __proto__" 0
   let setter ← makeBuiltinFunction "Object.prototype.set __proto__" "set __proto__" 1
-  modifyObj proto fun obj => { obj with props := obj.props ++
-    [(ofString "__proto__", .accessor (.object getter) (.object setter) false true)] }
+  defineOwnBuiltin proto (ofString "__proto__") (.accessor (.object getter) (.object setter) false true)
 
 end JS.Builtins.Object
