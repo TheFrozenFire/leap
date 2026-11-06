@@ -15,36 +15,6 @@ namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_bind_error run_pure run_throw)
 
-theorem List.length_eraseDups_le {α : Type} [BEq α] (l : List α) : l.eraseDups.length ≤ l.length := by
-  match l with
-  | [] => simp [List.eraseDups, List.eraseDupsBy, List.eraseDupsBy.loop]
-  | a :: as =>
-    rw [List.eraseDups_cons, List.length_cons, List.length_cons]
-    have := List.length_eraseDups_le (as.filter fun b => !b == a)
-    have := List.length_filter_le (fun b => !b == a) as
-    omega
-termination_by l.length
-decreasing_by simp only [List.length_cons]; have := List.length_filter_le (fun b => !b == a) as; omega
-
-theorem List.nodup_of_eraseDups {α : Type} [BEq α] [LawfulBEq α] (l : List α)
-    (h : l.eraseDups.length = l.length) : l.Nodup := by
-  match l with
-  | [] => exact List.nodup_nil
-  | a :: as =>
-    rw [List.eraseDups_cons, List.length_cons, List.length_cons] at h
-    have h₁ := List.length_eraseDups_le (as.filter fun b => !b == a)
-    have h₂ := List.length_filter_le (fun b => !b == a) as
-    have hf : as.filter (fun b => !b == a) = as :=
-      List.filter_sublist.eq_of_length (by omega)
-    have hall := List.filter_eq_self.mp hf
-    have hnd := List.nodup_of_eraseDups (as.filter fun b => !b == a) (by omega)
-    rw [hf] at hnd
-    refine List.nodup_cons.mpr ⟨fun ha => ?_, hnd⟩
-    have := hall a ha
-    simp at this
-termination_by l.length
-decreasing_by simp only [List.length_cons]; have := List.length_filter_le (fun b => !b == a) as; omega
-
 /-- An outcome after a step from `s`: the step composes with the outcomes of what follows. -/
 theorem Out.after {α β : Type} {W W₁ : StoreTy} {s s₁ : State} {env : EnvLoc} {sm sm₁ : Summary}
     {R₁ : StoreTy → α → State → Prop} {R : StoreTy → β → State → Prop} {c : M α} {d : α → M β}
@@ -313,7 +283,7 @@ theorem safe_object_lit {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → E
   simp only [storageOK, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hso
   obtain ⟨⟨⟨_, hpnd⟩, hpres⟩, hfs⟩ := hso
   have hloop := parts_out ih ht (Nat.le_refl _) parts present [] Φ W _ hP hd
-    (by simpa using List.nodup_of_eraseDups _ (by simpa using hpnd)) hc (fun _ h => h) (fun h => h) step₀ ht₀
+    (by simpa using nodup_of_eraseDups_length _ _ (Nat.le_refl _) (by simpa using hpnd)) hc (fun _ h => h) (fun h => h) step₀ ht₀
     ht.store.objs_none (by simp [op]) (fun x hx => by cases hx)
   refine Out.bind_from hloop fun W' _ s' hstep ⟨dl', hdl, hw', ho', hok', hflow⟩ => ?_
   rw [run_pure]

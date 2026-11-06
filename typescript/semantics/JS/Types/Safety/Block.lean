@@ -303,36 +303,6 @@ theorem fresh_lookup {Γ : Ctx} {decls : List (String × VarTy)} (h : Γ.fresh (
     rw [this.1] at hx
     cases hx
 
-theorem eraseDups_length_le : ∀ (n : Nat) (l : List String), l.length ≤ n → l.eraseDups.length ≤ l.length
-  | _, [], _ => by simp
-  | n + 1, a :: as, h => by
-    rw [List.eraseDups_cons]
-    have h₁ := eraseDups_length_le n (as.filter fun b => !b == a)
-      (Nat.le_trans (List.length_filter_le _ _) (by simp at h; omega))
-    have h₂ := List.length_filter_le (fun b => !b == a) as
-    simp only [List.length_cons]
-    omega
-  | 0, _ :: _, h => by simp at h
-
-theorem nodup_of_eraseDups_length : ∀ (n : Nat) (l : List String), l.length ≤ n →
-    l.eraseDups.length = l.length → l.Nodup
-  | _, [], _, _ => List.nodup_nil
-  | n + 1, a :: as, hn, h => by
-    rw [List.eraseDups_cons] at h
-    simp only [List.length_cons, Nat.add_right_cancel_iff] at h
-    have hle := eraseDups_length_le as.length (as.filter fun b => !b == a)
-      (List.length_filter_le _ _)
-    have hf := List.length_filter_le (fun b => !b == a) as
-    have hall : (as.filter fun b => !b == a).length = as.length := by omega
-    have heq : as.filter (fun b => !b == a) = as := List.filter_eq_self.mpr (by
-      intro b hb
-      exact List.length_filter_eq_length_iff.mp hall b hb)
-    rw [heq] at h
-    refine List.nodup_cons.mpr ⟨fun ha => ?_, nodup_of_eraseDups_length n as (by simp at hn; omega) h⟩
-    have := List.length_filter_eq_length_iff.mp hall a ha
-    simp at this
-  | 0, _ :: _, hn, _ => by simp at hn
-
 theorem fresh_nodup {Γ : Ctx} {decls : List (String × VarTy)} (h : Γ.fresh (decls.map (·.1)) = true) :
     (decls.map (·.1)).Nodup := by
   simp only [Ctx.fresh, Bool.and_eq_true, beq_iff_eq] at h
