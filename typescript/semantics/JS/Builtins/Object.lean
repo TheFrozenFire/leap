@@ -28,7 +28,7 @@ def toLength (call : CallFn) (v : Value) : M Nat := do
 
 /-- LengthOfArrayLike (§7.3.18). -/
 def lengthOfArrayLike (call : CallFn) (o : Loc) : M Nat := do
-  toLength call (← getProp o lengthKey)
+  toLength call (← getProp call o lengthKey)
 
 /-- [[Delete]] (§10.1.10), including Array and String exotic own properties. -/
 def deleteProperty (o : Loc) (key : JSString) : M Bool := do
@@ -48,38 +48,38 @@ def deletePropertyOrThrow (o : Loc) (key : JSString) : M Unit := do
   unless ← deleteProperty o key do throwError .type "Cannot delete property"
 
 /-- Set with Throw true (§7.3.4). -/
-def set (o : Loc) (key : JSString) (v : Value) : M Unit := do
-  unless ← setProp o key v (.object o) do throwError .type "Cannot assign property"
+def set (call : CallFn) (o : Loc) (key : JSString) (v : Value) : M Unit := do
+  unless ← objSet call o key v (.object o) do throwError .type "Cannot assign property"
 
-/-- Object (§20.1.1.1); NewTarget is the intrinsic Object constructor. -/
+/-- Object (§20.1.1.1) when called or constructed with NewTarget Object, steps 2 and 3. -/
 def constructor (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
   match arg args 0 with
   | .undefined | .null => pure (.object (← allocOrdinary))
   | v => pure (.object (← toObject v))
 
 /-- EnumerableOwnProperties (§7.3.23), used by Object.keys/values/entries (§20.1.2.19, §20.1.2.24, §20.1.2.5). -/
-def enumerable (mode : String) (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
+def enumerable (mode : String) (call : CallFn) (_ : Value) (args : List Value) : M Value := do
   let o ← toObject (arg args 0)
   let keys ← ownPropertyKeys o
   let mut values := []
   for k in keys do
     if let some p ← getOwnProperty? o k then
       if p.enumerable then
-        let v ← if mode == "keys" then pure (.string k) else getProp o k
+        let v ← if mode == "keys" then pure (.string k) else getProp call o k
         let v ← if mode == "entries" then
           pure (.object (← allocArray [.string k, v])) else pure v
         values := values ++ [v]
   pure (.object (← allocArray values))
 
 /-- Object.assign (§20.1.2.1). -/
-def assign (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
+def assign (call : CallFn) (_ : Value) (args : List Value) : M Value := do
   let target ← toObject (arg args 0)
   for source in args.drop 1 do
     unless source == .undefined || source == .null do
       let sourceObj ← toObject source
       for key in ← ownPropertyKeys sourceObj do
         if let some p ← getOwnProperty? sourceObj key then
-          if p.enumerable then set target key (← getProp sourceObj key)
+          if p.enumerable then set call target key (← getProp call sourceObj key)
   pure (.object target)
 
 /-- Object.fromEntries (§20.1.2.7), with the intrinsic array iterator (§23.1.5.2.1). -/
@@ -96,9 +96,9 @@ partial def fromEntries (call : CallFn) (_ : Value) (args : List Value) : M Valu
   repeat
     let len ← lengthOfArrayLike call source
     if i ≥ len then break
-    let .object pair ← getProp source (.ofNat i) | throwError .type "Iterator value is not an object"
-    let key ← getProp pair (.ofNat 0)
-    let value ← getProp pair (.ofNat 1)
+    let .object pair ← getProp call source (.ofNat i) | throwError .type "Iterator value is not an object"
+    let key ← getProp call pair (.ofNat 0)
+    let value ← getProp call pair (.ofNat 1)
     createDataPropertyOrThrow result (← toPropertyKey call key) value
     i := i + 1
   pure (.object result)
@@ -115,8 +115,10 @@ def freeze (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
   modifyObj o fun obj => { obj with extensible := false }
   for key in ← ownPropertyKeys o do
     if let some p ← getOwnProperty? o key then
-      unless ← defineOwnProperty o key (.full { p with writable := false, configurable := false }) do
-        throwError .type "Cannot freeze object"
+      let desc : Descriptor := match p with
+        | .accessor .. => { configurable := some false }
+        | .data .. => { configurable := some false, writable := some false }
+      unless ← defineOwnProperty o key desc do throwError .type "Cannot freeze object"
   pure value
 
 /-- Object.isFrozen (§20.1.2.17) and TestIntegrityLevel (§7.3.16). -/
@@ -125,7 +127,7 @@ def isFrozen (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
   if (← getObj o).extensible then return .bool false
   for key in ← ownPropertyKeys o do
     if let some p ← getOwnProperty? o key then
-      if p.configurable || p.writable then return .bool false
+      if p.configurable || p matches .data _ true _ _ then return .bool false
   pure (.bool true)
 
 /-- Object.getPrototypeOf (§20.1.2.12). -/
@@ -199,7 +201,12 @@ def statics : List (String × Nat × (CallFn → Value → List Value → M Valu
 
 def builtins : List Builtin :=
   [{ name := "Object", call := constructor,
-     construct := some fun call args _ => constructor call .undefined args }] ++
+     construct := some fun call args newTarget => do
+       -- Step 1: a NewTarget other than Object itself, as `super(…)` in a subclass passes it.
+       if (← getObj newTarget).kind matches .builtin "Object" then constructor call .undefined args
+       else
+         let proto ← getPrototypeFromConstructor call newTarget (← intrinsics).objectPrototype
+         pure (.object (← ordinaryObjectCreate (some proto))) }] ++
   methods.map (fun (name, _, call) => { name := "Object.prototype." ++ name, call }) ++
   statics.map (fun (name, _, call) => { name := "Object." ++ name, call })
 

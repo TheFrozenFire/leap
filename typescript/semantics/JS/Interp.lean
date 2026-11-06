@@ -213,10 +213,7 @@ def newFunctionEnv (l : Loc) (c : Closure) (thisValue : Option Value) (newTarget
 /-- OrdinaryCreateFromConstructor (§10.1.13) with the intrinsic default %Object.prototype%. -/
 def ordinaryCreateFromConstructor (call : CallFn) (newTarget : Value) : M Loc := do
   let .object nt := newTarget | unsupported "a new.target that is not an object"
-  let proto ← match ← getProp call nt (ofString "prototype") with
-    | .object p => pure p
-    | _ => pure (← intrinsics).objectPrototype
-  ordinaryObjectCreate (some proto)
+  ordinaryObjectCreate (some (← getPrototypeFromConstructor call nt (← intrinsics).objectPrototype))
 
 /-- InstantiateOrdinaryFunctionExpression and InstantiateArrowFunctionExpression (§15.2.5,
 §15.3.4): a named function expression binds its own name, immutably, in an environment of its

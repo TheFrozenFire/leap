@@ -307,6 +307,14 @@ def ownPropertyKeys (l : Loc) : M (List JSString) := do
     pure ((List.range s.length).map JSString.ofNat ++ sortedIndexed ++ [lengthKey] ++ others)
   | _ => pure (sortedIndexed ++ others)
 
+/-- GetPrototypeFromConstructor (§10.1.14): the constructor's `prototype` if it is an object,
+else the intrinsic default prototype. -/
+def getPrototypeFromConstructor (call : CallFn) (constructor : Loc) (intrinsicDefaultProto : Loc) :
+    M Loc := do
+  match ← getProp call constructor (ofString "prototype") with
+  | .object p => pure p
+  | _ => pure intrinsicDefaultProto
+
 /-- OrdinaryObjectCreate (§10.1.12) with the given [[Prototype]]. -/
 def ordinaryObjectCreate (proto : Option Loc) : M Loc :=
   allocObj { kind := .ordinary, proto }
