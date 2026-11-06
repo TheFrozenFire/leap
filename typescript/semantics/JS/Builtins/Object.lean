@@ -57,7 +57,7 @@ def constructor (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
 /-- EnumerableOwnProperties (§7.3.23), used by Object.keys/values/entries (§20.1.2.19, §20.1.2.24, §20.1.2.5). -/
 def enumerable (mode : String) (call : CallFn) (_ : Value) (args : List Value) : M Value := do
   let o ← toObject (arg args 0)
-  let keys ← ownPropertyKeys o
+  let keys ← enumerationKeys o
   let mut values := []
   for k in keys do
     if let some p ← getOwnProperty? o k then
@@ -75,7 +75,7 @@ def assign (call : CallFn) (_ : Value) (args : List Value) : M Value := do
     unless source == .undefined || source == .null do
       let sourceObj ← toObject source
       let hasIterator := (← getObj sourceObj).iteratorProperty.isSome
-      for key in ← ownPropertyKeys sourceObj do
+      for key in ← enumerationKeys sourceObj do
         if let some p ← getOwnProperty? sourceObj key then
           if p.enumerable then set call target key (← getProp call sourceObj key)
       if hasIterator then
@@ -177,16 +177,17 @@ def defineProperty (call : CallFn) (_ : Value) (args : List Value) : M Value := 
 /-- ObjectDefineProperties (§20.1.2.3.1): convert every enumerable descriptor before defining any. -/
 def objectDefineProperties (call : CallFn) (obj : Loc) (properties : Value) : M Unit := do
   let props ← toObject properties
-  let keys ← ownPropertyKeys props
+  let keys ← enumerationKeys props
   let hasIterator := (← getObj props).iteratorProperty.isSome
   let mut descriptors := []
   for key in keys do
     if (← getOwnProperty? props key).any (·.enumerable) then
       let desc ← toPropertyDescriptor call (← getProp call props key)
       descriptors := descriptors ++ [(key, desc)]
-  let iteratorDesc ← match if hasIterator then (← getObj props).iteratorProperty else none with
+  let iteratorProperty := (← getObj props).iteratorProperty
+  let iteratorDesc ← match iteratorProperty with
     | some p =>
-      if p.enumerable then do
+      if hasIterator && p.enumerable then do
         let value ← propertyValue call (some p) (.object props)
         pure (some (← toPropertyDescriptor call value))
       else pure none

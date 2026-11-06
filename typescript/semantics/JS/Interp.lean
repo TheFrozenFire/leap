@@ -300,7 +300,7 @@ def copyDataProperties (call : CallFn) (target : Loc) (source : Value) (excluded
         createDataPropertyOrThrow call target k (.string (.ofCodeUnit ((s.codeUnitAt? i).getD 0)))
   | .object l =>
     let hasIterator := (← getObj l).iteratorProperty.isSome
-    for k in ← ownPropertyKeys l do
+    for k in ← enumerationKeys l do
       unless excluded.contains k do
         if let some p ← getOwnProperty? l k then
           if p.enumerable then createDataPropertyOrThrow call target k (← getProp call l k)

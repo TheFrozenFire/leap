@@ -258,3 +258,13 @@ test('unrepresentable class elements and invalid super uses are rejected at thei
     'const x = { m() { return class { [super.x]() {} }; } };',
   ]) assert.doesNotThrow(() => fixture('js', source, translate), source);
 });
+
+test('arguments identifiers translate and serialization inspects accessor descriptors', () => {
+  assert.doesNotThrow(() => fixture('js', 'export function main() { return arguments.length; }', translate));
+  const object = {};
+  Object.defineProperty(object, 'x', {enumerable: true, get() {throw new Error('getter called');}});
+  const array = [];
+  Object.defineProperty(array, '0', {get() {throw new Error('getter called');}});
+  assert.equal(serialize(object), '{"0078":accessor}');
+  assert.equal(serialize(array), '[accessor]');
+});

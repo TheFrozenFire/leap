@@ -328,11 +328,11 @@ def objSet (call : CallFn) (l : Loc) (k : JSString) (v : Value) (receiver : Valu
 /-- Whether a property key is an array index (§6.1.7), for ordering keys. -/
 def isIndexKey (k : JSString) : Bool := k.isArrayIndex?.isSome
 
-/-- [[OwnPropertyKeys]] (§10.1.11.1, §10.4.2, §10.4.3.3): array indices in ascending order,
-then the other string keys in creation order. The implicit @@iterator key is stored separately. -/
-def ownPropertyKeys (l : Loc) : M (List JSString) := do
+/-- The string-key snapshot for enumerable-property algorithms (§10.1.11.1, §10.4.3.3):
+array indices in ascending order, then other keys in creation order. Unmodelled own properties
+are non-enumerable; the implicit @@iterator key is stored separately. -/
+def enumerationKeys (l : Loc) : M (List JSString) := do
   let o ← getObj l
-  unless o.unmodelled.isEmpty do unsupported "unmodelled own property keys"
   let indexed := o.props.filter (isIndexKey ·.1)
   let sortedIndexed := (indexed.map (·.1)).mergeSort fun a b =>
     a.isArrayIndex?.getD 0 ≤ b.isArrayIndex?.getD 0
@@ -342,6 +342,12 @@ def ownPropertyKeys (l : Loc) : M (List JSString) := do
   | .stringWrapper s =>
     pure ((List.range s.length).map JSString.ofNat ++ sortedIndexed ++ [lengthKey] ++ others)
   | _ => pure (sortedIndexed ++ others)
+
+/-- [[OwnPropertyKeys]] (§10.1.11.1), restricted to string keys. Algorithms that inspect
+non-enumerable keys require all own keys to be modelled. -/
+def ownPropertyKeys (l : Loc) : M (List JSString) := do
+  unless (← getObj l).unmodelled.isEmpty do unsupported "unmodelled own property keys"
+  enumerationKeys l
 
 /-- GetPrototypeFromConstructor (§10.1.14): the constructor's `prototype` if it is an object,
 else the intrinsic default prototype. -/

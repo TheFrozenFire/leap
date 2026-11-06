@@ -81,7 +81,7 @@ partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
           | .ok (some (.accessor ..)) => "accessor"
           | _ => "u")
       | _ =>
-        let keys := ((ownPropertyKeys l).run.run s).1
+        let keys := ((enumerationKeys l).run.run s).1
         match keys with
         | .ok keys =>
           let fields := keys.filterMap fun k => match o.ownProperty? k with

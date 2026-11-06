@@ -36,7 +36,7 @@ def arrayLength (call : CallFn) (l : Loc) : M Nat := do
 /-- EnumerableOwnProperties' key selection (§7.3.23). -/
 def enumerableKeys (l : Loc) : M (List JSString) := do
   let mut keys := []
-  for key in ← ownPropertyKeys l do
+  for key in ← enumerationKeys l do
     if (← getOwnProperty? l key).any (·.enumerable) then keys := keys ++ [key]
   return keys
 
