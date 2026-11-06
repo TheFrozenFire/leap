@@ -375,4 +375,90 @@ theorem safe_caseStmts {k : Nat} (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) {�
         (ht.next (Step.refl ht.store env {} []) hf)
       simpa [List.flatMap_cons] using this
 
+/-! ## The statement -/
+
+theorem Out.map {α β : Type} {W : StoreTy} {s : State} {env : EnvLoc} {sm : Summary} {inits : List String}
+    {R : StoreTy → α → State → Prop} {R' : StoreTy → β → State → Prop} {f : α → β} {x : M α}
+    (h : Out W s env sm inits R (run x s)) (hf : ∀ W' a s', R W' a s' → R' W' (f a) s') :
+    Out W s env sm inits R' (run (f <$> x) s) := by
+  rw [Logic.run_map]
+  generalize run x s = o at h ⊢
+  rcases o with ⟨r, s'⟩
+  rcases r with e | a
+  · cases e with
+    | throw v => exact h
+    | outOfFuel => trivial
+    | limit _ => trivial
+    | unsupported => exact h
+  · obtain ⟨W', hst, hR⟩ := h
+    exact ⟨W', hst, hf _ _ _ hR⟩
+
+theorem lexicalNames_noDecl : ∀ {ss : List Stmt}, NoDecl ss → lexicalNames ss = []
+  | [], _ => rfl
+  | st :: ss, h => by
+    rw [lexicalNames_cons, lexicalNames_single_nil (h st List.mem_cons_self).1 (h st List.mem_cons_self).2,
+      lexicalNames_noDecl (fun x hx => h x (List.mem_cons_of_mem _ hx))]
+    rfl
+
+theorem functionDecls_of_scopeNames : ∀ {ss : List Stmt}, scopeNames ss = [] → functionDecls ss = []
+  | [], _ => rfl
+  | st :: ss, h => by
+    have h' : scopeNames ss = [] := by
+      cases st <;> simp_all [scopeNames]
+      all_goals (rename_i k _; cases k <;> simp_all)
+    have := functionDecls_of_scopeNames h'
+    cases st <;> simp_all [scopeNames, functionDecls]
+
+/-- One summary's facts are among another's. -/
+def SubSummary (a b : Summary) : Prop :=
+  (∀ x ∈ a.assigned, x ∈ b.assigned) ∧ (a.calls = true → b.calls = true) ∧
+    (∀ x ∈ a.innerAssigned, x ∈ b.innerAssigned)
+
+theorem SubSummary.append {a b c : Summary} (ha : SubSummary a c) (hb : SubSummary b c) : SubSummary (a ++ b) c :=
+  ⟨fun x hx => by simp only [Summary.append_assigned, List.mem_append] at hx; rcases hx with h | h
+                  · exact ha.1 x h
+                  · exact hb.1 x h,
+   fun h => by simp only [Summary.append_calls, Bool.or_eq_true] at h; rcases h with h | h
+               · exact ha.2.1 h
+               · exact hb.2.1 h,
+   fun x hx => by simp only [Summary.append_innerAssigned, List.mem_append] at hx; rcases hx with h | h
+                  · exact ha.2.2 x h
+                  · exact hb.2.2 x h⟩
+
+theorem SubSummary.left (a b : Summary) : SubSummary a (a ++ b) :=
+  ⟨fun x h => by simp [h], fun h => by simp [h], fun x h => by simp [h]⟩
+
+theorem SubSummary.right (a b : Summary) : SubSummary b (a ++ b) :=
+  ⟨fun x h => by simp [h], fun h => by simp [h], fun x h => by simp [h]⟩
+
+theorem SubSummary.trans {a b c : Summary} (h₁ : SubSummary a b) (h₂ : SubSummary b c) : SubSummary a c :=
+  ⟨fun x h => h₂.1 x (h₁.1 x h), fun h => h₂.2.1 (h₁.2.1 h), fun x h => h₂.2.2 x (h₁.2.2 x h)⟩
+
+theorem SubSummary.empty (b : Summary) : SubSummary {} b :=
+  ⟨fun _ h => (by cases h), fun h => (by cases h), fun _ h => (by cases h)⟩
+
+theorem summaries_append_sub : ∀ (a b : List Stmt),
+    SubSummary (Stmt.summaries (a ++ b)) (Stmt.summaries a ++ Stmt.summaries b)
+  | [], b => by
+    simp only [List.nil_append]
+    exact SubSummary.right _ _
+  | st :: a, b => by
+    rw [List.cons_append, summaries_cons, summaries_cons]
+    exact (SubSummary.left _ _).trans (SubSummary.left _ (Stmt.summaries b)) |>.append
+      ((summaries_append_sub a b).trans ((SubSummary.right st.summary _).trans (SubSummary.left _ _) |>.append
+        (SubSummary.right _ _)))
+
+/-- The statements from a clause on are among the clauses' summaries. -/
+theorem caseSummaries_drop : ∀ (cases : List (Option Expr × List Stmt)) (i : Nat),
+    SubSummary (Stmt.summaries ((cases.drop i).flatMap (·.2))) (Stmt.caseSummaries cases)
+  | [], _ => by simpa [Stmt.summaries] using SubSummary.empty _
+  | (t, ss) :: cs, 0 => by
+    simp only [List.drop_zero, List.flatMap_cons, Stmt.caseSummaries]
+    refine (summaries_append_sub ss _).trans (SubSummary.append ?_ ?_)
+    · exact (SubSummary.right (Expr.optSummary t) _).trans (SubSummary.left _ _)
+    · exact (by simpa using caseSummaries_drop cs 0 : SubSummary _ _).trans (SubSummary.right _ _)
+  | (t, ss) :: cs, i + 1 => by
+    simp only [List.drop_succ_cons, Stmt.caseSummaries]
+    exact (caseSummaries_drop cs i).trans (SubSummary.right _ _)
+
 end JS.Types
