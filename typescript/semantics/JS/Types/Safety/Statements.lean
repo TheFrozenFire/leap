@@ -1,4 +1,4 @@
-import JS.Types.Safety.Loop
+import JS.Types.Safety.Try
 
 /-!
 # Statements of the fragment
@@ -84,6 +84,16 @@ theorem fragment_stmt_step {j : Nat} (ihe : ∀ i ≤ j, ExprSafe FragmentExpr i
     exact safe_throw (ihe j (Nat.le_refl j)) (by simpa [FragmentExpr, Stmt.inFragment] using hfo) hde hc ht
   | labeled hdl =>
     exact safe_labeled (ihs j (Nat.le_refl j)) (by simpa [FragmentStmt, Stmt.inFragment] using hfo) hdl hc ht
+  | tryCatch hsb hh =>
+    simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
+    exact safe_try ihe ihs hfo.1.1 (fun p hb h => by
+        subst h; cases p <;> simp_all [Stmt.handlerInFragment])
+      (fun fb h => by cases h) (.tryCatch hsb hh) hc ht
+  | tryFinally hsb hh hsf =>
+    simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
+    exact safe_try ihe ihs hfo.1.1 (fun p hb h => by
+        subst h; cases p <;> simp_all [Stmt.handlerInFragment])
+      (fun fb h => by cases h; simpa [Stmt.finInFragment] using hfo.2) (.tryFinally hsb hh hsf) hc ht
   | _ => simp [Stmt.inFragment] at hfo
 
 end JS.Types

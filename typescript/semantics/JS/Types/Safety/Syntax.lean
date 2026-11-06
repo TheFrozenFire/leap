@@ -78,6 +78,8 @@ def Stmt.inFragment : Stmt → Bool
     e.inFragment && Stmt.optExprInFragment t && Stmt.optExprInFragment u && b.inFragment
   | .labeled _ b => b.inFragment
   | .funDecl _ (.mk n ps r b .normal) => Function.inFragment (.mk n ps r b .normal)
+  | .try block handler fin =>
+    Stmt.listInFragment block && Stmt.handlerInFragment handler && Stmt.finInFragment fin
   | _ => false
 
 /-- Declarators of the fragment: names, initialized by expressions of the fragment. -/
@@ -89,6 +91,16 @@ def Stmt.declsInFragment : List (Pattern × Option Expr) → Bool
 def Stmt.listInFragment : List Stmt → Bool
   | [] => true
   | s :: ss => s.inFragment && Stmt.listInFragment ss
+
+/-- Handlers of the fragment: blocks without a parameter. -/
+def Stmt.handlerInFragment : Option (Option Pattern × List Stmt) → Bool
+  | none => true
+  | some (none, body) => Stmt.listInFragment body
+  | some (some _, _) => false
+
+def Stmt.finInFragment : Option (List Stmt) → Bool
+  | none => true
+  | some body => Stmt.listInFragment body
 
 def Stmt.optExprInFragment : Option Expr → Bool
   | none => true

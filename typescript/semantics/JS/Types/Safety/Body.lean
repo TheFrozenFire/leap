@@ -287,8 +287,13 @@ theorem varNames_stmt_nil : ∀ {st : Stmt}, st.inFragment = true → varNames.s
     simp only [Stmt.inFragment, Bool.and_eq_true] at h
     simp only [varNames.stmt, List.nil_append]
     exact varNames_stmt_nil h.2
+  | .try block handler fin, h => by
+    simp only [Stmt.inFragment, Bool.and_eq_true] at h
+    simp only [varNames.stmt, varNames_nil h.1.1, List.nil_append]
+    rcases handler with _ | ⟨_ | _, hb⟩ <;> rcases fin with _ | fb <;>
+      simp_all [varNames.handler, varNames.finalizer, Stmt.handlerInFragment, Stmt.finInFragment, varNames_nil]
   | .decl .var _, h | .classDecl _ _, h | .for (some (.decl _ _)) _ _ _, h
-  | .forOf _ _ _ _, h | .try _ _ _, h | .switch _ _, h => by simp [Stmt.inFragment] at h
+  | .forOf _ _ _ _, h | .switch _ _, h => by simp [Stmt.inFragment] at h
 
 theorem varNames_nil : ∀ {body : List Stmt}, Stmt.listInFragment body = true → varNames body = []
   | [], _ => rfl
