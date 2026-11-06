@@ -73,7 +73,7 @@ theorem ValueHasType.record_read {W : StoreTy} {s : State} {v field : Value} {fs
   have hread := hr loc o rfl ho
   cases d with
   | array _ | tuple _ => simp [ObjTy.view, sub] at hview
-  | function F =>
+  | function F | builtin _ F =>
     obtain ⟨a, r, ps, rest, res, rfl⟩ := hok.1
     simp [ObjTy.view, sub] at hview
   | record ds =>

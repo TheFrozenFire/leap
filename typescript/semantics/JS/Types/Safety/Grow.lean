@@ -119,7 +119,7 @@ theorem Grows.objOK {W : StoreTy} {o : Obj} {d : ObjTy} (h : ObjOK W s o d) : Ob
     split
     · exact hg.closureHasType
     · exact id
-    · exact id
+  | builtin name F => exact h
 
 /-- New objects keep a state typed, when its cells stay well-formed. -/
 theorem Grows.storeOK {W : StoreTy} (h : StoreOK W s) (hc : Logic.CellsWF s') : StoreOK W s' := by

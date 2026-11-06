@@ -14,17 +14,28 @@ theorem CallOK.mono {W W' : StoreTy} {f : Value} {F : Ty} (h : CallOK W f F) (hw
   intro tps recv ps rest res σ hF hσ W'' s k thisV args hw' hs ht ha
   exact h tps recv ps rest res σ hF hσ W'' s k thisV args (hw.trans hw') hs ht ha
 
-theorem MethodAt.step {W : StoreTy} {s s' : State} {proto : Loc} {name : String} {f : Loc}
-    (h : MethodAt s proto name f) (hp : Preserves W s s')
-    (hns : ∀ d, W.objs proto = some d → d.storage = false) : MethodAt s' proto name f := by
-  obtain ⟨o, w, e, c, ho, hown, hu⟩ := h
-  rcases hp.objs proto o ho with ⟨d, hd, hst⟩ | ho'
-  · rw [hns d hd] at hst; cases hst
-  · exact ⟨o, w, e, c, ho', hown, hu⟩
+theorem MethodAt.step {W W' : StoreTy} {s s' : State} {proto : Loc} {name b : String}
+    (h : MethodAt W s proto name b) (hp : Preserves W s s') (hw : W ≼ W')
+    (hnew : ∀ l d, W'.objs l = some d → W.objs l = none → s.objs.size ≤ l)
+    (hns : ∀ d, W.objs proto = some d → d.storage = false) : MethodAt W' s' proto name b := by
+  obtain ⟨o, w, e, c, f, fo, ho, hown, hu, hf, hk, hfs⟩ := h
+  have keep : ∀ {l o}, s.obj? l = some o → (∀ d, W.objs l = some d → d.storage = false) →
+      s'.obj? l = some o := by
+    intro l o hl hs
+    rcases hp.objs l o hl with ⟨d, hd, hst⟩ | hl'
+    · rw [hs d hd] at hst; cases hst
+    · exact hl'
+  refine ⟨o, w, e, c, f, fo, keep ho hns, hown, hu, keep hf hfs, hk, fun d hd => ?_⟩
+  cases hw0 : W.objs f with
+  | none => exact absurd (obj?_lt hf) (Nat.not_lt.mpr (hnew f d hd hw0))
+  | some d₀ =>
+    have := hw.1 f d₀ hw0
+    rw [hd] at this
+    exact Option.some.inj this ▸ hfs d₀ hw0
 
 theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summary}
-    {inits : List String} (h : LibraryOK W s) (hs : StoreOK W s)
-    (hst : Step W s W' s' env sm inits) : LibraryOK W' s' := by
+    {inits : List String} (h : LibraryOK W s) (hst : Step W s W' s' env sm inits) :
+    LibraryOK W' s' := by
   obtain ⟨hgt, hgs, hgb, hbuiltin, harr, hstr, hobj, harrp, hstrp, hstorage, hprotos⟩ := h
   have hp := hst.preserves
   have hi := hp.intrinsics
@@ -43,33 +54,26 @@ theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summ
     obtain ⟨b', hb', _, hv'⟩ := hp.binding hb
     rw [hg]
     exact ⟨b', hb', hv' hv⟩
-  · intro l F o name hl ho hk
+  · intro l name F hl
     cases hw : W.objs l with
-    | none =>
-      obtain ⟨_, o', ho', hk'⟩ := hst.newObjs l _ hl hw
-      rw [ho] at ho'
-      cases ho'
-      exact absurd hk (hk' name)
+    | none => exact absurd rfl ((hst.newObjs l _ hl hw).2 name F)
     | some d =>
       have hd := hst.ext.1 l d hw
       rw [hl] at hd
       cases hd
-      obtain ⟨o₀, ho₀, _⟩ := hs.objs l _ hw
-      rcases hp.objs l o₀ ho₀ with ⟨d', hd', hs'⟩ | ho₀'
-      · rw [hw] at hd'; cases hd'; cases hs'
-      · rw [ho] at ho₀'
-        cases ho₀'
-        exact (hbuiltin l F o name hw ho₀ hk).mono hst.ext
+      exact hbuiltin l name F hw
   · intro t ro m F hm
-    obtain ⟨f, hf, hc⟩ := harr t ro m F hm
-    refine ⟨f, ?_, hc.mono hst.ext⟩
+    obtain ⟨b, hf, hc⟩ := harr t ro m F hm
+    refine ⟨b, ?_, hc⟩
     rw [hi]
-    exact hf.step hp (hstorage _ (by simp [libraryObjects]))
+    exact hf.step hp hst.ext (fun l d h h' => (hst.newObjs l d h h').1)
+      (hstorage _ (by simp [libraryObjects]))
   · intro m F hm
-    obtain ⟨f, hf, hc⟩ := hstr m F hm
-    refine ⟨f, ?_, hc.mono hst.ext⟩
+    obtain ⟨b, hf, hc⟩ := hstr m F hm
+    refine ⟨b, ?_, hc⟩
     rw [hi]
-    exact hf.step hp (hstorage _ (by simp [libraryObjects]))
+    exact hf.step hp hst.ext (fun l d h h' => (hst.newObjs l d h h').1)
+      (hstorage _ (by simp [libraryObjects]))
   · obtain ⟨o, ho, hp', hn⟩ := hobj
     exact ⟨o, by rw [hi]; exact unchanged _ (by simp [libraryObjects]) o ho, hp', hn⟩
   · obtain ⟨o, ho, hp', hn⟩ := harrp

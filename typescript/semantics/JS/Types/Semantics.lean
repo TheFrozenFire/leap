@@ -19,12 +19,13 @@ namespace JS.Types
 open JSString (ofString)
 
 /-- The storage type of an object: an ordinary object with these properties, a dense array, a
-dense array of fixed length, or a function object. -/
+dense array of fixed length, a closure, or the built-in function of the given name. -/
 inductive ObjTy where
   | record (fields : List Field)
   | array (elem : Ty)
   | tuple (elems : List Ty)
   | function (F : Ty)
+  | builtin (name : String) (F : Ty)
 
 /-- The type of an object with a storage type, as a view. -/
 def ObjTy.view : ObjTy → Ty
@@ -32,10 +33,11 @@ def ObjTy.view : ObjTy → Ty
   | .array t => .array t false
   | .tuple ts => .tuple ts false
   | .function F => F
+  | .builtin _ F => F
 
 /-- Whether typed code may write the object: records, arrays and tuples. -/
 def ObjTy.storage : ObjTy → Bool
-  | .function _ => false
+  | .function _ | .builtin _ _ => false
   | _ => true
 
 structure StoreTy where
@@ -204,8 +206,8 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
     (∃ a r ps rest res, F = .fn a r ps rest res) ∧
     match o.kind with
     | .closure c => ClosureHasType W s c F
-    | .builtin _ => True
     | _ => False
+  | .builtin name F => (∃ a r ps rest res, F = .fn a r ps rest res) ∧ o.kind = .builtin name
 
 /-- A state agrees with a store typing: every typed object and environment record exists and
 agrees with its type, and initialized bindings hold values of their declared types. Its cells
@@ -260,6 +262,16 @@ def CallOutcome (W : StoreTy) (s : State) (res : Ty) : Except Abort Value × Sta
   | (.error .outOfFuel, _) => True
   | (.error (.unsupported _), _) => False
 
+/-- The built-in function of the given name behaves as `F` says when called through the
+interpreter, wherever an object holds it, for every argument and receiver of the parameter
+types. -/
+def BuiltinOK (name : String) (F : Ty) : Prop :=
+  ∀ tps recv ps rest res σ, F = .fn tps recv ps rest res → σ.map (·.1) = tps →
+  ∀ W s k l o thisV args, StoreOK W s → s.obj? l = some o → o.kind = .builtin name →
+    ValueHasType W thisV (recv.subst σ) →
+    ArgsHaveTypes W args (ps.map (·.subst σ)) (rest.map (·.subst σ)) →
+    CallOutcome W s (res.subst σ) ((callFunction k (.object l) thisV args).run s)
+
 /-- A function object behaves as its type says when called through the interpreter, for every
 argument and receiver of the parameter types, in every later world. -/
 def CallOK (W : StoreTy) (f : Value) (F : Ty) : Prop :=
@@ -273,10 +285,13 @@ functions typed code reaches through the global bindings. -/
 def libraryObjects (s : State) : List Loc :=
   [s.intrinsics.objectPrototype, s.intrinsics.arrayPrototype, s.intrinsics.stringPrototype]
 
-/-- A prototype holds a built-in method under a name, which is not unmodelled. -/
-def MethodAt (s : State) (proto : Loc) (name : String) (f : Loc) : Prop :=
-  ∃ o w e c, s.obj? proto = some o ∧ o.ownProperty? (.ofString name) = some (.data (.object f) w e c) ∧
-    o.unmodelled.contains (.ofString name) = false
+/-- A prototype holds the built-in function `builtin` under a name, which is not unmodelled; the
+store typing does not make it storage. -/
+def MethodAt (W : StoreTy) (s : State) (proto : Loc) (name builtin : String) : Prop :=
+  ∃ o w e c f fo, s.obj? proto = some o ∧
+    o.ownProperty? (.ofString name) = some (.data (.object f) w e c) ∧
+    o.unmodelled.contains (.ofString name) = false ∧ s.obj? f = some fo ∧ fo.kind = .builtin builtin ∧
+    ∀ d, W.objs f = some d → d.storage = false
 
 /-- No canonical numeric key is a property of an object, own or unmodelled. -/
 def NoNumericKeys (o : Obj) : Prop :=
@@ -293,12 +308,11 @@ def LibraryOK (W : StoreTy) (s : State) : Prop :=
   W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty)) ∧ W.shared s.globalEnv = [] ∧
   (∀ x vt, globals.lookup x = some vt → ∃ b, BindingAt s s.globalEnv x s.globalEnv b ∧
     b.value.isSome = true) ∧
-  (∀ l F o name, W.objs l = some (.function F) → s.obj? l = some o → o.kind = .builtin name →
-    CallOK W (.object l) F) ∧
+  (∀ l name F, W.objs l = some (.builtin name F) → BuiltinOK name F) ∧
   (∀ t ro m F, arrayMethod t ro m = some F →
-    ∃ f, MethodAt s s.intrinsics.arrayPrototype m f ∧ CallOK W (.object f) F) ∧
+    ∃ b, MethodAt W s s.intrinsics.arrayPrototype m b ∧ BuiltinOK b F) ∧
   (∀ m F, stringMethod m = some F →
-    ∃ f, MethodAt s s.intrinsics.stringPrototype m f ∧ CallOK W (.object f) F) ∧
+    ∃ b, MethodAt W s s.intrinsics.stringPrototype m b ∧ BuiltinOK b F) ∧
   (∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ o.proto = none ∧ NoNumericKeys o) ∧
   (∃ o, s.obj? s.intrinsics.arrayPrototype = some o ∧
     o.proto = some s.intrinsics.objectPrototype ∧ NoNumericKeys o) ∧

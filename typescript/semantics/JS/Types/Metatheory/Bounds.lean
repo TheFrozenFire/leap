@@ -36,7 +36,7 @@ theorem ValueHasType.array_length {W : StoreTy} {s : State} {loc : Loc} {elem : 
   obtain ⟨o, ho, hok⟩ := hs.objs loc d hw
   cases d with
   | record _ => cases ro <;> simp [ObjTy.view, sub] at hview
-  | function F =>
+  | function F | builtin _ F =>
     obtain ⟨a, r, ps, rest, res, rfl⟩ := hok.1
     cases ro <;> simp [ObjTy.view, sub] at hview
   | array _ =>

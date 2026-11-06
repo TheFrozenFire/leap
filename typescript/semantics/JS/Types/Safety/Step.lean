@@ -23,7 +23,7 @@ structure Step (W : StoreTy) (s : State) (W' : StoreTy) (s' : State) (env : EnvL
   preserves : Preserves W s s'
   assigns : Assigns W s s' env sm inits
   newObjs : ∀ l d, W'.objs l = some d → W.objs l = none →
-    s.objs.size ≤ l ∧ ∃ o, s'.obj? l = some o ∧ ∀ name, o.kind ≠ .builtin name
+    s.objs.size ≤ l ∧ ∀ name F, d ≠ .builtin name F
   newEnvs : ∀ l bs, W'.envs l = some bs → W.envs l = none → s.envs.size ≤ l
 
 /-- The outcome of an evaluation: a typed step, and for a normal result `R` of the result. -/
@@ -141,15 +141,6 @@ theorem Assigns.trans {W W₁ : StoreTy} {s s₁ s₂ : State} {env : EnvLoc} {s
     · exact .inr (.inr (.inl ⟨by simp [hc'], hsh''⟩))
     · exact .inr (.inr (.inr ⟨hi', hl', hv'⟩))
 
-/-- Storage objects are not built-in functions. -/
-theorem ObjOK.not_builtin {W : StoreTy} {s : State} {o : Obj} {d : ObjTy} (h : ObjOK W s o d)
-    (hd : d.storage = true) (name : String) : o.kind ≠ .builtin name := by
-  cases d with
-  | record => rw [h.1]; simp
-  | array => obtain ⟨⟨len, hk, _⟩, _⟩ := h; rw [hk]; simp
-  | tuple => rw [h.1.1]; simp
-  | function => cases hd
-
 /-! ## Steps -/
 
 theorem Step.refl {W : StoreTy} {s : State} (hs : StoreOK W s) (env : EnvLoc) (sm : Summary)
@@ -179,19 +170,12 @@ theorem Step.trans {W W₁ W₂ : StoreTy} {s s₁ s₂ : State} {env : EnvLoc} 
     intro l d h h'
     cases h₁w : W₁.objs l with
     | none =>
-      obtain ⟨hge, o, ho, hk⟩ := h₂.newObjs l d h h₁w
-      exact ⟨Nat.le_trans h₁.preserves.objs_size hge, o, ho, hk⟩
+      obtain ⟨hge, hk⟩ := h₂.newObjs l d h h₁w
+      exact ⟨Nat.le_trans h₁.preserves.objs_size hge, hk⟩
     | some d₁ =>
-      obtain ⟨hge, o, ho, hk⟩ := h₁.newObjs l d₁ h₁w h'
       have hd := h₂.ext.1 l d₁ h₁w
       rw [h] at hd
-      cases hd
-      refine ⟨hge, ?_⟩
-      rcases h₂.preserves.objs l o ho with ⟨d', hd', hst⟩ | ho'
-      · rw [h₁w] at hd'
-        obtain ⟨o', ho', hok⟩ := h₂.ok.objs l d h
-        exact ⟨o', ho', hok.not_builtin (Option.some.inj hd' ▸ hst)⟩
-      · exact ⟨o, ho', hk⟩
+      exact Option.some.inj hd ▸ h₁.newObjs l d₁ h₁w h'
   newEnvs := by
     intro l bs h h'
     cases h₁w : W₁.envs l with

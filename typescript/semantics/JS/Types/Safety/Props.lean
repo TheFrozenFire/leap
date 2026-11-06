@@ -120,13 +120,14 @@ theorem ValueHasType.array_length_finds {W : StoreTy} {s : State} {σ : List (St
       obtain ⟨l, d, h1, h2, h3⟩ := hv
       exact .inr ⟨l, d, h1, h2, _, _, h3⟩
   have key {l : Loc} {d : ObjTy} (hd : W.objs l = some d) (hview : ¬ ∃ fs, d = .record fs)
-      (hfn : ¬ ∃ F, d = .function F) :
+      (hfn : ¬ ∃ F, d = .function F ∨ ∃ name, d = .builtin name F) :
       ∃ len, len < 2^32 ∧ (s.obj? l).map (·.kind) = some (.array len true) ∧
         FindsProp s (.string lengthKey) l (some (.data (.number (.ofNat len)) true false false)) := by
     obtain ⟨o, ho, hok⟩ := hs.objs l d hd
     cases d with
     | record fs => exact absurd ⟨fs, rfl⟩ hview
-    | function F => exact absurd ⟨F, rfl⟩ hfn
+    | function F => exact absurd ⟨F, .inl rfl⟩ hfn
+    | builtin name F => exact absurd ⟨F, .inr ⟨name, rfl⟩⟩ hfn
     | array t =>
       obtain ⟨⟨len, hk, hlen, _⟩, _⟩ := hok
       exact ⟨len, hlen, by simp [ho, hk], .own ho (by simp [Obj.ownProperty?, hk])⟩
@@ -136,13 +137,13 @@ theorem ValueHasType.array_length_finds {W : StoreTy} {s : State} {σ : List (St
   rcases hv' with ⟨l, d, rfl, hd, e, ro, hview⟩ | ⟨l, d, rfl, hd, ts, ro, hview⟩
   · obtain ⟨len, hlen, hf⟩ := key hd
       (by rintro ⟨fs, rfl⟩; cases ro <;> simp [ObjTy.view, sub] at hview)
-      (by rintro ⟨F, rfl⟩; obtain ⟨o, _, hok⟩ := hs.objs l _ hd; obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
-          cases ro <;> simp [ObjTy.view, sub] at hview)
+      (by rintro ⟨F, rfl | ⟨_, rfl⟩⟩ <;> obtain ⟨o, _, hok⟩ := hs.objs l _ hd <;>
+          obtain ⟨_, _, _, _, _, rfl⟩ := hok.1 <;> cases ro <;> simp [ObjTy.view, sub] at hview)
     exact ⟨l, len, rfl, hlen, hf.1, hf.2⟩
   · obtain ⟨len, hlen, hf⟩ := key hd
       (by rintro ⟨fs, rfl⟩; simp [ObjTy.view, sub] at hview)
-      (by rintro ⟨F, rfl⟩; obtain ⟨o, _, hok⟩ := hs.objs l _ hd; obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
-          simp [ObjTy.view, sub] at hview)
+      (by rintro ⟨F, rfl | ⟨_, rfl⟩⟩ <;> obtain ⟨o, _, hok⟩ := hs.objs l _ hd <;>
+          obtain ⟨_, _, _, _, _, rfl⟩ := hok.1 <;> simp [ObjTy.view, sub] at hview)
     exact ⟨l, len, rfl, hlen, hf.1, hf.2⟩
 
 /-- A record field a typed object view has is found by a lookup: as an own data property, or
@@ -197,7 +198,7 @@ theorem ValueHasType.record_finds {W : StoreTy} {s : State} {σ : List (String �
       obtain ⟨r, hr, hr'⟩ := hok.record_finds ho hm
       exact ⟨loc, o, r, rfl, ho, hr, hr'⟩
     | array _ | tuple _ => simp [ObjTy.view, sub] at hview
-    | function F =>
+    | function F | builtin _ F =>
       obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
       simp [ObjTy.view, sub] at hview
   | _ => simp [Ty.field?] at hf
