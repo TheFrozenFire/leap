@@ -14,7 +14,7 @@ private def frozenLengthChecks : M Unit := do
     let frozen ← Builtins.Object.testIntegrityLevel true call .undefined [.object array]
     unless frozen == .bool false do unsupported "writable length must prevent frozen integrity"
 
-#eval do
+#eval show IO Unit from do
   match (frozenLengthChecks.run initialState).run.1 with
   | .ok () => pure ()
   | _ => throw (IO.userError "TestIntegrityLevel array length regression")
