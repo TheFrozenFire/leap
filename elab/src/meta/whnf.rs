@@ -858,10 +858,19 @@ impl Meta {
         if !self.tick() {
             return e;
         }
-        // Free variables are never reused within a declaration and their declarations never change.
+        // Free variables are never reused within a declaration and their declarations never change; results for
+        // terms with metavariables hold while no assignment changes.
         let use_cache = !self.st.has_mvar(e);
-        if use_cache && let Some(&r) = self.caches.whnf.get(&(e, self.transparency)) {
-            return r;
+        let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
+        if use_cache {
+            if let Some(&r) = self.caches.whnf.get(&(e, self.transparency)) {
+                return r;
+            }
+        } else {
+            let (k, r, ep, t) = self.whnf_memo[slot];
+            if k == e.0 && t == self.transparency && ep == self.assign_epoch {
+                return Expr(r);
+            }
         }
         let e1 = self.whnf_core(e);
         let r = if let Some(v) = self.reduce_nat(e1) {
@@ -873,8 +882,15 @@ impl Meta {
         };
         if use_cache {
             self.caches.whnf.insert((e, self.transparency), r);
+        } else {
+            self.whnf_memo[slot] = (e.0, r.0, self.assign_epoch, self.transparency);
         }
         r
+    }
+    /// `whnfForall`: `e` in weak head normal form if that is a binder, `e` otherwise.
+    pub fn whnf_forall(&mut self, e: Expr) -> Expr {
+        let w = self.whnf(e);
+        if matches!(self.st.get(w), E::Pi(..)) { w } else { e }
     }
     pub fn whnf_r(&mut self, e: Expr) -> Expr {
         self.with_transparency(T::Reducible, |m| m.whnf(e))

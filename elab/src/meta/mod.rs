@@ -125,6 +125,8 @@ enum Undo {
 
 /// Assignments made since a saved state, to re-establish it later
 /// (instance search jumps between such states).
+const IMV_MEMO_BITS: u32 = 14;
+
 #[derive(Clone, Debug, Default)]
 pub struct Snap {
     /// Entries after those of `parent`.
@@ -195,6 +197,14 @@ pub struct Meta {
     /// The base trail length of the last `goto`, and the chain of deltas it replayed (root first), each with the
     /// trail length right after it; levels are dropped when the trail is restored below them.
     snap_path: (usize, Vec<(Rc<Vec<SnapEntry>>, usize)>),
+    /// Changes whenever an assignment is made or undone (not when one is replaced by an equivalent one).
+    assign_epoch: u64,
+    /// Results of `instantiate_mvars` by term, valid in the epoch they were computed in.
+    imv_memo: Box<[(u32, u32, u64)]>,
+    /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
+    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
+    /// Results of `infer` of terms with metavariables, valid in their epoch.
+    infer_memo: Box<[(u32, u32, u64)]>,
     pub trace_tc: bool,
     pub trace_defeq: bool,
     pub trace_tc_stats: bool,
@@ -243,6 +253,10 @@ impl Meta {
             fresh: 0,
             snap_mark: None,
             snap_path: (0, Vec::new()),
+            assign_epoch: 1,
+            imv_memo: vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
+            whnf_memo: vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice(),
+            infer_memo: vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
             trace_tc: std::env::var_os("LEAP_TRACE_TC").is_some(),
             trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
             trace_tc_stats: std::env::var_os("LEAP_TC_STATS").is_some(),
@@ -267,6 +281,7 @@ impl Meta {
         self.trail.clear();
         self.snap_mark = None;
         self.snap_path.1.clear();
+        self.assign_epoch += 1;
         self.postponed.clear();
         self.depth = 0;
         self.allow_level_assign = false;
@@ -434,6 +449,7 @@ impl Meta {
     }
     pub fn assign(&mut self, m: u32, v: Expr) {
         debug_assert!(self.massign[m as usize].is_none());
+        self.assign_epoch += 1;
         self.massign[m as usize] = Some(v);
         self.trail.push(Undo::Assign(m));
     }
@@ -444,6 +460,7 @@ impl Meta {
         self.trail.push(Undo::Reassign(m, old));
     }
     pub fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
+        self.assign_epoch += 1;
         self.dassign.insert(m, Delayed { fvars, pending });
         self.trail.push(Undo::Delayed(m));
     }
@@ -459,6 +476,7 @@ impl Meta {
         self.lassign[m as usize]
     }
     pub fn lassign_set(&mut self, m: u32, l: Level) {
+        self.assign_epoch += 1;
         self.lassign[m as usize] = Some(l);
         self.trail.push(Undo::LAssign(m));
     }
@@ -480,6 +498,9 @@ impl Meta {
         } else {
             let keep = self.snap_path.1.iter().take_while(|(_, m)| *m <= s.trail).count();
             self.snap_path.1.truncate(keep);
+        }
+        if self.trail.len() > s.trail {
+            self.assign_epoch += 1;
         }
         while self.trail.len() > s.trail {
             match self.trail.pop().unwrap() {
