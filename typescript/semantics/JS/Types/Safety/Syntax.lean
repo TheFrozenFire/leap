@@ -94,6 +94,8 @@ def Stmt.inFragment : Stmt → Bool
   | .for none t u b => Stmt.optExprInFragment t && Stmt.optExprInFragment u && b.inFragment
   | .for (some (.expr e)) t u b =>
     e.inFragment && Stmt.optExprInFragment t && Stmt.optExprInFragment u && b.inFragment
+  | .for (some (.decl .let ds)) t u b | .for (some (.decl .const ds)) t u b =>
+    Stmt.declsInFragment ds && Stmt.optExprInFragment t && Stmt.optExprInFragment u && b.inFragment
   | .labeled _ b => b.inFragment
   | .funDecl _ (.mk n ps r b .normal) => Function.inFragment (.mk n ps r b .normal)
   | .try block handler fin =>

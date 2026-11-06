@@ -1,10 +1,11 @@
-import JS.Types.Safety.Try
+import JS.Types.Safety.ForDecl
 
 /-!
 # Statements of the fragment
 
 Expression statements, `let` and `const` declarations of names in blocks, blocks, `if`, `while`,
-labels, `break`, `continue`, `return` and `throw`: each is safe with one more fuel than its parts.
+`do`-`while`, `for` with or without declarations, `try`, labels, `break`, `continue`, `return` and
+`throw`: each is safe with one more fuel than its parts.
 -/
 
 namespace JS.Types
@@ -73,6 +74,12 @@ theorem fragment_stmt_step {j : Nat} (ihe : ∀ i ≤ j, ExprSafe FragmentExpr i
     exact safe_forStmt (init := some _) ihe ihs (fun e h => by cases h; exact hfo.1.1.1)
       (fun c h => by subst h; simpa [FragmentExpr, Stmt.optExprInFragment] using hfo.1.1.2)
       (fun u h => by subst h; simpa [FragmentExpr, Stmt.optExprInFragment] using hfo.1.2) hfo.2 (.forExpr hde hval hf) hc ht
+  | forDecl hk hn hmut hfresh hwfd hds hfor =>
+    rcases hk with rfl | rfl <;> simp only [Stmt.inFragment, Bool.and_eq_true] at hfo <;>
+    exact safe_forDeclStmt ihe ihs (by simp) hfo.1.1.1
+      (fun c h => by subst h; simpa [FragmentExpr, Stmt.optExprInFragment] using hfo.1.1.2)
+      (fun u h => by subst h; simpa [FragmentExpr, Stmt.optExprInFragment] using hfo.1.2) hfo.2
+      (.forDecl (by simp) hn hmut hfresh hwfd hds hfor) hc ht
   | doWhileLoop hle hdb hdc hle₁ =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
     exact safe_doWhileStmt ihe ihs hfo.2 hfo.1 hle hdb hdc hle₁ hc ht
