@@ -15,6 +15,7 @@ matches, every test's failure is known.
 namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_bind_error run_pure run_throw)
+open _root_.JS.JSString (ofString)
 
 /-! ## Selecting a clause -/
 
@@ -113,5 +114,108 @@ theorem HasType.member_ident_inv {Γ : Ctx} {Φ : Fl} {e : Expr} {τ : Ty} {t f 
     | trivial
     | (rename_i he _; cases he; done)
     | (rename_i _ he _; cases he; done)
+
+/-! ## What the discriminant's value says -/
+
+/-- What evaluating a discriminant that is a variable, or a property of a variable, says about its
+value: the variable's binding holds it, or holds an object from which it is read. -/
+def Disc (Γ : Ctx) (s : State) (env : EnvLoc) : Expr → Value → Prop
+  | .ident x, v => ∃ vt l b, Γ.lookup x = some vt ∧ BindingAt s env x l b ∧ b.value = some v
+  | .member (.ident x) name, v => ∃ vt l b xv, Γ.lookup x = some vt ∧ BindingAt s env x l b ∧
+      b.value = some xv ∧ ∀ loc o, xv = .object loc → s.obj? loc = some o → FieldRead s (.ofString name) o v
+  | _, _ => True
+
+/-- Reading a property a type has from a value of the type: a value read as a field, without a
+change of state. -/
+theorem member_read {W : StoreTy} {s : State} {σ : List (String × Ty)} {xv : Value} {sx δ : Ty}
+    {name : String} {call : CallFn} (hs : StoreOK W s) (hv : ValueHasType W xv (sx.subst σ))
+    (hm : memberTy sx name = some δ) :
+    ∃ fv, run (getMember call xv (.string (ofString name))) s = (.ok fv, s) ∧
+      ∀ loc o, xv = .object loc → s.obj? loc = some o → FieldRead s (.ofString name) o fv := by
+  have arr : (∃ e ro, sx = .array e ro) ∨ (∃ ts ro, sx = .tuple ts ro) → name = "length" →
+      ∃ fv, run (getMember call xv (.string (ofString name))) s = (.ok fv, s) ∧
+        ∀ loc o, xv = .object loc → s.obj? loc = some o → FieldRead s (.ofString name) o fv := by
+    intro hsx hn
+    subst hn
+    obtain ⟨loc, len, rfl, _, _, hfind⟩ := hv.array_length_finds hs hsx
+    rw [show ofString "length" = lengthKey from rfl, run_getMember_object hs hfind, run_propertyValue_data]
+    exact ⟨_, rfl, fun loc' o he ho => by cases he; exact (hfind.fieldRead ho).1 _ _ _ _ rfl⟩
+  have str : (∃ str, xv = .string str) → name = "length" →
+      ∃ fv, run (getMember call xv (.string (ofString name))) s = (.ok fv, s) ∧
+        ∀ loc o, xv = .object loc → s.obj? loc = some o → FieldRead s (.ofString name) o fv := by
+    rintro ⟨str, rfl⟩ rfl
+    exact ⟨_, rfl, fun _ _ he => by cases he⟩
+  have fields : sx.readField name = some δ →
+      ∃ fv, run (getMember call xv (.string (ofString name))) s = (.ok fv, s) ∧
+        ∀ loc o, xv = .object loc → s.obj? loc = some o → FieldRead s (.ofString name) o fv := by
+    intro hrf
+    obtain ⟨fv, hrun, _, hfr⟩ := record_field_value (call := call) hs hv hrf
+    exact ⟨fv, hrun, hfr⟩
+  cases sx with
+  | array e ro =>
+    simp only [memberTy, Option.ite_none_right_eq_some, beq_iff_eq] at hm
+    exact arr (.inl ⟨e, ro, rfl⟩) hm.1
+  | tuple ts ro =>
+    simp only [memberTy, Option.ite_none_right_eq_some, beq_iff_eq] at hm
+    exact arr (.inr ⟨ts, ro, rfl⟩) hm.1
+  | string =>
+    simp only [memberTy, Option.ite_none_right_eq_some, beq_iff_eq] at hm
+    exact str (by rw [Ty.subst_string] at hv; exact hv) hm.1
+  | lit l =>
+    cases l with
+    | str x =>
+      simp only [memberTy, Option.ite_none_right_eq_some, beq_iff_eq] at hm
+      exact str (by rw [Ty.subst_lit] at hv; exact ⟨_, hv⟩) hm.1
+    | _ => exact fields (by simpa [memberTy] using hm)
+  | _ => exact fields (by simpa [memberTy] using hm)
+
+/-- A discriminant evaluates as `Disc` says. -/
+theorem disc_eval {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreTy} {s s' : State}
+    {env : EnvLoc} {d : Expr} {δ : Ty} {t f : Fl} {v : Value} (ht : Typed W s env Γ σ Φ)
+    (hd : HasType Γ (some Φ) d δ t f) (hr : run (evalExpr k env d) s = (.ok v, s')) : Disc Γ s' env d v := by
+  have binding : ∀ {x vt}, Γ.lookup x = some vt → ∀ {β : Type} {g : Value → M β} {a : β} {s'' : State},
+      run (getBinding env x >>= g) s = (.ok a, s'') →
+      ∃ l b xv, BindingAt s env x l b ∧ b.value = some xv ∧ run (getBinding env x >>= g) s = run (g xv) s := by
+    intro x vt hx β g a s'' hrun
+    obtain ⟨l, b, bs, hb, _⟩ := ht.flow.vars x vt hx
+    cases hv : b.value with
+    | none =>
+      rw [run_bind, run_getBinding_none ht.store hb hv, run_throwError] at hrun
+      cases hrun
+    | some xv =>
+      exact ⟨l, b, xv, hb, hv, by rw [run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hv]⟩
+  cases d with
+  | ident x =>
+    obtain ⟨vt, τx, hx, _, _⟩ := hd.ident_type_inv x Φ rfl rfl
+    cases k with
+    | zero => simp [evalExpr, run_throw] at hr
+    | succ k =>
+    rw [evalExpr_ident] at hr
+    have hr' : run (getBinding env x >>= pure) s = (.ok v, s') := by simpa using hr
+    obtain ⟨l, b, xv, hb, hv, heq⟩ := binding hx hr'
+    rw [heq, run_pure] at hr'
+    cases hr'
+    exact ⟨vt, l, b, hx, hb, hv⟩
+  | member o name =>
+    cases o with
+    | ident x =>
+      obtain ⟨vt, τx, sx, δ', hx, hτ, hsub, hm⟩ := hd.member_ident_inv x name Φ rfl rfl
+      cases k with
+      | zero => simp [evalExpr, run_throw] at hr
+      | succ k =>
+      cases k with
+      | zero => simp [evalExpr, run_throw] at hr
+      | succ k =>
+      rw [evalExpr_member, evalExpr_ident] at hr
+      obtain ⟨l, b, xv, hb, hv, heq⟩ := binding hx hr
+      rw [heq] at hr
+      have hxv := ((show EnvMatches W s env Γ σ (some Φ) from ht.flow).current_value hx hτ hb hv).of_subtype
+        (sub_subst σ _ _ hsub)
+      obtain ⟨fv, hrun, hfr⟩ := member_read (call := callFunction (k + 1)) ht.store hxv hm
+      rw [hrun] at hr
+      cases hr
+      exact ⟨vt, l, b, xv, hx, hb, hv, hfr⟩
+    | _ => trivial
+  | _ => trivial
 
 end JS.Types
