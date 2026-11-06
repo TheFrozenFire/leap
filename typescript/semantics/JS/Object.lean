@@ -93,13 +93,14 @@ def errorPrototype (kind : ErrorKind) : M Loc := do
     | .reference => i.referenceErrorPrototype
     | .syntax => i.syntaxErrorPrototype
 
-/-- Throws a new native error of the given kind with the given message. -/
+/-- Throws a new native error of the given kind. The specification leaves the message
+implementation-defined, so the error's own `message` is unmodelled, as is the own `stack`
+property V8 gives error objects; `msg` describes the error for readers of the semantics. -/
 def throwError (kind : ErrorKind) (msg : String) : M α := do
+  let _ := msg
   let proto ← errorPrototype kind
-  let message : Property := .data (.string (ofString msg)) (enumerable := false)
-  -- V8 gives error objects an own `stack` property, which is not modelled.
-  let l ← allocObj { kind := .error, proto := some proto, props := [(ofString "message", message)],
-                     unmodelled := [ofString "stack"] }
+  let l ← allocObj { kind := .error, proto := some proto,
+                     unmodelled := [ofString "message", ofString "stack"] }
   throw (.throw (.object l))
 
 /-- A Property Descriptor (§6.2.6): the attributes it has fields for. -/

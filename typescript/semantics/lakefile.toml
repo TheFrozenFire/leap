@@ -5,13 +5,13 @@ defaultTargets = ["JS", "jsrun"]
 name = "JS"
 
 [[lean_exe]]
+name = "jsrun"
+root = "JSRun"
+
+[[lean_exe]]
 name = "numberHardware"
 root = "test.number.Hardware"
 
 [[lean_exe]]
 name = "numberNode"
 root = "test.number.Node"
-
-[[lean_exe]]
-name = "jsrun"
-root = "JSRun"
