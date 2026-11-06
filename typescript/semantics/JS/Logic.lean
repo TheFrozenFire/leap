@@ -7,3 +7,4 @@ import JS.Logic.Stmt
 import JS.Logic.Builtins
 import JS.Logic.World
 import JS.Logic.Link
+import JS.Logic.Module
