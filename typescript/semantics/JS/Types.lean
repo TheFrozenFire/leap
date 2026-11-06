@@ -9,6 +9,7 @@ import JS.Types.Json
 import JS.Types.Import
 import JS.Types.Semantics
 import JS.Types.Soundness
+import JS.Types.Metatheory
 
 /-!
 # The typing layer

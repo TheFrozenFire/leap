@@ -132,6 +132,23 @@ def ArrayRest (W : StoreTy) (s : State) (o : Obj) (t : Ty) : Prop :=
   o.proto = some s.intrinsics.arrayPrototype ∧ o.extensible = true ∧ o.iteratorProperty = none ∧
   ∀ k p, (k, p) ∈ o.props → k ≠ ofString "constructor" ∧ ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
 
+/-- A named property is absent throughout a prototype chain. -/
+inductive PrototypeLacks (s : State) (name : JSString) : Option Loc → Prop
+  | root : PrototypeLacks s name none
+  | step {loc : Loc} {o : Obj} : s.obj? loc = some o → o.props.lookup name = none →
+      o.unmodelled.contains name = false → PrototypeLacks s name o.proto →
+      PrototypeLacks s name (some loc)
+
+/-- The value of a named data property, following prototypes when an own property is absent. -/
+inductive FieldRead (s : State) (name : JSString) : Obj → Value → Prop
+  | own {o : Obj} {v : Value} {w e c : Bool} :
+      o.props.lookup name = some (.data v w e c) → FieldRead s name o v
+  | root {o : Obj} : o.props.lookup name = none → o.unmodelled.contains name = false →
+      o.proto = none → FieldRead s name o .undefined
+  | inherited {o p : Obj} {loc : Loc} {v : Value} : o.props.lookup name = none →
+      o.unmodelled.contains name = false → o.proto = some loc → s.obj? loc = some p →
+      FieldRead s name p v → FieldRead s name o v
+
 /-- An object agrees with its storage type. Properties a record type does not mention are
 unconstrained; an absent optional property is not unmodelled. Arrays are dense, extensible,
 with a writable length and no own @@iterator; their elements are writable, enumerable and
@@ -143,7 +160,8 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
       match o.props.lookup (ofString n) with
       | some (.data v w _ _) => ValueHasType W v t ∧ (m.readonly = false → w = true)
       | some (.accessor ..) => False
-      | none => m.optional = true ∧ o.unmodelled.contains (ofString n) = false
+      | none => m.optional = true ∧ o.unmodelled.contains (ofString n) = false ∧
+        PrototypeLacks s (ofString n) o.proto
   | .array t =>
     (∃ len, o.kind = .array len true ∧ ∀ i < len, ∃ v,
       o.props.lookup (.ofNat i) = some (.data v true true true) ∧ ValueHasType W v t) ∧
@@ -153,6 +171,7 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
       o.props.lookup (.ofNat i) = some (.data v true true true) ∧ ValueHasType W v ts[i]) ∧
     ArrayRest W s o (Ty.ofMembers ts)
   | .function F =>
+    (∃ a r ps rest res, F = .fn a r ps rest res) ∧
     match o.kind with
     | .closure c => ClosureHasType W s c F
     | .builtin _ => True

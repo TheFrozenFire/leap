@@ -18,8 +18,7 @@ which array lengths have and counters keep, so that bounds facts can make indexe
 
 namespace JS.Types
 
-/-- A literal type's value. A Number literal is neither NaN nor `-0`: a strict equality test
-cannot tell `-0` from `0`, so the literal type `0` contains both. -/
+/-- A literal type's value. Numeric literals use strict equality: either zero contains both signed zeros, and NaN has empty denotation. -/
 inductive Lit where
   | bool (b : Bool)
   | num (n : Number)
@@ -53,7 +52,7 @@ inductive Ty where
   `undefined`, so a parameter is optional when its type contains `undefined`. -/
   | fn (tparams : List String) (recv : Ty) (params : List Ty) (rest : Option Ty) (result : Ty)
   | var (name : String)
-  deriving BEq, Repr, Inhabited
+  deriving Repr, Inhabited
 
 abbrev Field := String × FieldMode × Ty
 
@@ -71,6 +70,105 @@ macro "ty_decreasing" : tactic => `(tactic| (simp_wf; first
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega)
   | (have := sizeOf_lt_of_mem_triple ‹_ ∈ _›; omega)
   | (have := sizeOf_lt_of_mem_option ‹_ ∈ _›; omega)))
+
+/-! ## Equality -/
+
+mutual
+
+def Ty.beq : Ty → Ty → Bool
+  | .never, .never | .unknown, .unknown | .undefined, .undefined | .null, .null
+  | .boolean, .boolean | .number, .number | .string, .string | .nat, .nat => true
+  | .lit l, .lit k => l == k
+  | .var a, .var b => a == b
+  | .union ss, .union ts => typesBeq ss ts
+  | .array s ro, .array t ro' => s.beq t && ro == ro'
+  | .tuple ss ro, .tuple ts ro' => typesBeq ss ts && ro == ro'
+  | .object fs, .object gs => fieldsBeq fs gs
+  | .fn a r ps rest res, .fn a' r' ps' rest' res' =>
+    a == a' && r.beq r' && typesBeq ps ps' && restBeq rest rest' && res.beq res'
+  | _, _ => false
+termination_by s t => sizeOf s + sizeOf t
+
+def typesBeq : List Ty → List Ty → Bool
+  | [], [] => true
+  | s :: ss, t :: ts => s.beq t && typesBeq ss ts
+  | _, _ => false
+termination_by ss ts => sizeOf ss + sizeOf ts
+
+def fieldsBeq : List Field → List Field → Bool
+  | [], [] => true
+  | (n, m, t) :: fs, (n', m', t') :: gs =>
+    n == n' && m == m' && t.beq t' && fieldsBeq fs gs
+  | _, _ => false
+termination_by fs gs => sizeOf fs + sizeOf gs
+
+def restBeq : Option Ty → Option Ty → Bool
+  | none, none => true
+  | some s, some t => s.beq t
+  | _, _ => false
+termination_by s t => sizeOf s + sizeOf t
+
+end
+
+mutual
+
+theorem Ty.beq_iff (s t : Ty) : s.beq t = true ↔ s = t := by
+  cases s <;> cases t <;>
+    simp only [Ty.beq, Bool.and_eq_true, beq_iff_eq, Ty.lit.injEq,
+      Ty.union.injEq, Ty.array.injEq, Ty.tuple.injEq, Ty.object.injEq, Ty.fn.injEq,
+      Ty.var.injEq, reduceCtorEq, Bool.false_eq_true, iff_self]
+  case union.union ss ts => exact typesBeq_iff ss ts
+  case array.array s ro t ro' => rw [Ty.beq_iff s t]
+  case tuple.tuple ss ro ts ro' => rw [typesBeq_iff ss ts]
+  case object.object fs gs => exact fieldsBeq_iff fs gs
+  case fn.fn a r ps rest res a' r' ps' rest' res' =>
+    rw [Ty.beq_iff r r', typesBeq_iff ps ps', restBeq_iff rest rest', Ty.beq_iff res res']
+    simp only [and_assoc]
+termination_by sizeOf s + sizeOf t
+
+theorem typesBeq_iff (ss ts : List Ty) : typesBeq ss ts = true ↔ ss = ts := by
+  cases ss with
+  | nil => cases ts <;> simp [typesBeq]
+  | cons s ss =>
+    cases ts with
+    | nil => simp [typesBeq]
+    | cons t ts =>
+      simp only [typesBeq, Bool.and_eq_true, List.cons.injEq]
+      rw [Ty.beq_iff s t, typesBeq_iff ss ts]
+termination_by sizeOf ss + sizeOf ts
+
+theorem fieldsBeq_iff (fs gs : List Field) : fieldsBeq fs gs = true ↔ fs = gs := by
+  cases fs with
+  | nil => cases gs <;> simp [fieldsBeq]
+  | cons f fs =>
+    rcases f with ⟨n, m, t⟩
+    cases gs with
+    | nil => simp [fieldsBeq]
+    | cons g gs =>
+      rcases g with ⟨n', m', t'⟩
+      simp only [fieldsBeq, Bool.and_eq_true, beq_iff_eq, List.cons.injEq, Prod.mk.injEq]
+      rw [Ty.beq_iff t t', fieldsBeq_iff fs gs]
+      simp only [and_assoc]
+termination_by sizeOf fs + sizeOf gs
+
+theorem restBeq_iff (s t : Option Ty) : restBeq s t = true ↔ s = t := by
+  cases s with
+  | none => cases t <;> simp [restBeq]
+  | some s =>
+    cases t with
+    | none => simp [restBeq]
+    | some t => simpa only [restBeq, Option.some.injEq] using Ty.beq_iff s t
+termination_by sizeOf s + sizeOf t
+
+end
+
+instance : BEq Ty := ⟨Ty.beq⟩
+
+instance : LawfulBEq Ty where
+  eq_of_beq := Ty.beq_iff _ _ |>.mp
+  rfl := (Ty.beq_iff _ _).mpr rfl
+
+instance : DecidableEq Ty := fun s t => decidable_of_iff ((s == t) = true) (Ty.beq_iff s t)
 
 /-! ## Numbers in types -/
 
@@ -201,7 +299,9 @@ decreasing_by all_goals ty_decreasing
 def litBelow (l : Lit) : Ty → Bool
   | .unknown => true
   | .union ms => ms.attach.any fun ⟨m, _⟩ => litBelow l m
-  | .lit l' => l == l'
+  | .lit l' => l == l' || match l, l' with
+      | .num n, .num n' => Number.equal n n'
+      | _, _ => false
   | .boolean => (l matches .bool _)
   | .number => (l matches .num _)
   | .nat => l.isNat
@@ -228,7 +328,7 @@ def sub (s t : Ty) : Bool :=
   | .array s ro, .array t ro' => if ro' then sub s t else !ro && sub s t && sub t s
   | .tuple ss ro, .tuple ts ro' => !(ro && !ro') && tupleSub ss ts ro'
   | .tuple ss _, .array t true => allSub ss t
-  | .object fs, .object gs => fieldsSub fs gs
+  | .object fs, .object gs => fs == gs || fieldsSub fs gs
   | .fn tps r ps rest res, .fn tps' r' ps' rest' res' =>
     tps == tps' && sub r' r && sub res res' && paramsSub ps rest ps' rest'
   | _, _ => false
@@ -279,11 +379,12 @@ def paramsSub (ps : List Ty) (rest : Option Ty) (ps' : List Ty) (rest' : Option 
   | [], [] =>
     match rest', rest with
     | some u, some r => sub u r
+    | none, some r => sub .unknown r
     | _, _ => true
   | p :: ps, [] =>
     (match rest' with
       | some u => sub u p
-      | none => true) && sub .undefined p && paramsSub ps rest [] rest'
+      | none => sub .unknown p) && sub .undefined p && paramsSub ps rest [] rest'
   | [], p' :: ps' =>
     (match rest with
       | some r => sub p' r
