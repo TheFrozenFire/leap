@@ -129,16 +129,14 @@ impl Meta {
         let insts = self.ctx_insts(self.lctx);
         let key = (insts, key_ty, self.synth.pending_depth);
         if let Some(c) = self.synth.cache.get(&key).cloned() {
-            return match c {
-                None => Ok(None),
-                Some(c) => {
-                    if c.num_mvars == 0 && c.lparams.is_empty() {
-                        if self.assign_out_params(ty, c.expr)? { Ok(Some(c.expr)) } else { Ok(None) }
-                    } else {
-                        self.apply_abstract(ty, &c)
-                    }
-                }
-            };
+            return self.use_cached(ty, c);
+        }
+        let xk = if self.xcache_on { self.xkey(key_ty, &key.0) } else { None };
+        if let Some(k) = &xk
+            && let Some(c) = self.xcache_get(k)
+        {
+            self.synth.cache.insert(key, c.clone());
+            return self.use_cached(ty, c);
         }
         let saved = self.save();
         let old_allow = self.allow_level_assign;
@@ -165,9 +163,25 @@ impl Meta {
             (Some(c), _) => Some(Some(c.clone())),
         };
         if let Some(v) = cache_val {
+            if let Some(k) = xk {
+                self.xcache_put(k, &v);
+            }
             self.synth.cache.insert(key, v);
         }
         Ok(result)
+    }
+
+    fn use_cached(&mut self, ty: Expr, c: Option<Cached>) -> R<Option<Expr>> {
+        match c {
+            None => Ok(None),
+            Some(c) => {
+                if c.num_mvars == 0 && c.lparams.is_empty() {
+                    if self.assign_out_params(ty, c.expr)? { Ok(Some(c.expr)) } else { Ok(None) }
+                } else {
+                    self.apply_abstract(ty, &c)
+                }
+            }
+        }
     }
 
     /// `preprocess`: the goal with its binders' body in whnf, the type used

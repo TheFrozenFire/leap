@@ -810,6 +810,178 @@ pub struct Stats {
     pub kinds: [KindStats; 5],
     pub decls: u64,
     pub first_mismatches: Vec<String>,
+    /// With `LEAP_REUSE`: work that recurs across declarations.
+    pub reuse: Option<Reuse>,
+}
+
+/// Work that recurs across declarations, by replay instructions: per kind, queries on inputs without free
+/// variables or metavariables (for instance problems: with or without local instances), and instance problems
+/// up to renaming of free variables and metavariables (with the local instances and the types of those
+/// variables); and of each, the queries an earlier declaration already put.
+#[derive(Default)]
+pub struct Reuse {
+    seen: FxHashMap<(u8, u64, u64), u64>,
+    pub closed: [(u64, u64); 7],
+    pub repeated: [(u64, u64); 7],
+    memo: FxHashMap<Expr, u64>,
+    decl: u64,
+}
+
+const REUSE_ROWS: [&str; 7] = [
+    "isDefEq",
+    "whnf",
+    "inferType",
+    "instantiateMVars",
+    "synthInstance (no local instances)",
+    "synthInstance (local instances)",
+    "synthInstance up to renaming",
+];
+
+fn mix(h: u64, x: u64) -> u64 {
+    (h ^ x).wrapping_mul(0x100_0000_01b3).rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15
+}
+fn level_hash(m: &Meta, l: Level) -> u64 {
+    match m.st.lv.get(l) {
+        LNode::Zero => 1,
+        LNode::Succ(a) => mix(2, level_hash(m, a)),
+        LNode::Max(a, b) => mix(mix(3, level_hash(m, a)), level_hash(m, b)),
+        LNode::IMax(a, b) => mix(mix(4, level_hash(m, a)), level_hash(m, b)),
+        LNode::Param(n) => mix(5, n.0 as u64),
+        LNode::MVar(i) => mix(6, i as u64),
+    }
+}
+/// A hash of `e`'s structure that is the same in every declaration (names are shared, levels and terms are not).
+fn term_hash(m: &Meta, e: Expr, memo: &mut FxHashMap<Expr, u64>) -> u64 {
+    if let Some(&h) = memo.get(&e) {
+        return h;
+    }
+    let h = match m.st.get(e) {
+        E::BVar(i) => mix(11, i as u64),
+        E::FVar(i) => mix(12, i as u64),
+        E::MVar(i) => mix(13, i as u64),
+        E::Sort(l) => mix(14, level_hash(m, l)),
+        E::Const(n, us) => m.st.lv.list_get(us).iter().fold(mix(15, n.0 as u64), |h, &l| mix(h, level_hash(m, l))),
+        E::App(f, a) => mix(mix(16, term_hash(m, f, memo)), term_hash(m, a, memo)),
+        E::Lam(_, bi, t, b) => mix(mix(mix(17, bi_u8(bi) as u64), term_hash(m, t, memo)), term_hash(m, b, memo)),
+        E::Pi(_, bi, t, b) => mix(mix(mix(18, bi_u8(bi) as u64), term_hash(m, t, memo)), term_hash(m, b, memo)),
+        E::Let(_, t, v, b, _) => mix(mix(mix(19, term_hash(m, t, memo)), term_hash(m, v, memo)), term_hash(m, b, memo)),
+        E::Nat(k) => mix(20, k),
+        E::BigNat(i) => mix(21, m.st.ex.bignats[i as usize].iter_u64_digits().fold(0, mix)),
+        E::Str(i) => mix(22, m.st.ex.strs[i as usize].bytes().fold(0u64, |h, b| mix(h, b as u64))),
+        E::Proj(n, i, x) => mix(mix(mix(23, n.0 as u64), i as u64), term_hash(m, x, memo)),
+    };
+    memo.insert(e, h);
+    h
+}
+/// A hash of `e` with free variables and metavariables numbered by first occurrence (in `vars`).
+fn canon_hash(m: &Meta, e: Expr, vars: &mut Vec<(bool, u32)>) -> u64 {
+    if !m.st.ex.has_fvar(e) && !m.st.ex.has_any_mvar(e) {
+        return term_hash(m, e, &mut FxHashMap::default());
+    }
+    let var = |fv: bool, i: u32, vars: &mut Vec<(bool, u32)>| match vars.iter().position(|&v| v == (fv, i)) {
+        Some(k) => k as u64,
+        None => {
+            vars.push((fv, i));
+            vars.len() as u64 - 1
+        }
+    };
+    match m.st.get(e) {
+        E::FVar(i) => mix(31, var(true, i, vars)),
+        E::MVar(i) => mix(32, var(false, i, vars)),
+        E::Sort(l) => mix(14, level_canon(m, l)),
+        E::Const(n, us) => m.st.lv.list_get(us).iter().fold(mix(15, n.0 as u64), |h, &l| mix(h, level_canon(m, l))),
+        E::App(f, a) => {
+            let hf = canon_hash(m, f, vars);
+            mix(mix(16, hf), canon_hash(m, a, vars))
+        }
+        E::Lam(_, bi, t, b) | E::Pi(_, bi, t, b) => {
+            let ht = canon_hash(m, t, vars);
+            let k = if matches!(m.st.get(e), E::Lam(..)) { 17 } else { 18 };
+            mix(mix(mix(k, bi_u8(bi) as u64), ht), canon_hash(m, b, vars))
+        }
+        E::Let(_, t, v, b, _) => {
+            let ht = canon_hash(m, t, vars);
+            let hv = canon_hash(m, v, vars);
+            mix(mix(mix(19, ht), hv), canon_hash(m, b, vars))
+        }
+        E::Proj(n, i, x) => mix(mix(mix(23, n.0 as u64), i as u64), canon_hash(m, x, vars)),
+        _ => term_hash(m, e, &mut FxHashMap::default()),
+    }
+}
+/// Universe metavariables count alike.
+fn level_canon(m: &Meta, l: Level) -> u64 {
+    match m.st.lv.get(l) {
+        LNode::MVar(_) => 6,
+        LNode::Succ(a) => mix(2, level_canon(m, a)),
+        LNode::Max(a, b) => mix(mix(3, level_canon(m, a)), level_canon(m, b)),
+        LNode::IMax(a, b) => mix(mix(4, level_canon(m, a)), level_canon(m, b)),
+        _ => level_hash(m, l),
+    }
+}
+
+impl Reuse {
+    fn count(&mut self, row: usize, key: (u8, u64, u64), instr: u64, decl: u64) {
+        self.closed[row].0 += 1;
+        self.closed[row].1 += instr;
+        match self.seen.get(&key) {
+            Some(&d) if d != decl => {
+                self.repeated[row].0 += 1;
+                self.repeated[row].1 += instr;
+            }
+            Some(_) => {}
+            None => {
+                self.seen.insert(key, decl);
+            }
+        }
+    }
+    fn record(&mut self, m: &Meta, q: &Query, instr: u64, decl: u64) {
+        if self.decl != decl {
+            self.memo.clear();
+            self.decl = decl;
+        }
+        let conf = (q.transparency as u64) << 8 | q.cfg;
+        if q.kind == Q_SYNTH {
+            let mut vars = Vec::new();
+            let mut h = canon_hash(m, q.ins[0], &mut vars);
+            for x in m.ctx_insts(q.lctx) {
+                h = mix(h, canon_hash(m, m.fvars[x as usize].ty, &mut vars));
+            }
+            let mut k = 0;
+            while k < vars.len() {
+                let (fv, i) = vars[k];
+                let t = if fv { m.fvars[i as usize].ty } else { m.mvars[i as usize].ty };
+                h = mix(h, canon_hash(m, t, &mut vars));
+                k += 1;
+            }
+            self.count(6, (9, mix(h, conf), 0), instr, decl);
+        }
+        if q.ins.iter().any(|&e| m.st.ex.has_fvar(e) || m.st.ex.has_any_mvar(e)) {
+            return;
+        }
+        let mut h = 0;
+        for &e in &q.ins {
+            h = mix(h, term_hash(m, e, &mut self.memo));
+        }
+        let mut row = q.kind as usize;
+        let mut insts = 0;
+        if q.kind == Q_SYNTH {
+            let li = m.ctx_insts(q.lctx);
+            if !li.is_empty() {
+                row = 5;
+                for x in li {
+                    insts = mix(insts, term_hash(m, m.fvars[x as usize].ty, &mut self.memo));
+                }
+            }
+        }
+        self.count(row, (q.kind, mix(h, conf), insts), instr, decl);
+    }
+    pub fn print(&self) {
+        eprintln!("{:<36} {:>9} {:>10} {:>14} {:>10}", "recurring work", "count", "instr (M)", "earlier decl", "instr (M)");
+        for (i, name) in REUSE_ROWS.iter().enumerate() {
+            let (c, r) = (self.closed[i], self.repeated[i]);
+            eprintln!("{:<36} {:>9} {:>10.1} {:>14} {:>10.1}", name, c.0, c.1 as f64 / 1e6, r.0, r.1 as f64 / 1e6);
+        }
+    }
 }
 
 /// Replay one declaration's log on the reference core `m`, checking each answer and state change
@@ -1162,6 +1334,9 @@ fn run_query(m: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
         },
     };
     let instr = crate::instr::count() - i0;
+    if let Some(r) = &mut stats.reuse {
+        r.record(m, q, instr, index);
+    }
     let ks = &mut stats.kinds[q.kind as usize];
     ks.count += 1;
     ks.instructions += instr;

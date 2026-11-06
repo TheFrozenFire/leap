@@ -9,6 +9,7 @@ pub mod kabstract;
 pub mod levels;
 pub mod synth;
 pub mod whnf;
+pub mod xcache;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};
@@ -219,6 +220,9 @@ pub struct Meta {
     pub track: bool,
     pub dirty_m: Vec<u32>,
     pub dirty_l: Vec<u32>,
+    /// Instance answers shared across declarations.
+    pub xcache: xcache::XCache,
+    pub xcache_on: bool,
 }
 
 impl Meta {
@@ -276,6 +280,8 @@ impl Meta {
             track: false,
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
+            xcache: xcache::XCache::default(),
+            xcache_on: std::env::var_os("LEAP_XCACHE").is_some(),
         };
         m.st.lv.checkpoint();
         m.st.ex.set_checkpoint();
@@ -759,3 +765,4 @@ impl Meta {
         self.st.names.of(s)
     }
 }
+
