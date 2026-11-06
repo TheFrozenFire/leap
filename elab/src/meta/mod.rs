@@ -262,6 +262,7 @@ impl Meta {
         self.active_ns = active.to_vec();
         self.local_insts = local.to_vec();
         self.erased_insts = erased.to_vec();
+        self.synth.clear_scope_caches();
     }
 
     // Constants.
