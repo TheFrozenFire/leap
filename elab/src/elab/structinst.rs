@@ -126,6 +126,9 @@ impl Elab {
                 let from_src = srcs.iter().copied().find(|&s| self.source_struct(s) == Some(parent));
                 if !wanted && let Some(s) = from_src {
                     s
+                } else if !wanted && fi.as_ref().is_some_and(|f| f.bi == BI::Inst) {
+                    // A class parent none of whose fields are given is an instance argument of the constructor.
+                    self.mk_inst_mvar(d)?
                 } else {
                     let dt = self.m.whnf(d);
                     let (ph, pparams) = self.m.st.app_args(dt);

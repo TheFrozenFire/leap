@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { translate } from './ts2ast.ts';
+import { translateTyped } from './typed.ts';
 import { serialize, serializeString, numberBits } from './serialize.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -267,4 +268,18 @@ test('arguments identifiers translate and serialization inspects accessor descri
   Object.defineProperty(array, '0', {get() {throw new Error('getter called');}});
   assert.equal(serialize(object), '{"0078":accessor}');
   assert.equal(serialize(array), '[accessor]');
+});
+
+test('typed mode keeps the module and annotates functions, bindings and literals by path', () => {
+  const file = resolve(here, '../examples/sorting/sort.ts');
+  const typed = translateTyped(file);
+  assert.deepEqual(typed.module, translate(file));
+  const at = path => typed.types.find(([p]) => p.join() === path.join())?.[1];
+  const numberArray = { tag: 'array', args: [{ tag: 'number', args: [] }, false] };
+  assert.deepEqual(at([0, 1]), { tag: 'fn', args: [[], { tag: 'unknown', args: [] }, [{ tag: 'number', args: [] }, numberArray], null, numberArray] });
+  assert.deepEqual(at([0, 1, 1, 1]), numberArray);
+  assert.ok(typed.positions.length > typed.types.length);
+  fixture('ts', 'export function main(x: any): number { return x; }', file => {
+    assert.throws(() => translateTyped(file), /fixture\.ts:1:25: 'any' is unsupported in typed code/);
+  });
 });

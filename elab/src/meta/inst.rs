@@ -1,6 +1,7 @@
 //! Metavariable instantiation and abstraction over free variables
 //! (Lean's `instantiateMVars` and `MetavarContext.mkBinding`).
 use super::{Ctx, MKind, Meta, R, Transparency};
+use crate::env::TCache;
 use crate::expr::{E, Expr, BI};
 use crate::level::{Level, Levels};
 use crate::name::Name;
@@ -10,6 +11,8 @@ pub struct Caches {
     pub whnf: FxHashMap<(Expr, Transparency), Expr>,
     pub infer: FxHashMap<Expr, Expr>,
     pub const_type: FxHashMap<(Expr, Levels), Expr>,
+    pub const_value: FxHashMap<(Name, Levels), Expr>,
+    pub unfold: FxHashMap<(Expr, Transparency), Option<Expr>>,
     pub is_class: FxHashMap<Expr, Option<Name>>,
     pub sunfold: FxHashMap<Name, Option<Name>>,
     pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
@@ -27,6 +30,8 @@ impl Default for Caches {
             whnf: FxHashMap::default(),
             infer: FxHashMap::default(),
             const_type: FxHashMap::default(),
+            const_value: FxHashMap::default(),
+            unfold: FxHashMap::default(),
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
             defeq: FxHashMap::default(),
@@ -41,8 +46,10 @@ impl Meta {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.imv(e, &mut cache)
+        let mut cache = self.st.pool.take();
+        let r = self.imv(e, &mut cache);
+        self.st.pool.give(cache);
+        r
     }
     pub fn instantiate_levels(&mut self, us: Levels) -> Levels {
         if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
@@ -52,11 +59,11 @@ impl Meta {
         let v: Vec<Level> = v.into_iter().map(|l| self.instantiate_level(l)).collect();
         self.st.lv.list(&v)
     }
-    fn imv(&mut self, e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+    fn imv(&mut self, e: Expr, cache: &mut TCache) -> Expr {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
-        if let Some(&r) = cache.get(&e) {
+        if let Some(r) = cache.get(e, 0) {
             return r;
         }
         let r = match self.st.get(e) {
@@ -113,9 +120,11 @@ impl Meta {
                     }
                     _ => {
                         let f2 = self.imv(f, cache);
-                        let args2: Vec<Expr> = args.iter().map(|&a| self.imv(a, cache)).collect();
+                        let args2: crate::term::Args = args.iter().map(|&a| self.imv(a, cache)).collect();
                         if f2 != f && matches!(self.st.get(f2), E::Lam(..)) {
                             self.st.beta(f2, &args2)
+                        } else if f2 == f && args2 == args {
+                            e
                         } else {
                             self.st.apps(f2, &args2)
                         }
@@ -125,26 +134,26 @@ impl Meta {
             E::Lam(x, bi, t, b) => {
                 let t2 = self.imv(t, cache);
                 let b2 = self.imv(b, cache);
-                self.st.lam(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.st.lam(x, bi, t2, b2) }
             }
             E::Pi(x, bi, t, b) => {
                 let t2 = self.imv(t, cache);
                 let b2 = self.imv(b, cache);
-                self.st.pi(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.st.pi(x, bi, t2, b2) }
             }
             E::Let(x, t, v, b, nd) => {
                 let t2 = self.imv(t, cache);
                 let v2 = self.imv(v, cache);
                 let b2 = self.imv(b, cache);
-                self.st.mk(E::Let(x, t2, v2, b2, nd))
+                if t2 == t && v2 == v && b2 == b { e } else { self.st.mk(E::Let(x, t2, v2, b2, nd)) }
             }
             E::Proj(s, i, x) => {
                 let x2 = self.imv(x, cache);
-                self.st.mk(E::Proj(s, i, x2))
+                if x2 == x { e } else { self.st.mk(E::Proj(s, i, x2)) }
             }
             _ => e,
         };
-        cache.insert(e, r);
+        cache.put(e, 0, r);
         r
     }
 

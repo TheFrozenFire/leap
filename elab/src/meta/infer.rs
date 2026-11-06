@@ -1,10 +1,9 @@
 //! Type inference (Lean's `InferType.lean`).
 use super::{Ex, Meta, R, err};
-use crate::env::Kind;
+use crate::env::{Kind, TCache};
 use crate::expr::{E, Expr, BI};
 use crate::level::{Level, LNode};
 use crate::name::Name;
-use rustc_hash::FxHashMap;
 
 impl Meta {
     /// `instantiateBetaRevRange`: instantiate loose bvars with `args`
@@ -17,14 +16,16 @@ impl Meta {
         if !args.iter().any(|&a| matches!(self.st.get(a), E::Lam(..))) {
             return self.st.instantiate_rev(e, args);
         }
-        let mut cache = FxHashMap::default();
-        self.ibr(e, 0, args, &mut cache)
+        let mut cache = self.st.pool.take();
+        let r = self.ibr(e, 0, args, &mut cache);
+        self.st.pool.give(cache);
+        r
     }
-    fn ibr(&mut self, e: Expr, off: u32, args: &[Expr], cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
+    fn ibr(&mut self, e: Expr, off: u32, args: &[Expr], cache: &mut TCache) -> Expr {
         if self.st.ex.lbr(e) <= off {
             return e;
         }
-        if let Some(&r) = cache.get(&(e, off)) {
+        if let Some(r) = cache.get(e, off) {
             return r;
         }
         let n = args.len() as u32;
@@ -71,7 +72,7 @@ impl Meta {
             }
             _ => e,
         };
-        cache.insert((e, off), r);
+        cache.put(e, off, r);
         r
     }
 

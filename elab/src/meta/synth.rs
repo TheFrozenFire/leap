@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 pub const MAX_RESULT_SIZE: u32 = 128;
-pub const MAX_PENDING_DEPTH: u32 = 3;
+pub const MAX_PENDING_DEPTH: u32 = 2;
 const MAX_STEPS: u32 = 200_000;
 
 #[derive(Clone)]
@@ -87,7 +87,12 @@ impl Meta {
         self.cfg.univ_approx = false;
         self.cfg.in_tc = true;
         self.transparency = T::Instances;
+        let i0 = if self.trace_tc_stats { crate::instr::count() } else { 0 };
         let r = self.synth_core(ty);
+        if self.trace_tc_stats {
+            let ok = matches!(r, Ok(Some(_)));
+            eprintln!("TCSTAT {} {} {} {}", self.depth, crate::instr::count() - i0, ok, crate::pp::pp(self, ty, 4).chars().take(200).collect::<String>().replace('\n', " "));
+        }
         self.cfg = old_cfg;
         self.transparency = old_t;
         r
@@ -719,9 +724,11 @@ impl Meta {
                 mvars.push(mv);
             }
             let subgoals: Vec<Expr> = inst.synth_order.iter().filter_map(|&i| mvars.get(i as usize).copied()).collect();
+            let i0 = if self.trace_tc { crate::instr::count() } else { 0 };
             let ok = self.is_def_eq(body, ity);
             if self.trace_tc {
-                eprintln!("TC   {} =?= {} : {:?}", crate::pp::pp(self, body, 6), crate::pp::pp(self, ity, 6), ok);
+                let di = crate::instr::count() - i0;
+                eprintln!("TC   [{}K] {} =?= {} : {:?}", di / 1000, crate::pp::pp(self, body, 6), crate::pp::pp(self, ity, 6), ok);
             }
             if !ok? {
                 return Ok(None);

@@ -1,5 +1,5 @@
 //! Term construction and the substitution operations on the store.
-use crate::env::Store;
+use crate::env::{Store, TCache};
 use crate::expr::{E, Expr, Node, BI, F_FVAR, F_LPARAM, F_MVAR};
 use crate::level::{Level, Levels};
 use crate::name::Name;
@@ -121,18 +121,20 @@ impl Store {
         if subst.is_empty() || self.ex.closed(e) {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.inst_go(e, 0, subst, &mut cache)
+        let mut cache = self.pool.take();
+        let r = self.inst_go(e, 0, subst, &mut cache);
+        self.pool.give(cache);
+        r
     }
     /// Replace `#0` by `v`.
     pub fn instantiate1(&mut self, e: Expr, v: Expr) -> Expr {
         self.instantiate_rev(e, &[v])
     }
-    fn inst_go(&mut self, e: Expr, off: u32, subst: &[Expr], cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
+    fn inst_go(&mut self, e: Expr, off: u32, subst: &[Expr], cache: &mut TCache) -> Expr {
         if self.ex.lbr(e) <= off {
             return e;
         }
-        if let Some(&r) = cache.get(&(e, off)) {
+        if let Some(r) = cache.get(e, off) {
             return r;
         }
         let n = subst.len() as u32;
@@ -174,7 +176,7 @@ impl Store {
             }
             _ => e,
         };
-        cache.insert((e, off), r);
+        cache.put(e, off, r);
         r
     }
     /// Add `k` to loose bound variables at index `>= s`.
@@ -182,14 +184,16 @@ impl Store {
         if k == 0 || self.ex.lbr(e) <= s {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.lift_go(e, s, k, &mut cache)
+        let mut cache = self.pool.take();
+        let r = self.lift_go(e, s, k, &mut cache);
+        self.pool.give(cache);
+        r
     }
-    fn lift_go(&mut self, e: Expr, s: u32, k: u32, cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
+    fn lift_go(&mut self, e: Expr, s: u32, k: u32, cache: &mut TCache) -> Expr {
         if self.ex.lbr(e) <= s {
             return e;
         }
-        if let Some(&r) = cache.get(&(e, s)) {
+        if let Some(r) = cache.get(e, s) {
             return r;
         }
         let r = match self.get(e) {
@@ -221,7 +225,7 @@ impl Store {
             }
             _ => e,
         };
-        cache.insert((e, s), r);
+        cache.put(e, s, r);
         r
     }
     /// Subtract `k` from loose bound variables at index `>= s` (which must be `>= s + k`).
@@ -229,14 +233,16 @@ impl Store {
         if k == 0 || self.ex.lbr(e) <= s {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.lower_go(e, s, k, &mut cache)
+        let mut cache = self.pool.take();
+        let r = self.lower_go(e, s, k, &mut cache);
+        self.pool.give(cache);
+        r
     }
-    fn lower_go(&mut self, e: Expr, s: u32, k: u32, cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
+    fn lower_go(&mut self, e: Expr, s: u32, k: u32, cache: &mut TCache) -> Expr {
         if self.ex.lbr(e) <= s {
             return e;
         }
-        if let Some(&r) = cache.get(&(e, s)) {
+        if let Some(r) = cache.get(e, s) {
             return r;
         }
         let r = match self.get(e) {
@@ -268,7 +274,7 @@ impl Store {
             }
             _ => e,
         };
-        cache.insert((e, s), r);
+        cache.put(e, s, r);
         r
     }
     /// Whether `e` has a loose bound variable with index below `d`.
@@ -304,14 +310,16 @@ impl Store {
         if xs.is_empty() || !self.ex.has_fvar(e) {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.abs_go(e, 0, xs, &mut cache)
+        let mut cache = self.pool.take();
+        let r = self.abs_go(e, 0, xs, &mut cache);
+        self.pool.give(cache);
+        r
     }
-    fn abs_go(&mut self, e: Expr, off: u32, xs: &[u32], cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
+    fn abs_go(&mut self, e: Expr, off: u32, xs: &[u32], cache: &mut TCache) -> Expr {
         if !self.ex.has_fvar(e) {
             return e;
         }
-        if let Some(&r) = cache.get(&(e, off)) {
+        if let Some(r) = cache.get(e, off) {
             return r;
         }
         let r = match self.get(e) {
@@ -346,7 +354,7 @@ impl Store {
             }
             _ => e,
         };
-        cache.insert((e, off), r);
+        cache.put(e, off, r);
         r
     }
     /// Replace every subterm for which `f` returns `Some`, top-down, with
@@ -405,14 +413,16 @@ impl Store {
         if ps.is_empty() || !self.ex.has_lparam(e) {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.ilp_go(e, ps, us, &mut cache)
+        let mut cache = self.pool.take();
+        let r = self.ilp_go(e, ps, us, &mut cache);
+        self.pool.give(cache);
+        r
     }
-    fn ilp_go(&mut self, e: Expr, ps: &[Name], us: &[Level], cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+    fn ilp_go(&mut self, e: Expr, ps: &[Name], us: &[Level], cache: &mut TCache) -> Expr {
         if self.ex.flags(e) & F_LPARAM == 0 {
             return e;
         }
-        if let Some(&r) = cache.get(&e) {
+        if let Some(r) = cache.get(e, 0) {
             return r;
         }
         let r = match self.get(e) {
@@ -452,7 +462,7 @@ impl Store {
             }
             _ => e,
         };
-        cache.insert(e, r);
+        cache.put(e, 0, r);
         r
     }
     /// Beta-reduce `f` applied to `args` (Lean's `betaRev` on the head).

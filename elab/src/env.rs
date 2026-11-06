@@ -65,6 +65,62 @@ pub struct Store {
     pub names: Names,
     pub lv: LevelStore,
     pub ex: Exprs,
+    /// Reusable traversal caches.
+    pub pool: MapPool,
+}
+
+/// Traversal caches handed out to term traversals, so that each traversal neither allocates nor clears one.
+#[derive(Default)]
+pub struct MapPool {
+    free: Vec<Box<TCache>>,
+}
+
+impl MapPool {
+    pub fn take(&mut self) -> Box<TCache> {
+        let mut c = self.free.pop().unwrap_or_else(TCache::new);
+        c.begin();
+        c
+    }
+    pub fn give(&mut self, c: Box<TCache>) {
+        self.free.push(c);
+    }
+}
+
+const TCACHE_BITS: u32 = 14;
+
+/// A direct-mapped memo table from `(term, binder offset)` to term for one traversal. Entries of earlier traversals
+/// are told apart by a generation number; a colliding entry is overwritten, so a traversal may recompute a subterm.
+pub struct TCache {
+    slots: Box<[(u64, u32, u32)]>,
+    generation: u32,
+}
+
+impl TCache {
+    fn new() -> Box<TCache> {
+        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_BITS].into_boxed_slice(), generation: 0 })
+    }
+    fn begin(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.slots.fill((0, 0, 0));
+            self.generation = 1;
+        }
+    }
+    #[inline]
+    fn slot(key: u64) -> usize {
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - TCACHE_BITS)) as usize
+    }
+    #[inline]
+    pub fn get(&self, e: Expr, off: u32) -> Option<Expr> {
+        let key = (e.0 as u64) | (off as u64) << 32;
+        let (k, v, g) = self.slots[Self::slot(key)];
+        (g == self.generation && k == key).then_some(Expr(v))
+    }
+    #[inline]
+    pub fn put(&mut self, e: Expr, off: u32, r: Expr) {
+        let key = (e.0 as u64) | (off as u64) << 32;
+        self.slots[Self::slot(key)] = (key, r.0, self.generation);
+    }
 }
 
 pub struct Env {
@@ -372,7 +428,7 @@ pub fn load(dir: &Path) -> (Store, Env) {
     let info: &'static [Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
     let table: &'static [u32] = bytemuck::cast_slice(map(&dir.join("table.bin")));
     let ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs);
-    (Store { names, lv, ex }, Env { consts, index })
+    (Store { names, lv, ex, pool: MapPool::default() }, Env { consts, index })
 }
 
 /// Recompute the hashes of a snapshot's nodes and its index (after a change of `hash_node`).
