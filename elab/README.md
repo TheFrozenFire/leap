@@ -3,10 +3,10 @@
 An elaborator for Lean 4 terms in Rust, the first milestone of [a Lean stack in Rust](../ideas/rust-stack.md). It elaborates the term-mode Mathlib declarations of the [term-elab benchmark](../bench/term-elab.md) from their macro-expanded syntax and preamble, against Mathlib's environment, and leap-kernel checks the results.
 
 ```sh
-cargo build --release
-./target/release/leap-elab build-env EXPORT ENV_DIR              # environment snapshot from a lean4export stream
+cargo build --release && ./target/release/leap-elab build-env EXPORT ENV_DIR   # environment snapshot from a lean4export stream
+./build.sh                                                     # profile-guided build, trained on a tenth of the corpus
 ./target/release/leap-elab run ENV_DIR META CORPUS OUT [--only 0-99] [-v]   # elaborate the corpus
-./score.sh OUT                                                      # elaborate, gate and print the scoreboard
+./score.sh OUT                                                 # build, elaborate, gate and print the scoreboard
 ```
 
 `EXPORT` is Mathlib exported by [bench/term-elab/export](../bench/term-elab/export), lean4export with expressions deduplicated up to binder names and binder infos (stock lean4export merges alpha-equivalent terms, which loses the binder infos elaboration depends on). `META` is the elaboration data written by `TermElab.lean meta`. `LEAP_TRACE=1` traces term elaboration, `LEAP_TRACE_TC=1` instance search, `LEAP_TRACE_DEFEQ=1` unification problems, and `LEAP_TC_STATS=1` prints each instance problem with the instructions it took.

@@ -4,7 +4,6 @@ use crate::expr::{self, Base, Expr, Exprs, Info, Node};
 use crate::level::{LNode, Level, LevelStore, Levels};
 use crate::name::{Name, Names, Part};
 use num_bigint::BigUint;
-use rustc_hash::FxHashMap;
 use std::io::Write;
 use std::path::Path;
 
@@ -125,12 +124,25 @@ impl TCache {
 
 pub struct Env {
     pub consts: Vec<Const>,
-    pub index: FxHashMap<Name, u32>,
+    /// The constant of each name id, `u32::MAX` for names without one.
+    index: Vec<u32>,
 }
 
 impl Env {
+    pub fn new(consts: Vec<Const>) -> Env {
+        let len = consts.iter().map(|c| c.name.0 as usize + 1).max().unwrap_or(0);
+        let mut index = vec![u32::MAX; len];
+        for (i, c) in consts.iter().enumerate() {
+            index[c.name.0 as usize] = i as u32;
+        }
+        Env { consts, index }
+    }
+    #[inline]
     pub fn get(&self, n: Name) -> Option<&Const> {
-        self.index.get(&n).map(|&i| &self.consts[i as usize])
+        match self.index.get(n.0 as usize) {
+            Some(&i) if i != u32::MAX => Some(&self.consts[i as usize]),
+            _ => None,
+        }
     }
 }
 
@@ -378,8 +390,7 @@ pub fn load(dir: &Path) -> (Store, Env) {
     let lit_strs = (0..ns).map(|_| std::str::from_utf8(r.bytes()).unwrap().into()).collect();
     let nc = r.u32();
     let mut consts = Vec::with_capacity(nc as usize);
-    let mut index = FxHashMap::default();
-    for i in 0..nc {
+    for _ in 0..nc {
         let name = Name(r.u32());
         let lparams = r.names();
         let ty = Expr(r.u32());
@@ -420,7 +431,6 @@ pub fn load(dir: &Path) -> (Store, Env) {
                 Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k }
             }
         };
-        index.insert(name, i);
         consts.push(Const { name, lparams, ty, kind, unsafe_ });
     }
     assert!(r.done());
@@ -428,7 +438,7 @@ pub fn load(dir: &Path) -> (Store, Env) {
     let info: &'static [Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
     let table: &'static [u32] = bytemuck::cast_slice(map(&dir.join("table.bin")));
     let ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs);
-    (Store { names, lv, ex, pool: MapPool::default() }, Env { consts, index })
+    (Store { names, lv, ex, pool: MapPool::default() }, Env::new(consts))
 }
 
 /// Recompute the hashes of a snapshot's nodes and its index (after a change of `hash_node`).

@@ -292,5 +292,5 @@ pub fn build(input: impl BufRead) -> (Store, Env) {
             eprintln!("{} M lines, {} nodes", i / 1_000_000, b.st.ex.len());
         }
     }
-    (b.st, Env { consts: b.consts, index: b.index })
+    (b.st, Env::new(b.consts))
 }

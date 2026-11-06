@@ -173,6 +173,9 @@ pub struct Meta {
     /// The base trail length of the last `goto`, the trail length right
     /// after it, and its snapshot.
     snap_mark: Option<(usize, usize, Rc<Snap>)>,
+    /// The base trail length of the last `goto`, and the chain of deltas it replayed (root first), each with the
+    /// trail length right after it; levels are dropped when the trail is restored below them.
+    snap_path: (usize, Vec<(Rc<Vec<SnapEntry>>, usize)>),
     pub trace_tc: bool,
     pub trace_defeq: bool,
     pub trace_tc_stats: bool,
@@ -219,6 +222,7 @@ impl Meta {
             erased_insts: Vec::new(),
             fresh: 0,
             snap_mark: None,
+            snap_path: (0, Vec::new()),
             trace_tc: std::env::var_os("LEAP_TRACE_TC").is_some(),
             trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
             trace_tc_stats: std::env::var_os("LEAP_TC_STATS").is_some(),
@@ -241,6 +245,7 @@ impl Meta {
         self.lassign.clear();
         self.trail.clear();
         self.snap_mark = None;
+        self.snap_path.1.clear();
         self.postponed.clear();
         self.depth = 0;
         self.allow_level_assign = false;
@@ -448,6 +453,12 @@ impl Meta {
         {
             self.snap_mark = None;
         }
+        if self.snap_path.0 > s.trail {
+            self.snap_path.1.clear();
+        } else {
+            let keep = self.snap_path.1.iter().take_while(|(_, m)| *m <= s.trail).count();
+            self.snap_path.1.truncate(keep);
+        }
         while self.trail.len() > s.trail {
             match self.trail.pop().unwrap() {
                 Undo::Assign(m) => self.massign[m as usize] = None,
@@ -489,17 +500,31 @@ impl Meta {
     }
     /// Return to the state `base` extended by `snap`.
     pub fn goto(&mut self, base: &Saved, snap: &Snap) {
-        self.restore(base.clone());
         let mut chain: Vec<Rc<Vec<SnapEntry>>> = vec![snap.entries.clone()];
         let mut p = snap.parent.clone();
         while let Some(s) = p {
             chain.push(s.entries.clone());
             p = s.parent.clone();
         }
-        for entries in chain.iter().rev() {
+        chain.reverse();
+        // The levels of the chain the state already holds since the last `goto` need no replay.
+        let mut k = 0;
+        if self.snap_path.0 == base.trail {
+            let path = &self.snap_path.1;
+            while k < path.len() && k < chain.len() && Rc::ptr_eq(&path[k].0, &chain[k]) {
+                k += 1;
+            }
+        }
+        let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
+        self.restore(Saved { trail, postponed: base.postponed.clone() });
+        if k == 0 {
+            self.snap_path = (base.trail, Vec::new());
+        }
+        for entries in &chain[k..] {
             for e in entries.iter() {
                 self.replay(e);
             }
+            self.snap_path.1.push((entries.clone(), self.trail.len()));
         }
         self.postponed = snap.postponed.clone();
         self.snap_mark = Some((base.trail, self.trail.len(), Rc::new(snap.clone())));
