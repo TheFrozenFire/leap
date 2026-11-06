@@ -300,17 +300,23 @@ impl Input {
         self.flush()
     }
     pub fn commit(&mut self, record: Record) -> Result<()> {
-        match record {
-            Record::Name(id, prefix, part) => self.name_record(id, prefix, part),
-            Record::Level(id, level) => self.level_record(id, level),
-            Record::Expr(id, expr) => self.expr_record(id, expr),
-            Record::Other(v) => {
-                let cp = self.t.checkpoint();
-                self.record(&v)?;
-                self.t.rewind(cp);
-                Ok(())
-            }
+        if let Some(v) = self.commit_term(record)? {
+            let cp = self.t.checkpoint();
+            self.record(&v)?;
+            self.t.rewind(cp);
         }
+        Ok(())
+    }
+    /// Commit a name, universe or expression record. Any other record is
+    /// handed back uncommitted.
+    pub fn commit_term(&mut self, record: Record) -> Result<Option<Box<Value>>> {
+        match record {
+            Record::Name(id, prefix, part) => self.name_record(id, prefix, part)?,
+            Record::Level(id, level) => self.level_record(id, level)?,
+            Record::Expr(id, expr) => self.expr_record(id, expr)?,
+            Record::Other(v) => return Ok(Some(v)),
+        }
+        Ok(None)
     }
     /// Commit the line at the start of `rest` if it has one of the layouts
     /// that make up nearly all of an export (applications, binders,

@@ -3,7 +3,6 @@
 //! checker, an executable oracle, a list of accepted input hashes, or an axiom.
 use crate::{
     env::{Decl, Environment, Hints, Kind, Rule},
-    ingest::Record,
     parse::{Input, array, field, flag, string, uint},
     term::*,
 };
@@ -12,7 +11,6 @@ use num_bigint::BigUint;
 #[cfg(test)]
 use num_traits::Zero;
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde_json::Value;
 use std::sync::OnceLock;
 
 pub use crate::verified_shift::shift_right;
@@ -59,15 +57,15 @@ impl Reference {
             declarations,
             group,
         } = self;
-        let v: Value = match crate::ingest::decode(doc, line) {
-            Ok(Record::Other(v)) => *v,
-            Ok(record) => {
-                input
-                    .commit(record)
-                    .expect("invalid built-in reference term");
-                return;
-            }
+        let record = match crate::ingest::decode(doc, line) {
+            Ok(record) => record,
             Err(e) => panic!("invalid built-in reference record: {e}"),
+        };
+        let Some(v) = input
+            .commit_term(record)
+            .expect("invalid built-in reference term")
+        else {
+            return;
         };
         if v.get("meta").is_some() {
             return;
