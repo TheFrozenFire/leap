@@ -86,6 +86,12 @@ def noMatchFlow (Γ : Ctx) (Φ : Flow) (d : Expr) : List (Option Expr) → Fl
     | none => noMatchFlow Γ Φ d ts
   | none :: ts => noMatchFlow Γ Φ d ts
 
+/-- Whether an assignment target is a property or element place, whose reference is evaluated
+before the value. -/
+def _root_.JS.Expr.isPlace : Expr → Bool
+  | .member .. | .index .. => true
+  | _ => false
+
 /-- A JavaScript property key that is a Lean name. -/
 def keyName (k : JSString) : Option String :=
   if ofString k.toString = k then some k.toString else none
@@ -504,8 +510,8 @@ inductive HasHandler : Ctx → Flow → Option (Option Pattern × List Stmt) →
       HasScope (Γ.extend decls) Φ₁ body Φ' J →
       HasHandler Γ Φ (some (some p, body)) (Φ'.map (·.drop p.names)) (J.mapFlows (·.drop p.names))
 
-/-- Assigning a value of type `τ` to a target of an assignment pattern: a variable, or an array or
-object pattern of targets. -/
+/-- Assigning a value of type `τ` to a target of an assignment pattern: a variable, an array or
+object pattern of targets, or a property or element place, whose reference is evaluated first. -/
 inductive AssignsTarget : Ctx → Fl → Expr → Ty → Fl → Prop
   | dead : AssignsTarget Γ none e τ none
   | var : Γ.lookup x = some vt → vt.mutable = true → Φ.uninit.contains x = false → sub τ vt.ty = true →
@@ -513,13 +519,18 @@ inductive AssignsTarget : Ctx → Fl → Expr → Ty → Fl → Prop
   | array : τ.restElem 0 ≠ none → AssignsElems Γ (some Φ) τ 0 elems Φ' →
       AssignsTarget Γ (some Φ) (.array elems) τ Φ'
   | object : AssignsProps Γ (some Φ) τ props Φ' → AssignsTarget Γ (some Φ) (.object props) τ Φ'
+  | place : HasPlace Γ (some Φ) e pl r w Φ' → (∀ x, pl ≠ .var x) → sub τ w = true →
+      AssignsTarget Γ (some Φ) e τ Φ'
 
 /-- Assigning a value of type `τ` to an element of an assignment pattern: a target, with a default
-when the value is `undefined`. -/
+when the value is `undefined`, evaluated after a place's reference. -/
 inductive AssignsElem : Ctx → Fl → Expr → Ty → Fl → Prop
   | target : AssignsTarget Γ Φ e τ Φ' → AssignsElem Γ Φ e τ Φ'
-  | default : HasType Γ (some Φ) d δ t f → AssignsTarget Γ (Fl.join (some Φ) (Fl.val t f)) e (Ty.join τ.defined δ) Φ' →
+  | default : e.isPlace = false → HasType Γ (some Φ) d δ t f →
+      AssignsTarget Γ (Fl.join (some Φ) (Fl.val t f)) e (Ty.join τ.defined δ) Φ' →
       AssignsElem Γ (some Φ) (.assign none e d) τ Φ'
+  | defaultPlace : HasPlace Γ (some Φ) e pl r w Φ₁ → (∀ x, pl ≠ .var x) → HasType Γ Φ₁ d δ t f →
+      sub (Ty.join τ.defined δ) w = true → AssignsElem Γ (some Φ) (.assign none e d) τ (Fl.join Φ₁ (Fl.val t f))
 
 /-- The elements of an array assignment pattern from position `i`, assigned from a source of type
 `src`: elements, holes, and a last rest element. -/

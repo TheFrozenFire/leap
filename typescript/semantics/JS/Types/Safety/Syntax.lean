@@ -43,9 +43,12 @@ def Expr.inFragment : Expr → Bool
   | .object props => PropDef.initsInFragment props
   | _ => false
 
-/-- A target of an assignment pattern of the fragment: a variable or a nested pattern. -/
+/-- A target of an assignment pattern of the fragment: a variable, a property or element of the
+fragment, or a nested pattern. -/
 def Expr.targetInFragment : Expr → Bool
   | .ident _ => true
+  | .member o _ => o.inFragment
+  | .index o k => o.inFragment && k.inFragment
   | .array elems => ArrayElem.targetsInFragment elems
   | .object props => PropDef.targetsInFragment props
   | _ => false
@@ -54,6 +57,8 @@ def Expr.targetInFragment : Expr → Bool
 def Expr.elemTargetInFragment : Expr → Bool
   | .assign none t d => t.targetInFragment && d.inFragment
   | .ident _ => true
+  | .member o _ => o.inFragment
+  | .index o k => o.inFragment && k.inFragment
   | .array elems => ArrayElem.targetsInFragment elems
   | .object props => PropDef.targetsInFragment props
   | _ => false

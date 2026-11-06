@@ -159,6 +159,12 @@ def callableError : Fl → String
     | none => ""
   | none => ""
 
+/-- A place other than a variable. -/
+def Place.notVar : (pl : Place) → Option (PLift (∀ x, pl ≠ .var x))
+  | .var _ => none
+  | .prop => some ⟨fun _ h => by cases h⟩
+  | .elem _ _ => some ⟨fun _ h => by cases h⟩
+
 /-- The first alternative that succeeds, or the first error. -/
 def firstOk (ms : List α) (f : α → CheckM β) (p : Path) (msg : String) : CheckM β :=
   match ms with
@@ -653,21 +659,38 @@ def assignTarget (Γ : Ctx) : (Φ : Fl) → (e : Expr) → (τ : Ty) → Path �
   | some Φ, .object props, τ, p => do
     let ⟨Φ', h⟩ ← assignProps Γ (some Φ) τ props (p ++ [0]) 0
     pure ⟨Φ', .object h⟩
-  | some _, _, _, p => fail p "a destructuring target must be a variable or a nested pattern"
-termination_by _ e => 8 * sizeOf e + 2
+  | some Φ, .member o name, τ, p => do
+    let ⟨⟨pl, _, w, Φ'⟩, hp⟩ ← place Γ (some Φ) (.member o name) p
+    let ⟨⟨hnv⟩, _⟩ ← needSome pl.notVar p "internal: a variable place"
+    let ⟨hs⟩ ← needSub τ w p
+    pure ⟨Φ', .place hp hnv hs⟩
+  | some Φ, .index o k, τ, p => do
+    let ⟨⟨pl, _, w, Φ'⟩, hp⟩ ← place Γ (some Φ) (.index o k) p
+    let ⟨⟨hnv⟩, _⟩ ← needSome pl.notVar p "internal: a variable place"
+    let ⟨hs⟩ ← needSub τ w p
+    pure ⟨Φ', .place hp hnv hs⟩
+  | some _, _, _, p => fail p "a destructuring target must be a variable, a property, an element or a nested pattern"
+termination_by _ e => 8 * sizeOf e + 3
 decreasing_by all_goals check_decreasing
 
 /-- An element of an assignment pattern: a target with an optional default. -/
 def assignElem (Γ : Ctx) : (Φ : Fl) → (e : Expr) → (τ : Ty) → Path →
     CheckM {Φ' // AssignsElem Γ Φ e τ Φ'}
   | some Φ, .assign none e d, τ, p => do
-    let ⟨⟨δ, t, f⟩, hd⟩ ← synthOrCheck Γ (some Φ) d τ.defined (p ++ [2])
-    let ⟨Φ', h⟩ ← assignTarget Γ (Fl.join (some Φ) (Fl.val t f)) e (Ty.join τ.defined δ) (p ++ [1])
-    pure ⟨Φ', .default hd h⟩
+    if hpl : e.isPlace = true then
+      let ⟨⟨pl, _, w, Φ₁⟩, hp⟩ ← place Γ (some Φ) e (p ++ [1])
+      let ⟨⟨hnv⟩, _⟩ ← needSome pl.notVar (p ++ [1]) "internal: a variable place"
+      let ⟨⟨δ, t, f⟩, hd⟩ ← synthOrCheck Γ Φ₁ d w (p ++ [2])
+      let ⟨hs⟩ ← needSub (Ty.join τ.defined δ) w (p ++ [2])
+      pure ⟨_, .defaultPlace hp hnv hd hs⟩
+    else
+      let ⟨⟨δ, t, f⟩, hd⟩ ← synthOrCheck Γ (some Φ) d τ.defined (p ++ [2])
+      let ⟨Φ', h⟩ ← assignTarget Γ (Fl.join (some Φ) (Fl.val t f)) e (Ty.join τ.defined δ) (p ++ [1])
+      pure ⟨Φ', .default (by simpa using hpl) hd h⟩
   | Φ, e, τ, p => do
     let ⟨Φ', h⟩ ← assignTarget Γ Φ e τ p
     pure ⟨Φ', .target h⟩
-termination_by _ e => 8 * sizeOf e + 5
+termination_by _ e => 8 * sizeOf e + 6
 decreasing_by all_goals check_decreasing
 
 def assignElems (Γ : Ctx) (Φ : Fl) (src : Ty) : (i : Nat) → (es : List ArrayElem) → Path →
