@@ -75,6 +75,9 @@ pub trait Core {
     fn lassign_set(&mut self, m: u32, l: Level);
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
+    /// Enter a new metavariable context depth (`withNewMCtxDepth`), to leave with `exit_depth`.
+    fn enter_depth(&mut self);
+    fn exit_depth(&mut self);
     fn save(&self) -> Self::Saved;
     fn restore(&mut self, s: Self::Saved);
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
@@ -116,6 +119,18 @@ pub trait Core {
     fn consume_type_annotations(&mut self, e: Expr) -> Expr;
     fn kabstract(&mut self, e: Expr, p: Expr) -> R<Expr>;
     fn mk_nat_big(&mut self, n: BigUint) -> Expr;
+
+    // For tactics.
+    fn is_prop(&mut self, e: Expr) -> bool;
+    fn is_proof(&mut self, e: Expr) -> bool;
+    /// Field `i` of a constructor application.
+    fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr>;
+    fn is_constructor_app(&mut self, e: Expr) -> Option<Name>;
+    /// The values of the patterns in `trie` that `e` is an instance of (`getMatchWithExtra`), with the
+    /// number of trailing arguments of `e` left out.
+    fn dt_get_match_with_extra(&mut self, trie: &crate::meta::discr::Trie, e: Expr) -> R<Vec<(u32, u32)>>;
+    /// The discrimination tree path of a pattern.
+    fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>>;
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -255,6 +270,12 @@ impl Core for Meta {
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::new_depth(self, f)
     }
+    fn enter_depth(&mut self) {
+        self.depth += 1;
+    }
+    fn exit_depth(&mut self) {
+        self.depth -= 1;
+    }
     fn save(&self) -> Saved {
         Meta::save(self)
     }
@@ -367,5 +388,24 @@ impl Core for Meta {
     }
     fn mk_nat_big(&mut self, n: BigUint) -> Expr {
         Meta::mk_nat_big(self, n)
+    }
+
+    fn is_prop(&mut self, e: Expr) -> bool {
+        Meta::is_prop(self, e)
+    }
+    fn is_proof(&mut self, e: Expr) -> bool {
+        Meta::is_proof(self, e)
+    }
+    fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr> {
+        Meta::project_core(self, e, i)
+    }
+    fn is_constructor_app(&mut self, e: Expr) -> Option<Name> {
+        Meta::is_constructor_app(self, e)
+    }
+    fn dt_get_match_with_extra(&mut self, trie: &crate::meta::discr::Trie, e: Expr) -> R<Vec<(u32, u32)>> {
+        Meta::dt_get_match_with_extra(self, trie, e)
+    }
+    fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
+        Meta::dt_path(self, e)
     }
 }

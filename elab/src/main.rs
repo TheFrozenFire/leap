@@ -70,7 +70,7 @@ fn main() {
             // replay ENV META LOGDIR [--only RANGES]: run the reference core over a query log.
             let m = load(&args[2], &args[3]);
             let mut e = elab::Elab::new(m);
-            let names = e.m.st.names.len() as u32;
+            let names = e.m.data_names;
             let only = args.iter().position(|a| a == "--only").map(|i| parse_ranges(&args[i + 1]));
             let mut files: Vec<_> = std::fs::read_dir(&args[4]).expect("log dir").map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "qlog")).collect();
             files.sort();
@@ -131,7 +131,9 @@ pub fn load(env_dir: &str, meta: &str) -> meta::Meta {
     m_limits(&mut st);
     let f = std::fs::File::open(meta).expect("open meta");
     let info = info::Info::load(&mut st.names, std::io::BufReader::new(f));
+    let data_names = st.names.len() as u32;
     let mut m = meta::Meta::new(st, env, info);
+    m.data_names = data_names;
     let keys = std::mem::take(&mut m.info.inst_keys);
     m.build_instance_index(&keys);
     m.st.lv.checkpoint();

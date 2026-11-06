@@ -219,6 +219,8 @@ pub struct Meta {
     pub track: bool,
     pub dirty_m: Vec<u32>,
     pub dirty_l: Vec<u32>,
+    /// The number of names right after the environment and elaboration data were loaded.
+    pub data_names: u32,
 }
 
 impl Meta {
@@ -276,6 +278,7 @@ impl Meta {
             track: false,
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
+            data_names: 0,
         };
         m.st.lv.checkpoint();
         m.st.ex.set_checkpoint();

@@ -17,6 +17,10 @@ pub struct Caches {
     pub delta: FxHashMap<(Name, Expr), Expr>,
     pub is_class: FxHashMap<Expr, Option<Name>>,
     pub sunfold: FxHashMap<Name, Option<Name>>,
+    /// Whether a term is a marked matcher application of the smart unfolding of a function, and
+    /// whether it holds one, by term and function: both are syntactic.
+    pub sunfold_marked: FxHashMap<(Expr, Name), bool>,
+    pub sunfold_contains: FxHashMap<(Expr, Name), bool>,
     pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
     pub inst_pos: FxHashMap<Expr, Vec<u32>>,
     pub fuel: u64,
@@ -37,6 +41,8 @@ impl Default for Caches {
             delta: FxHashMap::default(),
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
+            sunfold_marked: FxHashMap::default(),
+            sunfold_contains: FxHashMap::default(),
             defeq: FxHashMap::default(),
             inst_pos: FxHashMap::default(),
             fuel: FUEL,
