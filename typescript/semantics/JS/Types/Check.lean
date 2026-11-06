@@ -809,13 +809,22 @@ def checkFunDecl (Γ : Ctx) (s : Stmt) (p : Path) :
 termination_by 8 * sizeOf s + 4
 decreasing_by all_goals (have := Stmt.funDecl?_eq hs; subst this; check_decreasing)
 
-def checkStmts (Γ : Ctx) (Φ : Fl) : (ss : List Stmt) → Path → Nat → CheckM {r : Fl × Jumps // HasStmts Γ Φ ss r.1 r.2}
-  | [], _, _ => pure ⟨(Φ, []), .nil⟩
-  | s :: ss, p, i => do
+def checkStmts (Γ : Ctx) : (Φ : Fl) → (ss : List Stmt) → Path → Nat →
+    CheckM {r : Fl × Jumps // HasStmts Γ Φ ss r.1 r.2}
+  | Φ, [], _, _ => pure ⟨(Φ, []), .nil⟩
+  | some Φ₀, .decl .let ds :: ss, p, i => do
+    let ⟨Φ₁, hd⟩ ← checkDecls Γ (some Φ₀) .let ds (p ++ [i, 1]) 0
+    let ⟨_, hs⟩ ← checkStmts Γ Φ₁ ss p (i + 1)
+    pure ⟨(_, _), .decl (Or.inl rfl) hd hs⟩
+  | some Φ₀, .decl .const ds :: ss, p, i => do
+    let ⟨Φ₁, hd⟩ ← checkDecls Γ (some Φ₀) .const ds (p ++ [i, 1]) 0
+    let ⟨_, hs⟩ ← checkStmts Γ Φ₁ ss p (i + 1)
+    pure ⟨(_, _), .decl (Or.inr rfl) hd hs⟩
+  | Φ, s :: ss, p, i => do
     let ⟨⟨Φ₁, _⟩, h⟩ ← checkStmt Γ Φ [] s (p ++ [i])
     let ⟨_, hs⟩ ← checkStmts Γ Φ₁ ss p (i + 1)
     pure ⟨(_, _), .cons h hs⟩
-termination_by ss => 8 * sizeOf ss + 5
+termination_by _ ss => 8 * sizeOf ss + 5
 decreasing_by all_goals check_decreasing
 
 def checkStmt (Γ : Ctx) : (Φ : Fl) → (L : List String) → (s : Stmt) → Path →
@@ -824,13 +833,8 @@ def checkStmt (Γ : Ctx) : (Φ : Fl) → (L : List String) → (s : Stmt) → Pa
   | some Φ, _, .expr e, p => do
     let ⟨⟨_, _, _⟩, h⟩ ← synth Γ (some Φ) e (p ++ [0])
     pure ⟨(_, _), .expr h⟩
-  | some Φ, _, .decl .let ds, p => do
-    let ⟨_, h⟩ ← checkDecls Γ (some Φ) .let ds (p ++ [1]) 0
-    pure ⟨(_, _), .decl (Or.inl rfl) h⟩
-  | some Φ, _, .decl .const ds, p => do
-    let ⟨_, h⟩ ← checkDecls Γ (some Φ) .const ds (p ++ [1]) 0
-    pure ⟨(_, _), .decl (Or.inr rfl) h⟩
   | some _, _, .decl .var _, p => fail p "'var' declarations are unsupported in typed code; use 'let' or 'const'"
+  | some _, _, .decl _ _, p => fail p "a lexical declaration must be directly in a block"
   | some Φ, _, .funDecl _ _, _ => pure ⟨(_, _), .funDecl⟩
   | some Φ, _, .empty, _ => pure ⟨(_, _), .empty⟩
   | some Φ, _, .block body, p => do
