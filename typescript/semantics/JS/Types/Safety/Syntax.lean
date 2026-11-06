@@ -25,7 +25,7 @@ mutual
 def Expr.inFragment : Expr → Bool
   | .num _ | .str _ | .bool _ | .null | .undefined | .ident _ | .this => true
   | .unary _ e | .member e _ => e.inFragment
-  | .binary _ a b | .logical _ a b | .seq a b => a.inFragment && b.inFragment
+  | .binary _ a b | .logical _ a b | .seq a b | .index a b => a.inFragment && b.inFragment
   | .cond a b c => a.inFragment && b.inFragment && c.inFragment
   | .assign _ (.ident _) v => v.inFragment && v.unnamed
   | .update _ _ (.ident _) => true

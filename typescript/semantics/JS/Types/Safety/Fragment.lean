@@ -1,10 +1,10 @@
-import JS.Types.Safety.ArrayLit
+import JS.Types.Safety.Index
 
 /-!
 # Expressions of the fragment
 
 Literals, variables, `this`, the operators and tests, conditionals and logical operators, property
-reads, assignments and updates of variables, anonymous function literals, calls of variables, and
+reads, index reads, assignments and updates of variables, anonymous function literals, calls of variables, and
 method calls, and array literals of expressions.
 The safety of an expression at one more fuel follows from that of expressions with each fuel up
 to it and from that of calls with as much fuel.
@@ -124,6 +124,13 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
   case member =>
     intro Γ Φ o s t f name τ hdo hm _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
     exact safe_member ihk hfo hdo hm hc ht
+  case elem =>
+    intro _ _ _ _ _ _ _ _ _ _ hI _ hτ _ hb _ Φ₀ σ W st env hΦ _ _ ht; cases hΦ
+    exact safe_elem hI hτ hb ht
+  case index =>
+    intro _ _ _ _ _ _ _ _ _ _ _ hdo hdk hτ _ _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+    exact safe_index ihk hfo.1 hfo.2 hdo hdk hτ hc ht
   case seq =>
     intro Γ Φ a s at' af b t bt bf hda hdb _ _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
     simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo

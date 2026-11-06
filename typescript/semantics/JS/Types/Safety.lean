@@ -7,6 +7,7 @@ import JS.Types.Safety.Call
 import JS.Types.Safety.CallExpr
 import JS.Types.Safety.Method
 import JS.Types.Safety.ArrayLit
+import JS.Types.Safety.Index
 import JS.Types.Safety.Body
 import JS.Types.Safety.Stmt
 import JS.Types.Safety.Decls
