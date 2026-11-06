@@ -6,16 +6,12 @@ namespace JS.Builtins.Math
 def exactUnary (name : String) (call : CallFn) (_this : Value) (args : List Value) : M Value := do
   let x ← toNumber call (arg args 0)
   let result := match name with
-    | "abs" => if x.isNegative then x.neg else x
+    | "abs" => x.abs
     | "floor" => x.floor
-    | "ceil" => x.neg.floor.neg
+    | "ceil" => x.ceil
     | "trunc" => x.trunc
-    | "sign" => if x.isNaN || x.isZero then x else if x.isNegative then .ofInt (-1) else .ofNat 1
-    | _ =>
-      if !x.isFinite || x.isZero then x else
-      let low := x.floor
-      let rounded := if JS.Number.lessThan (x.sub low) (.ofRat (1/2)) == some true then low else low.add (.ofNat 1)
-      if rounded.isZero && x.isNegative then .negZero else rounded
+    | "sign" => x.sign
+    | _ => x.round
   return .number result
 
 /-- Math.max/min (§21.3.2.25–26) convert all arguments before testing for NaN. -/

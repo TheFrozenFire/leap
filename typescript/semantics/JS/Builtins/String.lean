@@ -116,9 +116,8 @@ def stringSection (slice : Bool) (call : CallFn) (this : Value) (args : List Val
 /-- TrimString (§22.1.3.32.1) with the ECMA whitespace set. -/
 def trim (start finish : Bool) (call : CallFn) (this : Value) (_args : List Value) : M Value := do
   let s ← receiver call this
-  let units := if start then s.units.dropWhile Global.whitespace else s.units
-  let units := if finish then (units.reverse.dropWhile Global.whitespace).reverse else units
-  return .string ⟨units⟩
+  let s := if start then s.trimStart else s
+  return .string (if finish then s.trimEnd else s)
 
 /-- StringPaddingBuiltinsImpl and StringPad (§22.1.3.17.1–2), including conversion order and empty filler. -/
 def pad (start : Bool) (call : CallFn) (this : Value) (args : List Value) : M Value := do
