@@ -7,7 +7,8 @@ license = "Apache-2.0"
 description = "Lean 4 term elaborator in Rust, part of leap, a faster Lean stack"
 
 [dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
 num-bigint = "0.4"
 num-traits = "0.2"
 num-integer = "0.1"
