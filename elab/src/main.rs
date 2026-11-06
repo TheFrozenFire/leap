@@ -9,6 +9,7 @@ mod known;
 mod level;
 mod meta;
 mod name;
+mod core;
 mod pp;
 mod qlog;
 mod probe;

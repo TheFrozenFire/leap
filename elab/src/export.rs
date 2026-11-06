@@ -1,14 +1,14 @@
 //! Writing elaborated declarations as lean4export records for the gate.
 use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level};
-use crate::meta::Meta;
+use crate::env::Store;
 use crate::name::{Name, Part};
 use rustc_hash::FxHashMap;
 use serde_json::json;
 use std::fmt::Write;
 
 pub struct Writer<'a> {
-    m: &'a Meta,
+    st: &'a Store,
     names: FxHashMap<Name, u64>,
     levels: FxHashMap<Level, u64>,
     exprs: FxHashMap<Expr, u64>,
@@ -27,12 +27,12 @@ fn bi(b: BI) -> &'static str {
 
 impl<'a> Writer<'a> {
     /// A writer whose fresh indices start at `base` (so blocks do not collide).
-    pub fn new(m: &'a Meta, base: u64) -> Self {
+    pub fn new(st: &'a Store, base: u64) -> Self {
         let mut names = FxHashMap::default();
         names.insert(Name::ANON, 0);
         let mut levels = FxHashMap::default();
         levels.insert(Level(0), 0);
-        Writer { m, names, levels, exprs: FxHashMap::default(), next: base, out: String::new() }
+        Writer { st, names, levels, exprs: FxHashMap::default(), next: base, out: String::new() }
     }
     fn fresh(&mut self) -> u64 {
         self.next += 1;
@@ -46,11 +46,11 @@ impl<'a> Writer<'a> {
         if let Some(&i) = self.names.get(&n) {
             return i;
         }
-        let pre = self.m.st.names.prefix(n);
+        let pre = self.st.names.prefix(n);
         let p = self.name(pre);
         let i = self.fresh();
-        let l = match self.m.st.names.part(n) {
-            Part::Str(s) => json!({"in": i, "str": {"pre": p, "str": self.m.st.names.sym_str(s)}}),
+        let l = match self.st.names.part(n) {
+            Part::Str(s) => json!({"in": i, "str": {"pre": p, "str": self.st.names.sym_str(s)}}),
             Part::Num(k) => json!({"in": i, "num": {"i": k, "pre": p}}),
         };
         self.line(&l.to_string());
@@ -61,7 +61,7 @@ impl<'a> Writer<'a> {
         if let Some(&i) = self.levels.get(&l) {
             return i;
         }
-        let r = match self.m.st.lv.get(l) {
+        let r = match self.st.lv.get(l) {
             LNode::Zero => return 0,
             LNode::Succ(a) => {
                 let a = self.level(a);
@@ -97,7 +97,7 @@ impl<'a> Writer<'a> {
             if self.exprs.contains_key(&x) {
                 continue;
             }
-            let kids: Vec<Expr> = match self.m.st.get(x) {
+            let kids: Vec<Expr> = match self.st.get(x) {
                 E::App(f, a) => vec![f, a],
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => vec![t, b],
                 E::Let(_, t, v, b, _) => vec![t, v, b],
@@ -113,7 +113,7 @@ impl<'a> Writer<'a> {
                 }
                 continue;
             }
-            let body = match self.m.st.get(x) {
+            let body = match self.st.get(x) {
                 E::BVar(i) => format!("\"bvar\":{i}"),
                 E::Sort(l) => {
                     let l = self.level(l);
@@ -121,13 +121,13 @@ impl<'a> Writer<'a> {
                 }
                 E::Const(c, us) => {
                     let c = self.name(c);
-                    let us: Vec<u64> = self.m.st.lv.list_get(us).to_vec().into_iter().map(|l| self.level(l)).collect();
+                    let us: Vec<u64> = self.st.lv.list_get(us).to_vec().into_iter().map(|l| self.level(l)).collect();
                     format!("\"const\":{{\"name\":{c},\"us\":{:?}}}", us)
                 }
                 E::App(f, a) => format!("\"app\":{{\"arg\":{},\"fn\":{}}}", self.exprs[&a], self.exprs[&f]),
                 E::Lam(n, b, t, body) | E::Pi(n, b, t, body) => {
                     let n = self.name(n);
-                    let key = if matches!(self.m.st.get(x), E::Lam(..)) { "lam" } else { "forallE" };
+                    let key = if matches!(self.st.get(x), E::Lam(..)) { "lam" } else { "forallE" };
                     format!(
                         "\"{key}\":{{\"binderInfo\":\"{}\",\"body\":{},\"name\":{n},\"type\":{}}}",
                         bi(b),
@@ -147,8 +147,8 @@ impl<'a> Writer<'a> {
                     format!("\"proj\":{{\"idx\":{i},\"struct\":{},\"typeName\":{s}}}", self.exprs[&y])
                 }
                 E::Nat(k) => format!("\"natVal\":\"{k}\""),
-                E::BigNat(i) => format!("\"natVal\":\"{}\"", self.m.st.ex.bignats[i as usize]),
-                E::Str(i) => format!("\"strVal\":{}", serde_json::to_string(&*self.m.st.ex.strs[i as usize]).unwrap()),
+                E::BigNat(i) => format!("\"natVal\":\"{}\"", self.st.ex.bignats[i as usize]),
+                E::Str(i) => format!("\"strVal\":{}", serde_json::to_string(&*self.st.ex.strs[i as usize]).unwrap()),
                 E::FVar(_) | E::MVar(_) => panic!("free or meta variable in exported term"),
             };
             let i = self.fresh();

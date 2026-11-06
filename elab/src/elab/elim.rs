@@ -1,5 +1,6 @@
 //! Eliminator-like applications (Lean's `elabAsElim` / `ElabElim`): recursors, `casesOn`/`recOn`/`brecOn` and
 //! `@[elab_as_elim]` functions get their motive from the expected type by abstracting the discriminants.
+use crate::core::Core;
 use super::app::{Arg, NamedArg};
 use super::{Elab, SynthKind};
 use crate::meta::{R, err};
@@ -30,13 +31,13 @@ struct ElimState {
 /// `getNextArg?`: the argument for the binder, or `Err(())` when an explicit binder has no positional argument left.
 type NextArg = Result<Option<Arg>, ()>;
 
-impl Elab {
+impl<C: Core> Elab<C> {
     /// Lean's `shouldElabAsElim`: recursors, `casesOn`/`recOn`/`brecOn`, and `@[elab_as_elim]` functions.
     fn should_elab_as_elim(&mut self, c: Name) -> bool {
         matches!(self.m.find(c).map(|ci| &ci.kind), Some(Kind::Rec { .. }))
-            || (self.m.info.aux_recursors.contains(&c)
-                && matches!(self.m.st.names.last_str(c), Some("casesOn" | "recOn" | "brecOn")))
-            || self.m.info.elab_as_elim.contains(&c)
+            || (self.m.info().aux_recursors.contains(&c)
+                && matches!(self.m.st().names.last_str(c), Some("casesOn" | "recOn" | "brecOn")))
+            || self.m.info().elab_as_elim.contains(&c)
     }
 
     /// `elabAsElim?`: the eliminator information when `f` applied to these arguments is elaborated as an eliminator
@@ -45,11 +46,11 @@ impl Elab {
         if explicit || ellipsis {
             return Ok(None);
         }
-        let E::Const(c, _) = self.m.st.get(f) else { return Ok(None) };
+        let E::Const(c, _) = self.m.st().get(f) else { return Ok(None) };
         if !self.should_elab_as_elim(c) {
             return Ok(None);
         }
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = (|| {
             let ft = self.m.infer(f)?;
             let info = self.elim_info(ft)?;
@@ -57,14 +58,14 @@ impl Elab {
             let mut args: &[Arg] = args;
             let mut named: Vec<Name> = named.iter().map(|n| n.name).collect();
             for &x in &xs[..info.motive_pos] {
-                let d = &self.m.fvars[self.m.fvar_id(x) as usize];
+                let d = &self.m.fdecl(self.m.fvar_id(x));
                 if let Some(i) = named.iter().position(|&n| n == d.name) {
                     named.remove(i);
                 } else if d.bi == BI::Default && !args.is_empty() {
                     args = &args[1..];
                 }
             }
-            let d = &self.m.fvars[self.m.fvar_id(xs[info.motive_pos]) as usize];
+            let d = &self.m.fdecl(self.m.fvar_id(xs[info.motive_pos]));
             if named.contains(&d.name) {
                 return Ok(None);
             }
@@ -77,23 +78,23 @@ impl Elab {
             }
             Ok(Some(info))
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
     /// `getElabElimExprInfo`
     fn elim_info(&mut self, elim_type: Expr) -> R<ElimInfo> {
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = (|| {
             let (xs, ty) = self.m.forall_telescope_reducing(elim_type);
-            let (motive, margs) = self.m.st.app_args(ty);
-            let E::FVar(mv) = self.m.st.get(motive) else { return err("unexpected eliminator resulting type") };
+            let (motive, margs) = self.m.st().app_args(ty);
+            let E::FVar(mv) = self.m.st().get(motive) else { return err("unexpected eliminator resulting type") };
             if margs.is_empty() {
                 return err("unexpected eliminator resulting type");
             }
-            let mt = self.m.fvars[mv as usize].ty;
+            let mt = self.m.fdecl(mv).ty;
             let (ps, res) = self.m.forall_telescope_reducing(mt);
-            if ps.len() != margs.len() || !matches!(self.m.st.get(res), E::Sort(_)) {
+            if ps.len() != margs.len() || !matches!(self.m.st().get(res), E::Sort(_)) {
                 return err("unexpected motive type");
             }
             let Some(motive_pos) = xs.iter().position(|&x| x == motive) else { return err("unexpected eliminator type") };
@@ -104,7 +105,7 @@ impl Elab {
             for &x in xs.iter().rev() {
                 let id = self.m.fvar_id(x);
                 if set.contains(&id) {
-                    let t = self.m.fvars[id as usize].ty;
+                    let t = self.m.fdecl(id).ty;
                     self.collect_fvars(t, &mut set);
                 }
             }
@@ -114,7 +115,7 @@ impl Elab {
                     continue;
                 }
                 let id = self.m.fvar_id(x);
-                let t = self.m.fvars[id as usize].ty;
+                let t = self.m.fdecl(id).ty;
                 let mut ft: FxHashSet<u32> = FxHashSet::default();
                 self.collect_fvars(t, &mut ft);
                 if set.contains(&id) || (self.is_first_order(t) && ft.iter().any(|v| set.contains(v))) {
@@ -123,15 +124,15 @@ impl Elab {
             }
             Ok(ElimInfo { motive_pos, majors_pos })
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
     fn collect_fvars(&self, e: Expr, out: &mut FxHashSet<u32>) {
-        if !self.m.st.has_fvar(e) {
+        if !self.m.st_ref().has_fvar(e) {
             return;
         }
-        match self.m.st.get(e) {
+        match self.m.st_ref().get(e) {
             E::FVar(x) => {
                 out.insert(x);
             }
@@ -155,10 +156,10 @@ impl Elab {
 
     /// Whether every application in `e` has a constant head.
     fn is_first_order(&self, e: Expr) -> bool {
-        match self.m.st.get(e) {
+        match self.m.st_ref().get(e) {
             E::App(..) => {
-                let (h, args) = self.m.st.app_args(e);
-                matches!(self.m.st.get(h), E::Const(..)) && args.iter().all(|&a| self.is_first_order(a))
+                let (h, args) = self.m.st_ref().app_args(e);
+                matches!(self.m.st_ref().get(h), E::Const(..)) && args.iter().all(|&a| self.is_first_order(a))
             }
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.is_first_order(t) && self.is_first_order(b),
             E::Let(_, t, v, b, _) => self.is_first_order(t) && self.is_first_order(v) && self.is_first_order(b),
@@ -172,14 +173,14 @@ impl Elab {
         self.try_postpone_if_none_or_mvar(expected)?;
         let Some(et) = expected else { return err("failed to elaborate eliminator, expected type is not available") };
         let et = self.m.instantiate_mvars(et);
-        if matches!(self.m.st.get(self.m.st.app_fn(et)), E::MVar(_)) {
+        if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(et)), E::MVar(_)) {
             return err("failed to elaborate eliminator, expected type is not available");
         }
         let ftype = self.m.infer(f)?;
         let mut s = ElimState { f, ftype, named, args, inst_mvars: Vec::new(), idx: 0, motive: None };
         loop {
             let ft = self.m.whnf_forall(s.ftype);
-            let E::Pi(x, bi, d, b) = self.m.st.get(ft) else { break };
+            let E::Pi(x, bi, d, b) = self.m.st().get(ft) else { break };
             let v = if s.idx == info.motive_pos {
                 let v = match self.elim_next_arg(&mut s, x, bi) {
                     Ok(Some(a)) => self.elim_arg(a, d)?,
@@ -201,7 +202,7 @@ impl Elab {
                     Ok(None) => self.elim_implicit_arg(&mut s, d, bi),
                 }
             };
-            s.f = self.m.st.app(s.f, v);
+            s.f = self.m.st().app(s.f, v);
             s.ftype = self.m.instantiate_beta_rev(b, &[v]);
             s.idx += 1;
         }
@@ -243,7 +244,7 @@ impl Elab {
             return err("failed to elaborate eliminator, unused named arguments");
         }
         let Some(motive) = s.motive else { return err("failed to elaborate eliminator, insufficient number of arguments") };
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = (|| {
             let (xs, fbody) = self.m.forall_telescope(s.ftype);
             let mut expected = et;
@@ -252,12 +253,12 @@ impl Elab {
                 // Under-application: specialize the expected type to the remaining binders.
                 for &x in &xs {
                     let w = self.m.whnf(expected);
-                    let E::Pi(_, _, t, b) = self.m.st.get(w) else { return err("failed to elaborate eliminator, insufficient number of arguments") };
+                    let E::Pi(_, _, t, b) = self.m.st().get(w) else { return err("failed to elaborate eliminator, insufficient number of arguments") };
                     let xt = self.m.infer(x)?;
                     if !self.m.full_approx_def_eq(t, xt)? {
                         return err("failed to elaborate eliminator, insufficient number of arguments");
                     }
-                    expected = self.m.st.instantiate1(b, x);
+                    expected = self.m.st().instantiate1(b, x);
                 }
             } else {
                 // Over-application: generalize the extra arguments in the expected type (`revertArgs`).
@@ -274,15 +275,15 @@ impl Elab {
                     let vt = self.m.infer(v)?;
                     let vt = self.m.instantiate_mvars(vt);
                     let x = self.fresh_binder_name();
-                    expected = self.m.st.pi(x, BI::Default, vt, body);
+                    expected = self.m.st().pi(x, BI::Default, vt, body);
                 }
-                f = self.m.st.apps(f, &vals);
+                f = self.m.st().apps(f, &vals);
                 if !self.m.is_type_correct(expected) {
                     return err("failed to elaborate eliminator, after generalizing over-applied arguments, expected type is type incorrect");
                 }
             }
-            let result = self.m.st.apps(f, &xs);
-            let (head, discrs) = self.m.st.app_args(fbody);
+            let result = self.m.st().apps(f, &xs);
+            let (head, discrs) = self.m.st().app_args(fbody);
             if head != motive {
                 return err("eliminator target type is not an application of the motive");
             }
@@ -294,7 +295,7 @@ impl Elab {
                 let dt = self.m.infer(d)?;
                 let dt = self.m.instantiate_mvars(dt);
                 let x = self.fresh_binder_name();
-                mval = self.m.st.lam(x, BI::Default, dt, body);
+                mval = self.m.st().lam(x, BI::Default, dt, body);
             }
             if !self.m.is_type_correct(mval) {
                 return err("failed to elaborate eliminator, motive is not type correct");
@@ -310,12 +311,12 @@ impl Elab {
             let result = self.m.instantiate_mvars(result);
             self.m.mk_lambda(&xs, result)
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
     fn fresh_binder_name(&mut self) -> Name {
-        self.m.st.names.of("x")
+        self.m.st().names.of("x")
     }
 
     pub fn postpone_elab_pub(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
