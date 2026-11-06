@@ -40,13 +40,13 @@ def builtins : List Builtin :=
 /-- Installs Error and the NativeError constructors (§20.5). -/
 def install (global : EnvLoc) : M Unit := do
   let i ← intrinsics
-  let mut errorCtor := 0
-  for (name, proto) in [("Error", i.errorPrototype), ("TypeError", i.typeErrorPrototype),
+  let errorCtor ← makeConstructor "Error" "Error" 1 i.errorPrototype
+  Object.declareGlobal global "Error" (.object errorCtor)
+  for (name, proto) in [("TypeError", i.typeErrorPrototype),
       ("RangeError", i.rangeErrorPrototype), ("ReferenceError", i.referenceErrorPrototype),
       ("SyntaxError", i.syntaxErrorPrototype)] do
     let ctor ← makeConstructor name name 1 proto
-    if name == "Error" then errorCtor := ctor
-    else modifyObj ctor fun o => { o with proto := some errorCtor }
+    modifyObj ctor fun o => { o with proto := some errorCtor }
     Object.declareGlobal global name (.object ctor)
   defineMethod i.errorPrototype "toString" "Error.prototype.toString" 0
 
