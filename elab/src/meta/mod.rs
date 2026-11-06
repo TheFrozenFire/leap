@@ -7,6 +7,7 @@ pub mod infer;
 pub mod inst;
 pub mod kabstract;
 pub mod levels;
+pub mod nbe;
 pub mod synth;
 pub mod whnf;
 
@@ -125,7 +126,7 @@ enum Undo {
 
 /// Assignments made since a saved state, to re-establish it later
 /// (instance search jumps between such states).
-const IMV_MEMO_BITS: u32 = 14;
+pub(crate) const IMV_MEMO_BITS: u32 = 14;
 
 #[derive(Clone, Debug, Default)]
 pub struct Snap {
@@ -219,6 +220,9 @@ pub struct Meta {
     pub track: bool,
     pub dirty_m: Vec<u32>,
     pub dirty_l: Vec<u32>,
+    /// Whether the queries run on the value core.
+    pub values: bool,
+    pub nbe: nbe::Arena,
 }
 
 impl Meta {
@@ -276,6 +280,8 @@ impl Meta {
             track: false,
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
+            values: false,
+            nbe: nbe::Arena::default(),
         };
         m.st.lv.checkpoint();
         m.st.ex.set_checkpoint();
@@ -305,6 +311,7 @@ impl Meta {
         self.dq = defeq::DefEqState::default();
         self.caches = inst::Caches::default();
         self.synth = synth::State::default();
+        self.nbe.reset();
         self.st.ex.rewind();
         self.st.lv.rewind();
     }

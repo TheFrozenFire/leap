@@ -67,11 +67,13 @@ fn main() {
             }
         }
         Some("replay") => {
-            // replay ENV META LOGDIR [--only RANGES]: run the reference core over a query log.
+            // replay ENV META LOGDIR [--only RANGES] [--values] [-v]: run the reference core (or the value core) over a query log.
             let m = load(&args[2], &args[3]);
             let mut e = elab::Elab::new(m);
             let names = e.m.st.names.len() as u32;
             let only = args.iter().position(|a| a == "--only").map(|i| parse_ranges(&args[i + 1]));
+            let verbose = args.iter().any(|a| a == "-v");
+            e.m.values = args.iter().any(|a| a == "--values");
             let mut files: Vec<_> = std::fs::read_dir(&args[4]).expect("log dir").map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "qlog")).collect();
             files.sort();
             let mut stats = qlog::Stats::default();
@@ -81,7 +83,12 @@ fn main() {
                     continue;
                 }
                 let bytes = std::fs::read(&f).unwrap();
+                let before: Vec<u64> = stats.kinds.iter().map(|k| k.instructions).collect();
                 qlog::replay_file(&mut e.m, names, &bytes, &mut stats);
+                if verbose {
+                    let d: Vec<String> = stats.kinds.iter().zip(&before).map(|(k, b)| format!("{:.1}", (k.instructions - b) as f64 / 1e6)).collect();
+                    eprintln!("decl {idx}: {} M", d.join(" "));
+                }
             }
             qlog::print_stats(&stats);
         }

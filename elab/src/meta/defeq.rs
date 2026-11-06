@@ -104,6 +104,9 @@ impl Meta {
         if let Some(r) = self.q_defeq(t, s) {
             return r;
         }
+        if self.values {
+            return self.v_is_def_eq_top(t, s);
+        }
         self.checkpoint_defeq(true, |m| m.defeq(t, s))
     }
     /// Like `is_def_eq`, treating stuck problems as failure.
@@ -163,7 +166,7 @@ impl Meta {
         self.transparency = old;
         r
     }
-    fn with_at_least<X>(&mut self, t: T, f: impl FnOnce(&mut Self) -> X) -> X {
+    pub(crate) fn with_at_least<X>(&mut self, t: T, f: impl FnOnce(&mut Self) -> X) -> X {
         let t = self.transparency.max(t);
         self.with_trans(t, f)
     }
@@ -266,7 +269,7 @@ impl Meta {
 
     // Helpers on metavariables.
 
-    fn is_abstracted_unassigned_mvar(&self, mut e: Expr) -> bool {
+    pub(crate) fn is_abstracted_unassigned_mvar(&self, mut e: Expr) -> bool {
         loop {
             match self.st.get(e) {
                 E::Lam(_, _, _, b) => e = b,
@@ -280,7 +283,7 @@ impl Meta {
             }
         }
     }
-    fn eta_expanded(&mut self, e: Expr) -> Option<Expr> {
+    pub(crate) fn eta_expanded(&mut self, e: Expr) -> Option<Expr> {
         // `fun xs => f xs` → `f`.
         let mut n = 0;
         let mut b = e;
@@ -307,7 +310,7 @@ impl Meta {
         }
         Some(g)
     }
-    fn is_eta_unassigned_mvar(&mut self, e: Expr) -> bool {
+    pub(crate) fn is_eta_unassigned_mvar(&mut self, e: Expr) -> bool {
         match self.eta_expanded(e) {
             Some(x) => match self.st.get(x) {
                 E::MVar(m) => {
@@ -440,7 +443,10 @@ impl Meta {
 
     // Assignment.
 
-    fn check_types_and_assign(&mut self, mvar: Expr, v: Expr) -> R<bool> {
+    pub(crate) fn check_types_and_assign(&mut self, mvar: Expr, v: Expr) -> R<bool> {
+        if self.values {
+            return self.v_check_types_and_assign(mvar, v);
+        }
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
         let mt = self.mvars[m as usize].ty;
         if self.mvars[m as usize].instance_typed {
@@ -486,7 +492,7 @@ impl Meta {
         self.cfg = old;
         r
     }
-    fn respect_transparency_at_types(&self) -> bool {
+    pub(crate) fn respect_transparency_at_types(&self) -> bool {
         self.opts.respect_transparency && self.opts.respect_transparency_types
     }
     /// Lean's `checkTypesForInstanceTypedMVarAssignment`.
@@ -519,7 +525,7 @@ impl Meta {
         d.instance_typed || d.depth != self.depth || d.kind == MKind::SyntheticOpaque
     }
     /// Lean's `spineMVarsAdmissible`.
-    fn spine_mvars_admissible(&self, e: Expr) -> bool {
+    pub(crate) fn spine_mvars_admissible(&self, e: Expr) -> bool {
         if !self.st.has_mvar(e) {
             return true;
         }
@@ -534,7 +540,7 @@ impl Meta {
     }
 
     /// The value to assign to `?m` such that `?m fvars := v`, with scope and occurs checks.
-    fn check_assignment(&mut self, m: u32, fvars: &[Expr], v: Expr) -> R<Option<Expr>> {
+    pub(crate) fn check_assignment(&mut self, m: u32, fvars: &[Expr], v: Expr) -> R<Option<Expr>> {
         for &x in fvars {
             let xt = self.infer(x)?;
             if self.occurs_mvar(m, xt) {
@@ -881,7 +887,7 @@ impl Meta {
             }
         }
     }
-    fn assign_const(&mut self, mvar: Expr, nargs: usize, v: Expr) -> R<bool> {
+    pub(crate) fn assign_const(&mut self, mvar: Expr, nargs: usize, v: Expr) -> R<bool> {
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
         let mt = self.mvars[m as usize].ty;
         let saved = self.lctx;
@@ -899,7 +905,7 @@ impl Meta {
         self.lctx = saved;
         r
     }
-    fn const_approx(&mut self, mvar: Expr, args: &[Expr], prefix: usize, v: Expr) -> R<bool> {
+    pub(crate) fn const_approx(&mut self, mvar: Expr, args: &[Expr], prefix: usize, v: Expr) -> R<bool> {
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
         let nsa = self.mvars[m as usize].num_scope_args as usize;
         if nsa != args.len() && !self.cfg.const_approx {
@@ -954,6 +960,9 @@ impl Meta {
     }
     /// Type-check `e` (Lean's `Meta.check`).
     pub fn check(&mut self, e: Expr) -> R<()> {
+        if self.values {
+            return self.v_check(e);
+        }
         let mut seen = rustc_hash::FxHashSet::default();
         self.check_go(e, &mut seen)
     }
@@ -1062,7 +1071,7 @@ impl Meta {
         }
     }
     /// `fun xs => v`, eta-reduced at each binder.
-    fn mk_lambda_eta(&mut self, xs: &[Expr], v: Expr) -> R<Expr> {
+    pub(crate) fn mk_lambda_eta(&mut self, xs: &[Expr], v: Expr) -> R<Expr> {
         let mut r = v;
         for &x in xs.iter().rev() {
             let id = self.fvar_id(x);
@@ -1253,14 +1262,22 @@ impl Meta {
     // The main loop.
 
     pub fn defeq(&mut self, t: Expr, s: Expr) -> R<bool> {
+        if self.trace_defeq && t != s {
+            eprintln!("{:w$}. {} =?= {}", "", crate::pp::pp(self, t, 3), crate::pp::pp(self, s, 3), w = self.defeq_depth);
+            self.defeq_depth += 1;
+            let r = self.defeq_go(t, s);
+            self.defeq_depth -= 1;
+            eprintln!("{:w$}=> {:?}", "", r, w = self.defeq_depth);
+            return r;
+        }
+        self.defeq_go(t, s)
+    }
+    fn defeq_go(&mut self, t: Expr, s: Expr) -> R<bool> {
         if t == s {
             return Ok(true);
         }
         if !self.tick() {
             return Err(Ex::Error("isDefEq: out of fuel".into()));
-        }
-        if self.trace_defeq {
-            eprintln!("{:w$}. {} =?= {}", "", crate::pp::pp(self, t, 3), crate::pp::pp(self, s, 3), w = self.defeq_depth);
         }
         match self.quick(t, s)? {
             LB::True => return Ok(true),
@@ -1289,16 +1306,7 @@ impl Meta {
             return Ok(r);
         }
         let np = self.postponed.len();
-        if self.trace_defeq {
-            eprintln!("{:w$}{} =?= {}", "", crate::pp::pp(self, t, 6), crate::pp::pp(self, s, 6), w = self.defeq_depth);
-        }
-        self.defeq_depth += 1;
-        let r = self.expensive(t, s);
-        self.defeq_depth -= 1;
-        if self.trace_defeq {
-            eprintln!("{:w$}=> {:?}", "", r, w = self.defeq_depth);
-        }
-        let r = r?;
+        let r = self.expensive(t, s)?;
         if np == self.postponed.len() {
             if perm {
                 self.caches.defeq.insert(key, r);
@@ -1519,7 +1527,7 @@ impl Meta {
         }
     }
 
-    fn hints_lt(a: Hints, b: Hints) -> bool {
+    pub(crate) fn hints_lt(a: Hints, b: Hints) -> bool {
         // Lean's `ReducibilityHints.lt`.
         match (a, b) {
             (Hints::Abbrev, Hints::Abbrev) => false,
@@ -1530,7 +1538,7 @@ impl Meta {
         }
     }
 
-    fn is_non_trivial_regular(&mut self, c: Name) -> bool {
+    pub(crate) fn is_non_trivial_regular(&mut self, c: Name) -> bool {
         let Some(ci) = self.find(c) else { return false };
         let Kind::Def { value, hints } = ci.kind else { return false };
         match hints {

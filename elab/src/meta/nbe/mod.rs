@@ -1,0 +1,474 @@
+//! The value core: Lean's `MetaM` queries (`whnf`, `inferType`, `isDefEq` with metavariable
+//! assignment) on values instead of terms, in the style of smalltt.
+//!
+//! A value is either a term without loose bound variables, taken as it is, or an arena node: a
+//! head (constant, free variable, metavariable) applied to a spine of values, a binder closing
+//! over an environment of values, a projection that does not reduce, or a term suspended in an
+//! environment. Evaluation substitutes nothing: bound variables are looked up in environments,
+//! and a constant application keeps its head and arguments and unfolds only when asked (a glued
+//! value). Metavariable solutions are looked up when a value is looked at. Terms are made only
+//! where they are stored or returned: quotation turns a suspended term back into the term it
+//! stands for, so a value taken from one of the elaborator's terms quotes back for free.
+//!
+//! The decisions follow the reference core's (Lean's) step by step, so the value core elaborates
+//! the same terms; its metavariable context, local contexts and saved states are the reference's.
+pub mod assign;
+pub mod defeq;
+pub mod infer;
+pub mod whnf;
+
+use super::Meta;
+use crate::expr::{E, Expr};
+use crate::level::Levels;
+use crate::name::Name;
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+
+/// A value: a closed term (tagged) or an arena node.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct V(u32);
+
+const TAG: u32 = 1 << 31;
+
+impl V {
+    #[inline]
+    pub fn ex(e: Expr) -> V {
+        V(e.0 | TAG)
+    }
+    /// The term this value is, if it is one.
+    #[inline]
+    pub fn term(self) -> Option<Expr> {
+        (self.0 & TAG != 0).then_some(Expr(self.0 & !TAG))
+    }
+    #[inline]
+    fn idx(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// An environment: a cell of the arena's list of values, 0 for the empty one; `#0` is the first.
+pub type Env = u32;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Head {
+    Const(Name, Levels),
+    FVar(u32),
+    MVar(u32),
+    /// An alternative of a matcher being reduced (Lean's local for it).
+    Alt(u32),
+    /// A literal or sort applied to arguments (ill-typed, kept as it is).
+    Atom(Expr),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum N {
+    /// A head applied to the spine `start..start + n`.
+    App(Head, u32, u32),
+    /// A `fun` or `∀` term whose loose bound variables the environment gives.
+    Bind(Expr, Env),
+    /// `x.i` applied to a spine.
+    Proj(Name, u32, V, u32, u32),
+    /// A term in an environment, evaluated when looked at; quoted with Lean's `instantiateBetaRevRange`
+    /// when `beta`, with `instantiateRev` otherwise.
+    Thunk(Expr, Env, bool),
+    /// A thunk that was looked at, and its value.
+    Forced(Expr, Env, bool, V),
+}
+
+pub type Sp = SmallVec<[V; 8]>;
+
+const NOT_QUOTED: Expr = Expr(u32::MAX);
+
+/// The outermost structure of a value.
+#[derive(Clone, Debug)]
+pub enum W {
+    App(Head, Sp),
+    Bind(Expr, Env),
+    Proj(Name, u32, V, Sp),
+    /// A sort or a literal.
+    Atom(Expr),
+}
+
+#[derive(Default)]
+pub struct Arena {
+    nodes: Vec<N>,
+    /// The term of each node, once quoted.
+    quoted: Vec<Expr>,
+    spine: Vec<V>,
+    envs: Vec<(V, Env)>,
+    /// Nesting of the queries in progress; the arena is emptied when the outermost one ends.
+    depth: u32,
+    /// The next alternative marker.
+    alt_next: u32,
+    /// Recursor rules' right-hand sides with universe levels instantiated.
+    rhs: FxHashMap<(Expr, Levels), Expr>,
+    /// Matcher values with nested `dite` unfolded.
+    dite: FxHashMap<Expr, Expr>,
+}
+
+impl Arena {
+    fn clear(&mut self) {
+        self.nodes.clear();
+        self.quoted.clear();
+        self.spine.clear();
+        self.envs.truncate(1);
+    }
+    /// Forget the previous declaration's caches.
+    pub fn reset(&mut self) {
+        self.clear();
+        self.rhs.clear();
+    }
+}
+
+impl Meta {
+    /// Run a query of the value core: its values live until the outermost query ends.
+    pub(crate) fn v_scope<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        if self.nbe.envs.is_empty() {
+            self.nbe.envs.push((V(0), 0));
+        }
+        self.nbe.depth += 1;
+        let r = f(self);
+        self.nbe.depth -= 1;
+        if self.nbe.depth == 0 {
+            self.nbe.clear();
+        }
+        r
+    }
+
+    fn node(&mut self, n: N) -> V {
+        let v = V(self.nbe.nodes.len() as u32);
+        self.nbe.nodes.push(n);
+        self.nbe.quoted.push(NOT_QUOTED);
+        v
+    }
+    pub(crate) fn mk_app(&mut self, h: Head, args: &[V]) -> V {
+        if args.is_empty() {
+            match h {
+                Head::Const(c, us) => return V::ex(self.st.cnst_l(c, us)),
+                Head::FVar(x) => return V::ex(self.st.fvar(x)),
+                Head::MVar(m) => return V::ex(self.st.mvar(m)),
+                Head::Atom(e) => return V::ex(e),
+                Head::Alt(_) => {}
+            }
+        }
+        let start = self.nbe.spine.len() as u32;
+        self.nbe.spine.extend_from_slice(args);
+        self.node(N::App(h, start, args.len() as u32))
+    }
+    pub(crate) fn mk_proj(&mut self, s: Name, i: u32, x: V, args: &[V]) -> V {
+        let start = self.nbe.spine.len() as u32;
+        self.nbe.spine.extend_from_slice(args);
+        self.node(N::Proj(s, i, x, start, args.len() as u32))
+    }
+    pub(crate) fn cons(&mut self, v: V, env: Env) -> Env {
+        let i = self.nbe.envs.len() as Env;
+        self.nbe.envs.push((v, env));
+        i
+    }
+    fn lookup(&self, mut env: Env, mut i: u32) -> V {
+        while i > 0 {
+            env = self.nbe.envs[env as usize].1;
+            i -= 1;
+        }
+        self.nbe.envs[env as usize].0
+    }
+    fn sp(&self, a: u32, n: u32) -> Sp {
+        Sp::from_slice(&self.nbe.spine[a as usize..(a + n) as usize])
+    }
+
+    /// The value of `e` in `env`.
+    pub(crate) fn eval(&mut self, e: Expr, env: Env) -> V {
+        if self.st.ex.lbr(e) == 0 {
+            return V::ex(e);
+        }
+        match self.st.get(e) {
+            E::BVar(i) => self.lookup(env, i),
+            E::App(..) => {
+                let (f, args) = self.st.app_args(e);
+                let sp: Sp = args.iter().map(|&a| self.thunk(a, env, false)).collect();
+                let fv = self.eval(f, env);
+                self.apply(fv, &sp)
+            }
+            E::Lam(..) | E::Pi(..) => self.node(N::Bind(e, env)),
+            E::Let(_, _, val, b, _) => {
+                let vv = self.thunk(val, env, false);
+                let env2 = self.cons(vv, env);
+                self.eval(b, env2)
+            }
+            E::Proj(s, i, x) => {
+                let xv = self.thunk(x, env, false);
+                self.mk_proj(s, i, xv, &[])
+            }
+            _ => unreachable!("a closed term has no loose bound variables"),
+        }
+    }
+    /// `e` in `env`, evaluated when looked at.
+    pub(crate) fn thunk(&mut self, e: Expr, env: Env, beta: bool) -> V {
+        if self.st.ex.lbr(e) == 0 {
+            return V::ex(e);
+        }
+        if let E::BVar(i) = self.st.get(e) {
+            return self.lookup(env, i);
+        }
+        self.node(N::Thunk(e, env, beta))
+    }
+    /// The value of a thunk (a value that is no thunk is its own).
+    pub(crate) fn force_thunk(&mut self, v: V) -> V {
+        if v.term().is_some() {
+            return v;
+        }
+        match self.nbe.nodes[v.idx()] {
+            N::Thunk(e, env, b) => {
+                let r = self.eval(e, env);
+                let r = self.force_thunk(r);
+                self.nbe.nodes[v.idx()] = N::Forced(e, env, b, r);
+                r
+            }
+            N::Forced(.., r) => r,
+            _ => v,
+        }
+    }
+
+    /// `f` applied to `args`, beta-reducing a `fun`.
+    pub(crate) fn apply(&mut self, f: V, args: &[V]) -> V {
+        if args.is_empty() {
+            return f;
+        }
+        match self.view(f) {
+            W::Bind(e, env) => {
+                if !matches!(self.st.get(e), E::Lam(..)) {
+                    let fq = self.quote(f);
+                    return self.mk_app(Head::Atom(fq), args);
+                }
+                let (mut body, mut env, mut k) = (e, env, 0);
+                while k < args.len() {
+                    let E::Lam(_, _, _, b) = self.st.get(body) else {
+                        break;
+                    };
+                    env = self.cons(args[k], env);
+                    body = b;
+                    k += 1;
+                }
+                let r = self.eval(body, env);
+                self.apply(r, &args[k..])
+            }
+            W::App(h, mut sp) => {
+                sp.extend_from_slice(args);
+                self.mk_app(h, &sp)
+            }
+            W::Proj(s, i, x, mut sp) => {
+                sp.extend_from_slice(args);
+                self.mk_proj(s, i, x, &sp)
+            }
+            W::Atom(e) => self.mk_app(Head::Atom(e), args),
+        }
+    }
+
+    /// The outermost structure of `v`: a beta redex or `let` at the head is reduced, nothing else.
+    pub(crate) fn view(&mut self, v: V) -> W {
+        if let Some(e) = v.term() {
+            return self.view_term(e);
+        }
+        match self.nbe.nodes[v.idx()] {
+            N::App(h, a, n) => W::App(h, self.sp(a, n)),
+            N::Bind(e, env) => W::Bind(e, env),
+            N::Proj(s, i, x, a, n) => W::Proj(s, i, x, self.sp(a, n)),
+            N::Thunk(..) | N::Forced(..) => {
+                let r = self.force_thunk(v);
+                self.view(r)
+            }
+        }
+    }
+    /// `v` with a beta redex or `let` at its head reduced and a thunk forced, and its view.
+    pub(crate) fn whnf_view(&mut self, v: V) -> (V, W) {
+        if let Some(e) = v.term() {
+            match self.st.get(e) {
+                E::Let(_, _, val, b, _) => {
+                    let env = self.cons(V::ex(val), 0);
+                    let r = self.eval(b, env);
+                    return self.whnf_view(r);
+                }
+                E::App(..) => {
+                    let f = self.st.app_fn(e);
+                    if matches!(self.st.get(f), E::Lam(..) | E::Let(..)) {
+                        let (_, args) = self.st.app_args(e);
+                        let sp: Sp = args.iter().map(|&a| V::ex(a)).collect();
+                        let r = self.apply(V::ex(f), &sp);
+                        return self.whnf_view(r);
+                    }
+                }
+                _ => {}
+            }
+            return (v, self.view_term(e));
+        }
+        match self.nbe.nodes[v.idx()] {
+            N::Thunk(..) | N::Forced(..) => {
+                let r = self.force_thunk(v);
+                self.whnf_view(r)
+            }
+            _ => (v, self.view(v)),
+        }
+    }
+    fn view_term(&mut self, e: Expr) -> W {
+        match self.st.get(e) {
+            E::App(..) => {
+                let (f, args) = self.st.app_args(e);
+                let sp: Sp = args.iter().map(|&a| V::ex(a)).collect();
+                match self.st.get(f) {
+                    E::Const(c, us) => W::App(Head::Const(c, us), sp),
+                    E::FVar(x) => W::App(Head::FVar(x), sp),
+                    E::MVar(m) => W::App(Head::MVar(m), sp),
+                    E::Proj(s, i, x) => W::Proj(s, i, V::ex(x), sp),
+                    E::Lam(..) | E::Let(..) => {
+                        let r = self.apply(V::ex(f), &sp);
+                        self.view(r)
+                    }
+                    _ => W::App(Head::Atom(f), sp),
+                }
+            }
+            E::Const(c, us) => W::App(Head::Const(c, us), Sp::new()),
+            E::FVar(x) => W::App(Head::FVar(x), Sp::new()),
+            E::MVar(m) => W::App(Head::MVar(m), Sp::new()),
+            E::Lam(..) | E::Pi(..) => W::Bind(e, 0),
+            E::Let(_, _, val, b, _) => {
+                let env = self.cons(V::ex(val), 0);
+                let r = self.eval(b, env);
+                self.view(r)
+            }
+            E::Proj(s, i, x) => W::Proj(s, i, V::ex(x), Sp::new()),
+            _ => W::Atom(e),
+        }
+    }
+
+    pub(crate) fn head_expr(&mut self, h: Head) -> Expr {
+        match h {
+            Head::Const(c, us) => self.st.cnst_l(c, us),
+            Head::FVar(x) => self.st.fvar(x),
+            Head::MVar(m) => self.st.mvar(m),
+            Head::Atom(e) => e,
+            Head::Alt(_) => panic!("value core: a matcher alternative escaped its reduction"),
+        }
+    }
+
+    /// The term `v` stands for.
+    pub(crate) fn quote(&mut self, v: V) -> Expr {
+        if let Some(e) = v.term() {
+            return e;
+        }
+        let q = self.nbe.quoted[v.idx()];
+        if q != NOT_QUOTED {
+            return q;
+        }
+        let q = self.quote_node(v);
+        self.nbe.quoted[v.idx()] = q;
+        q
+    }
+    fn quote_node(&mut self, v: V) -> Expr {
+        match self.nbe.nodes[v.idx()] {
+            N::App(h, a, n) => {
+                let f = self.head_expr(h);
+                self.quote_apps(f, a, n)
+            }
+            N::Bind(e, env) => self.quote_closure(e, env, false),
+            N::Thunk(e, env, b) | N::Forced(e, env, b, _) => self.quote_closure(e, env, b),
+            N::Proj(s, i, x, a, n) => {
+                let xq = self.quote(x);
+                let p = self.st.mk(E::Proj(s, i, xq));
+                self.quote_apps(p, a, n)
+            }
+        }
+    }
+    fn quote_apps(&mut self, mut f: Expr, a: u32, n: u32) -> Expr {
+        for k in a..a + n {
+            let x = self.nbe.spine[k as usize];
+            let q = self.quote(x);
+            f = self.st.app(f, q);
+        }
+        f
+    }
+    fn quote_closure(&mut self, e: Expr, env: Env, beta: bool) -> Expr {
+        let k = self.st.ex.lbr(e);
+        if k == 0 {
+            return e;
+        }
+        let mut sub: SmallVec<[Expr; 8]> = SmallVec::with_capacity(k as usize);
+        let mut c = env;
+        for _ in 0..k {
+            let (x, next) = self.nbe.envs[c as usize];
+            sub.push(self.quote(x));
+            c = next;
+        }
+        sub.reverse();
+        if beta { self.instantiate_beta_rev(e, &sub) } else { self.st.instantiate_rev(e, &sub) }
+    }
+
+    /// The term of `v` if it costs at most a node per argument to make: a term, a value already
+    /// quoted, or a head or projection applied to such values.
+    pub(crate) fn quote_cheap(&mut self, v: V) -> Option<Expr> {
+        if let Some(e) = v.term() {
+            return Some(e);
+        }
+        let q = self.nbe.quoted[v.idx()];
+        if q != NOT_QUOTED {
+            return Some(q);
+        }
+        let shallow = |me: &Self, x: V| x.term().is_some() || me.nbe.quoted[x.idx()] != NOT_QUOTED;
+        let ok = match self.nbe.nodes[v.idx()] {
+            N::App(h, a, n) => !matches!(h, Head::Alt(_)) && (a..a + n).all(|k| shallow(self, self.nbe.spine[k as usize])),
+            N::Proj(_, _, x, a, n) => shallow(self, x) && (a..a + n).all(|k| shallow(self, self.nbe.spine[k as usize])),
+            _ => false,
+        };
+        ok.then(|| self.quote(v))
+    }
+
+    /// Whether `a` and `b` are the same value: the same term or suspended term, or after reducing
+    /// beta redexes and `let`s at their heads, the same head applied to the same spine (Lean's pointer
+    /// equality of hash-consed terms, up to those reductions).
+    pub(crate) fn v_same(&mut self, a: V, b: V) -> bool {
+        if a == b {
+            return true;
+        }
+        if let (None, None) = (a.term(), b.term()) {
+            match (self.nbe.nodes[a.idx()], self.nbe.nodes[b.idx()]) {
+                (N::Thunk(e1, v1, _) | N::Forced(e1, v1, _, _) | N::Bind(e1, v1), N::Thunk(e2, v2, _) | N::Forced(e2, v2, _, _) | N::Bind(e2, v2))
+                    if e1 == e2 && self.env_same(v1, v2, self.st.ex.lbr(e1)) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        let (a, wa) = self.whnf_view(a);
+        let (b, wb) = self.whnf_view(b);
+        if a == b {
+            return true;
+        }
+        if a.term().is_some() && b.term().is_some() {
+            return false;
+        }
+        match (wa, wb) {
+            (W::App(h1, s1), W::App(h2, s2)) => h1 == h2 && s1.len() == s2.len() && s1.iter().zip(&s2).all(|(&x, &y)| self.v_same(x, y)),
+            (W::Proj(p1, i1, x1, s1), W::Proj(p2, i2, x2, s2)) => {
+                p1 == p2 && i1 == i2 && s1.len() == s2.len() && self.v_same(x1, x2) && s1.iter().zip(&s2).all(|(&x, &y)| self.v_same(x, y))
+            }
+            (W::Bind(e1, v1), W::Bind(e2, v2)) => (e1 == e2 && self.env_same(v1, v2, self.st.ex.lbr(e1))) || self.quote(a) == self.quote(b),
+            (W::Atom(e1), W::Atom(e2)) => e1 == e2,
+            _ => false,
+        }
+    }
+    fn env_same(&mut self, mut a: Env, mut b: Env, k: u32) -> bool {
+        for _ in 0..k {
+            if a == b {
+                return true;
+            }
+            let (x, na) = self.nbe.envs[a as usize];
+            let (y, nb) = self.nbe.envs[b as usize];
+            if !self.v_same(x, y) {
+                return false;
+            }
+            a = na;
+            b = nb;
+        }
+        true
+    }
+}

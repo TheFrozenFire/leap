@@ -80,6 +80,9 @@ impl Meta {
         if let Some(r) = self.q_infer(e) {
             return r;
         }
+        if self.values {
+            return self.v_infer_top(e);
+        }
         match self.st.get(e) {
             E::BVar(_) => err("unexpected bound variable"),
             E::FVar(x) => Ok(self.fvars[x as usize].ty),
@@ -165,7 +168,7 @@ impl Meta {
         Ok(self.instantiate_beta_rev(ft, &args[j..]))
     }
 
-    fn infer_pi(&mut self, e: Expr) -> R<Expr> {
+    pub(crate) fn infer_pi(&mut self, e: Expr) -> R<Expr> {
         let saved = self.lctx;
         let r = (|| {
             let mut lvls = Vec::new();
@@ -191,7 +194,7 @@ impl Meta {
         r
     }
 
-    fn infer_lambda(&mut self, e: Expr) -> R<Expr> {
+    pub(crate) fn infer_lambda(&mut self, e: Expr) -> R<Expr> {
         let saved = self.lctx;
         let r = (|| {
             let mut xs: Vec<Expr> = Vec::new();
@@ -362,7 +365,7 @@ impl Meta {
             _ => LB3::Undef,
         }
     }
-    fn is_prop_quick_app(&mut self, f: Expr, n: u32, sub: &LSub) -> LB3 {
+    pub(crate) fn is_prop_quick_app(&mut self, f: Expr, n: u32, sub: &LSub) -> LB3 {
         match self.st.get(f) {
             E::Const(..) | E::FVar(_) | E::MVar(_) => {
                 let f = self.sub_head(f, sub);
@@ -428,7 +431,7 @@ impl Meta {
             _ => LB3::Undef,
         }
     }
-    fn is_proof_quick_app(&mut self, f: Expr, n: u32) -> LB3 {
+    pub(crate) fn is_proof_quick_app(&mut self, f: Expr, n: u32) -> LB3 {
         match self.st.get(f) {
             E::Const(..) | E::FVar(_) | E::MVar(_) => match self.quick_head_type(f) {
                 Some((t, s2)) => self.is_arrow_proposition(t, n, &s2).unwrap_or(LB3::Undef),
