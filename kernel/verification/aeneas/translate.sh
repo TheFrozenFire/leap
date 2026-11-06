@@ -24,5 +24,6 @@ opaque=(
 cd "$kernel"
 "${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
   "${opaque[@]/#/--opaque=}" --dest-file "$out/kernel.llbc"
-"${AENEAS:?}" -backend lean -split-files -strict-joins -subdir Kernel -namespace Kernel \
+"${AENEAS:?}" -backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods \
+  -subdir Kernel -namespace Kernel \
   "$@" -dest "$out" "$out/kernel.llbc"
