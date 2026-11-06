@@ -15,7 +15,7 @@ impl Elab {
     }
     /// `_private.<module>.0.n`, if it exists.
     fn private_name(&mut self, n: Name) -> Option<Name> {
-        let p = self.m.st.names.of("_private");
+        let p = self.m.k.private_prefix;
         let p = self.m.st.names.append(p, self.module);
         let p = self.m.st.names.num(p, 0);
         let r = self.m.st.names.append(p, n);
@@ -57,7 +57,7 @@ impl Elab {
         if self.is_atomic(id) {
             return None;
         }
-        let root = self.m.st.names.of("_root_");
+        let root = self.m.k.root_prefix;
         let r = self.m.st.names.strip_prefix(root, id).unwrap_or(id);
         if self.exists(r) {
             return Some(r);

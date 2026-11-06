@@ -320,7 +320,12 @@ impl Meta {
                     return Ok(false);
                 }
             } else if self.is_eta_unassigned_mvar(x) || self.is_eta_unassigned_mvar(y) {
-                if !self.with_at_least(T::Implicit, |m| m.defeq(x, y))? {
+                let ok = if self.opts.respect_transparency {
+                    self.with_at_least(T::Implicit, |m| m.defeq(x, y))?
+                } else {
+                    self.defeq(x, y)?
+                };
+                if !ok {
                     return Ok(false);
                 }
             } else {
@@ -341,13 +346,21 @@ impl Meta {
                 self.try_synth_pending(x)?;
                 self.try_synth_pending(y)?;
             }
-            if !self.with_at_least(T::Implicit, |m| m.defeq(x, y))? {
+            let t = if self.opts.respect_transparency { T::Implicit } else { T::Default };
+            if !self.with_at_least(t, |m| m.defeq(x, y))? {
                 return Ok(false);
             }
         }
         for i in post_ho {
             let (x, y) = (a1[i], a2[i]);
-            if !self.with_at_least(T::Implicit, |m| m.defeq(x, y))? {
+            let ok = if self.opts.respect_transparency {
+                self.with_at_least(T::Implicit, |m| m.defeq(x, y))?
+            } else if fi[i].is_inst {
+                self.with_at_least(T::Default, |m| m.defeq(x, y))?
+            } else {
+                self.defeq(x, y)?
+            };
+            if !ok {
                 return Ok(false);
             }
         }
@@ -391,8 +404,30 @@ impl Meta {
     fn check_types_and_assign(&mut self, mvar: Expr, v: Expr) -> R<bool> {
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
         let mt = self.mvars[m as usize].ty;
+        if self.mvars[m as usize].instance_typed {
+            // The value must have the instance's type up to instances transparency, or be the synthesized
+            // instance (`backward.isDefEq.respectTransparency.instanceSearchTypes`).
+            let v = self.instantiate_mvars(v);
+            if self.spine_mvars_admissible(v) {
+                let vt = self.infer(v)?;
+                if self.check_types_for_instance_typed(mt, vt, v)? {
+                    if !self.is_assigned(m) {
+                        self.assign(m, v);
+                    }
+                    return Ok(true);
+                }
+            }
+            return self.checkpoint_defeq(true, |me| {
+                if !me.synth_pending(m)? {
+                    return Ok(false);
+                }
+                let inst = me.instantiate_mvars(mvar);
+                me.defeq(v, inst)
+            });
+        }
         let vt = self.infer(v)?;
-        let ok = self.with_at_least(T::Implicit, |me| me.defeq(mt, vt))?;
+        let t = if self.respect_transparency_at_types() { T::Implicit } else { T::Default };
+        let ok = self.with_at_least(t, |me| me.defeq(mt, vt))?;
         if ok {
             if !self.is_assigned(m) {
                 self.assign(m, v);
@@ -400,6 +435,52 @@ impl Meta {
             Ok(true)
         } else {
             Ok(false)
+        }
+    }
+    fn respect_transparency_at_types(&self) -> bool {
+        self.opts.respect_transparency && self.opts.respect_transparency_types
+    }
+    /// Lean's `checkTypesForInstanceTypedMVarAssignment`.
+    fn check_types_for_instance_typed(&mut self, mt: Expr, vt: Expr, v: Expr) -> R<bool> {
+        if self.with_trans(T::Instances, |me| me.defeq(mt, vt))? {
+            return Ok(true);
+        }
+        if !matches!(self.st.get(mt), E::Pi(..)) {
+            return Ok(false);
+        }
+        let t = if self.respect_transparency_at_types() { T::Implicit } else { T::Default };
+        if !self.with_at_least(t, |me| me.defeq(mt, vt))? {
+            return Ok(false);
+        }
+        let saved = self.lctx;
+        let r = (|| {
+            let (xs, body) = self.forall_telescope(mt);
+            let vx = self.st.apps(v, &xs);
+            let vxt = self.infer(vx)?;
+            self.with_trans(T::Instances, |me| me.defeq(body, vxt))
+        })();
+        self.lctx = saved;
+        r
+    }
+    fn mvar_admissible(&self, m: u32) -> bool {
+        if let Some(d) = self.dassign.get(&m) {
+            return self.mvar_admissible(d.pending);
+        }
+        let d = &self.mvars[m as usize];
+        d.instance_typed || d.depth != self.depth || d.kind == MKind::SyntheticOpaque
+    }
+    /// Lean's `spineMVarsAdmissible`.
+    fn spine_mvars_admissible(&self, e: Expr) -> bool {
+        if !self.st.has_mvar(e) {
+            return true;
+        }
+        match self.st.get(e) {
+            E::MVar(m) => self.mvar_admissible(m),
+            E::App(f, _) => self.spine_mvars_admissible(f),
+            E::Lam(_, _, _, b) => self.spine_mvars_admissible(b),
+            E::Let(_, _, v, b, _) => self.spine_mvars_admissible(v) && self.spine_mvars_admissible(b),
+            E::Proj(_, _, x) => self.spine_mvars_admissible(x),
+            _ => true,
         }
     }
 

@@ -88,9 +88,16 @@ impl Meta {
         Some(r)
     }
 
-    fn delta_beta(&mut self, n: Name, us: crate::level::Levels, args: &[Expr]) -> Option<Expr> {
+    /// The value of `n` applied to `args`, beta-reduced; `app` is the application being unfolded (`n` is its head,
+    /// or the head's `_sunfold`), which keys the cache since the result is syntactic.
+    fn delta_beta(&mut self, n: Name, us: crate::level::Levels, args: &[Expr], app: Expr) -> Option<Expr> {
+        if let Some(&r) = self.caches.delta.get(&(n, app)) {
+            return Some(r);
+        }
         let v = self.instantiate_value(n, us)?;
-        Some(self.st.beta(v, args))
+        let r = self.st.beta(v, args);
+        self.caches.delta.insert((n, app), r);
+        Some(r)
     }
 
     // Easy cases and whnfCore.
@@ -168,7 +175,7 @@ impl Meta {
                     None => e,
                 }
             }
-            Kind::Def { .. } if self.info.aux_recursors.contains(&c) => match self.delta_beta(c, us, &args) {
+            Kind::Def { .. } if self.info.aux_recursors.contains(&c) => match self.delta_beta(c, us, &args, e) {
                 Some(r) => self.whnf_core(r),
                 None => e,
             },
@@ -536,7 +543,7 @@ impl Meta {
         if self.info.red(c) == Red::Irreducible {
             return None;
         }
-        let r = self.delta_beta(c, us, &args)?;
+        let r = self.delta_beta(c, us, &args, e)?;
         let (rf, rargs) = self.st.app_args(r);
         let E::Proj(_, i, s) = self.st.get(rf) else { return None };
         let s2 = self.with_transparency(T::Instances, |m| m.whnf(s));
@@ -574,7 +581,7 @@ impl Meta {
                 }
                 let (_, args) = self.st.app_args(e);
                 if let Some(sc) = self.smart_unfolding(c) {
-                    let r = self.delta_beta(sc, us, &args)?;
+                    let r = self.delta_beta(sc, us, &args, e)?;
                     let r = self.smart_unfolding_reduce(r, c)?;
                     if let Some(&pos) = self.info.structural_rec.get(&c) {
                         let pos = pos as usize;
@@ -591,7 +598,7 @@ impl Meta {
                     }
                     return Some(r);
                 }
-                let r = self.delta_beta(c, us, &args)?;
+                let r = self.delta_beta(c, us, &args, e)?;
                 if self.transparency == T::Reducible && self.is_proj_inst(c) {
                     let (rf, rargs) = self.st.app_args(r);
                     if let E::Proj(_, i, s) = self.st.get(rf) {

@@ -65,6 +65,7 @@ kinds! {
     binrel = "Lean.Parser.Term.binrel",
     binrel_no_prop = "Lean.Parser.Term.binrel_no_prop",
     binop = "Lean.Parser.Term.binop",
+    fbinop = "FBinopElab.prodSyntax",
     binop_lazy = "Lean.Parser.Term.binop_lazy",
     leftact = "Lean.Parser.Term.leftact",
     rightact = "Lean.Parser.Term.rightact",

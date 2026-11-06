@@ -21,6 +21,15 @@ pub struct Cached {
 pub struct State {
     pub cache: FxHashMap<(Vec<u32>, Expr, u32), Option<Cached>>,
     pub pending_depth: u32,
+    /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
+    /// trying order), by class and number of arguments; valid for one instance scope.
+    star_insts: FxHashMap<(Name, usize), Rc<Vec<Cand>>>,
+}
+
+impl State {
+    pub fn clear_scope_caches(&mut self) {
+        self.star_insts.clear();
+    }
 }
 
 #[derive(Clone)]
@@ -410,7 +419,7 @@ impl Meta {
                 if let Some(&p) = lmap.get(&m) {
                     return p;
                 }
-                let n = self.st.names.of("_tc");
+                let n = self.k.tc_param;
                 let n = self.st.names.num(n, *next as u64);
                 *next += 1;
                 let p = self.st.lv.param(n);
@@ -561,6 +570,38 @@ impl Meta {
         out
     }
 
+    /// `(class, number of arguments)` when every argument of `body` is an unassigned metavariable.
+    fn star_key(&mut self, body: Expr) -> Option<(Name, usize)> {
+        let b = self.instantiate_mvars(body);
+        let (f, args) = self.st.app_args(b);
+        let c = self.st.const_name(f)?;
+        args.iter().all(|&a| matches!(self.st.get(a), E::MVar(_))).then_some((c, args.len()))
+    }
+
+    /// The global instances that may unify with `body`, in trying order.
+    fn global_candidates(&mut self, body: Expr) -> R<Vec<Cand>> {
+        let trie = std::mem::take(&mut self.inst_trie);
+        let found = self.dt_get_unify(&trie, body);
+        self.inst_trie = trie;
+        let mut found = found?;
+        found.retain(|&i| {
+            let e = &self.info.instances[i as usize];
+            !self.is_hidden(e.name)
+                && !self.erased_insts.contains(&e.name)
+                && e.scope.is_none_or(|ns| self.active_ns.contains(&ns))
+        });
+        // Stable sort by priority, ascending.
+        found.sort_by_key(|&i| self.info.instances[i as usize].prio);
+        let mut out = Vec::with_capacity(found.len());
+        for i in found {
+            let e = &self.info.instances[i as usize];
+            let (name, synth_order) = (e.name, e.synth_order.clone());
+            let Some(c) = self.find(name) else { continue };
+            out.push(Cand { val: CandVal::Const(name, c.lparams.len()), synth_order });
+        }
+        Ok(out)
+    }
+
     fn get_instances(&mut self, ty: Expr) -> R<Vec<Cand>> {
         let saved = self.lctx;
         let lctx = self.lctx;
@@ -569,25 +610,17 @@ impl Meta {
             let Some(class) = self.is_class(body) else {
                 return Err(Ex::Error("type class instance expected".into()));
             };
-            let trie = std::mem::take(&mut self.inst_trie);
-            let found = self.dt_get_unify(&trie, body);
-            self.inst_trie = trie;
-            let mut found = found?;
-            found.retain(|&i| {
-                let e = &self.info.instances[i as usize];
-                !self.is_hidden(e.name)
-                    && !self.erased_insts.contains(&e.name)
-                    && e.scope.is_none_or(|ns| self.active_ns.contains(&ns))
-            });
-            // Stable sort by priority, ascending.
-            found.sort_by_key(|&i| self.info.instances[i as usize].prio);
-            let mut out = Vec::with_capacity(found.len());
-            for i in found {
-                let e = &self.info.instances[i as usize];
-                let (name, synth_order) = (e.name, e.synth_order.clone());
-                let Some(c) = self.find(name) else { continue };
-                out.push(Cand { val: CandVal::Const(name, c.lparams.len()), synth_order });
-            }
+            let mut out = match self.star_key(body) {
+                Some(k) => match self.synth.star_insts.get(&k) {
+                    Some(c) => c.as_ref().clone(),
+                    None => {
+                        let c = self.global_candidates(body)?;
+                        self.synth.star_insts.insert(k, Rc::new(c.clone()));
+                        c
+                    }
+                },
+                None => self.global_candidates(body)?,
+            };
             for n in self.local_insts.clone() {
                 if self.is_hidden(n) {
                     continue;
@@ -745,6 +778,10 @@ impl Meta {
                 ps.clear();
             };
             let subgoals: Vec<Expr> = inst.synth_order.iter().filter_map(|&i| mvars.get(i as usize).copied()).collect();
+            for &g in &subgoals {
+                let E::MVar(gm) = self.st.get(g) else { unreachable!() };
+                self.mvars[gm as usize].instance_typed = true;
+            }
             let i0 = if self.trace_tc { crate::instr::count() } else { 0 };
             let ok = self.is_def_eq(body, ity);
             if self.trace_tc {

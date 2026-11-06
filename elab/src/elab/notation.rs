@@ -219,7 +219,7 @@ impl Elab {
             let f = self.n(if k == kk.eventually_eq { "Filter.EventuallyEq" } else { "Filter.EventuallyLE" });
             let f = self.mk_const(f, &[])?;
             let args = vec![Arg::Stx(stx.arg(2)), Arg::Stx(stx.arg(0)), Arg::Stx(stx.arg(4))];
-            return self.elab_app_args(f, Vec::new(), args, expected, false, false);
+            return self.elab_app_args(f, Vec::new(), args, expected, false, false, true);
         }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
@@ -285,10 +285,81 @@ impl Elab {
         if k == kk.fast_instance {
             return self.elab_term(&stx.arg(1), expected, true, true);
         }
+        if k == kk.fbinop {
+            return self.elab_fbinop(stx, expected);
+        }
         if k == kk.delta_stx {
             return self.elab_delta(stx, expected);
         }
         err(format!("unsupported syntax {}", self.m.st.names.display(k)))
+    }
+
+    /// Mathlib's `fbinop% f x y` (`FBinopElab`), for operands whose types share one "functor" `S _`; coercions
+    /// between different functors are not supported.
+    fn elab_fbinop(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let t = self.fbinop_tree(stx)?;
+        self.synthesize(Postpone::Yes)?;
+        let mut max = match expected {
+            Some(et) => {
+                let et = self.m.instantiate_mvars(et);
+                self.extract_s(et).map(|(s, _)| s)
+            }
+            None => None,
+        };
+        let mut leaves = Vec::new();
+        fn collect(t: &Tree, out: &mut Vec<Expr>) {
+            match t {
+                Tree::Term(e) => out.push(*e),
+                Tree::BinOp(_, _, l, r) => {
+                    collect(l, out);
+                    collect(r, out);
+                }
+                Tree::UnOp(_, a) => collect(a, out),
+            }
+        }
+        collect(&t, &mut leaves);
+        for e in leaves {
+            let ty = self.m.infer(e)?;
+            let ty = self.m.instantiate_mvars(ty);
+            match (self.extract_s(ty), &max) {
+                (None, _) => {}
+                (Some((s, _)), None) => max = Some(s),
+                (Some((s, _)), Some(m)) if s == *m => {}
+                _ => return err("fbinop%: coercions between functors are not supported"),
+            }
+        }
+        let r = self.to_expr_core(t)?;
+        self.ensure_has_type(expected, r)
+    }
+    fn fbinop_tree(&mut self, s: &Syntax) -> R<Tree> {
+        let k = s.kind();
+        if k == self.k.fbinop {
+            let f = self.resolve_op(&s.arg(1))?;
+            let lhs = self.fbinop_tree(&s.arg(2))?;
+            let rhs = self.fbinop_tree(&s.arg(3))?;
+            return Ok(Tree::BinOp(OpKind::Regular, f, Box::new(lhs), Box::new(rhs)));
+        }
+        if k == self.k.paren {
+            return self.fbinop_tree(&s.arg(1));
+        }
+        self.leaf(s)
+    }
+    /// `FBinopElab.extractS`: `c a₁ … aₙ x` (trailing instance arguments dropped) as the functor `c a₁ … aₙ` and `x`.
+    fn extract_s(&mut self, e: Expr) -> Option<((Name, Vec<Expr>), Expr)> {
+        let (f, mut args) = self.m.st.app_args(e);
+        let c = self.m.st.const_name(f)?;
+        if args.is_empty() {
+            return None;
+        }
+        let info = self.m.fun_info(f, args.len());
+        while args.len() > 1 && info.get(args.len() - 1).is_some_and(|p| p.is_inst) {
+            args.pop();
+        }
+        let x = args.pop()?;
+        if !self.m.is_type(x) {
+            return None;
+        }
+        Some(((c, args.to_vec()), x))
     }
 
     /// Mathlib's `delta% t`: `t` with its head constant unfolded once (`Meta.delta?`).
@@ -337,7 +408,7 @@ impl Elab {
         let f = self.mk_const(of, &[])?;
         let mut args: Vec<Arg> = (0..num - 1).map(|_| Arg::Stx(Syntax::node(self.k.hole, vec![Syntax::atom("_")]))).collect();
         args.push(Arg::Stx(stx.arg(1)));
-        self.elab_app_args(f, Vec::new(), args, expected, false, false)
+        self.elab_app_args(f, Vec::new(), args, expected, false, false, true)
     }
 
     /// `calc` chains (Lean's `Elab/Calc.lean`).
@@ -383,13 +454,13 @@ impl Elab {
             result = Some(match result {
                 None => (pr, ty),
                 Some((r, rt)) => {
-                    self.synthesize(Postpone::Partial)?;
+                    self.synthesize_with_defaults()?;
                     self.mk_calc_trans(r, rt, pr, ty)?
                 }
             });
             prev_rhs = Some(rhs);
         }
-        self.synthesize(Postpone::Partial)?;
+        self.synthesize_with_defaults()?;
         let (r, _) = result.unwrap();
         self.ensure_has_type(expected, r)
     }
@@ -578,7 +649,7 @@ impl Elab {
     fn elab_subset_like(&mut self, x: &Syntax, y: &Syntax, rels: [&str; 4], expected: Option<Expr>) -> R<Expr> {
         let aux = self.n("Mathlib.Meta.SetNotationForOrder.SubsetElabAux");
         let f = self.mk_const(aux, &[])?;
-        let e = self.elab_app_args(f, Vec::new(), vec![Arg::Stx(x.clone()), Arg::Stx(y.clone())], expected, false, false)?;
+        let e = self.elab_app_args(f, Vec::new(), vec![Arg::Stx(x.clone()), Arg::Stx(y.clone())], expected, false, false, true)?;
         let e = self.m.instantiate_mvars(e);
         let (h, args) = self.m.st.app_args(e);
         let E::Const(_, us) = self.m.st.get(h) else { return err("unexpected result of ⊆") };
@@ -592,7 +663,7 @@ impl Elab {
         };
         if is_mvar(self) {
             self.try_postpone()?;
-            self.synthesize(Postpone::Partial)?;
+            self.synthesize_with_defaults()?;
         }
         let uses = self.n("UsesSetNotationForOrder");
         let uses_c = self.mk_const(uses, &[])?;
@@ -751,7 +822,7 @@ impl Elab {
         if self.m.st.is_app_of(xt, set, 1) {
             let tf = self.n("Set.toFinset");
             let f = self.mk_const(tf, &[])?;
-            return self.elab_app_args(f, Vec::new(), vec![Arg::Expr(x)], expected, false, false);
+            return self.elab_app_args(f, Vec::new(), vec![Arg::Expr(x)], expected, false, false, true);
         }
         let _ = expected;
         Ok(x)
@@ -872,7 +943,7 @@ impl Elab {
         };
         let f = self.mk_const(ctor, &[])?;
         let args: Vec<Arg> = args.into_iter().map(Arg::Stx).collect();
-        self.elab_app_args(f, Vec::new(), args, expected, false, false)
+        self.elab_app_args(f, Vec::new(), args, expected, false, false, true)
     }
 
     // The `binop%` family.
@@ -1013,7 +1084,7 @@ impl Elab {
         self.elab_app_args_ext(f, vec![Arg::Expr(a)])
     }
     fn elab_app_args_ext(&mut self, f: Expr, args: Vec<Arg>) -> R<Expr> {
-        self.elab_app_args(f, Vec::new(), args, None, false, false)
+        self.elab_app_args(f, Vec::new(), args, None, false, false, false)
     }
 
     fn to_expr_core(&mut self, t: Tree) -> R<Expr> {
@@ -1150,7 +1221,7 @@ impl Elab {
                 let r = self.to_bool_if_necessary(r, no_prop)?;
                 let lt = self.m.infer(l)?;
                 let r = self.ensure_has_type(Some(lt), r)?;
-                return self.elab_app_args(f, Vec::new(), vec![Arg::Expr(l), Arg::Expr(r)], expected, false, false);
+                return self.elab_app_args(f, Vec::new(), vec![Arg::Expr(l), Arg::Expr(r)], expected, false, false, false);
             }
             let mut max = a.max.unwrap();
             if no_prop {

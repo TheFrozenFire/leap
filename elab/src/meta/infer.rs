@@ -269,7 +269,7 @@ impl Meta {
         }
     }
 
-    fn is_always_zero(&mut self, l: Level) -> bool {
+    pub fn is_always_zero(&mut self, l: Level) -> bool {
         let l = self.instantiate_level(l);
         fn go(m: &Meta, l: Level) -> bool {
             match m.st.lv.get(l) {
@@ -284,6 +284,11 @@ impl Meta {
 
     /// Whether `e` is a proposition.
     pub fn is_prop(&mut self, e: Expr) -> bool {
+        match self.is_prop_quick(e) {
+            LB3::True => return true,
+            LB3::False => return false,
+            LB3::Undef => {}
+        }
         let Ok(t) = self.infer(e) else { return false };
         let t = self.whnf_d(t);
         match self.st.get(t) {
@@ -293,13 +298,148 @@ impl Meta {
     }
     /// Whether `e` is a proof.
     pub fn is_proof(&mut self, e: Expr) -> bool {
-        match self.st.get(e) {
-            E::Sort(_) | E::Pi(..) | E::Nat(_) | E::BigNat(_) | E::Str(_) => return false,
-            E::Lam(..) => {}
-            _ => {}
+        match self.is_proof_quick(e) {
+            LB3::True => return true,
+            LB3::False => return false,
+            LB3::Undef => {}
         }
         let Ok(t) = self.infer(e) else { return false };
         self.is_prop(t)
+    }
+
+    /// The type of an application head that `isProofQuick`/`isPropQuick` inspect, with the universe substitution
+    /// still to be applied to it.
+    fn quick_head_type(&mut self, e: Expr) -> Option<(Expr, LSub)> {
+        match self.st.get(e) {
+            E::Const(c, us) => {
+                let ci = self.find(c)?;
+                let (ty, ps) = (ci.ty, ci.lparams.clone());
+                let us = self.st.lv.list_get(us).to_vec();
+                (ps.len() == us.len()).then_some((ty, LSub(ps, us)))
+            }
+            E::FVar(x) => Some((self.fvars[x as usize].ty, LSub::default())),
+            E::MVar(m) => Some((self.mvars[m as usize].ty, LSub::default())),
+            _ => None,
+        }
+    }
+    fn sub_level(&mut self, l: Level, sub: &LSub) -> Level {
+        if sub.0.is_empty() { l } else { self.st.lv.instantiate(l, &sub.0, &sub.1) }
+    }
+    /// The head of `e` with `sub` applied to the universe levels of a constant head.
+    fn sub_head(&mut self, e: Expr, sub: &LSub) -> Expr {
+        match self.st.get(e) {
+            E::Const(c, us) if !sub.0.is_empty() => {
+                let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
+                let v: Vec<Level> = v.into_iter().map(|l| self.st.lv.instantiate(l, &sub.0, &sub.1)).collect();
+                self.st.cnst(c, &v)
+            }
+            _ => e,
+        }
+    }
+    /// Lean's `isArrowProp`: whether `t` is `A₁ → … → Aₙ → Prop`.
+    fn is_arrow_prop(&mut self, t: Expr, n: u32, sub: &LSub) -> LB3 {
+        match self.st.get(t) {
+            E::Sort(l) if n == 0 => {
+                let l = self.sub_level(l, sub);
+                if self.is_always_zero(l) { LB3::True } else { LB3::False }
+            }
+            E::Pi(..) if n == 0 => LB3::False,
+            E::Pi(_, _, _, b) => self.is_arrow_prop(b, n - 1, sub),
+            E::Let(_, _, _, b, _) => self.is_arrow_prop(b, n, sub),
+            _ => LB3::Undef,
+        }
+    }
+    fn is_prop_quick_app(&mut self, f: Expr, n: u32, sub: &LSub) -> LB3 {
+        match self.st.get(f) {
+            E::Const(..) | E::FVar(_) | E::MVar(_) => {
+                let f = self.sub_head(f, sub);
+                match self.quick_head_type(f) {
+                    Some((t, s2)) => self.is_arrow_prop(t, n, &s2),
+                    None => LB3::Undef,
+                }
+            }
+            E::App(g, _) => self.is_prop_quick_app(g, n + 1, sub),
+            E::Let(_, _, _, b, _) => self.is_prop_quick_app(b, n, sub),
+            E::Lam(..) if n == 0 => LB3::False,
+            E::Lam(_, _, _, b) => self.is_prop_quick_app(b, n - 1, sub),
+            _ => LB3::Undef,
+        }
+    }
+    /// Lean's `isPropQuick`.
+    pub fn is_prop_quick(&mut self, e: Expr) -> LB3 {
+        self.is_prop_quick_sub(e, &LSub::default())
+    }
+    fn is_prop_quick_sub(&mut self, e: Expr, sub: &LSub) -> LB3 {
+        match self.st.get(e) {
+            E::Nat(_) | E::BigNat(_) | E::Str(_) | E::Sort(_) | E::Lam(..) => LB3::False,
+            E::Let(_, _, _, b, _) | E::Pi(_, _, _, b) => self.is_prop_quick_sub(b, sub),
+            E::Const(..) | E::FVar(_) | E::MVar(_) => {
+                let e = self.sub_head(e, sub);
+                match self.quick_head_type(e) {
+                    Some((t, s2)) => self.is_arrow_prop(t, 0, &s2),
+                    None => LB3::Undef,
+                }
+            }
+            E::App(f, _) => self.is_prop_quick_app(f, 1, sub),
+            E::BVar(_) | E::Proj(..) => LB3::Undef,
+        }
+    }
+    /// Lean's `isArrowProposition'`: `Ok(r)`, or `Err(i)` for a result that is the `i`-th enclosing binder's type.
+    fn is_arrow_proposition(&mut self, t: Expr, n: u32, sub: &LSub) -> Result<LB3, u32> {
+        let r = match self.st.get(t) {
+            E::Pi(_, _, d, b) if n > 0 => (self.is_arrow_proposition(b, n - 1, sub), d),
+            E::Let(_, d, _, b, _) => (self.is_arrow_proposition(b, n, sub), d),
+            E::BVar(i) if n == 0 => return Err(i),
+            _ if n == 0 => return Ok(self.is_prop_quick_sub(t, sub)),
+            _ => return Ok(LB3::Undef),
+        };
+        match r {
+            (Err(0), d) => Ok(self.check_prop(d, sub)),
+            (Err(i), _) => Err(i - 1),
+            (r, _) => r,
+        }
+    }
+    fn check_prop(&mut self, e: Expr, sub: &LSub) -> LB3 {
+        match self.st.get(e) {
+            E::Sort(l) => {
+                let l = self.sub_level(l, sub);
+                if self.st.lv.is_never_zero(l) {
+                    LB3::False
+                } else if self.st.lv.is_zero(l) {
+                    LB3::True
+                } else {
+                    LB3::Undef
+                }
+            }
+            E::App(f, a) if self.st.is_const_of(f, self.k.out_param) => self.check_prop(a, sub),
+            _ => LB3::Undef,
+        }
+    }
+    fn is_proof_quick_app(&mut self, f: Expr, n: u32) -> LB3 {
+        match self.st.get(f) {
+            E::Const(..) | E::FVar(_) | E::MVar(_) => match self.quick_head_type(f) {
+                Some((t, s2)) => self.is_arrow_proposition(t, n, &s2).unwrap_or(LB3::Undef),
+                None => LB3::Undef,
+            },
+            E::App(g, _) => self.is_proof_quick_app(g, n + 1),
+            E::Let(_, _, _, b, _) => self.is_proof_quick_app(b, n),
+            E::Lam(_, _, _, b) if n == 0 => self.is_proof_quick(b),
+            E::Lam(_, _, _, b) => self.is_proof_quick_app(b, n - 1),
+            _ => LB3::Undef,
+        }
+    }
+    /// Lean's `isProofQuick`.
+    pub fn is_proof_quick(&mut self, e: Expr) -> LB3 {
+        match self.st.get(e) {
+            E::BVar(_) | E::Proj(..) => LB3::Undef,
+            E::Nat(_) | E::BigNat(_) | E::Str(_) | E::Sort(_) | E::Pi(..) => LB3::False,
+            E::Lam(_, _, _, b) | E::Let(_, _, _, b, _) => self.is_proof_quick(b),
+            E::Const(..) | E::FVar(_) | E::MVar(_) => match self.quick_head_type(e) {
+                Some((t, s2)) => self.is_arrow_proposition(t, 0, &s2).unwrap_or(LB3::Undef),
+                None => LB3::Undef,
+            },
+            E::App(f, _) => self.is_proof_quick_app(f, 1),
+        }
     }
     /// Whether `e` is a type (its type is a sort).
     pub fn is_type(&mut self, e: Expr) -> bool {
@@ -383,3 +523,15 @@ impl Meta {
         self.find(n).map(|c| &c.kind)
     }
 }
+
+/// A three-valued answer of the quick checks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LB3 {
+    True,
+    False,
+    Undef,
+}
+
+/// A universe substitution (parameters, levels) still to be applied to a constant's type.
+#[derive(Default)]
+pub struct LSub(Vec<crate::name::Name>, Vec<Level>);

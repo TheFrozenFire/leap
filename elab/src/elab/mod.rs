@@ -364,6 +364,9 @@ impl Elab {
                         }
                     }
                     if all {
+                        if self.trace {
+                            eprintln!("default instance {} for {}", self.m.st.names.display(inst), self.show(ty));
+                        }
                         self.synth.remove(&id);
                         self.pending.retain(|&x| x != id);
                         return Ok(true);
@@ -414,6 +417,16 @@ impl Elab {
         }
         if postpone == Postpone::No && !self.m.process_postponed(false) {
             return err("universe level constraints could not be solved");
+        }
+        Ok(())
+    }
+
+    /// `synthesizeSyntheticMVarsUsingDefault`: synthesize with postponement, then apply default instances while
+    /// they make progress.
+    pub fn synthesize_with_defaults(&mut self) -> R<()> {
+        self.synthesize(Postpone::Yes)?;
+        while self.synthesize_using_default()? {
+            self.synthesize(Postpone::Yes)?;
         }
         Ok(())
     }
