@@ -32,7 +32,17 @@ pub struct LevelStore {
     list_map: FxHashMap<Box<[Level]>, Levels>,
     /// Checkpoint for per-declaration truncation.
     base: (usize, usize, usize),
+    /// The persistent segment, with ids from `PERSIST_BASE`, kept across declarations.
+    pnodes: Vec<LNode>,
+    pflags: Vec<u8>,
+    plists: Vec<(u32, u32)>,
+    plist_data: Vec<Level>,
+    plist_flags: Vec<u8>,
 }
+
+const PERSIST_BASE: u32 = crate::expr::PERSIST_BASE;
+/// The number of levels, and of level lists, the persistent segment holds at most.
+const PERSIST_CAP: usize = 1 << 20;
 
 impl Default for LevelStore {
     fn default() -> Self {
@@ -52,6 +62,11 @@ impl LevelStore {
             list_flags: vec![0],
             list_map: FxHashMap::default(),
             base: (0, 0, 0),
+            pnodes: Vec::new(),
+            pflags: Vec::new(),
+            plists: Vec::new(),
+            plist_data: Vec::new(),
+            plist_flags: Vec::new(),
         };
         s.mk(LNode::Zero);
         s.list_map.insert(Box::new([]), Levels(0));
@@ -61,24 +76,102 @@ impl LevelStore {
         if let Some(&l) = self.map.get(&n) {
             return l;
         }
-        let f = match n {
-            LNode::Zero => 0,
-            LNode::Succ(a) => self.flags[a.0 as usize],
-            LNode::Max(a, b) | LNode::IMax(a, b) => self.flags[a.0 as usize] | self.flags[b.0 as usize],
-            LNode::Param(_) => HAS_PARAM,
-            LNode::MVar(_) => HAS_MVAR,
-        };
+        let f = self.node_flags(n);
         let l = Level(self.nodes.len() as u32);
         self.nodes.push(n);
         self.flags.push(f);
         self.map.insert(n, l);
         l
     }
-    pub fn get(&self, l: Level) -> LNode {
-        self.nodes[l.0 as usize]
+    fn node_flags(&self, n: LNode) -> u8 {
+        match n {
+            LNode::Zero => 0,
+            LNode::Succ(a) => self.flags(a),
+            LNode::Max(a, b) | LNode::IMax(a, b) => self.flags(a) | self.flags(b),
+            LNode::Param(_) => HAS_PARAM,
+            LNode::MVar(_) => HAS_MVAR,
+        }
     }
+    #[inline]
+    pub fn get(&self, l: Level) -> LNode {
+        if l.0 < PERSIST_BASE { self.nodes[l.0 as usize] } else { self.pget(l) }
+    }
+    #[inline]
     pub fn flags(&self, l: Level) -> u8 {
-        self.flags[l.0 as usize]
+        if l.0 < PERSIST_BASE { self.flags[l.0 as usize] } else { self.pflags_of(l) }
+    }
+    #[cold]
+    #[inline(never)]
+    fn pget(&self, l: Level) -> LNode {
+        self.pnodes[(l.0 - PERSIST_BASE) as usize]
+    }
+    #[cold]
+    #[inline(never)]
+    fn pflags_of(&self, l: Level) -> u8 {
+        self.pflags[(l.0 - PERSIST_BASE) as usize]
+    }
+    /// Whether `l` outlives the declaration: made before the checkpoint, or persisted.
+    pub fn is_lasting(&self, l: Level) -> bool {
+        (l.0 as usize) < self.base.0 || l.0 >= PERSIST_BASE
+    }
+    /// `l` copied into the persistent segment (its subterms first); `None` when the segment is full.
+    /// Levels with metavariables are per-declaration and must not be persisted.
+    pub fn persist(&mut self, l: Level) -> Option<Level> {
+        assert!(!self.has_mvar(l), "persisting a level with metavariables");
+        if self.is_lasting(l) {
+            return Some(l);
+        }
+        let n = match self.get(l) {
+            LNode::Succ(a) => LNode::Succ(self.persist(a)?),
+            LNode::Max(a, b) => LNode::Max(self.persist(a)?, self.persist(b)?),
+            LNode::IMax(a, b) => LNode::IMax(self.persist(a)?, self.persist(b)?),
+            n => n,
+        };
+        if let Some(&p) = self.map.get(&n)
+            && self.is_lasting(p)
+        {
+            return Some(p);
+        }
+        if self.pnodes.len() >= PERSIST_CAP {
+            return None;
+        }
+        let p = Level(PERSIST_BASE + self.pnodes.len() as u32);
+        let f = self.node_flags(n);
+        self.pnodes.push(n);
+        self.pflags.push(f);
+        self.map.insert(n, p);
+        Some(p)
+    }
+    /// A level list copied into the persistent segment, as `persist`.
+    pub fn persist_list(&mut self, ls: Levels) -> Option<Levels> {
+        if (ls.0 as usize) < self.base.1 || ls.0 >= PERSIST_BASE {
+            return Some(ls);
+        }
+        let v: Vec<Level> = self.list_get(ls).to_vec();
+        let mut pv = Vec::with_capacity(v.len());
+        for l in v {
+            pv.push(self.persist(l)?);
+        }
+        if let Some(&p) = self.list_map.get(pv.as_slice())
+            && ((p.0 as usize) < self.base.1 || p.0 >= PERSIST_BASE)
+        {
+            return Some(p);
+        }
+        if self.plists.len() >= PERSIST_CAP {
+            return None;
+        }
+        let id = Levels(PERSIST_BASE + self.plists.len() as u32);
+        let start = self.plist_data.len() as u32;
+        self.plist_data.extend_from_slice(&pv);
+        self.plists.push((start, pv.len() as u32));
+        let f = pv.iter().fold(0, |f, &l| f | self.flags(l));
+        self.plist_flags.push(f);
+        self.list_map.insert(pv.into(), id);
+        Some(id)
+    }
+    /// The numbers of persisted levels and level lists.
+    pub fn persisted_len(&self) -> (usize, usize) {
+        (self.pnodes.len(), self.plists.len())
     }
     pub fn has_mvar(&self, l: Level) -> bool {
         self.flags(l) & HAS_MVAR != 0
@@ -196,17 +289,28 @@ impl LevelStore {
         let start = self.list_data.len() as u32;
         self.list_data.extend_from_slice(ls);
         self.lists.push((start, ls.len() as u32));
-        let f = ls.iter().fold(0, |f, l| f | self.flags[l.0 as usize]);
+        let f = ls.iter().fold(0, |f, &l| f | self.flags(l));
         self.list_flags.push(f);
         self.list_map.insert(ls.into(), id);
         id
     }
+    #[inline]
     pub fn list_get(&self, l: Levels) -> &[Level] {
+        if l.0 >= PERSIST_BASE {
+            return self.plist_get(l);
+        }
         let (s, n) = self.lists[l.0 as usize];
         &self.list_data[s as usize..(s + n) as usize]
     }
+    #[cold]
+    #[inline(never)]
+    fn plist_get(&self, l: Levels) -> &[Level] {
+        let (s, n) = self.plists[(l.0 - PERSIST_BASE) as usize];
+        &self.plist_data[s as usize..(s + n) as usize]
+    }
+    #[inline]
     pub fn list_flags(&self, l: Levels) -> u8 {
-        self.list_flags[l.0 as usize]
+        if l.0 < PERSIST_BASE { self.list_flags[l.0 as usize] } else { self.plist_flags[(l.0 - PERSIST_BASE) as usize] }
     }
     pub fn list_len(&self) -> usize {
         self.lists.len()
@@ -270,15 +374,20 @@ impl LevelStore {
     /// Forget levels and lists made since the checkpoint.
     pub fn rewind(&mut self) {
         let (n, l, d) = self.base;
+        // Entries now naming a persisted copy stay.
         for i in n..self.nodes.len() {
-            self.map.remove(&self.nodes[i]);
+            if self.map.get(&self.nodes[i]) == Some(&Level(i as u32)) {
+                self.map.remove(&self.nodes[i]);
+            }
         }
         self.nodes.truncate(n);
         self.flags.truncate(n);
         for i in l..self.lists.len() {
             let (s, k) = self.lists[i];
             let key: Box<[Level]> = self.list_data[s as usize..(s + k) as usize].into();
-            self.list_map.remove(&key);
+            if self.list_map.get(&key) == Some(&Levels(i as u32)) {
+                self.list_map.remove(&key);
+            }
         }
         self.lists.truncate(l);
         self.list_flags.truncate(l);
