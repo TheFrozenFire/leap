@@ -73,6 +73,9 @@ def Stmt.inFragment : Stmt → Bool
   | .if c a b => c.inFragment && a.inFragment && Stmt.optInFragment b
   | .while c b => c.inFragment && b.inFragment
   | .doWhile b c => b.inFragment && c.inFragment
+  | .for none t u b => Stmt.optExprInFragment t && Stmt.optExprInFragment u && b.inFragment
+  | .for (some (.expr e)) t u b =>
+    e.inFragment && Stmt.optExprInFragment t && Stmt.optExprInFragment u && b.inFragment
   | .labeled _ b => b.inFragment
   | .funDecl _ (.mk n ps r b .normal) => Function.inFragment (.mk n ps r b .normal)
   | _ => false
@@ -86,6 +89,10 @@ def Stmt.declsInFragment : List (Pattern × Option Expr) → Bool
 def Stmt.listInFragment : List Stmt → Bool
   | [] => true
   | s :: ss => s.inFragment && Stmt.listInFragment ss
+
+def Stmt.optExprInFragment : Option Expr → Bool
+  | none => true
+  | some e => e.inFragment
 
 def Stmt.optInFragment : Option Stmt → Bool
   | none => true

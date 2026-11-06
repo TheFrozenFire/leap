@@ -283,7 +283,11 @@ theorem varNames_stmt_nil : ∀ {st : Stmt}, st.inFragment = true → varNames.s
   | .labeled _ b, h => by
     simp only [varNames.stmt]
     exact varNames_stmt_nil (by simpa [Stmt.inFragment] using h)
-  | .decl .var _, h | .classDecl _ _, h | .for _ _ _ _, h
+  | .for none _ _ b, h | .for (some (.expr _)) _ _ b, h => by
+    simp only [Stmt.inFragment, Bool.and_eq_true] at h
+    simp only [varNames.stmt, List.nil_append]
+    exact varNames_stmt_nil h.2
+  | .decl .var _, h | .classDecl _ _, h | .for (some (.decl _ _)) _ _ _, h
   | .forOf _ _ _ _, h | .try _ _ _, h | .switch _ _, h => by simp [Stmt.inFragment] at h
 
 theorem varNames_nil : ∀ {body : List Stmt}, Stmt.listInFragment body = true → varNames body = []

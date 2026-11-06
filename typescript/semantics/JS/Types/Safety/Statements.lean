@@ -62,6 +62,16 @@ theorem fragment_stmt_step {j : Nat} (ihe : ∀ i ≤ j, ExprSafe FragmentExpr i
   | whileLoop hle hdc hdb hle₁ hle₂ =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
     exact safe_whileStmt ihe ihs hfo.1 hfo.2 hle hdc hdb hle₁ hle₂ hc ht
+  | forLoop hf =>
+    simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
+    exact safe_forStmt (init := none) ihe ihs (fun _ h => by cases h)
+      (fun c h => by subst h; simpa [FragmentExpr, Stmt.optExprInFragment] using hfo.1.1)
+      (fun u h => by subst h; simpa [FragmentExpr, Stmt.optExprInFragment] using hfo.1.2) hfo.2 (.forLoop hf) hc ht
+  | forExpr hde hval hf =>
+    simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
+    exact safe_forStmt (init := some _) ihe ihs (fun e h => by cases h; exact hfo.1.1.1)
+      (fun c h => by subst h; simpa [FragmentExpr, Stmt.optExprInFragment] using hfo.1.1.2)
+      (fun u h => by subst h; simpa [FragmentExpr, Stmt.optExprInFragment] using hfo.1.2) hfo.2 (.forExpr hde hval hf) hc ht
   | doWhileLoop hle hdb hdc hle₁ =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
     exact safe_doWhileStmt ihe ihs hfo.2 hfo.1 hle hdb hdc hle₁ hc ht
