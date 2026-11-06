@@ -180,6 +180,9 @@ pub struct Exprs {
     pub bignats: Vec<BigUint>,
     pub strs: Vec<Box<str>>,
     base_len: u32,
+    /// Counts of the names, levels, level lists, big numbers and strings the
+    /// base can mention: a node mentioning a later one is not in the base.
+    pub base_limits: [u32; 5],
     checkpoint: (usize, usize, usize),
 }
 
@@ -196,6 +199,7 @@ impl Exprs {
             bignats,
             strs,
             base_len,
+            base_limits: [u32::MAX; 5],
             checkpoint: (0, 0, 0),
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len());
@@ -309,10 +313,32 @@ impl Exprs {
         }
     }
 
+    /// Whether `n` can be a node of the base (all its parts are).
+    #[inline]
+    fn may_be_base(&self, n: &Node) -> bool {
+        let b = self.base_len;
+        let [names, levels, lists, nats, strs] = self.base_limits;
+        match n.tag & 0xff {
+            T_BVAR | T_NAT => true,
+            T_FVAR | T_MVAR => false,
+            T_SORT => n.a < levels,
+            T_CONST => n.a < names && n.b < lists,
+            T_APP => n.a < b && n.b < b,
+            T_LAM | T_PI => n.a < names && n.b < b && n.c < b,
+            T_LET => n.a < names && n.b < b && n.c < b && n.d < b,
+            T_BIGNAT => n.a < nats,
+            T_STR => n.a < strs,
+            T_PROJ => n.a < names && n.c < b,
+            _ => true,
+        }
+    }
+
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
         let info = self.compute_info(lv, &n);
         let h = info.hash;
-        if let Some(e) = self.base_find(&n, h) {
+        if self.may_be_base(&n)
+            && let Some(e) = self.base_find(&n, h)
+        {
             return e;
         }
         let base_len = self.base_len;

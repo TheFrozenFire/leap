@@ -11,7 +11,7 @@ pub struct Caches {
     pub infer: FxHashMap<Expr, Expr>,
     pub const_type: FxHashMap<(Expr, Levels), Expr>,
     pub is_class: FxHashMap<Expr, Option<Name>>,
-    pub sunfold: FxHashMap<Name, bool>,
+    pub sunfold: FxHashMap<Name, Option<Name>>,
     pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
     pub inst_pos: FxHashMap<Expr, Vec<u32>>,
     pub fuel: u64,
