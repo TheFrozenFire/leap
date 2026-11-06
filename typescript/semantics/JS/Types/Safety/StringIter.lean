@@ -82,8 +82,17 @@ theorem run_iterStep_string {it nf : Loc} {str : JSString} {pos : Nat} {fo : Obj
           Logic.stepped s it (stringIterator s.intrinsics.stringIteratorPrototype str
             (pos + Builtins.Iterator.codeUnitCount str pos))
           (Logic.iterResult s.intrinsics.objectPrototype
+            (.string (str.substring pos (pos + Builtins.Iterator.codeUnitCount str pos))) false)) ∧
+      run (iteratorStep (callFunction (k + 1)) ⟨it, .object nf⟩) s =
+        (.ok (some s.objs.size), Logic.stepped s it (stringIterator s.intrinsics.stringIteratorPrototype str
+            (pos + Builtins.Iterator.codeUnitCount str pos))
+          (Logic.iterResult s.intrinsics.objectPrototype
             (.string (str.substring pos (pos + Builtins.Iterator.codeUnitCount str pos))) false))) ∨
     (str.length ≤ pos ∧ run (iteratorStepValue (callFunction (k + 1)) ⟨it, .object nf⟩) s =
+        (.ok none, Logic.stepped s it
+          { kind := .generator .stringIterator .completed, proto := some s.intrinsics.stringIteratorPrototype }
+          (Logic.iterResult s.intrinsics.objectPrototype .undefined true)) ∧
+      run (iteratorStep (callFunction (k + 1)) ⟨it, .object nf⟩) s =
         (.ok none, Logic.stepped s it
           { kind := .generator .stringIterator .completed, proto := some s.intrinsics.stringIteratorPrototype }
           (Logic.iterResult s.intrinsics.objectPrototype .undefined true))) := by
@@ -101,7 +110,9 @@ theorem run_iterStep_string {it nf : Loc} {str : JSString} {pos : Nat} {fo : Obj
             (Logic.iterResult s.intrinsics.objectPrototype .undefined true)) →
       σ'.obj? s.objs.size = some (Logic.iterResult s.intrinsics.objectPrototype v done) →
       run (iteratorStepValue (callFunction (k + 1)) ⟨it, .object nf⟩) s =
-        (.ok (if done then none else some v), σ') := by
+        (.ok (if done then none else some v), σ') ∧
+      run (iteratorStep (callFunction (k + 1)) ⟨it, .object nf⟩) s =
+        (.ok (if done then none else some s.objs.size), σ') := by
     intro res σ' v done hres hσ' hro
     have hc : run (Builtins.Iterator.generatorResume (callFunction k) (.object it) .stringIterator) s =
         (.ok (.object s.objs.size), σ') := by
@@ -127,15 +138,13 @@ theorem run_iterStep_string {it nf : Loc} {str : JSString} {pos : Nat} {fo : Obj
         (.ok (some (.string (str.substring pos (pos + Builtins.Iterator.codeUnitCount str pos)),
           .string str (pos + Builtins.Iterator.codeUnitCount str pos))), s₁) := by
       simp [Builtins.Iterator.resumeClosure, show ¬ str.length ≤ pos by omega]
-    refine .inl ⟨hp, ?_⟩
-    have := finish _ _ (.string (str.substring pos (pos + Builtins.Iterator.codeUnitCount str pos))) false hres rfl
+    have hfin := finish _ _ (.string (str.substring pos (pos + Builtins.Iterator.codeUnitCount str pos))) false hres rfl
       (by simp [Logic.Iterating.obj?_stepped hitl])
-    simpa [stringIterator, sip] using this
+    exact .inl ⟨hp, by simpa [stringIterator, sip] using hfin.1, by simpa [stringIterator, sip] using hfin.2⟩
   · have hres : run (Builtins.Iterator.resumeClosure (callFunction k) (.string str pos)) s₁ = (.ok none, s₁) := by
       simp [Builtins.Iterator.resumeClosure, show str.length ≤ pos by omega]
-    refine .inr ⟨by omega, ?_⟩
-    have := finish _ _ .undefined true hres rfl (by simp [Logic.Iterating.obj?_stepped hitl])
-    simpa [sip] using this
+    have hfin := finish _ _ .undefined true hres rfl (by simp [Logic.Iterating.obj?_stepped hitl])
+    exact .inr ⟨by omega, by simpa [sip] using hfin.1, by simpa [sip] using hfin.2⟩
 
 /-- A string iterator run to its end: strings, with only the iterator and new objects changed. -/
 theorem run_iteratorToList_string {it nf : Loc} {str : JSString} {fo : Obj} :
@@ -163,7 +172,7 @@ theorem run_iteratorToList_string {it nf : Loc} {str : JSString} {fo : Obj} :
       rcases hkp with rfl | rfl
       · exact Value.Valid.mono (by simp [Logic.stepped]) hvv
       · trivial
-    rcases run_iterStep_string hit hfo hfk k with ⟨_, hrun⟩ | ⟨_, hrun⟩
+    rcases run_iterStep_string hit hfo hfk k with ⟨_, hrun, _⟩ | ⟨_, hrun, _⟩
     · let x := str.substring pos (pos + Builtins.Iterator.codeUnitCount str pos)
       let s₁ := Logic.stepped s it (stringIterator s.intrinsics.stringIteratorPrototype str
         (pos + Builtins.Iterator.codeUnitCount str pos)) (Logic.iterResult s.intrinsics.objectPrototype (.string x) false)

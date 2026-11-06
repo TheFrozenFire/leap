@@ -771,7 +771,7 @@ theorem safe_forDeclStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
   have hcd : Γ.Covers (Stmt.declSummaries ds) := fun y hy => hc y (by rw [hS']; simp [hy])
   have hnd : (decls.map (·.1)).Nodup := fresh_nodup hfresh
   have hbn : ds.flatMap (·.1.boundNames) = decls.map (·.1) := by
-    have h1 := lexNames_cons_decl (ss := []) hk hfod
+    have h1 := lexNames_cons_decl (ss := []) (ds := ds) hk
     have h2 : lexNames [Stmt.decl kd ds] = ds.flatMap (·.1.boundNames) := by
       simp [lexNames, lexicalNames_decl hk, Function.comp_def]
     rw [hn, ← h2, h1]

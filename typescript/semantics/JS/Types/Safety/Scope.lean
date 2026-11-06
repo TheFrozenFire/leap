@@ -51,14 +51,13 @@ theorem scopeNames_perm : ∀ {body : List Stmt}, Stmt.listInFragment body = tru
     have h₁ := h.1
     cases st with
     | decl kind ds =>
-      cases kind
-      all_goals first
-        | (simp only [Stmt.inFragment] at h₁
-           simp only [lexicalNames, scopeNames, functionDecls, names_ident h₁, List.flatMap_cons,
-             List.flatMap_nil, List.append_nil, List.filterMap_cons, List.filterMap_nil, List.nil_append,
-             List.append_assoc]
-           exact ih.append_left _)
-        | simp [Stmt.inFragment] at h₁
+      cases kind with
+      | var => simp [Stmt.inFragment] at h₁
+      | _ =>
+        simp only [lexicalNames, scopeNames, functionDecls, names_ident ds, List.flatMap_cons,
+          List.flatMap_nil, List.append_nil, List.filterMap_cons, List.filterMap_nil, List.nil_append,
+          List.append_assoc]
+        exact ih.append_left _
     | funDecl x f =>
       simp only [lexicalNames, scopeNames, functionDecls, List.flatMap_cons, List.flatMap_nil,
         List.append_nil, List.filterMap_cons, List.filterMap_nil, List.nil_append, List.map_cons,
