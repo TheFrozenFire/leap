@@ -168,10 +168,6 @@ def toPropertyKey (call : CallFn) (v : Value) : M JSString := do
   let p ← toPrimitive call v .string
   pure (primitiveToString p)
 
-/-- ToIntegerOrInfinity (§7.1.5), on a Number. -/
-def Number.toIntegerOrInfinity (n : Number) : Number :=
-  if n.isNaN || n.isZero then .posZero else n.trunc
-
 /-- IsStrictlyEqual (§7.2.16). -/
 def isStrictlyEqual : Value → Value → Bool
   | .number x, .number y => Number.equal x y
