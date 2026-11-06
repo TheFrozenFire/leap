@@ -63,9 +63,9 @@ theorem FlowOK.typeOf_lookup {x : String} {t : Ty} (h : FlowOK W s env Γ σ Φ)
 
 /-- An index expression evaluates without effects to a natural Number it denotes, or throws in
 the temporal dead zone. -/
-theorem index_out (ih : ExprSafe k) {i : Expr} {I : Idx} {si : Ty} {ti fi : Fl} {α : Type}
+theorem index_out {P : Expr → Prop} (ih : ExprSafe P k) {i : Expr} {I : Idx} {si : Ty} {ti fi : Fl} {α : Type}
     {R : StoreTy → α → State → Prop} {sm : Summary} {d : Value → M α}
-    (hI : idxOf? i = some I) (hd : HasType Γ (some Φ) i si ti fi) (hsub : sub si .nat = true)
+    (hPi : P i) (hI : idxOf? i = some I) (hd : HasType Γ (some Φ) i si ti fi) (hsub : sub si .nat = true)
     (ht : Typed W s env Γ σ Φ)
     (hcont : ∀ iv (n : Nat), Number.isNatValued iv = true → iv.toRat? = some (n : Rat) →
       IdxValue s env I n → Out W s env sm [] R (run (d (.number iv)) s)) :
@@ -74,7 +74,7 @@ theorem index_out (ih : ExprSafe k) {i : Expr} {I : Idx} {si : Ty} {ti fi : Fl} 
       ∃ iv, v = .number iv ∧ Number.isNatValued iv = true := by
     have hc : Γ.Covers i.summary := by
       cases i <;> simp [idxOf?] at hI <;> intro y hy <;> simp [Expr.summary] at hy
-    have ho := ih hd hc ht
+    have ho := ih hPi hd hc ht
     rw [hr] at ho
     obtain ⟨W', _, _, hty, _⟩ := ho
     exact hty.nat_of_sub hsub
@@ -142,15 +142,15 @@ theorem length_out {a : String} {e : Ty} {ro : Bool} {α : Type} {R : StoreTy �
           run_propertyValue_data]
         exact hcont l b loc len true hb hv hkind hlen hty
 
-theorem safe_boundLt (ih : ExprSafe k) {i : Expr} {I : Idx} {si : Ty} {ti fi : Fl} {a : String}
-    {e : Ty} {ro : Bool} (hI : idxOf? i = some I) (hd : HasType Γ (some Φ) i si ti fi)
+theorem safe_boundLt {P : Expr → Prop} (ih : ExprSafe P k) {i : Expr} {I : Idx} {si : Ty} {ti fi : Fl} {a : String}
+    {e : Ty} {ro : Bool} (hPi : P i) (hI : idxOf? i = some I) (hd : HasType Γ (some Φ) i si ti fi)
     (hsub : sub si .nat = true) (hτ : Φ.typeOf Γ a = some (.array e ro))
     (ht : Typed W s env Γ σ Φ) :
     Out W s env (Expr.binary .lt i (.member (.ident a) "length")).summary []
       (ExprR env Γ σ .boolean (some (Φ.addBound I a)) (some Φ))
       (run (evalExpr (k + 1) env (.binary .lt i (.member (.ident a) "length"))) s) := by
   rw [Operators.evalExpr_binary (by simp) (by simp)]
-  refine index_out ih hI hd hsub ht fun iv n hnat hn hidx => ?_
+  refine index_out ih hPi hI hd hsub ht fun iv n hnat hn hidx => ?_
   refine length_out hτ ht fun la ba loc len w hb hv hkind hlen hty => ?_
   have hlt := Number.lessThan_of_rat (y := .ofNat len) hn (array_length_toRat hlen)
   refine ⟨W, Step.refl ht.store env _ [], trivial, by rw [Ty.subst_boolean]; exact ⟨_, rfl⟩, ?_⟩
@@ -191,8 +191,8 @@ theorem idx_scope {i : Expr} {I : Idx} {si : Ty} {ti fi : Fl} (hI : idxOf? i = s
     cases hy
   | _ => simp [idxOf?] at hI
 
-theorem safe_boundGt (ih : ExprSafe k) {i : Expr} {I : Idx} {si : Ty} {ti fi : Fl} {a : String}
-    {e : Ty} {ro : Bool} (hI : idxOf? i = some I) (hd : HasType Γ (some Φ) i si ti fi)
+theorem safe_boundGt {P : Expr → Prop} (ih : ExprSafe P k) {i : Expr} {I : Idx} {si : Ty} {ti fi : Fl} {a : String}
+    {e : Ty} {ro : Bool} (hPi : P i) (hI : idxOf? i = some I) (hd : HasType Γ (some Φ) i si ti fi)
     (hsub : sub si .nat = true) (hτ : Φ.typeOf Γ a = some (.array e ro))
     (ht : Typed W s env Γ σ Φ) :
     Out W s env (Expr.binary .gt (.member (.ident a) "length") i).summary []
@@ -200,7 +200,7 @@ theorem safe_boundGt (ih : ExprSafe k) {i : Expr} {I : Idx} {si : Ty} {ti fi : F
       (run (evalExpr (k + 1) env (.binary .gt (.member (.ident a) "length") i)) s) := by
   rw [Operators.evalExpr_binary (by simp) (by simp)]
   refine length_out hτ ht fun la ba loc len w hb hv hkind hlen hty => ?_
-  refine index_out ih hI hd hsub ht fun iv n hnat hn hidx => ?_
+  refine index_out ih hPi hI hd hsub ht fun iv n hnat hn hidx => ?_
   have hlt := Number.lessThan_of_rat (y := .ofNat len) hn (array_length_toRat hlen)
   refine ⟨W, Step.refl ht.store env _ [], trivial, by rw [Ty.subst_boolean]; exact ⟨_, rfl⟩, ?_⟩
   have hf : EnvMatches W s env Γ σ (some Φ) := ht.flow

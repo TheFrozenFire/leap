@@ -93,7 +93,7 @@ parameter types are safe. -/
 def ModuleSafety : Prop :=
   ∀ m sig, HasModule m sig → ∀ k, ModuleOutcome m sig ((evalModule k m).run initialState)
 
-/-! ## Proved lemmas -/
+/-! ## Basic facts -/
 
 /-- Unreachable program points match no environment, so derivations from `dead` hold
 vacuously. -/
@@ -116,53 +116,5 @@ theorem ValueHasType.ofNumber {W : StoreTy} {n : Number} {l : Lit} (h : Lit.ofNu
     · simp only [hz, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
       subst h
       exact ⟨n, rfl, Number.equal_self hn'⟩
-
-/-- Literals are safe: they evaluate without effects to values of their literal types. -/
-theorem num_safety {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow} {Φx : Flow}
-    {n : Number} {l : Lit} (hl : Lit.ofNumber? n = some l) (hs : StoreOK W s)
-    (he : EnvMatches W s env Γ σ (some Φ)) (k : Nat) :
-    ExprOutcome W env Γ σ (.lit l) (some Φ) (some Φ) Φx ((evalExpr k env (.num n)).run s) := by
-  cases k with
-  | zero => exact trivial
-  | succ k =>
-    simp only [evalExpr]
-    refine ⟨W, .refl W, hs, ?_, by split <;> exact he⟩
-    simpa [Ty.subst] using ValueHasType.ofNumber hl
-
-theorem str_safety {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow} {Φx : Flow}
-    {str : JSString} (hs : StoreOK W s) (he : EnvMatches W s env Γ σ (some Φ)) (k : Nat) :
-    ExprOutcome W env Γ σ (.lit (.str str)) (some Φ) (some Φ) Φx ((evalExpr k env (.str str)).run s) := by
-  cases k with
-  | zero => exact trivial
-  | succ k =>
-    simp only [evalExpr]
-    exact ⟨W, .refl W, hs, by simp [Ty.subst, ValueHasType], by split <;> exact he⟩
-
-theorem bool_safety {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow} {Φx : Flow}
-    {b : Bool} (hs : StoreOK W s) (he : EnvMatches W s env Γ σ (some Φ)) (k : Nat) :
-    ExprOutcome W env Γ σ (.lit (.bool b)) (some Φ) (some Φ) Φx ((evalExpr k env (.bool b)).run s) := by
-  cases k with
-  | zero => exact trivial
-  | succ k =>
-    simp only [evalExpr]
-    exact ⟨W, .refl W, hs, by simp [Ty.subst, ValueHasType], by split <;> exact he⟩
-
-theorem null_safety {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow} {Φx : Flow}
-    (hs : StoreOK W s) (he : EnvMatches W s env Γ σ (some Φ)) (k : Nat) :
-    ExprOutcome W env Γ σ .null (some Φ) (some Φ) Φx ((evalExpr k env .null).run s) := by
-  cases k with
-  | zero => exact trivial
-  | succ k =>
-    simp only [evalExpr]
-    exact ⟨W, .refl W, hs, by simp [Ty.subst, ValueHasType], by split <;> exact he⟩
-
-theorem undefined_safety {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow} {Φx : Flow}
-    (hs : StoreOK W s) (he : EnvMatches W s env Γ σ (some Φ)) (k : Nat) :
-    ExprOutcome W env Γ σ .undefined (some Φ) (some Φ) Φx ((evalExpr k env .undefined).run s) := by
-  cases k with
-  | zero => exact trivial
-  | succ k =>
-    simp only [evalExpr]
-    exact ⟨W, .refl W, hs, by simp [Ty.subst, ValueHasType], by split <;> exact he⟩
 
 end JS.Types

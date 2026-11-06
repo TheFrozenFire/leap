@@ -290,14 +290,15 @@ theorem readField_out {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {W : Store
       typed _ ((hr.fieldRead ho).1 v' w e c rfl), by split <;> exact hval⟩
 
 theorem safe_member {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreTy}
-    {s : State} {env : EnvLoc} (ih : ExprSafe k) {o : Expr} {name : String} {so τ : Ty} {t f : Fl}
+    {s : State} {env : EnvLoc} {P : Expr → Prop} (ih : ExprSafe P k) {o : Expr} {name : String}
+    {so τ : Ty} {t f : Fl} (hPo : P o)
     (hd : HasType Γ (some Φ) o so t f) (hm : memberTy so name = some τ)
     (hc : Γ.Covers (Expr.member o name).summary) (ht : Typed W s env Γ σ Φ) :
     Out W s env (Expr.member o name).summary [] (ExprR env Γ σ τ (Fl.val t f) (Fl.val t f))
       (run (evalExpr (k + 1) env (.member o name)) s) := by
   simp only [evalExpr]
   simp only [Expr.summary] at hc ⊢
-  refine Out.bind_into (sm₂ := {}) ht.store ht.env (ih hd hc ht)
+  refine Out.bind_into (sm₂ := {}) ht.store ht.env (ih hPo hd hc ht)
     (fun W₁ v s₁ hst ⟨hvv, hv, hf⟩ => ?_) (by simp) (by simp)
   have hs₁ := hst.ok
   have hval := hf.val hs₁

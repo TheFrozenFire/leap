@@ -156,7 +156,8 @@ theorem binopTy_ne {op : BinaryOp} {s t τ : Ty} (h : binopTy op s t = some τ) 
   constructor <;> rintro rfl <;> simp [binopTy] at h
 
 theorem safe_binary {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreTy}
-    {s : State} {env : EnvLoc} (ih : ExprSafe k) (hnat : NatSucc) {op : BinaryOp} {a b : Expr}
+    {s : State} {env : EnvLoc} {P : Expr → Prop} (ih : ExprSafe P k) (hnat : NatSucc) {op : BinaryOp}
+    {a b : Expr} (hPa : P a) (hPb : P b)
     {sa t τ : Ty} {at' af bt bf : Fl}
     (hda : HasType Γ (some Φ) a sa at' af) (hdb : HasType Γ (Fl.val at' af) b t bt bf)
     (hop : binopTy op sa t = some τ) (hc : Γ.Covers (Expr.binary op a b).summary)
@@ -165,11 +166,11 @@ theorem safe_binary {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} 
       (run (evalExpr (k + 1) env (.binary op a b)) s) := by
   rw [Operators.evalExpr_binary (binopTy_ne hop).1 (binopTy_ne hop).2]
   simp only [Expr.summary] at hc ⊢
-  refine Out.bind_into (sm₂ := b.summary) ht.store ht.env (ih hda hc.left ht)
+  refine Out.bind_into (sm₂ := b.summary) ht.store ht.env (ih hPa hda hc.left ht)
     (fun W₁ x s₁ hst ⟨_, hx, hf⟩ => ?_) (fun _ h => h) (fun h => h)
   obtain ⟨Φ₁, heq, hf₁⟩ := (hf.val hst.ok).some_of
   rw [heq] at hdb
-  refine Out.bind_into (sm₂ := {}) hst.ok (ht.next hst hf₁).env (ih hdb hc.right (ht.next hst hf₁))
+  refine Out.bind_into (sm₂ := {}) hst.ok (ht.next hst hf₁).env (ih hPb hdb hc.right (ht.next hst hf₁))
     (fun W₂ y s₂ hst₂ ⟨_, hy, hf₂⟩ => ?_) (by simp) (by simp)
   obtain ⟨v, hr, hv, hvv⟩ := run_binaryOp (call := callFunction k) (st := s₂) hnat hop
     (ValueHasType.mono hst₂.ext _ hx) hy
