@@ -60,7 +60,7 @@ Node returns `undefined` (`u`); Lean throws positive zero (`throw:n:000000000000
 
 ## Node reports a sealed function as frozen
 
-The compact [Node regression](../../programs/fuzz-found/node-sealed-function.js) is:
+The compact [Node regression](../node-deviations/sealed-function.js) is:
 
 ```js
 export function main() {

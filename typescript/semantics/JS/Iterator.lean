@@ -31,14 +31,20 @@ def getIterator (call : CallFn) (obj : Value) : M IteratorRecord := do
   if method matches .undefined then throwError .type "Value is not iterable"
   getIteratorFromMethod call obj method
 
-/-- IteratorStepValue (§7.4.10), with IteratorStep (§7.4.9), IteratorNext (§7.4.6) without a
-value, IteratorComplete (§7.4.7) and IteratorValue (§7.4.8): the next value, or `none` when the
-iterator is done. -/
-def iteratorStepValue (call : CallFn) (r : IteratorRecord) : M (Option Value) := do
+/-- IteratorStep (§7.4.9), with IteratorNext (§7.4.6) without a value and IteratorComplete
+(§7.4.7): the result object, or `none` when the iterator is done. -/
+def iteratorStep (call : CallFn) (r : IteratorRecord) : M (Option Loc) := do
   let .object result ← callValue call r.nextMethod (.object r.iterator) []
     | throwError .type "Iterator result is not an object"
   if toBoolean (← getProp call result (ofString "done")) then return none
-  some <$> getProp call result (ofString "value")
+  pure (some result)
+
+/-- IteratorStepValue (§7.4.10), with IteratorValue (§7.4.8): the next value, or `none` when
+the iterator is done. -/
+def iteratorStepValue (call : CallFn) (r : IteratorRecord) : M (Option Value) := do
+  match ← iteratorStep call r with
+  | some result => some <$> getProp call result (ofString "value")
+  | none => pure none
 
 /-- IteratorClose (§7.4.11) with a completion that is not a throw completion. -/
 def iteratorClose (call : CallFn) (r : IteratorRecord) : M Unit := do
@@ -81,6 +87,13 @@ def stepUnlessDone (call : CallFn) (r : IteratorRecord) (done : Bool) : M (Value
   match ← iteratorStepValue call r with
   | some v => pure (v, false)
   | none => pure (.undefined, true)
+
+/-- An elision of a destructuring pattern (IteratorDestructuringAssignmentEvaluation of
+`Elision`, §13.15.5.5): IteratorStep unless the iterator is done, without reading the result's
+`value`; whether the iterator is done afterwards. -/
+def skipUnlessDone (call : CallFn) (r : IteratorRecord) (done : Bool) : M Bool := do
+  if done then return true
+  pure (← iteratorStep call r).isNone
 
 /-- CreateIteratorResultObject (§7.4.14). -/
 def createIteratorResultObject (value : Value) (done : Bool) : M Value := do

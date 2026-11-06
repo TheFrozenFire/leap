@@ -1219,7 +1219,7 @@ def assignElems : Nat → EnvLoc → List ArrayElem → IteratorRecord → Bool 
     let call := callFunction fuel
     match el with
     | .hole =>
-      let (_, done) ← stepUnlessDone call r done
+      let done ← skipUnlessDone call r done
       assignElems fuel env rest r done
     | .expr e =>
       let (target, dflt) := e.splitDefault
@@ -1296,9 +1296,12 @@ def bindPattern : Nat → EnvLoc → BindMode → Pattern → Value → M Unit
       let r ← getIterator call v
       let mut done := false
       for el in elems do
-        let (x, done') ← stepUnlessDone call r done
-        done := done'
-        if let some q := el then closeUnlessDone call r done (bindPattern fuel env mode q x)
+        match el with
+        | none => done ← skipUnlessDone call r done
+        | some q =>
+          let (x, done') ← stepUnlessDone call r done
+          done := done'
+          closeUnlessDone call r done (bindPattern fuel env mode q x)
       if let some p := rest then
         let vals ← if done then pure [] else iteratorToList fuel call r
         done := true

@@ -14,13 +14,5 @@
     "specification": "u",
     "definition": "JS.assignElems (hole branch), JS.stepUnlessDone",
     "ecma262": "13.15.5.5 Elision : , step 1.a; 7.4.9 IteratorStep, steps 1-6"
-  },
-  {
-    "file": "node-sealed-function.js",
-    "owner": "node",
-    "node": "true",
-    "specification": "false",
-    "definition": "JS.Builtins.Object.testIntegrityLevel (agrees with ECMA-262)",
-    "ecma262": "20.1.2.17 Object.isFrozen, step 2; 7.3.16 TestIntegrityLevel, step 5.b.ii.1; 10.2.5 MakeConstructor, step 6"
   }
 ]
