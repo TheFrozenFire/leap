@@ -669,6 +669,83 @@ theorem lexicalNames_decl {kd : DeclKind} {ds : List (Pattern × Option Expr)} (
     lexicalNames [Stmt.decl kd ds] = (ds.flatMap (·.1.boundNames)).map (·, kd == .let) := by
   rcases hk with rfl | rfl <;> simp [lexicalNames]
 
+/-- Entering the record of a loop's declarations: a new record after `env` with the declared names
+in their temporal dead zone, typed with the declarations. -/
+theorem loop_entry {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
+    {kd : DeclKind} {ds : List (Pattern × Option Expr)} {decls : List (String × VarTy)} {xs : List String}
+    {m : Bool} {α : Type} {rest : EnvLoc → M α}
+    (hk : kd = .let ∨ kd = .const) (hm : m = decide (kd = .let)) (hxs : xs = ds.flatMap (·.1.boundNames))
+    (hbn : xs = decls.map (·.1)) (hmut : decls.all (fun d => d.2.mutable == (kd == .let)) = true)
+    (hfresh : Γ.fresh (decls.map (·.1)) = true) (hwfd : decls.all (Γ.wf ·.2.ty) = true)
+    (ht : Typed W s env Γ σ Φ) :
+    ∃ W₁, run (do
+        let e ← allocEnv { outer := some env }
+        for x in xs do declare e x m none
+        rest e) s = run (rest s.envs.size) (scopeState s { outer := some env } [Stmt.decl kd ds]) ∧
+      Step W s W₁ (scopeState s { outer := some env } [Stmt.decl kd ds]) env {} [] ∧
+      IterRec (scopeState s { outer := some env } [Stmt.decl kd ds]) env s.envs.size (decls.map (·.1)) ∧
+      W₁.envs s.envs.size = some (blockTy σ decls) ∧
+      DeclaredIn (scopeState s { outer := some env } [Stmt.decl kd ds]) s.envs.size (decls.map (·.1)) ∧
+      Typed W₁ (scopeState s { outer := some env } [Stmt.decl kd ds]) s.envs.size (Γ.extend decls) σ
+        (Φ.declare (decls.map (·.1))) := by
+  have hnd : (decls.map (·.1)).Nodup := fresh_nodup hfresh
+  have hlex : ∀ x m, (x, m) ∈ lexicalNames [Stmt.decl kd ds] → ∃ vt, decls.lookup x = some vt ∧ vt.mutable = m := by
+    intro x m hx
+    rw [lexicalNames_decl hk, ← hxs, hbn] at hx
+    obtain ⟨y, hy, he⟩ := List.mem_map.mp hx
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    obtain ⟨⟨y', vt⟩, hm, rfl⟩ := List.mem_map.mp hy
+    refine ⟨vt, nodup_mem_lookup hnd hm, ?_⟩
+    have := List.all_eq_true.mp hmut _ hm
+    simpa using this
+  have hlexn : (lexicalNames [Stmt.decl kd ds]).map (·.1) = decls.map (·.1) := by
+    rw [lexicalNames_decl hk, ← hxs, hbn]; simp [Function.comp_def]
+  have hfdn : functionDecls [Stmt.decl kd ds] = [] := by simp [functionDecls]
+  have hndl : ((lexicalNames [Stmt.decl kd ds]).map (·.1) ++ (functionDecls [Stmt.decl kd ds]).map (·.1)).Nodup := by
+    rw [hlexn, hfdn]; simpa using hnd
+  let r₀ : EnvRec := { outer := some env }
+  obtain ⟨e₀, he₀⟩ := ht.env
+  have hwf₀ : Logic.EnvWF s s.envs.size r₀ :=
+    ⟨fun o ho => by cases ho; exact Logic.lt_of_env? he₀, fun _ h => by simp [r₀] at h, fun _ h => by cases h⟩
+  have hthis : ∃ v, ThisIs (s.pushEnv (scopeRec r₀ s.objs.size [Stmt.decl kd ds])) s.envs.size v ∧
+      ValueHasType W v (Γ.this.subst σ) := by
+    obtain ⟨v, hv, hvt⟩ := ht.flow.this
+    exact ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv), hvt⟩
+  obtain ⟨hen, hflow⟩ := scope_entry (r₀ := r₀) (body := [Stmt.decl kd ds]) (decls := decls)
+    (Ψ := Φ.declare (decls.map (·.1))) ht.store ht.library ht.env rfl rfl hwf₀ ht.tvars ht.closed
+    (ht.wf.extend hwfd (fresh_arguments hfresh)) hfresh hlex
+    (fun x vt hx => .inl (by rw [hlexn]; exact List.mem_map.mpr ⟨(x, vt), lookup_mem hx, rfl⟩))
+    (fun p hp => by rw [hfdn] at hp; cases hp) hndl (fun p hp => by rw [hfdn] at hp; cases hp)
+    (fun p hp => by rw [hfdn] at hp; cases hp) hwfd ht.flow.vars ht.flow.scope ht.flow.types ht.flow.bounds
+    hthis rfl rfl
+  let rd : EnvRec := { r₀ with vars := r₀.vars ++ declared (xs.map (·, m)) }
+  have hstate : ({ s.pushEnv r₀ with envs := (s.pushEnv r₀).envs.set! s.envs.size rd } : State) =
+      scopeState s r₀ [Stmt.decl kd ds] := by
+    subst hxs hm
+    rcases hk with rfl | rfl <;>
+      simp [rd, scopeState, scopeRec, r₀, lexicalNames, functionDecls, fnObjs, Logic.functionBindings,
+        Logic.push_setIfInBounds]
+  have hir : IterRec (scopeState s r₀ [Stmt.decl kd ds]) env s.envs.size (decls.map (·.1)) := by
+    refine ⟨_, scopeState_env?_new, rfl, rfl, rfl, fun x => ⟨fun h => ?_, fun hx => ?_⟩⟩
+    · by_cases hx : x ∈ decls.map (·.1)
+      · exact hx
+      · rw [scopeRec_none (by rw [hlexn]; exact hx) (by rw [hfdn]; simp)] at h; cases h
+    · rw [← hlexn] at hx
+      obtain ⟨⟨y, m⟩, hm, rfl⟩ := List.mem_map.mp hx
+      rw [scopeRec_lexical (hnd := hndl) hm]; rfl
+  have hWe : ((W.withEnv s.envs.size (blockTy σ decls) (blockShared Γ decls)).withFns σ decls s.objs.size
+      (functionDecls [Stmt.decl kd ds])).envs s.envs.size = some (blockTy σ decls) := by
+    rw [(withFns_envs _ _ _).1]; simp [StoreTy.withEnv]
+  have hdecl : DeclaredIn (scopeState s r₀ [Stmt.decl kd ds]) s.envs.size (decls.map (·.1)) := by
+    obtain ⟨r, hr, _, _, _, hk'⟩ := hir
+    exact ⟨r, hr, fun x hx => (hk' x).mpr hx⟩
+  refine ⟨_, ?_, hen, hir, hWe, hdecl, ⟨ht.tvars, hen.ok, ht.library.step hen, hflow, ht.closed,
+    hen.closures ht.closures, ht.wf.extend hwfd (fresh_arguments hfresh)⟩⟩
+  rw [run_bind, Logic.run_allocEnv]
+  dsimp only
+  rw [run_bind, run_declare_names _ _ _ pushEnv_env?_new (fun x _ => rfl) (hbn ▸ hnd), hstate]
+
 /-- `for` loops with `let` or `const` declarations of the fragment are safe with fuel `k + 1`. -/
 theorem safe_forDeclStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
     (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
@@ -699,68 +776,14 @@ theorem safe_forDeclStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
       simp [lexNames, lexicalNames_decl hk, Function.comp_def]
     rw [hn, ← h2, h1]
     simp [lexNames, lexicalNames]
-  have hlex : ∀ x m, (x, m) ∈ lexicalNames [Stmt.decl kd ds] → ∃ vt, decls.lookup x = some vt ∧ vt.mutable = m := by
-    intro x m hx
-    rw [lexicalNames_decl hk, hbn] at hx
-    obtain ⟨y, hy, he⟩ := List.mem_map.mp hx
-    simp only [Prod.mk.injEq] at he
-    obtain ⟨rfl, rfl⟩ := he
-    obtain ⟨⟨y', vt⟩, hm, rfl⟩ := List.mem_map.mp hy
-    refine ⟨vt, nodup_mem_lookup hnd hm, ?_⟩
-    have := List.all_eq_true.mp hmut _ hm
-    simpa using this
-  have hlexn : (lexicalNames [Stmt.decl kd ds]).map (·.1) = decls.map (·.1) := by
-    rw [lexicalNames_decl hk, ← hbn]; simp [Function.comp_def]
-  have hfdn : functionDecls [Stmt.decl kd ds] = [] := by simp [functionDecls]
-  have hndl : ((lexicalNames [Stmt.decl kd ds]).map (·.1) ++ (functionDecls [Stmt.decl kd ds]).map (·.1)).Nodup := by
-    rw [hlexn, hfdn]; simpa using hnd
-  -- the loop's record
-  let r₀ : EnvRec := { outer := some env }
-  obtain ⟨e₀, he₀⟩ := ht.env
-  have hwf₀ : Logic.EnvWF s s.envs.size r₀ :=
-    ⟨fun o ho => by cases ho; exact Logic.lt_of_env? he₀, fun _ h => by simp [r₀] at h, fun _ h => by cases h⟩
-  have hthis : ∃ v, ThisIs (s.pushEnv (scopeRec r₀ s.objs.size [Stmt.decl kd ds])) s.envs.size v ∧
-      ValueHasType W v (Γ.this.subst σ) := by
-    obtain ⟨v, hv, hvt⟩ := ht.flow.this
-    exact ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv), hvt⟩
-  obtain ⟨hen, hflow⟩ := scope_entry (r₀ := r₀) (body := [Stmt.decl kd ds]) (decls := decls)
-    (Ψ := Φ.declare (declNames ds)) ht.store ht.library ht.env rfl rfl hwf₀ ht.tvars ht.closed
-    (ht.wf.extend hwfd (fresh_arguments hfresh)) hfresh hlex
-    (fun x vt hx => .inl (by rw [hlexn]; exact List.mem_map.mpr ⟨(x, vt), lookup_mem hx, rfl⟩))
-    (fun p hp => by rw [hfdn] at hp; cases hp) hndl (fun p hp => by rw [hfdn] at hp; cases hp)
-    (fun p hp => by rw [hfdn] at hp; cases hp) hwfd ht.flow.vars ht.flow.scope ht.flow.types ht.flow.bounds
-    hthis rfl rfl
-  let rd : EnvRec := { r₀ with vars := r₀.vars ++ declared ((ds.flatMap (·.1.boundNames)).map (·, decide (kd = .let))) }
-  have hstate : ({ s.pushEnv r₀ with envs := (s.pushEnv r₀).envs.set! s.envs.size rd } : State) =
-      scopeState s r₀ [Stmt.decl kd ds] := by
-    rcases hk with rfl | rfl <;>
-      simp [rd, scopeState, scopeRec, r₀, lexicalNames, functionDecls, fnObjs, Logic.functionBindings,
-        Logic.push_setIfInBounds]
-  have hir : IterRec (scopeState s r₀ [Stmt.decl kd ds]) env s.envs.size (decls.map (·.1)) := by
-    refine ⟨_, scopeState_env?_new, rfl, rfl, rfl, fun x => ⟨fun h => ?_, fun hx => ?_⟩⟩
-    · by_cases hx : x ∈ decls.map (·.1)
-      · exact hx
-      · rw [scopeRec_none (by rw [hlexn]; exact hx) (by rw [hfdn]; simp)] at h; cases h
-    · rw [← hlexn] at hx
-      obtain ⟨⟨y, m⟩, hm, rfl⟩ := List.mem_map.mp hx
-      rw [scopeRec_lexical (hnd := hndl) hm]; rfl
-  have hWe : ((W.withEnv s.envs.size (blockTy σ decls) (blockShared Γ decls)).withFns σ decls s.objs.size
-      (functionDecls [Stmt.decl kd ds])).envs s.envs.size = some (blockTy σ decls) := by
-    rw [(withFns_envs _ _ _).1]; simp [StoreTy.withEnv]
-  have hdecl : DeclaredIn (scopeState s r₀ [Stmt.decl kd ds]) s.envs.size (declNames ds) := by
-    refine ⟨_, scopeState_env?_new, fun x hx => ?_⟩
-    rw [← hn] at hx
-    obtain ⟨r, hr, _, _, _, hk'⟩ := hir
-    rw [scopeState_env?_new] at hr; cases hr; exact (hk' x).mpr hx
-  have ht₁ : Typed _ (scopeState s r₀ [Stmt.decl kd ds]) s.envs.size (Γ.extend decls) σ (Φ.declare (declNames ds)) :=
-    ⟨ht.tvars, hen.ok, ht.library.step hen, hflow, ht.closed, hen.closures ht.closures,
-      ht.wf.extend hwfd (fresh_arguments hfresh)⟩
+  obtain ⟨W₁, hrun, hen, hir, hWe, hdecl, ht₁⟩ := loop_entry (Φ := Φ) (m := decide (kd = .let))
+    (rest := fun e => evalDecls k e kd ds >>= fun _ =>
+      evalFor k e L (if kd = .let then ds.flatMap (·.1.boundNames) else []) test update body)
+    hk rfl rfl hbn hmut hfresh hwfd ht
+  rw [hn] at hdecl ht₁
   have hkv : kd ≠ .var := by rcases hk with rfl | rfl <;> simp
   have hdfo : ∀ d ∈ ds, DeclFO d := declsInFragment_declFO hfod
-  rw [evalLabeled_forDecl hk, run_bind, Logic.run_allocEnv]
-  dsimp only
-  rw [run_bind, run_declare_names _ _ _ pushEnv_env?_new (fun x _ => rfl) (hbn ▸ hnd), hstate]
-  dsimp only
+  rw [evalLabeled_forDecl hk, hrun]
   have hdecls := Out.scope ht.store ht.env hen scopeState_env?_new rfl
     (Step.refl hen.ok _ {} (declNames ds)) (safe_decls ihe hkv (n := k) (Nat.le_succ k) hdfo hds hcd hdecl ht₁)
   refine Out.bindFrom (hdecls.mono (sm' := S) (fun x hx => hdS.1 x (by simpa using hx))
