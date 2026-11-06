@@ -31,9 +31,11 @@ struct ElimState {
 type NextArg = Result<Option<Arg>, ()>;
 
 impl Elab {
+    /// Lean's `shouldElabAsElim`: recursors, `casesOn`/`recOn`/`brecOn`, and `@[elab_as_elim]` functions.
     fn should_elab_as_elim(&mut self, c: Name) -> bool {
         matches!(self.m.find(c).map(|ci| &ci.kind), Some(Kind::Rec { .. }))
-            || self.m.info.aux_recursors.contains(&c)
+            || (self.m.info.aux_recursors.contains(&c)
+                && matches!(self.m.st.names.last_str(c), Some("casesOn" | "recOn" | "brecOn")))
             || self.m.info.elab_as_elim.contains(&c)
     }
 
