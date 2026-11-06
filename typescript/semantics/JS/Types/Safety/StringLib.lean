@@ -21,7 +21,7 @@ variable {W : StoreTy} {s : State}
 changes nothing and returns a primitive of its result type satisfies its contract. -/
 theorem builtinOK_pure {name : String} {recv res : Ty} {ps : List Ty} {f : CallFn → Value → List Value → M Value}
     (hb : findBuiltin name = some { name := name, call := fun _ => f })
-    (hrun : ∀ (W : StoreTy) (s : State) (call : CallFn) (thisV : Value) (args : List Value),
+    (hrun : ∀ (W : StoreTy) (s : State) (call : CallFn) (thisV : Value) (args : List Value), StoreOK W s →
       ValueHasType W thisV recv → ArgsHaveTypes W args ps none →
       ∃ v, run (f call thisV args) s = (.ok v, s) ∧ ValueHasType W v res ∧ v.Valid s) :
     BuiltinOK name (.fn [] recv ps none res) := by
@@ -37,7 +37,7 @@ theorem builtinOK_pure {name : String} {recv res : Ty} {ps : List Ty} {f : CallF
     show CallOutcome W s res (run (callFunction (k + 1) (.object l) thisV args) s) ∧
       KeepsClosures s (run (callFunction (k + 1) (.object l) thisV args) s)
     rw [run_callFunction_builtin ho hk hb]
-    obtain ⟨v, hv, hvt, hvv⟩ := hrun W s (callFunction k) thisV args hthis (by simpa using hargs)
+    obtain ⟨v, hv, hvt, hvv⟩ := hrun W s (callFunction k) thisV args hs hthis (by simpa using hargs)
     rw [hv]
     exact CallOutcome.unchanged hs hvt hvv
 
@@ -93,7 +93,7 @@ theorem findBuiltin_search {m : String}
 theorem builtinOK_stringSection (slice : Bool) :
     BuiltinOK ("String.prototype." ++ if slice then "slice" else "substring")
       (.fn [] .string [optNumber, optNumber] none .string) := by
-  refine builtinOK_pure (findBuiltin_stringSection slice) fun W s call thisV args hthis hargs => ?_
+  refine builtinOK_pure (findBuiltin_stringSection slice) fun W s call thisV args _ hthis hargs => ?_
   obtain ⟨x, rfl⟩ := hthis
   obtain ⟨ha, hb⟩ := args_two hargs
   obtain ⟨n₀, h₀⟩ := run_toNumber_opt (s := s) (call := call) ha
@@ -105,7 +105,7 @@ theorem builtinOK_stringSection (slice : Bool) :
 /-- `charCodeAt` of strings. -/
 theorem builtinOK_charCodeAt :
     BuiltinOK "String.prototype.charCodeAt" (.fn [] .string [optNumber] none .number) := by
-  refine builtinOK_pure findBuiltin_charCodeAt fun W s call thisV args hthis hargs => ?_
+  refine builtinOK_pure findBuiltin_charCodeAt fun W s call thisV args _ hthis hargs => ?_
   obtain ⟨x, rfl⟩ := hthis
   obtain ⟨n₀, h₀⟩ := run_toNumber_opt (s := s) (call := call) (args_one hargs)
   simp only [Builtins.String.character, run_bind, run_receiver_string, h₀]
@@ -115,7 +115,7 @@ theorem builtinOK_charCodeAt :
 theorem builtinOK_search {m : String} (h : m ∈ ["indexOf", "lastIndexOf", "includes", "startsWith", "endsWith"])
     {res : Ty} (hres : res = if m ∈ ["indexOf", "lastIndexOf"] then .number else .boolean) :
     BuiltinOK ("String.prototype." ++ m) (.fn [] .string [.string, optNumber] none res) := by
-  refine builtinOK_pure (findBuiltin_search h) fun W s call thisV args hthis hargs => ?_
+  refine builtinOK_pure (findBuiltin_search h) fun W s call thisV args _ hthis hargs => ?_
   obtain ⟨x, rfl⟩ := hthis
   obtain ⟨ha, hb⟩ := args_two hargs
   obtain ⟨y, hy⟩ := ha
