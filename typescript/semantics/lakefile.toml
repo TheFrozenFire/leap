@@ -1,0 +1,5 @@
+name = "js-semantics"
+defaultTargets = ["JS"]
+
+[[lean_lib]]
+name = "JS"
