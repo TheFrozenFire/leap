@@ -29,7 +29,7 @@ def clamp (n : JS.Number) (lo hi : Int) : Int :=
 
 /-- RelativeIndex for slice (§22.1.3.22). -/
 def relative (n : JS.Number) (len : Nat) : Nat :=
-  if n.isNegative then (max 0 (Int.ofNat len + clamp n (-(Int.ofNat len)) 0)).toNat
+  if n.isNegative && !n.isZero then (max 0 (Int.ofNat len + clamp n (-(Int.ofNat len)) 0)).toNat
   else (clamp n 0 len).toNat
 
 def matchesAt (s needle : JSString) (i : Nat) : Bool :=
@@ -116,9 +116,8 @@ def stringSection (slice : Bool) (call : CallFn) (this : Value) (args : List Val
 /-- TrimString (§22.1.3.32.1) with the ECMA whitespace set. -/
 def trim (start finish : Bool) (call : CallFn) (this : Value) (_args : List Value) : M Value := do
   let s ← receiver call this
-  let units := if start then s.units.dropWhile Global.whitespace else s.units
-  let units := if finish then (units.reverse.dropWhile Global.whitespace).reverse else units
-  return .string ⟨units⟩
+  let s := if start then s.trimStart else s
+  return .string (if finish then s.trimEnd else s)
 
 /-- StringPaddingBuiltinsImpl and StringPad (§22.1.3.17.1–2), including conversion order and empty filler. -/
 def pad (start : Bool) (call : CallFn) (this : Value) (args : List Value) : M Value := do
@@ -137,7 +136,7 @@ def pad (start : Bool) (call : CallFn) (this : Value) (args : List Value) : M Va
 def stringRepeat (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let s ← receiver call this
   let n := (← toNumber call (arg args 0)).toIntegerOrInfinity
-  if n.isNegative || !n.isFinite then throwError .range "Invalid count value"
+  if (n.isNegative && !n.isZero) || !n.isFinite then throwError .range "Invalid count value"
   if s.length = 0 then return .string s
   let count := (integer n).toNat
   if count * s.length > 1000000 then throw .outOfFuel
