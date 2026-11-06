@@ -107,7 +107,8 @@ theorem Step.enter {decls : List (String × VarTy)} (hs : StoreOK W s) (henv : �
     · have hx : x ∈ decls.map (·.1) := by
         rw [← blockTy_names σ]; exact List.mem_map_of_mem (f := (·.1)) hm
       obtain ⟨vt, hvt⟩ := Option.isSome_iff_exists.mp (lookup_isSome_of_mem hx)
-      exact ⟨{ value := none, mutable := vt.mutable }, by simp only [blockRec, lookup_declared, hvt, Option.map_some], rfl⟩
+      exact ⟨{ value := none, mutable := vt.mutable }, by simp only [blockRec, lookup_declared, hvt, Option.map_some],
+        fun v h => by cases h⟩
     · obtain ⟨e, he⟩ := henv
       refine ⟨fun o ho => ?_, fun xb hxb v hv => ?_, fun b hb => ?_⟩
       · cases ho; simpa using Logic.lt_of_env? he

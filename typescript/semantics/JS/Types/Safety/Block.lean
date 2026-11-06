@@ -215,7 +215,7 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
 
 theorem StoreOK.pushEnv {bs : List (String × Ty)} {sh : List String} (hs : StoreOK W s)
     (hnd : (bs.map (·.1)).Nodup)
-    (hb : ∀ x t, (x, t) ∈ bs → ∃ b, r.vars.lookup x = some b ∧ b.value = none)
+    (hb : ∀ x t, (x, t) ∈ bs → ∃ b, r.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t)
     (hwf : Logic.EnvWF s s.envs.size r) :
     StoreOK (W.withEnv s.envs.size bs sh) (s.pushEnv r) := by
   have hw := hs.withEnv_ext (s := s) bs sh
@@ -229,7 +229,7 @@ theorem StoreOK.pushEnv {bs : List (String × Ty)} {sh : List String} (hs : Stor
       cases hw'
       refine ⟨hnd, r, pushEnv_env?_new, fun x t hm => ?_⟩
       obtain ⟨b, hbx, hv⟩ := hb x t hm
-      exact ⟨b, hbx, fun v h => by rw [hv] at h; cases h⟩
+      exact ⟨b, hbx, fun v h => ValueHasType.mono hw _ (hv v h)⟩
     · obtain ⟨hnd', e, he, hvars⟩ := hs.envs l bs' hw'
       refine ⟨hnd', e, by rw [pushEnv_env?_old (Logic.lt_of_env? he)]; exact he, fun x t hm => ?_⟩
       obtain ⟨b, hbx, hv⟩ := hvars x t hm
