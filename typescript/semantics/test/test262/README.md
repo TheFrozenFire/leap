@@ -28,3 +28,5 @@ Twelve persistent frontend workers process tests in parallel. Each test has a 20
 `report/summary.md` contains recursive counts for every test directory and the failure/exclusion list. `summary.json` also records settings, early-error audit counts, feature exclusions, and rejection/abort reasons. `failures.json` retains raw and readable outcomes for fidelity failures, module incompatibilities, resource limits, and missed early negatives. `results.ndjson` records every test, including skipped tests and individual rejection reasons; it is generated locally and ignored by git. Exit status is nonzero for fidelity failures, resource limits, or accepted early negatives.
 
 The root-cause analysis and executable minimal examples are in `report/triage.md` and `repros/`. Run `node reproduce.mjs` after building to compare the reproductions with Node and Lean.
+
+The [class frontend comparison](report/classes-frontend.md) records the baseline counts, expanded feature selection and fidelity/resource-limit analysis for the class, optional-chain and destructuring-assignment frontend.
