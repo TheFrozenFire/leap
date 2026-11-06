@@ -268,7 +268,7 @@ impl Elab {
             };
         }
         if k == kk.infer_instance_as {
-            let ty = self.elab_type(&stx.arg(2))?;
+            let ty = self.elab_type(&stx.arg(stx.nargs() - 1))?;
             let i = self.mk_inst_mvar(ty)?;
             self.synthesize(Postpone::Yes)?;
             return Ok(self.m.instantiate_mvars(i));
@@ -277,7 +277,13 @@ impl Elab {
             return self.elab_term(&stx.arg(1), expected, true, false);
         }
         if k == kk.by_tactic {
-            return err("tactic blocks are not supported");
+            return self.elab_by(stx, expected);
+        }
+        if k == kk.match_ {
+            return self.elab_match(stx, expected);
+        }
+        if k == kk.fast_instance {
+            return self.elab_term(&stx.arg(1), expected, true, true);
         }
         err(format!("unsupported syntax {}", self.m.st.names.display(k)))
     }
@@ -605,30 +611,24 @@ impl Elab {
         r
     }
 
-    /// `{x | p}`, `{x : α | p}`, `{x ∈ s | p}` as `setOf`.
-    fn elab_set_builder(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let b = stx.arg(1);
-        if b.kind() != self.k.ext_binder {
-            return err("unsupported set-builder binder");
+    /// Mathlib's `KnownToBeFinsetNotSet`: `Some(true)` for `Finset _`, `None`
+    /// (give up) for `Set _`, `Some(false)` otherwise.
+    fn known_finset(&mut self, expected: Option<Expr>) -> Option<bool> {
+        let Some(et) = expected else { return Some(false) };
+        let et = self.m.instantiate_mvars(et);
+        let h = self.m.st.head_const(et);
+        let nargs = self.m.st.app_nargs(et);
+        let (fs, set) = (self.n("Finset"), self.n("Set"));
+        if h == Some(fs) && nargs == 1 {
+            Some(true)
+        } else if h == Some(set) && nargs == 1 {
+            None
+        } else {
+            Some(false)
         }
-        let id = b.arg(0).arg(0);
-        let rest = b.arg(1);
-        let mut body = stx.arg(3);
-        let mut ty: Option<Syntax> = None;
-        if rest.nargs() > 0 {
-            let r = rest.arg(0);
-            if r.kind() == self.k.group && r.arg(0).atom_val() == Some(":") {
-                ty = Some(r.arg(1));
-            } else if r.kind() == self.k.binder_pred_mem {
-                // `x ∈ s ∧ p`.
-                let mem = self.n("Membership.mem");
-                let and = self.n("And");
-                let lhs = Syntax::node(self.k.binrel, vec![Syntax::atom("binrel%"), Syntax::ident(mem), id.clone(), r.arg(1)]);
-                body = Syntax::node(self.k.app, vec![Syntax::ident(and), Syntax::node(self.k.null, vec![lhs, body])]);
-            } else {
-                return err("unsupported set-builder binder");
-            }
-        }
+    }
+
+    fn mk_fun_syntax(&mut self, id: Syntax, ty: Option<Syntax>, body: Syntax) -> Syntax {
         let binder = match ty {
             Some(t) => Syntax::node(
                 self.k.explicit_binder,
@@ -642,19 +642,81 @@ impl Elab {
             ),
             None => id,
         };
-        let fun = Syntax::node(
+        Syntax::node(
             self.k.fun_,
             vec![
                 Syntax::atom("fun"),
-                Syntax::node(
-                    self.k.basic_fun,
-                    vec![Syntax::node(self.k.null, vec![binder]), Syntax::node(self.k.null, vec![]), Syntax::atom("=>"), body],
-                ),
+                Syntax::node(self.k.basic_fun, vec![Syntax::node(self.k.null, vec![binder]), Syntax::node(self.k.null, vec![]), Syntax::atom("=>"), body]),
             ],
-        );
-        let set_of = self.n("setOf");
-        let f = self.mk_const(set_of, &[])?;
-        self.elab_app_args(f, Vec::new(), vec![Arg::Stx(fun)], expected, false, false)
+        )
+    }
+    fn app_syntax(&mut self, f: &str, args: Vec<Syntax>) -> Syntax {
+        let f = self.n(f);
+        Syntax::node(self.k.app, vec![Syntax::ident(f), Syntax::node(self.k.null, args)])
+    }
+
+    /// Set-builder notation, by Mathlib's elaborators for it in their order:
+    /// `Finset` filters when the expected type (or the bounding set) is a
+    /// `Finset`, otherwise `Set.ofPred`.
+    fn elab_set_builder(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let b = stx.arg(1);
+        if b.kind() != self.k.ext_binder {
+            return err("unsupported set-builder binder");
+        }
+        let id = b.arg(0).arg(0);
+        let rest = b.arg(1);
+        let p = stx.arg(3);
+        let mut ty: Option<Syntax> = None;
+        let mut mem: Option<Syntax> = None;
+        if rest.nargs() > 0 {
+            let r = rest.arg(0);
+            if r.kind() == self.k.group && r.arg(0).atom_val() == Some(":") {
+                ty = Some(r.arg(1));
+            } else if r.kind() == self.k.binder_pred_mem {
+                mem = Some(r.arg(1));
+            } else {
+                return err("unsupported set-builder binder");
+            }
+        }
+        let known = self.known_finset(expected);
+        // `{x ∈ s | p}` as a `Finset` filter.
+        if let Some(s) = &mem {
+            let finset = match known {
+                Some(true) => true,
+                None => false,
+                Some(false) => {
+                    let sv = self.elab(s, None)?;
+                    let st = self.m.infer(sv)?;
+                    let st = self.m.instantiate_mvars(st);
+                    let st = self.m.whnf_r(st);
+                    let fs = self.n("Finset");
+                    self.m.st.is_app_of(st, fs, 1)
+                }
+            };
+            if finset {
+                let f = self.mk_fun_syntax(id.clone(), None, p.clone());
+                let e = self.app_syntax("Finset.filter", vec![f, s.clone()]);
+                return self.elab_term(&e, expected, true, true);
+            }
+        }
+        // `{x | p}` and `{x : α | p}` as `Finset.univ` filters.
+        if mem.is_none() && known == Some(true) {
+            let f = self.mk_fun_syntax(id.clone(), ty.clone(), p.clone());
+            let univ = self.n("Finset.univ");
+            let e = self.app_syntax("Finset.filter", vec![f, Syntax::ident(univ)]);
+            return self.elab_term(&e, expected, true, true);
+        }
+        let body = match &mem {
+            Some(s) => {
+                let memn = self.n("Membership.mem");
+                let lhs = Syntax::node(self.k.binrel, vec![Syntax::atom("binrel%"), Syntax::ident(memn), s.clone(), id.clone()]);
+                self.app_syntax("And", vec![lhs, p.clone()])
+            }
+            None => p.clone(),
+        };
+        let fun = self.mk_fun_syntax(id, ty, body);
+        let e = self.app_syntax("Set.ofPred", vec![fun]);
+        self.elab_term(&e, expected, true, true)
     }
 
     /// `finset% s`: `s` as a `Finset`, converting a `Set` with `Set.toFinset`.

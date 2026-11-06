@@ -208,6 +208,9 @@ impl Meta {
         self.lctx = saved;
         out
     }
+    pub fn mentions_fvar_pub(&self, e: Expr, x: u32) -> bool {
+        self.mentions_fvar(e, x)
+    }
     fn mentions_fvar(&self, e: Expr, x: u32) -> bool {
         if !self.st.has_fvar(e) {
             return false;

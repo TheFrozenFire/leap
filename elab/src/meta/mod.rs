@@ -285,7 +285,7 @@ impl Meta {
     }
     /// Add a local declaration to the current context; returns the fvar.
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
-        let inst = val.is_none() && self.is_class(ty).is_some();
+        let inst = self.is_class(ty).is_some();
         let id = self.fvars.len() as u32;
         self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst });
         let c = self.push_node(self.lctx, id);
