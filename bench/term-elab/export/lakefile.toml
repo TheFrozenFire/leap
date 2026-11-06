@@ -1,0 +1,10 @@
+name = "leapexport"
+defaultTargets = ["leapexport"]
+
+[[lean_lib]]
+name = "LeapExport"
+
+[[lean_exe]]
+name = "leapexport"
+root = "Main"
+supportInterpreter = true

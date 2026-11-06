@@ -18,6 +18,14 @@ inductive Outcome where
   | outOfFuel
   | unsupported (what : String)
 
+/-- Evaluates a module body without calling an export. Normal completion returns undefined. -/
+def runModule (fuel : Nat) (m : Module) : Outcome × State :=
+  match ((evalModule fuel m).run initialState).run with
+  | (.ok _, s) => (.value .undefined, s)
+  | (.error (.throw v), s) => (.exception v, s)
+  | (.error .outOfFuel, s) => (.outOfFuel, s)
+  | (.error (.unsupported what), s) => (.unsupported what, s)
+
 /-- Evaluates the module and calls its export `entry` with the arguments. -/
 def runExport (fuel : Nat) (m : Module) (entry : String) (args : List Value) : Outcome × State :=
   let prog : M Value := do

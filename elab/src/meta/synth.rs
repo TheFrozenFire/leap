@@ -516,7 +516,12 @@ impl Meta {
             let found = self.dt_get_unify(&trie, body);
             self.inst_trie = trie;
             let mut found = found?;
-            found.retain(|&i| !self.is_hidden(self.info.instances[i as usize].name));
+            found.retain(|&i| {
+                let e = &self.info.instances[i as usize];
+                !self.is_hidden(e.name)
+                    && !self.erased_insts.contains(&e.name)
+                    && e.scope.is_none_or(|ns| self.active_ns.contains(&ns))
+            });
             // Stable sort by priority, ascending.
             found.sort_by_key(|&i| self.info.instances[i as usize].prio);
             let mut out = Vec::with_capacity(found.len());
@@ -528,6 +533,33 @@ impl Meta {
                 let us: Vec<Level> = (0..n).map(|_| self.new_lmvar()).collect();
                 let val = self.st.cnst(name, &us);
                 out.push(Cand { val, synth_order: Rc::new(so) });
+            }
+            for n in self.local_insts.clone() {
+                if self.is_hidden(n) {
+                    continue;
+                }
+                let Some(c) = self.find(n) else { continue };
+                let (ty, nl) = (c.ty, c.lparams.len());
+                let s2 = self.lctx;
+                let (_, body) = self.forall_telescope_reducing(ty);
+                let cls = self.is_class(body);
+                self.lctx = s2;
+                if cls != Some(class) {
+                    continue;
+                }
+                let us: Vec<Level> = (0..nl).map(|_| self.new_lmvar()).collect();
+                let val = self.st.cnst(n, &us);
+                let ity = self.infer(val)?;
+                let s3 = self.lctx;
+                let (xs, _) = self.forall_telescope_reducing(ity);
+                let order: Vec<u32> = xs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, x)| self.fvars[self.fvar_id(**x) as usize].bi == BI::Inst)
+                    .map(|(i, _)| i as u32)
+                    .collect();
+                self.lctx = s3;
+                out.push(Cand { val, synth_order: Rc::new(order) });
             }
             let mut locals = self.ctx_insts(lctx);
             locals.reverse();
@@ -596,6 +628,9 @@ impl Meta {
         let has = self.st.ex.has_any_mvar(mt);
         let snap = self.snapshot(&s.base);
         let n = insts.len();
+        if self.trace_tc {
+            eprintln!("TC new goal [{}] {} ({} instances)", s.table.len(), crate::pp::pp(self, mt, 5), n);
+        }
         s.gstack.push(GNode { mvar, key, snap, insts, idx: n, type_has_mvars: has });
         s.table.insert(key, Entry { waiters: vec![w], answers: Vec::new() });
         Ok(())
@@ -621,6 +656,9 @@ impl Meta {
         let mvar = s.gstack[top].mvar;
         let snap = s.gstack[top].snap.clone();
         self.goto(&s.base, &snap);
+        if self.trace_tc {
+            eprintln!("TC try {}", crate::pp::pp(self, inst.val, 2));
+        }
         if let Some(subgoals) = self.try_resolve(mvar, &inst)? {
             let snap = self.snapshot(&s.base);
             self.consume(s, CNode { mvar, key, snap, subgoals, size: 0 })?;

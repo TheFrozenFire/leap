@@ -47,11 +47,29 @@ def min (x y : Number) : Number :=
   else if x.isZero && y.isZero then if x.isNegative then x else y
   else if lessThan x y == some true then x else y
 
-/-- ECMA-262 §21.3.2.33: the fully specified cases of Math.sqrt; positive finite inputs are implementation-approximated. -/
-def sqrt (x : Number) : Option Number :=
-  if x.isNaN then some nan
-  else if x.isZero then some x
-  else if x.isNegative then some nan
-  else if !x.isFinite then some posInf else none
+/-- The Number value for the square root of a positive finite Number (§21.3.2.33 step 4): the
+binary64 values below and above it by bisection on bit patterns, which are ordered like the
+values they denote, then the nearer one, ties to the even bit pattern. -/
+def sqrtPositive (x : Number) : Number := Id.run do
+  let q := (x.toRat?).getD 0
+  let value (bits : Nat) : Rat := ((⟨UInt64.ofNat bits⟩ : Number).toRat?).getD 0
+  let mut lo := 0
+  let mut hi := 0x7fefffffffffffff
+  for _ in [0:64] do
+    if hi - lo ≤ 1 then break
+    let mid := (lo + hi) / 2
+    if value mid * value mid ≤ q then lo := mid else hi := mid
+  let midpoint := (value lo + value hi) / 2
+  let bits := if q < midpoint * midpoint then lo
+    else if q > midpoint * midpoint then hi
+    else if lo % 2 = 0 then lo else hi
+  pure ⟨UInt64.ofNat bits⟩
+
+/-- ECMA-262 §21.3.2.33: Math.sqrt, the Number value for the exact square root. -/
+def sqrt (x : Number) : Number :=
+  if x.isNaN || x.isZero then x
+  else if x.isNegative then nan
+  else if !x.isFinite then posInf
+  else sqrtPositive x
 
 end JS.Number

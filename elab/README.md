@@ -1,0 +1,23 @@
+# leap-elab
+
+An elaborator for Lean 4 terms in Rust, the first milestone of [a Lean stack in Rust](../ideas/rust-stack.md). It elaborates the term-mode Mathlib declarations of the [term-elab benchmark](../bench/term-elab.md) from their macro-expanded syntax and preamble, against Mathlib's environment, and leap-kernel checks the results.
+
+```sh
+cargo build --release
+./target/release/leap-elab build-env EXPORT ENV_DIR              # environment snapshot from a lean4export stream
+./target/release/leap-elab run ENV_DIR META CORPUS OUT [--only 0-99] [-v]   # elaborate the corpus
+./score.sh OUT                                                      # elaborate, gate and print the scoreboard
+```
+
+`EXPORT` is Mathlib exported by [bench/term-elab/export](../bench/term-elab/export), lean4export with expressions deduplicated up to binder names and binder infos (stock lean4export merges alpha-equivalent terms, which loses the binder infos elaboration depends on). `META` is the elaboration data written by `TermElab.lean meta`. `LEAP_TRACE=1` traces term elaboration and `LEAP_TRACE_TC=1` instance search.
+
+| path | what |
+| --- | --- |
+| [`src/name.rs`, `src/level.rs`, `src/expr.rs`, `src/term.rs`](src) | interned names, universe levels and hash-consed expressions; the environment's part of the store is mapped from the snapshot, the elaborator's part is discarded after each declaration |
+| [`src/env.rs`, `src/ingest.rs`, `src/info.rs`](src) | constants, the snapshot, and the exported elaboration data (instances, reducibility, structures, ...) |
+| [`src/meta/`](src/meta) | Lean's `MetaM` on the store: local contexts and metavariables (`mod.rs`), instantiation and abstraction (`inst.rs`), `whnf`, `inferType`, `isDefEq` and level unification, the discrimination tree and tabled instance synthesis |
+| [`src/elab/`](src/elab) | Lean's `TermElabM`: postponement and synthetic metavariables (`mod.rs`), applications and field notation (`app.rs`), binders (`binders.rs`), notations (`notation.rs`), name resolution (`resolve.rs`), scope commands and declarations (`decl.rs`) |
+| [`src/export.rs`, `src/run.rs`](src) | the corpus driver and the fragments it writes for the gate |
+| [`gate/`](gate) | the benchmark's gate: leap-kernel's sources, unchanged, checking each elaborated declaration against Mathlib |
+
+[REPORT.md](REPORT.md) has the current numbers and the design.

@@ -819,6 +819,10 @@ impl Meta {
             return false;
         }
         self.caches.fuel -= 1;
+        if self.caches.fuel & 0xfff == 0 && self.st.ex.local_len() > super::inst::MAX_LOCAL_NODES {
+            self.caches.fuel = 0;
+            return false;
+        }
         true
     }
 }

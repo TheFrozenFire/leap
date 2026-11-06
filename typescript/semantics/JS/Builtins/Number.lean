@@ -39,6 +39,27 @@ def radixDigits (n radix : Nat) : _root_.String := Id.run do
     if n = 0 then break
   return _root_.String.ofList out
 
+/-- Number::toString's shortest integral radix representation (§6.1.6.1.20), choosing the closest significand and even ties. -/
+def integerRadixString (x : JS.Number) (radix : Nat) : _root_.String := Id.run do
+  let n := (String.integer x).natAbs
+  let magnitude := if x.isNegative then x.neg else x
+  let mut power := 1
+  let mut significand := n
+  let mut exponent := 0
+  for e in [0:1025] do
+    let lower := n / power
+    let lowerValid := JS.Number.equal (.ofNat (lower * power)) magnitude
+    let upperValid := JS.Number.equal (.ofNat ((lower + 1) * power)) magnitude
+    if !lowerValid && !upperValid then break
+    let lowerDistance := n - lower * power
+    let upperDistance := (lower + 1) * power - n
+    significand := if lowerValid && (!upperValid || lowerDistance < upperDistance ||
+        (lowerDistance = upperDistance && lower % 2 = 0)) then lower else lower + 1
+    exponent := e
+    power := power * radix
+  return (if x.isNegative then "-" else "") ++ radixDigits significand radix ++
+    _root_.String.ofList (List.replicate exponent '0')
+
 /-- Number.prototype.toString (§21.1.3.6). Nonintegral nondecimal formatting is implementation-approximated. -/
 def numberToString (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let n ← thisNumberValue this
@@ -48,8 +69,7 @@ def numberToString (call : CallFn) (this : Value) (args : List Value) : M Value 
     throwError .range "Invalid radix"
   if String.integer radix = 10 || !n.isFinite || n.isZero then return .string n.toJSString
   unless JS.Number.equal n n.trunc do unsupported "nonintegral Number formatting in a nondecimal radix"
-  let value := String.integer n
-  return .string (ofString ((if value < 0 then "-" else "") ++ radixDigits value.natAbs (String.integer radix).toNat))
+  return .string (ofString (integerRadixString n (String.integer radix).toNat))
 
 /-- Number.prototype.toFixed (§21.1.3.3), using the exact rational binary64 value and ties toward the larger integer. -/
 def toFixed (call : CallFn) (this : Value) (args : List Value) : M Value := do
@@ -82,7 +102,9 @@ def methods : List (_root_.String × Nat × (CallFn → Value → List Value →
 
 def builtins : List Builtin :=
   [{ name := "Number", call := numberCall,
-     construct := some (fun _ _ _ => unsupported "Number wrapper objects") }] ++
+     construct := some (fun call args _ => do
+       let _ ← numberCall call .undefined args
+       unsupported "Number wrapper objects") }] ++
   ["isInteger", "isSafeInteger", "isFinite", "isNaN"].map (fun name =>
     { name := "Number." ++ name, call := predicate name }) ++
   methods.map (fun (name, _, f) => { name := "Number.prototype." ++ name, call := f })
