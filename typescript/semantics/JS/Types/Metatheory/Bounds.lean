@@ -11,11 +11,11 @@ theorem Number.natural_of_isNatValued {x : Number} (h : Number.isNatValued x = t
   | none => simp [Number.isNatValued, hr] at h
   | some r =>
     simp only [Number.isNatValued, hr, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-    have hn := Rat.num_nonneg.mpr h.2
+    have hn := Rat.num_nonneg.mpr h.1.2
     have he : r = (r.num.toNat : Rat) := by
       apply Rat.ext
       · simp only [Rat.num_natCast]; omega
-      · simpa using h.1
+      · simpa using h.1.1
     exact ⟨r.num.toNat, congrArg some he⟩
 
 /-- Natural index values can be installed directly from an observed typed variable binding. -/

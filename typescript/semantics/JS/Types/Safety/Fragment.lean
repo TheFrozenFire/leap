@@ -43,7 +43,7 @@ theorem HasPlace.ident_inv {Γ : Ctx} {Φ : Flow} {x : String} {pl : Place} {r w
 set_option maxHeartbeats 8000000 in
 /-- The induction step for first-order expressions: safety at fuel `k + 1` from safety at every
 smaller fuel, by recursion over the derivation for subsumption. -/
-theorem firstOrder_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FirstOrder j) (hnat : NatSucc) {Γ : Ctx} {Φ' : Fl}
+theorem firstOrder_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FirstOrder j) {Γ : Ctx} {Φ' : Fl}
     {e : Expr} {τ : Ty} {Φt Φf : Fl} (hd : HasType Γ Φ' e τ Φt Φf) :
     ∀ (Φ : Flow) (σ : List (String × Ty)) (W : StoreTy) (s : State) (env : EnvLoc), some Φ = Φ' →
       FirstOrder e → Γ.Covers e.summary → Typed W s env Γ σ Φ →
@@ -83,7 +83,7 @@ theorem firstOrder_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FirstOrder j) (hna
   case binary =>
     intro Γ Φ a s at' af b t bt bf op τ hda hdb hop _ _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
     simp only [FirstOrder, Expr.firstOrder, Bool.and_eq_true] at hfo
-    exact safe_binary ihk hnat hfo.1 hfo.2 hda hdb hop hc ht
+    exact safe_binary ihk hfo.1 hfo.2 hda hdb hop hc ht
   case boundLt =>
     intro i I Γ Φ s t f a e ro hI hdi hsub _ hτ _ Φ₀ σ W st env hΦ hfo _ ht; cases hΦ
     simp only [FirstOrder, Expr.firstOrder, Bool.and_eq_true] at hfo
@@ -151,7 +151,7 @@ theorem firstOrder_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FirstOrder j) (hna
         simp only [evalExpr, evalRef]
         rw [run_bind, run_throw]; trivial
       | succ k =>
-        exact safe_assignOp_var ihk hnat hx hmut hr hfo hdv hop hsub hc ht
+        exact safe_assignOp_var ihk hx hmut hr hfo hdv hop hsub hc ht
     | _ => simp [FirstOrder, Expr.firstOrder] at hfo
   case update =>
     intro Γ Φ target pl r w Φ₁ n incr pre hpl hr hn hsub _ _ Φ₀ σ W st env hΦ hfo hc ht
@@ -164,7 +164,7 @@ theorem firstOrder_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FirstOrder j) (hna
         simp only [evalExpr, evalRef]
         rw [run_bind, run_throw]; trivial
       | succ k =>
-        exact safe_update_var hnat hx hmut hτ hr hn hsub ht
+        exact safe_update_var hx hmut hτ hr hn hsub ht
     | _ => simp [FirstOrder, Expr.firstOrder] at hfo
   all_goals intros
   all_goals first
@@ -179,29 +179,29 @@ namespace JS.Types
 open JS.Logic (run)
 
 /-- First-order expressions are safe at every fuel. -/
-theorem firstOrder_safe_le (hnat : NatSucc) : ∀ k, ∀ j ≤ k, ExprSafe FirstOrder j
+theorem firstOrder_safe_le : ∀ k, ∀ j ≤ k, ExprSafe FirstOrder j
   | 0, j, hj => by
     rw [Nat.le_zero.mp hj]
     exact expr_zero _
   | k + 1, j, hj => by
     rcases Nat.lt_or_eq_of_le hj with hj | rfl
-    · exact firstOrder_safe_le hnat k j (Nat.le_of_lt_succ hj)
+    · exact firstOrder_safe_le k j (Nat.le_of_lt_succ hj)
     · exact fun hfo hd hc ht =>
-        firstOrder_step (firstOrder_safe_le hnat k) hnat hd _ _ _ _ _ rfl hfo hc ht
+        firstOrder_step (firstOrder_safe_le k) hd _ _ _ _ _ rfl hfo hc ht
 
-theorem firstOrder_safe (hnat : NatSucc) (k : Nat) : ExprSafe FirstOrder k :=
-  firstOrder_safe_le hnat k k (Nat.le_refl k)
+theorem firstOrder_safe (k : Nat) : ExprSafe FirstOrder k :=
+  firstOrder_safe_le k k (Nat.le_refl k)
 
 /-- `ExpressionSafety` for first-order expressions: literals, variables, `this`, operators and
 tests, conditionals and logical operators, property reads, and assignments and updates of
 variables. -/
-theorem firstOrder_expressionSafety (hnat : NatSucc) :
+theorem firstOrder_expressionSafety :
     ∀ Γ σ Φ e τ Φt Φf W s env, e.firstOrder = true → HasType Γ (some Φ) e τ Φt Φf →
       σ.map (·.1) = Γ.tvars → Γ.Covers e.summary → StoreOK W s → LibraryOK W s →
       EnvMatches W s env Γ σ (some Φ) →
       ∀ k, ExprOutcome W env Γ σ τ Φt Φf (Φ.weaken Γ e.summary) ((evalExpr k env e).run s) := by
   intro Γ σ Φ e τ Φt Φf W s env hfo hd hσ hc hs hl he k
   have ht : Typed W s env Γ σ Φ := ⟨hσ, hs, hl, he⟩
-  exact ExprOutcome.of_out ht (firstOrder_safe hnat k hfo hd hc ht)
+  exact ExprOutcome.of_out ht (firstOrder_safe k hfo hd hc ht)
 
 end JS.Types

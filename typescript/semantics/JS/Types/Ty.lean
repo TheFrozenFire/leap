@@ -172,10 +172,11 @@ instance : DecidableEq Ty := fun s t => decidable_of_iff ((s == t) = true) (Ty.b
 
 /-! ## Numbers in types -/
 
-/-- Whether a Number is finite, non-negative (or `-0`) and integral. -/
+/-- Whether a Number is a non-negative (or `-0`) integer up to `2^53`, where adding one stays in
+range: `2^53 + 1` rounds to `2^53`. -/
 def Number.isNatValued (x : Number) : Bool :=
   match x.toRat? with
-  | some r => r.den == 1 && decide (0 ≤ r)
+  | some r => r.den == 1 && decide (0 ≤ r) && decide (r ≤ 2^53)
   | none => false
 
 /-- The literal type of a Number, normalizing `-0`; NaN has none. -/

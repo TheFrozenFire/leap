@@ -167,7 +167,7 @@ theorem safe_assign_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P k) {x : S
   rw [heq]
   split <;> exact hf'
 
-theorem safe_update_var {k : Nat} (hnat : NatSucc) {x : String} {vt : VarTy} {r n : Ty}
+theorem safe_update_var {k : Nat} {x : String} {vt : VarTy} {r n : Ty}
     {incr pre : Bool} (hx : Γ.lookup x = some vt) (hmut : vt.mutable = true)
     (hτ : Φ.typeOf Γ x = some r) (hr : sub r .number = true)
     (hn : n = (if incr && sub r .nat then Ty.nat else .number)) (hsub : sub n vt.ty = true)
@@ -207,7 +207,7 @@ theorem safe_update_var {k : Nat} (hnat : NatSucc) {x : String} {vt : VarTy} {r 
         · simp only [hnr, Bool.true_and, ↓reduceIte, Ty.subst_nat]
           obtain ⟨m', he, hm'⟩ := hu.nat_of_sub hnr
           rw [← Value.number.inj he] at hm'
-          exact ⟨_, rfl, hnat m _ hm' (Number.equal_self (Number.isNaN_ofNat 1))⟩
+          exact ⟨_, rfl, Number.isNatValued_add_one hm' (Number.equal_self (Number.isNaN_ofNat 1))⟩
         · simp only [hnr, Bool.true_and, Bool.false_eq_true, ↓reduceIte, Ty.subst_number]
           exact ⟨_, rfl⟩
     refine (setBinding_then ht hx hmut hnew hsub trivial fun W' s' hst' hf' => ?_).mono
@@ -222,7 +222,7 @@ theorem safe_update_var {k : Nat} (hnat : NatSucc) {x : String} {vt : VarTy} {r 
     · simp only [↓reduceIte]
       exact ValueHasType.mono hst'.ext _ hnew
 
-theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)) (hnat : NatSucc)
+theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1))
     {op : BinaryOp} {x : String} {vt : VarTy} {r : Ty} {v : Expr} {sv τ : Ty} {t f : Fl}
     (hx : Γ.lookup x = some vt) (hmut : vt.mutable = true) (hτ : Φ.typeOf Γ x = some r)
     (hPv : P v) (hdv : HasType Γ (some Φ) v sv t f) (hop : binopTy op r sv = some τ)
@@ -254,7 +254,7 @@ theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)
         rcases hy with hy | hy <;> simp [hy])
       (fun h => by simp [assignsTo] at h ⊢; exact h)
     obtain ⟨Φ₁, heq, hf₁⟩ := (hf.val hst.ok).some_of
-    obtain ⟨res, hr, hres, hresv⟩ := run_binaryOp (call := callFunction (k + 1)) (st := s₁) hnat hop
+    obtain ⟨res, hr, hres, hresv⟩ := run_binaryOp (call := callFunction (k + 1)) (st := s₁) hop
       (ValueHasType.mono hst.ext _ hu) hty
     rw [Logic.run_bind, hr]
     dsimp only

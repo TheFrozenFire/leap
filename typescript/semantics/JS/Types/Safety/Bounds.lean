@@ -30,7 +30,7 @@ theorem idxOf?_num {m : Number} {I : Idx} (h : idxOf? (.num m) = some I) :
       simp only [Lit.toNat?] at hn
       simp only [Number.isNatValued, Number.toRat?_posZero] at hn
       simp at hn
-      subst hn
+      obtain ⟨_, rfl⟩ := hn
       have := (Number.rat_zero_iff (x := m)).mpr hz
       simpa using this
     · cases hl
@@ -39,12 +39,12 @@ theorem idxOf?_num {m : Number} {I : Idx} (h : idxOf? (.num m) = some I) :
       · rename_i hnat
         obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hn
         simp only [Number.isNatValued, hr, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hnat
-        have hnn := Rat.num_nonneg.mpr hnat.2
+        have hnn := Rat.num_nonneg.mpr hnat.1.2
         rw [hr]
         congr 1
         apply Rat.ext
         · simp only [Rat.num_natCast]; omega
-        · simpa using hnat.1
+        · simpa using hnat.1.1
       · cases hn
 
 section cases
