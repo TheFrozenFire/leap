@@ -11,7 +11,8 @@ OPTIONS are the project's Lean options from its lakefile, as `-Dname=value` argu
 `extract` elaborates FILE with stock Lean, command by command, and writes one JSON line per
 declaration (`theorem`, `def`, `abbrev` or `instance`, without `match`, `do`, recursion or `where`)
 that elaborated without errors: its constant name, kind, the syntax kinds inside its `by` blocks
-(empty for a term-mode declaration), the declaration's syntax with term macros expanded, and the
+(empty for a term-mode declaration), the declaration's syntax with term macros expanded (inside
+`by` blocks too, where tactic syntax stays as written), and the
 preamble of scope commands in effect (`namespace`, `section`, `open`, `variable`, `universe`,
 `set_option`, `include`, `omit`, local `attribute`s).
 
@@ -118,6 +119,26 @@ where
       args.foldl (fun acc a => go (inTactic || isBy) a acc) acc
     | _, acc => acc
 
+/-- The number of scopes a `namespace`, `section` or `end` with identifier `A.B.C` opens or closes:
+one per component, as Lean pushes and pops them. -/
+def scopeComponents (stx : Syntax) : List Name :=
+  match stx.find? (·.isIdent) with
+  | some id => id.getId.eraseMacroScopes.components
+  | none => [.anonymous]
+
+partial def setIdent (id : Name) (new : Syntax) : Syntax → Syntax
+  | s@(.ident ..) => if s.getId == id then new else s
+  | .node info k args => .node info k (args.map (setIdent id new))
+  | s => s
+
+/-- One preamble frame per scope a `namespace` or `section` command opens, each headed by the same
+command for that one component, so that `end` of the inner components leaves the outer ones open. -/
+def scopeFrames (stx : Syntax) : List (Array Syntax) :=
+  match stx.find? (·.isIdent) with
+  | none => [#[stx]]
+  | some id => id.getId.eraseMacroScopes.components.map fun c =>
+    #[setIdent id.getId (mkIdent c) stx]
+
 def opensScope (stx : Syntax) : Bool :=
   [`Lean.Parser.Command.namespace, `Lean.Parser.Command.section,
    `Lean.Parser.Command.noncomputableSection].contains stx.getKind
@@ -145,7 +166,26 @@ structure ExtractState where
 def preamble (frames : List (Array Syntax)) : Array Json :=
   frames.reverse.foldl (init := #[]) fun acc f => acc ++ f.map stxToJson
 
-def expand (stx : Syntax) : CommandElabM Syntax := liftMacroM (expandMacros stx)
+/-- Expand macros as `expandMacros` does, and inside `by` blocks expand only term-category macros:
+tactic syntax stays as written, since `evalTactic` tries a tactic's macro alternatives in turn. -/
+partial def expandX (termKinds : NameSet) (inTactic : Bool) (stx : Syntax) : MacroM Syntax :=
+  withRef stx do
+    match stx with
+    | .node info k args =>
+      let isBy := k == `Lean.Parser.Term.byTactic || k == `Lean.Parser.Term.byTactic'
+      if !isBy && (!inTactic || termKinds.contains k) then
+        if let some s ← expandMacro? stx then
+          return ← expandX termKinds inTactic s
+      let args ← Macro.withIncRecDepth stx <| args.mapM (expandX termKinds (inTactic || isBy))
+      return .node info k args
+    | _ => return stx
+
+def expand (stx : Syntax) : CommandElabM Syntax := do
+  let cats := (Parser.parserExtension.getState (← getEnv)).categories
+  let termKinds : NameSet := match cats.find? `term with
+    | some c => c.kinds.foldl (fun s k _ => s.insert k) {}
+    | none => {}
+  liftMacroM (expandX termKinds false stx)
 
 /-- The constant a declaration command added: a new non-internal constant whose name ends in the
 declaration's identifier, or the only new instance of an anonymous `instance`. -/
@@ -184,8 +224,9 @@ partial def extractLoop (module : Name) (file : System.FilePath) (inputCtx : Par
       else pure none
     elabCommandTopLevel cmd
     let mut frames := st.frames
-    if opensScope cmd then frames := #[cmd] :: frames
-    else if cmd.getKind == `Lean.Parser.Command.end then frames := frames.tail
+    if opensScope cmd then frames := (scopeFrames cmd).foldl (fun fs f => f :: fs) frames
+    else if cmd.getKind == `Lean.Parser.Command.end then
+      frames := frames.drop (scopeComponents cmd).length
     else if scopeCommand cmd then
       frames := (frames.head!.push (← expand cmd)) :: frames.tail
     let new := (localConstants (← getEnv)).toList.filter (!before.contains ·)
@@ -426,12 +467,46 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
     let (scope, e) := scopeOf e
     o.emit [(kind, nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)]
 
+/-- A module's entries of every simp set and simproc set, sets in name order. -/
+def emitSimpEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit := do
+  let sets := (← Meta.simpExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+  for (attr, ext) in sets do
+    for e in ext.ext.getModuleEntries env i do
+      let (scope, e) := scopeOf e
+      match e with
+      | .thm t =>
+        let (n, inv) := match t.origin with
+          | .decl n _ inv => (nameToJson n, inv)
+          | _ => (Json.null, false)
+        o.emit [("simp", nameToJson attr), ("thm", n), ("inv", toJson inv),
+          ("keys", toJson (t.keys.map keyToString)), ("priority", t.priority), ("post", toJson t.post),
+          ("perm", toJson t.perm), ("rfl", toJson t.rfl), ("scope", scope)]
+      | .toUnfold n => o.emit [("simp", nameToJson attr), ("unfold", nameToJson n), ("scope", scope)]
+      | .toUnfoldThms n thms =>
+        o.emit [("simp", nameToJson attr), ("unfoldThms", nameToJson n),
+          ("thms", Json.arr (thms.map nameToJson)), ("scope", scope)]
+  let procs := (← Meta.Simp.simprocExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+  for (attr, ext) in procs do
+    for e in ext.ext.getModuleEntries env i do
+      let (scope, e) := scopeOf e
+      o.emit [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
+        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)]
+
+/-- The simprocs built into Lean's default simp set. -/
+def emitBuiltinSimprocs (o : MetaOut) : IO Unit := do
+  let s ← Meta.Simp.builtinSimprocsRef.get
+  for e in s.pre.values ++ s.post.values do
+    o.emit [("simproc", nameToJson e.declName), ("set", nameToJson `simp), ("builtin", toJson true),
+      ("post", toJson e.post), ("keys", toJson (e.keys.map keyToString)), ("scope", Json.null)]
+
 def exportMeta (out : System.FilePath) (modules : List Name) : IO Unit := do
   let env ← importModules (modules.toArray.map ({ module := · })) {} (loadExts := true)
   let o : MetaOut := { h := ← IO.FS.Handle.mk out .write, counts := ← IO.mkRef {} }
+  emitBuiltinSimprocs o
   let act : CoreM Unit := do
     for i in [0:env.header.moduleData.size] do
       emitModuleEntries o env i
+      emitSimpEntries o env i
       for n in env.header.moduleData[i]!.constNames do
         emitConstant o n
   discard <| act.toIO { fileName := "<meta>", fileMap := default, options := {}, maxHeartbeats := 0 }
