@@ -268,7 +268,7 @@ impl Elab {
             }
             SynthKind::Postponed { stx, lctx } => {
                 let saved_lctx = self.m.lctx;
-                let s = self.m.save();
+                let s = self.save_elab();
                 self.m.lctx = lctx;
                 let expected = self.m.mvars[id as usize].ty;
                 let expected = self.m.instantiate_mvars(expected);
@@ -282,12 +282,12 @@ impl Elab {
                 match r {
                     Ok(b) => Ok(b),
                     Err(Ex::Postpone) => {
-                        self.m.restore(s);
+                        self.restore_elab(&s);
                         Ok(false)
                     }
                     Err(e) => {
                         if postpone_on_error {
-                            self.m.restore(s);
+                            self.restore_elab(&s);
                             Ok(false)
                         } else {
                             Err(e)
@@ -307,7 +307,7 @@ impl Elab {
         prios.reverse();
         for prio in prios {
             for &id in &pending {
-                if !matches!(self.synth.get(&id), Some(SynthKind::TypeClass)) || self.m.is_assigned(id) {
+                if !matches!(self.synth.get(&id), Some(SynthKind::TypeClass)) {
                     continue;
                 }
                 if self.try_default_instance(id, prio)? {
@@ -408,6 +408,14 @@ impl Elab {
                 continue;
             }
             if postpone == Postpone::No {
+                if self.trace {
+                    for &p in &self.pending.clone() {
+                        let ty = self.m.mvars[p as usize].ty;
+                        let ty = self.m.instantiate_mvars(ty);
+                        let a = self.m.is_assigned(p);
+                        eprintln!("stuck pending ?m{} assigned={} : {}", p, a, self.show(ty));
+                    }
+                }
                 let id = self.pending[0];
                 let ty = self.m.mvars[id as usize].ty;
                 let ty = self.m.instantiate_mvars(ty);
@@ -507,7 +515,8 @@ impl Elab {
                 _ => {}
             }
         }
-        let s = self.m.save();
+        // Postponing restores the whole elaborator state, pending problems included.
+        let s = (catch_postpone && self.may_postpone).then(|| self.save_elab());
         if self.trace {
             let et = expected.map(|t| self.m.instantiate_mvars(t));
             eprintln!(
@@ -530,12 +539,12 @@ impl Elab {
                 Err(x) => eprintln!("{:w$}!! {:?}", "", x, w = self.depth * 2),
             }
         }
-        match r {
-            Err(Ex::Postpone) if catch_postpone && self.may_postpone => {
-                self.m.restore(s);
+        match (r, s) {
+            (Err(Ex::Postpone), Some(s)) if self.may_postpone => {
+                self.restore_elab(&s);
                 self.postpone_elab(stx, expected)
             }
-            r => r,
+            (r, _) => r,
         }
     }
 
