@@ -81,11 +81,11 @@ impl Meta {
         let s = self.v_zonk(s);
         let tq = self.quote_cheap(t).map(|e| self.instantiate_mvars(e));
         let sq = self.quote_cheap(s).map(|e| self.instantiate_mvars(e));
+        // As the reference, go on with the terms with solved metavariables instantiated.
+        let t = tq.map_or(t, V::ex);
+        let s = sq.map_or(s, V::ex);
         let key = match (tq, sq) {
             (Some(a), Some(b)) => {
-                if a == b {
-                    return Ok(true);
-                }
                 let perm = !self.st.ex.has_any_mvar(a) && !self.st.ex.has_any_mvar(b);
                 if perm {
                     if let Some(&r) = self.caches.defeq.get(&(a, b, self.transparency)) {

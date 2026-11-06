@@ -459,7 +459,14 @@ impl Meta {
         let ok = match self.nbe.nodes[v.idx()] {
             N::App(h, a, n) => !matches!(h, Head::Alt(_)) && (a..a + n).all(|k| shallow(self, self.nbe.spine[k as usize])),
             N::Proj(_, _, x, a, n) => shallow(self, x) && (a..a + n).all(|k| shallow(self, self.nbe.spine[k as usize])),
-            _ => false,
+            N::Bind(e, env) | N::Thunk(e, env, _) | N::Forced(e, env, _, _) => {
+                let mut c = env;
+                (0..self.st.ex.lbr(e)).all(|_| {
+                    let (x, next) = self.nbe.envs[c as usize];
+                    c = next;
+                    shallow(self, x)
+                })
+            }
         };
         ok.then(|| self.quote(v))
     }
