@@ -12,8 +12,7 @@ fuel are allowed: typing proves neither the absence of explicit exceptions nor t
 that a binding is never read in its temporal dead zone.
 
 The statements assume what the typing context of a well-typed program provides: the functions
-created in the code assign only variables the context records as assigned by closures, and a
-declaration's bindings are declared in the record of its scope.
+created in the code assign only variables the context records as assigned by closures.
 
 The outcome theorem does not distinguish an implicit TypeError from an explicit `throw`; proving
 the absence of implicit errors needs an instrumented semantics that marks where errors arise.
@@ -24,15 +23,6 @@ namespace JS.Types
 /-- The variables that the functions created in code with summary `sm` assign are recorded as
 assigned by closures. -/
 def Ctx.Covers (Γ : Ctx) (sm : Summary) : Prop := ∀ y ∈ sm.innerAssigned, y ∈ Γ.closureWritten
-
-/-- The names a statement declares in the current scope. -/
-def _root_.JS.Stmt.declared : Stmt → List String
-  | .decl _ decls => declNames decls
-  | _ => []
-
-/-- The names are declared in the record `env` itself. -/
-def DeclaredIn (s : State) (env : EnvLoc) (xs : List String) : Prop :=
-  ∃ e, s.env? env = some e ∧ ∀ x ∈ xs, (e.vars.lookup x).isSome = true
 
 /-- The outcome of evaluating an expression of type `τ` whose truthy and falsy results establish
 `Φt` and `Φf`; after a `throw`, the facts `Φx` that hold anywhere in the expression. -/
@@ -65,13 +55,11 @@ def ExpressionSafety : Prop :=
     ∀ k, ExprOutcome W env Γ σ τ Φt Φf (Φ.weaken Γ e.summary) ((evalExpr k env e).run s)
 
 /-- Typed statements are safe, for every fuel. After a `throw`, the facts that hold anywhere in
-the statement hold, except those about the names it declares. -/
+the statement hold. -/
 def StatementSafety : Prop :=
   ∀ Γ σ Φ L st Φ' J W s env, HasStmt Γ (some Φ) L st Φ' J → σ.map (·.1) = Γ.tvars →
-    Γ.Covers st.summary → DeclaredIn s env st.declared →
-    StoreOK W s → LibraryOK W s → EnvMatches W s env Γ σ (some Φ) →
-    ∀ k, StmtOutcome W env Γ σ Φ' J ((Φ.weaken Γ st.summary).forget st.declared)
-      ((evalLabeled k env L st).run s)
+    Γ.Covers st.summary → StoreOK W s → LibraryOK W s → EnvMatches W s env Γ σ (some Φ) →
+    ∀ k, StmtOutcome W env Γ σ Φ' J (Φ.weaken Γ st.summary) ((evalLabeled k env L st).run s)
 
 /-- Every function value behaves as its type says: closures by their typing derivations,
 built-ins by their contracts. -/

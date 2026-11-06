@@ -9,6 +9,10 @@ scope declared in its own record, after which the name's current type is the val
 
 namespace JS.Types
 
+/-- The names are declared in the record `env` itself. -/
+def DeclaredIn (s : State) (env : EnvLoc) (xs : List String) : Prop :=
+  ∃ e, s.env? env = some e ∧ ∀ x ∈ xs, (e.vars.lookup x).isSome = true
+
 open JS.Logic (run run_bind run_bind_ok run_bind_error run_pure run_throw writeBinding)
 
 section
