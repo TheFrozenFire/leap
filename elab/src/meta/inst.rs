@@ -48,9 +48,15 @@ impl Meta {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
+        let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
+        let (k, v, ep) = self.imv_memo[slot];
+        if k == e.0 && ep == self.assign_epoch {
+            return Expr(v);
+        }
         let mut cache = self.st.pool.take();
         let r = self.imv(e, &mut cache);
         self.st.pool.give(cache);
+        self.imv_memo[slot] = (e.0, r.0, self.assign_epoch);
         r
     }
     pub fn instantiate_levels(&mut self, us: Levels) -> Levels {
