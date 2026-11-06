@@ -1,0 +1,1064 @@
+import JS.Types.Judgment
+import JS.Types.Annot
+
+/-!
+# The type checker
+
+A bidirectional checker that, guided by the annotations, builds derivations of the typing
+judgments: each function returns, with its result, a proof of the judgment it decides, so the
+checker is sound by construction (`check_sound`). Annotations supply what the rules choose: the
+declared types of bindings and functions, the storage types of literals checked without an
+expected type, and type arguments. Loop invariants are found by joining the facts at the end of
+the body into the facts at the test, then by weakening.
+-/
+
+namespace JS.Types
+
+open JSString (ofString)
+
+abbrev CheckM := ReaderT Annotations (Except TypeError)
+
+def fail (p : Path) (msg : String) : CheckM α := throw ⟨p, msg⟩
+
+def need (P : Prop) [Decidable P] (p : Path) (msg : String) : CheckM (PLift P) :=
+  if h : P then pure ⟨h⟩ else fail p msg
+
+def needSome (o : Option α) (p : Path) (msg : String) : CheckM {a // o = some a} :=
+  match o with
+  | some a => pure ⟨a, rfl⟩
+  | none => fail p msg
+
+def annotation (p : Path) (what : String) : CheckM Ty := do
+  match (← read).types[p]? with
+  | some t => pure t
+  | none => fail p s!"missing type annotation for {what}"
+
+def typeArgsAt (p : Path) : CheckM (List Ty) := do
+  pure (((← read).typeArgs[p]?).getD [])
+
+/-- Why a type is not a subtype of another, for messages. -/
+def explain (s t : Ty) : String :=
+  let base := s!"type '{s}' is not assignable to type '{t}'"
+  let fieldReason (fs : List Field) : Field → Option String
+    | (n, m, gt) => match fs.lookup n with
+      | none =>
+        if m.optional then some s!"property '{n}' is missing; an object type may forget properties but not add optional ones"
+        else some s!"property '{n}' is missing"
+      | some (fm, ft) =>
+        if fm.optional && !m.optional then some s!"property '{n}' is optional"
+        else if m.readonly then
+          if sub ft gt then none else some s!"property '{n}': {explain0 ft gt}"
+        else if fm.readonly then some s!"property '{n}' is readonly"
+        else if equiv ft gt then none
+        else some s!"property '{n}' is mutable, so its type '{ft}' must be the same as '{gt}'"
+  match s, t with
+  | .array a false, .array b false =>
+    if sub a b then base ++ ": mutable arrays are invariant; a readonly array type is covariant" else base
+  | .array _ true, .array _ false => base ++ ": a readonly array cannot be written"
+  | .tuple _ false, .array _ false => base ++ ": a mutable tuple is not a mutable array"
+  | .object fs, .object gs =>
+    match gs.findSome? (fieldReason fs) with
+    | some r => base ++ ": " ++ r
+    | none => base
+  | .fn _ r ps _ res, .fn _ r' ps' _ res' =>
+    let params := (List.zip ps ps').zipIdx.findSome? fun ((p, p'), i) =>
+      if sub p' p then none
+      else some s!"parameter {i + 1}: type '{p'}' is not assignable to type '{p}'; parameters are contravariant"
+    match params with
+    | some r => base ++ ": " ++ r
+    | none =>
+      if !sub r' r then base ++ s!": receiver type '{r'}' is not assignable to '{r}'"
+      else if !sub res res' then base ++ s!": result type '{res}' is not assignable to '{res'}'"
+      else base
+  | _, _ => base
+where
+  explain0 (s t : Ty) : String := s!"type '{s}' is not assignable to type '{t}'"
+
+def needSub (s t : Ty) (p : Path) : CheckM (PLift (sub s t = true)) :=
+  need (sub s t = true) p (explain s t)
+
+mutual
+
+/-- The names a pattern binds, in the order of `Pattern.names`, with the paths of their
+`Pattern.ident` nodes. -/
+def patternPaths : Pattern → Path → List (String × Path)
+  | .ident x, p => [(x, p)]
+  | .array elems rest, p => elemPaths elems (p ++ [0]) 0 ++ restPaths rest (p ++ [1])
+  | .object props _, p => propPaths props (p ++ [0]) 0
+  | .default q _, p => patternPaths q (p ++ [0])
+
+def restPaths : Option Pattern → Path → List (String × Path)
+  | none, _ => []
+  | some q, p => patternPaths q p
+
+def elemPaths : List (Option Pattern) → Path → Nat → List (String × Path)
+  | [], _, _ => []
+  | q :: qs, p, i => restPaths q (p ++ [i]) ++ elemPaths qs p (i + 1)
+
+def propPaths : List (PropName × Pattern) → Path → Nat → List (String × Path)
+  | [], _, _ => []
+  | (_, q) :: qs, p, i => patternPaths q (p ++ [i, 1]) ++ propPaths qs p (i + 1)
+
+end
+
+/-- The declared types of names a pattern binds, from their annotations. -/
+def patternDecls (q : Pattern) (p : Path) (mutable : Bool) : CheckM (List (String × VarTy)) :=
+  (patternPaths q p).mapM fun (x, px) => do pure (x, ⟨← annotation px s!"'{x}'", mutable⟩)
+
+/-- The declared types of a scope's `let`, `const` and function declarations. -/
+def scopeDecls (body : List Stmt) (p : Path) : CheckM (List (String × VarTy)) := do
+  let mut out := #[]
+  for (s, j) in body.zipIdx do
+    match s with
+    | .decl k decls =>
+      for ((q, _), i) in decls.zipIdx do
+        out := out ++ (← patternDecls q (p ++ [j, 1, i, 0]) (k == .let)).toArray
+    | .funDecl x _ => out := out.push (x, ⟨← annotation (p ++ [j, 1]) s!"function '{x}'", false⟩)
+    | _ => pure ()
+  pure out.toList
+
+/-- The facts at a loop test: first the entry facts, then joins with the facts the body leaves,
+then the entry facts weakened by the loop. -/
+def loopCandidates (Γ : Ctx) (Φ : Flow) (sm : Summary) (ends : List Fl) : Flow :=
+  match ends with
+  | [] => Φ
+  | _ => if ends.length > 2 then Φ.weaken Γ sm
+    else ends.foldl (fun acc e => match e with | some e => acc.join e | none => acc) Φ
+
+theorem sizeOf_fst_lt {α β} [SizeOf α] [SizeOf β] (a : α) (b : β) : sizeOf a < sizeOf (a, b) := by
+  simp; omega
+
+/-- Why an object literal cannot be stored with an object type. -/
+def storageError (present : List (String × Ty)) (fs : List Field) : String :=
+  let missing := fs.find? fun (n, m, _) => (present.lookup n).isNone && !m.optional
+  let reserved := fs.find? fun (n, m, _) => (present.lookup n).isNone && m.optional && reservedNames.contains n
+  let extra := present.find? fun (k, _) => (fs.lookup k).isNone
+  let bad := present.findSome? fun (k, t) => match fs.lookup k with
+    | some (_, ft) => if sub t ft then none else some s!"property '{k}': {explain t ft}"
+    | none => none
+  match extra, missing, bad, reserved with
+  | some (k, _), _, _, _ => s!"property '{k}' does not exist in type '{Ty.object fs}'"
+  | _, some (n, _), _, _ => s!"property '{n}' is missing in the object literal"
+  | _, _, some r, _ => r
+  | _, _, _, some (n, _) => s!"optional property '{n}' would be found on Object.prototype when absent"
+  | _, _, _, _ => "duplicate property names"
+
+def shadowError (Γ : Ctx) (names : List String) : String :=
+  match names.find? (fun x => (Γ.lookup x).isSome) with
+  | some x => s!"the declaration of '{x}' shadows a binding in scope; typed code does not shadow bindings"
+  | none => "duplicate declarations"
+
+def callableError : Fl → String
+  | some Φ => match Φ.captured.find? Φ.uninit.contains with
+    | some x => s!"a function created before '{x}' is initialized may read it here"
+    | none => ""
+  | none => ""
+
+/-- The first alternative that succeeds, or the first error. -/
+def firstOk (ms : List α) (f : α → CheckM β) (p : Path) (msg : String) : CheckM β :=
+  match ms with
+  | [] => fail p msg
+  | [m] => f m
+  | m :: ms => tryCatch (f m) fun e => tryCatch (firstOk ms f p msg) fun _ => throw e
+
+def ok {Γ Φ e τ t f} (h : HasType Γ Φ e τ t f) : {r : Ty × Fl × Fl // HasType Γ Φ e r.1 r.2.1 r.2.2} :=
+  ⟨(τ, t, f), h⟩
+
+def okC {Γ Φ e τ t f} (h : HasType Γ Φ e τ t f) : {r : Fl × Fl // HasType Γ Φ e τ r.1 r.2} :=
+  ⟨(t, f), h⟩
+
+def _root_.JS.Stmt.funDecl? : Stmt → Option (String × Function)
+  | .funDecl x g => some (x, g)
+  | _ => none
+
+theorem _root_.JS.Stmt.funDecl?_eq {s : Stmt} (h : s.funDecl? = some (x, g)) : s = .funDecl x g := by
+  cases s <;> simp_all [Stmt.funDecl?]
+
+macro "check_decreasing" : tactic => `(tactic| (simp_wf; first
+  | omega
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp at this; omega)))
+
+mutual
+
+def synth (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
+    CheckM {r : Ty × Fl × Fl // HasType Γ Φ e r.1 r.2.1 r.2.2}
+  | none, _, _ => pure ⟨(.never, none, none), .dead⟩
+  | some Φ, .num n, p =>
+    match h : Lit.ofNumber? n with
+    | some l => pure ⟨(.lit l, some Φ, some Φ), .num h⟩
+    | none =>
+      if hn : n.isNaN = true then pure ⟨(.number, some Φ, some Φ), .nan hn⟩
+      else fail p "a Number literal without a literal type"
+  | some Φ, .str s, _ => pure ⟨(.lit (.str s), some Φ, some Φ), .str⟩
+  | some Φ, .bool b, _ => pure ⟨(.lit (.bool b), some Φ, some Φ), .bool⟩
+  | some Φ, .null, _ => pure ⟨(.null, some Φ, some Φ), .null⟩
+  | some Φ, .undefined, _ => pure ⟨(.undefined, some Φ, some Φ), .undefined⟩
+  | some Φ, .template strs subs, p => do
+    let ⟨Φ', h⟩ ← synthSubs Γ (some Φ) subs (p ++ [1]) 0
+    pure (ok (.template (strs := strs) h))
+  | some Φ, .ident x, p => do
+    let ⟨vt, hvt⟩ ← needSome (Γ.lookup x) p s!"cannot find name '{x}'"
+    let ⟨hu⟩ ← need (Φ.uninit.contains x = false) p s!"'{x}' is used before its initialization"
+    let ⟨τ, hτ⟩ ← needSome (Φ.typeOf Γ x) p s!"cannot find name '{x}'"
+    pure (ok (.ident hvt hu hτ))
+  | some Φ, .this, _ => pure ⟨(Γ.this, some Φ, some Φ), .this⟩
+  | some Φ, .array elems, p => do
+    match ← annotation p "an array literal" with
+    | .array t _ =>
+      let ⟨Φ', h⟩ ← checkElems Γ (some Φ) elems t (p ++ [0]) 0
+      let ⟨hwf⟩ ← need (Γ.wf t = true) p s!"type '{t}' mentions type parameters not in scope"
+      pure (ok (.array h hwf))
+    | .tuple ts _ =>
+      let ⟨Φ', h⟩ ← checkTupleElems Γ (some Φ) elems ts (p ++ [0]) 0
+      let ⟨hwf⟩ ← need (Γ.wf (.tuple ts false) = true) p s!"type '{Ty.tuple ts false}' mentions type parameters not in scope"
+      pure (ok (.tuple h hwf))
+    | t => fail p s!"an array literal annotated with '{t}'"
+  | some Φ, .object props, p => do
+    match ← annotation p "an object literal" with
+    | .object fs =>
+      let ⟨⟨present, Φ'⟩, h⟩ ← synthProps Γ (some Φ) props fs (p ++ [0]) 0
+      let ⟨hs⟩ ← need (storageOK present fs = true) p (storageError present fs)
+      let ⟨hwf⟩ ← need (Γ.wf (.object fs) = true) p s!"type '{Ty.object fs}' mentions type parameters not in scope"
+      pure (ok (.object h hs hwf))
+    | t => fail p s!"an object literal annotated with '{t}'"
+  | some Φ, .function f, p => do
+    let F ← annotation (p ++ [0]) "a function"
+    let ⟨hf⟩ ← need (Γ.fresh (selfName f) = true) p "a function name may not shadow a binding in scope"
+    let ⟨hwf⟩ ← need (Γ.wf F = true) p s!"type '{F}' mentions type parameters not in scope"
+    let ⟨h⟩ ← checkFunction (Γ.withSelf f F) f F (p ++ [0])
+    pure (ok (.function hf hwf h))
+  | some Φ, .unary .not e, p => do
+    let ⟨⟨_, t, f⟩, h⟩ ← synth Γ (some Φ) e (p ++ [1])
+    pure (ok (.not h))
+  | some Φ, .unary .typeof e, p => do
+    let ⟨⟨_, _, _⟩, h⟩ ← synth Γ (some Φ) e (p ++ [1])
+    pure (ok (.typeof h))
+  | some Φ, .unary .void e, p => do
+    let ⟨⟨_, _, _⟩, h⟩ ← synth Γ (some Φ) e (p ++ [1])
+    pure (ok (.void h))
+  | some Φ, .unary .neg e, p => synthNumeric Γ Φ .neg e (Or.inl rfl) p
+  | some Φ, .unary .plus e, p => synthNumeric Γ Φ .plus e (Or.inr (Or.inl rfl)) p
+  | some Φ, .unary .bitNot e, p => synthNumeric Γ Φ .bitNot e (Or.inr (Or.inr rfl)) p
+  | some Φ, .binary op a b, p => synthBinary Γ Φ op a b p
+  | some Φ, .logical .and a b, p => do
+    let ⟨⟨_, at', _⟩, ha⟩ ← synth Γ (some Φ) a (p ++ [1])
+    let ⟨⟨_, _, _⟩, hb⟩ ← synth Γ at' b (p ++ [2])
+    pure (ok (.and ha hb))
+  | some Φ, .logical .or a b, p => do
+    let ⟨⟨_, _, af⟩, ha⟩ ← synth Γ (some Φ) a (p ++ [1])
+    let ⟨⟨_, _, _⟩, hb⟩ ← synth Γ af b (p ++ [2])
+    pure (ok (.or ha hb))
+  | some Φ, .logical .nullish a b, p => do
+    let ⟨⟨_, at', af⟩, ha⟩ ← synth Γ (some Φ) a (p ++ [1])
+    let ⟨⟨_, _, _⟩, hb⟩ ← synth Γ (Fl.val at' af) b (p ++ [2])
+    pure (ok (.nullish ha hb))
+  | some Φ, .cond c a b, p => do
+    let ⟨⟨_, ct, cf⟩, hc⟩ ← synth Γ (some Φ) c (p ++ [0])
+    let ⟨⟨_, _, _⟩, ha⟩ ← synth Γ ct a (p ++ [1])
+    let ⟨⟨_, _, _⟩, hb⟩ ← synth Γ cf b (p ++ [2])
+    pure (ok (.cond hc ha hb))
+  | some Φ, .assign none target v, p => do
+    let ⟨⟨pl, r, w, Φ₁⟩, hp⟩ ← place Γ (some Φ) target (p ++ [1])
+    let ⟨⟨s, t, f⟩, hv⟩ ← synthOrCheck Γ Φ₁ v w (p ++ [2])
+    let ⟨hs⟩ ← needSub s w (p ++ [2])
+    let ⟨hv'⟩ ← need (Fl.placeValid (Fl.val t f) pl = true) p "the array index may be out of bounds after evaluating the assigned value"
+    pure (ok (.assign hp hv hs hv'))
+  | some Φ, .assign (some op) target v, p => do
+    let ⟨⟨pl, r, w, Φ₁⟩, hp⟩ ← place Γ (some Φ) target (p ++ [1])
+    let ⟨⟨s, t, f⟩, hv⟩ ← synth Γ Φ₁ v (p ++ [2])
+    let ⟨τ, hτ⟩ ← needSome (binopTy op r s) p s!"operator cannot be applied to types '{r}' and '{s}'"
+    let ⟨hs⟩ ← needSub τ w p
+    let ⟨hv'⟩ ← need (Fl.placeValid (Fl.val t f) pl = true) p "the array index may be out of bounds after evaluating the assigned value"
+    pure (ok (.assignOp hp hv hτ hs hv'))
+  | some Φ, .update incr pre target, p => do
+    let ⟨⟨pl, r, w, Φ₁⟩, hp⟩ ← place Γ (some Φ) target (p ++ [2])
+    let ⟨hr⟩ ← need (sub r .number = true) p s!"an increment operand must be a number, not '{r}'"
+    let n := if incr && sub r .nat then Ty.nat else .number
+    let ⟨hn⟩ ← needSub n w p
+    let ⟨hv⟩ ← need (Fl.placeValid Φ₁ pl = true) p "the array index may be out of bounds"
+    pure (ok (.update (n := n) hp hr rfl hn hv))
+  | some Φ, .member o name, p => do
+    let ⟨⟨s, t, f⟩, h⟩ ← synth Γ (some Φ) o (p ++ [0])
+    let ⟨τ, hτ⟩ ← needSome (memberTy s name) p s!"property '{name}' does not exist on type '{s}'"
+    pure (ok (.member h hτ))
+  | some Φ, .index o k, p => synthIndex Γ Φ o k p
+  | some Φ, .call callee args, p => synthCall Γ Φ callee args p
+  | some Φ, .seq a b, p => do
+    let ⟨⟨_, at', af⟩, ha⟩ ← synth Γ (some Φ) a (p ++ [0])
+    let ⟨⟨_, _, _⟩, hb⟩ ← synth Γ (Fl.val at' af) b (p ++ [1])
+    pure (ok (.seq ha hb))
+  | some _, .new .., p => fail p "'new' is unsupported in typed code"
+termination_by _ e => 8 * sizeOf e
+decreasing_by all_goals check_decreasing
+
+def synthNumeric (Γ : Ctx) (Φ : Flow) (op : UnaryOp) (e : Expr)
+    (hop : op = .neg ∨ op = .plus ∨ op = .bitNot) (p : Path) :
+    CheckM {r : Ty × Fl × Fl // HasType Γ (some Φ) (.unary op e) r.1 r.2.1 r.2.2} := do
+  let ⟨⟨τ, _, _⟩, h⟩ ← synth Γ (some Φ) e (p ++ [1])
+  let ⟨hs⟩ ← need (sub τ .number = true) (p ++ [1]) s!"an arithmetic operand must be a number, not '{τ}'"
+  pure (ok (.numeric hop h hs))
+termination_by 8 * sizeOf e + 1
+decreasing_by all_goals check_decreasing
+
+def synthBinaryGeneral (Γ : Ctx) (Φ : Flow) (op : BinaryOp) (a b : Expr) (p : Path) :
+    CheckM {r : Ty × Fl × Fl // HasType Γ (some Φ) (.binary op a b) r.1 r.2.1 r.2.2} := do
+  let ⟨⟨s, at', af⟩, ha⟩ ← synth Γ (some Φ) a (p ++ [1])
+  let ⟨⟨t, _, _⟩, hb⟩ ← synth Γ (Fl.val at' af) b (p ++ [2])
+  match hτ : binopTy op s t with
+  | some τ => pure (ok (.binary ha hb hτ))
+  | none =>
+    match op with
+    | .looseEq | .looseNe => fail p "loose equality is unsupported in typed code; use === or !=="
+    | .exp => fail p "'**' is unsupported: the semantics does not model exponentiation exactly"
+    | .instanceof | .in => fail p "'instanceof' and 'in' are unsupported in typed code"
+    | _ => fail p s!"operator cannot be applied to types '{s}' and '{t}'"
+termination_by 8 * (sizeOf a + sizeOf b)
+decreasing_by all_goals check_decreasing
+
+/-- A binary expression, with the rules that establish facts tried first. -/
+def synthBinary (Γ : Ctx) (Φ : Flow) : (op : BinaryOp) → (a b : Expr) → Path →
+    CheckM {r : Ty × Fl × Fl // HasType Γ (some Φ) (.binary op a b) r.1 r.2.1 r.2.2}
+  | .lt, i, .member (.ident x) "length", p =>
+    match hI : idxOf? i, hu : Φ.uninit.contains x, hx : Φ.typeOf Γ x with
+    | some I, false, some (.array e ro) => do
+      let ⟨⟨s, _, _⟩, hi⟩ ← synth Γ (some Φ) i (p ++ [1])
+      if hs : sub s .nat = true then pure (ok (.boundLt hI hi hs hu hx))
+      else synthBinaryGeneral Γ Φ .lt i (.member (.ident x) "length") p
+    | _, _, _ => synthBinaryGeneral Γ Φ .lt i (.member (.ident x) "length") p
+  | .gt, .member (.ident x) "length", i, p =>
+    match hI : idxOf? i, hu : Φ.uninit.contains x, hx : Φ.typeOf Γ x with
+    | some I, false, some (.array e ro) => do
+      let ⟨⟨s, _, _⟩, hi⟩ ← synth Γ (some Φ) i (p ++ [2])
+      if hs : sub s .nat = true then pure (ok (.boundGt hI hi hs hu hx))
+      else synthBinaryGeneral Γ Φ .gt (.member (.ident x) "length") i p
+    | _, _, _ => synthBinaryGeneral Γ Φ .gt (.member (.ident x) "length") i p
+  | op, .member (.ident x) "length", .num z, p =>
+    match he : eqSense op, hz : Number.isZero z, hu : Φ.uninit.contains x, hx : Φ.typeOf Γ x with
+    | some eq, true, false, some (.array e ro) => pure (ok (.lengthZero he hz hu hx))
+    | _, _, _, _ => synthBinaryGeneral Γ Φ op (.member (.ident x) "length") (.num z) p
+  | op, .unary .typeof (.ident x), .str tag, p =>
+    match he : eqSense op, hvt : Γ.lookup x, hu : Φ.uninit.contains x, hτ : Φ.typeOf Γ x with
+    | some eq, some vt, false, some τ => pure (ok (.eqTypeof he hvt hu hτ))
+    | _, _, _, _ => synthBinaryGeneral Γ Φ op (.unary .typeof (.ident x)) (.str tag) p
+  | op, .ident x, l, p =>
+    match he : eqSense op, hvt : Γ.lookup x, hu : Φ.uninit.contains x, hτ : Φ.typeOf Γ x, hl : litExprTy l with
+    | some eq, some vt, false, some τ, some v => pure (ok (.eqLit he hvt hu hτ hl))
+    | _, _, _, _, _ => synthBinaryGeneral Γ Φ op (.ident x) l p
+  | op, .member (.ident x) fname, l, p =>
+    match he : eqSense op, hvt : Γ.lookup x, hu : Φ.uninit.contains x, hτ : Φ.typeOf Γ x, hl : litExprTy l with
+    | some eq, some vt, false, some τ, some v =>
+      match hf : τ.readField fname with
+      | some ft => pure (ok (.eqField he hvt hu hτ hf hl))
+      | none => synthBinaryGeneral Γ Φ op (.member (.ident x) fname) l p
+    | _, _, _, _, _ => synthBinaryGeneral Γ Φ op (.member (.ident x) fname) l p
+  | op, a, b, p => synthBinaryGeneral Γ Φ op a b p
+termination_by _ a b => 8 * (sizeOf a + sizeOf b) + 1
+decreasing_by all_goals check_decreasing
+
+def synthIndexGeneral (Γ : Ctx) (Φ : Flow) (o k : Expr) (p : Path) :
+    CheckM {r : Ty × Fl × Fl // HasType Γ (some Φ) (.index o k) r.1 r.2.1 r.2.2} := do
+  let ⟨⟨s, ot, of⟩, ho⟩ ← synth Γ (some Φ) o (p ++ [0])
+  let ⟨⟨u, _, _⟩, hk⟩ ← synth Γ (Fl.val ot of) k (p ++ [1])
+  let ⟨τ, hτ⟩ ← needSome (indexTy s u) p s!"type '{s}' cannot be indexed by type '{u}'"
+  pure (ok (.index ho hk hτ))
+termination_by 8 * (sizeOf o + sizeOf k)
+decreasing_by all_goals check_decreasing
+
+def synthIndex (Γ : Ctx) (Φ : Flow) : (o k : Expr) → Path →
+    CheckM {r : Ty × Fl × Fl // HasType Γ (some Φ) (.index o k) r.1 r.2.1 r.2.2}
+  | .ident a, k, p =>
+    match hI : idxOf? k, hu : Φ.uninit.contains a, ha : Φ.typeOf Γ a with
+    | some I, false, some (.array τ ro) =>
+      if hb : Φ.hasBound I a = true then do
+        let ⟨⟨_, _, _⟩, hk⟩ ← synth Γ (some Φ) k (p ++ [1])
+        pure (ok (.elem hI hu ha hk hb))
+      else synthIndexGeneral Γ Φ (.ident a) k p
+    | _, _, _ => synthIndexGeneral Γ Φ (.ident a) k p
+  | o, k, p => synthIndexGeneral Γ Φ o k p
+termination_by o k => 8 * (sizeOf o + sizeOf k) + 1
+decreasing_by all_goals check_decreasing
+
+def synthCall (Γ : Ctx) (Φ : Flow) : (callee : Expr) → (args : List ArrayElem) → Path →
+    CheckM {r : Ty × Fl × Fl // HasType Γ (some Φ) (.call callee args) r.1 r.2.1 r.2.2}
+  | .member o m, args, p => do
+    let ⟨⟨s, ot, of⟩, ho⟩ ← synth Γ (some Φ) o (p ++ [0, 0])
+    match hm : methodTy s m with
+    | some (.fn tps recv ps rest res) =>
+      let targs ← typeArgsAt p
+      let ⟨hl⟩ ← need (targs.length = tps.length) p s!"expected {tps.length} type arguments"
+      let ⟨hw⟩ ← need (targs.all Γ.wf = true) p "type arguments mention type parameters not in scope"
+      let σ := tps.zip targs
+      let ⟨hr⟩ ← need (sub s (recv.subst σ) = true) (p ++ [0, 0])
+        s!"the receiver: {explain s (recv.subst σ)}"
+      let ⟨Φa, ha⟩ ← checkArgs Γ (Fl.val ot of) args (ps.map (·.subst σ)) (rest.map (·.subst σ)) (p ++ [1]) 0 p
+      let ⟨hc⟩ ← need (Fl.callable Φa = true) p (callableError Φa)
+      pure (ok (.callMethod ho hm hl hw hr ha hc))
+    | _ => fail p s!"type '{s}' has no method '{m}'"
+  | callee, args, p => do
+    if hp : isPropRef callee = false then
+      let ⟨⟨τf, ct, cf⟩, hf⟩ ← synth Γ (some Φ) callee (p ++ [0])
+      match τf, hf with
+      | .fn tps recv ps rest res, hf =>
+        let targs ← typeArgsAt p
+        let ⟨hl⟩ ← need (targs.length = tps.length) p s!"expected {tps.length} type arguments"
+        let ⟨hw⟩ ← need (targs.all Γ.wf = true) p "type arguments mention type parameters not in scope"
+        let σ := tps.zip targs
+        let ⟨hr⟩ ← need (sub .undefined (recv.subst σ) = true) p
+          s!"a function with receiver type '{recv.subst σ}' called without a receiver"
+        let ⟨Φa, ha⟩ ← checkArgs Γ (Fl.val ct cf) args (ps.map (·.subst σ)) (rest.map (·.subst σ)) (p ++ [1]) 0 p
+        let ⟨hc⟩ ← need (Fl.callable Φa = true) p (callableError Φa)
+        pure (ok (.call hp hf hl hw hr ha hc))
+      | τf, _ => fail (p ++ [0]) s!"type '{τf}' is not a function type"
+    else fail p "calling a computed property is unsupported in typed code"
+termination_by callee args => 8 * (sizeOf callee + sizeOf args) + 1
+decreasing_by all_goals check_decreasing
+
+/-- An expression checked against an expected type when it is a literal that the expected type
+can give storage to, and synthesized otherwise. -/
+def synthOrCheck (Γ : Ctx) (Φ : Fl) (e : Expr) (τ : Ty) (p : Path) :
+    CheckM {r : Ty × Fl × Fl // HasType Γ Φ e r.1 r.2.1 r.2.2} := do
+  match e with
+  | .array _ | .object _ | .cond .. | .logical .. =>
+    let ⟨⟨t, f⟩, h⟩ ← check Γ Φ e τ p
+    pure ⟨(τ, t, f), h⟩
+  | _ => synth Γ Φ e p
+termination_by 8 * sizeOf e + 4
+decreasing_by all_goals check_decreasing
+
+/-- An expression against an expected type. -/
+def checkBySynth (Γ : Ctx) (Φ : Fl) (e : Expr) (τ : Ty) (p : Path) :
+    CheckM {r : Fl × Fl // HasType Γ Φ e τ r.1 r.2} := do
+  let ⟨⟨s, t, f⟩, h⟩ ← synth Γ Φ e p
+  let ⟨hs⟩ ← needSub s τ p
+  pure (okC (.subsume h hs))
+termination_by 8 * sizeOf e + 2
+decreasing_by all_goals check_decreasing
+
+def check (Γ : Ctx) : (Φ : Fl) → (e : Expr) → (τ : Ty) → (p : Path) →
+    CheckM {r : Fl × Fl // HasType Γ Φ e τ r.1 r.2}
+  | some Φ, .array elems, τ, p =>
+    match τ.members.find? (fun m => m matches .array .. | .tuple ..) with
+    | some (.array t _) => do
+      let ⟨Φ', h⟩ ← checkElems Γ (some Φ) elems t (p ++ [0]) 0
+      let ⟨hwf⟩ ← need (Γ.wf t = true) p s!"type '{t}' mentions type parameters not in scope"
+      let ⟨hs⟩ ← needSub (.array t false) τ p
+      pure (okC (.subsume (.array h hwf) hs))
+    | some (.tuple ts _) => do
+      let ⟨Φ', h⟩ ← checkTupleElems Γ (some Φ) elems ts (p ++ [0]) 0
+      let ⟨hwf⟩ ← need (Γ.wf (.tuple ts false) = true) p s!"type '{Ty.tuple ts false}' mentions type parameters not in scope"
+      let ⟨hs⟩ ← needSub (.tuple ts false) τ p
+      pure (okC (.subsume (.tuple h hwf) hs))
+    | _ => checkBySynth Γ (some Φ) (.array elems) τ p
+  | some Φ, .object props, τ, p =>
+    match τ.members.filter (· matches .object _) with
+    | [] => checkBySynth Γ (some Φ) (.object props) τ p
+    | ms => firstOk ms (fun m => do
+        match m with
+        | .object fs =>
+          let ⟨⟨present, Φ'⟩, h⟩ ← synthProps Γ (some Φ) props fs (p ++ [0]) 0
+          let ⟨hs⟩ ← need (storageOK present fs = true) p (storageError present fs)
+          let ⟨hwf⟩ ← need (Γ.wf (.object fs) = true) p s!"type '{m}' mentions type parameters not in scope"
+          let ⟨hsub⟩ ← needSub (.object fs) τ p
+          pure (okC (.subsume (.object h hs hwf) hsub))
+        | _ => fail p "not an object type") p s!"the object literal does not match type '{τ}'"
+  | some Φ, .cond c a b, τ, p => do
+    let ⟨⟨_, ct, cf⟩, hc⟩ ← synth Γ (some Φ) c (p ++ [0])
+    let ⟨⟨_, _⟩, ha⟩ ← check Γ ct a τ (p ++ [1])
+    let ⟨⟨_, _⟩, hb⟩ ← check Γ cf b τ (p ++ [2])
+    let ⟨hs⟩ ← needSub (Ty.join τ τ) τ p
+    pure (okC (.subsume (.cond hc ha hb) hs))
+  | some Φ, .logical .and a b, τ, p => do
+    let ⟨⟨s, at', _⟩, ha⟩ ← synth Γ (some Φ) a (p ++ [1])
+    let ⟨⟨_, _⟩, hb⟩ ← check Γ at' b τ (p ++ [2])
+    let ⟨hs⟩ ← needSub (Ty.join (s.narrowTruthy false) τ) τ p
+    pure (okC (.subsume (.and ha hb) hs))
+  | some Φ, .logical .or a b, τ, p => do
+    let ⟨⟨s, _, af⟩, ha⟩ ← synth Γ (some Φ) a (p ++ [1])
+    let ⟨⟨_, _⟩, hb⟩ ← check Γ af b τ (p ++ [2])
+    let ⟨hs⟩ ← needSub (Ty.join (s.narrowTruthy true) τ) τ p
+    pure (okC (.subsume (.or ha hb) hs))
+  | some Φ, .logical .nullish a b, τ, p => do
+    let ⟨⟨s, at', af⟩, ha⟩ ← synth Γ (some Φ) a (p ++ [1])
+    let ⟨⟨_, _⟩, hb⟩ ← check Γ (Fl.val at' af) b τ (p ++ [2])
+    let ⟨hs⟩ ← needSub (Ty.join s.nonNullish τ) τ p
+    pure (okC (.subsume (.nullish ha hb) hs))
+  | Φ, e, τ, p => checkBySynth Γ Φ e τ p
+termination_by _ e => 8 * sizeOf e + 3
+decreasing_by all_goals check_decreasing
+
+def synthSubs (Γ : Ctx) (Φ : Fl) : (es : List Expr) → Path → Nat → CheckM {Φ' // HasSubs Γ Φ es Φ'}
+  | [], _, _ => pure ⟨Φ, .nil⟩
+  | e :: es, p, i => do
+    let ⟨⟨τ, t, f⟩, h⟩ ← synth Γ Φ e (p ++ [i])
+    let ⟨hp⟩ ← need (τ.isPrimitive = true) (p ++ [i]) s!"a template substitution must be primitive, not '{τ}'"
+    let ⟨Φ', hs⟩ ← synthSubs Γ (Fl.val t f) es p (i + 1)
+    pure ⟨Φ', .cons h hp hs⟩
+termination_by es => 8 * sizeOf es + 2
+decreasing_by all_goals check_decreasing
+
+def checkElems (Γ : Ctx) (Φ : Fl) : (es : List ArrayElem) → (τ : Ty) → Path → Nat →
+    CheckM {Φ' // HasElems Γ Φ es τ Φ'}
+  | [], _, _, _ => pure ⟨Φ, .nil⟩
+  | .expr e :: es, τ, p, i => do
+    let ⟨⟨t, f⟩, h⟩ ← check Γ Φ e τ (p ++ [i, 0])
+    let ⟨hs⟩ ← need (sub τ τ = true) (p ++ [i, 0]) s!"internal: subtyping is not reflexive at '{τ}'"
+    let ⟨Φ', hes⟩ ← checkElems Γ (Fl.val t f) es τ p (i + 1)
+    pure ⟨Φ', .expr h hs hes⟩
+  | .spread e :: es, τ, p, i => do
+    let ⟨⟨s, t, f⟩, h⟩ ← synth Γ Φ e (p ++ [i, 0])
+    let ⟨u, hu⟩ ← needSome s.iterElem (p ++ [i, 0]) s!"type '{s}' is not an array or string"
+    let ⟨hs⟩ ← needSub u τ (p ++ [i, 0])
+    let ⟨Φ', hes⟩ ← checkElems Γ (Fl.val t f) es τ p (i + 1)
+    pure ⟨Φ', .spread h hu hs hes⟩
+  | .hole :: _, _, p, i => fail (p ++ [i]) "array holes are unsupported in typed code"
+termination_by es => 8 * sizeOf es + 2
+decreasing_by all_goals check_decreasing
+
+def checkTupleElems (Γ : Ctx) (Φ : Fl) : (es : List ArrayElem) → (ts : List Ty) → Path → Nat →
+    CheckM {Φ' // HasTupleElems Γ Φ es ts Φ'}
+  | [], [], _, _ => pure ⟨Φ, .nil⟩
+  | .expr e :: es, τ :: ts, p, i => do
+    let ⟨⟨t, f⟩, h⟩ ← check Γ Φ e τ (p ++ [i, 0])
+    let ⟨hs⟩ ← need (sub τ τ = true) (p ++ [i, 0]) s!"internal: subtyping is not reflexive at '{τ}'"
+    let ⟨Φ', hes⟩ ← checkTupleElems Γ (Fl.val t f) es ts p (i + 1)
+    pure ⟨Φ', .expr h hs hes⟩
+  | _, _, p, i => fail (p ++ [i]) "the array literal does not match the tuple type"
+termination_by es => 8 * sizeOf es + 2
+decreasing_by all_goals check_decreasing
+
+/-- Object literal properties, checked against the property types of `fs` where it has them. -/
+def synthProps (Γ : Ctx) (Φ : Fl) : (ps : List PropDef) → List Field → Path → Nat →
+    CheckM {r : List (String × Ty) × Fl // HasProps Γ Φ ps r.1 r.2}
+  | [], _, _, _ => pure ⟨([], Φ), .nil⟩
+  | .init (.lit k) v :: ps, fs, p, i => do
+    let ⟨n, hn⟩ ← needSome (keyName k) (p ++ [i, 0]) "a property name that is not a valid identifier string"
+    let ⟨hp⟩ ← need (k ≠ ofString "__proto__") (p ++ [i, 0]) "'__proto__' in an object literal is unsupported"
+    let ⟨⟨s, t, f⟩, h⟩ ← match fs.lookup n with
+      | some (_, ft) => synthOrCheck Γ Φ v ft (p ++ [i, 1])
+      | none => synth Γ Φ v (p ++ [i, 1])
+    let ⟨⟨present, Φ'⟩, hs⟩ ← synthProps Γ (Fl.val t f) ps fs p (i + 1)
+    pure ⟨((n, s) :: present, Φ'), .init hn hp h hs⟩
+  | .init (.computed _) _ :: _, _, p, i => fail (p ++ [i]) "computed property names are unsupported in typed code"
+  | .spread _ :: _, _, p, i => fail (p ++ [i]) "object spread is unsupported in typed code: it copies properties the type does not mention"
+termination_by ps => 8 * sizeOf ps + 2
+decreasing_by all_goals check_decreasing
+
+def checkArgs (Γ : Ctx) (Φ : Fl) : (args : List ArrayElem) → (ps : List Ty) → (rest : Option Ty) →
+    Path → Nat → Path → CheckM {Φ' // HasArgs Γ Φ args ps rest Φ'}
+  | [], ps, _, _, _, pc => do
+    let ⟨h⟩ ← need (∀ q ∈ ps, sub .undefined q = true) pc
+      s!"expected {ps.length} more arguments"
+    pure ⟨Φ, .nil h⟩
+  | .expr e :: es, q :: ps, rest, p, i, pc => do
+    let ⟨⟨s, t, f⟩, h⟩ ← synthOrCheck Γ Φ e q (p ++ [i, 0])
+    let ⟨hs⟩ ← need (sub s q = true) (p ++ [i, 0]) s!"argument {i + 1}: {explain s q}"
+    let ⟨Φ', ha⟩ ← checkArgs Γ (Fl.val t f) es ps rest p (i + 1) pc
+    pure ⟨Φ', .expr h hs ha⟩
+  | .expr e :: es, [], rest, p, i, pc => do
+    let ⟨⟨s, t, f⟩, h⟩ ← match rest with
+      | some r => synthOrCheck Γ Φ e r (p ++ [i, 0])
+      | none => synth Γ Φ e (p ++ [i, 0])
+    let ⟨hs⟩ ← need (∀ r, rest = some r → sub s r = true) (p ++ [i, 0]) s!"argument {i + 1} has type '{s}'"
+    let ⟨Φ', ha⟩ ← checkArgs Γ (Fl.val t f) es [] rest p (i + 1) pc
+    pure ⟨Φ', .extra h hs ha⟩
+  | .spread e :: es, [], some r, p, i, pc => do
+    let ⟨⟨s, t, f⟩, h⟩ ← synth Γ Φ e (p ++ [i, 0])
+    let ⟨u, hu⟩ ← needSome s.iterElem (p ++ [i, 0]) s!"type '{s}' is not an array or string"
+    let ⟨hs⟩ ← needSub u r (p ++ [i, 0])
+    let ⟨Φ', ha⟩ ← checkArgs Γ (Fl.val t f) es [] (some r) p (i + 1) pc
+    pure ⟨Φ', .spread h hu hs ha⟩
+  | _ :: _, _, _, p, i, _ => fail (p ++ [i]) "a spread argument must fill a rest parameter"
+termination_by args => 8 * sizeOf args + 2
+decreasing_by all_goals check_decreasing
+
+/-- An assignment target. -/
+def place (Γ : Ctx) : (Φ : Fl) → (target : Expr) → Path →
+    CheckM {r : Place × Ty × Ty × Fl // HasPlace Γ Φ target r.1 r.2.1 r.2.2.1 r.2.2.2}
+  | none, _, p => fail p "internal: an assignment in unreachable code"
+  | some Φ, .ident x, p => do
+    let ⟨vt, hvt⟩ ← needSome (Γ.lookup x) p s!"cannot find name '{x}'"
+    let ⟨hm⟩ ← need (vt.mutable = true) p s!"cannot assign to '{x}' because it is a constant"
+    let ⟨hu⟩ ← need (Φ.uninit.contains x = false) p s!"'{x}' is used before its initialization"
+    let ⟨r, hr⟩ ← needSome (Φ.typeOf Γ x) p s!"cannot find name '{x}'"
+    pure ⟨(.var x, r, vt.ty, some Φ), .var hvt hm hu hr⟩
+  | some Φ, .member o name, p => do
+    let ⟨⟨s, t, f⟩, h⟩ ← synth Γ (some Φ) o (p ++ [0])
+    let ⟨w, hw⟩ ← needSome (s.writeField name) p s!"cannot assign to property '{name}' of type '{s}'"
+    let ⟨r, hr⟩ ← needSome (s.readField name) p s!"cannot assign to property '{name}' of type '{s}'"
+    pure ⟨(.prop, r, w, _), .prop h hw hr⟩
+  | some Φ, .index (.ident a) k, p => do
+    let ⟨I, hI⟩ ← needSome (idxOf? k) (p ++ [1]) "an array element written by a variable or literal index"
+    let ⟨hu⟩ ← need (Φ.uninit.contains a = false) p s!"'{a}' is used before its initialization"
+    match ha : Φ.typeOf Γ a with
+    | some (.array τ false) =>
+      let ⟨⟨_, _, _⟩, hk⟩ ← synth Γ (some Φ) k (p ++ [1])
+      let ⟨hb⟩ ← need (Φ.hasBound I a = true) p
+        s!"the index may be out of bounds; write elements within '{a}.length' or use push"
+      pure ⟨(.elem a I, τ, τ, some Φ), .elem hI hu ha hk hb⟩
+    | _ => placeTuple Γ Φ (.ident a) k p
+  | some Φ, .index o k, p => placeTuple Γ Φ o k p
+  | some _, _, p => fail p "an assignment target must be a variable, a property or an array element"
+termination_by _ e => 8 * sizeOf e + 2
+decreasing_by all_goals check_decreasing
+
+def placeTuple (Γ : Ctx) (Φ : Flow) : (o k : Expr) → Path →
+    CheckM {r : Place × Ty × Ty × Fl // HasPlace Γ (some Φ) (.index o k) r.1 r.2.1 r.2.2.1 r.2.2.2}
+  | o, .num n, p => do
+    let ⟨⟨s, t, f⟩, h⟩ ← synth Γ (some Φ) o (p ++ [0])
+    match s, h with
+    | .tuple ts false, h =>
+      let ⟨l, hl⟩ ← needSome (Lit.ofNumber? n) (p ++ [1]) "a tuple element needs a natural literal index"
+      let ⟨i, hi⟩ ← needSome l.toNat? (p ++ [1]) "a tuple element needs a natural literal index"
+      let ⟨τ, hτ⟩ ← needSome ts[i]? (p ++ [1]) s!"index {i} is out of the bounds of the tuple"
+      pure ⟨(.prop, τ, τ, _), .tupleElem h hl hi hτ⟩
+    | s, _ => fail p s!"cannot assign to an element of type '{s}'"
+  | _, _, p => fail p "an array element must be written through a variable, with a variable or literal index within bounds"
+termination_by o k => 8 * (sizeOf o + sizeOf k) + 1
+decreasing_by all_goals check_decreasing
+
+
+def bindPattern (Γ : Ctx) : (Φ : Fl) → (q : Pattern) → (τ : Ty) → (n : Nat) → Path →
+    CheckM {Φ' // BindsPattern Γ Φ q τ n Φ'}
+  | none, _, _, _, _ => pure ⟨none, .dead⟩
+  | some Φ, .ident x, τ, _, p => do
+    let ⟨vt, hvt⟩ ← needSome (Γ.lookup x) p s!"cannot find name '{x}'"
+    let ⟨hs⟩ ← need (sub τ vt.ty = true) p s!"'{x}': {explain τ vt.ty}"
+    let ⟨hu⟩ ← need (Φ.uninit.contains x = true) p s!"internal: '{x}' is not being declared"
+    pure ⟨_, .ident hvt hs hu⟩
+  | some Φ, .default q d, τ, _, p => do
+    let ⟨⟨δ, t, f⟩, hd⟩ ← synthOrCheck Γ (some Φ) d τ.defined (p ++ [1])
+    let ⟨Φ', hq⟩ ← bindPattern Γ (Fl.join (some Φ) (Fl.val t f)) q (Ty.join τ.defined δ) 0 (p ++ [0])
+    pure ⟨Φ', .default hd hq⟩
+  | some Φ, .array elems rest, τ, n, p => do
+    let ⟨hr⟩ ← need (τ.restElem 0 ≠ none) p s!"type '{τ}' is not an array, tuple or string"
+    let ⟨Φ', h⟩ ← bindElems Γ (some Φ) τ n 0 elems rest p
+    pure ⟨Φ', .array hr h⟩
+  | some Φ, .object props none, τ, _, p => do
+    let ⟨Φ', h⟩ ← bindProps Γ (some Φ) τ props (p ++ [0]) 0
+    pure ⟨Φ', .object h⟩
+  | some _, .object _ (some _), _, _, p => fail p "object rest patterns are unsupported in typed code"
+termination_by _ q => 8 * sizeOf q + 2
+decreasing_by all_goals check_decreasing
+
+def bindElems (Γ : Ctx) (Φ : Fl) (src : Ty) (n : Nat) : (i : Nat) → (es : List (Option Pattern)) →
+    (rest : Option Pattern) → Path → CheckM {Φ' // BindsElems Γ Φ src n i es rest Φ'}
+  | _, [], none, _ => pure ⟨Φ, .nil⟩
+  | i, [], some r, p => do
+    let ⟨u, hu⟩ ← needSome (src.restElem i) p s!"type '{src}' is not an array, tuple or string"
+    let ⟨Φ', h⟩ ← bindPattern Γ Φ r (.array u false) 0 (p ++ [1])
+    pure ⟨Φ', .rest hu h⟩
+  | i, none :: es, rest, p => do
+    let ⟨Φ', h⟩ ← bindElems Γ Φ src n (i + 1) es rest p
+    pure ⟨Φ', .hole h⟩
+  | i, some q :: es, rest, p => do
+    let ⟨τ, hτ⟩ ← needSome (src.elemAt n i) p s!"type '{src}' is not an array, tuple or string"
+    let ⟨Φ₁, hq⟩ ← bindPattern Γ Φ q τ 0 (p ++ [0, i])
+    let ⟨Φ', hes⟩ ← bindElems Γ Φ₁ src n (i + 1) es rest p
+    pure ⟨Φ', .elem hτ hq hes⟩
+termination_by _ es rest => 8 * (sizeOf es + sizeOf rest) + 2
+decreasing_by all_goals check_decreasing
+
+def bindProps (Γ : Ctx) (Φ : Fl) (τ : Ty) : (ps : List (PropName × Pattern)) → Path → Nat →
+    CheckM {Φ' // BindsProps Γ Φ τ ps Φ'}
+  | [], _, _ => pure ⟨Φ, .nil⟩
+  | (.lit k, q) :: ps, p, i => do
+    let ⟨n, hn⟩ ← needSome (keyName k) (p ++ [i, 0]) "a property name that is not a valid identifier string"
+    let ⟨ρ, hρ⟩ ← needSome (τ.readField n) (p ++ [i, 0]) s!"property '{n}' does not exist on type '{τ}'"
+    let ⟨Φ₁, hq⟩ ← bindPattern Γ Φ q ρ 0 (p ++ [i, 1])
+    let ⟨Φ', hps⟩ ← bindProps Γ Φ₁ τ ps p (i + 1)
+    pure ⟨Φ', .cons hn hρ hq hps⟩
+  | (.computed _, _) :: _, p, i => fail (p ++ [i]) "computed property names are unsupported in typed code"
+termination_by ps => 8 * sizeOf ps + 2
+decreasing_by all_goals check_decreasing
+
+def bindParams (Γ : Ctx) (Φ : Fl) : (ps : List Pattern) → (ts : List Ty) → Path → Nat →
+    CheckM {Φ' // BindsParams Γ Φ ps ts Φ'}
+  | [], [], _, _ => pure ⟨Φ, .nil⟩
+  | q :: ps, τ :: ts, p, i => do
+    let ⟨Φ₁, hq⟩ ← bindPattern Γ Φ q τ 0 (p ++ [i])
+    let ⟨Φ', hps⟩ ← bindParams Γ Φ₁ ps ts p (i + 1)
+    pure ⟨Φ', .cons hq hps⟩
+  | _, _, p, _ => fail p "the parameters do not match the function type"
+termination_by ps => 8 * sizeOf ps + 2
+decreasing_by all_goals check_decreasing
+
+def bindRest (Γ : Ctx) (Φ : Fl) : (r : Option Pattern) → (u : Option Ty) → Path →
+    CheckM {Φ' // BindsRest Γ Φ r u Φ'}
+  | none, none, _ => pure ⟨Φ, .none⟩
+  | some r, some u, p => do
+    let ⟨Φ', h⟩ ← bindPattern Γ Φ r (.array u false) 0 p
+    pure ⟨Φ', .some h⟩
+  | _, _, p => fail p "the rest parameter does not match the function type"
+termination_by r => 8 * sizeOf r + 3
+decreasing_by all_goals check_decreasing
+
+def checkDecls (Γ : Ctx) : (Φ : Fl) → (k : DeclKind) → (ds : List (Pattern × Option Expr)) → Path → Nat →
+    CheckM {Φ' // HasDecls Γ Φ k ds Φ'}
+  | none, _, _, _, _ => pure ⟨none, .dead⟩
+  | some Φ, _, [], _, _ => pure ⟨some Φ, .nil⟩
+  | some Φ, k, (q, some e) :: ds, p, i => do
+    let ⟨⟨s, t, f⟩, he⟩ ← match q with
+      | .ident x => match Γ.lookup x with
+        | some vt => synthOrCheck Γ (some Φ) e vt.ty (p ++ [i, 1])
+        | none => synth Γ (some Φ) e (p ++ [i, 1])
+      | _ => synth Γ (some Φ) e (p ++ [i, 1])
+    let ⟨Φ₁, hb⟩ ← bindPattern Γ (Fl.val t f) q s (minLength Φ e) (p ++ [i, 0])
+    let ⟨Φ', hds⟩ ← checkDecls Γ Φ₁ k ds p (i + 1)
+    pure ⟨Φ', .init he hb hds⟩
+  | some Φ, .let, (.ident x, none) :: ds, p, i => do
+    let ⟨Φ₁, hb⟩ ← bindPattern Γ (some Φ) (.ident x) .undefined 0 (p ++ [i, 0])
+    let ⟨Φ', hds⟩ ← checkDecls Γ Φ₁ .let ds p (i + 1)
+    pure ⟨Φ', .uninit hb hds⟩
+  | some _, _, _ :: _, p, i => fail (p ++ [i]) "a declaration without an initializer must be a 'let' of a single name"
+termination_by _ _ ds => 8 * sizeOf ds + 2
+decreasing_by all_goals check_decreasing
+
+def checkFunction (Γ : Ctx) (f : Function) (F : Ty) (p : Path) : CheckM (PLift (HasFunction Γ f F)) :=
+  match f, F with
+  | .mk name params restPat body arrow, .fn tps recv ps rest res => do
+    let ⟨hl⟩ ← need (params.length = ps.length) p s!"the function has {params.length} parameters but its type '{F}' has {ps.length}"
+    let ⟨hr⟩ ← need (restPat.isSome = rest.isSome) p s!"the rest parameter does not match the function type '{F}'"
+    let ⟨htps⟩ ← need (tps.all (!Γ.tvars.contains ·) = true) p "a type parameter shadows one in scope"
+    let mut pdecls := #[]
+    for (q, i) in params.zipIdx do
+      pdecls := pdecls ++ (← patternDecls q (p ++ [1, i]) true).toArray
+    if let some r := restPat then
+      pdecls := pdecls ++ (← patternDecls r (p ++ [2]) true).toArray
+    let pdecls := pdecls.toList
+    let ⟨hn⟩ ← need (pdecls.map (·.1) = Pattern.listNames params ++ Pattern.restNames restPat) p "internal: parameter names"
+    let ⟨hm⟩ ← need (pdecls.all (·.2.mutable) = true) p "internal: parameter mutability"
+    let ⟨hf⟩ ← need (Γ.fresh (pdecls.map (·.1)) = true) p (shadowError Γ (pdecls.map (·.1)))
+    let Γ' : Ctx := { Γ with vars := pdecls ++ Γ.vars, tvars := tps ++ Γ.tvars,
+                    «this» := if arrow then Γ.this else recv, ret := res,
+                    locals := pdecls.map (·.1),
+                    closureWritten := (Function.mk name params restPat body arrow).summary.innerAssigned,
+                    jumps := [] }
+    let ⟨hw⟩ ← need (pdecls.all (Γ'.wf ·.2.ty) = true) p "a parameter type mentions type parameters not in scope"
+    let ⟨Φp, hp⟩ ← bindParams Γ' (some (entryFlow (pdecls.map (·.1)))) params ps (p ++ [1]) 0
+    let ⟨Φr, hrest⟩ ← bindRest Γ' Φp restPat rest (p ++ [2])
+    let ⟨Φend, hb⟩ ← checkScope Γ' Φr body (p ++ [3])
+    let ⟨he⟩ ← need (Φend.isSome → sub .undefined res = true) p
+      s!"the end of the function body is reachable, and the result type '{res}' does not accept undefined"
+    pure ⟨.mk hl hr htps hn hm hf hw rfl hp hrest hb he⟩
+  | _, F => fail p s!"a function annotated with '{F}'"
+termination_by 8 * sizeOf f + 7
+decreasing_by all_goals check_decreasing
+
+def checkScope (Γ : Ctx) : (Φ : Fl) → (body : List Stmt) → Path → CheckM {Φ' // HasScope Γ Φ body Φ'}
+  | none, _, _ => pure ⟨none, .dead⟩
+  | some Φ, body, p => do
+    let decls ← scopeDecls body p
+    let ⟨h1⟩ ← need (decls.map (·.1) = (scopeNames body).map (·.1)) p "internal: scope names"
+    let ⟨h2⟩ ← need ((decls.map (·.2.mutable)) = (scopeNames body).map (·.2)) p "internal: scope mutability"
+    let ⟨h3⟩ ← need (Γ.fresh (decls.map (·.1)) = true) p (shadowError Γ (decls.map (·.1)))
+    let ⟨h4⟩ ← need (decls.all (Γ.wf ·.2.ty) = true) p "a declared type mentions type parameters not in scope"
+    let ⟨hf⟩ ← checkFunDecls (Γ.extend decls) body p 0
+    let ⟨Φend, hs⟩ ← checkStmts (Γ.extend decls) _ body p 0
+    pure ⟨_, .mk h1 h2 h3 h4 hf hs⟩
+termination_by _ body => 8 * sizeOf body + 6
+decreasing_by all_goals check_decreasing
+
+def checkFunDecls (Γ : Ctx) : (ss : List Stmt) → Path → Nat →
+    CheckM (PLift (∀ x g vt, Stmt.funDecl x g ∈ ss → Γ.lookup x = some vt → HasFunction Γ g vt.ty))
+  | [], _, _ => pure ⟨fun _ _ _ h => nomatch h⟩
+  | s :: ss, p, i => do
+    let ⟨h₁⟩ ← checkFunDecl Γ s (p ++ [i])
+    let ⟨h₂⟩ ← checkFunDecls Γ ss p (i + 1)
+    pure ⟨fun x g vt hm hl => by
+      cases hm with
+      | head => exact h₁ x g vt rfl hl
+      | tail _ hm => exact h₂ x g vt hm hl⟩
+termination_by ss => 8 * sizeOf ss + 5
+decreasing_by all_goals check_decreasing
+
+def checkFunDecl (Γ : Ctx) (s : Stmt) (p : Path) :
+    CheckM (PLift (∀ x g vt, s = Stmt.funDecl x g → Γ.lookup x = some vt → HasFunction Γ g vt.ty)) :=
+  match hs : s.funDecl? with
+  | some (x, g) => do
+    let ⟨vt, hvt⟩ ← needSome (Γ.lookup x) p s!"cannot find name '{x}'"
+    let ⟨hg⟩ ← checkFunction Γ g vt.ty (p ++ [1])
+    pure ⟨fun y g' vt' heq hl => by
+      have := Stmt.funDecl?_eq hs
+      rw [this] at heq; cases heq; rw [hvt] at hl; cases hl; exact hg⟩
+  | none => pure ⟨fun y g' vt' heq _ => by subst heq; simp [Stmt.funDecl?] at hs⟩
+termination_by 8 * sizeOf s + 4
+decreasing_by all_goals (have := Stmt.funDecl?_eq hs; subst this; check_decreasing)
+
+def checkStmts (Γ : Ctx) (Φ : Fl) : (ss : List Stmt) → Path → Nat → CheckM {Φ' // HasStmts Γ Φ ss Φ'}
+  | [], _, _ => pure ⟨Φ, .nil⟩
+  | s :: ss, p, i => do
+    let ⟨Φ₁, h⟩ ← checkStmt Γ Φ [] s (p ++ [i])
+    let ⟨Φ', hs⟩ ← checkStmts Γ Φ₁ ss p (i + 1)
+    pure ⟨Φ', .cons h hs⟩
+termination_by ss => 8 * sizeOf ss + 5
+decreasing_by all_goals check_decreasing
+
+def checkStmt (Γ : Ctx) : (Φ : Fl) → (L : List String) → (s : Stmt) → Path →
+    CheckM {Φ' // HasStmt Γ Φ L s Φ'}
+  | none, _, _, _ => pure ⟨none, .dead⟩
+  | some Φ, _, .expr e, p => do
+    let ⟨⟨_, _, _⟩, h⟩ ← synth Γ (some Φ) e (p ++ [0])
+    pure ⟨_, .expr h⟩
+  | some Φ, _, .decl .let ds, p => do
+    let ⟨Φ', h⟩ ← checkDecls Γ (some Φ) .let ds (p ++ [1]) 0
+    pure ⟨Φ', .decl (Or.inl rfl) h⟩
+  | some Φ, _, .decl .const ds, p => do
+    let ⟨Φ', h⟩ ← checkDecls Γ (some Φ) .const ds (p ++ [1]) 0
+    pure ⟨Φ', .decl (Or.inr rfl) h⟩
+  | some _, _, .decl .var _, p => fail p "'var' declarations are unsupported in typed code; use 'let' or 'const'"
+  | some Φ, _, .funDecl _ _, _ => pure ⟨_, .funDecl⟩
+  | some Φ, _, .empty, _ => pure ⟨_, .empty⟩
+  | some Φ, _, .block body, p => do
+    let ⟨Φ', h⟩ ← checkScope Γ (some Φ) body (p ++ [0])
+    pure ⟨Φ', .block h⟩
+  | some Φ, _, .if c s₁ (some s₂), p => do
+    let ⟨⟨_, t, f⟩, hc⟩ ← synth Γ (some Φ) c (p ++ [0])
+    let ⟨_, h₁⟩ ← checkStmt Γ t [] s₁ (p ++ [1])
+    let ⟨_, h₂⟩ ← checkStmt Γ f [] s₂ (p ++ [2])
+    pure ⟨_, .ite hc h₁ h₂⟩
+  | some Φ, _, .if c s₁ none, p => do
+    let ⟨⟨_, t, _⟩, hc⟩ ← synth Γ (some Φ) c (p ++ [0])
+    let ⟨_, h₁⟩ ← checkStmt Γ t [] s₁ (p ++ [1])
+    pure ⟨_, .ifThen hc h₁⟩
+  | some Φ, L, .while c body, p => checkWhile Γ Φ L c body p
+  | some Φ, L, .doWhile body c, p => checkDoWhile Γ Φ L body c p
+  | some Φ, L, .for none test update body, p => do
+    let ⟨Φ', h⟩ ← checkFor Γ Φ L none test update body p
+    pure ⟨Φ', .forLoop h⟩
+  | some Φ, L, .for (some (.expr e)) test update body, p => do
+    let ⟨⟨_, t, f⟩, he⟩ ← synth Γ (some Φ) e (p ++ [0, 0])
+    let ⟨Φ₀, h₀⟩ ← needSome (Fl.val t f) p "unreachable loop"
+    let ⟨Φ', h⟩ ← checkFor Γ Φ₀ L (some (.expr e)) test update body p
+    pure ⟨Φ', .forExpr he h₀ h⟩
+  | some Φ, L, .for (some (.decl k ds)) test update body, p => do
+    let ⟨hk⟩ ← need (k = .let ∨ k = .const) p "'var' declarations are unsupported in typed code; use 'let' or 'const'"
+    let mut decls := #[]
+    for ((q, _), i) in ds.zipIdx do
+      decls := decls ++ (← patternDecls q (p ++ [0, 1, i, 0]) (k == .let)).toArray
+    let decls := decls.toList
+    let ⟨h1⟩ ← need (decls.map (·.1) = declNames ds) p "internal: loop declaration names"
+    let ⟨h2⟩ ← need (decls.all (fun d => d.2.mutable == (k == .let)) = true) p "internal: loop declaration mutability"
+    let ⟨h3⟩ ← need (Γ.fresh (decls.map (·.1)) = true) p (shadowError Γ (decls.map (·.1)))
+    let ⟨h4⟩ ← need (decls.all (Γ.wf ·.2.ty) = true) p "a declared type mentions type parameters not in scope"
+    let ⟨Φ₀?, hd⟩ ← checkDecls (Γ.extend decls) (some (Φ.declare (declNames ds))) k ds (p ++ [0, 1]) 0
+    match Φ₀?, hd with
+    | some Φ₀, hd =>
+      let ⟨Φ', h⟩ ← checkFor (Γ.extend decls) Φ₀ L (some (.decl k ds)) test update body p
+      pure ⟨_, .forDecl hk h1 h2 h3 h4 hd h⟩
+    | none, _ => fail p "unreachable loop"
+  | some Φ, L, .forOf (some k) target iter body, p => checkForOf Γ Φ L k target iter body p
+  | some _, _, .forOf none _ _ _, p => fail p "'for-of' must declare its binding with 'let' or 'const'"
+  | some Φ, _, .return (some e), p => do
+    let ⟨⟨s, t, f⟩, h⟩ ← synthOrCheck Γ (some Φ) e Γ.ret (p ++ [0])
+    let ⟨hs⟩ ← need (sub s Γ.ret = true) (p ++ [0]) (explain s Γ.ret)
+    let ⟨hc⟩ ← need (Fl.callable (Fl.val t f) = true) p (callableError (Fl.val t f))
+    pure ⟨_, .ret h hs hc⟩
+  | some Φ, _, .return none, p => do
+    let ⟨hs⟩ ← need (sub .undefined Γ.ret = true) p (explain .undefined Γ.ret)
+    let ⟨hc⟩ ← need (Φ.callable = true) p (callableError (some Φ))
+    pure ⟨_, .retUndefined hs hc⟩
+  | some Φ, _, .break l, p => do
+    let ⟨hb⟩ ← need (Γ.canBreak l = true) p "a 'break' without a target"
+    let ⟨hc⟩ ← need (Φ.callable = true) p (callableError (some Φ))
+    pure ⟨_, .brk hb hc⟩
+  | some Φ, _, .continue l, p => do
+    let ⟨hb⟩ ← need (Γ.canContinue l = true) p "a 'continue' without a target loop"
+    let ⟨hc⟩ ← need (Φ.callable = true) p (callableError (some Φ))
+    pure ⟨_, .cont hb hc⟩
+  | some Φ, _, .throw e, p => do
+    let ⟨⟨_, t, f⟩, h⟩ ← synth Γ (some Φ) e (p ++ [0])
+    let ⟨hc⟩ ← need (Fl.callable (Fl.val t f) = true) p (callableError (Fl.val t f))
+    pure ⟨_, .throw h hc⟩
+  | some Φ, _, .try block handler none, p => do
+    let ⟨_, hb⟩ ← checkScope Γ (some Φ) block (p ++ [0])
+    let ⟨_, hh⟩ ← checkHandler Γ (Φ.weaken Γ (Stmt.summaries block)) handler (p ++ [1])
+    pure ⟨_, .tryCatch hb hh⟩
+  | some Φ, _, .try block handler (some fin), p => do
+    let ⟨_, hb⟩ ← checkScope Γ (some Φ) block (p ++ [0])
+    let ⟨_, hh⟩ ← checkHandler Γ (Φ.weaken Γ (Stmt.summaries block)) handler (p ++ [1])
+    let ⟨_, hf⟩ ← checkScope Γ (some (Φ.weaken Γ (Stmt.summaries block ++ Stmt.handlerSummary handler))) fin (p ++ [2])
+    pure ⟨_, .tryFinally hb hh hf⟩
+  | some Φ, L, .labeled l s, p => do
+    let ⟨_, h⟩ ← checkStmt (Γ.pushJump (.label l)) (some Φ) (L ++ [l]) s (p ++ [1])
+    pure ⟨_, .labeled h⟩
+  | some Φ, _, .switch d cases, p => do
+    let ⟨⟨_, t, f⟩, hd⟩ ← synth Γ (some Φ) d (p ++ [0])
+    let ⟨Φd, hΦ⟩ ← needSome (Fl.val t f) p "unreachable switch"
+    let ⟨h1⟩ ← need (cases.all (fun c => c.1.all (litExprTy · |>.isSome)) = true) p
+      "case tests must be literals in typed code"
+    let ⟨h2⟩ ← need (scopeNames (cases.flatMap (·.2)) = []) p
+      "declarations directly in case clauses are unsupported in typed code; use a block"
+    let ⟨h3⟩ ← need ((cases.filter (·.1.isNone)).length ≤ 1) p "duplicate default clauses"
+    let ⟨_, hc⟩ ← checkCases (Γ.pushJump .switch) Φd d none cases (p ++ [1]) 0
+    pure ⟨_, .switch hd hΦ h1 h2 h3 hc⟩
+termination_by _ _ s => 8 * sizeOf s + 4
+decreasing_by all_goals check_decreasing
+
+def checkWhile (Γ : Ctx) (Φ : Flow) (L : List String) (c : Expr) (body : Stmt) (p : Path) :
+    CheckM {Φ' // HasStmt Γ (some Φ) L (.while c body) Φ'} := do
+  let sm := (Stmt.while c body).summary
+  let attempt (Φh : Flow) : CheckM (Except Fl {Φ' // HasStmt Γ (some Φ) L (.while c body) Φ'}) := do
+    let ⟨⟨_, t, f⟩, hc⟩ ← synth Γ (some Φh) c (p ++ [0])
+    let ⟨Φe, hb⟩ ← checkStmt (Γ.pushJump (.loop L)) t [] body (p ++ [1])
+    if hle : Flow.le Γ Φ Φh = true then
+      if hinv : Fl.le Γ Φe (some Φh) = true then
+        if hcont : (continuesLoop L body = true → Flow.le Γ (Φh.weaken Γ sm) Φh = true) then
+          return .ok ⟨_, .whileLoop hle hc hb hinv hcont⟩
+    return .error Φe
+  let rec go (Φh : Flow) (ends : List Fl) : Nat → CheckM {Φ' // HasStmt Γ (some Φ) L (.while c body) Φ'}
+    | 0 => fail p "the loop's flow facts do not stabilize"
+    | n + 1 => do
+      match ← attempt Φh with
+      | .ok r => pure r
+      | .error Φe => go (loopCandidates Γ Φ sm (ends ++ [Φe])) (ends ++ [Φe]) n
+  go Φ [] 4
+termination_by 8 * (sizeOf c + sizeOf body) + 3
+decreasing_by all_goals check_decreasing
+
+def checkDoWhile (Γ : Ctx) (Φ : Flow) (L : List String) (body : Stmt) (c : Expr) (p : Path) :
+    CheckM {Φ' // HasStmt Γ (some Φ) L (.doWhile body c) Φ'} := do
+  let sm := (Stmt.doWhile body c).summary
+  let attempt (Φh : Flow) : CheckM (Except Fl {Φ' // HasStmt Γ (some Φ) L (.doWhile body c) Φ'}) := do
+    let ⟨Φe, hb⟩ ← checkStmt (Γ.pushJump (.loop L)) (some Φh) [] body (p ++ [0])
+    let ⟨⟨_, t, f⟩, hc⟩ ← synth Γ (Fl.join Φe (if continuesLoop L body then some (Φh.weaken Γ sm) else none)) c (p ++ [1])
+    if hle : Flow.le Γ Φ Φh = true then
+      if hinv : Fl.le Γ t (some Φh) = true then
+        return .ok ⟨_, .doWhileLoop hle hb hc hinv⟩
+    return .error t
+  let rec go (Φh : Flow) (ends : List Fl) : Nat → CheckM {Φ' // HasStmt Γ (some Φ) L (.doWhile body c) Φ'}
+    | 0 => fail p "the loop's flow facts do not stabilize"
+    | n + 1 => do
+      match ← attempt Φh with
+      | .ok r => pure r
+      | .error Φe => go (loopCandidates Γ Φ sm (ends ++ [Φe])) (ends ++ [Φe]) n
+  go Φ [] 4
+termination_by 8 * (sizeOf c + sizeOf body) + 3
+decreasing_by all_goals check_decreasing
+
+def checkFor (Γ : Ctx) (Φ : Flow) (L : List String) (init : Option ForInit) (test update : Option Expr)
+    (body : Stmt) (p : Path) : CheckM {Φ' // HasFor Γ Φ L (.for init test update body) Φ'} := do
+  let sm := (Stmt.for init test update body).summary
+  let attempt (Φh : Flow) : CheckM (Except Fl {Φ' // HasFor Γ Φ L (.for init test update body) Φ'}) := do
+    let ⟨⟨t, f⟩, ht⟩ ← checkTest Γ Φh test (p ++ [1])
+    let ⟨Φe, hb⟩ ← checkStmt (Γ.pushJump (.loop L)) t [] body (p ++ [3])
+    let ⟨Φu, hu⟩ ← checkUpdate Γ (Fl.join Φe (if continuesLoop L body then some (Φh.weaken Γ sm) else none)) update (p ++ [2])
+    if hle : Flow.le Γ Φ Φh = true then
+      if hinv : Fl.le Γ Φu (some Φh) = true then
+        return .ok ⟨_, .mk hle ht hb hu hinv⟩
+    return .error Φu
+  let rec go (Φh : Flow) (ends : List Fl) : Nat → CheckM {Φ' // HasFor Γ Φ L (.for init test update body) Φ'}
+    | 0 => fail p "the loop's flow facts do not stabilize"
+    | n + 1 => do
+      match ← attempt Φh with
+      | .ok r => pure r
+      | .error Φe => go (loopCandidates Γ Φ sm (ends ++ [Φe])) (ends ++ [Φe]) n
+  go Φ [] 4
+termination_by 8 * (sizeOf test + sizeOf update + sizeOf body) + 3
+decreasing_by all_goals check_decreasing
+
+def checkTest (Γ : Ctx) (Φ : Flow) : (test : Option Expr) → Path → CheckM {r : Fl × Fl // HasTest Γ Φ test r.1 r.2}
+  | none, _ => pure ⟨(some Φ, none), .none⟩
+  | some c, p => do
+    let ⟨⟨_, t, f⟩, h⟩ ← synth Γ (some Φ) c p
+    pure ⟨(t, f), .some h⟩
+termination_by test => 8 * sizeOf test + 1
+decreasing_by all_goals check_decreasing
+
+def checkUpdate (Γ : Ctx) (Φ : Fl) : (update : Option Expr) → Path → CheckM {Φ' // HasUpdate Γ Φ update Φ'}
+  | none, _ => pure ⟨Φ, .none⟩
+  | some u, p => do
+    let ⟨⟨_, t, f⟩, h⟩ ← synth Γ Φ u p
+    pure ⟨_, .some h⟩
+termination_by update => 8 * sizeOf update + 1
+decreasing_by all_goals check_decreasing
+
+def checkForOf (Γ : Ctx) (Φ : Flow) (L : List String) (k : DeclKind) (target : Pattern) (iter : Expr)
+    (body : Stmt) (p : Path) : CheckM {Φ' // HasStmt Γ (some Φ) L (.forOf (some k) target iter body) Φ'} := do
+  let ⟨hk⟩ ← need (k = .let ∨ k = .const) p "'var' declarations are unsupported in typed code; use 'let' or 'const'"
+  let decls ← patternDecls target (p ++ [1]) (k == .let)
+  let ⟨h1⟩ ← need (decls.map (·.1) = target.names) p "internal: loop declaration names"
+  let ⟨h2⟩ ← need (decls.all (fun d => d.2.mutable == (k == .let)) = true) p "internal: loop declaration mutability"
+  let ⟨h3⟩ ← need (Γ.fresh (decls.map (·.1)) = true) p (shadowError Γ (decls.map (·.1)))
+  let ⟨h4⟩ ← need (decls.all (Γ.wf ·.2.ty) = true) p "a declared type mentions type parameters not in scope"
+  let ⟨⟨s, t, f⟩, hi⟩ ← synth Γ (some Φ) iter (p ++ [2])
+  let ⟨u, hu⟩ ← needSome s.iterElem (p ++ [2]) s!"type '{s}' is not an array or string"
+  let ⟨Φ₀, _⟩ ← needSome (Fl.val t f) p "unreachable loop"
+  let sm := (Stmt.forOf (some k) target iter body).summary
+  let attempt (Φh : Flow) : CheckM (Except Fl {Φ' // HasStmt Γ (some Φ) L (.forOf (some k) target iter body) Φ'}) := do
+    let ⟨Φb, hb⟩ ← bindPattern (Γ.extend decls) (some (Φh.declare target.names)) target u 0 (p ++ [1])
+    let ⟨Φe, he⟩ ← checkStmt ((Γ.extend decls).pushJump (.loop L)) Φb [] body (p ++ [3])
+    if hle : Fl.le Γ (Fl.val t f) (some Φh) = true then
+      if hinv : Fl.le Γ (Φe.map (·.drop target.names)) (some Φh) = true then
+        if hcont : (continuesLoop L body = true → Flow.le Γ (Φh.weaken Γ sm) Φh = true) then
+          return .ok ⟨_, .forOf hk h1 h2 h3 h4 hi hu hle hb he hinv hcont⟩
+    return .error (Φe.map (·.drop target.names))
+  let rec go (Φh : Flow) (ends : List Fl) : Nat →
+      CheckM {Φ' // HasStmt Γ (some Φ) L (.forOf (some k) target iter body) Φ'}
+    | 0 => fail p "the loop's flow facts do not stabilize"
+    | n + 1 => do
+      match ← attempt Φh with
+      | .ok r => pure r
+      | .error Φe => go (loopCandidates Γ Φ₀ sm (ends ++ [Φe])) (ends ++ [Φe]) n
+  go Φ₀ [] 4
+termination_by 8 * (sizeOf target + sizeOf iter + sizeOf body) + 3
+decreasing_by all_goals check_decreasing
+
+def checkCases (Γ : Ctx) (Φd : Flow) (d : Expr) (fall : Fl) : (cases : List (Option Expr × List Stmt)) →
+    Path → Nat → CheckM {Φ' // HasCases Γ Φd d fall cases Φ'}
+  | [], _, _ => pure ⟨fall, .nil⟩
+  | (test, body) :: cs, p, i => do
+    let ⟨Φs, hs⟩ ← checkStmts Γ (Fl.join (clauseFlow Γ Φd d test) fall) body (p ++ [i, 1]) 0
+    let ⟨Φ', hc⟩ ← checkCases Γ Φd d Φs cs p (i + 1)
+    pure ⟨Φ', .cons hs hc⟩
+termination_by cases => 8 * sizeOf cases + 3
+decreasing_by all_goals check_decreasing
+
+def checkHandler (Γ : Ctx) (Φ : Flow) : (h : Option (Option Pattern × List Stmt)) → Path →
+    CheckM {Φ' // HasHandler Γ Φ h Φ'}
+  | none, _ => pure ⟨none, .none⟩
+  | some (none, body), p => do
+    let ⟨Φ', h⟩ ← checkScope Γ (some Φ) body (p ++ [1])
+    pure ⟨Φ', .noParam h⟩
+  | some (some q, body), p => do
+    let decls := q.names.map fun x => (x, (⟨.unknown, true⟩ : VarTy))
+    let ⟨h1⟩ ← need (decls.map (·.1) = q.names) p "internal: catch names"
+    let ⟨h2⟩ ← need (decls.all (fun d => d.2.mutable && d.2.ty == .unknown) = true) p "internal: catch types"
+    let ⟨h3⟩ ← need (Γ.fresh (decls.map (·.1)) = true) p (shadowError Γ (decls.map (·.1)))
+    let ⟨Φ₁, hb⟩ ← bindPattern (Γ.extend decls) (some (Φ.declare q.names)) q .unknown 0 (p ++ [0])
+    let ⟨Φ', hs⟩ ← checkScope (Γ.extend decls) Φ₁ body (p ++ [1])
+    pure ⟨_, .param h1 h2 h3 hb hs⟩
+termination_by h => 8 * sizeOf h + 3
+decreasing_by all_goals check_decreasing
+
+end
+
+end JS.Types
+
+/-! ## Modules -/
+
+def checkModule (m : Module) : CheckM {sig // HasModule m sig} := do
+  let decls ← scopeDecls m.body []
+  let ⟨h1⟩ ← need (decls.map (·.1) = (scopeNames m.body).map (·.1)) [] "internal: module names"
+  let ⟨h2⟩ ← need ((decls.map (·.2.mutable)) = (scopeNames m.body).map (·.2)) [] "internal: module mutability"
+  let ⟨h3⟩ ← need (moduleCtx.fresh (decls.map (·.1)) = true) [] (shadowError moduleCtx (decls.map (·.1)))
+  let ⟨h4⟩ ← need (decls.all (moduleCtx.wf ·.2.ty) = true) [] "a declared type mentions type parameters"
+  let Γ : Ctx := { moduleCtx.extend decls with closureWritten := (Stmt.summaries m.body).innerAssigned }
+  let ⟨hf⟩ ← checkFunDecls Γ m.body [] 0
+  let ⟨_, hs⟩ ← checkStmts Γ _ m.body [] 0
+  let ⟨he⟩ ← need (m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true) [] "an export of an undeclared name"
+  pure ⟨_, .mk h1 h2 h3 h4 rfl hf hs rfl he⟩
+
+/-- Type checks a typed module: the types of its exports. -/
+def check (tm : TypedModule) : Except TypeError (List (String × Ty)) :=
+  ((checkModule tm.module).run tm.annotations).map (·.1)
+
+/-- The checker is sound: a module it accepts has the types it reports. -/
+theorem check_sound {tm : TypedModule} {sig : List (String × Ty)} (h : check tm = .ok sig) :
+    HasModule tm.module sig := by
+  unfold check at h
+  cases hr : (checkModule tm.module).run tm.annotations with
+  | error e => rw [hr] at h; cases h
+  | ok r =>
+    rw [hr] at h
+    cases h
+    exact r.2
