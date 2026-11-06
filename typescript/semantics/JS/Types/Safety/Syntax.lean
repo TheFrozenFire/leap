@@ -31,6 +31,7 @@ def Expr.inFragment : Expr → Bool
   | .update _ _ (.ident _) => true
   | .function (.mk none ps r b k) => Function.inFragment (.mk none ps r b k)
   | .call (.ident _) args => ArrayElem.exprsInFragment args
+  | .call (.member o _) args => o.inFragment && ArrayElem.exprsInFragment args
   | _ => false
 
 /-- Elements of the fragment: expressions. -/

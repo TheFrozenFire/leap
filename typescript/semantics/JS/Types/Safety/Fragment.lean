@@ -1,10 +1,11 @@
-import JS.Types.Safety.CallExpr
+import JS.Types.Safety.Method
 
 /-!
 # Expressions of the fragment
 
 Literals, variables, `this`, the operators and tests, conditionals and logical operators, property
-reads, assignments and updates of variables, anonymous function literals, and calls of variables.
+reads, assignments and updates of variables, anonymous function literals, calls of variables, and
+method calls.
 The safety of an expression at one more fuel follows from that of expressions with each fuel up
 to it and from that of calls with as much fuel.
 -/
@@ -176,8 +177,14 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
       simp only [FragmentExpr, Expr.inFragment] at hfo
       exact safe_function hfo hwF hf hc ht
     | some _ => simp [FragmentExpr, Expr.inFragment] at hfo
+  case callMethod =>
+    intro o s ot of m tps recv ps rest res targs args Φa Γ Φ hdo hm hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
+      hΦ hfo hc ht
+    cases hΦ
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+    exact safe_callMethod ih hcall hfo.1 (ArrayElem.exprsInFragment_mem hfo.2) hdo hm hlen hwf hav hr ha hc ht
   case call =>
-    intro callee tps recv ps rest res targs args Φa Γ Φ ct cf _ hdf hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
+    intro callee tps recv ps rest res targs args Φa Γ Φ ct cf hpr hdf hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
       hΦ hfo hc ht
     cases hΦ
     cases callee with
@@ -185,6 +192,7 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
       simp only [FragmentExpr, Expr.inFragment] at hfo
       exact safe_call_ident ih hcall (by simp [FragmentExpr, Expr.inFragment])
         (ArrayElem.exprsInFragment_mem hfo) hdf hlen hwf hav hr ha hc ht
+    | member => simp [isPropRef] at hpr
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   all_goals intros
   all_goals first
