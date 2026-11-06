@@ -378,11 +378,15 @@ impl Exprs {
         let (n, b, s) = self.checkpoint;
         let base_len = self.base_len;
         let nodes = &self.nodes;
-        for i in n..nodes.len() {
-            let id = base_len + i as u32;
-            let h = wide(self.info[i].hash);
-            if let Ok(entry) = self.local.find_entry(h, |&x| x == id) {
-                entry.remove();
+        if n == 0 {
+            self.local.clear();
+        } else {
+            for i in n..nodes.len() {
+                let id = base_len + i as u32;
+                let h = wide(self.info[i].hash);
+                if let Ok(entry) = self.local.find_entry(h, |&x| x == id) {
+                    entry.remove();
+                }
             }
         }
         self.nodes.truncate(n);

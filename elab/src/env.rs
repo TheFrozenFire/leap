@@ -69,34 +69,57 @@ pub struct Store {
     pub pool: MapPool,
 }
 
-/// Cleared hash maps handed out to term traversals, so that each traversal does not allocate its own.
+/// Traversal caches handed out to term traversals, so that each traversal neither allocates nor clears one.
 #[derive(Default)]
 pub struct MapPool {
-    terms: Vec<FxHashMap<Expr, Expr>>,
-    scoped: Vec<FxHashMap<(Expr, u32), Expr>>,
+    free: Vec<Box<TCache>>,
 }
 
-/// Maps that grew beyond this many entries are dropped rather than kept for reuse.
-const POOL_MAX_CAPACITY: usize = 1 << 9;
-
 impl MapPool {
-    pub fn terms(&mut self) -> FxHashMap<Expr, Expr> {
-        self.terms.pop().unwrap_or_default()
+    pub fn take(&mut self) -> Box<TCache> {
+        let mut c = self.free.pop().unwrap_or_else(TCache::new);
+        c.begin();
+        c
     }
-    pub fn give_terms(&mut self, mut m: FxHashMap<Expr, Expr>) {
-        if m.capacity() <= POOL_MAX_CAPACITY {
-            m.clear();
-            self.terms.push(m);
+    pub fn give(&mut self, c: Box<TCache>) {
+        self.free.push(c);
+    }
+}
+
+const TCACHE_BITS: u32 = 14;
+
+/// A direct-mapped memo table from `(term, binder offset)` to term for one traversal. Entries of earlier traversals
+/// are told apart by a generation number; a colliding entry is overwritten, so a traversal may recompute a subterm.
+pub struct TCache {
+    slots: Box<[(u64, u32, u32)]>,
+    generation: u32,
+}
+
+impl TCache {
+    fn new() -> Box<TCache> {
+        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_BITS].into_boxed_slice(), generation: 0 })
+    }
+    fn begin(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.slots.fill((0, 0, 0));
+            self.generation = 1;
         }
     }
-    pub fn scoped(&mut self) -> FxHashMap<(Expr, u32), Expr> {
-        self.scoped.pop().unwrap_or_default()
+    #[inline]
+    fn slot(key: u64) -> usize {
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - TCACHE_BITS)) as usize
     }
-    pub fn give_scoped(&mut self, mut m: FxHashMap<(Expr, u32), Expr>) {
-        if m.capacity() <= POOL_MAX_CAPACITY {
-            m.clear();
-            self.scoped.push(m);
-        }
+    #[inline]
+    pub fn get(&self, e: Expr, off: u32) -> Option<Expr> {
+        let key = (e.0 as u64) | (off as u64) << 32;
+        let (k, v, g) = self.slots[Self::slot(key)];
+        (g == self.generation && k == key).then_some(Expr(v))
+    }
+    #[inline]
+    pub fn put(&mut self, e: Expr, off: u32, r: Expr) {
+        let key = (e.0 as u64) | (off as u64) << 32;
+        self.slots[Self::slot(key)] = (key, r.0, self.generation);
     }
 }
 
