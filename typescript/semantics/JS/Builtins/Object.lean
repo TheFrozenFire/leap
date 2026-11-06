@@ -152,8 +152,23 @@ def ownTest (enumerableOnly : Bool) (call : CallFn) (this : Value) (args : List 
     unsupported "an unmodelled own property descriptor"
   pure (.bool (p.any fun p => !enumerableOnly || p.enumerable))
 
-/-- Object.prototype.toString (§20.1.3.6), the builtinTag without @@toStringTag. -/
+/-- Get(O, @@toStringTag) for the objects of the subset, whose only @@toStringTag properties
+are the intrinsics' own ones. -/
+def stringTag? (l : Loc) : M (Option JSString) := do
+  let mut cur := l
+  for _ in [0:(← get).objs.size + 1] do
+    let o ← getObj cur
+    if let some t := o.toStringTag then return some t
+    match o.proto with
+    | some p => cur := p
+    | none => return none
+  unsupported "a cyclic prototype chain"
+
+/-- Object.prototype.toString (§20.1.3.6). -/
 def toString (_ : CallFn) (this : Value) (_ : List Value) : M Value := do
+  if let .object l := this then
+    if let some t ← stringTag? l then
+      return .string (ofString "[object " ++ t ++ ofString "]")
   let tag ← match this with
     | .undefined => pure "Undefined"
     | .null => pure "Null"

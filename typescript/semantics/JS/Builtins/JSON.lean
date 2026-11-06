@@ -280,6 +280,7 @@ def builtins : List Builtin := [
 /-- JSON object properties (§25.5). -/
 def install (global : EnvLoc) : M Unit := do
   let obj ← allocOrdinary
+  modifyObj obj fun o => { o with toStringTag := some (JSString.ofString "JSON") }
   Global.bindGlobal global "JSON" (.object obj)
   defineMethod obj "parse" "JSON.parse" 2
   defineMethod obj "stringify" "JSON.stringify" 3

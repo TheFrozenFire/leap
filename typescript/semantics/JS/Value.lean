@@ -63,13 +63,16 @@ inductive ObjKind where
 
 /-- An object: its kind, its own properties in creation order, [[Prototype]] and
 [[Extensible]]. `unmodelled` lists the keys of properties the specification (or the host)
-gives the object that the semantics does not model; looking one of them up aborts. -/
+gives the object that the semantics does not model; looking one of them up aborts.
+`toStringTag` is the value of an own @@toStringTag property, which intrinsics such as `Math`
+and `JSON` have (§21.3.1.1, §25.5.3); symbols are otherwise not in the subset. -/
 structure Obj where
   kind : ObjKind
   props : List (JSString × Property) := []
   proto : Option Loc
   extensible : Bool := true
   unmodelled : List JSString := []
+  toStringTag : Option JSString := none
 
 /-- A binding of a declarative environment record (§9.1.1.1): uninitialized (`value = none`) in
 the temporal dead zone, and immutable for `const`. -/

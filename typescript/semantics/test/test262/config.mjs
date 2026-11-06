@@ -12,7 +12,7 @@ export const features = new Set([
   'object-rest', 'object-spread', 'optional-catch-binding', 'rest-parameters', 'template',
   'array-find-from-last', 'array-grouping', 'Array.prototype.at', 'Array.prototype.flat',
   'Array.prototype.flatMap', 'Array.prototype.includes', 'Array.prototype.values',
-  'change-array-by-copy', 'Error.isError', 'json-parse-with-source', 'Math.sumPrecise',
+  'change-array-by-copy', 'Error.isError', 'Math.sumPrecise',
   'Object.fromEntries', 'Object.hasOwn', 'Object.is', 'stable-array-sort',
   'string-trimming', 'String.fromCodePoint', 'String.prototype.at',
   'String.prototype.endsWith', 'String.prototype.includes', 'String.prototype.isWellFormed',
