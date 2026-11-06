@@ -1,0 +1,154 @@
+//! Lean syntax trees, read from the corpus JSON (bench/term-elab.md).
+use crate::name::{Name, Names};
+use serde_json::Value;
+use std::rc::Rc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pre {
+    Namespace(Name),
+    Decl(Name, Vec<Rc<str>>),
+}
+
+#[derive(Debug)]
+pub enum Node {
+    Missing,
+    Atom(Rc<str>),
+    Ident(Name, Vec<Pre>),
+    Node(Name, Vec<Syntax>),
+}
+
+/// A syntax tree, cheap to clone.
+#[derive(Clone, Debug)]
+pub struct Syntax(pub Rc<Node>);
+
+impl Syntax {
+    pub fn missing() -> Syntax {
+        Syntax(Rc::new(Node::Missing))
+    }
+    pub fn node(kind: Name, args: Vec<Syntax>) -> Syntax {
+        Syntax(Rc::new(Node::Node(kind, args)))
+    }
+    pub fn atom(s: &str) -> Syntax {
+        Syntax(Rc::new(Node::Atom(s.into())))
+    }
+    pub fn ident(n: Name) -> Syntax {
+        Syntax(Rc::new(Node::Ident(n, Vec::new())))
+    }
+    pub fn kind(&self) -> Name {
+        match &*self.0 {
+            Node::Node(k, _) => *k,
+            _ => Name::ANON,
+        }
+    }
+    pub fn args(&self) -> &[Syntax] {
+        match &*self.0 {
+            Node::Node(_, a) => a,
+            _ => &[],
+        }
+    }
+    /// The `i`-th child, or missing.
+    pub fn arg(&self, i: usize) -> Syntax {
+        self.args().get(i).cloned().unwrap_or_else(Syntax::missing)
+    }
+    pub fn nargs(&self) -> usize {
+        self.args().len()
+    }
+    pub fn is_missing(&self) -> bool {
+        matches!(&*self.0, Node::Missing)
+    }
+    pub fn is_ident(&self) -> bool {
+        matches!(&*self.0, Node::Ident(..))
+    }
+    pub fn ident_name(&self) -> Option<Name> {
+        match &*self.0 {
+            Node::Ident(n, _) => Some(*n),
+            _ => None,
+        }
+    }
+    pub fn pre(&self) -> &[Pre] {
+        match &*self.0 {
+            Node::Ident(_, p) => p,
+            _ => &[],
+        }
+    }
+    pub fn atom_val(&self) -> Option<&str> {
+        match &*self.0 {
+            Node::Atom(a) => Some(a),
+            _ => None,
+        }
+    }
+    /// Whether the tree contains an atom `a`.
+    pub fn has_atom(&self, a: &str) -> bool {
+        match &*self.0 {
+            Node::Atom(v) => &**v == a,
+            Node::Node(_, xs) => xs.iter().any(|x| x.has_atom(a)),
+            _ => false,
+        }
+    }
+    /// Whether this is a `null` node with no children (an absent optional).
+    pub fn is_none(&self, names: &Names) -> bool {
+        match &*self.0 {
+            Node::Missing => true,
+            Node::Node(k, xs) => xs.is_empty() && names.last_str(*k) == Some("null") && names.prefix(*k).is_anon(),
+            _ => false,
+        }
+    }
+    /// The first atom or identifier in the tree, for messages.
+    pub fn head_token(&self, names: &Names) -> String {
+        match &*self.0 {
+            Node::Atom(a) => a.to_string(),
+            Node::Ident(n, _) => names.display(*n),
+            Node::Node(_, xs) => xs.iter().map(|x| x.head_token(names)).find(|s| !s.is_empty()).unwrap_or_default(),
+            Node::Missing => String::new(),
+        }
+    }
+    /// The source text, approximately, for messages.
+    pub fn text(&self, names: &Names) -> String {
+        let mut out = Vec::new();
+        self.tokens(names, &mut out);
+        out.join(" ")
+    }
+    fn tokens(&self, names: &Names, out: &mut Vec<String>) {
+        match &*self.0 {
+            Node::Atom(a) => out.push(a.to_string()),
+            Node::Ident(n, _) => out.push(names.display(names.erase_macro_scopes(*n))),
+            Node::Node(_, xs) => xs.iter().for_each(|x| x.tokens(names, out)),
+            Node::Missing => {}
+        }
+    }
+}
+
+pub fn name_of_json(names: &mut Names, v: &Value) -> Name {
+    crate::info::name(names, v)
+}
+
+pub fn of_json(names: &mut Names, v: &Value) -> Syntax {
+    if v.is_null() {
+        return Syntax::missing();
+    }
+    let o = v.as_object().expect("syntax object");
+    if let Some(a) = o.get("a") {
+        return Syntax::atom(a.as_str().expect("atom"));
+    }
+    if let Some(i) = o.get("i") {
+        let n = name_of_json(names, i);
+        let pre = o["p"]
+            .as_array()
+            .expect("preresolved")
+            .iter()
+            .map(|p| {
+                if let Some(ns) = p.get("ns") {
+                    Pre::Namespace(name_of_json(names, ns))
+                } else {
+                    let d = name_of_json(names, &p["decl"]);
+                    let fs = p["fields"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().into()).collect();
+                    Pre::Decl(d, fs)
+                }
+            })
+            .collect();
+        return Syntax(Rc::new(Node::Ident(n, pre)));
+    }
+    let k = name_of_json(names, &o["k"]);
+    let args = o["c"].as_array().expect("children").iter().map(|c| of_json(names, c)).collect();
+    Syntax::node(k, args)
+}

@@ -8,11 +8,6 @@ def bindGlobal (global : EnvLoc) (name : String) (value : Value) : M Unit := do
   let env ← getEnv global
   setEnv global { env with vars := env.vars ++ [(name, { value := some value, mutable := true })] }
 
-/-- WhiteSpace and LineTerminator (§12.2–3). -/
-def whitespace (c : UInt16) : Bool :=
-  [9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,
-    8202,8232,8233,8239,8287,12288,65279].contains c.toNat
-
 def digit (c : UInt16) : Nat :=
   let n := c.toNat
   if 48 ≤ n && n ≤ 57 then n - 48 else if 65 ≤ n && n ≤ 90 then n - 55
@@ -21,11 +16,10 @@ def digit (c : UInt16) : Nat :=
 /-- parseInt (§19.2.5), including radix conversion before digit scanning. -/
 def parseInt (call : CallFn) (_this : Value) (args : List Value) : M Value := do
   let s ← toJSString call (arg args 0)
-  let mut chars := s.units.dropWhile whitespace
+  let mut chars := s.units.dropWhile JSString.isWhiteSpaceOrLineTerminator
   let negative := chars.head? == some 45
   if negative || chars.head? == some 43 then chars := chars.drop 1
-  let r := (← toNumber call (arg args 1)).toInt32
-  let ri := (r.toRat?.map (fun q => q.num / (Int.ofNat q.den))).getD 0
+  let ri := (← toNumber call (arg args 1)).toInt32Int
   if ri != 0 && (ri < 2 || ri > 36) then return .number .nan
   let mut radix := if ri = 0 then 10 else ri.toNat
   if (ri = 0 || ri = 16) && chars.head? == some 48 &&
@@ -40,7 +34,7 @@ def parseInt (call : CallFn) (_this : Value) (args : List Value) : M Value := do
 /-- parseFloat (§19.2.4), the longest StrDecimalLiteral scanned. -/
 def parseFloat (call : CallFn) (_this : Value) (args : List Value) : M Value := do
   let s ← toJSString call (arg args 0)
-  let mut body := s.units.dropWhile whitespace
+  let mut body := s.units.dropWhile JSString.isWhiteSpaceOrLineTerminator
   let mut scanned : List UInt16 := []
   if body.head? == some 43 || body.head? == some 45 then
     scanned := body.take 1

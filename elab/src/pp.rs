@@ -39,8 +39,8 @@ fn go(m: &Meta, e: Expr, depth: u32, s: &mut String) {
             go(m, b, depth - 1, s);
             s.push(')');
         }
-        E::Pi(x, _, t, b) => {
-            s.push_str(&format!("(({}) : ", m.st.names.display(x)));
+        E::Pi(x, bi, t, b) => {
+            s.push_str(&format!("({}({}) : ", match bi { crate::expr::BI::Default => "", crate::expr::BI::Implicit => "{}", crate::expr::BI::StrictImplicit => "⦃⦄", crate::expr::BI::Inst => "[]" }, m.st.names.display(x)));
             go(m, t, depth - 1, s);
             s.push_str(") → ");
             go(m, b, depth - 1, s);

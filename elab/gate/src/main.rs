@@ -30,8 +30,11 @@ pub mod level_ast;
 pub mod native;
 #[path = "../../../kernel/src/nbe.rs"]
 pub mod nbe;
-#[path = "../../../kernel/src/parse.rs"]
-pub mod parse;
+/// The kernel's `parse` module, with the gate's trusted reader as a child module.
+pub mod parse {
+    include!("../../../kernel/src/parse.rs");
+    pub mod trusted;
+}
 #[path = "../../../kernel/src/quotient.rs"]
 pub mod quotient;
 #[path = "../../../kernel/src/scope_backend.rs"]

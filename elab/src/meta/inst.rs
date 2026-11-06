@@ -17,6 +17,8 @@ pub struct Caches {
 }
 
 pub const FUEL: u64 = 20_000_000;
+/// Terms made while elaborating one declaration, at most.
+pub const MAX_LOCAL_NODES: usize = 40_000_000;
 
 impl Default for Caches {
     fn default() -> Self {
@@ -245,6 +247,11 @@ impl Meta {
         self.mk_binding(false, &ids, e, false)
     }
 
+    /// Eliminate dependencies of metavariables of `e` on `xs` (`elimMVarDeps`).
+    pub fn elim_mvar_deps(&mut self, xs: &[u32], e: Expr) -> R<Expr> {
+        let mut cache = FxHashMap::default();
+        self.elim(xs, e, &mut cache)
+    }
     fn elim(&mut self, xs: &[u32], e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         if !self.st.has_mvar(e) {
             return Ok(e);

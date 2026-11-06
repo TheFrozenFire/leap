@@ -1,0 +1,1155 @@
+//! Function applications, identifiers and field notation (Lean's `Elab/App.lean`).
+use super::{Elab, Postpone, SynthKind};
+use crate::expr::{E, Expr, BI};
+use crate::level::Level;
+use crate::meta::{Ex, MKind, R, Saved, Snap, Transparency as T, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+use rustc_hash::FxHashMap;
+
+#[derive(Clone, Debug)]
+pub enum Arg {
+    Stx(Syntax),
+    Expr(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub struct NamedArg {
+    pub name: Name,
+    pub val: Arg,
+    pub num_implicit: u32,
+}
+
+#[derive(Clone, Debug)]
+pub enum LVal {
+    Idx(u32),
+    Field(Name, Vec<Level>),
+}
+
+enum LRes {
+    ProjIdx(Name, u32),
+    ProjFn(Name, Name, Name, Vec<Level>),
+    Const(Name, Name, Name, Vec<Level>),
+}
+
+/// The elaboration state saved for overloaded alternatives.
+pub struct ElabSaved {
+    meta: Saved,
+    pending: Vec<u32>,
+    synth: FxHashMap<u32, SynthKind>,
+    level_names: usize,
+    next_param_idx: u32,
+}
+
+struct AppState {
+    f: Expr,
+    ftype: Expr,
+    fargs: Vec<Expr>,
+    args: Vec<Arg>,
+    named: Vec<NamedArg>,
+    expected: Option<Expr>,
+    eta_args: Vec<Expr>,
+    inst_mvars: Vec<u32>,
+    propagate_expected: bool,
+    result_out_param: Option<u32>,
+    explicit: bool,
+    ellipsis: bool,
+    num_implicit: u32,
+    out_param_support: bool,
+}
+
+impl Elab {
+    pub fn save_elab(&self) -> ElabSaved {
+        ElabSaved {
+            meta: self.m.save(),
+            pending: self.pending.clone(),
+            synth: self.synth.clone(),
+            level_names: self.level_names.len(),
+            next_param_idx: self.next_param_idx,
+        }
+    }
+    pub fn restore_elab(&mut self, s: &ElabSaved) {
+        self.m.restore(s.meta.clone());
+        self.pending = s.pending.clone();
+        self.synth = s.synth.clone();
+        self.level_names.truncate(s.level_names);
+        self.next_param_idx = s.next_param_idx;
+    }
+
+    // Entry points.
+
+    pub fn elab_app_stx(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let f = stx.arg(0);
+        let mut named = Vec::new();
+        let mut args = Vec::new();
+        let mut ellipsis = false;
+        for a in stx.arg(1).args() {
+            if a.kind() == self.k.named_argument {
+                let n = a.arg(1).ident_name().unwrap_or(Name::ANON);
+                let n = self.m.st.names.erase_macro_scopes(n);
+                named.push(NamedArg { name: n, val: Arg::Stx(a.arg(3)), num_implicit: 0 });
+            } else if a.kind() == self.k.ellipsis {
+                ellipsis = true;
+            } else {
+                args.push(Arg::Stx(a.clone()));
+            }
+        }
+        self.elab_app_aux(&f, named, args, ellipsis, expected)
+    }
+    pub fn elab_atom(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        self.elab_app_aux(stx, Vec::new(), Vec::new(), false, expected)
+    }
+
+    fn elab_app_aux(&mut self, f: &Syntax, named: Vec<NamedArg>, args: Vec<Arg>, ellipsis: bool, expected: Option<Expr>) -> R<Expr> {
+        let base = self.save_elab();
+        let mut results: Vec<(R<Expr>, Option<(Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)> = Vec::new();
+        self.elab_app_fn(f, Vec::new(), &named, &args, expected, false, ellipsis, false, &base, &mut results)?;
+        if results.len() == 1 {
+            let (r, snap) = results.pop().unwrap();
+            if let Some(s) = snap {
+                self.goto_elab(&base, &s);
+            }
+            return r;
+        }
+        let ok: Vec<usize> = (0..results.len()).filter(|&i| results[i].0.is_ok()).collect();
+        if ok.len() == 1 {
+            let (r, snap) = results.swap_remove(ok[0]);
+            self.goto_elab(&base, snap.as_ref().unwrap());
+            return r;
+        }
+        if ok.len() > 1 {
+            // Prefer alternatives whose pending problems can all be solved.
+            let mut good = Vec::new();
+            for &i in &ok {
+                let snap = results[i].1.as_ref().unwrap().clone();
+                self.goto_elab(&base, &snap);
+                let e = *results[i].0.as_ref().unwrap();
+                let fine = self.synthesize(Postpone::Yes).is_ok() && {
+                    let e2 = self.m.instantiate_mvars(e);
+                    !(matches!(self.m.st.get(e2), E::MVar(m) if matches!(self.synth.get(&m), Some(SynthKind::Coe { .. }))))
+                };
+                if fine {
+                    good.push(i);
+                }
+            }
+            self.restore_elab(&base);
+            if good.len() == 1 {
+                let (r, snap) = results.swap_remove(good[0]);
+                self.goto_elab(&base, snap.as_ref().unwrap());
+                return r;
+            }
+            let pick = if good.len() > 1 { good } else { ok };
+            let mut fully = Vec::new();
+            for &i in &pick {
+                let snap = results[i].1.as_ref().unwrap().clone();
+                self.goto_elab(&base, &snap);
+                if self.synthesize(Postpone::No).is_ok() {
+                    fully.push(i);
+                }
+            }
+            self.restore_elab(&base);
+            if fully.len() == 1 {
+                let (r, snap) = results.swap_remove(fully[0]);
+                self.goto_elab(&base, snap.as_ref().unwrap());
+                return r;
+            }
+            return err(format!("ambiguous, possible interpretations: {}", pick.len()));
+        }
+        // All failed: report the first error (postponement wins).
+        self.restore_elab(&base);
+        for (r, _) in &results {
+            if let Err(Ex::Postpone) = r {
+                return Err(Ex::Postpone);
+            }
+        }
+        for (r, _) in results {
+            if let Err(e) = r {
+                return Err(e);
+            }
+        }
+        err("overloaded, errors")
+    }
+
+    fn goto_elab(&mut self, base: &ElabSaved, s: &(Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)) {
+        self.m.goto(&base.meta, &s.0);
+        self.pending = s.1.clone();
+        self.synth = s.2.clone();
+        self.level_names = s.3.clone();
+        self.next_param_idx = s.4;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn observe(
+        &mut self,
+        base: &ElabSaved,
+        overloaded: bool,
+        results: &mut Vec<(R<Expr>, Option<(Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
+        f: impl FnOnce(&mut Self) -> R<Expr>,
+    ) {
+        if !overloaded {
+            let r = f(self);
+            results.push((r, None));
+            return;
+        }
+        self.restore_elab(base);
+        let r = f(self);
+        let snap = (self.m.snapshot(&base.meta), self.pending.clone(), self.synth.clone(), self.level_names.clone(), self.next_param_idx);
+        results.push((r, Some(snap)));
+        self.restore_elab(base);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn elab_app_fn(
+        &mut self,
+        f: &Syntax,
+        lvals: Vec<LVal>,
+        named: &[NamedArg],
+        args: &[Arg],
+        expected: Option<Expr>,
+        explicit: bool,
+        ellipsis: bool,
+        overloaded: bool,
+        base: &ElabSaved,
+        results: &mut Vec<(R<Expr>, Option<(Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
+    ) -> R<()> {
+        let k = f.kind();
+        if k == self.k.choice {
+            for alt in f.args() {
+                self.elab_app_fn(alt, lvals.clone(), named, args, expected, explicit, ellipsis, true, base, results)?;
+            }
+            return Ok(());
+        }
+        if k == self.k.proj || k == self.k.pipe_proj {
+            let e = f.arg(0);
+            let field = f.arg(2);
+            let mut lv = Vec::new();
+            if field.kind() == self.k.field_idx {
+                let i: u32 = field.arg(0).atom_val().unwrap_or("1").parse().unwrap_or(1);
+                lv.push(LVal::Idx(i));
+            } else if let Some(n) = field.ident_name() {
+                let n = self.m.st.names.erase_macro_scopes(n);
+                for p in self.m.st.names.parts(n) {
+                    let c = self.m.st.names.mk(Name::ANON, p);
+                    lv.push(LVal::Field(c, Vec::new()));
+                }
+            }
+            let mut all = lv;
+            all.extend(lvals);
+            if k == self.k.pipe_proj {
+                // `e |>.f args`: the arguments follow the projection.
+                let mut args2: Vec<Arg> = f.arg(3).args().iter().map(|a| Arg::Stx(a.clone())).collect();
+                args2.extend_from_slice(args);
+                return self.elab_app_fn(&e, all, named, &args2, expected, explicit, ellipsis, overloaded, base, results);
+            }
+            return self.elab_app_fn(&e, all, named, args, expected, explicit, ellipsis, overloaded, base, results);
+        }
+        if k == self.k.explicit_univ {
+            let id = f.arg(0);
+            let mut us = Vec::new();
+            for l in f.arg(2).args() {
+                if l.atom_val().is_some() {
+                    continue;
+                }
+                us.push(self.elab_level(l)?);
+            }
+            return self.elab_app_fn_id(&id, &us, lvals, named, args, expected, explicit, ellipsis, overloaded, base, results);
+        }
+        if f.is_ident() {
+            return self.elab_app_fn_id(f, &[], lvals, named, args, expected, explicit, ellipsis, overloaded, base, results);
+        }
+        if k == self.k.dot_ident {
+            let id = f.arg(1).ident_name().unwrap_or(Name::ANON);
+            let id = self.m.st.names.erase_macro_scopes(id);
+            let lvals2 = lvals.clone();
+            let (named2, args2) = (named.to_vec(), args.to_vec());
+            self.observe(base, overloaded, results, move |me| {
+                let fe = me.resolve_dotted(id, expected)?;
+                let e = me.elab_app_lvals(fe, lvals2, named2, args2, expected, explicit, ellipsis)?;
+                if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
+            });
+            return Ok(());
+        }
+        if k == self.k.explicit {
+            return self.elab_app_fn(&f.arg(1), lvals, named, args, expected, true, ellipsis, overloaded, base, results);
+        }
+        let (named2, args2) = (named.to_vec(), args.to_vec());
+        let fs = f.clone();
+        self.observe(base, overloaded, results, move |me| {
+            if lvals.is_empty() && named2.is_empty() && args2.is_empty() {
+                if overloaded {
+                    me.elab_ensuring(&fs, expected)
+                } else {
+                    me.elab_dispatch_nonapp(&fs, expected)
+                }
+            } else {
+                let fe = me.elab_term(&fs, None, !overloaded, true)?;
+                let e = me.elab_app_lvals(fe, lvals, named2, args2, expected, explicit, ellipsis)?;
+                if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
+            }
+        });
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn elab_app_fn_id(
+        &mut self,
+        id: &Syntax,
+        us: &[Level],
+        lvals: Vec<LVal>,
+        named: &[NamedArg],
+        args: &[Arg],
+        expected: Option<Expr>,
+        explicit: bool,
+        ellipsis: bool,
+        overloaded: bool,
+        base: &ElabSaved,
+        results: &mut Vec<(R<Expr>, Option<(Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
+    ) -> R<()> {
+        let n = id.ident_name().unwrap();
+        let cands = match self.resolve_name(n, id.pre(), us) {
+            Ok(c) => c,
+            Err(e) => {
+                results.push((Err(e), None));
+                return Ok(());
+            }
+        };
+        let overloaded = overloaded || cands.len() > 1;
+        for (fe, fields) in cands {
+            let mut lv: Vec<LVal> = fields.into_iter().map(|f| LVal::Field(f, Vec::new())).collect();
+            lv.extend(lvals.iter().cloned());
+            let (named2, args2) = (named.to_vec(), args.to_vec());
+            self.observe(base, overloaded, results, move |me| {
+                let e = me.elab_app_lvals(fe, lv, named2, args2, expected, explicit, ellipsis)?;
+                if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
+            });
+        }
+        Ok(())
+    }
+
+    /// `.id` with the namespace of the expected type's head.
+    fn resolve_dotted(&mut self, id: Name, expected: Option<Expr>) -> R<Expr> {
+        self.try_postpone_if_none_or_mvar(expected)?;
+        let Some(et) = expected else { return err("invalid dotted identifier: expected type not known") };
+        let saved = self.m.lctx;
+        let r = (|| {
+            let mut t = self.m.instantiate_mvars(et);
+            loop {
+                t = self.m.whnf_core(t);
+                t = self.m.consume_type_annotations(t);
+                while let E::Pi(x, bi, d, b) = self.m.st.get(t) {
+                    let h = self.m.push_local_raw(x, d, None, bi);
+                    t = self.m.st.instantiate1(b, h);
+                    t = self.m.whnf_core(t);
+                }
+                let t2 = self.m.instantiate_mvars(t);
+                let head = self.m.st.app_fn(t2);
+                if let E::Const(c, _) = self.m.st.get(head) {
+                    let c = self.private_to_user(c);
+                    let full = self.m.st.names.append(c, id);
+                    let cands: Vec<Name> =
+                        self.resolve_global_in(Name::ANON, full).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
+                    if let Some(&c) = cands.first() {
+                        return self.mk_const(c, &[]);
+                    }
+                    if let Some(u) = self.m.unfold_definition(t2) {
+                        t = u;
+                        continue;
+                    }
+                    return err(format!("unknown constant {}", self.m.st.names.display(full)));
+                }
+                if matches!(self.m.st.get(head), E::MVar(_)) {
+                    self.try_postpone()?;
+                }
+                return err("invalid dotted identifier");
+            }
+        })();
+        self.m.lctx = saved;
+        r
+    }
+
+    pub fn private_to_user(&mut self, c: Name) -> Name {
+        if !self.m.st.names.is_private(c) {
+            return c;
+        }
+        // `_private.<module>.0.<name>`: drop everything up to the numeral.
+        let parts = self.m.st.names.parts(c);
+        let i = parts.iter().position(|p| matches!(p, crate::name::Part::Num(_))).unwrap_or(0);
+        let mut n = Name::ANON;
+        for p in &parts[i + 1..] {
+            n = self.m.st.names.mk(n, *p);
+        }
+        n
+    }
+
+    // Field notation.
+
+    pub fn elab_app_lvals_pub(&mut self, f: Expr, lvals: Vec<LVal>) -> R<Expr> {
+        self.elab_app_lvals(f, lvals, Vec::new(), Vec::new(), None, false, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn elab_app_lvals(
+        &mut self,
+        mut f: Expr,
+        lvals: Vec<LVal>,
+        named: Vec<NamedArg>,
+        args: Vec<Arg>,
+        expected: Option<Expr>,
+        explicit: bool,
+        ellipsis: bool,
+    ) -> R<Expr> {
+        let n = lvals.len();
+        for (i, lval) in lvals.into_iter().enumerate() {
+            let last = i + 1 == n;
+            let has_args = !named.is_empty() || !args.is_empty();
+            let (f2, res) = self.resolve_lval(f, &lval, has_args)?;
+            f = f2;
+            match res {
+                LRes::ProjIdx(s, idx) => {
+                    f = self.m.st.mk(E::Proj(s, idx, f));
+                    if last {
+                        return self.elab_app_args(f, named, args, expected, explicit, ellipsis);
+                    }
+                }
+                LRes::ProjFn(base_s, s, field, levels) => {
+                    let f3 = self.mk_base_projections(base_s, s, f)?;
+                    let Some(fi) = self.m.info.structures.get(&base_s).and_then(|si| si.field(field)).cloned() else {
+                        return err("field not found");
+                    };
+                    let pf = self.mk_const(fi.proj_fn, &levels)?;
+                    let np = match self.m.const_kind(base_s) {
+                        Some(crate::env::Kind::Induct { nparams, .. }) => *nparams,
+                        _ => 0,
+                    };
+                    let self_n = self.n("self");
+                    let na = NamedArg { name: self_n, val: Arg::Expr(f3), num_implicit: np };
+                    if last {
+                        let mut named2 = named.clone();
+                        named2.push(na);
+                        return self.elab_app_args(pf, named2, args, expected, explicit, ellipsis);
+                    }
+                    f = self.elab_app_args(pf, vec![na], Vec::new(), None, false, false)?;
+                }
+                LRes::Const(base_s, s, c, levels) => {
+                    let f3 = if base_s != s { self.mk_base_projections(base_s, s, f)? } else { f };
+                    let pf = self.mk_const(c, &levels)?;
+                    if last {
+                        let (args2, named2) = self.add_lval_arg(base_s, f3, args.clone(), named.clone(), pf, explicit)?;
+                        return self.elab_app_args(pf, named2, args2, expected, explicit, ellipsis);
+                    }
+                    let (args2, named2) = self.add_lval_arg(base_s, f3, Vec::new(), Vec::new(), pf, false)?;
+                    f = self.elab_app_args(pf, named2, args2, None, false, false)?;
+                }
+            }
+        }
+        if n == 0 {
+            return self.elab_app_args(f, named, args, expected, explicit, ellipsis);
+        }
+        Ok(f)
+    }
+
+    fn consume_implicits(&mut self, mut e: Expr, ety: Expr, has_args: bool) -> R<(Expr, Expr)> {
+        let mut t = ety;
+        loop {
+            t = self.m.whnf_core(t);
+            let E::Pi(_, bi, d, b) = self.m.st.get(t) else { return Ok((e, t)) };
+            if bi == BI::Implicit || (has_args && bi == BI::StrictImplicit) {
+                let mv = self.m.new_mvar(d, MKind::Natural);
+                e = self.m.st.app(e, mv);
+                t = self.m.st.instantiate1(b, mv);
+            } else if bi == BI::Inst {
+                let mv = self.mk_inst_mvar(d)?;
+                e = self.m.st.app(e, mv);
+                t = self.m.st.instantiate1(b, mv);
+            } else if let Some(dv) = self.opt_param_default(d) {
+                e = self.m.st.app(e, dv);
+                t = self.m.st.instantiate1(b, dv);
+            } else {
+                return Ok((e, t));
+            }
+        }
+    }
+    fn opt_param_default(&self, d: Expr) -> Option<Expr> {
+        let (f, args) = self.m.st.app_args(d);
+        if self.m.st.const_name(f) == Some(self.m.k.opt_param) && args.len() == 2 { Some(args[1]) } else { None }
+    }
+    fn auto_param(&self, d: Expr) -> bool {
+        let (f, args) = self.m.st.app_args(d);
+        self.m.st.const_name(f) == Some(self.m.k.auto_param) && args.len() == 2
+    }
+
+    fn resolve_lval(&mut self, e: Expr, lval: &LVal, has_args: bool) -> R<(Expr, LRes)> {
+        let et = self.m.infer(e)?;
+        let (e, mut et) = self.consume_implicits(e, et, has_args)?;
+        loop {
+            self.try_postpone_if_mvar(et)?;
+            let et2 = self.m.instantiate_mvars(et);
+            if matches!(self.m.st.get(self.m.st.app_fn(et2)), E::MVar(_)) {
+                self.synthesize(Postpone::Partial)?;
+            }
+            let et2 = self.m.instantiate_mvars(et2);
+            match self.resolve_lval_aux(e, et2, lval) {
+                Ok(r) => return Ok((e, r)),
+                Err(Ex::Error(msg)) => match self.m.with_transparency(T::Default, |m| m.unfold_definition(et2)) {
+                    Some(u) => et = u,
+                    None => {
+                        // whnfCore may expose more.
+                        let w = self.m.whnf_core(et2);
+                        if w != et2 {
+                            et = w;
+                            continue;
+                        }
+                        return Err(Ex::Error(msg));
+                    }
+                },
+                Err(x) => return Err(x),
+            }
+        }
+    }
+
+    fn resolve_lval_aux(&mut self, e: Expr, et: Expr, lval: &LVal) -> R<LRes> {
+        let head = self.m.st.app_fn(et);
+        match (self.m.st.get(head), lval) {
+            (E::Const(s, _), LVal::Idx(i)) => {
+                let i = *i;
+                if i == 0 {
+                    return err("invalid projection: index must be greater than 0");
+                }
+                let Some((_, _, nf)) = self.m.is_structure_like(s) else { return err("invalid projection: not a structure") };
+                if i - 1 >= nf {
+                    return err("invalid projection: index out of range");
+                }
+                if let Some(si) = self.m.info.structures.get(&s) {
+                    let fname = si.field_names[(i - 1) as usize];
+                    return Ok(LRes::ProjFn(s, s, fname, Vec::new()));
+                }
+                Ok(LRes::ProjIdx(s, i - 1))
+            }
+            (E::Const(s, _), LVal::Field(fname, levels)) => {
+                if self.m.info.structures.contains_key(&s)
+                    && let Some(b) = self.find_field(s, *fname)
+                {
+                    return Ok(LRes::ProjFn(b, s, *fname, levels.clone()));
+                }
+                if let Some((b, full)) = self.find_method(s, *fname)? {
+                    return Ok(LRes::Const(b, s, full, levels.clone()));
+                }
+                err(format!("invalid field '{}' of {}", self.m.st.names.display(*fname), self.m.st.names.display(s)))
+            }
+            (E::Pi(..), LVal::Field(fname, levels)) => {
+                let fun = self.n("Function");
+                let full = self.m.st.names.append(fun, *fname);
+                if self.exists(full) {
+                    return Ok(LRes::Const(fun, fun, full, levels.clone()));
+                }
+                err("invalid field on a function")
+            }
+            (E::MVar(_), _) => {
+                let _ = e;
+                Err(Ex::Postpone).or_else(|_: Ex| err("invalid field notation: type is not known"))
+            }
+            _ => err("invalid field notation: type is not of the form C ..."),
+        }
+    }
+
+    /// The structure among `s` and its ancestors (through subobjects) with field `f`.
+    fn find_field(&self, s: Name, f: Name) -> Option<Name> {
+        let si = self.m.info.structures.get(&s)?;
+        if si.field_names.contains(&f) {
+            return Some(s);
+        }
+        for p in &si.parents {
+            if p.subobject
+                && let Some(b) = self.find_field(p.struct_name, f)
+            {
+                return Some(b);
+            }
+        }
+        None
+    }
+
+    fn find_method(&mut self, s: Name, f: Name) -> R<Option<(Name, Name)>> {
+        let mut order = vec![s];
+        if let Some(si) = self.m.info.structures.get(&s) {
+            for &p in si.resolution_order.iter().skip(1) {
+                order.push(p);
+            }
+        }
+        for sn in order {
+            let u = self.private_to_user(sn);
+            let full = self.m.st.names.append(u, f);
+            let cands: Vec<Name> = self.resolve_global_in(Name::ANON, full).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
+            match cands.len() {
+                0 => continue,
+                1 => return Ok(Some((sn, cands[0]))),
+                _ => return err("ambiguous field notation"),
+            }
+        }
+        Ok(None)
+    }
+
+    /// The path of parent projections from structure `s` to its ancestor `base`.
+    fn path_to_base(&self, base: Name, s: Name) -> Option<Vec<Name>> {
+        if base == s {
+            return Some(Vec::new());
+        }
+        let si = self.m.info.structures.get(&s)?;
+        for p in &si.parents {
+            if p.subobject
+                && let Some(mut rest) = self.path_to_base(base, p.struct_name)
+            {
+                rest.insert(0, p.proj_fn);
+                return Some(rest);
+            }
+        }
+        None
+    }
+
+    fn mk_base_projections(&mut self, base: Name, s: Name, mut e: Expr) -> R<Expr> {
+        let Some(path) = self.path_to_base(base, s) else { return err("no path to parent structure") };
+        for pf in path {
+            let t = self.m.infer(e)?;
+            let t = self.m.whnf(t);
+            let (h, params) = self.m.st.app_args(t);
+            let E::Const(_, us) = self.m.st.get(h) else { return err("structure expected") };
+            let c = self.m.st.cnst_l(pf, us);
+            let c = self.m.st.apps(c, &params);
+            e = self.m.st.app(c, e);
+        }
+        Ok(e)
+    }
+
+    fn type_matches_base(&mut self, t: Expr, base: Name) -> bool {
+        self.m.with_transparency(T::Instances, |m| {
+            let fun = m.st.names.of("Function");
+            if base == fun {
+                let w = m.whnf(t);
+                return matches!(m.st.get(w), E::Pi(..));
+            }
+            let mut t = m.consume_type_annotations(t);
+            for _ in 0..64 {
+                if m.st.head_const(t) == Some(base) {
+                    return true;
+                }
+                t = m.whnf_core(t);
+                if m.st.head_const(t) == Some(base) {
+                    return true;
+                }
+                match m.unfold_definition(t) {
+                    Some(u) => t = u,
+                    None => return false,
+                }
+            }
+            false
+        })
+    }
+
+    fn add_lval_arg(&mut self, base: Name, e: Expr, args: Vec<Arg>, named: Vec<NamedArg>, f: Expr, explicit: bool) -> R<(Vec<Arg>, Vec<NamedArg>)> {
+        let s = self.save_elab();
+        let r = self.add_lval_arg_go(base, e, &args, &named, f, explicit);
+        self.restore_elab(&s);
+        let (pos, by_name) = r?;
+        let mut args = args;
+        let mut named = named;
+        match by_name {
+            None => args.insert(pos, Arg::Expr(e)),
+            Some(n) => named.push(NamedArg { name: n, val: Arg::Expr(e), num_implicit: 0 }),
+        }
+        Ok((args, named))
+    }
+    fn add_lval_arg_go(&mut self, base: Name, _e: Expr, args: &[Arg], named: &[NamedArg], f: Expr, explicit: bool) -> R<(usize, Option<Name>)> {
+        let mut ft = self.m.infer(f)?;
+        let mut fcur = f;
+        let mut arg_idx = 0usize;
+        let mut remaining: Vec<Name> = named.iter().map(|n| n.name).collect();
+        let mut unusable: Vec<Name> = remaining.clone();
+        let mut allow_named = true;
+        for _ in 0..8 {
+            loop {
+                let E::Pi(x, bi, d, b) = self.m.st.get(ft) else { break };
+                let mv = self.m.new_mvar(d, MKind::Natural);
+                if let Some(i) = remaining.iter().position(|&n| n == x) {
+                    remaining.remove(i);
+                } else {
+                    if self.type_matches_base(d, base) {
+                        if arg_idx <= args.len() && (explicit || bi.is_explicit()) {
+                            return Ok((arg_idx, None));
+                        }
+                        if !allow_named || unusable.contains(&x) {
+                            return err("invalid field notation: unusable parameter");
+                        }
+                        return Ok((0, Some(x)));
+                    }
+                    if explicit || bi.is_explicit() {
+                        arg_idx += 1;
+                    }
+                    unusable.push(x);
+                }
+                fcur = self.m.st.app(fcur, mv);
+                ft = self.m.st.instantiate1(b, mv);
+            }
+            if !(allow_named || arg_idx <= args.len()) {
+                break;
+            }
+            let w = self.m.whnf(ft);
+            if matches!(self.m.st.get(w), E::Pi(..)) {
+                ft = w;
+                continue;
+            }
+            match self.coerce_to_function(fcur)? {
+                Some(f2) => {
+                    fcur = f2;
+                    ft = self.m.infer(f2)?;
+                    allow_named = false;
+                }
+                None => break,
+            }
+        }
+        err(format!("invalid field notation: function does not have a usable parameter of type {}", self.m.st.names.display(base)))
+    }
+
+    // Arguments (Lean's `ElabAppArgs`).
+
+    pub fn elab_app_args(&mut self, f: Expr, named: Vec<NamedArg>, args: Vec<Arg>, expected: Option<Expr>, explicit: bool, ellipsis: bool) -> R<Expr> {
+        let ft = self.m.infer(f)?;
+        let ft = self.m.instantiate_mvars(ft);
+        if !named.is_empty() || !args.is_empty() {
+            self.try_postpone_if_mvar(ft)?;
+        }
+        let num_implicit = named.iter().map(|n| n.num_implicit).max().unwrap_or(0);
+        let propagate = match self.m.st.head_const(f) {
+            Some(c) => !self.m.info.elab_without_expected_type.contains(&c),
+            None => true,
+        };
+        let mut s = AppState {
+            f,
+            ftype: ft,
+            fargs: Vec::new(),
+            args,
+            named,
+            expected,
+            eta_args: Vec::new(),
+            inst_mvars: Vec::new(),
+            propagate_expected: propagate,
+            result_out_param: None,
+            explicit,
+            ellipsis,
+            num_implicit,
+            out_param_support: !explicit,
+        };
+        let saved = self.m.lctx;
+        let r = self.app_main(&mut s);
+        self.m.lctx = saved;
+        r
+    }
+
+    fn ftype_is_forall(&mut self, s: &mut AppState) -> R<bool> {
+        if let E::Pi(..) = self.m.st.get(s.ftype) {
+            return Ok(true);
+        }
+        let t = self.m.instantiate_beta_rev(s.ftype, &s.fargs);
+        let t = self.m.whnf(t);
+        s.ftype = t;
+        Ok(matches!(self.m.st.get(s.ftype), E::Pi(..)))
+    }
+
+    fn arg_expected_type(&mut self, s: &AppState) -> Expr {
+        let E::Pi(_, _, d, _) = self.m.st.get(s.ftype) else { unreachable!() };
+        let d = self.m.instantiate_beta_rev(d, &s.fargs);
+        self.m.consume_type_annotations(d)
+    }
+    fn param_type(&mut self, s: &AppState) -> Expr {
+        let E::Pi(_, _, d, _) = self.m.st.get(s.ftype) else { unreachable!() };
+        self.m.instantiate_beta_rev(d, &s.fargs)
+    }
+
+    fn add_new_arg(&mut self, s: &mut AppState, a: Expr) {
+        s.f = self.m.st.app(s.f, a);
+        s.fargs.push(a);
+        let E::Pi(_, _, _, b) = self.m.st.get(s.ftype) else { unreachable!() };
+        s.ftype = b;
+    }
+
+    fn elab_and_add_arg(&mut self, s: &mut AppState, a: Arg) -> R<()> {
+        let et = self.arg_expected_type(s);
+        let v = match a {
+            Arg::Expr(v) => v,
+            Arg::Stx(stx) => self.elab(&stx, Some(et))?,
+        };
+        let v = self.ensure_has_type(Some(et), v)?;
+        self.add_new_arg(s, v);
+        Ok(())
+    }
+
+    fn should_propagate_for(&self, a: &Arg) -> bool {
+        match a {
+            Arg::Expr(_) => false,
+            Arg::Stx(stx) => {
+                let k = stx.kind();
+                k != self.k.hole && k != self.k.synthetic_hole && k != self.k.by_tactic
+            }
+        }
+    }
+
+    /// The type of the application once all remaining explicit arguments are given
+    /// (Lean's `getResultingType?`), if it does not depend on them.
+    fn resulting_type(&mut self, s: &AppState) -> R<Option<Expr>> {
+        let t = self.m.instantiate_beta_rev(s.ftype, &s.fargs);
+        let t = self.m.instantiate_mvars(t);
+        let mut named: Vec<Name> = s.named.iter().map(|n| n.name).collect();
+        let mut nargs = s.args.len();
+        let mut idx = s.fargs.len() as u32;
+        let mut ft = t;
+        loop {
+            let ft2 = if matches!(self.m.st.get(ft), E::Pi(..)) || self.m.st.ex.lbr(ft) > 0 { ft } else { self.m.whnf(ft) };
+            let E::Pi(x, bi, d, b) = self.m.st.get(ft2) else {
+                if nargs > 0 || !named.is_empty() {
+                    return Ok(None);
+                }
+                return Ok(if self.m.st.ex.lbr(ft2) > 0 { None } else { Some(ft2) });
+            };
+            if let Some(i) = named.iter().position(|&n| n == x) {
+                named.remove(i);
+                idx += 1;
+                ft = b;
+                continue;
+            }
+            let implicit_step = |ft: &mut Expr, idx: &mut u32| {
+                *idx += 1;
+                *ft = b;
+            };
+            if !s.explicit && bi == BI::StrictImplicit && nargs == 0 && named.is_empty() {
+                return Ok(if self.m.st.ex.lbr(ft2) > 0 { None } else { Some(ft2) });
+            }
+            if !s.explicit && bi != BI::Default {
+                implicit_step(&mut ft, &mut idx);
+                continue;
+            }
+            if idx < s.num_implicit {
+                implicit_step(&mut ft, &mut idx);
+                continue;
+            }
+            if nargs > 0 {
+                nargs -= 1;
+                idx += 1;
+                ft = b;
+                continue;
+            }
+            if s.ellipsis || (!s.explicit && (self.auto_param(d) || self.opt_param_default(d).is_some())) {
+                implicit_step(&mut ft, &mut idx);
+                continue;
+            }
+            if self.m.st.ex.lbr(ft2) > 0 {
+                return Ok(None);
+            }
+            if !named.is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some(ft2));
+        }
+    }
+
+    fn propagate_expected(&mut self, s: &mut AppState, a: &Arg) -> R<()> {
+        if !self.should_propagate_for(a) || !s.eta_args.is_empty() || !s.propagate_expected {
+            return Ok(());
+        }
+        let Some(et) = s.expected else { return Ok(()) };
+        let et = self.m.instantiate_mvars(et);
+        if self.m.st.get(et) == E::Sort(Level(0)) {
+            s.propagate_expected = false;
+            return Ok(());
+        }
+        if let Some(rt) = self.resulting_type(s)? {
+            self.try_synth_app_inst_mvars(s)?;
+            if self.m.is_def_eq(et, rt).unwrap_or(false) {
+                s.propagate_expected = false;
+            }
+        }
+        Ok(())
+    }
+
+    fn try_synth_app_inst_mvars(&mut self, s: &mut AppState) -> R<()> {
+        let ms = std::mem::take(&mut s.inst_mvars);
+        let mut keep = Vec::new();
+        for m in ms {
+            let t = self.m.mvars[m as usize].ty;
+            let t = self.m.instantiate_mvars(t);
+            if !matches!(self.m.st.get(t), E::MVar(_)) {
+                match self.synth_inst_core(m) {
+                    Ok(true) => continue,
+                    _ => {}
+                }
+            }
+            keep.push(m);
+        }
+        s.inst_mvars = keep;
+        Ok(())
+    }
+    fn synth_app_inst_mvars(&mut self, s: &mut AppState) -> R<()> {
+        let ms = std::mem::take(&mut s.inst_mvars);
+        for m in ms {
+            if !self.synth_inst_core(m)? {
+                self.register(m, SynthKind::TypeClass);
+            }
+        }
+        Ok(())
+    }
+
+    fn finalize(&mut self, s: &mut AppState) -> R<Expr> {
+        let mut e = s.f;
+        if !s.eta_args.is_empty() {
+            e = self.m.mk_lambda(&s.eta_args.clone(), e)?;
+        }
+        let et = self.m.infer(e)?;
+        if let Some(om) = s.result_out_param {
+            self.synth_app_inst_mvars(s)?;
+            let et2 = self.m.instantiate_mvars(et);
+            if !self.m.is_assigned(om) && self.m.st.get(et2) == E::MVar(om) {
+                self.synthesize(Postpone::Partial)?;
+            }
+            return Ok(e);
+        }
+        if let Some(ex) = s.expected {
+            self.try_synth_app_inst_mvars(s)?;
+            let _ = self.m.is_def_eq(ex, et);
+        }
+        self.synth_app_inst_mvars(s)?;
+        Ok(e)
+    }
+
+    fn next_is_out_param_of_local_instance_and_result(&mut self, s: &AppState) -> bool {
+        if !s.out_param_support || s.result_out_param.is_some() {
+            return false;
+        }
+        let E::Pi(_, _, _, body) = self.m.st.get(s.ftype) else { return false };
+        // The rest of the type is `... → #i` where `#i` is this parameter.
+        let mut t = body;
+        let mut i = 0u32;
+        loop {
+            match self.m.st.get(t) {
+                E::Pi(_, _, _, b) => {
+                    t = b;
+                    i += 1;
+                }
+                E::BVar(j) => {
+                    if j != i {
+                        return false;
+                    }
+                    break;
+                }
+                _ => return false,
+            }
+        }
+        // Some later inst-implicit binder `[C ...]` has this parameter as an out-param.
+        let mut t = body;
+        let mut depth = 0u32;
+        while let E::Pi(_, bi, d, b) = self.m.st.get(t) {
+            if bi == BI::Inst {
+                let (h, args) = self.m.st.app_args(d);
+                if let E::Const(c, _) = self.m.st.get(h)
+                    && let Some(ci) = self.m.info.classes.get(&c)
+                {
+                    for &op in &ci.out_params {
+                        if let Some(&a) = args.get(op as usize)
+                            && self.m.st.get(a) == E::BVar(depth)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            t = b;
+            depth += 1;
+        }
+        false
+    }
+
+    fn add_implicit_arg(&mut self, s: &mut AppState) -> R<()> {
+        let at = self.arg_expected_type(s);
+        let mv = if self.next_is_out_param_of_local_instance_and_result(s) {
+            let mv = self.m.new_mvar(at, MKind::Natural);
+            s.result_out_param = Some(self.mvar_id(mv));
+            s.propagate_expected = false;
+            mv
+        } else {
+            self.m.new_mvar(at, MKind::Natural)
+        };
+        self.add_new_arg(s, mv);
+        Ok(())
+    }
+
+    fn add_eta_arg(&mut self, s: &mut AppState, x: Name) -> R<()> {
+        let at = self.arg_expected_type(s);
+        let h = self.m.push_local(x, at, None, BI::Default, false);
+        s.eta_args.push(h);
+        self.add_new_arg(s, h);
+        Ok(())
+    }
+
+    fn named_depends_on_current(&mut self, s: &AppState) -> bool {
+        if s.named.is_empty() {
+            return false;
+        }
+        let E::Pi(_, _, _, b) = self.m.st.get(s.ftype) else { return false };
+        // Some later binder named by a named argument mentions this parameter.
+        let mut t = b;
+        let mut depth = 0u32;
+        let mut names: Vec<Name> = s.named.iter().map(|n| n.name).collect();
+        while let E::Pi(x, _, d, b2) = self.m.st.get(t) {
+            if let Some(i) = names.iter().position(|&n| n == x) {
+                let d2 = self.m.consume_type_annotations(d);
+                if self.m.st.has_loose_bvar(d2, depth) {
+                    return true;
+                }
+                names.remove(i);
+            }
+            t = b2;
+            depth += 1;
+        }
+        false
+    }
+
+    fn has_opt_auto_params(&mut self, t: Expr) -> bool {
+        let saved = self.m.lctx;
+        let (xs, _) = self.m.forall_telescope_reducing(t);
+        let r = xs.iter().any(|&x| {
+            let d = self.m.fvars[self.m.fvar_id(x) as usize].ty;
+            self.opt_param_default(d).is_some() || self.auto_param(d)
+        });
+        self.m.lctx = saved;
+        r
+    }
+
+    fn process_explicit(&mut self, s: &mut AppState, x: Name) -> R<bool> {
+        if (s.fargs.len() as u32) < s.num_implicit {
+            self.add_implicit_arg(s)?;
+            return Ok(true);
+        }
+        if !s.args.is_empty() {
+            let a = s.args[0].clone();
+            self.propagate_expected(s, &a)?;
+            s.args.remove(0);
+            self.elab_and_add_arg(s, a)?;
+            return Ok(true);
+        }
+        let pt = self.param_type(s);
+        if !s.explicit {
+            if let Some(dv) = self.opt_param_default(pt) {
+                self.add_new_arg(s, dv);
+                return Ok(true);
+            }
+            if self.auto_param(pt) {
+                return err("auto-param tactic arguments are not supported");
+            }
+        }
+        if s.ellipsis {
+            self.add_implicit_arg(s)?;
+            return Ok(true);
+        }
+        if !s.named.is_empty() {
+            if self.named_depends_on_current(s) {
+                self.add_implicit_arg(s)?;
+            } else {
+                self.add_eta_arg(s, x)?;
+            }
+            return Ok(true);
+        }
+        if !s.explicit {
+            let ft = self.m.instantiate_beta_rev(s.ftype, &s.fargs);
+            if self.has_opt_auto_params(ft) {
+                self.add_eta_arg(s, x)?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn app_main(&mut self, s: &mut AppState) -> R<Expr> {
+        loop {
+            if !self.m.tick() {
+                return err("elaboration: out of fuel");
+            }
+            if self.ftype_is_forall(s)? {
+                let E::Pi(x, bi, _, _) = self.m.st.get(s.ftype) else { unreachable!() };
+                if self.trace {
+                    eprintln!("{:w$}app binder {} {:?} args {} named {}", "", self.m.st.names.display(x), bi, s.args.len(), s.named.len(), w = self.depth * 2);
+                }
+                if let Some(i) = s.named.iter().position(|n| n.name == x) {
+                    let val = s.named[i].val.clone();
+                    self.propagate_expected(s, &val)?;
+                    s.named.remove(i);
+                    self.elab_and_add_arg(s, val)?;
+                    continue;
+                }
+                let cont = match bi {
+                    BI::Implicit => {
+                        if s.explicit {
+                            self.process_explicit(s, x)?
+                        } else {
+                            self.add_implicit_arg(s)?;
+                            true
+                        }
+                    }
+                    BI::StrictImplicit => {
+                        if s.explicit {
+                            self.process_explicit(s, x)?
+                        } else if !s.args.is_empty() || !s.named.is_empty() {
+                            self.add_implicit_arg(s)?;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    BI::Inst => {
+                        if s.explicit {
+                            if let Some(Arg::Stx(a)) = s.args.first()
+                                && a.kind() == self.k.hole
+                            {
+                                s.args.remove(0);
+                                let at = self.arg_expected_type(s);
+                                let mv = self.m.new_mvar(at, MKind::Synthetic);
+                                s.inst_mvars.push(self.mvar_id(mv));
+                                self.add_new_arg(s, mv);
+                                true
+                            } else {
+                                self.process_explicit(s, x)?
+                            }
+                        } else {
+                            let at = self.arg_expected_type(s);
+                            let mv = self.m.new_mvar(at, MKind::Synthetic);
+                            s.inst_mvars.push(self.mvar_id(mv));
+                            self.add_new_arg(s, mv);
+                            true
+                        }
+                    }
+                    BI::Default => self.process_explicit(s, x)?,
+                };
+                if !cont {
+                    return self.finalize(s);
+                }
+            } else if !s.args.is_empty() || !s.named.is_empty() {
+                self.try_synth_app_inst_mvars(s)?;
+                self.synthesize(Postpone::Yes)?;
+                if !self.ftype_is_forall(s)? {
+                    match self.coerce_to_function(s.f)? {
+                        Some(f2) => {
+                            s.f = f2;
+                            s.ftype = self.m.infer(f2)?;
+                        }
+                        None => {
+                            if !s.named.is_empty() {
+                                let n = s.named[0].name;
+                                return err(format!("invalid argument name '{}'", self.m.st.names.display(n)));
+                            }
+                            let ft = self.m.infer(s.f)?;
+                            let ft = self.m.instantiate_mvars(ft);
+                            return err(format!("function expected: {} : {}", self.show(s.f), self.show(ft)));
+                        }
+                    }
+                }
+            } else {
+                return self.finalize(s);
+            }
+        }
+    }
+}

@@ -1,0 +1,271 @@
+//! Name resolution (Lean's `ResolveName.lean` and `resolveName`).
+use super::{Elab, OpenDecl};
+use crate::expr::{E, Expr};
+use crate::level::Level;
+use crate::meta::{R, err};
+use crate::name::{Name, Part};
+use crate::syntax::Pre;
+
+impl Elab {
+    pub fn exists(&self, n: Name) -> bool {
+        self.m.find(n).is_some()
+    }
+    fn is_protected(&self, n: Name) -> bool {
+        self.m.info.protected.contains(&n)
+    }
+    /// `_private.<module>.0.n`, if it exists.
+    fn private_name(&mut self, n: Name) -> Option<Name> {
+        let p = self.m.st.names.of("_private");
+        let p = self.m.st.names.append(p, self.module);
+        let p = self.m.st.names.num(p, 0);
+        let r = self.m.st.names.append(p, n);
+        if self.exists(r) { Some(r) } else { None }
+    }
+    fn aliases(&self, n: Name, skip_protected: bool) -> Vec<Name> {
+        match self.m.info.aliases.get(&n) {
+            Some(ts) => ts.iter().copied().filter(|&t| !(skip_protected && self.is_protected(t)) && self.exists(t)).collect(),
+            None => Vec::new(),
+        }
+    }
+    fn is_atomic(&self, n: Name) -> bool {
+        self.m.st.names.prefix(n).is_anon()
+    }
+    fn resolve_qualified(&mut self, ns: Name, id: Name) -> Vec<Name> {
+        let r = self.m.st.names.append(ns, id);
+        let atomic = self.is_atomic(id);
+        let mut out = self.aliases(r, atomic);
+        if !atomic || !self.is_protected(r) {
+            if self.exists(r) {
+                out.insert(0, r);
+            } else if let Some(p) = self.private_name(r) {
+                out.insert(0, p);
+            }
+        }
+        out
+    }
+    fn resolve_using_namespace(&mut self, id: Name, mut ns: Name) -> Vec<Name> {
+        while !ns.is_anon() {
+            let r = self.resolve_qualified(ns, id);
+            if !r.is_empty() {
+                return r;
+            }
+            ns = self.m.st.names.prefix(ns);
+        }
+        Vec::new()
+    }
+    fn resolve_exact(&mut self, id: Name) -> Option<Name> {
+        if self.is_atomic(id) {
+            return None;
+        }
+        let root = self.m.st.names.of("_root_");
+        let r = self.m.st.names.strip_prefix(root, id).unwrap_or(id);
+        if self.exists(r) {
+            return Some(r);
+        }
+        self.private_name(r)
+    }
+    fn resolve_open_decls(&mut self, id: Name, mut acc: Vec<Name>) -> Vec<Name> {
+        let opens = self.scope.opens.clone();
+        for o in opens {
+            match o {
+                OpenDecl::Simple(ns, exs) => {
+                    if exs.contains(&id) {
+                        continue;
+                    }
+                    let mut r = self.resolve_qualified(ns, id);
+                    r.append(&mut acc);
+                    acc = r;
+                }
+                OpenDecl::Explicit(opened, resolved) => {
+                    if opened == id {
+                        acc.insert(0, resolved);
+                    } else if self.m.st.names.is_prefix_of(opened, id) {
+                        let rest = self.m.st.names.strip_prefix(opened, id).unwrap();
+                        let cand = self.m.st.names.append(resolved, rest);
+                        if self.exists(cand) {
+                            acc.insert(0, cand);
+                        }
+                    }
+                }
+            }
+        }
+        acc
+    }
+
+    /// `resolveGlobalName`: candidate constants with trailing field names.
+    pub fn resolve_global(&mut self, id: Name) -> Vec<(Name, Vec<Name>)> {
+        let ns = self.scope.ns;
+        self.resolve_global_in(ns, id)
+    }
+    pub fn resolve_global_in(&mut self, ns: Name, id: Name) -> Vec<(Name, Vec<Name>)> {
+        let (base, scopes) = self.split_macro_scopes(id);
+        let mut projs: Vec<Name> = Vec::new();
+        let mut cur = base;
+        loop {
+            let Part::Str(s) = self.m.st.names.part(cur) else { return Vec::new() };
+            if cur.is_anon() {
+                return Vec::new();
+            }
+            let idv = self.review(cur, scopes);
+            let r = self.resolve_using_namespace(idv, ns);
+            if !r.is_empty() {
+                return dedup(r).into_iter().map(|n| (n, projs.clone())).collect();
+            }
+            if let Some(n) = self.resolve_exact(idv) {
+                return vec![(n, projs)];
+            }
+            let mut r = Vec::new();
+            if self.exists(idv) {
+                r.push(idv);
+            }
+            if let Some(p) = self.private_name(idv) {
+                r.insert(0, p);
+            }
+            let mut r = self.resolve_open_decls(idv, r);
+            let atomic = self.is_atomic(idv);
+            let mut al = self.aliases(idv, atomic);
+            al.append(&mut r);
+            if !al.is_empty() {
+                return dedup(al).into_iter().map(|n| (n, projs.clone())).collect();
+            }
+            let field = self.m.st.names.mk(Name::ANON, Part::Str(s));
+            projs.insert(0, field);
+            cur = self.m.st.names.prefix(cur);
+            if cur.is_anon() {
+                return Vec::new();
+            }
+        }
+    }
+
+    /// A name without its macro scopes, and the macro-scope suffix (from `_@`).
+    pub fn split_macro_scopes(&mut self, n: Name) -> (Name, Option<Name>) {
+        if !self.m.st.names.has_macro_scopes(n) {
+            return (n, None);
+        }
+        let base = self.m.st.names.erase_macro_scopes(n);
+        let suffix = self.m.st.names.strip_prefix(base, n);
+        (base, suffix)
+    }
+    pub fn review(&mut self, base: Name, scopes: Option<Name>) -> Name {
+        match scopes {
+            None => base,
+            Some(s) => self.m.st.names.append(base, s),
+        }
+    }
+
+    /// A local variable named `n` (or a prefix of `n`, with the rest as fields).
+    pub fn resolve_local(&mut self, n: Name) -> Option<(Expr, Vec<Name>)> {
+        let (base, scopes) = self.split_macro_scopes(n);
+        let fvars = self.m.ctx_fvars(self.m.lctx);
+        let mut projs: Vec<Name> = Vec::new();
+        let mut cur = base;
+        loop {
+            if cur.is_anon() {
+                return None;
+            }
+            let full = self.review(cur, scopes);
+            for &x in fvars.iter().rev() {
+                if self.m.fvars[x as usize].name == full {
+                    return Some((self.m.st.fvar(x), projs));
+                }
+            }
+            match self.m.st.names.part(cur) {
+                Part::Str(s) => {
+                    let field = self.m.st.names.mk(Name::ANON, Part::Str(s));
+                    projs.insert(0, field);
+                }
+                Part::Num(_) => return None,
+            }
+            cur = self.m.st.names.prefix(cur);
+        }
+    }
+
+    /// A constant with the given explicit universe levels (the rest fresh).
+    pub fn mk_const(&mut self, c: Name, explicit: &[Level]) -> R<Expr> {
+        let Some(ci) = self.m.find(c) else { return err(format!("unknown constant {}", self.m.st.names.display(c))) };
+        let n = ci.lparams.len();
+        if explicit.len() > n {
+            return err(format!("too many explicit universe levels for {}", self.m.st.names.display(c)));
+        }
+        let mut us: Vec<Level> = explicit.to_vec();
+        while us.len() < n {
+            us.push(self.m.new_lmvar());
+        }
+        Ok(self.m.st.cnst(c, &us))
+    }
+
+    /// `resolveName`: the candidate heads of an identifier, with trailing fields.
+    pub fn resolve_name(&mut self, n: Name, pre: &[Pre], explicit: &[Level]) -> R<Vec<(Expr, Vec<Name>)>> {
+        if let Some(r) = self.resolve_local(n) {
+            if !explicit.is_empty() {
+                return err("explicit universe levels for a local variable");
+            }
+            return Ok(vec![r]);
+        }
+        let pres: Vec<(Name, Vec<Name>)> = pre
+            .iter()
+            .filter_map(|p| match p {
+                Pre::Decl(d, fs) => Some((*d, fs.iter().map(|f| self.m.st.names.str(Name::ANON, f)).collect::<Vec<_>>())),
+                _ => None,
+            })
+            .collect();
+        let cands = if pres.is_empty() { self.resolve_global(n) } else { pres };
+        let cands: Vec<(Name, Vec<Name>)> = cands.into_iter().filter(|(c, _)| self.exists(*c)).collect();
+        if cands.is_empty() {
+            let d = self.m.st.names.erase_macro_scopes(n);
+            return err(format!("unknown identifier '{}'", self.m.st.names.display(d)));
+        }
+        let mut out = Vec::new();
+        for (c, fs) in cands {
+            out.push((self.mk_const(c, explicit)?, fs));
+        }
+        Ok(out)
+    }
+
+    /// The namespaces `open X` refers to.
+    pub fn resolve_namespace(&mut self, x: Name) -> Vec<Name> {
+        let mut out = Vec::new();
+        let mut ns = self.scope.ns;
+        loop {
+            let c = self.m.st.names.append(ns, x);
+            if self.m.info.namespaces.contains(&c) && !out.contains(&c) {
+                out.push(c);
+            }
+            if ns.is_anon() {
+                break;
+            }
+            ns = self.m.st.names.prefix(ns);
+        }
+        let opens = self.scope.opens.clone();
+        for o in opens {
+            if let OpenDecl::Simple(ns, _) = o {
+                let c = self.m.st.names.append(ns, x);
+                if self.m.info.namespaces.contains(&c) && !out.contains(&c) {
+                    out.push(c);
+                }
+            }
+        }
+        if out.is_empty() {
+            out.push(x);
+        }
+        out
+    }
+
+    /// The constant `c` names if it is a constant application head.
+    pub fn head_name(&self, e: Expr) -> Option<Name> {
+        match self.m.st.get(self.m.st.app_fn(e)) {
+            E::Const(c, _) => Some(c),
+            _ => None,
+        }
+    }
+}
+
+fn dedup(v: Vec<Name>) -> Vec<Name> {
+    let mut out: Vec<Name> = Vec::new();
+    for n in v {
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out
+}
