@@ -529,6 +529,19 @@ impl Meta {
     }
 
     pub fn unfold_definition(&mut self, e: Expr) -> Option<Expr> {
+        if self.st.ex.has_any_mvar(e) {
+            return self.unfold_definition_core(e);
+        }
+        let key = (e, self.transparency);
+        if let Some(&r) = self.caches.unfold.get(&key) {
+            return r;
+        }
+        let r = self.unfold_definition_core(e);
+        self.caches.unfold.insert(key, r);
+        r
+    }
+
+    fn unfold_definition_core(&mut self, e: Expr) -> Option<Expr> {
         match self.st.get(e) {
             E::App(..) => {
                 let (f, args) = self.st.app_args(e);
@@ -820,7 +833,8 @@ impl Meta {
         if !self.tick() {
             return e;
         }
-        let use_cache = !self.st.has_fvar(e) && !self.st.has_mvar(e);
+        // Free variables are never reused within a declaration and their declarations never change.
+        let use_cache = !self.st.has_mvar(e);
         if use_cache && let Some(&r) = self.caches.whnf.get(&(e, self.transparency)) {
             return r;
         }

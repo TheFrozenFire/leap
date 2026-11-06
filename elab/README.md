@@ -9,7 +9,7 @@ cargo build --release
 ./score.sh OUT                                                      # elaborate, gate and print the scoreboard
 ```
 
-`EXPORT` is Mathlib exported by [bench/term-elab/export](../bench/term-elab/export), lean4export with expressions deduplicated up to binder names and binder infos (stock lean4export merges alpha-equivalent terms, which loses the binder infos elaboration depends on). `META` is the elaboration data written by `TermElab.lean meta`. `LEAP_TRACE=1` traces term elaboration and `LEAP_TRACE_TC=1` instance search.
+`EXPORT` is Mathlib exported by [bench/term-elab/export](../bench/term-elab/export), lean4export with expressions deduplicated up to binder names and binder infos (stock lean4export merges alpha-equivalent terms, which loses the binder infos elaboration depends on). `META` is the elaboration data written by `TermElab.lean meta`. `LEAP_TRACE=1` traces term elaboration, `LEAP_TRACE_TC=1` instance search, `LEAP_TRACE_DEFEQ=1` unification problems, and `LEAP_TC_STATS=1` prints each instance problem with the instructions it took.
 
 | path | what |
 | --- | --- |

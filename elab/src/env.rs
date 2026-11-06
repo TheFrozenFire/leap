@@ -77,7 +77,7 @@ pub struct MapPool {
 }
 
 /// Maps that grew beyond this many entries are dropped rather than kept for reuse.
-const POOL_MAX_CAPACITY: usize = 1 << 14;
+const POOL_MAX_CAPACITY: usize = 1 << 9;
 
 impl MapPool {
     pub fn terms(&mut self) -> FxHashMap<Expr, Expr> {

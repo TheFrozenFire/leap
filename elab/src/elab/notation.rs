@@ -285,7 +285,22 @@ impl Elab {
         if k == kk.fast_instance {
             return self.elab_term(&stx.arg(1), expected, true, true);
         }
+        if k == kk.delta_stx {
+            return self.elab_delta(stx, expected);
+        }
         err(format!("unsupported syntax {}", self.m.st.names.display(k)))
+    }
+
+    /// Mathlib's `delta% t`: `t` with its head constant unfolded once (`Meta.delta?`).
+    fn elab_delta(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let t = self.elab_term(&stx.arg(1), expected, true, true)?;
+        self.synthesize(Postpone::Partial)?;
+        self.synthesize(Postpone::Yes)?;
+        let t = self.m.instantiate_mvars(t);
+        let (f, args) = self.m.st.app_args(t);
+        let E::Const(c, us) = self.m.st.get(f) else { return err("cannot delta reduce") };
+        let Some(v) = self.m.instantiate_value(c, us) else { return err("cannot delta reduce") };
+        Ok(self.m.st.beta(v, &args))
     }
 
     /// Mathlib's `↧X`: `FooCat.of _ … X` for the expected type `FooCat …`.
