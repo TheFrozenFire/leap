@@ -58,7 +58,7 @@ theorem setBinding_out {x : String} {vt : VarTy} {v : Value} {tnew : Ty} (ht : T
   cases hval : b.value with
   | none =>
     rw [run_setBinding_tdz ht.store hb hval]
-    exact Out.throwError ht.store ht.library _ _
+    exact Out.throwError ht.store ht.library.toRealmOK _ _
   | some u =>
     obtain ⟨r, hr, hbr⟩ := Logic.lookupBinding_record (hb.lookupBinding ht.store)
     rw [Logic.run_setBinding (hb.lookupBinding ht.store) hr (by simp [hval]) (hmut' hmut)]
@@ -178,7 +178,7 @@ theorem safe_update_var {k : Nat} {x : String} {vt : VarTy} {r n : Ty}
   cases hval : b.value with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
-    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
+    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval
@@ -235,7 +235,7 @@ theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)
   cases hval : b.value with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
-    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
+    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval

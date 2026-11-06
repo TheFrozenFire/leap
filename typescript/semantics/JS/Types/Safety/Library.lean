@@ -51,14 +51,14 @@ theorem RealmOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summar
     {inits : List String} (h : RealmOK W s) (hst : Step W s W' s' env sm inits) :
     RealmOK W' s' := by
   obtain ⟨hgt, hgs, hgb, hobj, harrp, hstrp, hstorage, hprotos, hres,
-    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor⟩ := h
+    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor, hnat⟩ := h
   have hp := hst.preserves
   have hi := hp.intrinsics
   have hg := hp.globalEnv
   have unchanged : ∀ l ∈ libraryObjects s, ∀ o, s.obj? l = some o → s'.obj? l = some o :=
     fun l hl o ho => keep_obj hp ho (hstorage l hl)
   have hlib : libraryObjects s' = libraryObjects s := by simp [libraryObjects, hi]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [hg]; exact (hst.ext.2 _ _ hgt).1
   · rw [hg, (hst.ext.2 _ _ hgt).2]; exact hgs
   · intro x vt hx
@@ -123,6 +123,18 @@ theorem RealmOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summar
     exact ⟨ao, f, w, e, c, fo, g, ge, gc, go, by rw [hi]; exact unchanged _ (by simp [libraryObjects]) ao hao, hc,
       keep_obj hp hf hfs, hfk, keep_storage hst.ext (fun l d h h' => (hst.newObjs l d h h').1) hf hfs, hsp,
       keep_obj hp hg' hgs, hgk, keep_storage hst.ext (fun l d h h' => (hst.newObjs l d h h').1) hg' hgs⟩
+  · intro l hl o' ho'
+    rw [hi] at hl
+    obtain ⟨o, ho, _⟩ : ∃ o, s.obj? l = some o ∧ True := by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hl
+      rcases hl with rfl | rfl
+      · obtain ⟨o, ho, _⟩ := hobj; exact ⟨o, ho, trivial⟩
+      · obtain ⟨o, ho, _⟩ := harrp; exact ⟨o, ho, trivial⟩
+    have hlib : l ∈ libraryObjects s := by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hl
+      rcases hl with rfl | rfl <;> simp [libraryObjects]
+    rw [unchanged l hlib o ho] at ho'
+    exact Option.some.inj ho' ▸ hnat l hl o ho
 
 theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summary}
     {inits : List String} (h : LibraryOK W s) (hst : Step W s W' s' env sm inits) :

@@ -304,6 +304,9 @@ def MethodAtKey (W : StoreTy) (s : State) (proto : Loc) (key : PropertyKey) (bui
 abbrev MethodAt (W : StoreTy) (s : State) (proto : Loc) (name builtin : String) : Prop :=
   MethodAtKey W s proto (.ofString name) builtin
 
+/-- No key of a natural number is a property of an object, own or unmodelled. -/
+def NoNatKeys (o : Obj) : Prop := ∀ i, Logic.Lacks o (.ofNat i)
+
 /-- No canonical numeric key is a property of an object, own or unmodelled. -/
 def NoNumericKeys (o : Obj) : Prop :=
   ∀ n : Number, o.ownProperty? (.string n.toJSString) = none ∧
@@ -315,8 +318,9 @@ typed code may name, which are initialized; the prototypes of objects, arrays an
 prototypes of functions and of the errors the interpreter throws, and the functions `arguments`
 objects hold, exist; `Object.prototype` has no property, modelled or not, outside the reserved
 names; arrays and strings iterate with the built-in array and string iterators, whose prototypes
-have no `return` method; and `Array.prototype.constructor` is the built-in `Array`, whose
-`@@species` getter is built in, neither of them storage. -/
+have no `return` method; `Array.prototype.constructor` is the built-in `Array`, whose
+`@@species` getter is built in, neither of them storage; and neither `Object.prototype` nor
+`Array.prototype` has a key of a natural number. -/
 structure RealmOK (W : StoreTy) (s : State) : Prop where
   globalTy : W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty))
   globalShared : W.shared s.globalEnv = []
@@ -350,6 +354,8 @@ structure RealmOK (W : StoreTy) (s : State) : Prop where
     fo.ownProperty? (.ofWellKnown .species) = some (.accessor (.object g) .undefined ge gc) ∧
     s.obj? g = some go ∧ go.kind = .builtin "get Array[@@species]" ∧
     ∀ d, W.objs g = some d → d.storage = false
+  natKeys : ∀ l ∈ [s.intrinsics.objectPrototype, s.intrinsics.arrayPrototype], ∀ o, s.obj? l = some o →
+    NoNatKeys o
 
 /-- The built-in function of the given name behaves as `F` says when called through the
 interpreter in a typed realm, wherever an object holds it, for every valid argument and receiver

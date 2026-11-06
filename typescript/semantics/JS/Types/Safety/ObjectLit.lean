@@ -226,7 +226,7 @@ theorem parts_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → NamedSa
             · exact Value.Valid.mono hsz₁₂ (hok x hx).2
             · exact hvv
         let o₃ := litObj st.intrinsics.objectPrototype (dl ++ [(n, s, v)])
-        have step₃ := Step.setObj_fresh (o' := o₃) hstW hl ho₂ hw₂ (.inl rfl) (ht₀.library.step hstW) hne' hwf
+        have step₃ := Step.setObj_fresh (o' := o₃) hstW hl ho₂ hw₂ (.inl rfl) (ht₀.library.step hstW).toRealmOK hne' hwf
         have ht₃ := ht₀.next step₃ (setObj_flowOK (o' := o₃) ho₂ (.inl rfl) hf₂)
         have hok₃ : LitOK W₂ ({ s₂ with objs := s₂.objs.set! l o₃ } : State) σ (dl ++ [(n, s, v)]) := by
           intro x hx

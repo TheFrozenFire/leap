@@ -174,7 +174,7 @@ theorem safe_call_ident {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSaf
     simp only [Bool.false_eq_true, ↓reduceIte]
     rw [run_bind, run_throwError]
     have := Out.throwError (α := Unit) (env := env) (sm := { calls := true }) (inits := [])
-      (R := fun _ _ _ => True) hst₂.ok (ht₁.library.step hst₂) .type "Value is not a function"
+      (R := fun _ _ _ => True) hst₂.ok (ht₁.library.step hst₂).toRealmOK .type "Value is not a function"
     rw [run_throwError] at this
     exact this
   | true =>

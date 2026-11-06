@@ -27,7 +27,7 @@ theorem Step.stepped (hs₀ : StoreOK W₀ s₀) (henv : ∃ e, s₀.env? env = 
     (hlib : LibraryOK W s) (hne : s.intrinsics.objectPrototype ≠ it) (hwf : Logic.ObjWF s it o)
     (hres : Logic.ObjWF (Logic.stepped s it o res) s.objs.size res) (hresk : ∀ c, res.kind ≠ .closure c) :
     Step W₀ s₀ W (Logic.stepped s it o res) env sm inits := by
-  have h₁ := Step.setObj_fresh hst hit ho hw hk hlib hne hwf
+  have h₁ := Step.setObj_fresh hst hit ho hw hk hlib.toRealmOK hne hwf
   have hc : Logic.CellsWF (Logic.stepped s it o res) := cells_stepped hst.ok.cells hwf hres
   have hg : Grows ({ s with objs := s.objs.set! it o } : State) (Logic.stepped s it o res) := by
     simpa [Logic.stepped, Array.set!_eq_setIfInBounds] using Grows.push ({ s with objs := s.objs.set! it o } : State) res
