@@ -228,6 +228,9 @@ theorem Total.mono {c : Nat → M α} {Q' : Post α} (h : Total c Q s)
   · cases e <;> first | exact hth _ _ hq | exact hq
   · exact hok _ _ hq
 
+theorem Total.state_eq {c : Nat → M α} {s' : State} (h : Total c Q s) (e : s = s') :
+    Total c Q s' := e ▸ h
+
 theorem Total.bind {c : Nat → M β} {d : Nat → β → M α} (h : Total c (Q.bind d) s) :
     Total (fun k => c k >>= d k) Q s := by
   obtain ⟨⟨r, s'⟩, hc, hq⟩ := h

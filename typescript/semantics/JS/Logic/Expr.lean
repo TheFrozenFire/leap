@@ -38,6 +38,20 @@ theorem Total.of_forall {c : Nat → M α} {o} (h : ∀ k, run (c k) s = o) (hq 
 theorem Total.of_run {c : M α} {o} (h : run c s = o) (hq : Q.holds o) : Total (fun _ => c) Q s :=
   Total.of_forall (fun _ => h) hq
 
+/-- A computation that ends normally with any fuel, followed by more. -/
+theorem Total.bind_step {β : Type} {c : Nat → M β} {d : Nat → β → M α} {b : β} {s' : State}
+    (hc : ∀ k, run (c k) s = (.ok b, s')) (h : Total (fun k => d k b) Q s') :
+    Total (fun k => c k >>= d k) Q s := by
+  apply Total.bind
+  exact ⟨_, Converges.of_forall hc, h⟩
+
+/-- A computation that converges to a normal result, followed by more. -/
+theorem Total.bind_converges {β : Type} {c : Nat → M β} {d : Nat → β → M α} {b : β} {s' : State}
+    (hc : Converges c s (.ok b, s')) (h : Total (fun k => d k b) Q s') :
+    Total (fun k => c k >>= d k) Q s := by
+  apply Total.bind
+  exact ⟨_, hc, h⟩
+
 /-- A computation that ends normally without changing the state, followed by more. -/
 theorem Total.bind_run {β : Type} {c : Nat → M β} {d : Nat → β → M α} {b : β}
     (hc : ∀ k, run (c k) s = (.ok b, s)) (h : Total (fun k => d k b) Q s) :
