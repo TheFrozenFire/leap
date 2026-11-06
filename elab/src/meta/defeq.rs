@@ -1336,6 +1336,7 @@ impl Meta {
             eprintln!("{:w$}{} =?= {}", "", crate::pp::pp(self, t, 6), crate::pp::pp(self, s, 6), w = self.defeq_depth);
         }
         self.defeq_depth += 1;
+        let epoch = self.assign_epoch;
         let r = self.expensive(t, s);
         self.defeq_depth -= 1;
         if self.trace_defeq {
@@ -1345,10 +1346,10 @@ impl Meta {
         if np == self.postponed.len() {
             if perm {
                 self.caches.defeq.insert(key, r);
-            } else {
-                let t2 = self.instantiate_mvars(t);
-                let s2 = self.instantiate_mvars(s);
-                self.dq.transient.insert((t2, s2), r);
+            } else if self.assign_epoch == epoch {
+                // Keyed by the terms as instantiated now: only when no assignment was made or undone, which
+                // leaves them as they are. Few later lookups would meet a problem whose assignments changed.
+                self.dq.transient.insert((t, s), r);
             }
         }
         Ok(r)
