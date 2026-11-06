@@ -316,7 +316,8 @@ theorem StmtR.leave {W₀ W' : StoreTy} {s₀ s' : State} {env e : EnvLoc} {Γ :
       simp [hpx] at this
   have hexit : ∀ Ψ', FlowOK W' s' e (Γ.extend decls) σ Ψ' →
       FlowOK W' s' env Γ σ (Ψ'.drop (decls.map (·.1))) := fun Ψ' h =>
-    FlowOK.exit hr ho ht hnames hfresh h h0 hs₀ hst.preserves hst.ext hst.newEnvs
+    FlowOK.exit hr ho ht (fun x hx => hnames x (fresh_lookup hfresh hx)) hfresh h h0 hs₀ hst.preserves hst.ext
+      hst.newEnvs
   cases c with
   | normal =>
     cases Ψ with

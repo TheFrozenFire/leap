@@ -193,7 +193,7 @@ theorem safe_named_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {
   have hn := selfState_env?_new (s := s) (env := env) (x := x) (f := .mk (some x) ps r b .normal)
   have hflowN := FlowOK.enter_rec (env := env) (Φ := Φ) (Ψ := Φ) (decls := [(x, ⟨F, false⟩)]) hfresh'
     h₂.vars h₂.scope h₂.types h₂.bounds hn rfl rfl
-    (fun y hy => by
+    (fun y hy _ => by
       have : y ≠ x := by rintro rfl; simp at hy
       simp [selfRec, this])
     (fun y vt hy => by
