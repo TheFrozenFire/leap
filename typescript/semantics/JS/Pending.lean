@@ -42,16 +42,3 @@ opaque floor : Number → Number
 opaque toJSString : Number → JSString
 opaque stringToNumber : JSString → Number
 end JS.Number
-
-namespace JS.JSString
-opaque ofString : String → JSString
-opaque toString : JSString → String
-opaque length : JSString → Nat
-opaque append : JSString → JSString → JSString
-instance : Append JSString := ⟨append⟩
-opaque codeUnitAt? : JSString → Nat → Option UInt16
-opaque substring : JSString → Nat → Nat → JSString
-opaque lessThan : JSString → JSString → Bool
-opaque isArrayIndex? : JSString → Option Nat
-opaque ofNat : Nat → JSString
-end JS.JSString
