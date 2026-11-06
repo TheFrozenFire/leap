@@ -112,7 +112,8 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
       if (p.dotDotDotToken) rest = pat; else params.push(pat);
     }
     const name = node.name && ts.isIdentifier(node.name) && !ts.isMethodDeclaration(node) ? id(node.name) : null;
-    return n('mk', name, params, rest, ts.isBlock(node.body) ? statements(node.body.statements) : [n('return', expr(node.body))], ts.isArrowFunction(node));
+    const kind = ts.isArrowFunction(node) ? 'arrow' : ts.isMethodDeclaration(node) ? 'method' : 'normal';
+    return n('mk', name, params, rest, ts.isBlock(node.body) ? statements(node.body.statements) : [n('return', expr(node.body))], n(kind));
   }
   function elem(node: ts.Expression): Node {
     if (ts.isOmittedExpression(node)) return n('hole');
@@ -145,7 +146,7 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
       if (ts.isSpreadAssignment(p)) return n('spread', expr(p.expression));
       if (ts.isPropertyAssignment(p)) return n('init', key(p.name), expr(p.initializer));
       if (ts.isShorthandPropertyAssignment(p) && !p.objectAssignmentInitializer) return n('init', key(p.name), n('ident', id(p.name)));
-      if (ts.isMethodDeclaration(p)) return n('init', key(p.name), n('function', func(p)));
+      if (ts.isMethodDeclaration(p)) return n('method', n('method'), key(p.name), func(p));
       return fail(p, 'unsupported object property (accessors are unsupported)');
     }));
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return n('function', func(node));

@@ -45,6 +45,20 @@ inductive DeclKind where
   | «var» | «let» | «const»
   deriving DecidableEq, Repr, Inhabited
 
+/-- What kind of function a function definition creates: a function declaration or expression
+(§15.2), an arrow function (§15.3), a method, getter or setter of an object literal or class
+(§15.4), or a class constructor (§15.7). Only `normal` functions and class constructors are
+constructors; methods and arrow functions have no [[Construct]] and no `prototype` property. -/
+inductive FunctionKind where
+  | normal | arrow | method | classConstructor
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The kind of a method definition (§15.4): a method, a getter (`get k() {…}`) or a setter
+(`set k(v) {…}`). -/
+inductive MethodKind where
+  | method | get | set
+  deriving DecidableEq, Repr, Inhabited
+
 mutual
 
 /-- Expressions (§13). -/
@@ -60,14 +74,27 @@ inductive Expr where
   | this
   | array (elems : List ArrayElem)
   | object (props : List PropDef)
-  /-- A function or arrow function expression. -/
+  /-- A function or arrow function expression, of kind `normal` or `arrow`; a function of kind
+  `method` here is a method without [[HomeObject]], so `super` in it aborts. -/
   | function (f : Function)
   | unary (op : UnaryOp) (arg : Expr)
   | binary (op : BinaryOp) (lhs rhs : Expr)
   | logical (op : LogicalOp) (lhs rhs : Expr)
   | cond (test cons alt : Expr)
   /-- `target = value`, or `target op= value` when `op` is given (§13.15). Logical assignment
-  operators are not in the subset. -/
+  operators are not in the subset.
+
+  A simple target is `ident`, `member`, `index`, `superMember` or `superIndex`. With `op = none`,
+  the target may also be an `array` or `object` literal, which is read as the assignment pattern
+  it covers (destructuring assignment, §13.15.5), recursively:
+  - in an `array` pattern, `.expr t` is an element with target `t`, `.expr (.assign none t d)` an
+    element with target `t` and default `d`, `.hole` an elision, and a final `.spread t` the rest
+    element;
+  - in an `object` pattern, `.init k t` is a property `k: t`, `.init k (.assign none t d)` a
+    property `k: t = d`, and a final `.spread t` the rest property, whose target is simple. A
+    shorthand property `{x}` is `.init (.lit "x") (.ident "x")`, and `{x = d}` is
+    `.init (.lit "x") (.assign none (.ident "x") d)`.
+  Nested patterns are again `array` or `object` literals. -/
   | assign (op : Option BinaryOp) (target : Expr) (value : Expr)
   /-- `++x`, `x++`, `--x`, `x--` (§13.4). -/
   | update (increment : Bool) (pre : Bool) (target : Expr)
@@ -79,6 +106,30 @@ inductive Expr where
   | new (callee : Expr) (args : List ArrayElem)
   /-- The comma operator. -/
   | seq (first second : Expr)
+  /-- A class expression (§15.7), with its optional binding name: `class name? … { … }`. -/
+  | «class» (name : Option String) (c : Class)
+  /-- `super.name` in a method, getter, setter, constructor or field initializer, or in an arrow
+  function nested in one (§13.3.7). -/
+  | superMember (name : String)
+  /-- `super[key]` (§13.3.7). -/
+  | superIndex (key : Expr)
+  /-- `super(args)` in the constructor of a class with `extends`, or in an arrow function nested
+  in one (§13.3.7). -/
+  | superCall (args : List ArrayElem)
+  /-- An optional chain (§13.3.9): `base?.l₁ l₂ … lₙ`, where the first link `l₁` follows `?.` and
+  the others are ordinary property accesses and calls. If `base` is undefined or null, the whole
+  chain is undefined and none of the links is evaluated. `a?.b.c` is
+  `optionalChain a [.member "b", .member "c"]`, `a?.[k]` is `optionalChain a [.index k]`,
+  `a?.(x)` is `optionalChain a [.call [x]]`, and `a.b?.()` is `optionalChain (member a "b") [.call []]`.
+  A chain with a second `?.`, as in `a?.b?.c`, nests: `optionalChain (optionalChain a [.member "b"]) [.member "c"]`.
+  Parentheses end a chain: `(a?.b).c` is `member (optionalChain a [.member "b"]) "c"`. -/
+  | optionalChain (base : Expr) (chain : List ChainLink)
+
+/-- A link of an optional chain: a property access by name or by key, or a call. -/
+inductive ChainLink where
+  | member (name : String)
+  | index (key : Expr)
+  | call (args : List ArrayElem)
 
 /-- An element of an array literal or an argument list: an expression, a spread, or a hole
 (holes only in array literals). -/
@@ -89,8 +140,29 @@ inductive ArrayElem where
 
 /-- A property definition in an object literal (§13.2.5). -/
 inductive PropDef where
+  /-- `key: value`; a shorthand property `x` is `init (.lit "x") (.ident "x")`. -/
   | init (key : PropName) (value : Expr)
   | spread (e : Expr)
+  /-- A method `key(params) {body}`, getter `get key() {body}` or setter `set key(v) {body}`
+  (§15.4). The function's own name is `none` and its kind `method`; a getter has no parameters
+  and a setter exactly one, without rest parameter. -/
+  | method (kind : MethodKind) (key : PropName) (f : Function)
+
+/-- A class (§15.7): its heritage (`extends heritage`), its constructor (the function of the
+`constructor(params) {body}` method, with name `none` and kind `classConstructor`), and its other
+elements in source order. Private names, static blocks, accessor fields and decorators are not
+in the subset. -/
+inductive Class where
+  | mk (heritage : Option Expr) (ctor : Option Function) (elems : List ClassElem)
+
+/-- An element of a class body other than the constructor (§15.7). -/
+inductive ClassElem where
+  /-- A method, getter or setter, on the prototype, or on the class itself when `static`. The
+  function is as in `PropDef.method`. -/
+  | method (static : Bool) (kind : MethodKind) (key : PropName) (f : Function)
+  /-- A public field `key = init;` or `key;`, defined on each instance, or on the class itself
+  when `static`. -/
+  | field (static : Bool) (key : PropName) (init : Option Expr)
 
 /-- A property name in an object literal or a class: a literal name or a computed one. -/
 inductive PropName where
@@ -105,17 +177,19 @@ inductive Pattern where
   /-- `pattern = default` -/
   | default (p : Pattern) (dflt : Expr)
 
-/-- A function: its parameters, an optional rest parameter, and its body. An arrow function with
-an expression body has the body `[.return (some e)]`. -/
+/-- A function: its name, its parameters, an optional rest parameter, its body and its kind. An
+arrow function with an expression body has the body `[.return (some e)]`. -/
 inductive Function where
   | mk (name : Option String) (params : List Pattern) (rest : Option Pattern)
-      (body : List Stmt) (arrow : Bool)
+      (body : List Stmt) (kind : FunctionKind)
 
 /-- Statements and declarations (§14). -/
 inductive Stmt where
   | expr (e : Expr)
   | decl (kind : DeclKind) (decls : List (Pattern × Option Expr))
   | funDecl (name : String) (f : Function)
+  /-- A class declaration `class name … { … }` (§15.7). -/
+  | classDecl (name : String) (c : Class)
   | block (body : List Stmt)
   | empty
   | «if» (test : Expr) (cons : Stmt) (alt : Option Stmt)
@@ -153,6 +227,6 @@ structure Module where
 instance : Inhabited Expr := ⟨.undefined⟩
 instance : Inhabited Stmt := ⟨.empty⟩
 instance : Inhabited Pattern := ⟨.ident ""⟩
-instance : Inhabited Function := ⟨.mk none [] none [] false⟩
+instance : Inhabited Function := ⟨.mk none [] none [] .normal⟩
 
 end JS

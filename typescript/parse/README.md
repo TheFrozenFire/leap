@@ -31,7 +31,7 @@ For example, `export function main() { return true; }` is:
 
 ```json
 {
-  "body": [{"tag":"funDecl","args":["main",{"tag":"mk","args":["main",[],null,[{"tag":"return","args":[{"tag":"bool","args":[true]}]}],false]}]}],
+  "body": [{"tag":"funDecl","args":["main",{"tag":"mk","args":["main",[],null,[{"tag":"return","args":[{"tag":"bool","args":[true]}]}],{"tag":"normal","args":[]}]}]}],
   "exports": [["main","main"]]
 }
 ```
@@ -59,20 +59,33 @@ The tables give each constructor's `args` in order. `?T` means `Option T`, `[T]`
 | `Expr` | `index` | `Expr, Expr` |
 | `Expr` | `call`, `new` | `Expr, [ArrayElem]` |
 | `Expr` | `seq` | `Expr, Expr` |
+| `Expr` | `class` | `?Name, Class` (binding name, class) |
+| `Expr` | `superMember` | `Name` |
+| `Expr` | `superIndex` | `Expr` |
+| `Expr` | `superCall` | `[ArrayElem]` |
+| `Expr` | `optionalChain` | `Expr, [ChainLink]` (base, links; the first follows `?.`) |
+| `ChainLink` | `member` | `Name` |
+| `ChainLink` | `index` | `Expr` |
+| `ChainLink` | `call` | `[ArrayElem]` |
 | `ArrayElem` | `expr`, `spread` | `Expr` |
 | `ArrayElem` | `hole` | none |
 | `PropDef` | `init` | `PropName, Expr` |
 | `PropDef` | `spread` | `Expr` |
+| `PropDef` | `method` | `MethodKind, PropName, Function` |
+| `Class` | `mk` | `?Expr, ?Function, [ClassElem]` (heritage, constructor, other elements) |
+| `ClassElem` | `method` | `Bool, MethodKind, PropName, Function` (static, kind, key, function) |
+| `ClassElem` | `field` | `Bool, PropName, ?Expr` (static, key, initializer) |
 | `PropName` | `lit` | `Units` |
 | `PropName` | `computed` | `Expr` |
 | `Pattern` | `ident` | `Name` |
 | `Pattern` | `array` | `[?Pattern], ?Pattern` (elements with holes, rest) |
 | `Pattern` | `object` | `[(PropName, Pattern)], ?Name` (properties, rest identifier) |
 | `Pattern` | `default` | `Pattern, Expr` |
-| `Function` | `mk` | `?Name, [Pattern], ?Pattern, [Stmt], Bool` (name, parameters, rest, body, arrow) |
+| `Function` | `mk` | `?Name, [Pattern], ?Pattern, [Stmt], FunctionKind` (name, parameters, rest, body, kind) |
 | `Stmt` | `expr` | `Expr` |
 | `Stmt` | `decl` | `DeclKind, [(Pattern, ?Expr)]` |
 | `Stmt` | `funDecl` | `Name, Function` |
+| `Stmt` | `classDecl` | `Name, Class` |
 | `Stmt` | `block` | `[Stmt]` |
 | `Stmt` | `empty` | none |
 | `Stmt` | `if` | `Expr, Stmt, ?Stmt` |
@@ -95,6 +108,8 @@ The tables give each constructor's `args` in order. `?T` means `Option T`, `[T]`
 | `BinaryOp` | `add`, `sub`, `mul`, `div`, `rem`, `exp`, `lt`, `gt`, `le`, `ge`, `strictEq`, `strictNe`, `looseEq`, `looseNe`, `bitAnd`, `bitOr`, `bitXor`, `shl`, `sar`, `shr`, `instanceof`, `in` |
 | `LogicalOp` | `and`, `or`, `nullish` |
 | `DeclKind` | `var`, `let`, `const` |
+| `FunctionKind` | `normal`, `arrow`, `method`, `classConstructor` |
+| `MethodKind` | `method`, `get`, `set` |
 
 `JS.Module.ofJson` validates fields, constructor names, arities, scalar types, pairs, code-unit bounds and number encodings. Errors identify the JSON path, for example `$.body[0].args[1].args[3][0]: return: expected 1 arguments, got 0`. It decodes syntax rather than performing JavaScript's static semantics on hand-authored ASTs.
 
@@ -104,7 +119,7 @@ The translator covers every constructor and operator in `JS.Syntax`: literals; c
 
 Exports include named function and variable declarations and local export lists with renaming. `export const {a, b: c} = ...` exports the bound names. The JSON export pair is `[externalName, localName]`.
 
-Classes, accessors, generators, async/await, optional chaining, `arguments`, `eval`, `delete`, regular expressions, imports and re-exports, default exports, `for-in`, logical assignment, destructuring assignment expressions, property targets in `for-of`, BigInt, tagged templates, `super`, `new.target`, JSX, debugger/with statements, decorators, ambient declarations, enums, namespaces and resource-management declarations are rejected. Binding destructuring is supported; `Expr.assign` only has expression targets, and the interpreter accepts names and properties there. Any remaining unknown statement or expression is rejected at its source position.
+Classes, accessors, generators, async/await, optional chaining, `arguments`, `eval`, `delete`, regular expressions, imports and re-exports, default exports, `for-in`, logical assignment, destructuring assignment expressions, property targets in `for-of`, BigInt, tagged templates, `super`, `new.target`, JSX, debugger/with statements, decorators, ambient declarations, enums, namespaces and resource-management declarations are rejected. Binding destructuring is supported; the translator emits names and properties as `Expr.assign` targets, while the semantics also reads array and object literal targets as assignment patterns (see `Expr.assign` in `JS/Syntax.lean`). Object literal methods become `PropDef.method` with a function of kind `method`. Any remaining unknown statement or expression is rejected at its source position.
 
 ## Lean imports and tests
 
@@ -115,7 +130,7 @@ import_js "programs/bool_true.js"
 
 example : bool_true.module.exports = [("main", "main")] := by decide
 example : bool_true.module.body =
-    [.funDecl "main" (.mk (some "main") [] none [.return (some (.bool true))] false)] := rfl
+    [.funDecl "main" (.mk (some "main") [] none [.return (some (.bool true))] .normal)] := rfl
 ```
 
 The path is relative to the Lean source file. The declaration is `<stem>.module` in the current Lean namespace; stems containing punctuation can be referenced with Lean's `«quoted identifiers»`. Frontend, decoding and process errors point to the command's string literal. `JS.ToExpr` instances construct closed constructor applications, so the definition unfolds directly in proofs. The frontend's absolute path is embedded when `JS.Import` is compiled; rebuild the Lean package after moving the checkout.

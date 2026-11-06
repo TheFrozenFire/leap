@@ -7,12 +7,12 @@ open JS.Builtins.Object (toObject lengthOfArrayLike toLength deletePropertyOrThr
 
 abbrev Native := CallFn → Value → List Value → M Value
 
-def getIndex (o i : Nat) : M Value := getProp o (.ofNat i)
+def getIndex (call : CallFn) (o i : Nat) : M Value := getProp call o (.ofNat i)
 def hasIndex (o i : Nat) : M Bool := hasProperty o (.ofNat i)
-def putIndex (o i : Nat) (v : Value) : M Unit := Object.set o (.ofNat i) v
+def putIndex (call : CallFn) (o i : Nat) (v : Value) : M Unit := Object.set call o (.ofNat i) v
 def createIndex (o i : Nat) (v : Value) : M Unit := createDataPropertyOrThrow o (.ofNat i) v
 def deleteIndex (o i : Nat) : M Unit := deletePropertyOrThrow o (.ofNat i)
-def setLength (o len : Nat) : M Unit := Object.set o lengthKey (.number (.ofNat len))
+def setLength (call : CallFn) (o len : Nat) : M Unit := Object.set call o lengthKey (.number (.ofNat len))
 def num (n : Nat) : Value := .number (.ofNat n)
 
 /-- IsArray (§7.2.2), for the object kinds in the subset. -/
@@ -20,10 +20,14 @@ def isArrayValue (v : Value) : M Bool := do
   let .object l := v | return false
   pure <| match (← getObj l).kind with | .array _ => true | _ => false
 
+/-- ArrayCreate (§10.4.2.2) with the given prototype. -/
+def arrayCreateWith (length : Nat) (proto : Loc) : M Loc := do
+  if length > 4294967295 then throwError .range "Invalid array length"
+  allocObj { kind := .array (Array.replicate length none), proto := some proto }
+
 /-- ArrayCreate (§10.4.2.2). -/
 def arrayCreate (length : Nat) : M Loc := do
-  if length > 4294967295 then throwError .range "Invalid array length"
-  allocObj { kind := .array (Array.replicate length none), proto := some (← intrinsics).arrayPrototype }
+  arrayCreateWith length (← intrinsics).arrayPrototype
 
 /-- The intrinsic Array constructor is identified by its builtin identity. -/
 def isArrayConstructor (v : Value) : M Bool := do
@@ -31,9 +35,9 @@ def isArrayConstructor (v : Value) : M Bool := do
   pure <| match (← getObj l).kind with | .builtin "Array" => true | _ => false
 
 /-- ArraySpeciesCreate (§7.3.22), without custom @@species constructors. -/
-def speciesCreate (o len : Nat) : M Loc := do
+def speciesCreate (call : CallFn) (o len : Nat) : M Loc := do
   if ← isArrayValue (.object o) then
-    let c ← getProp o (ofString "constructor")
+    let c ← getProp call o (ofString "constructor")
     unless c == .undefined || (← isArrayConstructor c) do
       unsupported "a non-intrinsic Array species constructor"
   arrayCreate len
@@ -51,12 +55,13 @@ def relativeIndex (call : CallFn) (v : Value) (len : Nat) : M Nat := do
   let n ← integer call v len
   pure (if n < 0 then (Int.ofNat len + n).toNat else n.toNat)
 
-/-- Array (§23.1.1.1), called or constructed with the intrinsic NewTarget. -/
-def constructor : Native := fun _ _ args => do
+/-- Array (§23.1.1.1), creating the array with the given prototype: that of NewTarget
+(GetPrototypeFromConstructor), which is %Array.prototype% when called. -/
+def create (proto : Loc) (call : CallFn) (args : List Value) : M Value := do
   match args with
-  | [] => pure (.object (← arrayCreate 0))
+  | [] => pure (.object (← arrayCreateWith 0 proto))
   | [value] =>
-    let a ← arrayCreate 0
+    let a ← arrayCreateWith 0 proto
     let len ← match value with
       | .number n => do
         let len := n.toUint32Nat
@@ -65,10 +70,10 @@ def constructor : Native := fun _ _ args => do
       | _ => do
         createIndex a 0 value
         pure 1
-    setLength a len
+    setLength call a len
     pure (.object a)
   | _ =>
-    let a ← arrayCreate args.length
+    let a ← arrayCreateWith args.length proto
     for k in [0:args.length] do createIndex a k (arg args k)
     pure (.object a)
 
@@ -81,8 +86,8 @@ def checkConstructor (this : Value) : M Unit := do
   if let .object l := this then
     match (← getObj l).kind with
     | .closure c =>
-      let .mk _ _ _ _ arrow := c.fn
-      unless arrow do unsupported "custom construction in Array.from or Array.of"
+      unless c.kind matches .arrow | .method do
+        unsupported "custom construction in Array.from or Array.of"
     | .builtin name =>
       if ["Object", "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError",
           "String", "Number", "Boolean", "Function"].contains name then
@@ -90,11 +95,11 @@ def checkConstructor (this : Value) : M Unit := do
     | _ => pure ()
 
 /-- Array.of (§23.1.2.3). -/
-def of : Native := fun _ this args => do
+def of : Native := fun call this args => do
   checkConstructor this
   let a ← arrayCreate args.length
   for i in [0:args.length] do createIndex a i (arg args i)
-  setLength a args.length
+  setLength call a args.length
   pure (.object a)
 
 /-- The intrinsic @@iterator inherited from Array.prototype or String.prototype (§23.1.5, §22.1.5). Symbols cannot be overridden in the subset. -/
@@ -139,21 +144,21 @@ partial def fromArray : Native := fun call this args => do
             pure (some (.string str))
         | none => do
           if k ≥ (← lengthOfArrayLike call source) then pure none
-          else pure (some (← getIndex source k))
+          else pure (some (← getIndex call source k))
       let some value := next | break
       let value ← if mapping then callValue call mapper (arg args 2) [value, num k] else pure value
       createIndex a k value
       k := k + 1
-    setLength a k
+    setLength call a k
     pure (.object a)
   else
     let len ← lengthOfArrayLike call source
     let a ← arrayCreate len
     for k in [0:len] do
-      let value ← getIndex source k
+      let value ← getIndex call source k
       let value ← if mapping then callValue call mapper (arg args 2) [value, num k] else pure value
       createIndex a k value
-    setLength a len
+    setLength call a len
     pure (.object a)
 
 /-- Array.prototype.push (§23.1.3.23): Set each argument then Set length. -/
@@ -161,8 +166,8 @@ def push : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
   if len + args.length > 9007199254740991 then throwError .type "Invalid array-like length"
-  for i in [0:args.length] do putIndex o (len + i) (arg args i)
-  setLength o (len + args.length)
+  for i in [0:args.length] do putIndex call o (len + i) (arg args i)
+  setLength call o (len + args.length)
   pure (num (len + args.length))
 
 /-- Array.prototype.pop (§23.1.3.22). -/
@@ -170,11 +175,11 @@ def pop : Native := fun call this _ => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
   if len == 0 then
-    setLength o 0
+    setLength call o 0
     return .undefined
-  let value ← getIndex o (len - 1)
+  let value ← getIndex call o (len - 1)
   deleteIndex o (len - 1)
-  setLength o (len - 1)
+  setLength call o (len - 1)
   pure value
 
 /-- Array.prototype.shift (§23.1.3.27). -/
@@ -182,14 +187,14 @@ def shift : Native := fun call this _ => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
   if len == 0 then
-    setLength o 0
+    setLength call o 0
     return .undefined
-  let first ← getIndex o 0
+  let first ← getIndex call o 0
   for k in [1:len] do
-    if ← hasIndex o k then putIndex o (k - 1) (← getIndex o k)
+    if ← hasIndex o k then putIndex call o (k - 1) (← getIndex call o k)
     else deleteIndex o (k - 1)
   deleteIndex o (len - 1)
-  setLength o (len - 1)
+  setLength call o (len - 1)
   pure first
 
 /-- Array.prototype.unshift (§23.1.3.37), moving existing indices in descending order. -/
@@ -201,10 +206,10 @@ def unshift : Native := fun call this args => do
   if count > 0 then
     for i in [0:len] do
       let k := len - 1 - i
-      if ← hasIndex o k then putIndex o (k + count) (← getIndex o k)
+      if ← hasIndex o k then putIndex call o (k + count) (← getIndex call o k)
       else deleteIndex o (k + count)
-    for i in [0:count] do putIndex o i (arg args i)
-  setLength o (len + count)
+    for i in [0:count] do putIndex call o i (arg args i)
+  setLength call o (len + count)
   pure (num (len + count))
 
 /-- Array.prototype.slice (§23.1.3.28), preserving absent properties. -/
@@ -214,10 +219,10 @@ def slice : Native := fun call this args => do
   let start ← relativeIndex call (arg args 0) len
   let stop ← if arg args 1 == .undefined then pure len else relativeIndex call (arg args 1) len
   let count := stop - start
-  let a ← speciesCreate o count
+  let a ← speciesCreate call o count
   for i in [0:count] do
-    if ← hasIndex o (start + i) then createIndex a i (← getIndex o (start + i))
-  setLength a count
+    if ← hasIndex o (start + i) then createIndex a i (← getIndex call o (start + i))
+  setLength call a count
   pure (.object a)
 
 /-- Computes splice's actualDeleteCount (§23.1.3). -/
@@ -235,28 +240,28 @@ def splice : Native := fun call this args => do
   let items := args.drop 2
   let added := items.length
   if len + added - count > 9007199254740991 then throwError .type "Invalid array-like length"
-  let a ← speciesCreate o count
+  let a ← speciesCreate call o count
   for i in [0:count] do
-    if ← hasIndex o (start + i) then createIndex a i (← getIndex o (start + i))
-  setLength a count
+    if ← hasIndex o (start + i) then createIndex a i (← getIndex call o (start + i))
+  setLength call a count
   if added < count then
     for k in [start:len - count] do
-      if ← hasIndex o (k + count) then putIndex o (k + added) (← getIndex o (k + count))
+      if ← hasIndex o (k + count) then putIndex call o (k + added) (← getIndex call o (k + count))
       else deleteIndex o (k + added)
     for i in [0:count - added] do deleteIndex o (len - 1 - i)
   else if added > count then
     for i in [0:len - count - start] do
       let k := len - count - 1 - i
-      if ← hasIndex o (k + count) then putIndex o (k + added) (← getIndex o (k + count))
+      if ← hasIndex o (k + count) then putIndex call o (k + added) (← getIndex call o (k + count))
       else deleteIndex o (k + added)
-  for i in [0:added] do putIndex o (start + i) (arg items i)
-  setLength o (len - count + added)
+  for i in [0:added] do putIndex call o (start + i) (arg items i)
+  setLength call o (len - count + added)
   pure (.object a)
 
 /-- Array.prototype.concat (§23.1.3.2), with IsConcatSpreadable's intrinsic array behavior. -/
 def concat : Native := fun call this args => do
   let o ← toObject this
-  let a ← speciesCreate o 0
+  let a ← speciesCreate call o 0
   let mut n := 0
   for item in .object o :: args do
     if ← isArrayValue item then
@@ -264,13 +269,13 @@ def concat : Native := fun call this args => do
       let len ← lengthOfArrayLike call source
       if n + len > 9007199254740991 then throwError .type "Invalid array-like length"
       for k in [0:len] do
-        if ← hasIndex source k then createIndex a n (← getIndex source k)
+        if ← hasIndex source k then createIndex a n (← getIndex call source k)
         n := n + 1
     else
       if n ≥ 9007199254740991 then throwError .type "Invalid array-like length"
       createIndex a n item
       n := n + 1
-  setLength a n
+  setLength call a n
   pure (.object a)
 
 /-- Array.prototype.join (§23.1.3.18). Recursive cycles have implementation-defined handling. -/
@@ -281,14 +286,14 @@ def join : Native := fun call this args => do
   let mut result := ofString ""
   for k in [0:len] do
     if k > 0 then result := result ++ sep
-    let value ← getIndex o k
+    let value ← getIndex call o k
     unless value == .undefined || value == .null do result := result ++ (← toJSString call value)
   pure (.string result)
 
 /-- Array.prototype.toString (§23.1.3.36), dynamically looking up join. -/
 def toString : Native := fun call this _ => do
   let o ← toObject this
-  let method ← getProp o (ofString "join")
+  let method ← getProp call o (ofString "join")
   if ← isCallable method then call method (.object o) []
   else Object.toString call (.object o) []
 
@@ -308,7 +313,7 @@ def search (mode : String) : Native := fun call this args => do
   for i in [0:count] do
     let k := if backwards then start - i else start + i
     if mode == "includes" || (← hasIndex o k) then
-      let value ← getIndex o k
+      let value ← getIndex call o k
       let equal := if mode == "includes" then
         match value, arg args 0 with
         | .number a, .number b => Number.sameValueZero a b
@@ -324,18 +329,18 @@ def reverse : Native := fun call this _ => do
   for lower in [0:len / 2] do
     let upper := len - lower - 1
     let lowerExists ← hasIndex o lower
-    let lowerValue ← if lowerExists then getIndex o lower else pure .undefined
+    let lowerValue ← if lowerExists then getIndex call o lower else pure .undefined
     let upperExists ← hasIndex o upper
-    let upperValue ← if upperExists then getIndex o upper else pure .undefined
+    let upperValue ← if upperExists then getIndex call o upper else pure .undefined
     if lowerExists && upperExists then
-      putIndex o lower upperValue
-      putIndex o upper lowerValue
+      putIndex call o lower upperValue
+      putIndex call o upper lowerValue
     else if !lowerExists && upperExists then
-      putIndex o lower upperValue
+      putIndex call o lower upperValue
       deleteIndex o upper
     else if lowerExists && !upperExists then
       deleteIndex o lower
-      putIndex o upper lowerValue
+      putIndex call o upper lowerValue
   pure (.object o)
 
 /-- Array.prototype.fill (§23.1.3.7). -/
@@ -344,7 +349,7 @@ def fill : Native := fun call this args => do
   let len ← lengthOfArrayLike call o
   let start ← relativeIndex call (arg args 1) len
   let stop ← if arg args 2 == .undefined then pure len else relativeIndex call (arg args 2) len
-  for k in [start:stop] do putIndex o k (arg args 0)
+  for k in [start:stop] do putIndex call o k (arg args 0)
   pure (.object o)
 
 /-- Array.prototype.map/filter/forEach/some/every (§23.1.3.21, §23.1.3.8, §23.1.3.15, §23.1.3.29, §23.1.3.6) and FindViaPredicate (§23.1.3.12.1) for find/findIndex/findLast/findLastIndex. The initial length is fixed; HasProperty and Get observe callback mutations at each index. -/
@@ -353,15 +358,15 @@ def iterate (mode : String) : Native := fun call this args => do
   let len ← lengthOfArrayLike call o
   let callback := arg args 0
   unless ← isCallable callback do throwError .type "Callback is not callable"
-  let result ← if mode == "map" then speciesCreate o len
-    else if mode == "filter" then speciesCreate o 0 else pure 0
+  let result ← if mode == "map" then speciesCreate call o len
+    else if mode == "filter" then speciesCreate call o 0 else pure 0
   let finding := ["find", "findIndex", "findLast", "findLastIndex"].contains mode
   let backwards := mode == "findLast" || mode == "findLastIndex"
   let mut target := 0
   for i in [0:len] do
     let k := if backwards then len - 1 - i else i
     if finding || (← hasIndex o k) then
-      let value ← getIndex o k
+      let value ← getIndex call o k
       let mapped ← callValue call callback (arg args 1) [value, num k, .object o]
       let selected := toBoolean mapped
       if mode == "map" then createIndex result k mapped
@@ -390,7 +395,7 @@ def reduce (backwards : Bool) : Native := fun call this args => do
   for i in [0:len] do
     let k := if backwards then len - 1 - i else i
     if ← hasIndex o k then
-      let value ← getIndex o k
+      let value ← getIndex call o k
       if initialized then accumulator ← call callback .undefined [accumulator, value, num k, .object o]
       else
         accumulator := value
@@ -438,10 +443,10 @@ def sort (copy : Bool) : Native := fun call this args => do
   let a ← if copy then arrayCreate len else pure o
   let mut items := []
   for k in [0:len] do
-    if copy || (← hasIndex o k) then items := items ++ [← getIndex o k]
+    if copy || (← hasIndex o k) then items := items ++ [← getIndex call o k]
   let sorted ← mergeSort (compareElements call comparator) items
   for k in [0:sorted.length] do
-    if copy then createIndex a k (arg sorted k) else putIndex a k (arg sorted k)
+    if copy then createIndex a k (arg sorted k) else putIndex call a k (arg sorted k)
   unless copy do
     for k in [sorted.length:len] do deleteIndex o k
   pure (.object a)
@@ -453,7 +458,7 @@ def atIndex : Native := fun call this args => do
   let relative ← integer call (arg args 0) (len + 1)
   let k := if relative < 0 then Int.ofNat len + relative else relative
   if k < 0 || k ≥ Int.ofNat len then return .undefined
-  getIndex o k.toNat
+  getIndex call o k.toNat
 
 /-- FlattenIntoArray (§23.1.3.13.1), with live HasProperty checks and a fixed source length. -/
 partial def flatten (call : CallFn) (target source len start depth : Nat)
@@ -461,7 +466,7 @@ partial def flatten (call : CallFn) (target source len start depth : Nat)
   let mut n := start
   for k in [0:len] do
     if ← hasIndex source k then
-      let value ← getIndex source k
+      let value ← getIndex call source k
       let value ← if mapper == .undefined then pure value
         else callValue call mapper thisArg [value, num k, .object source]
       if (infinite || depth > 0) && (← isArrayValue value) then
@@ -489,7 +494,7 @@ def flat (mapping : Bool) : Native := fun call this args => do
     else if let some r := n.toRat? then depth := r.floor.toNat
   if mapping then
     unless ← isCallable mapper do throwError .type "Callback is not callable"
-  let a ← speciesCreate o 0
+  let a ← speciesCreate call o 0
   let _ ← flatten call a o len 0 depth infinite [o] mapper (arg args 1)
   pure (.object a)
 
@@ -498,7 +503,7 @@ def toReversed : Native := fun call this _ => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
   let a ← arrayCreate len
-  for k in [0:len] do createIndex a k (← getIndex o (len - 1 - k))
+  for k in [0:len] do createIndex a k (← getIndex call o (len - 1 - k))
   pure (.object a)
 
 /-- Array.prototype.toSpliced (§23.1.3.35), omitting reads of deleted indices. -/
@@ -511,10 +516,10 @@ def toSpliced : Native := fun call this args => do
   let newLen := len + items.length - count
   if newLen > 9007199254740991 then throwError .type "Invalid array-like length"
   let a ← arrayCreate newLen
-  for k in [0:start] do createIndex a k (← getIndex o k)
+  for k in [0:start] do createIndex a k (← getIndex call o k)
   for k in [0:items.length] do createIndex a (start + k) (arg items k)
   for k in [start + count:len] do
-    createIndex a (k - count + items.length) (← getIndex o k)
+    createIndex a (k - count + items.length) (← getIndex call o k)
   pure (.object a)
 
 /-- Array.prototype.with (§23.1.3.39), checking range before any indexed Get. -/
@@ -526,7 +531,7 @@ def withValue : Native := fun call this args => do
   if actual < 0 || actual ≥ Int.ofNat len then throwError .range "Invalid index"
   let a ← arrayCreate len
   for k in [0:len] do
-    createIndex a k (← if k == actual.toNat then pure (arg args 1) else getIndex o k)
+    createIndex a k (← if k == actual.toNat then pure (arg args 1) else getIndex call o k)
   pure (.object a)
 
 def methods : List (String × Nat × Native) :=
@@ -547,8 +552,9 @@ def statics : List (String × Nat × Native) :=
   [("isArray", 1, isArray), ("of", 0, of), ("from", 1, fromArray)]
 
 def builtins : List Builtin :=
-  [{ name := "Array", call := constructor,
-     construct := some fun call args _ => constructor call .undefined args }] ++
+  [{ name := "Array", call := fun call _ args => do create (← intrinsics).arrayPrototype call args,
+     construct := some fun call args newTarget => do
+       create (← getPrototypeFromConstructor call newTarget (← intrinsics).arrayPrototype) call args }] ++
   methods.map (fun (name, _, call) => { name := "Array.prototype." ++ name, call }) ++
   statics.map (fun (name, _, call) => { name := "Array." ++ name, call })
 

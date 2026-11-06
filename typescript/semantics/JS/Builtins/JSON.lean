@@ -29,7 +29,7 @@ def quote (s : JSString) : JSString := Id.run do
 
 /-- LengthOfArrayLike (§7.3.18). -/
 def arrayLength (call : CallFn) (l : Loc) : M Nat := do
-  let len ← getProp l lengthKey
+  let len ← getProp call l lengthKey
   let n := (← toNumber call len).toIntegerOrInfinity
   return (String.clamp n 0 9007199254740991).toNat
 
@@ -53,9 +53,9 @@ def join (parts : List JSString) (sep : JSString) : JSString :=
 def serialize : Nat → CallFn → StringifyState → List Loc → JSString → Loc → JSString → M (Option JSString)
   | 0, _, _, _, _, _, _ => throw .outOfFuel
   | fuel+1, call, cfg, stack, indent, holder, key => do
-    let mut value ← getProp holder key
+    let mut value ← getProp call holder key
     if let .object l := value then
-      let method ← getProp l (ofString "toJSON")
+      let method ← getProp call l (ofString "toJSON")
       if ← isCallable method then value ← call method value [.string key]
     if ← isCallable cfg.replacer then value ← call cfg.replacer (.object holder) [.string key, value]
     if let .object l := value then
@@ -102,7 +102,7 @@ def stringify (call : CallFn) (_this : Value) (args : List Value) : M Value := d
         let len ← arrayLength call l
         let mut keys : List JSString := []
         for i in [0:len] do
-          let v ← getProp l (JSString.ofNat i)
+          let v ← getProp call l (JSString.ofNat i)
           let mut eligible := match v with | .number _ | .string _ => true | _ => false
           if let .object p := v then
             eligible := (match (← getObj p).kind with | .stringWrapper _ => true | _ => false) ||
@@ -250,7 +250,7 @@ def deleteProperty (l : Loc) (key : JSString) : M Unit := do
 def internalize : Nat → CallFn → Value → Loc → JSString → M Value
   | 0, _, _, _, _ => throw .outOfFuel
   | fuel+1, call, reviver, holder, key => do
-    let value ← getProp holder key
+    let value ← getProp call holder key
     if let .object l := value then
       let array := match (← getObj l).kind with | .array _ => true | _ => false
       let keys ← if array then pure ((List.range (← arrayLength call l)).map JSString.ofNat)
