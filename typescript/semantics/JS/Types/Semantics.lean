@@ -189,17 +189,19 @@ inductive FieldRead (s : State) (name : PropertyKey) : Obj → Value → Prop
       o.unmodelled.contains name = false → o.proto = some loc → s.obj? loc = some p →
       FieldRead s name p v → FieldRead s name o v
 
-/-- An object agrees with its storage type. Properties a record type does not mention are
-unconstrained; an absent optional property is not unmodelled and is absent throughout the
-prototype chain. Arrays have length below 2^32 and are dense and extensible, with a writable
-length; their elements are writable, enumerable and configurable data properties, and their
-other own properties are canonical numeric keys. -/
+/-- An object agrees with its storage type. A record is an ordinary extensible object inheriting
+from `Object.prototype`; properties its type does not mention are unconstrained, a mutable
+property is writable and not unmodelled, and an absent optional property is not unmodelled and
+is absent throughout the prototype chain. Arrays have length below 2^32 and are dense and
+extensible, with a writable length; their elements are writable, enumerable and configurable
+data properties, and their other own properties are canonical numeric keys. -/
 def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
   | .record fs =>
-    o.kind = .ordinary ∧ o.extensible = true ∧
-    ∀ n m t, (n, m, t) ∈ fs →
+    o.kind = .ordinary ∧ o.extensible = true ∧ o.proto = some s.intrinsics.objectPrototype ∧
+    ∀ n m t, fs.lookup n = some (m, t) →
       match o.props.lookup (.ofString n) with
-      | some (.data v w _ _) => ValueHasType W v t ∧ (m.readonly = false → w = true)
+      | some (.data v w _ _) => ValueHasType W v t ∧
+        (m.readonly = false → w = true ∧ o.unmodelled.contains (.ofString n) = false)
       | some (.accessor ..) => False
       | none => m.optional = true ∧ o.unmodelled.contains (.ofString n) = false ∧
         PrototypeLacks s (.ofString n) o.proto

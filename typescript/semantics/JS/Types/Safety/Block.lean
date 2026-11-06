@@ -165,8 +165,8 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
     | step ho hown hu _ ih => exact .step ho hown hu ih
   cases d with
   | record fs =>
-    refine ⟨h.1, h.2.1, fun n m t hm => ?_⟩
-    have := h.2.2 n m t hm
+    refine ⟨h.1, h.2.1, h.2.2.1, fun n m t hm => ?_⟩
+    have := h.2.2.2 n m t hm
     revert this
     split
     · exact fun h => ⟨ValueHasType.mono hw _ h.1, h.2⟩

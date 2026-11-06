@@ -28,6 +28,8 @@ def Expr.inFragment : Expr → Bool
   | .binary _ a b | .logical _ a b | .seq a b | .index a b => a.inFragment && b.inFragment
   | .cond a b c => a.inFragment && b.inFragment && c.inFragment
   | .assign _ (.ident _) v => v.inFragment && v.unnamed
+  | .assign none (.member o _) v => o.inFragment && v.inFragment
+  | .assign none (.index o k) v => o.inFragment && k.inFragment && v.inFragment
   | .update _ _ (.ident _) => true
   | .function (.mk none ps r b k) => Function.inFragment (.mk none ps r b k)
   | .call (.ident _) args => ArrayElem.exprsInFragment args

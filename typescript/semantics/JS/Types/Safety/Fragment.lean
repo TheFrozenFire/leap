@@ -1,11 +1,11 @@
-import JS.Types.Safety.Index
+import JS.Types.Safety.PlaceAssign
 
 /-!
 # Expressions of the fragment
 
 Literals, variables, `this`, the operators and tests, conditionals and logical operators, property
-reads, index reads, assignments and updates of variables, anonymous function literals, calls of variables, and
-method calls, and array literals of expressions.
+and index reads, assignments of variables, properties and elements, updates of variables,
+anonymous function literals, calls of variables, method calls, and array literals of expressions.
 The safety of an expression at one more fuel follows from that of expressions with each fuel up
 to it and from that of calls with as much fuel.
 -/
@@ -148,6 +148,28 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
         have ihk' : ExprSafe FragmentExpr k := ih k (Nat.le_succ k)
         simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
         exact safe_assign_var ihk' hx hmut hfo.1 hfo.2 hdv hsub hc ht
+    | member o name =>
+      cases hpl with
+      | prop hdo hw _ =>
+        cases k with
+        | zero =>
+          simp only [evalExpr, Expr.isPattern, Bool.false_eq_true, ↓reduceIte, evalRef]
+          rw [run_bind, run_throw]; trivial
+        | succ j =>
+          simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+          exact safe_assign_prop (ih j (by omega)) (ih (j + 1) (by omega)) hfo.1 hfo.2 hdo hw hdv hsub hc ht
+    | index o key =>
+      cases k with
+      | zero =>
+        simp only [evalExpr, Expr.isPattern, Bool.false_eq_true, ↓reduceIte, evalRef]
+        rw [run_bind, run_throw]; trivial
+      | succ j =>
+        simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+        cases hpl with
+        | elem hI _ hτ _ hb => exact safe_assign_elem (ih (j + 1) (by omega)) hfo.2 hI hτ hb hdv hsub hc ht
+        | tupleElem hdo hl hi hts =>
+          exact safe_assign_tuple (ih j (by omega)) (ih (j + 1) (by omega)) hfo.1.1 hfo.2 hdo hl hi hts hdv
+            hsub hc ht
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case assignOp =>
     intro Γ Φ target pl r w Φ₁ v s t f op τ hpl hdv hop hsub _ _ _ Φ₀ σ W st env hΦ hfo hc ht

@@ -108,8 +108,8 @@ theorem Grows.closureHasType {W : StoreTy} {c : Closure} {F : Ty} (h : ClosureHa
 theorem Grows.objOK {W : StoreTy} {o : Obj} {d : ObjTy} (h : ObjOK W s o d) : ObjOK W s' o d := by
   cases d with
   | record fs =>
-    refine ⟨h.1, h.2.1, fun n m t hm => ?_⟩
-    have := h.2.2 n m t hm
+    refine ⟨h.1, h.2.1, (by rw [hg.intrinsics]; exact h.2.2.1), fun n m t hm => ?_⟩
+    have := h.2.2.2 n m t hm
     revert this
     split
     · exact id

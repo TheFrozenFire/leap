@@ -150,10 +150,10 @@ theorem ValueHasType.array_length_finds {W : StoreTy} {s : State} {σ : List (St
 absent along the whole chain. -/
 theorem ObjOK.record_finds {W : StoreTy} {s : State} {l : Loc} {o : Obj} {ds : List Field}
     (ho : s.obj? l = some o) (hok : ObjOK W s o (.record ds)) {name : String} {k : FieldMode}
-    {u : Ty} (hm : (name, k, u) ∈ ds) :
+    {u : Ty} (hm : ds.lookup name = some (k, u)) :
     ∃ r, FindsProp s (PropertyKey.ofString name) l r ∧
       (r = none ∨ ∃ v w e c, r = some (.data v w e c)) := by
-  have hfield := hok.2.2 name k u hm
+  have hfield := hok.2.2.2 name k u hm
   have hown : o.ownProperty? (PropertyKey.ofString name) = o.props.lookup (PropertyKey.ofString name) := by
     simp [Obj.ownProperty?, hok.1]
   revert hfield
@@ -187,13 +187,13 @@ theorem ValueHasType.record_finds {W : StoreTy} {s : State} {σ : List (String �
     cases d with
     | record ds =>
       simp only [ObjTy.view, sub, Bool.or_eq_true, beq_iff_eq] at hview
-      have hmem : ∃ k u, (name, k, u) ∈ ds := by
+      have hmem : ∃ k u, ds.lookup name = some (k, u) := by
         rcases hview with heq | hview
         · rw [heq]
-          exact ⟨mode, ft.subst σ, lookup_mem (by rw [hfs']; rfl)⟩
+          exact ⟨mode, ft.subst σ, by rw [hfs']; rfl⟩
         · have := (fieldsSub_iff ds _).mp hview name mode (ft.subst σ) (lookup_mem (by rw [hfs']; rfl))
           obtain ⟨k, u, hl, _⟩ := (fieldSub_iff ds name mode _).mp this
-          exact ⟨k, u, lookup_mem hl⟩
+          exact ⟨k, u, hl⟩
       obtain ⟨k, u, hm⟩ := hmem
       obtain ⟨r, hr, hr'⟩ := hok.record_finds ho hm
       exact ⟨loc, o, r, rfl, ho, hr, hr'⟩

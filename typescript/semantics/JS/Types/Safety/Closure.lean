@@ -56,8 +56,8 @@ theorem ObjOK.withObj {o : Obj} {d d' : ObjTy} {l : Loc} (hl : W.objs l = none) 
   have hw := StoreTy.withObj_ext (d := d') hl
   cases d with
   | record fs =>
-    refine ⟨h.1, h.2.1, fun n m t hm => ?_⟩
-    have := h.2.2 n m t hm
+    refine ⟨h.1, h.2.1, h.2.2.1, fun n m t hm => ?_⟩
+    have := h.2.2.2 n m t hm
     split at this
     · exact ⟨ValueHasType.mono hw _ this.1, this.2⟩
     · exact this
