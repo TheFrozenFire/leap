@@ -216,52 +216,55 @@ theorem run_iterNext_end (h : ArrayVals s l vals) :
   obtain ⟨o, ho, hk, _⟩ := h
   simp [iterNext, run_bind, run_getObj ho, hk]
 
-private theorem extract_push (vals : Array Value) {i : Nat} (hi : i < vals.size) :
-    (vals.extract 0 i).push vals[i] = vals.extract 0 (i + 1) :=
-  Array.push_extract_getElem hi
-
-/-- The loop of `iterRest` over an array iterator collects the remaining elements. -/
-theorem run_forIn_iterRest
+/-- The loop of `iterRest` over an array iterator from `i₀` collects the remaining elements. -/
+theorem run_forIn_iterRest {i₀ : Nat}
     (body : Nat → Option (List Value) × (IterState × Array Value) →
       M (ForInStep (Option (List Value) × (IterState × Array Value))))
-    (hyield : ∀ y i, i < vals.size → run (body y (none, (.array l i, vals.extract 0 i))) s =
-      (.ok (.yield (none, (.array l (i + 1), (vals.extract 0 i).push vals[i]!))), s))
-    (hdone : ∀ y, run (body y (none, (.array l vals.size, vals))) s =
-      (.ok (.done (some vals.toList, (.array l vals.size, vals))), s)) :
-    ∀ (ys : List Nat) i, i ≤ vals.size → vals.size - i < ys.length →
-      run (forIn ys (none, (.array l i, vals.extract 0 i)) body) s =
-        (.ok (some vals.toList, (.array l vals.size, vals)), s) := by
+    (hyield : ∀ y i, i < vals.size → run (body y (none, (.array l i, vals.extract i₀ i))) s =
+      (.ok (.yield (none, (.array l (i + 1), (vals.extract i₀ i).push vals[i]!))), s))
+    (hdone : ∀ y, run (body y (none, (.array l vals.size, vals.extract i₀ vals.size))) s =
+      (.ok (.done (some (vals.extract i₀ vals.size).toList,
+        (.array l vals.size, vals.extract i₀ vals.size))), s)) :
+    ∀ (ys : List Nat) i, i₀ ≤ i → i ≤ vals.size → vals.size - i < ys.length →
+      run (forIn ys (none, (.array l i, vals.extract i₀ i)) body) s =
+        (.ok (some (vals.extract i₀ vals.size).toList,
+          (.array l vals.size, vals.extract i₀ vals.size)), s) := by
   intro ys
   induction ys with
-  | nil => intro i _ h; simp at h
+  | nil => intro i _ _ h; simp at h
   | cons y ys ih =>
-    intro i hi hlen
+    intro i h0 hi hlen
     rw [List.forIn_cons, run_bind]
     by_cases hlt : i < vals.size
     · rw [hyield y i hlt]
       dsimp only
-      rw [show vals[i]! = vals[i] by simp [hlt], extract_push vals hlt]
-      exact ih (i + 1) hlt (by simp at hlen; omega)
+      rw [show vals[i]! = vals[i] by simp [hlt], Array.push_extract_getElem hlt,
+        Nat.min_eq_left h0]
+      exact ih (i + 1) (by omega) hlt (by simp at hlen; omega)
     · have : i = vals.size := by omega
       subst this
-      rw [Array.extract_size, hdone y]
+      rw [hdone y]
       rfl
 
-theorem run_iterRest (h : ArrayVals s l vals) :
-    run (iterRest call (.array l 0)) s = (.ok vals.toList, s) := by
+theorem run_iterRest_from {i₀ : Nat} (h : ArrayVals s l vals) (hi : i₀ ≤ vals.size) :
+    run (iterRest call (.array l i₀)) s = (.ok (vals.extract i₀ vals.size).toList, s) := by
   obtain ⟨o, ho, hk, hs⟩ := h
   have hav : ArrayVals s l vals := ⟨o, ho, hk, hs⟩
   rw [iterRest]
   simp only [run_bind, run_getObj ho, hk, run_pure, Array.size_map]
   simp only [Std.Legacy.Range.forIn_eq_forIn_range']
-  rw [show (#[] : Array Value) = vals.extract 0 0 by simp]
-  rw [run_forIn_iterRest (vals := vals) (l := l) (s := s) _ ?hy ?hd _ 0 (Nat.zero_le _)
-    (by simp [Std.Legacy.Range.size])]
+  rw [show (#[] : Array Value) = vals.extract i₀ i₀ by simp; omega]
+  rw [run_forIn_iterRest (vals := vals) (l := l) (s := s) (i₀ := i₀) _ ?hy ?hd _ i₀ (Nat.le_refl _)
+    hi (by simp [Std.Legacy.Range.size]; omega)]
   · rfl
   · intro y i hi
     simp [run_bind, run_iterNext_lt (call := call) hav hi, hi]
   · intro y
     simp [run_bind, run_iterNext_end (call := call) hav]
+
+theorem run_iterRest (h : ArrayVals s l vals) :
+    run (iterRest call (.array l 0)) s = (.ok vals.toList, s) := by
+  rw [run_iterRest_from h (Nat.zero_le _)]; simp
 
 end iteration
 
@@ -397,9 +400,7 @@ theorem evalExpr_update_ident {s : State} {env : EnvLoc} {Q : Post Value} {x : S
     (hl : lookupBinding s env x = some (l, b)) (hr : s.env? l = some r)
     (hv : b.value = some (.number n)) (hm : b.mutable)
     (hq : let n' := if increment then Number.add n (.ofNat 1) else Number.sub n (.ofNat 1)
-      Q.ok (.number (if pre then n' else n))
-        { s with envs := s.envs.set! l (({ r with vars := (updateVars r.vars x
-          ({ b with value := some (.number n') } : Binding)) } : EnvRec)) }) :
+      Q.ok (.number (if pre then n' else n)) (writeBinding s l r x { b with value := some (.number n') })) :
     Total (evalExpr · env (.update increment pre (.ident x))) Q s := by
   apply Total.of_succ; apply Total.of_succ
   conv => enter [1, k]; simp only [evalExpr, evalRef, getRef, putRef, bind_assoc, pure_bind]

@@ -39,6 +39,26 @@ def updateVars (vars : List (String × Binding)) (x : String) (b : Binding) :
     List (String × Binding) :=
   vars.map fun (y, b') => if y = x then (y, b) else (y, b')
 
+/-- The state in which the binding `x` of the record `r` at `l` is `b`. -/
+def writeBinding (s : State) (l : EnvLoc) (r : EnvRec) (x : String) (b : Binding) : State :=
+  { s with envs := s.envs.set! l { r with vars := updateVars r.vars x b } }
+
+@[simp] theorem writeBinding_objs {s : State} {l r x b} : (writeBinding s l r x b).objs = s.objs := rfl
+@[simp] theorem writeBinding_intrinsics {s : State} {l r x b} :
+    (writeBinding s l r x b).intrinsics = s.intrinsics := rfl
+@[simp] theorem writeBinding_globalEnv {s : State} {l r x b} :
+    (writeBinding s l r x b).globalEnv = s.globalEnv := rfl
+@[simp] theorem writeBinding_obj? {s : State} {l r x b} {l' : Loc} :
+    (writeBinding s l r x b).obj? l' = s.obj? l' := rfl
+@[simp] theorem writeBinding_envs_size {s : State} {l r x b} :
+    (writeBinding s l r x b).envs.size = s.envs.size := by simp [writeBinding]
+
+theorem writeBinding_env? {s : State} {l r x b} {e : EnvLoc} :
+    (writeBinding s l r x b).env? e =
+      if l = e then (if l < s.envs.size then some { r with vars := updateVars r.vars x b } else none)
+      else s.env? e := by
+  rw [writeBinding, env?_setEnv]
+
 /-! ## Loops that walk a chain -/
 
 /-- A `for` loop whose body either finishes with a result or moves to a smaller position, without
@@ -179,15 +199,13 @@ theorem run_getBinding_of_lookupVar {v : Value} (h : lookupVar s env x = some v)
   exact run_getBinding h hv
 
 theorem run_updateBinding {r : EnvRec} (he : s.env? l = some r) :
-    run (updateBinding l x b) s =
-      (.ok ⟨⟩, { s with envs := s.envs.set! l { r with vars := updateVars r.vars x b } }) := by
-  simp [updateBinding, run_bind, run_getEnv he, setEnv, updateVars]
+    run (updateBinding l x b) s = (.ok ⟨⟩, writeBinding s l r x b) := by
+  simp [updateBinding, run_bind, run_getEnv he, setEnv, updateVars, writeBinding]
 
 /-- SetMutableBinding of an initialized mutable binding writes the record that binds it. -/
 theorem run_setBinding {r : EnvRec} {v : Value} (h : lookupBinding s env x = some (l, b))
     (hr : s.env? l = some r) (hinit : b.value.isSome) (hmut : b.mutable) :
-    run (setBinding env x v) s = (.ok ⟨⟩,
-      { s with envs := s.envs.set! l { r with vars := updateVars r.vars x { b with value := some v } } }) := by
+    run (setBinding env x v) s = (.ok ⟨⟩, writeBinding s l r x { b with value := some v }) := by
   obtain ⟨r', hr', hb⟩ := lookupBinding_record h
   rw [hr] at hr'; cases hr'
   have hn : b.value ≠ none := by cases hv : b.value <;> simp_all
@@ -195,8 +213,7 @@ theorem run_setBinding {r : EnvRec} {v : Value} (h : lookupBinding s env x = som
 
 theorem run_initializeBinding {r : EnvRec} {v : Value} (he : s.env? env = some r)
     (hb : r.vars.lookup x = some b) :
-    run (initializeBinding env x v) s = (.ok ⟨⟩,
-      { s with envs := s.envs.set! env { r with vars := updateVars r.vars x { b with value := some v } } }) := by
+    run (initializeBinding env x v) s = (.ok ⟨⟩, writeBinding s env r x { b with value := some v }) := by
   simp [initializeBinding, run_bind, run_getEnv he, hb, run_updateBinding he]
 
 theorem run_declare {r : EnvRec} {m : Bool} {v : Option Value} (he : s.env? env = some r)
