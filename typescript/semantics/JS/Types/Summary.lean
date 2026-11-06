@@ -69,6 +69,7 @@ def ArrayElem.summaries : List ArrayElem → Summary
 def PropDef.summaries : List PropDef → Summary
   | [] => {}
   | .init k v :: ps => k.summary ++ v.summary ++ PropDef.summaries ps
+  | .method _ k f :: ps => k.summary ++ f.summary.closure ++ PropDef.summaries ps
   | .spread e :: ps => e.summary ++ PropDef.summaries ps
 
 def PropName.summary : PropName → Summary

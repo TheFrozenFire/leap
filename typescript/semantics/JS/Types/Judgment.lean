@@ -22,17 +22,32 @@ namespace JS.Types
 
 open JSString (ofString)
 
+def _root_.JS.Function.kind : Function → FunctionKind
+  | .mk _ _ _ _ k => k
+
 /-- The facts after an expression whose value is not tested. -/
 abbrev Fl.val (t f : Fl) : Fl := Fl.join t f
 
 /-- A named function expression binds its own name in its body. -/
 def Ctx.withSelf (Γ : Ctx) (f : Function) (F : Ty) : Ctx :=
   match f with
-  | .mk (some x) _ _ _ false => { Γ with vars := (x, ⟨F, false⟩) :: Γ.vars }
+  | .mk (some x) _ _ _ .normal => { Γ with vars := (x, ⟨F, false⟩) :: Γ.vars }
   | _ => Γ
 
+/-- The context of a function body: its parameters, type parameters, receiver and result
+types, and the variables closures created in it assign. -/
+def Ctx.enter (Γ : Ctx) (pdecls : List (String × VarTy)) (tps : List String) (recv res : Ty)
+    (closureWritten : List String) : Ctx where
+  vars := pdecls ++ Γ.vars
+  tvars := tps ++ Γ.tvars
+  this := recv
+  ret := res
+  locals := pdecls.map (·.1)
+  closureWritten := closureWritten
+  jumps := []
+
 def selfName : Function → List String
-  | .mk (some x) _ _ _ false => [x]
+  | .mk (some x) _ _ _ .normal => [x]
   | _ => []
 
 /-- The facts that enter a function body from outside: none, all bindings in scope being
@@ -124,7 +139,7 @@ inductive HasType : Ctx → Fl → Expr → Ty → Fl → Fl → Prop
       HasType Γ (some Φ) (.array elems) (.tuple ts false) Φ' Φ'
   | object : HasProps Γ (some Φ) props present Φ' → storageOK present fs = true →
       Γ.wf (.object fs) = true → HasType Γ (some Φ) (.object props) (.object fs) Φ' Φ'
-  | function : Γ.fresh (selfName f) = true → Γ.wf F = true → HasFunction (Γ.withSelf f F) f F →
+  | function : f.kind = .normal ∨ f.kind = .arrow → Γ.fresh (selfName f) = true → Γ.wf F = true → HasFunction (Γ.withSelf f F) f F →
       HasType Γ (some Φ) (.function f) F (some (Φ.capture f.summary.closure.inner))
         (some (Φ.capture f.summary.closure.inner))
   | numeric : op = .neg ∨ op = .plus ∨ op = .bitNot → HasType Γ (some Φ) e τ t f →
@@ -233,6 +248,11 @@ inductive HasProps : Ctx → Fl → List PropDef → List (String × Ty) → Fl 
   | nil : HasProps Γ Φ [] [] Φ
   | init : keyName k = some n → k ≠ ofString "__proto__" → HasType Γ Φ v s t f →
       HasProps Γ (Fl.val t f) ps present Φ' → HasProps Γ Φ (.init (.lit k) v :: ps) ((n, s) :: present) Φ'
+  /-- A method: a function value of kind `method`, whose receiver type is declared. -/
+  | method : keyName k = some n → k ≠ ofString "__proto__" → Γ.wf F = true →
+      (∀ Φ₀, Φ = some Φ₀ → HasFunction Γ g F) →
+      HasProps Γ (Φ.map (·.capture g.summary.closure.inner)) ps present Φ' →
+      HasProps Γ Φ (.method .method (.lit k) g :: ps) ((n, F) :: present) Φ'
 
 /-- Arguments for parameters `ps` and an optional rest element type. A missing argument is
 `undefined`; arguments beyond the parameters go to the rest parameter, or are evaluated and
@@ -308,20 +328,17 @@ its body typed in a context where every binding in scope is initialized; a body 
 normally returns `undefined`. -/
 inductive HasFunction : Ctx → Function → Ty → Prop
   | mk : params.length = ps.length → restPat.isSome = rest.isSome →
-      tps.all (!Γ.tvars.contains ·) = true →
+      kind ≠ .classConstructor → tps.all (!Γ.tvars.contains ·) = true →
       pdecls.map (·.1) = Pattern.listNames params ++ Pattern.restNames restPat →
       pdecls.all (·.2.mutable) = true → Γ.fresh (pdecls.map (·.1)) = true →
       pdecls.all (Γ'.wf ·.2.ty) = true →
-      Γ' = { Γ with vars := pdecls ++ Γ.vars, tvars := tps ++ Γ.tvars,
-                    this := if arrow then Γ.this else recv, ret := res,
-                    locals := pdecls.map (·.1),
-                    closureWritten := (Function.mk name params restPat body arrow).summary.innerAssigned,
-                    jumps := [] } →
+      Γ' = Γ.enter pdecls tps (if kind = .arrow then Γ.this else recv) res
+        (Function.mk name params restPat body kind).summary.innerAssigned →
       BindsParams Γ' (some (entryFlow (pdecls.map (·.1)))) params ps Φp →
       BindsRest Γ' Φp restPat rest Φr →
       HasScope Γ' Φr body Φend →
       (Φend.isSome → sub .undefined res = true) →
-      HasFunction Γ (.mk name params restPat body arrow) (.fn tps recv ps rest res)
+      HasFunction Γ (.mk name params restPat body kind) (.fn tps recv ps rest res)
 
 /-- A statement list in a new scope: its `let`, `const` and function declarations get types,
 the functions are typed, and the declarations are in their temporal dead zone until reached. -/
