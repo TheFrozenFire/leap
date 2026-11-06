@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,4 +80,27 @@ test('pipeline classification, realm isolation, and mismatch-preserving reductio
     await worker.terminate();
     rmSync(temp, { recursive: true, force: true });
   }
+});
+
+
+test('campaign resumes missing indices without duplicating completed outcomes', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'leap-fuzz-test-'));
+  const output = join(temp, 'run');
+  function run() {
+    const result = spawnSync(process.execPath, [join(here, 'run.mjs'), '20261106', '3', '1', output], { encoding: 'utf8', timeout: 120000 });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  try {
+    run();
+    const log = join(output, 'programs.jsonl');
+    const records = readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+    assert.equal(records.length, 3);
+    writeFileSync(log, records.filter(r => r.index !== 1).map(r => JSON.stringify(r) + '\n').join(''));
+    run();
+    const resumed = readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(resumed.map(r => r.index).sort(), [0, 1, 2]);
+    assert.equal(JSON.parse(readFileSync(join(output, 'metadata.json'), 'utf8')).executions.length, 2);
+    const summary = JSON.parse(readFileSync(join(output, 'summary.json'), 'utf8'));
+    assert.equal(Object.values(summary.counts).reduce((a, b) => a + b, 0), 3);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
 });

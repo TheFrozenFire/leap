@@ -20,23 +20,23 @@ const throwScript = new Script('"throw:" + serialize(__fuzzThrown)');
 /** Each SourceTextModule and serializer share a fresh realm, including Error and Symbol intrinsics. */
 async function nodeOutcome(source) {
   const context = createContext();
-  serializeScript.runInContext(context, { timeout: 5000 });
+  serializeScript.runInContext(context, { timeout: 60000 });
   try {
     const module = new SourceTextModule(source, { context });
     await module.link(() => { throw new Error('frontend accepted an import'); });
-    await module.evaluate({ timeout: 5000 });
+    await module.evaluate({ timeout: 60000 });
     context.__fuzzMain = module.namespace.main;
-    return callScript.runInContext(context, { timeout: 5000 });
+    return callScript.runInContext(context, { timeout: 60000 });
   } catch (value) {
     if (value?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw value;
     context.__fuzzThrown = value;
-    return throwScript.runInContext(context, { timeout: 5000 });
+    return throwScript.runInContext(context, { timeout: 60000 });
   }
 }
 
 // The Lean process calls the same runExport and Outcome.serialize definitions as jsrun.
 const lean = spawn('lake', ['env', 'lean', '--run', 'test/fuzz/Batch.lean'], { cwd: resolve(here, '../..'), stdio: ['pipe', 'pipe', 'pipe'] });
-let pending, stderr = '', stopping = false;
+let pending, failure, stderr = '', stopping = false;
 const ready = new Promise((resolve, reject) => { pending = { resolve, reject }; });
 const lines = createInterface({ input: lean.stdout });
 lean.stderr.setEncoding('utf8').on('data', text => { stderr += text; });
@@ -48,12 +48,13 @@ lines.on('line', line => {
     value.error ? waiter.reject(new Error(value.error)) : waiter.resolve(value);
   } catch (error) { waiter?.reject(error); }
 });
-lean.on('error', error => pending?.reject(error));
-lean.on('exit', code => { if (!stopping) pending?.reject(new Error(`Lean exited ${code}: ${stderr}`)); });
+lean.on('error', error => { failure = error; pending?.reject(error); });
+lean.on('exit', code => { if (!stopping) { failure = new Error(`Lean exited ${code}: ${stderr}`); pending?.reject(failure); } });
 async function leanOutcome(module) {
   await ready;
+  if (failure) throw failure;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { lean.kill('SIGKILL'); reject(new Error('Lean evaluator exceeded five seconds')); }, 5000);
+    const timer = setTimeout(() => { lean.kill('SIGKILL'); reject(new Error('Lean evaluator exceeded sixty seconds')); }, 60000);
     pending = { resolve(value) { clearTimeout(timer); resolve(value.result); }, reject(error) { clearTimeout(timer); reject(error); } };
     lean.stdin.write(JSON.stringify(module) + '\n');
   });
@@ -92,6 +93,6 @@ parentPort.on('message', async task => {
       parentPort.postMessage({ ...task, ...reduced });
     } else if (task.kind === 'evaluate') parentPort.postMessage(await evaluate(task.source));
     else throw new Error(`unknown task ${task.kind}`);
-    if (cache.size > 50000) cache.clear();
-  } catch (error) { parentPort.postMessage({ error: error.stack }); }
+    if (cache.size > 600000) cache.clear();
+  } catch (error) { parentPort.postMessage({ error: `${JSON.stringify({ kind: task.kind, seed: task.seed, index: task.index })}\n${error.stack}` }); }
 });

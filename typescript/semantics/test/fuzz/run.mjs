@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads';
-import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,8 +15,8 @@ if (process.argv.length !== 6 || !/^\d+$/.test(seedText) || !/^\d+$/.test(countT
 }
 const seed = Number(seedText), count = Number(countText), jobs = Number(jobsText), output = resolve(outputText);
 if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff || !Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(jobs) || jobs < 1 || jobs > availableParallelism()) throw new Error('invalid seed, count, or jobs');
-mkdirSync(output, { recursive: false });
-mkdirSync(join(output, 'mismatches'));
+const resuming = existsSync(output);
+if (!resuming) { mkdirSync(output); mkdirSync(join(output, 'mismatches')); }
 const temp = mkdtempSync(join(tmpdir(), 'leap-fuzz-'));
 const workers = [];
 let interrupted = false;
@@ -27,31 +27,56 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
 const counts = { pass: 0, mismatch: 0, unsupported: 0, 'out-of-fuel': 0, 'frontend-rejected': 0 };
 const reasons = {}, byFamily = Object.fromEntries(families.map(f => [f, { ...counts }]));
 const started = Date.now();
-const metadata = {
-  seed, count, jobs, fuel: 100000, subprocessTimeoutMs: 5000, node: process.version,
+const execution = {
+  seed, count, jobs, fuel: 100000, evaluatorTimeoutMs: 60000, node: process.version,
   commit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: here, encoding: 'utf8' }).trim(),
   lean: readFileSync(resolve(here, '../../lean-toolchain'), 'utf8').trim(),
   families,
   sources: Object.fromEntries(['generate.mjs', 'minimize.mjs', 'worker.mjs', 'run.mjs', 'Batch.lean'].map(name => [name, createHash('sha256').update(readFileSync(join(here, name))).digest('hex')])),
 };
+const metadata = resuming ? JSON.parse(readFileSync(join(output, 'metadata.json'), 'utf8')) : { ...execution };
+for (const key of ['seed', 'count', 'node', 'lean', 'fuel']) {
+  if (metadata[key] !== execution[key]) throw new Error(`resume changes ${key}`);
+}
+for (const key of ['generate.mjs', 'minimize.mjs', 'Batch.lean']) {
+  if (metadata.sources[key] !== execution.sources[key]) throw new Error(`resume changes ${key}`);
+}
+if (resuming && execFileSync('git', ['diff', metadata.commit, '--', 'JS', 'JSRun.lean', 'lean-toolchain'], { cwd: resolve(here, '../..'), encoding: 'utf8' }).trim()) throw new Error('resume changes the semantics');
+metadata.executions ??= resuming ? [{ sources: metadata.sources, evaluatorTimeoutMs: metadata.subprocessTimeoutMs, commit: metadata.commit, node: metadata.node, lean: metadata.lean }] : [];
+metadata.executions.push(execution);
 writeFileSync(join(output, 'metadata.json'), JSON.stringify(metadata, null, 2) + '\n');
 const log = join(output, 'programs.jsonl');
-let completed = 0, nextIndex = 0;
+const records = resuming ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
+const done = new Set();
 const mismatches = [];
+for (const record of records) {
+  if (record.seed !== seed || record.index < 0 || record.index >= count || done.has(record.index)) throw new Error('invalid resume record');
+  done.add(record.index); counts[record.category]++; byFamily[record.family][record.category]++;
+  if (record.reason) reasons[record.reason] = (reasons[record.reason] ?? 0) + 1;
+  if (record.category === 'mismatch') mismatches.push({ ...record, source: readFileSync(join(output, 'mismatches', String(record.index).padStart(6, '0') + '.js'), 'utf8') });
+}
+let completed = records.length, nextIndex = 0;
+if (resuming) console.log(`resuming ${completed}/${count}`);
 function saveSummary() {
   writeFileSync(join(output, 'summary.json'), JSON.stringify({ ...metadata, counts, reasons, byFamily, elapsedSeconds: (Date.now() - started) / 1000 }, null, 2) + '\n');
 }
 function request(worker, task) {
   return new Promise((resolve, reject) => {
-    const message = result => { worker.off('error', error); result.error ? reject(new Error(result.error)) : resolve(result); };
-    const error = err => { worker.off('message', message); reject(err); };
-    worker.once('message', message); worker.once('error', error); worker.postMessage(task);
+    function cleanup() { worker.off('message', message); worker.off('error', error); worker.off('exit', exited); }
+    function message(result) { cleanup(); result.error ? reject(new Error(result.error)) : resolve(result); }
+    function error(err) { cleanup(); reject(err); }
+    function exited(code) { cleanup(); reject(new Error(`worker exited ${code}`)); }
+    worker.once('message', message); worker.once('error', error); worker.once('exit', exited);
+    if (worker.threadId === -1) { exited(-1); return; }
+    worker.postMessage(task);
   });
 }
+
 try {
   for (let id = 0; id < jobs; id++) workers.push(new Worker(new URL('./worker.mjs', import.meta.url), { execArgv: ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], workerData: { id, temp } }));
   await Promise.all(workers.map(async worker => {
     for (;;) {
+      while (done.has(nextIndex)) nextIndex++;
       const index = nextIndex++;
       if (index >= count) return;
       const result = await request(worker, { kind: 'generate', seed, index });
@@ -79,6 +104,8 @@ try {
       const index = nextMismatch++;
       if (index >= mismatches.length) return;
       const program = mismatches[index];
+      const existingName = String(program.index).padStart(6, '0');
+      if (existsSync(join(output, 'mismatches', `${existingName}.min.js`)) && existsSync(join(output, 'mismatches', `${existingName}.min.json`))) { minimized++; continue; }
       const result = await request(worker, { kind: 'minimize', ...program });
       if (interrupted) return;
       const key = createHash('sha256').update(result.source).digest('hex').slice(0, 16);
