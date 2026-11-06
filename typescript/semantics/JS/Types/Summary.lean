@@ -51,56 +51,68 @@ def Expr.summary : Expr → Summary
   | .member o _ => o.summary
   | .call f args | .new f args => f.summary ++ ArrayElem.summaries args ++ { calls := true }
   | _ => {}
+termination_by e => 2 * sizeOf e
 
 /-- The summary of an assignment target: an assigned name, or a property reference. -/
 def Expr.targetSummary : Expr → Summary
   | .ident x => { reads := [x], assigned := [x] }
   | e => e.summary
+termination_by e => 2 * sizeOf e + 1
 
 def Expr.summaries : List Expr → Summary
   | [] => {}
   | e :: es => e.summary ++ Expr.summaries es
+termination_by x => 2 * sizeOf x
 
 def ArrayElem.summaries : List ArrayElem → Summary
   | [] => {}
   | .expr e :: es | .spread e :: es => e.summary ++ ArrayElem.summaries es
   | .hole :: es => ArrayElem.summaries es
+termination_by x => 2 * sizeOf x
 
 def PropDef.summaries : List PropDef → Summary
   | [] => {}
   | .init k v :: ps => k.summary ++ v.summary ++ PropDef.summaries ps
   | .method _ k f :: ps => k.summary ++ f.summary.closure ++ PropDef.summaries ps
   | .spread e :: ps => e.summary ++ PropDef.summaries ps
+termination_by x => 2 * sizeOf x
 
 def PropName.summary : PropName → Summary
   | .lit _ => {}
   | .computed e => e.summary
+termination_by x => 2 * sizeOf x
 
 def Pattern.summary : Pattern → Summary
   | .ident x => { reads := [x] }
   | .array elems rest => Pattern.optSummaries elems ++ Pattern.optSummary rest
   | .object props _ => Pattern.propSummaries props
   | .default p d => p.summary ++ d.summary
+termination_by x => 2 * sizeOf x
 
 def Pattern.optSummary : Option Pattern → Summary
   | none => {}
   | some p => p.summary
+termination_by x => 2 * sizeOf x
 
 def Pattern.optSummaries : List (Option Pattern) → Summary
   | [] => {}
   | p :: ps => Pattern.optSummary p ++ Pattern.optSummaries ps
+termination_by x => 2 * sizeOf x
 
 def Pattern.summaries : List Pattern → Summary
   | [] => {}
   | p :: ps => p.summary ++ Pattern.summaries ps
+termination_by x => 2 * sizeOf x
 
 def Pattern.propSummaries : List (PropName × Pattern) → Summary
   | [] => {}
   | (k, p) :: ps => k.summary ++ p.summary ++ Pattern.propSummaries ps
+termination_by x => 2 * sizeOf x
 
 /-- The summary of a function's parameters and body, as code that runs when it is called. -/
 def Function.summary : Function → Summary
   | .mk _ params rest body _ => Pattern.summaries params ++ Pattern.optSummary rest ++ Stmt.summaries body
+termination_by x => 2 * sizeOf x
 
 def Stmt.summary : Stmt → Summary
   | .expr e | .throw e => e.summary
@@ -117,39 +129,48 @@ def Stmt.summary : Stmt → Summary
   | .labeled _ b => b.summary
   | .switch d cases => d.summary ++ Stmt.caseSummaries cases
   | _ => {}
+termination_by x => 2 * sizeOf x
 
 def Stmt.optSummary : Option Stmt → Summary
   | none => {}
   | some s => s.summary
+termination_by x => 2 * sizeOf x
 
 def Stmt.summaries : List Stmt → Summary
   | [] => {}
   | s :: ss => s.summary ++ Stmt.summaries ss
+termination_by x => 2 * sizeOf x
 
 def Stmt.optSummaries : Option (List Stmt) → Summary
   | none => {}
   | some ss => Stmt.summaries ss
+termination_by x => 2 * sizeOf x
 
 def Stmt.handlerSummary : Option (Option Pattern × List Stmt) → Summary
   | none => {}
   | some (p, ss) => Pattern.optSummary p ++ Stmt.summaries ss
+termination_by x => 2 * sizeOf x
 
 def Stmt.declSummaries : List (Pattern × Option Expr) → Summary
   | [] => {}
   | (p, e) :: ds => p.summary ++ Expr.optSummary e ++ Stmt.declSummaries ds
+termination_by x => 2 * sizeOf x
 
 def Stmt.caseSummaries : List (Option Expr × List Stmt) → Summary
   | [] => {}
   | (t, ss) :: cs => Expr.optSummary t ++ Stmt.summaries ss ++ Stmt.caseSummaries cs
+termination_by x => 2 * sizeOf x
 
 def Expr.optSummary : Option Expr → Summary
   | none => {}
   | some e => e.summary
+termination_by x => 2 * sizeOf x
 
 def ForInit.optSummary : Option ForInit → Summary
   | none => {}
   | some (.decl _ decls) => Stmt.declSummaries decls
   | some (.expr e) => e.summary
+termination_by x => 2 * sizeOf x
 
 end
 

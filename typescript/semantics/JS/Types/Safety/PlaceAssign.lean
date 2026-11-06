@@ -18,21 +18,21 @@ section assign
 
 variable {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreTy} {st : State} {env : EnvLoc}
 
-/-- The outcome of the write that ends an assignment to a property: the assigned value, with the
-flow facts after the value. -/
-theorem put_then {s₂ : State} {W₂ : StoreTy} {r : Ref} {val : Value} {sv : Ty} {t f : Fl}
+/-- The outcome of the write that ends an assignment to a property: the expression's value, with
+the flow facts before the write. -/
+theorem put_then {s₂ : State} {W₂ : StoreTy} {r : Ref} {val res : Value} {sv rt : Ty} {Φv : Fl}
     {pl : Place} (hpl : ∀ Ψ, Place.after Ψ sv pl = Ψ)
     (hput : ∃ s', run (putRef (j + 1) env r val) s₂ = (.ok (), s') ∧
       (∀ sm inits, Step W₂ s₂ W₂ s' env sm inits) ∧
       (∀ Γ σ' Φ, FlowOK W₂ s₂ env Γ σ' Φ → FlowOK W₂ s' env Γ σ' Φ))
-    (hvv : val.Valid s₂) (hvt : ValueHasType W₂ val (sv.subst σ))
-    (hf : EnvMatches W₂ s₂ env Γ σ (Fl.val t f)) :
-    Out W₂ s₂ env {} [] (ExprR env Γ σ sv (Fl.placeAfter (Fl.val t f) sv pl) (Fl.placeAfter (Fl.val t f) sv pl))
-      (run (putRef (j + 1) env r val >>= fun _ => pure val) s₂) := by
+    (hrv : res.Valid s₂) (hrt : ValueHasType W₂ res (rt.subst σ))
+    (hf : EnvMatches W₂ s₂ env Γ σ Φv) :
+    Out W₂ s₂ env {} [] (ExprR env Γ σ rt (Fl.placeAfter Φv sv pl) (Fl.placeAfter Φv sv pl))
+      (run (putRef (j + 1) env r val >>= fun _ => pure res) s₂) := by
   obtain ⟨s₃, hrun, hstep, hflow⟩ := hput
   rw [run_bind, hrun]
   obtain ⟨Φ₂, heq, hf₂⟩ := hf.some_of
-  refine ⟨W₂, hstep {} [], Value.Valid.of_step (hstep {} []) hvv, hvt, ?_⟩
+  refine ⟨W₂, hstep {} [], Value.Valid.of_step (hstep {} []) hrv, hrt, ?_⟩
   rw [heq]
   simp only [Fl.placeAfter, hpl, ite_self]
   exact hflow Γ σ Φ₂ hf₂

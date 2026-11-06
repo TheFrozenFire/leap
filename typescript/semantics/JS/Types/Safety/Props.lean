@@ -261,12 +261,13 @@ theorem FindsProp.valid {s : State} {k : PropertyKey} {l : Loc} {v : Value} {w e
   | root => intro he; cases he
   | proto _ _ _ _ _ ih => exact ih
 
-theorem readField_out {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {W : StoreTy} {s : State}
-    {env : EnvLoc} {v : Value} {so τ : Ty} {name : String} {Φv : Fl} (hs : StoreOK W s)
-    (hv : ValueHasType W v (so.subst σ)) (hm : so.readField name = some τ)
-    (hval : EnvMatches W s env Γ σ Φv) :
-    Out W s env {} [] (ExprR env Γ σ τ Φv Φv)
-      (run (getMember (callFunction k) v (.string (ofString name))) s) := by
+/-- Reading a property of an object type from a value of the type: a value of the property's
+type, without a change of state. -/
+theorem readField_read {call : CallFn} {σ : List (String × Ty)} {W : StoreTy} {s : State} {v : Value}
+    {so τ : Ty} {name : String} (hs : StoreOK W s) (hv : ValueHasType W v (so.subst σ))
+    (hm : so.readField name = some τ) :
+    ∃ u, run (getMember call v (.string (ofString name))) s = (.ok u, s) ∧ u.Valid s ∧
+      ValueHasType W u (τ.subst σ) := by
   unfold Ty.readField at hm
   dsimp only at hm
   split at hm
@@ -283,12 +284,18 @@ theorem readField_out {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {W : Store
       cases Value.object.inj he; cases Option.some.inj (ho.symm.trans ho'); exact hread)
     exact ValueHasType.subst_ofMembers_iff.mpr ⟨_, hyxs, hobs m hmem hvm mode ft hfield⟩
   rcases hr' with rfl | ⟨v', w, e, c, rfl⟩
-  · rw [run_propertyValue_none]
-    exact ⟨W, Step.refl hs env {} [], trivial, typed _ ((hr.fieldRead ho).2 rfl),
-      by split <;> exact hval⟩
-  · rw [run_propertyValue_data]
-    exact ⟨W, Step.refl hs env {} [], hr.valid hs.cells rfl,
-      typed _ ((hr.fieldRead ho).1 v' w e c rfl), by split <;> exact hval⟩
+  · exact ⟨_, run_propertyValue_none, trivial, typed _ ((hr.fieldRead ho).2 rfl)⟩
+  · exact ⟨v', run_propertyValue_data, hr.valid hs.cells rfl, typed _ ((hr.fieldRead ho).1 v' w e c rfl)⟩
+
+theorem readField_out {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {W : StoreTy} {s : State}
+    {env : EnvLoc} {v : Value} {so τ : Ty} {name : String} {Φv : Fl} (hs : StoreOK W s)
+    (hv : ValueHasType W v (so.subst σ)) (hm : so.readField name = some τ)
+    (hval : EnvMatches W s env Γ σ Φv) :
+    Out W s env {} [] (ExprR env Γ σ τ Φv Φv)
+      (run (getMember (callFunction k) v (.string (ofString name))) s) := by
+  obtain ⟨u, hr, hu, hut⟩ := readField_read (call := callFunction k) hs hv hm
+  rw [hr]
+  exact ⟨W, Step.refl hs env {} [], hu, hut, by split <;> exact hval⟩
 
 theorem safe_member {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreTy}
     {s : State} {env : EnvLoc} {P : Expr → Prop} (ih : ExprSafe P k) {o : Expr} {name : String}

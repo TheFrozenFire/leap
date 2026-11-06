@@ -223,6 +223,8 @@ pub struct Meta {
     /// Whether the queries run on the value core.
     pub values: bool,
     pub nbe: nbe::Arena,
+    /// The number of names right after the environment and elaboration data were loaded.
+    pub data_names: u32,
 }
 
 impl Meta {
@@ -282,6 +284,7 @@ impl Meta {
             dirty_l: Vec::new(),
             values: false,
             nbe: nbe::Arena::default(),
+            data_names: 0,
         };
         m.st.lv.checkpoint();
         m.st.ex.set_checkpoint();

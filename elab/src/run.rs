@@ -8,6 +8,7 @@ use crate::expr::{BI, Expr};
 use crate::meta::Ex;
 use crate::name::Name;
 use crate::syntax;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 
@@ -31,7 +32,10 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
             continue;
         }
         n += 1;
-        let v: Value = serde_json::from_str(line).unwrap();
+        // Syntax trees nest deeper than serde_json's default limit.
+        let mut de = serde_json::Deserializer::from_str(line);
+        de.disable_recursion_limit();
+        let v = Value::deserialize(&mut de).unwrap();
         let target = syntax::name_of_json(&mut e.m.st().names, &v["name"]);
         let module = crate::info::name(&mut e.m.st().names, &Value::Array(
             v["module"].as_str().unwrap().split('.').map(|s| Value::String(s.into())).collect(),

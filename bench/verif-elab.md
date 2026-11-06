@@ -6,8 +6,8 @@ The benchmark for elaborating software-verification code, the workload leap's [s
 
 | number | what | stock Lean 4.35 |
 | --- | --- | ---: |
-| pass rate | share of the 1,033 corpus declarations that pass the [gate](term-elab.md#the-gate) | 100% |
-| instructions | user instructions to elaborate the corpus, environments already loaded | 350.2 G |
+| pass rate | share of the 1,036 corpus declarations that pass the [gate](term-elab.md#the-gate) | 100% |
+| instructions | user instructions to elaborate the corpus, environments already loaded | 350.9 G |
 | speedup | geometric mean over passing declarations of stock instructions over the stack's | 1 |
 
 A few computation-heavy declarations carry much of the total (one CompPoly declaration takes 78 G), so the geometric mean, which no single declaration can swing, is the speed number to climb, with the total reported beside it.
@@ -16,13 +16,13 @@ A few computation-heavy declarations carry much of the total (one CompPoly decla
 
 | project | what it verifies | commit | declarations | with tactic proofs | stock instructions |
 | --- | --- | --- | ---: | ---: | ---: |
-| CompPoly | computable polynomial operations over finite fields | `fd569e6` | 390 | 231 | 173.1 G |
-| [CompStark](https://github.com/zksecurity/CompStark) | STARK provers and verifiers | `f8c85cc0` | 280 | 129 | 85.0 G |
-| [Aeneas](https://github.com/zksecurity/aeneas-pp) Lean library | the models of Rust's integers, arrays and slices that Aeneas-translated programs are verified against | `dbe2d8bd` | 363 | 167 | 92.1 G |
+| CompPoly | computable polynomial operations over finite fields | `fd569e6` | 390 | 231 | 174.2 G |
+| [CompStark](https://github.com/zksecurity/CompStark) | STARK provers and verifiers | `f8c85cc0` | 283 | 130 | 84.7 G |
+| [Aeneas](https://github.com/zksecurity/aeneas-pp) Lean library | the models of Rust's integers, arrays and slices that Aeneas-translated programs are verified against | `dbe2d8bd` | 363 | 167 | 92.0 G |
 
-1,033 declarations ([corpus-names.txt](verif-elab/corpus-names.txt)): 576 theorems, 384 definitions, 47 abbreviations and 26 instances; 527 have tactic proofs. Each project's built files are split at random into halves ([`NAME-files.txt`](verif-elab) and `NAME-heldout-files.txt`); the corpus samples 400 declarations from the first half of each project, at most 12 per file, and keeps those whose stock replay reproduces the original. The held-out corpus, 1,063 declarations built the same way from the other halves (stock: 282.3 G), stays out of the development loop.
+1,036 declarations ([corpus-names.txt](verif-elab/corpus-names.txt)): 577 theorems, 386 definitions, 47 abbreviations and 26 instances; 528 have tactic proofs. Each project's built files are split at random into halves ([`NAME-files.txt`](verif-elab) and `NAME-heldout-files.txt`); the corpus samples 400 declarations from the first half of each project, at most 12 per file, and keeps those whose stock replay reproduces the original. The held-out corpus, 1,063 declarations built the same way from the other halves (stock: 282.1 G), stays out of the development loop.
 
-Declarations exclude `match`, `do`, `let rec`, `where` and termination hints, as in the term-mode benchmark, but keep `by` blocks, whose terms have their macros expanded while tactic syntax stays as written (Lean tries a tactic's macro alternatives in turn); each corpus line also lists the syntax kinds inside its `by` blocks. The most used tactics, by number of declarations, are `simp` (276), `rw` (259), `exact` (188), `have` (170), `intro`, `omega` (91), `apply`, `rcases`/`obtain`, `induction`, `unfold`, `rfl`, `simpa`, `cases`, `refine`, `grind` and `decide`.
+Declarations exclude `match`, `do`, `let rec`, `where` and termination hints, as in the term-mode benchmark, but keep `by` blocks, whose terms have their macros expanded while tactic syntax stays as written (Lean tries a tactic's macro alternatives in turn); each corpus line also lists the syntax kinds inside its `by` blocks. The most used tactics, by number of declarations, are `simp` (276), `rw` (259), `exact` (188), `have` (171), `intro`, `omega` (91), `apply`, `rcases`/`obtain`, `induction`, `unfold`, `rfl`, `simpa`, `cases`, `refine`, `grind` and `decide`.
 
 Each corpus line carries `project`. A project's environment is all its built modules, as listed in the `imports.txt` that corpus.sh writes; [env.sh](verif-elab/env.sh) exports it as lean4export NDJSON with binder information kept and as the elaboration data of `TermElab.lean meta`. clean and evm-asm, profiled with the others, are on Lean 4.33 and not in the corpus.
 

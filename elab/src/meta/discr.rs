@@ -40,9 +40,14 @@ struct Node {
 /// Nodes with at least this many children also index them by key.
 const INDEX_MIN: usize = 8;
 
-#[derive(Default)]
 pub struct Trie {
     nodes: Vec<Node>,
+}
+
+impl Default for Trie {
+    fn default() -> Trie {
+        Trie::new()
+    }
 }
 
 /// Parse a name rendered by `Name.toString` (with `«»` escapes).
@@ -217,6 +222,11 @@ impl Meta {
 
     /// The key of a query term and its arguments to visit (last first).
     fn dt_key_args(&mut self, e: Expr, root: bool) -> R<(Key, Vec<Expr>)> {
+        self.dt_key_args_mode(e, root, false)
+    }
+    /// The key of `e` and its arguments to visit (last first); in match mode (`getMatch`) a
+    /// metavariable is `other`, so that only patterns' wildcards match it.
+    fn dt_key_args_mode(&mut self, e: Expr, root: bool, is_match: bool) -> R<(Key, Vec<Expr>)> {
         let e = self.dt_reduce(e, root);
         if !root && let Some(k) = self.is_numeral(e) {
             return Ok((Key::Lit(k), Vec::new()));
@@ -245,6 +255,9 @@ impl Meta {
             }
             E::FVar(x) => Ok((Key::FVar(x, args.len() as u32), rev)),
             E::MVar(m) => {
+                if is_match {
+                    return Ok((Key::Other, Vec::new()));
+                }
                 if self.cfg.stuck_ex {
                     return Ok((Key::Star, Vec::new()));
                 }
@@ -331,5 +344,92 @@ impl Meta {
         }
         todo.push(e);
         Ok(())
+    }
+
+    /// Lean's `getMatch`: the values of patterns that `e` is an instance of, at reducible
+    /// transparency.
+    pub fn dt_get_match(&mut self, trie: &Trie, e: Expr) -> R<Vec<u32>> {
+        self.with_transparency(T::Reducible, |m| {
+            let mut out = Vec::new();
+            if let Some(s) = trie.nodes[0].star {
+                out.extend_from_slice(&trie.nodes[s as usize].vals);
+            }
+            let (k, args) = m.dt_key_args_mode(e, true, true)?;
+            if k != Key::Star && let Some(c) = trie.child(0, k) {
+                let mut todo = args;
+                m.dt_match_loop(trie, &mut todo, c, &mut out)?;
+            }
+            Ok(out)
+        })
+    }
+    fn dt_match_loop(&mut self, trie: &Trie, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
+        let node = &trie.nodes[n as usize];
+        if todo.is_empty() {
+            out.extend_from_slice(&node.vals);
+            return Ok(());
+        }
+        if node.star.is_none() && node.children.is_empty() {
+            return Ok(());
+        }
+        let e = todo.pop().unwrap();
+        if let Some(s) = node.star {
+            self.dt_match_loop(trie, todo, s, out)?;
+        }
+        let (k, args) = self.dt_key_args_mode(e, false, true)?;
+        if k != Key::Star && let Some(c) = trie.child(n, k) {
+            let len = todo.len();
+            todo.extend(args);
+            self.dt_match_loop(trie, todo, c, out)?;
+            todo.truncate(len);
+        }
+        todo.push(e);
+        Ok(())
+    }
+    /// Lean's `getMatchWithExtra`: matches of `e` and of its application prefixes, with the number of
+    /// arguments left out.
+    pub fn dt_get_match_with_extra(&mut self, trie: &Trie, e: Expr) -> R<Vec<(u32, u32)>> {
+        let mut out: Vec<(u32, u32)> = self.dt_get_match(trie, e)?.into_iter().map(|v| (v, 0)).collect();
+        let (f, args) = self.st.app_args(e);
+        let may_prefix = match self.st.get(f) {
+            E::Const(c, _) => trie.nodes[0].children.iter().any(|(k, _)| matches!(k, Key::Const(d, _) if *d == c)),
+            _ => !args.is_empty(),
+        };
+        if args.is_empty() || !may_prefix {
+            return Ok(out);
+        }
+        for extra in 1..=args.len() {
+            let p = self.st.apps(f, &args[..args.len() - extra]);
+            for v in self.dt_get_match(trie, p)? {
+                out.push((v, extra as u32));
+            }
+        }
+        Ok(out)
+    }
+    /// Lean's `mkPath` for a pattern (metavariables are wildcards; instance arguments, proofs and
+    /// implicit arguments that are not types too).
+    pub fn dt_path(&mut self, e: Expr) -> R<Vec<Key>> {
+        self.with_transparency(T::Reducible, |m| {
+            let mut keys = Vec::new();
+            let mut todo = vec![e];
+            let mut root = true;
+            while let Some(e) = todo.pop() {
+                if m.dt_ignore(e) && !root {
+                    keys.push(Key::Star);
+                    continue;
+                }
+                let (k, args) = m.dt_key_args(e, root)?;
+                root = false;
+                keys.push(k);
+                todo.extend(args);
+            }
+            Ok(keys)
+        })
+    }
+    fn dt_ignore(&mut self, e: Expr) -> bool {
+        let e2 = self.instantiate_mvars(e);
+        if matches!(self.st.get(e2), E::MVar(_)) {
+            return false;
+        }
+        self.is_proof(e2)
     }
 }

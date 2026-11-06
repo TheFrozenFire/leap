@@ -67,15 +67,15 @@ theorem ObjOK.withObj {o : Obj} {d d' : ObjTy} {l : Loc} (hl : W.objs l = none) 
     refine ⟨⟨len, hk, hlen, fun i hi => ?_⟩, hp, he, hu, fun k p hkp => ?_⟩
     · obtain ⟨v, hv, ht⟩ := hel i hi
       exact ⟨v, hv, ValueHasType.mono hw _ ht⟩
-    · obtain ⟨hn, v, w, e, c, rfl, ht⟩ := hr k p hkp
-      exact ⟨hn, v, w, e, c, rfl, ValueHasType.mono hw _ ht⟩
+    · obtain ⟨hn, v, rfl, ht⟩ := hr k p hkp
+      exact ⟨hn, v, rfl, ValueHasType.mono hw _ ht⟩
   | tuple ts =>
     obtain ⟨⟨hk, hlen, hel⟩, hp, he, hu, hr⟩ := h
     refine ⟨⟨hk, hlen, fun i hi => ?_⟩, hp, he, hu, fun k p hkp => ?_⟩
     · obtain ⟨v, hv, ht⟩ := hel i hi
       exact ⟨v, hv, ValueHasType.mono hw _ ht⟩
-    · obtain ⟨hn, v, w, e, c, rfl, ht⟩ := hr k p hkp
-      exact ⟨hn, v, w, e, c, rfl, ValueHasType.mono hw _ ht⟩
+    · obtain ⟨hn, v, rfl, ht⟩ := hr k p hkp
+      exact ⟨hn, v, rfl, ValueHasType.mono hw _ ht⟩
   | function F =>
     refine ⟨h.1, ?_⟩
     have h2 := h.2
@@ -212,11 +212,11 @@ variable {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String 
 
 theorem LibraryOK.functionPrototype_lt (hl : LibraryOK W s) :
     s.intrinsics.functionPrototype < s.objs.size :=
-  hl.2.2.2.2.2.2.2.2.2.2.1 _ (by simp)
+  hl.exist _ (by simp)
 
 theorem LibraryOK.objectPrototype_lt (hl : LibraryOK W s) :
     s.intrinsics.objectPrototype < s.objs.size := by
-  obtain ⟨o, ho, _⟩ := hl.2.2.2.2.2.2.1
+  obtain ⟨o, ho, _⟩ := hl.objectProto
   exact Logic.lt_of_obj? ho
 
 /-- Creating a closure of a function of the fragment typed in the current context: a new object

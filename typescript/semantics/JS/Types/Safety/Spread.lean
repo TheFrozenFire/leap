@@ -42,7 +42,7 @@ theorem out_iterate_view (hs : StoreOK W s) (hl : LibraryOK W s) {l : Loc} {u : 
   rw [run_bind, hrun]
   dsimp only
   obtain ⟨o, len, w', ho, hk, _⟩ := hv.obj
-  obtain ⟨oo, hoo, _⟩ := hl.2.2.2.2.2.2.1
+  obtain ⟨oo, hoo, _⟩ := hl.objectProto
   have haip := Logic.lt_of_obj? hao
   let s₁ : State := { s with objs := s.objs.push (Logic.arrayIterator s.intrinsics.arrayIteratorPrototype l 0) }
   have hr₁ : IterOnly s s₁ s.objs.size := IterOnly.push (fun _ h => by simp [Logic.arrayIterator] at h) _
@@ -71,7 +71,7 @@ theorem out_iterate_string (hs : StoreOK W s) (hl : LibraryOK W s) (str : JSStri
   obtain ⟨nf, hrun, so, w, e, c, fo, hso, hnp, hfo, hfk⟩ := run_getIterator_string hs hl str k
   rw [run_bind, hrun]
   dsimp only
-  obtain ⟨oo, hoo, _⟩ := hl.2.2.2.2.2.2.1
+  obtain ⟨oo, hoo, _⟩ := hl.objectProto
   have hsip := Logic.lt_of_obj? hso
   let s₁ : State := { s with objs := s.objs.push (stringIterator s.intrinsics.stringIteratorPrototype str 0) }
   have hr₁ : IterOnly s s₁ s.objs.size := IterOnly.push (fun _ h => by simp [stringIterator] at h) _
@@ -228,7 +228,7 @@ theorem safe_array_lit {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe
   · simp only [List.length_map, hbig, ↓reduceIte, run_bind, run_throw]; trivial
   have hl' : vs.length ≤ 2^32 - 1 := by omega
   rw [run_array_alloc _ hl']
-  have hcells := cells_dense hs₁ hlib hl' hvv
+  have hcells := cells_dense hs₁ hlib.toRealmOK hl' hvv
   let s₂ : State := { s₁ with objs := s₁.objs.push (denseArray s₁.intrinsics.arrayPrototype vs) }
   have hd' : ObjOK (W₁.withObj s₁.objs.size (.array (τ.subst σ))) s₂ (denseArray s₁.intrinsics.arrayPrototype vs)
       (.array (τ.subst σ)) :=

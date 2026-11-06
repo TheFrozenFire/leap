@@ -20,12 +20,15 @@ def numberFn : Ty := .fn [] .unknown [.number] none .number
 
 def optNumber : Ty := .union [.number, .undefined]
 
+/-- The methods of `Math` typed code may call, read-only. -/
+def mathFields : List Field :=
+  (["abs", "floor", "ceil", "round", "trunc", "sign"].map fun f => (f, ⟨true, false⟩, numberFn)) ++
+    [("max", ⟨true, false⟩, .fn [] .unknown [] (some .number) .number),
+     ("min", ⟨true, false⟩, .fn [] .unknown [] (some .number) .number)]
+
 /-- The global bindings typed code may use: their types and that they are immutable. -/
 def globals : List (String × VarTy) := [
-  ("Math", ⟨.object ((["abs", "floor", "ceil", "round", "trunc", "sign"].map fun f =>
-      (f, ⟨true, false⟩, numberFn)) ++
-    [("max", ⟨true, false⟩, .fn [] .unknown [] (some .number) .number),
-     ("min", ⟨true, false⟩, .fn [] .unknown [] (some .number) .number)]), false⟩),
+  ("Math", ⟨.object mathFields, false⟩),
   ("NaN", ⟨.number, false⟩),
   ("Infinity", ⟨.number, false⟩)]
 

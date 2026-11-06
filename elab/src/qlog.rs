@@ -141,14 +141,15 @@ pub struct QLog {
     n_lmvars: usize,
     postponed: Vec<(u32, u32)>,
     scope: Option<(Vec<Name>, Vec<Name>, Vec<Name>)>,
-    /// The number of names right after the environment is loaded.
+    /// The number of names right after the environment and elaboration data are loaded.
     name_base: u32,
     pub queries: u64,
     pub bytes: u64,
 }
 
 impl QLog {
-    /// A logger for core `m`, whose environment is loaded and which has elaborated nothing yet.
+    /// A logger for core `m`. Names made after its environment and elaboration data were loaded are
+    /// defined in the log, so that a log depends on the data, not on the binary.
     pub fn new(dir: &str, m: &Meta) -> QLog {
         std::fs::create_dir_all(dir).expect("query log dir");
         QLog {
@@ -167,7 +168,7 @@ impl QLog {
             n_lmvars: 0,
             postponed: Vec::new(),
             scope: None,
-            name_base: m.st.names.len() as u32,
+            name_base: m.data_names,
             queries: 0,
             bytes: 0,
         }

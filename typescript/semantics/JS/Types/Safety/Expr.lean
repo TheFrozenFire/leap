@@ -144,7 +144,7 @@ theorem safe_ident {x : String} {vt : VarTy} {τ : Ty} (hx : Γ.lookup x = some 
   cases hv : b.value with
   | none =>
     rw [run_getBinding_none ht.store hb hv]
-    exact Out.throwError ht.store ht.library _ _
+    exact Out.throwError ht.store ht.library.toRealmOK _ _
   | some v =>
     rw [Logic.run_getBinding (hb.lookupBinding ht.store) hv]
     have hf : EnvMatches W s env Γ σ (some Φ) := ht.flow

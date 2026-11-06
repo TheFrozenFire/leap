@@ -38,13 +38,14 @@ structure TypeError where
   message : String
   deriving Inhabited
 
-/-- The annotations, indexed for the checker. -/
+/-- The annotations the checker reads, as association lists so that the kernel evaluates the
+checker. -/
 structure Annotations where
-  types : Std.HashMap Path Ty
-  typeArgs : Std.HashMap Path (List Ty)
+  types : List (Path × Ty)
+  typeArgs : List (Path × List Ty)
 
 def TypedModule.annotations (tm : TypedModule) : Annotations :=
-  ⟨Std.HashMap.ofList tm.types, Std.HashMap.ofList tm.typeArgs⟩
+  ⟨tm.types, tm.typeArgs⟩
 
 /-- An error as `file:line:column: message`, at the nearest node with a position. -/
 def TypedModule.format (tm : TypedModule) (e : TypeError) : String :=

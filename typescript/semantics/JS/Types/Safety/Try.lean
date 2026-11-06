@@ -242,7 +242,7 @@ theorem safe_catchParam {k : Nat} (ihe : ∀ j ≤ k + 1, ExprSafe FragmentExpr 
   have hinner := Out.bind (sm₁ := {}) (sm₂ := Stmt.summaries body) ht₁.store ht₁.env
     ((initializeBinding_out ht₁ hx hd (v := v) (by rw [Ty.subst_unknown]; trivial) hsub
       (Value.Valid.of_step hen hvv)).mono (fun _ h => h) (fun h => h) (fun _ h => h) (fun _ _ _ _ h => h))
-    (fun W₂ _ s₂ hst₂ hf₂ => (safe_evalBlock (k := k + 1) ihe ihs hfo hsc hc (ht₁.next hst₂ hf₂)).mono
+    (fun W₂ _ s₂ hst₂ hf₂ => (safe_evalBlock (k := k + 1) ihe ihs hfo hsc hc (ht₁.next hst₂ hf₂.1)).mono
       (fun _ h => h) (fun h => h) (fun _ h => by cases h) (fun _ _ _ _ h => h))
   have hrv : ∀ y, [(x, vt)].lookup y = none →
       (scopeRec { outer := some env } s.objs.size (catchScope x)).vars.lookup y = none := by

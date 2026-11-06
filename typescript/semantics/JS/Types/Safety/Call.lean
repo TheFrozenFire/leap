@@ -126,8 +126,8 @@ theorem callSafe_of {k : Nat} (hcl : ClosureCallSafe k) : CallSafe k := by
     obtain ⟨⟨tps', recv', ps', rest', res', rfl⟩, hk⟩ := hok
     simp only [ObjTy.view, sub, Bool.and_eq_true, beq_iff_eq] at hsub
     obtain ⟨⟨⟨rfl, hr⟩, hres⟩, hps⟩ := hsub
-    obtain ⟨hout, hkeep⟩ := hl.2.2.2.1 l name _ hd _ recv' ps' rest' res' σ rfl hσ W s k l o thisV
-      args hs ho hk (ht.of_subtype (sub_subst σ _ _ hr)) htv
+    obtain ⟨hout, hkeep⟩ := hl.builtins l name _ hd _ recv' ps' rest' res' σ rfl hσ W s k l o thisV
+      args hs hl.toRealmOK ho hk (ht.of_subtype (sub_subst σ _ _ hr)) htv
       (ArgsHaveTypes.of_paramsSub _ _ _ _ _ (paramsSub_subst_of σ hps) ha) hav
     exact (hout.callOut hkeep).mono (sub_subst σ _ _ hres)
 

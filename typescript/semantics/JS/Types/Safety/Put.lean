@@ -211,7 +211,7 @@ theorem ArrayRest.setValue {o : Obj} {t : Ty} {k : PropertyKey} (h : ArrayRest W
   refine ⟨hp, he, hu, fun k' p' hm => ?_⟩
   obtain ⟨p₀, hp₀⟩ := mem_setValue_key hm
   rcases mem_setValue hm with rfl | hm
-  · exact ⟨(hr k' p₀ hp₀).1, v, true, true, true, rfl, hvt⟩
+  · exact ⟨(hr k' p₀ hp₀).1, v, rfl, hvt⟩
   · exact hr k' p' hm
 
 end objects
@@ -288,7 +288,7 @@ theorem put_field {j : Nat} {σ : List (String × Ty)} {b : Value} {fs : List Fi
       ObjOK.record_write hok rfl rfl rfl rfl hlt hvt hun (e := true) (c := true) (by simp [o', lookup_append_new hp])
         (fun n hn => by simp [o', lookup_append_new hp, ofString_ne hn])
     refine ⟨_, run_putV_new hs ho hok.1 hok.2.1 hun hp hf, fun sm inits => ?_, fun Γ σ' Φ h => ?_⟩
-    · exact setObj_step (o' := o') ho hd rfl (.inl rfl) hs hl hok' (ObjWF.append hwf hvv) env sm inits
+    · exact setObj_step (o' := o') ho hd rfl (.inl rfl) hs hl.toRealmOK hok' (ObjWF.append hwf hvv) env sm inits
     · exact setObj_flowOK (o' := o') ho (.inl rfl) h
   | some p =>
     cases p with
@@ -301,7 +301,7 @@ theorem put_field {j : Nat} {σ : List (String × Ty)} {b : Value} {fs : List Fi
         ObjOK.record_write hok rfl rfl rfl rfl hlt hvt hun (e := e) (c := c) (by simp [o', lookup_setValue, hp])
           (fun n hn => by simp [o', lookup_setValue, ofString_ne hn])
       refine ⟨_, run_putV_own hs ho hok.1 hun hp, fun sm inits => ?_, fun Γ σ' Φ h => ?_⟩
-      · exact setObj_step (o' := o') ho hd rfl (.inl rfl) hs hl hok' (ObjWF.setValue hwf hvv) env sm inits
+      · exact setObj_step (o' := o') ho hd rfl (.inl rfl) hs hl.toRealmOK hok' (ObjWF.setValue hwf hvv) env sm inits
       · exact setObj_flowOK (o' := o') ho (.inl rfl) h
 
 theorem run_putRef_number {j : Nat} {loc : Loc} {x : Number} {n : Nat} (hx : x.toRat? = some (n : Rat))
@@ -340,7 +340,7 @@ theorem put_element {j : Nat} {σ : List (String × Ty)} {loc : Loc} {τ : Ty} {
         ArrayRest.setValue hrest hvt⟩
     rw [run_putRef_number hx (by omega)]
     refine ⟨_, run_putV_element hs ho hk' hrest.2.2.1 hn hlen hp, fun sm inits => ?_, fun Γ σ' Φ h => ?_⟩
-    · exact setObj_step (o' := o') ho hd rfl (.inl rfl) hs hl hok' (ObjWF.setValue (hs.cells.objs _ o ho) hvv)
+    · exact setObj_step (o' := o') ho hd rfl (.inl rfl) hs hl.toRealmOK hok' (ObjWF.setValue (hs.cells.objs _ o ho) hvv)
         env sm inits
     · exact setObj_flowOK (o' := o') ho (.inl rfl) h
   | tuple _ => simp [ObjTy.view, sub] at hview
@@ -395,7 +395,7 @@ theorem put_tuple {j : Nat} {σ : List (String × Ty)} {b : Value} {ts : List Ty
       ⟨⟨hk, hdl, hels⟩, ArrayRest.setValue hrest (ValueHasType.ofMembers_iff.mpr ⟨_, List.getElem_mem hi', hvt⟩)⟩
     rw [run_putRef_number hx (by omega)]
     refine ⟨_, run_putV_element hs ho hk hrest.2.2.1 hi' hdl hp, fun sm inits => ?_, fun Γ σ' Φ h => ?_⟩
-    · exact setObj_step (o' := o') ho hd rfl (.inl rfl) hs hl hok' (ObjWF.setValue (hs.cells.objs _ o ho) hvv)
+    · exact setObj_step (o' := o') ho hd rfl (.inl rfl) hs hl.toRealmOK hok' (ObjWF.setValue (hs.cells.objs _ o ho) hvv)
         env sm inits
     · exact setObj_flowOK (o' := o') ho (.inl rfl) h
   | array _ => simp [ObjTy.view, sub] at hview

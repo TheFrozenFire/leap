@@ -41,9 +41,9 @@ theorem run_getIterator_string (hs : StoreOK W s) (hl : LibraryOK W s) (str : JS
       ∃ so w e c fo, s.obj? s.intrinsics.stringIteratorPrototype = some so ∧
         so.ownProperty? (.ofString "next") = some (.data (.object nf) w e c) ∧
         s.obj? nf = some fo ∧ fo.kind = .builtin "%StringIteratorPrototype%.next" := by
-  obtain ⟨sp, wv, ev, cv, vf, vfo, hsp, hvp, hvu, hvfo, hvk, _⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  obtain ⟨so, w, e, c, nf, fo, hso, hnp, _, hfo, hfk, _⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  obtain ⟨so', hso', hsop, hsor⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  obtain ⟨sp, wv, ev, cv, vf, vfo, hsp, hvp, hvu, hvfo, hvk, _⟩ := hl.stringIter
+  obtain ⟨so, w, e, c, nf, fo, hso, hnp, _, hfo, hfk, _⟩ := hl.stringNext
+  obtain ⟨so', hso', hsop, hsor⟩ := hl.stringIterProto
   rw [hso] at hso'
   cases hso'
   have hfind : FindsProp s (.ofWellKnown .iterator) s.intrinsics.stringPrototype

@@ -148,6 +148,13 @@ impl<C: Core> Elab<C> {
         for a in c.arg(2).args() {
             if a.kind() == self.k.erase_attr {
                 let what = a.text(&self.m.st().names);
+                if what.contains("simp") {
+                    for &t in &targets {
+                        for (n, _) in self.resolve_global(t) {
+                            self.scope.erased_simp.push(n);
+                        }
+                    }
+                }
                 if what.contains("instance") {
                     for &t in &targets {
                         let rs = self.resolve_global(t);

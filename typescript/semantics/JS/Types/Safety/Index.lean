@@ -150,8 +150,8 @@ theorem ValueHasType.arrayView {σ : List (String × Ty)} {b : Value} {e : Ty} {
     refine ⟨⟨o, len, true, ho, hk, hlen, fun i hi => ?_, hp, hu, fun k p hkp => ?_⟩⟩
     · obtain ⟨v, hv, ht⟩ := hel i hi
       exact ⟨v, hv, ht.of_subtype hsub⟩
-    · obtain ⟨hk', v, w, e', c, rfl, ht⟩ := hr k p hkp
-      exact ⟨hk', v, w, e', c, rfl, ht.of_subtype hsub⟩
+    · obtain ⟨⟨i, hki, _⟩, v, rfl, ht⟩ := hr k p hkp
+      exact ⟨⟨i, hki⟩, v, true, true, true, rfl, ht.of_subtype hsub⟩
   | tuple ts =>
     have hall : ∀ t ∈ ts, sub t (e.subst σ) = true := by
       simp only [ObjTy.view] at hview
@@ -166,8 +166,8 @@ theorem ValueHasType.arrayView {σ : List (String × Ty)} {b : Value} {e : Ty} {
     refine ⟨⟨o, ts.length, true, ho, hk, hlen, fun i hi => ?_, hp, hu, fun k p hkp => ?_⟩⟩
     · obtain ⟨v, hv, ht⟩ := hel i hi
       exact ⟨v, hv, ht.of_subtype (hall _ (List.getElem_mem hi))⟩
-    · obtain ⟨hk', v, w, e', c, rfl, ht⟩ := hr k p hkp
-      exact ⟨hk', v, w, e', c, rfl, hof v ht⟩
+    · obtain ⟨⟨i, hki, _⟩, v, rfl, ht⟩ := hr k p hkp
+      exact ⟨⟨i, hki⟩, v, true, true, true, rfl, hof v ht⟩
   | record _ => simp [ObjTy.view, sub] at hview
   | function F | builtin _ F =>
     obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
@@ -184,8 +184,8 @@ theorem ArrayView.finds {l : Loc} {t : Ty} (hl : LibraryOK W s) (h : ArrayView W
     ∃ r, FindsProp s (.string x.toJSString) l r ∧
       (r = none ∨ ∃ v w e c, r = some (.data v w e c) ∧ ValueHasType W v t) := by
   obtain ⟨o, len, w, ho, hk, _, _, hp, hu, hr⟩ := h.obj
-  obtain ⟨ap, hap, happ, hapn⟩ := hl.2.2.2.2.2.2.2.1
-  obtain ⟨op, hop, hopp, hopn⟩ := hl.2.2.2.2.2.2.1
+  obtain ⟨ap, hap, happ, hapn⟩ := hl.arrayProto
+  obtain ⟨op, hop, hopp, hopn⟩ := hl.objectProto
   have hown : o.ownProperty? (.string x.toJSString) = o.props.lookup (.string x.toJSString) := by
     simp only [Obj.ownProperty?, hk]
     split
@@ -240,10 +240,10 @@ theorem ValueHasType.tupleView {σ : List (String × Ty)} {b : Value} {ts : List
     refine ⟨⟨o, ds.length, true, ho, hk, hdl, fun i hi => ?_, hp, hu, fun k p hkp => ?_⟩⟩
     · obtain ⟨v, hv, ht⟩ := hel i hi
       exact ⟨v, hv, hmem i hi v ht⟩
-    · obtain ⟨hk', v, w, e', c, rfl, ht⟩ := hr k p hkp
+    · obtain ⟨⟨j, hkj, _⟩, v, rfl, ht⟩ := hr k p hkp
       obtain ⟨t, htm, hvt⟩ := ValueHasType.ofMembers_iff.mp ht
       obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem htm
-      exact ⟨hk', v, w, e', c, rfl, hmem i hi v hvt⟩
+      exact ⟨⟨j, hkj⟩, v, true, true, true, rfl, hmem i hi v hvt⟩
   | array t' => simp [ObjTy.view, sub] at hview
   | record _ => simp [ObjTy.view, sub] at hview
   | function F | builtin _ F =>
@@ -267,8 +267,8 @@ theorem array_read {σ : List (String × Ty)} {b : Value} {e : Ty} {ro : Bool} {
 theorem string_read {str : JSString} {x : Number} {call : CallFn} (hs : StoreOK W s) (hl : LibraryOK W s) :
     ∃ v, run (getMember call (.string str) (.number x)) s = (.ok v, s) ∧ v.Valid s ∧
       ValueHasType W v (Ty.join .string .undefined) := by
-  obtain ⟨sp, hsp, hspp, hspn⟩ := hl.2.2.2.2.2.2.2.2.1
-  obtain ⟨op, hop, hopp, hopn⟩ := hl.2.2.2.2.2.2.1
+  obtain ⟨sp, hsp, hspp, hspn⟩ := hl.stringProto
+  obtain ⟨op, hop, hopp, hopn⟩ := hl.objectProto
   have hfind : FindsProp s (.string x.toJSString) s.intrinsics.stringPrototype none :=
     .proto hsp (hspn x).1 (hspn x).2 hspp (.root hop (hopn x).1 (hopn x).2 hopp)
   have hjoin : ∀ v, (ValueHasType W v .string ∨ ValueHasType W v .undefined) →

@@ -25,7 +25,7 @@ theorem builtinOK_pure {name : String} {recv res : Ty} {ps : List Ty} {f : CallF
       ValueHasType W thisV recv → ArgsHaveTypes W args ps none →
       ∃ v, run (f call thisV args) s = (.ok v, s) ∧ ValueHasType W v res ∧ v.Valid s) :
     BuiltinOK name (.fn [] recv ps none res) := by
-  intro tps recv' ps' rest res' σ hF hσ W s k l o thisV args hs ho hk hthis _ hargs _
+  intro tps recv' ps' rest res' σ hF hσ W s k l o thisV args hs _ ho hk hthis _ hargs _
   simp only [Ty.fn.injEq] at hF
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
   have := typed_fn_nil hσ

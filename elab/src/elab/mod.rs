@@ -6,6 +6,7 @@ pub mod elim;
 pub mod kinds;
 pub mod notation;
 pub mod resolve;
+pub mod simp;
 pub mod structinst;
 pub mod tactic;
 
@@ -38,6 +39,8 @@ pub struct Scope {
     pub active: Vec<Name>,
     pub local_instances: Vec<Name>,
     pub erased_instances: Vec<Name>,
+    /// `attribute [-simp]` declarations.
+    pub erased_simp: Vec<Name>,
     pub local_red: Vec<(Name, crate::info::Red)>,
 }
 
@@ -79,6 +82,7 @@ pub struct Elab<C: Core> {
     pub may_postpone: bool,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
+    pub trace_simp: bool,
     pub module: Name,
     /// Errors raised while resuming postponed problems with `postponeOnError` off.
     pub errors: Vec<String>,
@@ -105,6 +109,7 @@ impl<C: Core> Elab<C> {
             next_param_idx: 1,
             may_postpone: true,
             run_tactics: false,
+            trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
             module: Name::ANON,
             errors: Vec::new(),
             trace: std::env::var_os("LEAP_TRACE").is_some(),

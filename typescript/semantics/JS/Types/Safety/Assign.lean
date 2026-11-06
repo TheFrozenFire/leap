@@ -58,7 +58,7 @@ theorem setBinding_out {x : String} {vt : VarTy} {v : Value} {tnew : Ty} (ht : T
   cases hval : b.value with
   | none =>
     rw [run_setBinding_tdz ht.store hb hval]
-    exact Out.throwError ht.store ht.library _ _
+    exact Out.throwError ht.store ht.library.toRealmOK _ _
   | some u =>
     obtain ⟨r, hr, hbr⟩ := Logic.lookupBinding_record (hb.lookupBinding ht.store)
     rw [Logic.run_setBinding (hb.lookupBinding ht.store) hr (by simp [hval]) (hmut' hmut)]
@@ -161,6 +161,24 @@ theorem safe_assign_var {k : Nat} {P : Expr → Prop} (ih : NamedSafe P k) {x : 
   rw [heq]
   split <;> exact hf'
 
+/-- The value an update writes, from a value of a numeric type: a Number of the update's type. -/
+theorem update_number {W : StoreTy} {σ : List (String × Ty)} {m : Number} {r n : Ty} {incr : Bool}
+    (hu : ValueHasType W (.number m) (r.subst σ)) (hn : n = (if incr && sub r .nat then Ty.nat else .number)) :
+    ValueHasType W (.number (if incr then Number.add m (.ofNat 1) else Number.sub m (.ofNat 1))) (n.subst σ) := by
+  subst hn
+  cases incr with
+  | false =>
+    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, Ty.subst_number]
+    exact ⟨_, rfl⟩
+  | true =>
+    rcases Bool.eq_false_or_eq_true (sub r .nat) with hnr | hnr
+    · simp only [hnr, Bool.true_and, ↓reduceIte, Ty.subst_nat]
+      obtain ⟨m', he, hm'⟩ := hu.nat_of_sub hnr
+      rw [← Value.number.inj he] at hm'
+      exact ⟨_, rfl, Number.isNatValued_add_one hm' (Number.equal_self (Number.isNaN_ofNat 1))⟩
+    · simp only [hnr, Bool.true_and, Bool.false_eq_true, ↓reduceIte, Ty.subst_number]
+      exact ⟨_, rfl⟩
+
 theorem safe_update_var {k : Nat} {x : String} {vt : VarTy} {r n : Ty}
     {incr pre : Bool} (hx : Γ.lookup x = some vt) (hmut : vt.mutable = true)
     (hτ : Φ.typeOf Γ x = some r) (hr : sub r .number = true)
@@ -178,7 +196,7 @@ theorem safe_update_var {k : Nat} {x : String} {vt : VarTy} {r n : Ty}
   cases hval : b.value with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
-    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
+    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval
@@ -190,21 +208,7 @@ theorem safe_update_var {k : Nat} {x : String} {vt : VarTy} {r n : Ty}
     rw [Logic.run_bind, show run (toNumber (callFunction (k + 1)) (.number m)) s = (.ok m, s) from rfl]
     dsimp only
     simp only [putRef_binding]
-    have hnew : ValueHasType W (.number (if incr then Number.add m (.ofNat 1) else Number.sub m (.ofNat 1)))
-        (n.subst σ) := by
-      subst hn
-      cases incr with
-      | false =>
-        simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, Ty.subst_number]
-        exact ⟨_, rfl⟩
-      | true =>
-        rcases Bool.eq_false_or_eq_true (sub r .nat) with hnr | hnr
-        · simp only [hnr, Bool.true_and, ↓reduceIte, Ty.subst_nat]
-          obtain ⟨m', he, hm'⟩ := hu.nat_of_sub hnr
-          rw [← Value.number.inj he] at hm'
-          exact ⟨_, rfl, Number.isNatValued_add_one hm' (Number.equal_self (Number.isNaN_ofNat 1))⟩
-        · simp only [hnr, Bool.true_and, Bool.false_eq_true, ↓reduceIte, Ty.subst_number]
-          exact ⟨_, rfl⟩
+    have hnew := update_number hu hn
     refine (setBinding_then ht hx hmut hnew hsub trivial fun W' s' hst' hf' => ?_).mono
       ?_ ?_ (fun _ h => h) (fun _ _ _ _ h => h)
     rotate_left
@@ -235,7 +239,7 @@ theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)
   cases hval : b.value with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
-    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
+    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval

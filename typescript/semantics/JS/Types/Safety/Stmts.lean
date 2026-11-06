@@ -149,23 +149,26 @@ theorem stmts_after {W W₁ : StoreTy} {s s₁ : State} {env : EnvLoc} {Γ : Ctx
     {Φ₁ Φ' : Fl} {J₁ J₂ : Jumps} {sm : Summary} {inits : List String} {c : Completion} {n : Nat}
     {ss : List Stmt} (hR : StmtR env Γ σ Φ₁ J₁ W₁ c s₁) (hst : Step W s W₁ s₁ env sm inits)
     (hrest : ∀ Φ₂, Φ₁ = some Φ₂ → FlowOK W₁ s₁ env Γ σ Φ₂ →
-      Out W₁ s₁ env (Stmt.summaries ss) inits (StmtR env Γ σ Φ' J₂) (run (evalStmts n env ss) s₁)) :
-    Out W₁ s₁ env (Stmt.summaries ss) inits (StmtR env Γ σ Φ' (J₁ ++ J₂))
+      Out W₁ s₁ env (Stmt.summaries ss) inits
+        (fun W c s => StmtR env Γ σ Φ' J₂ W c s ∧ (c = .normal → InitIn s env (lexNames ss)))
+        (run (evalStmts n env ss) s₁)) :
+    Out W₁ s₁ env (Stmt.summaries ss) inits
+      (fun W c s => StmtR env Γ σ Φ' (J₁ ++ J₂) W c s ∧ (c = .normal → InitIn s env (lexNames ss)))
       (run (stmtsNext n env ss c) s₁) := by
   unfold stmtsNext
   cases c with
   | normal =>
     obtain ⟨Φ₂, heq, hf⟩ := (show EnvMatches W₁ s₁ env Γ σ Φ₁ from hR).some_of
     exact (hrest Φ₂ heq hf).mono (fun _ h => h) (fun h => h) (fun _ h => h)
-      (fun _ c' _ _ hR' => hR'.mono (fun h => h)
-        (fun j Ψ hm hf => ⟨Ψ, List.mem_append_right _ hm, hf⟩) rfl)
+      (fun _ c' _ _ ⟨hR', hI⟩ => ⟨hR'.mono (fun h => h)
+        (fun j Ψ hm hf => ⟨Ψ, List.mem_append_right _ hm, hf⟩) rfl, hI⟩)
   | brk l =>
     obtain ⟨Ψ, hm, hf⟩ := hR
-    exact Out.pure hst.ok ⟨Ψ, List.mem_append_left _ hm, hf⟩
+    exact Out.pure hst.ok ⟨⟨Ψ, List.mem_append_left _ hm, hf⟩, fun h => by cases h⟩
   | cont l =>
     obtain ⟨Ψ, hm, hf⟩ := hR
-    exact Out.pure hst.ok ⟨Ψ, List.mem_append_left _ hm, hf⟩
-  | ret v => exact Out.pure hst.ok hR
+    exact Out.pure hst.ok ⟨⟨Ψ, List.mem_append_left _ hm, hf⟩, fun h => by cases h⟩
+  | ret v => exact Out.pure hst.ok ⟨hR, fun h => by cases h⟩
 
 theorem evalLabeled_decl {n : Nat} {env : EnvLoc} {L : List String} {kind : DeclKind}
     {ds : List (Pattern × Option Expr)} :
@@ -173,20 +176,23 @@ theorem evalLabeled_decl {n : Nat} {env : EnvLoc} {L : List String} {kind : Decl
   simp only [evalLabeled]
 
 /-- Statement lists of the fragment, with their declarations, are safe with each fuel up to
-`k + 1`. -/
+`k + 1`; a list that completes normally has initialized its declarations. -/
 theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc}
     (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) :
     ∀ {ss : List Stmt} {n : Nat} {Φ : Flow} {Φ' : Fl} {J : Jumps} {W : StoreTy} {s : State},
     n ≤ k + 1 → Stmt.listInFragment ss = true → HasStmts Γ (some Φ) ss Φ' J →
     Γ.Covers (Stmt.summaries ss) → DeclaredIn s env (lexNames ss) → Typed W s env Γ σ Φ →
-    Out W s env (Stmt.summaries ss) (lexNames ss) (StmtR env Γ σ Φ' J) (run (evalStmts n env ss) s)
+    Out W s env (Stmt.summaries ss) (lexNames ss)
+      (fun W c s' => StmtR env Γ σ Φ' J W c s' ∧ (c = .normal → InitIn s' env (lexNames ss)))
+      (run (evalStmts n env ss) s)
   | [], n, Φ, Φ', J, W, s, _, _, hd, _, _, ht => by
     cases hd
     cases n with
     | zero => simp only [evalStmts, run_throw]; trivial
     | succ n =>
       simp only [evalStmts]
-      exact Out.pure ht.store (show EnvMatches W s env Γ σ (some Φ) from ht.flow)
+      exact Out.pure ht.store (⟨show EnvMatches W s env Γ σ (some Φ) from ht.flow,
+        fun _ => InitIn.nil ht.env⟩ : StmtR env Γ σ (some Φ) [] W .normal s ∧ _)
   | st :: ss, n, Φ, Φ', J, W, s, hn, hfo, hd, hc, hdecl, ht => by
     simp only [Stmt.listInFragment, Bool.and_eq_true] at hfo
     rw [summaries_cons] at hc ⊢
@@ -220,7 +226,8 @@ theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc
         rw [lexNames_cons_decl hk hfod] at hdecl ⊢
         have hkv : kind ≠ .var := by rcases hk with rfl | rfl <;> simp
         have ho : Out W s env (Stmt.decl kind ds).summary (declNames ds ++ lexNames ss)
-            (StmtR env Γ σ Φ₁ []) (run (evalStmt n env (.decl kind ds)) s) := by
+            (fun W c s' => StmtR env Γ σ Φ₁ [] W c s' ∧ InitIn s' env (declNames ds))
+            (run (evalStmt n env (.decl kind ds)) s) := by
           cases n with
           | zero => simp only [evalStmt, run_throw]; trivial
           | succ n =>
@@ -235,9 +242,9 @@ theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc
                 ((safe_decls ihe hkv (by omega) hdfo hds hc.left (hdecl.sub fun _ h => List.mem_append_left _ h)
                   ht).mono (fun _ h => h) (fun h => h) (fun _ h => List.mem_append_left _ h)
                   (fun _ _ _ _ h => h))
-                fun W₁ _ s₁ hst hf => Out.pure hst.ok (show StmtR env Γ σ Φ₁ [] W₁ .normal s₁ from hf)).mono
+                fun W₁ _ s₁ hst hf => Out.pure hst.ok (show StmtR env Γ σ Φ₁ [] W₁ .normal s₁ ∧ _ from hf)).mono
                 (by simp) (by simp) (fun _ h => h) (fun _ _ _ _ h => h)
-        refine Out.bind ht.store ht.env ho fun W₁ c s₁ hst hR => ?_
+        refine Out.bind ht.store ht.env ho fun W₁ c s₁ hst ⟨hR, hI⟩ => ?_
         have := stmts_after (n := n) (J₂ := J) hR hst fun Φ₂ heq hf => by
           rw [heq] at hrest
           exact (safe_stmts (n := n) ihe ihs (by omega) hfo.2 hrest hc.right
@@ -245,6 +252,7 @@ theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc
             (ht.next hst hf)).mono (fun _ h => h) (fun h => h) (fun _ h => List.mem_append_right _ h)
             (fun _ _ _ _ h => h)
         rw [List.nil_append] at this
-        exact this
+        exact this.mono (fun _ h => h) (fun h => h) (fun _ h => h)
+          (fun _ _ _ hst' ⟨hR', hI'⟩ => ⟨hR', fun hc => (hI.preserve hst'.preserves).append (hI' hc)⟩)
 
 end JS.Types

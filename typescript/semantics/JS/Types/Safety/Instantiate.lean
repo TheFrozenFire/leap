@@ -552,7 +552,7 @@ theorem scope_entry (hs : StoreOK W s) (hl : LibraryOK W s) (henv : ∃ e, s.env
   have hflow : FlowOK ((W.withEnv s.envs.size (blockTy σ decls) (blockShared Γ decls)).withFns σ decls
       s.objs.size (functionDecls body)) (scopeState s r₀ body) s.envs.size (Γ.extend decls) σ Ψ := by
     refine FlowOK.enter_rec (env := env) (Φ := Φ) hfresh (fun x vt hx => ?_) (fun y l bs t hr hwl hm => ?_) htypes
-      (fun i a hi => ?_) hn (by simp [scopeRec, hro]) (by simp [scopeRec, hru]) hrv hrb
+      (fun i a hi => ?_) hn (by simp [scopeRec, hro]) (by simp [scopeRec, hru]) (fun x hx _ => hrv x hx) hrb
       (by rw [hWenv.1]; simp [StoreTy.withEnv]) (by rw [hWenv.2]; simp [StoreTy.withEnv]) hty hbd ?_
     · obtain ⟨l, b, bs, hb, hwl, hm, hmut, hval, hst, hsh⟩ := hvars x vt hx
       obtain ⟨hwl', hsh'⟩ := hext.2 l bs hwl

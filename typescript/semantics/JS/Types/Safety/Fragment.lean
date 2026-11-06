@@ -1,5 +1,6 @@
 import JS.Types.Safety.Spread
 import JS.Types.Safety.PlaceAssign
+import JS.Types.Safety.CompoundAssign
 import JS.Types.Safety.ObjectLit
 import JS.Types.Safety.NamedFunction
 
@@ -7,9 +8,9 @@ import JS.Types.Safety.NamedFunction
 # Expressions of the fragment
 
 Literals, variables, `this`, the operators and tests, conditionals and logical operators, property
-and index reads, assignments of variables, properties and elements, updates of variables,
-anonymous function literals, calls of variables, method calls, array literals of expressions, and
-object literals of initialized properties.
+and index reads, assignments and updates of variables, properties and elements, anonymous
+function literals, calls of variables, method calls, array literals of expressions, and object
+literals of initialized properties.
 The safety of an expression at one more fuel follows from that of expressions with each fuel up
 to it and from that of calls with as much fuel.
 -/
@@ -259,6 +260,29 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
       | succ k =>
         simp only [FragmentExpr, Expr.inFragment] at hfo
         exact safe_assignOp_var ihk hx hmut hr hfo hdv hop hsub hc ht
+    | member o name =>
+      cases hpl with
+      | prop hdo hw hr =>
+        cases k with
+        | zero =>
+          simp only [evalExpr, evalRef]
+          rw [run_bind, run_throw]; trivial
+        | succ j =>
+          simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+          exact safe_assignOp_prop (ih j (by omega)) (ih (j + 1) (by omega)) hfo.1 hfo.2 hdo hw hr hdv hop hsub hc
+            ht
+    | index o key =>
+      cases k with
+      | zero =>
+        simp only [evalExpr, evalRef]
+        rw [run_bind, run_throw]; trivial
+      | succ j =>
+        simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+        cases hpl with
+        | elem hI _ hτ _ hb => exact safe_assignOp_elem (ih (j + 1) (by omega)) hfo.2 hI hτ hb hdv hop hsub hc ht
+        | tupleElem hdo hl hi hts =>
+          exact safe_assignOp_tuple (ih j (by omega)) (ih (j + 1) (by omega)) hfo.1.1 hfo.2 hdo hl hi hts hdv
+            hop hsub hc ht
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case update =>
     intro Γ Φ target pl r w Φ₁ n incr pre hpl hr hn hsub _ _ Φ₀ σ W st env hΦ hfo hc ht
@@ -272,6 +296,26 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
         rw [run_bind, run_throw]; trivial
       | succ k =>
         exact safe_update_var hx hmut hτ hr hn hsub ht
+    | member o name =>
+      cases hpl with
+      | prop hdo hw hrf =>
+        cases k with
+        | zero =>
+          simp only [evalExpr, evalRef]
+          rw [run_bind, run_throw]; trivial
+        | succ j =>
+          simp only [FragmentExpr, Expr.inFragment] at hfo
+          exact safe_update_prop (ih j (by omega)) hfo hdo hw hrf hr hn hsub hc ht
+    | index o key =>
+      cases k with
+      | zero =>
+        simp only [evalExpr, evalRef]
+        rw [run_bind, run_throw]; trivial
+      | succ j =>
+        simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+        cases hpl with
+        | elem hI _ hτ _ hb => exact safe_update_elem hI hτ hb hr hn hsub ht
+        | tupleElem hdo hl hi hts => exact safe_update_tuple (ih j (by omega)) hfo.1 hdo hl hi hts hr hn hsub hc ht
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case function =>
     intro f Γ F Φ _ hfresh hwF hf _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ

@@ -43,9 +43,11 @@ def Expr.inFragment : Expr → Bool
   | .binary _ a b | .logical _ a b | .seq a b | .index a b => a.inFragment && b.inFragment
   | .cond a b c => a.inFragment && b.inFragment && c.inFragment
   | .assign _ (.ident _) v => v.inFragment
-  | .assign none (.member o _) v => o.inFragment && v.inFragment
-  | .assign none (.index o k) v => o.inFragment && k.inFragment && v.inFragment
+  | .assign _ (.member o _) v => o.inFragment && v.inFragment
+  | .assign _ (.index o k) v => o.inFragment && k.inFragment && v.inFragment
   | .update _ _ (.ident _) => true
+  | .update _ _ (.member o _) => o.inFragment
+  | .update _ _ (.index o k) => o.inFragment && k.inFragment
   | .function (.mk none ps r b k) => Function.inFragment (.mk none ps r b k)
   | .function (.mk (some x) ps r b .normal) => Function.inFragment (.mk (some x) ps r b .normal)
   | .call (.ident _) args => ArrayElem.exprsInFragment args
@@ -92,6 +94,10 @@ def Stmt.inFragment : Stmt → Bool
   | .for none t u b => Stmt.optExprInFragment t && Stmt.optExprInFragment u && b.inFragment
   | .for (some (.expr e)) t u b =>
     e.inFragment && Stmt.optExprInFragment t && Stmt.optExprInFragment u && b.inFragment
+  | .for (some (.decl .let ds)) t u b | .for (some (.decl .const ds)) t u b =>
+    Stmt.declsInFragment ds && Stmt.optExprInFragment t && Stmt.optExprInFragment u && b.inFragment
+  | .forOf (some .let) p e b | .forOf (some .const) p e b => p.isNames && e.inFragment && b.inFragment
+  | .switch d cases => d.inFragment && Stmt.casesInFragment cases
   | .labeled _ b => b.inFragment
   | .funDecl _ (.mk n ps r b .normal) => Function.inFragment (.mk n ps r b .normal)
   | .try block handler fin =>
@@ -126,6 +132,12 @@ def Stmt.optExprInFragment : Option Expr → Bool
 def Stmt.optInFragment : Option Stmt → Bool
   | none => true
   | some s => s.inFragment
+
+/-- Clauses of the fragment: tests and bodies of the fragment, the bodies without declarations. -/
+def Stmt.casesInFragment : List (Option Expr × List Stmt) → Bool
+  | [] => true
+  | (t, body) :: cs => Stmt.optExprInFragment t && Stmt.listInFragment body &&
+      body.all (fun st => !(st matches .decl ..)) && Stmt.casesInFragment cs
 
 end
 

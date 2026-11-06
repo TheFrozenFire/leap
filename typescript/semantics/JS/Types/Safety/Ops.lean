@@ -29,19 +29,19 @@ theorem run_throwError {α : Type} (kind : ErrorKind) (msg : String) (s : State)
   cases kind <;> simp [throwError, newError, errorPrototype, allocObj, JS.intrinsics, run_bind,
     run_get, run_set, run_throw, errorProto, errorObj]
 
-theorem errorProto_lt {W : StoreTy} {s : State} (hl : LibraryOK W s) (kind : ErrorKind) :
+theorem errorProto_lt {W : StoreTy} {s : State} (hl : RealmOK W s) (kind : ErrorKind) :
     errorProto s.intrinsics kind < s.objs.size := by
-  have h := hl.2.2.2.2.2.2.2.2.2.2.1
+  have h := hl.exist
   cases kind <;> simp_all [errorProto]
 
-theorem cells_pushError {W : StoreTy} {s : State} (hs : StoreOK W s) (hl : LibraryOK W s)
+theorem cells_pushError {W : StoreTy} {s : State} (hs : StoreOK W s) (hl : RealmOK W s)
     (kind : ErrorKind) : Logic.CellsWF { s with objs := s.objs.push (errorObj s.intrinsics kind) } :=
   hs.cells.pushObj ⟨fun p hp => by cases hp; exact errorProto_lt hl kind,
     fun _ h => by simp [errorObj] at h, trivial⟩
 
 /-- Throwing a native error is a typed step. -/
 theorem Out.throwError {α : Type} {W : StoreTy} {s : State} {env : EnvLoc} {sm : Summary}
-    {inits : List String} {R : StoreTy → α → State → Prop} (hs : StoreOK W s) (hl : LibraryOK W s)
+    {inits : List String} {R : StoreTy → α → State → Prop} (hs : StoreOK W s) (hl : RealmOK W s)
     (kind : ErrorKind) (msg : String) : Out W s env sm inits R (run (JS.throwError kind msg : M α) s) := by
   rw [run_throwError]
   exact ⟨W, (Grows.push s _).step hs (cells_pushError hs hl kind)
