@@ -46,7 +46,7 @@ def Out {α : Type} (W : StoreTy) (s : State) (env : EnvLoc) (sm : Summary) (ini
 theorem Preserves.refl (W : StoreTy) (s : State) : Preserves W s s where
   objs_size := Nat.le_refl _
   envs_size := Nat.le_refl _
-  envs := fun _ e he => ⟨e, he, rfl, rfl, rfl, rfl, fun _ b hb hi => ⟨b, hb, hi⟩⟩
+  envs := fun _ e he => ⟨e, he, rfl, rfl, rfl, fun _ => rfl, fun _ b hb hi => ⟨b, hb, hi⟩⟩
   objs := fun _ _ ho => .inr ho
   lengths := fun _ len w h => ⟨len, w, h, Nat.le_refl _⟩
   intrinsics := rfl
@@ -65,7 +65,7 @@ theorem Preserves.trans {W W₁ : StoreTy} {s s₁ s₂ : State} (h₁ : Preserv
     intro l e he
     obtain ⟨e₁, he₁, ho₁, ht₁, hu₁, hv₁, hi₁⟩ := h₁.envs l e he
     obtain ⟨e₂, he₂, ho₂, ht₂, hu₂, hv₂, hi₂⟩ := h₂.envs l e₁ he₁
-    refine ⟨e₂, he₂, ho₂.trans ho₁, ht₂.trans ht₁, hu₂.trans hu₁, hv₂.trans hv₁, ?_⟩
+    refine ⟨e₂, he₂, ho₂.trans ho₁, ht₂.trans ht₁, hu₂.trans hu₁, fun x => (hv₂ x).trans (hv₁ x), ?_⟩
     intro x b hb hi
     obtain ⟨b₁, hb₁, hi'⟩ := hi₁ x b hb hi
     exact hi₂ x b₁ hb₁ hi'

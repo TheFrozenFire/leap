@@ -126,13 +126,13 @@ theorem Grows.storeOK {W : StoreTy} (h : StoreOK W s) (hc : Logic.CellsWF s') : 
   refine ⟨fun l d hd => ?_, fun l bs hb => ?_, hc⟩
   · obtain ⟨o, ho, hok⟩ := h.objs l d hd
     exact ⟨o, hg.objs l o ho, hg.objOK hok⟩
-  · obtain ⟨e, he, hv⟩ := h.envs l bs hb
-    exact ⟨e, by rw [hg.envs]; exact he, hv⟩
+  · obtain ⟨hnd, e, he, hv⟩ := h.envs l bs hb
+    exact ⟨hnd, e, by rw [hg.envs]; exact he, hv⟩
 
 theorem Grows.preserves (W : StoreTy) : Preserves W s s' where
   objs_size := hg.objs_size
   envs_size := hg.envs_size ▸ Nat.le_refl _
-  envs := fun l e he => ⟨e, by rw [hg.envs]; exact he, rfl, rfl, rfl, rfl,
+  envs := fun l e he => ⟨e, by rw [hg.envs]; exact he, rfl, rfl, rfl, fun _ => rfl,
     fun _ b hb hi => ⟨b, hb, hi⟩⟩
   objs := fun l o ho => .inr (hg.objs l o ho)
   lengths := fun l len w h => by

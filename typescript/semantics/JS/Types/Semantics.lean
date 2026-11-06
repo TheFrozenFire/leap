@@ -210,13 +210,14 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
   | .builtin name F => (∃ a r ps rest res, F = .fn a r ps rest res) ∧ o.kind = .builtin name
 
 /-- A state agrees with a store typing: every typed object and environment record exists and
-agrees with its type, and initialized bindings hold values of their declared types. Its cells
+agrees with its type, a typed record declares each name once, and initialized bindings hold
+values of their declared types. Its cells
 are well-formed (`JS.Logic.CellsWF`): values refer to existing objects, and prototype and
 environment chains point backwards in the stores, so they are acyclic. -/
 structure StoreOK (W : StoreTy) (s : State) : Prop where
   objs : ∀ l d, W.objs l = some d → ∃ o, s.obj? l = some o ∧ ObjOK W s o d
-  envs : ∀ l bs, W.envs l = some bs → ∃ e, s.env? l = some e ∧ ∀ x t, (x, t) ∈ bs →
-    ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t
+  envs : ∀ l bs, W.envs l = some bs → (bs.map (·.1)).Nodup ∧ ∃ e, s.env? l = some e ∧
+    ∀ x t, (x, t) ∈ bs → ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t
   cells : Logic.CellsWF s
 
 /-- What evaluation may change: the stores only grow; existing environment records keep their
@@ -228,7 +229,7 @@ structure Preserves (W : StoreTy) (s s' : State) : Prop where
   envs_size : s.envs.size ≤ s'.envs.size
   envs : ∀ l e, s.env? l = some e → ∃ e', s'.env? l = some e' ∧ e'.outer = e.outer ∧
     e'.thisBinding = e.thisBinding ∧ e'.unmodelled = e.unmodelled ∧
-    e'.vars.map (fun xb => (xb.1, xb.2.mutable)) = e.vars.map (fun xb => (xb.1, xb.2.mutable)) ∧
+    (∀ x, (e'.vars.lookup x).map (·.mutable) = (e.vars.lookup x).map (·.mutable)) ∧
     ∀ x b, e.vars.lookup x = some b → b.value.isSome = true →
       ∃ b', e'.vars.lookup x = some b' ∧ b'.value.isSome = true
   objs : ∀ l o, s.obj? l = some o →

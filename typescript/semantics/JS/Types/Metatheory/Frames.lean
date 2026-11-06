@@ -10,25 +10,10 @@ after it, when it changes only the typed bindings its summary allows (`Assigns`)
 
 namespace JS.Types
 
-theorem lookup_map_snd {β : Type} (g : Binding → β) (vs : List (String × Binding)) (x : String) :
-    (vs.map fun xb => (xb.1, g xb.2)).lookup x = (vs.lookup x).map g := by
-  induction vs with
-  | nil => rfl
-  | cons xb vs ih =>
-    rcases xb with ⟨y, b⟩
-    simp only [List.map_cons, List.lookup_cons]
-    split <;> simp_all
-
-/-- Records with the same names and mutability bind the same names, equally mutable. -/
-theorem lookup_mutable_eq {vs vs' : List (String × Binding)}
-    (h : vs'.map (fun xb => (xb.1, xb.2.mutable)) = vs.map (fun xb => (xb.1, xb.2.mutable)))
-    (x : String) : (vs'.lookup x).map (·.mutable) = (vs.lookup x).map (·.mutable) := by
-  rw [← lookup_map_snd, ← lookup_map_snd, h]
-
 theorem lookup_isSome_eq {vs vs' : List (String × Binding)}
-    (h : vs'.map (fun xb => (xb.1, xb.2.mutable)) = vs.map (fun xb => (xb.1, xb.2.mutable)))
+    (h : ∀ x, (vs'.lookup x).map (·.mutable) = (vs.lookup x).map (·.mutable))
     (x : String) : (vs'.lookup x).isSome = (vs.lookup x).isSome := by
-  have := congrArg Option.isSome (lookup_mutable_eq h x)
+  have := congrArg Option.isSome (h x)
   simpa using this
 
 theorem Resolves.exists_env {s : State} {env l : EnvLoc} {x : String} (h : Resolves s env x l) :
@@ -98,7 +83,7 @@ theorem Preserves.binding {env l : EnvLoc} {x : String} {b : Binding} (h : Bindi
       (b.value.isSome = true → b'.value.isSome = true) := by
   obtain ⟨hr, e, he, hb⟩ := h
   obtain ⟨e', he', _, _, _, hvars, hinit⟩ := hp.envs _ _ he
-  have hm := lookup_mutable_eq hvars x
+  have hm := hvars x
   rw [hb] at hm
   cases hb' : e'.vars.lookup x with
   | none => rw [hb'] at hm; cases hm
