@@ -24,8 +24,16 @@ function evaluate(source, fuel) {
 }
 
 test('module mode evaluates the body without an export and preserves thrown values', () => {
-  assert.deepEqual(evaluate('const value = 42;', 1000), { status: 'completed' });
-  assert.deepEqual(evaluate('throw 42;', 1000), { status: 'threw', value: 'n:4045000000000000', errorType: null });
+  assert.deepEqual(evaluate('const value = 42;', 1000), { status: 'completed', output: [] });
+  assert.deepEqual(evaluate('throw 42;', 1000), { status: 'threw', value: 'n:4045000000000000', errorType: null, output: [] });
+});
+
+test('asynchronous tests pass when their output reports completion after the job queue', () => {
+  const done = 'function $DONE(e) { console.log(e ? "Test262:AsyncTestFailure:" + e : "Test262:AsyncTestComplete"); }\n';
+  assert(matches(evaluate(done + 'Promise.resolve().then(() => $DONE());', 1000), null, true));
+  assert(!matches(evaluate(done + 'Promise.reject(1).then(() => $DONE(), $DONE);', 1000), null, true));
+  assert(!matches(evaluate(done + 'new Promise(() => {}).then(() => $DONE());', 1000), null, true));
+  assert.deepEqual(evaluate('await new Promise(r => setTimeout(r, 1)); throw 1;', 1000).status, 'threw');
 });
 
 test('runtime negatives recognize native and user-defined error constructors', () => {

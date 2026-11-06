@@ -3,7 +3,8 @@ export const roots = [
   ...['Array', 'Object', 'String', 'Number', 'Math', 'JSON', 'Boolean', 'Error', 'Function',
     'NativeErrors', 'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'Symbol', 'Map', 'Set', 'Iterator',
     'ArrayIteratorPrototype', 'StringIteratorPrototype', 'MapIteratorPrototype',
-    'SetIteratorPrototype'].map(name => `test/built-ins/${name}`),
+    'SetIteratorPrototype', 'Promise', 'GeneratorPrototype', 'GeneratorFunction', 'AsyncFunction',
+    'AggregateError'].map(name => `test/built-ins/${name}`),
 ];
 
 // These features can occur in the subset; individual APIs can still abort as unsupported.
@@ -25,6 +26,8 @@ export const features = new Set([
   'Symbol.matchAll', 'Symbol.prototype.description', 'Symbol.replace', 'Symbol.search',
   'Symbol.species', 'Symbol.split', 'Symbol.toPrimitive', 'Symbol.toStringTag',
   'Symbol.unscopables', 'Map', 'Set', 'set-methods',
+  'generators', 'async-functions', 'top-level-await', 'Promise', 'Promise.prototype.finally',
+  'Promise.allSettled', 'Promise.any', 'promise-with-resolvers', 'promise-try', 'AggregateError',
 ]);
 
 export const workers = 12;
@@ -41,7 +44,14 @@ export function readable(value) {
     Array.from({ length: hex.length / 4 }, (_, i) => String.fromCharCode(parseInt(hex.slice(i * 4, i * 4 + 4), 16))).join('')));
 }
 
-export function matches(outcome, negative) {
+// The host's `print` for asynchronous tests, whose $DONE (harness/doneprintHandle.js) prints
+// their completion.
+export const asyncPrelude = 'function print(message) { console.log(message); }\n';
+
+// An asynchronous test passes when the module completes and its output reports completion.
+export function matches(outcome, negative, async = false) {
+  if (async) return outcome.status === 'completed' && outcome.output.includes('Test262:AsyncTestComplete') &&
+    !outcome.output.some(line => line.startsWith('Test262:AsyncTestFailure'));
   if (!negative) return outcome.status === 'completed';
   return outcome.status === 'threw' && outcome.errorType === negative.type;
 }

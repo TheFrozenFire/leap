@@ -34,12 +34,15 @@ for (const root of roots) for (const path of walk(root)) {
   const flags = meta.flags ?? [];
   const excluded = (meta.features ?? []).filter(f => !features.has(f));
   for (const feature of excluded) skippedFeatures[feature] = (skippedFeatures[feature] ?? 0) + 1;
-  const flag = ['noStrict', 'raw', 'async', 'CanBlockIsTrue'].find(f => flags.includes(f));
+  const async = flags.includes('async');
+  const flag = ['noStrict', 'raw', 'CanBlockIsTrue'].find(f => flags.includes(f)) ??
+    (async && meta.negative ? 'async' : undefined);
   const agent = /\$262\s*\.\s*agent\b/.test(source);
   if (flag || agent || excluded.length) {
     results.push({ path, category: 'skipped', reason: flag ? `flag: ${flag}` : agent ? 'agent test' : `features: ${excluded.join(', ')}` });
   } else {
-    tasks.push({ path, includes: meta.includes ?? [], negative: meta.negative ?? null });
+    tasks.push({ path, includes: [...(meta.includes ?? []), ...(async ? ['doneprintHandle.js'] : [])],
+      negative: meta.negative ?? null, async });
   }
 }
 console.log(`${results.length + tasks.length} tests; ${tasks.length} selected; ${results.length} skipped; ${workers} workers`);

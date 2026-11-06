@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { translate } from '../../../parse/ts2ast.ts';
-import { fuel, timeoutMs, matches, readable } from './config.mjs';
+import { fuel, timeoutMs, matches, readable, asyncPrelude } from './config.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const [suite, temp] = process.argv.slice(2);
@@ -24,10 +24,11 @@ function run(command, args) {
 
 process.on('message', task => {
   try {
-    const { path, includes, negative } = task;
+    const { path, includes, negative, async } = task;
     const source = readFileSync(join(suite, path), 'utf8');
     const early = negative && ['parse', 'resolution'].includes(negative.phase);
-    const combined = early ? source : [...new Set(['assert.js', 'sta.js', ...includes])].map(include).join('\n') + '\n' + source;
+    const combined = early ? source : (async ? asyncPrelude : '') +
+      [...new Set(['assert.js', 'sta.js', ...includes])].map(include).join('\n') + '\n' + source;
     const file = join(temp, 'test.js');
     writeFileSync(file, combined);
     let ast;
@@ -65,8 +66,8 @@ process.on('message', task => {
       process.send({ category: 'unsupported', reason: outcome.reason });
       return;
     }
-    const expected = negative ? `throw ${negative.type}` : 'normal completion';
-    if (matches(outcome, negative)) {
+    const expected = async ? 'Test262:AsyncTestComplete' : negative ? `throw ${negative.type}` : 'normal completion';
+    if (matches(outcome, negative, async)) {
       process.send({ category: 'pass', outcome, expected });
       return;
     }
@@ -74,9 +75,11 @@ process.on('message', task => {
     const moduleFile = join(temp, 'test.mjs');
     writeFileSync(moduleFile, combined);
     const node = JSON.parse(run(process.execPath, [join(here, 'node-module.mjs'), moduleFile]));
-    const display = result => result.status === 'completed' ? 'normal completion'
-      : `throw:${readable(result.value)} (${result.errorType ?? 'non-error'})`;
-    process.send({ category: matches(node, negative) ? 'fail' : 'module-incompatible',
+    const display = result => (result.status === 'completed' ? 'normal completion'
+      : result.status === 'pending' ? 'pending'
+      : `throw:${readable(result.value)} (${result.errorType ?? 'non-error'})`) +
+      (result.output?.length ? ` output ${JSON.stringify(result.output)}` : '');
+    process.send({ category: matches(node, negative, async) ? 'fail' : 'module-incompatible',
       outcome, actual: display(outcome), expected, node: display(node) });
   } catch (error) {
     process.send({ category: 'resource-limit', reason: error.message });
