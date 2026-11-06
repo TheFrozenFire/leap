@@ -259,4 +259,41 @@ theorem sort_link : ∀ (n : Nat) (xs : Array Number), xs.size = n →
       rw [this]; exact hd4
     · exact Nat.le_trans (Nat.le_trans (Nat.le_of_lt hsz2') hx3.objs_size) hf4
 
+/-- Evaluating `sorting/sort.ts` in a world binds `insert` and `sort` to closures of their
+declarations in the new module environment record, and ends in a world that keeps every cell. -/
+theorem sort_module {s : State} (hw : World s) :
+    ∃ s', Converges (evalModule · sort.module) s (.ok s.envs.size, s') ∧ World s' ∧ Extends s s' ∧
+      SortEnv s' s.envs.size s.objs.size (s.objs.size + 2) := by
+  obtain ⟨s', hc, hw', hx, hb⟩ := evalModule_functions (fs := [("insert", insertFn), ("sort", sortFn)])
+    hw sort_module_body (by decide) (by
+      intro p hp
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at hp
+      rcases hp with rfl | rfl
+      · exact ⟨_, _, _, _, insertFn_eq⟩
+      · exact ⟨_, _, _, _, sortFn_eq⟩)
+  obtain ⟨hi1, hi2⟩ := hb 0 (by decide)
+  obtain ⟨hs1, hs2⟩ := hb 1 (by decide)
+  exact ⟨s', hc, hw', hx, ⟨hi1, hs1, hi2, hs2⟩⟩
+
+/-- The link theorem of `sort`: in every world where `sort` is bound as by module evaluation, a
+call on a dense array of Numbers returns, for all sufficiently large fuel, a new array that
+represents the shallow `sort` of its elements, keeping every existing cell. -/
+theorem sort_call {s : State} {menv : EnvLoc} {insL sortL xsL : Loc} {xs : Array Number}
+    (hw : World s) (henv : SortEnv s menv insL sortL) (ha : DenseNumbers s xsL xs) :
+    ∃ k₀ out s', (∀ k, k₀ ≤ k → run (callFunction k (.object sortL) .undefined [.object xsL]) s =
+        (.ok (.object out), s')) ∧
+      DenseNumbers s' out (sort xs) ∧ s.objs.size ≤ out ∧ World s' ∧ Extends s s' :=
+  (sort_link _ xs rfl hw henv ha).returnsNumbers
+
+/-- The deep `sort` sorts: its result is a sorted permutation of the input when no element is
+NaN. -/
+theorem sort_sorts {s : State} {menv : EnvLoc} {insL sortL xsL : Loc} {xs : Array Number}
+    (hw : World s) (henv : SortEnv s menv insL sortL) (ha : DenseNumbers s xsL xs) (hn : NoNaN xs) :
+    ∃ k₀ out s' ys, (∀ k, k₀ ≤ k → run (callFunction k (.object sortL) .undefined [.object xsL]) s =
+        (.ok (.object out), s')) ∧
+      DenseNumbers s' out ys ∧ Sorted ys ∧ ys.toList.Perm xs.toList ∧
+      s.objs.size ≤ out ∧ World s' ∧ Extends s s' := by
+  obtain ⟨k₀, out, s', hk, hd, hf, hw', hx⟩ := sort_call hw henv ha
+  exact ⟨k₀, out, s', sort xs, hk, hd, sort_sorted hn, sort_perm xs, hf, hw', hx⟩
+
 end Sorting
