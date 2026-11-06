@@ -6,7 +6,6 @@ use crate::level::Level;
 use crate::meta::{Ex, MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
-use rustc_hash::FxHashMap;
 
 #[derive(Clone, Debug)]
 pub enum Arg {
@@ -36,8 +35,8 @@ enum LRes {
 /// The elaboration state saved for overloaded alternatives.
 pub struct ElabSaved<C: Core> {
     meta: C::Saved,
-    pending: Vec<u32>,
-    synth: FxHashMap<u32, SynthKind>,
+    pending: super::Pending,
+    synth: super::Synth,
     level_names: usize,
     next_param_idx: u32,
 }
@@ -103,7 +102,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_app_aux(&mut self, f: &Syntax, named: Vec<NamedArg>, args: Vec<Arg>, ellipsis: bool, expected: Option<Expr>) -> R<Expr> {
         let base = self.save_elab();
-        let mut results: Vec<(R<Expr>, Option<(C::Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)> = Vec::new();
+        let mut results: Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)> = Vec::new();
         self.elab_app_fn(f, Vec::new(), &named, &args, expected, false, ellipsis, false, &base, &mut results)?;
         // A postponing alternative postpones the whole application: `observing` does not catch
         // postponement.
@@ -172,7 +171,7 @@ impl<C: Core> Elab<C> {
         err("overloaded, errors")
     }
 
-    fn goto_elab(&mut self, base: &ElabSaved<C>, s: &(C::Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)) {
+    fn goto_elab(&mut self, base: &ElabSaved<C>, s: &(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)) {
         self.m.goto(&base.meta, &s.0);
         self.pending = s.1.clone();
         self.synth = s.2.clone();
@@ -185,7 +184,7 @@ impl<C: Core> Elab<C> {
         &mut self,
         base: &ElabSaved<C>,
         overloaded: bool,
-        results: &mut Vec<(R<Expr>, Option<(C::Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
+        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)>,
         f: impl FnOnce(&mut Self) -> R<Expr>,
     ) {
         if !overloaded {
@@ -212,7 +211,7 @@ impl<C: Core> Elab<C> {
         ellipsis: bool,
         overloaded: bool,
         base: &ElabSaved<C>,
-        results: &mut Vec<(R<Expr>, Option<(C::Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
+        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)>,
     ) -> R<()> {
         let k = f.kind();
         if k == self.k.choice {
@@ -309,10 +308,16 @@ impl<C: Core> Elab<C> {
         ellipsis: bool,
         overloaded: bool,
         base: &ElabSaved<C>,
-        results: &mut Vec<(R<Expr>, Option<(C::Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
+        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)>,
     ) -> R<()> {
         let n = id.ident_name().unwrap();
-        let cands = match self.resolve_name(n, id.pre(), us) {
+        let cands = match self.resolve_name_cands(n, id.pre(), us) {
+            Ok(c) if c.is_empty() && self.auto_bound.is_some() && self.auto_bound_name_ok(n) => return Err(Ex::AutoBound(n)),
+            Ok(c) if c.is_empty() => {
+                let d = self.m.st().names.erase_macro_scopes(n);
+                results.push((err(format!("unknown identifier '{}'", self.m.st().names.display(d))), None));
+                return Ok(());
+            }
             Ok(c) => c,
             Err(e) => {
                 results.push((Err(e), None));

@@ -17,7 +17,7 @@ use crate::meta::{Ctx, Ex, MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use kinds::Kinds;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 #[derive(Clone, Debug)]
 pub enum OpenDecl {
@@ -43,6 +43,11 @@ pub struct Scope {
     pub erased_simp: Vec<Name>,
     pub local_red: Vec<(Name, crate::info::Red)>,
 }
+
+/// The pending synthetic metavariables, oldest first, and their kinds: persistent, so that saving
+/// the elaboration state is cheap (Lean's `pendingMVars` and `syntheticMVars`).
+pub type Pending = im::Vector<u32>;
+pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 
 #[derive(Clone, Debug)]
 pub enum SynthKind {
@@ -71,8 +76,8 @@ pub struct Elab<C: Core> {
     pub m: C,
     pub k: Kinds,
     pub scope: Scope,
-    pub pending: Vec<u32>,
-    pub synth: FxHashMap<u32, SynthKind>,
+    pub pending: Pending,
+    pub synth: Synth,
     /// Universe names usable in the declaration, in order.
     /// Universe names of the declaration, oldest first (Lean keeps them newest first).
     pub level_names: Vec<Name>,
@@ -92,6 +97,8 @@ pub struct Elab<C: Core> {
     pub named_mvars: Vec<(Name, Expr)>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
+    /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
+    pub auto_bound: Option<Vec<Expr>>,
 }
 
 
@@ -102,8 +109,8 @@ impl<C: Core> Elab<C> {
             m,
             k,
             scope: Scope::default(),
-            pending: Vec::new(),
-            synth: FxHashMap::default(),
+            pending: Pending::new(),
+            synth: Synth::default(),
             level_names: Vec::new(),
             extra_level_names: Vec::new(),
             next_param_idx: 1,
@@ -116,6 +123,7 @@ impl<C: Core> Elab<C> {
             depth: 0,
             named_mvars: Vec::new(),
             expr_stx: Vec::new(),
+            auto_bound: None,
         }
     }
 
@@ -130,6 +138,7 @@ impl<C: Core> Elab<C> {
         self.errors.clear();
         self.named_mvars.clear();
         self.expr_stx.clear();
+        self.auto_bound = None;
     }
 
     /// Syntax standing for an elaborated term.
@@ -152,7 +161,7 @@ impl<C: Core> Elab<C> {
     // Synthetic metavariables.
 
     pub fn register(&mut self, m: u32, k: SynthKind) {
-        self.pending.push(m);
+        self.pending.push_back(m);
         self.synth.insert(m, k);
     }
 
@@ -258,18 +267,18 @@ impl<C: Core> Elab<C> {
     }
 
     fn synthesize_step(&mut self, postpone_on_error: bool) -> R<bool> {
-        let pending = std::mem::take(&mut self.pending);
+        let pending: Vec<u32> = std::mem::take(&mut self.pending).into_iter().collect();
         let n = pending.len();
-        let mut remaining = Vec::new();
+        let mut remaining = Pending::new();
         for (i, &id) in pending.iter().enumerate() {
             let ok = match self.synthesize_one(id, postpone_on_error) {
                 Ok(b) => b,
                 Err(e) => {
                     // Put back the unprocessed ones before failing.
-                    remaining.push(id);
-                    remaining.extend_from_slice(&pending[i + 1..]);
-                    let mut newer = std::mem::take(&mut self.pending);
-                    remaining.append(&mut newer);
+                    remaining.push_back(id);
+                    remaining.extend(pending[i + 1..].iter().copied());
+                    let newer = std::mem::take(&mut self.pending);
+                    remaining.append(newer);
                     self.pending = remaining;
                     return Err(e);
                 }
@@ -277,12 +286,12 @@ impl<C: Core> Elab<C> {
             if ok {
                 self.synth.remove(&id);
             } else {
-                remaining.push(id);
+                remaining.push_back(id);
             }
         }
         let progress = remaining.len() != n;
-        let mut newer = std::mem::take(&mut self.pending);
-        remaining.append(&mut newer);
+        let newer = std::mem::take(&mut self.pending);
+        remaining.append(newer);
         self.pending = remaining;
         Ok(progress || self.pending.len() != n)
     }
@@ -346,6 +355,7 @@ impl<C: Core> Elab<C> {
                         self.restore_elab(&s);
                         Ok(false)
                     }
+                    Err(e @ Ex::AutoBound(_)) => Err(e),
                     Err(e) => {
                         if postpone_on_error {
                             self.restore_elab(&s);
@@ -359,14 +369,58 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn synthesize_using_default(&mut self) -> R<bool> {
-        let pending = self.pending.clone();
-        // Default instance priorities, highest first.
+    /// Lean's `synthesizePending` for the instance arguments of a default instance: instance
+    /// search until no progress, then a default instance for one of them, and again.
+    fn synthesize_pending_insts(&mut self, mut ms: Vec<u32>) -> R<bool> {
+        loop {
+            loop {
+                let n = ms.len();
+                let mut rest = Vec::new();
+                for m in ms {
+                    let s = self.m.save();
+                    if !self.synth_inst_core(m).unwrap_or(false) {
+                        self.m.restore(s);
+                        rest.push(m);
+                    }
+                }
+                ms = rest;
+                if ms.len() == n {
+                    break;
+                }
+            }
+            if ms.is_empty() {
+                return Ok(true);
+            }
+            let Some(i) = self.first_using_default(&ms)? else { return Ok(false) };
+            ms.remove(i);
+        }
+    }
+
+    /// The first of `ms` a default instance solves (Lean's `synthesizeSomeUsingDefault?`).
+    fn first_using_default(&mut self, ms: &[u32]) -> R<Option<usize>> {
+        let prios = self.default_prios();
+        for (i, &m) in ms.iter().enumerate() {
+            for &prio in &prios {
+                if self.try_default_instance(m, prio)? {
+                    return Ok(Some(i));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Default instance priorities, highest first.
+    fn default_prios(&self) -> Vec<u32> {
         let mut prios: Vec<u32> = self.m.info().default_instances.values().flatten().map(|&(_, p)| p).collect();
         prios.sort_unstable();
         prios.dedup();
         prios.reverse();
-        for prio in prios {
+        prios
+    }
+
+    fn synthesize_using_default(&mut self) -> R<bool> {
+        let pending = self.pending.clone();
+        for prio in self.default_prios() {
             for &id in &pending {
                 if !matches!(self.synth.get(&id), Some(SynthKind::TypeClass)) {
                     continue;
@@ -417,14 +471,8 @@ impl<C: Core> Elab<C> {
                 let ok = self.m.is_def_eq(mv, cand).unwrap_or(false);
                 self.m.cfg_mut().assign_synthetic_opaque = old;
                 if ok {
-                    let mut all = true;
-                    for im in inst_mvars {
-                        if !self.synth_inst_core(im).unwrap_or(false) {
-                            all = false;
-                            break;
-                        }
-                    }
-                    if all {
+                    inst_mvars.reverse();
+                    if self.synthesize_pending_insts(inst_mvars)? {
                         if self.trace {
                             eprintln!("default instance {} for {}", self.m.st().names.display(inst), self.show(ty));
                         }
@@ -450,7 +498,7 @@ impl<C: Core> Elab<C> {
     pub fn with_synthesize_partial<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_as(Postpone::Yes, f)
     }
-    fn with_synthesize_as<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    pub(super) fn with_synthesize_as<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let saved = std::mem::take(&mut self.pending);
         let r = f(self).and_then(|x| self.synthesize(postpone).map(|()| x));
         let new = std::mem::replace(&mut self.pending, saved);
@@ -879,10 +927,13 @@ impl<C: Core> Elab<C> {
             return Ok(r);
         }
         if let Some(n) = stx.ident_name() {
-            if self.level_names.contains(&n) {
-                return Ok(self.m.st().lv.param(n));
+            if !self.level_names.contains(&n) {
+                if self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
+                    return err(format!("unknown universe level {}", self.m.st().names.display(n)));
+                }
+                self.level_names.push(n);
             }
-            return err(format!("unknown universe level {}", self.m.st().names.display(n)));
+            return Ok(self.m.st().lv.param(n));
         }
         if stx.kind() == self.k.level_ident {
             return self.elab_level(&stx.arg(0));

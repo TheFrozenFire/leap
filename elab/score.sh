@@ -10,7 +10,8 @@ ENV=${ENV:-$s/elab-work/env} META=${META:-$s/term-elab/meta.jsonl}
 CORPUS=${CORPUS:-$s/term-elab/run2/corpus.jsonl} EXPORT=${EXPORT:-$s/term-elab/mathlib-binders.ndjson}
 "$here/build.sh" && (cd "$here/gate" && cargo build --release -q)
 mkdir -p "$out"
-systemd-run --user --scope -q -p MemoryMax=16G "$here/target/release/leap-elab" run "$ENV" "$META" "$CORPUS" "$out" ${ONLY:+--only $ONLY}
+systemd-run --user --scope -q -p MemoryMax=16G "$here/target/release/leap-elab" run "$ENV" "$META" "$CORPUS" "$out" \
+  -DmaxSynthPendingDepth=3 -DautoImplicit=false ${ONLY:+--only $ONLY}
 KERNEL_THREADS=${KERNEL_THREADS:-8} systemd-run --user --scope -q -p MemoryMax=20G \
   "$here/gate/target/release/leap-gate" "$EXPORT" "$out/fragments.ndjson" "$out/gate.jsonl"
 python3 "$here/score.py" "$out" "$(dirname "$CORPUS")/baseline.jsonl"
