@@ -1,5 +1,5 @@
 import JS.Types.Safety.Call
-import JS.Types.Safety.Stmts
+import JS.Types.Safety.Scope
 import JS.Logic.Stmt
 
 /-!
@@ -363,5 +363,336 @@ theorem bindsParams_idents {Γ : Ctx} {σ : List (String × Ty)} {W : StoreTy} :
       simp only [Flow.init, Flow.assign, Flow.forget] at this
       exact (List.mem_filter.mp this).1
   | _ :: _, _, [], _, _, h, _, _ => by cases h
+
+section subst
+
+variable {σ σc : List (String × Ty)} {tps : List String} {Γc : Ctx}
+
+theorem lookup_none_of_keys (hσ : σ.map (·.1) = tps) {a : String} (ha : a ∉ tps) : σ.lookup a = none := by
+  apply List.lookup_eq_none_iff.mpr
+  intro p hp
+  have : p.1 ∈ tps := hσ ▸ List.mem_map_of_mem hp
+  simp only [bne_iff_ne, ne_eq]
+  rintro rfl
+  exact ha this
+
+/-- A type of the closure's context means the same under the call's substitution. -/
+theorem subst_call_outer (hσ : σ.map (·.1) = tps)
+    (htps : tps.all (!Γc.tvars.contains ·) = true) {t : Ty} (ht : Γc.wf t = true) :
+    t.subst (σ ++ σc) = t.subst σc := by
+  apply Ty.subst_congr
+  intro a ha
+  have hin : a ∈ Γc.tvars := by
+    simpa using List.all_eq_true.mp ht a ha
+  have hnot : a ∉ tps := by
+    intro h
+    have := List.all_eq_true.mp htps a h
+    simp [hin] at this
+  rw [List.lookup_append, lookup_none_of_keys hσ hnot, Option.none_or]
+
+/-- A component of the function type under its own binders, instantiated by the call, is the
+component under the call's substitution. -/
+theorem subst_call_inner (hσ : σ.map (·.1) = tps) (hcl : Closed σc) (t : Ty) :
+    (t.subst (Ty.under σc tps)).subst σ = t.subst (σ ++ σc) := by
+  rw [Ty.subst_subst (hcl.under tps)]
+  apply Ty.subst_congr
+  intro a _
+  rw [List.lookup_append, List.lookup_append, Ty.lookup_under]
+  by_cases ha : a ∈ tps
+  · simp only [ha, ↓reduceIte, Option.none_or]
+    have hs := lookup_isSome_of_mem (l := σ) (x := a) (by rw [hσ]; exact ha)
+    obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp hs
+    simp [hu]
+  · simp [ha, lookup_none_of_keys hσ ha]
+
+end subst
+
+section entry
+
+/-- The function environment record of a call once instantiated: maybe `arguments`, the
+parameters bound to the arguments, and the body's declarations uninitialized. -/
+def entryRec (c : Closure) (A : List (String × Binding)) (names : List String) (args : List Value)
+    (decls : List (String × VarTy)) (tb : Option ThisBinding) : EnvRec :=
+  { vars := A ++ paramBindings names args ++ decls.map (fun d => (d.1, ⟨none, d.2.mutable⟩)),
+    outer := some c.env, thisBinding := tb }
+
+/-- The store typing of a call's record: the declared types of the parameters and body
+declarations. -/
+def entryTy (σ : List (String × Ty)) (ds : List (String × VarTy)) : List (String × Ty) :=
+  ds.map fun d => (d.1, d.2.ty.subst σ)
+
+/-- The bindings of a call's record that closures created in the body assign. -/
+def entryShared (ia : List String) (ds : List (String × VarTy)) : List String :=
+  (ds.filter fun d => d.2.mutable && ia.contains d.1).map (·.1)
+
+theorem paramBindings_lookup {names : List String} {args : List Value} {x : String} (hx : x ∈ names) :
+    ∃ v, (paramBindings names args).lookup x = some ⟨some v, true⟩ := by
+  induction names generalizing args with
+  | nil => simp at hx
+  | cons y ys ih =>
+    by_cases hxy : x = y
+    · subst hxy; cases args <;> simp [paramBindings]
+    · have hx' : x ∈ ys := by simpa [hxy] using hx
+      have : (x == y) = false := by simpa using hxy
+      cases args with
+      | nil => simpa [paramBindings, List.lookup_cons, this] using ih (args := []) hx'
+      | cons a as => simpa [paramBindings, List.lookup_cons, this] using ih (args := as) hx'
+
+theorem paramBindings_lookup_none {names : List String} {args : List Value} {x : String}
+    (hx : x ∉ names) : (paramBindings names args).lookup x = none :=
+  Logic.lookup_none_of_not_mem (by rw [Logic.paramBindings_keys]; exact hx)
+
+theorem lookup_decls_map {decls : List (String × VarTy)} {x : String} :
+    (decls.map (fun d => (d.1, (⟨none, d.2.mutable⟩ : Binding)))).lookup x =
+      (decls.lookup x).map fun vt => ⟨none, vt.mutable⟩ := by
+  induction decls with
+  | nil => rfl
+  | cons d ds ih =>
+    rcases d with ⟨y, vt⟩
+    simp only [List.map_cons, List.lookup_cons]
+    by_cases h : x = y
+    · subst h; simp
+    · have : (x == y) = false := by simpa using h
+      simp only [this]
+      exact ih
+
+theorem lookup_entryTy_mem {σ : List (String × Ty)} {ds : List (String × VarTy)} {x : String} {vt : VarTy}
+    (h : ds.lookup x = some vt) : (x, vt.ty.subst σ) ∈ entryTy σ ds := by
+  have := lookup_mem h
+  exact List.mem_map.mpr ⟨(x, vt), this, rfl⟩
+
+end entry
+
+section callflow
+
+variable {W : StoreTy} {s : State} {c : Closure} {Γc : Ctx} {σc σ : List (String × Ty)}
+  {tps : List String} {pdecls decls : List (String × VarTy)} {names : List String}
+  {args : List Value} {A : List (String × Binding)} {tb : Option ThisBinding} {recvT res₀ : Ty}
+  {ia : List String}
+
+theorem or_eq_none_left {α : Type} {a b : Option α} (h : a.or b = none) : a = none := by
+  cases a with
+  | none => rfl
+  | some _ => simp at h
+
+theorem enter_lookup (x : String) :
+    (Γc.enter pdecls tps recvT res₀ ia).lookup x = (pdecls.lookup x).or (Γc.lookup x) := by
+  simp only [Ctx.enter, Ctx.lookup, List.lookup_append]
+
+theorem fresh_lookup_none {Γ : Ctx} {xs : List String} (h : Γ.fresh xs = true) {x : String}
+    (hx : x ∈ xs) : Γ.lookup x = none ∧ x ≠ "arguments" := by
+  unfold Ctx.fresh at h
+  have := List.all_eq_true.mp ((Bool.and_eq_true _ _).mp h).2 x hx
+  simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, bne_iff_ne, ne_eq] at this
+  exact this
+
+theorem lookup_none_of_not_mem_keys {β : Type} {l : List (String × β)} {x : String}
+    (h : x ∉ l.map (·.1)) : l.lookup x = none := by
+  apply List.lookup_eq_none_iff.mpr
+  intro p hp
+  simp only [bne_iff_ne, ne_eq]
+  rintro rfl
+  exact h (List.mem_map_of_mem hp)
+
+theorem entryShared_iff {ia : List String} {ds : List (String × VarTy)} (hnd : (ds.map (·.1)).Nodup)
+    {x : String} {vt : VarTy} (h : ds.lookup x = some vt) :
+    x ∈ entryShared ia ds ↔ vt.mutable = true ∧ x ∈ ia := by
+  simp only [entryShared, List.mem_map, List.mem_filter, Bool.and_eq_true, List.contains_iff_mem]
+  constructor
+  · rintro ⟨⟨y, vt'⟩, ⟨hm, hmut, hcw⟩, rfl⟩
+    have := nodup_mem_eq_vt hnd (lookup_mem h) hm
+    subst this
+    exact ⟨hmut, hcw⟩
+  · rintro ⟨hmut, hcw⟩
+    exact ⟨(x, vt), ⟨lookup_mem h, hmut, hcw⟩, rfl⟩
+
+theorem FlowOK.call (hs : StoreOK W s)
+    (hclo : FlowOK W s c.env Γc σc (entryFlow []))
+    (hsh : ∀ y ∈ ia, ∀ l bs t, Resolves s c.env y l → W.envs l = some bs → (y, t) ∈ bs → y ∈ W.shared l)
+    (hwf : Γc.WF) (hσ : σ.map (·.1) = tps) (htps : tps.all (!Γc.tvars.contains ·) = true)
+    (hpn : pdecls.map (·.1) = names) (hpm : pdecls.all (·.2.mutable) = true)
+    (hfp : Γc.fresh names = true)
+    (hfd : (Γc.enter pdecls tps recvT res₀ ia).fresh (decls.map (·.1)) = true)
+    (hA : ∀ x, x ≠ "arguments" → A.lookup x = none) {Ψ Ψp : Flow}
+    (hcur : ∀ y t b, (paramBindings names args).lookup y = some b →
+      Ψp.typeOf (Γc.enter pdecls tps recvT res₀ ia) y = some t →
+      ∀ v, b.value = some v → ValueHasType W v (t.subst (σ ++ σc)))
+    (htys : ∀ p ∈ Ψp.types, p.1 ∈ names) (hbds : Ψp.bounds = [])
+    (hty : Ψ.types = Ψp.types) (hbd : Ψ.bounds = Ψp.bounds)
+    (hthis : ∃ v, ThisIs (s.pushEnv (entryRec c A names args decls tb)) s.envs.size v ∧
+      ValueHasType W v ((Γc.enter pdecls tps recvT res₀ ia).this.subst (σ ++ σc))) :
+    FlowOK (W.withEnv s.envs.size (entryTy (σ ++ σc) (decls ++ pdecls)) (entryShared ia (decls ++ pdecls)))
+      (s.pushEnv (entryRec c A names args decls tb)) s.envs.size
+      ((Γc.enter pdecls tps recvT res₀ ia).extend decls) (σ ++ σc) Ψ := by
+  let R := entryRec c A names args decls tb
+  let Γ' := Γc.enter pdecls tps recvT res₀ ia
+  have hw := hs.withEnv_ext (s := s) (entryTy (σ ++ σc) (decls ++ pdecls)) (entryShared ia (decls ++ pdecls))
+  have hn : (s.pushEnv R).env? s.envs.size = some R := pushEnv_env?_new
+  have hwl : (W.withEnv s.envs.size (entryTy (σ ++ σc) (decls ++ pdecls))
+      (entryShared ia (decls ++ pdecls))).envs s.envs.size = some (entryTy (σ ++ σc) (decls ++ pdecls)) := by
+    simp [StoreTy.withEnv]
+  have hshl : (W.withEnv s.envs.size (entryTy (σ ++ σc) (decls ++ pdecls))
+      (entryShared ia (decls ++ pdecls))).shared s.envs.size = entryShared ia (decls ++ pdecls) := by
+    simp [StoreTy.withEnv]
+  have h₂ := FlowOK.pushEnv (r := R) (bs := entryTy (σ ++ σc) (decls ++ pdecls))
+    (sh := entryShared ia (decls ++ pdecls)) hs hclo
+  -- names of the parameters and of the body's declarations
+  have hpar : ∀ x, x ∈ names → Γc.lookup x = none ∧ x ≠ "arguments" := fun x hx => fresh_lookup_none hfp hx
+  have hdec : ∀ x, x ∈ decls.map (·.1) → Γ'.lookup x = none ∧ x ≠ "arguments" :=
+    fun x hx => fresh_lookup_none hfd hx
+  have hRv : ∀ x, x ≠ "arguments" →
+      R.vars.lookup x = ((paramBindings names args).lookup x).or ((decls.lookup x).map fun vt => ⟨none, vt.mutable⟩) := by
+    intro x hx
+    simp only [R, entryRec, List.lookup_append, hA x hx, Option.none_or, lookup_decls_map]
+  have hlook : ∀ x, ((Γc.enter pdecls tps recvT res₀ ia).extend decls).lookup x =
+      (decls.lookup x).or ((pdecls.lookup x).or (Γc.lookup x)) := by
+    intro x; rw [Ctx.extend_lookup, enter_lookup]
+  have hpnd : names.Nodup := hpn ▸ fresh_nodup (decls := pdecls) (hpn ▸ hfp)
+  have hdnd : (decls.map (·.1)).Nodup := fresh_nodup hfd
+  have hdsnd : ((decls ++ pdecls).map (·.1)).Nodup := by
+    rw [List.map_append, List.nodup_append, hpn]
+    refine ⟨hdnd, hpnd, fun a ha b hb hab => ?_⟩
+    subst hab
+    have := (hdec a ha).1
+    rw [enter_lookup] at this
+    have hp : (pdecls.lookup a).isSome = true := lookup_isSome_of_mem (by rw [hpn]; exact hb)
+    rw [or_eq_none_left this] at hp; cases hp
+  have hparam_none : ∀ x, pdecls.lookup x = none → x ∉ names := by
+    intro x hx hm
+    have : (pdecls.lookup x).isSome = true := lookup_isSome_of_mem (by rw [hpn]; exact hm)
+    rw [hx] at this; cases this
+  have hdecl_none : ∀ x, decls.lookup x = none → x ∉ decls.map (·.1) := by
+    intro x hx hm
+    have : (decls.lookup x).isSome = true := lookup_isSome_of_mem hm
+    rw [hx] at this; cases this
+  have hlocals : ((Γc.enter pdecls tps recvT res₀ ia).extend decls).locals =
+      decls.map (·.1) ++ pdecls.map (·.1) := rfl
+  have hcw : ((Γc.enter pdecls tps recvT res₀ ia).extend decls).closureWritten = ia := rfl
+  refine FlowOK.congr (Φ := Ψp) ?_ hty hbd
+  refine ⟨fun x vt hx => ?_, fun y l bs' t hr hwl' hm => ?_, fun x t hx => ?_, fun i a hi => ?_, ?_⟩
+  · rw [hlook] at hx
+    cases hd : decls.lookup x with
+    | some vt' =>
+      rw [hd, Option.some_or] at hx
+      cases hx
+      have hxd : x ∈ decls.map (·.1) := List.mem_map_of_mem (f := (·.1)) (lookup_mem hd)
+      obtain ⟨hΓ', harg⟩ := hdec x hxd
+      have hxn : x ∉ names := by
+        intro hm
+        rw [enter_lookup] at hΓ'
+        have : (pdecls.lookup x).isSome = true := lookup_isSome_of_mem (by rw [hpn]; exact hm)
+        rw [or_eq_none_left hΓ'] at this; cases this
+      have hRx : R.vars.lookup x = some ⟨none, vt.mutable⟩ := by
+        rw [hRv x harg, paramBindings_lookup_none hxn, Option.none_or, hd]; rfl
+      have hds : (decls ++ pdecls).lookup x = some vt := by rw [List.lookup_append, hd]; rfl
+      refine ⟨s.envs.size, ⟨none, vt.mutable⟩, _, ⟨.here hn (by rw [hRx]; rfl), R, hn, hRx⟩, hwl,
+        lookup_entryTy_mem hds, fun h => h, fun v hv => (by cases hv), fun hst hsh => ?_, fun hm hc => ?_⟩
+      · rw [hshl, entryShared_iff hdsnd hds] at hsh
+        unfold Ctx.stable at hst
+        rw [hlook, hd, Option.some_or, hlocals, hcw] at hst
+        simp [hsh.1, hsh.2, hxd] at hst
+      · rw [hshl, entryShared_iff hdsnd hds]; exact ⟨hm, hcw ▸ hc⟩
+    | none =>
+      rw [hd, Option.none_or] at hx
+      cases hp : pdecls.lookup x with
+      | some vt' =>
+        rw [hp, Option.some_or] at hx
+        cases hx
+        have hxn : x ∈ names := hpn ▸ List.mem_map_of_mem (f := (·.1)) (lookup_mem hp)
+        obtain ⟨_, harg⟩ := hpar x hxn
+        obtain ⟨v₀, hv₀⟩ := paramBindings_lookup (args := args) hxn
+        have hRx : R.vars.lookup x = some ⟨some v₀, true⟩ := by rw [hRv x harg, hv₀]; rfl
+        have hds : (decls ++ pdecls).lookup x = some vt := by
+          rw [List.lookup_append, hd, Option.none_or, hp]
+        have hmut : vt.mutable = true := by
+          have := List.all_eq_true.mp hpm _ (lookup_mem hp)
+          simpa using this
+        have hΓ' : (Γc.enter pdecls tps recvT res₀ ia).lookup x = some vt := by
+          rw [enter_lookup, hp, Option.some_or]
+        refine ⟨s.envs.size, ⟨some v₀, true⟩, _, ⟨.here hn (by rw [hRx]; rfl), R, hn, hRx⟩, hwl,
+          lookup_entryTy_mem hds, fun _ => rfl, fun v hv t ht => ?_, fun hst hsh => ?_, fun hm hc => ?_⟩
+        · have ht' : Ψp.typeOf (Γc.enter pdecls tps recvT res₀ ia) x = some t := by
+            unfold Flow.typeOf at ht ⊢
+            split at ht
+            · exact ht
+            · rw [hlook, hd, Option.none_or] at ht; rw [enter_lookup]; exact ht
+          exact ValueHasType.mono hw _ (hcur x t _ hv₀ ht' v hv)
+        · rw [hshl, entryShared_iff hdsnd hds] at hsh
+          unfold Ctx.stable at hst
+          rw [hlook, hd, Option.none_or, hp, Option.some_or, hlocals, hcw] at hst
+          have : x ∈ pdecls.map (·.1) := List.mem_map_of_mem (f := (·.1)) (lookup_mem hp)
+          simp [hsh.1, hsh.2, this] at hst
+        · rw [hshl, entryShared_iff hdsnd hds]; exact ⟨hm, hcw ▸ hc⟩
+      | none =>
+        rw [hp, Option.none_or] at hx
+        have harg : x ≠ "arguments" := by
+          rintro rfl; rw [hwf.2.2] at hx; cases hx
+        have hxn := hparam_none x hp
+        have hRx : R.vars.lookup x = none := by
+          rw [hRv x harg, paramBindings_lookup_none hxn, Option.none_or, hd]; rfl
+        obtain ⟨l, b, bs, hb, hwlo, hm, hmut, hval, hst, hsh'⟩ := hclo.vars x vt hx
+        have hty₀ : vt.ty.subst (σ ++ σc) = vt.ty.subst σc :=
+          subst_call_outer hσ htps (hwf.1 x vt hx)
+        obtain ⟨hwl₁, hsh₁⟩ := hw.2 l bs hwlo
+        refine ⟨l, b, bs, hb.pushEnv.outer_rec hn hRx rfl rfl, hwl₁, hty₀ ▸ hm, hmut,
+          fun v hv t ht => ?_, fun hstab => ?_, fun hmu hc => ?_⟩
+        · have hnt : Ψp.types.lookup x = none := by
+            apply lookup_none_of_not_mem_keys
+            intro hmem
+            obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hmem
+            exact hxn (htys p hp')
+          simp only [Flow.typeOf, hnt, hlook, hd, hp, hx, Option.none_or, Option.map_some,
+            Option.some.injEq] at ht
+          subst ht
+          have := hval v hv vt.ty (by simp [entryFlow, Flow.typeOf, hx])
+          rw [hty₀]
+          exact ValueHasType.mono hw _ this
+        · rw [hsh₁]
+          apply hst
+          unfold Ctx.stable at hstab ⊢
+          rw [hlook, hd, hp, Option.none_or, Option.none_or, hx] at hstab
+          rw [hx]
+          have hloc : x ∉ decls.map (·.1) ++ pdecls.map (·.1) := by
+            rw [List.mem_append, not_or]; exact ⟨hdecl_none x hd, hpn ▸ hxn⟩
+          rw [hlocals] at hstab
+          simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true, List.contains_iff_mem] at hstab ⊢
+          rcases hstab with h | ⟨h, _⟩
+          · exact .inl h
+          · exact absurd h hloc
+        · rw [hsh₁]
+          exact hsh x (hcw ▸ hc) l bs _ hb.1 hwlo hm
+  · cases hr with
+    | here he hx' =>
+      cases Option.some.inj (he.symm.trans hn)
+      rw [hwl] at hwl'
+      cases hwl'
+      obtain ⟨⟨y', vt⟩, hmem, he⟩ := List.mem_map.mp hm
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, -⟩ := he
+      rw [hlook]
+      rcases List.mem_append.mp hmem with h | h
+      · have := lookup_isSome_of_mem (List.mem_map_of_mem (f := (·.1)) h)
+        obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp this
+        simp [hu]
+      · have := lookup_isSome_of_mem (List.mem_map_of_mem (f := (·.1)) h)
+        obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp this
+        cases decls.lookup y' <;> simp [hu]
+    | outer he hx' hu ho hr' =>
+      cases Option.some.inj (he.symm.trans hn)
+      cases ho
+      have := h₂.scope y l bs' t hr' hwl' hm
+      rw [hlook]
+      obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp this
+      cases decls.lookup y <;> cases pdecls.lookup y <;> simp [hu]
+  · have hxn := htys (x, t) hx
+    rw [hlook]
+    have := lookup_isSome_of_mem (l := pdecls) (x := x) (by rw [hpn]; exact hxn)
+    obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp this
+    cases decls.lookup x <;> simp [hu]
+  · rw [hbds] at hi; cases hi
+  · obtain ⟨v, hv, ht⟩ := hthis
+    exact ⟨v, hv, ValueHasType.mono hw _ ht⟩
+
+end callflow
 
 end JS.Types
