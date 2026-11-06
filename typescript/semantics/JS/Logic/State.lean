@@ -23,6 +23,17 @@ theorem Value.Valid.mono {s s' : State} {v : Value} (h : s.objs.size ≤ s'.objs
   | object l => exact Nat.lt_of_lt_of_le hv h
   | _ => trivial
 
+/-- A property refers only to existing objects. -/
+def Property.Valid (s : State) : Property → Prop
+  | .data v .. => v.Valid s
+  | .accessor g st .. => g.Valid s ∧ st.Valid s
+
+theorem Property.Valid.mono {s s' : State} {p : Property} (h : s.objs.size ≤ s'.objs.size)
+    (hp : p.Valid s) : p.Valid s' := by
+  cases p with
+  | data v => exact Value.Valid.mono (v := v) h hp
+  | accessor g st => exact ⟨Value.Valid.mono (v := g) h hp.1, Value.Valid.mono (v := st) h hp.2⟩
+
 end JS
 
 namespace JS.Logic
@@ -39,17 +50,23 @@ structure Extends (s s' : State) : Prop where
   intrinsics : s'.intrinsics = s.intrinsics
   globalEnv : s'.globalEnv = s.globalEnv
 
+/-- A closure's environment, home object and field initializers exist. -/
+def ClosureWF (s : State) (c : Closure) : Prop :=
+  c.env < s.envs.size ∧ (∀ h, c.homeObject = some h → h < s.objs.size) ∧
+    ∀ k fields, c.kind = .classConstructor k fields →
+      ∀ f ∈ fields, ∀ i, f.initializer = some i → i < s.objs.size
+
 /-- The well-formedness of an object kind: an array has at most 2^32 − 1 elements, all valid; a
-closure's environment exists. -/
+closure is well-formed. -/
 def KindWF (s : State) : ObjKind → Prop
   | .array elems => elems.size ≤ 2^32 - 1 ∧ ∀ e ∈ elems, ∀ v, e = some v → v.Valid s
-  | .closure c => c.env < s.envs.size
+  | .closure c => ClosureWF s c
   | _ => True
 
 /-- The object at `l` is well-formed: its prototype is older and its values are valid. -/
 structure ObjWF (s : State) (l : Loc) (o : Obj) : Prop where
   proto : ∀ p, o.proto = some p → p < l
-  props : ∀ kp ∈ o.props, kp.2.value.Valid s
+  props : ∀ kp ∈ o.props, kp.2.Valid s
   kind : KindWF s o.kind
 
 /-- The environment record at `e` is well-formed: its outer environment is older and its values
@@ -57,7 +74,8 @@ are valid. -/
 structure EnvWF (s : State) (e : EnvLoc) (r : EnvRec) : Prop where
   outer : ∀ o, r.outer = some o → o < e
   vars : ∀ xb ∈ r.vars, ∀ v, xb.2.value = some v → v.Valid s
-  this : ∀ v, r.thisValue = some v → v.Valid s
+  this : ∀ b, r.thisBinding = some b → (∀ v, b.value = some v → v.Valid s) ∧
+    (∀ f, b.functionObject = some f → f < s.objs.size) ∧ b.newTarget.Valid s
 
 /-- Every cell of the state is well-formed. -/
 structure CellsWF (s : State) : Prop where
@@ -66,7 +84,7 @@ structure CellsWF (s : State) : Prop where
 
 /-- An object's own property `key` holds the built-in function object of the given name. -/
 def HasBuiltinMethod (s : State) (o : Obj) (key name : String) : Prop :=
-  ∃ p f fo, o.ownProperty? (ofString key) = some p ∧ p.value = .object f ∧
+  ∃ f w e c fo, o.ownProperty? (ofString key) = some (.data (.object f) w e c) ∧
     s.obj? f = some fo ∧ fo.kind = .builtin name
 
 /-- No array-index key is an own property of the object or unmodelled on it. -/
@@ -178,7 +196,10 @@ theorem KindWF.mono {s s' : State} {k : ObjKind} (ho : s.objs.size ≤ s'.objs.s
     (he : s.envs.size ≤ s'.envs.size) (h : KindWF s k) : KindWF s' k := by
   cases k with
   | array elems => exact ⟨h.1, fun e he' v hv => (h.2 e he' v hv).mono ho⟩
-  | closure c => exact Nat.lt_of_lt_of_le (show c.env < s.envs.size from h) he
+  | closure c =>
+    obtain ⟨h1, h2, h3⟩ := (h : ClosureWF s c)
+    exact ⟨Nat.lt_of_lt_of_le h1 he, fun x hx => Nat.lt_of_lt_of_le (h2 x hx) ho,
+      fun k fs hk f hf i hi => Nat.lt_of_lt_of_le (h3 k fs hk f hf i hi) ho⟩
   | _ => trivial
 
 theorem ObjWF.mono {s s' : State} {l : Loc} {o : Obj} (ho : s.objs.size ≤ s'.objs.size)
@@ -187,7 +208,9 @@ theorem ObjWF.mono {s s' : State} {l : Loc} {o : Obj} (ho : s.objs.size ≤ s'.o
 
 theorem EnvWF.mono {s s' : State} {e : EnvLoc} {r : EnvRec} (ho : s.objs.size ≤ s'.objs.size)
     (h : EnvWF s e r) : EnvWF s' e r :=
-  ⟨h.outer, fun xb hxb v hv => (h.vars xb hxb v hv).mono ho, fun v hv => (h.this v hv).mono ho⟩
+  ⟨h.outer, fun xb hxb v hv => (h.vars xb hxb v hv).mono ho, fun b hb =>
+    ⟨fun v hv => ((h.this b hb).1 v hv).mono ho, fun f hf => Nat.lt_of_lt_of_le ((h.this b hb).2.1 f hf) ho,
+      ((h.this b hb).2.2).mono ho⟩⟩
 
 namespace CellsWF
 
@@ -246,8 +269,8 @@ end CellsWF
 
 theorem HasBuiltinMethod.extend {s s' : State} {o : Obj} {key name : String} (hx : Extends s s')
     (h : HasBuiltinMethod s o key name) : HasBuiltinMethod s' o key name := by
-  obtain ⟨p, f, fo, hp, hv, hf, hk⟩ := h
-  exact ⟨p, f, fo, hp, hv, (hx.obj f (lt_of_obj? hf)).trans hf, hk⟩
+  obtain ⟨f, w, e, c, fo, hp, hf, hk⟩ := h
+  exact ⟨f, w, e, c, fo, hp, (hx.obj f (lt_of_obj? hf)).trans hf, hk⟩
 
 theorem Realm.extend {s s' : State} (h : Realm s) (hx : Extends s s') : Realm s' := by
   obtain ⟨⟨oo, hoo, hop, hoi⟩, ⟨ao, hao, hap, hai, hpush, hslice, hctor⟩, hfp,

@@ -33,9 +33,13 @@ def findPropertyP (s : State) (l : Loc) (k : JSString) : Option (Option Property
       | some p => if p < l then findPropertyP s p k else none
 termination_by l
 
-/-- [[Get]] of a property of the object at `l`. -/
+/-- [[Get]] of a property of the object at `l` that is a data property or absent; reading an
+accessor property runs code and is not covered. -/
 def getPropP (s : State) (l : Loc) (k : JSString) : Option Value :=
-  (findPropertyP s l k).map fun | some p => p.value | none => .undefined
+  (findPropertyP s l k).bind fun
+    | some (.data v ..) => some v
+    | some (.accessor ..) => none
+    | none => some .undefined
 
 /-- The property key a primitive converts to (ToPropertyKey). -/
 def propertyKeyP : Value → Option JSString
@@ -122,12 +126,17 @@ theorem run_findProperty {r : Option Property} (h : findPropertyP s l k = some r
   · have := lt_of_findPropertyP h
     simp [Std.Legacy.Range.size]; exact Nat.lt_succ_of_lt this
 
-theorem run_getProp {v : Value} (h : getPropP s l k = some v) :
-    run (getProp l k) s = (.ok v, s) := by
-  simp only [getPropP, Option.map_eq_some_iff] at h
-  obtain ⟨r, hr, rfl⟩ := h
-  simp only [getProp, run_bind, run_findProperty hr]
-  cases r <;> rfl
+theorem run_objGet {call : CallFn} {receiver v : Value} (h : getPropP s l k = some v) :
+    run (objGet call l k receiver) s = (.ok v, s) := by
+  simp only [getPropP, Option.bind_eq_some_iff] at h
+  obtain ⟨r, hr, hv⟩ := h
+  simp only [objGet, run_bind, run_findProperty hr]
+  rcases r with _ | p
+  · cases hv; rfl
+  · cases p <;> cases hv; rfl
+
+theorem run_getProp {call : CallFn} {v : Value} (h : getPropP s l k = some v) :
+    run (getProp call l k) s = (.ok v, s) := run_objGet h
 
 theorem run_toPropertyKey {call : CallFn} {v : Value} {key : JSString}
     (h : propertyKeyP v = some key) : run (toPropertyKey call v) s = (.ok key, s) := by
@@ -139,7 +148,12 @@ theorem run_getMember {call : CallFn} {base key v : Value} (h : getMemberP s bas
   rename_i l
   simp only [Option.bind_eq_some_iff] at h
   obtain ⟨k, hk, hv⟩ := h
-  simp [getMember, run_bind, run_toPropertyKey hk, getV, run_getProp hv]
+  simp [getMember, run_bind, run_toPropertyKey hk, getV, getPropOf, run_objGet hv]
+
+/-- GetValue of a property reference with an object base and itself as [[ThisValue]]. -/
+theorem run_getPropOf {call : CallFn} {l : Loc} {k : JSString} {v : Value}
+    (h : getPropP s l k = some v) : run (getPropOf call (.object l) k (.object l)) s = (.ok v, s) := by
+  simp [getPropOf, run_objGet h]
 
 theorem run_allocObj (o : Obj) :
     run (allocObj o) s = (.ok s.objs.size, { s with objs := s.objs.push o }) := by
@@ -173,58 +187,65 @@ theorem numberArray_kind (p : Loc) (xs : Array Number) :
 /-- The own property an array index key finds on a dense array. -/
 theorem ownProperty?_array_index {o : Obj} {elems : Array (Option Value)} {i : Nat} {v : Value}
     (hk : o.kind = .array elems) (hi : i < 2^32 - 1) (hv : elems[i]? = some (some v)) :
-    o.ownProperty? (JSString.ofNat i) = some { value := v } := by
+    o.ownProperty? (JSString.ofNat i) = some (.data v) := by
   simp [Obj.ownProperty?, hk, JSString.isArrayIndex?_ofNat i hi, hv]
 
 theorem ownProperty?_array_index_none {o : Obj} {elems : Array (Option Value)} {i : Nat}
-    (hk : o.kind = .array elems) (hi : i < 2^32 - 1) (hv : elems.size ≤ i) :
+    (hk : o.kind = .array elems) (hi : i < 2^32 - 1) (hv : elems[i]?.join = none) :
     o.ownProperty? (JSString.ofNat i) = none := by
-  simp [Obj.ownProperty?, hk, JSString.isArrayIndex?_ofNat i hi, hv]
+  simp only [Obj.ownProperty?, hk, JSString.isArrayIndex?_ofNat i hi]
+  rcases h : elems[i]? with _ | (_ | v) <;> simp_all
 
 theorem ownProperty?_array_length {o : Obj} {elems : Array (Option Value)}
     (hk : o.kind = .array elems) :
     o.ownProperty? lengthKey =
-      some { value := .number (.ofNat elems.size), enumerable := false, configurable := false } := by
+      some (.data (.number (.ofNat elems.size)) (enumerable := false) (configurable := false)) := by
   simp only [Obj.ownProperty?, hk]
   rw [show lengthKey.isArrayIndex? = none by decide]
   simp
 
-/-- An own property that is not an array index or `length` is an ordinary property of an array. -/
-theorem ownProperty?_array_other {o : Obj} {elems : Array (Option Value)} {k : JSString}
-    (hk : o.kind = .array elems) (hi : k.isArrayIndex? = none) (hl : k ≠ lengthKey) :
-    o.ownProperty? k = o.props.lookup k := by
-  simp [Obj.ownProperty?, hk, hi, hl]
+theorem ofNat_ne_lengthKey {i : Nat} (hi : i < 2^32 - 1) : JSString.ofNat i ≠ lengthKey := by
+  intro h
+  have := JSString.isArrayIndex?_ofNat i hi
+  rw [h, show lengthKey.isArrayIndex? = none by decide] at this
+  cases this
 
-/-- Writing an array element: [[DefineOwnProperty]] of a default data property at an index of an
-array that has it or is extensible. -/
-theorem run_defineOwnProperty_index {o : Obj} {elems : Array (Option Value)} {i : Nat}
-    {d : Descriptor} (ho : s.obj? l = some o) (hk : o.kind = .array elems) (hi : i < 2^32 - 1)
-    (hd : ∀ p, d = .full p → p.writable && p.enumerable && p.configurable)
-    (hext : i < elems.size ∨ o.extensible) :
-    run (defineOwnProperty l (JSString.ofNat i) d) s =
+/-- CreateDataProperty of an absent array element of an extensible array. -/
+theorem run_createDataProperty_index {o : Obj} {elems : Array (Option Value)} {i : Nat}
+    {v : Value} (ho : s.obj? l = some o) (hk : o.kind = .array elems) (hi : i < 2^32 - 1)
+    (habs : elems[i]?.join = none) (hext : o.extensible = true) :
+    run (createDataProperty l (JSString.ofNat i) v) s =
       (.ok true,
-        { s with objs := s.objs.set! l ({ o with kind := .array (setElem elems i d.value!) } : Obj) }) := by
-  have hn : ¬ (elems.size ≤ i ∧ o.extensible = false) := by
-    rintro ⟨h1, h2⟩; rcases hext with h | h
-    · omega
-    · rw [h2] at h; cases h
-  cases d with
-  | value v =>
-    simp [defineOwnProperty, run_bind, run_getObj ho, hk, JSString.isArrayIndex?_ofNat i hi, setObj,
-      hn, run_map]
-  | full p =>
-    have := hd p rfl
-    simp only [Bool.and_eq_true] at this
-    simp [defineOwnProperty, run_bind, run_getObj ho, hk, JSString.isArrayIndex?_ofNat i hi, setObj,
-      this, hn, run_map]
+        { s with objs := s.objs.set! l ({ o with kind := .array (setElem elems i v) } : Obj) }) := by
+  have hown := ownProperty?_array_index_none hk hi habs
+  simp [createDataProperty, defineOwnProperty, run_bind, run_getObj ho, hk,
+    ofNat_ne_lengthKey hi, JSString.isArrayIndex?_ofNat i hi, hown, validateAndApply, hext,
+    Descriptor.ofValue, Property.toDescriptor, Descriptor.isAccessor, setObj, run_map]
 
-/-- Setting an array's `length` to its own length changes nothing. -/
-theorem run_defineOwnProperty_length_same {o : Obj} {elems : Array (Option Value)}
+/-- [[Set]] of an index beyond the end of an extensible array whose prototype chain has no such
+property appends the element. -/
+theorem run_objSet_append {call : CallFn} {o : Obj} {elems : Array (Option Value)} {v : Value}
+    (ho : s.obj? l = some o) (hk : o.kind = .array elems) (hi : elems.size < 2^32 - 1)
+    (hext : o.extensible = true) (hf : findPropertyP s l (JSString.ofNat elems.size) = some none) :
+    run (objSet call l (JSString.ofNat elems.size) v (.object l)) s =
+      (.ok true,
+        { s with objs := s.objs.set! l ({ o with kind := .array (setElem elems elems.size v) } : Obj) }) := by
+  have hown := ownProperty?_array_index_none (i := elems.size) hk hi (by simp)
+  have hc := run_createDataProperty_index (v := v) ho hk hi (by simp) hext
+  simp [objSet, setWithOwnDescriptor, run_bind, run_findProperty hf, getOwnProperty?,
+    run_getObj ho, hown, hc]
+
+/-- [[Set]] of an array's `length` to its own length changes nothing. -/
+theorem run_objSet_length_same {call : CallFn} {o : Obj} {elems : Array (Option Value)}
     (ho : s.obj? l = some o) (hk : o.kind = .array elems) (hs : elems.size < 2^32) :
-    run (defineOwnProperty l lengthKey (.value (.number (.ofNat elems.size)))) s = (.ok true, s) := by
+    run (objSet call l lengthKey (.number (.ofNat elems.size)) (.object l)) s = (.ok true, s) := by
   have hlen : lengthKey.isArrayIndex? = none := by decide
   have hu := Number.toUint32Nat_ofNat hs
   have he := Number.equal_ofNat (a := elems.size) (b := elems.size) (by omega) (by omega)
+  have hown := ownProperty?_array_length hk
+  have hf : findPropertyP s l lengthKey = some (some (.data (.number (.ofNat elems.size))
+      (enumerable := false) (configurable := false))) := by
+    rw [findPropertyP_eq, ho]; simp [hown]
   have hset : s.objs.setIfInBounds l ({ o with kind := .array elems } : Obj) = s.objs := by
     have hl := lt_of_obj? ho
     simp only [State.obj?] at ho
@@ -236,8 +257,9 @@ theorem run_defineOwnProperty_length_same {o : Obj} {elems : Array (Option Value
     split
     · subst_vars; exact ho.symm
     · rfl
-  simp [defineOwnProperty, run_bind, run_getObj ho, hk, hlen, arraySetLength, hu, he,
-    Descriptor.value!, setObj, hset, run_map]
+  simp [objSet, setWithOwnDescriptor, run_bind, run_findProperty hf, getOwnProperty?,
+    run_getObj ho, hown, defineOwnProperty, hk, arraySetLength, hu, he, validateAndApply,
+    Descriptor.isAccessor, Descriptor.isData, setObj, hset, run_map, Id.run]
 
 end arrays
 
