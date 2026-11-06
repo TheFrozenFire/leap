@@ -699,6 +699,14 @@ impl Meta {
 
     /// Whether `e` is a full matcher application carrying a `sunfoldMatch` marker.
     fn sunfold_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
+        if let Some(&r) = self.caches.sunfold_marked.get(&(e, f)) {
+            return r;
+        }
+        let r = self.sunfold_marked_go(e, f, pos);
+        self.caches.sunfold_marked.insert((e, f), r);
+        r
+    }
+    fn sunfold_marked_go(&mut self, e: Expr, f: Name, pos: usize) -> bool {
         let (h, args) = self.st.app_args(e);
         let Some(c) = self.st.const_name(h) else { return false };
         let Some(mi) = self.info.matchers.get(&c) else { return false };
@@ -727,6 +735,14 @@ impl Meta {
     }
 
     fn sunfold_contains_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
+        if let Some(&r) = self.caches.sunfold_contains.get(&(e, f)) {
+            return r;
+        }
+        let r = self.sunfold_contains_marked_go(e, f, pos);
+        self.caches.sunfold_contains.insert((e, f), r);
+        r
+    }
+    fn sunfold_contains_marked_go(&mut self, e: Expr, f: Name, pos: usize) -> bool {
         match self.st.get(e) {
             E::App(..) => {
                 if self.sunfold_marked(e, f, pos) {
