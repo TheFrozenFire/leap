@@ -464,6 +464,17 @@ impl Store {
         self.list_ids.insert(Box::new([]), List(0));
     }
 
+    /// Record what `congruent` found for the pair `key`: equal structure is
+    /// conversion; a difference found with budget to spare (`decided`) is
+    /// found again.
+    fn record_congruence(&mut self, eager: usize, key: u64, equal: bool, decided: bool) {
+        if equal {
+            self.equal[eager].insert(key, ());
+        } else if decided {
+            self.incongruent[eager].insert(key, ());
+        }
+    }
+
     /// The bytes the store's table entries occupy.
     /// Start a local context whose locals are new values.
     pub fn new_local_context(&mut self) {
@@ -595,14 +606,15 @@ enum Step {
 }
 
 pub struct Engine<'a> {
-    pub t: &'a mut Terms,
+    pub t: Terms,
     /// The frozen terms, indexed directly; later terms are read through `t`.
     nodes: &'a [Node],
     meta: &'a [Meta],
     pub env: &'a Environment,
-    s: &'a mut Store,
-    params: &'a [Name],
-    locals: &'a [(Expr, Option<Expr>)],
+    s: Store,
+    params: Vec<Name>,
+    /// The locals of the term-level interface, which `Node::Free` refers to.
+    pub locals: Vec<(Expr, Option<Expr>)>,
     scope: u32,
     known: Known,
     /// Conversion may compute Nat arithmetic on terms with variables
@@ -621,8 +633,8 @@ pub struct Engine<'a> {
 }
 
 /// Shared access to an engine's state, for its read-only operations. The
-/// term storage and the store are borrowed for `'v`; the frozen terms, the
-/// environment and the locals keep the engine's lifetime `'a`.
+/// term storage, the store and the locals are borrowed for `'v`; the frozen
+/// terms and the environment keep the engine's lifetime `'a`.
 #[derive(Clone, Copy)]
 struct View<'v, 'a: 'v> {
     t: &'v Terms,
@@ -630,7 +642,7 @@ struct View<'v, 'a: 'v> {
     nodes: &'a [Node],
     meta: &'a [Meta],
     env: &'a Environment,
-    locals: &'a [(Expr, Option<Expr>)],
+    locals: &'v [(Expr, Option<Expr>)],
     known: &'v Known,
 }
 
@@ -1020,31 +1032,32 @@ impl<'v, 'a> View<'v, 'a> {
 }
 
 impl<'a> Engine<'a> {
-    /// An engine checking under universe parameters `params`; `locals` are the
-    /// locals of the term-level interface, which `Node::Free` refers to.
+    /// An engine owning the term storage `t` and the store `s`, checking
+    /// under universe parameters `params`, with no locals. `nodes` and `meta`
+    /// are the frozen prefix of `t`, read directly.
     pub fn new(
-        t: &'a mut Terms,
-        frozen: &'a Frozen,
+        t: Terms,
+        nodes: &'a [Node],
+        meta: &'a [Meta],
         env: &'a Environment,
-        s: &'a mut Store,
-        params: &'a [Name],
-        locals: &'a [(Expr, Option<Expr>)],
+        mut s: Store,
+        params: Vec<Name>,
         unsafe_: bool,
         partial: bool,
     ) -> Self {
         let next = id(s.scopes.len()) + 1;
         let scope = *s
             .scopes
-            .entry((params.to_vec(), unsafe_, partial))
+            .entry((params.clone(), unsafe_, partial))
             .or_insert(next);
         Self {
             t,
-            nodes: &frozen.nodes,
-            meta: &frozen.meta,
+            nodes,
+            meta,
             env,
             s,
             params,
-            locals,
+            locals: Vec::new(),
             scope,
             known: Known::new(env),
             eager: false,
@@ -1056,17 +1069,22 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// The term storage and the store, handed back to their owner.
+    pub fn into_parts(self) -> (Terms, Store) {
+        (self.t, self.s)
+    }
+
     // ------------------------------------------------------------ plumbing
 
     #[inline(always)]
     fn view(&self) -> View<'_, 'a> {
         View {
-            t: &*self.t,
-            s: &*self.s,
+            t: &self.t,
+            s: &self.s,
             nodes: self.nodes,
             meta: self.meta,
             env: self.env,
-            locals: self.locals,
+            locals: &self.locals,
             known: &self.known,
         }
     }
@@ -2039,7 +2057,7 @@ impl<'a> Engine<'a> {
         let authorized = match self.s.native.get(&n) {
             Some(&yes) => yes,
             None => {
-                let yes = crate::native::authorized(self.t, self.env, n);
+                let yes = crate::native::authorized(&self.t, self.env, n);
                 self.s.native.insert(n, yes);
                 yes
             }
@@ -2509,7 +2527,7 @@ impl<'a> Engine<'a> {
             .view()
             .levels(levels)
             .iter()
-            .any(|&l| !self.s.u.level_allowed(l, self.params))
+            .any(|&l| !self.s.u.level_allowed(l, &self.params))
         {
             return Err("undeclared universe parameter".into());
         }
@@ -2525,7 +2543,7 @@ impl<'a> Engine<'a> {
         let t = self.guarded(|en| match en.view().val(v) {
             Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => {
-                if !en.s.u.level_allowed(l, en.params) {
+                if !en.s.u.level_allowed(l, &en.params) {
                     return Err("undeclared universe parameter".into());
                 }
                 en.value_type(v)
@@ -2710,7 +2728,7 @@ impl<'a> Engine<'a> {
             Node::Sort(l) => {
                 let l = self.import_level(l);
                 let l = self.subst_level(env, l);
-                if check && !self.s.u.level_allowed(l, self.params) {
+                if check && !self.s.u.level_allowed(l, &self.params) {
                     return Err("undeclared universe parameter".into());
                 }
                 let l = self.s.u.succ(l);
@@ -3088,13 +3106,7 @@ impl<'a> Engine<'a> {
             return Ok(false);
         }
         let r = self.congruent_step(x, y, budget)?;
-        // Equal structure is conversion; a difference found with budget to
-        // spare is found again.
-        if r {
-            self.s.equal[eager].insert(key, ());
-        } else if *budget > 0 {
-            self.s.incongruent[eager].insert(key, ());
-        }
+        self.s.record_congruence(eager, key, r, *budget > 0);
         Ok(r)
     }
 

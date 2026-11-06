@@ -111,10 +111,21 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
     } else {
         0
     };
-    let mut store = crate::nbe::Store::default();
-    let mut ck = Checker::new(t, env, &mut store, d.params.clone());
-    let expected = expected_type(&mut ck, name, u)?;
-    if !ck.t.same_structure(d.ty, expected) {
+    let mut ck = Checker::new(
+        std::mem::take(t),
+        env,
+        crate::nbe::Store::default(),
+        d.params.clone(),
+    );
+    let r = check_signature(&mut ck, name, u, d.ty);
+    *t = ck.into_parts().0;
+    r
+}
+
+/// Check that `ty` is the canonical type of reserved declaration `name`.
+fn check_signature(ck: &mut Checker<'_>, name: &str, u: Level, ty: Expr) -> Result<()> {
+    let expected = expected_type(ck, name, u)?;
+    if !ck.en.t.same_structure(ty, expected) {
         return Err(format!("reserved declaration signature mismatch: {name}").into());
     }
     Ok(())
@@ -161,10 +172,10 @@ fn reserved_shape(name: &str) -> Option<(usize, Shape)> {
 
 /// The canonical type of the reserved declaration `name` at universe `u`.
 fn expected_type(ck: &mut Checker<'_>, name: &str, u: Level) -> Result<Expr> {
-    let one = ck.t.succ(0);
-    let prop = ck.t.node(Node::Sort(0));
-    let type_ = ck.t.node(Node::Sort(one));
-    let sort_u = ck.t.node(Node::Sort(u));
+    let one = ck.en.t.succ(0);
+    let prop = ck.en.t.node(Node::Sort(0));
+    let type_ = ck.en.t.node(Node::Sort(one));
+    let sort_u = ck.en.t.node(Node::Sort(u));
     Ok(match name {
         "False" | "True" => prop,
         "Nat" | "Bool" => type_,
@@ -184,7 +195,7 @@ fn expected_type(ck: &mut Checker<'_>, name: &str, u: Level) -> Result<Expr> {
                 ck.bind(&[a, x, y], prop, false)
             } else {
                 let eq = ck.named_const("Eq", &[u])?;
-                let r = ck.t.apps(eq, &[a, x, x]);
+                let r = ck.en.t.apps(eq, &[a, x, x]);
                 ck.bind(&[a, x], r, false)
             }
         }
@@ -194,7 +205,7 @@ fn expected_type(ck: &mut Checker<'_>, name: &str, u: Level) -> Result<Expr> {
                 ck.bind(&[a], prop, false)
             } else {
                 let ne = ck.named_const("Nonempty", &[u])?;
-                let ne = ck.t.app(ne, a);
+                let ne = ck.en.t.app(ne, a);
                 if name == "Nonempty.intro" {
                     let x = ck.local(a, None);
                     ck.bind(&[a, x], ne, false)
@@ -211,7 +222,7 @@ fn expected_type(ck: &mut Checker<'_>, name: &str, u: Level) -> Result<Expr> {
                 ck.bind(&[a, b], prop, false)
             } else {
                 let iff = ck.named_const("Iff", &[])?;
-                let iff = ck.t.apps(iff, &[a, b]);
+                let iff = ck.en.t.apps(iff, &[a, b]);
                 if name == "Iff.intro" {
                     let x = ck.local(a, None);
                     let ab = ck.bind(&[x], b, false);
@@ -223,7 +234,7 @@ fn expected_type(ck: &mut Checker<'_>, name: &str, u: Level) -> Result<Expr> {
                 } else {
                     let h = ck.local(iff, None);
                     let eq = ck.named_const("Eq", &[one])?;
-                    let eq = ck.t.apps(eq, &[prop, a, b]);
+                    let eq = ck.en.t.apps(eq, &[prop, a, b]);
                     ck.bind(&[a, b, h], eq, false)
                 }
             }
@@ -234,15 +245,15 @@ fn expected_type(ck: &mut Checker<'_>, name: &str, u: Level) -> Result<Expr> {
             let y = ck.local(a, None);
             let relation_type = ck.bind(&[x, y], prop, false);
             let relation = ck.local(relation_type, None);
-            let rxy = ck.t.apps(relation, &[x, y]);
+            let rxy = ck.en.t.apps(relation, &[x, y]);
             let h = ck.local(rxy, None);
             let q = ck.named_const("Quot", &[u])?;
-            let q = ck.t.apps(q, &[a, relation]);
+            let q = ck.en.t.apps(q, &[a, relation]);
             let mk = ck.named_const("Quot.mk", &[u])?;
-            let qx = ck.t.apps(mk, &[a, relation, x]);
-            let qy = ck.t.apps(mk, &[a, relation, y]);
+            let qx = ck.en.t.apps(mk, &[a, relation, x]);
+            let qy = ck.en.t.apps(mk, &[a, relation, y]);
             let eq = ck.named_const("Eq", &[u])?;
-            let eq = ck.t.apps(eq, &[q, qx, qy]);
+            let eq = ck.en.t.apps(eq, &[q, qx, qy]);
             ck.bind(&[a, relation, x, y, h], eq, false)
         }
         "Lean.trustCompiler" => ck.named_const("True", &[])?,

@@ -139,8 +139,8 @@ fn ind_app(
     params: &[Expr],
     levels: &[Level],
 ) -> Option<(usize, Vec<Expr>)> {
-    let (f, args) = ck.t.spine(e);
-    let Node::Const(n, us) = &ck.t.nodes[f as usize] else {
+    let (f, args) = ck.en.t.spine(e);
+    let Node::Const(n, us) = &ck.en.t.nodes[f as usize] else {
         return None;
     };
     let i = inds.iter().position(|i| i.d.name == *n)?;
@@ -153,7 +153,7 @@ fn ind_app(
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     if args[params.len()..]
         .iter()
-        .any(|&e| has_occ(ck.t, e, &names))
+        .any(|&e| has_occ(&ck.en.t, e, &names))
     {
         return None;
     }
@@ -168,15 +168,15 @@ fn positive(
 ) -> Result<()> {
     let e = ck.whnf(e)?;
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
-    if !has_occ(ck.t, e, &names) {
+    if !has_occ(&ck.en.t, e, &names) {
         return Ok(());
     }
-    if let Node::Pi(a, b) = ck.t.nodes[e as usize] {
-        if has_occ(ck.t, a, &names) {
+    if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
+        if has_occ(&ck.en.t, a, &names) {
             return Err("negative inductive occurrence".into());
         }
         let x = ck.local(a, None);
-        let b = ck.t.subst(b, x);
+        let b = ck.en.t.subst(b, x);
         return positive(ck, b, inds, params, levels);
     }
     if ind_app(ck, e, inds, params, levels).is_some() {
@@ -195,10 +195,10 @@ fn rec_arg(
 ) -> Result<Option<RecursiveArgument>> {
     let mut e = ck.whnf(e)?;
     let mut xs = Vec::new();
-    while let Node::Pi(a, b) = ck.t.nodes[e as usize] {
+    while let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
         let x = ck.local(a, None);
         xs.push(x);
-        let b = ck.t.subst(b, x);
+        let b = ck.en.t.subst(b, x);
         e = ck.whnf(b)?;
     }
     Ok(ind_app(ck, e, inds, params, levels).map(|(i, is)| (i, is, xs)))
@@ -506,30 +506,43 @@ fn generate(
     let ps = inds[0].d.params.clone();
     let levels = input.t.param_levels(&ps);
     // Type formers are checked before putting any member of the group in scope.
-    let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
+    let mut ck = Checker::new(
+        std::mem::take(&mut input.t),
+        &input.env,
+        std::mem::take(&mut input.checks),
+        ps.clone(),
+    );
     let mut params = Vec::new();
-    let result = check_type_formers(&mut ck, inds, np, &mut params)?;
-    let saved_locals = ck.locals.clone();
-    drop(ck);
+    let result = check_type_formers(&mut ck, inds, np, &mut params);
+    let saved_locals = ck.en.locals.clone();
+    (input.t, input.checks) = ck.into_parts();
+    let result = result?;
     let recursive = has_recursive_ctor(&input.t, ctors, &names);
     declare_checked_inductives(input, inds, ctors, &names, recursive)?;
-    let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
-    ck.locals = saved_locals;
-    let reflexive = check_ctors(&mut ck, ctors, inds, &params, &levels, result, &names)?;
-    let saved_locals = ck.locals.clone();
-    drop(ck);
+    let mut ck = Checker::new(
+        std::mem::take(&mut input.t),
+        &input.env,
+        std::mem::take(&mut input.checks),
+        ps.clone(),
+    );
+    ck.en.locals = saved_locals;
+    let reflexive = check_ctors(&mut ck, ctors, inds, &params, &levels, result, &names);
+    let saved_locals = ck.en.locals.clone();
+    (input.t, input.checks) = ck.into_parts();
+    let reflexive = reflexive?;
     declare_constructors(input, ctors, np)?;
-    let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
-    ck.locals = saved_locals;
-    let mut only_prop = !ck.t.positive(result);
-    if only_prop && inds.len() == 1 {
-        only_prop = ctors.len() > 1;
-        if ctors.len() == 1 {
-            only_prop = has_unfixed_data_field(&mut ck, &ctors[0], &params)?;
-        }
-    }
-    let k = inds.len() == 1 && ck.t.level_eq(result, 0) && ctors.len() == 1 && ctors[0].fields == 0;
-    drop(ck);
+    let mut ck = Checker::new(
+        std::mem::take(&mut input.t),
+        &input.env,
+        std::mem::take(&mut input.checks),
+        ps.clone(),
+    );
+    ck.en.locals = saved_locals;
+    let only_prop = eliminates_only_into_prop(&mut ck, inds, ctors, &params, result);
+    let k =
+        inds.len() == 1 && ck.en.t.level_eq(result, 0) && ctors.len() == 1 && ctors[0].fields == 0;
+    (input.t, input.checks) = ck.into_parts();
+    let only_prop = only_prop?;
     let mut recps = ps.clone();
     let elim = if only_prop {
         0
@@ -538,27 +551,67 @@ fn generate(
         recps.insert(0, n);
         input.t.level(Univ::Param(n))
     };
-    let reclevels = input.t.param_levels(&recps);
-    let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, recps.clone());
+    let mut ck = Checker::new(
+        std::mem::take(&mut input.t),
+        &input.env,
+        std::mem::take(&mut input.checks),
+        recps.clone(),
+    );
+    let generated = recursor_declarations(&mut ck, inds, ctors, recnames, &recps, &levels, k, elim);
+    (input.t, input.checks) = ck.into_parts();
+    let generated = generated?;
+    declare(input, &generated)?;
+    check_computation_rules(input, &generated)?;
+    Ok((generated, recursive, reflexive))
+}
+/// Whether the block's recursor eliminates only into `Prop`, given the
+/// universe `result` of its type formers.
+fn eliminates_only_into_prop(
+    ck: &mut Checker<'_>,
+    inds: &[Ind],
+    ctors: &[Ctor],
+    params: &[Expr],
+    result: Level,
+) -> Result<bool> {
+    let mut only_prop = !ck.en.t.positive(result);
+    if only_prop && inds.len() == 1 {
+        only_prop = ctors.len() > 1;
+        if ctors.len() == 1 {
+            only_prop = has_unfixed_data_field(ck, &ctors[0], params)?;
+        }
+    }
+    Ok(only_prop)
+}
+/// The recursors of the block, under universe parameters `recps` (whose first
+/// is the elimination universe `elim` unless the block eliminates only into
+/// `Prop`), in a fresh local context.
+#[allow(clippy::too_many_arguments)]
+fn recursor_declarations(
+    ck: &mut Checker<'_>,
+    inds: &[Ind],
+    ctors: &[Ctor],
+    recnames: &[Name],
+    recps: &[Name],
+    levels: &[Level],
+    k: bool,
+    elim: Level,
+) -> Result<Vec<Decl>> {
+    let reclevels = ck.en.t.param_levels(recps);
     // Recreate the global parameters in this fresh local context.
-    let params = binder_locals(&mut ck, inds[0].d.ty, np)?;
-    let infos = motive_infos(&mut ck, inds, &params, &levels, elim)?;
+    let params = binder_locals(ck, inds[0].d.ty, inds[0].params)?;
+    let infos = motive_infos(ck, inds, &params, levels, elim)?;
     let motives = infos.iter().map(|info| info.motive).collect::<Vec<_>>();
-    let (minors, ctor_args) = minor_premises(&mut ck, ctors, inds, &params, &levels, &motives)?;
+    let (minors, ctor_args) = minor_premises(ck, ctors, inds, &params, levels, &motives)?;
     let recursors = Recursors {
         names: recnames,
-        universes: &recps,
+        universes: recps,
         levels: &reclevels,
         k,
         params: &params,
         motives: &motives,
         minors: &minors,
     };
-    let generated = recursors.declarations(&mut ck, inds, &infos, ctors, &ctor_args);
-    drop(ck);
-    declare(input, &generated)?;
-    check_computation_rules(input, &generated)?;
-    Ok((generated, recursive, reflexive))
+    Ok(recursors.declarations(ck, inds, &infos, ctors, &ctor_args))
 }
 /// Check the block's type formers, introducing its parameters into `params`.
 /// Returns their common result universe.
@@ -578,7 +631,7 @@ fn check_type_formers(
         let l = ck.sort(ty)?;
         if idx == 0 {
             result = l;
-        } else if !ck.t.level_eq(l, result) {
+        } else if !ck.en.t.level_eq(l, result) {
             return Err("mutual result universe mismatch".into());
         }
     }
@@ -679,11 +732,11 @@ fn check_ctor(
             return Ok(Some(p));
         }
         let u = ck.infer_sort(a, false)?;
-        if !ck.t.level_eq(result, 0) && !ck.t.level_le(u, result) {
+        if !ck.en.t.level_eq(result, 0) && !ck.en.t.level_le(u, result) {
             return Err("constructor field universe too large".into());
         }
         positive(ck, a, inds, params, levels)?;
-        if matches!(ck.t.nodes[a as usize], Node::Pi(..)) && has_occ(ck.t, a, names) {
+        if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, a, names) {
             reflexive = true;
         }
         Ok(Some(ck.local(a, None)))
@@ -705,7 +758,7 @@ fn check_ctor(
 /// not a proof and does not occur in the constructor's result type.
 fn has_unfixed_data_field(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Result<bool> {
     let (fields, ret) = ctor_fields(ck, c, params)?;
-    let (_, ra) = ck.t.spine(ret);
+    let (_, ra) = ck.en.t.spine(ret);
     let mut found = false;
     for f in fields {
         let ft = ck.infer(f, false)?;
@@ -738,7 +791,7 @@ fn type_former_telescope(
 ) -> Result<(usize, Expr)> {
     let mut ty = ck.whnf(ty)?;
     let mut count = 0;
-    while let Node::Pi(a, b) = ck.t.nodes[ty as usize] {
+    while let Node::Pi(a, b) = ck.en.t.nodes[ty as usize] {
         let x = if count < np {
             if first {
                 let x = ck.local(a, None);
@@ -755,7 +808,7 @@ fn type_former_telescope(
         } else {
             ck.local(a, None)
         };
-        ty = ck.t.subst(b, x);
+        ty = ck.en.t.subst(b, x);
         ty = ck.whnf(ty)?;
         count += 1;
     }
@@ -774,7 +827,7 @@ fn binder_locals(ck: &mut Checker<'_>, mut ty: Expr, n: usize) -> Result<Vec<Exp
         let (a, b) = ck.pi(ty)?;
         let x = ck.local(a, None);
         locals.push(x);
-        ty = ck.t.subst(b, x);
+        ty = ck.en.t.subst(b, x);
     }
     Ok(locals)
 }
@@ -782,7 +835,7 @@ fn binder_locals(ck: &mut Checker<'_>, mut ty: Expr, n: usize) -> Result<Vec<Exp
 fn instantiate_pis(ck: &mut Checker<'_>, mut ty: Expr, values: &[Expr]) -> Result<Expr> {
     for &p in values {
         let (_, b) = ck.pi(ty)?;
-        ty = ck.t.subst(b, p);
+        ty = ck.en.t.subst(b, p);
     }
     Ok(ty)
 }
@@ -791,12 +844,12 @@ fn index_locals(ck: &mut Checker<'_>, mut ty: Expr) -> Result<Vec<Expr>> {
     let mut indices = Vec::new();
     loop {
         ty = ck.whnf(ty)?;
-        let Node::Pi(a, b) = ck.t.nodes[ty as usize] else {
+        let Node::Pi(a, b) = ck.en.t.nodes[ty as usize] else {
             return Ok(indices);
         };
         let x = ck.local(a, None);
         indices.push(x);
-        ty = ck.t.subst(b, x);
+        ty = ck.en.t.subst(b, x);
     }
 }
 fn motive_info(
@@ -808,11 +861,11 @@ fn motive_info(
 ) -> Result<Info> {
     let ty = instantiate_pis(ck, i.d.ty, params)?;
     let indices = index_locals(ck, ty)?;
-    let cf = ck.t.constant(i.d.name, levels);
-    let it = ck.t.apps(cf, params);
-    let it = ck.t.apps(it, &indices);
+    let cf = ck.en.t.constant(i.d.name, levels);
+    let it = ck.en.t.apps(cf, params);
+    let it = ck.en.t.apps(it, &indices);
     let major = ck.local(it, None);
-    let sort = ck.t.node(Node::Sort(elim));
+    let sort = ck.en.t.node(Node::Sort(elim));
     let mt = ck.bind(&[major], sort, false);
     let mt = ck.bind(&indices, mt, false);
     let motive = ck.local(mt, None);
@@ -850,19 +903,19 @@ fn minor_premise(
 ) -> Result<(Expr, Vec<Expr>, Vec<RecursiveField>)> {
     let (fields, ret) = ctor_fields(ck, c, params)?;
     let (idx, is) = ind_app(ck, ret, inds, params, levels).ok_or("invalid constructor return")?;
-    let cf = ck.t.constant(c.d.name, levels);
-    let cv = ck.t.apps(cf, params);
-    let cv = ck.t.apps(cv, &fields);
-    let mt = ck.t.apps(motives[idx], &is);
-    let mt = ck.t.app(mt, cv);
+    let cf = ck.en.t.constant(c.d.name, levels);
+    let cv = ck.en.t.apps(cf, params);
+    let cv = ck.en.t.apps(cv, &fields);
+    let mt = ck.en.t.apps(motives[idx], &is);
+    let mt = ck.en.t.app(mt, cv);
     let mut ihs = Vec::new();
     let mut recursive = Vec::new();
     for &f in &fields {
         let ft = ck.infer(f, false)?;
         if let Some((idx, is, xs)) = rec_arg(ck, ft, inds, params, levels)? {
-            let m = ck.t.apps(motives[idx], &is);
-            let fx = ck.t.apps(f, &xs);
-            let it = ck.t.app(m, fx);
+            let m = ck.en.t.apps(motives[idx], &is);
+            let fx = ck.en.t.apps(f, &xs);
+            let it = ck.en.t.app(m, fx);
             let it = ck.bind(&xs, it, false);
             ihs.push(ck.local(it, None));
             recursive.push((f, idx, is, xs));
@@ -920,8 +973,8 @@ impl Recursors<'_> {
         let mut minor_idx = 0;
         for (idx, i) in inds.iter().enumerate() {
             let info = &infos[idx];
-            let ret = ck.t.apps(info.motive, &info.indices);
-            let ret = ck.t.app(ret, info.major);
+            let ret = ck.en.t.apps(info.motive, &info.indices);
+            let ret = ck.en.t.app(ret, info.major);
             let ty = ck.bind(&[info.major], ret, false);
             let ty = ck.bind(&info.indices, ty, false);
             let ty = ck.bind(self.minors, ty, false);
@@ -978,17 +1031,17 @@ impl Recursors<'_> {
     ) -> Rule {
         let mut ihs = Vec::new();
         for (f, j, is, xs) in recursive {
-            let r = ck.t.constant(self.names[*j], self.levels);
-            let r = ck.t.apps(r, self.params);
-            let r = ck.t.apps(r, self.motives);
-            let r = ck.t.apps(r, self.minors);
-            let r = ck.t.apps(r, is);
-            let fx = ck.t.apps(*f, xs);
-            let r = ck.t.app(r, fx);
+            let r = ck.en.t.constant(self.names[*j], self.levels);
+            let r = ck.en.t.apps(r, self.params);
+            let r = ck.en.t.apps(r, self.motives);
+            let r = ck.en.t.apps(r, self.minors);
+            let r = ck.en.t.apps(r, is);
+            let fx = ck.en.t.apps(*f, xs);
+            let r = ck.en.t.app(r, fx);
             ihs.push(ck.bind(xs, r, true));
         }
-        let rhs = ck.t.apps(minor, fields);
-        let rhs = ck.t.apps(rhs, &ihs);
+        let rhs = ck.en.t.apps(minor, fields);
+        let rhs = ck.en.t.apps(rhs, &ihs);
         let rhs = ck.bind(fields, rhs, true);
         let rhs = ck.bind(self.minors, rhs, true);
         let rhs = ck.bind(self.motives, rhs, true);
@@ -1008,6 +1061,17 @@ fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
     Ok(())
 }
 fn check_recursor_rules(input: &mut Input, d: &Decl) -> Result<()> {
+    let mut ck = Checker::new(
+        std::mem::take(&mut input.t),
+        &input.env,
+        std::mem::take(&mut input.checks),
+        d.params.clone(),
+    );
+    let r = recursor_rules_preserve_types(&mut ck, d);
+    (input.t, input.checks) = ck.into_parts();
+    r
+}
+fn recursor_rules_preserve_types(ck: &mut Checker<'_>, d: &Decl) -> Result<()> {
     let Kind::Recursor {
         params,
         indices,
@@ -1019,13 +1083,7 @@ fn check_recursor_rules(input: &mut Input, d: &Decl) -> Result<()> {
     else {
         unreachable!()
     };
-    let us = input.t.param_levels(&d.params);
-    let mut ck = Checker::new(
-        &mut input.t,
-        &input.env,
-        &mut input.checks,
-        d.params.clone(),
-    );
+    let us = ck.en.t.param_levels(&d.params);
     ck.infer_sort(d.ty, true)?;
     let leading = params + motives + minors + indices;
     let (mut prefix, rest) =
@@ -1038,8 +1096,8 @@ fn check_recursor_rules(input: &mut Input, d: &Decl) -> Result<()> {
     }
     prefix.truncate(params + motives + minors);
     let (major_ty, _) = ck.pi(rest)?;
-    let (major_fn, major_args) = ck.t.spine(major_ty);
-    let Node::Const(major_name, cls) = ck.t.nodes[major_fn as usize].clone() else {
+    let (major_fn, major_args) = ck.en.t.spine(major_ty);
+    let Node::Const(major_name, cls) = ck.en.t.nodes[major_fn as usize].clone() else {
         return Err("recursor major is not inductive".into());
     };
     let app = RecursorApp {
@@ -1051,7 +1109,7 @@ fn check_recursor_rules(input: &mut Input, d: &Decl) -> Result<()> {
         induct_args: &major_args,
     };
     for rule in rules {
-        app.check_rule(&mut ck, rule)?;
+        app.check_rule(ck, rule)?;
     }
     Ok(())
 }
@@ -1070,7 +1128,7 @@ impl RecursorApp<'_> {
     /// constructor application and the right-hand side applied to its fields
     /// have the same type.
     fn check_rule(&self, ck: &mut Checker<'_>, rule: &Rule) -> Result<()> {
-        let ctor = ck.env.get(rule.ctor)?;
+        let ctor = ck.en.env.get(rule.ctor)?;
         let Kind::Constructor {
             params: ctor_params,
             induct,
@@ -1082,8 +1140,10 @@ impl RecursorApp<'_> {
         if induct != self.induct || self.induct_args.len() < ctor_params {
             return Err("computation rule constructor belongs to another inductive".into());
         }
-        let cty =
-            ck.t.instantiate_levels(ctor.ty, &ctor.params, self.induct_levels);
+        let cty = ck
+            .en
+            .t
+            .instantiate_levels(ctor.ty, &ctor.params, self.induct_levels);
         let (ps, cty) = ck.telescope(cty, |_, i, _| {
             Ok(self.induct_args[..ctor_params].get(i).copied())
         })?;
@@ -1091,20 +1151,20 @@ impl RecursorApp<'_> {
             return Err("constructor has fewer parameters than its inductive".into());
         }
         let (fields, cty) = whnf_fields(ck, cty)?;
-        let (_, retargs) = ck.t.spine(cty);
+        let (_, retargs) = ck.en.t.spine(cty);
         if retargs.len() < ctor_params {
             return Err("computation rule constructor result arity".into());
         }
-        let cf = ck.t.constant(ctor.name, self.induct_levels);
-        let cv = ck.t.apps(cf, &self.induct_args[..ctor_params]);
-        let cv = ck.t.apps(cv, &fields);
-        let rf = ck.t.constant(self.name, self.levels);
-        let lhs = ck.t.apps(rf, self.prefix);
-        let lhs = ck.t.apps(lhs, &retargs[ctor_params..]);
-        let lhs = ck.t.app(lhs, cv);
+        let cf = ck.en.t.constant(ctor.name, self.induct_levels);
+        let cv = ck.en.t.apps(cf, &self.induct_args[..ctor_params]);
+        let cv = ck.en.t.apps(cv, &fields);
+        let rf = ck.en.t.constant(self.name, self.levels);
+        let lhs = ck.en.t.apps(rf, self.prefix);
+        let lhs = ck.en.t.apps(lhs, &retargs[ctor_params..]);
+        let lhs = ck.en.t.app(lhs, cv);
         let expected = ck.infer(lhs, true)?;
-        let rhs = ck.t.apps(rule.rhs, self.prefix);
-        let rhs = ck.t.apps(rhs, &fields);
+        let rhs = ck.en.t.apps(rule.rhs, self.prefix);
+        let rhs = ck.en.t.apps(rhs, &fields);
         let actual = ck.infer(rhs, true)?;
         if !ck.defeq(actual, expected)? {
             return Err("generated computation rule does not preserve types".into());
@@ -1120,7 +1180,7 @@ fn whnf_fields(ck: &mut Checker<'_>, mut cty: Expr) -> Result<(Vec<Expr>, Expr)>
         let (fs, rest) = ck.telescope(cty, |ck, _, a| Ok(Some(ck.local(a, None))))?;
         fields.extend(fs);
         cty = ck.whnf(rest)?;
-        if !matches!(ck.t.nodes[cty as usize], Node::Pi(..)) {
+        if !matches!(ck.en.t.nodes[cty as usize], Node::Pi(..)) {
             return Ok((fields, cty));
         }
     }
@@ -1231,22 +1291,45 @@ fn verify_rec(input: &mut Input, actual: &Rec, generated: &[Decl], names: &[Name
         return Ok(());
     }
     let mut ck = Checker::new(
-        &mut input.t,
+        std::mem::take(&mut input.t),
         &input.env,
-        &mut input.checks,
+        std::mem::take(&mut input.checks),
         expected.params.clone(),
     );
+    let r = check_supplied_recursor(
+        &mut ck,
+        ty_same,
+        actual_ty,
+        expected,
+        &rhss,
+        er,
+        &rules_same,
+    );
+    (input.t, input.checks) = ck.into_parts();
+    r
+}
+/// Check a supplied recursor's type, unless it is `ty_same` as the generated
+/// `expected`'s, and its rules.
+fn check_supplied_recursor(
+    ck: &mut Checker<'_>,
+    ty_same: bool,
+    actual_ty: Expr,
+    expected: &Decl,
+    rhss: &[Expr],
+    generated: &[Rule],
+    same: &[bool],
+) -> Result<()> {
     if !ty_same {
         ck.infer_sort(actual_ty, true)?;
         if !ck.defeq(actual_ty, expected.ty)? {
             return Err(format!(
                 "recursor type mismatch for {}",
-                input.env.names[expected.name as usize]
+                ck.en.env.names[expected.name as usize]
             )
             .into());
         }
     }
-    check_supplied_rules(&mut ck, &rhss, er, &rules_same)
+    check_supplied_rules(ck, rhss, generated, same)
 }
 /// Check the supplied rule right-hand sides that are not the generated ones
 /// against them.
@@ -1281,12 +1364,12 @@ fn pi_arity(t: &Terms, mut e: Expr) -> usize {
 fn param_locals(ck: &mut Checker<'_>, mut ty: Expr, np: usize) -> Result<Vec<Expr>> {
     let mut params = Vec::new();
     for _ in 0..np {
-        let Node::Pi(a, b) = ck.t.nodes[ty as usize] else {
+        let Node::Pi(a, b) = ck.en.t.nodes[ty as usize] else {
             return Err("inductive has too few parameter binders".into());
         };
         let p = ck.local(a, None);
         params.push(p);
-        ty = ck.t.subst(b, p);
+        ty = ck.en.t.subst(b, p);
     }
     Ok(params)
 }
@@ -1311,10 +1394,16 @@ impl Nested {
         let np = inds[0].params;
         let ps = inds[0].d.params.clone();
         let levels = input.t.param_levels(&ps);
-        let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps.clone());
-        let params = param_locals(&mut ck, inds[0].d.ty, np)?;
-        let locals = ck.locals.clone();
-        drop(ck);
+        let mut ck = Checker::new(
+            std::mem::take(&mut input.t),
+            &input.env,
+            std::mem::take(&mut input.checks),
+            ps.clone(),
+        );
+        let params = param_locals(&mut ck, inds[0].d.ty, np);
+        let locals = ck.en.locals.clone();
+        (input.t, input.checks) = ck.into_parts();
+        let params = params?;
         Ok(Nested {
             params,
             locals,
@@ -1384,9 +1473,16 @@ impl Nested {
         Ok(restored)
     }
     fn bind(&self, input: &mut Input, e: Expr, lambda: bool) -> Expr {
-        let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, self.ps.clone());
-        ck.locals = self.locals.clone();
-        ck.bind(&self.params, e, lambda)
+        let mut ck = Checker::new(
+            std::mem::take(&mut input.t),
+            &input.env,
+            std::mem::take(&mut input.checks),
+            self.ps.clone(),
+        );
+        ck.en.locals = self.locals.clone();
+        let e = ck.bind(&self.params, e, lambda);
+        (input.t, input.checks) = ck.into_parts();
+        e
     }
     fn instantiate_params(&self, input: &mut Input, mut e: Expr, params: &[Expr]) -> Result<Expr> {
         for &p in params {
@@ -1732,11 +1828,16 @@ impl Nested {
 /// Check the type and rule right-hand sides of a restored recursor.
 fn check_restored(input: &mut Input, d: &Decl) -> Result<()> {
     let mut ck = Checker::new(
-        &mut input.t,
+        std::mem::take(&mut input.t),
         &input.env,
-        &mut input.checks,
+        std::mem::take(&mut input.checks),
         d.params.clone(),
     );
+    let r = restored_types(&mut ck, d);
+    (input.t, input.checks) = ck.into_parts();
+    r
+}
+fn restored_types(ck: &mut Checker<'_>, d: &Decl) -> Result<()> {
     ck.infer_sort(d.ty, true)?;
     if let Kind::Recursor { rules, .. } = &d.kind {
         for rule in rules {
@@ -1812,7 +1913,17 @@ fn declare(input: &mut Input, decls: &[Decl]) -> Result<()> {
     Ok(())
 }
 fn check_ctor_types(input: &mut Input, ps: Vec<Name>, ctors: &[Ctor]) -> Result<()> {
-    let mut ck = Checker::new(&mut input.t, &input.env, &mut input.checks, ps);
+    let mut ck = Checker::new(
+        std::mem::take(&mut input.t),
+        &input.env,
+        std::mem::take(&mut input.checks),
+        ps,
+    );
+    let r = ctor_types(&mut ck, ctors);
+    (input.t, input.checks) = ck.into_parts();
+    r
+}
+fn ctor_types(ck: &mut Checker<'_>, ctors: &[Ctor]) -> Result<()> {
     for c in ctors {
         ck.infer_sort(c.d.ty, true)?;
     }

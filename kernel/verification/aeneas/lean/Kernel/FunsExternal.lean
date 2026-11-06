@@ -326,20 +326,18 @@ axiom core.bool.Bool.thenTupleliteralclosure
 axiom core.bool.Bool.thenVspine_typeclosure
   :
   Bool → nbe.Engine.spine_type.closure → Result ((Option nbe.V) ×
-    nbe.Engine.spine_type.closure × (nbe.Engine.spine_type.closure →
-    nbe.Engine.spine_type.closure))
+    nbe.Engine.spine_type.closure)
 
-/-- [core::bool::{bool}::then::<u32, leap_kernel::inductive::check_recursor_rules::{closure}::{closure}<_, _, _>>]:
+/-- [core::bool::{bool}::then::<u32, leap_kernel::inductive::recursor_rules_preserve_types::{closure}::{closure}<_, _, _>>]:
     Source: '/rustc/library/core/src/bool.rs', lines 65:4-65:94
     Name pattern: [core::bool::{bool}::then]
     Visibility: public -/
 @[rust_fun "core::bool::{bool}::then"]
-axiom core.bool.Bool.thenU32check_recursor_rulesclosureclosure
+axiom core.bool.Bool.thenU32recursor_rules_preserve_typesclosureclosure
   :
-  Bool → inductive.check_recursor_rules.closure.closure → Result ((Option
-    Std.U32) × inductive.check_recursor_rules.closure.closure ×
-    (inductive.check_recursor_rules.closure.closure →
-    inductive.check_recursor_rules.closure.closure))
+  Bool → inductive.recursor_rules_preserve_types.closure.closure → Result
+    ((Option Std.U32) ×
+    inductive.recursor_rules_preserve_types.closure.closure)
 
 /-- [core::borrow::{impl core::borrow::Borrow<T> for T}::borrow]:
     Source: '/rustc/library/core/src/borrow.rs', lines 214:4-214:26
@@ -1171,13 +1169,6 @@ axiom core.mem.size_of (T : Type _) : Result Std.Usize
 axiom core.mem.take
   {T : Type _} (defaultDefaultInst : core.default.Default T) :
   T → Result (T × T)
-
-/-- [core::mem::drop::<leap_kernel::check::Checker<_>>]:
-    Source: '/rustc/library/core/src/mem/mod.rs', lines 1045:0-1047:24
-    Name pattern: [core::mem::drop]
-    Visibility: public -/
-@[rust_fun "core::mem::drop"]
-axiom core.mem.dropChecker : check.Checker → Result check.Checker
 
 /-- [core::num::error::{impl core::fmt::Debug for core::num::error::TryFromIntError}::fmt]:
     Source: '/rustc/library/core/src/num/error.rs', lines 8:9-8:14
@@ -3595,7 +3586,7 @@ axiom ArrayT4.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
 axiom ArrayT16.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::finish]:
-    Source: 'src/parse.rs', lines 765:4-777:5 -/
+    Source: 'src/parse.rs', lines 766:4-780:5 -/
 axiom parse.Input.finish
   :
   parse.Input → Result ((core.result.Result Unit error_ast.Error) ×
@@ -3684,7 +3675,7 @@ axiom ingest.linesT0readclosure
 axiom main : Result Unit
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::submit]:
-    Source: 'src/parse.rs', lines 782:4-835:5 -/
+    Source: 'src/parse.rs', lines 785:4-851:5 -/
 axiom parse.Input.submit
   :
   parse.Input → Result ((core.result.Result Unit error_ast.Error) ×

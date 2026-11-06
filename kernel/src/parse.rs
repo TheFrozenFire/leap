@@ -881,21 +881,48 @@ fn check_run(
     jobs: &[Job],
     base: (usize, usize),
 ) -> Result<()> {
+    let (checked, kept, r) = check_jobs(std::mem::take(t), env, std::mem::take(store), jobs, base);
+    *t = checked;
+    *store = kept;
+    r
+}
+
+/// `check_run` on the term storage and store it owns, which it hands back
+/// with its verdict.
+fn check_jobs(
+    mut t: Terms,
+    env: &Environment,
+    mut store: Store,
+    jobs: &[Job],
+    base: (usize, usize),
+) -> (Terms, Store, Result<()>) {
     for job in jobs {
         if std::env::var_os("KERNEL_PROGRESS").is_some() {
             eprintln!("checking {}", env.names[job.decl.name as usize]);
         }
-        check_job(t, env, store, job).map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
+        let (checked, kept, r) = check_job(t, env, store, job);
+        t = checked;
+        store = kept;
+        if let Err(e) = r {
+            return (t, store, Err(e.context(&env.names[job.decl.name as usize])));
+        }
         if store.size() > STORE_BYTES {
             store.clear();
             t.rewind(base);
         }
     }
-    Ok(())
+    (t, store, Ok(()))
 }
 
-fn check_job(t: &mut Terms, env: &Environment, store: &mut Store, job: &Job) -> Result<()> {
-    crate::builtins::validate(t, env, &job.decl)?;
+fn check_job(
+    mut t: Terms,
+    env: &Environment,
+    store: Store,
+    job: &Job,
+) -> (Terms, Store, Result<()>) {
+    if let Err(e) = crate::builtins::validate(&mut t, env, &job.decl) {
+        return (t, store, Err(e));
+    }
     crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem)
 }
 
