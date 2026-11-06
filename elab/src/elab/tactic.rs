@@ -54,6 +54,13 @@ impl<C: Core> Elab<C> {
         goals.retain(|&g| !self.m.is_assigned(g));
     }
 
+    pub(super) fn main_goal_pub(&mut self, goals: &mut Goals) -> R<u32> {
+        self.main_goal(goals)
+    }
+    pub(super) fn tac_assumption_pub(&mut self, goals: &mut Goals) -> R<()> {
+        self.tac_assumption(goals)
+    }
+
     /// The main goal (Lean's `getMainGoal`, which drops solved goals in front).
     fn main_goal(&mut self, goals: &mut Goals) -> R<u32> {
         while let Some(&g) = goals.first() {
@@ -133,6 +140,15 @@ impl<C: Core> Elab<C> {
             let rw = Syntax::node(self.k.tactic_rw, vec![Syntax::atom("rw"), Syntax::node(self.k.null, vec![]), stx.arg(1), loc]);
             self.eval_tactic(&rw, goals)?;
             return self.tac_assumption(goals);
+        }
+        if k == kk.tactic_simp {
+            return self.tac_simp(stx, goals);
+        }
+        if k == kk.tactic_simpa {
+            return self.tac_simpa(stx, goals);
+        }
+        if k == kk.tactic_dsimp {
+            return self.tac_dsimp(stx, goals);
         }
         if k == kk.tactic_have {
             // `have d` is `refine_lift have d; ?_`.
@@ -222,7 +238,7 @@ impl<C: Core> Elab<C> {
 
     /// The number of arguments `ty` expects (binders after `whnf`), and whether its result has a
     /// metavariable head (`getExpectedNumArgsAux`).
-    fn expected_num_args(&mut self, ty: Expr) -> (usize, bool) {
+    pub(super) fn expected_num_args(&mut self, ty: Expr) -> (usize, bool) {
         let saved = self.m.lctx();
         let (xs, body) = self.m.forall_telescope_reducing(ty);
         self.m.set_lctx(saved);
@@ -232,7 +248,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `forallMetaTelescopeReducing ty n`: natural metavariables for the first `n` binders.
-    fn meta_telescope(&mut self, ty: Expr, n: usize) -> (Vec<Expr>, Vec<BI>, Expr) {
+    pub(super) fn meta_telescope(&mut self, ty: Expr, n: usize) -> (Vec<Expr>, Vec<BI>, Expr) {
         let mut t = ty;
         let mut ms = Vec::new();
         let mut bis = Vec::new();
@@ -747,7 +763,7 @@ impl<C: Core> Elab<C> {
         ab != e
     }
 
-    fn mk_eq(&mut self, a: Expr, b: Expr) -> R<Expr> {
+    pub(super) fn mk_eq(&mut self, a: Expr, b: Expr) -> R<Expr> {
         let t = self.m.infer(a)?;
         let u = self.m.get_level(t)?;
         let eq = self.m.n("Eq");

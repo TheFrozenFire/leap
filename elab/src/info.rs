@@ -92,8 +92,42 @@ pub struct CoeInfo {
     pub coercee: u32,
 }
 
+pub struct SimpThm {
+    /// The declaration the theorem comes from (what `-x` erases).
+    pub origin: Name,
+    /// The equation's proof: the declaration or an auxiliary lemma from preprocessing.
+    pub proof: Name,
+    pub prio: u32,
+    pub post: bool,
+    pub perm: bool,
+    pub rfl: bool,
+    pub scope: Option<Name>,
+}
+
+/// A simp set (`@[simp]` and the sets registered with `register_simp_attr`).
+#[derive(Default)]
+pub struct SimpSet {
+    pub thms: Vec<SimpThm>,
+    pub pre: crate::meta::discr::Trie,
+    pub post: crate::meta::discr::Trie,
+    /// Declarations unfolded by the set, with the namespace that scopes them.
+    pub unfold: Vec<(Name, Option<Name>)>,
+    /// The equation lemmas of definitions in the set.
+    pub unfold_thms: FxHashMap<Name, Vec<Name>>,
+}
+
+pub struct SimprocEntry {
+    pub name: Name,
+    pub set: Name,
+    pub post: bool,
+    pub keys: Vec<crate::meta::discr::Key>,
+    pub scope: Option<Name>,
+}
+
 #[derive(Default)]
 pub struct Info {
+    pub simp_sets: FxHashMap<Name, SimpSet>,
+    pub simprocs: Vec<SimprocEntry>,
     pub red: FxHashMap<Name, Red>,
     pub instances: Vec<InstEntry>,
     /// Discrimination tree keys of `instances`, as exported.
@@ -167,6 +201,45 @@ impl Info {
                 if v.get("scope").is_none_or(|s| s.is_null()) {
                     self.red.insert(name(names, x), r);
                 }
+            }
+            "simp" => {
+                let set = name(names, x);
+                let scope = opt_name(names, &v["scope"]);
+                if let Some(t) = v.get("thm") {
+                    if t.is_null() || v["proof"].is_null() {
+                        return;
+                    }
+                    let thm = SimpThm {
+                        origin: name(names, t),
+                        proof: name(names, &v["proof"]),
+                        prio: u(&v["priority"]),
+                        post: v["post"].as_bool().unwrap(),
+                        perm: v["perm"].as_bool().unwrap(),
+                        rfl: v["rfl"].as_bool().unwrap(),
+                        scope,
+                    };
+                    let keys: Vec<crate::meta::discr::Key> = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, k.as_str().unwrap())).collect();
+                    let s = self.simp_sets.entry(set).or_default();
+                    let i = s.thms.len() as u32;
+                    if thm.post { s.post.insert(&keys, i) } else { s.pre.insert(&keys, i) }
+                    s.thms.push(thm);
+                } else if let Some(n) = v.get("unfold") {
+                    let n = name(names, n);
+                    self.simp_sets.entry(set).or_default().unfold.push((n, scope));
+                } else if let Some(n) = v.get("unfoldThms") {
+                    let n = name(names, n);
+                    let thms = v["thms"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
+                    self.simp_sets.entry(set).or_default().unfold_thms.insert(n, thms);
+                }
+            }
+            "simproc" => {
+                self.simprocs.push(SimprocEntry {
+                    name: name(names, x),
+                    set: name(names, &v["set"]),
+                    post: v["post"].as_bool().unwrap(),
+                    keys: v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, k.as_str().unwrap())).collect(),
+                    scope: opt_name(names, &v["scope"]),
+                });
             }
             "instance" => {
                 let e = InstEntry {
