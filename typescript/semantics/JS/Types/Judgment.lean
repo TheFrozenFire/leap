@@ -228,7 +228,7 @@ inductive HasType : Ctx → Fl → Expr → Ty → Fl → Fl → Prop
       HasType Γ (some Φ) (.index o k) τ (Fl.val kt kf) (Fl.val kt kf)
   /-- A method call: the receiver is the base. -/
   | callMethod : HasType Γ (some Φ) o s ot of → methodTy s m = some (.fn tps recv ps rest res) →
-      targs.length = tps.length → targs.all Γ.wf = true →
+      targs.length = tps.length → targs.all Γ.wf = true → Ty.argsAvoid recv ps rest res targs = true →
       sub s (recv.subst (tps.zip targs)) = true →
       HasArgs Γ (Fl.val ot of) args (ps.map (·.subst (tps.zip targs))) (rest.map (·.subst (tps.zip targs))) Φa →
       Fl.callable Φa = true →
@@ -236,7 +236,7 @@ inductive HasType : Ctx → Fl → Expr → Ty → Fl → Fl → Prop
         (Φa.map (·.afterCall Γ)) (Φa.map (·.afterCall Γ))
   /-- A call of a function value: the receiver is `undefined`. -/
   | call : isPropRef callee = false → HasType Γ (some Φ) callee (.fn tps recv ps rest res) ct cf →
-      targs.length = tps.length → targs.all Γ.wf = true →
+      targs.length = tps.length → targs.all Γ.wf = true → Ty.argsAvoid recv ps rest res targs = true →
       sub .undefined (recv.subst (tps.zip targs)) = true →
       HasArgs Γ (Fl.val ct cf) args (ps.map (·.subst (tps.zip targs))) (rest.map (·.subst (tps.zip targs))) Φa →
       Fl.callable Φa = true →
