@@ -236,8 +236,11 @@ impl Elab {
             let mut all = lv;
             all.extend(lvals);
             if k == self.k.pipe_proj {
-                // `e |>.f args`: the arguments follow the projection.
-                let mut args2: Vec<Arg> = f.arg(3).args().iter().map(|a| Arg::Stx(a.clone())).collect();
+                // `e |>.f.{us}? args`: the arguments follow the projection.
+                if f.arg(3).nargs() > 0 {
+                    return err("explicit universes in `|>.` are not supported");
+                }
+                let mut args2: Vec<Arg> = f.arg(4).args().iter().map(|a| Arg::Stx(a.clone())).collect();
                 args2.extend_from_slice(args);
                 return self.elab_app_fn(&e, all, named, &args2, expected, explicit, ellipsis, overloaded, base, results);
             }
