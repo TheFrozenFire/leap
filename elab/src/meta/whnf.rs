@@ -717,21 +717,31 @@ impl Meta {
     }
 
     fn rec_arg_bound_inside(&self, e: Expr, f: Name, pos: usize, d: u32) -> bool {
-        match self.st.get(e) {
+        self.rec_arg_bound_inside_go(e, f, pos, d, &mut rustc_hash::FxHashMap::default())
+    }
+    /// Memoized on (term, depth): the terms are shared, and a walk without memo is exponential.
+    fn rec_arg_bound_inside_go(&self, e: Expr, f: Name, pos: usize, d: u32, memo: &mut rustc_hash::FxHashMap<(Expr, u32), bool>) -> bool {
+        if let Some(&r) = memo.get(&(e, d)) {
+            return r;
+        }
+        let r = match self.st.get(e) {
             E::App(..) => {
                 let (h, args) = self.st.app_args(e);
                 if self.st.const_name(h) == Some(f) && args.len() > pos && self.st.has_loose_bvar_below(args[pos], d) {
-                    return true;
+                    true
+                } else {
+                    self.rec_arg_bound_inside_go(h, f, pos, d, memo) || args.iter().any(|&a| self.rec_arg_bound_inside_go(a, f, pos, d, memo))
                 }
-                self.rec_arg_bound_inside(h, f, pos, d) || args.iter().any(|&a| self.rec_arg_bound_inside(a, f, pos, d))
             }
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.rec_arg_bound_inside(t, f, pos, d) || self.rec_arg_bound_inside(b, f, pos, d + 1),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.rec_arg_bound_inside_go(t, f, pos, d, memo) || self.rec_arg_bound_inside_go(b, f, pos, d + 1, memo),
             E::Let(_, t, v, b, _) => {
-                self.rec_arg_bound_inside(t, f, pos, d) || self.rec_arg_bound_inside(v, f, pos, d) || self.rec_arg_bound_inside(b, f, pos, d + 1)
+                self.rec_arg_bound_inside_go(t, f, pos, d, memo) || self.rec_arg_bound_inside_go(v, f, pos, d, memo) || self.rec_arg_bound_inside_go(b, f, pos, d + 1, memo)
             }
-            E::Proj(_, _, x) => self.rec_arg_bound_inside(x, f, pos, d),
+            E::Proj(_, _, x) => self.rec_arg_bound_inside_go(x, f, pos, d, memo),
             _ => false,
-        }
+        };
+        memo.insert((e, d), r);
+        r
     }
 
     fn sunfold_contains_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
