@@ -93,6 +93,6 @@ parentPort.on('message', async task => {
       parentPort.postMessage({ ...task, ...reduced });
     } else if (task.kind === 'evaluate') parentPort.postMessage(await evaluate(task.source));
     else throw new Error(`unknown task ${task.kind}`);
-    if (cache.size > 600000) cache.clear();
+    if (cache.size > 50000) cache.clear();
   } catch (error) { parentPort.postMessage({ error: `${JSON.stringify({ kind: task.kind, seed: task.seed, index: task.index })}\n${error.stack}` }); }
 });

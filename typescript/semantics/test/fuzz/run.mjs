@@ -17,7 +17,6 @@ const seed = Number(seedText), count = Number(countText), jobs = Number(jobsText
 if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff || !Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(jobs) || jobs < 1 || jobs > availableParallelism()) throw new Error('invalid seed, count, or jobs');
 const resuming = existsSync(output);
 if (!resuming) { mkdirSync(output); mkdirSync(join(output, 'mismatches')); }
-const temp = mkdtempSync(join(tmpdir(), 'leap-fuzz-'));
 const workers = [];
 let interrupted = false;
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
@@ -34,15 +33,14 @@ const execution = {
   families,
   sources: Object.fromEntries(['generate.mjs', 'minimize.mjs', 'worker.mjs', 'run.mjs', 'Batch.lean'].map(name => [name, createHash('sha256').update(readFileSync(join(here, name))).digest('hex')])),
 };
-const metadata = resuming ? JSON.parse(readFileSync(join(output, 'metadata.json'), 'utf8')) : { ...execution };
+const metadata = resuming ? JSON.parse(readFileSync(join(output, 'metadata.json'), 'utf8')) : { ...execution, executions: [] };
 for (const key of ['seed', 'count', 'node', 'lean', 'fuel']) {
   if (metadata[key] !== execution[key]) throw new Error(`resume changes ${key}`);
 }
 for (const key of ['generate.mjs', 'minimize.mjs', 'Batch.lean']) {
   if (metadata.sources[key] !== execution.sources[key]) throw new Error(`resume changes ${key}`);
 }
-if (resuming && execFileSync('git', ['diff', metadata.commit, '--', 'JS', 'JSRun.lean', 'lean-toolchain'], { cwd: resolve(here, '../..'), encoding: 'utf8' }).trim()) throw new Error('resume changes the semantics');
-metadata.executions ??= resuming ? [{ sources: metadata.sources, evaluatorTimeoutMs: metadata.subprocessTimeoutMs, commit: metadata.commit, node: metadata.node, lean: metadata.lean }] : [];
+if (resuming && execFileSync('git', ['diff', metadata.commit, '--', 'JS', 'JSRun.lean', 'lean-toolchain', '../parse'], { cwd: resolve(here, '../..'), encoding: 'utf8' }).trim()) throw new Error('resume changes the frontend or semantics');
 metadata.executions.push(execution);
 writeFileSync(join(output, 'metadata.json'), JSON.stringify(metadata, null, 2) + '\n');
 const log = join(output, 'programs.jsonl');
@@ -72,6 +70,7 @@ function request(worker, task) {
   });
 }
 
+const temp = mkdtempSync(join(tmpdir(), 'leap-fuzz-'));
 try {
   for (let id = 0; id < jobs; id++) workers.push(new Worker(new URL('./worker.mjs', import.meta.url), { execArgv: ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning'], workerData: { id, temp } }));
   await Promise.all(workers.map(async worker => {
