@@ -87,31 +87,68 @@ def resolveThis (env : EnvLoc) : M Value := do
 
 /-! ## Declarations -/
 
+mutual
+
 /-- The names a pattern binds (BoundNames, §8.2.1). -/
-partial def Pattern.boundNames : Pattern → List String
+def Pattern.boundNames : Pattern → List String
   | .ident x => [x]
-  | .array elems rest => elems.flatMap (·.elim [] Pattern.boundNames) ++ (rest.elim [] Pattern.boundNames)
-  | .object props rest => props.flatMap (·.2.boundNames) ++ rest.toList
+  | .array elems rest => Pattern.elemsBoundNames elems ++ Pattern.restBoundNames rest
+  | .object props rest => Pattern.propsBoundNames props ++ rest.toList
   | .default p _ => p.boundNames
 
-/-- VarDeclaredNames (§8.2.6) of a statement list, not looking into nested functions. -/
-partial def varNames : List Stmt → List String
+def Pattern.elemsBoundNames : List (Option Pattern) → List String
   | [] => []
-  | s :: rest => stmt s ++ varNames rest
-where
-  stmt : Stmt → List String
-    | .decl .var decls => decls.flatMap (·.1.boundNames)
-    | .block body => varNames body
-    | .if _ c a => stmt c ++ (a.elim [] stmt)
-    | .while _ b | .doWhile b _ | .labeled _ b => stmt b
-    | .for init _ _ b => (match init with
-        | some (.decl .var decls) => decls.flatMap (·.1.boundNames)
-        | _ => []) ++ stmt b
-    | .forOf (some .var) p _ b => p.boundNames ++ stmt b
-    | .forOf _ _ _ b => stmt b
-    | .try b h f => varNames b ++ (h.elim [] (varNames ·.2)) ++ (f.elim [] varNames)
-    | .switch _ cases => cases.flatMap (varNames ·.2)
-    | _ => []
+  | none :: es => Pattern.elemsBoundNames es
+  | some p :: es => p.boundNames ++ Pattern.elemsBoundNames es
+
+def Pattern.restBoundNames : Option Pattern → List String
+  | none => []
+  | some p => p.boundNames
+
+def Pattern.propsBoundNames : List (PropName × Pattern) → List String
+  | [] => []
+  | (_, p) :: ps => p.boundNames ++ Pattern.propsBoundNames ps
+
+end
+
+mutual
+
+/-- VarDeclaredNames (§8.2.6) of a statement list, not looking into nested functions. -/
+def varNames : List Stmt → List String
+  | [] => []
+  | s :: rest => varNames.stmt s ++ varNames rest
+
+def varNames.stmt : Stmt → List String
+  | .decl .var decls => decls.flatMap (·.1.boundNames)
+  | .block body => varNames body
+  | .if _ c a => varNames.stmt c ++ varNames.option a
+  | .while _ b | .doWhile b _ | .labeled _ b => varNames.stmt b
+  | .for init _ _ b => (match init with
+      | some (.decl .var decls) => decls.flatMap (·.1.boundNames)
+      | _ => []) ++ varNames.stmt b
+  | .forOf (some .var) p _ b => p.boundNames ++ varNames.stmt b
+  | .forOf _ _ _ b => varNames.stmt b
+  | .try b h f => varNames b ++ varNames.handler h ++ varNames.finalizer f
+  | .switch _ cases => varNames.cases cases
+  | _ => []
+
+def varNames.option : Option Stmt → List String
+  | none => []
+  | some s => varNames.stmt s
+
+def varNames.handler : Option (Option Pattern × List Stmt) → List String
+  | none => []
+  | some (_, body) => varNames body
+
+def varNames.finalizer : Option (List Stmt) → List String
+  | none => []
+  | some body => varNames body
+
+def varNames.cases : List (Option Expr × List Stmt) → List String
+  | [] => []
+  | (_, body) :: rest => varNames body ++ varNames.cases rest
+
+end
 
 /-- The `let` and `const` declarations directly in a statement list, with whether each name is
 mutable (LexicallyScopedDeclarations, §8.2.5, without functions). -/
@@ -290,16 +327,31 @@ def Pattern.name : Pattern → JSString
   | .ident x => ofString x
   | _ => ofString ""
 
+mutual
+
 /-- Whether a parameter list contains expressions, defaults or computed keys
 (ContainsExpression, §8.5.2). -/
-partial def Pattern.containsExpression : Pattern → Bool
+def Pattern.containsExpression : Pattern → Bool
   | .ident _ => false
   | .default _ _ => true
-  | .array elems rest => elems.any (·.elim false Pattern.containsExpression) ||
-      rest.elim false Pattern.containsExpression
-  | .object props _ => props.any fun
-      | (.computed _, _) => true
-      | (.lit _, p) => p.containsExpression
+  | .array elems rest => Pattern.elemsContainExpression elems || Pattern.restContainsExpression rest
+  | .object props _ => Pattern.propsContainExpression props
+
+def Pattern.elemsContainExpression : List (Option Pattern) → Bool
+  | [] => false
+  | none :: es => Pattern.elemsContainExpression es
+  | some p :: es => p.containsExpression || Pattern.elemsContainExpression es
+
+def Pattern.restContainsExpression : Option Pattern → Bool
+  | none => false
+  | some p => p.containsExpression
+
+def Pattern.propsContainExpression : List (PropName × Pattern) → Bool
+  | [] => false
+  | (.computed _, _) :: _ => true
+  | (.lit _, p) :: ps => p.containsExpression || Pattern.propsContainExpression ps
+
+end
 
 /-- CreatePerIterationEnvironment (§14.7.4.4): a copy of the loop's `let` bindings for the next
 iteration, so that closures of one iteration keep its values. -/

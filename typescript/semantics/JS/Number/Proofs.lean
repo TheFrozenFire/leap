@@ -98,7 +98,7 @@ private theorem signed_toRat (s : Bool) (m : Nat) (h : m < 0x7ff0000000000000) :
     · simp only [ht, ↓reduceIte, Int.neg_mul, Rat.intCast_neg]
 
 /-- ECMA-262 §6.1.6.1: safe integer encodings are finite. -/
-private theorem integerMagnitude_bound (n : Nat) (hn : n ≤ 2^53) :
+theorem integerMagnitude_bound (n : Nat) (hn : n ≤ 2^53) :
     integerMagnitude n < 0x7ff0000000000000 := by
   unfold integerMagnitude
   split
@@ -491,5 +491,161 @@ theorem roundQuotient_floor (n d p : Nat) (hd : 0 < d) (hp : 0 < p)
         have heq : p*f = f*p := Nat.mul_comm _ _
         omega
       exact iff_of_false hq0 hr0
+
+/-- ECMA-262 §6.1.6.1: exact decoding of half a normalized integer significand. -/
+private theorem decode_half_step (n e : Nat) (he : e ≤ 52)
+    (hn : 2^e ≤ n) (hn' : n < 2^(e+1)) :
+    toRat? (withSign false ((e+1021)*2^52 + n*2^(52-e))) = some ((n : Rat) / 2) := by
+  have powers : 2^e * 2^(52-e) = 2^52 := by
+    rw [← Nat.pow_add, Nat.add_sub_of_le he]
+  have qlo : 2^52 ≤ n*2^(52-e) := by
+    have := Nat.mul_le_mul_right (2^(52-e)) hn
+    omega
+  have qhi : n*2^(52-e) < 2^53 := by
+    have := Nat.mul_lt_mul_of_pos_right hn' (Nat.two_pow_pos (52-e))
+    have hp : 2^(e+1)*2^(52-e) = 2^53 := by
+      rw [← Nat.pow_add]; congr 1; omega
+    omega
+  have hm : (e+1021)*2^52 + n*2^(52-e) < 0x7ff0000000000000 := by omega
+  rw [unsigned_toRat _ hm]
+  congr 1
+  have hd : ((e+1021)*2^52 + n*2^(52-e)) / 2^52 = e+1022 := by omega
+  have hr : ((e+1021)*2^52 + n*2^(52-e)) % 2^52 = n*2^(52-e)-2^52 := by omega
+  simp only [hd, hr]
+  simp only [show (e+1022 == 0) = false by simp, Bool.false_eq_true, ↓reduceIte]
+  have ht : ((↑(e+1022) : Int) - 1075) = -((53-e : Nat) : Int) := by omega
+  rw [ht]
+  have hs : n*2^(52-e)-2^52+2^52 = n*2^(52-e) := by omega
+  rw [hs]
+  have ht' : -((53-e : Nat) : Int) < 0 := by omega
+  simp only [ht', ↓reduceIte, Int.natAbs_neg, Int.natAbs_natCast]
+  have hp : 2^(53-e) = 2 * 2^(52-e) := by
+    rw [show 53 - e = (52 - e) + 1 by omega, Nat.pow_succ, Nat.mul_comm]
+  rw [hp, Int.natCast_mul, Rat.mkRat_eq_div]
+  have h2 : 2^(52-e) ≠ 0 := Nat.ne_of_gt (Nat.two_pow_pos (52-e))
+  have : ((2^(52-e) : Nat) : Rat) ≠ 0 := by
+    intro h; apply h2; exact_mod_cast h
+  push_cast
+  grind
+
+/-- ECMA-262 §6.1.6.1: half of an odd safe integer is a binary64 value. -/
+private theorem ofRat_half_odd (n : Nat) (hodd : n % 2 = 1) (hn : n < 2^53) :
+    ofRat ((n : Rat) / 2) =
+      withSign false ((n.log2+1021)*2^52 + n*2^(52-n.log2)) := by
+  have hg : Nat.gcd 2 n = 1 := by
+    rw [Nat.gcd_rec, hodd]; rfl
+  have hr : (n : Rat) / 2 = mkRat (n : Int) 2 := by rw [Rat.mkRat_eq_div]; push_cast; rfl
+  have hnum : (mkRat (n : Int) 2).num = n := by
+    rw [Rat.num_mkRat]; simp [hg]
+  have hden : (mkRat (n : Int) 2).den = 2 := by
+    rw [Rat.den_mkRat]; simp [hg]
+  rw [hr]
+  unfold ofRat
+  simp only [hnum, hden, Id.run, Int.natAbs_natCast]
+  have hn0 : n ≠ 0 := by omega
+  obtain ⟨hL, hlo, hhi⟩ := encode_bounds n (by omega) hn
+  generalize hLdef : n.log2 = L at hL hlo hhi ⊢
+  have hlog2 : Nat.log2 2 = 1 := by decide
+  rw [hlog2]
+  have hs1 : ¬ (scaleFraction n 2 (-((L : Int) - ((1 : Nat) : Int)))).fst <
+      (scaleFraction n 2 (-((L : Int) - ((1 : Nat) : Int)))).snd := by
+    unfold scaleFraction
+    by_cases hL2 : 2 ≤ L
+    · have hneg : -((L : Int) - ((1 : Nat) : Int)) < 0 := by omega
+      simp only [hneg, ↓reduceIte]
+      have habs : (-((L : Int) - ((1 : Nat) : Int))).natAbs = L - 1 := by omega
+      rw [habs]
+      have : 2 * 2^(L-1) = 2^L := by
+        rw [← Nat.pow_succ']; congr 1; omega
+      omega
+    · have hneg : ¬ -((L : Int) - ((1 : Nat) : Int)) < 0 := by omega
+      simp only [hneg, ↓reduceIte]
+      by_cases hL0 : L = 0
+      · subst hL0; simp at hlo ⊢; omega
+      · have hL1 : L = 1 := by omega
+        subst hL1; simp at hlo ⊢; omega
+  simp only [hs1, ↓reduceIte]
+  have hmax : Max.max (-1074 : Int) ((L : Int) - ((1 : Nat) : Int) - 52) = (L : Int) - 53 := by omega
+  rw [hmax]
+  have hs2 : scaleFraction n 2 (-((L : Int) - 53)) = (n * 2^(53-L), 2) := by
+    unfold scaleFraction
+    have hneg : ¬ -((L : Int) - 53) < 0 := by omega
+    simp only [hneg, ↓reduceIte]
+    have : (-((L : Int) - 53)).toNat = 53 - L := by omega
+    rw [this]
+  rw [hs2]
+  have hq : roundQuotient (n * 2^(53-L)) 2 = n * 2^(52-L) := by
+    have hp : 2^(53-L) = 2 * 2^(52-L) := by
+      rw [show 53 - L = (52 - L) + 1 by omega, Nat.pow_succ, Nat.mul_comm]
+    rw [roundQuotient_exact _ _ (by decide) (by rw [hp, Nat.mul_left_comm]; exact Nat.mul_mod_right 2 _)]
+    rw [hp, ← Nat.mul_assoc, Nat.mul_comm n 2, Nat.mul_assoc, Nat.mul_div_cancel_left _ (by decide)]
+  rw [hq]
+  have ht : ((L : Int) - 53 + 1074).toNat = L + 1021 := by omega
+  rw [ht]
+  have hm : (L + 1021) * 2^52 + n * 2^(52-L) < 0x7ff0000000000000 := by
+    have := Nat.mul_lt_mul_of_pos_right hhi (Nat.two_pow_pos (52-L))
+    have hp : 2^(L+1)*2^(52-L) = 2^53 := by
+      rw [← Nat.pow_add]; congr 1; omega
+    omega
+  have hneg : ¬ ((n : Int) < 0) := by omega
+  simp only [Nat.min_eq_left (Nat.le_of_lt hm), hneg, decide_false]
+  simp [hn0]
+  rfl
+
+/-- ECMA-262 §21.3.2.16 and §6.1.6.1.5: `Math.floor(n / 2)` is `n / 2` rounded down for every
+safe integer `n`, odd ones included. -/
+theorem floor_div_ofNat_two (n : Nat) (hn : n < 2^53) :
+    floor (div (ofNat n) (ofNat 2)) = ofNat (n / 2) := by
+  have ha : ((n : Int)).natAbs ≤ 2^53 := by simp; omega
+  have h2 : ((2 : Nat) : Int).natAbs ≤ 2^53 := by decide
+  have hra := toRat?_ofInt (n : Int) ha
+  have hrb := toRat?_ofInt ((2 : Nat) : Int) h2
+  have hdiv : div (ofNat n) (ofNat 2) = roundSigned ((n : Rat) / 2) false := by
+    simp only [ofNat, div, isNaN_ofInt, Bool.false_or, Bool.false_eq_true, ↓reduceIte,
+      isFinite_of_toRat? hra, isFinite_of_toRat? hrb, Bool.not_true,
+      isZero_ofInt _ h2, hra, hrb, isNegative_ofInt _ ha, isNegative_ofInt _ h2]
+    have hneg : ¬ ((n : Int) < 0) := by omega
+    simp [hneg]
+    rfl
+  rw [hdiv]
+  rcases Nat.mod_two_eq_zero_or_one n with h | h
+  · have hq : (n : Rat) / 2 = ((n / 2 : Nat) : Int) := by
+      obtain ⟨m, rfl⟩ : ∃ m, n = 2 * m := ⟨n / 2, by omega⟩
+      rw [show 2 * m / 2 = m by omega]
+      have hz : (2 : Rat) ≠ 0 := by decide
+      push_cast
+      grind
+    rw [hq, roundSigned_int]
+    simp only [Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    exact floor_ofInt _ (by simp; omega)
+  · rw [roundSigned]
+    have hne : ((n : Rat) / 2 == 0) = false := by
+      have : (n : Rat) / 2 ≠ 0 := by
+        intro h0
+        have : (n : Rat) = 0 := by grind
+        have : n = 0 := by exact_mod_cast this
+        omega
+      simpa using this
+    rw [hne]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [ofRat_half_odd n h hn]
+    obtain ⟨hL, hlo, hhi⟩ := encode_bounds n (by omega) hn
+    have hm : (n.log2 + 1021) * 2^52 + n * 2^(52-n.log2) < 0x7ff0000000000000 := by
+      have := Nat.mul_lt_mul_of_pos_right hhi (Nat.two_pow_pos (52-n.log2))
+      have hp : 2^(n.log2+1)*2^(52-n.log2) = 2^53 := by
+        rw [← Nat.pow_add]; congr 1; omega
+      omega
+    generalize hM : (n.log2 + 1021) * 2^52 + n * 2^(52-n.log2) = M at hm
+    have hz : (withSign false M).isZero = false := by
+      simp only [isZero, magnitude_withSign false M (by omega)]
+      simp; omega
+    have hd := decode_half_step n n.log2 hL hlo hhi
+    rw [hM] at hd
+    have hfl : ((n : Rat) / 2).floor = ((n / 2 : Nat) : Int) := by
+      have hg : Nat.gcd 2 n = 1 := by rw [Nat.gcd_rec, h]; rfl
+      have hr : (n : Rat) / 2 = mkRat (n : Int) 2 := by rw [Rat.mkRat_eq_div]; push_cast; rfl
+      rw [Rat.floor_def, hr, Rat.num_mkRat, Rat.den_mkRat]
+      simp [hg]
+    simp only [floor, hz, hd, Bool.false_eq_true, ↓reduceIte, ofNat, hfl]
 
 end JS.Number
