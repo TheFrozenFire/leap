@@ -68,10 +68,12 @@ def methodTy (t : Ty) (m : String) : Option Ty :=
     | _ => none
   | _ => none
 
-/-- The type of reading a property of a value of type `t` other than a method call. -/
+/-- The type of reading a property of a value of type `t` other than a method call. An array's
+length is below 2^32; a string's length is unbounded, so its Number may round or be infinite. -/
 def memberTy (t : Ty) (n : String) : Option Ty :=
   match t with
-  | .array .. | .tuple .. | .string | .lit (.str _) => if n == "length" then some .nat else none
+  | .array .. | .tuple .. => if n == "length" then some .nat else none
+  | .string | .lit (.str _) => if n == "length" then some .number else none
   | _ => t.readField n
 
 /-- The type of reading `o[k]`. Array elements may be absent unless a bounds fact says otherwise;
