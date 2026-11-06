@@ -228,6 +228,8 @@ pub struct Meta {
     /// While positive, an instance search is running; `searched_hidden` notes a lookup of the hidden target in it.
     pub searching: u32,
     pub searched_hidden: std::cell::Cell<bool>,
+    /// The number of names right after the environment and elaboration data were loaded.
+    pub data_names: u32,
 }
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
@@ -310,6 +312,7 @@ impl Meta {
             found: Default::default(),
             searching: 0,
             searched_hidden: Default::default(),
+            data_names: 0,
         };
         m.st.lv.checkpoint();
         m.st.ex.set_checkpoint();
