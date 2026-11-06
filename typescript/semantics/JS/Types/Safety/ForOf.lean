@@ -15,108 +15,6 @@ namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_bind_error run_pure run_throw)
 
-/-! ## Steps within a later record -/
-
-/-- A step within a record allocated after `s`, whose outer record is `env`, is a step of `env`
-from `s`. -/
-theorem Step.within {W W₁ W₃ : StoreTy} {s s₁ s₃ : State} {env n : EnvLoc} {r : EnvRec}
-    {sm₀ sm : Summary} {inits : List String} (hs : StoreOK W s) (henv : ∃ e, s.env? env = some e)
-    (hpre : Step W s W₁ s₁ env sm₀ []) (hle : s.envs.size ≤ n) (hn₁ : s₁.env? n = some r)
-    (hr : r.outer = some env) (hst : Step W₁ s₁ W₃ s₃ n sm inits) :
-    Step W s W₃ s₃ env (sm₀ ++ sm) [] where
-  ext := hpre.ext.trans hst.ext
-  ok := hst.ok
-  preserves := hpre.preserves.trans hpre.ext (fun l d h h' => (hpre.newObjs l d h h').1) hst.preserves
-  assigns := by
-    intro l bs x t e e₃ hwl hm he he₃
-    have hlt := Logic.lt_of_env? he
-    obtain ⟨e₁, he₁, _⟩ := hpre.preserves.envs l e he
-    have hwl₁ := (hpre.ext.2 l bs hwl).1
-    have hln : l ≠ n := fun h => by subst h; exact absurd hle (Nat.not_le.mpr hlt)
-    have hres : ∀ {y}, Resolves s₁ n y l → Resolves s env y l := by
-      intro y hres
-      cases hres with
-      | here _ _ => exact absurd rfl hln
-      | outer he' _ _ ho hres' =>
-        rw [hn₁] at he'; cases he'
-        rw [hr] at ho; cases ho
-        exact hpre.preserves.resolves_back hs hres' henv
-    have step₂ : e₃.vars.lookup x = e₁.vars.lookup x ∨ (x ∈ sm.assigned ∧ Resolves s env x l) ∨
-        (sm.calls = true ∧ x ∈ W.shared l) := by
-      rcases hst.assigns l bs x t e₁ e₃ hwl₁ hm he₁ he₃ with h | ⟨ha, hr'⟩ | ⟨hc, hsh⟩ | ⟨_, hl⟩
-      · exact .inl h
-      · exact .inr (.inl ⟨ha, hres hr'⟩)
-      · exact .inr (.inr ⟨hc, by rw [← (hpre.ext.2 l bs hwl).2]; exact hsh⟩)
-      · exact absurd hl hln
-    rcases hpre.assigns l bs x t e e₁ hwl hm he he₁ with h₁ | ⟨ha, hr₁⟩ | ⟨hc, hsh⟩ | ⟨hi, _⟩
-    · rcases step₂ with h | ⟨ha, hr'⟩ | ⟨hc, hsh⟩
-      · exact .inl (h.trans h₁)
-      · exact .inr (.inl ⟨by simp [ha], hr'⟩)
-      · exact .inr (.inr (.inl ⟨by simp [hc], hsh⟩))
-    · exact .inr (.inl ⟨by simp [ha], hr₁⟩)
-    · exact .inr (.inr (.inl ⟨by simp [hc], hsh⟩))
-    · cases hi
-  newObjs := by
-    intro l d h h'
-    cases h₁ : W₁.objs l with
-    | none =>
-      obtain ⟨hge, hk⟩ := hst.newObjs l d h h₁
-      exact ⟨Nat.le_trans hpre.preserves.objs_size hge, hk⟩
-    | some d₁ =>
-      have hd := hst.ext.1 l d₁ h₁
-      rw [h] at hd
-      exact Option.some.inj hd ▸ hpre.newObjs l d₁ h₁ h'
-  newEnvs := by
-    intro l bs h h'
-    cases h₁ : W₁.envs l with
-    | none => exact Nat.le_trans hpre.preserves.envs_size (hst.newEnvs l bs h h₁)
-    | some bs₁ => exact hpre.newEnvs l bs₁ h₁ h'
-  closures := hst.closures ∘ hpre.closures
-
-/-- An outcome within a record allocated after `s`, seen from its outer record; its results keep
-the steps within the record. -/
-theorem Out.within {α : Type} {W W₁ W₂ : StoreTy} {s s₁ s₂ : State} {env n : EnvLoc} {r : EnvRec}
-    {sm₀ sm₁ sm₂ : Summary} {inits : List String} {R : StoreTy → α → State → Prop}
-    {o : Except Abort α × State} (hs : StoreOK W s) (henv : ∃ e, s.env? env = some e)
-    (hpre : Step W s W₁ s₁ env sm₀ []) (hle : s.envs.size ≤ n) (hn₁ : s₁.env? n = some r)
-    (hr : r.outer = some env) (hin : Step W₁ s₁ W₂ s₂ n sm₁ inits) (h : Out W₂ s₂ n sm₂ inits R o) :
-    Out W s env (sm₀ ++ (sm₁ ++ sm₂)) []
-      (fun W' a s' => Step W₁ s₁ W' s' n (sm₁ ++ sm₂) inits ∧ Step W₂ s₂ W' s' n sm₂ inits ∧ R W' a s') o := by
-  have hfull : ∀ W' s', Step W₂ s₂ W' s' n sm₂ inits → Step W₁ s₁ W' s' n (sm₁ ++ sm₂) inits :=
-    fun W' s' hst => Step.trans hpre.ok ⟨r, hn₁⟩ hin hst
-  rcases o with ⟨res, s'⟩
-  rcases res with e | a
-  · cases e with
-    | throw v =>
-      obtain ⟨W', hst, hv⟩ := h
-      exact ⟨W', Step.within hs henv hpre hle hn₁ hr (hfull W' s' hst), hv⟩
-    | outOfFuel => trivial
-    | limit _ => trivial
-    | unsupported => exact h
-  · obtain ⟨W', hst, hRa⟩ := h
-    exact ⟨W', Step.within hs henv hpre hle hn₁ hr (hfull W' s' hst), hfull W' s' hst, hst, hRa⟩
-
-/-- Outcomes from an earlier state compose along `bind` after a step from it. -/
-theorem Out.bindVia {α β : Type} {W W₁ : StoreTy} {s s₁ : State} {env : EnvLoc} {sm₀ sm₁ sm : Summary}
-    {R₁ : StoreTy → α → State → Prop} {R : StoreTy → β → State → Prop} {c : M α} {d : α → M β}
-    (hs : StoreOK W s) (henv : ∃ e, s.env? env = some e) (hpre : Step W s W₁ s₁ env sm₀ [])
-    (h₁ : Out W₁ s₁ env sm₁ [] R₁ (run c s₁))
-    (h₂ : ∀ W₂ a s₂, Step W₁ s₁ W₂ s₂ env sm₁ [] → R₁ W₂ a s₂ → Out W s env sm [] R (run (d a) s₂))
-    (ha : ∀ x ∈ (sm₀ ++ sm₁).assigned, x ∈ sm.assigned) (hc : (sm₀ ++ sm₁).calls = true → sm.calls = true) :
-    Out W s env sm [] R (run (c >>= d) s₁) := by
-  rw [run_bind]
-  generalize run c s₁ = o at h₁ ⊢
-  rcases o with ⟨res, s₂⟩
-  rcases res with e | a
-  · cases e with
-    | throw v =>
-      obtain ⟨W', hst, hv⟩ := h₁
-      exact ⟨W', (Step.trans hs henv hpre hst).mono ha hc (fun _ h => h), hv⟩
-    | outOfFuel => trivial
-    | limit _ => trivial
-    | unsupported => exact h₁
-  · obtain ⟨W', hst, hR⟩ := h₁; exact h₂ W' a s₂ hst hR
-
 theorem evalForOf_succ {n : Nat} {env : EnvLoc} {L : List String} {kind : Option DeclKind} {target : Pattern}
     {r : IteratorRecord} {body : Stmt} (hk : kind = some .let ∨ kind = some .const) :
     evalForOf (n + 1) env L kind target r body = (do
@@ -235,7 +133,7 @@ theorem safe_forOfBody {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (i
           hp hbp' hcovt ht₁ hx₁ hxv₁ MinLen.zero hdecl)
         (fun W₂ _ s₂ hst₂ hR => Out.pure (R := fun W₂ e s₂ => e = s'.envs.size ∧
           EnvMatches W₂ s₂ s'.envs.size (Γ.extend decls) σ Φb ∧ InitIn s₂ s'.envs.size target.names)
-          (a := s'.envs.size) hst₂.ok ⟨rfl, hR⟩)
+          (a := s'.envs.size) hst₂.ok ⟨rfl, hR.1, hR.2.1⟩)
       exact (Out.scope ht'.store ht'.env hen scopeState_env?_new rfl (Step.refl hen.ok _ {} target.names) hb).mono
         (fun x h => htargetS.1 x (by simpa using h)) (fun h => htargetS.2 (by simpa using h)) (fun _ h => h)
         (fun _ _ _ _ ⟨hin, _, he, hf, hi⟩ => ⟨he, hin.mono (fun _ h => by simpa using h) (fun h => by simpa using h)

@@ -112,11 +112,15 @@ def Pattern.propsInFragment : List (PropName × Pattern) → Bool
   | [] => true
   | (_, p) :: ps => p.inFragment && Pattern.propsInFragment ps
 
-/-- A function of the fragment: an ordinary or arrow function with named parameters and no rest
-parameter, whose body is of the fragment. -/
+def Pattern.listInFragment : List Pattern → Bool
+  | [] => true
+  | p :: ps => p.inFragment && Pattern.listInFragment ps
+
+/-- A function of the fragment: an ordinary or arrow function with parameters of the fragment and
+no rest parameter, whose body is of the fragment. -/
 def Function.inFragment : Function → Bool
   | .mk _ params rest body kind =>
-    (kind == .normal || kind == .arrow) && params.all Pattern.isIdent && rest.isNone &&
+    (kind == .normal || kind == .arrow) && Pattern.listInFragment params && rest.isNone &&
       Stmt.listInFragment body
 
 /-- A statement of the fragment. -/

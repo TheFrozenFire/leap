@@ -316,8 +316,8 @@ theorem safe_assignElems {M : Nat} (ihT : ∀ j ≤ M, TargetSafe j) (hT : Typed
           fun j hj _ => hund j (by omega) rfl⟩
       | false =>
         obtain ⟨x, s₁, hrun, hskip⟩ := (hsrc rfl).2.skip m
-        rcases (hsrc rfl).stepBase hbase m with ⟨x', s₁', hrun', _, _, hpat, hb₁, he₁, hk₁⟩ |
-            ⟨s₁', hrun', hu, hb₁, he₁, hk₁⟩
+        rcases (hsrc rfl).stepBase hbase m with ⟨x', s₁', hrun', _, _, hpat, hb₁, he₁, hk₁, _⟩ |
+            ⟨s₁', hrun', hu, hb₁, he₁, hk₁, _⟩
         · rw [hrun] at hrun'
           simp only [Prod.mk.injEq, Except.ok.injEq] at hrun'
           obtain ⟨rfl, rfl⟩ := hrun'
@@ -372,8 +372,8 @@ theorem safe_assignElems {M : Nat} (ihT : ∀ j ≤ M, TargetSafe j) (hT : Typed
         exact ⟨.undefined, true, s, by simp [stepUnlessDone, run_pure], hty ▸ hund i (Nat.le_refl _) rfl,
           trivial, hbase, hf, by simp, fun j hj _ => hund j (by omega) rfl⟩
       | false =>
-        rcases (hsrc rfl).stepBase hbase m with ⟨v, s₁, hrun, hv, hvv, h₁, hb₁, he₁, hk₁⟩ |
-            ⟨s₁, hrun, hu, hb₁, he₁, hk₁⟩
+        rcases (hsrc rfl).stepBase hbase m with ⟨v, s₁, hrun, hv, hvv, h₁, hb₁, he₁, hk₁, _⟩ |
+            ⟨s₁, hrun, hu, hb₁, he₁, hk₁, _⟩
         · exact ⟨v, false, s₁, by simp [stepUnlessDone, run_bind, hrun, run_pure], hty ▸ hv, hvv, hb₁,
             hf.of_envs he₁ hk₁, fun _ => h₁, by simp⟩
         · exact ⟨.undefined, true, s₁, by simp [stepUnlessDone, run_bind, hrun, run_pure],
@@ -460,7 +460,7 @@ theorem safe_assignElems {M : Nat} (ihT : ∀ j ≤ M, TargetSafe j) (hT : Typed
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte]
       rw [run_bind]
-      rcases (hsrc rfl).2.toList m (m + 1) hbase with hfuel | ⟨vs, s₃, hrun₃, hvs, hb₃, he₃, _, hk₃⟩
+      rcases (hsrc rfl).2.toList m (m + 1) hbase with hfuel | ⟨vs, s₃, hrun₃, hvs, hb₃, he₃, _, hk₃, _⟩
       · revert hfuel
         rcases run (iteratorToList (m + 1) (callFunction (m + 1)) ⟨it, .object nf⟩) s with ⟨r, s'⟩
         intro h; simp only at h; subst h; trivial

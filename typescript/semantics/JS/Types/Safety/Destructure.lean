@@ -276,6 +276,43 @@ theorem ArraysKept.stepped {s : State} {it : Loc} {o₀ o res : Obj} (ho : s.obj
   rw [Logic.Iterating.obj?_stepped (Logic.lt_of_obj? ho)]
   simp [Nat.ne_of_lt hl, hne, hk]
 
+theorem ClosuresFrom.trans {s₁ s₂ s₃ : State} (h₁ : ClosuresFrom s₁ s₂) (h₂ : ClosuresFrom s₂ s₃) :
+    ClosuresFrom s₁ s₃ := fun l o c ho hk =>
+  let ⟨o', ho', hk'⟩ := h₂ l o c ho hk
+  h₁ l o' c ho' hk'
+
+theorem ClosuresFrom.refl (s : State) : ClosuresFrom s s := fun _ o _ h hk => ⟨o, h, hk⟩
+
+theorem ClosuresFrom.stepped {s : State} {it : Loc} {o₀ o res : Obj} (ho : s.obj? it = some o₀)
+    (hk : KindGrows o₀.kind o.kind) (hc₀ : ∀ c, o₀.kind ≠ .closure c) (hres : ∀ c, res.kind ≠ .closure c) :
+    ClosuresFrom s (Logic.stepped s it o res) := by
+  intro l o' c h hc
+  rw [Logic.Iterating.obj?_stepped (Logic.lt_of_obj? ho)] at h
+  split at h
+  · cases h; exact absurd hc (hres c)
+  · split at h
+    · cases h
+      rename_i hl
+      subst hl
+      rcases hk with he | ⟨_, _, _, _, he, _⟩ | ⟨_, _, _, _, he⟩ <;> rw [he] at hc <;>
+        first | exact absurd hc (hc₀ c) | cases hc
+    · exact ⟨o', h, hc⟩
+
+/-- Evaluation from `s` to `s'` creates no closures and no environment records. -/
+def NoNew (s s' : State) : Prop := ClosuresFrom s s' ∧ s'.envs.size = s.envs.size
+
+theorem NoNew.refl (s : State) : NoNew s s := ⟨ClosuresFrom.refl s, rfl⟩
+
+theorem NoNew.trans {s₁ s₂ s₃ : State} (h₁ : NoNew s₁ s₂) (h₂ : NoNew s₂ s₃) : NoNew s₁ s₃ :=
+  ⟨h₁.1.trans h₂.1, h₂.2.trans h₁.2⟩
+
+theorem NoNew.push (s : State) (o : Obj) (hk : ∀ c, o.kind ≠ .closure c) : NoNew s { s with objs := s.objs.push o } :=
+  ⟨ClosuresFrom.push s o hk, rfl⟩
+
+theorem NoNew.write {s : State} {l : EnvLoc} {r : EnvRec} {x : String} {b : Binding} :
+    NoNew s (Logic.writeBinding s l r x b) :=
+  ⟨fun _ o _ h hk => ⟨o, h, hk⟩, by simp [Logic.writeBinding]⟩
+
 section base
 
 variable {W₀ W : StoreTy} {s₀ s : State} {env : EnvLoc} {sm : Summary} {inits : List String}
@@ -317,21 +354,26 @@ theorem SrcAt.stepBase (h : SrcAt W s it nf σ src n i) (hb : Base W₀ s₀ env
     (∃ x s', run (iteratorStepValue (callFunction (k + 1)) ⟨it, .object nf⟩) s = (.ok (some x), s') ∧
       ValueHasType W x (elemTy σ src n i) ∧ ValueHasType W x (restTy σ src i) ∧ x.Valid s' ∧
       SrcAt W s' it nf σ src n (i + 1) ∧ Base W₀ s₀ env sm inits it W s' ∧ s'.envs = s.envs ∧
-      s.objs.size ≤ s'.objs.size ∧ ArraysKept s s') ∨
+      s.objs.size ≤ s'.objs.size ∧ ArraysKept s s' ∧ ClosuresFrom s s') ∨
     (∃ s', run (iteratorStepValue (callFunction (k + 1)) ⟨it, .object nf⟩) s = (.ok none, s') ∧
       (∀ j, i ≤ j → ValueHasType W .undefined (elemTy σ src n j)) ∧ Base W₀ s₀ env sm inits it W s' ∧
-      s'.envs = s.envs ∧ s.objs.size ≤ s'.objs.size ∧ ArraysKept s s') := by
+      s'.envs = s.envs ∧ s.objs.size ≤ s'.objs.size ∧ ArraysKept s s' ∧ ClosuresFrom s s') := by
   have hgen : ∀ {o₀ : Obj}, s.obj? it = some o₀ → ∀ len w, o₀.kind ≠ .array len w := by
     intro o₀ ho len w hk
+    obtain ⟨_, _, hsrc⟩ := h
+    rcases hsrc with ⟨_, _, _, _, _, _, _, _, hit, _⟩ | ⟨_, _, _, _, hit, _⟩ <;>
+      · rw [hit] at ho; cases ho; simp [Logic.arrayIterator, stringIterator] at hk
+  have hclo : ∀ {o₀ : Obj}, s.obj? it = some o₀ → ∀ c, o₀.kind ≠ .closure c := by
+    intro o₀ ho c hk
     obtain ⟨_, _, hsrc⟩ := h
     rcases hsrc with ⟨_, _, _, _, _, _, _, _, hit, _⟩ | ⟨_, _, _, _, hit, _⟩ <;>
       · rw [hit] at ho; cases ho; simp [Logic.arrayIterator, stringIterator] at hk
   rcases h.step k with ⟨x, s', hrun, hx, hxr, hxv, h', o₀, o, res, ho, hk, rfl, hwf, hres, hresk⟩ |
       ⟨s', hrun, hu, o₀, o, res, ho, hk, rfl, hwf, hres, hresk⟩
   · exact .inl ⟨x, _, hrun, hx, hxr, hxv, h', hb.stepped ho hk hwf hres hresk, rfl, by simp [Logic.stepped],
-      ArraysKept.stepped ho (hgen ho)⟩
+      ArraysKept.stepped ho (hgen ho), ClosuresFrom.stepped ho hk (hclo ho) hresk⟩
   · exact .inr ⟨_, hrun, hu, hb.stepped ho hk hwf hres hresk, rfl, by simp [Logic.stepped],
-      ArraysKept.stepped ho (hgen ho)⟩
+      ArraysKept.stepped ho (hgen ho), ClosuresFrom.stepped ho hk (hclo ho) hresk⟩
 
 /-- The iterator run to its end from a base: values of the rest type. -/
 theorem SrcAt.toList (k : Nat) : ∀ (m : Nat) {s : State} {i : Nat}, SrcAt W s it nf σ src n i →
@@ -339,23 +381,23 @@ theorem SrcAt.toList (k : Nat) : ∀ (m : Nat) {s : State} {i : Nat}, SrcAt W s 
     (run (iteratorToList m (callFunction (k + 1)) ⟨it, .object nf⟩) s).1 = .error .outOfFuel ∨
     ∃ vs s', run (iteratorToList m (callFunction (k + 1)) ⟨it, .object nf⟩) s = (.ok vs, s') ∧
       (∀ v ∈ vs, ValueHasType W v (restTy σ src i) ∧ v.Valid s') ∧ Base W₀ s₀ env sm inits it W s' ∧
-      s'.envs = s.envs ∧ s.objs.size ≤ s'.objs.size ∧ ArraysKept s s'
+      s'.envs = s.envs ∧ s.objs.size ≤ s'.objs.size ∧ ArraysKept s s' ∧ ClosuresFrom s s'
   | 0, _, _, _, _ => .inl (by simp [iteratorToList, run_throw])
   | m + 1, s, i, h, hb => by
-    rcases h.stepBase hb k with ⟨x, s₁, hrun, _, hxr, hxv, h₁, hb₁, he₁, hz₁, hk₁⟩ |
-        ⟨s₁, hrun, _, hb₁, he₁, hz₁, hk₁⟩
-    · rcases SrcAt.toList k m h₁ hb₁ with hf | ⟨vs, s', hrun', hvs, hb', he', hz', hk'⟩
+    rcases h.stepBase hb k with ⟨x, s₁, hrun, _, hxr, hxv, h₁, hb₁, he₁, hz₁, hk₁, hc₁⟩ |
+        ⟨s₁, hrun, _, hb₁, he₁, hz₁, hk₁, hc₁⟩
+    · rcases SrcAt.toList k m h₁ hb₁ with hf | ⟨vs, s', hrun', hvs, hb', he', hz', hk', hc'⟩
       · refine .inl ?_
         simp only [iteratorToList, run_bind, hrun]
         revert hf
         rcases run (iteratorToList m (callFunction (k + 1)) ⟨it, .object nf⟩) s₁ with ⟨r, s''⟩
         intro hf; simp only at hf; subst hf; rfl
       · refine .inr ⟨x :: vs, s', by simp [iteratorToList, run_bind, hrun, Logic.run_map, hrun'], fun v hv => ?_,
-          hb', he'.trans he₁, Nat.le_trans hz₁ hz', hk₁.trans hk'⟩
+          hb', he'.trans he₁, Nat.le_trans hz₁ hz', hk₁.trans hk', hc₁.trans hc'⟩
         rcases List.mem_cons.mp hv with rfl | hv
         · exact ⟨hxr, Value.Valid.mono hz' hxv⟩
         · exact ⟨restTy_succ (hvs v hv).1, (hvs v hv).2⟩
-    · refine .inr ⟨[], s₁, ?_, fun _ h => absurd h List.not_mem_nil, hb₁, he₁, hz₁, hk₁⟩
+    · refine .inr ⟨[], s₁, ?_, fun _ h => absurd h List.not_mem_nil, hb₁, he₁, hz₁, hk₁, hc₁⟩
       simp [iteratorToList, run_bind, hrun, run_pure]
 
 end base
@@ -897,10 +939,10 @@ theorem PatAt.stepBase {W₀ : StoreTy} {s₀ : State} {env : EnvLoc} {sm : Summ
     (h : PatAt W s it nf σ src v n i) (hb : Base W₀ s₀ env sm inits it W s) (k : Nat) :
     (∃ x s', run (iteratorStepValue (callFunction (k + 1)) ⟨it, .object nf⟩) s = (.ok (some x), s') ∧
       ValueHasType W x (elemTy σ src n i) ∧ x.Valid s' ∧ PatAt W s' it nf σ src v n (i + 1) ∧
-      Base W₀ s₀ env sm inits it W s' ∧ s'.envs = s.envs ∧ ArraysKept s s') ∨
+      Base W₀ s₀ env sm inits it W s' ∧ s'.envs = s.envs ∧ ArraysKept s s' ∧ ClosuresFrom s s') ∨
     (∃ s', run (iteratorStepValue (callFunction (k + 1)) ⟨it, .object nf⟩) s = (.ok none, s') ∧
       (∀ j, i ≤ j → ValueHasType W .undefined (elemTy σ src n j)) ∧ Base W₀ s₀ env sm inits it W s' ∧
-      s'.envs = s.envs ∧ ArraysKept s s') := by
+      s'.envs = s.envs ∧ ArraysKept s s' ∧ ClosuresFrom s s') := by
   obtain ⟨ho, hsrc⟩ := h
   obtain ⟨u, hu⟩ := ho.iterElem
   rcases hsrc.stepBase hb k with ⟨x, s', hrun, hx, _, hxv, hsrc', hb', he, _, hk⟩ |
