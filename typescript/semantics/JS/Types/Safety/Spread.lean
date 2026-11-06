@@ -61,7 +61,7 @@ theorem out_iterate_view (hs : StoreOK W s) (hl : LibraryOK W s) {l : Loc} {u : 
     intro h; simp only at h; subst h; trivial
   · rw [hrun']
     have hg := (hr₁.trans hr').grows (Nat.le_refl _)
-    exact ⟨W, hg.step hs hc' (hr₁.trans hr').closures env sm inits, rfl, hg, fun v hv => (hvs v hv).symm⟩
+    exact ⟨W, hg.step hs hc' (hr₁.trans hr').closures env sm inits, rfl, hg, fun v hv => ⟨(hvs v hv).2.1, (hvs v hv).1⟩⟩
 
 /-- Iterating a string: the strings of its code points. -/
 theorem out_iterate_string (hs : StoreOK W s) (hl : LibraryOK W s) (str : JSString)

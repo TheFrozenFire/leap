@@ -36,33 +36,85 @@ theorem lexicalNames_single_nil {st : Stmt} (h : st.inFragment = true) (hd : ∀
 
 theorem declsInFragment_cons {p : Pattern} {e : Option Expr} {ds : List (Pattern × Option Expr)}
     (h : Stmt.declsInFragment ((p, e) :: ds) = true) :
-    p.isIdent = true ∧ (∀ e', e = some e' → e'.inFragment = true) ∧
+    p.isNames = true ∧ (e = none → p.isIdent = true) ∧ (∀ e', e = some e' → e'.inFragment = true) ∧
       Stmt.declsInFragment ds = true := by
   cases e with
   | none =>
     simp only [Stmt.declsInFragment, Bool.and_eq_true] at h
-    exact ⟨h.1, fun _ h' => (by cases h'), h.2⟩
+    exact ⟨by cases p <;> simp_all [Pattern.isNames], fun _ => h.1, fun _ h' => (by cases h'), h.2⟩
   | some e =>
     simp only [Stmt.declsInFragment, Bool.and_eq_true] at h
-    exact ⟨h.1.1, fun _ h' => (by cases h'; exact h.1.2), h.2⟩
+    exact ⟨h.1.1, fun h' => (by cases h'), fun _ h' => (by cases h'; exact h.1.2), h.2⟩
+
+theorem isNames_elems : ∀ {elems : List (Option Pattern)},
+    elems.all (fun | some (.ident _) => true | _ => false) = true → ∀ el ∈ elems, ∃ x, el = some (.ident x)
+  | [], _, _, hel => by cases hel
+  | el :: elems, h, el', hel => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    obtain ⟨h1, h2⟩ := h
+    rcases List.mem_cons.mp hel with he | hel
+    · subst he
+      rcases el' with _ | p
+      · simp at h1
+      · cases p <;> simp at h1
+        exact ⟨_, rfl⟩
+    · exact isNames_elems h2 el' hel
 
 theorem declsInFragment_declFO : ∀ {ds : List (Pattern × Option Expr)},
     Stmt.declsInFragment ds = true → ∀ d ∈ ds, DeclFO d
   | [], _, _, hd => by cases hd
   | (p, e) :: ds, h, d, hd => by
-    obtain ⟨hp, he, hrest⟩ := declsInFragment_cons h
+    obtain ⟨hp, hpi, he, hrest⟩ := declsInFragment_cons h
     rcases List.mem_cons.mp hd with rfl | hd
-    · cases p <;> simp at hp
-      exact ⟨_, rfl, he⟩
+    · refine ⟨?_, he⟩
+      cases p with
+      | ident x => exact .inl ⟨x, rfl⟩
+      | array elems rest =>
+        cases e with
+        | none => simp at hpi
+        | some e =>
+        simp only [Pattern.isNames, Bool.and_eq_true] at hp
+        obtain ⟨hp1, hp2⟩ := hp
+        refine .inr ⟨elems, rest, e, rfl, rfl, isNames_elems hp1, fun q hq => ?_⟩
+        subst hq
+        cases q <;> simp at hp2
+        exact ⟨_, rfl⟩
+      | _ => simp [Pattern.isNames] at hp
     · exact declsInFragment_declFO hrest d hd
+
+theorem boundNames_elems : ∀ {elems : List (Option Pattern)},
+    elems.all (fun | some (.ident _) => true | _ => false) = true →
+    Pattern.elemsBoundNames elems = Pattern.optNames elems
+  | [], _ => rfl
+  | el :: elems, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    obtain ⟨h1, h2⟩ := h
+    rcases el with _ | p
+    · simp at h1
+    · cases p <;> simp at h1
+      simp [Pattern.elemsBoundNames, Pattern.optNames, Pattern.restNames, Pattern.boundNames, Pattern.names,
+        boundNames_elems h2]
+
+theorem boundNames_isNames {p : Pattern} (h : p.isNames = true) : p.boundNames = p.names := by
+  cases p with
+  | ident x => rfl
+  | array elems rest =>
+    simp only [Pattern.isNames, Bool.and_eq_true] at h
+    obtain ⟨h1, h2⟩ := h
+    simp only [Pattern.boundNames, Pattern.names, boundNames_elems h1]
+    congr 1
+    rcases rest with _ | q
+    · rfl
+    · cases q <;> simp at h2
+      rfl
+  | _ => simp [Pattern.isNames] at h
 
 theorem names_ident : ∀ {ds : List (Pattern × Option Expr)}, Stmt.declsInFragment ds = true →
     ds.flatMap (·.1.boundNames) = declNames ds
   | [], _ => rfl
   | (p, e) :: ds, h => by
-    obtain ⟨hp, _, hrest⟩ := declsInFragment_cons h
-    cases p <;> simp at hp
-    simp [declNames, Pattern.listNames, Pattern.boundNames, Pattern.names, names_ident hrest] at *
+    obtain ⟨hp, _, _, hrest⟩ := declsInFragment_cons h
+    simp [declNames, Pattern.listNames, boundNames_isNames hp, names_ident hrest]
 
 theorem lexNames_cons_decl {kind : DeclKind} {ds : List (Pattern × Option Expr)} {ss : List Stmt}
     (hk : kind = .let ∨ kind = .const) (h : Stmt.declsInFragment ds = true) :

@@ -19,6 +19,16 @@ def Expr.unnamed : Expr → Bool
   | .function (.mk none _ _ _ _) | .class none _ => false
   | _ => true
 
+/-- Whether a pattern is a name, or an array pattern of names with an optional rest name. -/
+def Pattern.isNames : Pattern → Bool
+  | .ident _ => true
+  | .array elems rest =>
+    elems.all (fun | some (.ident _) => true | _ => false) &&
+      match rest with
+      | none | some (.ident _) => true
+      | some _ => false
+  | _ => false
+
 /-- Whether a statement is a function declaration. -/
 def Stmt.isFunDecl : Stmt → Bool
   | .funDecl .. => true
@@ -88,11 +98,12 @@ def Stmt.inFragment : Stmt → Bool
     Stmt.listInFragment block && Stmt.handlerInFragment handler && Stmt.finInFragment fin
   | _ => false
 
-/-- Declarators of the fragment: names, initialized by expressions of the fragment. -/
+/-- Declarators of the fragment: names, and array patterns of names with initializers, initialized
+by expressions of the fragment. -/
 def Stmt.declsInFragment : List (Pattern × Option Expr) → Bool
   | [] => true
   | (p, none) :: ds => p.isIdent && Stmt.declsInFragment ds
-  | (p, some e) :: ds => p.isIdent && e.inFragment && Stmt.declsInFragment ds
+  | (p, some e) :: ds => p.isNames && e.inFragment && Stmt.declsInFragment ds
 
 def Stmt.listInFragment : List Stmt → Bool
   | [] => true
