@@ -104,6 +104,12 @@ impl Elab {
         let base = self.save_elab();
         let mut results: Vec<(R<Expr>, Option<(Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)> = Vec::new();
         self.elab_app_fn(f, Vec::new(), &named, &args, expected, false, ellipsis, false, &base, &mut results)?;
+        // A postponing alternative postpones the whole application: `observing` does not catch
+        // postponement.
+        if results.len() > 1 && results.iter().any(|(r, _)| matches!(r, Err(Ex::Postpone))) {
+            self.restore_elab(&base);
+            return Err(Ex::Postpone);
+        }
         if results.len() == 1 {
             let (r, snap) = results.pop().unwrap();
             if let Some(s) = snap {
@@ -155,13 +161,8 @@ impl Elab {
             }
             return err(format!("ambiguous, possible interpretations: {}", pick.len()));
         }
-        // All failed: report the first error (postponement wins).
+        // All failed: report the first error.
         self.restore_elab(&base);
-        for (r, _) in &results {
-            if let Err(Ex::Postpone) = r {
-                return Err(Ex::Postpone);
-            }
-        }
         for (r, _) in results {
             if let Err(e) = r {
                 return Err(e);
@@ -280,7 +281,8 @@ impl Elab {
         self.observe(base, overloaded, results, move |me| {
             if lvals.is_empty() && named2.is_empty() && args2.is_empty() {
                 if overloaded {
-                    me.elab_ensuring(&fs, expected)
+                    let e = me.elab_term(&fs, expected, false, true)?;
+                    me.ensure_has_type(expected, e)
                 } else {
                     me.elab_dispatch_nonapp(&fs, expected)
                 }
