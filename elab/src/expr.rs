@@ -158,10 +158,60 @@ pub fn hash_node(n: &Node) -> u32 {
     (h >> 32) as u32
 }
 
-/// The 64-bit hash the local table uses (hashbrown takes control bits from the top).
-#[inline]
-fn wide(h: u32) -> u64 {
-    (h as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ h as u64
+/// The declaration's part of the hash-consing table: linear probing over `(hash << 32) | (index + 1)` slots, where
+/// `index` is the node's position in the local node vector and `0` marks an empty slot.
+struct LocalTable {
+    slots: Vec<u64>,
+    len: usize,
+}
+
+impl LocalTable {
+    fn new() -> LocalTable {
+        LocalTable { slots: vec![0; 1 << 12], len: 0 }
+    }
+    #[inline]
+    fn start(&self, h: u32) -> usize {
+        ((h as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & (self.slots.len() - 1)
+    }
+    /// The local index of a node equal to `n`, or the slot where it would go.
+    #[inline]
+    fn find(&self, h: u32, n: &Node, nodes: &[Node]) -> Result<u32, usize> {
+        let mask = self.slots.len() - 1;
+        let mut i = self.start(h);
+        loop {
+            let s = self.slots[i];
+            if s == 0 {
+                return Err(i);
+            }
+            if (s >> 32) as u32 == h && nodes[(s as u32 - 1) as usize] == *n {
+                return Ok(s as u32 - 1);
+            }
+            i = (i + 1) & mask;
+        }
+    }
+    /// Record local index `idx` with hash `h` at the empty `slot` returned by `find`.
+    #[inline]
+    fn insert(&mut self, slot: usize, h: u32, idx: u32, infos: &[Info]) {
+        self.slots[slot] = (h as u64) << 32 | (idx as u64 + 1);
+        self.len += 1;
+        if self.len * 2 > self.slots.len() {
+            self.rebuild(self.slots.len() * 2, infos);
+        }
+    }
+    /// Re-insert every node of `infos` into a table of `cap` slots.
+    fn rebuild(&mut self, cap: usize, infos: &[Info]) {
+        self.slots = vec![0; cap];
+        self.len = 0;
+        let mask = cap - 1;
+        for (idx, inf) in infos.iter().enumerate() {
+            let mut i = self.start(inf.hash);
+            while self.slots[i] != 0 {
+                i = (i + 1) & mask;
+            }
+            self.slots[i] = (inf.hash as u64) << 32 | (idx as u64 + 1);
+            self.len += 1;
+        }
+    }
 }
 
 /// The environment's part of the store, as slices (from a mapped snapshot).
@@ -178,7 +228,7 @@ pub struct Exprs {
     base_table: &'static [u32],
     nodes: Vec<Node>,
     info: Vec<Info>,
-    local: hashbrown::HashTable<u32>,
+    local: LocalTable,
     /// Direct-mapped cache in front of both tables: the last node interned per hash slot.
     front: Box<[u32]>,
     pub bignats: Vec<BigUint>,
@@ -199,7 +249,7 @@ impl Exprs {
             base_table: base.table,
             nodes: Vec::new(),
             info: Vec::new(),
-            local: hashbrown::HashTable::new(),
+            local: LocalTable::new(),
             front: vec![FRONT_EMPTY; FRONT_SIZE].into_boxed_slice(),
             bignats,
             strs,
@@ -356,18 +406,16 @@ impl Exprs {
         {
             return e;
         }
-        let base_len = self.base_len;
-        let nodes = &self.nodes;
-        if let Some(&id) = self.local.find(wide(h), |&id| nodes[(id - base_len) as usize] == n) {
-            return Expr(id);
-        }
+        let slot = match self.local.find(h, &n, &self.nodes) {
+            Ok(idx) => return Expr(self.base_len + idx),
+            Err(slot) => slot,
+        };
         let info = self.compute_info(lv, &n);
-        let id = base_len + self.nodes.len() as u32;
+        let idx = self.nodes.len() as u32;
         self.nodes.push(n);
         self.info.push(info);
-        let infos = &self.info;
-        self.local.insert_unique(wide(h), id, |&id| wide(infos[(id - base_len) as usize].hash));
-        Expr(id)
+        self.local.insert(slot, h, idx, &self.info);
+        Expr(self.base_len + idx)
     }
 
     pub fn set_checkpoint(&mut self) {
@@ -376,21 +424,12 @@ impl Exprs {
     /// Forget the terms made since the checkpoint.
     pub fn rewind(&mut self) {
         let (n, b, s) = self.checkpoint;
-        let base_len = self.base_len;
-        let nodes = &self.nodes;
-        if n == 0 {
-            self.local.clear();
-        } else {
-            for i in n..nodes.len() {
-                let id = base_len + i as u32;
-                let h = wide(self.info[i].hash);
-                if let Ok(entry) = self.local.find_entry(h, |&x| x == id) {
-                    entry.remove();
-                }
-            }
-        }
         self.nodes.truncate(n);
         self.info.truncate(n);
+        // Keep the table's size unless it is far larger than what remains needs.
+        let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
+        let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
+        self.local.rebuild(cap, &self.info);
         self.front.fill(FRONT_EMPTY);
         self.bignats.truncate(b);
         self.strs.truncate(s);
