@@ -42,10 +42,7 @@ def stringCall (call : CallFn) (_this : Value) (args : List Value) : M Value := 
 
 def stringConstruct (call : CallFn) (args : List Value) (ctor : Loc) : M Value := do
   let .string s ← stringCall call .undefined args | unsupported "String conversion"
-  let p ← getProp ctor (ofString "prototype")
-  let proto ← match p with
-    | .object l => pure l
-    | _ => pure (← intrinsics).stringPrototype
+  let proto ← getPrototypeFromConstructor call ctor (← intrinsics).stringPrototype
   return .object (← allocObj { kind := .stringWrapper s, proto := some proto })
 
 /-- String.fromCharCode and String.fromCodePoint (§22.1.2.1–2). -/

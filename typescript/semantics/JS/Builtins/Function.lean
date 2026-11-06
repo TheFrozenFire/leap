@@ -20,7 +20,7 @@ def apply (invoke : CallFn) (this : Value) (args : List Value) : M Value := do
   let .object o := list | throwError .type "CreateListFromArrayLike called on non-object"
   let len ← lengthOfArrayLike invoke o
   let mut values := []
-  for i in [0:len] do values := values ++ [← getProp o (.ofNat i)]
+  for i in [0:len] do values := values ++ [← getProp invoke o (.ofNat i)]
   invoke this (arg args 0) values
 
 /-- Function.prototype.bind (§20.2.3.2) requires bound function internal slots. -/
@@ -53,8 +53,7 @@ def install (global : EnvLoc) : M Unit := do
   defineBuiltinProperty proto "length" (.number (.ofNat 0))
   defineBuiltinProperty proto "name" (.string (ofString ""))
   for key in ["length", "name"] do
-    let some p ← getOwnProperty? proto (ofString key) | unsupported "missing function property"
-    let _ ← defineOwnProperty proto (ofString key) (.full { p with writable := false })
+    let _ ← defineOwnProperty proto (ofString key) { writable := some false }
   defineMethod proto "call" "Function.prototype.call" 1
   defineMethod proto "apply" "Function.prototype.apply" 2
   defineMethod proto "bind" "Function.prototype.bind" 1

@@ -186,6 +186,37 @@ partial def declKind : Decoder DeclKind := fun p j => do
     pure (.«const»)
   | _ => bad p s!"unknown DeclKind constructor {tag}"
 
+partial def functionKind : Decoder FunctionKind := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "normal" => do
+    arity p tag args 0
+    pure (.«normal»)
+  | "arrow" => do
+    arity p tag args 0
+    pure (.«arrow»)
+  | "method" => do
+    arity p tag args 0
+    pure (.«method»)
+  | "classConstructor" => do
+    arity p tag args 0
+    pure (.«classConstructor»)
+  | _ => bad p s!"unknown FunctionKind constructor {tag}"
+
+partial def methodKind : Decoder MethodKind := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "method" => do
+    arity p tag args 0
+    pure (.«method»)
+  | "get" => do
+    arity p tag args 0
+    pure (.«get»)
+  | "set" => do
+    arity p tag args 0
+    pure (.«set»)
+  | _ => bad p s!"unknown MethodKind constructor {tag}"
+
 partial def expr : Decoder Expr := fun p j => do
   let (tag, args) ← node p j
   match tag with
@@ -255,7 +286,36 @@ partial def expr : Decoder Expr := fun p j => do
   | "seq" => do
     arity p tag args 2
     pure (.«seq» (← expr s!"{p}.args[0]" args[0]!) (← expr s!"{p}.args[1]" args[1]!))
+  | "class" => do
+    arity p tag args 2
+    pure (.«class» (← (option string) s!"{p}.args[0]" args[0]!) (← «class» s!"{p}.args[1]" args[1]!))
+  | "superMember" => do
+    arity p tag args 1
+    pure (.«superMember» (← string s!"{p}.args[0]" args[0]!))
+  | "superIndex" => do
+    arity p tag args 1
+    pure (.«superIndex» (← expr s!"{p}.args[0]" args[0]!))
+  | "superCall" => do
+    arity p tag args 1
+    pure (.«superCall» (← (list arrayElem) s!"{p}.args[0]" args[0]!))
+  | "optionalChain" => do
+    arity p tag args 2
+    pure (.«optionalChain» (← expr s!"{p}.args[0]" args[0]!) (← (list chainLink) s!"{p}.args[1]" args[1]!))
   | _ => bad p s!"unknown Expr constructor {tag}"
+
+partial def chainLink : Decoder ChainLink := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "member" => do
+    arity p tag args 1
+    pure (.«member» (← string s!"{p}.args[0]" args[0]!))
+  | "index" => do
+    arity p tag args 1
+    pure (.«index» (← expr s!"{p}.args[0]" args[0]!))
+  | "call" => do
+    arity p tag args 1
+    pure (.«call» (← (list arrayElem) s!"{p}.args[0]" args[0]!))
+  | _ => bad p s!"unknown ChainLink constructor {tag}"
 
 partial def arrayElem : Decoder ArrayElem := fun p j => do
   let (tag, args) ← node p j
@@ -280,7 +340,29 @@ partial def propDef : Decoder PropDef := fun p j => do
   | "spread" => do
     arity p tag args 1
     pure (.«spread» (← expr s!"{p}.args[0]" args[0]!))
+  | "method" => do
+    arity p tag args 3
+    pure (.«method» (← methodKind s!"{p}.args[0]" args[0]!) (← propName s!"{p}.args[1]" args[1]!) (← function s!"{p}.args[2]" args[2]!))
   | _ => bad p s!"unknown PropDef constructor {tag}"
+
+partial def «class» : Decoder Class := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "mk" => do
+    arity p tag args 3
+    pure (.«mk» (← (option expr) s!"{p}.args[0]" args[0]!) (← (option function) s!"{p}.args[1]" args[1]!) (← (list classElem) s!"{p}.args[2]" args[2]!))
+  | _ => bad p s!"unknown Class constructor {tag}"
+
+partial def classElem : Decoder ClassElem := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "method" => do
+    arity p tag args 4
+    pure (.«method» (← bool s!"{p}.args[0]" args[0]!) (← methodKind s!"{p}.args[1]" args[1]!) (← propName s!"{p}.args[2]" args[2]!) (← function s!"{p}.args[3]" args[3]!))
+  | "field" => do
+    arity p tag args 3
+    pure (.«field» (← bool s!"{p}.args[0]" args[0]!) (← propName s!"{p}.args[1]" args[1]!) (← (option expr) s!"{p}.args[2]" args[2]!))
+  | _ => bad p s!"unknown ClassElem constructor {tag}"
 
 partial def propName : Decoder PropName := fun p j => do
   let (tag, args) ← node p j
@@ -315,7 +397,7 @@ partial def function : Decoder Function := fun p j => do
   match tag with
   | "mk" => do
     arity p tag args 5
-    pure (.«mk» (← (option string) s!"{p}.args[0]" args[0]!) (← (list pattern) s!"{p}.args[1]" args[1]!) (← (option pattern) s!"{p}.args[2]" args[2]!) (← (list stmt) s!"{p}.args[3]" args[3]!) (← bool s!"{p}.args[4]" args[4]!))
+    pure (.«mk» (← (option string) s!"{p}.args[0]" args[0]!) (← (list pattern) s!"{p}.args[1]" args[1]!) (← (option pattern) s!"{p}.args[2]" args[2]!) (← (list stmt) s!"{p}.args[3]" args[3]!) (← functionKind s!"{p}.args[4]" args[4]!))
   | _ => bad p s!"unknown Function constructor {tag}"
 
 partial def stmt : Decoder Stmt := fun p j => do
@@ -330,6 +412,9 @@ partial def stmt : Decoder Stmt := fun p j => do
   | "funDecl" => do
     arity p tag args 2
     pure (.«funDecl» (← string s!"{p}.args[0]" args[0]!) (← function s!"{p}.args[1]" args[1]!))
+  | "classDecl" => do
+    arity p tag args 2
+    pure (.«classDecl» (← string s!"{p}.args[0]" args[0]!) (← «class» s!"{p}.args[1]" args[1]!))
   | "block" => do
     arity p tag args 1
     pure (.«block» (← (list stmt) s!"{p}.args[0]" args[0]!))

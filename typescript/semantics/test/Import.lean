@@ -10,10 +10,10 @@ import_js "programs/negative_zero.js"
 example : bool_true.module.exports = [("main", "main")] := by decide
 
 example : bool_true.module.body =
-    [.funDecl "main" (.mk (some "main") [] none [.return (some (.bool true))] false)] := rfl
+    [.funDecl "main" (.mk (some "main") [] none [.return (some (.bool true))] .normal)] := rfl
 
 example : exports.module.exports = [("flag", "a"), ("b", "b"), ("main", "main")] := by decide
 
 example : negative_zero.module.body =
     [.funDecl "main" (.mk (some "main") [] none
-      [.return (some (.unary .neg (.num ⟨0⟩)))] false)] := rfl
+      [.return (some (.unary .neg (.num ⟨0⟩)))] .normal)] := rfl
