@@ -6,6 +6,7 @@ use crate::expr::{E, Expr, BI};
 use crate::level::{Level, Levels};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
 pub struct Caches {
     pub whnf: FxHashMap<(Expr, Transparency), Expr>,
@@ -63,9 +64,9 @@ impl Meta {
         if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
             return us;
         }
-        let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
-        let v: Vec<Level> = v.into_iter().map(|l| self.instantiate_level(l)).collect();
-        self.st.lv.list(&v)
+        let v: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+        let w: SmallVec<[Level; 8]> = v.iter().map(|&l| self.instantiate_level(l)).collect();
+        if w == v { us } else { self.st.lv.list(&w) }
     }
     fn imv(&mut self, e: Expr, cache: &mut TCache) -> Expr {
         if !self.st.ex.has_any_mvar(e) {
