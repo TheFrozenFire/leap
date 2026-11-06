@@ -12,14 +12,6 @@ namespace JS
 
 open JSString (ofString)
 
-/-- IsCallable (§7.2.3). -/
-def isCallable : Value → M Bool
-  | .object l => do
-    match (← getObj l).kind with
-    | .closure _ | .builtin _ => pure true
-    | _ => pure false
-  | _ => pure false
-
 /-- The `typeof` operator (§13.5.3). -/
 def typeOf (v : Value) : M JSString := do
   let callable ← isCallable v
@@ -101,49 +93,6 @@ def hasProperty (l : Loc) (k : JSString) : M Bool := do
 def callValue (call : CallFn) (f this : Value) (args : List Value) : M Value := do
   unless ← isCallable f do throwError .type "Value is not a function"
   call f this args
-
-inductive Hint where
-  | string | number
-  deriving DecidableEq
-
-def isPrimitive : Value → Bool
-  | .object _ => false
-  | _ => true
-
-/-- OrdinaryToPrimitive (§7.1.1.1). -/
-def ordinaryToPrimitive (call : CallFn) (l : Loc) (hint : Hint) : M Value := do
-  let names := if hint = .string then ["toString", "valueOf"] else ["valueOf", "toString"]
-  for name in names do
-    let method ← getProp call l (ofString name)
-    if ← isCallable method then
-      let result ← call method (.object l) []
-      if isPrimitive result then return result
-  throwError .type "Cannot convert object to primitive value"
-
-/-- ToPrimitive (§7.1.1). Objects in the subset have no @@toPrimitive method; the default hint
-behaves as `number`. -/
-def toPrimitive (call : CallFn) (v : Value) (hint : Hint := .number) : M Value :=
-  match v with
-  | .object l => ordinaryToPrimitive call l hint
-  | _ => pure v
-
-/-- ToNumber (§7.1.4). -/
-def toNumber (call : CallFn) (v : Value) : M Number := do
-  match v with
-  | .undefined => pure .nan
-  | .null => pure .posZero
-  | .bool b => pure (if b then .ofNat 1 else .posZero)
-  | .number n => pure n
-  | .string s => pure (Number.stringToNumber s)
-  | .object _ =>
-    let p ← toPrimitive call v .number
-    match p with
-    | .object _ => throwError .type "Cannot convert object to primitive value"
-    | .undefined => pure .nan
-    | .null => pure .posZero
-    | .bool b => pure (if b then .ofNat 1 else .posZero)
-    | .number n => pure n
-    | .string s => pure (Number.stringToNumber s)
 
 /-- ToString of a primitive (§7.1.17). -/
 def primitiveToString : Value → JSString

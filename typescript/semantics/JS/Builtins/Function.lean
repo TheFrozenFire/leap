@@ -53,7 +53,7 @@ def install (global : EnvLoc) : M Unit := do
   defineBuiltinProperty proto "length" (.number (.ofNat 0))
   defineBuiltinProperty proto "name" (.string (ofString ""))
   for key in ["length", "name"] do
-    let _ ← defineOwnProperty proto (ofString key) { writable := some false }
+    let _ ← defineInProps proto (← getObj proto) (ofString key) { writable := some false }
   defineMethod proto "call" "Function.prototype.call" 1
   defineMethod proto "apply" "Function.prototype.apply" 2
   defineMethod proto "bind" "Function.prototype.bind" 1

@@ -20,8 +20,8 @@ def unsupportedCases : List (M Value) := [
   invokePrimitive "String.prototype.toLowerCase" (.string ⟨[0x100]⟩) [],
   invokePrimitive "String.prototype.localeCompare" (.string (JSString.ofString "a"))
     [.string (JSString.ofString "b")],
-  (do JS.construct 10000 (← getBinding (← get).globalEnv "Number") []),
-  (do JS.construct 10000 (← getBinding (← get).globalEnv "Boolean") [])]
+  (do JS.construct 10000 (← getBinding (← get).globalEnv "Number") [] (← getBinding (← get).globalEnv "Number")),
+  (do JS.construct 10000 (← getBinding (← get).globalEnv "Boolean") [] (← getBinding (← get).globalEnv "Boolean"))]
 
 def checkUnsupported : IO Unit := do
   for computation in unsupportedCases do

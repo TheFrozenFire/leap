@@ -1,5 +1,26 @@
 [
   {
+    "file": "repros/array-freeze-prevented-length.js",
+    "node": "true",
+    "lean": "false",
+    "readableNode": "true",
+    "readableLean": "false"
+  },
+  {
+    "file": "repros/array-frozen-accessor-length.js",
+    "node": "[true,true]",
+    "lean": "[true,false]",
+    "readableNode": "[true,true]",
+    "readableLean": "[true,false]"
+  },
+  {
+    "file": "repros/array-frozen-length.js",
+    "node": "[true,true]",
+    "lean": "[true,false]",
+    "readableNode": "[true,true]",
+    "readableLean": "[true,false]"
+  },
+  {
     "file": "repros/json-reviver-context.js",
     "node": "\"0031\"",
     "lean": "throw:error:\"0054007900700065004500720072006f0072\"",
@@ -23,8 +44,8 @@
   {
     "file": "repros/sparse-array.js",
     "node": "n:41efffffffe00000",
-    "lean": "process failure: 1: INTERNAL PANIC: out of memory",
+    "lean": "n:41efffffffe00000",
     "readableNode": "n:41efffffffe00000",
-    "readableLean": "process failure: 1: INTERNAL PANIC: out of memory"
+    "readableLean": "n:41efffffffe00000"
   }
 ]

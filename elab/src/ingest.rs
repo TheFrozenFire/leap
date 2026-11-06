@@ -272,7 +272,7 @@ impl Builder {
 pub fn build(input: impl BufRead) -> (Store, Env) {
     let ex = Exprs::new(Base { nodes: &[], info: &[], table: &[] }, Vec::new(), Vec::new());
     let mut b = Builder {
-        st: Store { names: Names::new(), lv: LevelStore::new(), ex },
+        st: Store { names: Names::new(), lv: LevelStore::new(), ex, pool: Default::default() },
         consts: Vec::new(),
         index: FxHashMap::default(),
         names: vec![Name::ANON],

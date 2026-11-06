@@ -87,8 +87,9 @@ structure Closure where
 /-- What kind of object an object is: its internal slots and which internal methods it has.
 
 - `ordinary`: an ordinary object (§10.1).
-- `array elems`: an Array exotic object (§10.4.2) whose array-index properties are `elems`, a
-  hole being `none`; its `length` is `elems.size`. Other properties are in `props`.
+- `array length writable`: an Array exotic object (§10.4.2) with its length and length
+  writability; indexed properties and their attributes are in `props`.
+- `arguments`: an unmapped arguments object (§10.4.4.6) with [[ParameterMap]] undefined.
 - `closure c`: an ECMAScript function object (§10.2).
 - `builtin name`: a built-in function object (§10.3), implemented by the built-in of that name.
 - `error`: an object with an [[ErrorData]] slot (§20.5).
@@ -96,7 +97,8 @@ structure Closure where
 -/
 inductive ObjKind where
   | ordinary
-  | array (elems : Array (Option Value))
+  | array (length : Nat) (writable : Bool)
+  | arguments
   | closure (c : Closure)
   | builtin (name : String)
   | error
@@ -104,7 +106,8 @@ inductive ObjKind where
 
 /-- An object: its kind, its own properties in creation order, [[Prototype]] and
 [[Extensible]]. `unmodelled` lists the keys of properties the specification (or the host)
-gives the object that the semantics does not model; looking one of them up aborts.
+gives the object that the semantics does not model; they are non-enumerable, and looking one
+of them up aborts.
 `toStringTag` is the value of an own @@toStringTag property, which intrinsics such as `Math`
 and `JSON` have (§21.3.1.1, §25.5.3); symbols are otherwise not in the subset. -/
 structure Obj where
@@ -114,6 +117,8 @@ structure Obj where
   extensible : Bool := true
   unmodelled : List JSString := []
   toStringTag : Option JSString := none
+  /-- The own @@iterator property; symbol values and explicit symbol keys are outside the subset. -/
+  iteratorProperty : Option Property := none
 
 /-- A binding of a declarative environment record (§9.1.1.1): uninitialized (`value = none`) in
 the temporal dead zone, and immutable for `const`. -/
@@ -135,7 +140,7 @@ structure ThisBinding where
 /-- A declarative environment record with its outer environment (§9.1). The environment records
 with a `this` binding (HasThisBinding) are those of functions other than arrow functions and the
 module's. `unmodelled` lists names the record binds in the specification that the semantics
-does not model, such as a function's `arguments`; resolving one of them aborts. -/
+does not model, resolving one of them aborts. -/
 structure EnvRec where
   vars : List (String × Binding) := []
   outer : Option EnvLoc
@@ -156,6 +161,9 @@ structure Intrinsics where
   rangeErrorPrototype : Loc
   referenceErrorPrototype : Loc
   syntaxErrorPrototype : Loc
+  throwTypeError : Loc
+  arrayValues : Loc
+  stringIterator : Loc
   deriving Inhabited
 
 /-- The machine state: the object store, the environment store, and the intrinsics. -/

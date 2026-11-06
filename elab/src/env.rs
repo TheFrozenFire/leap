@@ -65,6 +65,39 @@ pub struct Store {
     pub names: Names,
     pub lv: LevelStore,
     pub ex: Exprs,
+    /// Reusable traversal caches.
+    pub pool: MapPool,
+}
+
+/// Cleared hash maps handed out to term traversals, so that each traversal does not allocate its own.
+#[derive(Default)]
+pub struct MapPool {
+    terms: Vec<FxHashMap<Expr, Expr>>,
+    scoped: Vec<FxHashMap<(Expr, u32), Expr>>,
+}
+
+/// Maps that grew beyond this many entries are dropped rather than kept for reuse.
+const POOL_MAX_CAPACITY: usize = 1 << 14;
+
+impl MapPool {
+    pub fn terms(&mut self) -> FxHashMap<Expr, Expr> {
+        self.terms.pop().unwrap_or_default()
+    }
+    pub fn give_terms(&mut self, mut m: FxHashMap<Expr, Expr>) {
+        if m.capacity() <= POOL_MAX_CAPACITY {
+            m.clear();
+            self.terms.push(m);
+        }
+    }
+    pub fn scoped(&mut self) -> FxHashMap<(Expr, u32), Expr> {
+        self.scoped.pop().unwrap_or_default()
+    }
+    pub fn give_scoped(&mut self, mut m: FxHashMap<(Expr, u32), Expr>) {
+        if m.capacity() <= POOL_MAX_CAPACITY {
+            m.clear();
+            self.scoped.push(m);
+        }
+    }
 }
 
 pub struct Env {
@@ -372,5 +405,18 @@ pub fn load(dir: &Path) -> (Store, Env) {
     let info: &'static [Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
     let table: &'static [u32] = bytemuck::cast_slice(map(&dir.join("table.bin")));
     let ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs);
-    (Store { names, lv, ex }, Env { consts, index })
+    (Store { names, lv, ex, pool: MapPool::default() }, Env { consts, index })
+}
+
+/// Recompute the hashes of a snapshot's nodes and its index (after a change of `hash_node`).
+pub fn rehash(dir: &Path) -> std::io::Result<()> {
+    let nodes: &[Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
+    let old: &[Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
+    let info: Vec<Info> = nodes.iter().zip(old).map(|(n, i)| Info { hash: expr::hash_node(n), data: i.data }).collect();
+    let table = expr::build_table(&info);
+    std::fs::File::create(dir.join("info.bin.new"))?.write_all(bytemuck::cast_slice(&info))?;
+    std::fs::File::create(dir.join("table.bin.new"))?.write_all(bytemuck::cast_slice(&table))?;
+    std::fs::rename(dir.join("info.bin.new"), dir.join("info.bin"))?;
+    std::fs::rename(dir.join("table.bin.new"), dir.join("table.bin"))?;
+    Ok(())
 }

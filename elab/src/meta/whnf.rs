@@ -53,12 +53,20 @@ impl Meta {
     pub fn instantiate_value(&mut self, n: Name, us: crate::level::Levels) -> Option<Expr> {
         let c = self.find(n)?;
         let v = c.value()?;
+        if c.lparams.is_empty() {
+            return Some(v);
+        }
+        if let Some(&r) = self.caches.const_value.get(&(n, us)) {
+            return Some(r);
+        }
         let ps = c.lparams.clone();
-        let us: Vec<Level> = self.st.lv.list_get(us).to_vec();
-        if ps.len() != us.len() {
+        let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+        if ps.len() != usv.len() {
             return None;
         }
-        Some(self.st.instantiate_lparams(v, &ps, &us))
+        let r = self.st.instantiate_lparams(v, &ps, &usv);
+        self.caches.const_value.insert((n, us), r);
+        Some(r)
     }
     pub fn instantiate_type(&mut self, n: Name, us: crate::level::Levels) -> Option<Expr> {
         let c = self.find(n)?;
@@ -192,10 +200,10 @@ impl Meta {
         match self.st.get(e) {
             E::Nat(k) => {
                 if k == 0 {
-                    let z = self.n("Nat.zero");
+                    let z = self.k.nat_zero;
                     self.st.cnst(z, &[])
                 } else {
-                    let s = self.n("Nat.succ");
+                    let s = self.k.nat_succ;
                     let s = self.st.cnst(s, &[]);
                     let p = self.st.nat_lit(k - 1);
                     self.st.app(s, p)
@@ -204,7 +212,7 @@ impl Meta {
             E::BigNat(i) => {
                 let n = self.st.ex.bignats[i as usize].clone() - 1u32;
                 let p = self.mk_nat_big(n);
-                let s = self.n("Nat.succ");
+                let s = self.k.nat_succ;
                 let s = self.st.cnst(s, &[]);
                 self.st.app(s, p)
             }
@@ -239,10 +247,7 @@ impl Meta {
         }
         let induct = self.rec_major_induct(rec, all);
         let mut major = args[major_idx];
-        let wf = {
-            let s = self.st.names.display(rec);
-            s == "Acc.rec" || s == "WellFounded.rec"
-        };
+        let wf = rec == self.k.acc_rec || rec == self.k.wf_rec;
         major = if wf && self.transparency == T::Default {
             self.with_transparency(T::All, |m| m.whnf(major))
         } else {
@@ -282,12 +287,12 @@ impl Meta {
         if let Some((a, k)) = self.is_nat_offset(e)
             && k > 0
         {
-            let s = self.n("Nat.succ");
+            let s = self.k.nat_succ;
             let s = self.st.cnst(s, &[]);
             let inner = if k == 1 {
                 a
             } else {
-                let add = self.n("Nat.add");
+                let add = self.k.nat_add;
                 let add = self.st.cnst(add, &[]);
                 let lit = self.st.nat_lit(k - 1);
                 self.st.apps(add, &[a, lit])
@@ -301,16 +306,14 @@ impl Meta {
     pub fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
         let (f, args) = self.st.app_args(e);
         let c = self.st.const_name(f)?;
-        let s = self.st.names.display(c);
-        if s == "Nat.succ" && args.len() == 1 {
+        if c == self.k.nat_succ && args.len() == 1 {
             let (a, k) = self.is_nat_offset(args[0]).unwrap_or((args[0], 0));
             return Some((a, k + 1));
         }
-        let (a, b) = if s == "Nat.add" && args.len() == 2 {
+        let (a, b) = if c == self.k.nat_add && args.len() == 2 {
             (args[0], args[1])
-        } else if s == "HAdd.hAdd" && args.len() == 6 {
-            let nat = self.n("Nat");
-            if !self.st.is_const_of(args[0], nat) {
+        } else if c == self.k.hadd && args.len() == 6 {
+            if !self.st.is_const_of(args[0], self.k.nat) {
                 return None;
             }
             (args[4], args[5])
@@ -328,7 +331,7 @@ impl Meta {
             _ => {
                 let (f, args) = self.st.app_args(e);
                 let c = self.st.const_name(f)?;
-                if self.st.names.display(c) == "OfNat.ofNat" && args.len() == 3 {
+                if c == self.k.of_nat && args.len() == 3 {
                     if let E::Nat(k) = self.st.get(args[1]) {
                         return Some(k);
                     }
@@ -373,8 +376,8 @@ impl Meta {
 
     pub fn is_constructor_app(&mut self, e: Expr) -> Option<Name> {
         match self.st.get(e) {
-            E::Nat(k) => Some(if k == 0 { self.n("Nat.zero") } else { self.n("Nat.succ") }),
-            E::BigNat(_) => Some(self.n("Nat.succ")),
+            E::Nat(k) => Some(if k == 0 { self.k.nat_zero } else { self.k.nat_succ }),
+            E::BigNat(_) => Some(self.k.nat_succ),
             _ => {
                 let (f, args) = self.st.app_args(e);
                 let c = self.st.const_name(f)?;
@@ -484,7 +487,7 @@ impl Meta {
     }
 
     fn unfold_nested_dite(&mut self, e: Expr) -> Expr {
-        let dite = self.n("dite");
+        let dite = self.k.dite;
         if self.st.find_const(e, &mut |n| n == dite).is_none() {
             return e;
         }
@@ -539,8 +542,9 @@ impl Meta {
                 if self.info.matchers.contains_key(&c) {
                     return None;
                 }
-                if self.has_smart_unfolding(c) {
-                    let r = self.delta_beta(c, us, &args)?;
+                if let Some(sc) = self.smart_unfolding(c) {
+                    let r = self.delta_beta(sc, us, &args)?;
+                    let r = self.smart_unfolding_reduce(r, c)?;
                     if let Some(&pos) = self.info.structural_rec.get(&c) {
                         let pos = pos as usize;
                         if pos >= args.len() {
@@ -571,7 +575,7 @@ impl Meta {
             }
             E::Const(c, us) => {
                 self.unfoldable_value(c)?;
-                if self.has_smart_unfolding(c) {
+                if self.smart_unfolding(c).is_some() {
                     return None;
                 }
                 self.instantiate_value(c, us)
@@ -580,25 +584,161 @@ impl Meta {
         }
     }
 
-    fn has_smart_unfolding(&mut self, c: Name) -> bool {
-        if let Some(&b) = self.caches.sunfold.get(&c) {
-            return b;
+    /// The `_sunfold` auxiliary definition of `c`, if any.
+    fn smart_unfolding(&mut self, c: Name) -> Option<Name> {
+        if let Some(&r) = self.caches.sunfold.get(&c) {
+            return r;
         }
         let n = self.st.names.str(c, "_sunfold");
-        let b = self.env.get(n).is_some();
-        self.caches.sunfold.insert(c, b);
-        b
+        let r = self.env.get(n).is_some().then_some(n);
+        self.caches.sunfold.insert(c, r);
+        r
+    }
+
+    /// `smartUnfoldingReduce?` on an unfolded `f._sunfold` application. The export drops `mdata`, so the
+    /// `sunfoldMatch`/`sunfoldMatchAlt` markers are recomputed as `addSmartUnfoldingDef` places them: a matcher
+    /// application is marked iff it contains a recursive call of `f` whose recursion argument mentions variables
+    /// bound inside it, and a reduced alternative is marked iff it contains no marked matcher.
+    fn smart_unfolding_reduce(&mut self, e: Expr, f: Name) -> Option<Expr> {
+        let pos = *self.info.structural_rec.get(&f)? as usize;
+        self.sunfold_go(e, f, pos)
+    }
+
+    fn sunfold_go(&mut self, e: Expr, f: Name, pos: usize) -> Option<Expr> {
+        match self.st.get(e) {
+            E::Let(n, t, v, b, nd) => {
+                let v2 = self.sunfold_go(v, f, pos)?;
+                let b2 = self.sunfold_go(b, f, pos)?;
+                Some(self.st.mk(E::Let(n, t, v2, b2, nd)))
+            }
+            E::Lam(n, bi, t, b) => {
+                let b2 = self.sunfold_go(b, f, pos)?;
+                Some(self.st.mk(E::Lam(n, bi, t, b2)))
+            }
+            E::App(..) => {
+                if self.sunfold_marked(e, f, pos) {
+                    return self.sunfold_match(e, f, pos);
+                }
+                let (h, args) = self.st.app_args(e);
+                let mut r = self.sunfold_go(h, f, pos)?;
+                for a in args {
+                    let a2 = self.sunfold_go(a, f, pos)?;
+                    r = self.st.app(r, a2);
+                }
+                Some(r)
+            }
+            E::Proj(n, i, x) => {
+                let x2 = self.sunfold_go(x, f, pos)?;
+                Some(self.st.mk(E::Proj(n, i, x2)))
+            }
+            _ => Some(e),
+        }
+    }
+
+    fn sunfold_match(&mut self, e: Expr, f: Name, pos: usize) -> Option<Expr> {
+        match self.reduce_matcher(e) {
+            Matcher::Reduced(r) => {
+                if self.sunfold_contains_marked(r, f, pos) {
+                    self.sunfold_go(r, f, pos)
+                } else {
+                    Some(r)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `e` is a full matcher application carrying a `sunfoldMatch` marker.
+    fn sunfold_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
+        let (h, args) = self.st.app_args(e);
+        let Some(c) = self.st.const_name(h) else { return false };
+        let Some(mi) = self.info.matchers.get(&c) else { return false };
+        if args.len() < (mi.num_params + 1 + mi.num_discrs) as usize + mi.alt_num_params.len() {
+            return false;
+        }
+        self.rec_arg_bound_inside(e, f, pos, 0)
+    }
+
+    fn rec_arg_bound_inside(&self, e: Expr, f: Name, pos: usize, d: u32) -> bool {
+        match self.st.get(e) {
+            E::App(..) => {
+                let (h, args) = self.st.app_args(e);
+                if self.st.const_name(h) == Some(f) && args.len() > pos && self.st.has_loose_bvar_below(args[pos], d) {
+                    return true;
+                }
+                self.rec_arg_bound_inside(h, f, pos, d) || args.iter().any(|&a| self.rec_arg_bound_inside(a, f, pos, d))
+            }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.rec_arg_bound_inside(t, f, pos, d) || self.rec_arg_bound_inside(b, f, pos, d + 1),
+            E::Let(_, t, v, b, _) => {
+                self.rec_arg_bound_inside(t, f, pos, d) || self.rec_arg_bound_inside(v, f, pos, d) || self.rec_arg_bound_inside(b, f, pos, d + 1)
+            }
+            E::Proj(_, _, x) => self.rec_arg_bound_inside(x, f, pos, d),
+            _ => false,
+        }
+    }
+
+    fn sunfold_contains_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
+        match self.st.get(e) {
+            E::App(..) => {
+                if self.sunfold_marked(e, f, pos) {
+                    return true;
+                }
+                let (h, args) = self.st.app_args(e);
+                self.sunfold_contains_marked(h, f, pos) || args.iter().any(|&a| self.sunfold_contains_marked(a, f, pos))
+            }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.sunfold_contains_marked(t, f, pos) || self.sunfold_contains_marked(b, f, pos),
+            E::Let(_, t, v, b, _) => {
+                self.sunfold_contains_marked(t, f, pos) || self.sunfold_contains_marked(v, f, pos) || self.sunfold_contains_marked(b, f, pos)
+            }
+            E::Proj(_, _, x) => self.sunfold_contains_marked(x, f, pos),
+            _ => false,
+        }
     }
 
     pub fn reduce_nat(&mut self, e: Expr) -> Option<Expr> {
         let (f, args) = self.st.app_args(e);
         let c = self.st.const_name(f)?;
-        let s = self.st.names.display(c);
-        let s = s.strip_prefix("Nat.")?;
-        if !(s == "succ" && args.len() == 1 || args.len() == 2) {
+        if self.st.names.prefix(c) != self.k.nat {
             return None;
         }
-        let op = s.to_string();
+        let k = &self.k;
+        let op = if c == k.nat_succ {
+            "succ"
+        } else if c == k.nat_add {
+            "add"
+        } else if c == k.nat_sub {
+            "sub"
+        } else if c == k.nat_mul {
+            "mul"
+        } else if c == k.nat_div {
+            "div"
+        } else if c == k.nat_mod {
+            "mod"
+        } else if c == k.nat_pow {
+            "pow"
+        } else if c == k.nat_gcd {
+            "gcd"
+        } else if c == k.nat_beq {
+            "beq"
+        } else if c == k.nat_ble {
+            "ble"
+        } else if c == k.nat_land {
+            "land"
+        } else if c == k.nat_lor {
+            "lor"
+        } else if c == k.nat_xor {
+            "xor"
+        } else if c == k.nat_shl {
+            "shiftLeft"
+        } else if c == k.nat_shr {
+            "shiftRight"
+        } else {
+            return None;
+        };
+        if !(op == "succ" && args.len() == 1 || op != "succ" && args.len() == 2) {
+            return None;
+        }
+        let op = op.to_string();
         let mut vals = Vec::with_capacity(2);
         for &a in &args {
             if self.st.has_fvar(a) && !self.st.has_mvar(a) {
@@ -610,13 +750,13 @@ impl Meta {
             }
             let a = self.whnf(a);
             let v = match self.st.get(a) {
-                E::Const(z, _) if self.st.names.display(z) == "Nat.zero" => BigUint::from(0u32),
+                E::Const(z, _) if z == self.k.nat_zero => BigUint::from(0u32),
                 _ => self.nat_value(a)?,
             };
             vals.push(v);
         }
         let b = |me: &mut Self, v: bool| {
-            let n = me.n(if v { "Bool.true" } else { "Bool.false" });
+            let n = if v { me.k.bool_true } else { me.k.bool_false };
             me.st.cnst(n, &[])
         };
         let r = match (op.as_str(), vals.as_slice()) {
@@ -790,24 +930,31 @@ impl Meta {
     }
 
     /// Binder infos of the first `n` binders of a function type.
-    pub fn binder_infos(&mut self, mut t: Expr, n: usize) -> Vec<crate::expr::BI> {
+    pub fn binder_infos(&mut self, t: Expr, n: usize) -> Vec<crate::expr::BI> {
         let mut v = Vec::with_capacity(n);
         let saved = self.lctx;
+        let mut xs = Vec::new();
+        let mut cur = t;
         while v.len() < n {
-            match self.st.get(t) {
-                E::Pi(x, bi, d, b) => {
-                    v.push(bi);
-                    let h = self.push_local(x, d, None, bi, false);
-                    t = self.st.instantiate1(b, h);
-                }
-                _ => {
-                    let t2 = self.whnf(t);
-                    if t2 == t || !matches!(self.st.get(t2), E::Pi(..)) {
-                        break;
-                    }
-                    t = t2;
-                }
+            let start = xs.len();
+            let mut body = cur;
+            while v.len() < n
+                && let E::Pi(_, bi, _, b) = self.st.get(body)
+            {
+                v.push(bi);
+                let h = self.push_local_raw(Name::ANON, body, None, bi);
+                xs.push(h);
+                body = b;
             }
+            if v.len() >= n {
+                break;
+            }
+            let rest = self.st.instantiate_rev(body, &xs[start..]);
+            let w = self.whnf(rest);
+            if !matches!(self.st.get(w), E::Pi(..)) {
+                break;
+            }
+            cur = w;
         }
         self.lctx = saved;
         v

@@ -105,8 +105,8 @@ def EnvMatches (W : StoreTy) (s : State) (env : EnvLoc) (Γ : Ctx) (σ : List (S
       (x, vt.ty.subst σ) ∈ bs ∧ (vt.mutable = true → b.mutable = true) ∧
       (Φ.uninit.contains x = false → ∃ v, b.value = some v ∧
         ∀ t, Φ.typeOf Γ x = some t → ValueHasType W v (t.subst σ))) ∧
-    (∀ i a, (i, a) ∈ Φ.bounds → ∃ la ba loc elems n, BindingAt s env a la ba ∧ ba.value = some (.object loc) ∧
-      (s.obj? loc).map (·.kind) = some (.array elems) ∧ IdxValue s env i n ∧ n < elems.size) ∧
+    (∀ i a, (i, a) ∈ Φ.bounds → ∃ la ba loc len w n, BindingAt s env a la ba ∧ ba.value = some (.object loc) ∧
+      (s.obj? loc).map (·.kind) = some (.array len w) ∧ IdxValue s env i n ∧ n < len) ∧
     (∀ x, Φ.uninit.contains x = true → ClosureMayRead s env x → Φ.captured.contains x = true) ∧
     (∃ v, ThisIs s env v ∧ ValueHasType W v (Γ.this.subst σ))
 where
@@ -127,9 +127,15 @@ def ClosureHasType (W : StoreTy) (s : State) (c : Closure) (F : Ty) : Prop :=
   ∃ f Γc F₀ σ, c.code = .function f ∧ HasFunction Γc f F₀ ∧ F₀.subst σ = F ∧ σ.map (·.1) = Γc.tvars ∧
     EnvMatches W s c.env Γc σ (some (entryFlow []))
 
+/-- The parts of an array's representation its storage type fixes beyond its elements. -/
+def ArrayRest (W : StoreTy) (s : State) (o : Obj) (t : Ty) : Prop :=
+  o.proto = some s.intrinsics.arrayPrototype ∧ o.extensible = true ∧ o.iteratorProperty = none ∧
+  ∀ k p, (k, p) ∈ o.props → k ≠ ofString "constructor" ∧ ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
+
 /-- An object agrees with its storage type. Properties a record type does not mention are
-unconstrained; an absent optional property is not unmodelled. Arrays are dense and extensible,
-and their other own properties hold elements and do not shadow `Array.prototype.constructor`. -/
+unconstrained; an absent optional property is not unmodelled. Arrays are dense, extensible,
+with a writable length and no own @@iterator; their elements are writable, enumerable and
+configurable data properties, and no own property shadows `Array.prototype.constructor`. -/
 def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
   | .record fs =>
     o.kind = .ordinary ∧ o.extensible = true ∧
@@ -139,13 +145,13 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
       | some (.accessor ..) => False
       | none => m.optional = true ∧ o.unmodelled.contains (ofString n) = false
   | .array t =>
-    (∃ elems, o.kind = .array elems ∧ ∀ e ∈ elems, ∃ v, e = some v ∧ ValueHasType W v t) ∧
-    o.proto = some s.intrinsics.arrayPrototype ∧ o.extensible = true ∧
-    ∀ k p, (k, p) ∈ o.props → k ≠ ofString "constructor" ∧ ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
+    (∃ len, o.kind = .array len true ∧ ∀ i < len, ∃ v,
+      o.props.lookup (.ofNat i) = some (.data v true true true) ∧ ValueHasType W v t) ∧
+    ArrayRest W s o t
   | .tuple ts =>
-    (∃ elems, o.kind = .array elems ∧ elems.size = ts.length ∧
-      ∀ i (h : i < ts.length), ∃ v, elems[i]? = some (some v) ∧ ValueHasType W v ts[i]) ∧
-    o.proto = some s.intrinsics.arrayPrototype ∧ o.props = []
+    (o.kind = .array ts.length true ∧ ∀ i (h : i < ts.length), ∃ v,
+      o.props.lookup (.ofNat i) = some (.data v true true true) ∧ ValueHasType W v ts[i]) ∧
+    ArrayRest W s o (Ty.ofMembers ts)
   | .function F =>
     match o.kind with
     | .closure c => ClosureHasType W s c F

@@ -36,7 +36,7 @@ def arrayLength (call : CallFn) (l : Loc) : M Nat := do
 /-- EnumerableOwnProperties' key selection (§7.3.23). -/
 def enumerableKeys (l : Loc) : M (List JSString) := do
   let mut keys := []
-  for key in ← ownPropertyKeys l do
+  for key in ← enumerationKeys l do
     if (← getOwnProperty? l key).any (·.enumerable) then keys := keys ++ [key]
   return keys
 
@@ -74,7 +74,7 @@ def serialize : Nat → CallFn → StringifyState → List Loc → JSString → 
       if ← isCallable value then return none
       if stack.contains l then throwError .type "Converting circular structure to JSON"
       let nestedIndent := indent ++ cfg.gap
-      let isArray := match (← getObj l).kind with | .array _ => true | _ => false
+      let isArray := match (← getObj l).kind with | .array .. => true | _ => false
       let keys ← if isArray then pure ((List.range (← arrayLength call l)).map JSString.ofNat)
         else match cfg.propertyList with
           | some keys => pure keys
@@ -98,7 +98,7 @@ def stringify (call : CallFn) (_this : Value) (args : List Value) : M Value := d
   let mut propertyList : Option (List JSString) := none
   if let .object l := replacer then
     unless ← isCallable replacer do
-      if let .array _ := (← getObj l).kind then
+      if let .array .. := (← getObj l).kind then
         let len ← arrayLength call l
         let mut keys : List JSString := []
         for i in [0:len] do
@@ -121,7 +121,7 @@ def stringify (call : CallFn) (_this : Value) (args : List Value) : M Value := d
     | .string s => JSString.mk (s.units.take 10)
     | _ => ofString ""
   let holder ← allocOrdinary
-  createDataPropertyOrThrow holder (ofString "") (arg args 0)
+  createDataPropertyOrThrow call holder (ofString "") (arg args 0)
   let result ← serialize 10000 call { replacer, propertyList, gap } [] (ofString "") holder (ofString "")
   return result.map Value.string |>.getD .undefined
 
@@ -185,9 +185,9 @@ def parseNumber (input : List UInt16) : M (Value × List UInt16) := do
   return (.number (JS.Number.stringToNumber ⟨input.take (input.length - rest.length)⟩), rest)
 
 /-- ParseJSON (§25.5.1.1), producing fresh ordinary objects and arrays. -/
-def parseValue : Nat → List UInt16 → M (Value × List UInt16)
-  | 0, _ => throw .outOfFuel
-  | fuel+1, input => do
+def parseValue : Nat → CallFn → List UInt16 → M (Value × List UInt16)
+  | 0, _, _ => throw .outOfFuel
+  | fuel+1, call, input => do
     let input := input.dropWhile jsonSpace
     let some first := input.head? | syntaxError
     let mut rest := input
@@ -212,8 +212,8 @@ def parseValue : Nat → List UInt16 → M (Value × List UInt16)
             unless rest.head? == some 58 do syntaxError
             rest := rest.drop 1
             pure key
-          let (node, tail) ← parseValue fuel rest
-          createDataPropertyOrThrow l key node
+          let (node, tail) ← parseValue fuel call rest
+          createDataPropertyOrThrow call l key node
           rest := tail.dropWhile jsonSpace
           if rest.head? == some close then
             rest := rest.drop 1
@@ -242,9 +242,7 @@ def deleteProperty (l : Loc) (key : JSString) : M Unit := do
   if let some p ← getOwnProperty? l key then
     if p.configurable then
       let o ← getObj l
-      match o.kind, key.isArrayIndex? with
-      | .array elems, some i => setObj l { o with kind := .array (elems.set! i none) }
-      | _, _ => setObj l { o with props := o.props.filter (fun pair => pair.1 != key) }
+      setObj l { o with props := o.props.filter (·.1 != key) }
 
 /-- InternalizeJSONProperty (§25.5.1.2), visiting children before calling the two-argument reviver. -/
 def internalize : Nat → CallFn → Value → Loc → JSString → M Value
@@ -252,26 +250,26 @@ def internalize : Nat → CallFn → Value → Loc → JSString → M Value
   | fuel+1, call, reviver, holder, key => do
     let value ← getProp call holder key
     if let .object l := value then
-      let array := match (← getObj l).kind with | .array _ => true | _ => false
+      let array := match (← getObj l).kind with | .array .. => true | _ => false
       let keys ← if array then pure ((List.range (← arrayLength call l)).map JSString.ofNat)
         else enumerableKeys l
       for k in keys do
         let result ← internalize fuel call reviver l k
         if result == .undefined then deleteProperty l k
         else
-          let _ ← createDataProperty l k result
+          let _ ← createDataProperty call l k result
           pure ()
     call reviver (.object holder) [.string key, value]
 
 /-- JSON.parse (§25.5.1), including the optional callable reviver. -/
 def parse (call : CallFn) (_this : Value) (args : List Value) : M Value := do
   let text ← toJSString call (arg args 0)
-  let (node, rest) ← parseValue (text.length + 1) text.units
+  let (node, rest) ← parseValue (text.length + 1) call text.units
   unless (rest.dropWhile jsonSpace).isEmpty do syntaxError
   let reviver := arg args 1
   unless ← isCallable reviver do return node
   let holder ← allocOrdinary
-  createDataPropertyOrThrow holder (ofString "") node
+  createDataPropertyOrThrow call holder (ofString "") node
   internalize 10000 call reviver holder (ofString "")
 
 def builtins : List Builtin := [

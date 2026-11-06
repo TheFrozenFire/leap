@@ -68,8 +68,12 @@ partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
     | none => "dangling"
     | some o =>
       match o.kind with
-      | .array elems =>
-        "[" ++ ",".intercalate (elems.toList.map fun e => e.elim "" (serialize s (depth - 1))) ++ "]"
+      | .array length _ =>
+        let elems := (List.range length).map fun i => match o.ownProperty? (.ofNat i) with
+          | none => ""
+          | some (.data v ..) => serialize s (depth - 1) v
+          | some (.accessor ..) => "accessor"
+        "[" ++ ",".intercalate elems ++ "]"
       | .closure _ | .builtin _ => "function"
       | .error =>
         "error:" ++ (match ((findProperty? l (ofString "name")).run.run s).1 with
@@ -77,7 +81,7 @@ partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
           | .ok (some (.accessor ..)) => "accessor"
           | _ => "u")
       | _ =>
-        let keys := ((ownPropertyKeys l).run.run s).1
+        let keys := ((enumerationKeys l).run.run s).1
         match keys with
         | .ok keys =>
           let fields := keys.filterMap fun k => match o.ownProperty? k with

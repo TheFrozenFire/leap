@@ -208,6 +208,9 @@ impl Meta {
         self.lctx = saved;
         out
     }
+    pub fn mentions_fvar_pub(&self, e: Expr, x: u32) -> bool {
+        self.mentions_fvar(e, x)
+    }
     fn mentions_fvar(&self, e: Expr, x: u32) -> bool {
         if !self.st.has_fvar(e) {
             return false;
@@ -1126,6 +1129,9 @@ impl Meta {
         if !self.tick() {
             return Err(Ex::Error("isDefEq: out of fuel".into()));
         }
+        if self.trace_defeq {
+            eprintln!("{:w$}. {} =?= {}", "", crate::pp::pp(self, t, 3), crate::pp::pp(self, s, 3), w = self.defeq_depth);
+        }
         match self.quick(t, s)? {
             LB::True => return Ok(true),
             LB::False => return Ok(false),
@@ -1153,7 +1159,16 @@ impl Meta {
             return Ok(r);
         }
         let np = self.postponed.len();
-        let r = self.expensive(t, s)?;
+        if self.trace_defeq {
+            eprintln!("{:w$}{} =?= {}", "", crate::pp::pp(self, t, 6), crate::pp::pp(self, s, 6), w = self.defeq_depth);
+        }
+        self.defeq_depth += 1;
+        let r = self.expensive(t, s);
+        self.defeq_depth -= 1;
+        if self.trace_defeq {
+            eprintln!("{:w$}=> {:?}", "", r, w = self.defeq_depth);
+        }
+        let r = r?;
         if np == self.postponed.len() {
             if perm {
                 self.caches.defeq.insert(key, r);
@@ -1578,6 +1593,9 @@ impl Meta {
     fn defeq_delta(&mut self, t: Expr, s: Expr) -> R<LB> {
         let ti = self.delta_candidate(t);
         let si = self.delta_candidate(s);
+        if self.trace_defeq {
+            eprintln!("{:w$}delta {:?} {:?}", "", ti.map(|x| self.st.names.display(x.0)), si.map(|x| self.st.names.display(x.0)), w = self.defeq_depth);
+        }
         match (ti, si) {
             (None, None) => Ok(LB::Undef),
             (Some(_), None) => match self.unfold_definition(t) {

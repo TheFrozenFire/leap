@@ -170,9 +170,13 @@ pub struct Meta {
     pub local_insts: Vec<Name>,
     pub erased_insts: Vec<Name>,
     pub fresh: u64,
-    /// The trail length right after the last `goto`, and its snapshot.
-    snap_mark: Option<(usize, Rc<Snap>)>,
+    /// The base trail length of the last `goto`, the trail length right
+    /// after it, and its snapshot.
+    snap_mark: Option<(usize, usize, Rc<Snap>)>,
     pub trace_tc: bool,
+    pub trace_defeq: bool,
+    pub trace_tc_stats: bool,
+    pub defeq_depth: usize,
 }
 
 impl Meta {
@@ -216,6 +220,9 @@ impl Meta {
             fresh: 0,
             snap_mark: None,
             trace_tc: std::env::var_os("LEAP_TRACE_TC").is_some(),
+            trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
+            trace_tc_stats: std::env::var_os("LEAP_TC_STATS").is_some(),
+            defeq_depth: 0,
         };
         m.st.lv.checkpoint();
         m.st.ex.set_checkpoint();
@@ -284,7 +291,7 @@ impl Meta {
     }
     /// Add a local declaration to the current context; returns the fvar.
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
-        let inst = val.is_none() && self.is_class(ty).is_some();
+        let inst = self.is_class(ty).is_some();
         let id = self.fvars.len() as u32;
         self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst });
         let c = self.push_node(self.lctx, id);
@@ -436,7 +443,7 @@ impl Meta {
         Saved { trail: self.trail.len(), postponed: self.postponed.clone() }
     }
     pub fn restore(&mut self, s: Saved) {
-        if let Some((mark, _)) = &self.snap_mark
+        if let Some((_, mark, _)) = &self.snap_mark
             && *mark > s.trail
         {
             self.snap_mark = None;
@@ -472,8 +479,8 @@ impl Meta {
     /// The assignments made since `base`: a delta on the snapshot last
     /// returned to, when the state still extends it.
     pub fn snapshot(&self, base: &Saved) -> Snap {
-        if let Some((mark, parent)) = &self.snap_mark
-            && *mark >= base.trail
+        if let Some((b, mark, parent)) = &self.snap_mark
+            && *b == base.trail
             && *mark <= self.trail.len()
         {
             return Snap { entries: Rc::new(self.snap_entries(*mark)), parent: Some(parent.clone()), postponed: self.postponed.clone() };
@@ -495,7 +502,7 @@ impl Meta {
             }
         }
         self.postponed = snap.postponed.clone();
-        self.snap_mark = Some((self.trail.len(), Rc::new(snap.clone())));
+        self.snap_mark = Some((base.trail, self.trail.len(), Rc::new(snap.clone())));
     }
     fn replay(&mut self, e: &SnapEntry) {
         match e {

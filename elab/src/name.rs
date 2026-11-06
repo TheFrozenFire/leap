@@ -21,6 +21,8 @@ pub enum Part {
 #[derive(Default)]
 pub struct Names {
     nodes: Vec<(Name, Part)>,
+    /// Number of components of each name.
+    depth: Vec<u32>,
     map: FxHashMap<(Name, Part), Name>,
     strs: Vec<Box<str>>,
     str_map: FxHashMap<Box<str>, u32>,
@@ -30,6 +32,7 @@ impl Names {
     pub fn new() -> Self {
         let mut n = Names::default();
         n.nodes.push((Name::ANON, Part::Num(0)));
+        n.depth.push(0);
         n
     }
     pub fn len(&self) -> usize {
@@ -53,6 +56,7 @@ impl Names {
         }
         let n = Name(self.nodes.len() as u32);
         self.nodes.push((pre, p));
+        self.depth.push(self.depth[pre.0 as usize] + 1);
         self.map.insert((pre, p), n);
         n
     }
@@ -99,13 +103,8 @@ impl Names {
         v.reverse();
         v
     }
-    pub fn num_parts(&self, mut n: Name) -> usize {
-        let mut k = 0;
-        while !n.is_anon() {
-            k += 1;
-            n = self.prefix(n);
-        }
-        k
+    pub fn num_parts(&self, n: Name) -> usize {
+        self.depth[n.0 as usize] as usize
     }
     pub fn root(&self, mut n: Name) -> Name {
         while !n.is_anon() && !self.prefix(n).is_anon() {

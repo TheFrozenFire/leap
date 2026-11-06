@@ -20,12 +20,18 @@ function serializeAt(value, depth) {
   if (depth === 0) return '…';
   if (Array.isArray(value)) {
     const elems = [];
-    for (let i = 0; i < value.length; i++) elems.push(Object.hasOwn(value, i) ? serializeAt(value[i], depth - 1) : '');
+    for (let i = 0; i < value.length; i++) {
+      const desc = Object.getOwnPropertyDescriptor(value, i);
+      elems.push(desc === undefined ? '' : Object.hasOwn(desc, 'value') ? serializeAt(desc.value, depth - 1) : 'accessor');
+    }
     return '[' + elems.join(',') + ']';
   }
   if (typeof value === 'function') return 'function';
   if (value instanceof Error) return 'error:' + serializeAt(value.name, depth - 1);
-  if (typeof value === 'object') return '{' + Object.keys(value).map(k => serializeString(k) + ':' + serializeAt(value[k], depth - 1)).join(',') + '}';
+  if (typeof value === 'object') return '{' + Object.keys(value).map(k => {
+    const desc = Object.getOwnPropertyDescriptor(value, k);
+    return serializeString(k) + ':' + (Object.hasOwn(desc, 'value') ? serializeAt(desc.value, depth - 1) : 'accessor');
+  }).join(',') + '}';
   throw new Error(`unsupported serialization type: ${typeof value}`);
 }
 

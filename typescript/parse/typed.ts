@@ -180,6 +180,7 @@ function rejectTypeSyntax(source: ts.SourceFile, fail: (node: ts.Node, message: 
   const visit = (node: ts.Node): void => {
     switch (node.kind) {
       case ts.SyntaxKind.AnyKeyword: fail(node, `'any' is unsupported in typed code`);
+      case ts.SyntaxKind.ClassDeclaration: case ts.SyntaxKind.ClassExpression: fail(node, 'classes are unsupported in typed code');
       case ts.SyntaxKind.AsExpression: case ts.SyntaxKind.TypeAssertionExpression: fail(node, `type assertions ('as') are unsupported in typed code`);
       case ts.SyntaxKind.NonNullExpression: fail(node, 'non-null assertions are unsupported in typed code');
       case ts.SyntaxKind.ConditionalType: fail(node, 'conditional types are unsupported in typed code');

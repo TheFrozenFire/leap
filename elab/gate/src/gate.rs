@@ -36,6 +36,7 @@ fn name_str(v: &Value) -> String {
 struct Block {
     index: u64,
     target: String,
+    target_parts: Vec<Value>,
     error: Option<String>,
     parts: Vec<(String, String)>,
 }
@@ -51,6 +52,7 @@ fn blocks(path: &str) -> Vec<Block> {
             out.push(Block {
                 index: h["index"].as_u64().expect("index"),
                 target: name_str(&h["target"]),
+                target_parts: h["target"].as_array().expect("name").clone(),
                 error: h["error"].as_str().map(String::from),
                 parts: Vec::new(),
             });
@@ -143,7 +145,13 @@ fn check(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {
         return Err(("elab", e.clone()));
     }
     let stock = {
-        let n = *input.env.name_map.get(b.target.as_str()).ok_or(("stock", "stock declaration not found".to_string()))?;
+        let mut n = 0;
+        for c in &b.target_parts {
+            n = match c {
+                Value::String(s) => input.env.str_name(n, s),
+                c => input.env.num_name(n, c.as_u64().expect("name component").into()),
+            };
+        }
         input.env.get(n).map_err(|e| ("stock", e.to_string()))?.clone()
     };
     let stock_params: Vec<String> = stock.params.iter().map(|p| input.env.names[*p as usize].to_string()).collect();

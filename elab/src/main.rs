@@ -27,6 +27,7 @@ fn main() {
             eprintln!("{} constants, {} nodes, {} names, {} levels", env.consts.len(), st.ex.len(), st.names.len(), st.lv.len());
             env::save(std::path::Path::new(&args[3]), &st, &env).expect("save");
         }
+        Some("rehash") => env::rehash(std::path::Path::new(&args[2])).expect("rehash"),
         Some("lparams") => {
             let (mut st, env) = env::load(std::path::Path::new(&args[2]));
             for a in &args[3..] {
@@ -85,9 +86,21 @@ fn main() {
     }
 }
 
+/// Record what the base part of the store can mention.
+fn m_limits(st: &mut env::Store) {
+    st.ex.base_limits = [
+        st.names.len() as u32,
+        st.lv.len() as u32,
+        st.lv.list_len() as u32,
+        st.ex.bignats.len() as u32,
+        st.ex.strs.len() as u32,
+    ];
+}
+
 /// Load the environment snapshot and the elaboration data.
 pub fn load(env_dir: &str, meta: &str) -> meta::Meta {
     let (mut st, env) = env::load(std::path::Path::new(env_dir));
+    m_limits(&mut st);
     let f = std::fs::File::open(meta).expect("open meta");
     let info = info::Info::load(&mut st.names, std::io::BufReader::new(f));
     let mut m = meta::Meta::new(st, env, info);

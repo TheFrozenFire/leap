@@ -10,9 +10,11 @@ pub struct Caches {
     pub whnf: FxHashMap<(Expr, Transparency), Expr>,
     pub infer: FxHashMap<Expr, Expr>,
     pub const_type: FxHashMap<(Expr, Levels), Expr>,
+    pub const_value: FxHashMap<(Name, Levels), Expr>,
     pub is_class: FxHashMap<Expr, Option<Name>>,
-    pub sunfold: FxHashMap<Name, bool>,
+    pub sunfold: FxHashMap<Name, Option<Name>>,
     pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
+    pub inst_pos: FxHashMap<Expr, Vec<u32>>,
     pub fuel: u64,
 }
 
@@ -26,9 +28,11 @@ impl Default for Caches {
             whnf: FxHashMap::default(),
             infer: FxHashMap::default(),
             const_type: FxHashMap::default(),
+            const_value: FxHashMap::default(),
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
             defeq: FxHashMap::default(),
+            inst_pos: FxHashMap::default(),
             fuel: FUEL,
         }
     }
@@ -39,8 +43,10 @@ impl Meta {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
-        let mut cache = FxHashMap::default();
-        self.imv(e, &mut cache)
+        let mut cache = self.st.pool.terms();
+        let r = self.imv(e, &mut cache);
+        self.st.pool.give_terms(cache);
+        r
     }
     pub fn instantiate_levels(&mut self, us: Levels) -> Levels {
         if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
@@ -202,6 +208,10 @@ impl Meta {
     /// `fun xs => e` (or `∀ xs, e`), eliminating metavariables of `e` whose
     /// context contains some of `xs`.
     pub fn mk_binding(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool) -> R<Expr> {
+        self.mk_binding_ext(lambda, xs, e, used_only, true)
+    }
+    /// `mkBinding`; with `generalize_nondep`, nondependent let variables become binders.
+    pub fn mk_binding_ext(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool, generalize_nondep: bool) -> R<Expr> {
         if xs.is_empty() {
             return Ok(e);
         }
@@ -212,7 +222,7 @@ impl Meta {
             let d = self.fvars[xs[i] as usize].clone();
             let mut cache = FxHashMap::default();
             match d.val {
-                Some(v) if !d.nondep => {
+                Some(v) if !d.nondep || !generalize_nondep => {
                     if !self.st.has_loose_bvar(r, 0) {
                         r = self.st.lower_loose(r, 1, 1);
                         continue;
@@ -221,7 +231,7 @@ impl Meta {
                     let t = self.st.abstract_fvars(t, &xs[..i]);
                     let v = self.elim(xs, v, &mut cache)?;
                     let v = self.st.abstract_fvars(v, &xs[..i]);
-                    r = self.st.mk(E::Let(d.name, t, v, r, false));
+                    r = self.st.mk(E::Let(d.name, t, v, r, d.nondep));
                 }
                 _ => {
                     if used_only && !self.st.has_loose_bvar(r, 0) {
