@@ -364,6 +364,9 @@ impl Elab {
                         }
                     }
                     if all {
+                        if self.trace {
+                            eprintln!("default instance {} for {}", self.m.st.names.display(inst), self.show(ty));
+                        }
                         self.synth.remove(&id);
                         self.pending.retain(|&x| x != id);
                         return Ok(true);

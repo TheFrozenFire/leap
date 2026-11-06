@@ -411,7 +411,7 @@ impl Elab {
                 LRes::ProjIdx(s, idx) => {
                     f = self.m.st.mk(E::Proj(s, idx, f));
                     if last {
-                        return self.elab_app_args(f, named, args, expected, explicit, ellipsis);
+                        return self.elab_app_args(f, named, args, expected, explicit, ellipsis, true);
                     }
                 }
                 LRes::ProjFn(base_s, s, field, levels) => {
@@ -429,24 +429,24 @@ impl Elab {
                     if last {
                         let mut named2 = named.clone();
                         named2.push(na);
-                        return self.elab_app_args(pf, named2, args, expected, explicit, ellipsis);
+                        return self.elab_app_args(pf, named2, args, expected, explicit, ellipsis, true);
                     }
-                    f = self.elab_app_args(pf, vec![na], Vec::new(), None, false, false)?;
+                    f = self.elab_app_args(pf, vec![na], Vec::new(), None, false, false, true)?;
                 }
                 LRes::Const(base_s, s, c, levels) => {
                     let f3 = if base_s != s { self.mk_base_projections(base_s, s, f)? } else { f };
                     let pf = self.mk_const(c, &levels)?;
                     if last {
                         let (args2, named2) = self.add_lval_arg(base_s, f3, args.clone(), named.clone(), pf, explicit)?;
-                        return self.elab_app_args(pf, named2, args2, expected, explicit, ellipsis);
+                        return self.elab_app_args(pf, named2, args2, expected, explicit, ellipsis, true);
                     }
                     let (args2, named2) = self.add_lval_arg(base_s, f3, Vec::new(), Vec::new(), pf, false)?;
-                    f = self.elab_app_args(pf, named2, args2, None, false, false)?;
+                    f = self.elab_app_args(pf, named2, args2, None, false, false, true)?;
                 }
             }
         }
         if n == 0 {
-            return self.elab_app_args(f, named, args, expected, explicit, ellipsis);
+            return self.elab_app_args(f, named, args, expected, explicit, ellipsis, true);
         }
         Ok(f)
     }
@@ -713,7 +713,17 @@ impl Elab {
 
     // Arguments (Lean's `ElabAppArgs`).
 
-    pub fn elab_app_args(&mut self, f: Expr, named: Vec<NamedArg>, args: Vec<Arg>, expected: Option<Expr>, explicit: bool, ellipsis: bool) -> R<Expr> {
+    /// `elabAppArgs`; `result_out_param_support` is Lean's `resultIsOutParamSupport`.
+    pub fn elab_app_args(
+        &mut self,
+        f: Expr,
+        named: Vec<NamedArg>,
+        args: Vec<Arg>,
+        expected: Option<Expr>,
+        explicit: bool,
+        ellipsis: bool,
+        result_out_param_support: bool,
+    ) -> R<Expr> {
         let ft = self.m.infer(f)?;
         let ft = self.m.instantiate_mvars(ft);
         if !named.is_empty() || !args.is_empty() {
@@ -738,7 +748,7 @@ impl Elab {
             explicit,
             ellipsis,
             num_implicit,
-            out_param_support: !explicit,
+            out_param_support: result_out_param_support && !explicit,
         };
         let saved = self.m.lctx;
         let r = self.app_main(&mut s);

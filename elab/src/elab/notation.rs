@@ -219,7 +219,7 @@ impl Elab {
             let f = self.n(if k == kk.eventually_eq { "Filter.EventuallyEq" } else { "Filter.EventuallyLE" });
             let f = self.mk_const(f, &[])?;
             let args = vec![Arg::Stx(stx.arg(2)), Arg::Stx(stx.arg(0)), Arg::Stx(stx.arg(4))];
-            return self.elab_app_args(f, Vec::new(), args, expected, false, false);
+            return self.elab_app_args(f, Vec::new(), args, expected, false, false, true);
         }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
@@ -408,7 +408,7 @@ impl Elab {
         let f = self.mk_const(of, &[])?;
         let mut args: Vec<Arg> = (0..num - 1).map(|_| Arg::Stx(Syntax::node(self.k.hole, vec![Syntax::atom("_")]))).collect();
         args.push(Arg::Stx(stx.arg(1)));
-        self.elab_app_args(f, Vec::new(), args, expected, false, false)
+        self.elab_app_args(f, Vec::new(), args, expected, false, false, true)
     }
 
     /// `calc` chains (Lean's `Elab/Calc.lean`).
@@ -649,7 +649,7 @@ impl Elab {
     fn elab_subset_like(&mut self, x: &Syntax, y: &Syntax, rels: [&str; 4], expected: Option<Expr>) -> R<Expr> {
         let aux = self.n("Mathlib.Meta.SetNotationForOrder.SubsetElabAux");
         let f = self.mk_const(aux, &[])?;
-        let e = self.elab_app_args(f, Vec::new(), vec![Arg::Stx(x.clone()), Arg::Stx(y.clone())], expected, false, false)?;
+        let e = self.elab_app_args(f, Vec::new(), vec![Arg::Stx(x.clone()), Arg::Stx(y.clone())], expected, false, false, true)?;
         let e = self.m.instantiate_mvars(e);
         let (h, args) = self.m.st.app_args(e);
         let E::Const(_, us) = self.m.st.get(h) else { return err("unexpected result of ⊆") };
@@ -822,7 +822,7 @@ impl Elab {
         if self.m.st.is_app_of(xt, set, 1) {
             let tf = self.n("Set.toFinset");
             let f = self.mk_const(tf, &[])?;
-            return self.elab_app_args(f, Vec::new(), vec![Arg::Expr(x)], expected, false, false);
+            return self.elab_app_args(f, Vec::new(), vec![Arg::Expr(x)], expected, false, false, true);
         }
         let _ = expected;
         Ok(x)
@@ -943,7 +943,7 @@ impl Elab {
         };
         let f = self.mk_const(ctor, &[])?;
         let args: Vec<Arg> = args.into_iter().map(Arg::Stx).collect();
-        self.elab_app_args(f, Vec::new(), args, expected, false, false)
+        self.elab_app_args(f, Vec::new(), args, expected, false, false, true)
     }
 
     // The `binop%` family.
@@ -1084,7 +1084,7 @@ impl Elab {
         self.elab_app_args_ext(f, vec![Arg::Expr(a)])
     }
     fn elab_app_args_ext(&mut self, f: Expr, args: Vec<Arg>) -> R<Expr> {
-        self.elab_app_args(f, Vec::new(), args, None, false, false)
+        self.elab_app_args(f, Vec::new(), args, None, false, false, false)
     }
 
     fn to_expr_core(&mut self, t: Tree) -> R<Expr> {
@@ -1221,7 +1221,7 @@ impl Elab {
                 let r = self.to_bool_if_necessary(r, no_prop)?;
                 let lt = self.m.infer(l)?;
                 let r = self.ensure_has_type(Some(lt), r)?;
-                return self.elab_app_args(f, Vec::new(), vec![Arg::Expr(l), Arg::Expr(r)], expected, false, false);
+                return self.elab_app_args(f, Vec::new(), vec![Arg::Expr(l), Arg::Expr(r)], expected, false, false, false);
             }
             let mut max = a.max.unwrap();
             if no_prop {
