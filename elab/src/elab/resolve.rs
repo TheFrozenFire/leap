@@ -1,6 +1,6 @@
 //! Name resolution (Lean's `ResolveName.lean` and `resolveName`).
 use super::{Elab, OpenDecl};
-use crate::expr::{E, Expr};
+use crate::expr::Expr;
 use crate::level::Level;
 use crate::meta::{R, err};
 use crate::name::{Name, Part};
@@ -249,14 +249,6 @@ impl Elab {
             out.push(x);
         }
         out
-    }
-
-    /// The constant `c` names if it is a constant application head.
-    pub fn head_name(&self, e: Expr) -> Option<Name> {
-        match self.m.st.get(self.m.st.app_fn(e)) {
-            E::Const(c, _) => Some(c),
-            _ => None,
-        }
     }
 }
 

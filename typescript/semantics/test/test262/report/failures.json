@@ -24,45 +24,6 @@
     "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
-    "path": "test/built-ins/Array/length/15.4.5.1-3.d-3.js",
-    "category": "resource-limit",
-    "reason": "/home/agent/.t3/worktrees/leap/t3-f5c55160/typescript/semantics/.lake/build/bin/jsrun: exit 1: INTERNAL PANIC: out of memory\n"
-  },
-  {
-    "path": "test/built-ins/Array/length/S15.4.2.2_A2.1_T1.js",
-    "category": "resource-limit",
-    "reason": "/home/agent/.t3/worktrees/leap/t3-f5c55160/typescript/semantics/.lake/build/bin/jsrun: exit 1: INTERNAL PANIC: out of memory\n"
-  },
-  {
-    "path": "test/built-ins/Array/length/S15.4.5.2_A3_T4.js",
-    "category": "resource-limit",
-    "reason": "/home/agent/.t3/worktrees/leap/t3-f5c55160/typescript/semantics/.lake/build/bin/jsrun: exit 1: INTERNAL PANIC: out of memory\n"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/every/15.4.4.16-1-10.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"00410072007200610079002e00700072006f0074006f0074007900700065002e00650076006500720079002e00630061006c006c0028004d006100740068002c002000630061006c006c006200610063006b0066006e0029002000450078007000650063007400650064002000530061006d006500560061006c00750065002800ab007400720075006500bb002c002000ab00660061006c0073006500bb002900200074006f00200062006500200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"Array.prototype.every.call(Math, callbackfn) Expected SameValue(«true», «false») to be true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/every/15.4.4.16-1-13.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"00410072007200610079002e00700072006f0074006f0074007900700065002e00650076006500720079002e00630061006c006c0028004a0053004f004e002c002000630061006c006c006200610063006b0066006e0029002000450078007000650063007400650064002000530061006d006500560061006c00750065002800ab007400720075006500bb002c002000ab00660061006c0073006500bb002900200074006f00200062006500200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"Array.prototype.every.call(JSON, callbackfn) Expected SameValue(«true», «false») to be true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
     "path": "test/built-ins/Array/prototype/every/15.4.4.16-7-c-iii-27.js",
     "category": "module-incompatible",
     "outcome": {
@@ -73,30 +34,6 @@
     "actual": "throw:{\"message\":\"[11].every(callbackfn) !== true\"} (Test262Error)",
     "expected": "normal completion",
     "node": "throw:{\"message\":\"[11].every(callbackfn) !== true\"} (Test262Error)"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/filter/15.4.4.20-1-10.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"006e00650077004100720072005b0030005d002000450078007000650063007400650064002000530061006d006500560061006c00750065002800ab0075006e0064006500660069006e0065006400bb002c002000ab003100bb002900200074006f00200062006500200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"newArr[0] Expected SameValue(«undefined», «1») to be true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/filter/15.4.4.20-1-13.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"006e00650077004100720072005b0030005d002000450078007000650063007400650064002000530061006d006500560061006c00750065002800ab0075006e0064006500660069006e0065006400bb002c002000ab003100bb002900200074006f00200062006500200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"newArr[0] Expected SameValue(«undefined», «1») to be true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
   },
   {
     "path": "test/built-ins/Array/prototype/filter/15.4.4.20-9-c-iii-28.js",
@@ -111,139 +48,16 @@
     "node": "throw:{\"message\":\"newArr.length Expected SameValue(«0», «1») to be true\"} (Test262Error)"
   },
   {
-    "path": "test/built-ins/Array/prototype/forEach/15.4.4.18-1-10.js",
-    "category": "fail",
+    "path": "test/built-ins/Array/prototype/methods-called-as-functions.js",
+    "category": "module-incompatible",
     "outcome": {
-      "errorType": "Test262Error",
+      "errorType": "TypeError",
       "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"0072006500730075006c007400200021003d003d00200074007200750065\"}"
+      "value": "error:\"0054007900700065004500720072006f0072\""
     },
-    "actual": "throw:{\"message\":\"result !== true\"} (Test262Error)",
+    "actual": "throw:error:\"TypeError\" (TypeError)",
     "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/forEach/15.4.4.18-1-13.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"0072006500730075006c007400200021003d003d00200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"result !== true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/indexOf/15.4.4.14-9-9.js",
-    "category": "resource-limit",
-    "reason": "/home/agent/.t3/worktrees/leap/t3-f5c55160/typescript/semantics/.lake/build/bin/jsrun: exit 1: INTERNAL PANIC: out of memory\n"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/lastIndexOf/15.4.4.15-8-9.js",
-    "category": "resource-limit",
-    "reason": "/home/agent/.t3/worktrees/leap/t3-f5c55160/typescript/semantics/.lake/build/bin/jsrun: exit 1: INTERNAL PANIC: out of memory\n"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/map/15.4.4.19-1-10.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"00740065007300740052006500730075006c0074005b0030005d002000450078007000650063007400650064002000530061006d006500560061006c00750065002800ab00660061006c0073006500bb002c002000ab007400720075006500bb002900200074006f00200062006500200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"testResult[0] Expected SameValue(«false», «true») to be true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/map/15.4.4.19-1-13.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"00740065007300740052006500730075006c0074005b0030005d002000450078007000650063007400650064002000530061006d006500560061006c00750065002800ab00660061006c0073006500bb002c002000ab007400720075006500bb002900200074006f00200062006500200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"testResult[0] Expected SameValue(«false», «true») to be true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/push/S15.4.4.7_A3.js",
-    "category": "resource-limit",
-    "reason": "/home/agent/.t3/worktrees/leap/t3-f5c55160/typescript/semantics/.lake/build/bin/jsrun: exit 1: INTERNAL PANIC: out of memory\n"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/reduce/15.4.4.21-1-10.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"00410072007200610079002e00700072006f0074006f0074007900700065002e007200650064007500630065002e00630061006c006c0028004d006100740068002c002000630061006c006c006200610063006b0066006e002c00200031002900200021003d003d00200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"Array.prototype.reduce.call(Math, callbackfn, 1) !== true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/reduce/15.4.4.21-1-13.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"00410072007200610079002e00700072006f0074006f0074007900700065002e007200650064007500630065002e00630061006c006c0028004a0053004f004e002c002000630061006c006c006200610063006b0066006e002c00200031002900200021003d003d00200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"Array.prototype.reduce.call(JSON, callbackfn, 1) !== true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/reduceRight/15.4.4.22-1-10.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"00410072007200610079002e00700072006f0074006f0074007900700065002e00720065006400750063006500520069006700680074002e00630061006c006c0028004d006100740068002c002000630061006c006c006200610063006b0066006e002c00200031002900200021003d003d00200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"Array.prototype.reduceRight.call(Math, callbackfn, 1) !== true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/reduceRight/15.4.4.22-1-13.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"00410072007200610079002e00700072006f0074006f0074007900700065002e00720065006400750063006500520069006700680074002e00630061006c006c0028004a0053004f004e002c002000630061006c006c006200610063006b0066006e002c00200031002900200021003d003d00200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"Array.prototype.reduceRight.call(JSON, callbackfn, 1) !== true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/some/15.4.4.17-1-10.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"00410072007200610079002e00700072006f0074006f0074007900700065002e0073006f006d0065002e00630061006c006c0028004d006100740068002c002000630061006c006c006200610063006b0066006e002900200021003d003d00200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"Array.prototype.some.call(Math, callbackfn) !== true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/built-ins/Array/prototype/some/15.4.4.17-1-13.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"00410072007200610079002e00700072006f0074006f0074007900700065002e0073006f006d0065002e00630061006c006c0028004a0053004f004e002c002000630061006c006c006200610063006b0066006e002900200021003d003d00200074007200750065\"}"
-    },
-    "actual": "throw:{\"message\":\"Array.prototype.some.call(JSON, callbackfn) !== true\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
+    "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
     "path": "test/built-ins/Array/prototype/some/15.4.4.17-7-c-iii-26.js",
@@ -258,19 +72,16 @@
     "node": "throw:{\"message\":\"[11].some(callbackfn) !== true\"} (Test262Error)"
   },
   {
-    "path": "test/built-ins/Array/S15.4_A1.1_T10.js",
-    "category": "resource-limit",
-    "reason": "/home/agent/.t3/worktrees/leap/t3-f5c55160/typescript/semantics/.lake/build/bin/jsrun: exit 1: INTERNAL PANIC: out of memory\n"
-  },
-  {
-    "path": "test/built-ins/Array/S15.4.5.2_A1_T1.js",
-    "category": "resource-limit",
-    "reason": "/home/agent/.t3/worktrees/leap/t3-f5c55160/typescript/semantics/.lake/build/bin/jsrun: exit 1: INTERNAL PANIC: out of memory\n"
-  },
-  {
-    "path": "test/built-ins/Array/S15.4.5.2_A3_T3.js",
-    "category": "resource-limit",
-    "reason": "/home/agent/.t3/worktrees/leap/t3-f5c55160/typescript/semantics/.lake/build/bin/jsrun: exit 1: INTERNAL PANIC: out of memory\n"
+    "path": "test/built-ins/Error/prototype/toString/called-as-function.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
     "path": "test/built-ins/Function/S15.3_A1.js",
@@ -297,18 +108,6 @@
     "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
-    "path": "test/built-ins/JSON/parse/reviver-call-args-after-forward-modification.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "TypeError",
-      "status": "threw",
-      "value": "error:\"0054007900700065004500720072006f0072\""
-    },
-    "actual": "throw:error:\"TypeError\" (TypeError)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
     "path": "test/built-ins/Object/create/15.2.3.5-4-177.js",
     "category": "module-incompatible",
     "outcome": {
@@ -322,6 +121,18 @@
   },
   {
     "path": "test/built-ins/Object/create/15.2.3.5-4-203.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/create/15.2.3.5-4-228.js",
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
@@ -357,7 +168,31 @@
     "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
+    "path": "test/built-ins/Object/create/15.2.3.5-4-300.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "Test262Error",
+      "status": "threw",
+      "value": "{\"006d006500730073006100670065\":\"004500780070006500630074006500640020006100200054007900700065004500720072006f007200200074006f0020006200650020007400680072006f0077006e00200062007500740020006e006f00200065007800630065007000740069006f006e00200077006100730020007400680072006f0077006e00200061007400200061006c006c\"}"
+    },
+    "actual": "throw:{\"message\":\"Expected a TypeError to be thrown but no exception was thrown at all\"} (Test262Error)",
+    "expected": "normal completion",
+    "node": "throw:{\"message\":\"Expected a TypeError to be thrown but no exception was thrown at all\"} (Test262Error)"
+  },
+  {
     "path": "test/built-ins/Object/defineProperties/15.2.3.7-5-b-137.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/defineProperties/15.2.3.7-5-b-188.js",
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
@@ -405,6 +240,18 @@
     "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
+    "path": "test/built-ins/Object/defineProperty/15.2.3.6-3-202.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
     "path": "test/built-ins/Object/defineProperty/15.2.3.6-3-230.js",
     "category": "module-incompatible",
     "outcome": {
@@ -429,6 +276,162 @@
     "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
+    "path": "test/built-ins/Object/defineProperty/15.2.3.6-4-625gs.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-10.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-11.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-178.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-179.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-180.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-4.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-5.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-6.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-7.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-8.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-9.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/built-ins/Object/getOwnPropertyDescriptors/tamper-with-global-object.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
     "path": "test/built-ins/Object/getPrototypeOf/15.2.3.2-2-30.js",
     "category": "module-incompatible",
     "outcome": {
@@ -441,7 +444,43 @@
     "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
+    "path": "test/built-ins/Object/isExtensible/15.2.3.13-2-1.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "Test262Error",
+      "status": "threw",
+      "value": "{\"006d006500730073006100670065\":\"0045007800700065006300740065006400200074007200750065002000620075007400200067006f0074002000660061006c00730065\"}"
+    },
+    "actual": "throw:{\"message\":\"Expected true but got false\"} (Test262Error)",
+    "expected": "normal completion",
+    "node": "throw:{\"message\":\"Expected true but got false\"} (Test262Error)"
+  },
+  {
+    "path": "test/built-ins/Object/isExtensible/15.2.3.13-2-29.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "Test262Error",
+      "status": "threw",
+      "value": "{\"006d006500730073006100670065\":\"004f0062006a006500630074002e006900730045007800740065006e007300690062006c006500280074006800690073002900200021003d003d00200074007200750065\"}"
+    },
+    "actual": "throw:{\"message\":\"Object.isExtensible(this) !== true\"} (Test262Error)",
+    "expected": "normal completion",
+    "node": "throw:{\"message\":\"Object.isExtensible(this) !== true\"} (Test262Error)"
+  },
+  {
     "path": "test/built-ins/Object/isFrozen/15.2.3.12-3-1.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "Test262Error",
+      "status": "threw",
+      "value": "{\"006d006500730073006100670065\":\"0045007800700065006300740065006400200074007200750065002000620075007400200067006f0074002000660061006c00730065\"}"
+    },
+    "actual": "throw:{\"message\":\"Expected true but got false\"} (Test262Error)",
+    "expected": "normal completion",
+    "node": "throw:{\"message\":\"Expected true but got false\"} (Test262Error)"
+  },
+  {
+    "path": "test/built-ins/Object/isSealed/15.2.3.11-4-1.js",
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
@@ -465,14 +504,38 @@
     "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
-    "path": "test/built-ins/String/prototype/split/instance-is-math.js",
+    "path": "test/built-ins/String/prototype/split/cstm-split-on-boolean-primitive.js",
     "category": "fail",
     "outcome": {
       "errorType": "Test262Error",
       "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"005400680065002000760061006c007500650020006f00660020005f005f00730070006c00690074005b0030005d00200069007300200022005b006f0062006a0065006300740020004d006100740068005d0022002000450078007000650063007400650064002000530061006d006500560061006c00750065002800ab0022005b006f0062006a0065006300740020004f0062006a006500630074005d002200bb002c002000ab0022005b006f0062006a0065006300740020004d006100740068005d002200bb002900200074006f00200062006500200074007200750065\"}"
+      "value": "{\"006d006500730073006100670065\":\"00730068006f0075006c00640020006e006f0074002000620065002000630061006c006c00650064\"}"
     },
-    "actual": "throw:{\"message\":\"The value of __split[0] is \\\"[object Math]\\\" Expected SameValue(«\\\"[object Object]\\\"», «\\\"[object Math]\\\"») to be true\"} (Test262Error)",
+    "actual": "throw:{\"message\":\"should not be called\"} (Test262Error)",
+    "expected": "normal completion",
+    "node": "normal completion"
+  },
+  {
+    "path": "test/built-ins/String/prototype/split/cstm-split-on-number-primitive.js",
+    "category": "fail",
+    "outcome": {
+      "errorType": "Test262Error",
+      "status": "threw",
+      "value": "{\"006d006500730073006100670065\":\"00730068006f0075006c00640020006e006f0074002000620065002000630061006c006c00650064\"}"
+    },
+    "actual": "throw:{\"message\":\"should not be called\"} (Test262Error)",
+    "expected": "normal completion",
+    "node": "normal completion"
+  },
+  {
+    "path": "test/built-ins/String/prototype/split/cstm-split-on-string-primitive.js",
+    "category": "fail",
+    "outcome": {
+      "errorType": "Test262Error",
+      "status": "threw",
+      "value": "{\"006d006500730073006100670065\":\"00730068006f0075006c00640020006e006f0074002000620065002000630061006c006c00650064\"}"
+    },
+    "actual": "throw:{\"message\":\"should not be called\"} (Test262Error)",
     "expected": "normal completion",
     "node": "normal completion"
   },
@@ -511,30 +574,6 @@
     "actual": "throw:error:\"TypeError\" (TypeError)",
     "expected": "normal completion",
     "node": "throw:error:\"TypeError\" (TypeError)"
-  },
-  {
-    "path": "test/language/expressions/object/method-definition/name-invoke-ctor.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"004500780070006500630074006500640020006100200054007900700065004500720072006f007200200074006f0020006200650020007400680072006f0077006e00200062007500740020006e006f00200065007800630065007000740069006f006e00200077006100730020007400680072006f0077006e00200061007400200061006c006c\"}"
-    },
-    "actual": "throw:{\"message\":\"Expected a TypeError to be thrown but no exception was thrown at all\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
-  },
-  {
-    "path": "test/language/expressions/object/method-definition/name-prototype-prop.js",
-    "category": "fail",
-    "outcome": {
-      "errorType": "Test262Error",
-      "status": "threw",
-      "value": "{\"006d006500730073006100670065\":\"00460075006e006300740069006f006e00730020006400650063006c00610072006500640020006100730020006d006500740068006f0064007300200064006f0020006e006f007400200064006500660069006e0065002000610020002700700072006f0074006f00740079007000650027002000700072006f00700065007200740079\"}"
-    },
-    "actual": "throw:{\"message\":\"Functions declared as methods do not define a 'prototype' property\"} (Test262Error)",
-    "expected": "normal completion",
-    "node": "normal completion"
   },
   {
     "path": "test/language/expressions/postfix-decrement/S11.3.2_A2.1_T1.js",
@@ -621,6 +660,18 @@
     "node": "throw:{\"message\":\"typeof this === \\\"object\\\" Expected SameValue(«\\\"undefined\\\"», «\\\"object\\\"») to be true\"} (Test262Error)"
   },
   {
+    "path": "test/language/expressions/typeof/get-value.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
     "path": "test/language/function-code/10.4.3-1-64-s.js",
     "category": "module-incompatible",
     "outcome": {
@@ -667,6 +718,54 @@
     "node": "normal completion"
   },
   {
+    "path": "test/language/global-code/decl-lex.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/language/global-code/script-decl-func-err-non-configurable.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/language/global-code/script-decl-lex-restricted-global.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/language/global-code/unscopables-ignored.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
     "path": "test/language/identifier-resolution/assign-to-global-undefined.js",
     "category": "module-incompatible",
     "outcome": {
@@ -680,6 +779,18 @@
   },
   {
     "path": "test/language/identifier-resolution/S11.1.2_A1_T1.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/language/identifier-resolution/unscopables.js",
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",

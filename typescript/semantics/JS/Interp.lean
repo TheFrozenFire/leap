@@ -210,9 +210,9 @@ def ordinaryFunctionCreate (proto : Loc) (c : Closure) (length : Nat) (name : JS
 `constructor` is the function. -/
 def makeOrdinaryConstructor (f : Loc) : M Unit := do
   let proto ← allocOrdinary
-  definePropertyOrThrow proto (ofString "constructor")
+  let _ ← defineInProps proto (← getObj proto) (ofString "constructor")
     { value := some (.object f), writable := some true, enumerable := some false, configurable := some true }
-  definePropertyOrThrow f (ofString "prototype")
+  let _ ← defineInProps f (← getObj f) (ofString "prototype")
     { value := some (.object proto), writable := some true, enumerable := some false, configurable := some false }
 
 /-- OrdinaryFunctionCreate with SetFunctionName and, for a function of kind `normal`,
@@ -282,78 +282,22 @@ def instantiateLexical (env : EnvLoc) (body : List Stmt) : M Unit := do
     declare env x true none
     initializeBinding env x (← makeClosure f env (ofString x))
 
-/-! ## Iteration -/
-
-/-- The state of a built-in iterator over an array (§23.1.5) or a string (§22.1.5): what is
-iterated and the next index. -/
-inductive IterState where
-  | array (l : Loc) (next : Nat)
-  | string (s : JSString) (next : Nat)
-
-/-- GetIterator (§7.4.3) for the iterables of the subset: arrays and strings. -/
-def getIterator (v : Value) : M IterState := do
-  match v with
-  | .string s => pure (.string s 0)
-  | .object l =>
-    match (← getObj l).kind with
-    | .array _ => pure (.array l 0)
-    | _ => unsupported "iterating over an object other than an array or a string"
-  | _ => throwError .type "Value is not iterable"
-
-/-- IteratorStep (§7.4.10) and IteratorValue: the next value, or `none` when done. An array
-iterator reads `length` and the element on each step (%ArrayIteratorPrototype%.next,
-§23.1.5.2.1); a string iterator yields code points. -/
-def iterNext (call : CallFn) : IterState → M (Option (Value × IterState))
-  | .array l i => do
-    let o ← getObj l
-    let .array elems := o.kind | unsupported "an array iterator over a non-array"
-    if i < elems.size then pure (some (← getProp call l (JSString.ofNat i), .array l (i + 1)))
-    else pure none
-  | .string s i => do
-    if i < s.length then
-      let c := (s.codeUnitAt? i).getD 0
-      let pair := 0xD800 ≤ c && c ≤ 0xDBFF && (match s.codeUnitAt? (i + 1) with
-        | some d => 0xDC00 ≤ d && d ≤ 0xDFFF
-        | none => false)
-      let n := if pair then 2 else 1
-      pure (some (.string (s.substring i (i + n)), .string s (i + n)))
-    else pure none
-
-/-- All remaining values of an iterator (IteratorToList, §7.4.14). The steps are bounded by the
-length of the iterated value when iteration starts; only a getter for a hole, found on the
-prototype chain, can lengthen an array meanwhile, and iterating beyond the bound is reported as
-unsupported. -/
-def iterRest (call : CallFn) (it : IterState) : M (List Value) := do
-  let bound ← match it with
-    | .string s _ => pure (s.length + 1)
-    | .array l _ => do
-      match (← getObj l).kind with
-      | .array elems => pure (elems.size + 1)
-      | _ => pure 1
-  let mut it := it
-  let mut acc := #[]
-  for _ in [0:bound] do
-    match ← iterNext call it with
-    | some (v, it') => acc := acc.push v; it := it'
-    | none => return acc.toList
-  unsupported "an iterator that does not finish"
-
 /-- CopyDataProperties (§7.3.25): copies the own enumerable properties of `source`, except the
 excluded keys, to the object `target`. -/
-def copyDataProperties (call : CallFn) (target : Loc) (source : Value) (excluded : List JSString) :
+def copyDataProperties (call : CallFn) (target : Loc) (source : Value) (excluded : List PropertyKey) :
     M Unit := do
   match source with
-  | .undefined | .null | .bool _ | .number _ => pure ()
+  | .undefined | .null | .bool _ | .number _ | .symbol _ => pure ()
   | .string s =>
     for i in List.range s.length do
-      let k := JSString.ofNat i
+      let k := PropertyKey.ofNat i
       unless excluded.contains k do
-        createDataPropertyOrThrow target k (.string (.ofCodeUnit ((s.codeUnitAt? i).getD 0)))
+        createDataPropertyOrThrow call target k (.string (.ofCodeUnit ((s.codeUnitAt? i).getD 0)))
   | .object l =>
-    for k in ← ownPropertyKeys l do
+    for k in ← enumerationKeys l do
       unless excluded.contains k do
         if let some p ← getOwnProperty? l k then
-          if p.enumerable then createDataPropertyOrThrow target k (← getProp call l k)
+          if p.enumerable then createDataPropertyOrThrow call target k (← getProp call l k)
 
 /-- How a pattern's names are bound: by initializing declared bindings (`let`, `const`,
 parameters, `catch`), or by assignment (`var`, assignment targets). -/
@@ -468,7 +412,8 @@ def evalExpr : Nat → EnvLoc → Expr → M Value
     | .this => resolveThis env
     | .array elems => do
       let vals ← evalElems fuel env elems
-      let l ← allocObj { kind := .array vals.toArray, proto := some (← intrinsics).arrayPrototype }
+      let props := vals.zipIdx |>.filterMap fun (v, i) => v.map fun v => (JSString.ofNat i, Property.data v)
+      let l ← allocObj { kind := .array vals.length true, props, proto := some (← intrinsics).arrayPrototype }
       pure (.object l)
     | .object props => do
       -- §13.2.5.4, PropertyDefinitionEvaluation (§13.2.5.5).
@@ -481,8 +426,8 @@ def evalExpr : Nat → EnvLoc → Expr → M Value
         match p with
         | .init key value => do
           let k ← evalPropName fuel env key
-          let v ← evalNamed fuel env value k
-          createDataPropertyOrThrow l k v
+          let v ← evalNamed fuel env value (← functionName k)
+          createDataPropertyOrThrow (callFunction fuel) l k v
         | .spread src => copyDataProperties (callFunction fuel) l (← evalExpr fuel env src) []
         | .method kind key f => evalMethodDefinition fuel env l kind key f true
       pure (.object l)
@@ -601,7 +546,8 @@ def evalElems : Nat → EnvLoc → List ArrayElem → M (List (Option Value))
     let first ← match el with
       | .expr e => do pure [some (← evalExpr fuel env e)]
       | .spread e => do
-        pure ((← iterRest (callFunction fuel) (← getIterator (← evalExpr fuel env e))).map some)
+        let r ← getIterator (callFunction fuel) (← evalExpr fuel env e)
+        pure ((← iteratorToList fuel (callFunction fuel) r).map some)
       | .hole => pure [none]
     pure (first ++ (← evalElems fuel env rest))
 termination_by structural fuel => fuel
@@ -615,7 +561,7 @@ def evalArgs : Nat → EnvLoc → List ArrayElem → M (List Value)
 termination_by structural fuel => fuel
 
 /-- A property name of an object literal, class or pattern (§13.2.5.4). -/
-def evalPropName : Nat → EnvLoc → PropName → M JSString
+def evalPropName : Nat → EnvLoc → PropName → M PropertyKey
   | 0, _, _ => throw .outOfFuel
   | fuel + 1, env, n =>
     match n with
@@ -684,7 +630,7 @@ def getRef : Nat → EnvLoc → Ref → M (Ref × Value)
       if base matches .undefined | .null then
         throwError .type s!"Cannot read properties of {describe base}"
       let k ← toPropertyKey (callFunction fuel) key
-      pure (.prop base (.string k) thisValue, ← getPropOf (callFunction fuel) base k thisValue)
+      pure (.prop base k.toValue thisValue, ← getPropOf (callFunction fuel) base k thisValue)
     | .value v => pure (r, v)
 termination_by structural fuel => fuel
 
@@ -714,7 +660,9 @@ def callFunction : Nat → Value → Value → List Value → M Value
       evalBody fuel c fenv args
     | .builtin name =>
       match findBuiltin name with
-      | some b => b.call (callFunction fuel) thisV args
+      | some b =>
+        modify fun s => { s with builtinFuel := fuel }
+        b.call (callFunction fuel) thisV args
       | none => unsupported s!"the built-in {name}"
     | _ => throwError .type "Value is not a function"
 termination_by structural fuel => fuel
@@ -726,22 +674,22 @@ def evalBody : Nat → Closure → EnvLoc → List Value → M Value
   | fuel + 1, c, fenv, args => do
     match c.code with
     | .function (.mk _ params rest body _) =>
-      -- FunctionDeclarationInstantiation (§10.2.11), strict mode. The `arguments` object of a
-      -- non-arrow function is not modelled: the name aborts unless a parameter or a
-      -- declaration of the body takes it (steps 15 to 18).
+      -- FunctionDeclarationInstantiation (§10.2.11), steps 15 to 22, strict mode.
       let paramNames := (params ++ rest.toList).flatMap (·.boundNames)
-      let bodyNames := varNames body ++ (lexicalNames body).map (·.1) ++ (functionDecls body).map (·.1)
-      unless c.kind matches .arrow || (paramNames ++ bodyNames).contains "arguments" do
-        let e ← getEnv fenv
-        setEnv fenv { e with unmodelled := ["arguments"] }
+      let hasParameterExpressions := (params ++ rest.toList).any (·.containsExpression)
+      let bodyNames := (lexicalNames body).map (·.1) ++ (functionDecls body).map (·.1)
+      let argumentsNeeded := !(c.kind matches .arrow) && !paramNames.contains "arguments" &&
+        (hasParameterExpressions || !bodyNames.contains "arguments")
+      if argumentsNeeded then
+        let arguments ← createUnmappedArgumentsObject args
+        declare fenv "arguments" false (some (.object arguments))
       for x in paramNames do declare fenv x true none
       bindParams fuel fenv params rest args
       -- With parameter expressions, the body's declarations get their own environment, a `var`
       -- named like a parameter starting with the parameter's value (steps 27 and 28).
-      let hasParameterExpressions := (params ++ rest.toList).any (·.containsExpression)
       let venv ← if hasParameterExpressions then allocEnv { outer := some fenv } else pure fenv
       for x in varNames body do
-        let initial ← if hasParameterExpressions && paramNames.contains x then getBinding fenv x
+        let initial ← if hasParameterExpressions && (paramNames.contains x || (x == "arguments" && argumentsNeeded)) then getBinding fenv x
           else pure .undefined
         declare venv x true (some initial)
       instantiateLexical venv body
@@ -750,7 +698,7 @@ def evalBody : Nat → Closure → EnvLoc → List Value → M Value
       | _ => pure .undefined
     | .fieldInitializer init name =>
       -- EvaluateBody of an Initializer (§10.2.1.3).
-      evalNamed fuel fenv init name
+      evalNamed fuel fenv init (← functionName name)
     | .defaultConstructor => unsupported "the body of a default constructor"
 termination_by structural fuel => fuel
 
@@ -812,7 +760,9 @@ def construct : Nat → Value → List Value → Value → M Value
         pure (if result matches .object _ then result else .object thisArgument)
     | .builtin name =>
       match (findBuiltin name).bind (·.construct), newTarget with
-      | some c, .object nt => c (callFunction fuel) args nt
+      | some c, .object nt =>
+        modify fun s => { s with builtinFuel := fuel }
+        c (callFunction fuel) args nt
       | _, _ => throwError .type "Value is not a constructor"
     | _ => throwError .type "Value is not a constructor"
 termination_by structural fuel => fuel
@@ -834,7 +784,7 @@ def defineField : Nat → Loc → ClassField → M Unit
     let initValue ← match field.initializer with
       | some i => callFunction fuel (.object i) (.object receiver) []
       | none => pure .undefined
-    createDataPropertyOrThrow receiver field.name initValue
+    createDataPropertyOrThrow (callFunction fuel) receiver field.name initValue
 termination_by structural fuel => fuel
 
 /-- MethodDefinitionEvaluation (§15.4.5) with DefineMethod (§15.4.4) and DefineMethodProperty
@@ -843,23 +793,24 @@ def evalMethodDefinition : Nat → EnvLoc → Loc → MethodKind → PropName �
   | 0, _, _, _, _, _, _ => throw .outOfFuel
   | fuel + 1, env, object, kind, key, f, enumerable => do
     let propKey ← evalPropName fuel env key
+    let name ← functionName propKey
     let .mk _ params _ _ fkind := f
     unless fkind = .method do unsupported "a method definition whose function is not a method"
     let c : Closure := { code := .function f, env, kind := .method, homeObject := some object }
     let proto := (← intrinsics).functionPrototype
     match kind with
     | .method =>
-      let closure ← ordinaryFunctionCreate proto c (expectedArgumentCount params) propKey
-      definePropertyOrThrow object propKey
+      let closure ← ordinaryFunctionCreate proto c (expectedArgumentCount params) name
+      definePropertyOrThrow (callFunction fuel) object propKey
         { value := some (.object closure), writable := some true,
           enumerable := some enumerable, configurable := some true }
     | .get =>
-      let closure ← ordinaryFunctionCreate proto c 0 (ofString "get " ++ propKey)
-      definePropertyOrThrow object propKey
+      let closure ← ordinaryFunctionCreate proto c 0 (ofString "get " ++ name)
+      definePropertyOrThrow (callFunction fuel) object propKey
         { get := some (.object closure), enumerable := some enumerable, configurable := some true }
     | .set =>
-      let closure ← ordinaryFunctionCreate proto c (expectedArgumentCount params) (ofString "set " ++ propKey)
-      definePropertyOrThrow object propKey
+      let closure ← ordinaryFunctionCreate proto c (expectedArgumentCount params) (ofString "set " ++ name)
+      definePropertyOrThrow (callFunction fuel) object propKey
         { set := some (.object closure), enumerable := some enumerable, configurable := some true }
 termination_by structural fuel => fuel
 
@@ -898,10 +849,10 @@ def evalClass : Nat → EnvLoc → Option String → JSString → Class → M Va
     let F ← ordinaryFunctionCreate constructorParent
       { code, env := classEnv, kind := .classConstructor ctorKind [], homeObject } length className
     -- Steps 16 and 18.
-    definePropertyOrThrow F (ofString "prototype")
+    definePropertyOrThrow (callFunction fuel) F (ofString "prototype")
       { value := some (.object proto), writable := some false,
         enumerable := some false, configurable := some false }
-    definePropertyOrThrow proto (ofString "constructor")
+    definePropertyOrThrow (callFunction fuel) proto (ofString "constructor")
       { value := some (.object F), writable := some true,
         enumerable := some false, configurable := some true }
     -- Step 25.
@@ -953,44 +904,43 @@ def destructure : Nat → EnvLoc → Expr → Value → M Unit
         throwError .type s!"Cannot destructure {describe v}"
       assignProps fuel env props v []
     | .array elems =>
-      -- The iterators of the subset have no `return` method, so IteratorClose does nothing.
-      assignElems fuel env elems (some (← getIterator v))
+      let r ← getIterator (callFunction fuel) v
+      let done ← assignElems fuel env elems r false
+      unless done do iteratorClose (callFunction fuel) r
     | _ => unsupported "an assignment pattern other than an array or object literal"
 termination_by structural fuel => fuel
 
 /-- IteratorDestructuringAssignmentEvaluation (§13.15.5.5) of the elements of an array
-assignment pattern, with the iterator, `none` once it is done. -/
-def assignElems : Nat → EnvLoc → List ArrayElem → Option IterState → M Unit
-  | 0, _, _, _ => throw .outOfFuel
-  | _ + 1, _, [], _ => pure ()
-  | fuel + 1, env, el :: rest, it => do
-    let step (it : Option IterState) : M (Value × Option IterState) := do
-      let some s := it | pure (.undefined, none)
-      match ← iterNext (callFunction fuel) s with
-      | some (x, s') => pure (x, some s')
-      | none => pure (.undefined, none)
+assignment pattern, with the iterator and its [[Done]]; the result is [[Done]] at the end. A
+throw completion of an element closes the iterator unless it is done. -/
+def assignElems : Nat → EnvLoc → List ArrayElem → IteratorRecord → Bool → M Bool
+  | 0, _, _, _, _ => throw .outOfFuel
+  | _ + 1, _, [], _, done => pure done
+  | fuel + 1, env, el :: rest, r, done => do
+    let call := callFunction fuel
     match el with
     | .hole =>
-      let (_, it) ← step it
-      assignElems fuel env rest it
+      let (_, done) ← stepUnlessDone call r done
+      assignElems fuel env rest r done
     | .expr e =>
       let (target, dflt) := e.splitDefault
-      let lRef ← if target.isPattern then pure none else some <$> evalRef fuel env target
-      let (x, it) ← step it
-      assignTarget fuel env target dflt lRef x
-      assignElems fuel env rest it
+      let lRef ← closeUnlessDone call r done do
+        if target.isPattern then pure none else some <$> evalRef fuel env target
+      let (x, done) ← stepUnlessDone call r done
+      closeUnlessDone call r done (assignTarget fuel env target dflt lRef x)
+      assignElems fuel env rest r done
     | .spread target =>
-      let lRef ← if target.isPattern then pure none else some <$> evalRef fuel env target
-      let vals ← match it with
-        | some s => iterRest (callFunction fuel) s
-        | none => pure []
+      let lRef ← closeUnlessDone call r done do
+        if target.isPattern then pure none else some <$> evalRef fuel env target
+      let vals ← if done then pure [] else iteratorToList fuel call r
       assignTarget fuel env target none lRef (.object (← allocArray vals))
+      pure true
 termination_by structural fuel => fuel
 
 /-- PropertyDestructuringAssignmentEvaluation (§13.15.5.3), KeyedDestructuringAssignmentEvaluation
 (§13.15.5.6) and RestDestructuringAssignmentEvaluation (§13.15.5.4) of the properties of an
 object assignment pattern, with the keys destructured so far. -/
-def assignProps : Nat → EnvLoc → List PropDef → Value → List JSString → M Unit
+def assignProps : Nat → EnvLoc → List PropDef → Value → List PropertyKey → M Unit
   | 0, _, _, _, _ => throw .outOfFuel
   | _ + 1, _, [], _, _ => pure ()
   | fuel + 1, env, p :: rest, v, excluded => do
@@ -1041,21 +991,24 @@ def bindPattern : Nat → EnvLoc → BindMode → Pattern → Value → M Unit
       let v ← if v matches .undefined then evalNamed fuel env dflt p.name else pure v
       bindPattern fuel env mode p v
     | .array elems rest => do
-      let mut it ← getIterator v
+      -- BindingInitialization (§8.6.2) of an array pattern: the iterator is closed at the end,
+      -- or at a throw completion of an element, unless it is done.
+      let call := callFunction fuel
+      let r ← getIterator call v
       let mut done := false
       for el in elems do
-        let x ← if done then pure .undefined else do
-          match ← iterNext (callFunction fuel) it with
-          | some (x, it') => it := it'; pure x
-          | none => done := true; pure .undefined
-        if let some q := el then bindPattern fuel env mode q x
-      if let some r := rest then
-        let vals ← if done then pure [] else iterRest (callFunction fuel) it
-        bindPattern fuel env mode r (.object (← allocArray vals))
+        let (x, done') ← stepUnlessDone call r done
+        done := done'
+        if let some q := el then closeUnlessDone call r done (bindPattern fuel env mode q x)
+      if let some p := rest then
+        let vals ← if done then pure [] else iteratorToList fuel call r
+        done := true
+        bindPattern fuel env mode p (.object (← allocArray vals))
+      unless done do iteratorClose call r
     | .object props rest => do
       if v matches .undefined | .null then
         throwError .type s!"Cannot destructure {describe v}"
-      let mut used := []
+      let mut used : List PropertyKey := []
       for (key, q) in props do
         let k ← evalPropName fuel env key
         used := used ++ [k]
@@ -1126,8 +1079,8 @@ def evalLabeled : Nat → EnvLoc → List String → Stmt → M Completion
           for x in names do declare tdz x true none
           pure tdz
         else pure env
-      let it ← getIterator (← evalExpr fuel headEnv iterable)
-      evalForOf fuel env labels kind target it body
+      let r ← getIterator (callFunction fuel) (← evalExpr fuel headEnv iterable)
+      evalForOf fuel env labels kind target r body
     | .return arg => do
       match arg with
       | some e => pure (.ret (← evalExpr fuel env e))
@@ -1248,25 +1201,29 @@ def forBody : Nat → EnvLoc → List String → List String → Option Expr →
     forBody fuel env labels perIteration test update body
 termination_by structural fuel => fuel
 
-/-- ForIn/OfBodyEvaluation (§14.7.5.7) for an iterator of the subset, which has no `return`
-method to close. -/
-def evalForOf : Nat → EnvLoc → List String → Option DeclKind → Pattern → IterState → Stmt →
+/-- ForIn/OfBodyEvaluation (§14.7.5.7) with iterationKind iterate: an abrupt completion of the
+binding or the body other than `continue` of this loop closes the iterator. -/
+def evalForOf : Nat → EnvLoc → List String → Option DeclKind → Pattern → IteratorRecord → Stmt →
     M Completion
   | 0, _, _, _, _, _, _ => throw .outOfFuel
-  | fuel + 1, env, labels, kind, target, it, body => do
-    let some (v, it) ← iterNext (callFunction fuel) it | return .normal
-    let ienv ← match kind with
-      | some .let | some .const => do
+  | fuel + 1, env, labels, kind, target, r, body => do
+    let call := callFunction fuel
+    let some v ← iteratorStepValue call r | return .normal
+    let ienv ← closeIfAbrupt call r do
+      match kind with
+      | some .let | some .const =>
         let ienv ← allocEnv { outer := some env }
         for x in target.boundNames do declare ienv x (kind = some .let) none
         bindPattern fuel ienv .init target v
         pure ienv
-      | _ => do
+      | _ =>
         bindPattern fuel env .assign target v
         pure env
-    let c ← evalStmt fuel ienv body
-    if !loopContinues c labels then return exitBreakable c
-    evalForOf fuel env labels kind target it body
+    let c ← closeIfAbrupt call r (evalStmt fuel ienv body)
+    if !loopContinues c labels then
+      iteratorClose call r
+      return exitBreakable c
+    evalForOf fuel env labels kind target r body
 termination_by structural fuel => fuel
 
 /-- CaseBlockEvaluation (§14.12.2): the clauses before the default clause are tried first, then

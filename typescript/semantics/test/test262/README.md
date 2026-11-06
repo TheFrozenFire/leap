@@ -1,6 +1,6 @@
 # test262 subset runner
 
-The runner evaluates the official test262 sources pinned in `pin.json` against `jsrun --module`. It runs every non-fixture `.js` file in `test/language/` and in the Array, Object, String, Number, Math, JSON, Boolean, Error, Function, NativeErrors, parseInt, parseFloat, isNaN, and isFinite built-in directories. The suite checkout stays outside this repository and must be clean at the pinned commit.
+The runner evaluates the official test262 sources pinned in `pin.json` against `jsrun --module`. It runs every non-fixture `.js` file in `test/language/` and in the Array, Object, String, Number, Math, JSON, Boolean, Error, Function, NativeErrors, parseInt, parseFloat, isNaN, isFinite, Symbol, Map, Set, Iterator, ArrayIteratorPrototype, StringIteratorPrototype, MapIteratorPrototype and SetIteratorPrototype built-in directories. The suite checkout stays outside this repository and must be clean at the pinned commit.
 
 ```sh
 git clone https://github.com/tc39/test262.git /tmp/test262
@@ -15,7 +15,7 @@ node --test test.mjs
 node run.mjs /tmp/test262
 ```
 
-The runner requires Linux `prlimit`, Node 26, and Lean 4.35.0. `config.mjs` defines the subset's feature allow-list: features outside that list are excluded, including classes, generators, async/await, Symbol, Proxy, Reflect, BigInt, regular expressions, buffers and typed arrays, collections, weak references, promises, Intl, Temporal, and cross-realm/host facilities. Metadata flags `noStrict`, `raw`, `async`, and `CanBlockIsTrue`, and `$262.agent` tests are excluded. The report records the excluded feature names and counts. Unannotated unsupported syntax is rejected by the frontend; an unmodelled operation reached by the interpreter aborts as unsupported.
+The runner requires Linux `prlimit`, Node 26, and Lean 4.35.0. `config.mjs` defines the subset's feature allow-list: features outside that list are excluded, including private class elements, static blocks, generators, async/await, iterator helpers, Proxy, Reflect, BigInt, regular expressions, buffers and typed arrays, weak collections and references, promises, Intl, Temporal, and cross-realm/host facilities. Metadata flags `noStrict`, `raw`, `async`, and `CanBlockIsTrue`, and `$262.agent` tests are excluded. Public classes and fields, `super`, optional chaining, destructuring assignment, Symbol and the well-known symbols other than @@asyncIterator, Map, Set and the Set methods are selected. The report records the excluded feature names and counts. Unannotated unsupported syntax is rejected by the frontend; an unmodelled operation reached by the interpreter aborts as unsupported.
 
 For each selected positive or runtime-negative test, `assert.js`, `sta.js`, and the declared harness includes are concatenated with the unchanged test body. The frontend parses that source as an ES module, which is strict even without an explicit directive; the interpreter evaluates the module body without calling an export. Harness source is not rewritten or trimmed. Unsupported syntax in a harness include is therefore a frontend rejection of the assembled test.
 
@@ -28,3 +28,7 @@ Twelve persistent frontend workers process tests in parallel. Each test has a 20
 `report/summary.md` contains recursive counts for every test directory and the failure/exclusion list. `summary.json` also records settings, early-error audit counts, feature exclusions, and rejection/abort reasons. `failures.json` retains raw and readable outcomes for fidelity failures, module incompatibilities, resource limits, and missed early negatives. `results.ndjson` records every test, including skipped tests and individual rejection reasons; it is generated locally and ignored by git. Exit status is nonzero for fidelity failures, resource limits, or accepted early negatives.
 
 The root-cause analysis and executable minimal examples are in `report/triage.md` and `repros/`. Run `node reproduce.mjs` after building to compare the reproductions with Node and Lean.
+
+The [class frontend comparison](report/classes-frontend.md) records the baseline counts, expanded feature selection and fidelity/resource-limit analysis for the class, optional-chain and destructuring-assignment frontend.
+
+The [iterator comparison](report/iterators.md) records the counts and fidelity analysis after adding symbols, the iterator protocol, Map and Set.

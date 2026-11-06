@@ -1,5 +1,5 @@
 name = "js-semantics"
-defaultTargets = ["JS", "jsrun"]
+defaultTargets = ["JS", "jsrun", "jstypecheck"]
 
 [[lean_lib]]
 name = "JS"
@@ -7,6 +7,10 @@ name = "JS"
 [[lean_exe]]
 name = "jsrun"
 root = "JSRun"
+
+[[lean_exe]]
+name = "jstypecheck"
+root = "JSTypeCheck"
 
 [[lean_exe]]
 name = "numberHardware"

@@ -4,7 +4,6 @@ use crate::expr::{self, Base, Expr, Exprs, Info, Node};
 use crate::level::{LNode, Level, LevelStore, Levels};
 use crate::name::{Name, Names, Part};
 use num_bigint::BigUint;
-use rustc_hash::FxHashMap;
 use std::io::Write;
 use std::path::Path;
 
@@ -65,16 +64,85 @@ pub struct Store {
     pub names: Names,
     pub lv: LevelStore,
     pub ex: Exprs,
+    /// Reusable traversal caches.
+    pub pool: MapPool,
+}
+
+/// Traversal caches handed out to term traversals, so that each traversal neither allocates nor clears one.
+#[derive(Default)]
+pub struct MapPool {
+    free: Vec<Box<TCache>>,
+}
+
+impl MapPool {
+    pub fn take(&mut self) -> Box<TCache> {
+        let mut c = self.free.pop().unwrap_or_else(TCache::new);
+        c.begin();
+        c
+    }
+    pub fn give(&mut self, c: Box<TCache>) {
+        self.free.push(c);
+    }
+}
+
+const TCACHE_BITS: u32 = 14;
+
+/// A direct-mapped memo table from `(term, binder offset)` to term for one traversal. Entries of earlier traversals
+/// are told apart by a generation number; a colliding entry is overwritten, so a traversal may recompute a subterm.
+pub struct TCache {
+    slots: Box<[(u64, u32, u32)]>,
+    generation: u32,
+}
+
+impl TCache {
+    fn new() -> Box<TCache> {
+        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_BITS].into_boxed_slice(), generation: 0 })
+    }
+    fn begin(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.slots.fill((0, 0, 0));
+            self.generation = 1;
+        }
+    }
+    #[inline]
+    fn slot(key: u64) -> usize {
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - TCACHE_BITS)) as usize
+    }
+    #[inline]
+    pub fn get(&self, e: Expr, off: u32) -> Option<Expr> {
+        let key = (e.0 as u64) | (off as u64) << 32;
+        let (k, v, g) = self.slots[Self::slot(key)];
+        (g == self.generation && k == key).then_some(Expr(v))
+    }
+    #[inline]
+    pub fn put(&mut self, e: Expr, off: u32, r: Expr) {
+        let key = (e.0 as u64) | (off as u64) << 32;
+        self.slots[Self::slot(key)] = (key, r.0, self.generation);
+    }
 }
 
 pub struct Env {
     pub consts: Vec<Const>,
-    pub index: FxHashMap<Name, u32>,
+    /// The constant of each name id, `u32::MAX` for names without one.
+    index: Vec<u32>,
 }
 
 impl Env {
+    pub fn new(consts: Vec<Const>) -> Env {
+        let len = consts.iter().map(|c| c.name.0 as usize + 1).max().unwrap_or(0);
+        let mut index = vec![u32::MAX; len];
+        for (i, c) in consts.iter().enumerate() {
+            index[c.name.0 as usize] = i as u32;
+        }
+        Env { consts, index }
+    }
+    #[inline]
     pub fn get(&self, n: Name) -> Option<&Const> {
-        self.index.get(&n).map(|&i| &self.consts[i as usize])
+        match self.index.get(n.0 as usize) {
+            Some(&i) if i != u32::MAX => Some(&self.consts[i as usize]),
+            _ => None,
+        }
     }
 }
 
@@ -322,8 +390,7 @@ pub fn load(dir: &Path) -> (Store, Env) {
     let lit_strs = (0..ns).map(|_| std::str::from_utf8(r.bytes()).unwrap().into()).collect();
     let nc = r.u32();
     let mut consts = Vec::with_capacity(nc as usize);
-    let mut index = FxHashMap::default();
-    for i in 0..nc {
+    for _ in 0..nc {
         let name = Name(r.u32());
         let lparams = r.names();
         let ty = Expr(r.u32());
@@ -364,7 +431,6 @@ pub fn load(dir: &Path) -> (Store, Env) {
                 Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k }
             }
         };
-        index.insert(name, i);
         consts.push(Const { name, lparams, ty, kind, unsafe_ });
     }
     assert!(r.done());
@@ -372,5 +438,18 @@ pub fn load(dir: &Path) -> (Store, Env) {
     let info: &'static [Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
     let table: &'static [u32] = bytemuck::cast_slice(map(&dir.join("table.bin")));
     let ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs);
-    (Store { names, lv, ex }, Env { consts, index })
+    (Store { names, lv, ex, pool: MapPool::default() }, Env::new(consts))
+}
+
+/// Recompute the hashes of a snapshot's nodes and its index (after a change of `hash_node`).
+pub fn rehash(dir: &Path) -> std::io::Result<()> {
+    let nodes: &[Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
+    let old: &[Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
+    let info: Vec<Info> = nodes.iter().zip(old).map(|(n, i)| Info { hash: expr::hash_node(n), data: i.data }).collect();
+    let table = expr::build_table(&info);
+    std::fs::File::create(dir.join("info.bin.new"))?.write_all(bytemuck::cast_slice(&info))?;
+    std::fs::File::create(dir.join("table.bin.new"))?.write_all(bytemuck::cast_slice(&table))?;
+    std::fs::rename(dir.join("info.bin.new"), dir.join("info.bin"))?;
+    std::fs::rename(dir.join("table.bin.new"), dir.join("table.bin"))?;
+    Ok(())
 }

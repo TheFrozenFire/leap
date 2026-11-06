@@ -1,15 +1,18 @@
 export const roots = [
   'test/language',
   ...['Array', 'Object', 'String', 'Number', 'Math', 'JSON', 'Boolean', 'Error', 'Function',
-    'NativeErrors', 'parseInt', 'parseFloat', 'isNaN', 'isFinite'].map(name => `test/built-ins/${name}`),
+    'NativeErrors', 'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'Symbol', 'Map', 'Set', 'Iterator',
+    'ArrayIteratorPrototype', 'StringIteratorPrototype', 'MapIteratorPrototype',
+    'SetIteratorPrototype'].map(name => `test/built-ins/${name}`),
 ];
 
 // These features can occur in the subset; individual APIs can still abort as unsupported.
 export const features = new Set([
-  'arrow-function', 'coalesce-expression', 'computed-property-names', 'const',
-  'default-parameters', 'destructuring-binding', 'error-cause', 'exponentiation',
+  'arrow-function', 'class', 'class-fields-public', 'class-static-fields-public',
+  'coalesce-expression', 'computed-property-names', 'const',
+  'default-parameters', 'destructuring-assignment', 'destructuring-binding', 'error-cause', 'exponentiation',
   'for-of', 'hashbang', 'json-superset', 'let', 'numeric-separator-literal',
-  'object-rest', 'object-spread', 'optional-catch-binding', 'rest-parameters', 'template',
+  'object-rest', 'object-spread', 'optional-catch-binding', 'optional-chaining', 'rest-parameters', 'super', 'template',
   'array-find-from-last', 'array-grouping', 'Array.prototype.at', 'Array.prototype.flat',
   'Array.prototype.flatMap', 'Array.prototype.includes', 'Array.prototype.values',
   'change-array-by-copy', 'Error.isError', 'Math.sumPrecise',
@@ -18,6 +21,10 @@ export const features = new Set([
   'String.prototype.endsWith', 'String.prototype.includes', 'String.prototype.isWellFormed',
   'String.prototype.replaceAll', 'String.prototype.trimEnd', 'String.prototype.trimStart',
   'String.prototype.toWellFormed', 'u180e', 'well-formed-json-stringify',
+  'Symbol', 'Symbol.hasInstance', 'Symbol.isConcatSpreadable', 'Symbol.iterator', 'Symbol.match',
+  'Symbol.matchAll', 'Symbol.prototype.description', 'Symbol.replace', 'Symbol.search',
+  'Symbol.species', 'Symbol.split', 'Symbol.toPrimitive', 'Symbol.toStringTag',
+  'Symbol.unscopables', 'Map', 'Set', 'set-methods',
 ]);
 
 export const workers = 12;

@@ -266,17 +266,17 @@ impl Elab {
         }
         let mut user_univs = self.scope.univs.clone();
         user_univs.extend(decl_univs);
-        self.level_names = user_univs.clone();
+        self.level_names = user_univs;
 
         let undo = self.apply_scope_attrs();
-        let r = self.elab_decl_core(kind, &sig, &val, vars, &user_univs);
+        let r = self.elab_decl_core(kind, &sig, &val, vars);
         for (n, r) in undo {
             self.m.info.red.insert(n, r);
         }
         r
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, vars: &[Var], user_univs: &[Name]) -> R<Elaborated> {
+    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, vars: &[Var]) -> R<Elaborated> {
         // Section variables.
         let mut var_fvars: Vec<Expr> = Vec::new();
         for v in vars {
@@ -311,8 +311,10 @@ impl Elab {
         };
         let thm_like = kind == DeclKind::Theorem || is_prop;
         if thm_like {
-            header = self.level_mvar_to_param(header);
+            header = self.level_mvar_to_param(header, true);
         }
+        // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
+        let user_univs = self.level_names.clone();
         // Section variables of the declaration.
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         let used_for_thm = if kind == DeclKind::Theorem { Some(self.header_sec_vars(&var_ids, header, vars)?) } else { None };
@@ -340,8 +342,8 @@ impl Elab {
         let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
         let fty = self.m.mk_binding(false, &used_ordered, header, false)?;
         let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
-        let fty = self.level_mvar_to_param(fty);
-        let fval = self.level_mvar_to_param(fval);
+        let fty = self.level_mvar_to_param(fty, false);
+        let fval = self.level_mvar_to_param(fval, false);
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
         if self.m.st.ex.has_any_mvar(fty) || self.m.st.ex.has_any_mvar(fval) {
@@ -351,7 +353,7 @@ impl Elab {
         if self.m.st.has_fvar(fty) || self.m.st.has_fvar(fval) {
             return err("elaborated term mentions a free variable");
         }
-        let lparams = self.sort_level_params(user_univs, &[fty, fval]);
+        let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
         Ok(Elaborated { lparams, ty: fty, value: fval, kind })
     }
 
@@ -473,6 +475,9 @@ impl Elab {
         });
         out.extend(rest);
         out
+    }
+    pub fn collect_lparams_pub(&self, e: Expr, out: &mut Vec<Name>) {
+        self.collect_lparams(e, out, &mut rustc_hash::FxHashSet::default());
     }
     fn collect_lparams(&self, e: Expr, out: &mut Vec<Name>, seen: &mut rustc_hash::FxHashSet<Expr>) {
         if !self.m.st.ex.has_lparam(e) || !seen.insert(e) {

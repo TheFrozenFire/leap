@@ -26,7 +26,6 @@ pub enum OpenDecl {
 pub struct Scope {
     pub ns: Name,
     pub opens: Vec<OpenDecl>,
-    pub vars: Vec<Syntax>,
     pub univs: Vec<Name>,
     pub includes: Vec<Name>,
     pub omits: Vec<Name>,
@@ -51,6 +50,13 @@ pub enum Postpone {
     Partial,
 }
 
+/// `useImplicitLambda`'s outcome, with the elaborated lambda when it applied.
+enum ImplicitLambda {
+    No,
+    Done(Expr),
+    Postpone,
+}
+
 pub struct Elab {
     pub m: Meta,
     pub k: Kinds,
@@ -58,7 +64,10 @@ pub struct Elab {
     pub pending: Vec<u32>,
     pub synth: FxHashMap<u32, SynthKind>,
     /// Universe names usable in the declaration, in order.
+    /// Universe names of the declaration, oldest first (Lean keeps them newest first).
     pub level_names: Vec<Name>,
+    /// Parameters made from level metavariables of the final declaration.
+    pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
     pub may_postpone: bool,
     pub module: Name,
@@ -68,9 +77,10 @@ pub struct Elab {
     pub depth: usize,
     /// Metavariables named by `let_mvar%`.
     pub named_mvars: Vec<(Name, Expr)>,
+    /// Terms embedded in syntax by `leap.exprStx` nodes.
+    pub expr_stx: Vec<Expr>,
 }
 
-pub type Res<T> = R<T>;
 
 impl Elab {
     pub fn new(mut m: Meta) -> Elab {
@@ -82,6 +92,7 @@ impl Elab {
             pending: Vec::new(),
             synth: FxHashMap::default(),
             level_names: Vec::new(),
+            extra_level_names: Vec::new(),
             next_param_idx: 1,
             may_postpone: true,
             module: Name::ANON,
@@ -89,6 +100,7 @@ impl Elab {
             trace: std::env::var_os("LEAP_TRACE").is_some(),
             depth: 0,
             named_mvars: Vec::new(),
+            expr_stx: Vec::new(),
         }
     }
 
@@ -97,10 +109,19 @@ impl Elab {
         self.pending.clear();
         self.synth.clear();
         self.level_names.clear();
+        self.extra_level_names.clear();
         self.next_param_idx = 1;
         self.may_postpone = true;
         self.errors.clear();
         self.named_mvars.clear();
+        self.expr_stx.clear();
+    }
+
+    /// Syntax standing for an elaborated term.
+    pub fn expr_syntax(&mut self, e: Expr) -> Syntax {
+        let i = self.expr_stx.len();
+        self.expr_stx.push(e);
+        Syntax::node(self.k.expr_stx, vec![Syntax::atom(&i.to_string())])
     }
 
     pub fn n(&mut self, s: &str) -> Name {
@@ -134,6 +155,19 @@ impl Elab {
             E::MVar(i) => i,
             _ => panic!("not a metavariable"),
         }
+    }
+
+    /// Assign a synthetic opaque metavariable, unless `v` mentions it.
+    fn assign_checked(&mut self, id: u32, v: Expr) -> bool {
+        if self.m.is_assigned(id) {
+            return true;
+        }
+        let v = self.m.instantiate_mvars(v);
+        if self.m.collect_mvars(v).contains(&id) {
+            return false;
+        }
+        self.m.assign(id, v);
+        true
     }
 
     /// `synthesizeInstMVarCore`: true if solved, false to retry later.
@@ -219,15 +253,10 @@ impl Elab {
                 let r = (|| {
                     let et = self.m.infer(e)?;
                     if self.m.with_transparency(T::Default, |m| m.is_def_eq(et, expected))? {
-                        let mv = self.m.st.mvar(id);
-                        self.m.is_def_eq(mv, e)?;
-                        return Ok(true);
+                        return Ok(self.assign_checked(id, e));
                     }
                     match self.coerce(e, expected)? {
-                        Some(c) => {
-                            let mv = self.m.st.mvar(id);
-                            Ok(self.m.is_def_eq(mv, c)?)
-                        }
+                        Some(c) => Ok(self.assign_checked(id, c)),
                         None => Ok(false),
                     }
                 })();
@@ -246,14 +275,8 @@ impl Elab {
                 let r = (|| {
                     let v = self.elab_term(&stx, Some(expected), false, true)?;
                     let v = self.ensure_has_type(Some(expected), v)?;
-                    let mv = self.m.st.mvar(id);
                     let v = self.m.instantiate_mvars(v);
-                    if self.m.is_assigned(id) {
-                        let old = self.m.instantiate_mvars(mv);
-                        return Ok(self.m.is_def_eq(old, v)?);
-                    }
-                    self.m.assign(id, v);
-                    Ok(true)
+                    Ok(self.assign_checked(id, v))
                 })();
                 self.m.lctx = saved_lctx;
                 match r {
@@ -395,14 +418,6 @@ impl Elab {
         Ok(())
     }
 
-    /// Synthesize what can be synthesized without default instances.
-    pub fn synthesize_no_postpone(&mut self) -> R<()> {
-        self.synthesize(Postpone::No)
-    }
-    pub fn synthesize_using_default_loop(&mut self) -> R<()> {
-        self.synthesize(Postpone::Partial)
-    }
-
     // Elaboration entry points.
 
     /// Postpone if `e` (instantiated) is a metavariable.
@@ -469,11 +484,15 @@ impl Elab {
         if !self.m.tick() {
             return err("elaboration: out of fuel");
         }
-        if implicit_lambda
-            && let Some(et) = expected
-            && let Some(r) = self.try_implicit_lambda(stx, et)?
-        {
-            return Ok(r);
+        if implicit_lambda && let Some(et) = expected {
+            match self.try_implicit_lambda(stx, et)? {
+                ImplicitLambda::Done(r) => return Ok(r),
+                // A local variable whose type is still a metavariable: wait for its type.
+                ImplicitLambda::Postpone if self.may_postpone => {
+                    return if catch_postpone { self.postpone_elab(stx, expected) } else { Err(Ex::Postpone) };
+                }
+                _ => {}
+            }
         }
         let s = self.m.save();
         if self.trace {
@@ -512,7 +531,7 @@ impl Elab {
             Some(t) => t,
             None => self.m.new_type_mvar(),
         };
-        let mv = self.m.new_mvar(ty, MKind::Synthetic);
+        let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
         self.register(id, SynthKind::Postponed { stx: stx.clone(), lctx: self.m.lctx });
         Ok(mv)
@@ -542,15 +561,26 @@ impl Elab {
         false
     }
 
-    fn try_implicit_lambda(&mut self, stx: &Syntax, expected: Expr) -> R<Option<Expr>> {
+    fn try_implicit_lambda(&mut self, stx: &Syntax, expected: Expr) -> R<ImplicitLambda> {
         if self.blocks_implicit_lambda(stx) {
-            return Ok(None);
+            return Ok(ImplicitLambda::No);
         }
         let et = self.m.instantiate_mvars(expected);
         let et = self.m.whnf_r(et);
-        let E::Pi(_, bi, _, _) = self.m.st.get(et) else { return Ok(None) };
-        if bi == BI::Default {
-            return Ok(None);
+        let E::Pi(_, bi, _, _) = self.m.st.get(et) else { return Ok(ImplicitLambda::No) };
+        if bi != BI::Implicit && bi != BI::Inst {
+            return Ok(ImplicitLambda::No);
+        }
+        if let Some(n) = stx.ident_name()
+            && let Some((x, projs)) = self.resolve_local(n)
+            && projs.is_empty()
+        {
+            let t = self.m.infer(x)?;
+            let t = self.m.instantiate_mvars(t);
+            let t = self.m.whnf_r(t);
+            if matches!(self.m.st.get(self.m.st.app_fn(t)), E::MVar(_)) {
+                return Ok(ImplicitLambda::Postpone);
+            }
         }
         let saved = self.m.lctx;
         let r = (|| {
@@ -573,7 +603,7 @@ impl Elab {
             self.m.mk_lambda(&xs, body)
         })();
         self.m.lctx = saved;
-        r.map(Some)
+        r.map(ImplicitLambda::Done)
     }
 
     // Types and coercions.
@@ -583,6 +613,11 @@ impl Elab {
         let et = self.m.infer(e)?;
         if self.m.is_def_eq(et, expected)? {
             return Ok(e);
+        }
+        if self.trace {
+            let a = self.m.instantiate_mvars(et);
+            let b = self.m.instantiate_mvars(expected);
+            eprintln!("{:w$}ensure_has_type: {} =?= {} failed", "", self.show(a), self.show(b), w = self.depth * 2);
         }
         self.mk_coe(expected, e)
     }
@@ -598,7 +633,7 @@ impl Elab {
             }
             Err(Ex::Stuck) => {
                 // Delay the coercion until the types are known.
-                let mv = self.m.new_mvar(expected, MKind::Synthetic);
+                let mv = self.m.new_mvar(expected, MKind::SyntheticOpaque);
                 let id = self.mvar_id(mv);
                 self.register(id, SynthKind::Coe { e, expected });
                 Ok(mv)
@@ -749,33 +784,57 @@ impl Elab {
         err(format!("unsupported level syntax {}", self.m.st.names.display(k)))
     }
 
-    /// A fresh universe parameter `u_i` (as `Type*` makes).
-    pub fn fresh_level_param(&mut self) -> Level {
+    /// A fresh universe parameter `prefix_i`, the first unused (Mathlib's
+    /// `mkFreshLevelParam`), placed in `level_names` (oldest first) at `at`,
+    /// or as the newest.
+    pub fn fresh_level_param_named(&mut self, prefix: &str, at: Option<usize>) -> Level {
+        let mut i = 1;
         loop {
-            let s = format!("u_{}", self.next_param_idx);
-            self.next_param_idx += 1;
-            let n = self.m.st.names.of(&s);
+            let n = self.m.st.names.of(&format!("{prefix}_{i}"));
             if !self.level_names.contains(&n) {
-                self.level_names.push(n);
+                match at {
+                    Some(k) => self.level_names.insert(k, n),
+                    None => self.level_names.push(n),
+                }
                 return self.m.st.lv.param(n);
             }
+            i += 1;
         }
     }
+    pub fn fresh_level_param(&mut self) -> Level {
+        self.fresh_level_param_named("u", None)
+    }
 
-    /// Replace level metavariables in `e` by fresh parameters (`levelMVarToParam`).
-    pub fn level_mvar_to_param(&mut self, e: Expr) -> Expr {
+    /// Replace level metavariables in `e` by fresh parameters `u_i`
+    /// (`levelMVarToParam`); with `record`, they join `level_names`.
+    pub fn level_mvar_to_param(&mut self, e: Expr, record: bool) -> Expr {
         let e = self.m.instantiate_mvars(e);
         if !self.m.st.ex.has_lmvar(e) {
             return e;
         }
         let mut seen: Vec<u32> = Vec::new();
         self.collect_level_mvars(e, &mut seen, &mut rustc_hash::FxHashSet::default());
+        let mut taken: Vec<Name> = Vec::new();
         for lm in seen {
             if self.m.lassignment(lm).is_some() || !self.m.is_lassignable(lm) {
                 continue;
             }
-            let p = self.fresh_level_param();
+            let mut i = 1;
+            let n = loop {
+                let n = self.m.st.names.of(&format!("u_{i}"));
+                if !self.level_names.contains(&n) && !taken.contains(&n) {
+                    break n;
+                }
+                i += 1;
+            };
+            taken.push(n);
+            let p = self.m.st.lv.param(n);
             self.m.lassign_set(lm, p);
+        }
+        if record {
+            self.level_names.extend(taken);
+        } else {
+            self.extra_level_names.extend(taken);
         }
         self.m.instantiate_mvars(e)
     }
@@ -783,7 +842,7 @@ impl Elab {
         if !self.m.st.ex.has_lmvar(e) || !seen.insert(e) {
             return;
         }
-        let mut lv = |me: &mut Self, l: Level, out: &mut Vec<u32>| {
+        let lv = |me: &mut Self, l: Level, out: &mut Vec<u32>| {
             let l = me.m.instantiate_level(l);
             me.level_mvars_of(l, out);
         };

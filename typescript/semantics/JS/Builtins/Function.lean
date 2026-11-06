@@ -37,13 +37,18 @@ def toString (_ : CallFn) (this : Value) (_ : List Value) : M Value := do
 def constructor (_ : CallFn) (_ : Value) (_ : List Value) : M Value :=
   unsupported "dynamic Function source text"
 
+/-- Function.prototype[@@hasInstance] (§20.2.3.6). -/
+def hasInstance (call : CallFn) (this : Value) (args : List Value) : M Value := do
+  pure (.bool (← ordinaryHasInstance call this (arg args 0)))
+
 def builtins : List Builtin :=
   [{ name := "Function", call := constructor,
      construct := some fun call args _ => constructor call .undefined args },{ name := "Function.prototype", call := prototype },
    { name := "Function.prototype.call", call },
    { name := "Function.prototype.apply", call := apply },
    { name := "Function.prototype.bind", call := bind },
-   { name := "Function.prototype.toString", call := toString }]
+   { name := "Function.prototype.toString", call := toString },
+   { name := "Function.prototype[@@hasInstance]", call := hasInstance }]
 
 /-- Installs Function.prototype methods (§20.2.3). -/
 def install (global : EnvLoc) : M Unit := do
@@ -53,10 +58,12 @@ def install (global : EnvLoc) : M Unit := do
   defineBuiltinProperty proto "length" (.number (.ofNat 0))
   defineBuiltinProperty proto "name" (.string (ofString ""))
   for key in ["length", "name"] do
-    let _ ← defineOwnProperty proto (ofString key) { writable := some false }
+    let _ ← defineInProps proto (← getObj proto) (ofString key) { writable := some false }
   defineMethod proto "call" "Function.prototype.call" 1
   defineMethod proto "apply" "Function.prototype.apply" 2
   defineMethod proto "bind" "Function.prototype.bind" 1
   defineMethod proto "toString" "Function.prototype.toString" 0
+  defineOwnBuiltin proto (.ofWellKnown .hasInstance)
+    (.data (← makeSymbolMethod "Function.prototype[@@hasInstance]" .hasInstance 1) false false false)
 
 end JS.Builtins.Function

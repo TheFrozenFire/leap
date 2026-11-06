@@ -16,7 +16,7 @@ open JSString (ofString)
 
 def lengthKey : JSString := ofString "length"
 
-/-- SameValue (§7.2.10). -/
+/-- SameValue (§7.2.9). -/
 def Value.sameValue : Value → Value → Bool
   | .number x, .number y => Number.sameValue x y
   | x, y => x == y
@@ -26,17 +26,12 @@ def JSString.ofCodeUnit (c : UInt16) : JSString := ⟨[c]⟩
 
 /-- [[GetOwnProperty]] (§10.1.5.1, §10.4.2, §10.4.3.1). The array-index properties of an array
 are its elements; those of a string wrapper are its code units. -/
-def Obj.ownProperty? (o : Obj) (k : JSString) : Option Property :=
+def Obj.ownProperty? (o : Obj) (k : PropertyKey) : Option Property :=
   match o.kind with
-  | .array elems =>
-    match k.isArrayIndex? with
-    | some i => match elems[i]? with
-      | some (some v) => some (.data v)
-      | _ => none
-    | none =>
-      if k = lengthKey then
-        some (.data (.number (.ofNat elems.size)) (enumerable := false) (configurable := false))
-      else o.props.lookup k
+  | .array length writable =>
+    if k = lengthKey then
+      some (.data (.number (.ofNat length)) writable false false)
+    else o.props.lookup k
   | .stringWrapper s =>
     match k.isArrayIndex?.bind s.codeUnitAt? with
     | some c => some (.data (.string (.ofCodeUnit c)) (writable := false) (configurable := false))
@@ -46,22 +41,22 @@ def Obj.ownProperty? (o : Obj) (k : JSString) : Option Property :=
       else o.props.lookup k
   | _ => o.props.lookup k
 
-def getOwnProperty? (l : Loc) (k : JSString) : M (Option Property) := do
+def getOwnProperty? (l : Loc) (k : PropertyKey) : M (Option Property) := do
   let o ← getObj l
+  if o.unmodelled.contains k then unsupported s!"the built-in property {k.describe}"
   pure (o.ownProperty? k)
 
 /-- Finds a property along the prototype chain from `l`, as [[Get]], [[Set]] and [[HasProperty]]
-of the objects in the subset do (§10.1.7.1, §10.1.8.1, §10.1.9.1). Chains in the subset are
-acyclic, as [[SetPrototypeOf]] is not in it; a chain longer than the store is reported as
+of the objects in the subset do (§10.1.7.1, §10.1.8.1, §10.1.9.1). OrdinarySetPrototypeOf preserves acyclicity; a chain longer than the store is reported as
 unsupported. -/
-def findProperty? (l : Loc) (k : JSString) : M (Option Property) := do
+def findProperty? (l : Loc) (k : PropertyKey) : M (Option Property) := do
   let mut cur := l
   for _ in [0:(← get).objs.size + 1] do
     let o ← getObj cur
     match o.ownProperty? k with
     | some p => return some p
     | none =>
-      if o.unmodelled.contains k then unsupported s!"the built-in property {k.toString}"
+      if o.unmodelled.contains k then unsupported s!"the built-in property {k.describe}"
       match o.proto with
       | some p => cur := p
       | none => return none
@@ -77,11 +72,11 @@ def propertyValue (call : CallFn) (p : Option Property) (receiver : Value) : M V
     if getter matches .undefined then pure .undefined else call getter receiver []
 
 /-- [[Get]] (OrdinaryGet, §10.1.8.1). -/
-def objGet (call : CallFn) (l : Loc) (k : JSString) (receiver : Value) : M Value := do
+def objGet (call : CallFn) (l : Loc) (k : PropertyKey) (receiver : Value) : M Value := do
   propertyValue call (← findProperty? l k) receiver
 
 /-- Get (§7.3.2). -/
-def getProp (call : CallFn) (l : Loc) (k : JSString) : M Value :=
+def getProp (call : CallFn) (l : Loc) (k : PropertyKey) : M Value :=
   objGet call l k (.object l)
 
 /-- The native error constructors' prototypes. -/
@@ -93,15 +88,19 @@ def errorPrototype (kind : ErrorKind) : M Loc := do
     | .reference => i.referenceErrorPrototype
     | .syntax => i.syntaxErrorPrototype
 
-/-- Throws a new native error of the given kind. The specification leaves the message
+/-- A new native error of the given kind. The specification leaves the message
 implementation-defined, so the error's own `message` is unmodelled, as is the own `stack`
 property V8 gives error objects; `msg` describes the error for readers of the semantics. -/
-def throwError (kind : ErrorKind) (msg : String) : M α := do
+def newError (kind : ErrorKind) (msg : String) : M Value := do
   let _ := msg
   let proto ← errorPrototype kind
   let l ← allocObj { kind := .error, proto := some proto,
                      unmodelled := [ofString "message", ofString "stack"] }
-  throw (.throw (.object l))
+  pure (.object l)
+
+/-- Throws a new native error of the given kind (`newError`). -/
+def throwError (kind : ErrorKind) (msg : String) : M α := do
+  throw (.throw (← newError kind msg))
 
 /-- A Property Descriptor (§6.2.6): the attributes it has fields for. -/
 structure Descriptor where
@@ -160,7 +159,7 @@ def validateAndApply (extensible : Bool) (d : Descriptor) : Option Property → 
         if !w then
           if d.writable == some true then return none
           if let some v' := d.value then
-            return if Value.sameValue v' v then some current else none
+            if !Value.sameValue v' v then return none
     -- Step 6.
     match current with
     | .data v w e c =>
@@ -176,47 +175,104 @@ def validateAndApply (extensible : Bool) (d : Descriptor) : Option Property → 
       else
         some (.accessor (d.get.getD g) (d.set.getD s) (d.enumerable.getD e) (d.configurable.getD c))
 
-/-- The new elements of an array whose element `i` is set to `v`, holes filling any gap. -/
-def setElem (elems : Array (Option Value)) (i : Nat) (v : Value) : Array (Option Value) :=
-  if i < elems.size then elems.set! i (some v)
-  else (elems ++ Array.replicate (i - elems.size) none).push (some v)
+/-- IsCallable (§7.2.3). -/
+def isCallable : Value → M Bool
+  | .object l => do
+    match (← getObj l).kind with
+    | .closure _ | .builtin _ => pure true
+    | _ => pure false
+  | _ => pure false
 
-/-- Whether a property is a writable, enumerable, configurable data property, the only kind of
-array element the subset represents. -/
-def Property.isDefaultData : Property → Bool
-  | .data _ true true true => true
-  | _ => false
+/-- The preferred type of ToPrimitive (§7.1.1); `default` stands for an absent preferred type. -/
+inductive Hint where
+  | string | number | default
+  deriving DecidableEq
 
-/-- ArraySetLength (§10.4.2.4), for a Number value. The `length` of an array in the subset stays
-writable; making it non-writable is reported as unsupported. -/
-def arraySetLength (l : Loc) (o : Obj) (elems : Array (Option Value)) (d : Descriptor) : M Bool := do
-  let current : Property := .data (.number (.ofNat elems.size)) (enumerable := false) (configurable := false)
-  let keepsWritable (p : Property) : M Unit := do
-    unless p matches .data _ true _ _ do unsupported "a non-writable array length"
-  match d.value with
-  | none =>
-    -- Step 1.
-    match validateAndApply o.extensible d (some current) with
-    | some p => keepsWritable p; pure true
-    | none => pure false
-  | some v =>
-    let .number n := v | unsupported "setting an array's length to a non-Number"
-    -- Steps 3 to 5.
-    let newLen := Number.toUint32Nat n
-    if !Number.equal (.ofNat newLen) n then throwError .range "Invalid array length"
-    -- Steps 6 to 19; the elements of an array in the subset are configurable, so deleting them
-    -- succeeds.
-    match validateAndApply o.extensible { d with value := some (.number (.ofNat newLen)) } (some current) with
-    | none => pure false
-    | some p =>
-      keepsWritable p
-      let elems := if newLen ≤ elems.size then elems.extract 0 newLen
-        else elems ++ Array.replicate (newLen - elems.size) none
-      setObj l { o with kind := .array elems }
-      pure true
+def isPrimitive : Value → Bool
+  | .object _ => false
+  | _ => true
+
+/-- OrdinaryToPrimitive (§7.1.1.1), where `default` is not a hint. -/
+def ordinaryToPrimitive (call : CallFn) (l : Loc) (hint : Hint) : M Value := do
+  let names := if hint = .string then ["toString", "valueOf"] else ["valueOf", "toString"]
+  for name in names do
+    let method ← getProp call l (ofString name)
+    if ← isCallable method then
+      let result ← call method (.object l) []
+      if isPrimitive result then return result
+  throwError .type "Cannot convert object to primitive value"
+
+/-- ToPrimitive (§7.1.1), with GetMethod (§7.3.10) of @@toPrimitive on the object. -/
+def toPrimitive (call : CallFn) (v : Value) (hint : Hint) : M Value := do
+  match v with
+  | .object l =>
+    let exoticToPrim ← getProp call l (.ofWellKnown .toPrimitive)
+    unless exoticToPrim matches .undefined | .null do
+      unless ← isCallable exoticToPrim do throwError .type "Symbol.toPrimitive is not a function"
+      let hintName := match hint with
+        | .default => "default" | .string => "string" | .number => "number"
+      let result ← call exoticToPrim v [.string (ofString hintName)]
+      if isPrimitive result then return result
+      throwError .type "Cannot convert object to primitive value"
+    ordinaryToPrimitive call l (if hint = .default then .number else hint)
+  | _ => pure v
+
+/-- ToNumber (§7.1.4). -/
+def toNumber (call : CallFn) (v : Value) : M Number := do
+  match v with
+  | .undefined => pure .nan
+  | .null => pure .posZero
+  | .bool b => pure (if b then .ofNat 1 else .posZero)
+  | .number n => pure n
+  | .string s => pure (Number.stringToNumber s)
+  | .symbol _ => throwError .type "Cannot convert a Symbol value to a number"
+  | .object _ =>
+    let p ← toPrimitive call v .number
+    match p with
+    | .object _ => throwError .type "Cannot convert object to primitive value"
+    | .undefined => pure .nan
+    | .null => pure .posZero
+    | .bool b => pure (if b then .ofNat 1 else .posZero)
+    | .number n => pure n
+    | .string s => pure (Number.stringToNumber s)
+    | .symbol _ => throwError .type "Cannot convert a Symbol value to a number"
+
+/-- ArraySetLength (§10.4.2.4). Conversion precedes reading the old length; truncation
+removes indices in descending order and restores length after a non-configurable element. -/
+def arraySetLength (call : CallFn) (l : Loc) (d : Descriptor) : M Bool := do
+  let mut d := d
+  if let some v := d.value then
+    let newLen := Number.toUint32Nat (← toNumber call v)
+    let numberLen ← toNumber call v
+    unless Number.equal (.ofNat newLen) numberLen do throwError .range "Invalid array length"
+    d := { d with value := some (.number (.ofNat newLen)) }
+  let o ← getObj l
+  let .array oldLen writable := o.kind | unsupported "ArraySetLength on a non-array"
+  let current : Property := .data (.number (.ofNat oldLen)) writable false false
+  let some (.data value newWritable _ _) := validateAndApply o.extensible d (some current)
+    | return false
+  let .number n := value | unsupported "a non-numeric array length descriptor"
+  let newLen := Number.toUint32Nat n
+  if newLen ≥ oldLen then
+    setObj l { o with kind := .array newLen newWritable }
+    return true
+  if !writable then return false
+  -- Steps 12 to 19: defer making length non-writable until deletion finishes.
+  setObj l { o with kind := .array newLen true }
+  let keys := (o.props.filterMap fun (k, _) => k.isArrayIndex?).mergeSort (· ≥ ·)
+  for index in keys do
+    if index ≥ newLen then
+      let obj ← getObj l
+      let key := PropertyKey.ofNat index
+      if (obj.props.lookup key).any (! ·.configurable) then
+        setObj l { obj with kind := .array (index + 1) newWritable }
+        return false
+      setObj l { obj with props := obj.props.filter (·.1 != key) }
+  modifyObj l fun obj => { obj with kind := .array newLen newWritable }
+  pure true
 
 /-- OrdinaryDefineOwnProperty (§10.1.6.1) on an object's own property list. -/
-def defineInProps (l : Loc) (o : Obj) (k : JSString) (d : Descriptor) : M Bool := do
+def defineInProps (l : Loc) (o : Obj) (k : PropertyKey) (d : Descriptor) : M Bool := do
   let current := o.props.lookup k
   match validateAndApply o.extensible d current with
   | none => pure false
@@ -227,24 +283,20 @@ def defineInProps (l : Loc) (o : Obj) (k : JSString) (d : Descriptor) : M Bool :
     setObj l { o with props }
     pure true
 
-/-- [[DefineOwnProperty]] (§10.1.6, §10.4.2.1, §10.4.3.2). An array element must remain an
-ordinary writable, enumerable, configurable data property; other definitions there are reported
-as unsupported. -/
-def defineOwnProperty (l : Loc) (k : JSString) (d : Descriptor) : M Bool := do
+/-- [[DefineOwnProperty]] (§10.1.6, §10.4.2.1, §10.4.3.2). -/
+def defineOwnProperty (call : CallFn) (l : Loc) (k : PropertyKey) (d : Descriptor) : M Bool := do
   let o ← getObj l
+  if o.unmodelled.contains k then unsupported "defining an unmodelled own property"
   match o.kind with
-  | .array elems =>
-    if k = lengthKey then return ← arraySetLength l o elems d
+  | .array length writable =>
+    if k = lengthKey then return ← arraySetLength call l d
     match k.isArrayIndex? with
-    | some i =>
-      -- The `length` of an array in the subset is writable (step 2.g).
-      match validateAndApply o.extensible d (o.ownProperty? k) with
-      | none => pure false
-      | some p =>
-        let .data v true true true := p
-          | unsupported "a non-default attribute on an array element"
-        setObj l { o with kind := .array (setElem elems i v) }
-        pure true
+    | some index =>
+      if index ≥ length && !writable then return false
+      unless ← defineInProps l o k d do return false
+      if index ≥ length then
+        modifyObj l fun obj => { obj with kind := .array (index + 1) writable }
+      pure true
     | none => defineInProps l o k d
   | .stringWrapper _ =>
     match o.ownProperty? k, o.props.lookup k with
@@ -253,20 +305,20 @@ def defineOwnProperty (l : Loc) (k : JSString) (d : Descriptor) : M Bool := do
   | _ => defineInProps l o k d
 
 /-- DefinePropertyOrThrow (§7.3.8). -/
-def definePropertyOrThrow (l : Loc) (k : JSString) (d : Descriptor) : M Unit := do
-  unless ← defineOwnProperty l k d do throwError .type "Cannot redefine property"
+def definePropertyOrThrow (call : CallFn) (l : Loc) (k : PropertyKey) (d : Descriptor) : M Unit := do
+  unless ← defineOwnProperty call l k d do throwError .type "Cannot redefine property"
 
 /-- CreateDataProperty (§7.3.5). -/
-def createDataProperty (l : Loc) (k : JSString) (v : Value) : M Bool :=
-  defineOwnProperty l k (.ofValue v)
+def createDataProperty (call : CallFn) (l : Loc) (k : PropertyKey) (v : Value) : M Bool :=
+  defineOwnProperty call l k (.ofValue v)
 
-/-- CreateDataPropertyOrThrow (§7.3.7). -/
-def createDataPropertyOrThrow (l : Loc) (k : JSString) (v : Value) : M Unit := do
-  unless ← createDataProperty l k v do throwError .type "Cannot define property"
+/-- CreateDataPropertyOrThrow (§7.3.6). -/
+def createDataPropertyOrThrow (call : CallFn) (l : Loc) (k : PropertyKey) (v : Value) : M Unit := do
+  unless ← createDataProperty call l k v do throwError .type "Cannot define property"
 
 /-- OrdinarySetWithOwnDescriptor (§10.1.9.2), with the property that [[Set]] found along the
 prototype chain (step 1: `none` when there is none). -/
-def setWithOwnDescriptor (call : CallFn) (k : JSString) (v : Value) (receiver : Value)
+def setWithOwnDescriptor (call : CallFn) (k : PropertyKey) (v : Value) (receiver : Value)
     (ownDesc : Option Property) : M Bool := do
   match ownDesc.getD (.data .undefined) with
   | .data _ writable _ _ =>
@@ -276,8 +328,8 @@ def setWithOwnDescriptor (call : CallFn) (k : JSString) (v : Value) (receiver : 
     match ← getOwnProperty? r k with
     | some (.accessor ..) => pure false
     | some (.data _ false _ _) => pure false
-    | some _ => defineOwnProperty r k { value := some v }
-    | none => createDataProperty r k v
+    | some _ => defineOwnProperty call r k { value := some v }
+    | none => createDataProperty call r k v
   | .accessor _ setter _ _ =>
     -- Steps 3 to 7.
     if setter matches .undefined then return false
@@ -285,27 +337,35 @@ def setWithOwnDescriptor (call : CallFn) (k : JSString) (v : Value) (receiver : 
     pure true
 
 /-- [[Set]] (OrdinarySet, §10.1.9.1): whether the assignment succeeded. -/
-def objSet (call : CallFn) (l : Loc) (k : JSString) (v : Value) (receiver : Value) : M Bool := do
+def objSet (call : CallFn) (l : Loc) (k : PropertyKey) (v : Value) (receiver : Value) : M Bool := do
   setWithOwnDescriptor call k v receiver (← findProperty? l k)
 
-/-- Whether a property key is an array index (§6.1.7), for ordering keys. -/
-def isIndexKey (k : JSString) : Bool := k.isArrayIndex?.isSome
-
-/-- [[OwnPropertyKeys]] (§10.1.11.1, §10.4.2, §10.4.3.3): array indices in ascending order,
-then the other keys in creation order. -/
-def ownPropertyKeys (l : Loc) : M (List JSString) := do
+/-- [[OwnPropertyKeys]] (OrdinaryOwnPropertyKeys, §10.1.11.1, and §10.4.2, §10.4.3.3): array
+indices in ascending order, then the other String keys and then the Symbol keys, each in
+creation order. Unmodelled own properties are left out; they are non-enumerable. -/
+def enumerationKeys (l : Loc) : M (List PropertyKey) := do
   let o ← getObj l
-  let indexed := o.props.filter (isIndexKey ·.1)
-  let sortedIndexed := (indexed.map (·.1)).mergeSort fun a b =>
-    a.isArrayIndex?.getD 0 ≤ b.isArrayIndex?.getD 0
-  let others := (o.props.filter (!isIndexKey ·.1)).map (·.1)
-  match o.kind with
-  | .array elems =>
-    let present := (List.range elems.size).filter fun i => (elems[i]?.join).isSome
-    pure (present.map JSString.ofNat ++ [lengthKey] ++ others)
-  | .stringWrapper s =>
-    pure ((List.range s.length).map JSString.ofNat ++ sortedIndexed ++ [lengthKey] ++ others)
-  | _ => pure (sortedIndexed ++ others)
+  let keys := o.props.map (·.1)
+  let indices := (keys.filterMap (·.isArrayIndex?)).mergeSort (· ≤ ·)
+  let strings := keys.filter fun k => k matches .string _ && k.isArrayIndex?.isNone
+  let symbols := keys.filter (· matches .symbol _)
+  let indexed := match o.kind with
+    | .stringWrapper s => List.range s.length ++ indices
+    | _ => indices
+  let length : List PropertyKey := match o.kind with
+    | .array .. | .stringWrapper _ => [lengthKey]
+    | _ => []
+  pure (indexed.map PropertyKey.ofNat ++ length ++ strings ++ symbols)
+
+/-- [[OwnPropertyKeys]] (§10.1.11.1). Algorithms that inspect non-enumerable keys require all
+own keys to be modelled. -/
+def ownPropertyKeys (l : Loc) : M (List PropertyKey) := do
+  unless (← getObj l).unmodelled.isEmpty do unsupported "unmodelled own property keys"
+  enumerationKeys l
+
+/-- The String keys among property keys, in order. -/
+def stringKeys (keys : List PropertyKey) : List JSString :=
+  keys.filterMap fun | .string s => some s | .symbol _ => none
 
 /-- GetPrototypeFromConstructor (§10.1.14): the constructor's `prototype` if it is an object,
 else the intrinsic default prototype. -/
@@ -324,6 +384,34 @@ def allocOrdinary : M Loc := do
 
 /-- CreateArrayFromList (§7.3.17). -/
 def allocArray (vals : List Value) : M Loc := do
-  allocObj { kind := .array (vals.map some).toArray, proto := some (← intrinsics).arrayPrototype }
+  let props := vals.zipIdx |>.map fun (v, i) => (PropertyKey.ofNat i, Property.data v)
+  allocObj { kind := .array vals.length true, props, proto := some (← intrinsics).arrayPrototype }
+
+/-- OrdinarySetPrototypeOf (§10.1.2.1), including the cycle check. %Object.prototype% has
+ImmutablePrototypeExoticObject.[[SetPrototypeOf]] (§10.4.7.1). -/
+def setPrototypeOf (l : Loc) (proto : Option Loc) : M Bool := do
+  let o ← getObj l
+  if o.proto == proto then return true
+  if l == (← intrinsics).objectPrototype || !o.extensible then return false
+  let mut current := proto
+  for _ in [0:(← get).objs.size + 1] do
+    match current with
+    | none =>
+      setObj l { o with proto }
+      return true
+    | some p =>
+      if p == l then return false
+      current := (← getObj p).proto
+  unsupported "a cyclic prototype chain"
+
+/-- CreateUnmappedArgumentsObject (§10.4.4.6). -/
+def createUnmappedArgumentsObject (args : List Value) : M Loc := do
+  let i ← intrinsics
+  let indexed := args.zipIdx |>.map fun (v, n) => (PropertyKey.ofNat n, Property.data v)
+  allocObj {
+    kind := .arguments, proto := some i.objectPrototype, props :=
+      [(.string lengthKey, .data (.number (.ofNat args.length)) true false true)] ++ indexed ++
+      [(.ofWellKnown .iterator, .data (.object i.arrayValues) true false true),
+       (.string (ofString "callee"), .accessor (.object i.throwTypeError) (.object i.throwTypeError) false false)] }
 
 end JS

@@ -33,7 +33,12 @@ struct Node {
     vals: Vec<u32>,
     star: Option<u32>,
     children: Vec<(Key, u32)>,
+    /// `children` by key, kept for nodes with many children.
+    index: FxHashMap<Key, u32>,
 }
+
+/// Nodes with at least this many children also index them by key.
+const INDEX_MIN: usize = 8;
 
 #[derive(Default)]
 pub struct Trie {
@@ -118,16 +123,26 @@ impl Trie {
             self.nodes[n as usize].star = Some(c);
             return c;
         }
-        if let Some(&(_, c)) = self.nodes[n as usize].children.iter().find(|(k2, _)| *k2 == k) {
+        if let Some(c) = self.child(n, k) {
             return c;
         }
         let c = self.nodes.len() as u32;
         self.nodes.push(Node::default());
-        self.nodes[n as usize].children.push((k, c));
+        let node = &mut self.nodes[n as usize];
+        node.children.push((k, c));
+        if node.children.len() == INDEX_MIN {
+            node.index = node.children.iter().copied().collect();
+        } else if node.children.len() > INDEX_MIN {
+            node.index.insert(k, c);
+        }
         c
     }
     fn child(&self, n: u32, k: Key) -> Option<u32> {
-        self.nodes[n as usize].children.iter().find(|(k2, _)| *k2 == k).map(|&(_, c)| c)
+        let node = &self.nodes[n as usize];
+        if node.children.len() >= INDEX_MIN {
+            return node.index.get(&k).copied();
+        }
+        node.children.iter().find(|(k2, _)| *k2 == k).map(|&(_, c)| c)
     }
 }
 
@@ -153,15 +168,31 @@ impl Meta {
         }
     }
     fn eta_strict_reduce(&mut self, e: Expr, root: bool) -> Expr {
-        // `fun x => f x` with `f` not mentioning `x`.
-        if let E::Lam(_, _, _, b) = self.st.get(e)
-            && let E::App(f, a) = self.st.get(b)
-            && self.st.get(a) == E::BVar(0)
-            && self.st.ex.lbr(f) == 0
-        {
-            return self.dt_reduce(f, root);
+        // `fun xs => f xs` with `f` not mentioning `xs` (Lean's `etaExpandedStrict?`).
+        let mut n = 0u32;
+        let mut b = e;
+        while let E::Lam(_, _, _, body) = self.st.get(b) {
+            b = body;
+            n += 1;
         }
-        e
+        if n == 0 {
+            return e;
+        }
+        let (f, args) = self.st.app_args(b);
+        if args.len() < n as usize {
+            return e;
+        }
+        let k = args.len() - n as usize;
+        for (i, &a) in args[k..].iter().enumerate() {
+            if self.st.get(a) != E::BVar(n - 1 - i as u32) {
+                return e;
+            }
+        }
+        let g = self.st.apps(f, &args[..k]);
+        if self.st.ex.lbr(g) > 0 {
+            return e;
+        }
+        self.dt_reduce(g, root)
     }
 
     fn is_numeral(&self, e: Expr) -> Option<u64> {
@@ -247,7 +278,8 @@ impl Meta {
                 out.extend_from_slice(&trie.nodes[s as usize].vals);
             }
             if let Some(c) = trie.child(0, k) {
-                m.dt_process(trie, 0, args, c, &mut out)?;
+                let mut todo = args;
+                m.dt_process(trie, 0, &mut todo, c, &mut out)?;
             }
             Ok(out)
         })
@@ -262,16 +294,15 @@ impl Meta {
             self.dt_all(trie, c, out);
         }
     }
-    fn dt_process(&mut self, trie: &Trie, skip: u32, todo: Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
+    /// Lean's `getUnify` traversal from node `n`, with `todo` the terms still to match (restored on return).
+    fn dt_process(&mut self, trie: &Trie, skip: u32, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
         let node = &trie.nodes[n as usize];
         if skip > 0 {
-            let s = node.star;
-            let cs = node.children.clone();
-            if let Some(s) = s {
-                self.dt_process(trie, skip - 1, todo.clone(), s, out)?;
+            if let Some(s) = node.star {
+                self.dt_process(trie, skip - 1, todo, s, out)?;
             }
-            for (k, c) in cs {
-                self.dt_process(trie, skip - 1 + k.arity(), todo.clone(), c, out)?;
+            for &(k, c) in &node.children {
+                self.dt_process(trie, skip - 1 + k.arity(), todo, c, out)?;
             }
             return Ok(());
         }
@@ -282,24 +313,23 @@ impl Meta {
         if node.star.is_none() && node.children.is_empty() {
             return Ok(());
         }
-        let mut todo = todo;
         let e = todo.pop().unwrap();
         let (k, args) = self.dt_key_args(e, false)?;
-        let star = trie.nodes[n as usize].star;
-        if let Some(s) = star {
-            self.dt_process(trie, 0, todo.clone(), s, out)?;
+        if let Some(s) = node.star {
+            self.dt_process(trie, 0, todo, s, out)?;
         }
         if k == Key::Star {
             // The star edge was visited above; now every other edge, skipping its arguments.
-            let cs = trie.nodes[n as usize].children.clone();
-            for (k2, c) in cs {
-                self.dt_process(trie, k2.arity(), todo.clone(), c, out)?;
+            for &(k2, c) in &node.children {
+                self.dt_process(trie, k2.arity(), todo, c, out)?;
             }
         } else if let Some(c) = trie.child(n, k) {
-            let mut t2 = todo;
-            t2.extend(args);
-            self.dt_process(trie, 0, t2, c, out)?;
+            let len = todo.len();
+            todo.extend(args);
+            self.dt_process(trie, 0, todo, c, out)?;
+            todo.truncate(len);
         }
+        todo.push(e);
         Ok(())
     }
 }

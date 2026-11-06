@@ -1,4 +1,5 @@
 import JS.Builtins.Global
+import JS.Builtins.Iterator
 
 namespace JS.Builtins.String
 open JSString (ofString)
@@ -35,13 +36,15 @@ def relative (n : JS.Number) (len : Nat) : Nat :=
 def matchesAt (s needle : JSString) (i : Nat) : Bool :=
   i + needle.length ≤ s.length && (s.units.drop i).take needle.length == needle.units
 
-/-- String (§22.1.1.1), including StringCreate for construction (§10.4.3.4). -/
+/-- String (§22.1.1.1) called as a function. -/
 def stringCall (call : CallFn) (_this : Value) (args : List Value) : M Value := do
-  let s ← if args.isEmpty then pure (ofString "") else toJSString call (arg args 0)
-  return .string s
+  if args.isEmpty then return .string (ofString "")
+  if let .symbol sym := arg args 0 then return .string (← symbolDescriptiveString sym)
+  return .string (← toJSString call (arg args 0))
 
+/-- String (§22.1.1.1) as a constructor, with StringCreate (§10.4.3.4). -/
 def stringConstruct (call : CallFn) (args : List Value) (ctor : Loc) : M Value := do
-  let .string s ← stringCall call .undefined args | unsupported "String conversion"
+  let s ← if args.isEmpty then pure (ofString "") else toJSString call (arg args 0)
   let proto ← getPrototypeFromConstructor call ctor (← intrinsics).stringPrototype
   return .object (← allocObj { kind := .stringWrapper s, proto := some proto })
 
@@ -79,9 +82,18 @@ def character (name : _root_.String) (call : CallFn) (this : Value) (args : List
         return .number (.ofNat (65536 + (c - 55296) * 1024 + next.toNat - 56320))
   return .number (.ofNat c)
 
-/-- indexOf, lastIndexOf, includes, startsWith and endsWith (§22.1.3.7–9, §22.1.3.11, §22.1.3.24). The subset has no Symbols or RegExp objects. -/
+/-- IsRegExp (§7.2.6); objects with [[RegExpMatcher]] are not in the subset. -/
+def isRegExp (call : CallFn) (v : Value) : M Bool := do
+  let .object l := v | return false
+  let matcher ← getProp call l (.ofWellKnown .match)
+  pure (matcher != .undefined && toBoolean matcher)
+
+/-- indexOf, lastIndexOf, includes, startsWith and endsWith (§22.1.3.7–9, §22.1.3.11, §22.1.3.24). -/
 def search (name : _root_.String) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let s ← receiver call this
+  if ["includes", "startsWith", "endsWith"].contains name then
+    if ← isRegExp call (arg args 0) then
+      throwError .type "First argument must not be a regular expression"
   let needle ← toJSString call (arg args 0)
   let raw ← toNumber call (arg args 1)
   let n := if name = "lastIndexOf" && raw.isNaN then JS.Number.posInf
@@ -139,9 +151,13 @@ def stringRepeat (call : CallFn) (this : Value) (args : List Value) : M Value :=
   if count * s.length > 1000000 then throw .outOfFuel
   return .string ⟨(List.replicate count s.units).flatten⟩
 
-/-- split with a string separator (§22.1.3.23); @@split is outside the subset. -/
+/-- split (§22.1.3.23). -/
 def split (call : CallFn) (this : Value) (args : List Value) : M Value := do
-  let s ← receiver call this
+  if this == .undefined || this == .null then throwError .type "Nullish String receiver"
+  unless arg args 0 matches .undefined | .null do
+    let splitter ← getMethod call (arg args 0) (.ofWellKnown .split)
+    unless splitter matches .undefined do return ← call splitter (arg args 0) [this, arg args 1]
+  let s ← toJSString call this
   let limit ← if arg args 1 == .undefined then pure 4294967295
     else pure (← toNumber call (arg args 1)).toUint32Nat
   let sep ← toJSString call (arg args 0)
@@ -197,11 +213,18 @@ def methods : List (_root_.String × Nat × (CallFn → Value → List Value →
    ("toString",0,fun _ this _ => return .string (← thisStringValue this)),
    ("valueOf",0,fun _ this _ => return .string (← thisStringValue this))]
 
+/-- String.prototype[@@iterator] (§22.1.3.36). -/
+def iterator (call : CallFn) (this : Value) (_ : List Value) : M Value := do
+  let s ← receiver call this
+  Iterator.createIteratorFromClosure .stringIterator (← intrinsics).stringIteratorPrototype
+    (.string s 0)
+
 def builtins : List Builtin :=
   [{ name := "String", call := stringCall, construct := some stringConstruct },
    { name := "String.fromCharCode", call := fromCodes false },
    { name := "String.fromCodePoint", call := fromCodes true }] ++
-  methods.map (fun (name, _, f) => { name := "String.prototype." ++ name, call := f })
+  methods.map (fun (name, _, f) => { name := "String.prototype." ++ name, call := f }) ++
+  [{ name := "String.prototype[@@iterator]", call := iterator }]
 
 /-- String constructor, static methods and prototype methods (§22.1). -/
 def install (global : EnvLoc) : M Unit := do
@@ -211,4 +234,6 @@ def install (global : EnvLoc) : M Unit := do
   defineMethod ctor "fromCharCode" "String.fromCharCode" 1
   defineMethod ctor "fromCodePoint" "String.fromCodePoint" 1
   for (name, length, _) in methods do defineMethod proto name ("String.prototype." ++ name) length
+  defineOwnBuiltin proto (.ofWellKnown .iterator)
+    (.data (← makeSymbolMethod "String.prototype[@@iterator]" .iterator 0) true false true)
 end JS.Builtins.String

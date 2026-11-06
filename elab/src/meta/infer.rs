@@ -1,10 +1,9 @@
 //! Type inference (Lean's `InferType.lean`).
 use super::{Ex, Meta, R, err};
-use crate::env::Kind;
+use crate::env::{Kind, TCache};
 use crate::expr::{E, Expr, BI};
 use crate::level::{Level, LNode};
 use crate::name::Name;
-use rustc_hash::FxHashMap;
 
 impl Meta {
     /// `instantiateBetaRevRange`: instantiate loose bvars with `args`
@@ -17,14 +16,16 @@ impl Meta {
         if !args.iter().any(|&a| matches!(self.st.get(a), E::Lam(..))) {
             return self.st.instantiate_rev(e, args);
         }
-        let mut cache = FxHashMap::default();
-        self.ibr(e, 0, args, &mut cache)
+        let mut cache = self.st.pool.take();
+        let r = self.ibr(e, 0, args, &mut cache);
+        self.st.pool.give(cache);
+        r
     }
-    fn ibr(&mut self, e: Expr, off: u32, args: &[Expr], cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
+    fn ibr(&mut self, e: Expr, off: u32, args: &[Expr], cache: &mut TCache) -> Expr {
         if self.st.ex.lbr(e) <= off {
             return e;
         }
-        if let Some(&r) = cache.get(&(e, off)) {
+        if let Some(r) = cache.get(e, off) {
             return r;
         }
         let n = args.len() as u32;
@@ -71,7 +72,7 @@ impl Meta {
             }
             _ => e,
         };
-        cache.insert((e, off), r);
+        cache.put(e, off, r);
         r
     }
 
@@ -153,15 +154,19 @@ impl Meta {
 
     fn infer_pi(&mut self, e: Expr) -> R<Expr> {
         let saved = self.lctx;
-        let mut lvls = Vec::new();
-        let mut t = e;
         let r = (|| {
-            while let E::Pi(x, bi, d, b) = self.st.get(t) {
+            let mut lvls = Vec::new();
+            let mut xs: Vec<Expr> = Vec::new();
+            let mut body = e;
+            while let E::Pi(x, bi, d, b) = self.st.get(body) {
+                let d = self.st.instantiate_rev(d, &xs);
                 let l = self.get_level(d)?;
                 lvls.push(l);
                 let h = self.push_local_raw(x, d, None, bi);
-                t = self.st.instantiate1(b, h);
+                xs.push(h);
+                body = b;
             }
+            let t = self.st.instantiate_rev(body, &xs);
             let mut l = self.get_level(t)?;
             for &u in lvls.iter().rev() {
                 l = self.st.lv.imax(u, l);
@@ -175,26 +180,33 @@ impl Meta {
 
     fn infer_lambda(&mut self, e: Expr) -> R<Expr> {
         let saved = self.lctx;
-        let mut xs = Vec::new();
-        let mut t = e;
         let r = (|| {
+            let mut xs: Vec<Expr> = Vec::new();
+            let mut ids = Vec::new();
+            let mut body = e;
             loop {
-                match self.st.get(t) {
+                match self.st.get(body) {
                     E::Lam(x, bi, d, b) => {
+                        let d = self.st.instantiate_rev(d, &xs);
                         let h = self.push_local_raw(x, d, None, bi);
-                        xs.push(self.fvar_id(h));
-                        t = self.st.instantiate1(b, h);
+                        ids.push(self.fvar_id(h));
+                        xs.push(h);
+                        body = b;
                     }
                     E::Let(x, ty, v, b, nd) => {
+                        let ty = self.st.instantiate_rev(ty, &xs);
+                        let v = self.st.instantiate_rev(v, &xs);
                         let h = self.push_local(x, ty, Some(v), BI::Default, nd);
-                        xs.push(self.fvar_id(h));
-                        t = self.st.instantiate1(b, h);
+                        ids.push(self.fvar_id(h));
+                        xs.push(h);
+                        body = b;
                     }
                     _ => break,
                 }
             }
+            let t = self.st.instantiate_rev(body, &xs);
             let ty = self.infer(t)?;
-            self.mk_binding(false, &xs, ty, false)
+            self.mk_binding_ext(false, &ids, ty, false, false)
         })();
         self.lctx = saved;
         r
@@ -257,7 +269,7 @@ impl Meta {
         }
     }
 
-    fn is_always_zero(&mut self, l: Level) -> bool {
+    pub fn is_always_zero(&mut self, l: Level) -> bool {
         let l = self.instantiate_level(l);
         fn go(m: &Meta, l: Level) -> bool {
             match m.st.lv.get(l) {
@@ -272,6 +284,11 @@ impl Meta {
 
     /// Whether `e` is a proposition.
     pub fn is_prop(&mut self, e: Expr) -> bool {
+        match self.is_prop_quick(e) {
+            LB3::True => return true,
+            LB3::False => return false,
+            LB3::Undef => {}
+        }
         let Ok(t) = self.infer(e) else { return false };
         let t = self.whnf_d(t);
         match self.st.get(t) {
@@ -281,13 +298,117 @@ impl Meta {
     }
     /// Whether `e` is a proof.
     pub fn is_proof(&mut self, e: Expr) -> bool {
-        match self.st.get(e) {
-            E::Sort(_) | E::Pi(..) | E::Nat(_) | E::BigNat(_) | E::Str(_) => return false,
-            E::Lam(..) => {}
-            _ => {}
+        match self.is_proof_quick(e) {
+            LB3::True => return true,
+            LB3::False => return false,
+            LB3::Undef => {}
         }
         let Ok(t) = self.infer(e) else { return false };
         self.is_prop(t)
+    }
+
+    /// The type of an application head that `isProofQuick`/`isPropQuick` inspect.
+    fn quick_head_type(&mut self, e: Expr) -> Option<Expr> {
+        match self.st.get(e) {
+            E::Const(c, us) => self.instantiate_type(c, us),
+            E::FVar(x) => Some(self.fvars[x as usize].ty),
+            E::MVar(m) => Some(self.mvars[m as usize].ty),
+            _ => None,
+        }
+    }
+    /// Lean's `isArrowProp`: whether `t` is `A₁ → … → Aₙ → Prop`.
+    fn is_arrow_prop(&mut self, t: Expr, n: u32) -> LB3 {
+        match self.st.get(t) {
+            E::Sort(l) if n == 0 => {
+                if self.is_always_zero(l) { LB3::True } else { LB3::False }
+            }
+            E::Pi(..) if n == 0 => LB3::False,
+            E::Pi(_, _, _, b) => self.is_arrow_prop(b, n - 1),
+            E::Let(_, _, _, b, _) => self.is_arrow_prop(b, n),
+            _ => LB3::Undef,
+        }
+    }
+    fn is_prop_quick_app(&mut self, f: Expr, n: u32) -> LB3 {
+        match self.st.get(f) {
+            E::Const(..) | E::FVar(_) | E::MVar(_) => match self.quick_head_type(f) {
+                Some(t) => self.is_arrow_prop(t, n),
+                None => LB3::Undef,
+            },
+            E::App(g, _) => self.is_prop_quick_app(g, n + 1),
+            E::Let(_, _, _, b, _) => self.is_prop_quick_app(b, n),
+            E::Lam(..) if n == 0 => LB3::False,
+            E::Lam(_, _, _, b) => self.is_prop_quick_app(b, n - 1),
+            _ => LB3::Undef,
+        }
+    }
+    /// Lean's `isPropQuick`.
+    pub fn is_prop_quick(&mut self, e: Expr) -> LB3 {
+        match self.st.get(e) {
+            E::Nat(_) | E::BigNat(_) | E::Str(_) | E::Sort(_) | E::Lam(..) => LB3::False,
+            E::Let(_, _, _, b, _) | E::Pi(_, _, _, b) => self.is_prop_quick(b),
+            E::Const(..) | E::FVar(_) | E::MVar(_) => match self.quick_head_type(e) {
+                Some(t) => self.is_arrow_prop(t, 0),
+                None => LB3::Undef,
+            },
+            E::App(f, _) => self.is_prop_quick_app(f, 1),
+            E::BVar(_) | E::Proj(..) => LB3::Undef,
+        }
+    }
+    /// Lean's `isArrowProposition'`: `Ok(r)`, or `Err(i)` for a result that is the `i`-th enclosing binder's type.
+    fn is_arrow_proposition(&mut self, t: Expr, n: u32) -> Result<LB3, u32> {
+        let r = match self.st.get(t) {
+            E::Pi(_, _, d, b) if n > 0 => (self.is_arrow_proposition(b, n - 1), d),
+            E::Let(_, d, _, b, _) => (self.is_arrow_proposition(b, n), d),
+            E::BVar(i) if n == 0 => return Err(i),
+            _ if n == 0 => return Ok(self.is_prop_quick(t)),
+            _ => return Ok(LB3::Undef),
+        };
+        match r {
+            (Err(0), d) => Ok(self.check_prop(d)),
+            (Err(i), _) => Err(i - 1),
+            (r, _) => r,
+        }
+    }
+    fn check_prop(&self, e: Expr) -> LB3 {
+        match self.st.get(e) {
+            E::Sort(l) => {
+                if self.st.lv.is_never_zero(l) {
+                    LB3::False
+                } else if self.st.lv.is_zero(l) {
+                    LB3::True
+                } else {
+                    LB3::Undef
+                }
+            }
+            E::App(f, a) if self.st.is_const_of(f, self.k.out_param) => self.check_prop(a),
+            _ => LB3::Undef,
+        }
+    }
+    fn is_proof_quick_app(&mut self, f: Expr, n: u32) -> LB3 {
+        match self.st.get(f) {
+            E::Const(..) | E::FVar(_) | E::MVar(_) => match self.quick_head_type(f) {
+                Some(t) => self.is_arrow_proposition(t, n).unwrap_or(LB3::Undef),
+                None => LB3::Undef,
+            },
+            E::App(g, _) => self.is_proof_quick_app(g, n + 1),
+            E::Let(_, _, _, b, _) => self.is_proof_quick_app(b, n),
+            E::Lam(_, _, _, b) if n == 0 => self.is_proof_quick(b),
+            E::Lam(_, _, _, b) => self.is_proof_quick_app(b, n - 1),
+            _ => LB3::Undef,
+        }
+    }
+    /// Lean's `isProofQuick`.
+    pub fn is_proof_quick(&mut self, e: Expr) -> LB3 {
+        match self.st.get(e) {
+            E::BVar(_) | E::Proj(..) => LB3::Undef,
+            E::Nat(_) | E::BigNat(_) | E::Str(_) | E::Sort(_) | E::Pi(..) => LB3::False,
+            E::Lam(_, _, _, b) | E::Let(_, _, _, b, _) => self.is_proof_quick(b),
+            E::Const(..) | E::FVar(_) | E::MVar(_) => match self.quick_head_type(e) {
+                Some(t) => self.is_arrow_proposition(t, 0).unwrap_or(LB3::Undef),
+                None => LB3::Undef,
+            },
+            E::App(f, _) => self.is_proof_quick_app(f, 1),
+        }
     }
     /// Whether `e` is a type (its type is a sort).
     pub fn is_type(&mut self, e: Expr) -> bool {
@@ -370,4 +491,12 @@ impl Meta {
     pub fn const_kind(&self, n: Name) -> Option<&Kind> {
         self.find(n).map(|c| &c.kind)
     }
+}
+
+/// A three-valued answer of the quick checks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LB3 {
+    True,
+    False,
+    Undef,
 }

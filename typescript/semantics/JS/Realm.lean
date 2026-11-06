@@ -11,8 +11,8 @@ namespace JS
 
 open JSString (ofString)
 
-/-- The properties ECMA-262 (and, for `Error`, V8 as the host) gives the intrinsic prototypes,
-symbol-keyed ones aside. Those the realm does not model are marked unmodelled. -/
+/-- The String-keyed properties ECMA-262 (and, for `Error`, V8 as the host) gives the intrinsic
+prototypes. Those the realm does not model are marked unmodelled. -/
 def prototypeProperties : List (String × List String) := [
   ("Object.prototype", ["constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
     "toLocaleString", "toString", "valueOf", "__proto__", "__defineGetter__", "__defineSetter__",
@@ -38,10 +38,18 @@ def prototypeProperties : List (String × List String) := [
   ("TypeError.prototype", ["constructor", "message", "name"]),
   ("RangeError.prototype", ["constructor", "message", "name"]),
   ("ReferenceError.prototype", ["constructor", "message", "name"]),
-  ("SyntaxError.prototype", ["constructor", "message", "name"])]
+  ("SyntaxError.prototype", ["constructor", "message", "name"]),
+  ("Symbol.prototype", ["constructor", "description", "toString", "valueOf"]),
+  ("Iterator.prototype", ["constructor", "drop", "every", "filter", "find", "flatMap", "forEach",
+    "map", "reduce", "some", "take", "toArray"]),
+  ("Map.prototype", ["clear", "constructor", "delete", "entries", "forEach", "get", "has", "keys",
+    "set", "size", "values"]),
+  ("Set.prototype", ["add", "clear", "constructor", "delete", "difference", "entries", "forEach",
+    "has", "intersection", "isDisjointFrom", "isSubsetOf", "isSupersetOf", "keys", "size",
+    "symmetricDifference", "union", "values"])]
 
-/-- The properties of the global constructors and namespace objects, symbol-keyed ones aside,
-in ECMA-262 and, for `Error`, in V8. -/
+/-- The String-keyed properties of the global constructors and namespace objects in ECMA-262
+and, for `Error`, in V8. -/
 def globalObjectProperties : List (String × List String) := [
   ("Object", ["assign", "create", "defineProperties", "defineProperty", "entries", "freeze",
     "fromEntries", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "getOwnPropertyNames",
@@ -62,12 +70,17 @@ def globalObjectProperties : List (String × List String) := [
     "exp", "expm1", "floor", "fround", "f16round", "hypot", "imul", "log", "log1p", "log10",
     "log2", "max", "min", "pow", "random", "round", "sign", "sin", "sinh", "sqrt", "sumPrecise",
     "tan", "tanh", "trunc"]),
-  ("JSON", ["parse", "stringify", "rawJSON", "isRawJSON"])]
+  ("JSON", ["parse", "stringify", "rawJSON", "isRawJSON"]),
+  ("Symbol", ["asyncIterator", "for", "hasInstance", "isConcatSpreadable", "iterator", "keyFor",
+    "match", "matchAll", "prototype", "replace", "search", "species", "split", "toPrimitive",
+    "toStringTag", "unscopables", "length", "name"]),
+  ("Map", ["groupBy", "prototype", "length", "name"]),
+  ("Set", ["prototype", "length", "name"])]
 
 /-- Marks the listed properties an object does not have as unmodelled. -/
 def markUnmodelled (l : Loc) (keys : List String) : M Unit := do
   let o ← getObj l
-  let missing := (keys.map ofString).filter fun k => (o.ownProperty? k).isNone
+  let missing := (keys.map PropertyKey.ofString).filter fun k => (o.ownProperty? k).isNone
   setObj l { o with unmodelled := o.unmodelled ++ missing }
 
 /-- Marks the properties of the intrinsics and global objects that the realm does not model. -/
@@ -79,7 +92,9 @@ def markRealmUnmodelled : M Unit := do
     ("Error.prototype", i.errorPrototype), ("TypeError.prototype", i.typeErrorPrototype),
     ("RangeError.prototype", i.rangeErrorPrototype),
     ("ReferenceError.prototype", i.referenceErrorPrototype),
-    ("SyntaxError.prototype", i.syntaxErrorPrototype)]
+    ("SyntaxError.prototype", i.syntaxErrorPrototype), ("Symbol.prototype", i.symbolPrototype),
+    ("Iterator.prototype", i.iteratorPrototype), ("Map.prototype", i.mapPrototype),
+    ("Set.prototype", i.setPrototype)]
   for (name, l) in prototypes do
     markUnmodelled l ((prototypeProperties.lookup name).getD [])
   let global ← getEnv (← get).globalEnv
@@ -88,11 +103,15 @@ def markRealmUnmodelled : M Unit := do
       markUnmodelled l keys
 
 /-- Creates the intrinsics and the global environment (InitializeHostDefinedRealm, §9.6). The
-global environment is declarative: global bindings are not properties of a global object. -/
+global environment is declarative: global bindings are not properties of a global object.
+%ThrowTypeError% is non-extensible with the restricted `length` and `name` attributes of §10.2.4.1. -/
 def setupRealm : M Unit := do
+  -- The well-known symbols (§6.1.5.1), with the identities `WellKnownSymbol.id` gives them.
+  for sym in WellKnownSymbol.all do
+    let _ ← allocSymbol (some (ofString ("Symbol." ++ sym.name)))
   let objectPrototype ← allocObj { kind := .ordinary, proto := none }
   let functionPrototype ← allocObj { kind := .builtin "Function.prototype", proto := some objectPrototype }
-  let arrayPrototype ← allocObj { kind := .array #[], proto := some objectPrototype }
+  let arrayPrototype ← allocObj { kind := .array 0 true, proto := some objectPrototype }
   let stringPrototype ← allocObj { kind := .stringWrapper ⟨[]⟩, proto := some objectPrototype }
   let numberPrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
   let booleanPrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
@@ -102,10 +121,30 @@ def setupRealm : M Unit := do
   let rangeErrorPrototype ← nativeError
   let referenceErrorPrototype ← nativeError
   let syntaxErrorPrototype ← nativeError
-  let intrinsics : Intrinsics := ⟨objectPrototype, functionPrototype, arrayPrototype,
-    stringPrototype, numberPrototype, booleanPrototype, errorPrototype, typeErrorPrototype,
-    rangeErrorPrototype, referenceErrorPrototype, syntaxErrorPrototype⟩
-  modify fun s => { s with intrinsics }
+  let throwTypeError ← allocObj {
+    kind := .builtin "%ThrowTypeError%", proto := some functionPrototype,
+    extensible := false, props := [
+      (lengthKey, .data (.number (.ofNat 0)) false false false),
+      (ofString "name", .data (.string (ofString "")) false false false)] }
+  let symbolPrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
+  let iteratorPrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
+  let iteratorKindPrototype : M Loc := allocObj { kind := .ordinary, proto := some iteratorPrototype }
+  let arrayIteratorPrototype ← iteratorKindPrototype
+  let stringIteratorPrototype ← iteratorKindPrototype
+  let mapIteratorPrototype ← iteratorKindPrototype
+  let setIteratorPrototype ← iteratorKindPrototype
+  let mapPrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
+  let setPrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
+  let arrayValues ← allocObj {
+    kind := .builtin "Array.prototype.values", proto := some functionPrototype, props := [
+      (.string lengthKey, .data (.number (.ofNat 0)) false false true),
+      (.ofString "name", .data (.string (ofString "values")) false false true)] }
+  modify fun s => { s with
+    intrinsics := ⟨objectPrototype, functionPrototype, arrayPrototype, stringPrototype,
+      numberPrototype, booleanPrototype, errorPrototype, typeErrorPrototype, rangeErrorPrototype,
+      referenceErrorPrototype, syntaxErrorPrototype, throwTypeError, symbolPrototype,
+      iteratorPrototype, arrayIteratorPrototype, stringIteratorPrototype, mapPrototype,
+      setPrototype, mapIteratorPrototype, setIteratorPrototype, arrayValues⟩ }
   for (l, name) in [(errorPrototype, "Error"), (typeErrorPrototype, "TypeError"),
       (rangeErrorPrototype, "RangeError"), (referenceErrorPrototype, "ReferenceError"),
       (syntaxErrorPrototype, "SyntaxError")] do

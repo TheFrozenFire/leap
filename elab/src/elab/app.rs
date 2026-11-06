@@ -800,13 +800,20 @@ impl Elab {
         let mut nargs = s.args.len();
         let mut idx = s.fargs.len() as u32;
         let mut ft = t;
+        let finalize = |me: &Self, ft: Expr| if me.m.st.ex.lbr(ft) > 0 { None } else { Some(ft) };
         loop {
-            let ft2 = if matches!(self.m.st.get(ft), E::Pi(..)) || self.m.st.ex.lbr(ft) > 0 { ft } else { self.m.whnf(ft) };
+            // `whnfForall`: reduce only to expose a binder.
+            let ft2 = if matches!(self.m.st.get(ft), E::Pi(..)) || self.m.st.ex.lbr(ft) > 0 {
+                ft
+            } else {
+                let w = self.m.whnf(ft);
+                if matches!(self.m.st.get(w), E::Pi(..)) { w } else { ft }
+            };
             let E::Pi(x, bi, d, b) = self.m.st.get(ft2) else {
                 if nargs > 0 || !named.is_empty() {
                     return Ok(None);
                 }
-                return Ok(if self.m.st.ex.lbr(ft2) > 0 { None } else { Some(ft2) });
+                return Ok(finalize(self, ft));
             };
             if let Some(i) = named.iter().position(|&n| n == x) {
                 named.remove(i);
@@ -814,19 +821,12 @@ impl Elab {
                 ft = b;
                 continue;
             }
-            let implicit_step = |ft: &mut Expr, idx: &mut u32| {
-                *idx += 1;
-                *ft = b;
-            };
             if !s.explicit && bi == BI::StrictImplicit && nargs == 0 && named.is_empty() {
-                return Ok(if self.m.st.ex.lbr(ft2) > 0 { None } else { Some(ft2) });
+                return Ok(finalize(self, ft));
             }
-            if !s.explicit && bi != BI::Default {
-                implicit_step(&mut ft, &mut idx);
-                continue;
-            }
-            if idx < s.num_implicit {
-                implicit_step(&mut ft, &mut idx);
+            if (!s.explicit && bi != BI::Default) || idx < s.num_implicit {
+                idx += 1;
+                ft = b;
                 continue;
             }
             if nargs > 0 {
@@ -836,7 +836,8 @@ impl Elab {
                 continue;
             }
             if s.ellipsis || (!s.explicit && (self.auto_param(d) || self.opt_param_default(d).is_some())) {
-                implicit_step(&mut ft, &mut idx);
+                idx += 1;
+                ft = b;
                 continue;
             }
             if self.m.st.ex.lbr(ft2) > 0 {
@@ -845,7 +846,10 @@ impl Elab {
             if !named.is_empty() {
                 return Ok(None);
             }
-            return Ok(Some(ft2));
+            if !s.explicit && self.has_opt_auto_params(ft2) {
+                return Ok(None);
+            }
+            return Ok(finalize(self, ft));
         }
     }
 
