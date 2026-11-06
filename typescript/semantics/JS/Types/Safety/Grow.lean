@@ -19,19 +19,27 @@ structure Grows (s s' : State) : Prop where
   envs_size : s'.envs.size = s.envs.size
   intrinsics : s'.intrinsics = s.intrinsics
   globalEnv : s'.globalEnv = s.globalEnv
+  closures : ClosuresFrom s s'
 
 theorem Grows.refl (s : State) : Grows s s :=
-  ⟨fun _ => rfl, fun _ _ h => h, Nat.le_refl _, rfl, rfl, rfl⟩
+  ⟨fun _ => rfl, fun _ _ h => h, Nat.le_refl _, rfl, rfl, rfl, fun _ o _ h hk => ⟨o, h, hk⟩⟩
 
 theorem Grows.trans {s₁ s₂ s₃ : State} (h₁ : Grows s₁ s₂) (h₂ : Grows s₂ s₃) : Grows s₁ s₃ :=
   ⟨fun l => (h₂.envs l).trans (h₁.envs l), fun l o h => h₂.objs l o (h₁.objs l o h),
     Nat.le_trans h₁.objs_size h₂.objs_size, h₂.envs_size.trans h₁.envs_size,
-    h₂.intrinsics.trans h₁.intrinsics, h₂.globalEnv.trans h₁.globalEnv⟩
+    h₂.intrinsics.trans h₁.intrinsics, h₂.globalEnv.trans h₁.globalEnv, fun l o c h hk => by
+      obtain ⟨o', h', hk'⟩ := h₂.closures l o c h hk
+      exact h₁.closures l o' c h' hk'⟩
 
-theorem Grows.push (s : State) (o : Obj) : Grows s { s with objs := s.objs.push o } :=
+theorem Grows.push (s : State) (o : Obj) (hk : ∀ c, o.kind ≠ .closure c) :
+    Grows s { s with objs := s.objs.push o } :=
   ⟨fun _ => rfl, fun l o' h => by
     simp only [Logic.obj?_pushObj, Nat.ne_of_lt (obj?_lt h), ↓reduceIte]; exact h,
-    by simp, rfl, rfl, rfl⟩
+    by simp, rfl, rfl, rfl, fun l o' c h hc => by
+      simp only [Logic.obj?_pushObj] at h
+      split at h
+      · cases h; exact absurd hc (hk c)
+      · exact ⟨o', h, hc⟩⟩
 
 section grows
 
@@ -158,6 +166,7 @@ theorem Grows.step {W : StoreTy} (h : StoreOK W s) (hc : Logic.CellsWF s') (env 
   assigns := hg.assigns W env sm inits
   newObjs := fun _ _ h h' => by rw [h] at h'; cases h'
   newEnvs := fun _ _ h h' => by rw [h] at h'; cases h'
+  closures := hg.closures.fragment
 
 end grows
 

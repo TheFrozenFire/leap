@@ -64,7 +64,7 @@ theorem initializeBinding_out {x : String} {vt : VarTy} {v : Value} {τ : Ty}
       · exact .inl rfl
     · rw [he₁] at he₂; cases he₂; exact .inl rfl
   refine ⟨W, ⟨WorldExtends.refl W, hs', hp, ha, fun _ _ h h' => (by rw [h] at h'; cases h'),
-    fun _ _ h h' => (by rw [h] at h'; cases h')⟩, ?_⟩
+    fun _ _ h h' => (by rw [h] at h'; cases h'), id⟩, ?_⟩
   have hf := ht.flow.frame ht.store (WorldExtends.refl W) hs' hp ha
     (fun _ _ h h' => by rw [h] at h'; cases h')
   have hbind : BindingAt (writeBinding s l e x { b with value := some v }) l x l

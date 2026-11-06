@@ -24,6 +24,8 @@ structure Typed (W : StoreTy) (s : State) (env : EnvLoc) (Γ : Ctx) (σ : List (
   store : StoreOK W s
   library : LibraryOK W s
   flow : FlowOK W s env Γ σ Φ
+  closed : Closed σ
+  closures : FragmentClosures s
 
 theorem Typed.env {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : Typed W s env Γ σ Φ) : ∃ e, s.env? env = some e :=
@@ -32,7 +34,7 @@ theorem Typed.env {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ :
 theorem Typed.next {W W₁ : StoreTy} {s s₁ : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ Ψ : Flow}
     {sm : Summary} {inits : List String} (h : Typed W s env Γ σ Φ)
     (hst : Step W s W₁ s₁ env sm inits) (hf : FlowOK W₁ s₁ env Γ σ Ψ) : Typed W₁ s₁ env Γ σ Ψ :=
-  ⟨h.tvars, hst.ok, h.library.step hst, hf⟩
+  ⟨h.tvars, hst.ok, h.library.step hst, hf, h.closed, hst.closures h.closures⟩
 
 /-- Typed expressions satisfying `P` are safe with fuel `k`. -/
 def ExprSafe (P : Expr → Prop) (k : Nat) : Prop :=

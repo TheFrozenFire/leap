@@ -81,11 +81,11 @@ theorem fragment_stmt_safe : ∀ k, StmtSafe FragmentStmt k := by
 /-- `StatementSafety` for statements of the first-order fragment. -/
 theorem fragment_statementSafety :
     ∀ Γ σ Φ L st Φ' J W s env, st.inFragment = true → HasStmt Γ (some Φ) L st Φ' J →
-      σ.map (·.1) = Γ.tvars → Γ.Covers st.summary → StoreOK W s → LibraryOK W s →
-      EnvMatches W s env Γ σ (some Φ) →
+      σ.map (·.1) = Γ.tvars → Closed σ → Γ.Covers st.summary → StoreOK W s → LibraryOK W s →
+      EnvMatches W s env Γ σ (some Φ) → FragmentClosures s →
       ∀ k, StmtOutcome W env Γ σ Φ' J (Φ.weaken Γ st.summary) ((evalLabeled k env L st).run s) := by
-  intro Γ σ Φ L st Φ' J W s env hfo hd hσ hc hs hl he k
-  have ht : Typed W s env Γ σ Φ := ⟨hσ, hs, hl, he⟩
+  intro Γ σ Φ L st Φ' J W s env hfo hd hσ hcl hc hs hl he hfc k
+  have ht : Typed W s env Γ σ Φ := ⟨hσ, hs, hl, he, hcl, hfc⟩
   exact StmtOutcome.of_out ht (fragment_stmt_safe k hfo hd hc ht)
 
 end JS.Types

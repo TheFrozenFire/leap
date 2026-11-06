@@ -600,5 +600,6 @@ theorem Step.block {W W₃ : StoreTy} {s s₃ : State} {env : EnvLoc} {r : EnvRe
       split at h₂
       · rename_i he; subst he; exact Nat.le_refl _
       · rw [h₂] at h'; cases h'
+  closures := hst.closures
 
 end JS.Types

@@ -123,6 +123,7 @@ theorem Step.enter {decls : List (String × VarTy)} (hs : StoreOK W s) (henv : �
     split at h
     · rename_i hl; exact Nat.le_of_eq hl.symm
     · rw [h] at h'; cases h'
+  closures := id
 
 /-- A block's result, seen from the enclosing environment. -/
 theorem StmtR.exit {decls : List (String × VarTy)} {Ψ : Fl} {J : Jumps} {W₃ : StoreTy} {s₃ : State}
@@ -180,7 +181,8 @@ theorem safe_block {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
     obtain ⟨vt, hvt⟩ := Option.isSome_iff_exists.mp (lookup_isSome_of_mem hx')
     simp [blockRec, lookup_declared, hvt]
   have ho := safe_stmts (n := k) ihe ihs (Nat.le_succ k) hfo hbody hc hd
-    ⟨ht.tvars, hen.ok, ht.library.step hen, FlowOK.enter ht.store hfresh ht.flow rfl rfl⟩
+    ⟨ht.tvars, hen.ok, ht.library.step hen, FlowOK.enter ht.store hfresh ht.flow rfl rfl, ht.closed,
+      hen.closures ht.closures⟩
   generalize run (evalStmts k s.envs.size body) (s.pushEnv (blockRec env decls)) = r at ho ⊢
   rcases r with ⟨res, s₃⟩
   cases res with

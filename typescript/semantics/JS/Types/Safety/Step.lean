@@ -17,6 +17,20 @@ namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_bind_error)
 
+/-- The closures of a state run functions of the fragment. -/
+def FragmentClosures (s : State) : Prop :=
+  ∀ l o c, s.obj? l = some o → o.kind = .closure c → ∃ f, c.code = .function f ∧ f.inFragment = true
+
+/-- Each closure of `s'` is one of `s`. -/
+def ClosuresFrom (s s' : State) : Prop :=
+  ∀ l o c, s'.obj? l = some o → o.kind = .closure c → ∃ o', s.obj? l = some o' ∧ o'.kind = .closure c
+
+theorem ClosuresFrom.fragment {s s' : State} (h : ClosuresFrom s s') (hf : FragmentClosures s) :
+    FragmentClosures s' := by
+  intro l o c ho hk
+  obtain ⟨o', ho', hk'⟩ := h l o c ho hk
+  exact hf l o' c ho' hk'
+
 structure Step (W : StoreTy) (s : State) (W' : StoreTy) (s' : State) (env : EnvLoc)
     (sm : Summary) (inits : List String) : Prop where
   ext : W ≼ W'
@@ -26,6 +40,7 @@ structure Step (W : StoreTy) (s : State) (W' : StoreTy) (s' : State) (env : EnvL
   newObjs : ∀ l d, W'.objs l = some d → W.objs l = none →
     s.objs.size ≤ l ∧ ∀ name F, d ≠ .builtin name F
   newEnvs : ∀ l bs, W'.envs l = some bs → W.envs l = none → s.envs.size ≤ l
+  closures : FragmentClosures s → FragmentClosures s'
 
 /-- The outcome of an evaluation: a typed step, and for a normal result `R` of the result. -/
 def Out {α : Type} (W : StoreTy) (s : State) (env : EnvLoc) (sm : Summary) (inits : List String)
@@ -139,6 +154,7 @@ theorem Step.refl {W : StoreTy} {s : State} (hs : StoreOK W s) (env : EnvLoc) (s
   assigns := Assigns.refl W s env sm inits
   newObjs := fun _ _ h h' => by rw [h] at h'; cases h'
   newEnvs := fun _ _ h h' => by rw [h] at h'; cases h'
+  closures := id
 
 theorem Step.mono {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm sm' : Summary}
     {inits inits' : List String} (h : Step W s W' s' env sm inits)
@@ -169,6 +185,7 @@ theorem Step.trans {W W₁ W₂ : StoreTy} {s s₁ s₂ : State} {env : EnvLoc} 
     cases h₁w : W₁.envs l with
     | none => exact Nat.le_trans h₁.preserves.envs_size (h₂.newEnvs l bs h h₁w)
     | some bs₁ => exact h₁.newEnvs l bs₁ h₁w h'
+  closures := h₂.closures ∘ h₁.closures
 
 /-! ## Outcomes -/
 

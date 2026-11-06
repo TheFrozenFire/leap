@@ -67,7 +67,7 @@ theorem setBinding_out {x : String} {vt : VarTy} {v : Value} {tnew : Ty} (ht : T
     have hs' := ht.store.write hr hbr hw hm (hv.of_subtype (sub_subst σ _ _ hsub)) hvv
     have ha := Assigns.write (W := W) (b' := { b with value := some v }) hb.1 hr hbr
     refine ⟨W, ⟨WorldExtends.refl W, hs', hp, ha, fun _ _ h h' => (by rw [h] at h'; cases h'),
-      fun _ _ h h' => (by rw [h] at h'; cases h')⟩, ?_⟩
+      fun _ _ h h' => (by rw [h] at h'; cases h'), id⟩, ?_⟩
     have hf := ht.flow.frame ht.store (WorldExtends.refl W) hs' hp ha
       (fun _ _ h h' => by rw [h] at h'; cases h')
     refine hf.retype (fun i a hi => ?_) (fun y t' hy => ?_) ?_
@@ -184,7 +184,7 @@ theorem safe_update_var {k : Nat} {x : String} {vt : VarTy} {r n : Ty}
   cases hval : b.value with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
-    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _) env _ []⟩
+    exact ⟨W, (Grows.push s _ (fun _ h => by simp [errorObj] at h)).step ht.store (cells_pushError ht.store ht.library _) env _ []⟩
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval
     obtain ⟨m, rfl⟩ := hu.number_of_sub hr
@@ -240,7 +240,7 @@ theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)
   cases hval : b.value with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
-    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _) env _ []⟩
+    exact ⟨W, (Grows.push s _ (fun _ h => by simp [errorObj] at h)).step ht.store (cells_pushError ht.store ht.library _) env _ []⟩
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval
     rw [Logic.run_bind, Logic.run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hval]
