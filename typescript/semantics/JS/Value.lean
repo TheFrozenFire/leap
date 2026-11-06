@@ -7,8 +7,7 @@ ECMAScript language values (§6.1), objects with their properties (§6.1.7, §10
 records (§9.1) and the state an evaluation runs in.
 
 Objects and environment records live in two stores indexed by natural numbers, so that object
-identity, aliasing and closures over mutable variables are faithful. The subset has no accessor
-properties, so reading a property never runs code.
+identity, aliasing and closures over mutable variables are faithful.
 -/
 
 namespace JS
@@ -29,19 +28,61 @@ inductive Value where
   | object (l : Loc)
   deriving DecidableEq, Repr, Inhabited
 
-/-- A data property (§6.1.7.1). -/
-structure Property where
-  value : Value
-  writable : Bool := true
-  enumerable : Bool := true
-  configurable : Bool := true
+/-- A property (§6.1.7.1): a data property with its value and [[Writable]], or an accessor
+property with its [[Get]] and [[Set]], each a function object or `undefined`; both with
+[[Enumerable]] and [[Configurable]]. -/
+inductive Property where
+  | data (value : Value) (writable : Bool := true) (enumerable : Bool := true)
+      (configurable : Bool := true)
+  | accessor (get set : Value) (enumerable : Bool) (configurable : Bool)
   deriving DecidableEq, Repr, Inhabited
 
-/-- A user function object's [[ECMAScriptCode]], [[FormalParameters]] and [[Environment]]
-(§10.2). Arrow functions take `this` from their environment. -/
+def Property.enumerable : Property → Bool
+  | .data _ _ e _ | .accessor _ _ e _ => e
+
+def Property.configurable : Property → Bool
+  | .data _ _ _ c | .accessor _ _ _ c => c
+
+/-- [[ConstructorKind]] of a constructor (§10.2): whether it creates its `this` value (`base`)
+or receives it from `super(…)` (`derived`). -/
+inductive ConstructorKind where
+  | base | derived
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A ClassFieldDefinition Record (§6.2.11): a field's name and its initializer, a function
+object (§15.7.10). -/
+structure ClassField where
+  name : JSString
+  initializer : Option Loc
+
+/-- What kind of ECMAScript function object (§10.2) a closure is, with the internal slots that
+depend on it:
+
+- `arrow`: an arrow function: [[ThisMode]] lexical, no [[Construct]].
+- `normal`: a function declaration or expression: [[Construct]] with [[ConstructorKind]] base.
+- `method`: a method, getter, setter or class field initializer: no [[Construct]].
+- `classConstructor kind fields`: a class constructor ([[IsClassConstructor]] true) with its
+  [[ConstructorKind]] and [[Fields]]. -/
+inductive FunctionKind where
+  | arrow
+  | normal
+  | method
+  | classConstructor (kind : ConstructorKind) (fields : List ClassField)
+
+/-- [[ECMAScriptCode]] and [[FormalParameters]] of a function object: a function, the
+initializer of a class field with its [[ClassFieldInitializerName]] (§15.7.10), or the default
+constructor of a class (the abstract closure of §15.7.14, step 14.a). -/
+inductive Code where
+  | function (f : Function)
+  | fieldInitializer (init : Expr) (name : JSString)
+  | defaultConstructor
+
+/-- An ECMAScript function object's code, [[Environment]], kind and [[HomeObject]] (§10.2). -/
 structure Closure where
-  fn : Function
+  code : Code
   env : EnvLoc
+  kind : FunctionKind
+  homeObject : Option Loc
 
 /-- What kind of object an object is: its internal slots and which internal methods it has.
 
@@ -76,12 +117,23 @@ structure Binding where
   mutable : Bool
   deriving Inhabited
 
-/-- A declarative environment record with its outer environment (§9.1). A function environment
-record also binds `this` (§9.1.1.3); the module environment binds `this` to `undefined`. -/
+/-- The `this` binding of a function environment record (§9.1.1.3) or of the module environment
+record (§9.1.1.5): [[ThisValue]], `none` while [[ThisBindingStatus]] is uninitialized (in a
+derived constructor before `super(…)` returns), [[FunctionObject]] (`none` for the module) and
+[[NewTarget]]. -/
+structure ThisBinding where
+  value : Option Value
+  functionObject : Option Loc
+  newTarget : Value
+  deriving Inhabited
+
+/-- A declarative environment record with its outer environment (§9.1). The environment records
+with a `this` binding (HasThisBinding) are those of functions other than arrow functions and the
+module's. -/
 structure EnvRec where
   vars : List (String × Binding) := []
   outer : Option EnvLoc
-  thisValue : Option Value := none
+  thisBinding : Option ThisBinding := none
   deriving Inhabited
 
 /-- The intrinsic objects (§6.1.7.4) the semantics refers to directly. -/

@@ -45,7 +45,7 @@ def serializeString (s : JSString) : String :=
 (NaN as `n:nan`), strings as their code units in hexadecimal, arrays as `[e,…]` with holes
 empty, functions as `function`, error objects as `error:` and the serialization of their
 `message`, other objects as `{key:value,…}` over their own enumerable properties in
-[[OwnPropertyKeys]] order. Nesting deeper than `depth` is `…`. -/
+[[OwnPropertyKeys]] order, an accessor property's value as `accessor`. Nesting deeper than `depth` is `…`. -/
 partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
   match v with
   | .undefined => "u"
@@ -64,15 +64,16 @@ partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
       | .closure _ | .builtin _ => "function"
       | .error =>
         "error:" ++ (match o.props.lookup (ofString "message") with
-          | some p => serialize s (depth - 1) p.value
-          | none => "u")
+          | some (.data v ..) => serialize s (depth - 1) v
+          | _ => "u")
       | _ =>
         let keys := ((ownPropertyKeys l).run.run s).1
         match keys with
         | .ok keys =>
           let fields := keys.filterMap fun k => match o.ownProperty? k with
-            | some p => if p.enumerable then some (serializeString k ++ ":" ++ serialize s (depth - 1) p.value) else none
-            | none => none
+            | some (.data v _ true _) => some (serializeString k ++ ":" ++ serialize s (depth - 1) v)
+            | some (.accessor _ _ true _) => some (serializeString k ++ ":accessor")
+            | _ => none
           "{" ++ ",".intercalate fields ++ "}"
         | .error _ => "dangling"
 

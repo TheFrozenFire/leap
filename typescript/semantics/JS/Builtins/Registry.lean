@@ -15,7 +15,8 @@ structure Builtin where
   /-- [[Call]] -/
   call : CallFn → Value → List Value → M Value
   /-- [[Construct]], for built-in constructors: the call operation, the arguments and the
-  constructor's own address. -/
+  new.target (§10.3.2), which is the constructor itself for `new C(…)` and the derived class for
+  `super(…)`. -/
   construct : Option (CallFn → List Value → Loc → M Value) := none
 
 /-- The argument at an index, `undefined` when absent. -/
@@ -30,15 +31,15 @@ open JSString (ofString)
 /-- CreateBuiltinFunction (§10.3.4): a function object for the built-in of the given name, with
 `length` and `name` properties. -/
 def makeBuiltinFunction (builtin : String) (name : String) (length : Nat) : M Loc := do
-  let lengthProp : Property := { value := .number (.ofNat length), writable := false, enumerable := false }
-  let nameProp : Property := { value := .string (ofString name), writable := false, enumerable := false }
+  let lengthProp : Property := .data (.number (.ofNat length)) (writable := false) (enumerable := false)
+  let nameProp : Property := .data (.string (ofString name)) (writable := false) (enumerable := false)
   let props := [(lengthKey, lengthProp), (ofString "name", nameProp)]
   allocObj { kind := .builtin builtin, proto := some (← intrinsics).functionPrototype, props }
 
 /-- Defines a non-enumerable, writable, configurable property, as the properties of the
 standard built-in objects are (§18). -/
 def defineBuiltinProperty (target : Loc) (key : String) (v : Value) : M Unit := do
-  let p : Property := { value := v, enumerable := false }
+  let p : Property := .data v (enumerable := false)
   modifyObj target fun o => { o with props := o.props ++ [(ofString key, p)] }
 
 /-- Defines a method on a built-in object: `target[key]` is the built-in of the given name. -/
@@ -47,7 +48,7 @@ def defineMethod (target : Loc) (key : String) (builtin : String) (length : Nat)
 
 /-- Defines a constant property: not writable, enumerable or configurable (like `Math.PI`). -/
 def defineConstant (target : Loc) (key : String) (v : Value) : M Unit := do
-  let p : Property := { value := v, writable := false, enumerable := false, configurable := false }
+  let p : Property := .data v false false false
   modifyObj target fun o => { o with props := o.props ++ [(ofString key, p)] }
 
 end JS

@@ -52,30 +52,46 @@ def describe : Value → String
   | .null => "null"
   | _ => "a value"
 
-/-- GetV (§7.3.3): a property of a value, a primitive's being looked up on its prototype. A
-string's own `length` and index properties are its length and code units. -/
-def getV (v : Value) (k : JSString) : M Value := do
+/-- ToObject (§7.1.18) of a primitive for a property lookup, without allocating the wrapper:
+the wrapper's own property (a string's `length` and code units) and the prototype the lookup
+continues on. -/
+def primitiveOwnProperty? (v : Value) (k : JSString) : Option Property :=
   match v with
-  | .object l => getProp l k
-  | .undefined | .null => throwError .type s!"Cannot read properties of {describe v}"
   | .string s =>
-    if k = lengthKey then return .number (.ofNat s.length)
-    if let some c := k.isArrayIndex?.bind s.codeUnitAt? then return .string (.ofCodeUnit c)
-    getProp (← intrinsics).stringPrototype k
-  | _ =>
-    match ← primitivePrototype v with
-    | some p => getProp p k
-    | none => pure .undefined
+    if k = lengthKey then some (.data (.number (.ofNat s.length)) false false false)
+    else (k.isArrayIndex?.bind s.codeUnitAt?).map fun c =>
+      .data (.string (.ofCodeUnit c)) (writable := false) (configurable := false)
+  | _ => none
 
-/-- PutValue (§6.2.6.2) on a property reference, in strict mode: a failed assignment throws. -/
-def putV (v : Value) (k : JSString) (x : Value) : M Unit := do
-  match v with
-  | .object l =>
-    unless ← setProp l k x v do throwError .type "Cannot assign to read only property"
-  | .undefined | .null => throwError .type s!"Cannot set properties of {describe v}"
-  | _ =>
-    -- [[Set]] on the wrapper with the primitive as receiver never succeeds (§10.1.9.2).
-    throwError .type "Cannot create property on a primitive value"
+/-- The property a lookup of `k` on a primitive finds: an own property of its wrapper, or one
+along the prototype chain of the wrapper. -/
+def findPrimitiveProperty? (v : Value) (k : JSString) : M (Option Property) := do
+  if let some p := primitiveOwnProperty? v k then return some p
+  match ← primitivePrototype v with
+  | some proto => findProperty? proto k
+  | none => pure none
+
+/-- The property access of GetValue (§6.2.5.5, step 3): ToObject of the base, then [[Get]] with
+the given receiver ([[ThisValue]] of the reference). -/
+def getPropOf (call : CallFn) (base : Value) (k : JSString) (receiver : Value) : M Value := do
+  match base with
+  | .object l => objGet call l k receiver
+  | .undefined | .null => throwError .type s!"Cannot read properties of {describe base}"
+  | _ => propertyValue call (← findPrimitiveProperty? base k) receiver
+
+/-- GetV (§7.3.3): ToObject, then [[Get]] with the value itself as the receiver. -/
+def getV (call : CallFn) (v : Value) (k : JSString) : M Value :=
+  getPropOf call v k v
+
+/-- The property assignment of PutValue (§6.2.5.6, step 3), in strict mode: ToObject of the
+base, then [[Set]] with the given receiver ([[ThisValue]] of the reference); a failed
+assignment throws. -/
+def putV (call : CallFn) (base : Value) (k : JSString) (x : Value) (receiver : Value) : M Unit := do
+  let ok ← match base with
+    | .object l => objSet call l k x receiver
+    | .undefined | .null => throwError .type s!"Cannot set properties of {describe base}"
+    | _ => do setWithOwnDescriptor call k x receiver (← findPrimitiveProperty? base k)
+  unless ok do throwError .type s!"Cannot assign to read only property '{k.toString}'"
 
 /-- HasProperty (§7.3.12). -/
 def hasProperty (l : Loc) (k : JSString) : M Bool := do
@@ -98,7 +114,7 @@ def isPrimitive : Value → Bool
 def ordinaryToPrimitive (call : CallFn) (l : Loc) (hint : Hint) : M Value := do
   let names := if hint = .string then ["toString", "valueOf"] else ["valueOf", "toString"]
   for name in names do
-    let method ← getProp l (ofString name)
+    let method ← getProp call l (ofString name)
     if ← isCallable method then
       let result ← call method (.object l) []
       if isPrimitive result then return result
@@ -244,11 +260,11 @@ def binaryOp (call : CallFn) (op : BinaryOp) (x y : Value) : M Value := do
 
 /-- OrdinaryHasInstance (§7.3.21) and InstanceofOperator (§13.10.2), for objects without
 @@hasInstance. -/
-def instanceOf (v target : Value) : M Bool := do
+def instanceOf (call : CallFn) (v target : Value) : M Bool := do
   let .object t := target | throwError .type "Right-hand side of 'instanceof' is not an object"
   unless ← isCallable target do throwError .type "Right-hand side of 'instanceof' is not callable"
   let .object o := v | return false
-  let .object proto ← getProp t (ofString "prototype")
+  let .object proto ← getProp call t (ofString "prototype")
     | throwError .type "Function has non-object prototype in instanceof check"
   let mut cur := (← getObj o).proto
   for _ in [0:(← get).objs.size + 1] do
