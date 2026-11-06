@@ -63,7 +63,7 @@ depend on it:
 - `method`: a method, getter, setter or class field initializer: no [[Construct]].
 - `classConstructor kind fields`: a class constructor ([[IsClassConstructor]] true) with its
   [[ConstructorKind]] and [[Fields]]. -/
-inductive FunctionKind where
+inductive ClosureKind where
   | arrow
   | normal
   | method
@@ -81,7 +81,7 @@ inductive Code where
 structure Closure where
   code : Code
   env : EnvLoc
-  kind : FunctionKind
+  kind : ClosureKind
   homeObject : Option Loc
 
 /-- What kind of object an object is: its internal slots and which internal methods it has.

@@ -186,6 +186,23 @@ partial def declKind : Decoder DeclKind := fun p j => do
     pure (.«const»)
   | _ => bad p s!"unknown DeclKind constructor {tag}"
 
+partial def functionKind : Decoder FunctionKind := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "normal" => do
+    arity p tag args 0
+    pure (.«normal»)
+  | "arrow" => do
+    arity p tag args 0
+    pure (.«arrow»)
+  | "method" => do
+    arity p tag args 0
+    pure (.«method»)
+  | "classConstructor" => do
+    arity p tag args 0
+    pure (.«classConstructor»)
+  | _ => bad p s!"unknown FunctionKind constructor {tag}"
+
 partial def methodKind : Decoder MethodKind := fun p j => do
   let (tag, args) ← node p j
   match tag with
@@ -380,7 +397,7 @@ partial def function : Decoder Function := fun p j => do
   match tag with
   | "mk" => do
     arity p tag args 5
-    pure (.«mk» (← (option string) s!"{p}.args[0]" args[0]!) (← (list pattern) s!"{p}.args[1]" args[1]!) (← (option pattern) s!"{p}.args[2]" args[2]!) (← (list stmt) s!"{p}.args[3]" args[3]!) (← bool s!"{p}.args[4]" args[4]!))
+    pure (.«mk» (← (option string) s!"{p}.args[0]" args[0]!) (← (list pattern) s!"{p}.args[1]" args[1]!) (← (option pattern) s!"{p}.args[2]" args[2]!) (← (list stmt) s!"{p}.args[3]" args[3]!) (← functionKind s!"{p}.args[4]" args[4]!))
   | _ => bad p s!"unknown Function constructor {tag}"
 
 partial def stmt : Decoder Stmt := fun p j => do

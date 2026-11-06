@@ -45,6 +45,14 @@ inductive DeclKind where
   | «var» | «let» | «const»
   deriving DecidableEq, Repr, Inhabited
 
+/-- What kind of function a function definition creates: a function declaration or expression
+(§15.2), an arrow function (§15.3), a method, getter or setter of an object literal or class
+(§15.4), or a class constructor (§15.7). Only `normal` functions and class constructors are
+constructors; methods and arrow functions have no [[Construct]] and no `prototype` property. -/
+inductive FunctionKind where
+  | normal | arrow | method | classConstructor
+  deriving DecidableEq, Repr, Inhabited
+
 /-- The kind of a method definition (§15.4): a method, a getter (`get k() {…}`) or a setter
 (`set k(v) {…}`). -/
 inductive MethodKind where
@@ -66,7 +74,8 @@ inductive Expr where
   | this
   | array (elems : List ArrayElem)
   | object (props : List PropDef)
-  /-- A function or arrow function expression. -/
+  /-- A function or arrow function expression, of kind `normal` or `arrow`; a function of kind
+  `method` here is a method without [[HomeObject]], so `super` in it aborts. -/
   | function (f : Function)
   | unary (op : UnaryOp) (arg : Expr)
   | binary (op : BinaryOp) (lhs rhs : Expr)
@@ -135,12 +144,12 @@ inductive PropDef where
   | init (key : PropName) (value : Expr)
   | spread (e : Expr)
   /-- A method `key(params) {body}`, getter `get key() {body}` or setter `set key(v) {body}`
-  (§15.4). The function's own name is `none` and its `arrow` flag `false`; a getter has no
-  parameters and a setter exactly one, without rest parameter. -/
+  (§15.4). The function's own name is `none` and its kind `method`; a getter has no parameters
+  and a setter exactly one, without rest parameter. -/
   | method (kind : MethodKind) (key : PropName) (f : Function)
 
 /-- A class (§15.7): its heritage (`extends heritage`), its constructor (the function of the
-`constructor(params) {body}` method, with name `none` and `arrow` flag `false`), and its other
+`constructor(params) {body}` method, with name `none` and kind `classConstructor`), and its other
 elements in source order. Private names, static blocks, accessor fields and decorators are not
 in the subset. -/
 inductive Class where
@@ -168,11 +177,11 @@ inductive Pattern where
   /-- `pattern = default` -/
   | default (p : Pattern) (dflt : Expr)
 
-/-- A function: its parameters, an optional rest parameter, and its body. An arrow function with
-an expression body has the body `[.return (some e)]`. -/
+/-- A function: its name, its parameters, an optional rest parameter, its body and its kind. An
+arrow function with an expression body has the body `[.return (some e)]`. -/
 inductive Function where
   | mk (name : Option String) (params : List Pattern) (rest : Option Pattern)
-      (body : List Stmt) (arrow : Bool)
+      (body : List Stmt) (kind : FunctionKind)
 
 /-- Statements and declarations (§14). -/
 inductive Stmt where
@@ -218,6 +227,6 @@ structure Module where
 instance : Inhabited Expr := ⟨.undefined⟩
 instance : Inhabited Stmt := ⟨.empty⟩
 instance : Inhabited Pattern := ⟨.ident ""⟩
-instance : Inhabited Function := ⟨.mk none [] none [] false⟩
+instance : Inhabited Function := ⟨.mk none [] none [] .normal⟩
 
 end JS

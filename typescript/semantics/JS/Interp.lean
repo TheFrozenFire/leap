@@ -178,13 +178,20 @@ def makeOrdinaryConstructor (f : Loc) : M Unit := do
   definePropertyOrThrow f (ofString "prototype")
     { value := some (.object proto), writable := some true, enumerable := some false, configurable := some false }
 
-/-- OrdinaryFunctionCreate with SetFunctionName and, for non-arrow functions, MakeConstructor
-(§10.2.3, §10.2.9, §10.2.5): a new function object closing over `env`. -/
+/-- OrdinaryFunctionCreate with SetFunctionName and, for a function of kind `normal`,
+MakeConstructor (§10.2.3, §10.2.9, §10.2.5): a new function object closing over `env`. An arrow
+function or a method is not a constructor; a method created here has no [[HomeObject]]. Class
+constructors are created by ClassDefinitionEvaluation only. -/
 def makeClosure (f : Function) (env : EnvLoc) (name : JSString) : M Value := do
-  let .mk _ params _ _ arrow := f
-  let c : Closure := { code := .function f, env, kind := if arrow then .arrow else .normal, homeObject := none }
+  let .mk _ params _ _ kind := f
+  let closureKind : ClosureKind ← match kind with
+    | .normal => pure .normal
+    | .arrow => pure .arrow
+    | .method => pure .method
+    | .classConstructor => unsupported "a class constructor outside its class"
+  let c : Closure := { code := .function f, env, kind := closureKind, homeObject := none }
   let l ← ordinaryFunctionCreate (← intrinsics).functionPrototype c (expectedArgumentCount params) name
-  unless arrow do makeOrdinaryConstructor l
+  if kind = .normal then makeOrdinaryConstructor l
   pure (.object l)
 
 /-- The name a function created by `f` gets: its own, or the one NamedEvaluation gives it. -/
@@ -220,7 +227,7 @@ def ordinaryCreateFromConstructor (call : CallFn) (newTarget : Value) : M Loc :=
 own between the closure and `env`. -/
 def makeFunctionExpression (f : Function) (env : EnvLoc) (dflt : JSString) : M Value := do
   match f with
-  | .mk (some name) _ _ _ false =>
+  | .mk (some name) _ _ _ .normal =>
     let funcEnv ← allocEnv { outer := some env }
     declare funcEnv name false none
     let closure ← makeClosure f funcEnv (ofString name)
@@ -784,7 +791,8 @@ def evalMethodDefinition : Nat → EnvLoc → Loc → MethodKind → PropName �
   | 0, _, _, _, _, _, _ => throw .outOfFuel
   | fuel + 1, env, object, kind, key, f, enumerable => do
     let propKey ← evalPropName fuel env key
-    let .mk _ params _ _ _ := f
+    let .mk _ params _ _ fkind := f
+    unless fkind = .method do unsupported "a method definition whose function is not a method"
     let c : Closure := { code := .function f, env, kind := .method, homeObject := some object }
     let proto := (← intrinsics).functionPrototype
     match kind with
@@ -833,6 +841,8 @@ def evalClass : Nat → EnvLoc → Option String → JSString → Class → M Va
     let (code, length, homeObject) := match ctor with
       | some f@(.mk _ params _ _ _) => (Code.function f, expectedArgumentCount params, some proto)
       | none => (Code.defaultConstructor, 0, none)
+    if let some (.mk _ _ _ _ fkind) := ctor then
+      unless fkind = .classConstructor do unsupported "a class whose constructor is not a class constructor"
     let F ← ordinaryFunctionCreate constructorParent
       { code, env := classEnv, kind := .classConstructor ctorKind [], homeObject } length className
     -- Steps 16 and 18.
