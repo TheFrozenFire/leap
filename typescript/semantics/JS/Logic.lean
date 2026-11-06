@@ -6,3 +6,4 @@ import JS.Logic.Expr
 import JS.Logic.Stmt
 import JS.Logic.Builtins
 import JS.Logic.World
+import JS.Logic.Link
