@@ -1,22 +1,51 @@
 import JS.Builtins.Registry
+import JS.Builtins.Object
+import JS.Builtins.Function
+import JS.Builtins.Array
+import JS.Builtins.Error
+import JS.Builtins.String
+import JS.Builtins.Number
+import JS.Builtins.Boolean
+import JS.Builtins.Math
+import JS.Builtins.JSON
+import JS.Builtins.Global
 
 /-!
 # The built-in functions of the realm
 
 Every built-in function object's behavior, by name, and the installation of the built-in
-properties into the realm's intrinsic and global objects.
+properties into the realm's intrinsic and global objects. Each module under `JS/Builtins/`
+contributes its built-ins and their installation.
 -/
 
 namespace JS
 
-def builtins : List Builtin := []
+def builtins : List Builtin :=
+  Builtins.Object.builtins ++
+  Builtins.Function.builtins ++
+  Builtins.Array.builtins ++
+  Builtins.Error.builtins ++
+  Builtins.String.builtins ++
+  Builtins.Number.builtins ++
+  Builtins.Boolean.builtins ++
+  Builtins.Math.builtins ++
+  Builtins.JSON.builtins ++
+  Builtins.Global.builtins
 
 def findBuiltin (name : String) : Option Builtin := builtins.find? (·.name = name)
 
 /-- Installs the built-in methods and global objects, once the intrinsics exist; `global`
 receives the global bindings. -/
 def installBuiltins (global : EnvLoc) : M Unit := do
-  let _ := global
-  pure ()
+  Builtins.Object.install global
+  Builtins.Function.install global
+  Builtins.Array.install global
+  Builtins.Error.install global
+  Builtins.String.install global
+  Builtins.Number.install global
+  Builtins.Boolean.install global
+  Builtins.Math.install global
+  Builtins.JSON.install global
+  Builtins.Global.install global
 
 end JS

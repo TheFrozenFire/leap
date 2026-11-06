@@ -51,3 +51,18 @@ def defineConstant (target : Loc) (key : String) (v : Value) : M Unit := do
   modifyObj target fun o => { o with props := o.props ++ [(ofString key, p)] }
 
 end JS
+
+namespace JS
+
+open JSString (ofString)
+
+/-- A built-in constructor: a built-in function object with a `prototype` property that is not
+writable, enumerable or configurable, and the prototype's `constructor` property pointing back
+(§10.3.4, §20, §23). -/
+def makeConstructor (builtin : String) (name : String) (length : Nat) (prototype : Loc) : M Loc := do
+  let f ← makeBuiltinFunction builtin name length
+  defineConstant f "prototype" (.object prototype)
+  defineBuiltinProperty prototype "constructor" (.object f)
+  pure f
+
+end JS
