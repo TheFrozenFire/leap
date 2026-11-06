@@ -563,12 +563,15 @@ instance : Inhabited State :=
      globalEnv := 0 }⟩
 
 /-- Why an evaluation stopped without a normal result: a JavaScript exception, running out of
-fuel, or reaching a construct the semantics does not model. `unsupported` never stands for
-JavaScript behavior; a result that depends on it is no result. -/
+fuel, reaching a construct the semantics does not model, or reaching a resource limit of the
+model's representation that conforming engines also run into, such as an array of more than
+2^32 − 1 elements. `unsupported` and `limit` never stand for JavaScript behavior; a result that
+depends on them is no result. -/
 inductive Abort where
   | throw (v : Value)
   | outOfFuel
   | unsupported (what : String)
+  | limit (what : String)
   deriving Inhabited
 
 /-- Evaluation: a computation on the state that can abort. The state is kept when it aborts,

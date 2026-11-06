@@ -63,7 +63,7 @@ theorem Out.tdz {α : Type} {R : StoreTy → α → State → Prop} {sm : Summar
     Out W s env sm [] R (run (getBinding env x >>= d) s) := by
   rw [run_bind, run_getBinding_none ht.store hb hv, run_throwError]
   exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
-      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env sm []⟩
+      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env sm [], by simp [Value.Valid]⟩
 
 theorem safe_eqLit {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ u : Ty} {l : Expr}
     (hop : eqSense op = some eq) (hx : Γ.lookup x = some vt) (hτ : Φ.typeOf Γ x = some τ)
@@ -128,7 +128,7 @@ theorem safe_eqTypeof {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ 
       | none =>
         rw [run_bind, run_bind, run_getBinding_none ht.store hb hv, run_throwError]
         exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
-      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ []⟩
+      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
       | some v =>
         obtain ⟨actual, hr⟩ := run_typeOf (hb.valid ht.store hv)
         rw [run_bind, run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hv]
@@ -197,7 +197,7 @@ theorem safe_eqField {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ f
       | none =>
         rw [run_bind, run_bind, run_getBinding_none ht.store hb hv, run_throwError]
         exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
-      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ []⟩
+      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
       | some v =>
         have hf : EnvMatches W s env Γ σ (some Φ) := ht.flow
         obtain ⟨fv, hfv, _, hread⟩ := record_field_value (call := callFunction (k + 1)) ht.store

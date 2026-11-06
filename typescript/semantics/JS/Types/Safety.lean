@@ -1,5 +1,7 @@
 import JS.Types.Safety.Fragment
 import JS.Types.Safety.MathLib
+import JS.Types.Safety.StringLib
+import JS.Types.Safety.ArrayLib
 import JS.Types.Safety.Bindings
 import JS.Types.Safety.Assign
 import JS.Types.Safety.Closure
@@ -16,6 +18,9 @@ import JS.Types.Safety.Instantiate
 import JS.Types.Safety.NamedFunction
 import JS.Types.Safety.Try
 import JS.Types.Safety.ArrayIter
+import JS.Types.Safety.StringIter
+import JS.Types.Safety.Spread
+import JS.Types.Safety.Destructure
 import JS.Types.Safety.Body
 import JS.Types.Safety.Stmt
 import JS.Types.Safety.Decls

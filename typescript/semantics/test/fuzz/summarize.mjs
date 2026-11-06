@@ -9,7 +9,7 @@ import { generate } from './generate.mjs';
 const [outputText, ...inputs] = process.argv.slice(2);
 if (!outputText || !inputs.length) throw new Error('usage: node test/fuzz/summarize.mjs NEW_OUTPUT_DIRECTORY RUN_DIRECTORY ...');
 const output = resolve(outputText);
-const counts = { pass: 0, mismatch: 0, unsupported: 0, 'out-of-fuel': 0, 'frontend-rejected': 0 };
+const counts = { pass: 0, mismatch: 0, unsupported: 0, limit: 0, 'out-of-fuel': 0, 'frontend-rejected': 0 };
 const reasons = {}, byFamily = {}, sources = new Set(), cases = new Set(), outcomes = [], reductions = [], runs = [];
 const roots = { 'binding-elision': [], 'assignment-elision': [], 'node-sealed-function': [] };
 const hash = source => createHash('sha256').update(source).digest('hex');

@@ -3,8 +3,9 @@ import JS.Types.Safety.Method
 /-!
 # Array literals
 
-An array literal of expression elements evaluates them in order and allocates a dense array of the
-values: an array of the element type, or a tuple of the elements' types.
+An array literal evaluates its elements in order and allocates a dense array of the values, or
+stops at a resource limit of the model when there are more than 2^32 − 1 of them. Tuple literals
+of expression elements give a tuple of the elements' types.
 -/
 
 namespace JS.Types
@@ -25,31 +26,31 @@ section dense
 
 variable {W : StoreTy} {s : State}
 
-theorem denseProps_lookup_ofNat {vals : List Value} (h : vals.length < 2^32 - 1) {i : Nat}
+theorem denseProps_lookup_ofNat {vals : List Value} (h : vals.length ≤ 2^32 - 1) {i : Nat}
     (hi : i < vals.length) : (denseProps 0 vals).lookup (.ofNat i) = some (.data vals[i]) := by
   rw [Logic.denseProps_lookup (by omega), Logic.PropertyKey.isArrayIndex?_ofNat (by omega)]
   simp [List.getElem?_eq_getElem hi]
 
 /-- The rest of a dense array of values of a type: index keys holding values of the type. -/
-theorem ArrayRest.dense {t : Ty} {vals : List Value} (h : vals.length < 2^32 - 1)
+theorem ArrayRest.dense {t : Ty} {vals : List Value}
     (hv : ∀ v ∈ vals, ValueHasType W v t) :
     ArrayRest W s (denseArray s.intrinsics.arrayPrototype vals) t := by
   refine ⟨rfl, rfl, rfl, fun k p hkp => ?_⟩
   obtain ⟨i, hi, rfl, rfl⟩ := mem_denseProps_inv hkp
-  exact ⟨⟨i, by omega, by simp⟩, vals[i], true, true, true, rfl, hv _ (List.getElem_mem hi)⟩
+  exact ⟨⟨i, by simp⟩, vals[i], true, true, true, rfl, hv _ (List.getElem_mem hi)⟩
 
 /-- A dense array of values of a type is an array of the type. -/
-theorem ObjOK.dense_array {t : Ty} {vals : List Value} (h : vals.length < 2^32 - 1)
+theorem ObjOK.dense_array {t : Ty} {vals : List Value} (h : vals.length ≤ 2^32 - 1)
     (hv : ∀ v ∈ vals, ValueHasType W v t) :
     ObjOK W s (denseArray s.intrinsics.arrayPrototype vals) (.array t) :=
   ⟨⟨vals.length, rfl, by omega, fun i hi =>
-    ⟨vals[i], denseProps_lookup_ofNat h hi, hv _ (List.getElem_mem hi)⟩⟩, ArrayRest.dense h hv⟩
+    ⟨vals[i], denseProps_lookup_ofNat h hi, hv _ (List.getElem_mem hi)⟩⟩, ArrayRest.dense hv⟩
 
 /-- A dense array of values of the types of a tuple is a tuple of them. -/
 theorem ObjOK.dense_tuple {ts : List Ty} {vals : List Value} (hl : vals.length = ts.length)
-    (h : vals.length < 2^32 - 1) (hv : ∀ i (hi : i < vals.length), ValueHasType W vals[i] (ts[i]'(hl ▸ hi))) :
+    (h : vals.length ≤ 2^32 - 1) (hv : ∀ i (hi : i < vals.length), ValueHasType W vals[i] (ts[i]'(hl ▸ hi))) :
     ObjOK W s (denseArray s.intrinsics.arrayPrototype vals) (.tuple ts) := by
-  refine ⟨⟨by simp [denseArray, Logic.arrayPrefix, hl], by omega, fun i hi => ?_⟩, ArrayRest.dense h ?_⟩
+  refine ⟨⟨by simp [denseArray, Logic.arrayPrefix, hl], by omega, fun i hi => ?_⟩, ArrayRest.dense ?_⟩
   · exact ⟨vals[i], denseProps_lookup_ofNat h (hl ▸ hi), hv i (hl ▸ hi)⟩
   · intro v hmem
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hmem
@@ -62,13 +63,6 @@ section elems
 
 variable {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc}
 
-/-- What the elements of an array literal evaluate to: values of the element type. -/
-def ElemsR (env : EnvLoc) (Γ : Ctx) (σ : List (String × Ty)) (τ : Ty) (Φ' : Fl) (n : Nat) :
-    StoreTy → List (Option Value) → State → Prop :=
-  fun W vals s => ∃ vs : List Value, vals = vs.map some ∧ vs.length = n ∧
-    (∀ v ∈ vs, ValueHasType W v (τ.subst σ)) ∧
-    (∀ v ∈ vs, v.Valid s) ∧ EnvMatches W s env Γ σ Φ'
-
 /-- Values of the types of a tuple's positions. -/
 def TupleTyped (W : StoreTy) : List Value → List Ty → Prop
   | [], [] => True
@@ -80,43 +74,6 @@ def TupleR (env : EnvLoc) (Γ : Ctx) (σ : List (String × Ty)) (ts : List Ty) (
     StoreTy → List (Option Value) → State → Prop :=
   fun W vals s => ∃ vs : List Value, vals = vs.map some ∧ vs.length = n ∧ TupleTyped W vs (ts.map (·.subst σ)) ∧
     (∀ v ∈ vs, v.Valid s) ∧ EnvMatches W s env Γ σ Φ'
-
-theorem safe_elems_array {P : Expr → Prop} {n : Nat} (ih : ∀ j ≤ n, ExprSafe P j) {τ : Ty} :
-    ∀ (elems : List ArrayElem) {m : Nat} {Φ : Flow} {Φ' : Fl} {W : StoreTy} {s : State},
-      m ≤ n + 1 → (∀ el ∈ elems, ∃ e, el = .expr e ∧ P e) →
-      HasElems Γ (some Φ) elems τ Φ' → Γ.Covers (ArrayElem.summaries elems) → Typed W s env Γ σ Φ →
-      Out W s env (ArrayElem.summaries elems) [] (ElemsR env Γ σ τ Φ' elems.length) (run (evalElems m env elems) s)
-  | [], m, Φ, Φ', W, s, _, _, hd, _, ht => by
-    cases m with
-    | zero => simp only [evalElems, run_throw]; trivial
-    | succ m =>
-      cases hd
-      simp only [evalElems]
-      exact Out.pure ht.store ⟨[], rfl, rfl, fun _ h => (by cases h), fun _ h => (by cases h), ht.flow⟩
-  | el :: elems, m, Φ, Φ', W, s, hm, hP, hd, hc, ht => by
-    obtain ⟨e, rfl, hPe⟩ := hP el (by simp)
-    have hP' : ∀ el ∈ elems, ∃ e, el = .expr e ∧ P e := fun el h => hP el (List.mem_cons_of_mem _ h)
-    cases m with
-    | zero => simp only [evalElems, run_throw]; trivial
-    | succ m =>
-    simp only [evalElems, ArrayElem.summaries] at hc ⊢
-    cases hd with
-    | expr hde hsub hrest =>
-      refine Out.bind_into (sm₂ := ArrayElem.summaries elems) ht.store ht.env
-        (ih m (by omega) hPe hde hc.left ht) (fun W₁ v s₁ hst ⟨hv, hty, hf⟩ => ?_) (fun _ h => h) (fun h => h)
-      obtain ⟨Φ₁, heq, hf₁⟩ := (hf.val hst.ok).some_of
-      rw [heq] at hrest
-      have ho := safe_elems_array (n := n) ih elems (m := m) (by omega) hP' hrest hc.right (ht.next hst hf₁)
-      refine (Out.bind (sm₁ := ArrayElem.summaries elems) (sm₂ := {}) hst.ok (ht.next hst hf₁).env ho
-        (fun W₂ vals s₂ hst₂ ⟨vs, hvs, hlen, htys, hvv, hfa⟩ => Out.pure hst₂.ok ?_)).mono
-          (by simp) (by simp) (fun _ h => h) (fun _ _ _ _ h => h)
-      refine ⟨v :: vs, by simp [hvs], by simp [hlen], fun w hw => ?_, fun w hw => ?_, hfa⟩
-      · rcases List.mem_cons.mp hw with rfl | hw
-        · exact ValueHasType.mono hst₂.ext _ (hty.of_subtype (sub_subst σ _ _ hsub))
-        · exact htys w hw
-      · rcases List.mem_cons.mp hw with rfl | hw
-        · exact Value.Valid.mono hst₂.preserves.objs_size hv
-        · exact hvv w hw
 
 theorem safe_elems_tuple {P : Expr → Prop} {n : Nat} (ih : ∀ j ≤ n, ExprSafe P j) :
     ∀ (elems : List ArrayElem) {m : Nat} {ts : List Ty} {Φ : Flow} {Φ' : Fl} {W : StoreTy} {s : State},
@@ -179,18 +136,20 @@ theorem LibraryOK.arrayPrototype_lt {W : StoreTy} {s : State} (hl : LibraryOK W 
   obtain ⟨o, ho, _⟩ := hl.2.2.2.2.2.2.2.1
   exact Logic.lt_of_obj? ho
 
-theorem run_array_alloc (vs : List Value) (s : State) :
+theorem run_array_alloc {vs : List Value} (s : State) (hlen : vs.length ≤ 2^32 - 1) :
     run (do
+      if (vs.map some).length > 4294967295 then throw (.limit arrayLimit)
       let props := (vs.map some).zipIdx.filterMap fun (v, i) => v.map fun v => ((JSString.ofNat i : PropertyKey), Property.data v)
       let l ← allocObj { kind := .array (vs.map some).length true, props, proto := some (← intrinsics).arrayPrototype }
       pure (Value.object l)) s =
       (.ok (.object s.objs.size), { s with objs := s.objs.push (denseArray s.intrinsics.arrayPrototype vs) }) := by
   rw [← Logic.literalArray_some]
-  simp [run_bind, JS.intrinsics, Logic.literalArray, Logic.run_map, Logic.run_allocObj]
+  simp [run_bind, JS.intrinsics, Logic.literalArray, Logic.run_map, Logic.run_allocObj,
+    show ¬ vs.length > 4294967295 by omega]
 
 /-- The cells of a state that gains a dense array of valid values. -/
 theorem cells_dense {W : StoreTy} {s : State} (hs : StoreOK W s) (hl : LibraryOK W s) {vs : List Value}
-    (hlen : vs.length < 2^32 - 1) (hv : ∀ v ∈ vs, v.Valid s) :
+    (hlen : vs.length ≤ 2^32 - 1) (hv : ∀ v ∈ vs, v.Valid s) :
     Logic.CellsWF { s with objs := s.objs.push (denseArray s.intrinsics.arrayPrototype vs) } := by
   refine hs.cells.pushObj ⟨fun p hp => ?_, fun kp hkp => ?_, ?_⟩
   · simp only [denseArray, Logic.arrayPrefix, Option.some.injEq] at hp
@@ -208,44 +167,15 @@ variable {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreTy} {s : St
 theorem evalExpr_array {k : Nat} {elems : List ArrayElem} :
     evalExpr (k + 1) env (.array elems) = (do
       let vals ← evalElems k env elems
+      if vals.length > 4294967295 then throw (.limit arrayLimit)
       let props := vals.zipIdx.filterMap fun (v, i) => v.map fun v => ((JSString.ofNat i : PropertyKey), Property.data v)
       let l ← allocObj { kind := .array vals.length true, props, proto := some (← intrinsics).arrayPrototype }
       pure (Value.object l)) := by
   simp only [evalExpr]
 
-/-- An array literal of expression elements, at an array type. -/
-theorem safe_array_lit {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe P j) {elems : List ArrayElem}
-    (hP : ∀ el ∈ elems, ∃ e, el = .expr e ∧ P e) (hlen : elems.length < 2^32 - 1) {τ : Ty} {Φ' : Fl}
-    (hd : HasElems Γ (some Φ) elems τ Φ') (hc : Γ.Covers (Expr.array elems).summary)
-    (ht : Typed W s env Γ σ Φ) :
-    Out W s env (Expr.array elems).summary [] (ExprR env Γ σ (.array τ false) Φ' Φ')
-      (run (evalExpr (k + 1) env (.array elems)) s) := by
-  rw [evalExpr_array]
-  simp only [Expr.summary] at hc ⊢
-  refine Out.bind_into (sm₂ := {}) ht.store ht.env
-    (safe_elems_array (n := k) ih elems (m := k) (by omega) hP hd hc ht)
-    (fun W₁ vals s₁ hst ⟨vs, hvs, hl, htys, hvv, hfa⟩ => ?_) (by simp) (by simp)
-  subst hvs
-  have hs₁ := hst.ok
-  have hlib := ht.library.step hst
-  rw [run_array_alloc]
-  have hl' : vs.length < 2^32 - 1 := by rw [hl]; exact hlen
-  have hcells := cells_dense hs₁ hlib hl' hvv
-  let s₂ : State := { s₁ with objs := s₁.objs.push (denseArray s₁.intrinsics.arrayPrototype vs) }
-  have hd' : ObjOK (W₁.withObj s₁.objs.size (.array (τ.subst σ))) s₂ (denseArray s₁.intrinsics.arrayPrototype vs)
-      (.array (τ.subst σ)) :=
-    ObjOK.dense_array hl' fun v hv => ValueHasType.mono (StoreTy.withObj_ext hs₁.objs_none) _ (htys v hv)
-  refine ⟨_, Step.alloc_storage hs₁ hcells (fun _ h => by simp [denseArray, Logic.arrayPrefix] at h) rfl hd', ?_⟩
-  obtain ⟨Φ₂, rfl, hf₂⟩ := hfa.some_of
-  refine ⟨by simp [Value.Valid] <;> lomega, ?_, ?_⟩
-  · rw [Ty.subst_array]
-    exact ⟨_, .array (τ.subst σ), rfl, by simp [StoreTy.withObj], sub_refl _⟩
-  · simp only [ite_self]
-    exact ((Grows.push s₁ _).flowOK hf₂).withObj hs₁.objs_none
-
 /-- An array literal of expression elements, at a tuple type. -/
 theorem safe_tuple_lit {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe P j) {elems : List ArrayElem}
-    (hP : ∀ el ∈ elems, ∃ e, el = .expr e ∧ P e) (hlen : elems.length < 2^32 - 1) {ts : List Ty}
+    (hP : ∀ el ∈ elems, ∃ e, el = .expr e ∧ P e) {ts : List Ty}
     {Φ' : Fl} (hd : HasTupleElems Γ (some Φ) elems ts Φ') (hc : Γ.Covers (Expr.array elems).summary)
     (ht : Typed W s env Γ σ Φ) :
     Out W s env (Expr.array elems).summary [] (ExprR env Γ σ (.tuple ts false) Φ' Φ')
@@ -258,8 +188,10 @@ theorem safe_tuple_lit {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe
   subst hvs
   have hs₁ := hst.ok
   have hlib := ht.library.step hst
-  rw [run_array_alloc]
-  have hl' : vs.length < 2^32 - 1 := by rw [hl]; exact hlen
+  by_cases hbig : vs.length > 4294967295
+  · simp only [List.length_map, hbig, ↓reduceIte, run_bind, run_throw]; trivial
+  have hl' : vs.length ≤ 2^32 - 1 := by omega
+  rw [run_array_alloc _ hl']
   have hcells := cells_dense hs₁ hlib hl' hvv
   have htl : vs.length = (ts.map (·.subst σ)).length := htys.length
   let s₂ : State := { s₁ with objs := s₁.objs.push (denseArray s₁.intrinsics.arrayPrototype vs) }

@@ -19,6 +19,16 @@ def Expr.unnamed : Expr → Bool
   | .function (.mk none _ _ _ _) | .class none _ => false
   | _ => true
 
+/-- Whether a pattern is a name, or an array pattern of names with an optional rest name. -/
+def Pattern.isNames : Pattern → Bool
+  | .ident _ => true
+  | .array elems rest =>
+    elems.all (fun | some (.ident _) => true | _ => false) &&
+      match rest with
+      | none | some (.ident _) => true
+      | some _ => false
+  | _ => false
+
 /-- Whether a statement is a function declaration. -/
 def Stmt.isFunDecl : Stmt → Bool
   | .funDecl .. => true
@@ -40,7 +50,7 @@ def Expr.inFragment : Expr → Bool
   | .function (.mk (some x) ps r b .normal) => Function.inFragment (.mk (some x) ps r b .normal)
   | .call (.ident _) args => ArrayElem.exprsInFragment args
   | .call (.member o _) args => o.inFragment && ArrayElem.exprsInFragment args
-  | .array elems => ArrayElem.exprsInFragment elems && decide (elems.length < 2^32 - 1)
+  | .array elems => ArrayElem.elemsInFragment elems
   | .object props => PropDef.initsInFragment props
   | _ => false
 
@@ -49,6 +59,12 @@ def ArrayElem.exprsInFragment : List ArrayElem → Bool
   | [] => true
   | .expr e :: es => e.inFragment && ArrayElem.exprsInFragment es
   | _ :: _ => false
+
+/-- Array literal elements of the fragment: expressions and spreads of expressions. -/
+def ArrayElem.elemsInFragment : List ArrayElem → Bool
+  | [] => true
+  | .expr e :: es | .spread e :: es => e.inFragment && ArrayElem.elemsInFragment es
+  | .hole :: _ => false
 
 /-- Properties of the fragment: literal keys initialized by expressions of the fragment. -/
 def PropDef.initsInFragment : List PropDef → Bool
@@ -82,21 +98,22 @@ def Stmt.inFragment : Stmt → Bool
     Stmt.listInFragment block && Stmt.handlerInFragment handler && Stmt.finInFragment fin
   | _ => false
 
-/-- Declarators of the fragment: names, initialized by expressions of the fragment. -/
+/-- Declarators of the fragment: names, and array patterns of names with initializers, initialized
+by expressions of the fragment. -/
 def Stmt.declsInFragment : List (Pattern × Option Expr) → Bool
   | [] => true
   | (p, none) :: ds => p.isIdent && Stmt.declsInFragment ds
-  | (p, some e) :: ds => p.isIdent && e.inFragment && Stmt.declsInFragment ds
+  | (p, some e) :: ds => p.isNames && e.inFragment && Stmt.declsInFragment ds
 
 def Stmt.listInFragment : List Stmt → Bool
   | [] => true
   | s :: ss => s.inFragment && Stmt.listInFragment ss
 
-/-- Handlers of the fragment: blocks without a parameter. -/
+/-- Handlers of the fragment: blocks without a parameter or with a name as parameter. -/
 def Stmt.handlerInFragment : Option (Option Pattern × List Stmt) → Bool
   | none => true
   | some (none, body) => Stmt.listInFragment body
-  | some (some _, _) => false
+  | some (some p, body) => p.isIdent && Stmt.listInFragment body
 
 def Stmt.finInFragment : Option (List Stmt) → Bool
   | none => true

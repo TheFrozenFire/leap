@@ -19,11 +19,12 @@ theorem StmtOutcome.of_out {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {
   rcases r with ex | c
   · cases ex with
     | throw v =>
-      obtain ⟨W', hst⟩ := h
+      obtain ⟨W', hst, hthv⟩ := h
       refine ⟨W', hst.ext, hst.ok, ?_⟩
       have := ht.flow.frame ht.store hst.ext hst.ok hst.preserves hst.assigns hst.newEnvs
       rwa [Flow.forget_nil] at this
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h
   · obtain ⟨W', hst, hR⟩ := h
     cases c with
@@ -87,12 +88,18 @@ theorem fragment_stmt_step {j : Nat} (ihe : ∀ i ≤ j, ExprSafe FragmentExpr i
   | tryCatch hsb hh =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
     exact safe_try ihe ihs hfo.1.1 (fun p hb h => by
-        subst h; cases p <;> simp_all [Stmt.handlerInFragment])
+        subst h
+        rcases p with _ | p
+        · simp_all [Stmt.handlerInFragment]
+        · cases p <;> simp_all [Stmt.handlerInFragment])
       (fun fb h => by cases h) (.tryCatch hsb hh) hc ht
   | tryFinally hsb hh hsf =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
     exact safe_try ihe ihs hfo.1.1 (fun p hb h => by
-        subst h; cases p <;> simp_all [Stmt.handlerInFragment])
+        subst h
+        rcases p with _ | p
+        · simp_all [Stmt.handlerInFragment]
+        · cases p <;> simp_all [Stmt.handlerInFragment])
       (fun fb h => by cases h; simpa [Stmt.finInFragment] using hfo.2) (.tryFinally hsb hh hsf) hc ht
   | _ => simp [Stmt.inFragment] at hfo
 

@@ -131,7 +131,7 @@ theorem length_out {a : String} {e : Ty} {ro : Bool} {α : Type} {R : StoreTy �
       | none =>
         rw [run_bind, run_bind, run_getBinding_none ht.store hb hv, run_throwError]
         exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
-      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ []⟩
+      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
       | some v =>
         have hf : EnvMatches W s env Γ σ (some Φ) := ht.flow
         have hty := hf.current_value hvt hτ hb hv

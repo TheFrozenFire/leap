@@ -39,11 +39,12 @@ theorem ExprOutcome.of_out {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {
   rcases r with ex | v
   · cases ex with
     | throw v =>
-      obtain ⟨W', hst⟩ := h
+      obtain ⟨W', hst, hthv⟩ := h
       refine ⟨W', hst.ext, hst.ok, ?_⟩
       have := ht.flow.frame ht.store hst.ext hst.ok hst.preserves hst.assigns hst.newEnvs
       rwa [Flow.forget_nil] at this
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h
   · obtain ⟨W', hst, _, hty, hf⟩ := h
     exact ⟨W', hst.ext, hst.ok, hty, hf⟩

@@ -23,21 +23,28 @@ theorem stringMethod_name {m : String} {F : Ty} (h : stringMethod m = some F) :
   unfold stringMethod at h
   split at h <;> simp_all
 
-/-- The key of a method name is neither an array index nor `length`. -/
+/-- The key of a method name is neither a canonical numeric key nor `length`. -/
 theorem method_key {m : String}
     (h : m ∈ ["push", "slice", "indexOf", "includes", "substring", "charCodeAt", "lastIndexOf",
       "startsWith", "endsWith"]) :
-    (PropertyKey.ofString m).isArrayIndex? = none ∧ PropertyKey.ofString m ≠ .string lengthKey := by
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+    (∀ i, PropertyKey.ofString m ≠ .ofNat i) ∧ PropertyKey.ofString m ≠ .string lengthKey := by
+  have hd : JSString.decimalValue (JSString.ofString m).units 0 = none ∧
+      PropertyKey.ofString m ≠ .string lengthKey := by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+  refine ⟨fun i he => ?_, hd.2⟩
+  have := JSString.decimalValue_ofNat i
+  simp only [PropertyKey.ofString, PropertyKey.ofNat, PropertyKey.string.injEq] at he
+  rw [← he, hd.1] at this
+  cases this
 
 theorem arrayMethod_key {t : Ty} {ro : Bool} {m : String} {F : Ty} (h : arrayMethod t ro m = some F) :
-    (PropertyKey.ofString m).isArrayIndex? = none ∧ PropertyKey.ofString m ≠ .string lengthKey := by
+    (∀ i, PropertyKey.ofString m ≠ .ofNat i) ∧ PropertyKey.ofString m ≠ .string lengthKey := by
   apply method_key
   rcases arrayMethod_name h with rfl | rfl | rfl | rfl <;> simp
 
 theorem stringMethod_key {m : String} {F : Ty} (h : stringMethod m = some F) :
-    (PropertyKey.ofString m).isArrayIndex? = none ∧ PropertyKey.ofString m ≠ .string lengthKey := by
+    (∀ i, PropertyKey.ofString m ≠ .ofNat i) ∧ PropertyKey.ofString m ≠ .string lengthKey := by
   apply method_key
   rcases stringMethod_name h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
 
@@ -55,20 +62,19 @@ section found
 
 variable {W : StoreTy} {s : State}
 
-/-- A key that is neither an index nor `length` is not an own property of a typed array. -/
+/-- A key that is neither canonical numeric nor `length` is not an own property of a typed array. -/
 theorem ArrayRest.ownProperty_none {o : Obj} {t : Ty} {len : Nat} {w : Bool} (hk : o.kind = .array len w)
-    (hr : ArrayRest W s o t) {key : PropertyKey} (hi : key.isArrayIndex? = none)
+    (hr : ArrayRest W s o t) {key : PropertyKey} (hi : ∀ i, key ≠ .ofNat i)
     (hlen : key ≠ .string lengthKey) : o.ownProperty? key = none := by
   simp only [Obj.ownProperty?, hk]
   split
   · rename_i h; exact absurd (by simpa using h) hlen
   apply List.lookup_eq_none_iff.mpr
   intro p hp
-  obtain ⟨⟨i, hi', hki⟩, _⟩ := hr.2.2.2 p.1 p.2 hp
+  obtain ⟨⟨i, hki⟩, _⟩ := hr.2.2.2 p.1 p.2 hp
   simp only [bne_iff_ne, ne_eq]
   intro he
-  rw [he, hki, Logic.PropertyKey.isArrayIndex?_ofNat hi'] at hi
-  cases hi
+  exact hi i (he ▸ hki)
 
 /-- The object of a value of an array or tuple type, with its typed representation. -/
 theorem ValueHasType.array_obj {σ : List (String × Ty)} {v : Value} {st : Ty} (hs : StoreOK W s)
@@ -145,7 +151,9 @@ theorem string_method_found (hs : StoreOK W s) (hl : LibraryOK W s) {str : JSStr
     simp only [primitiveOwnProperty?]
     split
     · rename_i h; exact absurd (by simpa using h) hkl
-    · rw [hki]; rfl
+    · cases h : (PropertyKey.ofString m).isArrayIndex? with
+      | none => rfl
+      | some i => exact absurd (Logic.PropertyKey.eq_ofNat_of_isArrayIndex? h) (hki i)
   have hprim' : primitiveOwnProperty? (.string str) (.string (JSString.ofString m)) = none := hprim
   have hfind' : FindsProp s (.string (JSString.ofString m)) s.intrinsics.stringPrototype
       (some (.data (.object f) w e c)) := hfind

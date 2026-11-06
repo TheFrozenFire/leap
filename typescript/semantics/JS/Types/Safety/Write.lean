@@ -11,11 +11,11 @@ record types depend on end at `Object.prototype`, which is no storage object.
 
 namespace JS.Types
 
-/-- An object kind after a write: the same, an array with at least as many elements, or an array
-iterator in another state. -/
+/-- An object kind after a write: the same, an array with at least as many elements, or a
+built-in iterator in another state. -/
 def KindGrows (k k' : ObjKind) : Prop :=
   k' = k ∨ (∃ len len' w, k = .array len w ∧ k' = .array len' w ∧ len ≤ len') ∨
-    ∃ g g', k = .generator .arrayIterator g ∧ k' = .generator .arrayIterator g'
+    ∃ b g g', k = .generator b g ∧ k' = .generator b g'
 
 section write
 
@@ -63,7 +63,7 @@ theorem setObj_kind {l' : Loc} {len : Nat} {w : Bool}
   · subst hl
     rw [ho, Option.map_some, Option.some.injEq] at h
     rw [setObj_obj?_eq ho, Option.map_some]
-    rcases hk with hk | ⟨len₁, len₂, w', h₁, h₂, hle⟩ | ⟨g, g', h₁, _⟩
+    rcases hk with hk | ⟨len₁, len₂, w', h₁, h₂, hle⟩ | ⟨b, g, g', h₁, _⟩
     · exact ⟨len, by rw [hk, h], Nat.le_refl _⟩
     · rw [h₁] at h
       cases h
@@ -177,7 +177,7 @@ theorem setObj_closuresFrom : ClosuresFrom s ({ s with objs := s.objs.set! l o' 
     rw [setObj_obj?_eq ho] at ho₂
     cases ho₂
     refine ⟨o, ho, ?_⟩
-    rcases hk with hk | ⟨_, _, _, _, h₂, _⟩ | ⟨_, _, _, h₂⟩
+    rcases hk with hk | ⟨_, _, _, _, h₂, _⟩ | ⟨_, _, _, _, h₂⟩
     · rw [← hk, hc]
     · rw [hc] at h₂; cases h₂
     · rw [hc] at h₂; cases h₂

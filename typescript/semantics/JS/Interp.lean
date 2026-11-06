@@ -587,6 +587,7 @@ abbrev orThrow (k : List Frame) (x : M Step) : M Step :=
 
 /-- The value of an array literal from its elements, holes as `none` (§13.2.4.1). -/
 def arrayOfElems (vals : List (Option Value)) : M Value := do
+  if vals.length > 4294967295 then throw (.limit arrayLimit)
   let props := vals.zipIdx |>.filterMap fun (v, i) => v.map fun v => (JSString.ofNat i, Property.data v)
   let l ← allocObj { kind := .array vals.length true, props, proto := some (← intrinsics).arrayPrototype }
   pure (.object l)
@@ -661,6 +662,7 @@ def evalExpr : Nat → EnvLoc → Expr → M Value
     | .this => resolveThis env
     | .array elems => do
       let vals ← evalElems fuel env elems
+      if vals.length > 4294967295 then throw (.limit arrayLimit)
       let props := vals.zipIdx |>.filterMap fun (v, i) => v.map fun v => (JSString.ofNat i, Property.data v)
       let l ← allocObj { kind := .array vals.length true, props, proto := some (← intrinsics).arrayPrototype }
       pure (.object l)

@@ -283,16 +283,17 @@ theorem evalElems_spread {e : Expr} {rest : List ArrayElem}
   apply Total.bind
   exact Total.mono (hrest s2 hw2 hx) (fun vs s3 h => Total.pure h) (fun _ _ h => h)
 
-/-- An array literal allocates an array with the elements' values. -/
+/-- An array literal of at most 2^32 − 1 elements allocates an array with the elements' values. -/
 theorem evalExpr_array {elems : List ArrayElem} {Q : Post Value}
     (h : Total (evalElems · env elems)
-      ⟨fun vals s1 => Q.ok (.object s1.objs.size)
+      ⟨fun vals s1 => vals.length ≤ 2^32 - 1 ∧ Q.ok (.object s1.objs.size)
         { s1 with objs := s1.objs.push (literalArray s1.intrinsics.arrayPrototype vals) }, Q.throw⟩ s) :
     Total (evalExpr · env (.array elems)) Q s := by
   apply Total.of_succ
   apply Total.bind
-  refine Total.mono h (fun vals s1 hv => ?_) (fun _ _ h => h)
-  exact Total.of_run (o := (.ok _, _)) (by simp [run_bind, run_map, intrinsics, run_allocObj]; rfl) hv
+  refine Total.mono h (fun vals s1 ⟨hlen, hv⟩ => ?_) (fun _ _ h => h)
+  exact Total.of_run (o := (.ok _, _))
+    (by simp [run_bind, run_map, intrinsics, run_allocObj, show ¬ vals.length > 4294967295 by omega]; rfl) hv
 
 theorem evalArgs_total {args : List ArrayElem} {Q : Post (List Value)}
     (h : Total (evalElems · env args) ⟨fun vals => Q.ok (vals.map (·.getD .undefined)), Q.throw⟩ s) :

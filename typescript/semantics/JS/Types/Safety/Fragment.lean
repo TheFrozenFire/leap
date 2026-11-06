@@ -1,3 +1,4 @@
+import JS.Types.Safety.Spread
 import JS.Types.Safety.PlaceAssign
 import JS.Types.Safety.ObjectLit
 import JS.Types.Safety.NamedFunction
@@ -34,6 +35,33 @@ theorem ArrayElem.exprsInFragment_mem {args : List ArrayElem} (h : ArrayElem.exp
       · exact ⟨e, rfl, h.1⟩
       · exact ih h.2 el hel
     | _ => simp [ArrayElem.exprsInFragment] at h
+
+theorem ArrayElem.elemsInFragment_mem {elems : List ArrayElem} (h : ArrayElem.elemsInFragment elems = true) :
+    ∀ el ∈ elems, ∃ e, (el = .expr e ∨ el = .spread e) ∧ FragmentExpr e := by
+  induction elems with
+  | nil => intro el hel; cases hel
+  | cons a elems ih =>
+    intro el hel
+    cases a with
+    | expr e | spread e =>
+      simp only [ArrayElem.elemsInFragment, Bool.and_eq_true] at h
+      rcases List.mem_cons.mp hel with rfl | hel
+      · exact ⟨e, by simp, h.1⟩
+      · exact ih h.2 el hel
+    | hole => simp [ArrayElem.elemsInFragment] at h
+
+/-- The elements of a tuple literal are expressions. -/
+theorem HasTupleElems.exprs {Γ : Ctx} :
+    ∀ {Φ Φ' : Fl} {elems : List ArrayElem} {ts : List Ty}, HasTupleElems Γ Φ elems ts Φ' →
+      ∀ el ∈ elems, ∃ e, el = .expr e
+  | _, _, [], _, _ => fun _ hel => by cases hel
+  | _, _, _ :: _, _, h => by
+    cases h with
+    | expr _ _ hrest =>
+      intro el hel
+      rcases List.mem_cons.mp hel with rfl | hel
+      · exact ⟨_, rfl⟩
+      · exact hrest.exprs el hel
 
 theorem PropDef.initsInFragment_parts {props : List PropDef} (h : PropDef.initsInFragment props = true) :
     ∃ parts : List (JSString × Expr), props = parts.map (fun ke => .init (.lit ke.1) ke.2) ∧
@@ -260,8 +288,8 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
   case array =>
     intro elems Γ Φ τ Φ' hde _ _ Φ₀ σ W st env hΦ hfo hc ht
     cases hΦ
-    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true, decide_eq_true_eq] at hfo
-    exact safe_array_lit ih (ArrayElem.exprsInFragment_mem hfo.1) hfo.2 hde hc ht
+    simp only [FragmentExpr, Expr.inFragment] at hfo
+    exact safe_array_lit ih (ArrayElem.elemsInFragment_mem hfo) hde hc ht
   case object =>
     intro _ _ _ _ _ _ hprops hso _ _ Φ₀ σ W st env hΦ hfo hc ht
     cases hΦ
@@ -271,8 +299,12 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
   case tuple =>
     intro elems Γ Φ ts Φ' hde _ _ Φ₀ σ W st env hΦ hfo hc ht
     cases hΦ
-    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true, decide_eq_true_eq] at hfo
-    exact safe_tuple_lit ih (ArrayElem.exprsInFragment_mem hfo.1) hfo.2 hde hc ht
+    simp only [FragmentExpr, Expr.inFragment] at hfo
+    exact safe_tuple_lit ih (fun el hel => by
+      obtain ⟨e, he, hPe⟩ := ArrayElem.elemsInFragment_mem hfo el hel
+      obtain ⟨e', rfl⟩ := hde.exprs el hel
+      rcases he with he | he <;> cases he
+      exact ⟨e, rfl, hPe⟩) hde hc ht
   case callMethod =>
     intro o s ot of m tps recv ps rest res targs args Φa Γ Φ hdo hm hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
       hΦ hfo hc ht

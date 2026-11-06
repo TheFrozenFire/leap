@@ -128,7 +128,7 @@ structure ArrayView (W : StoreTy) (s : State) (l : Loc) (t : Ty) : Prop where
   obj : ∃ o len w, s.obj? l = some o ∧ o.kind = .array len w ∧ len < 2^32 ∧
     (∀ i < len, ∃ v, o.props.lookup (.ofNat i) = some (.data v true true true) ∧ ValueHasType W v t) ∧
     o.proto = some s.intrinsics.arrayPrototype ∧ o.unmodelled = [] ∧
-    ∀ k p, (k, p) ∈ o.props → (∃ i, i < 2^32 - 1 ∧ k = .ofNat i) ∧
+    ∀ k p, (k, p) ∈ o.props → (∃ i, k = .ofNat i) ∧
       ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
 
 /-- A value of an array type is an array object whose elements have the element type. -/
@@ -216,6 +216,39 @@ theorem tupleSub_get : ∀ {ds ts : List Ty} {ro : Bool}, tupleSub ds ts ro = tr
 section reads
 
 variable {W : StoreTy} {s : State}
+
+/-- A value of a tuple type is an array object whose elements have the type of its members. -/
+theorem ValueHasType.tupleView {σ : List (String × Ty)} {b : Value} {ts : List Ty} {ro : Bool}
+    (hs : StoreOK W s) (hv : ValueHasType W b ((Ty.tuple ts ro).subst σ)) :
+    ∃ l, b = .object l ∧ ArrayView W s l ((Ty.ofMembers ts).subst σ) := by
+  rw [Ty.subst_tuple] at hv
+  obtain ⟨l, d, rfl, hd, hview⟩ := hv
+  obtain ⟨o, ho, hok⟩ := hs.objs l d hd
+  refine ⟨l, rfl, ?_⟩
+  cases d with
+  | tuple ds =>
+    simp only [ObjTy.view, sub, Bool.and_eq_true, Bool.not_eq_true'] at hview
+    obtain ⟨hlen, hsub⟩ := tupleSub_get hview.2
+    have hmem : ∀ i (hi : i < ds.length) v, ValueHasType W v ds[i] →
+        ValueHasType W v ((Ty.ofMembers ts).subst σ) := by
+      intro i hi v hv
+      have hi' : i < ts.length := by rw [← List.length_map (f := (·.subst σ)), ← hlen]; exact hi
+      have := hsub i hi (by simpa using hi')
+      simp only [List.getElem_map] at this
+      exact ValueHasType.subst_ofMembers_iff.mpr ⟨ts[i], List.getElem_mem hi', hv.of_subtype this⟩
+    obtain ⟨⟨hk, hdl, hel⟩, hp, _, hu, hr⟩ := hok
+    refine ⟨⟨o, ds.length, true, ho, hk, hdl, fun i hi => ?_, hp, hu, fun k p hkp => ?_⟩⟩
+    · obtain ⟨v, hv, ht⟩ := hel i hi
+      exact ⟨v, hv, hmem i hi v ht⟩
+    · obtain ⟨hk', v, w, e', c, rfl, ht⟩ := hr k p hkp
+      obtain ⟨t, htm, hvt⟩ := ValueHasType.ofMembers_iff.mp ht
+      obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem htm
+      exact ⟨hk', v, w, e', c, rfl, hmem i hi v hvt⟩
+  | array t' => simp [ObjTy.view, sub] at hview
+  | record _ => simp [ObjTy.view, sub] at hview
+  | function F | builtin _ F =>
+    obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
+    simp [ObjTy.view, sub] at hview
 
 /-- A Number key read from a value of an array type: an element or `undefined`. -/
 theorem array_read {σ : List (String × Ty)} {b : Value} {e : Ty} {ro : Bool} {x : Number}

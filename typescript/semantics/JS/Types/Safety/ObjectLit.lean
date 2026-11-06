@@ -42,8 +42,9 @@ theorem Out.after {α β : Type} {W W₁ : StoreTy} {s s₁ : State} {env : EnvL
   rw [hc'] at h₁
   rcases r with e | a
   · cases e with
-    | throw v => obtain ⟨W₂, h⟩ := h₁; exact ⟨W₂, trans h⟩
+    | throw v => obtain ⟨W₂, h, hthv⟩ := h₁; exact ⟨W₂, trans h, hthv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h₁
   · obtain ⟨W₂, h, hr⟩ := h₁
     exact h₂ W₂ a s₂ (trans h) h hr
@@ -61,6 +62,7 @@ theorem Out.bind_from {α β : Type} {W : StoreTy} {s s₁ : State} {env : EnvLo
   · cases e with
     | throw v => exact h₁
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h₁
   · obtain ⟨W₂, h, hr⟩ := h₁
     exact h₂ W₂ a s₂ h hr

@@ -42,12 +42,14 @@ structure Step (W : StoreTy) (s : State) (W' : StoreTy) (s' : State) (env : EnvL
   newEnvs : ∀ l bs, W'.envs l = some bs → W.envs l = none → s.envs.size ≤ l
   closures : FragmentClosures s → FragmentClosures s'
 
-/-- The outcome of an evaluation: a typed step, and for a normal result `R` of the result. -/
+/-- The outcome of an evaluation: a typed step, for a normal result `R` of the result, and for a
+`throw` a valid thrown value. -/
 def Out {α : Type} (W : StoreTy) (s : State) (env : EnvLoc) (sm : Summary) (inits : List String)
     (R : StoreTy → α → State → Prop) : Except Abort α × State → Prop
   | (.ok a, s') => ∃ W', Step W s W' s' env sm inits ∧ R W' a s'
-  | (.error (.throw _), s') => ∃ W', Step W s W' s' env sm inits
+  | (.error (.throw v), s') => ∃ W', Step W s W' s' env sm inits ∧ v.Valid s'
   | (.error .outOfFuel, _) => True
+  | (.error (.limit _), _) => True
   | (.error (.unsupported _), _) => False
 
 @[simp] theorem Summary.append_assigned (a b : Summary) : (a ++ b).assigned = a.assigned ++ b.assigned := rfl
@@ -198,8 +200,9 @@ theorem Out.mono {α : Type} {W : StoreTy} {s : State} {env : EnvLoc} {sm sm' : 
   rcases o with ⟨r, s'⟩
   rcases r with e | a
   · cases e with
-    | throw v => obtain ⟨W', hst⟩ := h; exact ⟨W', hst.mono ha hc hi⟩
+    | throw v => obtain ⟨W', hst, hthv⟩ := h; exact ⟨W', hst.mono ha hc hi, hthv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h
   · obtain ⟨W', hst, hr⟩ := h
     exact ⟨W', hst.mono ha hc hi, hR W' a s' hst hr⟩
@@ -224,10 +227,11 @@ theorem Out.bind {α β : Type} {W : StoreTy} {s : State} {env : EnvLoc} {sm₁ 
   rcases r with e | a
   · cases e with
     | throw v =>
-      obtain ⟨W₁, hst⟩ := h₁
+      obtain ⟨W₁, hst, hthv⟩ := h₁
       exact ⟨W₁, hst.mono (fun x hx => List.mem_append_left _ hx)
-        (fun h => by simp [h]) (fun _ h => h)⟩
+        (fun h => by simp [h]) (fun _ h => h), hthv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h₁
   · obtain ⟨W₁, hst₁, hr₁⟩ := h₁
     have h := h₂ W₁ a s₁ hst₁ hr₁
@@ -236,8 +240,9 @@ theorem Out.bind {α β : Type} {W : StoreTy} {s : State} {env : EnvLoc} {sm₁ 
     rw [hd] at h
     rcases r₂ with e₂ | b
     · cases e₂ with
-      | throw v => obtain ⟨W₂, hst₂⟩ := h; exact ⟨W₂, Step.trans hs henv hst₁ hst₂⟩
+      | throw v => obtain ⟨W₂, hst₂, hthv⟩ := h; exact ⟨W₂, Step.trans hs henv hst₁ hst₂, hthv⟩
       | outOfFuel => trivial
+      | limit _ => trivial
       | unsupported => exact h
     · obtain ⟨W₂, hst₂, hr₂⟩ := h
       exact ⟨W₂, Step.trans hs henv hst₁ hst₂, hr₂⟩

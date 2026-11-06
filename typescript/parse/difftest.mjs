@@ -17,7 +17,7 @@ if (process.argv.length !== 3) {
   console.error('usage: node difftest.mjs DIR');
   process.exit(1);
 }
-const counts = { pass: 0, fail: 0, unsupported: 0, 'out of fuel': 0 };
+const counts = { pass: 0, fail: 0, unsupported: 0, limit: 0, 'out of fuel': 0 };
 const temp = mkdtempSync(join(tmpdir(), 'leap-difftest-'));
 try {
   for (const name of readdirSync(resolve(process.argv[2])).filter(f => /\.(js|ts)$/.test(f)).sort()) {
@@ -40,6 +40,10 @@ try {
       }
       if (actual.startsWith('unsupported:')) {
         counts.unsupported++; console.log(`unsupported ${name}: ${actual.slice(12)}`);
+        continue;
+      }
+      if (actual.startsWith('limit:')) {
+        counts.limit++; console.log(`limit ${name}: ${actual.slice(6)}`);
         continue;
       }
       const node = run(process.execPath, [join(here, 'node-run.mjs'), file]);

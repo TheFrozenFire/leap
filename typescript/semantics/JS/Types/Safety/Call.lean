@@ -27,8 +27,9 @@ structure CallStep (W : StoreTy) (s : State) (W' : StoreTy) (s' : State) : Prop 
 /-- The outcome of a call with result type `res`. -/
 def CallOut (W : StoreTy) (s : State) (res : Ty) : Except Abort Value × State → Prop
   | (.ok v, s') => ∃ W', CallStep W s W' s' ∧ ValueHasType W' v res ∧ v.Valid s'
-  | (.error (.throw _), s') => ∃ W', CallStep W s W' s'
+  | (.error (.throw v), s') => ∃ W', CallStep W s W' s' ∧ v.Valid s'
   | (.error .outOfFuel, _) => True
+  | (.error (.limit _), _) => True
   | (.error (.unsupported _), _) => False
 
 section steps
@@ -55,8 +56,9 @@ theorem CallOut.out {τ : Ty} {o : Except Abort Value × State} {env : EnvLoc} {
   rcases o with ⟨r, s'⟩
   rcases r with e | v
   · cases e with
-    | throw v => obtain ⟨W', hst⟩ := h; exact ⟨W', hst.step env hc inits⟩
+    | throw v => obtain ⟨W', hst, hthv⟩ := h; exact ⟨W', hst.step env hc inits, hthv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h
   · obtain ⟨W', hst, hv, hvv⟩ := h
     exact ⟨W', hst.step env hc inits, hv, hvv⟩
@@ -94,9 +96,10 @@ theorem CallOutcome.callOut {W : StoreTy} {s : State} {τ : Ty} {o : Except Abor
   rcases r with e | v
   · cases e with
     | throw v =>
-      obtain ⟨W', hw, ⟨hno, hne⟩, hs', hp, hu⟩ := h
-      exact ⟨W', ⟨hw, hs', hp, hu, hno, hne, ClosuresFrom.fragment hk⟩⟩
+      obtain ⟨W', hw, ⟨hno, hne⟩, hs', hp, hu, hvv⟩ := h
+      exact ⟨W', ⟨hw, hs', hp, hu, hno, hne, ClosuresFrom.fragment hk⟩, hvv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h
   · obtain ⟨W', hw, ⟨hno, hne⟩, hs', hp, hu, hv, hvv⟩ := h
     exact ⟨W', ⟨hw, hs', hp, hu, hno, hne, ClosuresFrom.fragment hk⟩, hv, hvv⟩

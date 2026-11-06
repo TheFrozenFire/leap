@@ -1061,8 +1061,9 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
     rcases r with ⟨r, s₃⟩
     rcases r with e | cmp
     · cases e with
-      | throw v => obtain ⟨W₃, hst⟩ := ho; exact ⟨W₃, mk hst⟩
+      | throw v => obtain ⟨W₃, hst, hthv⟩ := ho; exact ⟨W₃, mk hst, hthv⟩
       | outOfFuel => trivial
+      | limit _ => trivial
       | unsupported => exact ho
     · obtain ⟨W₃, hst, hR⟩ := ho
       cases cmp with
