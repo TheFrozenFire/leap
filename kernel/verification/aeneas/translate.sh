@@ -2,6 +2,7 @@
 # Translate the kernel to Lean with Charon and Aeneas (github.com/zksecurity/aeneas-pp, branch leap-kernel, at the
 # revision lean/lakefile.lean requires). The generated Types.lean and Funs.lean land in the Lean project lean/, which
 # provides the external types and functions (lean/Kernel/*External.lean); `lake build` in lean/ checks them.
+# lean/Kernel/Generated.stamp records the inputs of the translation (see check.sh).
 # Usage: CHARON=<charon binary> AENEAS=<aeneas binary> translate.sh [aeneas options]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,6 +24,14 @@ opaque=(
   leap_kernel::parse::_::finish
 )
 
+# The Aeneas binary must be the revision whose Lean library the project builds against.
+aeneas_rev=$("${AENEAS:?}" -version | awk '{print $2}')
+pinned_rev=$(sed -n 's/^require aeneas from git .* @ "\([0-9a-f]*\)".*/\1/p' "$here/lean/lakefile.lean")
+if [[ "$pinned_rev" != "$aeneas_rev"* ]]; then
+  echo "translate.sh: Aeneas is at $aeneas_rev, lean/lakefile.lean requires $pinned_rev" >&2
+  exit 1
+fi
+
 cd "$kernel"
 "${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
   "${opaque[@]/#/--opaque=}" --dest-file "$llbc"
@@ -31,3 +40,8 @@ cd "$kernel"
 "${AENEAS:?}" -backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential \
   -subdir Kernel -namespace Kernel \
   "$@" -dest "$here/lean" "$llbc"
+{
+  echo "sources $("$here/sources-digest.sh")"
+  echo "charon $("$CHARON" version)"
+  echo "aeneas $aeneas_rev"
+} > "$here/lean/Kernel/Generated.stamp"
