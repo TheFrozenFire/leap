@@ -49,8 +49,7 @@ structure StringifyState where
 def join (parts : List JSString) (sep : JSString) : JSString :=
   ⟨(parts.map (·.units)).intersperse sep.units |>.flatten⟩
 
-/-- SerializeJSONProperty, SerializeJSONObject and SerializeJSONArray (§25.5.2.2, §25.5.2.5–6).
-Fuel bounds recursive callbacks that continually introduce fresh objects. -/
+/-- SerializeJSONProperty, SerializeJSONObject and SerializeJSONArray (§25.5.2.2, §25.5.2.5–6). Fuel bounds recursive callbacks that continually introduce fresh objects. -/
 def serialize : Nat → CallFn → StringifyState → List Loc → JSString → Loc → JSString → M (Option JSString)
   | 0, _, _, _, _, _, _ => throw .outOfFuel
   | fuel+1, call, cfg, stack, indent, holder, key => do

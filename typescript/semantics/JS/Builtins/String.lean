@@ -82,8 +82,7 @@ def character (name : _root_.String) (call : CallFn) (this : Value) (args : List
         return .number (.ofNat (65536 + (c - 55296) * 1024 + next.toNat - 56320))
   return .number (.ofNat c)
 
-/-- indexOf, lastIndexOf, includes, startsWith and endsWith (§22.1.3.7–9, 11, 12, 20).
-The subset has no Symbols or RegExp objects. -/
+/-- indexOf, lastIndexOf, includes, startsWith and endsWith (§22.1.3.7–9, §22.1.3.11, §22.1.3.24). The subset has no Symbols or RegExp objects. -/
 def search (name : _root_.String) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let s ← receiver call this
   let needle ← toJSString call (arg args 0)
@@ -121,7 +120,7 @@ def trim (start finish : Bool) (call : CallFn) (this : Value) (_args : List Valu
   let units := if finish then (units.reverse.dropWhile Global.whitespace).reverse else units
   return .string ⟨units⟩
 
-/-- StringPad (§22.1.3.17.1), including conversion order and empty filler. -/
+/-- StringPaddingBuiltinsImpl and StringPad (§22.1.3.17.1–2), including conversion order and empty filler. -/
 def pad (start : Bool) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let s ← receiver call this
   let n := (← toNumber call (arg args 0)).toIntegerOrInfinity
