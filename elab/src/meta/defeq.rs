@@ -1296,9 +1296,7 @@ impl Meta {
         if let Some(k) = self.nat_lit_value(e) {
             return Some(k);
         }
-        let (f, args) = self.st.app_args(e);
-        let c = self.st.const_name(f)?;
-        if c == self.k.nat_zero && args.is_empty() {
+        if self.st.is_const_of(e, self.k.nat_zero) {
             return Some(0);
         }
         None
