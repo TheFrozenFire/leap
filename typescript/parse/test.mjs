@@ -90,7 +90,7 @@ test('unsupported syntax and ECMAScript early errors have source locations', () 
     'class X {}', 'const x = {get a() { return true; }};', 'const x = {set a(v) {}};',
     'function* f() {}', 'async function f() {}', 'const f = async () => true;',
     'const x = a?.b;', 'const x = a?.();', 'const x = a?.[true];',
-    'function f() { return arguments; }', 'delete x.a;', 'const x = /a/;',
+    'delete x.a;', 'const x = /a/;',
     'import x from "x";', 'export * from "x";', 'export {x} from "x";',
     'export default true;', 'for (const x in {}) {}', 'for await (const x of []) {}',
     'let x; x &&= true;', 'let x; x ||= true;', 'let x; x ??= true;',

@@ -92,7 +92,7 @@ global environment is declarative: global bindings are not properties of a globa
 def setupRealm : M Unit := do
   let objectPrototype ← allocObj { kind := .ordinary, proto := none }
   let functionPrototype ← allocObj { kind := .builtin "Function.prototype", proto := some objectPrototype }
-  let arrayPrototype ← allocObj { kind := .array #[], proto := some objectPrototype }
+  let arrayPrototype ← allocObj { kind := .array 0 true, proto := some objectPrototype }
   let stringPrototype ← allocObj { kind := .stringWrapper ⟨[]⟩, proto := some objectPrototype }
   let numberPrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
   let booleanPrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
@@ -102,9 +102,24 @@ def setupRealm : M Unit := do
   let rangeErrorPrototype ← nativeError
   let referenceErrorPrototype ← nativeError
   let syntaxErrorPrototype ← nativeError
+  let throwTypeError ← allocObj {
+    kind := .builtin "%ThrowTypeError%", proto := some functionPrototype,
+    extensible := false, props := [
+      (lengthKey, .data (.number (.ofNat 0)) false false false),
+      (ofString "name", .data (.string (ofString "")) false false false)] }
+  let iteratorFunction (builtin name : String) : M Loc := allocObj {
+    kind := .builtin builtin, proto := some functionPrototype, props := [
+      (lengthKey, .data (.number (.ofNat 0)) false false true),
+      (ofString "name", .data (.string (ofString name)) false false true)] }
+  let arrayValues ← iteratorFunction "Array.prototype.values" "values"
+  let stringIterator ← iteratorFunction "String.prototype.@@iterator" "[Symbol.iterator]"
+  modifyObj arrayPrototype fun obj => { obj with
+    iteratorProperty := some (.data (.object arrayValues) true false true) }
+  modifyObj stringPrototype fun obj => { obj with
+    iteratorProperty := some (.data (.object stringIterator) true false true) }
   let intrinsics : Intrinsics := ⟨objectPrototype, functionPrototype, arrayPrototype,
     stringPrototype, numberPrototype, booleanPrototype, errorPrototype, typeErrorPrototype,
-    rangeErrorPrototype, referenceErrorPrototype, syntaxErrorPrototype⟩
+    rangeErrorPrototype, referenceErrorPrototype, syntaxErrorPrototype, throwTypeError, arrayValues, stringIterator⟩
   modify fun s => { s with intrinsics }
   for (l, name) in [(errorPrototype, "Error"), (typeErrorPrototype, "TypeError"),
       (rangeErrorPrototype, "RangeError"), (referenceErrorPrototype, "ReferenceError"),

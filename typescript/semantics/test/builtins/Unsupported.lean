@@ -10,14 +10,8 @@ private def ctor (name : String) : M Value := do
 private def unsupportedCases : List (String × M Value) := [
   ("Number boxing", Builtins.Object.constructor noCall .undefined [.number (.ofNat 1)]),
   ("Boolean boxing", Builtins.Object.valueOf noCall (.bool true) []),
-  ("property descriptors", do
-    let descriptors ← allocOrdinary
-    Builtins.Object.create noCall .undefined [.null, .object descriptors]),
-  ("exotic freezing", do
-    let a ← allocArray []
-    Builtins.Object.freeze noCall .undefined [.object a]),
-  ("intrinsic accessor freezing", do
-    Builtins.Object.freeze noCall .undefined [.object (← intrinsics).objectPrototype]),
+  ("unmodelled intrinsic freezing", do
+    Builtins.Object.setIntegrityLevel true noCall .undefined [.object (← intrinsics).objectPrototype]),
   ("bound functions", do
     Builtins.Function.bind noCall (.object (← intrinsics).functionPrototype) []),
   ("function source text", do
@@ -25,7 +19,7 @@ private def unsupportedCases : List (String × M Value) := [
   ("dynamic function source", Builtins.Function.constructor noCall .undefined []),
   ("custom species", do
     let a ← allocArray []
-    createDataPropertyOrThrow a (.ofString "constructor") .null
+    createDataPropertyOrThrow noCall a (.ofString "constructor") .null
     Builtins.Array.slice noCall (.object a) []),
   ("custom Array.from construction", do
     let items ← allocArray []
@@ -35,22 +29,17 @@ private def unsupportedCases : List (String × M Value) := [
   ("non-array fromEntries iterable", do
     Builtins.Object.fromEntries noCall .undefined [.string (.ofString "")]),
   ("Error stack reads", do
-    let error ← Builtins.Error.constructor "Error" noCall .undefined []
-    getV error (.ofString "stack")),
+    let error ← (Builtins.Error.constructor "Error").call noCall .undefined []
+    getV noCall error (.ofString "stack")),
   ("Error stack descriptors", do
-    let error ← Builtins.Error.constructor "Error" noCall .undefined []
+    let error ← (Builtins.Error.constructor "Error").call noCall .undefined []
     Builtins.Object.ownTest false noCall error [.string (.ofString "stack")]),
-  ("legacy prototype setter", do
-    let target ← allocOrdinary
-    let source ← allocOrdinary
-    createDataPropertyOrThrow source (.ofString "__proto__") .null
-    Builtins.Object.assign noCall .undefined [.object target, .object source]),
   ("unmodelled deletion", do
     Builtins.Object.deletePropertyOrThrow (← intrinsics).functionPrototype (.ofString "caller")
     pure .undefined),
   ("infinite cyclic flattening", do
     let a ← allocArray []
-    createDataPropertyOrThrow a (.ofNat 0) (.object a)
+    createDataPropertyOrThrow noCall a (.ofNat 0) (.object a)
     Builtins.Array.flat false noCall (.object a) [.number .posInf])]
 
 private def typeErrorCases : List (String × M Value) := [

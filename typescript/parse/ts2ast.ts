@@ -50,7 +50,7 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
     if (ts.canHaveDecorators(node) && ts.getDecorators(node)?.length) fail(node, 'decorators are unsupported');
   }
   function id(node: ts.Identifier): string {
-    if (node.text === 'arguments' || node.text === 'eval') fail(node, `${node.text} is unsupported`);
+    if (node.text === 'eval') fail(node, `${node.text} is unsupported`);
     return node.text;
   }
   function key(node: ts.PropertyName): Node {
