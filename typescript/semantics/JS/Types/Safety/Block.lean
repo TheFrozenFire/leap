@@ -1,4 +1,4 @@
-import JS.Types.Safety.Decls
+import JS.Types.Safety.Closure
 
 /-!
 # Blocks

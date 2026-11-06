@@ -1,4 +1,5 @@
 import JS.Types.Safety.Block
+import JS.Types.Safety.Decls
 
 /-!
 # Statement lists and blocks

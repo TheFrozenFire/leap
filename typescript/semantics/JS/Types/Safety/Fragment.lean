@@ -1,5 +1,6 @@
 import JS.Types.Safety.PlaceAssign
 import JS.Types.Safety.ObjectLit
+import JS.Types.Safety.NamedFunction
 
 /-!
 # Expressions of the fragment
@@ -245,13 +246,17 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
         exact safe_update_var hx hmut hτ hr hn hsub ht
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case function =>
-    intro f Γ F Φ _ _ hwF hf _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
+    intro f Γ F Φ _ hfresh hwF hf _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
     rcases f with ⟨nm, ps, r, b, kd⟩
     cases nm with
     | none =>
       simp only [FragmentExpr, Expr.inFragment] at hfo
       exact safe_function hfo hwF hf hc ht
-    | some _ => simp [FragmentExpr, Expr.inFragment] at hfo
+    | some x =>
+      cases kd with
+      | normal =>
+        exact safe_named_function (by simpa [FragmentExpr, Expr.inFragment] using hfo) hfresh hwF hf hc ht
+      | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case array =>
     intro elems Γ Φ τ Φ' hde _ _ Φ₀ σ W st env hΦ hfo hc ht
     cases hΦ

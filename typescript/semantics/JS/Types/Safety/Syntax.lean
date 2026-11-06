@@ -37,6 +37,7 @@ def Expr.inFragment : Expr → Bool
   | .assign none (.index o k) v => o.inFragment && k.inFragment && v.inFragment
   | .update _ _ (.ident _) => true
   | .function (.mk none ps r b k) => Function.inFragment (.mk none ps r b k)
+  | .function (.mk (some x) ps r b .normal) => Function.inFragment (.mk (some x) ps r b .normal)
   | .call (.ident _) args => ArrayElem.exprsInFragment args
   | .call (.member o _) args => o.inFragment && ArrayElem.exprsInFragment args
   | .array elems => ArrayElem.exprsInFragment elems && decide (elems.length < 2^32 - 1)
