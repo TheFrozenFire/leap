@@ -83,8 +83,8 @@ structure CellsWF (s : State) : Prop where
   envs : ∀ e r, s.env? e = some r → EnvWF s e r
 
 /-- An object's own property `key` holds the built-in function object of the given name. -/
-def HasBuiltinMethod (s : State) (o : Obj) (key name : String) : Prop :=
-  ∃ f w e c fo, o.ownProperty? (ofString key) = some (.data (.object f) w e c) ∧
+def HasBuiltinMethod (s : State) (o : Obj) (key : PropertyKey) (name : String) : Prop :=
+  ∃ f w e c fo, o.ownProperty? key = some (.data (.object f) w e c) ∧
     s.obj? f = some fo ∧ fo.kind = .builtin name
 
 /-- No array-index key is an own property of the object or unmodelled on it. -/
@@ -93,19 +93,24 @@ def NoIndexProps (o : Obj) : Prop :=
     o.unmodelled.contains (JSString.ofNat i) = false
 
 /-- The realm has the built-ins whose specifications the logic proves: `Object.prototype` ends
-prototype chains, `Array.prototype` inherits from it and has `push`, `slice` and `constructor`,
-neither has array-index properties, and the global `Math` has `floor`. -/
+prototype chains, `Array.prototype` inherits from it and has `push`, `slice`, `constructor` and
+`@@iterator` (`Array.prototype.values`), neither has array-index properties,
+`%ArrayIteratorPrototype%` has `next`, and the global `Math` has `floor`. -/
 structure Realm (s : State) : Prop where
   objectPrototype : ∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ o.proto = none ∧
     NoIndexProps o
   arrayPrototype : ∃ o, s.obj? s.intrinsics.arrayPrototype = some o ∧
     o.proto = some s.intrinsics.objectPrototype ∧ NoIndexProps o ∧
-    HasBuiltinMethod s o "push" "Array.prototype.push" ∧
-    HasBuiltinMethod s o "slice" "Array.prototype.slice" ∧
-    HasBuiltinMethod s o "constructor" "Array"
+    HasBuiltinMethod s o (ofString "push") "Array.prototype.push" ∧
+    HasBuiltinMethod s o (ofString "slice") "Array.prototype.slice" ∧
+    HasBuiltinMethod s o (ofString "constructor") "Array" ∧
+    HasBuiltinMethod s o (.ofWellKnown .iterator) "Array.prototype.values"
+  arrayIteratorPrototype : ∃ o, s.obj? s.intrinsics.arrayIteratorPrototype = some o ∧
+    HasBuiltinMethod s o (ofString "next") "%ArrayIteratorPrototype%.next"
   functionPrototype : s.intrinsics.functionPrototype < s.objs.size
   math : ∃ g b m mo, s.env? s.globalEnv = some g ∧ g.vars.lookup "Math" = some b ∧
-    b.value = some (.object m) ∧ s.obj? m = some mo ∧ HasBuiltinMethod s mo "floor" "Math.floor"
+    b.value = some (.object m) ∧ s.obj? m = some mo ∧
+    HasBuiltinMethod s mo (ofString "floor") "Math.floor"
 
 /-- A well-formed state whose realm has the certified built-ins. -/
 structure World (s : State) : Prop where
@@ -277,21 +282,23 @@ theorem setEnv (h : CellsWF s) {e : EnvLoc} {r : EnvRec} (hr : EnvWF s e r) :
 
 end CellsWF
 
-theorem HasBuiltinMethod.extend {s s' : State} {o : Obj} {key name : String} (hx : Extends s s')
+theorem HasBuiltinMethod.extend {s s' : State} {o : Obj} {key : PropertyKey} {name : String} (hx : Extends s s')
     (h : HasBuiltinMethod s o key name) : HasBuiltinMethod s' o key name := by
   obtain ⟨f, w, e, c, fo, hp, hf, hk⟩ := h
   exact ⟨f, w, e, c, fo, hp, (hx.obj f (lt_of_obj? hf)).trans hf, hk⟩
 
 theorem Realm.extend {s s' : State} (h : Realm s) (hx : Extends s s') : Realm s' := by
-  obtain ⟨⟨oo, hoo, hop, hoi⟩, ⟨ao, hao, hap, hai, hpush, hslice, hctor⟩, hfp,
-    ⟨g, b, m, mo, hg, hb, hbv, hm, hfloor⟩⟩ := h
+  obtain ⟨⟨oo, hoo, hop, hoi⟩, ⟨ao, hao, hap, hai, hpush, hslice, hctor, hiter⟩, ⟨io, hio, hnext⟩,
+    hfp, ⟨g, b, m, mo, hg, hb, hbv, hm, hfloor⟩⟩ := h
   have ho : ∀ {l o}, s.obj? l = some o → s'.obj? l = some o :=
     fun hl => (hx.obj _ (lt_of_obj? hl)).trans hl
   refine ⟨⟨oo, ?_, hop, hoi⟩, ⟨ao, ?_, ?_, hai, hpush.extend hx, hslice.extend hx,
-    hctor.extend hx⟩, ?_, ⟨g, b, m, mo, ?_, hb, hbv, ho hm, hfloor.extend hx⟩⟩
+    hctor.extend hx, hiter.extend hx⟩, ⟨io, ?_, hnext.extend hx⟩, ?_,
+    ⟨g, b, m, mo, ?_, hb, hbv, ho hm, hfloor.extend hx⟩⟩
   · rw [hx.intrinsics]; exact ho hoo
   · rw [hx.intrinsics]; exact ho hao
   · rw [hx.intrinsics]; exact hap
+  · rw [hx.intrinsics]; exact ho hio
   · rw [hx.intrinsics]; exact Nat.lt_of_lt_of_le hfp hx.objs_size
   · rw [hx.globalEnv]; exact (hx.env _ (lt_of_env? hg)).trans hg
 
