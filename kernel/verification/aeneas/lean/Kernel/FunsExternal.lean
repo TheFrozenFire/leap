@@ -299,8 +299,6 @@ axiom core.array.Array.map
   {T : Type _} {F : Type _} {U : Type _} {N : Std.Usize}
   (opsfunctionFnMutFTupleTUInst : core.ops.function.FnMut F T U) :
   Array T N → F → Result (Array U N)
-axiom_closure_mono core.array.Array.map
-
 
 /-- [core::bool::{bool}::then_some]:
     Source: '/rustc/library/core/src/bool.rs', lines 36:4-36:72
@@ -2329,8 +2327,6 @@ axiom std.sync.once_lock.OnceLock.get_or_init
   {T : Type _} {F : Type _} (coreopsfunctionFnOnceFTupleTInst :
   core.ops.function.FnOnce F Unit T) :
   std.sync.once_lock.OnceLock T → F → Result T
-axiom_closure_mono std.sync.once_lock.OnceLock.get_or_init
-
 
 /-- [alloc::borrow::{impl core::ops::deref::Deref<B> for alloc::borrow::Cow<'_0, B, Clause0_Owned>}::deref]:
     Source: '/rustc/library/alloc/src/borrow.rs', lines 349:4-349:25
@@ -3878,15 +3874,8 @@ axiom ArrayT4.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
 @[rust_fun "smallvec::{smallvec::Array<[@T; 16], @T>}::size"]
 axiom ArrayT16.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
 
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::submit]:
-    Source: 'src/parse.rs', lines 794:4-847:5 -/
-axiom parse.Input.submit
-  :
-  parse.Input → Result ((core.result.Result Unit error_ast.Error) ×
-    parse.Input)
-
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::finish]:
-    Source: 'src/parse.rs', lines 777:4-789:5 -/
+    Source: 'src/parse.rs', lines 783:4-795:5 -/
 axiom parse.Input.finish
   :
   parse.Input → Result ((core.result.Result Unit error_ast.Error) ×
@@ -3981,4 +3970,11 @@ axiom ingest.linesT0readclosure_1
 /-- [leap_kernel::main]:
     Source: 'src/main.rs', lines 49:0-96:1 -/
 axiom main : Result Unit
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::submit]:
+    Source: 'src/parse.rs', lines 800:4-853:5 -/
+axiom parse.Input.submit
+  :
+  parse.Input → Result ((core.result.Result Unit error_ast.Error) ×
+    parse.Input)
 

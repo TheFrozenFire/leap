@@ -26,6 +26,8 @@ opaque=(
 cd "$kernel"
 "${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
   "${opaque[@]/#/--opaque=}" --dest-file "$llbc"
-"${AENEAS:?}" -backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods \
+# Aeneas translates the function bodies sequentially: in parallel the translation takes several
+# times longer.
+"${AENEAS:?}" -backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential \
   -subdir Kernel -namespace Kernel \
   "$@" -dest "$here/lean" "$llbc"
