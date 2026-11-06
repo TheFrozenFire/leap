@@ -710,7 +710,7 @@ impl Meta {
     }
 
     /// Whether `e` is a full matcher application carrying a `sunfoldMatch` marker.
-    fn sunfold_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
+    pub(crate) fn sunfold_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
         let (h, args) = self.st.app_args(e);
         let Some(c) = self.st.const_name(h) else { return false };
         let Some(mi) = self.info.matchers.get(&c) else { return false };

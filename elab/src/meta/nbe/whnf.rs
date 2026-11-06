@@ -376,14 +376,16 @@ impl Meta {
                 }
             };
         }
-        let base = self.nbe.alt_next;
-        self.nbe.alt_next = self.nbe.alt_next.wrapping_add(nalts as u32);
-        let mut args: Sp = Sp::from_slice(&sp[..prefix]);
+        let aux = self.apply(V::ex(fv), &sp[..prefix]);
+        let set = self.nbe.alt_sets.len() as u32;
+        self.nbe.alt_sets.push((aux, nalts as u32, None));
+        let base = self.nbe.alts.len() as u32;
+        let mut alts: Sp = Sp::new();
         for j in 0..nalts {
-            let a = self.mk_app(Head::Alt(base.wrapping_add(j as u32)), &[]);
-            args.push(a);
+            self.nbe.alts.push((set, j as u32));
+            alts.push(self.mk_app(Head::Alt(base + j as u32), &[]));
         }
-        let app = self.apply(V::ex(fv), &args);
+        let app = self.apply(aux, &alts);
         let old = self.transparency;
         if matches!(old, T::Reducible | T::Instances | T::Implicit) {
             self.transparency = T::Default;
@@ -403,6 +405,21 @@ impl Meta {
 
     /// `whnf`: `whnfCore`, literal arithmetic and delta steps.
     pub(crate) fn v_whnf(&mut self, v: V) -> V {
+        if let Some(e) = v.term()
+            && !self.st.has_mvar(e)
+        {
+            let key = (e, self.transparency);
+            if let Some(&r) = self.caches.whnf.get(&key) {
+                return V::ex(r);
+            }
+            let r = self.v_whnf_go(v);
+            let q = self.quote(r);
+            self.caches.whnf.insert(key, q);
+            return V::ex(q);
+        }
+        self.v_whnf_go(v)
+    }
+    fn v_whnf_go(&mut self, v: V) -> V {
         let mut v = v;
         loop {
             if !self.tick() {
@@ -424,6 +441,23 @@ impl Meta {
 
     /// One delta step (Lean's `unfoldDefinition?`).
     pub(crate) fn v_unfold(&mut self, v: V) -> Option<V> {
+        // A term without metavariables unfolds the same way every time: cached by term, as the
+        // reference's `unfoldDefinition?`.
+        if let Some(e) = v.term()
+            && !self.st.ex.has_any_mvar(e)
+        {
+            let key = (e, self.transparency);
+            if let Some(&r) = self.caches.unfold.get(&key) {
+                return r.map(V::ex);
+            }
+            let r = self.v_unfold_go(v);
+            let q = r.map(|x| self.quote(x));
+            self.caches.unfold.insert(key, q);
+            return q.map(V::ex);
+        }
+        self.v_unfold_go(v)
+    }
+    fn v_unfold_go(&mut self, v: V) -> Option<V> {
         let W::App(Head::Const(c, us), sp) = self.view(v) else {
             return None;
         };
@@ -464,8 +498,23 @@ impl Meta {
         let args: Vec<Expr> = sp.iter().map(|&a| self.quote(a)).collect();
         let f = self.st.cnst_l(c, us);
         let app = self.st.apps(f, &args);
-        let r = self.delta_beta(sc, us, &args, app)?;
-        let r = self.smart_unfolding_reduce(r, c)?;
+        // The result is syntactic: cached by term, as the reference's `unfoldDefinition?`.
+        if self.st.ex.has_any_mvar(app) {
+            return self.v_smart_unfold_go(c, sc, us, sp, &args, app);
+        }
+        let key = (app, self.transparency);
+        if let Some(&r) = self.caches.unfold.get(&key) {
+            return r.map(V::ex);
+        }
+        let r = self.v_smart_unfold_go(c, sc, us, sp, &args, app);
+        let q = r.map(|v| self.quote(v));
+        self.caches.unfold.insert(key, q);
+        r
+    }
+    fn v_smart_unfold_go(&mut self, c: Name, sc: Name, us: Levels, sp: &[V], args: &[Expr], app: Expr) -> Option<V> {
+        let r = self.delta_beta(sc, us, args, app)?;
+        let pos = *self.info.structural_rec.get(&c)? as usize;
+        let r = self.v_sunfold_go(r, c, pos)?;
         if let Some(&pos) = self.info.structural_rec.get(&c) {
             let pos = pos as usize;
             if pos >= sp.len() {
@@ -476,6 +525,85 @@ impl Meta {
             self.v_is_ctor_app(a)?;
         }
         Some(V::ex(r))
+    }
+
+    /// Lean's `smartUnfoldingReduce?` on an unfolded `f._sunfold` application: its marked matchers
+    /// (recomputed as `addSmartUnfoldingDef` places them, see the reference) reduced, each on values.
+    /// Whether a term holds a marked matcher is syntactic, so it is memoized per term.
+    fn v_sunfold_go(&mut self, e: Expr, f: Name, pos: usize) -> Option<Expr> {
+        if !self.v_sunfold_contains_marked(e, f, pos) {
+            return Some(e);
+        }
+        match self.st.get(e) {
+            E::Let(n, t, v, b, nd) => {
+                let v2 = self.v_sunfold_go(v, f, pos)?;
+                let b2 = self.v_sunfold_go(b, f, pos)?;
+                Some(self.st.mk(E::Let(n, t, v2, b2, nd)))
+            }
+            E::Lam(n, bi, t, b) => {
+                let b2 = self.v_sunfold_go(b, f, pos)?;
+                Some(self.st.mk(E::Lam(n, bi, t, b2)))
+            }
+            E::App(..) => {
+                if self.v_sunfold_marked(e, f, pos) {
+                    let r = self.v_sunfold_match(e)?;
+                    return if self.v_sunfold_contains_marked(r, f, pos) { self.v_sunfold_go(r, f, pos) } else { Some(r) };
+                }
+                let (h, args) = self.st.app_args(e);
+                let mut r = self.v_sunfold_go(h, f, pos)?;
+                for a in args {
+                    let a2 = self.v_sunfold_go(a, f, pos)?;
+                    r = self.st.app(r, a2);
+                }
+                Some(r)
+            }
+            E::Proj(n, i, x) => {
+                let x2 = self.v_sunfold_go(x, f, pos)?;
+                Some(self.st.mk(E::Proj(n, i, x2)))
+            }
+            _ => Some(e),
+        }
+    }
+    /// A marked matcher application, reduced.
+    fn v_sunfold_match(&mut self, e: Expr) -> Option<Expr> {
+        if self.st.ex.lbr(e) > 0 {
+            return match self.reduce_matcher(e) {
+                crate::meta::whnf::Matcher::Reduced(r) => Some(r),
+                _ => None,
+            };
+        }
+        let W::App(Head::Const(c, us), sp) = self.view(V::ex(e)) else { return None };
+        match self.v_reduce_matcher(c, us, &sp) {
+            MatchV::Reduced(r) => Some(self.quote(r)),
+            _ => None,
+        }
+    }
+    fn v_sunfold_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
+        if let Some(&r) = self.nbe.sunfold_marked.get(&(e, f)) {
+            return r;
+        }
+        let r = self.sunfold_marked(e, f, pos);
+        self.nbe.sunfold_marked.insert((e, f), r);
+        r
+    }
+    fn v_sunfold_contains_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
+        if let Some(&r) = self.nbe.sunfold_contains.get(&(e, f)) {
+            return r;
+        }
+        let r = match self.st.get(e) {
+            E::App(..) => {
+                self.v_sunfold_marked(e, f, pos) || {
+                    let (h, args) = self.st.app_args(e);
+                    self.v_sunfold_contains_marked(h, f, pos) || args.iter().any(|&a| self.v_sunfold_contains_marked(a, f, pos))
+                }
+            }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.v_sunfold_contains_marked(t, f, pos) || self.v_sunfold_contains_marked(b, f, pos),
+            E::Let(_, t, v, b, _) => self.v_sunfold_contains_marked(t, f, pos) || self.v_sunfold_contains_marked(v, f, pos) || self.v_sunfold_contains_marked(b, f, pos),
+            E::Proj(_, _, x) => self.v_sunfold_contains_marked(x, f, pos),
+            _ => false,
+        };
+        self.nbe.sunfold_contains.insert((e, f), r);
+        r
     }
 
     /// A class projection applied to an instance that reduces to a constructor.

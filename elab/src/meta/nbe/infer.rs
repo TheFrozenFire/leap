@@ -125,7 +125,10 @@ impl Meta {
                     Head::FVar(x) => V::ex(self.fvars[x as usize].ty),
                     Head::MVar(m) => V::ex(self.mvars[m as usize].ty),
                     Head::Atom(e) => V::ex(self.infer_atom(e)?.ok_or_else(|| Ex::Error("function expected".into()))?),
-                    Head::Alt(_) => return err("type of a matcher alternative"),
+                    Head::Alt(a) => {
+                        let x = self.alt_fvar(a);
+                        V::ex(self.fvars[x as usize].ty)
+                    }
                 };
                 self.v_instantiate_forall(ft, &sp, true)
             }

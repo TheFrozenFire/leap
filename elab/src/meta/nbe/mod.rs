@@ -54,7 +54,8 @@ pub enum Head {
     Const(Name, Levels),
     FVar(u32),
     MVar(u32),
-    /// An alternative of a matcher being reduced (Lean's local for it).
+    /// An alternative of a matcher being reduced: Lean's local for it, made only when its term or
+    /// type is needed (an index into the arena's alternatives).
     Alt(u32),
     /// A literal or sort applied to arguments (ill-typed, kept as it is).
     Atom(Expr),
@@ -107,12 +108,19 @@ pub struct Arena {
     envs: Vec<(V, Env)>,
     /// Nesting of the queries in progress; the arena is emptied when the outermost one ends.
     depth: u32,
-    /// The next alternative marker.
-    alt_next: u32,
+    /// Alternatives of matchers being reduced: their matcher, and their index in it.
+    alts: Vec<(u32, u32)>,
+    /// Matchers being reduced: their value applied to their parameters, motive and discriminants, and
+    /// the locals of their alternatives once made.
+    alt_sets: Vec<(V, u32, Option<Vec<u32>>)>,
     /// Recursor rules' right-hand sides with universe levels instantiated.
     rhs: FxHashMap<(Expr, Levels), Expr>,
     /// Results of `v_same` on pairs of values (smaller first), for the arena's lifetime.
     same: FxHashMap<(u32, u32), bool>,
+    /// Whether a term is a marked matcher application of a smart unfolding, and whether it holds one,
+    /// by term and recursive function.
+    sunfold_marked: FxHashMap<(Expr, Name), bool>,
+    sunfold_contains: FxHashMap<(Expr, Name), bool>,
     /// Matcher values with nested `dite` unfolded.
     dite: FxHashMap<Expr, Expr>,
 }
@@ -120,6 +128,8 @@ pub struct Arena {
 impl Arena {
     fn clear(&mut self) {
         self.nodes.clear();
+        self.alts.clear();
+        self.alt_sets.clear();
         self.quoted.clear();
         self.flags.clear();
         self.flag_memo.clear();
@@ -132,6 +142,8 @@ impl Arena {
     pub fn reset(&mut self) {
         self.clear();
         self.rhs.clear();
+        self.sunfold_marked.clear();
+        self.sunfold_contains.clear();
     }
 }
 
@@ -389,8 +401,43 @@ impl Meta {
             Head::FVar(x) => self.st.fvar(x),
             Head::MVar(m) => self.st.mvar(m),
             Head::Atom(e) => e,
-            Head::Alt(_) => panic!("value core: a matcher alternative escaped its reduction"),
+            Head::Alt(a) => {
+                let x = self.alt_fvar(a);
+                self.st.fvar(x)
+            }
         }
+    }
+
+    /// The local of alternative `a`, made with those of its matcher as Lean's `reduceMatcher?` makes them.
+    pub(crate) fn alt_fvar(&mut self, a: u32) -> u32 {
+        let (set, j) = self.nbe.alts[a as usize];
+        let (aux, n, made) = self.nbe.alt_sets[set as usize].clone();
+        if let Some(xs) = made {
+            return xs[j as usize];
+        }
+        let saved = self.lctx;
+        let mut xs = Vec::with_capacity(n as usize);
+        let mut ty = self.v_infer(aux).unwrap_or_else(|_| V::ex(self.st.prop()));
+        for _ in 0..n {
+            ty = self.v_whnf(ty);
+            let (x, bi, d, b, env) = match self.view(ty) {
+                W::Bind(e, env) => match self.st.get(e) {
+                    E::Pi(x, bi, d, b) => (x, bi, d, b, env),
+                    _ => panic!("value core: matcher type is no telescope"),
+                },
+                _ => panic!("value core: matcher type is no telescope"),
+            };
+            let dv = self.thunk(d, env, false);
+            let dq = self.quote(dv);
+            let h = self.push_local(x, dq, None, bi, false);
+            xs.push(self.fvar_id(h));
+            let env2 = self.cons(V::ex(h), env);
+            ty = self.thunk(b, env2, false);
+        }
+        self.lctx = saved;
+        let r = xs[j as usize];
+        self.nbe.alt_sets[set as usize].2 = Some(xs);
+        r
     }
 
     /// The term `v` stands for.
