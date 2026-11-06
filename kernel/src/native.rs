@@ -11,6 +11,7 @@ use num_bigint::BigUint;
 #[cfg(test)]
 use num_traits::Zero;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::num::NonZeroUsize;
 use std::sync::OnceLock;
 
 pub use crate::verified_shift::shift_right;
@@ -30,7 +31,7 @@ const REFERENCES: [&str; 2] = [
 impl Reference {
     fn load(text: &str) -> Self {
         let mut reference = Self {
-            input: Input::new(1),
+            input: Input::new(NonZeroUsize::MIN),
             declarations: FxHashMap::default(),
             group: FxHashMap::default(),
         };
@@ -395,7 +396,7 @@ mod tests {
         }
     }
     fn pinned_arithmetic_package_authorizes_its_operations(source: &str) {
-        let mut input = Input::new(1);
+        let mut input = Input::new(NonZeroUsize::MIN);
         input.read(source.as_bytes(), None).unwrap();
         for operation in [
             "add",

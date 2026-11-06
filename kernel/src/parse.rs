@@ -5,6 +5,7 @@ use crate::{check::Result, env::*, term::*};
 use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::io::Read;
+use std::num::NonZeroUsize;
 
 /// Exporters normally number records consecutively from zero. Store that
 /// prefix directly; arbitrary sparse and unbounded indices keep their exact
@@ -115,9 +116,9 @@ pub struct Input {
     levels: IndexMap,
     exprs: IndexMap,
     pub count: usize,
-    threads: usize,
+    threads: NonZeroUsize,
     jobs: Vec<Job>,
-    pending: Vec<std::thread::JoinHandle<(Result<()>, Store)>>,
+    pending: Vec<std::thread::JoinHandle<Outcome>>,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
     /// The value store of the term-level checks of one inductive or
@@ -147,7 +148,7 @@ impl Drop for Input {
     }
 }
 impl Input {
-    pub fn new(threads: usize) -> Self {
+    pub fn new(threads: NonZeroUsize) -> Self {
         Self {
             t: Terms::new(),
             env: Environment::new(),
@@ -770,7 +771,9 @@ impl Input {
                     result.add(r);
                     self.stores.push(store);
                 }
-                Err(_) => result.add(Err("worker panic".into())),
+                // A worker catches the panics of its runs, so one that died
+                // did so before it claimed any.
+                Err(_) => result.add(Err((0, "worker panic".into()))),
             }
         }
         crate::verified_driver::Results::finish(result)
@@ -789,7 +792,7 @@ impl Input {
         // export share most of their subterms, and so the worker's caches.
         let jobs = std::sync::Arc::new(std::mem::take(&mut self.jobs));
         let env = std::sync::Arc::new(self.env.snapshot_for_checking());
-        let workers = crate::verified_driver::workers(self.threads, jobs.len());
+        let workers = crate::verified_driver::workers(self.threads.get(), jobs.len());
         let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         for _ in 0..workers {
             let mut terms = self.t.fork();
@@ -804,7 +807,9 @@ impl Input {
                 .stack_size(STACK_BYTES)
                 .spawn(move || {
                     let base = terms.checkpoint();
-                    let r = (|| {
+                    // The first job of the run being checked.
+                    let mut at = 0;
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         loop {
                             // Long runs while much of the batch is left, short
                             // ones towards its end, so that workers finish together.
@@ -819,14 +824,25 @@ impl Input {
                                 },
                             );
                             let Ok(start) = claim else { break };
+                            at = start;
                             let left = jobs.len() - start;
                             let end =
                                 start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
                             check_run(&mut terms, &env, &mut store, &jobs[start..end], base)?;
                         }
                         Ok(())
-                    })();
-                    (r, store)
+                    }));
+                    // Runs are claimed in increasing order, and each worker
+                    // checks its runs in order and stops at its first error,
+                    // which it reports keyed by the first job of its run. So
+                    // every run before the earliest of the reported errors was
+                    // claimed and checked without error, and that error is the
+                    // one of the first failing job, as one worker would find.
+                    match r {
+                        Ok(r) => (r.map_err(|e| (at, e)), store),
+                        // A store left by a panic is not kept.
+                        Err(_) => (Err((at, "worker panic".into())), Store::default()),
+                    }
                 })
                 .map_err(|e| e.to_string())?;
             self.pending.push(handle);
@@ -846,6 +862,10 @@ const BATCH: usize = 32768;
 /// Bounds on the consecutive declarations a worker takes at a time.
 const MIN_RUN: usize = 16;
 const MAX_RUN: usize = 4096;
+
+/// What a worker yields: its first error, keyed by the first job of the run
+/// it occurred in, and its value store.
+type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store);
 
 struct Job {
     decl: Decl,
@@ -882,6 +902,10 @@ fn check_job(t: &mut Terms, env: &Environment, store: &mut Store, job: &Job) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn input_with(threads: usize) -> Input {
+        Input::new(NonZeroUsize::new(threads).unwrap())
+    }
 
     #[test]
     fn export_indices_match_an_exact_map_under_sparse_and_dense_updates() {
@@ -932,7 +956,7 @@ mod tests {
             r#"{"ie":7,"lam":{"binderInfo":"strictImplicit","body":6,"name":1,"type":2}}"#,
             r#"{"app":{"arg":7,"fn":6},"ie":8}"#,
         ];
-        let (mut fast, mut general) = (Input::new(1), Input::new(1));
+        let (mut fast, mut general) = (input_with(1), input_with(1));
         let mut doc = crate::json::Document::default();
         let mut fast_lines = 0;
         for line in lines {
@@ -996,7 +1020,7 @@ mod tests {
             r#"{"def":{"all":[2],"hints":"abbrev","levelParams":[],"name":2,"safety":"safe","type":1,"value":2}}"#,
             r#"{"thm":{"all":[4],"levelParams":[3],"name":4,"type":1,"value":2}}"#,
         ];
-        let (mut fast, mut general) = (Input::new(1), Input::new(1));
+        let (mut fast, mut general) = (input_with(1), input_with(1));
         let mut doc = crate::json::Document::default();
         for line in setup {
             for input in [&mut fast, &mut general] {
@@ -1046,13 +1070,13 @@ mod tests {
             ),
         ];
         for source in bad {
-            assert!(Input::new(16).read(source.as_bytes(), None).is_err());
+            assert!(input_with(16).read(source.as_bytes(), None).is_err());
         }
         for source in [
             "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"left\":{\"shared\":0},\"right\":{\"shared\":1}}}\n".to_owned(),
             "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"text\":\"{\\\"x\\\":1,\\\"x\\\":2}\"}}\n".to_owned(),
             format!("{metadata}{{\"in\":1,\"str\":{{\"pre\":0,\"str\":\"$serde_json::private::Number\"}}}}\n"),
-        ] {assert!(Input::new(16).read(source.as_bytes(), None).is_ok());}
+        ] {assert!(input_with(16).read(source.as_bytes(), None).is_ok());}
     }
 
     #[test]
@@ -1074,7 +1098,7 @@ mod tests {
             ),
         ] {
             let read =
-                |line: &str| Input::new(1).read(format!("{prefix}{line}\n").as_bytes(), None);
+                |line: &str| input_with(1).read(format!("{prefix}{line}\n").as_bytes(), None);
             assert!(read(valid).is_ok(), "{valid}");
             assert!(read(extended).is_err(), "{extended}");
         }
@@ -1094,7 +1118,7 @@ mod tests {
         ] {
             for threads in [1, 16] {
                 assert_eq!(
-                    Input::new(threads).read(source.as_bytes(), None).is_ok(),
+                    input_with(threads).read(source.as_bytes(), None).is_ok(),
                     valid
                 );
             }
@@ -1112,7 +1136,7 @@ mod tests {
                 include_str!("../verification/counterexamples/string-false.ndjson"),
                 include_str!("../verification/counterexamples/string-wrong-constructor.ndjson"),
             ] {
-                assert!(Input::new(threads).read(source.as_bytes(), None).is_err());
+                assert!(input_with(threads).read(source.as_bytes(), None).is_err());
             }
         }
     }
@@ -1124,7 +1148,7 @@ mod tests {
             include_str!("../verification/counterexamples/sorry-axiom.ndjson"),
         ] {
             for threads in [1, 2, 16] {
-                Input::new(threads).read(source.as_bytes(), None).unwrap();
+                input_with(threads).read(source.as_bytes(), None).unwrap();
             }
         }
     }
@@ -1133,14 +1157,14 @@ mod tests {
     fn custom_nat_definition_uses_its_supplied_computation_rules() {
         let source = include_str!("../verification/counterexamples/arithmetic-ordinary.ndjson");
         for threads in [1, 2, 16] {
-            Input::new(threads).read(source.as_bytes(), None).unwrap();
+            input_with(threads).read(source.as_bytes(), None).unwrap();
         }
     }
     #[test]
     fn literal_constructor_typing_accepts_valid_custom_string_definitions() {
         let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
         for threads in [1, 2, 16] {
-            Input::new(threads).read(source.as_bytes(), None).unwrap();
+            input_with(threads).read(source.as_bytes(), None).unwrap();
         }
     }
     #[test]
@@ -1160,7 +1184,7 @@ mod tests {
             }
             generated.push('\n');
         }
-        Input::new(2).read(generated.as_bytes(), None).unwrap();
+        input_with(2).read(generated.as_bytes(), None).unwrap();
     }
     #[test]
     fn indices_and_numeric_name_components_are_unbounded_naturals() {
@@ -1172,7 +1196,7 @@ mod tests {
 {"ie":1,"sort":1}
 {"def":{"name":2,"levelParams":[],"type":1,"value":184467440737095516161,"hints":"abbrev","safety":"safe","all":[2]}}
 "#;
-        let mut input = Input::new(1);
+        let mut input = input_with(1);
         input.read(source.as_bytes(), None).unwrap();
         assert_eq!(input.count, 1);
     }
@@ -1187,7 +1211,7 @@ mod tests {
 {"def":{"name":2,"levelParams":[],"type":0,"value":1,"hints":"abbrev","safety":"safe","all":[2]}}
 {"axiom":{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}
 "#;
-        let mut input = Input::new(2);
+        let mut input = input_with(2);
         assert!(
             input
                 .read(text.as_bytes(), None)
@@ -1195,5 +1219,31 @@ mod tests {
                 .to_string()
                 .contains("unknown constant")
         );
+    }
+
+    #[test]
+    fn the_first_failing_declaration_is_reported_whatever_the_schedule() {
+        let mut text = String::from(
+            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n{\"ie\":0,\"sort\":0}\n{\"il\":1,\"succ\":0}\n{\"ie\":1,\"sort\":1}\n",
+        );
+        // `Sort 0 : Sort 1` holds and `Sort 0 : Sort 0` fails, from the 1000th
+        // declaration on at every 50th.
+        for i in 1..4000 {
+            let ty = if i >= 1000 && i % 50 == 0 { 0 } else { 1 };
+            text.push_str(&format!(
+                "{{\"in\":{i},\"str\":{{\"pre\":0,\"str\":\"D{i}\"}}}}\n{{\"def\":{{\"name\":{i},\"levelParams\":[],\"type\":{ty},\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[{i}]}}}}\n"
+            ));
+        }
+        let first = input_with(1)
+            .read(text.as_bytes(), None)
+            .unwrap_err()
+            .to_string();
+        assert!(first.starts_with("D1000: "), "{first}");
+        for threads in [2, 16, 256] {
+            for _ in 0..4 {
+                let error = input_with(threads).read(text.as_bytes(), None).unwrap_err();
+                assert_eq!(error.to_string(), first);
+            }
+        }
     }
 }

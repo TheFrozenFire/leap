@@ -50,7 +50,7 @@ Hot memo tables use an open-addressing table with packed 64-bit keys (`src/table
 
 ### Scheduling
 
-Jobs are checked in batches of 32,768 declarations against an immutable snapshot of terms and environment, while the committer reads ahead. Workers claim runs of consecutive declarations (long runs while much of the batch is left, down to 16 at its end), so that neighbouring declarations, which share most of their subterms, meet warm caches. A successful exit requires every job of every batch to succeed.
+Jobs are checked in batches of 32,768 declarations against an immutable snapshot of terms and environment, while the committer reads ahead. Workers claim runs of consecutive declarations (long runs while much of the batch is left, down to 16 at its end), so that neighbouring declarations, which share most of their subterms, meet warm caches. A successful exit requires every job of every batch to succeed. A failing batch reports the error of its first failing job, as one worker would: each worker checks its runs in order and stops at its first error, runs are claimed in increasing order, so every job before the earliest error reported is checked.
 
 ## Soundness argument and its limits
 
