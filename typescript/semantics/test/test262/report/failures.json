@@ -4,6 +4,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -16,6 +17,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -28,6 +30,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"005b00310031005d002e00650076006500720079002800630061006c006c006200610063006b0066006e002900200021003d003d00200074007200750065\"}"
     },
@@ -40,6 +43,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"006e00650077004100720072002e006c0065006e006700740068002000450078007000650063007400650064002000530061006d006500560061006c00750065002800ab003000bb002c002000ab003100bb002900200074006f00200062006500200074007200750065\"}"
     },
@@ -52,6 +56,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -64,6 +69,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"005b00310031005d002e0073006f006d0065002800630061006c006c006200610063006b0066006e002900200021003d003d00200074007200750065\"}"
     },
@@ -76,6 +82,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -88,6 +95,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -100,6 +108,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -112,6 +121,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -124,6 +134,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -136,6 +147,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -148,6 +160,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -160,6 +173,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -172,6 +186,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"004500780070006500630074006500640020006100200054007900700065004500720072006f007200200074006f0020006200650020007400680072006f0077006e00200062007500740020006e006f00200065007800630065007000740069006f006e00200077006100730020007400680072006f0077006e00200061007400200061006c006c\"}"
     },
@@ -184,6 +199,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -196,6 +212,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -208,6 +225,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -220,6 +238,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -232,6 +251,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -244,6 +264,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -256,6 +277,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -268,6 +290,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -280,6 +303,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -292,6 +316,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -304,6 +329,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -316,6 +342,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -328,6 +355,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -340,6 +368,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -352,6 +381,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -364,6 +394,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -376,6 +407,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -388,6 +420,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -400,6 +433,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -412,6 +446,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -424,6 +459,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -436,6 +472,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -448,6 +485,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"0045007800700065006300740065006400200074007200750065002000620075007400200067006f0074002000660061006c00730065\"}"
     },
@@ -460,6 +498,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"004f0062006a006500630074002e006900730045007800740065006e007300690062006c006500280074006800690073002900200021003d003d00200074007200750065\"}"
     },
@@ -472,6 +511,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"0045007800700065006300740065006400200074007200750065002000620075007400200067006f0074002000660061006c00730065\"}"
     },
@@ -484,6 +524,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"0045007800700065006300740065006400200074007200750065002000620075007400200067006f0074002000660061006c00730065\"}"
     },
@@ -496,6 +537,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -504,10 +546,37 @@
     "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
+    "path": "test/built-ins/Promise/try/avoids-wrap-for-subclass.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "Test262Error",
+      "output": [],
+      "status": "threw",
+      "value": "{\"006d006500730073006100670065\":\"00450078007000650063007400650064002000530061006d006500560061006c00750065002800ab005b006f0062006a006500630074002000500072006f006d006900730065005d00bb002c002000ab005b006f0062006a006500630074002000500072006f006d006900730065005d00bb002900200074006f00200062006500200074007200750065\"}"
+    },
+    "actual": "throw:{\"message\":\"Expected SameValue(«[object Promise]», «[object Promise]») to be true\"} (Test262Error)",
+    "expected": "normal completion",
+    "node": "throw:{\"message\":\"Expected SameValue(«[object Promise]», «[object Promise]») to be true\"} (Test262Error)"
+  },
+  {
+    "path": "test/built-ins/Promise/try/avoids-wrap.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "Test262Error",
+      "output": [],
+      "status": "threw",
+      "value": "{\"006d006500730073006100670065\":\"00450078007000650063007400650064002000530061006d006500560061006c00750065002800ab005b006f0062006a006500630074002000500072006f006d006900730065005d00bb002c002000ab005b006f0062006a006500630074002000500072006f006d006900730065005d00bb002900200074006f00200062006500200074007200750065\"}"
+    },
+    "actual": "throw:{\"message\":\"Expected SameValue(«[object Promise]», «[object Promise]») to be true\"} (Test262Error)",
+    "expected": "normal completion",
+    "node": "throw:{\"message\":\"Expected SameValue(«[object Promise]», «[object Promise]») to be true\"} (Test262Error)"
+  },
+  {
     "path": "test/built-ins/String/prototype/split/cstm-split-on-boolean-primitive.js",
     "category": "fail",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"00730068006f0075006c00640020006e006f0074002000620065002000630061006c006c00650064\"}"
     },
@@ -520,6 +589,7 @@
     "category": "fail",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"00730068006f0075006c00640020006e006f0074002000620065002000630061006c006c00650064\"}"
     },
@@ -532,6 +602,7 @@
     "category": "fail",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"00730068006f0075006c00640020006e006f0074002000620065002000630061006c006c00650064\"}"
     },
@@ -544,6 +615,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"00230032003a00200074006f0053007400720069006e0067003d00660075006e006300740069006f006e00280029007b00720065007400750072006e00200022005f005f0054004800490053005f005f0022003b007d003b0020005f005f0073007400720020003d00200053007400720069006e0067002800740068006900730029003b0020005f005f0073007400720020003d003d003d00200022005f005f0054004800490053005f005f0022002e002000410063007400750061006c003a0020005f005f0073007400720020003d003d003d0075006e0064006500660069006e00650064\"}"
     },
@@ -556,6 +628,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -568,6 +641,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -580,6 +654,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -592,6 +667,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -604,6 +680,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -616,6 +693,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -628,6 +706,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -640,6 +719,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"00450078007000650063007400650064002000530061006d006500560061006c00750065002800ab0075006e0064006500660069006e0065006400bb002c002000ab0075006e0064006500660069006e0065006400bb002900200074006f002000620065002000660061006c00730065\"}"
     },
@@ -652,6 +732,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "Test262Error",
+      "output": [],
       "status": "threw",
       "value": "{\"006d006500730073006100670065\":\"0074007900700065006f0066002000740068006900730020003d003d003d00200022006f0062006a0065006300740022002000450078007000650063007400650064002000530061006d006500560061006c00750065002800ab00220075006e0064006500660069006e00650064002200bb002c002000ab0022006f0062006a006500630074002200bb002900200074006f00200062006500200074007200750065\"}"
     },
@@ -664,6 +745,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -676,6 +758,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -688,6 +771,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -700,6 +784,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -711,6 +796,7 @@
     "path": "test/language/global-code/decl-lex-restricted-global.js",
     "category": "module-incompatible",
     "outcome": {
+      "output": [],
       "status": "completed"
     },
     "actual": "normal completion",
@@ -722,6 +808,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -734,6 +821,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -746,6 +834,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -758,6 +847,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -770,6 +860,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -782,6 +873,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -794,6 +886,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -806,6 +899,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -818,6 +912,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -830,6 +925,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -842,6 +938,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -854,6 +951,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -866,6 +964,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },
@@ -878,6 +977,7 @@
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",
+      "output": [],
       "status": "threw",
       "value": "error:\"0054007900700065004500720072006f0072\""
     },

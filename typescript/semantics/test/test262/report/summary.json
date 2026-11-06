@@ -3,7 +3,7 @@
     "repository": "https://github.com/tc39/test262.git",
     "commit": "d11543772591a5c24b3229e6195a74c73e56032e"
   },
-  "semanticsCommit": "3d8d689fe70c4687df2829febe1f0a7cd161c77e",
+  "semanticsCommit": "f7d075d2d7ca0c5062072ab4b4acef241017e420",
   "lean": "leanprover/lean4:v4.35.0",
   "node": "v26.12.1",
   "fuel": 10000,
@@ -11,22 +11,23 @@
   "timeoutMs": 20000,
   "memoryBytes": 4294967296,
   "total": {
-    "pass": 10343,
+    "pass": 12979,
     "fail": 3,
-    "unsupported": 2333,
-    "frontend-rejected": 3687,
+    "unsupported": 2675,
+    "frontend-rejected": 4010,
     "out-of-fuel": 3,
     "resource-limit": 0,
-    "module-incompatible": 71,
-    "early-negative": 2084,
-    "skipped": 16169
+    "module-incompatible": 73,
+    "early-negative": 2526,
+    "skipped": 13283
   },
   "early": {
-    "correctly-rejected": 2052,
+    "correctly-rejected": 2494,
     "unsupported-or-module-only": 10,
     "resolution-not-modelled": 22
   },
   "features": [
+    "AggregateError",
     "Array.prototype.at",
     "Array.prototype.flat",
     "Array.prototype.flatMap",
@@ -38,6 +39,10 @@
     "Object.fromEntries",
     "Object.hasOwn",
     "Object.is",
+    "Promise",
+    "Promise.allSettled",
+    "Promise.any",
+    "Promise.prototype.finally",
     "Set",
     "String.fromCodePoint",
     "String.prototype.at",
@@ -65,6 +70,7 @@
     "array-find-from-last",
     "array-grouping",
     "arrow-function",
+    "async-functions",
     "change-array-by-copy",
     "class",
     "class-fields-public",
@@ -78,6 +84,7 @@
     "error-cause",
     "exponentiation",
     "for-of",
+    "generators",
     "hashbang",
     "json-superset",
     "let",
@@ -86,12 +93,15 @@
     "object-spread",
     "optional-catch-binding",
     "optional-chaining",
+    "promise-try",
+    "promise-with-resolvers",
     "rest-parameters",
     "set-methods",
     "stable-array-sort",
     "string-trimming",
     "super",
     "template",
+    "top-level-await",
     "u180e",
     "well-formed-json-stringify"
   ],
@@ -100,26 +110,22 @@
     "async-iteration": 4858,
     "class-methods-private": 1709,
     "class-static-methods-private": 1513,
-    "generators": 4038,
-    "async-functions": 652,
-    "Proxy": 147,
+    "Proxy": 153,
     "resizable-arraybuffer": 95,
     "globalThis": 144,
-    "new.target": 61,
-    "cross-realm": 89,
-    "BigInt": 243,
+    "new.target": 63,
+    "cross-realm": 94,
+    "BigInt": 245,
     "class-static-block": 66,
     "import-defer": 252,
     "source-phase-imports": 243,
     "Symbol.asyncIterator": 534,
-    "Reflect.construct": 236,
+    "Reflect.construct": 266,
     "tail-call-optimization": 34,
     "logical-assignment-operators": 108,
-    "top-level-await": 276,
     "decorators": 24,
     "class-fields-private": 1142,
     "class-static-fields-private": 345,
-    "AggregateError": 3,
     "TypedArray": 71,
     "ArrayBuffer": 2,
     "DataView": 2,
@@ -128,7 +134,6 @@
     "Int16Array": 2,
     "Int32Array": 4,
     "Int8Array": 2,
-    "Promise": 3,
     "SharedArrayBuffer": 3,
     "Uint16Array": 2,
     "Uint32Array": 2,
@@ -142,13 +147,12 @@
     "import-attributes": 101,
     "json-modules": 14,
     "import-text": 6,
-    "Reflect": 68,
+    "Reflect": 83,
     "export-star-as-namespace-from-module": 19,
     "source-phase-imports-module-source": 108,
     "class-fields-private-in": 19,
     "immutable-arraybuffer": 5,
     "import-bytes": 5,
-    "promise-with-resolvers": 4,
     "nonextensible-applies-to-private": 3,
     "regexp-modifiers": 83,
     "regexp-named-groups": 56,
@@ -175,52 +179,75 @@
     "iterator-chunking": 82,
     "iterator-includes": 44,
     "Iterator.prototype.join": 18,
-    "joint-iteration": 82
+    "joint-iteration": 82,
+    "await-dictionary": 89
   },
   "directories": {
     "test": {
-      "pass": 10343,
+      "pass": 12979,
       "fail": 3,
-      "unsupported": 2333,
-      "frontend-rejected": 3687,
+      "unsupported": 2675,
+      "frontend-rejected": 4010,
       "out-of-fuel": 3,
       "resource-limit": 0,
-      "module-incompatible": 71,
-      "early-negative": 2084,
-      "skipped": 16169
+      "module-incompatible": 73,
+      "early-negative": 2526,
+      "skipped": 13283
     },
     "test/built-ins": {
-      "pass": 5535,
+      "pass": 6159,
       "fail": 3,
-      "unsupported": 1243,
-      "frontend-rejected": 2341,
+      "unsupported": 1283,
+      "frontend-rejected": 2426,
       "out-of-fuel": 3,
       "resource-limit": 0,
-      "module-incompatible": 43,
+      "module-incompatible": 45,
       "early-negative": 0,
-      "skipped": 1693
+      "skipped": 1801
+    },
+    "test/built-ins/AggregateError": {
+      "pass": 11,
+      "fail": 0,
+      "unsupported": 1,
+      "frontend-rejected": 10,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 3
+    },
+    "test/built-ins/AggregateError/prototype": {
+      "pass": 2,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 4,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 0
     },
     "test/built-ins/Array": {
       "pass": 2191,
       "fail": 0,
       "unsupported": 278,
-      "frontend-rejected": 300,
+      "frontend-rejected": 301,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 6,
       "early-negative": 0,
-      "skipped": 308
+      "skipped": 307
     },
     "test/built-ins/Array/from": {
       "pass": 25,
       "fail": 0,
       "unsupported": 10,
-      "frontend-rejected": 5,
+      "frontend-rejected": 6,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 2,
       "early-negative": 0,
-      "skipped": 5
+      "skipped": 4
     },
     "test/built-ins/Array/fromAsync": {
       "pass": 0,
@@ -761,6 +788,17 @@
       "early-negative": 0,
       "skipped": 0
     },
+    "test/built-ins/AsyncFunction": {
+      "pass": 7,
+      "fail": 0,
+      "unsupported": 3,
+      "frontend-rejected": 6,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 2
+    },
     "test/built-ins/Boolean": {
       "pass": 23,
       "fail": 0,
@@ -908,12 +946,12 @@
       "pass": 69,
       "fail": 0,
       "unsupported": 208,
-      "frontend-rejected": 82,
+      "frontend-rejected": 92,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 2,
       "early-negative": 0,
-      "skipped": 148
+      "skipped": 138
     },
     "test/built-ins/Function/internals": {
       "pass": 3,
@@ -963,12 +1001,12 @@
       "pass": 59,
       "fail": 0,
       "unsupported": 122,
-      "frontend-rejected": 69,
+      "frontend-rejected": 79,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 59
+      "skipped": 49
     },
     "test/built-ins/Function/prototype/apply": {
       "pass": 11,
@@ -1062,12 +1100,78 @@
       "pass": 6,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 39,
+      "frontend-rejected": 49,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 35
+      "skipped": 25
+    },
+    "test/built-ins/GeneratorFunction": {
+      "pass": 3,
+      "fail": 0,
+      "unsupported": 8,
+      "frontend-rejected": 9,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 3
+    },
+    "test/built-ins/GeneratorFunction/prototype": {
+      "pass": 2,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 4,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 0
+    },
+    "test/built-ins/GeneratorPrototype": {
+      "pass": 47,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 11,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 3
+    },
+    "test/built-ins/GeneratorPrototype/next": {
+      "pass": 10,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 3,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 1
+    },
+    "test/built-ins/GeneratorPrototype/return": {
+      "pass": 19,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 3,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 1
+    },
+    "test/built-ins/GeneratorPrototype/throw": {
+      "pass": 18,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 3,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 1
     },
     "test/built-ins/isFinite": {
       "pass": 12,
@@ -1633,13 +1737,13 @@
     "test/built-ins/Math": {
       "pass": 145,
       "fail": 0,
-      "unsupported": 21,
+      "unsupported": 22,
       "frontend-rejected": 119,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 42
+      "skipped": 41
     },
     "test/built-ins/Math/abs": {
       "pass": 4,
@@ -2095,13 +2199,13 @@
     "test/built-ins/Math/sumPrecise": {
       "pass": 0,
       "fail": 0,
-      "unsupported": 4,
+      "unsupported": 5,
       "frontend-rejected": 4,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 2
+      "skipped": 1
     },
     "test/built-ins/Math/tan": {
       "pass": 5,
@@ -2478,15 +2582,15 @@
       "skipped": 1
     },
     "test/built-ins/Object": {
-      "pass": 1621,
+      "pass": 1622,
       "fail": 0,
-      "unsupported": 327,
-      "frontend-rejected": 1244,
+      "unsupported": 330,
+      "frontend-rejected": 1243,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 33,
       "early-negative": 0,
-      "skipped": 186
+      "skipped": 183
     },
     "test/built-ins/Object/assign": {
       "pass": 22,
@@ -2734,12 +2838,12 @@
       "pass": 108,
       "fail": 0,
       "unsupported": 15,
-      "frontend-rejected": 27,
+      "frontend-rejected": 29,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 98
+      "skipped": 96
     },
     "test/built-ins/Object/prototype/__defineGetter__": {
       "pass": 0,
@@ -2855,12 +2959,12 @@
       "pass": 13,
       "fail": 0,
       "unsupported": 4,
-      "frontend-rejected": 6,
+      "frontend-rejected": 8,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 18
+      "skipped": 16
     },
     "test/built-ins/Object/prototype/valueOf": {
       "pass": 11,
@@ -2874,15 +2978,15 @@
       "skipped": 1
     },
     "test/built-ins/Object/seal": {
-      "pass": 20,
+      "pass": 21,
       "fail": 0,
-      "unsupported": 36,
-      "frontend-rejected": 29,
+      "unsupported": 39,
+      "frontend-rejected": 26,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 9
+      "skipped": 8
     },
     "test/built-ins/Object/setPrototypeOf": {
       "pass": 6,
@@ -2928,11 +3032,187 @@
       "early-negative": 0,
       "skipped": 1
     },
-    "test/built-ins/Set": {
-      "pass": 250,
+    "test/built-ins/Promise": {
+      "pass": 524,
+      "fail": 0,
+      "unsupported": 24,
+      "frontend-rejected": 70,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 2,
+      "early-negative": 0,
+      "skipped": 112
+    },
+    "test/built-ins/Promise/all": {
+      "pass": 85,
+      "fail": 0,
+      "unsupported": 3,
+      "frontend-rejected": 9,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 1
+    },
+    "test/built-ins/Promise/allKeyed": {
+      "pass": 0,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 106,
+      "frontend-rejected": 0,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 45
+    },
+    "test/built-ins/Promise/allSettled": {
+      "pass": 89,
+      "fail": 0,
+      "unsupported": 3,
+      "frontend-rejected": 11,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 1
+    },
+    "test/built-ins/Promise/allSettledKeyed": {
+      "pass": 0,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 0,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 44
+    },
+    "test/built-ins/Promise/any": {
+      "pass": 77,
+      "fail": 0,
+      "unsupported": 9,
+      "frontend-rejected": 7,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 1
+    },
+    "test/built-ins/Promise/prototype": {
+      "pass": 103,
+      "fail": 0,
+      "unsupported": 1,
+      "frontend-rejected": 12,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 8
+    },
+    "test/built-ins/Promise/prototype/catch": {
+      "pass": 10,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 3,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 1
+    },
+    "test/built-ins/Promise/prototype/finally": {
+      "pass": 21,
+      "fail": 0,
+      "unsupported": 1,
+      "frontend-rejected": 3,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 4
+    },
+    "test/built-ins/Promise/prototype/then": {
+      "pass": 68,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 4,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 3
+    },
+    "test/built-ins/Promise/race": {
+      "pass": 84,
+      "fail": 0,
+      "unsupported": 4,
+      "frontend-rejected": 5,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 1
+    },
+    "test/built-ins/Promise/reject": {
+      "pass": 10,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 4,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 1
+    },
+    "test/built-ins/Promise/resolve": {
+      "pass": 25,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 4,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 1
+    },
+    "test/built-ins/Promise/Symbol.species": {
+      "pass": 2,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 3,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 0
+    },
+    "test/built-ins/Promise/try": {
+      "pass": 4,
+      "fail": 0,
+      "unsupported": 4,
+      "frontend-rejected": 4,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 2,
+      "early-negative": 0,
+      "skipped": 1
+    },
+    "test/built-ins/Promise/withResolvers": {
+      "pass": 4,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 2,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 0,
+      "skipped": 0
+    },
+    "test/built-ins/Set": {
+      "pass": 281,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 75,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -2940,10 +3220,10 @@
       "skipped": 27
     },
     "test/built-ins/Set/prototype": {
-      "pass": 233,
+      "pass": 264,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 101,
+      "frontend-rejected": 70,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -2995,10 +3275,10 @@
       "skipped": 2
     },
     "test/built-ins/Set/prototype/difference": {
-      "pass": 17,
+      "pass": 21,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 10,
+      "frontend-rejected": 6,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -3039,10 +3319,10 @@
       "skipped": 2
     },
     "test/built-ins/Set/prototype/intersection": {
-      "pass": 17,
+      "pass": 21,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 10,
+      "frontend-rejected": 6,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -3050,10 +3330,10 @@
       "skipped": 1
     },
     "test/built-ins/Set/prototype/isDisjointFrom": {
-      "pass": 13,
+      "pass": 18,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 11,
+      "frontend-rejected": 6,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -3061,10 +3341,10 @@
       "skipped": 1
     },
     "test/built-ins/Set/prototype/isSubsetOf": {
-      "pass": 11,
+      "pass": 16,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 11,
+      "frontend-rejected": 6,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -3072,10 +3352,10 @@
       "skipped": 1
     },
     "test/built-ins/Set/prototype/isSupersetOf": {
-      "pass": 13,
+      "pass": 18,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 11,
+      "frontend-rejected": 6,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -3127,10 +3407,10 @@
       "skipped": 0
     },
     "test/built-ins/Set/prototype/symmetricDifference": {
-      "pass": 17,
+      "pass": 21,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 10,
+      "frontend-rejected": 6,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -3138,10 +3418,10 @@
       "skipped": 1
     },
     "test/built-ins/Set/prototype/union": {
-      "pass": 18,
+      "pass": 22,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 10,
+      "frontend-rejected": 6,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -3919,18 +4199,18 @@
       "skipped": 1
     },
     "test/language": {
-      "pass": 4808,
+      "pass": 6820,
       "fail": 0,
-      "unsupported": 1090,
-      "frontend-rejected": 1346,
+      "unsupported": 1392,
+      "frontend-rejected": 1584,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 28,
-      "early-negative": 2084,
-      "skipped": 14476
+      "early-negative": 2526,
+      "skipped": 11482
     },
     "test/language/arguments-object": {
-      "pass": 59,
+      "pass": 94,
       "fail": 0,
       "unsupported": 0,
       "frontend-rejected": 11,
@@ -3938,7 +4218,7 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 1,
-      "skipped": 192
+      "skipped": 157
     },
     "test/language/arguments-object/mapped": {
       "pass": 0,
@@ -3981,8 +4261,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 51,
-      "skipped": 51
+      "early-negative": 83,
+      "skipped": 19
     },
     "test/language/block-scope/leave": {
       "pass": 14,
@@ -4025,8 +4305,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 51,
-      "skipped": 51
+      "early-negative": 83,
+      "skipped": 19
     },
     "test/language/block-scope/syntax/for-in": {
       "pass": 0,
@@ -4058,8 +4338,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 41,
-      "skipped": 51
+      "early-negative": 73,
+      "skipped": 19
     },
     "test/language/block-scope/syntax/redeclaration-global": {
       "pass": 1,
@@ -4095,10 +4375,10 @@
       "skipped": 23
     },
     "test/language/computed-property-names": {
-      "pass": 43,
+      "pass": 48,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 5,
+      "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -4117,10 +4397,10 @@
       "skipped": 0
     },
     "test/language/computed-property-names/class": {
-      "pass": 25,
+      "pass": 29,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 4,
+      "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -4139,10 +4419,10 @@
       "skipped": 0
     },
     "test/language/computed-property-names/class/method": {
-      "pass": 9,
+      "pass": 11,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 2,
+      "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -4150,10 +4430,10 @@
       "skipped": 0
     },
     "test/language/computed-property-names/class/static": {
-      "pass": 12,
+      "pass": 14,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 2,
+      "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -4161,10 +4441,10 @@
       "skipped": 0
     },
     "test/language/computed-property-names/object": {
-      "pass": 11,
+      "pass": 12,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 1,
+      "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -4183,10 +4463,10 @@
       "skipped": 0
     },
     "test/language/computed-property-names/object/method": {
-      "pass": 4,
+      "pass": 5,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 1,
+      "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -4263,12 +4543,12 @@
       "pass": 0,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 121,
+      "frontend-rejected": 122,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 226
+      "skipped": 225
     },
     "test/language/eval-code/direct": {
       "pass": 0,
@@ -4285,12 +4565,12 @@
       "pass": 0,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 57,
+      "frontend-rejected": 58,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 4
+      "skipped": 3
     },
     "test/language/export": {
       "pass": 0,
@@ -4304,15 +4584,15 @@
       "skipped": 0
     },
     "test/language/expressions": {
-      "pass": 2340,
+      "pass": 3323,
       "fail": 0,
-      "unsupported": 688,
-      "frontend-rejected": 435,
+      "unsupported": 855,
+      "frontend-rejected": 524,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 8,
-      "early-negative": 832,
-      "skipped": 6853
+      "early-negative": 1044,
+      "skipped": 5402
     },
     "test/language/expressions/addition": {
       "pass": 25,
@@ -4326,7 +4606,7 @@
       "skipped": 7
     },
     "test/language/expressions/array": {
-      "pass": 41,
+      "pass": 43,
       "fail": 0,
       "unsupported": 4,
       "frontend-rejected": 5,
@@ -4334,18 +4614,18 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 2
+      "skipped": 0
     },
     "test/language/expressions/arrow-function": {
-      "pass": 154,
+      "pass": 182,
       "fail": 0,
       "unsupported": 29,
       "frontend-rejected": 11,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 90,
-      "skipped": 59
+      "early-negative": 91,
+      "skipped": 30
     },
     "test/language/expressions/arrow-function/arrow": {
       "pass": 2,
@@ -4359,7 +4639,7 @@
       "skipped": 4
     },
     "test/language/expressions/arrow-function/dstr": {
-      "pass": 112,
+      "pass": 140,
       "fail": 0,
       "unsupported": 26,
       "frontend-rejected": 8,
@@ -4367,7 +4647,7 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 57,
-      "skipped": 28
+      "skipped": 0
     },
     "test/language/expressions/arrow-function/forbidden-ext": {
       "pass": 0,
@@ -4425,15 +4705,15 @@
       "skipped": 0
     },
     "test/language/expressions/assignment": {
-      "pass": 243,
+      "pass": 245,
       "fail": 0,
-      "unsupported": 7,
-      "frontend-rejected": 36,
+      "unsupported": 31,
+      "frontend-rejected": 40,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 86,
-      "skipped": 113
+      "early-negative": 87,
+      "skipped": 82
     },
     "test/language/expressions/assignment/destructuring": {
       "pass": 5,
@@ -4447,15 +4727,15 @@
       "skipped": 1
     },
     "test/language/expressions/assignment/dstr": {
-      "pass": 165,
+      "pass": 167,
       "fail": 0,
-      "unsupported": 4,
-      "frontend-rejected": 25,
+      "unsupported": 28,
+      "frontend-rejected": 28,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 77,
-      "skipped": 97
+      "skipped": 68
     },
     "test/language/expressions/assignmenttargettype": {
       "pass": 4,
@@ -4469,15 +4749,15 @@
       "skipped": 7
     },
     "test/language/expressions/async-arrow-function": {
-      "pass": 0,
+      "pass": 19,
       "fail": 0,
-      "unsupported": 1,
-      "frontend-rejected": 2,
+      "unsupported": 3,
+      "frontend-rejected": 1,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 17,
-      "skipped": 40
+      "early-negative": 29,
+      "skipped": 8
     },
     "test/language/expressions/async-arrow-function/forbidden-ext": {
       "pass": 0,
@@ -4513,15 +4793,15 @@
       "skipped": 3
     },
     "test/language/expressions/async-function": {
-      "pass": 0,
+      "pass": 33,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 3,
+      "unsupported": 2,
+      "frontend-rejected": 4,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 10,
-      "skipped": 80
+      "early-negative": 35,
+      "skipped": 19
     },
     "test/language/expressions/async-function/forbidden-ext": {
       "pass": 0,
@@ -4612,15 +4892,15 @@
       "skipped": 6
     },
     "test/language/expressions/await": {
-      "pass": 0,
+      "pass": 4,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 4,
+      "unsupported": 7,
+      "frontend-rejected": 6,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 3,
-      "skipped": 15
+      "skipped": 2
     },
     "test/language/expressions/bitwise-and": {
       "pass": 10,
@@ -4667,7 +4947,7 @@
       "skipped": 7
     },
     "test/language/expressions/call": {
-      "pass": 54,
+      "pass": 56,
       "fail": 0,
       "unsupported": 8,
       "frontend-rejected": 15,
@@ -4675,18 +4955,18 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 1,
-      "skipped": 14
+      "skipped": 12
     },
     "test/language/expressions/class": {
-      "pass": 486,
+      "pass": 888,
       "fail": 0,
-      "unsupported": 79,
-      "frontend-rejected": 156,
+      "unsupported": 149,
+      "frontend-rejected": 210,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 133,
-      "skipped": 3255
+      "early-negative": 210,
+      "skipped": 2652
     },
     "test/language/expressions/class/accessor-name-inst": {
       "pass": 20,
@@ -4799,26 +5079,26 @@
       "skipped": 3
     },
     "test/language/expressions/class/async-method": {
-      "pass": 0,
+      "pass": 9,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 0,
+      "unsupported": 4,
+      "frontend-rejected": 2,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 6,
-      "skipped": 26
+      "early-negative": 12,
+      "skipped": 5
     },
     "test/language/expressions/class/async-method-static": {
-      "pass": 0,
+      "pass": 13,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 0,
+      "frontend-rejected": 2,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 6,
-      "skipped": 26
+      "early-negative": 12,
+      "skipped": 5
     },
     "test/language/expressions/class/async-method-static/forbidden-ext": {
       "pass": 0,
@@ -4931,26 +5211,26 @@
       "skipped": 7
     },
     "test/language/expressions/class/dstr": {
-      "pass": 224,
+      "pass": 560,
       "fail": 0,
-      "unsupported": 52,
-      "frontend-rejected": 16,
+      "unsupported": 104,
+      "frontend-rejected": 32,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 24,
-      "skipped": 1604
+      "early-negative": 48,
+      "skipped": 1176
     },
     "test/language/expressions/class/elements": {
-      "pass": 50,
+      "pass": 55,
       "fail": 0,
       "unsupported": 1,
-      "frontend-rejected": 121,
+      "frontend-rejected": 167,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 76,
-      "skipped": 1230
+      "early-negative": 85,
+      "skipped": 1170
     },
     "test/language/expressions/class/elements/async-gen-private-method": {
       "pass": 0,
@@ -5052,15 +5332,15 @@
       "skipped": 5
     },
     "test/language/expressions/class/elements/syntax": {
-      "pass": 8,
+      "pass": 9,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 2,
+      "frontend-rejected": 5,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 19,
-      "skipped": 221
+      "early-negative": 27,
+      "skipped": 209
     },
     "test/language/expressions/class/elements/syntax/early-errors": {
       "pass": 0,
@@ -5070,8 +5350,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 19,
-      "skipped": 203
+      "early-negative": 27,
+      "skipped": 195
     },
     "test/language/expressions/class/elements/syntax/early-errors/delete": {
       "pass": 0,
@@ -5096,37 +5376,37 @@
       "skipped": 28
     },
     "test/language/expressions/class/elements/syntax/valid": {
-      "pass": 8,
+      "pass": 9,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 2,
+      "frontend-rejected": 5,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 18
+      "skipped": 14
     },
     "test/language/expressions/class/gen-method": {
-      "pass": 0,
+      "pass": 12,
       "fail": 0,
       "unsupported": 0,
       "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 0,
-      "skipped": 31
+      "early-negative": 14,
+      "skipped": 5
     },
     "test/language/expressions/class/gen-method-static": {
-      "pass": 0,
+      "pass": 12,
       "fail": 0,
       "unsupported": 0,
       "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 0,
-      "skipped": 31
+      "early-negative": 14,
+      "skipped": 5
     },
     "test/language/expressions/class/gen-method-static/forbidden-ext": {
       "pass": 0,
@@ -5283,7 +5563,7 @@
       "skipped": 3
     },
     "test/language/expressions/class/subclass-builtins": {
-      "pass": 10,
+      "pass": 12,
       "fail": 0,
       "unsupported": 7,
       "frontend-rejected": 0,
@@ -5291,7 +5571,7 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 19
+      "skipped": 17
     },
     "test/language/expressions/coalesce": {
       "pass": 18,
@@ -5558,18 +5838,18 @@
       "skipped": 7
     },
     "test/language/expressions/function": {
-      "pass": 130,
+      "pass": 158,
       "fail": 0,
       "unsupported": 26,
       "frontend-rejected": 11,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 28,
-      "skipped": 69
+      "early-negative": 29,
+      "skipped": 40
     },
     "test/language/expressions/function/dstr": {
-      "pass": 112,
+      "pass": 140,
       "fail": 0,
       "unsupported": 26,
       "frontend-rejected": 8,
@@ -5577,7 +5857,7 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 12,
-      "skipped": 28
+      "skipped": 0
     },
     "test/language/expressions/function/early-errors": {
       "pass": 0,
@@ -5624,26 +5904,26 @@
       "skipped": 3
     },
     "test/language/expressions/generators": {
-      "pass": 0,
+      "pass": 182,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 0,
+      "unsupported": 26,
+      "frontend-rejected": 13,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 0,
-      "skipped": 290
+      "early-negative": 40,
+      "skipped": 29
     },
     "test/language/expressions/generators/dstr": {
-      "pass": 0,
+      "pass": 140,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 0,
+      "unsupported": 26,
+      "frontend-rejected": 8,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 0,
-      "skipped": 186
+      "early-negative": 12,
+      "skipped": 0
     },
     "test/language/expressions/generators/forbidden-ext": {
       "pass": 0,
@@ -5734,10 +6014,10 @@
       "skipped": 18
     },
     "test/language/expressions/in": {
-      "pass": 9,
+      "pass": 10,
       "fail": 0,
       "unsupported": 3,
-      "frontend-rejected": 2,
+      "frontend-rejected": 1,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -5866,7 +6146,7 @@
       "skipped": 6
     },
     "test/language/expressions/new": {
-      "pass": 42,
+      "pass": 44,
       "fail": 0,
       "unsupported": 7,
       "frontend-rejected": 7,
@@ -5874,7 +6154,7 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 3
+      "skipped": 1
     },
     "test/language/expressions/new.target": {
       "pass": 0,
@@ -5888,37 +6168,37 @@
       "skipped": 12
     },
     "test/language/expressions/object": {
-      "pass": 338,
+      "pass": 558,
       "fail": 0,
-      "unsupported": 41,
-      "frontend-rejected": 35,
+      "unsupported": 71,
+      "frontend-rejected": 50,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 48,
-      "skipped": 708
+      "early-negative": 96,
+      "skipped": 395
     },
     "test/language/expressions/object/dstr": {
-      "pass": 112,
+      "pass": 280,
       "fail": 0,
-      "unsupported": 26,
-      "frontend-rejected": 8,
-      "out-of-fuel": 0,
-      "resource-limit": 0,
-      "module-incompatible": 0,
-      "early-negative": 12,
-      "skipped": 403
-    },
-    "test/language/expressions/object/method-definition": {
-      "pass": 18,
-      "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 6,
+      "unsupported": 52,
+      "frontend-rejected": 16,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 24,
-      "skipped": 255
+      "skipped": 189
+    },
+    "test/language/expressions/object/method-definition": {
+      "pass": 66,
+      "fail": 0,
+      "unsupported": 0,
+      "frontend-rejected": 15,
+      "out-of-fuel": 0,
+      "resource-limit": 0,
+      "module-incompatible": 0,
+      "early-negative": 60,
+      "skipped": 162
     },
     "test/language/expressions/object/method-definition/forbidden-ext": {
       "pass": 0,
@@ -5954,15 +6234,15 @@
       "skipped": 12
     },
     "test/language/expressions/optional-chaining": {
-      "pass": 15,
+      "pass": 16,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 5,
+      "unsupported": 4,
+      "frontend-rejected": 6,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 12,
-      "skipped": 6
+      "skipped": 0
     },
     "test/language/expressions/postfix-decrement": {
       "pass": 10,
@@ -5972,8 +6252,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 1,
-      "early-negative": 7,
-      "skipped": 11
+      "early-negative": 8,
+      "skipped": 10
     },
     "test/language/expressions/postfix-increment": {
       "pass": 10,
@@ -5983,8 +6263,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 1,
-      "early-negative": 8,
-      "skipped": 11
+      "early-negative": 9,
+      "skipped": 10
     },
     "test/language/expressions/prefix-decrement": {
       "pass": 10,
@@ -5994,8 +6274,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 1,
-      "early-negative": 4,
-      "skipped": 11
+      "early-negative": 5,
+      "skipped": 10
     },
     "test/language/expressions/prefix-increment": {
       "pass": 10,
@@ -6005,8 +6285,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 1,
-      "early-negative": 3,
-      "skipped": 11
+      "early-negative": 4,
+      "skipped": 10
     },
     "test/language/expressions/property-accessors": {
       "pass": 13,
@@ -6075,7 +6355,7 @@
       "skipped": 6
     },
     "test/language/expressions/super": {
-      "pass": 69,
+      "pass": 71,
       "fail": 0,
       "unsupported": 10,
       "frontend-rejected": 9,
@@ -6083,7 +6363,7 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 6
+      "skipped": 4
     },
     "test/language/expressions/tagged-template": {
       "pass": 0,
@@ -6174,15 +6454,15 @@
       "skipped": 0
     },
     "test/language/expressions/yield": {
-      "pass": 0,
+      "pass": 55,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 0,
+      "unsupported": 2,
+      "frontend-rejected": 1,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 0,
-      "skipped": 63
+      "early-negative": 3,
+      "skipped": 2
     },
     "test/language/function-code": {
       "pass": 79,
@@ -6636,15 +6916,15 @@
       "skipped": 12
     },
     "test/language/module-code": {
-      "pass": 11,
+      "pass": 145,
       "fail": 0,
-      "unsupported": 11,
-      "frontend-rejected": 89,
+      "unsupported": 35,
+      "frontend-rejected": 163,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 137,
-      "skipped": 351
+      "early-negative": 160,
+      "skipped": 96
     },
     "test/language/module-code/ambiguous-export-bindings": {
       "pass": 0,
@@ -6702,26 +6982,26 @@
       "skipped": 3
     },
     "test/language/module-code/top-level-await": {
-      "pass": 0,
+      "pass": 133,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 0,
+      "unsupported": 22,
+      "frontend-rejected": 67,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 0,
-      "skipped": 251
+      "early-negative": 8,
+      "skipped": 21
     },
     "test/language/module-code/top-level-await/syntax": {
-      "pass": 0,
+      "pass": 119,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 0,
+      "unsupported": 21,
+      "frontend-rejected": 52,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 0,
-      "skipped": 211
+      "early-negative": 5,
+      "skipped": 14
     },
     "test/language/punctuators": {
       "pass": 0,
@@ -6779,26 +7059,26 @@
       "skipped": 0
     },
     "test/language/statements": {
-      "pass": 1749,
+      "pass": 2604,
       "fail": 0,
-      "unsupported": 343,
-      "frontend-rejected": 488,
+      "unsupported": 454,
+      "frontend-rejected": 567,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 1,
-      "early-negative": 644,
-      "skipped": 6174
+      "early-negative": 819,
+      "skipped": 4954
     },
     "test/language/statements/async-function": {
-      "pass": 0,
+      "pass": 33,
       "fail": 0,
       "unsupported": 1,
-      "frontend-rejected": 4,
+      "frontend-rejected": 3,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 14,
-      "skipped": 55
+      "early-negative": 27,
+      "skipped": 10
     },
     "test/language/statements/async-function/forbidden-ext": {
       "pass": 0,
@@ -6944,15 +7224,15 @@
       "skipped": 1
     },
     "test/language/statements/class": {
-      "pass": 588,
+      "pass": 1015,
       "fail": 0,
-      "unsupported": 113,
-      "frontend-rejected": 184,
+      "unsupported": 183,
+      "frontend-rejected": 236,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 147,
-      "skipped": 3387
+      "early-negative": 231,
+      "skipped": 2754
     },
     "test/language/statements/class/accessor-name-inst": {
       "pass": 20,
@@ -7076,26 +7356,26 @@
       "skipped": 3
     },
     "test/language/statements/class/async-method": {
-      "pass": 0,
+      "pass": 9,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 0,
+      "unsupported": 4,
+      "frontend-rejected": 2,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 6,
-      "skipped": 26
+      "early-negative": 12,
+      "skipped": 5
     },
     "test/language/statements/class/async-method-static": {
-      "pass": 0,
+      "pass": 13,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 0,
+      "frontend-rejected": 2,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 6,
-      "skipped": 26
+      "early-negative": 12,
+      "skipped": 5
     },
     "test/language/statements/class/async-method-static/forbidden-ext": {
       "pass": 0,
@@ -7208,37 +7488,37 @@
       "skipped": 11
     },
     "test/language/statements/class/definition": {
-      "pass": 17,
+      "pass": 37,
       "fail": 0,
       "unsupported": 5,
-      "frontend-rejected": 6,
+      "frontend-rejected": 7,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 10,
-      "skipped": 27
+      "early-negative": 16,
+      "skipped": 0
     },
     "test/language/statements/class/dstr": {
-      "pass": 224,
+      "pass": 560,
       "fail": 0,
-      "unsupported": 52,
-      "frontend-rejected": 16,
+      "unsupported": 104,
+      "frontend-rejected": 32,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 24,
-      "skipped": 1604
+      "early-negative": 48,
+      "skipped": 1176
     },
     "test/language/statements/class/elements": {
-      "pass": 55,
+      "pass": 62,
       "fail": 0,
       "unsupported": 2,
-      "frontend-rejected": 126,
+      "frontend-rejected": 171,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 76,
-      "skipped": 1326
+      "early-negative": 85,
+      "skipped": 1265
     },
     "test/language/statements/class/elements/async-gen-private-method": {
       "pass": 0,
@@ -7340,15 +7620,15 @@
       "skipped": 5
     },
     "test/language/statements/class/elements/syntax": {
-      "pass": 8,
+      "pass": 11,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 3,
+      "frontend-rejected": 5,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 19,
-      "skipped": 222
+      "early-negative": 27,
+      "skipped": 209
     },
     "test/language/statements/class/elements/syntax/early-errors": {
       "pass": 0,
@@ -7358,8 +7638,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 19,
-      "skipped": 203
+      "early-negative": 27,
+      "skipped": 195
     },
     "test/language/statements/class/elements/syntax/early-errors/delete": {
       "pass": 0,
@@ -7384,37 +7664,37 @@
       "skipped": 28
     },
     "test/language/statements/class/elements/syntax/valid": {
-      "pass": 8,
+      "pass": 11,
       "fail": 0,
       "unsupported": 0,
-      "frontend-rejected": 3,
+      "frontend-rejected": 5,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 19
+      "skipped": 14
     },
     "test/language/statements/class/gen-method": {
-      "pass": 0,
+      "pass": 12,
       "fail": 0,
       "unsupported": 0,
       "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 0,
-      "skipped": 31
+      "early-negative": 14,
+      "skipped": 5
     },
     "test/language/statements/class/gen-method-static": {
-      "pass": 0,
+      "pass": 12,
       "fail": 0,
       "unsupported": 0,
       "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 0,
-      "skipped": 31
+      "early-negative": 14,
+      "skipped": 5
     },
     "test/language/statements/class/gen-method-static/forbidden-ext": {
       "pass": 0,
@@ -7593,10 +7873,10 @@
       "skipped": 0
     },
     "test/language/statements/class/subclass": {
-      "pass": 56,
+      "pass": 58,
       "fail": 0,
       "unsupported": 26,
-      "frontend-rejected": 16,
+      "frontend-rejected": 14,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -7604,7 +7884,7 @@
       "skipped": 11
     },
     "test/language/statements/class/subclass-builtins": {
-      "pass": 10,
+      "pass": 12,
       "fail": 0,
       "unsupported": 7,
       "frontend-rejected": 0,
@@ -7612,13 +7892,13 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 0,
-      "skipped": 19
+      "skipped": 17
     },
     "test/language/statements/class/subclass/builtin-objects": {
-      "pass": 27,
+      "pass": 29,
       "fail": 0,
       "unsupported": 21,
-      "frontend-rejected": 16,
+      "frontend-rejected": 14,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -7705,8 +7985,8 @@
     "test/language/statements/class/subclass/builtin-objects/GeneratorFunction": {
       "pass": 0,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 5,
+      "unsupported": 2,
+      "frontend-rejected": 3,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -7758,9 +8038,9 @@
       "skipped": 0
     },
     "test/language/statements/class/subclass/builtin-objects/Promise": {
-      "pass": 0,
+      "pass": 2,
       "fail": 0,
-      "unsupported": 2,
+      "unsupported": 0,
       "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
@@ -7868,10 +8148,10 @@
       "skipped": 0
     },
     "test/language/statements/class/syntax": {
-      "pass": 8,
+      "pass": 9,
       "fail": 0,
       "unsupported": 1,
-      "frontend-rejected": 1,
+      "frontend-rejected": 0,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
@@ -7890,18 +8170,18 @@
       "skipped": 0
     },
     "test/language/statements/const": {
-      "pass": 71,
+      "pass": 85,
       "fail": 0,
       "unsupported": 13,
-      "frontend-rejected": 10,
+      "frontend-rejected": 11,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 24,
-      "skipped": 18
+      "skipped": 3
     },
     "test/language/statements/const/dstr": {
-      "pass": 56,
+      "pass": 70,
       "fail": 0,
       "unsupported": 13,
       "frontend-rejected": 4,
@@ -7909,7 +8189,7 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 6,
-      "skipped": 14
+      "skipped": 0
     },
     "test/language/statements/const/syntax": {
       "pass": 6,
@@ -7952,8 +8232,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 13,
-      "skipped": 5
+      "early-negative": 15,
+      "skipped": 3
     },
     "test/language/statements/empty": {
       "pass": 1,
@@ -7978,15 +8258,15 @@
       "skipped": 0
     },
     "test/language/statements/for": {
-      "pass": 212,
+      "pass": 261,
       "fail": 0,
       "unsupported": 45,
-      "frontend-rejected": 20,
+      "frontend-rejected": 19,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 45,
-      "skipped": 63
+      "early-negative": 47,
+      "skipped": 13
     },
     "test/language/statements/for-await-of": {
       "pass": 0,
@@ -8007,8 +8287,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 55,
-      "skipped": 18
+      "early-negative": 57,
+      "skipped": 16
     },
     "test/language/statements/for-in/dstr": {
       "pass": 0,
@@ -8022,29 +8302,29 @@
       "skipped": 1
     },
     "test/language/statements/for-of": {
-      "pass": 359,
+      "pass": 447,
       "fail": 0,
-      "unsupported": 44,
-      "frontend-rejected": 79,
+      "unsupported": 56,
+      "frontend-rejected": 94,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 81,
-      "skipped": 188
+      "early-negative": 83,
+      "skipped": 71
     },
     "test/language/statements/for-of/dstr": {
-      "pass": 304,
+      "pass": 354,
       "fail": 0,
-      "unsupported": 43,
-      "frontend-rejected": 66,
+      "unsupported": 55,
+      "frontend-rejected": 81,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 56,
-      "skipped": 100
+      "skipped": 23
     },
     "test/language/statements/for/dstr": {
-      "pass": 168,
+      "pass": 216,
       "fail": 0,
       "unsupported": 39,
       "frontend-rejected": 12,
@@ -8052,21 +8332,21 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 18,
-      "skipped": 48
+      "skipped": 0
     },
     "test/language/statements/function": {
-      "pass": 190,
+      "pass": 218,
       "fail": 0,
       "unsupported": 56,
       "frontend-rejected": 35,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 45,
-      "skipped": 125
+      "early-negative": 46,
+      "skipped": 96
     },
     "test/language/statements/function/dstr": {
-      "pass": 112,
+      "pass": 140,
       "fail": 0,
       "unsupported": 26,
       "frontend-rejected": 8,
@@ -8074,7 +8354,7 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 12,
-      "skipped": 28
+      "skipped": 0
     },
     "test/language/statements/function/early-errors": {
       "pass": 0,
@@ -8121,26 +8401,26 @@
       "skipped": 3
     },
     "test/language/statements/generators": {
-      "pass": 0,
+      "pass": 174,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 0,
+      "unsupported": 27,
+      "frontend-rejected": 13,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 0,
-      "skipped": 266
+      "early-negative": 32,
+      "skipped": 20
     },
     "test/language/statements/generators/dstr": {
-      "pass": 0,
+      "pass": 140,
       "fail": 0,
-      "unsupported": 0,
-      "frontend-rejected": 0,
+      "unsupported": 26,
+      "frontend-rejected": 8,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 0,
-      "skipped": 186
+      "early-negative": 12,
+      "skipped": 0
     },
     "test/language/statements/generators/forbidden-ext": {
       "pass": 0,
@@ -8183,8 +8463,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 27,
-      "skipped": 17
+      "early-negative": 35,
+      "skipped": 9
     },
     "test/language/statements/labeled": {
       "pass": 0,
@@ -8194,22 +8474,22 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 9,
-      "skipped": 10
+      "early-negative": 11,
+      "skipped": 8
     },
     "test/language/statements/let": {
-      "pass": 79,
+      "pass": 93,
       "fail": 0,
       "unsupported": 13,
-      "frontend-rejected": 9,
+      "frontend-rejected": 10,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 24,
-      "skipped": 20
+      "early-negative": 25,
+      "skipped": 4
     },
     "test/language/statements/let/dstr": {
-      "pass": 56,
+      "pass": 70,
       "fail": 0,
       "unsupported": 13,
       "frontend-rejected": 4,
@@ -8217,7 +8497,7 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 6,
-      "skipped": 14
+      "skipped": 0
     },
     "test/language/statements/let/syntax": {
       "pass": 11,
@@ -8227,8 +8507,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 18,
-      "skipped": 2
+      "early-negative": 19,
+      "skipped": 1
     },
     "test/language/statements/return": {
       "pass": 4,
@@ -8244,13 +8524,13 @@
     "test/language/statements/switch": {
       "pass": 8,
       "fail": 0,
-      "unsupported": 5,
-      "frontend-rejected": 24,
+      "unsupported": 7,
+      "frontend-rejected": 22,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 30,
-      "skipped": 44
+      "early-negative": 54,
+      "skipped": 20
     },
     "test/language/statements/switch/syntax": {
       "pass": 1,
@@ -8260,8 +8540,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 24,
-      "skipped": 39
+      "early-negative": 48,
+      "skipped": 15
     },
     "test/language/statements/switch/syntax/redeclaration": {
       "pass": 1,
@@ -8271,8 +8551,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 24,
-      "skipped": 39
+      "early-negative": 48,
+      "skipped": 15
     },
     "test/language/statements/throw": {
       "pass": 14,
@@ -8286,7 +8566,7 @@
       "skipped": 0
     },
     "test/language/statements/try": {
-      "pass": 104,
+      "pass": 118,
       "fail": 0,
       "unsupported": 23,
       "frontend-rejected": 22,
@@ -8294,10 +8574,10 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 26,
-      "skipped": 26
+      "skipped": 12
     },
     "test/language/statements/try/dstr": {
-      "pass": 56,
+      "pass": 70,
       "fail": 0,
       "unsupported": 13,
       "frontend-rejected": 4,
@@ -8305,7 +8585,7 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 6,
-      "skipped": 14
+      "skipped": 0
     },
     "test/language/statements/using": {
       "pass": 0,
@@ -8330,18 +8610,18 @@
       "skipped": 37
     },
     "test/language/statements/variable": {
-      "pass": 64,
+      "pass": 78,
       "fail": 0,
       "unsupported": 18,
-      "frontend-rejected": 22,
+      "frontend-rejected": 23,
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 1,
       "early-negative": 45,
-      "skipped": 28
+      "skipped": 13
     },
     "test/language/statements/variable/dstr": {
-      "pass": 56,
+      "pass": 70,
       "fail": 0,
       "unsupported": 13,
       "frontend-rejected": 4,
@@ -8349,7 +8629,7 @@
       "resource-limit": 0,
       "module-incompatible": 0,
       "early-negative": 6,
-      "skipped": 18
+      "skipped": 4
     },
     "test/language/statements/while": {
       "pass": 9,
@@ -8359,8 +8639,8 @@
       "out-of-fuel": 0,
       "resource-limit": 0,
       "module-incompatible": 0,
-      "early-negative": 12,
-      "skipped": 7
+      "early-negative": 14,
+      "skipped": 5
     },
     "test/language/statements/with": {
       "pass": 0,
@@ -8485,116 +8765,115 @@
     }
   },
   "reasons": {
-    "skipped: flag: async": 4763,
-    "skipped: features: generators": 2401,
-    "frontend-rejected: unsupported expression DeleteExpression": 2267,
-    "skipped: flag: noStrict": 1694,
-    "skipped: features: async-iteration": 827,
-    "skipped: features: class-fields-private": 596,
-    "frontend-rejected: eval is unsupported": 513,
-    "skipped: features: class-methods-private": 437,
-    "skipped: features: class-static-methods-private": 410,
+    "skipped: features: async-iteration": 3287,
+    "frontend-rejected: unsupported expression DeleteExpression": 2537,
+    "skipped: flag: noStrict": 1697,
+    "skipped: features: class-static-methods-private": 972,
+    "skipped: features: class-methods-private": 849,
+    "skipped: features: class-fields-private": 684,
+    "frontend-rejected: eval is unsupported": 525,
+    "skipped: features: dynamic-import": 490,
     "skipped: features: iterator-helpers": 397,
-    "frontend-rejected: unsupported statement ForInStatement": 369,
-    "unsupported: Number wrapper objects": 315,
+    "frontend-rejected: unsupported statement ForInStatement": 381,
+    "unsupported: Number wrapper objects": 316,
+    "skipped: features: Symbol.asyncIterator, async-iteration": 316,
+    "skipped: features: class-methods-private, class-fields-private": 306,
+    "skipped: features: class-static-methods-private, async-iteration": 304,
+    "skipped: features: class-methods-private, async-iteration": 280,
     "unsupported: Boolean wrapper objects": 278,
-    "skipped: features: class-static-methods-private, generators": 264,
-    "skipped: features: class-methods-private, generators": 244,
-    "early-negative: Invalid left-hand side in assignment": 228,
+    "skipped: features: class-static-fields-private": 266,
+    "skipped: features: Reflect.construct": 244,
+    "early-negative: Invalid left-hand side in assignment": 230,
     "skipped: features: BigInt": 224,
-    "skipped: features: Reflect.construct": 220,
-    "skipped: features: top-level-await": 204,
-    "frontend-rejected: unsupported expression RegularExpressionLiteral": 195,
-    "skipped: features: dynamic-import": 188,
-    "skipped: features: class-methods-private, class-fields-private": 182,
-    "unsupported: dynamic Function source text": 172,
-    "skipped: features: class-static-fields-private": 170,
-    "unsupported: the global x": 150,
-    "skipped: features: async-functions": 148,
-    "early-negative: ';' expected.": 142,
-    "skipped: features: generators, class-static-methods-private": 128,
-    "skipped: features: generators, class-methods-private": 126,
+    "frontend-rejected: unsupported expression RegularExpressionLiteral": 220,
+    "unsupported: the global x": 194,
+    "skipped: features: explicit-resource-management": 188,
+    "unsupported: dynamic Function source text": 176,
+    "unsupported: the global w": 160,
+    "early-negative: ';' expected.": 157,
+    "early-negative: Invalid destructuring assignment target": 148,
+    "unsupported: the global unresolvableReference": 136,
+    "early-negative: Rest element must be last element": 135,
+    "early-negative: Identifier 'f' has already been declared": 123,
+    "skipped: features: import-defer, dynamic-import": 123,
+    "early-negative: Unexpected strict mode reserved word": 122,
     "unsupported: the global Date": 121,
     "unsupported: Number or Boolean wrapper internal slots": 121,
-    "early-negative: Unexpected eval or arguments in strict mode": 118,
-    "skipped: features: explicit-resource-management": 115,
-    "skipped: features: import-defer, dynamic-import": 108,
-    "early-negative: Invalid destructuring assignment target": 106,
-    "unsupported: the global w": 104,
-    "unsupported: the global RegExp": 98,
-    "unsupported: the global unresolvableReference": 94,
-    "skipped: features: Proxy": 93,
-    "early-negative: Rest element must be last element": 93,
-    "unsupported: bound function internal slots": 92,
-    "skipped: features: import-defer": 92,
+    "early-negative: Unexpected eval or arguments in strict mode": 120,
+    "unsupported: bound function internal slots": 118,
+    "skipped: features: source-phase-imports, dynamic-import": 114,
+    "skipped: features: import-defer": 107,
+    "early-negative: Expression expected.": 104,
+    "skipped: features: Proxy": 101,
+    "unsupported: the global RegExp": 99,
+    "early-negative: 'super' keyword unexpected here": 93,
+    "skipped: features: Array.fromAsync": 91,
     "skipped: features: source-phase-imports, source-phase-imports-module-source, dynamic-import": 90,
+    "skipped: features: async-iteration, class-static-methods-private": 88,
+    "skipped: features: async-iteration, class-methods-private": 86,
+    "early-negative: ':' expected.": 85,
     "skipped: features: resizable-arraybuffer": 84,
-    "early-negative: ':' expected.": 84,
     "skipped: features: logical-assignment-operators": 84,
     "skipped: features: regexp-modifiers": 83,
+    "skipped: features: iterator-chunking": 82,
     "skipped: features: joint-iteration": 82,
-    "early-negative: 'super' keyword unexpected here": 82,
-    "early-negative: Unexpected strict mode reserved word": 78,
-    "frontend-rejected: generators are unsupported": 73,
-    "skipped: features: source-phase-imports, dynamic-import": 72,
-    "early-negative: Identifier 'f' has already been declared": 66,
-    "skipped: features: class-static-fields-private, generators": 64,
+    "early-negative: Illegal 'use strict' directive in function with non-simple parameter list": 82,
+    "unsupported: the global u": 80,
+    "skipped: features: Symbol.asyncIterator, async-iteration, class-static-methods-private": 78,
+    "skipped: features: Symbol.asyncIterator, async-iteration, class-methods-private": 78,
+    "early-negative: Keywords cannot contain escape characters.": 73,
+    "skipped: features: await-dictionary": 69,
+    "frontend-rejected: unsupported statement ImportDeclaration": 66,
     "skipped: features: class-static-block": 63,
-    "early-negative: Expression expected.": 56,
-    "skipped: features: class-fields-private, generators": 56,
+    "unsupported: function source text representation": 58,
     "skipped: features: regexp-named-groups": 56,
-    "unsupported: the global u": 52,
-    "skipped: features: generators, async-iteration": 50,
-    "skipped: features: class-methods-private, class-fields-private, generators": 50,
-    "unsupported: function source text representation": 49,
     "unsupported: an implementation-approximated exponentiation": 49,
-    "early-negative: Illegal 'use strict' directive in function with non-simple parameter list": 49,
-    "frontend-rejected: unsupported statement ImportDeclaration": 49,
-    "skipped: features: iterator-chunking": 48,
+    "early-negative: Duplicate parameter name not allowed in this context": 49,
+    "early-negative: In strict mode code, functions can only be declared at top level or inside a block.": 46,
+    "frontend-rejected: unsupported binding pattern": 45,
     "skipped: features: iterator-includes": 44,
-    "skipped: features: cross-realm": 42,
-    "skipped: features: new.target": 41,
-    "early-negative: Keywords cannot contain escape characters.": 41,
+    "skipped: features: cross-realm": 43,
+    "early-negative: Unexpected token 'export'": 43,
+    "early-negative: Unexpected identifier 'v'": 43,
+    "skipped: features: new.target": 42,
+    "unsupported: the global s": 40,
+    "skipped: features: async-iteration, Symbol.asyncIterator": 40,
     "skipped: features: iterator-sequencing": 39,
     "frontend-rejected: unsupported expression TaggedTemplateExpression": 39,
     "unsupported: the global y": 39,
-    "early-negative: Duplicate parameter name not allowed in this context": 38,
     "early-negative: 'arguments' is not allowed in class field initializer or static initialization block": 38,
-    "early-negative: Unexpected token 'export'": 37,
-    "early-negative: Unexpected identifier 'v'": 37,
-    "early-negative: In strict mode code, functions can only be declared at top level or inside a block.": 36,
-    "skipped: features: async-iteration, class-static-methods-private": 36,
+    "frontend-rejected: unsupported expression BigIntLiteral": 37,
+    "skipped: features: dynamic-import, async-iteration": 37,
     "skipped: features: import-attributes, dynamic-import": 36,
     "early-negative: Invalid character.": 35,
-    "skipped: features: iterator-chunking, generators": 34,
-    "frontend-rejected: unsupported binding pattern": 33,
     "unsupported: the built-in property copyWithin": 32,
-    "skipped: features: async-iteration, class-methods-private": 32,
+    "early-negative: Unexpected reserved word": 32,
+    "skipped: features: class-static-fields-private, async-iteration": 32,
+    "unsupported: the built-in property caller": 31,
     "skipped: features: TypedArray": 30,
-    "unsupported: the built-in property caller": 30,
     "unsupported: the built-in property replaceAll": 30,
     "skipped: features: tail-call-optimization": 30,
+    "skipped: features: class-static-methods-private, class-static-fields-private": 30,
     "skipped: flag: raw": 29,
     "unsupported: a non-intrinsic Array species constructor": 28,
     "skipped: features: upsert": 28,
     "unsupported: locale-sensitive String operation": 28,
     "early-negative: Keyword must not contain escaped characters": 28,
-    "skipped: features: class-methods-private, async-iteration": 28,
+    "skipped: features: class-fields-private, async-iteration": 28,
+    "skipped: features: cross-realm, Reflect": 27,
+    "frontend-rejected: Keywords cannot contain escape characters.": 27,
     "early-negative: '(' expected.": 27,
-    "frontend-rejected: unsupported expression BigIntLiteral": 26,
     "unsupported: the built-in property replace": 26,
-    "unsupported: the global s": 26,
+    "skipped: features: class-methods-private, class-fields-private, async-iteration": 26,
+    "early-negative: ',' expected.": 26,
     "unsupported: the built-in property search": 25,
-    "frontend-rejected: Keywords cannot contain escape characters.": 25,
-    "early-negative: ',' expected.": 25,
     "unsupported: the global EvalError": 24,
-    "skipped: features: class-static-methods-private, async-iteration": 24,
+    "early-negative: Rest parameter must be last formal parameter": 24,
+    "unsupported: yield or await in an assignment target": 24,
     "skipped: features: class-methods-private, async-iteration, class-fields-private": 24,
-    "skipped: features: class-methods-private, async-functions, class-fields-private": 24,
-    "skipped: features: class-methods-private, generators, class-fields-private": 24,
+    "frontend-rejected: unsupported statement ExportAssignment": 24,
     "skipped: features: error-stack-accessor": 23,
-    "frontend-rejected: unsupported modifier async": 23,
-    "skipped: features: cross-realm, Reflect": 22,
+    "early-negative: Rest parameter may not have a default initializer": 23,
     "skipped: features: __getter__": 22,
     "skipped: features: __setter__": 22,
     "early-negative: Hexadecimal digit expected.": 22,
@@ -8602,8 +8881,10 @@
     "early-negative: Lexical declaration cannot appear in a single-statement context": 22,
     "unsupported: the built-in property raw": 21,
     "early-negative: Unterminated regular expression literal.": 21,
+    "frontend-rejected: unsupported export": 21,
     "skipped: features: class-fields-private, logical-assignment-operators": 21,
     "unsupported: the built-in property match": 20,
+    "skipped: features: import.meta": 20,
     "early-negative: Numeric separators are not allowed here.": 20,
     "skipped: features: Reflect": 19,
     "unsupported: implementation-approximated Math.pow": 19,
@@ -8611,28 +8892,29 @@
     "early-negative: Identifier 'x' has already been declared": 19,
     "skipped: features: json-parse-with-source": 18,
     "skipped: features: decorators": 18,
-    "skipped: features: class-static-methods-private, class-static-fields-private": 18,
-    "skipped: features: async-functions, class-static-methods-private": 18,
-    "skipped: features: import.meta": 18,
     "skipped: features: Iterator.prototype.join": 17,
+    "unsupported: the global globalThis": 17,
+    "unsupported: yield or await in a class declaration": 17,
     "unsupported: custom construction in Array.from or Array.of": 16,
+    "unsupported: the global Proxy": 16,
+    "frontend-rejected: unsupported expression MetaProperty": 16,
     "unsupported: the global URIError": 16,
-    "skipped: features: async-functions, class-methods-private": 16,
-    "unsupported: the global Proxy": 15,
+    "early-negative: ')' expected.": 16,
+    "unsupported: dynamic function source text": 15,
     "skipped: features: WeakMap": 15,
     "early-negative: Identifier expected.": 15,
+    "skipped: features: class-fields-private, class-fields-private-in": 15,
     "frontend-rejected: only local named value exports are supported": 15,
     "skipped: features: arbitrary-module-namespace-names": 15,
     "unsupported: the built-in property toPrecision": 14,
     "skipped: features: __proto__": 14,
     "skipped: features: String.prototype.matchAll": 14,
-    "early-negative: ')' expected.": 14,
-    "early-negative: Rest parameter must be last formal parameter": 14,
-    "skipped: features: class-fields-private, class-fields-private-in": 14,
+    "unsupported: yield or await in an update, class, super call, super property or optional chain": 14,
+    "early-negative: Classes may not have a static property named 'prototype'": 14,
+    "skipped: features: dynamic-import, import-attributes": 14,
     "early-negative: unsupported statement ImportDeclaration": 14,
     "skipped: features: globalThis, iterator-helpers": 13,
     "unsupported: the built-in property toExponential": 13,
-    "early-negative: Rest parameter may not have a default initializer": 13,
     "skipped: features: export-star-as-namespace-from-module": 13,
     "unsupported: __proto__ in an object literal": 12,
     "skipped: features: WeakSet": 12,
@@ -8641,48 +8923,54 @@
     "skipped: features: class-fields-private, class-methods-private": 12,
     "early-negative: Illegal return statement": 12,
     "early-negative: Unterminated string literal.": 12,
-    "skipped: features: top-level-await, async-iteration": 12,
+    "unsupported: yield or await in a for-of binding": 12,
     "skipped: features: TypedArray, resizable-arraybuffer": 11,
+    "unsupported: unmodelled own property keys": 11,
     "skipped: features: import-attributes, json-modules": 11,
-    "unsupported: unmodelled own property keys": 10,
     "unsupported: the built-in property normalize": 10,
     "early-negative: Declaration or statement expected.": 10,
-    "early-negative: Classes may not have a static property named 'prototype'": 10,
+    "skipped: features: async-iteration, Symbol.asyncIterator, class-static-methods-private": 10,
+    "skipped: features: async-iteration, Symbol.asyncIterator, class-methods-private": 10,
+    "skipped: features: source-phase-imports, dynamic-import, async-iteration": 10,
     "unsupported: the global f": 10,
-    "frontend-rejected: unsupported statement ExportAssignment": 10,
+    "unsupported: yield or await in a binding pattern": 10,
+    "early-negative: Async functions can only be declared at the top level or inside a block.": 10,
     "early-negative: Unexpected token 'class'": 10,
     "skipped: features: for-in-order": 9,
     "unsupported: the global unresolvable": 9,
-    "skipped: features: dynamic-import, async-iteration": 9,
+    "unsupported: the global test262unresolvable": 9,
     "early-negative: only local named value exports are supported": 9,
     "early-negative: for-of loop variable declaration may not have an initializer.": 9,
-    "early-negative: Unexpected reserved word": 8,
-    "skipped: features: class-static-methods-private, class-static-fields-private, generators": 8,
+    "skipped: features: import-defer, dynamic-import, async-iteration": 8,
     "early-negative: Invalid tagged template on optional chain": 8,
     "frontend-rejected: Invalid character.": 8,
+    "frontend-rejected: unsupported modifier default": 8,
     "skipped: features: import-attributes, globalThis": 8,
     "unsupported: the global foo": 7,
-    "unsupported: the global test262unresolvable": 7,
-    "frontend-rejected: unsupported export": 7,
+    "early-negative: Yield expression not allowed in formal parameter": 7,
+    "frontend-rejected: Expression expected.": 7,
+    "frontend-rejected: Unexpected reserved word": 7,
     "unsupported: the global $262": 7,
     "early-negative: 'try' expected.": 7,
-    "frontend-rejected: unsupported modifier default": 7,
     "unsupported: the global __func": 7,
     "unsupported: the built-in property clz32": 6,
     "skipped: features: Proxy, Reflect": 6,
+    "frontend-rejected: async generators are unsupported": 6,
+    "skipped: features: await-dictionary, Reflect": 6,
     "unsupported: full Unicode case mapping": 6,
     "early-negative: Unexpected keyword or identifier.": 6,
     "early-negative: expected a simple assignment target": 6,
-    "frontend-rejected: Unexpected reserved word": 6,
     "skipped: features: class-static-fields-private, class-methods-private": 6,
-    "skipped: features: import-defer, dynamic-import, async-iteration": 6,
+    "skipped: features: export-star-as-namespace-from-module, dynamic-import": 6,
+    "early-negative: Invalid left-hand side expression in postfix operation": 6,
     "early-negative: Strict mode code may not include a with statement": 6,
     "unsupported: the built-in property fround": 5,
+    "unsupported: the built-in property sumPrecise": 5,
     "skipped: features: Proxy, __getter__": 5,
     "skipped: features: Proxy, __setter__": 5,
-    "frontend-rejected: Expression expected.": 5,
     "early-negative: Signature declarations can only be used in TypeScript files.": 5,
     "skipped: features: source-phase-imports, source-phase-imports-module-source, dynamic-import, async-iteration": 5,
+    "early-negative: Invalid left-hand side expression in prefix operation": 5,
     "skipped: features: import-attributes, import-text": 5,
     "skipped: features: import-attributes, immutable-arraybuffer, import-bytes": 5,
     "early-negative: '{' expected.": 5,
@@ -8691,25 +8979,20 @@
     "early-negative: Missing initializer in const declaration": 5,
     "frontend-rejected: Identifier '__func' has already been declared": 5,
     "unsupported: the global ArrayBuffer": 4,
-    "skipped: features: Array.fromAsync": 4,
     "unsupported: the built-in property isError": 4,
-    "skipped: features: async-functions, Proxy": 4,
     "skipped: features: Float16Array": 4,
-    "unsupported: the built-in property sumPrecise": 4,
     "unsupported: the global Reflect": 4,
     "skipped: features: Reflect.setPrototypeOf": 4,
-    "unsupported: the global Promise": 4,
+    "skipped: features: await-dictionary, Proxy": 4,
     "skipped: features: regexp-v-flag": 4,
     "skipped: features: cross-realm, explicit-resource-management": 4,
     "early-negative: Invalid left-hand side in for-in loop: Must have a single binding.": 4,
     "early-negative: Declaration or statement expected. This '=' follows a block of statements, so if you intended to write a destructuring assignment, you might need to wrap the whole assignment in parentheses.": 4,
+    "skipped: features: class-static-methods-private, class-static-fields-private, async-iteration": 4,
     "early-negative: Classes may not have a field named 'constructor'": 4,
     "early-negative: Class constructor may not be an accessor": 4,
-    "skipped: features: class-methods-private, async-functions": 4,
     "skipped: features: TypedArray, BigInt": 4,
-    "skipped: features: dynamic-import, import-attributes": 4,
-    "skipped: features: source-phase-imports, dynamic-import, async-iteration": 4,
-    "early-negative: Invalid left-hand side expression in postfix operation": 4,
+    "skipped: features: dynamic-import, import-attributes, BigInt": 4,
     "early-negative: Unterminated Unicode escape sequence.": 4,
     "early-negative: 'class' is not allowed as a variable declaration name.": 4,
     "early-negative: 'const' is not allowed as a variable declaration name.": 4,
@@ -8731,11 +9014,10 @@
     "skipped: features: Reflect, new.target": 3,
     "skipped: features: async-iteration, Proxy": 3,
     "skipped: features: WeakMap, upsert": 3,
-    "skipped: features: Promise": 3,
-    "skipped: features: AggregateError": 3,
     "unsupported: the global DataView": 3,
     "skipped: features: SharedArrayBuffer": 3,
     "skipped: features: WeakRef": 3,
+    "skipped: features: Reflect, Reflect.construct": 3,
     "out-of-fuel: out-of-fuel": 3,
     "unsupported: the built-in property isWellFormed": 3,
     "unsupported: the built-in property matchAll": 3,
@@ -8743,12 +9025,14 @@
     "early-negative: 'while' expected.": 3,
     "frontend-rejected: Identifier 'f' has already been declared": 3,
     "early-negative: Unexpected token '=>'": 3,
+    "skipped: features: source-phase-imports": 3,
+    "unsupported: the global async": 3,
     "early-negative: Identifier 'bar' has already been declared": 3,
     "early-negative: Getter must not have any formal parameters.": 3,
     "skipped: features: class-methods-private, cross-realm": 3,
     "unsupported: the global object": 3,
     "skipped: features: BigInt, logical-assignment-operators": 3,
-    "early-negative: Invalid left-hand side expression in prefix operation": 3,
+    "unsupported: yield or await in a computed key": 3,
     "early-negative: 'break' is not allowed as a variable declaration name.": 3,
     "early-negative: 'case' is not allowed as a variable declaration name.": 3,
     "early-negative: 'catch' is not allowed as a variable declaration name.": 3,
@@ -8779,43 +9063,39 @@
     "early-negative: Decimals with leading zeros are not allowed.": 3,
     "skipped: features: source-phase-imports, source-phase-imports-module-source": 3,
     "early-negative: Identifier 'A' has already been declared": 3,
-    "skipped: features: top-level-await, dynamic-import": 3,
     "early-negative: Illegal break statement": 3,
     "unsupported: the built-in property arguments": 3,
     "early-negative: Illegal continue statement: no surrounding iteration statement": 3,
     "unsupported: the global someValue": 3,
     "skipped: features: Int32Array": 2,
-    "frontend-rejected: unsupported expression MetaProperty": 2,
     "skipped: features: error-stack-accessor, cross-realm": 2,
     "skipped: features: error-stack-accessor, __proto__": 2,
     "skipped: features: error-stack-accessor, Proxy, Reflect": 2,
-    "skipped: features: generators, Proxy": 2,
     "skipped: features: json-parse-with-source, Reflect.construct": 2,
     "skipped: features: Reflect.construct, upsert": 2,
     "skipped: features: BigInt, TypedArray, WeakRef": 2,
     "skipped: features: Proxy, __proto__": 2,
-    "skipped: features: generators, async-functions, Proxy": 2,
     "unsupported: the global func": 2,
     "unsupported: the global Uint8Array": 2,
-    "skipped: features: async-iteration, async-functions": 2,
-    "skipped: features: generators, async-functions": 2,
-    "skipped: features: async-functions, async-iteration": 2,
-    "skipped: features: async-functions, generators": 2,
-    "skipped: features: async-iteration, generators": 2,
+    "skipped: features: await-dictionary, BigInt": 2,
+    "skipped: features: await-dictionary, new.target": 2,
+    "skipped: features: await-dictionary, Proxy, Reflect": 2,
+    "skipped: features: Reflect.construct, await-dictionary": 2,
+    "skipped: features: await-dictionary, Reflect.construct": 2,
     "early-negative: '#!' can only be used at the start of a file.": 2,
     "early-negative: '*/' expected.": 2,
-    "skipped: features: source-phase-imports": 2,
     "early-negative: import() requires a specifier": 2,
-    "unsupported: the global async": 2,
+    "skipped: features: async-iteration, Reflect.construct": 2,
     "unsupported: the global noRef": 2,
     "early-negative: Unknown keyword or identifier. Did you mean 'yield'?": 2,
     "skipped: features: class-static-fields-private, class-fields-private": 2,
     "skipped: features: class-static-methods-private, class-fields-private": 2,
     "early-negative: A class may only have one constructor": 2,
-    "skipped: features: class-methods-private, class-fields-private, async-iteration": 2,
-    "skipped: features: class-methods-private, class-fields-private, async-functions": 2,
     "skipped: features: class-methods-private, class-static-fields-private": 2,
     "skipped: features: class-methods-private, class-static-methods-private": 2,
+    "early-negative: Class constructor may not be an async method": 2,
+    "early-negative: Class constructor may not be a generator": 2,
+    "frontend-rejected: unsupported modifier async": 2,
     "skipped: features: TypedArray, ArrayBuffer": 2,
     "skipped: features: TypedArray, DataView": 2,
     "skipped: features: TypedArray, Float32Array": 2,
@@ -8829,11 +9109,14 @@
     "skipped: features: TypedArray, Uint8ClampedArray": 2,
     "early-negative: Unexpected token '??'": 2,
     "early-negative: Delete of an unqualified identifier in strict mode.": 2,
+    "skipped: features: dynamic-import, import-attributes, Proxy": 2,
+    "skipped: features: Reflect, dynamic-import": 2,
     "skipped: features: import-attributes, dynamic-import, async-iteration": 2,
     "skipped: features: import.meta, async-iteration": 2,
     "skipped: features: class-static-methods-private, class-fields-private-in": 2,
     "skipped: features: class-methods-private, class-fields-private-in": 2,
     "skipped: features: new.target, Reflect, Reflect.construct": 2,
+    "early-negative: Identifier 'a' has already been declared": 2,
     "early-negative: Escape sequence '\\8' is not allowed.": 2,
     "early-negative: Escape sequence '\\9' is not allowed.": 2,
     "early-negative: Octal escape sequences are not allowed. Use the syntax '\\x00'.": 2,
@@ -8848,6 +9131,7 @@
     "early-negative: Invalid regular expression flags": 2,
     "early-negative: Octal escape sequences are not allowed. Use the syntax '\\x01'.": 2,
     "early-negative: Undefined label 'undef'": 2,
+    "frontend-rejected: ':' expected.": 2,
     "early-negative: Undefined label 'LABEL_ANOTHER_LOOP'": 2,
     "early-negative: Undefined label 'IN_DO_FUNC'": 2,
     "early-negative: Undefined label 'LABEL_IN'": 2,
@@ -8861,9 +9145,11 @@
     "unsupported: implementation-approximated Math.sin": 2,
     "unsupported: the global obj": 2,
     "skipped: features: class-static-block, explicit-resource-management": 2,
+    "skipped: features: Array.fromAsync, BigInt": 1,
     "skipped: features: Array.fromAsync, Reflect.construct": 1,
     "skipped: features: Reflect, Reflect.set": 1,
     "skipped: features: Proxy, Reflect, BigInt": 1,
+    "unsupported: the global AsyncFunction": 1,
     "skipped: features: iterator-sequencing, iterator-helpers": 1,
     "skipped: features: cross-realm, iterator-helpers, Reflect": 1,
     "skipped: features: Iterator.prototype.join, Reflect.construct": 1,
@@ -8889,7 +9175,7 @@
     "unsupported: the global Uint8ClampedArray": 1,
     "unsupported: the global WeakMap": 1,
     "unsupported: the global WeakSet": 1,
-    "skipped: features: Reflect, Reflect.construct": 1,
+    "unsupported: the global err": 1,
     "skipped: features: regexp-duplicate-named-groups": 1,
     "skipped: features: regexp-duplicate-named-groups, regexp-match-indices": 1,
     "skipped: features: Reflect.construct, String.prototype.matchAll": 1,
@@ -8902,12 +9188,17 @@
     "unsupported: the global __ES3_1_test_suite_test_11_13_1_unique_id_0__": 1,
     "early-negative: unsupported statement ForInStatement": 1,
     "early-negative: unsupported binding pattern": 1,
+    "early-negative: Illegal await-expression in formal parameters of async function": 1,
     "early-negative: Unexpected token ')'": 1,
     "skipped: features: async-iteration, cross-realm": 1,
     "early-negative: Argument expression expected.": 1,
     "early-negative: Unexpected token '&&'": 1,
     "early-negative: Unexpected token '||'": 1,
     "unsupported: the global z": 1,
+    "skipped: features: dynamic-import, import.meta": 1,
+    "skipped: features: dynamic-import, new.target": 1,
+    "skipped: features: dynamic-import, import-attributes, json-modules, Proxy": 1,
+    "skipped: features: dynamic-import, import-attributes, import-text": 1,
     "early-negative: An unary expression with the '~' operator is not allowed in the left-hand side of an exponentiation expression. Consider enclosing the expression in parentheses.": 1,
     "early-negative: An unary expression with the 'delete' operator is not allowed in the left-hand side of an exponentiation expression. Consider enclosing the expression in parentheses.": 1,
     "early-negative: An unary expression with the '!' operator is not allowed in the left-hand side of an exponentiation expression. Consider enclosing the expression in parentheses.": 1,
@@ -8915,9 +9206,6 @@
     "early-negative: An unary expression with the '+' operator is not allowed in the left-hand side of an exponentiation expression. Consider enclosing the expression in parentheses.": 1,
     "early-negative: An unary expression with the 'typeof' operator is not allowed in the left-hand side of an exponentiation expression. Consider enclosing the expression in parentheses.": 1,
     "early-negative: An unary expression with the 'void' operator is not allowed in the left-hand side of an exponentiation expression. Consider enclosing the expression in parentheses.": 1,
-    "skipped: features: generators, cross-realm": 1,
-    "skipped: features: import.meta, async-functions": 1,
-    "skipped: features: import.meta, generators": 1,
     "unsupported: the global MAX_VALUE": 1,
     "unsupported: the global NUMBER": 1,
     "unsupported: the global max_value": 1,
@@ -8925,13 +9213,15 @@
     "early-negative: 'new.target' must not contain escaped characters": 1,
     "skipped: features: new.target, Reflect": 1,
     "early-negative: Duplicate __proto__ fields are not allowed in object literals": 1,
-    "skipped: features: generators, async-functions, async-iteration, __proto__": 1,
+    "skipped: features: async-iteration, __proto__": 1,
     "early-negative: Invalid shorthand property initializer": 1,
     "early-negative: Identifier 'param' has already been declared": 1,
     "unsupported: the global notDefined": 1,
     "early-negative: Unexpected token '}'": 1,
+    "frontend-rejected: for await is unsupported": 1,
     "early-negative: unsupported statement ExportAssignment": 1,
     "unsupported: the built-in property message": 1,
+    "skipped: features: import-attributes, json-modules, globalThis, dynamic-import": 1,
     "skipped: features: import-defer, import-attributes, json-modules": 1,
     "skipped: features: import-defer, nonextensible-applies-to-private": 1,
     "early-negative: 'export' expected.": 1,
@@ -8985,7 +9275,9 @@
     "early-negative: Identifier 'F' has already been declared": 1,
     "early-negative: Identifier 'G' has already been declared": 1,
     "skipped: features: arbitrary-module-namespace-names, Reflect": 1,
-    "skipped: features: top-level-await, globalThis": 1,
+    "early-negative: Identifier 'g' has already been declared": 1,
+    "skipped: features: globalThis": 1,
+    "frontend-rejected: Identifier expected.": 1,
     "frontend-rejected: Identifier 'assert' has already been declared": 1,
     "early-negative: Illegal continue statement: 'label' does not denote an iteration statement": 1,
     "unsupported: the global nonExistingBinding": 1,
@@ -9010,7 +9302,6 @@
     "unsupported: the global expObj": 1,
     "early-negative: Identifier 'e' has already been declared": 1,
     "unsupported: the global INVALID_INTEGER_VALUE": 1,
-    "skipped: features: generators, explicit-resource-management": 1,
     "unsupported: the global __something__undefined": 1,
     "unsupported: the global __in__while": 1,
     "unsupported: the global b": 1

@@ -56,6 +56,13 @@
     "readableLean": "[\"[object Math]\",\"[object JSON]\"]"
   },
   {
+    "file": "repros/promise-try-returned-promise.js",
+    "node": "false",
+    "lean": "false",
+    "readableNode": "false",
+    "readableLean": "false"
+  },
+  {
     "file": "repros/sparse-array.js",
     "node": "n:41efffffffe00000",
     "lean": "n:41efffffffe00000",
