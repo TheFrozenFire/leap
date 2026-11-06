@@ -5,6 +5,7 @@ pub mod defeq;
 pub mod discr;
 pub mod infer;
 pub mod inst;
+pub mod kabstract;
 pub mod levels;
 pub mod synth;
 pub mod whnf;

@@ -456,14 +456,15 @@ public def dumpMetadata : M Unit := do
 
 
 /--
-Exports `constants?` from `env`, or every non-internal constant in scope if none are given.
+Exports `constants?` from `env`, or every constant in scope if none are given (including internal
+ones such as `_default`, `_sunfold` and private constants, which elaboration consults).
 
 Each constant is dumped with its dependencies, so the export is closed under them either way.
 -/
 public def dumpEnv
     (env : Environment) (constants? : Option (List Name) := none) (cliOptions : List String := [])
 : IO Unit :=
-  let constants := constants?.getD (env.constants.toList.map Prod.fst |>.filter (!·.isInternal))
+  let constants := constants?.getD (env.constants.toList.map Prod.fst)
   M.run env do
     let _ ← initState env cliOptions
     dumpMetadata

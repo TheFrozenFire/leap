@@ -61,9 +61,14 @@ fn main() {
             for a in &args[4..] {
                 let mut m2 = m;
                 let n = m2.st.names.of(a);
-                let t = m2.env.get(n).map(|c| c.ty);
+                let t = m2.env.get(n).map(|c| (c.ty, c.value()));
                 match t {
-                    Some(t) => println!("{a} : {}", pp::pp(&m2, t, 20)),
+                    Some((t, v)) => {
+                        println!("{a} : {}", pp::pp(&m2, t, 20));
+                        if let Some(v) = v {
+                            println!("  := {}", pp::pp(&m2, v, 12));
+                        }
+                    }
                     None => println!("{a}: not found"),
                 }
                 return;

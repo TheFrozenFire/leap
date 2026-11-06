@@ -383,6 +383,10 @@ impl Elab {
 
     // Field notation.
 
+    pub fn elab_app_lvals_pub(&mut self, f: Expr, lvals: Vec<LVal>) -> R<Expr> {
+        self.elab_app_lvals(f, lvals, Vec::new(), Vec::new(), None, false, false)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn elab_app_lvals(
         &mut self,

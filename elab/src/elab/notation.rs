@@ -158,6 +158,12 @@ impl Elab {
         if k == kk.binrel || k == kk.binrel_no_prop {
             return self.elab_binrel(stx, expected, k == self.k.binrel_no_prop);
         }
+        if k == kk.subst {
+            return self.elab_subst(stx, expected);
+        }
+        if k == kk.struct_inst {
+            return self.elab_struct_inst(stx, expected);
+        }
         if k == kk.coe_impl {
             return self.elab_coe_fun_hole(expected);
         }
@@ -257,6 +263,110 @@ impl Elab {
             return err("tactic blocks are not supported");
         }
         err(format!("unsupported syntax {}", self.m.st.names.display(k)))
+    }
+
+    /// `h ▸ e`: rewrite with the equation `h` (Lean's `elabSubst`).
+    fn elab_subst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let expected = match expected {
+            Some(t) => {
+                let t = self.m.instantiate_mvars(t);
+                if self.m.st.ex.has_any_mvar(t) {
+                    self.try_postpone()?;
+                    if self.m.st.ex.has_any_mvar(t) { None } else { Some(t) }
+                } else {
+                    Some(t)
+                }
+            }
+            None => None,
+        };
+        self.synthesize(Postpone::Yes)?;
+        let mut heq = self.elab(&stx.arg(0), None)?;
+        self.synthesize(Postpone::No)?;
+        let ht = self.m.infer(heq)?;
+        let ht = self.m.instantiate_mvars(ht);
+        let ht = self.m.whnf_r(ht);
+        let (f, args) = self.m.st.app_args(ht);
+        if self.m.st.const_name(f) != Some(self.m.k.eq) || args.len() != 3 {
+            return err("invalid `▸` notation, equality expected");
+        }
+        let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
+        match expected {
+            Some(et) => {
+                let mut abst = self.m.kabstract(et, rhs)?;
+                if self.m.st.ex.lbr(abst) == 0 {
+                    abst = self.m.kabstract(et, lhs)?;
+                    if self.m.st.ex.lbr(abst) == 0 {
+                        return err("invalid `▸` notation, the expected type does not mention either side of the equality");
+                    }
+                    heq = self.mk_eq_symm(heq)?;
+                    std::mem::swap(&mut lhs, &mut rhs);
+                }
+                let hexp = self.m.st.instantiate1(abst, lhs);
+                let h = self.elab(&stx.arg(2), Some(hexp))?;
+                let h = self.ensure_has_type(Some(hexp), h)?;
+                let motive = self.mk_subst_motive(alpha, lhs, abst)?;
+                if !self.m.is_type_correct(motive) {
+                    return err("invalid `▸` notation, failed to compute motive for the substitution");
+                }
+                self.mk_eq_rec(motive, h, heq, alpha, lhs, rhs)
+            }
+            None => {
+                let h = self.elab(&stx.arg(2), None)?;
+                let hty = self.m.infer(h)?;
+                let mut abst = self.m.kabstract(hty, lhs)?;
+                if self.m.st.ex.lbr(abst) == 0 {
+                    abst = self.m.kabstract(hty, rhs)?;
+                    if self.m.st.ex.lbr(abst) == 0 {
+                        return err("invalid `▸` notation, the equality is not mentioned in the type");
+                    }
+                    heq = self.mk_eq_symm(heq)?;
+                    std::mem::swap(&mut lhs, &mut rhs);
+                }
+                let motive = self.mk_subst_motive(alpha, lhs, abst)?;
+                if !self.m.is_type_correct(motive) {
+                    return err("invalid `▸` notation, failed to compute motive for the substitution");
+                }
+                self.mk_eq_rec(motive, h, heq, alpha, lhs, rhs)
+            }
+        }
+    }
+
+    fn mk_eq_symm(&mut self, h: Expr) -> R<Expr> {
+        let t = self.m.infer(h)?;
+        let t = self.m.whnf_r(t);
+        let (_, args) = self.m.st.app_args(t);
+        let u = self.m.get_level(args[0])?;
+        let c = self.n("Eq.symm");
+        let c = self.m.st.cnst(c, &[u]);
+        Ok(self.m.st.apps(c, &[args[0], args[1], args[2], h]))
+    }
+
+    /// `fun (x : α) (h : lhs = x) => t[x]` for `t` with a loose bound variable.
+    fn mk_subst_motive(&mut self, alpha: Expr, lhs: Expr, t: Expr) -> R<Expr> {
+        let saved = self.m.lctx;
+        let r = (|| {
+            let xn = self.m.fresh_name("x._@._hyg");
+            let x = self.m.push_local(xn, alpha, None, crate::expr::BI::Default, false);
+            let u = self.m.get_level(alpha)?;
+            let eq = self.m.k.eq;
+            let eq = self.m.st.cnst(eq, &[u]);
+            let eqt = self.m.st.apps(eq, &[alpha, lhs, x]);
+            let hn = self.m.fresh_name("h._@._hyg");
+            let h = self.m.push_local(hn, eqt, None, crate::expr::BI::Default, false);
+            let body = self.m.st.instantiate1(t, x);
+            self.m.mk_lambda(&[x, h], body)
+        })();
+        self.m.lctx = saved;
+        r
+    }
+
+    fn mk_eq_rec(&mut self, motive: Expr, h: Expr, heq: Expr, alpha: Expr, lhs: Expr, rhs: Expr) -> R<Expr> {
+        let ht = self.m.infer(h)?;
+        let u = self.m.get_level(ht)?;
+        let v = self.m.get_level(alpha)?;
+        let c = self.n("Eq.rec");
+        let c = self.m.st.cnst(c, &[u, v]);
+        Ok(self.m.st.apps(c, &[alpha, lhs, motive, h, rhs, heq]))
     }
 
     /// `(↑)`: `fun x => ↑x` at the expected function type.

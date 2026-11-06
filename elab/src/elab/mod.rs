@@ -5,6 +5,7 @@ pub mod decl;
 pub mod kinds;
 pub mod notation;
 pub mod resolve;
+pub mod structinst;
 
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
