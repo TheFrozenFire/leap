@@ -1,0 +1,345 @@
+//! Goal manipulation (Lean's `Meta/Tactic`): reverting and introducing variables, clearing,
+//! asserting, and substituting equations, on goals given by their metavariable.
+use super::Elab;
+use crate::core::Core;
+use crate::expr::{BI, E, Expr};
+use crate::meta::{MKind, R, err};
+use crate::name::Name;
+use rustc_hash::FxHashMap;
+
+/// Lean's `FVarSubst`: what free variables of an old goal became in a new one.
+pub type FVarSubst = FxHashMap<u32, Expr>;
+
+impl<C: Core> Elab<C> {
+    /// The goal's instantiated type, with the local context set to the goal's.
+    pub(super) fn goal_type(&mut self, g: u32) -> Expr {
+        let d = self.m.mdecl(g);
+        let (ty, lctx) = (d.ty, d.lctx);
+        self.m.set_lctx(lctx);
+        self.m.instantiate_mvars(ty)
+    }
+
+    /// Whether `e` mentions the free variable `x`.
+    pub(super) fn depends_on(&mut self, e: Expr, x: u32) -> bool {
+        self.fvars_of(e).contains(&x)
+    }
+
+    /// Whether the declaration of `y` (its type or value) mentions `x`.
+    fn decl_depends_on(&mut self, y: u32, x: u32) -> bool {
+        let d = self.m.fdecl(y);
+        let (t, v) = (d.ty, d.val);
+        self.depends_on(t, x) || v.is_some_and(|v| self.depends_on(v, x))
+    }
+
+    /// Lean's `collectForwardDeps`: `xs` (in context order unless `preserve_order`) followed by the
+    /// later variables of the current context that depend on them.
+    pub(super) fn collect_forward_deps(&mut self, xs: &[u32], preserve_order: bool) -> Vec<u32> {
+        let all = self.m.ctx_fvars(self.m.lctx());
+        let mut out: Vec<u32> = if preserve_order { xs.to_vec() } else { all.iter().copied().filter(|x| xs.contains(x)).collect() };
+        let Some(start) = all.iter().position(|x| xs.contains(x)) else { return out };
+        for &y in &all[start..] {
+            if out.contains(&y) {
+                continue;
+            }
+            let deps: Vec<u32> = out.clone();
+            if deps.iter().any(|&x| self.decl_depends_on(y, x)) {
+                out.push(y);
+            }
+        }
+        out
+    }
+
+    /// Lean's `MVarId.revert`: the reverted variables (with their forward dependencies) and the new
+    /// goal `∀ xs, target`.
+    pub(super) fn revert(&mut self, g: u32, xs: &[u32], preserve_order: bool) -> R<(Vec<u32>, u32)> {
+        if xs.is_empty() {
+            return Ok((Vec::new(), g));
+        }
+        let target = self.goal_type(g);
+        let lctx = self.m.lctx();
+        let to_revert = self.collect_forward_deps(xs, preserve_order);
+        let fvars: Vec<Expr> = to_revert.iter().map(|&x| self.m.st().fvar(x)).collect();
+        let ty = self.m.mk_forall(&fvars, target)?;
+        let new_lctx = self.m.ctx_erase(lctx, &to_revert);
+        self.m.set_lctx(new_lctx);
+        let ng = self.m.new_mvar(ty, MKind::SyntheticOpaque);
+        self.m.set_lctx(lctx);
+        let kept: Vec<u32> = to_revert.iter().copied().filter(|&x| self.m.fdecl(x).val.is_none()).collect();
+        let args: Vec<Expr> = kept.iter().map(|&x| self.m.st().fvar(x)).collect();
+        let v = self.m.st().apps(ng, &args);
+        self.m.assign(g, v);
+        Ok((to_revert, self.mvar_id(ng)))
+    }
+
+    /// Lean's `introNCore`: introduce `n` binders of the goal, named by `names` in order (for the
+    /// explicit binders only when `explicit_only`; `_` and missing names make inaccessible names, or
+    /// keep the binder names when `preserve`).
+    pub(super) fn intro_n(&mut self, g: u32, n: usize, names: &[Name], explicit_only: bool, preserve: bool) -> R<(Vec<u32>, u32)> {
+        let mut t = self.goal_type(g);
+        let lctx = self.m.lctx();
+        let mut names: std::collections::VecDeque<Name> = names.iter().copied().collect();
+        let mut xs = Vec::new();
+        let underscore = self.m.n("_");
+        for _ in 0..n {
+            if !matches!(self.m.st_ref().get(t), E::Pi(..) | E::Let(..)) {
+                t = self.m.whnf(t);
+            }
+            let (bn, explicit) = match self.m.st_ref().get(t) {
+                E::Pi(bn, bi, ..) => (bn, bi == BI::Default),
+                E::Let(bn, ..) => (bn, true),
+                _ => {
+                    self.m.set_lctx(lctx);
+                    return err("intro: insufficient number of binders");
+                }
+            };
+            let given = if explicit_only && !explicit { None } else { names.pop_front() };
+            let name = match given {
+                Some(m) if m != underscore => m,
+                _ if preserve => bn,
+                _ => self.inaccessible(bn),
+            };
+            let x = match self.m.st_ref().get(t) {
+                E::Pi(_, bi, d, b) => {
+                    let x = self.m.push_local(name, d, None, bi, false);
+                    t = self.m.st().instantiate1(b, x);
+                    x
+                }
+                E::Let(_, ty, v, b, nd) => {
+                    let x = self.m.push_local(name, ty, Some(v), BI::Default, nd);
+                    t = self.m.st().instantiate1(b, x);
+                    x
+                }
+                _ => unreachable!(),
+            };
+            xs.push(x);
+        }
+        let ng = self.m.new_mvar(t, MKind::SyntheticOpaque);
+        let v = self.m.mk_lambda(&xs, ng)?;
+        self.m.set_lctx(lctx);
+        self.m.assign(g, v);
+        let ids = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
+        Ok((ids, self.mvar_id(ng)))
+    }
+
+    /// `x._@._hyg.N`: an inaccessible name based on a binder name (Lean's `mkFreshUserName`).
+    pub(super) fn inaccessible(&mut self, n: Name) -> Name {
+        let base = if n.is_anon() { "a".to_string() } else { self.m.st_ref().names.display(self.m.st_ref().names.erase_macro_scopes(n)) };
+        self.m.fresh_name(&format!("{base}._@._hyg"))
+    }
+
+    /// Lean's `MVarId.clear`.
+    pub(super) fn clear(&mut self, g: u32, x: u32) -> R<u32> {
+        let target = self.goal_type(g);
+        let lctx = self.m.lctx();
+        for y in self.m.ctx_fvars(lctx) {
+            if y != x && self.decl_depends_on(y, x) {
+                return err("clear: a variable depends on it");
+            }
+        }
+        if self.depends_on(target, x) {
+            return err("clear: the target depends on it");
+        }
+        let c = self.m.ctx_erase(lctx, &[x]);
+        self.m.set_lctx(c);
+        let ng = self.m.new_mvar(target, MKind::SyntheticOpaque);
+        self.m.set_lctx(lctx);
+        self.m.assign(g, ng);
+        Ok(self.mvar_id(ng))
+    }
+
+    /// Lean's `MVarId.tryClear`.
+    pub(super) fn try_clear(&mut self, g: u32, x: u32) -> u32 {
+        let s = self.m.save();
+        match self.clear(g, x) {
+            Ok(ng) => ng,
+            Err(_) => {
+                self.m.restore(s);
+                g
+            }
+        }
+    }
+
+    /// Lean's `MVarId.assert`: the new goal `(name : ty) → target`, applied to `val`.
+    pub(super) fn assert_hyp(&mut self, g: u32, name: Name, ty: Expr, val: Expr) -> R<u32> {
+        let target = self.goal_type(g);
+        let t = self.m.st().pi(name, BI::Default, ty, target);
+        let ng = self.m.new_mvar(t, MKind::SyntheticOpaque);
+        let v = self.m.st().app(ng, val);
+        self.m.assign(g, v);
+        Ok(self.mvar_id(ng))
+    }
+
+    /// `e` with the free variable `x` replaced by `v`.
+    pub(super) fn replace_fvar(&mut self, e: Expr, x: u32, v: Expr) -> Expr {
+        let ab = self.m.st().abstract_fvars(e, &[x]);
+        self.m.st().instantiate1(ab, v)
+    }
+
+    /// `(_, lhs, rhs)` of an equality (up to instances transparency).
+    pub(super) fn match_eq(&mut self, t: Expr) -> Option<(Expr, Expr, Expr)> {
+        let t = self.m.whnf_r(t);
+        let (f, args) = self.m.st_ref().app_args(t);
+        (self.m.st_ref().is_const_of(f, self.m.k().eq) && args.len() == 3).then(|| (args[0], args[1], args[2]))
+    }
+
+    /// Lean's `substCore`: with `h : a = b` (`b = a` when `symm`) and `a` a free variable, replace
+    /// `a` by `b` everywhere, by `Eq.rec`/`Eq.ndrec` on the reverted goal.
+    pub(super) fn subst_core(&mut self, g: u32, h: u32, symm: bool, mut fsub: FVarSubst, try_to_skip: bool) -> R<(FVarSubst, u32)> {
+        self.goal_type(g);
+        let hty = self.m.fdecl(h).ty;
+        let Some((_, lhs, rhs)) = self.match_eq(hty) else { return err("subst: argument must be an equality proof") };
+        let a = self.m.instantiate_mvars(if symm { rhs } else { lhs });
+        let b = self.m.instantiate_mvars(if symm { lhs } else { rhs });
+        let E::FVar(a_id) = self.m.st_ref().get(a) else { return err("subst: invalid equality proof, variable expected") };
+        if self.depends_on(b, a_id) {
+            return err("subst: the variable occurs in the other side");
+        }
+        let (vars, g) = self.revert(g, &[a_id, h], true)?;
+        let (two, g) = self.intro_n(g, 2, &[], false, true)?;
+        let (a2, h2) = (two[0], two[1]);
+        let a = self.m.st().fvar(a2);
+        let he = self.m.st().fvar(h2);
+        let ty = self.goal_type(g);
+        let skip = try_to_skip && vars.len() == 2 && !self.depends_on(ty, a2) && !self.depends_on(ty, h2);
+        if skip {
+            let g = self.clear(g, h2)?;
+            let g = self.clear(g, a2)?;
+            return Ok((fsub, g));
+        }
+        let hty = self.m.fdecl(h2).ty;
+        let Some((alpha, lhs, rhs)) = self.match_eq(hty) else { unreachable!() };
+        let b = self.m.instantiate_mvars(if symm { lhs } else { rhs });
+        let dep = self.depends_on(ty, h2);
+        let (motive, new_ty) = if dep {
+            let refl = self.mk_eq_refl(b)?;
+            let nt = self.replace_fvar(ty, a2, b);
+            let nt = self.replace_fvar(nt, h2, refl);
+            if symm {
+                (self.m.mk_lambda(&[a, he], ty)?, nt)
+            } else {
+                let aux_ty = self.mk_eq(b, a)?;
+                let saved = self.m.lctx();
+                let n = self.m.n("_h");
+                let aux = self.m.push_local(n, aux_ty, None, BI::Default, false);
+                let aux_symm = self.mk_eq_symm(aux)?;
+                let t2 = self.replace_fvar(ty, h2, aux_symm);
+                let m = self.m.mk_lambda(&[a, aux], t2)?;
+                self.m.set_lctx(saved);
+                (m, nt)
+            }
+        } else {
+            let m = self.m.mk_lambda(&[a], ty)?;
+            (m, self.replace_fvar(ty, a2, b))
+        };
+        let major = if symm { he } else { self.mk_eq_symm(he)? };
+        let ng = self.m.new_mvar(new_ty, MKind::SyntheticOpaque);
+        let u1 = self.m.get_level(alpha)?;
+        let mt = self.m.infer(motive)?;
+        let u2 = self.motive_level(mt)?;
+        let rec = if dep { "Eq.rec" } else { "Eq.ndrec" };
+        let rc = self.m.n(rec);
+        let rc = self.m.st().cnst(rc, &[u2, u1]);
+        let v = self.m.st().apps(rc, &[alpha, b, motive, ng, a, major]);
+        self.m.assign(g, v);
+        let g = self.mvar_id(ng);
+        let g = self.clear(g, h2)?;
+        let g = self.clear(g, a2)?;
+        let (news, g) = self.intro_n(g, vars.len() - 2, &[], false, true)?;
+        for (i, &nv) in news.iter().enumerate() {
+            fsub.insert(vars[i + 2], self.m.st().fvar(nv));
+        }
+        fsub.insert(vars[0], b);
+        let hf = self.m.st().fvar(h2);
+        fsub.insert(vars[1], hf);
+        Ok((fsub, g))
+    }
+
+    /// Lean's `substEq`: `h : a = b` with a free variable on either side (the right side first,
+    /// up to `whnf`).
+    pub(super) fn subst_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<(FVarSubst, u32)> {
+        self.goal_type(g);
+        let (hname, hty) = {
+            let d = self.m.fdecl(h);
+            (d.name, d.ty)
+        };
+        let Some((_, lhs, rhs)) = self.match_eq(hty) else { return err("subst: invalid equality proof, it is not of the form (x = t) or (t = x)") };
+        let rhs2 = self.m.whnf(rhs);
+        let (symm, new_ty) = if matches!(self.m.st_ref().get(rhs2), E::FVar(_)) {
+            (true, if rhs2 != rhs { Some(self.mk_eq(lhs, rhs2)?) } else { None })
+        } else {
+            let lhs2 = self.m.whnf(lhs);
+            if !matches!(self.m.st_ref().get(lhs2), E::FVar(_)) {
+                return err("subst: invalid equality proof, it is not of the form (x = t) or (t = x)");
+            }
+            (false, if lhs2 != lhs { Some(self.mk_eq(lhs2, rhs)?) } else { None })
+        };
+        match new_ty {
+            None => self.subst_core(g, h, symm, fsub, true),
+            Some(t) => {
+                let he = self.m.st().fvar(h);
+                let g = self.assert_hyp(g, hname, t, he)?;
+                let (h2, g) = self.intro_n(g, 1, &[], false, true)?;
+                let g = self.clear(g, h)?;
+                self.subst_core(g, h2[0], symm, fsub, true)
+            }
+        }
+    }
+
+    /// Lean's `substVar`: eliminate `x` by a hypothesis `x = t` or `t = x`.
+    pub(super) fn subst_var(&mut self, g: u32, x: u32) -> R<u32> {
+        self.goal_type(g);
+        if self.m.fdecl(x).val.is_some() {
+            return err("subst: the variable is a let-declaration");
+        }
+        for y in self.m.ctx_fvars(self.m.lctx()) {
+            let t = self.m.fdecl(y).ty;
+            let Some((_, lhs, rhs)) = self.match_eq(t) else { continue };
+            let lhs = self.m.instantiate_mvars(lhs);
+            let rhs = self.m.instantiate_mvars(rhs);
+            if matches!(self.m.st_ref().get(rhs), E::FVar(z) if z == x) && !self.depends_on(lhs, x) {
+                return Ok(self.subst_core(g, y, true, FVarSubst::default(), true)?.1);
+            }
+            if matches!(self.m.st_ref().get(lhs), E::FVar(z) if z == x) && !self.depends_on(rhs, x) {
+                return Ok(self.subst_core(g, y, false, FVarSubst::default(), true)?.1);
+            }
+        }
+        err("subst: did not find an equation for eliminating the variable")
+    }
+
+    /// Lean's `subst`: an equation, or a variable with an equation for it.
+    pub(super) fn subst(&mut self, g: u32, h: u32) -> R<u32> {
+        self.goal_type(g);
+        let t = self.m.fdecl(h).ty;
+        if self.match_eq(t).is_some() {
+            return Ok(self.subst_eq(g, h, FVarSubst::default())?.1);
+        }
+        self.subst_var(g, h)
+    }
+
+    /// The universe of the sort a motive `∀ xs, Sort u` returns.
+    fn motive_level(&mut self, mt: Expr) -> R<crate::level::Level> {
+        let mut t = mt;
+        let saved = self.m.lctx();
+        let r = loop {
+            t = self.m.whnf(t);
+            match self.m.st_ref().get(t) {
+                E::Pi(n, bi, d, b) => {
+                    let x = self.m.push_local(n, d, None, bi, false);
+                    t = self.m.st().instantiate1(b, x);
+                }
+                E::Sort(l) => break Ok(l),
+                _ => break err("motive: sort expected"),
+            }
+        };
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn mk_eq_refl(&mut self, a: Expr) -> R<Expr> {
+        let t = self.m.infer(a)?;
+        let u = self.m.get_level(t)?;
+        let r = self.m.n("Eq.refl");
+        let r = self.m.st().cnst(r, &[u]);
+        Ok(self.m.st().apps(r, &[t, a]))
+    }
+}

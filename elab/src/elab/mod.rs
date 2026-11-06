@@ -3,12 +3,16 @@ pub mod app;
 pub mod binders;
 pub mod decl;
 pub mod elim;
+pub mod goal;
+pub mod induction;
 pub mod kinds;
 pub mod notation;
+pub mod rcases;
 pub mod resolve;
 pub mod simp;
 pub mod structinst;
 pub mod tactic;
+pub mod tactic_basic;
 
 use crate::core::Core;
 use crate::expr::{E, Expr, BI};

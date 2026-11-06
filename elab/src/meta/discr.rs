@@ -425,24 +425,52 @@ impl Meta {
     }
     /// Lean's `mkPath` for a pattern (metavariables are wildcards; instance arguments, proofs and
     /// implicit arguments that are not types too).
+    /// The path of a pattern (Lean's `mkPath`): arguments `ignoreArg` drops become stars.
     pub fn dt_path(&mut self, e: Expr) -> R<Vec<Key>> {
         self.with_transparency(T::Reducible, |m| {
             let mut keys = Vec::new();
-            let mut todo = vec![e];
+            let mut todo = vec![(e, false)];
             let mut root = true;
-            while let Some(e) = todo.pop() {
-                if m.dt_ignore(e) && !root {
+            while let Some((e, ignore)) = todo.pop() {
+                if ignore {
                     keys.push(Key::Star);
                     continue;
                 }
+                let was_root = root;
                 let (k, args) = m.dt_key_args(e, root)?;
                 root = false;
                 keys.push(k);
-                todo.extend(args);
+                // `args` is last first; for an application key, the head's parameters decide.
+                let infos = match k {
+                    Key::Const(..) | Key::FVar(..) => {
+                        let r = m.dt_reduce(e, was_root);
+                        let (f, all) = m.st.app_args(r);
+                        Some(m.fun_info(f, all.len()))
+                    }
+                    _ => None,
+                };
+                let n = args.len();
+                for (j, a) in args.into_iter().enumerate() {
+                    let i = n - 1 - j;
+                    let ign = m.dt_ignore_arg(a, infos.as_ref().and_then(|fi| fi.get(i)).map(|p| p.bi));
+                    todo.push((a, ign));
+                }
             }
             Ok(keys)
         })
     }
+
+    /// Lean's `DiscrTree.ignoreArg`: instance arguments, implicit arguments that are not types,
+    /// and proofs.
+    fn dt_ignore_arg(&mut self, a: Expr, bi: Option<crate::expr::BI>) -> bool {
+        use crate::expr::BI;
+        match bi {
+            Some(BI::Inst) => true,
+            Some(BI::Implicit | BI::StrictImplicit) => !self.is_type(a),
+            _ => self.dt_ignore(a),
+        }
+    }
+
     fn dt_ignore(&mut self, e: Expr) -> bool {
         let e2 = self.instantiate_mvars(e);
         if matches!(self.st.get(e2), E::MVar(_)) {

@@ -147,6 +147,62 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_simpa {
             return self.tac_simpa(stx, goals);
         }
+        if k == kk.tactic_rcases {
+            return self.tac_rcases(stx, goals);
+        }
+        if k == kk.tactic_obtain {
+            return self.tac_obtain(stx, goals);
+        }
+        if k == kk.tactic_rintro {
+            return self.tac_rintro(stx, goals);
+        }
+        if k == kk.tactic_intros {
+            return self.tac_intros(stx, goals);
+        }
+        if k == kk.tactic_rename_i {
+            return self.tac_rename_i(stx, goals);
+        }
+        if k == kk.tactic_revert {
+            return self.tac_revert(stx, goals);
+        }
+        if k == kk.tactic_clear {
+            return self.tac_clear(stx, goals);
+        }
+        if k == kk.tactic_exfalso {
+            return self.tac_exfalso(goals);
+        }
+        if k == kk.tactic_change {
+            return self.tac_change(&stx.arg(1), &stx.arg(2), goals);
+        }
+        if k == kk.tactic_show {
+            return self.tac_change(&stx.arg(1), &Syntax::node(self.k.null, vec![]), goals);
+        }
+        if k == kk.tactic_by_cases {
+            return self.tac_by_cases(stx, goals);
+        }
+        if k == kk.tactic_left || k == kk.tactic_right {
+            return self.tac_left_right(k == kk.tactic_right, goals);
+        }
+        if k == kk.tactic_induction {
+            return self.tac_induction(stx, goals);
+        }
+        if k == kk.tactic_cases {
+            return self.tac_cases(stx, goals);
+        }
+        if k == kk.tactic_subst {
+            for h in stx.arg(1).args() {
+                let g = self.main_goal(goals)?;
+                self.enter_goal(g);
+                let Some(n) = h.ident_name() else { return err("subst: hypothesis expected") };
+                let Some((x, _)) = self.resolve_local(n) else { return err("subst: unknown hypothesis") };
+                let x = self.m.fvar_id(x);
+                goals[0] = self.subst(g, x)?;
+            }
+            return Ok(());
+        }
+        if k == kk.tactic_unfold {
+            return self.tac_unfold(stx, goals);
+        }
         if k == kk.tactic_dsimp {
             return self.tac_dsimp(stx, goals);
         }
@@ -234,6 +290,13 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
+        if k == kk.tactic_let {
+            // `let d` is `refine_lift let d; ?_`.
+            let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
+            let t = Syntax::node(self.k.let_, vec![Syntax::atom("let"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
+            let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
+            return self.tac_refine(&t, goals);
+        }
         if k == kk.tactic_have {
             // `have d` is `refine_lift have d; ?_`.
             let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
@@ -282,6 +345,10 @@ impl<C: Core> Elab<C> {
         for t in items.args() {
             if t.atom_val().is_some() || t.kind() == self.k.null {
                 continue;
+            }
+            // Each tactic starts in the main goal's context (`withMainContext`).
+            if let Some(&g) = goals.iter().find(|&&g| !self.m.is_assigned(g)) {
+                self.enter_goal(g);
             }
             self.eval_tactic(t, goals)?;
         }
@@ -462,7 +529,18 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `intro x y …`: one binder per name (`_` keeps the binder's name).
+    /// `apply c` for a constant `c`.
+    pub(super) fn apply_const_pub(&mut self, c: Name, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        self.enter_goal(g);
+        let e = self.mk_const(c, &[])?;
+        let new = self.apply_core(g, e)?;
+        self.synthesize(Postpone::No)?;
+        goals.splice(0..1, new);
+        Ok(())
+    }
+
+    /// `intro x y …`: one binder per name (none or `_` makes an inaccessible name).
     fn tac_intro(&mut self, names: &Syntax, goals: &mut Goals) -> R<()> {
         let ns: Vec<Option<Name>> = if names.nargs() == 0 { vec![None] } else { names.args().iter().map(|n| n.ident_name()).collect() };
         for n in ns {
@@ -481,11 +559,13 @@ impl<C: Core> Elab<C> {
         }
         let (x, body) = match self.m.st_ref().get(t) {
             E::Pi(n, bi, d, b) => {
-                let x = self.m.push_local(name.unwrap_or(n), d, None, bi, false);
+                let name = self.intro_name(name, n);
+                let x = self.m.push_local(name, d, None, bi, false);
                 (x, self.m.st().instantiate1(b, x))
             }
             E::Let(n, ty, v, b, nd) => {
-                let x = self.m.push_local(name.unwrap_or(n), ty, Some(v), BI::Default, nd);
+                let name = self.intro_name(name, n);
+                let x = self.m.push_local(name, ty, Some(v), BI::Default, nd);
                 (x, self.m.st().instantiate1(b, x))
             }
             _ => return err("intro: insufficient number of binders"),
@@ -494,6 +574,15 @@ impl<C: Core> Elab<C> {
         let v = self.m.mk_lambda(&[x], ng)?;
         self.m.assign(g, v);
         Ok(self.mvar_id(ng))
+    }
+
+    /// The given name, or an inaccessible one for none or `_` (Lean's `mkAuxNameImp`).
+    fn intro_name(&mut self, given: Option<Name>, binder: Name) -> Name {
+        let underscore = self.m.n("_");
+        match given {
+            Some(n) if n != underscore => n,
+            _ => self.inaccessible(binder),
+        }
     }
 
     /// `rfl` for `Eq`, `Iff` and `HEq`: the two sides unify (at the ambient transparency).

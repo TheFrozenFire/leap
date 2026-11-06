@@ -1,0 +1,221 @@
+//! Tactics over hypotheses and the target (Lean's `BuiltinTactic.lean`, `Change.lean` and the
+//! `by_cases`, `exfalso`, `left`/`right` macros).
+use super::Elab;
+use super::tactic::Goals;
+use crate::core::Core;
+use crate::expr::{BI, E, Expr};
+use crate::meta::{MKind, R, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+impl<C: Core> Elab<C> {
+    fn ident_list(&mut self, stx: &Syntax) -> Vec<Name> {
+        stx.args().iter().map(|a| {
+            let i = if a.ident_name().is_some() { a.clone() } else { a.arg(0) };
+            i.ident_name().unwrap_or_else(|| self.m.n("_"))
+        }).collect()
+    }
+
+    fn local_ids(&mut self, stx: &Syntax) -> R<Vec<u32>> {
+        let mut out = Vec::new();
+        for n in self.ident_list(stx) {
+            let Some((x, _)) = self.resolve_local(n) else { return err(format!("unknown hypothesis {}", self.m.st_ref().names.display(n))) };
+            out.push(self.m.fvar_id(x));
+        }
+        Ok(out)
+    }
+
+    /// `intros xs*` (all binders, inaccessible, when no names are given).
+    pub(super) fn tac_intros(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        let names = self.ident_list(&stx.arg(1));
+        let n = if names.is_empty() {
+            let mut t = self.goal_type(g);
+            let mut n = 0;
+            while let E::Pi(_, _, _, b) | E::Let(_, _, _, b, _) = self.m.st_ref().get(t) {
+                n += 1;
+                t = b;
+            }
+            n
+        } else {
+            names.len()
+        };
+        let (_, ng) = self.intro_n(g, n, &names, false, false)?;
+        goals[0] = ng;
+        Ok(())
+    }
+
+    /// `rename_i xs*`: name the last inaccessible hypotheses (Lean's `renameInaccessibles`).
+    pub(super) fn tac_rename_i(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        let mut names = self.ident_list(&stx.arg(1));
+        let underscore = self.m.n("_");
+        let fvars = self.m.ctx_fvars(self.m.lctx());
+        let mut renames: Vec<(u32, Name)> = Vec::new();
+        for &x in fvars.iter().rev() {
+            if names.is_empty() {
+                break;
+            }
+            let n = self.m.fdecl(x).name;
+            if !self.m.st_ref().names.has_macro_scopes(n) {
+                continue;
+            }
+            let new = names.pop().unwrap();
+            if new != underscore {
+                renames.push((x, new));
+            }
+        }
+        if !names.is_empty() {
+            return err("rename_i: too many variable names provided");
+        }
+        let Some(first) = fvars.iter().position(|x| renames.iter().any(|(y, _)| y == x)) else {
+            return Ok(());
+        };
+        // Revert from the first renamed variable on and reintroduce, renamed.
+        let tail: Vec<u32> = fvars[first..].to_vec();
+        let (reverted, g2) = self.revert(g, &tail, true)?;
+        let new_names: Vec<Name> = reverted.iter().map(|x| renames.iter().find(|(y, _)| y == x).map(|&(_, n)| n).unwrap_or(self.m.fdecl(*x).name)).collect();
+        let (_, g3) = self.intro_n(g2, reverted.len(), &new_names, false, true)?;
+        goals[0] = g3;
+        Ok(())
+    }
+
+    /// `revert xs*`.
+    pub(super) fn tac_revert(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        let xs = self.local_ids(&stx.arg(1))?;
+        let (_, ng) = self.revert(g, &xs, false)?;
+        goals[0] = ng;
+        Ok(())
+    }
+
+    /// `clear xs*`, the later ones first.
+    pub(super) fn tac_clear(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let mut g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        let xs = self.local_ids(&stx.arg(1))?;
+        for &x in xs.iter().rev() {
+            g = self.clear(g, x)?;
+        }
+        goals[0] = g;
+        Ok(())
+    }
+
+    /// `exfalso`: `refine @False.elim _ ?_`.
+    pub(super) fn tac_exfalso(&mut self, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        let t = self.goal_type(g);
+        let u = self.m.get_level(t)?;
+        let f = self.m.n("False");
+        let fe = self.m.st().cnst(f, &[]);
+        let ng = self.m.new_mvar(fe, MKind::SyntheticOpaque);
+        let v = self.mk_const_app("False.elim", &[u], &[t, ng]);
+        self.m.assign(g, v);
+        goals[0] = self.mvar_id(ng);
+        Ok(())
+    }
+
+    /// `change t (at h)?` and `show t`: the target (or `h`'s type) replaced by a definitionally
+    /// equal `t`, whose holes it fills.
+    pub(super) fn tac_change(&mut self, t_stx: &Syntax, loc: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        let target = self.goal_type(g);
+        let hyps: Vec<u32> = if loc.nargs() == 0 { Vec::new() } else { self.local_ids(&loc.arg(0).arg(1).arg(0))? };
+        let old = match hyps.as_slice() {
+            [] => target,
+            [h] => self.m.fdecl(*h).ty,
+            _ => return err("change: one location expected"),
+        };
+        let t = self.with_synthesize_partial(|el| el.elab_type(t_stx))?;
+        let ok = {
+            let o = self.m.cfg_mut().assign_synthetic_opaque;
+            self.m.cfg_mut().assign_synthetic_opaque = true;
+            let r = self.m.is_def_eq(t, old);
+            self.m.cfg_mut().assign_synthetic_opaque = o;
+            r?
+        };
+        if !ok {
+            return err(format!("change: {} is not definitionally equal to {}", self.show(t), self.show(old)));
+        }
+        let t = self.m.instantiate_mvars(t);
+        match hyps.as_slice() {
+            [] => {
+                let ng = self.m.new_mvar(t, MKind::SyntheticOpaque);
+                self.m.assign(g, ng);
+                goals[0] = self.mvar_id(ng);
+            }
+            [h] => {
+                // Lean's `replaceLocalDeclDefEq`: the same variable with the new type.
+                let (reverted, g2) = self.revert(g, &[*h], true)?;
+                let gt = self.goal_type(g2);
+                let E::Pi(n, bi, _, b) = self.m.st_ref().get(gt) else { return err("change: unexpected goal") };
+                let nt = self.m.st().pi(n, bi, t, b);
+                let ng = self.m.new_mvar(nt, MKind::SyntheticOpaque);
+                self.m.assign(g2, ng);
+                let ng = self.mvar_id(ng);
+                let names: Vec<Name> = reverted.iter().map(|&x| self.m.fdecl(x).name).collect();
+                let (_, g3) = self.intro_n(ng, reverted.len(), &names, false, true)?;
+                goals[0] = g3;
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    /// `by_cases h : p`: `open Classical in refine (dite p (fun h => ?pos) (fun h => ?neg))`.
+    pub(super) fn tac_by_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        let target = self.goal_type(g);
+        let name = match stx.arg(1).nargs() {
+            0 => {
+                let h = self.m.n("h");
+                self.inaccessible(h)
+            }
+            _ => {
+                let b = stx.arg(1).arg(0);
+                let i = if b.ident_name().is_some() { b } else { b.arg(0) };
+                i.ident_name().unwrap_or_else(|| self.m.n("h"))
+            }
+        };
+        let p = self.with_synthesize(|el| el.elab_type(&stx.arg(2)))?;
+        let p = self.m.instantiate_mvars(p);
+        let dec = self.mk_const_app("Decidable", &[], &[p]);
+        let inst = match self.m.synth_instance(dec)? {
+            Some(i) => i,
+            None => self.mk_const_app("Classical.propDecidable", &[], &[p]),
+        };
+        let u = self.m.get_level(target)?;
+        let lctx = self.m.lctx();
+        let branch = |me: &mut Self, ty: Expr| -> R<(Expr, u32)> {
+            let h = me.m.push_local(name, ty, None, BI::Default, false);
+            let m = me.m.new_mvar(target, MKind::SyntheticOpaque);
+            let l = me.m.mk_lambda(&[h], m)?;
+            me.m.set_lctx(lctx);
+            Ok((l, me.mvar_id(m)))
+        };
+        let (pos, gp) = branch(self, p)?;
+        let notp = self.mk_const_app("Not", &[], &[p]);
+        let (neg, gn) = branch(self, notp)?;
+        let v = self.mk_const_app("dite", &[u], &[target, p, inst, pos, neg]);
+        self.m.assign(g, v);
+        goals.splice(0..1, [gp, gn]);
+        Ok(())
+    }
+
+    /// `left`/`right`: apply the first/second constructor of a two-constructor inductive target.
+    pub(super) fn tac_left_right(&mut self, right: bool, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        let t = self.goal_type(g);
+        let t = self.m.whnf_r(t);
+        let f = self.m.st_ref().app_fn(t);
+        let Some(c) = self.m.st_ref().const_name(f) else { return err("left/right: inductive target expected") };
+        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(c).cloned() else { return err("left/right: inductive target expected") };
+        if ctors.len() != 2 {
+            return err("left/right: the target's type must have two constructors");
+        }
+        let ctor = ctors[right as usize];
+        self.apply_const_pub(ctor, goals)
+    }
+}
