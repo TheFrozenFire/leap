@@ -218,4 +218,161 @@ theorem disc_eval {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W
     | _ => trivial
   | _ => trivial
 
+/-! ## Narrowing by the tests -/
+
+/-- A literal test's outcome holds of the discriminant. -/
+theorem caseFlow_sound {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)}
+    {Φ : Flow} {d t : Expr} {v : Value} {u : Ty} {eq : Bool} (hs : StoreOK W s)
+    (hf : EnvMatches W s env Γ σ (some Φ)) (hdisc : Disc Γ s env d v) (hl : litExprTy t = some u)
+    (heq : isStrictlyEqual v (litValue t) = eq) : EnvMatches W s env Γ σ (caseFlow Γ Φ d u eq) := by
+  obtain ⟨w, w', hw, hw', he⟩ := lit_eval hl
+  have hwv : w = litValue t := by
+    have h1 := hw 0 env s
+    rw [run_literal hl] at h1
+    cases h1; rfl
+  subst hwv
+  have htest : isStrictlyEqual v w' = eq := by rw [← he]; exact heq
+  cases d with
+  | ident x =>
+    obtain ⟨vt, l, b, hx, hb, hv⟩ := hdisc
+    simp only [caseFlow]
+    split
+    · exact hf.narrowEq hx (by assumption) hb hv hw' htest
+    · exact hf
+  | member o name =>
+    cases o with
+    | ident x =>
+      obtain ⟨vt, l, b, xv, hx, hb, hv, hfr⟩ := hdisc
+      simp only [caseFlow]
+      split
+      · exact hf.narrowField_test hs hx (by assumption) hb hv hw' hfr htest
+      · exact hf
+    | _ => exact hf
+  | _ => exact hf
+
+theorem clauseFlow_sound {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)}
+    {Φ : Flow} {d : Expr} {v : Value} {test : Option Expr} (hs : StoreOK W s)
+    (hf : EnvMatches W s env Γ σ (some Φ)) (hdisc : Disc Γ s env d v)
+    (hm : ∀ t, test = some t → isStrictlyEqual v (litValue t) = true) :
+    EnvMatches W s env Γ σ (clauseFlow Γ Φ d test) := by
+  cases test with
+  | none => exact hf
+  | some t =>
+    simp only [clauseFlow]
+    split
+    · exact caseFlow_sound hs hf hdisc (by assumption) (hm t rfl)
+    · exact hf
+
+/-- When no test matches, every test's failure holds of the discriminant. -/
+theorem noMatchFlow_sound {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)}
+    {d : Expr} {v : Value} (hs : StoreOK W s) (hdisc : Disc Γ s env d v) :
+    ∀ (tests : List (Option Expr)) (Φ : Flow), EnvMatches W s env Γ σ (some Φ) →
+      (∀ t, some t ∈ tests → isStrictlyEqual v (litValue t) = false) →
+      EnvMatches W s env Γ σ (noMatchFlow Γ Φ d tests)
+  | [], _, hf, _ => hf
+  | none :: ts, Φ, hf, hts => by
+    simp only [noMatchFlow]
+    exact noMatchFlow_sound hs hdisc ts Φ hf (fun t ht => hts t (List.mem_cons_of_mem _ ht))
+  | some t :: ts, Φ, hf, hts => by
+    simp only [noMatchFlow]
+    split
+    · rename_i u hu
+      have hc := caseFlow_sound hs hf hdisc hu (hts t List.mem_cons_self)
+      obtain ⟨Φ', hΦ', hf'⟩ := hc.some_of
+      rw [hΦ', Option.bind_some]
+      exact noMatchFlow_sound hs hdisc ts Φ' hf' (fun t ht => hts t (List.mem_cons_of_mem _ ht))
+    · exact noMatchFlow_sound hs hdisc ts Φ hf (fun t ht => hts t (List.mem_cons_of_mem _ ht))
+
+/-! ## Running the clauses -/
+
+/-- Statements of the fragment that are not declarations. -/
+def NoDecl (ss : List Stmt) : Prop := ∀ st ∈ ss, st.inFragment = true ∧ ∀ k ds, st ≠ .decl k ds
+
+theorem HasCases.drop {Γ : Ctx} {Φd : Flow} {d : Expr} :
+    ∀ {fall : Fl} {cases : List (Option Expr × List Stmt)} {Φ' : Fl} {J : Jumps},
+      HasCases Γ Φd d fall cases Φ' J → ∀ i, ∃ fall' J', HasCases Γ Φd d fall' (cases.drop i) Φ' J' ∧ ∀ j ∈ J', j ∈ J
+  | _, _, _, _, h, 0 => ⟨_, _, h, fun _ h => h⟩
+  | _, [], _, _, h, _ + 1 => ⟨_, _, h, fun _ h => h⟩
+  | _, _ :: _, _, _, h, i + 1 => by
+    cases h with
+    | cons _ hrest =>
+      obtain ⟨fall', J', h', hJ⟩ := hrest.drop i
+      exact ⟨fall', J', h', fun j hj => List.mem_append_right _ (hJ j hj)⟩
+
+/-- The statements of a clause, then the following clauses, falling through: safe with each fuel
+up to `k + 1`. -/
+theorem safe_caseStmts {k : Nat} (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) {Γ : Ctx}
+    {σ : List (String × Ty)} {env : EnvLoc} {Φd : Flow} {d : Expr} :
+    ∀ (n : Nat), n ≤ k + 1 → ∀ (cs : List (Option Expr × List Stmt)) (ss : List Stmt) {Ψ : Flow}
+      {Φs Φ' : Fl} {J₁ J₂ : Jumps} {W : StoreTy} {s : State},
+      NoDecl (ss ++ cs.flatMap (·.2)) → HasStmts Γ (some Ψ) ss Φs J₁ → HasCases Γ Φd d Φs cs Φ' J₂ →
+      Γ.Covers (Stmt.summaries (ss ++ cs.flatMap (·.2))) → Typed W s env Γ σ Ψ →
+      Out W s env (Stmt.summaries (ss ++ cs.flatMap (·.2))) [] (StmtR env Γ σ Φ' (J₁ ++ J₂))
+        (run (evalStmts n env (ss ++ cs.flatMap (·.2))) s) := by
+  intro n
+  induction n with
+  | zero => intros; simp only [evalStmts, run_throw]; trivial
+  | succ n ih =>
+  intro hn
+  have consCase : ∀ (cs : List (Option Expr × List Stmt)) (st : Stmt) (ss : List Stmt) {Ψ : Flow}
+      {Φs Φ' : Fl} {J₁ J₂ : Jumps} {W : StoreTy} {s : State},
+      NoDecl (st :: ss ++ cs.flatMap (·.2)) → HasStmts Γ (some Ψ) (st :: ss) Φs J₁ →
+      HasCases Γ Φd d Φs cs Φ' J₂ → Γ.Covers (Stmt.summaries (st :: ss ++ cs.flatMap (·.2))) →
+      Typed W s env Γ σ Ψ →
+      Out W s env (Stmt.summaries (st :: ss ++ cs.flatMap (·.2))) [] (StmtR env Γ σ Φ' (J₁ ++ J₂))
+        (run (evalStmts (n + 1) env (st :: ss ++ cs.flatMap (·.2))) s) := by
+    intro cs st ss Ψ Φs Φ' J₁ J₂ W s hnd hss hcs hc ht
+    have hst := hnd st List.mem_cons_self
+    cases hss with
+    | decl _ _ _ => exact absurd rfl (hst.2 _ _)
+    | cons hd₁ hrest =>
+      rename_i Φ₁ Jst Jss
+      rw [List.cons_append, summaries_cons] at hc ⊢
+      rw [evalStmts_cons]
+      have ho : Out W s env st.summary [] (StmtR env Γ σ Φ₁ Jst) (run (evalStmt n env st) s) := by
+        cases n with
+        | zero => simp only [evalStmt, run_throw]; trivial
+        | succ m => rw [evalStmt_succ]; exact ihs m (by omega) hst.1 hd₁ hc.left ht
+      refine Out.bind ht.store ht.env ho fun W₁ c s₁ hst₁ hR => ?_
+      cases c with
+      | normal =>
+        obtain ⟨Φ₂, heq, hf⟩ := (show EnvMatches W₁ s₁ env Γ σ Φ₁ from hR).some_of
+        rw [heq] at hrest
+        exact (ih (by omega) cs ss (fun x hx => hnd x (List.mem_cons_of_mem _ hx)) hrest hcs hc.right
+          (ht.next hst₁ hf)).mono (fun _ h => h) (fun h => h) (fun _ h => h)
+          (fun _ _ _ _ hR' => hR'.mono (fun h => h)
+            (fun j Ψ hm hf => ⟨Ψ, by rw [List.append_assoc]; exact List.mem_append_right _ hm, hf⟩) rfl)
+      | brk l =>
+        obtain ⟨Ψ, hm, hf⟩ := hR
+        exact Out.pure hst₁.ok ⟨Ψ, List.mem_append_left _ (List.mem_append_left _ hm), hf⟩
+      | cont l =>
+        obtain ⟨Ψ, hm, hf⟩ := hR
+        exact Out.pure hst₁.ok ⟨Ψ, List.mem_append_left _ (List.mem_append_left _ hm), hf⟩
+      | ret v => exact Out.pure hst₁.ok hR
+  intro cs
+  induction cs with
+  | nil =>
+    intro ss Ψ Φs Φ' J₁ J₂ W s hnd hss hcs hc ht
+    cases ss with
+    | nil =>
+      cases hss
+      cases hcs
+      simp only [List.flatMap_nil, List.append_nil, evalStmts]
+      exact Out.pure ht.store (show EnvMatches W s env Γ σ (some Ψ) from ht.flow)
+    | cons st ss => exact consCase [] st ss hnd hss hcs hc ht
+  | cons c cs ihc =>
+    intro ss Ψ Φs Φ' J₁ J₂ W s hnd hss hcs hc ht
+    cases ss with
+    | cons st ss => exact consCase (c :: cs) st ss hnd hss hcs hc ht
+    | nil =>
+      cases hss
+      cases hcs with
+      | cons hbody hrest =>
+      obtain ⟨Ψ', heq, hf⟩ := (EnvMatches.join_right _ (show EnvMatches W s env Γ σ (some Ψ) from ht.flow)
+        ht.store).some_of
+      rw [heq] at hbody
+      have := ihc _ (by simpa [List.flatMap_cons] using hnd) hbody hrest (by simpa [List.flatMap_cons] using hc)
+        (ht.next (Step.refl ht.store env {} []) hf)
+      simpa [List.flatMap_cons] using this
+
 end JS.Types
