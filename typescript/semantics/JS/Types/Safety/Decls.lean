@@ -187,68 +187,6 @@ theorem bindPattern_array {k : Nat} {env : EnvLoc} {elems : List (Option Pattern
   funext d
   cases rest <;> cases d <;> simp [patRest]
 
-section envs
-
-variable {s s' : State} (he : s'.envs = s.envs)
-include he
-
-theorem env?_of_envs (e : EnvLoc) : s'.env? e = s.env? e := by simp [State.env?, he]
-
-theorem Resolves.of_envs {env l : EnvLoc} {x : String} (h : Resolves s env x l) : Resolves s' env x l := by
-  induction h with
-  | here hr hx => exact .here (by rw [env?_of_envs he]; exact hr) hx
-  | outer hr hx hu ho _ ih => exact .outer (by rw [env?_of_envs he]; exact hr) hx hu ho ih
-
-theorem BindingAt.of_envs {env l : EnvLoc} {x : String} {b : Binding} (h : BindingAt s env x l b) :
-    BindingAt s' env x l b := by
-  obtain ⟨hr, e, hl, hb⟩ := h
-  exact ⟨hr.of_envs he, e, by rw [env?_of_envs he]; exact hl, hb⟩
-
-theorem ThisIs.of_envs {env : EnvLoc} {v : Value} (h : ThisIs s env v) : ThisIs s' env v := by
-  induction h with
-  | here hr ht hv => exact .here (by rw [env?_of_envs he]; exact hr) ht hv
-  | outer hr ht ho _ ih => exact .outer (by rw [env?_of_envs he]; exact hr) ht ho ih
-
-end envs
-
-/-- The facts carry over to a state with the same environment records whose arrays keep their
-lengths. -/
-theorem FlowOK.of_envs {W : StoreTy} {s s' : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Ψ : Flow}
-    (h : FlowOK W s env Γ σ Ψ) (he : s'.envs = s.envs)
-    (ho : ∀ l len w, (s.obj? l).map (·.kind) = some (.array len w) → (s'.obj? l).map (·.kind) = some (.array len w)) :
-    FlowOK W s' env Γ σ Ψ := by
-  refine ⟨fun x vt hx => ?_, fun y l bs t hr hw hm => h.scope y l bs t (hr.of_envs he.symm) hw hm, h.types,
-    fun i a hi => ?_, ?_⟩
-  · obtain ⟨l, b, bs, hb, rest⟩ := h.vars x vt hx
-    exact ⟨l, b, bs, hb.of_envs he, rest⟩
-  · obtain ⟨h1, h2, la, ba, loc, len, w, n, hb, hv, hk, hi', hn⟩ := h.bounds i a hi
-    refine ⟨h1, h2, la, ba, loc, len, w, n, hb.of_envs he, hv, ho _ _ _ hk, ?_, hn⟩
-    cases i with
-    | lit m => exact hi'
-    | var y =>
-      obtain ⟨l, b, v, hb', hbv, hr⟩ := hi'
-      exact ⟨l, b, v, hb'.of_envs he, hbv, hr⟩
-  · obtain ⟨v, hv, ht⟩ := h.this
-    exact ⟨v, hv.of_envs he, ht⟩
-
-theorem FlowOK.stepped {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Ψ : Flow}
-    {it : Loc} {o res : Obj} (h : FlowOK W s env Γ σ Ψ) (hit : it < s.objs.size)
-    (hgen : ∀ len w, (s.obj? it).map (·.kind) ≠ some (.array len w)) :
-    FlowOK W (Logic.stepped s it o res) env Γ σ Ψ := by
-  refine h.of_envs rfl fun l len w hk => ?_
-  have hl : l < s.objs.size := by
-    cases hs : s.obj? l with
-    | none => rw [hs] at hk; cases hk
-    | some _ => exact Logic.lt_of_obj? hs
-  have hne : l ≠ it := by rintro rfl; exact hgen len w hk
-  show ((Logic.stepped s it o res).obj? l).map (·.kind) = _
-  rw [Logic.Iterating.obj?_stepped hit]
-  simp [Nat.ne_of_lt hl, hne, hk]
-
-theorem run_closeUnlessDone_ok {α : Type} {call : CallFn} {r : IteratorRecord} {d : Bool} {x : M α} {a : α}
-    {s s' : State} (h : run x s = (.ok a, s')) : run (closeUnlessDone call r d x) s = (.ok a, s') := by
-  cases d <;> simp [closeUnlessDone, closeIfAbrupt, Logic.run_tryCatch, h]
-
 /-- Initializing a declared name: the run, which changes only the record, and its step. -/
 theorem initializeBinding_run {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)}
     {Φ : Flow} {x : String} {vt : VarTy} {v : Value} {τ : Ty}

@@ -66,111 +66,7 @@ theorem bindPattern_default_of {p : Pattern} {d : Expr} {v : Value} (hv : v ≠ 
 
 end eqns
 
-/-- A value of a type that is not `undefined` has the type without `undefined`. -/
-theorem ValueHasType.subst_defined {W : StoreTy} {v : Value} {σ : List (String × Ty)} {τ : Ty}
-    (hv : ValueHasType W v (τ.subst σ)) (hu : v ≠ .undefined) : ValueHasType W v (τ.defined.subst σ) := by
-  obtain ⟨m, hm, hvm⟩ := (ValueHasType.subst_members_iff W v σ τ).mp hv
-  refine ValueHasType.subst_ofMembers_iff.mpr ⟨m, List.mem_filter.mpr ⟨hm, ?_⟩, hvm⟩
-  cases m <;> simp_all [ValueHasType]
-
-/-! ## Outcomes from a base -/
-
-section base
-
-variable {W₀ W : StoreTy} {s₀ s : State} {env : EnvLoc} {sm : Summary} {inits : List String} {it : Loc}
-
-/-- An outcome of destructuring from its start `s₀`. -/
-def BOut {α : Type} (W₀ : StoreTy) (s₀ : State) (env : EnvLoc) (sm : Summary) (inits : List String) (it : Loc)
-    (R : StoreTy → α → State → Prop) : Except Abort α × State → Prop
-  | (.ok a, s') => ∃ W', Base W₀ s₀ env sm inits it W' s' ∧ R W' a s'
-  | (.error (.throw v), s') => ∃ W', Base W₀ s₀ env sm inits it W' s' ∧ v.Valid s'
-  | (.error .outOfFuel, _) => True
-  | (.error (.limit _), _) => True
-  | (.error (.unsupported _), _) => False
-
-/-- A summary within another: what it assigns and whether it calls. -/
-def Summary.Within (a b : Summary) : Prop := (∀ x ∈ a.assigned, x ∈ b.assigned) ∧ (a.calls = true → b.calls = true)
-
-/-- A typed step from a base keeps it. -/
-theorem Base.after {W' : StoreTy} {s' : State} {sm' : Summary} {inits' : List String}
-    (hb : Base W₀ s₀ env sm inits it W s) (hst : Step W s W' s' env sm' inits') (hw : sm'.Within sm)
-    (hi : ∀ x ∈ inits', x ∈ inits) : Base W₀ s₀ env sm inits it W' s' where
-  store := hb.store
-  library := hb.library
-  henv := hb.henv
-  step := (Step.trans hb.store hb.henv hb.step (hst.mono hw.1 hw.2 hi)).mono
-    (fun _ h => by simp only [Summary.append_assigned, List.mem_append] at h; exact h.elim id id)
-    (fun h => by simp only [Summary.append_calls, Bool.or_eq_true] at h; exact h.elim id id) (fun _ h => h)
-  fresh := hb.fresh
-  untyped := by
-    cases h : W'.objs it with
-    | none => rfl
-    | some d => exact absurd (hst.newObjs it d h hb.untyped).1 (Nat.not_le.mpr hb.lt)
-  lt := Nat.lt_of_lt_of_le hb.lt hst.preserves.objs_size
-
-/-- A typed outcome from a state with a base is one from the base. -/
-theorem Base.out {α : Type} {sm' : Summary} {inits' : List String} {R : StoreTy → α → State → Prop}
-    {o : Except Abort α × State} (hb : Base W₀ s₀ env sm inits it W s) (h : Out W s env sm' inits' R o)
-    (hw : sm'.Within sm) (hi : ∀ x ∈ inits', x ∈ inits) :
-    BOut W₀ s₀ env sm inits it (fun W' a s' => Step W s W' s' env sm' inits' ∧ R W' a s') o := by
-  rcases o with ⟨r, s'⟩
-  rcases r with e | a
-  · cases e with
-    | throw v => obtain ⟨W', hst, hv⟩ := h; exact ⟨W', hb.after hst hw hi, hv⟩
-    | outOfFuel => trivial
-    | limit _ => trivial
-    | unsupported => exact h
-  · obtain ⟨W', hst, hR⟩ := h; exact ⟨W', hb.after hst hw hi, hst, hR⟩
-
-theorem BOut.bind {α β : Type} {R₁ : StoreTy → α → State → Prop} {R : StoreTy → β → State → Prop}
-    {c : M α} {d : α → M β} (h₁ : BOut W₀ s₀ env sm inits it R₁ (run c s))
-    (h₂ : ∀ W₁ a s₁, Base W₀ s₀ env sm inits it W₁ s₁ → R₁ W₁ a s₁ →
-      BOut W₀ s₀ env sm inits it R (run (d a) s₁)) :
-    BOut W₀ s₀ env sm inits it R (run (c >>= d) s) := by
-  rw [run_bind]
-  generalize run c s = o at h₁ ⊢
-  rcases o with ⟨r, s₁⟩
-  rcases r with e | a
-  · cases e with
-    | throw v => exact h₁
-    | outOfFuel => trivial
-    | limit _ => trivial
-    | unsupported => exact h₁
-  · obtain ⟨W₁, hb, hR⟩ := h₁; exact h₂ W₁ a s₁ hb hR
-
-theorem BOut.mono {α : Type} {R R' : StoreTy → α → State → Prop} {o : Except Abort α × State}
-    (h : BOut W₀ s₀ env sm inits it R o) (hR : ∀ W' a s', Base W₀ s₀ env sm inits it W' s' → R W' a s' → R' W' a s') :
-    BOut W₀ s₀ env sm inits it R' o := by
-  rcases o with ⟨r, s'⟩
-  rcases r with e | a
-  · cases e with
-    | throw v => exact h
-    | outOfFuel => trivial
-    | limit _ => trivial
-    | unsupported => exact h
-  · obtain ⟨W', hb, hr⟩ := h; exact ⟨W', hb, hR W' a s' hb hr⟩
-
-/-- An outcome from a base is a typed outcome from its start. -/
-theorem BOut.out {α : Type} {R : StoreTy → α → State → Prop} {o : Except Abort α × State}
-    (h : BOut W₀ s₀ env sm inits it R o) : Out W₀ s₀ env sm inits R o := by
-  rcases o with ⟨r, s'⟩
-  rcases r with e | a
-  · cases e with
-    | throw v => obtain ⟨W', hb, hv⟩ := h; exact ⟨W', hb.step, hv⟩
-    | outOfFuel => trivial
-    | limit _ => trivial
-    | unsupported => exact h
-  · obtain ⟨W', hb, hr⟩ := h; exact ⟨W', hb.step, hr⟩
-
-end base
-
 /-! ## Patterns -/
-
-/-- The value has at least `n` elements if the type is an array type. -/
-def MinLen (s : State) (τ : Ty) (v : Value) (n : Nat) : Prop :=
-  ∀ t ro l o len w, τ = .array t ro → v = .object l → s.obj? l = some o → o.kind = .array len w → n ≤ len
-
-theorem MinLen.zero {s : State} {τ : Ty} {v : Value} : MinLen s τ v 0 := fun _ _ _ _ _ _ _ _ _ _ => Nat.zero_le _
 
 /-- Patterns of the fragment bind values of the types the judgment binds them at, with fuel `k`. -/
 def PatternSafe (k : Nat) : Prop :=
@@ -180,25 +76,6 @@ def PatternSafe (k : Nat) : Prop :=
     DeclaredIn s env p.names →
     Out W s env p.summary p.names (fun W' _ s' => EnvMatches W' s' env Γ σ Φ' ∧ InitIn s' env p.names)
       (run (bindPattern k env .init p v) s)
-
-/-- An outcome after a step from `s` to `s₁` is one from `s`. -/
-theorem Out.after_step {α : Type} {W W₁ : StoreTy} {s s₁ : State} {env : EnvLoc} {sm : Summary}
-    {inits : List String} {R : StoreTy → α → State → Prop} {o : Except Abort α × State} (hs : StoreOK W s)
-    (henv : ∃ e, s.env? env = some e) (h₁ : Step W s W₁ s₁ env {} inits) (h : Out W₁ s₁ env sm inits R o) :
-    Out W s env sm inits R o := by
-  rcases o with ⟨r, s'⟩
-  rcases r with e | a
-  · cases e with
-    | throw v =>
-      obtain ⟨W₂, hst, hv⟩ := h
-      exact ⟨W₂, (Step.trans hs henv h₁ hst).mono (fun _ h => by simpa using h) (fun h => by simpa using h)
-        (fun _ h => h), hv⟩
-    | outOfFuel => trivial
-    | limit _ => trivial
-    | unsupported => exact h
-  · obtain ⟨W₂, hst, hr⟩ := h
-    exact ⟨W₂, (Step.trans hs henv h₁ hst).mono (fun _ h => by simpa using h) (fun h => by simpa using h)
-      (fun _ h => h), hr⟩
 
 section patterns
 
@@ -228,34 +105,6 @@ theorem safe_allocRest {k : Nat} (ih : PatternSafe k) {W : StoreTy} {s : State} 
     (hdecl.preserve h₁.preserves))
   rw [Ty.subst_array]
   exact ⟨_, .array (u.subst σ), rfl, by simp [StoreTy.withObj], sub_refl _⟩
-
-/-- Reading a property of an object type from a value of the type with GetV. -/
-theorem readField_getV {call : CallFn} {W : StoreTy} {s : State} {v : Value} {so τ : Ty} {name : String}
-    (hs : StoreOK W s) (hv : ValueHasType W v (so.subst σ)) (hm : so.readField name = some τ) :
-    ∃ u, run (getV call v (.string (ofString name))) s = (.ok u, s) ∧ u.Valid s ∧ ValueHasType W u (τ.subst σ) := by
-  obtain ⟨u, hr, hu, hut⟩ := readField_read (call := call) hs hv hm
-  have hobj : ∃ loc, v = .object loc := by
-    unfold Ty.readField at hm
-    dsimp only at hm
-    split at hm
-    · cases hm
-    obtain ⟨xs, hxs, _⟩ := Option.map_eq_some_iff.mp hm
-    obtain ⟨m, hmem, hvm⟩ := (ValueHasType.subst_members_iff W v σ so).mp hv
-    obtain ⟨y, hy, _⟩ := List.mapM_option_mem hxs m hmem
-    obtain ⟨⟨mode, ft⟩, hfield, _⟩ := Option.map_eq_some_iff.mp hy
-    obtain ⟨loc, _, _, rfl, _⟩ := hvm.record_finds hs hfield
-    exact ⟨loc, rfl⟩
-  obtain ⟨loc, rfl⟩ := hobj
-  refine ⟨u, ?_, hu, hut⟩
-  rw [← hr]
-  simp [getMember, run_bind, run_toPropertyKey_string]
-
-theorem keyName_key {k : JSString} {n : String} (h : keyName k = some n) :
-    (k : PropertyKey) = .string (ofString n) := by
-  unfold keyName at h
-  split at h
-  · rename_i he; cases h; rw [he]
-  · cases h
 
 /-- The properties of an object pattern bound to the properties of a value of an object type. -/
 theorem safe_propLoop {k : Nat} (ih : PatternSafe k) {v : Value} {τ : Ty} :
@@ -304,30 +153,6 @@ section loops
 variable {W₀ : StoreTy} {s₀ : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Ψ₀ : Flow}
   {sm : Summary} {inits : List String} {it nf : Loc} {src : Ty} {v₀ : Value} {n : Nat} {rest : Option Pattern}
   {Φ' : Fl}
-
-/-- An operation from a state with the iterator not done: closing the iterator when it throws
-keeps its outcomes. -/
-theorem BOut.closeAbrupt {α : Type} {W : StoreTy} {s : State} {sm' : Summary} {inits' : List String}
-    {R : StoreTy → α → State → Prop} {x : M α} {i k : Nat} (hl : LibraryOK W s)
-    (hpat : PatAt W s it nf σ src v₀ n i) (ho : Out W s env sm' inits' R (run x s))
-    (h : BOut W₀ s₀ env sm inits it (fun W' a s' => Step W s W' s' env sm' inits' ∧ R W' a s') (run x s)) :
-    BOut W₀ s₀ env sm inits it (fun W' a s' => Step W s W' s' env sm' inits' ∧ R W' a s')
-      (run (closeIfAbrupt (callFunction k) ⟨it, .object nf⟩ x) s) := by
-  unfold JS.closeIfAbrupt
-  rw [Logic.run_tryCatch]
-  generalize run x s = o at ho h ⊢
-  rcases o with ⟨res, s'⟩
-  rcases res with e | a
-  · cases e with
-    | throw v' =>
-      obtain ⟨W', hst, _⟩ := ho
-      dsimp only
-      rw [(hpat.after hst).2.closeThrow (hl.step hst) k v']
-      exact h
-    | outOfFuel => dsimp only; rw [run_throw]; trivial
-    | limit _ => dsimp only; rw [run_throw]; trivial
-    | unsupported _ => dsimp only; rw [run_throw]; exact h
-  · exact h
 
 /-- The elements of an array pattern after GetIterator, from a base. -/
 theorem safe_patLoop {k : Nat} (ih : PatternSafe (k + 1)) (hT : Typed W₀ s₀ env Γ σ Ψ₀) :

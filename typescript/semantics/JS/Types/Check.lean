@@ -270,11 +270,16 @@ def synth (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
     let ⟨⟨_, _, _⟩, hb⟩ ← synth Γ cf b (p ++ [2])
     pure (ok (.cond hc ha hb))
   | some Φ, .assign none target v, p => do
-    let ⟨⟨pl, r, w, Φ₁⟩, hp⟩ ← place Γ (some Φ) target (p ++ [1])
-    let ⟨⟨s, t, f⟩, hv⟩ ← synthOrCheck Γ Φ₁ v w (p ++ [2])
-    let ⟨hs⟩ ← needSub s w (p ++ [2])
-    let ⟨hv'⟩ ← need (Fl.placeValid (Fl.val t f) pl = true) p "the array index may be out of bounds after evaluating the assigned value"
-    pure (ok (.assign hp hv hs hv'))
+    if hpat : target.isPattern = true then
+      let ⟨⟨s, t, f⟩, hv⟩ ← synth Γ (some Φ) v (p ++ [2])
+      let ⟨Φ', ha⟩ ← assignTarget Γ (Fl.val t f) target s (p ++ [1])
+      pure (ok (.destructure hpat hv ha))
+    else
+      let ⟨⟨pl, r, w, Φ₁⟩, hp⟩ ← place Γ (some Φ) target (p ++ [1])
+      let ⟨⟨s, t, f⟩, hv⟩ ← synthOrCheck Γ Φ₁ v w (p ++ [2])
+      let ⟨hs⟩ ← needSub s w (p ++ [2])
+      let ⟨hv'⟩ ← need (Fl.placeValid (Fl.val t f) pl = true) p "the array index may be out of bounds after evaluating the assigned value"
+      pure (ok (.assign hp hv hs hv'))
   | some Φ, .assign (some op) target v, p => do
     let ⟨⟨pl, r, w, Φ₁⟩, hp⟩ ← place Γ (some Φ) target (p ++ [1])
     let ⟨⟨s, t, f⟩, hv⟩ ← synth Γ Φ₁ v (p ++ [2])
@@ -629,6 +634,72 @@ def place (Γ : Ctx) : (Φ : Fl) → (target : Expr) → Path →
   | some Φ, .index o k, p => placeTuple Γ Φ o k p
   | some _, _, p => fail p "an assignment target must be a variable, a property or an array element"
 termination_by _ e => 8 * sizeOf e + 2
+decreasing_by all_goals check_decreasing
+
+/-- A target of an assignment pattern. -/
+def assignTarget (Γ : Ctx) : (Φ : Fl) → (e : Expr) → (τ : Ty) → Path →
+    CheckM {Φ' // AssignsTarget Γ Φ e τ Φ'}
+  | none, _, _, _ => pure ⟨none, .dead⟩
+  | some Φ, .ident x, τ, p => do
+    let ⟨vt, hvt⟩ ← needSome (Γ.lookup x) p s!"cannot find name '{x}'"
+    let ⟨hm⟩ ← need (vt.mutable = true) p s!"cannot assign to '{x}' because it is a constant"
+    let ⟨hu⟩ ← need (Φ.uninit.contains x = false) p s!"'{x}' is used before its initialization"
+    let ⟨hs⟩ ← need (sub τ vt.ty = true) p s!"'{x}': {explain τ vt.ty}"
+    pure ⟨_, .var hvt hm hu hs⟩
+  | some Φ, .array elems, τ, p => do
+    let ⟨hr⟩ ← need (τ.restElem 0 ≠ none) p s!"type '{τ}' is not an array, tuple or string"
+    let ⟨Φ', h⟩ ← assignElems Γ (some Φ) τ 0 elems (p ++ [0])
+    pure ⟨Φ', .array hr h⟩
+  | some Φ, .object props, τ, p => do
+    let ⟨Φ', h⟩ ← assignProps Γ (some Φ) τ props (p ++ [0]) 0
+    pure ⟨Φ', .object h⟩
+  | some _, _, _, p => fail p "a destructuring target must be a variable or a nested pattern"
+termination_by _ e => 8 * sizeOf e + 2
+decreasing_by all_goals check_decreasing
+
+/-- An element of an assignment pattern: a target with an optional default. -/
+def assignElem (Γ : Ctx) : (Φ : Fl) → (e : Expr) → (τ : Ty) → Path →
+    CheckM {Φ' // AssignsElem Γ Φ e τ Φ'}
+  | some Φ, .assign none e d, τ, p => do
+    let ⟨⟨δ, t, f⟩, hd⟩ ← synthOrCheck Γ (some Φ) d τ.defined (p ++ [2])
+    let ⟨Φ', h⟩ ← assignTarget Γ (Fl.join (some Φ) (Fl.val t f)) e (Ty.join τ.defined δ) (p ++ [1])
+    pure ⟨Φ', .default hd h⟩
+  | Φ, e, τ, p => do
+    let ⟨Φ', h⟩ ← assignTarget Γ Φ e τ p
+    pure ⟨Φ', .target h⟩
+termination_by _ e => 8 * sizeOf e + 5
+decreasing_by all_goals check_decreasing
+
+def assignElems (Γ : Ctx) (Φ : Fl) (src : Ty) : (i : Nat) → (es : List ArrayElem) → Path →
+    CheckM {Φ' // AssignsElems Γ Φ src i es Φ'}
+  | _, [], _ => pure ⟨Φ, .nil⟩
+  | i, .hole :: es, p => do
+    let ⟨Φ', h⟩ ← assignElems Γ Φ src (i + 1) es p
+    pure ⟨Φ', .hole h⟩
+  | i, .expr e :: es, p => do
+    let ⟨ρ, hρ⟩ ← needSome (src.elemAt 0 i) (p ++ [i]) s!"type '{src}' is not an array, tuple or string"
+    let ⟨Φ₁, he⟩ ← assignElem Γ Φ e ρ (p ++ [i, 0])
+    let ⟨Φ', hes⟩ ← assignElems Γ Φ₁ src (i + 1) es p
+    pure ⟨Φ', .elem hρ he hes⟩
+  | i, [.spread e], p => do
+    let ⟨u, hu⟩ ← needSome (src.restElem i) (p ++ [i]) s!"type '{src}' is not an array, tuple or string"
+    let ⟨Φ', h⟩ ← assignTarget Γ Φ e (.array u false) (p ++ [i, 0])
+    pure ⟨Φ', .rest hu h⟩
+  | i, .spread _ :: _, p => fail (p ++ [i]) "a rest element must be last"
+termination_by _ es => 8 * sizeOf es + 2
+decreasing_by all_goals check_decreasing
+
+def assignProps (Γ : Ctx) (Φ : Fl) (τ : Ty) : (ps : List PropDef) → Path → Nat →
+    CheckM {Φ' // AssignsProps Γ Φ τ ps Φ'}
+  | [], _, _ => pure ⟨Φ, .nil⟩
+  | .init (.lit k) e :: ps, p, i => do
+    let ⟨n, hn⟩ ← needSome (keyName k) (p ++ [i, 0]) "a property name that is not a valid identifier string"
+    let ⟨ρ, hρ⟩ ← needSome (τ.readField n) (p ++ [i, 0]) s!"property '{n}' does not exist on type '{τ}'"
+    let ⟨Φ₁, he⟩ ← assignElem Γ Φ e ρ (p ++ [i, 1])
+    let ⟨Φ', hps⟩ ← assignProps Γ Φ₁ τ ps p (i + 1)
+    pure ⟨Φ', .cons hn hρ he hps⟩
+  | _ :: _, p, i => fail (p ++ [i]) "a destructuring property must have a literal key and a target"
+termination_by ps => 8 * sizeOf ps + 2
 decreasing_by all_goals check_decreasing
 
 def placeTuple (Γ : Ctx) (Φ : Flow) : (o k : Expr) → Path →

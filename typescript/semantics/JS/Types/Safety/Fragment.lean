@@ -3,6 +3,7 @@ import JS.Types.Safety.PlaceAssign
 import JS.Types.Safety.CompoundAssign
 import JS.Types.Safety.ObjectLit
 import JS.Types.Safety.NamedFunction
+import JS.Types.Safety.AssignPattern
 
 /-!
 # Expressions of the fragment
@@ -366,6 +367,9 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
         (ArrayElem.exprsInFragment_mem hfo) hdf hlen hwf hav hr ha hc ht
     | member => simp [isPropRef] at hpr
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
+  case destructure =>
+    intro Γ Φ v sv t f target Φ₁ hpat _ _ _ Φ₀ σ W st env hΦ hfo
+    cases target <;> simp_all [Expr.isPattern, FragmentExpr, Expr.inFragment]
   all_goals intros
   all_goals first
     | trivial
