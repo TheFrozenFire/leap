@@ -106,6 +106,7 @@ partial def fromArray : Native := fun call this args => do
     let mut k := 0
     let mut position := 0
     repeat
+      if k ≥ 9007199254740991 then throwError .type "Array.from exceeds maximum length"
       let next ← match string with
         | some s => do
           if position ≥ s.length then pure none
@@ -121,7 +122,6 @@ partial def fromArray : Native := fun call this args => do
           if k ≥ (← lengthOfArrayLike call source) then pure none
           else pure (some (← getIndex source k))
       let some value := next | break
-      if k ≥ 9007199254740991 then throwError .type "Array.from exceeds maximum length"
       let value ← if mapping then callValue call mapper (arg args 2) [value, num k] else pure value
       createIndex a k value
       k := k + 1

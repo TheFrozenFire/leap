@@ -13,7 +13,7 @@ def constructor (name : String) (call : CallFn) (_ : Value) (args : List Value) 
     | "ReferenceError" => i.referenceErrorPrototype
     | "SyntaxError" => i.syntaxErrorPrototype
     | _ => i.errorPrototype
-  let o ← allocObj { kind := .error, proto := some proto }
+  let o ← allocObj { kind := .error, proto := some proto, unmodelled := [ofString "stack"] }
   unless arg args 0 == .undefined do
     defineBuiltinProperty o "message" (.string (← toJSString call (arg args 0)))
   if let .object options := arg args 1 then

@@ -33,7 +33,9 @@ def lengthOfArrayLike (call : CallFn) (o : Loc) : M Nat := do
 /-- [[Delete]] (§10.1.10), including Array and String exotic own properties. -/
 def deleteProperty (o : Loc) (key : JSString) : M Bool := do
   let obj ← getObj o
-  let some prop := obj.ownProperty? key | return true
+  let some prop := obj.ownProperty? key | do
+    if obj.unmodelled.contains key then unsupported "deleting an unmodelled own property"
+    return true
   if !prop.configurable then return false
   match obj.kind, key.isArrayIndex? with
   | .array elems, some i =>
@@ -45,21 +47,8 @@ def deleteProperty (o : Loc) (key : JSString) : M Bool := do
 def deletePropertyOrThrow (o : Loc) (key : JSString) : M Unit := do
   unless ← deleteProperty o key do throwError .type "Cannot delete property"
 
-/-- Intrinsic accessor descriptors outside the data-property heap model (§20.2.3, §B.2.2.1). -/
-def intrinsicAccessor (o : Loc) (key : JSString) : M Bool := do
-  let i ← intrinsics
-  pure ((o == i.objectPrototype && key == ofString "__proto__") ||
-    (o == i.functionPrototype && (key == ofString "caller" || key == ofString "arguments")))
-
 /-- Set with Throw true (§7.3.4). -/
 def set (o : Loc) (key : JSString) (v : Value) : M Unit := do
-  if key == ofString "__proto__" || key == ofString "caller" || key == ofString "arguments" then
-    let mut current := some o
-    for _ in [0:(← get).objs.size + 1] do
-      let some l := current | break
-      if ← intrinsicAccessor l key then unsupported "an intrinsic accessor property"
-      if (← getOwnProperty? l key).isSome then break
-      current := (← getObj l).proto
   unless ← setProp o key v (.object o) do throwError .type "Cannot assign property"
 
 /-- Object (§20.1.1.1); NewTarget is the intrinsic Object constructor. -/
@@ -113,9 +102,8 @@ partial def fromEntries (call : CallFn) (_ : Value) (args : List Value) : M Valu
 def freeze (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
   let value := arg args 0
   let .object o := value | return value
-  let i ← intrinsics
-  if o == i.objectPrototype || o == i.functionPrototype then
-    unsupported "freezing intrinsic accessor descriptors"
+  unless (← getObj o).unmodelled.isEmpty do
+    unsupported "freezing unmodelled own property descriptors"
   match (← getObj o).kind with
   | .ordinary | .error | .closure _ | .builtin _ => pure ()
   | _ => unsupported "freezing exotic property attributes"
@@ -154,8 +142,9 @@ def create (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
 def ownTest (enumerableOnly : Bool) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let key ← toPropertyKey call (arg args 0)
   let o ← toObject this
-  if ← intrinsicAccessor o key then unsupported "an intrinsic accessor descriptor"
   let p ← getOwnProperty? o key
+  if p.isNone && (← getObj o).unmodelled.contains key then
+    unsupported "an unmodelled own property descriptor"
   pure (.bool (p.any fun p => !enumerableOnly || p.enumerable))
 
 /-- Object.prototype.toString (§20.1.3.6), the builtinTag without @@toStringTag. -/
