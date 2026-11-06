@@ -99,8 +99,16 @@ impl Meta {
             },
             _ => {
                 let cache = !self.st.has_mvar(e);
-                if cache && let Some(&t) = self.caches.infer.get(&e) {
-                    return Ok(t);
+                let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
+                if cache {
+                    if let Some(&t) = self.caches.infer.get(&e) {
+                        return Ok(t);
+                    }
+                } else {
+                    let (k, t, ep) = self.infer_memo[slot];
+                    if k == e.0 && ep == self.assign_epoch {
+                        return Ok(Expr(t));
+                    }
                 }
                 let old = self.transparency;
                 if old < super::Transparency::Default {
@@ -111,6 +119,8 @@ impl Meta {
                 let t = r?;
                 if cache && !self.st.has_mvar(t) {
                     self.caches.infer.insert(e, t);
+                } else if !cache {
+                    self.infer_memo[slot] = (e.0, t.0, self.assign_epoch);
                 }
                 Ok(t)
             }

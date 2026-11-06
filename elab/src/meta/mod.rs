@@ -201,6 +201,10 @@ pub struct Meta {
     assign_epoch: u64,
     /// Results of `instantiate_mvars` by term, valid in the epoch they were computed in.
     imv_memo: Box<[(u32, u32, u64)]>,
+    /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
+    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
+    /// Results of `infer` of terms with metavariables, valid in their epoch.
+    infer_memo: Box<[(u32, u32, u64)]>,
     pub trace_tc: bool,
     pub trace_defeq: bool,
     pub trace_tc_stats: bool,
@@ -251,6 +255,8 @@ impl Meta {
             snap_path: (0, Vec::new()),
             assign_epoch: 1,
             imv_memo: vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
+            whnf_memo: vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice(),
+            infer_memo: vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
             trace_tc: std::env::var_os("LEAP_TRACE_TC").is_some(),
             trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
             trace_tc_stats: std::env::var_os("LEAP_TC_STATS").is_some(),
