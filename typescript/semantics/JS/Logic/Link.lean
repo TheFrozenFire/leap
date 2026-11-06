@@ -158,4 +158,49 @@ theorem bindHeadRest_numbers {s₀ s : State} {env : EnvLoc} {R : EnvRec} {h t :
   · have : env < σa.envs.size := by rw [← hσa]; simpa using hl
     rw [writeBinding_env?]; simp [this, hσa_objs]
 
+/-! ## Blocks -/
+
+/-- The environment record of a block without declarations. -/
+def blockEnv (outer : EnvLoc) : EnvRec := { outer := some outer }
+
+theorem World.pushBlock {s : State} (hw : World s) {e : EnvLoc} (he : e < s.envs.size) :
+    World { s with envs := s.envs.push (blockEnv e) } :=
+  hw.pushEnv ⟨fun o ho => by cases ho; exact he, fun _ h => (by cases h), fun _ h => (by cases h)⟩
+
+theorem lookupBinding_block {s : State} {benv e : EnvLoc} {x : String}
+    (hb : s.env? benv = some (blockEnv e)) (he : e < benv) :
+    lookupBinding s benv x = lookupBinding s e x :=
+  lookupBinding_outer hb rfl rfl rfl he
+
+theorem lookupVar_block {s : State} {benv e : EnvLoc} {x : String}
+    (hb : s.env? benv = some (blockEnv e)) (he : e < benv) :
+    lookupVar s benv x = lookupVar s e x := by
+  simp [lookupVar, lookupBinding_block hb he]
+
+/-- A block without declarations, as `evalLabeled_block` states it with `blockEnv`. -/
+theorem evalLabeled_block' {s : State} {env : EnvLoc} {Q : StmtPost} {labels : List String}
+    {body : List Stmt} (hl : lexicalNames body = []) (hf : functionDecls body = [])
+    (h : Total (evalStmts · s.envs.size body) Q.post { s with envs := s.envs.push (blockEnv env) }) :
+    Total (evalLabeled · env labels (.block body)) Q.post s :=
+  evalLabeled_block hl hf h
+
+/-! ## Bindings -/
+
+/-- Initializing the binding `x` of the record `env` allocated after the world `s₀`: afterwards the
+state is a world that keeps the cells of `s₀` and has the same objects. -/
+theorem bindIdent_world {s₀ s : State} {env : EnvLoc} {R : EnvRec} {x : String} {b : Binding}
+    {v : Value} {Q : Post Unit} (hw₀ : World s₀) (hx : Extends s₀ s) (hw : World s)
+    (henv : s₀.envs.size ≤ env) (he : s.env? env = some R) (hb : R.vars.lookup x = some b)
+    (hv : v.Valid s)
+    (hq : ∀ s', World s' → Extends s₀ s' → s'.objs = s.objs → s'.intrinsics = s.intrinsics →
+      s'.env? env = some { R with vars := updateVars R.vars x { b with value := some v } } →
+      (∀ e, e ≠ env → s'.env? e = s.env? e) → Q.ok ⟨⟩ s') :
+    Total (bindPattern · env .init (.ident x) v) Q s := by
+  refine bindPattern_ident he hb ?_
+  obtain ⟨hw', hx'⟩ := World.write hw₀ hx hw.cells henv he (b := { b with value := some v }) (x := x)
+    (fun v' hv' => by cases hv'; exact hv)
+  have hl := lt_of_env? he
+  refine hq _ hw' hx' rfl rfl (by rw [writeBinding_env?]; simp [hl]) (fun e he' => ?_)
+  rw [writeBinding_env?]; simp [Ne.symm he']
+
 end JS.Logic
