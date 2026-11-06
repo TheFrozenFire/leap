@@ -26,11 +26,15 @@ pub struct State {
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
     /// trying order), by class and number of arguments; valid for one instance scope.
     star_insts: FxHashMap<(Name, usize), Rc<Vec<Cand>>>,
+    /// The global candidates of an instantiated goal; instance search treats metavariables as
+    /// wildcards, so retrieval depends only on the goal. Valid for one instance scope.
+    goal_insts: FxHashMap<Expr, Rc<Vec<Cand>>>,
 }
 
 impl State {
     pub fn clear_scope_caches(&mut self) {
         self.star_insts.clear();
+        self.goal_insts.clear();
     }
 }
 
@@ -621,7 +625,18 @@ impl Meta {
                         c
                     }
                 },
-                None => self.global_candidates(body)?,
+                None => {
+                    debug_assert!(self.cfg.stuck_ex);
+                    let key = self.instantiate_mvars(body);
+                    match self.synth.goal_insts.get(&key) {
+                        Some(c) => c.as_ref().clone(),
+                        None => {
+                            let c = self.global_candidates(key)?;
+                            self.synth.goal_insts.insert(key, Rc::new(c.clone()));
+                            c
+                        }
+                    }
+                }
             };
             for n in self.local_insts.clone() {
                 if self.is_hidden(n) {
