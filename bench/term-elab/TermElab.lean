@@ -478,7 +478,13 @@ def emitSimpEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit 
         let (n, inv) := match t.origin with
           | .decl n _ inv => (nameToJson n, inv)
           | _ => (Json.null, false)
-        o.emit [("simp", nameToJson attr), ("thm", n), ("inv", toJson inv),
+        -- The proof is the declaration itself, or the auxiliary lemma its preprocessing produced
+        -- (an equation from a non-equation, `←`, a conjunct).
+        let proof := match t.proof with
+          | .const p _ => nameToJson p
+          | _ => Json.null
+        o.emit [("simp", nameToJson attr), ("thm", n), ("proof", proof),
+          ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("inv", toJson inv),
           ("keys", toJson (t.keys.map keyToString)), ("priority", t.priority), ("post", toJson t.post),
           ("perm", toJson t.perm), ("rfl", toJson t.rfl), ("scope", scope)]
       | .toUnfold n => o.emit [("simp", nameToJson attr), ("unfold", nameToJson n), ("scope", scope)]
