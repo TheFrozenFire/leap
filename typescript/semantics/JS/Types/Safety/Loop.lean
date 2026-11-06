@@ -166,6 +166,6 @@ theorem safe_whileStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
       (run (evalLabeled (k + 1) env L (.while c body)) s) := by
   simp only [evalLabeled]
   exact safe_while ihe ihs hPc hQ hdc hdb hle₁ hle₂ hc k (Nat.le_refl k)
-    ⟨ht.tvars, ht.store, ht.library, ht.flow.le ht.store hle, ht.closed, ht.closures⟩
+    ⟨ht.tvars, ht.store, ht.library, ht.flow.le ht.store hle, ht.closed, ht.closures, ht.wf⟩
 
 end JS.Types

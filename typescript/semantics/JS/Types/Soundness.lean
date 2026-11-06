@@ -50,14 +50,14 @@ def StmtOutcome (W : StoreTy) (env : EnvLoc) (Γ : Ctx) (σ : List (String × Ty
 
 /-- Typed expressions are safe, for every fuel. -/
 def ExpressionSafety : Prop :=
-  ∀ Γ σ Φ e τ Φt Φf W s env, HasType Γ (some Φ) e τ Φt Φf → σ.map (·.1) = Γ.tvars → Closed σ →
+  ∀ Γ σ Φ e τ Φt Φf W s env, HasType Γ (some Φ) e τ Φt Φf → Γ.WF → σ.map (·.1) = Γ.tvars → Closed σ →
     Γ.Covers e.summary → StoreOK W s → LibraryOK W s → EnvMatches W s env Γ σ (some Φ) →
     ∀ k, ExprOutcome W env Γ σ τ Φt Φf (Φ.weaken Γ e.summary) ((evalExpr k env e).run s)
 
 /-- Typed statements are safe, for every fuel. After a `throw`, the facts that hold anywhere in
 the statement hold. -/
 def StatementSafety : Prop :=
-  ∀ Γ σ Φ L st Φ' J W s env, HasStmt Γ (some Φ) L st Φ' J → σ.map (·.1) = Γ.tvars → Closed σ →
+  ∀ Γ σ Φ L st Φ' J W s env, HasStmt Γ (some Φ) L st Φ' J → Γ.WF → σ.map (·.1) = Γ.tvars → Closed σ →
     Γ.Covers st.summary → StoreOK W s → LibraryOK W s → EnvMatches W s env Γ σ (some Φ) →
     ∀ k, StmtOutcome W env Γ σ Φ' J (Φ.weaken Γ st.summary) ((evalLabeled k env L st).run s)
 

@@ -47,9 +47,9 @@ theorem FlowOK.withObj {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow} {l : Loc} {d :
 
 theorem ClosureHasType.withObj {c : Closure} {F : Ty} {l : Loc} {d : ObjTy} (hl : W.objs l = none)
     (h : ClosureHasType W s c F) : ClosureHasType (W.withObj l d) s c F := by
-  obtain ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, hcl, he, hsh⟩ := h
+  obtain ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, he, hsh⟩ := h
   have he' : FlowOK W s c.env Γc σ (entryFlow []) := he
-  exact ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, hcl, he'.withObj hl, hsh⟩
+  exact ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, he'.withObj hl, hsh⟩
 
 theorem ObjOK.withObj {o : Obj} {d d' : ObjTy} {l : Loc} (hl : W.objs l = none) (h : ObjOK W s o d) :
     ObjOK (W.withObj l d') s o d := by
@@ -103,12 +103,12 @@ theorem FlowOK.entry (hs : StoreOK W s) (h : FlowOK W s env Γ σ Φ) :
 /-- A new closure over `env`, whose code is typed in the context `env` matches, has the
 function's type in the store typing that gains it. -/
 theorem closureHasType_new {f : Function} {F : Ty} {c : Closure} (hs : StoreOK W s)
-    (h : FlowOK W s env Γ σ Φ) (hσ : σ.map (·.1) = Γ.tvars) (hcl : Closed σ)
-    (hf : HasFunction Γ f F) (hc : Γ.Covers f.summary.closure) (hg : Grows s s')
+    (h : FlowOK W s env Γ σ Φ) (hσ : σ.map (·.1) = Γ.tvars) (hcl : Closed σ) (hwf : Γ.WF)
+    (hf : HasFunction Γ f F) (hwF : Γ.wf F = true) (hc : Γ.Covers f.summary.closure) (hg : Grows s s')
     (hcode : c.code = .function f) (henv : c.env = env) (hk : c.kind = closureKindOf f.kind) :
     ClosureHasType (W.withObj s.objs.size (.function (F.subst σ))) s' c (F.subst σ) := by
   have hl := hs.objs_none
-  refine ⟨f, Γ, F, σ, hcode, hk, hf, rfl, hσ, hcl, ?_, ?_⟩
+  refine ⟨f, Γ, F, σ, hcode, hk, hf, hwf, hwF, rfl, hσ, hcl, ?_, ?_⟩
   · rw [henv]
     exact (hg.flowOK (h.entry hs)).withObj hl
   · intro y hy l bs t hr hw hm
@@ -210,7 +210,7 @@ theorem LibraryOK.objectPrototype_lt (hl : LibraryOK W s) :
 of the function's type, the facts unchanged. -/
 theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
     {inits : List String} (ht : Typed W s env Γ σ Φ) (hfrag : f.inFragment = true)
-    (hf : HasFunction Γ f F) (hc : Γ.Covers f.summary.closure) :
+    (hf : HasFunction Γ f F) (hwF : Γ.wf F = true) (hc : Γ.Covers f.summary.closure) :
     Out W s env sm inits
       (fun W' v s' => v.Valid s' ∧ ValueHasType W' v (F.subst σ) ∧ FlowOK W' s' env Γ σ Φ)
       (run (makeClosure f env nm) s) := by
@@ -249,7 +249,7 @@ theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
     have hcells := ht.store.cells.pushObj₂ h₁ h₂
     refine ⟨_, Step.alloc_closure (o := o₁) ht.store hg hcells
       (by simp [o₁, State.obj?, Array.getElem?_push]) rfl hFs
-      (closureHasType_new ht.store ht.flow ht.tvars ht.closed hf hc hg rfl rfl rfl) rfl hfrag ?_, ?_⟩
+      (closureHasType_new ht.store ht.flow ht.tvars ht.closed ht.wf hf hwF hc hg rfl rfl rfl) rfl hfrag ?_, ?_⟩
     · intro l o' c' ho' hk'
       simp only [State.obj?, Array.getElem?_push, Array.size_push] at ho'
       split at ho'
@@ -272,7 +272,7 @@ theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
     refine ⟨_, Step.alloc_closure
       (o := arrowObj (.mk name params restPat body .arrow) env nm s.intrinsics.functionPrototype)
       ht.store hg hcells (by simp) rfl hFs
-      (closureHasType_new ht.store ht.flow ht.tvars ht.closed hf hc hg rfl rfl rfl) rfl hfrag ?_, ?_⟩
+      (closureHasType_new ht.store ht.flow ht.tvars ht.closed ht.wf hf hwF hc hg rfl rfl rfl) rfl hfrag ?_, ?_⟩
     · intro l o' c' ho' hk'
       simp only [Logic.obj?_pushObj] at ho'
       split at ho'

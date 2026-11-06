@@ -46,7 +46,7 @@ theorem EnvMatches.popJump {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {
 
 theorem Typed.pushJump {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     {j : Jump} (h : Typed W s env Γ σ Φ) : Typed W s env (Γ.pushJump j) σ Φ :=
-  ⟨h.tvars, h.store, h.library, h.flow.pushJump, h.closed, h.closures⟩
+  ⟨h.tvars, h.store, h.library, h.flow.pushJump, h.closed, h.closures, h.wf⟩
 
 /-- The facts of a jump that satisfies `p` hold at the join of those jumps' facts. -/
 theorem Jumps.flow_mem {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {J : Jumps}

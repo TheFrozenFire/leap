@@ -184,11 +184,11 @@ tests, conditionals and logical operators, property reads, and assignments and u
 variables. -/
 theorem fragment_expressionSafety :
     ∀ Γ σ Φ e τ Φt Φf W s env, e.inFragment = true → HasType Γ (some Φ) e τ Φt Φf →
-      σ.map (·.1) = Γ.tvars → Closed σ → Γ.Covers e.summary → StoreOK W s → LibraryOK W s →
+      Γ.WF → σ.map (·.1) = Γ.tvars → Closed σ → Γ.Covers e.summary → StoreOK W s → LibraryOK W s →
       EnvMatches W s env Γ σ (some Φ) → FragmentClosures s →
       ∀ k, ExprOutcome W env Γ σ τ Φt Φf (Φ.weaken Γ e.summary) ((evalExpr k env e).run s) := by
-  intro Γ σ Φ e τ Φt Φf W s env hfo hd hσ hcl hc hs hl he hfc k
-  have ht : Typed W s env Γ σ Φ := ⟨hσ, hs, hl, he, hcl, hfc⟩
+  intro Γ σ Φ e τ Φt Φf W s env hfo hd hwf hσ hcl hc hs hl he hfc k
+  have ht : Typed W s env Γ σ Φ := ⟨hσ, hs, hl, he, hcl, hfc, hwf⟩
   exact ExprOutcome.of_out ht (fragment_safe k hfo hd hc ht)
 
 end JS.Types

@@ -169,7 +169,7 @@ theorem safe_block {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
     Out W s env (Stmt.summaries body) [] (StmtR env Γ σ Φ' J)
       (run (evalLabeled (k + 1) env L (.block body)) s) := by
   cases hsc with
-  | @mk _ Φend _ _ _ decls hn hm hfresh _ _ hbody =>
+  | @mk _ Φend _ _ _ decls hn hm hfresh hdw _ hbody =>
   have hnd := fresh_nodup hfresh
   have hpairs := map_pair_eq _ _ decls _ hn hm
   rw [run_block hfo hpairs hnd]
@@ -182,7 +182,7 @@ theorem safe_block {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
     simp [blockRec, lookup_declared, hvt]
   have ho := safe_stmts (n := k) ihe ihs (Nat.le_succ k) hfo hbody hc hd
     ⟨ht.tvars, hen.ok, ht.library.step hen, FlowOK.enter ht.store hfresh ht.flow rfl rfl, ht.closed,
-      hen.closures ht.closures⟩
+      hen.closures ht.closures, ht.wf.extend hdw⟩
   generalize run (evalStmts k s.envs.size body) (s.pushEnv (blockRec env decls)) = r at ho ⊢
   rcases r with ⟨res, s₃⟩
   cases res with

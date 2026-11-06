@@ -200,9 +200,9 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
     have := h.2
     revert this
     split
-    · intro ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, hcl, henv, hsh⟩
+    · intro ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, henv, hsh⟩
       have henv' : FlowOK W s _ Γc σ (entryFlow []) := henv
-      refine ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, hcl, henv'.pushEnv hs, fun y hy l bs' t hr hwl hm => ?_⟩
+      refine ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, henv'.pushEnv hs, fun y hy l bs' t hr hwl hm => ?_⟩
       have hr0 := (Preserves.pushEnv (W := W) (r := r)).resolves_back hs hr
         (henv'.this.elim fun _ hv => hv.1.exists_env)
       obtain ⟨e, he⟩ := hr0.exists_target
@@ -271,6 +271,17 @@ theorem BindingAt.outer_rec {s : State} {env n l : EnvLoc} {x : String} {b : Bin
     (h : BindingAt s env x l b) (hn : s.env? n = some r) (hx : r.vars.lookup x = none)
     (hu : r.unmodelled = []) (ho : r.outer = some env) : BindingAt s n x l b :=
   ⟨.outer hn (by simp [hx]) (by simp [hu]) ho h.1, h.2⟩
+
+theorem Ctx.WF.extend {Γ : Ctx} {decls : List (String × VarTy)} (h : Γ.WF)
+    (hd : decls.all (Γ.wf ·.2.ty) = true) : (Γ.extend decls).WF := by
+  refine ⟨fun x vt hx => ?_, h.2⟩
+  simp only [Ctx.extend, Ctx.lookup, List.lookup_append] at hx
+  cases hl : decls.lookup x with
+  | none => rw [hl, Option.none_or] at hx; exact h.1 x vt hx
+  | some vt' =>
+    rw [hl, Option.some_or] at hx
+    cases hx
+    exact List.all_eq_true.mp hd _ (lookup_mem hl)
 
 theorem Ctx.extend_lookup (Γ : Ctx) (decls : List (String × VarTy)) (x : String) :
     (Γ.extend decls).lookup x = (decls.lookup x).or (Γ.lookup x) := by

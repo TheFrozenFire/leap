@@ -150,12 +150,15 @@ def closureKindOf : FunctionKind → ClosureKind
 /-- A substitution of closed types. -/
 def Closed (σ : List (String × Ty)) : Prop := ∀ p ∈ σ, p.2.freeVars = []
 
-/-- A closure has a function type: its code is typed in a context its captured environment
-matches, under a substitution of closed types for the context's type parameters, and the bindings
-it may assign are shared. -/
+/-- A context's variable and receiver types mention only its type parameters. -/
+def Ctx.WF (Γ : Ctx) : Prop := (∀ x vt, Γ.lookup x = some vt → Γ.wf vt.ty = true) ∧ Γ.wf Γ.this = true
+
+/-- A closure has a function type: its code is typed in a well-formed context its captured
+environment matches, under a substitution of closed types for the context's type parameters, and
+the bindings it may assign are shared. -/
 def ClosureHasType (W : StoreTy) (s : State) (c : Closure) (F : Ty) : Prop :=
   ∃ f Γc F₀ σ, c.code = .function f ∧ c.kind = closureKindOf f.kind ∧ HasFunction Γc f F₀ ∧
-    F₀.subst σ = F ∧ σ.map (·.1) = Γc.tvars ∧ Closed σ ∧
+    Γc.WF ∧ Γc.wf F₀ = true ∧ F₀.subst σ = F ∧ σ.map (·.1) = Γc.tvars ∧ Closed σ ∧
     EnvMatches W s c.env Γc σ (some (entryFlow [])) ∧
     ∀ y ∈ f.summary.closure.innerAssigned, ∀ l bs t, Resolves s c.env y l → W.envs l = some bs →
       (y, t) ∈ bs → y ∈ W.shared l
