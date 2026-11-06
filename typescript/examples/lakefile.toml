@@ -1,9 +1,0 @@
-name = "ts-examples"
-defaultTargets = ["Sorting"]
-
-[[require]]
-name = "js-semantics"
-path = "../semantics"
-
-[[lean_lib]]
-name = "Sorting"

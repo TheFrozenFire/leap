@@ -10,6 +10,7 @@ mod level;
 mod meta;
 mod name;
 mod pp;
+mod qlog;
 mod probe;
 mod run;
 mod syntax;
@@ -50,12 +51,38 @@ fn main() {
                         only = Some(parse_ranges(&args[i + 1]));
                         i += 1;
                     }
+                    "--qlog" => {
+                        e.m.qlog = Some(Box::new(qlog::QLog::new(&args[i + 1], &e.m)));
+                        i += 1;
+                    }
                     "-v" => verbose = true,
                     _ => {}
                 }
                 i += 1;
             }
             run::run(&mut e, &args[4], &args[5], &run::Options { only, verbose });
+            if let Some(q) = &e.m.qlog {
+                eprintln!("query log: {} queries, {:.1} MB", q.queries, q.bytes as f64 / 1e6);
+            }
+        }
+        Some("replay") => {
+            // replay ENV META LOGDIR [--only RANGES]: run the reference core over a query log.
+            let m = load(&args[2], &args[3]);
+            let mut e = elab::Elab::new(m);
+            let names = e.m.st.names.len() as u32;
+            let only = args.iter().position(|a| a == "--only").map(|i| parse_ranges(&args[i + 1]));
+            let mut files: Vec<_> = std::fs::read_dir(&args[4]).expect("log dir").map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "qlog")).collect();
+            files.sort();
+            let mut stats = qlog::Stats::default();
+            for f in files {
+                let idx: usize = f.file_stem().unwrap().to_str().unwrap().parse().unwrap();
+                if only.as_ref().is_some_and(|o| !o.contains(&idx)) {
+                    continue;
+                }
+                let bytes = std::fs::read(&f).unwrap();
+                qlog::replay_file(&mut e.m, names, &bytes, &mut stats);
+            }
+            qlog::print_stats(&stats);
         }
         Some("type") => {
             let m = load(&args[2], &args[3]);

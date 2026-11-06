@@ -260,6 +260,10 @@ impl LevelStore {
             _ => l,
         }
     }
+    /// The number of levels and of level lists at the checkpoint.
+    pub fn checkpoint_lens(&self) -> (u32, u32) {
+        (self.base.0 as u32, self.base.1 as u32)
+    }
     pub fn checkpoint(&mut self) {
         self.base = (self.nodes.len(), self.lists.len(), self.list_data.len());
     }

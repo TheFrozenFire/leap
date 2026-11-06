@@ -854,6 +854,9 @@ impl Meta {
     }
 
     pub fn whnf(&mut self, e: Expr) -> Expr {
+        if let Some(r) = self.q_whnf(e) {
+            return r;
+        }
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => return e,
             E::FVar(x) => match self.fvars[x as usize].val {

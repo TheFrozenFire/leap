@@ -211,6 +211,14 @@ pub struct Meta {
     pub trace_defeq: bool,
     pub trace_tc_stats: bool,
     pub defeq_depth: usize,
+    /// The query log being written, and the nesting of logged queries (only the outermost is logged).
+    pub qlog: Option<Box<crate::qlog::QLog>>,
+    pub qdepth: u32,
+    /// Whether to record the metavariables whose assignment, delayed assignment or kind changes, and
+    /// the level metavariables whose assignment changes, in `dirty_m` and `dirty_l`.
+    pub track: bool,
+    pub dirty_m: Vec<u32>,
+    pub dirty_l: Vec<u32>,
 }
 
 impl Meta {
@@ -263,6 +271,11 @@ impl Meta {
             trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
             trace_tc_stats: std::env::var_os("LEAP_TC_STATS").is_some(),
             defeq_depth: 0,
+            qlog: None,
+            qdepth: 0,
+            track: false,
+            dirty_m: Vec::new(),
+            dirty_l: Vec::new(),
         };
         m.st.lv.checkpoint();
         m.st.ex.set_checkpoint();
@@ -454,22 +467,42 @@ impl Meta {
         self.assign_epoch += 1;
         self.massign[m as usize] = Some(v);
         self.trail.push(Undo::Assign(m));
+        self.mark_m(m);
+    }
+    #[inline]
+    fn mark_m(&mut self, m: u32) {
+        if self.track {
+            self.dirty_m.push(m);
+        }
+    }
+    #[inline]
+    fn mark_l(&mut self, m: u32) {
+        if self.track {
+            self.dirty_l.push(m);
+        }
+    }
+    /// Invalidate the memo tables after the state was changed from outside.
+    pub fn bump_epoch(&mut self) {
+        self.assign_epoch += 1;
     }
     /// Replace an assignment by an equivalent one (path compression).
     pub fn reassign_pub(&mut self, m: u32, v: Expr) {
         let old = self.massign[m as usize].unwrap();
         self.massign[m as usize] = Some(v);
         self.trail.push(Undo::Reassign(m, old));
+        self.mark_m(m);
     }
     pub fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         self.assign_epoch += 1;
         self.dassign.insert(m, Delayed { fvars, pending });
         self.trail.push(Undo::Delayed(m));
+        self.mark_m(m);
     }
     pub fn set_kind(&mut self, m: u32, k: MKind) {
         let old = self.mvars[m as usize].kind;
         self.mvars[m as usize].kind = k;
         self.trail.push(Undo::Kind(m, old));
+        self.mark_m(m);
     }
     pub fn is_assignable(&self, m: u32) -> bool {
         self.mvars[m as usize].depth == self.depth
@@ -481,6 +514,7 @@ impl Meta {
         self.assign_epoch += 1;
         self.lassign[m as usize] = Some(l);
         self.trail.push(Undo::LAssign(m));
+        self.mark_l(m);
     }
     pub fn is_lassignable(&self, m: u32) -> bool {
         let d = self.lmvars[m as usize].depth;
@@ -506,14 +540,30 @@ impl Meta {
         }
         while self.trail.len() > s.trail {
             match self.trail.pop().unwrap() {
-                Undo::Assign(m) => self.massign[m as usize] = None,
-                Undo::LAssign(m) => self.lassign[m as usize] = None,
+                Undo::Assign(m) => {
+                    self.massign[m as usize] = None;
+                    self.mark_m(m);
+                }
+                Undo::LAssign(m) => {
+                    self.lassign[m as usize] = None;
+                    self.mark_l(m);
+                }
                 Undo::Delayed(m) => {
                     self.dassign.remove(&m);
+                    self.mark_m(m);
                 }
-                Undo::Kind(m, k) => self.mvars[m as usize].kind = k,
-                Undo::Reassign(m, v) => self.massign[m as usize] = Some(v),
-                Undo::LReassign(m, l) => self.lassign[m as usize] = Some(l),
+                Undo::Kind(m, k) => {
+                    self.mvars[m as usize].kind = k;
+                    self.mark_m(m);
+                }
+                Undo::Reassign(m, v) => {
+                    self.massign[m as usize] = Some(v);
+                    self.mark_m(m);
+                }
+                Undo::LReassign(m, l) => {
+                    self.lassign[m as usize] = Some(l);
+                    self.mark_l(m);
+                }
             }
         }
         self.postponed = s.postponed;
@@ -600,6 +650,7 @@ impl Meta {
                 let old = self.lassign[*m as usize].unwrap();
                 self.lassign[*m as usize] = Some(*l);
                 self.trail.push(Undo::LReassign(*m, old));
+                self.mark_l(*m);
             }
         }
     }
@@ -623,24 +674,26 @@ impl Meta {
                     if v2 != v {
                         self.lassign[m as usize] = Some(v2);
                         self.trail.push(Undo::LReassign(m, v));
+                        self.mark_l(m);
                     }
                     v2
                 }
                 None => l,
             },
+            // Lean's `update*`: an unchanged level is kept as it is.
             LNode::Succ(a) => {
-                let a = self.instantiate_level(a);
-                self.st.lv.succ(a)
+                let a2 = self.instantiate_level(a);
+                if a2 == a { l } else { self.st.lv.succ(a2) }
             }
             LNode::Max(a, b) => {
-                let a = self.instantiate_level(a);
-                let b = self.instantiate_level(b);
-                self.st.lv.max(a, b)
+                let a2 = self.instantiate_level(a);
+                let b2 = self.instantiate_level(b);
+                if a2 == a && b2 == b { l } else { self.st.lv.max(a2, b2) }
             }
             LNode::IMax(a, b) => {
-                let a = self.instantiate_level(a);
-                let b = self.instantiate_level(b);
-                self.st.lv.imax(a, b)
+                let a2 = self.instantiate_level(a);
+                let b2 = self.instantiate_level(b);
+                if a2 == a && b2 == b { l } else { self.st.lv.imax(a2, b2) }
             }
             _ => l,
         }

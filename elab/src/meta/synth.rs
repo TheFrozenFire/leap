@@ -7,7 +7,9 @@ use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 pub const MAX_RESULT_SIZE: u32 = 128;
-pub const MAX_PENDING_DEPTH: u32 = 2;
+/// Nested `synthPending` levels allowed: Mathlib builds with `maxSynthPendingDepth := 3`, and Lean
+/// refuses when the depth exceeds it.
+pub const MAX_PENDING_DEPTH: u32 = 4;
 const MAX_STEPS: u32 = 200_000;
 
 #[derive(Clone)]
@@ -24,11 +26,15 @@ pub struct State {
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
     /// trying order), by class and number of arguments; valid for one instance scope.
     star_insts: FxHashMap<(Name, usize), Rc<Vec<Cand>>>,
+    /// The global candidates of an instantiated goal; instance search treats metavariables as
+    /// wildcards, so retrieval depends only on the goal. Valid for one instance scope.
+    goal_insts: FxHashMap<Expr, Rc<Vec<Cand>>>,
 }
 
 impl State {
     pub fn clear_scope_caches(&mut self) {
         self.star_insts.clear();
+        self.goal_insts.clear();
     }
 }
 
@@ -94,6 +100,9 @@ const TC_FVAR_BASE: u32 = 0xF000_0000;
 impl Meta {
     /// `synthInstance?`: an instance of the class `ty`, if one is found.
     pub fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
+        if let Some(r) = self.q_synth(ty) {
+            return r;
+        }
         let old_cfg = self.cfg;
         let old_t = self.transparency;
         self.cfg.stuck_ex = true;
@@ -619,7 +628,18 @@ impl Meta {
                         c
                     }
                 },
-                None => self.global_candidates(body)?,
+                None => {
+                    debug_assert!(self.cfg.stuck_ex);
+                    let key = self.instantiate_mvars(body);
+                    match self.synth.goal_insts.get(&key) {
+                        Some(c) => c.as_ref().clone(),
+                        None => {
+                            let c = self.global_candidates(key)?;
+                            self.synth.goal_insts.insert(key, Rc::new(c.clone()));
+                            c
+                        }
+                    }
+                }
             };
             for n in self.local_insts.clone() {
                 if self.is_hidden(n) {

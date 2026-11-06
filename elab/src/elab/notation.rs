@@ -268,10 +268,7 @@ impl Elab {
             };
         }
         if k == kk.infer_instance_as {
-            let ty = self.elab_type(&stx.arg(stx.nargs() - 1))?;
-            let i = self.mk_inst_mvar(ty)?;
-            self.synthesize(Postpone::Yes)?;
-            return Ok(self.m.instantiate_mvars(i));
+            return self.elab_infer_instance_as(&stx.arg(stx.nargs() - 1), expected);
         }
         if k == kk.no_implicit_lambda {
             return self.elab_term(&stx.arg(1), expected, true, false);
@@ -679,22 +676,88 @@ impl Elab {
     }
 
     /// `(↑)`: `fun x => ↑x` at the expected function type.
+    /// `inferInstanceAs T`: `T` unified with the (metavariable-free) expected type, its
+    /// instance-implicit arguments synthesized afresh, and the instance of the result. Lean
+    /// rewraps the instance in auxiliary definitions to match the expected type; the
+    /// unwrapped instance is definitionally equal.
+    fn elab_infer_instance_as(&mut self, type_stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        self.try_postpone_if_none_or_mvar(expected)?;
+        let Some(et) = expected else { return err("`inferInstanceAs` failed, expected type is not known") };
+        let et = self.m.instantiate_mvars(et);
+        if self.m.st.has_mvar(et) {
+            self.try_postpone()?;
+            return err("`inferInstanceAs` failed, expected type contains metavariables");
+        }
+        let ty = self.with_synthesize(|el| {
+            let ty = el.elab_type(type_stx)?;
+            el.m.is_def_eq(ty, et)?;
+            Ok(ty)
+        })?;
+        let ty = self.m.instantiate_mvars(ty);
+        // `resynthInstImplicitArgs`.
+        let ty = self.with_synthesize(|el| {
+            let (f, args) = el.m.st.app_args(ty);
+            let mut cur = el.m.infer(f)?;
+            let mut vals = Vec::with_capacity(args.len());
+            for &a in &args {
+                let E::Pi(_, bi, d, b) = el.m.st.get(cur) else { break };
+                let v = if bi == crate::expr::BI::Inst { el.mk_inst_mvar(d)? } else { a };
+                vals.push(v);
+                cur = el.m.st.instantiate1(b, v);
+            }
+            vals.extend_from_slice(&args[vals.len()..]);
+            Ok(el.m.st.apps(f, &vals))
+        })?;
+        let ty = self.m.instantiate_mvars(ty);
+        let inst = match self.m.synth_instance(ty) {
+            Ok(Some(i)) => i,
+            Ok(None) | Err(Ex::Stuck) => return err(format!("failed to synthesize {}", self.show(ty))),
+            Err(e) => return Err(e),
+        };
+        self.ensure_has_type(Some(et), inst)
+    }
+
+    /// Mathlib's `(↑)`: `fun x => ↑x` at the expected function type, postponed while the domain or
+    /// codomain has metavariables, then eta-reduced.
     fn elab_coe_fun_hole(&mut self, expected: Option<Expr>) -> R<Expr> {
         self.try_postpone_if_none_or_mvar(expected)?;
         let Some(et) = expected else { return err("(↑): expected type is not known") };
         let et = self.m.instantiate_mvars(et);
-        let et = self.m.whnf(et);
-        let E::Pi(x, bi, d, b) = self.m.st.get(et) else { return err("(↑): expected a function type") };
+        let E::Pi(x, _, a, b) = self.m.st.get(et) else {
+            self.try_postpone()?;
+            return err("(↑) must have a function type");
+        };
+        if self.m.st.ex.lbr(b) > 0 {
+            self.try_postpone()?;
+            return err("(↑) must have a non-dependent function type");
+        }
+        if self.m.st.has_mvar(a) {
+            self.try_postpone()?;
+        }
         let saved = self.m.lctx;
         let r = (|| {
-            let h = self.m.push_local(x, d, None, bi, false);
-            let b = self.m.st.instantiate1(b, h);
-            self.try_postpone_if_mvar(b)?;
-            let c = self.ensure_has_type(Some(b), h)?;
+            let h = self.m.push_local(x, a, None, crate::expr::BI::Default, false);
+            if self.m.st.has_mvar(b) {
+                self.try_postpone()?;
+            }
+            let c = match self.coerce(h, b) {
+                Ok(Some(c)) => c,
+                Ok(None) | Err(Ex::Stuck) => return err("(↑): cannot coerce"),
+                Err(e) => return Err(e),
+            };
             self.m.mk_lambda(&[h], c)
         })();
         self.m.lctx = saved;
-        r
+        let f = r?;
+        // `etaExpanded?`: `fun x => g x` with `x` not in `g` is `g`.
+        if let E::Lam(_, _, _, body) = self.m.st.get(f)
+            && let E::App(g, a) = self.m.st.get(body)
+            && self.m.st.get(a) == E::BVar(0)
+            && self.m.st.ex.lbr(g) == 0
+        {
+            return Ok(g);
+        }
+        Ok(f)
     }
 
     /// Mathlib's `KnownToBeFinsetNotSet`: `Some(true)` for `Finset _`, `None`
@@ -771,12 +834,22 @@ impl Elab {
                 Some(true) => true,
                 None => false,
                 Some(false) => {
-                    let sv = self.elab(s, None)?;
-                    let st = self.m.infer(sv)?;
-                    let st = self.m.instantiate_mvars(st);
-                    let st = self.m.whnf_r(st);
+                    // Mathlib's elaborator gives up (restoring the state) unless `s` elaborates
+                    // to a `Finset`.
+                    let saved = self.save_elab();
                     let fs = self.n("Finset");
-                    self.m.st.is_app_of(st, fs, 1)
+                    let r = self.elab(s, None).and_then(|sv| {
+                        let st = self.m.infer(sv)?;
+                        let st = self.m.instantiate_mvars(st);
+                        let st = self.m.whnf_r(st);
+                        Ok(self.m.st.is_app_of(st, fs, 1))
+                    });
+                    if r.as_ref().is_ok_and(|&b| b) {
+                        true
+                    } else {
+                        self.restore_elab(&saved);
+                        false
+                    }
                 }
             };
             if finset {
@@ -794,8 +867,8 @@ impl Elab {
         }
         let body = match &mem {
             Some(s) => {
-                let memn = self.n("Membership.mem");
-                let lhs = Syntax::node(self.k.binrel, vec![Syntax::atom("binrel%"), Syntax::ident(memn), s.clone(), id.clone()]);
+                // `x ∈ s` is notation for `Membership.mem s x`.
+                let lhs = self.app_syntax("Membership.mem", vec![s.clone(), id.clone()]);
                 self.app_syntax("And", vec![lhs, p.clone()])
             }
             None => p.clone(),

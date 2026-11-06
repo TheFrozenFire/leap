@@ -33,6 +33,29 @@ pub struct Cfg {
     pub proj_i: bool,
 }
 
+impl Cfg {
+    pub fn bits(&self) -> u32 {
+        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i]
+            .iter()
+            .enumerate()
+            .fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
+    }
+    pub fn of_bits(x: u32) -> Cfg {
+        let b = |i: u32| x & (1 << i) != 0;
+        Cfg {
+            fo_approx: b(0),
+            ctx_approx: b(1),
+            quasi_pattern_approx: b(2),
+            const_approx: b(3),
+            stuck_ex: b(4),
+            univ_approx: b(5),
+            assign_synthetic_opaque: b(6),
+            in_tc: b(7),
+            proj_i: b(8),
+        }
+    }
+}
+
 impl Default for Cfg {
     fn default() -> Self {
         Cfg {
@@ -78,6 +101,9 @@ impl Meta {
 
     /// `isDefEq`: unify, keeping assignments only on success.
     pub fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
+        if let Some(r) = self.q_defeq(t, s) {
+            return r;
+        }
         self.checkpoint_defeq(true, |m| m.defeq(t, s))
     }
     /// Like `is_def_eq`, treating stuck problems as failure.

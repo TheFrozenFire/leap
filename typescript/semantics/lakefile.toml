@@ -6,7 +6,7 @@ name = "JS"
 
 [[lean_lib]]
 name = "JSLogic"
-roots = ["JS.Logic"]
+roots = ["JS.Logic", "JS.Verify"]
 
 [[lean_exe]]
 name = "jsrun"

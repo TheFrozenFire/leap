@@ -14,7 +14,7 @@ use crate::meta::{Ctx, Ex, MKind, Meta, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use kinds::Kinds;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Debug)]
 pub enum OpenDecl {
@@ -188,6 +188,9 @@ impl Elab {
                 if self.m.is_assigned(id) {
                     let old = self.m.instantiate_mvars(mv);
                     if !self.m.is_def_eq(old, v)? {
+                        if self.contains_pending_mvar(old) || self.contains_pending_mvar(v) {
+                            return Ok(false);
+                        }
                         return err(format!("synthesized type class instance is not definitionally equal to expression inferred by typing rules: {}", self.show(ty)));
                     }
                 } else if !self.m.is_def_eq(mv, v)? {
@@ -206,6 +209,36 @@ impl Elab {
             }
             Err(e) => Err(e),
         }
+    }
+    /// `containsPendingMVar`: `e` mentions an unassigned metavariable, directly, through a delayed
+    /// assignment or through the value of a let-variable.
+    fn contains_pending_mvar(&mut self, e: Expr) -> bool {
+        let mut seen = FxHashSet::default();
+        let mut stack = vec![e];
+        while let Some(e) = stack.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match self.m.st.get(e) {
+                E::Pi(_, _, d, b) | E::Lam(_, _, d, b) => stack.extend([d, b]),
+                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+                E::App(f, a) => stack.extend([f, a]),
+                E::Proj(_, _, b) => stack.push(b),
+                E::FVar(x) => stack.extend(self.m.fvars[x as usize].val),
+                E::MVar(m) => {
+                    let i = self.m.instantiate_mvars(e);
+                    if i != e {
+                        stack.push(i);
+                    } else if let Some(d) = self.m.dassign.get(&m) {
+                        stack.push(self.m.st.mvar(d.pending));
+                    } else {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
     fn has_assignable_mvar_in(&mut self, e: Expr) -> bool {
         let ms = self.m.collect_mvars(e);
@@ -386,6 +419,15 @@ impl Elab {
         r
     }
 
+    /// `withSynthesize`: run `f`, then synthesize the metavariables it registered, without
+    /// postponing.
+    pub fn with_synthesize<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let saved = std::mem::take(&mut self.pending);
+        let r = f(self).and_then(|x| self.synthesize(Postpone::No).map(|()| x));
+        let new = std::mem::replace(&mut self.pending, saved);
+        self.pending.extend(new);
+        r
+    }
     pub fn synthesize(&mut self, postpone: Postpone) -> R<()> {
         loop {
             if self.pending.is_empty() {
