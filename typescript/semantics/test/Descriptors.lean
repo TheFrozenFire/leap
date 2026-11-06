@@ -13,6 +13,9 @@ private def frozenLengthChecks : M Unit := do
     modifyObj array fun o => { o with extensible := false }
     let frozen ← Builtins.Object.testIntegrityLevel true call .undefined [.object array]
     unless frozen == .bool false do unsupported "writable length must prevent frozen integrity"
+    let _ ← Builtins.Object.setIntegrityLevel true call .undefined [.object array]
+    unless (← getOwnProperty? array lengthKey).any (fun p => p matches .data _ false _ _) do
+      unsupported "freezing must make array length non-writable"
 
 #eval show IO Unit from do
   match (frozenLengthChecks.run initialState).run.1 with
