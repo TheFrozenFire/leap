@@ -241,8 +241,7 @@ impl<C: Core> Elab<C> {
         let (ty, val) = {
             let r = (|| {
                 let xs = self.elab_binders(&binders)?;
-                let ty = self.elab_type(&ty_stx)?;
-                self.synthesize(super::Postpone::Partial)?;
+                let ty = self.with_synthesize_as(super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
                 let val = self.elab_ensuring(&val_stx, Some(ty))?;
                 let val = self.m.mk_lambda(&xs, val)?;
                 let ty = self.m.mk_forall(&xs, ty)?;
@@ -338,7 +337,10 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             return r;
         }
-        if pat.kind() != self.k.anonymous_ctor {
+        if pat.kind() == self.k.paren {
+            return self.destructure(&pat.arg(1), v, et, k);
+        }
+        if !self.is_ctor_pattern(pat) {
             return err("unsupported pattern");
         }
         let vt = self.m.infer(v)?;
@@ -349,8 +351,20 @@ impl<C: Core> Elab<C> {
         let Some((ctor, nparams, nfields)) = self.m.is_structure_like(ind) else {
             return err("pattern: one-constructor type expected");
         };
-        let mut args: Vec<Syntax> = pat.arg(1).args().iter().filter(|a| a.atom_val() != Some(",")).cloned().collect();
-        if args.len() > nfields as usize && nfields > 0 {
+        if pat.kind() == self.k.app {
+            // `C p₁ … pₙ`: the constructor applied to its explicit fields.
+            let head = pat.arg(0).ident_name().unwrap();
+            let cands = self.resolve_name(head, pat.arg(0).pre(), &[])?;
+            if !cands.iter().any(|(c, fs)| fs.is_empty() && self.m.st().const_name(*c) == Some(ctor)) {
+                return err("pattern: constructor of the discriminant's type expected");
+            }
+        }
+        let mut args: Vec<Syntax> = if pat.kind() == self.k.app {
+            pat.arg(1).args().to_vec()
+        } else {
+            pat.arg(1).args().iter().filter(|a| a.atom_val() != Some(",")).cloned().collect()
+        };
+        if pat.kind() == self.k.anonymous_ctor && args.len() > nfields as usize && nfields > 0 {
             let rest: Vec<Syntax> = args.split_off(nfields as usize - 1);
             let mut inner = Vec::new();
             for (i, r) in rest.into_iter().enumerate() {
@@ -399,7 +413,7 @@ impl<C: Core> Elab<C> {
             let fvars: Vec<Expr> = fs.iter().map(|(_, f)| *f).collect();
             let ctor_app = self.m.st().apps(capp, &fvars);
             let et2 = self.m.st().beta(motive, &[ctor_app]);
-            let nested: Vec<(Syntax, Expr)> = fs.into_iter().filter(|(a, _)| a.kind() == self.k.anonymous_ctor).collect();
+            let nested: Vec<(Syntax, Expr)> = fs.into_iter().filter(|(a, _)| !a.is_ident() && a.kind() != self.k.hole).collect();
             let inner = if nested.is_empty() { k(self, et2)? } else { self.destructure_nested(&nested, et2, k)? };
             let minor = self.m.mk_lambda(&fvars, inner)?;
             self.m.set_lctx(saved);
@@ -420,6 +434,11 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         r
+    }
+
+    /// `⟨p₁, …⟩`, or an application of an identifier (a constructor) to patterns.
+    fn is_ctor_pattern(&self, pat: &Syntax) -> bool {
+        pat.kind() == self.k.anonymous_ctor || (pat.kind() == self.k.app && pat.arg(0).is_ident())
     }
 
     fn destructure_nested(&mut self, nested: &[(Syntax, Expr)], et: Expr, k: &mut dyn FnMut(&mut Self, Expr) -> R<Expr>) -> R<Expr> {

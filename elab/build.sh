@@ -15,6 +15,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 RUSTFLAGS="-Ctarget-cpu=native -Cprofile-generate=$work/profile" cargo build --release -q --target-dir target/pgo-generate
-systemd-run --user --scope -q -p MemoryMax=16G target/pgo-generate/release/leap-elab run "$ENV" "$META" "$CORPUS" "$work/out" --only "$(seq -s, 5 10 990)" 2>/dev/null
+systemd-run --user --scope -q -p MemoryMax=16G target/pgo-generate/release/leap-elab run "$ENV" "$META" "$CORPUS" "$work/out" \
+  -DmaxSynthPendingDepth=3 -DautoImplicit=false --only "$(seq -s, 5 10 990)" 2>/dev/null
 "$profdata" merge -o "$work/merged.profdata" "$work/profile"
 RUSTFLAGS="-Ctarget-cpu=native -Cprofile-use=$work/merged.profdata" cargo build --release -q

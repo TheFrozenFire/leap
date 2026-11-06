@@ -57,6 +57,10 @@ fn main() {
                         i += 1;
                     }
                     "-v" => verbose = true,
+                    a if a.starts_with("-D") => {
+                        let (k, v) = a[2..].split_once('=').expect("-Dname=value");
+                        e.m.project_opts.set(k, v);
+                    }
                     _ => {}
                 }
                 i += 1;

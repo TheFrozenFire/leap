@@ -4,7 +4,7 @@ use super::{Elab, OpenDecl, Postpone, Scope};
 use crate::expr::{E, Expr, BI};
 use crate::info::Red;
 use crate::level::{LNode, Level};
-use crate::meta::{R, err};
+use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -85,23 +85,19 @@ impl<C: Core> Elab<C> {
                 self.process_attribute(c)?;
             } else if k == self.k.set_option {
                 let name = c.arg(1).ident_name().map(|n| self.m.st().names.display(n)).unwrap_or_default();
-                let on = self.text(&c.arg(2)).trim() == "true";
-                match name.as_str() {
-                    "backward.isDefEq.respectTransparency" => self.m.opts_mut().respect_transparency = on,
-                    "backward.isDefEq.respectTransparency.types" => self.m.opts_mut().respect_transparency_types = on,
-                    _ => {}
-                }
+                let value = self.text(&c.arg(2)).trim().to_string();
+                self.m.opts_mut().set(&name, &value);
             }
         }
         Ok(vars)
     }
 
-    fn process_open(&mut self, o: &Syntax) -> R<()> {
+    pub(super) fn process_open(&mut self, o: &Syntax) -> R<()> {
         let k = o.kind();
         if k == self.k.open_simple {
             for id in o.arg(0).args() {
                 let n = id.ident_name().unwrap_or(Name::ANON);
-                for ns in self.resolve_namespace(n) {
+                for ns in self.resolve_namespace(n)? {
                     self.scope.opens.push(OpenDecl::Simple(ns, Vec::new()));
                     self.scope.active.push(ns);
                 }
@@ -109,13 +105,13 @@ impl<C: Core> Elab<C> {
         } else if k == self.k.open_scoped {
             for id in o.arg(1).args() {
                 let n = id.ident_name().unwrap_or(Name::ANON);
-                for ns in self.resolve_namespace(n) {
+                for ns in self.resolve_namespace(n)? {
                     self.scope.active.push(ns);
                 }
             }
         } else if k == self.k.open_only {
             let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
-            let ns = self.resolve_namespace(n)[0];
+            let ns = self.resolve_namespace(n)?[0];
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
                     let full = self.m.st().names.append(ns, x);
@@ -124,13 +120,13 @@ impl<C: Core> Elab<C> {
             }
         } else if k == self.k.open_hiding {
             let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
-            let ns = self.resolve_namespace(n)[0];
+            let ns = self.resolve_namespace(n)?[0];
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
             self.scope.opens.push(OpenDecl::Simple(ns, hidden));
             self.scope.active.push(ns);
         } else if k == self.k.open_renaming {
             let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
-            let ns = self.resolve_namespace(n)[0];
+            let ns = self.resolve_namespace(n)?[0];
             for item in o.arg(2).args() {
                 if item.kind() == self.k.open_renaming_item {
                     let from = item.arg(0).ident_name().unwrap_or(Name::ANON);
@@ -306,21 +302,26 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, vars: &[Var]) -> R<Elaborated> {
-        // Section variables.
-        let mut var_fvars: Vec<Expr> = Vec::new();
-        for v in vars {
-            let t = self.elab_type(&v.ty)?;
-            self.synthesize(Postpone::Yes)?;
-            let x = self.m.push_local(v.name, t, None, v.bi, false);
-            var_fvars.push(x);
-        }
-        self.synthesize(Postpone::No)?;
+        // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
+        let (var_fvars, var_autos) = self.with_auto_bound(|me| {
+            let mut xs = Vec::new();
+            for v in vars {
+                let t = me.elab_type(&v.ty)?;
+                me.synthesize(Postpone::Yes)?;
+                xs.push(me.m.push_local(v.name, t, None, v.bi, false));
+            }
+            me.synthesize(Postpone::No)?;
+            Ok(xs)
+        })?;
+        let var_fvars = self.add_auto_bound(var_autos, var_fvars)?;
+        let var_names: Vec<Name> = var_fvars.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
+        let n_autos = var_fvars.len() - vars.len();
         // `omit [T]`, resolved against the variables as Lean's `elabOmit` does.
         let mut omitted: Vec<u32> = Vec::new();
         for (stx, n) in self.scope.omit_types.clone() {
             let t = self.elab_type(&stx)?;
             self.synthesize(Postpone::No)?;
-            for &x in &var_fvars[..n] {
+            for &x in &var_fvars[..n_autos + n] {
                 let xt = self.m.fdecl(self.m.fvar_id(x)).ty;
                 let s = self.m.save();
                 let same = self.m.is_def_eq(t, xt)?;
@@ -330,9 +331,8 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        // Header.
+        // Header (Lean's `elabHeaders`).
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
-        let bfvars = self.elab_binders(&binders)?;
         let ty_spec = sig.arg(1);
         let ty_stx = if ty_spec.kind() == self.k.type_spec {
             Some(ty_spec.arg(1))
@@ -341,11 +341,16 @@ impl<C: Core> Elab<C> {
         } else {
             None
         };
-        let ty = match &ty_stx {
-            Some(t) => self.elab_type(t)?,
-            None => self.m.new_type_mvar(),
-        };
-        self.synthesize(Postpone::No)?;
+        let ((bfvars, ty), autos) = self.with_auto_bound(|me| {
+            let bfvars = me.elab_binders(&binders)?;
+            let ty = match &ty_stx {
+                Some(t) => me.elab_type(t)?,
+                None => me.m.new_type_mvar(),
+            };
+            me.synthesize(Postpone::No)?;
+            Ok((bfvars, ty))
+        })?;
+        let bfvars = self.add_auto_bound(autos, bfvars)?;
         let ty = self.m.instantiate_mvars(ty);
         let mut header = self.m.mk_forall(&bfvars, ty)?;
         let is_prop = {
@@ -361,7 +366,7 @@ impl<C: Core> Elab<C> {
         let user_univs = self.level_names.clone();
         // Section variables of the declaration.
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
-        let used_for_thm = if kind == DeclKind::Theorem { Some(self.header_sec_vars(&var_ids, header, vars, &omitted)?) } else { None };
+        let used_for_thm = if kind == DeclKind::Theorem { Some(self.header_sec_vars(&var_ids, header, &var_names, &omitted)?) } else { None };
         // Body.
         let saved = self.m.lctx();
         if let Some(used) = &used_for_thm {
@@ -402,18 +407,105 @@ impl<C: Core> Elab<C> {
         Ok(Elaborated { lparams, ty: fty, value: fval, kind })
     }
 
+    /// Lean's `withAutoBoundImplicit`: run `k`; when it meets an unbound name that may be bound
+    /// implicitly, restore the state, add the name as an implicit local of a fresh type, and run `k`
+    /// again. Returns `k`'s result with the locals bound, oldest first.
+    fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
+        if !self.m.opts().auto_implicit {
+            return Ok((k(self)?, Vec::new()));
+        }
+        let outer = self.auto_bound.replace(Vec::new());
+        let r = loop {
+            let s = self.save_elab();
+            let lctx = self.m.lctx();
+            match k(self) {
+                Err(Ex::AutoBound(n)) => {
+                    self.restore_elab(&s);
+                    self.m.set_lctx(lctx);
+                    let t = self.m.new_type_mvar();
+                    let x = self.m.push_local(n, t, None, BI::Implicit, false);
+                    self.auto_bound.as_mut().unwrap().push(x);
+                }
+                r => break r,
+            }
+        };
+        let autos = std::mem::replace(&mut self.auto_bound, outer).unwrap();
+        Ok((r?, autos))
+    }
+
+    /// Lean's `addAutoBoundImplicits` and `mkForallFVars'`: `autos ++ xs`, each auto-bound local
+    /// preceded by the unassigned metavariables of its type (`collectUnassignedMVars`), which
+    /// become implicit locals.
+    fn add_auto_bound(&mut self, autos: Vec<Expr>, xs: Vec<Expr>) -> R<Vec<Expr>> {
+        let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
+        let mut r = Vec::new();
+        for a in autos {
+            let t = self.m.fdecl(self.m.fvar_id(a)).ty;
+            self.bind_unassigned_mvars(t, &mut r);
+            let t = self.m.instantiate_mvars(t);
+            if self.fvars_of(t).iter().any(|f| ids.contains(f)) {
+                return err(format!("invalid auto implicit argument {}, it depends on an explicitly provided argument", self.show(a)));
+            }
+            r.push(a);
+        }
+        r.extend(xs);
+        Ok(r)
+    }
+
+    /// Bind each unassigned metavariable of `t`, after those of its type, to a new implicit local.
+    fn bind_unassigned_mvars(&mut self, t: Expr, out: &mut Vec<Expr>) {
+        for m in self.m.collect_mvars(t) {
+            if self.m.is_assigned(m) {
+                continue;
+            }
+            let mt = self.m.mdecl(m).ty;
+            self.bind_unassigned_mvars(mt, out);
+            let mt = self.m.instantiate_mvars(mt);
+            let n = self.m.fresh_name("x._@._hyg");
+            let x = self.m.push_local(n, mt, None, BI::Implicit, false);
+            self.m.assign(m, x);
+            out.push(x);
+        }
+    }
+
+    /// Lean's `checkValidAutoBoundImplicitName` with `autoImplicit` on.
+    pub fn auto_bound_name_ok(&self, n: Name) -> bool {
+        let names = &self.m.st_ref().names;
+        if !names.prefix(n).is_anon() {
+            return false;
+        }
+        match names.last_str(n) {
+            Some(s) => !s.is_empty() && (self.m.opts().relaxed_auto_implicit || auto_bound_suffix_ok(s)),
+            None => false,
+        }
+    }
+
+    /// Lean's `isValidAutoBoundLevelName`.
+    pub fn auto_bound_level_ok(&self, n: Name) -> bool {
+        let names = &self.m.st_ref().names;
+        if !names.prefix(n).is_anon() {
+            return false;
+        }
+        match names.last_str(n) {
+            Some(s) => {
+                !s.is_empty() && (self.m.opts().relaxed_auto_implicit || (s.starts_with(|c: char| c.is_ascii_lowercase()) && auto_bound_suffix_ok(s)))
+            }
+            None => false,
+        }
+    }
+
     /// Lean's `withHeaderSecVars`: variables used in the header, included,
     /// their dependencies, and instance variables whose types they cover.
-    fn header_sec_vars(&mut self, var_ids: &[u32], header: Expr, vars: &[Var], omitted: &[u32]) -> R<Vec<u32>> {
+    fn header_sec_vars(&mut self, var_ids: &[u32], header: Expr, var_names: &[Name], omitted: &[u32]) -> R<Vec<u32>> {
         let mut used = self.fvars_of(header);
         for (i, &x) in var_ids.iter().enumerate() {
-            if self.scope.includes.contains(&vars[i].name) && !used.contains(&x) {
+            if self.scope.includes.contains(&var_names[i]) && !used.contains(&x) {
                 used.push(x);
             }
         }
         self.add_dependencies(&mut used);
         for (i, &x) in var_ids.iter().enumerate() {
-            if self.scope.omits.contains(&vars[i].name) || omitted.contains(&x) {
+            if self.scope.omits.contains(&var_names[i]) || omitted.contains(&x) {
                 continue;
             }
             if self.m.fdecl(x).bi == BI::Inst && !used.contains(&x) {
@@ -567,4 +659,11 @@ impl<C: Core> Elab<C> {
             _ => {}
         }
     }
+}
+
+/// Lean's `isValidAutoBoundSuffix`: after the first character, digits, subscripts, `_` and `'` only.
+fn auto_bound_suffix_ok(s: &str) -> bool {
+    s.chars().skip(1).all(|c| {
+        c.is_ascii_digit() || ('₀'..='₉').contains(&c) || (('ₐ'..='ₜ').contains(&c) && c != 'ₔ') || ('ᵢ'..='ᵪ').contains(&c) || c == '_' || c == '\''
+    })
 }

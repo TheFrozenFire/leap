@@ -7,9 +7,6 @@ use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 pub const MAX_RESULT_SIZE: u32 = 128;
-/// Nested `synthPending` levels allowed: Mathlib builds with `maxSynthPendingDepth := 3`, and Lean
-/// refuses when the depth exceeds it.
-pub const MAX_PENDING_DEPTH: u32 = 4;
 const MAX_STEPS: u32 = 200_000;
 
 #[derive(Clone)]
@@ -1033,7 +1030,7 @@ impl Meta {
         if self.is_class(ty).is_none() {
             return Ok(false);
         }
-        if self.synth.pending_depth >= MAX_PENDING_DEPTH {
+        if self.synth.pending_depth > self.opts.max_synth_pending_depth {
             return Ok(false);
         }
         self.synth.pending_depth += 1;

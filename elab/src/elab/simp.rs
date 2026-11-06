@@ -348,7 +348,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `OfNat.ofNat Nat n (instOfNatNat n)`.
-    fn mk_nat_lit_expr(&mut self, n: u64) -> Expr {
+    pub(super) fn mk_nat_lit_expr(&mut self, n: u64) -> Expr {
         let lit = self.m.st().nat_lit(n);
         let nat = self.m.n("Nat");
         let nat = self.m.st().cnst(nat, &[]);

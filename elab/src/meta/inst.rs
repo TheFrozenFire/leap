@@ -383,8 +383,9 @@ impl Meta {
             let dt = self.elim(&to_revert, dt, &mut fresh)?;
             let dt = self.st.abstract_fvars(dt, &to_revert[..i]);
             match d.val {
+                // A `let` variable enters the type only when the type uses it (`usedLetOnly`).
                 Some(v) if !d.nondep => {
-                    if self.st.has_loose_bvar(t, 0) || new_kind == MKind::SyntheticOpaque {
+                    if self.st.has_loose_bvar(t, 0) {
                         let vv = self.elim(&to_revert, v, &mut fresh)?;
                         let vv = self.st.abstract_fvars(vv, &to_revert[..i]);
                         let l = self.st.mk(E::Let(d.name, dt, vv, t, false));
@@ -394,6 +395,8 @@ impl Meta {
                         } else {
                             l
                         };
+                    } else if new_kind == MKind::SyntheticOpaque {
+                        t = self.st.pi(d.name, BI::Default, dt, t);
                     } else {
                         t = self.st.lower_loose(t, 1, 1);
                     }
