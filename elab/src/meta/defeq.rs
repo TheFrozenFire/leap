@@ -437,6 +437,16 @@ impl Meta {
             Ok(false)
         }
     }
+    /// `fullApproxDefEq`: `isDefEq` with first-order, context and quasi-pattern approximations.
+    pub fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
+        let old = self.cfg;
+        self.cfg.fo_approx = true;
+        self.cfg.ctx_approx = true;
+        self.cfg.quasi_pattern_approx = true;
+        let r = self.is_def_eq(t, s);
+        self.cfg = old;
+        r
+    }
     fn respect_transparency_at_types(&self) -> bool {
         self.opts.respect_transparency && self.opts.respect_transparency_types
     }
