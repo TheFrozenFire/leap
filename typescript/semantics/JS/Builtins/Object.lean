@@ -380,6 +380,7 @@ def statics : List (String × Nat × (CallFn → Value → List Value → M Valu
    ("seal", 1, setIntegrityLevel false), ("isSealed", 1, testIntegrityLevel false),
    ("hasOwn", 2, hasOwn), ("setPrototypeOf", 2, setPrototypeOf)]
 
+/-- Object built-ins (§20.1) and %ThrowTypeError% (§10.2.4.1), whose [[Call]] throws a TypeError. -/
 def builtins : List Builtin :=
   [{ name := "Object", call := constructor,
      construct := some fun call args newTarget => do

@@ -88,7 +88,8 @@ def markRealmUnmodelled : M Unit := do
       markUnmodelled l keys
 
 /-- Creates the intrinsics and the global environment (InitializeHostDefinedRealm, §9.6). The
-global environment is declarative: global bindings are not properties of a global object. -/
+global environment is declarative: global bindings are not properties of a global object.
+%ThrowTypeError% is non-extensible with the restricted `length` and `name` attributes of §10.2.4.1. -/
 def setupRealm : M Unit := do
   let objectPrototype ← allocObj { kind := .ordinary, proto := none }
   let functionPrototype ← allocObj { kind := .builtin "Function.prototype", proto := some objectPrototype }
