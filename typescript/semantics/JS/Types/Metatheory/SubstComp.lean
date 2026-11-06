@@ -219,3 +219,202 @@ theorem ArgsHaveTypes.of_paramsSub {W : StoreTy} :
 termination_by args ps _ ps' _ => args.length + ps.length + ps'.length
 
 end JS.Types
+
+namespace JS.Types
+
+@[simp] theorem Ty.binders_union (ms : List Ty) : (Ty.union ms).binders = ms.flatMap (·.binders) := by
+  rw [Ty.binders]; simp
+
+@[simp] theorem Ty.binders_array (t : Ty) (ro : Bool) : (Ty.array t ro).binders = t.binders := by
+  rw [Ty.binders]
+
+@[simp] theorem Ty.binders_tuple (ts : List Ty) (ro : Bool) :
+    (Ty.tuple ts ro).binders = ts.flatMap (·.binders) := by
+  rw [Ty.binders]; simp
+
+@[simp] theorem Ty.binders_object (fs : List Field) :
+    (Ty.object fs).binders = fs.flatMap (·.2.2.binders) := by
+  rw [Ty.binders]; simp only [List.flatMap]; congr 1; exact List.attach_map_eq fs (fun f => f.2.2.binders)
+
+@[simp] theorem Ty.binders_fn (tps : List String) (r : Ty) (ps : List Ty) (rest : Option Ty) (res : Ty) :
+    (Ty.fn tps r ps rest res).binders =
+      tps ++ r.binders ++ res.binders ++ ps.flatMap (·.binders) ++ ((rest.map (·.binders)).getD []) := by
+  rw [Ty.binders]
+  cases rest <;> simp
+
+theorem lookup_map_snd {Z : List (String × Ty)} {f : Ty → Ty} {a : String} :
+    (Z.map fun p => (p.1, f p.2)).lookup a = (Z.lookup a).map f := by
+  induction Z with
+  | nil => rfl
+  | cons p Z ih =>
+    rcases p with ⟨b, u⟩
+    simp only [List.map_cons, List.lookup_cons]
+    split <;> simp_all
+
+theorem under_map_snd (Z : List (String × Ty)) (f : Ty → Ty) (tps : List String) :
+    Ty.under (Z.map fun p => (p.1, f p.2)) tps = (Ty.under Z tps).map fun p => (p.1, f p.2) := by
+  simp [Ty.under, List.filter_map, Function.comp_def]
+
+/-- Substituting type arguments and then closed types is one substitution, when no binder inside
+the type captures a type variable of the arguments. -/
+theorem Ty.subst_subst_args {σ : List (String × Ty)} (hσ : Closed σ) :
+    ∀ (Z : List (String × Ty)) (t : Ty), (∀ p ∈ Z, ∀ a ∈ p.2.freeVars, a ∉ t.binders) →
+      (t.subst Z).subst σ = t.subst ((Z.map fun p => (p.1, p.2.subst σ)) ++ σ)
+  | Z, .var a, _ => by
+    simp only [Ty.subst_var, List.lookup_append, lookup_map_snd]
+    cases Z.lookup a <;> simp
+  | Z, .union ms, h => by
+    simp only [Ty.subst_union, List.map_map, Ty.union.injEq]
+    exact List.map_congr_left fun m hm => Ty.subst_subst_args hσ Z m fun p hp a ha hb =>
+      h p hp a ha (by simp only [Ty.binders_union, List.mem_flatMap]; exact ⟨m, hm, hb⟩)
+  | Z, .array e ro, h => by
+    simp only [Ty.subst_array, Ty.subst_subst_args hσ Z e fun p hp a ha hb => h p hp a ha (by simpa using hb)]
+  | Z, .tuple ts ro, h => by
+    simp only [Ty.subst_tuple, List.map_map, Ty.tuple.injEq, and_true]
+    exact List.map_congr_left fun m hm => Ty.subst_subst_args hσ Z m fun p hp a ha hb =>
+      h p hp a ha (by simp only [Ty.binders_tuple, List.mem_flatMap]; exact ⟨m, hm, hb⟩)
+  | Z, .object fs, h => by
+    simp only [Ty.subst_object, List.map_map, Ty.object.injEq]
+    apply List.map_congr_left
+    rintro ⟨n, m, u⟩ hf
+    simp only [Function.comp_apply, Prod.mk.injEq, true_and]
+    exact Ty.subst_subst_args hσ Z u fun p hp a ha hb =>
+      h p hp a ha (by simp only [Ty.binders_object, List.mem_flatMap]; exact ⟨(n, m, u), hf, hb⟩)
+  | Z, .fn tps r ps rest res, h => by
+    have hσ' := hσ.under tps
+    have hZ : ∀ p ∈ Ty.under Z tps, p.2.subst (Ty.under σ tps) = p.2.subst σ := by
+      intro p hp
+      apply Ty.subst_congr
+      intro a ha
+      rw [Ty.lookup_under]
+      have : a ∉ tps := fun hat =>
+        h p (List.mem_filter.mp hp).1 a ha (by rw [Ty.binders_fn]; simp [hat])
+      simp [this]
+    have hmap : (Ty.under Z tps).map (fun p => (p.1, p.2.subst (Ty.under σ tps))) =
+        (Ty.under Z tps).map (fun p => (p.1, p.2.subst σ)) :=
+      List.map_congr_left fun p hp => by rw [hZ p hp]
+    have conv : ∀ x : Ty, (x.subst (Ty.under Z tps)).subst (Ty.under σ tps) =
+        x.subst ((Ty.under Z tps).map (fun p => (p.1, p.2.subst (Ty.under σ tps))) ++ Ty.under σ tps) →
+        (x.subst (Ty.under Z tps)).subst (Ty.under σ tps) =
+          x.subst (Ty.under ((Z.map fun p => (p.1, p.2.subst σ)) ++ σ) tps) := by
+      intro x e
+      rw [e, hmap, Ty.under_append, under_map_snd]
+    have hyg : ∀ x : Ty, (∀ b, b ∈ x.binders → b ∈ (Ty.fn tps r ps rest res).binders) →
+        ∀ p ∈ Ty.under Z tps, ∀ a ∈ p.2.freeVars, a ∉ x.binders :=
+      fun x hx p hp a ha hb => h p (List.mem_filter.mp hp).1 a ha (hx a hb)
+    simp only [Ty.subst_fn, Ty.fn.injEq, true_and, List.map_map, Option.map_map]
+    refine ⟨conv r (Ty.subst_subst_args hσ' _ r (hyg r fun b hb => by simp [hb])),
+      List.map_congr_left fun p hp => conv p (Ty.subst_subst_args hσ' _ p (hyg p fun b hb => by
+        rw [Ty.binders_fn]; simp only [List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨p, hp, hb⟩))),
+      ?_, conv res (Ty.subst_subst_args hσ' _ res (hyg res fun b hb => by simp [hb]))⟩
+    cases rest with
+    | none => rfl
+    | some u =>
+      simp only [Option.map_some, Function.comp_apply, Option.some.injEq]
+      exact conv u (Ty.subst_subst_args hσ' _ u (hyg u fun b hb => by simp [hb]))
+  | Z, .never, _ | Z, .unknown, _ | Z, .undefined, _ | Z, .null, _ | Z, .boolean, _ | Z, .number, _
+  | Z, .nat, _ | Z, .string, _ | Z, .lit _, _ => by simp
+termination_by _ t => sizeOf t
+decreasing_by all_goals
+  simp_wf
+  first
+  | omega
+  | (have := List.sizeOf_lt_of_mem hm; omega)
+  | (have := List.sizeOf_lt_of_mem hp; omega)
+  | (have := sizeOf_lt_of_mem_triple hf; omega)
+  | (subst_vars; simp; omega)
+
+end JS.Types
+
+namespace JS.Types
+
+theorem lookup_isSome_of_mem' {β : Type} : ∀ {l : List (String × β)} {x : String},
+    x ∈ l.map (·.1) → (l.lookup x).isSome = true
+  | [], _, h => by simp at h
+  | (y, b) :: l, x, h => by
+    simp only [List.lookup_cons]
+    split
+    · rfl
+    · rename_i hne
+      simp only [List.map_cons, List.mem_cons] at h
+      rcases h with rfl | h
+      · simp at hne
+      · exact lookup_isSome_of_mem' h
+
+/-- The free variables after substituting closed types are free before and not substituted. -/
+theorem Ty.freeVars_subst {σ : List (String × Ty)} (hσ : Closed σ) :
+    ∀ (t : Ty), ∀ a ∈ (t.subst σ).freeVars, a ∈ t.freeVars ∧ σ.lookup a = none
+  | .var b, a, ha => by
+    simp only [Ty.subst_var] at ha
+    cases hb : σ.lookup b with
+    | none => rw [hb] at ha; simp at ha; subst ha; simp [hb]
+    | some u => rw [hb] at ha; simp only [Option.getD_some] at ha; rw [hσ (b, u) (lookup_mem hb)] at ha; cases ha
+  | .union ms, a, ha => by
+    simp only [Ty.subst_union, Ty.freeVars_union, List.flatMap_map, List.mem_flatMap] at ha ⊢
+    obtain ⟨m, hm, ha⟩ := ha
+    obtain ⟨h1, h2⟩ := Ty.freeVars_subst hσ m a ha
+    exact ⟨⟨m, hm, h1⟩, h2⟩
+  | .array e ro, a, ha => by
+    simp only [Ty.subst_array, Ty.freeVars_array] at ha ⊢
+    exact Ty.freeVars_subst hσ e a ha
+  | .tuple ts ro, a, ha => by
+    simp only [Ty.subst_tuple, Ty.freeVars_tuple, List.flatMap_map, List.mem_flatMap] at ha ⊢
+    obtain ⟨m, hm, ha⟩ := ha
+    obtain ⟨h1, h2⟩ := Ty.freeVars_subst hσ m a ha
+    exact ⟨⟨m, hm, h1⟩, h2⟩
+  | .object fs, a, ha => by
+    simp only [Ty.subst_object, Ty.freeVars_object, List.flatMap_map, List.mem_flatMap] at ha ⊢
+    obtain ⟨⟨n, m, u⟩, hf, ha⟩ := ha
+    obtain ⟨h1, h2⟩ := Ty.freeVars_subst hσ u a ha
+    exact ⟨⟨(n, m, u), hf, h1⟩, h2⟩
+  | .fn tps r ps rest res, a, ha => by
+    have hσ' := hσ.under tps
+    simp only [Ty.subst_fn, Ty.freeVars_fn, List.mem_filter, List.mem_append, List.flatMap_map,
+      List.mem_flatMap] at ha ⊢
+    obtain ⟨ha, hnt⟩ := ha
+    have hnt' : a ∉ tps := by simpa using hnt
+    have fix : (Ty.under σ tps).lookup a = none → σ.lookup a = none := by
+      rw [Ty.lookup_under]; simp [hnt']
+    refine ⟨⟨?_, hnt⟩, ?_⟩
+    · rcases ha with ((h | h) | ⟨p, hp, h⟩) | h
+      · exact .inl (.inl (.inl (Ty.freeVars_subst hσ' r a h).1))
+      · exact .inl (.inl (.inr (Ty.freeVars_subst hσ' res a h).1))
+      · exact .inl (.inr ⟨p, hp, (Ty.freeVars_subst hσ' p a h).1⟩)
+      · cases rest with
+        | none => simp at h
+        | some u =>
+          simp only [Option.map_some, Option.getD_some] at h ⊢
+          exact .inr (Ty.freeVars_subst hσ' u a h).1
+    · rcases ha with ((h | h) | ⟨p, hp, h⟩) | h
+      · exact fix (Ty.freeVars_subst hσ' r a h).2
+      · exact fix (Ty.freeVars_subst hσ' res a h).2
+      · exact fix (Ty.freeVars_subst hσ' p a h).2
+      · cases rest with
+        | none => simp at h
+        | some u =>
+          simp only [Option.map_some, Option.getD_some] at h
+          exact fix (Ty.freeVars_subst hσ' u a h).2
+  | .never, _, ha | .unknown, _, ha | .undefined, _, ha | .null, _, ha | .boolean, _, ha
+  | .number, _, ha | .nat, _, ha | .string, _, ha | .lit _, _, ha => by simp [Ty.freeVars] at ha
+termination_by t => sizeOf t
+decreasing_by all_goals
+  simp_wf
+  first
+  | omega
+  | (have := List.sizeOf_lt_of_mem hm; omega)
+  | (have := List.sizeOf_lt_of_mem hp; omega)
+  | (have := sizeOf_lt_of_mem_triple hf; omega)
+  | (subst_vars; simp; omega)
+
+/-- A type mentioning only substituted type parameters becomes closed under closed types. -/
+theorem Ty.subst_closed_of_wf {σ : List (String × Ty)} {Γ : Ctx} (hσ : Closed σ)
+    (hk : σ.map (·.1) = Γ.tvars) {t : Ty} (ht : Γ.wf t = true) : (t.subst σ).freeVars = [] := by
+  apply List.eq_nil_iff_forall_not_mem.mpr
+  intro a ha
+  obtain ⟨h1, h2⟩ := Ty.freeVars_subst hσ t a ha
+  have : a ∈ Γ.tvars := by simpa using List.all_eq_true.mp ht a h1
+  rw [← hk] at this
+  have := lookup_isSome_of_mem' this
+  rw [h2] at this; cases this
+
+end JS.Types
