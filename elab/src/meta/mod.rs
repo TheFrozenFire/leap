@@ -7,6 +7,7 @@ pub mod infer;
 pub mod inst;
 pub mod kabstract;
 pub mod levels;
+pub mod nbe;
 pub mod synth;
 pub mod whnf;
 pub mod xcache;
@@ -155,7 +156,7 @@ enum Undo {
 
 /// Assignments made since a saved state, to re-establish it later
 /// (instance search jumps between such states).
-const IMV_MEMO_BITS: u32 = 14;
+pub(crate) const IMV_MEMO_BITS: u32 = 14;
 
 #[derive(Clone, Debug, Default)]
 pub struct Snap {

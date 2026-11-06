@@ -9,6 +9,7 @@
 //! metavariable declarations are appended as they appear; assignments, delayed assignments and
 //! kinds are written whenever they change. A query record carries the core's configuration and
 //! inputs and is followed by its result and the state changes it made.
+use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level, Levels};
 use crate::meta::{Ctx, CtxNode, Delayed, Ex, FVarDecl, LMVarDecl, MKind, MVarDecl, Meta, Postponed, R, Transparency};
@@ -807,6 +808,9 @@ pub struct KindStats {
     pub instructions: u64,
     pub result_mismatch: u64,
     pub state_mismatch: u64,
+    /// Of the mismatches, those whose results and assignments are definitionally equal to the logged ones.
+    pub result_defeq: u64,
+    pub state_defeq: u64,
 }
 
 #[derive(Default)]
@@ -814,6 +818,7 @@ pub struct Stats {
     pub kinds: [KindStats; 5],
     pub decls: u64,
     pub first_mismatches: Vec<String>,
+    pub first_defeq: Vec<String>,
     /// With `LEAP_REUSE`: work that recurs across declarations.
     pub reuse: Option<Reuse>,
 }
@@ -994,10 +999,10 @@ impl Reuse {
     }
 }
 
-/// Replay one declaration's log on the reference core `m`, checking each answer and state change
+/// Replay one declaration's log on the core `c`, checking each answer and state change
 /// exactly.
 /// `names` is the number of names `m` had right after loading its environment.
-pub fn replay_file(m: &mut Meta, names: u32, bytes: &[u8], stats: &mut Stats) {
+pub fn replay_file<C: Core + AsMut<Meta>>(c: &mut C, names: u32, bytes: &[u8], stats: &mut Stats) {
     let mut d = Dec { b: bytes, p: 0 };
     assert_eq!(d.b(), T_DECL);
     let index = d.u();
@@ -1007,7 +1012,8 @@ pub fn replay_file(m: &mut Meta, names: u32, bytes: &[u8], stats: &mut Stats) {
     }
     let bases_logged = Bases { name: bs[0], level: bs[1], list: bs[2], expr: bs[3], str_: bs[4], big: bs[5] };
     let (n_fvars, n_ctx) = (d.u() as usize, d.u() as usize);
-    m.reset();
+    c.reset();
+    let m = c.as_mut();
     m.track = true;
     assert_eq!(bases(m, names), bases_logged, "log {index} was written against a different environment");
     assert_eq!((m.fvars.len(), m.ctx_nodes.len()), (n_fvars, n_ctx));
@@ -1027,17 +1033,17 @@ pub fn replay_file(m: &mut Meta, names: u32, bytes: &[u8], stats: &mut Stats) {
                     T_RESULT => res = Some(read_res(&mut d, &ids, q.kind)),
                     T_END => break,
                     _ => {
-                        if let Some(c) = read_rec(t, &mut d, m, &mut ids) {
-                            changes.push(c);
+                        if let Some(ch) = read_rec(t, &mut d, c.as_mut(), &mut ids) {
+                            changes.push(ch);
                         }
                     }
                 }
             }
-            run_query(m, &q, res.unwrap(), changes, &mut lens, stats, index);
+            run_query(c, &q, res.unwrap(), changes, &mut lens, stats, index);
         } else if t == T_HIDDEN {
-            m.hidden = Some(ids.name(d.u32()));
-        } else if let Some(c) = read_rec(t, &mut d, m, &mut ids) {
-            apply(m, c, &mut lens);
+            c.as_mut().hidden = Some(ids.name(d.u32()));
+        } else if let Some(ch) = read_rec(t, &mut d, c.as_mut(), &mut ids) {
+            apply(c.as_mut(), ch, &mut lens);
         }
     }
 }
@@ -1314,7 +1320,8 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
     m.bump_epoch();
 }
 
-fn run_query(m: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &mut (usize, usize, usize, usize), stats: &mut Stats, index: u64) {
+fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: Vec<Change>, lens: &mut (usize, usize, usize, usize), stats: &mut Stats, index: u64) {
+    let m = c.as_mut();
     m.transparency = q.transparency;
     m.cfg = crate::meta::defeq::Cfg::of_bits(q.cfg as u32);
     m.opts.respect_transparency = q.opts & 1 != 0;
@@ -1330,22 +1337,29 @@ fn run_query(m: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
     let saved = m.save();
     let i0 = crate::instr::count();
     let got = match q.kind {
-        Q_DEFEQ => match m.is_def_eq(q.ins[0], q.ins[1]) {
+        Q_DEFEQ => match c.is_def_eq(q.ins[0], q.ins[1]) {
             Ok(b) => Res::Bool(b),
             Err(x) => Res::Err(err_tag(&x)),
         },
-        Q_WHNF => Res::Expr(m.whnf(q.ins[0])),
-        Q_INFER => match m.infer(q.ins[0]) {
+        Q_WHNF => Res::Expr(c.whnf(q.ins[0])),
+        Q_INFER => match c.infer(q.ins[0]) {
             Ok(e) => Res::Expr(e),
             Err(x) => Res::Err(err_tag(&x)),
         },
-        Q_IMV => Res::Expr(m.instantiate_mvars(q.ins[0])),
-        _ => match m.synth_instance(q.ins[0]) {
+        Q_IMV => Res::Expr(c.instantiate_mvars(q.ins[0])),
+        _ => match c.synth_instance(q.ins[0]) {
             Ok(e) => Res::Opt(e),
             Err(x) => Res::Err(err_tag(&x)),
         },
     };
+    let m = c.as_mut();
     let instr = crate::instr::count() - i0;
+    if let Some(t) = std::env::var("LEAP_QSTATS").ok().and_then(|x| x.parse::<u64>().ok())
+        && instr >= t
+    {
+        let ins: Vec<String> = q.ins.iter().map(|&e| crate::pp::pp(m, e, 6)).collect();
+        eprintln!("query decl {index} {} {:.1} M: {}", KIND_NAMES[q.kind as usize], instr as f64 / 1e6, ins.join("  =?=  "));
+    }
     if let Some(r) = &mut stats.reuse {
         r.record(m, q, instr, index);
     }
@@ -1353,9 +1367,18 @@ fn run_query(m: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
     ks.count += 1;
     ks.instructions += instr;
     let mut problems = Vec::new();
+    // Differences to check up to definitional equality once the logged state is restored: (ours with our
+    // assignments instantiated, logged).
+    let mut checks: Vec<(Expr, Expr)> = Vec::new();
+    let mut result_check = false;
     if got != logged {
         ks.result_mismatch += 1;
         problems.push(format!("result {got:?}, logged {logged:?}"));
+        if let (Res::Expr(a), Res::Expr(b)) | (Res::Opt(Some(a)), Res::Opt(Some(b))) = (&got, &logged) {
+            let a = m.instantiate_mvars(*a);
+            checks.push((a, *b));
+            result_check = true;
+        }
     }
     // The core's state changes must be the logged ones.
     let mut logged_m: FxHashMap<u32, Option<Expr>> = FxHashMap::default();
@@ -1373,9 +1396,16 @@ fn run_query(m: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
             _ => {}
         }
     }
+    let mut state_checks = 0;
     for (&i, &v) in &logged_m {
-        if m.massign.get(i as usize).copied().flatten() != v {
-            problems.push(format!("?m{i} assigned {:?}, logged {v:?}", m.massign.get(i as usize).copied().flatten()));
+        let ours = m.massign.get(i as usize).copied().flatten();
+        if ours != v {
+            problems.push(format!("?m{i} assigned {ours:?}, logged {v:?}"));
+            if let (Some(a), Some(b)) = (ours, v) {
+                let a = m.instantiate_mvars(a);
+                checks.push((a, b));
+                state_checks += 1;
+            }
         }
     }
     for (&i, &v) in &logged_l {
@@ -1397,16 +1427,31 @@ fn run_query(m: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
         }
     }
     let _ = logged_mvars;
+    let state_problems = problems.len() - (got != logged) as usize;
+    for c in changes {
+        apply(m, c, lens);
+    }
+    // Up to definitional equality, in the logged state, by the reference.
+    let ok: Vec<bool> = checks.iter().map(|&(a, b)| defeq_in_logged_state(m, a, b, lens.2)).collect();
+    let result_ok = result_check && ok[0];
+    let state_ok = ok[result_check as usize..].iter().all(|&x| x) && state_problems == state_checks;
+    let ks = &mut stats.kinds[q.kind as usize];
+    if got != logged && result_ok {
+        ks.result_defeq += 1;
+    }
     if !problems.is_empty() {
         if got == logged {
             ks.state_mismatch += 1;
+            if state_ok {
+                ks.state_defeq += 1;
+            }
         }
-        if stats.first_mismatches.len() < 20 {
-            stats.first_mismatches.push(format!("decl {index} {}: {}", KIND_NAMES[q.kind as usize], problems.join("; ")));
+        let line = format!("decl {index} {}: {}", KIND_NAMES[q.kind as usize], problems.join("; "));
+        let defeq = (got == logged || result_ok) && state_ok;
+        let list = if defeq { &mut stats.first_defeq } else { &mut stats.first_mismatches };
+        if list.len() < 20 {
+            list.push(line);
         }
-    }
-    for c in changes {
-        apply(m, c, lens);
     }
     m.fvars.truncate(lens.0);
     m.ctx_nodes.truncate(lens.1);
@@ -1420,6 +1465,25 @@ fn run_query(m: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
     m.dirty_l.clear();
 }
 
+/// Whether the reference core finds `a` (with metavariables below `nmvars`) and `b` definitionally equal
+/// in the current state, without assigning anything.
+fn defeq_in_logged_state(m: &mut Meta, a: Expr, b: Expr, nmvars: usize) -> bool {
+    if m.collect_mvars(a).iter().any(|&i| i as usize >= nmvars) {
+        return false;
+    }
+    let saved = m.save();
+    let b = m.instantiate_mvars(b);
+    let r = m.new_depth(|m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(a, b)));
+    m.restore(saved);
+    matches!(r, Ok(true))
+}
+
+impl AsMut<Meta> for Meta {
+    fn as_mut(&mut self) -> &mut Meta {
+        self
+    }
+}
+
 fn err_tag(x: &Ex) -> u8 {
     match x {
         Ex::Error(_) => 1,
@@ -1431,17 +1495,37 @@ fn err_tag(x: &Ex) -> u8 {
 
 pub fn print_stats(s: &Stats) {
     eprintln!("{} declarations", s.decls);
-    eprintln!("{:<18} {:>9} {:>10} {:>10} {:>9} {:>9}", "query", "count", "instr (M)", "instr/q", "result≠", "state≠");
+    eprintln!("{:<18} {:>9} {:>10} {:>10} {:>9} {:>9} {:>9} {:>9}", "query", "count", "instr (M)", "instr/q", "result≠", "≡ defeq", "state≠", "≡ defeq");
     let mut tot = KindStats::default();
+    let row = |name: &str, ks: &KindStats| {
+        eprintln!(
+            "{:<18} {:>9} {:>10.1} {:>10.0} {:>9} {:>9} {:>9} {:>9}",
+            name,
+            ks.count,
+            ks.instructions as f64 / 1e6,
+            ks.instructions as f64 / ks.count.max(1) as f64,
+            ks.result_mismatch,
+            ks.result_defeq,
+            ks.state_mismatch,
+            ks.state_defeq
+        )
+    };
     for (k, ks) in s.kinds.iter().enumerate() {
-        eprintln!("{:<18} {:>9} {:>10.1} {:>10.0} {:>9} {:>9}", KIND_NAMES[k], ks.count, ks.instructions as f64 / 1e6, ks.instructions as f64 / ks.count.max(1) as f64, ks.result_mismatch, ks.state_mismatch);
+        row(KIND_NAMES[k], ks);
         tot.count += ks.count;
         tot.instructions += ks.instructions;
         tot.result_mismatch += ks.result_mismatch;
         tot.state_mismatch += ks.state_mismatch;
+        tot.result_defeq += ks.result_defeq;
+        tot.state_defeq += ks.state_defeq;
     }
-    eprintln!("{:<18} {:>9} {:>10.1} {:>10.0} {:>9} {:>9}", "all", tot.count, tot.instructions as f64 / 1e6, tot.instructions as f64 / tot.count.max(1) as f64, tot.result_mismatch, tot.state_mismatch);
+    row("all", &tot);
+    eprintln!("mismatches:");
     for m in &s.first_mismatches {
+        eprintln!("  {m}");
+    }
+    eprintln!("mismatches up to definitional equality:");
+    for m in &s.first_defeq {
         eprintln!("  {m}");
     }
 }

@@ -41,75 +41,21 @@ fn main() {
             }
         }
         Some("run") => {
+            // run ENV META CORPUS OUT [--only RANGES] [--qlog DIR] [--core nbe] [-Dname=value] [-v]
             let m = load(&args[2], &args[3]);
-            let mut e = elab::Elab::new(m);
-            let mut only = None;
-            let mut verbose = false;
-            let mut i = 6;
-            while i < args.len() {
-                match args[i].as_str() {
-                    "--only" => {
-                        only = Some(parse_ranges(&args[i + 1]));
-                        i += 1;
-                    }
-                    "--qlog" => {
-                        e.m.qlog = Some(Box::new(qlog::QLog::new(&args[i + 1], &e.m)));
-                        i += 1;
-                    }
-                    "-v" => verbose = true,
-                    a if a.starts_with("-D") => {
-                        let (k, v) = a[2..].split_once('=').expect("-Dname=value");
-                        e.m.project_opts.set(k, v);
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-            run::run(&mut e, &args[4], &args[5], &run::Options { only, verbose });
-            eprintln!("instance answers from earlier declarations: {} reused, {} not read for the hidden target, {} stored", e.m.xcache.hits, e.m.xcache.refused, e.m.xcache.stores);
-            if let Some(q) = &e.m.qlog {
-                eprintln!("query log: {} queries, {:.1} MB", q.queries, q.bytes as f64 / 1e6);
+            if core_arg(&args) {
+                run(elab::Elab::new(meta::nbe::Nbe::new(m)), &args);
+            } else {
+                run(elab::Elab::new(m), &args);
             }
         }
         Some("replay") => {
-            // replay ENV META LOGDIR [--only RANGES]: run the reference core over a query log.
+            // replay ENV META LOGDIR [--only RANGES] [--core nbe] [--repeat N] [-v]: run a core over a query log.
             let m = load(&args[2], &args[3]);
-            let mut e = elab::Elab::new(m);
-            let names = e.m.data_names;
-            let only = args.iter().position(|a| a == "--only").map(|i| parse_ranges(&args[i + 1]));
-            let mut files: Vec<_> = std::fs::read_dir(&args[4]).expect("log dir").map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "qlog")).collect();
-            files.sort();
-            let mut stats = qlog::Stats::default();
-            if std::env::var_os("LEAP_REUSE").is_some() {
-                let mut r = qlog::Reuse::default();
-                // LEAP_REUSE=CORPUS counts only reuse within a module of the corpus.
-                if let Some(path) = std::env::var_os("LEAP_REUSE").filter(|p| !p.is_empty()) {
-                    use std::hash::{Hash, Hasher};
-                    let text = std::fs::read_to_string(path).expect("corpus");
-                    r.modules = Some(
-                        text.lines()
-                            .map(|l| {
-                                let v: serde_json::Value = serde_json::from_str(l).unwrap_or_default();
-                                let mut h = std::collections::hash_map::DefaultHasher::new();
-                                v["module"].as_str().unwrap_or("").hash(&mut h);
-                                h.finish()
-                            })
-                            .collect(),
-                    );
-                }
-                stats.reuse = Some(r);
-            }
-            for f in files {
-                let idx: usize = f.file_stem().unwrap().to_str().unwrap().parse().unwrap();
-                if only.as_ref().is_some_and(|o| !o.contains(&idx)) {
-                    continue;
-                }
-                let bytes = std::fs::read(&f).unwrap();
-                qlog::replay_file(&mut e.m, names, &bytes, &mut stats);
-            }
-            qlog::print_stats(&stats);
-            if let Some(r) = &stats.reuse {
-                r.print();
+            if core_arg(&args) {
+                replay(elab::Elab::new(meta::nbe::Nbe::new(m)), &args);
+            } else {
+                replay(elab::Elab::new(m), &args);
             }
         }
         Some("type") => {
@@ -138,6 +84,94 @@ fn main() {
             eprintln!("usage: leap-elab build-env EXPORT DIR");
             std::process::exit(2);
         }
+    }
+}
+
+/// Whether `--core nbe` selects the value core (the reference core is the default).
+fn core_arg(args: &[String]) -> bool {
+    match args.iter().position(|a| a == "--core").map(|i| args[i + 1].as_str()) {
+        None | Some("ref") => false,
+        Some("nbe") => true,
+        Some(c) => panic!("unknown core {c}"),
+    }
+}
+
+fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String]) {
+    let mut only = None;
+    let mut verbose = false;
+    let mut i = 6;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--only" => {
+                only = Some(parse_ranges(&args[i + 1]));
+                i += 1;
+            }
+            "--qlog" => {
+                let m = e.m.as_mut();
+                m.qlog = Some(Box::new(qlog::QLog::new(&args[i + 1], m)));
+                i += 1;
+            }
+            "-v" => verbose = true,
+            a if a.starts_with("-D") => {
+                let (k, v) = a[2..].split_once('=').expect("-Dname=value");
+                e.m.as_mut().project_opts.set(k, v);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    run::run(&mut e, &args[4], &args[5], &run::Options { only, verbose });
+    let x = &e.m.as_mut().xcache;
+    eprintln!("instance answers from earlier declarations: {} reused, {} not read for the hidden target, {} stored", x.hits, x.refused, x.stores);
+    if let Some(q) = &e.m.as_mut().qlog {
+        eprintln!("query log: {} queries, {:.1} MB", q.queries, q.bytes as f64 / 1e6);
+    }
+}
+
+fn replay<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String]) {
+    let names = e.m.as_mut().data_names;
+    let only = args.iter().position(|a| a == "--only").map(|i| parse_ranges(&args[i + 1]));
+    let verbose = args.iter().any(|a| a == "-v");
+    let repeat: usize = args.iter().position(|a| a == "--repeat").map_or(1, |i| args[i + 1].parse().unwrap());
+    let mut files: Vec<_> = std::fs::read_dir(&args[4]).expect("log dir").map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "qlog")).collect();
+    files.sort();
+    let files: Vec<_> = (0..repeat).flat_map(|_| files.iter().cloned()).collect();
+    let mut stats = qlog::Stats::default();
+    if std::env::var_os("LEAP_REUSE").is_some() {
+        let mut r = qlog::Reuse::default();
+        // LEAP_REUSE=CORPUS counts only reuse within a module of the corpus.
+        if let Some(path) = std::env::var_os("LEAP_REUSE").filter(|p| !p.is_empty()) {
+            use std::hash::{Hash, Hasher};
+            let text = std::fs::read_to_string(path).expect("corpus");
+            r.modules = Some(
+                text.lines()
+                    .map(|l| {
+                        let v: serde_json::Value = serde_json::from_str(l).unwrap_or_default();
+                        let mut h = std::collections::hash_map::DefaultHasher::new();
+                        v["module"].as_str().unwrap_or("").hash(&mut h);
+                        h.finish()
+                    })
+                    .collect(),
+            );
+        }
+        stats.reuse = Some(r);
+    }
+    for f in files {
+        let idx: usize = f.file_stem().unwrap().to_str().unwrap().parse().unwrap();
+        if only.as_ref().is_some_and(|o| !o.contains(&idx)) {
+            continue;
+        }
+        let bytes = std::fs::read(&f).unwrap();
+        let before: Vec<u64> = stats.kinds.iter().map(|k| k.instructions).collect();
+        qlog::replay_file(&mut e.m, names, &bytes, &mut stats);
+        if verbose {
+            let d: Vec<String> = stats.kinds.iter().zip(&before).map(|(k, b)| format!("{:.1}", (k.instructions - b) as f64 / 1e6)).collect();
+            eprintln!("decl {idx}: {} M", d.join(" "));
+        }
+    }
+    qlog::print_stats(&stats);
+    if let Some(r) = &stats.reuse {
+        r.print();
     }
 }
 
