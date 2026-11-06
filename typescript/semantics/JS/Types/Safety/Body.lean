@@ -368,14 +368,6 @@ section subst
 
 variable {σ σc : List (String × Ty)} {tps : List String} {Γc : Ctx}
 
-theorem lookup_none_of_keys (hσ : σ.map (·.1) = tps) {a : String} (ha : a ∉ tps) : σ.lookup a = none := by
-  apply List.lookup_eq_none_iff.mpr
-  intro p hp
-  have : p.1 ∈ tps := hσ ▸ List.mem_map_of_mem hp
-  simp only [bne_iff_ne, ne_eq]
-  rintro rfl
-  exact ha this
-
 /-- A type of the closure's context means the same under the call's substitution. -/
 theorem subst_call_outer (hσ : σ.map (·.1) = tps)
     (htps : tps.all (!Γc.tvars.contains ·) = true) {t : Ty} (ht : Γc.wf t = true) :

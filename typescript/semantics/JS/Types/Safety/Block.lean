@@ -111,15 +111,6 @@ theorem Assigns.pushEnv (env : EnvLoc) (sm : Summary) (inits : List String) :
   exact .inl rfl
 
 /-- Flow facts depend only on the current types and the bounds. -/
-theorem FlowOK.congr {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ Ψ : Flow}
-    (h : FlowOK W s env Γ σ Φ) (ht : Ψ.types = Φ.types) (hb : Ψ.bounds = Φ.bounds) :
-    FlowOK W s env Γ σ Ψ := by
-  have hty : ∀ x, Ψ.typeOf Γ x = Φ.typeOf Γ x := fun x => by simp [Flow.typeOf, ht]
-  refine ⟨fun x vt hx => ?_, h.scope, fun x t hx => h.types x t (ht ▸ hx),
-    fun i a hi => h.bounds i a (hb ▸ hi), h.this⟩
-  obtain ⟨l, b, bs, hb', hw, hm, hmut, hval, hst, hsh⟩ := h.vars x vt hx
-  exact ⟨l, b, bs, hb', hw, hm, hmut, fun v hv t ht' => hval v hv t (hty x ▸ ht'), hst, hsh⟩
-
 theorem Flow.weaken_empty_types (Γ : Ctx) (Φ : Flow) : ((Φ.weaken Γ {}).forget []).types = Φ.types := by
   simp only [Flow.forget, Flow.weaken, Flow.capture, List.contains_nil, Bool.not_false,
     Bool.false_eq_true, ↓reduceIte]

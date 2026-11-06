@@ -417,4 +417,19 @@ theorem Ty.subst_closed_of_wf {σ : List (String × Ty)} {Γ : Ctx} (hσ : Close
   have := lookup_isSome_of_mem' this
   rw [h2] at this; cases this
 
+theorem lookup_none_of_keys {σ : List (String × Ty)} {tps : List String} (hσ : σ.map (·.1) = tps) {a : String} (ha : a ∉ tps) : σ.lookup a = none := by
+  apply List.lookup_eq_none_iff.mpr
+  intro p hp
+  have : p.1 ∈ tps := hσ ▸ List.mem_map_of_mem hp
+  simp only [bne_iff_ne, ne_eq]
+  rintro rfl
+  exact ha this
+
+
+theorem zip_map_snd {α β : Type} (f : β → β) : ∀ (l : List α) (m : List β),
+    (l.zip m).map (fun p => (p.1, f p.2)) = l.zip (m.map f)
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+  | a :: l, b :: m => by simp [zip_map_snd f l m]
+
 end JS.Types
