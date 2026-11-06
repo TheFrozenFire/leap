@@ -1,5 +1,6 @@
 import JS.Value
-import JS.Pending
+import JS.Number
+import JS.String
 
 /-!
 # Objects
