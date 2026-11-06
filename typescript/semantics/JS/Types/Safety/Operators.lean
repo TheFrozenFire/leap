@@ -145,7 +145,7 @@ theorem run_binaryOp {W : StoreTy} {σ : List (String × Ty)} {call : CallFn} {o
     obtain ⟨m, rfl⟩ := hy.number_of_sub h.2
     exact ⟨_, rfl, by rw [Ty.subst_number]; exact ⟨_, rfl⟩, trivial⟩
 
-theorem evalExpr_binary {k : Nat} {env : EnvLoc} {op : BinaryOp} {a b : Expr}
+theorem Operators.evalExpr_binary {k : Nat} {env : EnvLoc} {op : BinaryOp} {a b : Expr}
     (hi : op ≠ .instanceof) (hn : op ≠ .in) :
     evalExpr (k + 1) env (.binary op a b) =
       (do let x ← evalExpr k env a; let y ← evalExpr k env b; binaryOp (callFunction k) op x y) := by
@@ -163,7 +163,7 @@ theorem safe_binary {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} 
     (ht : Typed W s env Γ σ Φ) :
     Out W s env (Expr.binary op a b).summary [] (ExprR env Γ σ τ (Fl.val bt bf) (Fl.val bt bf))
       (run (evalExpr (k + 1) env (.binary op a b)) s) := by
-  rw [evalExpr_binary (binopTy_ne hop).1 (binopTy_ne hop).2]
+  rw [Operators.evalExpr_binary (binopTy_ne hop).1 (binopTy_ne hop).2]
   simp only [Expr.summary] at hc ⊢
   refine Out.bind_into (sm₂ := b.summary) ht.store ht.env (ih hda hc.left ht)
     (fun W₁ x s₁ hst ⟨_, hx, hf⟩ => ?_) (fun _ h => h) (fun h => h)

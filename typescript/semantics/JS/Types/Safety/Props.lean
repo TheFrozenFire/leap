@@ -108,7 +108,7 @@ theorem Number.isNatValued_ofNat {n : Nat} (h : n ≤ 2^53) : Number.isNatValued
 theorem ValueHasType.array_length_finds {W : StoreTy} {s : State} {σ : List (String × Ty)}
     {v : Value} {t : Ty} (hs : StoreOK W s) (hv : ValueHasType W v (t.subst σ))
     (ht : (∃ e ro, t = .array e ro) ∨ (∃ ts ro, t = .tuple ts ro)) :
-    ∃ loc len, v = .object loc ∧ len < 2^32 ∧
+    ∃ loc len, v = .object loc ∧ len < 2^32 ∧ (s.obj? loc).map (·.kind) = some (.array len true) ∧
       FindsProp s (.string lengthKey) loc (some (.data (.number (.ofNat len)) true false false)) := by
   have hv' : (∃ l d, v = .object l ∧ W.objs l = some d ∧ ∃ e ro, sub d.view (.array e ro) = true) ∨
       (∃ l d, v = .object l ∧ W.objs l = some d ∧ ∃ ts ro, sub d.view (.tuple ts ro) = true) := by
@@ -121,7 +121,7 @@ theorem ValueHasType.array_length_finds {W : StoreTy} {s : State} {σ : List (St
       exact .inr ⟨l, d, h1, h2, _, _, h3⟩
   have key {l : Loc} {d : ObjTy} (hd : W.objs l = some d) (hview : ¬ ∃ fs, d = .record fs)
       (hfn : ¬ ∃ F, d = .function F) :
-      ∃ len, len < 2^32 ∧
+      ∃ len, len < 2^32 ∧ (s.obj? l).map (·.kind) = some (.array len true) ∧
         FindsProp s (.string lengthKey) l (some (.data (.number (.ofNat len)) true false false)) := by
     obtain ⟨o, ho, hok⟩ := hs.objs l d hd
     cases d with
@@ -129,21 +129,21 @@ theorem ValueHasType.array_length_finds {W : StoreTy} {s : State} {σ : List (St
     | function F => exact absurd ⟨F, rfl⟩ hfn
     | array t =>
       obtain ⟨⟨len, hk, hlen, _⟩, _⟩ := hok
-      exact ⟨len, hlen, .own ho (by simp [Obj.ownProperty?, hk])⟩
+      exact ⟨len, hlen, by simp [ho, hk], .own ho (by simp [Obj.ownProperty?, hk])⟩
     | tuple ts =>
       obtain ⟨⟨hk, hlen, _⟩, _⟩ := hok
-      exact ⟨ts.length, hlen, .own ho (by simp [Obj.ownProperty?, hk])⟩
+      exact ⟨ts.length, hlen, by simp [ho, hk], .own ho (by simp [Obj.ownProperty?, hk])⟩
   rcases hv' with ⟨l, d, rfl, hd, e, ro, hview⟩ | ⟨l, d, rfl, hd, ts, ro, hview⟩
   · obtain ⟨len, hlen, hf⟩ := key hd
       (by rintro ⟨fs, rfl⟩; cases ro <;> simp [ObjTy.view, sub] at hview)
       (by rintro ⟨F, rfl⟩; obtain ⟨o, _, hok⟩ := hs.objs l _ hd; obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
           cases ro <;> simp [ObjTy.view, sub] at hview)
-    exact ⟨l, len, rfl, hlen, hf⟩
+    exact ⟨l, len, rfl, hlen, hf.1, hf.2⟩
   · obtain ⟨len, hlen, hf⟩ := key hd
       (by rintro ⟨fs, rfl⟩; simp [ObjTy.view, sub] at hview)
       (by rintro ⟨F, rfl⟩; obtain ⟨o, _, hok⟩ := hs.objs l _ hd; obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
           simp [ObjTy.view, sub] at hview)
-    exact ⟨l, len, rfl, hlen, hf⟩
+    exact ⟨l, len, rfl, hlen, hf.1, hf.2⟩
 
 /-- A record field a typed object view has is found by a lookup: as an own data property, or
 absent along the whole chain. -/
@@ -306,7 +306,7 @@ theorem safe_member {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} 
       Out W₁ s₁ env {} [] (ExprR env Γ σ τ (Fl.val t f) (Fl.val t f))
         (run (getMember (callFunction k) v (.string (ofString name))) s₁) := by
     subst hn hτ
-    obtain ⟨loc, len, rfl, hlen, hfind⟩ := hv.array_length_finds hs₁ hso
+    obtain ⟨loc, len, rfl, hlen, _, hfind⟩ := hv.array_length_finds hs₁ hso
     rw [show ofString "length" = lengthKey from rfl, run_getMember_object hs₁ hfind,
       run_propertyValue_data]
     refine ⟨W₁, Step.refl hs₁ env {} [], .of_val trivial ?_ hval⟩
