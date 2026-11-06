@@ -29,12 +29,12 @@ def needSome (o : Option α) (p : Path) (msg : String) : CheckM {a // o = some a
   | none => fail p msg
 
 def annotation (p : Path) (what : String) : CheckM Ty := do
-  match (← read).types[p]? with
+  match (← read).types.lookup p with
   | some t => pure t
   | none => fail p s!"missing type annotation for {what}"
 
 def typeArgsAt (p : Path) : CheckM (List Ty) := do
-  pure (((← read).typeArgs[p]?).getD [])
+  pure (((← read).typeArgs.lookup p).getD [])
 
 /-- Why a type is not a subtype of another, for messages. -/
 def explain (s t : Ty) : String :=

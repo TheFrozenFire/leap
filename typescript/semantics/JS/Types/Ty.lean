@@ -326,6 +326,7 @@ def litBelow (l : Lit) : Ty → Bool
   | .nat => l.isNat
   | .string => (l matches .str _)
   | _ => false
+termination_by t => sizeOf t
 
 mutual
 
