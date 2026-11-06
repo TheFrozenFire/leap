@@ -1,7 +1,7 @@
 //! Definitional equality on values (Lean's `ExprDefEq.lean`): the reference's order of quick
 //! checks, proof irrelevance, `whnfCore`, eta, projections, literals, lazy delta reduction and the
 //! comparison of applications, with unfolding done by evaluation instead of substitution.
-use super::{Head, Nbe, Sp, V, W};
+use super::{H, Head, Nbe, Sp, V, W};
 use crate::env::{Hints, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Levels;
@@ -117,17 +117,17 @@ impl Nbe {
     // Quick checks.
 
     fn v_quick(&mut self, t: V, s: V) -> R<LB> {
-        let tw = self.view(t);
-        let sw = self.view(s);
+        let tw = self.hview(t);
+        let sw = self.hview(s);
         match (&tw, &sw) {
-            (W::Atom(a), W::Atom(b)) => match (self.st.get(*a), self.st.get(*b)) {
+            (H::Atom(a), H::Atom(b)) => match (self.st.get(*a), self.st.get(*b)) {
                 (E::Nat(_) | E::BigNat(_) | E::Str(_), E::Nat(_) | E::BigNat(_) | E::Str(_)) => {
                     return Ok(lb(a == b));
                 }
                 (E::Sort(u), E::Sort(v)) => return Ok(lb(self.is_level_defeq(u, v))),
                 _ => {}
             },
-            (W::Bind(a, _), W::Bind(b, _)) => {
+            (H::Bind(a, _), H::Bind(b, _)) => {
                 let same_kind = matches!((self.st.get(*a), self.st.get(*b)), (E::Lam(..), E::Lam(..)) | (E::Pi(..), E::Pi(..)));
                 if same_kind {
                     if self.v_same(t, s) {
@@ -136,7 +136,7 @@ impl Nbe {
                     return Ok(lb(self.v_binding(t, s)?));
                 }
             }
-            (W::App(Head::FVar(x), sx), W::App(Head::FVar(y), sy)) if sx.is_empty() && sy.is_empty() => {
+            (H::App(Head::FVar(x), 0), H::App(Head::FVar(y), 0)) => {
                 if x == y {
                     return Ok(LB::True);
                 }
@@ -150,8 +150,8 @@ impl Nbe {
         self.v_quick_other(t, s, tw, sw)
     }
 
-    fn v_eta_eq(&mut self, t: V, tw: &W, s: V) -> bool {
-        let W::Bind(e, env) = *tw else { return false };
+    fn v_eta_eq(&mut self, t: V, tw: &H, s: V) -> bool {
+        let H::Bind(e, env) = *tw else { return false };
         if !matches!(self.st.get(e), E::Lam(..)) {
             return false;
         }
@@ -159,30 +159,32 @@ impl Nbe {
         match self.eta_expanded(te) {
             Some(g) if g != te => match s.term() {
                 Some(se) => se == g,
-                None => !matches!(self.view(s), W::Bind(..)) && self.quote(s) == g,
+                None => !matches!(self.hview(s), H::Bind(..)) && self.quote(s) == g,
             },
             _ => false,
         }
     }
 
-    fn v_quick_other(&mut self, t: V, s: V, tw: W, sw: W) -> R<LB> {
+    fn v_quick_other(&mut self, t: V, s: V, tw: H, sw: H) -> R<LB> {
         if self.v_same(t, s) {
             return Ok(LB::True);
         }
         if self.v_eta_eq(t, &tw, s) || self.v_eta_eq(s, &sw, t) {
             return Ok(LB::True);
         }
-        let (tm, ta1) = match &tw {
-            W::App(Head::MVar(m), sp) => (Some(*m), sp.clone()),
-            _ => (None, Sp::new()),
+        let tm = match tw {
+            H::App(Head::MVar(m), _) => Some(m),
+            _ => None,
         };
-        let (sm, sa1) = match &sw {
-            W::App(Head::MVar(m), sp) => (Some(*m), sp.clone()),
-            _ => (None, Sp::new()),
+        let sm = match sw {
+            H::App(Head::MVar(m), _) => Some(m),
+            _ => None,
         };
         if tm.is_none() && sm.is_none() {
             return Ok(LB::Undef);
         }
+        let ta1 = if tm.is_some() { self.spine(t) } else { Sp::new() };
+        let sa1 = if sm.is_some() { self.spine(s) } else { Sp::new() };
         if let Some(m) = tm
             && let Some(val) = self.assignment(m)
         {
@@ -328,7 +330,7 @@ impl Nbe {
     }
 
     fn v_whnf_core_defeq(&mut self, v: V) -> V {
-        if matches!(self.view(v), W::Proj(..)) {
+        if matches!(self.hview(v), H::Proj(..)) {
             let old = self.transparency;
             self.transparency = old.min(T::Instances);
             let r = self.v_whnf_core(v);
@@ -378,13 +380,13 @@ impl Nbe {
     }
 
     fn v_eta(&mut self, a: V, b: V) -> R<LB> {
-        let W::Bind(ae, _) = self.view(a) else {
+        let H::Bind(ae, _) = self.hview(a) else {
             return Ok(LB::Undef);
         };
         if !matches!(self.st.get(ae), E::Lam(..)) {
             return Ok(LB::Undef);
         }
-        if let W::Bind(be, _) = self.view(b)
+        if let H::Bind(be, _) = self.hview(b)
             && matches!(self.st.get(be), E::Lam(..))
         {
             return Ok(LB::Undef);
@@ -502,7 +504,7 @@ impl Nbe {
     // Lazy delta reduction.
 
     fn v_delta_candidate(&mut self, v: V) -> Option<(Name, Hints)> {
-        let W::App(Head::Const(c, _), _) = self.view(v) else {
+        let H::App(Head::Const(c, _), _) = self.hview(v) else {
             return None;
         };
         self.unfoldable_value(c)?;
@@ -565,8 +567,8 @@ impl Nbe {
     }
 
     fn v_same_head(&mut self, t: V, s: V) -> bool {
-        match (self.view(t), self.view(s)) {
-            (W::App(Head::Const(a, _), _), W::App(Head::Const(b, _), _)) => a == b,
+        match (self.hview(t), self.hview(s)) {
+            (H::App(Head::Const(a, _), _), H::App(Head::Const(b, _), _)) => a == b,
             _ => false,
         }
     }
@@ -746,8 +748,8 @@ impl Nbe {
         }
     }
     fn v_is_app(&mut self, v: V) -> bool {
-        match self.view(v) {
-            W::App(_, sp) | W::Proj(_, _, _, sp) => !sp.is_empty(),
+        match self.hview(v) {
+            H::App(_, n) | H::Proj(_, _, _, n) => n > 0,
             _ => false,
         }
     }
@@ -778,8 +780,8 @@ impl Nbe {
     }
 
     fn v_defeq_proj(&mut self, t: V, s: V) -> R<bool> {
-        match (self.view(t), self.view(s)) {
-            (W::Proj(m, i, a, sa), W::Proj(n, j, b, sb)) if sa.is_empty() && sb.is_empty() => {
+        match (self.hview(t), self.hview(s)) {
+            (H::Proj(m, i, a, 0), H::Proj(n, j, b, 0)) => {
                 let from_class = self.info.is_class(m);
                 let go = |me: &mut Self| -> R<bool> {
                     if me.cfg.in_tc {
@@ -792,8 +794,8 @@ impl Nbe {
                 };
                 if from_class { self.with_at_least(T::Implicit, go) } else { go(self) }
             }
-            (W::Proj(sn, 0, x, sa), _) if sa.is_empty() => self.v_defeq_singleton(sn, x, s),
-            (_, W::Proj(sn, 0, x, sb)) if sb.is_empty() => self.v_defeq_singleton(sn, x, t),
+            (H::Proj(sn, 0, x, 0), _) => self.v_defeq_singleton(sn, x, s),
+            (_, H::Proj(sn, 0, x, 0)) => self.v_defeq_singleton(sn, x, t),
             _ => Ok(false),
         }
     }
@@ -1003,13 +1005,14 @@ impl Nbe {
     }
 
     fn v_eta_struct(&mut self, a: V, b: V) -> R<bool> {
-        let W::App(Head::Const(c, _), bargs) = self.view(b) else {
+        let H::App(Head::Const(c, _), _) = self.hview(b) else {
             return Ok(false);
         };
         let Some(Kind::Ctor { induct, nparams, nfields, .. }) = self.find(c).map(|x| x.kind.clone()) else {
             return Ok(false);
         };
-        if let W::App(Head::Const(ac, _), _) = self.view(a)
+        let bargs = self.spine(b);
+        if let H::App(Head::Const(ac, _), _) = self.hview(a)
             && matches!(self.find(ac).map(|x| &x.kind), Some(Kind::Ctor { .. }))
         {
             return Ok(false);
