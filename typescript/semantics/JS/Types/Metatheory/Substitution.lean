@@ -121,7 +121,7 @@ theorem Ty.field_subst {t : Ty} {name : String} {mode : FieldMode} {ft : Ty}
       | cons f xs ih =>
         rcases f with ⟨n, m, ty⟩
         simp only [List.map_cons, List.lookup_cons]
-        cases he : name == n <;> simp [he, ih]
+        cases name == n <;> simp [ih]
     rw [hmap]
     change fs.lookup name = some (mode, ft) at hf
     rw [hf]

@@ -80,6 +80,9 @@ theorem typeofTy_sound {W : StoreTy} {s : State} {v : Value} {tag : String} {t :
   | string str =>
     have hh : "string" = tag := result_tag_eq hr
     subst tag; cases ht; exact ⟨str, rfl⟩
+  | symbol _ =>
+    have hh : "symbol" = tag := result_tag_eq hr
+    subst tag; simp [typeofTy] at ht
 
 private theorem ObjOK.typeof {W : StoreTy} {s : State} {l : Loc} {o : Obj} {d : ObjTy}
     (ho : s.obj? l = some o) (hok : ObjOK W s o d) :
@@ -205,6 +208,7 @@ theorem typeOf_ascii {s : State} {v : Value} {actual : String}
   | bool _ => have hh : "boolean" = actual := result_tag_eq hr; rw [← hh]; decide
   | number _ => have hh : "number" = actual := result_tag_eq hr; rw [← hh]; decide
   | string _ => have hh : "string" = actual := result_tag_eq hr; rw [← hh]; decide
+  | symbol _ => have hh : "symbol" = actual := result_tag_eq hr; rw [← hh]; decide
   | object loc =>
     cases ho : s.obj? loc with
     | none => rw [typeOf_object_none ho] at hr; cases congrArg Prod.fst hr

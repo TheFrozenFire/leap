@@ -5,14 +5,14 @@ import JS.Types.Metatheory.Substitution
 
 namespace JS.Types
 
-theorem FieldRead.data_value {s : State} {name : JSString} {o : Obj} {v field : Value} {w e c : Bool}
-    (hr : FieldRead s name o v) (hp : o.props.lookup name = some (.data field w e c)) : v = field := by
+theorem FieldRead.data_value {s : State} {name : PropertyKey} {o : Obj} {v field : Value} {w e c : Bool}
+    (hr : FieldRead s name o v) (hp : o.ownProperty? name = some (.data field w e c)) : v = field := by
   cases hr with
   | own hv => cases Option.some.inj (hp.symm.trans hv); rfl
   | root hn _ _ | inherited hn _ _ _ _ => rw [hn] at hp; contradiction
 
-theorem PrototypeLacks.read_undefined {s : State} {name : JSString} {o : Obj} {v : Value}
-    (hr : FieldRead s name o v) (hp : o.props.lookup name = none)
+theorem PrototypeLacks.read_undefined {s : State} {name : PropertyKey} {o : Obj} {v : Value}
+    (hr : FieldRead s name o v) (hp : o.ownProperty? name = none)
     (ha : PrototypeLacks s name o.proto) : v = .undefined := by
   induction hr with
   | own hv => rw [hp] at hv; contradiction
@@ -28,13 +28,15 @@ theorem PrototypeLacks.read_undefined {s : State} {name : JSString} {o : Obj} {v
 /-- A storage field's read type accounts for absence along the whole prototype chain. -/
 theorem ObjOK.record_read {W : StoreTy} {s : State} {o : Obj} {fs : List Field}
     (hok : ObjOK W s o (.record fs)) {name : String} {mode : FieldMode} {ty : Ty} {v : Value}
-    (hm : (name, mode, ty) ∈ fs) (hr : FieldRead s (JSString.ofString name) o v) :
+    (hm : (name, mode, ty) ∈ fs) (hr : FieldRead s (PropertyKey.ofString name) o v) :
     ValueHasType W v (if mode.optional then Ty.join ty .undefined else ty) := by
   have hfield := hok.2.2 name mode ty hm
-  cases hp : o.props.lookup (JSString.ofString name) with
+  have hown : o.ownProperty? (PropertyKey.ofString name) = o.props.lookup (PropertyKey.ofString name) := by
+    simp [Obj.ownProperty?, hok.1]
+  cases hp : o.props.lookup (PropertyKey.ofString name) with
   | none =>
     rw [hp] at hfield
-    have hv := hfield.2.2.read_undefined hr hp
+    have hv := hfield.2.2.read_undefined hr (hown.trans hp)
     rw [hv, hfield.1]
     exact ValueHasType.join_right rfl
   | some p =>
@@ -42,7 +44,7 @@ theorem ObjOK.record_read {W : StoreTy} {s : State} {o : Obj} {fs : List Field}
     cases p with
     | accessor _ _ _ _ => exact False.elim hfield
     | data field w e c =>
-      have he := hr.data_value hp
+      have he := hr.data_value (hown.trans hp)
       subst v
       cases hm : mode.optional with
       | false => exact hfield.1
@@ -64,7 +66,7 @@ private theorem field_read_sub {W : StoreTy} {v : Value} {s t : Ty} {a b : Field
 theorem ValueHasType.record_read {W : StoreTy} {s : State} {v field : Value} {fs : List Field}
     (hs : StoreOK W s) (hv : ValueHasType W v (.object fs)) {name : String} {mode : FieldMode} {ty : Ty}
     (hf : fs.lookup name = some (mode, ty))
-    (hr : ∀ loc o, v = .object loc → s.obj? loc = some o → FieldRead s (JSString.ofString name) o field) :
+    (hr : ∀ loc o, v = .object loc → s.obj? loc = some o → FieldRead s (PropertyKey.ofString name) o field) :
     ValueHasType W field (if mode.optional then Ty.join ty .undefined else ty) := by
   obtain ⟨loc, d, rfl, hw, hview⟩ := hv
   obtain ⟨o, ho, hok⟩ := hs.1 loc d hw
@@ -87,7 +89,7 @@ theorem ValueHasType.record_read {W : StoreTy} {s : State} {v field : Value} {fs
 /-- Typed storage supplies the observations needed by discriminant narrowing under instantiation. -/
 theorem StoreOK.fieldObservation {W : StoreTy} {s : State} {v field : Value} {t : Ty} {name : String}
     {σ : List (String × Ty)} (hs : StoreOK W s)
-    (hr : ∀ loc o, v = .object loc → s.obj? loc = some o → FieldRead s (JSString.ofString name) o field) :
+    (hr : ∀ loc o, v = .object loc → s.obj? loc = some o → FieldRead s (PropertyKey.ofString name) o field) :
     ∀ m ∈ t.members, ValueHasType W v (m.subst σ) → ∀ mode ft, m.field? name = some (mode, ft) →
       ValueHasType W field ((if mode.optional then Ty.join ft .undefined else ft).subst σ) := by
   intro m _ hv mode ft hf
@@ -156,7 +158,7 @@ theorem EnvMatches.narrowField_test {W : StoreTy} {s : State} {env : EnvLoc} {Γ
     {name : String} {pass : Bool} (hx : Γ.lookup x = some vt) (hi : Φ.uninit.contains x = false)
     (ht : Φ.typeOf Γ x = some t) (hb : BindingAt s env x l b) (hv : b.value = some v)
     (hu : SingletonValue u w)
-    (hr : ∀ loc o, v = .object loc → s.obj? loc = some o → FieldRead s (JSString.ofString name) o field)
+    (hr : ∀ loc o, v = .object loc → s.obj? loc = some o → FieldRead s (PropertyKey.ofString name) o field)
     (he : isStrictlyEqual field w = pass) :
     EnvMatches W s env Γ σ (Φ.refine x (t.narrowField name u pass)) :=
   h.narrowField hb hv (h.current_value hx hi ht hb hv) hu (hs.fieldObservation hr) he

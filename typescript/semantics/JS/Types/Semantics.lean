@@ -136,22 +136,22 @@ def ArrayRest (W : StoreTy) (s : State) (o : Obj) (t : Ty) : Prop :=
 /-- A named property is absent throughout a prototype chain. -/
 inductive PrototypeLacks (s : State) (name : PropertyKey) : Option Loc → Prop
   | root : PrototypeLacks s name none
-  | step {loc : Loc} {o : Obj} : s.obj? loc = some o → o.props.lookup name = none →
+  | step {loc : Loc} {o : Obj} : s.obj? loc = some o → o.ownProperty? name = none →
       o.unmodelled.contains name = false → PrototypeLacks s name o.proto →
       PrototypeLacks s name (some loc)
 
 /-- The value of a named data property, following prototypes when an own property is absent. -/
 inductive FieldRead (s : State) (name : PropertyKey) : Obj → Value → Prop
   | own {o : Obj} {v : Value} {w e c : Bool} :
-      o.props.lookup name = some (.data v w e c) → FieldRead s name o v
-  | root {o : Obj} : o.props.lookup name = none → o.unmodelled.contains name = false →
+      o.ownProperty? name = some (.data v w e c) → FieldRead s name o v
+  | root {o : Obj} : o.ownProperty? name = none → o.unmodelled.contains name = false →
       o.proto = none → FieldRead s name o .undefined
-  | inherited {o p : Obj} {loc : Loc} {v : Value} : o.props.lookup name = none →
+  | inherited {o p : Obj} {loc : Loc} {v : Value} : o.ownProperty? name = none →
       o.unmodelled.contains name = false → o.proto = some loc → s.obj? loc = some p →
       FieldRead s name p v → FieldRead s name o v
 
 /-- An object agrees with its storage type. Properties a record type does not mention are
-unconstrained; an absent optional property is not unmodelled. Arrays are dense, extensible,
+unconstrained; an absent optional property is not unmodelled and is absent throughout the prototype chain. Arrays have length below 2^32 and are dense and extensible,
 with a writable length and no Symbol-keyed own properties; their elements are writable, enumerable and
 configurable data properties, and no own property shadows `Array.prototype.constructor`. -/
 def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
@@ -164,11 +164,11 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
       | none => m.optional = true ∧ o.unmodelled.contains (.ofString n) = false ∧
         PrototypeLacks s (.ofString n) o.proto
   | .array t =>
-    (∃ len, o.kind = .array len true ∧ ∀ i < len, ∃ v,
+    (∃ len, o.kind = .array len true ∧ len < 2^32 ∧ ∀ i < len, ∃ v,
       o.props.lookup (.ofNat i) = some (.data v true true true) ∧ ValueHasType W v t) ∧
     ArrayRest W s o t
   | .tuple ts =>
-    (o.kind = .array ts.length true ∧ ∀ i (h : i < ts.length), ∃ v,
+    (o.kind = .array ts.length true ∧ ts.length < 2^32 ∧ ∀ i (h : i < ts.length), ∃ v,
       o.props.lookup (.ofNat i) = some (.data v true true true) ∧ ValueHasType W v ts[i]) ∧
     ArrayRest W s o (Ty.ofMembers ts)
   | .function F =>
