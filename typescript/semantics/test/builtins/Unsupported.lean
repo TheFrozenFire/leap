@@ -2,7 +2,7 @@ import JS
 
 open JS
 
-private def noCall : CallFn := fun _ _ _ => unsupported "unexpected callback"
+private def noCall : CallFn := fun _ _ _ => throw (.throw .undefined)
 
 private def ctor (name : String) : M Value := do
   getBinding (← get).globalEnv name
