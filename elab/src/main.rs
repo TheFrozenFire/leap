@@ -41,7 +41,7 @@ fn main() {
             }
         }
         Some("run") => {
-            // run ENV META CORPUS OUT [--only RANGES] [--qlog DIR] [--core nbe] [-v]
+            // run ENV META CORPUS OUT [--only RANGES] [--qlog DIR] [--core nbe] [-Dname=value] [-v]
             let m = load(&args[2], &args[3]);
             if core_arg(&args) {
                 run(elab::Elab::new(meta::nbe::Nbe::new(m)), &args);
@@ -112,6 +112,10 @@ fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String])
                 i += 1;
             }
             "-v" => verbose = true,
+            a if a.starts_with("-D") => {
+                let (k, v) = a[2..].split_once('=').expect("-Dname=value");
+                e.m.as_mut().project_opts.set(k, v);
+            }
             _ => {}
         }
         i += 1;

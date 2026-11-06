@@ -35,6 +35,8 @@ pub enum Ex {
     Postpone,
     /// Unification is stuck on an unassigned metavariable (`isDefEqStuck`).
     Stuck,
+    /// An unbound identifier to bind as an implicit argument (Lean's `autoBoundImplicitLocal`).
+    AutoBound(crate::name::Name),
 }
 
 pub type R<T> = Result<T, Ex>;
@@ -89,18 +91,45 @@ pub struct MVarDecl {
     pub instance_typed: bool,
 }
 
-/// The options of the declaration being elaborated that change `isDefEq`.
+/// The Lean options of the declaration being elaborated that change elaboration, with Lean's defaults.
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
     /// `backward.isDefEq.respectTransparency`
     pub respect_transparency: bool,
     /// `backward.isDefEq.respectTransparency.types`
     pub respect_transparency_types: bool,
+    /// `maxSynthPendingDepth`
+    pub max_synth_pending_depth: u32,
+    /// `autoImplicit`
+    pub auto_implicit: bool,
+    /// `relaxedAutoImplicit`
+    pub relaxed_auto_implicit: bool,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { respect_transparency: true, respect_transparency_types: true }
+        Opts {
+            respect_transparency: true,
+            respect_transparency_types: true,
+            max_synth_pending_depth: 1,
+            auto_implicit: true,
+            relaxed_auto_implicit: true,
+        }
+    }
+}
+
+impl Opts {
+    /// Set option `name` to `value` as `set_option` does; options that don't change elaboration are ignored.
+    pub fn set(&mut self, name: &str, value: &str) {
+        let on = value == "true";
+        match name {
+            "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
+            "backward.isDefEq.respectTransparency.types" => self.respect_transparency_types = on,
+            "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
+            "autoImplicit" => self.auto_implicit = on,
+            "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
+            _ => {}
+        }
     }
 }
 
@@ -179,6 +208,8 @@ pub struct Meta {
     pub transparency: Transparency,
     pub cfg: defeq::Cfg,
     pub opts: Opts,
+    /// The project's options, which every declaration starts from.
+    pub project_opts: Opts,
     pub dq: defeq::DefEqState,
     pub k: crate::known::Known,
     /// Global instances, indexed by their discrimination tree keys.
@@ -254,6 +285,7 @@ impl Meta {
             transparency: Transparency::Default,
             cfg: defeq::Cfg::default(),
             opts: Opts::default(),
+            project_opts: Opts::default(),
             dq: defeq::DefEqState::default(),
             k,
             inst_trie: discr::Trie::new(),
@@ -288,7 +320,7 @@ impl Meta {
 
     /// Forget everything about the previous declaration.
     pub fn reset(&mut self) {
-        self.opts = Opts::default();
+        self.opts = self.project_opts;
         self.fvars.truncate(1);
         self.ctx_nodes.truncate(1);
         self.lctx = Ctx(0);
@@ -324,15 +356,36 @@ impl Meta {
 
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
-        if let Some(h) = self.hidden
-            && self.st.names.is_prefix_of(h, n)
-        {
+        if self.is_hidden(n) {
             return None;
         }
         self.env.get(n)
     }
+    /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
+    /// (an internal name under it, a matcher, an abstracted proof, an equation lemma, ...).
     pub fn is_hidden(&self, n: Name) -> bool {
-        self.hidden.is_some_and(|h| self.st.names.is_prefix_of(h, n))
+        let Some(h) = self.hidden else { return false };
+        let names = &self.st.names;
+        let depth = names.num_parts(h);
+        let mut cur = n;
+        let mut first = None;
+        let mut internal = false;
+        while names.num_parts(cur) > depth {
+            let p = names.part(cur);
+            internal |= match p {
+                crate::name::Part::Str(s) => names.sym_str(s).starts_with('_'),
+                crate::name::Part::Num(_) => true,
+            };
+            first = Some(p);
+            cur = names.prefix(cur);
+        }
+        if cur != h {
+            return false;
+        }
+        match first {
+            Some(crate::name::Part::Str(s)) => internal || is_aux_component(names.sym_str(s)),
+            _ => true,
+        }
     }
 
     // Local context.
@@ -762,4 +815,17 @@ impl Meta {
     pub fn n(&mut self, s: &str) -> Name {
         self.st.names.of(s)
     }
+}
+
+/// The names Lean gives the auxiliary declarations of a definition `f`: `f.match_1`, `f.proof_1`,
+/// equation lemmas `f.eq_1` and `f.eq_def`, functional induction and cases principles.
+fn is_aux_component(s: &str) -> bool {
+    let numbered = |p: &str| s.strip_prefix(p).is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+    numbered("match_")
+        || numbered("proof_")
+        || numbered("eq_")
+        || matches!(
+            s,
+            "eq_def" | "eq_unfold" | "induct" | "induct_unfolding" | "mutual_induct" | "mutual_induct_unfolding" | "fun_cases" | "fun_cases_unfolding" | "congr_simp"
+        )
 }

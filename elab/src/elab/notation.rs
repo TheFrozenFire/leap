@@ -7,7 +7,7 @@ use super::{Elab, Postpone};
 use crate::expr::{E, Expr};
 use crate::level::Level;
 use crate::meta::{Ex, MKind, R, Transparency as T, err};
-use crate::name::Name;
+use crate::name::{Name, Part};
 use crate::syntax::Syntax;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,6 +31,43 @@ struct Analysis {
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's `toExpr` for names: `Name.mkStrN` for up to 8 string components, else `Name.str`/`Name.num`.
+    fn name_to_expr(&mut self, n: Name) -> Expr {
+        let parts = self.m.st().names.parts(n);
+        let simple = (1..=8).contains(&parts.len()) && parts.iter().all(|p| matches!(p, Part::Str(_)));
+        let mut args = Vec::new();
+        let mut f = if simple { self.m.n(&format!("Lean.Name.mkStr{}", parts.len())) } else { self.m.n("Lean.Name.anonymous") };
+        if simple {
+            for p in &parts {
+                let Part::Str(i) = *p else { unreachable!() };
+                let s = self.m.st().names.sym_str(i).to_string();
+                args.push(self.str_lit(s));
+            }
+            let f = self.m.st().cnst(f, &[]);
+            return self.m.st().apps(f, &args);
+        }
+        let mut e = self.m.st().cnst(f, &[]);
+        for p in parts {
+            let (c, a) = match p {
+                Part::Str(i) => {
+                    let s = self.m.st().names.sym_str(i).to_string();
+                    ("Lean.Name.str", self.str_lit(s))
+                }
+                Part::Num(k) => ("Lean.Name.num", self.mk_nat_lit_expr(k)),
+            };
+            f = self.m.n(c);
+            let fc = self.m.st().cnst(f, &[]);
+            e = self.m.st().apps(fc, &[e, a]);
+        }
+        e
+    }
+
+    fn str_lit(&mut self, s: String) -> Expr {
+        let i = self.m.st().ex.strs.len() as u32;
+        self.m.st().ex.strs.push(s.into());
+        self.m.st().mk(E::Str(i))
+    }
+
     pub fn elab_dispatch(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let k = stx.kind();
         let kk = &self.k;
@@ -119,6 +156,48 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.paren {
             return self.elab_term(&stx.arg(1), expected, true, true);
+        }
+        if k == kk.quoted_name {
+            let lit = stx.arg(0).arg(0).atom_val().unwrap_or("`").to_string();
+            let mut n = Name::ANON;
+            for part in decode_name_lit(&lit) {
+                n = self.m.st().names.str(n, &part);
+            }
+            return Ok(self.name_to_expr(n));
+        }
+        if k == kk.double_quoted_name {
+            // `realizeGlobalConstNoOverload`.
+            let id = stx.arg(2);
+            let n = id.ident_name().unwrap_or(Name::ANON);
+            let pres: Vec<Name> = id.pre().iter().filter_map(|p| match p {
+                crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
+                _ => None,
+            }).collect();
+            let mut cs: Vec<Name> = if pres.is_empty() {
+                self.resolve_global(n).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
+            } else {
+                pres
+            };
+            cs.retain(|&c| self.exists(c));
+            return match cs[..] {
+                [c] => Ok(self.name_to_expr(c)),
+                [] => err(format!("unknown constant {}", self.m.st().names.display(n))),
+                _ => err(format!("ambiguous identifier {}", self.m.st().names.display(n))),
+            };
+        }
+        if k == kk.borrowed {
+            return self.elab_term(&stx.arg(1), expected, true, true);
+        }
+        if k == kk.term_open {
+            let saved = self.scope.clone();
+            let r = (|| {
+                self.process_open(&stx.arg(1))?;
+                self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+                self.elab_term(&stx.arg(3), expected, true, true)
+            })();
+            self.scope = saved;
+            self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+            return r;
         }
         if k == kk.anonymous_ctor {
             return self.elab_anonymous_ctor(stx, expected);
@@ -1338,6 +1417,23 @@ impl<C: Core> Elab<C> {
     pub fn _keep2(&self) -> Name {
         Name::ANON
     }
+}
+
+/// The components of a name literal `` `a.«b.c» ``.
+fn decode_name_lit(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut escaped = false;
+    for c in s.strip_prefix('`').unwrap_or(s).chars() {
+        match c {
+            '«' => escaped = true,
+            '»' => escaped = false,
+            '.' if !escaped => out.push(std::mem::take(&mut cur)),
+            c => cur.push(c),
+        }
+    }
+    out.push(cur);
+    out
 }
 
 fn unescape(s: &str) -> String {

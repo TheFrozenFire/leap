@@ -150,6 +150,90 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_dsimp {
             return self.tac_dsimp(stx, goals);
         }
+        if k == kk.tactic_then_all {
+            // `t <;> u`: `focus (t; all_goals u)`.
+            let g = self.main_goal(goals)?;
+            let mut inner = vec![g];
+            self.eval_tactic(&stx.arg(0), &mut inner)?;
+            self.all_goals(&stx.arg(2), &mut inner)?;
+            goals.splice(0..1, inner);
+            return Ok(());
+        }
+        if k == kk.tactic_first {
+            let alts: Vec<Syntax> = stx.arg(1).args().iter().map(|a| a.arg(1)).collect();
+            let mut last = err("first: no alternatives");
+            for alt in alts {
+                last = self.backtracking(goals, |me, gs| me.eval_tactic(&alt, gs));
+                if last.is_ok() {
+                    break;
+                }
+            }
+            return last;
+        }
+        if k == kk.tactic_try {
+            let _ = self.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs));
+            return Ok(());
+        }
+        if k == kk.tactic_all_goals {
+            return self.all_goals(&stx.arg(1), goals);
+        }
+        if k == kk.tactic_any_goals {
+            let mut out = Vec::new();
+            let mut any = false;
+            for g in goals.clone() {
+                if self.m.is_assigned(g) {
+                    continue;
+                }
+                let mut gs = vec![g];
+                if self.backtracking(&mut gs, |me, gs| me.eval_tactic(&stx.arg(1), gs)).is_ok() {
+                    any = true;
+                }
+                out.extend(gs);
+            }
+            if !any {
+                return err("any_goals: the tactic failed on all goals");
+            }
+            *goals = out;
+            return Ok(());
+        }
+        if k == kk.tactic_repeat {
+            // `repeat t`: `first | (t; repeat t) | skip`, on the main goal each time.
+            for _ in 0..100_000 {
+                if self.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs)).is_err() {
+                    break;
+                }
+                if self.main_goal(goals).is_err() {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        if k == kk.tactic_skip {
+            return Ok(());
+        }
+        if k == kk.tactic_paren {
+            return self.eval_tactic(&stx.arg(1), goals);
+        }
+        if k == kk.tactic_next || k == kk.tactic_focus {
+            let seq = if k == kk.tactic_next { stx.arg(3) } else { stx.arg(1) };
+            if k == kk.tactic_focus {
+                let g = self.main_goal(goals)?;
+                let mut inner = vec![g];
+                self.eval_tactic(&seq, &mut inner)?;
+                goals.splice(0..1, inner);
+                return Ok(());
+            }
+            return self.tac_focus(&seq, goals);
+        }
+        if k == kk.tactic_done {
+            self.prune(goals);
+            if let Some(&g) = goals.first() {
+                let ty = self.m.mdecl(g).ty;
+                let ty = self.m.instantiate_mvars(ty);
+                return err(format!("unsolved goals: {}", self.show(ty)));
+            }
+            return Ok(());
+        }
         if k == kk.tactic_have {
             // `have d` is `refine_lift have d; ?_`.
             let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
@@ -158,6 +242,36 @@ impl<C: Core> Elab<C> {
             return self.tac_refine(&t, goals);
         }
         err(format!("tactic not supported: {}", self.m.st_ref().names.display(k)))
+    }
+
+    /// Run `f` on the goals; on failure restore the state and the goals (Lean's tactic
+    /// `saveState`/`restore` around a `try`).
+    fn backtracking(&mut self, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<()>) -> R<()> {
+        let s = self.save_elab();
+        let saved_goals = goals.clone();
+        let lctx = self.m.lctx();
+        let r = f(self, goals);
+        if r.is_err() {
+            self.restore_elab(&s);
+            *goals = saved_goals;
+            self.m.set_lctx(lctx);
+        }
+        r
+    }
+
+    /// `all_goals t`: `t` on each goal, the new goals in order.
+    fn all_goals(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
+        let mut out = Vec::new();
+        for g in goals.clone() {
+            if self.m.is_assigned(g) {
+                continue;
+            }
+            let mut gs = vec![g];
+            self.eval_tactic(t, &mut gs)?;
+            out.extend(gs);
+        }
+        *goals = out;
+        Ok(())
     }
 
     fn hole_stx(&self) -> Syntax {

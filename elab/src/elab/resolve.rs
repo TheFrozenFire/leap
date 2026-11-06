@@ -197,6 +197,16 @@ impl<C: Core> Elab<C> {
 
     /// `resolveName`: the candidate heads of an identifier, with trailing fields.
     pub fn resolve_name(&mut self, n: Name, pre: &[Pre], explicit: &[Level]) -> R<Vec<(Expr, Vec<Name>)>> {
+        let cands = self.resolve_name_cands(n, pre, explicit)?;
+        if cands.is_empty() {
+            let d = self.m.st().names.erase_macro_scopes(n);
+            return err(format!("unknown identifier '{}'", self.m.st().names.display(d)));
+        }
+        Ok(cands)
+    }
+
+    /// The candidates of `resolve_name`, none for an unknown identifier.
+    pub fn resolve_name_cands(&mut self, n: Name, pre: &[Pre], explicit: &[Level]) -> R<Vec<(Expr, Vec<Name>)>> {
         if let Some(r) = self.resolve_local(n) {
             if !explicit.is_empty() {
                 return err("explicit universe levels for a local variable");
@@ -212,10 +222,6 @@ impl<C: Core> Elab<C> {
             .collect();
         let cands = if pres.is_empty() { self.resolve_global(n) } else { pres };
         let cands: Vec<(Name, Vec<Name>)> = cands.into_iter().filter(|(c, _)| self.exists(*c)).collect();
-        if cands.is_empty() {
-            let d = self.m.st().names.erase_macro_scopes(n);
-            return err(format!("unknown identifier '{}'", self.m.st().names.display(d)));
-        }
         let mut out = Vec::new();
         for (c, fs) in cands {
             out.push((self.mk_const(c, explicit)?, fs));
@@ -224,32 +230,39 @@ impl<C: Core> Elab<C> {
     }
 
     /// The namespaces `open X` refers to.
-    pub fn resolve_namespace(&mut self, x: Name) -> Vec<Name> {
+    pub fn resolve_namespace(&mut self, x: Name) -> R<Vec<Name>> {
         let mut out = Vec::new();
+        // The innermost enclosing namespace `ns` with `ns ++ x` a namespace; `_root_.y` is `y`.
         let mut ns = self.scope.ns;
         loop {
-            let c = self.m.st().names.append(ns, x);
-            if self.m.info().namespaces.contains(&c) && !out.contains(&c) {
-                out.push(c);
-            }
             if ns.is_anon() {
+                let root = self.m.k().root_prefix;
+                let y = self.m.st().names.strip_prefix(root, x).unwrap_or(x);
+                if self.m.info().namespaces.contains(&y) {
+                    out.push(y);
+                }
+                break;
+            }
+            let c = self.m.st().names.append(ns, x);
+            if self.m.info().namespaces.contains(&c) {
+                out.push(c);
                 break;
             }
             ns = self.m.st().names.prefix(ns);
         }
         let opens = self.scope.opens.clone();
         for o in opens {
-            if let OpenDecl::Simple(ns, _) = o {
+            if let OpenDecl::Simple(ns, exs) = o {
                 let c = self.m.st().names.append(ns, x);
-                if self.m.info().namespaces.contains(&c) && !out.contains(&c) {
+                if self.m.info().namespaces.contains(&c) && !exs.contains(&x) {
                     out.push(c);
                 }
             }
         }
         if out.is_empty() {
-            out.push(x);
+            return err(format!("unknown namespace {}", self.m.st().names.display(x)));
         }
-        out
+        Ok(out)
     }
 }
 

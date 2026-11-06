@@ -597,6 +597,7 @@ impl Meta {
         q.rec.b(self.allow_level_assign as u8);
         q.rec.u(self.lctx.0 as u64);
         q.rec.u(self.synth.pending_depth as u64);
+        q.rec.u(self.opts.max_synth_pending_depth as u64);
         q.rec.u(self.fresh);
         q.rec.u(ins.len() as u64);
         for &e in ins {
@@ -618,6 +619,7 @@ impl Meta {
             }
             Ex::Stuck => q.rec.b(2),
             Ex::Postpone => q.rec.b(3),
+            Ex::AutoBound(_) => unreachable!("raised by the elaborator only"),
         };
         match a {
             Answer::Bool(r) => match r {
@@ -795,6 +797,7 @@ struct Query {
     allow_level_assign: bool,
     lctx: Ctx,
     pending_depth: u32,
+    max_pending_depth: u32,
     fresh: u64,
     ins: Vec<Expr>,
 }
@@ -876,10 +879,11 @@ fn read_query(d: &mut Dec, ids: &Ids) -> Query {
     let allow_level_assign = d.b() != 0;
     let lctx = Ctx(d.u32());
     let pending_depth = d.u32();
+    let max_pending_depth = d.u32();
     let fresh = d.u();
     let n = d.u() as usize;
     let ins = (0..n).map(|_| ids.expr(d.u32())).collect();
-    Query { kind, transparency, cfg, opts, depth, allow_level_assign, lctx, pending_depth, fresh, ins }
+    Query { kind, transparency, cfg, opts, depth, allow_level_assign, lctx, pending_depth, max_pending_depth, fresh, ins }
 }
 
 fn read_res(d: &mut Dec, ids: &Ids, kind: u8) -> Res {
@@ -1148,6 +1152,7 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
     m.allow_level_assign = q.allow_level_assign;
     m.lctx = q.lctx;
     m.synth.pending_depth = q.pending_depth;
+    m.opts.max_synth_pending_depth = q.max_pending_depth;
     m.fresh = q.fresh;
     m.dirty_m.clear();
     m.dirty_l.clear();
@@ -1303,6 +1308,7 @@ fn err_tag(x: &Ex) -> u8 {
         Ex::Error(_) => 1,
         Ex::Stuck => 2,
         Ex::Postpone => 3,
+        Ex::AutoBound(_) => unreachable!("raised by the elaborator only"),
     }
 }
 

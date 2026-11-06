@@ -63,6 +63,9 @@ impl Core for Nbe {
     fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]) {
         Meta::set_scope(&mut self.m, active, local, erased)
     }
+    fn opts(&self) -> &Opts {
+        &self.opts
+    }
     fn opts_mut(&mut self) -> &mut Opts {
         &mut self.opts
     }

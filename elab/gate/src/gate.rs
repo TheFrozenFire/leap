@@ -12,14 +12,34 @@
 //!   which checks that the elaborated value `v` is definitionally equal to `X`'s value.
 //!
 //! A declaration passes when the kernel accepts all parts, the universe parameters of
-//! `leap.gate.I` are those of `X`, and the `decl` part mentions neither `X` nor a constant
-//! under `X`'s name. Writes one verdict line per block.
+//! `leap.gate.I` are those of `X`, and the `decl` part mentions neither `X` nor an auxiliary
+//! declaration Lean makes for `X` (`is_hidden`). Writes one verdict line per block.
 use crate::parse::Input;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 
 const META: &str = "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n";
+
+/// Whether `c` is `target` or an auxiliary declaration Lean makes for it: a name under it with an
+/// internal component, a matcher, an abstracted proof, an equation lemma, or a functional
+/// induction or cases principle.
+fn is_hidden(target: &str, c: &str) -> bool {
+    if c == target {
+        return true;
+    }
+    let Some(rest) = c.strip_prefix(target).and_then(|r| r.strip_prefix('.')) else { return false };
+    let first = rest.split('.').next().unwrap_or("");
+    let numbered = |p: &str| first.strip_prefix(p).is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+    rest.split('.').any(|p| p.starts_with('_') || p.bytes().all(|b| b.is_ascii_digit()))
+        || numbered("match_")
+        || numbered("proof_")
+        || numbered("eq_")
+        || matches!(
+            first,
+            "eq_def" | "eq_unfold" | "induct" | "induct_unfolding" | "mutual_induct" | "mutual_induct_unfolding" | "fun_cases" | "fun_cases_unfolding" | "congr_simp"
+        )
+}
 
 fn name_str(v: &Value) -> String {
     v.as_array()
@@ -165,8 +185,7 @@ fn check(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {
             if params != stock_params {
                 return Err(("lparams", format!("{params:?} vs stock {stock_params:?}")));
             }
-            let prefix = format!("{}.", b.target);
-            if let Some(c) = consts.iter().find(|c| **c == b.target || c.starts_with(&prefix)) {
+            if let Some(c) = consts.iter().find(|c| is_hidden(&b.target, c)) {
                 return Err(("hidden", format!("mentions {c}")));
             }
         }

@@ -3,7 +3,7 @@
 use super::Nbe;
 use crate::expr::{E, Expr};
 use crate::level::Level;
-use crate::meta::synth::{Cached, Cand, CandVal, MAX_PENDING_DEPTH, MAX_RESULT_SIZE, MAX_STEPS, TC_FVAR_BASE};
+use crate::meta::synth::{Cached, Cand, CandVal, MAX_RESULT_SIZE, MAX_STEPS, TC_FVAR_BASE};
 use crate::meta::{Ex, MKind, R, Saved, Snap, Transparency as T};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
@@ -471,7 +471,7 @@ impl Nbe {
         if self.is_class(ty).is_none() {
             return Ok(false);
         }
-        if self.synth.pending_depth >= MAX_PENDING_DEPTH {
+        if self.synth.pending_depth > self.opts.max_synth_pending_depth {
             return Ok(false);
         }
         self.synth.pending_depth += 1;

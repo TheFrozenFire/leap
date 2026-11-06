@@ -126,6 +126,8 @@ pub struct SimprocEntry {
 
 #[derive(Default)]
 pub struct Info {
+    /// The literals beyond `u64` in discrimination tree keys, numbered.
+    pub big_lits: FxHashMap<num_bigint::BigUint, u32>,
     pub simp_sets: FxHashMap<Name, SimpSet>,
     pub simprocs: Vec<SimprocEntry>,
     pub red: FxHashMap<Name, Red>,
@@ -218,7 +220,7 @@ impl Info {
                         rfl: v["rfl"].as_bool().unwrap(),
                         scope,
                     };
-                    let keys: Vec<crate::meta::discr::Key> = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, k.as_str().unwrap())).collect();
+                    let keys: Vec<crate::meta::discr::Key> = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
                     let s = self.simp_sets.entry(set).or_default();
                     let i = s.thms.len() as u32;
                     if thm.post { s.post.insert(&keys, i) } else { s.pre.insert(&keys, i) }
@@ -237,7 +239,7 @@ impl Info {
                     name: name(names, x),
                     set: name(names, &v["set"]),
                     post: v["post"].as_bool().unwrap(),
-                    keys: v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, k.as_str().unwrap())).collect(),
+                    keys: v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect(),
                     scope: opt_name(names, &v["scope"]),
                 });
             }
@@ -249,7 +251,7 @@ impl Info {
                     synth_order: std::rc::Rc::new(v["synthOrder"].as_array().unwrap().iter().map(u).collect()),
                     scope: opt_name(names, &v["scope"]),
                 };
-                let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, k.as_str().unwrap())).collect();
+                let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
                 self.instances.push(e);
                 self.inst_keys.push(keys);
             }
