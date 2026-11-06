@@ -350,7 +350,87 @@ theorem OfIter.step (hs : StoreOK W s) (h : OfIter W s it nf σ src v) {u : Ty} 
     · exact .inr ⟨_, hrun, _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _,
         hresWF _ .undefined true trivial, hresk .undefined true⟩
 
+/-- With no fuel for the call of `next`, the step runs out of fuel. -/
+theorem OfIter.step_zero (h : OfIter W s it nf σ src v) :
+    run (iteratorStepValue (callFunction 0) ⟨it, .object nf⟩) s = (.error .outOfFuel, s) := by
+  obtain ⟨_, _, _, _, _, ⟨_, _, fo, _, _, _, _, hfo, hfk, _⟩ | ⟨_, _, fo, _, _, _, _, hfo, hfk⟩⟩ := h <;>
+    simp [iteratorStepValue, iteratorStep, run_bind, callValue, Logic.run_isCallable_builtin hfo hfk,
+      callFunction, run_throw]
+
+/-- An operation whose outcomes, from a state where the iterator is the loop's, are typed: closing
+the iterator when it throws keeps them. -/
+theorem Out.closeAbrupt {α : Type} {env : EnvLoc} {sm : Summary} {R : StoreTy → α → State → Prop}
+    {x : M α} {s₁ : State} {k : Nat} (h : OfIter W s it nf σ src v) (hl : LibraryOK W s)
+    (ho : Out W s env sm [] R (run x s₁)) :
+    Out W s env sm [] R (run (closeIfAbrupt (callFunction k) ⟨it, .object nf⟩ x) s₁) := by
+  unfold JS.closeIfAbrupt
+  rw [Logic.run_tryCatch]
+  generalize run x s₁ = o at ho ⊢
+  rcases o with ⟨res, s'⟩
+  rcases res with e | a
+  · cases e with
+    | throw v' =>
+      obtain ⟨W', hst, hvv⟩ := ho
+      obtain ⟨i, hsrc⟩ := (h.transfer hst).srcAt hst.ok
+      dsimp only
+      rw [hsrc.closeThrow (hl.step hst) k v']
+      exact ⟨W', hst, hvv⟩
+    | outOfFuel => dsimp only; rw [run_throw]; trivial
+    | limit _ => dsimp only; rw [run_throw]; trivial
+    | unsupported _ => dsimp only; rw [run_throw]; exact ho
+  · exact ho
+
 end iter
+
+/-- Binding a pattern of names to a value initializes its names. -/
+theorem safe_bindNames {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)}
+    {Ψ : Flow} {p : Pattern} {τ : Ty} {Φ' : Fl} {v : Value} (ht : Typed W s env Γ σ Ψ) (hp : p.isNames = true)
+    (hb : BindsPattern Γ (some Ψ) p τ 0 Φ') (hv : ValueHasType W v (τ.subst σ)) (hvv : v.Valid s)
+    (hdecl : DeclaredIn s env p.names) (k : Nat) :
+    Out W s env {} p.names (fun W' _ s' => EnvMatches W' s' env Γ σ Φ' ∧ InitIn s' env p.names)
+      (run (bindPattern (k + 1) env .init p v) s) := by
+  cases hb with
+  | ident hx hsub _ =>
+    rw [bindPattern_ident]
+    exact initializeBinding_out ht hx hdecl hv hsub hvv
+  | array hr hbe =>
+    rename_i elems rest
+    simp only [Pattern.isNames, Bool.and_eq_true, List.all_eq_true] at hp
+    exact safe_bindArray ht (fun el hel => by
+        have := hp.1 el hel
+        rcases el with _ | q
+        · simp at this
+        · cases q with
+          | ident y => exact ⟨y, rfl⟩
+          | _ => simp at this)
+      (fun q hq => by
+        subst hq
+        have := hp.2
+        cases q with
+        | ident y => exact ⟨y, rfl⟩
+        | _ => simp at this)
+      hbe hr hv (fun _ _ _ _ _ _ _ _ _ _ => Nat.zero_le _) hdecl k
+  | default => simp [Pattern.isNames] at hp
+  | object => simp [Pattern.isNames] at hp
+
+theorem evalForOf_succ {n : Nat} {env : EnvLoc} {L : List String} {kind : Option DeclKind} {target : Pattern}
+    {r : IteratorRecord} {body : Stmt} (hk : kind = some .let ∨ kind = some .const) :
+    evalForOf (n + 1) env L kind target r body = (do
+      match ← iteratorStepValue (callFunction n) r with
+      | some v =>
+        let c ← (do
+          let ienv ← closeIfAbrupt (callFunction n) r (do
+            let ienv ← allocEnv { outer := some env }
+            for x in target.boundNames do declare ienv x (kind = some .let) none
+            bindPattern n ienv .init target v
+            pure ienv)
+          closeIfAbrupt (callFunction n) r (evalStmt n ienv body))
+        if (!loopContinues c L) = true then do
+          iteratorClose (callFunction n) r
+          pure (exitBreakable c)
+        else evalForOf n env L kind target r body
+      | _ => pure .normal) := by
+  rcases hk with rfl | rfl <;> simp only [evalForOf, bind_assoc] <;> congr 1 <;> funext o <;> cases o <;> rfl
 
 
 end JS.Types
