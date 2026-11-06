@@ -28,6 +28,11 @@ def bind (_ : CallFn) (this : Value) (_ : List Value) : M Value := do
   unless ← isCallable this do throwError .type "Value is not a function"
   unsupported "bound function internal slots"
 
+/-- Function.prototype.toString (§20.2.3.5) requires retained source text or a native source representation. -/
+def toString (_ : CallFn) (this : Value) (_ : List Value) : M Value := do
+  unless ← isCallable this do throwError .type "Function.prototype.toString requires a function"
+  unsupported "function source text representation"
+
 /-- Function (§20.2.1.1) requires parsing dynamically supplied source text. -/
 def constructor (_ : CallFn) (_ : Value) (_ : List Value) : M Value :=
   unsupported "dynamic Function source text"
@@ -37,7 +42,8 @@ def builtins : List Builtin :=
      construct := some fun call args _ => constructor call .undefined args },{ name := "Function.prototype", call := prototype },
    { name := "Function.prototype.call", call },
    { name := "Function.prototype.apply", call := apply },
-   { name := "Function.prototype.bind", call := bind }]
+   { name := "Function.prototype.bind", call := bind },
+   { name := "Function.prototype.toString", call := toString }]
 
 /-- Installs Function.prototype methods (§20.2.3). -/
 def install (global : EnvLoc) : M Unit := do
@@ -52,5 +58,6 @@ def install (global : EnvLoc) : M Unit := do
   defineMethod proto "call" "Function.prototype.call" 1
   defineMethod proto "apply" "Function.prototype.apply" 2
   defineMethod proto "bind" "Function.prototype.bind" 1
+  defineMethod proto "toString" "Function.prototype.toString" 0
 
 end JS.Builtins.Function

@@ -100,6 +100,9 @@ partial def fromArray : Native := fun call this args => do
   checkConstructor this
   if iterable then
     let a ← arrayCreate 0
+    let string ← match string with
+      | some _ => do pure (some (← toJSString call items))
+      | none => pure none
     let mut k := 0
     let mut position := 0
     repeat
@@ -134,7 +137,7 @@ partial def fromArray : Native := fun call this args => do
     setLength a len
     pure (.object a)
 
-/-- Array.prototype.push (§23.1.3): Set each argument then Set length. -/
+/-- Array.prototype.push (§23.1.3.23): Set each argument then Set length. -/
 def push : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -143,7 +146,7 @@ def push : Native := fun call this args => do
   setLength o (len + args.length)
   pure (num (len + args.length))
 
-/-- Array.prototype.pop (§23.1.3). -/
+/-- Array.prototype.pop (§23.1.3.22). -/
 def pop : Native := fun call this _ => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -155,7 +158,7 @@ def pop : Native := fun call this _ => do
   setLength o (len - 1)
   pure value
 
-/-- Array.prototype.shift (§23.1.3). -/
+/-- Array.prototype.shift (§23.1.3.27). -/
 def shift : Native := fun call this _ => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -170,7 +173,7 @@ def shift : Native := fun call this _ => do
   setLength o (len - 1)
   pure first
 
-/-- Array.prototype.unshift (§23.1.3), moving existing indices in descending order. -/
+/-- Array.prototype.unshift (§23.1.3.37), moving existing indices in descending order. -/
 def unshift : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -185,7 +188,7 @@ def unshift : Native := fun call this args => do
   setLength o (len + count)
   pure (num (len + count))
 
-/-- Array.prototype.slice (§23.1.3), preserving absent properties. -/
+/-- Array.prototype.slice (§23.1.3.28), preserving absent properties. -/
 def slice : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -204,7 +207,7 @@ def deleteCount (call : CallFn) (args : List Value) (len start : Nat) : M Nat :=
   if args.length == 1 then return len - start
   pure (min (len - start) (← integer call (arg args 1) len).toNat)
 
-/-- Array.prototype.splice (§23.1.3). -/
+/-- Array.prototype.splice (§23.1.3.31). -/
 def splice : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -231,7 +234,7 @@ def splice : Native := fun call this args => do
   setLength o (len - count + added)
   pure (.object a)
 
-/-- Array.prototype.concat (§23.1.3), with IsConcatSpreadable's intrinsic array behavior. -/
+/-- Array.prototype.concat (§23.1.3.2), with IsConcatSpreadable's intrinsic array behavior. -/
 def concat : Native := fun call this args => do
   let o ← toObject this
   let a ← speciesCreate o 0
@@ -251,7 +254,7 @@ def concat : Native := fun call this args => do
   setLength a n
   pure (.object a)
 
-/-- Array.prototype.join (§23.1.3). Recursive cycles have implementation-defined handling. -/
+/-- Array.prototype.join (§23.1.3.18). Recursive cycles have implementation-defined handling. -/
 def join : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -263,14 +266,14 @@ def join : Native := fun call this args => do
     unless value == .undefined || value == .null do result := result ++ (← toJSString call value)
   pure (.string result)
 
-/-- Array.prototype.toString (§23.1.3), dynamically looking up join. -/
+/-- Array.prototype.toString (§23.1.3.36), dynamically looking up join. -/
 def toString : Native := fun call this _ => do
   let o ← toObject this
   let method ← getProp o (ofString "join")
   if ← isCallable method then call method (.object o) []
   else Object.toString call (.object o) []
 
-/-- Array.prototype.indexOf/lastIndexOf/includes (§23.1.3). Includes uses Get and SameValueZero. -/
+/-- Array.prototype.indexOf/lastIndexOf/includes (§23.1.3.17, §23.1.3.20, §23.1.3.16). Includes uses Get and SameValueZero. -/
 def search (mode : String) : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -295,7 +298,7 @@ def search (mode : String) : Native := fun call this args => do
       if equal then return if mode == "includes" then .bool true else num k
   pure failure
 
-/-- Array.prototype.reverse (§23.1.3), preserving holes and the prescribed Get/Set order. -/
+/-- Array.prototype.reverse (§23.1.3.26), preserving holes and the prescribed Get/Set order. -/
 def reverse : Native := fun call this _ => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -316,7 +319,7 @@ def reverse : Native := fun call this _ => do
       putIndex o upper lowerValue
   pure (.object o)
 
-/-- Array.prototype.fill (§23.1.3). -/
+/-- Array.prototype.fill (§23.1.3.7). -/
 def fill : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -325,8 +328,7 @@ def fill : Native := fun call this args => do
   for k in [start:stop] do putIndex o k (arg args 0)
   pure (.object o)
 
-/-- Array.prototype.map/filter/forEach/some/every/find/findIndex/findLast/findLastIndex (§23.1.3).
-The initial length is fixed; HasProperty and Get observe callback mutations at each index. -/
+/-- Array.prototype.map/filter/forEach/some/every (§23.1.3.21, §23.1.3.8, §23.1.3.15, §23.1.3.29, §23.1.3.6) and FindViaPredicate (§23.1.3.12.1) for find/findIndex/findLast/findLastIndex. The initial length is fixed; HasProperty and Get observe callback mutations at each index. -/
 def iterate (mode : String) : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -358,7 +360,7 @@ def iterate (mode : String) : Native := fun call this args => do
   if mode == "findIndex" || mode == "findLastIndex" then return .number (.ofInt (-1))
   pure .undefined
 
-/-- Array.prototype.reduce/reduceRight (§23.1.3), including the absent initial accumulator. -/
+/-- Array.prototype.reduce/reduceRight (§23.1.3.24, §23.1.3.25), including the absent initial accumulator. -/
 def reduce (backwards : Bool) : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -377,7 +379,7 @@ def reduce (backwards : Bool) : Native := fun call this args => do
   unless initialized do throwError .type "Reduce of empty array with no initial value"
   pure accumulator
 
-/-- CompareArrayElements (§23.1.3), ordering undefined after defined values. -/
+/-- CompareArrayElements (§23.1.3.30.2), ordering undefined after defined values. -/
 def compareElements (call : CallFn) (comparator x y : Value) : M Bool := do
   if x == .undefined then return y == .undefined
   if y == .undefined then return true
@@ -389,8 +391,7 @@ def compareElements (call : CallFn) (comparator x y : Value) : M Bool := do
     let sy ← toJSString call y
     pure (!sy.lessThan sx)
 
-/-- Stable merge sort for SortIndexedProperties (§23.1.3). For consistent comparators its
-result matches conforming engines; comparator call order is implementation-defined. -/
+/-- Stable merge sort for SortIndexedProperties (§23.1.3.30.1). For consistent comparators its result matches conforming engines; comparator call order is implementation-defined. -/
 def merge (compare : Value → Value → M Bool) : List Value → List Value → M (List Value)
   | [], ys => pure ys
   | xs, [] => pure xs
@@ -408,7 +409,7 @@ def mergeSort (compare : Value → Value → M Bool) (xs : List Value) : M (List
     merge compare left right
 termination_by xs.length
 
-/-- Array.prototype.sort/toSorted (§23.1.3), using skip-holes/read-through-holes respectively. -/
+/-- Array.prototype.sort/toSorted (§23.1.3.30, §23.1.3.34), using skip-holes/read-through-holes respectively. -/
 def sort (copy : Bool) : Native := fun call this args => do
   let comparator := arg args 0
   if comparator != .undefined then
@@ -426,7 +427,7 @@ def sort (copy : Bool) : Native := fun call this args => do
     for k in [sorted.length:len] do deleteIndex o k
   pure (.object a)
 
-/-- Array.prototype.at (§23.1.3). -/
+/-- Array.prototype.at (§23.1.3.1). -/
 def atIndex : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -435,7 +436,7 @@ def atIndex : Native := fun call this args => do
   if k < 0 || k ≥ Int.ofNat len then return .undefined
   getIndex o k.toNat
 
-/-- FlattenIntoArray (§23.1.3), with live HasProperty checks and a fixed source length. -/
+/-- FlattenIntoArray (§23.1.3.13.1), with live HasProperty checks and a fixed source length. -/
 partial def flatten (call : CallFn) (target source len start depth : Nat)
     (infinite : Bool) (ancestors : List Loc) (mapper thisArg : Value) : M Nat := do
   let mut n := start
@@ -455,8 +456,7 @@ partial def flatten (call : CallFn) (target source len start depth : Nat)
         n := n + 1
   pure n
 
-/-- Array.prototype.flat/flatMap (§23.1.3). Infinite depth traverses acyclic
-arrays; cycles are reported as unsupported. -/
+/-- Array.prototype.flat/flatMap (§23.1.3.13, §23.1.3.14). Infinite depth traverses acyclic arrays; cycles are reported as unsupported. -/
 def flat (mapping : Bool) : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -474,7 +474,7 @@ def flat (mapping : Bool) : Native := fun call this args => do
   let _ ← flatten call a o len 0 depth infinite [o] mapper (arg args 1)
   pure (.object a)
 
-/-- Array.prototype.toReversed (§23.1.3), materializing holes as undefined. -/
+/-- Array.prototype.toReversed (§23.1.3.33), materializing holes as undefined. -/
 def toReversed : Native := fun call this _ => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -482,7 +482,7 @@ def toReversed : Native := fun call this _ => do
   for k in [0:len] do createIndex a k (← getIndex o (len - 1 - k))
   pure (.object a)
 
-/-- Array.prototype.toSpliced (§23.1.3), omitting reads of deleted indices. -/
+/-- Array.prototype.toSpliced (§23.1.3.35), omitting reads of deleted indices. -/
 def toSpliced : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o
@@ -498,7 +498,7 @@ def toSpliced : Native := fun call this args => do
     createIndex a (k - count + items.length) (← getIndex o k)
   pure (.object a)
 
-/-- Array.prototype.with (§23.1.3), checking range before any indexed Get. -/
+/-- Array.prototype.with (§23.1.3.39), checking range before any indexed Get. -/
 def withValue : Native := fun call this args => do
   let o ← toObject this
   let len ← lengthOfArrayLike call o

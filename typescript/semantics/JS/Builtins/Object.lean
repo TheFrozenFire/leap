@@ -55,7 +55,7 @@ def constructor (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
   | .undefined | .null => pure (.object (← allocOrdinary))
   | v => pure (.object (← toObject v))
 
-/-- EnumerableOwnProperties (§7.3.23), used by Object.keys/values/entries (§20.1.2). -/
+/-- EnumerableOwnProperties (§7.3.23), used by Object.keys/values/entries (§20.1.2.19, §20.1.2.24, §20.1.2.5). -/
 def enumerable (mode : String) (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
   let o ← toObject (arg args 0)
   let keys ← ownPropertyKeys o
@@ -110,7 +110,7 @@ def freeze (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
         throwError .type "Cannot freeze object"
   pure value
 
-/-- Object.isFrozen (§20.1.2.15) and TestIntegrityLevel (§7.3.16). -/
+/-- Object.isFrozen (§20.1.2.17) and TestIntegrityLevel (§7.3.16). -/
 def isFrozen (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
   let .object o := arg args 0 | return .bool true
   if (← getObj o).extensible then return .bool false
@@ -150,7 +150,10 @@ def toString (_ : CallFn) (this : Value) (_ : List Value) : M Value := do
     | .number _ => pure "Number"
     | .string _ => pure "String"
     | .object l => do
-      pure <| match (← getObj l).kind with
+      let i ← intrinsics
+      if l == i.numberPrototype then pure "Number"
+      else if l == i.booleanPrototype then pure "Boolean"
+      else pure <| match (← getObj l).kind with
         | .array _ => "Array"
         | .closure _ | .builtin _ => "Function"
         | .error => "Error"
