@@ -3,6 +3,7 @@
 use super::{Ex, MKind, Meta, R, Transparency as T};
 use crate::expr::{E, Expr};
 use crate::name::{Name, Names};
+use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
@@ -32,7 +33,12 @@ struct Node {
     vals: Vec<u32>,
     star: Option<u32>,
     children: Vec<(Key, u32)>,
+    /// `children` by key, kept for nodes with many children.
+    index: FxHashMap<Key, u32>,
 }
+
+/// Nodes with at least this many children also index them by key.
+const INDEX_MIN: usize = 8;
 
 #[derive(Default)]
 pub struct Trie {
@@ -117,16 +123,26 @@ impl Trie {
             self.nodes[n as usize].star = Some(c);
             return c;
         }
-        if let Some(&(_, c)) = self.nodes[n as usize].children.iter().find(|(k2, _)| *k2 == k) {
+        if let Some(c) = self.child(n, k) {
             return c;
         }
         let c = self.nodes.len() as u32;
         self.nodes.push(Node::default());
-        self.nodes[n as usize].children.push((k, c));
+        let node = &mut self.nodes[n as usize];
+        node.children.push((k, c));
+        if node.children.len() == INDEX_MIN {
+            node.index = node.children.iter().copied().collect();
+        } else if node.children.len() > INDEX_MIN {
+            node.index.insert(k, c);
+        }
         c
     }
     fn child(&self, n: u32, k: Key) -> Option<u32> {
-        self.nodes[n as usize].children.iter().find(|(k2, _)| *k2 == k).map(|&(_, c)| c)
+        let node = &self.nodes[n as usize];
+        if node.children.len() >= INDEX_MIN {
+            return node.index.get(&k).copied();
+        }
+        node.children.iter().find(|(k2, _)| *k2 == k).map(|&(_, c)| c)
     }
 }
 
@@ -280,12 +296,10 @@ impl Meta {
     fn dt_process(&mut self, trie: &Trie, skip: u32, todo: Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
         let node = &trie.nodes[n as usize];
         if skip > 0 {
-            let s = node.star;
-            let cs = node.children.clone();
-            if let Some(s) = s {
+            if let Some(s) = node.star {
                 self.dt_process(trie, skip - 1, todo.clone(), s, out)?;
             }
-            for (k, c) in cs {
+            for &(k, c) in &node.children {
                 self.dt_process(trie, skip - 1 + k.arity(), todo.clone(), c, out)?;
             }
             return Ok(());
@@ -306,8 +320,7 @@ impl Meta {
         }
         if k == Key::Star {
             // The star edge was visited above; now every other edge, skipping its arguments.
-            let cs = trie.nodes[n as usize].children.clone();
-            for (k2, c) in cs {
+            for &(k2, c) in &trie.nodes[n as usize].children {
                 self.dt_process(trie, k2.arity(), todo.clone(), c, out)?;
             }
         } else if let Some(c) = trie.child(n, k) {
