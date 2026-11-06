@@ -163,7 +163,7 @@ impl Meta {
         self.transparency = old;
         r
     }
-    fn with_at_least<X>(&mut self, t: T, f: impl FnOnce(&mut Self) -> X) -> X {
+    pub(crate) fn with_at_least<X>(&mut self, t: T, f: impl FnOnce(&mut Self) -> X) -> X {
         let t = self.transparency.max(t);
         self.with_trans(t, f)
     }
@@ -266,7 +266,7 @@ impl Meta {
 
     // Helpers on metavariables.
 
-    fn is_abstracted_unassigned_mvar(&self, mut e: Expr) -> bool {
+    pub(crate) fn is_abstracted_unassigned_mvar(&self, mut e: Expr) -> bool {
         loop {
             match self.st.get(e) {
                 E::Lam(_, _, _, b) => e = b,
@@ -307,7 +307,7 @@ impl Meta {
         }
         Some(g)
     }
-    fn is_eta_unassigned_mvar(&mut self, e: Expr) -> bool {
+    pub(crate) fn is_eta_unassigned_mvar(&mut self, e: Expr) -> bool {
         match self.eta_expanded(e) {
             Some(x) => match self.st.get(x) {
                 E::MVar(m) => {
@@ -331,7 +331,7 @@ impl Meta {
         }
     }
 
-    fn try_synth_pending(&mut self, e: Expr) -> R<bool> {
+    pub(crate) fn try_synth_pending(&mut self, e: Expr) -> R<bool> {
         match self.get_stuck_mvar(e) {
             Some(m) => self.synth_pending(m),
             None => Ok(false),
@@ -1332,7 +1332,7 @@ impl Meta {
         }
     }
 
-    fn expensive(&mut self, t: Expr, s: Expr) -> R<bool> {
+    pub(crate) fn expensive(&mut self, t: Expr, s: Expr) -> R<bool> {
         match self.defeq_eta(t, s)? {
             LB::True => return Ok(true),
             LB::False => return Ok(false),
@@ -1366,6 +1366,11 @@ impl Meta {
             LB::False => return Ok(false),
             LB::Undef => {}
         }
+        self.after_delta(t, s)
+    }
+
+    /// The steps of `expensive` after lazy delta reduction.
+    pub(crate) fn after_delta(&mut self, t: Expr, s: Expr) -> R<bool> {
         if self.eta_struct(t, s)? || self.eta_struct(s, t)? {
             return Ok(true);
         }
@@ -1519,7 +1524,7 @@ impl Meta {
         }
     }
 
-    fn hints_lt(a: Hints, b: Hints) -> bool {
+    pub(crate) fn hints_lt(a: Hints, b: Hints) -> bool {
         // Lean's `ReducibilityHints.lt`.
         match (a, b) {
             (Hints::Abbrev, Hints::Abbrev) => false,
@@ -1530,7 +1535,7 @@ impl Meta {
         }
     }
 
-    fn is_non_trivial_regular(&mut self, c: Name) -> bool {
+    pub(crate) fn is_non_trivial_regular(&mut self, c: Name) -> bool {
         let Some(ci) = self.find(c) else { return false };
         let Kind::Def { value, hints } = ci.kind else { return false };
         match hints {
@@ -1718,7 +1723,7 @@ impl Meta {
         }
     }
 
-    fn defeq_delta(&mut self, t: Expr, s: Expr) -> R<LB> {
+    pub(crate) fn defeq_delta(&mut self, t: Expr, s: Expr) -> R<LB> {
         let ti = self.delta_candidate(t);
         let si = self.delta_candidate(s);
         if self.trace_defeq {
@@ -1970,7 +1975,7 @@ impl Meta {
         Ok(false)
     }
 
-    fn app_fallback(&mut self, t: Expr, s: Expr) -> R<bool> {
+    pub(crate) fn app_fallback(&mut self, t: Expr, s: Expr) -> R<bool> {
         let saved = self.save();
         let r = match self.on_failure(t, s) {
             Ok(b) => Some(b),
