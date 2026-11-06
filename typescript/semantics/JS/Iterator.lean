@@ -98,11 +98,11 @@ def iteratorToList : Nat → CallFn → IteratorRecord → M (List Value)
     | none => pure []
 
 /-- AddEntriesFromIterable (§24.1.1.2), with the adder as the operation it performs on a key
-and a value. -/
-def addEntriesFromIterable (call : CallFn) (iterable : Value) (adder : Value → Value → M Unit) :
+and a value. The fuel bounds the iterator's steps. -/
+def addEntriesFromIterable (fuel : Nat) (call : CallFn) (iterable : Value) (adder : Value → Value → M Unit) :
     M Unit := do
   let r ← getIterator call iterable
-  for _ in [0:← builtinFuel] do
+  for _ in [0:fuel] do
     let some next ← iteratorStepValue call r | return
     let .object entry := next
       | iteratorCloseThrow call r (← newError .type "Iterator value is not an entry object")
@@ -122,14 +122,14 @@ def canonicalizeKeyedCollectionKey : Value → Value
   | v => v
 
 /-- GroupBy (§7.3.35) with AddValueToKeyedGroup (§7.3.34): the groups' keys and elements in
-order of first occurrence. -/
-def groupBy (call : CallFn) (items callback : Value) (coercion : KeyCoercion) :
+order of first occurrence. The fuel bounds the iterator's steps. -/
+def groupBy (fuel : Nat) (call : CallFn) (items callback : Value) (coercion : KeyCoercion) :
     M (List (Value × List Value)) := do
   if items matches .undefined | .null then throwError .type "Cannot group undefined or null"
   unless ← isCallable callback do throwError .type "Callback is not callable"
   let r ← getIterator call items
   let mut groups : Array (Value × Array Value) := #[]
-  for k in [0:← builtinFuel] do
+  for k in [0:fuel] do
     let some value ← iteratorStepValue call r | return groups.toList.map fun (k, es) => (k, es.toList)
     let key ← closeIfAbrupt call r do
       let key ← call callback .undefined [value, .number (.ofNat k)]

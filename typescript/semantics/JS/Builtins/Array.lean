@@ -111,7 +111,7 @@ def of : Native := fun call this args => do
   pure (.object a)
 
 /-- Array.from (§23.1.2.1). -/
-def fromArray : Native := fun call this args => do
+def fromArray : BuiltinCall := fun fuel call this args => do
   let items := arg args 0
   let mapper := arg args 1
   let mapping := mapper != .undefined
@@ -122,7 +122,7 @@ def fromArray : Native := fun call this args => do
     checkConstructor this
     let a ← arrayCreate 0
     let r ← getIteratorFromMethod call items usingIterator
-    for k in [0:← builtinFuel] do
+    for k in [0:fuel] do
       let some next ← iteratorStepValue call r | do
         setLength call a k
         return .object a
@@ -542,17 +542,17 @@ def methods : List (String × Nat × Native) :=
    ("toReversed", 0, toReversed), ("toSorted", 1, sort true), ("toSpliced", 2, toSpliced),
    ("with", 2, withValue), ("keys", 0, iterator .key), ("entries", 0, iterator .keyValue)]
 
-def statics : List (String × Nat × Native) :=
-  [("isArray", 1, isArray), ("of", 0, of), ("from", 1, fromArray)]
+def statics : List (String × Nat × BuiltinCall) :=
+  [("isArray", 1, fun _ => isArray), ("of", 0, fun _ => of), ("from", 1, fromArray)]
 
 def builtins : List Builtin :=
-  [{ name := "Array", call := fun call _ args => do create (← intrinsics).arrayPrototype call args,
-     construct := some fun call args newTarget => do
+  [{ name := "Array", call := fun _ call _ args => do create (← intrinsics).arrayPrototype call args,
+     construct := some fun _ call args newTarget => do
        create (← getPrototypeFromConstructor call newTarget (← intrinsics).arrayPrototype) call args }] ++
-  methods.map (fun (name, _, call) => { name := "Array.prototype." ++ name, call }) ++
+  methods.map (fun (name, _, call) => { name := "Array.prototype." ++ name, call := fun _ => call }) ++
   statics.map (fun (name, _, call) => { name := "Array." ++ name, call }) ++
-  [{ name := "Array.prototype.values", call := iterator .value },
-   { name := "get Array[@@species]", call := fun _ this _ => pure this }]
+  [{ name := "Array.prototype.values", call := fun _ => iterator .value },
+   { name := "get Array[@@species]", call := fun _ _ this _ => pure this }]
 
 /-- The names in Array.prototype[@@unscopables] (§23.1.3.41), in order. -/
 def unscopables : List String :=

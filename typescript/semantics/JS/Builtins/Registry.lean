@@ -4,20 +4,24 @@ import JS.Iterator
 # Built-in functions
 
 A built-in function object (§10.3) is an object of kind `builtin name`; its behavior is the
-`Builtin` of that name in `builtins`. A built-in receives the call operation, for callbacks and
-conversions, the `this` value and the arguments.
+`Builtin` of that name in `builtins`. A built-in receives the fuel of its call, which bounds its
+loops that call ECMAScript code an unbounded number of times, such as the steps of an iterator;
+the call operation, for callbacks and conversions; the `this` value and the arguments.
 -/
 
 namespace JS
 
+/-- [[Call]] of a built-in: the fuel, the call operation, the `this` value and the arguments. -/
+abbrev BuiltinCall := Nat → CallFn → Value → List Value → M Value
+
 structure Builtin where
   name : String
   /-- [[Call]] -/
-  call : CallFn → Value → List Value → M Value
-  /-- [[Construct]], for built-in constructors: the call operation, the arguments and the
-  new.target (§10.3.2), which is the constructor itself for `new C(…)` and the derived class for
-  `super(…)`. -/
-  construct : Option (CallFn → List Value → Loc → M Value) := none
+  call : BuiltinCall
+  /-- [[Construct]], for built-in constructors: the fuel, the call operation, the arguments and
+  the new.target (§10.3.2), which is the constructor itself for `new C(…)` and the derived class
+  for `super(…)`. -/
+  construct : Option (Nat → CallFn → List Value → Loc → M Value) := none
 
 /-- The argument at an index, `undefined` when absent. -/
 def arg (args : List Value) (i : Nat) : Value := args.getD i .undefined

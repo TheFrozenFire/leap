@@ -23,20 +23,20 @@ def findEntry (entries : Entries) (key : Value) : Option Nat :=
   entries.findIdx? fun | some (k, _) => Value.sameValue k key | none => false
 
 /-- Map (§24.1.1.1) as a constructor, with AddEntriesFromIterable (§24.1.1.2). -/
-def construct (call : CallFn) (args : List Value) (newTarget : Loc) : M Value := do
+def construct (fuel : Nat) (call : CallFn) (args : List Value) (newTarget : Loc) : M Value := do
   let proto ← getPrototypeFromConstructor call newTarget (← intrinsics).mapPrototype
   let map ← allocObj { kind := .map #[], proto := some proto }
   let iterable := arg args 0
   if iterable matches .undefined | .null then return .object map
   let adder ← getProp call map (ofString "set")
   unless ← isCallable adder do throwError .type "Map.prototype.set is not a function"
-  addEntriesFromIterable call iterable fun k v => do
+  addEntriesFromIterable fuel call iterable fun k v => do
     let _ ← call adder (.object map) [k, v]
   pure (.object map)
 
 /-- Map.groupBy (§24.1.2.1). -/
-def groupBy (call : CallFn) (_ : Value) (args : List Value) : M Value := do
-  let groups ← JS.groupBy call (arg args 0) (arg args 1) .collection
+def groupBy (fuel : Nat) (call : CallFn) (_ : Value) (args : List Value) : M Value := do
+  let groups ← JS.groupBy fuel call (arg args 0) (arg args 1) .collection
   let mut entries : Entries := #[]
   for (key, elements) in groups do
     entries := entries.push (some (key, .object (← allocArray elements)))
@@ -63,12 +63,12 @@ def iterator (kind : IterationKind) (_ : CallFn) (this : Value) (_ : List Value)
 
 /-- Map.prototype.forEach (§24.1.3.5): the entries are re-read after each callback, which may
 add entries. -/
-def forEach (call : CallFn) (this : Value) (args : List Value) : M Value := do
+def forEach (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let (l, _) ← thisMap this
   let callback := arg args 0
   unless ← isCallable callback do throwError .type "Callback is not callable"
   let mut index := 0
-  for _ in [0:← builtinFuel] do
+  for _ in [0:fuel] do
     let (_, entries) ← thisMap (.object l)
     if index ≥ entries.size then return .undefined
     let e := entries[index]!
@@ -103,17 +103,17 @@ def size (_ : CallFn) (this : Value) (_ : List Value) : M Value := do
   let (_, entries) ← thisMap this
   pure (.number (.ofNat (entries.filter Option.isSome).size))
 
-def methods : List (String × Nat × (CallFn → Value → List Value → M Value)) :=
-  [("get", 1, getEntry), ("set", 2, setEntry), ("has", 1, has), ("delete", 1, delete),
-   ("clear", 0, clear), ("entries", 0, iterator .keyValue), ("forEach", 1, forEach),
-   ("keys", 0, iterator .key), ("values", 0, iterator .value)]
+def methods : List (String × Nat × BuiltinCall) :=
+  [("get", 1, fun _ => getEntry), ("set", 2, fun _ => setEntry), ("has", 1, fun _ => has),
+   ("delete", 1, fun _ => delete), ("clear", 0, fun _ => clear), ("entries", 0, fun _ => iterator .keyValue),
+   ("forEach", 1, forEach), ("keys", 0, fun _ => iterator .key), ("values", 0, fun _ => iterator .value)]
 
 def builtins : List Builtin :=
-  [{ name := "Map", call := fun _ _ _ => throwError .type "Constructor Map requires 'new'",
+  [{ name := "Map", call := fun _ _ _ _ => throwError .type "Constructor Map requires 'new'",
      construct := some construct },
    { name := "Map.groupBy", call := groupBy },
-   { name := "get Map[@@species]", call := fun _ this _ => pure this },
-   { name := "get Map.prototype.size", call := size }] ++
+   { name := "get Map[@@species]", call := fun _ _ this _ => pure this },
+   { name := "get Map.prototype.size", call := fun _ => size }] ++
   methods.map fun (name, _, f) => { name := "Map.prototype." ++ name, call := f }
 
 /-- The Map constructor and prototype (§24.1.2, §24.1.3). -/

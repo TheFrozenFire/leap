@@ -81,17 +81,17 @@ def assign (call : CallFn) (_ : Value) (args : List Value) : M Value := do
   pure (.object target)
 
 /-- Object.fromEntries (§20.1.2.7). -/
-def fromEntries (call : CallFn) (_ : Value) (args : List Value) : M Value := do
+def fromEntries (fuel : Nat) (call : CallFn) (_ : Value) (args : List Value) : M Value := do
   let iterable := arg args 0
   if iterable matches .undefined | .null then throwError .type "Cannot convert undefined or null to object"
   let obj ← allocOrdinary
-  addEntriesFromIterable call iterable fun key value => do
+  addEntriesFromIterable fuel call iterable fun key value => do
     createDataPropertyOrThrow call obj (← toPropertyKey call key) value
   pure (.object obj)
 
 /-- Object.groupBy (§20.1.2.13). -/
-def groupBy (call : CallFn) (_ : Value) (args : List Value) : M Value := do
-  let groups ← JS.groupBy call (arg args 0) (arg args 1) .property
+def groupBy (fuel : Nat) (call : CallFn) (_ : Value) (args : List Value) : M Value := do
+  let groups ← JS.groupBy fuel call (arg args 0) (arg args 1) .property
   let obj ← ordinaryObjectCreate none
   for (key, elements) in groups do
     createDataPropertyOrThrow call obj (← toPropertyKey call key) (.object (← allocArray elements))
@@ -342,31 +342,31 @@ def methods : List (String × Nat × (CallFn → Value → List Value → M Valu
   [("hasOwnProperty", 1, ownTest false), ("propertyIsEnumerable", 1, ownTest true),
    ("toString", 0, toString), ("valueOf", 0, valueOf), ("isPrototypeOf", 1, isPrototypeOf)]
 
-def statics : List (String × Nat × (CallFn → Value → List Value → M Value)) :=
-  [("keys", 1, enumerable "keys"), ("values", 1, enumerable "values"),
-   ("entries", 1, enumerable "entries"), ("assign", 2, assign), ("fromEntries", 1, fromEntries),
-   ("freeze", 1, setIntegrityLevel true), ("isFrozen", 1, testIntegrityLevel true), ("getPrototypeOf", 1, getPrototypeOf),
-   ("create", 2, create), ("getOwnPropertyDescriptor", 2, getOwnPropertyDescriptor),
-   ("getOwnPropertyDescriptors", 1, getOwnPropertyDescriptors), ("defineProperty", 3, defineProperty),
-   ("defineProperties", 2, defineProperties), ("getOwnPropertyNames", 1, getOwnPropertyNames),
-   ("getOwnPropertySymbols", 1, getOwnPropertySymbols), ("groupBy", 2, groupBy),
-   ("is", 2, is), ("isExtensible", 1, isExtensible), ("preventExtensions", 1, preventExtensions),
-   ("seal", 1, setIntegrityLevel false), ("isSealed", 1, testIntegrityLevel false),
-   ("hasOwn", 2, hasOwn), ("setPrototypeOf", 2, setPrototypeOf)]
+def statics : List (String × Nat × BuiltinCall) :=
+  [("keys", 1, fun _ => enumerable "keys"), ("values", 1, fun _ => enumerable "values"),
+   ("entries", 1, fun _ => enumerable "entries"), ("assign", 2, fun _ => assign), ("fromEntries", 1, fromEntries),
+   ("freeze", 1, fun _ => setIntegrityLevel true), ("isFrozen", 1, fun _ => testIntegrityLevel true), ("getPrototypeOf", 1, fun _ => getPrototypeOf),
+   ("create", 2, fun _ => create), ("getOwnPropertyDescriptor", 2, fun _ => getOwnPropertyDescriptor),
+   ("getOwnPropertyDescriptors", 1, fun _ => getOwnPropertyDescriptors), ("defineProperty", 3, fun _ => defineProperty),
+   ("defineProperties", 2, fun _ => defineProperties), ("getOwnPropertyNames", 1, fun _ => getOwnPropertyNames),
+   ("getOwnPropertySymbols", 1, fun _ => getOwnPropertySymbols), ("groupBy", 2, groupBy),
+   ("is", 2, fun _ => is), ("isExtensible", 1, fun _ => isExtensible), ("preventExtensions", 1, fun _ => preventExtensions),
+   ("seal", 1, fun _ => setIntegrityLevel false), ("isSealed", 1, fun _ => testIntegrityLevel false),
+   ("hasOwn", 2, fun _ => hasOwn), ("setPrototypeOf", 2, fun _ => setPrototypeOf)]
 
 /-- Object built-ins (§20.1) and %ThrowTypeError% (§10.2.4.1), whose [[Call]] throws a TypeError. -/
 def builtins : List Builtin :=
-  [{ name := "Object", call := constructor,
-     construct := some fun call args newTarget => do
+  [{ name := "Object", call := fun _ => constructor,
+     construct := some fun _ call args newTarget => do
        -- Step 1: a NewTarget other than Object itself, as `super(…)` in a subclass passes it.
        if (← getObj newTarget).kind matches .builtin "Object" then constructor call .undefined args
        else
          let proto ← getPrototypeFromConstructor call newTarget (← intrinsics).objectPrototype
          pure (.object (← ordinaryObjectCreate (some proto))) }] ++
-  [{ name := "Object.prototype.get __proto__", call := getProto },
-   { name := "Object.prototype.set __proto__", call := setProto },
-   { name := "%ThrowTypeError%", call := fun _ _ _ => throwError .type "Restricted property" }] ++
-  methods.map (fun (name, _, call) => { name := "Object.prototype." ++ name, call }) ++
+  [{ name := "Object.prototype.get __proto__", call := fun _ => getProto },
+   { name := "Object.prototype.set __proto__", call := fun _ => setProto },
+   { name := "%ThrowTypeError%", call := fun _ _ _ _ => throwError .type "Restricted property" }] ++
+  methods.map (fun (name, _, call) => { name := "Object.prototype." ++ name, call := fun _ => call }) ++
   statics.map (fun (name, _, call) => { name := "Object." ++ name, call })
 
 /-- Installs Object (§20.1) and its prototype methods. -/

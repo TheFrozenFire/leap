@@ -326,10 +326,10 @@ def afterDone (x : M α) : ExceptT (Value × Bool) M α := do
   | .error v => throw (v, true)
 
 /-- The loop of a Perform operation: `element` for each value of the iterator with its index,
-then `finish`. The loop is bounded by the fuel of the built-in's call. -/
-def performLoop (call : CallFn) (r : IteratorRecord) (finish : M Value)
+then `finish`. The fuel bounds the iterator's steps. -/
+def performLoop (fuel : Nat) (call : CallFn) (r : IteratorRecord) (finish : M Value)
     (element : Nat → Value → M Unit) : ExceptT (Value × Bool) M Value := do
-  for index in [0:← builtinFuel] do
+  for index in [0:fuel] do
     let some next ← stepValue call r | return ← afterDone finish
     notDone (element index next)
   ExceptT.lift (throw .outOfFuel)
@@ -343,11 +343,11 @@ def appendUndefined (l : Loc) : M Unit := do
   setRecordFields l ((← recordFields l).push .undefined)
 
 /-- Promise.all (§27.2.4.1) with PerformPromiseAll (§27.2.4.1.2). -/
-def all (call : CallFn) (this : Value) (args : List Value) : M Value :=
+def all (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value :=
   combinator call this (arg args 0) fun r capability promiseResolve => do
     let values ← newRecord #[]
     let remaining ← newRecord #[.number (.ofNat 1)]
-    performLoop call r
+    performLoop fuel call r
       (do
         if ← decrementCount remaining then
           let _ ← callValue call capability.resolve .undefined [← recordArray values]
@@ -360,11 +360,11 @@ def all (call : CallFn) (this : Value) (args : List Value) : M Value :=
         let _ ← invoke call nextPromise "then" [onFulfilled, capability.reject]
 
 /-- Promise.allSettled (§27.2.4.2) with PerformPromiseAllSettled (§27.2.4.2.1). -/
-def allSettled (call : CallFn) (this : Value) (args : List Value) : M Value :=
+def allSettled (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value :=
   combinator call this (arg args 0) fun r capability promiseResolve => do
     let values ← newRecord #[]
     let remaining ← newRecord #[.number (.ofNat 1)]
-    performLoop call r
+    performLoop fuel call r
       (do
         if ← decrementCount remaining then
           let _ ← callValue call capability.resolve .undefined [← recordArray values]
@@ -379,11 +379,11 @@ def allSettled (call : CallFn) (this : Value) (args : List Value) : M Value :=
         let _ ← invoke call nextPromise "then" [onFulfilled, onRejected]
 
 /-- Promise.any (§27.2.4.3) with PerformPromiseAny (§27.2.4.3.1). -/
-def any (call : CallFn) (this : Value) (args : List Value) : M Value :=
+def any (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value :=
   combinator call this (arg args 0) fun r capability promiseResolve => do
     let errors ← newRecord #[]
     let remaining ← newRecord #[.number (.ofNat 1)]
-    performLoop call r
+    performLoop fuel call r
       (do
         if ← decrementCount remaining then
           throw (.throw (← Error.newAggregateError (← recordFields errors).toList))
@@ -396,9 +396,9 @@ def any (call : CallFn) (this : Value) (args : List Value) : M Value :=
         let _ ← invoke call nextPromise "then" [capability.resolve, onRejected]
 
 /-- Promise.race (§27.2.4.5) with PerformPromiseRace (§27.2.4.5.1). -/
-def race (call : CallFn) (this : Value) (args : List Value) : M Value :=
+def race (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value :=
   combinator call this (arg args 0) fun r capability promiseResolve =>
-    performLoop call r (pure capability.promise) fun _ next => do
+    performLoop fuel call r (pure capability.promise) fun _ next => do
       let nextPromise ← callValue call promiseResolve this [next]
       let _ ← invoke call nextPromise "then" [capability.resolve, capability.reject]
 
@@ -479,20 +479,20 @@ def callClosure (call : CallFn) (self : Loc) (c : BuiltinClosure) (args : List V
 
 def builtins : List Builtin := [
   { name := "Promise",
-    call := fun _ _ _ => throwError .type "Promise constructor cannot be invoked without 'new'",
-    construct := some constructPromise },
-  { name := "Promise.prototype.then", call := «then» },
-  { name := "Promise.prototype.catch", call := «catch» },
-  { name := "Promise.prototype.finally", call := «finally» },
+    call := fun _ _ _ _ => throwError .type "Promise constructor cannot be invoked without 'new'",
+    construct := some fun _ => constructPromise },
+  { name := "Promise.prototype.then", call := fun _ => «then» },
+  { name := "Promise.prototype.catch", call := fun _ => «catch» },
+  { name := "Promise.prototype.finally", call := fun _ => «finally» },
   { name := "Promise.all", call := all },
   { name := "Promise.allSettled", call := allSettled },
   { name := "Promise.any", call := any },
   { name := "Promise.race", call := race },
-  { name := "Promise.reject", call := reject },
-  { name := "Promise.resolve", call := resolve },
-  { name := "Promise.try", call := «try» },
-  { name := "Promise.withResolvers", call := withResolvers },
-  { name := "get Promise[@@species]", call := fun _ this _ => pure this }]
+  { name := "Promise.reject", call := fun _ => reject },
+  { name := "Promise.resolve", call := fun _ => resolve },
+  { name := "Promise.try", call := fun _ => «try» },
+  { name := "Promise.withResolvers", call := fun _ => withResolvers },
+  { name := "get Promise[@@species]", call := fun _ _ this _ => pure this }]
 
 /-- Installs the Promise constructor (§27.2.4) and Promise.prototype (§27.2.5) on the intrinsics
 the realm allocates. -/

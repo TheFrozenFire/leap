@@ -40,8 +40,8 @@ def toString (call : CallFn) (this : Value) (_ : List Value) : M Value := do
 /-- The constructor of the given name, called (with the intrinsic prototype) or constructed. -/
 def constructor (name : String) : Builtin where
   name := name
-  call := fun call _ args => do create (← intrinsicPrototype name) call args
-  construct := some fun call args newTarget => do
+  call := fun _ call _ args => do create (← intrinsicPrototype name) call args
+  construct := some fun _ call args newTarget => do
     create (← getPrototypeFromConstructor call newTarget (← intrinsicPrototype name)) call args
 
 def names : List String := ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError"]
@@ -52,9 +52,9 @@ def defineErrors (o : Loc) (errors : List Value) : M Unit := do
   defineBuiltinProperty o "errors" (.object errorsArray)
 
 /-- AggregateError (§20.5.7.1), creating the error with the given prototype. -/
-def createAggregate (proto : Loc) (call : CallFn) (args : List Value) : M Value := do
+def createAggregate (fuel : Nat) (proto : Loc) (call : CallFn) (args : List Value) : M Value := do
   let .object o ← create proto call (args.drop 1) | unsupported "an error that is not an object"
-  let errorsList ← iteratorToList (← builtinFuel) call (← getIterator call (arg args 0))
+  let errorsList ← iteratorToList fuel call (← getIterator call (arg args 0))
   defineErrors o errorsList
   pure (.object o)
 
@@ -69,10 +69,10 @@ def newAggregateError (errors : List Value) : M Value := do
 def builtins : List Builtin :=
   names.map constructor ++
   [{ name := "AggregateError",
-     call := fun call _ args => do createAggregate (← intrinsicPrototype "AggregateError") call args,
-     construct := some fun call args newTarget => do
-       createAggregate (← getPrototypeFromConstructor call newTarget (← intrinsicPrototype "AggregateError")) call args }] ++
-  [{ name := "Error.prototype.toString", call := toString }]
+     call := fun fuel call _ args => do createAggregate fuel (← intrinsicPrototype "AggregateError") call args,
+     construct := some fun fuel call args newTarget => do
+       createAggregate fuel (← getPrototypeFromConstructor call newTarget (← intrinsicPrototype "AggregateError")) call args }] ++
+  [{ name := "Error.prototype.toString", call := fun _ => toString }]
 
 /-- Installs Error and the NativeError constructors (§20.5). -/
 def install (global : EnvLoc) : M Unit := do

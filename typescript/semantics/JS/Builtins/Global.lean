@@ -67,8 +67,8 @@ def predicate (finite : Bool) (call : CallFn) (_this : Value) (args : List Value
   return .bool (if finite then n.isFinite else n.isNaN)
 
 def builtins : List Builtin := [
-  { name := "parseInt", call := parseInt }, { name := "parseFloat", call := parseFloat },
-  { name := "isNaN", call := predicate false }, { name := "isFinite", call := predicate true }]
+  { name := "parseInt", call := fun _ => parseInt }, { name := "parseFloat", call := fun _ => parseFloat },
+  { name := "isNaN", call := fun _ => predicate false }, { name := "isFinite", call := fun _ => predicate true }]
 
 /-- Global function properties (§19.2). -/
 def install (global : EnvLoc) : M Unit := do

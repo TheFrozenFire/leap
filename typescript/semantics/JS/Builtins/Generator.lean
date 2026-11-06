@@ -20,10 +20,10 @@ def dynamicFunction (_ : CallFn) (_ : Value) (_ : List Value) : M Value :=
   unsupported "dynamic function source text"
 
 def builtins : List Builtin :=
-  [{ name := "GeneratorFunction", call := dynamicFunction,
-     construct := some fun call args _ => dynamicFunction call .undefined args },
-   { name := "AsyncFunction", call := dynamicFunction,
-     construct := some fun call args _ => dynamicFunction call .undefined args }]
+  [{ name := "GeneratorFunction", call := fun _ => dynamicFunction,
+     construct := some fun _ call args _ => dynamicFunction call .undefined args },
+   { name := "AsyncFunction", call := fun _ => dynamicFunction,
+     construct := some fun _ call args _ => dynamicFunction call .undefined args }]
 
 /-- A built-in method of %GeneratorPrototype%: a function object of the closure with the name
 and `length` 1. -/

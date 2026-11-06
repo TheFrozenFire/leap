@@ -273,7 +273,7 @@ def parse (call : CallFn) (_this : Value) (args : List Value) : M Value := do
   internalize 10000 call reviver holder (ofString "")
 
 def builtins : List Builtin := [
-  { name := "JSON.stringify", call := stringify }, { name := "JSON.parse", call := parse }]
+  { name := "JSON.stringify", call := fun _ => stringify }, { name := "JSON.parse", call := fun _ => parse }]
 
 /-- JSON object properties (§25.5). -/
 def install (global : EnvLoc) : M Unit := do

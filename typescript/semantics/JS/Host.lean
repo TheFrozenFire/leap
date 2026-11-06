@@ -204,9 +204,9 @@ def clearTimeout (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
   | _ => unsupported "clearTimeout of a primitive"
 
 def builtins : List Builtin := [
-  { name := "console.log", call := consoleLog },
-  { name := "setTimeout", call := setTimeout },
-  { name := "clearTimeout", call := clearTimeout }]
+  { name := "console.log", call := fun _ => consoleLog },
+  { name := "setTimeout", call := fun _ => setTimeout },
+  { name := "clearTimeout", call := fun _ => clearTimeout }]
 
 /-- A host-defined global binding: its name and how the host installs its value. -/
 structure HostGlobal where

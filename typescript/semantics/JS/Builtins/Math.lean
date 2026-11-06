@@ -99,12 +99,12 @@ def transcendentals : List String := ["cbrt", "exp", "expm1", "log", "log1p", "l
 
 def builtins : List Builtin :=
   (["abs", "floor", "ceil", "round", "trunc", "sign"].map fun name =>
-    { name := "Math." ++ name, call := exactUnary name }) ++
-  (transcendentals.map fun name => { name := "Math." ++ name, call := transcendental name }) ++
-  [{ name := "Math.max", call := extremum true }, { name := "Math.min", call := extremum false },
-   { name := "Math.pow", call := pow }, { name := "Math.hypot", call := hypot },
-   { name := "Math.atan2", call := atan2 }, { name := "Math.sqrt", call := sqrt },
-   { name := "Math.random", call := fun _ _ _ => unsupported "implementation-defined Math.random" }]
+    { name := "Math." ++ name, call := fun _ => exactUnary name }) ++
+  (transcendentals.map fun name => { name := "Math." ++ name, call := fun _ => transcendental name }) ++
+  [{ name := "Math.max", call := fun _ => extremum true }, { name := "Math.min", call := fun _ => extremum false },
+   { name := "Math.pow", call := fun _ => pow }, { name := "Math.hypot", call := fun _ => hypot },
+   { name := "Math.atan2", call := fun _ => atan2 }, { name := "Math.sqrt", call := fun _ => sqrt },
+   { name := "Math.random", call := fun _ _ _ _ => unsupported "implementation-defined Math.random" }]
 
 /-- Math (§21.3). The constants are the correctly rounded binary64 values, with bit patterns obtained from Node. -/
 def install (global : EnvLoc) : M Unit := do

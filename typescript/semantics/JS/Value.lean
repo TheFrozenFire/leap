@@ -553,9 +553,6 @@ structure State where
   intrinsics : Intrinsics
   /-- The global environment: the outermost environment record. -/
   globalEnv : EnvLoc
-  /-- The fuel of the innermost call of a built-in function, which bounds its loops that call
-  ECMAScript code an unbounded number of times, such as the steps of an iterator. -/
-  builtinFuel : Nat := 0
   /-- The queue of the jobs HostEnqueuePromiseJob (§9.5.5) enqueues, oldest first. -/
   jobs : List Job := []
   host : HostState := {}
@@ -628,9 +625,6 @@ def allocEnv (e : EnvRec) : M EnvLoc := do
   pure s.envs.size
 
 def intrinsics : M Intrinsics := do pure (← get).intrinsics
-
-/-- The fuel of the running built-in function (`State.builtinFuel`). -/
-def builtinFuel : M Nat := do pure (← get).builtinFuel
 
 /-- HostEnqueuePromiseJob (§9.5.5): appends the job to the job queue. -/
 def enqueueJob (job : Job) : M Unit :=

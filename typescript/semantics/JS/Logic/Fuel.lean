@@ -4,33 +4,19 @@ import Lean.Elab.Tactic
 /-!
 # Fuel stability
 
-A run of any function of the interpreter that does not run out of fuel has the same outcome with
-more fuel, and a final state that differs at most in the recorded fuel of the last built-in call
-(`State.builtinFuel`) (`FuelMonotone.stable`). The proof is a simultaneous induction on fuel over
-the interpreter's mutual block, by the approximation order `c ⊑ c'`: from states that differ only
-in more built-in fuel for `c'`, `c` runs out of fuel or ends as `c'` does. Built-ins receive the
-call operation and read the built-in fuel, so the theorem assumes that every built-in is
-`Admissible`: monotone in the call operation and the built-in fuel (`BuiltinsAdmissible`).
+A run of any function of the interpreter that does not run out of fuel has the same outcome and
+final state with more fuel (`FuelMonotone.stable`). The proof is a simultaneous induction on fuel
+over the interpreter's mutual block, by the approximation order `c ⊑ c'`: `c` runs out of fuel or
+ends exactly as `c'` does. Built-ins receive their fuel and the call operation, so the theorem
+assumes that every built-in is `Admissible`: monotone in both (`BuiltinsAdmissible`).
 -/
 
 namespace JS.Logic
 
-/-- `s'` is `s` with at least as much built-in fuel. -/
-def FuelLe (s s' : State) : Prop := ∃ f, s.builtinFuel ≤ f ∧ s' = { s with builtinFuel := f }
-
-theorem FuelLe.refl (s : State) : FuelLe s s := ⟨s.builtinFuel, Nat.le_refl _, rfl⟩
-
-theorem FuelLe.trans {s s' s'' : State} (h : FuelLe s s') (h' : FuelLe s' s'') : FuelLe s s'' := by
-  obtain ⟨f, hf, rfl⟩ := h
-  obtain ⟨f', hf', rfl⟩ := h'
-  exact ⟨f', Nat.le_trans hf hf', rfl⟩
-
-/-- `c` approximates `c'`: from states where the second has at least the built-in fuel of the
-first, `c` runs out of fuel, or `c'` has its outcome and a final state with at least its
-built-in fuel. -/
+/-- `c` approximates `c'`: from every state, `c` runs out of fuel or has the outcome and final
+state of `c'`. -/
 structure Approx (c c' : M α) : Prop where
-  le : ∀ s s', FuelLe s s' → (run c s).1 = .error .outOfFuel ∨
-    (run c' s').1 = (run c s).1 ∧ FuelLe (run c s).2 (run c' s').2
+  le : ∀ s, (run c s).1 = .error .outOfFuel ∨ run c' s = run c s
 
 @[inherit_doc] infix:50 " ⊑ " => Approx
 
@@ -38,62 +24,34 @@ namespace Approx
 
 variable {α β : Type}
 
+theorem refl (c : M α) : c ⊑ c := ⟨fun _ => Or.inr rfl⟩
+
 theorem trans {c c' c'' : M α} (h : c ⊑ c') (h' : c' ⊑ c'') : c ⊑ c'' := by
-  refine ⟨fun s s'' hs => ?_⟩
-  rcases h.le s s (FuelLe.refl s) with h1 | ⟨h1, f1⟩
+  refine ⟨fun s => ?_⟩
+  rcases h.le s with h1 | h1
   · exact Or.inl h1
-  · rcases h'.le s s'' hs with h2 | ⟨h2, f2⟩
+  · rcases h'.le s with h2 | h2
     · rw [h1] at h2; exact Or.inl h2
-    · exact Or.inr ⟨h2.trans h1, f1.trans f2⟩
+    · exact Or.inr (h2.trans h1)
 
-theorem outOfFuel (c : M α) : (throw .outOfFuel : M α) ⊑ c := ⟨fun _ _ _ => Or.inl rfl⟩
-
-theorem pure (a : α) : (Pure.pure a : M α) ⊑ Pure.pure a := ⟨fun _ _ h => Or.inr ⟨rfl, h⟩⟩
-
-theorem throw (e : Abort) : (MonadExcept.throw e : M α) ⊑ MonadExcept.throw e :=
-  ⟨fun _ _ h => Or.inr ⟨rfl, h⟩⟩
-
-/-- A computation that neither reads nor writes the built-in fuel approximates itself. -/
-theorem of_run {c : M α} (h : ∀ s f, run c { s with builtinFuel := f } =
-    ((run c s).1, { (run c s).2 with builtinFuel := f }) ∧ (run c s).2.builtinFuel = s.builtinFuel) :
-    c ⊑ c := by
-  refine ⟨fun s s' ⟨f, hf, hs⟩ => Or.inr ?_⟩
-  subst hs
-  obtain ⟨h1, h2⟩ := h s f
-  rw [h1]
-  exact ⟨rfl, f, h2 ▸ hf, rfl⟩
+theorem outOfFuel (c : M α) : (throw .outOfFuel : M α) ⊑ c := ⟨fun _ => Or.inl rfl⟩
 
 theorem bind {c c' : M β} {d d' : β → M α} (h : c ⊑ c') (h' : ∀ b, d b ⊑ d' b) :
     c >>= d ⊑ c' >>= d' := by
-  refine ⟨fun s s' hs => ?_⟩
+  refine ⟨fun s => ?_⟩
   rw [run_bind, run_bind]
-  rcases h.le s s' hs with h1 | ⟨h1, f1⟩
+  rcases h.le s with h1 | h1
   · rcases hr : run c s with ⟨r, s1⟩
     rw [hr] at h1; simp at h1; subst h1
     exact Or.inl rfl
-  · rcases hr : run c s with ⟨r, s1⟩
-    rcases hr' : run c' s' with ⟨r', s1'⟩
-    rw [hr, hr'] at h1 f1
-    simp only at h1 f1; rw [h1]
+  · rw [h1]
+    rcases run c s with ⟨r, s1⟩
     rcases r with e | b
-    · exact Or.inr ⟨rfl, f1⟩
-    · exact (h' b).le s1 s1' f1
-
-/-- Reading the state: the continuations agree on states that differ in more built-in fuel. -/
-theorem get_bind {d d' : State → M α}
-    (h : ∀ s f, s.builtinFuel ≤ f → d s ⊑ d' { s with builtinFuel := f }) :
-    (get : M State) >>= d ⊑ (get : M State) >>= d' := by
-  refine ⟨fun s s' ⟨f, hf, hs⟩ => ?_⟩
-  subst hs
-  rw [run_bind, run_bind, run_get, run_get]
-  exact (h s f hf).le _ _ ⟨f, hf, rfl⟩
-
-theorem setBuiltinFuel {n n' : Nat} (h : n ≤ n') :
-    modify (fun s => { s with builtinFuel := n }) ⊑ (modify fun s => { s with builtinFuel := n' } : M PUnit) :=
-  ⟨fun s s' ⟨f, _, hs⟩ => Or.inr ⟨by subst hs; rfl, n', h, by subst hs; rfl⟩⟩
+    · exact Or.inr rfl
+    · exact (h' b).le s1
 
 theorem map {c c' : M β} (f : β → α) (h : c ⊑ c') : f <$> c ⊑ f <$> c' := by
-  rw [← bind_pure_comp, ← bind_pure_comp]; exact bind h fun _ => pure _
+  rw [← bind_pure_comp, ← bind_pure_comp]; exact bind h fun _ => refl _
 
 theorem seqRight {c c' : M β} {d d' : M α} (h : c ⊑ c') (h' : d ⊑ d') : (c *> d) ⊑ (c' *> d') := by
   rw [seqRight_eq_bind, seqRight_eq_bind]; exact bind h fun _ => h'
@@ -101,27 +59,25 @@ theorem seqRight {c c' : M β} {d d' : M α} (h : c ⊑ c') (h' : d ⊑ d') : (c
 theorem tryCatch {c c' : M α} {k k' : Abort → M α} (h : c ⊑ c') (hk : ∀ e, k e ⊑ k' e)
     (hout : ∀ s, (run (k .outOfFuel) s).1 = .error .outOfFuel) :
     tryCatch c k ⊑ tryCatch c' k' := by
-  refine ⟨fun s s' hs => ?_⟩
+  refine ⟨fun s => ?_⟩
   rw [run_tryCatch, run_tryCatch]
-  rcases h.le s s' hs with h1 | ⟨h1, f1⟩
+  rcases h.le s with h1 | h1
   · rcases hr : run c s with ⟨r, s1⟩
     rw [hr] at h1; simp at h1; subst h1
     exact Or.inl (hout s1)
-  · rcases hr : run c s with ⟨r, s1⟩
-    rcases hr' : run c' s' with ⟨r', s1'⟩
-    rw [hr, hr'] at h1 f1
-    simp only at h1 f1; rw [h1]
+  · rw [h1]
+    rcases run c s with ⟨r, s1⟩
     rcases r with e | b
-    · exact (hk e).le s1 s1' f1
-    · exact Or.inr ⟨rfl, f1⟩
+    · exact (hk e).le s1
+    · exact Or.inr rfl
 
 theorem forIn_list {γ : Type} {xs : List γ} {b : β} {f f' : γ → β → M (ForInStep β)}
     (h : ∀ a b, f a b ⊑ f' a b) : forIn xs b f ⊑ forIn xs b f' := by
   induction xs generalizing b with
-  | nil => exact pure _
+  | nil => exact refl _
   | cons x xs ih =>
     rw [List.forIn_cons, List.forIn_cons]
-    exact bind (h x b) fun r => by cases r <;> first | exact pure _ | exact ih
+    exact bind (h x b) fun r => by cases r <;> first | exact refl _ | exact ih
 
 theorem forIn_range {r : Std.Legacy.Range} {b : β} {f f' : Nat → β → M (ForInStep β)}
     (h : ∀ a b, f a b ⊑ f' a b) : forIn r b f ⊑ forIn r b f' := by
@@ -173,20 +129,25 @@ elab "approx_unfold" : tactic => do
       c.isStr && (c.getString! == "brecOn" || c.getString! == "fix")) |>.isSome then failure
   evalTactic (← `(tactic| unfold $(mkIdent f)))
 
+open Lean Elab Tactic Meta in
+/-- Closes `c ⊑ c` when both sides are syntactically equal, without unfolding. -/
+elab "approx_refl" : tactic => do
+  let t := (← instantiateMVars (← (← getMainGoal).getType)).cleanupAnnotations
+  unless t.isAppOfArity ``JS.Logic.Approx 3 do failure
+  unless t.getAppArgs[1]! == t.getAppArgs[2]! do failure
+  evalTactic (← `(tactic| exact Approx.refl _))
+
 /-- Decomposes an approximation goal between two computations of the same shape. -/
 macro "mono" : tactic => `(tactic| with_reducible repeat' (first
+  | approx_refl
   | approx_outOfFuel
-  | exact Approx.pure _
-  | exact Approx.throw _
   | approx_lemma
-  | (apply Approx.get_bind; intro _ _ _; simp only [])
   | apply Approx.bind
   | apply Approx.map
   | apply Approx.seqRight
   | apply Approx.tryCatch
   | apply Approx.forIn_range
   | apply Approx.forIn_list
-  | apply Approx.setBuiltinFuel
   | (intro _; with_unfolding_all exact rfl)
   | (intro _)
   | (split)
@@ -195,45 +156,6 @@ macro "mono" : tactic => `(tactic| with_reducible repeat' (first
   | omega
   | simp only []
   | approx_unfold))
-
-namespace Mono
-
-/-! ## The state primitives -/
-
-theorem getObj (l : Loc) : JS.getObj l ⊑ JS.getObj l := by
-  refine Approx.of_run fun s f => ?_
-  unfold JS.getObj; simp only [run_bind, run_get]
-  cases h : s.obj? l <;> simp_all [State.obj?, unsupported]
-
-theorem setObj (l : Loc) (o : Obj) : JS.setObj l o ⊑ JS.setObj l o :=
-  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
-
-theorem allocObj (o : Obj) : JS.allocObj o ⊑ JS.allocObj o :=
-  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
-
-theorem getEnv (e : EnvLoc) : JS.getEnv e ⊑ JS.getEnv e := by
-  refine Approx.of_run fun s f => ?_
-  unfold JS.getEnv; simp only [run_bind, run_get]
-  cases h : s.env? e <;> simp_all [State.env?, unsupported]
-
-theorem setEnv (e : EnvLoc) (r : EnvRec) : JS.setEnv e r ⊑ JS.setEnv e r :=
-  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
-
-theorem allocEnv (r : EnvRec) : JS.allocEnv r ⊑ JS.allocEnv r :=
-  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
-
-theorem intrinsics : JS.intrinsics ⊑ JS.intrinsics :=
-  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
-
-theorem allocSymbol (d : Option JSString) : JS.allocSymbol d ⊑ JS.allocSymbol d :=
-  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
-
-theorem symbolDescription (sym : SymbolId) : JS.symbolDescription sym ⊑ JS.symbolDescription sym := by
-  refine Approx.of_run fun s f => ?_
-  unfold JS.symbolDescription; simp only [run_bind, run_get]
-  cases h : s.symbols[sym]? <;> simp_all [unsupported]
-
-end Mono
 
 /-! ## Operations that take the call operation -/
 
@@ -418,12 +340,14 @@ macro "fuel_step " f:ident : tactic => `(tactic| (
 
 /-! ## Built-ins -/
 
-/-- A built-in is admissible: its implementations are monotone in the call operation, so that
-they use calls only through their outcomes and propagate running out of fuel. -/
+/-- A built-in is admissible: its implementations are monotone in the fuel and the call
+operation, so that they use calls only through their outcomes and propagate running out of
+fuel. -/
 structure AdmissibleBuiltin (b : Builtin) : Prop where
-  call : ∀ call call', CallLe call call' → ∀ t args, b.call call t args ⊑ b.call call' t args
-  construct : ∀ c, b.construct = some c → ∀ call call', CallLe call call' →
-    ∀ args l, c call args l ⊑ c call' args l
+  call : ∀ n n', n ≤ n' → ∀ call call', CallLe call call' → ∀ t args,
+    b.call n call t args ⊑ b.call n' call' t args
+  construct : ∀ c, b.construct = some c → ∀ n n', n ≤ n' → ∀ call call', CallLe call call' →
+    ∀ args l, c n call args l ⊑ c n' call' args l
 
 /-- Every built-in of the realm is admissible. -/
 def BuiltinsAdmissible : Prop := ∀ b ∈ builtins, AdmissibleBuiltin b
@@ -431,6 +355,14 @@ def BuiltinsAdmissible : Prop := ∀ b ∈ builtins, AdmissibleBuiltin b
 theorem BuiltinsAdmissible.find (hB : BuiltinsAdmissible) {name : String} {b : Builtin}
     (h : findBuiltin name = some b) : AdmissibleBuiltin b :=
   hB b (List.mem_of_find?_eq_some h)
+
+set_option maxHeartbeats 8000000 in
+/-- The built-in function objects of the abstract closures of promises
+(`Builtins.Promise.callClosure`) are monotone in the call operation. -/
+theorem closures_mono {call call' : CallFn} (h : CallLe call call') (l : Loc) (c : BuiltinClosure)
+    (args : List Value) :
+    Builtins.Promise.callClosure call l c args ⊑ Builtins.Promise.callClosure call' l c args := by
+  unfold Builtins.Promise.callClosure; mono
 
 /-! ## The interpreter -/
 
@@ -448,6 +380,7 @@ structure Step (n : Nat) : Prop where
   putRef : ∀ env r v, putRef n env r v ⊑ putRef (n + 1) env r v
   call : CallLe (callFunction n) (callFunction (n + 1))
   body : ∀ c fenv args, evalBody n c fenv args ⊑ evalBody (n + 1) c fenv args
+  instantiate : ∀ c fenv args, instantiateFunction n c fenv args ⊑ instantiateFunction (n + 1) c fenv args
   bindParams : ∀ env ps r args, bindParams n env ps r args ⊑ bindParams (n + 1) env ps r args
   construct : ∀ f args nt, construct n f args nt ⊑ construct (n + 1) f args nt
   initInstance : ∀ o c, initializeInstanceElements n o c ⊑ initializeInstanceElements (n + 1) o c
@@ -473,6 +406,17 @@ structure Step (n : Nat) : Prop where
   forOf : ∀ env ls k p it b, evalForOf n env ls k p it b ⊑ evalForOf (n + 1) env ls k p it b
   switch : ∀ env v cs, evalSwitch n env v cs ⊑ evalSwitch (n + 1) env v cs
   selectCase : ∀ env v cs, selectCase n env v cs ⊑ selectCase (n + 1) env v cs
+  runMachine : ∀ co ctrl k, runMachine n co ctrl k ⊑ runMachine (n + 1) co ctrl k
+  machineStep : ∀ co ctrl k, machineStep n co ctrl k ⊑ machineStep (n + 1) co ctrl k
+  stepExpr : ∀ env e k, stepExpr n env e k ⊑ stepExpr (n + 1) env e k
+  stepStmt : ∀ env ls st k, stepStmt n env ls st k ⊑ stepStmt (n + 1) env ls st k
+  stepList : ∀ ctrl k, stepList n ctrl k ⊑ stepList (n + 1) ctrl k
+  frameValue : ∀ co f v k, frameValue n co f v k ⊑ frameValue (n + 1) co f v k
+  frameComplete : ∀ f c k, frameComplete n f c k ⊑ frameComplete (n + 1) f c k
+  frameThrow : ∀ f v k, frameThrow n f v k ⊑ frameThrow (n + 1) f v k
+  forOfNext : ∀ env ls kd p r b k, forOfNext n env ls kd p r b k ⊑ forOfNext (n + 1) env ls kd p r b k
+  generatorResume : ∀ t ty v, generatorResume n t ty v ⊑ generatorResume (n + 1) t ty v
+  asyncRun : ∀ ctx ctrl k, asyncRun n ctx ctrl k ⊑ asyncRun (n + 1) ctx ctrl k
 
 theorem step_zero : Step 0 := by
   constructor <;> (try unfold CallLe) <;> intros <;> exact Approx.outOfFuel _
@@ -480,15 +424,13 @@ theorem step_zero : Step 0 := by
 /-- The hypotheses of an induction step: the step at `n` for every function and admissibility of
 the built-ins, as local facts for `mono`. -/
 macro "step_context " ih:ident hB:ident : tactic => `(tactic| (
-  obtain ⟨hexpr, hnamed, helems, hargs, hpropName, href, hchain, hgetRef, hputRef, hcall, hbody,
-    hbindParams, hconstruct, hinitInstance, hdefineField, hmethod, hclass, hclassElems, hdestructure,
-    hassignElems, hassignProps, hassignTarget, hbindPattern, hstmt, hlabeled, hblock, hcatch, hdecls,
-    hstmts, hwhile, hdoWhile, hfor, hforBody, hforOf, hswitch, hselectCase⟩ := $ih
-  have := fun (name : String) (b : Builtin) (h : findBuiltin name = some b) =>
-    (BuiltinsAdmissible.find $hB h).call _ _ hcall
-  have := fun (name : String) c (h : (findBuiltin name).bind (·.construct) = some c) =>
+  obtain ⟨hexpr, hnamed, helems, hargs, hpropName, href, hchain, hgetRef, hputRef, hcall, hbody, hinstantiate, hbindParams, hconstruct, hinitInstance, hdefineField, hmethod, hclass, hclassElems, hdestructure, hassignElems, hassignProps, hassignTarget, hbindPattern, hstmt, hlabeled, hblock, hcatch, hdecls, hstmts, hwhile, hdoWhile, hfor, hforBody, hforOf, hswitch, hselectCase, hrunMachine, hmachineStep, hstepExpr, hstepStmt, hstepList, hframeValue, hframeComplete, hframeThrow, hforOfNext, hgeneratorResume, hasyncRun⟩ := $ih
+  have := fun (name : String) (b : Builtin) (h : findBuiltin name = some b) (k : Nat) =>
+    (BuiltinsAdmissible.find $hB h).call k (k + 1) (Nat.le_succ k) _ _ hcall
+  have := fun (name : String) c (h : (findBuiltin name).bind (·.construct) = some c) (k : Nat) =>
     (BuiltinsAdmissible.find $hB (Option.bind_eq_some_iff.1 h).choose_spec.1).construct c
-      (Option.bind_eq_some_iff.1 h).choose_spec.2 _ _ hcall))
+      (Option.bind_eq_some_iff.1 h).choose_spec.2 k (k + 1) (Nat.le_succ k) _ _ hcall
+  have := closures_mono hcall))
 
 set_option maxHeartbeats 4000000 in
 theorem step_expr (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
@@ -553,7 +495,7 @@ theorem step_putRef (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
   intro env r v
   fuel_step putRef
 
-set_option maxHeartbeats 1000000 in
+set_option maxHeartbeats 4000000 in
 theorem step_call (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
     CallLe (callFunction (n + 1)) (callFunction (n + 1 + 1)) := by
   step_context ih hB
@@ -561,12 +503,19 @@ theorem step_call (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
   intro f t args
   fuel_step callFunction
 
-set_option maxHeartbeats 1000000 in
+set_option maxHeartbeats 4000000 in
 theorem step_body (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
     ∀ c fenv args, evalBody (n + 1) c fenv args ⊑ evalBody (n + 1 + 1) c fenv args := by
   step_context ih hB
   intro c fenv args
   fuel_step evalBody
+
+set_option maxHeartbeats 1000000 in
+theorem step_instantiate (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ c fenv args, instantiateFunction (n + 1) c fenv args ⊑ instantiateFunction (n + 1 + 1) c fenv args := by
+  step_context ih hB
+  intro c fenv args
+  fuel_step instantiateFunction
 
 set_option maxHeartbeats 1000000 in
 theorem step_bindParams (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
@@ -743,8 +692,85 @@ theorem step_selectCase (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
   intro env v cs
   cases cs <;> fuel_step selectCase
 
+set_option maxHeartbeats 1000000 in
+theorem step_runMachine (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ co ctrl k, runMachine (n + 1) co ctrl k ⊑ runMachine (n + 1 + 1) co ctrl k := by
+  step_context ih hB
+  intro co ctrl k
+  fuel_step runMachine
+
+set_option maxHeartbeats 4000000 in
+theorem step_machineStep (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ co ctrl k, machineStep (n + 1) co ctrl k ⊑ machineStep (n + 1 + 1) co ctrl k := by
+  step_context ih hB
+  intro co ctrl k
+  fuel_step machineStep
+
+set_option maxHeartbeats 4000000 in
+theorem step_stepExpr (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ env e k, stepExpr (n + 1) env e k ⊑ stepExpr (n + 1 + 1) env e k := by
+  step_context ih hB
+  intro env e k
+  fuel_step stepExpr
+
+set_option maxHeartbeats 4000000 in
+theorem step_stepStmt (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ env ls st k, stepStmt (n + 1) env ls st k ⊑ stepStmt (n + 1 + 1) env ls st k := by
+  step_context ih hB
+  intro env ls st k
+  fuel_step stepStmt
+
+set_option maxHeartbeats 4000000 in
+theorem step_stepList (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ ctrl k, stepList (n + 1) ctrl k ⊑ stepList (n + 1 + 1) ctrl k := by
+  step_context ih hB
+  intro ctrl k
+  fuel_step stepList
+
+set_option maxHeartbeats 8000000 in
+theorem step_frameValue (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ co f v k, frameValue (n + 1) co f v k ⊑ frameValue (n + 1 + 1) co f v k := by
+  step_context ih hB
+  intro co f v k
+  fuel_step frameValue
+
+set_option maxHeartbeats 4000000 in
+theorem step_frameComplete (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ f c k, frameComplete (n + 1) f c k ⊑ frameComplete (n + 1 + 1) f c k := by
+  step_context ih hB
+  intro f c k
+  fuel_step frameComplete
+
+set_option maxHeartbeats 4000000 in
+theorem step_frameThrow (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ f v k, frameThrow (n + 1) f v k ⊑ frameThrow (n + 1 + 1) f v k := by
+  step_context ih hB
+  intro f v k
+  fuel_step frameThrow
+
+set_option maxHeartbeats 1000000 in
+theorem step_forOfNext (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ env ls kd p r b k, forOfNext (n + 1) env ls kd p r b k ⊑ forOfNext (n + 1 + 1) env ls kd p r b k := by
+  step_context ih hB
+  intro env ls kd p r b k
+  fuel_step forOfNext
+
+set_option maxHeartbeats 4000000 in
+theorem step_generatorResume (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ t ty v, generatorResume (n + 1) t ty v ⊑ generatorResume (n + 1 + 1) t ty v := by
+  step_context ih hB
+  intro t ty v
+  fuel_step generatorResume
+
+set_option maxHeartbeats 1000000 in
+theorem step_asyncRun (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ ctx ctrl k, asyncRun (n + 1) ctx ctrl k ⊑ asyncRun (n + 1 + 1) ctx ctrl k := by
+  step_context ih hB
+  intro ctx ctrl k
+  fuel_step asyncRun
+
 theorem step_succ (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) : Step (n + 1) :=
-  ⟨step_expr hB ih, step_named hB ih, step_elems hB ih, step_args hB ih, step_propName hB ih, step_ref hB ih, step_chain hB ih, step_getRef hB ih, step_putRef hB ih, step_call hB ih, step_body hB ih, step_bindParams hB ih, step_construct hB ih, step_initInstance hB ih, step_defineField hB ih, step_method hB ih, step_class_ hB ih, step_classElems hB ih, step_destructure hB ih, step_assignElems hB ih, step_assignProps hB ih, step_assignTarget hB ih, step_bindPattern hB ih, step_stmt hB ih, step_labeled hB ih, step_block hB ih, step_catch_ hB ih, step_decls hB ih, step_stmts hB ih, step_while_ hB ih, step_doWhile hB ih, step_for_ hB ih, step_forBody hB ih, step_forOf hB ih, step_switch hB ih, step_selectCase hB ih⟩
+  ⟨step_expr hB ih, step_named hB ih, step_elems hB ih, step_args hB ih, step_propName hB ih, step_ref hB ih, step_chain hB ih, step_getRef hB ih, step_putRef hB ih, step_call hB ih, step_body hB ih, step_instantiate hB ih, step_bindParams hB ih, step_construct hB ih, step_initInstance hB ih, step_defineField hB ih, step_method hB ih, step_class_ hB ih, step_classElems hB ih, step_destructure hB ih, step_assignElems hB ih, step_assignProps hB ih, step_assignTarget hB ih, step_bindPattern hB ih, step_stmt hB ih, step_labeled hB ih, step_block hB ih, step_catch_ hB ih, step_decls hB ih, step_stmts hB ih, step_while_ hB ih, step_doWhile hB ih, step_for_ hB ih, step_forBody hB ih, step_forOf hB ih, step_switch hB ih, step_selectCase hB ih, step_runMachine hB ih, step_machineStep hB ih, step_stepExpr hB ih, step_stepStmt hB ih, step_stepList hB ih, step_frameValue hB ih, step_frameComplete hB ih, step_frameThrow hB ih, step_forOfNext hB ih, step_generatorResume hB ih, step_asyncRun hB ih⟩
 
 theorem step (hB : BuiltinsAdmissible) : ∀ n, Step n
   | 0 => step_zero
@@ -757,20 +783,17 @@ more. -/
 def FuelMonotone (c : Nat → M α) : Prop := ∀ n, c n ⊑ c (n + 1)
 
 theorem FuelMonotone.approx {c : Nat → M α} (h : FuelMonotone c) (k d : Nat) :
-    c k ⊑ c (k + d + 1) := by
+    c k ⊑ c (k + d) := by
   induction d with
-  | zero => exact h k
+  | zero => exact Approx.refl _
   | succ d ih => exact ih.trans (h _)
 
-/-- A run of a fuel-monotone computation that does not run out of fuel has the same outcome with
-any larger fuel, and a final state that differs at most in more built-in fuel. -/
+/-- A run of a fuel-monotone computation that does not run out of fuel has the same outcome and
+final state with any larger fuel. -/
 theorem FuelMonotone.stable {c : Nat → M α} (h : FuelMonotone c) {k n : Nat} (hkn : k ≤ n)
-    {s : State} (hr : (run (c k) s).1 ≠ .error .outOfFuel) :
-    (run (c n) s).1 = (run (c k) s).1 ∧ FuelLe (run (c k) s).2 (run (c n) s).2 := by
+    {s : State} (hr : (run (c k) s).1 ≠ .error .outOfFuel) : run (c n) s = run (c k) s := by
   obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le hkn
-  cases d with
-  | zero => exact ⟨rfl, FuelLe.refl _⟩
-  | succ d => exact ((h.approx k d).le s s (FuelLe.refl s)).resolve_left hr
+  exact ((h.approx k d).le s).resolve_left hr
 
 /-- Fuel stability: every function of the interpreter's mutual block is monotone in fuel, when
 every built-in is admissible. -/
@@ -793,8 +816,7 @@ theorem evalModule_fuelMonotone (hB : BuiltinsAdmissible) (m : Module) :
 theorem callFunction_fuel_stable (hB : BuiltinsAdmissible) {f t : Value} {args : List Value}
     {k n : Nat} (hkn : k ≤ n) {s : State}
     (hr : (run (callFunction k f t args) s).1 ≠ .error .outOfFuel) :
-    (run (callFunction n f t args) s).1 = (run (callFunction k f t args) s).1 ∧
-      FuelLe (run (callFunction k f t args) s).2 (run (callFunction n f t args) s).2 :=
+    run (callFunction n f t args) s = run (callFunction k f t args) s :=
   (interp_fuelMonotone hB).2.1 f t args |>.stable hkn hr
 
 end JS.Logic

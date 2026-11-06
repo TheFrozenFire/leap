@@ -911,9 +911,7 @@ def callFunction : Nat → Value → Value → List Value → M Value
       evalBody fuel c fenv args
     | .builtin name =>
       match findBuiltin name with
-      | some b =>
-        modify fun s => { s with builtinFuel := fuel }
-        b.call (callFunction fuel) thisV args
+      | some b => b.call fuel (callFunction fuel) thisV args
       | none => unsupported s!"the built-in {name}"
     | .builtinClosure bc =>
       match bc, args with
@@ -929,9 +927,7 @@ def callFunction : Nat → Value → Value → List Value → M Value
           | unsupported "resuming an async evaluation that is not suspended"
         asyncRun fuel context (.resume type (arg args 0)) k
         pure .undefined
-      | _, _ =>
-        modify fun s => { s with builtinFuel := fuel }
-        Builtins.Promise.callClosure (callFunction fuel) l bc args
+      | _, _ => Builtins.Promise.callClosure (callFunction fuel) l bc args
     | _ => throwError .type "Value is not a function"
 termination_by structural fuel => fuel
 
@@ -1059,9 +1055,7 @@ def construct : Nat → Value → List Value → Value → M Value
         pure (if result matches .object _ then result else .object thisArgument)
     | .builtin name =>
       match (findBuiltin name).bind (·.construct), newTarget with
-      | some c, .object nt =>
-        modify fun s => { s with builtinFuel := fuel }
-        c (callFunction fuel) args nt
+      | some c, .object nt => c fuel (callFunction fuel) args nt
       | _, _ => throwError .type "Value is not a constructor"
     | _ => throwError .type "Value is not a constructor"
 termination_by structural fuel => fuel

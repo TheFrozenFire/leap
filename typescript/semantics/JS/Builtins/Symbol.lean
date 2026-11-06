@@ -37,23 +37,23 @@ def keyFor (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
   | none => pure .undefined
 
 def builtins : List Builtin := [
-  { name := "Symbol", call := symbol,
-    construct := some fun _ _ _ => throwError .type "Symbol is not a constructor" },
-  { name := "Symbol.for", call := symbolFor },
-  { name := "Symbol.keyFor", call := keyFor },
+  { name := "Symbol", call := fun _ => symbol,
+    construct := some fun _ _ _ _ => throwError .type "Symbol is not a constructor" },
+  { name := "Symbol.for", call := fun _ => symbolFor },
+  { name := "Symbol.keyFor", call := fun _ => keyFor },
   -- §20.4.3.2.
-  { name := "get Symbol.prototype.description", call := fun _ this _ => do
+  { name := "get Symbol.prototype.description", call := fun _ _ this _ => do
       match ← symbolDescription (← thisSymbolValue this) with
       | some d => pure (.string d)
       | none => pure .undefined },
   -- §20.4.3.3.
-  { name := "Symbol.prototype.toString", call := fun _ this _ => do
+  { name := "Symbol.prototype.toString", call := fun _ _ this _ => do
       pure (.string (← symbolDescriptiveString (← thisSymbolValue this))) },
   -- §20.4.3.4.
-  { name := "Symbol.prototype.valueOf", call := fun _ this _ => do
+  { name := "Symbol.prototype.valueOf", call := fun _ _ this _ => do
       pure (.symbol (← thisSymbolValue this)) },
   -- §20.4.3.5.
-  { name := "Symbol.prototype[@@toPrimitive]", call := fun _ this _ => do
+  { name := "Symbol.prototype[@@toPrimitive]", call := fun _ _ this _ => do
       pure (.symbol (← thisSymbolValue this)) }]
 
 /-- The Symbol constructor and prototype (§20.4.2, §20.4.3), with the well-known symbols. -/

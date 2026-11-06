@@ -110,21 +110,21 @@ def setterThatIgnoresPrototypeProperties (call : CallFn) (this : Value) (home : 
   else Object.set call o p v
 
 def builtins : List Builtin := [
-  { name := "%Iterator.prototype%[@@iterator]", call := iteratorSelf },
+  { name := "%Iterator.prototype%[@@iterator]", call := fun _ => iteratorSelf },
   { name := "get %Iterator.prototype%[@@toStringTag]",
-    call := fun _ _ _ => pure (.string (ofString "Iterator")) },
-  { name := "set %Iterator.prototype%[@@toStringTag]", call := fun call this args => do
+    call := fun _ _ _ _ => pure (.string (ofString "Iterator")) },
+  { name := "set %Iterator.prototype%[@@toStringTag]", call := fun _ call this args => do
       setterThatIgnoresPrototypeProperties call this (← intrinsics).iteratorPrototype
         (.ofWellKnown .toStringTag) (arg args 0)
       pure .undefined },
   { name := "%ArrayIteratorPrototype%.next",
-    call := fun call this _ => generatorResume call this .arrayIterator },
+    call := fun _ call this _ => generatorResume call this .arrayIterator },
   { name := "%StringIteratorPrototype%.next",
-    call := fun call this _ => generatorResume call this .stringIterator },
+    call := fun _ call this _ => generatorResume call this .stringIterator },
   { name := "%MapIteratorPrototype%.next",
-    call := fun call this _ => generatorResume call this .mapIterator },
+    call := fun _ call this _ => generatorResume call this .mapIterator },
   { name := "%SetIteratorPrototype%.next",
-    call := fun call this _ => generatorResume call this .setIterator }]
+    call := fun _ call this _ => generatorResume call this .setIterator }]
 
 /-- Installs %Iterator.prototype% (§27.1.4) and the next methods and @@toStringTag properties of
 the built-in iterator prototypes (§23.1.5.2, §22.1.5.1, §24.1.5.2, §24.2.6.2). -/

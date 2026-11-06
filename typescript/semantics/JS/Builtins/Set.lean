@@ -60,19 +60,19 @@ def SetRecord.contains (call : CallFn) (r : SetRecord) (e : Value) : M Bool := d
 
 /-- The values of the iterator GetIteratorFromMethod(otherRec.[[SetObject]], otherRec.[[Keys]])
 (§7.4.3) yields, folded with `f`. -/
-def foldKeys (call : CallFn) (r : SetRecord) (init : σ) (f : σ → Value → M σ) : M σ := do
+def foldKeys (fuel : Nat) (call : CallFn) (r : SetRecord) (init : σ) (f : σ → Value → M σ) : M σ := do
   let keysIter ← getIteratorFromMethod call (.object r.setObject) r.keys
   let mut acc := init
-  for _ in [0:← builtinFuel] do
+  for _ in [0:fuel] do
     let some next ← iteratorStepValue call keysIter | return acc
     acc ← f acc next
   throw .outOfFuel
 
 /-- Whether a value the keys iterator yields satisfies `p`; the iterator is closed with
 IteratorClose (§7.4.11) at the first such value. -/
-def anyKey (call : CallFn) (r : SetRecord) (p : Value → M Bool) : M Bool := do
+def anyKey (fuel : Nat) (call : CallFn) (r : SetRecord) (p : Value → M Bool) : M Bool := do
   let keysIter ← getIteratorFromMethod call (.object r.setObject) r.keys
-  for _ in [0:← builtinFuel] do
+  for _ in [0:fuel] do
     let some next ← iteratorStepValue call keysIter | return false
     if ← p next then
       iteratorClose call keysIter
@@ -81,9 +81,9 @@ def anyKey (call : CallFn) (r : SetRecord) (p : Value → M Bool) : M Bool := do
 
 /-- Whether an element of the live [[SetData]] of `l` satisfies `p`, visiting the elements in
 order and re-reading the number of elements after each call of `p`. -/
-def anyElement (l : Loc) (p : Value → M Bool) : M Bool := do
+def anyElement (fuel : Nat) (l : Loc) (p : Value → M Bool) : M Bool := do
   let mut index := 0
-  for _ in [0:← builtinFuel] do
+  for _ in [0:fuel] do
     let (_, data) ← thisSet (.object l)
     if index ≥ data.size then return false
     let e := data[index]!
@@ -96,7 +96,7 @@ def newSet (data : SetData) : M Value := do
   pure (.object (← allocObj { kind := .set data, proto := some (← intrinsics).setPrototype }))
 
 /-- Set (§24.2.2.1) as a constructor. -/
-def construct (call : CallFn) (args : List Value) (newTarget : Loc) : M Value := do
+def construct (fuel : Nat) (call : CallFn) (args : List Value) (newTarget : Loc) : M Value := do
   let proto ← getPrototypeFromConstructor call newTarget (← intrinsics).setPrototype
   let set ← allocObj { kind := .set #[], proto := some proto }
   let iterable := arg args 0
@@ -104,7 +104,7 @@ def construct (call : CallFn) (args : List Value) (newTarget : Loc) : M Value :=
   let adder ← getProp call set (ofString "add")
   unless ← isCallable adder do throwError .type "Set.prototype.add is not a function"
   let r ← getIterator call iterable
-  for _ in [0:← builtinFuel] do
+  for _ in [0:fuel] do
     let some next ← iteratorStepValue call r | return .object set
     closeIfAbrupt call r do
       let _ ← call adder (.object set) [next]
@@ -131,7 +131,7 @@ def delete (_ : CallFn) (this : Value) (args : List Value) : M Value := do
   pure (.bool true)
 
 /-- Set.prototype.difference (§24.2.4.5). -/
-def difference (call : CallFn) (this : Value) (args : List Value) : M Value := do
+def difference (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let (l, _) ← thisSet this
   let otherRec ← getSetRecord call (arg args 0)
   let (_, data) ← thisSet (.object l)
@@ -141,21 +141,21 @@ def difference (call : CallFn) (this : Value) (args : List Value) : M Value := d
       if let some (some e) := result[index]? then
         if ← otherRec.contains call e then result := result.set! index none
   else
-    result ← foldKeys call otherRec result fun result next => do
+    result ← foldKeys fuel call otherRec result fun result next => do
       match setDataIndex result next with
       | some i => pure (result.set! i none)
       | none => pure result
   newSet result
 
 /-- Set.prototype.intersection (§24.2.4.9). -/
-def intersection (call : CallFn) (this : Value) (args : List Value) : M Value := do
+def intersection (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let (l, _) ← thisSet this
   let otherRec ← getSetRecord call (arg args 0)
   let (_, data) ← thisSet (.object l)
   let mut result : SetData := #[]
   if otherRec.atLeast (setDataSize data) then
     let mut index := 0
-    for _ in [0:← builtinFuel] do
+    for _ in [0:fuel] do
       let (_, data) ← thisSet (.object l)
       if index ≥ data.size then return ← newSet result
       let e := data[index]!
@@ -165,47 +165,47 @@ def intersection (call : CallFn) (this : Value) (args : List Value) : M Value :=
           unless setDataHas result e do result := result.push (some e)
     throw .outOfFuel
   else
-    result ← foldKeys call otherRec result fun result next => do
+    result ← foldKeys fuel call otherRec result fun result next => do
       let next := canonicalizeKeyedCollectionKey next
       let (_, data) ← thisSet (.object l)
       pure (if setDataHas data next && !setDataHas result next then result.push (some next) else result)
     newSet result
 
 /-- Set.prototype.isDisjointFrom (§24.2.4.10). -/
-def isDisjointFrom (call : CallFn) (this : Value) (args : List Value) : M Value := do
+def isDisjointFrom (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let (l, _) ← thisSet this
   let otherRec ← getSetRecord call (arg args 0)
   let (_, data) ← thisSet (.object l)
   if otherRec.atLeast (setDataSize data) then
-    pure (.bool !(← anyElement l (otherRec.contains call)))
+    pure (.bool !(← anyElement fuel l (otherRec.contains call)))
   else
-    pure (.bool !(← anyKey call otherRec fun next => do
+    pure (.bool !(← anyKey fuel call otherRec fun next => do
       pure (setDataHas (← thisSet (.object l)).2 next)))
 
 /-- Set.prototype.isSubsetOf (§24.2.4.11). -/
-def isSubsetOf (call : CallFn) (this : Value) (args : List Value) : M Value := do
+def isSubsetOf (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let (l, _) ← thisSet this
   let otherRec ← getSetRecord call (arg args 0)
   let (_, data) ← thisSet (.object l)
   if !otherRec.atLeast (setDataSize data) then return .bool false
-  pure (.bool !(← anyElement l fun e => do pure !(← otherRec.contains call e)))
+  pure (.bool !(← anyElement fuel l fun e => do pure !(← otherRec.contains call e)))
 
 /-- Set.prototype.isSupersetOf (§24.2.4.12). -/
-def isSupersetOf (call : CallFn) (this : Value) (args : List Value) : M Value := do
+def isSupersetOf (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let (l, _) ← thisSet this
   let otherRec ← getSetRecord call (arg args 0)
   let (_, data) ← thisSet (.object l)
   if otherRec.size.all (setDataSize data < ·) then return .bool false
-  pure (.bool !(← anyKey call otherRec fun next => do
+  pure (.bool !(← anyKey fuel call otherRec fun next => do
     pure !(setDataHas (← thisSet (.object l)).2 next)))
 
 /-- Set.prototype.symmetricDifference (§24.2.4.15). -/
-def symmetricDifference (call : CallFn) (this : Value) (args : List Value) : M Value := do
+def symmetricDifference (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let (l, _) ← thisSet this
   let otherRec ← getSetRecord call (arg args 0)
   let keysIter ← getIteratorFromMethod call (.object otherRec.setObject) otherRec.keys
   let mut result := (← thisSet (.object l)).2
-  for _ in [0:← builtinFuel] do
+  for _ in [0:fuel] do
     let some next ← iteratorStepValue call keysIter | return ← newSet result
     let next := canonicalizeKeyedCollectionKey next
     let resultIndex := setDataIndex result next
@@ -215,12 +215,12 @@ def symmetricDifference (call : CallFn) (this : Value) (args : List Value) : M V
   throw .outOfFuel
 
 /-- Set.prototype.union (§24.2.4.16). -/
-def union (call : CallFn) (this : Value) (args : List Value) : M Value := do
+def union (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let (l, _) ← thisSet this
   let otherRec ← getSetRecord call (arg args 0)
   let keysIter ← getIteratorFromMethod call (.object otherRec.setObject) otherRec.keys
   let mut result := (← thisSet (.object l)).2
-  for _ in [0:← builtinFuel] do
+  for _ in [0:fuel] do
     let some next ← iteratorStepValue call keysIter | return ← newSet result
     let next := canonicalizeKeyedCollectionKey next
     unless setDataHas result next do result := result.push (some next)
@@ -232,11 +232,11 @@ def iterator (kind : IterationKind) (_ : CallFn) (this : Value) (_ : List Value)
   Iterator.createIteratorFromClosure .setIterator (← intrinsics).setIteratorPrototype (.set l kind 0)
 
 /-- Set.prototype.forEach (§24.2.4.7). -/
-def forEach (call : CallFn) (this : Value) (args : List Value) : M Value := do
+def forEach (fuel : Nat) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let (l, _) ← thisSet this
   let callback := arg args 0
   unless ← isCallable callback do throwError .type "Callback is not callable"
-  let _ ← anyElement l fun e => do
+  let _ ← anyElement fuel l fun e => do
     let _ ← call callback (arg args 1) [e, e, .object l]
     pure false
   pure .undefined
@@ -251,18 +251,19 @@ def size (_ : CallFn) (this : Value) (_ : List Value) : M Value := do
   let (_, data) ← thisSet this
   pure (.number (.ofNat (setDataSize data)))
 
-def methods : List (String × Nat × (CallFn → Value → List Value → M Value)) :=
-  [("has", 1, has), ("add", 1, add), ("delete", 1, delete), ("clear", 0, clear),
-   ("entries", 0, iterator .keyValue), ("forEach", 1, forEach), ("values", 0, iterator .value),
+def methods : List (String × Nat × BuiltinCall) :=
+  [("has", 1, fun _ => has), ("add", 1, fun _ => add), ("delete", 1, fun _ => delete),
+   ("clear", 0, fun _ => clear), ("entries", 0, fun _ => iterator .keyValue), ("forEach", 1, forEach),
+   ("values", 0, fun _ => iterator .value),
    ("union", 1, union), ("intersection", 1, intersection), ("difference", 1, difference),
    ("symmetricDifference", 1, symmetricDifference), ("isSubsetOf", 1, isSubsetOf),
    ("isSupersetOf", 1, isSupersetOf), ("isDisjointFrom", 1, isDisjointFrom)]
 
 def builtins : List Builtin :=
-  [{ name := "Set", call := fun _ _ _ => throwError .type "Constructor Set requires 'new'",
+  [{ name := "Set", call := fun _ _ _ _ => throwError .type "Constructor Set requires 'new'",
      construct := some construct },
-   { name := "get Set[@@species]", call := fun _ this _ => pure this },
-   { name := "get Set.prototype.size", call := size }] ++
+   { name := "get Set[@@species]", call := fun _ _ this _ => pure this },
+   { name := "get Set.prototype.size", call := fun _ => size }] ++
   methods.map fun (name, _, f) => { name := "Set.prototype." ++ name, call := f }
 
 /-- The Set constructor and prototype (§24.2.3, §24.2.4); `keys` and @@iterator are the `values`

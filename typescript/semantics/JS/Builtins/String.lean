@@ -220,11 +220,11 @@ def iterator (call : CallFn) (this : Value) (_ : List Value) : M Value := do
     (.string s 0)
 
 def builtins : List Builtin :=
-  [{ name := "String", call := stringCall, construct := some stringConstruct },
-   { name := "String.fromCharCode", call := fromCodes false },
-   { name := "String.fromCodePoint", call := fromCodes true }] ++
-  methods.map (fun (name, _, f) => { name := "String.prototype." ++ name, call := f }) ++
-  [{ name := "String.prototype[@@iterator]", call := iterator }]
+  [{ name := "String", call := fun _ => stringCall, construct := some fun _ => stringConstruct },
+   { name := "String.fromCharCode", call := fun _ => fromCodes false },
+   { name := "String.fromCodePoint", call := fun _ => fromCodes true }] ++
+  methods.map (fun (name, _, f) => { name := "String.prototype." ++ name, call := fun _ => f }) ++
+  [{ name := "String.prototype[@@iterator]", call := fun _ => iterator }]
 
 /-- String constructor, static methods and prototype methods (§22.1). -/
 def install (global : EnvLoc) : M Unit := do

@@ -101,13 +101,13 @@ def methods : List (_root_.String × Nat × (CallFn → Value → List Value →
    ("valueOf",0,fun _ this _ => return .number (← thisNumberValue this))]
 
 def builtins : List Builtin :=
-  [{ name := "Number", call := numberCall,
-     construct := some (fun call args _ => do
+  [{ name := "Number", call := fun _ => numberCall,
+     construct := some (fun _ call args _ => do
        let _ ← numberCall call .undefined args
        unsupported "Number wrapper objects") }] ++
   ["isInteger", "isSafeInteger", "isFinite", "isNaN"].map (fun name =>
-    { name := "Number." ++ name, call := predicate name }) ++
-  methods.map (fun (name, _, f) => { name := "Number.prototype." ++ name, call := f })
+    { name := "Number." ++ name, call := fun _ => predicate name }) ++
+  methods.map (fun (name, _, f) => { name := "Number.prototype." ++ name, call := fun _ => f })
 
 /-- Number constructor and properties (§21.1). Constants use their exact binary64 encodings. -/
 def install (global : EnvLoc) : M Unit := do
