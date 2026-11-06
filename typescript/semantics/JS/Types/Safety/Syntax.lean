@@ -19,6 +19,11 @@ def Expr.unnamed : Expr → Bool
   | .function (.mk none _ _ _ _) | .class none _ => false
   | _ => true
 
+/-- Whether a statement is a function declaration. -/
+def Stmt.isFunDecl : Stmt → Bool
+  | .funDecl .. => true
+  | _ => false
+
 mutual
 
 /-- An expression of the fragment. -/
@@ -52,11 +57,11 @@ def PropDef.initsInFragment : List PropDef → Bool
   | _ :: _ => false
 
 /-- A function of the fragment: an ordinary or arrow function with named parameters and no rest
-parameter. -/
+parameter, whose body declares no functions directly. -/
 def Function.inFragment : Function → Bool
   | .mk _ params rest body kind =>
     (kind == .normal || kind == .arrow) && params.all Pattern.isIdent && rest.isNone &&
-      Stmt.listInFragment body
+      Stmt.listInFragment body && body.all (!·.isFunDecl)
 
 /-- A statement of the fragment. -/
 def Stmt.inFragment : Stmt → Bool
@@ -68,6 +73,7 @@ def Stmt.inFragment : Stmt → Bool
   | .if c a b => c.inFragment && a.inFragment && Stmt.optInFragment b
   | .while c b => c.inFragment && b.inFragment
   | .labeled _ b => b.inFragment
+  | .funDecl _ (.mk n ps r b .normal) => Function.inFragment (.mk n ps r b .normal)
   | _ => false
 
 /-- Declarators of the fragment: names, initialized by expressions of the fragment that are not

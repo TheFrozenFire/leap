@@ -41,7 +41,7 @@ theorem fragment_stmt_step {j : Nat} (ihe : ∀ i ≤ j, ExprSafe FragmentExpr i
   cases hd with
   | expr hde =>
     exact safe_exprStmt (ihe j (Nat.le_refl j)) (by simpa [FragmentExpr, Stmt.inFragment] using hfo) hde hc ht
-  | funDecl => simp [Stmt.inFragment] at hfo
+  | funDecl => exact safe_funDeclStmt ht
   | empty => exact safe_empty ht
   | block hsc =>
     simp only [Stmt.summary] at hc ⊢

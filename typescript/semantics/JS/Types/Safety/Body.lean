@@ -262,7 +262,7 @@ mutual
 theorem varNames_stmt_nil : ∀ {st : Stmt}, st.inFragment = true → varNames.stmt st = []
   | .expr _, _ | .empty, _ | .break _, _ | .continue _, _ | .return _, _ | .throw _, _ => by
     simp [varNames.stmt]
-  | .decl .let _, _ | .decl .const _, _ => by simp [varNames.stmt]
+  | .decl .let _, _ | .decl .const _, _ | .funDecl _ _, _ => by simp [varNames.stmt]
   | .block body, h => by
     simp only [varNames.stmt]
     exact varNames_nil (by simpa [Stmt.inFragment] using h)
@@ -279,7 +279,7 @@ theorem varNames_stmt_nil : ∀ {st : Stmt}, st.inFragment = true → varNames.s
   | .labeled _ b, h => by
     simp only [varNames.stmt]
     exact varNames_stmt_nil (by simpa [Stmt.inFragment] using h)
-  | .decl .var _, h | .funDecl _ _, h | .classDecl _ _, h | .doWhile _ _, h | .for _ _ _ _, h
+  | .decl .var _, h | .classDecl _ _, h | .doWhile _ _, h | .for _ _ _ _, h
   | .forOf _ _ _ _, h | .try _ _ _, h | .switch _ _, h => by simp [Stmt.inFragment] at h
 
 theorem varNames_nil : ∀ {body : List Stmt}, Stmt.listInFragment body = true → varNames body = []
@@ -756,7 +756,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
     rcases f with ⟨nm, params, restPat, body, fk⟩
     simp only [Function.inFragment, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
       Option.isNone_iff_eq_none] at hfrag
-    obtain ⟨⟨⟨hfk, hpar⟩, rfl⟩, hbody⟩ := hfrag
+    obtain ⟨⟨⟨⟨hfk, hpar⟩, rfl⟩, hbody⟩, hnofun⟩ := hfrag
     obtain ⟨names, rfl⟩ := exists_idents hpar
     cases hf with
     | mk hlen hrs hk' htps hpn hpm hfp hpw hΓ' hbp hbr hsc hend hia =>
@@ -792,7 +792,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
     subst hJ'
     have hdnd : (decls.map (·.1)).Nodup := fresh_nodup hfd
     have hlexd : lexicalNames body = decls.map fun d => (d.1, d.2.mutable) := by
-      rw [lexicalNames_scopeNames hbody]; exact (map_pair_eq _ _ decls _ hd1 hd2).symm
+      rw [lexicalNames_scopeNames hbody hnofun]; exact (map_pair_eq _ _ decls _ hd1 hd2).symm
     have hlexn : (lexicalNames body).map Prod.fst = decls.map (·.1) := by
       rw [hlexd, List.map_map]; rfl
     have hdisj : ∀ x ∈ names, x ∉ decls.map (·.1) := by
@@ -811,7 +811,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
     have hck : c.kind = .normal ∨ c.kind = .arrow := by
       rw [hkind]; rcases hfk with rfl | rfl <;> simp [closureKindOf, Function.kind]
     rcases run_callFunction_closure (thisV := thisV) (args := args) ho hk hcode hck
-      (varNames_nil hbody) (functionDecls_nil hbody) hnodup harg k with ⟨s', hrun⟩ | ⟨j, hj, hrun⟩
+      (varNames_nil hbody) (functionDecls_nil hnofun) hnodup harg k with ⟨s', hrun⟩ | ⟨j, hj, hrun⟩
     · rw [hrun]; trivial
     rw [hrun]
     have hcenv : c.env < s.envs.size := by

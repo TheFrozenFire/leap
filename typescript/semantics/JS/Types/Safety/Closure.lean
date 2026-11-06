@@ -89,16 +89,29 @@ section closures
 
 variable {W : StoreTy} {s s' : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
 
-/-- The facts that hold whenever a function can be called hold where it is created. -/
-theorem FlowOK.entry (hs : StoreOK W s) (h : FlowOK W s env Γ σ Φ) :
-    FlowOK W s env Γ σ (entryFlow []) := by
+/-- The facts that hold whenever a function can be called hold where it is created, when typed
+records hold values of their types. -/
+theorem FlowOK.entry_of
+    (henvs : ∀ l bs, W.envs l = some bs → (bs.map (·.1)).Nodup ∧ ∃ e, s.env? l = some e ∧
+      ∀ x t, (x, t) ∈ bs → ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t)
+    (h : FlowOK W s env Γ σ Φ) : FlowOK W s env Γ σ (entryFlow []) := by
   refine h.retype (fun i a hi => by simp [entryFlow] at hi) (fun x t hx => by simp [entryFlow] at hx) ?_
   intro x vt l b v t hx hb hv ht
   simp only [entryFlow, Flow.typeOf, List.lookup_nil, hx, Option.map_some, Option.some.injEq] at ht
   subst t
   obtain ⟨l', b', bs, hb', hw, hm, _⟩ := h.vars x vt hx
   obtain ⟨rfl, rfl⟩ := hb.unique hb'
-  exact hs.binding hb hw hm hv
+  obtain ⟨_, e, he, hvars⟩ := henvs l bs hw
+  obtain ⟨e', he', hx'⟩ := hb.2
+  cases Option.some.inj (he.symm.trans he')
+  obtain ⟨b', hb'', htyped⟩ := hvars x _ hm
+  cases Option.some.inj (hx'.symm.trans hb'')
+  exact htyped v hv
+
+/-- The facts that hold whenever a function can be called hold where it is created. -/
+theorem FlowOK.entry (hs : StoreOK W s) (h : FlowOK W s env Γ σ Φ) :
+    FlowOK W s env Γ σ (entryFlow []) :=
+  FlowOK.entry_of hs.envs h
 
 /-- A new closure over `env`, whose code is typed in the context `env` matches, has the
 function's type in the store typing that gains it. -/
@@ -226,7 +239,7 @@ theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
   rcases f with ⟨name, params, restPat, body, kind⟩
   have hkind : kind = .normal ∨ kind = .arrow := by
     simp only [Function.inFragment, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hfrag
-    exact hfrag.1.1.1
+    exact hfrag.1.1.1.1
   rcases hkind with rfl | rfl
   · rw [Logic.run_makeClosure_normal]
     let o₁ := Logic.closureObj (.mk name params restPat body .normal) env nm

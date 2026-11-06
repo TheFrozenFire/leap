@@ -12,6 +12,7 @@ import JS.Types.Safety.Write
 import JS.Types.Safety.Put
 import JS.Types.Safety.PlaceAssign
 import JS.Types.Safety.ObjectLit
+import JS.Types.Safety.Instantiate
 import JS.Types.Safety.Body
 import JS.Types.Safety.Stmt
 import JS.Types.Safety.Decls
