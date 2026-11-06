@@ -211,6 +211,28 @@ impl LevelStore {
     pub fn list_len(&self) -> usize {
         self.lists.len()
     }
+    /// `l` with every metavariable replaced by `p`.
+    pub fn replace_mvars(&mut self, l: Level, p: Level) -> Level {
+        if !self.has_mvar(l) {
+            return l;
+        }
+        match self.get(l) {
+            LNode::MVar(_) => p,
+            LNode::Succ(a) => {
+                let a = self.replace_mvars(a, p);
+                self.succ(a)
+            }
+            LNode::Max(a, b) => {
+                let (a, b) = (self.replace_mvars(a, p), self.replace_mvars(b, p));
+                self.max_raw(a, b)
+            }
+            LNode::IMax(a, b) => {
+                let (a, b) = (self.replace_mvars(a, p), self.replace_mvars(b, p));
+                self.imax_raw(a, b)
+            }
+            _ => l,
+        }
+    }
     /// Substitute parameters.
     pub fn instantiate(&mut self, l: Level, ps: &[Name], us: &[Level]) -> Level {
         if !self.has_param(l) {

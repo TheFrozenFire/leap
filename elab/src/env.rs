@@ -92,13 +92,16 @@ const TCACHE_BITS: u32 = 14;
 pub struct TCache {
     slots: Box<[(u64, u32, u32)]>,
     generation: u32,
+    /// Level lists already substituted in this traversal (universe instantiation).
+    pub lists: Vec<(u32, u32)>,
 }
 
 impl TCache {
     fn new() -> Box<TCache> {
-        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_BITS].into_boxed_slice(), generation: 0 })
+        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_BITS].into_boxed_slice(), generation: 0, lists: Vec::new() })
     }
     fn begin(&mut self) {
+        self.lists.clear();
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             self.slots.fill((0, 0, 0));

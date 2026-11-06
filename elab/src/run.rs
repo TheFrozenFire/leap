@@ -81,7 +81,7 @@ pub fn run(e: &mut Elab, corpus: &str, out_dir: &str, opts: &Options) {
                 let r = json!({"index": i, "name": tname, "ok": true, "instructions": instr});
                 writeln!(res, "{r}").unwrap();
                 if opts.verbose {
-                    eprintln!("[{i}] ok {tname} ({} M)", instr / 1_000_000);
+                    eprintln!("[{i}] ok {tname} ({} M) : {}", instr / 1_000_000, crate::pp::pp(&e.m, d.ty, 40));
                 }
             }
             Err(x) => {

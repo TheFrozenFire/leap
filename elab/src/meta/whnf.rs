@@ -94,8 +94,19 @@ impl Meta {
         if let Some(&r) = self.caches.delta.get(&(n, app)) {
             return Some(r);
         }
-        let v = self.instantiate_value(n, us)?;
-        let r = self.st.beta(v, args);
+        let ci = self.find(n)?;
+        let r = if self.st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 {
+            // Levels with metavariables are seldom unfolded twice: substitute them along with the arguments.
+            let (v, ps) = (ci.value()?, ci.lparams.clone());
+            let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+            if ps.len() != usv.len() {
+                return None;
+            }
+            self.st.beta_lparams(v, args, &ps, &usv)
+        } else {
+            let v = self.instantiate_value(n, us)?;
+            self.st.beta(v, args)
+        };
         self.caches.delta.insert((n, app), r);
         Some(r)
     }

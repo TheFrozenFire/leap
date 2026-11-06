@@ -19,9 +19,9 @@ theorem Number.natural_of_isNatValued {x : Number} (h : Number.isNatValued x = t
     exact ⟨r.num.toNat, congrArg some he⟩
 
 /-- Natural index values can be installed directly from an observed typed variable binding. -/
-theorem EnvMatches.IdxValue.of_nat_binding {W : StoreTy} {s : State} {env l : EnvLoc} {x : String}
+theorem IdxValue.of_nat_binding {W : StoreTy} {s : State} {env l : EnvLoc} {x : String}
     {b : Binding} {v : Number} (hb : BindingAt s env x l b) (hv : b.value = some (.number v))
-    (ht : ValueHasType W (.number v) .nat) : ∃ n, EnvMatches.IdxValue s env (.var x) n := by
+    (ht : ValueHasType W (.number v) .nat) : ∃ n, IdxValue s env (.var x) n := by
   obtain ⟨m, he, hm⟩ := ht
   cases Value.number.inj he
   obtain ⟨n, hn⟩ := Number.natural_of_isNatValued hm
@@ -33,10 +33,10 @@ theorem ValueHasType.array_length {W : StoreTy} {s : State} {loc : Loc} {elem : 
     ∃ len w, (s.obj? loc).map (·.kind) = some (.array len w) ∧ len < 2^32 := by
   obtain ⟨l, d, he, hw, hview⟩ := hv
   cases Value.object.inj he
-  obtain ⟨o, ho, hok⟩ := hs.1 loc d hw
+  obtain ⟨o, ho, hok⟩ := hs.objs loc d hw
   cases d with
   | record _ => cases ro <;> simp [ObjTy.view, sub] at hview
-  | function F =>
+  | function F | builtin _ F =>
     obtain ⟨a, r, ps, rest, res, rfl⟩ := hok.1
     cases ro <;> simp [ObjTy.view, sub] at hview
   | array _ =>
@@ -73,42 +73,44 @@ theorem positive_length_of_not_zero {len zero : Number} {size : Nat}
 /-- A successful numerical bounds test adds the fact used by indexed reads. -/
 theorem EnvMatches.boundLt {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) {i : Idx} {a : String}
+    (hga : (Γ.lookup a).isSome = true) (hgi : ∀ y, i = .var y → (Γ.lookup y).isSome = true)
     {la : EnvLoc} {ba : Binding} {loc : Loc} {size n : Nat} {w : Bool} {iv len : Number}
     (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w))
-    (hi : EnvMatches.IdxValue s env i n) (hiv : iv.toRat? = some (n : Rat))
+    (hi : IdxValue s env i n) (hiv : iv.toRat? = some (n : Rat))
     (hlen : len.toRat? = some (size : Rat)) (htest : Number.lessThan iv len = some true) :
     EnvMatches W s env Γ σ (some (Φ.addBound i a)) :=
-  h.addBound ⟨la, ba, loc, size, w, n, ha, hv, ho, hi, bound_of_lessThan hiv hlen htest⟩
+  h.addBound hga hgi ⟨la, ba, loc, size, w, n, ha, hv, ho, hi, bound_of_lessThan hiv hlen htest⟩
 
 /-- A nonzero array length establishes the bound for index zero. -/
 theorem EnvMatches.lengthNeZero {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
-    (h : EnvMatches W s env Γ σ (some Φ)) {a : String}
+    (h : EnvMatches W s env Γ σ (some Φ)) {a : String} (hga : (Γ.lookup a).isSome = true)
     {la : EnvLoc} {ba : Binding} {loc : Loc} {size : Nat} {w : Bool} {len zero : Number}
     (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w))
     (hlen : len.toRat? = some (size : Rat)) (hz : zero.isZero = true)
     (htest : isStrictlyEqual (.number len) (.number zero) = false) :
     EnvMatches W s env Γ σ (some (Φ.addBound (.lit 0) a)) :=
-  h.addBound ⟨la, ba, loc, size, w, 0, ha, hv, ho, rfl,
+  h.addBound hga (fun _ h => by cases h) ⟨la, ba, loc, size, w, 0, ha, hv, ho, rfl,
     positive_length_of_not_zero hlen hz htest⟩
 
 /-- The true bounds branch adds its fact, and the false branch preserves the entry facts. -/
 theorem EnvMatches.boundLt_branches {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) {i : Idx} {a : String}
+    (hga : (Γ.lookup a).isSome = true) (hgi : ∀ y, i = .var y → (Γ.lookup y).isSome = true)
     {la : EnvLoc} {ba : Binding} {loc : Loc} {size n : Nat} {w pass : Bool} {iv len : Number}
     (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w))
-    (hi : EnvMatches.IdxValue s env i n) (hiv : iv.toRat? = some (n : Rat))
+    (hi : IdxValue s env i n) (hiv : iv.toRat? = some (n : Rat))
     (hlen : len.toRat? = some (size : Rat)) (htest : Number.lessThan iv len = some pass) :
     EnvMatches W s env Γ σ (some (if pass then Φ.addBound i a else Φ)) := by
   cases pass with
   | false => exact h
-  | true => exact h.boundLt ha hv ho hi hiv hlen htest
+  | true => exact h.boundLt hga hgi ha hv ho hi hiv hlen htest
 
 /-- An empty length preserves entry facts; a nonempty length establishes the zero-index bound. -/
 theorem EnvMatches.lengthZero_branches {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
-    (h : EnvMatches W s env Γ σ (some Φ)) {a : String}
+    (h : EnvMatches W s env Γ σ (some Φ)) {a : String} (hga : (Γ.lookup a).isSome = true)
     {la : EnvLoc} {ba : Binding} {loc : Loc} {size : Nat} {w pass : Bool} {len zero : Number}
     (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w))
@@ -116,28 +118,29 @@ theorem EnvMatches.lengthZero_branches {W : StoreTy} {s : State} {env : EnvLoc} 
     (htest : isStrictlyEqual (.number len) (.number zero) = pass) :
     EnvMatches W s env Γ σ (some (if pass then Φ else Φ.addBound (.lit 0) a)) := by
   cases pass with
-  | false => exact h.lengthNeZero ha hv ho hlen hz htest
+  | false => exact h.lengthNeZero hga ha hv ho hlen hz htest
   | true => exact h
 
 /-- The length read used by an array bounds test is exact in every well-typed store. -/
 theorem EnvMatches.boundLt_length {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) (hs : StoreOK W s) {i : Idx} {a : String}
+    (hga : (Γ.lookup a).isSome = true) (hgi : ∀ y, i = .var y → (Γ.lookup y).isSome = true)
     {la : EnvLoc} {ba : Binding} {loc : Loc} {size n : Nat} {w pass : Bool} {iv : Number}
     {elem : Ty} {ro : Bool} (ht : ValueHasType W (.object loc) (.array elem ro))
     (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w))
-    (hi : EnvMatches.IdxValue s env i n) (hiv : iv.toRat? = some (n : Rat))
+    (hi : IdxValue s env i n) (hiv : iv.toRat? = some (n : Rat))
     (htest : Number.lessThan iv (Number.ofNat size) = some pass) :
     EnvMatches W s env Γ σ (some (if pass then Φ.addBound i a else Φ)) := by
   obtain ⟨len, w', hk, hbound⟩ := ht.array_length hs
   have hh := Option.some.inj (ho.symm.trans hk)
   cases hh
-  exact h.boundLt_branches ha hv ho hi hiv (array_length_toRat hbound) htest
+  exact h.boundLt_branches hga hgi ha hv ho hi hiv (array_length_toRat hbound) htest
 
 /-- The empty-length test uses the actual binary64 length in every well-typed store. -/
 theorem EnvMatches.lengthZero_length {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) (hs : StoreOK W s) {a : String}
-    {la : EnvLoc} {ba : Binding} {loc : Loc} {size : Nat} {w pass : Bool} {zero : Number}
+    (hga : (Γ.lookup a).isSome = true) {la : EnvLoc} {ba : Binding} {loc : Loc} {size : Nat} {w pass : Bool} {zero : Number}
     {elem : Ty} {ro : Bool} (ht : ValueHasType W (.object loc) (.array elem ro))
     (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w)) (hz : zero.isZero = true)
@@ -146,6 +149,6 @@ theorem EnvMatches.lengthZero_length {W : StoreTy} {s : State} {env : EnvLoc} {�
   obtain ⟨len, w', hk, hbound⟩ := ht.array_length hs
   have hh := Option.some.inj (ho.symm.trans hk)
   cases hh
-  exact h.lengthZero_branches ha hv ho (array_length_toRat hbound) hz htest
+  exact h.lengthZero_branches hga ha hv ho (array_length_toRat hbound) hz htest
 
 end JS.Types

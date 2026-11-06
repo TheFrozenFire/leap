@@ -1,4 +1,5 @@
 import JS.Types.Judgment
+import JS.Logic.State
 
 /-!
 # Value and store typing
@@ -18,12 +19,13 @@ namespace JS.Types
 open JSString (ofString)
 
 /-- The storage type of an object: an ordinary object with these properties, a dense array, a
-dense array of fixed length, or a function object. -/
+dense array of fixed length, a closure, or the built-in function of the given name. -/
 inductive ObjTy where
   | record (fields : List Field)
   | array (elem : Ty)
   | tuple (elems : List Ty)
   | function (F : Ty)
+  | builtin (name : String) (F : Ty)
 
 /-- The type of an object with a storage type, as a view. -/
 def ObjTy.view : ObjTy → Ty
@@ -31,16 +33,25 @@ def ObjTy.view : ObjTy → Ty
   | .array t => .array t false
   | .tuple ts => .tuple ts false
   | .function F => F
+  | .builtin _ F => F
+
+/-- Whether typed code may write the object: records, arrays and tuples. -/
+def ObjTy.storage : ObjTy → Bool
+  | .function _ | .builtin _ _ => false
+  | _ => true
 
 structure StoreTy where
   objs : Loc → Option ObjTy
   /-- The declared types of the bindings of an environment record. -/
   envs : EnvLoc → Option (List (String × Ty))
+  /-- The bindings of an environment record that closures may assign: the mutable ones that
+  functions created in their scope assign. Calls leave the others unchanged. -/
+  shared : EnvLoc → List String
 
 /-- Allocation and declaration extend a store typing; existing storage types never change. -/
 def WorldExtends (W W' : StoreTy) : Prop :=
   (∀ l d, W.objs l = some d → W'.objs l = some d) ∧
-  (∀ l bs, W.envs l = some bs → ∃ bs', W'.envs l = some bs' ∧ ∀ b ∈ bs, b ∈ bs')
+  (∀ l bs, W.envs l = some bs → W'.envs l = some bs ∧ W'.shared l = W.shared l)
 
 infix:50 " ≼ " => WorldExtends
 
@@ -91,47 +102,66 @@ inductive ThisIs (s : State) : EnvLoc → Value → Prop
   | here : s.env? env = some e → e.thisBinding = some tb → tb.value = some v → ThisIs s env v
   | outer : s.env? env = some e → e.thisBinding = none → e.outer = some o → ThisIs s o v →
       ThisIs s env v
-  | global : s.env? env = some e → e.thisBinding = none → e.outer = none → ThisIs s env .undefined
 
-/-- An environment matches a typing context with flow facts under a substitution `σ` for the
-context's type parameters: each variable resolves to a binding of its declared storage type,
-initialized with a value of its current type unless it is in its temporal dead zone; bounds facts
-hold; closures that may read a binding in its temporal dead zone are accounted for in
-`captured`; and `this` has its type. -/
+/-- The natural number an index denotes. -/
+def IdxValue (s : State) (env : EnvLoc) : Idx → Nat → Prop
+  | .lit n, m => n = m
+  | .var x, m => ∃ l b v, BindingAt s env x l b ∧ b.value = some (.number v) ∧
+      v.toRat? = some (m : Rat)
+
+/-- The semantic content of a bounds fact: the index is below the length of the array the
+variable holds. -/
+def BoundHolds (s : State) (env : EnvLoc) (i : Idx) (a : String) : Prop :=
+  ∃ la ba loc len w n, BindingAt s env a la ba ∧ ba.value = some (.object loc) ∧
+    (s.obj? loc).map (·.kind) = some (.array len w) ∧ IdxValue s env i n ∧ n < len
+
+/-- Flow facts hold in an environment, for a typing context under a substitution `σ` for its
+type parameters. Each variable resolves to a binding of its declared storage type, which holds
+a value of its current type once initialized; a binding calls preserve is not shared, and one
+that closures created in the current function assign is. The typed bindings the environment
+reaches are the context's, and the facts are about its variables. Bounds facts hold, and `this`
+has its type. -/
+structure FlowOK (W : StoreTy) (s : State) (env : EnvLoc) (Γ : Ctx) (σ : List (String × Ty))
+    (Φ : Flow) : Prop where
+  vars : ∀ x vt, Γ.lookup x = some vt → ∃ l b bs, BindingAt s env x l b ∧ W.envs l = some bs ∧
+    (x, vt.ty.subst σ) ∈ bs ∧ (vt.mutable = true → b.mutable = true) ∧
+    (∀ v, b.value = some v → ∀ t, Φ.typeOf Γ x = some t → ValueHasType W v (t.subst σ)) ∧
+    (Γ.stable x = true → x ∉ W.shared l) ∧
+    (vt.mutable = true → x ∈ Γ.closureWritten → x ∈ W.shared l)
+  scope : ∀ y l bs t, Resolves s env y l → W.envs l = some bs → (y, t) ∈ bs →
+    (Γ.lookup y).isSome = true
+  types : ∀ x t, (x, t) ∈ Φ.types → (Γ.lookup x).isSome = true
+  bounds : ∀ i a, (i, a) ∈ Φ.bounds → (Γ.lookup a).isSome = true ∧
+    (∀ y, i = .var y → (Γ.lookup y).isSome = true) ∧ BoundHolds s env i a
+  this : ∃ v, ThisIs s env v ∧ ValueHasType W v (Γ.this.subst σ)
+
+/-- An environment matches a typing context with flow facts (`FlowOK`); an unreachable program
+point matches none. A binding in its temporal dead zone holds no value, and reading it throws. -/
 def EnvMatches (W : StoreTy) (s : State) (env : EnvLoc) (Γ : Ctx) (σ : List (String × Ty)) : Fl → Prop
   | none => False
-  | some Φ =>
-    (∀ x vt, Γ.lookup x = some vt → ∃ l b bs, BindingAt s env x l b ∧ W.envs l = some bs ∧
-      (x, vt.ty.subst σ) ∈ bs ∧ (vt.mutable = true → b.mutable = true) ∧
-      (Φ.uninit.contains x = false → ∃ v, b.value = some v ∧
-        ∀ t, Φ.typeOf Γ x = some t → ValueHasType W v (t.subst σ))) ∧
-    (∀ i a, (i, a) ∈ Φ.bounds → ∃ la ba loc len w n, BindingAt s env a la ba ∧ ba.value = some (.object loc) ∧
-      (s.obj? loc).map (·.kind) = some (.array len w) ∧ IdxValue s env i n ∧ n < len) ∧
-    (∀ x, Φ.uninit.contains x = true → ClosureMayRead s env x → Φ.captured.contains x = true) ∧
-    (∃ v, ThisIs s env v ∧ ValueHasType W v (Γ.this.subst σ))
-where
-  /-- The natural number an index denotes. -/
-  IdxValue (s : State) (env : EnvLoc) : Idx → Nat → Prop
-    | .lit n, m => n = m
-    | .var x, m => ∃ l b v, BindingAt s env x l b ∧ b.value = some (.number v) ∧
-        v.toRat? = some (m : Rat)
-  /-- Some closure in the store captures an environment in which `x` resolves as from `env`, and
-  its code mentions `x`. -/
-  ClosureMayRead (s : State) (env : EnvLoc) (x : String) : Prop :=
-    ∃ loc o c f l, s.obj? loc = some o ∧ o.kind = .closure c ∧ c.code = .function f ∧
-      Resolves s c.env x l ∧ Resolves s env x l ∧ x ∈ f.summary.closure.inner
+  | some Φ => FlowOK W s env Γ σ Φ
+
+/-- The closure kind of a function of the typed subset. -/
+def closureKindOf : FunctionKind → ClosureKind
+  | .arrow => .arrow
+  | .method => .method
+  | _ => .normal
 
 /-- A closure has a function type: its code is typed in a context its captured environment
-matches, under a substitution for the context's type parameters. -/
+matches, under a substitution for the context's type parameters, and the bindings it may assign
+are shared. -/
 def ClosureHasType (W : StoreTy) (s : State) (c : Closure) (F : Ty) : Prop :=
-  ∃ f Γc F₀ σ, c.code = .function f ∧ HasFunction Γc f F₀ ∧ F₀.subst σ = F ∧ σ.map (·.1) = Γc.tvars ∧
-    EnvMatches W s c.env Γc σ (some (entryFlow []))
+  ∃ f Γc F₀ σ, c.code = .function f ∧ c.kind = closureKindOf f.kind ∧ HasFunction Γc f F₀ ∧
+    F₀.subst σ = F ∧ σ.map (·.1) = Γc.tvars ∧
+    EnvMatches W s c.env Γc σ (some (entryFlow [])) ∧
+    ∀ y ∈ f.summary.closure.innerAssigned, ∀ l bs t, Resolves s c.env y l → W.envs l = some bs →
+      (y, t) ∈ bs → y ∈ W.shared l
 
-/-- The parts of an array's representation its storage type fixes beyond its elements. -/
+/-- The parts of an array's representation its storage type fixes beyond its elements: own
+properties are canonical numeric keys holding values of the element type. -/
 def ArrayRest (W : StoreTy) (s : State) (o : Obj) (t : Ty) : Prop :=
-  o.proto = some s.intrinsics.arrayPrototype ∧ o.extensible = true ∧
-  ∀ k p, (k, p) ∈ o.props → (∃ n, k = .string n) ∧ k ≠ .ofString "constructor" ∧
-    ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
+  o.proto = some s.intrinsics.arrayPrototype ∧ o.extensible = true ∧ o.unmodelled = [] ∧
+  ∀ k p, (k, p) ∈ o.props → (∃ i, k = .ofNat i) ∧ ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
 
 /-- A named property is absent throughout a prototype chain. -/
 inductive PrototypeLacks (s : State) (name : PropertyKey) : Option Loc → Prop
@@ -151,9 +181,10 @@ inductive FieldRead (s : State) (name : PropertyKey) : Obj → Value → Prop
       FieldRead s name p v → FieldRead s name o v
 
 /-- An object agrees with its storage type. Properties a record type does not mention are
-unconstrained; an absent optional property is not unmodelled and is absent throughout the prototype chain. Arrays have length below 2^32 and are dense and extensible,
-with a writable length and no Symbol-keyed own properties; their elements are writable, enumerable and
-configurable data properties, and no own property shadows `Array.prototype.constructor`. -/
+unconstrained; an absent optional property is not unmodelled and is absent throughout the
+prototype chain. Arrays have length below 2^32 and are dense and extensible, with a writable
+length; their elements are writable, enumerable and configurable data properties, and their
+other own properties are canonical numeric keys. -/
 def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
   | .record fs =>
     o.kind = .ordinary ∧ o.extensible = true ∧
@@ -175,25 +206,71 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
     (∃ a r ps rest res, F = .fn a r ps rest res) ∧
     match o.kind with
     | .closure c => ClosureHasType W s c F
-    | .builtin _ => True
     | _ => False
+  | .builtin name F => (∃ a r ps rest res, F = .fn a r ps rest res) ∧ o.kind = .builtin name
 
 /-- A state agrees with a store typing: every typed object and environment record exists and
-agrees with its type, initialized bindings hold values of their declared types, and prototype
-and environment chains point backwards in the stores, so they are acyclic. -/
-def StoreOK (W : StoreTy) (s : State) : Prop :=
-  (∀ l d, W.objs l = some d → ∃ o, s.obj? l = some o ∧ ObjOK W s o d) ∧
-  (∀ l bs, W.envs l = some bs → ∃ e, s.env? l = some e ∧ ∀ x t, (x, t) ∈ bs →
-    ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t) ∧
-  (∀ l o p, s.obj? l = some o → o.proto = some p → p < l) ∧
-  (∀ l e o, s.env? l = some e → e.outer = some o → o < l)
+agrees with its type, a typed record declares each name once, and initialized bindings hold
+values of their declared types. Its cells
+are well-formed (`JS.Logic.CellsWF`): values refer to existing objects, and prototype and
+environment chains point backwards in the stores, so they are acyclic. -/
+structure StoreOK (W : StoreTy) (s : State) : Prop where
+  objs : ∀ l d, W.objs l = some d → ∃ o, s.obj? l = some o ∧ ObjOK W s o d
+  envs : ∀ l bs, W.envs l = some bs → (bs.map (·.1)).Nodup ∧ ∃ e, s.env? l = some e ∧
+    ∀ x t, (x, t) ∈ bs → ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t
+  cells : Logic.CellsWF s
 
-/-- The outcome of a call of a function of type `fn [] recv ps rest res` (instantiated). -/
-def CallOutcome (W : StoreTy) (res : Ty) : Except Abort Value × State → Prop
-  | (.ok v, s') => ∃ W', W ≼ W' ∧ StoreOK W' s' ∧ ValueHasType W' v res
-  | (.error (.throw _), s') => ∃ W', W ≼ W' ∧ StoreOK W' s'
+/-- What evaluation may change: the stores only grow; existing environment records keep their
+outer records, `this` bindings and the names and mutability of their bindings, and initialized
+bindings stay initialized; objects typed code may not write are unchanged; arrays do not shrink;
+the intrinsics and the global environment stay. -/
+structure Preserves (W : StoreTy) (s s' : State) : Prop where
+  objs_size : s.objs.size ≤ s'.objs.size
+  envs_size : s.envs.size ≤ s'.envs.size
+  envs : ∀ l e, s.env? l = some e → ∃ e', s'.env? l = some e' ∧ e'.outer = e.outer ∧
+    e'.thisBinding = e.thisBinding ∧ e'.unmodelled = e.unmodelled ∧
+    (∀ x, (e'.vars.lookup x).map (·.mutable) = (e.vars.lookup x).map (·.mutable)) ∧
+    ∀ x b, e.vars.lookup x = some b → b.value.isSome = true →
+      ∃ b', e'.vars.lookup x = some b' ∧ b'.value.isSome = true
+  objs : ∀ l o, s.obj? l = some o →
+    (∃ d, W.objs l = some d ∧ d.storage = true) ∨ s'.obj? l = some o
+  lengths : ∀ l len w, (s.obj? l).map (·.kind) = some (.array len w) →
+    ∃ len' w', (s'.obj? l).map (·.kind) = some (.array len' w') ∧ len ≤ len'
+  intrinsics : s'.intrinsics = s.intrinsics
+  globalEnv : s'.globalEnv = s.globalEnv
+
+/-- The typed bindings evaluation changes: those it assigns through `env` by name, shared ones
+when it calls functions, and those of `env` itself among `inits` when it initializes
+declarations. -/
+def Assigns (W : StoreTy) (s s' : State) (env : EnvLoc) (sm : Summary) (inits : List String) :
+    Prop :=
+  ∀ l bs x t e e', W.envs l = some bs → (x, t) ∈ bs → s.env? l = some e → s'.env? l = some e' →
+    e'.vars.lookup x = e.vars.lookup x ∨ (x ∈ sm.assigned ∧ Resolves s env x l) ∨
+    (sm.calls = true ∧ x ∈ W.shared l) ∨ (x ∈ inits ∧ l = env)
+
+/-- A call changes only shared typed bindings. -/
+def Unshared (W : StoreTy) (s s' : State) : Prop :=
+  ∀ l bs x t e e', W.envs l = some bs → (x, t) ∈ bs → x ∉ W.shared l → s.env? l = some e →
+    s'.env? l = some e' → e'.vars.lookup x = e.vars.lookup x
+
+/-- The outcome of a call of a function of type `fn [] recv ps rest res` (instantiated), from a
+state typed by `W`. -/
+def CallOutcome (W : StoreTy) (s : State) (res : Ty) : Except Abort Value × State → Prop
+  | (.ok v, s') => ∃ W', W ≼ W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧ Unshared W s s' ∧
+      ValueHasType W' v res
+  | (.error (.throw _), s') => ∃ W', W ≼ W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧ Unshared W s s'
   | (.error .outOfFuel, _) => True
   | (.error (.unsupported _), _) => False
+
+/-- The built-in function of the given name behaves as `F` says when called through the
+interpreter, wherever an object holds it, for every argument and receiver of the parameter
+types. -/
+def BuiltinOK (name : String) (F : Ty) : Prop :=
+  ∀ tps recv ps rest res σ, F = .fn tps recv ps rest res → σ.map (·.1) = tps →
+  ∀ W s k l o thisV args, StoreOK W s → s.obj? l = some o → o.kind = .builtin name →
+    ValueHasType W thisV (recv.subst σ) →
+    ArgsHaveTypes W args (ps.map (·.subst σ)) (rest.map (·.subst σ)) →
+    CallOutcome W s (res.subst σ) ((callFunction k (.object l) thisV args).run s)
 
 /-- A function object behaves as its type says when called through the interpreter, for every
 argument and receiver of the parameter types, in every later world. -/
@@ -201,18 +278,49 @@ def CallOK (W : StoreTy) (f : Value) (F : Ty) : Prop :=
   ∀ tps recv ps rest res σ, F = .fn tps recv ps rest res → σ.map (·.1) = tps →
   ∀ W' s k thisV args, W ≼ W' → StoreOK W' s → ValueHasType W' thisV (recv.subst σ) →
     ArgsHaveTypes W' args (ps.map (·.subst σ)) (rest.map (·.subst σ)) →
-    CallOutcome W' (res.subst σ) ((callFunction k f thisV args).run s)
+    CallOutcome W' s (res.subst σ) ((callFunction k f thisV args).run s)
 
-/-- The realm and the library objects behave as the library types say: the globals typed code
-may name are bound in the global environment to values of their types; the built-in functions
-typed code can reach satisfy their contracts; and `Object.prototype` and `Array.prototype`
-have no properties that would be found for an absent optional property or array element. -/
+/-- The library objects of a realm: prototypes whose built-in methods typed code calls, and the
+functions typed code reaches through the global bindings. -/
+def libraryObjects (s : State) : List Loc :=
+  [s.intrinsics.objectPrototype, s.intrinsics.arrayPrototype, s.intrinsics.stringPrototype]
+
+/-- A prototype holds the built-in function `builtin` under a name, which is not unmodelled; the
+store typing does not make it storage. -/
+def MethodAt (W : StoreTy) (s : State) (proto : Loc) (name builtin : String) : Prop :=
+  ∃ o w e c f fo, s.obj? proto = some o ∧
+    o.ownProperty? (.ofString name) = some (.data (.object f) w e c) ∧
+    o.unmodelled.contains (.ofString name) = false ∧ s.obj? f = some fo ∧ fo.kind = .builtin builtin ∧
+    ∀ d, W.objs f = some d → d.storage = false
+
+/-- No canonical numeric key is a property of an object, own or unmodelled. -/
+def NoNumericKeys (o : Obj) : Prop :=
+  ∀ n : Number, o.ownProperty? (.string n.toJSString) = none ∧
+    o.unmodelled.contains (.string n.toJSString) = false
+
+/-- The realm and the library objects behave as the library types say: the global environment
+is typed with the globals typed code may name, which are initialized; the built-in functions
+typed code can reach satisfy their contracts, the array and string methods the library admits
+for every element type; the prototypes of arrays and strings end in `Object.prototype`, have no
+numeric keys, and are not storage typed code may write; and the prototypes of functions and of
+the errors the interpreter throws exist. -/
 def LibraryOK (W : StoreTy) (s : State) : Prop :=
-  (∀ x vt, globals.lookup x = some vt → ∃ b v, BindingAt s s.globalEnv x s.globalEnv b ∧
-    b.value = some v ∧ ValueHasType W v vt.ty) ∧
-  (∀ l F o name, W.objs l = some (.function F) → s.obj? l = some o → o.kind = .builtin name →
-    CallOK W (.object l) F) ∧
-  (∀ k, (∃ o, s.obj? s.intrinsics.arrayPrototype = some o ∧ (o.ownProperty? k).isSome) →
-    k.isArrayIndex? = none)
+  W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty)) ∧ W.shared s.globalEnv = [] ∧
+  (∀ x vt, globals.lookup x = some vt → ∃ b, BindingAt s s.globalEnv x s.globalEnv b ∧
+    b.value.isSome = true) ∧
+  (∀ l name F, W.objs l = some (.builtin name F) → BuiltinOK name F) ∧
+  (∀ t ro m F, arrayMethod t ro m = some F →
+    ∃ b, MethodAt W s s.intrinsics.arrayPrototype m b ∧ BuiltinOK b F) ∧
+  (∀ m F, stringMethod m = some F →
+    ∃ b, MethodAt W s s.intrinsics.stringPrototype m b ∧ BuiltinOK b F) ∧
+  (∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ o.proto = none ∧ NoNumericKeys o) ∧
+  (∃ o, s.obj? s.intrinsics.arrayPrototype = some o ∧
+    o.proto = some s.intrinsics.objectPrototype ∧ NoNumericKeys o) ∧
+  (∃ o, s.obj? s.intrinsics.stringPrototype = some o ∧
+    o.proto = some s.intrinsics.objectPrototype ∧ NoNumericKeys o) ∧
+  (∀ l ∈ libraryObjects s, ∀ d, W.objs l = some d → d.storage = false) ∧
+  (∀ l ∈ [s.intrinsics.functionPrototype, s.intrinsics.typeErrorPrototype,
+    s.intrinsics.rangeErrorPrototype, s.intrinsics.referenceErrorPrototype,
+    s.intrinsics.syntaxErrorPrototype], l < s.objs.size)
 
 end JS.Types

@@ -378,17 +378,19 @@ inductive HasScope : Ctx → Fl → List Stmt → Fl → Jumps → Prop
       HasScope Γ (some Φ) body (Φend.map (·.drop (decls.map (·.1))))
         (J.mapFlows (·.drop (decls.map (·.1))))
 
+/-- A statement list. Its `let` and `const` declarations are directly in it, where the scope
+declares their names: a lexical declaration is not a statement of its own. -/
 inductive HasStmts : Ctx → Fl → List Stmt → Fl → Jumps → Prop
   | nil : HasStmts Γ Φ [] Φ []
   | cons : HasStmt Γ Φ [] s Φ₁ J₁ → HasStmts Γ Φ₁ ss Φ' J₂ → HasStmts Γ Φ (s :: ss) Φ' (J₁ ++ J₂)
+  | decl : k = .let ∨ k = .const → HasDecls Γ (some Φ) k decls Φ₁ → HasStmts Γ Φ₁ ss Φ' J →
+      HasStmts Γ (some Φ) (.decl k decls :: ss) Φ' J
 
 /-- A statement with the labels directly preceding it: the facts after it completes normally,
 and those at the `break` and `continue` statements that leave it. -/
 inductive HasStmt : Ctx → Fl → List String → Stmt → Fl → Jumps → Prop
   | dead : HasStmt Γ none L s none []
   | expr : HasType Γ (some Φ) e τ t f → HasStmt Γ (some Φ) L (.expr e) (Fl.val t f) []
-  | decl : k = .let ∨ k = .const → HasDecls Γ (some Φ) k decls Φ' →
-      HasStmt Γ (some Φ) L (.decl k decls) Φ' []
   | funDecl : HasStmt Γ (some Φ) L (.funDecl x f) (some Φ) []
   | empty : HasStmt Γ (some Φ) L .empty (some Φ) []
   | block : HasScope Γ (some Φ) body Φ' J → HasStmt Γ (some Φ) L (.block body) Φ' J

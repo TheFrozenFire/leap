@@ -1,0 +1,154 @@
+import JS.Types.Safety.FirstOrder
+
+/-!
+# The contracts of Math
+
+The methods of `Math` the library types admit (`globals`) satisfy their contracts against their
+implementations: with Number arguments they run no code, change nothing and return a Number.
+-/
+
+namespace JS.Types
+
+open JS.Logic (run run_bind run_bind_ok run_pure run_throw)
+
+/-- A call of a built-in function object runs the built-in's implementation. -/
+theorem run_callFunction_builtin {k : Nat} {l : Loc} {o : Obj} {name : String} {b : Builtin}
+    {thisV : Value} {args : List Value} {s : State} (ho : s.obj? l = some o)
+    (hk : o.kind = .builtin name) (hb : findBuiltin name = some b) :
+    run (callFunction (k + 1) (.object l) thisV args) s =
+      run (b.call k (callFunction k) thisV args) s := by
+  simp [callFunction, run_bind, run_getObj ho, hk, hb]
+
+/-- A call that changes nothing and returns a Number. -/
+theorem CallOutcome.number {W : StoreTy} {s : State} {n : Number} (hs : StoreOK W s) :
+    CallOutcome W s .number (.ok (.number n), s) :=
+  ⟨W, WorldExtends.refl W, hs, Preserves.refl W s, fun _ _ _ _ e e' _ _ _ he he' => by
+    rw [he] at he'; cases he'; rfl, ⟨_, rfl⟩⟩
+
+/-- The arguments of `(x: number) => number`: a Number first. -/
+theorem ArgsHaveTypes.first_number {W : StoreTy} {args : List Value}
+    (h : ArgsHaveTypes W args [.number] none) : ∃ n rest, args = .number n :: rest := by
+  cases args with
+  | nil => exact absurd (h .number (by simp)) (by simp [ValueHasType])
+  | cons v vs =>
+    obtain ⟨⟨n, rfl⟩, _⟩ := h
+    exact ⟨n, vs, rfl⟩
+
+/-- The arguments of `(...rest: number[]) => number`: Numbers. -/
+theorem ArgsHaveTypes.all_number {W : StoreTy} :
+    ∀ {args : List Value}, ArgsHaveTypes W args [] (some .number) → ∀ v ∈ args, ∃ n, v = .number n
+  | [], _, v, hv => by simp at hv
+  | a :: as, h, v, hv => by
+    obtain ⟨ha, hrest⟩ := h
+    rcases List.mem_cons.mp hv with rfl | hv
+    · exact ha
+    · exact ArgsHaveTypes.all_number hrest v hv
+
+theorem typed_fn_nil {σ : List (String × Ty)} (h : σ.map (·.1) = []) : σ = [] :=
+  List.eq_nil_of_map_eq_nil h
+
+set_option maxRecDepth 100000 in
+theorem findBuiltin_exactUnary {name : String}
+    (h : name ∈ ["abs", "floor", "ceil", "round", "trunc", "sign"]) :
+    findBuiltin ("Math." ++ name) = some { name := "Math." ++ name, call := fun _ => Builtins.Math.exactUnary name } := by
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+/-- `Math.abs`, `floor`, `ceil`, `round`, `trunc` and `sign`. -/
+theorem builtinOK_exactUnary {name : String}
+    (h : name ∈ ["abs", "floor", "ceil", "round", "trunc", "sign"]) :
+    BuiltinOK ("Math." ++ name) numberFn := by
+  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs ho hk _ hargs
+  simp only [numberFn, Ty.fn.injEq] at hF
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
+  have := typed_fn_nil hσ
+  subst this
+  simp only [List.map_cons, List.map_nil, Ty.subst_nil, Option.map_none] at hargs ⊢
+  obtain ⟨n, vs, rfl⟩ := hargs.first_number
+  cases k with
+  | zero => trivial
+  | succ k =>
+    show CallOutcome W s .number (run (callFunction (k + 1) (.object l) thisV (.number n :: vs)) s)
+    rw [run_callFunction_builtin ho hk (findBuiltin_exactUnary h)]
+    simp only [Builtins.Math.exactUnary, run_bind, toNumber, arg, List.getD_cons_zero, run_pure]
+    exact CallOutcome.number hs
+
+theorem run_forIn_numbers {call : CallFn} {s : State} :
+    ∀ {args : List Value} {acc : List Number}, (∀ v ∈ args, ∃ n, v = .number n) →
+    ∃ r, run (forIn (m := M) args acc fun v (r : List Number) => do
+        pure (ForInStep.yield (r ++ [← toNumber call v]))) s = (.ok r, s)
+  | [], acc, _ => ⟨acc, rfl⟩
+  | v :: vs, acc, h => by
+    obtain ⟨n, rfl⟩ := h v (by simp)
+    rw [List.forIn_cons, run_bind]
+    have hb : run (do pure (ForInStep.yield (acc ++ [← toNumber call (.number n)])) : M _) s =
+        (.ok (.yield (acc ++ [n])), s) := rfl
+    rw [hb]
+    exact run_forIn_numbers (fun w hw => h w (by simp [hw]))
+
+/-- A loop whose steps run no code and keep an invariant ends with the invariant. -/
+theorem run_forIn_inv {α β : Type} {s : State} (P : β → Prop) (f : α → β → M (ForInStep β))
+    (h : ∀ x acc, P acc → ∃ r, run (f x acc) s = (.ok r, s) ∧ P r.value) :
+    ∀ (xs : List α) (init : β), P init → ∃ r, run (forIn xs init f) s = (.ok r, s) ∧ P r
+  | [], init, hi => ⟨init, rfl, hi⟩
+  | x :: xs, init, hi => by
+    rw [List.forIn_cons, run_bind]
+    obtain ⟨r, hr, hp⟩ := h x init hi
+    rw [hr]
+    cases r with
+    | done b => exact ⟨b, rfl, hp⟩
+    | yield b => exact run_forIn_inv P f h xs b hp
+
+theorem run_ite_yield {β : Type} {s : State} (c d : Bool) (a a' a'' : β) :
+    run (if c = true then pure (ForInStep.yield (none, a))
+      else if d = true then pure (ForInStep.yield (none, a'))
+      else pure (ForInStep.yield (none, a'')) : M (ForInStep (Option Value × β))) s =
+      (.ok (.yield (none, if c then a else if d then a' else a'')), s) := by
+  cases c <;> cases d <;> rfl
+
+/-- `run_forIn_inv` followed by a continuation. -/
+theorem forIn_then {α β γ : Type} {s : State} (P : β → Prop) {f : α → β → M (ForInStep β)}
+    {xs : List α} {init : β} {k : β → M γ} {Q : Except Abort γ × State → Prop}
+    (h : ∀ x acc, P acc → ∃ r, run (f x acc) s = (.ok r, s) ∧ P r.value) (hi : P init)
+    (hk : ∀ r, P r → Q (run (k r) s)) :
+    Q (match run (forIn xs init f) s with
+      | (.ok a, s') => run (k a) s'
+      | (.error e, s') => (.error e, s')) := by
+  obtain ⟨r, hr, hp⟩ := run_forIn_inv P f h xs init hi
+  rw [hr]
+  exact hk r hp
+
+set_option maxRecDepth 100000 in
+theorem findBuiltin_extremum (b : Bool) :
+    findBuiltin (if b then "Math.max" else "Math.min") =
+      some { name := if b then "Math.max" else "Math.min", call := fun _ => Builtins.Math.extremum b } := by
+  cases b <;> rfl
+
+/-- `Math.max` and `Math.min`. -/
+theorem builtinOK_extremum (b : Bool) :
+    BuiltinOK (if b then "Math.max" else "Math.min") (.fn [] .unknown [] (some .number) .number) := by
+  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs ho hk _ hargs
+  simp only [Ty.fn.injEq] at hF
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
+  have := typed_fn_nil hσ
+  subst this
+  simp only [List.map_nil, Ty.subst_nil, Option.map_some] at hargs ⊢
+  have hnum := hargs.all_number
+  cases k with
+  | zero => trivial
+  | succ k =>
+    show CallOutcome W s .number (run (callFunction (k + 1) (.object l) thisV args) s)
+    rw [run_callFunction_builtin ho hk (findBuiltin_extremum b)]
+    obtain ⟨nums, hnums⟩ := run_forIn_numbers (call := callFunction k) (s := s) (acc := []) hnum
+    simp only [Builtins.Math.extremum, run_bind]
+    rw [hnums]
+    dsimp only
+    refine forIn_then (fun acc : Option Value × Number => acc.1 = none ∨ acc.1 = some (.number .nan))
+      (fun x acc _ => ?_) (.inl rfl) (fun r hp => ?_)
+    · by_cases hn : x.isNaN = true
+      · exact ⟨_, by simp only [hn, ↓reduceIte, run_pure]; rfl, .inr rfl⟩
+      · simp only [hn, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨_, run_ite_yield _ _ _ _ _, .inl rfl⟩
+    · rcases hp with hp | hp <;> simp only [hp] <;> exact CallOutcome.number hs
+
+end JS.Types

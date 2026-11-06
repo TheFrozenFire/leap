@@ -30,6 +30,8 @@ pub struct Scope {
     pub univs: Vec<Name>,
     pub includes: Vec<Name>,
     pub omits: Vec<Name>,
+    /// `omit [T]`: instance variables among the first `n` whose type is `T` (type, `n`).
+    pub omit_types: Vec<(Syntax, usize)>,
     /// Namespaces whose scoped entries are active.
     pub active: Vec<Name>,
     pub local_instances: Vec<Name>,

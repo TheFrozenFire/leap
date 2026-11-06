@@ -86,9 +86,10 @@ def extend (Γ : Ctx) (decls : List (String × VarTy)) : Ctx :=
   { Γ with vars := decls ++ Γ.vars, locals := decls.map (·.1) ++ Γ.locals }
 
 /-- Whether the names are new: distinct, and not bound in the context, since the subset does not
-shadow bindings. -/
+shadow bindings; and not `arguments`, which a function's own environment binds. -/
 def fresh (Γ : Ctx) (names : List String) : Bool :=
-  names.eraseDups.length == names.length && names.all fun x => (Γ.lookup x).isNone
+  names.eraseDups.length == names.length &&
+    names.all fun x => (Γ.lookup x).isNone && x != "arguments"
 
 def pushJump (Γ : Ctx) (j : Jump) : Ctx := { Γ with jumps := j :: Γ.jumps }
 

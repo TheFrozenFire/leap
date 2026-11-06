@@ -5,11 +5,11 @@ import JS.Types.Metatheory.Strings
 namespace JS.Types
 
 def ObjTy.typeofTag : ObjTy → String
-  | .function _ => "function"
+  | .function _ | .builtin _ _ => "function"
   | _ => "object"
 
 theorem sub_view_typeof {d : ObjTy} {t : Ty} {tag : String}
-    (hf : ∀ F, d = .function F → ∃ a r ps rest res, F = .fn a r ps rest res)
+    (hf : ∀ F, (d = .function F ∨ ∃ name, d = .builtin name F) → ∃ a r ps rest res, F = .fn a r ps rest res)
     (hs : sub d.view t = true) (ht : t.typeofTag = some tag) : tag = d.typeofTag := by
   cases d with
   | record fs =>
@@ -22,7 +22,11 @@ theorem sub_view_typeof {d : ObjTy} {t : Ty} {tag : String}
     cases t <;> try (solve | simp_all [Ty.typeofTag, ObjTy.typeofTag])
     all_goals simp_all [Ty.typeofTag, ObjTy.view, sub.eq_def]
   | function F =>
-    obtain ⟨a, r, ps, rest, res, rfl⟩ := hf F rfl
+    obtain ⟨a, r, ps, rest, res, rfl⟩ := hf F (.inl rfl)
+    cases t <;> try (solve | simp_all [Ty.typeofTag, ObjTy.typeofTag])
+    all_goals simp_all [Ty.typeofTag, ObjTy.view, sub.eq_def]
+  | builtin name F =>
+    obtain ⟨a, r, ps, rest, res, rfl⟩ := hf F (.inr ⟨name, rfl⟩)
     cases t <;> try (solve | simp_all [Ty.typeofTag, ObjTy.typeofTag])
     all_goals simp_all [Ty.typeofTag, ObjTy.view, sub.eq_def]
 
@@ -95,6 +99,7 @@ private theorem ObjOK.typeof {W : StoreTy} {s : State} {l : Loc} {o : Obj} {d : 
   | function F =>
     have hk := hok.2
     cases he : o.kind <;> simp_all [ObjTy.typeofTag]
+  | builtin name F => simp [ObjTy.typeofTag, hok.2]
 
 /-- A type with a fixed typeof tag agrees with the reference semantics. -/
 theorem ValueHasType.typeofTag {W : StoreTy} {s : State} {v : Value} {t : Ty} {tag : String}
@@ -102,9 +107,10 @@ theorem ValueHasType.typeofTag {W : StoreTy} {s : State} {v : Value} {t : Ty} {t
     (typeOf v).run s = (.ok (JSString.ofString tag), s) := by
   have ref (l : Loc) (d : ObjTy) (hw : W.objs l = some d) (hst : sub d.view t = true)
       (he : v = .object l) : (typeOf v).run s = (.ok (JSString.ofString tag), s) := by
-    obtain ⟨o, ho, hok⟩ := hs.1 l d hw
-    have hf : ∀ F, d = .function F → ∃ a r ps rest res, F = .fn a r ps rest res := by
-      intro F hd; subst d; exact hok.1
+    obtain ⟨o, ho, hok⟩ := hs.objs l d hw
+    have hf : ∀ F, (d = .function F ∨ ∃ name, d = .builtin name F) →
+        ∃ a r ps rest res, F = .fn a r ps rest res := by
+      rintro F (hd | ⟨name, hd⟩) <;> subst d <;> exact hok.1
     rw [sub_view_typeof hf hst ht, he]
     exact hok.typeof ho
   cases t with
