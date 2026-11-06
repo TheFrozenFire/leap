@@ -430,13 +430,12 @@ impl Store {
         checked.clear();
         string_types.clear();
         props.clear();
-        for t in equal
-            .iter_mut()
-            .chain(unequal.iter_mut())
-            .chain(incongruent.iter_mut())
-        {
-            t.clear();
-        }
+        equal[0].clear();
+        equal[1].clear();
+        unequal[0].clear();
+        unequal[1].clear();
+        incongruent[0].clear();
+        incongruent[1].clear();
         scopes.clear();
         self.init();
     }
