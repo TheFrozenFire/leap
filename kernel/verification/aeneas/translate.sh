@@ -42,6 +42,7 @@ cd "$kernel"
   "$@" -dest "$here/lean" "$llbc"
 {
   echo "sources $("$here/sources-digest.sh")"
+  echo "generated $("$here/generated-digest.sh")"
   echo "charon $("$CHARON" version)"
   echo "aeneas $aeneas_rev"
 } > "$here/lean/Kernel/Generated.stamp"
