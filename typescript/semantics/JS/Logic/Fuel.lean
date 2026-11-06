@@ -4,19 +4,33 @@ import Lean.Elab.Tactic
 /-!
 # Fuel stability
 
-A run of any function of the interpreter that does not run out of fuel has the same outcome and
-final state with more fuel (`fuel_stable`). The proof is a simultaneous induction on fuel over the
-interpreter's mutual block, by the approximation order `c ⊑ c'`: `c` runs out of fuel or ends
-exactly as `c'` does. Built-ins receive the call operation, so the theorem assumes that every
-built-in is `Admissible`: monotone in the call operation (`BuiltinsAdmissible`).
+A run of any function of the interpreter that does not run out of fuel has the same outcome with
+more fuel, and a final state that differs at most in the recorded fuel of the last built-in call
+(`State.builtinFuel`) (`FuelMonotone.stable`). The proof is a simultaneous induction on fuel over
+the interpreter's mutual block, by the approximation order `c ⊑ c'`: from states that differ only
+in more built-in fuel for `c'`, `c` runs out of fuel or ends as `c'` does. Built-ins receive the
+call operation and read the built-in fuel, so the theorem assumes that every built-in is
+`Admissible`: monotone in the call operation and the built-in fuel (`BuiltinsAdmissible`).
 -/
 
 namespace JS.Logic
 
-/-- `c` approximates `c'`: from every state, `c` runs out of fuel or has the outcome and final
-state of `c'`. -/
+/-- `s'` is `s` with at least as much built-in fuel. -/
+def FuelLe (s s' : State) : Prop := ∃ f, s.builtinFuel ≤ f ∧ s' = { s with builtinFuel := f }
+
+theorem FuelLe.refl (s : State) : FuelLe s s := ⟨s.builtinFuel, Nat.le_refl _, rfl⟩
+
+theorem FuelLe.trans {s s' s'' : State} (h : FuelLe s s') (h' : FuelLe s' s'') : FuelLe s s'' := by
+  obtain ⟨f, hf, rfl⟩ := h
+  obtain ⟨f', hf', rfl⟩ := h'
+  exact ⟨f', Nat.le_trans hf hf', rfl⟩
+
+/-- `c` approximates `c'`: from states where the second has at least the built-in fuel of the
+first, `c` runs out of fuel, or `c'` has its outcome and a final state with at least its
+built-in fuel. -/
 structure Approx (c c' : M α) : Prop where
-  le : ∀ s, (run c s).1 = .error .outOfFuel ∨ run c' s = run c s
+  le : ∀ s s', FuelLe s s' → (run c s).1 = .error .outOfFuel ∨
+    (run c' s').1 = (run c s).1 ∧ FuelLe (run c s).2 (run c' s').2
 
 @[inherit_doc] infix:50 " ⊑ " => Approx
 
@@ -24,34 +38,62 @@ namespace Approx
 
 variable {α β : Type}
 
-theorem refl (c : M α) : c ⊑ c := ⟨fun _ => Or.inr rfl⟩
-
 theorem trans {c c' c'' : M α} (h : c ⊑ c') (h' : c' ⊑ c'') : c ⊑ c'' := by
-  refine ⟨fun s => ?_⟩
-  rcases h.le s with h1 | h1
+  refine ⟨fun s s'' hs => ?_⟩
+  rcases h.le s s (FuelLe.refl s) with h1 | ⟨h1, f1⟩
   · exact Or.inl h1
-  · rcases h'.le s with h2 | h2
+  · rcases h'.le s s'' hs with h2 | ⟨h2, f2⟩
     · rw [h1] at h2; exact Or.inl h2
-    · exact Or.inr (h2.trans h1)
+    · exact Or.inr ⟨h2.trans h1, f1.trans f2⟩
 
-theorem outOfFuel (c : M α) : (throw .outOfFuel : M α) ⊑ c := ⟨fun _ => Or.inl rfl⟩
+theorem outOfFuel (c : M α) : (throw .outOfFuel : M α) ⊑ c := ⟨fun _ _ _ => Or.inl rfl⟩
+
+theorem pure (a : α) : (Pure.pure a : M α) ⊑ Pure.pure a := ⟨fun _ _ h => Or.inr ⟨rfl, h⟩⟩
+
+theorem throw (e : Abort) : (MonadExcept.throw e : M α) ⊑ MonadExcept.throw e :=
+  ⟨fun _ _ h => Or.inr ⟨rfl, h⟩⟩
+
+/-- A computation that neither reads nor writes the built-in fuel approximates itself. -/
+theorem of_run {c : M α} (h : ∀ s f, run c { s with builtinFuel := f } =
+    ((run c s).1, { (run c s).2 with builtinFuel := f }) ∧ (run c s).2.builtinFuel = s.builtinFuel) :
+    c ⊑ c := by
+  refine ⟨fun s s' ⟨f, hf, hs⟩ => Or.inr ?_⟩
+  subst hs
+  obtain ⟨h1, h2⟩ := h s f
+  rw [h1]
+  exact ⟨rfl, f, h2 ▸ hf, rfl⟩
 
 theorem bind {c c' : M β} {d d' : β → M α} (h : c ⊑ c') (h' : ∀ b, d b ⊑ d' b) :
     c >>= d ⊑ c' >>= d' := by
-  refine ⟨fun s => ?_⟩
+  refine ⟨fun s s' hs => ?_⟩
   rw [run_bind, run_bind]
-  rcases h.le s with h1 | h1
+  rcases h.le s s' hs with h1 | ⟨h1, f1⟩
   · rcases hr : run c s with ⟨r, s1⟩
     rw [hr] at h1; simp at h1; subst h1
     exact Or.inl rfl
-  · rw [h1]
-    rcases run c s with ⟨r, s1⟩
+  · rcases hr : run c s with ⟨r, s1⟩
+    rcases hr' : run c' s' with ⟨r', s1'⟩
+    rw [hr, hr'] at h1 f1
+    simp only at h1 f1; rw [h1]
     rcases r with e | b
-    · exact Or.inr rfl
-    · exact (h' b).le s1
+    · exact Or.inr ⟨rfl, f1⟩
+    · exact (h' b).le s1 s1' f1
+
+/-- Reading the state: the continuations agree on states that differ in more built-in fuel. -/
+theorem get_bind {d d' : State → M α}
+    (h : ∀ s f, s.builtinFuel ≤ f → d s ⊑ d' { s with builtinFuel := f }) :
+    (get : M State) >>= d ⊑ (get : M State) >>= d' := by
+  refine ⟨fun s s' ⟨f, hf, hs⟩ => ?_⟩
+  subst hs
+  rw [run_bind, run_bind, run_get, run_get]
+  exact (h s f hf).le _ _ ⟨f, hf, rfl⟩
+
+theorem setBuiltinFuel {n n' : Nat} (h : n ≤ n') :
+    modify (fun s => { s with builtinFuel := n }) ⊑ (modify fun s => { s with builtinFuel := n' } : M PUnit) :=
+  ⟨fun s s' ⟨f, _, hs⟩ => Or.inr ⟨by subst hs; rfl, n', h, by subst hs; rfl⟩⟩
 
 theorem map {c c' : M β} (f : β → α) (h : c ⊑ c') : f <$> c ⊑ f <$> c' := by
-  rw [← bind_pure_comp, ← bind_pure_comp]; exact bind h fun _ => refl _
+  rw [← bind_pure_comp, ← bind_pure_comp]; exact bind h fun _ => pure _
 
 theorem seqRight {c c' : M β} {d d' : M α} (h : c ⊑ c') (h' : d ⊑ d') : (c *> d) ⊑ (c' *> d') := by
   rw [seqRight_eq_bind, seqRight_eq_bind]; exact bind h fun _ => h'
@@ -59,25 +101,27 @@ theorem seqRight {c c' : M β} {d d' : M α} (h : c ⊑ c') (h' : d ⊑ d') : (c
 theorem tryCatch {c c' : M α} {k k' : Abort → M α} (h : c ⊑ c') (hk : ∀ e, k e ⊑ k' e)
     (hout : ∀ s, (run (k .outOfFuel) s).1 = .error .outOfFuel) :
     tryCatch c k ⊑ tryCatch c' k' := by
-  refine ⟨fun s => ?_⟩
+  refine ⟨fun s s' hs => ?_⟩
   rw [run_tryCatch, run_tryCatch]
-  rcases h.le s with h1 | h1
+  rcases h.le s s' hs with h1 | ⟨h1, f1⟩
   · rcases hr : run c s with ⟨r, s1⟩
     rw [hr] at h1; simp at h1; subst h1
     exact Or.inl (hout s1)
-  · rw [h1]
-    rcases run c s with ⟨r, s1⟩
+  · rcases hr : run c s with ⟨r, s1⟩
+    rcases hr' : run c' s' with ⟨r', s1'⟩
+    rw [hr, hr'] at h1 f1
+    simp only at h1 f1; rw [h1]
     rcases r with e | b
-    · exact (hk e).le s1
-    · exact Or.inr rfl
+    · exact (hk e).le s1 s1' f1
+    · exact Or.inr ⟨rfl, f1⟩
 
 theorem forIn_list {γ : Type} {xs : List γ} {b : β} {f f' : γ → β → M (ForInStep β)}
     (h : ∀ a b, f a b ⊑ f' a b) : forIn xs b f ⊑ forIn xs b f' := by
   induction xs generalizing b with
-  | nil => exact refl _
+  | nil => exact pure _
   | cons x xs ih =>
     rw [List.forIn_cons, List.forIn_cons]
-    exact bind (h x b) fun r => by cases r <;> first | exact refl _ | exact ih
+    exact bind (h x b) fun r => by cases r <;> first | exact pure _ | exact ih
 
 theorem forIn_range {r : Std.Legacy.Range} {b : β} {f f' : Nat → β → M (ForInStep β)}
     (h : ∀ a b, f a b ⊑ f' a b) : forIn r b f ⊑ forIn r b f' := by
@@ -90,16 +134,6 @@ end Approx
 def CallLe (call call' : CallFn) : Prop := ∀ f t args, call f t args ⊑ call' f t args
 
 open Lean Elab Tactic Meta in
-/-- Closes `c ⊑ c` when both sides are syntactically equal, without unfolding. -/
-elab "approx_refl" : tactic => do
-  let g ← getMainGoal
-  let t := (← instantiateMVars (← g.getType)).cleanupAnnotations
-  let args := t.getAppArgs
-  unless t.isAppOfArity ``JS.Logic.Approx 3 do failure
-  unless args[1]! == args[2]! do failure
-  evalTactic (← `(tactic| exact Approx.refl _))
-
-open Lean Elab Tactic Meta in
 /-- Closes `throw .outOfFuel ⊑ c`. -/
 elab "approx_outOfFuel" : tactic => do
   let g ← getMainGoal
@@ -110,149 +144,269 @@ elab "approx_outOfFuel" : tactic => do
     failure
   evalTactic (← `(tactic| exact Approx.outOfFuel _))
 
+open Lean Elab Tactic Meta in
+/-- The head constant of the left side of an approximation goal, when both sides have the same
+head. -/
+def approxHead : TacticM Name := do
+  let t := (← instantiateMVars (← (← getMainGoal).getType)).cleanupAnnotations
+  unless t.isAppOfArity ``JS.Logic.Approx 3 do failure
+  let some f := t.getAppArgs[1]!.getAppFn.constName? | failure
+  unless t.getAppArgs[2]!.getAppFn.isConstOf f do failure
+  pure f
+
+open Lean Elab Tactic Meta in
+/-- Applies the approximation lemma `JS.Logic.Mono.f` of the head `JS.f` of both sides. -/
+elab "approx_lemma" : tactic => do
+  let f ← approxHead
+  let n := f.replacePrefix `JS `JS.Logic.Mono
+  unless (← Lean.getEnv).contains n do failure
+  evalTactic (← `(tactic| apply $(mkIdent n)))
+
+open Lean Elab Tactic Meta in
+/-- Unfolds the head of both sides when it is a non-recursive definition of the semantics. -/
+elab "approx_unfold" : tactic => do
+  let f ← approxHead
+  unless (`JS).isPrefixOf f do failure
+  if ← isMatcher f then failure
+  let some (.defnInfo d) := (← Lean.getEnv).find? f | failure
+  if d.value.find? (fun e => e.constName?.any fun c =>
+      c.isStr && (c.getString! == "brecOn" || c.getString! == "fix")) |>.isSome then failure
+  evalTactic (← `(tactic| unfold $(mkIdent f)))
+
 /-- Decomposes an approximation goal between two computations of the same shape. -/
 macro "mono" : tactic => `(tactic| with_reducible repeat' (first
-  | approx_refl
   | approx_outOfFuel
+  | exact Approx.pure _
+  | exact Approx.throw _
+  | approx_lemma
+  | (apply Approx.get_bind; intro _ _ _; simp only [])
   | apply Approx.bind
   | apply Approx.map
   | apply Approx.seqRight
   | apply Approx.tryCatch
   | apply Approx.forIn_range
   | apply Approx.forIn_list
+  | apply Approx.setBuiltinFuel
   | (intro _; with_unfolding_all exact rfl)
   | (intro _)
   | (split)
   | assumption
-  | apply_assumption -exfalso -symm))
+  | apply_assumption -exfalso -symm
+  | omega
+  | simp only []
+  | approx_unfold))
 
-section ops
+namespace Mono
+
+/-! ## The state primitives -/
+
+theorem getObj (l : Loc) : JS.getObj l ⊑ JS.getObj l := by
+  refine Approx.of_run fun s f => ?_
+  unfold JS.getObj; simp only [run_bind, run_get]
+  cases h : s.obj? l <;> simp_all [State.obj?, unsupported]
+
+theorem setObj (l : Loc) (o : Obj) : JS.setObj l o ⊑ JS.setObj l o :=
+  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
+
+theorem allocObj (o : Obj) : JS.allocObj o ⊑ JS.allocObj o :=
+  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
+
+theorem getEnv (e : EnvLoc) : JS.getEnv e ⊑ JS.getEnv e := by
+  refine Approx.of_run fun s f => ?_
+  unfold JS.getEnv; simp only [run_bind, run_get]
+  cases h : s.env? e <;> simp_all [State.env?, unsupported]
+
+theorem setEnv (e : EnvLoc) (r : EnvRec) : JS.setEnv e r ⊑ JS.setEnv e r :=
+  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
+
+theorem allocEnv (r : EnvRec) : JS.allocEnv r ⊑ JS.allocEnv r :=
+  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
+
+theorem intrinsics : JS.intrinsics ⊑ JS.intrinsics :=
+  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
+
+theorem allocSymbol (d : Option JSString) : JS.allocSymbol d ⊑ JS.allocSymbol d :=
+  Approx.of_run fun _ _ => ⟨rfl, rfl⟩
+
+theorem symbolDescription (sym : SymbolId) : JS.symbolDescription sym ⊑ JS.symbolDescription sym := by
+  refine Approx.of_run fun s f => ?_
+  unfold JS.symbolDescription; simp only [run_bind, run_get]
+  cases h : s.symbols[sym]? <;> simp_all [unsupported]
+
+end Mono
+
+/-! ## Operations that take the call operation -/
+
+namespace Mono
 
 variable {call call' : CallFn}
 
-theorem propertyValue_mono (h : CallLe call call') (p : Option Property) (r : Value) :
-    propertyValue call p r ⊑ propertyValue call' p r := by
-  unfold propertyValue; mono
+theorem propertyValue (h : CallLe call call') (p : Option Property) (r : Value) :
+    JS.propertyValue call p r ⊑ JS.propertyValue call' p r := by
+  unfold JS.propertyValue; mono
 
-theorem objGet_mono (h : CallLe call call') (l : Loc) (k : JSString) (r : Value) :
-    objGet call l k r ⊑ objGet call' l k r := by
-  have := propertyValue_mono h
-  unfold objGet; mono
+theorem objGet (h : CallLe call call') (l : Loc) (k : PropertyKey) (r : Value) :
+    JS.objGet call l k r ⊑ JS.objGet call' l k r := by
+  unfold JS.objGet; mono
 
-theorem getProp_mono (h : CallLe call call') (l : Loc) (k : JSString) :
-    getProp call l k ⊑ getProp call' l k := objGet_mono h l k _
+theorem getProp (h : CallLe call call') (l : Loc) (k : PropertyKey) :
+    JS.getProp call l k ⊑ JS.getProp call' l k := by
+  unfold JS.getProp; mono
 
-theorem setWithOwnDescriptor_mono (h : CallLe call call') (k : JSString) (v r : Value)
-    (p : Option Property) : setWithOwnDescriptor call k v r p ⊑ setWithOwnDescriptor call' k v r p := by
-  unfold setWithOwnDescriptor; mono
+theorem ordinaryToPrimitive (h : CallLe call call') (l : Loc) (hint : Hint) :
+    JS.ordinaryToPrimitive call l hint ⊑ JS.ordinaryToPrimitive call' l hint := by
+  unfold JS.ordinaryToPrimitive; mono
 
-theorem objSet_mono (h : CallLe call call') (l : Loc) (k : JSString) (v r : Value) :
-    objSet call l k v r ⊑ objSet call' l k v r := by
-  have := setWithOwnDescriptor_mono h
-  unfold objSet; mono
+theorem toPrimitive (h : CallLe call call') (v : Value) (hint : Hint) :
+    JS.toPrimitive call v hint ⊑ JS.toPrimitive call' v hint := by
+  unfold JS.toPrimitive; mono
 
-theorem getPrototypeFromConstructor_mono (h : CallLe call call') (c d : Loc) :
-    getPrototypeFromConstructor call c d ⊑ getPrototypeFromConstructor call' c d := by
-  have := getProp_mono h
-  unfold getPrototypeFromConstructor; mono
+theorem toNumber (h : CallLe call call') (v : Value) :
+    JS.toNumber call v ⊑ JS.toNumber call' v := by
+  unfold JS.toNumber; mono
 
-theorem ordinaryToPrimitive_mono (h : CallLe call call') (l : Loc) (hint : Hint) :
-    ordinaryToPrimitive call l hint ⊑ ordinaryToPrimitive call' l hint := by
-  have := getProp_mono h
-  unfold ordinaryToPrimitive; mono
+theorem arraySetLength (h : CallLe call call') (l : Loc) (d : Descriptor) :
+    JS.arraySetLength call l d ⊑ JS.arraySetLength call' l d := by
+  unfold JS.arraySetLength; mono
 
-theorem toPrimitive_mono (h : CallLe call call') (v : Value) (hint : Hint) :
-    toPrimitive call v hint ⊑ toPrimitive call' v hint := by
-  have := ordinaryToPrimitive_mono h
-  unfold toPrimitive; mono
+theorem defineOwnProperty (h : CallLe call call') (l : Loc) (k : PropertyKey) (d : Descriptor) :
+    JS.defineOwnProperty call l k d ⊑ JS.defineOwnProperty call' l k d := by
+  unfold JS.defineOwnProperty; mono
 
-theorem toNumber_mono (h : CallLe call call') (v : Value) : toNumber call v ⊑ toNumber call' v := by
-  have := toPrimitive_mono h
-  unfold toNumber; mono
+theorem definePropertyOrThrow (h : CallLe call call') (l : Loc) (k : PropertyKey) (d : Descriptor) :
+    JS.definePropertyOrThrow call l k d ⊑ JS.definePropertyOrThrow call' l k d := by
+  unfold JS.definePropertyOrThrow; mono
 
-theorem toJSString_mono (h : CallLe call call') (v : Value) : toJSString call v ⊑ toJSString call' v := by
-  have := toPrimitive_mono h
-  unfold toJSString; mono
+theorem createDataProperty (h : CallLe call call') (l : Loc) (k : PropertyKey) (v : Value) :
+    JS.createDataProperty call l k v ⊑ JS.createDataProperty call' l k v := by
+  unfold JS.createDataProperty; mono
 
-theorem toPropertyKey_mono (h : CallLe call call') (v : Value) :
-    toPropertyKey call v ⊑ toPropertyKey call' v := by
-  have := toPrimitive_mono h
-  unfold toPropertyKey; mono
+theorem createDataPropertyOrThrow (h : CallLe call call') (l : Loc) (k : PropertyKey) (v : Value) :
+    JS.createDataPropertyOrThrow call l k v ⊑ JS.createDataPropertyOrThrow call' l k v := by
+  unfold JS.createDataPropertyOrThrow; mono
 
-theorem isLooselyEqual_mono (h : CallLe call call') (x y : Value) :
-    isLooselyEqual call x y ⊑ isLooselyEqual call' x y := by
-  have := toPrimitive_mono h
-  unfold isLooselyEqual; mono
+theorem setWithOwnDescriptor (h : CallLe call call') (k : PropertyKey) (v r : Value) (p : Option Property) :
+    JS.setWithOwnDescriptor call k v r p ⊑ JS.setWithOwnDescriptor call' k v r p := by
+  unfold JS.setWithOwnDescriptor; mono
 
-theorem isLessThan_mono (h : CallLe call call') (x y : Value) :
-    isLessThan call x y ⊑ isLessThan call' x y := by
-  have := toNumber_mono h
-  unfold isLessThan; mono
+theorem objSet (h : CallLe call call') (l : Loc) (k : PropertyKey) (v r : Value) :
+    JS.objSet call l k v r ⊑ JS.objSet call' l k v r := by
+  unfold JS.objSet; mono
 
-theorem binaryOp_mono (h : CallLe call call') (op : BinaryOp) (x y : Value) :
-    binaryOp call op x y ⊑ binaryOp call' op x y := by
-  have := toPrimitive_mono h
-  have := toNumber_mono h
-  have := isLessThan_mono h
-  have := isLooselyEqual_mono h
-  unfold binaryOp; mono
+theorem getPrototypeFromConstructor (h : CallLe call call') (c d : Loc) :
+    JS.getPrototypeFromConstructor call c d ⊑ JS.getPrototypeFromConstructor call' c d := by
+  unfold JS.getPrototypeFromConstructor; mono
 
-theorem instanceOf_mono (h : CallLe call call') (v t : Value) :
-    instanceOf call v t ⊑ instanceOf call' v t := by
-  have := getProp_mono h
-  unfold instanceOf; mono
+theorem getPropOf (h : CallLe call call') (b : Value) (k : PropertyKey) (r : Value) :
+    JS.getPropOf call b k r ⊑ JS.getPropOf call' b k r := by
+  unfold JS.getPropOf; mono
 
-theorem unaryOp_mono (h : CallLe call call') (op : UnaryOp) (v : Value) :
-    unaryOp call op v ⊑ unaryOp call' op v := by
-  have := toNumber_mono h
-  unfold unaryOp; mono
+theorem getV (h : CallLe call call') (v : Value) (k : PropertyKey) :
+    JS.getV call v k ⊑ JS.getV call' v k := by
+  unfold JS.getV; mono
 
-theorem getPropOf_mono (h : CallLe call call') (b : Value) (k : JSString) (r : Value) :
-    getPropOf call b k r ⊑ getPropOf call' b k r := by
-  have := objGet_mono h
-  have := propertyValue_mono h
-  unfold getPropOf; mono
+theorem getMethod (h : CallLe call call') (v : Value) (k : PropertyKey) :
+    JS.getMethod call v k ⊑ JS.getMethod call' v k := by
+  unfold JS.getMethod; mono
 
-theorem getV_mono (h : CallLe call call') (v : Value) (k : JSString) : getV call v k ⊑ getV call' v k :=
-  getPropOf_mono h _ _ _
+theorem putV (h : CallLe call call') (b : Value) (k : PropertyKey) (x r : Value) :
+    JS.putV call b k x r ⊑ JS.putV call' b k x r := by
+  unfold JS.putV; mono
 
-theorem putV_mono (h : CallLe call call') (b : Value) (k : JSString) (x r : Value) :
-    putV call b k x r ⊑ putV call' b k x r := by
-  have := objSet_mono h
-  have := setWithOwnDescriptor_mono h
-  unfold putV; mono
+theorem callValue (h : CallLe call call') (f t : Value) (args : List Value) :
+    JS.callValue call f t args ⊑ JS.callValue call' f t args := by
+  unfold JS.callValue; mono
 
-theorem callValue_mono (h : CallLe call call') (f t : Value) (args : List Value) :
-    callValue call f t args ⊑ callValue call' f t args := by
-  unfold callValue; mono
+theorem toJSString (h : CallLe call call') (v : Value) :
+    JS.toJSString call v ⊑ JS.toJSString call' v := by
+  unfold JS.toJSString; mono
 
-theorem ordinaryCreateFromConstructor_mono (h : CallLe call call') (nt : Value) :
-    ordinaryCreateFromConstructor call nt ⊑ ordinaryCreateFromConstructor call' nt := by
-  have := getPrototypeFromConstructor_mono h
-  unfold ordinaryCreateFromConstructor; mono
+theorem toPropertyKey (h : CallLe call call') (v : Value) :
+    JS.toPropertyKey call v ⊑ JS.toPropertyKey call' v := by
+  unfold JS.toPropertyKey; mono
 
-theorem iterNext_mono (h : CallLe call call') (it : IterState) :
-    iterNext call it ⊑ iterNext call' it := by
-  have := getProp_mono h
-  unfold iterNext; mono
+theorem isLooselyEqual (h : CallLe call call') (x y : Value) :
+    JS.isLooselyEqual call x y ⊑ JS.isLooselyEqual call' x y := by
+  unfold JS.isLooselyEqual; mono
 
-theorem iterRest_mono (h : CallLe call call') (it : IterState) :
-    iterRest call it ⊑ iterRest call' it := by
-  have := iterNext_mono h
-  unfold iterRest; mono
+theorem isLessThan (h : CallLe call call') (x y : Value) :
+    JS.isLessThan call x y ⊑ JS.isLessThan call' x y := by
+  unfold JS.isLessThan; mono
 
-theorem copyDataProperties_mono (h : CallLe call call') (t : Loc) (src : Value) (ex : List JSString) :
-    copyDataProperties call t src ex ⊑ copyDataProperties call' t src ex := by
-  have := getProp_mono h
-  unfold copyDataProperties; mono
+theorem binaryOp (h : CallLe call call') (op : BinaryOp) (x y : Value) :
+    JS.binaryOp call op x y ⊑ JS.binaryOp call' op x y := by
+  unfold JS.binaryOp; mono
 
-theorem getMember_mono (h : CallLe call call') (b k : Value) :
-    getMember call b k ⊑ getMember call' b k := by
-  have := getV_mono h
-  have := toPropertyKey_mono h
-  unfold getMember; mono
+theorem ordinaryHasInstance (h : CallLe call call') (c v : Value) :
+    JS.ordinaryHasInstance call c v ⊑ JS.ordinaryHasInstance call' c v := by
+  unfold JS.ordinaryHasInstance; mono
 
-end ops
+theorem instanceOf (h : CallLe call call') (v t : Value) :
+    JS.instanceOf call v t ⊑ JS.instanceOf call' v t := by
+  unfold JS.instanceOf; mono
+
+theorem unaryOp (h : CallLe call call') (op : UnaryOp) (v : Value) :
+    JS.unaryOp call op v ⊑ JS.unaryOp call' op v := by
+  unfold JS.unaryOp; mono
+
+theorem getIteratorDirect (h : CallLe call call') (o : Loc) :
+    JS.getIteratorDirect call o ⊑ JS.getIteratorDirect call' o := by
+  unfold JS.getIteratorDirect; mono
+
+theorem getIteratorFromMethod (h : CallLe call call') (o m : Value) :
+    JS.getIteratorFromMethod call o m ⊑ JS.getIteratorFromMethod call' o m := by
+  unfold JS.getIteratorFromMethod; mono
+
+theorem getIterator (h : CallLe call call') (o : Value) :
+    JS.getIterator call o ⊑ JS.getIterator call' o := by
+  unfold JS.getIterator; mono
+
+theorem iteratorStepValue (h : CallLe call call') (r : IteratorRecord) :
+    JS.iteratorStepValue call r ⊑ JS.iteratorStepValue call' r := by
+  unfold JS.iteratorStepValue; mono
+
+theorem iteratorClose (h : CallLe call call') (r : IteratorRecord) :
+    JS.iteratorClose call r ⊑ JS.iteratorClose call' r := by
+  unfold JS.iteratorClose; mono
+
+theorem iteratorCloseThrow {α : Type} (h : CallLe call call') (r : IteratorRecord) (v : Value) :
+    JS.iteratorCloseThrow (α := α) call r v ⊑ JS.iteratorCloseThrow (α := α) call' r v := by
+  unfold JS.iteratorCloseThrow; mono
+
+theorem closeIfAbrupt {α : Type} (h : CallLe call call') (r : IteratorRecord) {x x' : M α}
+    (hx : x ⊑ x') : JS.closeIfAbrupt call r x ⊑ JS.closeIfAbrupt call' r x' := by
+  unfold JS.closeIfAbrupt; mono
+
+theorem closeUnlessDone {α : Type} (h : CallLe call call') (r : IteratorRecord) (done : Bool)
+    {x x' : M α} (hx : x ⊑ x') : JS.closeUnlessDone call r done x ⊑ JS.closeUnlessDone call' r done x' := by
+  unfold JS.closeUnlessDone; mono
+
+theorem stepUnlessDone (h : CallLe call call') (r : IteratorRecord) (done : Bool) :
+    JS.stepUnlessDone call r done ⊑ JS.stepUnlessDone call' r done := by
+  unfold JS.stepUnlessDone; mono
+
+theorem ordinaryCreateFromConstructor (h : CallLe call call') (nt : Value) :
+    JS.ordinaryCreateFromConstructor call nt ⊑ JS.ordinaryCreateFromConstructor call' nt := by
+  unfold JS.ordinaryCreateFromConstructor; mono
+
+theorem copyDataProperties (h : CallLe call call') (t : Loc) (src : Value) (ex : List PropertyKey) :
+    JS.copyDataProperties call t src ex ⊑ JS.copyDataProperties call' t src ex := by
+  unfold JS.copyDataProperties; mono
+
+theorem getMember (h : CallLe call call') (b k : Value) :
+    JS.getMember call b k ⊑ JS.getMember call' b k := by
+  unfold JS.getMember; mono
+
+theorem iteratorToList (h : CallLe call call') {n n' : Nat} (hn : n ≤ n') (r : IteratorRecord) :
+    JS.iteratorToList n call r ⊑ JS.iteratorToList n' call' r := by
+  induction n generalizing n' with
+  | zero => exact Approx.outOfFuel _
+  | succ n ih =>
+    obtain ⟨n', rfl⟩ : ∃ m, n' = m + 1 := ⟨n' - 1, by omega⟩
+    have := ih (n' := n') (by omega)
+    unfold JS.iteratorToList; mono
+
+end Mono
 
 /-- Unfolds one step of a function of the interpreter on both sides of an approximation and
 decomposes it. -/
@@ -302,7 +456,7 @@ structure Step (n : Nat) : Prop where
   class_ : ∀ env x name c, evalClass n env x name c ⊑ evalClass (n + 1) env x name c
   classElems : ∀ env p c es, evalClassElems n env p c es ⊑ evalClassElems (n + 1) env p c es
   destructure : ∀ env t v, destructure n env t v ⊑ destructure (n + 1) env t v
-  assignElems : ∀ env es it, assignElems n env es it ⊑ assignElems (n + 1) env es it
+  assignElems : ∀ env es r d, assignElems n env es r d ⊑ assignElems (n + 1) env es r d
   assignProps : ∀ env ps v used, assignProps n env ps v used ⊑ assignProps (n + 1) env ps v used
   assignTarget : ∀ env t d r v, assignTarget n env t d r v ⊑ assignTarget (n + 1) env t d r v
   bindPattern : ∀ env m p v, bindPattern n env m p v ⊑ bindPattern (n + 1) env m p v
@@ -323,28 +477,13 @@ structure Step (n : Nat) : Prop where
 theorem step_zero : Step 0 := by
   constructor <;> (try unfold CallLe) <;> intros <;> exact Approx.outOfFuel _
 
-/-- The hypotheses of an induction step: the step at `n` for every function, the operations that
-take the call operation, and admissibility of the built-ins, all as local facts for `mono`. -/
+/-- The hypotheses of an induction step: the step at `n` for every function and admissibility of
+the built-ins, as local facts for `mono`. -/
 macro "step_context " ih:ident hB:ident : tactic => `(tactic| (
   obtain ⟨hexpr, hnamed, helems, hargs, hpropName, href, hchain, hgetRef, hputRef, hcall, hbody,
     hbindParams, hconstruct, hinitInstance, hdefineField, hmethod, hclass, hclassElems, hdestructure,
     hassignElems, hassignProps, hassignTarget, hbindPattern, hstmt, hlabeled, hblock, hcatch, hdecls,
     hstmts, hwhile, hdoWhile, hfor, hforBody, hforOf, hswitch, hselectCase⟩ := $ih
-  have := toJSString_mono hcall
-  have := toPropertyKey_mono hcall
-  have := unaryOp_mono hcall
-  have := binaryOp_mono hcall
-  have := instanceOf_mono hcall
-  have := getMember_mono hcall
-  have := getPropOf_mono hcall
-  have := putV_mono hcall
-  have := toNumber_mono hcall
-  have := iterNext_mono hcall
-  have := iterRest_mono hcall
-  have := copyDataProperties_mono hcall
-  have := getProp_mono hcall
-  have := ordinaryCreateFromConstructor_mono hcall
-  have := getV_mono hcall
   have := fun (name : String) (b : Builtin) (h : findBuiltin name = some b) =>
     (BuiltinsAdmissible.find $hB h).call _ _ hcall
   have := fun (name : String) c (h : (findBuiltin name).bind (·.construct) = some c) =>
@@ -487,9 +626,9 @@ theorem step_destructure (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
 
 set_option maxHeartbeats 1000000 in
 theorem step_assignElems (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
-    ∀ env es it, assignElems (n + 1) env es it ⊑ assignElems (n + 1 + 1) env es it := by
+    ∀ env es r d, assignElems (n + 1) env es r d ⊑ assignElems (n + 1 + 1) env es r d := by
   step_context ih hB
-  intro env es it
+  intro env es r d
   cases es <;> fuel_step assignElems
 
 set_option maxHeartbeats 1000000 in
@@ -617,17 +756,21 @@ theorem step (hB : BuiltinsAdmissible) : ∀ n, Step n
 more. -/
 def FuelMonotone (c : Nat → M α) : Prop := ∀ n, c n ⊑ c (n + 1)
 
-/-- A run of a fuel-monotone computation that does not run out of fuel has the same outcome and
-final state with any larger fuel. -/
-theorem FuelMonotone.stable {c : Nat → M α} (h : FuelMonotone c) {k n : Nat} (hkn : k ≤ n)
-    {s : State} (hr : (run (c k) s).1 ≠ .error .outOfFuel) : run (c n) s = run (c k) s := by
-  obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le hkn
+theorem FuelMonotone.approx {c : Nat → M α} (h : FuelMonotone c) (k d : Nat) :
+    c k ⊑ c (k + d + 1) := by
   induction d with
-  | zero => rfl
-  | succ d ih =>
-    rcases (h (k + d)).le s with h1 | h1
-    · rw [ih (Nat.le_add_right _ _)] at h1; exact absurd h1 hr
-    · rw [← Nat.add_assoc, h1, ih (Nat.le_add_right _ _)]
+  | zero => exact h k
+  | succ d ih => exact ih.trans (h _)
+
+/-- A run of a fuel-monotone computation that does not run out of fuel has the same outcome with
+any larger fuel, and a final state that differs at most in more built-in fuel. -/
+theorem FuelMonotone.stable {c : Nat → M α} (h : FuelMonotone c) {k n : Nat} (hkn : k ≤ n)
+    {s : State} (hr : (run (c k) s).1 ≠ .error .outOfFuel) :
+    (run (c n) s).1 = (run (c k) s).1 ∧ FuelLe (run (c k) s).2 (run (c n) s).2 := by
+  obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le hkn
+  cases d with
+  | zero => exact ⟨rfl, FuelLe.refl _⟩
+  | succ d => exact ((h.approx k d).le s s (FuelLe.refl s)).resolve_left hr
 
 /-- Fuel stability: every function of the interpreter's mutual block is monotone in fuel, when
 every built-in is admissible. -/
@@ -650,89 +793,8 @@ theorem evalModule_fuelMonotone (hB : BuiltinsAdmissible) (m : Module) :
 theorem callFunction_fuel_stable (hB : BuiltinsAdmissible) {f t : Value} {args : List Value}
     {k n : Nat} (hkn : k ≤ n) {s : State}
     (hr : (run (callFunction k f t args) s).1 ≠ .error .outOfFuel) :
-    run (callFunction n f t args) s = run (callFunction k f t args) s :=
+    (run (callFunction n f t args) s).1 = (run (callFunction k f t args) s).1 ∧
+      FuelLe (run (callFunction k f t args) s).2 (run (callFunction n f t args) s).2 :=
   (interp_fuelMonotone hB).2.1 f t args |>.stable hkn hr
-
-/-! ## Admissibility of the certified built-ins -/
-
-section certified
-
-open Builtins.Array Builtins.Object
-
-variable {call call' : CallFn}
-
-theorem toLength_mono (h : CallLe call call') (v : Value) : toLength call v ⊑ toLength call' v := by
-  have := toNumber_mono h
-  unfold toLength; mono
-
-theorem lengthOfArrayLike_mono (h : CallLe call call') (l : Loc) :
-    lengthOfArrayLike call l ⊑ lengthOfArrayLike call' l := by
-  have := toLength_mono h
-  have := getProp_mono h
-  unfold lengthOfArrayLike; mono
-
-theorem objectSet_mono (h : CallLe call call') (l : Loc) (k : JSString) (v : Value) :
-    Builtins.Object.set call l k v ⊑ Builtins.Object.set call' l k v := by
-  have := objSet_mono h
-  unfold Builtins.Object.set; mono
-
-theorem integer_mono (h : CallLe call call') (v : Value) (b : Nat) :
-    integer call v b ⊑ integer call' v b := by
-  have := toNumber_mono h
-  unfold integer; mono
-
-theorem relativeIndex_mono (h : CallLe call call') (v : Value) (b : Nat) :
-    relativeIndex call v b ⊑ relativeIndex call' v b := by
-  have := integer_mono h
-  unfold relativeIndex; mono
-
-theorem speciesCreate_mono (h : CallLe call call') (o len : Nat) :
-    speciesCreate call o len ⊑ speciesCreate call' o len := by
-  have := getProp_mono h
-  unfold speciesCreate; mono
-
-theorem push_admissible : AdmissibleBuiltin { name := "Array.prototype.push", call := push } := by
-  refine ⟨fun call call' h t args => ?_, fun c hc => by cases hc⟩
-  have hlen := lengthOfArrayLike_mono h
-  have hset := objectSet_mono h
-  have hloop : ∀ (o len : Nat), forIn [:args.length] PUnit.unit (fun i (_ : PUnit) => do
-      Builtins.Object.set call o (JSString.ofNat (len + i)) (arg args i)
-      pure (ForInStep.yield PUnit.unit)) ⊑ forIn [:args.length] PUnit.unit (fun i (_ : PUnit) => do
-      Builtins.Object.set call' o (JSString.ofNat (len + i)) (arg args i)
-      pure (ForInStep.yield PUnit.unit)) :=
-    fun o len => Approx.forIn_range fun i _ => Approx.bind (hset _ _ _) fun _ => Approx.refl _
-  unfold push putIndex setLength
-  simp only []
-  refine Approx.bind (Approx.refl _) fun o => Approx.bind (hlen o) fun len => ?_
-  split
-  · exact Approx.bind (Approx.refl _) fun _ => Approx.bind (hloop o len) fun _ =>
-      Approx.bind (hset _ _ _) fun _ => Approx.refl _
-  · exact Approx.bind (hloop o len) fun _ => Approx.bind (hset _ _ _) fun _ => Approx.refl _
-
-theorem slice_admissible : AdmissibleBuiltin { name := "Array.prototype.slice", call := slice } := by
-  refine ⟨fun call call' h t args => ?_, fun c hc => by cases hc⟩
-  have := lengthOfArrayLike_mono h
-  have := objectSet_mono h
-  have := relativeIndex_mono h
-  have := speciesCreate_mono h
-  have := getProp_mono h
-  unfold slice getIndex setLength
-  simp only []
-  mono
-
-theorem floor_admissible :
-    AdmissibleBuiltin { name := "Math.floor", call := Builtins.Math.exactUnary "floor" } := by
-  refine ⟨fun call call' h t args => ?_, fun c hc => by cases hc⟩
-  have := toNumber_mono h
-  unfold Builtins.Math.exactUnary; mono
-
-/-- The built-ins the sorts call are the admissible ones above. -/
-theorem certified_builtins :
-    findBuiltin "Array.prototype.push" = some { name := "Array.prototype.push", call := push } ∧
-    findBuiltin "Array.prototype.slice" = some { name := "Array.prototype.slice", call := slice } ∧
-    findBuiltin "Math.floor" = some { name := "Math.floor", call := Builtins.Math.exactUnary "floor" } :=
-  ⟨rfl, rfl, rfl⟩
-
-end certified
 
 end JS.Logic

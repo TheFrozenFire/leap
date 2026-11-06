@@ -6,7 +6,7 @@ import JS.Logic.Basic
 `Extends s s'`: `s'` keeps every object and environment record of `s`, its intrinsics and its
 global environment; evaluation only adds cells and writes cells it added. `World s`: every
 reference in `s` is valid, prototype and outer-environment chains point to older cells (so they are
-acyclic), every array has at most 2^32 − 1 elements, and the realm has the built-ins whose
+acyclic), every array length is at most 2^32 − 1, and the realm has the built-ins whose
 specifications the logic proves (`Realm`).
 -/
 
@@ -56,10 +56,10 @@ def ClosureWF (s : State) (c : Closure) : Prop :=
     ∀ k fields, c.kind = .classConstructor k fields →
       ∀ f ∈ fields, ∀ i, f.initializer = some i → i < s.objs.size
 
-/-- The well-formedness of an object kind: an array has at most 2^32 − 1 elements, all valid; a
-closure is well-formed. -/
+/-- The well-formedness of an object kind: an array's length is at most 2^32 − 1; a closure is
+well-formed. -/
 def KindWF (s : State) : ObjKind → Prop
-  | .array elems => elems.size ≤ 2^32 - 1 ∧ ∀ e ∈ elems, ∀ v, e = some v → v.Valid s
+  | .array length _ => length ≤ 2^32 - 1
   | .closure c => ClosureWF s c
   | _ => True
 
@@ -205,7 +205,7 @@ end Extends
 theorem KindWF.mono {s s' : State} {k : ObjKind} (ho : s.objs.size ≤ s'.objs.size)
     (he : s.envs.size ≤ s'.envs.size) (h : KindWF s k) : KindWF s' k := by
   cases k with
-  | array elems => exact ⟨h.1, fun e he' v hv => (h.2 e he' v hv).mono ho⟩
+  | array => exact h
   | closure c =>
     obtain ⟨h1, h2, h3⟩ := (h : ClosureWF s c)
     exact ⟨Nat.lt_of_lt_of_le h1 he, fun x hx => Nat.lt_of_lt_of_le (h2 x hx) ho,
