@@ -181,11 +181,12 @@ impl Elab {
 
     fn add_variable(&mut self, vars: &mut Vec<Var>, b: &Syntax) -> R<()> {
         let k = b.kind();
-        // A binder update: identifiers only, no type, not an instance binder.
-        let is_update = (k == self.k.explicit_binder || k == self.k.implicit_binder || k == self.k.strict_implicit_binder)
+        // Without a type, identifiers naming variables update their binder annotation (Lean's
+        // `replaceBinderAnnotation`); the others are new variables.
+        let untyped = (k == self.k.explicit_binder || k == self.k.implicit_binder || k == self.k.strict_implicit_binder)
             && b.arg(2).nargs() == 0
-            && b.arg(1).args().iter().all(|i| i.ident_name().is_some_and(|n| vars.iter().any(|v| v.name == n)));
-        if is_update {
+            && b.arg(1).args().iter().all(|i| i.ident_name().is_some());
+        if untyped && b.arg(1).args().iter().any(|i| vars.iter().any(|v| Some(v.name) == i.ident_name())) {
             let bi = if k == self.k.explicit_binder {
                 BI::Default
             } else if k == self.k.implicit_binder {
@@ -193,11 +194,17 @@ impl Elab {
             } else {
                 BI::StrictImplicit
             };
+            let mut new = Vec::new();
             for i in b.arg(1).args() {
                 let n = i.ident_name().unwrap();
-                if let Some(v) = vars.iter_mut().rev().find(|v| v.name == n) {
-                    v.bi = bi;
+                match vars.iter_mut().rev().find(|v| v.name == n) {
+                    Some(v) => v.bi = bi,
+                    None => new.push(n),
                 }
+            }
+            for name in new {
+                let ty = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
+                vars.push(Var { name, bi, ty });
             }
             return Ok(());
         }
@@ -245,7 +252,7 @@ impl Elab {
         if !decl_id.is_missing() {
             let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
             let id = self.m.st.names.erase_macro_scopes(id);
-            let root = self.m.st.names.of("_root_");
+            let root = self.m.k.root_prefix;
             let is_private = stx.arg(0).has_atom("private");
             if !self.m.st.names.prefix(id).is_anon() && self.m.st.names.root(id) != root && !is_private {
                 let pre = self.m.st.names.prefix(id);

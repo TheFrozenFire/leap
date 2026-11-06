@@ -478,7 +478,11 @@ impl Elab {
         let Some(et) = expected else { return err("match: expected type is not known") };
         let mut vs = Vec::new();
         for d in &discrs {
-            vs.push(self.elab(&d.arg(1), None)?);
+            let v = self.elab(&d.arg(1), None)?;
+            // `tryPostponeIfDiscrTypeIsMVar`
+            let t = self.m.infer(v)?;
+            self.try_postpone_if_mvar(t)?;
+            vs.push(v);
         }
         self.synthesize(super::Postpone::Yes)?;
         let pairs: Vec<(Syntax, Expr)> = pats.into_iter().zip(vs).collect();

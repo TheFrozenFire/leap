@@ -13,6 +13,7 @@ pub struct Caches {
     pub const_type: FxHashMap<(Expr, Levels), Expr>,
     pub const_value: FxHashMap<(Name, Levels), Expr>,
     pub unfold: FxHashMap<(Expr, Transparency), Option<Expr>>,
+    pub delta: FxHashMap<(Name, Expr), Expr>,
     pub is_class: FxHashMap<Expr, Option<Name>>,
     pub sunfold: FxHashMap<Name, Option<Name>>,
     pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
@@ -32,6 +33,7 @@ impl Default for Caches {
             const_type: FxHashMap::default(),
             const_value: FxHashMap::default(),
             unfold: FxHashMap::default(),
+            delta: FxHashMap::default(),
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
             defeq: FxHashMap::default(),
@@ -69,11 +71,11 @@ impl Meta {
         let r = match self.st.get(e) {
             E::Sort(l) => {
                 let l2 = self.instantiate_level(l);
-                self.st.sort(l2)
+                if l2 == l { e } else { self.st.sort(l2) }
             }
             E::Const(c, us) => {
                 let us2 = self.instantiate_levels(us);
-                self.st.cnst_l(c, us2)
+                if us2 == us { e } else { self.st.cnst_l(c, us2) }
             }
             E::MVar(m) => match self.assignment(m) {
                 Some(v) => {

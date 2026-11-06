@@ -236,8 +236,11 @@ impl Elab {
             let mut all = lv;
             all.extend(lvals);
             if k == self.k.pipe_proj {
-                // `e |>.f args`: the arguments follow the projection.
-                let mut args2: Vec<Arg> = f.arg(3).args().iter().map(|a| Arg::Stx(a.clone())).collect();
+                // `e |>.f.{us}? args`: the arguments follow the projection.
+                if f.arg(3).nargs() > 0 {
+                    return err("explicit universes in `|>.` are not supported");
+                }
+                let mut args2: Vec<Arg> = f.arg(4).args().iter().map(|a| Arg::Stx(a.clone())).collect();
                 args2.extend_from_slice(args);
                 return self.elab_app_fn(&e, all, named, &args2, expected, explicit, ellipsis, overloaded, base, results);
             }
@@ -408,7 +411,7 @@ impl Elab {
                 LRes::ProjIdx(s, idx) => {
                     f = self.m.st.mk(E::Proj(s, idx, f));
                     if last {
-                        return self.elab_app_args(f, named, args, expected, explicit, ellipsis);
+                        return self.elab_app_args(f, named, args, expected, explicit, ellipsis, true);
                     }
                 }
                 LRes::ProjFn(base_s, s, field, levels) => {
@@ -426,24 +429,24 @@ impl Elab {
                     if last {
                         let mut named2 = named.clone();
                         named2.push(na);
-                        return self.elab_app_args(pf, named2, args, expected, explicit, ellipsis);
+                        return self.elab_app_args(pf, named2, args, expected, explicit, ellipsis, true);
                     }
-                    f = self.elab_app_args(pf, vec![na], Vec::new(), None, false, false)?;
+                    f = self.elab_app_args(pf, vec![na], Vec::new(), None, false, false, true)?;
                 }
                 LRes::Const(base_s, s, c, levels) => {
                     let f3 = if base_s != s { self.mk_base_projections(base_s, s, f)? } else { f };
                     let pf = self.mk_const(c, &levels)?;
                     if last {
                         let (args2, named2) = self.add_lval_arg(base_s, f3, args.clone(), named.clone(), pf, explicit)?;
-                        return self.elab_app_args(pf, named2, args2, expected, explicit, ellipsis);
+                        return self.elab_app_args(pf, named2, args2, expected, explicit, ellipsis, true);
                     }
                     let (args2, named2) = self.add_lval_arg(base_s, f3, Vec::new(), Vec::new(), pf, false)?;
-                    f = self.elab_app_args(pf, named2, args2, None, false, false)?;
+                    f = self.elab_app_args(pf, named2, args2, None, false, false, true)?;
                 }
             }
         }
         if n == 0 {
-            return self.elab_app_args(f, named, args, expected, explicit, ellipsis);
+            return self.elab_app_args(f, named, args, expected, explicit, ellipsis, true);
         }
         Ok(f)
     }
@@ -485,7 +488,7 @@ impl Elab {
             self.try_postpone_if_mvar(et)?;
             let et2 = self.m.instantiate_mvars(et);
             if matches!(self.m.st.get(self.m.st.app_fn(et2)), E::MVar(_)) {
-                self.synthesize(Postpone::Partial)?;
+                self.synthesize_with_defaults()?;
             }
             let et2 = self.m.instantiate_mvars(et2);
             match self.resolve_lval_aux(e, et2, lval) {
@@ -548,7 +551,12 @@ impl Elab {
                 let _ = e;
                 Err(Ex::Postpone).or_else(|_: Ex| err("invalid field notation: type is not known"))
             }
-            _ => err("invalid field notation: type is not of the form C ..."),
+            _ => {
+                if self.trace {
+                    eprintln!("field notation on {} : {}", self.show(e), self.show(et));
+                }
+                err("invalid field notation: type is not of the form C ...")
+            }
         }
     }
 
@@ -621,7 +629,7 @@ impl Elab {
 
     fn type_matches_base(&mut self, t: Expr, base: Name) -> bool {
         self.m.with_transparency(T::Instances, |m| {
-            let fun = m.st.names.of("Function");
+            let fun = m.k.function;
             if base == fun {
                 let w = m.whnf(t);
                 return matches!(m.st.get(w), E::Pi(..));
@@ -710,7 +718,17 @@ impl Elab {
 
     // Arguments (Lean's `ElabAppArgs`).
 
-    pub fn elab_app_args(&mut self, f: Expr, named: Vec<NamedArg>, args: Vec<Arg>, expected: Option<Expr>, explicit: bool, ellipsis: bool) -> R<Expr> {
+    /// `elabAppArgs`; `result_out_param_support` is Lean's `resultIsOutParamSupport`.
+    pub fn elab_app_args(
+        &mut self,
+        f: Expr,
+        named: Vec<NamedArg>,
+        args: Vec<Arg>,
+        expected: Option<Expr>,
+        explicit: bool,
+        ellipsis: bool,
+        result_out_param_support: bool,
+    ) -> R<Expr> {
         let ft = self.m.infer(f)?;
         let ft = self.m.instantiate_mvars(ft);
         if !named.is_empty() || !args.is_empty() {
@@ -735,7 +753,7 @@ impl Elab {
             explicit,
             ellipsis,
             num_implicit,
-            out_param_support: !explicit,
+            out_param_support: result_out_param_support && !explicit,
         };
         let saved = self.m.lctx;
         let r = self.app_main(&mut s);
@@ -909,7 +927,7 @@ impl Elab {
             self.synth_app_inst_mvars(s)?;
             let et2 = self.m.instantiate_mvars(et);
             if !self.m.is_assigned(om) && self.m.st.get(et2) == E::MVar(om) {
-                self.synthesize(Postpone::Partial)?;
+                self.synthesize_with_defaults()?;
             }
             return Ok(e);
         }
