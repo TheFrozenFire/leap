@@ -62,6 +62,9 @@ theorem fragment_stmt_step {j : Nat} (ihe : ∀ i ≤ j, ExprSafe FragmentExpr i
   | whileLoop hle hdc hdb hle₁ hle₂ =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
     exact safe_whileStmt ihe ihs hfo.1 hfo.2 hle hdc hdb hle₁ hle₂ hc ht
+  | doWhileLoop hle hdb hdc hle₁ =>
+    simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
+    exact safe_doWhileStmt ihe ihs hfo.2 hfo.1 hle hdb hdc hle₁ hc ht
   | ret hde hsub _ =>
     exact safe_ret (ihe j (Nat.le_refl j)) (by simpa [FragmentExpr, Stmt.inFragment] using hfo) hde hsub hc ht
   | retUndefined hu _ => exact safe_retUndefined hu ht

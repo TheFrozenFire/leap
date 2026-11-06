@@ -72,6 +72,7 @@ def Stmt.inFragment : Stmt → Bool
   | .block body => Stmt.listInFragment body
   | .if c a b => c.inFragment && a.inFragment && Stmt.optInFragment b
   | .while c b => c.inFragment && b.inFragment
+  | .doWhile b c => b.inFragment && c.inFragment
   | .labeled _ b => b.inFragment
   | .funDecl _ (.mk n ps r b .normal) => Function.inFragment (.mk n ps r b .normal)
   | _ => false
