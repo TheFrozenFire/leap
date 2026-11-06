@@ -308,8 +308,9 @@ impl Meta {
         self.allow_level_assign = false;
         self.transparency = Transparency::Default;
         self.cfg = defeq::Cfg::default();
-        self.dq = defeq::DefEqState::default();
-        self.caches = inst::Caches::default();
+        self.dq.transient.clear();
+        self.dq.fun_info.clear();
+        self.caches.clear();
         self.synth = synth::State::default();
         self.st.ex.rewind();
         self.st.lv.rewind();
