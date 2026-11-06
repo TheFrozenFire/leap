@@ -1,11 +1,11 @@
-import JS.Types.Safety.Method
+import JS.Types.Safety.ArrayLit
 
 /-!
 # Expressions of the fragment
 
 Literals, variables, `this`, the operators and tests, conditionals and logical operators, property
 reads, assignments and updates of variables, anonymous function literals, calls of variables, and
-method calls.
+method calls, and array literals of expressions.
 The safety of an expression at one more fuel follows from that of expressions with each fuel up
 to it and from that of calls with as much fuel.
 -/
@@ -177,6 +177,16 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
       simp only [FragmentExpr, Expr.inFragment] at hfo
       exact safe_function hfo hwF hf hc ht
     | some _ => simp [FragmentExpr, Expr.inFragment] at hfo
+  case array =>
+    intro elems Γ Φ τ Φ' hde _ _ Φ₀ σ W st env hΦ hfo hc ht
+    cases hΦ
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true, decide_eq_true_eq] at hfo
+    exact safe_array_lit ih (ArrayElem.exprsInFragment_mem hfo.1) hfo.2 hde hc ht
+  case tuple =>
+    intro elems Γ Φ ts Φ' hde _ _ Φ₀ σ W st env hΦ hfo hc ht
+    cases hΦ
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true, decide_eq_true_eq] at hfo
+    exact safe_tuple_lit ih (ArrayElem.exprsInFragment_mem hfo.1) hfo.2 hde hc ht
   case callMethod =>
     intro o s ot of m tps recv ps rest res targs args Φa Γ Φ hdo hm hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
       hΦ hfo hc ht

@@ -32,6 +32,7 @@ def Expr.inFragment : Expr → Bool
   | .function (.mk none ps r b k) => Function.inFragment (.mk none ps r b k)
   | .call (.ident _) args => ArrayElem.exprsInFragment args
   | .call (.member o _) args => o.inFragment && ArrayElem.exprsInFragment args
+  | .array elems => ArrayElem.exprsInFragment elems && decide (elems.length < 2^32 - 1)
   | _ => false
 
 /-- Elements of the fragment: expressions. -/

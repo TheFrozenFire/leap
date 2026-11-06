@@ -311,3 +311,42 @@ theorem safe_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {Γ : C
   exact FlowOK.congr hfl rfl rfl
 
 end JS.Types
+
+namespace JS.Types
+
+/-- Allocating an object typed with a storage type is a typed step. -/
+theorem Step.alloc_storage {W : StoreTy} {s : State} {o : Obj} {d : ObjTy} {env : EnvLoc} {sm : Summary}
+    {inits : List String} (hs : StoreOK W s) (hcells : Logic.CellsWF { s with objs := s.objs.push o })
+    (hk : ∀ c, o.kind ≠ .closure c) (hd : d.storage = true)
+    (hok : ObjOK (W.withObj s.objs.size d) { s with objs := s.objs.push o } o d) :
+    Step W s (W.withObj s.objs.size d) { s with objs := s.objs.push o } env sm inits where
+  ext := StoreTy.withObj_ext hs.objs_none
+  ok := by
+    have hl := hs.objs_none
+    have hg := Grows.push s o
+    refine ⟨fun l d' hd' => ?_, fun l bs hb => ?_, hcells⟩
+    · simp only [StoreTy.withObj] at hd'
+      split at hd'
+      · rename_i he; subst he; cases hd'
+        exact ⟨o, by simp, hok⟩
+      · obtain ⟨o', ho', hok'⟩ := hs.objs l d' hd'
+        exact ⟨o', hg.objs l o' ho', (hg.objOK hok').withObj hl⟩
+    · obtain ⟨hnd, e, he, hv⟩ := hs.envs l bs hb
+      refine ⟨hnd, e, by rw [hg.envs]; exact he, fun x t hm => ?_⟩
+      obtain ⟨b, hb', hbv⟩ := hv x t hm
+      exact ⟨b, hb', fun v hv' => ValueHasType.mono (StoreTy.withObj_ext hl) _ (hbv v hv')⟩
+  preserves := (Grows.push s o).preserves W
+  assigns := (Grows.push s o).assigns W env sm inits
+  newObjs := fun l d' h h' => by
+    simp only [StoreTy.withObj] at h
+    split at h
+    · rename_i he; subst he; cases h
+      refine ⟨Nat.le_refl _, fun _ _ h => ?_⟩
+      subst h; simp [ObjTy.storage] at hd
+    · rw [h] at h'; cases h'
+  newEnvs := fun _ _ h h' => by
+    simp only [StoreTy.withObj] at h
+    rw [h] at h'; cases h'
+  closures := (ClosuresFrom.push s o hk).fragment
+
+end JS.Types
