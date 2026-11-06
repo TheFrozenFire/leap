@@ -3,13 +3,11 @@
 checking thread as from several.
 
 Each input runs with KERNEL_THREADS=1 and with each count in THREADS. The exit codes must agree,
-and so must standard error, but for the thread count the summary line reports and for the error
-of a rejected input: when a batch holds several bad declarations, the error reported is the one
-of the first worker, in the order they were started, that failed (Kernel/Shell.lean leaves it
-unspecified), so it can depend on the thread count and on scheduling. Such inputs are listed as
-reporting another error. The regression inputs each fit in one batch of jobs; Init's export,
-which spans several, is checked too. An input that runs out of time or memory in any run gives
-no verdict to compare and is listed as skipped. Takes the same environment and arguments as
+and so must standard error, but for the thread count the summary line reports: a rejected or
+declined input reports the error of its first failing declaration whatever the thread count
+(Kernel/Shell.lean). The regression inputs each fit in one batch of jobs; Init's export, which
+spans several, is checked too. An input that runs out of time or memory in any run gives no
+verdict to compare and is listed as skipped. Takes the same environment and arguments as
 regress.py. Prints every disagreement and exits 1 if there is any.
 """
 import concurrent.futures
@@ -34,10 +32,8 @@ def run(case):
     outcomes = {t: (actual, normalized(detail)) for t, (actual, detail) in runs.items()}
     if any(actual in NO_VERDICT for actual, _ in outcomes.values()):
         kind = "skip"
-    elif any(actual != outcomes[1][0] for actual, _ in outcomes.values()):
-        kind = "differ"
     elif any(outcome != outcomes[1] for outcome in outcomes.values()):
-        kind = "differ" if outcomes[1][0] == "0" else "other error"
+        kind = "differ"
     else:
         kind = "same"
     return kind, name, outcomes
@@ -52,9 +48,8 @@ def main():
             print(f"{kind.upper()} {name}:")
             for threads, (actual, detail) in outcomes.items():
                 print(f"  {threads} threads: {actual}: {detail.splitlines()[-1][:200] if detail else ''}")
-    counts = {kind: sum(k == kind for k, _, _ in results) for kind in ["same", "other error", "skip", "differ"]}
-    print(f"{counts['same']}/{len(results)} agree, {counts['other error']} report another error, "
-          f"{counts['skip']} skipped, {counts['differ']} differ")
+    counts = {kind: sum(k == kind for k, _, _ in results) for kind in ["same", "skip", "differ"]}
+    print(f"{counts['same']}/{len(results)} agree, {counts['skip']} skipped, {counts['differ']} differ")
     sys.exit(1 if counts["differ"] else 0)
 
 
