@@ -4,6 +4,7 @@ from a Mathlib checkout at 56a005855e:
 
   lake env lean --load-dynlib=libinstructions.so --run TermElab.lean extract MODULE FILE OUT
   lake env lean --load-dynlib=libinstructions.so --run TermElab.lean replay CORPUS OUT
+  lake env lean --run TermElab.lean meta OUT
 
 `extract` elaborates FILE with stock Lean, command by command, and writes one JSON line per
 term-mode declaration (no `by`, `match`, `do`, recursion or `where`) that elaborated without
@@ -17,6 +18,15 @@ stripped of attributes and with definitions made `noncomputable` so that code ge
 run. It counts the user instructions of the declaration's elaboration on the calling thread
 (kernel checking skipped, `Elab.async` off) and checks that the result's type, and value for
 definitions, is definitionally equal to the original declaration's.
+
+`meta` imports all of Mathlib and writes the environment data that term elaboration, unification,
+whnf and instance synthesis consult beyond kernel terms, one JSON object per line whose first key
+names the record kind: non-semireducible reducibility statuses, instances (global and scoped, in
+the order of the instance extension, with their discrimination tree keys), default instances,
+classes, structures with fields, defaults and resolution order, projections, matchers,
+`elab_as_elim`, `elab_without_expected_type`, coercions and `coe_decl`, unification hints,
+auxiliary recursors, `noConfusion` shapes, structural recursion argument positions, deprecated
+argument names, term elaborators and macros, `export` aliases, protected names and namespaces.
 -/
 import Lean
 open Lean Elab Command
@@ -270,6 +280,158 @@ def replay (corpus out : System.FilePath) : IO Unit := do
     h.putStrLn (← replayOne env opts j).compress
     h.flush
 
+/-! ## Elaboration metadata -/
+
+def keyToString : Meta.DiscrTree.Key → String
+  | .const n a => s!"const:{n}:{a}"
+  | .fvar .. => "fvar"
+  | .lit (.natVal v) => s!"lit:{v}"
+  | .lit (.strVal v) => s!"lit:{v.quote}"
+  | .star => "*"
+  | .other => "other"
+  | .arrow => "arrow"
+  | .proj s i n => s!"proj:{s}:{i}:{n}"
+
+def optName : Option Name → Json
+  | some n => nameToJson n
+  | none => Json.null
+
+def scopeOf {α} : ScopedEnvExtension.Entry α → Json × α
+  | .global a => (Json.null, a)
+  | .scoped ns a => (nameToJson ns, a)
+
+def reducibilityToString : ReducibilityStatus → String
+  | .reducible => "reducible"
+  | .semireducible => "semireducible"
+  | .irreducible => "irreducible"
+  | .implicitReducible => "implicitReducible"
+  | .instanceReducible => "instanceReducible"
+
+def binderInfoToString : BinderInfo → String
+  | .default => "default"
+  | .implicit => "implicit"
+  | .strictImplicit => "strictImplicit"
+  | .instImplicit => "instImplicit"
+
+def sortedNames (ns : Array Name) : Array Name :=
+  ns.qsort Name.lt
+
+/-- Writes one JSON object per line, keys in the given order, the first naming the record kind,
+and counts records per kind. -/
+structure MetaOut where
+  h : IO.FS.Handle
+  counts : IO.Ref (Std.HashMap String Nat)
+
+def MetaOut.emit (o : MetaOut) (fields : List (String × Json)) : IO Unit := do
+  let kind := fields.head!.1
+  let body := ",".intercalate (fields.map fun (k, v) => s!"{(Json.str k).compress}:{v.compress}")
+  o.h.putStrLn s!"\{{body}}"
+  o.counts.modify (·.alter kind (some <| ·.getD 0 + 1))
+
+def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
+  let env ← getEnv
+  let j := nameToJson n
+  let status := getReducibilityStatusCore env n
+  if status != .semireducible then
+    o.emit [("reducibility", j), ("status", reducibilityToString status), ("scope", Json.null)]
+  if let some info := getStructureInfo? env n then
+    let fields := info.fieldNames.filterMap fun f => getFieldInfo? env n f |>.map fun fi =>
+      Json.mkObj [("name", nameToJson f), ("projFn", nameToJson fi.projFn),
+        ("subobject", optName fi.subobject?), ("binderInfo", binderInfoToString fi.binderInfo),
+        ("default", optName (getDefaultFnForField? env n f)),
+        ("inheritedDefault", optName ((getEffectiveDefaultFnForField? env n f).filter
+          (some · != getDefaultFnForField? env n f))),
+        ("autoParam", optName (getAutoParamFnForField? env n f))]
+    let parents := info.parentInfo.map fun p => Json.mkObj [("structName", nameToJson p.structName),
+      ("subobject", p.subobject), ("projFn", nameToJson p.projFn)]
+    let order ← getStructureResolutionOrder n
+    o.emit [("structure", j), ("fieldNames", Json.arr (info.fieldNames.map nameToJson)),
+      ("fields", Json.arr fields), ("parents", Json.arr parents),
+      ("resolutionOrder", Json.arr (order.map nameToJson))]
+  if let some p := env.getProjectionFnInfo? n then
+    o.emit [("projection", j), ("ctor", nameToJson p.ctorName), ("nparams", p.numParams),
+      ("i", p.i), ("fromClass", p.fromClass)]
+  if let some m := Meta.getMatcherInfoCore? env n then
+    let overlaps := (m.overlaps.map.toArray.qsort (·.1 < ·.1)).map fun (i, s) =>
+      Json.arr #[i, Json.arr (s.toArray.map toJson)]
+    o.emit [("matcher", j), ("numParams", m.numParams), ("numDiscrs", m.numDiscrs),
+      ("altNumParams", toJson m.altNumParams),
+      ("altInfos", Json.arr (m.altInfos.map fun a => Json.mkObj [("numFields", a.numFields),
+        ("numOverlaps", a.numOverlaps), ("hasUnitThunk", a.hasUnitThunk)])),
+      ("uElimPos", toJson m.uElimPos?),
+      ("discrInfos", Json.arr (m.discrInfos.map fun d => Json.mkObj [("hName", optName d.hName?)])),
+      ("overlaps", Json.arr overlaps)]
+  if Elab.Term.elabAsElim.hasTag env n then o.emit [("elabAsElim", j)]
+  if Elab.Term.elabWithoutExpectedTypeAttr.hasTag env n then o.emit [("elabWithoutExpectedType", j)]
+  if Meta.coeDeclAttr.hasTag env n then o.emit [("coeDecl", j)]
+  if isProtected env n then o.emit [("protected", j)]
+  if isAuxRecursor env n then o.emit [("auxRecursor", j)]
+  if let some info := noConfusionExt.find? env n then
+    o.emit <| ("noConfusion", j) :: match info with
+      | .regular arity lhs rhs => [("arity", toJson arity), ("lhs", toJson lhs), ("rhs", toJson rhs)]
+      | .perCtor arity fields => [("arity", toJson arity), ("fields", toJson fields)]
+  if let some info := Elab.Structural.eqnInfoExt.find? env n then
+    o.emit [("structuralRec", j), ("recArgPos", info.recArgPos)]
+
+/-- Entries that a module adds to extensions, in the order the module adds them. -/
+def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit := do
+  for e in Meta.instanceExtension.ext.getModuleEntries env i do
+    let (scope, e) := scopeOf e
+    let some n := e.globalName? | continue
+    -- The class is the head of the instance's type after `forallMetaTelescopeReducing` and
+    -- `whnfR`, which is the first discrimination tree key.
+    let cls := match (e.keys[0]? : Option Meta.DiscrTree.Key) with | some (.const c _) => nameToJson c | _ => Json.null
+    o.emit [("instance", nameToJson n), ("class", cls), ("priority", e.priority),
+      ("synthOrder", toJson e.synthOrder), ("scope", scope),
+      ("keys", toJson (e.keys.map keyToString))]
+  for e in PersistentEnvExtension.getModuleEntries Meta.defaultInstanceExtension env i do
+    o.emit [("defaultInstance", nameToJson e.instanceName), ("class", nameToJson e.className),
+      ("priority", e.priority)]
+  for e in PersistentEnvExtension.getModuleEntries classExtension env i do
+    o.emit [("class", nameToJson e.name), ("outParams", toJson e.outParams),
+      ("outLevelParams", toJson e.outLevelParams)]
+  for e in reducibilityExtraExt.ext.getModuleEntries env i do
+    if let .scoped ns (n, status) := e then
+      o.emit [("reducibility", nameToJson n), ("status", reducibilityToString status),
+        ("scope", nameToJson ns)]
+  for e in Meta.coeExt.ext.getModuleEntries env i do
+    let (scope, (n, info)) := scopeOf e
+    let type := match info.type with | .coe => "coe" | .coeFun => "coeFun" | .coeSort => "coeSort"
+    o.emit [("coe", nameToJson n), ("type", type), ("numArgs", info.numArgs),
+      ("coercee", info.coercee), ("scope", scope)]
+  for e in Meta.unificationHintExtension.ext.getModuleEntries env i do
+    let (scope, e) := scopeOf e
+    o.emit [("unificationHint", nameToJson e.val), ("scope", scope),
+      ("keys", toJson (e.keys.map keyToString))]
+  for e in PersistentEnvExtension.getModuleEntries Elab.deprecatedArgExt env i do
+    o.emit [("deprecatedArg", nameToJson e.declName), ("oldArg", nameToJson e.oldArg),
+      ("newArg", optName e.newArg?)]
+  let keyed := Elab.Term.termElabAttribute.ext.ext.getModuleEntries env i |>.map (("termElab", ·))
+    |>.append (Elab.macroAttribute.ext.ext.getModuleEntries env i |>.map (("macro", ·)))
+  for (kind, e) in keyed do
+    let (scope, e) := scopeOf e
+    o.emit [(kind, nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)]
+
+def exportMeta (out : System.FilePath) : IO Unit := do
+  let opts := Options.empty
+    |>.set `maxSynthPendingDepth (3 : Nat) |>.setBool `autoImplicit false
+  let env ← importModules #[{ module := `Mathlib }] opts (loadExts := true)
+  let o : MetaOut := { h := ← IO.FS.Handle.mk out .write, counts := ← IO.mkRef {} }
+  let act : CoreM Unit := do
+    for i in [0:env.header.moduleData.size] do
+      emitModuleEntries o env i
+      for n in env.header.moduleData[i]!.constNames do
+        emitConstant o n
+  discard <| act.toIO { fileName := "<meta>", fileMap := default, options := opts, maxHeartbeats := 0 }
+    { env }
+  for (a, ts) in (getAliasState env).toList.toArray.qsort (Name.lt ·.1 ·.1) do
+    o.emit [("alias", nameToJson a), ("targets", Json.arr (ts.toArray.map nameToJson))]
+  for n in sortedNames (env.getNamespaces.toArray |>.filter (!·.isAnonymous)) do
+    o.emit [("namespace", nameToJson n)]
+  o.h.flush
+  for (k, c) in (← o.counts.get).toArray.qsort (·.1 < ·.1) do
+    IO.eprintln s!"{k}: {c}"
+
 end TermElab
 
 unsafe def main : List String → IO UInt32
@@ -281,6 +443,10 @@ unsafe def main : List String → IO UInt32
     enableInitializersExecution
     TermElab.replay corpus out
     return 0
+  | ["meta", out] => do
+    enableInitializersExecution
+    TermElab.exportMeta out
+    return 0
   | _ => do
-    IO.eprintln "usage: TermElab.lean (extract MODULE FILE OUT | replay CORPUS OUT)"
+    IO.eprintln "usage: TermElab.lean (extract MODULE FILE OUT | replay CORPUS OUT | meta OUT)"
     return 2
