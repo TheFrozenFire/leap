@@ -1,0 +1,15 @@
+{
+  "name": "leap-js-parse",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "typescript": "5.9.3"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6"
+  },
+  "scripts": {
+    "check": "tsc --noEmit --allowJs --strict --module nodenext --target esnext ts2ast.ts",
+    "test": "node --test test.mjs"
+  }
+}
