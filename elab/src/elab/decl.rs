@@ -70,7 +70,14 @@ impl Elab {
                         self.scope.omits.push(n);
                         self.scope.includes.retain(|&x| x != n);
                     } else if u.kind() == self.k.inst_binder {
-                        // `omit [C α]`: omit instance variables of that type (rare).
+                        // `[x : T]` omits `x`; `[T]` the variables declared so far whose type is `T`.
+                        match u.arg(1).arg(0).ident_name() {
+                            Some(n) => {
+                                self.scope.omits.push(n);
+                                self.scope.includes.retain(|&x| x != n);
+                            }
+                            None => self.scope.omit_types.push((u.arg(2), vars.len())),
+                        }
                     }
                 }
             } else if k == self.k.attribute {
@@ -300,6 +307,21 @@ impl Elab {
             var_fvars.push(x);
         }
         self.synthesize(Postpone::No)?;
+        // `omit [T]`, resolved against the variables as Lean's `elabOmit` does.
+        let mut omitted: Vec<u32> = Vec::new();
+        for (stx, n) in self.scope.omit_types.clone() {
+            let t = self.elab_type(&stx)?;
+            self.synthesize(Postpone::No)?;
+            for &x in &var_fvars[..n] {
+                let xt = self.m.fvars[self.m.fvar_id(x) as usize].ty;
+                let s = self.m.save();
+                let same = self.m.is_def_eq(t, xt)?;
+                self.m.restore(s);
+                if same {
+                    omitted.push(self.m.fvar_id(x));
+                }
+            }
+        }
         // Header.
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let bfvars = self.elab_binders(&binders)?;
@@ -331,7 +353,7 @@ impl Elab {
         let user_univs = self.level_names.clone();
         // Section variables of the declaration.
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
-        let used_for_thm = if kind == DeclKind::Theorem { Some(self.header_sec_vars(&var_ids, header, vars)?) } else { None };
+        let used_for_thm = if kind == DeclKind::Theorem { Some(self.header_sec_vars(&var_ids, header, vars, &omitted)?) } else { None };
         // Body.
         let saved = self.m.lctx;
         if let Some(used) = &used_for_thm {
@@ -373,7 +395,7 @@ impl Elab {
 
     /// Lean's `withHeaderSecVars`: variables used in the header, included,
     /// their dependencies, and instance variables whose types they cover.
-    fn header_sec_vars(&mut self, var_ids: &[u32], header: Expr, vars: &[Var]) -> R<Vec<u32>> {
+    fn header_sec_vars(&mut self, var_ids: &[u32], header: Expr, vars: &[Var], omitted: &[u32]) -> R<Vec<u32>> {
         let mut used = self.fvars_of(header);
         for (i, &x) in var_ids.iter().enumerate() {
             if self.scope.includes.contains(&vars[i].name) && !used.contains(&x) {
@@ -382,7 +404,7 @@ impl Elab {
         }
         self.add_dependencies(&mut used);
         for (i, &x) in var_ids.iter().enumerate() {
-            if self.scope.omits.contains(&vars[i].name) {
+            if self.scope.omits.contains(&vars[i].name) || omitted.contains(&x) {
                 continue;
             }
             if self.m.fvars[x as usize].bi == BI::Inst && !used.contains(&x) {
