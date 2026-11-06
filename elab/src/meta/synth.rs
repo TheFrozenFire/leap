@@ -142,10 +142,14 @@ impl Meta {
         let old_allow = self.allow_level_assign;
         self.depth += 1;
         self.allow_level_assign = true;
+        let outer_hidden = self.searched_hidden.replace(false);
+        self.searching += 1;
         let r = (|| {
             let goal = if has_outs || !self.st.ex.has_any_mvar(ty) { self.preprocess_out_param(ty)? } else { ty };
             self.tc_main(goal)
         })();
+        self.searching -= 1;
+        let searched_hidden = self.searched_hidden.replace(outer_hidden || self.searched_hidden.get());
         self.depth -= 1;
         self.allow_level_assign = old_allow;
         self.restore(saved);
@@ -163,7 +167,9 @@ impl Meta {
             (Some(c), _) => Some(Some(c.clone())),
         };
         if let Some(v) = cache_val {
-            if let Some(k) = xk {
+            if let Some(k) = xk
+                && !searched_hidden
+            {
                 self.xcache_put(k, &v);
             }
             self.synth.cache.insert(key, v);

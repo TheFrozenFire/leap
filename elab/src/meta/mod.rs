@@ -222,6 +222,33 @@ pub struct Meta {
     pub dirty_l: Vec<u32>,
     /// Instance answers shared across declarations.
     pub xcache: xcache::XCache,
+    /// The constants this declaration has looked up, with all their prefixes: what anything it stores for
+    /// other declarations may depend on.
+    pub found: Found,
+    /// While positive, an instance search is running; `searched_hidden` notes a lookup of the hidden target in it.
+    pub searching: u32,
+    pub searched_hidden: std::cell::Cell<bool>,
+}
+
+pub type Found = Rc<std::cell::RefCell<FoundSet>>;
+
+/// Constants looked up, with all their prefixes; `recent` remembers names just recorded, most lookups being
+/// repeats.
+pub struct FoundSet {
+    pub names: rustc_hash::FxHashSet<Name>,
+    recent: [Name; 256],
+}
+
+impl Default for FoundSet {
+    fn default() -> Self {
+        FoundSet { names: Default::default(), recent: [Name::ANON; 256] }
+    }
+}
+
+impl FoundSet {
+    pub fn contains(&self, n: Name) -> bool {
+        self.names.contains(&n)
+    }
 }
 
 impl Meta {
@@ -280,6 +307,9 @@ impl Meta {
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
+            found: Default::default(),
+            searching: 0,
+            searched_hidden: Default::default(),
         };
         m.st.lv.checkpoint();
         m.st.ex.set_checkpoint();
@@ -310,6 +340,7 @@ impl Meta {
         self.dq.fun_info.clear();
         self.caches.clear();
         self.synth = synth::State::default();
+        self.found = Default::default();
         self.st.ex.rewind();
         self.st.lv.rewind();
     }
@@ -328,9 +359,22 @@ impl Meta {
         if let Some(h) = self.hidden
             && self.st.names.is_prefix_of(h, n)
         {
+            if self.searching > 0 {
+                self.searched_hidden.set(true);
+            }
             return None;
         }
-        self.env.get(n)
+        let c = self.env.get(n)?;
+        let mut found = self.found.borrow_mut();
+        let slot = (n.0 & 255) as usize;
+        if found.recent[slot] != n {
+            found.recent[slot] = n;
+            let mut x = n;
+            while x != Name::ANON && found.names.insert(x) {
+                x = self.st.names.prefix(x);
+            }
+        }
+        Some(c)
     }
     pub fn is_hidden(&self, n: Name) -> bool {
         self.hidden.is_some_and(|h| self.st.names.is_prefix_of(h, n))

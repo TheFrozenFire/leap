@@ -5,8 +5,16 @@
 //! the options that change unification, and the synthPending depth. Keys and answers are serialized, since
 //! a declaration's terms are discarded after it.
 //!
-//! Every declaration sees the same instances except the one it elaborates, which is hidden: a declaration
-//! whose target is an instance neither reads nor writes the cache.
+//! A declaration must not see its target, which is hidden. An answer is stored with the constants the
+//! declaration that found it had looked up (by then or later, with all their prefixes), which include all its
+//! search consulted directly or through the declaration's own caches, and a declaration whose target is among
+//! them does not read it. A search that tried to look up its own declaration's target is not stored, and a
+//! declaration whose target is an instance, which would change the instances every search sees, neither reads
+//! nor writes the cache.
+//!
+//! The key assumes a fixed environment, as in the benchmark, where every declaration is elaborated against the
+//! same snapshot. Where the environment grows, as when a file declares instances or changes reducibility,
+//! entries must be keyed by, or cleared on, every change to the instances and the reducibility of constants.
 use super::Meta;
 use super::synth::Cached;
 use crate::expr::{BI, E, Expr};
@@ -16,7 +24,7 @@ use rustc_hash::FxHashMap;
 
 #[derive(Default)]
 pub struct XCache {
-    map: FxHashMap<Vec<u32>, Option<XAnswer>>,
+    map: FxHashMap<Vec<u32>, (Option<XAnswer>, super::Found)>,
     /// The hidden target last checked, and whether it is an instance.
     hidden_inst: Option<(Name, bool)>,
     /// The instances' names and all their prefixes.
@@ -25,6 +33,8 @@ pub struct XCache {
     scoped: Option<rustc_hash::FxHashSet<Name>>,
     pub hits: u64,
     pub stores: u64,
+    /// Answers not read because the declaration that found them looked up the hidden target.
+    pub refused: u64,
 }
 
 #[derive(Clone)]
@@ -128,7 +138,12 @@ impl Meta {
     }
 
     pub(crate) fn xcache_get(&mut self, k: &XKey) -> Option<Option<Cached>> {
-        let a = self.xcache.map.get(&k.toks)?.clone();
+        let (a, found) = self.xcache.map.get(&k.toks)?;
+        if self.hidden.is_some_and(|h| found.borrow().contains(h)) {
+            self.xcache.refused += 1;
+            return None;
+        }
+        let a = a.clone();
         self.xcache.hits += 1;
         Some(a.map(|a| {
             let mut p = 0;
@@ -157,7 +172,8 @@ impl Meta {
             }
         };
         self.xcache.stores += 1;
-        self.xcache.map.insert(k.toks, a);
+        let found = self.found.clone();
+        self.xcache.map.insert(k.toks, (a, found));
     }
 
     /// `e` as tokens, with variables numbered by first occurrence in `vars`; `None` for universe metavariables,

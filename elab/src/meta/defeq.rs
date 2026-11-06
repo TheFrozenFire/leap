@@ -89,7 +89,7 @@ pub struct DefEqState {
     pub fun_info: FxHashMap<(Expr, u32), FunInfo>,
     /// The information of constants, which does not depend on the declaration: by name, universe levels (as
     /// level tokens) and number of arguments.
-    pub const_fun_info: FxHashMap<(Name, Vec<u32>, u32), FunInfo>,
+    pub const_fun_info: FxHashMap<(Name, Vec<u32>, u32), (FunInfo, super::Found)>,
 }
 
 /// A level without metavariables as tokens, the same in every declaration.
@@ -222,8 +222,10 @@ impl Meta {
             _ => None,
         };
         if let Some(k) = &ckey
-            && let Some(fi) = self.dq.const_fun_info.get(k).cloned()
+            && let Some((fi, found)) = self.dq.const_fun_info.get(k)
+            && !self.hidden.is_some_and(|h| found.borrow().contains(h))
         {
+            let fi = fi.clone();
             self.dq.fun_info.insert(key, fi.clone());
             return fi;
         }
@@ -232,7 +234,7 @@ impl Meta {
             self.dq.fun_info.insert(key, fi.clone());
         }
         if let Some(k) = ckey {
-            self.dq.const_fun_info.insert(k, fi.clone());
+            self.dq.const_fun_info.insert(k, (fi.clone(), self.found.clone()));
         }
         fi
     }

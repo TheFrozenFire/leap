@@ -62,7 +62,7 @@ fn main() {
                 i += 1;
             }
             run::run(&mut e, &args[4], &args[5], &run::Options { only, verbose });
-            eprintln!("instance answers from earlier declarations: {} reused, {} stored", e.m.xcache.hits, e.m.xcache.stores);
+            eprintln!("instance answers from earlier declarations: {} reused, {} not read for the hidden target, {} stored", e.m.xcache.hits, e.m.xcache.refused, e.m.xcache.stores);
             if let Some(q) = &e.m.qlog {
                 eprintln!("query log: {} queries, {:.1} MB", q.queries, q.bytes as f64 / 1e6);
             }
