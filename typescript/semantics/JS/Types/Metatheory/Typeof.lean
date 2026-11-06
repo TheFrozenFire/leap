@@ -102,7 +102,7 @@ theorem ValueHasType.typeofTag {W : StoreTy} {s : State} {v : Value} {t : Ty} {t
     (typeOf v).run s = (.ok (JSString.ofString tag), s) := by
   have ref (l : Loc) (d : ObjTy) (hw : W.objs l = some d) (hst : sub d.view t = true)
       (he : v = .object l) : (typeOf v).run s = (.ok (JSString.ofString tag), s) := by
-    obtain ⟨o, ho, hok⟩ := hs.1 l d hw
+    obtain ⟨o, ho, hok⟩ := hs.objs l d hw
     have hf : ∀ F, d = .function F → ∃ a r ps rest res, F = .fn a r ps rest res := by
       intro F hd; subst d; exact hok.1
     rw [sub_view_typeof hf hst ht, he]

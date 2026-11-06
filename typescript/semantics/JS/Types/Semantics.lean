@@ -1,4 +1,5 @@
 import JS.Types.Judgment
+import JS.Logic.State
 
 /-!
 # Value and store typing
@@ -208,14 +209,14 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
     | _ => False
 
 /-- A state agrees with a store typing: every typed object and environment record exists and
-agrees with its type, initialized bindings hold values of their declared types, and prototype
-and environment chains point backwards in the stores, so they are acyclic. -/
-def StoreOK (W : StoreTy) (s : State) : Prop :=
-  (∀ l d, W.objs l = some d → ∃ o, s.obj? l = some o ∧ ObjOK W s o d) ∧
-  (∀ l bs, W.envs l = some bs → ∃ e, s.env? l = some e ∧ ∀ x t, (x, t) ∈ bs →
-    ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t) ∧
-  (∀ l o p, s.obj? l = some o → o.proto = some p → p < l) ∧
-  (∀ l e o, s.env? l = some e → e.outer = some o → o < l)
+agrees with its type, and initialized bindings hold values of their declared types. Its cells
+are well-formed (`JS.Logic.CellsWF`): values refer to existing objects, and prototype and
+environment chains point backwards in the stores, so they are acyclic. -/
+structure StoreOK (W : StoreTy) (s : State) : Prop where
+  objs : ∀ l d, W.objs l = some d → ∃ o, s.obj? l = some o ∧ ObjOK W s o d
+  envs : ∀ l bs, W.envs l = some bs → ∃ e, s.env? l = some e ∧ ∀ x t, (x, t) ∈ bs →
+    ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t
+  cells : Logic.CellsWF s
 
 /-- What evaluation may change: the stores only grow; existing environment records keep their
 outer records, `this` bindings and the names and mutability of their bindings, and initialized
@@ -283,14 +284,16 @@ def NoNumericKeys (o : Obj) : Prop :=
   ∀ n : Number, o.ownProperty? (.string n.toJSString) = none ∧
     o.unmodelled.contains (.string n.toJSString) = false
 
-/-- The realm and the library objects behave as the library types say: the globals typed code
-may name are bound in the global environment to values of their types; the built-in functions
+/-- The realm and the library objects behave as the library types say: the global environment
+is typed with the globals typed code may name, which are initialized; the built-in functions
 typed code can reach satisfy their contracts, the array and string methods the library admits
 for every element type; the prototypes of arrays and strings end in `Object.prototype`, have no
-numeric keys, and are not storage typed code may write. -/
+numeric keys, and are not storage typed code may write; and the prototypes of functions and of
+the errors the interpreter throws exist. -/
 def LibraryOK (W : StoreTy) (s : State) : Prop :=
-  (∀ x vt, globals.lookup x = some vt → ∃ b v, BindingAt s s.globalEnv x s.globalEnv b ∧
-    b.value = some v ∧ ValueHasType W v vt.ty) ∧
+  W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty)) ∧ W.shared s.globalEnv = [] ∧
+  (∀ x vt, globals.lookup x = some vt → ∃ b, BindingAt s s.globalEnv x s.globalEnv b ∧
+    b.value.isSome = true) ∧
   (∀ l F o name, W.objs l = some (.function F) → s.obj? l = some o → o.kind = .builtin name →
     CallOK W (.object l) F) ∧
   (∀ t ro m F, arrayMethod t ro m = some F →
@@ -302,6 +305,9 @@ def LibraryOK (W : StoreTy) (s : State) : Prop :=
     o.proto = some s.intrinsics.objectPrototype ∧ NoNumericKeys o) ∧
   (∃ o, s.obj? s.intrinsics.stringPrototype = some o ∧
     o.proto = some s.intrinsics.objectPrototype ∧ NoNumericKeys o) ∧
-  (∀ l ∈ libraryObjects s, ∀ d, W.objs l = some d → d.storage = false)
+  (∀ l ∈ libraryObjects s, ∀ d, W.objs l = some d → d.storage = false) ∧
+  (∀ l ∈ [s.intrinsics.functionPrototype, s.intrinsics.typeErrorPrototype,
+    s.intrinsics.rangeErrorPrototype, s.intrinsics.referenceErrorPrototype,
+    s.intrinsics.syntaxErrorPrototype], l < s.objs.size)
 
 end JS.Types

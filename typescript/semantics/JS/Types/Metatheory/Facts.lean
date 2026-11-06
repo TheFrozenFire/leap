@@ -92,7 +92,7 @@ theorem StoreOK.binding {W : StoreTy} {s : State} (hs : StoreOK W s)
     {env l : EnvLoc} {x : String} {b : Binding} {bs : List (String × Ty)} {t : Ty} {v : Value}
     (hb : BindingAt s env x l b) (hw : W.envs l = some bs) (ht : (x, t) ∈ bs)
     (hv : b.value = some v) : ValueHasType W v t := by
-  obtain ⟨e, he, hvars⟩ := hs.2.1 l bs hw
+  obtain ⟨e, he, hvars⟩ := hs.envs l bs hw
   obtain ⟨e', he', hx⟩ := hb.2
   have hh := Option.some.inj (he.symm.trans he')
   subst e'

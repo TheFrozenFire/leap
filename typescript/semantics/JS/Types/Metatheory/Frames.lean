@@ -89,7 +89,7 @@ theorem Preserves.resolves_back (hs : StoreOK W s) {env l : EnvLoc} {x : String}
     obtain ⟨e'', he'', hout, _, hunm, hvars, _⟩ := hp.envs _ _ he
     cases Option.some.inj (he'.symm.trans he'')
     rw [hout] at ho
-    have ho' := hs.2.2.2 _ e _ he ho
+    have ho' := (hs.cells.envs _ e he).outer _ ho
     refine .outer he ?_ (by rw [← hunm]; exact hu) ho (ih (env?_of_lt (Nat.lt_trans ho' (env?_lt he))))
     simp only [Option.isNone_iff_eq_none, ← Option.not_isSome_iff_eq_none] at hx ⊢
     rw [← lookup_isSome_eq hvars]; exact hx

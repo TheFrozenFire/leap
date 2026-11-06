@@ -33,7 +33,7 @@ theorem ValueHasType.array_length {W : StoreTy} {s : State} {loc : Loc} {elem : 
     ∃ len w, (s.obj? loc).map (·.kind) = some (.array len w) ∧ len < 2^32 := by
   obtain ⟨l, d, he, hw, hview⟩ := hv
   cases Value.object.inj he
-  obtain ⟨o, ho, hok⟩ := hs.1 loc d hw
+  obtain ⟨o, ho, hok⟩ := hs.objs loc d hw
   cases d with
   | record _ => cases ro <;> simp [ObjTy.view, sub] at hview
   | function F =>

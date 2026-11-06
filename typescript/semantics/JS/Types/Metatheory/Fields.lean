@@ -69,7 +69,7 @@ theorem ValueHasType.record_read {W : StoreTy} {s : State} {v field : Value} {fs
     (hr : ∀ loc o, v = .object loc → s.obj? loc = some o → FieldRead s (PropertyKey.ofString name) o field) :
     ValueHasType W field (if mode.optional then Ty.join ty .undefined else ty) := by
   obtain ⟨loc, d, rfl, hw, hview⟩ := hv
-  obtain ⟨o, ho, hok⟩ := hs.1 loc d hw
+  obtain ⟨o, ho, hok⟩ := hs.objs loc d hw
   have hread := hr loc o rfl ho
   cases d with
   | array _ | tuple _ => simp [ObjTy.view, sub] at hview
