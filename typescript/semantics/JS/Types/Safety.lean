@@ -3,6 +3,8 @@ import JS.Types.Safety.MathLib
 import JS.Types.Safety.Bindings
 import JS.Types.Safety.Assign
 import JS.Types.Safety.Closure
+import JS.Types.Safety.Call
+import JS.Types.Safety.Body
 import JS.Types.Safety.Stmt
 import JS.Types.Safety.Decls
 import JS.Types.Safety.Scope

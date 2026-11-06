@@ -129,7 +129,7 @@ theorem run_callFunction_closure {s : State} {l : Loc} {o : Obj} {c : Closure} {
     (hnodup : (names ++ (lexicalNames body).map Prod.fst).Nodup)
     (harg : "arguments" ∉ names ++ (lexicalNames body).map Prod.fst) (k : Nat) :
     (∃ s', run (callFunction k (.object l) thisV args) s = (.error .outOfFuel, s')) ∨
-    ∃ j, run (callFunction k (.object l) thisV args) s =
+    ∃ j, j + 2 ≤ k ∧ run (callFunction k (.object l) thisV args) s =
       run (evalStmts j s.envs.size body >>= bodyResult) (callState s c l thisV names args (lexicalNames body)) := by
   have hargs : names.contains "arguments" = false := by
     simp only [List.mem_append, not_or] at harg; simpa using harg.1
@@ -190,7 +190,7 @@ theorem run_callFunction_closure {s : State} {l : Loc} {o : Obj} {c : Closure} {
           fun hm => hnd.2.2 _ hm _ (List.mem_map_of_mem hp) rfl⟩)
       dsimp only [s0, R3, R2, R1, A, Logic.callEnv] at e4
       simp only [hs', e4]
-      refine .inr ⟨i + 1, ?_⟩
+      refine .inr ⟨i + 1, by omega, ?_⟩
       simp only [run_pure, callState, hck, Logic.callEnvRec, List.append_nil, Bool.false_eq_true,
         ↓reduceIte]
       generalize run (evalStmts (i + 1) s.envs.size body) _ = r
@@ -235,7 +235,7 @@ theorem run_callFunction_closure {s : State} {l : Loc} {o : Obj} {c : Closure} {
         exact fun hm => hnd.2.2 _ hm _ (List.mem_map_of_mem hp) rfl)
       dsimp only [R3, R2, R0] at e4
       simp only [hs', e4]
-      refine .inr ⟨i + 1, ?_⟩
+      refine .inr ⟨i + 1, by omega, ?_⟩
       simp only [run_pure, callState, hck, arrowCallRec, List.append_nil, List.nil_append, ↓reduceIte]
       generalize run (evalStmts (i + 1) s.envs.size body) _ = r
       rcases r with ⟨r, s'⟩
@@ -486,6 +486,9 @@ theorem fresh_lookup_none {Γ : Ctx} {xs : List String} (h : Γ.fresh xs = true)
   simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, bne_iff_ne, ne_eq] at this
   exact this
 
+theorem fresh_lookup_none_of_mem {Γ : Ctx} {ds : List (String × VarTy)}
+    (h : Γ.fresh (ds.map (·.1)) = true) : ds.lookup "arguments" = none := fresh_arguments h
+
 theorem lookup_none_of_not_mem_keys {β : Type} {l : List (String × β)} {x : String}
     (h : x ∉ l.map (·.1)) : l.lookup x = none := by
   apply List.lookup_eq_none_iff.mpr
@@ -694,5 +697,382 @@ theorem FlowOK.call (hs : StoreOK W s)
     exact ⟨v, hv, ValueHasType.mono hw _ ht⟩
 
 end callflow
+
+/-- Entering a call: new objects other than closures and a new record, typed by the record's
+declared types; nothing typed changes. -/
+theorem Step.call_entry {W : StoreTy} {s sa : State} {r : EnvRec} {bs : List (String × Ty)}
+    {sh : List String} {env : EnvLoc} (hs : StoreOK W s) (hg : Grows s sa) (hcl : ClosuresFrom s sa)
+    (hok : StoreOK (W.withEnv s.envs.size bs sh) (sa.pushEnv r)) :
+    Step W s (W.withEnv s.envs.size bs sh) (sa.pushEnv r) env {} [] where
+  ext := hs.withEnv_ext bs sh
+  ok := hok
+  preserves := by
+    have hpa : Preserves W s sa := hg.preserves W
+    have hpb : Preserves W sa (sa.pushEnv r) := Preserves.pushEnv
+    exact hpa.trans (WorldExtends.refl W) (fun _ _ h h' => by rw [h] at h'; cases h') hpb
+  assigns := by
+    intro l bs' x t e e' _ _ he he'
+    have hlt := Logic.lt_of_env? he
+    have : (sa.pushEnv r).env? l = s.env? l := by
+      rw [pushEnv_env?_old (by rw [hg.envs_size]; exact hlt), hg.envs]
+    rw [this, he] at he'
+    cases he'
+    exact .inl rfl
+  newObjs := fun _ _ h h' => by simp only [StoreTy.withEnv] at h; rw [h] at h'; cases h'
+  newEnvs := fun l bs' h h' => by
+    simp only [StoreTy.withEnv] at h
+    split at h
+    · rename_i hl; exact Nat.le_of_eq hl.symm
+    · rw [h] at h'; cases h'
+  closures := fun hf => hcl.fragment hf
+
+theorem paramBindings_valid {s : State} {names : List String} {args : List Value}
+    (hav : ∀ a ∈ args, a.Valid s) :
+    ∀ xb ∈ paramBindings names args, ∀ v, xb.2.value = some v → v.Valid s := by
+  induction names generalizing args with
+  | nil => intro xb hb; simp [paramBindings] at hb
+  | cons x xs ih =>
+    intro xb hb v hv
+    cases args with
+    | nil =>
+      simp only [paramBindings, List.mem_cons] at hb
+      rcases hb with rfl | hb
+      · cases hv; trivial
+      · exact ih hav xb hb v hv
+    | cons a as =>
+      simp only [paramBindings, List.mem_cons] at hb
+      rcases hb with rfl | hb
+      · cases hv; exact hav _ (by simp)
+      · exact ih (fun a' ha' => hav a' (List.mem_cons_of_mem _ ha')) xb hb v hv
+
+theorem Closed.append {σ σ' : List (String × Ty)} (h : Closed σ) (h' : Closed σ') : Closed (σ ++ σ') :=
+  fun p hp => (List.mem_append.mp hp).elim (h p) (h' p)
+
+/-- Calls of closures of the fragment are safe with fuel `k` where their bodies are with less. -/
+theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
+    (ihs : ∀ j < k, StmtSafe FragmentStmt j) : ClosureCallSafe k := by
+  intro W s l F tps recv ps rest res σ thisV args hs hl hfc hd hF hσ hcls ht htv ha hav
+  obtain ⟨o, ho, hok⟩ := hs.objs l _ hd
+  obtain ⟨-, hok⟩ := hok
+  cases hk : o.kind with
+  | closure c =>
+    rw [hk] at hok
+    obtain ⟨f, Γc, F₀, σc, hcode, hkind, hf, hwfc, hwF, hF₀, hσc, hclc, henv, hsh⟩ := hok
+    obtain ⟨f', hcode', hfrag⟩ := hfc l o c ho hk
+    rw [hcode] at hcode'
+    cases hcode'
+    rcases f with ⟨nm, params, restPat, body, fk⟩
+    simp only [Function.inFragment, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+      Option.isNone_iff_eq_none] at hfrag
+    obtain ⟨⟨⟨hfk, hpar⟩, rfl⟩, hbody⟩ := hfrag
+    obtain ⟨names, rfl⟩ := exists_idents hpar
+    cases hf with
+    | mk hlen hrs hk' htps hpn hpm hfp hpw hΓ' hbp hbr hsc hend hia =>
+    rename_i Γ' ps₀ Φp rest₀ Φr Φend res₀ tps₀ recv₀ pdecls
+    subst hΓ'
+    have hr₀ : rest₀ = none := by cases rest₀ <;> simp_all
+    subst hr₀
+    cases hbr
+    rw [Ty.subst_fn] at hF₀
+    rw [← hF₀] at hF
+    simp only [Ty.fn.injEq] at hF
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
+    simp only [listNames_idents, Pattern.restNames, List.append_nil] at hpn
+    have hpnd : names.Nodup := hpn ▸ fresh_nodup (decls := pdecls) hfp
+    have ha' : ArgsHaveTypes W args (ps₀.map (·.subst (σ ++ σc))) none := by
+      simp only [List.map_map, Option.map_none] at ha
+      have : (ps₀.map ((fun x => x.subst σ) ∘ fun x => x.subst (Ty.under σc tps₀))) =
+          ps₀.map (·.subst (σ ++ σc)) :=
+        List.map_congr_left fun p _ => subst_call_inner hσ hclc p
+      rw [this] at ha
+      exact ha
+    obtain ⟨Ψp, rfl, hoth, hcur, hdecl, htys, hbds⟩ :=
+      bindsParams_idents (Γ := Γc.enter pdecls tps₀ (if fk = .arrow then Γc.this else recv₀) res₀
+        (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned)
+        names args ps₀ _ _ (hpn ▸ hbp) hpnd ha'
+    generalize hJ0 : ([] : Jumps) = J0 at hsc
+    cases hsc with
+    | @mk _ Φend' J' _ _ decls hd1 hd2 hfd hdw _ hbs =>
+    have hJ' : J' = [] := by
+      cases J' with
+      | nil => rfl
+      | cons _ _ => simp [Jumps.mapFlows] at hJ0
+    subst hJ'
+    have hdnd : (decls.map (·.1)).Nodup := fresh_nodup hfd
+    have hlexd : lexicalNames body = decls.map fun d => (d.1, d.2.mutable) := by
+      rw [lexicalNames_scopeNames hbody]; exact (map_pair_eq _ _ decls _ hd1 hd2).symm
+    have hlexn : (lexicalNames body).map Prod.fst = decls.map (·.1) := by
+      rw [hlexd, List.map_map]; rfl
+    have hdisj : ∀ x ∈ names, x ∉ decls.map (·.1) := by
+      intro x hx hxd
+      have := (fresh_lookup_none hfd hxd).1
+      rw [enter_lookup] at this
+      have hp : (pdecls.lookup x).isSome = true := lookup_isSome_of_mem (by rw [hpn]; exact hx)
+      rw [or_eq_none_left this] at hp; cases hp
+    have hnodup : (names ++ (lexicalNames body).map Prod.fst).Nodup := by
+      rw [hlexn, List.nodup_append]
+      exact ⟨hpnd, hdnd, fun a ha b hb hab => hdisj a ha (hab ▸ hb)⟩
+    have harg : "arguments" ∉ names ++ (lexicalNames body).map Prod.fst := by
+      rw [hlexn, List.mem_append, not_or]
+      exact ⟨fun h => (fresh_lookup_none (hpn ▸ hfp) h).2 rfl,
+        fun h => (fresh_lookup_none hfd h).2 rfl⟩
+    have hck : c.kind = .normal ∨ c.kind = .arrow := by
+      rw [hkind]; rcases hfk with rfl | rfl <;> simp [closureKindOf, Function.kind]
+    rcases run_callFunction_closure (thisV := thisV) (args := args) ho hk hcode hck
+      (varNames_nil hbody) (functionDecls_nil hbody) hnodup harg k with ⟨s', hrun⟩ | ⟨j, hj, hrun⟩
+    · rw [hrun]; trivial
+    rw [hrun]
+    have hcenv : c.env < s.envs.size := by
+      have := (hs.cells.objs l o ho).kind
+      rw [hk] at this
+      exact this.1
+    have hclo : FlowOK W s c.env Γc σc (entryFlow []) := henv
+    have hpv := paramBindings_valid (names := names) hav
+    obtain ⟨sa, A, tb, hstate, hg, hcl, hcells, hA, hthis, hEwf⟩ : ∃ (sa : State)
+        (A : List (String × Binding)) (tb : Option ThisBinding),
+        callState s c l thisV names args (lexicalNames body) = sa.pushEnv (entryRec c A names args decls tb) ∧
+        Grows s sa ∧ ClosuresFrom s sa ∧ Logic.CellsWF sa ∧
+        (∀ x, x ≠ "arguments" → A.lookup x = none) ∧
+        (∃ v, ThisIs (sa.pushEnv (entryRec c A names args decls tb)) s.envs.size v ∧
+          ValueHasType W v ((if fk = .arrow then Γc.this else recv₀).subst (σ ++ σc))) ∧
+        Logic.EnvWF sa s.envs.size (entryRec c A names args decls tb) := by
+      have hlv : l < s.objs.size := Logic.lt_of_obj? ho
+      rcases hfk with rfl | rfl
+      · have hck' : c.kind = .normal := by rw [hkind]; rfl
+        let tb : ThisBinding := { value := some thisV, functionObject := some l, newTarget := .undefined }
+        have hav' := hl.2.2.2.2.2.2.2.2.2.2 s.intrinsics.arrayValues (by simp)
+        have htt := hl.2.2.2.2.2.2.2.2.2.2 s.intrinsics.throwTypeError (by simp)
+        have hop := hl.objectPrototype_lt
+        refine ⟨{ s with objs := s.objs.push (Logic.argumentsObj s.intrinsics args) },
+          [("arguments", ⟨some (.object s.objs.size), false⟩)], some tb, ?_, Grows.push s _,
+          ClosuresFrom.push s _ (fun _ h => by simp [Logic.argumentsObj] at h), ?_, ?_, ?_, ?_⟩
+        · simp only [callState, hck', entryRec, Logic.callEnvRec, hlexd, List.map_map]
+          rfl
+        · refine hs.cells.pushObj ⟨fun p hp => ?_, fun kp hkp => ?_, trivial⟩
+          · simp only [Logic.argumentsObj, Option.some.injEq] at hp; subst hp; lomega
+          · simp only [Logic.argumentsObj, List.mem_append, List.mem_cons, List.mem_map,
+              List.not_mem_nil, or_false] at hkp
+            rcases hkp with (rfl | ⟨⟨v, n⟩, hvn, rfl⟩) | rfl | rfl
+            · trivial
+            · exact Value.Valid.mono (by simp)
+                (hav v (List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp hvn)))
+            · simp only [Property.Valid, Value.Valid, Array.size_push]; lomega
+            · simp only [Property.Valid, Value.Valid, Array.size_push]; constructor <;> lomega
+        · intro x hx
+          have : (x == "arguments") = false := by simpa using hx
+          simp [List.lookup_cons, this]
+        · refine ⟨thisV, .here pushEnv_env?_new rfl rfl, ?_⟩
+          simp only [show (FunctionKind.normal = FunctionKind.arrow) = False from by simp, ite_false]
+          rw [← subst_call_inner hσ hclc recv₀]
+          exact ht
+        · refine ⟨fun o' ho' => ?_, fun xb hxb v hv => ?_, fun b hb => ?_⟩
+          · simp only [entryRec, Option.some.injEq] at ho'; subst ho'; exact hcenv
+          · simp only [entryRec, List.mem_append, List.mem_cons, List.not_mem_nil, or_false,
+              List.mem_map] at hxb
+            rcases hxb with (rfl | hxb) | ⟨d, _, rfl⟩
+            · cases hv; simp [Value.Valid]
+            · exact Value.Valid.mono (by simp) (paramBindings_valid hav xb hxb v hv)
+            · cases hv
+          · simp only [entryRec, Option.some.injEq] at hb
+            subst hb
+            refine ⟨fun v hv => ?_, fun f hf => ?_, trivial⟩
+            · cases hv; exact Value.Valid.mono (by simp) htv
+            · cases hf; simp; lomega
+      · have hck' : c.kind = .arrow := by rw [hkind]; rfl
+        refine ⟨s, [], none, ?_, Grows.refl s, fun _ o _ h hk => ⟨o, h, hk⟩, hs.cells,
+          fun _ _ => rfl, ?_, ?_⟩
+        · simp only [callState, hck', entryRec, arrowCallRec, hlexd, List.map_map, List.nil_append]
+          rfl
+        · obtain ⟨v, hv, htv'⟩ := hclo.this
+          refine ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv), ?_⟩
+          simp only [ite_true]
+          rw [subst_call_outer hσ htps hwfc.2.1]
+          exact htv'
+        · refine ⟨fun o' ho' => ?_, fun xb hxb v hv => ?_, fun b hb => by cases hb⟩
+          · simp only [entryRec, Option.some.injEq] at ho'; subst ho'; exact hcenv
+          · simp only [entryRec, List.nil_append, List.mem_append, List.mem_map] at hxb
+            rcases hxb with hxb | ⟨d, _, rfl⟩
+            · exact paramBindings_valid hav xb hxb v hv
+            · cases hv
+    have hsz : sa.envs.size = s.envs.size := hg.envs_size
+    rw [hstate, ← hsz]
+    rw [← hsz] at hthis hEwf
+    have hsa : StoreOK W sa := hg.storeOK hs hcells
+    have hpnd' : (pdecls.map (·.1)).Nodup := hpn ▸ hpnd
+    have hdsnd : ((decls ++ pdecls).map (·.1)).Nodup := by
+      rw [List.map_append, List.nodup_append]
+      exact ⟨hdnd, hpnd', fun a ha b hb hab => hdisj b (hpn ▸ hb) (hab ▸ ha)⟩
+    have hRv : ∀ x, x ≠ "arguments" → (entryRec c A names args decls tb).vars.lookup x =
+        ((paramBindings names args).lookup x).or ((decls.lookup x).map fun vt => ⟨none, vt.mutable⟩) := by
+      intro x hx
+      simp only [entryRec, List.lookup_append, hA x hx, Option.none_or, lookup_decls_map]
+    have hok₁ : StoreOK (W.withEnv sa.envs.size (entryTy (σ ++ σc) (decls ++ pdecls))
+        (entryShared (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned (decls ++ pdecls)))
+        (sa.pushEnv (entryRec c A names args decls tb)) := by
+      refine StoreOK.pushEnv hsa (by simp only [entryTy, List.map_map]; exact hdsnd) (fun x t hm => ?_) hEwf
+      obtain ⟨⟨y, vt⟩, hm', he⟩ := List.mem_map.mp hm
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      rcases List.mem_append.mp hm' with hd' | hp'
+      · have hyd : y ∈ decls.map (·.1) := List.mem_map_of_mem (f := (·.1)) hd'
+        have harg' := (fresh_lookup_none hfd hyd).2
+        have hyn : y ∉ names := fun h => hdisj y h hyd
+        have hlk : decls.lookup y = some vt := by
+          obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (lookup_isSome_of_mem hyd)
+          rw [hu, nodup_mem_eq_vt hdnd (lookup_mem hu) hd']
+        refine ⟨⟨none, vt.mutable⟩, ?_, fun v hv => by cases hv⟩
+        rw [hRv y harg', paramBindings_lookup_none hyn, Option.none_or, hlk]; rfl
+      · have hyn : y ∈ names := hpn ▸ List.mem_map_of_mem (f := (·.1)) hp'
+        have harg' := (fresh_lookup_none (hpn ▸ hfp) hyn).2
+        obtain ⟨v₀, hv₀⟩ := paramBindings_lookup (args := args) hyn
+        have hlk : pdecls.lookup y = some vt := by
+          obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (lookup_isSome_of_mem (hpn ▸ hyn : y ∈ pdecls.map (·.1)))
+          rw [hu, nodup_mem_eq_vt hpnd' (lookup_mem hu) hp']
+        refine ⟨⟨some v₀, true⟩, by rw [hRv y harg', hv₀]; rfl, fun v hv => ?_⟩
+        exact hdecl y vt _ (by rw [enter_lookup, hlk, Option.some_or]) hv₀ v hv
+    have hstep₀ := Step.call_entry (env := c.env) hs hg hcl (hsz ▸ hok₁)
+    have hwfe : (Γc.enter pdecls tps₀ (if fk = .arrow then Γc.this else recv₀) res₀
+        (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned).WF := by
+      have hsup : ∀ t, Γc.wf t = true → (Γc.enter pdecls tps₀ (if fk = .arrow then Γc.this else recv₀) res₀
+          (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned).wf t = true := by
+        intro t ht
+        simp only [Ctx.wf, Ctx.enter, List.all_eq_true, List.contains_iff_mem, List.mem_append] at ht ⊢
+        exact fun a ha => .inr (ht a ha)
+      refine ⟨fun x vt hx => ?_, ?_, ?_⟩
+      · rw [enter_lookup] at hx
+        cases hp : pdecls.lookup x with
+        | some vt' =>
+          rw [hp, Option.some_or] at hx; cases hx
+          exact List.all_eq_true.mp hpw _ (lookup_mem hp)
+        | none =>
+          rw [hp, Option.none_or] at hx
+          exact hsup _ (hwfc.1 x vt hx)
+      · simp only [Ctx.enter]
+        split
+        · exact hsup _ hwfc.2.1
+        · simp only [Ctx.wf, Ty.freeVars_fn, List.all_eq_true, List.mem_filter, List.mem_append,
+            Bool.not_eq_true', List.contains_iff_mem] at hwF ⊢
+          intro a ha
+          by_cases hat : a ∈ tps₀
+          · exact .inl hat
+          · refine .inr (hwF a ⟨.inl (.inl (.inl ha)), ?_⟩)
+            simpa using hat
+      · rw [enter_lookup, (fresh_lookup_none_of_mem hfp)]
+        exact hwfc.2.2
+    have hclo' : FlowOK W sa c.env Γc σc (entryFlow []) := hg.flowOK hclo
+    have hsh' : ∀ y ∈ (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned,
+        ∀ l bs t, Resolves sa c.env y l → W.envs l = some bs → (y, t) ∈ bs → y ∈ W.shared l := by
+      intro y hy l' bs t hr hw hm
+      exact hsh y (by simp only [Summary.closure, List.mem_append]; exact .inr hy) l' bs t
+        (hg.resolves_back hr) hw hm
+    have hflow := FlowOK.call (Ψ := ((Ψp.declare ((lexicalNames body).map (·.1))).capture
+        (Stmt.summaries (body.filter (· matches .funDecl ..))).inner)) (tb := tb)
+      hsa hclo' hsh' hwfc hσ htps hpn hpm (hpn ▸ hfp) hfd hA hcur
+      (fun p hp => (htys p hp).resolve_left (by simp [entryFlow]))
+      (List.eq_nil_iff_forall_not_mem.mpr fun p hp => by
+        have := hbds p hp
+        simp [entryFlow] at this)
+      rfl rfl hthis
+    have htyped : Typed (W.withEnv sa.envs.size (entryTy (σ ++ σc) (decls ++ pdecls))
+        (entryShared (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned (decls ++ pdecls)))
+        (sa.pushEnv (entryRec c A names args decls tb)) sa.envs.size
+        ((Γc.enter pdecls tps₀ (if fk = .arrow then Γc.this else recv₀) res₀
+          (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned).extend decls) (σ ++ σc)
+        ((Ψp.declare ((lexicalNames body).map (·.1))).capture
+          (Stmt.summaries (body.filter (· matches .funDecl ..))).inner) :=
+      ⟨by simp [Ctx.extend, Ctx.enter, hσ, hσc], hok₁, hl.step (hsz ▸ hstep₀), hflow, hcls.append hclc,
+        (hsz ▸ hstep₀).closures hfc, hwfe.extend hdw (fresh_arguments hfd)⟩
+    have hcov : ((Γc.enter pdecls tps₀ (if fk = .arrow then Γc.this else recv₀) res₀
+        (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned).extend decls).Covers
+        (Stmt.summaries body) := by
+      intro y hy
+      show y ∈ (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned
+      simp only [Function.summary, Summary.append_innerAssigned, List.mem_append]
+      exact .inr hy
+    have hdin : DeclaredIn (sa.pushEnv (entryRec c A names args decls tb)) sa.envs.size (lexNames body) := by
+      refine ⟨_, pushEnv_env?_new, fun x hx => ?_⟩
+      have hxd : x ∈ decls.map (·.1) := by rw [← hlexn]; exact hx
+      rw [hRv x (fresh_lookup_none hfd hxd).2, paramBindings_lookup_none (fun h => hdisj x h hxd),
+        Option.none_or]
+      obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (lookup_isSome_of_mem hxd)
+      simp [hu]
+    have ho := safe_stmts (k := k - 1) (fun i _ => ihe i (by omega)) (fun i _ => ihs i (by omega))
+      (n := j) (by omega) hbody hbs hcov hdin htyped
+    have h0 := hsz ▸ hstep₀
+    have hcex : ∃ e, sa.env? c.env = some e := hclo'.this.elim fun _ hv => hv.1.exists_env
+    have mk : ∀ {W₃ s₃}, Step (W.withEnv sa.envs.size (entryTy (σ ++ σc) (decls ++ pdecls))
+        (entryShared (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned (decls ++ pdecls)))
+        (sa.pushEnv (entryRec c A names args decls tb)) W₃ s₃ sa.envs.size (Stmt.summaries body)
+        (lexNames body) → CallStep W s W₃ s₃ := by
+      intro W₃ s₃ hst
+      refine ⟨h0.ext.trans hst.ext, hst.ok,
+        h0.preserves.trans h0.ext (fun l d h h' => (h0.newObjs l d h h').1) hst.preserves, ?_, ?_, ?_,
+        fun hf => hst.closures (h0.closures hf)⟩
+      · intro l bs x t e e' hwl hm hx he he'
+        have hlt : l < sa.envs.size := hsz ▸ Logic.lt_of_env? he
+        have he₂ : (sa.pushEnv (entryRec c A names args decls tb)).env? l = some e := by
+          rw [pushEnv_env?_old hlt, hg.envs]; exact he
+        rcases hst.assigns l bs x t e e' (by rw [(withEnv_old hlt).1]; exact hwl) hm he₂ he' with
+          h | ⟨hxa, hres⟩ | ⟨_, hsh₁⟩ | ⟨_, hl⟩
+        · exact h
+        · exfalso; apply hx
+          cases hres with
+          | here _ _ => exact absurd hlt (Nat.lt_irrefl _)
+          | outer he₃ _ _ ho₃ hr₃ =>
+            rw [pushEnv_env?_new] at he₃
+            cases he₃
+            cases ho₃
+            have hr_s : Resolves s c.env x l :=
+              hg.resolves_back ((Preserves.pushEnv (W := W)).resolves_back hsa hr₃ hcex)
+            refine hsh x ?_ l bs t hr_s hwl hm
+            simp only [Summary.closure, Function.summary, Summary.append_assigned, List.mem_append]
+            exact .inl (.inr hxa)
+        · exact absurd ((withEnv_old hlt).2 ▸ hsh₁) hx
+        · exact absurd hlt (by rw [hl]; exact Nat.lt_irrefl _)
+      · intro l d h h'
+        cases h₁ : (W.withEnv sa.envs.size (entryTy (σ ++ σc) (decls ++ pdecls))
+            (entryShared (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned
+              (decls ++ pdecls))).objs l with
+        | none =>
+          obtain ⟨hge, hk⟩ := hst.newObjs l d h h₁
+          exact ⟨Nat.le_trans hg.objs_size hge, hk⟩
+        | some d₁ =>
+          simp only [StoreTy.withEnv] at h₁
+          rw [h₁] at h'; cases h'
+      · intro l bs h h'
+        cases h₁ : (W.withEnv sa.envs.size (entryTy (σ ++ σc) (decls ++ pdecls))
+            (entryShared (Function.mk nm (names.map .ident) none body fk).summary.innerAssigned
+              (decls ++ pdecls))).envs l with
+        | none =>
+          refine Nat.le_trans ?_ (hst.newEnvs l bs h h₁)
+          simp only [Array.size_push]; omega
+        | some bs₁ =>
+          simp only [StoreTy.withEnv] at h₁
+          split at h₁
+          · rename_i hl; rw [hl, hsz]; exact Nat.le_refl _
+          · rw [h₁] at h'; cases h'
+    rw [subst_call_inner hσ hclc res₀, run_bind]
+    generalize run (evalStmts j sa.envs.size body) _ = r at ho ⊢
+    rcases r with ⟨r, s₃⟩
+    rcases r with e | cmp
+    · cases e with
+      | throw v => obtain ⟨W₃, hst⟩ := ho; exact ⟨W₃, mk hst⟩
+      | outOfFuel => trivial
+      | unsupported => exact ho
+    · obtain ⟨W₃, hst, hR⟩ := ho
+      cases cmp with
+      | ret v =>
+        simp only [bodyResult, run_pure]
+        exact ⟨W₃, mk hst, hR.2, hR.1⟩
+      | normal =>
+        simp only [bodyResult, run_pure]
+        obtain ⟨Φ', hΦ', _⟩ := hR.some_of
+        have hu := hend (by rw [hΦ']; rfl)
+        refine ⟨W₃, mk hst, ?_, trivial⟩
+        exact ValueHasType.of_subtype (s := .undefined) (by simp [ValueHasType])
+          (by have := sub_subst (σ ++ σc) _ _ hu; simpa using this)
+      | brk l => obtain ⟨Ψ, hm, _⟩ := hR; cases hm
+      | cont l => obtain ⟨Ψ, hm, _⟩ := hR; cases hm
+  | _ => rw [hk] at hok; exact hok.elim
 
 end JS.Types
