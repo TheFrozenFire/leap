@@ -1,11 +1,12 @@
-import JS.Types.Safety.ForOf
+import JS.Types.Safety.Switch
 
 /-!
 # Statements of the fragment
 
 Expression statements, `let` and `const` declarations of names in blocks, blocks, `if`, `while`,
-`do`-`while`, `for` with or without declarations, `for`-`of` over arrays, tuples and strings, `try`,
-labels, `break`, `continue`, `return` and `throw`: each is safe with one more fuel than its parts.
+`do`-`while`, `for` with or without declarations, `for`-`of` over arrays, tuples and strings,
+`switch` with literal tests, `try`, labels, `break`, `continue`, `return` and `throw`: each is safe
+with one more fuel than its parts.
 -/
 
 namespace JS.Types
@@ -84,6 +85,9 @@ theorem fragment_stmt_step {j : Nat} (ihe : ∀ i ≤ j, ExprSafe FragmentExpr i
     rcases hk with rfl | rfl <;> simp only [Stmt.inFragment, Bool.and_eq_true] at hfo <;>
     exact safe_forOfStmt ihe ihs hfo.1.1 hfo.1.2 hfo.2
       (.forOf (by simp) hn hmut hfresh hwfd hde hu hle₀ hbp hdb hle₁ hle₂) hc ht
+  | switch hdd hval hlit hscope hdef hcases =>
+    simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
+    exact safe_switchStmt ihe ihs hfo.1 (noDecl_cases hfo.2) (.switch hdd hval hlit hscope hdef hcases) hc ht
   | doWhileLoop hle hdb hdc hle₁ =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
     exact safe_doWhileStmt ihe ihs hfo.2 hfo.1 hle hdb hdc hle₁ hc ht

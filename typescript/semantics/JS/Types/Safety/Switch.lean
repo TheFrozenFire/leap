@@ -377,12 +377,12 @@ theorem safe_caseStmts {k : Nat} (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) {�
 
 /-! ## The statement -/
 
-theorem Out.map {α β : Type} {W : StoreTy} {s : State} {env : EnvLoc} {sm : Summary} {inits : List String}
+theorem Out.map {α β : Type} {W : StoreTy} {s s₀ : State} {env : EnvLoc} {sm : Summary} {inits : List String}
     {R : StoreTy → α → State → Prop} {R' : StoreTy → β → State → Prop} {f : α → β} {x : M α}
-    (h : Out W s env sm inits R (run x s)) (hf : ∀ W' a s', R W' a s' → R' W' (f a) s') :
-    Out W s env sm inits R' (run (f <$> x) s) := by
+    (h : Out W s env sm inits R (run x s₀)) (hf : ∀ W' a s', R W' a s' → R' W' (f a) s') :
+    Out W s env sm inits R' (run (f <$> x) s₀) := by
   rw [Logic.run_map]
-  generalize run x s = o at h ⊢
+  generalize run x s₀ = o at h ⊢
   rcases o with ⟨r, s'⟩
   rcases r with e | a
   · cases e with
@@ -460,5 +460,243 @@ theorem caseSummaries_drop : ∀ (cases : List (Option Expr × List Stmt)) (i : 
   | (t, ss) :: cs, i + 1 => by
     simp only [List.drop_succ_cons, Stmt.caseSummaries]
     exact (caseSummaries_drop cs i).trans (SubSummary.right _ _)
+
+theorem evalLabeled_switch {k : Nat} {env : EnvLoc} {L : List String} {d : Expr}
+    {cases : List (Option Expr × List Stmt)} :
+    evalLabeled (k + 1) env L (.switch d cases) = (do
+      let v ← evalExpr k env d
+      let benv ← allocEnv { outer := some env }
+      instantiateLexical benv (cases.flatMap fun c => c.2)
+      exitBreakable <$> evalSwitch k benv v cases) := by
+  rfl
+
+theorem noDecl_cases : ∀ {cases : List (Option Expr × List Stmt)}, Stmt.casesInFragment cases = true →
+    NoDecl (cases.flatMap (·.2))
+  | [], _ => fun _ h => by cases h
+  | (_, body) :: cases, h => by
+    simp only [Stmt.casesInFragment, Bool.and_eq_true] at h
+    intro st hst
+    rw [List.flatMap_cons, List.mem_append] at hst
+    rcases hst with hst | hst
+    · refine ⟨listInFragment_mem h.1.1.2 st hst, fun k ds he => ?_⟩
+      subst he
+      have := List.all_eq_true.mp h.1.2 _ hst
+      simp at this
+    · exact noDecl_cases h.2 st hst
+
+/-- `switch` statements of the fragment are safe with fuel `k + 1`. -/
+theorem safe_switchStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
+    (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
+    {L : List String} {d : Expr} {cases : List (Option Expr × List Stmt)} {Φ' : Fl} {J : Jumps}
+    {W : StoreTy} {s : State} {env : EnvLoc} (hfd : FragmentExpr d) (hnd : NoDecl (cases.flatMap (·.2)))
+    (hd : HasStmt Γ (some Φ) L (.switch d cases) Φ' J) (hc : Γ.Covers (Stmt.switch d cases).summary)
+    (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Stmt.switch d cases).summary [] (StmtR env Γ σ Φ' J)
+      (run (evalLabeled (k + 1) env L (.switch d cases)) s) := by
+  cases hd with
+  | switch hdd hval hlit hscope _ hcases =>
+  rename_i δ t f Φd Φend J₀ _
+  have hS : (Stmt.switch d cases).summary = d.summary ++ Stmt.caseSummaries cases := by simp only [Stmt.summary]
+  have hdS : SubSummary d.summary (Stmt.switch d cases).summary := hS ▸ SubSummary.left _ _
+  have hcS : SubSummary (Stmt.caseSummaries cases) (Stmt.switch d cases).summary := hS ▸ SubSummary.right _ _
+  have hcd : Γ.Covers d.summary := fun y hy => hc y (hdS.2.2 y hy)
+  have hlexn := lexicalNames_noDecl hnd
+  have hfdn := functionDecls_of_scopeNames hscope
+  have hlitAll : ∀ c ∈ cases, ∀ t, c.1 = some t → (litExprTy t).isSome = true := by
+    intro c hc' t' ht'
+    have := List.all_eq_true.mp hlit c hc'
+    rw [ht'] at this
+    simpa using this
+  rw [evalLabeled_switch, run_bind]
+  have hout := ihe k (Nat.le_refl k) hfd hdd hcd ht
+  generalize hr : run (evalExpr k env d) s = r at hout ⊢
+  rcases r with ⟨res, s₁⟩
+  cases res with
+  | error e =>
+    dsimp only
+    cases e with
+    | throw v' =>
+      obtain ⟨W', hst, hv⟩ := hout
+      exact ⟨W', hst.mono hdS.1 hdS.2.1 (fun _ h => h), hv⟩
+    | outOfFuel => trivial
+    | limit _ => trivial
+    | unsupported => exact hout
+  | ok v =>
+  dsimp only
+  obtain ⟨W₁, hst₁, _, _, hfv⟩ := hout
+  have hdisc := disc_eval ht hdd hr
+  have hs₁ := hst₁.ok
+  have hfΦd : FlowOK W₁ s₁ env Γ σ Φd := by
+    have := hfv.val hs₁
+    rw [hval] at this
+    exact this
+  have henv₁ : ∃ e, s₁.env? env = some e := by
+    obtain ⟨e, he⟩ := ht.env
+    obtain ⟨e', he', _⟩ := hst₁.preserves.envs env e he
+    exact ⟨e', he'⟩
+  -- the record of the clauses
+  let rb : EnvRec := { outer := some env }
+  obtain ⟨e₁, he₁⟩ := henv₁
+  have hwfb : Logic.EnvWF s₁ s₁.envs.size rb :=
+    ⟨fun o ho => by cases ho; exact Logic.lt_of_env? he₁, fun _ h => by simp [rb] at h, fun _ h => by cases h⟩
+  have hokb : StoreOK (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) :=
+    hs₁.pushEnv (by simp) (fun _ _ h => by cases h) hwfb
+  have henb : Step W₁ s₁ (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) env {} [] :=
+    Step.call_entry hs₁ (Grows.refl s₁) (fun l o c ho hk => ⟨o, ho, hk⟩) hokb
+  have enter : ∀ {Ψ : Flow}, FlowOK W₁ s₁ env (Γ.pushJump .switch) σ Ψ →
+      FlowOK (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) s₁.envs.size (Γ.pushJump .switch) σ Ψ := by
+    intro Ψ h
+    have h₂ := FlowOK.pushEnv (r := rb) (bs := []) (sh := []) hs₁ h
+    obtain ⟨tv, htv, htt⟩ := h.this
+    have := FlowOK.enter_rec (env := env) (Φ := Ψ) (Ψ := Ψ) (decls := []) (by simp [Ctx.fresh]) h₂.vars
+      h₂.scope h₂.types h₂.bounds pushEnv_env?_new rfl rfl (fun x _ _ => rfl) (fun x vt h => by cases h)
+      (by simp [StoreTy.withEnv, blockTy]) (by simp [StoreTy.withEnv, blockShared]) rfl rfl
+      ⟨tv, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W₁)).this htv),
+        ValueHasType.mono (hs₁.withEnv_ext [] []) _ htt⟩
+    rwa [Ctx.extend_nil] at this
+  rw [run_bind, Logic.run_allocEnv]
+  dsimp only
+  rw [run_bind, show run (instantiateLexical s₁.envs.size (cases.flatMap fun c => c.2)) (s₁.pushEnv rb) =
+    (.ok (), s₁.pushEnv rb) by simp [instantiateLexical, hlexn, hfdn, run_pure]]
+  dsimp only
+  -- leaving the record of the clauses
+  have exitR : ∀ {W' : StoreTy} {s' : State} {sm sm' : Summary} {inits : List String} {Ψ : Flow},
+      Step (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) W' s' s₁.envs.size sm inits →
+      Step W₁ s₁ W' s' env sm' [] → FlowOK W' s' s₁.envs.size (Γ.pushJump .switch) σ Ψ →
+      FlowOK W' s' env Γ σ Ψ := by
+    intro W' s' sm sm' inits Ψ hin hst h
+    obtain ⟨rn, hrn, ho, hth, _, hmut, _⟩ := hin.preserves.envs _ rb pushEnv_env?_new
+    have hnames : ∀ x, (Γ.lookup x).isSome = true → rn.vars.lookup x = none := by
+      intro x _
+      have := hmut x
+      simp only [rb, List.lookup_nil, Option.map_none] at this
+      cases h' : rn.vars.lookup x with
+      | none => rfl
+      | some _ => rw [h'] at this; cases this
+    have hx := FlowOK.exit (decls := []) hrn ho hth hnames (by simp [Ctx.fresh])
+      (by rw [Ctx.extend_nil]; exact h.popJump) hfΦd hs₁ hst.preserves hst.ext hst.newEnvs
+    exact hx.congr (by simp [Flow.drop, Flow.forget]; exact (List.filter_eq_self.mpr fun _ _ => rfl).symm)
+      (by simp [Flow.drop, Flow.forget]; exact (List.filter_eq_self.mpr fun _ _ => rfl).symm)
+  -- running from a clause the discriminant's value selects
+  have fromClause : ∀ (n i : Nat) (hi : i < cases.length), n ≤ k →
+      (∀ t, (cases[i]'hi).1 = some t → isStrictlyEqual v (litValue t) = true) →
+      Out W₁ s₁ env (Stmt.switch d cases).summary []
+        (fun W' c s' => StmtR env Γ σ (Fl.join Φend (Fl.join (bif cases.any (·.1.isNone) then none
+          else noMatchFlow Γ Φd d (cases.map (·.1))) (J₀.flow isBreak))) (J₀.rest isBreak) W' (exitBreakable c) s')
+        (run (evalStmts n s₁.envs.size ((cases.drop i).flatMap (·.2))) (s₁.pushEnv rb)) := by
+    intro n i hi hn hmt
+    obtain ⟨fall', J', hcs', hJ'⟩ := hcases.drop i
+    have hdrop := List.drop_eq_getElem_cons hi
+    generalize cases[i]'hi = ci at hdrop hmt
+    obtain ⟨test, body⟩ := ci
+    rw [hdrop] at hcs'
+    cases hcs' with
+    | cons hbody hrest =>
+    rename_i Φs J₁ J₂
+    have hentry : EnvMatches W₁ s₁ env (Γ.pushJump .switch) σ
+        (clauseFlow (Γ.pushJump .switch) Φd d test) :=
+      clauseFlow_sound hs₁ (show EnvMatches W₁ s₁ env (Γ.pushJump .switch) σ (some Φd) from hfΦd.pushJump)
+        hdisc hmt
+    obtain ⟨Ψ, hΨ, hfΨ⟩ := (hentry.join_left fall' hs₁).some_of
+    rw [hΨ] at hbody
+    have htb : Typed (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) s₁.envs.size (Γ.pushJump .switch) σ Ψ :=
+      ⟨ht.tvars, hokb, (ht.library.step hst₁).step henb, enter hfΨ, ht.closed,
+        henb.closures (hst₁.closures ht.closures), ht.wf⟩
+    have hsub : ∀ st ∈ (cases.drop i).flatMap (·.2), st ∈ cases.flatMap (·.2) := by
+      intro st hst
+      obtain ⟨c, hc', hst'⟩ := List.mem_flatMap.mp hst
+      exact List.mem_flatMap.mpr ⟨c, List.mem_of_mem_drop hc', hst'⟩
+    have hsum := caseSummaries_drop cases i
+    rw [hdrop] at hsub hsum ⊢
+    simp only [List.flatMap_cons] at hsub hsum ⊢
+    have h := safe_caseStmts (Γ := Γ.pushJump .switch) (Φd := Φd) (d := d) ihs n (by omega) (cases.drop (i + 1))
+      body (fun st hst => hnd st (hsub st hst)) hbody hrest
+      (fun y hy => hc y (hcS.2.2 y (hsum.2.2 y hy))) htb
+    refine (Out.scope hs₁ ⟨e₁, he₁⟩ henb pushEnv_env?_new rfl (Step.refl hokb _ {} []) h).mono
+      (fun x hx => hcS.1 x (hsum.1 x (by simpa using hx))) (fun h => hcS.2.1 (hsum.2.1 (by simpa using h)))
+      (fun _ h => h) (fun W' c s' hst ⟨hin, _, hR⟩ => ?_)
+    have hJ : ∀ j Ψ', (j, Ψ') ∈ J₁ ++ J₂ → (j, Ψ') ∈ J₀ := fun j Ψ' hm => hJ' _ hm
+    cases c with
+    | normal =>
+      obtain ⟨Ψe, he, hfe⟩ := (show EnvMatches W' s' s₁.envs.size (Γ.pushJump .switch) σ Φend from hR).some_of
+      rw [he]
+      exact EnvMatches.join_left _ (show EnvMatches W' s' env Γ σ (some Ψe) from exitR hin hst hfe) hst.ok
+    | brk l =>
+      obtain ⟨Ψb, hm, hfb⟩ := hR
+      cases l with
+      | none =>
+        exact EnvMatches.join_right _ (EnvMatches.join_right _
+          (Jumps.flow_mem (p := isBreak) hst.ok (hJ _ _ hm) rfl (exitR hin hst hfb)) hst.ok) hst.ok
+      | some l => exact ⟨Ψb, List.mem_filter.mpr ⟨hJ _ _ hm, by simp [isBreak]⟩, exitR hin hst hfb⟩
+    | cont l =>
+      obtain ⟨Ψb, hm, hfb⟩ := hR
+      exact ⟨Ψb, List.mem_filter.mpr ⟨hJ _ _ hm, by simp [isBreak]⟩, exitR hin hst hfb⟩
+    | ret r => exact hR
+  have selected : ∀ {p : Option Expr × List Stmt → Bool} {i : Nat}, cases.findIdx? p = some i →
+      ∃ hi : i < cases.length, p (cases[i]'hi) = true := by
+    intro p i h
+    obtain ⟨hi, hfi⟩ := List.findIdx?_eq_some_iff_findIdx_eq.mp h
+    subst hfi
+    exact ⟨hi, List.findIdx_getElem⟩
+  cases k with
+  | zero =>
+    rw [Logic.run_map]
+    simp only [evalSwitch, run_throw]
+    trivial
+  | succ k =>
+  simp only [evalSwitch]
+  refine (Out.of_step ht.store ht.env hst₁ (Out.map (s₀ := s₁.pushEnv rb) (f := exitBreakable)
+    (R := fun W' c s' => StmtR env Γ σ (Fl.join Φend (Fl.join (bif cases.any (·.1.isNone) then none
+      else noMatchFlow Γ Φd d (cases.map (·.1))) (J₀.flow isBreak))) (J₀.rest isBreak) W' (exitBreakable c) s')
+    ?_ (fun W' c s' h => h))).mono
+    (fun x hx => by
+      rw [Summary.append_assigned, List.mem_append] at hx
+      rcases hx with h | h
+      · exact hdS.1 x h
+      · exact h)
+    (fun h => by
+      rw [Summary.append_calls, Bool.or_eq_true] at h
+      rcases h with h | h
+      · exact hdS.2.1 h
+      · exact h) (fun _ h => h) (fun _ _ _ _ h => h)
+  rw [run_bind]
+  rcases run_selectCase (env := s₁.envs.size) (v := v) (s := s₁.pushEnv rb) cases k hlitAll with hsel | hsel
+  rotate_left
+  · rw [hsel]; trivial
+  rw [hsel]
+  dsimp only
+  rcases hm : List.findIdx? (caseMatches v) cases with _ | i
+  · dsimp only
+    split
+    · -- no clause matches and there is no default clause
+      rename_i hdf
+      rw [run_pure]
+      have hany : cases.any (·.1.isNone) = false := by
+        rw [List.any_eq_false]
+        intro c hc'
+        have := List.findIdx?_eq_none_iff.mp hdf c hc'
+        simp [this]
+      have hall : ∀ t, some t ∈ cases.map (·.1) → isStrictlyEqual v (litValue t) = false := by
+        intro t ht'
+        obtain ⟨c, hc', hct⟩ := List.mem_map.mp ht'
+        have := List.findIdx?_eq_none_iff.mp hm c hc'
+        simpa [caseMatches, hct] using this
+      obtain ⟨Ψn, hΨn, hfn⟩ := (noMatchFlow_sound hs₁ hdisc (cases.map (·.1)) Φd hfΦd hall).some_of
+      have hfn' := FlowOK.pushEnv (r := rb) (bs := []) (sh := []) hs₁ hfn
+      refine ⟨_, henb.mono (fun _ h => by cases h) (fun h => by cases h) (fun _ h => h), ?_⟩
+      show EnvMatches _ _ env Γ σ _
+      rw [hany]
+      simp only [Bool.cond_false]
+      rw [hΨn]
+      exact EnvMatches.join_right _ (EnvMatches.join_left _ (show EnvMatches _ _ env Γ σ (some Ψn) from hfn')
+        hokb) hokb
+    · -- the default clause
+      rename_i i hdf
+      obtain ⟨hi, hdef⟩ := selected hdf
+      exact fromClause k i hi (by omega) (fun t ht' => by simp [ht'] at hdef)
+  · -- the first clause whose test matches
+    dsimp only
+    obtain ⟨hi, hmt⟩ := selected hm
+    exact fromClause k i hi (by omega) (fun t ht' => by simpa [caseMatches, ht'] using hmt)
 
 end JS.Types

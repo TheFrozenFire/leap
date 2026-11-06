@@ -300,8 +300,19 @@ theorem varNames_stmt_nil : ∀ {st : Stmt}, st.inFragment = true → varNames.s
     simp only [Stmt.inFragment, Bool.and_eq_true] at h
     simp only [varNames.stmt]
     exact varNames_stmt_nil h.2
+  | .switch _ cases, h => by
+    simp only [Stmt.inFragment, Bool.and_eq_true] at h
+    simp only [varNames.stmt]
+    exact varNames_cases_nil h.2
   | .decl .var _, h | .classDecl _ _, h | .for (some (.decl .var _)) _ _ _, h
-  | .forOf none _ _ _, h | .forOf (some .var) _ _ _, h | .switch _ _, h => by simp [Stmt.inFragment] at h
+  | .forOf none _ _ _, h | .forOf (some .var) _ _ _, h => by simp [Stmt.inFragment] at h
+
+theorem varNames_cases_nil : ∀ {cases : List (Option Expr × List Stmt)}, Stmt.casesInFragment cases = true →
+    varNames.cases cases = []
+  | [], _ => rfl
+  | (_, body) :: cases, h => by
+    simp only [Stmt.casesInFragment, Bool.and_eq_true] at h
+    simp only [varNames.cases, varNames_nil h.1.1.2, varNames_cases_nil h.2, List.append_nil]
 
 theorem varNames_nil : ∀ {body : List Stmt}, Stmt.listInFragment body = true → varNames body = []
   | [], _ => rfl
