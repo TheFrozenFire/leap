@@ -1,4 +1,5 @@
 //! Structure instances `{ x := v, .. }` and `{ s with x := v }` (after Lean's `StructInst.lean`).
+use crate::core::Core;
 use super::Elab;
 use super::app::LVal;
 use crate::expr::{E, Expr, BI};
@@ -12,7 +13,7 @@ struct Field {
     val: Syntax,
 }
 
-impl Elab {
+impl<C: Core> Elab<C> {
     pub fn elab_struct_inst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         // Sources: `{ s₁, s₂ with ... }`.
         let mut srcs: Vec<Expr> = Vec::new();
@@ -32,7 +33,7 @@ impl Elab {
             if lval.arg(1).nargs() > 0 {
                 return err("unsupported structure instance field path");
             }
-            let n = self.m.st.names.erase_macro_scopes(n);
+            let n = self.m.st().names.erase_macro_scopes(n);
             let rest = f.arg(1);
             let val = if rest.nargs() == 0 {
                 // `{ x }`: the field abbreviation `x := x`.
@@ -69,17 +70,17 @@ impl Elab {
         };
         let ty = self.m.instantiate_mvars(ty);
         let wt = self.m.whnf(ty);
-        let (h, params) = self.m.st.app_args(wt);
-        let E::Const(sname, us) = self.m.st.get(h) else {
-            if matches!(self.m.st.get(h), E::MVar(_)) {
+        let (h, params) = self.m.st().app_args(wt);
+        let E::Const(sname, us) = self.m.st().get(h) else {
+            if matches!(self.m.st().get(h), E::MVar(_)) {
                 self.try_postpone()?;
             }
             return err("invalid structure instance: expected type is not a structure");
         };
-        if !self.m.info.structures.contains_key(&sname) {
+        if !self.m.info().structures.contains_key(&sname) {
             return err("invalid structure instance: not a structure");
         }
-        let us: Vec<Level> = self.m.st.lv.list_get(us).to_vec();
+        let us: Vec<Level> = self.m.st().lv.list_get(us).to_vec();
         let mut values: Vec<(Name, Expr)> = Vec::new();
         let mut holes: Vec<(Name, Name, Expr)> = Vec::new();
         let e = self.build_struct(sname, &us, &params, &fields, &srcs, &mut values, &mut holes)?;
@@ -90,7 +91,7 @@ impl Elab {
 
     /// Whether field `f` belongs to structure `s` or one of its subobject parents.
     fn struct_has_field(&self, s: Name, f: Name) -> bool {
-        let Some(si) = self.m.info.structures.get(&s) else { return false };
+        let Some(si) = self.m.info().structures.get(&s) else { return false };
         if si.field_names.contains(&f) {
             return true;
         }
@@ -108,14 +109,14 @@ impl Elab {
         values: &mut Vec<(Name, Expr)>,
         holes: &mut Vec<(Name, Name, Expr)>,
     ) -> R<Expr> {
-        let si = self.m.info.structures[&sname].clone();
+        let si = self.m.info().structures[&sname].clone();
         let Some((ctor, nparams, _)) = self.m.is_structure_like(sname) else { return err("structure expected") };
-        let c = self.m.st.cnst(ctor, us);
-        let mut e = self.m.st.apps(c, &params[..nparams as usize]);
+        let c = self.m.st().cnst(ctor, us);
+        let mut e = self.m.st().apps(c, &params[..nparams as usize]);
         let mut ct = self.m.infer(e)?;
         for &fname in &si.field_names {
             ct = self.m.whnf(ct);
-            let E::Pi(_, _, d, b) = self.m.st.get(ct) else { return err("structure constructor type") };
+            let E::Pi(_, _, d, b) = self.m.st().get(ct) else { return err("structure constructor type") };
             let d = self.m.consume_type_annotations(d);
             let fi = si.field(fname).cloned();
             let v = if let Some(f) = fields.iter().find(|f| f.name == fname) {
@@ -133,9 +134,9 @@ impl Elab {
                     self.mk_inst_mvar(d)?
                 } else {
                     let dt = self.m.whnf(d);
-                    let (ph, pparams) = self.m.st.app_args(dt);
-                    let E::Const(_, pus) = self.m.st.get(ph) else { return err("parent structure expected") };
-                    let pus: Vec<Level> = self.m.st.lv.list_get(pus).to_vec();
+                    let (ph, pparams) = self.m.st().app_args(dt);
+                    let E::Const(_, pus) = self.m.st().get(ph) else { return err("parent structure expected") };
+                    let pus: Vec<Level> = self.m.st().lv.list_get(pus).to_vec();
                     self.build_struct(parent, &pus, &pparams, fields, srcs, values, holes)?
                 }
             } else if let Some(v) = self.field_from_sources(srcs, fname)? {
@@ -148,8 +149,8 @@ impl Elab {
                 mv
             };
             values.push((fname, v));
-            e = self.m.st.app(e, v);
-            ct = self.m.st.instantiate1(b, v);
+            e = self.m.st().app(e, v);
+            ct = self.m.st().instantiate1(b, v);
         }
         Ok(e)
     }
@@ -157,7 +158,7 @@ impl Elab {
     fn source_struct(&mut self, s: Expr) -> Option<Name> {
         let t = self.m.infer(s).ok()?;
         let t = self.m.whnf(t);
-        self.m.st.head_const(t)
+        self.m.st().head_const(t)
     }
 
     fn field_from_sources(&mut self, srcs: &[Expr], f: Name) -> R<Option<Expr>> {
@@ -199,7 +200,7 @@ impl Elab {
                 return Ok(());
             }
             if !progress {
-                let names: Vec<String> = rest.iter().map(|(_, f, _)| self.m.st.names.display(*f)).collect();
+                let names: Vec<String> = rest.iter().map(|(_, f, _)| self.m.st().names.display(*f)).collect();
                 return err(format!("fields missing: {}", names.join(", ")));
             }
             todo = rest;
@@ -209,12 +210,12 @@ impl Elab {
     fn default_value(&mut self, s: Name, f: Name, values: &[(Name, Expr)]) -> R<Option<Expr>> {
         // The default of the structure or, inherited, of an ancestor.
         let mut order = vec![s];
-        if let Some(si) = self.m.info.structures.get(&s) {
+        if let Some(si) = self.m.info().structures.get(&s) {
             order.extend(si.resolution_order.iter().skip(1).copied());
         }
         let mut found = None;
         for sn in order {
-            let Some(si) = self.m.info.structures.get(&sn) else { continue };
+            let Some(si) = self.m.info().structures.get(&sn) else { continue };
             if let Some(fi) = si.field(f) {
                 if let Some(d) = fi.default.or(fi.inherited_default)
                     && self.m.find(d).is_some()
@@ -226,10 +227,10 @@ impl Elab {
         }
         let Some(dfn) = found else { return Ok(None) };
         let c = self.mk_const(dfn, &[])?;
-        let E::Const(_, us) = self.m.st.get(c) else { unreachable!() };
+        let E::Const(_, us) = self.m.st().get(c) else { unreachable!() };
         let Some(mut v) = self.m.instantiate_value(dfn, us) else { return Ok(None) };
         loop {
-            match self.m.st.get(v) {
+            match self.m.st().get(v) {
                 E::Lam(x, bi, d, b) => {
                     let arg = if bi.is_explicit() {
                         match values.iter().rev().find(|(n, _)| *n == x) {
@@ -245,7 +246,7 @@ impl Elab {
                     } else {
                         self.m.new_mvar(d, MKind::Natural)
                     };
-                    v = self.m.st.instantiate1(b, arg);
+                    v = self.m.st().instantiate1(b, arg);
                 }
                 _ => return Ok(Some(v)),
             }

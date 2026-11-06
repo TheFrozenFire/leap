@@ -1,0 +1,358 @@
+//! The interface between the elaborator and a core: what the elaborator asks of `MetaM`.
+//!
+//! Terms cross the interface as `Expr` handles into the shared hash-consed store, which also
+//! holds names and levels; the environment and the elaboration data are shared as well. Everything
+//! else is the core's own: the metavariable context, the local contexts, saved states and any
+//! internal representation of terms. A core quotes back to `Expr` only what the elaborator asks
+//! for (results, assignments, declarations).
+use crate::env::{Const, Env, Kind, Store};
+use crate::expr::{BI, Expr};
+use crate::info::Info;
+use crate::known::Known;
+use crate::level::{Level, Levels};
+use crate::meta::defeq::{Cfg, FunInfo};
+use crate::meta::{Ctx, Delayed, FVarDecl, MKind, MVarDecl, Meta, Opts, R, Saved, Snap, Transparency};
+use crate::name::Name;
+use num_bigint::BigUint;
+
+pub trait Core {
+    /// A saved state of the metavariable context, to return to.
+    type Saved: Clone;
+    /// The changes since a saved state, to re-establish them later.
+    type Snap: Clone;
+
+    // Shared data.
+    fn st(&mut self) -> &mut Store;
+    fn st_ref(&self) -> &Store;
+    fn env(&self) -> &Env;
+    fn info(&self) -> &Info;
+    fn info_mut(&mut self) -> &mut Info;
+    fn k(&self) -> &Known;
+    fn n(&mut self, s: &str) -> Name;
+    fn fresh_name(&mut self, base: &str) -> Name;
+    /// A constant visible to the elaborator (not the declaration being elaborated).
+    fn find(&self, n: Name) -> Option<&Const>;
+    fn const_kind(&self, n: Name) -> Option<&Kind>;
+    fn is_hidden(&self, n: Name) -> bool;
+    fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)>;
+
+    // The declaration being elaborated.
+    fn reset(&mut self);
+    fn set_hidden(&mut self, n: Option<Name>);
+    fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]);
+    fn opts_mut(&mut self) -> &mut Opts;
+    fn cfg_mut(&mut self) -> &mut Cfg;
+    /// Fuel for the current declaration; false when it is spent.
+    fn tick(&mut self) -> bool;
+    fn qlog_start(&mut self, index: usize, target: Name);
+    fn qlog_finish(&mut self);
+
+    // Local contexts.
+    fn lctx(&self) -> Ctx;
+    fn set_lctx(&mut self, c: Ctx);
+    fn fdecl(&self, x: u32) -> &FVarDecl;
+    fn fvar_id(&self, e: Expr) -> u32;
+    fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
+    fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
+    fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
+    fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx;
+
+    // Metavariables.
+    fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
+    fn new_type_mvar(&mut self) -> Expr;
+    fn new_lmvar(&mut self) -> Level;
+    fn mdecl(&self, m: u32) -> &MVarDecl;
+    /// The assignment of `m`, if `m` exists and is assigned.
+    fn assignment(&self, m: u32) -> Option<Expr>;
+    fn is_assigned(&self, m: u32) -> bool;
+    fn is_assignable(&self, m: u32) -> bool;
+    fn delayed(&self, m: u32) -> Option<&Delayed>;
+    fn assign(&mut self, m: u32, v: Expr);
+    fn lassignment(&self, m: u32) -> Option<Level>;
+    fn is_lassignable(&self, m: u32) -> bool;
+    fn lassign_set(&mut self, m: u32, l: Level);
+    fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
+    fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
+    fn save(&self) -> Self::Saved;
+    fn restore(&mut self, s: Self::Saved);
+    fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
+    fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
+    fn process_postponed(&mut self, may_postpone: bool) -> bool;
+
+    // Queries.
+    fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
+    fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
+    fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
+    fn whnf(&mut self, e: Expr) -> Expr;
+    fn whnf_r(&mut self, e: Expr) -> Expr;
+    fn whnf_core(&mut self, e: Expr) -> Expr;
+    fn whnf_forall(&mut self, e: Expr) -> Expr;
+    fn unfold_definition(&mut self, e: Expr) -> Option<Expr>;
+    fn infer(&mut self, e: Expr) -> R<Expr>;
+    fn get_level(&mut self, ty: Expr) -> R<Level>;
+    fn is_type(&mut self, e: Expr) -> bool;
+    fn is_type_correct(&mut self, e: Expr) -> bool;
+    fn is_class(&mut self, ty: Expr) -> Option<Name>;
+    fn fun_info(&mut self, f: Expr, nargs: usize) -> FunInfo;
+    fn instantiate_mvars(&mut self, e: Expr) -> Expr;
+    fn instantiate_level(&mut self, l: Level) -> Level;
+    fn normalize_level(&mut self, l: Level) -> Level;
+    fn dec_level(&mut self, l: Level) -> Option<Level>;
+    fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
+    fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
+
+    // Abstraction and telescopes.
+    fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr>;
+    fn mk_forall(&mut self, xs: &[Expr], e: Expr) -> R<Expr>;
+    fn mk_binding(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool) -> R<Expr>;
+    fn elim_mvar_deps(&mut self, xs: &[u32], e: Expr) -> R<Expr>;
+    fn forall_telescope(&mut self, t: Expr) -> (Vec<Expr>, Expr);
+    fn forall_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Expr);
+    fn instantiate_beta_rev(&mut self, e: Expr, args: &[Expr]) -> Expr;
+    fn consume_type_annotations(&mut self, e: Expr) -> Expr;
+    fn kabstract(&mut self, e: Expr, p: Expr) -> R<Expr>;
+    fn mk_nat_big(&mut self, n: BigUint) -> Expr;
+}
+
+/// The reference core: Lean's `MetaM` on terms.
+impl Core for Meta {
+    type Saved = Saved;
+    type Snap = Snap;
+
+    fn st(&mut self) -> &mut Store {
+        &mut self.st
+    }
+    fn st_ref(&self) -> &Store {
+        &self.st
+    }
+    fn env(&self) -> &Env {
+        &self.env
+    }
+    fn info(&self) -> &Info {
+        &self.info
+    }
+    fn info_mut(&mut self) -> &mut Info {
+        &mut self.info
+    }
+    fn k(&self) -> &Known {
+        &self.k
+    }
+    fn n(&mut self, s: &str) -> Name {
+        Meta::n(self, s)
+    }
+    fn fresh_name(&mut self, base: &str) -> Name {
+        Meta::fresh_name(self, base)
+    }
+    fn find(&self, n: Name) -> Option<&Const> {
+        Meta::find(self, n)
+    }
+    fn const_kind(&self, n: Name) -> Option<&Kind> {
+        Meta::const_kind(self, n)
+    }
+    fn is_hidden(&self, n: Name) -> bool {
+        Meta::is_hidden(self, n)
+    }
+    fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)> {
+        Meta::is_structure_like(self, n)
+    }
+
+    fn reset(&mut self) {
+        Meta::reset(self)
+    }
+    fn set_hidden(&mut self, n: Option<Name>) {
+        self.hidden = n;
+    }
+    fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]) {
+        Meta::set_scope(self, active, local, erased)
+    }
+    fn opts_mut(&mut self) -> &mut Opts {
+        &mut self.opts
+    }
+    fn cfg_mut(&mut self) -> &mut Cfg {
+        &mut self.cfg
+    }
+    fn tick(&mut self) -> bool {
+        Meta::tick(self)
+    }
+    fn qlog_start(&mut self, index: usize, target: Name) {
+        Meta::qlog_start(self, index, target)
+    }
+    fn qlog_finish(&mut self) {
+        Meta::qlog_finish(self)
+    }
+
+    fn lctx(&self) -> Ctx {
+        self.lctx
+    }
+    fn set_lctx(&mut self, c: Ctx) {
+        self.lctx = c;
+    }
+    fn fdecl(&self, x: u32) -> &FVarDecl {
+        Meta::fdecl(self, x)
+    }
+    fn fvar_id(&self, e: Expr) -> u32 {
+        Meta::fvar_id(self, e)
+    }
+    fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
+        Meta::push_local(self, name, ty, val, bi, nondep)
+    }
+    fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr {
+        Meta::push_local_raw(self, name, ty, val, bi)
+    }
+    fn ctx_fvars(&self, c: Ctx) -> Vec<u32> {
+        Meta::ctx_fvars(self, c)
+    }
+    fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
+        Meta::ctx_erase(self, c, xs)
+    }
+
+    fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr {
+        Meta::new_mvar(self, ty, kind)
+    }
+    fn new_type_mvar(&mut self) -> Expr {
+        Meta::new_type_mvar(self)
+    }
+    fn new_lmvar(&mut self) -> Level {
+        Meta::new_lmvar(self)
+    }
+    fn mdecl(&self, m: u32) -> &MVarDecl {
+        Meta::mdecl(self, m)
+    }
+    fn assignment(&self, m: u32) -> Option<Expr> {
+        self.massign.get(m as usize).copied().flatten()
+    }
+    fn is_assigned(&self, m: u32) -> bool {
+        Meta::is_assigned(self, m)
+    }
+    fn is_assignable(&self, m: u32) -> bool {
+        Meta::is_assignable(self, m)
+    }
+    fn delayed(&self, m: u32) -> Option<&Delayed> {
+        self.dassign.get(&m)
+    }
+    fn assign(&mut self, m: u32, v: Expr) {
+        Meta::assign(self, m, v)
+    }
+    fn lassignment(&self, m: u32) -> Option<Level> {
+        Meta::lassignment(self, m)
+    }
+    fn is_lassignable(&self, m: u32) -> bool {
+        Meta::is_lassignable(self, m)
+    }
+    fn lassign_set(&mut self, m: u32, l: Level) {
+        Meta::lassign_set(self, m, l)
+    }
+    fn collect_mvars(&mut self, e: Expr) -> Vec<u32> {
+        Meta::collect_mvars(self, e)
+    }
+    fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        Meta::new_depth(self, f)
+    }
+    fn save(&self) -> Saved {
+        Meta::save(self)
+    }
+    fn restore(&mut self, s: Saved) {
+        Meta::restore(self, s)
+    }
+    fn snapshot(&self, base: &Saved) -> Snap {
+        Meta::snapshot(self, base)
+    }
+    fn goto(&mut self, base: &Saved, snap: &Snap) {
+        Meta::goto(self, base, snap)
+    }
+    fn process_postponed(&mut self, may_postpone: bool) -> bool {
+        Meta::process_postponed(self, may_postpone)
+    }
+
+    fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {
+        Meta::with_transparency(self, t, f)
+    }
+    fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
+        Meta::is_def_eq(self, t, s)
+    }
+    fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
+        Meta::full_approx_def_eq(self, t, s)
+    }
+    fn whnf(&mut self, e: Expr) -> Expr {
+        Meta::whnf(self, e)
+    }
+    fn whnf_r(&mut self, e: Expr) -> Expr {
+        Meta::whnf_r(self, e)
+    }
+    fn whnf_core(&mut self, e: Expr) -> Expr {
+        Meta::whnf_core(self, e)
+    }
+    fn whnf_forall(&mut self, e: Expr) -> Expr {
+        Meta::whnf_forall(self, e)
+    }
+    fn unfold_definition(&mut self, e: Expr) -> Option<Expr> {
+        Meta::unfold_definition(self, e)
+    }
+    fn infer(&mut self, e: Expr) -> R<Expr> {
+        Meta::infer(self, e)
+    }
+    fn get_level(&mut self, ty: Expr) -> R<Level> {
+        Meta::get_level(self, ty)
+    }
+    fn is_type(&mut self, e: Expr) -> bool {
+        Meta::is_type(self, e)
+    }
+    fn is_type_correct(&mut self, e: Expr) -> bool {
+        Meta::is_type_correct(self, e)
+    }
+    fn is_class(&mut self, ty: Expr) -> Option<Name> {
+        Meta::is_class(self, ty)
+    }
+    fn fun_info(&mut self, f: Expr, nargs: usize) -> FunInfo {
+        Meta::fun_info(self, f, nargs)
+    }
+    fn instantiate_mvars(&mut self, e: Expr) -> Expr {
+        Meta::instantiate_mvars(self, e)
+    }
+    fn instantiate_level(&mut self, l: Level) -> Level {
+        Meta::instantiate_level(self, l)
+    }
+    fn normalize_level(&mut self, l: Level) -> Level {
+        Meta::normalize_level(self, l)
+    }
+    fn dec_level(&mut self, l: Level) -> Option<Level> {
+        Meta::dec_level(self, l)
+    }
+    fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr> {
+        Meta::instantiate_value(self, n, us)
+    }
+    fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
+        Meta::synth_instance(self, ty)
+    }
+
+    fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr> {
+        Meta::mk_lambda(self, xs, e)
+    }
+    fn mk_forall(&mut self, xs: &[Expr], e: Expr) -> R<Expr> {
+        Meta::mk_forall(self, xs, e)
+    }
+    fn mk_binding(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool) -> R<Expr> {
+        Meta::mk_binding(self, lambda, xs, e, used_only)
+    }
+    fn elim_mvar_deps(&mut self, xs: &[u32], e: Expr) -> R<Expr> {
+        Meta::elim_mvar_deps(self, xs, e)
+    }
+    fn forall_telescope(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
+        Meta::forall_telescope(self, t)
+    }
+    fn forall_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
+        Meta::forall_telescope_reducing(self, t)
+    }
+    fn instantiate_beta_rev(&mut self, e: Expr, args: &[Expr]) -> Expr {
+        Meta::instantiate_beta_rev(self, e, args)
+    }
+    fn consume_type_annotations(&mut self, e: Expr) -> Expr {
+        Meta::consume_type_annotations(self, e)
+    }
+    fn kabstract(&mut self, e: Expr, p: Expr) -> R<Expr> {
+        Meta::kabstract(self, e, p)
+    }
+    fn mk_nat_big(&mut self, n: BigUint) -> Expr {
+        Meta::mk_nat_big(self, n)
+    }
+}

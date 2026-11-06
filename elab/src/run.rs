@@ -1,5 +1,6 @@
 //! The corpus driver: elaborate each declaration of the term-elab corpus and
 //! write the gate's fragments and per-declaration results.
+use crate::core::Core;
 use crate::elab::Elab;
 use crate::elab::decl::DeclKind;
 use crate::export::Writer;
@@ -15,7 +16,7 @@ pub struct Options {
     pub verbose: bool,
 }
 
-pub fn run(e: &mut Elab, corpus: &str, out_dir: &str, opts: &Options) {
+pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options) {
     std::fs::create_dir_all(out_dir).expect("out dir");
     let lines: Vec<String> = std::io::BufReader::new(std::fs::File::open(corpus).expect("corpus")).lines().map(|l| l.unwrap()).collect();
     let mut frag = std::io::BufWriter::new(std::fs::File::create(format!("{out_dir}/fragments.ndjson")).unwrap());
@@ -31,15 +32,15 @@ pub fn run(e: &mut Elab, corpus: &str, out_dir: &str, opts: &Options) {
         }
         n += 1;
         let v: Value = serde_json::from_str(line).unwrap();
-        let target = syntax::name_of_json(&mut e.m.st.names, &v["name"]);
-        let module = crate::info::name(&mut e.m.st.names, &Value::Array(
+        let target = syntax::name_of_json(&mut e.m.st().names, &v["name"]);
+        let module = crate::info::name(&mut e.m.st().names, &Value::Array(
             v["module"].as_str().unwrap().split('.').map(|s| Value::String(s.into())).collect(),
         ));
-        let preamble: Vec<syntax::Syntax> = v["preamble"].as_array().unwrap().iter().map(|p| syntax::of_json(&mut e.m.st.names, p)).collect();
-        let decl = syntax::of_json(&mut e.m.st.names, &v["decl"]);
+        let preamble: Vec<syntax::Syntax> = v["preamble"].as_array().unwrap().iter().map(|p| syntax::of_json(&mut e.m.st().names, p)).collect();
+        let decl = syntax::of_json(&mut e.m.st().names, &v["decl"]);
         e.reset();
         e.module = module;
-        e.m.hidden = Some(target);
+        e.m.set_hidden(Some(target));
         e.m.qlog_start(i, target);
         let i0 = crate::instr::count();
         let r = (|| {
@@ -50,19 +51,19 @@ pub fn run(e: &mut Elab, corpus: &str, out_dir: &str, opts: &Options) {
         let i1 = crate::instr::count();
         let instr = i1 - i0;
         total_instr += instr;
-        let tname = e.m.st.names.display(target);
+        let tname = e.m.st().names.display(target);
         let header = |err: Option<String>| json!({"leapGate": {"index": i, "target": v["name"], "error": err}}).to_string();
         match r {
             Ok(d) => {
                 ok += 1;
-                let gate = e.m.st.names.of("leap.gate");
-                let me = e.m.st.names.str(gate, &format!("d{i}"));
-                let ty_name = e.m.st.names.str(me, "ty");
-                let val_name = e.m.st.names.str(me, "val");
-                let us: Vec<_> = d.lparams.iter().map(|&p| e.m.st.lv.param(p)).collect();
-                let x = e.m.st.cnst(target, &us);
+                let gate = e.m.st().names.of("leap.gate");
+                let me = e.m.st().names.str(gate, &format!("d{i}"));
+                let ty_name = e.m.st().names.str(me, "ty");
+                let val_name = e.m.st().names.str(me, "val");
+                let us: Vec<_> = d.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
+                let x = e.m.st().cnst(target, &us);
                 let check = if d.kind != DeclKind::Theorem { Some(val_check(e, d.ty, x, d.value)) } else { None };
-                let mut w = Writer::new(&e.m, (1u64 << 40) + ((i as u64) << 28));
+                let mut w = Writer::new(e.m.st_ref(), (1u64 << 40) + ((i as u64) << 28));
                 w.line(&header(None));
                 w.line(r#"{"leapPart":"decl"}"#);
                 if d.kind == DeclKind::Theorem {
@@ -108,8 +109,8 @@ pub fn run(e: &mut Elab, corpus: &str, out_dir: &str, opts: &Options) {
 }
 
 /// The type and value of `∀ P : T → Prop, P x → P v := fun P h => h`.
-fn val_check(e: &mut Elab, t: Expr, x: Expr, v: Expr) -> (Expr, Expr) {
-    let st = &mut e.m.st;
+fn val_check<C: Core>(e: &mut Elab<C>, t: Expr, x: Expr, v: Expr) -> (Expr, Expr) {
+    let st = &mut e.m.st();
     let prop = st.prop();
     let pn = st.names.of("P");
     let hn = st.names.of("h");

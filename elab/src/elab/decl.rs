@@ -1,4 +1,5 @@
 //! Scope commands and declarations (Lean's `Command.lean`, `MutualDef.lean`).
+use crate::core::Core;
 use super::{Elab, OpenDecl, Postpone, Scope};
 use crate::expr::{E, Expr, BI};
 use crate::info::Red;
@@ -30,7 +31,7 @@ pub struct Elaborated {
     pub kind: DeclKind,
 }
 
-impl Elab {
+impl<C: Core> Elab<C> {
     /// Interpret the preamble's scope commands.
     pub fn process_preamble(&mut self, cmds: &[Syntax]) -> R<Vec<Var>> {
         self.scope = Scope::default();
@@ -39,8 +40,8 @@ impl Elab {
             let k = c.kind();
             if k == self.k.namespace {
                 let id = c.arg(1).ident_name().unwrap_or(Name::ANON);
-                for p in self.m.st.names.parts(id) {
-                    self.scope.ns = self.m.st.names.mk(self.scope.ns, p);
+                for p in self.m.st().names.parts(id) {
+                    self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                     let ns = self.scope.ns;
                     self.scope.active.push(ns);
                 }
@@ -83,11 +84,11 @@ impl Elab {
             } else if k == self.k.attribute {
                 self.process_attribute(c)?;
             } else if k == self.k.set_option {
-                let name = c.arg(1).ident_name().map(|n| self.m.st.names.display(n)).unwrap_or_default();
+                let name = c.arg(1).ident_name().map(|n| self.m.st().names.display(n)).unwrap_or_default();
                 let on = self.text(&c.arg(2)).trim() == "true";
                 match name.as_str() {
-                    "backward.isDefEq.respectTransparency" => self.m.opts.respect_transparency = on,
-                    "backward.isDefEq.respectTransparency.types" => self.m.opts.respect_transparency_types = on,
+                    "backward.isDefEq.respectTransparency" => self.m.opts_mut().respect_transparency = on,
+                    "backward.isDefEq.respectTransparency.types" => self.m.opts_mut().respect_transparency_types = on,
                     _ => {}
                 }
             }
@@ -117,7 +118,7 @@ impl Elab {
             let ns = self.resolve_namespace(n)[0];
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
-                    let full = self.m.st.names.append(ns, x);
+                    let full = self.m.st().names.append(ns, x);
                     self.scope.opens.push(OpenDecl::Explicit(x, full));
                 }
             }
@@ -134,7 +135,7 @@ impl Elab {
                 if item.kind() == self.k.open_renaming_item {
                     let from = item.arg(0).ident_name().unwrap_or(Name::ANON);
                     let to = item.arg(2).ident_name().unwrap_or(Name::ANON);
-                    let full = self.m.st.names.append(ns, from);
+                    let full = self.m.st().names.append(ns, from);
                     self.scope.opens.push(OpenDecl::Explicit(to, full));
                 }
             }
@@ -146,7 +147,7 @@ impl Elab {
         let targets: Vec<Name> = c.arg(4).args().iter().filter_map(|i| i.ident_name()).collect();
         for a in c.arg(2).args() {
             if a.kind() == self.k.erase_attr {
-                let what = a.text(&self.m.st.names);
+                let what = a.text(&self.m.st().names);
                 if what.contains("instance") {
                     for &t in &targets {
                         let rs = self.resolve_global(t);
@@ -162,7 +163,7 @@ impl Elab {
             }
             let local = a.arg(0).has_atom("local") || a.arg(0).has_atom("scoped");
             let attr = a.arg(1);
-            let name = attr.head_token(&self.m.st.names);
+            let name = attr.head_token(&self.m.st().names);
             let red = match name.as_str() {
                 "instance" => {
                     if local {
@@ -232,9 +233,9 @@ impl Elab {
     fn apply_scope_attrs(&mut self) -> Vec<(Name, Red)> {
         let mut undo = Vec::new();
         for &(n, r) in &self.scope.local_red.clone() {
-            let old = self.m.info.red(n);
+            let old = self.m.info().red(n);
             undo.push((n, old));
-            self.m.info.red.insert(n, r);
+            self.m.info_mut().red.insert(n, r);
         }
         undo
     }
@@ -265,13 +266,13 @@ impl Elab {
         let mut decl_univs: Vec<Name> = Vec::new();
         if !decl_id.is_missing() {
             let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
-            let id = self.m.st.names.erase_macro_scopes(id);
-            let root = self.m.k.root_prefix;
+            let id = self.m.st().names.erase_macro_scopes(id);
+            let root = self.m.k().root_prefix;
             let is_private = stx.arg(0).has_atom("private");
-            if !self.m.st.names.prefix(id).is_anon() && self.m.st.names.root(id) != root && !is_private {
-                let pre = self.m.st.names.prefix(id);
-                for p in self.m.st.names.parts(pre) {
-                    self.scope.ns = self.m.st.names.mk(self.scope.ns, p);
+            if !self.m.st().names.prefix(id).is_anon() && self.m.st().names.root(id) != root && !is_private {
+                let pre = self.m.st().names.prefix(id);
+                for p in self.m.st().names.parts(pre) {
+                    self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                     let ns = self.scope.ns;
                     self.scope.active.push(ns);
                 }
@@ -292,7 +293,7 @@ impl Elab {
         let undo = self.apply_scope_attrs();
         let r = self.elab_decl_core(kind, &sig, &val, vars);
         for (n, r) in undo {
-            self.m.info.red.insert(n, r);
+            self.m.info_mut().red.insert(n, r);
         }
         r
     }
@@ -313,7 +314,7 @@ impl Elab {
             let t = self.elab_type(&stx)?;
             self.synthesize(Postpone::No)?;
             for &x in &var_fvars[..n] {
-                let xt = self.m.fvars[self.m.fvar_id(x) as usize].ty;
+                let xt = self.m.fdecl(self.m.fvar_id(x)).ty;
                 let s = self.m.save();
                 let same = self.m.is_def_eq(t, xt)?;
                 self.m.restore(s);
@@ -343,7 +344,7 @@ impl Elab {
         let is_prop = {
             let t = self.m.infer(header)?;
             let t = self.m.whnf(t);
-            self.m.st.get(t) == E::Sort(Level(0))
+            self.m.st().get(t) == E::Sort(Level(0))
         };
         let thm_like = kind == DeclKind::Theorem || is_prop;
         if thm_like {
@@ -355,10 +356,11 @@ impl Elab {
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         let used_for_thm = if kind == DeclKind::Theorem { Some(self.header_sec_vars(&var_ids, header, vars, &omitted)?) } else { None };
         // Body.
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         if let Some(used) = &used_for_thm {
             let erase: Vec<u32> = var_ids.iter().copied().filter(|x| !used.contains(x)).collect();
-            self.m.lctx = self.m.ctx_erase(self.m.lctx, &erase);
+            let c = self.m.ctx_erase(self.m.lctx(), &erase);
+            self.m.set_lctx(c);
         }
         let body = (|| {
             let ty = self.m.instantiate_mvars(ty);
@@ -366,7 +368,7 @@ impl Elab {
             self.synthesize(Postpone::No)?;
             Ok(self.m.instantiate_mvars(v))
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         let body = body?;
         let header = self.m.instantiate_mvars(header);
         let value = self.m.mk_lambda(&bfvars, body)?;
@@ -382,11 +384,11 @@ impl Elab {
         let fval = self.level_mvar_to_param(fval, false);
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
-        if self.m.st.ex.has_any_mvar(fty) || self.m.st.ex.has_any_mvar(fval) {
-            let which = if self.m.st.ex.has_any_mvar(fty) { "type" } else { "value" };
+        if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_any_mvar(fval) {
+            let which = if self.m.st().ex.has_any_mvar(fty) { "type" } else { "value" };
             return err(format!("don't know how to synthesize placeholder in {which}: {}", self.show(if which == "type" { fty } else { fval })));
         }
-        if self.m.st.has_fvar(fty) || self.m.st.has_fvar(fval) {
+        if self.m.st().has_fvar(fty) || self.m.st().has_fvar(fval) {
             return err("elaborated term mentions a free variable");
         }
         let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
@@ -407,8 +409,8 @@ impl Elab {
             if self.scope.omits.contains(&vars[i].name) || omitted.contains(&x) {
                 continue;
             }
-            if self.m.fvars[x as usize].bi == BI::Inst && !used.contains(&x) {
-                let t = self.m.fvars[x as usize].ty;
+            if self.m.fdecl(x).bi == BI::Inst && !used.contains(&x) {
+                let t = self.m.fdecl(x).ty;
                 let fs = self.fvars_of(t);
                 if fs.iter().all(|f| used.contains(f)) {
                     used.push(x);
@@ -431,7 +433,7 @@ impl Elab {
         // Dependencies, from the last variable backwards.
         for &x in var_ids.iter().rev() {
             if used.contains(&x) {
-                let t = self.m.fvars[x as usize].ty;
+                let t = self.m.fdecl(x).ty;
                 for f in self.fvars_of(t) {
                     if !used.contains(&f) {
                         used.push(f);
@@ -446,7 +448,7 @@ impl Elab {
         let mut i = 0;
         while i < used.len() {
             let x = used[i];
-            let t = self.m.fvars[x as usize].ty;
+            let t = self.m.fdecl(x).ty;
             for f in self.fvars_of(t) {
                 if !used.contains(&f) {
                     used.push(f);
@@ -462,10 +464,10 @@ impl Elab {
         let mut seen = rustc_hash::FxHashSet::default();
         let mut todo = vec![e];
         while let Some(e) = todo.pop() {
-            if !self.m.st.has_fvar(e) || !seen.insert(e) {
+            if !self.m.st().has_fvar(e) || !seen.insert(e) {
                 continue;
             }
-            match self.m.st.get(e) {
+            match self.m.st().get(e) {
                 E::FVar(x) => {
                     if !out.contains(&x) {
                         out.push(x)
@@ -499,7 +501,7 @@ impl Elab {
         }
         let mut out: Vec<Name> = user.iter().copied().filter(|u| used.contains(u)).collect();
         let mut rest: Vec<Name> = used.into_iter().filter(|u| !user.contains(u)).collect();
-        let names = &self.m.st.names;
+        let names = &self.m.st().names;
         rest.sort_by(|a, b| {
             if crate::level::name_lt(names, *a, *b) {
                 std::cmp::Ordering::Less
@@ -516,13 +518,13 @@ impl Elab {
         self.collect_lparams(e, out, &mut rustc_hash::FxHashSet::default());
     }
     fn collect_lparams(&self, e: Expr, out: &mut Vec<Name>, seen: &mut rustc_hash::FxHashSet<Expr>) {
-        if !self.m.st.ex.has_lparam(e) || !seen.insert(e) {
+        if !self.m.st_ref().ex.has_lparam(e) || !seen.insert(e) {
             return;
         }
-        match self.m.st.get(e) {
+        match self.m.st_ref().get(e) {
             E::Sort(l) => self.level_params_of(l, out),
             E::Const(_, us) => {
-                for &l in self.m.st.lv.list_get(us) {
+                for &l in self.m.st_ref().lv.list_get(us) {
                     self.level_params_of(l, out);
                 }
             }
@@ -544,7 +546,7 @@ impl Elab {
         }
     }
     fn level_params_of(&self, l: Level, out: &mut Vec<Name>) {
-        match self.m.st.lv.get(l) {
+        match self.m.st_ref().lv.get(l) {
             LNode::Param(n) => {
                 if !out.contains(&n) {
                     out.push(n)

@@ -1,8 +1,9 @@
 //! Function applications, identifiers and field notation (Lean's `Elab/App.lean`).
+use crate::core::Core;
 use super::{Elab, Postpone, SynthKind};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
-use crate::meta::{Ex, MKind, R, Saved, Snap, Transparency as T, err};
+use crate::meta::{Ex, MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use rustc_hash::FxHashMap;
@@ -33,8 +34,8 @@ enum LRes {
 }
 
 /// The elaboration state saved for overloaded alternatives.
-pub struct ElabSaved {
-    meta: Saved,
+pub struct ElabSaved<C: Core> {
+    meta: C::Saved,
     pending: Vec<u32>,
     synth: FxHashMap<u32, SynthKind>,
     level_names: usize,
@@ -58,8 +59,8 @@ struct AppState {
     out_param_support: bool,
 }
 
-impl Elab {
-    pub fn save_elab(&self) -> ElabSaved {
+impl<C: Core> Elab<C> {
+    pub fn save_elab(&self) -> ElabSaved<C> {
         ElabSaved {
             meta: self.m.save(),
             pending: self.pending.clone(),
@@ -68,7 +69,7 @@ impl Elab {
             next_param_idx: self.next_param_idx,
         }
     }
-    pub fn restore_elab(&mut self, s: &ElabSaved) {
+    pub fn restore_elab(&mut self, s: &ElabSaved<C>) {
         self.m.restore(s.meta.clone());
         self.pending = s.pending.clone();
         self.synth = s.synth.clone();
@@ -86,7 +87,7 @@ impl Elab {
         for a in stx.arg(1).args() {
             if a.kind() == self.k.named_argument {
                 let n = a.arg(1).ident_name().unwrap_or(Name::ANON);
-                let n = self.m.st.names.erase_macro_scopes(n);
+                let n = self.m.st().names.erase_macro_scopes(n);
                 named.push(NamedArg { name: n, val: Arg::Stx(a.arg(3)), num_implicit: 0 });
             } else if a.kind() == self.k.ellipsis {
                 ellipsis = true;
@@ -102,7 +103,7 @@ impl Elab {
 
     fn elab_app_aux(&mut self, f: &Syntax, named: Vec<NamedArg>, args: Vec<Arg>, ellipsis: bool, expected: Option<Expr>) -> R<Expr> {
         let base = self.save_elab();
-        let mut results: Vec<(R<Expr>, Option<(Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)> = Vec::new();
+        let mut results: Vec<(R<Expr>, Option<(C::Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)> = Vec::new();
         self.elab_app_fn(f, Vec::new(), &named, &args, expected, false, ellipsis, false, &base, &mut results)?;
         // A postponing alternative postpones the whole application: `observing` does not catch
         // postponement.
@@ -132,7 +133,7 @@ impl Elab {
                 let e = *results[i].0.as_ref().unwrap();
                 let fine = self.synthesize(Postpone::Yes).is_ok() && {
                     let e2 = self.m.instantiate_mvars(e);
-                    !(matches!(self.m.st.get(e2), E::MVar(m) if matches!(self.synth.get(&m), Some(SynthKind::Coe { .. }))))
+                    !(matches!(self.m.st().get(e2), E::MVar(m) if matches!(self.synth.get(&m), Some(SynthKind::Coe { .. }))))
                 };
                 if fine {
                     good.push(i);
@@ -171,7 +172,7 @@ impl Elab {
         err("overloaded, errors")
     }
 
-    fn goto_elab(&mut self, base: &ElabSaved, s: &(Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)) {
+    fn goto_elab(&mut self, base: &ElabSaved<C>, s: &(C::Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)) {
         self.m.goto(&base.meta, &s.0);
         self.pending = s.1.clone();
         self.synth = s.2.clone();
@@ -182,9 +183,9 @@ impl Elab {
     #[allow(clippy::too_many_arguments)]
     fn observe(
         &mut self,
-        base: &ElabSaved,
+        base: &ElabSaved<C>,
         overloaded: bool,
-        results: &mut Vec<(R<Expr>, Option<(Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
+        results: &mut Vec<(R<Expr>, Option<(C::Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
         f: impl FnOnce(&mut Self) -> R<Expr>,
     ) {
         if !overloaded {
@@ -210,8 +211,8 @@ impl Elab {
         explicit: bool,
         ellipsis: bool,
         overloaded: bool,
-        base: &ElabSaved,
-        results: &mut Vec<(R<Expr>, Option<(Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
+        base: &ElabSaved<C>,
+        results: &mut Vec<(R<Expr>, Option<(C::Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
     ) -> R<()> {
         let k = f.kind();
         if k == self.k.choice {
@@ -228,9 +229,9 @@ impl Elab {
                 let i: u32 = field.arg(0).atom_val().unwrap_or("1").parse().unwrap_or(1);
                 lv.push(LVal::Idx(i));
             } else if let Some(n) = field.ident_name() {
-                let n = self.m.st.names.erase_macro_scopes(n);
-                for p in self.m.st.names.parts(n) {
-                    let c = self.m.st.names.mk(Name::ANON, p);
+                let n = self.m.st().names.erase_macro_scopes(n);
+                for p in self.m.st().names.parts(n) {
+                    let c = self.m.st().names.mk(Name::ANON, p);
                     lv.push(LVal::Field(c, Vec::new()));
                 }
             }
@@ -263,7 +264,7 @@ impl Elab {
         }
         if k == self.k.dot_ident {
             let id = f.arg(1).ident_name().unwrap_or(Name::ANON);
-            let id = self.m.st.names.erase_macro_scopes(id);
+            let id = self.m.st().names.erase_macro_scopes(id);
             let lvals2 = lvals.clone();
             let (named2, args2) = (named.to_vec(), args.to_vec());
             self.observe(base, overloaded, results, move |me| {
@@ -307,8 +308,8 @@ impl Elab {
         explicit: bool,
         ellipsis: bool,
         overloaded: bool,
-        base: &ElabSaved,
-        results: &mut Vec<(R<Expr>, Option<(Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
+        base: &ElabSaved<C>,
+        results: &mut Vec<(R<Expr>, Option<(C::Snap, Vec<u32>, FxHashMap<u32, SynthKind>, Vec<Name>, u32)>)>,
     ) -> R<()> {
         let n = id.ident_name().unwrap();
         let cands = match self.resolve_name(n, id.pre(), us) {
@@ -335,22 +336,22 @@ impl Elab {
     fn resolve_dotted(&mut self, id: Name, expected: Option<Expr>) -> R<Expr> {
         self.try_postpone_if_none_or_mvar(expected)?;
         let Some(et) = expected else { return err("invalid dotted identifier: expected type not known") };
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = (|| {
             let mut t = self.m.instantiate_mvars(et);
             loop {
                 t = self.m.whnf_core(t);
                 t = self.m.consume_type_annotations(t);
-                while let E::Pi(x, bi, d, b) = self.m.st.get(t) {
+                while let E::Pi(x, bi, d, b) = self.m.st().get(t) {
                     let h = self.m.push_local_raw(x, d, None, bi);
-                    t = self.m.st.instantiate1(b, h);
+                    t = self.m.st().instantiate1(b, h);
                     t = self.m.whnf_core(t);
                 }
                 let t2 = self.m.instantiate_mvars(t);
-                let head = self.m.st.app_fn(t2);
-                if let E::Const(c, _) = self.m.st.get(head) {
+                let head = self.m.st().app_fn(t2);
+                if let E::Const(c, _) = self.m.st().get(head) {
                     let c = self.private_to_user(c);
-                    let full = self.m.st.names.append(c, id);
+                    let full = self.m.st().names.append(c, id);
                     let cands: Vec<Name> =
                         self.resolve_global_in(Name::ANON, full).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
                     if let Some(&c) = cands.first() {
@@ -360,28 +361,28 @@ impl Elab {
                         t = u;
                         continue;
                     }
-                    return err(format!("unknown constant {}", self.m.st.names.display(full)));
+                    return err(format!("unknown constant {}", self.m.st().names.display(full)));
                 }
-                if matches!(self.m.st.get(head), E::MVar(_)) {
+                if matches!(self.m.st().get(head), E::MVar(_)) {
                     self.try_postpone()?;
                 }
                 return err("invalid dotted identifier");
             }
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
     pub fn private_to_user(&mut self, c: Name) -> Name {
-        if !self.m.st.names.is_private(c) {
+        if !self.m.st().names.is_private(c) {
             return c;
         }
         // `_private.<module>.0.<name>`: drop everything up to the numeral.
-        let parts = self.m.st.names.parts(c);
+        let parts = self.m.st().names.parts(c);
         let i = parts.iter().position(|p| matches!(p, crate::name::Part::Num(_))).unwrap_or(0);
         let mut n = Name::ANON;
         for p in &parts[i + 1..] {
-            n = self.m.st.names.mk(n, *p);
+            n = self.m.st().names.mk(n, *p);
         }
         n
     }
@@ -411,14 +412,14 @@ impl Elab {
             f = f2;
             match res {
                 LRes::ProjIdx(s, idx) => {
-                    f = self.m.st.mk(E::Proj(s, idx, f));
+                    f = self.m.st().mk(E::Proj(s, idx, f));
                     if last {
                         return self.elab_app_args(f, named, args, expected, explicit, ellipsis, true);
                     }
                 }
                 LRes::ProjFn(base_s, s, field, levels) => {
                     let f3 = self.mk_base_projections(base_s, s, f)?;
-                    let Some(fi) = self.m.info.structures.get(&base_s).and_then(|si| si.field(field)).cloned() else {
+                    let Some(fi) = self.m.info().structures.get(&base_s).and_then(|si| si.field(field)).cloned() else {
                         return err("field not found");
                     };
                     let pf = self.mk_const(fi.proj_fn, &levels)?;
@@ -457,30 +458,30 @@ impl Elab {
         let mut t = ety;
         loop {
             t = self.m.whnf_core(t);
-            let E::Pi(_, bi, d, b) = self.m.st.get(t) else { return Ok((e, t)) };
+            let E::Pi(_, bi, d, b) = self.m.st().get(t) else { return Ok((e, t)) };
             if bi == BI::Implicit || (has_args && bi == BI::StrictImplicit) {
                 let mv = self.m.new_mvar(d, MKind::Natural);
-                e = self.m.st.app(e, mv);
-                t = self.m.st.instantiate1(b, mv);
+                e = self.m.st().app(e, mv);
+                t = self.m.st().instantiate1(b, mv);
             } else if bi == BI::Inst {
                 let mv = self.mk_inst_mvar(d)?;
-                e = self.m.st.app(e, mv);
-                t = self.m.st.instantiate1(b, mv);
+                e = self.m.st().app(e, mv);
+                t = self.m.st().instantiate1(b, mv);
             } else if let Some(dv) = self.opt_param_default(d) {
-                e = self.m.st.app(e, dv);
-                t = self.m.st.instantiate1(b, dv);
+                e = self.m.st().app(e, dv);
+                t = self.m.st().instantiate1(b, dv);
             } else {
                 return Ok((e, t));
             }
         }
     }
     fn opt_param_default(&self, d: Expr) -> Option<Expr> {
-        let (f, args) = self.m.st.app_args(d);
-        if self.m.st.const_name(f) == Some(self.m.k.opt_param) && args.len() == 2 { Some(args[1]) } else { None }
+        let (f, args) = self.m.st_ref().app_args(d);
+        if self.m.st_ref().const_name(f) == Some(self.m.k().opt_param) && args.len() == 2 { Some(args[1]) } else { None }
     }
     fn auto_param(&self, d: Expr) -> bool {
-        let (f, args) = self.m.st.app_args(d);
-        self.m.st.const_name(f) == Some(self.m.k.auto_param) && args.len() == 2
+        let (f, args) = self.m.st_ref().app_args(d);
+        self.m.st_ref().const_name(f) == Some(self.m.k().auto_param) && args.len() == 2
     }
 
     fn resolve_lval(&mut self, e: Expr, lval: &LVal, has_args: bool) -> R<(Expr, LRes)> {
@@ -489,7 +490,7 @@ impl Elab {
         loop {
             self.try_postpone_if_mvar(et)?;
             let et2 = self.m.instantiate_mvars(et);
-            if matches!(self.m.st.get(self.m.st.app_fn(et2)), E::MVar(_)) {
+            if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(et2)), E::MVar(_)) {
                 self.synthesize_with_defaults()?;
             }
             let et2 = self.m.instantiate_mvars(et2);
@@ -513,8 +514,8 @@ impl Elab {
     }
 
     fn resolve_lval_aux(&mut self, e: Expr, et: Expr, lval: &LVal) -> R<LRes> {
-        let head = self.m.st.app_fn(et);
-        match (self.m.st.get(head), lval) {
+        let head = self.m.st().app_fn(et);
+        match (self.m.st().get(head), lval) {
             (E::Const(s, _), LVal::Idx(i)) => {
                 let i = *i;
                 if i == 0 {
@@ -524,14 +525,14 @@ impl Elab {
                 if i - 1 >= nf {
                     return err("invalid projection: index out of range");
                 }
-                if let Some(si) = self.m.info.structures.get(&s) {
+                if let Some(si) = self.m.info().structures.get(&s) {
                     let fname = si.field_names[(i - 1) as usize];
                     return Ok(LRes::ProjFn(s, s, fname, Vec::new()));
                 }
                 Ok(LRes::ProjIdx(s, i - 1))
             }
             (E::Const(s, _), LVal::Field(fname, levels)) => {
-                if self.m.info.structures.contains_key(&s)
+                if self.m.info().structures.contains_key(&s)
                     && let Some(b) = self.find_field(s, *fname)
                 {
                     return Ok(LRes::ProjFn(b, s, *fname, levels.clone()));
@@ -539,11 +540,11 @@ impl Elab {
                 if let Some((b, full)) = self.find_method(s, *fname)? {
                     return Ok(LRes::Const(b, s, full, levels.clone()));
                 }
-                err(format!("invalid field '{}' of {}", self.m.st.names.display(*fname), self.m.st.names.display(s)))
+                err(format!("invalid field '{}' of {}", self.m.st().names.display(*fname), self.m.st().names.display(s)))
             }
             (E::Pi(..), LVal::Field(fname, levels)) => {
                 let fun = self.n("Function");
-                let full = self.m.st.names.append(fun, *fname);
+                let full = self.m.st().names.append(fun, *fname);
                 if self.exists(full) {
                     return Ok(LRes::Const(fun, fun, full, levels.clone()));
                 }
@@ -564,7 +565,7 @@ impl Elab {
 
     /// The structure among `s` and its ancestors (through subobjects) with field `f`.
     fn find_field(&self, s: Name, f: Name) -> Option<Name> {
-        let si = self.m.info.structures.get(&s)?;
+        let si = self.m.info().structures.get(&s)?;
         if si.field_names.contains(&f) {
             return Some(s);
         }
@@ -580,14 +581,14 @@ impl Elab {
 
     fn find_method(&mut self, s: Name, f: Name) -> R<Option<(Name, Name)>> {
         let mut order = vec![s];
-        if let Some(si) = self.m.info.structures.get(&s) {
+        if let Some(si) = self.m.info().structures.get(&s) {
             for &p in si.resolution_order.iter().skip(1) {
                 order.push(p);
             }
         }
         for sn in order {
             let u = self.private_to_user(sn);
-            let full = self.m.st.names.append(u, f);
+            let full = self.m.st().names.append(u, f);
             let cands: Vec<Name> = self.resolve_global_in(Name::ANON, full).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
             match cands.len() {
                 0 => continue,
@@ -603,7 +604,7 @@ impl Elab {
         if base == s {
             return Some(Vec::new());
         }
-        let si = self.m.info.structures.get(&s)?;
+        let si = self.m.info().structures.get(&s)?;
         for p in &si.parents {
             if p.subobject
                 && let Some(mut rest) = self.path_to_base(base, p.struct_name)
@@ -620,29 +621,29 @@ impl Elab {
         for pf in path {
             let t = self.m.infer(e)?;
             let t = self.m.whnf(t);
-            let (h, params) = self.m.st.app_args(t);
-            let E::Const(_, us) = self.m.st.get(h) else { return err("structure expected") };
-            let c = self.m.st.cnst_l(pf, us);
-            let c = self.m.st.apps(c, &params);
-            e = self.m.st.app(c, e);
+            let (h, params) = self.m.st().app_args(t);
+            let E::Const(_, us) = self.m.st().get(h) else { return err("structure expected") };
+            let c = self.m.st().cnst_l(pf, us);
+            let c = self.m.st().apps(c, &params);
+            e = self.m.st().app(c, e);
         }
         Ok(e)
     }
 
     fn type_matches_base(&mut self, t: Expr, base: Name) -> bool {
         self.m.with_transparency(T::Instances, |m| {
-            let fun = m.k.function;
+            let fun = m.k().function;
             if base == fun {
                 let w = m.whnf(t);
-                return matches!(m.st.get(w), E::Pi(..));
+                return matches!(m.st().get(w), E::Pi(..));
             }
             let mut t = m.consume_type_annotations(t);
             for _ in 0..64 {
-                if m.st.head_const(t) == Some(base) {
+                if m.st().head_const(t) == Some(base) {
                     return true;
                 }
                 t = m.whnf_core(t);
-                if m.st.head_const(t) == Some(base) {
+                if m.st().head_const(t) == Some(base) {
                     return true;
                 }
                 match m.unfold_definition(t) {
@@ -676,7 +677,7 @@ impl Elab {
         let mut allow_named = true;
         for _ in 0..8 {
             loop {
-                let E::Pi(x, bi, d, b) = self.m.st.get(ft) else { break };
+                let E::Pi(x, bi, d, b) = self.m.st().get(ft) else { break };
                 let mv = self.m.new_mvar(d, MKind::Natural);
                 if let Some(i) = remaining.iter().position(|&n| n == x) {
                     remaining.remove(i);
@@ -695,14 +696,14 @@ impl Elab {
                     }
                     unusable.push(x);
                 }
-                fcur = self.m.st.app(fcur, mv);
-                ft = self.m.st.instantiate1(b, mv);
+                fcur = self.m.st().app(fcur, mv);
+                ft = self.m.st().instantiate1(b, mv);
             }
             if !(allow_named || arg_idx <= args.len()) {
                 break;
             }
             let w = self.m.whnf(ft);
-            if matches!(self.m.st.get(w), E::Pi(..)) {
+            if matches!(self.m.st().get(w), E::Pi(..)) {
                 ft = w;
                 continue;
             }
@@ -715,7 +716,7 @@ impl Elab {
                 None => break,
             }
         }
-        err(format!("invalid field notation: function does not have a usable parameter of type {}", self.m.st.names.display(base)))
+        err(format!("invalid field notation: function does not have a usable parameter of type {}", self.m.st().names.display(base)))
     }
 
     // Arguments (Lean's `ElabAppArgs`).
@@ -740,8 +741,8 @@ impl Elab {
             return self.elab_as_elim(f, named, args, expected, info);
         }
         let num_implicit = named.iter().map(|n| n.num_implicit).max().unwrap_or(0);
-        let propagate = match self.m.st.head_const(f) {
-            Some(c) => !self.m.info.elab_without_expected_type.contains(&c),
+        let propagate = match self.m.st().head_const(f) {
+            Some(c) => !self.m.info().elab_without_expected_type.contains(&c),
             None => true,
         };
         let mut s = AppState {
@@ -760,36 +761,36 @@ impl Elab {
             num_implicit,
             out_param_support: result_out_param_support && !explicit,
         };
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = self.app_main(&mut s);
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
     fn ftype_is_forall(&mut self, s: &mut AppState) -> R<bool> {
-        if let E::Pi(..) = self.m.st.get(s.ftype) {
+        if let E::Pi(..) = self.m.st().get(s.ftype) {
             return Ok(true);
         }
         let t = self.m.instantiate_beta_rev(s.ftype, &s.fargs);
         let t = self.m.whnf(t);
         s.ftype = t;
-        Ok(matches!(self.m.st.get(s.ftype), E::Pi(..)))
+        Ok(matches!(self.m.st().get(s.ftype), E::Pi(..)))
     }
 
     fn arg_expected_type(&mut self, s: &AppState) -> Expr {
-        let E::Pi(_, _, d, _) = self.m.st.get(s.ftype) else { unreachable!() };
+        let E::Pi(_, _, d, _) = self.m.st().get(s.ftype) else { unreachable!() };
         let d = self.m.instantiate_beta_rev(d, &s.fargs);
         self.m.consume_type_annotations(d)
     }
     fn param_type(&mut self, s: &AppState) -> Expr {
-        let E::Pi(_, _, d, _) = self.m.st.get(s.ftype) else { unreachable!() };
+        let E::Pi(_, _, d, _) = self.m.st().get(s.ftype) else { unreachable!() };
         self.m.instantiate_beta_rev(d, &s.fargs)
     }
 
     fn add_new_arg(&mut self, s: &mut AppState, a: Expr) {
-        s.f = self.m.st.app(s.f, a);
+        s.f = self.m.st().app(s.f, a);
         s.fargs.push(a);
-        let E::Pi(_, _, _, b) = self.m.st.get(s.ftype) else { unreachable!() };
+        let E::Pi(_, _, _, b) = self.m.st().get(s.ftype) else { unreachable!() };
         s.ftype = b;
     }
 
@@ -823,16 +824,16 @@ impl Elab {
         let mut nargs = s.args.len();
         let mut idx = s.fargs.len() as u32;
         let mut ft = t;
-        let finalize = |me: &Self, ft: Expr| if me.m.st.ex.lbr(ft) > 0 { None } else { Some(ft) };
+        let finalize = |me: &Self, ft: Expr| if me.m.st_ref().ex.lbr(ft) > 0 { None } else { Some(ft) };
         loop {
             // `whnfForall`: reduce only to expose a binder.
-            let ft2 = if matches!(self.m.st.get(ft), E::Pi(..)) || self.m.st.ex.lbr(ft) > 0 {
+            let ft2 = if matches!(self.m.st().get(ft), E::Pi(..)) || self.m.st().ex.lbr(ft) > 0 {
                 ft
             } else {
                 let w = self.m.whnf(ft);
-                if matches!(self.m.st.get(w), E::Pi(..)) { w } else { ft }
+                if matches!(self.m.st().get(w), E::Pi(..)) { w } else { ft }
             };
-            let E::Pi(x, bi, d, b) = self.m.st.get(ft2) else {
+            let E::Pi(x, bi, d, b) = self.m.st().get(ft2) else {
                 if nargs > 0 || !named.is_empty() {
                     return Ok(None);
                 }
@@ -863,7 +864,7 @@ impl Elab {
                 ft = b;
                 continue;
             }
-            if self.m.st.ex.lbr(ft2) > 0 {
+            if self.m.st().ex.lbr(ft2) > 0 {
                 return Ok(None);
             }
             if !named.is_empty() {
@@ -882,7 +883,7 @@ impl Elab {
         }
         let Some(et) = s.expected else { return Ok(()) };
         let et = self.m.instantiate_mvars(et);
-        if self.m.st.get(et) == E::Sort(Level(0)) {
+        if self.m.st().get(et) == E::Sort(Level(0)) {
             s.propagate_expected = false;
             return Ok(());
         }
@@ -899,9 +900,9 @@ impl Elab {
         let ms = std::mem::take(&mut s.inst_mvars);
         let mut keep = Vec::new();
         for m in ms {
-            let t = self.m.mvars[m as usize].ty;
+            let t = self.m.mdecl(m).ty;
             let t = self.m.instantiate_mvars(t);
-            if !matches!(self.m.st.get(t), E::MVar(_)) {
+            if !matches!(self.m.st().get(t), E::MVar(_)) {
                 match self.synth_inst_core(m) {
                     Ok(true) => continue,
                     _ => {}
@@ -931,7 +932,7 @@ impl Elab {
         if let Some(om) = s.result_out_param {
             self.synth_app_inst_mvars(s)?;
             let et2 = self.m.instantiate_mvars(et);
-            if !self.m.is_assigned(om) && self.m.st.get(et2) == E::MVar(om) {
+            if !self.m.is_assigned(om) && self.m.st().get(et2) == E::MVar(om) {
                 self.synthesize_with_defaults()?;
             }
             return Ok(e);
@@ -948,12 +949,12 @@ impl Elab {
         if !s.out_param_support || s.result_out_param.is_some() {
             return false;
         }
-        let E::Pi(_, _, _, body) = self.m.st.get(s.ftype) else { return false };
+        let E::Pi(_, _, _, body) = self.m.st().get(s.ftype) else { return false };
         // The rest of the type is `... → #i` where `#i` is this parameter.
         let mut t = body;
         let mut i = 0u32;
         loop {
-            match self.m.st.get(t) {
+            match self.m.st().get(t) {
                 E::Pi(_, _, _, b) => {
                     t = b;
                     i += 1;
@@ -970,15 +971,15 @@ impl Elab {
         // Some later inst-implicit binder `[C ...]` has this parameter as an out-param.
         let mut t = body;
         let mut depth = 0u32;
-        while let E::Pi(_, bi, d, b) = self.m.st.get(t) {
+        while let E::Pi(_, bi, d, b) = self.m.st().get(t) {
             if bi == BI::Inst {
-                let (h, args) = self.m.st.app_args(d);
-                if let E::Const(c, _) = self.m.st.get(h)
-                    && let Some(ci) = self.m.info.classes.get(&c)
+                let (h, args) = self.m.st().app_args(d);
+                if let E::Const(c, _) = self.m.st().get(h)
+                    && let Some(ci) = self.m.info().classes.get(&c)
                 {
                     for &op in &ci.out_params {
                         if let Some(&a) = args.get(op as usize)
-                            && self.m.st.get(a) == E::BVar(depth)
+                            && self.m.st_ref().get(a) == E::BVar(depth)
                         {
                             return true;
                         }
@@ -1017,15 +1018,15 @@ impl Elab {
         if s.named.is_empty() {
             return false;
         }
-        let E::Pi(_, _, _, b) = self.m.st.get(s.ftype) else { return false };
+        let E::Pi(_, _, _, b) = self.m.st().get(s.ftype) else { return false };
         // Some later binder named by a named argument mentions this parameter.
         let mut t = b;
         let mut depth = 0u32;
         let mut names: Vec<Name> = s.named.iter().map(|n| n.name).collect();
-        while let E::Pi(x, _, d, b2) = self.m.st.get(t) {
+        while let E::Pi(x, _, d, b2) = self.m.st().get(t) {
             if let Some(i) = names.iter().position(|&n| n == x) {
                 let d2 = self.m.consume_type_annotations(d);
-                if self.m.st.has_loose_bvar(d2, depth) {
+                if self.m.st().has_loose_bvar(d2, depth) {
                     return true;
                 }
                 names.remove(i);
@@ -1037,13 +1038,13 @@ impl Elab {
     }
 
     fn has_opt_auto_params(&mut self, t: Expr) -> bool {
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let (xs, _) = self.m.forall_telescope_reducing(t);
         let r = xs.iter().any(|&x| {
-            let d = self.m.fvars[self.m.fvar_id(x) as usize].ty;
+            let d = self.m.fdecl(self.m.fvar_id(x)).ty;
             self.opt_param_default(d).is_some() || self.auto_param(d)
         });
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
@@ -1097,9 +1098,9 @@ impl Elab {
                 return err("elaboration: out of fuel");
             }
             if self.ftype_is_forall(s)? {
-                let E::Pi(x, bi, _, _) = self.m.st.get(s.ftype) else { unreachable!() };
+                let E::Pi(x, bi, _, _) = self.m.st().get(s.ftype) else { unreachable!() };
                 if self.trace {
-                    eprintln!("{:w$}app binder {} {:?} args {} named {}", "", self.m.st.names.display(x), bi, s.args.len(), s.named.len(), w = self.depth * 2);
+                    eprintln!("{:w$}app binder {} {:?} args {} named {}", "", self.m.st().names.display(x), bi, s.args.len(), s.named.len(), w = self.depth * 2);
                 }
                 if let Some(i) = s.named.iter().position(|n| n.name == x) {
                     let val = s.named[i].val.clone();
@@ -1166,7 +1167,7 @@ impl Elab {
                         None => {
                             if !s.named.is_empty() {
                                 let n = s.named[0].name;
-                                return err(format!("invalid argument name '{}'", self.m.st.names.display(n)));
+                                return err(format!("invalid argument name '{}'", self.m.st().names.display(n)));
                             }
                             let ft = self.m.infer(s.f)?;
                             let ft = self.m.instantiate_mvars(ft);

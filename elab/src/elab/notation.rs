@@ -1,6 +1,7 @@
 //! Dispatch on syntax kinds, and the builtin notations: literals, sorts,
 //! ascriptions, anonymous constructors, coercion arrows and the `binop%`
 //! family (Lean's `BuiltinNotation.lean` and `Extra.lean`).
+use crate::core::Core;
 use super::app::Arg;
 use super::{Elab, Postpone};
 use crate::expr::{E, Expr};
@@ -29,7 +30,7 @@ struct Analysis {
     unknown: bool,
 }
 
-impl Elab {
+impl<C: Core> Elab<C> {
     pub fn elab_dispatch(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let k = stx.kind();
         let kk = &self.k;
@@ -88,30 +89,30 @@ impl Elab {
         if k == kk.str {
             let s = stx.arg(0).atom_val().unwrap_or("\"\"").to_string();
             let s = unescape(&s);
-            let i = self.m.st.ex.strs.len() as u32;
-            self.m.st.ex.strs.push(s.into());
-            return Ok(self.m.st.mk(E::Str(i)));
+            let i = self.m.st().ex.strs.len() as u32;
+            self.m.st().ex.strs.push(s.into());
+            return Ok(self.m.st().mk(E::Str(i)));
         }
         if k == kk.type_ {
             let l = if stx.arg(1).nargs() > 0 { self.elab_level(&stx.arg(1).arg(0))? } else { Level(0) };
-            let l = self.m.st.lv.succ(l);
-            return Ok(self.m.st.sort(l));
+            let l = self.m.st().lv.succ(l);
+            return Ok(self.m.st().sort(l));
         }
         if k == kk.sort {
             let l = if stx.arg(1).nargs() > 0 { self.elab_level(&stx.arg(1).arg(0))? } else { Level(0) };
-            return Ok(self.m.st.sort(l));
+            return Ok(self.m.st().sort(l));
         }
         if k == kk.prop {
-            return Ok(self.m.st.prop());
+            return Ok(self.m.st().prop());
         }
         if k == kk.type_star {
             let u = self.fresh_level_param();
-            let u = self.m.st.lv.succ(u);
-            return Ok(self.m.st.sort(u));
+            let u = self.m.st().lv.succ(u);
+            return Ok(self.m.st().sort(u));
         }
         if k == kk.sort_star {
             let u = self.fresh_level_param();
-            return Ok(self.m.st.sort(u));
+            return Ok(self.m.st().sort(u));
         }
         if k == kk.type_ascription {
             return self.elab_type_ascription(stx, expected);
@@ -143,8 +144,8 @@ impl Elab {
         if k == kk.let_i || k == kk.have_i {
             let e = self.elab_let(stx, expected, k == self.k.have_i)?;
             // `letI`/`haveI` inline their value.
-            if let E::Let(_, _, v, b, _) = self.m.st.get(e) {
-                return Ok(self.m.st.instantiate1(b, v));
+            if let E::Let(_, _, v, b, _) = self.m.st().get(e) {
+                return Ok(self.m.st().instantiate1(b, v));
             }
             return Ok(e);
         }
@@ -199,8 +200,8 @@ impl Elab {
             // `Category.{v} C` with a fresh `v_i` placed just before the
             // universes of `C` and its type.
             let u = self.m.new_lmvar();
-            let su = self.m.st.lv.succ(u);
-            let sort = self.m.st.sort(su);
+            let su = self.m.st().lv.succ(u);
+            let sort = self.m.st().sort(su);
             let x = self.elab_ensuring(&stx.arg(2), Some(sort))?;
             let x = self.m.instantiate_mvars(x);
             let xt = self.m.infer(x)?;
@@ -211,9 +212,9 @@ impl Elab {
             let at = us.iter().filter_map(|n| self.level_names.iter().position(|m| m == n)).min();
             let v = self.fresh_level_param_named("v", Some(at.unwrap_or(self.level_names.len())));
             let c = self.n("CategoryTheory.Category");
-            let cat = self.m.st.cnst(c, &[v, u]);
+            let cat = self.m.st().cnst(c, &[v, u]);
             let _ = expected;
-            return Ok(self.m.st.app(cat, x));
+            return Ok(self.m.st().app(cat, x));
         }
         if k == kk.eventually_eq || k == kk.eventually_le {
             let f = self.n(if k == kk.eventually_eq { "Filter.EventuallyEq" } else { "Filter.EventuallyLE" });
@@ -252,7 +253,7 @@ impl Elab {
             let e = self.m.instantiate_mvars(e);
             let t = self.m.infer(e)?;
             let t = self.m.whnf(t);
-            if matches!(self.m.st.get(t), E::Pi(..)) {
+            if matches!(self.m.st().get(t), E::Pi(..)) {
                 return Ok(e);
             }
             return match self.coerce_to_function(e)? {
@@ -288,7 +289,7 @@ impl Elab {
         if k == kk.delta_stx {
             return self.elab_delta(stx, expected);
         }
-        err(format!("unsupported syntax {}", self.m.st.names.display(k)))
+        err(format!("unsupported syntax {}", self.m.st().names.display(k)))
     }
 
     /// Mathlib's `fbinop% f x y` (`FBinopElab`), for operands whose types share one "functor" `S _`; coercions
@@ -343,8 +344,8 @@ impl Elab {
     }
     /// `FBinopElab.extractS`: `c a₁ … aₙ x` (trailing instance arguments dropped) as the functor `c a₁ … aₙ` and `x`.
     fn extract_s(&mut self, e: Expr) -> Option<((Name, Vec<Expr>), Expr)> {
-        let (f, mut args) = self.m.st.app_args(e);
-        let c = self.m.st.const_name(f)?;
+        let (f, mut args) = self.m.st().app_args(e);
+        let c = self.m.st().const_name(f)?;
         if args.is_empty() {
             return None;
         }
@@ -365,10 +366,10 @@ impl Elab {
         self.synthesize(Postpone::Partial)?;
         self.synthesize(Postpone::Yes)?;
         let t = self.m.instantiate_mvars(t);
-        let (f, args) = self.m.st.app_args(t);
-        let E::Const(c, us) = self.m.st.get(f) else { return err("cannot delta reduce") };
+        let (f, args) = self.m.st().app_args(t);
+        let E::Const(c, us) = self.m.st().get(f) else { return err("cannot delta reduce") };
         let Some(v) = self.m.instantiate_value(c, us) else { return err("cannot delta reduce") };
-        Ok(self.m.st.beta(v, &args))
+        Ok(self.m.st().beta(v, &args))
     }
 
     /// Mathlib's `↧X`: `FooCat.of _ … X` for the expected type `FooCat …`.
@@ -379,12 +380,12 @@ impl Elab {
         let mut found = None;
         for _ in 0..32 {
             t = self.m.whnf_core(t);
-            if let Some(c) = self.m.st.head_const(t) {
-                let of = self.m.st.names.str(c, "of");
+            if let Some(c) = self.m.st().head_const(t) {
+                let of = self.m.st().names.str(c, "of");
                 if let Some(ci) = self.m.find(of) {
                     let mut ty = ci.ty;
                     let mut num = 0;
-                    while let E::Pi(_, bi, _, b) = self.m.st.get(ty) {
+                    while let E::Pi(_, bi, _, b) = self.m.st().get(ty) {
                         if bi.is_explicit() {
                             num += 1;
                         }
@@ -437,7 +438,7 @@ impl Elab {
             };
             let ty = self.elab_type(&term)?;
             let ty = self.m.instantiate_mvars(ty);
-            let (_, targs) = self.m.st.app_args(ty);
+            let (_, targs) = self.m.st().app_args(ty);
             if targs.len() < 2 {
                 return err("invalid 'calc' step, relation expected");
             }
@@ -493,47 +494,47 @@ impl Elab {
 
     fn rel_univ(&mut self, r: Expr) -> R<Level> {
         let rt = self.m.infer(r)?;
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let (_, s) = self.m.forall_telescope_reducing(rt);
         let s = self.m.whnf(s);
-        self.m.lctx = saved;
-        match self.m.st.get(s) {
+        self.m.set_lctx(saved);
+        match self.m.st().get(s) {
             E::Sort(u) => Ok(u),
             _ => err("unexpected relation type"),
         }
     }
 
     fn mk_calc_trans(&mut self, result: Expr, rty: Expr, step: Expr, sty: Expr) -> R<(Expr, Expr)> {
-        let (rf, rargs) = self.m.st.app_args(rty);
+        let (rf, rargs) = self.m.st().app_args(rty);
         let sty = self.m.instantiate_mvars(sty);
-        let (sf, sargs) = self.m.st.app_args(sty);
+        let (sf, sargs) = self.m.st().app_args(sty);
         let n = rargs.len();
-        let r = self.m.st.apps(rf, &rargs[..n - 2]);
+        let r = self.m.st().apps(rf, &rargs[..n - 2]);
         let (a, b) = (rargs[n - 2], rargs[n - 1]);
         let m = sargs.len();
-        let s = self.m.st.apps(sf, &sargs[..m - 2]);
+        let s = self.m.st().apps(sf, &sargs[..m - 2]);
         let c = sargs[m - 1];
         let u = self.rel_univ(r)?;
         let v = self.rel_univ(s)?;
         let (al, be, ga) = (self.m.infer(a)?, self.m.infer(b)?, self.m.infer(c)?);
         let (u1, u2, u3) = (self.m.get_level(al)?, self.m.get_level(be)?, self.m.get_level(ga)?);
         let w = self.m.new_lmvar();
-        let sw = self.m.st.sort(w);
-        let g2 = self.m.st.pi(Name::ANON, crate::expr::BI::Default, ga, sw);
-        let tt = self.m.st.pi(Name::ANON, crate::expr::BI::Default, al, g2);
+        let sw = self.m.st().sort(w);
+        let g2 = self.m.st().pi(Name::ANON, crate::expr::BI::Default, ga, sw);
+        let tt = self.m.st().pi(Name::ANON, crate::expr::BI::Default, al, g2);
         let t = self.m.new_mvar(tt, MKind::Natural);
         let tn = self.n("Trans");
-        let tc = self.m.st.cnst(tn, &[u, v, w, u1, u2, u3]);
-        let self_ty = self.m.st.apps(tc, &[al, be, ga, r, s, t]);
+        let tc = self.m.st().cnst(tn, &[u, v, w, u1, u2, u3]);
+        let self_ty = self.m.st().apps(tc, &[al, be, ga, r, s, t]);
         let Some(inst) = self.m.synth_instance(self_ty).unwrap_or(None) else {
             return err("invalid 'calc' step, failed to synthesize `Trans` instance");
         };
         let trn = self.n("Trans.trans");
-        let trc = self.m.st.cnst(trn, &[u, v, w, u1, u2, u3]);
-        let res = self.m.st.apps(trc, &[al, be, ga, r, s, t, inst, a, b, c, result, step]);
+        let trc = self.m.st().cnst(trn, &[u, v, w, u1, u2, u3]);
+        let res = self.m.st().apps(trc, &[al, be, ga, r, s, t, inst, a, b, c, result, step]);
         let rt = self.m.infer(res)?;
         let rt = self.m.instantiate_mvars(rt);
-        let rt = self.m.st.head_beta(rt);
+        let rt = self.m.st().head_beta(rt);
         Ok((res, rt))
     }
 
@@ -542,9 +543,9 @@ impl Elab {
         let expected = match expected {
             Some(t) => {
                 let t = self.m.instantiate_mvars(t);
-                if self.m.st.ex.has_any_mvar(t) {
+                if self.m.st().ex.has_any_mvar(t) {
                     self.try_postpone()?;
-                    if self.m.st.ex.has_any_mvar(t) { None } else { Some(t) }
+                    if self.m.st().ex.has_any_mvar(t) { None } else { Some(t) }
                 } else {
                     Some(t)
                 }
@@ -557,23 +558,23 @@ impl Elab {
         let ht = self.m.infer(heq)?;
         let ht = self.m.instantiate_mvars(ht);
         let ht = self.m.whnf_r(ht);
-        let (f, args) = self.m.st.app_args(ht);
-        if self.m.st.const_name(f) != Some(self.m.k.eq) || args.len() != 3 {
+        let (f, args) = self.m.st().app_args(ht);
+        if self.m.st().const_name(f) != Some(self.m.k().eq) || args.len() != 3 {
             return err("invalid `▸` notation, equality expected");
         }
         let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
         match expected {
             Some(et) => {
                 let mut abst = self.m.kabstract(et, rhs)?;
-                if self.m.st.ex.lbr(abst) == 0 {
+                if self.m.st().ex.lbr(abst) == 0 {
                     abst = self.m.kabstract(et, lhs)?;
-                    if self.m.st.ex.lbr(abst) == 0 {
+                    if self.m.st().ex.lbr(abst) == 0 {
                         return err("invalid `▸` notation, the expected type does not mention either side of the equality");
                     }
                     heq = self.mk_eq_symm(heq)?;
                     std::mem::swap(&mut lhs, &mut rhs);
                 }
-                let hexp = self.m.st.instantiate1(abst, lhs);
+                let hexp = self.m.st().instantiate1(abst, lhs);
                 let h = self.elab(&stx.arg(2), Some(hexp))?;
                 let h = self.ensure_has_type(Some(hexp), h)?;
                 let motive = self.mk_subst_motive(alpha, lhs, abst)?;
@@ -586,9 +587,9 @@ impl Elab {
                 let h = self.elab(&stx.arg(2), None)?;
                 let hty = self.m.infer(h)?;
                 let mut abst = self.m.kabstract(hty, lhs)?;
-                if self.m.st.ex.lbr(abst) == 0 {
+                if self.m.st().ex.lbr(abst) == 0 {
                     abst = self.m.kabstract(hty, rhs)?;
-                    if self.m.st.ex.lbr(abst) == 0 {
+                    if self.m.st().ex.lbr(abst) == 0 {
                         return err("invalid `▸` notation, the equality is not mentioned in the type");
                     }
                     heq = self.mk_eq_symm(heq)?;
@@ -606,29 +607,29 @@ impl Elab {
     fn mk_eq_symm(&mut self, h: Expr) -> R<Expr> {
         let t = self.m.infer(h)?;
         let t = self.m.whnf_r(t);
-        let (_, args) = self.m.st.app_args(t);
+        let (_, args) = self.m.st().app_args(t);
         let u = self.m.get_level(args[0])?;
         let c = self.n("Eq.symm");
-        let c = self.m.st.cnst(c, &[u]);
-        Ok(self.m.st.apps(c, &[args[0], args[1], args[2], h]))
+        let c = self.m.st().cnst(c, &[u]);
+        Ok(self.m.st().apps(c, &[args[0], args[1], args[2], h]))
     }
 
     /// `fun (x : α) (h : lhs = x) => t[x]` for `t` with a loose bound variable.
     fn mk_subst_motive(&mut self, alpha: Expr, lhs: Expr, t: Expr) -> R<Expr> {
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = (|| {
             let xn = self.m.fresh_name("x._@._hyg");
             let x = self.m.push_local(xn, alpha, None, crate::expr::BI::Default, false);
             let u = self.m.get_level(alpha)?;
-            let eq = self.m.k.eq;
-            let eq = self.m.st.cnst(eq, &[u]);
-            let eqt = self.m.st.apps(eq, &[alpha, lhs, x]);
+            let eq = self.m.k().eq;
+            let eq = self.m.st().cnst(eq, &[u]);
+            let eqt = self.m.st().apps(eq, &[alpha, lhs, x]);
             let hn = self.m.fresh_name("h._@._hyg");
             let h = self.m.push_local(hn, eqt, None, crate::expr::BI::Default, false);
-            let body = self.m.st.instantiate1(t, x);
+            let body = self.m.st().instantiate1(t, x);
             self.m.mk_lambda(&[x, h], body)
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
@@ -637,8 +638,8 @@ impl Elab {
         let u = self.m.get_level(ht)?;
         let v = self.m.get_level(alpha)?;
         let c = self.n("Eq.rec");
-        let c = self.m.st.cnst(c, &[u, v]);
-        Ok(self.m.st.apps(c, &[alpha, lhs, motive, h, rhs, heq]))
+        let c = self.m.st().cnst(c, &[u, v]);
+        Ok(self.m.st().apps(c, &[alpha, lhs, motive, h, rhs, heq]))
     }
 
     /// Mathlib's `⊆`-like notations: the order relation when the type uses set
@@ -648,15 +649,15 @@ impl Elab {
         let f = self.mk_const(aux, &[])?;
         let e = self.elab_app_args(f, Vec::new(), vec![Arg::Stx(x.clone()), Arg::Stx(y.clone())], expected, false, false, true)?;
         let e = self.m.instantiate_mvars(e);
-        let (h, args) = self.m.st.app_args(e);
-        let E::Const(_, us) = self.m.st.get(h) else { return err("unexpected result of ⊆") };
+        let (h, args) = self.m.st().app_args(e);
+        let E::Const(_, us) = self.m.st().get(h) else { return err("unexpected result of ⊆") };
         if args.len() != 3 {
             return err("unexpected result of ⊆");
         }
         let alpha = args[0];
         let is_mvar = |me: &mut Self| {
             let a = me.m.instantiate_mvars(alpha);
-            matches!(me.m.st.get(me.m.st.app_fn(a)), E::MVar(_))
+            matches!(me.m.st_ref().get(me.m.st_ref().app_fn(a)), E::MVar(_))
         };
         if is_mvar(self) {
             self.try_postpone()?;
@@ -664,15 +665,15 @@ impl Elab {
         }
         let uses = self.n("UsesSetNotationForOrder");
         let uses_c = self.mk_const(uses, &[])?;
-        let uses_ty = self.m.st.app(uses_c, alpha);
+        let uses_ty = self.m.st().app(uses_c, alpha);
         let set_notation = matches!(self.m.synth_instance(uses_ty), Ok(Some(_)));
         let (rel, cls) = if set_notation { (rels[0], rels[1]) } else { (rels[2], rels[3]) };
         let (rel, cls) = (self.n(rel), self.n(cls));
-        let cls_c = self.m.st.cnst_l(cls, us);
-        let ity = self.m.st.app(cls_c, alpha);
+        let cls_c = self.m.st().cnst_l(cls, us);
+        let ity = self.m.st().app(cls_c, alpha);
         let inst = self.mk_inst_mvar(ity)?;
-        let rel_c = self.m.st.cnst_l(rel, us);
-        Ok(self.m.st.apps(rel_c, &[alpha, inst, args[1], args[2]]))
+        let rel_c = self.m.st().cnst_l(rel, us);
+        Ok(self.m.st().apps(rel_c, &[alpha, inst, args[1], args[2]]))
     }
 
     /// `(↑)`: `fun x => ↑x` at the expected function type.
@@ -684,7 +685,7 @@ impl Elab {
         self.try_postpone_if_none_or_mvar(expected)?;
         let Some(et) = expected else { return err("`inferInstanceAs` failed, expected type is not known") };
         let et = self.m.instantiate_mvars(et);
-        if self.m.st.has_mvar(et) {
+        if self.m.st().has_mvar(et) {
             self.try_postpone()?;
             return err("`inferInstanceAs` failed, expected type contains metavariables");
         }
@@ -696,17 +697,17 @@ impl Elab {
         let ty = self.m.instantiate_mvars(ty);
         // `resynthInstImplicitArgs`.
         let ty = self.with_synthesize(|el| {
-            let (f, args) = el.m.st.app_args(ty);
+            let (f, args) = el.m.st().app_args(ty);
             let mut cur = el.m.infer(f)?;
             let mut vals = Vec::with_capacity(args.len());
             for &a in &args {
-                let E::Pi(_, bi, d, b) = el.m.st.get(cur) else { break };
+                let E::Pi(_, bi, d, b) = el.m.st().get(cur) else { break };
                 let v = if bi == crate::expr::BI::Inst { el.mk_inst_mvar(d)? } else { a };
                 vals.push(v);
-                cur = el.m.st.instantiate1(b, v);
+                cur = el.m.st().instantiate1(b, v);
             }
             vals.extend_from_slice(&args[vals.len()..]);
-            Ok(el.m.st.apps(f, &vals))
+            Ok(el.m.st().apps(f, &vals))
         })?;
         let ty = self.m.instantiate_mvars(ty);
         let inst = match self.m.synth_instance(ty) {
@@ -723,21 +724,21 @@ impl Elab {
         self.try_postpone_if_none_or_mvar(expected)?;
         let Some(et) = expected else { return err("(↑): expected type is not known") };
         let et = self.m.instantiate_mvars(et);
-        let E::Pi(x, _, a, b) = self.m.st.get(et) else {
+        let E::Pi(x, _, a, b) = self.m.st().get(et) else {
             self.try_postpone()?;
             return err("(↑) must have a function type");
         };
-        if self.m.st.ex.lbr(b) > 0 {
+        if self.m.st().ex.lbr(b) > 0 {
             self.try_postpone()?;
             return err("(↑) must have a non-dependent function type");
         }
-        if self.m.st.has_mvar(a) {
+        if self.m.st().has_mvar(a) {
             self.try_postpone()?;
         }
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = (|| {
             let h = self.m.push_local(x, a, None, crate::expr::BI::Default, false);
-            if self.m.st.has_mvar(b) {
+            if self.m.st().has_mvar(b) {
                 self.try_postpone()?;
             }
             let c = match self.coerce(h, b) {
@@ -747,13 +748,13 @@ impl Elab {
             };
             self.m.mk_lambda(&[h], c)
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         let f = r?;
         // `etaExpanded?`: `fun x => g x` with `x` not in `g` is `g`.
-        if let E::Lam(_, _, _, body) = self.m.st.get(f)
-            && let E::App(g, a) = self.m.st.get(body)
-            && self.m.st.get(a) == E::BVar(0)
-            && self.m.st.ex.lbr(g) == 0
+        if let E::Lam(_, _, _, body) = self.m.st().get(f)
+            && let E::App(g, a) = self.m.st().get(body)
+            && self.m.st().get(a) == E::BVar(0)
+            && self.m.st().ex.lbr(g) == 0
         {
             return Ok(g);
         }
@@ -765,8 +766,8 @@ impl Elab {
     fn known_finset(&mut self, expected: Option<Expr>) -> Option<bool> {
         let Some(et) = expected else { return Some(false) };
         let et = self.m.instantiate_mvars(et);
-        let h = self.m.st.head_const(et);
-        let nargs = self.m.st.app_nargs(et);
+        let h = self.m.st().head_const(et);
+        let nargs = self.m.st().app_nargs(et);
         let (fs, set) = (self.n("Finset"), self.n("Set"));
         if h == Some(fs) && nargs == 1 {
             Some(true)
@@ -842,7 +843,7 @@ impl Elab {
                         let st = self.m.infer(sv)?;
                         let st = self.m.instantiate_mvars(st);
                         let st = self.m.whnf_r(st);
-                        Ok(self.m.st.is_app_of(st, fs, 1))
+                        Ok(self.m.st().is_app_of(st, fs, 1))
                     });
                     if r.as_ref().is_ok_and(|&b| b) {
                         true
@@ -881,18 +882,18 @@ impl Elab {
     /// `finset% s`: `s` as a `Finset`, converting a `Set` with `Set.toFinset`.
     fn elab_finset(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let u = self.m.new_lmvar();
-        let su = self.m.st.lv.succ(u);
-        let s = self.m.st.sort(su);
+        let su = self.m.st().lv.succ(u);
+        let s = self.m.st().sort(su);
         let ty = self.m.new_mvar(s, MKind::Natural);
         let fs = self.n("Finset");
-        let fs = self.m.st.cnst(fs, &[u]);
-        let fty = self.m.st.app(fs, ty);
+        let fs = self.m.st().cnst(fs, &[u]);
+        let fty = self.m.st().app(fs, ty);
         let x = self.elab(&stx.arg(1), Some(fty))?;
         let xt = self.m.infer(x)?;
         let xt = self.m.instantiate_mvars(xt);
         let xt = self.m.whnf_r(xt);
         let set = self.n("Set");
-        if self.m.st.is_app_of(xt, set, 1) {
+        if self.m.st().is_app_of(xt, set, 1) {
             let tf = self.n("Set.toFinset");
             let f = self.mk_const(tf, &[])?;
             return self.elab_app_args(f, Vec::new(), vec![Arg::Expr(x)], expected, false, false, true);
@@ -914,19 +915,19 @@ impl Elab {
         };
         let lit = self.m.mk_nat_big(v);
         let u = self.m.new_lmvar();
-        let su = self.m.st.sort(u);
+        let su = self.m.st().sort(u);
         let ty = self.m.new_mvar(su, MKind::Synthetic);
         if let Some(et) = expected {
             let _ = self.m.is_def_eq(et, ty);
         }
         let u = self.dec_level_of(ty)?;
-        let ofnat = self.m.k.of_nat_class;
-        let c = self.m.st.cnst(ofnat, &[u]);
-        let ity = self.m.st.apps(c, &[ty, lit]);
+        let ofnat = self.m.k().of_nat_class;
+        let c = self.m.st().cnst(ofnat, &[u]);
+        let ity = self.m.st().apps(c, &[ty, lit]);
         let inst = self.mk_inst_mvar(ity)?;
-        let f = self.m.k.of_nat;
-        let f = self.m.st.cnst(f, &[u]);
-        Ok(self.m.st.apps(f, &[ty, lit, inst]))
+        let f = self.m.k().of_nat;
+        let f = self.m.st().cnst(f, &[u]);
+        Ok(self.m.st().apps(f, &[ty, lit, inst]))
     }
 
     /// `getDecLevel`: the universe `u` with `ty : Sort (u+1)`.
@@ -957,9 +958,9 @@ impl Elab {
         let Some(et) = expected else { return err("invalid constructor ⟨...⟩, expected type must be known") };
         let et = self.m.instantiate_mvars(et);
         let et = self.m.whnf(et);
-        let (h, _) = self.m.st.app_args(et);
-        let E::Const(ind, _) = self.m.st.get(h) else {
-            if matches!(self.m.st.get(h), E::MVar(_)) {
+        let (h, _) = self.m.st().app_args(et);
+        let E::Const(ind, _) = self.m.st().get(h) else {
+            if matches!(self.m.st().get(h), E::MVar(_)) {
                 self.try_postpone()?;
             }
             return err(format!("invalid constructor ⟨...⟩, expected type must be an inductive type {}", self.show(et)));
@@ -984,7 +985,7 @@ impl Elab {
                 Some(crate::env::Kind::Ctor { nparams, .. }) => *nparams,
                 _ => 0,
             };
-            while let E::Pi(_, bi, _, b) = self.m.st.get(t) {
+            while let E::Pi(_, bi, _, b) = self.m.st().get(t) {
                 if i >= np && bi.is_explicit() {
                     n += 1;
                 }
@@ -1067,7 +1068,7 @@ impl Elab {
 
     fn is_unknown(&self, mut e: Expr) -> bool {
         loop {
-            match self.m.st.get(e) {
+            match self.m.st_ref().get(e) {
                 E::MVar(_) => return true,
                 E::App(f, _) => e = f,
                 E::Let(_, _, _, b, _) => e = b,
@@ -1077,13 +1078,13 @@ impl Elab {
     }
 
     fn has_coe(&mut self, from: Expr, to: Expr) -> bool {
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let s = self.m.save();
-        let xn = self.m.st.names.of("x");
+        let xn = self.m.st().names.of("x");
         let x = self.m.push_local_raw(xn, from, None, crate::expr::BI::Default);
         let r = matches!(self.coerce_simple_pub(x, to), Ok(Some(_)));
         self.m.restore(s);
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
     pub fn coerce_simple_pub(&mut self, e: Expr, to: Expr) -> R<Option<Expr>> {
@@ -1130,10 +1131,10 @@ impl Elab {
                     None => a.max = Some(ty),
                     Some(max) => {
                         let s = self.m.save();
-                        let old = self.m.cfg.stuck_ex;
-                        self.m.cfg.stuck_ex = true;
+                        let old = self.m.cfg_mut().stuck_ex;
+                        self.m.cfg_mut().stuck_ex = true;
                         let eq = self.m.new_depth(|m| m.is_def_eq(max, ty)).unwrap_or(false);
-                        self.m.cfg.stuck_ex = old;
+                        self.m.cfg_mut().stuck_ex = old;
                         self.m.restore(s);
                         if !eq {
                             if self.has_coe(ty, max) {
@@ -1176,25 +1177,25 @@ impl Elab {
     }
 
     fn has_heterogeneous_default_instances(&mut self, f: Expr, max: Expr, lhs: bool) -> bool {
-        let Some(fname) = self.m.st.const_name(f) else { return false };
-        let Some(tname) = self.m.st.head_const(max) else { return false };
-        let class = self.m.st.names.prefix(fname);
-        let Some(defs) = self.m.info.default_instances.get(&class).cloned() else { return false };
+        let Some(fname) = self.m.st().const_name(f) else { return false };
+        let Some(tname) = self.m.st().head_const(max) else { return false };
+        let class = self.m.st().names.prefix(fname);
+        let Some(defs) = self.m.info().default_instances.get(&class).cloned() else { return false };
         if defs.len() <= 1 {
             return false;
         }
         for (inst, _) in defs {
-            let Some(ci) = self.m.env.get(inst) else { continue };
+            let Some(ci) = self.m.env().get(inst) else { continue };
             let mut t = ci.ty;
-            while let E::Pi(_, _, _, b) = self.m.st.get(t) {
+            while let E::Pi(_, _, _, b) = self.m.st().get(t) {
                 t = b;
             }
-            let (_, args) = self.m.st.app_args(t);
+            let (_, args) = self.m.st().app_args(t);
             if args.len() == 3 {
-                if lhs && self.m.st.head_const(args[1]) == Some(tname) {
+                if lhs && self.m.st().head_const(args[1]) == Some(tname) {
                     return true;
                 }
-                if !lhs && self.m.st.head_const(args[0]) == Some(tname) {
+                if !lhs && self.m.st().head_const(args[0]) == Some(tname) {
                     return true;
                 }
             }
@@ -1203,15 +1204,15 @@ impl Elab {
     }
 
     fn has_homogeneous_instance(&mut self, f: Expr, max: Expr) -> bool {
-        let Some(fname) = self.m.st.const_name(f) else { return false };
-        let class = self.m.st.names.prefix(fname);
+        let Some(fname) = self.m.st().const_name(f) else { return false };
+        let class = self.m.st().names.prefix(fname);
         let Some(ci) = self.m.find(class) else { return false };
         let n = ci.lparams.len();
         let s = self.m.save();
         let r = (|| {
             let us: Vec<Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
-            let c = self.m.st.cnst(class, &us);
-            let ty = self.m.st.apps(c, &[max, max, max]);
+            let c = self.m.st().cnst(class, &us);
+            let ty = self.m.st().apps(c, &[max, max, max]);
             let cty = self.m.infer(ty).ok()?;
             let _ = cty;
             match self.m.synth_instance(ty) {
@@ -1298,13 +1299,13 @@ impl Elab {
             }
             let mut max = a.max.unwrap();
             if no_prop {
-                let p = self.m.st.prop();
+                let p = self.m.st().prop();
                 let s = self.m.save();
                 let is_prop = self.m.new_depth(|m| m.is_def_eq(max, p)).unwrap_or(false);
                 self.m.restore(s);
                 if is_prop {
                     let b = self.n("Bool");
-                    max = self.m.st.cnst(b, &[]);
+                    max = self.m.st().cnst(b, &[]);
                 }
             }
             let tree = Tree::BinOp(OpKind::Regular, f, lhs, rhs);
@@ -1318,13 +1319,13 @@ impl Elab {
     fn to_bool_if_necessary(&mut self, e: Expr, no_prop: bool) -> R<Expr> {
         if no_prop {
             let t = self.m.infer(e)?;
-            let p = self.m.st.prop();
+            let p = self.m.st().prop();
             let s = self.m.save();
             let is_prop = self.m.new_depth(|m| m.is_def_eq(t, p)).unwrap_or(false);
             self.m.restore(s);
             if is_prop {
                 let b = self.n("Bool");
-                let b = self.m.st.cnst(b, &[]);
+                let b = self.m.st().cnst(b, &[]);
                 return self.ensure_has_type(Some(b), e);
             }
         }
