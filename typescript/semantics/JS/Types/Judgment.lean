@@ -210,6 +210,8 @@ inductive HasType : Ctx → Fl → Expr → Ty → Fl → Fl → Prop
       Fl.placeValid (Fl.val t f) pl = true →
       HasType Γ (some Φ) (.assign none target v) s (Fl.placeAfter (Fl.val t f) s pl)
         (Fl.placeAfter (Fl.val t f) s pl)
+  | destructure : target.isPattern = true → HasType Γ (some Φ) v s t f → AssignsTarget Γ (Fl.val t f) target s Φ' →
+      HasType Γ (some Φ) (.assign none target v) s Φ' Φ'
   | assignOp : HasPlace Γ (some Φ) target pl r w Φ₁ → HasType Γ Φ₁ v s t f → binopTy op r s = some τ →
       sub τ w = true → Fl.placeValid (Fl.val t f) pl = true →
       HasType Γ (some Φ) (.assign (some op) target v) τ (Fl.placeAfter (Fl.val t f) τ pl)
@@ -501,6 +503,39 @@ inductive HasHandler : Ctx → Flow → Option (Option Pattern × List Stmt) →
       BindsPattern (Γ.extend decls) (some (Φ.declare p.names)) p .unknown 0 Φ₁ →
       HasScope (Γ.extend decls) Φ₁ body Φ' J →
       HasHandler Γ Φ (some (some p, body)) (Φ'.map (·.drop p.names)) (J.mapFlows (·.drop p.names))
+
+/-- Assigning a value of type `τ` to a target of an assignment pattern: a variable, or an array or
+object pattern of targets. -/
+inductive AssignsTarget : Ctx → Fl → Expr → Ty → Fl → Prop
+  | dead : AssignsTarget Γ none e τ none
+  | var : Γ.lookup x = some vt → vt.mutable = true → Φ.uninit.contains x = false → sub τ vt.ty = true →
+      AssignsTarget Γ (some Φ) (.ident x) τ (some (Φ.assign x τ))
+  | array : τ.restElem 0 ≠ none → AssignsElems Γ (some Φ) τ 0 elems Φ' →
+      AssignsTarget Γ (some Φ) (.array elems) τ Φ'
+  | object : AssignsProps Γ (some Φ) τ props Φ' → AssignsTarget Γ (some Φ) (.object props) τ Φ'
+
+/-- Assigning a value of type `τ` to an element of an assignment pattern: a target, with a default
+when the value is `undefined`. -/
+inductive AssignsElem : Ctx → Fl → Expr → Ty → Fl → Prop
+  | target : AssignsTarget Γ Φ e τ Φ' → AssignsElem Γ Φ e τ Φ'
+  | default : HasType Γ (some Φ) d δ t f → AssignsTarget Γ (Fl.join (some Φ) (Fl.val t f)) e (Ty.join τ.defined δ) Φ' →
+      AssignsElem Γ (some Φ) (.assign none e d) τ Φ'
+
+/-- The elements of an array assignment pattern from position `i`, assigned from a source of type
+`src`: elements, holes, and a last rest element. -/
+inductive AssignsElems : Ctx → Fl → Ty → Nat → List ArrayElem → Fl → Prop
+  | nil : AssignsElems Γ Φ src i [] Φ
+  | hole : AssignsElems Γ Φ src (i + 1) es Φ' → AssignsElems Γ Φ src i (.hole :: es) Φ'
+  | elem : src.elemAt 0 i = some ρ → AssignsElem Γ Φ e ρ Φ₁ → AssignsElems Γ Φ₁ src (i + 1) es Φ' →
+      AssignsElems Γ Φ src i (.expr e :: es) Φ'
+  | rest : src.restElem i = some u → AssignsTarget Γ Φ e (.array u false) Φ' →
+      AssignsElems Γ Φ src i [.spread e] Φ'
+
+/-- The properties of an object assignment pattern, assigned from a value of type `τ`. -/
+inductive AssignsProps : Ctx → Fl → Ty → List PropDef → Fl → Prop
+  | nil : AssignsProps Γ Φ τ [] Φ
+  | cons : keyName k = some n → τ.readField n = some ρ → AssignsElem Γ Φ e ρ Φ₁ → AssignsProps Γ Φ₁ τ ps Φ' →
+      AssignsProps Γ Φ τ (.init (.lit k) e :: ps) Φ'
 
 end
 

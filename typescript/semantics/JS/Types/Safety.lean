@@ -26,6 +26,7 @@ import JS.Types.Safety.Destructure
 import JS.Types.Safety.Body
 import JS.Types.Safety.Stmt
 import JS.Types.Safety.Decls
+import JS.Types.Safety.Pattern
 import JS.Types.Safety.Scope
 import JS.Types.Safety.Loop
 import JS.Types.Safety.Statements

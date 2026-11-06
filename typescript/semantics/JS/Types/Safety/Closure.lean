@@ -239,7 +239,7 @@ theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
   rcases f with ⟨name, params, restPat, body, kind⟩
   have hkind : kind = .normal ∨ kind = .arrow := by
     simp only [Function.inFragment, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hfrag
-    exact hfrag.1.1.1.1
+    exact hfrag.1.1.1
   rcases hkind with rfl | rfl
   · rw [Logic.run_makeClosure_normal]
     let o₁ := Logic.closureObj (.mk name params restPat body .normal) env nm

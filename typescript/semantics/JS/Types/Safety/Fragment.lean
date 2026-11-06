@@ -3,6 +3,7 @@ import JS.Types.Safety.PlaceAssign
 import JS.Types.Safety.CompoundAssign
 import JS.Types.Safety.ObjectLit
 import JS.Types.Safety.NamedFunction
+import JS.Types.Safety.AssignPattern
 
 /-!
 # Expressions of the fragment
@@ -19,9 +20,6 @@ to it and from that of calls with as much fuel.
 namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_bind_error run_pure run_throw)
-
-/-- Expressions of the fragment. -/
-def FragmentExpr (e : Expr) : Prop := e.inFragment = true
 
 theorem ArrayElem.exprsInFragment_mem {args : List ArrayElem} (h : ArrayElem.exprsInFragment args = true) :
     ∀ el ∈ args, ∃ e, el = .expr e ∧ FragmentExpr e := by
@@ -246,6 +244,8 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
         | tupleElem hdo hl hi hts =>
           exact safe_assign_tuple (ih j (by omega)) (ih (j + 1) (by omega)) hfo.1.1 hfo.2 hdo hl hi hts hdv
             hsub hc ht
+    | array => cases hpl
+    | object => cases hpl
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case assignOp =>
     intro Γ Φ target pl r w Φ₁ v s t f op τ hpl hdv hop hsub _ _ _ Φ₀ σ W st env hΦ hfo hc ht
@@ -366,6 +366,10 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
         (ArrayElem.exprsInFragment_mem hfo) hdf hlen hwf hav hr ha hc ht
     | member => simp [isPropRef] at hpr
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
+  case destructure =>
+    intro target Γ Φ v sv t f Φ₁ hpat hdv ha _ _ Φ₀ σ W st env hΦ hfo hc ht
+    cases hΦ
+    exact safe_destructureAssign ih (fun j hj => namedSafe (ih j (by omega))) hpat hfo hdv ha hc ht
   all_goals intros
   all_goals first
     | trivial

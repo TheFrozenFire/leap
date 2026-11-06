@@ -23,7 +23,9 @@ macro "has_type_rec " P:term " using " hd:term : tactic => `(tactic|
     (motive_16 := fun _ _ _ _ _ _ => True) (motive_17 := fun _ _ _ _ _ _ _ => True)
     (motive_18 := fun _ _ _ _ _ _ _ _ => True) (motive_19 := fun _ _ _ _ _ _ _ => True)
     (motive_20 := fun _ _ _ _ _ _ => True) (motive_21 := fun _ _ _ _ _ => True)
-    (motive_22 := fun _ _ _ _ _ _ => True) (t := $hd))
+    (motive_22 := fun _ _ _ _ _ _ => True) (motive_23 := fun _ _ _ _ _ _ => True)
+    (motive_24 := fun _ _ _ _ _ _ => True) (motive_25 := fun _ _ _ _ _ _ _ => True)
+    (motive_26 := fun _ _ _ _ _ _ => True) (t := $hd))
 
 set_option maxHeartbeats 4000000 in
 theorem HasType.ident_inv {Γ : Ctx} {Φ : Fl} {e : Expr} {τ : Ty} {t f : Fl}
