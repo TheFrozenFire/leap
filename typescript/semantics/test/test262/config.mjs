@@ -6,10 +6,11 @@ export const roots = [
 
 // These features can occur in the subset; individual APIs can still abort as unsupported.
 export const features = new Set([
-  'arrow-function', 'coalesce-expression', 'computed-property-names', 'const',
-  'default-parameters', 'destructuring-binding', 'error-cause', 'exponentiation',
+  'arrow-function', 'class', 'class-fields-public', 'class-static-fields-public',
+  'coalesce-expression', 'computed-property-names', 'const',
+  'default-parameters', 'destructuring-assignment', 'destructuring-binding', 'error-cause', 'exponentiation',
   'for-of', 'hashbang', 'json-superset', 'let', 'numeric-separator-literal',
-  'object-rest', 'object-spread', 'optional-catch-binding', 'rest-parameters', 'template',
+  'object-rest', 'object-spread', 'optional-catch-binding', 'optional-chaining', 'rest-parameters', 'super', 'template',
   'array-find-from-last', 'array-grouping', 'Array.prototype.at', 'Array.prototype.flat',
   'Array.prototype.flatMap', 'Array.prototype.includes', 'Array.prototype.values',
   'change-array-by-copy', 'Error.isError', 'Math.sumPrecise',
