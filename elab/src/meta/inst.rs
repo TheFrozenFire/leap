@@ -71,11 +71,11 @@ impl Meta {
         let r = match self.st.get(e) {
             E::Sort(l) => {
                 let l2 = self.instantiate_level(l);
-                self.st.sort(l2)
+                if l2 == l { e } else { self.st.sort(l2) }
             }
             E::Const(c, us) => {
                 let us2 = self.instantiate_levels(us);
-                self.st.cnst_l(c, us2)
+                if us2 == us { e } else { self.st.cnst_l(c, us2) }
             }
             E::MVar(m) => match self.assignment(m) {
                 Some(v) => {
