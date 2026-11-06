@@ -240,6 +240,9 @@ impl Elab {
     }
 
     fn synthesize_one(&mut self, id: u32, postpone_on_error: bool) -> R<bool> {
+        if !self.m.tick() {
+            return err("elaboration: out of fuel");
+        }
         let Some(k) = self.synth.get(&id).cloned() else { return Ok(true) };
         if self.m.is_assigned(id) && !matches!(k, SynthKind::TypeClass) {
             return Ok(true);
