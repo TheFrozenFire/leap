@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 pub const MAX_RESULT_SIZE: u32 = 128;
-const MAX_STEPS: u32 = 200_000;
+pub(crate) const MAX_STEPS: u32 = 200_000;
 
 #[derive(Clone)]
 pub struct Cached {
@@ -22,7 +22,7 @@ pub struct State {
     pub pending_depth: u32,
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
     /// trying order), by class and number of arguments; valid for one instance scope.
-    star_insts: FxHashMap<(Name, usize), Rc<Vec<Cand>>>,
+    pub(crate) star_insts: FxHashMap<(Name, usize), Rc<Vec<Cand>>>,
     /// The global candidates of an instantiated goal; instance search treats metavariables as
     /// wildcards, so retrieval depends only on the goal. Valid for one instance scope.
     goal_insts: FxHashMap<Expr, Rc<Vec<Cand>>>,
@@ -36,14 +36,14 @@ impl State {
 }
 
 #[derive(Clone)]
-struct Cand {
-    val: CandVal,
-    synth_order: Rc<Vec<u32>>,
+pub(crate) struct Cand {
+    pub(crate) val: CandVal,
+    pub(crate) synth_order: Rc<Vec<u32>>,
 }
 
 /// An instance candidate; a constant gets fresh universe metavariables only when it is tried.
 #[derive(Clone, Copy)]
-enum CandVal {
+pub(crate) enum CandVal {
     Const(Name, usize),
     FVar(u32),
 }
@@ -92,7 +92,7 @@ struct Search {
 }
 
 /// Placeholder free variables `_tc.i` in table keys.
-const TC_FVAR_BASE: u32 = 0xF000_0000;
+pub(crate) const TC_FVAR_BASE: u32 = 0xF000_0000;
 
 impl Meta {
     /// `synthInstance?`: an instance of the class `ty`, if one is found.
@@ -256,7 +256,7 @@ impl Meta {
         Ok(Some(res))
     }
 
-    fn open_abstract(&mut self, c: &Cached) -> Expr {
+    pub(crate) fn open_abstract(&mut self, c: &Cached) -> Expr {
         let us: Vec<Level> = c.lparams.iter().map(|_| self.new_lmvar()).collect();
         let mut e = self.st.instantiate_lparams(c.expr, &c.lparams, &us);
         for _ in 0..c.num_mvars {
@@ -268,7 +268,7 @@ impl Meta {
     }
 
     /// Abstract the metavariables of the current depth in `e`.
-    fn abstract_mvars(&mut self, e: Expr) -> R<Cached> {
+    pub(crate) fn abstract_mvars(&mut self, e: Expr) -> R<Cached> {
         let e = self.instantiate_mvars(e);
         if !self.st.ex.has_any_mvar(e) {
             return Ok(Cached { expr: e, num_mvars: 0, lparams: Vec::new() });
@@ -402,7 +402,7 @@ impl Meta {
     }
 
     /// `mkTableKey`: assignable metavariables become `_tc` placeholders.
-    fn table_key(&mut self, ty: Expr) -> Expr {
+    pub(crate) fn table_key(&mut self, ty: Expr) -> Expr {
         let ty = self.instantiate_mvars(ty);
         if !self.st.ex.has_any_mvar(ty) {
             return ty;
@@ -608,7 +608,7 @@ impl Meta {
         Ok(out)
     }
 
-    fn get_instances(&mut self, ty: Expr) -> R<Vec<Cand>> {
+    pub(crate) fn get_instances(&mut self, ty: Expr) -> R<Vec<Cand>> {
         let saved = self.lctx;
         let lctx = self.lctx;
         let r = (|| {
@@ -873,7 +873,7 @@ impl Meta {
 
     /// `removeUnusedArguments?`: the goal type without the binders its body
     /// does not use, and the function turning a solution of it into one of the goal.
-    fn remove_unused_arguments(&mut self, g: Expr) -> R<Option<(Expr, Expr)>> {
+    pub(crate) fn remove_unused_arguments(&mut self, g: Expr) -> R<Option<(Expr, Expr)>> {
         let E::MVar(gm) = self.st.get(g) else { return Ok(None) };
         let t = self.mvars[gm as usize].ty;
         let t = self.instantiate_mvars(t);
@@ -915,7 +915,7 @@ impl Meta {
         self.lctx = saved;
         r
     }
-    fn depends_on_fvar(&mut self, e: Expr, x: u32) -> bool {
+    pub(crate) fn depends_on_fvar(&mut self, e: Expr, x: u32) -> bool {
         let e = self.instantiate_mvars(e);
         self.mentions_fvar_pub(e, x)
     }

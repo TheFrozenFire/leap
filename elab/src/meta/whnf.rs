@@ -90,7 +90,7 @@ impl Meta {
 
     /// The value of `n` applied to `args`, beta-reduced; `app` is the application being unfolded (`n` is its head,
     /// or the head's `_sunfold`), which keys the cache since the result is syntactic.
-    fn delta_beta(&mut self, n: Name, us: crate::level::Levels, args: &[Expr], app: Expr) -> Option<Expr> {
+    pub(crate) fn delta_beta(&mut self, n: Name, us: crate::level::Levels, args: &[Expr], app: Expr) -> Option<Expr> {
         if let Some(&r) = self.caches.delta.get(&(n, app)) {
             return Some(r);
         }
@@ -305,7 +305,7 @@ impl Meta {
         Some(self.st.apps(rhs, &args[major_idx + 1..]))
     }
 
-    fn rec_major_induct(&self, rec: Name, all: &[Name]) -> Option<Name> {
+    pub(crate) fn rec_major_induct(&self, rec: Name, all: &[Name]) -> Option<Name> {
         // The major premise's inductive type is the recursor's prefix.
         let p = self.st.names.prefix(rec);
         if all.contains(&p) { Some(p) } else { all.first().copied() }
@@ -521,7 +521,7 @@ impl Meta {
         Matcher::Stuck
     }
 
-    fn unfold_nested_dite(&mut self, e: Expr) -> Expr {
+    pub(crate) fn unfold_nested_dite(&mut self, e: Expr) -> Expr {
         let dite = self.k.dite;
         if self.st.find_const(e, &mut |n| n == dite).is_none() {
             return e;
@@ -539,7 +539,7 @@ impl Meta {
 
     // Delta.
 
-    fn is_proj_inst(&self, n: Name) -> bool {
+    pub(crate) fn is_proj_inst(&self, n: Name) -> bool {
         self.info.projections.get(&n).is_some_and(|p| p.from_class)
     }
 
@@ -634,7 +634,7 @@ impl Meta {
     }
 
     /// The `_sunfold` auxiliary definition of `c`, if any.
-    fn smart_unfolding(&mut self, c: Name) -> Option<Name> {
+    pub(crate) fn smart_unfolding(&mut self, c: Name) -> Option<Name> {
         if let Some(&r) = self.caches.sunfold.get(&c) {
             return r;
         }
@@ -648,7 +648,7 @@ impl Meta {
     /// `sunfoldMatch`/`sunfoldMatchAlt` markers are recomputed as `addSmartUnfoldingDef` places them: a matcher
     /// application is marked iff it contains a recursive call of `f` whose recursion argument mentions variables
     /// bound inside it, and a reduced alternative is marked iff it contains no marked matcher.
-    fn smart_unfolding_reduce(&mut self, e: Expr, f: Name) -> Option<Expr> {
+    pub(crate) fn smart_unfolding_reduce(&mut self, e: Expr, f: Name) -> Option<Expr> {
         let pos = *self.info.structural_rec.get(&f)? as usize;
         self.sunfold_go(e, f, pos)
     }
@@ -698,7 +698,7 @@ impl Meta {
     }
 
     /// Whether `e` is a full matcher application carrying a `sunfoldMatch` marker.
-    fn sunfold_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
+    pub(crate) fn sunfold_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
         if let Some(&r) = self.caches.sunfold_marked.get(&(e, f)) {
             return r;
         }
