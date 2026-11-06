@@ -34,28 +34,9 @@ def pow (call : CallFn) (_this : Value) (args : List Value) : M Value := do
   | some n => return .number n
   | none => unsupported "implementation-approximated Math.pow"
 
-/-- Correctly rounded square root (§21.3.2.33), locating adjacent binary64 values and comparing the exact midpoint squared. -/
+/-- Math.sqrt (§21.3.2.33). -/
 def sqrt (call : CallFn) (_this : Value) (args : List Value) : M Value := do
-  let x ← toNumber call (arg args 0)
-  if x.isNaN || x.isZero then return .number x
-  if x.isNegative then return .number .nan
-  if !x.isFinite then return .number x
-  let some q := x.toRat? | unsupported "finite Number has no rational value"
-  let mut lo := 0
-  let mut hi := 0x7fefffffffffffff
-  for _ in [0:64] do
-    if hi - lo ≤ 1 then break
-    let mid := (lo + hi) / 2
-    let candidate : JS.Number := ⟨UInt64.ofNat mid⟩
-    let some r := candidate.toRat? | unsupported "finite Number has no rational value"
-    if r*r ≤ q then lo := mid else hi := mid
-  let lower : JS.Number := ⟨UInt64.ofNat lo⟩
-  let upper : JS.Number := ⟨UInt64.ofNat hi⟩
-  let some a := lower.toRat? | unsupported "finite Number has no rational value"
-  let some b := upper.toRat? | unsupported "finite Number has no rational value"
-  let midpoint := (a+b)/2
-  return .number (if q < midpoint*midpoint then lower
-    else if q > midpoint*midpoint then upper else if lo % 2 = 0 then lower else upper)
+  pure (.number (JS.Number.sqrt (← toNumber call (arg args 0))))
 
 /-- Exact exceptional cases of the transcendental functions (§21.3.2). Every remaining result is implementation-approximated. -/
 def transcendental (name : String) (call : CallFn) (_this : Value) (args : List Value) : M Value := do
