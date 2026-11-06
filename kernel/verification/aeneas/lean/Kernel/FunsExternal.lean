@@ -3939,13 +3939,6 @@ axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.sum
   json.Value) :
   json.Elements → Result S
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_let]:
-    Source: 'src/nbe.rs', lines 1647:4-1656:5 -/
-axiom nbe.Engine.eval_let
-  :
-  nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 → Result ((core.result.Result
-    nbe.V error_ast.Error) × nbe.Engine × (nbe.Engine → nbe.Engine))
-
 /-- [leap_kernel::ingest::lines]:
     Source: 'src/ingest.rs', lines 367:0-401:1
     Visibility: public -/
