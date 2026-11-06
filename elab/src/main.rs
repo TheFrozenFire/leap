@@ -1,4 +1,6 @@
+mod elab;
 mod env;
+mod export;
 mod expr;
 mod instr;
 mod info;
@@ -9,6 +11,8 @@ mod meta;
 mod name;
 mod pp;
 mod probe;
+mod run;
+mod syntax;
 mod term;
 
 #[global_allocator]
@@ -22,6 +26,48 @@ fn main() {
             let (st, env) = ingest::build(std::io::BufReader::with_capacity(1 << 22, f));
             eprintln!("{} constants, {} nodes, {} names, {} levels", env.consts.len(), st.ex.len(), st.names.len(), st.lv.len());
             env::save(std::path::Path::new(&args[3]), &st, &env).expect("save");
+        }
+        Some("lparams") => {
+            let (mut st, env) = env::load(std::path::Path::new(&args[2]));
+            for a in &args[3..] {
+                let n = st.names.of(a);
+                match env.get(n) {
+                    Some(c) => println!("{a}: {:?}", c.lparams.iter().map(|p| st.names.display(*p)).collect::<Vec<_>>()),
+                    None => println!("{a}: not found"),
+                }
+            }
+        }
+        Some("run") => {
+            let m = load(&args[2], &args[3]);
+            let mut e = elab::Elab::new(m);
+            let mut only = None;
+            let mut verbose = false;
+            let mut i = 6;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--only" => {
+                        only = Some(parse_ranges(&args[i + 1]));
+                        i += 1;
+                    }
+                    "-v" => verbose = true,
+                    _ => {}
+                }
+                i += 1;
+            }
+            run::run(&mut e, &args[4], &args[5], &run::Options { only, verbose });
+        }
+        Some("type") => {
+            let m = load(&args[2], &args[3]);
+            for a in &args[4..] {
+                let mut m2 = m;
+                let n = m2.st.names.of(a);
+                let t = m2.env.get(n).map(|c| c.ty);
+                match t {
+                    Some(t) => println!("{a} : {}", pp::pp(&m2, t, 20)),
+                    None => println!("{a}: not found"),
+                }
+                return;
+            }
         }
         Some("probe") => {
             let mut m = load(&args[2], &args[3]);
@@ -45,4 +91,17 @@ pub fn load(env_dir: &str, meta: &str) -> meta::Meta {
     m.st.lv.checkpoint();
     m.st.ex.set_checkpoint();
     m
+}
+
+/// `1,3,5-9` as a list of indices.
+fn parse_ranges(s: &str) -> Vec<usize> {
+    let mut v = Vec::new();
+    for part in s.split(',') {
+        if let Some((a, b)) = part.split_once('-') {
+            v.extend(a.parse::<usize>().unwrap()..=b.parse::<usize>().unwrap());
+        } else {
+            v.push(part.parse().unwrap());
+        }
+    }
+    v
 }

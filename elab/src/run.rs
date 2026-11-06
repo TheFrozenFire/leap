@@ -1,0 +1,126 @@
+//! The corpus driver: elaborate each declaration of the term-elab corpus and
+//! write the gate's fragments and per-declaration results.
+use crate::elab::Elab;
+use crate::elab::decl::DeclKind;
+use crate::export::Writer;
+use crate::expr::{BI, Expr};
+use crate::meta::Ex;
+use crate::name::Name;
+use crate::syntax;
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+
+pub struct Options {
+    pub only: Option<Vec<usize>>,
+    pub verbose: bool,
+}
+
+pub fn run(e: &mut Elab, corpus: &str, out_dir: &str, opts: &Options) {
+    std::fs::create_dir_all(out_dir).expect("out dir");
+    let lines: Vec<String> = std::io::BufReader::new(std::fs::File::open(corpus).expect("corpus")).lines().map(|l| l.unwrap()).collect();
+    let mut frag = std::io::BufWriter::new(std::fs::File::create(format!("{out_dir}/fragments.ndjson")).unwrap());
+    let mut res = std::io::BufWriter::new(std::fs::File::create(format!("{out_dir}/elab.jsonl")).unwrap());
+    let mut total_instr = 0u64;
+    let mut ok = 0;
+    let mut n = 0;
+    for (i, line) in lines.iter().enumerate() {
+        if let Some(only) = &opts.only
+            && !only.contains(&i)
+        {
+            continue;
+        }
+        n += 1;
+        let v: Value = serde_json::from_str(line).unwrap();
+        let target = syntax::name_of_json(&mut e.m.st.names, &v["name"]);
+        let module = crate::info::name(&mut e.m.st.names, &Value::Array(
+            v["module"].as_str().unwrap().split('.').map(|s| Value::String(s.into())).collect(),
+        ));
+        let preamble: Vec<syntax::Syntax> = v["preamble"].as_array().unwrap().iter().map(|p| syntax::of_json(&mut e.m.st.names, p)).collect();
+        let decl = syntax::of_json(&mut e.m.st.names, &v["decl"]);
+        e.reset();
+        e.module = module;
+        e.m.hidden = Some(target);
+        let i0 = crate::instr::count();
+        let r = (|| {
+            let vars = e.process_preamble(&preamble)?;
+            e.m.set_scope(&e.scope.active.clone(), &e.scope.local_instances.clone(), &e.scope.erased_instances.clone());
+            e.elab_declaration(&decl, &vars)
+        })();
+        let i1 = crate::instr::count();
+        let instr = i1 - i0;
+        total_instr += instr;
+        let tname = e.m.st.names.display(target);
+        let header = |err: Option<String>| json!({"leapGate": {"index": i, "target": v["name"], "error": err}}).to_string();
+        match r {
+            Ok(d) => {
+                ok += 1;
+                let gate = e.m.st.names.of("leap.gate");
+                let me = e.m.st.names.str(gate, &format!("d{i}"));
+                let ty_name = e.m.st.names.str(me, "ty");
+                let val_name = e.m.st.names.str(me, "val");
+                let us: Vec<_> = d.lparams.iter().map(|&p| e.m.st.lv.param(p)).collect();
+                let x = e.m.st.cnst(target, &us);
+                let check = if d.kind != DeclKind::Theorem { Some(val_check(e, d.ty, x, d.value)) } else { None };
+                let mut w = Writer::new(&e.m, (1u64 << 40) + ((i as u64) << 28));
+                w.line(&header(None));
+                w.line(r#"{"leapPart":"decl"}"#);
+                if d.kind == DeclKind::Theorem {
+                    w.thm(me, &d.lparams, d.ty, d.value);
+                } else {
+                    w.def(me, &d.lparams, d.ty, d.value);
+                }
+                // `ty : T := @X.{us}`.
+                w.line(r#"{"leapPart":"ty"}"#);
+                w.def(ty_name, &d.lparams, d.ty, x);
+                if let Some((vt, vv)) = check {
+                    // `val : ∀ P : T → Prop, P X → P v := fun P h => h`.
+                    w.line(r#"{"leapPart":"val"}"#);
+                    w.thm(val_name, &d.lparams, vt, vv);
+                }
+                frag.write_all(w.out.as_bytes()).unwrap();
+                let r = json!({"index": i, "name": tname, "ok": true, "instructions": instr});
+                writeln!(res, "{r}").unwrap();
+                if opts.verbose {
+                    eprintln!("[{i}] ok {tname} ({} M)", instr / 1_000_000);
+                }
+            }
+            Err(x) => {
+                let msg = match x {
+                    Ex::Error(s) => s,
+                    Ex::Postpone => "postponed".to_string(),
+                    Ex::Stuck => "stuck".to_string(),
+                };
+                frag.write_all(header(Some(msg.clone())).as_bytes()).unwrap();
+                frag.write_all(b"\n").unwrap();
+                let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr});
+                writeln!(res, "{r}").unwrap();
+                if opts.verbose {
+                    eprintln!("[{i}] FAIL {tname}: {}", msg.chars().take(300).collect::<String>());
+                }
+            }
+        }
+    }
+    frag.flush().unwrap();
+    res.flush().unwrap();
+    eprintln!("elaborated {ok} of {n}; {:.3} G instructions", total_instr as f64 / 1e9);
+}
+
+/// The type and value of `∀ P : T → Prop, P x → P v := fun P h => h`.
+fn val_check(e: &mut Elab, t: Expr, x: Expr, v: Expr) -> (Expr, Expr) {
+    let st = &mut e.m.st;
+    let prop = st.prop();
+    let pn = st.names.of("P");
+    let hn = st.names.of("h");
+    let pt = st.pi(Name::ANON, BI::Default, t, prop);
+    // Under binder P (#0): `P x → P v`, with `P` as #0 then #1.
+    let p0 = st.bvar(0);
+    let px = st.app(p0, x);
+    let p1 = st.bvar(1);
+    let pv = st.app(p1, v);
+    let inner = st.pi(hn, BI::Default, px, pv);
+    let ty = st.pi(pn, BI::Default, pt, inner);
+    let h0 = st.bvar(0);
+    let lam_h = st.lam(hn, BI::Default, px, h0);
+    let val = st.lam(pn, BI::Default, pt, lam_h);
+    (ty, val)
+}

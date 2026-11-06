@@ -1,0 +1,520 @@
+//! Scope commands and declarations (Lean's `Command.lean`, `MutualDef.lean`).
+use super::{Elab, OpenDecl, Postpone, Scope};
+use crate::expr::{E, Expr, BI};
+use crate::info::Red;
+use crate::level::{LNode, Level};
+use crate::meta::{R, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+/// A section variable: one bound name with its binder syntax.
+#[derive(Clone, Debug)]
+pub struct Var {
+    pub name: Name,
+    pub bi: BI,
+    pub ty: Syntax,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeclKind {
+    Theorem,
+    Def,
+    Abbrev,
+    Instance,
+}
+
+pub struct Elaborated {
+    pub lparams: Vec<Name>,
+    pub ty: Expr,
+    pub value: Expr,
+    pub kind: DeclKind,
+}
+
+impl Elab {
+    /// Interpret the preamble's scope commands.
+    pub fn process_preamble(&mut self, cmds: &[Syntax]) -> R<Vec<Var>> {
+        self.scope = Scope::default();
+        let mut vars: Vec<Var> = Vec::new();
+        for c in cmds {
+            let k = c.kind();
+            if k == self.k.namespace {
+                let id = c.arg(1).ident_name().unwrap_or(Name::ANON);
+                for p in self.m.st.names.parts(id) {
+                    self.scope.ns = self.m.st.names.mk(self.scope.ns, p);
+                    let ns = self.scope.ns;
+                    self.scope.active.push(ns);
+                }
+            } else if k == self.k.section || k == self.k.noncomputable_section {
+            } else if k == self.k.open {
+                self.process_open(&c.arg(1))?;
+            } else if k == self.k.variable {
+                for b in c.arg(1).args() {
+                    self.add_variable(&mut vars, b)?;
+                }
+            } else if k == self.k.universe {
+                for u in c.arg(1).args() {
+                    if let Some(n) = u.ident_name() {
+                        self.scope.univs.push(n);
+                    }
+                }
+            } else if k == self.k.include {
+                for u in c.arg(1).args() {
+                    if let Some(n) = u.ident_name() {
+                        self.scope.includes.push(n);
+                        self.scope.omits.retain(|&x| x != n);
+                    }
+                }
+            } else if k == self.k.omit {
+                for u in c.arg(1).args() {
+                    if let Some(n) = u.ident_name() {
+                        self.scope.omits.push(n);
+                        self.scope.includes.retain(|&x| x != n);
+                    } else if u.kind() == self.k.inst_binder {
+                        // `omit [C α]`: omit instance variables of that type (rare).
+                    }
+                }
+            } else if k == self.k.attribute {
+                self.process_attribute(c)?;
+            } else if k == self.k.set_option {
+            }
+        }
+        Ok(vars)
+    }
+
+    fn process_open(&mut self, o: &Syntax) -> R<()> {
+        let k = o.kind();
+        if k == self.k.open_simple {
+            for id in o.arg(0).args() {
+                let n = id.ident_name().unwrap_or(Name::ANON);
+                for ns in self.resolve_namespace(n) {
+                    self.scope.opens.push(OpenDecl::Simple(ns, Vec::new()));
+                    self.scope.active.push(ns);
+                }
+            }
+        } else if k == self.k.open_scoped {
+            for id in o.arg(1).args() {
+                let n = id.ident_name().unwrap_or(Name::ANON);
+                for ns in self.resolve_namespace(n) {
+                    self.scope.active.push(ns);
+                }
+            }
+        } else if k == self.k.open_only {
+            let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
+            let ns = self.resolve_namespace(n)[0];
+            for id in o.arg(2).args() {
+                if let Some(x) = id.ident_name() {
+                    let full = self.m.st.names.append(ns, x);
+                    self.scope.opens.push(OpenDecl::Explicit(x, full));
+                }
+            }
+        } else if k == self.k.open_hiding {
+            let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
+            let ns = self.resolve_namespace(n)[0];
+            let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
+            self.scope.opens.push(OpenDecl::Simple(ns, hidden));
+            self.scope.active.push(ns);
+        } else if k == self.k.open_renaming {
+            let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
+            let ns = self.resolve_namespace(n)[0];
+            for item in o.arg(2).args() {
+                if item.kind() == self.k.open_renaming_item {
+                    let from = item.arg(0).ident_name().unwrap_or(Name::ANON);
+                    let to = item.arg(2).ident_name().unwrap_or(Name::ANON);
+                    let full = self.m.st.names.append(ns, from);
+                    self.scope.opens.push(OpenDecl::Explicit(to, full));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn process_attribute(&mut self, c: &Syntax) -> R<()> {
+        let targets: Vec<Name> = c.arg(4).args().iter().filter_map(|i| i.ident_name()).collect();
+        for a in c.arg(2).args() {
+            if a.kind() == self.k.erase_attr {
+                let what = a.text(&self.m.st.names);
+                if what.contains("instance") {
+                    for &t in &targets {
+                        let rs = self.resolve_global(t);
+                        for (n, _) in rs {
+                            self.scope.erased_instances.push(n);
+                        }
+                    }
+                }
+                continue;
+            }
+            if a.kind() != self.k.attr_instance {
+                continue;
+            }
+            let local = a.arg(0).has_atom("local") || a.arg(0).has_atom("scoped");
+            let attr = a.arg(1);
+            let name = attr.head_token(&self.m.st.names);
+            let red = match name.as_str() {
+                "instance" => {
+                    if local {
+                        for &t in &targets {
+                            let rs = self.resolve_global(t);
+                            for (n, _) in rs {
+                                self.scope.local_instances.push(n);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                "irreducible" => Red::Irreducible,
+                "reducible" => Red::Reducible,
+                "semireducible" => Red::Semireducible,
+                "instance_reducible" => Red::InstanceReducible,
+                _ => continue,
+            };
+            if local {
+                for &t in &targets {
+                    let rs = self.resolve_global(t);
+                    for (n, _) in rs {
+                        self.scope.local_red.push((n, red));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn add_variable(&mut self, vars: &mut Vec<Var>, b: &Syntax) -> R<()> {
+        let k = b.kind();
+        // A binder update: identifiers only, no type, not an instance binder.
+        let is_update = (k == self.k.explicit_binder || k == self.k.implicit_binder || k == self.k.strict_implicit_binder)
+            && b.arg(2).nargs() == 0
+            && b.arg(1).args().iter().all(|i| i.ident_name().is_some_and(|n| vars.iter().any(|v| v.name == n)));
+        if is_update {
+            let bi = if k == self.k.explicit_binder {
+                BI::Default
+            } else if k == self.k.implicit_binder {
+                BI::Implicit
+            } else {
+                BI::StrictImplicit
+            };
+            for i in b.arg(1).args() {
+                let n = i.ident_name().unwrap();
+                if let Some(v) = vars.iter_mut().rev().find(|v| v.name == n) {
+                    v.bi = bi;
+                }
+            }
+            return Ok(());
+        }
+        for v in self.binder_views(b)? {
+            vars.push(Var { name: v.id, bi: v.bi, ty: v.ty });
+        }
+        Ok(())
+    }
+
+    /// Activate scoped instances and local attributes for the declaration.
+    fn apply_scope_attrs(&mut self) -> Vec<(Name, Red)> {
+        let mut undo = Vec::new();
+        for &(n, r) in &self.scope.local_red.clone() {
+            let old = self.m.info.red(n);
+            undo.push((n, old));
+            self.m.info.red.insert(n, r);
+        }
+        undo
+    }
+
+    /// Elaborate a declaration of the corpus.
+    pub fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
+        let d = stx.arg(1);
+        let k = d.kind();
+        let kind = if k == self.k.theorem {
+            DeclKind::Theorem
+        } else if k == self.k.definition {
+            DeclKind::Def
+        } else if k == self.k.abbrev {
+            DeclKind::Abbrev
+        } else if k == self.k.instance {
+            DeclKind::Instance
+        } else {
+            return err("unsupported declaration kind");
+        };
+        let (decl_id, sig, val) = match kind {
+            DeclKind::Instance => (d.arg(3).arg(0), d.arg(4), d.arg(5)),
+            _ => (d.arg(1), d.arg(2), d.arg(3)),
+        };
+        if val.kind() != self.k.decl_val_simple {
+            return err("unsupported declaration body");
+        }
+        // `def A.b` elaborates inside namespace `A`.
+        let mut decl_univs: Vec<Name> = Vec::new();
+        if !decl_id.is_missing() {
+            let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
+            let id = self.m.st.names.erase_macro_scopes(id);
+            let root = self.m.st.names.of("_root_");
+            let is_private = stx.arg(0).has_atom("private");
+            if !self.m.st.names.prefix(id).is_anon() && self.m.st.names.root(id) != root && !is_private {
+                let pre = self.m.st.names.prefix(id);
+                for p in self.m.st.names.parts(pre) {
+                    self.scope.ns = self.m.st.names.mk(self.scope.ns, p);
+                    let ns = self.scope.ns;
+                    self.scope.active.push(ns);
+                }
+            }
+            let us = decl_id.arg(1);
+            if us.nargs() > 0 {
+                for u in us.arg(1).args() {
+                    if let Some(n) = u.ident_name() {
+                        decl_univs.push(n);
+                    }
+                }
+            }
+        }
+        let mut user_univs = self.scope.univs.clone();
+        user_univs.extend(decl_univs);
+        self.level_names = user_univs.clone();
+
+        let undo = self.apply_scope_attrs();
+        let r = self.elab_decl_core(kind, &sig, &val, vars, &user_univs);
+        for (n, r) in undo {
+            self.m.info.red.insert(n, r);
+        }
+        r
+    }
+
+    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, vars: &[Var], user_univs: &[Name]) -> R<Elaborated> {
+        // Section variables.
+        let mut var_fvars: Vec<Expr> = Vec::new();
+        for v in vars {
+            let t = self.elab_type(&v.ty)?;
+            self.synthesize(Postpone::Yes)?;
+            let x = self.m.push_local(v.name, t, None, v.bi, false);
+            var_fvars.push(x);
+        }
+        self.synthesize(Postpone::No)?;
+        // Header.
+        let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
+        let bfvars = self.elab_binders(&binders)?;
+        let ty_spec = sig.arg(1);
+        let ty_stx = if ty_spec.kind() == self.k.type_spec {
+            Some(ty_spec.arg(1))
+        } else if ty_spec.nargs() > 0 {
+            Some(ty_spec.arg(0).arg(1))
+        } else {
+            None
+        };
+        let ty = match &ty_stx {
+            Some(t) => self.elab_type(t)?,
+            None => self.m.new_type_mvar(),
+        };
+        self.synthesize(Postpone::No)?;
+        let ty = self.m.instantiate_mvars(ty);
+        let mut header = self.m.mk_forall(&bfvars, ty)?;
+        let is_prop = {
+            let t = self.m.infer(header)?;
+            let t = self.m.whnf(t);
+            self.m.st.get(t) == E::Sort(Level(0))
+        };
+        let thm_like = kind == DeclKind::Theorem || is_prop;
+        if thm_like {
+            header = self.level_mvar_to_param(header);
+        }
+        // Section variables of the declaration.
+        let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
+        let used_for_thm = if kind == DeclKind::Theorem { Some(self.header_sec_vars(&var_ids, header, vars)?) } else { None };
+        // Body.
+        let saved = self.m.lctx;
+        if let Some(used) = &used_for_thm {
+            let erase: Vec<u32> = var_ids.iter().copied().filter(|x| !used.contains(x)).collect();
+            self.m.lctx = self.m.ctx_erase(self.m.lctx, &erase);
+        }
+        let body = (|| {
+            let ty = self.m.instantiate_mvars(ty);
+            let v = self.elab_ensuring(&val.arg(1), Some(ty))?;
+            self.synthesize(Postpone::No)?;
+            Ok(self.m.instantiate_mvars(v))
+        })();
+        self.m.lctx = saved;
+        let body = body?;
+        let header = self.m.instantiate_mvars(header);
+        let value = self.m.mk_lambda(&bfvars, body)?;
+        let value = self.m.instantiate_mvars(value);
+        let used: Vec<u32> = match used_for_thm {
+            Some(u) => u,
+            None => self.used_vars(&var_ids, &[header, value]),
+        };
+        let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
+        let fty = self.m.mk_binding(false, &used_ordered, header, false)?;
+        let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
+        let fty = self.level_mvar_to_param(fty);
+        let fval = self.level_mvar_to_param(fval);
+        let fty = self.m.instantiate_mvars(fty);
+        let fval = self.m.instantiate_mvars(fval);
+        if self.m.st.ex.has_any_mvar(fty) || self.m.st.ex.has_any_mvar(fval) {
+            let which = if self.m.st.ex.has_any_mvar(fty) { "type" } else { "value" };
+            return err(format!("don't know how to synthesize placeholder in {which}: {}", self.show(if which == "type" { fty } else { fval })));
+        }
+        if self.m.st.has_fvar(fty) || self.m.st.has_fvar(fval) {
+            return err("elaborated term mentions a free variable");
+        }
+        let lparams = self.sort_level_params(user_univs, &[fty, fval]);
+        Ok(Elaborated { lparams, ty: fty, value: fval, kind })
+    }
+
+    /// Lean's `withHeaderSecVars`: variables used in the header, included,
+    /// their dependencies, and instance variables whose types they cover.
+    fn header_sec_vars(&mut self, var_ids: &[u32], header: Expr, vars: &[Var]) -> R<Vec<u32>> {
+        let mut used = self.fvars_of(header);
+        for (i, &x) in var_ids.iter().enumerate() {
+            if self.scope.includes.contains(&vars[i].name) && !used.contains(&x) {
+                used.push(x);
+            }
+        }
+        self.add_dependencies(&mut used);
+        for (i, &x) in var_ids.iter().enumerate() {
+            if self.scope.omits.contains(&vars[i].name) {
+                continue;
+            }
+            if self.m.fvars[x as usize].bi == BI::Inst && !used.contains(&x) {
+                let t = self.m.fvars[x as usize].ty;
+                let fs = self.fvars_of(t);
+                if fs.iter().all(|f| used.contains(f)) {
+                    used.push(x);
+                }
+            }
+        }
+        Ok(used)
+    }
+
+    /// `removeUnused`: variables used by `es`, with dependencies.
+    fn used_vars(&mut self, var_ids: &[u32], es: &[Expr]) -> Vec<u32> {
+        let mut used = Vec::new();
+        for &e in es {
+            for f in self.fvars_of(e) {
+                if !used.contains(&f) {
+                    used.push(f);
+                }
+            }
+        }
+        // Dependencies, from the last variable backwards.
+        for &x in var_ids.iter().rev() {
+            if used.contains(&x) {
+                let t = self.m.fvars[x as usize].ty;
+                for f in self.fvars_of(t) {
+                    if !used.contains(&f) {
+                        used.push(f);
+                    }
+                }
+            }
+        }
+        used
+    }
+
+    fn add_dependencies(&mut self, used: &mut Vec<u32>) {
+        let mut i = 0;
+        while i < used.len() {
+            let x = used[i];
+            let t = self.m.fvars[x as usize].ty;
+            for f in self.fvars_of(t) {
+                if !used.contains(&f) {
+                    used.push(f);
+                }
+            }
+            i += 1;
+        }
+    }
+
+    pub fn fvars_of(&mut self, e: Expr) -> Vec<u32> {
+        let e = self.m.instantiate_mvars(e);
+        let mut out = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            if !self.m.st.has_fvar(e) || !seen.insert(e) {
+                continue;
+            }
+            match self.m.st.get(e) {
+                E::FVar(x) => {
+                    if !out.contains(&x) {
+                        out.push(x)
+                    }
+                }
+                E::App(f, a) => {
+                    todo.push(a);
+                    todo.push(f)
+                }
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                    todo.push(b);
+                    todo.push(t)
+                }
+                E::Let(_, t, v, b, _) => {
+                    todo.push(b);
+                    todo.push(v);
+                    todo.push(t)
+                }
+                E::Proj(_, _, x) => todo.push(x),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// `sortDeclLevelParams`: user universes in order, then the others by `Name.lt`.
+    fn sort_level_params(&mut self, user: &[Name], es: &[Expr]) -> Vec<Name> {
+        let mut used: Vec<Name> = Vec::new();
+        for &e in es {
+            self.collect_lparams(e, &mut used, &mut rustc_hash::FxHashSet::default());
+        }
+        let mut out: Vec<Name> = user.iter().copied().filter(|u| used.contains(u)).collect();
+        let mut rest: Vec<Name> = used.into_iter().filter(|u| !user.contains(u)).collect();
+        let names = &self.m.st.names;
+        rest.sort_by(|a, b| {
+            if crate::level::name_lt(names, *a, *b) {
+                std::cmp::Ordering::Less
+            } else if crate::level::name_lt(names, *b, *a) {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        });
+        out.extend(rest);
+        out
+    }
+    fn collect_lparams(&self, e: Expr, out: &mut Vec<Name>, seen: &mut rustc_hash::FxHashSet<Expr>) {
+        if !self.m.st.ex.has_lparam(e) || !seen.insert(e) {
+            return;
+        }
+        match self.m.st.get(e) {
+            E::Sort(l) => self.level_params_of(l, out),
+            E::Const(_, us) => {
+                for &l in self.m.st.lv.list_get(us) {
+                    self.level_params_of(l, out);
+                }
+            }
+            E::App(f, a) => {
+                self.collect_lparams(f, out, seen);
+                self.collect_lparams(a, out, seen);
+            }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                self.collect_lparams(t, out, seen);
+                self.collect_lparams(b, out, seen);
+            }
+            E::Let(_, t, v, b, _) => {
+                self.collect_lparams(t, out, seen);
+                self.collect_lparams(v, out, seen);
+                self.collect_lparams(b, out, seen);
+            }
+            E::Proj(_, _, x) => self.collect_lparams(x, out, seen),
+            _ => {}
+        }
+    }
+    fn level_params_of(&self, l: Level, out: &mut Vec<Name>) {
+        match self.m.st.lv.get(l) {
+            LNode::Param(n) => {
+                if !out.contains(&n) {
+                    out.push(n)
+                }
+            }
+            LNode::Succ(a) => self.level_params_of(a, out),
+            LNode::Max(a, b) | LNode::IMax(a, b) => {
+                self.level_params_of(a, out);
+                self.level_params_of(b, out);
+            }
+            _ => {}
+        }
+    }
+}
