@@ -44,7 +44,7 @@ test('pipeline classification, realm isolation, and mismatch-preserving reductio
   const evaluate = source => request({ kind: 'evaluate', source });
   try {
     assert.equal((await evaluate('export function main(){return [NaN,-0,"\\ud800",,Symbol("x")];}')).category, 'pass');
-    assert.equal((await evaluate('export async function main(){}')).category, 'frontend-rejected');
+    assert.equal((await evaluate('export async function* main(){}')).category, 'frontend-rejected');
     const unsupported = await evaluate('export function main(){return Math.random();}');
     assert.equal(unsupported.category, 'unsupported');
     assert.match(unsupported.reason, /Math.random/);
@@ -67,7 +67,8 @@ test('pipeline classification, realm isolation, and mismatch-preserving reductio
         assert.equal(batch.lean, actual, program.family);
       }
     }
-    const source = 'export function main(){let n=0;const noise=[1,2,3];const xs={[Symbol.iterator](){return this;},next(){return {done:false,get value(){n++;return 0;}};},return(){return {};}};const [,]=xs;return [n,noise];}';
+    // Node reports a sealed function frozen although its `prototype` stays writable (node-deviations/sealed-function.js).
+    const source = 'export function main(){const noise=[1,2,3];const f=function(){};Object.seal(f);return [Object.isFrozen(f),noise];}';
     assert.equal((await evaluate(source)).category, 'mismatch');
     const reduced = await request({ kind: 'minimize', source });
     assert.equal(reduced.category, 'mismatch');

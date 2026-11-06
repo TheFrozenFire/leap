@@ -493,26 +493,4 @@ impl<C: Core> Elab<C> {
     fn destructure_all_pub(&mut self, pats: &[(Syntax, Expr)], et: Expr, body: &Syntax) -> R<Expr> {
         self.destructure_all(pats, et, body)
     }
-
-    /// `by assumption`: a local hypothesis of the expected type.
-    pub fn elab_by(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let seq = stx.arg(1);
-        let tacs: Vec<Syntax> = seq.arg(0).arg(0).args().iter().filter(|t| t.atom_val() != Some(";")).cloned().collect();
-        if tacs.len() != 1 || tacs[0].kind() != self.k.tactic_assumption {
-            return err("tactic blocks are not supported");
-        }
-        self.try_postpone_if_none_or_mvar(expected)?;
-        let Some(et) = expected else { return err("assumption: expected type is not known") };
-        self.synthesize(super::Postpone::Yes)?;
-        let et = self.m.instantiate_mvars(et);
-        for x in self.m.ctx_fvars(self.m.lctx()).into_iter().rev() {
-            let t = self.m.fdecl(x).ty;
-            let s = self.m.save();
-            if self.m.is_def_eq(t, et).unwrap_or(false) {
-                return Ok(self.m.st().fvar(x));
-            }
-            self.m.restore(s);
-        }
-        err("assumption: no hypothesis of the expected type")
-    }
 }
