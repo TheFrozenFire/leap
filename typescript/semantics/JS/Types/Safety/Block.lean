@@ -439,3 +439,117 @@ theorem FlowOK.enter {decls : List (String × VarTy)} (hs : StoreOK W s)
 end enter
 
 end JS.Types
+
+namespace JS.Types
+
+section exit
+
+variable {W W' : StoreTy} {s s' : State} {env n : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)}
+
+theorem Ctx.extend_stable {decls : List (String × VarTy)} {x : String} (hx : decls.lookup x = none) :
+    (Γ.extend decls).stable x = Γ.stable x := by
+  have hnot : x ∉ decls.map (·.1) := by
+    intro hm
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hm
+    have := List.lookup_eq_none_iff.mp hx p hp
+    simp at this
+  unfold Ctx.stable
+  rw [Ctx.extend_lookup, hx, Option.none_or]
+  simp [Ctx.extend, hnot]
+
+/-- A name the record `n` lacks resolves from `n` as from its outer record. -/
+theorem Resolves.of_outer {rn : EnvRec} {x : String} {l : EnvLoc} (hn : s'.env? n = some rn)
+    (hx : rn.vars.lookup x = none) (ho : rn.outer = some env) (h : Resolves s' n x l) :
+    Resolves s' env x l := by
+  cases h with
+  | here he hx' => cases Option.some.inj (he.symm.trans hn); simp [hx] at hx'
+  | outer he _ _ ho' hr =>
+    cases Option.some.inj (he.symm.trans hn)
+    rw [ho] at ho'
+    cases ho'
+    exact hr
+
+theorem ThisIs.of_outer {rn : EnvRec} {v : Value} (hn : s'.env? n = some rn)
+    (ht : rn.thisBinding = none) (ho : rn.outer = some env) (h : ThisIs s' n v) : ThisIs s' env v := by
+  cases h with
+  | here he ht' => cases Option.some.inj (he.symm.trans hn); rw [ht] at ht'; cases ht'
+  | outer he _ ho' hr =>
+    cases Option.some.inj (he.symm.trans hn)
+    rw [ho] at ho'
+    cases ho'
+    exact hr
+
+theorem Flow.drop_typeOf (Γ : Ctx) (Ψ : Flow) (xs : List String) (x : String) (hx : x ∉ xs) :
+    (Ψ.drop xs).typeOf Γ x = Ψ.typeOf Γ x := by
+  have : (Ψ.drop xs).typeOf Γ x = (Ψ.forget xs).typeOf Γ x := rfl
+  rw [this, Flow.forget_typeOf]
+  simp [hx]
+
+/-- The facts after a block, without its names, hold in the enclosing environment. -/
+theorem FlowOK.exit {decls : List (String × VarTy)} {rn : EnvRec} {Ψ : Flow} {Φ : Flow}
+    (hn : s'.env? n = some rn) (ho : rn.outer = some env) (hthis : rn.thisBinding = none)
+    (hnames : ∀ x, decls.lookup x = none → rn.vars.lookup x = none)
+    (hfresh : Γ.fresh (decls.map (·.1)) = true) (h : FlowOK W' s' n (Γ.extend decls) σ Ψ)
+    (h0 : FlowOK W s env Γ σ Φ) (hs : StoreOK W s) (hp : Preserves W s s') (hw : W ≼ W')
+    (hnew : ∀ l bs, W'.envs l = some bs → W.envs l = none → s.envs.size ≤ l) :
+    FlowOK W' s' env Γ σ (Ψ.drop (decls.map (·.1))) := by
+  have hnot : ∀ x, (Γ.lookup x).isSome = true → x ∉ decls.map (·.1) := by
+    intro x hx hm
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hm
+    have := List.lookup_eq_none_iff.mp (fresh_lookup hfresh hx) p hp
+    simp at this
+  have back {x l b} (hx : (Γ.lookup x).isSome = true) (hb : BindingAt s' n x l b) :
+      BindingAt s' env x l b :=
+    ⟨hb.1.of_outer hn (hnames x (fresh_lookup hfresh hx)) ho, hb.2⟩
+  have hext : ∀ x, (Γ.lookup x).isSome = true → (Γ.extend decls).lookup x = Γ.lookup x := by
+    intro x hx; rw [Ctx.extend_lookup, fresh_lookup hfresh hx, Option.none_or]
+  refine ⟨fun x vt hx => ?_, fun y l bs t hr hwl hm => ?_, fun x t hx => ?_, fun i a hi => ?_, ?_⟩
+  · have hxs : (Γ.lookup x).isSome = true := by simp [hx]
+    obtain ⟨l, b, bs, hb, hwl, hm, hmut, hval, hst, hsh⟩ := h.vars x vt (by rw [hext x hxs]; exact hx)
+    refine ⟨l, b, bs, back hxs hb, hwl, hm, hmut, fun v hv t ht => hval v hv t ?_,
+      fun hs => hst (by rw [Ctx.extend_stable (fresh_lookup hfresh hxs)]; exact hs), hsh⟩
+    rw [Flow.drop_typeOf Γ Ψ _ x (hnot x hxs)] at ht
+    simpa [Flow.typeOf, hext x hxs] using ht
+  · have hr0 := hp.resolves_back hs hr (h0.this.elim fun _ hv => hv.1.exists_env)
+    cases hwl0 : W.envs l with
+    | some bs0 =>
+      have := (hw.2 l bs0 hwl0).1
+      rw [hwl] at this
+      exact h0.scope y l bs0 t hr0 hwl0 (Option.some.inj this ▸ hm)
+    | none =>
+      obtain ⟨e, he⟩ := hr0.exists_target
+      exact absurd (Logic.lt_of_env? he) (Nat.not_lt.mpr (hnew l bs hwl hwl0))
+  · have hx' : (x, t) ∈ Ψ.types := (List.mem_filter.mp hx).1
+    have hxn : x ∉ decls.map (·.1) := by simpa using (List.mem_filter.mp hx).2
+    have := h.types x t hx'
+    rw [Ctx.extend_lookup] at this
+    cases hd : decls.lookup x with
+    | none => rw [hd, Option.none_or] at this; exact this
+    | some vt =>
+      exact absurd (List.mem_map.mpr ⟨(x, vt), lookup_mem hd, rfl⟩) hxn
+  · have hi' : (i, a) ∈ (Ψ.forget (decls.map (·.1))).bounds := hi
+    obtain ⟨hin, hpi⟩ := List.mem_filter.mp hi'
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true] at hpi
+    obtain ⟨hga, hgi, la, ba, loc, len, w, m, hba, hbv, hko, hidx, hlt⟩ := h.bounds i a hin
+    have hlookup : ∀ y, ((Γ.extend decls).lookup y).isSome = true → y ∉ decls.map (·.1) →
+        (Γ.lookup y).isSome = true := by
+      intro y hy hny
+      rw [Ctx.extend_lookup] at hy
+      cases hd : decls.lookup y with
+      | none => rw [hd, Option.none_or] at hy; exact hy
+      | some vt => exact absurd (List.mem_map.mpr ⟨(y, vt), lookup_mem hd, rfl⟩) hny
+    have ha : (Γ.lookup a).isSome = true := hlookup a hga (by simpa using hpi.1)
+    have hiv : ∀ y, i = .var y → (Γ.lookup y).isSome = true := fun y hy => by
+      subst hy; exact hlookup y (hgi y rfl) (by simpa [Idx.mentions] using hpi.2 y)
+    refine ⟨ha, hiv, la, ba, loc, len, w, m, back ha hba, hbv, hko, ?_, hlt⟩
+    cases i with
+    | lit _ => exact hidx
+    | var y =>
+      obtain ⟨li, bi, ni, hbi, hvi, hni⟩ := hidx
+      exact ⟨li, bi, ni, back (hiv y rfl) hbi, hvi, hni⟩
+  · obtain ⟨v, hv, hty⟩ := h.this
+    exact ⟨v, hv.of_outer hn hthis ho, hty⟩
+
+end exit
+
+end JS.Types
