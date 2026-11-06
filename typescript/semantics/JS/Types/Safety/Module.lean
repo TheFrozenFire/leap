@@ -66,10 +66,12 @@ theorem globals_immutable {x : String} {vt : VarTy} (h : globals.lookup x = some
   simp only [globals, List.mem_cons, List.not_mem_nil, or_false] at hmem
   rcases hmem with h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h <;> rfl
 
-/-- A typed module of the fragment evaluates, from the initial realm, to exports of their types. -/
+/-- A typed module of the fragment evaluates, from the initial realm, to exports of their types,
+in a state whose closures run functions of the fragment. -/
 theorem fragment_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : HasModule m sig)
     (hfo : Stmt.listInFragment m.body = true) (k : Nat) :
-    ModuleOutcome m sig ((evalModule k m).run initialState) := by
+    ModuleOutcome m sig ((evalModule k m).run initialState) ∧
+      ∀ menv s', (evalModule k m).run initialState = (.ok menv, s') → FragmentClosures s' := by
   obtain ⟨hs₀, hl₀, hfc₀⟩ := initial_realm
   generalize hs : initialState = s at hs₀ hl₀ hfc₀ ⊢
   cases hm with
@@ -196,6 +198,7 @@ theorem fragment_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : Has
   rcases r with ⟨res, s'⟩
   cases res with
   | error a =>
+    refine ⟨?_, fun _ _ h => by cases h⟩
     cases a with
     | throw _ => trivial
     | outOfFuel => trivial
@@ -209,7 +212,9 @@ theorem fragment_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : Has
   | ret v => exact absurd hR.2 (by simp [Ctx.extend, moduleCtx, ValueHasType])
   | normal =>
   dsimp only
-  refine ⟨W', hst.ok, (hl₀.step hen).step hst, fun e l t hel het => ?_⟩
+  refine ⟨⟨W', hst.ok, (hl₀.step hen).step hst, fun e l t hel het => ?_⟩, fun _ _ h => ?_⟩
+  rotate_left
+  · cases h; exact hst.closures (hen.closures hfc₀)
   rw [hsig] at het
   obtain ⟨⟨e', l'⟩, hel', heq⟩ := List.mem_map.mp het
   simp only [Prod.mk.injEq] at heq
