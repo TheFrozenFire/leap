@@ -172,7 +172,8 @@ theorem StmtR.exit {decls : List (String × VarTy)} {Ψ : Fl} {J : Jumps} {W₁ 
     | some _ => rw [h] at this; cases this
   have hexit : ∀ Ψ', FlowOK W₃ s₃ s.envs.size (Γ.extend decls) σ Ψ' →
       FlowOK W₃ s₃ env Γ σ (Ψ'.drop (decls.map (·.1))) := fun Ψ' h =>
-    FlowOK.exit he' (by rw [ho]; exact hro) (by rw [hthis]; exact hrt) hnames hfresh h h0 hs
+    FlowOK.exit he' (by rw [ho]; exact hro) (by rw [hthis]; exact hrt) (fun x hx => hnames x (fresh_lookup hfresh hx))
+      hfresh h h0 hs
       hst.preserves hst.ext hst.newEnvs
   cases c with
   | normal =>

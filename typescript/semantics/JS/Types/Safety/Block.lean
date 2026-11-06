@@ -355,7 +355,7 @@ theorem FlowOK.enter_rec {W' : StoreTy} {s' : State} {n : EnvLoc} {r : EnvRec}
     (hbounds : ∀ i a, (i, a) ∈ Φ.bounds → (Γ.lookup a).isSome = true ∧
       (∀ y, i = .var y → (Γ.lookup y).isSome = true) ∧ BoundHolds s' env i a)
     (hn : s'.env? n = some r) (hro : r.outer = some env) (hru : r.unmodelled = [])
-    (hrv : ∀ x, decls.lookup x = none → r.vars.lookup x = none)
+    (hrv : ∀ x, decls.lookup x = none → (Γ.lookup x).isSome = true → r.vars.lookup x = none)
     (hrb : ∀ x vt, decls.lookup x = some vt → ∃ b, r.vars.lookup x = some b ∧
       (vt.mutable = true → b.mutable = true) ∧ ∀ v, b.value = some v → ValueHasType W' v (vt.ty.subst σ))
     (hW : W'.envs n = some (blockTy σ decls)) (hsh : W'.shared n = blockShared Γ decls)
@@ -363,8 +363,9 @@ theorem FlowOK.enter_rec {W' : StoreTy} {s' : State} {n : EnvLoc} {r : EnvRec}
     (hthis : ∃ v, ThisIs s' n v ∧ ValueHasType W' v (Γ.this.subst σ)) :
     FlowOK W' s' n (Γ.extend decls) σ Ψ := by
   have hnd := fresh_nodup hfresh
-  have outer {x l b} (hb : BindingAt s' env x l b) (hx : decls.lookup x = none) : BindingAt s' n x l b :=
-    hb.outer_rec hn (hrv x hx) hru hro
+  have outer {x l b} (hb : BindingAt s' env x l b) (hx : decls.lookup x = none)
+      (hg : (Γ.lookup x).isSome = true) : BindingAt s' n x l b :=
+    hb.outer_rec hn (hrv x hx hg) hru hro
   have hstable : ∀ x, decls.lookup x = none → (Γ.extend decls).stable x = Γ.stable x := by
     intro x hx
     have hnot : x ∉ decls.map (·.1) := by
@@ -410,7 +411,7 @@ theorem FlowOK.enter_rec {W' : StoreTy} {s' : State} {n : EnvLoc} {r : EnvRec}
       rw [hd] at hx
       simp only [Option.none_or] at hx
       obtain ⟨l, b, bs, hb, hwl, hm, hmut, hval, hst, hsh'⟩ := hvars x vt hx
-      refine ⟨l, b, bs, outer hb hd, hwl, hm, hmut, fun v hv t ht => hval v hv t ?_,
+      refine ⟨l, b, bs, outer hb hd (by simp [hx]), hwl, hm, hmut, fun v hv t ht => hval v hv t ?_,
         fun h => hst (hstable x hd ▸ h), fun hm hcw => hsh' hm hcw⟩
       have hnone : Ψ.types.lookup x = Φ.types.lookup x := by rw [hty]
       simpa [Flow.typeOf, Ctx.extend_lookup, hd, hnone] using ht
@@ -420,7 +421,12 @@ theorem FlowOK.enter_rec {W' : StoreTy} {s' : State} {n : EnvLoc} {r : EnvRec}
       rw [Ctx.extend_lookup]
       cases hd : decls.lookup y with
       | some _ => simp
-      | none => rw [hrv y hd] at hx'; cases hx'
+      | none =>
+        rw [hW] at hwl; cases hwl
+        obtain ⟨p, hp, he⟩ := List.mem_map.mp hm
+        simp only [Prod.mk.injEq] at he
+        have := List.lookup_eq_none_iff.mp hd p hp
+        simp [he.1] at this
     | outer he hx' hu ho hr' =>
       cases Option.some.inj (he.symm.trans hn)
       rw [hro] at ho
@@ -441,12 +447,12 @@ theorem FlowOK.enter_rec {W' : StoreTy} {s' : State} {n : EnvLoc} {r : EnvRec}
     obtain ⟨ha, hgi, la, ba, loc, len, w, n', hba, hbv, ho, hidx, hn'⟩ := hbounds i a hi
     refine ⟨by rw [Ctx.extend_lookup]; cases decls.lookup a <;> simp [ha],
       fun y hy => by rw [Ctx.extend_lookup]; cases decls.lookup y <;> simp [hgi y hy],
-      la, ba, loc, len, w, n', outer hba (fresh_lookup hfresh ha), hbv, ho, ?_, hn'⟩
+      la, ba, loc, len, w, n', outer hba (fresh_lookup hfresh ha) ha, hbv, ho, ?_, hn'⟩
     cases i with
     | lit _ => exact hidx
     | var y =>
       obtain ⟨li, bi, ni, hbi, hvi, hni⟩ := hidx
-      exact ⟨li, bi, ni, outer hbi (fresh_lookup hfresh (hgi y rfl)), hvi, hni⟩
+      exact ⟨li, bi, ni, outer hbi (fresh_lookup hfresh (hgi y rfl)) (hgi y rfl), hvi, hni⟩
   · exact hthis
 
 end enter
@@ -501,7 +507,7 @@ theorem Flow.drop_typeOf (Γ : Ctx) (Ψ : Flow) (xs : List String) (x : String) 
 /-- The facts after a block, without its names, hold in the enclosing environment. -/
 theorem FlowOK.exit {decls : List (String × VarTy)} {rn : EnvRec} {Ψ : Flow} {Φ : Flow}
     (hn : s'.env? n = some rn) (ho : rn.outer = some env) (hthis : rn.thisBinding = none)
-    (hnames : ∀ x, decls.lookup x = none → rn.vars.lookup x = none)
+    (hnames : ∀ x, (Γ.lookup x).isSome = true → rn.vars.lookup x = none)
     (hfresh : Γ.fresh (decls.map (·.1)) = true) (h : FlowOK W' s' n (Γ.extend decls) σ Ψ)
     (h0 : FlowOK W s env Γ σ Φ) (hs : StoreOK W s) (hp : Preserves W s s') (hw : W ≼ W')
     (hnew : ∀ l bs, W'.envs l = some bs → W.envs l = none → s.envs.size ≤ l) :
@@ -513,7 +519,7 @@ theorem FlowOK.exit {decls : List (String × VarTy)} {rn : EnvRec} {Ψ : Flow} {
     simp at this
   have back {x l b} (hx : (Γ.lookup x).isSome = true) (hb : BindingAt s' n x l b) :
       BindingAt s' env x l b :=
-    ⟨hb.1.of_outer hn (hnames x (fresh_lookup hfresh hx)) ho, hb.2⟩
+    ⟨hb.1.of_outer hn (hnames x hx) ho, hb.2⟩
   have hext : ∀ x, (Γ.lookup x).isSome = true → (Γ.extend decls).lookup x = Γ.lookup x := by
     intro x hx; rw [Ctx.extend_lookup, fresh_lookup hfresh hx, Option.none_or]
   refine ⟨fun x vt hx => ?_, fun y l bs t hr hwl hm => ?_, fun x t hx => ?_, fun i a hi => ?_, ?_⟩
