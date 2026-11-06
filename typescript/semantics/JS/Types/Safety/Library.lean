@@ -36,7 +36,7 @@ theorem MethodAt.step {W W' : StoreTy} {s s' : State} {proto : Loc} {name b : St
 theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summary}
     {inits : List String} (h : LibraryOK W s) (hst : Step W s W' s' env sm inits) :
     LibraryOK W' s' := by
-  obtain ⟨hgt, hgs, hgb, hbuiltin, harr, hstr, hobj, harrp, hstrp, hstorage, hprotos⟩ := h
+  obtain ⟨hgt, hgs, hgb, hbuiltin, harr, hstr, hobj, harrp, hstrp, hstorage, hprotos, hres⟩ := h
   have hp := hst.preserves
   have hi := hp.intrinsics
   have hg := hp.globalEnv
@@ -46,7 +46,7 @@ theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summ
     · rw [hstorage l hl d hd] at hs; cases hs
     · exact ho'
   have hlib : libraryObjects s' = libraryObjects s := by simp [libraryObjects, hi]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [hg]; exact (hst.ext.2 _ _ hgt).1
   · rw [hg, (hst.ext.2 _ _ hgt).2]; exact hgs
   · intro x vt hx
@@ -101,5 +101,7 @@ theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summ
   · intro l hl
     rw [hi] at hl
     exact Nat.lt_of_lt_of_le (hprotos l hl) hp.objs_size
+  · obtain ⟨o, ho, hn⟩ := hres
+    exact ⟨o, by rw [hi]; exact unchanged _ (by simp [libraryObjects]) o ho, hn⟩
 
 end JS.Types

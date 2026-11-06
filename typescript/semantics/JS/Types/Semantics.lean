@@ -317,8 +317,9 @@ def NoNumericKeys (o : Obj) : Prop :=
 is typed with the globals typed code may name, which are initialized; the built-in functions
 typed code can reach satisfy their contracts, the array and string methods the library admits
 for every element type; the prototypes of arrays and strings end in `Object.prototype`, have no
-numeric keys, and are not storage typed code may write; and the prototypes of functions and of
-the errors the interpreter throws, and the functions `arguments` objects hold, exist. -/
+numeric keys, and are not storage typed code may write; the prototypes of functions and of the
+errors the interpreter throws, and the functions `arguments` objects hold, exist; and
+`Object.prototype` has no property, modelled or not, outside the reserved names. -/
 def LibraryOK (W : StoreTy) (s : State) : Prop :=
   W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty)) ∧ W.shared s.globalEnv = [] ∧
   (∀ x vt, globals.lookup x = some vt → ∃ b, BindingAt s s.globalEnv x s.globalEnv b ∧
@@ -337,7 +338,9 @@ def LibraryOK (W : StoreTy) (s : State) : Prop :=
   (∀ l ∈ [s.intrinsics.functionPrototype, s.intrinsics.typeErrorPrototype,
     s.intrinsics.rangeErrorPrototype, s.intrinsics.referenceErrorPrototype,
     s.intrinsics.syntaxErrorPrototype, s.intrinsics.arrayValues, s.intrinsics.throwTypeError],
-    l < s.objs.size)
+    l < s.objs.size) ∧
+  (∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ ∀ n, n ∉ reservedNames →
+    o.ownProperty? (.ofString n) = none ∧ o.unmodelled.contains (.ofString n) = false)
 
 /-- A function object behaves as its type says when called through the interpreter, for every
 valid argument and receiver of the parameter types and closed type arguments, in every later

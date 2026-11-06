@@ -94,26 +94,28 @@ theorem setObj_closureHasType {c : Closure} {F : Ty} (h : ClosureHasType W s c F
   exact ⟨f, Γc, F₀, σ, hc, hkc, hf, hwf, hwF, hF, hσ, hcl, setObj_flowOK ho hk he,
     fun y hy l bs t hr => hsh y hy l bs t (setObj_resolves.mp hr)⟩
 
-include ho hd hsd in
-/-- `Object.prototype` is no storage object, and nothing precedes it on its chain. -/
-theorem setObj_prototypeLacks (hl : LibraryOK W s) {name : PropertyKey}
-    (h : PrototypeLacks s name (some s.intrinsics.objectPrototype)) :
+include hd hsd in
+/-- `Object.prototype` is no storage object. -/
+theorem objectPrototype_ne (hl : LibraryOK W s) : s.intrinsics.objectPrototype ≠ l := by
+  rintro rfl
+  have := hl.2.2.2.2.2.2.2.2.2.1 _ (by simp [libraryObjects]) d hd
+  rw [hsd] at this
+  cases this
+
+/-- Nothing precedes `Object.prototype` on its chain. -/
+theorem setObj_prototypeLacks (hl : LibraryOK W s) (hne : s.intrinsics.objectPrototype ≠ l)
+    {name : PropertyKey} (h : PrototypeLacks s name (some s.intrinsics.objectPrototype)) :
     PrototypeLacks ({ s with objs := s.objs.set! l o' } : State) name (some s.intrinsics.objectPrototype) := by
   obtain ⟨op, hop, hopp, _⟩ := hl.2.2.2.2.2.2.1
-  have hne : s.intrinsics.objectPrototype ≠ l := by
-    rintro rfl
-    have := hl.2.2.2.2.2.2.2.2.2.1 _ (by simp [libraryObjects]) d hd
-    rw [hsd] at this
-    cases this
   cases h with
   | step ho' hown hu _ =>
     rw [hop] at ho'
     cases ho'
     exact .step (by rw [setObj_obj?_ne hne]; exact hop) hown hu (by rw [hopp]; exact .root)
 
-include ho hd hsd hk in
-theorem setObj_objOK (hl : LibraryOK W s) {o₂ : Obj} {d₂ : ObjTy} (h : ObjOK W s o₂ d₂) :
-    ObjOK W ({ s with objs := s.objs.set! l o' } : State) o₂ d₂ := by
+include ho hk in
+theorem setObj_objOK (hl : LibraryOK W s) (hne : s.intrinsics.objectPrototype ≠ l) {o₂ : Obj}
+    {d₂ : ObjTy} (h : ObjOK W s o₂ d₂) : ObjOK W ({ s with objs := s.objs.set! l o' } : State) o₂ d₂ := by
   cases d₂ with
   | record fs =>
     refine ⟨h.1, h.2.1, h.2.2.1, fun n m t hm => ?_⟩
@@ -123,7 +125,7 @@ theorem setObj_objOK (hl : LibraryOK W s) {o₂ : Obj} {d₂ : ObjTy} (h : ObjOK
     · exact id
     · exact id
     · exact fun h' => ⟨h'.1, h'.2.1, by
-        rw [h.2.2.1] at h' ⊢; exact setObj_prototypeLacks ho hd hsd hl h'.2.2⟩
+        rw [h.2.2.1] at h' ⊢; exact setObj_prototypeLacks hl hne h'.2.2⟩
   | array t => exact h
   | tuple ts => exact h
   | function F =>
@@ -135,19 +137,18 @@ theorem setObj_objOK (hl : LibraryOK W s) {o₂ : Obj} {d₂ : ObjTy} (h : ObjOK
     · exact id
   | builtin name F => exact h
 
-include ho hd hsd hk in
-/-- The write keeps the state typed when the new object agrees with the storage type and is
-well-formed. -/
-theorem setObj_storeOK (hs : StoreOK W s) (hl : LibraryOK W s) (hok : ObjOK W s o' d)
-    (hwf : Logic.ObjWF s l o') : StoreOK W ({ s with objs := s.objs.set! l o' } : State) := by
+include ho hk in
+/-- The write keeps the state typed when the new object agrees with the storage type, if any, and
+is well-formed. -/
+theorem setObj_storeOK (hs : StoreOK W s) (hl : LibraryOK W s) (hne : s.intrinsics.objectPrototype ≠ l)
+    (hok : ∀ d', W.objs l = some d' → ObjOK W s o' d') (hwf : Logic.ObjWF s l o') :
+    StoreOK W ({ s with objs := s.objs.set! l o' } : State) := by
   refine ⟨fun l₂ d₂ hd₂ => ?_, fun l₂ bs hb => ?_, hs.cells.setObj hwf⟩
   · by_cases hl₂ : l₂ = l
     · subst hl₂
-      rw [hd] at hd₂
-      cases hd₂
-      exact ⟨o', setObj_obj?_eq ho, setObj_objOK ho hd hsd hk hl hok⟩
+      exact ⟨o', setObj_obj?_eq ho, setObj_objOK ho hk hl hne (hok d₂ hd₂)⟩
     · obtain ⟨o₂, ho₂, hok₂⟩ := hs.objs l₂ d₂ hd₂
-      exact ⟨o₂, by rw [setObj_obj?_ne hl₂]; exact ho₂, setObj_objOK ho hd hsd hk hl hok₂⟩
+      exact ⟨o₂, by rw [setObj_obj?_ne hl₂]; exact ho₂, setObj_objOK ho hk hl hne hok₂⟩
   · exact hs.envs l₂ bs hb
 
 include ho hd hsd hk in
@@ -184,7 +185,8 @@ theorem setObj_step (hs : StoreOK W s) (hl : LibraryOK W s) (hok : ObjOK W s o' 
     (hwf : Logic.ObjWF s l o') (env : EnvLoc) (sm : Summary) (inits : List String) :
     Step W s W ({ s with objs := s.objs.set! l o' } : State) env sm inits where
   ext := WorldExtends.refl W
-  ok := setObj_storeOK ho hd hsd hk hs hl hok hwf
+  ok := setObj_storeOK ho hk hs hl (objectPrototype_ne hd hsd hl) (fun d' hd' => by
+    rw [hd] at hd'; cases hd'; exact hok) hwf
   preserves := setObj_preserves ho hd hsd hk
   assigns := by
     intro _ _ _ _ e e' _ _ he he'
@@ -196,5 +198,33 @@ theorem setObj_step (hs : StoreOK W s) (hl : LibraryOK W s) (hok : ObjOK W s o' 
   closures := (setObj_closuresFrom ho hk).fragment
 
 end write
+
+/-- A write to an object allocated after `s` that the store typing does not type keeps a step
+from `s`. -/
+theorem Step.setObj_fresh {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summary}
+    {inits : List String} {l : Loc} {o o' : Obj} (hst : Step W s W' s' env sm inits)
+    (hl : s.objs.size ≤ l) (ho : s'.obj? l = some o) (hw : W'.objs l = none)
+    (hk : KindGrows o.kind o'.kind) (hlib : LibraryOK W' s')
+    (hne : s'.intrinsics.objectPrototype ≠ l) (hwf : Logic.ObjWF s' l o') :
+    Step W s W' ({ s' with objs := s'.objs.set! l o' } : State) env sm inits where
+  ext := hst.ext
+  ok := setObj_storeOK ho hk hst.ok hlib hne (fun d hd => by rw [hw] at hd; cases hd) hwf
+  preserves := by
+    have P := hst.preserves
+    refine ⟨by simpa using P.objs_size, P.envs_size, P.envs, fun l₂ o₂ ho₂ => ?_, fun l₂ len w h => ?_,
+      P.intrinsics, P.globalEnv⟩
+    · have hne₂ : l₂ ≠ l := by have := obj?_lt ho₂; lomega
+      rcases P.objs l₂ o₂ ho₂ with hd | ho₂'
+      · exact .inl hd
+      · exact .inr (by rw [setObj_obj?_ne hne₂]; exact ho₂')
+    · obtain ⟨len', w', h', hle⟩ := P.lengths l₂ len w h
+      obtain ⟨len'', h'', hle'⟩ := setObj_kind ho hk h'
+      exact ⟨len'', w', h'', by omega⟩
+  assigns := by
+    intro l₂ bs x t e e' hw₂ hx he he'
+    exact hst.assigns l₂ bs x t e e' hw₂ hx he he'
+  newObjs := hst.newObjs
+  newEnvs := hst.newEnvs
+  closures := fun hf => (setObj_closuresFrom ho hk).fragment (hst.closures hf)
 
 end JS.Types

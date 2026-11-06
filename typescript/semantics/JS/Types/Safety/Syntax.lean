@@ -35,12 +35,20 @@ def Expr.inFragment : Expr → Bool
   | .call (.ident _) args => ArrayElem.exprsInFragment args
   | .call (.member o _) args => o.inFragment && ArrayElem.exprsInFragment args
   | .array elems => ArrayElem.exprsInFragment elems && decide (elems.length < 2^32 - 1)
+  | .object props => PropDef.initsInFragment props
   | _ => false
 
 /-- Elements of the fragment: expressions. -/
 def ArrayElem.exprsInFragment : List ArrayElem → Bool
   | [] => true
   | .expr e :: es => e.inFragment && ArrayElem.exprsInFragment es
+  | _ :: _ => false
+
+/-- Properties of the fragment: literal keys initialized by expressions of the fragment that are
+not anonymous functions. -/
+def PropDef.initsInFragment : List PropDef → Bool
+  | [] => true
+  | .init (.lit _) e :: ps => e.inFragment && e.unnamed && PropDef.initsInFragment ps
   | _ :: _ => false
 
 /-- A function of the fragment: an ordinary or arrow function with named parameters and no rest

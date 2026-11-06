@@ -31,7 +31,7 @@ theorem run_throwError {α : Type} (kind : ErrorKind) (msg : String) (s : State)
 
 theorem errorProto_lt {W : StoreTy} {s : State} (hl : LibraryOK W s) (kind : ErrorKind) :
     errorProto s.intrinsics kind < s.objs.size := by
-  have h := hl.2.2.2.2.2.2.2.2.2.2
+  have h := hl.2.2.2.2.2.2.2.2.2.2.1
   cases kind <;> simp_all [errorProto]
 
 theorem cells_pushError {W : StoreTy} {s : State} (hs : StoreOK W s) (hl : LibraryOK W s)

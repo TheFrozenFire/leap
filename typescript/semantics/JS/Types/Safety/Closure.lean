@@ -199,7 +199,7 @@ variable {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String 
 
 theorem LibraryOK.functionPrototype_lt (hl : LibraryOK W s) :
     s.intrinsics.functionPrototype < s.objs.size :=
-  hl.2.2.2.2.2.2.2.2.2.2 _ (by simp)
+  hl.2.2.2.2.2.2.2.2.2.2.1 _ (by simp)
 
 theorem LibraryOK.objectPrototype_lt (hl : LibraryOK W s) :
     s.intrinsics.objectPrototype < s.objs.size := by
