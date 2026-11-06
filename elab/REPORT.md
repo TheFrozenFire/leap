@@ -6,22 +6,21 @@ leap-elab elaborates the 991 term-mode Mathlib declarations of the [term-elab be
 
 | | leap-elab | stock Lean |
 | --- | --- | --- |
-| declarations passing the gate | **957** of 991 (96.6%) | 991 |
-| user instructions, all 991 | **42.9 G** | 158.2 G |
-| user instructions, passing declarations | 41.4 G | |
+| declarations passing the gate | **972** of 991 (98.1%) | 991 |
+| user instructions, all 991 | **19.1 G** | 158.2 G |
+| user instructions, passing declarations | 18.9 G | |
 
 Instructions are counted in-process (`perf_event_open`, user mode, this thread) around each declaration's preamble and declaration; environment loading, the kernel check and the gate are excluded. Every declaration that elaborates passes the gate: the kernel accepts it, its universe parameters equal stock's, and its type (and value, for non-theorems) is definitionally equal to stock's.
 
-The heavy declarations are uniformly cheaper than stock by about the same factor as the median, so the gap to stock is the engine's constant factor on the same algorithm, not a few pathological cases: instance synthesis is about three quarters of all instructions and `isDefEq` inside it most of the rest.
+The heavy declarations are uniformly cheaper than stock by about the same factor as the median, so the gap to stock is the engine's constant factor on the same algorithm, not a few pathological cases: instance synthesis is about two thirds of all instructions, most of it in `isDefEq`.
 
 The declarations that do not elaborate:
 
 | count | cause |
 | --- | --- |
-| 13 | auto-param arguments whose default is a tactic (`omega`, `aesop_cat`, `simp`); leap-elab runs no tactics |
-| 5 | notations not implemented: `termCongr` (3), `deltaStx`, `UniqueMDiffAt` |
-| 3 | structure instances with missing fields (`hom_inv_id`/`inv_hom_id` are auto-param tactics) |
-| 13 | individual instance, field-notation and pattern failures |
+| 13 | auto-param arguments whose default is a tactic (`omega`, `lia`, `cat_disch`); leap-elab runs no tactics |
+| 2 | structure instances whose missing fields are auto-param tactics (`cat_disch`) |
+| 4 | notations not implemented: `congr(…)` (`termCongr`, 3) and `UniqueMDiffAt[…]` |
 
 ## Design
 
