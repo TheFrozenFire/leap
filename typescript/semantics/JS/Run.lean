@@ -44,7 +44,7 @@ def serializeString (s : JSString) : String :=
 `u` undefined, `null`, `true`, `false`, `n:` and the 16 hexadecimal digits of a Number's bits
 (NaN as `n:nan`), strings as their code units in hexadecimal, arrays as `[e,…]` with holes
 empty, functions as `function`, error objects as `error:` and the serialization of their
-`message`, other objects as `{key:value,…}` over their own enumerable properties in
+`name` (messages of the errors the engine throws are implementation-defined), other objects as `{key:value,…}` over their own enumerable properties in
 [[OwnPropertyKeys]] order. Nesting deeper than `depth` is `…`. -/
 partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
   match v with
@@ -63,9 +63,9 @@ partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
         "[" ++ ",".intercalate (elems.toList.map fun e => e.elim "" (serialize s (depth - 1))) ++ "]"
       | .closure _ | .builtin _ => "function"
       | .error =>
-        "error:" ++ (match o.props.lookup (ofString "message") with
-          | some p => serialize s (depth - 1) p.value
-          | none => "u")
+        "error:" ++ (match ((findProperty? l (ofString "name")).run.run s).1 with
+          | .ok (some p) => serialize s (depth - 1) p.value
+          | _ => "u")
       | _ =>
         let keys := ((ownPropertyKeys l).run.run s).1
         match keys with
