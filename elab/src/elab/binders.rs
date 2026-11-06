@@ -60,7 +60,22 @@ impl Elab {
             if dflt.nargs() > 0 {
                 let d = dflt.arg(0);
                 if d.kind() == self.k.binder_tactic {
-                    return err("auto-param binders are not supported");
+                    // `(x : T := by tac)`: `autoParam T stx`. The tactic is not run
+                    // for binders; its syntax does not matter up to definitional
+                    // equality (`autoParam` unfolds to `T`).
+                    let ap = self.m.k.auto_param;
+                    let missing = self.m.st.names.of("Lean.Syntax.missing");
+                    let missing = self.expr_syntax_const(missing);
+                    let ty2 = Syntax::node(
+                        self.k.app,
+                        vec![Syntax::ident(ap), Syntax::node(self.k.null, vec![ty.clone(), missing])],
+                    );
+                    let mut out = Vec::new();
+                    for i in ids.args() {
+                        let id = self.binder_ident_name(i);
+                        out.push(BinderView { id, bi, ty: ty2.clone() });
+                    }
+                    return Ok(out);
                 }
                 if d.kind() == self.k.binder_default {
                     // `(x : T := v)`: an `optParam`.
@@ -163,20 +178,22 @@ impl Elab {
             let mut xs = Vec::new();
             for v in views {
                 let t = self.elab_type(&v.ty)?;
-                let x = self.m.push_local(v.id, t, None, v.bi, false);
-                xs.push(x);
+                // Unify with the expected domain before adding the variable, so
+                // that a class-typed binder becomes a local instance.
+                let mut body_ty = None;
                 if let Some(et) = exp {
                     let et = self.m.instantiate_mvars(et);
                     let et = self.m.whnf(et);
-                    match self.m.st.get(et) {
-                        E::Pi(_, _, d, b2) => {
-                            let d = self.m.consume_type_annotations(d);
-                            let _ = self.m.is_def_eq(t, d)?;
-                            exp = Some(self.m.st.instantiate1(b2, x));
-                        }
-                        _ => exp = None,
+                    if let E::Pi(_, _, d, b2) = self.m.st.get(et) {
+                        let d = self.m.consume_type_annotations(d);
+                        let _ = self.m.is_def_eq(t, d)?;
+                        body_ty = Some(b2);
                     }
                 }
+                let t = self.m.instantiate_mvars(t);
+                let x = self.m.push_local(v.id, t, None, v.bi, false);
+                xs.push(x);
+                exp = body_ty.map(|b2| self.m.st.instantiate1(b2, x));
             }
             let e = self.elab_ensuring(&body, exp)?;
             self.m.mk_lambda(&xs, e)
@@ -420,7 +437,71 @@ impl Elab {
         Ok(v)
     }
 
-    pub fn _unused(&self) -> Name {
-        Name::ANON
+    fn expr_syntax_const(&mut self, c: Name) -> Syntax {
+        let e = self.m.st.cnst(c, &[]);
+        self.expr_syntax(e)
+    }
+
+    /// `match` with one alternative whose patterns are anonymous
+    /// constructors and variables: `casesOn` on each discriminant.
+    pub fn elab_match(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        if stx.arg(1).nargs() > 0 || stx.arg(2).nargs() > 0 {
+            return err("unsupported match (generalizing or motive)");
+        }
+        let alts = stx.arg(5).arg(0);
+        if alts.nargs() != 1 {
+            return err("unsupported match with several alternatives");
+        }
+        let alt = alts.arg(0);
+        let mut pats: Vec<Syntax> = Vec::new();
+        fn flat(s: &Syntax, out: &mut Vec<Syntax>, null: Name) {
+            if s.kind() == null {
+                for a in s.args() {
+                    flat(a, out, null);
+                }
+            } else if s.atom_val() != Some(",") {
+                out.push(s.clone());
+            }
+        }
+        flat(&alt.arg(1), &mut pats, self.k.null);
+        let discrs: Vec<Syntax> = stx.arg(3).args().iter().filter(|d| d.kind() == self.k.match_discr).cloned().collect();
+        if discrs.len() != pats.len() || discrs.iter().any(|d| d.arg(0).nargs() > 0) {
+            return err("unsupported match discriminants");
+        }
+        self.try_postpone_if_none_or_mvar(expected)?;
+        let Some(et) = expected else { return err("match: expected type is not known") };
+        let mut vs = Vec::new();
+        for d in &discrs {
+            vs.push(self.elab(&d.arg(1), None)?);
+        }
+        self.synthesize(super::Postpone::Yes)?;
+        let pairs: Vec<(Syntax, Expr)> = pats.into_iter().zip(vs).collect();
+        let rhs = alt.arg(3);
+        self.destructure_all_pub(&pairs, et, &rhs)
+    }
+    fn destructure_all_pub(&mut self, pats: &[(Syntax, Expr)], et: Expr, body: &Syntax) -> R<Expr> {
+        self.destructure_all(pats, et, body)
+    }
+
+    /// `by assumption`: a local hypothesis of the expected type.
+    pub fn elab_by(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let seq = stx.arg(1);
+        let tacs: Vec<Syntax> = seq.arg(0).arg(0).args().iter().filter(|t| t.atom_val() != Some(";")).cloned().collect();
+        if tacs.len() != 1 || tacs[0].kind() != self.k.tactic_assumption {
+            return err("tactic blocks are not supported");
+        }
+        self.try_postpone_if_none_or_mvar(expected)?;
+        let Some(et) = expected else { return err("assumption: expected type is not known") };
+        self.synthesize(super::Postpone::Yes)?;
+        let et = self.m.instantiate_mvars(et);
+        for x in self.m.ctx_fvars(self.m.lctx).into_iter().rev() {
+            let t = self.m.fvars[x as usize].ty;
+            let s = self.m.save();
+            if self.m.is_def_eq(t, et).unwrap_or(false) {
+                return Ok(self.m.st.fvar(x));
+            }
+            self.m.restore(s);
+        }
+        err("assumption: no hypothesis of the expected type")
     }
 }

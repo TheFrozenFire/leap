@@ -153,15 +153,31 @@ impl Meta {
         }
     }
     fn eta_strict_reduce(&mut self, e: Expr, root: bool) -> Expr {
-        // `fun x => f x` with `f` not mentioning `x`.
-        if let E::Lam(_, _, _, b) = self.st.get(e)
-            && let E::App(f, a) = self.st.get(b)
-            && self.st.get(a) == E::BVar(0)
-            && self.st.ex.lbr(f) == 0
-        {
-            return self.dt_reduce(f, root);
+        // `fun xs => f xs` with `f` not mentioning `xs` (Lean's `etaExpandedStrict?`).
+        let mut n = 0u32;
+        let mut b = e;
+        while let E::Lam(_, _, _, body) = self.st.get(b) {
+            b = body;
+            n += 1;
         }
-        e
+        if n == 0 {
+            return e;
+        }
+        let (f, args) = self.st.app_args(b);
+        if args.len() < n as usize {
+            return e;
+        }
+        let k = args.len() - n as usize;
+        for (i, &a) in args[k..].iter().enumerate() {
+            if self.st.get(a) != E::BVar(n - 1 - i as u32) {
+                return e;
+            }
+        }
+        let g = self.st.apps(f, &args[..k]);
+        if self.st.ex.lbr(g) > 0 {
+            return e;
+        }
+        self.dt_reduce(g, root)
     }
 
     fn is_numeral(&self, e: Expr) -> Option<u64> {

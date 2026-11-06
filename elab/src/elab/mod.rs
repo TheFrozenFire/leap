@@ -600,6 +600,11 @@ impl Elab {
         if self.m.is_def_eq(et, expected)? {
             return Ok(e);
         }
+        if self.trace {
+            let a = self.m.instantiate_mvars(et);
+            let b = self.m.instantiate_mvars(expected);
+            eprintln!("{:w$}ensure_has_type: {} =?= {} failed", "", self.show(a), self.show(b), w = self.depth * 2);
+        }
         self.mk_coe(expected, e)
     }
 

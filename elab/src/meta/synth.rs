@@ -760,8 +760,82 @@ impl Meta {
             entry.waiters.push(Waiter::Consumer(cn));
             return Ok(());
         }
+        if let Some((ty2, transformer)) = self.remove_unused_arguments(g)? {
+            let key2 = self.table_key(ty2);
+            if let Some(entry) = s.table.get(&key2) {
+                let answers: Vec<Rc<Answer>> = entry.answers.clone();
+                let mut transformed = Vec::new();
+                for a in answers {
+                    let v = self.instantiate_mvars(a.res.expr);
+                    let tr = self.st.beta(transformer, &[v]);
+                    let ty = self.infer(tr)?;
+                    transformed.push(Rc::new(Answer { res: Cached { expr: tr, num_mvars: a.res.num_mvars, lparams: a.res.lparams.clone() }, ty, size: a.size }));
+                }
+                for a in transformed {
+                    s.rstack.push((cn.clone(), a));
+                }
+                s.table.get_mut(&key2).unwrap().waiters.push(Waiter::Consumer(cn));
+                return Ok(());
+            }
+            let lctx = self.mvars[gm as usize].lctx;
+            let g2 = self.new_mvar_in(ty2, lctx, MKind::Natural, Name::ANON);
+            let snap = self.snapshot(&s.base);
+            let mut subgoals = vec![g2];
+            subgoals.extend(cn.subgoals.iter().copied());
+            let cn2 = CNode { mvar: cn.mvar, key: cn.key, snap: snap.clone(), subgoals, size: cn.size };
+            return self.new_subgoal(s, snap, key2, g2, Waiter::Consumer(cn2));
+        }
         let snap = cn.snap.clone();
         self.new_subgoal(s, snap, key, g, Waiter::Consumer(cn))
+    }
+
+    /// `removeUnusedArguments?`: the goal type without the binders its body
+    /// does not use, and the function turning a solution of it into one of the goal.
+    fn remove_unused_arguments(&mut self, g: Expr) -> R<Option<(Expr, Expr)>> {
+        let E::MVar(gm) = self.st.get(g) else { return Ok(None) };
+        let t = self.mvars[gm as usize].ty;
+        let t = self.instantiate_mvars(t);
+        let mut unused = false;
+        let mut b = t;
+        while let E::Pi(_, _, _, body) = self.st.get(b) {
+            if !self.st.has_loose_bvar(body, 0) {
+                unused = true;
+                break;
+            }
+            b = body;
+        }
+        if !unused {
+            return Ok(None);
+        }
+        let saved = self.lctx;
+        self.lctx = self.mvars[gm as usize].lctx;
+        let r = (|| {
+            let (xs, body) = self.forall_telescope(t);
+            let mut ys: Vec<Expr> = Vec::new();
+            for &x in xs.iter().rev() {
+                let xid = self.fvar_id(x);
+                let used = self.depends_on_fvar(body, xid) || ys.iter().any(|&y| {
+                    let yt = self.fvars[self.fvar_id(y) as usize].ty;
+                    self.depends_on_fvar(yt, xid)
+                });
+                if used {
+                    ys.insert(0, x);
+                }
+            }
+            let ty2 = self.mk_forall(&ys, body)?;
+            let fname = self.st.names.of("redf");
+            let f = self.push_local_raw(fname, ty2, None, BI::Default);
+            let fys = self.st.apps(f, &ys);
+            let inner = self.mk_lambda_eta_pub(&xs, fys)?;
+            let tr = self.mk_lambda_eta_pub(&[f], inner)?;
+            Ok(Some((ty2, tr)))
+        })();
+        self.lctx = saved;
+        r
+    }
+    fn depends_on_fvar(&mut self, e: Expr, x: u32) -> bool {
+        let e = self.instantiate_mvars(e);
+        self.mentions_fvar_pub(e, x)
     }
 
     fn add_answer(&mut self, s: &mut Search, cn: CNode) -> R<()> {

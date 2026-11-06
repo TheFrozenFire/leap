@@ -147,5 +147,10 @@ kinds! {
     group = "group",
     expr_stx = "leap.exprStx",
     bundle_of = "CategoryTheory.term↧_",
+    match_ = "Lean.Parser.Term.match",
+    match_discr = "Lean.Parser.Term.matchDiscr",
+    fast_instance = "Mathlib.Elab.FastInstance.fastInstance",
+    tactic_seq = "Lean.Parser.Tactic.tacticSeq",
+    tactic_assumption = "Lean.Parser.Tactic.assumption",
     scoped_ = "Lean.Parser.Term.scoped",
 }

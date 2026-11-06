@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 type Node = { tag: string; args: unknown[] };
+type Chain = ts.PropertyAccessExpression | ts.ElementAccessExpression | ts.CallExpression;
 const n = (tag: string, ...args: unknown[]): Node => ({ tag, args });
 const units = (s: string): number[] => Array.from({ length: s.length }, (_, i) => s.charCodeAt(i));
 const binary = new Map<string, string>(Object.entries({
@@ -45,6 +46,10 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
   }
   function modifiers(node: ts.Node) {
     if (ts.canHaveModifiers(node)) for (const m of ts.getModifiers(node) ?? []) {
+      const member = ts.isPropertyDeclaration(node) || ts.isMethodDeclaration(node) || ts.isAccessor(node) || ts.isConstructorDeclaration(node);
+      if (member && (m.kind === ts.SyntaxKind.PublicKeyword || m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword || m.kind === ts.SyntaxKind.OverrideKeyword)) continue;
+      if (ts.isPropertyDeclaration(node) && m.kind === ts.SyntaxKind.ReadonlyKeyword) continue;
+      if (member && m.kind === ts.SyntaxKind.StaticKeyword) continue;
       if (m.kind !== ts.SyntaxKind.ExportKeyword) fail(m, `unsupported modifier ${m.getText(source)}`);
     }
     if (ts.canHaveDecorators(node) && ts.getDecorators(node)?.length) fail(node, 'decorators are unsupported');
@@ -57,7 +62,7 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
     if (ts.isComputedPropertyName(node)) return n('computed', expr(node.expression));
     if (ts.isIdentifier(node) || ts.isStringLiteral(node)) return n('lit', units(node.text));
     if (ts.isNumericLiteral(node)) return n('lit', units(String(Number(node.text))));
-    return fail(node, 'unsupported property name');
+    return fail(node, ts.isPrivateIdentifier(node) ? 'private names are unsupported' : 'unsupported property name');
   }
   function pattern(node: ts.Node): Node {
     if (ts.isIdentifier(node)) return n('ident', id(node));
@@ -99,7 +104,7 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
       return n('default', pattern(node.left), expr(node.right));
     return fail(node, 'unsupported binding pattern');
   }
-  function func(node: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration): Node {
+  function func(node: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration): Node {
     modifiers(node);
     if ('asteriskToken' in node && node.asteriskToken) fail(node, 'generators are unsupported');
     if (!node.body) fail(node, 'a function must have a body');
@@ -111,8 +116,8 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
       if (p.initializer) pat = n('default', pat, expr(p.initializer));
       if (p.dotDotDotToken) rest = pat; else params.push(pat);
     }
-    const name = node.name && ts.isIdentifier(node.name) && !ts.isMethodDeclaration(node) ? id(node.name) : null;
-    const kind = ts.isArrowFunction(node) ? 'arrow' : ts.isMethodDeclaration(node) ? 'method' : 'normal';
+    const name = node.name && ts.isIdentifier(node.name) && (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) ? id(node.name) : null;
+    const kind = ts.isArrowFunction(node) ? 'arrow' : ts.isMethodDeclaration(node) || ts.isAccessor(node) ? 'method' : ts.isConstructorDeclaration(node) ? isStatic(node) ? 'method' : 'classConstructor' : 'normal';
     return n('mk', name, params, rest, ts.isBlock(node.body) ? statements(node.body.statements) : [n('return', expr(node.body))], n(kind));
   }
   function elem(node: ts.Expression): Node {
@@ -122,12 +127,97 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
   function target(node: ts.Expression): Node {
     if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node)) return target(node.expression);
     if (ts.isIdentifier(node)) return n('ident', id(node));
-    if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) fail(node, 'destructuring assignment is outside Expr.assign; use a binding declaration');
+    if (ts.isOptionalChain(node) || (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node))) fail(node, 'expected a simple assignment target');
     return expr(node);
+  }
+  function isStatic(m: ts.Node) { return !!(ts.canHaveModifiers(m) && ts.getModifiers(m)?.some(x => x.kind === ts.SyntaxKind.StaticKeyword)); }
+  function cls(node: ts.ClassLikeDeclaration): Node {
+    modifiers(node);
+    const ext = node.heritageClauses?.find(h => h.token === ts.SyntaxKind.ExtendsKeyword);
+    let ctor: Node | null = null; const elems: Node[] = [];
+    for (const m of node.members) {
+      modifiers(m);
+      if (ts.isConstructorDeclaration(m)) {
+        if (isStatic(m)) elems.push(n('method', true, n('method'), n('lit', units('constructor')), func(m)));
+        else ctor = func(m);
+        continue;
+      }
+      if (ts.isSemicolonClassElement(m)) continue;
+      if (ts.isMethodDeclaration(m)) elems.push(n('method', isStatic(m), n('method'), key(m.name), func(m)));
+      else if (ts.isGetAccessorDeclaration(m)) elems.push(n('method', isStatic(m), n('get'), key(m.name), func(m)));
+      else if (ts.isSetAccessorDeclaration(m)) elems.push(n('method', isStatic(m), n('set'), key(m.name), func(m)));
+      else if (ts.isPropertyDeclaration(m)) { elems.push(n('field', isStatic(m), key(m.name), m.initializer ? expr(m.initializer) : null)); }
+      else fail(m, 'unsupported class element');
+    }
+    return n('mk', ext ? expr(ext.types[0].expression) : null, ctor, elems);
+  }
+  function assignTarget(node: ts.Expression): Node {
+    while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
+    if (ts.isArrayLiteralExpression(node)) return n('array', node.elements.map(e => {
+      if (ts.isOmittedExpression(e)) return n('hole');
+      if (ts.isSpreadElement(e)) return n('spread', assignTarget(e.expression));
+      return n('expr', assignElement(e));
+    }));
+    if (ts.isObjectLiteralExpression(node)) return n('object', node.properties.map(p => {
+      if (ts.isSpreadAssignment(p)) return n('spread', target(p.expression));
+      if (ts.isPropertyAssignment(p)) return n('init', key(p.name), assignElement(p.initializer));
+      if (ts.isShorthandPropertyAssignment(p)) return n('init', key(p.name), p.objectAssignmentInitializer ? n('assign', null, n('ident', id(p.name)), expr(p.objectAssignmentInitializer)) : n('ident', id(p.name)));
+      return fail(p, 'unsupported assignment property');
+    }));
+    return target(node);
+  }
+  function assignElement(e: ts.Expression): Node {
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken) return n('assign', null, assignTarget(e.left), expr(e.right));
+    return assignTarget(e);
+  }
+  function superContext(node: ts.Node, call: boolean): void {
+    let child = node;
+    for (let parent = node.parent; parent; child = parent, parent = parent.parent) {
+      if (ts.isArrowFunction(parent)) continue;
+      if (ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) break;
+      if ((ts.isMethodDeclaration(parent) || ts.isAccessor(parent) || ts.isConstructorDeclaration(parent)) && child !== parent.name) {
+        if (!call) return;
+        if (ts.isConstructorDeclaration(parent) && ts.isClassLike(parent.parent) && parent.parent.heritageClauses?.some(h => h.token === ts.SyntaxKind.ExtendsKeyword)) return;
+        break;
+      }
+      if (ts.isPropertyDeclaration(parent) && child === parent.initializer) {
+        if (!call) return;
+        break;
+      }
+    }
+    fail(node, call ? 'super calls require a derived constructor' : 'super properties require a method or field initializer');
+  }
+  function link(node: Chain): Node {
+    if (ts.isPropertyAccessExpression(node)) {
+      if (!ts.isIdentifier(node.name)) fail(node.name, 'private names are unsupported');
+      return n('member', node.name.text);
+    }
+    if (ts.isElementAccessExpression(node)) return n('index', expr(node.argumentExpression));
+    return n('call', node.arguments.map(elem));
+  }
+  function chain(node: Chain): Node {
+    const links: Node[] = [];
+    let cur = node;
+    for (;;) {
+      links.unshift(link(cur));
+      if (cur.questionDotToken) return n('optionalChain', expr(cur.expression), links);
+      let base: ts.Expression = cur.expression;
+      while (ts.isNonNullExpression(base)) base = base.expression;
+      if (!ts.isPropertyAccessExpression(base) && !ts.isElementAccessExpression(base) && !ts.isCallExpression(base)) fail(cur, 'expected an optional chain link');
+      cur = base;
+    }
   }
   function expr(node: ts.Expression): Node {
     if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node)) return expr(node.expression);
-    if ('questionDotToken' in node && node.questionDotToken) fail(node, 'optional chaining is unsupported');
+    if (ts.isOptionalChain(node) && !ts.isNonNullExpression(node)) return chain(node);
+    if (ts.isClassExpression(node)) return n('class', node.name ? id(node.name) : null, cls(node));
+    if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword) {
+      superContext(node, false);
+      if (!ts.isIdentifier(node.name)) fail(node.name, 'private names are unsupported');
+      return n('superMember', node.name.text);
+    }
+    if (ts.isElementAccessExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword) { superContext(node, false); return n('superIndex', expr(node.argumentExpression)); }
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword) { superContext(node, true); return n('superCall', node.arguments.map(elem)); }
     if (ts.isNumericLiteral(node)) return n('num', numberBits(Number(node.text)));
     if (ts.isStringLiteral(node)) return n('str', units(node.text));
     if (ts.isNoSubstitutionTemplateLiteral(node)) return n('template', [units(node.text)], []);
@@ -147,7 +237,9 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
       if (ts.isPropertyAssignment(p)) return n('init', key(p.name), expr(p.initializer));
       if (ts.isShorthandPropertyAssignment(p) && !p.objectAssignmentInitializer) return n('init', key(p.name), n('ident', id(p.name)));
       if (ts.isMethodDeclaration(p)) return n('method', n('method'), key(p.name), func(p));
-      return fail(p, 'unsupported object property (accessors are unsupported)');
+      if (ts.isGetAccessorDeclaration(p)) return n('method', n('get'), key(p.name), func(p));
+      if (ts.isSetAccessorDeclaration(p)) return n('method', n('set'), key(p.name), func(p));
+      return fail(p, 'unsupported object property');
     }));
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return n('function', func(node));
     if (ts.isPrefixUnaryExpression(node)) {
@@ -159,7 +251,7 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.getText(source);
       if (op === ',') return n('seq', expr(node.left), expr(node.right));
-      if (op === '=') return n('assign', null, target(node.left), expr(node.right));
+      if (op === '=') return n('assign', null, assignTarget(node.left), expr(node.right));
       if (!binary.has(op) && op.endsWith('=') && binary.has(op.slice(0, -1))) return n('assign', n(binary.get(op.slice(0, -1))!), target(node.left), expr(node.right));
       if (binary.has(op)) return n('binary', n(binary.get(op)!), expr(node.left), expr(node.right));
       const logical = ({ '&&': 'and', '||': 'or', '??': 'nullish' } as Record<string,string>)[op];
@@ -191,6 +283,7 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
       if (!s.name) fail(s, 'function declarations require a name');
       return n('funDecl', id(s.name), func(s));
     }
+    if (ts.isClassDeclaration(s)) { if (!s.name) fail(s, 'class declarations require a name'); return n('classDecl', id(s.name), cls(s)); }
     if (ts.isExpressionStatement(s)) return n('expr', expr(s.expression));
     if (ts.isBlock(s)) return n('block', statements(s.statements));
     if (ts.isEmptyStatement(s)) return n('empty');
@@ -225,7 +318,7 @@ export function translate(file: string): { body: Node[]; exports: string[][] } {
         exports.push([e.name.text, (e.propertyName ?? e.name).text]);
       }
     } else if (ts.canHaveModifiers(s) && ts.getModifiers(s)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
-      if (ts.isFunctionDeclaration(s) && s.name) exports.push([s.name.text, s.name.text]);
+      if ((ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) && s.name) exports.push([s.name.text, s.name.text]);
       else if (ts.isVariableStatement(s)) {
         const names = (p: ts.BindingName): string[] => ts.isIdentifier(p) ? [id(p)] : p.elements.flatMap(e => ts.isOmittedExpression(e) ? [] : names(e.name));
         for (const d of s.declarationList.declarations) for (const name of names(d.name)) exports.push([name, name]);
