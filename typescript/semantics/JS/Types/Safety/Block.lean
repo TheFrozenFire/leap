@@ -553,3 +553,52 @@ theorem FlowOK.exit {decls : List (String × VarTy)} {rn : EnvRec} {Ψ : Flow} {
 end exit
 
 end JS.Types
+
+namespace JS.Types
+
+/-- A block's step, from the enclosing environment: entering the new record, then the body's
+step there. -/
+theorem Step.block {W W₃ : StoreTy} {s s₃ : State} {env : EnvLoc} {r : EnvRec}
+    {bs : List (String × Ty)} {sh : List String} {sm : Summary} {inits : List String}
+    (hs : StoreOK W s) (henv : ∃ e, s.env? env = some e) (hr : r.outer = some env)
+    (hst : Step (W.withEnv s.envs.size bs sh) (s.pushEnv r) W₃ s₃ s.envs.size sm inits) :
+    Step W s W₃ s₃ env sm [] where
+  ext := (hs.withEnv_ext bs sh).trans hst.ext
+  ok := hst.ok
+  preserves := Preserves.pushEnv.trans (hs.withEnv_ext bs sh)
+    (fun l d h h' => by simp [StoreTy.withEnv] at h; rw [h] at h'; cases h') hst.preserves
+  assigns := by
+    intro l bs' x t e e₃ hwl hm he he₃
+    have hlt := Logic.lt_of_env? he
+    have he₂ : (s.pushEnv r).env? l = some e := by rw [pushEnv_env?_old hlt]; exact he
+    have hwl₂ : (W.withEnv s.envs.size bs sh).envs l = some bs' := by
+      rw [(withEnv_old hlt).1]; exact hwl
+    rcases hst.assigns l bs' x t e e₃ hwl₂ hm he₂ he₃ with h | ⟨ha, hres⟩ | ⟨hc, hsh⟩ | ⟨_, hl⟩
+    · exact .inl h
+    · refine .inr (.inl ⟨ha, ?_⟩)
+      cases hres with
+      | here he' _ => exact absurd (Logic.lt_of_env? he) (by
+          rw [pushEnv_env?_new] at he'; cases he'; simp)
+      | outer he' _ _ ho hres' =>
+        rw [pushEnv_env?_new] at he'
+        cases he'
+        rw [hr] at ho
+        cases ho
+        exact Preserves.pushEnv.resolves_back hs hres' henv
+    · exact .inr (.inr (.inl ⟨hc, by rw [← (withEnv_old hlt).2]; exact hsh⟩))
+    · exact absurd hlt (by rw [hl]; exact Nat.lt_irrefl _)
+  newObjs := by
+    intro l d h h'
+    obtain ⟨hge, hk⟩ := hst.newObjs l d h h'
+    exact ⟨by simpa using hge, hk⟩
+  newEnvs := by
+    intro l bs' h h'
+    cases h₂ : (W.withEnv s.envs.size bs sh).envs l with
+    | none => exact Nat.le_trans (by simp) (hst.newEnvs l bs' h h₂)
+    | some _ =>
+      simp only [StoreTy.withEnv] at h₂
+      split at h₂
+      · rename_i he; subst he; exact Nat.le_refl _
+      · rw [h₂] at h'; cases h'
+
+end JS.Types
