@@ -939,8 +939,8 @@ def bindPattern : Nat → EnvLoc → BindMode → Pattern → Value → M Unit
       let v ← if v matches .undefined then evalNamed fuel env dflt p.name else pure v
       bindPattern fuel env mode p v
     | .array elems rest => do
-      -- BindingInitialization (§8.6.2) of an array pattern: a throw completion of an element
-      -- closes the iterator unless it is done, and so does normal completion.
+      -- BindingInitialization (§8.6.2) of an array pattern: the iterator is closed at the end,
+      -- or at a throw completion of an element, unless it is done.
       let call := callFunction fuel
       let r ← getIterator call v
       let mut done := false

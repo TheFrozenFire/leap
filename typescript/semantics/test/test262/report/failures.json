@@ -48,6 +48,18 @@
     "node": "throw:{\"message\":\"newArr.length Expected SameValue(«0», «1») to be true\"} (Test262Error)"
   },
   {
+    "path": "test/built-ins/Array/prototype/methods-called-as-functions.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
     "path": "test/built-ins/Array/prototype/some/15.4.4.17-7-c-iii-26.js",
     "category": "module-incompatible",
     "outcome": {
@@ -492,6 +504,42 @@
     "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
+    "path": "test/built-ins/String/prototype/split/cstm-split-on-boolean-primitive.js",
+    "category": "fail",
+    "outcome": {
+      "errorType": "Test262Error",
+      "status": "threw",
+      "value": "{\"006d006500730073006100670065\":\"00730068006f0075006c00640020006e006f0074002000620065002000630061006c006c00650064\"}"
+    },
+    "actual": "throw:{\"message\":\"should not be called\"} (Test262Error)",
+    "expected": "normal completion",
+    "node": "normal completion"
+  },
+  {
+    "path": "test/built-ins/String/prototype/split/cstm-split-on-number-primitive.js",
+    "category": "fail",
+    "outcome": {
+      "errorType": "Test262Error",
+      "status": "threw",
+      "value": "{\"006d006500730073006100670065\":\"00730068006f0075006c00640020006e006f0074002000620065002000630061006c006c00650064\"}"
+    },
+    "actual": "throw:{\"message\":\"should not be called\"} (Test262Error)",
+    "expected": "normal completion",
+    "node": "normal completion"
+  },
+  {
+    "path": "test/built-ins/String/prototype/split/cstm-split-on-string-primitive.js",
+    "category": "fail",
+    "outcome": {
+      "errorType": "Test262Error",
+      "status": "threw",
+      "value": "{\"006d006500730073006100670065\":\"00730068006f0075006c00640020006e006f0074002000620065002000630061006c006c00650064\"}"
+    },
+    "actual": "throw:{\"message\":\"should not be called\"} (Test262Error)",
+    "expected": "normal completion",
+    "node": "normal completion"
+  },
+  {
     "path": "test/built-ins/String/S15.5.1.1_A1_T9.js",
     "category": "module-incompatible",
     "outcome": {
@@ -706,6 +754,18 @@
     "node": "throw:error:\"TypeError\" (TypeError)"
   },
   {
+    "path": "test/language/global-code/unscopables-ignored.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
     "path": "test/language/identifier-resolution/assign-to-global-undefined.js",
     "category": "module-incompatible",
     "outcome": {
@@ -719,6 +779,18 @@
   },
   {
     "path": "test/language/identifier-resolution/S11.1.2_A1_T1.js",
+    "category": "module-incompatible",
+    "outcome": {
+      "errorType": "TypeError",
+      "status": "threw",
+      "value": "error:\"0054007900700065004500720072006f0072\""
+    },
+    "actual": "throw:error:\"TypeError\" (TypeError)",
+    "expected": "normal completion",
+    "node": "throw:error:\"TypeError\" (TypeError)"
+  },
+  {
+    "path": "test/language/identifier-resolution/unscopables.js",
     "category": "module-incompatible",
     "outcome": {
       "errorType": "TypeError",

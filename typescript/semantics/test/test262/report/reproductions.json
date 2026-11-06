@@ -21,6 +21,20 @@
     "readableLean": "[true,false]"
   },
   {
+    "file": "repros/array-iterator-reentrant-next.js",
+    "node": "[n:0000000000000000,n:4000000000000000]",
+    "lean": "[n:0000000000000000,\"0054007900700065004500720072006f0072\"]",
+    "readableNode": "[n:0000000000000000,n:4000000000000000]",
+    "readableLean": "[n:0000000000000000,\"TypeError\"]"
+  },
+  {
+    "file": "repros/array-iterator-throwing-get.js",
+    "node": "{\"00760061006c00750065\":n:4008000000000000,\"0064006f006e0065\":false}",
+    "lean": "{\"00760061006c00750065\":u,\"0064006f006e0065\":true}",
+    "readableNode": "{\"value\":n:4008000000000000,\"done\":false}",
+    "readableLean": "{\"value\":u,\"done\":true}"
+  },
+  {
     "file": "repros/json-reviver-context.js",
     "node": "\"0031\"",
     "lean": "throw:error:\"0054007900700065004500720072006f0072\"",
@@ -47,5 +61,12 @@
     "lean": "n:41efffffffe00000",
     "readableNode": "n:41efffffffe00000",
     "readableLean": "n:41efffffffe00000"
+  },
+  {
+    "file": "repros/split-primitive-separator.js",
+    "node": "[[\"0061\",\"0062\"],n:0000000000000000]",
+    "lean": "[[\"0061\",\"0062\"],n:3ff0000000000000]",
+    "readableNode": "[[\"a\",\"b\"],n:0000000000000000]",
+    "readableLean": "[[\"a\",\"b\"],n:3ff0000000000000]"
   }
 ]
