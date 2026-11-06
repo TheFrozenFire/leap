@@ -692,9 +692,24 @@ impl Meta {
         self.st.has_mvar(e2) || (!only_mvar && self.st.has_fvar(e2))
     }
     fn v_flags(&mut self, v: V, only_mvar: bool) -> bool {
+        let f = self.vflags(v);
+        if f & super::VF_MVAR == 0 && (only_mvar || f & super::VF_FVAR == 0) {
+            return false;
+        }
         if let Some(e) = v.term() {
             return self.term_flags(e, only_mvar);
         }
+        let key = (v.0, only_mvar);
+        if let Some(&(r, ep)) = self.nbe.flag_memo.get(&key)
+            && ep == self.assign_epoch
+        {
+            return r;
+        }
+        let r = self.v_flags_go(v, only_mvar);
+        self.nbe.flag_memo.insert(key, (r, self.assign_epoch));
+        r
+    }
+    fn v_flags_go(&mut self, v: V, only_mvar: bool) -> bool {
         match self.nbe.nodes[v.idx()] {
             super::N::App(h, a, n) => {
                 match h {

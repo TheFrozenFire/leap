@@ -67,15 +67,17 @@ fn main() {
             }
         }
         Some("replay") => {
-            // replay ENV META LOGDIR [--only RANGES] [--values] [-v]: run the reference core (or the value core) over a query log.
+            // replay ENV META LOGDIR [--only RANGES] [--values] [--repeat N] [-v]: run the reference core (or the value core) over a query log.
             let m = load(&args[2], &args[3]);
             let mut e = elab::Elab::new(m);
             let names = e.m.st.names.len() as u32;
             let only = args.iter().position(|a| a == "--only").map(|i| parse_ranges(&args[i + 1]));
             let verbose = args.iter().any(|a| a == "-v");
             e.m.values = args.iter().any(|a| a == "--values");
+            let repeat: usize = args.iter().position(|a| a == "--repeat").map_or(1, |i| args[i + 1].parse().unwrap());
             let mut files: Vec<_> = std::fs::read_dir(&args[4]).expect("log dir").map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "qlog")).collect();
             files.sort();
+            let files: Vec<_> = (0..repeat).flat_map(|_| files.iter().cloned()).collect();
             let mut stats = qlog::Stats::default();
             for f in files {
                 let idx: usize = f.file_stem().unwrap().to_str().unwrap().parse().unwrap();

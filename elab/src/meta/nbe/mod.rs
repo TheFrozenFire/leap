@@ -18,7 +18,7 @@ pub mod infer;
 pub mod whnf;
 
 use super::Meta;
-use crate::expr::{E, Expr};
+use crate::expr::{E, Expr, F_FVAR, F_MVAR};
 use crate::level::Levels;
 use crate::name::Name;
 use rustc_hash::FxHashMap;
@@ -26,7 +26,7 @@ use smallvec::SmallVec;
 
 /// A value: a closed term (tagged) or an arena node.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub struct V(u32);
+pub struct V(pub(crate) u32);
 
 const TAG: u32 = 1 << 31;
 
@@ -79,6 +79,9 @@ pub type Sp = SmallVec<[V; 8]>;
 
 const NOT_QUOTED: Expr = Expr(u32::MAX);
 
+pub(crate) const VF_MVAR: u8 = 1;
+pub(crate) const VF_FVAR: u8 = 2;
+
 /// The outermost structure of a value.
 #[derive(Clone, Debug)]
 pub enum W {
@@ -94,6 +97,12 @@ pub struct Arena {
     nodes: Vec<N>,
     /// The term of each node, once quoted.
     quoted: Vec<Expr>,
+    /// Whether metavariables (`VF_MVAR`) or free variables (`VF_FVAR`) may occur in each node's term.
+    flags: Vec<u8>,
+    /// The same for each environment cell and the rest of its environment.
+    env_flags: Vec<u8>,
+    /// Results of `v_flags` by node and question, valid in their assignment epoch.
+    flag_memo: FxHashMap<(u32, bool), (bool, u64)>,
     spine: Vec<V>,
     envs: Vec<(V, Env)>,
     /// Nesting of the queries in progress; the arena is emptied when the outermost one ends.
@@ -102,6 +111,8 @@ pub struct Arena {
     alt_next: u32,
     /// Recursor rules' right-hand sides with universe levels instantiated.
     rhs: FxHashMap<(Expr, Levels), Expr>,
+    /// Results of `v_same` on pairs of values (smaller first), for the arena's lifetime.
+    same: FxHashMap<(u32, u32), bool>,
     /// Matcher values with nested `dite` unfolded.
     dite: FxHashMap<Expr, Expr>,
 }
@@ -110,8 +121,12 @@ impl Arena {
     fn clear(&mut self) {
         self.nodes.clear();
         self.quoted.clear();
+        self.flags.clear();
+        self.flag_memo.clear();
+        self.same.clear();
         self.spine.clear();
         self.envs.truncate(1);
+        self.env_flags.truncate(1);
     }
     /// Forget the previous declaration's caches.
     pub fn reset(&mut self) {
@@ -125,6 +140,7 @@ impl Meta {
     pub(crate) fn v_scope<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         if self.nbe.envs.is_empty() {
             self.nbe.envs.push((V(0), 0));
+            self.nbe.env_flags.push(0);
         }
         self.nbe.depth += 1;
         let r = f(self);
@@ -136,10 +152,35 @@ impl Meta {
     }
 
     fn node(&mut self, n: N) -> V {
+        let f = match n {
+            N::App(h, a, k) => {
+                let hf = match h {
+                    Head::MVar(_) => VF_MVAR,
+                    Head::FVar(_) | Head::Alt(_) => VF_FVAR,
+                    Head::Atom(e) => self.term_vflags(e),
+                    Head::Const(..) => 0,
+                };
+                (a..a + k).fold(hf, |f, i| f | self.vflags(self.nbe.spine[i as usize]))
+            }
+            N::Proj(_, _, x, a, k) => (a..a + k).fold(self.vflags(x), |f, i| f | self.vflags(self.nbe.spine[i as usize])),
+            N::Bind(e, env) | N::Thunk(e, env, _) | N::Forced(e, env, _, _) => self.term_vflags(e) | self.nbe.env_flags[env as usize],
+        };
         let v = V(self.nbe.nodes.len() as u32);
         self.nbe.nodes.push(n);
         self.nbe.quoted.push(NOT_QUOTED);
+        self.nbe.flags.push(f);
         v
+    }
+    fn term_vflags(&self, e: Expr) -> u8 {
+        let f = self.st.ex.flags(e);
+        (f & F_MVAR != 0) as u8 * VF_MVAR | (f & F_FVAR != 0) as u8 * VF_FVAR
+    }
+    /// Whether metavariables or free variables may occur in `v` (before instantiating solved ones).
+    pub(crate) fn vflags(&self, v: V) -> u8 {
+        match v.term() {
+            Some(e) => self.term_vflags(e),
+            None => self.nbe.flags[v.idx()],
+        }
     }
     pub(crate) fn mk_app(&mut self, h: Head, args: &[V]) -> V {
         if args.is_empty() {
@@ -162,7 +203,9 @@ impl Meta {
     }
     pub(crate) fn cons(&mut self, v: V, env: Env) -> Env {
         let i = self.nbe.envs.len() as Env;
+        let f = self.vflags(v) | self.nbe.env_flags[env as usize];
         self.nbe.envs.push((v, env));
+        self.nbe.env_flags.push(f);
         i
     }
     fn lookup(&self, mut env: Env, mut i: u32) -> V {
@@ -428,6 +471,18 @@ impl Meta {
         if a == b {
             return true;
         }
+        if a.term().is_some() && b.term().is_some() {
+            return false;
+        }
+        let key = if a.0 < b.0 { (a.0, b.0) } else { (b.0, a.0) };
+        if let Some(&r) = self.nbe.same.get(&key) {
+            return r;
+        }
+        let r = self.v_same_go(a, b);
+        self.nbe.same.insert(key, r);
+        r
+    }
+    fn v_same_go(&mut self, a: V, b: V) -> bool {
         if let (None, None) = (a.term(), b.term()) {
             match (self.nbe.nodes[a.idx()], self.nbe.nodes[b.idx()]) {
                 (N::Thunk(e1, v1, _) | N::Forced(e1, v1, _, _) | N::Bind(e1, v1), N::Thunk(e2, v2, _) | N::Forced(e2, v2, _, _) | N::Bind(e2, v2))
