@@ -40,6 +40,7 @@ pub fn run(e: &mut Elab, corpus: &str, out_dir: &str, opts: &Options) {
         e.reset();
         e.module = module;
         e.m.hidden = Some(target);
+        e.m.qlog_start(i, target);
         let i0 = crate::instr::count();
         let r = (|| {
             let vars = e.process_preamble(&preamble)?;
@@ -100,6 +101,7 @@ pub fn run(e: &mut Elab, corpus: &str, out_dir: &str, opts: &Options) {
             }
         }
     }
+    e.m.qlog_finish();
     frag.flush().unwrap();
     res.flush().unwrap();
     eprintln!("elaborated {ok} of {n}; {:.3} G instructions", total_instr as f64 / 1e9);

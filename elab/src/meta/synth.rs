@@ -100,6 +100,9 @@ const TC_FVAR_BASE: u32 = 0xF000_0000;
 impl Meta {
     /// `synthInstance?`: an instance of the class `ty`, if one is found.
     pub fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
+        if let Some(r) = self.q_synth(ty) {
+            return r;
+        }
         let old_cfg = self.cfg;
         let old_t = self.transparency;
         self.cfg.stuck_ex = true;

@@ -1,0 +1,1259 @@
+//! The query log: every query the elaborator puts to the core (`isDefEq`, `whnf`, `inferType`,
+//! `instantiateMVars` of terms with metavariables, instance synthesis), with the metavariable
+//! context it ran in and its answer, one binary file per declaration; and its replay, which runs
+//! a core over the log and checks each answer.
+//!
+//! A file is a stream of records. Names, levels, level lists and terms made after the environment
+//! is loaded are defined before their first use; earlier ones are referred to by their ids, which
+//! loading the same environment reproduces. The local context, metavariable and level
+//! metavariable declarations are appended as they appear; assignments, delayed assignments and
+//! kinds are written whenever they change. A query record carries the core's configuration and
+//! inputs and is followed by its result and the state changes it made.
+use crate::expr::{BI, E, Expr};
+use crate::level::{LNode, Level, Levels};
+use crate::meta::{Ctx, CtxNode, Delayed, Ex, FVarDecl, LMVarDecl, MKind, MVarDecl, Meta, Postponed, R, Transparency};
+use crate::name::{Name, Part};
+use num_bigint::BigUint;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::io::Write;
+
+const T_DECL: u8 = 1;
+const T_NAME: u8 = 2;
+const T_LEVEL: u8 = 3;
+const T_LIST: u8 = 4;
+const T_EXPR: u8 = 5;
+const T_FVAR: u8 = 6;
+const T_CTX: u8 = 7;
+const T_MVAR: u8 = 8;
+const T_LMVAR: u8 = 9;
+const T_ASSIGN: u8 = 10;
+const T_LASSIGN: u8 = 11;
+const T_DELAYED: u8 = 12;
+const T_KIND: u8 = 13;
+const T_POSTPONED: u8 = 14;
+const T_SCOPE: u8 = 15;
+const T_QUERY: u8 = 16;
+const T_RESULT: u8 = 17;
+const T_END: u8 = 18;
+const T_HIDDEN: u8 = 19;
+
+pub const Q_DEFEQ: u8 = 0;
+pub const Q_WHNF: u8 = 1;
+pub const Q_INFER: u8 = 2;
+pub const Q_IMV: u8 = 3;
+pub const Q_SYNTH: u8 = 4;
+pub const KIND_NAMES: [&str; 5] = ["isDefEq", "whnf", "inferType", "instantiateMVars", "synthInstance"];
+
+/// The boundary between the environment's part of the store and the declaration's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Bases {
+    name: u32,
+    level: u32,
+    list: u32,
+    expr: u32,
+    str_: u32,
+    big: u32,
+}
+
+/// The bases of a core whose environment is loaded and which has made `names` names since.
+fn bases(m: &Meta, names: u32) -> Bases {
+    let (lv, ls) = m.st.lv.checkpoint_lens();
+    let (ex, bg, sr) = m.st.ex.checkpoint_lens();
+    Bases { name: names, level: lv, list: ls, expr: ex, str_: sr, big: bg }
+}
+
+/// The answer of a query.
+pub enum Answer<'a> {
+    Bool(&'a R<bool>),
+    Expr(Expr),
+    RExpr(&'a R<Expr>),
+    ROpt(&'a R<Option<Expr>>),
+}
+
+#[derive(Default)]
+struct Enc {
+    buf: Vec<u8>,
+}
+
+impl Enc {
+    fn u(&mut self, mut x: u64) {
+        loop {
+            let b = (x & 0x7f) as u8;
+            x >>= 7;
+            if x == 0 {
+                self.buf.push(b);
+                return;
+            }
+            self.buf.push(b | 0x80);
+        }
+    }
+    fn b(&mut self, x: u8) {
+        self.buf.push(x);
+    }
+    fn bytes(&mut self, s: &[u8]) {
+        self.u(s.len() as u64);
+        self.buf.extend_from_slice(s);
+    }
+}
+
+fn bi_u8(b: BI) -> u8 {
+    match b {
+        BI::Default => 0,
+        BI::Implicit => 1,
+        BI::StrictImplicit => 2,
+        BI::Inst => 3,
+    }
+}
+fn bi_of(x: u8) -> BI {
+    [BI::Default, BI::Implicit, BI::StrictImplicit, BI::Inst][x as usize]
+}
+fn kind_u8(k: MKind) -> u8 {
+    match k {
+        MKind::Natural => 0,
+        MKind::Synthetic => 1,
+        MKind::SyntheticOpaque => 2,
+    }
+}
+fn kind_of(x: u8) -> MKind {
+    [MKind::Natural, MKind::Synthetic, MKind::SyntheticOpaque][x as usize]
+}
+fn tr_u8(t: Transparency) -> u8 {
+    t as u8
+}
+fn tr_of(x: u8) -> Transparency {
+    [Transparency::Reducible, Transparency::Instances, Transparency::Implicit, Transparency::Default, Transparency::All][x as usize]
+}
+
+/// The logger, owned by the reference core while it writes a log.
+pub struct QLog {
+    dir: std::path::PathBuf,
+    out: Enc,
+    rec: Enc,
+    index: usize,
+    bases: Bases,
+    names: FxHashSet<u32>,
+    levels: FxHashSet<u32>,
+    lists: FxHashSet<u32>,
+    exprs: FxHashSet<u32>,
+    n_fvars: usize,
+    n_ctx: usize,
+    n_mvars: usize,
+    n_lmvars: usize,
+    postponed: Vec<(u32, u32)>,
+    scope: Option<(Vec<Name>, Vec<Name>, Vec<Name>)>,
+    /// The number of names right after the environment is loaded.
+    name_base: u32,
+    pub queries: u64,
+    pub bytes: u64,
+}
+
+impl QLog {
+    /// A logger for core `m`, whose environment is loaded and which has elaborated nothing yet.
+    pub fn new(dir: &str, m: &Meta) -> QLog {
+        std::fs::create_dir_all(dir).expect("query log dir");
+        QLog {
+            dir: dir.into(),
+            out: Enc::default(),
+            rec: Enc::default(),
+            index: 0,
+            bases: Bases { name: 0, level: 0, list: 0, expr: 0, str_: 0, big: 0 },
+            names: FxHashSet::default(),
+            levels: FxHashSet::default(),
+            lists: FxHashSet::default(),
+            exprs: FxHashSet::default(),
+            n_fvars: 0,
+            n_ctx: 0,
+            n_mvars: 0,
+            n_lmvars: 0,
+            postponed: Vec::new(),
+            scope: None,
+            name_base: m.st.names.len() as u32,
+            queries: 0,
+            bytes: 0,
+        }
+    }
+
+    fn name(&mut self, m: &Meta, n: Name) {
+        if n.0 < self.bases.name || self.names.contains(&n.0) {
+            return;
+        }
+        let pre = m.st.names.prefix(n);
+        self.name(m, pre);
+        self.names.insert(n.0);
+        let o = &mut self.out;
+        o.b(T_NAME);
+        o.u(n.0 as u64);
+        o.u(pre.0 as u64);
+        match m.st.names.part(n) {
+            Part::Str(s) => {
+                o.b(0);
+                o.bytes(m.st.names.sym_str(s).as_bytes());
+            }
+            Part::Num(k) => {
+                o.b(1);
+                o.u(k);
+            }
+        }
+    }
+    fn level(&mut self, m: &Meta, l: Level) {
+        if l.0 < self.bases.level || self.levels.contains(&l.0) {
+            return;
+        }
+        let node = m.st.lv.get(l);
+        match node {
+            LNode::Succ(a) => self.level(m, a),
+            LNode::Max(a, b) | LNode::IMax(a, b) => {
+                self.level(m, a);
+                self.level(m, b);
+            }
+            LNode::Param(n) => self.name(m, n),
+            LNode::Zero | LNode::MVar(_) => {}
+        }
+        self.levels.insert(l.0);
+        let o = &mut self.out;
+        o.b(T_LEVEL);
+        o.u(l.0 as u64);
+        match node {
+            LNode::Zero => o.b(0),
+            LNode::Succ(a) => {
+                o.b(1);
+                o.u(a.0 as u64);
+            }
+            LNode::Max(a, b) => {
+                o.b(2);
+                o.u(a.0 as u64);
+                o.u(b.0 as u64);
+            }
+            LNode::IMax(a, b) => {
+                o.b(3);
+                o.u(a.0 as u64);
+                o.u(b.0 as u64);
+            }
+            LNode::Param(n) => {
+                o.b(4);
+                o.u(n.0 as u64);
+            }
+            LNode::MVar(i) => {
+                o.b(5);
+                o.u(i as u64);
+            }
+        }
+    }
+    fn list(&mut self, m: &Meta, ls: Levels) {
+        if ls.0 < self.bases.list || self.lists.contains(&ls.0) {
+            return;
+        }
+        let items = m.st.lv.list_get(ls).to_vec();
+        for &l in &items {
+            self.level(m, l);
+        }
+        self.lists.insert(ls.0);
+        let o = &mut self.out;
+        o.b(T_LIST);
+        o.u(ls.0 as u64);
+        o.u(items.len() as u64);
+        for l in items {
+            o.u(l.0 as u64);
+        }
+    }
+    /// Define `e` and the parts of it not yet defined, children first.
+    fn expr(&mut self, m: &Meta, e: Expr) {
+        if e.0 < self.bases.expr || self.exprs.contains(&e.0) {
+            return;
+        }
+        let mut stack = vec![(e, false)];
+        while let Some((e, ready)) = stack.pop() {
+            if e.0 < self.bases.expr || self.exprs.contains(&e.0) {
+                continue;
+            }
+            let node = m.st.get(e);
+            if !ready {
+                stack.push((e, true));
+                match node {
+                    E::App(f, a) => stack.extend([(a, false), (f, false)]),
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([(b, false), (t, false)]),
+                    E::Let(_, t, v, b, _) => stack.extend([(b, false), (v, false), (t, false)]),
+                    E::Proj(_, _, x) => stack.push((x, false)),
+                    _ => {}
+                }
+                continue;
+            }
+            match node {
+                E::Sort(l) => self.level(m, l),
+                E::Const(n, us) => {
+                    self.name(m, n);
+                    self.list(m, us);
+                }
+                E::Lam(n, ..) | E::Pi(n, ..) | E::Let(n, ..) | E::Proj(n, ..) => self.name(m, n),
+                _ => {}
+            }
+            self.exprs.insert(e.0);
+            let o = &mut self.out;
+            o.b(T_EXPR);
+            o.u(e.0 as u64);
+            match node {
+                E::BVar(i) => {
+                    o.b(0);
+                    o.u(i as u64);
+                }
+                E::FVar(i) => {
+                    o.b(1);
+                    o.u(i as u64);
+                }
+                E::MVar(i) => {
+                    o.b(2);
+                    o.u(i as u64);
+                }
+                E::Sort(l) => {
+                    o.b(3);
+                    o.u(l.0 as u64);
+                }
+                E::Const(n, us) => {
+                    o.b(4);
+                    o.u(n.0 as u64);
+                    o.u(us.0 as u64);
+                }
+                E::App(f, a) => {
+                    o.b(5);
+                    o.u(f.0 as u64);
+                    o.u(a.0 as u64);
+                }
+                E::Lam(n, bi, t, b) | E::Pi(n, bi, t, b) => {
+                    o.b(if matches!(node, E::Lam(..)) { 6 } else { 7 });
+                    o.u(n.0 as u64);
+                    o.b(bi_u8(bi));
+                    o.u(t.0 as u64);
+                    o.u(b.0 as u64);
+                }
+                E::Let(n, t, v, b, nd) => {
+                    o.b(8);
+                    o.u(n.0 as u64);
+                    o.u(t.0 as u64);
+                    o.u(v.0 as u64);
+                    o.u(b.0 as u64);
+                    o.b(nd as u8);
+                }
+                E::Nat(k) => {
+                    o.b(9);
+                    o.u(k);
+                }
+                E::BigNat(i) => {
+                    o.b(10);
+                    if i < self.bases.big {
+                        o.b(0);
+                        o.u(i as u64);
+                    } else {
+                        o.b(1);
+                        o.bytes(&m.st.ex.bignats[i as usize].to_bytes_le());
+                    }
+                }
+                E::Str(i) => {
+                    o.b(11);
+                    if i < self.bases.str_ {
+                        o.b(0);
+                        o.u(i as u64);
+                    } else {
+                        o.b(1);
+                        o.bytes(m.st.ex.strs[i as usize].as_bytes());
+                    }
+                }
+                E::Proj(n, i, x) => {
+                    o.b(12);
+                    o.u(n.0 as u64);
+                    o.u(i as u64);
+                    o.u(x.0 as u64);
+                }
+            }
+        }
+    }
+    fn opt_expr(&mut self, m: &Meta, e: Option<Expr>) {
+        match e {
+            Some(e) => {
+                self.expr(m, e);
+                self.rec.b(1);
+                self.rec.u(e.0 as u64);
+            }
+            None => self.rec.b(0),
+        }
+    }
+    fn rec_expr(&mut self, m: &Meta, e: Expr) {
+        self.expr(m, e);
+        self.rec.u(e.0 as u64);
+    }
+    /// Move the record under construction to the output, after the definitions it needs.
+    fn flush_rec(&mut self) {
+        self.out.buf.append(&mut self.rec.buf);
+    }
+
+    /// Write the state changes since the last sync.
+    fn sync(&mut self, m: &mut Meta) {
+        while self.n_fvars < m.fvars.len() {
+            let i = self.n_fvars;
+            let d = m.fvars[i].clone();
+            self.name(m, d.name);
+            self.rec.b(T_FVAR);
+            self.rec.u(i as u64);
+            self.rec.u(d.name.0 as u64);
+            self.rec_expr(m, d.ty);
+            self.opt_expr(m, d.val);
+            self.rec.b(bi_u8(d.bi));
+            self.rec.b(d.nondep as u8);
+            self.rec.u(d.home.0 as u64);
+            self.rec.b(d.inst as u8);
+            self.flush_rec();
+            self.n_fvars += 1;
+        }
+        while self.n_ctx < m.ctx_nodes.len() {
+            let c = m.ctx_nodes[self.n_ctx];
+            let o = &mut self.out;
+            o.b(T_CTX);
+            o.u(self.n_ctx as u64);
+            o.u(c.fvar as u64);
+            o.u(c.prev.0 as u64);
+            o.u(c.len as u64);
+            o.u(c.last_inst.0 as u64);
+            self.n_ctx += 1;
+        }
+        while self.n_mvars < m.mvars.len() {
+            let i = self.n_mvars;
+            let d = m.mvars[i].clone();
+            self.name(m, d.user_name);
+            self.rec.b(T_MVAR);
+            self.rec.u(i as u64);
+            self.rec_expr(m, d.ty);
+            self.rec.u(d.lctx.0 as u64);
+            self.rec.b(kind_u8(d.kind));
+            self.rec.u(d.depth as u64);
+            self.rec.u(d.user_name.0 as u64);
+            self.rec.u(d.num_scope_args as u64);
+            self.rec.b(d.instance_typed as u8);
+            self.flush_rec();
+            self.n_mvars += 1;
+        }
+        while self.n_lmvars < m.lmvars.len() {
+            let o = &mut self.out;
+            o.b(T_LMVAR);
+            o.u(self.n_lmvars as u64);
+            o.u(m.lmvars[self.n_lmvars].depth as u64);
+            self.n_lmvars += 1;
+        }
+        let mut dm = std::mem::take(&mut m.dirty_m);
+        dm.sort_unstable();
+        dm.dedup();
+        for &i in &dm {
+            if i as usize >= m.mvars.len() {
+                continue;
+            }
+            self.rec.b(T_ASSIGN);
+            self.rec.u(i as u64);
+            self.opt_expr(m, m.massign[i as usize]);
+            self.flush_rec();
+            self.rec.b(T_DELAYED);
+            self.rec.u(i as u64);
+            match m.dassign.get(&i) {
+                Some(d) => {
+                    self.rec.b(1);
+                    self.rec.u(d.fvars.len() as u64);
+                    for &x in &d.fvars {
+                        self.rec.u(x as u64);
+                    }
+                    self.rec.u(d.pending as u64);
+                }
+                None => self.rec.b(0),
+            }
+            self.flush_rec();
+            self.out.b(T_KIND);
+            self.out.u(i as u64);
+            self.out.b(kind_u8(m.mvars[i as usize].kind));
+        }
+        dm.clear();
+        m.dirty_m = dm;
+        let mut dl = std::mem::take(&mut m.dirty_l);
+        dl.sort_unstable();
+        dl.dedup();
+        for &i in &dl {
+            if i as usize >= m.lmvars.len() {
+                continue;
+            }
+            let a = m.lassign[i as usize];
+            if let Some(l) = a {
+                self.level(m, l);
+            }
+            let o = &mut self.out;
+            o.b(T_LASSIGN);
+            o.u(i as u64);
+            match a {
+                Some(l) => {
+                    o.b(1);
+                    o.u(l.0 as u64);
+                }
+                None => o.b(0),
+            }
+        }
+        dl.clear();
+        m.dirty_l = dl;
+        let pp: Vec<(u32, u32)> = m.postponed.iter().map(|p| (p.lhs.0, p.rhs.0)).collect();
+        if pp != self.postponed {
+            for p in &m.postponed {
+                self.level(m, p.lhs);
+                self.level(m, p.rhs);
+            }
+            let o = &mut self.out;
+            o.b(T_POSTPONED);
+            o.u(pp.len() as u64);
+            for &(a, b) in &pp {
+                o.u(a as u64);
+                o.u(b as u64);
+            }
+            self.postponed = pp;
+        }
+        let scope = (m.active_ns.clone(), m.local_insts.clone(), m.erased_insts.clone());
+        if self.scope.as_ref() != Some(&scope) {
+            for ns in [&scope.0, &scope.1, &scope.2] {
+                for &n in ns {
+                    self.name(m, n);
+                }
+            }
+            let o = &mut self.out;
+            o.b(T_SCOPE);
+            for ns in [&scope.0, &scope.1, &scope.2] {
+                o.u(ns.len() as u64);
+                for &n in ns {
+                    o.u(n.0 as u64);
+                }
+            }
+            self.scope = Some(scope);
+        }
+    }
+
+    fn write_file(&mut self) {
+        if self.out.buf.is_empty() {
+            return;
+        }
+        let path = self.dir.join(format!("{:04}.qlog", self.index));
+        let mut f = std::fs::File::create(path).expect("query log file");
+        f.write_all(&self.out.buf).unwrap();
+        self.bytes += self.out.buf.len() as u64;
+        self.out.buf.clear();
+    }
+}
+
+impl Meta {
+    fn qlog_armed(&self) -> bool {
+        self.qlog.is_some() && self.qdepth == 0
+    }
+
+    /// Start the log of declaration `index`, after the core is reset for it.
+    pub fn qlog_start(&mut self, index: usize, target: Name) {
+        let Some(mut q) = self.qlog.take() else { return };
+        q.write_file();
+        q.index = index;
+        q.bases = bases(self, q.name_base);
+        q.names.clear();
+        q.levels.clear();
+        q.lists.clear();
+        q.exprs.clear();
+        q.n_fvars = self.fvars.len();
+        q.n_ctx = self.ctx_nodes.len();
+        q.n_mvars = self.mvars.len();
+        q.n_lmvars = self.lmvars.len();
+        q.postponed.clear();
+        q.scope = None;
+        self.dirty_m.clear();
+        self.dirty_l.clear();
+        self.track = true;
+        let b = q.bases;
+        let o = &mut q.out;
+        o.b(T_DECL);
+        o.u(index as u64);
+        for x in [b.name, b.level, b.list, b.expr, b.str_, b.big] {
+            o.u(x as u64);
+        }
+        o.u(q.n_fvars as u64);
+        o.u(q.n_ctx as u64);
+        q.name(self, target);
+        q.out.b(T_HIDDEN);
+        q.out.u(target.0 as u64);
+        self.qlog = Some(q);
+    }
+    pub fn qlog_finish(&mut self) {
+        if let Some(q) = self.qlog.as_mut() {
+            q.write_file();
+        }
+    }
+
+    fn q_begin(&mut self, kind: u8, ins: &[Expr]) {
+        let mut q = self.qlog.take().unwrap();
+        q.sync(self);
+        q.queries += 1;
+        q.rec.b(T_QUERY);
+        q.rec.b(kind);
+        q.rec.b(tr_u8(self.transparency));
+        q.rec.u(self.cfg.bits() as u64);
+        q.rec.b((self.opts.respect_transparency as u8) | ((self.opts.respect_transparency_types as u8) << 1));
+        q.rec.u(self.depth as u64);
+        q.rec.b(self.allow_level_assign as u8);
+        q.rec.u(self.lctx.0 as u64);
+        q.rec.u(self.synth.pending_depth as u64);
+        q.rec.u(self.fresh);
+        q.rec.u(ins.len() as u64);
+        for &e in ins {
+            q.rec_expr(self, e);
+        }
+        q.flush_rec();
+        self.qlog = Some(q);
+        self.qdepth += 1;
+    }
+
+    fn q_end(&mut self, a: Answer) {
+        self.qdepth -= 1;
+        let mut q = self.qlog.take().unwrap();
+        q.rec.b(T_RESULT);
+        let err = |q: &mut QLog, x: &Ex| match x {
+            Ex::Error(s) => {
+                q.rec.b(1);
+                q.rec.bytes(s.as_bytes());
+            }
+            Ex::Stuck => q.rec.b(2),
+            Ex::Postpone => q.rec.b(3),
+        };
+        match a {
+            Answer::Bool(r) => match r {
+                Ok(b) => {
+                    q.rec.b(0);
+                    q.rec.b(*b as u8);
+                }
+                Err(x) => err(&mut q, x),
+            },
+            Answer::Expr(e) => {
+                q.rec.b(0);
+                q.rec_expr(self, e);
+            }
+            Answer::RExpr(r) => match r {
+                Ok(e) => {
+                    q.rec.b(0);
+                    q.rec_expr(self, *e);
+                }
+                Err(x) => err(&mut q, x),
+            },
+            Answer::ROpt(r) => match r {
+                Ok(e) => {
+                    q.rec.b(0);
+                    q.opt_expr(self, *e);
+                }
+                Err(x) => err(&mut q, x),
+            },
+        }
+        q.flush_rec();
+        q.sync(self);
+        q.out.b(T_END);
+        self.qlog = Some(q);
+    }
+
+    pub fn q_defeq(&mut self, t: Expr, s: Expr) -> Option<R<bool>> {
+        if !self.qlog_armed() {
+            return None;
+        }
+        self.q_begin(Q_DEFEQ, &[t, s]);
+        let r = self.is_def_eq(t, s);
+        self.q_end(Answer::Bool(&r));
+        Some(r)
+    }
+    pub fn q_whnf(&mut self, e: Expr) -> Option<Expr> {
+        if !self.qlog_armed() {
+            return None;
+        }
+        self.q_begin(Q_WHNF, &[e]);
+        let r = self.whnf(e);
+        self.q_end(Answer::Expr(r));
+        Some(r)
+    }
+    pub fn q_infer(&mut self, e: Expr) -> Option<R<Expr>> {
+        if !self.qlog_armed() {
+            return None;
+        }
+        self.q_begin(Q_INFER, &[e]);
+        let r = self.infer(e);
+        self.q_end(Answer::RExpr(&r));
+        Some(r)
+    }
+    pub fn q_imv(&mut self, e: Expr) -> Option<Expr> {
+        if !self.qlog_armed() {
+            return None;
+        }
+        self.q_begin(Q_IMV, &[e]);
+        let r = self.instantiate_mvars(e);
+        self.q_end(Answer::Expr(r));
+        Some(r)
+    }
+    pub fn q_synth(&mut self, ty: Expr) -> Option<R<Option<Expr>>> {
+        if !self.qlog_armed() {
+            return None;
+        }
+        self.q_begin(Q_SYNTH, &[ty]);
+        let r = self.synth_instance(ty);
+        self.q_end(Answer::ROpt(&r));
+        Some(r)
+    }
+}
+
+// Reading.
+
+struct Dec<'a> {
+    b: &'a [u8],
+    p: usize,
+}
+
+impl Dec<'_> {
+    fn u(&mut self) -> u64 {
+        let mut x = 0u64;
+        let mut s = 0;
+        loop {
+            let c = self.b[self.p];
+            self.p += 1;
+            x |= ((c & 0x7f) as u64) << s;
+            if c & 0x80 == 0 {
+                return x;
+            }
+            s += 7;
+        }
+    }
+    fn u32(&mut self) -> u32 {
+        self.u() as u32
+    }
+    fn b(&mut self) -> u8 {
+        let c = self.b[self.p];
+        self.p += 1;
+        c
+    }
+    fn bytes(&mut self) -> &[u8] {
+        let n = self.u() as usize;
+        let s = &self.b[self.p..self.p + n];
+        self.p += n;
+        s
+    }
+    fn done(&self) -> bool {
+        self.p >= self.b.len()
+    }
+}
+
+/// Maps from a log's ids to the replaying core's.
+struct Ids {
+    bases: Bases,
+    names: FxHashMap<u32, Name>,
+    levels: FxHashMap<u32, Level>,
+    lists: FxHashMap<u32, Levels>,
+    exprs: FxHashMap<u32, Expr>,
+}
+
+impl Ids {
+    fn name(&self, x: u32) -> Name {
+        if x < self.bases.name { Name(x) } else { self.names[&x] }
+    }
+    fn level(&self, x: u32) -> Level {
+        if x < self.bases.level { Level(x) } else { self.levels[&x] }
+    }
+    fn list(&self, x: u32) -> Levels {
+        if x < self.bases.list { Levels(x) } else { self.lists[&x] }
+    }
+    fn expr(&self, x: u32) -> Expr {
+        if x < self.bases.expr { Expr(x) } else { self.exprs[&x] }
+    }
+}
+
+/// A logged answer, in the replaying core's terms.
+#[derive(PartialEq, Debug)]
+enum Res {
+    Bool(bool),
+    Expr(Expr),
+    Opt(Option<Expr>),
+    Err(u8),
+}
+
+/// One state change, in the replaying core's terms.
+enum Change {
+    FVar(usize, FVarDecl),
+    Ctx(usize, CtxNode),
+    MVar(usize, MVarDecl),
+    LMVar(usize, u32),
+    Assign(u32, Option<Expr>),
+    LAssign(u32, Option<Level>),
+    Delayed(u32, Option<Delayed>),
+    Kind(u32, MKind),
+    Postponed(Vec<Postponed>),
+    Scope(Vec<Name>, Vec<Name>, Vec<Name>),
+}
+
+struct Query {
+    kind: u8,
+    transparency: Transparency,
+    cfg: u64,
+    opts: u8,
+    depth: u32,
+    allow_level_assign: bool,
+    lctx: Ctx,
+    pending_depth: u32,
+    fresh: u64,
+    ins: Vec<Expr>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct KindStats {
+    pub count: u64,
+    pub instructions: u64,
+    pub result_mismatch: u64,
+    pub state_mismatch: u64,
+}
+
+#[derive(Default)]
+pub struct Stats {
+    pub kinds: [KindStats; 5],
+    pub decls: u64,
+    pub first_mismatches: Vec<String>,
+}
+
+/// Replay one declaration's log on the reference core `m`, checking each answer and state change
+/// exactly.
+/// `names` is the number of names `m` had right after loading its environment.
+pub fn replay_file(m: &mut Meta, names: u32, bytes: &[u8], stats: &mut Stats) {
+    let mut d = Dec { b: bytes, p: 0 };
+    assert_eq!(d.b(), T_DECL);
+    let index = d.u();
+    let mut bs = [0u32; 6];
+    for x in bs.iter_mut() {
+        *x = d.u32();
+    }
+    let bases_logged = Bases { name: bs[0], level: bs[1], list: bs[2], expr: bs[3], str_: bs[4], big: bs[5] };
+    let (n_fvars, n_ctx) = (d.u() as usize, d.u() as usize);
+    m.reset();
+    m.track = true;
+    assert_eq!(bases(m, names), bases_logged, "log {index} was written against a different environment");
+    assert_eq!((m.fvars.len(), m.ctx_nodes.len()), (n_fvars, n_ctx));
+    let mut ids = Ids { bases: bases_logged, names: FxHashMap::default(), levels: FxHashMap::default(), lists: FxHashMap::default(), exprs: FxHashMap::default() };
+    let mut lens = (m.fvars.len(), m.ctx_nodes.len(), m.mvars.len(), m.lmvars.len());
+    stats.decls += 1;
+    while !d.done() {
+        let t = d.b();
+        if t == T_QUERY {
+            let q = read_query(&mut d, &ids);
+            // The definitions the answer needs, then the answer and the changes.
+            let mut res = None;
+            let mut changes = Vec::new();
+            loop {
+                let t = d.b();
+                match t {
+                    T_RESULT => res = Some(read_res(&mut d, &ids, q.kind)),
+                    T_END => break,
+                    _ => {
+                        if let Some(c) = read_rec(t, &mut d, m, &mut ids) {
+                            changes.push(c);
+                        }
+                    }
+                }
+            }
+            run_query(m, &q, res.unwrap(), changes, &mut lens, stats, index);
+        } else if t == T_HIDDEN {
+            m.hidden = Some(ids.name(d.u32()));
+        } else if let Some(c) = read_rec(t, &mut d, m, &mut ids) {
+            apply(m, c, &mut lens);
+        }
+    }
+}
+
+fn read_query(d: &mut Dec, ids: &Ids) -> Query {
+    let kind = d.b();
+    let transparency = tr_of(d.b());
+    let cfg = d.u();
+    let opts = d.b();
+    let depth = d.u32();
+    let allow_level_assign = d.b() != 0;
+    let lctx = Ctx(d.u32());
+    let pending_depth = d.u32();
+    let fresh = d.u();
+    let n = d.u() as usize;
+    let ins = (0..n).map(|_| ids.expr(d.u32())).collect();
+    Query { kind, transparency, cfg, opts, depth, allow_level_assign, lctx, pending_depth, fresh, ins }
+}
+
+fn read_res(d: &mut Dec, ids: &Ids, kind: u8) -> Res {
+    match d.b() {
+        0 => match kind {
+            Q_DEFEQ => Res::Bool(d.b() != 0),
+            Q_SYNTH => Res::Opt(if d.b() != 0 { Some(ids.expr(d.u32())) } else { None }),
+            _ => Res::Expr(ids.expr(d.u32())),
+        },
+        1 => {
+            d.bytes();
+            Res::Err(1)
+        }
+        e => Res::Err(e),
+    }
+}
+
+/// Read one non-query record: definitions are made at once, state changes returned.
+fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
+    match t {
+        T_NAME => {
+            let id = d.u32();
+            let pre = ids.name(d.u32());
+            let p = match d.b() {
+                0 => {
+                    let s = std::str::from_utf8(d.bytes()).unwrap().to_string();
+                    Part::Str(m.st.names.sym(&s))
+                }
+                _ => Part::Num(d.u()),
+            };
+            let n = m.st.names.mk(pre, p);
+            ids.names.insert(id, n);
+            None
+        }
+        T_LEVEL => {
+            let id = d.u32();
+            let node = match d.b() {
+                0 => LNode::Zero,
+                1 => LNode::Succ(ids.level(d.u32())),
+                2 => {
+                    let a = ids.level(d.u32());
+                    LNode::Max(a, ids.level(d.u32()))
+                }
+                3 => {
+                    let a = ids.level(d.u32());
+                    LNode::IMax(a, ids.level(d.u32()))
+                }
+                4 => LNode::Param(ids.name(d.u32())),
+                _ => LNode::MVar(d.u32()),
+            };
+            let l = m.st.lv.mk(node);
+            ids.levels.insert(id, l);
+            None
+        }
+        T_LIST => {
+            let id = d.u32();
+            let n = d.u() as usize;
+            let v: Vec<Level> = (0..n).map(|_| ids.level(d.u32())).collect();
+            let l = m.st.lv.list(&v);
+            ids.lists.insert(id, l);
+            None
+        }
+        T_EXPR => {
+            let id = d.u32();
+            let node = match d.b() {
+                0 => E::BVar(d.u32()),
+                1 => E::FVar(d.u32()),
+                2 => E::MVar(d.u32()),
+                3 => E::Sort(ids.level(d.u32())),
+                4 => {
+                    let n = ids.name(d.u32());
+                    E::Const(n, ids.list(d.u32()))
+                }
+                5 => {
+                    let f = ids.expr(d.u32());
+                    E::App(f, ids.expr(d.u32()))
+                }
+                k @ (6 | 7) => {
+                    let n = ids.name(d.u32());
+                    let bi = bi_of(d.b());
+                    let t = ids.expr(d.u32());
+                    let b = ids.expr(d.u32());
+                    if k == 6 { E::Lam(n, bi, t, b) } else { E::Pi(n, bi, t, b) }
+                }
+                8 => {
+                    let n = ids.name(d.u32());
+                    let t = ids.expr(d.u32());
+                    let v = ids.expr(d.u32());
+                    let b = ids.expr(d.u32());
+                    E::Let(n, t, v, b, d.b() != 0)
+                }
+                9 => E::Nat(d.u()),
+                10 => {
+                    if d.b() == 0 {
+                        E::BigNat(d.u32())
+                    } else {
+                        let v = BigUint::from_bytes_le(d.bytes());
+                        let i = m.st.ex.bignats.len() as u32;
+                        m.st.ex.bignats.push(v);
+                        E::BigNat(i)
+                    }
+                }
+                11 => {
+                    if d.b() == 0 {
+                        E::Str(d.u32())
+                    } else {
+                        let s = std::str::from_utf8(d.bytes()).unwrap().to_string();
+                        let i = m.st.ex.strs.len() as u32;
+                        m.st.ex.strs.push(s.into());
+                        E::Str(i)
+                    }
+                }
+                _ => {
+                    let n = ids.name(d.u32());
+                    let i = d.u32();
+                    E::Proj(n, i, ids.expr(d.u32()))
+                }
+            };
+            let e = m.st.mk(node);
+            ids.exprs.insert(id, e);
+            None
+        }
+        T_FVAR => {
+            let i = d.u() as usize;
+            let name = ids.name(d.u32());
+            let ty = ids.expr(d.u32());
+            let val = if d.b() != 0 { Some(ids.expr(d.u32())) } else { None };
+            let bi = bi_of(d.b());
+            let nondep = d.b() != 0;
+            let home = Ctx(d.u32());
+            let inst = d.b() != 0;
+            Some(Change::FVar(i, FVarDecl { name, ty, val, bi, nondep, home, inst }))
+        }
+        T_CTX => {
+            let i = d.u() as usize;
+            let fvar = d.u32();
+            let prev = Ctx(d.u32());
+            let len = d.u32();
+            let last_inst = Ctx(d.u32());
+            Some(Change::Ctx(i, CtxNode { fvar, prev, len, last_inst }))
+        }
+        T_MVAR => {
+            let i = d.u() as usize;
+            let ty = ids.expr(d.u32());
+            let lctx = Ctx(d.u32());
+            let kind = kind_of(d.b());
+            let depth = d.u32();
+            let user_name = ids.name(d.u32());
+            let num_scope_args = d.u32();
+            let instance_typed = d.b() != 0;
+            Some(Change::MVar(i, MVarDecl { ty, lctx, kind, depth, user_name, num_scope_args, instance_typed }))
+        }
+        T_LMVAR => {
+            let i = d.u() as usize;
+            Some(Change::LMVar(i, d.u32()))
+        }
+        T_ASSIGN => {
+            let i = d.u32();
+            let v = if d.b() != 0 { Some(ids.expr(d.u32())) } else { None };
+            Some(Change::Assign(i, v))
+        }
+        T_LASSIGN => {
+            let i = d.u32();
+            let v = if d.b() != 0 { Some(ids.level(d.u32())) } else { None };
+            Some(Change::LAssign(i, v))
+        }
+        T_DELAYED => {
+            let i = d.u32();
+            let v = if d.b() != 0 {
+                let n = d.u() as usize;
+                let fvars = (0..n).map(|_| d.u32()).collect();
+                Some(Delayed { fvars, pending: d.u32() })
+            } else {
+                None
+            };
+            Some(Change::Delayed(i, v))
+        }
+        T_KIND => {
+            let i = d.u32();
+            Some(Change::Kind(i, kind_of(d.b())))
+        }
+        T_POSTPONED => {
+            let n = d.u() as usize;
+            let v = (0..n)
+                .map(|_| {
+                    let lhs = ids.level(d.u32());
+                    Postponed { lhs, rhs: ids.level(d.u32()) }
+                })
+                .collect();
+            Some(Change::Postponed(v))
+        }
+        T_SCOPE => {
+            let rd = |d: &mut Dec| -> Vec<Name> {
+                let n = d.u() as usize;
+                (0..n).map(|_| ids.name(d.u32())).collect()
+            };
+            let a = rd(d);
+            let l = rd(d);
+            let e = rd(d);
+            Some(Change::Scope(a, l, e))
+        }
+        _ => panic!("query log: unknown record {t}"),
+    }
+}
+
+/// Apply a logged change; `lens` tracks the logged lengths of the growing vectors.
+fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
+    fn put<T>(v: &mut Vec<T>, i: usize, x: T) {
+        if i < v.len() {
+            v[i] = x;
+        } else {
+            assert_eq!(i, v.len(), "query log: gap in a declaration vector");
+            v.push(x);
+        }
+    }
+    match c {
+        Change::FVar(i, x) => {
+            put(&mut m.fvars, i, x);
+            lens.0 = lens.0.max(i + 1);
+        }
+        Change::Ctx(i, x) => {
+            put(&mut m.ctx_nodes, i, x);
+            lens.1 = lens.1.max(i + 1);
+        }
+        Change::MVar(i, x) => {
+            put(&mut m.mvars, i, x);
+            if i >= m.massign.len() {
+                m.massign.resize(i + 1, None);
+            }
+            m.massign[i] = None;
+            m.dassign.remove(&(i as u32));
+            lens.2 = lens.2.max(i + 1);
+        }
+        Change::LMVar(i, depth) => {
+            put(&mut m.lmvars, i, LMVarDecl { depth });
+            if i >= m.lassign.len() {
+                m.lassign.resize(i + 1, None);
+            }
+            m.lassign[i] = None;
+            lens.3 = lens.3.max(i + 1);
+        }
+        Change::Assign(i, v) => m.massign[i as usize] = v,
+        Change::LAssign(i, v) => m.lassign[i as usize] = v,
+        Change::Delayed(i, v) => match v {
+            Some(v) => {
+                m.dassign.insert(i, v);
+            }
+            None => {
+                m.dassign.remove(&i);
+            }
+        },
+        Change::Kind(i, k) => m.mvars[i as usize].kind = k,
+        Change::Postponed(v) => m.postponed = v,
+        Change::Scope(a, l, e) => m.set_scope(&a, &l, &e),
+    }
+    m.bump_epoch();
+}
+
+fn run_query(m: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &mut (usize, usize, usize, usize), stats: &mut Stats, index: u64) {
+    m.transparency = q.transparency;
+    m.cfg = crate::meta::defeq::Cfg::of_bits(q.cfg as u32);
+    m.opts.respect_transparency = q.opts & 1 != 0;
+    m.opts.respect_transparency_types = q.opts & 2 != 0;
+    m.depth = q.depth;
+    m.allow_level_assign = q.allow_level_assign;
+    m.lctx = q.lctx;
+    m.synth.pending_depth = q.pending_depth;
+    m.fresh = q.fresh;
+    m.dirty_m.clear();
+    m.dirty_l.clear();
+    let saved = m.save();
+    let i0 = crate::instr::count();
+    let got = match q.kind {
+        Q_DEFEQ => match m.is_def_eq(q.ins[0], q.ins[1]) {
+            Ok(b) => Res::Bool(b),
+            Err(x) => Res::Err(err_tag(&x)),
+        },
+        Q_WHNF => Res::Expr(m.whnf(q.ins[0])),
+        Q_INFER => match m.infer(q.ins[0]) {
+            Ok(e) => Res::Expr(e),
+            Err(x) => Res::Err(err_tag(&x)),
+        },
+        Q_IMV => Res::Expr(m.instantiate_mvars(q.ins[0])),
+        _ => match m.synth_instance(q.ins[0]) {
+            Ok(e) => Res::Opt(e),
+            Err(x) => Res::Err(err_tag(&x)),
+        },
+    };
+    let instr = crate::instr::count() - i0;
+    let ks = &mut stats.kinds[q.kind as usize];
+    ks.count += 1;
+    ks.instructions += instr;
+    let mut problems = Vec::new();
+    if got != logged {
+        ks.result_mismatch += 1;
+        problems.push(format!("result {got:?}, logged {logged:?}"));
+    }
+    // The core's state changes must be the logged ones.
+    let mut logged_m: FxHashMap<u32, Option<Expr>> = FxHashMap::default();
+    let mut logged_l: FxHashMap<u32, Option<Level>> = FxHashMap::default();
+    let mut logged_mvars = 0;
+    for c in &changes {
+        match c {
+            Change::Assign(i, v) => {
+                logged_m.insert(*i, *v);
+            }
+            Change::LAssign(i, v) => {
+                logged_l.insert(*i, *v);
+            }
+            Change::MVar(i, _) => logged_mvars = logged_mvars.max(*i + 1),
+            _ => {}
+        }
+    }
+    for (&i, &v) in &logged_m {
+        if m.massign.get(i as usize).copied().flatten() != v {
+            problems.push(format!("?m{i} assigned {:?}, logged {v:?}", m.massign.get(i as usize).copied().flatten()));
+        }
+    }
+    for (&i, &v) in &logged_l {
+        if m.lassign.get(i as usize).copied().flatten() != v {
+            problems.push(format!("?u{i} assigned {:?}, logged {v:?}", m.lassign.get(i as usize).copied().flatten()));
+        }
+    }
+    let extra_m: Vec<(u32, Option<Expr>)> = m.dirty_m.iter().filter(|i| !logged_m.contains_key(i)).map(|&i| (i, m.massign.get(i as usize).copied().flatten())).collect();
+    let extra_l: Vec<(u32, Option<Level>)> = m.dirty_l.iter().filter(|i| !logged_l.contains_key(i)).map(|&i| (i, m.lassign.get(i as usize).copied().flatten())).collect();
+    m.restore(saved);
+    for (i, v) in extra_m {
+        if (i as usize) < lens.2 && m.massign[i as usize] != v {
+            problems.push(format!("?m{i} assigned {v:?}, not logged"));
+        }
+    }
+    for (i, v) in extra_l {
+        if (i as usize) < lens.3 && m.lassign[i as usize] != v {
+            problems.push(format!("?u{i} assigned {v:?}, not logged"));
+        }
+    }
+    let _ = logged_mvars;
+    if !problems.is_empty() {
+        if got == logged {
+            ks.state_mismatch += 1;
+        }
+        if stats.first_mismatches.len() < 20 {
+            stats.first_mismatches.push(format!("decl {index} {}: {}", KIND_NAMES[q.kind as usize], problems.join("; ")));
+        }
+    }
+    for c in changes {
+        apply(m, c, lens);
+    }
+    m.fvars.truncate(lens.0);
+    m.ctx_nodes.truncate(lens.1);
+    m.mvars.truncate(lens.2);
+    m.massign.truncate(lens.2);
+    m.dassign.retain(|&i, _| (i as usize) < lens.2);
+    m.lmvars.truncate(lens.3);
+    m.lassign.truncate(lens.3);
+    m.bump_epoch();
+    m.dirty_m.clear();
+    m.dirty_l.clear();
+}
+
+fn err_tag(x: &Ex) -> u8 {
+    match x {
+        Ex::Error(_) => 1,
+        Ex::Stuck => 2,
+        Ex::Postpone => 3,
+    }
+}
+
+pub fn print_stats(s: &Stats) {
+    eprintln!("{} declarations", s.decls);
+    eprintln!("{:<18} {:>9} {:>10} {:>10} {:>9} {:>9}", "query", "count", "instr (M)", "instr/q", "result≠", "state≠");
+    let mut tot = KindStats::default();
+    for (k, ks) in s.kinds.iter().enumerate() {
+        eprintln!("{:<18} {:>9} {:>10.1} {:>10.0} {:>9} {:>9}", KIND_NAMES[k], ks.count, ks.instructions as f64 / 1e6, ks.instructions as f64 / ks.count.max(1) as f64, ks.result_mismatch, ks.state_mismatch);
+        tot.count += ks.count;
+        tot.instructions += ks.instructions;
+        tot.result_mismatch += ks.result_mismatch;
+        tot.state_mismatch += ks.state_mismatch;
+    }
+    eprintln!("{:<18} {:>9} {:>10.1} {:>10.0} {:>9} {:>9}", "all", tot.count, tot.instructions as f64 / 1e6, tot.instructions as f64 / tot.count.max(1) as f64, tot.result_mismatch, tot.state_mismatch);
+    for m in &s.first_mismatches {
+        eprintln!("  {m}");
+    }
+}

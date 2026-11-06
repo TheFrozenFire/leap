@@ -60,3 +60,18 @@ Elaboration does what Lean does, so instructions are saved by doing each step wi
 ### Gate
 
 `gate/` includes leap-kernel's sources unchanged. It reads all of Mathlib as trusted, then for each declaration checks the elaborated declaration under a fresh name plus two lemmas that fail unless its type and value are definitionally equal to stock's, and rejects universe-parameter mismatches and references to the hidden target or its auxiliaries.
+
+## Query log
+
+`leap-elab run … --qlog DIR` records every query the elaborator puts to the core (`isDefEq`, `whnf`, `inferType`, `instantiateMVars` of terms with metavariables, instance synthesis), one binary file per declaration ([qlog.rs](src/qlog.rs)): the terms, local contexts and metavariable context the query depends on, its configuration, its answer and the state changes it made. `leap-elab replay ENV META DIR` resets the core to the logged state before each query, runs it, checks the answer and the state changes, and reports instructions per query kind. The reference core is the one tagged `elab-reference`; it replays its own log of the corpus exactly.
+
+| query | count | instructions | per query |
+| --- | --- | --- | --- |
+| isDefEq | 78,835 | 2.63 G | 33 K |
+| whnf | 99,903 | 0.13 G | 1.3 K |
+| inferType | 110,562 | 0.19 G | 1.7 K |
+| instantiateMVars | 139,201 | 0.34 G | 2.4 K |
+| synthInstance | 24,058 | 16.71 G | 695 K |
+| all | 452,559 | 20.00 G | 44 K |
+
+Replay counts are without profile guidance and with the core's memo tables invalidated between queries.
