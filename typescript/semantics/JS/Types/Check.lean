@@ -146,7 +146,8 @@ def storageError (present : List (String × Ty)) (fs : List Field) : String :=
 def shadowError (Γ : Ctx) (names : List String) : String :=
   match names.find? (fun x => (Γ.lookup x).isSome) with
   | some x => s!"the declaration of '{x}' shadows a binding in scope; typed code does not shadow bindings"
-  | none => "duplicate declarations"
+  | none => if names.contains "arguments" then "typed code does not declare 'arguments'"
+    else "duplicate declarations"
 
 def callableError : Fl → String
   | some Φ => match Φ.captured.find? Φ.uninit.contains with

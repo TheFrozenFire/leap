@@ -101,51 +101,63 @@ theorem StoreOK.binding {W : StoreTy} {s : State} (hs : StoreOK W s)
   subst b'
   exact htyped v hv
 
-theorem EnvMatches.binding {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
+/-- A current type gives an initialized binding's value its type under the context
+substitution. -/
+theorem EnvMatches.current_value {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {vt : VarTy} {t : Ty}
-    (hx : Γ.lookup x = some vt) (hi : Φ.uninit.contains x = false) (ht : Φ.typeOf Γ x = some t) :
-    ∃ l b v, BindingAt s env x l b ∧ b.value = some v ∧ ValueHasType W v (t.subst σ) := by
-  obtain ⟨l, b, bs, hb, _, _, _, hh⟩ := h.1 x vt hx
-  obtain ⟨v, hv, hvty⟩ := hh hi
-  exact ⟨l, b, v, hb, hv, hvty t ht⟩
+    {l : EnvLoc} {b : Binding} {v : Value} (hx : Γ.lookup x = some vt)
+    (ht : Φ.typeOf Γ x = some t) (hb : BindingAt s env x l b) (hv : b.value = some v) :
+    ValueHasType W v (t.subst σ) := by
+  have h : FlowOK W s env Γ σ Φ := h
+  obtain ⟨l', b', bs, hb', _, _, _, hval, _⟩ := h.vars x vt hx
+  have hh := (hb.unique hb').2
+  subst b'
+  exact hval v hv t ht
+
+/-- Flow facts with other current types and fewer bounds hold when the current types hold. -/
+theorem FlowOK.retype {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ Ψ : Flow}
+    (h : FlowOK W s env Γ σ Φ) (hbounds : ∀ i a, (i, a) ∈ Ψ.bounds → (i, a) ∈ Φ.bounds)
+    (hfacts : ∀ x t, (x, t) ∈ Ψ.types → (Γ.lookup x).isSome = true)
+    (htypes : ∀ x vt l b v t, Γ.lookup x = some vt → BindingAt s env x l b → b.value = some v →
+      Ψ.typeOf Γ x = some t → ValueHasType W v (t.subst σ)) :
+    FlowOK W s env Γ σ Ψ := by
+  refine ⟨fun x vt hx => ?_, h.scope, hfacts, fun i a hi => h.bounds i a (hbounds i a hi), h.this⟩
+  obtain ⟨l, b, bs, hb, hw, hm, hmut, _, hst, hsh⟩ := h.vars x vt hx
+  exact ⟨l, b, bs, hb, hw, hm, hmut, fun v hv t ht => htypes x vt l b v t hx hb hv ht, hst, hsh⟩
 
 /-- Removing current types restores the declared storage types. -/
 theorem EnvMatches.forget {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) (hs : StoreOK W s) (xs : List String) :
     EnvMatches W s env Γ σ (some (Φ.forget xs)) := by
-  refine ⟨?_, ?_, h.2.2.1, h.2.2.2⟩
-  · intro x vt hx
-    obtain ⟨l, b, bs, hb, hw, hm, hmut, hh⟩ := h.1 x vt hx
-    refine ⟨l, b, bs, hb, hw, hm, hmut, fun hi => ?_⟩
-    obtain ⟨v, hv, hty⟩ := hh hi
-    refine ⟨v, hv, fun t ht => ?_⟩
-    rw [Flow.forget_typeOf] at ht
-    split at ht
-    · simp only [hx, Option.map_some, Option.some.injEq] at ht
-      subst t
-      exact hs.binding hb hw hm hv
-    · exact hty t ht
-  · intro i a hi
-    exact h.2.1 i a (List.mem_filter.mp hi).1
+  have h' : FlowOK W s env Γ σ Φ := h
+  refine h'.retype (fun i a hi => (List.mem_filter.mp hi).1)
+    (fun x t hx => h'.types x t (List.mem_filter.mp hx).1) ?_
+  intro x vt l b v t hx hb hv ht
+  rw [Flow.forget_typeOf] at ht
+  split at ht
+  · simp only [hx, Option.map_some, Option.some.injEq] at ht
+    subst t
+    obtain ⟨l', b', bs, hb', hw, hm, _⟩ := h'.vars x vt hx
+    obtain ⟨rfl, rfl⟩ := hb.unique hb'
+    exact hs.binding hb hw hm hv
+  · exact h.current_value hx ht hb hv
 
 /-- Dropping unstable current types restores their declared storage types. -/
 theorem EnvMatches.afterCall {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) (hs : StoreOK W s) :
     EnvMatches W s env Γ σ (some (Φ.afterCall Γ)) := by
-  refine ⟨?_, ?_, h.2.2.1, h.2.2.2⟩
-  · intro x vt hx
-    obtain ⟨l, b, bs, hb, hw, hm, hmut, hh⟩ := h.1 x vt hx
-    refine ⟨l, b, bs, hb, hw, hm, hmut, fun hi => ?_⟩
-    obtain ⟨v, hv, hty⟩ := hh hi
-    refine ⟨v, hv, fun t ht => ?_⟩
-    rw [Flow.afterCall_typeOf] at ht
-    split at ht
-    · exact hty t ht
-    · simp only [hx, Option.map_some, Option.some.injEq] at ht
-      subst t
-      exact hs.binding hb hw hm hv
-  · intro i a hi
-    exact h.2.1 i a (List.mem_filter.mp hi).1
+  have h' : FlowOK W s env Γ σ Φ := h
+  refine h'.retype (fun i a hi => (List.mem_filter.mp hi).1)
+    (fun x t hx => h'.types x t (List.mem_filter.mp hx).1) ?_
+  intro x vt l b v t hx hb hv ht
+  rw [Flow.afterCall_typeOf] at ht
+  split at ht
+  · exact h.current_value hx ht hb hv
+  · simp only [hx, Option.map_some, Option.some.injEq] at ht
+    subst t
+    obtain ⟨l', b', bs, hb', hw, hm, _⟩ := h'.vars x vt hx
+    obtain ⟨rfl, rfl⟩ := hb.unique hb'
+    exact hs.binding hb hw hm hv
 
 theorem Flow.refined_typeOf_self (Γ : Ctx) (Φ : Flow) (x : String) (t : Ty) :
     ({ Φ with types := (x, t) :: Φ.types.filter (·.1 != x) } : Flow).typeOf Γ x = some t := by
@@ -160,32 +172,33 @@ theorem Flow.refined_typeOf_other (Γ : Ctx) (Φ : Flow) (x y : String) (t : Ty)
   simp [show (y == x) = false by simp [h], h]
 
 theorem EnvMatches.refine {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
-    (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {t : Ty}
+    (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {t : Ty} (hx : (Γ.lookup x).isSome = true)
     (hne : t.members.isEmpty = false)
     (hv : ∀ l b v, BindingAt s env x l b → b.value = some v → ValueHasType W v (t.subst σ)) :
     EnvMatches W s env Γ σ (Φ.refine x t) := by
   rw [Flow.refine]
   simp only [hne, Bool.false_eq_true, ↓reduceIte]
-  refine ⟨?_, h.2.1, h.2.2.1, h.2.2.2⟩
-  intro y vt hy
-  obtain ⟨l, b, bs, hb, hw, hm, hmut, hh⟩ := h.1 y vt hy
-  refine ⟨l, b, bs, hb, hw, hm, hmut, fun hi => ?_⟩
-  obtain ⟨v, hbv, hty⟩ := hh hi
-  refine ⟨v, hbv, fun u hu => ?_⟩
+  have h' : FlowOK W s env Γ σ Φ := h
+  refine h'.retype (fun i a hi => hi) ?_ ?_
+  · intro y u hy
+    rcases List.mem_cons.mp hy with he | hy
+    · cases he; exact hx
+    · exact h'.types y u (List.mem_filter.mp hy).1
+  intro y vt l b v u hy hb hbv hu
   by_cases he : y = x
   · subst y
     rw [Flow.refined_typeOf_self] at hu
     cases Option.some.inj hu
     exact hv l b v hb hbv
   · rw [Flow.refined_typeOf_other Γ Φ x y t he] at hu
-    exact hty u hu
+    exact h.current_value hy hu hb hbv
 
 theorem EnvMatches.refine_value {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
-    (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {t : Ty}
+    (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {t : Ty} (hx : (Γ.lookup x).isSome = true)
     {l : EnvLoc} {b : Binding} {v : Value} (hb : BindingAt s env x l b) (hv : b.value = some v)
     (hne : t.members.isEmpty = false) (ht : ValueHasType W v (t.subst σ)) :
     EnvMatches W s env Γ σ (Φ.refine x t) := by
-  apply h.refine hne
+  apply h.refine hx hne
   intro l' b' v' hb' hv'
   have hbb := (hb.unique hb').2
   subst b'
@@ -193,18 +206,15 @@ theorem EnvMatches.refine_value {W : StoreTy} {s : State} {env : EnvLoc} {Γ : C
   subst v'
   exact ht
 
-/-- The semantic content of one bounds fact. -/
-def BoundHolds (s : State) (env : EnvLoc) (i : Idx) (a : String) : Prop :=
-  ∃ la ba loc len w n, BindingAt s env a la ba ∧ ba.value = some (.object loc) ∧
-    (s.obj? loc).map (·.kind) = some (.array len w) ∧ EnvMatches.IdxValue s env i n ∧ n < len
-
 theorem EnvMatches.addBound {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) {i : Idx} {a : String}
+    (ha : (Γ.lookup a).isSome = true) (hi : ∀ y, i = .var y → (Γ.lookup y).isSome = true)
     (hb : BoundHolds s env i a) : EnvMatches W s env Γ σ (some (Φ.addBound i a)) := by
-  refine ⟨h.1, ?_, h.2.2.1, h.2.2.2⟩
+  have h : FlowOK W s env Γ σ Φ := h
+  refine ⟨h.vars, h.scope, h.types, ?_, h.this⟩
   intro j b hj
   rcases List.mem_cons.mp hj with he | hj
-  · cases he; exact hb
-  · exact h.2.1 j b hj
+  · cases he; exact ⟨ha, hi, hb⟩
+  · exact h.bounds j b hj
 
 end JS.Types

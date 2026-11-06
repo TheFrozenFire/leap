@@ -144,23 +144,23 @@ theorem ValueHasType.narrowField_subst {σ : List (String × Ty)} {W : StoreTy} 
 theorem EnvMatches.narrowField {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {t u : Ty}
     {l : EnvLoc} {b : Binding} {v field w : Value} {name : String} {pass : Bool}
-    (hb : BindingAt s env x l b) (hv : b.value = some v) (ht : ValueHasType W v (t.subst σ))
+    (hx : (Γ.lookup x).isSome = true) (hb : BindingAt s env x l b) (hv : b.value = some v) (ht : ValueHasType W v (t.subst σ))
     (hu : SingletonValue u w) (hf : FieldObservation W σ v field t name)
     (he : isStrictlyEqual field w = pass) :
     EnvMatches W s env Γ σ (Φ.refine x (t.narrowField name u pass)) := by
   have hn := ht.narrowField_subst hu hf he
-  exact h.refine_value hb hv hn.members_nonempty_of_subst (by simpa using hn)
+  exact h.refine_value hx hb hv hn.members_nonempty_of_subst (by simpa using hn)
 
 /-- An observed data-property test establishes the judgment's discriminant branch facts. -/
 theorem EnvMatches.narrowField_test {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx}
     {σ : List (String × Ty)} {Φ : Flow} (h : EnvMatches W s env Γ σ (some Φ)) (hs : StoreOK W s)
     {x : String} {vt : VarTy} {t u : Ty} {l : EnvLoc} {b : Binding} {v field w : Value}
-    {name : String} {pass : Bool} (hx : Γ.lookup x = some vt) (hi : Φ.uninit.contains x = false)
+    {name : String} {pass : Bool} (hx : Γ.lookup x = some vt)
     (ht : Φ.typeOf Γ x = some t) (hb : BindingAt s env x l b) (hv : b.value = some v)
     (hu : SingletonValue u w)
     (hr : ∀ loc o, v = .object loc → s.obj? loc = some o → FieldRead s (PropertyKey.ofString name) o field)
     (he : isStrictlyEqual field w = pass) :
     EnvMatches W s env Γ σ (Φ.refine x (t.narrowField name u pass)) :=
-  h.narrowField hb hv (h.current_value hx hi ht hb hv) hu (hs.fieldObservation hr) he
+  h.narrowField (by simp [hx]) hb hv (h.current_value hx ht hb hv) hu (hs.fieldObservation hr) he
 
 end JS.Types

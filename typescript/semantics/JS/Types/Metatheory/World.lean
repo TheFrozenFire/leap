@@ -3,13 +3,13 @@ import JS.Types.Semantics
 namespace JS.Types
 
 theorem WorldExtends.refl (W : StoreTy) : W ≼ W :=
-  ⟨fun _ _ h => h, fun _ bs h => ⟨bs, h, fun _ hb => hb⟩⟩
+  ⟨fun _ _ h => h, fun _ _ h => ⟨h, rfl⟩⟩
 
 theorem WorldExtends.trans {W₁ W₂ W₃ : StoreTy} (h₁ : W₁ ≼ W₂) (h₂ : W₂ ≼ W₃) : W₁ ≼ W₃ := by
   refine ⟨fun l d h => h₂.1 l d (h₁.1 l d h), fun l bs h => ?_⟩
-  obtain ⟨bs₂, h₂', hsub₂⟩ := h₁.2 l bs h
-  obtain ⟨bs₃, h₃, hsub₃⟩ := h₂.2 l bs₂ h₂'
-  exact ⟨bs₃, h₃, fun b hb => hsub₃ b (hsub₂ b hb)⟩
+  obtain ⟨h₂', hsh₂⟩ := h₁.2 l bs h
+  obtain ⟨h₃, hsh₃⟩ := h₂.2 l bs h₂'
+  exact ⟨h₃, hsh₃.trans hsh₂⟩
 
 mutual
 

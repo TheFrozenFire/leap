@@ -8,17 +8,31 @@ import JS.Run
 The safety theorems of the typing layer, stated for every amount of fuel: a typed expression,
 statement or call reaches no `unsupported` case and no ill-typed state. Its value has its type,
 the flow facts hold afterwards, and the store typing only grows. Exceptions and running out of
-fuel are allowed: typing proves neither the absence of explicit exceptions nor termination.
+fuel are allowed: typing proves neither the absence of explicit exceptions nor termination, nor
+that a binding is never read in its temporal dead zone.
 
-`ExpressionSafety`, `StatementSafety`, `CallSafety` and `ModuleSafety` are the statements; their
-proofs are the next targets, by simultaneous induction on fuel with the primitive specifications.
-The lemmas below are the parts proved so far.
+The statements assume what the typing context of a well-typed program provides: the functions
+created in the code assign only variables the context records as assigned by closures, and a
+declaration's bindings are declared in the record of its scope.
 
 The outcome theorem does not distinguish an implicit TypeError from an explicit `throw`; proving
 the absence of implicit errors needs an instrumented semantics that marks where errors arise.
 -/
 
 namespace JS.Types
+
+/-- The variables that the functions created in code with summary `sm` assign are recorded as
+assigned by closures. -/
+def Ctx.Covers (Γ : Ctx) (sm : Summary) : Prop := ∀ y ∈ sm.innerAssigned, y ∈ Γ.closureWritten
+
+/-- The names a statement declares in the current scope. -/
+def _root_.JS.Stmt.declared : Stmt → List String
+  | .decl _ decls => declNames decls
+  | _ => []
+
+/-- The names are declared in the record `env` itself. -/
+def DeclaredIn (s : State) (env : EnvLoc) (xs : List String) : Prop :=
+  ∃ e, s.env? env = some e ∧ ∀ x ∈ xs, (e.vars.lookup x).isSome = true
 
 /-- The outcome of evaluating an expression of type `τ` whose truthy and falsy results establish
 `Φt` and `Φf`; after a `throw`, the facts `Φx` that hold anywhere in the expression. -/
@@ -47,31 +61,37 @@ def StmtOutcome (W : StoreTy) (env : EnvLoc) (Γ : Ctx) (σ : List (String × Ty
 /-- Typed expressions are safe, for every fuel. -/
 def ExpressionSafety : Prop :=
   ∀ Γ σ Φ e τ Φt Φf W s env, HasType Γ (some Φ) e τ Φt Φf → σ.map (·.1) = Γ.tvars →
-    StoreOK W s → LibraryOK W s → EnvMatches W s env Γ σ (some Φ) →
+    Γ.Covers e.summary → StoreOK W s → LibraryOK W s → EnvMatches W s env Γ σ (some Φ) →
     ∀ k, ExprOutcome W env Γ σ τ Φt Φf (Φ.weaken Γ e.summary) ((evalExpr k env e).run s)
 
-/-- Typed statements are safe, for every fuel. -/
+/-- Typed statements are safe, for every fuel. After a `throw`, the facts that hold anywhere in
+the statement hold, except those about the names it declares. -/
 def StatementSafety : Prop :=
   ∀ Γ σ Φ L st Φ' J W s env, HasStmt Γ (some Φ) L st Φ' J → σ.map (·.1) = Γ.tvars →
+    Γ.Covers st.summary → DeclaredIn s env st.declared →
     StoreOK W s → LibraryOK W s → EnvMatches W s env Γ σ (some Φ) →
-    ∀ k, StmtOutcome W env Γ σ Φ' J (Φ.weaken Γ st.summary) ((evalLabeled k env L st).run s)
+    ∀ k, StmtOutcome W env Γ σ Φ' J ((Φ.weaken Γ st.summary).forget st.declared)
+      ((evalLabeled k env L st).run s)
 
 /-- Every function value behaves as its type says: closures by their typing derivations,
 built-ins by their contracts. -/
 def CallSafety : Prop :=
   ∀ W s f F, StoreOK W s → LibraryOK W s → ValueHasType W f F → CallOK W f F
 
-/-- The empty store typing, for primitive arguments. -/
-def StoreTy.empty : StoreTy := ⟨fun _ => none, fun _ => none⟩
+/-- The outcome of evaluating a module with the given export types: its exports are bound in the
+module environment to values of their types, in a typed state whose library is intact. -/
+def ModuleOutcome (m : Module) (sig : List (String × Ty)) : Except Abort EnvLoc × State → Prop
+  | (.ok menv, s') => ∃ W, StoreOK W s' ∧ LibraryOK W s' ∧ ∀ e l t, (e, l) ∈ m.exports →
+      (e, t) ∈ sig → ∃ b v, BindingAt s' menv l menv b ∧ b.value = some v ∧ ValueHasType W v t
+  | (.error (.throw _), _) => True
+  | (.error .outOfFuel, _) => True
+  | (.error (.unsupported _), _) => False
 
-/-- A typed module's exports, called with primitive arguments of their parameter types, never
-reach an unmodelled case, and return values of their result types. -/
+/-- A typed module evaluates, from the initial realm, without reaching an unmodelled case, to
+exports of their types; with `CallSafety`, calls of its exports with arguments of their
+parameter types are safe. -/
 def ModuleSafety : Prop :=
-  ∀ m sig, HasModule m sig → ∀ e recv ps rest res, (e, .fn [] recv ps rest res) ∈ sig →
-    ∀ args, (∀ v ∈ args, isPrimitive v = true) → ArgsHaveTypes .empty args ps rest →
-    ValueHasType .empty .undefined recv → ∀ k,
-      (∀ what, (runExport k m e args).1 ≠ .unsupported what) ∧
-      (∀ v, (runExport k m e args).1 = .value v → ∃ W, ValueHasType W v res)
+  ∀ m sig, HasModule m sig → ∀ k, ModuleOutcome m sig ((evalModule k m).run initialState)
 
 /-! ## Proved lemmas -/
 
