@@ -30,3 +30,4 @@ import JS.Types.Safety.Scope
 import JS.Types.Safety.Loop
 import JS.Types.Safety.Statements
 import JS.Types.Safety.Fuel
+import JS.Types.Safety.Module
