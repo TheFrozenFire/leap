@@ -1,0 +1,121 @@
+# JavaScript syntax frontend
+
+This Node 26 package translates JavaScript and TypeScript modules into the deep embedding in [`JS/Syntax.lean`](../semantics/JS/Syntax.lean). TypeScript 5.9.3 is pinned in the lockfile. Install with `npm ci` in this directory; build the Lean package with `lake build` in `../semantics` (Lean 4.35.0, no Mathlib).
+
+```sh
+node ts2ast.ts ../semantics/test/programs/bool_true.js > /tmp/main.json
+../semantics/.lake/build/bin/jsrun /tmp/main.json main 10000
+node difftest.mjs ../semantics/test/programs
+npm run check
+npm test
+cd ../semantics
+lake env lean test/Json.lean
+lake env lean test/Import.lean
+```
+
+`ts2ast.ts FILE.ts|FILE.js` writes one JSON module to stdout. Diagnostics go to stderr as `file:line:column: message`, with a nonzero exit status. `.ts` inputs are checked with TypeScript's strict mode, ESNext target and module mode, standard library types, and no ambient type packages; type errors stop translation. `.js` inputs get syntax and ECMAScript module early-error checks, without type checking. Both inputs are ECMAScript modules in strict mode, including files with no explicit exports. The translator erases interfaces, type aliases, annotations, generics, assertions, non-null assertions, `satisfies`, and TypeScript `this` parameters.
+
+`jsrun AST.json EXPORT FUEL` decodes a module, evaluates it and calls the named export with no arguments. Its stdout is exactly `Outcome.serialize`; malformed JSON, a malformed AST, or an invalid invocation goes to stderr and exits nonzero. `difftest.mjs DIR` processes the directory's `.js` and `.ts` files in name order using their `main` exports, 10000 fuel and a sixty-second timeout per subprocess. It prints each pass, each difference with Node and Lean outputs, frontend/semantics unsupported cases, out-of-fuel cases, and totals. A difference or subprocess failure exits nonzero. Out-of-fuel and unsupported cases skip execution in Node, so an infinite program can be reported without hanging the harness. Temporary AST files are removed when the harness exits.
+
+The Node runner erases `.ts` types with TypeScript before importing the resulting module; `.js` source is imported as an ECMAScript module independently of the surrounding package type. It calls `main` with `this = undefined` and no arguments, catches exceptions from module initialization and the call, and emits `throw:` followed by the thrown value's serialization. `serialize.mjs` exports `serialize(value)` and `serializeString(value)`. Values use `u`, `null`, booleans, `n:` plus binary64 bits (`n:nan` for NaN), UTF-16 hexadecimal strings, arrays with empty fields for holes, `function`, `error:` plus an error's own message, and enumerable own object properties in ECMAScript property-key order. Objects at depth zero are `…`; the initial depth is eight, including for functions and errors.
+
+## JSON encoding
+
+A module is exactly `{"body": [Stmt, ...], "exports": [[exportedName, localName], ...]}`. Each inductive constructor is exactly `{"tag": "constructorName", "args": [argument, ...]}`, including zero-argument constructors and operators. Constructor names match Lean, without identifier quotation marks. The surrounding type determines the constructor: `Expr.array` and `Pattern.array`, for example, have different arguments. There are no extra fields.
+
+Lists are JSON arrays, pairs are arrays of exactly two elements, and `Option α` is `null` for `none` or the encoding of `α` for `some`. A Lean `String` is a JSON string. A `JSString` is an array of integers from 0 through 65535, preserving lone surrogates. A `Number` is exactly sixteen lowercase hexadecimal digits, most significant first, encoding its binary64 bits. `DataView.setFloat64` evaluates the JavaScript number before its bits are extracted; numeric separators and bases follow the engine's literal value. A negative literal is a unary negation of its positive literal, so `-0` has the positive zero literal under `Expr.unary neg`.
+
+For example, `export function main() { return true; }` is:
+
+```json
+{
+  "body": [{"tag":"funDecl","args":["main",{"tag":"mk","args":["main",[],null,[{"tag":"return","args":[{"tag":"bool","args":[true]}]}],false]}]}],
+  "exports": [["main","main"]]
+}
+```
+
+The tables give each constructor's `args` in order. `?T` means `Option T`, `[T]` means `List T`, `(A, B)` means a pair, `Name` means Lean `String`, and `Units` means `JSString`.
+
+| Type | Tag | Arguments |
+| --- | --- | --- |
+| `Expr` | `num` | `Number` |
+| `Expr` | `str` | `Units` |
+| `Expr` | `bool` | `Bool` |
+| `Expr` | `null`, `undefined`, `this` | none |
+| `Expr` | `template` | `[Units], [Expr]` (one more cooked string than substitutions) |
+| `Expr` | `ident` | `Name` |
+| `Expr` | `array` | `[ArrayElem]` |
+| `Expr` | `object` | `[PropDef]` |
+| `Expr` | `function` | `Function` |
+| `Expr` | `unary` | `UnaryOp, Expr` |
+| `Expr` | `binary` | `BinaryOp, Expr, Expr` |
+| `Expr` | `logical` | `LogicalOp, Expr, Expr` |
+| `Expr` | `cond` | `Expr, Expr, Expr` |
+| `Expr` | `assign` | `?BinaryOp, Expr, Expr` (operator, target, value) |
+| `Expr` | `update` | `Bool, Bool, Expr` (increment, prefix, target) |
+| `Expr` | `member` | `Expr, Name` |
+| `Expr` | `index` | `Expr, Expr` |
+| `Expr` | `call`, `new` | `Expr, [ArrayElem]` |
+| `Expr` | `seq` | `Expr, Expr` |
+| `ArrayElem` | `expr`, `spread` | `Expr` |
+| `ArrayElem` | `hole` | none |
+| `PropDef` | `init` | `PropName, Expr` |
+| `PropDef` | `spread` | `Expr` |
+| `PropName` | `lit` | `Units` |
+| `PropName` | `computed` | `Expr` |
+| `Pattern` | `ident` | `Name` |
+| `Pattern` | `array` | `[?Pattern], ?Pattern` (elements with holes, rest) |
+| `Pattern` | `object` | `[(PropName, Pattern)], ?Name` (properties, rest identifier) |
+| `Pattern` | `default` | `Pattern, Expr` |
+| `Function` | `mk` | `?Name, [Pattern], ?Pattern, [Stmt], Bool` (name, parameters, rest, body, arrow) |
+| `Stmt` | `expr` | `Expr` |
+| `Stmt` | `decl` | `DeclKind, [(Pattern, ?Expr)]` |
+| `Stmt` | `funDecl` | `Name, Function` |
+| `Stmt` | `block` | `[Stmt]` |
+| `Stmt` | `empty` | none |
+| `Stmt` | `if` | `Expr, Stmt, ?Stmt` |
+| `Stmt` | `while` | `Expr, Stmt` |
+| `Stmt` | `doWhile` | `Stmt, Expr` |
+| `Stmt` | `for` | `?ForInit, ?Expr, ?Expr, Stmt` |
+| `Stmt` | `forOf` | `?DeclKind, Pattern, Expr, Stmt` |
+| `Stmt` | `return` | `?Expr` |
+| `Stmt` | `break`, `continue` | `?Name` |
+| `Stmt` | `throw` | `Expr` |
+| `Stmt` | `try` | `[Stmt], ?(?Pattern, [Stmt]), ?[Stmt]` (block, catch, finally) |
+| `Stmt` | `labeled` | `Name, Stmt` |
+| `Stmt` | `switch` | `Expr, [(?Expr, [Stmt])]` (`null` test is the default clause) |
+| `ForInit` | `decl` | `DeclKind, [(Pattern, ?Expr)]` |
+| `ForInit` | `expr` | `Expr` |
+
+| Operator type | Zero-argument tags |
+| --- | --- |
+| `UnaryOp` | `neg`, `plus`, `not`, `bitNot`, `typeof`, `void` |
+| `BinaryOp` | `add`, `sub`, `mul`, `div`, `rem`, `exp`, `lt`, `gt`, `le`, `ge`, `strictEq`, `strictNe`, `looseEq`, `looseNe`, `bitAnd`, `bitOr`, `bitXor`, `shl`, `sar`, `shr`, `instanceof`, `in` |
+| `LogicalOp` | `and`, `or`, `nullish` |
+| `DeclKind` | `var`, `let`, `const` |
+
+`JS.Module.ofJson` validates fields, constructor names, arities, scalar types, pairs, code-unit bounds and number encodings. Errors identify the JSON path, for example `$.body[0].args[1].args[3][0]: return: expected 1 arguments, got 0`. It decodes syntax rather than performing JavaScript's static semantics on hand-authored ASTs.
+
+## Supported source
+
+The translator covers every constructor and operator in `JS.Syntax`: literals; cooked templates; arrays, holes and spread; object properties, methods, shorthand, spread and computed keys; functions and arrows; calls, constructors and `this`; unary, binary and short-circuiting operators; conditional and comma expressions; assignment and compound assignment; prefix and postfix updates; all declaration kinds; nested binding patterns with holes, defaults and rest; blocks, conditionals and loops; `for-of` declarations and assignment to binding names/patterns; return, break, continue, throw, labels on loops and other statements, switch, catch with or without a binding, and finally. Arrows with expression bodies become `[return expression]`. Unshadowed `undefined` reads become `Expr.undefined`; shadowed reads and assignment targets remain `Expr.ident`.
+
+Exports include named function and variable declarations and local export lists with renaming. `export const {a, b: c} = ...` exports the bound names. The JSON export pair is `[externalName, localName]`.
+
+Classes, accessors, generators, async/await, optional chaining, `arguments`, `eval`, `delete`, regular expressions, imports and re-exports, default exports, `for-in`, logical assignment, destructuring assignment expressions, property targets in `for-of`, BigInt, tagged templates, `super`, `new.target`, JSX, debugger/with statements, decorators, ambient declarations, enums, namespaces and resource-management declarations are rejected. Binding destructuring is supported; `Expr.assign` only has expression targets, and the interpreter accepts names and properties there. Any remaining unknown statement or expression is rejected at its source position.
+
+## Lean imports and tests
+
+```lean
+import JS.Import
+
+import_js "programs/bool_true.js"
+
+example : bool_true.module.exports = [("main", "main")] := by decide
+example : bool_true.module.body =
+    [.funDecl "main" (.mk (some "main") [] none [.return (some (.bool true))] false)] := rfl
+```
+
+The path is relative to the Lean source file. The declaration is `<stem>.module` in the current Lean namespace; stems containing punctuation can be referenced with Lean's `«quoted identifiers»`. Frontend, decoding and process errors point to the command's string literal. `JS.ToExpr` instances construct closed constructor applications, so the definition unfolds directly in proofs. The frontend's absolute path is embedded when `JS.Import` is compiled; rebuild the Lean package after moving the checkout.
+
+`test/Import.lean` checks imports and definitional equalities. `test/Json.lean` checks valid and malformed JSON. `npm test` checks literal fidelity, source rejection, strict type checking, serialization, exception handling and out-of-fuel reporting; it also translates every corpus module and passes it to `jsrun` with zero fuel to validate the complete frontend/decoder interface independently of evaluation. The corpus in `../semantics/test/programs` contains small modules covering every AST constructor and operator without standard-library calls. The Number and String declarations in `JS.Pending` are stand-ins: results involving their operations, including property names and array iteration, cannot validate the semantics until implementations are available. Boolean/null/undefined, empty objects and arrays, function values and control-flow programs provide pipeline checks.

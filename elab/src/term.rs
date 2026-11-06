@@ -1,0 +1,515 @@
+//! Term construction and the substitution operations on the store.
+use crate::env::Store;
+use crate::expr::{E, Expr, Node, BI, F_FVAR, F_LPARAM, F_MVAR};
+use crate::level::{Level, Levels};
+use crate::name::Name;
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+
+pub type Args = SmallVec<[Expr; 8]>;
+
+impl Store {
+    #[inline]
+    pub fn mk(&mut self, e: E) -> Expr {
+        self.ex.intern(&self.lv, Node::of(e))
+    }
+    #[inline]
+    pub fn get(&self, e: Expr) -> E {
+        self.ex.get(e)
+    }
+    pub fn bvar(&mut self, i: u32) -> Expr {
+        self.mk(E::BVar(i))
+    }
+    pub fn fvar(&mut self, i: u32) -> Expr {
+        self.mk(E::FVar(i))
+    }
+    pub fn mvar(&mut self, i: u32) -> Expr {
+        self.mk(E::MVar(i))
+    }
+    pub fn sort(&mut self, l: Level) -> Expr {
+        self.mk(E::Sort(l))
+    }
+    pub fn prop(&mut self) -> Expr {
+        self.sort(Level(0))
+    }
+    pub fn cnst(&mut self, n: Name, us: &[Level]) -> Expr {
+        let us = self.lv.list(us);
+        self.mk(E::Const(n, us))
+    }
+    pub fn cnst_l(&mut self, n: Name, us: Levels) -> Expr {
+        self.mk(E::Const(n, us))
+    }
+    pub fn app(&mut self, f: Expr, a: Expr) -> Expr {
+        self.mk(E::App(f, a))
+    }
+    pub fn apps(&mut self, mut f: Expr, args: &[Expr]) -> Expr {
+        for &a in args {
+            f = self.app(f, a);
+        }
+        f
+    }
+    pub fn lam(&mut self, x: Name, bi: BI, t: Expr, b: Expr) -> Expr {
+        self.mk(E::Lam(x, bi, t, b))
+    }
+    pub fn pi(&mut self, x: Name, bi: BI, t: Expr, b: Expr) -> Expr {
+        self.mk(E::Pi(x, bi, t, b))
+    }
+    pub fn nat_lit(&mut self, k: u64) -> Expr {
+        self.mk(E::Nat(k))
+    }
+    pub fn is_app(&self, e: Expr) -> bool {
+        matches!(self.get(e), E::App(..))
+    }
+    pub fn app_fn(&self, mut e: Expr) -> Expr {
+        while let E::App(f, _) = self.get(e) {
+            e = f;
+        }
+        e
+    }
+    pub fn app_nargs(&self, mut e: Expr) -> usize {
+        let mut n = 0;
+        while let E::App(f, _) = self.get(e) {
+            e = f;
+            n += 1;
+        }
+        n
+    }
+    /// Head and arguments of an application.
+    pub fn app_args(&self, mut e: Expr) -> (Expr, Args) {
+        let mut args = Args::new();
+        while let E::App(f, a) = self.get(e) {
+            args.push(a);
+            e = f;
+        }
+        args.reverse();
+        (e, args)
+    }
+    pub fn const_name(&self, e: Expr) -> Option<Name> {
+        match self.get(e) {
+            E::Const(n, _) => Some(n),
+            _ => None,
+        }
+    }
+    /// The constant at the head of an application.
+    pub fn head_const(&self, e: Expr) -> Option<Name> {
+        self.const_name(self.app_fn(e))
+    }
+    pub fn is_const_of(&self, e: Expr, n: Name) -> bool {
+        self.const_name(e) == Some(n)
+    }
+    pub fn is_app_of(&self, e: Expr, n: Name, nargs: usize) -> bool {
+        self.head_const(e) == Some(n) && self.app_nargs(e) == nargs
+    }
+    pub fn app_arg(&self, e: Expr, i: usize) -> Expr {
+        // i-th argument from the start.
+        let n = self.app_nargs(e);
+        let mut e = e;
+        for _ in 0..(n - 1 - i) {
+            if let E::App(f, _) = self.get(e) {
+                e = f;
+            }
+        }
+        match self.get(e) {
+            E::App(_, a) => a,
+            _ => unreachable!(),
+        }
+    }
+
+    /// Replace loose bound variables: `#i` (at binder depth 0) becomes
+    /// `subst[subst.len() - 1 - i]` (Lean's `instantiateRev`).
+    pub fn instantiate_rev(&mut self, e: Expr, subst: &[Expr]) -> Expr {
+        if subst.is_empty() || self.ex.closed(e) {
+            return e;
+        }
+        let mut cache = FxHashMap::default();
+        self.inst_go(e, 0, subst, &mut cache)
+    }
+    /// Replace `#0` by `v`.
+    pub fn instantiate1(&mut self, e: Expr, v: Expr) -> Expr {
+        self.instantiate_rev(e, &[v])
+    }
+    fn inst_go(&mut self, e: Expr, off: u32, subst: &[Expr], cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
+        if self.ex.lbr(e) <= off {
+            return e;
+        }
+        if let Some(&r) = cache.get(&(e, off)) {
+            return r;
+        }
+        let n = subst.len() as u32;
+        let r = match self.get(e) {
+            E::BVar(i) => {
+                // i >= off here
+                let j = i - off;
+                if j < n {
+                    let v = subst[(n - 1 - j) as usize];
+                    self.lift_loose(v, 0, off)
+                } else {
+                    self.bvar(i - n)
+                }
+            }
+            E::App(f, a) => {
+                let f2 = self.inst_go(f, off, subst, cache);
+                let a2 = self.inst_go(a, off, subst, cache);
+                self.app(f2, a2)
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.inst_go(t, off, subst, cache);
+                let b2 = self.inst_go(b, off + 1, subst, cache);
+                self.lam(x, bi, t2, b2)
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.inst_go(t, off, subst, cache);
+                let b2 = self.inst_go(b, off + 1, subst, cache);
+                self.pi(x, bi, t2, b2)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.inst_go(t, off, subst, cache);
+                let v2 = self.inst_go(v, off, subst, cache);
+                let b2 = self.inst_go(b, off + 1, subst, cache);
+                self.mk(E::Let(x, t2, v2, b2, nd))
+            }
+            E::Proj(s, i, x) => {
+                let x2 = self.inst_go(x, off, subst, cache);
+                self.mk(E::Proj(s, i, x2))
+            }
+            _ => e,
+        };
+        cache.insert((e, off), r);
+        r
+    }
+    /// Add `k` to loose bound variables at index `>= s`.
+    pub fn lift_loose(&mut self, e: Expr, s: u32, k: u32) -> Expr {
+        if k == 0 || self.ex.lbr(e) <= s {
+            return e;
+        }
+        let mut cache = FxHashMap::default();
+        self.lift_go(e, s, k, &mut cache)
+    }
+    fn lift_go(&mut self, e: Expr, s: u32, k: u32, cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
+        if self.ex.lbr(e) <= s {
+            return e;
+        }
+        if let Some(&r) = cache.get(&(e, s)) {
+            return r;
+        }
+        let r = match self.get(e) {
+            E::BVar(i) => self.bvar(i + k),
+            E::App(f, a) => {
+                let f2 = self.lift_go(f, s, k, cache);
+                let a2 = self.lift_go(a, s, k, cache);
+                self.app(f2, a2)
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.lift_go(t, s, k, cache);
+                let b2 = self.lift_go(b, s + 1, k, cache);
+                self.lam(x, bi, t2, b2)
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.lift_go(t, s, k, cache);
+                let b2 = self.lift_go(b, s + 1, k, cache);
+                self.pi(x, bi, t2, b2)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.lift_go(t, s, k, cache);
+                let v2 = self.lift_go(v, s, k, cache);
+                let b2 = self.lift_go(b, s + 1, k, cache);
+                self.mk(E::Let(x, t2, v2, b2, nd))
+            }
+            E::Proj(n, i, x) => {
+                let x2 = self.lift_go(x, s, k, cache);
+                self.mk(E::Proj(n, i, x2))
+            }
+            _ => e,
+        };
+        cache.insert((e, s), r);
+        r
+    }
+    /// Subtract `k` from loose bound variables at index `>= s` (which must be `>= s + k`).
+    pub fn lower_loose(&mut self, e: Expr, s: u32, k: u32) -> Expr {
+        if k == 0 || self.ex.lbr(e) <= s {
+            return e;
+        }
+        let mut cache = FxHashMap::default();
+        self.lower_go(e, s, k, &mut cache)
+    }
+    fn lower_go(&mut self, e: Expr, s: u32, k: u32, cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
+        if self.ex.lbr(e) <= s {
+            return e;
+        }
+        if let Some(&r) = cache.get(&(e, s)) {
+            return r;
+        }
+        let r = match self.get(e) {
+            E::BVar(i) => self.bvar(i - k),
+            E::App(f, a) => {
+                let f2 = self.lower_go(f, s, k, cache);
+                let a2 = self.lower_go(a, s, k, cache);
+                self.app(f2, a2)
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.lower_go(t, s, k, cache);
+                let b2 = self.lower_go(b, s + 1, k, cache);
+                self.lam(x, bi, t2, b2)
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.lower_go(t, s, k, cache);
+                let b2 = self.lower_go(b, s + 1, k, cache);
+                self.pi(x, bi, t2, b2)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.lower_go(t, s, k, cache);
+                let v2 = self.lower_go(v, s, k, cache);
+                let b2 = self.lower_go(b, s + 1, k, cache);
+                self.mk(E::Let(x, t2, v2, b2, nd))
+            }
+            E::Proj(n, i, x) => {
+                let x2 = self.lower_go(x, s, k, cache);
+                self.mk(E::Proj(n, i, x2))
+            }
+            _ => e,
+        };
+        cache.insert((e, s), r);
+        r
+    }
+    pub fn has_loose_bvar(&self, e: Expr, i: u32) -> bool {
+        if self.ex.lbr(e) <= i {
+            return false;
+        }
+        match self.get(e) {
+            E::BVar(j) => j == i,
+            E::App(f, a) => self.has_loose_bvar(f, i) || self.has_loose_bvar(a, i),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.has_loose_bvar(t, i) || self.has_loose_bvar(b, i + 1),
+            E::Let(_, t, v, b, _) => self.has_loose_bvar(t, i) || self.has_loose_bvar(v, i) || self.has_loose_bvar(b, i + 1),
+            E::Proj(_, _, x) => self.has_loose_bvar(x, i),
+            _ => false,
+        }
+    }
+    /// Abstract the free variables `xs`: `xs[j]` becomes `#(n - 1 - j)`
+    /// at binder depth 0.
+    pub fn abstract_fvars(&mut self, e: Expr, xs: &[u32]) -> Expr {
+        if xs.is_empty() || !self.ex.has_fvar(e) {
+            return e;
+        }
+        let mut cache = FxHashMap::default();
+        self.abs_go(e, 0, xs, &mut cache)
+    }
+    fn abs_go(&mut self, e: Expr, off: u32, xs: &[u32], cache: &mut FxHashMap<(Expr, u32), Expr>) -> Expr {
+        if !self.ex.has_fvar(e) {
+            return e;
+        }
+        if let Some(&r) = cache.get(&(e, off)) {
+            return r;
+        }
+        let r = match self.get(e) {
+            E::FVar(x) => match xs.iter().rposition(|&y| y == x) {
+                Some(j) => self.bvar(off + (xs.len() - 1 - j) as u32),
+                None => e,
+            },
+            E::App(f, a) => {
+                let f2 = self.abs_go(f, off, xs, cache);
+                let a2 = self.abs_go(a, off, xs, cache);
+                self.app(f2, a2)
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.abs_go(t, off, xs, cache);
+                let b2 = self.abs_go(b, off + 1, xs, cache);
+                self.lam(x, bi, t2, b2)
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.abs_go(t, off, xs, cache);
+                let b2 = self.abs_go(b, off + 1, xs, cache);
+                self.pi(x, bi, t2, b2)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.abs_go(t, off, xs, cache);
+                let v2 = self.abs_go(v, off, xs, cache);
+                let b2 = self.abs_go(b, off + 1, xs, cache);
+                self.mk(E::Let(x, t2, v2, b2, nd))
+            }
+            E::Proj(n, i, x) => {
+                let x2 = self.abs_go(x, off, xs, cache);
+                self.mk(E::Proj(n, i, x2))
+            }
+            _ => e,
+        };
+        cache.insert((e, off), r);
+        r
+    }
+    /// Replace every subterm for which `f` returns `Some`, top-down, with
+    /// the binder depth passed to `f`; results are cached per `(term, depth)`.
+    pub fn replace(&mut self, e: Expr, f: &mut dyn FnMut(&mut Store, Expr, u32) -> Option<Expr>) -> Expr {
+        let mut cache = FxHashMap::default();
+        self.replace_go(e, 0, f, &mut cache)
+    }
+    fn replace_go(
+        &mut self,
+        e: Expr,
+        off: u32,
+        f: &mut dyn FnMut(&mut Store, Expr, u32) -> Option<Expr>,
+        cache: &mut FxHashMap<(Expr, u32), Expr>,
+    ) -> Expr {
+        if let Some(&r) = cache.get(&(e, off)) {
+            return r;
+        }
+        let r = if let Some(r) = f(self, e, off) {
+            r
+        } else {
+            match self.get(e) {
+                E::App(g, a) => {
+                    let g2 = self.replace_go(g, off, f, cache);
+                    let a2 = self.replace_go(a, off, f, cache);
+                    self.app(g2, a2)
+                }
+                E::Lam(x, bi, t, b) => {
+                    let t2 = self.replace_go(t, off, f, cache);
+                    let b2 = self.replace_go(b, off + 1, f, cache);
+                    self.lam(x, bi, t2, b2)
+                }
+                E::Pi(x, bi, t, b) => {
+                    let t2 = self.replace_go(t, off, f, cache);
+                    let b2 = self.replace_go(b, off + 1, f, cache);
+                    self.pi(x, bi, t2, b2)
+                }
+                E::Let(x, t, v, b, nd) => {
+                    let t2 = self.replace_go(t, off, f, cache);
+                    let v2 = self.replace_go(v, off, f, cache);
+                    let b2 = self.replace_go(b, off + 1, f, cache);
+                    self.mk(E::Let(x, t2, v2, b2, nd))
+                }
+                E::Proj(n, i, x) => {
+                    let x2 = self.replace_go(x, off, f, cache);
+                    self.mk(E::Proj(n, i, x2))
+                }
+                _ => e,
+            }
+        };
+        cache.insert((e, off), r);
+        r
+    }
+    /// Substitute universe parameters.
+    pub fn instantiate_lparams(&mut self, e: Expr, ps: &[Name], us: &[Level]) -> Expr {
+        if ps.is_empty() || !self.ex.has_lparam(e) {
+            return e;
+        }
+        let mut cache = FxHashMap::default();
+        self.ilp_go(e, ps, us, &mut cache)
+    }
+    fn ilp_go(&mut self, e: Expr, ps: &[Name], us: &[Level], cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+        if self.ex.flags(e) & F_LPARAM == 0 {
+            return e;
+        }
+        if let Some(&r) = cache.get(&e) {
+            return r;
+        }
+        let r = match self.get(e) {
+            E::Sort(l) => {
+                let l2 = self.lv.instantiate(l, ps, us);
+                self.sort(l2)
+            }
+            E::Const(n, ls) => {
+                let v: SmallVec<[Level; 4]> = self.lv.list_get(ls).iter().copied().collect();
+                let v: SmallVec<[Level; 4]> = v.iter().map(|&l| self.lv.instantiate(l, ps, us)).collect();
+                self.cnst(n, &v)
+            }
+            E::App(f, a) => {
+                let f2 = self.ilp_go(f, ps, us, cache);
+                let a2 = self.ilp_go(a, ps, us, cache);
+                self.app(f2, a2)
+            }
+            E::Lam(x, bi, t, b) => {
+                let t2 = self.ilp_go(t, ps, us, cache);
+                let b2 = self.ilp_go(b, ps, us, cache);
+                self.lam(x, bi, t2, b2)
+            }
+            E::Pi(x, bi, t, b) => {
+                let t2 = self.ilp_go(t, ps, us, cache);
+                let b2 = self.ilp_go(b, ps, us, cache);
+                self.pi(x, bi, t2, b2)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t2 = self.ilp_go(t, ps, us, cache);
+                let v2 = self.ilp_go(v, ps, us, cache);
+                let b2 = self.ilp_go(b, ps, us, cache);
+                self.mk(E::Let(x, t2, v2, b2, nd))
+            }
+            E::Proj(n, i, x) => {
+                let x2 = self.ilp_go(x, ps, us, cache);
+                self.mk(E::Proj(n, i, x2))
+            }
+            _ => e,
+        };
+        cache.insert(e, r);
+        r
+    }
+    /// Beta-reduce `f` applied to `args` (Lean's `betaRev` on the head).
+    pub fn beta(&mut self, mut f: Expr, args: &[Expr]) -> Expr {
+        let mut i = 0;
+        while i < args.len() {
+            if let E::Lam(..) = self.get(f) {
+                // Consume as many lambdas as possible at once.
+                let mut body = f;
+                let mut k = 0;
+                while i + k < args.len() {
+                    if let E::Lam(_, _, _, b) = self.get(body) {
+                        body = b;
+                        k += 1;
+                    } else {
+                        break;
+                    }
+                }
+                f = self.instantiate_rev(body, &args[i..i + k]);
+                i += k;
+            } else {
+                break;
+            }
+        }
+        self.apps(f, &args[i..])
+    }
+    pub fn head_beta(&mut self, e: Expr) -> Expr {
+        let (f, args) = self.app_args(e);
+        if args.is_empty() || !matches!(self.get(f), E::Lam(..)) {
+            return e;
+        }
+        self.beta(f, &args)
+    }
+    /// Whether `e` mentions an expression metavariable (and so might change).
+    pub fn has_mvar(&self, e: Expr) -> bool {
+        self.ex.flags(e) & F_MVAR != 0
+    }
+    pub fn has_fvar(&self, e: Expr) -> bool {
+        self.ex.flags(e) & F_FVAR != 0
+    }
+    /// Whether some constant satisfying `p` occurs.
+    pub fn find_const(&self, e: Expr, p: &mut dyn FnMut(Name) -> bool) -> Option<Name> {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match self.get(e) {
+                E::Const(n, _) => {
+                    if p(n) {
+                        return Some(n);
+                    }
+                }
+                E::App(f, a) => {
+                    todo.push(f);
+                    todo.push(a)
+                }
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                    todo.push(t);
+                    todo.push(b)
+                }
+                E::Let(_, t, v, b, _) => {
+                    todo.push(t);
+                    todo.push(v);
+                    todo.push(b)
+                }
+                E::Proj(_, _, x) => todo.push(x),
+                _ => {}
+            }
+        }
+        None
+    }
+}

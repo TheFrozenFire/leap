@@ -1,0 +1,305 @@
+//! The discrimination tree of global instances (Lean's `DiscrTree`), with
+//! instance keys from the export and query keys computed as Lean does.
+use super::{Ex, MKind, Meta, R, Transparency as T};
+use crate::expr::{E, Expr};
+use crate::name::{Name, Names};
+use rustc_hash::FxHashMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Key {
+    Star,
+    Other,
+    Arrow,
+    Lit(u64),
+    Str,
+    Const(Name, u32),
+    FVar(u32, u32),
+    Proj(Name, u32, u32),
+}
+
+impl Key {
+    pub fn arity(self) -> u32 {
+        match self {
+            Key::Const(_, a) | Key::FVar(_, a) => a,
+            Key::Arrow => 1,
+            Key::Proj(_, _, a) => 1 + a,
+            _ => 0,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Node {
+    vals: Vec<u32>,
+    star: Option<u32>,
+    children: Vec<(Key, u32)>,
+}
+
+#[derive(Default)]
+pub struct Trie {
+    nodes: Vec<Node>,
+}
+
+/// Parse a name rendered by `Name.toString` (with `«»` escapes).
+pub fn parse_name(names: &mut Names, s: &str) -> Name {
+    let mut n = Name::ANON;
+    let mut cur = String::new();
+    let mut esc = false;
+    let mut escaped_comp = false;
+    for ch in s.chars() {
+        match ch {
+            '«' => {
+                esc = true;
+                escaped_comp = true;
+            }
+            '»' => esc = false,
+            '.' if !esc => {
+                n = push_comp(names, n, &cur, escaped_comp);
+                cur.clear();
+                escaped_comp = false;
+            }
+            c => cur.push(c),
+        }
+    }
+    push_comp(names, n, &cur, escaped_comp)
+}
+
+fn push_comp(names: &mut Names, n: Name, c: &str, escaped: bool) -> Name {
+    if !escaped && !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit()) {
+        names.num(n, c.parse().unwrap())
+    } else {
+        names.str(n, c)
+    }
+}
+
+pub fn parse_key(names: &mut Names, s: &str) -> Key {
+    match s {
+        "*" => return Key::Star,
+        "other" => return Key::Other,
+        "arrow" => return Key::Arrow,
+        _ => {}
+    }
+    if let Some(r) = s.strip_prefix("const:") {
+        let (n, a) = r.rsplit_once(':').unwrap();
+        return Key::Const(parse_name(names, n), a.parse().unwrap());
+    }
+    if let Some(r) = s.strip_prefix("proj:") {
+        let (r, a) = r.rsplit_once(':').unwrap();
+        let (n, i) = r.rsplit_once(':').unwrap();
+        return Key::Proj(parse_name(names, n), i.parse().unwrap(), a.parse().unwrap());
+    }
+    if let Some(r) = s.strip_prefix("lit:") {
+        return match r.parse() {
+            Ok(k) => Key::Lit(k),
+            Err(_) => Key::Str,
+        };
+    }
+    Key::Other
+}
+
+impl Trie {
+    pub fn new() -> Trie {
+        Trie { nodes: vec![Node::default()] }
+    }
+    pub fn insert(&mut self, keys: &[Key], v: u32) {
+        let mut n = 0u32;
+        for &k in keys {
+            n = self.child_or_new(n, k);
+        }
+        self.nodes[n as usize].vals.push(v);
+    }
+    fn child_or_new(&mut self, n: u32, k: Key) -> u32 {
+        if k == Key::Star {
+            if let Some(c) = self.nodes[n as usize].star {
+                return c;
+            }
+            let c = self.nodes.len() as u32;
+            self.nodes.push(Node::default());
+            self.nodes[n as usize].star = Some(c);
+            return c;
+        }
+        if let Some(&(_, c)) = self.nodes[n as usize].children.iter().find(|(k2, _)| *k2 == k) {
+            return c;
+        }
+        let c = self.nodes.len() as u32;
+        self.nodes.push(Node::default());
+        self.nodes[n as usize].children.push((k, c));
+        c
+    }
+    fn child(&self, n: u32, k: Key) -> Option<u32> {
+        self.nodes[n as usize].children.iter().find(|(k2, _)| *k2 == k).map(|&(_, c)| c)
+    }
+}
+
+impl Meta {
+    /// Lean's `DiscrTree.reduceDT`.
+    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr {
+        let mut e = e;
+        loop {
+            let e1 = self.whnf_core(e);
+            match self.unfold_definition(e1) {
+                Some(e2) => {
+                    if root {
+                        let f = self.st.app_fn(e2);
+                        let bad = !matches!(self.st.get(f), E::Nat(_) | E::BigNat(_) | E::Str(_) | E::Const(..) | E::FVar(_) | E::Proj(..) | E::Pi(..));
+                        if bad {
+                            return self.eta_strict_reduce(e1, root);
+                        }
+                    }
+                    e = e2;
+                }
+                None => return self.eta_strict_reduce(e1, root),
+            }
+        }
+    }
+    fn eta_strict_reduce(&mut self, e: Expr, root: bool) -> Expr {
+        // `fun x => f x` with `f` not mentioning `x`.
+        if let E::Lam(_, _, _, b) = self.st.get(e)
+            && let E::App(f, a) = self.st.get(b)
+            && self.st.get(a) == E::BVar(0)
+            && self.st.ex.lbr(f) == 0
+        {
+            return self.dt_reduce(f, root);
+        }
+        e
+    }
+
+    fn is_numeral(&self, e: Expr) -> Option<u64> {
+        match self.st.get(e) {
+            E::Nat(k) => Some(k),
+            _ => {
+                let (f, args) = self.st.app_args(e);
+                let c = self.st.const_name(f)?;
+                if c == self.k.nat_succ && args.len() == 1 {
+                    return self.is_numeral(args[0]).map(|k| k + 1);
+                }
+                if c == self.k.of_nat && args.len() == 3 {
+                    return self.is_numeral(args[1]);
+                }
+                if c == self.k.nat_zero && args.is_empty() {
+                    return Some(0);
+                }
+                None
+            }
+        }
+    }
+
+    /// The key of a query term and its arguments to visit (last first).
+    fn dt_key_args(&mut self, e: Expr, root: bool) -> R<(Key, Vec<Expr>)> {
+        let e = self.dt_reduce(e, root);
+        if !root && let Some(k) = self.is_numeral(e) {
+            return Ok((Key::Lit(k), Vec::new()));
+        }
+        let (f, args) = self.st.app_args(e);
+        let mut rev: Vec<Expr> = args.iter().rev().copied().collect();
+        match self.st.get(f) {
+            E::Nat(k) => Ok((Key::Lit(k), Vec::new())),
+            E::BigNat(_) | E::Str(_) => Ok((Key::Str, Vec::new())),
+            E::Const(c, _) => {
+                if self.cfg.stuck_ex && self.st.has_mvar(e) {
+                    if self.info.red(c) == crate::info::Red::Reducible {
+                        return Err(Ex::Stuck);
+                    }
+                    if let Some(mi) = self.info.matchers.get(&c) {
+                        let first = (mi.num_params + 1) as usize;
+                        let n = mi.num_discrs as usize;
+                        if args.iter().skip(first).take(n).any(|&a| self.st.has_mvar(a)) {
+                            return Err(Ex::Stuck);
+                        }
+                    } else if matches!(self.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
+                        return Err(Ex::Stuck);
+                    }
+                }
+                Ok((Key::Const(c, args.len() as u32), rev))
+            }
+            E::FVar(x) => Ok((Key::FVar(x, args.len() as u32), rev)),
+            E::MVar(m) => {
+                if self.cfg.stuck_ex {
+                    return Ok((Key::Star, Vec::new()));
+                }
+                if !self.is_assignable(m) || self.mvars[m as usize].kind == MKind::SyntheticOpaque {
+                    Ok((Key::Other, Vec::new()))
+                } else {
+                    Ok((Key::Star, Vec::new()))
+                }
+            }
+            E::Proj(s, i, a) => {
+                let mut v = vec![a];
+                v.append(&mut rev);
+                Ok((Key::Proj(s, i, args.len() as u32), v))
+            }
+            E::Pi(_, _, d, _) => Ok((Key::Arrow, vec![d])),
+            _ => Ok((Key::Other, Vec::new())),
+        }
+    }
+
+    /// Candidates of the trie that may unify with `e`, in Lean's traversal order.
+    pub fn dt_get_unify(&mut self, trie: &Trie, e: Expr) -> R<Vec<u32>> {
+        self.with_transparency(T::Reducible, |m| {
+            let (k, args) = m.dt_key_args(e, true)?;
+            let mut out = Vec::new();
+            if k == Key::Star {
+                // Every entry.
+                m.dt_all(trie, 0, &mut out);
+                return Ok(out);
+            }
+            if let Some(s) = trie.nodes[0].star {
+                out.extend_from_slice(&trie.nodes[s as usize].vals);
+            }
+            if let Some(c) = trie.child(0, k) {
+                m.dt_process(trie, 0, args, c, &mut out)?;
+            }
+            Ok(out)
+        })
+    }
+    fn dt_all(&self, trie: &Trie, n: u32, out: &mut Vec<u32>) {
+        let node = &trie.nodes[n as usize];
+        out.extend_from_slice(&node.vals);
+        if let Some(s) = node.star {
+            self.dt_all(trie, s, out);
+        }
+        for &(_, c) in &node.children {
+            self.dt_all(trie, c, out);
+        }
+    }
+    fn dt_process(&mut self, trie: &Trie, skip: u32, todo: Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
+        let node = &trie.nodes[n as usize];
+        if skip > 0 {
+            let s = node.star;
+            let cs = node.children.clone();
+            if let Some(s) = s {
+                self.dt_process(trie, skip - 1, todo.clone(), s, out)?;
+            }
+            for (k, c) in cs {
+                self.dt_process(trie, skip - 1 + k.arity(), todo.clone(), c, out)?;
+            }
+            return Ok(());
+        }
+        if todo.is_empty() {
+            out.extend_from_slice(&node.vals);
+            return Ok(());
+        }
+        if node.star.is_none() && node.children.is_empty() {
+            return Ok(());
+        }
+        let mut todo = todo;
+        let e = todo.pop().unwrap();
+        let (k, args) = self.dt_key_args(e, false)?;
+        let star = trie.nodes[n as usize].star;
+        if let Some(s) = star {
+            self.dt_process(trie, 0, todo.clone(), s, out)?;
+        }
+        if k == Key::Star {
+            // The star edge was visited above; now every other edge, skipping its arguments.
+            let cs = trie.nodes[n as usize].children.clone();
+            for (k2, c) in cs {
+                self.dt_process(trie, k2.arity(), todo.clone(), c, out)?;
+            }
+        } else if let Some(c) = trie.child(n, k) {
+            let mut t2 = todo;
+            t2.extend(args);
+            self.dt_process(trie, 0, t2, c, out)?;
+        }
+        Ok(())
+    }
+}

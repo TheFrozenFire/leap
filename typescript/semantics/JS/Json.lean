@@ -1,0 +1,397 @@
+import Lean
+import JS.Syntax
+
+/-! JSON decoding for the constructor encoding of `JS.Module`. Errors include the path from
+`$` to the field or constructor argument that violates the syntax contract. -/
+
+namespace JS
+namespace Decode
+
+open Lean
+
+abbrev Decoder (α : Type) := String → Json → Except String α
+
+def bad (path message : String) : Except String α := .error s!"{path}: {message}"
+
+def string : Decoder String := fun p j => j.getStr?.mapError (fun _ => s!"{p}: expected string")
+def bool : Decoder Bool := fun p j => j.getBool?.mapError (fun _ => s!"{p}: expected boolean")
+def list (d : Decoder α) : Decoder (List α) := fun p j => do
+  let a ← j.getArr?.mapError (fun _ => s!"{p}: expected array")
+  a.toList.zipIdx |>.mapM fun (v, i) => d s!"{p}[{i}]" v
+
+def option (d : Decoder α) : Decoder (Option α) := fun p j =>
+  if j == .null then pure none else some <$> d p j
+
+def pair (a : Decoder α) (b : Decoder β) : Decoder (α × β) := fun p j => do
+  let xs ← j.getArr?.mapError (fun _ => s!"{p}: expected pair")
+  if xs.size != 2 then bad p "expected pair of length 2" else
+    return (← a s!"{p}[0]" xs[0]!, ← b s!"{p}[1]" xs[1]!)
+
+def fields (p : String) (j : Json) (expected : List String) : Except String Unit := do
+  let obj ← j.getObj?.mapError (fun _ => s!"{p}: expected object")
+  let keys := obj.toList.map Prod.fst
+  if keys.length != expected.length || expected.any (fun k => !keys.contains k) then
+    bad p s!"expected exactly fields {expected}"
+
+def field (p : String) (j : Json) (key : String) : Except String Json :=
+  j.getObjVal? key |>.mapError (fun _ => s!"{p}.{key}: missing field")
+
+def node (p : String) (j : Json) : Except String (String × Array Json) := do
+  fields p j ["tag", "args"]
+  let tag ← string s!"{p}.tag" (← field p j "tag")
+  let args ← (← field p j "args").getArr?.mapError (fun _ => s!"{p}.args: expected array")
+  return (tag, args)
+
+def arity (p tag : String) (args : Array Json) (n : Nat) : Except String Unit :=
+  if args.size == n then pure () else bad p s!"{tag}: expected {n} arguments, got {args.size}"
+
+def jsString : Decoder JSString := fun p j => do
+  let units ← list (fun p j => do
+    let n ← j.getNat?.mapError (fun _ => s!"{p}: expected UTF-16 code unit")
+    if n > 65535 then bad p "code unit exceeds 65535" else pure (UInt16.ofNat n)) p j
+  pure ⟨units⟩
+
+def number : Decoder Number := fun p j => do
+  let s ← string p j
+  if s.length != 16 then bad p "expected 16 lowercase hexadecimal digits" else do
+    let mut bits := 0
+    for c in s.toList do
+      let d := c.toNat
+      if d >= 48 && d <= 57 then bits := bits * 16 + (d - 48)
+      else if d >= 97 && d <= 102 then bits := bits * 16 + (d - 87)
+      else return ← bad p "expected 16 lowercase hexadecimal digits"
+    pure ⟨UInt64.ofNat bits⟩
+
+mutual
+
+partial def unaryOp : Decoder UnaryOp := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "neg" => do
+    arity p tag args 0
+    pure (.«neg»)
+  | "plus" => do
+    arity p tag args 0
+    pure (.«plus»)
+  | "not" => do
+    arity p tag args 0
+    pure (.«not»)
+  | "bitNot" => do
+    arity p tag args 0
+    pure (.«bitNot»)
+  | "typeof" => do
+    arity p tag args 0
+    pure (.«typeof»)
+  | "void" => do
+    arity p tag args 0
+    pure (.«void»)
+  | _ => bad p s!"unknown UnaryOp constructor {tag}"
+
+partial def binaryOp : Decoder BinaryOp := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "add" => do
+    arity p tag args 0
+    pure (.«add»)
+  | "sub" => do
+    arity p tag args 0
+    pure (.«sub»)
+  | "mul" => do
+    arity p tag args 0
+    pure (.«mul»)
+  | "div" => do
+    arity p tag args 0
+    pure (.«div»)
+  | "rem" => do
+    arity p tag args 0
+    pure (.«rem»)
+  | "exp" => do
+    arity p tag args 0
+    pure (.«exp»)
+  | "lt" => do
+    arity p tag args 0
+    pure (.«lt»)
+  | "gt" => do
+    arity p tag args 0
+    pure (.«gt»)
+  | "le" => do
+    arity p tag args 0
+    pure (.«le»)
+  | "ge" => do
+    arity p tag args 0
+    pure (.«ge»)
+  | "strictEq" => do
+    arity p tag args 0
+    pure (.«strictEq»)
+  | "strictNe" => do
+    arity p tag args 0
+    pure (.«strictNe»)
+  | "looseEq" => do
+    arity p tag args 0
+    pure (.«looseEq»)
+  | "looseNe" => do
+    arity p tag args 0
+    pure (.«looseNe»)
+  | "bitAnd" => do
+    arity p tag args 0
+    pure (.«bitAnd»)
+  | "bitOr" => do
+    arity p tag args 0
+    pure (.«bitOr»)
+  | "bitXor" => do
+    arity p tag args 0
+    pure (.«bitXor»)
+  | "shl" => do
+    arity p tag args 0
+    pure (.«shl»)
+  | "sar" => do
+    arity p tag args 0
+    pure (.«sar»)
+  | "shr" => do
+    arity p tag args 0
+    pure (.«shr»)
+  | "instanceof" => do
+    arity p tag args 0
+    pure (.«instanceof»)
+  | "in" => do
+    arity p tag args 0
+    pure (.«in»)
+  | _ => bad p s!"unknown BinaryOp constructor {tag}"
+
+partial def logicalOp : Decoder LogicalOp := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "and" => do
+    arity p tag args 0
+    pure (.«and»)
+  | "or" => do
+    arity p tag args 0
+    pure (.«or»)
+  | "nullish" => do
+    arity p tag args 0
+    pure (.«nullish»)
+  | _ => bad p s!"unknown LogicalOp constructor {tag}"
+
+partial def declKind : Decoder DeclKind := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "var" => do
+    arity p tag args 0
+    pure (.«var»)
+  | "let" => do
+    arity p tag args 0
+    pure (.«let»)
+  | "const" => do
+    arity p tag args 0
+    pure (.«const»)
+  | _ => bad p s!"unknown DeclKind constructor {tag}"
+
+partial def expr : Decoder Expr := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "num" => do
+    arity p tag args 1
+    pure (.«num» (← number s!"{p}.args[0]" args[0]!))
+  | "str" => do
+    arity p tag args 1
+    pure (.«str» (← jsString s!"{p}.args[0]" args[0]!))
+  | "bool" => do
+    arity p tag args 1
+    pure (.«bool» (← bool s!"{p}.args[0]" args[0]!))
+  | "null" => do
+    arity p tag args 0
+    pure (.«null»)
+  | "undefined" => do
+    arity p tag args 0
+    pure (.«undefined»)
+  | "template" => do
+    arity p tag args 2
+    pure (.«template» (← (list jsString) s!"{p}.args[0]" args[0]!) (← (list expr) s!"{p}.args[1]" args[1]!))
+  | "ident" => do
+    arity p tag args 1
+    pure (.«ident» (← string s!"{p}.args[0]" args[0]!))
+  | "this" => do
+    arity p tag args 0
+    pure (.«this»)
+  | "array" => do
+    arity p tag args 1
+    pure (.«array» (← (list arrayElem) s!"{p}.args[0]" args[0]!))
+  | "object" => do
+    arity p tag args 1
+    pure (.«object» (← (list propDef) s!"{p}.args[0]" args[0]!))
+  | "function" => do
+    arity p tag args 1
+    pure (.«function» (← function s!"{p}.args[0]" args[0]!))
+  | "unary" => do
+    arity p tag args 2
+    pure (.«unary» (← unaryOp s!"{p}.args[0]" args[0]!) (← expr s!"{p}.args[1]" args[1]!))
+  | "binary" => do
+    arity p tag args 3
+    pure (.«binary» (← binaryOp s!"{p}.args[0]" args[0]!) (← expr s!"{p}.args[1]" args[1]!) (← expr s!"{p}.args[2]" args[2]!))
+  | "logical" => do
+    arity p tag args 3
+    pure (.«logical» (← logicalOp s!"{p}.args[0]" args[0]!) (← expr s!"{p}.args[1]" args[1]!) (← expr s!"{p}.args[2]" args[2]!))
+  | "cond" => do
+    arity p tag args 3
+    pure (.«cond» (← expr s!"{p}.args[0]" args[0]!) (← expr s!"{p}.args[1]" args[1]!) (← expr s!"{p}.args[2]" args[2]!))
+  | "assign" => do
+    arity p tag args 3
+    pure (.«assign» (← (option binaryOp) s!"{p}.args[0]" args[0]!) (← expr s!"{p}.args[1]" args[1]!) (← expr s!"{p}.args[2]" args[2]!))
+  | "update" => do
+    arity p tag args 3
+    pure (.«update» (← bool s!"{p}.args[0]" args[0]!) (← bool s!"{p}.args[1]" args[1]!) (← expr s!"{p}.args[2]" args[2]!))
+  | "member" => do
+    arity p tag args 2
+    pure (.«member» (← expr s!"{p}.args[0]" args[0]!) (← string s!"{p}.args[1]" args[1]!))
+  | "index" => do
+    arity p tag args 2
+    pure (.«index» (← expr s!"{p}.args[0]" args[0]!) (← expr s!"{p}.args[1]" args[1]!))
+  | "call" => do
+    arity p tag args 2
+    pure (.«call» (← expr s!"{p}.args[0]" args[0]!) (← (list arrayElem) s!"{p}.args[1]" args[1]!))
+  | "new" => do
+    arity p tag args 2
+    pure (.«new» (← expr s!"{p}.args[0]" args[0]!) (← (list arrayElem) s!"{p}.args[1]" args[1]!))
+  | "seq" => do
+    arity p tag args 2
+    pure (.«seq» (← expr s!"{p}.args[0]" args[0]!) (← expr s!"{p}.args[1]" args[1]!))
+  | _ => bad p s!"unknown Expr constructor {tag}"
+
+partial def arrayElem : Decoder ArrayElem := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "expr" => do
+    arity p tag args 1
+    pure (.«expr» (← expr s!"{p}.args[0]" args[0]!))
+  | "spread" => do
+    arity p tag args 1
+    pure (.«spread» (← expr s!"{p}.args[0]" args[0]!))
+  | "hole" => do
+    arity p tag args 0
+    pure (.«hole»)
+  | _ => bad p s!"unknown ArrayElem constructor {tag}"
+
+partial def propDef : Decoder PropDef := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "init" => do
+    arity p tag args 2
+    pure (.«init» (← propName s!"{p}.args[0]" args[0]!) (← expr s!"{p}.args[1]" args[1]!))
+  | "spread" => do
+    arity p tag args 1
+    pure (.«spread» (← expr s!"{p}.args[0]" args[0]!))
+  | _ => bad p s!"unknown PropDef constructor {tag}"
+
+partial def propName : Decoder PropName := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "lit" => do
+    arity p tag args 1
+    pure (.«lit» (← jsString s!"{p}.args[0]" args[0]!))
+  | "computed" => do
+    arity p tag args 1
+    pure (.«computed» (← expr s!"{p}.args[0]" args[0]!))
+  | _ => bad p s!"unknown PropName constructor {tag}"
+
+partial def pattern : Decoder Pattern := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "ident" => do
+    arity p tag args 1
+    pure (.«ident» (← string s!"{p}.args[0]" args[0]!))
+  | "array" => do
+    arity p tag args 2
+    pure (.«array» (← (list (option pattern)) s!"{p}.args[0]" args[0]!) (← (option pattern) s!"{p}.args[1]" args[1]!))
+  | "object" => do
+    arity p tag args 2
+    pure (.«object» (← (list (pair propName pattern)) s!"{p}.args[0]" args[0]!) (← (option string) s!"{p}.args[1]" args[1]!))
+  | "default" => do
+    arity p tag args 2
+    pure (.«default» (← pattern s!"{p}.args[0]" args[0]!) (← expr s!"{p}.args[1]" args[1]!))
+  | _ => bad p s!"unknown Pattern constructor {tag}"
+
+partial def function : Decoder Function := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "mk" => do
+    arity p tag args 5
+    pure (.«mk» (← (option string) s!"{p}.args[0]" args[0]!) (← (list pattern) s!"{p}.args[1]" args[1]!) (← (option pattern) s!"{p}.args[2]" args[2]!) (← (list stmt) s!"{p}.args[3]" args[3]!) (← bool s!"{p}.args[4]" args[4]!))
+  | _ => bad p s!"unknown Function constructor {tag}"
+
+partial def stmt : Decoder Stmt := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "expr" => do
+    arity p tag args 1
+    pure (.«expr» (← expr s!"{p}.args[0]" args[0]!))
+  | "decl" => do
+    arity p tag args 2
+    pure (.«decl» (← declKind s!"{p}.args[0]" args[0]!) (← (list (pair pattern (option expr))) s!"{p}.args[1]" args[1]!))
+  | "funDecl" => do
+    arity p tag args 2
+    pure (.«funDecl» (← string s!"{p}.args[0]" args[0]!) (← function s!"{p}.args[1]" args[1]!))
+  | "block" => do
+    arity p tag args 1
+    pure (.«block» (← (list stmt) s!"{p}.args[0]" args[0]!))
+  | "empty" => do
+    arity p tag args 0
+    pure (.«empty»)
+  | "if" => do
+    arity p tag args 3
+    pure (.«if» (← expr s!"{p}.args[0]" args[0]!) (← stmt s!"{p}.args[1]" args[1]!) (← (option stmt) s!"{p}.args[2]" args[2]!))
+  | "while" => do
+    arity p tag args 2
+    pure (.«while» (← expr s!"{p}.args[0]" args[0]!) (← stmt s!"{p}.args[1]" args[1]!))
+  | "doWhile" => do
+    arity p tag args 2
+    pure (.«doWhile» (← stmt s!"{p}.args[0]" args[0]!) (← expr s!"{p}.args[1]" args[1]!))
+  | "for" => do
+    arity p tag args 4
+    pure (.«for» (← (option forInit) s!"{p}.args[0]" args[0]!) (← (option expr) s!"{p}.args[1]" args[1]!) (← (option expr) s!"{p}.args[2]" args[2]!) (← stmt s!"{p}.args[3]" args[3]!))
+  | "forOf" => do
+    arity p tag args 4
+    pure (.«forOf» (← (option declKind) s!"{p}.args[0]" args[0]!) (← pattern s!"{p}.args[1]" args[1]!) (← expr s!"{p}.args[2]" args[2]!) (← stmt s!"{p}.args[3]" args[3]!))
+  | "return" => do
+    arity p tag args 1
+    pure (.«return» (← (option expr) s!"{p}.args[0]" args[0]!))
+  | "break" => do
+    arity p tag args 1
+    pure (.«break» (← (option string) s!"{p}.args[0]" args[0]!))
+  | "continue" => do
+    arity p tag args 1
+    pure (.«continue» (← (option string) s!"{p}.args[0]" args[0]!))
+  | "throw" => do
+    arity p tag args 1
+    pure (.«throw» (← expr s!"{p}.args[0]" args[0]!))
+  | "try" => do
+    arity p tag args 3
+    pure (.«try» (← (list stmt) s!"{p}.args[0]" args[0]!) (← (option (pair (option pattern) (list stmt))) s!"{p}.args[1]" args[1]!) (← (option (list stmt)) s!"{p}.args[2]" args[2]!))
+  | "labeled" => do
+    arity p tag args 2
+    pure (.«labeled» (← string s!"{p}.args[0]" args[0]!) (← stmt s!"{p}.args[1]" args[1]!))
+  | "switch" => do
+    arity p tag args 2
+    pure (.«switch» (← expr s!"{p}.args[0]" args[0]!) (← (list (pair (option expr) (list stmt))) s!"{p}.args[1]" args[1]!))
+  | _ => bad p s!"unknown Stmt constructor {tag}"
+
+partial def forInit : Decoder ForInit := fun p j => do
+  let (tag, args) ← node p j
+  match tag with
+  | "decl" => do
+    arity p tag args 2
+    pure (.«decl» (← declKind s!"{p}.args[0]" args[0]!) (← (list (pair pattern (option expr))) s!"{p}.args[1]" args[1]!))
+  | "expr" => do
+    arity p tag args 1
+    pure (.«expr» (← expr s!"{p}.args[0]" args[0]!))
+  | _ => bad p s!"unknown ForInit constructor {tag}"
+
+end
+
+end Decode
+
+def Module.ofJson (j : Lean.Json) : Except String Module := do
+  Decode.fields "$" j ["body", "exports"]
+  return ⟨← Decode.list Decode.stmt "$.body" (← Decode.field "$" j "body"),
+    ← Decode.list (Decode.pair Decode.string Decode.string) "$.exports" (← Decode.field "$" j "exports")⟩
+
+end JS

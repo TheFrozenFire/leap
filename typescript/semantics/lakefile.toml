@@ -1,5 +1,9 @@
 name = "js-semantics"
-defaultTargets = ["JS"]
+defaultTargets = ["JS", "jsrun"]
 
 [[lean_lib]]
 name = "JS"
+
+[[lean_exe]]
+name = "jsrun"
+root = "JSRun"

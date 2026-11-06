@@ -1,0 +1,296 @@
+//! Elaboration data beyond kernel terms, from `TermElab.lean meta`.
+use crate::expr::BI;
+use crate::name::{Name, Names};
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::Value;
+use std::io::BufRead;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Red {
+    Reducible,
+    Semireducible,
+    Irreducible,
+    ImplicitReducible,
+    InstanceReducible,
+}
+
+#[derive(Clone, Debug)]
+pub struct InstEntry {
+    pub name: Name,
+    pub class: Name,
+    pub prio: u32,
+    pub synth_order: Vec<u32>,
+    pub scope: Option<Name>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ClassInfo {
+    pub out_params: Vec<u32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FieldInfo {
+    pub name: Name,
+    pub proj_fn: Name,
+    pub subobject: Option<Name>,
+    pub bi: BI,
+    pub default: Option<Name>,
+    pub inherited_default: Option<Name>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ParentInfo {
+    pub struct_name: Name,
+    pub subobject: bool,
+    pub proj_fn: Name,
+}
+
+#[derive(Clone, Debug)]
+pub struct StructInfo {
+    pub field_names: Vec<Name>,
+    pub fields: Vec<FieldInfo>,
+    pub parents: Vec<ParentInfo>,
+    pub resolution_order: Vec<Name>,
+}
+
+impl StructInfo {
+    pub fn field(&self, n: Name) -> Option<&FieldInfo> {
+        self.fields.iter().find(|f| f.name == n)
+    }
+    pub fn field_index(&self, n: Name) -> Option<usize> {
+        self.field_names.iter().position(|f| *f == n)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ProjInfo {
+    pub ctor: Name,
+    pub nparams: u32,
+    pub i: u32,
+    pub from_class: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct MatcherInfo {
+    pub num_params: u32,
+    pub num_discrs: u32,
+    pub alt_num_params: Vec<u32>,
+    pub uelim_pos: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoeKind {
+    Coe,
+    CoeFun,
+    CoeSort,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CoeInfo {
+    pub kind: CoeKind,
+    pub num_args: u32,
+    pub coercee: u32,
+}
+
+#[derive(Default)]
+pub struct Info {
+    pub red: FxHashMap<Name, Red>,
+    pub instances: Vec<InstEntry>,
+    /// Discrimination tree keys of `instances`, as exported.
+    pub inst_keys: Vec<Vec<crate::meta::discr::Key>>,
+    pub inst_index: FxHashMap<Name, u32>,
+    pub default_instances: FxHashMap<Name, Vec<(Name, u32)>>,
+    pub classes: FxHashMap<Name, ClassInfo>,
+    pub structures: FxHashMap<Name, StructInfo>,
+    pub projections: FxHashMap<Name, ProjInfo>,
+    pub matchers: FxHashMap<Name, MatcherInfo>,
+    pub aux_recursors: FxHashSet<Name>,
+    pub no_confusion: FxHashSet<Name>,
+    pub elab_as_elim: FxHashSet<Name>,
+    pub elab_without_expected_type: FxHashSet<Name>,
+    pub coes: FxHashMap<Name, CoeInfo>,
+    pub coe_decls: FxHashSet<Name>,
+    pub aliases: FxHashMap<Name, Vec<Name>>,
+    pub protected: FxHashSet<Name>,
+    pub namespaces: FxHashSet<Name>,
+    pub structural_rec: FxHashMap<Name, u32>,
+}
+
+pub fn name(names: &mut Names, v: &Value) -> Name {
+    let mut n = Name::ANON;
+    for c in v.as_array().expect("name") {
+        n = match c {
+            Value::String(s) => names.str(n, s),
+            c => names.num(n, c.as_u64().expect("name component")),
+        };
+    }
+    n
+}
+
+fn opt_name(names: &mut Names, v: &Value) -> Option<Name> {
+    if v.is_null() { None } else { Some(name(names, v)) }
+}
+
+fn u(v: &Value) -> u32 {
+    v.as_u64().expect("integer") as u32
+}
+
+impl Info {
+    pub fn load(names: &mut Names, input: impl BufRead) -> Info {
+        let mut info = Info::default();
+        for line in input.lines() {
+            let line = line.expect("read meta");
+            if line.is_empty() {
+                continue;
+            }
+            let v: Value = serde_json::from_str(&line).expect("meta line");
+            info.record(names, &v);
+        }
+        for (i, e) in info.instances.iter().enumerate() {
+            info.inst_index.insert(e.name, i as u32);
+        }
+        info
+    }
+    fn record(&mut self, names: &mut Names, v: &Value) {
+        let o = v.as_object().unwrap();
+        let (k, x) = o.iter().next().unwrap();
+        match k.as_str() {
+            "reducibility" => {
+                let r = match v["status"].as_str().unwrap() {
+                    "reducible" => Red::Reducible,
+                    "irreducible" => Red::Irreducible,
+                    "implicitReducible" => Red::ImplicitReducible,
+                    "instanceReducible" => Red::InstanceReducible,
+                    _ => Red::Semireducible,
+                };
+                // Only global reducibility; scoped entries are rare.
+                if v.get("scope").is_none_or(|s| s.is_null()) {
+                    self.red.insert(name(names, x), r);
+                }
+            }
+            "instance" => {
+                let e = InstEntry {
+                    name: name(names, x),
+                    class: name(names, &v["class"]),
+                    prio: u(&v["priority"]),
+                    synth_order: v["synthOrder"].as_array().unwrap().iter().map(u).collect(),
+                    scope: opt_name(names, &v["scope"]),
+                };
+                let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, k.as_str().unwrap())).collect();
+                self.instances.push(e);
+                self.inst_keys.push(keys);
+            }
+            "defaultInstance" => {
+                let c = name(names, &v["class"]);
+                let n = name(names, x);
+                self.default_instances.entry(c).or_default().push((n, u(&v["priority"])));
+            }
+            "class" => {
+                let c = ClassInfo { out_params: v["outParams"].as_array().unwrap().iter().map(u).collect() };
+                self.classes.insert(name(names, x), c);
+            }
+            "structure" => {
+                let field_names = v["fieldNames"].as_array().unwrap().iter().map(|f| name(names, f)).collect();
+                let fields = v["fields"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| FieldInfo {
+                        name: name(names, &f["name"]),
+                        proj_fn: name(names, &f["projFn"]),
+                        subobject: opt_name(names, &f["subobject"]),
+                        bi: match f["binderInfo"].as_str().unwrap() {
+                            "implicit" => BI::Implicit,
+                            "strictImplicit" => BI::StrictImplicit,
+                            "instImplicit" => BI::Inst,
+                            _ => BI::Default,
+                        },
+                        default: opt_name(names, &f["default"]),
+                        inherited_default: f.get("inheritedDefault").and_then(|d| opt_name(names, d)),
+                    })
+                    .collect();
+                let parents = v["parents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| ParentInfo {
+                        struct_name: name(names, &p["structName"]),
+                        subobject: p["subobject"].as_bool().unwrap(),
+                        proj_fn: name(names, &p["projFn"]),
+                    })
+                    .collect();
+                let resolution_order = v
+                    .get("resolutionOrder")
+                    .and_then(|r| r.as_array())
+                    .map(|r| r.iter().map(|n| name(names, n)).collect())
+                    .unwrap_or_default();
+                self.structures.insert(name(names, x), StructInfo { field_names, fields, parents, resolution_order });
+            }
+            "projection" => {
+                let p = ProjInfo {
+                    ctor: name(names, &v["ctor"]),
+                    nparams: u(&v["nparams"]),
+                    i: u(&v["i"]),
+                    from_class: v["fromClass"].as_bool().unwrap(),
+                };
+                self.projections.insert(name(names, x), p);
+            }
+            "matcher" => {
+                let m = MatcherInfo {
+                    num_params: u(&v["numParams"]),
+                    num_discrs: u(&v["numDiscrs"]),
+                    alt_num_params: v["altNumParams"].as_array().unwrap().iter().map(u).collect(),
+                    uelim_pos: v["uElimPos"].as_u64().map(|k| k as u32),
+                };
+                self.matchers.insert(name(names, x), m);
+            }
+            "auxRecursor" => {
+                self.aux_recursors.insert(name(names, x));
+            }
+            "noConfusion" => {
+                self.no_confusion.insert(name(names, x));
+            }
+            "elabAsElim" => {
+                self.elab_as_elim.insert(name(names, x));
+            }
+            "elabWithoutExpectedType" => {
+                self.elab_without_expected_type.insert(name(names, x));
+            }
+            "coe" => {
+                let c = CoeInfo {
+                    kind: match v["type"].as_str().unwrap() {
+                        "coeFun" => CoeKind::CoeFun,
+                        "coeSort" => CoeKind::CoeSort,
+                        _ => CoeKind::Coe,
+                    },
+                    num_args: u(&v["numArgs"]),
+                    coercee: u(&v["coercee"]),
+                };
+                self.coes.insert(name(names, x), c);
+            }
+            "coeDecl" => {
+                self.coe_decls.insert(name(names, x));
+            }
+            "alias" => {
+                let ts = v["targets"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
+                self.aliases.insert(name(names, x), ts);
+            }
+            "protected" => {
+                self.protected.insert(name(names, x));
+            }
+            "namespace" => {
+                self.namespaces.insert(name(names, x));
+            }
+            "structuralRec" => {
+                self.structural_rec.insert(name(names, x), u(&v["recArgPos"]));
+            }
+            _ => {}
+        }
+    }
+    pub fn red(&self, n: Name) -> Red {
+        self.red.get(&n).copied().unwrap_or(Red::Semireducible)
+    }
+    pub fn is_class(&self, n: Name) -> bool {
+        self.classes.contains_key(&n)
+    }
+}
