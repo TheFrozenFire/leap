@@ -1,25 +1,29 @@
 /-
-Harness for the term-mode elaboration benchmark (see ../term-elab.md), run with stock Lean 4.35
-from a Mathlib checkout at 56a005855e:
+Harness for the elaboration benchmarks (see ../term-elab.md and ../verif-elab.md), run with stock
+Lean 4.35 and the LEAN_PATH of the project whose files it reads:
 
-  lake env lean --load-dynlib=libinstructions.so --run TermElab.lean extract MODULE FILE OUT
-  lake env lean --load-dynlib=libinstructions.so --run TermElab.lean replay CORPUS OUT
-  lake env lean --run TermElab.lean meta OUT
+  lean --load-dynlib=libinstructions.so --run TermElab.lean OPTIONS extract MODULE FILE OUT
+  lean --load-dynlib=libinstructions.so --run TermElab.lean OPTIONS replay CORPUS OUT MODULE...
+  lean --run TermElab.lean meta OUT MODULE...
+
+OPTIONS are the project's Lean options from its lakefile, as `-Dname=value` arguments.
 
 `extract` elaborates FILE with stock Lean, command by command, and writes one JSON line per
-term-mode declaration (no `by`, `match`, `do`, recursion or `where`) that elaborated without
-errors: its constant name, kind, the declaration's syntax with macros expanded, and the
+declaration (`theorem`, `def`, `abbrev` or `instance`, without `match`, `do`, recursion or `where`)
+that elaborated without errors: its constant name, kind, the syntax kinds inside its `by` blocks
+(empty for a term-mode declaration), the declaration's syntax with term macros expanded (inside
+`by` blocks too, where tactic syntax stays as written), and the
 preamble of scope commands in effect (`namespace`, `section`, `open`, `variable`, `universe`,
 `set_option`, `include`, `omit`, local `attribute`s).
 
-`replay` imports all of Mathlib once and, for each corpus line, elaborates the preamble and then
-the declaration from its recorded syntax, renamed so that it does not clash with the original,
+`replay` imports MODULE... once and, for each corpus line, elaborates the preamble and then the
+declaration from its recorded syntax, renamed so that it does not clash with the original,
 stripped of attributes and with definitions made `noncomputable` so that code generation does not
 run. It counts the user instructions of the declaration's elaboration on the calling thread
 (kernel checking skipped, `Elab.async` off) and checks that the result's type, and value for
 definitions, is definitionally equal to the original declaration's.
 
-`meta` imports all of Mathlib and writes the environment data that term elaboration, unification,
+`meta` imports MODULE... and writes the environment data that term elaboration, unification,
 whnf and instance synthesis consult beyond kernel terms, one JSON object per line whose first key
 names the record kind: non-semireducible reducibility statuses, instances (global and scoped, in
 the order of the instance extension, with their discrimination tree keys), default instances,
@@ -82,9 +86,9 @@ def declKinds : List Name :=
   [`Lean.Parser.Command.theorem, `Lean.Parser.Command.definition,
    `Lean.Parser.Command.abbrev, `Lean.Parser.Command.instance]
 
-/-- Syntax that takes a declaration out of the term-mode benchmark. -/
+/-- Syntax that takes a declaration out of the benchmarks. -/
 def excludedKinds : List Name :=
-  [`Lean.Parser.Term.byTactic, `Lean.Parser.Term.byTactic', `Lean.Parser.Term.match,
+  [`Lean.Parser.Term.match,
    `Lean.Parser.Term.matchAlts, `Lean.Parser.Term.do, `Lean.Parser.Term.letrec,
    `Lean.Parser.Term.whereDecls, `Lean.Parser.Termination.terminationBy,
    `Lean.Parser.Termination.decreasingBy, `Lean.Parser.Term.nomatch, `Lean.Parser.Term.nofun,
@@ -99,9 +103,41 @@ partial def hasAtom (a : String) : Syntax → Bool
   | .node _ _ args => args.any (hasAtom a)
   | _ => false
 
-def termDecl? (stx : Syntax) : Option Name :=
+def candidateDecl? (stx : Syntax) : Option Name :=
   if stx.getKind == `Lean.Parser.Command.declaration && declKinds.contains stx[1].getKind
     && !hasKind excludedKinds stx then some stx[1].getKind else none
+
+/-- The syntax kinds inside the declaration's `by` blocks, which name the tactics it uses; empty
+for a term-mode declaration. -/
+def tacticKinds (stx : Syntax) : Array Name :=
+  (go false stx {}).toArray.qsort Name.lt
+where
+  go (inTactic : Bool) : Syntax → NameSet → NameSet
+    | .node _ k args, acc =>
+      let isBy := k == `Lean.Parser.Term.byTactic || k == `Lean.Parser.Term.byTactic'
+      let acc := if inTactic && k != nullKind then acc.insert k else acc
+      args.foldl (fun acc a => go (inTactic || isBy) a acc) acc
+    | _, acc => acc
+
+/-- The number of scopes a `namespace`, `section` or `end` with identifier `A.B.C` opens or closes:
+one per component, as Lean pushes and pops them. -/
+def scopeComponents (stx : Syntax) : List Name :=
+  match stx.find? (·.isIdent) with
+  | some id => id.getId.eraseMacroScopes.components
+  | none => [.anonymous]
+
+partial def setIdent (id : Name) (new : Syntax) : Syntax → Syntax
+  | s@(.ident ..) => if s.getId == id then new else s
+  | .node info k args => .node info k (args.map (setIdent id new))
+  | s => s
+
+/-- One preamble frame per scope a `namespace` or `section` command opens, each headed by the same
+command for that one component, so that `end` of the inner components leaves the outer ones open. -/
+def scopeFrames (stx : Syntax) : List (Array Syntax) :=
+  match stx.find? (·.isIdent) with
+  | none => [#[stx]]
+  | some id => id.getId.eraseMacroScopes.components.map fun c =>
+    #[setIdent id.getId (mkIdent c) stx]
 
 def opensScope (stx : Syntax) : Bool :=
   [`Lean.Parser.Command.namespace, `Lean.Parser.Command.section,
@@ -130,7 +166,26 @@ structure ExtractState where
 def preamble (frames : List (Array Syntax)) : Array Json :=
   frames.reverse.foldl (init := #[]) fun acc f => acc ++ f.map stxToJson
 
-def expand (stx : Syntax) : CommandElabM Syntax := liftMacroM (expandMacros stx)
+/-- Expand macros as `expandMacros` does, and inside `by` blocks expand only term-category macros:
+tactic syntax stays as written, since `evalTactic` tries a tactic's macro alternatives in turn. -/
+partial def expandX (termKinds : NameSet) (inTactic : Bool) (stx : Syntax) : MacroM Syntax :=
+  withRef stx do
+    match stx with
+    | .node info k args =>
+      let isBy := k == `Lean.Parser.Term.byTactic || k == `Lean.Parser.Term.byTactic'
+      if !isBy && (!inTactic || termKinds.contains k) then
+        if let some s ← expandMacro? stx then
+          return ← expandX termKinds inTactic s
+      let args ← Macro.withIncRecDepth stx <| args.mapM (expandX termKinds (inTactic || isBy))
+      return .node info k args
+    | _ => return stx
+
+def expand (stx : Syntax) : CommandElabM Syntax := do
+  let cats := (Parser.parserExtension.getState (← getEnv)).categories
+  let termKinds : NameSet := match cats.find? `term with
+    | some c => c.kinds.foldl (fun s k _ => s.insert k) {}
+    | none => {}
+  liftMacroM (expandX termKinds false stx)
 
 /-- The constant a declaration command added: a new non-internal constant whose name ends in the
 declaration's identifier, or the only new instance of an anonymous `instance`. -/
@@ -164,13 +219,14 @@ partial def extractLoop (module : Name) (file : System.FilePath) (inputCtx : Par
     let pre ← try extra.mapM expand catch _ => pure #[]
     -- Term macros only: the declaration command's own macro (moving `def A.b` into
     -- `namespace A`) is the elaborator's job.
-    let candidate ← if termDecl? decl |>.isSome then
+    let candidate ← if candidateDecl? decl |>.isSome then
         try some <$> (decl.setArg 1 <$> expand decl[1]) catch _ => pure none
       else pure none
     elabCommandTopLevel cmd
     let mut frames := st.frames
-    if opensScope cmd then frames := #[cmd] :: frames
-    else if cmd.getKind == `Lean.Parser.Command.end then frames := frames.tail
+    if opensScope cmd then frames := (scopeFrames cmd).foldl (fun fs f => f :: fs) frames
+    else if cmd.getKind == `Lean.Parser.Command.end then
+      frames := frames.drop (scopeComponents cmd).length
     else if scopeCommand cmd then
       frames := (frames.head!.push (← expand cmd)) :: frames.tail
     let new := (localConstants (← getEnv)).toList.filter (!before.contains ·)
@@ -187,7 +243,8 @@ partial def extractLoop (module : Name) (file : System.FilePath) (inputCtx : Par
     if !ok then return (none, frames)
     return (some <| Json.mkObj [
       ("module", toJson module.toString), ("name", nameToJson name),
-      ("kind", toJson (termDecl? decl).get!.getString!),
+      ("kind", toJson (candidateDecl? decl).get!.getString!),
+      ("tactics", Json.arr (tacticKinds d |>.map nameToJson)),
       ("preamble", Json.arr (preamble frames ++ pre.map stxToJson)),
       ("decl", stxToJson d)], frames)
   match ← (act ctx |>.run cs).toBaseIO with
@@ -196,12 +253,12 @@ partial def extractLoop (module : Name) (file : System.FilePath) (inputCtx : Par
     extractLoop module file inputCtx ps cs
       { st with frames, out := match json? with | some j => st.out.push j | none => st.out }
 
-def extract (module : Name) (file : System.FilePath) (out : System.FilePath) : IO Unit := do
+def extract (projectOpts : Options) (module : Name) (file : System.FilePath) (out : System.FilePath) :
+    IO Unit := do
   let input ← IO.FS.readFile file
   let inputCtx := Parser.mkInputContext input file.toString
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
-  let opts := Options.empty
-    |>.set `maxSynthPendingDepth (3 : Nat) |>.setBool `autoImplicit false |>.setBool `Elab.async false
+  let opts := projectOpts.setBool `Elab.async false
   let (env, messages) ← processHeader header opts messages inputCtx (mainModule := module)
   if errorCount messages > 0 then
     throw <| IO.userError s!"{file}: header failed"
@@ -268,11 +325,9 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
   | .error e => return Json.mkObj [("name", nameToJson name), ("ok", false),
       ("reason", s!"exception: {← e.toMessageData.toString}"), ("instructions", (0 : Nat))]
 
-def replay (corpus out : System.FilePath) : IO Unit := do
-  let opts := Options.empty
-    |>.set `maxSynthPendingDepth (3 : Nat) |>.setBool `autoImplicit false
-    |>.setBool `Elab.async false |>.setBool `debug.skipKernelTC true
-  let env ← importModules #[{ module := `Mathlib }] opts (loadExts := true)
+def replay (projectOpts : Options) (corpus out : System.FilePath) (modules : List Name) : IO Unit := do
+  let opts := projectOpts.setBool `Elab.async false |>.setBool `debug.skipKernelTC true
+  let env ← importModules (modules.toArray.map ({ module := · })) opts (loadExts := true)
   let h ← IO.FS.Handle.mk out .write
   for line in (← IO.FS.lines corpus) do
     if line.isEmpty then continue
@@ -412,17 +467,49 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
     let (scope, e) := scopeOf e
     o.emit [(kind, nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)]
 
-def exportMeta (out : System.FilePath) : IO Unit := do
-  let opts := Options.empty
-    |>.set `maxSynthPendingDepth (3 : Nat) |>.setBool `autoImplicit false
-  let env ← importModules #[{ module := `Mathlib }] opts (loadExts := true)
+/-- A module's entries of every simp set and simproc set, sets in name order. -/
+def emitSimpEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit := do
+  let sets := (← Meta.simpExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+  for (attr, ext) in sets do
+    for e in ext.ext.getModuleEntries env i do
+      let (scope, e) := scopeOf e
+      match e with
+      | .thm t =>
+        let (n, inv) := match t.origin with
+          | .decl n _ inv => (nameToJson n, inv)
+          | _ => (Json.null, false)
+        o.emit [("simp", nameToJson attr), ("thm", n), ("inv", toJson inv),
+          ("keys", toJson (t.keys.map keyToString)), ("priority", t.priority), ("post", toJson t.post),
+          ("perm", toJson t.perm), ("rfl", toJson t.rfl), ("scope", scope)]
+      | .toUnfold n => o.emit [("simp", nameToJson attr), ("unfold", nameToJson n), ("scope", scope)]
+      | .toUnfoldThms n thms =>
+        o.emit [("simp", nameToJson attr), ("unfoldThms", nameToJson n),
+          ("thms", Json.arr (thms.map nameToJson)), ("scope", scope)]
+  let procs := (← Meta.Simp.simprocExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+  for (attr, ext) in procs do
+    for e in ext.ext.getModuleEntries env i do
+      let (scope, e) := scopeOf e
+      o.emit [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
+        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)]
+
+/-- The simprocs built into Lean's default simp set. -/
+def emitBuiltinSimprocs (o : MetaOut) : IO Unit := do
+  let s ← Meta.Simp.builtinSimprocsRef.get
+  for e in s.pre.values ++ s.post.values do
+    o.emit [("simproc", nameToJson e.declName), ("set", nameToJson `simp), ("builtin", toJson true),
+      ("post", toJson e.post), ("keys", toJson (e.keys.map keyToString)), ("scope", Json.null)]
+
+def exportMeta (out : System.FilePath) (modules : List Name) : IO Unit := do
+  let env ← importModules (modules.toArray.map ({ module := · })) {} (loadExts := true)
   let o : MetaOut := { h := ← IO.FS.Handle.mk out .write, counts := ← IO.mkRef {} }
+  emitBuiltinSimprocs o
   let act : CoreM Unit := do
     for i in [0:env.header.moduleData.size] do
       emitModuleEntries o env i
+      emitSimpEntries o env i
       for n in env.header.moduleData[i]!.constNames do
         emitConstant o n
-  discard <| act.toIO { fileName := "<meta>", fileMap := default, options := opts, maxHeartbeats := 0 }
+  discard <| act.toIO { fileName := "<meta>", fileMap := default, options := {}, maxHeartbeats := 0 }
     { env }
   for (a, ts) in (getAliasState env).toList.toArray.qsort (Name.lt ·.1 ·.1) do
     o.emit [("alias", nameToJson a), ("targets", Json.arr (ts.toArray.map nameToJson))]
@@ -434,19 +521,36 @@ def exportMeta (out : System.FilePath) : IO Unit := do
 
 end TermElab
 
-unsafe def main : List String → IO UInt32
+/-- The project's Lean options, given as leading `-Dname=value` arguments as to `lean`. -/
+def parseOptions : List String → Options × List String
+  | arg :: rest =>
+    if arg.startsWith "-D" then
+      let (opts, rest) := parseOptions rest
+      match (arg.drop 2).toString.splitOn "=" with
+      | [k, "true"] => (opts.setBool k.toName true, rest)
+      | [k, "false"] => (opts.setBool k.toName false, rest)
+      | [k, v] => match v.toNat? with
+        | some n => (opts.set k.toName n, rest)
+        | none => (opts.set k.toName v, rest)
+      | _ => (opts, rest)
+    else ({}, arg :: rest)
+  | [] => ({}, [])
+
+unsafe def main (args : List String) : IO UInt32 := do
+  let (opts, args) := parseOptions args
+  match args with
   | ["extract", module, file, out] => do
     enableInitializersExecution
-    TermElab.extract module.toName file out
+    TermElab.extract opts module.toName file out
     return 0
-  | ["replay", corpus, out] => do
+  | "replay" :: corpus :: out :: modules => do
     enableInitializersExecution
-    TermElab.replay corpus out
+    TermElab.replay opts corpus out (modules.map String.toName)
     return 0
-  | ["meta", out] => do
+  | "meta" :: out :: modules => do
     enableInitializersExecution
-    TermElab.exportMeta out
+    TermElab.exportMeta out (modules.map String.toName)
     return 0
   | _ => do
-    IO.eprintln "usage: TermElab.lean (extract MODULE FILE OUT | replay CORPUS OUT | meta OUT)"
+    IO.eprintln "usage: TermElab.lean [-Dname=value...] (extract MODULE FILE OUT | replay CORPUS OUT MODULE... | meta OUT MODULE...)"
     return 2

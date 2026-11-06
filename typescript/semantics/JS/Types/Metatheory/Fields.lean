@@ -28,9 +28,9 @@ theorem PrototypeLacks.read_undefined {s : State} {name : PropertyKey} {o : Obj}
 /-- A storage field's read type accounts for absence along the whole prototype chain. -/
 theorem ObjOK.record_read {W : StoreTy} {s : State} {o : Obj} {fs : List Field}
     (hok : ObjOK W s o (.record fs)) {name : String} {mode : FieldMode} {ty : Ty} {v : Value}
-    (hm : (name, mode, ty) ∈ fs) (hr : FieldRead s (PropertyKey.ofString name) o v) :
+    (hm : fs.lookup name = some (mode, ty)) (hr : FieldRead s (PropertyKey.ofString name) o v) :
     ValueHasType W v (if mode.optional then Ty.join ty .undefined else ty) := by
-  have hfield := hok.2.2 name mode ty hm
+  have hfield := hok.2.2.2 name mode ty hm
   have hown : o.ownProperty? (PropertyKey.ofString name) = o.props.lookup (PropertyKey.ofString name) := by
     simp [Obj.ownProperty?, hok.1]
   cases hp : o.props.lookup (PropertyKey.ofString name) with
@@ -79,10 +79,10 @@ theorem ValueHasType.record_read {W : StoreTy} {s : State} {v field : Value} {fs
   | record ds =>
     simp only [ObjTy.view, sub, Bool.or_eq_true, beq_iff_eq] at hview
     rcases hview with rfl | hview
-    · exact hok.record_read (lookup_mem hf) hread
+    · exact hok.record_read hf hread
     · have hfs := (fieldsSub_iff ds fs).mp hview name mode ty (lookup_mem hf)
       obtain ⟨m, t, hlookup, hopt, hsub⟩ := (fieldSub_iff ds name mode ty).mp hfs
-      have hvt := hok.record_read (lookup_mem hlookup) hread
+      have hvt := hok.record_read hlookup hread
       have hst : sub t ty = true := by cases hm : mode.readonly <;> simp_all
       exact field_read_sub hvt hopt hst
 

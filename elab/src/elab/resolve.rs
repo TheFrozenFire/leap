@@ -1,4 +1,5 @@
 //! Name resolution (Lean's `ResolveName.lean` and `resolveName`).
+use crate::core::Core;
 use super::{Elab, OpenDecl};
 use crate::expr::Expr;
 use crate::level::Level;
@@ -6,32 +7,32 @@ use crate::meta::{R, err};
 use crate::name::{Name, Part};
 use crate::syntax::Pre;
 
-impl Elab {
+impl<C: Core> Elab<C> {
     pub fn exists(&self, n: Name) -> bool {
         self.m.find(n).is_some()
     }
     fn is_protected(&self, n: Name) -> bool {
-        self.m.info.protected.contains(&n)
+        self.m.info().protected.contains(&n)
     }
     /// `_private.<module>.0.n`, if it exists.
     fn private_name(&mut self, n: Name) -> Option<Name> {
-        let p = self.m.k.private_prefix;
-        let p = self.m.st.names.append(p, self.module);
-        let p = self.m.st.names.num(p, 0);
-        let r = self.m.st.names.append(p, n);
+        let p = self.m.k().private_prefix;
+        let p = self.m.st().names.append(p, self.module);
+        let p = self.m.st().names.num(p, 0);
+        let r = self.m.st().names.append(p, n);
         if self.exists(r) { Some(r) } else { None }
     }
     fn aliases(&self, n: Name, skip_protected: bool) -> Vec<Name> {
-        match self.m.info.aliases.get(&n) {
+        match self.m.info().aliases.get(&n) {
             Some(ts) => ts.iter().copied().filter(|&t| !(skip_protected && self.is_protected(t)) && self.exists(t)).collect(),
             None => Vec::new(),
         }
     }
     fn is_atomic(&self, n: Name) -> bool {
-        self.m.st.names.prefix(n).is_anon()
+        self.m.st_ref().names.prefix(n).is_anon()
     }
     fn resolve_qualified(&mut self, ns: Name, id: Name) -> Vec<Name> {
-        let r = self.m.st.names.append(ns, id);
+        let r = self.m.st().names.append(ns, id);
         let atomic = self.is_atomic(id);
         let mut out = self.aliases(r, atomic);
         if !atomic || !self.is_protected(r) {
@@ -49,7 +50,7 @@ impl Elab {
             if !r.is_empty() {
                 return r;
             }
-            ns = self.m.st.names.prefix(ns);
+            ns = self.m.st().names.prefix(ns);
         }
         Vec::new()
     }
@@ -57,8 +58,8 @@ impl Elab {
         if self.is_atomic(id) {
             return None;
         }
-        let root = self.m.k.root_prefix;
-        let r = self.m.st.names.strip_prefix(root, id).unwrap_or(id);
+        let root = self.m.k().root_prefix;
+        let r = self.m.st().names.strip_prefix(root, id).unwrap_or(id);
         if self.exists(r) {
             return Some(r);
         }
@@ -79,9 +80,9 @@ impl Elab {
                 OpenDecl::Explicit(opened, resolved) => {
                     if opened == id {
                         acc.insert(0, resolved);
-                    } else if self.m.st.names.is_prefix_of(opened, id) {
-                        let rest = self.m.st.names.strip_prefix(opened, id).unwrap();
-                        let cand = self.m.st.names.append(resolved, rest);
+                    } else if self.m.st().names.is_prefix_of(opened, id) {
+                        let rest = self.m.st().names.strip_prefix(opened, id).unwrap();
+                        let cand = self.m.st().names.append(resolved, rest);
                         if self.exists(cand) {
                             acc.insert(0, cand);
                         }
@@ -102,7 +103,7 @@ impl Elab {
         let mut projs: Vec<Name> = Vec::new();
         let mut cur = base;
         loop {
-            let Part::Str(s) = self.m.st.names.part(cur) else { return Vec::new() };
+            let Part::Str(s) = self.m.st().names.part(cur) else { return Vec::new() };
             if cur.is_anon() {
                 return Vec::new();
             }
@@ -128,9 +129,9 @@ impl Elab {
             if !al.is_empty() {
                 return dedup(al).into_iter().map(|n| (n, projs.clone())).collect();
             }
-            let field = self.m.st.names.mk(Name::ANON, Part::Str(s));
+            let field = self.m.st().names.mk(Name::ANON, Part::Str(s));
             projs.insert(0, field);
-            cur = self.m.st.names.prefix(cur);
+            cur = self.m.st().names.prefix(cur);
             if cur.is_anon() {
                 return Vec::new();
             }
@@ -139,24 +140,24 @@ impl Elab {
 
     /// A name without its macro scopes, and the macro-scope suffix (from `_@`).
     pub fn split_macro_scopes(&mut self, n: Name) -> (Name, Option<Name>) {
-        if !self.m.st.names.has_macro_scopes(n) {
+        if !self.m.st().names.has_macro_scopes(n) {
             return (n, None);
         }
-        let base = self.m.st.names.erase_macro_scopes(n);
-        let suffix = self.m.st.names.strip_prefix(base, n);
+        let base = self.m.st().names.erase_macro_scopes(n);
+        let suffix = self.m.st().names.strip_prefix(base, n);
         (base, suffix)
     }
     pub fn review(&mut self, base: Name, scopes: Option<Name>) -> Name {
         match scopes {
             None => base,
-            Some(s) => self.m.st.names.append(base, s),
+            Some(s) => self.m.st().names.append(base, s),
         }
     }
 
     /// A local variable named `n` (or a prefix of `n`, with the rest as fields).
     pub fn resolve_local(&mut self, n: Name) -> Option<(Expr, Vec<Name>)> {
         let (base, scopes) = self.split_macro_scopes(n);
-        let fvars = self.m.ctx_fvars(self.m.lctx);
+        let fvars = self.m.ctx_fvars(self.m.lctx());
         let mut projs: Vec<Name> = Vec::new();
         let mut cur = base;
         loop {
@@ -165,33 +166,33 @@ impl Elab {
             }
             let full = self.review(cur, scopes);
             for &x in fvars.iter().rev() {
-                if self.m.fvars[x as usize].name == full {
-                    return Some((self.m.st.fvar(x), projs));
+                if self.m.fdecl(x).name == full {
+                    return Some((self.m.st().fvar(x), projs));
                 }
             }
-            match self.m.st.names.part(cur) {
+            match self.m.st().names.part(cur) {
                 Part::Str(s) => {
-                    let field = self.m.st.names.mk(Name::ANON, Part::Str(s));
+                    let field = self.m.st().names.mk(Name::ANON, Part::Str(s));
                     projs.insert(0, field);
                 }
                 Part::Num(_) => return None,
             }
-            cur = self.m.st.names.prefix(cur);
+            cur = self.m.st().names.prefix(cur);
         }
     }
 
     /// A constant with the given explicit universe levels (the rest fresh).
     pub fn mk_const(&mut self, c: Name, explicit: &[Level]) -> R<Expr> {
-        let Some(ci) = self.m.find(c) else { return err(format!("unknown constant {}", self.m.st.names.display(c))) };
+        let Some(ci) = self.m.find(c) else { return err(format!("unknown constant {}", self.m.st().names.display(c))) };
         let n = ci.lparams.len();
         if explicit.len() > n {
-            return err(format!("too many explicit universe levels for {}", self.m.st.names.display(c)));
+            return err(format!("too many explicit universe levels for {}", self.m.st().names.display(c)));
         }
         let mut us: Vec<Level> = explicit.to_vec();
         while us.len() < n {
             us.push(self.m.new_lmvar());
         }
-        Ok(self.m.st.cnst(c, &us))
+        Ok(self.m.st().cnst(c, &us))
     }
 
     /// `resolveName`: the candidate heads of an identifier, with trailing fields.
@@ -205,15 +206,15 @@ impl Elab {
         let pres: Vec<(Name, Vec<Name>)> = pre
             .iter()
             .filter_map(|p| match p {
-                Pre::Decl(d, fs) => Some((*d, fs.iter().map(|f| self.m.st.names.str(Name::ANON, f)).collect::<Vec<_>>())),
+                Pre::Decl(d, fs) => Some((*d, fs.iter().map(|f| self.m.st().names.str(Name::ANON, f)).collect::<Vec<_>>())),
                 _ => None,
             })
             .collect();
         let cands = if pres.is_empty() { self.resolve_global(n) } else { pres };
         let cands: Vec<(Name, Vec<Name>)> = cands.into_iter().filter(|(c, _)| self.exists(*c)).collect();
         if cands.is_empty() {
-            let d = self.m.st.names.erase_macro_scopes(n);
-            return err(format!("unknown identifier '{}'", self.m.st.names.display(d)));
+            let d = self.m.st().names.erase_macro_scopes(n);
+            return err(format!("unknown identifier '{}'", self.m.st().names.display(d)));
         }
         let mut out = Vec::new();
         for (c, fs) in cands {
@@ -227,20 +228,20 @@ impl Elab {
         let mut out = Vec::new();
         let mut ns = self.scope.ns;
         loop {
-            let c = self.m.st.names.append(ns, x);
-            if self.m.info.namespaces.contains(&c) && !out.contains(&c) {
+            let c = self.m.st().names.append(ns, x);
+            if self.m.info().namespaces.contains(&c) && !out.contains(&c) {
                 out.push(c);
             }
             if ns.is_anon() {
                 break;
             }
-            ns = self.m.st.names.prefix(ns);
+            ns = self.m.st().names.prefix(ns);
         }
         let opens = self.scope.opens.clone();
         for o in opens {
             if let OpenDecl::Simple(ns, _) = o {
-                let c = self.m.st.names.append(ns, x);
-                if self.m.info.namespaces.contains(&c) && !out.contains(&c) {
+                let c = self.m.st().names.append(ns, x);
+                if self.m.info().namespaces.contains(&c) && !out.contains(&c) {
                     out.push(c);
                 }
             }

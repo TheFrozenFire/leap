@@ -61,6 +61,10 @@ def propertyKeyP : Value → Option PropertyKey
 def getMemberP (s : State) (base key : Value) : Option Value :=
   match base with
   | .object l => (propertyKeyP key).bind (getPropP s l)
+  | .string text => (propertyKeyP key).bind fun k =>
+      match primitiveOwnProperty? (.string text) k with
+      | some (.data v ..) => some v
+      | _ => none
   | _ => none
 
 section
@@ -166,11 +170,25 @@ theorem run_toPropertyKey {call : CallFn} {v : Value} {key : PropertyKey}
 
 theorem run_getMember {call : CallFn} {base key v : Value} (h : getMemberP s base key = some v) :
     run (getMember call base key) s = (.ok v, s) := by
-  cases base <;> simp only [getMemberP, reduceCtorEq] at h
-  rename_i l
-  simp only [Option.bind_eq_some_iff] at h
-  obtain ⟨k, hk, hv⟩ := h
-  simp [getMember, run_bind, run_toPropertyKey hk, getV, getPropOf, run_objGet hv]
+  cases base with
+  | object l =>
+    simp only [getMemberP, Option.bind_eq_some_iff] at h
+    obtain ⟨k, hk, hv⟩ := h
+    simp [getMember, run_bind, run_toPropertyKey hk, getV, getPropOf, run_objGet hv]
+  | string text =>
+    simp only [getMemberP, Option.bind_eq_some_iff] at h
+    obtain ⟨k, hk, hv⟩ := h
+    cases hp : primitiveOwnProperty? (.string text) k with
+    | none => simp [hp] at hv
+    | some p =>
+      cases p with
+      | accessor => simp [hp] at hv
+      | data w wr en co =>
+        simp only [hp, Option.some.injEq] at hv
+        subst w
+        simp [getMember, run_bind, run_toPropertyKey hk, getV, getPropOf,
+          findPrimitiveProperty?, hp, propertyValue]
+  | _ => cases h
 
 /-- GetValue of a property reference with an object base and itself as [[ThisValue]]. -/
 theorem run_getPropOf {call : CallFn} {v : Value} (h : getPropP s l k = some v) :

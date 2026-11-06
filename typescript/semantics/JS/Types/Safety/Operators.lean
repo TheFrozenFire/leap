@@ -11,11 +11,62 @@ namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_pure)
 
-/-- Adding one to a natural Number gives a natural Number: the rounding of an integer between the
-safe integers and the largest finite Number is an integer, and a finite one. -/
-def NatSucc : Prop :=
-  ∀ n m : Number, Number.isNatValued n = true → Number.equal m (.ofNat 1) = true →
-    Number.isNatValued (Number.add n m) = true
+theorem Number.toRat?_one_of_equal {m : Number} (hm : Number.equal m (.ofNat 1) = true) :
+    m.toRat? = some 1 := by
+  have h1 : (Number.ofNat 1).toRat? = some 1 := by
+    simpa using Number.toRat?_ofNat (n := 1) (by decide)
+  unfold Number.equal at hm
+  rw [h1] at hm
+  split at hm
+  · cases hm
+  · split at hm
+    · rename_i a b ha hb
+      cases hb
+      simp only [beq_iff_eq] at hm
+      rw [ha, hm]
+    · rename_i hne
+      have : m = .ofNat 1 := by
+        cases m; simp only [beq_iff_eq] at hm; cases hm; rfl
+      subst this
+      exact absurd h1 (hne _ _ rfl)
+
+/-- Adding one to a natural Number gives a natural Number: up to `2^53` the sum is exact, and
+`2^53 + 1` rounds to `2^53`. -/
+theorem Number.isNatValued_add_one {n m : Number} (hn : Number.isNatValued n = true)
+    (hm : Number.equal m (.ofNat 1) = true) : Number.isNatValued (Number.add n m) = true := by
+  have hm1 := Number.toRat?_one_of_equal hm
+  cases hr : n.toRat? with
+  | none => simp [Number.isNatValued, hr] at hn
+  | some a =>
+  obtain ⟨k, hk⟩ := Number.natural_of_isNatValued hn
+  rw [hr] at hk
+  cases hk
+  have hk53 : k ≤ 2^53 := by
+    simp only [Number.isNatValued, hr, Bool.and_eq_true, decide_eq_true_eq] at hn
+    exact_mod_cast hn.2
+  have hadd : Number.add n m = Number.roundSigned (((k + 1 : Nat) : Int) : Rat) (n.isNegative && m.isNegative) := by
+    simp only [Number.add, Number.isNaN_of_toRat? hr, Number.isNaN_of_toRat? hm1,
+      Number.isFinite_of_toRat? hr, Number.isFinite_of_toRat? hm1, hr, hm1]
+    simp only [Bool.or_self, Bool.false_eq_true, ↓reduceIte, Bool.not_true]
+    norm_cast
+  rw [hadd]
+  by_cases hlt : k + 1 ≤ 2^53
+  · have hs := Number.toRat?_roundSigned_int ((k + 1 : Nat) : Int) (n.isNegative && m.isNegative)
+      (by rw [Int.natAbs_natCast]; exact hlt)
+    simp only [Number.isNatValued, hs, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
+    refine ⟨⟨?_, ?_⟩, ?_⟩
+    · norm_cast
+    · norm_cast; exact Nat.zero_le _
+    · have : (((k + 1 : Nat) : Int) : Rat) = ((k + 1 : Nat) : Rat) := rfl
+      rw [this]
+      exact_mod_cast hlt
+  · have : k = 2^53 := by omega
+    subst this
+    have hz : ((((2^53 + 1 : Nat) : Int)) : Rat) ≠ 0 := by decide
+    have hbig : (Number.ofRat ((((2^53 + 1 : Nat) : Int)) : Rat)).toRat? = some (2^53 : Rat) := by
+      decide +kernel
+    simp only [Number.roundSigned, beq_iff_eq, hz, ↓reduceIte, Number.isNatValued, hbig]
+    decide
 
 section values
 
@@ -84,7 +135,7 @@ theorem run_add_string {call : CallFn} {x y : Value} {st : State} (px : PrimValu
 
 /-- A typed binary operator runs no code and gives a value of its result type. -/
 theorem run_binaryOp {W : StoreTy} {σ : List (String × Ty)} {call : CallFn} {op : BinaryOp}
-    {s t τ : Ty} {x y : Value} {st : State} (hnat : NatSucc) (hop : binopTy op s t = some τ)
+    {s t τ : Ty} {x y : Value} {st : State} (hop : binopTy op s t = some τ)
     (hx : ValueHasType W x (s.subst σ)) (hy : ValueHasType W y (t.subst σ)) :
     ∃ v, run (binaryOp call op x y) st = (.ok v, st) ∧ ValueHasType W v (τ.subst σ) ∧
       v.Valid st := by
@@ -99,7 +150,7 @@ theorem run_binaryOp {W : StoreTy} {σ : List (String × Ty)} {call : CallFn} {o
       obtain ⟨m, rfl, hm⟩ := hy.one_of_sub h.2
       refine ⟨.number (n.add m), by simp [binaryOp, toPrimitive, toNumber], ?_, trivial⟩
       rw [Ty.subst_nat]
-      exact ⟨_, rfl, hnat n m hn hm⟩
+      exact ⟨_, rfl, Number.isNatValued_add_one hn hm⟩
     · split at hop
       · rename_i _ h
         simp only [Bool.and_eq_true] at h
@@ -156,7 +207,7 @@ theorem binopTy_ne {op : BinaryOp} {s t τ : Ty} (h : binopTy op s t = some τ) 
   constructor <;> rintro rfl <;> simp [binopTy] at h
 
 theorem safe_binary {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreTy}
-    {s : State} {env : EnvLoc} {P : Expr → Prop} (ih : ExprSafe P k) (hnat : NatSucc) {op : BinaryOp}
+    {s : State} {env : EnvLoc} {P : Expr → Prop} (ih : ExprSafe P k) {op : BinaryOp}
     {a b : Expr} (hPa : P a) (hPb : P b)
     {sa t τ : Ty} {at' af bt bf : Fl}
     (hda : HasType Γ (some Φ) a sa at' af) (hdb : HasType Γ (Fl.val at' af) b t bt bf)
@@ -172,7 +223,7 @@ theorem safe_binary {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} 
   rw [heq] at hdb
   refine Out.bind_into (sm₂ := {}) hst.ok (ht.next hst hf₁).env (ih hPb hdb hc.right (ht.next hst hf₁))
     (fun W₂ y s₂ hst₂ ⟨_, hy, hf₂⟩ => ?_) (by simp) (by simp)
-  obtain ⟨v, hr, hv, hvv⟩ := run_binaryOp (call := callFunction k) (st := s₂) hnat hop
+  obtain ⟨v, hr, hv, hvv⟩ := run_binaryOp (call := callFunction k) (st := s₂) hop
     (ValueHasType.mono hst₂.ext _ hx) hy
   rw [hr]
   exact ⟨W₂, Step.refl hst₂.ok env {} [], .of_val hvv hv (hf₂.val hst₂.ok)⟩

@@ -88,6 +88,24 @@ def isRegExp (call : CallFn) (v : Value) : M Bool := do
   let matcher ← getProp call l (.ofWellKnown .match)
   pure (matcher != .undefined && toBoolean matcher)
 
+/-- Search UTF-16 code units at or beyond a clamped position, or backwards from it. -/
+def findPosition (backward : Bool) (s needle : JSString) (pos : Nat) : Option Nat := Id.run do
+  let mut found : Option Nat := none
+  for i in [0:s.length + 1] do
+    if (if backward then i ≤ pos else i ≥ pos) && matchesAt s needle i then
+      found := some i
+      if !backward then break
+  return found
+
+/-- The primitive result of a string search at a clamped position. -/
+def searchResult (name : _root_.String) (s needle : JSString) (pos : Nat) : Value :=
+  if name = "startsWith" then .bool (matchesAt s needle pos)
+  else if name = "endsWith" then .bool (needle.length ≤ pos && matchesAt s needle (pos - needle.length))
+  else
+    let found := findPosition (name = "lastIndexOf") s needle pos
+    if name = "includes" then .bool found.isSome
+    else .number (match found with | some i => .ofNat i | none => .ofInt (-1))
+
 /-- indexOf, lastIndexOf, includes, startsWith and endsWith (§22.1.3.7–9, §22.1.3.11, §22.1.3.24). -/
 def search (name : _root_.String) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let s ← receiver call this
@@ -100,15 +118,7 @@ def search (name : _root_.String) (call : CallFn) (this : Value) (args : List Va
     else if name = "endsWith" && arg args 1 == .undefined then JS.Number.ofNat s.length
     else raw.toIntegerOrInfinity
   let pos := (clamp n 0 s.length).toNat
-  if name = "startsWith" then return .bool (matchesAt s needle pos)
-  if name = "endsWith" then return .bool (needle.length ≤ pos && matchesAt s needle (pos - needle.length))
-  let mut found : Option Nat := none
-  for i in [0:s.length + 1] do
-    if (if name = "lastIndexOf" then i ≤ pos else i ≥ pos) && matchesAt s needle i then
-      found := some i
-      if name != "lastIndexOf" then break
-  if name = "includes" then return .bool found.isSome
-  return .number (match found with | some i => .ofNat i | none => .ofInt (-1))
+  return searchResult name s needle pos
 
 /-- slice and substring (§22.1.3.22, §22.1.3.25). -/
 def stringSection (slice : Bool) (call : CallFn) (this : Value) (args : List Value) : M Value := do

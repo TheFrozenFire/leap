@@ -163,28 +163,28 @@ theorem obj?_stepped {it l' : Loc} {o res : Obj} (hit : it < σ.objs.size) :
     · subst h2; simp [h1, hit]
     · simp [h1, h2, Ne.symm h2]
 
-/-- GeneratorResume of an array iterator whose closure runs to completion or to its next yield
+/-- GeneratorResume of a built-in iterator whose closure runs to completion or to its next yield
 without throwing. -/
-theorem run_generatorResume {k : Nat} {it : Loc} {l : Loc} {i : Nat} {proto : Loc}
-    (hit : σ.obj? it = some (arrayIterator proto l i)) {res : Option (Value × IteratorClosure)}
-    (hres : run (resumeClosure (callFunction k) (.array l .value i))
-      { σ with objs := σ.objs.setIfInBounds it (executingIterator proto) } =
-      (.ok res, { σ with objs := σ.objs.setIfInBounds it (executingIterator proto) })) :
-    run (Builtins.Iterator.generatorResume (callFunction k) (.object it) .arrayIterator) σ =
+theorem run_generatorResume {k : Nat} {it : Loc} {b : GeneratorBrand} {c : IteratorClosure} {proto : Loc}
+    (hit : σ.obj? it = some { kind := .generator b (.suspended c), proto := some proto })
+    {res : Option (Value × IteratorClosure)}
+    (hres : run (resumeClosure (callFunction k) c)
+      { σ with objs := σ.objs.setIfInBounds it { kind := .generator b .executing, proto := some proto } } =
+      (.ok res, { σ with objs := σ.objs.setIfInBounds it { kind := .generator b .executing, proto := some proto } })) :
+    run (Builtins.Iterator.generatorResume (callFunction k) (.object it) b) σ =
       match res with
       | some (v, next) => (.ok (.object σ.objs.size), stepped σ it
-          { kind := .generator .arrayIterator (.suspended next), proto := some proto }
+          { kind := .generator b (.suspended next), proto := some proto }
           (iterResult σ.intrinsics.objectPrototype v false))
       | none => (.ok (.object σ.objs.size), stepped σ it
-          { kind := .generator .arrayIterator .completed, proto := some proto }
+          { kind := .generator b .completed, proto := some proto }
           (iterResult σ.intrinsics.objectPrototype .undefined true)) := by
   have hl := lt_of_obj? hit
-  have h1 : ({ σ with objs := σ.objs.setIfInBounds it (executingIterator proto) } : State).obj? it =
-      some (executingIterator proto) := by
+  have h1 : ({ σ with objs := σ.objs.setIfInBounds it { kind := .generator b .executing, proto := some proto } } :
+      State).obj? it = some { kind := .generator b .executing, proto := some proto } := by
     simp [State.obj?, hl]
-  simp only [Builtins.Iterator.generatorResume, run_bind, run_getObj hit, arrayIterator,
+  simp only [Builtins.Iterator.generatorResume, run_bind, run_getObj hit,
     setGeneratorState, modifyObj, setObj, run_modify, ↓reduceIte, run_tryCatch]
-  simp only [executingIterator] at hres h1
   simp only [Array.set!_eq_setIfInBounds, hres]
   rcases res with _ | ⟨v, next⟩ <;>
     simp [run_bind, run_createIteratorResultObject, stepped, run_getObj h1,

@@ -67,7 +67,7 @@ theorem setBinding_out {x : String} {vt : VarTy} {v : Value} {tnew : Ty} (ht : T
     have hs' := ht.store.write hr hbr hw hm (hv.of_subtype (sub_subst σ _ _ hsub)) hvv
     have ha := Assigns.write (W := W) (b' := { b with value := some v }) hb.1 hr hbr
     refine ⟨W, ⟨WorldExtends.refl W, hs', hp, ha, fun _ _ h h' => (by rw [h] at h'; cases h'),
-      fun _ _ h h' => (by rw [h] at h'; cases h')⟩, ?_⟩
+      fun _ _ h h' => (by rw [h] at h'; cases h'), id⟩, ?_⟩
     have hf := ht.flow.frame ht.store (WorldExtends.refl W) hs' hp ha
       (fun _ _ h h' => by rw [h] at h'; cases h')
     refine hf.retype (fun i a hi => ?_) (fun y t' hy => ?_) ?_
@@ -108,11 +108,6 @@ theorem putRef_binding {k : Nat} {x : String} {v : Value} :
     putRef (k + 1) env (.binding x) v = setBinding env x v := by
   simp only [putRef]
 
-/-- A value that `evalNamed` evaluates as an expression. -/
-def _root_.JS.Expr.unnamed : Expr → Bool
-  | .function (.mk none _ _ _ _) | .class none _ => false
-  | _ => true
-
 theorem evalNamed_unnamed {k : Nat} {e : Expr} {name : JSString} (h : e.unnamed = true) :
     evalNamed (k + 1) env e name = evalExpr k env e := by
   unfold evalNamed
@@ -141,21 +136,20 @@ theorem setBinding_then {x : String} {vt : VarTy} {v : Value} {tnew : Ty} {res :
     (fun W' _ s' hst hf => Out.pure hst.ok (hR W' s' hst hf))
   exact h.mono (by simp) (by simp [assignsTo]) (fun _ h => h) (fun _ _ _ _ h => h)
 
-theorem safe_assign_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P k) {x : String} {vt : VarTy}
+theorem safe_assign_var {k : Nat} {P : Expr → Prop} (ih : NamedSafe P k) {x : String} {vt : VarTy}
     {v : Expr} {sv : Ty} {t f : Fl} (hx : Γ.lookup x = some vt) (hmut : vt.mutable = true)
-    (hPv : P v) (hun : v.unnamed = true) (hdv : HasType Γ (some Φ) v sv t f)
+    (hPv : P v) (hdv : HasType Γ (some Φ) v sv t f)
     (hsub : sub sv vt.ty = true) (hc : Γ.Covers (Expr.assign none (.ident x) v).summary)
     (ht : Typed W s env Γ σ Φ) :
     Out W s env (Expr.assign none (.ident x) v).summary []
       (ExprR env Γ σ sv (Fl.placeAfter (Fl.val t f) sv (.var x)) (Fl.placeAfter (Fl.val t f) sv (.var x)))
       (run (evalExpr (k + 2) env (.assign none (.ident x) v)) s) := by
-  simp only [evalExpr, Expr.isPattern, Bool.false_eq_true, ↓reduceIte, evalRef_ident,
-    evalNamed_unnamed hun]
+  simp only [evalExpr, Expr.isPattern, Bool.false_eq_true, ↓reduceIte, evalRef_ident]
   simp only [Expr.summary, Expr.targetSummary] at hc ⊢
   rw [Logic.run_bind, run_pure]
   dsimp only
   simp only [putRef_binding]
-  refine Out.bind_into (sm₂ := assignsTo x) ht.store ht.env (ih hPv hdv hc.right ht)
+  refine Out.bind_into (sm₂ := assignsTo x) ht.store ht.env (ih (JSString.ofString x) hPv hdv hc.right ht)
     (fun W₁ val s₁ hst ⟨hvv, hty, hf⟩ => ?_)
     (fun y hy => by
       simp only [assignsTo, Summary.append_assigned, List.mem_append, List.mem_singleton] at hy ⊢
@@ -167,7 +161,7 @@ theorem safe_assign_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P k) {x : S
   rw [heq]
   split <;> exact hf'
 
-theorem safe_update_var {k : Nat} (hnat : NatSucc) {x : String} {vt : VarTy} {r n : Ty}
+theorem safe_update_var {k : Nat} {x : String} {vt : VarTy} {r n : Ty}
     {incr pre : Bool} (hx : Γ.lookup x = some vt) (hmut : vt.mutable = true)
     (hτ : Φ.typeOf Γ x = some r) (hr : sub r .number = true)
     (hn : n = (if incr && sub r .nat then Ty.nat else .number)) (hsub : sub n vt.ty = true)
@@ -184,7 +178,8 @@ theorem safe_update_var {k : Nat} (hnat : NatSucc) {x : String} {vt : VarTy} {r 
   cases hval : b.value with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
-    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _) env _ []⟩
+    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
+      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval
     obtain ⟨m, rfl⟩ := hu.number_of_sub hr
@@ -207,7 +202,7 @@ theorem safe_update_var {k : Nat} (hnat : NatSucc) {x : String} {vt : VarTy} {r 
         · simp only [hnr, Bool.true_and, ↓reduceIte, Ty.subst_nat]
           obtain ⟨m', he, hm'⟩ := hu.nat_of_sub hnr
           rw [← Value.number.inj he] at hm'
-          exact ⟨_, rfl, hnat m _ hm' (Number.equal_self (Number.isNaN_ofNat 1))⟩
+          exact ⟨_, rfl, Number.isNatValued_add_one hm' (Number.equal_self (Number.isNaN_ofNat 1))⟩
         · simp only [hnr, Bool.true_and, Bool.false_eq_true, ↓reduceIte, Ty.subst_number]
           exact ⟨_, rfl⟩
     refine (setBinding_then ht hx hmut hnew hsub trivial fun W' s' hst' hf' => ?_).mono
@@ -222,7 +217,7 @@ theorem safe_update_var {k : Nat} (hnat : NatSucc) {x : String} {vt : VarTy} {r 
     · simp only [↓reduceIte]
       exact ValueHasType.mono hst'.ext _ hnew
 
-theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)) (hnat : NatSucc)
+theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1))
     {op : BinaryOp} {x : String} {vt : VarTy} {r : Ty} {v : Expr} {sv τ : Ty} {t f : Fl}
     (hx : Γ.lookup x = some vt) (hmut : vt.mutable = true) (hτ : Φ.typeOf Γ x = some r)
     (hPv : P v) (hdv : HasType Γ (some Φ) v sv t f) (hop : binopTy op r sv = some τ)
@@ -240,7 +235,8 @@ theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)
   cases hval : b.value with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
-    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _) env _ []⟩
+    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _)
+      (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval
     rw [Logic.run_bind, Logic.run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hval]
@@ -254,7 +250,7 @@ theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)
         rcases hy with hy | hy <;> simp [hy])
       (fun h => by simp [assignsTo] at h ⊢; exact h)
     obtain ⟨Φ₁, heq, hf₁⟩ := (hf.val hst.ok).some_of
-    obtain ⟨res, hr, hres, hresv⟩ := run_binaryOp (call := callFunction (k + 1)) (st := s₁) hnat hop
+    obtain ⟨res, hr, hres, hresv⟩ := run_binaryOp (call := callFunction (k + 1)) (st := s₁) hop
       (ValueHasType.mono hst.ext _ hu) hty
     rw [Logic.run_bind, hr]
     dsimp only

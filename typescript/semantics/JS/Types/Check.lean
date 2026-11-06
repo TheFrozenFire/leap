@@ -143,6 +143,10 @@ def storageError (present : List (String × Ty)) (fs : List Field) : String :=
   | _, _, _, some (n, _) => s!"optional property '{n}' would be found on Object.prototype when absent"
   | _, _, _, _ => "duplicate property names"
 
+/-- The error for type arguments a binder inside the function type would capture. -/
+def captureError : String :=
+  "a type argument mentions a type parameter that the function type binds in its parameters or result"
+
 def shadowError (Γ : Ctx) (names : List String) : String :=
   match names.find? (fun x => (Γ.lookup x).isSome) with
   | some x => s!"the declaration of '{x}' shadows a binding in scope; typed code does not shadow bindings"
@@ -401,12 +405,13 @@ def synthCall (Γ : Ctx) (Φ : Flow) : (callee : Expr) → (args : List ArrayEle
       let targs ← typeArgsAt p
       let ⟨hl⟩ ← need (targs.length = tps.length) p s!"expected {tps.length} type arguments"
       let ⟨hw⟩ ← need (targs.all Γ.wf = true) p "type arguments mention type parameters not in scope"
+      let ⟨hav⟩ ← need (Ty.argsAvoid recv ps rest res targs = true) p captureError
       let σ := tps.zip targs
       let ⟨hr⟩ ← need (sub s (recv.subst σ) = true) (p ++ [0, 0])
         s!"the receiver: {explain s (recv.subst σ)}"
       let ⟨Φa, ha⟩ ← checkArgs Γ (Fl.val ot of) args (ps.map (·.subst σ)) (rest.map (·.subst σ)) (p ++ [1]) 0 p
       let ⟨hc⟩ ← need (Fl.callable Φa = true) p (callableError Φa)
-      pure (ok (.callMethod ho hm hl hw hr ha hc))
+      pure (ok (.callMethod ho hm hl hw hav hr ha hc))
     | _ => fail p s!"type '{s}' has no method '{m}'"
   | callee, args, p => do
     if hp : isPropRef callee = false then
@@ -416,12 +421,13 @@ def synthCall (Γ : Ctx) (Φ : Flow) : (callee : Expr) → (args : List ArrayEle
         let targs ← typeArgsAt p
         let ⟨hl⟩ ← need (targs.length = tps.length) p s!"expected {tps.length} type arguments"
         let ⟨hw⟩ ← need (targs.all Γ.wf = true) p "type arguments mention type parameters not in scope"
+        let ⟨hav⟩ ← need (Ty.argsAvoid recv ps rest res targs = true) p captureError
         let σ := tps.zip targs
         let ⟨hr⟩ ← need (sub .undefined (recv.subst σ) = true) p
           s!"a function with receiver type '{recv.subst σ}' called without a receiver"
         let ⟨Φa, ha⟩ ← checkArgs Γ (Fl.val ct cf) args (ps.map (·.subst σ)) (rest.map (·.subst σ)) (p ++ [1]) 0 p
         let ⟨hc⟩ ← need (Fl.callable Φa = true) p (callableError Φa)
-        pure (ok (.call hp hf hl hw hr ha hc))
+        pure (ok (.call hp hf hl hw hav hr ha hc))
       | τf, _ => fail (p ++ [0]) s!"type '{τf}' is not a function type"
     else fail p "calling a computed property is unsupported in typed code"
 termination_by callee args => 8 * (sizeOf callee + sizeOf args) + 3
@@ -759,10 +765,14 @@ def checkFunction (Γ : Ctx) (f : Function) (F : Ty) (p : Path) : CheckM (PLift 
     let ⟨hw⟩ ← need (pdecls.all (Γ'.wf ·.2.ty) = true) p "a parameter type mentions type parameters not in scope"
     let ⟨Φp, hp⟩ ← bindParams Γ' (some (entryFlow (pdecls.map (·.1)))) params ps (p ++ [1]) 0
     let ⟨Φr, hrest⟩ ← bindRest Γ' Φp restPat rest (p ++ [2])
-    let ⟨⟨Φend, _⟩, hb⟩ ← checkScope Γ' Φr body (p ++ [3])
+    let ⟨⟨Φend, J⟩, hb⟩ ← checkScope Γ' Φr body (p ++ [3])
+    let ⟨hJ⟩ ← need (J = []) p "a break or continue leaves the function"
+    have hb : HasScope Γ' Φr body Φend [] := hJ ▸ hb
     let ⟨he⟩ ← need (Φend.isSome → sub .undefined res = true) p
       s!"the end of the function body is reachable, and the result type '{res}' does not accept undefined"
-    pure ⟨.mk hl hr hk htps hn hm hf hw rfl hp hrest hb he⟩
+    let ⟨ha⟩ ← need ((Function.mk name params restPat body kind).summary.closure.innerAssigned.all
+      (fun y => (Γ.lookup y).all (·.mutable)) = true) p "the function assigns a constant"
+    pure ⟨.mk hl hr hk htps hn hm hf hw rfl hp hrest hb he ha⟩
   | _, F => fail p s!"a function annotated with '{F}'"
 termination_by 8 * sizeOf f + 7
 decreasing_by all_goals check_decreasing

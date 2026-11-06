@@ -7,10 +7,12 @@ pub mod kinds;
 pub mod notation;
 pub mod resolve;
 pub mod structinst;
+pub mod tactic;
 
+use crate::core::Core;
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
-use crate::meta::{Ctx, Ex, MKind, Meta, R, Transparency as T, err};
+use crate::meta::{Ctx, Ex, MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use kinds::Kinds;
@@ -44,6 +46,8 @@ pub enum SynthKind {
     TypeClass,
     Coe { e: Expr, expected: Expr },
     Postponed { stx: Syntax, lctx: Ctx },
+    /// A `by` block: its tactic sequence and the local context it was written in.
+    Tactic { stx: Syntax, lctx: Ctx },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -60,8 +64,8 @@ enum ImplicitLambda {
     Postpone,
 }
 
-pub struct Elab {
-    pub m: Meta,
+pub struct Elab<C: Core> {
+    pub m: C,
     pub k: Kinds,
     pub scope: Scope,
     pub pending: Vec<u32>,
@@ -73,6 +77,8 @@ pub struct Elab {
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
     pub may_postpone: bool,
+    /// Whether the synthesis step runs tactic blocks.
+    run_tactics: bool,
     pub module: Name,
     /// Errors raised while resuming postponed problems with `postponeOnError` off.
     pub errors: Vec<String>,
@@ -85,9 +91,9 @@ pub struct Elab {
 }
 
 
-impl Elab {
-    pub fn new(mut m: Meta) -> Elab {
-        let k = Kinds::new(&mut m.st.names);
+impl<C: Core> Elab<C> {
+    pub fn new(mut m: C) -> Self {
+        let k = Kinds::new(&mut m.st().names);
         Elab {
             m,
             k,
@@ -98,6 +104,7 @@ impl Elab {
             extra_level_names: Vec::new(),
             next_param_idx: 1,
             may_postpone: true,
+            run_tactics: false,
             module: Name::ANON,
             errors: Vec::new(),
             trace: std::env::var_os("LEAP_TRACE").is_some(),
@@ -134,7 +141,7 @@ impl Elab {
         crate::pp::pp(&self.m, e, 8)
     }
     pub fn text(&self, s: &Syntax) -> String {
-        s.text(&self.m.st.names)
+        s.text(&self.m.st_ref().names)
     }
 
     // Synthetic metavariables.
@@ -154,7 +161,7 @@ impl Elab {
         Ok(mv)
     }
     pub fn mvar_id(&self, e: Expr) -> u32 {
-        match self.m.st.get(e) {
+        match self.m.st_ref().get(e) {
             E::MVar(i) => i,
             _ => panic!("not a metavariable"),
         }
@@ -175,16 +182,16 @@ impl Elab {
 
     /// `synthesizeInstMVarCore`: true if solved, false to retry later.
     pub fn synth_inst_core(&mut self, id: u32) -> R<bool> {
-        let ty = self.m.mvars[id as usize].ty;
+        let ty = self.m.mdecl(id).ty;
         let ty = self.m.instantiate_mvars(ty);
-        let lctx = self.m.mvars[id as usize].lctx;
-        let saved = self.m.lctx;
-        self.m.lctx = lctx;
+        let lctx = self.m.mdecl(id).lctx;
+        let saved = self.m.lctx();
+        self.m.set_lctx(lctx);
         let r = self.m.synth_instance(ty);
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         match r {
             Ok(Some(v)) => {
-                let mv = self.m.st.mvar(id);
+                let mv = self.m.st().mvar(id);
                 if self.m.is_assigned(id) {
                     let old = self.m.instantiate_mvars(mv);
                     if !self.m.is_def_eq(old, v)? {
@@ -200,7 +207,7 @@ impl Elab {
             }
             Err(Ex::Stuck) => Ok(false),
             Ok(None) => {
-                if self.m.st.ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
+                if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
                     // Lean reports failure here; a later assignment cannot help
                     // when the search failed outright, but keep it pending.
                     return err(format!("failed to synthesize {}", self.show(ty)));
@@ -219,18 +226,18 @@ impl Elab {
             if !seen.insert(e) {
                 continue;
             }
-            match self.m.st.get(e) {
+            match self.m.st().get(e) {
                 E::Pi(_, _, d, b) | E::Lam(_, _, d, b) => stack.extend([d, b]),
                 E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
                 E::App(f, a) => stack.extend([f, a]),
                 E::Proj(_, _, b) => stack.push(b),
-                E::FVar(x) => stack.extend(self.m.fvars[x as usize].val),
+                E::FVar(x) => stack.extend(self.m.fdecl(x).val),
                 E::MVar(m) => {
                     let i = self.m.instantiate_mvars(e);
                     if i != e {
                         stack.push(i);
-                    } else if let Some(d) = self.m.dassign.get(&m) {
-                        stack.push(self.m.st.mvar(d.pending));
+                    } else if let Some(p) = self.m.delayed(m).map(|d| d.pending) {
+                        stack.push(self.m.st().mvar(p));
                     } else {
                         return true;
                     }
@@ -286,9 +293,9 @@ impl Elab {
         match k {
             SynthKind::TypeClass => self.synth_inst_core(id),
             SynthKind::Coe { e, expected } => {
-                let lctx = self.m.mvars[id as usize].lctx;
-                let saved = self.m.lctx;
-                self.m.lctx = lctx;
+                let lctx = self.m.mdecl(id).lctx;
+                let saved = self.m.lctx();
+                self.m.set_lctx(lctx);
                 let r = (|| {
                     let et = self.m.infer(e)?;
                     if self.m.with_transparency(T::Default, |m| m.is_def_eq(et, expected))? {
@@ -299,17 +306,27 @@ impl Elab {
                         None => Ok(false),
                     }
                 })();
-                self.m.lctx = saved;
+                self.m.set_lctx(saved);
                 match r {
                     Err(Ex::Stuck) => Ok(false),
                     r => r,
                 }
             }
+            SynthKind::Tactic { stx, lctx } => {
+                if !self.run_tactics {
+                    return Ok(false);
+                }
+                let saved = self.m.lctx();
+                self.m.set_lctx(lctx);
+                let r = self.run_tactic(id, &stx);
+                self.m.set_lctx(saved);
+                r.map(|()| true)
+            }
             SynthKind::Postponed { stx, lctx } => {
-                let saved_lctx = self.m.lctx;
+                let saved_lctx = self.m.lctx();
                 let s = self.save_elab();
-                self.m.lctx = lctx;
-                let expected = self.m.mvars[id as usize].ty;
+                self.m.set_lctx(lctx);
+                let expected = self.m.mdecl(id).ty;
                 let expected = self.m.instantiate_mvars(expected);
                 let r = (|| {
                     let v = self.elab_term(&stx, Some(expected), false, true)?;
@@ -317,7 +334,7 @@ impl Elab {
                     let v = self.m.instantiate_mvars(v);
                     Ok(self.assign_checked(id, v))
                 })();
-                self.m.lctx = saved_lctx;
+                self.m.set_lctx(saved_lctx);
                 match r {
                     Ok(b) => Ok(b),
                     Err(Ex::Postpone) => {
@@ -340,7 +357,7 @@ impl Elab {
     fn synthesize_using_default(&mut self) -> R<bool> {
         let pending = self.pending.clone();
         // Default instance priorities, highest first.
-        let mut prios: Vec<u32> = self.m.info.default_instances.values().flatten().map(|&(_, p)| p).collect();
+        let mut prios: Vec<u32> = self.m.info().default_instances.values().flatten().map(|&(_, p)| p).collect();
         prios.sort_unstable();
         prios.dedup();
         prios.reverse();
@@ -358,14 +375,14 @@ impl Elab {
     }
 
     fn try_default_instance(&mut self, id: u32, prio: u32) -> R<bool> {
-        let ty = self.m.mvars[id as usize].ty;
+        let ty = self.m.mdecl(id).ty;
         let ty = self.m.instantiate_mvars(ty);
-        let lctx = self.m.mvars[id as usize].lctx;
-        let saved = self.m.lctx;
-        self.m.lctx = lctx;
+        let lctx = self.m.mdecl(id).lctx;
+        let saved = self.m.lctx();
+        self.m.set_lctx(lctx);
         let r = (|| {
             let Some(c) = self.m.is_class(ty) else { return Ok(false) };
-            let Some(defs) = self.m.info.default_instances.get(&c).cloned() else { return Ok(false) };
+            let Some(defs) = self.m.info().default_instances.get(&c).cloned() else { return Ok(false) };
             // Newest first, as the extension keeps them.
             for (inst, p) in defs.into_iter().rev() {
                 if p != prio || self.m.is_hidden(inst) {
@@ -375,25 +392,25 @@ impl Elab {
                 let Some(ci) = self.m.find(inst) else { continue };
                 let n = ci.lparams.len();
                 let us: Vec<Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
-                let mut cand = self.m.st.cnst(inst, &us);
+                let mut cand = self.m.st().cnst(inst, &us);
                 let mut ct = self.m.infer(cand)?;
                 let mut inst_mvars = Vec::new();
                 loop {
                     ct = self.m.whnf(ct);
-                    let E::Pi(_, bi, d, b) = self.m.st.get(ct) else { break };
+                    let E::Pi(_, bi, d, b) = self.m.st().get(ct) else { break };
                     let kind = if bi == BI::Inst { MKind::Synthetic } else { MKind::Natural };
                     let mv = self.m.new_mvar(d, kind);
                     if bi == BI::Inst {
                         inst_mvars.push(self.mvar_id(mv));
                     }
-                    cand = self.m.st.app(cand, mv);
-                    ct = self.m.st.instantiate1(b, mv);
+                    cand = self.m.st().app(cand, mv);
+                    ct = self.m.st().instantiate1(b, mv);
                 }
-                let mv = self.m.st.mvar(id);
-                let old = self.m.cfg.assign_synthetic_opaque;
-                self.m.cfg.assign_synthetic_opaque = true;
+                let mv = self.m.st().mvar(id);
+                let old = self.m.cfg_mut().assign_synthetic_opaque;
+                self.m.cfg_mut().assign_synthetic_opaque = true;
                 let ok = self.m.is_def_eq(mv, cand).unwrap_or(false);
-                self.m.cfg.assign_synthetic_opaque = old;
+                self.m.cfg_mut().assign_synthetic_opaque = old;
                 if ok {
                     let mut all = true;
                     for im in inst_mvars {
@@ -404,7 +421,7 @@ impl Elab {
                     }
                     if all {
                         if self.trace {
-                            eprintln!("default instance {} for {}", self.m.st.names.display(inst), self.show(ty));
+                            eprintln!("default instance {} for {}", self.m.st().names.display(inst), self.show(ty));
                         }
                         self.synth.remove(&id);
                         self.pending.retain(|&x| x != id);
@@ -415,15 +432,22 @@ impl Elab {
             }
             Ok(false)
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
     /// `withSynthesize`: run `f`, then synthesize the metavariables it registered, without
     /// postponing.
     pub fn with_synthesize<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesize_as(Postpone::No, f)
+    }
+    /// `withSynthesize (postpone := .yes)`: synthesize what can be, leave the rest pending.
+    pub fn with_synthesize_partial<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesize_as(Postpone::Yes, f)
+    }
+    fn with_synthesize_as<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let saved = std::mem::take(&mut self.pending);
-        let r = f(self).and_then(|x| self.synthesize(Postpone::No).map(|()| x));
+        let r = f(self).and_then(|x| self.synthesize(postpone).map(|()| x));
         let new = std::mem::replace(&mut self.pending, saved);
         self.pending.extend(new);
         r
@@ -455,17 +479,24 @@ impl Elab {
             if r? {
                 continue;
             }
+            // Tactic blocks run last.
+            self.run_tactics = true;
+            let r = self.synthesize_step(false);
+            self.run_tactics = false;
+            if r? {
+                continue;
+            }
             if postpone == Postpone::No {
                 if self.trace {
                     for &p in &self.pending.clone() {
-                        let ty = self.m.mvars[p as usize].ty;
+                        let ty = self.m.mdecl(p).ty;
                         let ty = self.m.instantiate_mvars(ty);
                         let a = self.m.is_assigned(p);
                         eprintln!("stuck pending ?m{} assigned={} : {}", p, a, self.show(ty));
                     }
                 }
                 let id = self.pending[0];
-                let ty = self.m.mvars[id as usize].ty;
+                let ty = self.m.mdecl(id).ty;
                 let ty = self.m.instantiate_mvars(ty);
                 return err(format!("typeclass instance problem is stuck: {}", self.show(ty)));
             }
@@ -493,7 +524,7 @@ impl Elab {
     pub fn try_postpone_if_mvar(&mut self, e: Expr) -> R<()> {
         if self.may_postpone {
             let e = self.m.instantiate_mvars(e);
-            if matches!(self.m.st.get(self.m.st.app_fn(e)), E::MVar(_)) {
+            if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(e)), E::MVar(_)) {
                 return Err(Ex::Postpone);
             }
         }
@@ -523,7 +554,7 @@ impl Elab {
     }
     pub fn elab_type(&mut self, stx: &Syntax) -> R<Expr> {
         let u = self.m.new_lmvar();
-        let s = self.m.st.sort(u);
+        let s = self.m.st().sort(u);
         let e = self.elab_term(stx, Some(s), true, true)?;
         self.ensure_type(e)
     }
@@ -531,11 +562,11 @@ impl Elab {
     pub fn ensure_type(&mut self, e: Expr) -> R<Expr> {
         let t = self.m.infer(e)?;
         let t = self.m.whnf(t);
-        match self.m.st.get(t) {
+        match self.m.st().get(t) {
             E::Sort(_) => Ok(e),
             E::MVar(_) => {
                 let u = self.m.new_lmvar();
-                let s = self.m.st.sort(u);
+                let s = self.m.st().sort(u);
                 if self.m.is_def_eq(t, s)? {
                     return Ok(e);
                 }
@@ -603,7 +634,7 @@ impl Elab {
         };
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Postponed { stx: stx.clone(), lctx: self.m.lctx });
+        self.register(id, SynthKind::Postponed { stx: stx.clone(), lctx: self.m.lctx() });
         Ok(mv)
     }
 
@@ -637,7 +668,7 @@ impl Elab {
         }
         let et = self.m.instantiate_mvars(expected);
         let et = self.m.whnf_forall(et);
-        let E::Pi(_, bi, _, _) = self.m.st.get(et) else { return Ok(ImplicitLambda::No) };
+        let E::Pi(_, bi, _, _) = self.m.st().get(et) else { return Ok(ImplicitLambda::No) };
         if bi != BI::Implicit && bi != BI::Inst {
             return Ok(ImplicitLambda::No);
         }
@@ -648,22 +679,22 @@ impl Elab {
             let t = self.m.infer(x)?;
             let t = self.m.instantiate_mvars(t);
             let t = self.m.whnf_r(t);
-            if matches!(self.m.st.get(self.m.st.app_fn(t)), E::MVar(_)) {
+            if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(t)), E::MVar(_)) {
                 return Ok(ImplicitLambda::Postpone);
             }
         }
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = (|| {
             let mut t = et;
             let mut xs = Vec::new();
             loop {
-                let E::Pi(x, bi, d, b) = self.m.st.get(t) else { break };
+                let E::Pi(x, bi, d, b) = self.m.st().get(t) else { break };
                 if bi == BI::Default {
                     break;
                 }
                 let h = self.m.push_local(x, d, None, bi, false);
                 xs.push(h);
-                let b = self.m.st.instantiate1(b, h);
+                let b = self.m.st().instantiate1(b, h);
                 t = self.m.whnf_forall(b);
             }
             let body = self.elab_term(stx, Some(t), true, true)?;
@@ -672,7 +703,7 @@ impl Elab {
             self.synthesize(Postpone::Yes)?;
             self.m.mk_lambda(&xs, body)
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r.map(ImplicitLambda::Done)
     }
 
@@ -715,7 +746,7 @@ impl Elab {
     /// `coerce?`: `Ok(None)` if no coercion exists, `Err(Stuck)` if it cannot be decided yet.
     pub fn coerce(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
         let ex = self.m.whnf_r(expected);
-        if matches!(self.m.st.get(ex), E::Pi(..))
+        if matches!(self.m.st().get(ex), E::Pi(..))
             && let Some(f) = self.coerce_to_function(e)?
         {
             let ft = self.m.infer(f)?;
@@ -730,14 +761,14 @@ impl Elab {
         let et = self.m.infer(e)?;
         let u = self.m.get_level(et)?;
         let v = self.m.get_level(expected)?;
-        let coe_t = self.m.k.coe_t;
-        let c = self.m.st.cnst(coe_t, &[u, v]);
-        let ty = self.m.st.apps(c, &[et, e, expected]);
+        let coe_t = self.m.k().coe_t;
+        let c = self.m.st().cnst(coe_t, &[u, v]);
+        let ty = self.m.st().apps(c, &[et, e, expected]);
         match self.m.synth_instance(ty)? {
             Some(inst) => {
                 let f = self.n("CoeT.coe");
-                let f = self.m.st.cnst(f, &[u, v]);
-                let r = self.m.st.apps(f, &[et, e, expected, inst]);
+                let f = self.m.st().cnst(f, &[u, v]);
+                let r = self.m.st().apps(f, &[et, e, expected, inst]);
                 let r = self.expand_coe(r);
                 let rt = self.m.infer(r)?;
                 if !self.m.is_def_eq(rt, expected)? {
@@ -747,7 +778,7 @@ impl Elab {
             }
             None => {
                 let ty = self.m.instantiate_mvars(ty);
-                if self.m.st.ex.has_any_mvar(ty) {
+                if self.m.st().ex.has_any_mvar(ty) {
                     // Lean's `trySynthInstance` reports stuck problems as undefined;
                     // with metavariables a later attempt may succeed.
                     return Err(Ex::Stuck);
@@ -761,20 +792,20 @@ impl Elab {
         let a = self.m.infer(e)?;
         let u = self.m.get_level(a)?;
         let v = self.m.new_lmvar();
-        let sv = self.m.st.sort(v);
-        let arrow = self.m.st.pi(Name::ANON, BI::Default, a, sv);
+        let sv = self.m.st().sort(v);
+        let arrow = self.m.st().pi(Name::ANON, BI::Default, a, sv);
         let g = self.m.new_mvar(arrow, MKind::Natural);
-        let cf = self.m.k.coe_fun;
-        let c = self.m.st.cnst(cf, &[u, v]);
-        let ty = self.m.st.apps(c, &[a, g]);
+        let cf = self.m.k().coe_fun;
+        let c = self.m.st().cnst(cf, &[u, v]);
+        let ty = self.m.st().apps(c, &[a, g]);
         let inst = match self.m.synth_instance(ty) {
             Ok(Some(i)) => i,
             Ok(None) | Err(Ex::Stuck) => return Ok(None),
             Err(x) => return Err(x),
         };
         let f = self.n("CoeFun.coe");
-        let f = self.m.st.cnst(f, &[u, v]);
-        let r = self.m.st.apps(f, &[a, g, inst, e]);
+        let f = self.m.st().cnst(f, &[u, v]);
+        let r = self.m.st().apps(f, &[a, g, inst, e]);
         let r = self.expand_coe(r);
         Ok(Some(r))
     }
@@ -783,19 +814,19 @@ impl Elab {
         let a = self.m.infer(e)?;
         let u = self.m.get_level(a)?;
         let v = self.m.new_lmvar();
-        let sv = self.m.st.sort(v);
+        let sv = self.m.st().sort(v);
         let b = self.m.new_mvar(sv, MKind::Natural);
-        let cs = self.m.k.coe_sort;
-        let c = self.m.st.cnst(cs, &[u, v]);
-        let ty = self.m.st.apps(c, &[a, b]);
+        let cs = self.m.k().coe_sort;
+        let c = self.m.st().cnst(cs, &[u, v]);
+        let ty = self.m.st().apps(c, &[a, b]);
         let inst = match self.m.synth_instance(ty) {
             Ok(Some(i)) => i,
             Ok(None) | Err(Ex::Stuck) => return Ok(None),
             Err(x) => return Err(x),
         };
         let f = self.n("CoeSort.coe");
-        let f = self.m.st.cnst(f, &[u, v]);
-        let r = self.m.st.apps(f, &[a, b, inst, e]);
+        let f = self.m.st().cnst(f, &[u, v]);
+        let r = self.m.st().apps(f, &[a, b, inst, e]);
         Ok(Some(self.expand_coe(r)))
     }
 
@@ -812,11 +843,11 @@ impl Elab {
         let kk = &self.k;
         if k == kk.level_num {
             let v: u64 = stx.arg(0).atom_val().unwrap_or("0").parse().unwrap_or(0);
-            return Ok(self.m.st.lv.of_nat(v));
+            return Ok(self.m.st().lv.of_nat(v));
         }
         if k == kk.num {
             let v: u64 = stx.arg(0).atom_val().unwrap_or("0").parse().unwrap_or(0);
-            return Ok(self.m.st.lv.of_nat(v));
+            return Ok(self.m.st().lv.of_nat(v));
         }
         if k == kk.level_hole {
             return Ok(self.m.new_lmvar());
@@ -828,7 +859,7 @@ impl Elab {
             let l = self.elab_level(&stx.arg(0))?;
             let n = stx.arg(2);
             let v: u64 = n.arg(0).atom_val().or(n.atom_val()).unwrap_or("0").parse().unwrap_or(0);
-            return Ok(self.m.st.lv.add_offset(l, v));
+            return Ok(self.m.st().lv.add_offset(l, v));
         }
         if k == kk.level_max || k == kk.level_imax {
             let args = stx.arg(1);
@@ -838,20 +869,20 @@ impl Elab {
             }
             let mut r = *ls.last().ok_or(Ex::Error("max".into()))?;
             for &l in ls.iter().rev().skip(1) {
-                r = if k == self.k.level_max { self.m.st.lv.max(l, r) } else { self.m.st.lv.imax(l, r) };
+                r = if k == self.k.level_max { self.m.st().lv.max(l, r) } else { self.m.st().lv.imax(l, r) };
             }
             return Ok(r);
         }
         if let Some(n) = stx.ident_name() {
             if self.level_names.contains(&n) {
-                return Ok(self.m.st.lv.param(n));
+                return Ok(self.m.st().lv.param(n));
             }
-            return err(format!("unknown universe level {}", self.m.st.names.display(n)));
+            return err(format!("unknown universe level {}", self.m.st().names.display(n)));
         }
         if stx.kind() == self.k.level_ident {
             return self.elab_level(&stx.arg(0));
         }
-        err(format!("unsupported level syntax {}", self.m.st.names.display(k)))
+        err(format!("unsupported level syntax {}", self.m.st().names.display(k)))
     }
 
     /// A fresh universe parameter `prefix_i`, the first unused (Mathlib's
@@ -860,13 +891,13 @@ impl Elab {
     pub fn fresh_level_param_named(&mut self, prefix: &str, at: Option<usize>) -> Level {
         let mut i = 1;
         loop {
-            let n = self.m.st.names.of(&format!("{prefix}_{i}"));
+            let n = self.m.st().names.of(&format!("{prefix}_{i}"));
             if !self.level_names.contains(&n) {
                 match at {
                     Some(k) => self.level_names.insert(k, n),
                     None => self.level_names.push(n),
                 }
-                return self.m.st.lv.param(n);
+                return self.m.st().lv.param(n);
             }
             i += 1;
         }
@@ -879,7 +910,7 @@ impl Elab {
     /// (`levelMVarToParam`); with `record`, they join `level_names`.
     pub fn level_mvar_to_param(&mut self, e: Expr, record: bool) -> Expr {
         let e = self.m.instantiate_mvars(e);
-        if !self.m.st.ex.has_lmvar(e) {
+        if !self.m.st().ex.has_lmvar(e) {
             return e;
         }
         let mut seen: Vec<u32> = Vec::new();
@@ -891,14 +922,14 @@ impl Elab {
             }
             let mut i = 1;
             let n = loop {
-                let n = self.m.st.names.of(&format!("u_{i}"));
+                let n = self.m.st().names.of(&format!("u_{i}"));
                 if !self.level_names.contains(&n) && !taken.contains(&n) {
                     break n;
                 }
                 i += 1;
             };
             taken.push(n);
-            let p = self.m.st.lv.param(n);
+            let p = self.m.st().lv.param(n);
             self.m.lassign_set(lm, p);
         }
         if record {
@@ -909,17 +940,17 @@ impl Elab {
         self.m.instantiate_mvars(e)
     }
     fn collect_level_mvars(&mut self, e: Expr, out: &mut Vec<u32>, seen: &mut rustc_hash::FxHashSet<Expr>) {
-        if !self.m.st.ex.has_lmvar(e) || !seen.insert(e) {
+        if !self.m.st().ex.has_lmvar(e) || !seen.insert(e) {
             return;
         }
         let lv = |me: &mut Self, l: Level, out: &mut Vec<u32>| {
             let l = me.m.instantiate_level(l);
             me.level_mvars_of(l, out);
         };
-        match self.m.st.get(e) {
+        match self.m.st().get(e) {
             E::Sort(l) => lv(self, l, out),
             E::Const(_, us) => {
-                let us: Vec<Level> = self.m.st.lv.list_get(us).to_vec();
+                let us: Vec<Level> = self.m.st().lv.list_get(us).to_vec();
                 for l in us {
                     lv(self, l, out);
                 }
@@ -943,7 +974,7 @@ impl Elab {
     }
     fn level_mvars_of(&self, l: Level, out: &mut Vec<u32>) {
         use crate::level::LNode;
-        match self.m.st.lv.get(l) {
+        match self.m.st_ref().lv.get(l) {
             LNode::MVar(m) => {
                 if !out.contains(&m) {
                     out.push(m)
@@ -959,35 +990,35 @@ impl Elab {
     }
 }
 
-fn expand_coe_go(m: &mut Meta, e: Expr, depth: u32) -> Expr {
+fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32) -> Expr {
     if depth > 64 {
         return e;
     }
-    let f = m.st.app_fn(e);
-    if let E::Const(c, _) = m.st.get(f)
-        && m.info.coe_decls.contains(&c)
+    let f = m.st().app_fn(e);
+    if let E::Const(c, _) = m.st().get(f)
+        && m.info().coe_decls.contains(&c)
         && let Some(e2) = m.unfold_definition(e)
     {
-        let e2 = m.st.head_beta(e2);
+        let e2 = m.st().head_beta(e2);
         return expand_coe_go(m, e2, depth + 1);
     }
-    match m.st.get(e) {
+    match m.st().get(e) {
         E::App(..) => {
-            let (f, args) = m.st.app_args(e);
+            let (f, args) = m.st().app_args(e);
             let f2 = expand_coe_go(m, f, depth + 1);
             let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1)).collect();
-            let r = m.st.apps(f2, &args2);
-            if f2 != f && matches!(m.st.get(f2), E::Lam(..)) { m.st.head_beta(r) } else { r }
+            let r = m.st().apps(f2, &args2);
+            if f2 != f && matches!(m.st().get(f2), E::Lam(..)) { m.st().head_beta(r) } else { r }
         }
         E::Lam(x, bi, t, b) => {
             let t2 = expand_coe_go(m, t, depth + 1);
             let b2 = expand_coe_go(m, b, depth + 1);
-            m.st.lam(x, bi, t2, b2)
+            m.st().lam(x, bi, t2, b2)
         }
         E::Pi(x, bi, t, b) => {
             let t2 = expand_coe_go(m, t, depth + 1);
             let b2 = expand_coe_go(m, b, depth + 1);
-            m.st.pi(x, bi, t2, b2)
+            m.st().pi(x, bi, t2, b2)
         }
         _ => e,
     }

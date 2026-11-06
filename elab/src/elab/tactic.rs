@@ -1,0 +1,764 @@
+//! Tactic blocks (Lean's `Elab/Tactic`): `by` inside terms, the goal list, and the basic tactics.
+//!
+//! A `by` block is a synthetic opaque metavariable whose tactic code runs when the synthesis loop
+//! has nothing else left to do, as in Lean's `synthesizeSyntheticMVars`. Running it is Lean's
+//! `Tactic.run`: the goal list starts as that metavariable, the tactics assign goals and replace
+//! them with new ones, and goals left unsolved are an error.
+use super::{Elab, Postpone, SynthKind};
+use crate::core::Core;
+use crate::expr::{BI, E, Expr};
+use crate::meta::{MKind, R, Transparency as T, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+/// The goals of a tactic block, the main goal first.
+pub type Goals = Vec<u32>;
+
+impl<C: Core> Elab<C> {
+    /// `by tac`: a metavariable of the expected type, solved by the tactic block later.
+    pub fn elab_by(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let Some(et) = expected else {
+            self.try_postpone()?;
+            return err("invalid 'by' tactic, expected type has not been provided");
+        };
+        let mv = self.m.new_mvar(et, MKind::SyntheticOpaque);
+        let id = self.mvar_id(mv);
+        self.register(id, SynthKind::Tactic { stx: stx.arg(1), lctx: self.m.lctx() });
+        Ok(mv)
+    }
+
+    /// Lean's `runTactic`: run `code` on the goal `mvar`; every goal must be solved.
+    pub(super) fn run_tactic(&mut self, mvar: u32, code: &Syntax) -> R<()> {
+        let saved_lctx = self.m.lctx();
+        let saved_pending = std::mem::take(&mut self.pending);
+        let mut goals: Goals = vec![mvar];
+        let r = (|| {
+            self.eval_tactic(code, &mut goals)?;
+            self.synthesize(Postpone::No)
+        })();
+        let new = std::mem::replace(&mut self.pending, saved_pending);
+        self.pending.extend(new);
+        self.m.set_lctx(saved_lctx);
+        r?;
+        self.prune(&mut goals);
+        if !goals.is_empty() {
+            let ty = self.m.mdecl(goals[0]).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            return err(format!("unsolved goals: {}", self.show(ty)));
+        }
+        Ok(())
+    }
+
+    /// Drop solved goals.
+    fn prune(&mut self, goals: &mut Goals) {
+        goals.retain(|&g| !self.m.is_assigned(g));
+    }
+
+    /// The main goal (Lean's `getMainGoal`, which drops solved goals in front).
+    fn main_goal(&mut self, goals: &mut Goals) -> R<u32> {
+        while let Some(&g) = goals.first() {
+            if !self.m.is_assigned(g) {
+                return Ok(g);
+            }
+            goals.remove(0);
+        }
+        err("no goals to be proved")
+    }
+
+    /// The instantiated target of goal `g`, with the local context set to the goal's.
+    fn enter_goal(&mut self, g: u32) -> Expr {
+        let d = self.m.mdecl(g);
+        let (ty, lctx) = (d.ty, d.lctx);
+        self.m.set_lctx(lctx);
+        self.m.instantiate_mvars(ty)
+    }
+
+    /// Lean's `evalTactic` on a tactic or a tactic sequence.
+    pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let k = stx.kind();
+        let kk = &self.k;
+        if k == kk.tactic_seq {
+            return self.eval_tactic(&stx.arg(0), goals);
+        }
+        if k == kk.tactic_seq1 {
+            return self.eval_seq_items(&stx.arg(0), goals);
+        }
+        if k == kk.tactic_seq_bracketed {
+            return self.eval_seq_items(&stx.arg(1), goals);
+        }
+        if k == kk.tactic_exact {
+            return self.tac_exact(&stx.arg(1), goals);
+        }
+        if k == kk.tactic_refine {
+            return self.tac_refine(&stx.arg(1), goals);
+        }
+        if k == kk.tactic_apply {
+            return self.tac_apply(&stx.arg(1), goals);
+        }
+        if k == kk.tactic_intro {
+            return self.tac_intro(&stx.arg(1), goals);
+        }
+        if k == kk.tactic_rfl {
+            return self.tac_rfl(goals);
+        }
+        if k == kk.tactic_constructor {
+            return self.tac_constructor(goals);
+        }
+        if k == kk.tactic_assumption {
+            return self.tac_assumption(goals);
+        }
+        if k == kk.tactic_cdot {
+            return self.tac_focus(&stx.arg(1), goals);
+        }
+        if k == kk.tactic_rw || k == kk.tactic_rewrite {
+            self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals)?;
+            if k == self.k.tactic_rw {
+                // `rw` is `rewrite` followed by `try (with_reducible rfl)`.
+                let s = self.save_elab();
+                let mut gs = goals.clone();
+                let old = self.m.transparency();
+                self.m.set_transparency(T::Reducible);
+                let ok = self.tac_rfl(&mut gs);
+                self.m.set_transparency(old);
+                match ok {
+                    Ok(()) => *goals = gs,
+                    Err(_) => self.restore_elab(&s),
+                }
+            }
+            return Ok(());
+        }
+        if k == kk.tactic_rwa {
+            // `rwa rules at loc` is `rw rules at loc; assumption`.
+            let loc = if stx.nargs() > 2 { stx.arg(2) } else { Syntax::node(self.k.null, vec![]) };
+            let rw = Syntax::node(self.k.tactic_rw, vec![Syntax::atom("rw"), Syntax::node(self.k.null, vec![]), stx.arg(1), loc]);
+            self.eval_tactic(&rw, goals)?;
+            return self.tac_assumption(goals);
+        }
+        if k == kk.tactic_have {
+            // `have d` is `refine_lift have d; ?_`.
+            let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
+            let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
+            let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
+            return self.tac_refine(&t, goals);
+        }
+        err(format!("tactic not supported: {}", self.m.st_ref().names.display(k)))
+    }
+
+    fn hole_stx(&self) -> Syntax {
+        Syntax::node(self.k.hole, vec![Syntax::atom("_")])
+    }
+
+    fn eval_seq_items(&mut self, items: &Syntax, goals: &mut Goals) -> R<()> {
+        for t in items.args() {
+            if t.atom_val().is_some() || t.kind() == self.k.null {
+                continue;
+            }
+            self.eval_tactic(t, goals)?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `Tactic.elabTermEnsuringType` (without postponing): the term, and its type unified
+    /// with the target, synthetic opaque metavariables assignable.
+    fn tac_elab_ensuring(&mut self, stx: &Syntax, target: Option<Expr>) -> R<Expr> {
+        let e = self.with_synthesize(|el| el.elab_term(stx, target, true, true))?;
+        let e = self.m.instantiate_mvars(e);
+        if let Some(t) = target {
+            let et = self.m.infer(e)?;
+            let old = self.m.cfg_mut().assign_synthetic_opaque;
+            self.m.cfg_mut().assign_synthetic_opaque = true;
+            let ok = self.m.is_def_eq(et, t);
+            self.m.cfg_mut().assign_synthetic_opaque = old;
+            if !ok? {
+                return err(format!("type mismatch: {} expected {}", self.show(et), self.show(t)));
+            }
+        }
+        Ok(e)
+    }
+
+    /// The unassigned metavariables of `e` that are not delayed-assigned (`getMVarsNoDelayed`).
+    fn mvars_no_delayed(&mut self, e: Expr) -> Vec<u32> {
+        let ms = self.m.collect_mvars(e);
+        ms.into_iter().filter(|&m| self.m.delayed(m).is_none()).collect()
+    }
+
+    fn tac_exact(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let target = self.enter_goal(g);
+        let mark = self.m.num_mvars() as u32;
+        let r = self.tac_elab_ensuring(stx, Some(target))?;
+        if self.mvars_no_delayed(r).iter().any(|&m| m >= mark) {
+            return err("exact: the term has unassigned metavariables");
+        }
+        self.m.assign(g, r);
+        goals.remove(0);
+        Ok(())
+    }
+
+    /// Lean's `refineCore` without natural holes: new goals are the synthetic holes left.
+    fn tac_refine(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let target = self.enter_goal(g);
+        let mark = self.m.num_mvars() as u32;
+        let val = self.tac_elab_ensuring(stx, Some(target))?;
+        let mut new = Vec::new();
+        for m in self.mvars_no_delayed(val) {
+            if self.m.mdecl(m).kind == MKind::Natural {
+                if m >= mark {
+                    return err("refine: the term has unassigned metavariables");
+                }
+            } else {
+                new.push(m);
+            }
+        }
+        let gm = self.m.st().mvar(g);
+        if val == gm {
+            return err("refine: the term is the goal itself");
+        }
+        self.m.assign(g, val);
+        goals.splice(0..1, new);
+        Ok(())
+    }
+
+    /// The number of arguments `ty` expects (binders after `whnf`), and whether its result has a
+    /// metavariable head (`getExpectedNumArgsAux`).
+    fn expected_num_args(&mut self, ty: Expr) -> (usize, bool) {
+        let saved = self.m.lctx();
+        let (xs, body) = self.m.forall_telescope_reducing(ty);
+        self.m.set_lctx(saved);
+        let h = self.m.st_ref().app_fn(body);
+        let mvar_head = matches!(self.m.st_ref().get(h), E::MVar(_));
+        (xs.len(), mvar_head)
+    }
+
+    /// `forallMetaTelescopeReducing ty n`: natural metavariables for the first `n` binders.
+    fn meta_telescope(&mut self, ty: Expr, n: usize) -> (Vec<Expr>, Vec<BI>, Expr) {
+        let mut t = ty;
+        let mut ms = Vec::new();
+        let mut bis = Vec::new();
+        while ms.len() < n {
+            if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                t = self.m.whnf(t);
+            }
+            let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { break };
+            let mv = self.m.new_mvar(d, MKind::Natural);
+            ms.push(mv);
+            bis.push(bi);
+            t = self.m.st().instantiate1(b, mv);
+        }
+        (ms, bis, t)
+    }
+
+    /// Lean's `MVarId.apply`: the goal is `e` applied to new metavariables, as many as make its
+    /// type unify with the target; the unassigned ones are the new goals, non-dependent first.
+    fn apply_core(&mut self, g: u32, e: Expr) -> R<Goals> {
+        let target = self.enter_goal(g);
+        let ety = self.m.infer(e)?;
+        let (num, mvar_head) = self.expected_num_args(ety);
+        let start = if mvar_head {
+            num
+        } else {
+            let (tnum, _) = self.expected_num_args(target);
+            num.saturating_sub(tnum)
+        };
+        let mut found = None;
+        for i in start..=num {
+            let s = self.m.save();
+            let (ms, bis, t) = self.meta_telescope(ety, i);
+            if self.m.is_def_eq(t, target).unwrap_or(false) {
+                found = Some((ms, bis));
+                break;
+            }
+            self.m.restore(s);
+        }
+        let Some((ms, bis)) = found else {
+            return err(format!("apply: failed to unify {} with {}", self.show(ety), self.show(target)));
+        };
+        // `synthAppInstances`.
+        for (i, &mv) in ms.iter().enumerate() {
+            if bis[i] == BI::Inst {
+                let ty = self.m.infer(mv)?;
+                let Some(v) = self.m.synth_instance(ty)? else {
+                    return err(format!("apply: failed to synthesize {}", self.show(ty)));
+                };
+                if !self.m.is_def_eq(mv, v)? {
+                    return err("apply: synthesized instance is not definitionally equal to the assigned one");
+                }
+            }
+        }
+        let e = self.m.instantiate_mvars(e);
+        let v = self.m.st().apps(e, &ms);
+        self.m.assign(g, v);
+        let ids: Vec<u32> = ms.iter().map(|&m| self.mvar_id(m)).filter(|&m| !self.m.is_assigned(m)).collect();
+        // `reorderGoals .nonDependentFirst`.
+        let mut nondep = Vec::new();
+        let mut dep = Vec::new();
+        for &m in &ids {
+            let occurs = ids.iter().any(|&o| o != m && {
+                let t = self.m.mdecl(o).ty;
+                self.m.collect_mvars(t).contains(&m)
+            });
+            if occurs { dep.push(m) } else { nondep.push(m) }
+        }
+        nondep.extend(dep);
+        for m in self.mvars_no_delayed(e) {
+            if !nondep.contains(&m) {
+                nondep.push(m);
+            }
+        }
+        Ok(nondep)
+    }
+
+    fn tac_apply(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        self.enter_goal(g);
+        // `elabTermForApply`: an identifier as it resolves (`resolveId?`), otherwise the term without
+        // expected type.
+        let resolved = match stx.ident_name() {
+            Some(n) => match self.resolve_name(n, stx.pre(), &[]) {
+                Ok(mut cs) if cs.len() == 1 && cs[0].1.is_empty() => Some(cs.remove(0).0),
+                _ => None,
+            },
+            None => None,
+        };
+        let e = match resolved {
+            Some(e) => e,
+            None => self.with_synthesize(|el| el.elab_term(stx, None, true, false))?,
+        };
+        let e = self.m.instantiate_mvars(e);
+        let new = self.apply_core(g, e)?;
+        self.synthesize(Postpone::No)?;
+        goals.splice(0..1, new);
+        Ok(())
+    }
+
+    /// `intro x y …`: one binder per name (`_` keeps the binder's name).
+    fn tac_intro(&mut self, names: &Syntax, goals: &mut Goals) -> R<()> {
+        let ns: Vec<Option<Name>> = if names.nargs() == 0 { vec![None] } else { names.args().iter().map(|n| n.ident_name()).collect() };
+        for n in ns {
+            let g = self.main_goal(goals)?;
+            let ng = self.intro1(g, n)?;
+            goals[0] = ng;
+        }
+        Ok(())
+    }
+
+    /// Lean's `MVarId.intro`: the goal becomes `fun x => ?g'` (or `let`).
+    fn intro1(&mut self, g: u32, name: Option<Name>) -> R<u32> {
+        let mut t = self.enter_goal(g);
+        if !matches!(self.m.st_ref().get(t), E::Pi(..) | E::Let(..)) {
+            t = self.m.whnf(t);
+        }
+        let (x, body) = match self.m.st_ref().get(t) {
+            E::Pi(n, bi, d, b) => {
+                let x = self.m.push_local(name.unwrap_or(n), d, None, bi, false);
+                (x, self.m.st().instantiate1(b, x))
+            }
+            E::Let(n, ty, v, b, nd) => {
+                let x = self.m.push_local(name.unwrap_or(n), ty, Some(v), BI::Default, nd);
+                (x, self.m.st().instantiate1(b, x))
+            }
+            _ => return err("intro: insufficient number of binders"),
+        };
+        let ng = self.m.new_mvar(body, MKind::SyntheticOpaque);
+        let v = self.m.mk_lambda(&[x], ng)?;
+        self.m.assign(g, v);
+        Ok(self.mvar_id(ng))
+    }
+
+    /// `rfl` for `Eq`, `Iff` and `HEq`: the two sides unify (at the ambient transparency).
+    fn tac_rfl(&mut self, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let t = self.enter_goal(g);
+        let t = self.m.whnf_r(t);
+        let (f, args) = self.m.st_ref().app_args(t);
+        let Some(c) = self.m.st_ref().const_name(f) else { return err("rfl: not a relation") };
+        let us = match self.m.st_ref().get(f) {
+            E::Const(_, us) => us,
+            _ => unreachable!(),
+        };
+        let cname = self.m.st_ref().names.display(c);
+        let (refl, a, b, pre): (&str, Expr, Expr, Vec<Expr>) = match (cname.as_str(), args.len()) {
+            ("Eq", 3) => ("Eq.refl", args[1], args[2], vec![args[0], args[1]]),
+            ("Iff", 2) => ("Iff.refl", args[0], args[1], vec![args[0]]),
+            ("HEq", 4) => ("HEq.refl", args[1], args[3], vec![args[0], args[1]]),
+            _ => return err(format!("rfl: no reflexivity lemma for {cname}")),
+        };
+        if cname == "HEq" && !self.m.is_def_eq(args[0], args[2])? {
+            return err("rfl: the types differ");
+        }
+        if !self.m.is_def_eq(a, b)? {
+            return err("rfl: the two sides are not definitionally equal");
+        }
+        let r = self.m.n(refl);
+        let r = self.m.st().cnst_l(r, us);
+        let v = self.m.st().apps(r, &pre);
+        self.m.assign(g, v);
+        goals.remove(0);
+        Ok(())
+    }
+
+    /// `constructor`: apply the first constructor of the target's inductive type that applies.
+    fn tac_constructor(&mut self, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let t = self.enter_goal(g);
+        let t = self.m.whnf_r(t);
+        let f = self.m.st_ref().app_fn(t);
+        let E::Const(ind, us) = self.m.st_ref().get(f) else { return err("constructor: target is not an inductive type") };
+        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(ind).cloned() else {
+            return err("constructor: target is not an inductive type");
+        };
+        for c in ctors {
+            let s = self.m.save();
+            let e = self.m.st().cnst_l(c, us);
+            if let Ok(new) = self.apply_core(g, e) {
+                goals.splice(0..1, new);
+                return Ok(());
+            }
+            self.m.restore(s);
+        }
+        err("constructor: no constructor applies")
+    }
+
+    fn tac_assumption(&mut self, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let t = self.enter_goal(g);
+        for x in self.m.ctx_fvars(self.m.lctx()).into_iter().rev() {
+            let xt = self.m.fdecl(x).ty;
+            let s = self.m.save();
+            if self.m.is_def_eq(xt, t).unwrap_or(false) {
+                let v = self.m.st().fvar(x);
+                self.m.assign(g, v);
+                goals.remove(0);
+                return Ok(());
+            }
+            self.m.restore(s);
+        }
+        err("assumption: no hypothesis of the target type")
+    }
+
+    /// `· tacs`: run on the main goal alone, which must be solved.
+    fn tac_focus(&mut self, seq: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let mut inner = vec![g];
+        self.eval_tactic(seq, &mut inner)?;
+        self.prune(&mut inner);
+        if !inner.is_empty() {
+            let ty = self.m.mdecl(inner[0]).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            return err(format!("unsolved goals: {}", self.show(ty)));
+        }
+        goals.remove(0);
+        Ok(())
+    }
+
+    /// `rewrite [rules] (at loc)?`: each rule in turn, at each location (Lean's `withRWRulesSeq`
+    /// and `withLocation`).
+    fn tac_rewrite(&mut self, rules: &Syntax, loc: &Syntax, goals: &mut Goals) -> R<()> {
+        let rs: Vec<Syntax> = rules.arg(1).args().iter().filter(|r| r.atom_val().is_none()).cloned().collect();
+        for r in rs {
+            let symm = r.arg(0).nargs() > 0;
+            let term = r.arg(1);
+            // A definition's name rewrites with its equation lemmas, the first that applies.
+            if let Some(eqns) = self.rw_equations(&term) {
+                let mut last = err("rewrite: no equation applies");
+                for eqn in eqns {
+                    let s = self.save_elab();
+                    let mut gs = goals.clone();
+                    last = self.rewrite_at(Rule::Term(eqn), symm, loc, &mut gs);
+                    if last.is_ok() {
+                        *goals = gs;
+                        break;
+                    }
+                    self.restore_elab(&s);
+                }
+                last?;
+                continue;
+            }
+            self.rewrite_at(Rule::Stx(&term), symm, loc, goals)?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `getEqnsFor?` for the rule `stx`, when it names a definition: its equation lemmas, or
+    /// the unfolding equation of a non-recursive definition without pattern matching.
+    fn rw_equations(&mut self, stx: &Syntax) -> Option<Vec<Expr>> {
+        let n = stx.ident_name()?;
+        if self.resolve_local(n).is_some() {
+            return None;
+        }
+        let cs = self.resolve_name(n, stx.pre(), &[]).ok()?;
+        let [(f, fields)] = cs.as_slice() else { return None };
+        if !fields.is_empty() {
+            return None;
+        }
+        let E::Const(c, _) = self.m.st_ref().get(*f) else { return None };
+        let crate::env::Kind::Def { value, .. } = self.m.find(c)?.kind else { return None };
+        let mut out = Vec::new();
+        for i in 1.. {
+            let eq = self.m.st().names.str(c, &format!("eq_{i}"));
+            let Some(ci) = self.m.find(eq) else { break };
+            let k = ci.lparams.len();
+            let us: Vec<crate::level::Level> = (0..k).map(|_| self.m.new_lmvar()).collect();
+            out.push(self.m.st().cnst(eq, &us));
+        }
+        if !out.is_empty() {
+            return Some(out);
+        }
+        if self.m.st_ref().ex.has_any_mvar(value) || self.contains_matcher(value) || self.info_structural_rec(c) {
+            return None;
+        }
+        // `∀ xs, c xs = body`, proved by `rfl`.
+        let lps = self.m.find(c)?.lparams.clone();
+        let us: Vec<crate::level::Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
+        let fe = self.m.st().cnst(c, &us);
+        let ul = self.m.st().lv.list(&us);
+        let val = self.m.instantiate_value(c, ul)?;
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut v = val;
+            let mut xs = Vec::new();
+            while let E::Lam(x, bi, d, b) = self.m.st_ref().get(v) {
+                let d = self.m.st().instantiate_rev(d, &xs);
+                let xe = self.m.push_local(x, d, None, bi, false);
+                xs.push(xe);
+                v = b;
+            }
+            let body = self.m.st().instantiate_rev(v, &xs);
+            let lhs = self.m.st().apps(fe, &xs);
+            let eq = self.mk_eq(lhs, body).ok()?;
+            let ty = self.m.infer(lhs).ok()?;
+            let u = self.m.get_level(ty).ok()?;
+            let refl = self.m.n("Eq.refl");
+            let refl = self.m.st().cnst(refl, &[u]);
+            let prf = self.m.st().apps(refl, &[ty, lhs]);
+            let prf = self.m.mk_lambda(&xs, prf).ok()?;
+            let ety = self.m.mk_forall(&xs, eq).ok()?;
+            // `(prf : ety)`, so that its type is the equation.
+            let id = self.m.n("id");
+            let u0 = self.m.get_level(ety).ok()?;
+            let id = self.m.st().cnst(id, &[u0]);
+            Some(self.m.st().apps(id, &[ety, prf]))
+        })();
+        self.m.set_lctx(saved);
+        Some(vec![r?])
+    }
+
+    fn contains_matcher(&self, e: Expr) -> bool {
+        let st = self.m.st_ref();
+        let mut stack = vec![e];
+        while let Some(e) = stack.pop() {
+            match st.get(e) {
+                E::Const(c, _) if self.m.info().matchers.contains_key(&c) => return true,
+                E::App(f, a) => stack.extend([f, a]),
+                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
+                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+                E::Proj(_, _, x) => stack.push(x),
+                _ => {}
+            }
+        }
+        false
+    }
+    fn info_structural_rec(&self, c: Name) -> bool {
+        self.m.info().structural_rec.contains_key(&c)
+    }
+
+    /// One rule at `loc` (the target if empty).
+    fn rewrite_at(&mut self, rule: Rule, symm: bool, loc: &Syntax, goals: &mut Goals) -> R<()> {
+        {
+            if loc.nargs() == 0 {
+                return self.rewrite_target(rule, symm, goals);
+            }
+            let l = loc.arg(0).arg(1);
+            if l.kind() == self.k.tactic_location_wildcard {
+                return err("rewrite at *: not supported");
+            }
+            for h in l.arg(0).args() {
+                let g = self.main_goal(goals)?;
+                self.enter_goal(g);
+                let Some(n) = h.ident_name() else { return err("rewrite at: hypothesis expected") };
+                let Some((x, _)) = self.resolve_local(n) else { return err("rewrite at: unknown hypothesis") };
+                let x = self.m.fvar_id(x);
+                self.rewrite_hyp(rule, symm, x, goals)?;
+            }
+            if l.arg(1).nargs() > 0 {
+                self.rewrite_target(rule, symm, goals)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The rewrite of `e` by the equation `stx` (Lean's `MVarId.rewrite`): the new term, the proof of
+    /// `e = eNew`, and the new goals.
+    fn rewrite_core(&mut self, e: Expr, rule: Rule, symm: bool) -> R<(Expr, Expr, Goals)> {
+        let heq_in = match rule {
+            Rule::Stx(stx) => self.with_synthesize_partial(|el| el.elab_term(stx, None, true, true))?,
+            Rule::Term(t) => t,
+        };
+        let heq_in = self.m.instantiate_mvars(heq_in);
+        let ht = self.m.infer(heq_in)?;
+        let ht = self.m.instantiate_mvars(ht);
+        let n = self.expected_num_args(ht).0;
+        let (ms, bis, ht) = self.meta_telescope(ht, n);
+        let mut heq = self.m.st().apps(heq_in, &ms);
+        let mut ht = ht;
+        // `Iff` rewrites through `propext`.
+        let (f, args) = self.m.st_ref().app_args(ht);
+        let iff = self.m.n("Iff");
+        if self.m.st_ref().is_const_of(f, iff) && args.len() == 2 {
+            let (a, b) = (args[0], args[1]);
+            let pe = self.m.n("propext");
+            let pe = self.m.st().cnst(pe, &[]);
+            heq = self.m.st().apps(pe, &[a, b, heq]);
+            ht = self.mk_eq(a, b)?;
+        }
+        let ht_w = self.m.whnf_r(ht);
+        let (f, args) = self.m.st_ref().app_args(ht_w);
+        let eqn = self.m.n("Eq");
+        if !self.m.st_ref().is_const_of(f, eqn) || args.len() != 3 {
+            return err(format!("rewrite: equality or iff proof expected: {}", self.show(ht)));
+        }
+        let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
+        if symm {
+            heq = self.mk_eq_symm(heq)?;
+            std::mem::swap(&mut lhs, &mut rhs);
+        }
+        let lf = self.m.st_ref().app_fn(lhs);
+        if matches!(self.m.st_ref().get(lf), E::MVar(_)) {
+            return err("rewrite: the pattern is a metavariable");
+        }
+        let e = self.m.instantiate_mvars(e);
+        let abst = self.m.with_transparency(T::Reducible, |m| m.kabstract(e, lhs))?;
+        if self.m.st_ref().ex.lbr(abst) == 0 {
+            return err(format!("rewrite: did not find an occurrence of {} in {}", self.show(lhs), self.show(e)));
+        }
+        let e_new = self.m.st().instantiate1(abst, rhs);
+        let e_new = self.m.instantiate_mvars(e_new);
+        let ety = self.m.infer(e)?;
+        let a_name = self.m.n("_a");
+        let motive = self.m.st().lam(a_name, BI::Default, alpha, abst);
+        if !self.m.is_type_correct(motive) {
+            return err("rewrite: motive is not type correct");
+        }
+        let saved = self.m.lctx();
+        let a = self.m.push_local(a_name, alpha, None, BI::Default, false);
+        let body = self.m.st().instantiate1(abst, a);
+        let bt = self.m.infer(body);
+        let dep_ok = match bt {
+            Ok(bt) => self.m.is_def_eq(bt, ety)?,
+            Err(_) => false,
+        };
+        self.m.set_lctx(saved);
+        if !dep_ok {
+            return err("rewrite: motive is dependent");
+        }
+        let u1 = self.m.get_level(alpha)?;
+        let u2 = self.m.get_level(ety)?;
+        let ca = self.m.n("congrArg");
+        let ca = self.m.st().cnst(ca, &[u1, u2]);
+        let prf = self.m.st().apps(ca, &[alpha, ety, lhs, rhs, motive, heq]);
+        // `postprocessAppMVars`.
+        for (i, &mv) in ms.iter().enumerate() {
+            if bis[i] == BI::Inst {
+                let ty = self.m.infer(mv)?;
+                let Some(v) = self.m.synth_instance(ty)? else {
+                    return err(format!("rewrite: failed to synthesize {}", self.show(ty)));
+                };
+                if !self.m.is_def_eq(mv, v)? {
+                    return err("rewrite: synthesized instance is not definitionally equal to the assigned one");
+                }
+            }
+        }
+        let mut new: Goals = ms.iter().map(|&m| self.mvar_id(m)).filter(|&m| !self.m.is_assigned(m)).collect();
+        for m in self.mvars_no_delayed(heq_in) {
+            if !new.contains(&m) {
+                new.push(m);
+            }
+        }
+        Ok((e_new, prf, new))
+    }
+
+    fn rewrite_target(&mut self, rule: Rule, symm: bool, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let target = self.enter_goal(g);
+        let (t_new, prf, new) = self.with_synthesize(|el| el.rewrite_core(target, rule, symm))?;
+        // `replaceTargetEq`: `Eq.mpr prf ?g'`.
+        let ng = self.m.new_mvar(t_new, MKind::SyntheticOpaque);
+        let u = self.m.get_level(target)?;
+        let mpr = self.m.n("Eq.mpr");
+        let mpr = self.m.st().cnst(mpr, &[u]);
+        let v = self.m.st().apps(mpr, &[target, t_new, prf, ng]);
+        self.m.assign(g, v);
+        let mut gs = vec![self.mvar_id(ng)];
+        gs.extend(new);
+        goals.splice(0..1, gs);
+        Ok(())
+    }
+
+    /// Rewrite hypothesis `x`: the goal continues with `x` replaced by a hypothesis of the new type,
+    /// `Eq.mp prf x`.
+    fn rewrite_hyp(&mut self, rule: Rule, symm: bool, x: u32, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let target = self.enter_goal(g);
+        let (xname, xty) = {
+            let d = self.m.fdecl(x);
+            (d.name, d.ty)
+        };
+        let (t_new, prf, new) = self.with_synthesize(|el| el.rewrite_core(xty, rule, symm))?;
+        let u = self.m.get_level(xty)?;
+        let mp = self.m.n("Eq.mp");
+        let mp = self.m.st().cnst(mp, &[u]);
+        let xe = self.m.st().fvar(x);
+        let hv = self.m.st().apps(mp, &[xty, t_new, prf, xe]);
+        let lctx = self.m.lctx();
+        let depends = self.m.ctx_fvars(lctx).into_iter().any(|y| {
+            y != x && {
+                let d = self.m.fdecl(y);
+                let (t, v) = (d.ty, d.val);
+                let xe = self.m.st().fvar(x);
+                let mut found = false;
+                for e in std::iter::once(t).chain(v) {
+                    if self.m.st_ref().has_fvar(e) && self.occurs_fvar(xe, e) {
+                        found = true;
+                    }
+                }
+                found
+            }
+        });
+        let tgt_dep = self.occurs_fvar(xe, target);
+        let c = if depends || tgt_dep { lctx } else { self.m.ctx_erase(lctx, &[x]) };
+        self.m.set_lctx(c);
+        let h = self.m.push_local(xname, t_new, None, BI::Default, false);
+        let ng = self.m.new_mvar(target, MKind::SyntheticOpaque);
+        let lam = self.m.mk_lambda(&[h], ng)?;
+        self.m.set_lctx(lctx);
+        let v = self.m.st().app(lam, hv);
+        self.m.assign(g, v);
+        let mut gs = vec![self.mvar_id(ng)];
+        gs.extend(new);
+        goals.splice(0..1, gs);
+        Ok(())
+    }
+
+    fn occurs_fvar(&mut self, x: Expr, e: Expr) -> bool {
+        let e = self.m.instantiate_mvars(e);
+        let xi = self.m.fvar_id(x);
+        let ab = self.m.st().abstract_fvars(e, &[xi]);
+        ab != e
+    }
+
+    fn mk_eq(&mut self, a: Expr, b: Expr) -> R<Expr> {
+        let t = self.m.infer(a)?;
+        let u = self.m.get_level(t)?;
+        let eq = self.m.n("Eq");
+        let eq = self.m.st().cnst(eq, &[u]);
+        Ok(self.m.st().apps(eq, &[t, a, b]))
+    }
+}
+
+/// A rewrite rule: syntax to elaborate, or a term.
+#[derive(Clone, Copy)]
+enum Rule<'a> {
+    Stx(&'a Syntax),
+    Term(Expr),
+}

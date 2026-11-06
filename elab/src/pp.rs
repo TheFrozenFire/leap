@@ -1,29 +1,29 @@
 //! A compact printer for terms, for diagnostics.
 use crate::expr::{E, Expr};
-use crate::meta::Meta;
+use crate::core::Core;
 
-pub fn pp(m: &Meta, e: Expr, depth: u32) -> String {
+pub fn pp<C: Core>(m: &C, e: Expr, depth: u32) -> String {
     let mut s = String::new();
     go(m, e, depth, &mut s);
     s
 }
 
-fn go(m: &Meta, e: Expr, depth: u32, s: &mut String) {
+fn go<C: Core>(m: &C, e: Expr, depth: u32, s: &mut String) {
     if depth == 0 {
         s.push('…');
         return;
     }
-    match m.st.get(e) {
+    match m.st_ref().get(e) {
         E::BVar(i) => s.push_str(&format!("#{i}")),
-        E::FVar(x) => s.push_str(&m.st.names.display(m.fvars[x as usize].name)),
-        E::MVar(i) => match m.massign.get(i as usize).copied().flatten() {
+        E::FVar(x) => s.push_str(&m.st_ref().names.display(m.fdecl(x).name)),
+        E::MVar(i) => match m.assignment(i) {
             Some(v) => go(m, v, depth, s),
             None => s.push_str(&format!("?m{i}")),
         },
-        E::Sort(l) => s.push_str(&format!("Sort({})", m.st.lv.display(&m.st.names, l))),
-        E::Const(c, _) => s.push_str(&m.st.names.display(c)),
+        E::Sort(l) => s.push_str(&format!("Sort({})", m.st_ref().lv.display(&m.st_ref().names, l))),
+        E::Const(c, _) => s.push_str(&m.st_ref().names.display(c)),
         E::App(..) => {
-            let (f, args) = m.st.app_args(e);
+            let (f, args) = m.st_ref().app_args(e);
             s.push('(');
             go(m, f, depth, s);
             for a in args {
@@ -33,28 +33,28 @@ fn go(m: &Meta, e: Expr, depth: u32, s: &mut String) {
             s.push(')');
         }
         E::Lam(x, _, t, b) => {
-            s.push_str(&format!("(fun {} : ", m.st.names.display(x)));
+            s.push_str(&format!("(fun {} : ", m.st_ref().names.display(x)));
             go(m, t, depth - 1, s);
             s.push_str(" => ");
             go(m, b, depth - 1, s);
             s.push(')');
         }
         E::Pi(x, bi, t, b) => {
-            s.push_str(&format!("({}({}) : ", match bi { crate::expr::BI::Default => "", crate::expr::BI::Implicit => "{}", crate::expr::BI::StrictImplicit => "⦃⦄", crate::expr::BI::Inst => "[]" }, m.st.names.display(x)));
+            s.push_str(&format!("({}({}) : ", match bi { crate::expr::BI::Default => "", crate::expr::BI::Implicit => "{}", crate::expr::BI::StrictImplicit => "⦃⦄", crate::expr::BI::Inst => "[]" }, m.st_ref().names.display(x)));
             go(m, t, depth - 1, s);
             s.push_str(") → ");
             go(m, b, depth - 1, s);
         }
         E::Let(x, _, v, b, _) => {
-            s.push_str(&format!("(let {} := ", m.st.names.display(x)));
+            s.push_str(&format!("(let {} := ", m.st_ref().names.display(x)));
             go(m, v, depth - 1, s);
             s.push_str("; ");
             go(m, b, depth - 1, s);
             s.push(')');
         }
         E::Nat(k) => s.push_str(&k.to_string()),
-        E::BigNat(i) => s.push_str(&m.st.ex.bignats[i as usize].to_string()),
-        E::Str(i) => s.push_str(&format!("{:?}", m.st.ex.strs[i as usize])),
+        E::BigNat(i) => s.push_str(&m.st_ref().ex.bignats[i as usize].to_string()),
+        E::Str(i) => s.push_str(&format!("{:?}", m.st_ref().ex.strs[i as usize])),
         E::Proj(_, i, x) => {
             go(m, x, depth - 1, s);
             s.push_str(&format!(".{}", i + 1));

@@ -1,6 +1,7 @@
 import JS.Types.Soundness
 import JS.Types.Metatheory
 import JS.Logic.Env
+import JS.Types.Safety.Syntax
 
 /-!
 # Typed steps
@@ -16,6 +17,20 @@ namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_bind_error)
 
+/-- The closures of a state run functions of the fragment. -/
+def FragmentClosures (s : State) : Prop :=
+  ∀ l o c, s.obj? l = some o → o.kind = .closure c → ∃ f, c.code = .function f ∧ f.inFragment = true
+
+/-- Each closure of `s'` is one of `s`. -/
+def ClosuresFrom (s s' : State) : Prop :=
+  ∀ l o c, s'.obj? l = some o → o.kind = .closure c → ∃ o', s.obj? l = some o' ∧ o'.kind = .closure c
+
+theorem ClosuresFrom.fragment {s s' : State} (h : ClosuresFrom s s') (hf : FragmentClosures s) :
+    FragmentClosures s' := by
+  intro l o c ho hk
+  obtain ⟨o', ho', hk'⟩ := h l o c ho hk
+  exact hf l o' c ho' hk'
+
 structure Step (W : StoreTy) (s : State) (W' : StoreTy) (s' : State) (env : EnvLoc)
     (sm : Summary) (inits : List String) : Prop where
   ext : W ≼ W'
@@ -25,13 +40,16 @@ structure Step (W : StoreTy) (s : State) (W' : StoreTy) (s' : State) (env : EnvL
   newObjs : ∀ l d, W'.objs l = some d → W.objs l = none →
     s.objs.size ≤ l ∧ ∀ name F, d ≠ .builtin name F
   newEnvs : ∀ l bs, W'.envs l = some bs → W.envs l = none → s.envs.size ≤ l
+  closures : FragmentClosures s → FragmentClosures s'
 
-/-- The outcome of an evaluation: a typed step, and for a normal result `R` of the result. -/
+/-- The outcome of an evaluation: a typed step, for a normal result `R` of the result, and for a
+`throw` a valid thrown value. -/
 def Out {α : Type} (W : StoreTy) (s : State) (env : EnvLoc) (sm : Summary) (inits : List String)
     (R : StoreTy → α → State → Prop) : Except Abort α × State → Prop
   | (.ok a, s') => ∃ W', Step W s W' s' env sm inits ∧ R W' a s'
-  | (.error (.throw _), s') => ∃ W', Step W s W' s' env sm inits
+  | (.error (.throw v), s') => ∃ W', Step W s W' s' env sm inits ∧ v.Valid s'
   | (.error .outOfFuel, _) => True
+  | (.error (.limit _), _) => True
   | (.error (.unsupported _), _) => False
 
 @[simp] theorem Summary.append_assigned (a b : Summary) : (a ++ b).assigned = a.assigned ++ b.assigned := rfl
@@ -138,6 +156,7 @@ theorem Step.refl {W : StoreTy} {s : State} (hs : StoreOK W s) (env : EnvLoc) (s
   assigns := Assigns.refl W s env sm inits
   newObjs := fun _ _ h h' => by rw [h] at h'; cases h'
   newEnvs := fun _ _ h h' => by rw [h] at h'; cases h'
+  closures := id
 
 theorem Step.mono {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm sm' : Summary}
     {inits inits' : List String} (h : Step W s W' s' env sm inits)
@@ -168,6 +187,7 @@ theorem Step.trans {W W₁ W₂ : StoreTy} {s s₁ s₂ : State} {env : EnvLoc} 
     cases h₁w : W₁.envs l with
     | none => exact Nat.le_trans h₁.preserves.envs_size (h₂.newEnvs l bs h h₁w)
     | some bs₁ => exact h₁.newEnvs l bs₁ h₁w h'
+  closures := h₂.closures ∘ h₁.closures
 
 /-! ## Outcomes -/
 
@@ -180,8 +200,9 @@ theorem Out.mono {α : Type} {W : StoreTy} {s : State} {env : EnvLoc} {sm sm' : 
   rcases o with ⟨r, s'⟩
   rcases r with e | a
   · cases e with
-    | throw v => obtain ⟨W', hst⟩ := h; exact ⟨W', hst.mono ha hc hi⟩
+    | throw v => obtain ⟨W', hst, hthv⟩ := h; exact ⟨W', hst.mono ha hc hi, hthv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h
   · obtain ⟨W', hst, hr⟩ := h
     exact ⟨W', hst.mono ha hc hi, hR W' a s' hst hr⟩
@@ -206,10 +227,11 @@ theorem Out.bind {α β : Type} {W : StoreTy} {s : State} {env : EnvLoc} {sm₁ 
   rcases r with e | a
   · cases e with
     | throw v =>
-      obtain ⟨W₁, hst⟩ := h₁
+      obtain ⟨W₁, hst, hthv⟩ := h₁
       exact ⟨W₁, hst.mono (fun x hx => List.mem_append_left _ hx)
-        (fun h => by simp [h]) (fun _ h => h)⟩
+        (fun h => by simp [h]) (fun _ h => h), hthv⟩
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact h₁
   · obtain ⟨W₁, hst₁, hr₁⟩ := h₁
     have h := h₂ W₁ a s₁ hst₁ hr₁
@@ -218,8 +240,9 @@ theorem Out.bind {α β : Type} {W : StoreTy} {s : State} {env : EnvLoc} {sm₁ 
     rw [hd] at h
     rcases r₂ with e₂ | b
     · cases e₂ with
-      | throw v => obtain ⟨W₂, hst₂⟩ := h; exact ⟨W₂, Step.trans hs henv hst₁ hst₂⟩
+      | throw v => obtain ⟨W₂, hst₂, hthv⟩ := h; exact ⟨W₂, Step.trans hs henv hst₁ hst₂, hthv⟩
       | outOfFuel => trivial
+      | limit _ => trivial
       | unsupported => exact h
     · obtain ⟨W₂, hst₂, hr₂⟩ := h
       exact ⟨W₂, Step.trans hs henv hst₁ hst₂, hr₂⟩

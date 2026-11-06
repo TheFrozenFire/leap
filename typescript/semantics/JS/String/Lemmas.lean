@@ -89,16 +89,18 @@ private theorem decimalValue_encode (cs : List Char) (h : ∀ c ∈ cs, c.isDigi
     rw [ite_eq_left (by exact hc), ih (fun d hd => h d (by simp [hd]))]
     rfl
 
+/-- The canonical decimal representation of `n` reads back as `n`. -/
+theorem decimalValue_ofNat (n : Nat) : decimalValue (ofNat n).units 0 = some n := by
+  change decimalValue ((Nat.repr n).toList.flatMap encodeChar) 0 = some n
+  rw [decimalValue_encode _ (fun c hc => by
+    rw [Nat.toList_repr] at hc
+    exact Nat.isDigit_of_mem_toDigits (by decide) (by decide) hc)]
+  simp [Nat.toList_repr]
+
 /-- Canonical decimal keys below 2^32 − 1 are array indices (ECMA-262 §6.1.7). -/
 @[simp] theorem isArrayIndex?_ofNat (n : Nat) (h : n < 2^32 - 1) :
     isArrayIndex? (ofNat n) = some n := by
-  have hd : decimalValue (ofNat n).units 0 = some n := by
-    change decimalValue ((Nat.repr n).toList.flatMap encodeChar) 0 = some n
-    rw [decimalValue_encode _ (fun c hc => by
-      rw [Nat.toList_repr] at hc
-      exact Nat.isDigit_of_mem_toDigits (by decide) (by decide) hc)]
-    simp [Nat.toList_repr]
-  simp [isArrayIndex?, hd, h]
+  simp [isArrayIndex?, decimalValue_ofNat, h]
 
 /-- The length of a clamped substring (ECMA-262 §6.1.4). -/
 @[simp] theorem length_substring (s : JSString) (start stop : Nat) :

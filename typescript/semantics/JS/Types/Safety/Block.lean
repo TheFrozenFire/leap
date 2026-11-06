@@ -1,12 +1,12 @@
-import JS.Types.Safety.Decls
+import JS.Types.Safety.Closure
 
 /-!
 # Blocks
 
-A block's statements run in a new environment record whose bindings are the block's `let` and
-`const` names, uninitialized: the store typing gains the record with the declared types, the
-facts of the enclosing scope hold in it for the extended context, and the facts after the
-block, without its names, hold in the enclosing environment.
+A scope's statements run in a new environment record that binds exactly the scope's declared
+names: the store typing gains the record with the declared types, the facts of the enclosing
+scope hold in it for the extended context, and the facts after the scope, without its names,
+hold in the enclosing environment.
 -/
 
 namespace JS.Types
@@ -26,6 +26,17 @@ theorem setIfInBounds_self {α : Type} (a : Array α) (i : Nat) (h : i < a.size)
     split
     · rename_i he; subst he; rfl
     · rfl
+
+theorem push_set_size {α : Type} (a : Array α) (x y : α) : (a.push x).set! a.size y = a.push y := by
+  rw [Array.set!_eq_setIfInBounds]
+  apply Array.ext
+  · simp
+  · intro j h₁ _
+    by_cases hj : j = a.size
+    · subst hj; simp
+    · rw [Array.getElem_setIfInBounds_ne (by simpa using h₁) (Ne.symm hj)]
+      have : j < a.size := by simp at h₁; omega
+      simp [Array.getElem_push, this]
 
 theorem run_declare_loop {l : EnvLoc} :
     ∀ (names : List (String × Bool)) (s : State) (r : EnvRec), s.env? l = some r →
@@ -111,15 +122,6 @@ theorem Assigns.pushEnv (env : EnvLoc) (sm : Summary) (inits : List String) :
   exact .inl rfl
 
 /-- Flow facts depend only on the current types and the bounds. -/
-theorem FlowOK.congr {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ Ψ : Flow}
-    (h : FlowOK W s env Γ σ Φ) (ht : Ψ.types = Φ.types) (hb : Ψ.bounds = Φ.bounds) :
-    FlowOK W s env Γ σ Ψ := by
-  have hty : ∀ x, Ψ.typeOf Γ x = Φ.typeOf Γ x := fun x => by simp [Flow.typeOf, ht]
-  refine ⟨fun x vt hx => ?_, h.scope, fun x t hx => h.types x t (ht ▸ hx),
-    fun i a hi => h.bounds i a (hb ▸ hi), h.this⟩
-  obtain ⟨l, b, bs, hb', hw, hm, hmut, hval, hst, hsh⟩ := h.vars x vt hx
-  exact ⟨l, b, bs, hb', hw, hm, hmut, fun v hv t ht' => hval v hv t (hty x ▸ ht'), hst, hsh⟩
-
 theorem Flow.weaken_empty_types (Γ : Ctx) (Φ : Flow) : ((Φ.weaken Γ {}).forget []).types = Φ.types := by
   simp only [Flow.forget, Flow.weaken, Flow.capture, List.contains_nil, Bool.not_false,
     Bool.false_eq_true, ↓reduceIte]
@@ -174,8 +176,8 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
     | step ho hown hu _ ih => exact .step ho hown hu ih
   cases d with
   | record fs =>
-    refine ⟨h.1, h.2.1, fun n m t hm => ?_⟩
-    have := h.2.2 n m t hm
+    refine ⟨h.1, h.2.1, h.2.2.1, fun n m t hm => ?_⟩
+    have := h.2.2.2 n m t hm
     revert this
     split
     · exact fun h => ⟨ValueHasType.mono hw _ h.1, h.2⟩
@@ -200,9 +202,9 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
     have := h.2
     revert this
     split
-    · intro ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, henv, hsh⟩
+    · intro ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, henv, hsh⟩
       have henv' : FlowOK W s _ Γc σ (entryFlow []) := henv
-      refine ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, henv'.pushEnv hs, fun y hy l bs' t hr hwl hm => ?_⟩
+      refine ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, henv'.pushEnv hs, fun y hy l bs' t hr hwl hm => ?_⟩
       have hr0 := (Preserves.pushEnv (W := W) (r := r)).resolves_back hs hr
         (henv'.this.elim fun _ hv => hv.1.exists_env)
       obtain ⟨e, he⟩ := hr0.exists_target
@@ -215,7 +217,7 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
 
 theorem StoreOK.pushEnv {bs : List (String × Ty)} {sh : List String} (hs : StoreOK W s)
     (hnd : (bs.map (·.1)).Nodup)
-    (hb : ∀ x t, (x, t) ∈ bs → ∃ b, r.vars.lookup x = some b ∧ b.value = none)
+    (hb : ∀ x t, (x, t) ∈ bs → ∃ b, r.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t)
     (hwf : Logic.EnvWF s s.envs.size r) :
     StoreOK (W.withEnv s.envs.size bs sh) (s.pushEnv r) := by
   have hw := hs.withEnv_ext (s := s) bs sh
@@ -229,7 +231,7 @@ theorem StoreOK.pushEnv {bs : List (String × Ty)} {sh : List String} (hs : Stor
       cases hw'
       refine ⟨hnd, r, pushEnv_env?_new, fun x t hm => ?_⟩
       obtain ⟨b, hbx, hv⟩ := hb x t hm
-      exact ⟨b, hbx, fun v h => by rw [hv] at h; cases h⟩
+      exact ⟨b, hbx, fun v h => ValueHasType.mono hw _ (hv v h)⟩
     · obtain ⟨hnd', e, he, hvars⟩ := hs.envs l bs' hw'
       refine ⟨hnd', e, by rw [pushEnv_env?_old (Logic.lt_of_env? he)]; exact he, fun x t hm => ?_⟩
       obtain ⟨b, hbx, hv⟩ := hvars x t hm
@@ -245,10 +247,6 @@ section enter
 
 variable {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
 
-/-- The record of a block with declarations. -/
-def blockRec (env : EnvLoc) (decls : List (String × VarTy)) : EnvRec :=
-  { outer := some env, vars := declared (decls.map fun d => (d.1, d.2.mutable)) }
-
 /-- The store typing of a block's record. -/
 def blockTy (σ : List (String × Ty)) (decls : List (String × VarTy)) : List (String × Ty) :=
   decls.map fun d => (d.1, d.2.ty.subst σ)
@@ -257,20 +255,35 @@ def blockTy (σ : List (String × Ty)) (decls : List (String × VarTy)) : List (
 def blockShared (Γ : Ctx) (decls : List (String × VarTy)) : List String :=
   (decls.filter fun d => d.2.mutable && Γ.closureWritten.contains d.1).map (·.1)
 
-theorem lookup_declared (decls : List (String × VarTy)) (x : String) :
-    (declared (decls.map fun d => (d.1, d.2.mutable))).lookup x =
-      (decls.lookup x).map fun vt => { value := none, mutable := vt.mutable } := by
-  induction decls with
-  | nil => rfl
-  | cons d ds ih =>
-    rcases d with ⟨y, vt⟩
-    simp only [declared, List.map_cons, List.lookup_cons] at ih ⊢
-    split <;> simp_all
-
 theorem BindingAt.outer_rec {s : State} {env n l : EnvLoc} {x : String} {b : Binding} {r : EnvRec}
     (h : BindingAt s env x l b) (hn : s.env? n = some r) (hx : r.vars.lookup x = none)
     (hu : r.unmodelled = []) (ho : r.outer = some env) : BindingAt s n x l b :=
   ⟨.outer hn (by simp [hx]) (by simp [hu]) ho h.1, h.2⟩
+
+theorem fresh_arguments {Γ : Ctx} {decls : List (String × VarTy)}
+    (h : Γ.fresh (decls.map (·.1)) = true) : decls.lookup "arguments" = none := by
+  unfold Ctx.fresh at h
+  have h2 := List.all_eq_true.mp ((Bool.and_eq_true _ _).mp h).2
+  apply List.lookup_eq_none_iff.mpr
+  intro p hp
+  have := ((Bool.and_eq_true _ _).mp (h2 p.1 (List.mem_map_of_mem hp))).2
+  rw [bne_iff_ne] at this ⊢
+  exact fun he => this he.symm
+
+theorem Ctx.WF.extend {Γ : Ctx} {decls : List (String × VarTy)} (h : Γ.WF)
+    (hd : decls.all (Γ.wf ·.2.ty) = true) (hfa : decls.lookup "arguments" = none) :
+    (Γ.extend decls).WF := by
+  refine ⟨fun x vt hx => ?_, h.2.1, ?_⟩
+  rotate_left
+  · simp only [Ctx.extend, Ctx.lookup, List.lookup_append]
+    rw [hfa, Option.none_or]; exact h.2.2
+  simp only [Ctx.extend, Ctx.lookup, List.lookup_append] at hx
+  cases hl : decls.lookup x with
+  | none => rw [hl, Option.none_or] at hx; exact h.1 x vt hx
+  | some vt' =>
+    rw [hl, Option.some_or] at hx
+    cases hx
+    exact List.all_eq_true.mp hd _ (lookup_mem hl)
 
 theorem Ctx.extend_lookup (Γ : Ctx) (decls : List (String × VarTy)) (x : String) :
     (Γ.extend decls).lookup x = (decls.lookup x).or (Γ.lookup x) := by
@@ -286,36 +299,6 @@ theorem fresh_lookup {Γ : Ctx} {decls : List (String × VarTy)} (h : Γ.fresh (
     simp only [Option.isNone_iff_eq_none] at this
     rw [this.1] at hx
     cases hx
-
-theorem eraseDups_length_le : ∀ (n : Nat) (l : List String), l.length ≤ n → l.eraseDups.length ≤ l.length
-  | _, [], _ => by simp
-  | n + 1, a :: as, h => by
-    rw [List.eraseDups_cons]
-    have h₁ := eraseDups_length_le n (as.filter fun b => !b == a)
-      (Nat.le_trans (List.length_filter_le _ _) (by simp at h; omega))
-    have h₂ := List.length_filter_le (fun b => !b == a) as
-    simp only [List.length_cons]
-    omega
-  | 0, _ :: _, h => by simp at h
-
-theorem nodup_of_eraseDups_length : ∀ (n : Nat) (l : List String), l.length ≤ n →
-    l.eraseDups.length = l.length → l.Nodup
-  | _, [], _, _ => List.nodup_nil
-  | n + 1, a :: as, hn, h => by
-    rw [List.eraseDups_cons] at h
-    simp only [List.length_cons, Nat.add_right_cancel_iff] at h
-    have hle := eraseDups_length_le as.length (as.filter fun b => !b == a)
-      (List.length_filter_le _ _)
-    have hf := List.length_filter_le (fun b => !b == a) as
-    have hall : (as.filter fun b => !b == a).length = as.length := by omega
-    have heq : as.filter (fun b => !b == a) = as := List.filter_eq_self.mpr (by
-      intro b hb
-      exact List.length_filter_eq_length_iff.mp hall b hb)
-    rw [heq] at h
-    refine List.nodup_cons.mpr ⟨fun ha => ?_, nodup_of_eraseDups_length n as (by simp at hn; omega) h⟩
-    have := List.length_filter_eq_length_iff.mp hall a ha
-    simp at this
-  | 0, _ :: _, hn, _ => by simp at hn
 
 theorem fresh_nodup {Γ : Ctx} {decls : List (String × VarTy)} (h : Γ.fresh (decls.map (·.1)) = true) :
     (decls.map (·.1)).Nodup := by
@@ -356,21 +339,32 @@ theorem blockShared_iff {Γ : Ctx} {decls : List (String × VarTy)} (hnd : (decl
   · rintro ⟨hmut, hcw⟩
     exact ⟨(x, vt), ⟨lookup_mem h, hmut, hcw⟩, rfl⟩
 
-/-- The facts of the enclosing scope hold in a block's new record, for the context extended with
-its declarations. -/
-theorem FlowOK.enter {decls : List (String × VarTy)} (hs : StoreOK W s)
-    (hfresh : Γ.fresh (decls.map (·.1)) = true) (h : FlowOK W s env Γ σ Φ) {Ψ : Flow}
-    (hty : Ψ.types = Φ.types) (hbd : Ψ.bounds = Φ.bounds) :
-    FlowOK (W.withEnv s.envs.size (blockTy σ decls) (blockShared Γ decls))
-      (s.pushEnv (blockRec env decls)) s.envs.size (Γ.extend decls) σ Ψ := by
-  have h₂ := FlowOK.pushEnv (r := blockRec env decls) (bs := blockTy σ decls)
-    (sh := blockShared Γ decls) hs h
+/-- The facts of the enclosing scope hold in a scope's record `r`, for the context extended with
+its declarations: the record binds exactly the declared names, with values of their declared
+types, and continues with the enclosing environment. -/
+theorem FlowOK.enter_rec {W' : StoreTy} {s' : State} {n : EnvLoc} {r : EnvRec}
+    {decls : List (String × VarTy)} (hfresh : Γ.fresh (decls.map (·.1)) = true)
+    (hvars : ∀ x vt, Γ.lookup x = some vt → ∃ l b bs, BindingAt s' env x l b ∧ W'.envs l = some bs ∧
+      (x, vt.ty.subst σ) ∈ bs ∧ (vt.mutable = true → b.mutable = true) ∧
+      (∀ v, b.value = some v → ∀ t, Φ.typeOf Γ x = some t → ValueHasType W' v (t.subst σ)) ∧
+      (Γ.stable x = true → x ∉ W'.shared l) ∧
+      (vt.mutable = true → x ∈ Γ.closureWritten → x ∈ W'.shared l))
+    (hscope : ∀ y l bs t, Resolves s' env y l → W'.envs l = some bs → (y, t) ∈ bs →
+      (Γ.lookup y).isSome = true)
+    (htypes : ∀ x t, (x, t) ∈ Φ.types → (Γ.lookup x).isSome = true)
+    (hbounds : ∀ i a, (i, a) ∈ Φ.bounds → (Γ.lookup a).isSome = true ∧
+      (∀ y, i = .var y → (Γ.lookup y).isSome = true) ∧ BoundHolds s' env i a)
+    (hn : s'.env? n = some r) (hro : r.outer = some env) (hru : r.unmodelled = [])
+    (hrv : ∀ x, decls.lookup x = none → r.vars.lookup x = none)
+    (hrb : ∀ x vt, decls.lookup x = some vt → ∃ b, r.vars.lookup x = some b ∧
+      (vt.mutable = true → b.mutable = true) ∧ ∀ v, b.value = some v → ValueHasType W' v (vt.ty.subst σ))
+    (hW : W'.envs n = some (blockTy σ decls)) (hsh : W'.shared n = blockShared Γ decls)
+    {Ψ : Flow} (hty : Ψ.types = Φ.types) (hbd : Ψ.bounds = Φ.bounds)
+    (hthis : ∃ v, ThisIs s' n v ∧ ValueHasType W' v (Γ.this.subst σ)) :
+    FlowOK W' s' n (Γ.extend decls) σ Ψ := by
   have hnd := fresh_nodup hfresh
-  have hn : (s.pushEnv (blockRec env decls)).env? s.envs.size = some (blockRec env decls) :=
-    pushEnv_env?_new
-  have outer {x l b} (hb : BindingAt (s.pushEnv (blockRec env decls)) env x l b)
-      (hx : decls.lookup x = none) : BindingAt (s.pushEnv (blockRec env decls)) s.envs.size x l b :=
-    hb.outer_rec hn (by simp [blockRec, lookup_declared, hx]) rfl rfl
+  have outer {x l b} (hb : BindingAt s' env x l b) (hx : decls.lookup x = none) : BindingAt s' n x l b :=
+    hb.outer_rec hn (hrv x hx) hru hro
   have hstable : ∀ x, decls.lookup x = none → (Γ.extend decls).stable x = Γ.stable x := by
     intro x hx
     have hnot : x ∉ decls.map (·.1) := by
@@ -381,60 +375,79 @@ theorem FlowOK.enter {decls : List (String × VarTy)} (hs : StoreOK W s)
     unfold Ctx.stable
     rw [Ctx.extend_lookup, hx, Option.none_or]
     simp [Ctx.extend, hnot]
-  refine FlowOK.congr ?_ hty hbd
   refine ⟨fun x vt hx => ?_, fun y l bs' t hr hwl hm => ?_, fun x t hx => ?_, fun i a hi => ?_, ?_⟩
   · rw [Ctx.extend_lookup] at hx
     cases hd : decls.lookup x with
     | some vt' =>
       rw [hd] at hx
       cases hx
-      refine ⟨s.envs.size, { value := none, mutable := vt.mutable }, blockTy σ decls,
-        ⟨.here hn (by simp [blockRec, lookup_declared, hd]), _, hn,
-          (by simp [blockRec, lookup_declared, hd])⟩,
-        (by simp [StoreTy.withEnv]), blockTy_mem hd, fun h => h, fun v hv => (by simp at hv), ?_, ?_⟩
-      · intro hst hsh
-        simp only [StoreTy.withEnv, ↓reduceIte] at hsh
-        rw [blockShared_iff hnd hd] at hsh
+      obtain ⟨b, hb, hmut, hval⟩ := hrb x _ hd
+      refine ⟨n, b, blockTy σ decls, ⟨.here hn (by simp [hb]), _, hn, hb⟩, hW, blockTy_mem hd, hmut,
+        fun v hv t ht => ?_, ?_, ?_⟩
+      · have hnone : Ψ.types.lookup x = none := by
+          rw [hty]
+          apply List.lookup_eq_none_iff.mpr
+          intro p hp
+          have hg := htypes p.1 p.2 hp
+          have := fresh_lookup hfresh hg
+          simp only [bne_iff_ne, ne_eq]
+          rintro rfl
+          rw [hd] at this
+          cases this
+        simp only [Flow.typeOf, hnone, Ctx.extend_lookup, hd, Option.some_or, Option.map_some,
+          Option.some.injEq] at ht
+        subst ht
+        exact hval v hv
+      · intro hst hsh'
+        rw [hsh, blockShared_iff hnd hd] at hsh'
         unfold Ctx.stable at hst
         rw [Ctx.extend_lookup, hd, Option.some_or] at hst
-        simp [Ctx.extend, hsh.1, hsh.2] at hst
+        simp [Ctx.extend, hsh'.1, hsh'.2] at hst
       · intro hm hcw
-        simp only [StoreTy.withEnv, ↓reduceIte]
+        rw [hsh]
         exact (blockShared_iff hnd hd).mpr ⟨hm, hcw⟩
     | none =>
       rw [hd] at hx
       simp only [Option.none_or] at hx
-      obtain ⟨l, b, bs, hb, hwl, hm, hmut, hval, hst, hsh⟩ := h₂.vars x vt hx
+      obtain ⟨l, b, bs, hb, hwl, hm, hmut, hval, hst, hsh'⟩ := hvars x vt hx
       refine ⟨l, b, bs, outer hb hd, hwl, hm, hmut, fun v hv t ht => hval v hv t ?_,
-        fun h => hst (hstable x hd ▸ h), fun hm hcw => hsh hm hcw⟩
-      simpa [Flow.typeOf, Ctx.extend_lookup, hd] using ht
+        fun h => hst (hstable x hd ▸ h), fun hm hcw => hsh' hm hcw⟩
+      have hnone : Ψ.types.lookup x = Φ.types.lookup x := by rw [hty]
+      simpa [Flow.typeOf, Ctx.extend_lookup, hd, hnone] using ht
   · cases hr with
     | here he hx' =>
       cases Option.some.inj (he.symm.trans hn)
-      simp only [blockRec, lookup_declared, Option.isSome_map] at hx'
       rw [Ctx.extend_lookup]
-      cases hd : decls.lookup y <;> simp_all
+      cases hd : decls.lookup y with
+      | some _ => simp
+      | none => rw [hrv y hd] at hx'; cases hx'
     | outer he hx' hu ho hr' =>
       cases Option.some.inj (he.symm.trans hn)
+      rw [hro] at ho
       cases ho
       have hdx : decls.lookup y = none := by
-        simpa [blockRec, lookup_declared] using hx'
+        cases hd : decls.lookup y with
+        | none => rfl
+        | some vt =>
+          obtain ⟨b, hb, _⟩ := hrb y vt hd
+          rw [hb] at hx'; cases hx'
       rw [Ctx.extend_lookup, hdx]
-      simpa using h₂.scope y l bs' t hr' hwl hm
-  · have := h₂.types x t hx
+      simpa using hscope y l bs' t hr' hwl hm
+  · rw [hty] at hx
+    have := htypes x t hx
     rw [Ctx.extend_lookup]
     cases hd : decls.lookup x <;> simp [this]
-  · obtain ⟨ha, hgi, la, ba, loc, len, w, n, hba, hbv, ho, hidx, hn'⟩ := h₂.bounds i a hi
+  · rw [hbd] at hi
+    obtain ⟨ha, hgi, la, ba, loc, len, w, n', hba, hbv, ho, hidx, hn'⟩ := hbounds i a hi
     refine ⟨by rw [Ctx.extend_lookup]; cases decls.lookup a <;> simp [ha],
       fun y hy => by rw [Ctx.extend_lookup]; cases decls.lookup y <;> simp [hgi y hy],
-      la, ba, loc, len, w, n, outer hba (fresh_lookup hfresh ha), hbv, ho, ?_, hn'⟩
+      la, ba, loc, len, w, n', outer hba (fresh_lookup hfresh ha), hbv, ho, ?_, hn'⟩
     cases i with
     | lit _ => exact hidx
     | var y =>
       obtain ⟨li, bi, ni, hbi, hvi, hni⟩ := hidx
       exact ⟨li, bi, ni, outer hbi (fresh_lookup hfresh (hgi y rfl)), hvi, hni⟩
-  · obtain ⟨v, hv, hty'⟩ := h₂.this
-    exact ⟨v, .outer hn rfl rfl hv, hty'⟩
+  · exact hthis
 
 end enter
 
@@ -556,49 +569,57 @@ end JS.Types
 
 namespace JS.Types
 
-/-- A block's step, from the enclosing environment: entering the new record, then the body's
-step there. -/
-theorem Step.block {W W₃ : StoreTy} {s s₃ : State} {env : EnvLoc} {r : EnvRec}
-    {bs : List (String × Ty)} {sh : List String} {sm : Summary} {inits : List String}
-    (hs : StoreOK W s) (henv : ∃ e, s.env? env = some e) (hr : r.outer = some env)
-    (hst : Step (W.withEnv s.envs.size bs sh) (s.pushEnv r) W₃ s₃ s.envs.size sm inits) :
+/-- A scope's step, from the enclosing environment: entering the new record `s.envs.size`, then
+the body's step there. -/
+theorem Step.scope {W W₁ W₃ : StoreTy} {s s₁ s₃ : State} {env : EnvLoc} {r : EnvRec} {sm : Summary}
+    {inits : List String} (hs : StoreOK W s) (henv : ∃ e, s.env? env = some e)
+    (hen : Step W s W₁ s₁ env {} []) (hn₁ : s₁.env? s.envs.size = some r) (hr : r.outer = some env)
+    (hst : Step W₁ s₁ W₃ s₃ s.envs.size sm inits) :
     Step W s W₃ s₃ env sm [] where
-  ext := (hs.withEnv_ext bs sh).trans hst.ext
+  ext := hen.ext.trans hst.ext
   ok := hst.ok
-  preserves := Preserves.pushEnv.trans (hs.withEnv_ext bs sh)
-    (fun l d h h' => by simp [StoreTy.withEnv] at h; rw [h] at h'; cases h') hst.preserves
+  preserves := hen.preserves.trans hen.ext (fun l d h h' => (hen.newObjs l d h h').1) hst.preserves
   assigns := by
-    intro l bs' x t e e₃ hwl hm he he₃
+    intro l bs x t e e₃ hwl hm he he₃
     have hlt := Logic.lt_of_env? he
-    have he₂ : (s.pushEnv r).env? l = some e := by rw [pushEnv_env?_old hlt]; exact he
-    have hwl₂ : (W.withEnv s.envs.size bs sh).envs l = some bs' := by
-      rw [(withEnv_old hlt).1]; exact hwl
-    rcases hst.assigns l bs' x t e e₃ hwl₂ hm he₂ he₃ with h | ⟨ha, hres⟩ | ⟨hc, hsh⟩ | ⟨_, hl⟩
-    · exact .inl h
+    obtain ⟨e₁, he₁, _⟩ := hen.preserves.envs l e he
+    have h₁ : e₁.vars.lookup x = e.vars.lookup x := by
+      rcases hen.assigns l bs x t e e₁ hwl hm he he₁ with h | ⟨ha, _⟩ | ⟨hc, _⟩ | ⟨hi, _⟩
+      · exact h
+      · cases ha
+      · cases hc
+      · cases hi
+    have hwl₁ := (hen.ext.2 l bs hwl).1
+    rcases hst.assigns l bs x t e₁ e₃ hwl₁ hm he₁ he₃ with h | ⟨ha, hres⟩ | ⟨hc, hsh⟩ | ⟨_, hl⟩
+    · exact .inl (h.trans h₁)
     · refine .inr (.inl ⟨ha, ?_⟩)
       cases hres with
-      | here he' _ => exact absurd (Logic.lt_of_env? he) (by
-          rw [pushEnv_env?_new] at he'; cases he'; simp)
+      | here he' _ =>
+        rw [hn₁] at he'; cases he'
+        exact absurd hlt (Nat.lt_irrefl _)
       | outer he' _ _ ho hres' =>
-        rw [pushEnv_env?_new] at he'
+        rw [hn₁] at he'
         cases he'
         rw [hr] at ho
         cases ho
-        exact Preserves.pushEnv.resolves_back hs hres' henv
-    · exact .inr (.inr (.inl ⟨hc, by rw [← (withEnv_old hlt).2]; exact hsh⟩))
+        exact hen.preserves.resolves_back hs hres' henv
+    · exact .inr (.inr (.inl ⟨hc, by rw [← (hen.ext.2 l bs hwl).2]; exact hsh⟩))
     · exact absurd hlt (by rw [hl]; exact Nat.lt_irrefl _)
   newObjs := by
     intro l d h h'
-    obtain ⟨hge, hk⟩ := hst.newObjs l d h h'
-    exact ⟨by simpa using hge, hk⟩
+    cases h₁ : W₁.objs l with
+    | none =>
+      obtain ⟨hge, hk⟩ := hst.newObjs l d h h₁
+      exact ⟨Nat.le_trans hen.preserves.objs_size hge, hk⟩
+    | some d₁ =>
+      have hd := hst.ext.1 l d₁ h₁
+      rw [h] at hd
+      exact Option.some.inj hd ▸ hen.newObjs l d₁ h₁ h'
   newEnvs := by
-    intro l bs' h h'
-    cases h₂ : (W.withEnv s.envs.size bs sh).envs l with
-    | none => exact Nat.le_trans (by simp) (hst.newEnvs l bs' h h₂)
-    | some _ =>
-      simp only [StoreTy.withEnv] at h₂
-      split at h₂
-      · rename_i he; subst he; exact Nat.le_refl _
-      · rw [h₂] at h'; cases h'
+    intro l bs h h'
+    cases h₁ : W₁.envs l with
+    | none => exact Nat.le_trans hen.preserves.envs_size (hst.newEnvs l bs h h₁)
+    | some bs₁ => exact hen.newEnvs l bs₁ h₁ h'
+  closures := hst.closures ∘ hen.closures
 
 end JS.Types

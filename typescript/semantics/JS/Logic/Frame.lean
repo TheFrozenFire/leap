@@ -250,23 +250,24 @@ theorem Kept.write {s s' : State} (h : Kept s s') {l : EnvLoc} (hl : l ≠ s.glo
 /-- `let x = e;` or `const x = e;` at the top of a function body: the binding is initialized with
 the value of `e`. -/
 theorem Frame.declIdent {kind : DeclKind} {x : String} {m : Bool} {e : Expr} {rest : List Stmt}
-    (_ : Frame c Γ c.fenv σ) (hk : kind ≠ .var) (hx : Γ.lookup x = some ⟨none, m⟩) (hf : ∀ f, e ≠ .function f)
+    (_ : Frame c Γ c.fenv σ) (hk : kind ≠ .var) (_hx : Γ.lookup x = some ⟨none, m⟩) (hf : ∀ f, e ≠ .function f)
     (hc : ∀ n cl, e ≠ .class n cl)
-    (he : Total (evalExpr · c.fenv e) ⟨fun v σ1 => Frame c Γ c.fenv σ1 ∧ v.Valid σ1 ∧
-      ∀ σ2, Frame c (updateVars Γ x ⟨some v, m⟩) c.fenv σ2 → Kept σ1 σ2 →
+    (he : Total (evalExpr · c.fenv e) ⟨fun v σ1 => ∃ Γ1, Frame c Γ1 c.fenv σ1 ∧ Γ1.lookup x = some ⟨none, m⟩ ∧ v.Valid σ1 ∧
+      ∀ σ2, Frame c (updateVars Γ1 x ⟨some v, m⟩) c.fenv σ2 → Kept σ1 σ2 →
         Total (evalStmts · c.fenv rest) Q.post σ2, Q.throw⟩ σ) :
     Total (evalStmts · c.fenv (.decl kind [(.ident x, some e)] :: rest)) Q.post σ := by
   refine evalStmts_cons (evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk
     (evalNamed_expr hf hc (Total.mono he (fun v σ1 hv => ?_) (fun _ _ h => h))))))
-  obtain ⟨hF1, hv, hk1⟩ := hv
-  refine bindPattern_ident hF1.record hx (evalDecls_nil ?_)
+  obtain ⟨Γ1, hF1, hx1, hv, hk1⟩ := hv
+  refine bindPattern_ident hF1.record hx1 (evalDecls_nil ?_)
   exact hk1 _ (hF1.write (b := ⟨some v, m⟩) fun w hw => by cases hw; exact hv)
     ((Kept.refl σ1).write hF1.fenv_ne_global _ _ _)
 
-theorem run_allocArray {s : State} (vals : List Value) :
+theorem run_allocArray {s : State} {vals : List Value} (h : vals.length ≤ 2^32 - 1) :
     run (allocArray vals) s =
       (.ok s.objs.size, { s with objs := s.objs.push (denseArray s.intrinsics.arrayPrototype vals) }) := by
-  simp [allocArray, intrinsics, run_bind, run_allocObj, zipIdx_denseProps, denseArray, arrayPrefix]
+  simp [allocArray, intrinsics, run_bind, run_allocObj, zipIdx_denseProps, denseArray, arrayPrefix,
+    show ¬ vals.length > 4294967295 by omega]
 
 /-- An iteration is kept by a write of a binding of another record than the global one. -/
 theorem Iterating.write {s₀ σ : State} {r : IteratorRecord} {l : Loc} {vals : List Value} {i : Nat}
@@ -331,7 +332,9 @@ theorem Frame.declHeadRest {kind : DeclKind} {h t : String} {mh mt : Bool} {e : 
       run_tryCatch, run_initializeBinding hRB hh, hv0, hσC]
     have hRE : σE.env? c.fenv = some R' := by rw [← hσE]; exact hRD
     rw [hlistD (k + 1) k (by lomega)]
-    simp only [run_allocArray, hσE, run_initializeBinding hRE ht, hσF]
+    have hlen : (vals.drop 1).length ≤ 2^32 - 1 := by
+      have := hd.length_le hw; simp; omega
+    simp only [run_allocArray hlen, hσE, run_initializeBinding hRE ht, hσF]
   -- The state after the declaration.
   have hwD : World σD := hw.of_kept hkD hcD
   have hcE : CellsWF σE := by
@@ -384,7 +387,7 @@ theorem Frame.array {elems : List ArrayElem} {Q : Post Value} (_ : Frame c Γ en
         Q.ok (.object σ1.objs.size) σ2, Q.throw⟩ σ) :
     Total (evalExpr · env (.array elems)) Q σ := by
   refine evalExpr_array (Total.mono h (fun vals σ1 ⟨ws, hvals, hF, hws, hlen, hk⟩ => ?_) (fun _ _ h => h))
-  show Q.ok _ _
+  refine ⟨by rw [hvals, List.length_map]; exact hlen, ?_⟩
   rw [hvals, literalArray_some]
   refine hk _ (hF.alloc (ObjWF.denseArray hF.world.arrayPrototype_lt hlen
     fun w hw => (hws w hw).mono (by simp))) (Extends.pushObj _).kept ?_
@@ -473,10 +476,10 @@ def ReturnsNumbers (s : State) (ys : Array Number) (fresh : Loc → Prop) : Post
     Extends s s', fun _ _ => False⟩
 
 /-- A total call with `ReturnsNumbers` has, for all fuel above some bound, exactly this outcome. -/
-theorem Total.returnsNumbers {c : Nat → M Value} {s : State} {ys : Array Number}
-    {fresh : Loc → Prop} (h : Total c (ReturnsNumbers s ys fresh) s) :
+theorem Total.returnsNumbers {c : Nat → M Value} {s s₀ : State} {ys : Array Number}
+    {fresh : Loc → Prop} (h : Total c (ReturnsNumbers s₀ ys fresh) s) :
     ∃ k₀ out s', (∀ k, k₀ ≤ k → run (c k) s = (.ok (.object out), s')) ∧
-      DenseNumbers s' out ys ∧ fresh out ∧ World s' ∧ Extends s s' := by
+      DenseNumbers s' out ys ∧ fresh out ∧ World s' ∧ Extends s₀ s' := by
   obtain ⟨k₀, ⟨r, s'⟩, hk, hq⟩ := h.converges
   rcases r with e | v
   · cases e <;> cases hq

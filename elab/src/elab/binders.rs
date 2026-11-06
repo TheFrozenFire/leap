@@ -1,4 +1,5 @@
 //! Binders, `fun`, `∀`, arrows, `let` and `have` (Lean's `Elab/Binders.lean`).
+use crate::core::Core;
 use super::Elab;
 use crate::expr::{E, Expr, BI};
 use crate::meta::{R, err};
@@ -13,7 +14,7 @@ pub struct BinderView {
     pub ty: Syntax,
 }
 
-impl Elab {
+impl<C: Core> Elab<C> {
     fn binder_ident_name(&mut self, s: &Syntax) -> Name {
         match s.ident_name() {
             Some(n) => n,
@@ -57,7 +58,7 @@ impl Elab {
             };
             return Ok(vec![BinderView { id, bi: BI::Inst, ty: b.arg(2) }]);
         } else {
-            return err(format!("unsupported binder {}", self.m.st.names.display(k)));
+            return err(format!("unsupported binder {}", self.m.st().names.display(k)));
         };
         // `ty` is `null(":" T)` or empty.
         let ty = if ty.nargs() >= 2 { ty.arg(1) } else { self.hole() };
@@ -69,8 +70,8 @@ impl Elab {
                     // `(x : T := by tac)`: `autoParam T stx`. The tactic is not run
                     // for binders; its syntax does not matter up to definitional
                     // equality (`autoParam` unfolds to `T`).
-                    let ap = self.m.k.auto_param;
-                    let missing = self.m.st.names.of("Lean.Syntax.missing");
+                    let ap = self.m.k().auto_param;
+                    let missing = self.m.st().names.of("Lean.Syntax.missing");
                     let missing = self.expr_syntax_const(missing);
                     let ty2 = Syntax::node(
                         self.k.app,
@@ -86,7 +87,7 @@ impl Elab {
                 if d.kind() == self.k.binder_default {
                     // `(x : T := v)`: an `optParam`.
                     let v = d.arg(1);
-                    let opt = self.m.st.names.of("optParam");
+                    let opt = self.m.st().names.of("optParam");
                     let ty2 = Syntax::node(
                         self.k.app,
                         vec![Syntax::ident(opt), Syntax::node(self.k.null, vec![ty.clone(), v])],
@@ -122,33 +123,33 @@ impl Elab {
     }
 
     pub fn elab_forall(&mut self, stx: &Syntax) -> R<Expr> {
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = (|| {
             let bs: Vec<Syntax> = stx.arg(1).args().to_vec();
             let xs = self.elab_binders(&bs)?;
             let body = self.elab_type(&stx.arg(4))?;
             self.m.mk_forall(&xs, body)
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
     pub fn elab_arrow(&mut self, stx: &Syntax) -> R<Expr> {
         let d = self.elab_type(&stx.arg(0))?;
         let r = self.elab_type(&stx.arg(2))?;
-        let n = self.m.st.names.of("a._@._internal._hyg");
-        let n = self.m.st.names.num(n, 0);
-        Ok(self.m.st.pi(n, BI::Default, d, r))
+        let n = self.m.st().names.of("a._@._internal._hyg");
+        let n = self.m.st().names.num(n, 0);
+        Ok(self.m.st().pi(n, BI::Default, d, r))
     }
 
     pub fn elab_dep_arrow(&mut self, stx: &Syntax) -> R<Expr> {
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = (|| {
             let xs = self.elab_binders(&[stx.arg(0)])?;
             let body = self.elab_type(&stx.arg(2))?;
             self.m.mk_forall(&xs, body)
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
@@ -178,7 +179,7 @@ impl Elab {
             }
             views.append(&mut vs);
         }
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = (|| {
             let mut exp = expected;
             let mut xs = Vec::new();
@@ -190,7 +191,7 @@ impl Elab {
                 if let Some(et) = exp {
                     let et = self.m.instantiate_mvars(et);
                     let et = self.m.whnf(et);
-                    if let E::Pi(_, _, d, b2) = self.m.st.get(et) {
+                    if let E::Pi(_, _, d, b2) = self.m.st().get(et) {
                         let d = self.m.consume_type_annotations(d);
                         let _ = self.m.is_def_eq(t, d)?;
                         body_ty = Some(b2);
@@ -199,12 +200,12 @@ impl Elab {
                 let t = self.m.instantiate_mvars(t);
                 let x = self.m.push_local(v.id, t, None, v.bi, false);
                 xs.push(x);
-                exp = body_ty.map(|b2| self.m.st.instantiate1(b2, x));
+                exp = body_ty.map(|b2| self.m.st().instantiate1(b2, x));
             }
             let e = self.elab_ensuring(&body, exp)?;
             self.m.mk_lambda(&xs, e)
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
@@ -231,12 +232,12 @@ impl Elab {
         // `letId` holds the identifier or a hygiene placeholder (`this`).
         let id = match id_stx.arg(0).ident_name() {
             Some(n) => n,
-            None => self.m.st.names.of("this"),
+            None => self.m.st().names.of("this"),
         };
         let binders: Vec<Syntax> = d.arg(1).args().to_vec();
         let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.hole() };
         let val_stx = d.arg(4);
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let (ty, val) = {
             let r = (|| {
                 let xs = self.elab_binders(&binders)?;
@@ -247,7 +248,7 @@ impl Elab {
                 let ty = self.m.mk_forall(&xs, ty)?;
                 Ok((ty, val))
             })();
-            self.m.lctx = saved;
+            self.m.set_lctx(saved);
             r?
         };
         let r = (|| {
@@ -257,10 +258,10 @@ impl Elab {
             let xid = self.m.fvar_id(x);
             // A `let` that is always kept (`usedLetOnly := false`).
             let ab = self.m.elim_mvar_deps(&[xid], b)?;
-            let ab = self.m.st.abstract_fvars(ab, &[xid]);
-            Ok(self.m.st.mk(E::Let(id, ty, val, ab, nondep)))
+            let ab = self.m.st().abstract_fvars(ab, &[xid]);
+            Ok(self.m.st().mk(E::Let(id, ty, val, ab, nondep)))
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
@@ -269,14 +270,14 @@ impl Elab {
     fn elab_fun_patterns(&mut self, binders: &[Syntax], body: &Syntax, expected: Option<Expr>) -> R<Expr> {
         self.try_postpone_if_none_or_mvar(expected)?;
         let Some(et) = expected else { return err("fun pattern: expected type is not known") };
-        let saved = self.m.lctx;
+        let saved = self.m.lctx();
         let r = (|| {
             let mut t = self.m.instantiate_mvars(et);
             let mut xs = Vec::new();
             let mut pats: Vec<(Syntax, Expr)> = Vec::new();
             for bd in binders {
                 t = self.m.whnf(t);
-                let E::Pi(x, bi, d, b) = self.m.st.get(t) else { return err("fun pattern: function type expected") };
+                let E::Pi(x, bi, d, b) = self.m.st().get(t) else { return err("fun pattern: function type expected") };
                 let d = self.m.consume_type_annotations(d);
                 let name = if bd.kind() == self.k.anonymous_ctor {
                     self.m.fresh_name("x._@._hyg")
@@ -294,13 +295,13 @@ impl Elab {
                     pats.push((bd.clone(), h));
                 }
                 xs.push(h);
-                t = self.m.st.instantiate1(b, h);
+                t = self.m.st().instantiate1(b, h);
                 let _ = x;
             }
             let e = self.destructure_all(&pats, t, body)?;
             self.m.mk_lambda(&xs, e)
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
@@ -324,17 +325,17 @@ impl Elab {
                 None => self.m.fresh_name("x._@._hyg"),
             };
             let vt = self.m.infer(v)?;
-            let saved = self.m.lctx;
+            let saved = self.m.lctx();
             let r = (|| {
                 let x = self.m.push_local(name, vt, Some(v), BI::Default, false);
                 let b = k(self, et)?;
                 let xid = self.m.fvar_id(x);
                 let b = self.m.elim_mvar_deps(&[xid], b)?;
                 let b = self.m.instantiate_mvars(b);
-                let ab = self.m.st.abstract_fvars(b, &[xid]);
-                Ok(self.m.st.instantiate1(ab, v))
+                let ab = self.m.st().abstract_fvars(b, &[xid]);
+                Ok(self.m.st().instantiate1(ab, v))
             })();
-            self.m.lctx = saved;
+            self.m.set_lctx(saved);
             return r;
         }
         if pat.kind() != self.k.anonymous_ctor {
@@ -343,8 +344,8 @@ impl Elab {
         let vt = self.m.infer(v)?;
         let vt = self.m.instantiate_mvars(vt);
         let vt = self.m.whnf(vt);
-        let (h, params) = self.m.st.app_args(vt);
-        let E::Const(ind, us) = self.m.st.get(h) else { return err("pattern: inductive type expected") };
+        let (h, params) = self.m.st().app_args(vt);
+        let E::Const(ind, us) = self.m.st().get(h) else { return err("pattern: inductive type expected") };
         let Some((ctor, nparams, nfields)) = self.m.is_structure_like(ind) else {
             return err("pattern: one-constructor type expected");
         };
@@ -363,27 +364,27 @@ impl Elab {
         if args.len() != nfields as usize {
             return err("pattern: wrong number of fields");
         }
-        let us_v: Vec<crate::level::Level> = self.m.st.lv.list_get(us).to_vec();
-        let saved = self.m.lctx;
+        let us_v: Vec<crate::level::Level> = self.m.st().lv.list_get(us).to_vec();
+        let saved = self.m.lctx();
         let r = (|| {
             // The motive, abstracting the discriminant when it is a variable.
             let mn = self.m.fresh_name("x._@._hyg");
             let mx = self.m.push_local_raw(mn, vt, None, BI::Default);
-            let mbody = match self.m.st.get(v) {
+            let mbody = match self.m.st().get(v) {
                 E::FVar(_) => self.m.kabstract(et, v)?,
                 _ => et,
             };
-            let mbody = if self.m.st.ex.lbr(mbody) > 0 { self.m.st.instantiate1(mbody, mx) } else { mbody };
+            let mbody = if self.m.st().ex.lbr(mbody) > 0 { self.m.st().instantiate1(mbody, mx) } else { mbody };
             let motive = self.m.mk_lambda(&[mx], mbody)?;
-            self.m.lctx = saved;
+            self.m.set_lctx(saved);
             // The minor premise.
-            let c = self.m.st.cnst(ctor, &us_v);
-            let capp = self.m.st.apps(c, &params[..nparams as usize]);
+            let c = self.m.st().cnst(ctor, &us_v);
+            let capp = self.m.st().apps(c, &params[..nparams as usize]);
             let mut ct = self.m.infer(capp)?;
             let mut fs = Vec::new();
             for a in &args {
                 ct = self.m.whnf(ct);
-                let E::Pi(x, bi, d, b) = self.m.st.get(ct) else { return err("pattern: constructor type") };
+                let E::Pi(x, bi, d, b) = self.m.st().get(ct) else { return err("pattern: constructor type") };
                 let name = match a.ident_name() {
                     Some(n) => n,
                     None => {
@@ -393,31 +394,31 @@ impl Elab {
                 };
                 let f = self.m.push_local(name, d, None, bi, false);
                 fs.push((a.clone(), f));
-                ct = self.m.st.instantiate1(b, f);
+                ct = self.m.st().instantiate1(b, f);
             }
             let fvars: Vec<Expr> = fs.iter().map(|(_, f)| *f).collect();
-            let ctor_app = self.m.st.apps(capp, &fvars);
-            let et2 = self.m.st.beta(motive, &[ctor_app]);
+            let ctor_app = self.m.st().apps(capp, &fvars);
+            let et2 = self.m.st().beta(motive, &[ctor_app]);
             let nested: Vec<(Syntax, Expr)> = fs.into_iter().filter(|(a, _)| a.kind() == self.k.anonymous_ctor).collect();
             let inner = if nested.is_empty() { k(self, et2)? } else { self.destructure_nested(&nested, et2, k)? };
             let minor = self.m.mk_lambda(&fvars, inner)?;
-            self.m.lctx = saved;
+            self.m.set_lctx(saved);
             // `@ind.casesOn params motive v minor`.
-            let cases = self.m.st.names.str(ind, "casesOn");
+            let cases = self.m.st().names.str(ind, "casesOn");
             let Some(cinfo) = self.m.find(cases) else { return err("casesOn not found") };
             let n_cases = cinfo.lparams.len();
             let mut cus = Vec::new();
             if n_cases > us_v.len() {
                 let mt = self.m.infer(et)?;
                 let mt = self.m.whnf(mt);
-                let E::Sort(l) = self.m.st.get(mt) else { return err("motive sort") };
+                let E::Sort(l) = self.m.st().get(mt) else { return err("motive sort") };
                 cus.push(l);
             }
             cus.extend_from_slice(&us_v);
-            let cc = self.m.st.cnst(cases, &cus);
-            Ok(self.m.st.apps(cc, &[&params[..nparams as usize], &[motive, v, minor]].concat()))
+            let cc = self.m.st().cnst(cases, &cus);
+            Ok(self.m.st().apps(cc, &[&params[..nparams as usize], &[motive, v, minor]].concat()))
         })();
-        self.m.lctx = saved;
+        self.m.set_lctx(saved);
         r
     }
 
@@ -444,7 +445,7 @@ impl Elab {
     }
 
     fn expr_syntax_const(&mut self, c: Name) -> Syntax {
-        let e = self.m.st.cnst(c, &[]);
+        let e = self.m.st().cnst(c, &[]);
         self.expr_syntax(e)
     }
 
@@ -491,27 +492,5 @@ impl Elab {
     }
     fn destructure_all_pub(&mut self, pats: &[(Syntax, Expr)], et: Expr, body: &Syntax) -> R<Expr> {
         self.destructure_all(pats, et, body)
-    }
-
-    /// `by assumption`: a local hypothesis of the expected type.
-    pub fn elab_by(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let seq = stx.arg(1);
-        let tacs: Vec<Syntax> = seq.arg(0).arg(0).args().iter().filter(|t| t.atom_val() != Some(";")).cloned().collect();
-        if tacs.len() != 1 || tacs[0].kind() != self.k.tactic_assumption {
-            return err("tactic blocks are not supported");
-        }
-        self.try_postpone_if_none_or_mvar(expected)?;
-        let Some(et) = expected else { return err("assumption: expected type is not known") };
-        self.synthesize(super::Postpone::Yes)?;
-        let et = self.m.instantiate_mvars(et);
-        for x in self.m.ctx_fvars(self.m.lctx).into_iter().rev() {
-            let t = self.m.fvars[x as usize].ty;
-            let s = self.m.save();
-            if self.m.is_def_eq(t, et).unwrap_or(false) {
-                return Ok(self.m.st.fvar(x));
-            }
-            self.m.restore(s);
-        }
-        err("assumption: no hypothesis of the expected type")
     }
 }

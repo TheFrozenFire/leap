@@ -46,7 +46,7 @@ theorem EnvMatches.popJump {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {
 
 theorem Typed.pushJump {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     {j : Jump} (h : Typed W s env Γ σ Φ) : Typed W s env (Γ.pushJump j) σ Φ :=
-  ⟨h.tvars, h.store, h.library, h.flow.pushJump⟩
+  ⟨h.tvars, h.store, h.library, h.flow.pushJump, h.closed, h.closures, h.wf⟩
 
 /-- The facts of a jump that satisfies `p` hold at the join of those jumps' facts. -/
 theorem Jumps.flow_mem {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {J : Jumps}
@@ -142,7 +142,7 @@ theorem safe_throw {P : Expr → Prop} (ih : ExprSafe P k) {e : Expr} {τ : Ty} 
   simp only [evalLabeled]
   simp only [Stmt.summary] at hc ⊢
   refine Out.bind_into (sm₂ := {}) ht.store ht.env (ih hP hd hc ht)
-    (fun W₁ v s₁ hst _ => ⟨W₁, Step.refl hst.ok env {} []⟩) (by simp) (by simp)
+    (fun W₁ v s₁ hst ⟨hvv, _⟩ => ⟨W₁, Step.refl hst.ok env {} [], hvv⟩) (by simp) (by simp)
 
 theorem StmtR.mono {Φ₁ Φ' : Fl} {J₁ J' : Jumps} {W' : StoreTy} {c : Completion} {s' : State}
     {Γ' : Ctx} (h : StmtR env Γ' σ Φ₁ J₁ W' c s')
@@ -229,6 +229,7 @@ theorem safe_labeled {Q : Stmt → Prop} (ihs : StmtSafe Q k) {l : String} {st :
   · cases e with
     | throw v => exact ho
     | outOfFuel => trivial
+    | limit _ => trivial
     | unsupported => exact ho
   · obtain ⟨W', hst, hR⟩ := ho
     have keep : ∀ j Ψ, (j, Ψ) ∈ J → isBreakOf l j = false →

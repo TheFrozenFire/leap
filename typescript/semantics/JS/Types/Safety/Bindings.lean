@@ -108,8 +108,8 @@ theorem ObjOK.write_data {o : Obj} {d : ObjTy} (hd : ∀ F, d ≠ .function F) (
     | step ho hown hu _ ih => exact .step (by simpa using ho) hown hu ih
   cases d with
   | record fs =>
-    refine ⟨h.1, h.2.1, fun n m t hm => ?_⟩
-    have := h.2.2 n m t hm
+    refine ⟨h.1, h.2.1, h.2.2.1, fun n m t hm => ?_⟩
+    have := h.2.2.2 n m t hm
     revert this
     split
     · exact id
@@ -173,9 +173,9 @@ theorem ClosureHasType.write_declared {c : Closure} {F : Ty} {bs : List (String 
     (h : ClosureHasType W s c F) : ClosureHasType W (writeBinding s l e x { b with value := some v }) c F := by
   have hp : Preserves W s (writeBinding s l e x { b with value := some v }) :=
     Preserves.write he hb rfl rfl
-  obtain ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ, henv, hsh⟩ := h
+  obtain ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl, henv, hsh⟩ := h
   have henv' : FlowOK W s c.env Γc σ (entryFlow []) := henv
-  refine ⟨f, Γc, F₀, σ, hc, hk, hf, hF, hσ,
+  refine ⟨f, Γc, F₀, σ, hc, hk, hf, hwf, hwF, hF, hσ, hcl,
     henv'.write_declared hs he hb hw hm hv rfl rfl, fun y hy l' bs' t' hr => hsh y hy l' bs' t'
       (hp.resolves_back hs hr (henv'.this.elim fun _ hv => hv.1.exists_env))⟩
 

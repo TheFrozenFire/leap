@@ -1,36 +1,83 @@
-import JS.Types.Safety.Assign
+import JS.Types.Safety.Spread
+import JS.Types.Safety.PlaceAssign
+import JS.Types.Safety.ObjectLit
+import JS.Types.Safety.NamedFunction
 
 /-!
-# First-order expressions
+# Expressions of the fragment
 
-Expressions without calls, allocation or functions: literals, variables, `this`, the operators
-and tests, conditionals and logical operators, property reads, and assignments and updates of
-variables. Their safety holds at every fuel.
+Literals, variables, `this`, the operators and tests, conditionals and logical operators, property
+and index reads, assignments of variables, properties and elements, updates of variables,
+anonymous function literals, calls of variables, method calls, array literals of expressions, and
+object literals of initialized properties.
+The safety of an expression at one more fuel follows from that of expressions with each fuel up
+to it and from that of calls with as much fuel.
 -/
 
-namespace JS
-
-/-- An expression of the first-order fragment. -/
-def Expr.firstOrder : Expr → Bool
-  | .num _ | .str _ | .bool _ | .null | .undefined | .ident _ | .this => true
-  | .unary _ e | .member e _ => e.firstOrder
-  | .binary _ a b | .logical _ a b | .seq a b => a.firstOrder && b.firstOrder
-  | .cond a b c => a.firstOrder && b.firstOrder && c.firstOrder
-  | .assign _ (.ident _) v => v.firstOrder
-  | .update _ _ (.ident _) => true
-  | _ => false
-
-end JS
 
 namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_bind_error run_pure run_throw)
 
-/-- First-order expressions. -/
-def FirstOrder (e : Expr) : Prop := e.firstOrder = true
+/-- Expressions of the fragment. -/
+def FragmentExpr (e : Expr) : Prop := e.inFragment = true
 
-theorem Expr.firstOrder_unnamed {e : Expr} (h : e.firstOrder = true) : e.unnamed = true := by
-  cases e <;> simp_all [Expr.firstOrder, Expr.unnamed]
+theorem ArrayElem.exprsInFragment_mem {args : List ArrayElem} (h : ArrayElem.exprsInFragment args = true) :
+    ∀ el ∈ args, ∃ e, el = .expr e ∧ FragmentExpr e := by
+  induction args with
+  | nil => intro el hel; cases hel
+  | cons a args ih =>
+    intro el hel
+    cases a with
+    | expr e =>
+      simp only [ArrayElem.exprsInFragment, Bool.and_eq_true] at h
+      rcases List.mem_cons.mp hel with rfl | hel
+      · exact ⟨e, rfl, h.1⟩
+      · exact ih h.2 el hel
+    | _ => simp [ArrayElem.exprsInFragment] at h
+
+theorem ArrayElem.elemsInFragment_mem {elems : List ArrayElem} (h : ArrayElem.elemsInFragment elems = true) :
+    ∀ el ∈ elems, ∃ e, (el = .expr e ∨ el = .spread e) ∧ FragmentExpr e := by
+  induction elems with
+  | nil => intro el hel; cases hel
+  | cons a elems ih =>
+    intro el hel
+    cases a with
+    | expr e | spread e =>
+      simp only [ArrayElem.elemsInFragment, Bool.and_eq_true] at h
+      rcases List.mem_cons.mp hel with rfl | hel
+      · exact ⟨e, by simp, h.1⟩
+      · exact ih h.2 el hel
+    | hole => simp [ArrayElem.elemsInFragment] at h
+
+/-- The elements of a tuple literal are expressions. -/
+theorem HasTupleElems.exprs {Γ : Ctx} :
+    ∀ {Φ Φ' : Fl} {elems : List ArrayElem} {ts : List Ty}, HasTupleElems Γ Φ elems ts Φ' →
+      ∀ el ∈ elems, ∃ e, el = .expr e
+  | _, _, [], _, _ => fun _ hel => by cases hel
+  | _, _, _ :: _, _, h => by
+    cases h with
+    | expr _ _ hrest =>
+      intro el hel
+      rcases List.mem_cons.mp hel with rfl | hel
+      · exact ⟨_, rfl⟩
+      · exact hrest.exprs el hel
+
+theorem PropDef.initsInFragment_parts {props : List PropDef} (h : PropDef.initsInFragment props = true) :
+    ∃ parts : List (JSString × Expr), props = parts.map (fun ke => .init (.lit ke.1) ke.2) ∧
+      ∀ ke ∈ parts, FragmentExpr ke.2 := by
+  induction props with
+  | nil => exact ⟨[], rfl, fun _ h => by cases h⟩
+  | cons p ps ih =>
+    match p, h with
+    | .init (.lit k) e, h =>
+      simp only [PropDef.initsInFragment, Bool.and_eq_true] at h
+      obtain ⟨parts, rfl, hparts⟩ := ih h.2
+      refine ⟨(k, e) :: parts, rfl, fun ke hke => ?_⟩
+      rcases List.mem_cons.mp hke with rfl | hke
+      · exact h.1
+      · exact hparts ke hke
+    | .init (.computed _) _, h | .spread _, h | .method .., h => simp [PropDef.initsInFragment] at h
 
 /-- The place an identifier target denotes: its variable. -/
 theorem HasPlace.ident_inv {Γ : Ctx} {Φ : Flow} {x : String} {pl : Place} {r w : Ty} {Φ₁ : Fl}
@@ -40,17 +87,46 @@ theorem HasPlace.ident_inv {Γ : Ctx} {Φ : Flow} {x : String} {pl : Place} {r w
   cases h with
   | var hx hm _ hr => exact ⟨_, hx, hm, hr, rfl, rfl, rfl⟩
 
+/-- Expressions of the fragment are safe when evaluated with a name: an anonymous function gets
+the name, and anything else evaluates as itself. -/
+theorem namedSafe {k : Nat} (ih : ExprSafe FragmentExpr k) : NamedSafe FragmentExpr k := by
+  intro Γ σ Φ e τ Φt Φf W s env name hfo hd hc ht
+  by_cases hun : e.unnamed = true
+  · rw [evalNamed_unnamed hun]
+    exact ih hfo hd hc ht
+  · obtain ⟨nm, ps, r, b, kd, rfl⟩ : ∃ nm ps r b kd, e = .function (.mk nm ps r b kd) := by
+      cases e <;> simp_all [Expr.unnamed, FragmentExpr, Expr.inFragment]
+      rename_i f
+      rcases f with ⟨nm, ps, r, b, kd⟩
+      exact ⟨_, _, _, _, _, rfl⟩
+    cases nm with
+    | some _ => simp [Expr.unnamed] at hun
+    | none =>
+      obtain ⟨F, hwF, hf, hsub, rfl, rfl⟩ := hd.function_inv _ rfl Φ rfl
+      have heval : evalNamed (k + 1) env (.function (.mk none ps r b kd)) name =
+          makeClosure (.mk none ps r b kd) env name := by
+        simp only [evalNamed]
+      rw [heval]
+      simp only [FragmentExpr, Expr.inFragment] at hfo
+      simp only [Expr.summary] at hc ⊢
+      refine (makeClosure_out ht hfo hf hwF hc).mono (fun _ h => h) (fun h => h) (fun _ h => h)
+        (fun W' v s' _ ⟨hv, hty, hfl⟩ => ⟨hv, hty.of_subtype (sub_subst σ _ _ hsub), ?_⟩)
+      simp only [ite_self]
+      exact FlowOK.congr hfl rfl rfl
+
+
 set_option maxHeartbeats 8000000 in
-/-- The induction step for first-order expressions: safety at fuel `k + 1` from safety at every
-smaller fuel, by recursion over the derivation for subsumption. -/
-theorem firstOrder_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FirstOrder j) (hnat : NatSucc) {Γ : Ctx} {Φ' : Fl}
+/-- The induction step for expressions: safety at fuel `k + 1` from safety at every smaller fuel and
+that of calls with fuel `k`, by recursion over the derivation for subsumption. -/
+theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hcall : CallSafe k)
+    {Γ : Ctx} {Φ' : Fl}
     {e : Expr} {τ : Ty} {Φt Φf : Fl} (hd : HasType Γ Φ' e τ Φt Φf) :
     ∀ (Φ : Flow) (σ : List (String × Ty)) (W : StoreTy) (s : State) (env : EnvLoc), some Φ = Φ' →
-      FirstOrder e → Γ.Covers e.summary → Typed W s env Γ σ Φ →
+      FragmentExpr e → Γ.Covers e.summary → Typed W s env Γ σ Φ →
       Out W s env e.summary [] (ExprR env Γ σ τ Φt Φf) (run (evalExpr (k + 1) env e) s) := by
-  have ihk : ExprSafe FirstOrder k := ih k (Nat.le_refl k)
+  have ihk : ExprSafe FragmentExpr k := ih k (Nat.le_refl k)
   has_type_rec (fun Γ Φ' e τ Φt Φf _ => ∀ (Φ : Flow) (σ : List (String × Ty)) (W : StoreTy)
-      (s : State) (env : EnvLoc), some Φ = Φ' → FirstOrder e → Γ.Covers e.summary →
+      (s : State) (env : EnvLoc), some Φ = Φ' → FragmentExpr e → Γ.Covers e.summary →
       Typed W s env Γ σ Φ →
       Out W s env e.summary [] (ExprR env Γ σ τ Φt Φf) (run (evalExpr (k + 1) env e) s)) using hd
   case dead => intro _ _ _ _ _ _ _ hΦ; cases hΦ
@@ -82,15 +158,15 @@ theorem firstOrder_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FirstOrder j) (hna
     exact safe_void ihk hfo he hc ht
   case binary =>
     intro Γ Φ a s at' af b t bt bf op τ hda hdb hop _ _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
-    simp only [FirstOrder, Expr.firstOrder, Bool.and_eq_true] at hfo
-    exact safe_binary ihk hnat hfo.1 hfo.2 hda hdb hop hc ht
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+    exact safe_binary ihk hfo.1 hfo.2 hda hdb hop hc ht
   case boundLt =>
     intro i I Γ Φ s t f a e ro hI hdi hsub _ hτ _ Φ₀ σ W st env hΦ hfo _ ht; cases hΦ
-    simp only [FirstOrder, Expr.firstOrder, Bool.and_eq_true] at hfo
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
     exact safe_boundLt ihk hfo.1 hI hdi hsub hτ ht
   case boundGt =>
     intro i I Γ Φ s t f a e ro hI hdi hsub _ hτ _ Φ₀ σ W st env hΦ hfo _ ht; cases hΦ
-    simp only [FirstOrder, Expr.firstOrder, Bool.and_eq_true] at hfo
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
     exact safe_boundGt ihk hfo.2 hI hdi hsub hτ ht
   case lengthZero =>
     intro op eq z Φ a Γ e ro hop hz _ hτ Φ₀ σ W st env hΦ _ _ ht; cases hΦ
@@ -106,26 +182,33 @@ theorem firstOrder_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FirstOrder j) (hna
     exact safe_eqField hop hx hτ hrf hl ht
   case and =>
     intro Γ Φ a s at' af b t bt bf hda hdb _ _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
-    simp only [FirstOrder, Expr.firstOrder, Bool.and_eq_true] at hfo
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
     exact safe_and ihk hfo.1 hfo.2 hda hdb hc ht
   case or =>
     intro Γ Φ a s at' af b t bt bf hda hdb _ _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
-    simp only [FirstOrder, Expr.firstOrder, Bool.and_eq_true] at hfo
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
     exact safe_or ihk hfo.1 hfo.2 hda hdb hc ht
   case nullish =>
     intro Γ Φ a s at' af b t bt bf hda hdb _ _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
-    simp only [FirstOrder, Expr.firstOrder, Bool.and_eq_true] at hfo
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
     exact safe_nullish ihk hfo.1 hfo.2 hda hdb hc ht
   case cond =>
     intro Γ Φ c s ct cf a t at' af b u bt bf hdc hda hdb _ _ _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
-    simp only [FirstOrder, Expr.firstOrder, Bool.and_eq_true] at hfo
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
     exact safe_cond ihk hfo.1.1 hfo.1.2 hfo.2 hdc hda hdb hc ht
   case member =>
     intro Γ Φ o s t f name τ hdo hm _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
     exact safe_member ihk hfo hdo hm hc ht
+  case elem =>
+    intro _ _ _ _ _ _ _ _ _ _ hI _ hτ _ hb _ Φ₀ σ W st env hΦ _ _ ht; cases hΦ
+    exact safe_elem hI hτ hb ht
+  case index =>
+    intro _ _ _ _ _ _ _ _ _ _ _ hdo hdk hτ _ _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+    exact safe_index ihk hfo.1 hfo.2 hdo hdk hτ hc ht
   case seq =>
     intro Γ Φ a s at' af b t bt bf hda hdb _ _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
-    simp only [FirstOrder, Expr.firstOrder, Bool.and_eq_true] at hfo
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
     exact safe_seq ihk hfo.1 hfo.2 hda hdb hc ht
   case assign =>
     intro Γ Φ target pl r w Φ₁ v s t f hpl hdv hsub _ _ _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
@@ -137,9 +220,32 @@ theorem firstOrder_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FirstOrder j) (hna
         simp only [evalExpr, Expr.isPattern, Bool.false_eq_true, ↓reduceIte, evalRef]
         rw [run_bind, run_throw]; trivial
       | succ k =>
-        have ihk' : ExprSafe FirstOrder k := ih k (Nat.le_succ k)
-        exact safe_assign_var ihk' hx hmut hfo (Expr.firstOrder_unnamed hfo) hdv hsub hc ht
-    | _ => simp [FirstOrder, Expr.firstOrder] at hfo
+        have ihk' : ExprSafe FragmentExpr k := ih k (Nat.le_succ k)
+        simp only [FragmentExpr, Expr.inFragment] at hfo
+        exact safe_assign_var (namedSafe ihk') hx hmut hfo hdv hsub hc ht
+    | member o name =>
+      cases hpl with
+      | prop hdo hw _ =>
+        cases k with
+        | zero =>
+          simp only [evalExpr, Expr.isPattern, Bool.false_eq_true, ↓reduceIte, evalRef]
+          rw [run_bind, run_throw]; trivial
+        | succ j =>
+          simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+          exact safe_assign_prop (ih j (by omega)) (ih (j + 1) (by omega)) hfo.1 hfo.2 hdo hw hdv hsub hc ht
+    | index o key =>
+      cases k with
+      | zero =>
+        simp only [evalExpr, Expr.isPattern, Bool.false_eq_true, ↓reduceIte, evalRef]
+        rw [run_bind, run_throw]; trivial
+      | succ j =>
+        simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+        cases hpl with
+        | elem hI _ hτ _ hb => exact safe_assign_elem (ih (j + 1) (by omega)) hfo.2 hI hτ hb hdv hsub hc ht
+        | tupleElem hdo hl hi hts =>
+          exact safe_assign_tuple (ih j (by omega)) (ih (j + 1) (by omega)) hfo.1.1 hfo.2 hdo hl hi hts hdv
+            hsub hc ht
+    | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case assignOp =>
     intro Γ Φ target pl r w Φ₁ v s t f op τ hpl hdv hop hsub _ _ _ Φ₀ σ W st env hΦ hfo hc ht
     cases hΦ
@@ -151,8 +257,9 @@ theorem firstOrder_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FirstOrder j) (hna
         simp only [evalExpr, evalRef]
         rw [run_bind, run_throw]; trivial
       | succ k =>
-        exact safe_assignOp_var ihk hnat hx hmut hr hfo hdv hop hsub hc ht
-    | _ => simp [FirstOrder, Expr.firstOrder] at hfo
+        simp only [FragmentExpr, Expr.inFragment] at hfo
+        exact safe_assignOp_var ihk hx hmut hr hfo hdv hop hsub hc ht
+    | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case update =>
     intro Γ Φ target pl r w Φ₁ n incr pre hpl hr hn hsub _ _ Φ₀ σ W st env hΦ hfo hc ht
     cases hΦ
@@ -164,44 +271,62 @@ theorem firstOrder_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FirstOrder j) (hna
         simp only [evalExpr, evalRef]
         rw [run_bind, run_throw]; trivial
       | succ k =>
-        exact safe_update_var hnat hx hmut hτ hr hn hsub ht
-    | _ => simp [FirstOrder, Expr.firstOrder] at hfo
+        exact safe_update_var hx hmut hτ hr hn hsub ht
+    | _ => simp [FragmentExpr, Expr.inFragment] at hfo
+  case function =>
+    intro f Γ F Φ _ hfresh hwF hf _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
+    rcases f with ⟨nm, ps, r, b, kd⟩
+    cases nm with
+    | none =>
+      simp only [FragmentExpr, Expr.inFragment] at hfo
+      exact safe_function hfo hwF hf hc ht
+    | some x =>
+      cases kd with
+      | normal =>
+        exact safe_named_function (by simpa [FragmentExpr, Expr.inFragment] using hfo) hfresh hwF hf hc ht
+      | _ => simp [FragmentExpr, Expr.inFragment] at hfo
+  case array =>
+    intro elems Γ Φ τ Φ' hde _ _ Φ₀ σ W st env hΦ hfo hc ht
+    cases hΦ
+    simp only [FragmentExpr, Expr.inFragment] at hfo
+    exact safe_array_lit ih (ArrayElem.elemsInFragment_mem hfo) hde hc ht
+  case object =>
+    intro _ _ _ _ _ _ hprops hso _ _ Φ₀ σ W st env hΦ hfo hc ht
+    cases hΦ
+    simp only [FragmentExpr, Expr.inFragment] at hfo
+    obtain ⟨parts, rfl, hparts⟩ := PropDef.initsInFragment_parts hfo
+    exact safe_object_lit (fun j' hj => namedSafe (ih j' (by omega))) hparts hprops hso hc ht
+  case tuple =>
+    intro elems Γ Φ ts Φ' hde _ _ Φ₀ σ W st env hΦ hfo hc ht
+    cases hΦ
+    simp only [FragmentExpr, Expr.inFragment] at hfo
+    exact safe_tuple_lit ih (fun el hel => by
+      obtain ⟨e, he, hPe⟩ := ArrayElem.elemsInFragment_mem hfo el hel
+      obtain ⟨e', rfl⟩ := hde.exprs el hel
+      rcases he with he | he <;> cases he
+      exact ⟨e, rfl, hPe⟩) hde hc ht
+  case callMethod =>
+    intro o s ot of m tps recv ps rest res targs args Φa Γ Φ hdo hm hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
+      hΦ hfo hc ht
+    cases hΦ
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+    exact safe_callMethod ih hcall hfo.1 (ArrayElem.exprsInFragment_mem hfo.2) hdo hm hlen hwf hav hr ha hc ht
+  case call =>
+    intro callee tps recv ps rest res targs args Φa Γ Φ ct cf hpr hdf hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
+      hΦ hfo hc ht
+    cases hΦ
+    cases callee with
+    | ident x =>
+      simp only [FragmentExpr, Expr.inFragment] at hfo
+      exact safe_call_ident ih hcall (by simp [FragmentExpr, Expr.inFragment])
+        (ArrayElem.exprsInFragment_mem hfo) hdf hlen hwf hav hr ha hc ht
+    | member => simp [isPropRef] at hpr
+    | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   all_goals intros
   all_goals first
     | trivial
-    | (rename_i hfo _ _; simp [FirstOrder, Expr.firstOrder] at hfo)
+    | (rename_i hfo _ _; simp [FragmentExpr, Expr.inFragment] at hfo)
 
 
 end JS.Types
 
-namespace JS.Types
-
-open JS.Logic (run)
-
-/-- First-order expressions are safe at every fuel. -/
-theorem firstOrder_safe_le (hnat : NatSucc) : ∀ k, ∀ j ≤ k, ExprSafe FirstOrder j
-  | 0, j, hj => by
-    rw [Nat.le_zero.mp hj]
-    exact expr_zero _
-  | k + 1, j, hj => by
-    rcases Nat.lt_or_eq_of_le hj with hj | rfl
-    · exact firstOrder_safe_le hnat k j (Nat.le_of_lt_succ hj)
-    · exact fun hfo hd hc ht =>
-        firstOrder_step (firstOrder_safe_le hnat k) hnat hd _ _ _ _ _ rfl hfo hc ht
-
-theorem firstOrder_safe (hnat : NatSucc) (k : Nat) : ExprSafe FirstOrder k :=
-  firstOrder_safe_le hnat k k (Nat.le_refl k)
-
-/-- `ExpressionSafety` for first-order expressions: literals, variables, `this`, operators and
-tests, conditionals and logical operators, property reads, and assignments and updates of
-variables. -/
-theorem firstOrder_expressionSafety (hnat : NatSucc) :
-    ∀ Γ σ Φ e τ Φt Φf W s env, e.firstOrder = true → HasType Γ (some Φ) e τ Φt Φf →
-      σ.map (·.1) = Γ.tvars → Γ.Covers e.summary → StoreOK W s → LibraryOK W s →
-      EnvMatches W s env Γ σ (some Φ) →
-      ∀ k, ExprOutcome W env Γ σ τ Φt Φf (Φ.weaken Γ e.summary) ((evalExpr k env e).run s) := by
-  intro Γ σ Φ e τ Φt Φf W s env hfo hd hσ hc hs hl he k
-  have ht : Typed W s env Γ σ Φ := ⟨hσ, hs, hl, he⟩
-  exact ExprOutcome.of_out ht (firstOrder_safe hnat k hfo hd hc ht)
-
-end JS.Types

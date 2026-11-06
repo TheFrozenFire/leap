@@ -23,7 +23,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
   interrupted = true;
   for (const worker of workers) worker.postMessage({ kind: 'stop' });
 });
-const counts = { pass: 0, mismatch: 0, unsupported: 0, 'out-of-fuel': 0, 'frontend-rejected': 0 };
+const counts = { pass: 0, mismatch: 0, unsupported: 0, limit: 0, 'out-of-fuel': 0, 'frontend-rejected': 0 };
 const reasons = {}, byFamily = Object.fromEntries(families.map(f => [f, { ...counts }]));
 const started = Date.now();
 const execution = {

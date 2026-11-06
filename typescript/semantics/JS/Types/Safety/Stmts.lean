@@ -1,4 +1,5 @@
 import JS.Types.Safety.Block
+import JS.Types.Safety.Decls
 
 /-!
 # Statement lists and blocks
@@ -8,34 +9,6 @@ that is not normal; its declarations initialize its scope's bindings. A block ru
 new record.
 -/
 
-namespace JS
-
-mutual
-
-/-- A statement of the first-order fragment: first-order expressions, `let` and `const`
-declarations of names, blocks, `if`, `while`, labels and the jumps. -/
-def Stmt.firstOrder : Stmt → Bool
-  | .expr e | .throw e => e.firstOrder
-  | .decl .let ds | .decl .const ds => ds.all fun d => (d.1 matches .ident _) && d.2.all Expr.firstOrder
-  | .empty | .break _ | .continue _ | .return none => true
-  | .return (some e) => e.firstOrder
-  | .block body => Stmt.listFirstOrder body
-  | .if c a b => c.firstOrder && a.firstOrder && Stmt.optFirstOrder b
-  | .while c b => c.firstOrder && b.firstOrder
-  | .labeled _ b => b.firstOrder
-  | _ => false
-
-def Stmt.listFirstOrder : List Stmt → Bool
-  | [] => true
-  | s :: ss => s.firstOrder && Stmt.listFirstOrder ss
-
-def Stmt.optFirstOrder : Option Stmt → Bool
-  | none => true
-  | some s => s.firstOrder
-
-end
-
-end JS
 
 namespace JS.Types
 
@@ -46,41 +19,110 @@ def lexNames (ss : List Stmt) : List String := (lexicalNames ss).map (·.1)
 
 /-- Typed statement lists of the first-order fragment are safe with fuel `k`. -/
 def StmtsSafe (k : Nat) : Prop :=
-  ∀ {Γ σ Φ ss Φ' J W s env}, Stmt.listFirstOrder ss = true → HasStmts Γ (some Φ) ss Φ' J →
+  ∀ {Γ σ Φ ss Φ' J W s env}, Stmt.listInFragment ss = true → HasStmts Γ (some Φ) ss Φ' J →
     Γ.Covers (Stmt.summaries ss) → DeclaredIn s env (lexNames ss) → Typed W s env Γ σ Φ →
     Out W s env (Stmt.summaries ss) (lexNames ss) (StmtR env Γ σ Φ' J) (run (evalStmts k env ss) s)
 
 /-- First-order statements. -/
-def StmtFO (st : Stmt) : Prop := st.firstOrder = true
+def FragmentStmt (st : Stmt) : Prop := st.inFragment = true
 
 theorem lexicalNames_cons (st : Stmt) (ss : List Stmt) :
     lexicalNames (st :: ss) = lexicalNames [st] ++ lexicalNames ss := by
   simp [lexicalNames]
 
-theorem lexicalNames_single_nil {st : Stmt} (h : st.firstOrder = true) (hd : ∀ k ds, st ≠ .decl k ds) :
+theorem lexicalNames_single_nil {st : Stmt} (h : st.inFragment = true) (hd : ∀ k ds, st ≠ .decl k ds) :
     lexicalNames [st] = [] := by
-  cases st <;> simp_all [lexicalNames, Stmt.firstOrder]
+  cases st <;> simp_all [lexicalNames, Stmt.inFragment]
 
-theorem names_ident {ds : List (Pattern × Option Expr)}
-    (h : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.firstOrder) = true) :
-    ds.flatMap (·.1.boundNames) = declNames ds := by
-  induction ds with
-  | nil => rfl
-  | cons d ds ih =>
-    rcases d with ⟨p, e⟩
+theorem declsInFragment_cons {p : Pattern} {e : Option Expr} {ds : List (Pattern × Option Expr)}
+    (h : Stmt.declsInFragment ((p, e) :: ds) = true) :
+    p.isNames = true ∧ (e = none → p.isIdent = true) ∧ (∀ e', e = some e' → e'.inFragment = true) ∧
+      Stmt.declsInFragment ds = true := by
+  cases e with
+  | none =>
+    simp only [Stmt.declsInFragment, Bool.and_eq_true] at h
+    exact ⟨by cases p <;> simp_all [Pattern.isNames], fun _ => h.1, fun _ h' => (by cases h'), h.2⟩
+  | some e =>
+    simp only [Stmt.declsInFragment, Bool.and_eq_true] at h
+    exact ⟨h.1.1, fun h' => (by cases h'), fun _ h' => (by cases h'; exact h.1.2), h.2⟩
+
+theorem isNames_elems : ∀ {elems : List (Option Pattern)},
+    elems.all (fun | some (.ident _) => true | _ => false) = true → ∀ el ∈ elems, ∃ x, el = some (.ident x)
+  | [], _, _, hel => by cases hel
+  | el :: elems, h, el', hel => by
     simp only [List.all_cons, Bool.and_eq_true] at h
-    obtain ⟨⟨hp, _⟩, hrest⟩ := h
-    cases p <;> simp at hp
-    simp [declNames, Pattern.listNames, Pattern.boundNames, Pattern.names, ih hrest] at *
+    obtain ⟨h1, h2⟩ := h
+    rcases List.mem_cons.mp hel with he | hel
+    · subst he
+      rcases el' with _ | p
+      · simp at h1
+      · cases p <;> simp at h1
+        exact ⟨_, rfl⟩
+    · exact isNames_elems h2 el' hel
+
+theorem declsInFragment_declFO : ∀ {ds : List (Pattern × Option Expr)},
+    Stmt.declsInFragment ds = true → ∀ d ∈ ds, DeclFO d
+  | [], _, _, hd => by cases hd
+  | (p, e) :: ds, h, d, hd => by
+    obtain ⟨hp, hpi, he, hrest⟩ := declsInFragment_cons h
+    rcases List.mem_cons.mp hd with rfl | hd
+    · refine ⟨?_, he⟩
+      cases p with
+      | ident x => exact .inl ⟨x, rfl⟩
+      | array elems rest =>
+        cases e with
+        | none => simp at hpi
+        | some e =>
+        simp only [Pattern.isNames, Bool.and_eq_true] at hp
+        obtain ⟨hp1, hp2⟩ := hp
+        refine .inr ⟨elems, rest, e, rfl, rfl, isNames_elems hp1, fun q hq => ?_⟩
+        subst hq
+        cases q <;> simp at hp2
+        exact ⟨_, rfl⟩
+      | _ => simp [Pattern.isNames] at hp
+    · exact declsInFragment_declFO hrest d hd
+
+theorem boundNames_elems : ∀ {elems : List (Option Pattern)},
+    elems.all (fun | some (.ident _) => true | _ => false) = true →
+    Pattern.elemsBoundNames elems = Pattern.optNames elems
+  | [], _ => rfl
+  | el :: elems, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    obtain ⟨h1, h2⟩ := h
+    rcases el with _ | p
+    · simp at h1
+    · cases p <;> simp at h1
+      simp [Pattern.elemsBoundNames, Pattern.optNames, Pattern.restNames, Pattern.boundNames, Pattern.names,
+        boundNames_elems h2]
+
+theorem boundNames_isNames {p : Pattern} (h : p.isNames = true) : p.boundNames = p.names := by
+  cases p with
+  | ident x => rfl
+  | array elems rest =>
+    simp only [Pattern.isNames, Bool.and_eq_true] at h
+    obtain ⟨h1, h2⟩ := h
+    simp only [Pattern.boundNames, Pattern.names, boundNames_elems h1]
+    congr 1
+    rcases rest with _ | q
+    · rfl
+    · cases q <;> simp at h2
+      rfl
+  | _ => simp [Pattern.isNames] at h
+
+theorem names_ident : ∀ {ds : List (Pattern × Option Expr)}, Stmt.declsInFragment ds = true →
+    ds.flatMap (·.1.boundNames) = declNames ds
+  | [], _ => rfl
+  | (p, e) :: ds, h => by
+    obtain ⟨hp, _, _, hrest⟩ := declsInFragment_cons h
+    simp [declNames, Pattern.listNames, boundNames_isNames hp, names_ident hrest]
 
 theorem lexNames_cons_decl {kind : DeclKind} {ds : List (Pattern × Option Expr)} {ss : List Stmt}
-    (hk : kind = .let ∨ kind = .const)
-    (h : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.firstOrder) = true) :
+    (hk : kind = .let ∨ kind = .const) (h : Stmt.declsInFragment ds = true) :
     lexNames (.decl kind ds :: ss) = declNames ds ++ lexNames ss := by
   rcases hk with rfl | rfl <;>
     simp [lexNames, lexicalNames, names_ident h, List.map_append, List.flatMap_cons, Function.comp_def]
 
-theorem lexNames_cons_other {st : Stmt} {ss : List Stmt} (h : st.firstOrder = true)
+theorem lexNames_cons_other {st : Stmt} {ss : List Stmt} (h : st.inFragment = true)
     (hd : ∀ k ds, st ≠ .decl k ds) : lexNames (st :: ss) = lexNames ss := by
   simp only [lexNames, lexicalNames_cons st ss, lexicalNames_single_nil h hd, List.nil_append]
 
@@ -133,9 +175,9 @@ theorem evalLabeled_decl {n : Nat} {env : EnvLoc} {L : List String} {kind : Decl
 /-- Statement lists of the fragment, with their declarations, are safe with each fuel up to
 `k + 1`. -/
 theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc}
-    (ihe : ∀ j ≤ k, ExprSafe FirstOrder j) (ihs : ∀ j ≤ k, StmtSafe StmtFO j) :
+    (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) :
     ∀ {ss : List Stmt} {n : Nat} {Φ : Flow} {Φ' : Fl} {J : Jumps} {W : StoreTy} {s : State},
-    n ≤ k + 1 → Stmt.listFirstOrder ss = true → HasStmts Γ (some Φ) ss Φ' J →
+    n ≤ k + 1 → Stmt.listInFragment ss = true → HasStmts Γ (some Φ) ss Φ' J →
     Γ.Covers (Stmt.summaries ss) → DeclaredIn s env (lexNames ss) → Typed W s env Γ σ Φ →
     Out W s env (Stmt.summaries ss) (lexNames ss) (StmtR env Γ σ Φ' J) (run (evalStmts n env ss) s)
   | [], n, Φ, Φ', J, W, s, _, _, hd, _, _, ht => by
@@ -146,7 +188,7 @@ theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc
       simp only [evalStmts]
       exact Out.pure ht.store (show EnvMatches W s env Γ σ (some Φ) from ht.flow)
   | st :: ss, n, Φ, Φ', J, W, s, hn, hfo, hd, hc, hdecl, ht => by
-    simp only [Stmt.listFirstOrder, Bool.and_eq_true] at hfo
+    simp only [Stmt.listInFragment, Bool.and_eq_true] at hfo
     rw [summaries_cons] at hc ⊢
     cases n with
     | zero => simp only [evalStmts, run_throw]; trivial
@@ -173,8 +215,8 @@ theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc
             (hdecl.preserve hst.preserves) (ht.next hst hf)
       | decl hk hds hrest =>
         rename_i kind ds Φ₁
-        have hfod : ds.all (fun d => (d.1 matches .ident _) && d.2.all Expr.firstOrder) = true := by
-          rcases hk with rfl | rfl <;> simpa [Stmt.firstOrder] using hfo.1
+        have hfod : Stmt.declsInFragment ds = true := by
+          rcases hk with rfl | rfl <;> simpa [Stmt.inFragment] using hfo.1
         rw [lexNames_cons_decl hk hfod] at hdecl ⊢
         have hkv : kind ≠ .var := by rcases hk with rfl | rfl <;> simp
         have ho : Out W s env (Stmt.decl kind ds).summary (declNames ds ++ lexNames ss)
@@ -187,14 +229,7 @@ theorem safe_stmts {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc
             | zero => simp only [evalLabeled, run_throw]; trivial
             | succ n =>
               rw [evalLabeled_decl]
-              have hdfo : ∀ d ∈ ds, DeclFO d := by
-                intro d hd'
-                have := List.all_eq_true.mp hfod d hd'
-                simp only [Bool.and_eq_true] at this
-                obtain ⟨hp, he⟩ := this
-                rcases d with ⟨p, e⟩
-                cases p <;> simp at hp
-                exact ⟨_, rfl, fun e' he' => by simp_all⟩
+              have hdfo : ∀ d ∈ ds, DeclFO d := declsInFragment_declFO hfod
               simp only [Stmt.summary] at hc ⊢
               refine (Out.bind (sm₂ := {}) ht.store ht.env
                 ((safe_decls ihe hkv (by omega) hdfo hds hc.left (hdecl.sub fun _ h => List.mem_append_left _ h)

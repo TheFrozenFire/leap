@@ -134,4 +134,13 @@ theorem EnvMatches.some_of {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {
   | none => exact absurd h EnvMatches.not_none
   | some Ψ => exact ⟨Ψ, rfl, h⟩
 
+theorem FlowOK.congr {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ Ψ : Flow}
+    (h : FlowOK W s env Γ σ Φ) (ht : Ψ.types = Φ.types) (hb : Ψ.bounds = Φ.bounds) :
+    FlowOK W s env Γ σ Ψ := by
+  have hty : ∀ x, Ψ.typeOf Γ x = Φ.typeOf Γ x := fun x => by simp [Flow.typeOf, ht]
+  refine ⟨fun x vt hx => ?_, h.scope, fun x t hx => h.types x t (ht ▸ hx),
+    fun i a hi => h.bounds i a (hb ▸ hi), h.this⟩
+  obtain ⟨l, b, bs, hb', hw, hm, hmut, hval, hst, hsh⟩ := h.vars x vt hx
+  exact ⟨l, b, bs, hb', hw, hm, hmut, fun v hv t ht' => hval v hv t (hty x ▸ ht'), hst, hsh⟩
+
 end JS.Types

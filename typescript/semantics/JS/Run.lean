@@ -20,6 +20,7 @@ inductive Outcome where
   | pending
   | outOfFuel
   | unsupported (what : String)
+  | limit (what : String)
 
 /-- Runs the jobs of the job queue in order until it is empty (§9.5): the agent's jobs run to
 completion one at a time, oldest first. Each job runs with the fuel of a call, and the number of
@@ -110,6 +111,7 @@ def runOutcome (prog : M Outcome) : Outcome × State :=
   | (.error (.throw v), s) => (.exception v, s)
   | (.error .outOfFuel, s) => (.outOfFuel, s)
   | (.error (.unsupported what), s) => (.unsupported what, s)
+  | (.error (.limit what), s) => (.limit what, s)
 
 /-- Evaluates a module body without calling an export, then runs the event loop. The outcome of
 a module that completes is `undefined`; of a module with top-level `await`, the settlement of its
@@ -204,12 +206,14 @@ def Outcome.serialize (s : State) : Outcome → String
   | .pending => "pending"
   | .outOfFuel => "out-of-fuel"
   | .unsupported what => "unsupported:" ++ what
+  | .limit what => "limit:" ++ what
 
 /-- The serialization of a run: the lines of the output trace as `log:` and the serialization of
 each line, then the outcome. A run without a result is its outcome only. -/
 def Outcome.serializeRun (s : State) : Outcome → String
   | .outOfFuel => "out-of-fuel"
   | .unsupported what => "unsupported:" ++ what
+  | .limit what => "limit:" ++ what
   | o => String.join (s.host.output.toList.map fun line => "log:" ++ serializeString line ++ "\n") ++ o.serialize s
 
 end JS

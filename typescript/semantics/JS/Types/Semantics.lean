@@ -147,21 +147,31 @@ def closureKindOf : FunctionKind → ClosureKind
   | .method => .method
   | _ => .normal
 
-/-- A closure has a function type: its code is typed in a context its captured environment
-matches, under a substitution for the context's type parameters, and the bindings it may assign
-are shared. -/
+/-- A substitution of closed types. -/
+def Closed (σ : List (String × Ty)) : Prop := ∀ p ∈ σ, p.2.freeVars = []
+
+/-- A context's variable and receiver types mention only its type parameters, and it does not
+bind `arguments`, which a function's own environment binds. -/
+def Ctx.WF (Γ : Ctx) : Prop :=
+  (∀ x vt, Γ.lookup x = some vt → Γ.wf vt.ty = true) ∧ Γ.wf Γ.this = true ∧ Γ.lookup "arguments" = none
+
+/-- A closure has a function type: its code is typed in a well-formed context its captured
+environment matches, under a substitution of closed types for the context's type parameters, and
+the bindings it may assign are shared. -/
 def ClosureHasType (W : StoreTy) (s : State) (c : Closure) (F : Ty) : Prop :=
   ∃ f Γc F₀ σ, c.code = .function f ∧ c.kind = closureKindOf f.kind ∧ HasFunction Γc f F₀ ∧
-    F₀.subst σ = F ∧ σ.map (·.1) = Γc.tvars ∧
+    Γc.WF ∧ Γc.wf F₀ = true ∧ F₀.subst σ = F ∧ σ.map (·.1) = Γc.tvars ∧ Closed σ ∧
     EnvMatches W s c.env Γc σ (some (entryFlow [])) ∧
     ∀ y ∈ f.summary.closure.innerAssigned, ∀ l bs t, Resolves s c.env y l → W.envs l = some bs →
       (y, t) ∈ bs → y ∈ W.shared l
 
 /-- The parts of an array's representation its storage type fixes beyond its elements: own
-properties are canonical numeric keys holding values of the element type. -/
+properties are canonical numeric keys, array indices or beyond, holding values of the element
+type. -/
 def ArrayRest (W : StoreTy) (s : State) (o : Obj) (t : Ty) : Prop :=
   o.proto = some s.intrinsics.arrayPrototype ∧ o.extensible = true ∧ o.unmodelled = [] ∧
-  ∀ k p, (k, p) ∈ o.props → (∃ i, k = .ofNat i) ∧ ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
+  ∀ k p, (k, p) ∈ o.props → (∃ i, k = .ofNat i) ∧
+    ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
 
 /-- A named property is absent throughout a prototype chain. -/
 inductive PrototypeLacks (s : State) (name : PropertyKey) : Option Loc → Prop
@@ -180,17 +190,19 @@ inductive FieldRead (s : State) (name : PropertyKey) : Obj → Value → Prop
       o.unmodelled.contains name = false → o.proto = some loc → s.obj? loc = some p →
       FieldRead s name p v → FieldRead s name o v
 
-/-- An object agrees with its storage type. Properties a record type does not mention are
-unconstrained; an absent optional property is not unmodelled and is absent throughout the
-prototype chain. Arrays have length below 2^32 and are dense and extensible, with a writable
-length; their elements are writable, enumerable and configurable data properties, and their
-other own properties are canonical numeric keys. -/
+/-- An object agrees with its storage type. A record is an ordinary extensible object inheriting
+from `Object.prototype`; properties its type does not mention are unconstrained, a mutable
+property is writable and not unmodelled, and an absent optional property is not unmodelled and
+is absent throughout the prototype chain. Arrays have length below 2^32 and are dense and
+extensible, with a writable length; their elements are writable, enumerable and configurable
+data properties, and their other own properties are canonical numeric keys. -/
 def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
   | .record fs =>
-    o.kind = .ordinary ∧ o.extensible = true ∧
-    ∀ n m t, (n, m, t) ∈ fs →
+    o.kind = .ordinary ∧ o.extensible = true ∧ o.proto = some s.intrinsics.objectPrototype ∧
+    ∀ n m t, fs.lookup n = some (m, t) →
       match o.props.lookup (.ofString n) with
-      | some (.data v w _ _) => ValueHasType W v t ∧ (m.readonly = false → w = true)
+      | some (.data v w _ _) => ValueHasType W v t ∧
+        (m.readonly = false → w = true ∧ o.unmodelled.contains (.ofString n) = false)
       | some (.accessor ..) => False
       | none => m.optional = true ∧ o.unmodelled.contains (.ofString n) = false ∧
         PrototypeLacks s (.ofString n) o.proto
@@ -253,45 +265,55 @@ def Unshared (W : StoreTy) (s s' : State) : Prop :=
   ∀ l bs x t e e', W.envs l = some bs → (x, t) ∈ bs → x ∉ W.shared l → s.env? l = some e →
     s'.env? l = some e' → e'.vars.lookup x = e.vars.lookup x
 
+/-- The store typing grows by new cells only, none of them a built-in function. -/
+def NewCells (W : StoreTy) (s : State) (W' : StoreTy) : Prop :=
+  (∀ l d, W'.objs l = some d → W.objs l = none → s.objs.size ≤ l ∧ ∀ name F, d ≠ .builtin name F) ∧
+  (∀ l bs, W'.envs l = some bs → W.envs l = none → s.envs.size ≤ l)
+
 /-- The outcome of a call of a function of type `fn [] recv ps rest res` (instantiated), from a
 state typed by `W`. -/
 def CallOutcome (W : StoreTy) (s : State) (res : Ty) : Except Abort Value × State → Prop
-  | (.ok v, s') => ∃ W', W ≼ W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧ Unshared W s s' ∧
-      ValueHasType W' v res
-  | (.error (.throw _), s') => ∃ W', W ≼ W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧ Unshared W s s'
+  | (.ok v, s') => ∃ W', W ≼ W' ∧ NewCells W s W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧
+      Unshared W s s' ∧ ValueHasType W' v res ∧ v.Valid s'
+  | (.error (.throw v), s') => ∃ W', W ≼ W' ∧ NewCells W s W' ∧ StoreOK W' s' ∧ Preserves W s s' ∧
+      Unshared W s s' ∧ v.Valid s'
   | (.error .outOfFuel, _) => True
+  | (.error (.limit _), _) => True
   | (.error (.unsupported _), _) => False
 
+/-- A call creates no closures: each closure object afterwards was one before. -/
+def KeepsClosures (s : State) : Except Abort Value × State → Prop :=
+  fun (_, s') => ∀ l o c, s'.obj? l = some o → o.kind = .closure c →
+    ∃ o', s.obj? l = some o' ∧ o'.kind = .closure c
+
 /-- The built-in function of the given name behaves as `F` says when called through the
-interpreter, wherever an object holds it, for every argument and receiver of the parameter
-types. -/
+interpreter, wherever an object holds it, for every valid argument and receiver of the parameter
+types, and creates no closures. -/
 def BuiltinOK (name : String) (F : Ty) : Prop :=
   ∀ tps recv ps rest res σ, F = .fn tps recv ps rest res → σ.map (·.1) = tps →
   ∀ W s k l o thisV args, StoreOK W s → s.obj? l = some o → o.kind = .builtin name →
-    ValueHasType W thisV (recv.subst σ) →
-    ArgsHaveTypes W args (ps.map (·.subst σ)) (rest.map (·.subst σ)) →
-    CallOutcome W s (res.subst σ) ((callFunction k (.object l) thisV args).run s)
-
-/-- A function object behaves as its type says when called through the interpreter, for every
-argument and receiver of the parameter types, in every later world. -/
-def CallOK (W : StoreTy) (f : Value) (F : Ty) : Prop :=
-  ∀ tps recv ps rest res σ, F = .fn tps recv ps rest res → σ.map (·.1) = tps →
-  ∀ W' s k thisV args, W ≼ W' → StoreOK W' s → ValueHasType W' thisV (recv.subst σ) →
-    ArgsHaveTypes W' args (ps.map (·.subst σ)) (rest.map (·.subst σ)) →
-    CallOutcome W' s (res.subst σ) ((callFunction k f thisV args).run s)
+    ValueHasType W thisV (recv.subst σ) → thisV.Valid s →
+    ArgsHaveTypes W args (ps.map (·.subst σ)) (rest.map (·.subst σ)) → (∀ a ∈ args, a.Valid s) →
+    CallOutcome W s (res.subst σ) ((callFunction k (.object l) thisV args).run s) ∧
+      KeepsClosures s ((callFunction k (.object l) thisV args).run s)
 
 /-- The library objects of a realm: prototypes whose built-in methods typed code calls, and the
 functions typed code reaches through the global bindings. -/
 def libraryObjects (s : State) : List Loc :=
-  [s.intrinsics.objectPrototype, s.intrinsics.arrayPrototype, s.intrinsics.stringPrototype]
+  [s.intrinsics.objectPrototype, s.intrinsics.arrayPrototype, s.intrinsics.stringPrototype,
+    s.intrinsics.arrayIteratorPrototype, s.intrinsics.iteratorPrototype, s.intrinsics.stringIteratorPrototype]
 
-/-- A prototype holds the built-in function `builtin` under a name, which is not unmodelled; the
+/-- A prototype holds the built-in function `builtin` under a key, which is not unmodelled; the
 store typing does not make it storage. -/
-def MethodAt (W : StoreTy) (s : State) (proto : Loc) (name builtin : String) : Prop :=
+def MethodAtKey (W : StoreTy) (s : State) (proto : Loc) (key : PropertyKey) (builtin : String) : Prop :=
   ∃ o w e c f fo, s.obj? proto = some o ∧
-    o.ownProperty? (.ofString name) = some (.data (.object f) w e c) ∧
-    o.unmodelled.contains (.ofString name) = false ∧ s.obj? f = some fo ∧ fo.kind = .builtin builtin ∧
+    o.ownProperty? key = some (.data (.object f) w e c) ∧
+    o.unmodelled.contains key = false ∧ s.obj? f = some fo ∧ fo.kind = .builtin builtin ∧
     ∀ d, W.objs f = some d → d.storage = false
+
+/-- A prototype holds the built-in function `builtin` under a name. -/
+abbrev MethodAt (W : StoreTy) (s : State) (proto : Loc) (name builtin : String) : Prop :=
+  MethodAtKey W s proto (.ofString name) builtin
 
 /-- No canonical numeric key is a property of an object, own or unmodelled. -/
 def NoNumericKeys (o : Obj) : Prop :=
@@ -302,8 +324,11 @@ def NoNumericKeys (o : Obj) : Prop :=
 is typed with the globals typed code may name, which are initialized; the built-in functions
 typed code can reach satisfy their contracts, the array and string methods the library admits
 for every element type; the prototypes of arrays and strings end in `Object.prototype`, have no
-numeric keys, and are not storage typed code may write; and the prototypes of functions and of
-the errors the interpreter throws exist. -/
+numeric keys, and are not storage typed code may write; the prototypes of functions and of the
+errors the interpreter throws, and the functions `arguments` objects hold, exist;
+`Object.prototype` has no property, modelled or not, outside the reserved names; and arrays and
+strings iterate with the built-in array and string iterators, whose prototypes have no `return`
+method. -/
 def LibraryOK (W : StoreTy) (s : State) : Prop :=
   W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty)) ∧ W.shared s.globalEnv = [] ∧
   (∀ x vt, globals.lookup x = some vt → ∃ b, BindingAt s s.globalEnv x s.globalEnv b ∧
@@ -321,6 +346,29 @@ def LibraryOK (W : StoreTy) (s : State) : Prop :=
   (∀ l ∈ libraryObjects s, ∀ d, W.objs l = some d → d.storage = false) ∧
   (∀ l ∈ [s.intrinsics.functionPrototype, s.intrinsics.typeErrorPrototype,
     s.intrinsics.rangeErrorPrototype, s.intrinsics.referenceErrorPrototype,
-    s.intrinsics.syntaxErrorPrototype], l < s.objs.size)
+    s.intrinsics.syntaxErrorPrototype, s.intrinsics.arrayValues, s.intrinsics.throwTypeError],
+    l < s.objs.size) ∧
+  (∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ ∀ n, n ∉ reservedNames →
+    o.ownProperty? (.ofString n) = none ∧ o.unmodelled.contains (.ofString n) = false) ∧
+  (MethodAtKey W s s.intrinsics.arrayPrototype (.ofWellKnown .iterator) "Array.prototype.values" ∧
+    MethodAt W s s.intrinsics.arrayIteratorPrototype "next" "%ArrayIteratorPrototype%.next" ∧
+    (∃ o, s.obj? s.intrinsics.arrayIteratorPrototype = some o ∧
+      o.proto = some s.intrinsics.iteratorPrototype ∧ Logic.Lacks o (.ofString "return")) ∧
+    (∃ o, s.obj? s.intrinsics.iteratorPrototype = some o ∧
+      o.proto = some s.intrinsics.objectPrototype ∧ Logic.Lacks o (.ofString "return")) ∧
+    MethodAtKey W s s.intrinsics.stringPrototype (.ofWellKnown .iterator) "String.prototype[@@iterator]" ∧
+    MethodAt W s s.intrinsics.stringIteratorPrototype "next" "%StringIteratorPrototype%.next" ∧
+    (∃ o, s.obj? s.intrinsics.stringIteratorPrototype = some o ∧
+      o.proto = some s.intrinsics.iteratorPrototype ∧ Logic.Lacks o (.ofString "return")))
+
+/-- A function object behaves as its type says when called through the interpreter, for every
+valid argument and receiver of the parameter types and closed type arguments, in every later
+world whose realm is typed. -/
+def CallOK (W : StoreTy) (f : Value) (F : Ty) : Prop :=
+  ∀ tps recv ps rest res σ, F = .fn tps recv ps rest res → σ.map (·.1) = tps → Closed σ →
+  ∀ W' s k thisV args, W ≼ W' → StoreOK W' s → LibraryOK W' s →
+    ValueHasType W' thisV (recv.subst σ) → thisV.Valid s →
+    ArgsHaveTypes W' args (ps.map (·.subst σ)) (rest.map (·.subst σ)) → (∀ a ∈ args, a.Valid s) →
+    CallOutcome W' s (res.subst σ) ((callFunction k f thisV args).run s)
 
 end JS.Types
