@@ -621,7 +621,7 @@ impl Elab {
 
     fn type_matches_base(&mut self, t: Expr, base: Name) -> bool {
         self.m.with_transparency(T::Instances, |m| {
-            let fun = m.st.names.of("Function");
+            let fun = m.k.function;
             if base == fun {
                 let w = m.whnf(t);
                 return matches!(m.st.get(w), E::Pi(..));

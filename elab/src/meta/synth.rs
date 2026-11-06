@@ -419,7 +419,7 @@ impl Meta {
                 if let Some(&p) = lmap.get(&m) {
                     return p;
                 }
-                let n = self.st.names.of("_tc");
+                let n = self.k.tc_param;
                 let n = self.st.names.num(n, *next as u64);
                 *next += 1;
                 let p = self.st.lv.param(n);

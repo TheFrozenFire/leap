@@ -245,7 +245,7 @@ impl Elab {
         if !decl_id.is_missing() {
             let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
             let id = self.m.st.names.erase_macro_scopes(id);
-            let root = self.m.st.names.of("_root_");
+            let root = self.m.k.root_prefix;
             let is_private = stx.arg(0).has_atom("private");
             if !self.m.st.names.prefix(id).is_anon() && self.m.st.names.root(id) != root && !is_private {
                 let pre = self.m.st.names.prefix(id);

@@ -45,6 +45,16 @@ The term elaborator ports postponement (postponed terms and delayed coercions ar
 
 Declarations follow Lean's command elaborator: scope commands of the preamble (`variable`, `open`, `namespace`, local attributes), section variables included as Lean includes them, universe names in declaration order with `Type*`/`Category*` names inserted where Lean inserts them, and `levelMVarToParam` on the result.
 
+### Performance
+
+Elaboration does what Lean does, so instructions are saved by doing each step with less work and by not repeating work, never by skipping steps that could change a decision:
+
+- Interning goes through a direct-mapped cache before the snapshot's and the declaration's hash tables. Term traversals (instantiation of bound variables, universe parameters and metavariables, lifting, abstraction) memoize in direct-mapped tables told apart by a generation number, so starting a traversal costs nothing.
+- Per declaration, leap-elab caches the instantiated types and values of constants, delta steps (they are syntactic, so terms with metavariables qualify), `whnf` of metavariable-free terms (free variables are never reused within a declaration), and the instance candidates of goals whose arguments are all metavariables.
+- Instance search builds a candidate's value, with fresh universe metavariables, only when it tries the candidate; instance telescopes substitute universe parameters and bound variables in one linear pass; returning to a search state undoes and replays only the snapshot levels that differ from the current state.
+- Lean's quick predicates (`isProofQuick`, `isPropQuick`) avoid type inference in proof irrelevance checks.
+- `build.sh` compiles with profile guidance from the declarations 5, 15, 25, … of the corpus; on declarations outside that tenth it saves about a sixth of the instructions.
+
 ### Gate
 
 `gate/` includes leap-kernel's sources unchanged. It reads all of Mathlib as trusted, then for each declaration checks the elaborated declaration under a fresh name plus two lemmas that fail unless its type and value are definitionally equal to stock's, and rejects universe-parameter mismatches and references to the hidden target or its auxiliaries.
