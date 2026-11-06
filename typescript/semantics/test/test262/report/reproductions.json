@@ -1,0 +1,30 @@
+[
+  {
+    "file": "repros/json-reviver-context.js",
+    "node": "\"0031\"",
+    "lean": "throw:error:\"0054007900700065004500720072006f0072\"",
+    "readableNode": "\"1\"",
+    "readableLean": "throw:error:\"TypeError\""
+  },
+  {
+    "file": "repros/method-constructor.js",
+    "node": "[false,\"0054007900700065004500720072006f0072\"]",
+    "lean": "[true,\"0063006f006e00730074007200750063007400650064\"]",
+    "readableNode": "[false,\"TypeError\"]",
+    "readableLean": "[true,\"constructed\"]"
+  },
+  {
+    "file": "repros/namespace-tags.js",
+    "node": "[\"005b006f0062006a0065006300740020004d006100740068005d\",\"005b006f0062006a0065006300740020004a0053004f004e005d\"]",
+    "lean": "[\"005b006f0062006a0065006300740020004f0062006a006500630074005d\",\"005b006f0062006a0065006300740020004f0062006a006500630074005d\"]",
+    "readableNode": "[\"[object Math]\",\"[object JSON]\"]",
+    "readableLean": "[\"[object Object]\",\"[object Object]\"]"
+  },
+  {
+    "file": "repros/sparse-array.js",
+    "node": "n:41efffffffe00000",
+    "lean": "process failure: 1: INTERNAL PANIC: out of memory",
+    "readableNode": "n:41efffffffe00000",
+    "readableLean": "process failure: 1: INTERNAL PANIC: out of memory"
+  }
+]
