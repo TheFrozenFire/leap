@@ -109,7 +109,6 @@ def builtins : List Builtin :=
 /-- Math (§21.3). The constants are the correctly rounded binary64 values, with bit patterns obtained from Node. -/
 def install (global : EnvLoc) : M Unit := do
   let obj ← allocOrdinary
-  modifyObj obj fun o => { o with toStringTag := some (JSString.ofString "Math") }
   Global.bindGlobal global "Math" (.object obj)
   for (name, bits) in [("PI",0x400921fb54442d18), ("E",0x4005bf0a8b145769), ("LN2",0x3fe62e42fefa39ef),
       ("LN10",0x40026bb1bbb55516), ("LOG2E",0x3ff71547652b82fe), ("LOG10E",0x3fdbcb7b1526e50e),
@@ -119,4 +118,5 @@ def install (global : EnvLoc) : M Unit := do
     defineMethod obj name ("Math." ++ name) 1
   for name in ["max", "min", "pow", "hypot", "atan2"] do defineMethod obj name ("Math." ++ name) 2
   defineMethod obj "random" "Math.random" 0
+  defineToStringTag obj "Math"
 end JS.Builtins.Math

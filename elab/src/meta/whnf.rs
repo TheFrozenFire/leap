@@ -88,9 +88,16 @@ impl Meta {
         Some(r)
     }
 
-    fn delta_beta(&mut self, n: Name, us: crate::level::Levels, args: &[Expr]) -> Option<Expr> {
+    /// The value of `n` applied to `args`, beta-reduced; `app` is the application being unfolded (`n` is its head,
+    /// or the head's `_sunfold`), which keys the cache since the result is syntactic.
+    fn delta_beta(&mut self, n: Name, us: crate::level::Levels, args: &[Expr], app: Expr) -> Option<Expr> {
+        if let Some(&r) = self.caches.delta.get(&(n, app)) {
+            return Some(r);
+        }
         let v = self.instantiate_value(n, us)?;
-        Some(self.st.beta(v, args))
+        let r = self.st.beta(v, args);
+        self.caches.delta.insert((n, app), r);
+        Some(r)
     }
 
     // Easy cases and whnfCore.
@@ -128,6 +135,17 @@ impl Meta {
     }
 
     fn whnf_core_app(&mut self, e: Expr) -> Expr {
+        let f = self.st.app_fn(e);
+        if let E::Const(c, _) = self.st.get(f)
+            && !self.info.matchers.contains_key(&c)
+            && !self.find(c).is_some_and(|ci| match ci.kind {
+                Kind::Rec { .. } | Kind::Quot(_) => true,
+                Kind::Def { .. } => self.info.aux_recursors.contains(&c),
+                _ => false,
+            })
+        {
+            return e;
+        }
         let (f, args) = self.st.app_args(e);
         let f2 = self.whnf_core(f);
         if let E::Lam(..) = self.st.get(f2) {
@@ -157,7 +175,7 @@ impl Meta {
                     None => e,
                 }
             }
-            Kind::Def { .. } if self.info.aux_recursors.contains(&c) => match self.delta_beta(c, us, &args) {
+            Kind::Def { .. } if self.info.aux_recursors.contains(&c) => match self.delta_beta(c, us, &args, e) {
                 Some(r) => self.whnf_core(r),
                 None => e,
             },
@@ -304,8 +322,11 @@ impl Meta {
 
     /// `e` as `a + k` for a literal `k` (`Nat.succ`, `Nat.add`, `HAdd.hAdd` on `Nat`).
     pub fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
-        let (f, args) = self.st.app_args(e);
-        let c = self.st.const_name(f)?;
+        let c = self.st.head_const(e)?;
+        if c != self.k.nat_succ && c != self.k.nat_add && c != self.k.hadd {
+            return None;
+        }
+        let (_, args) = self.st.app_args(e);
         if c == self.k.nat_succ && args.len() == 1 {
             let (a, k) = self.is_nat_offset(args[0]).unwrap_or((args[0], 0));
             return Some((a, k + 1));
@@ -329,9 +350,11 @@ impl Meta {
         match self.st.get(e) {
             E::Nat(k) => Some(k),
             _ => {
-                let (f, args) = self.st.app_args(e);
-                let c = self.st.const_name(f)?;
-                if c == self.k.of_nat && args.len() == 3 {
+                if self.st.head_const(e)? != self.k.of_nat {
+                    return None;
+                }
+                let (_, args) = self.st.app_args(e);
+                if args.len() == 3 {
                     if let E::Nat(k) = self.st.get(args[1]) {
                         return Some(k);
                     }
@@ -437,9 +460,10 @@ impl Meta {
     }
 
     pub fn reduce_matcher(&mut self, e: Expr) -> Matcher {
-        let (f, args) = self.st.app_args(e);
+        let f = self.st.app_fn(e);
         let E::Const(c, us) = self.st.get(f) else { return Matcher::NotMatcher };
         let Some(mi) = self.info.matchers.get(&c) else { return Matcher::NotMatcher };
+        let (_, args) = self.st.app_args(e);
         if self.is_hidden(c) {
             return Matcher::NotMatcher;
         }
@@ -519,7 +543,7 @@ impl Meta {
         if self.info.red(c) == Red::Irreducible {
             return None;
         }
-        let r = self.delta_beta(c, us, &args)?;
+        let r = self.delta_beta(c, us, &args, e)?;
         let (rf, rargs) = self.st.app_args(r);
         let E::Proj(_, i, s) = self.st.get(rf) else { return None };
         let s2 = self.with_transparency(T::Instances, |m| m.whnf(s));
@@ -544,7 +568,7 @@ impl Meta {
     fn unfold_definition_core(&mut self, e: Expr) -> Option<Expr> {
         match self.st.get(e) {
             E::App(..) => {
-                let (f, args) = self.st.app_args(e);
+                let f = self.st.app_fn(e);
                 let E::Const(c, us) = self.st.get(f) else { return None };
                 if self.unfoldable_value(c).is_none() {
                     if matches!(self.transparency, T::Instances | T::Implicit) {
@@ -555,8 +579,9 @@ impl Meta {
                 if self.info.matchers.contains_key(&c) {
                     return None;
                 }
+                let (_, args) = self.st.app_args(e);
                 if let Some(sc) = self.smart_unfolding(c) {
-                    let r = self.delta_beta(sc, us, &args)?;
+                    let r = self.delta_beta(sc, us, &args, e)?;
                     let r = self.smart_unfolding_reduce(r, c)?;
                     if let Some(&pos) = self.info.structural_rec.get(&c) {
                         let pos = pos as usize;
@@ -573,7 +598,7 @@ impl Meta {
                     }
                     return Some(r);
                 }
-                let r = self.delta_beta(c, us, &args)?;
+                let r = self.delta_beta(c, us, &args, e)?;
                 if self.transparency == T::Reducible && self.is_proj_inst(c) {
                     let (rf, rargs) = self.st.app_args(r);
                     if let E::Proj(_, i, s) = self.st.get(rf) {
@@ -709,11 +734,11 @@ impl Meta {
     }
 
     pub fn reduce_nat(&mut self, e: Expr) -> Option<Expr> {
-        let (f, args) = self.st.app_args(e);
-        let c = self.st.const_name(f)?;
+        let c = self.st.head_const(e)?;
         if self.st.names.prefix(c) != self.k.nat {
             return None;
         }
+        let (_, args) = self.st.app_args(e);
         let k = &self.k;
         let op = if c == k.nat_succ {
             "succ"

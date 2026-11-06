@@ -8,7 +8,7 @@ out=$1
 s=${SCRATCH:-$HOME/code/leap-scratch}
 ENV=${ENV:-$s/elab-work/env} META=${META:-$s/term-elab/meta.jsonl}
 CORPUS=${CORPUS:-$s/term-elab/run2/corpus.jsonl} EXPORT=${EXPORT:-$s/term-elab/mathlib-binders.ndjson}
-(cd "$here" && cargo build --release -q) && (cd "$here/gate" && cargo build --release -q)
+"$here/build.sh" && (cd "$here/gate" && cargo build --release -q)
 mkdir -p "$out"
 systemd-run --user --scope -q -p MemoryMax=16G "$here/target/release/leap-elab" run "$ENV" "$META" "$CORPUS" "$out" ${ONLY:+--only $ONLY}
 KERNEL_THREADS=${KERNEL_THREADS:-8} systemd-run --user --scope -q -p MemoryMax=20G \

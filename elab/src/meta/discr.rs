@@ -278,7 +278,8 @@ impl Meta {
                 out.extend_from_slice(&trie.nodes[s as usize].vals);
             }
             if let Some(c) = trie.child(0, k) {
-                m.dt_process(trie, 0, args, c, &mut out)?;
+                let mut todo = args;
+                m.dt_process(trie, 0, &mut todo, c, &mut out)?;
             }
             Ok(out)
         })
@@ -293,14 +294,15 @@ impl Meta {
             self.dt_all(trie, c, out);
         }
     }
-    fn dt_process(&mut self, trie: &Trie, skip: u32, todo: Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
+    /// Lean's `getUnify` traversal from node `n`, with `todo` the terms still to match (restored on return).
+    fn dt_process(&mut self, trie: &Trie, skip: u32, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
         let node = &trie.nodes[n as usize];
         if skip > 0 {
             if let Some(s) = node.star {
-                self.dt_process(trie, skip - 1, todo.clone(), s, out)?;
+                self.dt_process(trie, skip - 1, todo, s, out)?;
             }
             for &(k, c) in &node.children {
-                self.dt_process(trie, skip - 1 + k.arity(), todo.clone(), c, out)?;
+                self.dt_process(trie, skip - 1 + k.arity(), todo, c, out)?;
             }
             return Ok(());
         }
@@ -311,23 +313,23 @@ impl Meta {
         if node.star.is_none() && node.children.is_empty() {
             return Ok(());
         }
-        let mut todo = todo;
         let e = todo.pop().unwrap();
         let (k, args) = self.dt_key_args(e, false)?;
-        let star = trie.nodes[n as usize].star;
-        if let Some(s) = star {
-            self.dt_process(trie, 0, todo.clone(), s, out)?;
+        if let Some(s) = node.star {
+            self.dt_process(trie, 0, todo, s, out)?;
         }
         if k == Key::Star {
             // The star edge was visited above; now every other edge, skipping its arguments.
-            for &(k2, c) in &trie.nodes[n as usize].children {
-                self.dt_process(trie, k2.arity(), todo.clone(), c, out)?;
+            for &(k2, c) in &node.children {
+                self.dt_process(trie, k2.arity(), todo, c, out)?;
             }
         } else if let Some(c) = trie.child(n, k) {
-            let mut t2 = todo;
-            t2.extend(args);
-            self.dt_process(trie, 0, t2, c, out)?;
+            let len = todo.len();
+            todo.extend(args);
+            self.dt_process(trie, 0, todo, c, out)?;
+            todo.truncate(len);
         }
+        todo.push(e);
         Ok(())
     }
 }

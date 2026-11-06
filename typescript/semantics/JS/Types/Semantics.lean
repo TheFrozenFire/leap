@@ -129,18 +129,19 @@ def ClosureHasType (W : StoreTy) (s : State) (c : Closure) (F : Ty) : Prop :=
 
 /-- The parts of an array's representation its storage type fixes beyond its elements. -/
 def ArrayRest (W : StoreTy) (s : State) (o : Obj) (t : Ty) : Prop :=
-  o.proto = some s.intrinsics.arrayPrototype ∧ o.extensible = true ∧ o.iteratorProperty = none ∧
-  ∀ k p, (k, p) ∈ o.props → k ≠ ofString "constructor" ∧ ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
+  o.proto = some s.intrinsics.arrayPrototype ∧ o.extensible = true ∧
+  ∀ k p, (k, p) ∈ o.props → (∃ n, k = .string n) ∧ k ≠ .ofString "constructor" ∧
+    ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
 
 /-- A named property is absent throughout a prototype chain. -/
-inductive PrototypeLacks (s : State) (name : JSString) : Option Loc → Prop
+inductive PrototypeLacks (s : State) (name : PropertyKey) : Option Loc → Prop
   | root : PrototypeLacks s name none
   | step {loc : Loc} {o : Obj} : s.obj? loc = some o → o.props.lookup name = none →
       o.unmodelled.contains name = false → PrototypeLacks s name o.proto →
       PrototypeLacks s name (some loc)
 
 /-- The value of a named data property, following prototypes when an own property is absent. -/
-inductive FieldRead (s : State) (name : JSString) : Obj → Value → Prop
+inductive FieldRead (s : State) (name : PropertyKey) : Obj → Value → Prop
   | own {o : Obj} {v : Value} {w e c : Bool} :
       o.props.lookup name = some (.data v w e c) → FieldRead s name o v
   | root {o : Obj} : o.props.lookup name = none → o.unmodelled.contains name = false →
@@ -151,17 +152,17 @@ inductive FieldRead (s : State) (name : JSString) : Obj → Value → Prop
 
 /-- An object agrees with its storage type. Properties a record type does not mention are
 unconstrained; an absent optional property is not unmodelled. Arrays are dense, extensible,
-with a writable length and no own @@iterator; their elements are writable, enumerable and
+with a writable length and no Symbol-keyed own properties; their elements are writable, enumerable and
 configurable data properties, and no own property shadows `Array.prototype.constructor`. -/
 def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
   | .record fs =>
     o.kind = .ordinary ∧ o.extensible = true ∧
     ∀ n m t, (n, m, t) ∈ fs →
-      match o.props.lookup (ofString n) with
+      match o.props.lookup (.ofString n) with
       | some (.data v w _ _) => ValueHasType W v t ∧ (m.readonly = false → w = true)
       | some (.accessor ..) => False
-      | none => m.optional = true ∧ o.unmodelled.contains (ofString n) = false ∧
-        PrototypeLacks s (ofString n) o.proto
+      | none => m.optional = true ∧ o.unmodelled.contains (.ofString n) = false ∧
+        PrototypeLacks s (.ofString n) o.proto
   | .array t =>
     (∃ len, o.kind = .array len true ∧ ∀ i < len, ∃ v,
       o.props.lookup (.ofNat i) = some (.data v true true true) ∧ ValueHasType W v t) ∧

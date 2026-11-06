@@ -21,12 +21,28 @@ pub struct Cached {
 pub struct State {
     pub cache: FxHashMap<(Vec<u32>, Expr, u32), Option<Cached>>,
     pub pending_depth: u32,
+    /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
+    /// trying order), by class and number of arguments; valid for one instance scope.
+    star_insts: FxHashMap<(Name, usize), Rc<Vec<Cand>>>,
+}
+
+impl State {
+    pub fn clear_scope_caches(&mut self) {
+        self.star_insts.clear();
+    }
 }
 
 #[derive(Clone)]
 struct Cand {
-    val: Expr,
+    val: CandVal,
     synth_order: Rc<Vec<u32>>,
+}
+
+/// An instance candidate; a constant gets fresh universe metavariables only when it is tried.
+#[derive(Clone, Copy)]
+enum CandVal {
+    Const(Name, usize),
+    FVar(u32),
 }
 
 struct GNode {
@@ -403,7 +419,7 @@ impl Meta {
                 if let Some(&p) = lmap.get(&m) {
                     return p;
                 }
-                let n = self.st.names.of("_tc");
+                let n = self.k.tc_param;
                 let n = self.st.names.num(n, *next as u64);
                 *next += 1;
                 let p = self.st.lv.param(n);
@@ -554,6 +570,38 @@ impl Meta {
         out
     }
 
+    /// `(class, number of arguments)` when every argument of `body` is an unassigned metavariable.
+    fn star_key(&mut self, body: Expr) -> Option<(Name, usize)> {
+        let b = self.instantiate_mvars(body);
+        let (f, args) = self.st.app_args(b);
+        let c = self.st.const_name(f)?;
+        args.iter().all(|&a| matches!(self.st.get(a), E::MVar(_))).then_some((c, args.len()))
+    }
+
+    /// The global instances that may unify with `body`, in trying order.
+    fn global_candidates(&mut self, body: Expr) -> R<Vec<Cand>> {
+        let trie = std::mem::take(&mut self.inst_trie);
+        let found = self.dt_get_unify(&trie, body);
+        self.inst_trie = trie;
+        let mut found = found?;
+        found.retain(|&i| {
+            let e = &self.info.instances[i as usize];
+            !self.is_hidden(e.name)
+                && !self.erased_insts.contains(&e.name)
+                && e.scope.is_none_or(|ns| self.active_ns.contains(&ns))
+        });
+        // Stable sort by priority, ascending.
+        found.sort_by_key(|&i| self.info.instances[i as usize].prio);
+        let mut out = Vec::with_capacity(found.len());
+        for i in found {
+            let e = &self.info.instances[i as usize];
+            let (name, synth_order) = (e.name, e.synth_order.clone());
+            let Some(c) = self.find(name) else { continue };
+            out.push(Cand { val: CandVal::Const(name, c.lparams.len()), synth_order });
+        }
+        Ok(out)
+    }
+
     fn get_instances(&mut self, ty: Expr) -> R<Vec<Cand>> {
         let saved = self.lctx;
         let lctx = self.lctx;
@@ -562,28 +610,17 @@ impl Meta {
             let Some(class) = self.is_class(body) else {
                 return Err(Ex::Error("type class instance expected".into()));
             };
-            let trie = std::mem::take(&mut self.inst_trie);
-            let found = self.dt_get_unify(&trie, body);
-            self.inst_trie = trie;
-            let mut found = found?;
-            found.retain(|&i| {
-                let e = &self.info.instances[i as usize];
-                !self.is_hidden(e.name)
-                    && !self.erased_insts.contains(&e.name)
-                    && e.scope.is_none_or(|ns| self.active_ns.contains(&ns))
-            });
-            // Stable sort by priority, ascending.
-            found.sort_by_key(|&i| self.info.instances[i as usize].prio);
-            let mut out = Vec::with_capacity(found.len());
-            for i in found {
-                let e = &self.info.instances[i as usize];
-                let (name, so) = (e.name, e.synth_order.clone());
-                let Some(c) = self.find(name) else { continue };
-                let n = c.lparams.len();
-                let us: Vec<Level> = (0..n).map(|_| self.new_lmvar()).collect();
-                let val = self.st.cnst(name, &us);
-                out.push(Cand { val, synth_order: Rc::new(so) });
-            }
+            let mut out = match self.star_key(body) {
+                Some(k) => match self.synth.star_insts.get(&k) {
+                    Some(c) => c.as_ref().clone(),
+                    None => {
+                        let c = self.global_candidates(body)?;
+                        self.synth.star_insts.insert(k, Rc::new(c.clone()));
+                        c
+                    }
+                },
+                None => self.global_candidates(body)?,
+            };
             for n in self.local_insts.clone() {
                 if self.is_hidden(n) {
                     continue;
@@ -593,10 +630,8 @@ impl Meta {
                 if self.is_class(ty) != Some(class) {
                     continue;
                 }
-                let us: Vec<Level> = (0..nl).map(|_| self.new_lmvar()).collect();
-                let val = self.st.cnst(n, &us);
                 let order = self.inst_binder_positions(ty);
-                out.push(Cand { val, synth_order: Rc::new(order) });
+                out.push(Cand { val: CandVal::Const(n, nl), synth_order: Rc::new(order) });
             }
             let mut locals = self.ctx_insts(lctx);
             locals.reverse();
@@ -606,8 +641,7 @@ impl Meta {
                     continue;
                 }
                 let order = self.inst_binder_positions(xt);
-                let val = self.st.fvar(x);
-                out.push(Cand { val, synth_order: Rc::new(order) });
+                out.push(Cand { val: CandVal::FVar(x), synth_order: Rc::new(order) });
             }
             Ok(out)
         })();
@@ -686,7 +720,11 @@ impl Meta {
         let snap = s.gstack[top].snap.clone();
         self.goto(&s.base, &snap);
         if self.trace_tc {
-            eprintln!("TC try {}", crate::pp::pp(self, inst.val, 2));
+            let v = match inst.val {
+                CandVal::Const(n, _) => self.st.cnst(n, &[]),
+                CandVal::FVar(x) => self.st.fvar(x),
+            };
+            eprintln!("TC try {}", crate::pp::pp(self, v, 2));
         }
         if let Some(subgoals) = self.try_resolve(mvar, &inst)? {
             let snap = self.snapshot(&s.base);
@@ -704,26 +742,46 @@ impl Meta {
             let lctx = self.lctx;
             let (xs, body) = self.forall_telescope_reducing(mt);
             // getSubgoals
-            let mut val = inst.val;
-            let mut ity = self.infer(val)?;
-            let mut mvars = Vec::new();
-            loop {
-                if !matches!(self.st.get(ity), E::Pi(..)) {
-                    let t2 = self.whnf(ity);
-                    if !matches!(self.st.get(t2), E::Pi(..)) {
-                        break;
-                    }
-                    ity = t2;
+            // The instance's type with its universe parameters `ps` still to be replaced by `us`.
+            let (mut val, mut cur, mut ps, us) = match inst.val {
+                CandVal::Const(n, nl) => {
+                    let us: Vec<Level> = (0..nl).map(|_| self.new_lmvar()).collect();
+                    let c = self.find(n).expect("instance constant");
+                    let (ty, ps) = (c.ty, c.lparams.clone());
+                    (self.st.cnst(n, &us), ty, ps, us)
                 }
-                let E::Pi(_, _, d, b) = self.st.get(ity) else { unreachable!() };
-                let dt = self.mk_forall(&xs, d)?;
-                let mv = self.new_mvar_in(dt, lctx, MKind::Natural, Name::ANON);
-                let app = self.st.apps(mv, &xs);
-                val = self.st.app(val, app);
-                ity = self.st.instantiate1(b, app);
-                mvars.push(mv);
-            }
+                CandVal::FVar(x) => (self.st.fvar(x), self.fvars[x as usize].ty, Vec::new(), Vec::new()),
+            };
+            let mut mvars = Vec::new();
+            // The binders of `cur` refer to `apps[start..]`, which are substituted lazily.
+            let mut apps: Vec<Expr> = Vec::new();
+            let mut start = 0;
+            let ity = loop {
+                if let E::Pi(_, _, d, b) = self.st.get(cur) {
+                    let d = self.st.instantiate_rev_lparams(d, &apps[start..], &ps, &us);
+                    let dt = self.mk_forall(&xs, d)?;
+                    let mv = self.new_mvar_in(dt, lctx, MKind::Natural, Name::ANON);
+                    let app = self.st.apps(mv, &xs);
+                    val = self.st.app(val, app);
+                    apps.push(app);
+                    mvars.push(mv);
+                    cur = b;
+                    continue;
+                }
+                let t = self.st.instantiate_rev_lparams(cur, &apps[start..], &ps, &us);
+                let t2 = self.whnf(t);
+                if !matches!(self.st.get(t2), E::Pi(..)) {
+                    break t;
+                }
+                cur = t2;
+                start = apps.len();
+                ps.clear();
+            };
             let subgoals: Vec<Expr> = inst.synth_order.iter().filter_map(|&i| mvars.get(i as usize).copied()).collect();
+            for &g in &subgoals {
+                let E::MVar(gm) = self.st.get(g) else { unreachable!() };
+                self.mvars[gm as usize].instance_typed = true;
+            }
             let i0 = if self.trace_tc { crate::instr::count() } else { 0 };
             let ok = self.is_def_eq(body, ity);
             if self.trace_tc {

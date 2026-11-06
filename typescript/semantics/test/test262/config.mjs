@@ -1,7 +1,9 @@
 export const roots = [
   'test/language',
   ...['Array', 'Object', 'String', 'Number', 'Math', 'JSON', 'Boolean', 'Error', 'Function',
-    'NativeErrors', 'parseInt', 'parseFloat', 'isNaN', 'isFinite'].map(name => `test/built-ins/${name}`),
+    'NativeErrors', 'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'Symbol', 'Map', 'Set', 'Iterator',
+    'ArrayIteratorPrototype', 'StringIteratorPrototype', 'MapIteratorPrototype',
+    'SetIteratorPrototype'].map(name => `test/built-ins/${name}`),
 ];
 
 // These features can occur in the subset; individual APIs can still abort as unsupported.
@@ -19,6 +21,10 @@ export const features = new Set([
   'String.prototype.endsWith', 'String.prototype.includes', 'String.prototype.isWellFormed',
   'String.prototype.replaceAll', 'String.prototype.trimEnd', 'String.prototype.trimStart',
   'String.prototype.toWellFormed', 'u180e', 'well-formed-json-stringify',
+  'Symbol', 'Symbol.hasInstance', 'Symbol.isConcatSpreadable', 'Symbol.iterator', 'Symbol.match',
+  'Symbol.matchAll', 'Symbol.prototype.description', 'Symbol.replace', 'Symbol.search',
+  'Symbol.species', 'Symbol.split', 'Symbol.toPrimitive', 'Symbol.toStringTag',
+  'Symbol.unscopables', 'Map', 'Set', 'set-methods',
 ]);
 
 export const workers = 12;

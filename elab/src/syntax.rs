@@ -85,14 +85,6 @@ impl Syntax {
             _ => false,
         }
     }
-    /// Whether this is a `null` node with no children (an absent optional).
-    pub fn is_none(&self, names: &Names) -> bool {
-        match &*self.0 {
-            Node::Missing => true,
-            Node::Node(k, xs) => xs.is_empty() && names.last_str(*k) == Some("null") && names.prefix(*k).is_anon(),
-            _ => false,
-        }
-    }
     /// The first atom or identifier in the tree, for messages.
     pub fn head_token(&self, names: &Names) -> String {
         match &*self.0 {
