@@ -386,6 +386,10 @@ impl<'a> Value<'a> {
         }
     }
 
+    pub fn is_object(self) -> bool {
+        matches!(self.item(), Item::Object { .. })
+    }
+
     /// The members of an object, as (key, value) pairs.
     pub fn members(self) -> impl Iterator<Item = (Result<Cow<'a, str>>, Value<'a>)> {
         let (first, len) = match self.item() {

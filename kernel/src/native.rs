@@ -3,7 +3,7 @@
 //! checker, an executable oracle, a list of accepted input hashes, or an axiom.
 use crate::{
     env::{Decl, Environment, Hints, Kind, Rule},
-    parse::{Input, array, field, flag, string, uint},
+    parse::{Input, flag, uint},
     term::*,
 };
 #[cfg(test)]
@@ -72,28 +72,28 @@ impl Reference {
         }
         let mut members = Vec::new();
         if let Some(v) = v.get("inductive") {
-            for d in array(field(v, "types").unwrap()).unwrap() {
+            for d in v.field("types").unwrap().elements().unwrap() {
                 let d = input
                     .base_decl(
                         d,
                         Kind::Inductive {
                             params: uint(d, "numParams").unwrap(),
                             indices: uint(d, "numIndices").unwrap(),
-                            ctors: input.names(field(d, "ctors").unwrap()).unwrap(),
+                            ctors: input.names(d.field("ctors").unwrap()).unwrap(),
                             recursive: flag(d, "isRec").unwrap(),
-                            all: input.names(field(d, "all").unwrap()).unwrap(),
+                            all: input.names(d.field("all").unwrap()).unwrap(),
                         },
                     )
                     .unwrap();
                 members.push(d.name);
                 declarations.insert(d.name, d);
             }
-            for d in array(field(v, "ctors").unwrap()).unwrap() {
+            for d in v.field("ctors").unwrap().elements().unwrap() {
                 let d = input
                     .base_decl(
                         d,
                         Kind::Constructor {
-                            induct: input.name(field(d, "induct").unwrap()).unwrap(),
+                            induct: input.name(d.field("induct").unwrap()).unwrap(),
                             params: uint(d, "numParams").unwrap(),
                             fields: uint(d, "numFields").unwrap(),
                         },
@@ -102,14 +102,16 @@ impl Reference {
                 members.push(d.name);
                 declarations.insert(d.name, d);
             }
-            for d in array(field(v, "recs").unwrap()).unwrap() {
-                let rules = array(field(d, "rules").unwrap())
+            for d in v.field("recs").unwrap().elements().unwrap() {
+                let rules = d
+                    .field("rules")
                     .unwrap()
-                    .iter()
+                    .elements()
+                    .unwrap()
                     .map(|r| Rule {
-                        ctor: input.name(field(r, "ctor").unwrap()).unwrap(),
+                        ctor: input.name(r.field("ctor").unwrap()).unwrap(),
                         nfields: uint(r, "nfields").unwrap(),
-                        rhs: input.expr(field(r, "rhs").unwrap()).unwrap(),
+                        rhs: input.expr(r.field("rhs").unwrap()).unwrap(),
                     })
                     .collect();
                 let d = input
@@ -130,15 +132,15 @@ impl Reference {
                 declarations.insert(d.name, d);
             }
         } else {
-            let (key, v) = v.as_object().unwrap().iter().next().unwrap();
-            let kind = match key.as_str() {
+            let (key, v) = v.members().next().unwrap();
+            let kind = match &*key.unwrap() {
                 "def" => Kind::Definition {
-                    value: input.expr(field(v, "value").unwrap()).unwrap(),
+                    value: input.expr(v.field("value").unwrap()).unwrap(),
                     hints: Hints::Opaque,
                 },
                 "axiom" => Kind::Axiom,
                 "thm" | "opaque" => Kind::Opaque,
-                "quot" => Kind::Quot(string(field(v, "kind").unwrap()).unwrap().into()),
+                "quot" => Kind::Quot(v.field("kind").unwrap().as_str().unwrap().into()),
                 _ => panic!("unknown reference declaration"),
             };
             let d = input.base_decl(v, kind).unwrap();

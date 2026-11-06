@@ -1,14 +1,16 @@
 use crate::{
     check::{Checker, Result},
     env::*,
+    ingest::exactly,
+    json::Value,
     parse::*,
     term::*,
 };
-use serde_json::Value;
-pub fn add(input: &mut Input, v: &Value) -> Result<()> {
+pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     input.checks = crate::nbe::Store::default();
     exactly(v, &["name", "levelParams", "type", "kind"])?;
-    let kind = string(field(v, "kind")?)?;
+    let kind = v.field("kind")?.as_str()?;
+    let kind = &*kind;
     let d = input.base_decl(v, Kind::Quot(kind.into()))?;
     let expected = match kind {
         "type" => "Quot",

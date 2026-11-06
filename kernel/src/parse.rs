@@ -1,9 +1,9 @@
-use crate::ingest::{Exact, ExprRecord, Index, LevelRecord, NamePart, Record};
+use crate::ingest::{Exact, ExprRecord, Index, LevelRecord, NamePart, Record, exactly, index};
+use crate::json::Value;
 use crate::nbe::Store;
 use crate::{check::Result, env::*, term::*};
 use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde_json::Value;
 use std::io::Read;
 
 /// Exporters normally number records consecutively from zero. Store that
@@ -66,27 +66,6 @@ impl FromIterator<(Index, u32)> for IndexMap {
         result
     }
 }
-fn natural(v: &Value) -> Result<BigUint> {
-    if let Some(n) = v.as_u64() {
-        return Ok(n.into());
-    }
-    let Some(n) = v.as_number() else {
-        return Err("expected natural number".into());
-    };
-    let text = n.to_string();
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("expected natural number".into());
-    }
-    text.parse().map_err(|_| "invalid natural number".into())
-}
-fn index(v: &Value) -> Result<Index> {
-    if let Some(n) = v.as_u64() {
-        Ok(Index::Small(n))
-    } else {
-        Ok(Index::Big(Box::new(natural(v)?)))
-    }
-}
-
 fn has_duplicates(names: &[Name]) -> bool {
     let mut seen = FxHashSet::default();
     for &n in names {
@@ -102,10 +81,14 @@ fn metadata(record: Record) -> Result<()> {
     let Record::Other(v) = record else {
         return Err("initial record must contain only metadata".into());
     };
-    if v.as_object().is_none_or(|object| object.len() != 1) {
+    if !v.is_object() || v.len() != 1 {
         return Err("initial record must contain only metadata".into());
     }
-    let version = string(field(field(field(&v, "meta")?, "format")?, "version")?)?;
+    let version = v
+        .field("meta")?
+        .field("format")?
+        .field("version")?
+        .as_str()?;
     let version = version.as_bytes();
     if !(version.len() > 4
         && version.starts_with(b"3.1.")
@@ -142,37 +125,21 @@ pub struct Input {
     pub checks: Store,
     dependencies: Vec<bool>,
 }
-pub fn number(v: &Value) -> Result<u64> {
-    v.as_u64()
-        .ok_or_else(|| "expected nonnegative integer".into())
-}
-/// Fail unless `v` is an object whose members are exactly `keys`.
-pub fn exactly(v: &Value, keys: &[&str]) -> Result<()> {
-    match v.as_object() {
-        Some(o) if o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)) => Ok(()),
-        _ => Err(format!("expected an object with exactly the members {keys:?}").into()),
-    }
-}
-pub fn field<'a>(v: &'a Value, k: &str) -> Result<&'a Value> {
-    v.get(k).ok_or_else(|| format!("missing field {k}").into())
-}
 /// A count from the input. Counts are at most `u32::MAX`, so sums of a few
 /// of them cannot overflow.
-pub fn uint(v: &Value, k: &str) -> Result<usize> {
-    u32::try_from(number(field(v, k)?)?)
+pub fn uint(v: Value<'_>, k: &str) -> Result<usize> {
+    let n = v
+        .field(k)?
+        .as_u64()
+        .map_err(|_| "expected nonnegative integer")?;
+    u32::try_from(n)
         .map(|n| n as usize)
         .map_err(|_| "integer too large".into())
 }
-pub fn flag(v: &Value, k: &str) -> Result<bool> {
-    field(v, k)?
+pub fn flag(v: Value<'_>, k: &str) -> Result<bool> {
+    v.field(k)?
         .as_bool()
-        .ok_or_else(|| format!("expected boolean {k}").into())
-}
-pub fn array(v: &Value) -> Result<&Vec<Value>> {
-    v.as_array().ok_or_else(|| "expected array".into())
-}
-pub fn string(v: &Value) -> Result<&str> {
-    v.as_str().ok_or_else(|| "expected string".into())
+        .map_err(|_| format!("expected boolean {k}").into())
 }
 impl Drop for Input {
     fn drop(&mut self) {
@@ -196,36 +163,42 @@ impl Input {
             dependencies: Vec::new(),
         }
     }
-    pub fn name(&self, v: &Value) -> Result<Name> {
+    pub fn name(&self, v: Value<'_>) -> Result<Name> {
         self.names
             .get(&index(v)?)
             .copied()
             .ok_or_else(|| "unknown name index".into())
     }
-    pub fn expr(&self, v: &Value) -> Result<Expr> {
+    pub fn expr(&self, v: Value<'_>) -> Result<Expr> {
         self.exprs
             .get(&index(v)?)
             .copied()
             .ok_or_else(|| "unknown expression index".into())
     }
-    pub fn names(&self, v: &Value) -> Result<Vec<Name>> {
-        array(v)?.iter().map(|v| self.name(v)).collect()
+    pub fn names(&self, v: Value<'_>) -> Result<Vec<Name>> {
+        let mut names = Vec::new();
+        for v in v.elements()? {
+            names.push(self.name(v)?);
+        }
+        Ok(names)
     }
-    pub fn base_decl(&self, v: &Value, kind: Kind) -> Result<Decl> {
-        let ps = self.names(field(v, "levelParams")?)?;
+    pub fn base_decl(&self, v: Value<'_>, kind: Kind) -> Result<Decl> {
+        let ps = self.names(v.field("levelParams")?)?;
         if has_duplicates(&ps) {
             return Err("duplicate universe parameters".into());
         }
+        let name = self.name(v.field("name")?)?;
+        let ty = self.expr(v.field("type")?)?;
+        let unsafe_ = match v.get("isUnsafe") {
+            Some(u) => u.as_bool().map_err(|_| "invalid isUnsafe")?,
+            None => false,
+        };
         Ok(Decl {
-            name: self.name(field(v, "name")?)?,
+            name,
             params: ps,
-            ty: self.expr(field(v, "type")?)?,
+            ty,
             kind,
-            unsafe_: v
-                .get("isUnsafe")
-                .map(|v| v.as_bool().ok_or("invalid isUnsafe"))
-                .transpose()?
-                .unwrap_or(false),
+            unsafe_,
             partial: false,
         })
     }
@@ -241,10 +214,6 @@ impl Input {
         }
         let mut lines = 0;
         let mut doc = crate::json::Document::default();
-        let mut decode = |line: &[u8]| {
-            let line = std::str::from_utf8(line).map_err(|_| "input is not valid UTF-8")?;
-            crate::ingest::decode(&mut doc, line)
-        };
         crate::ingest::lines(input, |line_no, rest| {
             lines = line_no;
             if line_no > 1 {
@@ -259,13 +228,7 @@ impl Input {
                 }
             }
             let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
-            let line = &rest[..len];
-            let result = if line_no == 1 {
-                decode(line).and_then(metadata)
-            } else {
-                decode(line).and_then(|record| self.commit(record))
-            };
-            result
+            self.general_line(&mut doc, line_no == 1, &rest[..len])
                 .map(|()| len)
                 .map_err(|e| e.context(&format!("line {line_no}")))
         })?;
@@ -299,17 +262,33 @@ impl Input {
         }
         self.flush()
     }
-    pub fn commit(&mut self, record: Record) -> Result<()> {
+    /// Read a line with the general reader and commit it; the first line is
+    /// the metadata.
+    fn general_line(
+        &mut self,
+        doc: &mut crate::json::Document,
+        first: bool,
+        line: &[u8],
+    ) -> Result<()> {
+        let line = std::str::from_utf8(line).map_err(|_| "input is not valid UTF-8")?;
+        let record = crate::ingest::decode(doc, line)?;
+        if first {
+            metadata(record)
+        } else {
+            self.commit(record)
+        }
+    }
+    pub fn commit(&mut self, record: Record<'_>) -> Result<()> {
         if let Some(v) = self.commit_term(record)? {
             let cp = self.t.checkpoint();
-            self.record(&v)?;
+            self.record(v)?;
             self.t.rewind(cp);
         }
         Ok(())
     }
     /// Commit a name, universe or expression record. Any other record is
     /// handed back uncommitted.
-    pub fn commit_term(&mut self, record: Record) -> Result<Option<Box<Value>>> {
+    pub fn commit_term<'a>(&mut self, record: Record<'a>) -> Result<Option<Value<'a>>> {
         match record {
             Record::Name(id, prefix, part) => self.name_record(id, prefix, part)?,
             Record::Level(id, level) => self.level_record(id, level)?,
@@ -532,9 +511,11 @@ impl Input {
     }
     /// Add a declaration record (anything but a name, universe or
     /// expression record).
-    pub fn record(&mut self, v: &Value) -> Result<()> {
-        let object = v.as_object().ok_or("export record must be an object")?;
-        if object.len() != 1 {
+    pub fn record(&mut self, v: Value<'_>) -> Result<()> {
+        if !v.is_object() {
+            return Err("export record must be an object".into());
+        }
+        if v.len() != 1 {
             return Err("record must contain exactly one constructor".into());
         }
         if let Some(v) = v.get("inductive") {
@@ -561,7 +542,7 @@ impl Input {
     }
     /// Add the record `v` of an axiom, definition, opaque constant or
     /// theorem.
-    fn constant(&mut self, v: &Value, c: Constant) -> Result<()> {
+    fn constant(&mut self, v: Value<'_>, c: Constant) -> Result<()> {
         match c {
             Constant::Axiom => exactly(v, &["name", "levelParams", "type", "isUnsafe"])?,
             Constant::Definition => exactly(
@@ -581,14 +562,15 @@ impl Input {
                 &["name", "levelParams", "type", "value", "isUnsafe", "all"],
             )?,
             Constant::Theorem => exactly(v, &["name", "levelParams", "type", "value", "all"])?,
-        }
+        };
         let kind = match c {
             Constant::Definition => {
-                let value = self.expr(field(v, "value")?)?;
-                let h = field(v, "hints")?;
-                let hints = if h == "abbrev" {
+                let value = self.expr(v.field("value")?)?;
+                let h = v.field("hints")?;
+                let hint = h.as_str().ok();
+                let hints = if hint.as_deref() == Some("abbrev") {
                     Hints::Abbrev
-                } else if h == "opaque" {
+                } else if hint.as_deref() == Some("opaque") {
                     Hints::Opaque
                 } else {
                     exactly(h, &["regular"])?;
@@ -606,11 +588,11 @@ impl Input {
             flag(v, "isUnsafe")?;
         }
         if c != Constant::Axiom {
-            self.names(field(v, "all")?)?;
+            self.names(v.field("all")?)?;
         }
         let mut d = self.base_decl(v, kind)?;
         if c == Constant::Definition {
-            match string(field(v, "safety")?)? {
+            match &*v.field("safety")?.as_str()? {
                 "safe" => {}
                 "unsafe" => d.unsafe_ = true,
                 "partial" => d.partial = true,
@@ -620,7 +602,7 @@ impl Input {
         let value = if c == Constant::Axiom {
             None
         } else {
-            Some(self.expr(field(v, "value")?)?)
+            Some(self.expr(v.field("value")?)?)
         };
         self.declaration(d, value, c == Constant::Theorem)
     }
@@ -1059,6 +1041,9 @@ mod tests {
             format!(
                 "{metadata}{{\"in\":{{\"$serde_json::private::Number\":\"1\"}},\"str\":{{\"pre\":0,\"str\":\"A\"}}}}\n"
             ),
+            format!(
+                "{metadata}{{\"in\":1,\"str\":{{\"pre\":0,\"str\":\"A\"}}}}\n{{\"il\":1,\"succ\":0}}\n{{\"ie\":0,\"sort\":1}}\n{{\"axiom\":{{\"isUnsafe\":false,\"levelParams\":[],\"name\":{{\"$serde_json::private::Number\":\"1\"}},\"type\":0}}}}\n"
+            ),
         ];
         for source in bad {
             assert!(Input::new(16).read(source.as_bytes(), None).is_err());
@@ -1162,12 +1147,17 @@ mod tests {
     fn long_string_constructor_inference_uses_checked_tail_results() {
         let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
         let mut generated = String::new();
+        let mut doc = crate::json::Document::default();
         for line in source.lines() {
-            let mut record: Value = serde_json::from_str(line).unwrap();
-            if let Some(value) = record.get_mut("strVal") {
-                *value = Value::String("a".repeat(20_000));
+            let record = doc.parse(line).unwrap();
+            match record.get("strVal") {
+                Some(_) => generated.push_str(&format!(
+                    "{{\"ie\":{},\"strVal\":\"{}\"}}",
+                    record.field("ie").unwrap().as_u64().unwrap(),
+                    "a".repeat(20_000)
+                )),
+                None => generated.push_str(line),
             }
-            generated.push_str(&serde_json::to_string(&record).unwrap());
             generated.push('\n');
         }
         Input::new(2).read(generated.as_bytes(), None).unwrap();

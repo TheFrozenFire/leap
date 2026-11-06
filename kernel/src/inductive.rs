@@ -1,12 +1,13 @@
 use crate::{
     check::{Checker, Result},
     env::*,
+    ingest::exactly,
+    json::Value,
     nbe::Store,
     parse::*,
     term::*,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde_json::Value;
 #[derive(Clone)]
 struct Ind {
     d: Decl,
@@ -209,13 +210,13 @@ fn ctor_fields(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Result<(Vec<E
     }
     ck.telescope(ty, |ck, _, a| Ok(Some(ck.local(a, None))))
 }
-pub fn add(input: &mut Input, v: &Value) -> Result<()> {
+pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     // The declaration's checks share values over its terms, which the
     // committer reclaims after it, and over constants, which the nested
     // auxiliaries of another declaration may name differently.
     input.checks = Store::default();
     exactly(v, &["types", "ctors", "recs"])?;
-    let inds = read_inds(input, field(v, "types")?)?;
+    let inds = read_inds(input, v.field("types")?)?;
     if inds.is_empty() {
         return Err("empty inductive declaration".into());
     }
@@ -223,7 +224,7 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     let np = inds[0].params;
     let ps = inds[0].d.params.clone();
     let levels = input.t.param_levels(&ps);
-    let mut ctors = read_ctors(input, field(v, "ctors")?)?;
+    let mut ctors = read_ctors(input, v.field("ctors")?)?;
     // The block's constructor order is the type records' `ctors` lists,
     // not the order of the constructor records.
     let order = ctor_order(&inds);
@@ -231,7 +232,7 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
         return Err("constructor list or recursion metadata mismatch".into());
     }
     ctors.sort_by_key(|c| ctor_position(&order, c));
-    let recs = read_recs(input, field(v, "recs")?)?;
+    let recs = read_recs(input, v.field("recs")?)?;
     let used = reserve_names(input, &inds, &ctors, &recs)?;
     check_ind_metadata(&inds, np, &ps, &names)?;
     check_ctor_params(input, &ctors, &ps, np, &names, &levels)?;
@@ -248,9 +249,9 @@ pub fn add(input: &mut Input, v: &Value) -> Result<()> {
     verify_recs(input, &recs, &generated, &names)?;
     validate_all(input, used)
 }
-fn read_inds(input: &mut Input, types: &Value) -> Result<Vec<Ind>> {
+fn read_inds(input: &mut Input, types: Value<'_>) -> Result<Vec<Ind>> {
     let mut inds = Vec::new();
-    for i in array(types)? {
+    for i in types.elements()? {
         exactly(
             i,
             &[
@@ -272,18 +273,18 @@ fn read_inds(input: &mut Input, types: &Value) -> Result<Vec<Ind>> {
             d,
             params: uint(i, "numParams")?,
             indices: uint(i, "numIndices")?,
-            ctors: input.names(field(i, "ctors")?)?,
+            ctors: input.names(i.field("ctors")?)?,
             nested: uint(i, "numNested")?,
             recursive: flag(i, "isRec")?,
             reflexive: flag(i, "isReflexive")?,
-            all: input.names(field(i, "all")?)?,
+            all: input.names(i.field("all")?)?,
         });
     }
     Ok(inds)
 }
-fn read_ctors(input: &mut Input, records: &Value) -> Result<Vec<Ctor>> {
+fn read_ctors(input: &mut Input, records: Value<'_>) -> Result<Vec<Ctor>> {
     let mut ctors = Vec::new();
-    for c in array(records)? {
+    for c in records.elements()? {
         exactly(
             c,
             &[
@@ -299,7 +300,7 @@ fn read_ctors(input: &mut Input, records: &Value) -> Result<Vec<Ctor>> {
         )?;
         ctors.push(Ctor {
             d: input.base_decl(c, Kind::Axiom)?,
-            induct: input.name(field(c, "induct")?)?,
+            induct: input.name(c.field("induct")?)?,
             index: uint(c, "cidx")?,
             params: uint(c, "numParams")?,
             fields: uint(c, "numFields")?,
@@ -307,9 +308,9 @@ fn read_ctors(input: &mut Input, records: &Value) -> Result<Vec<Ctor>> {
     }
     Ok(ctors)
 }
-fn read_recs(input: &mut Input, records: &Value) -> Result<Vec<Rec>> {
+fn read_recs(input: &mut Input, records: Value<'_>) -> Result<Vec<Rec>> {
     let mut recs = Vec::new();
-    for r in array(records)? {
+    for r in records.elements()? {
         recs.push(read_rec(input, r)?);
     }
     Ok(recs)
@@ -427,7 +428,7 @@ fn validate_all(input: &mut Input, used: FxHashSet<Name>) -> Result<()> {
     }
     Ok(())
 }
-fn read_rec(input: &mut Input, r: &Value) -> Result<Rec> {
+fn read_rec(input: &mut Input, r: Value<'_>) -> Result<Rec> {
     exactly(
         r,
         &[
@@ -445,12 +446,12 @@ fn read_rec(input: &mut Input, r: &Value) -> Result<Rec> {
         ],
     )?;
     let mut rules = Vec::new();
-    for rule in array(field(r, "rules")?)? {
+    for rule in r.field("rules")?.elements()? {
         exactly(rule, &["ctor", "nfields", "rhs"])?;
         rules.push(Rule {
-            ctor: input.name(field(rule, "ctor")?)?,
+            ctor: input.name(rule.field("ctor")?)?,
             nfields: uint(rule, "nfields")?,
-            rhs: input.expr(field(rule, "rhs")?)?,
+            rhs: input.expr(rule.field("rhs")?)?,
         });
     }
     let kind = Kind::Recursor {
@@ -464,7 +465,7 @@ fn read_rec(input: &mut Input, r: &Value) -> Result<Rec> {
     };
     Ok(Rec {
         d: input.base_decl(r, kind)?,
-        all: input.names(field(r, "all")?)?,
+        all: input.names(r.field("all")?)?,
     })
 }
 /// Reject references to the reserved names of nested auxiliaries in `e`.

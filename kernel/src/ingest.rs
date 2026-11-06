@@ -47,17 +47,15 @@ pub enum ExprRecord {
     MData(Index),
 }
 
-#[cfg_attr(test, derive(Debug, PartialEq))]
-pub enum Record {
+pub enum Record<'a> {
     Name(Index, Index, NamePart),
     Level(Index, LevelRecord),
     Expr(Index, ExprRecord),
-    /// Any other record (metadata or a declaration), parsed after its line
-    /// passed the strict reader.
-    Other(Box<serde_json::Value>),
+    /// Any other record (metadata or a declaration).
+    Other(json::Value<'a>),
 }
 
-fn index(v: json::Value<'_>) -> Result<Index> {
+pub fn index(v: json::Value<'_>) -> Result<Index> {
     Ok(match v.as_natural()? {
         Ok(n) => Index::Small(n),
         Err(n) => Index::Big(Box::new(n)),
@@ -69,7 +67,7 @@ fn index_field(v: json::Value<'_>, key: &str) -> Result<Index> {
 }
 
 /// `v` as an object whose members are exactly `keys`.
-fn exactly<'a>(v: json::Value<'a>, keys: &[&str]) -> Result<json::Value<'a>> {
+pub fn exactly<'a>(v: json::Value<'a>, keys: &[&str]) -> Result<json::Value<'a>> {
     if v.len() != keys.len() || keys.iter().any(|k| v.get(k).is_none()) {
         return Err(format!("expected an object with exactly the members {keys:?}").into());
     }
@@ -86,7 +84,7 @@ fn pair(v: json::Value<'_>) -> Result<(Index, Index)> {
 
 /// Decode one line. Records other than names, universes and expressions are
 /// returned as [`Record::Other`] for the caller to interpret.
-pub fn decode(doc: &mut json::Document, line: &str) -> Result<Record> {
+pub fn decode<'a>(doc: &'a mut json::Document, line: &'a str) -> Result<Record<'a>> {
     let v = doc.parse(line)?;
     let key = |k: &str| v.get(k);
     let (Some(id), kind) = (
@@ -99,8 +97,7 @@ pub fn decode(doc: &mut json::Document, line: &str) -> Result<Record> {
             2
         },
     ) else {
-        let value = serde_json::from_str(line).map_err(|e| e.to_string())?;
-        return Ok(Record::Other(Box::new(value)));
+        return Ok(Record::Other(v));
     };
     if v.len() != 2 {
         return Err("record must contain exactly one constructor and its index".into());

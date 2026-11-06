@@ -155,7 +155,7 @@ These statements constrain arbitrary future edits to the covered bodies, assumin
 
 ## Trust and remaining obligations
 
-The proof components rely on Verus, its translation and erasure, Z3, vstd's models, Rust ownership/Arc/collection semantics, and the compiler, OS and hardware. Profiles for the profile-guided build are numerical hints, not proof certificates. General arithmetic, JSON, hashing and allocation rely on their libraries (`num-bigint`, `serde_json`, `rustc-hash`, `memchr`, `mimalloc`, std).
+The proof components rely on Verus, its translation and erasure, Z3, vstd's models, Rust ownership/Arc/collection semantics, and the compiler, OS and hardware. Profiles for the profile-guided build are numerical hints, not proof certificates. General arithmetic, hashing and allocation rely on their libraries (`num-bigint`, `rustc-hash`, `memchr`, `mimalloc`, std).
 
 Missing, rather than assumed:
 
