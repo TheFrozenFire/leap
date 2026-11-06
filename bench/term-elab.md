@@ -1,0 +1,43 @@
+# Term-mode elaboration
+
+The benchmark for the first milestone of [a Lean stack in Rust](../ideas/rust-stack.md): elaborate real term-mode Mathlib declarations, from their syntax, on top of Mathlib's elaborated environment. Scripts are in [term-elab/](term-elab).
+
+## The numbers
+
+| number | what | stock Lean 4.35 |
+| --- | --- | ---: |
+| pass rate | share of the 991 corpus declarations whose elaboration passes the gate below | 100% |
+| instructions | user instructions to elaborate the corpus, Mathlib's environment already loaded | 158.2 G |
+
+Pass rate comes first: a stack climbs it before speed counts. Instructions count only the elaboration of the declarations, as stock Lean's are measured: not loading the environment, kernel checking or the gate.
+
+## The corpus
+
+991 declarations of Mathlib at `56a005855e` ([corpus-names.txt](term-elab/corpus-names.txt)): 576 theorems, 241 definitions, 130 instances and 44 abbreviations, from 160 random Mathlib files outside the metaprogramming directories ([files.txt](term-elab/files.txt)), at most 12 per file. Algebra contributes 177, category theory 116, analysis 104, measure theory 66, and topology, order, data, ring theory, linear algebra and number theory 40 to 60 each.
+
+A declaration is term-mode when its body and signature contain no `by`, `match`, `do`, `let rec`, `where`, termination hints or equation-style definitions. Each corpus line ([TermElab.lean](term-elab/TermElab.lean) `extract`) holds:
+
+- `module` and `name`: the declaration's module and constant name, as name components.
+- `kind`: `theorem`, `definition`, `instance` or `abbrev`.
+- `decl`: the declaration command's syntax, with term macros expanded by stock Lean (so `a ≤ b` arrives as `binrel% LE.le a b`); the command itself is not expanded.
+- `preamble`: the scope commands in effect, in order: `namespace`, `section` and their variants, `open`, `variable`, `universe`, `set_option`, `include`, `omit`, local `attribute`s (a `local instance` declaration appears as `attribute [local instance]`), and the `open … in` or `set_option … in` prefix of the declaration. Commands of closed sections are dropped. On average a declaration has 7.
+
+Syntax is JSON without positions: `null` for missing, `{"a": atom}`, `{"i": name, "p": preresolved}` for identifiers, `{"k": kind, "c": children}` for nodes; a name is an array of components from the root, strings and numbers. Hygienic names produced by macro expansion carry their macro scopes as components.
+
+The environment is all of Mathlib exported by lean4export 3.1 (`lake env leanexport Mathlib`, 6.3 GB of NDJSON), which leap-kernel reads. What elaboration needs beyond kernel terms (instances, reducibility, structures and classes, coercions, default instances, scoped entries) a stack extracts from the same Mathlib with stock Lean.
+
+## The gate
+
+A declaration passes when:
+
+- leap-kernel accepts the elaborated declaration in Mathlib's environment;
+- its universe parameters are the stock declaration's, and its type is definitionally equal to the stock declaration's type, and for definitions, instances and abbreviations its value to the stock value, checked by leap-kernel in Mathlib's environment;
+- the elaborator never saw the declaration itself: the target constant and its auxiliary constants (names under the target's name, such as `X._proof_1`) are absent from the environment it elaborates against, instance search included, and the elaborated terms do not mention them.
+
+Proofs of theorems may differ freely.
+
+## Stock baseline
+
+[TermElab.lean](term-elab/TermElab.lean) `replay` imports all of Mathlib once and, per declaration, elaborates the preamble, then the declaration from the corpus syntax, renamed, without attributes and with definitions `noncomputable` so that code generation does not run, with kernel checking off and `Elab.async` off. It counts user instructions on the elaborating thread ([instructions.c](term-elab/instructions.c)) and checks that the result is definitionally equal to the original declaration; of a sample of 1,000 term-mode declarations, the 991 that pass form the corpus. Per declaration, stock Lean takes a median of 42.5 M instructions and 420 M at the 90th percentile; the five most expensive, condensed mathematics and its Kan extensions, take 13% of the total.
+
+[corpus.sh](term-elab/corpus.sh) rebuilds the corpus, the per-declaration baseline and the totals from a Mathlib checkout at the pin with all of Mathlib built.

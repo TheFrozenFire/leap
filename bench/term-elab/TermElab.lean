@@ -1,0 +1,286 @@
+/-
+Harness for the term-mode elaboration benchmark (see ../term-elab.md), run with stock Lean 4.35
+from a Mathlib checkout at 56a005855e:
+
+  lake env lean --load-dynlib=libinstructions.so --run TermElab.lean extract MODULE FILE OUT
+  lake env lean --load-dynlib=libinstructions.so --run TermElab.lean replay CORPUS OUT
+
+`extract` elaborates FILE with stock Lean, command by command, and writes one JSON line per
+term-mode declaration (no `by`, `match`, `do`, recursion or `where`) that elaborated without
+errors: its constant name, kind, the declaration's syntax with macros expanded, and the
+preamble of scope commands in effect (`namespace`, `section`, `open`, `variable`, `universe`,
+`set_option`, `include`, `omit`, local `attribute`s).
+
+`replay` imports all of Mathlib once and, for each corpus line, elaborates the preamble and then
+the declaration from its recorded syntax, renamed so that it does not clash with the original,
+stripped of attributes and with definitions made `noncomputable` so that code generation does not
+run. It counts the user instructions of the declaration's elaboration on the calling thread
+(kernel checking skipped, `Elab.async` off) and checks that the result's type, and value for
+definitions, is definitionally equal to the original declaration's.
+-/
+import Lean
+open Lean Elab Command
+
+@[extern "l_Leap_instructions"] opaque Leap.instructions : BaseIO Nat
+
+namespace TermElab
+
+/-! ## Syntax as JSON
+
+A name is an array of components from the root; positions are dropped. -/
+
+def nameToJson (n : Name) : Json :=
+  Json.arr (go n []).toArray
+where
+  go : Name → List Json → List Json
+    | .anonymous, acc => acc
+    | .str p s, acc => go p (Json.str s :: acc)
+    | .num p k, acc => go p ((k : Json) :: acc)
+
+def nameFromJson (j : Json) : Except String Name := do
+  (← j.getArr?).foldlM (init := .anonymous) fun n c =>
+    match c with
+    | .str s => pure (n.str s)
+    | _ => return n.num (← c.getNat?)
+
+partial def stxToJson : Syntax → Json
+  | .missing => Json.null
+  | .atom _ v => Json.mkObj [("a", v)]
+  | .ident _ _ v pre => Json.mkObj [("i", nameToJson v), ("p", Json.arr (pre.map preToJson).toArray)]
+  | .node _ k args => Json.mkObj [("k", nameToJson k), ("c", Json.arr (args.map stxToJson))]
+where
+  preToJson : Syntax.Preresolved → Json
+    | .namespace ns => Json.mkObj [("ns", nameToJson ns)]
+    | .decl n fs => Json.mkObj [("decl", nameToJson n), ("fields", Json.arr (fs.map Json.str).toArray)]
+
+partial def stxFromJson (j : Json) : Except String Syntax := do
+  if j.isNull then return .missing
+  if let .ok v := j.getObjValAs? String "a" then return .atom .none v
+  if let .ok i := j.getObjVal? "i" then
+    let v ← nameFromJson i
+    let pre ← (← (← j.getObjVal? "p").getArr?).mapM fun p => do
+      if let .ok ns := p.getObjVal? "ns" then return Syntax.Preresolved.namespace (← nameFromJson ns)
+      let fs ← (← (← p.getObjVal? "fields").getArr?).mapM (·.getStr?)
+      return .decl (← nameFromJson (← p.getObjVal? "decl")) fs.toList
+    return .ident .none v.toString.toRawSubstring v pre.toList
+  let k ← nameFromJson (← j.getObjVal? "k")
+  return .node .none k (← (← (← j.getObjVal? "c").getArr?).mapM stxFromJson)
+
+/-! ## Classifying commands -/
+
+def declKinds : List Name :=
+  [`Lean.Parser.Command.theorem, `Lean.Parser.Command.definition,
+   `Lean.Parser.Command.abbrev, `Lean.Parser.Command.instance]
+
+/-- Syntax that takes a declaration out of the term-mode benchmark. -/
+def excludedKinds : List Name :=
+  [`Lean.Parser.Term.byTactic, `Lean.Parser.Term.byTactic', `Lean.Parser.Term.match,
+   `Lean.Parser.Term.matchAlts, `Lean.Parser.Term.do, `Lean.Parser.Term.letrec,
+   `Lean.Parser.Term.whereDecls, `Lean.Parser.Termination.terminationBy,
+   `Lean.Parser.Termination.decreasingBy, `Lean.Parser.Term.nomatch, `Lean.Parser.Term.nofun,
+   `Lean.Parser.Command.declValEqns, `Lean.Parser.Command.whereStructInst]
+
+partial def hasKind (ks : List Name) : Syntax → Bool
+  | .node _ k args => ks.contains k || args.any (hasKind ks)
+  | _ => false
+
+partial def hasAtom (a : String) : Syntax → Bool
+  | .atom _ v => v == a
+  | .node _ _ args => args.any (hasAtom a)
+  | _ => false
+
+def termDecl? (stx : Syntax) : Option Name :=
+  if stx.getKind == `Lean.Parser.Command.declaration && declKinds.contains stx[1].getKind
+    && !hasKind excludedKinds stx then some stx[1].getKind else none
+
+def opensScope (stx : Syntax) : Bool :=
+  [`Lean.Parser.Command.namespace, `Lean.Parser.Command.section,
+   `Lean.Parser.Command.noncomputableSection].contains stx.getKind
+
+/-- Commands whose effect on the scope a declaration's preamble must reproduce. -/
+def scopeCommand (stx : Syntax) : Bool :=
+  [`Lean.Parser.Command.open, `Lean.Parser.Command.variable, `Lean.Parser.Command.universe,
+   `Lean.Parser.Command.set_option, `Lean.Parser.Command.include, `Lean.Parser.Command.omit].contains stx.getKind
+  || (stx.getKind == `Lean.Parser.Command.attribute
+      && (hasAtom "local" stx || hasKind [`Lean.Parser.Command.eraseAttr] stx))
+
+def errorCount (msgs : MessageLog) : Nat :=
+  msgs.toList.filter (·.severity == .error) |>.length
+
+def localConstants (env : Environment) : NameSet :=
+  env.constants.map₂.foldl (init := {}) fun s n _ => s.insert n
+
+/-! ## Extraction -/
+
+structure ExtractState where
+  /-- Preamble frames: each `namespace` or `section` opens one, `end` closes it. -/
+  frames : List (Array Syntax) := [#[]]
+  out : Array Json := #[]
+
+def preamble (frames : List (Array Syntax)) : Array Json :=
+  frames.reverse.foldl (init := #[]) fun acc f => acc ++ f.map stxToJson
+
+def expand (stx : Syntax) : CommandElabM Syntax := liftMacroM (expandMacros stx)
+
+/-- The constant a declaration command added: a new non-internal constant whose name ends in the
+declaration's identifier, or the only new instance of an anonymous `instance`. -/
+def mainConstant? (decl : Syntax) (new : List Name) : CommandElabM (Option Name) := do
+  let user := new.filter fun n => !(privateToUserName n).isInternal
+  let declId := if decl.getKind == `Lean.Parser.Command.instance then decl[3][0] else decl[1]
+  if declId.isMissing then
+    let insts ← user.filterM fun n => return Meta.isInstanceCore (← getEnv) n
+    return if let [n] := insts then some n else none
+  let id := declId[0].getId.eraseMacroScopes
+  return match user.filter fun n => id.isSuffixOf (privateToUserName n) with
+    | [n] => some n
+    | _ => none
+
+partial def extractLoop (module : Name) (file : System.FilePath) (inputCtx : Parser.InputContext)
+    (ps : Parser.ModuleParserState) (cs : Command.State) (st : ExtractState) : IO ExtractState := do
+  let scope := cs.scopes.head!
+  let pmctx := { env := cs.env, options := scope.opts, currNamespace := scope.currNamespace,
+                 openDecls := scope.openDecls }
+  let (cmd, ps, msgs) := Parser.parseCommand inputCtx pmctx ps cs.messages
+  let cs := { cs with messages := msgs }
+  if Parser.isTerminalCommand cmd then return st
+  let ctx : Command.Context := { fileName := file.toString, fileMap := inputCtx.fileMap,
+                                 snap? := none, cancelTk? := none }
+  -- A declaration under `open … in` or `set_option … in` carries the prefix in its preamble.
+  let (extra, decl) :=
+    if cmd.getKind == `Lean.Parser.Command.in then (#[cmd[0]], cmd[2]) else (#[], cmd)
+  let before := localConstants cs.env
+  let errs := errorCount cs.messages
+  let act : CommandElabM (Option Json × List (Array Syntax)) := do
+    let pre ← try extra.mapM expand catch _ => pure #[]
+    -- Term macros only: the declaration command's own macro (moving `def A.b` into
+    -- `namespace A`) is the elaborator's job.
+    let candidate ← if termDecl? decl |>.isSome then
+        try some <$> (decl.setArg 1 <$> expand decl[1]) catch _ => pure none
+      else pure none
+    elabCommandTopLevel cmd
+    let mut frames := st.frames
+    if opensScope cmd then frames := #[cmd] :: frames
+    else if cmd.getKind == `Lean.Parser.Command.end then frames := frames.tail
+    else if scopeCommand cmd then
+      frames := (frames.head!.push (← expand cmd)) :: frames.tail
+    let new := (localConstants (← getEnv)).toList.filter (!before.contains ·)
+    let ok := errorCount (← get).messages == errs
+    -- A `local instance` declaration becomes an `attribute [local instance]` for later
+    -- declarations; anonymous or private ones cannot be written as an identifier.
+    if ok && decl.getKind == `Lean.Parser.Command.declaration
+        && decl[1].getKind == `Lean.Parser.Command.instance && hasAtom "local" decl[1][0] then
+      if let some n ← mainConstant? decl[1] new then
+        if !isPrivateName n then
+          frames := (frames.head!.push (← `(attribute [local instance] $(mkIdent n)))) :: frames.tail
+    let some d := candidate | return (none, frames)
+    let some name ← mainConstant? decl[1] new | return (none, frames)
+    if !ok then return (none, frames)
+    return (some <| Json.mkObj [
+      ("module", toJson module.toString), ("name", nameToJson name),
+      ("kind", toJson (termDecl? decl).get!.getString!),
+      ("preamble", Json.arr (preamble frames ++ pre.map stxToJson)),
+      ("decl", stxToJson d)], frames)
+  match ← (act ctx |>.run cs).toBaseIO with
+  | .error e => throw <| IO.userError s!"{file}: {← e.toMessageData.toString}"
+  | .ok ((json?, frames), cs) =>
+    extractLoop module file inputCtx ps cs
+      { st with frames, out := match json? with | some j => st.out.push j | none => st.out }
+
+def extract (module : Name) (file : System.FilePath) (out : System.FilePath) : IO Unit := do
+  let input ← IO.FS.readFile file
+  let inputCtx := Parser.mkInputContext input file.toString
+  let (header, parserState, messages) ← Parser.parseHeader inputCtx
+  let opts := Options.empty
+    |>.set `maxSynthPendingDepth (3 : Nat) |>.setBool `autoImplicit false |>.setBool `Elab.async false
+  let (env, messages) ← processHeader header opts messages inputCtx (mainModule := module)
+  if errorCount messages > 0 then
+    throw <| IO.userError s!"{file}: header failed"
+  let st ← extractLoop module file inputCtx parserState (Command.mkState env messages opts) {}
+  IO.FS.writeFile out (String.intercalate "\n" (st.out.map (·.compress)).toList ++
+    (if st.out.isEmpty then "" else "\n"))
+
+/-! ## Replay -/
+
+/-- The declaration renamed with `suffix`, without attributes, and, for definitions,
+`noncomputable`. -/
+def forReplay (stx : Syntax) (suffix : String) : Syntax := Id.run do
+  let mods := stx[0]
+  let decl := stx[1]
+  let kind := decl.getKind
+  let mods := mods.setArg 1 mkNullNode
+  let mods := if kind == `Lean.Parser.Command.theorem then mods else
+    mods.setArg 4 (mkNullNode #[mkNode `Lean.Parser.Command.noncomputable #[mkAtom "noncomputable"]])
+  let rename (declId : Syntax) : Syntax :=
+    declId.setArg 0 (mkIdent (declId[0].getId.eraseMacroScopes.appendAfter suffix))
+  let decl :=
+    if kind == `Lean.Parser.Command.instance then
+      if decl[3][0].isMissing then
+        decl.setArg 3 (mkNullNode #[mkNode `Lean.Parser.Command.declId
+          #[mkIdent (Name.mkSimple s!"inst{suffix}"), mkNullNode]])
+      else decl.setArg 3 (mkNullNode #[rename decl[3][0]])
+    else decl.setArg 1 (rename decl[1])
+  return (stx.setArg 0 mods).setArg 1 decl
+
+def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
+  let ofJ {α} (r : Except String α) : IO α := IO.ofExcept (r.mapError IO.userError)
+  let name ← ofJ <| nameFromJson (← ofJ <| line.getObjVal? "name")
+  let module := (← ofJ <| line.getObjValAs? String "module").toName
+  let preamble ← ofJ <| (← ofJ <| (← ofJ <| line.getObjVal? "preamble").getArr?).mapM stxFromJson
+  let decl ← ofJ <| stxFromJson (← ofJ <| line.getObjVal? "decl")
+  let suffix := "_leapReplay"
+  let env := env.setMainModule module
+  let ctx : Command.Context := { fileName := "<replay>", fileMap := default, snap? := none, cancelTk? := none }
+  let act : CommandElabM Json := do
+    for cmd in preamble do
+      try elabCommand cmd catch _ => pure ()
+    let before := localConstants (← getEnv)
+    let errs := errorCount (← get).messages
+    let i₀ ← Leap.instructions
+    elabCommand (forReplay decl suffix)
+    let i₁ ← Leap.instructions
+    let result (ok : Bool) (reason : String) : Json := Json.mkObj
+      [("name", nameToJson name), ("ok", ok), ("reason", reason), ("instructions", i₁ - i₀)]
+    if errorCount (← get).messages != errs then return result false "error"
+    let new := (localConstants (← getEnv)).toList.filter fun n =>
+      !before.contains n && (privateToUserName n).toString.endsWith suffix
+    let [r] := new | return result false "no replayed constant"
+    let some orig := (← getEnv).find? name | return result false "original not found"
+    let some rep := (← getEnv).find? r | return result false "replayed constant not found"
+    if orig.levelParams != rep.levelParams then return result false "universe parameters differ"
+    let same ← liftTermElabM do
+      let typeEq ← Meta.isDefEq orig.type rep.type
+      match orig.value?, rep.value?, orig matches .thmInfo _ with
+      | some v, some w, false => return typeEq && (← Meta.isDefEq v w)
+      | _, _, _ => return typeEq
+    return result same (if same then "" else "not definitionally equal")
+  match ← (act ctx |>.run (Command.mkState env {} opts)).toBaseIO with
+  | .ok (j, _) => return j
+  | .error e => return Json.mkObj [("name", nameToJson name), ("ok", false),
+      ("reason", s!"exception: {← e.toMessageData.toString}"), ("instructions", (0 : Nat))]
+
+def replay (corpus out : System.FilePath) : IO Unit := do
+  let opts := Options.empty
+    |>.set `maxSynthPendingDepth (3 : Nat) |>.setBool `autoImplicit false
+    |>.setBool `Elab.async false |>.setBool `debug.skipKernelTC true
+  let env ← importModules #[{ module := `Mathlib }] opts (loadExts := true)
+  let h ← IO.FS.Handle.mk out .write
+  for line in (← IO.FS.lines corpus) do
+    if line.isEmpty then continue
+    let j ← IO.ofExcept (Json.parse line |>.mapError IO.userError)
+    h.putStrLn (← replayOne env opts j).compress
+    h.flush
+
+end TermElab
+
+unsafe def main : List String → IO UInt32
+  | ["extract", module, file, out] => do
+    enableInitializersExecution
+    TermElab.extract module.toName file out
+    return 0
+  | ["replay", corpus, out] => do
+    enableInitializersExecution
+    TermElab.replay corpus out
+    return 0
+  | _ => do
+    IO.eprintln "usage: TermElab.lean (extract MODULE FILE OUT | replay CORPUS OUT)"
+    return 2

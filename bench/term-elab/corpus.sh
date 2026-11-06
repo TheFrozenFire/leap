@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# corpus.sh MATHLIB OUT: build the term-mode corpus and stock Lean's baseline.
+#
+# MATHLIB is a Mathlib checkout at 56a005855e with all of Mathlib built (`lake exe cache get`).
+# Extracts term-mode declarations from the files in files.txt, samples 1,000 of them (at most 12 per
+# file, seeded), replays the sample against all of Mathlib, and keeps the declarations whose replay
+# reproduces the original. Writes OUT/corpus.jsonl (the benchmark input) and OUT/baseline.jsonl
+# (stock Lean's instructions per declaration), and prints the totals.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+mathlib=$(cd "$1" && pwd)
+mkdir -p "$2/extract"
+out=$(cd "$2" && pwd)
+toolchain=$(dirname "$(dirname "$(cd "$mathlib" && elan which lean)")")
+cc -O2 -shared -fPIC -I"$toolchain/include" -o "$out/libinstructions.so" "$here/instructions.c"
+run() { (cd "$mathlib" && lake env lean --load-dynlib="$out/libinstructions.so" --run "$here/TermElab.lean" "$@"); }
+export -f run; export mathlib out here
+
+xargs -P8 -I{} bash -c 'f={}; m=${f%.lean}; m=${m//\//.}; run extract "$m" "$mathlib/$f" "$out/extract/$m.jsonl" 2>"$out/extract/$m.err" || echo "extract failed: $f"' < "$here/files.txt"
+
+python3 - "$out" <<'EOF'
+import json, random, sys, collections, glob
+out = sys.argv[1]
+by_file = collections.defaultdict(list)
+for path in sorted(glob.glob(f'{out}/extract/*.jsonl')):
+    for line in open(path):
+        by_file[path].append(line)
+rng = random.Random(20261106)
+lines = []
+for path in sorted(by_file):
+    ls = by_file[path][:]
+    rng.shuffle(ls)
+    lines += ls[:12]
+rng.shuffle(lines)
+open(f'{out}/sample.jsonl', 'w').writelines(lines[:1000])
+print(f'{sum(map(len, by_file.values()))} term-mode declarations in {len(by_file)} files; sampled {min(1000, len(lines))}')
+EOF
+
+run replay "$out/sample.jsonl" "$out/replay.jsonl"
+
+python3 - "$out" <<'EOF'
+import json, sys, collections
+out = sys.argv[1]
+sample = [json.loads(l) for l in open(f'{out}/sample.jsonl')]
+replay = [json.loads(l) for l in open(f'{out}/replay.jsonl')]
+assert len(sample) == len(replay)
+keep = [(s, r) for s, r in zip(sample, replay) if r['ok']]
+with open(f'{out}/corpus.jsonl', 'w') as c, open(f'{out}/baseline.jsonl', 'w') as b:
+    for s, r in keep:
+        c.write(json.dumps(s, separators=(',', ':')) + '\n')
+        b.write(json.dumps({'name': r['name'], 'instructions': r['instructions']}) + '\n')
+fails = collections.Counter(r['reason'][:80] for r in replay if not r['ok'])
+instr = sorted(r['instructions'] for _, r in keep)
+print(f'corpus: {len(keep)} of {len(replay)} replayed declarations; dropped: {dict(fails)}')
+print(f'kinds: {dict(collections.Counter(s["kind"] for s, _ in keep))}')
+print(f'stock instructions: total {sum(instr)/1e9:.1f} G, median {instr[len(instr)//2]/1e6:.1f} M, max {instr[-1]/1e6:.0f} M')
+EOF
