@@ -1,0 +1,36 @@
+import Lake
+open Lake DSL
+
+package «ts-examples»
+
+require «js-semantics» from "../semantics"
+
+input_dir sortingSources where
+  path := "sorting"
+  text := true
+
+input_dir generatedSources where
+  path := "generated"
+  text := true
+
+input_file generator where
+  path := "../parse/verify.ts"
+  text := true
+
+input_file parser where
+  path := "../parse/ts2ast.ts"
+  text := true
+
+input_file serializer where
+  path := "../parse/serialize.mjs"
+  text := true
+
+@[default_target]
+lean_lib Sorting where
+  extraDepTargets := #[`sortingSources, `generator, `parser, `serializer]
+
+lean_lib Generated where
+  extraDepTargets := #[`generatedSources, `generator, `parser, `serializer]
+
+@[default_target]
+lean_lib GeneratedProperties
