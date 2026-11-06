@@ -222,6 +222,49 @@ theorem safe_update_var {k : Nat} (hnat : NatSucc) {x : String} {vt : VarTy} {r 
     · simp only [↓reduceIte]
       exact ValueHasType.mono hst'.ext _ hnew
 
+theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)) (hnat : NatSucc)
+    {op : BinaryOp} {x : String} {vt : VarTy} {r : Ty} {v : Expr} {sv τ : Ty} {t f : Fl}
+    (hx : Γ.lookup x = some vt) (hmut : vt.mutable = true) (hτ : Φ.typeOf Γ x = some r)
+    (hPv : P v) (hdv : HasType Γ (some Φ) v sv t f) (hop : binopTy op r sv = some τ)
+    (hsub : sub τ vt.ty = true) (hc : Γ.Covers (Expr.assign (some op) (.ident x) v).summary)
+    (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.assign (some op) (.ident x) v).summary []
+      (ExprR env Γ σ τ (Fl.placeAfter (Fl.val t f) τ (.var x)) (Fl.placeAfter (Fl.val t f) τ (.var x)))
+      (run (evalExpr (k + 2) env (.assign (some op) (.ident x) v)) s) := by
+  simp only [evalExpr, evalRef_ident]
+  simp only [Expr.summary, Expr.targetSummary] at hc ⊢
+  obtain ⟨l, b, bs, hb, _⟩ := ht.flow.vars x vt hx
+  rw [Logic.run_bind, run_pure]
+  dsimp only
+  simp only [getRef_binding]
+  cases hval : b.value with
+  | none =>
+    rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
+    exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library _) env _ []⟩
+  | some u =>
+    have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval
+    rw [Logic.run_bind, Logic.run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hval]
+    dsimp only
+    rw [run_pure]
+    dsimp only
+    refine Out.bind_into (sm₂ := assignsTo x) ht.store ht.env (ih hPv hdv hc.right ht)
+      (fun W₁ val s₁ hst ⟨hvv, hty, hf⟩ => ?_)
+      (fun y hy => by
+        simp only [assignsTo, Summary.append_assigned, List.mem_append, List.mem_singleton] at hy ⊢
+        rcases hy with hy | hy <;> simp [hy])
+      (fun h => by simp [assignsTo] at h ⊢; exact h)
+    obtain ⟨Φ₁, heq, hf₁⟩ := (hf.val hst.ok).some_of
+    obtain ⟨res, hr, hres, hresv⟩ := run_binaryOp (call := callFunction (k + 1)) (st := s₁) hnat hop
+      (ValueHasType.mono hst.ext _ hu) hty
+    rw [Logic.run_bind, hr]
+    dsimp only
+    simp only [putRef_binding]
+    refine (setBinding_then (ht.next hst hf₁) hx hmut hres hsub hresv fun W' s' hst' hf' => ?_).mono
+      (fun _ h => h) (fun h => h) (fun _ h => h) (fun _ _ _ _ h => h)
+    refine ⟨Value.Valid.of_step hst' hresv, ValueHasType.mono hst'.ext _ hres, ?_⟩
+    rw [heq, ite_self]
+    exact hf'
+
 end
 
 end JS.Types
