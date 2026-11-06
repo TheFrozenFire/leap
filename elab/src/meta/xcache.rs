@@ -202,9 +202,10 @@ impl Meta {
                 self.ser_level(l, out, lvars)?;
             }
             E::Const(n, us) => {
-                let ls = self.st.lv.list_get(us).to_vec();
-                out.extend([4, n.0, ls.len() as u32]);
-                for &l in &ls {
+                let k = self.st.lv.list_get(us).len();
+                out.extend([4, n.0, k as u32]);
+                for i in 0..k {
+                    let l = self.st.lv.list_get(us)[i];
                     self.ser_level(l, out, lvars)?;
                 }
             }
