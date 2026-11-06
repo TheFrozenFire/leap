@@ -30,6 +30,8 @@ def Expr.inFragment : Expr → Bool
   | .assign _ (.ident _) v => v.inFragment
   | .assign _ (.member o _) v => o.inFragment && v.inFragment
   | .assign _ (.index o k) v => o.inFragment && k.inFragment && v.inFragment
+  | .assign none (.array elems) v => ArrayElem.targetsInFragment elems && v.inFragment
+  | .assign none (.object props) v => PropDef.targetsInFragment props && v.inFragment
   | .update _ _ (.ident _) => true
   | .update _ _ (.member o _) => o.inFragment
   | .update _ _ (.index o k) => o.inFragment && k.inFragment
@@ -40,6 +42,36 @@ def Expr.inFragment : Expr → Bool
   | .array elems => ArrayElem.elemsInFragment elems
   | .object props => PropDef.initsInFragment props
   | _ => false
+
+/-- A target of an assignment pattern of the fragment: a variable or a nested pattern. -/
+def Expr.targetInFragment : Expr → Bool
+  | .ident _ => true
+  | .array elems => ArrayElem.targetsInFragment elems
+  | .object props => PropDef.targetsInFragment props
+  | _ => false
+
+/-- An element of an assignment pattern of the fragment: a target, with a default of the fragment. -/
+def Expr.elemTargetInFragment : Expr → Bool
+  | .assign none t d => t.targetInFragment && d.inFragment
+  | .ident _ => true
+  | .array elems => ArrayElem.targetsInFragment elems
+  | .object props => PropDef.targetsInFragment props
+  | _ => false
+
+/-- The elements of an array assignment pattern of the fragment: elements, holes and a last rest
+target. -/
+def ArrayElem.targetsInFragment : List ArrayElem → Bool
+  | [] => true
+  | .hole :: es => ArrayElem.targetsInFragment es
+  | .expr e :: es => e.elemTargetInFragment && ArrayElem.targetsInFragment es
+  | [.spread e] => e.targetInFragment
+  | .spread _ :: _ => false
+
+/-- The properties of an object assignment pattern of the fragment: literal keys with elements. -/
+def PropDef.targetsInFragment : List PropDef → Bool
+  | [] => true
+  | .init (.lit _) e :: ps => e.elemTargetInFragment && PropDef.targetsInFragment ps
+  | _ :: _ => false
 
 /-- Elements of the fragment: expressions. -/
 def ArrayElem.exprsInFragment : List ArrayElem → Bool
@@ -148,3 +180,10 @@ def Stmt.casesInFragment : List (Option Expr × List Stmt) → Bool
 end
 
 end JS
+
+namespace JS.Types
+
+/-- Expressions of the fragment. -/
+def FragmentExpr (e : Expr) : Prop := e.inFragment = true
+
+end JS.Types

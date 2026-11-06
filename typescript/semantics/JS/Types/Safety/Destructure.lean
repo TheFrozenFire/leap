@@ -765,6 +765,11 @@ theorem OfIter.step_zero (h : OfIter W s it nf σ src v) :
     simp [iteratorStepValue, iteratorStep, run_bind, callValue, Logic.run_isCallable_builtin hfo hfk,
       callFunction, run_throw]
 
+theorem OfIter.skip_zero (h : OfIter W s it nf σ src v) :
+    run (iteratorStep (callFunction 0) ⟨it, .object nf⟩) s = (.error .outOfFuel, s) := by
+  obtain ⟨_, _, _, _, _, ⟨_, _, fo, _, _, _, _, hfo, hfk, _⟩ | ⟨_, _, fo, _, _, _, _, hfo, hfk⟩⟩ := h <;>
+    simp [iteratorStep, run_bind, callValue, Logic.run_isCallable_builtin hfo hfk, callFunction, run_throw]
+
 /-- An operation whose outcomes, from a state where the iterator is the loop's, are typed: closing
 the iterator when it throws keeps them. -/
 theorem Out.closeAbrupt {α : Type} {env : EnvLoc} {sm : Summary} {R : StoreTy → α → State → Prop}
@@ -971,6 +976,11 @@ theorem FlowOK.stepped {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ :
 theorem run_closeUnlessDone_ok {α : Type} {call : CallFn} {r : IteratorRecord} {d : Bool} {x : M α} {a : α}
     {s s' : State} (h : run x s = (.ok a, s')) : run (closeUnlessDone call r d x) s = (.ok a, s') := by
   cases d <;> simp [closeUnlessDone, closeIfAbrupt, Logic.run_tryCatch, h]
+
+theorem run_closeUnlessDone_fuel {α : Type} {call : CallFn} {r : IteratorRecord} {d : Bool} {x : M α}
+    {s s' : State} (h : run x s = (.error .outOfFuel, s')) :
+    run (closeUnlessDone call r d x) s = (.error .outOfFuel, s') := by
+  cases d <;> simp [closeUnlessDone, closeIfAbrupt, Logic.run_tryCatch, h, run_throw]
 
 
 /-! ## Outcomes from a base -/
