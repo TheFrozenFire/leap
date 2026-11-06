@@ -1,0 +1,4 @@
+/.lake
+/Kernel/Types.lean
+/Kernel/Funs.lean
+/Kernel/*_Template.lean
