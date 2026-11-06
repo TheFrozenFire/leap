@@ -274,7 +274,7 @@ impl<C: Core> Elab<C> {
         if k == kk.no_implicit_lambda {
             return self.elab_term(&stx.arg(1), expected, true, false);
         }
-        if k == kk.by_tactic {
+        if k == kk.by_tactic || k == kk.by_tactic_ {
             return self.elab_by(stx, expected);
         }
         if k == kk.match_ {
@@ -604,7 +604,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn mk_eq_symm(&mut self, h: Expr) -> R<Expr> {
+    pub(super) fn mk_eq_symm(&mut self, h: Expr) -> R<Expr> {
         let t = self.m.infer(h)?;
         let t = self.m.whnf_r(t);
         let (_, args) = self.m.st().app_args(t);

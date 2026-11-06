@@ -62,6 +62,8 @@ pub trait Core {
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
     fn mdecl(&self, m: u32) -> &MVarDecl;
+    /// The number of metavariables created so far in this declaration (Lean's `mvarCounter`).
+    fn num_mvars(&self) -> usize;
     /// The assignment of `m`, if `m` exists and is assigned.
     fn assignment(&self, m: u32) -> Option<Expr>;
     fn is_assigned(&self, m: u32) -> bool;
@@ -81,6 +83,8 @@ pub trait Core {
 
     // Queries.
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
+    fn transparency(&self) -> Transparency;
+    fn set_transparency(&mut self, t: Transparency);
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn whnf(&mut self, e: Expr) -> Expr;
@@ -218,6 +222,9 @@ impl Core for Meta {
     fn mdecl(&self, m: u32) -> &MVarDecl {
         Meta::mdecl(self, m)
     }
+    fn num_mvars(&self) -> usize {
+        self.mvars.len()
+    }
     fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign.get(m as usize).copied().flatten()
     }
@@ -266,6 +273,12 @@ impl Core for Meta {
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_transparency(self, t, f)
+    }
+    fn transparency(&self) -> Transparency {
+        self.transparency
+    }
+    fn set_transparency(&mut self, t: Transparency) {
+        self.transparency = t;
     }
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::is_def_eq(self, t, s)

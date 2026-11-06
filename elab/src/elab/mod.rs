@@ -7,6 +7,7 @@ pub mod kinds;
 pub mod notation;
 pub mod resolve;
 pub mod structinst;
+pub mod tactic;
 
 use crate::core::Core;
 use crate::expr::{E, Expr, BI};
@@ -45,6 +46,8 @@ pub enum SynthKind {
     TypeClass,
     Coe { e: Expr, expected: Expr },
     Postponed { stx: Syntax, lctx: Ctx },
+    /// A `by` block: its tactic sequence and the local context it was written in.
+    Tactic { stx: Syntax, lctx: Ctx },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -74,6 +77,8 @@ pub struct Elab<C: Core> {
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
     pub may_postpone: bool,
+    /// Whether the synthesis step runs tactic blocks.
+    run_tactics: bool,
     pub module: Name,
     /// Errors raised while resuming postponed problems with `postponeOnError` off.
     pub errors: Vec<String>,
@@ -99,6 +104,7 @@ impl<C: Core> Elab<C> {
             extra_level_names: Vec::new(),
             next_param_idx: 1,
             may_postpone: true,
+            run_tactics: false,
             module: Name::ANON,
             errors: Vec::new(),
             trace: std::env::var_os("LEAP_TRACE").is_some(),
@@ -306,6 +312,16 @@ impl<C: Core> Elab<C> {
                     r => r,
                 }
             }
+            SynthKind::Tactic { stx, lctx } => {
+                if !self.run_tactics {
+                    return Ok(false);
+                }
+                let saved = self.m.lctx();
+                self.m.set_lctx(lctx);
+                let r = self.run_tactic(id, &stx);
+                self.m.set_lctx(saved);
+                r.map(|()| true)
+            }
             SynthKind::Postponed { stx, lctx } => {
                 let saved_lctx = self.m.lctx();
                 let s = self.save_elab();
@@ -423,8 +439,15 @@ impl<C: Core> Elab<C> {
     /// `withSynthesize`: run `f`, then synthesize the metavariables it registered, without
     /// postponing.
     pub fn with_synthesize<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesize_as(Postpone::No, f)
+    }
+    /// `withSynthesize (postpone := .yes)`: synthesize what can be, leave the rest pending.
+    pub fn with_synthesize_partial<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesize_as(Postpone::Yes, f)
+    }
+    fn with_synthesize_as<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let saved = std::mem::take(&mut self.pending);
-        let r = f(self).and_then(|x| self.synthesize(Postpone::No).map(|()| x));
+        let r = f(self).and_then(|x| self.synthesize(postpone).map(|()| x));
         let new = std::mem::replace(&mut self.pending, saved);
         self.pending.extend(new);
         r
@@ -453,6 +476,13 @@ impl<C: Core> Elab<C> {
             self.may_postpone = false;
             let r = self.synthesize_step(false);
             self.may_postpone = old;
+            if r? {
+                continue;
+            }
+            // Tactic blocks run last.
+            self.run_tactics = true;
+            let r = self.synthesize_step(false);
+            self.run_tactics = false;
             if r? {
                 continue;
             }
