@@ -67,15 +67,15 @@ theorem ObjOK.withObj {o : Obj} {d d' : ObjTy} {l : Loc} (hl : W.objs l = none) 
     refine ⟨⟨len, hk, hlen, fun i hi => ?_⟩, hp, he, hu, fun k p hkp => ?_⟩
     · obtain ⟨v, hv, ht⟩ := hel i hi
       exact ⟨v, hv, ValueHasType.mono hw _ ht⟩
-    · obtain ⟨hn, v, w, e, c, rfl, ht⟩ := hr k p hkp
-      exact ⟨hn, v, w, e, c, rfl, ValueHasType.mono hw _ ht⟩
+    · obtain ⟨hn, v, rfl, ht⟩ := hr k p hkp
+      exact ⟨hn, v, rfl, ValueHasType.mono hw _ ht⟩
   | tuple ts =>
     obtain ⟨⟨hk, hlen, hel⟩, hp, he, hu, hr⟩ := h
     refine ⟨⟨hk, hlen, fun i hi => ?_⟩, hp, he, hu, fun k p hkp => ?_⟩
     · obtain ⟨v, hv, ht⟩ := hel i hi
       exact ⟨v, hv, ValueHasType.mono hw _ ht⟩
-    · obtain ⟨hn, v, w, e, c, rfl, ht⟩ := hr k p hkp
-      exact ⟨hn, v, w, e, c, rfl, ValueHasType.mono hw _ ht⟩
+    · obtain ⟨hn, v, rfl, ht⟩ := hr k p hkp
+      exact ⟨hn, v, rfl, ValueHasType.mono hw _ ht⟩
   | function F =>
     refine ⟨h.1, ?_⟩
     have h2 := h.2

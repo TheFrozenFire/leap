@@ -166,12 +166,12 @@ def ClosureHasType (W : StoreTy) (s : State) (c : Closure) (F : Ty) : Prop :=
       (y, t) ∈ bs → y ∈ W.shared l
 
 /-- The parts of an array's representation its storage type fixes beyond its elements: own
-properties are canonical numeric keys, array indices or beyond, holding values of the element
-type. -/
+properties are canonical numeric keys below the length or beyond the array-index range, writable,
+enumerable and configurable data properties holding values of the element type. -/
 def ArrayRest (W : StoreTy) (s : State) (o : Obj) (t : Ty) : Prop :=
   o.proto = some s.intrinsics.arrayPrototype ∧ o.extensible = true ∧ o.unmodelled = [] ∧
-  ∀ k p, (k, p) ∈ o.props → (∃ i, k = .ofNat i) ∧
-    ∃ v w e c, p = .data v w e c ∧ ValueHasType W v t
+  ∀ k p, (k, p) ∈ o.props → (∃ i, k = .ofNat i ∧ ∀ len w, o.kind = .array len w → i < len ∨ 2^32 - 1 ≤ i) ∧
+    ∃ v, p = .data v true true true ∧ ValueHasType W v t
 
 /-- A named property is absent throughout a prototype chain. -/
 inductive PrototypeLacks (s : State) (name : PropertyKey) : Option Loc → Prop

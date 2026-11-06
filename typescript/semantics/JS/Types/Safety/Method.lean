@@ -75,7 +75,7 @@ theorem ArrayRest.ownProperty_none {o : Obj} {t : Ty} {len : Nat} {w : Bool} (hk
   obtain ⟨⟨i, hki⟩, _⟩ := hr.2.2.2 p.1 p.2 hp
   simp only [bne_iff_ne, ne_eq]
   intro he
-  exact hi i (he ▸ hki)
+  exact hi i (he ▸ hki.1)
 
 /-- The object of a value of an array or tuple type, with its typed representation. -/
 theorem ValueHasType.array_obj {σ : List (String × Ty)} {v : Value} {st : Ty} (hs : StoreOK W s)

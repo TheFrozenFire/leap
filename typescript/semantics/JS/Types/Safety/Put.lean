@@ -211,7 +211,7 @@ theorem ArrayRest.setValue {o : Obj} {t : Ty} {k : PropertyKey} (h : ArrayRest W
   refine ⟨hp, he, hu, fun k' p' hm => ?_⟩
   obtain ⟨p₀, hp₀⟩ := mem_setValue_key hm
   rcases mem_setValue hm with rfl | hm
-  · exact ⟨(hr k' p₀ hp₀).1, v, true, true, true, rfl, hvt⟩
+  · exact ⟨(hr k' p₀ hp₀).1, v, rfl, hvt⟩
   · exact hr k' p' hm
 
 end objects

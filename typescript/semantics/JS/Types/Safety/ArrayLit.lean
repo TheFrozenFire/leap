@@ -37,7 +37,9 @@ theorem ArrayRest.dense {t : Ty} {vals : List Value}
     ArrayRest W s (denseArray s.intrinsics.arrayPrototype vals) t := by
   refine ⟨rfl, rfl, rfl, fun k p hkp => ?_⟩
   obtain ⟨i, hi, rfl, rfl⟩ := mem_denseProps_inv hkp
-  exact ⟨⟨i, by simp⟩, vals[i], true, true, true, rfl, hv _ (List.getElem_mem hi)⟩
+  refine ⟨⟨i, by simp, fun len w hk => .inl ?_⟩, vals[i], rfl, hv _ (List.getElem_mem hi)⟩
+  simp only [denseArray, Logic.arrayPrefix, ObjKind.array.injEq] at hk
+  omega
 
 /-- A dense array of values of a type is an array of the type. -/
 theorem ObjOK.dense_array {t : Ty} {vals : List Value} (h : vals.length ≤ 2^32 - 1)

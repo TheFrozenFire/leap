@@ -188,15 +188,15 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
     refine ⟨⟨len, hk, hlen, fun i hi => ?_⟩, hp, hext, hunm, fun k p hkp => ?_⟩
     · obtain ⟨v, hv, hty⟩ := hel i hi
       exact ⟨v, hv, ValueHasType.mono hw _ hty⟩
-    · obtain ⟨hk', v, w, e, c, rfl, hty⟩ := hprops k p hkp
-      exact ⟨hk', v, w, e, c, rfl, ValueHasType.mono hw _ hty⟩
+    · obtain ⟨hk', v, rfl, hty⟩ := hprops k p hkp
+      exact ⟨hk', v, rfl, ValueHasType.mono hw _ hty⟩
   | tuple ts =>
     obtain ⟨⟨hk, hlen, hel⟩, hp, hext, hunm, hprops⟩ := h
     refine ⟨⟨hk, hlen, fun i hi => ?_⟩, hp, hext, hunm, fun k p hkp => ?_⟩
     · obtain ⟨v, hv, hty⟩ := hel i hi
       exact ⟨v, hv, ValueHasType.mono hw _ hty⟩
-    · obtain ⟨hk', v, w, e, c, rfl, hty⟩ := hprops k p hkp
-      exact ⟨hk', v, w, e, c, rfl, ValueHasType.mono hw _ hty⟩
+    · obtain ⟨hk', v, rfl, hty⟩ := hprops k p hkp
+      exact ⟨hk', v, rfl, ValueHasType.mono hw _ hty⟩
   | function F =>
     refine ⟨h.1, ?_⟩
     have := h.2
