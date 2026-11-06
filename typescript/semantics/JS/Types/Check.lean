@@ -1082,11 +1082,13 @@ def checkModule (m : Module) : CheckM {sig // HasModule m sig} := do
   let ⟨h4⟩ ← need (decls.all (moduleCtx.wf ·.2.ty) = true) [] "a declared type mentions type parameters"
   let Γ : Ctx := { moduleCtx.extend decls with closureWritten := (Stmt.summaries m.body).innerAssigned }
   let ⟨hf⟩ ← checkFunDecls Γ m.body [] 0
-  let ⟨_, hs⟩ ← checkStmts Γ
+  let ⟨⟨_, J⟩, hs⟩ ← checkStmts Γ
     (some ((Flow.declare {} ((lexicalNames m.body).map (·.1))).capture
       (Stmt.summaries (m.body.filter (· matches .funDecl ..))).inner)) m.body [] 0
+  let ⟨hJ⟩ ← need (J.isEmpty = true) [] "a jump out of the module body"
   let ⟨he⟩ ← need (m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true) [] "an export of an undeclared name"
-  pure ⟨_, .mk h1 h2 h3 h4 rfl hf hs rfl he⟩
+  let ⟨hn⟩ ← need (m.exports.map (·.1)).Nodup [] "an export name used twice"
+  pure ⟨_, .mk h1 h2 h3 h4 rfl hf (List.isEmpty_iff.mp hJ ▸ hs) rfl he hn⟩
 
 /-- Type checks a typed module: the types of its exports. -/
 def typecheck (tm : TypedModule) : Except TypeError (List (String × Ty)) :=

@@ -13,6 +13,30 @@ remaining elements.
 
 namespace JS.Types
 
+/-- The names are bound in the record `env` itself and initialized. -/
+def InitIn (s : State) (env : EnvLoc) (xs : List String) : Prop :=
+  ∃ e, s.env? env = some e ∧ ∀ x ∈ xs, ∃ b, e.vars.lookup x = some b ∧ b.value.isSome = true
+
+theorem InitIn.preserve {W : StoreTy} {s s' : State} {env : EnvLoc} {xs : List String} (h : InitIn s env xs)
+    (hp : Preserves W s s') : InitIn s' env xs := by
+  obtain ⟨e, he, hx⟩ := h
+  obtain ⟨e', he', _, _, _, _, hinit⟩ := hp.envs env e he
+  refine ⟨e', he', fun x hxs => ?_⟩
+  obtain ⟨b, hb, hv⟩ := hx x hxs
+  exact hinit x b hb hv
+
+theorem InitIn.append {s : State} {env : EnvLoc} {xs ys : List String} (h₁ : InitIn s env xs)
+    (h₂ : InitIn s env ys) : InitIn s env (xs ++ ys) := by
+  obtain ⟨e, he, hx⟩ := h₁
+  obtain ⟨e', he', hy⟩ := h₂
+  rw [he] at he'
+  cases he'
+  exact ⟨e, he, fun x hm => (List.mem_append.mp hm).elim (hx x) (hy x)⟩
+
+theorem InitIn.nil {s : State} {env : EnvLoc} (h : ∃ e, s.env? env = some e) : InitIn s env [] := by
+  obtain ⟨e, he⟩ := h
+  exact ⟨e, he, fun _ h => by cases h⟩
+
 /-- The names are declared in the record `env` itself. -/
 def DeclaredIn (s : State) (env : EnvLoc) (xs : List String) : Prop :=
   ∃ e, s.env? env = some e ∧ ∀ x ∈ xs, (e.vars.lookup x).isSome = true
@@ -44,7 +68,7 @@ theorem DeclaredIn.sub {xs ys : List String} (h : DeclaredIn s env xs) (hs : ∀
 theorem initializeBinding_out {x : String} {vt : VarTy} {v : Value} {τ : Ty}
     (ht : Typed W s env Γ σ Φ) (hx : Γ.lookup x = some vt) (hdecl : DeclaredIn s env [x])
     (hv : ValueHasType W v (τ.subst σ)) (hsub : sub τ vt.ty = true) (hvv : v.Valid s) :
-    Out W s env {} [x] (fun W' _ s' => FlowOK W' s' env Γ σ (Φ.init x τ))
+    Out W s env {} [x] (fun W' _ s' => FlowOK W' s' env Γ σ (Φ.init x τ) ∧ InitIn s' env [x])
       (run (initializeBinding env x v) s) := by
   obtain ⟨l, b, bs, hb, hw, hm, _⟩ := ht.flow.vars x vt hx
   have hl : l = env := (hb.1.unique (hdecl.resolves (by simp))).symm ▸ rfl
@@ -77,6 +101,13 @@ theorem initializeBinding_out {x : String} {vt : VarTy} {v : Value} {τ : Ty}
       { e with vars := Logic.updateVars e.vars x { b with value := some v } }, ?_, ?_⟩
     · rw [writeBinding_env?' he]; simp
     · rw [lookup_updateVars]; simp [hbe]
+  dsimp only
+  refine ⟨?_, ⟨{ e with vars := Logic.updateVars e.vars x { b with value := some v } },
+    by rw [writeBinding_env?' he]; simp, fun y hy => ?_⟩⟩
+  rotate_left
+  · simp only [List.mem_singleton] at hy
+    subst hy
+    exact ⟨{ b with value := some v }, by rw [lookup_updateVars]; simp [hbe], rfl⟩
   refine hf.retype (fun i a hi => ?_) (fun y t' hy => ?_) ?_
   · simp only [Flow.init, Flow.assign, Flow.forget, Flow.weaken, Flow.capture, Bool.false_eq_true,
       ↓reduceIte] at hi ⊢
@@ -226,14 +257,14 @@ theorem initializeBinding_run {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx
     (ht : Typed W s env Γ σ Φ) (hx : Γ.lookup x = some vt) (hdecl : DeclaredIn s env [x])
     (hv : ValueHasType W v (τ.subst σ)) (hsub : sub τ vt.ty = true) (hvv : v.Valid s) :
     ∃ W' s', run (initializeBinding env x v) s = (.ok ⟨⟩, s') ∧ s'.objs = s.objs ∧
-      Step W s W' s' env {} [x] ∧ FlowOK W' s' env Γ σ (Φ.init x τ) := by
+      Step W s W' s' env {} [x] ∧ FlowOK W' s' env Γ σ (Φ.init x τ) ∧ InitIn s' env [x] := by
   obtain ⟨e, he, hd⟩ := hdecl
   obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp (hd x (by simp))
   have hrun := Logic.run_initializeBinding (v := v) he hb
   have hout := initializeBinding_out ht hx ⟨e, he, hd⟩ hv hsub hvv
   rw [hrun] at hout
-  obtain ⟨W', hst, hf⟩ := hout
-  exact ⟨W', _, hrun, rfl, hst, hf⟩
+  obtain ⟨W', hst, hf, hi⟩ := hout
+  exact ⟨W', _, hrun, rfl, hst, hf, hi⟩
 
 section arrayPattern
 
@@ -267,7 +298,8 @@ theorem Base.init {W W' : StoreTy} {s s' : State} {x : String} (hb : Base W₀ s
   lt := by rw [ho]; exact hb.lt
 
 theorem safe_patLoop (hT : Typed W₀ s₀ env Γ σ Ψ₀) (k : Nat) :
-    ∀ (es : List (Option Pattern)) (i : Nat) (Ψ : Flow) (d : Bool) (W : StoreTy) (s : State),
+    ∀ (es : List (Option Pattern)) (i : Nat) (Ψ : Flow) (d : Bool) (W : StoreTy) (s : State) (pre : List String),
+    InitIn s env pre →
     (∀ el ∈ es, ∃ x, el = some (.ident x)) → BindsElems Γ (some Ψ) src n i es rest Φ' →
     Base W₀ s₀ env {} inits it W s → FlowOK W s env Γ σ Ψ →
     (d = false → SrcAt W s it nf σ src n i) →
@@ -275,12 +307,13 @@ theorem safe_patLoop (hT : Typed W₀ s₀ env Γ σ Ψ₀) (k : Nat) :
     DeclaredIn s env (Pattern.optNames es) → (∀ x ∈ Pattern.optNames es, x ∈ inits) →
     BOut W₀ s₀ env inits it (fun W' d' s' => ∃ Ψ', BindsElems Γ (some Ψ') src n (i + es.length) [] rest Φ' ∧
       FlowOK W' s' env Γ σ Ψ' ∧ (d' = false → SrcAt W' s' it nf σ src n (i + es.length)) ∧
-      ∀ j, i + es.length ≤ j → d' = true → ValueHasType W' .undefined (elemTy σ src n j))
+      (∀ j, i + es.length ≤ j → d' = true → ValueHasType W' .undefined (elemTy σ src n j)) ∧
+      InitIn s' env (pre ++ Pattern.optNames es))
       (run (patLoop (k + 1) env ⟨it, .object nf⟩ es d) s)
-  | [], i, Ψ, d, W, s, _, hb, hbase, hf, hsrc, hund, _, _ => by
+  | [], i, Ψ, d, W, s, pre, hpre, _, hb, hbase, hf, hsrc, hund, _, _ => by
     simp only [patLoop, run_pure]
-    exact ⟨W, hbase, Ψ, hb, hf, hsrc, hund⟩
-  | el :: es, i, Ψ, d, W, s, hes, hb, hbase, hf, hsrc, hund, hdecl, hin => by
+    exact ⟨W, hbase, Ψ, hb, hf, hsrc, hund, by simpa [Pattern.optNames] using hpre⟩
+  | el :: es, i, Ψ, d, W, s, pre, hpre, hes, hb, hbase, hf, hsrc, hund, hdecl, hin => by
     obtain ⟨x, rfl⟩ := hes el (by simp)
     have hes' : ∀ el ∈ es, ∃ x, el = some (.ident x) := fun el h => hes el (by simp [h])
     cases hb with
@@ -314,10 +347,14 @@ theorem safe_patLoop (hT : Typed W₀ s₀ env Γ σ Ψ₀) (k : Nat) :
       exact ⟨e, by rw [env?_of_envs he₁]; exact he, hd⟩
     have ht₁ : Typed W s₁ env Γ σ Ψ :=
       ⟨hT.tvars, hb₁.step.ok, hb₁.lib, hf₁, hT.closed, hb₁.step.closures hT.closures, hT.wf⟩
-    obtain ⟨W₂, s₂, hrun₂, ho₂, hst₂, hf₂⟩ :=
+    obtain ⟨W₂, s₂, hrun₂, ho₂, hst₂, hf₂, hi₂⟩ :=
       initializeBinding_run ht₁ hx (hdecl₁.sub (by simp)) hval hsub hvv
     have hb₂ := hb₁.init hst₂ (hin x (by simp)) ho₂
-    have hrec := safe_patLoop hT k es (i + 1) (Ψ.init x τ) d' W₂ s₂ hes' hrest hb₂ hf₂
+    have hpre₁ : InitIn s₁ env pre := by
+      obtain ⟨e, he, hx'⟩ := hpre
+      exact ⟨e, by rw [env?_of_envs he₁]; exact he, hx'⟩
+    have hrec := safe_patLoop hT k es (i + 1) (Ψ.init x τ) d' W₂ s₂ (pre ++ [x])
+      ((hpre₁.preserve hst₂.preserves).append hi₂) hes' hrest hb₂ hf₂
       (fun h => (hsrc₁ h).transfer hst₂.ext (by rw [ho₂]) hst₂.preserves.intrinsics hst₂.ok.cells)
       (fun j hj h => ValueHasType.mono hst₂.ext _ (hund₁ j hj h))
       ((hdecl₁.preserve hst₂.preserves).sub (fun y hy => by simp [hy]))
@@ -327,7 +364,7 @@ theorem safe_patLoop (hT : Typed W₀ s₀ env Γ σ Ψ₀) (k : Nat) :
       simp only [patLoop, run_bind, hrun₁, bindPattern_ident]
       rw [run_closeUnlessDone_ok hrun₂]
     rw [hrun]
-    simpa [Nat.add_assoc, Nat.add_comm 1] using hrec
+    simpa [Nat.add_assoc, Nat.add_comm 1, Pattern.optNames, Pattern.restNames, Pattern.names] using hrec
 
 /-- An outcome after a step from `s` to `s₁` is one from `s`. -/
 theorem Out.prefix {α : Type} {W W₁ : StoreTy} {s s₁ : State} {env : EnvLoc} {inits : List String}
@@ -353,7 +390,7 @@ theorem safe_restBind {W : StoreTy} {s : State} {Ψ : Flow} {y : String} {vt : V
     (ht : Typed W s env Γ σ Ψ) (hy : Γ.lookup y = some vt) (hsub : sub (.array u false) vt.ty = true)
     (hdecl : DeclaredIn s env [y]) (vs : List Value) (hvs : ∀ v ∈ vs, ValueHasType W v (u.subst σ) ∧ v.Valid s)
     (k : Nat) :
-    Out W s env {} [y] (fun W' _ s' => FlowOK W' s' env Γ σ (Ψ.init y (.array u false)))
+    Out W s env {} [y] (fun W' _ s' => FlowOK W' s' env Γ σ (Ψ.init y (.array u false)) ∧ InitIn s' env [y])
       (run (do let l ← allocArray vs; bindPattern (k + 1) env .init (.ident y) (.object l)) s) := by
   by_cases hbig : vs.length > 4294967295
   · simp [allocArray, hbig, run_throw]; trivial
@@ -384,7 +421,8 @@ theorem safe_bindArray {W : StoreTy} {s : State} {Ψ : Flow} {elems : List (Opti
     (hn : ∀ t ro l o len w, src = .array t ro → v = .object l → s.obj? l = some o → o.kind = .array len w →
       n ≤ len)
     (hdecl : DeclaredIn s env (Pattern.array elems rest).names) (k : Nat) :
-    Out W s env {} (Pattern.array elems rest).names (fun W' _ s' => EnvMatches W' s' env Γ σ Φ')
+    Out W s env {} (Pattern.array elems rest).names
+      (fun W' _ s' => EnvMatches W' s' env Γ σ Φ' ∧ InitIn s' env (Pattern.array elems rest).names)
       (run (bindPattern (k + 1) env .init (.array elems rest) v) s) := by
   cases k with
   | zero =>
@@ -401,7 +439,8 @@ theorem safe_bindArray {W : StoreTy} {s : State} {Ψ : Flow} {elems : List (Opti
   have hdecl₁ : DeclaredIn { s with objs := s.objs.push o } env (Pattern.array elems rest).names := by
     obtain ⟨e, he, hd⟩ := hdecl
     exact ⟨e, he, hd⟩
-  have hloop := safe_patLoop ht k elems 0 Ψ false W _ hes hb hbase ((Grows.push s o).flowOK ht.flow)
+  have hloop := safe_patLoop ht k elems 0 Ψ false W _ [] (InitIn.nil (s := { s with objs := s.objs.push o }) ht.env)
+    hes hb hbase ((Grows.push s o).flowOK ht.flow)
     (fun _ => hsrc) (by simp) (hdecl₁.sub fun x hx => by simp [hnames, hx]) (fun x hx => by simp [hnames, hx])
   rw [run_bind]
   generalize run (patLoop (k + 1) env ⟨s.objs.size, .object nf⟩ elems false) { s with objs := s.objs.push o } = r
@@ -415,7 +454,8 @@ theorem safe_bindArray {W : StoreTy} {s : State} {Ψ : Flow} {elems : List (Opti
     | limit _ => trivial
     | unsupported _ => exact hloop
   | ok d =>
-  obtain ⟨W₂, hb₂, Ψ', hb', hf', hsrc', hund'⟩ := hloop
+  obtain ⟨W₂, hb₂, Ψ', hb', hf', hsrc', hund', hinit'⟩ := hloop
+  rw [List.nil_append] at hinit'
   simp only [Nat.zero_add] at hb' hsrc'
   dsimp only
   have ht₂ : Typed W₂ s₂ env Γ σ Ψ' :=
@@ -424,11 +464,13 @@ theorem safe_bindArray {W : StoreTy} {s : State} {Ψ : Flow} {elems : List (Opti
   | none =>
     cases hb'
     cases d with
-    | true => simp only [patRest, ↓reduceIte, run_pure]; exact ⟨W₂, hb₂.step, hf'⟩
+    | true =>
+      simp only [patRest, ↓reduceIte, run_pure]
+      exact ⟨W₂, hb₂.step, hf', by simpa [Pattern.names, Pattern.restNames] using hinit'⟩
     | false =>
       simp only [patRest, Bool.false_eq_true, ↓reduceIte]
       rw [(hsrc' rfl).close hb₂.lib]
-      exact ⟨W₂, hb₂.step, hf'⟩
+      exact ⟨W₂, hb₂.step, hf', by simpa [Pattern.names, Pattern.restNames] using hinit'⟩
   | some p =>
     obtain ⟨y, rfl⟩ := hrs p rfl
     cases hb' with
@@ -444,7 +486,8 @@ theorem safe_bindArray {W : StoreTy} {s : State} {Ψ : Flow} {elems : List (Opti
     | true =>
       simp only [patRest, ↓reduceIte, run_bind, run_pure]
       exact Out.prefix ht.store ht.env hb₂.step ((safe_restBind ht₂ hy hsuby hdecl₂ [] (by simp) k).mono
-        (fun _ h => h) (fun h => h) hiy (fun _ _ _ _ h => h))
+        (fun _ h => h) (fun h => h) hiy (fun _ _ _ hst ⟨hf, hi⟩ =>
+          ⟨hf, by simpa [Pattern.names, Pattern.restNames] using (hinit'.preserve hst.preserves).append hi⟩))
     | false =>
       simp only [patRest, Bool.false_eq_true, ↓reduceIte]
       rw [run_bind]
@@ -459,9 +502,13 @@ theorem safe_bindArray {W : StoreTy} {s : State} {Ψ : Flow} {elems : List (Opti
         have hdecl₃ : DeclaredIn s₃ env [y] := by
           obtain ⟨e, he, hd⟩ := hdecl₂
           exact ⟨e, by rw [env?_of_envs he₃]; exact he, hd⟩
+        have hinit₃ : InitIn s₃ env (Pattern.optNames elems) := by
+          obtain ⟨e, he, hx⟩ := hinit'
+          exact ⟨e, by rw [env?_of_envs he₃]; exact he, hx⟩
         exact Out.prefix ht.store ht.env hb₃.step ((safe_restBind ht₃ hy hsuby hdecl₃ vs
           (fun v hv => ⟨hrestTy ▸ (hvs v hv).1, (hvs v hv).2⟩) k).mono
-          (fun _ h => h) (fun h => h) hiy (fun _ _ _ _ h => h))
+          (fun _ h => h) (fun h => h) hiy (fun _ _ _ hst ⟨hf, hi⟩ =>
+            ⟨hf, by simpa [Pattern.names, Pattern.restNames] using (hinit₃.preserve hst.preserves).append hi⟩))
 
 end arrayPattern
 
@@ -518,13 +565,17 @@ theorem safe_decls {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) {kind 
     ∀ {ds : List (Pattern × Option Expr)} {n : Nat} {Φ : Flow} {Φ' : Fl} {W : StoreTy} {s : State},
     n ≤ k + 1 → (∀ d ∈ ds, DeclFO d) → HasDecls Γ (some Φ) kind ds Φ' →
     Γ.Covers (Stmt.declSummaries ds) → DeclaredIn s env (declNames ds) → Typed W s env Γ σ Φ →
-    Out W s env (Stmt.declSummaries ds) (declNames ds) (fun W' _ s' => EnvMatches W' s' env Γ σ Φ')
+    Out W s env (Stmt.declSummaries ds) (declNames ds)
+      (fun W' _ s' => EnvMatches W' s' env Γ σ Φ' ∧ InitIn s' env (declNames ds))
       (run (evalDecls n env kind ds) s)
   | [], n, Φ, Φ', W, s, _, _, hd, _, _, ht => by
     cases hd
     cases n with
     | zero => simp only [evalDecls, run_throw]; trivial
-    | succ n => simp only [evalDecls]; exact Out.pure ht.store (show EnvMatches W s env Γ σ (some Φ) from ht.flow)
+    | succ n =>
+      simp only [evalDecls]
+      exact Out.pure ht.store (show EnvMatches W s env Γ σ (some Φ) ∧ InitIn s env (declNames []) from
+        ⟨ht.flow, InitIn.nil ht.env⟩)
   | (p, init) :: ds, n, Φ, Φ', W, s, hn, hfo, hd, hc, hdecl, ht => by
     obtain ⟨hpat, he⟩ := hfo (p, init) (by simp)
     have hrest : ∀ d ∈ ds, DeclFO d := fun d hd => hfo d (by simp [hd])
@@ -590,11 +641,12 @@ theorem safe_decls {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) {kind 
             (fun y hy => by simp [hy]) (fun _ _ _ _ h => h))
           (fun W₂ _ s₂ hst₂ hf₂ => ?_)
         cases Φ₁ with
-        | none => exact absurd hf₂ id
+        | none => exact absurd hf₂.1 id
         | some Ψ =>
         exact (safe_decls ihe hk (by omega) hrest hds hc.right
           ((hdecl₁.preserve hst₂.preserves).sub fun _ h => by simp [h])
-          (ht₁.next hst₂ hf₂)).mono (fun _ h => h) (fun h => h) (fun _ h => by simp [h]) (fun _ _ _ _ h => h)
+          (ht₁.next hst₂ hf₂.1)).mono (fun _ h => h) (fun h => h) (fun _ h => by simp [h])
+          (fun _ _ _ hst ⟨hf, hi⟩ => ⟨hf, (hf₂.2.preserve hst.preserves).append hi⟩)
       · intro y hy
         simp only [Summary.append_assigned, List.mem_append, Expr.optSummary] at hy ⊢
         rcases hy with hy | hy | hy <;> simp_all
@@ -619,7 +671,7 @@ theorem safe_decls {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) {kind 
           sub τ vt.ty = true → v.Valid s₁ → Φ₁ = some (Ψ.init x τ) → HasDecls Γ Φ₁ kind ds Φ' →
           DeclaredIn s₁ env (x :: declNames ds) →
           Out W₁ s₁ env ({} ++ Stmt.declSummaries ds) (x :: declNames ds)
-            (fun W' _ s' => EnvMatches W' s' env Γ σ Φ')
+            (fun W' _ s' => EnvMatches W' s' env Γ σ Φ' ∧ InitIn s' env (x :: declNames ds))
             (run (initializeBinding env x v >>= fun _ => evalDecls n env kind ds) s₁) := by
         intro W₁ s₁ v τ vt Ψ Φ₁ ht₁ hx hv hsub hvv hΦ₁ hds hdecl₁
         refine Out.bind ht₁.store ht₁.env
@@ -629,8 +681,9 @@ theorem safe_decls {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) {kind 
         rw [hΦ₁] at hds
         exact (safe_decls ihe hk (by omega) hrest hds hc.right
           ((hdecl₁.preserve hst₂.preserves).sub fun _ h => List.mem_cons_of_mem _ h)
-          (ht₁.next hst₂ hf₂)).mono
-          (fun _ h => h) (fun h => h) (fun _ h => by simp [h]) (fun _ _ _ _ h => h)
+          (ht₁.next hst₂ hf₂.1)).mono
+          (fun _ h => h) (fun h => h) (fun _ h => by simp [h])
+          (fun _ _ _ hst ⟨hf, hi⟩ => ⟨hf, (hf₂.2.preserve hst.preserves).append hi⟩)
       cases hd with
       | init hde hb hds =>
         rename_i e sv t f Φ₁

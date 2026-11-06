@@ -1001,8 +1001,9 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
         Option.none_or]
       obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (lookup_isSome_of_mem hxd)
       simp [hu]
-    have ho := safe_stmts (k := k - 1) (fun i _ => ihe i (by omega)) (fun i _ => ihs i (by omega))
-      (n := j) (by omega) hbody hbs hcov hdin htyped
+    have ho := (safe_stmts (k := k - 1) (fun i _ => ihe i (by omega)) (fun i _ => ihs i (by omega))
+      (n := j) (by omega) hbody hbs hcov hdin htyped).mono (fun _ h => h) (fun h => h) (fun _ h => h)
+      (fun _ _ _ _ h => h.1)
     have h0 := hsz ▸ hstep₀
     have hcex : ∃ e, sa.env? c.env = some e := hclo'.this.elim fun _ hv => hv.1.exists_env
     have mk : ∀ {W₃ s₃}, Step (W.withEnv sa.envs.size (entryTy (σ ++ σc) (decls ++ pdecls))

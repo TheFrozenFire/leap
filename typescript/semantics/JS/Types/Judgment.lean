@@ -513,9 +513,9 @@ inductive HasModule : Module → List (String × Ty) → Prop
       Γ = { moduleCtx.extend decls with closureWritten := (Stmt.summaries m.body).innerAssigned } →
       (∀ x g vt, Stmt.funDecl x g ∈ m.body → Γ.lookup x = some vt → HasFunction Γ g vt.ty) →
       HasStmts Γ (some ((Flow.declare {} ((lexicalNames m.body).map (·.1))).capture
-          (Stmt.summaries (m.body.filter (· matches .funDecl ..))).inner)) m.body Φend J →
+          (Stmt.summaries (m.body.filter (· matches .funDecl ..))).inner)) m.body Φend [] →
       sig = m.exports.map (fun (e, l) => (e, ((decls.lookup l).map (·.ty)).getD .never)) →
-      m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true →
+      m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true → (m.exports.map (·.1)).Nodup →
       HasModule m sig
 
 end JS.Types

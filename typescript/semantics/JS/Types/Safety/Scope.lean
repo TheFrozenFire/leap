@@ -267,7 +267,7 @@ theorem safe_block {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
   | ok c =>
     obtain ⟨W₃, hst, hR⟩ := ho
     have hb := Step.scope ht.store ht.env hen scopeState_env?_new rfl hst
-    exact ⟨W₃, hb, StmtR.exit hfresh ht.store ht.flow scopeState_env?_new rfl rfl hrv hst hb hR⟩
+    exact ⟨W₃, hb, StmtR.exit hfresh ht.store ht.flow scopeState_env?_new rfl rfl hrv hst hb hR.1⟩
   | error a =>
     cases a with
     | throw v =>
