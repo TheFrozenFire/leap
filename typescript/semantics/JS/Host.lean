@@ -17,8 +17,10 @@ model of what the Node host does, separate from the specification's built-ins.
 The run of a module (`JS.Run`) is the host's event loop: it drains the job queue, then runs the
 due timers in the order of their due time, then of their creation, each followed by draining the
 job queue. Time passes only between timers: a timer created while code runs at time `t` is due
-at `t + delay`. A callback runs with the handle as its `this` value; an exception it throws ends
-the run, as an uncaught exception ends the Node process.
+at `t + delay`. Node computes due times from the real time instead, so the order of timers due at
+the same time that were created at different times can differ in Node; the model orders them by
+creation. A callback runs with the handle as its `this` value; an exception it throws ends the
+run, as an uncaught exception ends the Node process.
 -/
 
 namespace JS.Host

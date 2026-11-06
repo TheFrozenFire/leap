@@ -26,7 +26,7 @@ function tags(value, result) {
 
 test('corpus covers every syntax constructor and operator, and Lean decodes every module', () => {
   const found = new Set();
-  const names = [corpus, join(corpus, 'classes')].flatMap(dir => readdirSync(dir).filter(f => /\.(js|ts)$/.test(f)).map(f => join(dir, f)));
+  const names = [corpus, join(corpus, 'classes'), join(corpus, 'generators'), join(corpus, 'async')].flatMap(dir => readdirSync(dir).filter(f => /\.(js|ts)$/.test(f)).map(f => join(dir, f)));
   assert.ok(names.length >= 60);
   for (const name of names) {
     const ast = translate(name);
@@ -38,7 +38,7 @@ test('corpus covers every syntax constructor and operator, and Lean decodes ever
       assert.equal(result.stdout, 'out-of-fuel\n', name);
     });
   }
-  for (const tag of `class classDecl superMember superIndex superCall optionalChain method field get set classConstructor normal arrow num str bool null undefined template ident this array object function unary binary logical cond assign update member index call new seq expr spread hole init lit computed default mk decl funDecl block empty if while doWhile for forOf return break continue throw try labeled switch neg plus not bitNot typeof void add sub mul div rem exp lt gt le ge strictEq strictNe looseEq looseNe bitAnd bitOr bitXor shl sar shr instanceof in and or nullish var let const`.split(' ')) {
+  for (const tag of `class classDecl superMember superIndex superCall optionalChain method field get set classConstructor normal arrow num str bool null undefined template ident this array object function unary binary logical cond assign update member index call new seq expr spread hole init lit computed default mk decl funDecl block empty if while doWhile for forOf return break continue throw try labeled switch neg plus not bitNot typeof void add sub mul div rem exp lt gt le ge strictEq strictNe looseEq looseNe bitAnd bitOr bitXor shl sar shr instanceof in and or nullish var let const generator generatorMethod async asyncArrow asyncMethod yield yieldStar await`.split(' ')) {
     assert.ok(found.has(tag), `missing constructor/operator ${tag}`);
   }
 });
@@ -88,7 +88,7 @@ test('strict TypeScript checking and type erasure', () => {
 
 test('unsupported syntax and ECMAScript early errors have source locations', () => {
   for (const source of [
-    'function* f() {}', 'async function f() {}', 'const f = async () => true;',
+    'async function* f() {}', 'const o = { async *m() {} };',
     'delete x.a;', 'const x = /a/;',
     'import x from "x";', 'export * from "x";', 'export {x} from "x";',
     'export default true;', 'for (const x in {}) {}', 'for await (const x of []) {}',
