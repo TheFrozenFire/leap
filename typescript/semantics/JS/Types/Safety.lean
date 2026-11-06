@@ -3,6 +3,7 @@ import JS.Types.Safety.MathLib
 import JS.Types.Safety.StringLib
 import JS.Types.Safety.ArrayLib
 import JS.Types.Safety.Push
+import JS.Types.Safety.RealmInit
 import JS.Types.Safety.Bindings
 import JS.Types.Safety.Assign
 import JS.Types.Safety.Closure
