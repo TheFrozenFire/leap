@@ -431,9 +431,17 @@ impl Store {
                 self.sort(l2)
             }
             E::Const(n, ls) => {
-                let v: SmallVec<[Level; 4]> = self.lv.list_get(ls).iter().copied().collect();
-                let v: SmallVec<[Level; 4]> = v.iter().map(|&l| self.lv.instantiate(l, ps, us)).collect();
-                self.cnst(n, &v)
+                let ls2 = match cache.lists.iter().find(|(a, _)| *a == ls.0) {
+                    Some(&(_, b)) => Levels(b),
+                    None => {
+                        let v: SmallVec<[Level; 4]> = self.lv.list_get(ls).iter().copied().collect();
+                        let v: SmallVec<[Level; 4]> = v.iter().map(|&l| self.lv.instantiate(l, ps, us)).collect();
+                        let ls2 = self.lv.list(&v);
+                        cache.lists.push((ls.0, ls2.0));
+                        ls2
+                    }
+                };
+                self.cnst_l(n, ls2)
             }
             E::App(f, a) => {
                 let f2 = self.ilp_go(f, ps, us, cache);

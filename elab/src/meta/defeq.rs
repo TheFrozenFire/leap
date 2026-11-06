@@ -145,6 +145,19 @@ impl Meta {
     // Function information.
 
     pub fn fun_info(&mut self, f: Expr, nargs: usize) -> FunInfo {
+        // The information depends on a constant's levels only through which binder types are propositions, and
+        // an unassigned universe metavariable is never known to be zero, like a parameter: such heads share the
+        // information of the head with a canonical parameter in their place.
+        let f = match self.st.get(f) {
+            E::Const(c, us) if self.st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 => {
+                let us = self.instantiate_levels(us);
+                let p = self.st.lv.param(self.k.fun_info_param);
+                let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
+                let v: Vec<Level> = v.into_iter().map(|l| self.st.lv.replace_mvars(l, p)).collect();
+                self.st.cnst(c, &v)
+            }
+            _ => f,
+        };
         let key = (f, nargs as u32);
         let cacheable = !self.st.ex.has_any_mvar(f);
         if cacheable && let Some(fi) = self.dq.fun_info.get(&key) {

@@ -67,4 +67,5 @@ known! {
     private_prefix = "_private",
     root_prefix = "_root_",
     function = "Function",
+    fun_info_param = "_funInfo",
 }
