@@ -19,7 +19,7 @@ pub struct InstEntry {
     pub name: Name,
     pub class: Name,
     pub prio: u32,
-    pub synth_order: Vec<u32>,
+    pub synth_order: std::rc::Rc<Vec<u32>>,
     pub scope: Option<Name>,
 }
 
@@ -173,7 +173,7 @@ impl Info {
                     name: name(names, x),
                     class: name(names, &v["class"]),
                     prio: u(&v["priority"]),
-                    synth_order: v["synthOrder"].as_array().unwrap().iter().map(u).collect(),
+                    synth_order: std::rc::Rc::new(v["synthOrder"].as_array().unwrap().iter().map(u).collect()),
                     scope: opt_name(names, &v["scope"]),
                 };
                 let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, k.as_str().unwrap())).collect();

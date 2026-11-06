@@ -25,8 +25,15 @@ pub struct State {
 
 #[derive(Clone)]
 struct Cand {
-    val: Expr,
+    val: CandVal,
     synth_order: Rc<Vec<u32>>,
+}
+
+/// An instance candidate; a constant gets fresh universe metavariables only when it is tried.
+#[derive(Clone, Copy)]
+enum CandVal {
+    Const(Name, usize),
+    FVar(u32),
 }
 
 struct GNode {
@@ -577,12 +584,9 @@ impl Meta {
             let mut out = Vec::with_capacity(found.len());
             for i in found {
                 let e = &self.info.instances[i as usize];
-                let (name, so) = (e.name, e.synth_order.clone());
+                let (name, synth_order) = (e.name, e.synth_order.clone());
                 let Some(c) = self.find(name) else { continue };
-                let n = c.lparams.len();
-                let us: Vec<Level> = (0..n).map(|_| self.new_lmvar()).collect();
-                let val = self.st.cnst(name, &us);
-                out.push(Cand { val, synth_order: Rc::new(so) });
+                out.push(Cand { val: CandVal::Const(name, c.lparams.len()), synth_order });
             }
             for n in self.local_insts.clone() {
                 if self.is_hidden(n) {
@@ -593,10 +597,8 @@ impl Meta {
                 if self.is_class(ty) != Some(class) {
                     continue;
                 }
-                let us: Vec<Level> = (0..nl).map(|_| self.new_lmvar()).collect();
-                let val = self.st.cnst(n, &us);
                 let order = self.inst_binder_positions(ty);
-                out.push(Cand { val, synth_order: Rc::new(order) });
+                out.push(Cand { val: CandVal::Const(n, nl), synth_order: Rc::new(order) });
             }
             let mut locals = self.ctx_insts(lctx);
             locals.reverse();
@@ -606,8 +608,7 @@ impl Meta {
                     continue;
                 }
                 let order = self.inst_binder_positions(xt);
-                let val = self.st.fvar(x);
-                out.push(Cand { val, synth_order: Rc::new(order) });
+                out.push(Cand { val: CandVal::FVar(x), synth_order: Rc::new(order) });
             }
             Ok(out)
         })();
@@ -686,7 +687,11 @@ impl Meta {
         let snap = s.gstack[top].snap.clone();
         self.goto(&s.base, &snap);
         if self.trace_tc {
-            eprintln!("TC try {}", crate::pp::pp(self, inst.val, 2));
+            let v = match inst.val {
+                CandVal::Const(n, _) => self.st.cnst(n, &[]),
+                CandVal::FVar(x) => self.st.fvar(x),
+            };
+            eprintln!("TC try {}", crate::pp::pp(self, v, 2));
         }
         if let Some(subgoals) = self.try_resolve(mvar, &inst)? {
             let snap = self.snapshot(&s.base);
@@ -704,7 +709,13 @@ impl Meta {
             let lctx = self.lctx;
             let (xs, body) = self.forall_telescope_reducing(mt);
             // getSubgoals
-            let mut val = inst.val;
+            let mut val = match inst.val {
+                CandVal::Const(n, nl) => {
+                    let us: Vec<Level> = (0..nl).map(|_| self.new_lmvar()).collect();
+                    self.st.cnst(n, &us)
+                }
+                CandVal::FVar(x) => self.st.fvar(x),
+            };
             let mut mvars = Vec::new();
             // The binders of `cur` refer to `apps[start..]`, which are substituted lazily.
             let mut cur = self.infer(val)?;
