@@ -100,7 +100,6 @@ inductive ThisIs (s : State) : EnvLoc → Value → Prop
   | here : s.env? env = some e → e.thisBinding = some tb → tb.value = some v → ThisIs s env v
   | outer : s.env? env = some e → e.thisBinding = none → e.outer = some o → ThisIs s o v →
       ThisIs s env v
-  | global : s.env? env = some e → e.thisBinding = none → e.outer = none → ThisIs s env .undefined
 
 /-- The natural number an index denotes. -/
 def IdxValue (s : State) (env : EnvLoc) : Idx → Nat → Prop

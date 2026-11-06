@@ -58,7 +58,6 @@ theorem Grows.this {env : EnvLoc} {v : Value} (h : ThisIs s env v) : ThisIs s' e
   induction h with
   | here he ht hv => exact .here (by rw [hg.envs]; exact he) ht hv
   | outer he ht ho _ ih => exact .outer (by rw [hg.envs]; exact he) ht ho ih
-  | global he ht ho => exact .global (by rw [hg.envs]; exact he) ht ho
 
 theorem Grows.prototypeLacks {name : PropertyKey} {p : Option Loc} (h : PrototypeLacks s name p) :
     PrototypeLacks s' name p := by

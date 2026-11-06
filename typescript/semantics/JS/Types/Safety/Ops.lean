@@ -68,3 +68,54 @@ theorem run_getBinding_none {W : StoreTy} {s : State} {env l : EnvLoc} {x : Stri
   simp [getBinding, run_bind, Logic.run_resolve (h.lookupBinding hs), Logic.run_getEnv hr, hb, hv]
 
 end JS.Types
+
+namespace JS.Types
+
+open JS.Logic (run run_bind run_bind_ok run_get)
+
+/-- The record that holds the `this` binding `env` resolves to, and the binding. -/
+inductive ThisAt (s : State) : EnvLoc → EnvLoc → ThisBinding → Prop
+  | here : s.env? env = some e → e.thisBinding = some tb → ThisAt s env env tb
+  | outer : s.env? env = some e → e.thisBinding = none → e.outer = some o → ThisAt s o l tb →
+      ThisAt s env l tb
+
+theorem ThisIs.thisAt {s : State} {env : EnvLoc} {v : Value} (h : ThisIs s env v) :
+    ∃ l tb, ThisAt s env l tb ∧ tb.value = some v := by
+  induction h with
+  | here he ht hv => exact ⟨_, _, .here he ht, hv⟩
+  | outer he ht ho _ ih =>
+    obtain ⟨l, tb, h, hv⟩ := ih
+    exact ⟨l, tb, .outer he ht ho h, hv⟩
+
+theorem ThisAt.lt {s : State} {env l : EnvLoc} {tb : ThisBinding}
+    (h : ThisAt s env l tb) : env < s.envs.size := by
+  cases h with
+  | here he => exact Logic.lt_of_env? he
+  | outer he => exact Logic.lt_of_env? he
+
+theorem run_getThisEnvironment {W : StoreTy} {s : State} {env l : EnvLoc} {tb : ThisBinding}
+    (hs : StoreOK W s) (h : ThisAt s env l tb) :
+    run (getThisEnvironment env) s = (.ok (l, tb), s) := by
+  rw [getThisEnvironment, run_bind_ok run_get]
+  simp only [Std.Legacy.Range.forIn_eq_forIn_range']
+  refine Logic.run_bind_forIn_walk (rank := id) (P := fun cur => ThisAt s cur l tb)
+    (res := (l, tb)) _ _ ?_ _ ?_ _ _ h ?_
+  · intro y cur hp
+    cases hp with
+    | here he ht =>
+      left
+      simp [run_bind, Logic.run_getEnv he, ht]
+    | outer he ht ho hp' =>
+      right
+      refine ⟨_, (hs.cells.envs _ _ he).outer _ ho, hp', ?_⟩
+      simp [run_bind, Logic.run_getEnv he, ht, ho]
+  · intro c; rfl
+  · have := h.lt
+    simp [Std.Legacy.Range.size]; exact Nat.lt_succ_of_lt this
+
+theorem run_resolveThis {W : StoreTy} {s : State} {env : EnvLoc} {v : Value} (hs : StoreOK W s)
+    (h : ThisIs s env v) : run (resolveThis env) s = (.ok v, s) := by
+  obtain ⟨l, tb, ht, hv⟩ := h.thisAt
+  simp [resolveThis, run_bind, run_getThisEnvironment hs ht, ThisBinding.get, hv]
+
+end JS.Types

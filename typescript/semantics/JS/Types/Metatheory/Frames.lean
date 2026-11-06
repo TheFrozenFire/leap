@@ -48,7 +48,6 @@ theorem ThisIs.exists_env {s : State} {env : EnvLoc} {v : Value} (h : ThisIs s e
   cases h with
   | here he => exact ⟨_, he⟩
   | outer he => exact ⟨_, he⟩
-  | global he => exact ⟨_, he⟩
 
 theorem env?_lt {s : State} {l : EnvLoc} {e : EnvRec} (h : s.env? l = some e) : l < s.envs.size := by
   simp only [State.env?] at h
@@ -118,9 +117,6 @@ theorem Preserves.this {env : EnvLoc} {v : Value} (h : ThisIs s env v) : ThisIs 
   | outer he ht ho _ ih =>
     obtain ⟨e', he', hout, hthis, _⟩ := hp.envs _ _ he
     exact .outer he' (by rw [hthis]; exact ht) (by rw [hout]; exact ho) ih
-  | global he ht ho =>
-    obtain ⟨e', he', hout, hthis, _⟩ := hp.envs _ _ he
-    exact .global he' (by rw [hthis]; exact ht) (by rw [hout]; exact ho)
 
 end preserves
 
