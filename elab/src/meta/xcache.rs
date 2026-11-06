@@ -1,0 +1,363 @@
+//! Instance answers reused across declarations. Lean caches `synthInstance?` per declaration, keyed by the
+//! goal and the local instances; across declarations the same problem comes back with other free variables
+//! and metavariables. Here a problem is keyed by its goal and local instances with free variables and
+//! metavariables numbered by first occurrence, the types and values of those variables, the instance scope,
+//! the options that change unification, and the synthPending depth. Keys and answers are serialized, since
+//! a declaration's terms are discarded after it.
+//!
+//! A declaration must not see its target, which is hidden. An answer is stored with the constants the
+//! declaration that found it had looked up (by then or later, with all their prefixes), which include all its
+//! search consulted directly or through the declaration's own caches, and a declaration whose target is among
+//! them does not read it. A search that tried to look up its own declaration's target is not stored, and a
+//! declaration whose target is an instance, which would change the instances every search sees, neither reads
+//! nor writes the cache.
+//!
+//! The key assumes a fixed environment, as in the benchmark, where every declaration is elaborated against the
+//! same snapshot. Where the environment grows, as when a file declares instances or changes reducibility,
+//! entries must be keyed by, or cleared on, every change to the instances and the reducibility of constants.
+use super::Meta;
+use super::synth::Cached;
+use crate::expr::{BI, E, Expr};
+use crate::level::{LNode, Level};
+use crate::name::Name;
+use rustc_hash::FxHashMap;
+
+#[derive(Default)]
+pub struct XCache {
+    map: FxHashMap<Vec<u32>, (Option<XAnswer>, super::Found)>,
+    /// The hidden target last checked, and whether it is an instance.
+    hidden_inst: Option<(Name, bool)>,
+    /// The instances' names and all their prefixes.
+    inst_prefixes: Option<rustc_hash::FxHashSet<Name>>,
+    /// The namespaces that have scoped instances.
+    scoped: Option<rustc_hash::FxHashSet<Name>>,
+    pub hits: u64,
+    pub stores: u64,
+    /// Answers not read because the declaration that found them looked up the hidden target.
+    pub refused: u64,
+}
+
+#[derive(Clone)]
+struct XAnswer {
+    expr: Vec<u32>,
+    num_mvars: u32,
+    lparams: Vec<Name>,
+}
+
+/// A problem's key, and its variables in key order: free variables and metavariables (`true` for free
+/// variables), and universe metavariables.
+pub struct XKey {
+    toks: Vec<u32>,
+    vars: Vec<(bool, u32)>,
+    lvars: Vec<u32>,
+}
+
+const TC_FVAR_BASE: u32 = 0xF000_0000;
+
+impl Meta {
+    /// Whether instance answers may be shared with other declarations.
+    fn xcache_usable(&mut self) -> bool {
+        let Some(h) = self.hidden else { return true };
+        if let Some((n, inst)) = self.xcache.hidden_inst
+            && n == h
+        {
+            return !inst;
+        }
+        if self.xcache.inst_prefixes.is_none() {
+            let mut set = rustc_hash::FxHashSet::default();
+            for i in &self.info.instances {
+                let mut n = i.name;
+                while n != Name::ANON && set.insert(n) {
+                    n = self.st.names.prefix(n);
+                }
+            }
+            self.xcache.inst_prefixes = Some(set);
+        }
+        let inst = self.xcache.inst_prefixes.as_ref().unwrap().contains(&h);
+        self.xcache.hidden_inst = Some((h, inst));
+        !inst
+    }
+
+    pub(crate) fn xkey(&mut self, key_ty: Expr, insts: &[u32]) -> Option<XKey> {
+        if !self.xcache_usable() {
+            return None;
+        }
+        let mut toks = Vec::with_capacity(64);
+        let mut vars: Vec<(bool, u32)> = insts.iter().map(|&x| (true, x)).collect();
+        let mut lvars: Vec<u32> = Vec::new();
+        self.ser(key_ty, &mut toks, &mut vars, &mut lvars)?;
+        let mut k = 0;
+        while k < vars.len() {
+            let (fv, i) = vars[k];
+            toks.push(u32::MAX);
+            if fv {
+                let d = &self.fvars[i as usize];
+                let (ty, val, bi) = (d.ty, d.val, d.bi);
+                let ty = self.instantiate_mvars(ty);
+                let val = val.map(|v| self.instantiate_mvars(v));
+                toks.push(bi_code(bi));
+                self.ser(ty, &mut toks, &mut vars, &mut lvars)?;
+                if let Some(v) = val {
+                    self.ser(v, &mut toks, &mut vars, &mut lvars)?;
+                }
+            } else {
+                let d = &self.mvars[i as usize];
+                let (ty, kind, depth) = (d.ty, d.kind, d.depth);
+                let ty = self.instantiate_mvars(ty);
+                toks.push(kind as u32);
+                toks.push(self.depth.saturating_sub(depth));
+                if self.assignment(i).is_some() || self.dassign.contains_key(&i) {
+                    return None;
+                }
+                self.ser(ty, &mut toks, &mut vars, &mut lvars)?;
+            }
+            k += 1;
+        }
+        toks.push(u32::MAX);
+        for &u in &lvars {
+            toks.push(self.depth.saturating_sub(self.lmvars[u as usize].depth));
+        }
+        toks.push(u32::MAX - 1);
+        toks.push(self.synth.pending_depth);
+        toks.push(self.cfg.bits());
+        toks.push(self.opts.respect_transparency as u32 | (self.opts.respect_transparency_types as u32) << 1);
+        // Of the open namespaces only those with scoped instances change answers.
+        if self.xcache.scoped.is_none() {
+            self.xcache.scoped = Some(self.info.instances.iter().filter_map(|i| i.scope).collect());
+        }
+        let scoped = self.xcache.scoped.as_ref().unwrap();
+        let mut active: Vec<u32> = self.active_ns.iter().filter(|n| scoped.contains(n)).map(|n| n.0).collect();
+        active.sort();
+        toks.push(active.len() as u32);
+        toks.extend(active);
+        for ns in [&self.local_insts, &self.erased_insts] {
+            toks.push(ns.len() as u32);
+            toks.extend(ns.iter().map(|n| n.0));
+        }
+        Some(XKey { toks, vars, lvars })
+    }
+
+    pub(crate) fn xcache_get(&mut self, k: &XKey) -> Option<Option<Cached>> {
+        let (a, found) = self.xcache.map.get(&k.toks)?;
+        if self.hidden.is_some_and(|h| found.borrow().contains(h)) {
+            self.xcache.refused += 1;
+            return None;
+        }
+        let a = a.clone();
+        self.xcache.hits += 1;
+        Some(a.map(|a| {
+            let mut p = 0;
+            let expr = self.deser(&a.expr, &mut p, &k.vars, &k.lvars);
+            Cached { expr, num_mvars: a.num_mvars, lparams: a.lparams }
+        }))
+    }
+
+    pub(crate) fn xcache_put(&mut self, k: XKey, v: &Option<Cached>) {
+        let a = match v {
+            None => None,
+            Some(c) => {
+                // An answer mentioning a metavariable of the problem depends on how it is solved.
+                if self.st.has_mvar(c.expr) {
+                    return;
+                }
+                let mut toks = Vec::new();
+                let mut vars = k.vars.clone();
+                let mut lvars = k.lvars.clone();
+                let (n, ln) = (vars.len(), lvars.len());
+                // An answer mentioning variables the key does not determine is not reused.
+                if self.ser(c.expr, &mut toks, &mut vars, &mut lvars).is_none() || vars.len() > n || lvars.len() > ln {
+                    return;
+                }
+                Some(XAnswer { expr: toks, num_mvars: c.num_mvars, lparams: c.lparams.clone() })
+            }
+        };
+        self.xcache.stores += 1;
+        let found = self.found.clone();
+        self.xcache.map.insert(k.toks, (a, found));
+    }
+
+    /// `e` as tokens, with variables numbered by first occurrence in `vars`; `None` for universe metavariables,
+    /// strings and large literals.
+    fn ser(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>) -> Option<()> {
+        let var = |fv: bool, i: u32, vars: &mut Vec<(bool, u32)>| match vars.iter().position(|&v| v == (fv, i)) {
+            Some(k) => k as u32,
+            None => {
+                vars.push((fv, i));
+                vars.len() as u32 - 1
+            }
+        };
+        match self.st.get(e) {
+            E::BVar(i) => out.extend([0, i]),
+            E::FVar(i) if i >= TC_FVAR_BASE - 1 => out.extend([13, i]),
+            E::FVar(i) => {
+                let k = var(true, i, vars);
+                out.extend([1, k]);
+            }
+            E::MVar(i) => {
+                let k = var(false, i, vars);
+                out.extend([2, k]);
+            }
+            E::Sort(l) => {
+                out.push(3);
+                self.ser_level(l, out, lvars)?;
+            }
+            E::Const(n, us) => {
+                let k = self.st.lv.list_get(us).len();
+                out.extend([4, n.0, k as u32]);
+                for i in 0..k {
+                    let l = self.st.lv.list_get(us)[i];
+                    self.ser_level(l, out, lvars)?;
+                }
+            }
+            E::App(f, a) => {
+                out.push(5);
+                self.ser(f, out, vars, lvars)?;
+                self.ser(a, out, vars, lvars)?;
+            }
+            E::Lam(x, bi, t, b) | E::Pi(x, bi, t, b) => {
+                out.extend([if matches!(self.st.get(e), E::Lam(..)) { 6 } else { 7 }, x.0, bi_code(bi)]);
+                self.ser(t, out, vars, lvars)?;
+                self.ser(b, out, vars, lvars)?;
+            }
+            E::Let(x, t, v, b, nd) => {
+                out.extend([8, x.0, nd as u32]);
+                self.ser(t, out, vars, lvars)?;
+                self.ser(v, out, vars, lvars)?;
+                self.ser(b, out, vars, lvars)?;
+            }
+            E::Nat(k) => out.extend([9, k as u32, (k >> 32) as u32]),
+            E::Proj(s, i, x) => {
+                out.extend([12, s.0, i]);
+                self.ser(x, out, vars, lvars)?;
+            }
+            E::BigNat(_) | E::Str(_) => return None,
+        }
+        Some(())
+    }
+    fn ser_level(&mut self, l: Level, out: &mut Vec<u32>, lvars: &mut Vec<u32>) -> Option<()> {
+        let l = self.instantiate_level(l);
+        self.ser_level_go(l, out, lvars);
+        Some(())
+    }
+    fn ser_level_go(&self, l: Level, out: &mut Vec<u32>, lvars: &mut Vec<u32>) {
+        match self.st.lv.get(l) {
+            LNode::Zero => out.push(0),
+            LNode::Succ(a) => {
+                out.push(1);
+                self.ser_level_go(a, out, lvars);
+            }
+            LNode::Max(a, b) | LNode::IMax(a, b) => {
+                out.push(if matches!(self.st.lv.get(l), LNode::Max(..)) { 2 } else { 3 });
+                self.ser_level_go(a, out, lvars);
+                self.ser_level_go(b, out, lvars);
+            }
+            LNode::Param(n) => out.extend([4, n.0]),
+            LNode::MVar(i) => {
+                let k = match lvars.iter().position(|&u| u == i) {
+                    Some(k) => k,
+                    None => {
+                        lvars.push(i);
+                        lvars.len() - 1
+                    }
+                };
+                out.extend([5, k as u32]);
+            }
+        }
+    }
+
+    fn deser(&mut self, t: &[u32], p: &mut usize, vars: &[(bool, u32)], lvars: &[u32]) -> Expr {
+        let tag = t[*p];
+        *p += 1;
+        let next = |p: &mut usize| {
+            let x = t[*p];
+            *p += 1;
+            x
+        };
+        match tag {
+            0 => {
+                let i = next(p);
+                self.st.bvar(i)
+            }
+            1 | 2 => {
+                let (fv, i) = vars[next(p) as usize];
+                if fv { self.st.fvar(i) } else { self.st.mvar(i) }
+            }
+            13 => {
+                let i = next(p);
+                self.st.fvar(i)
+            }
+            3 => {
+                let l = self.deser_level(t, p, lvars);
+                self.st.sort(l)
+            }
+            4 => {
+                let n = Name(next(p));
+                let k = next(p) as usize;
+                let ls: Vec<Level> = (0..k).map(|_| self.deser_level(t, p, lvars)).collect();
+                self.st.cnst(n, &ls)
+            }
+            5 => {
+                let f = self.deser(t, p, vars, lvars);
+                let a = self.deser(t, p, vars, lvars);
+                self.st.app(f, a)
+            }
+            6 | 7 => {
+                let x = Name(next(p));
+                let bi = BI::of_code(next(p) as u8);
+                let ty = self.deser(t, p, vars, lvars);
+                let b = self.deser(t, p, vars, lvars);
+                if tag == 6 { self.st.lam(x, bi, ty, b) } else { self.st.pi(x, bi, ty, b) }
+            }
+            8 => {
+                let x = Name(next(p));
+                let nd = next(p) != 0;
+                let ty = self.deser(t, p, vars, lvars);
+                let v = self.deser(t, p, vars, lvars);
+                let b = self.deser(t, p, vars, lvars);
+                self.st.mk(E::Let(x, ty, v, b, nd))
+            }
+            9 => {
+                let lo = next(p) as u64;
+                let hi = next(p) as u64;
+                self.st.nat_lit(lo | hi << 32)
+            }
+            12 => {
+                let s = Name(next(p));
+                let i = next(p);
+                let x = self.deser(t, p, vars, lvars);
+                self.st.mk(E::Proj(s, i, x))
+            }
+            _ => unreachable!("instance cache: bad token"),
+        }
+    }
+    fn deser_level(&mut self, t: &[u32], p: &mut usize, lvars: &[u32]) -> Level {
+        let tag = t[*p];
+        *p += 1;
+        match tag {
+            0 => Level(0),
+            1 => {
+                let a = self.deser_level(t, p, lvars);
+                self.st.lv.succ(a)
+            }
+            2 | 3 => {
+                let a = self.deser_level(t, p, lvars);
+                let b = self.deser_level(t, p, lvars);
+                if tag == 2 { self.st.lv.max(a, b) } else { self.st.lv.imax(a, b) }
+            }
+            4 => {
+                let n = Name(t[*p]);
+                *p += 1;
+                self.st.lv.param(n)
+            }
+            _ => {
+                let u = lvars[t[*p] as usize];
+                *p += 1;
+                self.st.lv.mvar(u)
+            }
+        }
+    }
+}
+
+fn bi_code(bi: BI) -> u32 {
+    bi.code() as u32
+}

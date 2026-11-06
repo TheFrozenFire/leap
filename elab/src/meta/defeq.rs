@@ -87,6 +87,28 @@ pub type FunInfo = Rc<Vec<ParamInfo>>;
 pub struct DefEqState {
     pub transient: FxHashMap<(Expr, Expr), bool>,
     pub fun_info: FxHashMap<(Expr, u32), FunInfo>,
+    /// The information of constants, which does not depend on the declaration: by name, universe levels (as
+    /// level tokens) and number of arguments.
+    pub const_fun_info: FxHashMap<(Name, Vec<u32>, u32), (FunInfo, super::Found)>,
+}
+
+/// A level without metavariables as tokens, the same in every declaration.
+fn level_tokens(lv: &crate::level::LevelStore, l: Level, out: &mut Vec<u32>) {
+    use crate::level::LNode;
+    match lv.get(l) {
+        LNode::Zero => out.push(0),
+        LNode::Succ(a) => {
+            out.push(1);
+            level_tokens(lv, a, out);
+        }
+        LNode::Max(a, b) | LNode::IMax(a, b) => {
+            out.push(if matches!(lv.get(l), LNode::Max(..)) { 2 } else { 3 });
+            level_tokens(lv, a, out);
+            level_tokens(lv, b, out);
+        }
+        LNode::Param(n) => out.extend([4, n.0]),
+        LNode::MVar(i) => out.extend([5, i]),
+    }
 }
 
 enum Step {
@@ -189,9 +211,30 @@ impl Meta {
         if cacheable && let Some(fi) = self.dq.fun_info.get(&key) {
             return fi.clone();
         }
+        let ckey = match self.st.get(f) {
+            E::Const(c, us) if cacheable && !self.is_hidden(c) => {
+                let mut toks = Vec::new();
+                for &l in self.st.lv.list_get(us) {
+                    level_tokens(&self.st.lv, l, &mut toks);
+                }
+                Some((c, toks, nargs as u32))
+            }
+            _ => None,
+        };
+        if let Some(k) = &ckey
+            && let Some((fi, found)) = self.dq.const_fun_info.get(k)
+            && !self.hidden.is_some_and(|h| found.borrow().contains(h))
+        {
+            let fi = fi.clone();
+            self.dq.fun_info.insert(key, fi.clone());
+            return fi;
+        }
         let fi = Rc::new(self.compute_fun_info(f, nargs));
         if cacheable {
             self.dq.fun_info.insert(key, fi.clone());
+        }
+        if let Some(k) = ckey {
+            self.dq.const_fun_info.insert(k, (fi.clone(), self.found.clone()));
         }
         fi
     }
