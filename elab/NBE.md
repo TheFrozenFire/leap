@@ -8,7 +8,7 @@ A value is either a term without loose bound variables, taken as it is (a tagged
 
 Quotation turns a suspended term back into exactly the term it stands for (`instantiateRev`, or `instantiateBetaRevRange` where Lean's `inferType` would beta), so values taken from the elaborator's terms quote back for free and results agree with the reference's terms. Quotes are memoized per node.
 
-`whnf`, `inferType` and `isDefEq` follow the reference's decisions step by step: quick checks, proof irrelevance, `whnfCore` (matchers reduce through alternative markers instead of fresh locals with inferred types; recursors, quotients, projections, literals, smart unfolding), eta, projections, `Nat` literals and offsets, lazy delta reduction with the same heuristics, the comparison of applications in `FunInfo` order, structure eta, and the fallbacks. Metavariables are solved on values: the arguments are checked as a pattern on values, the solution is the quoted (unreduced, eta-short) value, checked with Lean's `checkAssignment`, and its type compared on values.
+`whnf`, `inferType` and `isDefEq` follow the reference's decisions step by step: quick checks, proof irrelevance, `whnfCore` (matchers reduce through alternative markers, made into Lean's locals only when a term or type mentions them; recursors, quotients, projections, literals, smart unfolding), eta, projections, `Nat` literals and offsets, lazy delta reduction with the same heuristics, the comparison of applications in `FunInfo` order, structure eta, and the fallbacks. Metavariables are solved on values: the arguments are checked as a pattern on values, the solution is the quoted (unreduced, eta-short) value, checked with Lean's `checkAssignment`, and its type compared on values.
 
 What the reference gets from hash-consing the value core recovers explicitly: equality of values (same term, same suspended term in the same environment, or after head beta the same head and pairwise-equal spines) memoized per pair; per node and environment cell, whether metavariables or free variables may occur; and before the expensive steps, values whose terms are cheap to make are quoted and instantiated, which gives the reference's cache keys and its instantiated terms to go on with.
 
@@ -40,3 +40,13 @@ Term-mode part of the [verification corpus](../bench/verif-elab.md) (508 declara
 CompStark's conversion is dominated by smart unfolding of structurally recursive definitions, where the reference recomputes which matchers are marked on every unfolding; the value core memoizes that per term. With the same memo, the reference takes 178 M for `isDefEq` and 33.1 M for `whnf` on CompStark (482 M in all), so on equal algorithms the value core is 1.16× the reference there, and 1.4× on the other logs.
 
 All answers agree with the reference's exactly except some `inferType` results (9 on Mathlib), which agree up to definitional equality. Of the queries whose assignments differ (581 on Mathlib, 131 on the verification logs), all but 3 on Mathlib and 12 on CompStark agree up to definitional equality; the rest are universe assignments the reference leaves open and solutions with metavariables made in a different order. `instantiateMVars` at the trait boundary is the term-level instantiation, which is quotation.
+
+## Result
+
+At equal decisions the value core loses to the term-based reference on every log: 1.4× on Mathlib and on two of the three verification projects, and 1.16× on CompStark once the reference has the same smart-unfolding memo. Traces of `isDefEq` show the same sequence of problems in both cores, so the difference is the cost per step:
+
+- Every inspection of a value builds its view: a term is taken apart into head and spine, a suspended term evaluated. The reference reads a hash-consed node.
+- Equality, "has metavariables" and cache keys, which hash-consing gives the reference in constant time, are recovered by memo tables, static flags and quoting, each a hash lookup or a traversal.
+- What evaluation saves, substitution when unfolding and beta-reducing, is small on these workloads: most unifications are shallow comparisons of instance types, and repeated reductions of closed terms hit the reference's caches by term.
+
+The other half of smalltt, decisions (bounded speculation instead of lazy delta reduction) and reuse, does not depend on the representation and is pursued on the term-based core.
