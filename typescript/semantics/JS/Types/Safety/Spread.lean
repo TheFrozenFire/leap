@@ -228,7 +228,7 @@ theorem safe_array_lit {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe
   · simp only [List.length_map, hbig, ↓reduceIte, run_bind, run_throw]; trivial
   have hl' : vs.length ≤ 2^32 - 1 := by omega
   rw [run_array_alloc _ hl']
-  have hcells := cells_dense hs₁ hlib hl' hvv
+  have hcells := cells_dense hs₁ hlib.toRealmOK hl' hvv
   let s₂ : State := { s₁ with objs := s₁.objs.push (denseArray s₁.intrinsics.arrayPrototype vs) }
   have hd' : ObjOK (W₁.withObj s₁.objs.size (.array (τ.subst σ))) s₂ (denseArray s₁.intrinsics.arrayPrototype vs)
       (.array (τ.subst σ)) :=

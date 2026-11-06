@@ -23,15 +23,16 @@ theorem stringMethod_name {m : String} {F : Ty} (h : stringMethod m = some F) :
   unfold stringMethod at h
   split at h <;> simp_all
 
-/-- The key of a method name is neither a canonical numeric key nor `length`. -/
+/-- The key of a method name, or of `constructor`, is neither a canonical numeric key nor
+`length`. -/
 theorem method_key {m : String}
     (h : m ∈ ["push", "slice", "indexOf", "includes", "substring", "charCodeAt", "lastIndexOf",
-      "startsWith", "endsWith"]) :
+      "startsWith", "endsWith", "constructor"]) :
     (∀ i, PropertyKey.ofString m ≠ .ofNat i) ∧ PropertyKey.ofString m ≠ .string lengthKey := by
   have hd : JSString.decimalValue (JSString.ofString m).units 0 = none ∧
       PropertyKey.ofString m ≠ .string lengthKey := by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-    rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+    rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
   refine ⟨fun i he => ?_, hd.2⟩
   have := JSString.decimalValue_ofNat i
   simp only [PropertyKey.ofString, PropertyKey.ofNat, PropertyKey.string.injEq] at he

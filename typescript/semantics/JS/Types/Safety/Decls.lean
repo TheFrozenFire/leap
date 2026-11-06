@@ -362,7 +362,7 @@ theorem safe_restBind {W : StoreTy} {s : State} {Ψ : Flow} {y : String} {vt : V
   dsimp only
   rw [bindPattern_ident]
   have hs := ht.store
-  have hcells := cells_dense hs ht.library hl fun v hv => (hvs v hv).2
+  have hcells := cells_dense hs ht.library.toRealmOK hl fun v hv => (hvs v hv).2
   have hd : ObjOK (W.withObj s.objs.size (.array (u.subst σ))) { s with objs := s.objs.push (Logic.denseArray s.intrinsics.arrayPrototype vs) }
       (Logic.denseArray s.intrinsics.arrayPrototype vs) (.array (u.subst σ)) :=
     ObjOK.dense_array hl fun v hv => ValueHasType.mono (StoreTy.withObj_ext hs.objs_none) _ (hvs v hv).1

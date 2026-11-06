@@ -131,7 +131,7 @@ theorem TupleTyped.mono {W W' : StoreTy} (hw : W ≼ W') : ∀ {vs : List Value}
   | _ :: _, _ :: _, h => ⟨ValueHasType.mono hw _ h.1, TupleTyped.mono hw h.2⟩
   | [], _ :: _, h | _ :: _, [], h => h.elim
 
-theorem LibraryOK.arrayPrototype_lt {W : StoreTy} {s : State} (hl : LibraryOK W s) :
+theorem RealmOK.arrayPrototype_lt {W : StoreTy} {s : State} (hl : RealmOK W s) :
     s.intrinsics.arrayPrototype < s.objs.size := by
   obtain ⟨o, ho, _⟩ := hl.arrayProto
   exact Logic.lt_of_obj? ho
@@ -148,7 +148,7 @@ theorem run_array_alloc {vs : List Value} (s : State) (hlen : vs.length ≤ 2^32
     show ¬ vs.length > 4294967295 by omega]
 
 /-- The cells of a state that gains a dense array of valid values. -/
-theorem cells_dense {W : StoreTy} {s : State} (hs : StoreOK W s) (hl : LibraryOK W s) {vs : List Value}
+theorem cells_dense {W : StoreTy} {s : State} (hs : StoreOK W s) (hl : RealmOK W s) {vs : List Value}
     (hlen : vs.length ≤ 2^32 - 1) (hv : ∀ v ∈ vs, v.Valid s) :
     Logic.CellsWF { s with objs := s.objs.push (denseArray s.intrinsics.arrayPrototype vs) } := by
   refine hs.cells.pushObj ⟨fun p hp => ?_, fun kp hkp => ?_, ?_⟩
@@ -192,7 +192,7 @@ theorem safe_tuple_lit {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe
   · simp only [List.length_map, hbig, ↓reduceIte, run_bind, run_throw]; trivial
   have hl' : vs.length ≤ 2^32 - 1 := by omega
   rw [run_array_alloc _ hl']
-  have hcells := cells_dense hs₁ hlib hl' hvv
+  have hcells := cells_dense hs₁ hlib.toRealmOK hl' hvv
   have htl : vs.length = (ts.map (·.subst σ)).length := htys.length
   let s₂ : State := { s₁ with objs := s₁.objs.push (denseArray s₁.intrinsics.arrayPrototype vs) }
   have hd' : ObjOK (W₁.withObj s₁.objs.size (.tuple (ts.map (·.subst σ)))) s₂
