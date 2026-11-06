@@ -184,8 +184,8 @@ theorem ArrayView.finds {l : Loc} {t : Ty} (hl : LibraryOK W s) (h : ArrayView W
     ∃ r, FindsProp s (.string x.toJSString) l r ∧
       (r = none ∨ ∃ v w e c, r = some (.data v w e c) ∧ ValueHasType W v t) := by
   obtain ⟨o, len, w, ho, hk, _, _, hp, hu, hr⟩ := h.obj
-  obtain ⟨ap, hap, happ, hapn⟩ := hl.2.2.2.2.2.2.2.1
-  obtain ⟨op, hop, hopp, hopn⟩ := hl.2.2.2.2.2.2.1
+  obtain ⟨ap, hap, happ, hapn⟩ := hl.arrayProto
+  obtain ⟨op, hop, hopp, hopn⟩ := hl.objectProto
   have hown : o.ownProperty? (.string x.toJSString) = o.props.lookup (.string x.toJSString) := by
     simp only [Obj.ownProperty?, hk]
     split
@@ -267,8 +267,8 @@ theorem array_read {σ : List (String × Ty)} {b : Value} {e : Ty} {ro : Bool} {
 theorem string_read {str : JSString} {x : Number} {call : CallFn} (hs : StoreOK W s) (hl : LibraryOK W s) :
     ∃ v, run (getMember call (.string str) (.number x)) s = (.ok v, s) ∧ v.Valid s ∧
       ValueHasType W v (Ty.join .string .undefined) := by
-  obtain ⟨sp, hsp, hspp, hspn⟩ := hl.2.2.2.2.2.2.2.2.1
-  obtain ⟨op, hop, hopp, hopn⟩ := hl.2.2.2.2.2.2.1
+  obtain ⟨sp, hsp, hspp, hspn⟩ := hl.stringProto
+  obtain ⟨op, hop, hopp, hopn⟩ := hl.objectProto
   have hfind : FindsProp s (.string x.toJSString) s.intrinsics.stringPrototype none :=
     .proto hsp (hspn x).1 (hspn x).2 hspp (.root hop (hopn x).1 (hopn x).2 hopp)
   have hjoin : ∀ v, (ValueHasType W v .string ∨ ValueHasType W v .undefined) →

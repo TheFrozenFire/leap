@@ -845,8 +845,8 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
       rcases hfk with rfl | rfl
       · have hck' : c.kind = .normal := by rw [hkind]; rfl
         let tb : ThisBinding := { value := some thisV, functionObject := some l, newTarget := .undefined }
-        have hav' := hl.2.2.2.2.2.2.2.2.2.2.1 s.intrinsics.arrayValues (by simp)
-        have htt := hl.2.2.2.2.2.2.2.2.2.2.1 s.intrinsics.throwTypeError (by simp)
+        have hav' := hl.exist s.intrinsics.arrayValues (by simp)
+        have htt := hl.exist s.intrinsics.throwTypeError (by simp)
         have hop := hl.objectPrototype_lt
         refine ⟨{ s with objs := s.objs.push (Logic.argumentsObj s.intrinsics args) },
           [("arguments", ⟨some (.object s.objs.size), false⟩)], some tb, ?_, Grows.push s _,

@@ -212,11 +212,11 @@ variable {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String 
 
 theorem LibraryOK.functionPrototype_lt (hl : LibraryOK W s) :
     s.intrinsics.functionPrototype < s.objs.size :=
-  hl.2.2.2.2.2.2.2.2.2.2.1 _ (by simp)
+  hl.exist _ (by simp)
 
 theorem LibraryOK.objectPrototype_lt (hl : LibraryOK W s) :
     s.intrinsics.objectPrototype < s.objs.size := by
-  obtain ⟨o, ho, _⟩ := hl.2.2.2.2.2.2.1
+  obtain ⟨o, ho, _⟩ := hl.objectProto
   exact Logic.lt_of_obj? ho
 
 /-- Creating a closure of a function of the fragment typed in the current context: a new object

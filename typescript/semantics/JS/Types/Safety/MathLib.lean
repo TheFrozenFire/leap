@@ -69,7 +69,7 @@ theorem findBuiltin_exactUnary {name : String}
 theorem builtinOK_exactUnary {name : String}
     (h : name ∈ ["abs", "floor", "ceil", "round", "trunc", "sign"]) :
     BuiltinOK ("Math." ++ name) numberFn := by
-  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs ho hk _ _ hargs _
+  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs _ ho hk _ _ hargs _
   simp only [numberFn, Ty.fn.injEq] at hF
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
   have := typed_fn_nil hσ
@@ -139,7 +139,7 @@ theorem findBuiltin_extremum (b : Bool) :
 /-- `Math.max` and `Math.min`. -/
 theorem builtinOK_extremum (b : Bool) :
     BuiltinOK (if b then "Math.max" else "Math.min") (.fn [] .unknown [] (some .number) .number) := by
-  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs ho hk _ _ hargs _
+  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs _ ho hk _ _ hargs _
   simp only [Ty.fn.injEq] at hF
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
   have := typed_fn_nil hσ

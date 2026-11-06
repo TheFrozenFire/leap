@@ -133,7 +133,7 @@ theorem TupleTyped.mono {W W' : StoreTy} (hw : W ≼ W') : ∀ {vs : List Value}
 
 theorem LibraryOK.arrayPrototype_lt {W : StoreTy} {s : State} (hl : LibraryOK W s) :
     s.intrinsics.arrayPrototype < s.objs.size := by
-  obtain ⟨o, ho, _⟩ := hl.2.2.2.2.2.2.2.1
+  obtain ⟨o, ho, _⟩ := hl.arrayProto
   exact Logic.lt_of_obj? ho
 
 theorem run_array_alloc {vs : List Value} (s : State) (hlen : vs.length ≤ 2^32 - 1) :

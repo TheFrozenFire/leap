@@ -121,7 +121,7 @@ theorem array_method_found {σ : List (String × Ty)} (hs : StoreOK W s) (hl : L
     ∃ f fo b, run (getMember call v (.string (JSString.ofString m))) s = (.ok (.object f), s) ∧
       s.obj? f = some fo ∧ fo.kind = .builtin b ∧ BuiltinOK b (F.subst σ) ∧
       ∀ d, W.objs f = some d → d.storage = false := by
-  obtain ⟨b, hma, hb⟩ := hl.2.2.2.2.1 (t.subst σ) ro m (F.subst σ)
+  obtain ⟨b, hma, hb⟩ := hl.arrayMethods (t.subst σ) ro m (F.subst σ)
     (by rw [← arrayMethod_subst, hm]; rfl)
   obtain ⟨ao, w, e, c, f, fo, hao, hown, hu, hf, hfk, hns⟩ := hma
   obtain ⟨l, o, t', len, wr, rfl, ho, hk, hr⟩ := hv.array_obj hs (by
@@ -141,7 +141,7 @@ theorem string_method_found (hs : StoreOK W s) (hl : LibraryOK W s) {str : JSStr
     ∃ f fo b, run (getMember call (.string str) (.string (JSString.ofString m))) s = (.ok (.object f), s) ∧
       s.obj? f = some fo ∧ fo.kind = .builtin b ∧ BuiltinOK b F ∧
       ∀ d, W.objs f = some d → d.storage = false := by
-  obtain ⟨b, hma, hb⟩ := hl.2.2.2.2.2.1 m F hm
+  obtain ⟨b, hma, hb⟩ := hl.stringMethods m F hm
   obtain ⟨so, w, e, c, f, fo, hso, hown, _, hf, hfk, hns⟩ := hma
   obtain ⟨hki, hkl⟩ := stringMethod_key hm
   have hfind : FindsProp s (PropertyKey.ofString m) s.intrinsics.stringPrototype
@@ -288,13 +288,13 @@ theorem builtin_call_out {W W₂ : StoreTy} {s s₂ : State} {f : Loc} {fo : Obj
     {env : EnvLoc} {sm : Summary} {k : Nat} (hb : BuiltinOK bn (.fn [] recv ps rest res))
     (hf : s.obj? f = some fo) (hk : fo.kind = .builtin bn) (hns : ∀ d, W.objs f = some d → d.storage = false)
     (hst : Step W s W₂ s₂ env sm []) (ht : ValueHasType W₂ thisV recv) (htv : thisV.Valid s₂)
-    (ha : ArgsHaveTypes W₂ vs ps rest) (hav : ∀ v ∈ vs, v.Valid s₂) :
+    (ha : ArgsHaveTypes W₂ vs ps rest) (hav : ∀ v ∈ vs, v.Valid s₂) (hr : RealmOK W₂ s₂) :
     CallOut W₂ s₂ res (run (callFunction k (.object f) thisV vs) s₂) := by
   have hf₂ : s₂.obj? f = some fo := by
     rcases hst.preserves.objs f fo hf with ⟨d, hd, hstor⟩ | h
     · rw [hns d hd] at hstor; cases hstor
     · exact h
-  obtain ⟨hout, hkeep⟩ := hb [] recv ps rest res [] rfl rfl W₂ s₂ k f fo thisV vs hst.ok hf₂ hk
+  obtain ⟨hout, hkeep⟩ := hb [] recv ps rest res [] rfl rfl W₂ s₂ k f fo thisV vs hst.ok hr hf₂ hk
     (by simpa using ht) htv (by simpa using ha) hav
   have := hout.callOut hkeep
   rw [Ty.subst_nil] at this
@@ -362,6 +362,7 @@ theorem safe_callMethod {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSaf
     simp only [List.zip_nil_left, Ty.subst_nil, List.map_id', Option.map_id'] at hargs hthis ⊢
     exact builtin_call_out hbo hf hfk hns hst₂ (ValueHasType.mono hst₂.ext _ hthis)
       (Value.Valid.mono hst₂.preserves.objs_size hbv) hargs hvv
+      (hl₁.step hst₂).toRealmOK
   | tuple ts ro =>
     have hm' : arrayMethod (Ty.ofMembers ts) true name = some (.fn tps recv ps rest res) := hm
     obtain ⟨f, fo, bn, hrun, hf, hfk, hbo, hns⟩ :=
@@ -374,6 +375,7 @@ theorem safe_callMethod {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSaf
     simp only [List.zip_nil_left, Ty.subst_nil, List.map_id', Option.map_id'] at hargs hthis ⊢
     exact builtin_call_out hbo hf hfk hns hst₂ (ValueHasType.mono hst₂.ext _ hthis)
       (Value.Valid.mono hst₂.preserves.objs_size hbv) hargs hvv
+      (hl₁.step hst₂).toRealmOK
   | string =>
     have hm' : stringMethod name = some (.fn tps recv ps rest res) := hm
     obtain ⟨str, rfl⟩ : ∃ str, b = .string str := by simpa [ValueHasType] using hbt
@@ -393,6 +395,7 @@ theorem safe_callMethod {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSaf
     rw [hps, hrest] at hargs
     rw [hrecv] at hthis
     exact builtin_call_out hbo hf hfk hns hst₂ (ValueHasType.mono hst₂.ext _ hthis) trivial hargs hvv
+      (hl₁.step hst₂).toRealmOK
   | lit l =>
     cases l with
     | str str0 =>
@@ -414,6 +417,7 @@ theorem safe_callMethod {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSaf
       rw [hps, hrest] at hargs
       rw [hrecv] at hthis
       exact builtin_call_out hbo hf hfk hns hst₂ (ValueHasType.mono hst₂.ext _ hthis) trivial hargs hvv
+        (hl₁.step hst₂).toRealmOK
     | _ => simp [methodTy] at hm
   | object fs =>
     have hrf := readField_method hm

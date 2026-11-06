@@ -183,9 +183,9 @@ theorem restTy_succ {v : Value} (h : ValueHasType W v (restTy σ src (i + 1))) :
 theorem SrcAt.getReturn (h : SrcAt W s it nf σ src n i) (hl : LibraryOK W s) (k : Nat) :
     run (getMethod (callFunction k) (.object it) (ofString "return")) s = (.ok .undefined, s) := by
   obtain ⟨_, hcells, hsrc⟩ := h
-  obtain ⟨io, hio, hiop, hior⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  obtain ⟨oo, hoo, hoop, _⟩ := hl.2.2.2.2.2.2.1
-  obtain ⟨oo', hoo', hres⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.1
+  obtain ⟨io, hio, hiop, hior⟩ := hl.iterProto
+  obtain ⟨oo, hoo, hoop, _⟩ := hl.objectProto
+  obtain ⟨oo', hoo', hres⟩ := hl.reserved
   rw [hoo] at hoo'
   cases hoo'
   have hret := hres "return" (by decide)
@@ -193,9 +193,9 @@ theorem SrcAt.getReturn (h : SrcAt W s it nf σ src n i) (hl : LibraryOK W s) (k
       ∃ po, s.obj? P = some po ∧ po.proto = some s.intrinsics.iteratorPrototype ∧
         Logic.Lacks po (.ofString "return") := by
     rcases hsrc with ⟨_, _, _, _, _, _, _, _, hit, _⟩ | ⟨_, _, _, _, hit, _⟩
-    · obtain ⟨ao, hao, haop, haor⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    · obtain ⟨ao, hao, haop, haor⟩ := hl.arrayIterProto
       exact ⟨_, _, _, hit, ao, hao, haop, haor⟩
-    · obtain ⟨so, hso, hsop, hsor⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    · obtain ⟨so, hso, hsop, hsor⟩ := hl.stringIterProto
       exact ⟨_, _, _, hit, so, hso, hsop, hsor⟩
   obtain ⟨P, b, g, hit, po, hpo, hpop, hpor⟩ := hP
   have hf : Logic.findPropertyP s it (PropertyKey.ofString "return") = some none := by
@@ -281,7 +281,7 @@ structure Base (W₀ : StoreTy) (s₀ : State) (env : EnvLoc) (sm : Summary) (in
 theorem Base.lib (h : Base W₀ s₀ env sm inits it W s) : LibraryOK W s := h.library.step h.step
 
 theorem Base.objProto (h : Base W₀ s₀ env sm inits it W s) : s.intrinsics.objectPrototype ≠ it := by
-  obtain ⟨oo, hoo, _⟩ := h.library.2.2.2.2.2.2.1
+  obtain ⟨oo, hoo, _⟩ := h.library.objectProto
   have h1 := Logic.lt_of_obj? hoo
   have h2 := h.fresh
   have h3 := h.step.preserves.intrinsics
@@ -387,7 +387,7 @@ theorem SrcAt.start (hs : StoreOK W s) (hl : LibraryOK W s) {v : Value} {σ : Li
     ∃ nf o, run (getIterator (callFunction (k + 1)) v) s =
         (.ok ⟨s.objs.size, .object nf⟩, { s with objs := s.objs.push o }) ∧ (∀ c, o.kind ≠ .closure c) ∧
       Logic.ObjWF s s.objs.size o ∧ SrcAt W { s with objs := s.objs.push o } s.objs.size nf σ src n 0 := by
-  obtain ⟨oo, hoo, _⟩ := hl.2.2.2.2.2.2.1
+  obtain ⟨oo, hoo, _⟩ := hl.objectProto
   have hop := Logic.lt_of_obj? hoo
   have arr : ∀ {l : Loc} {u : Ty}, ArrayView W s l u →
       ∃ nf o, run (getIterator (callFunction (k + 1)) (.object l)) s =
@@ -474,7 +474,7 @@ theorem run_getIterator_zero (hs : StoreOK W s) (hl : LibraryOK W s) {v : Value}
       run (getIterator (callFunction 0) (.object l)) s = (.error .outOfFuel, s) := by
     intro l u hv
     obtain ⟨o, len, w, ho, hk, hlen, _, hp, hu, _⟩ := hv.obj
-    obtain ⟨ap, wv, ev, cv, vf, vfo, hap, hvp, hvu, hvfo, hvk, _⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.1
+    obtain ⟨ap, wv, ev, cv, vf, vfo, hap, hvp, hvu, hvfo, hvk, _⟩ := hl.arrayValues
     have hapl : s.intrinsics.arrayPrototype < l := (hs.cells.objs l o ho).proto _ hp
     have hown : o.ownProperty? (.ofWellKnown .iterator) = none := hv.symbol_none ho _
     have hfind : Logic.getPropP s l (.ofWellKnown .iterator) = some (.object vf) := by
@@ -485,7 +485,7 @@ theorem run_getIterator_zero (hs : StoreOK W s) (hl : LibraryOK W s) {v : Value}
       Logic.run_isCallable_builtin hvfo hvk, callFunction, run_throw]
   have str : ∀ x : JSString, run (getIterator (callFunction 0) (.string x)) s = (.error .outOfFuel, s) := by
     intro x
-    obtain ⟨sp, wv, ev, cv, vf, vfo, hsp, hvp, hvu, hvfo, hvk, _⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    obtain ⟨sp, wv, ev, cv, vf, vfo, hsp, hvp, hvu, hvfo, hvk, _⟩ := hl.stringIter
     have hfind : FindsProp s (.ofWellKnown .iterator) s.intrinsics.stringPrototype
         (some (.data (.object vf) wv ev cv)) := .own hsp hvp
     have hprim : primitiveOwnProperty? (.string x) (.ofWellKnown .iterator) = none := by

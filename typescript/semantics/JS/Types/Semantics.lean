@@ -286,17 +286,6 @@ def KeepsClosures (s : State) : Except Abort Value × State → Prop :=
   fun (_, s') => ∀ l o c, s'.obj? l = some o → o.kind = .closure c →
     ∃ o', s.obj? l = some o' ∧ o'.kind = .closure c
 
-/-- The built-in function of the given name behaves as `F` says when called through the
-interpreter, wherever an object holds it, for every valid argument and receiver of the parameter
-types, and creates no closures. -/
-def BuiltinOK (name : String) (F : Ty) : Prop :=
-  ∀ tps recv ps rest res σ, F = .fn tps recv ps rest res → σ.map (·.1) = tps →
-  ∀ W s k l o thisV args, StoreOK W s → s.obj? l = some o → o.kind = .builtin name →
-    ValueHasType W thisV (recv.subst σ) → thisV.Valid s →
-    ArgsHaveTypes W args (ps.map (·.subst σ)) (rest.map (·.subst σ)) → (∀ a ∈ args, a.Valid s) →
-    CallOutcome W s (res.subst σ) ((callFunction k (.object l) thisV args).run s) ∧
-      KeepsClosures s ((callFunction k (.object l) thisV args).run s)
-
 /-- The library objects of a realm: prototypes whose built-in methods typed code calls, and the
 functions typed code reaches through the global bindings. -/
 def libraryObjects (s : State) : List Loc :=
@@ -320,46 +309,68 @@ def NoNumericKeys (o : Obj) : Prop :=
   ∀ n : Number, o.ownProperty? (.string n.toJSString) = none ∧
     o.unmodelled.contains (.string n.toJSString) = false
 
-/-- The realm and the library objects behave as the library types say: the global environment
-is typed with the globals typed code may name, which are initialized; the built-in functions
-typed code can reach satisfy their contracts, the array and string methods the library admits
-for every element type; the prototypes of arrays and strings end in `Object.prototype`, have no
-numeric keys, and are not storage typed code may write; the prototypes of functions and of the
-errors the interpreter throws, and the functions `arguments` objects hold, exist;
-`Object.prototype` has no property, modelled or not, outside the reserved names; and arrays and
-strings iterate with the built-in array and string iterators, whose prototypes have no `return`
-method. -/
-def LibraryOK (W : StoreTy) (s : State) : Prop :=
-  W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty)) ∧ W.shared s.globalEnv = [] ∧
-  (∀ x vt, globals.lookup x = some vt → ∃ b, BindingAt s s.globalEnv x s.globalEnv b ∧
-    b.value.isSome = true) ∧
-  (∀ l name F, W.objs l = some (.builtin name F) → BuiltinOK name F) ∧
-  (∀ t ro m F, arrayMethod t ro m = some F →
-    ∃ b, MethodAt W s s.intrinsics.arrayPrototype m b ∧ BuiltinOK b F) ∧
-  (∀ m F, stringMethod m = some F →
-    ∃ b, MethodAt W s s.intrinsics.stringPrototype m b ∧ BuiltinOK b F) ∧
-  (∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ o.proto = none ∧ NoNumericKeys o) ∧
-  (∃ o, s.obj? s.intrinsics.arrayPrototype = some o ∧
-    o.proto = some s.intrinsics.objectPrototype ∧ NoNumericKeys o) ∧
-  (∃ o, s.obj? s.intrinsics.stringPrototype = some o ∧
-    o.proto = some s.intrinsics.objectPrototype ∧ NoNumericKeys o) ∧
-  (∀ l ∈ libraryObjects s, ∀ d, W.objs l = some d → d.storage = false) ∧
-  (∀ l ∈ [s.intrinsics.functionPrototype, s.intrinsics.typeErrorPrototype,
+/-- The realm as the library types assume it: the global environment is typed with the globals
+typed code may name, which are initialized; the prototypes of objects, arrays and strings end in
+`Object.prototype`, have no numeric keys, and are not storage typed code may write; the
+prototypes of functions and of the errors the interpreter throws, and the functions `arguments`
+objects hold, exist; `Object.prototype` has no property, modelled or not, outside the reserved
+names; arrays and strings iterate with the built-in array and string iterators, whose prototypes
+have no `return` method; and `Array.prototype.constructor` is the built-in `Array`, whose
+`@@species` getter is built in, neither of them storage. -/
+structure RealmOK (W : StoreTy) (s : State) : Prop where
+  globalTy : W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty))
+  globalShared : W.shared s.globalEnv = []
+  globalInit : ∀ x vt, globals.lookup x = some vt → ∃ b, BindingAt s s.globalEnv x s.globalEnv b ∧
+    b.value.isSome = true
+  objectProto : ∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ o.proto = none ∧ NoNumericKeys o
+  arrayProto : ∃ o, s.obj? s.intrinsics.arrayPrototype = some o ∧
+    o.proto = some s.intrinsics.objectPrototype ∧ NoNumericKeys o
+  stringProto : ∃ o, s.obj? s.intrinsics.stringPrototype = some o ∧
+    o.proto = some s.intrinsics.objectPrototype ∧ NoNumericKeys o
+  storage : ∀ l ∈ libraryObjects s, ∀ d, W.objs l = some d → d.storage = false
+  exist : ∀ l ∈ [s.intrinsics.functionPrototype, s.intrinsics.typeErrorPrototype,
     s.intrinsics.rangeErrorPrototype, s.intrinsics.referenceErrorPrototype,
     s.intrinsics.syntaxErrorPrototype, s.intrinsics.arrayValues, s.intrinsics.throwTypeError],
-    l < s.objs.size) ∧
-  (∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ ∀ n, n ∉ reservedNames →
-    o.ownProperty? (.ofString n) = none ∧ o.unmodelled.contains (.ofString n) = false) ∧
-  (MethodAtKey W s s.intrinsics.arrayPrototype (.ofWellKnown .iterator) "Array.prototype.values" ∧
-    MethodAt W s s.intrinsics.arrayIteratorPrototype "next" "%ArrayIteratorPrototype%.next" ∧
-    (∃ o, s.obj? s.intrinsics.arrayIteratorPrototype = some o ∧
-      o.proto = some s.intrinsics.iteratorPrototype ∧ Logic.Lacks o (.ofString "return")) ∧
-    (∃ o, s.obj? s.intrinsics.iteratorPrototype = some o ∧
-      o.proto = some s.intrinsics.objectPrototype ∧ Logic.Lacks o (.ofString "return")) ∧
-    MethodAtKey W s s.intrinsics.stringPrototype (.ofWellKnown .iterator) "String.prototype[@@iterator]" ∧
-    MethodAt W s s.intrinsics.stringIteratorPrototype "next" "%StringIteratorPrototype%.next" ∧
-    (∃ o, s.obj? s.intrinsics.stringIteratorPrototype = some o ∧
-      o.proto = some s.intrinsics.iteratorPrototype ∧ Logic.Lacks o (.ofString "return")))
+    l < s.objs.size
+  reserved : ∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ ∀ n, n ∉ reservedNames →
+    o.ownProperty? (.ofString n) = none ∧ o.unmodelled.contains (.ofString n) = false
+  arrayValues : MethodAtKey W s s.intrinsics.arrayPrototype (.ofWellKnown .iterator) "Array.prototype.values"
+  arrayNext : MethodAt W s s.intrinsics.arrayIteratorPrototype "next" "%ArrayIteratorPrototype%.next"
+  arrayIterProto : ∃ o, s.obj? s.intrinsics.arrayIteratorPrototype = some o ∧
+    o.proto = some s.intrinsics.iteratorPrototype ∧ Logic.Lacks o (.ofString "return")
+  iterProto : ∃ o, s.obj? s.intrinsics.iteratorPrototype = some o ∧
+    o.proto = some s.intrinsics.objectPrototype ∧ Logic.Lacks o (.ofString "return")
+  stringIter : MethodAtKey W s s.intrinsics.stringPrototype (.ofWellKnown .iterator) "String.prototype[@@iterator]"
+  stringNext : MethodAt W s s.intrinsics.stringIteratorPrototype "next" "%StringIteratorPrototype%.next"
+  stringIterProto : ∃ o, s.obj? s.intrinsics.stringIteratorPrototype = some o ∧
+    o.proto = some s.intrinsics.iteratorPrototype ∧ Logic.Lacks o (.ofString "return")
+  arrayCtor : ∃ ao f w e c fo g ge gc go, s.obj? s.intrinsics.arrayPrototype = some ao ∧
+    ao.ownProperty? (.ofString "constructor") = some (.data (.object f) w e c) ∧
+    s.obj? f = some fo ∧ fo.kind = .builtin "Array" ∧ (∀ d, W.objs f = some d → d.storage = false) ∧
+    fo.ownProperty? (.ofWellKnown .species) = some (.accessor (.object g) .undefined ge gc) ∧
+    s.obj? g = some go ∧ go.kind = .builtin "get Array[@@species]" ∧
+    ∀ d, W.objs g = some d → d.storage = false
+
+/-- The built-in function of the given name behaves as `F` says when called through the
+interpreter in a typed realm, wherever an object holds it, for every valid argument and receiver
+of the parameter types, and creates no closures. -/
+def BuiltinOK (name : String) (F : Ty) : Prop :=
+  ∀ tps recv ps rest res σ, F = .fn tps recv ps rest res → σ.map (·.1) = tps →
+  ∀ W s k l o thisV args, StoreOK W s → RealmOK W s → s.obj? l = some o → o.kind = .builtin name →
+    ValueHasType W thisV (recv.subst σ) → thisV.Valid s →
+    ArgsHaveTypes W args (ps.map (·.subst σ)) (rest.map (·.subst σ)) → (∀ a ∈ args, a.Valid s) →
+    CallOutcome W s (res.subst σ) ((callFunction k (.object l) thisV args).run s) ∧
+      KeepsClosures s ((callFunction k (.object l) thisV args).run s)
+
+/-- The library as its types say: a typed realm whose built-in functions typed code can reach
+satisfy their contracts, the array and string methods the library admits for every element
+type. -/
+structure LibraryOK (W : StoreTy) (s : State) : Prop extends RealmOK W s where
+  builtins : ∀ l name F, W.objs l = some (.builtin name F) → BuiltinOK name F
+  arrayMethods : ∀ t ro m F, arrayMethod t ro m = some F →
+    ∃ b, MethodAt W s s.intrinsics.arrayPrototype m b ∧ BuiltinOK b F
+  stringMethods : ∀ m F, stringMethod m = some F →
+    ∃ b, MethodAt W s s.intrinsics.stringPrototype m b ∧ BuiltinOK b F
 
 /-- A function object behaves as its type says when called through the interpreter, for every
 valid argument and receiver of the parameter types and closed type arguments, in every later

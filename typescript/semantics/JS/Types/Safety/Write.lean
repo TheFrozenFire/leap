@@ -101,7 +101,7 @@ include hd hsd in
 /-- `Object.prototype` is no storage object. -/
 theorem objectPrototype_ne (hl : LibraryOK W s) : s.intrinsics.objectPrototype ≠ l := by
   rintro rfl
-  have := hl.2.2.2.2.2.2.2.2.2.1 _ (by simp [libraryObjects]) d hd
+  have := hl.storage _ (by simp [libraryObjects]) d hd
   rw [hsd] at this
   cases this
 
@@ -109,7 +109,7 @@ theorem objectPrototype_ne (hl : LibraryOK W s) : s.intrinsics.objectPrototype �
 theorem setObj_prototypeLacks (hl : LibraryOK W s) (hne : s.intrinsics.objectPrototype ≠ l)
     {name : PropertyKey} (h : PrototypeLacks s name (some s.intrinsics.objectPrototype)) :
     PrototypeLacks ({ s with objs := s.objs.set! l o' } : State) name (some s.intrinsics.objectPrototype) := by
-  obtain ⟨op, hop, hopp, _⟩ := hl.2.2.2.2.2.2.1
+  obtain ⟨op, hop, hopp, _⟩ := hl.objectProto
   cases h with
   | step ho' hown hu _ =>
     rw [hop] at ho'

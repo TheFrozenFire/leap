@@ -210,7 +210,7 @@ theorem parts_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → NamedSa
             litObj st.intrinsics.objectPrototype (dl ++ [(n, s, v)]) := by
           simp [litObj]
         rw [hobj]
-        obtain ⟨op, hop, _⟩ := ht₀.library.2.2.2.2.2.2.1
+        obtain ⟨op, hop, _⟩ := ht₀.library.objectProto
         have hopl : st.intrinsics.objectPrototype < st.objs.size := obj?_lt hop
         have hne' : s₂.intrinsics.objectPrototype ≠ l := by
           rw [hstW.preserves.intrinsics]; intro h; rw [h] at hopl; lomega
@@ -329,8 +329,8 @@ theorem safe_object_lit {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → N
       obtain ⟨hopt, hres⟩ := this
       simp only [Option.map_none]
       refine ⟨hopt, by simp [litObj], ?_⟩
-      obtain ⟨o, hop, hown⟩ := hlib'.2.2.2.2.2.2.2.2.2.2.2.1
-      obtain ⟨o₁, hop₁, hopp, _⟩ := hlib'.2.2.2.2.2.2.1
+      obtain ⟨o, hop, hown⟩ := hlib'.reserved
+      obtain ⟨o₁, hop₁, hopp, _⟩ := hlib'.objectProto
       rw [hop] at hop₁
       cases hop₁
       have hnr : n ∉ reservedNames := by simpa using hres

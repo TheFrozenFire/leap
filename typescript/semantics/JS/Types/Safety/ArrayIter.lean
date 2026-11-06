@@ -42,7 +42,7 @@ theorem LibraryOK.next (hl : LibraryOK W s) :
       ao.ownProperty? (.ofString "next") = some (.data (.object nf) w e c) ∧
       s.obj? nf = some fo ∧ fo.kind = .builtin "%ArrayIteratorPrototype%.next" :=
   by
-    obtain ⟨ao, w, e, c, nf, fo, hao, hp, _, hfo, hk, _⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    obtain ⟨ao, w, e, c, nf, fo, hao, hp, _, hfo, hk, _⟩ := hl.arrayNext
     exact ⟨ao, nf, w, e, c, fo, hao, hp, hfo, hk⟩
 
 /-- GetIterator of a value of an array type: a new array iterator at its start. -/
@@ -55,7 +55,7 @@ theorem run_getIterator_array (hs : StoreOK W s) (hl : LibraryOK W s) {l : Loc} 
         ao.ownProperty? (.ofString "next") = some (.data (.object nf) w e c) ∧
         s.obj? nf = some fo ∧ fo.kind = .builtin "%ArrayIteratorPrototype%.next" := by
   obtain ⟨o, len, w, ho, hk, hlen, _, hp, hu, _⟩ := hv.obj
-  obtain ⟨ap, wv, ev, cv, vf, vfo, hap, hvp, hvu, hvfo, hvk, _⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.1
+  obtain ⟨ap, wv, ev, cv, vf, vfo, hap, hvp, hvu, hvfo, hvk, _⟩ := hl.arrayValues
   obtain ⟨ao, nf, wn, en, cn, fo, hao, hnp, hfo, hfk⟩ := hl.next
   have hapl : s.intrinsics.arrayPrototype < l := (hs.cells.objs l o ho).proto _ hp
   have hown : o.ownProperty? (.ofWellKnown .iterator) = none := hv.symbol_none ho _
@@ -177,10 +177,10 @@ theorem run_iterStep_array {it l nf : Loc} {t : Ty} {i len : Nat} {w : Bool} {o 
 theorem run_iteratorClose_array (hcells : Logic.CellsWF s) (hl : LibraryOK W s) {it : Loc} {g : GeneratorState}
     (hit : s.obj? it = some { kind := .generator .arrayIterator g, proto := some s.intrinsics.arrayIteratorPrototype })
     (nm : Value) (k : Nat) : run (iteratorClose (callFunction k) ⟨it, nm⟩) s = (.ok ⟨⟩, s) := by
-  obtain ⟨ao, hao, haop, haor⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  obtain ⟨io, hio, hiop, hior⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  obtain ⟨oo, hoo, hoop, _⟩ := hl.2.2.2.2.2.2.1
-  obtain ⟨oo', hoo', hres⟩ := hl.2.2.2.2.2.2.2.2.2.2.2.1
+  obtain ⟨ao, hao, haop, haor⟩ := hl.arrayIterProto
+  obtain ⟨io, hio, hiop, hior⟩ := hl.iterProto
+  obtain ⟨oo, hoo, hoop, _⟩ := hl.objectProto
+  obtain ⟨oo', hoo', hres⟩ := hl.reserved
   rw [hoo] at hoo'
   cases hoo'
   have hret := hres "return" (by decide)
