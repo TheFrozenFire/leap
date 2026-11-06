@@ -1821,12 +1821,12 @@ impl<'a> Engine<'a> {
         ))
     }
 
-    /// The list of characters of a string literal, built from the tail; each
-    /// prefix is passed to `visit` as it is built.
+    /// The list of characters of a string literal, built from the tail; with
+    /// `check`, each prefix is type-checked as it is built.
     fn string_list(
         &mut self,
         s: V,
-        mut visit: impl FnMut(&mut Self, V) -> Result<()>,
+        check: bool,
     ) -> Result<V> {
         let Val::Str(e) = self.view().val(s) else {
             unreachable!("string_list of a non-string")
@@ -1840,21 +1840,25 @@ impl<'a> Engine<'a> {
         let cons = self.named(cons, &[0]);
         let of_nat = self.named(of_nat, &[]);
         let mut list = self.apply(nil, char_ty)?;
-        visit(self, list)?;
+        if check {
+            self.checked_type(list)?;
+        }
         let cons = self.apply(cons, char_ty)?;
         for c in text.chars().rev() {
             let code = self.nat(BigUint::from(c as u32));
             let ch = self.apply(of_nat, code)?;
             let partial = self.apply(cons, ch)?;
             list = self.apply(partial, list)?;
-            visit(self, list)?;
+            if check {
+                self.checked_type(list)?;
+            }
         }
         Ok(list)
     }
 
     /// A string literal's constructor form `String.ofList [c₁, …]`.
     fn string_constructor(&mut self, s: V) -> Result<V> {
-        let list = self.string_list(s, |_, _| Ok(()))?;
+        let list = self.string_list(s, false)?;
         let (.., of_list) = self.string_parts()?;
         let of_list = self.named(of_list, &[]);
         self.apply(of_list, list)
@@ -1875,7 +1879,7 @@ impl<'a> Engine<'a> {
             return Ok(string);
         }
         // Check from the tail outward, so each step finds its tail's type cached.
-        let list = self.string_list(s, |en, l| en.checked_type(l).map(|_| ()))?;
+        let list = self.string_list(s, true)?;
         let (.., of_list) = self.string_parts()?;
         let of_list = self.named(of_list, &[]);
         let constructor = self.apply(of_list, list)?;
