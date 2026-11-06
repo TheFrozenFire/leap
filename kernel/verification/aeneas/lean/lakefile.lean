@@ -1,7 +1,7 @@
 import Lake
 open Lake DSL
 
-require aeneas from git "https://github.com/zksecurity/aeneas-pp" @ "96df62c69908a858dea189cd05dfe8b3d83caaf3" / "backends/lean"
+require aeneas from git "https://github.com/zksecurity/aeneas-pp" @ "474a5269c242686d7f46517753182291bd38dfc6" / "backends/lean"
 
 package «kernel» {}
 
