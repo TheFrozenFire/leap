@@ -6,16 +6,12 @@ namespace JS.Builtins.Math
 def exactUnary (name : String) (call : CallFn) (_this : Value) (args : List Value) : M Value := do
   let x ← toNumber call (arg args 0)
   let result := match name with
-    | "abs" => if x.isNegative then x.neg else x
+    | "abs" => x.abs
     | "floor" => x.floor
-    | "ceil" => x.neg.floor.neg
+    | "ceil" => x.ceil
     | "trunc" => x.trunc
-    | "sign" => if x.isNaN || x.isZero then x else if x.isNegative then .ofInt (-1) else .ofNat 1
-    | _ =>
-      if !x.isFinite || x.isZero then x else
-      let low := x.floor
-      let rounded := if JS.Number.lessThan (x.sub low) (.ofRat (1/2)) == some true then low else low.add (.ofNat 1)
-      if rounded.isZero && x.isNegative then .negZero else rounded
+    | "sign" => x.sign
+    | _ => x.round
   return .number result
 
 /-- Math.max/min (§21.3.2.25–26) convert all arguments before testing for NaN. -/
@@ -38,28 +34,9 @@ def pow (call : CallFn) (_this : Value) (args : List Value) : M Value := do
   | some n => return .number n
   | none => unsupported "implementation-approximated Math.pow"
 
-/-- Correctly rounded square root (§21.3.2.33), locating adjacent binary64 values and comparing the exact midpoint squared. -/
+/-- Math.sqrt (§21.3.2.33). -/
 def sqrt (call : CallFn) (_this : Value) (args : List Value) : M Value := do
-  let x ← toNumber call (arg args 0)
-  if x.isNaN || x.isZero then return .number x
-  if x.isNegative then return .number .nan
-  if !x.isFinite then return .number x
-  let some q := x.toRat? | unsupported "finite Number has no rational value"
-  let mut lo := 0
-  let mut hi := 0x7fefffffffffffff
-  for _ in [0:64] do
-    if hi - lo ≤ 1 then break
-    let mid := (lo + hi) / 2
-    let candidate : JS.Number := ⟨UInt64.ofNat mid⟩
-    let some r := candidate.toRat? | unsupported "finite Number has no rational value"
-    if r*r ≤ q then lo := mid else hi := mid
-  let lower : JS.Number := ⟨UInt64.ofNat lo⟩
-  let upper : JS.Number := ⟨UInt64.ofNat hi⟩
-  let some a := lower.toRat? | unsupported "finite Number has no rational value"
-  let some b := upper.toRat? | unsupported "finite Number has no rational value"
-  let midpoint := (a+b)/2
-  return .number (if q < midpoint*midpoint then lower
-    else if q > midpoint*midpoint then upper else if lo % 2 = 0 then lower else upper)
+  pure (.number (JS.Number.sqrt (← toNumber call (arg args 0))))
 
 /-- Exact exceptional cases of the transcendental functions (§21.3.2). Every remaining result is implementation-approximated. -/
 def transcendental (name : String) (call : CallFn) (_this : Value) (args : List Value) : M Value := do
@@ -132,6 +109,7 @@ def builtins : List Builtin :=
 /-- Math (§21.3). The constants are the correctly rounded binary64 values, with bit patterns obtained from Node. -/
 def install (global : EnvLoc) : M Unit := do
   let obj ← allocOrdinary
+  modifyObj obj fun o => { o with toStringTag := some (JSString.ofString "Math") }
   Global.bindGlobal global "Math" (.object obj)
   for (name, bits) in [("PI",0x400921fb54442d18), ("E",0x4005bf0a8b145769), ("LN2",0x3fe62e42fefa39ef),
       ("LN10",0x40026bb1bbb55516), ("LOG2E",0x3ff71547652b82fe), ("LOG10E",0x3fdbcb7b1526e50e),

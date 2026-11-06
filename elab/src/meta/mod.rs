@@ -5,6 +5,7 @@ pub mod defeq;
 pub mod discr;
 pub mod infer;
 pub mod inst;
+pub mod kabstract;
 pub mod levels;
 pub mod synth;
 pub mod whnf;
@@ -15,6 +16,7 @@ use crate::info::Info;
 use crate::level::{LNode, Level};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 pub enum Transparency {
@@ -107,7 +109,9 @@ enum Undo {
 /// (instance search jumps between such states).
 #[derive(Clone, Debug, Default)]
 pub struct Snap {
-    entries: Vec<SnapEntry>,
+    /// Entries after those of `parent`.
+    entries: Rc<Vec<SnapEntry>>,
+    parent: Option<Rc<Snap>>,
     postponed: Vec<Postponed>,
 }
 
@@ -160,7 +164,15 @@ pub struct Meta {
     pub hidden: Option<Name>,
     pub caches: inst::Caches,
     pub synth: synth::State,
+    /// Namespaces whose scoped instances are active.
+    pub active_ns: Vec<Name>,
+    /// `attribute [local instance]` constants, and erased instances.
+    pub local_insts: Vec<Name>,
+    pub erased_insts: Vec<Name>,
     pub fresh: u64,
+    /// The trail length right after the last `goto`, and its snapshot.
+    snap_mark: Option<(usize, Rc<Snap>)>,
+    pub trace_tc: bool,
 }
 
 impl Meta {
@@ -198,7 +210,12 @@ impl Meta {
             hidden: None,
             caches: inst::Caches::default(),
             synth: synth::State::default(),
+            active_ns: Vec::new(),
+            local_insts: Vec::new(),
+            erased_insts: Vec::new(),
             fresh: 0,
+            snap_mark: None,
+            trace_tc: std::env::var_os("LEAP_TRACE_TC").is_some(),
         };
         m.st.lv.checkpoint();
         m.st.ex.set_checkpoint();
@@ -216,6 +233,7 @@ impl Meta {
         self.lmvars.clear();
         self.lassign.clear();
         self.trail.clear();
+        self.snap_mark = None;
         self.postponed.clear();
         self.depth = 0;
         self.allow_level_assign = false;
@@ -226,6 +244,12 @@ impl Meta {
         self.synth = synth::State::default();
         self.st.ex.rewind();
         self.st.lv.rewind();
+    }
+
+    pub fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]) {
+        self.active_ns = active.to_vec();
+        self.local_insts = local.to_vec();
+        self.erased_insts = erased.to_vec();
     }
 
     // Constants.
@@ -412,6 +436,11 @@ impl Meta {
         Saved { trail: self.trail.len(), postponed: self.postponed.clone() }
     }
     pub fn restore(&mut self, s: Saved) {
+        if let Some((mark, _)) = &self.snap_mark
+            && *mark > s.trail
+        {
+            self.snap_mark = None;
+        }
         while self.trail.len() > s.trail {
             match self.trail.pop().unwrap() {
                 Undo::Assign(m) => self.massign[m as usize] = None,
@@ -426,10 +455,9 @@ impl Meta {
         }
         self.postponed = s.postponed;
     }
-    /// The assignments made since `base`.
-    pub fn snapshot(&self, base: &Saved) -> Snap {
-        let mut entries = Vec::with_capacity(self.trail.len() - base.trail);
-        for u in &self.trail[base.trail..] {
+    fn snap_entries(&self, from: usize) -> Vec<SnapEntry> {
+        let mut entries = Vec::with_capacity(self.trail.len() - from);
+        for u in &self.trail[from..] {
             entries.push(match *u {
                 Undo::Assign(m) => SnapEntry::Assign(m, self.massign[m as usize].unwrap()),
                 Undo::LAssign(m) => SnapEntry::LAssign(m, self.lassign[m as usize].unwrap()),
@@ -439,34 +467,57 @@ impl Meta {
                 Undo::LReassign(m, _) => SnapEntry::LReassign(m, self.lassign[m as usize].unwrap()),
             });
         }
-        Snap { entries, postponed: self.postponed.clone() }
+        entries
+    }
+    /// The assignments made since `base`: a delta on the snapshot last
+    /// returned to, when the state still extends it.
+    pub fn snapshot(&self, base: &Saved) -> Snap {
+        if let Some((mark, parent)) = &self.snap_mark
+            && *mark >= base.trail
+            && *mark <= self.trail.len()
+        {
+            return Snap { entries: Rc::new(self.snap_entries(*mark)), parent: Some(parent.clone()), postponed: self.postponed.clone() };
+        }
+        Snap { entries: Rc::new(self.snap_entries(base.trail)), parent: None, postponed: self.postponed.clone() }
     }
     /// Return to the state `base` extended by `snap`.
     pub fn goto(&mut self, base: &Saved, snap: &Snap) {
         self.restore(base.clone());
-        for e in &snap.entries {
-            match e {
-                SnapEntry::Assign(m, v) => {
-                    if self.massign[*m as usize].is_none() {
-                        self.assign(*m, *v)
-                    }
-                }
-                SnapEntry::LAssign(m, l) => {
-                    if self.lassign[*m as usize].is_none() {
-                        self.lassign_set(*m, *l)
-                    }
-                }
-                SnapEntry::Delayed(m, d) => self.assign_delayed(*m, d.fvars.clone(), d.pending),
-                SnapEntry::Kind(m, k) => self.set_kind(*m, *k),
-                SnapEntry::Reassign(m, v) => self.reassign_pub(*m, *v),
-                SnapEntry::LReassign(m, l) => {
-                    let old = self.lassign[*m as usize].unwrap();
-                    self.lassign[*m as usize] = Some(*l);
-                    self.trail.push(Undo::LReassign(*m, old));
-                }
+        let mut chain: Vec<Rc<Vec<SnapEntry>>> = vec![snap.entries.clone()];
+        let mut p = snap.parent.clone();
+        while let Some(s) = p {
+            chain.push(s.entries.clone());
+            p = s.parent.clone();
+        }
+        for entries in chain.iter().rev() {
+            for e in entries.iter() {
+                self.replay(e);
             }
         }
         self.postponed = snap.postponed.clone();
+        self.snap_mark = Some((self.trail.len(), Rc::new(snap.clone())));
+    }
+    fn replay(&mut self, e: &SnapEntry) {
+        match e {
+            SnapEntry::Assign(m, v) => {
+                if self.massign[*m as usize].is_none() {
+                    self.assign(*m, *v)
+                }
+            }
+            SnapEntry::LAssign(m, l) => {
+                if self.lassign[*m as usize].is_none() {
+                    self.lassign_set(*m, *l)
+                }
+            }
+            SnapEntry::Delayed(m, d) => self.assign_delayed(*m, d.fvars.clone(), d.pending),
+            SnapEntry::Kind(m, k) => self.set_kind(*m, *k),
+            SnapEntry::Reassign(m, v) => self.reassign_pub(*m, *v),
+            SnapEntry::LReassign(m, l) => {
+                let old = self.lassign[*m as usize].unwrap();
+                self.lassign[*m as usize] = Some(*l);
+                self.trail.push(Undo::LReassign(*m, old));
+            }
+        }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
         self.postponed.push(Postponed { lhs, rhs });

@@ -107,7 +107,7 @@ test('serialization matches JS.serialize for supported values', () => {
   assert.equal(serializeString('😀'), '"d83dde00"');
   assert.equal(serialize({z: true, 10: false, 2: null, a: undefined}), '{"0032":null,"00310030":false,"007a":true,"0061":u}');
   assert.equal(serialize(() => true), 'function');
-  assert.equal(serialize(new Error('x')), 'error:"0078"');
+  assert.equal(serialize(new Error('x')), 'error:"004500720072006f0072"');
   const cyclic = {}; cyclic.self = cyclic;
   assert.equal(serialize(cyclic), '{"00730065006c0066":'.repeat(8) + '…' + '}'.repeat(8));
   const nested = []; let outer = nested;

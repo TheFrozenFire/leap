@@ -1,0 +1,30 @@
+# test262 subset runner
+
+The runner evaluates the official test262 sources pinned in `pin.json` against `jsrun --module`. It runs every non-fixture `.js` file in `test/language/` and in the Array, Object, String, Number, Math, JSON, Boolean, Error, Function, NativeErrors, parseInt, parseFloat, isNaN, and isFinite built-in directories. The suite checkout stays outside this repository and must be clean at the pinned commit.
+
+```sh
+git clone https://github.com/tc39/test262.git /tmp/test262
+git -C /tmp/test262 checkout --detach d11543772591a5c24b3229e6195a74c73e56032e
+cd typescript/parse
+npm ci
+cd ../semantics
+lake build
+cd test/test262
+npm ci
+node --test test.mjs
+node run.mjs /tmp/test262
+```
+
+The runner requires Linux `prlimit`, Node 26, and Lean 4.35.0. `config.mjs` defines the subset's feature allow-list: features outside that list are excluded, including classes, generators, async/await, Symbol, Proxy, Reflect, BigInt, regular expressions, buffers and typed arrays, collections, weak references, promises, Intl, Temporal, and cross-realm/host facilities. Metadata flags `noStrict`, `raw`, `async`, and `CanBlockIsTrue`, and `$262.agent` tests are excluded. The report records the excluded feature names and counts. Unannotated unsupported syntax is rejected by the frontend; an unmodelled operation reached by the interpreter aborts as unsupported.
+
+For each selected positive or runtime-negative test, `assert.js`, `sta.js`, and the declared harness includes are concatenated with the unchanged test body. The frontend parses that source as an ES module, which is strict even without an explicit directive; the interpreter evaluates the module body without calling an export. Harness source is not rewritten or trimmed. Unsupported syntax in a harness include is therefore a frontend rejection of the assembled test.
+
+`jsrun AST.json --module FUEL` prints a JSON record with `status` equal to `completed`, `threw`, `unsupported`, or `out-of-fuel`. Exceptions carry the existing value serialization and the thrown object's constructor name as `errorType`; unsupported aborts carry their reason. Positive tests pass only on normal completion. Runtime negatives pass only on an exception with the expected constructor name, including the harness's user-defined `Test262Error`. An unsupported abort is never treated as a throw. Every other JavaScript outcome is checked in a fresh Node process importing the identical source as an ES module. It counts as a fidelity failure only if Node meets the test's metadata expectation; otherwise it is `module-incompatible` and requires inspection for script/global-object assumptions or an oracle limitation. This adaptation is not an official test262 conformance score: test262 normally runs script tests in a global environment, and this runner exercises only their strict module interpretation.
+
+Parse/resolution negatives are audited separately using the original body, without harness includes or execution. A parse negative is `correctly-rejected` only if the frontend gives a syntax/early-error diagnostic and Node also rejects the module syntax. Unsupported syntax rejection does not count as a successful early-error check. Resolution is outside the frontend's supported module graph; these negatives are recorded as `resolution-not-modelled`. An accepted early negative is recorded as `missed` for inspection.
+
+Twelve persistent frontend workers process tests in parallel. Each test has a 20-second wall deadline including translation, Lean evaluation, and any Node confirmation; timed-out workers and their descendants are killed as a process group. Each worker and its subprocesses inherit a 4 GiB address-space limit and disabled core dumps. Node has a 256 MiB old-space limit; Lean receives 10000 fuel. Timeout, signal, process failure, or output-buffer exhaustion is `resource-limit`, separate from JavaScript outcomes and fuel exhaustion. Workers and scratch files are removed when the runner exits, including on SIGINT/SIGTERM.
+
+`report/summary.md` contains recursive counts for every test directory and the failure/exclusion list. `summary.json` also records settings, early-error audit counts, feature exclusions, and rejection/abort reasons. `failures.json` retains raw and readable outcomes for fidelity failures, module incompatibilities, resource limits, and missed early negatives. `results.ndjson` records every test, including skipped tests and individual rejection reasons; it is generated locally and ignored by git. Exit status is nonzero for fidelity failures, resource limits, or accepted early negatives.
+
+The root-cause analysis and executable minimal examples are in `report/triage.md` and `repros/`. Run `node reproduce.mjs` after building to compare the reproductions with Node and Lean.

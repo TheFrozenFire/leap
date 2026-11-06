@@ -19,12 +19,10 @@ private def checkPair (a b : UInt64) : IO Unit := do
   checkBinary "div" div (· / ·) a b
 
 private def checkSqrt (a : UInt64) : IO Bool := do
-  match sqrt ⟨a⟩ with
-  | none => return false
-  | some x =>
-    unless equivalent x (Float.sqrt (Float.ofBits a)).toBits do
-      throw (IO.userError s!"sqrt: {a}: got {x.bits}")
-    return true
+  let x := sqrt ⟨a⟩
+  unless equivalent x (Float.sqrt (Float.ofBits a)).toBits do
+    throw (IO.userError s!"sqrt: {a}: got {x.bits}")
+  return true
 
 private def checkRoundTrip (a : UInt64) : IO Unit := do
   let x := Number.mk a
@@ -69,4 +67,4 @@ def main : IO Unit := do
     checkRoundTrip a
     if ← checkSqrt a then sqrtCount := sqrtCount + 1
     if ← checkSqrt (a ||| 0x8000000000000000) then sqrtCount := sqrtCount + 1
-  IO.println s!"hardware: {100000 + edges.size * edges.size} cases per binary operation (100000 random); sqrt: {sqrtCount} specified results checked"
+  IO.println s!"hardware: {100000 + edges.size * edges.size} cases per binary operation (100000 random); sqrt: {sqrtCount} results checked"
