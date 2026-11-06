@@ -82,7 +82,9 @@ def methods : List (_root_.String × Nat × (CallFn → Value → List Value →
 
 def builtins : List Builtin :=
   [{ name := "Number", call := numberCall,
-     construct := some (fun _ _ _ => unsupported "Number wrapper objects") }] ++
+     construct := some (fun call args _ => do
+       let _ ← numberCall call .undefined args
+       unsupported "Number wrapper objects") }] ++
   ["isInteger", "isSafeInteger", "isFinite", "isNaN"].map (fun name =>
     { name := "Number." ++ name, call := predicate name }) ++
   methods.map (fun (name, _, f) => { name := "Number.prototype." ++ name, call := f })
