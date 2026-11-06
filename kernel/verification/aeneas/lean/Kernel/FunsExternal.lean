@@ -1367,16 +1367,6 @@ axiom core.option.Option.Some.constructor {T : Type _} : T → Result (Option T)
 axiom core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once
   {T : Type _} : Unit → T → Result (Option T)
 
-/-- [core::option::{core::option::Option<T>}::is_none_or]:
-    Source: '/rustc/library/core/src/option.rs', lines 708:4-708:95
-    Name pattern: [core::option::{core::option::Option<@T>}::is_none_or]
-    Visibility: public -/
-@[rust_fun "core::option::{core::option::Option<@T>}::is_none_or"]
-axiom core.option.Option.is_none_or
-  {T : Type _} {T1 : Type _} (opsfunctionFnOnceT1TupleTBoolInst :
-  core.ops.function.FnOnce T1 T Bool) :
-  Option T → T1 → Result Bool
-
 /-- [core::option::{core::option::Option<T>}::map_or]:
     Source: '/rustc/library/core/src/option.rs', lines 1224:4-1227:28
     Name pattern: [core::option::{core::option::Option<@T>}::map_or]
@@ -1452,16 +1442,6 @@ axiom core.option.OptionShared0T.copied
 axiom core.option.OptionShared0T.cloned
   {T : Type _} (cloneCloneInst : core.clone.Clone T) :
   Option T → Result (Option T)
-
-/-- [core::option::{core::option::Option<core::result::Result<T, E>>}::transpose]:
-    Source: '/rustc/library/core/src/option.rs', lines 2239:4-2239:56
-    Name pattern: [core::option::{core::option::Option<core::result::Result<@T, @E>>}::transpose]
-    Visibility: public -/
-@[rust_fun
-  "core::option::{core::option::Option<core::result::Result<@T, @E>>}::transpose"]
-axiom core.option.OptionResult.transpose
-  {T : Type _} {E : Type _} :
-  Option (core.result.Result T E) → Result (core.result.Result (Option T) E)
 
 /-- [core::option::{impl core::clone::Clone for core::option::Option<T>}::clone]:
     Source: '/rustc/library/core/src/option.rs', lines 2278:4-2278:27
@@ -1577,28 +1557,6 @@ axiom core.result.Result.map
 axiom core.result.Result.unwrap_or_default
   {T : Type _} {E : Type _} (defaultDefaultInst : core.default.Default T) :
   core.result.Result T E → Result T
-
-/-- [core::result::{core::result::Result<T, E>}::and_then]:
-    Source: '/rustc/library/core/src/result.rs', lines 1485:4-1487:64
-    Name pattern: [core::result::{core::result::Result<@T, @E>}::and_then]
-    Visibility: public -/
-@[rust_fun "core::result::{core::result::Result<@T, @E>}::and_then"]
-axiom core.result.Result.and_then
-  {T : Type _} {E : Type _} {U : Type _} {F : Type _}
-  (opsfunctionFnOnceFTupleTResultInst : core.ops.function.FnOnce F T
-  (core.result.Result U E)) :
-  core.result.Result T E → F → Result (core.result.Result U E)
-
-/-- [core::result::{core::result::Result<T, E>}::and_then::<leap_kernel::ingest::Record, leap_kernel::error_ast::Error, (), leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{closure#2}<_, _>>]:
-    Source: '/rustc/library/core/src/result.rs', lines 1485:4-1487:64
-    Name pattern: [core::result::{core::result::Result<@T, @E>}::and_then]
-    Visibility: public -/
-@[rust_fun "core::result::{core::result::Result<@T, @E>}::and_then"]
-axiom core.result.Result.and_thenRecordErrorTuplereadclosure_1closure_2
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
-  core.result.Result ingest.Record error_ast.Error →
-    parse.Input.read.closure_1.closure_2 T0 → Result ((core.result.Result Unit
-    error_ast.Error) × (parse.Input.read.closure_1.closure_2 T0))
 
 /-- [core::result::{impl core::iter::traits::collect::FromIterator<core::result::Result<T, E>> for core::result::Result<V, E>}::from_iter]:
     Source: '/rustc/library/core/src/result.rs', lines 2158:4-2158:79
@@ -1717,27 +1675,12 @@ axiom core.str.Str.parse
   core.str.traits.FromStr F Clause0_Err) :
   Str → Result (core.result.Result F Clause0_Err)
 
-/-- [core::str::traits::{impl core::cmp::PartialOrd<str> for str}::partial_cmp]:
-    Source: '/rustc/library/core/src/str/traits.rs', lines 48:4-48:58
-    Name pattern: [core::str::traits::{core::cmp::PartialOrd<str, str>}::partial_cmp]
-    Visibility: public -/
-@[rust_fun "core::str::traits::{core::cmp::PartialOrd<str, str>}::partial_cmp"]
-axiom Str.Insts.CoreCmpPartialOrdStr.partial_cmp
-  : Str → Str → Result (Option Ordering)
-
 /-- [core::str::traits::{impl core::cmp::PartialEq<str> for str}::eq]:
     Source: '/rustc/library/core/src/str/traits.rs', lines 29:4-29:37
     Name pattern: [core::str::traits::{core::cmp::PartialEq<str, str>}::eq]
     Visibility: public -/
 @[rust_fun "core::str::traits::{core::cmp::PartialEq<str, str>}::eq"]
 axiom Str.Insts.CoreCmpPartialEqStr.eq : Str → Str → Result Bool
-
-/-- [core::str::traits::{impl core::cmp::Ord for str}::cmp]:
-    Source: '/rustc/library/core/src/str/traits.rs', lines 20:4-20:42
-    Name pattern: [core::str::traits::{core::cmp::Ord<str>}::cmp]
-    Visibility: public -/
-@[rust_fun "core::str::traits::{core::cmp::Ord<str>}::cmp"]
-axiom Str.Insts.CoreCmpOrd.cmp : Str → Str → Result Ordering
 
 /-- [core::str::traits::{impl core::ops::index::Index<I, Clause0_Output> for str}::index]:
     Source: '/rustc/library/core/src/str/traits.rs', lines 62:4-62:43
@@ -2516,13 +2459,6 @@ axiom alloc.string.String.push_str : String → Str → Result String
 @[rust_fun "alloc::string::{alloc::string::String}::push"]
 axiom alloc.string.String.push : String → Char → Result String
 
-/-- [alloc::string::{alloc::string::String}::is_empty]:
-    Source: '/rustc/library/alloc/src/string.rs', lines 1922:4-1922:40
-    Name pattern: [alloc::string::{alloc::string::String}::is_empty]
-    Visibility: public -/
-@[rust_fun "alloc::string::{alloc::string::String}::is_empty"]
-axiom alloc.string.String.is_empty : String → Result Bool
-
 /-- [alloc::string::{impl core::clone::Clone for alloc::string::String}::clone]:
     Source: '/rustc/library/alloc/src/string.rs', lines 2425:4-2425:27
     Name pattern: [alloc::string::{core::clone::Clone<alloc::string::String>}::clone]
@@ -2619,6 +2555,15 @@ axiom alloc.string.String.Insts.CoreConvertFromShared0Str.from
   "alloc::string::{core::convert::From<alloc::string::String, Box<str>>}::from"]
 axiom alloc.string.String.Insts.CoreConvertFromBoxStr.from
   : Str → Result String
+
+/-- [alloc::string::{impl core::convert::From<alloc::borrow::Cow<'a, str, alloc::string::String>> for alloc::string::String}::from]:
+    Source: '/rustc/library/alloc/src/string.rs', lines 3272:4-3272:38
+    Name pattern: [alloc::string::{core::convert::From<alloc::string::String, alloc::borrow::Cow<'a, str, alloc::string::String>>}::from]
+    Visibility: public -/
+@[rust_fun
+  "alloc::string::{core::convert::From<alloc::string::String, alloc::borrow::Cow<'a, str, alloc::string::String>>}::from"]
+axiom alloc.string.String.Insts.CoreConvertFromCowAStrString.from
+  : alloc.borrow.Cow Str String → Result String
 
 /-- [alloc::sync::{alloc::sync::Arc<T>}::get_mut]:
     Source: '/rustc/library/alloc/src/sync.rs', lines 2791:4-2791:53
@@ -3381,224 +3326,6 @@ axiom rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default
 axiom rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher.build_hasher
   : rustc_hash.FxBuildHasher → Result rustc_hash.FxHasher
 
-/-- [serde_json::de::from_str]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/de.rs', lines 2709:0-2711:27
-    Name pattern: [serde_json::de::from_str]
-    Visibility: public -/
-@[rust_fun "serde_json::de::from_str"]
-axiom serde_json.de.from_str
-  {T : Type _} (serde_coredeDeserializeInst : serde_core.de.Deserialize T) :
-  Str → Result (core.result.Result T serde_json.error.Error)
-
-/-- [serde_json::error::{impl core::fmt::Display for serde_json::error::Error}::fmt]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/error.rs', lines 400:4-400:56
-    Name pattern: [serde_json::error::{core::fmt::Display<serde_json::error::Error>}::fmt]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::error::{core::fmt::Display<serde_json::error::Error>}::fmt"]
-axiom serde_json.error.Error.Insts.CoreFmtDisplay.fmt
-  :
-  serde_json.error.Error → core.fmt.Formatter → Result ((core.result.Result
-    Unit core.fmt.Error) × core.fmt.Formatter)
-
-/-- [serde_json::map::{serde_json::map::Map<alloc::string::String, serde_json::value::Value>}::contains_key]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/map.rs', lines 96:4-99:36
-    Name pattern: [serde_json::map::{serde_json::map::Map<alloc::string::String, serde_json::value::Value>}::contains_key]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::map::{serde_json::map::Map<alloc::string::String, serde_json::value::Value>}::contains_key"]
-axiom serde_json.map.MapStringValue.contains_key
-  {Q : Type _} (coreborrowBorrowStringQInst : core.borrow.Borrow String Q)
-  (corecmpOrdInst : core.cmp.Ord Q) (corecmpEqInst : core.cmp.Eq Q)
-  (corehashHashInst : core.hash.Hash Q) :
-  serde_json.map.Map String serde_json.value.Value → Q → Result Bool
-
-/-- [serde_json::map::{serde_json::map::Map<alloc::string::String, serde_json::value::Value>}::len]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/map.rs', lines 301:4-301:30
-    Name pattern: [serde_json::map::{serde_json::map::Map<alloc::string::String, serde_json::value::Value>}::len]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::map::{serde_json::map::Map<alloc::string::String, serde_json::value::Value>}::len"]
-axiom serde_json.map.MapStringValue.len
-  : serde_json.map.Map String serde_json.value.Value → Result Std.Usize
-
-/-- [serde_json::map::{serde_json::map::Map<alloc::string::String, serde_json::value::Value>}::iter]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/map.rs', lines 313:4-313:30
-    Name pattern: [serde_json::map::{serde_json::map::Map<alloc::string::String, serde_json::value::Value>}::iter]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::map::{serde_json::map::Map<alloc::string::String, serde_json::value::Value>}::iter"]
-axiom serde_json.map.MapStringValue.iter
-  :
-  serde_json.map.Map String serde_json.value.Value → Result serde_json.map.Iter
-
-/-- [serde_json::map::{impl core::iter::traits::iterator::Iterator<(&'a alloc::string::String, &'a serde_json::value::Value)> for serde_json::map::Iter<'a>}::next]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/map.rs', lines 582:12-582:52; this code is generated from a macro invocation at: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/map.rs', lines 1077:0-1077:57
-    Name pattern: [serde_json::map::{core::iter::traits::iterator::Iterator<serde_json::map::Iter<'a>, (&'a alloc::string::String, &'a serde_json::value::Value)>}::next]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::map::{core::iter::traits::iterator::Iterator<serde_json::map::Iter<'a>, (&'a alloc::string::String, &'a serde_json::value::Value)>}::next"]
-axiom
-  serde_json.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAStringSharedAValue.next
-  :
-  serde_json.map.Iter → Result ((Option (String × serde_json.value.Value)) ×
-    serde_json.map.Iter)
-
-/-- [serde_json::number::{impl core::fmt::Display for serde_json::number::Number}::fmt]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/number.rs', lines 361:4-361:64
-    Name pattern: [serde_json::number::{core::fmt::Display<serde_json::number::Number>}::fmt]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::number::{core::fmt::Display<serde_json::number::Number>}::fmt"]
-axiom serde_json.number.Number.Insts.CoreFmtDisplay.fmt
-  :
-  serde_json.number.Number → core.fmt.Formatter → Result ((core.result.Result
-    Unit core.fmt.Error) × core.fmt.Formatter)
-
-/-- [serde_json::value::de::{impl serde_core::de::Deserialize<'de> for serde_json::value::Value}::deserialize]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/de.rs', lines 24:4-26:36
-    Name pattern: [serde_json::value::de::{serde_core::de::Deserialize<'de, serde_json::value::Value>}::deserialize]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::value::de::{serde_core::de::Deserialize<'de, serde_json::value::Value>}::deserialize"]
-axiom serde_json.value.Value.Insts.Serde_coreDeDeserialize.deserialize
-  {D : Type _} {Clause0_Error : Type _} (serde_coredeDeserializerInst :
-  serde_core.de.Deserializer D Clause0_Error) :
-  D → Result (core.result.Result serde_json.value.Value Clause0_Error)
-
-/-- [serde_json::value::index::{impl serde_json::value::index::Index for str}::index_or_insert]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/index.rs', lines 96:4-96:68
-    Name pattern: [serde_json::value::index::{serde_json::value::index::Index<str>}::index_or_insert]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::value::index::{serde_json::value::index::Index<str>}::index_or_insert"]
-axiom Str.Insts.Serde_jsonValueIndexIndex.index_or_insert
-  :
-  Str → serde_json.value.Value → Result (serde_json.value.Value ×
-    (serde_json.value.Value → serde_json.value.Value))
-
-/-- [serde_json::value::index::{impl serde_json::value::index::Index for str}::index_into_mut]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/index.rs', lines 90:4-90:75
-    Name pattern: [serde_json::value::index::{serde_json::value::index::Index<str>}::index_into_mut]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::value::index::{serde_json::value::index::Index<str>}::index_into_mut"]
-axiom Str.Insts.Serde_jsonValueIndexIndex.index_into_mut
-  :
-  Str → serde_json.value.Value → Result ((Option serde_json.value.Value) ×
-    (Option serde_json.value.Value → serde_json.value.Value))
-
-/-- [serde_json::value::index::{impl serde_json::value::index::Index for str}::index_into]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/index.rs', lines 84:4-84:63
-    Name pattern: [serde_json::value::index::{serde_json::value::index::Index<str>}::index_into]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::value::index::{serde_json::value::index::Index<str>}::index_into"]
-axiom Str.Insts.Serde_jsonValueIndexIndex.index_into
-  : Str → serde_json.value.Value → Result (Option serde_json.value.Value)
-
-/-- [serde_json::value::index::{impl serde_json::value::index::Index for &'_0 T}::index_or_insert]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/index.rs', lines 129:4-129:68
-    Name pattern: [serde_json::value::index::{serde_json::value::index::Index<&'0 @T>}::index_or_insert]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::value::index::{serde_json::value::index::Index<&'0 @T>}::index_or_insert"]
-axiom Shared0T.Insts.Serde_jsonValueIndexIndex.index_or_insert
-  {T : Type _} (IndexInst : serde_json.value.index.Index T) :
-  T → serde_json.value.Value → Result (serde_json.value.Value ×
-    (serde_json.value.Value → serde_json.value.Value))
-
-/-- [serde_json::value::index::{impl serde_json::value::index::Index for &'_0 T}::index_into_mut]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/index.rs', lines 126:4-126:75
-    Name pattern: [serde_json::value::index::{serde_json::value::index::Index<&'0 @T>}::index_into_mut]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::value::index::{serde_json::value::index::Index<&'0 @T>}::index_into_mut"]
-axiom Shared0T.Insts.Serde_jsonValueIndexIndex.index_into_mut
-  {T : Type _} (IndexInst : serde_json.value.index.Index T) :
-  T → serde_json.value.Value → Result ((Option serde_json.value.Value) ×
-    (Option serde_json.value.Value → serde_json.value.Value))
-
-/-- [serde_json::value::index::{impl serde_json::value::index::Index for &'_0 T}::index_into]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/index.rs', lines 123:4-123:63
-    Name pattern: [serde_json::value::index::{serde_json::value::index::Index<&'0 @T>}::index_into]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::value::index::{serde_json::value::index::Index<&'0 @T>}::index_into"]
-axiom Shared0T.Insts.Serde_jsonValueIndexIndex.index_into
-  {T : Type _} (IndexInst : serde_json.value.index.Index T) :
-  T → serde_json.value.Value → Result (Option serde_json.value.Value)
-
-/-- [serde_json::value::{serde_json::value::Value}::get]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/mod.rs', lines 305:4-305:59
-    Name pattern: [serde_json::value::{serde_json::value::Value}::get]
-    Visibility: public -/
-@[rust_fun "serde_json::value::{serde_json::value::Value}::get"]
-axiom serde_json.value.Value.get
-  {I : Type _} (indexIndexInst : serde_json.value.index.Index I) :
-  serde_json.value.Value → I → Result (Option serde_json.value.Value)
-
-/-- [serde_json::value::{serde_json::value::Value}::as_object]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/mod.rs', lines 366:4-366:58
-    Name pattern: [serde_json::value::{serde_json::value::Value}::as_object]
-    Visibility: public -/
-@[rust_fun "serde_json::value::{serde_json::value::Value}::as_object"]
-axiom serde_json.value.Value.as_object
-  :
-  serde_json.value.Value → Result (Option (serde_json.map.Map String
-    serde_json.value.Value))
-
-/-- [serde_json::value::{serde_json::value::Value}::as_array]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/mod.rs', lines 425:4-425:49
-    Name pattern: [serde_json::value::{serde_json::value::Value}::as_array]
-    Visibility: public -/
-@[rust_fun "serde_json::value::{serde_json::value::Value}::as_array"]
-axiom serde_json.value.Value.as_array
-  :
-  serde_json.value.Value → Result (Option (alloc.vec.Vec
-    serde_json.value.Value))
-
-/-- [serde_json::value::{serde_json::value::Value}::as_str]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/mod.rs', lines 492:4-492:40
-    Name pattern: [serde_json::value::{serde_json::value::Value}::as_str]
-    Visibility: public -/
-@[rust_fun "serde_json::value::{serde_json::value::Value}::as_str"]
-axiom serde_json.value.Value.as_str
-  : serde_json.value.Value → Result (Option Str)
-
-/-- [serde_json::value::{serde_json::value::Value}::as_number]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/mod.rs', lines 533:4-533:46
-    Name pattern: [serde_json::value::{serde_json::value::Value}::as_number]
-    Visibility: public -/
-@[rust_fun "serde_json::value::{serde_json::value::Value}::as_number"]
-axiom serde_json.value.Value.as_number
-  : serde_json.value.Value → Result (Option serde_json.number.Number)
-
-/-- [serde_json::value::{serde_json::value::Value}::as_u64]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/mod.rs', lines 650:4-650:39
-    Name pattern: [serde_json::value::{serde_json::value::Value}::as_u64]
-    Visibility: public -/
-@[rust_fun "serde_json::value::{serde_json::value::Value}::as_u64"]
-axiom serde_json.value.Value.as_u64
-  : serde_json.value.Value → Result (Option Std.U64)
-
-/-- [serde_json::value::{serde_json::value::Value}::as_bool]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/mod.rs', lines 708:4-708:41
-    Name pattern: [serde_json::value::{serde_json::value::Value}::as_bool]
-    Visibility: public -/
-@[rust_fun "serde_json::value::{serde_json::value::Value}::as_bool"]
-axiom serde_json.value.Value.as_bool
-  : serde_json.value.Value → Result (Option Bool)
-
-/-- [serde_json::value::partial_eq::{impl core::cmp::PartialEq<str> for serde_json::value::Value}::eq]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/partial_eq.rs', lines 32:4-32:37
-    Name pattern: [serde_json::value::partial_eq::{core::cmp::PartialEq<serde_json::value::Value, str>}::eq]
-    Visibility: public -/
-@[rust_fun
-  "serde_json::value::partial_eq::{core::cmp::PartialEq<serde_json::value::Value, str>}::eq"]
-axiom serde_json.value.Value.Insts.CoreCmpPartialEqStr.eq
-  : serde_json.value.Value → Str → Result Bool
-
 /-- [smallvec::{smallvec::SmallVec<A, Clause0_Item>}::new]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 849:4-849:31
     Name pattern: [smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::new]
@@ -3875,7 +3602,7 @@ axiom ArrayT4.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
 axiom ArrayT16.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::finish]:
-    Source: 'src/parse.rs', lines 783:4-795:5 -/
+    Source: 'src/parse.rs', lines 765:4-777:5 -/
 axiom parse.Input.finish
   :
   parse.Input → Result ((core.result.Result Unit error_ast.Error) ×
@@ -3940,7 +3667,7 @@ axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.sum
   json.Elements → Result S
 
 /-- [leap_kernel::ingest::lines]:
-    Source: 'src/ingest.rs', lines 367:0-401:1
+    Source: 'src/ingest.rs', lines 364:0-398:1
     Visibility: public -/
 axiom ingest.lines
   {T0 : Type _} {T1 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
@@ -3949,23 +3676,22 @@ axiom ingest.lines
   Std.Usize error_ast.Error)) :
   T0 → T1 → Result (core.result.Result Unit error_ast.Error)
 
-/-- [leap_kernel::ingest::lines::<_, leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}<_, _, _, _, _>>]:
-    Source: 'src/ingest.rs', lines 367:0-401:1
+/-- [leap_kernel::ingest::lines::<_, leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}<_, _, _, _>>]:
+    Source: 'src/ingest.rs', lines 364:0-398:1
     Visibility: public -/
-axiom ingest.linesT0readclosure_1
+axiom ingest.linesT0readclosure
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
   (allocioreadReadInst1 : alloc.io.read.Read T0) :
-  T0 → parse.Input.read.closure_1 T0 → Result ((core.result.Result Unit
-    error_ast.Error) × (parse.Input.read.closure_1 T0) ×
-    (parse.Input.read.closure_1 T0) × (parse.Input.read.closure_1 T0) ×
-    (parse.Input.read.closure_1 T0 → parse.Input.read.closure_1 T0))
+  T0 → parse.Input.read.closure T0 → Result ((core.result.Result Unit
+    error_ast.Error) × (parse.Input.read.closure T0) ×
+    (parse.Input.read.closure T0) × (parse.Input.read.closure T0))
 
 /-- [leap_kernel::main]:
     Source: 'src/main.rs', lines 49:0-96:1 -/
 axiom main : Result Unit
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::submit]:
-    Source: 'src/parse.rs', lines 800:4-853:5 -/
+    Source: 'src/parse.rs', lines 782:4-835:5 -/
 axiom parse.Input.submit
   :
   parse.Input → Result ((core.result.Result Unit error_ast.Error) ×

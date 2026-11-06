@@ -1,6 +1,5 @@
--- [leap_kernel]: the external types the translation leaves opaque, with the
--- models the proofs need (serde_json's Map as a list of entries). Aeneas
--- generates the opaque declarations in TypesExternal_Template.lean.
+-- [leap_kernel]: the external types the translation leaves opaque, as
+-- axioms. Aeneas generates them in TypesExternal_Template.lean.
 module
 public import Aeneas
 @[expose] public section
@@ -97,21 +96,6 @@ axiom core.mem.maybe_uninit.MaybeUninit (T : Type _) : Type
     Visibility: public -/
 @[rust_type "core::num::error::ParseIntError"]
 axiom core.num.error.ParseIntError : Type
-
-/-- [serde_json::number::Number]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/number.rs', lines 22:0-22:17
-    Name pattern: [serde_json::number::Number]
-    Visibility: public -/
-@[rust_type "serde_json::number::Number"]
-axiom serde_json.number.Number : Type
-
-/-- [serde_json::map::Map]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/map.rs', lines 34:0-34:20
-    Name pattern: [serde_json::map::Map]
-    Visibility: public -/
-@[rust_type "serde_json::map::Map"]
-structure serde_json.map.Map (K : Type) (V : Type) : Type where
-  entries : List (K × V)
 
 /-- [core::str::error::Utf8Error]
     Source: '/rustc/library/core/src/str/error.rs', lines 47:0-47:20
@@ -212,20 +196,6 @@ axiom num_bigint.ParseBigIntError : Type
     Visibility: public -/
 @[rust_type "rustc_hash::FxHasher"]
 axiom rustc_hash.FxHasher : Type
-
-/-- [serde_json::error::Error]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/error.rs', lines 17:0-17:16
-    Name pattern: [serde_json::error::Error]
-    Visibility: public -/
-@[rust_type "serde_json::error::Error"]
-axiom serde_json.error.Error : Type
-
-/-- [serde_json::map::Iter]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/map.rs', lines 1068:0-1068:19
-    Name pattern: [serde_json::map::Iter]
-    Visibility: public -/
-@[rust_type "serde_json::map::Iter"]
-axiom serde_json.map.Iter : Type
 
 /-- [smallvec::SmallVec]
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 833:0-833:29

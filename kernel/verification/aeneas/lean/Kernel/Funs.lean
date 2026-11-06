@@ -635,37 +635,12 @@ impl_def Str.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq Str Str := {
   ne := core.cmp.PartialEq.ne.trait_default Str.Insts.CoreCmpPartialEqStr
 }
 
-/-- Trait implementation: [core::str::traits::{impl core::cmp::PartialOrd<str> for str}]
-    Source: '/rustc/library/core/src/str/traits.rs', lines 46:0-46:23
-    Name pattern: [core::cmp::PartialOrd<str, str>] -/
-@[reducible, rust_trait_impl "core::cmp::PartialOrd<str, str>"]
-impl_def Str.Insts.CoreCmpPartialOrdStr : core.cmp.PartialOrd Str Str := {
-  partialEqInst := Str.Insts.CoreCmpPartialEqStr
-  partial_cmp := Str.Insts.CoreCmpPartialOrdStr.partial_cmp
-  lt := core.cmp.PartialOrd.lt.trait_default Str.Insts.CoreCmpPartialOrdStr
-  le := core.cmp.PartialOrd.le.trait_default Str.Insts.CoreCmpPartialOrdStr
-  gt := core.cmp.PartialOrd.gt.trait_default Str.Insts.CoreCmpPartialOrdStr
-  ge := core.cmp.PartialOrd.ge.trait_default Str.Insts.CoreCmpPartialOrdStr
-}
-
 /-- Trait implementation: [core::str::traits::{impl core::cmp::Eq for str}]
     Source: '/rustc/library/core/src/str/traits.rs', lines 36:0-36:21
     Name pattern: [core::cmp::Eq<str>] -/
 @[reducible, rust_trait_impl "core::cmp::Eq<str>"]
 def Str.Insts.CoreCmpEq : core.cmp.Eq Str := {
   partialEqInst := Str.Insts.CoreCmpPartialEqStr
-}
-
-/-- Trait implementation: [core::str::traits::{impl core::cmp::Ord for str}]
-    Source: '/rustc/library/core/src/str/traits.rs', lines 18:0-18:16
-    Name pattern: [core::cmp::Ord<str>] -/
-@[reducible, rust_trait_impl "core::cmp::Ord<str>"]
-impl_def Str.Insts.CoreCmpOrd : core.cmp.Ord Str := {
-  eqInst := Str.Insts.CoreCmpEq
-  partialOrdInst := Str.Insts.CoreCmpPartialOrdStr
-  cmp := Str.Insts.CoreCmpOrd.cmp
-  max := core.cmp.Ord.max.trait_default Str.Insts.CoreCmpOrd
-  min := core.cmp.Ord.min.trait_default Str.Insts.CoreCmpOrd
 }
 
 /-- Trait implementation: [core::str::traits::{impl core::slice::index::SliceIndex<str, str> for core::ops::range::Range<usize>}]
@@ -840,6 +815,17 @@ def alloc.alloc.Global.Insts.CoreAllocAllocatorClone :
   cloneCloneInst := core.clone.CloneGlobal
 }
 
+/-- Trait implementation: [alloc::borrow::{impl core::ops::deref::Deref<B> for alloc::borrow::Cow<'_0, B, Clause0_Owned>}]
+    Source: '/rustc/library/alloc/src/borrow.rs', lines 343:0-343:46
+    Name pattern: [core::ops::deref::Deref<alloc::borrow::Cow<'0, @B, @Clause0_Owned>, @B>] -/
+@[reducible, rust_trait_impl
+  "core::ops::deref::Deref<alloc::borrow::Cow<'0, @B, @Clause0_Owned>, @B>"]
+def alloc.borrow.Cow.Insts.CoreOpsDerefDeref {B : Type _} {Clause0_Owned :
+  Type _} (ToOwnedInst : alloc.borrow.ToOwned B Clause0_Owned) :
+  core.ops.deref.Deref (alloc.borrow.Cow B Clause0_Owned) B := {
+  deref := alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref ToOwnedInst
+}
+
 /-- Trait implementation: [alloc::borrow::{impl core::fmt::Display for alloc::borrow::Cow<'_0, B, Clause1_Owned>}]
     Source: '/rustc/library/alloc/src/borrow.rs', lines 421:0-423:51
     Name pattern: [core::fmt::Display<alloc::borrow::Cow<'0, @B, @Clause1_Owned>>] -/
@@ -1011,6 +997,16 @@ def alloc.string.String.Insts.CoreConvertFromBoxStr : core.convert.From String
   «from» := alloc.string.String.Insts.CoreConvertFromBoxStr.from
 }
 
+/-- Trait implementation: [alloc::string::{impl core::convert::From<alloc::borrow::Cow<'a, str, alloc::string::String>> for alloc::string::String}]
+    Source: '/rustc/library/alloc/src/string.rs', lines 3255:0-3255:38
+    Name pattern: [core::convert::From<alloc::string::String, alloc::borrow::Cow<'a, str, alloc::string::String>>] -/
+@[reducible, rust_trait_impl
+  "core::convert::From<alloc::string::String, alloc::borrow::Cow<'a, str, alloc::string::String>>"]
+def alloc.string.String.Insts.CoreConvertFromCowAStrString : core.convert.From
+  String (alloc.borrow.Cow Str String) := {
+  «from» := alloc.string.String.Insts.CoreConvertFromCowAStrString.from
+}
+
 /-- Trait implementation: [alloc::sync::{impl core::cmp::Eq for alloc::sync::Arc<T>}]
     Source: '/rustc/library/alloc/src/sync.rs', lines 3880:0-3880:51
     Name pattern: [core::cmp::Eq<alloc::sync::Arc<@T>>] -/
@@ -1168,16 +1164,6 @@ impl_def num_bigint.biguint.BigUint.Insts.Num_traitsCastToPrimitive :
   to_u64 := num_bigint.biguint.BigUint.Insts.Num_traitsCastToPrimitive.to_u64
 }
 
-/-- Trait implementation: [num_bigint::biguint::convert::{impl core::convert::From<u64> for num_bigint::biguint::BigUint}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint/convert.rs', lines 502:0-502:26
-    Name pattern: [core::convert::From<num_bigint::biguint::BigUint, u64>] -/
-@[reducible, rust_trait_impl
-  "core::convert::From<num_bigint::biguint::BigUint, u64>"]
-def num_bigint.biguint.BigUint.Insts.CoreConvertFromU64 : core.convert.From
-  num_bigint.biguint.BigUint Std.U64 := {
-  «from» := num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from
-}
-
 /-- Trait implementation: [num_bigint::biguint::{impl core::clone::Clone for num_bigint::biguint::BigUint}]
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 52:0-52:22
     Name pattern: [core::clone::Clone<num_bigint::biguint::BigUint>] -/
@@ -1307,93 +1293,6 @@ def rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher :
   HasherInst := rustc_hash.FxHasher.Insts.CoreHashHasher
   build_hasher :=
     rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher.build_hasher
-}
-
-/-- Trait implementation: [serde_json::error::{impl core::fmt::Display for serde_json::error::Error}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/error.rs', lines 399:0-399:22
-    Name pattern: [core::fmt::Display<serde_json::error::Error>] -/
-@[reducible, rust_trait_impl "core::fmt::Display<serde_json::error::Error>"]
-def serde_json.error.Error.Insts.CoreFmtDisplay : core.fmt.Display
-  serde_json.error.Error := {
-  fmt := serde_json.error.Error.Insts.CoreFmtDisplay.fmt
-}
-
-/-- Trait implementation: [serde_json::number::{impl core::fmt::Display for serde_json::number::Number}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/number.rs', lines 350:0-350:23
-    Name pattern: [core::fmt::Display<serde_json::number::Number>] -/
-@[reducible, rust_trait_impl "core::fmt::Display<serde_json::number::Number>"]
-def serde_json.number.Number.Insts.CoreFmtDisplay : core.fmt.Display
-  serde_json.number.Number := {
-  fmt := serde_json.number.Number.Insts.CoreFmtDisplay.fmt
-}
-
-/-- Trait implementation: [serde_json::value::de::{impl serde_core::de::Deserialize<'de> for serde_json::value::Value}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/de.rs', lines 22:0-22:36
-    Name pattern: [serde_core::de::Deserialize<'de, serde_json::value::Value>] -/
-@[reducible, rust_trait_impl
-  "serde_core::de::Deserialize<'de, serde_json::value::Value>"]
-def serde_json.value.Value.Insts.Serde_coreDeDeserialize :
-  serde_core.de.Deserialize serde_json.value.Value := {
-  deserialize := fun {D : Type} {Clause0_Error : Type}
-    (serde_coredeDeserializerInst : serde_core.de.Deserializer D Clause0_Error)
-    => serde_json.value.Value.Insts.Serde_coreDeDeserialize.deserialize
-    serde_coredeDeserializerInst
-}
-
-/-- Trait implementation: [serde_json::value::index::private::{impl serde_json::value::index::private::Sealed for str}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/index.rs', lines 138:4-138:23
-    Name pattern: [serde_json::value::index::private::Sealed<str>] -/
-@[reducible, rust_trait_impl "serde_json::value::index::private::Sealed<str>"]
-def Str.Insts.Serde_jsonValueIndexPrivateSealed :
-  serde_json.value.index.private.Sealed Str := {
-}
-
-/-- Trait implementation: [serde_json::value::index::{impl serde_json::value::index::Index for str}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/index.rs', lines 83:0-83:18
-    Name pattern: [serde_json::value::index::Index<str>] -/
-@[reducible, rust_trait_impl "serde_json::value::index::Index<str>"]
-def Str.Insts.Serde_jsonValueIndexIndex : serde_json.value.index.Index Str := {
-  privateSealedInst := Str.Insts.Serde_jsonValueIndexPrivateSealed
-  index_into := Str.Insts.Serde_jsonValueIndexIndex.index_into
-  index_into_mut := Str.Insts.Serde_jsonValueIndexIndex.index_into_mut
-  index_or_insert := Str.Insts.Serde_jsonValueIndexIndex.index_or_insert
-}
-
-/-- Trait implementation: [serde_json::value::index::private::{impl serde_json::value::index::private::Sealed for &'_0 T}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/index.rs', lines 140:4-140:50
-    Name pattern: [serde_json::value::index::private::Sealed<&'0 @T>] -/
-@[reducible, rust_trait_impl
-  "serde_json::value::index::private::Sealed<&'0 @T>"]
-def Shared0T.Insts.Serde_jsonValueIndexPrivateSealed {T : Type _} (SealedInst :
-  serde_json.value.index.private.Sealed T) :
-  serde_json.value.index.private.Sealed T := {
-}
-
-/-- Trait implementation: [serde_json::value::index::{impl serde_json::value::index::Index for &'_0 T}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/index.rs', lines 119:0-121:22
-    Name pattern: [serde_json::value::index::Index<&'0 @T>] -/
-@[reducible, rust_trait_impl "serde_json::value::index::Index<&'0 @T>"]
-def Shared0T.Insts.Serde_jsonValueIndexIndex {T : Type _} (IndexInst :
-  serde_json.value.index.Index T) : serde_json.value.index.Index T := {
-  privateSealedInst := Shared0T.Insts.Serde_jsonValueIndexPrivateSealed
-    IndexInst.privateSealedInst
-  index_into := Shared0T.Insts.Serde_jsonValueIndexIndex.index_into IndexInst
-  index_into_mut := Shared0T.Insts.Serde_jsonValueIndexIndex.index_into_mut
-    IndexInst
-  index_or_insert := Shared0T.Insts.Serde_jsonValueIndexIndex.index_or_insert
-    IndexInst
-}
-
-/-- Trait implementation: [serde_json::value::partial_eq::{impl core::cmp::PartialEq<str> for serde_json::value::Value}]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.154/src/value/partial_eq.rs', lines 31:0-31:29
-    Name pattern: [core::cmp::PartialEq<serde_json::value::Value, str>] -/
-@[reducible, rust_trait_impl
-  "core::cmp::PartialEq<serde_json::value::Value, str>"]
-impl_def serde_json.value.Value.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq
-  serde_json.value.Value Str := {
-  eq := serde_json.value.Value.Insts.CoreCmpPartialEqStr.eq
-  ne := core.cmp.PartialEq.ne.trait_default
-    serde_json.value.Value.Insts.CoreCmpPartialEqStr
 }
 
 /-- Trait implementation: [smallvec::{impl core::iter::traits::collect::FromIterator<Clause0_Item> for smallvec::SmallVec<A, Clause0_Item>}]
@@ -17053,7 +16952,7 @@ def env.Environment.same_name
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::name]:
-    Source: 'src/native.rs', lines 174:4-177:5 -/
+    Source: 'src/native.rs', lines 176:4-179:5 -/
 def native.Match.name
   (self : native.Match) (actual : Std.U32) (expected : Std.U32) :
   Result Bool
@@ -17061,7 +16960,7 @@ def native.Match.name
   env.Environment.same_name self.env actual self.reference.input.env expected
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{impl core::ops::function::FnMut<((&'_2 u32, &'_3 u32),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/native.rs', lines 241:50-241:76 -/
+    Source: 'src/native.rs', lines 243:50-243:76 -/
 def
   native.Match.names.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool.call_mut
   (c : native.Match.names.closure) (tupled_args : (Std.U32 × Std.U32)) :
@@ -17072,7 +16971,7 @@ def
   ok (b1, c)
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{impl core::ops::function::FnOnce<((&'_2 u32, &'_3 u32),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/native.rs', lines 241:50-241:76 -/
+    Source: 'src/native.rs', lines 243:50-243:76 -/
 def
   native.Match.names.closure.Insts.CoreOpsFunctionFnOnceTuplePairShared2U32Shared3U32Bool.call_once
   (c : native.Match.names.closure) (p : (Std.U32 × Std.U32)) :
@@ -17084,7 +16983,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{impl core::ops::function::FnOnce<((&'_2 u32, &'_3 u32),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/native.rs', lines 241:50-241:76 -/
+    Source: 'src/native.rs', lines 243:50-243:76 -/
 @[reducible]
 def
   native.Match.names.closure.Insts.CoreOpsFunctionFnOnceTuplePairShared2U32Shared3U32Bool
@@ -17095,7 +16994,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{impl core::ops::function::FnMut<((&'_2 u32, &'_3 u32),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/native.rs', lines 241:50-241:76 -/
+    Source: 'src/native.rs', lines 243:50-243:76 -/
 @[reducible]
 def
   native.Match.names.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool
@@ -17108,7 +17007,7 @@ def
 }
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::names]:
-    Source: 'src/native.rs', lines 240:4-242:5 -/
+    Source: 'src/native.rs', lines 242:4-244:5 -/
 def native.Match.names
   (self : native.Match) (a : Slice Std.U32) (b : Slice Std.U32) :
   Result (Bool × native.Match)
@@ -17136,7 +17035,7 @@ def native.Match.names
   ok (b1, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure#1}<'_0, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/native.rs', lines 190:58-190:68 -/
+    Source: 'src/native.rs', lines 192:58-192:68 -/
 def
   native.Match.level.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool.call_mut
   (c : native.Match.level.closure_1) (tupled_args : Std.U32) :
@@ -17146,7 +17045,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure#1}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/native.rs', lines 190:58-190:68 -/
+    Source: 'src/native.rs', lines 192:58-192:68 -/
 def
   native.Match.level.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool.call_once
   (c : native.Match.level.closure_1) (i : Std.U32) : Result Bool := do
@@ -17156,7 +17055,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure#1}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/native.rs', lines 190:58-190:68 -/
+    Source: 'src/native.rs', lines 192:58-192:68 -/
 @[reducible]
 def native.Match.level.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool
   : core.ops.function.FnOnce native.Match.level.closure_1 Std.U32 Bool := {
@@ -17165,7 +17064,7 @@ def native.Match.level.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool
 }
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure#1}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/native.rs', lines 190:58-190:68 -/
+    Source: 'src/native.rs', lines 192:58-192:68 -/
 @[reducible]
 def native.Match.level.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool
   : core.ops.function.FnMut native.Match.level.closure_1 Std.U32 Bool := {
@@ -17176,7 +17075,7 @@ def native.Match.level.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool
 }
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/native.rs', lines 189:48-189:58 -/
+    Source: 'src/native.rs', lines 191:48-191:58 -/
 def
   native.Match.level.closure.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool.call_mut
   (c : native.Match.level.closure) (tupled_args : Std.U32) :
@@ -17186,7 +17085,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/native.rs', lines 189:48-189:58 -/
+    Source: 'src/native.rs', lines 191:48-191:58 -/
 def
   native.Match.level.closure.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool.call_once
   (c : native.Match.level.closure) (i : Std.U32) : Result Bool := do
@@ -17196,7 +17095,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/native.rs', lines 189:48-189:58 -/
+    Source: 'src/native.rs', lines 191:48-191:58 -/
 @[reducible]
 def native.Match.level.closure.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool :
   core.ops.function.FnOnce native.Match.level.closure Std.U32 Bool := {
@@ -17205,7 +17104,7 @@ def native.Match.level.closure.Insts.CoreOpsFunctionFnOnceTupleShared2U32Bool :
 }
 
 /-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/native.rs', lines 189:48-189:58 -/
+    Source: 'src/native.rs', lines 191:48-191:58 -/
 @[reducible]
 def native.Match.level.closure.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool :
   core.ops.function.FnMut native.Match.level.closure Std.U32 Bool := {
@@ -17216,7 +17115,7 @@ def native.Match.level.closure.Insts.CoreOpsFunctionFnMutTupleShared2U32Bool :
 }
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level]:
-    Source: 'src/native.rs', lines 178:4-203:5 -/
+    Source: 'src/native.rs', lines 180:4-205:5 -/
 def native.Match.level
   (self : native.Match) (actual : Std.U32) (expected : Std.U32) :
   Result (Bool × native.Match)
@@ -17362,7 +17261,7 @@ def native.Match.level
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::expr]:
-    Source: 'src/native.rs', lines 204:4-239:5 -/
+    Source: 'src/native.rs', lines 206:4-241:5 -/
 def native.Match.expr
   (self : native.Match) (actual : Std.U32) (expected : Std.U32) :
   Result (Bool × native.Match)
@@ -17724,7 +17623,7 @@ def native.Match.expr
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::kind]:
-    Source: 'src/native.rs', lines 243:4-308:5 -/
+    Source: 'src/native.rs', lines 245:4-310:5 -/
 def native.Match.kind
   (self : native.Match) (a : env.Kind) (b : env.Kind) :
   Result (Bool × native.Match)
@@ -17987,7 +17886,7 @@ def native.Match.kind
                      (b1, m))
 
 /-- [leap_kernel::native::matches]: loop 0:
-    Source: 'src/native.rs', lines 327:4-371:1 -/
+    Source: 'src/native.rs', lines 329:4-373:1 -/
 @[rust_loop]
 def native.matches_loop
   (todo : alloc.vec.Vec Std.U32) (t : term.Terms)
@@ -18581,7 +18480,7 @@ def native.matches_loop
 partial_fixpoint
 
 /-- [leap_kernel::native::matches]:
-    Source: 'src/native.rs', lines 321:0-371:1 -/
+    Source: 'src/native.rs', lines 323:0-373:1 -/
 def native.matches
   (reference : native.Reference) (t : term.Terms) (env1 : env.Environment)
   («name» : Std.U32) :
@@ -18668,7 +18567,7 @@ def native.matches
     | Sum.inr _ => ok false
 
 /-- [leap_kernel::native::authorized::{impl core::ops::function::FnMut<(&'_0 leap_kernel::native::Reference,), bool> for leap_kernel::native::authorized::{closure#1}<'_0, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/native.rs', lines 318:13-318:57 -/
+    Source: 'src/native.rs', lines 320:13-320:57 -/
 def
   native.authorized.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0ReferenceBool.call_mut
   (c : native.authorized.closure_1) (tupled_args : native.Reference) :
@@ -18679,7 +18578,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::native::authorized::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::native::Reference,), bool> for leap_kernel::native::authorized::{closure#1}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/native.rs', lines 318:13-318:57 -/
+    Source: 'src/native.rs', lines 320:13-320:57 -/
 def
   native.authorized.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0ReferenceBool.call_once
   (c : native.authorized.closure_1) (r : native.Reference) : Result Bool := do
@@ -18689,7 +18588,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::native::authorized::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::native::Reference,), bool> for leap_kernel::native::authorized::{closure#1}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/native.rs', lines 318:13-318:57 -/
+    Source: 'src/native.rs', lines 320:13-320:57 -/
 @[reducible]
 def
   native.authorized.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0ReferenceBool
@@ -18700,7 +18599,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::native::authorized::{impl core::ops::function::FnMut<(&'_0 leap_kernel::native::Reference,), bool> for leap_kernel::native::authorized::{closure#1}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/native.rs', lines 318:13-318:57 -/
+    Source: 'src/native.rs', lines 320:13-320:57 -/
 @[reducible]
 def
   native.authorized.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0ReferenceBool
@@ -19101,7 +19000,7 @@ def env.Environment.new : Result env.Environment := do
     { e with names := a1, name_map := hm1, name_keys := a2, name_intern := hm }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::new]:
-    Source: 'src/parse.rs', lines 183:4-198:5
+    Source: 'src/parse.rs', lines 150:4-165:5
     Visibility: public -/
 def parse.Input.new (threads : Std.Usize) : Result parse.Input := do
   let t ← term.Terms.new
@@ -19137,7 +19036,7 @@ def parse.Input.new (threads : Std.Usize) : Result parse.Input := do
     }
 
 /-- [leap_kernel::parse::{impl core::ops::drop::Drop for leap_kernel::parse::Input}::drop]:
-    Source: 'src/parse.rs', lines 178:4-180:5
+    Source: 'src/parse.rs', lines 145:4-147:5
     Visibility: public -/
 def parse.Input.Insts.CoreOpsDropDrop.drop
   (self : parse.Input) : Result parse.Input := do
@@ -19145,7 +19044,7 @@ def parse.Input.Insts.CoreOpsDropDrop.drop
   ok self1
 
 /-- [leap_kernel::native::line_end]: loop 0:
-    Source: 'src/native.rs', lines 157:10-157:25 -/
+    Source: 'src/native.rs', lines 159:10-159:25 -/
 @[rust_loop]
 def native.line_end_loop
   (bytes : Slice Std.U8) (start : Std.Usize) (i : Std.Usize) :
@@ -19169,7 +19068,7 @@ def native.line_end_loop
 partial_fixpoint
 
 /-- [leap_kernel::native::line_end]:
-    Source: 'src/native.rs', lines 155:0-161:1 -/
+    Source: 'src/native.rs', lines 157:0-163:1 -/
 @[reducible]
 def native.line_end
   (bytes : Slice Std.U8) (start : Std.Usize) : Result Std.Usize := do
@@ -19230,7 +19129,7 @@ def term.Terms.import_node
   ok (e, { self with scope := s })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::level_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::level_index::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 442:24-442:58 -/
+    Source: 'src/parse.rs', lines 421:24-421:58 -/
 def
   parse.Input.level_index.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : parse.Input.level_index.closure) (_ : Unit) :
@@ -19240,7 +19139,7 @@ def
     (toStr "unknown universe index")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::level_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::level_index::{closure}}]
-    Source: 'src/parse.rs', lines 442:24-442:58 -/
+    Source: 'src/parse.rs', lines 421:24-421:58 -/
 @[reducible]
 def parse.Input.level_index.closure.Insts.CoreOpsFunctionFnOnceTupleError :
   core.ops.function.FnOnce parse.Input.level_index.closure Unit error_ast.Error
@@ -19299,7 +19198,7 @@ def parse.IndexMap.get
                      o)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::level_index]:
-    Source: 'src/parse.rs', lines 438:4-443:5 -/
+    Source: 'src/parse.rs', lines 417:4-422:5 -/
 def parse.Input.level_index
   (self : parse.Input) (i : ingest.Index) :
   Result (core.result.Result Std.U32 error_ast.Error)
@@ -19310,7 +19209,7 @@ def parse.Input.level_index
     parse.Input.level_index.closure.Insts.CoreOpsFunctionFnOnceTupleError o1 ()
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{impl core::ops::function::FnMut<(&'_0 leap_kernel::ingest::Index,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/parse.rs', lines 498:25-498:48 -/
+    Source: 'src/parse.rs', lines 477:25-477:48 -/
 def
   parse.Input.expr_record.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndexResultU32Error.call_mut
   (c : parse.Input.expr_record.closure) (tupled_args : ingest.Index) :
@@ -19321,7 +19220,7 @@ def
   ok (r, c)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::ingest::Index,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse.rs', lines 498:25-498:48 -/
+    Source: 'src/parse.rs', lines 477:25-477:48 -/
 def
   parse.Input.expr_record.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndexResultU32Error.call_once
   (c : parse.Input.expr_record.closure) (i : ingest.Index) :
@@ -19333,7 +19232,7 @@ def
   ok r
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::ingest::Index,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 498:25-498:48 -/
+    Source: 'src/parse.rs', lines 477:25-477:48 -/
 @[reducible]
 def
   parse.Input.expr_record.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndexResultU32Error
@@ -19344,7 +19243,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{impl core::ops::function::FnMut<(&'_0 leap_kernel::ingest::Index,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 498:25-498:48 -/
+    Source: 'src/parse.rs', lines 477:25-477:48 -/
 @[reducible]
 def
   parse.Input.expr_record.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndexResultU32Error
@@ -19357,7 +19256,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_index::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 448:24-448:60 -/
+    Source: 'src/parse.rs', lines 427:24-427:60 -/
 def
   parse.Input.expr_index.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : parse.Input.expr_index.closure) (_ : Unit) :
@@ -19367,7 +19266,7 @@ def
     (toStr "unknown expression index")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::expr_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::expr_index::{closure}}]
-    Source: 'src/parse.rs', lines 448:24-448:60 -/
+    Source: 'src/parse.rs', lines 427:24-427:60 -/
 @[reducible]
 def parse.Input.expr_index.closure.Insts.CoreOpsFunctionFnOnceTupleError :
   core.ops.function.FnOnce parse.Input.expr_index.closure Unit error_ast.Error
@@ -19377,7 +19276,7 @@ def parse.Input.expr_index.closure.Insts.CoreOpsFunctionFnOnceTupleError :
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr_index]:
-    Source: 'src/parse.rs', lines 444:4-449:5 -/
+    Source: 'src/parse.rs', lines 423:4-428:5 -/
 def parse.Input.expr_index
   (self : parse.Input) (i : ingest.Index) :
   Result (core.result.Result Std.U32 error_ast.Error)
@@ -19388,7 +19287,7 @@ def parse.Input.expr_index
     parse.Input.expr_index.closure.Insts.CoreOpsFunctionFnOnceTupleError o1 ()
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::name_index::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 436:24-436:54 -/
+    Source: 'src/parse.rs', lines 415:24-415:54 -/
 def
   parse.Input.name_index.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : parse.Input.name_index.closure) (_ : Unit) :
@@ -19398,7 +19297,7 @@ def
     (toStr "unknown name index")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::name_index::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::name_index::{closure}}]
-    Source: 'src/parse.rs', lines 436:24-436:54 -/
+    Source: 'src/parse.rs', lines 415:24-415:54 -/
 @[reducible]
 def parse.Input.name_index.closure.Insts.CoreOpsFunctionFnOnceTupleError :
   core.ops.function.FnOnce parse.Input.name_index.closure Unit error_ast.Error
@@ -19408,7 +19307,7 @@ def parse.Input.name_index.closure.Insts.CoreOpsFunctionFnOnceTupleError :
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_index]:
-    Source: 'src/parse.rs', lines 432:4-437:5 -/
+    Source: 'src/parse.rs', lines 411:4-416:5 -/
 def parse.Input.name_index
   (self : parse.Input) (i : ingest.Index) :
   Result (core.result.Result Std.U32 error_ast.Error)
@@ -19426,7 +19325,7 @@ def parse.IndexMap.contains_key
   ok (core.option.Option.is_some o)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr_record]:
-    Source: 'src/parse.rs', lines 487:4-532:5 -/
+    Source: 'src/parse.rs', lines 466:4-511:5 -/
 def parse.Input.expr_record
   (self : parse.Input) (id : ingest.Index) (expr : ingest.ExprRecord) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -19724,7 +19623,7 @@ def term.Terms.max
   ok (i, { self with u })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::level_record]:
-    Source: 'src/parse.rs', lines 462:4-486:5 -/
+    Source: 'src/parse.rs', lines 441:4-465:5 -/
 def parse.Input.level_record
   (self : parse.Input) (id : ingest.Index) (level : ingest.LevelRecord) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -20085,7 +19984,7 @@ def env.Environment.str_name
   env.Environment.intern_name self (env.NameKey.Str pre a)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_record]:
-    Source: 'src/parse.rs', lines 450:4-461:5 -/
+    Source: 'src/parse.rs', lines 429:4-440:5 -/
 def parse.Input.name_record
   (self : parse.Input) (id : ingest.Index) («prefix» : ingest.Index)
   (part : ingest.NamePart) :
@@ -20133,15 +20032,15 @@ def parse.Input.name_record
   ok (r, { self with env := e, names := im })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::commit_term]:
-    Source: 'src/parse.rs', lines 312:4-320:5
+    Source: 'src/parse.rs', lines 291:4-299:5
     Visibility: public -/
 def parse.Input.commit_term
   (self : parse.Input) (record : ingest.Record) :
-  Result ((core.result.Result (Option serde_json.value.Value) error_ast.Error)
-    × parse.Input)
+  Result ((core.result.Result (Option json.Value) error_ast.Error) ×
+    parse.Input)
   := do
-  let s : _root_.Sum parse.Input ((core.result.Result (Option
-    serde_json.value.Value) error_ast.Error) × parse.Input) ←
+  let s : _root_.Sum parse.Input ((core.result.Result (Option json.Value)
+    error_ast.Error) × parse.Input) ←
     match record with
     | ingest.Record.Name id «prefix» part =>
       do
@@ -20152,8 +20051,8 @@ def parse.Input.commit_term
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            (Option serde_json.value.Value) (core.convert.FromSame
-            error_ast.Error) residual
+            (Option json.Value) (core.convert.FromSame error_ast.Error)
+            residual
         ok (Sum.inr (r1, self1))
     | ingest.Record.Level id level =>
       do
@@ -20164,8 +20063,8 @@ def parse.Input.commit_term
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            (Option serde_json.value.Value) (core.convert.FromSame
-            error_ast.Error) residual
+            (Option json.Value) (core.convert.FromSame error_ast.Error)
+            residual
         ok (Sum.inr (r1, self1))
     | ingest.Record.Expr id expr =>
       do
@@ -20176,14 +20075,14 @@ def parse.Input.commit_term
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            (Option serde_json.value.Value) (core.convert.FromSame
-            error_ast.Error) residual
+            (Option json.Value) (core.convert.FromSame error_ast.Error)
+            residual
         ok (Sum.inr (r1, self1))
     | ingest.Record.Other v =>
       ok (Sum.inr (core.result.Result.Ok (some v), self))
-  let s1 : _root_.Sum ((core.result.Result (Option serde_json.value.Value)
-    error_ast.Error) × parse.Input) ((core.result.Result (Option
-    serde_json.value.Value) error_ast.Error) × parse.Input) ←
+  let s1 : _root_.Sum ((core.result.Result (Option json.Value) error_ast.Error)
+    × parse.Input) ((core.result.Result (Option json.Value) error_ast.Error) ×
+    parse.Input) ←
     match s with
     | Sum.inl self1 => ok (Sum.inr (core.result.Result.Ok none, self1))
     | Sum.inr p => ok (Sum.inl p)
@@ -20191,36 +20090,35 @@ def parse.Input.commit_term
   | Sum.inl p => ok p
   | Sum.inr p => ok p
 
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{impl core::ops::function::FnOnce<(&'_0 serde_json::value::Value,), core::result::Result<bool, &'_1 str>> for leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse.rs', lines 226:21-226:62 -/
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{closure}<'_0>}::call_once]:
+    Source: 'src/parse.rs', lines 193:43-193:65 -/
 def
-  parse.Input.base_decl.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueResultBoolShared1Str.call_once
-  (c : parse.Input.base_decl.closure) (tupled_args : serde_json.value.Value) :
-  Result (core.result.Result Bool Str)
+  parse.Input.base_decl.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str.call_once
+  (c : parse.Input.base_decl.closure) (tupled_args : error_ast.Error) :
+  Result Str
   := do
-  let o ← serde_json.value.Value.as_bool tupled_args
-  core.option.Option.ok_or o (toStr "invalid isUnsafe")
+  ok (toStr "invalid isUnsafe")
 
-/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{impl core::ops::function::FnOnce<(&'_0 serde_json::value::Value,), core::result::Result<bool, &'_1 str>> for leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 226:21-226:62 -/
+/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::base_decl::{closure}<'_0>}]
+    Source: 'src/parse.rs', lines 193:43-193:65 -/
 @[reducible]
 def
-  parse.Input.base_decl.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueResultBoolShared1Str
-  : core.ops.function.FnOnce parse.Input.base_decl.closure
-  serde_json.value.Value (core.result.Result Bool Str) := {
+  parse.Input.base_decl.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str
+  : core.ops.function.FnOnce parse.Input.base_decl.closure error_ast.Error Str
+  := {
   call_once :=
-    parse.Input.base_decl.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueResultBoolShared1Str.call_once
+    parse.Input.base_decl.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str.call_once
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::name::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 203:24-203:54 -/
+    Source: 'src/parse.rs', lines 170:24-170:54 -/
 def parse.Input.name.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : parse.Input.name.closure) (_ : Unit) : Result error_ast.Error := do
   core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
     (toStr "unknown name index")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::name::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::name::{closure}}]
-    Source: 'src/parse.rs', lines 203:24-203:54 -/
+    Source: 'src/parse.rs', lines 170:24-170:54 -/
 @[reducible]
 def parse.Input.name.closure.Insts.CoreOpsFunctionFnOnceTupleError :
   core.ops.function.FnOnce parse.Input.name.closure Unit error_ast.Error := {
@@ -20228,780 +20126,8 @@ def parse.Input.name.closure.Insts.CoreOpsFunctionFnOnceTupleError :
     parse.Input.name.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
 }
 
-/-- [leap_kernel::parse::natural::{impl core::ops::function::FnOnce<(num_bigint::ParseBigIntError,), leap_kernel::error_ast::Error> for leap_kernel::parse::natural::{closure#1}}::call_once]:
-    Source: 'src/parse.rs', lines 80:25-80:60 -/
-def
-  parse.natural.closure_1.Insts.CoreOpsFunctionFnOnceTupleParseBigIntErrorError.call_once
-  (c : parse.natural.closure_1) (tupled_args : num_bigint.ParseBigIntError) :
-  Result error_ast.Error
-  := do
-  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
-    (toStr "invalid natural number")
-
-/-- Trait implementation: [leap_kernel::parse::natural::{impl core::ops::function::FnOnce<(num_bigint::ParseBigIntError,), leap_kernel::error_ast::Error> for leap_kernel::parse::natural::{closure#1}}]
-    Source: 'src/parse.rs', lines 80:25-80:60 -/
-@[reducible]
-def
-  parse.natural.closure_1.Insts.CoreOpsFunctionFnOnceTupleParseBigIntErrorError
-  : core.ops.function.FnOnce parse.natural.closure_1
-  num_bigint.ParseBigIntError error_ast.Error := {
-  call_once :=
-    parse.natural.closure_1.Insts.CoreOpsFunctionFnOnceTupleParseBigIntErrorError.call_once
-}
-
-/-- [leap_kernel::parse::natural::{impl core::ops::function::FnMut<(u8,), bool> for leap_kernel::parse::natural::{closure}}::call_mut]:
-    Source: 'src/parse.rs', lines 77:44-77:66 -/
-def parse.natural.closure.Insts.CoreOpsFunctionFnMutTupleU8Bool.call_mut
-  (c : parse.natural.closure) (tupled_args : Std.U8) :
-  Result (Bool × parse.natural.closure)
-  := do
-  let b ← core.num.U8.is_ascii_digit tupled_args
-  ok (b, c)
-
-/-- [leap_kernel::parse::natural::{impl core::ops::function::FnOnce<(u8,), bool> for leap_kernel::parse::natural::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 77:44-77:66 -/
-def parse.natural.closure.Insts.CoreOpsFunctionFnOnceTupleU8Bool.call_once
-  (c : parse.natural.closure) (i : Std.U8) : Result Bool := do
-  let (b, _) ←
-    parse.natural.closure.Insts.CoreOpsFunctionFnMutTupleU8Bool.call_mut c i
-  ok b
-
-/-- Trait implementation: [leap_kernel::parse::natural::{impl core::ops::function::FnOnce<(u8,), bool> for leap_kernel::parse::natural::{closure}}]
-    Source: 'src/parse.rs', lines 77:44-77:66 -/
-@[reducible]
-def parse.natural.closure.Insts.CoreOpsFunctionFnOnceTupleU8Bool :
-  core.ops.function.FnOnce parse.natural.closure Std.U8 Bool := {
-  call_once :=
-    parse.natural.closure.Insts.CoreOpsFunctionFnOnceTupleU8Bool.call_once
-}
-
-/-- Trait implementation: [leap_kernel::parse::natural::{impl core::ops::function::FnMut<(u8,), bool> for leap_kernel::parse::natural::{closure}}]
-    Source: 'src/parse.rs', lines 77:44-77:66 -/
-@[reducible]
-def parse.natural.closure.Insts.CoreOpsFunctionFnMutTupleU8Bool :
-  core.ops.function.FnMut parse.natural.closure Std.U8 Bool := {
-  FnOnceInst := parse.natural.closure.Insts.CoreOpsFunctionFnOnceTupleU8Bool
-  call_mut :=
-    parse.natural.closure.Insts.CoreOpsFunctionFnMutTupleU8Bool.call_mut
-}
-
-/-- [leap_kernel::parse::natural]:
-    Source: 'src/parse.rs', lines 69:0-81:1 -/
-def parse.natural
-  (v : serde_json.value.Value) :
-  Result (core.result.Result num_bigint.biguint.BigUint error_ast.Error)
-  := do
-  let o ← serde_json.value.Value.as_u64 v
-  match o with
-  | none =>
-    let o1 ← serde_json.value.Value.as_number v
-    match o1 with
-    | none =>
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-          "expected natural number")
-      ok (core.result.Result.Err e)
-    | some n =>
-      let text ←
-        alloc.string.ToString.Blanket.to_string
-          serde_json.number.Number.Insts.CoreFmtDisplay n
-      let b ← alloc.string.String.is_empty text
-      let s : _root_.Sum Unit ((core.result.Result num_bigint.biguint.BigUint
-        error_ast.Error) × serde_json.value.Value) ←
-        if b
-        then ok (Sum.inl ())
-        else
-          do
-          let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref text
-          let b1 ← core.str.Str.bytes s1
-          let (b2, _) ←
-            core.str.iter.Bytes.Insts.CoreIterTraitsIteratorIteratorU8.all
-              parse.natural.closure.Insts.CoreOpsFunctionFnMutTupleU8Bool b1 ()
-          if b2
-          then
-            let r ←
-              core.str.Str.parse
-                num_bigint.biguint.BigUint.Insts.CoreStrTraitsFromStrParseBigIntError
-                s1
-            let r1 ←
-              core.result.Result.map_err
-                parse.natural.closure_1.Insts.CoreOpsFunctionFnOnceTupleParseBigIntErrorError
-                r ()
-            ok (Sum.inr (r1, v))
-          else ok (Sum.inl ())
-      match s with
-      | Sum.inl _ =>
-        let e ←
-          core.convert.IntoFrom.into
-            error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-            "expected natural number")
-        ok (core.result.Result.Err e)
-      | Sum.inr p => ok (let (r, _) := p
-                         r)
-  | some n =>
-    let bu ←
-      core.convert.IntoFrom.into
-        num_bigint.biguint.BigUint.Insts.CoreConvertFromU64 n
-    ok (core.result.Result.Ok bu)
-
-/-- [leap_kernel::parse::index]:
-    Source: 'src/parse.rs', lines 82:0-88:1 -/
-def parse.index
-  (v : serde_json.value.Value) :
-  Result (core.result.Result ingest.Index error_ast.Error)
-  := do
-  let o ← serde_json.value.Value.as_u64 v
-  match o with
-  | none =>
-    let r ← parse.natural v
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      ok (core.result.Result.Ok (ingest.Index.Big val))
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        ingest.Index (core.convert.FromSame error_ast.Error) residual
-  | some n => ok (core.result.Result.Ok (ingest.Index.Small n))
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::name]:
-    Source: 'src/parse.rs', lines 199:4-204:5
-    Visibility: public -/
-def parse.Input.name
-  (self : parse.Input) (v : serde_json.value.Value) :
-  Result (core.result.Result Std.U32 error_ast.Error)
-  := do
-  let r ← parse.index v
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let o ← parse.IndexMap.get self.names val
-    let o1 ← core.option.OptionShared0T.copied core.marker.CopyU32 o
-    core.option.Option.ok_or_else
-      parse.Input.name.closure.Insts.CoreOpsFunctionFnOnceTupleError o1 ()
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      Std.U32 (core.convert.FromSame error_ast.Error) residual
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::names::{impl core::ops::function::FnMut<(&'_0 serde_json::value::Value,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::names::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/parse.rs', lines 212:29-212:45 -/
-def
-  parse.Input.names.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueResultU32Error.call_mut
-  (c : parse.Input.names.closure) (tupled_args : serde_json.value.Value) :
-  Result ((core.result.Result Std.U32 error_ast.Error) ×
-    parse.Input.names.closure)
-  := do
-  let r ← parse.Input.name c tupled_args
-  ok (r, c)
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::names::{impl core::ops::function::FnOnce<(&'_0 serde_json::value::Value,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::names::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse.rs', lines 212:29-212:45 -/
-def
-  parse.Input.names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueResultU32Error.call_once
-  (c : parse.Input.names.closure) (v : serde_json.value.Value) :
-  Result (core.result.Result Std.U32 error_ast.Error)
-  := do
-  let (r, _) ←
-    parse.Input.names.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueResultU32Error.call_mut
-      c v
-  ok r
-
-/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::names::{impl core::ops::function::FnOnce<(&'_0 serde_json::value::Value,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::names::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 212:29-212:45 -/
-@[reducible]
-def
-  parse.Input.names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueResultU32Error
-  : core.ops.function.FnOnce parse.Input.names.closure serde_json.value.Value
-  (core.result.Result Std.U32 error_ast.Error) := {
-  call_once :=
-    parse.Input.names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueResultU32Error.call_once
-}
-
-/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::names::{impl core::ops::function::FnMut<(&'_0 serde_json::value::Value,), core::result::Result<u32, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::names::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 212:29-212:45 -/
-@[reducible]
-def
-  parse.Input.names.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueResultU32Error
-  : core.ops.function.FnMut parse.Input.names.closure serde_json.value.Value
-  (core.result.Result Std.U32 error_ast.Error) := {
-  FnOnceInst :=
-    parse.Input.names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueResultU32Error
-  call_mut :=
-    parse.Input.names.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueResultU32Error.call_mut
-}
-
-/-- [leap_kernel::parse::array::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::array::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 172:28-172:54 -/
-def parse.array.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-  (c : parse.array.closure) (_ : Unit) : Result error_ast.Error := do
-  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
-    (toStr "expected array")
-
-/-- Trait implementation: [leap_kernel::parse::array::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::array::{closure}}]
-    Source: 'src/parse.rs', lines 172:28-172:54 -/
-@[reducible]
-def parse.array.closure.Insts.CoreOpsFunctionFnOnceTupleError :
-  core.ops.function.FnOnce parse.array.closure Unit error_ast.Error := {
-  call_once :=
-    parse.array.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-}
-
-/-- [leap_kernel::parse::array]:
-    Source: 'src/parse.rs', lines 171:0-173:1
-    Visibility: public -/
-def parse.array
-  (v : serde_json.value.Value) :
-  Result (core.result.Result (alloc.vec.Vec serde_json.value.Value)
-    error_ast.Error)
-  := do
-  let o ← serde_json.value.Value.as_array v
-  core.option.Option.ok_or_else
-    parse.array.closure.Insts.CoreOpsFunctionFnOnceTupleError o ()
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::names]:
-    Source: 'src/parse.rs', lines 211:4-213:5
-    Visibility: public -/
-def parse.Input.impl.names
-  (self : parse.Input) (v : serde_json.value.Value) :
-  Result (core.result.Result (alloc.vec.Vec Std.U32) error_ast.Error)
-  := do
-  let r ← parse.array v
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let s := alloc.vec.Vec.deref val
-    let i ← core.slice.Slice.iter s
-    let m ←
-      core.iter.traits.iterator.Iterator.map.default
-        (core.iter.traits.iterator.IteratorSliceIter serde_json.value.Value)
-        parse.Input.names.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueResultU32Error
-        i self
-    core.iter.traits.iterator.Iterator.collect.default
-      (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
-      (core.iter.traits.iterator.IteratorSliceIter serde_json.value.Value)
-      parse.Input.names.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueResultU32Error)
-      (core.result.Result.Insts.CoreIterTraitsCollectFromIteratorResult
-      error_ast.Error (core.iter.traits.collect.FromIteratorVec Std.U32)) m
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      (alloc.vec.Vec Std.U32) (core.convert.FromSame error_ast.Error) residual
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::expr::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 209:24-209:60 -/
-def parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-  (c : parse.Input.expr.closure) (_ : Unit) : Result error_ast.Error := do
-  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
-    (toStr "unknown expression index")
-
-/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::expr::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::expr::{closure}}]
-    Source: 'src/parse.rs', lines 209:24-209:60 -/
-@[reducible]
-def parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleError :
-  core.ops.function.FnOnce parse.Input.expr.closure Unit error_ast.Error := {
-  call_once :=
-    parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-}
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr]:
-    Source: 'src/parse.rs', lines 205:4-210:5
-    Visibility: public -/
-def parse.Input.expr
-  (self : parse.Input) (v : serde_json.value.Value) :
-  Result (core.result.Result Std.U32 error_ast.Error)
-  := do
-  let r ← parse.index v
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let o ← parse.IndexMap.get self.exprs val
-    let o1 ← core.option.OptionShared0T.copied core.marker.CopyU32 o
-    core.option.Option.ok_or_else
-      parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleError o1 ()
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      Std.U32 (core.convert.FromSame error_ast.Error) residual
-
-/-- [leap_kernel::parse::field::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::field::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse.rs', lines 157:24-157:62 -/
-def parse.field.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-  (c : parse.field.closure) (_ : Unit) : Result error_ast.Error := do
-  let a ←
-    core.fmt.rt.Argument.new_display (Shared0T.Insts.CoreFmtDisplay
-      Str.Insts.CoreFmtDisplay) c
-  let a1 ←
-    core.fmt.Arguments.new
-      (Array.make 17#usize [
-        14#u8, 109#u8, 105#u8, 115#u8, 115#u8, 105#u8, 110#u8, 103#u8, 32#u8,
-        102#u8, 105#u8, 101#u8, 108#u8, 100#u8, 32#u8, 192#u8, 0#u8
-        ]) (Array.make 1#usize [ a ])
-  let s ← alloc.fmt.format a1
-  let s1 ← core.hint.must_use s
-  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromString s1
-
-/-- Trait implementation: [leap_kernel::parse::field::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::field::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 157:24-157:62 -/
-@[reducible]
-def parse.field.closure.Insts.CoreOpsFunctionFnOnceTupleError :
-  core.ops.function.FnOnce parse.field.closure Unit error_ast.Error := {
-  call_once :=
-    parse.field.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-}
-
-/-- [leap_kernel::parse::field]:
-    Source: 'src/parse.rs', lines 156:0-158:1
-    Visibility: public -/
-def parse.field
-  (v : serde_json.value.Value) (k : Str) :
-  Result (core.result.Result serde_json.value.Value error_ast.Error)
-  := do
-  let o ←
-    serde_json.value.Value.get (Shared0T.Insts.Serde_jsonValueIndexIndex
-      Str.Insts.Serde_jsonValueIndexIndex) v k
-  core.option.Option.ok_or_else
-    parse.field.closure.Insts.CoreOpsFunctionFnOnceTupleError o k
-
-/-- [leap_kernel::parse::has_duplicates]: loop 0:
-    Source: 'src/parse.rs', lines 92:14-98:1 -/
-@[rust_loop]
-def parse.has_duplicates_loop
-  (names : Slice Std.U32)
-  (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
-  alloc.alloc.Global) (iter : core.slice.iter.Iter Std.U32) :
-  Result Bool
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  let s : _root_.Sum Unit (_root_.Sum ((Slice Std.U32) ×
-    (std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
-    alloc.alloc.Global) × (core.slice.iter.Iter Std.U32)) (Bool × (Slice
-    Std.U32))) ←
-    match o with
-    | none => ok (Sum.inr (Sum.inr (false, names)))
-    | some n =>
-      do
-      let (b, seen1) ←
-        std.collections.hash.set.HashSet.insert core.cmp.EqU32
-          U32.Insts.CoreHashHash
-          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher seen n
-      if b
-      then ok (Sum.inr (Sum.inl (names, seen1, iter1)))
-      else ok (Sum.inl ())
-  match s with
-  | Sum.inl _ => ok true
-  | Sum.inr s1 =>
-    match s1 with
-    | Sum.inl t => let (s2, hs, i) := t
-                   parse.has_duplicates_loop s2 hs i
-    | Sum.inr p => let (b, _) := p
-                   ok b
-partial_fixpoint
-
-/-- [leap_kernel::parse::has_duplicates]:
-    Source: 'src/parse.rs', lines 90:0-98:1 -/
-def parse.has_duplicates (names : Slice Std.U32) : Result Bool := do
-  let seen ←
-    std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
-      Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      names
-  parse.has_duplicates_loop names seen iter
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::base_decl]:
-    Source: 'src/parse.rs', lines 214:4-231:5
-    Visibility: public -/
-def parse.Input.base_decl
-  (self : parse.Input) (v : serde_json.value.Value) (kind : env.Kind) :
-  Result (core.result.Result env.Decl error_ast.Error)
-  := do
-  let r ← parse.field v (toStr "levelParams")
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  let s : _root_.Sum ((core.result.Result env.Decl error_ast.Error) ×
-    parse.Input × serde_json.value.Value) (_root_.Sum ((core.result.Result
-    env.Decl error_ast.Error) × parse.Input × serde_json.value.Value)
-    ((core.result.Result env.Decl error_ast.Error) × parse.Input ×
-    serde_json.value.Value)) ←
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      do
-      let r1 ← parse.Input.impl.names self val
-      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-      match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let s1 := alloc.vec.Vec.deref val1
-        let b ← parse.has_duplicates s1
-        let s2 : _root_.Sum (core.result.Result env.Decl error_ast.Error)
-          ((core.result.Result env.Decl error_ast.Error) × parse.Input ×
-          serde_json.value.Value) ←
-          if b
-          then
-            do
-            let e ←
-              core.convert.IntoFrom.into
-                error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-                "duplicate universe parameters")
-            ok (Sum.inl (core.result.Result.Err e))
-          else
-            do
-            let r2 ← parse.field v (toStr "name")
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue val2 =>
-              let r3 ← parse.Input.name self val2
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue val3 =>
-                let r4 ← parse.field v (toStr "type")
-                let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-                match cf4 with
-                | core.ops.control_flow.ControlFlow.Continue val4 =>
-                  let r5 ← parse.Input.expr self val4
-                  let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
-                  match cf5 with
-                  | core.ops.control_flow.ControlFlow.Continue val5 =>
-                    let o ←
-                      serde_json.value.Value.get
-                        (Shared0T.Insts.Serde_jsonValueIndexIndex
-                        Str.Insts.Serde_jsonValueIndexIndex) v (toStr
-                        "isUnsafe")
-                    let o1 ←
-                      core.option.Option.map
-                        parse.Input.base_decl.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueResultBoolShared1Str
-                        o ()
-                    let r6 ← core.option.OptionResult.transpose o1
-                    let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r6
-                    match cf6 with
-                    | core.ops.control_flow.ControlFlow.Continue val6 =>
-                      let b1 ← lift (core.option.Option.unwrap_or val6 false)
-                      ok (Sum.inr (core.result.Result.Ok
-                        ({
-                           «name» := val3,
-                           params := val1,
-                           ty := val5,
-                           kind,
-                           unsafe_ := b1,
-                           «partial» := false
-                         } : env.Decl), self, v))
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r7 ←
-                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          env.Decl
-                          error_ast.Error.Insts.CoreConvertFromShared0Str
-                          residual
-                      ok (Sum.inl r7)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    let r6 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        env.Decl (core.convert.FromSame error_ast.Error)
-                        residual
-                    ok (Sum.inl r6)
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  let r5 ←
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      env.Decl (core.convert.FromSame error_ast.Error) residual
-                  ok (Sum.inl r5)
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r4 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    env.Decl (core.convert.FromSame error_ast.Error) residual
-                ok (Sum.inl r4)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r3 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  env.Decl (core.convert.FromSame error_ast.Error) residual
-              ok (Sum.inl r3)
-        match s2 with
-        | Sum.inl r2 => ok (Sum.inr (Sum.inr (r2, self, v)))
-        | Sum.inr t => ok (Sum.inr (Sum.inl t))
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r2 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            env.Decl (core.convert.FromSame error_ast.Error) residual
-        ok (Sum.inl (r2, self, v))
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      do
-      let r1 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          env.Decl (core.convert.FromSame error_ast.Error) residual
-      ok (Sum.inl (r1, self, v))
-  let s1 : _root_.Sum ((core.result.Result env.Decl error_ast.Error) ×
-    parse.Input × serde_json.value.Value) ((core.result.Result env.Decl
-    error_ast.Error) × parse.Input × serde_json.value.Value) ←
-    match s with
-    | Sum.inl t => ok (Sum.inl t)
-    | Sum.inr s2 =>
-      match s2 with
-      | Sum.inl t => ok (Sum.inr t)
-      | Sum.inr t => ok (Sum.inl t)
-  match s1 with
-  | Sum.inl t => let (r1, _, _) := t
-                 ok r1
-  | Sum.inr t => ok (let (r1, _, _) := t
-                     r1)
-
-/-- [leap_kernel::parse::string::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::string::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 175:26-175:53 -/
-def parse.string.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-  (c : parse.string.closure) (_ : Unit) : Result error_ast.Error := do
-  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
-    (toStr "expected string")
-
-/-- Trait implementation: [leap_kernel::parse::string::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::string::{closure}}]
-    Source: 'src/parse.rs', lines 175:26-175:53 -/
-@[reducible]
-def parse.string.closure.Insts.CoreOpsFunctionFnOnceTupleError :
-  core.ops.function.FnOnce parse.string.closure Unit error_ast.Error := {
-  call_once :=
-    parse.string.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-}
-
-/-- [leap_kernel::parse::string]:
-    Source: 'src/parse.rs', lines 174:0-176:1
-    Visibility: public -/
-def parse.string
-  (v : serde_json.value.Value) :
-  Result (core.result.Result Str error_ast.Error)
-  := do
-  let o ← serde_json.value.Value.as_str v
-  core.option.Option.ok_or_else
-    parse.string.closure.Insts.CoreOpsFunctionFnOnceTupleError o ()
-
-/-- [leap_kernel::parse::flag::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::flag::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse.rs', lines 169:20-169:61 -/
-def parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-  (c : parse.flag.closure) (_ : Unit) : Result error_ast.Error := do
-  let a ←
-    core.fmt.rt.Argument.new_display (Shared0T.Insts.CoreFmtDisplay
-      Str.Insts.CoreFmtDisplay) c
-  let a1 ←
-    core.fmt.Arguments.new
-      (Array.make 20#usize [
-        17#u8, 101#u8, 120#u8, 112#u8, 101#u8, 99#u8, 116#u8, 101#u8, 100#u8,
-        32#u8, 98#u8, 111#u8, 111#u8, 108#u8, 101#u8, 97#u8, 110#u8, 32#u8,
-        192#u8, 0#u8
-        ]) (Array.make 1#usize [ a ])
-  let s ← alloc.fmt.format a1
-  let s1 ← core.hint.must_use s
-  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromString s1
-
-/-- Trait implementation: [leap_kernel::parse::flag::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::flag::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 169:20-169:61 -/
-@[reducible]
-def parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleError :
-  core.ops.function.FnOnce parse.flag.closure Unit error_ast.Error := {
-  call_once :=
-    parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-}
-
-/-- [leap_kernel::parse::flag]:
-    Source: 'src/parse.rs', lines 166:0-170:1
-    Visibility: public -/
-def parse.flag
-  (v : serde_json.value.Value) (k : Str) :
-  Result (core.result.Result Bool error_ast.Error)
-  := do
-  let r ← parse.field v k
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let o ← serde_json.value.Value.as_bool val
-    core.option.Option.ok_or_else
-      parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleError o k
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      Bool (core.convert.FromSame error_ast.Error) residual
-
-/-- [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), leap_kernel::error_ast::Error> for leap_kernel::parse::uint::{closure#1}}::call_once]:
-    Source: 'src/parse.rs', lines 164:17-164:47 -/
-def
-  parse.uint.closure_1.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorError.call_once
-  (c : parse.uint.closure_1) (tupled_args : core.num.error.TryFromIntError) :
-  Result error_ast.Error
-  := do
-  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
-    (toStr "integer too large")
-
-/-- Trait implementation: [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), leap_kernel::error_ast::Error> for leap_kernel::parse::uint::{closure#1}}]
-    Source: 'src/parse.rs', lines 164:17-164:47 -/
-@[reducible]
-def parse.uint.closure_1.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorError :
-  core.ops.function.FnOnce parse.uint.closure_1 core.num.error.TryFromIntError
-  error_ast.Error := {
-  call_once :=
-    parse.uint.closure_1.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorError.call_once
-}
-
-/-- [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(u32,), usize> for leap_kernel::parse::uint::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 163:13-163:27 -/
-def parse.uint.closure.Insts.CoreOpsFunctionFnOnceTupleU32Usize.call_once
-  (c : parse.uint.closure) (tupled_args : Std.U32) : Result Std.Usize := do
-  ok (UScalar.cast .Usize tupled_args)
-
-/-- Trait implementation: [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(u32,), usize> for leap_kernel::parse::uint::{closure}}]
-    Source: 'src/parse.rs', lines 163:13-163:27 -/
-@[reducible]
-def parse.uint.closure.Insts.CoreOpsFunctionFnOnceTupleU32Usize :
-  core.ops.function.FnOnce parse.uint.closure Std.U32 Std.Usize := {
-  call_once :=
-    parse.uint.closure.Insts.CoreOpsFunctionFnOnceTupleU32Usize.call_once
-}
-
-/-- [leap_kernel::parse::number::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::number::{closure}}::call_once]:
-    Source: 'src/parse.rs', lines 147:20-147:60 -/
-def parse.number.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-  (c : parse.number.closure) (_ : Unit) : Result error_ast.Error := do
-  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
-    (toStr "expected nonnegative integer")
-
-/-- Trait implementation: [leap_kernel::parse::number::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::number::{closure}}]
-    Source: 'src/parse.rs', lines 147:20-147:60 -/
-@[reducible]
-def parse.number.closure.Insts.CoreOpsFunctionFnOnceTupleError :
-  core.ops.function.FnOnce parse.number.closure Unit error_ast.Error := {
-  call_once :=
-    parse.number.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-}
-
-/-- [leap_kernel::parse::number]:
-    Source: 'src/parse.rs', lines 145:0-148:1
-    Visibility: public -/
-def parse.number
-  (v : serde_json.value.Value) :
-  Result (core.result.Result Std.U64 error_ast.Error)
-  := do
-  let o ← serde_json.value.Value.as_u64 v
-  core.option.Option.ok_or_else
-    parse.number.closure.Insts.CoreOpsFunctionFnOnceTupleError o ()
-
-/-- [leap_kernel::parse::uint]:
-    Source: 'src/parse.rs', lines 161:0-165:1
-    Visibility: public -/
-def parse.uint
-  (v : serde_json.value.Value) (k : Str) :
-  Result (core.result.Result Std.Usize error_ast.Error)
-  := do
-  let r ← parse.field v k
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  let s : _root_.Sum ((core.result.Result Std.Usize error_ast.Error) ×
-    serde_json.value.Value × Str) ((core.result.Result Std.Usize
-    error_ast.Error) × serde_json.value.Value × Str) ←
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      do
-      let r1 ← parse.number val
-      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-      match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let r2 ← U32.Insts.CoreConvertTryFromU64TryFromIntError.try_from val1
-        let r3 ←
-          core.result.Result.map
-            parse.uint.closure.Insts.CoreOpsFunctionFnOnceTupleU32Usize r2 ()
-        let r4 ←
-          core.result.Result.map_err
-            parse.uint.closure_1.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorError
-            r3 ()
-        ok (Sum.inr (r4, v, k))
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r2 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            Std.Usize (core.convert.FromSame error_ast.Error) residual
-        ok (Sum.inl (r2, v, k))
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      do
-      let r1 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Std.Usize (core.convert.FromSame error_ast.Error) residual
-      ok (Sum.inl (r1, v, k))
-  match s with
-  | Sum.inl t => let (r1, _, _) := t
-                 ok r1
-  | Sum.inr t => ok (let (r1, _, _) := t
-                     r1)
-
-/-- [leap_kernel::error_ast::{impl core::fmt::Debug for leap_kernel::error_ast::Error}::fmt]:
-    Source: 'src/error_ast.rs', lines 5:33-5:38
-    Visibility: public -/
-def error_ast.Error.Insts.CoreFmtDebug.fmt
-  (self : error_ast.Error) (f : core.fmt.Formatter) :
-  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
-  := do
-  match self with
-  | error_ast.Error.Invalid __self_0 =>
-    let __self_01 :=
-      Dyn.mk _ (core.fmt.DebugShared alloc.string.String.Insts.CoreFmtDebug)
-        __self_0
-    core.fmt.Formatter.debug_tuple_field1_finish f (toStr "Invalid") __self_01
-  | error_ast.Error.Unsupported __self_0 =>
-    let __self_01 :=
-      Dyn.mk _ (core.fmt.DebugShared alloc.string.String.Insts.CoreFmtDebug)
-        __self_0
-    core.fmt.Formatter.debug_tuple_field1_finish f (toStr "Unsupported")
-      __self_01
-
-/-- Trait implementation: [leap_kernel::error_ast::{impl core::fmt::Debug for leap_kernel::error_ast::Error}]
-    Source: 'src/error_ast.rs', lines 5:33-5:38 -/
-@[reducible]
-def error_ast.Error.Insts.CoreFmtDebug : core.fmt.Debug error_ast.Error := {
-  fmt := error_ast.Error.Insts.CoreFmtDebug.fmt
-}
-
-/-- [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnMut<(&'_0 serde_json::value::Value,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/native.rs', lines 109:25-113:21 -/
-def
-  native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueRule.call_mut
-  (c : native.Reference.record.closure) (tupled_args : serde_json.value.Value)
-  :
-  Result (env.Rule × native.Reference.record.closure)
-  := do
-  let r ← parse.field tupled_args (toStr "ctor")
-  let v ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r
-  let r1 ← parse.Input.name c v
-  let i ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r1
-  let r2 ← parse.uint tupled_args (toStr "nfields")
-  let i1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r2
-  let r3 ← parse.field tupled_args (toStr "rhs")
-  let v1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r3
-  let r4 ← parse.Input.expr c v1
-  let i2 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r4
-  ok ({ ctor := i, nfields := i1, rhs := i2 }, c)
-
-/-- [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnOnce<(&'_0 serde_json::value::Value,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/native.rs', lines 109:25-113:21 -/
-def
-  native.Reference.record.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueRule.call_once
-  (c : native.Reference.record.closure) (v : serde_json.value.Value) :
-  Result env.Rule
-  := do
-  let (r, _) ←
-    native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueRule.call_mut
-      c v
-  ok r
-
-/-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnOnce<(&'_0 serde_json::value::Value,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}]
-    Source: 'src/native.rs', lines 109:25-113:21 -/
-@[reducible]
-def
-  native.Reference.record.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueRule
-  : core.ops.function.FnOnce native.Reference.record.closure
-  serde_json.value.Value env.Rule := {
-  call_once :=
-    native.Reference.record.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueRule.call_once
-}
-
-/-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnMut<(&'_0 serde_json::value::Value,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}]
-    Source: 'src/native.rs', lines 109:25-113:21 -/
-@[reducible]
-def
-  native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueRule
-  : core.ops.function.FnMut native.Reference.record.closure
-  serde_json.value.Value env.Rule := {
-  FnOnceInst :=
-    native.Reference.record.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ValueRule
-  call_mut :=
-    native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueRule.call_mut
-}
-
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), num_bigint::biguint::BigUint> for leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural::{closure}<'a, '_1, '_2>}::call_once]:
-    Source: 'src/json.rs', lines 460:41-464:9 -/
+    Source: 'src/json.rs', lines 464:41-468:9 -/
 def
   json.Value.as_natural.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorBigUint.call_once
   (c : json.Value.as_natural.closure)
@@ -21015,7 +20141,7 @@ def
     (toStr "digits form a natural number")
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), num_bigint::biguint::BigUint> for leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural::{closure}<'a, '_1, '_2>}]
-    Source: 'src/json.rs', lines 460:41-464:9 -/
+    Source: 'src/json.rs', lines 464:41-468:9 -/
 @[reducible]
 def
   json.Value.as_natural.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorBigUint
@@ -21026,7 +20152,7 @@ def
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{impl core::ops::function::FnMut<(u8,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{closure}<'a, '_1>}::call_mut]:
-    Source: 'src/json.rs', lines 443:31-443:53 -/
+    Source: 'src/json.rs', lines 447:31-447:53 -/
 def
   json.Value.natural_digits.closure.Insts.CoreOpsFunctionFnMutTupleU8Bool.call_mut
   (c : json.Value.natural_digits.closure) (tupled_args : Std.U8) :
@@ -21036,7 +20162,7 @@ def
   ok (b, ())
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{impl core::ops::function::FnOnce<(u8,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{closure}<'a, '_1>}::call_once]:
-    Source: 'src/json.rs', lines 443:31-443:53 -/
+    Source: 'src/json.rs', lines 447:31-447:53 -/
 def
   json.Value.natural_digits.closure.Insts.CoreOpsFunctionFnOnceTupleU8Bool.call_once
   (c : json.Value.natural_digits.closure) (i : Std.U8) : Result Bool := do
@@ -21046,7 +20172,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{impl core::ops::function::FnOnce<(u8,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{closure}<'a, '_1>}]
-    Source: 'src/json.rs', lines 443:31-443:53 -/
+    Source: 'src/json.rs', lines 447:31-447:53 -/
 @[reducible]
 def json.Value.natural_digits.closure.Insts.CoreOpsFunctionFnOnceTupleU8Bool :
   core.ops.function.FnOnce json.Value.natural_digits.closure Std.U8 Bool := {
@@ -21055,7 +20181,7 @@ def json.Value.natural_digits.closure.Insts.CoreOpsFunctionFnOnceTupleU8Bool :
 }
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{impl core::ops::function::FnMut<(u8,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{closure}<'a, '_1>}]
-    Source: 'src/json.rs', lines 443:31-443:53 -/
+    Source: 'src/json.rs', lines 447:31-447:53 -/
 @[reducible]
 def json.Value.natural_digits.closure.Insts.CoreOpsFunctionFnMutTupleU8Bool :
   core.ops.function.FnMut json.Value.natural_digits.closure Std.U8 Bool := {
@@ -21073,7 +20199,7 @@ def json.Value.item (self : json.Value) : Result json.Item := do
     self.doc.items i
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits]:
-    Source: 'src/json.rs', lines 438:4-447:5 -/
+    Source: 'src/json.rs', lines 442:4-451:5 -/
 def json.Value.natural_digits
   (self : json.Value) : Result (core.result.Result Str error_ast.Error) := do
   let i ← json.Value.item self
@@ -21130,7 +20256,7 @@ def json.Value.natural_digits
     ok (core.result.Result.Err e)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural]:
-    Source: 'src/json.rs', lines 458:4-465:5
+    Source: 'src/json.rs', lines 462:4-469:5
     Visibility: public -/
 def json.Value.as_natural
   (self : json.Value) :
@@ -21151,6 +20277,448 @@ def json.Value.as_natural
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       (core.result.Result Std.U64 num_bigint.biguint.BigUint)
       (core.convert.FromSame error_ast.Error) residual
+
+/-- [leap_kernel::ingest::index]:
+    Source: 'src/ingest.rs', lines 58:0-63:1
+    Visibility: public -/
+def ingest.index
+  (v : json.Value) :
+  Result (core.result.Result ingest.Index error_ast.Error)
+  := do
+  let r ← json.Value.as_natural v
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ←
+      match val with
+      | core.result.Result.Ok n => ok (ingest.Index.Small n)
+      | core.result.Result.Err n => ok (ingest.Index.Big n)
+    ok (core.result.Result.Ok i)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      ingest.Index (core.convert.FromSame error_ast.Error) residual
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::name]:
+    Source: 'src/parse.rs', lines 166:4-171:5
+    Visibility: public -/
+def parse.Input.name
+  (self : parse.Input) (v : json.Value) :
+  Result (core.result.Result Std.U32 error_ast.Error)
+  := do
+  let r ← ingest.index v
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let o ← parse.IndexMap.get self.names val
+    let o1 ← core.option.OptionShared0T.copied core.marker.CopyU32 o
+    core.option.Option.ok_or_else
+      parse.Input.name.closure.Insts.CoreOpsFunctionFnOnceTupleError o1 ()
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Std.U32 (core.convert.FromSame error_ast.Error) residual
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::elements]:
+    Source: 'src/json.rs', lines 418:4-427:5
+    Visibility: public -/
+def json.Value.elements
+  (self : json.Value) :
+  Result (core.result.Result json.Elements error_ast.Error)
+  := do
+  let i ← json.Value.item self
+  match i with
+  | json.Item.Null =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "expected array")
+    ok (core.result.Result.Err e)
+  | json.Item.Bool _ =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "expected array")
+    ok (core.result.Result.Err e)
+  | json.Item.Number _ _ =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "expected array")
+    ok (core.result.Result.Err e)
+  | json.Item.String _ _ _ =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "expected array")
+    ok (core.result.Result.Err e)
+  | json.Item.Array first len =>
+    let i1 ← lift (UScalar.cast .Usize first)
+    let i2 ← first + len
+    let i3 ← lift (UScalar.cast .Usize i2)
+    ok (core.result.Result.Ok { array := self, next := i1, «end» := i3 })
+  | json.Item.Object _ _ =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "expected array")
+    ok (core.result.Result.Err e)
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::at]:
+    Source: 'src/json.rs', lines 377:4-379:5 -/
+def json.Value.at
+  (self : json.Value) (index : Std.U32) : Result json.Value := do
+  ok { self with index }
+
+/-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::next]:
+    Source: 'src/json.rs', lines 360:4-367:5
+    Visibility: public -/
+def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next
+  (self : json.Elements) : Result ((Option json.Value) × json.Elements) := do
+  let (o, i) ←
+    if self.next = self.end
+    then ok (none, self.next)
+    else
+      do
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          self.array.doc.links self.next
+      let i2 ← self.next + 1#usize
+      let v ← json.Value.at self.array i1
+      ok (some v, i2)
+  ok (o, { self with next := i })
+
+/-- Trait implementation: [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}]
+    Source: 'src/json.rs', lines 358:0-371:1 -/
+@[reducible]
+impl_def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue :
+  core.iter.traits.iterator.Iterator json.Elements json.Value := {
+  next := json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next
+  step_by := core.iter.traits.iterator.Iterator.step_by.trait_default
+    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue
+  enumerate := core.iter.traits.iterator.Iterator.enumerate.trait_default
+    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue
+  take := core.iter.traits.iterator.Iterator.take.trait_default
+    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue
+}
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::names]: loop 0:
+    Source: 'src/parse.rs', lines 180:8-182:9
+    Visibility: public -/
+@[rust_loop]
+def parse.Input.impl.names_loop
+  (self : parse.Input) (s : Str) (d : json.Document) (i : Std.U32)
+  (names : alloc.vec.Vec Std.U32) (iter : json.Elements) (s1 : Str)
+  (d1 : json.Document) :
+  Result (_root_.Sum (parse.Input × Str × json.Document × Std.U32 ×
+    (alloc.vec.Vec Std.U32) × json.Elements × Str × json.Document × (Option
+    json.Value)) ((core.result.Result (alloc.vec.Vec Std.U32) error_ast.Error)
+    × parse.Input × Str × json.Document × Std.U32 × (alloc.vec.Vec Std.U32)))
+  := do
+  let (o, iter1) ←
+    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next iter
+  match o with
+  | none => ok (Sum.inl (self, s, d, i, names, iter1, s1, d1, o))
+  | some v =>
+    let r ← parse.Input.name self v
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let names1 ← alloc.vec.Vec.push names val
+      parse.Input.impl.names_loop self s d i names1 iter1 s1 d1
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          (alloc.vec.Vec Std.U32) (core.convert.FromSame error_ast.Error)
+          residual
+      ok (Sum.inr (r1, self, s, d, i, names))
+partial_fixpoint
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::names]:
+    Source: 'src/parse.rs', lines 178:4-184:5
+    Visibility: public -/
+def parse.Input.impl.names
+  (self : parse.Input) (v : json.Value) :
+  Result (core.result.Result (alloc.vec.Vec Std.U32) error_ast.Error)
+  := do
+  let r ← json.Value.elements v
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  let s : _root_.Sum ((core.result.Result (alloc.vec.Vec Std.U32)
+    error_ast.Error) × parse.Input × Str × json.Document × (alloc.vec.Vec
+    Std.U32)) ((core.result.Result (alloc.vec.Vec Std.U32) error_ast.Error) ×
+    parse.Input × Str × json.Document) ←
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue e =>
+      do
+      let s1 : _root_.Sum (parse.Input × Str × json.Document × Std.U32 ×
+        (alloc.vec.Vec Std.U32) × json.Elements × Str × json.Document × (Option
+        json.Value)) ((core.result.Result (alloc.vec.Vec Std.U32)
+        error_ast.Error) × parse.Input × Str × json.Document × Std.U32 ×
+        (alloc.vec.Vec Std.U32)) ←
+        parse.Input.impl.names_loop self v.text v.doc v.index
+          (alloc.vec.Vec.new Std.U32) e e.array.text e.array.doc
+      match s1 with
+      | Sum.inl t =>
+        let (self1, s2, d, _, names, _, _, _, _) := t
+        ok (Sum.inr (core.result.Result.Ok names, self1, s2, d))
+      | Sum.inr t =>
+        let (r1, i, s2, d, _, v1) := t
+        ok (Sum.inl (r1, i, s2, d, v1))
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      do
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          (alloc.vec.Vec Std.U32) (core.convert.FromSame error_ast.Error)
+          residual
+      ok (Sum.inl (r1, self, v.text, v.doc, alloc.vec.Vec.new Std.U32))
+  match s with
+  | Sum.inl t => let (r1, _, _, _, _) := t
+                 ok r1
+  | Sum.inr t => ok (let (r1, _, _, _) := t
+                     r1)
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::expr::{closure}}::call_once]:
+    Source: 'src/parse.rs', lines 176:24-176:60 -/
+def parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
+  (c : parse.Input.expr.closure) (_ : Unit) : Result error_ast.Error := do
+  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
+    (toStr "unknown expression index")
+
+/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::expr::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::expr::{closure}}]
+    Source: 'src/parse.rs', lines 176:24-176:60 -/
+@[reducible]
+def parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleError :
+  core.ops.function.FnOnce parse.Input.expr.closure Unit error_ast.Error := {
+  call_once :=
+    parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
+}
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr]:
+    Source: 'src/parse.rs', lines 172:4-177:5
+    Visibility: public -/
+def parse.Input.expr
+  (self : parse.Input) (v : json.Value) :
+  Result (core.result.Result Std.U32 error_ast.Error)
+  := do
+  let r ← ingest.index v
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let o ← parse.IndexMap.get self.exprs val
+    let o1 ← core.option.OptionShared0T.copied core.marker.CopyU32 o
+    core.option.Option.ok_or_else
+      parse.Input.expr.closure.Insts.CoreOpsFunctionFnOnceTupleError o1 ()
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Std.U32 (core.convert.FromSame error_ast.Error) residual
+
+/-- [leap_kernel::parse::has_duplicates]: loop 0:
+    Source: 'src/parse.rs', lines 71:14-77:1 -/
+@[rust_loop]
+def parse.has_duplicates_loop
+  (names : Slice Std.U32)
+  (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+  alloc.alloc.Global) (iter : core.slice.iter.Iter Std.U32) :
+  Result Bool
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let s : _root_.Sum Unit (_root_.Sum ((Slice Std.U32) ×
+    (std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+    alloc.alloc.Global) × (core.slice.iter.Iter Std.U32)) (Bool × (Slice
+    Std.U32))) ←
+    match o with
+    | none => ok (Sum.inr (Sum.inr (false, names)))
+    | some n =>
+      do
+      let (b, seen1) ←
+        std.collections.hash.set.HashSet.insert core.cmp.EqU32
+          U32.Insts.CoreHashHash
+          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher seen n
+      if b
+      then ok (Sum.inr (Sum.inl (names, seen1, iter1)))
+      else ok (Sum.inl ())
+  match s with
+  | Sum.inl _ => ok true
+  | Sum.inr s1 =>
+    match s1 with
+    | Sum.inl t => let (s2, hs, i) := t
+                   parse.has_duplicates_loop s2 hs i
+    | Sum.inr p => let (b, _) := p
+                   ok b
+partial_fixpoint
+
+/-- [leap_kernel::parse::has_duplicates]:
+    Source: 'src/parse.rs', lines 69:0-77:1 -/
+def parse.has_duplicates (names : Slice Std.U32) : Result Bool := do
+  let seen ←
+    std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
+      Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      names
+  parse.has_duplicates_loop names seen iter
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_bool]:
+    Source: 'src/json.rs', lines 433:4-438:5
+    Visibility: public -/
+def json.Value.as_bool
+  (self : json.Value) : Result (core.result.Result Bool error_ast.Error) := do
+  let i ← json.Value.item self
+  match i with
+  | json.Item.Null =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "expected boolean")
+    ok (core.result.Result.Err e)
+  | json.Item.Bool b => ok (core.result.Result.Ok b)
+  | json.Item.Number _ _ =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "expected boolean")
+    ok (core.result.Result.Err e)
+  | json.Item.String _ _ _ =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "expected boolean")
+    ok (core.result.Result.Err e)
+  | json.Item.Array _ _ =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "expected boolean")
+    ok (core.result.Result.Err e)
+  | json.Item.Object _ _ =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "expected boolean")
+    ok (core.result.Result.Err e)
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{closure}<'a, '_1, '_2, '_3>}::call_once]:
+    Source: 'src/json.rs', lines 415:24-415:64 -/
+def json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
+  (c : json.Value.field.closure) (_ : Unit) : Result error_ast.Error := do
+  let a ←
+    core.fmt.rt.Argument.new_display (Shared0T.Insts.CoreFmtDisplay
+      Str.Insts.CoreFmtDisplay) c
+  let a1 ←
+    core.fmt.Arguments.new
+      (Array.make 17#usize [
+        14#u8, 109#u8, 105#u8, 115#u8, 115#u8, 105#u8, 110#u8, 103#u8, 32#u8,
+        102#u8, 105#u8, 101#u8, 108#u8, 100#u8, 32#u8, 192#u8, 0#u8
+        ]) (Array.make 1#usize [ a ])
+  let s ← alloc.fmt.format a1
+  let s1 ← core.hint.must_use s
+  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromString s1
+
+/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{closure}<'a, '_1, '_2, '_3>}]
+    Source: 'src/json.rs', lines 415:24-415:64 -/
+@[reducible]
+def json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError :
+  core.ops.function.FnOnce json.Value.field.closure Unit error_ast.Error := {
+  call_once :=
+    json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
+}
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<((core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), leap_kernel::json::Value<'_4>> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
+    Source: 'src/json.rs', lines 410:17-410:27 -/
+def
+  json.Value.get.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairResultCow1StrStringErrorValueValue.call_once
+  (c : json.Value.get.closure_1)
+  (tupled_args : ((core.result.Result (alloc.borrow.Cow Str String)
+  error_ast.Error) × json.Value)) :
+  Result json.Value
+  := do
+  let (_, v) := tupled_args
+  ok v
+
+/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<((core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), leap_kernel::json::Value<'_4>> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
+    Source: 'src/json.rs', lines 410:17-410:27 -/
+@[reducible]
+def
+  json.Value.get.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairResultCow1StrStringErrorValueValue
+  : core.ops.function.FnOnce json.Value.get.closure_1 ((core.result.Result
+  (alloc.borrow.Cow Str String) error_ast.Error) × json.Value) json.Value := {
+  call_once :=
+    json.Value.get.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairResultCow1StrStringErrorValueValue.call_once
+}
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{impl core::ops::function::FnOnce<(&'_2 alloc::borrow::Cow<'_3, str, alloc::string::String>,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
+    Source: 'src/json.rs', lines 409:48-409:60 -/
+def
+  json.Value.get.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool.call_once
+  (c : json.Value.get.closure.closure)
+  (tupled_args : alloc.borrow.Cow Str String) :
+  Result Bool
+  := do
+  alloc.borrow.Cow0StrString.Insts.CoreCmpPartialEqStr.eq tupled_args c
+
+/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{impl core::ops::function::FnOnce<(&'_2 alloc::borrow::Cow<'_3, str, alloc::string::String>,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
+    Source: 'src/json.rs', lines 409:48-409:60 -/
+@[reducible]
+def
+  json.Value.get.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool
+  : core.ops.function.FnOnce json.Value.get.closure.closure (alloc.borrow.Cow
+  Str String) Bool := {
+  call_once :=
+    json.Value.get.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool.call_once
+}
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnMut<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
+    Source: 'src/json.rs', lines 409:18-409:61 -/
+def
+  json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorValueBool.call_mut
+  (c : json.Value.get.closure)
+  (tupled_args : ((core.result.Result (alloc.borrow.Cow Str String)
+  error_ast.Error) × json.Value)) :
+  Result (Bool × json.Value.get.closure)
+  := do
+  let (k, _) := tupled_args
+  let r ← core.result.Result.as_ref k
+  let b ←
+    core.result.Result.is_ok_and
+      json.Value.get.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool
+      r c
+  ok (b, c)
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
+    Source: 'src/json.rs', lines 409:18-409:61 -/
+def
+  json.Value.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairResultCow1StrStringErrorValueBool.call_once
+  (c : json.Value.get.closure)
+  (p : ((core.result.Result (alloc.borrow.Cow Str String) error_ast.Error) ×
+  json.Value)) :
+  Result Bool
+  := do
+  let (b, _) ←
+    json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorValueBool.call_mut
+      c p
+  ok b
+
+/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
+    Source: 'src/json.rs', lines 409:18-409:61 -/
+@[reducible]
+def
+  json.Value.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairResultCow1StrStringErrorValueBool
+  : core.ops.function.FnOnce json.Value.get.closure ((core.result.Result
+  (alloc.borrow.Cow Str String) error_ast.Error) × json.Value) Bool := {
+  call_once :=
+    json.Value.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairResultCow1StrStringErrorValueBool.call_once
+}
+
+/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnMut<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
+    Source: 'src/json.rs', lines 409:18-409:61 -/
+@[reducible]
+def
+  json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorValueBool
+  : core.ops.function.FnMut json.Value.get.closure ((core.result.Result
+  (alloc.borrow.Cow Str String) error_ast.Error) × json.Value) Bool := {
+  FnOnceInst :=
+    json.Value.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairResultCow1StrStringErrorValueBool
+  call_mut :=
+    json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorValueBool.call_mut
+}
 
 /-- [leap_kernel::json::unicode_escape::{impl core::ops::function::Fn<(), leap_kernel::error_ast::Error> for leap_kernel::json::unicode_escape::{closure}}::call]:
     Source: 'src/json.rs', lines 253:18-253:63 -/
@@ -21483,149 +21051,8 @@ def json.decode
         "expected string")
     ok (core.result.Result.Err e)
 
-/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_str]:
-    Source: 'src/json.rs', lines 425:4-427:5
-    Visibility: public -/
-def json.Value.as_str
-  (self : json.Value) :
-  Result (core.result.Result (alloc.borrow.Cow Str String) error_ast.Error)
-  := do
-  let i ← json.Value.item self
-  json.decode self.text i
-
-/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/json.rs', lines 411:24-411:64 -/
-def json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-  (c : json.Value.field.closure) (_ : Unit) : Result error_ast.Error := do
-  let a ←
-    core.fmt.rt.Argument.new_display (Shared0T.Insts.CoreFmtDisplay
-      Str.Insts.CoreFmtDisplay) c
-  let a1 ←
-    core.fmt.Arguments.new
-      (Array.make 17#usize [
-        14#u8, 109#u8, 105#u8, 115#u8, 115#u8, 105#u8, 110#u8, 103#u8, 32#u8,
-        102#u8, 105#u8, 101#u8, 108#u8, 100#u8, 32#u8, 192#u8, 0#u8
-        ]) (Array.make 1#usize [ a ])
-  let s ← alloc.fmt.format a1
-  let s1 ← core.hint.must_use s
-  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromString s1
-
-/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/json.rs', lines 411:24-411:64 -/
-@[reducible]
-def json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError :
-  core.ops.function.FnOnce json.Value.field.closure Unit error_ast.Error := {
-  call_once :=
-    json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
-}
-
-/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<((core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), leap_kernel::json::Value<'_4>> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/json.rs', lines 406:17-406:27 -/
-def
-  json.Value.get.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairResultCow1StrStringErrorValueValue.call_once
-  (c : json.Value.get.closure_1)
-  (tupled_args : ((core.result.Result (alloc.borrow.Cow Str String)
-  error_ast.Error) × json.Value)) :
-  Result json.Value
-  := do
-  let (_, v) := tupled_args
-  ok v
-
-/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<((core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), leap_kernel::json::Value<'_4>> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/json.rs', lines 406:17-406:27 -/
-@[reducible]
-def
-  json.Value.get.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairResultCow1StrStringErrorValueValue
-  : core.ops.function.FnOnce json.Value.get.closure_1 ((core.result.Result
-  (alloc.borrow.Cow Str String) error_ast.Error) × json.Value) json.Value := {
-  call_once :=
-    json.Value.get.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairResultCow1StrStringErrorValueValue.call_once
-}
-
-/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{impl core::ops::function::FnOnce<(&'_2 alloc::borrow::Cow<'_3, str, alloc::string::String>,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/json.rs', lines 405:48-405:60 -/
-def
-  json.Value.get.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool.call_once
-  (c : json.Value.get.closure.closure)
-  (tupled_args : alloc.borrow.Cow Str String) :
-  Result Bool
-  := do
-  alloc.borrow.Cow0StrString.Insts.CoreCmpPartialEqStr.eq tupled_args c
-
-/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{impl core::ops::function::FnOnce<(&'_2 alloc::borrow::Cow<'_3, str, alloc::string::String>,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/json.rs', lines 405:48-405:60 -/
-@[reducible]
-def
-  json.Value.get.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool
-  : core.ops.function.FnOnce json.Value.get.closure.closure (alloc.borrow.Cow
-  Str String) Bool := {
-  call_once :=
-    json.Value.get.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool.call_once
-}
-
-/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnMut<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/json.rs', lines 405:18-405:61 -/
-def
-  json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorValueBool.call_mut
-  (c : json.Value.get.closure)
-  (tupled_args : ((core.result.Result (alloc.borrow.Cow Str String)
-  error_ast.Error) × json.Value)) :
-  Result (Bool × json.Value.get.closure)
-  := do
-  let (k, _) := tupled_args
-  let r ← core.result.Result.as_ref k
-  let b ←
-    core.result.Result.is_ok_and
-      json.Value.get.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool
-      r c
-  ok (b, c)
-
-/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/json.rs', lines 405:18-405:61 -/
-def
-  json.Value.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairResultCow1StrStringErrorValueBool.call_once
-  (c : json.Value.get.closure)
-  (p : ((core.result.Result (alloc.borrow.Cow Str String) error_ast.Error) ×
-  json.Value)) :
-  Result Bool
-  := do
-  let (b, _) ←
-    json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorValueBool.call_mut
-      c p
-  ok b
-
-/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/json.rs', lines 405:18-405:61 -/
-@[reducible]
-def
-  json.Value.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairResultCow1StrStringErrorValueBool
-  : core.ops.function.FnOnce json.Value.get.closure ((core.result.Result
-  (alloc.borrow.Cow Str String) error_ast.Error) × json.Value) Bool := {
-  call_once :=
-    json.Value.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairResultCow1StrStringErrorValueBool.call_once
-}
-
-/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnMut<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/json.rs', lines 405:18-405:61 -/
-@[reducible]
-def
-  json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorValueBool
-  : core.ops.function.FnMut json.Value.get.closure ((core.result.Result
-  (alloc.borrow.Cow Str String) error_ast.Error) × json.Value) Bool := {
-  FnOnceInst :=
-    json.Value.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairResultCow1StrStringErrorValueBool
-  call_mut :=
-    json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorValueBool.call_mut
-}
-
-/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::at]:
-    Source: 'src/json.rs', lines 377:4-379:5 -/
-def json.Value.at
-  (self : json.Value) (index : Std.U32) : Result json.Value := do
-  ok { self with index }
-
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{impl core::ops::function::FnMut<(&'_2 [u32],), (core::result::Result<alloc::borrow::Cow<'_3, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_4>)> for leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/json.rs', lines 396:34-399:9 -/
+    Source: 'src/json.rs', lines 400:34-403:9 -/
 def
   json.Value.members.closure.Insts.CoreOpsFunctionFnMutTupleShared1SliceU32PairResultCow2StrStringErrorValue.call_mut
   (c : json.Value.members.closure) (tupled_args : Slice Std.U32) :
@@ -21643,7 +21070,7 @@ def
   ok ((key, v), c)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{impl core::ops::function::FnOnce<(&'_2 [u32],), (core::result::Result<alloc::borrow::Cow<'_3, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_4>)> for leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/json.rs', lines 396:34-399:9 -/
+    Source: 'src/json.rs', lines 400:34-403:9 -/
 def
   json.Value.members.closure.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32PairResultCow2StrStringErrorValue.call_once
   (c : json.Value.members.closure) (s : Slice Std.U32) :
@@ -21656,7 +21083,7 @@ def
   ok (r, v)
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{impl core::ops::function::FnOnce<(&'_2 [u32],), (core::result::Result<alloc::borrow::Cow<'_3, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_4>)> for leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/json.rs', lines 396:34-399:9 -/
+    Source: 'src/json.rs', lines 400:34-403:9 -/
 @[reducible]
 def
   json.Value.members.closure.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32PairResultCow2StrStringErrorValue
@@ -21668,7 +21095,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{impl core::ops::function::FnMut<(&'_2 [u32],), (core::result::Result<alloc::borrow::Cow<'_3, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_4>)> for leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/json.rs', lines 396:34-399:9 -/
+    Source: 'src/json.rs', lines 400:34-403:9 -/
 @[reducible]
 def
   json.Value.members.closure.Insts.CoreOpsFunctionFnMutTupleShared1SliceU32PairResultCow2StrStringErrorValue
@@ -21682,7 +21109,7 @@ def
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::members]:
-    Source: 'src/json.rs', lines 390:4-400:5
+    Source: 'src/json.rs', lines 394:4-404:5
     Visibility: public -/
 def json.Value.members
   (self : json.Value) :
@@ -21714,7 +21141,7 @@ def json.Value.members
     ce self
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get]:
-    Source: 'src/json.rs', lines 403:4-407:5
+    Source: 'src/json.rs', lines 407:4-411:5
     Visibility: public -/
 def json.Value.get
   (self : json.Value) (key : Str) : Result (Option json.Value) := do
@@ -21730,7 +21157,7 @@ def json.Value.get
     o ()
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::field]:
-    Source: 'src/json.rs', lines 409:4-412:5
+    Source: 'src/json.rs', lines 413:4-416:5
     Visibility: public -/
 def json.Value.field
   (self : json.Value) (key : Str) :
@@ -21739,6 +21166,440 @@ def json.Value.field
   let o ← json.Value.get self key
   core.option.Option.ok_or_else
     json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError o key
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::base_decl]:
+    Source: 'src/parse.rs', lines 185:4-204:5
+    Visibility: public -/
+def parse.Input.base_decl
+  (self : parse.Input) (v : json.Value) (kind : env.Kind) :
+  Result (core.result.Result env.Decl error_ast.Error)
+  := do
+  let r ← json.Value.field v (toStr "levelParams")
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  let s : _root_.Sum ((core.result.Result env.Decl error_ast.Error) ×
+    parse.Input × Str × json.Document) (_root_.Sum ((core.result.Result
+    env.Decl error_ast.Error) × parse.Input × Str × json.Document)
+    ((core.result.Result env.Decl error_ast.Error) × parse.Input × Str ×
+    json.Document)) ←
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue v1 =>
+      do
+      let r1 ← parse.Input.impl.names self v1
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let s1 := alloc.vec.Vec.deref val
+        let b ← parse.has_duplicates s1
+        let s2 : _root_.Sum (core.result.Result env.Decl error_ast.Error)
+          ((core.result.Result env.Decl error_ast.Error) × parse.Input × Str ×
+          json.Document) ←
+          if b
+          then
+            do
+            let e ←
+              core.convert.IntoFrom.into
+                error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                "duplicate universe parameters")
+            ok (Sum.inl (core.result.Result.Err e))
+          else
+            do
+            let r2 ← json.Value.field v (toStr "name")
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            let s3 : _root_.Sum (core.result.Result env.Decl error_ast.Error)
+              (_root_.Sum ((core.result.Result env.Decl error_ast.Error) ×
+              parse.Input × Str × json.Document) (core.result.Result env.Decl
+              error_ast.Error)) ←
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue v2 =>
+                do
+                let r3 ← parse.Input.name self v2
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue val1 =>
+                  let r4 ← json.Value.field v (toStr "type")
+                  let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                  let s4 : _root_.Sum (core.result.Result env.Decl
+                    error_ast.Error) (_root_.Sum ((core.result.Result env.Decl
+                    error_ast.Error) × parse.Input × Str × json.Document)
+                    (core.result.Result env.Decl error_ast.Error)) ←
+                    match cf4 with
+                    | core.ops.control_flow.ControlFlow.Continue v3 =>
+                      do
+                      let r5 ← parse.Input.expr self v3
+                      let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                      match cf5 with
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
+                        let o ← json.Value.get v (toStr "isUnsafe")
+                        match o with
+                        | none =>
+                          ok (Sum.inr (Sum.inl (core.result.Result.Ok
+                            ({
+                               «name» := val1,
+                               params := val,
+                               ty := val2,
+                               kind,
+                               unsafe_ := false,
+                               «partial» := false
+                             } : env.Decl), self, v.text, v.doc)))
+                        | some v4 =>
+                          let r6 ← json.Value.as_bool v4
+                          let r7 ←
+                            core.result.Result.map_err
+                              parse.Input.base_decl.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str
+                              r6 ()
+                          let cf6 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r7
+                          match cf6 with
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                            ok (Sum.inr (Sum.inl (core.result.Result.Ok
+                              ({
+                                 «name» := val1,
+                                 params := val,
+                                 ty := val2,
+                                 kind,
+                                 unsafe_ := val3,
+                                 «partial» := false
+                               } : env.Decl), self, v.text, v.doc)))
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r8 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                env.Decl
+                                error_ast.Error.Insts.CoreConvertFromShared0Str
+                                residual
+                            ok (Sum.inr (Sum.inr r8))
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r6 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            env.Decl (core.convert.FromSame error_ast.Error)
+                            residual
+                        ok (Sum.inl r6)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      do
+                      let r5 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          env.Decl (core.convert.FromSame error_ast.Error)
+                          residual
+                      ok (Sum.inl r5)
+                  let s5 : _root_.Sum (core.result.Result env.Decl
+                    error_ast.Error) ((core.result.Result env.Decl
+                    error_ast.Error) × parse.Input × Str × json.Document) ←
+                    match s4 with
+                    | Sum.inl r5 => ok (Sum.inl r5)
+                    | Sum.inr s6 =>
+                      match s6 with
+                      | Sum.inl t => ok (Sum.inr t)
+                      | Sum.inr r5 => ok (Sum.inl r5)
+                  match s5 with
+                  | Sum.inl r5 => ok (Sum.inr (Sum.inr r5))
+                  | Sum.inr t => ok (Sum.inr (Sum.inl t))
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r4 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      env.Decl (core.convert.FromSame error_ast.Error) residual
+                  ok (Sum.inl r4)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                do
+                let r3 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    env.Decl (core.convert.FromSame error_ast.Error) residual
+                ok (Sum.inl r3)
+            match s3 with
+            | Sum.inl r3 => ok (Sum.inl r3)
+            | Sum.inr s4 =>
+              match s4 with
+              | Sum.inl t => ok (Sum.inr t)
+              | Sum.inr r3 => ok (Sum.inl r3)
+        match s2 with
+        | Sum.inl r2 => ok (Sum.inr (Sum.inr (r2, self, v.text, v.doc)))
+        | Sum.inr t => ok (Sum.inr (Sum.inl t))
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            env.Decl (core.convert.FromSame error_ast.Error) residual
+        ok (Sum.inl (r2, self, v.text, v.doc))
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      do
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          env.Decl (core.convert.FromSame error_ast.Error) residual
+      ok (Sum.inl (r1, self, v.text, v.doc))
+  let s1 : _root_.Sum ((core.result.Result env.Decl error_ast.Error) ×
+    parse.Input × Str × json.Document) ((core.result.Result env.Decl
+    error_ast.Error) × parse.Input × Str × json.Document) ←
+    match s with
+    | Sum.inl t => ok (Sum.inl t)
+    | Sum.inr s2 =>
+      match s2 with
+      | Sum.inl t => ok (Sum.inr t)
+      | Sum.inr t => ok (Sum.inl t)
+  match s1 with
+  | Sum.inl t => let (r1, _, _, _) := t
+                 ok r1
+  | Sum.inr t => ok (let (r1, _, _, _) := t
+                     r1)
+
+/-- [leap_kernel::parse::flag::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::flag::{closure}<'_0, '_1>}::call_once]:
+    Source: 'src/parse.rs', lines 142:17-142:59 -/
+def parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
+  (c : parse.flag.closure) (tupled_args : error_ast.Error) :
+  Result error_ast.Error
+  := do
+  let a ←
+    core.fmt.rt.Argument.new_display (Shared0T.Insts.CoreFmtDisplay
+      Str.Insts.CoreFmtDisplay) c
+  let a1 ←
+    core.fmt.Arguments.new
+      (Array.make 20#usize [
+        17#u8, 101#u8, 120#u8, 112#u8, 101#u8, 99#u8, 116#u8, 101#u8, 100#u8,
+        32#u8, 98#u8, 111#u8, 111#u8, 108#u8, 101#u8, 97#u8, 110#u8, 32#u8,
+        192#u8, 0#u8
+        ]) (Array.make 1#usize [ a ])
+  let s ← alloc.fmt.format a1
+  let s1 ← core.hint.must_use s
+  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromString s1
+
+/-- Trait implementation: [leap_kernel::parse::flag::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::flag::{closure}<'_0, '_1>}]
+    Source: 'src/parse.rs', lines 142:17-142:59 -/
+@[reducible]
+def parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError :
+  core.ops.function.FnOnce parse.flag.closure error_ast.Error error_ast.Error
+  := {
+  call_once :=
+    parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
+}
+
+/-- [leap_kernel::parse::flag]:
+    Source: 'src/parse.rs', lines 139:0-143:1
+    Visibility: public -/
+def parse.flag
+  (v : json.Value) (k : Str) :
+  Result (core.result.Result Bool error_ast.Error)
+  := do
+  let r ← json.Value.field v k
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue v1 =>
+    let r1 ← json.Value.as_bool v1
+    core.result.Result.map_err
+      parse.flag.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError r1 k
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Bool (core.convert.FromSame error_ast.Error) residual
+
+/-- [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), leap_kernel::error_ast::Error> for leap_kernel::parse::uint::{closure#2}}::call_once]:
+    Source: 'src/parse.rs', lines 137:17-137:47 -/
+def
+  parse.uint.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorError.call_once
+  (c : parse.uint.closure_2) (tupled_args : core.num.error.TryFromIntError) :
+  Result error_ast.Error
+  := do
+  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
+    (toStr "integer too large")
+
+/-- Trait implementation: [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), leap_kernel::error_ast::Error> for leap_kernel::parse::uint::{closure#2}}]
+    Source: 'src/parse.rs', lines 137:17-137:47 -/
+@[reducible]
+def parse.uint.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorError :
+  core.ops.function.FnOnce parse.uint.closure_2 core.num.error.TryFromIntError
+  error_ast.Error := {
+  call_once :=
+    parse.uint.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorError.call_once
+}
+
+/-- [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(u32,), usize> for leap_kernel::parse::uint::{closure#1}}::call_once]:
+    Source: 'src/parse.rs', lines 136:13-136:27 -/
+def parse.uint.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Usize.call_once
+  (c : parse.uint.closure_1) (tupled_args : Std.U32) : Result Std.Usize := do
+  ok (UScalar.cast .Usize tupled_args)
+
+/-- Trait implementation: [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(u32,), usize> for leap_kernel::parse::uint::{closure#1}}]
+    Source: 'src/parse.rs', lines 136:13-136:27 -/
+@[reducible]
+def parse.uint.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Usize :
+  core.ops.function.FnOnce parse.uint.closure_1 Std.U32 Std.Usize := {
+  call_once :=
+    parse.uint.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Usize.call_once
+}
+
+/-- [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), &'_0 str> for leap_kernel::parse::uint::{closure}<'_0>}::call_once]:
+    Source: 'src/parse.rs', lines 134:17-134:51 -/
+def
+  parse.uint.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str.call_once
+  (c : parse.uint.closure) (tupled_args : error_ast.Error) : Result Str := do
+  ok (toStr "expected nonnegative integer")
+
+/-- Trait implementation: [leap_kernel::parse::uint::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), &'_0 str> for leap_kernel::parse::uint::{closure}<'_0>}]
+    Source: 'src/parse.rs', lines 134:17-134:51 -/
+@[reducible]
+def parse.uint.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str :
+  core.ops.function.FnOnce parse.uint.closure error_ast.Error Str := {
+  call_once :=
+    parse.uint.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str.call_once
+}
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{closure}<'a, '_1>}::call_once]:
+    Source: 'src/json.rs', lines 457:21-457:62 -/
+def
+  json.Value.as_u64.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError.call_once
+  (c : json.Value.as_u64.closure) (tupled_args : core.num.error.ParseIntError)
+  :
+  Result error_ast.Error
+  := do
+  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
+    (toStr "expected nonnegative integer")
+
+/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{closure}<'a, '_1>}]
+    Source: 'src/json.rs', lines 457:21-457:62 -/
+@[reducible]
+def
+  json.Value.as_u64.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError
+  : core.ops.function.FnOnce json.Value.as_u64.closure
+  core.num.error.ParseIntError error_ast.Error := {
+  call_once :=
+    json.Value.as_u64.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError.call_once
+}
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64]:
+    Source: 'src/json.rs', lines 454:4-458:5
+    Visibility: public -/
+def json.Value.as_u64
+  (self : json.Value) :
+  Result (core.result.Result Std.U64 error_ast.Error)
+  := do
+  let r ← json.Value.natural_digits self
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let r1 ← core.str.Str.parse U64.Insts.CoreStrTraitsFromStrParseIntError val
+    core.result.Result.map_err
+      json.Value.as_u64.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError
+      r1 ()
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Std.U64 (core.convert.FromSame error_ast.Error) residual
+
+/-- [leap_kernel::parse::uint]:
+    Source: 'src/parse.rs', lines 130:0-138:1
+    Visibility: public -/
+def parse.uint
+  (v : json.Value) (k : Str) :
+  Result (core.result.Result Std.Usize error_ast.Error)
+  := do
+  let r ← json.Value.field v k
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue v1 =>
+    let r1 ← json.Value.as_u64 v1
+    let r2 ←
+      core.result.Result.map_err
+        parse.uint.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str r1
+        ()
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r2
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let r3 ← U32.Insts.CoreConvertTryFromU64TryFromIntError.try_from val
+      let r4 ←
+        core.result.Result.map
+          parse.uint.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Usize r3 ()
+      core.result.Result.map_err
+        parse.uint.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorError
+        r4 ()
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Std.Usize error_ast.Error.Insts.CoreConvertFromShared0Str residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Std.Usize (core.convert.FromSame error_ast.Error) residual
+
+/-- [leap_kernel::error_ast::{impl core::fmt::Debug for leap_kernel::error_ast::Error}::fmt]:
+    Source: 'src/error_ast.rs', lines 5:33-5:38
+    Visibility: public -/
+def error_ast.Error.Insts.CoreFmtDebug.fmt
+  (self : error_ast.Error) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | error_ast.Error.Invalid __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared alloc.string.String.Insts.CoreFmtDebug)
+        __self_0
+    core.fmt.Formatter.debug_tuple_field1_finish f (toStr "Invalid") __self_01
+  | error_ast.Error.Unsupported __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared alloc.string.String.Insts.CoreFmtDebug)
+        __self_0
+    core.fmt.Formatter.debug_tuple_field1_finish f (toStr "Unsupported")
+      __self_01
+
+/-- Trait implementation: [leap_kernel::error_ast::{impl core::fmt::Debug for leap_kernel::error_ast::Error}]
+    Source: 'src/error_ast.rs', lines 5:33-5:38 -/
+@[reducible]
+def error_ast.Error.Insts.CoreFmtDebug : core.fmt.Debug error_ast.Error := {
+  fmt := error_ast.Error.Insts.CoreFmtDebug.fmt
+}
+
+/-- [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnMut<(leap_kernel::json::Value<'_0>,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}::call_mut]:
+    Source: 'src/native.rs', lines 111:25-115:21 -/
+def
+  native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleValueRule.call_mut
+  (c : native.Reference.record.closure) (tupled_args : json.Value) :
+  Result (env.Rule × native.Reference.record.closure)
+  := do
+  let r ← json.Value.field tupled_args (toStr "ctor")
+  let v ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r
+  let r1 ← parse.Input.name c v
+  let i ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r1
+  let r2 ← parse.uint tupled_args (toStr "nfields")
+  let i1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r2
+  let r3 ← json.Value.field tupled_args (toStr "rhs")
+  let v1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r3
+  let r4 ← parse.Input.expr c v1
+  let i2 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r4
+  ok ({ ctor := i, nfields := i1, rhs := i2 }, c)
+
+/-- [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnOnce<(leap_kernel::json::Value<'_0>,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}::call_once]:
+    Source: 'src/native.rs', lines 111:25-115:21 -/
+def
+  native.Reference.record.closure.Insts.CoreOpsFunctionFnOnceTupleValueRule.call_once
+  (c : native.Reference.record.closure) (v : json.Value) :
+  Result env.Rule
+  := do
+  let (r, _) ←
+    native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleValueRule.call_mut
+      c v
+  ok r
+
+/-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnOnce<(leap_kernel::json::Value<'_0>,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}]
+    Source: 'src/native.rs', lines 111:25-115:21 -/
+@[reducible]
+def native.Reference.record.closure.Insts.CoreOpsFunctionFnOnceTupleValueRule :
+  core.ops.function.FnOnce native.Reference.record.closure json.Value env.Rule
+  := {
+  call_once :=
+    native.Reference.record.closure.Insts.CoreOpsFunctionFnOnceTupleValueRule.call_once
+}
+
+/-- Trait implementation: [leap_kernel::native::{leap_kernel::native::Reference}::record::{impl core::ops::function::FnMut<(leap_kernel::json::Value<'_0>,), leap_kernel::env::Rule> for leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}<'_0, '_1>}]
+    Source: 'src/native.rs', lines 111:25-115:21 -/
+@[reducible]
+def native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleValueRule :
+  core.ops.function.FnMut native.Reference.record.closure json.Value env.Rule
+  := {
+  FnOnceInst :=
+    native.Reference.record.closure.Insts.CoreOpsFunctionFnOnceTupleValueRule
+  call_mut :=
+    native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleValueRule.call_mut
+}
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_str]:
+    Source: 'src/json.rs', lines 429:4-431:5
+    Visibility: public -/
+def json.Value.as_str
+  (self : json.Value) :
+  Result (core.result.Result (alloc.borrow.Cow Str String) error_ast.Error)
+  := do
+  let i ← json.Value.item self
+  json.decode self.text i
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::len]:
     Source: 'src/json.rs', lines 382:4-387:5
@@ -23086,165 +22947,8 @@ def json.Document.parse
     | Sum.inr t => ok (let (r1, d, _, _) := t
                        (r1, d))
 
-/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{closure}<'a, '_1>}::call_once]:
-    Source: 'src/json.rs', lines 453:21-453:62 -/
-def
-  json.Value.as_u64.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError.call_once
-  (c : json.Value.as_u64.closure) (tupled_args : core.num.error.ParseIntError)
-  :
-  Result error_ast.Error
-  := do
-  core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
-    (toStr "expected nonnegative integer")
-
-/-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{closure}<'a, '_1>}]
-    Source: 'src/json.rs', lines 453:21-453:62 -/
-@[reducible]
-def
-  json.Value.as_u64.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError
-  : core.ops.function.FnOnce json.Value.as_u64.closure
-  core.num.error.ParseIntError error_ast.Error := {
-  call_once :=
-    json.Value.as_u64.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError.call_once
-}
-
-/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64]:
-    Source: 'src/json.rs', lines 450:4-454:5
-    Visibility: public -/
-def json.Value.as_u64
-  (self : json.Value) :
-  Result (core.result.Result Std.U64 error_ast.Error)
-  := do
-  let r ← json.Value.natural_digits self
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let r1 ← core.str.Str.parse U64.Insts.CoreStrTraitsFromStrParseIntError val
-    core.result.Result.map_err
-      json.Value.as_u64.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError
-      r1 ()
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      Std.U64 (core.convert.FromSame error_ast.Error) residual
-
-/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_bool]:
-    Source: 'src/json.rs', lines 429:4-434:5
-    Visibility: public -/
-def json.Value.as_bool
-  (self : json.Value) : Result (core.result.Result Bool error_ast.Error) := do
-  let i ← json.Value.item self
-  match i with
-  | json.Item.Null =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-        "expected boolean")
-    ok (core.result.Result.Err e)
-  | json.Item.Bool b => ok (core.result.Result.Ok b)
-  | json.Item.Number _ _ =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-        "expected boolean")
-    ok (core.result.Result.Err e)
-  | json.Item.String _ _ _ =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-        "expected boolean")
-    ok (core.result.Result.Err e)
-  | json.Item.Array _ _ =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-        "expected boolean")
-    ok (core.result.Result.Err e)
-  | json.Item.Object _ _ =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-        "expected boolean")
-    ok (core.result.Result.Err e)
-
-/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::elements]:
-    Source: 'src/json.rs', lines 414:4-423:5
-    Visibility: public -/
-def json.Value.elements
-  (self : json.Value) :
-  Result (core.result.Result json.Elements error_ast.Error)
-  := do
-  let i ← json.Value.item self
-  match i with
-  | json.Item.Null =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-        "expected array")
-    ok (core.result.Result.Err e)
-  | json.Item.Bool _ =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-        "expected array")
-    ok (core.result.Result.Err e)
-  | json.Item.Number _ _ =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-        "expected array")
-    ok (core.result.Result.Err e)
-  | json.Item.String _ _ _ =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-        "expected array")
-    ok (core.result.Result.Err e)
-  | json.Item.Array first len =>
-    let i1 ← lift (UScalar.cast .Usize first)
-    let i2 ← first + len
-    let i3 ← lift (UScalar.cast .Usize i2)
-    ok (core.result.Result.Ok { array := self, next := i1, «end» := i3 })
-  | json.Item.Object _ _ =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-        "expected array")
-    ok (core.result.Result.Err e)
-
-/-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::next]:
-    Source: 'src/json.rs', lines 360:4-367:5
-    Visibility: public -/
-def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next
-  (self : json.Elements) : Result ((Option json.Value) × json.Elements) := do
-  let (o, i) ←
-    if self.next = self.end
-    then ok (none, self.next)
-    else
-      do
-      let i1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          self.array.doc.links self.next
-      let i2 ← self.next + 1#usize
-      let v ← json.Value.at self.array i1
-      ok (some v, i2)
-  ok (o, { self with next := i })
-
-/-- Trait implementation: [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}]
-    Source: 'src/json.rs', lines 358:0-371:1 -/
-@[reducible]
-impl_def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue :
-  core.iter.traits.iterator.Iterator json.Elements json.Value := {
-  next := json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next
-  step_by := core.iter.traits.iterator.Iterator.step_by.trait_default
-    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue
-  enumerate := core.iter.traits.iterator.Iterator.enumerate.trait_default
-    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue
-  take := core.iter.traits.iterator.Iterator.take.trait_default
-    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue
-}
-
 /-- [leap_kernel::ingest::expression::{impl core::ops::function::FnOnce<(num_bigint::ParseBigIntError,), &'_0 str> for leap_kernel::ingest::expression::{closure#4}<'_0>}::call_once]:
-    Source: 'src/ingest.rs', lines 204:42-204:67 -/
+    Source: 'src/ingest.rs', lines 201:42-201:67 -/
 def
   ingest.expression.closure_4.Insts.CoreOpsFunctionFnOnceTupleParseBigIntErrorShared0Str.call_once
   (c : ingest.expression.closure_4) (tupled_args : num_bigint.ParseBigIntError)
@@ -23254,7 +22958,7 @@ def
   ok (toStr "invalid Nat literal")
 
 /-- Trait implementation: [leap_kernel::ingest::expression::{impl core::ops::function::FnOnce<(num_bigint::ParseBigIntError,), &'_0 str> for leap_kernel::ingest::expression::{closure#4}<'_0>}]
-    Source: 'src/ingest.rs', lines 204:42-204:67 -/
+    Source: 'src/ingest.rs', lines 201:42-201:67 -/
 @[reducible]
 def
   ingest.expression.closure_4.Insts.CoreOpsFunctionFnOnceTupleParseBigIntErrorShared0Str
@@ -23265,7 +22969,7 @@ def
 }
 
 /-- [leap_kernel::ingest::expression::{impl core::ops::function::FnMut<(u8,), bool> for leap_kernel::ingest::expression::{closure#3}}::call_mut]:
-    Source: 'src/ingest.rs', lines 201:42-201:64 -/
+    Source: 'src/ingest.rs', lines 198:42-198:64 -/
 def ingest.expression.closure_3.Insts.CoreOpsFunctionFnMutTupleU8Bool.call_mut
   (c : ingest.expression.closure_3) (tupled_args : Std.U8) :
   Result (Bool × ingest.expression.closure_3)
@@ -23274,7 +22978,7 @@ def ingest.expression.closure_3.Insts.CoreOpsFunctionFnMutTupleU8Bool.call_mut
   ok (b, c)
 
 /-- [leap_kernel::ingest::expression::{impl core::ops::function::FnOnce<(u8,), bool> for leap_kernel::ingest::expression::{closure#3}}::call_once]:
-    Source: 'src/ingest.rs', lines 201:42-201:64 -/
+    Source: 'src/ingest.rs', lines 198:42-198:64 -/
 def
   ingest.expression.closure_3.Insts.CoreOpsFunctionFnOnceTupleU8Bool.call_once
   (c : ingest.expression.closure_3) (i : Std.U8) : Result Bool := do
@@ -23284,7 +22988,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::ingest::expression::{impl core::ops::function::FnOnce<(u8,), bool> for leap_kernel::ingest::expression::{closure#3}}]
-    Source: 'src/ingest.rs', lines 201:42-201:64 -/
+    Source: 'src/ingest.rs', lines 198:42-198:64 -/
 @[reducible]
 def ingest.expression.closure_3.Insts.CoreOpsFunctionFnOnceTupleU8Bool :
   core.ops.function.FnOnce ingest.expression.closure_3 Std.U8 Bool := {
@@ -23293,7 +22997,7 @@ def ingest.expression.closure_3.Insts.CoreOpsFunctionFnOnceTupleU8Bool :
 }
 
 /-- Trait implementation: [leap_kernel::ingest::expression::{impl core::ops::function::FnMut<(u8,), bool> for leap_kernel::ingest::expression::{closure#3}}]
-    Source: 'src/ingest.rs', lines 201:42-201:64 -/
+    Source: 'src/ingest.rs', lines 198:42-198:64 -/
 @[reducible]
 def ingest.expression.closure_3.Insts.CoreOpsFunctionFnMutTupleU8Bool :
   core.ops.function.FnMut ingest.expression.closure_3 Std.U8 Bool := {
@@ -23304,7 +23008,7 @@ def ingest.expression.closure_3.Insts.CoreOpsFunctionFnMutTupleU8Bool :
 }
 
 /-- [leap_kernel::ingest::expression::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::ingest::expression::{closure#2}<'_0>}::call_once]:
-    Source: 'src/ingest.rs', lines 197:21-197:59 -/
+    Source: 'src/ingest.rs', lines 194:21-194:59 -/
 def
   ingest.expression.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str.call_once
   (c : ingest.expression.closure_2)
@@ -23314,7 +23018,7 @@ def
   ok (toStr "projection index exceeds 32 bits")
 
 /-- Trait implementation: [leap_kernel::ingest::expression::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::ingest::expression::{closure#2}<'_0>}]
-    Source: 'src/ingest.rs', lines 197:21-197:59 -/
+    Source: 'src/ingest.rs', lines 194:21-194:59 -/
 @[reducible]
 def
   ingest.expression.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
@@ -23325,7 +23029,7 @@ def
 }
 
 /-- [leap_kernel::ingest::expression::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::ingest::expression::{closure#1}<'_0>}::call_once]:
-    Source: 'src/ingest.rs', lines 167:60-167:90 -/
+    Source: 'src/ingest.rs', lines 164:60-164:90 -/
 def
   ingest.expression.closure_1.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str.call_once
   (c : ingest.expression.closure_1)
@@ -23335,7 +23039,7 @@ def
   ok (toStr "bound variable too large")
 
 /-- Trait implementation: [leap_kernel::ingest::expression::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::ingest::expression::{closure#1}<'_0>}]
-    Source: 'src/ingest.rs', lines 167:60-167:90 -/
+    Source: 'src/ingest.rs', lines 164:60-164:90 -/
 @[reducible]
 def
   ingest.expression.closure_1.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
@@ -23346,7 +23050,7 @@ def
 }
 
 /-- [leap_kernel::ingest::exactly::{impl core::ops::function::FnMut<(&'_0 &'_1 str,), bool> for leap_kernel::ingest::exactly::{closure}<'_0, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/ingest.rs', lines 73:48-73:70 -/
+    Source: 'src/ingest.rs', lines 71:48-71:70 -/
 def
   ingest.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool.call_mut
   (c : ingest.exactly.closure) (tupled_args : Str) :
@@ -23357,7 +23061,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::ingest::exactly::{impl core::ops::function::FnOnce<(&'_0 &'_1 str,), bool> for leap_kernel::ingest::exactly::{closure}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/ingest.rs', lines 73:48-73:70 -/
+    Source: 'src/ingest.rs', lines 71:48-71:70 -/
 def
   ingest.exactly.closure.Insts.CoreOpsFunctionFnOnceTupleShared0Shared1StrBool.call_once
   (c : ingest.exactly.closure) (s : Str) : Result Bool := do
@@ -23367,7 +23071,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::ingest::exactly::{impl core::ops::function::FnOnce<(&'_0 &'_1 str,), bool> for leap_kernel::ingest::exactly::{closure}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/ingest.rs', lines 73:48-73:70 -/
+    Source: 'src/ingest.rs', lines 71:48-71:70 -/
 @[reducible]
 def
   ingest.exactly.closure.Insts.CoreOpsFunctionFnOnceTupleShared0Shared1StrBool
@@ -23377,7 +23081,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::ingest::exactly::{impl core::ops::function::FnMut<(&'_0 &'_1 str,), bool> for leap_kernel::ingest::exactly::{closure}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/ingest.rs', lines 73:48-73:70 -/
+    Source: 'src/ingest.rs', lines 71:48-71:70 -/
 @[reducible]
 def ingest.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool
   : core.ops.function.FnMut ingest.exactly.closure Str Bool := {
@@ -23388,7 +23092,8 @@ def ingest.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool
 }
 
 /-- [leap_kernel::ingest::exactly]:
-    Source: 'src/ingest.rs', lines 72:0-77:1 -/
+    Source: 'src/ingest.rs', lines 70:0-75:1
+    Visibility: public -/
 def ingest.exactly
   (v : json.Value) (keys : Slice Str) :
   Result (core.result.Result json.Value error_ast.Error)
@@ -23433,27 +23138,8 @@ def ingest.exactly
   | Sum.inr t => ok (let (r, _, _) := t
                      r)
 
-/-- [leap_kernel::ingest::index]:
-    Source: 'src/ingest.rs', lines 60:0-65:1 -/
-def ingest.index
-  (v : json.Value) :
-  Result (core.result.Result ingest.Index error_ast.Error)
-  := do
-  let r ← json.Value.as_natural v
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let i ←
-      match val with
-      | core.result.Result.Ok n => ok (ingest.Index.Small n)
-      | core.result.Result.Err n => ok (ingest.Index.Big n)
-    ok (core.result.Result.Ok i)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      ingest.Index (core.convert.FromSame error_ast.Error) residual
-
 /-- [leap_kernel::ingest::index_field]:
-    Source: 'src/ingest.rs', lines 67:0-69:1 -/
+    Source: 'src/ingest.rs', lines 65:0-67:1 -/
 def ingest.index_field
   (v : json.Value) (key : Str) :
   Result (core.result.Result ingest.Index error_ast.Error)
@@ -23467,7 +23153,7 @@ def ingest.index_field
       ingest.Index (core.convert.FromSame error_ast.Error) residual
 
 /-- [leap_kernel::ingest::expression::{impl core::ops::function::Fn<(leap_kernel::json::Value<'_0>, bool), core::result::Result<leap_kernel::ingest::ExprRecord, leap_kernel::error_ast::Error>> for leap_kernel::ingest::expression::{closure}}::call]:
-    Source: 'src/ingest.rs', lines 150:17-165:5 -/
+    Source: 'src/ingest.rs', lines 147:17-162:5 -/
 def
   ingest.expression.closure.Insts.CoreOpsFunctionFnPairValueBoolResultExprRecordError.call
   (c : ingest.expression.closure) (tupled_args : (json.Value × Bool)) :
@@ -23614,7 +23300,8 @@ def
                      r1)
 
 /-- [leap_kernel::ingest::{impl core::ops::function::FnMut<(leap_kernel::json::Value<'_0>,), core::result::Result<leap_kernel::ingest::Index, leap_kernel::error_ast::Error>> for for<'_0_1> leap_kernel::ingest::index<'_0_1>}::call_mut]:
-    Source: 'src/ingest.rs', lines 60:0-65:1 -/
+    Source: 'src/ingest.rs', lines 58:0-63:1
+    Visibility: public -/
 def ingest.index.Insts.CoreOpsFunctionFnMutTupleValueResultIndexError.call_mut
   (_ : Unit) (args : json.Value) :
   Result ((core.result.Result ingest.Index error_ast.Error) × Unit)
@@ -23623,7 +23310,8 @@ def ingest.index.Insts.CoreOpsFunctionFnMutTupleValueResultIndexError.call_mut
   ok (r, ())
 
 /-- [leap_kernel::ingest::{impl core::ops::function::FnOnce<(leap_kernel::json::Value<'_0>,), core::result::Result<leap_kernel::ingest::Index, leap_kernel::error_ast::Error>> for for<'_0_1> leap_kernel::ingest::index<'_0_1>}::call_once]:
-    Source: 'src/ingest.rs', lines 60:0-65:1 -/
+    Source: 'src/ingest.rs', lines 58:0-63:1
+    Visibility: public -/
 def
   ingest.index.Insts.CoreOpsFunctionFnOnceTupleValueResultIndexError.call_once
   (_ : Unit) (args : json.Value) :
@@ -23632,7 +23320,7 @@ def
   ingest.index args
 
 /-- Trait implementation: [leap_kernel::ingest::{impl core::ops::function::FnOnce<(leap_kernel::json::Value<'_0>,), core::result::Result<leap_kernel::ingest::Index, leap_kernel::error_ast::Error>> for for<'_0_1> leap_kernel::ingest::index<'_0_1>}]
-    Source: 'src/ingest.rs', lines 60:0-65:1 -/
+    Source: 'src/ingest.rs', lines 58:0-63:1 -/
 @[reducible]
 def ingest.index.Insts.CoreOpsFunctionFnOnceTupleValueResultIndexError :
   core.ops.function.FnOnce Unit json.Value (core.result.Result ingest.Index
@@ -23642,7 +23330,7 @@ def ingest.index.Insts.CoreOpsFunctionFnOnceTupleValueResultIndexError :
 }
 
 /-- Trait implementation: [leap_kernel::ingest::{impl core::ops::function::FnMut<(leap_kernel::json::Value<'_0>,), core::result::Result<leap_kernel::ingest::Index, leap_kernel::error_ast::Error>> for for<'_0_1> leap_kernel::ingest::index<'_0_1>}]
-    Source: 'src/ingest.rs', lines 60:0-65:1 -/
+    Source: 'src/ingest.rs', lines 58:0-63:1 -/
 @[reducible]
 def ingest.index.Insts.CoreOpsFunctionFnMutTupleValueResultIndexError :
   core.ops.function.FnMut Unit json.Value (core.result.Result ingest.Index
@@ -23654,7 +23342,7 @@ def ingest.index.Insts.CoreOpsFunctionFnMutTupleValueResultIndexError :
 }
 
 /-- [leap_kernel::ingest::expression]:
-    Source: 'src/ingest.rs', lines 149:0-213:1 -/
+    Source: 'src/ingest.rs', lines 146:0-210:1 -/
 def ingest.expression
   (v : json.Value) :
   Result (core.result.Result ingest.ExprRecord error_ast.Error)
@@ -24296,28 +23984,8 @@ def ingest.expression
   | Sum.inr t => ok (let (r, _, _) := t
                      r)
 
-/-- [leap_kernel::ingest::decode::{impl core::ops::function::FnOnce<(serde_json::error::Error,), alloc::string::String> for leap_kernel::ingest::decode::{closure#1}}::call_once]:
-    Source: 'src/ingest.rs', lines 102:55-102:72 -/
-def
-  ingest.decode.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorString.call_once
-  (c : ingest.decode.closure_1) (tupled_args : serde_json.error.Error) :
-  Result String
-  := do
-  alloc.string.ToString.Blanket.to_string
-    serde_json.error.Error.Insts.CoreFmtDisplay tupled_args
-
-/-- Trait implementation: [leap_kernel::ingest::decode::{impl core::ops::function::FnOnce<(serde_json::error::Error,), alloc::string::String> for leap_kernel::ingest::decode::{closure#1}}]
-    Source: 'src/ingest.rs', lines 102:55-102:72 -/
-@[reducible]
-def ingest.decode.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorString :
-  core.ops.function.FnOnce ingest.decode.closure_1 serde_json.error.Error
-  String := {
-  call_once :=
-    ingest.decode.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorString.call_once
-}
-
 /-- [leap_kernel::ingest::decode::{impl core::ops::function::Fn<(&'_3 str,), core::option::Option<leap_kernel::json::Value<'_0>>> for leap_kernel::ingest::decode::{closure}<'_0, '_1, '_2>}::call]:
-    Source: 'src/ingest.rs', lines 91:14-91:32 -/
+    Source: 'src/ingest.rs', lines 89:14-89:32 -/
 def
   ingest.decode.closure.Insts.CoreOpsFunctionFnTupleShared3StrOptionValue.call
   (c : ingest.decode.closure) (tupled_args : Str) :
@@ -24326,7 +23994,7 @@ def
   json.Value.get c tupled_args
 
 /-- [leap_kernel::ingest::pair]:
-    Source: 'src/ingest.rs', lines 79:0-85:1 -/
+    Source: 'src/ingest.rs', lines 77:0-83:1 -/
 def ingest.pair
   (v : json.Value) :
   Result (core.result.Result (ingest.Index × ingest.Index) error_ast.Error)
@@ -24401,7 +24069,7 @@ def ingest.pair
                      r1)
 
 /-- [leap_kernel::ingest::decode]:
-    Source: 'src/ingest.rs', lines 89:0-147:1
+    Source: 'src/ingest.rs', lines 87:0-144:1
     Visibility: public -/
 def ingest.decode
   (doc : json.Document) (line : Str) :
@@ -24409,9 +24077,9 @@ def ingest.decode
   := do
   let (r, doc1) ← json.Document.parse doc line
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  let s : _root_.Sum ((core.result.Result ingest.Record error_ast.Error) ×
-    json.Document × Str) ((core.result.Result ingest.Record error_ast.Error) ×
-    json.Document × Str) ←
+  let s : _root_.Sum ((core.result.Result ingest.Record error_ast.Error) × Str
+    × json.Document) ((core.result.Result ingest.Record error_ast.Error) × Str
+    × json.Document) ←
     match cf with
     | core.ops.control_flow.ControlFlow.Continue v =>
       do
@@ -24435,40 +24103,25 @@ def ingest.decode
           if b1
           then ok 1#i32
           else ok 2#i32
-      let s1 : _root_.Sum (core.result.Result ingest.Record error_ast.Error)
-        ((core.result.Result ingest.Record error_ast.Error) × json.Document ×
-        Str) ←
-        match o4 with
-        | none =>
-          do
-          let r1 ←
-            serde_json.de.from_str
-              serde_json.value.Value.Insts.Serde_coreDeDeserialize line
-          let r2 ←
-            core.result.Result.map_err
-              ingest.decode.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorString
-              r1 ()
-          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r2
-          let r3 ←
-            match cf1 with
-            | core.ops.control_flow.ControlFlow.Continue val =>
-              ok (core.result.Result.Ok (ingest.Record.Other val))
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                ingest.Record error_ast.Error.Insts.CoreConvertFromString
-                residual
-          ok (Sum.inl r3)
-        | some v1 =>
-          do
-          let i ← json.Value.len v
+      match o4 with
+      | none =>
+        ok (Sum.inl (core.result.Result.Ok (ingest.Record.Other v), line,
+          doc1))
+      | some v1 =>
+        let i ← json.Value.len v
+        let s1 : _root_.Sum (core.result.Result ingest.Record error_ast.Error)
+          ((core.result.Result ingest.Record error_ast.Error) × Str ×
+          json.Document) ←
           if i != 2#usize
           then
+            do
             let e ←
               core.convert.IntoFrom.into
                 error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
                 "record must contain exactly one constructor and its index")
             ok (Sum.inl (core.result.Result.Err e))
           else
+            do
             let r1 ← ingest.index v1
             let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
             match cf1 with
@@ -24789,7 +24442,7 @@ def ingest.decode
                     ok (Sum.inr r3)
               match s2 with
               | Sum.inl r2 =>
-                ok (Sum.inr (core.result.Result.Ok r2, doc1, line))
+                ok (Sum.inr (core.result.Result.Ok r2, line, doc1))
               | Sum.inr r2 => ok (Sum.inl r2)
             | core.ops.control_flow.ControlFlow.Break residual =>
               let r2 ←
@@ -24797,19 +24450,19 @@ def ingest.decode
                   ingest.Record (core.convert.FromSame error_ast.Error)
                   residual
               ok (Sum.inl r2)
-      match s1 with
-      | Sum.inl r1 => ok (Sum.inl (r1, doc1, line))
-      | Sum.inr t => ok (Sum.inr t)
+        match s1 with
+        | Sum.inl r1 => ok (Sum.inl (r1, line, doc1))
+        | Sum.inr t => ok (Sum.inr t)
     | core.ops.control_flow.ControlFlow.Break residual =>
       do
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           ingest.Record (core.convert.FromSame error_ast.Error) residual
-      ok (Sum.inl (r1, doc1, line))
+      ok (Sum.inl (r1, line, doc1))
   match s with
-  | Sum.inl t => let (r1, doc2, _) := t
-                 ok (r1, doc2)
-  | Sum.inr t => ok (let (r1, d, _) := t
+  | Sum.inl t => let (r1, _, back) := t
+                 ok (r1, back)
+  | Sum.inr t => ok (let (r1, _, d) := t
                      (r1, d))
 
 /-- [leap_kernel::error::{impl core::fmt::Display for leap_kernel::error_ast::Error}::fmt]:
@@ -24837,205 +24490,205 @@ def error_ast.Error.Insts.CoreFmtDisplay : core.fmt.Display error_ast.Error
     Source: 'src/native.rs', lines 75:12-90:13 -/
 @[rust_loop]
 def native.Reference.record_loop0
-  (iter : core.slice.iter.Iter serde_json.value.Value) (doc : json.Document)
   (line : Str) (input : parse.Input)
   (declarations : std.collections.hash.map.HashMap Std.U32 env.Decl
   rustc_hash.FxBuildHasher alloc.alloc.Global)
   (group : std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
-  rustc_hash.FxBuildHasher alloc.alloc.Global) (v : serde_json.value.Value)
-  (members : alloc.vec.Vec Std.U32) (v1 : serde_json.value.Value)
-  (v2 : serde_json.value.Value) (s : Str) (s1 : Str) (s2 : Str) (s3 : Str)
-  (v3 : alloc.vec.Vec serde_json.value.Value) :
-  Result (json.Document × Str × parse.Input × (std.collections.hash.map.HashMap
-    Std.U32 env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+  rustc_hash.FxBuildHasher alloc.alloc.Global) (s : Str) (d : json.Document)
+  (i : Std.U32) (members : alloc.vec.Vec Std.U32) (s1 : Str)
+  (d1 : json.Document) (i1 : Std.U32) (s2 : Str) (i2 : Std.U32) (s3 : Str)
+  (iter : json.Elements) (s4 : Str) (s5 : Str) (s6 : Str) (d2 : json.Document)
+  (s7 : Str) (d3 : json.Document) :
+  Result (Str × parse.Input × (std.collections.hash.map.HashMap Std.U32
+    env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global) ×
     (std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
-    rustc_hash.FxBuildHasher alloc.alloc.Global) × serde_json.value.Value ×
-    (alloc.vec.Vec Std.U32) × serde_json.value.Value × serde_json.value.Value ×
-    Str × (core.slice.iter.Iter serde_json.value.Value) × Str × Str × Str ×
-    (alloc.vec.Vec serde_json.value.Value) × (Option serde_json.value.Value))
+    rustc_hash.FxBuildHasher alloc.alloc.Global) × Str × json.Document ×
+    Std.U32 × (alloc.vec.Vec Std.U32) × Str × json.Document × Std.U32 × Str ×
+    Std.U32 × Str × json.Elements × Str × Str × Str × json.Document × Str ×
+    json.Document × (Option json.Value))
   := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let (o, iter1) ←
+    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next iter
   match o with
   | none =>
-    ok (doc, line, input, declarations, group, v, members, v1, v2, s, iter1,
-      s1, s2, s3, v3, o)
-  | some d =>
-    let r ← parse.uint d (toStr "numParams")
-    let i ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r
-    let r1 ← parse.uint d (toStr "numIndices")
-    let i1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r1
-    let r2 ← parse.field d (toStr "ctors")
-    let v4 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r2
-    let r3 ← parse.Input.impl.names input v4
-    let v5 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r3
-    let r4 ← parse.flag d (toStr "isRec")
+    ok (line, input, declarations, group, s, d, i, members, s1, d1, i1, s2, i2,
+      s3, iter1, s4, s5, s6, d2, s7, d3, o)
+  | some v =>
+    let r ← parse.uint v (toStr "numParams")
+    let i3 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r
+    let r1 ← parse.uint v (toStr "numIndices")
+    let i4 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r1
+    let r2 ← json.Value.field v (toStr "ctors")
+    let v1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r2
+    let r3 ← parse.Input.impl.names input v1
+    let v2 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r3
+    let r4 ← parse.flag v (toStr "isRec")
     let b ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r4
-    let r5 ← parse.field d (toStr "all")
-    let v6 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r5
-    let r6 ← parse.Input.impl.names input v6
-    let v7 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r6
-    let r7 ← parse.Input.base_decl input d (env.Kind.Inductive i i1 v5 b v7)
-    let d1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r7
-    let members1 ← alloc.vec.Vec.push members d1.name
+    let r5 ← json.Value.field v (toStr "all")
+    let v3 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r5
+    let r6 ← parse.Input.impl.names input v3
+    let v4 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r6
+    let r7 ← parse.Input.base_decl input v (env.Kind.Inductive i3 i4 v2 b v4)
+    let d4 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r7
+    let members1 ← alloc.vec.Vec.push members d4.name
     let (_, declarations1) ←
       std.collections.hash.map.HashMap.insert core.cmp.EqU32
         U32.Insts.CoreHashHash
         rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher declarations
-        d1.name d1
-    native.Reference.record_loop0 iter1 doc line input declarations1 group v
-      members1 v1 v2 s s1 s2 s3 v3
+        d4.name d4
+    native.Reference.record_loop0 line input declarations1 group s d i members1
+      s1 d1 i1 s2 i2 s3 iter1 s4 s5 s6 d2 s7 d3
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record]: loop 1:
     Source: 'src/native.rs', lines 91:12-104:13 -/
 @[rust_loop]
 def native.Reference.record_loop1
-  (iter : core.slice.iter.Iter serde_json.value.Value) (doc : json.Document)
   (line : Str) (input : parse.Input)
   (declarations : std.collections.hash.map.HashMap Std.U32 env.Decl
   rustc_hash.FxBuildHasher alloc.alloc.Global)
   (group : std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
-  rustc_hash.FxBuildHasher alloc.alloc.Global) (v : serde_json.value.Value)
-  (members : alloc.vec.Vec Std.U32) (v1 : serde_json.value.Value)
-  (v2 : serde_json.value.Value) (s : Str) (s1 : Str) (s2 : Str) (s3 : Str)
-  (s4 : Str) (v3 : alloc.vec.Vec serde_json.value.Value) :
-  Result (json.Document × Str × parse.Input × (std.collections.hash.map.HashMap
-    Std.U32 env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+  rustc_hash.FxBuildHasher alloc.alloc.Global) (s : Str) (d : json.Document)
+  (i : Std.U32) (members : alloc.vec.Vec Std.U32) (s1 : Str)
+  (d1 : json.Document) (i1 : Std.U32) (s2 : Str) (i2 : Std.U32) (s3 : Str)
+  (iter : json.Elements) (s4 : Str) (s5 : Str) (s6 : Str) (s7 : Str)
+  (d2 : json.Document) (s8 : Str) (d3 : json.Document) :
+  Result (Str × parse.Input × (std.collections.hash.map.HashMap Std.U32
+    env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global) ×
     (std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
-    rustc_hash.FxBuildHasher alloc.alloc.Global) × serde_json.value.Value ×
-    (alloc.vec.Vec Std.U32) × serde_json.value.Value × serde_json.value.Value ×
-    Str × (core.slice.iter.Iter serde_json.value.Value) × Str × Str × Str × Str
-    × (alloc.vec.Vec serde_json.value.Value) × (Option serde_json.value.Value))
+    rustc_hash.FxBuildHasher alloc.alloc.Global) × Str × json.Document ×
+    Std.U32 × (alloc.vec.Vec Std.U32) × Str × json.Document × Std.U32 × Str ×
+    Std.U32 × Str × json.Elements × Str × Str × Str × Str × json.Document × Str
+    × json.Document × (Option json.Value))
   := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let (o, iter1) ←
+    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next iter
   match o with
   | none =>
-    ok (doc, line, input, declarations, group, v, members, v1, v2, s, iter1,
-      s1, s2, s3, s4, v3, o)
-  | some d =>
-    let r ← parse.field d (toStr "induct")
-    let v4 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r
-    let r1 ← parse.Input.name input v4
-    let i ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r1
-    let r2 ← parse.uint d (toStr "numParams")
-    let i1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r2
-    let r3 ← parse.uint d (toStr "numFields")
-    let i2 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r3
-    let r4 ← parse.Input.base_decl input d (env.Kind.Constructor i i1 i2)
-    let d1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r4
-    let members1 ← alloc.vec.Vec.push members d1.name
+    ok (line, input, declarations, group, s, d, i, members, s1, d1, i1, s2, i2,
+      s3, iter1, s4, s5, s6, s7, d2, s8, d3, o)
+  | some v =>
+    let r ← json.Value.field v (toStr "induct")
+    let v1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r
+    let r1 ← parse.Input.name input v1
+    let i3 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r1
+    let r2 ← parse.uint v (toStr "numParams")
+    let i4 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r2
+    let r3 ← parse.uint v (toStr "numFields")
+    let i5 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r3
+    let r4 ← parse.Input.base_decl input v (env.Kind.Constructor i3 i4 i5)
+    let d4 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r4
+    let members1 ← alloc.vec.Vec.push members d4.name
     let (_, declarations1) ←
       std.collections.hash.map.HashMap.insert core.cmp.EqU32
         U32.Insts.CoreHashHash
         rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher declarations
-        d1.name d1
-    native.Reference.record_loop1 iter1 doc line input declarations1 group v
-      members1 v1 v2 s s1 s2 s3 s4 v3
+        d4.name d4
+    native.Reference.record_loop1 line input declarations1 group s d i members1
+      s1 d1 i1 s2 i2 s3 iter1 s4 s5 s6 s7 d2 s8 d3
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record]: loop 2:
-    Source: 'src/native.rs', lines 105:12-131:13 -/
+    Source: 'src/native.rs', lines 105:12-133:13 -/
 @[rust_loop]
 def native.Reference.record_loop2
-  (iter : core.slice.iter.Iter serde_json.value.Value) (doc : json.Document)
   (line : Str) (input : parse.Input)
   (declarations : std.collections.hash.map.HashMap Std.U32 env.Decl
   rustc_hash.FxBuildHasher alloc.alloc.Global)
   (group : std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
-  rustc_hash.FxBuildHasher alloc.alloc.Global) (v : serde_json.value.Value)
-  (members : alloc.vec.Vec Std.U32) (v1 : serde_json.value.Value)
-  (v2 : serde_json.value.Value) (s : Str) (s1 : Str) (s2 : Str) (s3 : Str)
-  (s4 : Str) (s5 : Str) (v3 : alloc.vec.Vec serde_json.value.Value) :
-  Result (json.Document × Str × parse.Input × (std.collections.hash.map.HashMap
-    Std.U32 env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+  rustc_hash.FxBuildHasher alloc.alloc.Global) (s : Str) (d : json.Document)
+  (i : Std.U32) (members : alloc.vec.Vec Std.U32) (s1 : Str)
+  (d1 : json.Document) (i1 : Std.U32) (s2 : Str) (i2 : Std.U32) (s3 : Str)
+  (iter : json.Elements) (s4 : Str) (s5 : Str) (s6 : Str) (s7 : Str) 
+  (s8 : Str) (d2 : json.Document) (s9 : Str) (d3 : json.Document) :
+  Result (Str × parse.Input × (std.collections.hash.map.HashMap Std.U32
+    env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global) ×
     (std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
-    rustc_hash.FxBuildHasher alloc.alloc.Global) × serde_json.value.Value ×
-    (alloc.vec.Vec Std.U32) × serde_json.value.Value × serde_json.value.Value ×
-    Str × (core.slice.iter.Iter serde_json.value.Value) × Str × Str × Str × Str
-    × Str × (alloc.vec.Vec serde_json.value.Value) × (Option
-    serde_json.value.Value))
+    rustc_hash.FxBuildHasher alloc.alloc.Global) × Str × json.Document ×
+    Std.U32 × (alloc.vec.Vec Std.U32) × Str × json.Document × Std.U32 × Str ×
+    Std.U32 × Str × json.Elements × Str × Str × Str × Str × Str × json.Document
+    × Str × json.Document × (Option json.Value))
   := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let (o, iter1) ←
+    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next iter
   match o with
   | none =>
-    ok (doc, line, input, declarations, group, v, members, v1, v2, s, iter1,
-      s1, s2, s3, s4, s5, v3, o)
-  | some d =>
-    let r ← parse.field d (toStr "rules")
-    let v4 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r
-    let r1 ← parse.array v4
-    let v5 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r1
-    let s6 := alloc.vec.Vec.deref v5
-    let i ← core.slice.Slice.iter s6
+    ok (line, input, declarations, group, s, d, i, members, s1, d1, i1, s2, i2,
+      s3, iter1, s4, s5, s6, s7, s8, d2, s9, d3, o)
+  | some v =>
+    let r ← json.Value.field v (toStr "rules")
+    let v1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r
+    let r1 ← json.Value.elements v1
+    let e ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r1
     let m ←
-      core.iter.traits.iterator.Iterator.map.default
-        (core.iter.traits.iterator.IteratorSliceIter serde_json.value.Value)
-        native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueRule
-        i input
+      json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.map
+        native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleValueRule
+        e input
     let rules ←
       core.iter.traits.iterator.Iterator.collect.default
         (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
-        (core.iter.traits.iterator.IteratorSliceIter serde_json.value.Value)
-        native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleShared0ValueRule)
+        json.Elements.Insts.CoreIterTraitsIteratorIteratorValue
+        native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleValueRule)
         (core.iter.traits.collect.FromIteratorVec env.Rule) m
-    let r2 ← parse.uint d (toStr "numParams")
-    let i1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r2
-    let r3 ← parse.uint d (toStr "numIndices")
-    let i2 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r3
-    let r4 ← parse.uint d (toStr "numMotives")
-    let i3 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r4
-    let r5 ← parse.uint d (toStr "numMinors")
-    let i4 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r5
-    let r6 ← parse.flag d (toStr "k")
+    let r2 ← parse.uint v (toStr "numParams")
+    let i3 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r2
+    let r3 ← parse.uint v (toStr "numIndices")
+    let i4 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r3
+    let r4 ← parse.uint v (toStr "numMotives")
+    let i5 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r4
+    let r5 ← parse.uint v (toStr "numMinors")
+    let i6 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r5
+    let r6 ← parse.flag v (toStr "k")
     let b ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r6
     let r7 ←
-      parse.Input.base_decl input d (env.Kind.Recursor i1 i2 i3 i4 rules b
+      parse.Input.base_decl input v (env.Kind.Recursor i3 i4 i5 i6 rules b
         0#u32)
-    let d1 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r7
-    let members1 ← alloc.vec.Vec.push members d1.name
+    let d4 ← core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r7
+    let members1 ← alloc.vec.Vec.push members d4.name
     let (_, declarations1) ←
       std.collections.hash.map.HashMap.insert core.cmp.EqU32
         U32.Insts.CoreHashHash
         rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher declarations
-        d1.name d1
-    native.Reference.record_loop2 iter1 doc line input declarations1 group v
-      members1 v1 v2 s s1 s2 s3 s4 s5 v3
+        d4.name d4
+    native.Reference.record_loop2 line input declarations1 group s d i members1
+      s1 d1 i1 s2 i2 s3 iter1 s4 s5 s6 s7 s8 d2 s9 d3
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record]: loop 3:
-    Source: 'src/native.rs', lines 148:8-150:9 -/
+    Source: 'src/native.rs', lines 150:8-152:9 -/
 @[rust_loop]
 def native.Reference.record_loop3
-  (iter : core.slice.iter.Iter Std.U32) (doc : json.Document) (line : Str)
-  (input : parse.Input)
+  (iter : core.slice.iter.Iter Std.U32) (line : Str) (input : parse.Input)
   (declarations : std.collections.hash.map.HashMap Std.U32 env.Decl
   rustc_hash.FxBuildHasher alloc.alloc.Global)
   (group : std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
-  rustc_hash.FxBuildHasher alloc.alloc.Global) (v : serde_json.value.Value)
-  (members : alloc.vec.Vec Std.U32) (s : Str) (s1 : Str) (s2 : Str) :
-  Result (json.Document × Str × parse.Input × (std.collections.hash.map.HashMap
-    Std.U32 env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+  rustc_hash.FxBuildHasher alloc.alloc.Global) (s : Str) (d : json.Document)
+  (i : Std.U32) (members : alloc.vec.Vec Std.U32) (s1 : Str) (s2 : Str)
+  (s3 : Str) :
+  Result (Str × parse.Input × (std.collections.hash.map.HashMap Std.U32
+    env.Decl rustc_hash.FxBuildHasher alloc.alloc.Global) ×
     (std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
-    rustc_hash.FxBuildHasher alloc.alloc.Global) × serde_json.value.Value ×
-    (alloc.vec.Vec Std.U32) × (core.slice.iter.Iter Std.U32) × Str × Str × Str
-    × (Option Std.U32))
+    rustc_hash.FxBuildHasher alloc.alloc.Global) × Str × json.Document ×
+    Std.U32 × (alloc.vec.Vec Std.U32) × (core.slice.iter.Iter Std.U32) × Str ×
+    Str × Str × (Option Std.U32))
   := do
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   match o with
   | none =>
-    ok (doc, line, input, declarations, group, v, members, iter1, s, s1, s2, o)
+    ok (line, input, declarations, group, s, d, i, members, iter1, s1, s2, s3,
+      o)
   | some n =>
-    let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 members
+    let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 members
     let (_, group1) ←
       std.collections.hash.map.HashMap.insert core.cmp.EqU32
         U32.Insts.CoreHashHash
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher group n v1
-    native.Reference.record_loop3 iter1 doc line input declarations group1 v
-      members s s1 s2
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher group n v
+    native.Reference.record_loop3 iter1 line input declarations group1 s d i
+      members s1 s2 s3
 partial_fixpoint
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record]:
-    Source: 'src/native.rs', lines 54:4-151:5 -/
+    Source: 'src/native.rs', lines 54:4-153:5 -/
 def native.Reference.record
   (self : native.Reference) (doc : json.Document) (line : Str) :
   Result (native.Reference × json.Document)
@@ -25047,44 +24700,40 @@ def native.Reference.record
     let o ←
       core.result.Result.expect error_ast.Error.Insts.CoreFmtDebug r1 (toStr
         "invalid built-in reference term")
-    let s : _root_.Sum (json.Document × parse.Input) (parse.Input ×
-      (std.collections.hash.map.HashMap Std.U32 env.Decl
-      rustc_hash.FxBuildHasher alloc.alloc.Global) ×
-      (std.collections.hash.map.HashMap Std.U32 (alloc.vec.Vec Std.U32)
-      rustc_hash.FxBuildHasher alloc.alloc.Global) × json.Document) ←
+    let (i, hm, hm1) ←
       match o with
-      | none => ok (Sum.inl (doc1, input))
+      | none => ok (input, self.declarations, self.group)
       | some v =>
         do
-        let o1 ←
-          serde_json.value.Value.get (Shared0T.Insts.Serde_jsonValueIndexIndex
-            Str.Insts.Serde_jsonValueIndexIndex) v (toStr "meta")
+        let o1 ← json.Value.get v (toStr "meta")
         let b := core.option.Option.is_some o1
         if b
-        then ok (Sum.inl (doc1, input))
+        then ok (input, self.declarations, self.group)
         else
-          let o2 ←
-            serde_json.value.Value.get
-              (Shared0T.Insts.Serde_jsonValueIndexIndex
-              Str.Insts.Serde_jsonValueIndexIndex) v (toStr "inductive")
-          let (doc2, input1, declarations, members) ←
+          let o2 ← json.Value.get v (toStr "inductive")
+          let (input1, declarations, members) ←
             match o2 with
             | none =>
               do
-              let o3 ← serde_json.value.Value.as_object v
-              let m ← core.option.Option.unwrap o3
-              let i ← serde_json.map.MapStringValue.iter m
-              let (o4, _) ←
-                serde_json.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAStringSharedAValue.next
-                  i
-              let (key, v1) ← core.option.Option.unwrap o4
-              let s1 ← alloc.string.String.as_str key
-              let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s1 (toStr "def")
+              let m ← json.Value.members v
+              let (o3, _) ←
+                core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next
+                  (core.iter.traits.iterator.IteratorChunksExact Std.U32)
+                  json.Value.members.closure.Insts.CoreOpsFunctionFnMutTupleShared1SliceU32PairResultCow2StrStringErrorValue
+                  m
+              let (key, v1) ← core.option.Option.unwrap o3
+              let c ←
+                core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug
+                  key
+              let s ←
+                alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref
+                  Str.Insts.AllocBorrowToOwnedString c
+              let b1 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "def")
               let kind ←
                 if b1
                 then
                   do
-                  let r2 ← parse.field v1 (toStr "value")
+                  let r2 ← json.Value.field v1 (toStr "value")
                   let v2 ←
                     core.result.Result.unwrap
                       error_ast.Error.Insts.CoreFmtDebug r2
@@ -25095,35 +24744,35 @@ def native.Reference.record
                   ok (env.Kind.Definition i1 env.Hints.Opaque)
                 else
                   do
-                  let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s1 (toStr "axiom")
+                  let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "axiom")
                   if b2
                   then ok env.Kind.Axiom
                   else
-                    let b3 ← Str.Insts.CoreCmpPartialEqStr.eq s1 (toStr "thm")
+                    let b3 ← Str.Insts.CoreCmpPartialEqStr.eq s (toStr "thm")
                     if b3
                     then ok env.Kind.Opaque
                     else
                       let b4 ←
-                        Str.Insts.CoreCmpPartialEqStr.eq s1 (toStr "opaque")
+                        Str.Insts.CoreCmpPartialEqStr.eq s (toStr "opaque")
                       if b4
                       then ok env.Kind.Opaque
                       else
                         let b5 ←
-                          Str.Insts.CoreCmpPartialEqStr.eq s1 (toStr "quot")
+                          Str.Insts.CoreCmpPartialEqStr.eq s (toStr "quot")
                         massert b5
-                        let r2 ← parse.field v1 (toStr "kind")
+                        let r2 ← json.Value.field v1 (toStr "kind")
                         let v2 ←
                           core.result.Result.unwrap
                             error_ast.Error.Insts.CoreFmtDebug r2
-                        let r3 ← parse.string v2
-                        let s2 ←
+                        let r3 ← json.Value.as_str v2
+                        let c1 ←
                           core.result.Result.unwrap
                             error_ast.Error.Insts.CoreFmtDebug r3
-                        let s3 ←
+                        let s1 ←
                           core.convert.IntoFrom.into
-                            alloc.string.String.Insts.CoreConvertFromShared0Str
-                            s2
-                        ok (env.Kind.Quot s3)
+                            alloc.string.String.Insts.CoreConvertFromCowAStrString
+                            c1
+                        ok (env.Kind.Quot s1)
               let r2 ← parse.Input.base_decl input v1 kind
               let d ←
                 core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r2
@@ -25134,68 +24783,59 @@ def native.Reference.record
                   U32.Insts.CoreHashHash
                   rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
                   self.declarations d.name d
-              ok (doc1, input, declarations1, members1)
+              ok (input, declarations1, members1)
             | some v1 =>
               do
-              let r2 ← parse.field v1 (toStr "types")
+              let r2 ← json.Value.field v1 (toStr "types")
               let v2 ←
                 core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r2
-              let r3 ← parse.array v2
-              let v3 ←
+              let r3 ← json.Value.elements v2
+              let e ←
                 core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r3
-              let iter ←
-                SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-                  alloc.alloc.Global v3
-              let (doc3, line1, input2, declarations1, group, v4, members1, v5,
-                _, s1, _, s2, s3, s4, _, _) ←
-                native.Reference.record_loop0 iter doc1 line input
-                  self.declarations self.group v (alloc.vec.Vec.new Std.U32) v1
-                  v2 (toStr "types") (toStr "invalid built-in reference term")
-                  (toStr "meta") (toStr "inductive") v3
-              let r4 ← parse.field v5 (toStr "ctors")
-              let v6 ←
+              let (line1, input2, declarations1, group, s, d, i1, members1, s1,
+                d1, i2, s2, i3, s3, _, s4, s5, _, _, _, _, _) ←
+                native.Reference.record_loop0 line input self.declarations
+                  self.group v.text v.doc v.index (alloc.vec.Vec.new Std.U32)
+                  v1.text v1.doc v1.index (toStr "inductive") v1.index (toStr
+                  "types") e (toStr "invalid built-in reference term") (toStr
+                  "meta") v2.text v2.doc e.array.text e.array.doc
+              let r4 ←
+                json.Value.field { text := s1, doc := d1, index := i3 } (toStr
+                  "ctors")
+              let v3 ←
                 core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r4
-              let r5 ← parse.array v6
-              let v7 ←
+              let r5 ← json.Value.elements v3
+              let e1 ←
                 core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r5
-              let iter1 ←
-                SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-                  alloc.alloc.Global v7
-              let (doc4, line2, input3, declarations2, group1, v8, members2,
-                v9, _, s5, _, s6, s7, s8, s9, _, _) ←
-                native.Reference.record_loop1 iter1 doc3 line1 input2
-                  declarations1 group v4 members1 v5 v6 (toStr "ctors") s2 s3
-                  s4 s1 v7
-              let r6 ← parse.field v9 (toStr "recs")
-              let v10 ←
+              let (line2, input3, declarations2, group1, s6, d2, i4, members2,
+                s7, d3, i5, s8, i6, s9, _, s10, s11, s12, _, _, _, _, _) ←
+                native.Reference.record_loop1 line1 input2 declarations1 group
+                  s d i1 members1 s1 d1 i2 s2 i3 (toStr "ctors") e1 s4 s5 s3
+                  v3.text v3.doc e1.array.text e1.array.doc
+              let r6 ←
+                json.Value.field { text := s7, doc := d3, index := i6 } (toStr
+                  "recs")
+              let v4 ←
                 core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r6
-              let r7 ← parse.array v10
-              let v11 ←
+              let r7 ← json.Value.elements v4
+              let e2 ←
                 core.result.Result.unwrap error_ast.Error.Insts.CoreFmtDebug r7
-              let iter2 ←
-                SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-                  alloc.alloc.Global v11
-              let (doc5, _, input4, declarations3, _, _, members3, _, _, _, _,
-                _, _, _, _, _, _, _) ←
-                native.Reference.record_loop2 iter2 doc4 line2 input3
-                  declarations2 group1 v8 members2 v9 v10 (toStr "recs") s6 s7
-                  s8 s9 s5 v11
-              ok (doc5, input4, declarations3, members3)
+              let (_, input4, declarations3, _, _, _, _, members3, _, _, _, _,
+                _, _, _, _, _, _, _, _, _, _, _, _) ←
+                native.Reference.record_loop2 line2 input3 declarations2 group1
+                  s6 d2 i4 members2 s7 d3 i5 s8 i6 (toStr "recs") e2 s10 s11
+                  s12 s9 v4.text v4.doc e2.array.text e2.array.doc
+              ok (input4, declarations3, members3)
           let iter ←
             SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
               alloc.alloc.Global members
-          let (doc3, _, input2, declarations1, group, _, _, _, _, _, _, _) ←
-            native.Reference.record_loop3 iter doc2 line input1 declarations
-              self.group v members (toStr "invalid built-in reference term")
-              (toStr "meta") (toStr "inductive")
-          ok (Sum.inr (input2, declarations1, group, doc3))
-    let (i, hm, hm1, doc2) ←
-      match s with
-      | Sum.inl p =>
-        let (doc3, input1) := p
-        ok (input1, self.declarations, self.group, doc3)
-      | Sum.inr t => ok t
-    ok ({ input := i, declarations := hm, group := hm1 }, doc2)
+          let (_, input2, declarations1, group, _, _, _, _, _, _, _, _, _) ←
+            native.Reference.record_loop3 iter line input1 declarations
+              self.group v.text v.doc v.index members (toStr
+              "invalid built-in reference term") (toStr "meta") (toStr
+              "inductive")
+          ok (input2, declarations1, group)
+    ok ({ input := i, declarations := hm, group := hm1 }, doc1)
   | core.result.Result.Err e =>
     let a ←
       core.fmt.rt.Argument.new_display error_ast.Error.Insts.CoreFmtDisplay e
@@ -25330,7 +24970,7 @@ def native.REFERENCES : Array Str 2#usize :=
     ]
 
 /-- [leap_kernel::native::authorized::{impl core::ops::function::FnOnce<(), alloc::vec::Vec<leap_kernel::native::Reference>> for leap_kernel::native::authorized::{closure}}::call_once]:
-    Source: 'src/native.rs', lines 316:21-316:62 -/
+    Source: 'src/native.rs', lines 318:21-318:62 -/
 def
   native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleVecReference.call_once
   (c : native.authorized.closure) (_ : Unit) :
@@ -25344,7 +24984,7 @@ def
     2#usize) a
 
 /-- Trait implementation: [leap_kernel::native::authorized::{impl core::ops::function::FnOnce<(), alloc::vec::Vec<leap_kernel::native::Reference>> for leap_kernel::native::authorized::{closure}}]
-    Source: 'src/native.rs', lines 316:21-316:62 -/
+    Source: 'src/native.rs', lines 318:21-318:62 -/
 @[reducible]
 def native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleVecReference :
   core.ops.function.FnOnce native.authorized.closure Unit (alloc.vec.Vec
@@ -25354,14 +24994,14 @@ def native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleVecReference :
 }
 
 /-- [leap_kernel::native::authorized::LOADED]
-    Source: 'src/native.rs', lines 314:4-314:62 -/
+    Source: 'src/native.rs', lines 316:4-316:62 -/
 @[global_simps, irreducible]
 def native.authorized.LOADED
   : Result (std.sync.once_lock.OnceLock (alloc.vec.Vec native.Reference)) :=
   std.sync.once_lock.OnceLock.new (alloc.vec.Vec native.Reference)
 
 /-- [leap_kernel::native::authorized]:
-    Source: 'src/native.rs', lines 313:0-319:1
+    Source: 'src/native.rs', lines 315:0-321:1
     Visibility: public -/
 def native.authorized
   (t : term.Terms) (env1 : env.Environment) («name» : Std.U32) :
@@ -46298,7 +45938,7 @@ def term.Terms.subst
   term.Terms.subst_at self e val 0#u32
 
 /-- [leap_kernel::inductive::positive::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::positive::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 169:32-169:44 -/
+    Source: 'src/inductive.rs', lines 170:32-170:44 -/
 def
   inductive.positive.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.positive.closure) (tupled_args : inductive.Ind) :
@@ -46307,7 +45947,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::positive::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::positive::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 169:32-169:44 -/
+    Source: 'src/inductive.rs', lines 170:32-170:44 -/
 def
   inductive.positive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.positive.closure) (i : inductive.Ind) : Result Std.U32 := do
@@ -46317,7 +45957,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::positive::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::positive::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 169:32-169:44 -/
+    Source: 'src/inductive.rs', lines 170:32-170:44 -/
 @[reducible]
 def inductive.positive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
   core.ops.function.FnOnce inductive.positive.closure inductive.Ind Std.U32
@@ -46327,7 +45967,7 @@ def inductive.positive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
 }
 
 /-- Trait implementation: [leap_kernel::inductive::positive::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::positive::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 169:32-169:44 -/
+    Source: 'src/inductive.rs', lines 170:32-170:44 -/
 @[reducible]
 def inductive.positive.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32 :
   core.ops.function.FnMut inductive.positive.closure inductive.Ind Std.U32 := {
@@ -46540,7 +46180,7 @@ def small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref
   small_args.Arguments.as_slice self
 
 /-- [leap_kernel::inductive::has_occ]: loop 0:
-    Source: 'src/inductive.rs', lines 36:14-56:1 -/
+    Source: 'src/inductive.rs', lines 37:14-57:1 -/
 @[rust_loop]
 def inductive.has_occ_loop
   (t : term.Terms) (e : Std.U32) (names : Slice Std.U32)
@@ -46655,7 +46295,7 @@ def inductive.has_occ_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::has_occ]:
-    Source: 'src/inductive.rs', lines 33:0-56:1 -/
+    Source: 'src/inductive.rs', lines 34:0-57:1 -/
 def inductive.has_occ
   (t : term.Terms) (e : Std.U32) (names : Slice Std.U32) : Result Bool := do
   let y ←
@@ -46668,7 +46308,7 @@ def inductive.has_occ
   inductive.has_occ_loop t e names ret seen
 
 /-- [leap_kernel::inductive::ind_app::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::ind_app::{closure#2}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 155:13-155:42 -/
+    Source: 'src/inductive.rs', lines 156:13-156:42 -/
 def
   inductive.ind_app.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.ind_app.closure_2) (tupled_args : Std.U32) :
@@ -46680,7 +46320,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::inductive::ind_app::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::ind_app::{closure#2}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 155:13-155:42 -/
+    Source: 'src/inductive.rs', lines 156:13-156:42 -/
 def
   inductive.ind_app.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.ind_app.closure_2) (i : Std.U32) : Result Bool := do
@@ -46690,7 +46330,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::ind_app::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::ind_app::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 155:13-155:42 -/
+    Source: 'src/inductive.rs', lines 156:13-156:42 -/
 @[reducible]
 def inductive.ind_app.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
   : core.ops.function.FnOnce inductive.ind_app.closure_2 Std.U32 Bool := {
@@ -46699,7 +46339,7 @@ def inductive.ind_app.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ind_app::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::ind_app::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 155:13-155:42 -/
+    Source: 'src/inductive.rs', lines 156:13-156:42 -/
 @[reducible]
 def inductive.ind_app.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool :
   core.ops.function.FnMut inductive.ind_app.closure_2 Std.U32 Bool := {
@@ -46710,7 +46350,7 @@ def inductive.ind_app.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool :
 }
 
 /-- [leap_kernel::inductive::ind_app::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::ind_app::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 152:32-152:44 -/
+    Source: 'src/inductive.rs', lines 153:32-153:44 -/
 def
   inductive.ind_app.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.ind_app.closure_1) (tupled_args : inductive.Ind) :
@@ -46719,7 +46359,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::ind_app::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::ind_app::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 152:32-152:44 -/
+    Source: 'src/inductive.rs', lines 153:32-153:44 -/
 def
   inductive.ind_app.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.ind_app.closure_1) (i : inductive.Ind) : Result Std.U32 := do
@@ -46729,7 +46369,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::ind_app::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::ind_app::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 152:32-152:44 -/
+    Source: 'src/inductive.rs', lines 153:32-153:44 -/
 @[reducible]
 def inductive.ind_app.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
   core.ops.function.FnOnce inductive.ind_app.closure_1 inductive.Ind Std.U32
@@ -46739,7 +46379,7 @@ def inductive.ind_app.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ind_app::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::ind_app::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 152:32-152:44 -/
+    Source: 'src/inductive.rs', lines 153:32-153:44 -/
 @[reducible]
 def inductive.ind_app.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0IndU32 :
   core.ops.function.FnMut inductive.ind_app.closure_1 inductive.Ind Std.U32
@@ -46751,7 +46391,7 @@ def inductive.ind_app.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0IndU32 :
 }
 
 /-- [leap_kernel::inductive::ind_app::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::ind_app::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 145:33-145:51 -/
+    Source: 'src/inductive.rs', lines 146:33-146:51 -/
 def
   inductive.ind_app.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.ind_app.closure) (tupled_args : inductive.Ind) :
@@ -46760,7 +46400,7 @@ def
   ok (decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::ind_app::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::ind_app::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 145:33-145:51 -/
+    Source: 'src/inductive.rs', lines 146:33-146:51 -/
 def
   inductive.ind_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.ind_app.closure) (i : inductive.Ind) : Result Bool := do
@@ -46770,7 +46410,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::ind_app::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::ind_app::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 145:33-145:51 -/
+    Source: 'src/inductive.rs', lines 146:33-146:51 -/
 @[reducible]
 def inductive.ind_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool :
   core.ops.function.FnOnce inductive.ind_app.closure inductive.Ind Bool := {
@@ -46779,7 +46419,7 @@ def inductive.ind_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool :
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ind_app::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::ind_app::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 145:33-145:51 -/
+    Source: 'src/inductive.rs', lines 146:33-146:51 -/
 @[reducible]
 def inductive.ind_app.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool :
   core.ops.function.FnMut inductive.ind_app.closure inductive.Ind Bool := {
@@ -46790,7 +46430,7 @@ def inductive.ind_app.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool :
 }
 
 /-- [leap_kernel::inductive::ind_app]:
-    Source: 'src/inductive.rs', lines 134:0-160:1 -/
+    Source: 'src/inductive.rs', lines 135:0-161:1 -/
 def inductive.ind_app
   (ck : check.Checker) (e : Std.U32) (inds : Slice inductive.Ind)
   (params : Slice Std.U32) (levels : Slice Std.U32) :
@@ -47184,7 +46824,7 @@ def check.Checker.whnf
   ok (r, self1, back'a)
 
 /-- [leap_kernel::inductive::positive]:
-    Source: 'src/inductive.rs', lines 161:0-186:1 -/
+    Source: 'src/inductive.rs', lines 162:0-187:1 -/
 def inductive.positive
   (ck : check.Checker) (e : Std.U32) (inds : Slice inductive.Ind)
   (params : Slice Std.U32) (levels : Slice Std.U32) :
@@ -47683,7 +47323,7 @@ def check.Checker.infer_sort
   ok (r1, self1, back'a)
 
 /-- [leap_kernel::inductive::check_ctor::{impl core::ops::function::FnMut<(&'_8 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::check_ctor::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7>}::call_mut]:
-    Source: 'src/inductive.rs', lines 671:44-689:5 -/
+    Source: 'src/inductive.rs', lines 672:44-690:5 -/
 def
   inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.check_ctor.closure)
@@ -49365,7 +49005,7 @@ def expr_ast.Node.Insts.CoreCmpEq : core.cmp.Eq expr_ast.Node := {
 }
 
 /-- [leap_kernel::inductive::{impl core::clone::Clone for leap_kernel::inductive::Ind}::clone]:
-    Source: 'src/inductive.rs', lines 10:9-10:14
+    Source: 'src/inductive.rs', lines 11:9-11:14
     Visibility: public -/
 def inductive.Ind.Insts.CoreCloneClone.clone
   (self : inductive.Ind) : Result inductive.Ind := do
@@ -49390,14 +49030,14 @@ def inductive.Ind.Insts.CoreCloneClone.clone
     }
 
 /-- Trait implementation: [leap_kernel::inductive::{impl core::clone::Clone for leap_kernel::inductive::Ind}]
-    Source: 'src/inductive.rs', lines 10:9-10:14 -/
+    Source: 'src/inductive.rs', lines 11:9-11:14 -/
 @[reducible]
 def inductive.Ind.Insts.CoreCloneClone : core.clone.Clone inductive.Ind := {
   clone := inductive.Ind.Insts.CoreCloneClone.clone
 }
 
 /-- [leap_kernel::inductive::{impl core::clone::Clone for leap_kernel::inductive::Ctor}::clone]:
-    Source: 'src/inductive.rs', lines 21:9-21:14
+    Source: 'src/inductive.rs', lines 22:9-22:14
     Visibility: public -/
 def inductive.Ctor.Insts.CoreCloneClone.clone
   (self : inductive.Ctor) : Result inductive.Ctor := do
@@ -49409,14 +49049,14 @@ def inductive.Ctor.Insts.CoreCloneClone.clone
   ok { d, induct := i, index := i1, params := i2, fields := i3 }
 
 /-- Trait implementation: [leap_kernel::inductive::{impl core::clone::Clone for leap_kernel::inductive::Ctor}]
-    Source: 'src/inductive.rs', lines 21:9-21:14 -/
+    Source: 'src/inductive.rs', lines 22:9-22:14 -/
 @[reducible]
 def inductive.Ctor.Insts.CoreCloneClone : core.clone.Clone inductive.Ctor := {
   clone := inductive.Ctor.Insts.CoreCloneClone.clone
 }
 
 /-- [leap_kernel::inductive::same_term]:
-    Source: 'src/inductive.rs', lines 59:0-84:1 -/
+    Source: 'src/inductive.rs', lines 60:0-85:1 -/
 def inductive.same_term
   (t : term.Terms) (a : Std.U32) (b : Std.U32)
   (seen : std.collections.hash.set.HashSet (Std.U32 × Std.U32)
@@ -49599,7 +49239,7 @@ def inductive.same_term
 partial_fixpoint
 
 /-- [leap_kernel::inductive::uniform]: loop 0:
-    Source: 'src/inductive.rs', lines 108:8-113:21 -/
+    Source: 'src/inductive.rs', lines 109:8-114:21 -/
 @[rust_loop]
 def inductive.uniform_loop
   (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
@@ -49659,7 +49299,7 @@ def inductive.uniform_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::uniform]:
-    Source: 'src/inductive.rs', lines 88:0-133:1 -/
+    Source: 'src/inductive.rs', lines 89:0-134:1 -/
 def inductive.uniform
   (t : term.Terms) (e : Std.U32) (names : Slice Std.U32)
   (levels : Slice Std.U32) (np : Std.Usize) (depth : Std.U32)
@@ -49952,7 +49592,7 @@ def inductive.uniform
 partial_fixpoint
 
 /-- [leap_kernel::inductive::rec_arg::{impl core::ops::function::FnOnce<((usize, alloc::vec::Vec<u32>),), (usize, alloc::vec::Vec<u32>, alloc::vec::Vec<u32>)> for leap_kernel::inductive::rec_arg::{closure}}::call_once]:
-    Source: 'src/inductive.rs', lines 203:48-203:69 -/
+    Source: 'src/inductive.rs', lines 204:48-204:69 -/
 def
   inductive.rec_arg.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32TupleUsizeVecU32VecU32.call_once
   (c : inductive.rec_arg.closure)
@@ -49963,7 +49603,7 @@ def
   ok (i, is, c)
 
 /-- Trait implementation: [leap_kernel::inductive::rec_arg::{impl core::ops::function::FnOnce<((usize, alloc::vec::Vec<u32>),), (usize, alloc::vec::Vec<u32>, alloc::vec::Vec<u32>)> for leap_kernel::inductive::rec_arg::{closure}}]
-    Source: 'src/inductive.rs', lines 203:48-203:69 -/
+    Source: 'src/inductive.rs', lines 204:48-204:69 -/
 @[reducible]
 def
   inductive.rec_arg.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32TupleUsizeVecU32VecU32
@@ -49975,7 +49615,7 @@ def
 }
 
 /-- [leap_kernel::inductive::rec_arg]: loop 0:
-    Source: 'src/inductive.rs', lines 197:4-204:1 -/
+    Source: 'src/inductive.rs', lines 198:4-205:1 -/
 @[rust_loop]
 def inductive.rec_arg_loop
   (back : check.Checker → (term.Terms × nbe.Store)) (ck : check.Checker)
@@ -50092,7 +49732,7 @@ def inductive.rec_arg_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::rec_arg]:
-    Source: 'src/inductive.rs', lines 188:0-204:1 -/
+    Source: 'src/inductive.rs', lines 189:0-205:1 -/
 def inductive.rec_arg
   (ck : check.Checker) (e : Std.U32) (inds : Slice inductive.Ind)
   (params : Slice Std.U32) (levels : Slice Std.U32) :
@@ -50189,7 +49829,7 @@ def inductive.rec_arg
   ok (r1, ck2, back1)
 
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 210:21-210:59 -/
+    Source: 'src/inductive.rs', lines 211:21-211:59 -/
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.ctor_fields.closure_1)
@@ -50206,7 +49846,7 @@ def
   ok (core.result.Result.Ok (some i), tupled_args1, (), back)
 
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 210:21-210:59 -/
+    Source: 'src/inductive.rs', lines 211:21-211:59 -/
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32ResultOptionU32Error.call_once
   (c : inductive.ctor_fields.closure_1)
@@ -50225,7 +49865,7 @@ def
   ok (r, c2, back)
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 210:21-210:59 -/
+    Source: 'src/inductive.rs', lines 211:21-211:59 -/
 @[reducible]
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32ResultOptionU32Error
@@ -50237,7 +49877,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 210:21-210:59 -/
+    Source: 'src/inductive.rs', lines 211:21-211:59 -/
 @[reducible]
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32ResultOptionU32Error
@@ -50251,7 +49891,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 206:40-206:76 -/
+    Source: 'src/inductive.rs', lines 207:40-207:76 -/
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.ctor_fields.closure)
@@ -50269,7 +49909,7 @@ def
   ok (core.result.Result.Ok o1, c1, c, back)
 
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 206:40-206:76 -/
+    Source: 'src/inductive.rs', lines 207:40-207:76 -/
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error.call_once
   (c : inductive.ctor_fields.closure)
@@ -50288,7 +49928,7 @@ def
   ok (r, c2, back)
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 206:40-206:76 -/
+    Source: 'src/inductive.rs', lines 207:40-207:76 -/
 @[reducible]
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error
@@ -50300,7 +49940,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 206:40-206:76 -/
+    Source: 'src/inductive.rs', lines 207:40-207:76 -/
 @[reducible]
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error
@@ -50314,7 +49954,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ctor_fields]:
-    Source: 'src/inductive.rs', lines 205:0-211:1 -/
+    Source: 'src/inductive.rs', lines 206:0-212:1 -/
 def inductive.ctor_fields
   (ck : check.Checker) (c : inductive.Ctor) (params : Slice Std.U32) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × Std.U32)
@@ -50376,111 +50016,8 @@ def term.Terms.param_levels
   let (v, u) ← term.Universes.param_levels self.u ps
   ok (v, { self with u })
 
-/-- [leap_kernel::parse::exactly::{impl core::ops::function::FnMut<(&'_0 &'_1 str,), bool> for leap_kernel::parse::exactly::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/parse.rs', lines 152:60-152:82 -/
-def
-  parse.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool.call_mut
-  (c : parse.exactly.closure) (tupled_args : Str) :
-  Result (Bool × parse.exactly.closure)
-  := do
-  let b ←
-    serde_json.map.MapStringValue.contains_key
-      alloc.string.String.Insts.CoreBorrowBorrowStr Str.Insts.CoreCmpOrd
-      Str.Insts.CoreCmpEq Str.Insts.CoreHashHash c tupled_args
-  ok (b, c)
-
-/-- [leap_kernel::parse::exactly::{impl core::ops::function::FnOnce<(&'_0 &'_1 str,), bool> for leap_kernel::parse::exactly::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse.rs', lines 152:60-152:82 -/
-def
-  parse.exactly.closure.Insts.CoreOpsFunctionFnOnceTupleShared0Shared1StrBool.call_once
-  (c : parse.exactly.closure) (s : Str) : Result Bool := do
-  let (b, _) ←
-    parse.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool.call_mut
-      c s
-  ok b
-
-/-- Trait implementation: [leap_kernel::parse::exactly::{impl core::ops::function::FnOnce<(&'_0 &'_1 str,), bool> for leap_kernel::parse::exactly::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse.rs', lines 152:60-152:82 -/
-@[reducible]
-def parse.exactly.closure.Insts.CoreOpsFunctionFnOnceTupleShared0Shared1StrBool
-  : core.ops.function.FnOnce parse.exactly.closure Str Bool := {
-  call_once :=
-    parse.exactly.closure.Insts.CoreOpsFunctionFnOnceTupleShared0Shared1StrBool.call_once
-}
-
-/-- Trait implementation: [leap_kernel::parse::exactly::{impl core::ops::function::FnMut<(&'_0 &'_1 str,), bool> for leap_kernel::parse::exactly::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse.rs', lines 152:60-152:82 -/
-@[reducible]
-def parse.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool
-  : core.ops.function.FnMut parse.exactly.closure Str Bool := {
-  FnOnceInst :=
-    parse.exactly.closure.Insts.CoreOpsFunctionFnOnceTupleShared0Shared1StrBool
-  call_mut :=
-    parse.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool.call_mut
-}
-
-/-- [leap_kernel::parse::exactly]:
-    Source: 'src/parse.rs', lines 150:0-155:1
-    Visibility: public -/
-def parse.exactly
-  (v : serde_json.value.Value) (keys : Slice Str) :
-  Result (core.result.Result Unit error_ast.Error)
-  := do
-  let o ← serde_json.value.Value.as_object v
-  let s : _root_.Sum (Option (serde_json.map.Map String
-    serde_json.value.Value)) ((core.result.Result Unit error_ast.Error) ×
-    serde_json.value.Value × (Option (serde_json.map.Map String
-    serde_json.value.Value))) ←
-    match o with
-    | none => ok (Sum.inl none)
-    | some o1 =>
-      do
-      let i ← serde_json.map.MapStringValue.len o1
-      let i1 := Slice.len keys
-      let s1 : _root_.Sum Unit ((core.result.Result Unit error_ast.Error) ×
-        serde_json.value.Value × (Option (serde_json.map.Map String
-        serde_json.value.Value))) ←
-        if i = i1
-        then
-          do
-          let i2 ← core.slice.Slice.iter keys
-          let (b, _) ←
-            core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.all
-              parse.exactly.closure.Insts.CoreOpsFunctionFnMutTupleShared0Shared1StrBool
-              i2 o1
-          if b
-          then ok (Sum.inr (core.result.Result.Ok (), v, o))
-          else ok (Sum.inl ())
-        else ok (Sum.inl ())
-      match s1 with
-      | Sum.inl _ => ok (Sum.inl o)
-      | Sum.inr t => ok (Sum.inr t)
-  match s with
-  | Sum.inl _ =>
-    let a ←
-      core.fmt.rt.Argument.new_debug (core.fmt.DebugShared
-        (Slice.Insts.CoreFmtDebug (core.fmt.DebugShared
-        Str.Insts.CoreFmtDebug))) keys
-    let a1 ←
-      core.fmt.Arguments.new
-        (Array.make 47#usize [
-          44#u8, 101#u8, 120#u8, 112#u8, 101#u8, 99#u8, 116#u8, 101#u8, 100#u8,
-          32#u8, 97#u8, 110#u8, 32#u8, 111#u8, 98#u8, 106#u8, 101#u8, 99#u8,
-          116#u8, 32#u8, 119#u8, 105#u8, 116#u8, 104#u8, 32#u8, 101#u8, 120#u8,
-          97#u8, 99#u8, 116#u8, 108#u8, 121#u8, 32#u8, 116#u8, 104#u8, 101#u8,
-          32#u8, 109#u8, 101#u8, 109#u8, 98#u8, 101#u8, 114#u8, 115#u8, 32#u8,
-          192#u8, 0#u8
-          ]) (Array.make 1#usize [ a ])
-    let s1 ← alloc.fmt.format a1
-    let s2 ← core.hint.must_use s1
-    let e ←
-      core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromString s2
-    ok (core.result.Result.Err e)
-  | Sum.inr t => ok (let (r, _, _) := t
-                     r)
-
 /-- [leap_kernel::inductive::check_restored]: loop 0:
-    Source: 'src/inductive.rs', lines 1741:8-1744:5 -/
+    Source: 'src/inductive.rs', lines 1742:8-1745:5 -/
 @[rust_loop]
 def inductive.check_restored_loop
   (iter : core.slice.iter.Iter env.Rule)
@@ -50545,7 +50082,7 @@ def inductive.check_restored_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_restored]:
-    Source: 'src/inductive.rs', lines 1732:0-1746:1 -/
+    Source: 'src/inductive.rs', lines 1733:0-1747:1 -/
 def inductive.check_restored
   (input : parse.Input) (d : env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -50662,7 +50199,7 @@ def inductive.check_restored
   ok (r1, { input with t, checks := s1 })
 
 /-- [leap_kernel::inductive::check_all_restored]: loop 0:
-    Source: 'src/inductive.rs', lines 1821:13-1825:1 -/
+    Source: 'src/inductive.rs', lines 1822:13-1826:1 -/
 @[rust_loop]
 def inductive.check_all_restored_loop
   (input : parse.Input) (restored : Slice env.Decl)
@@ -50701,7 +50238,7 @@ def inductive.check_all_restored_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_all_restored]:
-    Source: 'src/inductive.rs', lines 1820:0-1825:1 -/
+    Source: 'src/inductive.rs', lines 1821:0-1826:1 -/
 def inductive.check_all_restored
   (input : parse.Input) (restored : Slice env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -50712,7 +50249,7 @@ def inductive.check_all_restored
   inductive.check_all_restored_loop input restored iter
 
 /-- [leap_kernel::inductive::check_ctor_types]: loop 0:
-    Source: 'src/inductive.rs', lines 1815:13-1819:1 -/
+    Source: 'src/inductive.rs', lines 1816:13-1820:1 -/
 @[rust_loop]
 def inductive.check_ctor_types_loop
   (ck : check.Checker) (new_back : check.Checker → (term.Terms × nbe.Store))
@@ -50787,7 +50324,7 @@ def inductive.check_ctor_types_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_ctor_types]:
-    Source: 'src/inductive.rs', lines 1813:0-1819:1 -/
+    Source: 'src/inductive.rs', lines 1814:0-1820:1 -/
 def inductive.check_ctor_types
   (input : parse.Input) (ps : alloc.vec.Vec Std.U32)
   (ctors : Slice inductive.Ctor) :
@@ -50821,7 +50358,7 @@ def inductive.check_ctor_types
     })
 
 /-- [leap_kernel::inductive::declare]: loop 0:
-    Source: 'src/inductive.rs', lines 1808:13-1812:1 -/
+    Source: 'src/inductive.rs', lines 1809:13-1813:1 -/
 @[rust_loop]
 def inductive.declare_loop
   (input : parse.Input) (decls : Slice env.Decl)
@@ -50881,7 +50418,7 @@ def inductive.declare_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::declare]:
-    Source: 'src/inductive.rs', lines 1807:0-1812:1 -/
+    Source: 'src/inductive.rs', lines 1808:0-1813:1 -/
 def inductive.declare
   (input : parse.Input) (decls : Slice env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -50892,7 +50429,7 @@ def inductive.declare
   inductive.declare_loop input decls iter
 
 /-- [leap_kernel::inductive::declare_constructors]: loop 0:
-    Source: 'src/inductive.rs', lines 1796:13-1806:1 -/
+    Source: 'src/inductive.rs', lines 1797:13-1807:1 -/
 @[rust_loop]
 def inductive.declare_constructors_loop
   (input : parse.Input) (ctors : Slice inductive.Ctor) (np : Std.Usize)
@@ -50957,7 +50494,7 @@ def inductive.declare_constructors_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::declare_constructors]:
-    Source: 'src/inductive.rs', lines 1795:0-1806:1 -/
+    Source: 'src/inductive.rs', lines 1796:0-1807:1 -/
 def inductive.declare_constructors
   (input : parse.Input) (ctors : Slice inductive.Ctor) (np : Std.Usize) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -50968,7 +50505,7 @@ def inductive.declare_constructors
   inductive.declare_constructors_loop input ctors np iter
 
 /-- [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1781:32-1781:44 -/
+    Source: 'src/inductive.rs', lines 1782:32-1782:44 -/
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.declare_inductives.closure) (tupled_args : inductive.Ind) :
@@ -50977,7 +50514,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1781:32-1781:44 -/
+    Source: 'src/inductive.rs', lines 1782:32-1782:44 -/
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.declare_inductives.closure) (i : inductive.Ind) :
@@ -50989,7 +50526,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1781:32-1781:44 -/
+    Source: 'src/inductive.rs', lines 1782:32-1782:44 -/
 @[reducible]
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -51000,7 +50537,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1781:32-1781:44 -/
+    Source: 'src/inductive.rs', lines 1782:32-1782:44 -/
 @[reducible]
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -51013,7 +50550,7 @@ def
 }
 
 /-- [leap_kernel::inductive::declare_inductives]: loop 0:
-    Source: 'src/inductive.rs', lines 1782:13-1794:1 -/
+    Source: 'src/inductive.rs', lines 1783:13-1795:1 -/
 @[rust_loop]
 def inductive.declare_inductives_loop
   (input : parse.Input) (inds : Slice inductive.Ind) (recursive : Bool)
@@ -51090,7 +50627,7 @@ def inductive.declare_inductives_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::declare_inductives]:
-    Source: 'src/inductive.rs', lines 1780:0-1794:1 -/
+    Source: 'src/inductive.rs', lines 1781:0-1795:1 -/
 def inductive.declare_inductives
   (input : parse.Input) (inds : Slice inductive.Ind) (recursive : Bool) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -51113,7 +50650,7 @@ def inductive.declare_inductives
   inductive.declare_inductives_loop input inds recursive names iter
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1756:23-1756:46 -/
+    Source: 'src/inductive.rs', lines 1757:23-1757:46 -/
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.generate_nested.closure) (tupled_args : inductive.Ind) :
@@ -51122,7 +50659,7 @@ def
   ok (tupled_args.nested != c, c)
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1756:23-1756:46 -/
+    Source: 'src/inductive.rs', lines 1757:23-1757:46 -/
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.generate_nested.closure) (i : inductive.Ind) :
@@ -51134,7 +50671,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1756:23-1756:46 -/
+    Source: 'src/inductive.rs', lines 1757:23-1757:46 -/
 @[reducible]
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -51145,7 +50682,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1756:23-1756:46 -/
+    Source: 'src/inductive.rs', lines 1757:23-1757:46 -/
 @[reducible]
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
@@ -51158,7 +50695,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1592:26-1592:46 -/
+    Source: 'src/inductive.rs', lines 1593:26-1593:46 -/
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore.closure_3) (tupled_args : (Std.U32 × Std.U32))
@@ -51169,7 +50706,7 @@ def
   ok (decide (an = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1592:26-1592:46 -/
+    Source: 'src/inductive.rs', lines 1593:26-1593:46 -/
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore.closure_3) (p : (Std.U32 × Std.U32)) :
@@ -51181,7 +50718,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1592:26-1592:46 -/
+    Source: 'src/inductive.rs', lines 1593:26-1593:46 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -51192,7 +50729,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1592:26-1592:46 -/
+    Source: 'src/inductive.rs', lines 1593:26-1593:46 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -51205,7 +50742,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1587:46-1587:67 -/
+    Source: 'src/inductive.rs', lines 1588:46-1588:67 -/
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut
   (c : inductive.Nested.restore.closure_2)
@@ -51216,7 +50753,7 @@ def
   ok (decide (an = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1587:46-1587:67 -/
+    Source: 'src/inductive.rs', lines 1588:46-1588:67 -/
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool.call_once
   (c : inductive.Nested.restore.closure_2) (t : (Std.U32 × Std.U32 × Std.U32))
@@ -51229,7 +50766,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1587:46-1587:67 -/
+    Source: 'src/inductive.rs', lines 1588:46-1588:67 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool
@@ -51240,7 +50777,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1587:46-1587:67 -/
+    Source: 'src/inductive.rs', lines 1588:46-1588:67 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool
@@ -51253,7 +50790,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1583:79-1583:99 -/
+    Source: 'src/inductive.rs', lines 1584:79-1584:99 -/
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore.closure_1) (tupled_args : (Std.U32 × Std.U32))
@@ -51264,7 +50801,7 @@ def
   ok (decide (aux = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1583:79-1583:99 -/
+    Source: 'src/inductive.rs', lines 1584:79-1584:99 -/
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore.closure_1) (p : (Std.U32 × Std.U32)) :
@@ -51276,7 +50813,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1583:79-1583:99 -/
+    Source: 'src/inductive.rs', lines 1584:79-1584:99 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -51287,7 +50824,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1583:79-1583:99 -/
+    Source: 'src/inductive.rs', lines 1584:79-1584:99 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -51300,7 +50837,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1578:56-1578:76 -/
+    Source: 'src/inductive.rs', lines 1579:56-1579:76 -/
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore.closure) (tupled_args : (Std.U32 × Std.U32)) :
@@ -51310,7 +50847,7 @@ def
   ok (decide (old = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1578:56-1578:76 -/
+    Source: 'src/inductive.rs', lines 1579:56-1579:76 -/
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore.closure) (p : (Std.U32 × Std.U32)) :
@@ -51322,7 +50859,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1578:56-1578:76 -/
+    Source: 'src/inductive.rs', lines 1579:56-1579:76 -/
 @[reducible]
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -51333,7 +50870,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1578:56-1578:76 -/
+    Source: 'src/inductive.rs', lines 1579:56-1579:76 -/
 @[reducible]
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -51346,7 +50883,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::bind]:
-    Source: 'src/inductive.rs', lines 1385:4-1389:5 -/
+    Source: 'src/inductive.rs', lines 1386:4-1390:5 -/
 def inductive.Nested.bind
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) (lambda : Bool)
   :
@@ -51368,7 +50905,7 @@ set_option maxHeartbeats 4000000 in
 mutual
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_all]: loop 0:
-    Source: 'src/inductive.rs', lines 1469:18-1473:5 -/
+    Source: 'src/inductive.rs', lines 1470:18-1474:5 -/
 @[rust_loop]
 def inductive.Nested.restore_all_loop
   (self : inductive.Nested) (input : parse.Input) (es : Slice Std.U32)
@@ -51414,7 +50951,7 @@ def inductive.Nested.restore_all_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_all]:
-    Source: 'src/inductive.rs', lines 1462:4-1473:5 -/
+    Source: 'src/inductive.rs', lines 1463:4-1474:5 -/
 def inductive.Nested.restore_all
   (self : inductive.Nested) (input : parse.Input) (es : Slice Std.U32)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -51429,7 +50966,7 @@ def inductive.Nested.restore_all
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore]: loop 0:
-    Source: 'src/inductive.rs', lines 1611:16-1620:13 -/
+    Source: 'src/inductive.rs', lines 1612:16-1621:13 -/
 @[rust_loop]
 def inductive.Nested.restore_loop
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
@@ -51641,7 +51178,7 @@ def inductive.Nested.restore_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore]:
-    Source: 'src/inductive.rs', lines 1575:4-1644:5 -/
+    Source: 'src/inductive.rs', lines 1576:4-1645:5 -/
 def inductive.Nested.restore
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -52236,7 +51773,7 @@ partial_fixpoint
 end
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_binders]: loop 0:
-    Source: 'src/inductive.rs', lines 1720:8-1729:5 -/
+    Source: 'src/inductive.rs', lines 1721:8-1730:5 -/
 @[rust_loop]
 def inductive.Nested.restore_binders_loop
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
@@ -52580,7 +52117,7 @@ def inductive.Nested.restore_binders_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_binders]:
-    Source: 'src/inductive.rs', lines 1713:4-1729:5 -/
+    Source: 'src/inductive.rs', lines 1714:4-1730:5 -/
 def inductive.Nested.restore_binders
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -52612,7 +52149,7 @@ def inductive.Nested.restore_binders
     input.checks input.dependencies e recmap lambda iter
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#5}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1688:32-1695:17 -/
+    Source: 'src/inductive.rs', lines 1689:32-1696:17 -/
 def
   inductive.Nested.restore_recursor.closure_5.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
   (c : inductive.Nested.restore_recursor.closure_5)
@@ -52638,7 +52175,7 @@ def
   | expr_ast.Node.Str _ => fail panic
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#5}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1688:32-1695:17 -/
+    Source: 'src/inductive.rs', lines 1689:32-1696:17 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_5.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32
@@ -52649,7 +52186,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1687:22-1687:47 -/
+    Source: 'src/inductive.rs', lines 1688:22-1688:47 -/
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore_recursor.closure_4)
@@ -52660,7 +52197,7 @@ def
   ok (decide (aux = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1687:22-1687:47 -/
+    Source: 'src/inductive.rs', lines 1688:22-1688:47 -/
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore_recursor.closure_4) (p : (Std.U32 × Std.U32)) :
@@ -52672,7 +52209,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1687:22-1687:47 -/
+    Source: 'src/inductive.rs', lines 1688:22-1688:47 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -52683,7 +52220,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1687:22-1687:47 -/
+    Source: 'src/inductive.rs', lines 1688:22-1688:47 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -52696,7 +52233,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#3}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1676:35-1676:53 -/
+    Source: 'src/inductive.rs', lines 1677:35-1677:53 -/
 def
   inductive.Nested.restore_recursor.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U32U32U32.call_once
   (c : inductive.Nested.restore_recursor.closure_3)
@@ -52707,7 +52244,7 @@ def
   ok old
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#3}<'_0>}]
-    Source: 'src/inductive.rs', lines 1676:35-1676:53 -/
+    Source: 'src/inductive.rs', lines 1677:35-1677:53 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U32U32U32
@@ -52718,7 +52255,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1675:22-1675:53 -/
+    Source: 'src/inductive.rs', lines 1676:22-1676:53 -/
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut
   (c : inductive.Nested.restore_recursor.closure_2)
@@ -52729,7 +52266,7 @@ def
   ok (decide (aux = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1675:22-1675:53 -/
+    Source: 'src/inductive.rs', lines 1676:22-1676:53 -/
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool.call_once
   (c : inductive.Nested.restore_recursor.closure_2)
@@ -52742,7 +52279,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1675:22-1675:53 -/
+    Source: 'src/inductive.rs', lines 1676:22-1676:53 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool
@@ -52753,7 +52290,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1675:22-1675:53 -/
+    Source: 'src/inductive.rs', lines 1676:22-1676:53 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool
@@ -52766,7 +52303,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1656:28-1656:43 -/
+    Source: 'src/inductive.rs', lines 1657:28-1657:43 -/
 def
   inductive.Nested.restore_recursor.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
   (c : inductive.Nested.restore_recursor.closure_1)
@@ -52777,7 +52314,7 @@ def
   ok new
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 1656:28-1656:43 -/
+    Source: 'src/inductive.rs', lines 1657:28-1657:43 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32
@@ -52788,7 +52325,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1655:18-1655:43 -/
+    Source: 'src/inductive.rs', lines 1656:18-1656:43 -/
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore_recursor.closure)
@@ -52799,7 +52336,7 @@ def
   ok (decide (old = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1655:18-1655:43 -/
+    Source: 'src/inductive.rs', lines 1656:18-1656:43 -/
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore_recursor.closure) (p : (Std.U32 × Std.U32)) :
@@ -52811,7 +52348,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1655:18-1655:43 -/
+    Source: 'src/inductive.rs', lines 1656:18-1656:43 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -52822,7 +52359,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1655:18-1655:43 -/
+    Source: 'src/inductive.rs', lines 1656:18-1656:43 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -52835,7 +52372,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor]: loop 0:
-    Source: 'src/inductive.rs', lines 1671:8-1712:5 -/
+    Source: 'src/inductive.rs', lines 1672:8-1713:5 -/
 @[rust_loop]
 def inductive.Nested.restore_recursor_loop
   (iter : alloc.vec.into_iter.IntoIter env.Rule) (self : inductive.Nested)
@@ -52899,7 +52436,7 @@ def inductive.Nested.restore_recursor_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor]:
-    Source: 'src/inductive.rs', lines 1647:4-1712:5 -/
+    Source: 'src/inductive.rs', lines 1648:4-1713:5 -/
 def inductive.Nested.restore_recursor
   (self : inductive.Nested) (input : parse.Input) (d : env.Decl)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -53016,7 +52553,7 @@ def inductive.Nested.restore_recursor
                      (r1, i1))
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursors]: loop 0:
-    Source: 'src/inductive.rs', lines 1380:17-1384:5 -/
+    Source: 'src/inductive.rs', lines 1381:17-1385:5 -/
 @[rust_loop]
 def inductive.Nested.restore_recursors_loop
   (self : inductive.Nested) (input : parse.Input)
@@ -53062,7 +52599,7 @@ def inductive.Nested.restore_recursors_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursors]:
-    Source: 'src/inductive.rs', lines 1373:4-1384:5 -/
+    Source: 'src/inductive.rs', lines 1374:4-1385:5 -/
 def inductive.Nested.restore_recursors
   (self : inductive.Nested) (input : parse.Input)
   (generated : alloc.vec.Vec env.Decl) (recmap : Slice (Std.U32 × Std.U32)) :
@@ -53074,7 +52611,7 @@ def inductive.Nested.restore_recursors
     env.Decl) iter
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names]: loop 0:
-    Source: 'src/inductive.rs', lines 1360:24-1372:5 -/
+    Source: 'src/inductive.rs', lines 1361:24-1373:5 -/
 @[rust_loop]
 def inductive.Nested.recursor_names_loop
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
@@ -53216,7 +52753,7 @@ def inductive.Nested.recursor_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names]:
-    Source: 'src/inductive.rs', lines 1352:4-1372:5 -/
+    Source: 'src/inductive.rs', lines 1353:4-1373:5 -/
 def inductive.Nested.recursor_names
   (self : inductive.Nested) (input : parse.Input) (inds : Slice inductive.Ind)
   (recnames : Slice Std.U32) :
@@ -53238,7 +52775,7 @@ def inductive.Nested.recursor_names
     (Std.U32 × Std.U32)) s iter
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::set_nested_count]: loop 0:
-    Source: 'src/inductive.rs', lines 1345:8-1347:9 -/
+    Source: 'src/inductive.rs', lines 1346:8-1348:9 -/
 @[rust_loop]
 def inductive.Nested.set_nested_count_loop
   (iter : core.slice.iter.IterMut inductive.Ind)
@@ -53258,7 +52795,7 @@ def inductive.Nested.set_nested_count_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::set_nested_count]:
-    Source: 'src/inductive.rs', lines 1344:4-1348:5 -/
+    Source: 'src/inductive.rs', lines 1345:4-1349:5 -/
 def inductive.Nested.set_nested_count
   (self : inductive.Nested) (nnested : Std.Usize) :
   Result inductive.Nested
@@ -53556,7 +53093,7 @@ def term.Terms.instantiate_levels
     else ok (e, self)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::instantiate_params]: loop 0:
-    Source: 'src/inductive.rs', lines 1391:18-1398:5 -/
+    Source: 'src/inductive.rs', lines 1392:18-1399:5 -/
 @[rust_loop]
 def inductive.Nested.instantiate_params_loop
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32)
@@ -53704,7 +53241,7 @@ def inductive.Nested.instantiate_params_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::instantiate_params]:
-    Source: 'src/inductive.rs', lines 1390:4-1398:5 -/
+    Source: 'src/inductive.rs', lines 1391:4-1399:5 -/
 def inductive.Nested.instantiate_params
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32)
   (params : Slice Std.U32) :
@@ -53716,7 +53253,7 @@ def inductive.Nested.instantiate_params
   inductive.Nested.instantiate_params_loop self input e params iter
 
 /-- [leap_kernel::inductive::pi_arity]: loop 0:
-    Source: 'src/inductive.rs', lines 1273:4-1276:5 -/
+    Source: 'src/inductive.rs', lines 1274:4-1277:5 -/
 @[rust_loop]
 def inductive.pi_arity_loop
   (t : term.Terms) (e : Std.U32) (arity : Std.Usize) : Result Std.Usize := do
@@ -53740,13 +53277,13 @@ def inductive.pi_arity_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::pi_arity]:
-    Source: 'src/inductive.rs', lines 1271:0-1278:1 -/
+    Source: 'src/inductive.rs', lines 1272:0-1279:1 -/
 @[reducible]
 def inductive.pi_arity (t : term.Terms) (e : Std.U32) : Result Std.Usize := do
   inductive.pi_arity_loop t e 0#usize
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::add_auxiliary_ctor]:
-    Source: 'src/inductive.rs', lines 1535:4-1574:5 -/
+    Source: 'src/inductive.rs', lines 1536:4-1575:5 -/
 def inductive.Nested.add_auxiliary_ctor
   (self : inductive.Nested) (input : parse.Input) (j : Std.U32) (aux : Std.U32)
   (idx : Std.Usize) (cn : Std.U32) (us : Slice Std.U32)
@@ -53846,7 +53383,7 @@ def inductive.Nested.add_auxiliary_ctor
                      (r1, n, i))
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1527:76-1527:95 -/
+    Source: 'src/inductive.rs', lines 1528:76-1528:95 -/
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.Nested.auxiliary_name.closure) (tupled_args : inductive.Ind) :
@@ -53855,7 +53392,7 @@ def
   ok (decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1527:76-1527:95 -/
+    Source: 'src/inductive.rs', lines 1528:76-1528:95 -/
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.Nested.auxiliary_name.closure) (i : inductive.Ind) :
@@ -53867,7 +53404,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1527:76-1527:95 -/
+    Source: 'src/inductive.rs', lines 1528:76-1528:95 -/
 @[reducible]
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -53878,7 +53415,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1527:76-1527:95 -/
+    Source: 'src/inductive.rs', lines 1528:76-1528:95 -/
 @[reducible]
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
@@ -53891,7 +53428,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name]: loop 0:
-    Source: 'src/inductive.rs', lines 1522:8-1530:9 -/
+    Source: 'src/inductive.rs', lines 1523:8-1531:9 -/
 @[rust_loop]
 def inductive.Nested.auxiliary_name_loop
   (self : inductive.Nested) (input : parse.Input) (j : Std.U32) :
@@ -53953,7 +53490,7 @@ def inductive.Nested.auxiliary_name_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name]:
-    Source: 'src/inductive.rs', lines 1521:4-1531:5 -/
+    Source: 'src/inductive.rs', lines 1522:4-1532:5 -/
 def inductive.Nested.auxiliary_name
   (self : inductive.Nested) (input : parse.Input) (j : Std.U32) :
   Result (Std.U32 × inductive.Nested × parse.Input)
@@ -53998,7 +53535,7 @@ def inductive.Nested.auxiliary_name
     })
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::add_auxiliary]: loop 0:
-    Source: 'src/inductive.rs', lines 1498:8-1519:5 -/
+    Source: 'src/inductive.rs', lines 1499:8-1520:5 -/
 @[rust_loop]
 def inductive.Nested.add_auxiliary_loop
   (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
@@ -54047,7 +53584,7 @@ def inductive.Nested.add_auxiliary_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::add_auxiliary]:
-    Source: 'src/inductive.rs', lines 1476:4-1519:5 -/
+    Source: 'src/inductive.rs', lines 1477:4-1520:5 -/
 def inductive.Nested.add_auxiliary
   (self : inductive.Nested) (input : parse.Input) (j : Std.U32)
   (us : Slice Std.U32) (params : Slice Std.U32) :
@@ -54200,7 +53737,7 @@ def inductive.Nested.add_auxiliary
                      (r1, n, i))
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#3}}::call_once]:
-    Source: 'src/inductive.rs', lines 1445:41-1445:91 -/
+    Source: 'src/inductive.rs', lines 1446:41-1446:91 -/
 def
   inductive.Nested.replace_uncached.closure_3.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : inductive.Nested.replace_uncached.closure_3) (_ : Unit) :
@@ -54210,7 +53747,7 @@ def
     (toStr "nested mutual group missing its member")
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#3}}]
-    Source: 'src/inductive.rs', lines 1445:41-1445:91 -/
+    Source: 'src/inductive.rs', lines 1446:41-1446:91 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_3.Insts.CoreOpsFunctionFnOnceTupleError
@@ -54221,7 +53758,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1430:26-1430:69 -/
+    Source: 'src/inductive.rs', lines 1431:26-1431:69 -/
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.replace_uncached.closure_2)
@@ -54234,7 +53771,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 1430:26-1430:69 -/
+    Source: 'src/inductive.rs', lines 1431:26-1431:69 -/
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared3Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.replace_uncached.closure_2) (p : (Std.U32 × Std.U32)) :
@@ -54246,7 +53783,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1430:26-1430:69 -/
+    Source: 'src/inductive.rs', lines 1431:26-1431:69 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared3Shared0PairU32U32Bool
@@ -54257,7 +53794,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1430:26-1430:69 -/
+    Source: 'src/inductive.rs', lines 1431:26-1431:69 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32U32Bool
@@ -54270,7 +53807,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1423:41-1423:80 -/
+    Source: 'src/inductive.rs', lines 1424:41-1424:80 -/
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.Nested.replace_uncached.closure_1) (tupled_args : Std.U32) :
@@ -54282,7 +53819,7 @@ def
   ok (decide (m.loose > 0#u64), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1423:41-1423:80 -/
+    Source: 'src/inductive.rs', lines 1424:41-1424:80 -/
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.Nested.replace_uncached.closure_1) (i : Std.U32) :
@@ -54294,7 +53831,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1423:41-1423:80 -/
+    Source: 'src/inductive.rs', lines 1424:41-1424:80 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -54305,7 +53842,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1423:41-1423:80 -/
+    Source: 'src/inductive.rs', lines 1424:41-1424:80 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -54318,7 +53855,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1419:46-1419:58 -/
+    Source: 'src/inductive.rs', lines 1420:46-1420:58 -/
 def
   inductive.Nested.replace_uncached.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.Nested.replace_uncached.closure.closure)
@@ -54328,7 +53865,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1419:46-1419:58 -/
+    Source: 'src/inductive.rs', lines 1420:46-1420:58 -/
 def
   inductive.Nested.replace_uncached.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.Nested.replace_uncached.closure.closure) (i : inductive.Ind) :
@@ -54340,7 +53877,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1419:46-1419:58 -/
+    Source: 'src/inductive.rs', lines 1420:46-1420:58 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -54351,7 +53888,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1419:46-1419:58 -/
+    Source: 'src/inductive.rs', lines 1420:46-1420:58 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -54364,7 +53901,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1415:41-1421:17 -/
+    Source: 'src/inductive.rs', lines 1416:41-1422:17 -/
 def
   inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.Nested.replace_uncached.closure) (tupled_args : Std.U32) :
@@ -54389,7 +53926,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 1415:41-1421:17 -/
+    Source: 'src/inductive.rs', lines 1416:41-1422:17 -/
 def
   inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.Nested.replace_uncached.closure) (i : Std.U32) :
@@ -54401,7 +53938,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1415:41-1421:17 -/
+    Source: 'src/inductive.rs', lines 1416:41-1422:17 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -54412,7 +53949,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1415:41-1421:17 -/
+    Source: 'src/inductive.rs', lines 1416:41-1422:17 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -54425,7 +53962,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached]: loop 0:
-    Source: 'src/inductive.rs', lines 1437:16-1445:92 -/
+    Source: 'src/inductive.rs', lines 1438:16-1446:92 -/
 @[rust_loop]
 def inductive.Nested.replace_uncached_loop
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) (f : Std.U32)
@@ -54512,7 +54049,7 @@ set_option maxHeartbeats 2000000 in
 mutual
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace]:
-    Source: 'src/inductive.rs', lines 1399:4-1406:5 -/
+    Source: 'src/inductive.rs', lines 1400:4-1407:5 -/
 def inductive.Nested.replace
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
@@ -54544,7 +54081,7 @@ def inductive.Nested.replace
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached]:
-    Source: 'src/inductive.rs', lines 1407:4-1461:5 -/
+    Source: 'src/inductive.rs', lines 1408:4-1462:5 -/
 def inductive.Nested.replace_uncached
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
@@ -54889,7 +54426,7 @@ partial_fixpoint
 end
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_ctors]: loop 0:
-    Source: 'src/inductive.rs', lines 1335:8-1343:5 -/
+    Source: 'src/inductive.rs', lines 1336:8-1344:5 -/
 @[rust_loop]
 def inductive.Nested.replace_ctors_loop
   (self : inductive.Nested) (input : parse.Input) (idx : Std.Usize) :
@@ -54954,7 +54491,7 @@ def inductive.Nested.replace_ctors_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_ctors]:
-    Source: 'src/inductive.rs', lines 1333:4-1343:5 -/
+    Source: 'src/inductive.rs', lines 1334:4-1344:5 -/
 @[reducible]
 def inductive.Nested.replace_ctors
   (self : inductive.Nested) (input : parse.Input) :
@@ -54964,7 +54501,7 @@ def inductive.Nested.replace_ctors
   inductive.Nested.replace_ctors_loop self input 0#usize
 
 /-- [leap_kernel::inductive::param_locals]: loop 0:
-    Source: 'src/inductive.rs', lines 1282:13-1291:1 -/
+    Source: 'src/inductive.rs', lines 1283:13-1292:1 -/
 @[rust_loop]
 def inductive.param_locals_loop
   (back : term.Terms → nbe.Store → (term.Terms × nbe.Store)) (t : term.Terms)
@@ -55096,7 +54633,7 @@ def inductive.param_locals_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::param_locals]:
-    Source: 'src/inductive.rs', lines 1280:0-1291:1 -/
+    Source: 'src/inductive.rs', lines 1281:0-1292:1 -/
 def inductive.param_locals
   (ck : check.Checker) (ty : Std.U32) (np : Std.Usize) :
   Result ((core.result.Result (alloc.vec.Vec Std.U32) error_ast.Error) ×
@@ -55123,7 +54660,7 @@ def inductive.param_locals
     }, back1)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new]:
-    Source: 'src/inductive.rs', lines 1309:4-1330:5 -/
+    Source: 'src/inductive.rs', lines 1310:4-1331:5 -/
 def inductive.Nested.new
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) :
@@ -55178,7 +54715,7 @@ def inductive.Nested.new
   ok (r1, { input with t := t1, checks := s1 })
 
 /-- [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1119:43-1119:81 -/
+    Source: 'src/inductive.rs', lines 1120:43-1120:81 -/
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.whnf_fields.closure)
@@ -55195,7 +54732,7 @@ def
   ok (core.result.Result.Ok (some i), tupled_args1, (), back)
 
 /-- [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1119:43-1119:81 -/
+    Source: 'src/inductive.rs', lines 1120:43-1120:81 -/
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32ResultOptionU32Error.call_once
   (c : inductive.whnf_fields.closure)
@@ -55214,7 +54751,7 @@ def
   ok (r, c2, back)
 
 /-- Trait implementation: [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1119:43-1119:81 -/
+    Source: 'src/inductive.rs', lines 1120:43-1120:81 -/
 @[reducible]
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32ResultOptionU32Error
@@ -55226,7 +54763,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1119:43-1119:81 -/
+    Source: 'src/inductive.rs', lines 1120:43-1120:81 -/
 @[reducible]
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32ResultOptionU32Error
@@ -55240,7 +54777,7 @@ def
 }
 
 /-- [leap_kernel::inductive::whnf_fields]: loop 0:
-    Source: 'src/inductive.rs', lines 1119:25-1119:84 -/
+    Source: 'src/inductive.rs', lines 1120:25-1120:84 -/
 @[rust_loop]
 def inductive.whnf_fields_loop
   (back : term.Terms → nbe.Store → (term.Terms × nbe.Store)) (t : term.Terms)
@@ -55367,7 +54904,7 @@ def inductive.whnf_fields_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::whnf_fields]:
-    Source: 'src/inductive.rs', lines 1116:0-1126:1 -/
+    Source: 'src/inductive.rs', lines 1117:0-1127:1 -/
 def inductive.whnf_fields
   (ck : check.Checker) (cty : Std.U32) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × Std.U32)
@@ -55394,7 +54931,7 @@ def inductive.whnf_fields
     }, back1)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnMut<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1086:42-1088:9 -/
+    Source: 'src/inductive.rs', lines 1087:42-1089:9 -/
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.RecursorApp.check_rule.closure)
@@ -55417,7 +54954,7 @@ def
   ok (core.result.Result.Ok o1, c, c1, back)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/inductive.rs', lines 1086:42-1088:9 -/
+    Source: 'src/inductive.rs', lines 1087:42-1089:9 -/
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnOnceTupleMut5CheckerUsizeU32ResultOptionU32Error.call_once
   (c : inductive.RecursorApp.check_rule.closure)
@@ -55436,7 +54973,7 @@ def
   ok (r, c2, back)
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/inductive.rs', lines 1086:42-1088:9 -/
+    Source: 'src/inductive.rs', lines 1087:42-1089:9 -/
 @[reducible]
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnOnceTupleMut5CheckerUsizeU32ResultOptionU32Error
@@ -55448,7 +54985,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnMut<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/inductive.rs', lines 1086:42-1088:9 -/
+    Source: 'src/inductive.rs', lines 1087:42-1089:9 -/
 @[reducible]
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32ResultOptionU32Error
@@ -55462,7 +54999,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule]:
-    Source: 'src/inductive.rs', lines 1071:4-1112:5 -/
+    Source: 'src/inductive.rs', lines 1072:4-1113:5 -/
 def inductive.RecursorApp.check_rule
   (self : inductive.RecursorApp) (ck : check.Checker) (rule : env.Rule) :
   Result ((core.result.Result Unit error_ast.Error) × check.Checker ×
@@ -55923,7 +55460,7 @@ def inductive.RecursorApp.check_rule
   ok (r1, ck1, back1)
 
 /-- [leap_kernel::inductive::check_recursor_rules::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::check_recursor_rules::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1033:12-1033:67 -/
+    Source: 'src/inductive.rs', lines 1034:12-1034:67 -/
 def
   inductive.check_recursor_rules.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.check_recursor_rules.closure)
@@ -55943,7 +55480,7 @@ def
   ok (core.result.Result.Ok o, tupled_args1, c, back)
 
 /-- [leap_kernel::inductive::check_recursor_rules::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::check_recursor_rules::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1033:12-1033:67 -/
+    Source: 'src/inductive.rs', lines 1034:12-1034:67 -/
 def
   inductive.check_recursor_rules.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error.call_once
   (c : inductive.check_recursor_rules.closure)
@@ -55962,7 +55499,7 @@ def
   ok (r, c2, back)
 
 /-- Trait implementation: [leap_kernel::inductive::check_recursor_rules::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::check_recursor_rules::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1033:12-1033:67 -/
+    Source: 'src/inductive.rs', lines 1034:12-1034:67 -/
 @[reducible]
 def
   inductive.check_recursor_rules.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error
@@ -55974,7 +55511,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::check_recursor_rules::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::check_recursor_rules::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1033:12-1033:67 -/
+    Source: 'src/inductive.rs', lines 1034:12-1034:67 -/
 @[reducible]
 def
   inductive.check_recursor_rules.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error
@@ -55988,7 +55525,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_recursor_rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1052:4-1056:1 -/
+    Source: 'src/inductive.rs', lines 1053:4-1057:1 -/
 @[rust_loop]
 def inductive.check_recursor_rules_loop
   (iter : core.slice.iter.Iter env.Rule)
@@ -56084,7 +55621,7 @@ def inductive.check_recursor_rules_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_recursor_rules]:
-    Source: 'src/inductive.rs', lines 1009:0-1056:1 -/
+    Source: 'src/inductive.rs', lines 1010:0-1057:1 -/
 def inductive.check_recursor_rules
   (input : parse.Input) (d : env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -56426,7 +55963,7 @@ def inductive.check_recursor_rules
   | env.Kind.Quot _ => fail panic
 
 /-- [leap_kernel::inductive::check_computation_rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1004:13-1008:1 -/
+    Source: 'src/inductive.rs', lines 1005:13-1009:1 -/
 @[rust_loop]
 def inductive.check_computation_rules_loop
   (input : parse.Input) (recs : Slice env.Decl)
@@ -56464,7 +56001,7 @@ def inductive.check_computation_rules_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_computation_rules]:
-    Source: 'src/inductive.rs', lines 1003:0-1008:1 -/
+    Source: 'src/inductive.rs', lines 1004:0-1009:1 -/
 def inductive.check_computation_rules
   (input : parse.Input) (recs : Slice env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -56481,7 +56018,7 @@ def term.Terms.positive (self : term.Terms) (a : Std.U32) : Result Bool := do
   term.Universes.positive self.u a
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rule]: loop 0:
-    Source: 'src/inductive.rs', lines 979:8-988:9 -/
+    Source: 'src/inductive.rs', lines 980:8-989:9 -/
 @[rust_loop]
 def inductive.Recursors.rule_loop
   (self : inductive.Recursors)
@@ -56521,7 +56058,7 @@ def inductive.Recursors.rule_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rule]:
-    Source: 'src/inductive.rs', lines 970:4-1000:5 -/
+    Source: 'src/inductive.rs', lines 971:4-1001:5 -/
 def inductive.Recursors.rule
   (self : inductive.Recursors) (ck : check.Checker) (ctor : Std.U32)
   (fields : Slice Std.U32)
@@ -56567,7 +56104,7 @@ def inductive.Recursors.rule
   ok ({ ctor, nfields := i, rhs := rhs5 }, ck4, back1)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rules]: loop 0:
-    Source: 'src/inductive.rs', lines 961:8-967:9 -/
+    Source: 'src/inductive.rs', lines 962:8-968:9 -/
 @[rust_loop]
 def inductive.Recursors.rules_loop
   (self : inductive.Recursors)
@@ -56617,7 +56154,7 @@ def inductive.Recursors.rules_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rules]:
-    Source: 'src/inductive.rs', lines 952:4-969:5 -/
+    Source: 'src/inductive.rs', lines 953:4-970:5 -/
 def inductive.Recursors.rules
   (self : inductive.Recursors) (ck : check.Checker) (induct : Std.U32)
   (ctors : Slice inductive.Ctor)
@@ -56656,7 +56193,7 @@ def inductive.Recursors.rules
     }, back1)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::declarations]: loop 0:
-    Source: 'src/inductive.rs', lines 920:8-947:9 -/
+    Source: 'src/inductive.rs', lines 921:8-948:9 -/
 @[rust_loop]
 def inductive.Recursors.declarations_loop
   (self : inductive.Recursors)
@@ -56727,7 +56264,7 @@ def inductive.Recursors.declarations_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::declarations]:
-    Source: 'src/inductive.rs', lines 910:4-949:5 -/
+    Source: 'src/inductive.rs', lines 911:4-950:5 -/
 def inductive.Recursors.declarations
   (self : inductive.Recursors) (ck : check.Checker)
   (inds : Slice inductive.Ind) (infos : Slice inductive.Info)
@@ -56764,7 +56301,7 @@ def inductive.Recursors.declarations
     }, back1)
 
 /-- [leap_kernel::inductive::minor_premise]: loop 0:
-    Source: 'src/inductive.rs', lines 859:4-873:1 -/
+    Source: 'src/inductive.rs', lines 860:4-874:1 -/
 @[rust_loop]
 def inductive.minor_premise_loop
   (iter : core.slice.iter.Iter Std.U32)
@@ -56951,7 +56488,7 @@ def inductive.minor_premise_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::minor_premise]:
-    Source: 'src/inductive.rs', lines 842:0-873:1 -/
+    Source: 'src/inductive.rs', lines 843:0-874:1 -/
 def inductive.minor_premise
   (ck : check.Checker) (c : inductive.Ctor) (inds : Slice inductive.Ind)
   (params : Slice Std.U32) (levels : Slice Std.U32) (motives : Slice Std.U32) :
@@ -57107,7 +56644,7 @@ def inductive.minor_premise
   ok (r1, ck2, back1)
 
 /-- [leap_kernel::inductive::minor_premises]: loop 0:
-    Source: 'src/inductive.rs', lines 888:13-894:1 -/
+    Source: 'src/inductive.rs', lines 889:13-895:1 -/
 @[rust_loop]
 def inductive.minor_premises_loop
   (back : check.Checker → (term.Terms × nbe.Store)) (ck : check.Checker)
@@ -57193,7 +56730,7 @@ def inductive.minor_premises_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::minor_premises]:
-    Source: 'src/inductive.rs', lines 878:0-894:1 -/
+    Source: 'src/inductive.rs', lines 879:0-895:1 -/
 def inductive.minor_premises
   (ck : check.Checker) (ctors : Slice inductive.Ctor)
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
@@ -57231,7 +56768,7 @@ def inductive.minor_premises
     }, back1)
 
 /-- [leap_kernel::inductive::index_locals]: loop 0:
-    Source: 'src/inductive.rs', lines 792:13-792:26 -/
+    Source: 'src/inductive.rs', lines 793:13-793:26 -/
 @[rust_loop]
 def inductive.index_locals_loop
   (back : term.Terms → nbe.Store → (term.Terms × nbe.Store)) (t : term.Terms)
@@ -57364,7 +56901,7 @@ def inductive.index_locals_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::index_locals]:
-    Source: 'src/inductive.rs', lines 789:0-800:1 -/
+    Source: 'src/inductive.rs', lines 790:0-801:1 -/
 def inductive.index_locals
   (ck : check.Checker) (ty : Std.U32) :
   Result ((core.result.Result (alloc.vec.Vec Std.U32) error_ast.Error) ×
@@ -57391,7 +56928,7 @@ def inductive.index_locals
     }, back1)
 
 /-- [leap_kernel::inductive::instantiate_pis]: loop 0:
-    Source: 'src/inductive.rs', lines 782:14-787:1 -/
+    Source: 'src/inductive.rs', lines 783:14-788:1 -/
 @[rust_loop]
 def inductive.instantiate_pis_loop
   (back : term.Terms → nbe.Store → (term.Terms × nbe.Store)) (t : term.Terms)
@@ -57469,7 +57006,7 @@ def inductive.instantiate_pis_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::instantiate_pis]:
-    Source: 'src/inductive.rs', lines 781:0-787:1 -/
+    Source: 'src/inductive.rs', lines 782:0-788:1 -/
 def inductive.instantiate_pis
   (ck : check.Checker) (ty : Std.U32) (values : Slice Std.U32) :
   Result ((core.result.Result Std.U32 error_ast.Error) × check.Checker ×
@@ -57499,7 +57036,7 @@ def inductive.instantiate_pis
     }, back1)
 
 /-- [leap_kernel::inductive::motive_info]:
-    Source: 'src/inductive.rs', lines 801:0-823:1 -/
+    Source: 'src/inductive.rs', lines 802:0-824:1 -/
 def inductive.motive_info
   (ck : check.Checker) (i : inductive.Ind) (params : Slice Std.U32)
   (levels : Slice Std.U32) (elim : Std.U32) :
@@ -57594,7 +57131,7 @@ def inductive.motive_info
   ok (r1, ck2, back1)
 
 /-- [leap_kernel::inductive::motive_infos]: loop 0:
-    Source: 'src/inductive.rs', lines 832:13-836:1 -/
+    Source: 'src/inductive.rs', lines 833:13-837:1 -/
 @[rust_loop]
 def inductive.motive_infos_loop
   (back : check.Checker → (term.Terms × nbe.Store)) (ck : check.Checker)
@@ -57665,7 +57202,7 @@ def inductive.motive_infos_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::motive_infos]:
-    Source: 'src/inductive.rs', lines 824:0-836:1 -/
+    Source: 'src/inductive.rs', lines 825:0-837:1 -/
 def inductive.motive_infos
   (ck : check.Checker) (inds : Slice inductive.Ind) (params : Slice Std.U32)
   (levels : Slice Std.U32) (elim : Std.U32) :
@@ -57698,7 +57235,7 @@ def inductive.motive_infos
     }, back1)
 
 /-- [leap_kernel::inductive::binder_locals]: loop 0:
-    Source: 'src/inductive.rs', lines 772:13-779:1 -/
+    Source: 'src/inductive.rs', lines 773:13-780:1 -/
 @[rust_loop]
 def inductive.binder_locals_loop
   (back : term.Terms → nbe.Store → (term.Terms × nbe.Store)) (t : term.Terms)
@@ -57783,7 +57320,7 @@ def inductive.binder_locals_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::binder_locals]:
-    Source: 'src/inductive.rs', lines 770:0-779:1 -/
+    Source: 'src/inductive.rs', lines 771:0-780:1 -/
 def inductive.binder_locals
   (ck : check.Checker) (ty : Std.U32) (n : Std.Usize) :
   Result ((core.result.Result (alloc.vec.Vec Std.U32) error_ast.Error) ×
@@ -57810,7 +57347,7 @@ def inductive.binder_locals
     }, back1)
 
 /-- [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 721:24-721:64 -/
+    Source: 'src/inductive.rs', lines 722:24-722:64 -/
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.fresh_universe.closure) (tupled_args : Std.U32) :
@@ -57824,7 +57361,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 721:24-721:64 -/
+    Source: 'src/inductive.rs', lines 722:24-722:64 -/
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.fresh_universe.closure) (i : Std.U32) : Result Bool := do
@@ -57834,7 +57371,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 721:24-721:64 -/
+    Source: 'src/inductive.rs', lines 722:24-722:64 -/
 @[reducible]
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -57844,7 +57381,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 721:24-721:64 -/
+    Source: 'src/inductive.rs', lines 722:24-722:64 -/
 @[reducible]
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -57856,7 +57393,7 @@ def
 }
 
 /-- [leap_kernel::inductive::fresh_universe]: loop 0:
-    Source: 'src/inductive.rs', lines 721:4-724:5 -/
+    Source: 'src/inductive.rs', lines 722:4-725:5 -/
 @[rust_loop]
 def inductive.fresh_universe_loop
   (env1 : env.Environment) (ps : Slice Std.U32) (s : String) (idx : Std.I32) :
@@ -57889,7 +57426,7 @@ def inductive.fresh_universe_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::fresh_universe]:
-    Source: 'src/inductive.rs', lines 718:0-726:1 -/
+    Source: 'src/inductive.rs', lines 719:0-727:1 -/
 def inductive.fresh_universe
   (env1 : env.Environment) (ps : Slice Std.U32) :
   Result (Std.U32 × env.Environment)
@@ -57909,7 +57446,7 @@ def inductive.fresh_universe
     } s2
 
 /-- [leap_kernel::inductive::has_unfixed_data_field]: loop 0:
-    Source: 'src/inductive.rs', lines 709:4-716:1 -/
+    Source: 'src/inductive.rs', lines 710:4-717:1 -/
 @[rust_loop]
 def inductive.has_unfixed_data_field_loop
   (iter : alloc.vec.into_iter.IntoIter Std.U32)
@@ -58013,7 +57550,7 @@ def inductive.has_unfixed_data_field_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::has_unfixed_data_field]:
-    Source: 'src/inductive.rs', lines 705:0-716:1 -/
+    Source: 'src/inductive.rs', lines 706:0-717:1 -/
 def inductive.has_unfixed_data_field
   (ck : check.Checker) (c : inductive.Ctor) (params : Slice Std.U32) :
   Result ((core.result.Result Bool error_ast.Error) × check.Checker ×
@@ -58097,7 +57634,7 @@ def inductive.has_unfixed_data_field
   ok (r1, ck2, back1)
 
 /-- [leap_kernel::inductive::check_ctor]:
-    Source: 'src/inductive.rs', lines 659:0-702:1 -/
+    Source: 'src/inductive.rs', lines 660:0-703:1 -/
 def inductive.check_ctor
   (ck : check.Checker) (c : inductive.Ctor) (inds : Slice inductive.Ind)
   (params : Slice Std.U32) (levels : Slice Std.U32) (result : Std.U32)
@@ -58303,7 +57840,7 @@ def inductive.check_ctor
   ok (r1, ck2, back1)
 
 /-- [leap_kernel::inductive::check_ctors]: loop 0:
-    Source: 'src/inductive.rs', lines 650:13-656:1 -/
+    Source: 'src/inductive.rs', lines 651:13-657:1 -/
 @[rust_loop]
 def inductive.check_ctors_loop
   (back : check.Checker → (term.Terms × nbe.Store)) (ck : check.Checker)
@@ -58380,7 +57917,7 @@ def inductive.check_ctors_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_ctors]:
-    Source: 'src/inductive.rs', lines 640:0-656:1 -/
+    Source: 'src/inductive.rs', lines 641:0-657:1 -/
 def inductive.check_ctors
   (ck : check.Checker) (ctors : Slice inductive.Ctor)
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
@@ -58414,7 +57951,7 @@ def inductive.check_ctors
     }, back1)
 
 /-- [leap_kernel::inductive::ctors_of]: loop 0:
-    Source: 'src/inductive.rs', lines 632:4-636:5 -/
+    Source: 'src/inductive.rs', lines 633:4-637:5 -/
 @[rust_loop]
 def inductive.ctors_of_loop
   (iter : core.slice.iter.Iter inductive.Ctor) (induct : Std.U32)
@@ -58433,7 +57970,7 @@ def inductive.ctors_of_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::ctors_of]:
-    Source: 'src/inductive.rs', lines 630:0-638:1 -/
+    Source: 'src/inductive.rs', lines 631:0-639:1 -/
 def inductive.ctors_of
   (ctors : Slice inductive.Ctor) (induct : Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -58444,7 +57981,7 @@ def inductive.ctors_of
   inductive.ctors_of_loop iter induct (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::inductive::declare_checked_inductives]: loop 0:
-    Source: 'src/inductive.rs', lines 613:4-628:1 -/
+    Source: 'src/inductive.rs', lines 614:4-629:1 -/
 @[rust_loop]
 def inductive.declare_checked_inductives_loop
   (input : parse.Input) (inds : Slice inductive.Ind)
@@ -58517,7 +58054,7 @@ def inductive.declare_checked_inductives_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::declare_checked_inductives]:
-    Source: 'src/inductive.rs', lines 606:0-628:1 -/
+    Source: 'src/inductive.rs', lines 607:0-629:1 -/
 def inductive.declare_checked_inductives
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (names : Slice Std.U32) (recursive : Bool) :
@@ -58530,7 +58067,7 @@ def inductive.declare_checked_inductives
     iter
 
 /-- [leap_kernel::inductive::has_recursive_binder]: loop 0:
-    Source: 'src/inductive.rs', lines 596:14-603:1 -/
+    Source: 'src/inductive.rs', lines 597:14-604:1 -/
 @[rust_loop]
 def inductive.has_recursive_binder_loop
   (t : term.Terms) (ty : Std.U32) (names : Slice Std.U32) : Result Bool := do
@@ -58568,14 +58105,14 @@ def inductive.has_recursive_binder_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::has_recursive_binder]:
-    Source: 'src/inductive.rs', lines 595:0-603:1 -/
+    Source: 'src/inductive.rs', lines 596:0-604:1 -/
 @[reducible]
 def inductive.has_recursive_binder
   (t : term.Terms) (ty : Std.U32) (names : Slice Std.U32) : Result Bool := do
   inductive.has_recursive_binder_loop t ty names
 
 /-- [leap_kernel::inductive::has_recursive_ctor]: loop 0:
-    Source: 'src/inductive.rs', lines 588:13-594:1 -/
+    Source: 'src/inductive.rs', lines 589:13-595:1 -/
 @[rust_loop]
 def inductive.has_recursive_ctor_loop
   (t : term.Terms) (ctors : Slice inductive.Ctor) (names : Slice Std.U32)
@@ -58606,7 +58143,7 @@ def inductive.has_recursive_ctor_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::has_recursive_ctor]:
-    Source: 'src/inductive.rs', lines 587:0-594:1 -/
+    Source: 'src/inductive.rs', lines 588:0-595:1 -/
 def inductive.has_recursive_ctor
   (t : term.Terms) (ctors : Slice inductive.Ctor) (names : Slice Std.U32) :
   Result Bool
@@ -58617,7 +58154,7 @@ def inductive.has_recursive_ctor
   inductive.has_recursive_ctor_loop t ctors names iter
 
 /-- [leap_kernel::inductive::type_former_telescope]: loop 0:
-    Source: 'src/inductive.rs', lines 740:4-762:1 -/
+    Source: 'src/inductive.rs', lines 741:4-763:1 -/
 @[rust_loop]
 def inductive.type_former_telescope_loop
   (back : check.Checker → (term.Terms × nbe.Store)) (ck : check.Checker)
@@ -58839,7 +58376,7 @@ def inductive.type_former_telescope_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::type_former_telescope]:
-    Source: 'src/inductive.rs', lines 731:0-762:1 -/
+    Source: 'src/inductive.rs', lines 732:0-763:1 -/
 def inductive.type_former_telescope
   (ck : check.Checker) (ty : Std.U32) (np : Std.Usize) (first : Bool)
   (params : alloc.vec.Vec Std.U32) :
@@ -58930,7 +58467,7 @@ def inductive.type_former_telescope
     }, back1, params1)
 
 /-- [leap_kernel::inductive::check_type_formers]: loop 0:
-    Source: 'src/inductive.rs', lines 571:4-585:1 -/
+    Source: 'src/inductive.rs', lines 572:4-586:1 -/
 @[rust_loop]
 def inductive.check_type_formers_loop
   (back : check.Checker → (term.Terms × nbe.Store)) (ck : check.Checker)
@@ -59176,7 +58713,7 @@ def inductive.check_type_formers_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_type_formers]:
-    Source: 'src/inductive.rs', lines 564:0-585:1 -/
+    Source: 'src/inductive.rs', lines 565:0-586:1 -/
 def inductive.check_type_formers
   (ck : check.Checker) (inds : Slice inductive.Ind) (np : Std.Usize)
   (params : alloc.vec.Vec Std.U32) :
@@ -59209,7 +58746,7 @@ def inductive.check_type_formers
     }, back1, params1)
 
 /-- [leap_kernel::inductive::generate::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::generate::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 545:35-545:53 -/
+    Source: 'src/inductive.rs', lines 546:35-546:53 -/
 def
   inductive.generate.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0InfoU32.call_mut
   (c : inductive.generate.closure_1) (tupled_args : inductive.Info) :
@@ -59218,7 +58755,7 @@ def
   ok (tupled_args.motive, ())
 
 /-- [leap_kernel::inductive::generate::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::generate::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 545:35-545:53 -/
+    Source: 'src/inductive.rs', lines 546:35-546:53 -/
 def
   inductive.generate.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0InfoU32.call_once
   (c : inductive.generate.closure_1) (i : inductive.Info) :
@@ -59230,7 +58767,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::generate::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::generate::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 545:35-545:53 -/
+    Source: 'src/inductive.rs', lines 546:35-546:53 -/
 @[reducible]
 def inductive.generate.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0InfoU32
   : core.ops.function.FnOnce inductive.generate.closure_1 inductive.Info
@@ -59240,7 +58777,7 @@ def inductive.generate.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0InfoU32
 }
 
 /-- Trait implementation: [leap_kernel::inductive::generate::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::generate::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 545:35-545:53 -/
+    Source: 'src/inductive.rs', lines 546:35-546:53 -/
 @[reducible]
 def inductive.generate.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0InfoU32
   : core.ops.function.FnMut inductive.generate.closure_1 inductive.Info Std.U32
@@ -59252,7 +58789,7 @@ def inductive.generate.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0InfoU32
 }
 
 /-- [leap_kernel::inductive::generate::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 503:32-503:44 -/
+    Source: 'src/inductive.rs', lines 504:32-504:44 -/
 def
   inductive.generate.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.generate.closure) (tupled_args : inductive.Ind) :
@@ -59261,7 +58798,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::generate::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 503:32-503:44 -/
+    Source: 'src/inductive.rs', lines 504:32-504:44 -/
 def
   inductive.generate.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.generate.closure) (i : inductive.Ind) : Result Std.U32 := do
@@ -59271,7 +58808,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::generate::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 503:32-503:44 -/
+    Source: 'src/inductive.rs', lines 504:32-504:44 -/
 @[reducible]
 def inductive.generate.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
   core.ops.function.FnOnce inductive.generate.closure inductive.Ind Std.U32
@@ -59281,7 +58818,7 @@ def inductive.generate.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
 }
 
 /-- Trait implementation: [leap_kernel::inductive::generate::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 503:32-503:44 -/
+    Source: 'src/inductive.rs', lines 504:32-504:44 -/
 @[reducible]
 def inductive.generate.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32 :
   core.ops.function.FnMut inductive.generate.closure inductive.Ind Std.U32 := {
@@ -59292,7 +58829,7 @@ def inductive.generate.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32 :
 }
 
 /-- [leap_kernel::inductive::generate]:
-    Source: 'src/inductive.rs', lines 497:0-561:1 -/
+    Source: 'src/inductive.rs', lines 498:0-562:1 -/
 def inductive.generate
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (recnames : Slice Std.U32) :
@@ -59828,7 +59365,7 @@ def inductive.generate
                       (r1, i2))
 
 /-- [leap_kernel::inductive::generate_nested]:
-    Source: 'src/inductive.rs', lines 1747:0-1778:1 -/
+    Source: 'src/inductive.rs', lines 1748:0-1779:1 -/
 def inductive.generate_nested
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (recnames : Slice Std.U32) :
@@ -60104,7 +59641,7 @@ def inductive.generate_nested
                      (r1, i))
 
 /-- [leap_kernel::inductive::check_supplied_rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1258:4-1268:1 -/
+    Source: 'src/inductive.rs', lines 1259:4-1269:1 -/
 @[rust_loop]
 def inductive.check_supplied_rules_loop
   (back : check.Checker → (term.Terms × nbe.Store)) (ck : check.Checker)
@@ -60244,7 +59781,7 @@ def inductive.check_supplied_rules_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_supplied_rules]:
-    Source: 'src/inductive.rs', lines 1252:0-1268:1 -/
+    Source: 'src/inductive.rs', lines 1253:0-1269:1 -/
 def inductive.check_supplied_rules
   (ck : check.Checker) (rhss : Slice Std.U32) (generated : Slice env.Rule)
   (same : Slice Bool) :
@@ -60286,7 +59823,7 @@ def inductive.check_supplied_rules
     }, back1)
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_0 bool,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1229:40-1229:52 -/
+    Source: 'src/inductive.rs', lines 1230:40-1230:52 -/
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool.call_mut
   (c : inductive.verify_rec.closure_1) (tupled_args : Bool) :
@@ -60295,7 +59832,7 @@ def
   ok (tupled_args, ())
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_0 bool,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1229:40-1229:52 -/
+    Source: 'src/inductive.rs', lines 1230:40-1230:52 -/
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0BoolBool.call_once
   (c : inductive.verify_rec.closure_1) (b : Bool) : Result Bool := do
@@ -60305,7 +59842,7 @@ def
   ok b1
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_0 bool,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 1229:40-1229:52 -/
+    Source: 'src/inductive.rs', lines 1230:40-1230:52 -/
 @[reducible]
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0BoolBool
@@ -60315,7 +59852,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_0 bool,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 1229:40-1229:52 -/
+    Source: 'src/inductive.rs', lines 1230:40-1230:52 -/
 @[reducible]
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool
@@ -60327,7 +59864,7 @@ def
 }
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1177:14-1177:41 -/
+    Source: 'src/inductive.rs', lines 1178:14-1178:41 -/
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool.call_mut
   (c : inductive.verify_rec.closure) (tupled_args : env.Decl) :
@@ -60336,7 +59873,7 @@ def
   ok (decide (tupled_args.name = c.d.name), c)
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1177:14-1177:41 -/
+    Source: 'src/inductive.rs', lines 1178:14-1178:41 -/
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool.call_once
   (c : inductive.verify_rec.closure) (d : env.Decl) : Result Bool := do
@@ -60346,7 +59883,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1177:14-1177:41 -/
+    Source: 'src/inductive.rs', lines 1178:14-1178:41 -/
 @[reducible]
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool
@@ -60356,7 +59893,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1177:14-1177:41 -/
+    Source: 'src/inductive.rs', lines 1178:14-1178:41 -/
 @[reducible]
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool
@@ -60368,7 +59905,7 @@ def
 }
 
 /-- [leap_kernel::inductive::verify_rec]: loop 1:
-    Source: 'src/inductive.rs', lines 1218:4-1220:5 -/
+    Source: 'src/inductive.rs', lines 1219:4-1221:5 -/
 @[rust_loop]
 def inductive.verify_rec_loop0_loop0
   (iter : core.slice.iter.Iter env.Rule) (t : term.Terms) (e : env.Environment)
@@ -60414,7 +59951,7 @@ def inductive.verify_rec_loop0_loop0
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_rec]: loop 2:
-    Source: 'src/inductive.rs', lines 1226:4-1228:5 -/
+    Source: 'src/inductive.rs', lines 1227:4-1229:5 -/
 @[rust_loop]
 def inductive.verify_rec_loop0_loop1
   (iter : core.ops.range.Range Std.Usize) (t : term.Terms)
@@ -60472,7 +60009,7 @@ def inductive.verify_rec_loop0_loop1
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_rec]: loop 0:
-    Source: 'src/inductive.rs', lines 1208:4-1249:1 -/
+    Source: 'src/inductive.rs', lines 1209:4-1250:1 -/
 @[rust_loop]
 def inductive.verify_rec_loop0
   (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule)
@@ -60745,7 +60282,7 @@ def inductive.verify_rec_loop0
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_rec]:
-    Source: 'src/inductive.rs', lines 1171:0-1249:1 -/
+    Source: 'src/inductive.rs', lines 1172:0-1250:1 -/
 def inductive.verify_rec
   (input : parse.Input) (actual : inductive.Rec) (generated : Slice env.Decl)
   (names : Slice Std.U32) :
@@ -60984,7 +60521,7 @@ def inductive.verify_rec
                      (r, i))
 
 /-- [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1160:46-1160:66 -/
+    Source: 'src/inductive.rs', lines 1161:46-1161:66 -/
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool.call_mut
   (c : inductive.declare_supplied.closure) (tupled_args : env.Decl) :
@@ -60993,7 +60530,7 @@ def
   ok (decide (tupled_args.name = c), c)
 
 /-- [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1160:46-1160:66 -/
+    Source: 'src/inductive.rs', lines 1161:46-1161:66 -/
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool.call_once
   (c : inductive.declare_supplied.closure) (d : env.Decl) : Result Bool := do
@@ -61003,7 +60540,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1160:46-1160:66 -/
+    Source: 'src/inductive.rs', lines 1161:46-1161:66 -/
 @[reducible]
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool
@@ -61014,7 +60551,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1160:46-1160:66 -/
+    Source: 'src/inductive.rs', lines 1161:46-1161:66 -/
 @[reducible]
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool
@@ -61027,7 +60564,7 @@ def
 }
 
 /-- [leap_kernel::inductive::declare_supplied]: loop 0:
-    Source: 'src/inductive.rs', lines 1158:4-1167:5 -/
+    Source: 'src/inductive.rs', lines 1159:4-1168:5 -/
 @[rust_loop]
 def inductive.declare_supplied_loop
   (iter : core.slice.iter.Iter inductive.Rec) (input : parse.Input)
@@ -61074,7 +60611,7 @@ def inductive.declare_supplied_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::declare_supplied]:
-    Source: 'src/inductive.rs', lines 1157:0-1168:1 -/
+    Source: 'src/inductive.rs', lines 1158:0-1169:1 -/
 def inductive.declare_supplied
   (input : parse.Input) (recs : Slice inductive.Rec)
   (generated : Slice env.Decl) :
@@ -61086,7 +60623,7 @@ def inductive.declare_supplied
   inductive.declare_supplied_loop iter input generated
 
 /-- [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1149:28-1149:65 -/
+    Source: 'src/inductive.rs', lines 1150:28-1150:65 -/
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool.call_mut
   (c : inductive.reject_omitted_reductions.closure) (tupled_args : env.Rule) :
@@ -61097,7 +60634,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 1149:28-1149:65 -/
+    Source: 'src/inductive.rs', lines 1150:28-1150:65 -/
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RuleBool.call_once
   (c : inductive.reject_omitted_reductions.closure) (r : env.Rule) :
@@ -61109,7 +60646,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1149:28-1149:65 -/
+    Source: 'src/inductive.rs', lines 1150:28-1150:65 -/
 @[reducible]
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RuleBool
@@ -61120,7 +60657,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1149:28-1149:65 -/
+    Source: 'src/inductive.rs', lines 1150:28-1150:65 -/
 @[reducible]
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool
@@ -61133,7 +60670,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reject_omitted_reductions]: loop 0:
-    Source: 'src/inductive.rs', lines 1145:18-1154:1 -/
+    Source: 'src/inductive.rs', lines 1146:18-1155:1 -/
 @[rust_loop]
 def inductive.reject_omitted_reductions_loop
   (input : parse.Input) (recs : Slice inductive.Rec) (omitted : Slice Std.U32)
@@ -61185,7 +60722,7 @@ def inductive.reject_omitted_reductions_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::reject_omitted_reductions]:
-    Source: 'src/inductive.rs', lines 1144:0-1154:1 -/
+    Source: 'src/inductive.rs', lines 1145:0-1155:1 -/
 def inductive.reject_omitted_reductions
   (input : parse.Input) (recs : Slice inductive.Rec) (omitted : Slice Std.U32)
   :
@@ -61197,7 +60734,7 @@ def inductive.reject_omitted_reductions
   inductive.reject_omitted_reductions_loop input recs omitted iter
 
 /-- [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1133:37-1133:54 -/
+    Source: 'src/inductive.rs', lines 1134:37-1134:54 -/
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnMutTupleShared0RecBool.call_mut
   (c : inductive.verify_recs.closure_1.closure) (tupled_args : inductive.Rec) :
@@ -61206,7 +60743,7 @@ def
   ok (tupled_args.d.name != c, c)
 
 /-- [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1133:37-1133:54 -/
+    Source: 'src/inductive.rs', lines 1134:37-1134:54 -/
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RecBool.call_once
   (c : inductive.verify_recs.closure_1.closure) (r : inductive.Rec) :
@@ -61218,7 +60755,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1133:37-1133:54 -/
+    Source: 'src/inductive.rs', lines 1134:37-1134:54 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RecBool
@@ -61229,7 +60766,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1133:37-1133:54 -/
+    Source: 'src/inductive.rs', lines 1134:37-1134:54 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnMutTupleShared0RecBool
@@ -61242,7 +60779,7 @@ def
 }
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1133:16-1133:55 -/
+    Source: 'src/inductive.rs', lines 1134:16-1134:55 -/
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut
   (c : inductive.verify_recs.closure_1) (tupled_args : Std.U32) :
@@ -61256,7 +60793,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1133:16-1133:55 -/
+    Source: 'src/inductive.rs', lines 1134:16-1134:55 -/
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once
   (c : inductive.verify_recs.closure_1) (i : Std.U32) : Result Bool := do
@@ -61266,7 +60803,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 1133:16-1133:55 -/
+    Source: 'src/inductive.rs', lines 1134:16-1134:55 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool
@@ -61276,7 +60813,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 1133:16-1133:55 -/
+    Source: 'src/inductive.rs', lines 1134:16-1134:55 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool
@@ -61288,7 +60825,7 @@ def
 }
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1132:13-1132:23 -/
+    Source: 'src/inductive.rs', lines 1133:13-1133:23 -/
 def
   inductive.verify_recs.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32.call_mut
   (c : inductive.verify_recs.closure) (tupled_args : env.Decl) :
@@ -61297,7 +60834,7 @@ def
   ok (tupled_args.name, ())
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1132:13-1132:23 -/
+    Source: 'src/inductive.rs', lines 1133:13-1133:23 -/
 def
   inductive.verify_recs.closure.Insts.CoreOpsFunctionFnOnceTupleShared0DeclU32.call_once
   (c : inductive.verify_recs.closure) (d : env.Decl) : Result Std.U32 := do
@@ -61307,7 +60844,7 @@ def
   ok i
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1132:13-1132:23 -/
+    Source: 'src/inductive.rs', lines 1133:13-1133:23 -/
 @[reducible]
 def
   inductive.verify_recs.closure.Insts.CoreOpsFunctionFnOnceTupleShared0DeclU32
@@ -61318,7 +60855,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1132:13-1132:23 -/
+    Source: 'src/inductive.rs', lines 1133:13-1133:23 -/
 @[reducible]
 def inductive.verify_recs.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32
   : core.ops.function.FnMut inductive.verify_recs.closure env.Decl Std.U32 := {
@@ -61329,7 +60866,7 @@ def inductive.verify_recs.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32
 }
 
 /-- [leap_kernel::inductive::verify_recs]: loop 0:
-    Source: 'src/inductive.rs', lines 1136:4-1138:5 -/
+    Source: 'src/inductive.rs', lines 1137:4-1139:5 -/
 @[rust_loop]
 def inductive.verify_recs_loop
   (iter : core.slice.iter.Iter inductive.Rec) (input : parse.Input)
@@ -61358,7 +60895,7 @@ def inductive.verify_recs_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_recs]:
-    Source: 'src/inductive.rs', lines 1127:0-1143:1 -/
+    Source: 'src/inductive.rs', lines 1128:0-1144:1 -/
 def inductive.verify_recs
   (input : parse.Input) (recs : Slice inductive.Rec)
   (generated : Slice env.Decl) (names : Slice Std.U32) :
@@ -61426,7 +60963,7 @@ def inductive.verify_recs
                      (r1, i1))
 
 /-- [leap_kernel::inductive::validate_all]: loop 0:
-    Source: 'src/inductive.rs', lines 424:4-429:1 -/
+    Source: 'src/inductive.rs', lines 425:4-430:1 -/
 @[rust_loop]
 def inductive.validate_all_loop
   (input : parse.Input)
@@ -61483,7 +61020,7 @@ def inductive.validate_all_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::validate_all]:
-    Source: 'src/inductive.rs', lines 423:0-429:1 -/
+    Source: 'src/inductive.rs', lines 424:0-430:1 -/
 def inductive.validate_all
   (input : parse.Input)
   (used : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
@@ -61496,7 +61033,7 @@ def inductive.validate_all
   inductive.validate_all_loop input iter
 
 /-- [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 415:32-415:50 -/
+    Source: 'src/inductive.rs', lines 416:32-416:50 -/
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool.call_mut
   (c : inductive.check_recursor_names.closure) (tupled_args : inductive.Ctor) :
@@ -61505,7 +61042,7 @@ def
   ok (decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 415:32-415:50 -/
+    Source: 'src/inductive.rs', lines 416:32-416:50 -/
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CtorBool.call_once
   (c : inductive.check_recursor_names.closure) (c1 : inductive.Ctor) :
@@ -61517,7 +61054,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 415:32-415:50 -/
+    Source: 'src/inductive.rs', lines 416:32-416:50 -/
 @[reducible]
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CtorBool
@@ -61528,7 +61065,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 415:32-415:50 -/
+    Source: 'src/inductive.rs', lines 416:32-416:50 -/
 @[reducible]
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool
@@ -61541,7 +61078,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_recursor_names]: loop 0:
-    Source: 'src/inductive.rs', lines 412:4-421:1 -/
+    Source: 'src/inductive.rs', lines 413:4-422:1 -/
 @[rust_loop]
 def inductive.check_recursor_names_loop
   (input : parse.Input) (recnames : Slice Std.U32) (names : Slice Std.U32)
@@ -61603,7 +61140,7 @@ def inductive.check_recursor_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_recursor_names]:
-    Source: 'src/inductive.rs', lines 406:0-421:1 -/
+    Source: 'src/inductive.rs', lines 407:0-422:1 -/
 def inductive.check_recursor_names
   (input : parse.Input) (recnames : Slice Std.U32) (names : Slice Std.U32)
   (ctors : Slice inductive.Ctor) :
@@ -61615,7 +61152,7 @@ def inductive.check_recursor_names
   inductive.check_recursor_names_loop input recnames names ctors iter
 
 /-- [leap_kernel::inductive::reserved_recursor_names]: loop 0:
-    Source: 'src/inductive.rs', lines 401:4-403:5 -/
+    Source: 'src/inductive.rs', lines 402:4-404:5 -/
 @[rust_loop]
 def inductive.reserved_recursor_names_loop
   (iter : core.slice.iter.Iter Std.U32) (input : parse.Input)
@@ -61633,7 +61170,7 @@ def inductive.reserved_recursor_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::reserved_recursor_names]:
-    Source: 'src/inductive.rs', lines 399:0-405:1 -/
+    Source: 'src/inductive.rs', lines 400:0-406:1 -/
 def inductive.reserved_recursor_names
   (input : parse.Input) (names : Slice Std.U32) :
   Result ((alloc.vec.Vec Std.U32) × parse.Input)
@@ -61646,7 +61183,7 @@ def inductive.reserved_recursor_names
   inductive.reserved_recursor_names_loop iter input recnames
 
 /-- [leap_kernel::inductive::reject_nested_names]: loop 0:
-    Source: 'src/inductive.rs', lines 474:4-496:1 -/
+    Source: 'src/inductive.rs', lines 475:4-497:1 -/
 @[rust_loop]
 def inductive.reject_nested_names_loop
   (input : parse.Input) (e : Std.U32) (todo : alloc.vec.Vec Std.U32)
@@ -61784,7 +61321,7 @@ def inductive.reject_nested_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::reject_nested_names]:
-    Source: 'src/inductive.rs', lines 471:0-496:1 -/
+    Source: 'src/inductive.rs', lines 472:0-497:1 -/
 def inductive.reject_nested_names
   (input : parse.Input) (e : Std.U32) :
   Result (core.result.Result Unit error_ast.Error)
@@ -61799,7 +61336,7 @@ def inductive.reject_nested_names
   inductive.reject_nested_names_loop input e ret seen
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 392:32-392:42 -/
+    Source: 'src/inductive.rs', lines 393:32-393:42 -/
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorU32.call_mut
   (c : inductive.reject_block_nested_names.closure_1)
@@ -61809,7 +61346,7 @@ def
   ok (tupled_args.d.ty, ())
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 392:32-392:42 -/
+    Source: 'src/inductive.rs', lines 393:32-393:42 -/
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorU32.call_once
   (c : inductive.reject_block_nested_names.closure_1) (c1 : inductive.Ctor) :
@@ -61821,7 +61358,7 @@ def
   ok i
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 392:32-392:42 -/
+    Source: 'src/inductive.rs', lines 393:32-393:42 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorU32
@@ -61832,7 +61369,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 392:32-392:42 -/
+    Source: 'src/inductive.rs', lines 393:32-393:42 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorU32
@@ -61845,7 +61382,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 391:13-391:23 -/
+    Source: 'src/inductive.rs', lines 392:13-392:23 -/
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.reject_block_nested_names.closure)
@@ -61855,7 +61392,7 @@ def
   ok (tupled_args.d.ty, ())
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 391:13-391:23 -/
+    Source: 'src/inductive.rs', lines 392:13-392:23 -/
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.reject_block_nested_names.closure) (i : inductive.Ind) :
@@ -61867,7 +61404,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 391:13-391:23 -/
+    Source: 'src/inductive.rs', lines 392:13-392:23 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -61878,7 +61415,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 391:13-391:23 -/
+    Source: 'src/inductive.rs', lines 392:13-392:23 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -61891,7 +61428,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reject_block_nested_names]: loop 0:
-    Source: 'src/inductive.rs', lines 389:13-397:1 -/
+    Source: 'src/inductive.rs', lines 390:13-398:1 -/
 @[rust_loop]
 def inductive.reject_block_nested_names_loop
   (input : parse.Input) (inds : Slice inductive.Ind)
@@ -61948,7 +61485,7 @@ def inductive.reject_block_nested_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::reject_block_nested_names]:
-    Source: 'src/inductive.rs', lines 388:0-397:1 -/
+    Source: 'src/inductive.rs', lines 389:0-398:1 -/
 def inductive.reject_block_nested_names
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) :
@@ -61978,7 +61515,7 @@ def inductive.reject_block_nested_names
   inductive.reject_block_nested_names_loop input inds ctors iter
 
 /-- [leap_kernel::inductive::check_ctor_params]: loop 0:
-    Source: 'src/inductive.rs', lines 380:4-387:1 -/
+    Source: 'src/inductive.rs', lines 381:4-388:1 -/
 @[rust_loop]
 def inductive.check_ctor_params_loop
   (input : parse.Input) (ctors : Slice inductive.Ctor) (ps : Slice Std.U32)
@@ -62116,7 +61653,7 @@ def inductive.check_ctor_params_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_ctor_params]:
-    Source: 'src/inductive.rs', lines 371:0-387:1 -/
+    Source: 'src/inductive.rs', lines 372:0-388:1 -/
 def inductive.check_ctor_params
   (input : parse.Input) (ctors : Slice inductive.Ctor) (ps : Slice Std.U32)
   (np : Std.Usize) (names : Slice Std.U32) (levels : Slice Std.U32) :
@@ -62131,7 +61668,7 @@ def inductive.check_ctor_params
   inductive.check_ctor_params_loop input ctors ps np names levels seen iter
 
 /-- [leap_kernel::inductive::check_ind_metadata]: loop 0:
-    Source: 'src/inductive.rs', lines 358:4-370:1 -/
+    Source: 'src/inductive.rs', lines 359:4-371:1 -/
 @[rust_loop]
 def inductive.check_ind_metadata_loop
   (inds : Slice inductive.Ind) (np : Std.Usize) (ps : Slice Std.U32)
@@ -62211,7 +61748,7 @@ def inductive.check_ind_metadata_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_ind_metadata]:
-    Source: 'src/inductive.rs', lines 357:0-370:1 -/
+    Source: 'src/inductive.rs', lines 358:0-371:1 -/
 def inductive.check_ind_metadata
   (inds : Slice inductive.Ind) (np : Std.Usize) (ps : Slice Std.U32)
   (names : Slice Std.U32) :
@@ -62223,7 +61760,7 @@ def inductive.check_ind_metadata
   inductive.check_ind_metadata_loop inds np ps names iter
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 349:31-349:43 -/
+    Source: 'src/inductive.rs', lines 350:31-350:43 -/
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0RecU32.call_mut
   (c : inductive.reserve_names.closure_2) (tupled_args : inductive.Rec) :
@@ -62232,7 +61769,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 349:31-349:43 -/
+    Source: 'src/inductive.rs', lines 350:31-350:43 -/
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0RecU32.call_once
   (c : inductive.reserve_names.closure_2) (r : inductive.Rec) :
@@ -62244,7 +61781,7 @@ def
   ok i
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}]
-    Source: 'src/inductive.rs', lines 349:31-349:43 -/
+    Source: 'src/inductive.rs', lines 350:31-350:43 -/
 @[reducible]
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0RecU32
@@ -62255,7 +61792,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}]
-    Source: 'src/inductive.rs', lines 349:31-349:43 -/
+    Source: 'src/inductive.rs', lines 350:31-350:43 -/
 @[reducible]
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0RecU32
@@ -62268,7 +61805,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 348:32-348:44 -/
+    Source: 'src/inductive.rs', lines 349:32-349:44 -/
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorU32.call_mut
   (c : inductive.reserve_names.closure_1) (tupled_args : inductive.Ctor) :
@@ -62277,7 +61814,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 348:32-348:44 -/
+    Source: 'src/inductive.rs', lines 349:32-349:44 -/
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorU32.call_once
   (c : inductive.reserve_names.closure_1) (c1 : inductive.Ctor) :
@@ -62289,7 +61826,7 @@ def
   ok i
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 348:32-348:44 -/
+    Source: 'src/inductive.rs', lines 349:32-349:44 -/
 @[reducible]
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorU32
@@ -62300,7 +61837,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 348:32-348:44 -/
+    Source: 'src/inductive.rs', lines 349:32-349:44 -/
 @[reducible]
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorU32
@@ -62313,7 +61850,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 347:13-347:25 -/
+    Source: 'src/inductive.rs', lines 348:13-348:25 -/
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.reserve_names.closure) (tupled_args : inductive.Ind) :
@@ -62322,7 +61859,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 347:13-347:25 -/
+    Source: 'src/inductive.rs', lines 348:13-348:25 -/
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.reserve_names.closure) (i : inductive.Ind) :
@@ -62334,7 +61871,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 347:13-347:25 -/
+    Source: 'src/inductive.rs', lines 348:13-348:25 -/
 @[reducible]
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -62345,7 +61882,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 347:13-347:25 -/
+    Source: 'src/inductive.rs', lines 348:13-348:25 -/
 @[reducible]
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -62358,7 +61895,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reserve_names]: loop 0:
-    Source: 'src/inductive.rs', lines 345:4-356:1 -/
+    Source: 'src/inductive.rs', lines 346:4-357:1 -/
 @[rust_loop]
 def inductive.reserve_names_loop
   (input : parse.Input) (inds : Slice inductive.Ind)
@@ -62460,7 +61997,7 @@ def inductive.reserve_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::reserve_names]:
-    Source: 'src/inductive.rs', lines 338:0-356:1 -/
+    Source: 'src/inductive.rs', lines 339:0-357:1 -/
 def inductive.reserve_names
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (recs : Slice inductive.Rec) :
@@ -62513,7 +62050,7 @@ def inductive.reserve_names
   inductive.reserve_names_loop input inds ctors recs used iter
 
 /-- [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 326:26-326:44 -/
+    Source: 'src/inductive.rs', lines 327:26-327:44 -/
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.ctor_position.closure) (tupled_args : Std.U32) :
@@ -62522,7 +62059,7 @@ def
   ok (decide (tupled_args = c.d.name), c)
 
 /-- [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 326:26-326:44 -/
+    Source: 'src/inductive.rs', lines 327:26-327:44 -/
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.ctor_position.closure) (i : Std.U32) : Result Bool := do
@@ -62532,7 +62069,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 326:26-326:44 -/
+    Source: 'src/inductive.rs', lines 327:26-327:44 -/
 @[reducible]
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -62542,7 +62079,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 326:26-326:44 -/
+    Source: 'src/inductive.rs', lines 327:26-327:44 -/
 @[reducible]
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -62554,7 +62091,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ctor_position]:
-    Source: 'src/inductive.rs', lines 325:0-327:1 -/
+    Source: 'src/inductive.rs', lines 326:0-328:1 -/
 def inductive.ctor_position
   (order : Slice Std.U32) (c : inductive.Ctor) :
   Result (Option Std.Usize)
@@ -62567,7 +62104,7 @@ def inductive.ctor_position
   ok o
 
 /-- [leap_kernel::inductive::all_ordered]: loop 0:
-    Source: 'src/inductive.rs', lines 330:13-336:1 -/
+    Source: 'src/inductive.rs', lines 331:13-337:1 -/
 @[rust_loop]
 def inductive.all_ordered_loop
   (order : Slice Std.U32) (ctors : Slice inductive.Ctor)
@@ -62598,7 +62135,7 @@ def inductive.all_ordered_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::all_ordered]:
-    Source: 'src/inductive.rs', lines 329:0-336:1 -/
+    Source: 'src/inductive.rs', lines 330:0-337:1 -/
 def inductive.all_ordered
   (order : Slice Std.U32) (ctors : Slice inductive.Ctor) : Result Bool := do
   let iter ←
@@ -62607,7 +62144,7 @@ def inductive.all_ordered
   inductive.all_ordered_loop order ctors iter
 
 /-- [leap_kernel::inductive::ctor_order]: loop 0:
-    Source: 'src/inductive.rs', lines 320:4-322:5 -/
+    Source: 'src/inductive.rs', lines 321:4-323:5 -/
 @[rust_loop]
 def inductive.ctor_order_loop
   (iter : core.slice.iter.Iter inductive.Ind) (order : alloc.vec.Vec Std.U32) :
@@ -62623,7 +62160,7 @@ def inductive.ctor_order_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::ctor_order]:
-    Source: 'src/inductive.rs', lines 318:0-324:1 -/
+    Source: 'src/inductive.rs', lines 319:0-325:1 -/
 def inductive.ctor_order
   (inds : Slice inductive.Ind) : Result (alloc.vec.Vec Std.U32) := do
   let iter ←
@@ -62632,266 +62169,267 @@ def inductive.ctor_order
   inductive.ctor_order_loop iter (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::inductive::read_rec]: loop 0:
-    Source: 'src/inductive.rs', lines 448:4-469:1 -/
+    Source: 'src/inductive.rs', lines 449:4-470:1 -/
 @[rust_loop]
 def inductive.read_rec_loop
-  (iter : core.slice.iter.Iter serde_json.value.Value) (input : parse.Input)
-  (r : serde_json.value.Value) (rules : alloc.vec.Vec env.Rule)
-  (val : alloc.vec.Vec serde_json.value.Value) (val1 : serde_json.value.Value)
-  (s : Str) (a : Array Str 11#usize) :
+  (input : parse.Input) (s : Str) (d : json.Document) (i : Std.U32)
+  (rules : alloc.vec.Vec env.Rule) (s1 : Str) (d1 : json.Document)
+  (i1 : Std.U32) (s2 : Str) (iter : json.Elements) (a : Array Str 11#usize)
+  (s3 : Str) (d2 : json.Document) :
   Result (_root_.Sum ((core.result.Result inductive.Rec error_ast.Error) ×
-    parse.Input × serde_json.value.Value × (Array Str 11#usize) × Str × Str)
-    (_root_.Sum (env.Decl × (alloc.vec.Vec Std.U32) × parse.Input ×
-    serde_json.value.Value × (Array Str 11#usize) × Str × Str × Str × Str × Str
-    × Str × Str) ((core.result.Result inductive.Rec error_ast.Error) ×
-    parse.Input × serde_json.value.Value × (alloc.vec.Vec env.Rule) ×
-    (alloc.vec.Vec serde_json.value.Value) × serde_json.value.Value × Str ×
-    (Array Str 3#usize) × (Array Str 11#usize) × (Array Str 3#usize))))
+    parse.Input × Str × json.Document × Std.U32 × (Array Str 11#usize) × Str ×
+    Str) (_root_.Sum (env.Decl × (alloc.vec.Vec Std.U32) × parse.Input × Str ×
+    json.Document × Std.U32 × (Array Str 11#usize) × Str × Str × Str × Str ×
+    Str × Str × Str) ((core.result.Result inductive.Rec error_ast.Error) ×
+    parse.Input × Str × json.Document × Std.U32 × (alloc.vec.Vec env.Rule) ×
+    Str × json.Document × Std.U32 × Str × (Array Str 3#usize) × (Array Str
+    11#usize) × (Array Str 3#usize))))
   := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let (o, iter1) ←
+    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next iter
   match o with
   | none =>
-    let r1 ← parse.uint r (toStr "numParams")
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
-    let s1 : _root_.Sum (core.result.Result inductive.Rec error_ast.Error)
+    let r ← parse.uint { text := s, doc := d, index := i } (toStr "numParams")
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    let s4 : _root_.Sum (core.result.Result inductive.Rec error_ast.Error)
       (_root_.Sum (core.result.Result inductive.Rec error_ast.Error) (env.Decl
-      × (alloc.vec.Vec Std.U32) × parse.Input × serde_json.value.Value × (Array
-      Str 11#usize) × Str × Str × Str × Str × Str × Str × Str)) ←
+      × (alloc.vec.Vec Std.U32) × parse.Input × Str × json.Document × Std.U32 ×
+      (Array Str 11#usize) × Str × Str × Str × Str × Str × Str × Str)) ←
       match cf with
-      | core.ops.control_flow.ControlFlow.Continue val2 =>
+      | core.ops.control_flow.ControlFlow.Continue val =>
         do
-        let r2 ← parse.uint r (toStr "numIndices")
-        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r2
+        let r1 ←
+          parse.uint { text := s, doc := d, index := i } (toStr "numIndices")
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
         match cf1 with
-        | core.ops.control_flow.ControlFlow.Continue val3 =>
-          let r3 ← parse.uint r (toStr "numMotives")
-          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r3
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let r2 ←
+            parse.uint { text := s, doc := d, index := i } (toStr "numMotives")
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
           match cf2 with
-          | core.ops.control_flow.ControlFlow.Continue val4 =>
-            let r4 ← parse.uint r (toStr "numMinors")
-            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r4
+          | core.ops.control_flow.ControlFlow.Continue val2 =>
+            let r3 ←
+              parse.uint { text := s, doc := d, index := i } (toStr
+                "numMinors")
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
             match cf3 with
-            | core.ops.control_flow.ControlFlow.Continue val5 =>
-              let r5 ← parse.flag r (toStr "k")
-              let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r5
+            | core.ops.control_flow.ControlFlow.Continue val3 =>
+              let r4 ←
+                parse.flag { text := s, doc := d, index := i } (toStr "k")
+              let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
               match cf4 with
-              | core.ops.control_flow.ControlFlow.Continue val6 =>
-                let r6 ←
-                  parse.Input.base_decl input r (env.Kind.Recursor val2 val3
-                    val4 val5 rules val6 0#u32)
-                let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r6
-                let s2 : _root_.Sum (core.result.Result inductive.Rec
+              | core.ops.control_flow.ControlFlow.Continue val4 =>
+                let r5 ←
+                  parse.Input.base_decl input
+                    { text := s, doc := d, index := i } (env.Kind.Recursor val
+                    val1 val2 val3 rules val4 0#u32)
+                let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                let s5 : _root_.Sum (core.result.Result inductive.Rec
                   error_ast.Error) (env.Decl × (alloc.vec.Vec Std.U32) ×
-                  parse.Input × serde_json.value.Value × (Array Str 11#usize) ×
-                  Str × Str × Str × Str × Str × Str × Str) ←
+                  parse.Input × Str × json.Document × Std.U32 × (Array Str
+                  11#usize) × Str × Str × Str × Str × Str × Str × Str) ←
                   match cf5 with
-                  | core.ops.control_flow.ControlFlow.Continue val7 =>
+                  | core.ops.control_flow.ControlFlow.Continue val5 =>
                     do
-                    let r7 ← parse.field r (toStr "all")
-                    let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r7
+                    let r6 ←
+                      json.Value.field { text := s, doc := d, index := i }
+                        (toStr "all")
+                    let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r6
                     match cf6 with
-                    | core.ops.control_flow.ControlFlow.Continue val8 =>
-                      let r8 ← parse.Input.impl.names input val8
-                      let cf7 ← core.result.Result.Insts.CoreOpsTry.branch r8
+                    | core.ops.control_flow.ControlFlow.Continue v =>
+                      let r7 ← parse.Input.impl.names input v
+                      let cf7 ← core.result.Result.Insts.CoreOpsTry.branch r7
                       match cf7 with
-                      | core.ops.control_flow.ControlFlow.Continue val9 =>
-                        ok (Sum.inr (val7, val9, input, r, a, s, toStr
+                      | core.ops.control_flow.ControlFlow.Continue val6 =>
+                        ok (Sum.inr (val5, val6, input, s, d, i, a, s2, toStr
                           "numParams", toStr "numIndices", toStr "numMotives",
                           toStr "numMinors", toStr "k", toStr "all"))
                       | core.ops.control_flow.ControlFlow.Break residual =>
-                        let r9 ←
+                        let r8 ←
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             inductive.Rec (core.convert.FromSame
                             error_ast.Error) residual
-                        ok (Sum.inl r9)
+                        ok (Sum.inl r8)
                     | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r8 ←
+                      let r7 ←
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                           inductive.Rec (core.convert.FromSame error_ast.Error)
                           residual
-                      ok (Sum.inl r8)
+                      ok (Sum.inl r7)
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     do
-                    let r7 ←
+                    let r6 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                         inductive.Rec (core.convert.FromSame error_ast.Error)
                         residual
-                    ok (Sum.inl r7)
-                ok (Sum.inr s2)
+                    ok (Sum.inl r6)
+                ok (Sum.inr s5)
               | core.ops.control_flow.ControlFlow.Break residual =>
-                let r6 ←
+                let r5 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                     inductive.Rec (core.convert.FromSame error_ast.Error)
                     residual
-                ok (Sum.inl r6)
+                ok (Sum.inl r5)
             | core.ops.control_flow.ControlFlow.Break residual =>
-              let r5 ←
+              let r4 ←
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   inductive.Rec (core.convert.FromSame error_ast.Error)
                   residual
-              ok (Sum.inl r5)
+              ok (Sum.inl r4)
           | core.ops.control_flow.ControlFlow.Break residual =>
-            let r4 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                inductive.Rec (core.convert.FromSame error_ast.Error) residual
-            ok (Sum.inl r4)
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r3 ←
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              inductive.Rec (core.convert.FromSame error_ast.Error) residual
-          ok (Sum.inl r3)
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        do
-        let r2 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            inductive.Rec (core.convert.FromSame error_ast.Error) residual
-        ok (Sum.inl r2)
-    let s2 : _root_.Sum (core.result.Result inductive.Rec error_ast.Error)
-      (env.Decl × (alloc.vec.Vec Std.U32) × parse.Input ×
-      serde_json.value.Value × (Array Str 11#usize) × Str × Str × Str × Str ×
-      Str × Str × Str) ←
-      match s1 with
-      | Sum.inl r2 => ok (Sum.inl r2)
-      | Sum.inr s3 => ok s3
-    match s2 with
-    | Sum.inl r2 => ok (Sum.inl (r2, input, r, a, s, toStr "numParams"))
-    | Sum.inr t => ok (Sum.inr (Sum.inl t))
-  | some rule =>
-    let s1 ←
-      lift (Array.to_slice
-        (Array.make 3#usize [ toStr "ctor", toStr "nfields", toStr "rhs" ]))
-    let r1 ← parse.exactly rule s1
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
-    let s2 : _root_.Sum ((core.result.Result inductive.Rec error_ast.Error) ×
-      (core.slice.iter.Iter serde_json.value.Value)) (parse.Input ×
-      serde_json.value.Value × (alloc.vec.Vec env.Rule) × (alloc.vec.Vec
-      serde_json.value.Value) × serde_json.value.Value × Str ×
-      (core.slice.iter.Iter serde_json.value.Value) × (Array Str 11#usize)) ←
-      match cf with
-      | core.ops.control_flow.ControlFlow.Continue _ =>
-        do
-        let r2 ← parse.field rule (toStr "ctor")
-        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r2
-        let s3 : _root_.Sum ((core.result.Result inductive.Rec error_ast.Error)
-          × (core.slice.iter.Iter serde_json.value.Value)) (parse.Input ×
-          serde_json.value.Value × (alloc.vec.Vec env.Rule) × (alloc.vec.Vec
-          serde_json.value.Value) × serde_json.value.Value × Str ×
-          (core.slice.iter.Iter serde_json.value.Value) × (Array Str 11#usize))
-          ←
-          match cf1 with
-          | core.ops.control_flow.ControlFlow.Continue val2 =>
-            do
-            let r3 ← parse.Input.name input val2
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r3
-            let s4 : _root_.Sum ((core.result.Result inductive.Rec
-              error_ast.Error) × (core.slice.iter.Iter serde_json.value.Value))
-              (parse.Input × serde_json.value.Value × (alloc.vec.Vec env.Rule)
-              × (alloc.vec.Vec serde_json.value.Value) × serde_json.value.Value
-              × Str × (core.slice.iter.Iter serde_json.value.Value) × (Array
-              Str 11#usize)) ←
-              match cf2 with
-              | core.ops.control_flow.ControlFlow.Continue val3 =>
-                do
-                let r4 ← parse.uint rule (toStr "nfields")
-                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r4
-                let s5 : _root_.Sum ((core.result.Result inductive.Rec
-                  error_ast.Error) × (core.slice.iter.Iter
-                  serde_json.value.Value)) (parse.Input ×
-                  serde_json.value.Value × (alloc.vec.Vec env.Rule) ×
-                  (alloc.vec.Vec serde_json.value.Value) ×
-                  serde_json.value.Value × Str × (core.slice.iter.Iter
-                  serde_json.value.Value) × (Array Str 11#usize)) ←
-                  match cf3 with
-                  | core.ops.control_flow.ControlFlow.Continue val4 =>
-                    do
-                    let r5 ← parse.field rule (toStr "rhs")
-                    let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r5
-                    let s6 : _root_.Sum ((core.result.Result inductive.Rec
-                      error_ast.Error) × (core.slice.iter.Iter
-                      serde_json.value.Value)) (parse.Input ×
-                      serde_json.value.Value × (alloc.vec.Vec env.Rule) ×
-                      (alloc.vec.Vec serde_json.value.Value) ×
-                      serde_json.value.Value × Str × (core.slice.iter.Iter
-                      serde_json.value.Value) × (Array Str 11#usize)) ←
-                      match cf4 with
-                      | core.ops.control_flow.ControlFlow.Continue val5 =>
-                        do
-                        let r6 ← parse.Input.expr input val5
-                        let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r6
-                        match cf5 with
-                        | core.ops.control_flow.ControlFlow.Continue val6 =>
-                          let rules1 ←
-                            alloc.vec.Vec.push rules
-                              ({ ctor := val3, nfields := val4, rhs := val6 } :
-                              env.Rule)
-                          ok (Sum.inr (input, r, rules1, val, val1, s, iter1,
-                            a))
-                        | core.ops.control_flow.ControlFlow.Break residual =>
-                          let r7 ←
-                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                              inductive.Rec (core.convert.FromSame
-                              error_ast.Error) residual
-                          ok (Sum.inl (r7, iter1))
-                      | core.ops.control_flow.ControlFlow.Break residual =>
-                        do
-                        let r6 ←
-                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                            inductive.Rec (core.convert.FromSame
-                            error_ast.Error) residual
-                        ok (Sum.inl (r6, iter1))
-                    match s6 with
-                    | Sum.inl _ => ok s6
-                    | Sum.inr _ => ok s6
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    do
-                    let r5 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        inductive.Rec (core.convert.FromSame error_ast.Error)
-                        residual
-                    ok (Sum.inl (r5, iter1))
-                match s5 with
-                | Sum.inl _ => ok s5
-                | Sum.inr _ => ok s5
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                do
-                let r4 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    inductive.Rec (core.convert.FromSame error_ast.Error)
-                    residual
-                ok (Sum.inl (r4, iter1))
-            match s4 with
-            | Sum.inl _ => ok s4
-            | Sum.inr _ => ok s4
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            do
             let r3 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 inductive.Rec (core.convert.FromSame error_ast.Error) residual
-            ok (Sum.inl (r3, iter1))
-        match s3 with
-        | Sum.inl _ => ok s3
-        | Sum.inr _ => ok s3
+            ok (Sum.inl r3)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r2 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              inductive.Rec (core.convert.FromSame error_ast.Error) residual
+          ok (Sum.inl r2)
       | core.ops.control_flow.ControlFlow.Break residual =>
         do
-        let r2 ←
+        let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             inductive.Rec (core.convert.FromSame error_ast.Error) residual
-        ok (Sum.inl (r2, iter1))
-    match s2 with
+        ok (Sum.inl r1)
+    let s5 : _root_.Sum (core.result.Result inductive.Rec error_ast.Error)
+      (env.Decl × (alloc.vec.Vec Std.U32) × parse.Input × Str × json.Document ×
+      Std.U32 × (Array Str 11#usize) × Str × Str × Str × Str × Str × Str × Str)
+      ←
+      match s4 with
+      | Sum.inl r1 => ok (Sum.inl r1)
+      | Sum.inr s6 => ok s6
+    match s5 with
+    | Sum.inl r1 => ok (Sum.inl (r1, input, s, d, i, a, s2, toStr "numParams"))
+    | Sum.inr t => ok (Sum.inr (Sum.inl t))
+  | some v =>
+    let s4 ←
+      lift (Array.to_slice
+        (Array.make 3#usize [ toStr "ctor", toStr "nfields", toStr "rhs" ]))
+    let r ← ingest.exactly v s4
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    let s5 : _root_.Sum ((core.result.Result inductive.Rec error_ast.Error) ×
+      json.Elements) (parse.Input × Str × json.Document × Std.U32 ×
+      (alloc.vec.Vec env.Rule) × Str × json.Document × Std.U32 × Str ×
+      json.Elements × (Array Str 11#usize) × Str × json.Document) ←
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        do
+        let r1 ← json.Value.field v (toStr "ctor")
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        let s6 : _root_.Sum ((core.result.Result inductive.Rec error_ast.Error)
+          × json.Elements) (parse.Input × Str × json.Document × Std.U32 ×
+          (alloc.vec.Vec env.Rule) × Str × json.Document × Std.U32 × Str ×
+          json.Elements × (Array Str 11#usize) × Str × json.Document) ←
+          match cf1 with
+          | core.ops.control_flow.ControlFlow.Continue v1 =>
+            do
+            let r2 ← parse.Input.name input v1
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            let s7 : _root_.Sum ((core.result.Result inductive.Rec
+              error_ast.Error) × json.Elements) (parse.Input × Str ×
+              json.Document × Std.U32 × (alloc.vec.Vec env.Rule) × Str ×
+              json.Document × Std.U32 × Str × json.Elements × (Array Str
+              11#usize) × Str × json.Document) ←
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue val =>
+                do
+                let r3 ← parse.uint v (toStr "nfields")
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                let s8 : _root_.Sum ((core.result.Result inductive.Rec
+                  error_ast.Error) × json.Elements) (parse.Input × Str ×
+                  json.Document × Std.U32 × (alloc.vec.Vec env.Rule) × Str ×
+                  json.Document × Std.U32 × Str × json.Elements × (Array Str
+                  11#usize) × Str × json.Document) ←
+                  match cf3 with
+                  | core.ops.control_flow.ControlFlow.Continue val1 =>
+                    do
+                    let r4 ← json.Value.field v (toStr "rhs")
+                    let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                    let s9 : _root_.Sum ((core.result.Result inductive.Rec
+                      error_ast.Error) × json.Elements) (parse.Input × Str ×
+                      json.Document × Std.U32 × (alloc.vec.Vec env.Rule) × Str
+                      × json.Document × Std.U32 × Str × json.Elements × (Array
+                      Str 11#usize) × Str × json.Document) ←
+                      match cf4 with
+                      | core.ops.control_flow.ControlFlow.Continue v2 =>
+                        do
+                        let r5 ← parse.Input.expr input v2
+                        let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                        match cf5 with
+                        | core.ops.control_flow.ControlFlow.Continue val2 =>
+                          let rules1 ←
+                            alloc.vec.Vec.push rules
+                              ({ ctor := val, nfields := val1, rhs := val2 } :
+                              env.Rule)
+                          ok (Sum.inr (input, s, d, i, rules1, s1, d1, i1, s2,
+                            iter1, a, s3, d2))
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r6 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              inductive.Rec (core.convert.FromSame
+                              error_ast.Error) residual
+                          ok (Sum.inl (r6, iter1))
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        do
+                        let r5 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            inductive.Rec (core.convert.FromSame
+                            error_ast.Error) residual
+                        ok (Sum.inl (r5, iter1))
+                    match s9 with
+                    | Sum.inl _ => ok s9
+                    | Sum.inr _ => ok s9
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    do
+                    let r4 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        inductive.Rec (core.convert.FromSame error_ast.Error)
+                        residual
+                    ok (Sum.inl (r4, iter1))
+                match s8 with
+                | Sum.inl _ => ok s8
+                | Sum.inr _ => ok s8
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                do
+                let r3 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    inductive.Rec (core.convert.FromSame error_ast.Error)
+                    residual
+                ok (Sum.inl (r3, iter1))
+            match s7 with
+            | Sum.inl _ => ok s7
+            | Sum.inr _ => ok s7
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            do
+            let r2 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                inductive.Rec (core.convert.FromSame error_ast.Error) residual
+            ok (Sum.inl (r2, iter1))
+        match s6 with
+        | Sum.inl _ => ok s6
+        | Sum.inr _ => ok s6
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        do
+        let r1 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            inductive.Rec (core.convert.FromSame error_ast.Error) residual
+        ok (Sum.inl (r1, iter1))
+    match s5 with
     | Sum.inl p =>
-      let (r2, _) := p
-      ok (Sum.inr (Sum.inr (r2, input, r, rules, val, val1, s,
+      let (r1, _) := p
+      ok (Sum.inr (Sum.inr (r1, input, s, d, i, rules, s1, d1, i1, s2,
         Array.make 3#usize [ toStr "ctor", toStr "nfields", toStr "rhs" ], a,
         Array.make 3#usize [ toStr "ctor", toStr "nfields", toStr "rhs" ])))
     | Sum.inr t =>
-      let (i, v, v1, v2, v3, s3, i1, a1) := t
-      inductive.read_rec_loop i1 i v v1 v2 v3 s3 a1
+      let (i2, s6, d3, i3, v1, s7, d4, i4, s8, e, a1, s9, d5) := t
+      inductive.read_rec_loop i2 s6 d3 i3 v1 s7 d4 i4 s8 e a1 s9 d5
 partial_fixpoint
 
 /-- [leap_kernel::inductive::read_rec]:
-    Source: 'src/inductive.rs', lines 430:0-469:1 -/
+    Source: 'src/inductive.rs', lines 431:0-470:1 -/
 def inductive.read_rec
-  (input : parse.Input) (r : serde_json.value.Value) :
+  (input : parse.Input) (r : json.Value) :
   Result ((core.result.Result inductive.Rec error_ast.Error) × parse.Input)
   := do
   let s ←
@@ -62901,64 +62439,61 @@ def inductive.read_rec
         "numParams", toStr "numIndices", toStr "numMotives", toStr "numMinors",
         toStr "rules", toStr "k", toStr "isUnsafe"
         ]))
-  let r1 ← parse.exactly r s
+  let r1 ← ingest.exactly r s
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
   let r2 ←
     match cf with
     | core.ops.control_flow.ControlFlow.Continue _ =>
       do
-      let r3 ← parse.field r (toStr "rules")
+      let r3 ← json.Value.field r (toStr "rules")
       let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
       let s1 : _root_.Sum ((core.result.Result inductive.Rec error_ast.Error) ×
         (alloc.vec.Vec env.Rule)) (_root_.Sum ((core.result.Result
-        inductive.Rec error_ast.Error) × serde_json.value.Value)
+        inductive.Rec error_ast.Error) × Str × json.Document)
         (core.result.Result inductive.Rec error_ast.Error)) ←
         match cf1 with
-        | core.ops.control_flow.ControlFlow.Continue val =>
+        | core.ops.control_flow.ControlFlow.Continue v =>
           do
-          let r4 ← parse.array val
+          let r4 ← json.Value.elements v
           let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r4
           let s2 : _root_.Sum ((core.result.Result inductive.Rec
             error_ast.Error) × (alloc.vec.Vec env.Rule)) (_root_.Sum
-            ((core.result.Result inductive.Rec error_ast.Error) ×
-            serde_json.value.Value) (core.result.Result inductive.Rec
-            error_ast.Error)) ←
+            ((core.result.Result inductive.Rec error_ast.Error) × Str ×
+            json.Document) (core.result.Result inductive.Rec error_ast.Error))
+            ←
             match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue val1 =>
+            | core.ops.control_flow.ControlFlow.Continue e =>
               do
-              let iter ←
-                SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-                  alloc.alloc.Global val1
               let s3 : _root_.Sum ((core.result.Result inductive.Rec
-                error_ast.Error) × parse.Input × serde_json.value.Value ×
-                (Array Str 11#usize) × Str × Str) (_root_.Sum (env.Decl ×
-                (alloc.vec.Vec Std.U32) × parse.Input × serde_json.value.Value
-                × (Array Str 11#usize) × Str × Str × Str × Str × Str × Str ×
-                Str) ((core.result.Result inductive.Rec error_ast.Error) ×
-                parse.Input × serde_json.value.Value × (alloc.vec.Vec env.Rule)
-                × (alloc.vec.Vec serde_json.value.Value) ×
-                serde_json.value.Value × Str × (Array Str 3#usize) × (Array Str
-                11#usize) × (Array Str 3#usize))) ←
-                inductive.read_rec_loop iter input r (alloc.vec.Vec.new
-                  env.Rule) val1 val (toStr "rules")
+                error_ast.Error) × parse.Input × Str × json.Document × Std.U32
+                × (Array Str 11#usize) × Str × Str) (_root_.Sum (env.Decl ×
+                (alloc.vec.Vec Std.U32) × parse.Input × Str × json.Document ×
+                Std.U32 × (Array Str 11#usize) × Str × Str × Str × Str × Str ×
+                Str × Str) ((core.result.Result inductive.Rec error_ast.Error)
+                × parse.Input × Str × json.Document × Std.U32 × (alloc.vec.Vec
+                env.Rule) × Str × json.Document × Std.U32 × Str × (Array Str
+                3#usize) × (Array Str 11#usize) × (Array Str 3#usize))) ←
+                inductive.read_rec_loop input r.text r.doc r.index
+                  (alloc.vec.Vec.new env.Rule) v.text v.doc v.index (toStr
+                  "rules") e
                   (Array.make 11#usize [
                     toStr "name", toStr "levelParams", toStr "type", toStr
                     "all", toStr "numParams", toStr "numIndices", toStr
                     "numMotives", toStr "numMinors", toStr "rules", toStr "k",
                     toStr "isUnsafe"
-                    ])
+                    ]) e.array.text e.array.doc
               match s3 with
               | Sum.inl t =>
-                let (r5, _, _, _, _, _) := t
+                let (r5, _, _, _, _, _, _, _) := t
                 ok (Sum.inr (Sum.inr r5))
               | Sum.inr s4 =>
                 match s4 with
                 | Sum.inl t =>
-                  let (d, v, _, r5, _, _, _, _, _, _, _, _) := t
-                  ok (Sum.inr (Sum.inl (core.result.Result.Ok ({ d, all := v }
-                    : inductive.Rec), r5)))
+                  let (d, v1, _, s5, d1, _, _, _, _, _, _, _, _, _) := t
+                  ok (Sum.inr (Sum.inl (core.result.Result.Ok ({ d, all := v1 }
+                    : inductive.Rec), s5, d1)))
                 | Sum.inr t =>
-                  let (r5, _, _, rules, _, _, _, _, _, _) := t
+                  let (r5, _, _, _, _, rules, _, _, _, _, _, _, _) := t
                   ok (Sum.inl (r5, rules))
             | core.ops.control_flow.ControlFlow.Break residual =>
               do
@@ -62977,18 +62512,18 @@ def inductive.read_rec
               inductive.Rec (core.convert.FromSame error_ast.Error) residual
           ok (Sum.inl (r4, alloc.vec.Vec.new env.Rule))
       let s2 : _root_.Sum (core.result.Result inductive.Rec error_ast.Error)
-        ((core.result.Result inductive.Rec error_ast.Error) ×
-        serde_json.value.Value) ←
+        ((core.result.Result inductive.Rec error_ast.Error) × Str ×
+        json.Document) ←
         match s1 with
         | Sum.inl p => let (r4, _) := p
                        ok (Sum.inl r4)
         | Sum.inr s3 =>
           match s3 with
-          | Sum.inl p => ok (Sum.inr p)
+          | Sum.inl t => ok (Sum.inr t)
           | Sum.inr r4 => ok (Sum.inl r4)
       match s2 with
       | Sum.inl r4 => ok r4
-      | Sum.inr p => ok (let (r4, _) := p
+      | Sum.inr t => ok (let (r4, _, _) := t
                          r4)
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -62996,189 +62531,179 @@ def inductive.read_rec
   ok (r2, input)
 
 /-- [leap_kernel::inductive::read_recs]: loop 0:
-    Source: 'src/inductive.rs', lines 312:4-314:5 -/
+    Source: 'src/inductive.rs', lines 313:4-315:5 -/
 @[rust_loop]
 def inductive.read_recs_loop
-  (iter : core.slice.iter.Iter serde_json.value.Value) (input : parse.Input)
-  (records : serde_json.value.Value) (recs : alloc.vec.Vec inductive.Rec)
-  (val : alloc.vec.Vec serde_json.value.Value) :
-  Result (_root_.Sum (parse.Input × serde_json.value.Value × (alloc.vec.Vec
-    inductive.Rec) × (alloc.vec.Vec serde_json.value.Value) ×
-    (core.slice.iter.Iter serde_json.value.Value) × (Option
-    serde_json.value.Value)) ((core.result.Result (alloc.vec.Vec inductive.Rec)
-    error_ast.Error) × parse.Input × serde_json.value.Value × (alloc.vec.Vec
-    inductive.Rec) × (alloc.vec.Vec serde_json.value.Value)))
+  (input : parse.Input) (s : Str) (d : json.Document) (i : Std.U32)
+  (recs : alloc.vec.Vec inductive.Rec) (iter : json.Elements) (s1 : Str)
+  (d1 : json.Document) :
+  Result (_root_.Sum (parse.Input × Str × json.Document × Std.U32 ×
+    (alloc.vec.Vec inductive.Rec) × json.Elements × Str × json.Document ×
+    (Option json.Value)) ((core.result.Result (alloc.vec.Vec inductive.Rec)
+    error_ast.Error) × parse.Input × Str × json.Document × Std.U32 ×
+    (alloc.vec.Vec inductive.Rec)))
   := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let (o, iter1) ←
+    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next iter
   match o with
-  | none => ok (Sum.inl (input, records, recs, val, iter1, o))
-  | some r =>
-    let (r1, input1) ← inductive.read_rec input r
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  | none => ok (Sum.inl (input, s, d, i, recs, iter1, s1, d1, o))
+  | some v =>
+    let (r, input1) ← inductive.read_rec input v
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
-    | core.ops.control_flow.ControlFlow.Continue val1 =>
-      let recs1 ← alloc.vec.Vec.push recs val1
-      inductive.read_recs_loop iter1 input1 records recs1 val
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let recs1 ← alloc.vec.Vec.push recs val
+      inductive.read_recs_loop input1 s d i recs1 iter1 s1 d1
     | core.ops.control_flow.ControlFlow.Break residual =>
-      let r2 ←
+      let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           (alloc.vec.Vec inductive.Rec) (core.convert.FromSame error_ast.Error)
           residual
-      ok (Sum.inr (r2, input1, records, recs, val))
+      ok (Sum.inr (r1, input1, s, d, i, recs))
 partial_fixpoint
 
 /-- [leap_kernel::inductive::read_recs]:
-    Source: 'src/inductive.rs', lines 310:0-316:1 -/
+    Source: 'src/inductive.rs', lines 311:0-317:1 -/
 def inductive.read_recs
-  (input : parse.Input) (records : serde_json.value.Value) :
+  (input : parse.Input) (records : json.Value) :
   Result ((core.result.Result (alloc.vec.Vec inductive.Rec) error_ast.Error) ×
     parse.Input)
   := do
-  let r ← parse.array records
+  let r ← json.Value.elements records
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   let s : _root_.Sum ((core.result.Result (alloc.vec.Vec inductive.Rec)
-    error_ast.Error) × parse.Input × serde_json.value.Value × (alloc.vec.Vec
+    error_ast.Error) × parse.Input × Str × json.Document × (alloc.vec.Vec
     inductive.Rec)) ((core.result.Result (alloc.vec.Vec inductive.Rec)
-    error_ast.Error) × parse.Input × serde_json.value.Value) ←
+    error_ast.Error) × parse.Input × Str × json.Document) ←
     match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
+    | core.ops.control_flow.ControlFlow.Continue e =>
       do
-      let iter ←
-        SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-          alloc.alloc.Global val
-      let s1 : _root_.Sum (parse.Input × serde_json.value.Value ×
-        (alloc.vec.Vec inductive.Rec) × (alloc.vec.Vec serde_json.value.Value)
-        × (core.slice.iter.Iter serde_json.value.Value) × (Option
-        serde_json.value.Value)) ((core.result.Result (alloc.vec.Vec
-        inductive.Rec) error_ast.Error) × parse.Input × serde_json.value.Value
-        × (alloc.vec.Vec inductive.Rec) × (alloc.vec.Vec
-        serde_json.value.Value)) ←
-        inductive.read_recs_loop iter input records (alloc.vec.Vec.new
-          inductive.Rec) val
+      let s1 : _root_.Sum (parse.Input × Str × json.Document × Std.U32 ×
+        (alloc.vec.Vec inductive.Rec) × json.Elements × Str × json.Document ×
+        (Option json.Value)) ((core.result.Result (alloc.vec.Vec inductive.Rec)
+        error_ast.Error) × parse.Input × Str × json.Document × Std.U32 ×
+        (alloc.vec.Vec inductive.Rec)) ←
+        inductive.read_recs_loop input records.text records.doc records.index
+          (alloc.vec.Vec.new inductive.Rec) e e.array.text e.array.doc
       match s1 with
       | Sum.inl t =>
-        let (input1, records1, recs, _, _, _) := t
-        ok (Sum.inr (core.result.Result.Ok recs, input1, records1))
-      | Sum.inr t => let (r1, i, v, v1, _) := t
-                     ok (Sum.inl (r1, i, v, v1))
+        let (input1, s2, d, _, recs, _, _, _, _) := t
+        ok (Sum.inr (core.result.Result.Ok recs, input1, s2, d))
+      | Sum.inr t =>
+        let (r1, i, s2, d, _, v) := t
+        ok (Sum.inl (r1, i, s2, d, v))
     | core.ops.control_flow.ControlFlow.Break residual =>
       do
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           (alloc.vec.Vec inductive.Rec) (core.convert.FromSame error_ast.Error)
           residual
-      ok (Sum.inl (r1, input, records, alloc.vec.Vec.new inductive.Rec))
+      ok (Sum.inl (r1, input, records.text, records.doc, alloc.vec.Vec.new
+        inductive.Rec))
   match s with
-  | Sum.inl t => let (r1, input1, _, _) := t
+  | Sum.inl t => let (r1, input1, _, _, _) := t
                  ok (r1, input1)
-  | Sum.inr t => ok (let (r1, i, _) := t
+  | Sum.inr t => ok (let (r1, i, _, _) := t
                      (r1, i))
 
 /-- [leap_kernel::inductive::read_ctors]: loop 0:
-    Source: 'src/inductive.rs', lines 286:4-309:1 -/
+    Source: 'src/inductive.rs', lines 287:4-310:1 -/
 @[rust_loop]
 def inductive.read_ctors_loop
-  (iter : core.slice.iter.Iter serde_json.value.Value) (input : parse.Input)
-  (records : serde_json.value.Value) (ctors : alloc.vec.Vec inductive.Ctor)
-  (val : alloc.vec.Vec serde_json.value.Value) :
-  Result (_root_.Sum ((alloc.vec.Vec inductive.Ctor) × parse.Input ×
-    serde_json.value.Value) ((core.result.Result (alloc.vec.Vec inductive.Ctor)
-    error_ast.Error) × parse.Input × serde_json.value.Value × (alloc.vec.Vec
-    inductive.Ctor) × (alloc.vec.Vec serde_json.value.Value) ×
-    serde_json.value.Value × (core.slice.iter.Iter serde_json.value.Value) ×
-    (Array Str 8#usize) × (Array Str 8#usize)))
+  (input : parse.Input) (s : Str) (d : json.Document) (i : Std.U32)
+  (ctors : alloc.vec.Vec inductive.Ctor) (iter : json.Elements) (s1 : Str)
+  (d1 : json.Document) :
+  Result (_root_.Sum ((alloc.vec.Vec inductive.Ctor) × parse.Input × Str ×
+    json.Document × Std.U32) ((core.result.Result (alloc.vec.Vec
+    inductive.Ctor) error_ast.Error) × parse.Input × Str × json.Document ×
+    Std.U32 × (alloc.vec.Vec inductive.Ctor) × Str × json.Document × Std.U32 ×
+    Str × json.Document × Std.U32 × Std.Usize × Std.Usize × Std.U32 × (Array
+    Str 8#usize) × Str × json.Document × (Array Str 8#usize)))
   := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let (o, iter1) ←
+    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next iter
   match o with
-  | none => ok (Sum.inl (ctors, input, records))
-  | some c =>
-    let s ←
+  | none => ok (Sum.inl (ctors, input, s, d, i))
+  | some v =>
+    let s2 ←
       lift (Array.to_slice
         (Array.make 8#usize [
           toStr "name", toStr "levelParams", toStr "type", toStr "induct",
           toStr "cidx", toStr "numParams", toStr "numFields", toStr "isUnsafe"
           ]))
-    let r ← parse.exactly c s
+    let r ← ingest.exactly v s2
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-    let s1 : _root_.Sum ((core.result.Result (alloc.vec.Vec inductive.Ctor)
-      error_ast.Error) × (core.slice.iter.Iter serde_json.value.Value))
-      (parse.Input × serde_json.value.Value × (alloc.vec.Vec inductive.Ctor) ×
-      (alloc.vec.Vec serde_json.value.Value) × (core.slice.iter.Iter
-      serde_json.value.Value)) ←
+    let s3 : _root_.Sum ((core.result.Result (alloc.vec.Vec inductive.Ctor)
+      error_ast.Error) × json.Elements) (parse.Input × Str × json.Document ×
+      Std.U32 × (alloc.vec.Vec inductive.Ctor) × json.Elements × Str ×
+      json.Document) ←
       match cf with
       | core.ops.control_flow.ControlFlow.Continue _ =>
         do
-        let r1 ← parse.Input.base_decl input c env.Kind.Axiom
+        let r1 ← parse.Input.base_decl input v env.Kind.Axiom
         let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-        let s2 : _root_.Sum ((core.result.Result (alloc.vec.Vec inductive.Ctor)
-          error_ast.Error) × (core.slice.iter.Iter serde_json.value.Value))
-          (parse.Input × serde_json.value.Value × (alloc.vec.Vec
-          inductive.Ctor) × (alloc.vec.Vec serde_json.value.Value) ×
-          (core.slice.iter.Iter serde_json.value.Value)) ←
+        let s4 : _root_.Sum ((core.result.Result (alloc.vec.Vec inductive.Ctor)
+          error_ast.Error) × json.Elements) (parse.Input × Str × json.Document
+          × Std.U32 × (alloc.vec.Vec inductive.Ctor) × json.Elements × Str ×
+          json.Document) ←
           match cf1 with
-          | core.ops.control_flow.ControlFlow.Continue val1 =>
+          | core.ops.control_flow.ControlFlow.Continue val =>
             do
-            let r2 ← parse.field c (toStr "induct")
+            let r2 ← json.Value.field v (toStr "induct")
             let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            let s3 : _root_.Sum ((core.result.Result (alloc.vec.Vec
-              inductive.Ctor) error_ast.Error) × (core.slice.iter.Iter
-              serde_json.value.Value)) (parse.Input × serde_json.value.Value ×
-              (alloc.vec.Vec inductive.Ctor) × (alloc.vec.Vec
-              serde_json.value.Value) × (core.slice.iter.Iter
-              serde_json.value.Value)) ←
+            let s5 : _root_.Sum ((core.result.Result (alloc.vec.Vec
+              inductive.Ctor) error_ast.Error) × json.Elements) (parse.Input ×
+              Str × json.Document × Std.U32 × (alloc.vec.Vec inductive.Ctor) ×
+              json.Elements × Str × json.Document) ←
               match cf2 with
-              | core.ops.control_flow.ControlFlow.Continue val2 =>
+              | core.ops.control_flow.ControlFlow.Continue v1 =>
                 do
-                let r3 ← parse.Input.name input val2
+                let r3 ← parse.Input.name input v1
                 let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                let s4 : _root_.Sum ((core.result.Result (alloc.vec.Vec
-                  inductive.Ctor) error_ast.Error) × (core.slice.iter.Iter
-                  serde_json.value.Value)) (parse.Input ×
-                  serde_json.value.Value × (alloc.vec.Vec inductive.Ctor) ×
-                  (alloc.vec.Vec serde_json.value.Value) ×
-                  (core.slice.iter.Iter serde_json.value.Value)) ←
+                let s6 : _root_.Sum ((core.result.Result (alloc.vec.Vec
+                  inductive.Ctor) error_ast.Error) × json.Elements)
+                  (parse.Input × Str × json.Document × Std.U32 × (alloc.vec.Vec
+                  inductive.Ctor) × json.Elements × Str × json.Document) ←
                   match cf3 with
-                  | core.ops.control_flow.ControlFlow.Continue val3 =>
+                  | core.ops.control_flow.ControlFlow.Continue val1 =>
                     do
-                    let r4 ← parse.uint c (toStr "cidx")
+                    let r4 ← parse.uint v (toStr "cidx")
                     let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-                    let s5 : _root_.Sum ((core.result.Result (alloc.vec.Vec
-                      inductive.Ctor) error_ast.Error) × (core.slice.iter.Iter
-                      serde_json.value.Value)) (parse.Input ×
-                      serde_json.value.Value × (alloc.vec.Vec inductive.Ctor) ×
-                      (alloc.vec.Vec serde_json.value.Value) ×
-                      (core.slice.iter.Iter serde_json.value.Value)) ←
+                    let s7 : _root_.Sum ((core.result.Result (alloc.vec.Vec
+                      inductive.Ctor) error_ast.Error) × json.Elements)
+                      (parse.Input × Str × json.Document × Std.U32 ×
+                      (alloc.vec.Vec inductive.Ctor) × json.Elements × Str ×
+                      json.Document) ←
                       match cf4 with
-                      | core.ops.control_flow.ControlFlow.Continue val4 =>
+                      | core.ops.control_flow.ControlFlow.Continue val2 =>
                         do
-                        let r5 ← parse.uint c (toStr "numParams")
+                        let r5 ← parse.uint v (toStr "numParams")
                         let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
-                        let s6 : _root_.Sum ((core.result.Result (alloc.vec.Vec
-                          inductive.Ctor) error_ast.Error) ×
-                          (core.slice.iter.Iter serde_json.value.Value))
-                          (parse.Input × serde_json.value.Value ×
-                          (alloc.vec.Vec inductive.Ctor) × (alloc.vec.Vec
-                          serde_json.value.Value) × (core.slice.iter.Iter
-                          serde_json.value.Value)) ←
+                        let s8 : _root_.Sum ((core.result.Result (alloc.vec.Vec
+                          inductive.Ctor) error_ast.Error) × json.Elements)
+                          (parse.Input × Str × json.Document × Std.U32 ×
+                          (alloc.vec.Vec inductive.Ctor) × json.Elements × Str
+                          × json.Document) ←
                           match cf5 with
-                          | core.ops.control_flow.ControlFlow.Continue val5 =>
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
                             do
-                            let r6 ← parse.uint c (toStr "numFields")
+                            let r6 ← parse.uint v (toStr "numFields")
                             let cf6 ←
                               core.result.Result.Insts.CoreOpsTry.branch r6
                             match cf6 with
-                            | core.ops.control_flow.ControlFlow.Continue val6
+                            | core.ops.control_flow.ControlFlow.Continue val4
                               =>
                               let ctors1 ←
                                 alloc.vec.Vec.push ctors
                                   ({
-                                     d := val1,
-                                     induct := val3,
-                                     index := val4,
-                                     params := val5,
-                                     fields := val6
+                                     d := val,
+                                     induct := val1,
+                                     index := val2,
+                                     params := val3,
+                                     fields := val4
                                    } : inductive.Ctor)
-                              ok (Sum.inr (input, records, ctors1, val, iter1))
+                              ok (Sum.inr (input, s, d, i, ctors1, iter1, s1,
+                                d1))
                             | core.ops.control_flow.ControlFlow.Break residual
                               =>
                               let r7 ←
@@ -63195,9 +62720,9 @@ def inductive.read_ctors_loop
                                 (core.convert.FromSame error_ast.Error)
                                 residual
                             ok (Sum.inl (r6, iter1))
-                        match s6 with
-                        | Sum.inl _ => ok s6
-                        | Sum.inr _ => ok s6
+                        match s8 with
+                        | Sum.inl _ => ok s8
+                        | Sum.inr _ => ok s8
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         do
                         let r5 ←
@@ -63205,9 +62730,9 @@ def inductive.read_ctors_loop
                             (alloc.vec.Vec inductive.Ctor)
                             (core.convert.FromSame error_ast.Error) residual
                         ok (Sum.inl (r5, iter1))
-                    match s5 with
-                    | Sum.inl _ => ok s5
-                    | Sum.inr _ => ok s5
+                    match s7 with
+                    | Sum.inl _ => ok s7
+                    | Sum.inr _ => ok s7
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     do
                     let r4 ←
@@ -63215,9 +62740,9 @@ def inductive.read_ctors_loop
                         (alloc.vec.Vec inductive.Ctor) (core.convert.FromSame
                         error_ast.Error) residual
                     ok (Sum.inl (r4, iter1))
-                match s4 with
-                | Sum.inl _ => ok s4
-                | Sum.inr _ => ok s4
+                match s6 with
+                | Sum.inl _ => ok s6
+                | Sum.inr _ => ok s6
               | core.ops.control_flow.ControlFlow.Break residual =>
                 do
                 let r3 ←
@@ -63225,9 +62750,9 @@ def inductive.read_ctors_loop
                     (alloc.vec.Vec inductive.Ctor) (core.convert.FromSame
                     error_ast.Error) residual
                 ok (Sum.inl (r3, iter1))
-            match s3 with
-            | Sum.inl _ => ok s3
-            | Sum.inr _ => ok s3
+            match s5 with
+            | Sum.inl _ => ok s5
+            | Sum.inr _ => ok s5
           | core.ops.control_flow.ControlFlow.Break residual =>
             do
             let r2 ←
@@ -63235,9 +62760,9 @@ def inductive.read_ctors_loop
                 (alloc.vec.Vec inductive.Ctor) (core.convert.FromSame
                 error_ast.Error) residual
             ok (Sum.inl (r2, iter1))
-        match s2 with
-        | Sum.inl _ => ok s2
-        | Sum.inr _ => ok s2
+        match s4 with
+        | Sum.inl _ => ok s4
+        | Sum.inr _ => ok s4
       | core.ops.control_flow.ControlFlow.Break residual =>
         do
         let r1 ←
@@ -63245,53 +62770,52 @@ def inductive.read_ctors_loop
             (alloc.vec.Vec inductive.Ctor) (core.convert.FromSame
             error_ast.Error) residual
         ok (Sum.inl (r1, iter1))
-    match s1 with
+    match s3 with
     | Sum.inl p =>
-      let (r1, i) := p
-      ok (Sum.inr (r1, input, records, ctors, val, c, i,
+      let (r1, e) := p
+      ok (Sum.inr (r1, input, s, d, i, ctors, v.text, v.doc, v.index,
+        e.array.text, e.array.doc, e.array.index, e.next, e.end, v.index,
         Array.make 8#usize [
           toStr "name", toStr "levelParams", toStr "type", toStr "induct",
           toStr "cidx", toStr "numParams", toStr "numFields", toStr "isUnsafe"
-          ],
+          ], s1, d1,
         Array.make 8#usize [
           toStr "name", toStr "levelParams", toStr "type", toStr "induct",
           toStr "cidx", toStr "numParams", toStr "numFields", toStr "isUnsafe"
           ]))
     | Sum.inr t =>
-      let (i, v, v1, v2, i1) := t
-      inductive.read_ctors_loop i1 i v v1 v2
+      let (i1, s4, d2, i2, v1, e, s5, d3) := t
+      inductive.read_ctors_loop i1 s4 d2 i2 v1 e s5 d3
 partial_fixpoint
 
 /-- [leap_kernel::inductive::read_ctors]:
-    Source: 'src/inductive.rs', lines 284:0-309:1 -/
+    Source: 'src/inductive.rs', lines 285:0-310:1 -/
 def inductive.read_ctors
-  (input : parse.Input) (records : serde_json.value.Value) :
+  (input : parse.Input) (records : json.Value) :
   Result ((core.result.Result (alloc.vec.Vec inductive.Ctor) error_ast.Error) ×
     parse.Input)
   := do
-  let r ← parse.array records
+  let r ← json.Value.elements records
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   let r1 ←
     match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
+    | core.ops.control_flow.ControlFlow.Continue e =>
       do
-      let iter ←
-        SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-          alloc.alloc.Global val
-      let s : _root_.Sum ((alloc.vec.Vec inductive.Ctor) × parse.Input ×
-        serde_json.value.Value) ((core.result.Result (alloc.vec.Vec
-        inductive.Ctor) error_ast.Error) × parse.Input × serde_json.value.Value
-        × (alloc.vec.Vec inductive.Ctor) × (alloc.vec.Vec
-        serde_json.value.Value) × serde_json.value.Value ×
-        (core.slice.iter.Iter serde_json.value.Value) × (Array Str 8#usize) ×
-        (Array Str 8#usize)) ←
-        inductive.read_ctors_loop iter input records (alloc.vec.Vec.new
-          inductive.Ctor) val
+      let s : _root_.Sum ((alloc.vec.Vec inductive.Ctor) × parse.Input × Str ×
+        json.Document × Std.U32) ((core.result.Result (alloc.vec.Vec
+        inductive.Ctor) error_ast.Error) × parse.Input × Str × json.Document ×
+        Std.U32 × (alloc.vec.Vec inductive.Ctor) × Str × json.Document ×
+        Std.U32 × Str × json.Document × Std.U32 × Std.Usize × Std.Usize ×
+        Std.U32 × (Array Str 8#usize) × Str × json.Document × (Array Str
+        8#usize)) ←
+        inductive.read_ctors_loop input records.text records.doc records.index
+          (alloc.vec.Vec.new inductive.Ctor) e e.array.text e.array.doc
       match s with
-      | Sum.inl t => let (v, _, _) := t
+      | Sum.inl t => let (v, _, _, _, _) := t
                      ok (core.result.Result.Ok v)
-      | Sum.inr t => let (r2, _, _, _, _, _, _, _, _) := t
-                     ok r2
+      | Sum.inr t =>
+        let (r2, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) := t
+        ok r2
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         (alloc.vec.Vec inductive.Ctor) (core.convert.FromSame error_ast.Error)
@@ -63299,186 +62823,168 @@ def inductive.read_ctors
   ok (r1, input)
 
 /-- [leap_kernel::inductive::read_inds]: loop 0:
-    Source: 'src/inductive.rs', lines 253:4-283:1 -/
+    Source: 'src/inductive.rs', lines 254:4-284:1 -/
 @[rust_loop]
 def inductive.read_inds_loop
-  (iter : core.slice.iter.Iter serde_json.value.Value) (input : parse.Input)
-  (types : serde_json.value.Value) (inds : alloc.vec.Vec inductive.Ind)
-  (val : alloc.vec.Vec serde_json.value.Value) :
-  Result (_root_.Sum ((alloc.vec.Vec inductive.Ind) × parse.Input ×
-    serde_json.value.Value) ((core.result.Result (alloc.vec.Vec inductive.Ind)
-    error_ast.Error) × parse.Input × serde_json.value.Value × (alloc.vec.Vec
-    inductive.Ind) × (alloc.vec.Vec serde_json.value.Value) ×
-    serde_json.value.Value × (core.slice.iter.Iter serde_json.value.Value) ×
-    (Array Str 11#usize) × (Array Str 11#usize)))
+  (input : parse.Input) (s : Str) (d : json.Document) (i : Std.U32)
+  (inds : alloc.vec.Vec inductive.Ind) (iter : json.Elements) (s1 : Str)
+  (d1 : json.Document) :
+  Result (_root_.Sum ((alloc.vec.Vec inductive.Ind) × parse.Input × Str ×
+    json.Document × Std.U32) ((core.result.Result (alloc.vec.Vec inductive.Ind)
+    error_ast.Error) × parse.Input × Str × json.Document × Std.U32 ×
+    (alloc.vec.Vec inductive.Ind) × Str × json.Document × Std.U32 × Str ×
+    json.Document × Std.U32 × Std.Usize × Std.Usize × Std.U32 × (Array Str
+    11#usize) × Str × json.Document × (Array Str 11#usize)))
   := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let (o, iter1) ←
+    json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next iter
   match o with
-  | none => ok (Sum.inl (inds, input, types))
-  | some i =>
-    let s ←
+  | none => ok (Sum.inl (inds, input, s, d, i))
+  | some v =>
+    let s2 ←
       lift (Array.to_slice
         (Array.make 11#usize [
           toStr "name", toStr "levelParams", toStr "type", toStr "numParams",
           toStr "numIndices", toStr "all", toStr "ctors", toStr "numNested",
           toStr "isRec", toStr "isUnsafe", toStr "isReflexive"
           ]))
-    let r ← parse.exactly i s
+    let r ← ingest.exactly v s2
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-    let s1 : _root_.Sum ((core.result.Result (alloc.vec.Vec inductive.Ind)
-      error_ast.Error) × (core.slice.iter.Iter serde_json.value.Value))
-      (parse.Input × serde_json.value.Value × (alloc.vec.Vec inductive.Ind) ×
-      (alloc.vec.Vec serde_json.value.Value) × (core.slice.iter.Iter
-      serde_json.value.Value)) ←
+    let s3 : _root_.Sum ((core.result.Result (alloc.vec.Vec inductive.Ind)
+      error_ast.Error) × json.Elements) (parse.Input × Str × json.Document ×
+      Std.U32 × (alloc.vec.Vec inductive.Ind) × json.Elements × Str ×
+      json.Document) ←
       match cf with
       | core.ops.control_flow.ControlFlow.Continue _ =>
         do
-        let r1 ← parse.Input.base_decl input i env.Kind.Axiom
+        let r1 ← parse.Input.base_decl input v env.Kind.Axiom
         let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-        let s2 : _root_.Sum ((core.result.Result (alloc.vec.Vec inductive.Ind)
-          error_ast.Error) × (core.slice.iter.Iter serde_json.value.Value))
-          (parse.Input × serde_json.value.Value × (alloc.vec.Vec inductive.Ind)
-          × (alloc.vec.Vec serde_json.value.Value) × (core.slice.iter.Iter
-          serde_json.value.Value)) ←
+        let s4 : _root_.Sum ((core.result.Result (alloc.vec.Vec inductive.Ind)
+          error_ast.Error) × json.Elements) (parse.Input × Str × json.Document
+          × Std.U32 × (alloc.vec.Vec inductive.Ind) × json.Elements × Str ×
+          json.Document) ←
           match cf1 with
-          | core.ops.control_flow.ControlFlow.Continue val1 =>
+          | core.ops.control_flow.ControlFlow.Continue val =>
             do
-            let r2 ← parse.uint i (toStr "numParams")
+            let r2 ← parse.uint v (toStr "numParams")
             let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            let s3 : _root_.Sum ((core.result.Result (alloc.vec.Vec
-              inductive.Ind) error_ast.Error) × (core.slice.iter.Iter
-              serde_json.value.Value)) (parse.Input × serde_json.value.Value ×
-              (alloc.vec.Vec inductive.Ind) × (alloc.vec.Vec
-              serde_json.value.Value) × (core.slice.iter.Iter
-              serde_json.value.Value)) ←
+            let s5 : _root_.Sum ((core.result.Result (alloc.vec.Vec
+              inductive.Ind) error_ast.Error) × json.Elements) (parse.Input ×
+              Str × json.Document × Std.U32 × (alloc.vec.Vec inductive.Ind) ×
+              json.Elements × Str × json.Document) ←
               match cf2 with
-              | core.ops.control_flow.ControlFlow.Continue val2 =>
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
                 do
-                let r3 ← parse.uint i (toStr "numIndices")
+                let r3 ← parse.uint v (toStr "numIndices")
                 let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                let s4 : _root_.Sum ((core.result.Result (alloc.vec.Vec
-                  inductive.Ind) error_ast.Error) × (core.slice.iter.Iter
-                  serde_json.value.Value)) (parse.Input ×
-                  serde_json.value.Value × (alloc.vec.Vec inductive.Ind) ×
-                  (alloc.vec.Vec serde_json.value.Value) ×
-                  (core.slice.iter.Iter serde_json.value.Value)) ←
+                let s6 : _root_.Sum ((core.result.Result (alloc.vec.Vec
+                  inductive.Ind) error_ast.Error) × json.Elements) (parse.Input
+                  × Str × json.Document × Std.U32 × (alloc.vec.Vec
+                  inductive.Ind) × json.Elements × Str × json.Document) ←
                   match cf3 with
-                  | core.ops.control_flow.ControlFlow.Continue val3 =>
+                  | core.ops.control_flow.ControlFlow.Continue val2 =>
                     do
-                    let r4 ← parse.field i (toStr "ctors")
+                    let r4 ← json.Value.field v (toStr "ctors")
                     let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-                    let s5 : _root_.Sum ((core.result.Result (alloc.vec.Vec
-                      inductive.Ind) error_ast.Error) × (core.slice.iter.Iter
-                      serde_json.value.Value)) (parse.Input ×
-                      serde_json.value.Value × (alloc.vec.Vec inductive.Ind) ×
-                      (alloc.vec.Vec serde_json.value.Value) ×
-                      (core.slice.iter.Iter serde_json.value.Value)) ←
+                    let s7 : _root_.Sum ((core.result.Result (alloc.vec.Vec
+                      inductive.Ind) error_ast.Error) × json.Elements)
+                      (parse.Input × Str × json.Document × Std.U32 ×
+                      (alloc.vec.Vec inductive.Ind) × json.Elements × Str ×
+                      json.Document) ←
                       match cf4 with
-                      | core.ops.control_flow.ControlFlow.Continue val4 =>
+                      | core.ops.control_flow.ControlFlow.Continue v1 =>
                         do
-                        let r5 ← parse.Input.impl.names input val4
+                        let r5 ← parse.Input.impl.names input v1
                         let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
-                        let s6 : _root_.Sum ((core.result.Result (alloc.vec.Vec
-                          inductive.Ind) error_ast.Error) ×
-                          (core.slice.iter.Iter serde_json.value.Value))
-                          (parse.Input × serde_json.value.Value ×
-                          (alloc.vec.Vec inductive.Ind) × (alloc.vec.Vec
-                          serde_json.value.Value) × (core.slice.iter.Iter
-                          serde_json.value.Value)) ←
+                        let s8 : _root_.Sum ((core.result.Result (alloc.vec.Vec
+                          inductive.Ind) error_ast.Error) × json.Elements)
+                          (parse.Input × Str × json.Document × Std.U32 ×
+                          (alloc.vec.Vec inductive.Ind) × json.Elements × Str ×
+                          json.Document) ←
                           match cf5 with
-                          | core.ops.control_flow.ControlFlow.Continue val5 =>
+                          | core.ops.control_flow.ControlFlow.Continue val3 =>
                             do
-                            let r6 ← parse.uint i (toStr "numNested")
+                            let r6 ← parse.uint v (toStr "numNested")
                             let cf6 ←
                               core.result.Result.Insts.CoreOpsTry.branch r6
-                            let s7 : _root_.Sum ((core.result.Result
+                            let s9 : _root_.Sum ((core.result.Result
                               (alloc.vec.Vec inductive.Ind) error_ast.Error) ×
-                              (core.slice.iter.Iter serde_json.value.Value))
-                              (parse.Input × serde_json.value.Value ×
-                              (alloc.vec.Vec inductive.Ind) × (alloc.vec.Vec
-                              serde_json.value.Value) × (core.slice.iter.Iter
-                              serde_json.value.Value)) ←
+                              json.Elements) (parse.Input × Str × json.Document
+                              × Std.U32 × (alloc.vec.Vec inductive.Ind) ×
+                              json.Elements × Str × json.Document) ←
                               match cf6 with
-                              | core.ops.control_flow.ControlFlow.Continue val6
+                              | core.ops.control_flow.ControlFlow.Continue val4
                                 =>
                                 do
-                                let r7 ← parse.flag i (toStr "isRec")
+                                let r7 ← parse.flag v (toStr "isRec")
                                 let cf7 ←
                                   core.result.Result.Insts.CoreOpsTry.branch r7
-                                let s8 : _root_.Sum ((core.result.Result
+                                let s10 : _root_.Sum ((core.result.Result
                                   (alloc.vec.Vec inductive.Ind)
-                                  error_ast.Error) × (core.slice.iter.Iter
-                                  serde_json.value.Value)) (parse.Input ×
-                                  serde_json.value.Value × (alloc.vec.Vec
-                                  inductive.Ind) × (alloc.vec.Vec
-                                  serde_json.value.Value) ×
-                                  (core.slice.iter.Iter
-                                  serde_json.value.Value)) ←
+                                  error_ast.Error) × json.Elements)
+                                  (parse.Input × Str × json.Document × Std.U32
+                                  × (alloc.vec.Vec inductive.Ind) ×
+                                  json.Elements × Str × json.Document) ←
                                   match cf7 with
                                   | core.ops.control_flow.ControlFlow.Continue
-                                    val7 =>
+                                    val5 =>
                                     do
-                                    let r8 ← parse.flag i (toStr "isReflexive")
+                                    let r8 ← parse.flag v (toStr "isReflexive")
                                     let cf8 ←
                                       core.result.Result.Insts.CoreOpsTry.branch
                                         r8
-                                    let s9 : _root_.Sum ((core.result.Result
+                                    let s11 : _root_.Sum ((core.result.Result
                                       (alloc.vec.Vec inductive.Ind)
-                                      error_ast.Error) × (core.slice.iter.Iter
-                                      serde_json.value.Value)) (parse.Input ×
-                                      serde_json.value.Value × (alloc.vec.Vec
-                                      inductive.Ind) × (alloc.vec.Vec
-                                      serde_json.value.Value) ×
-                                      (core.slice.iter.Iter
-                                      serde_json.value.Value)) ←
+                                      error_ast.Error) × json.Elements)
+                                      (parse.Input × Str × json.Document ×
+                                      Std.U32 × (alloc.vec.Vec inductive.Ind) ×
+                                      json.Elements × Str × json.Document) ←
                                       match cf8 with
                                       |
                                         core.ops.control_flow.ControlFlow.Continue
-                                        val8 =>
+                                        val6 =>
                                         do
-                                        let r9 ← parse.field i (toStr "all")
+                                        let r9 ←
+                                          json.Value.field v (toStr "all")
                                         let cf9 ←
                                           core.result.Result.Insts.CoreOpsTry.branch
                                             r9
-                                        let s10 : _root_.Sum
+                                        let s12 : _root_.Sum
                                           ((core.result.Result (alloc.vec.Vec
                                           inductive.Ind) error_ast.Error) ×
-                                          (core.slice.iter.Iter
-                                          serde_json.value.Value)) (parse.Input
-                                          × serde_json.value.Value ×
+                                          json.Elements) (parse.Input × Str ×
+                                          json.Document × Std.U32 ×
                                           (alloc.vec.Vec inductive.Ind) ×
-                                          (alloc.vec.Vec
-                                          serde_json.value.Value) ×
-                                          (core.slice.iter.Iter
-                                          serde_json.value.Value)) ←
+                                          json.Elements × Str × json.Document)
+                                          ←
                                           match cf9 with
                                           |
                                             core.ops.control_flow.ControlFlow.Continue
-                                            val9 =>
+                                            v2 =>
                                             do
                                             let r10 ←
-                                              parse.Input.impl.names input val9
+                                              parse.Input.impl.names input v2
                                             let cf10 ←
                                               core.result.Result.Insts.CoreOpsTry.branch
                                                 r10
                                             match cf10 with
                                             |
                                               core.ops.control_flow.ControlFlow.Continue
-                                              val10 =>
+                                              val7 =>
                                               let inds1 ←
                                                 alloc.vec.Vec.push inds
                                                   ({
-                                                     d := val1,
-                                                     params := val2,
-                                                     indices := val3,
-                                                     ctors := val5,
-                                                     nested := val6,
-                                                     recursive := val7,
-                                                     reflexive := val8,
-                                                     all := val10
+                                                     d := val,
+                                                     params := val1,
+                                                     indices := val2,
+                                                     ctors := val3,
+                                                     nested := val4,
+                                                     recursive := val5,
+                                                     reflexive := val6,
+                                                     all := val7
                                                    } : inductive.Ind)
-                                              ok (Sum.inr (input, types, inds1,
-                                                val, iter1))
+                                              ok (Sum.inr (input, s, d, i,
+                                                inds1, iter1, s1, d1))
                                             |
                                               core.ops.control_flow.ControlFlow.Break
                                               residual =>
@@ -63498,9 +63004,9 @@ def inductive.read_inds_loop
                                                 (core.convert.FromSame
                                                 error_ast.Error) residual
                                             ok (Sum.inl (r10, iter1))
-                                        match s10 with
-                                        | Sum.inl _ => ok s10
-                                        | Sum.inr _ => ok s10
+                                        match s12 with
+                                        | Sum.inl _ => ok s12
+                                        | Sum.inr _ => ok s12
                                       | core.ops.control_flow.ControlFlow.Break
                                         residual =>
                                         do
@@ -63510,9 +63016,9 @@ def inductive.read_inds_loop
                                             (core.convert.FromSame
                                             error_ast.Error) residual
                                         ok (Sum.inl (r9, iter1))
-                                    match s9 with
-                                    | Sum.inl _ => ok s9
-                                    | Sum.inr _ => ok s9
+                                    match s11 with
+                                    | Sum.inl _ => ok s11
+                                    | Sum.inr _ => ok s11
                                   | core.ops.control_flow.ControlFlow.Break
                                     residual =>
                                     do
@@ -63522,9 +63028,9 @@ def inductive.read_inds_loop
                                         (core.convert.FromSame error_ast.Error)
                                         residual
                                     ok (Sum.inl (r8, iter1))
-                                match s8 with
-                                | Sum.inl _ => ok s8
-                                | Sum.inr _ => ok s8
+                                match s10 with
+                                | Sum.inl _ => ok s10
+                                | Sum.inr _ => ok s10
                               | core.ops.control_flow.ControlFlow.Break
                                 residual =>
                                 do
@@ -63534,9 +63040,9 @@ def inductive.read_inds_loop
                                     (core.convert.FromSame error_ast.Error)
                                     residual
                                 ok (Sum.inl (r7, iter1))
-                            match s7 with
-                            | Sum.inl _ => ok s7
-                            | Sum.inr _ => ok s7
+                            match s9 with
+                            | Sum.inl _ => ok s9
+                            | Sum.inr _ => ok s9
                           | core.ops.control_flow.ControlFlow.Break residual =>
                             do
                             let r6 ←
@@ -63545,9 +63051,9 @@ def inductive.read_inds_loop
                                 (core.convert.FromSame error_ast.Error)
                                 residual
                             ok (Sum.inl (r6, iter1))
-                        match s6 with
-                        | Sum.inl _ => ok s6
-                        | Sum.inr _ => ok s6
+                        match s8 with
+                        | Sum.inl _ => ok s8
+                        | Sum.inr _ => ok s8
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         do
                         let r5 ←
@@ -63555,9 +63061,9 @@ def inductive.read_inds_loop
                             (alloc.vec.Vec inductive.Ind)
                             (core.convert.FromSame error_ast.Error) residual
                         ok (Sum.inl (r5, iter1))
-                    match s5 with
-                    | Sum.inl _ => ok s5
-                    | Sum.inr _ => ok s5
+                    match s7 with
+                    | Sum.inl _ => ok s7
+                    | Sum.inr _ => ok s7
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     do
                     let r4 ←
@@ -63565,9 +63071,9 @@ def inductive.read_inds_loop
                         (alloc.vec.Vec inductive.Ind) (core.convert.FromSame
                         error_ast.Error) residual
                     ok (Sum.inl (r4, iter1))
-                match s4 with
-                | Sum.inl _ => ok s4
-                | Sum.inr _ => ok s4
+                match s6 with
+                | Sum.inl _ => ok s6
+                | Sum.inr _ => ok s6
               | core.ops.control_flow.ControlFlow.Break residual =>
                 do
                 let r3 ←
@@ -63575,9 +63081,9 @@ def inductive.read_inds_loop
                     (alloc.vec.Vec inductive.Ind) (core.convert.FromSame
                     error_ast.Error) residual
                 ok (Sum.inl (r3, iter1))
-            match s3 with
-            | Sum.inl _ => ok s3
-            | Sum.inr _ => ok s3
+            match s5 with
+            | Sum.inl _ => ok s5
+            | Sum.inr _ => ok s5
           | core.ops.control_flow.ControlFlow.Break residual =>
             do
             let r2 ←
@@ -63585,9 +63091,9 @@ def inductive.read_inds_loop
                 (alloc.vec.Vec inductive.Ind) (core.convert.FromSame
                 error_ast.Error) residual
             ok (Sum.inl (r2, iter1))
-        match s2 with
-        | Sum.inl _ => ok s2
-        | Sum.inr _ => ok s2
+        match s4 with
+        | Sum.inl _ => ok s4
+        | Sum.inr _ => ok s4
       | core.ops.control_flow.ControlFlow.Break residual =>
         do
         let r1 ←
@@ -63595,55 +63101,53 @@ def inductive.read_inds_loop
             (alloc.vec.Vec inductive.Ind) (core.convert.FromSame
             error_ast.Error) residual
         ok (Sum.inl (r1, iter1))
-    match s1 with
+    match s3 with
     | Sum.inl p =>
-      let (r1, i1) := p
-      ok (Sum.inr (r1, input, types, inds, val, i, i1,
+      let (r1, e) := p
+      ok (Sum.inr (r1, input, s, d, i, inds, v.text, v.doc, v.index,
+        e.array.text, e.array.doc, e.array.index, e.next, e.end, v.index,
         Array.make 11#usize [
           toStr "name", toStr "levelParams", toStr "type", toStr "numParams",
           toStr "numIndices", toStr "all", toStr "ctors", toStr "numNested",
           toStr "isRec", toStr "isUnsafe", toStr "isReflexive"
-          ],
+          ], s1, d1,
         Array.make 11#usize [
           toStr "name", toStr "levelParams", toStr "type", toStr "numParams",
           toStr "numIndices", toStr "all", toStr "ctors", toStr "numNested",
           toStr "isRec", toStr "isUnsafe", toStr "isReflexive"
           ]))
     | Sum.inr t =>
-      let (i1, v, v1, v2, i2) := t
-      inductive.read_inds_loop i2 i1 v v1 v2
+      let (i1, s4, d2, i2, v1, e, s5, d3) := t
+      inductive.read_inds_loop i1 s4 d2 i2 v1 e s5 d3
 partial_fixpoint
 
 /-- [leap_kernel::inductive::read_inds]:
-    Source: 'src/inductive.rs', lines 251:0-283:1 -/
+    Source: 'src/inductive.rs', lines 252:0-284:1 -/
 def inductive.read_inds
-  (input : parse.Input) (types : serde_json.value.Value) :
+  (input : parse.Input) (types : json.Value) :
   Result ((core.result.Result (alloc.vec.Vec inductive.Ind) error_ast.Error) ×
     parse.Input)
   := do
-  let r ← parse.array types
+  let r ← json.Value.elements types
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   let r1 ←
     match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
+    | core.ops.control_flow.ControlFlow.Continue e =>
       do
-      let iter ←
-        SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-          alloc.alloc.Global val
-      let s : _root_.Sum ((alloc.vec.Vec inductive.Ind) × parse.Input ×
-        serde_json.value.Value) ((core.result.Result (alloc.vec.Vec
-        inductive.Ind) error_ast.Error) × parse.Input × serde_json.value.Value
-        × (alloc.vec.Vec inductive.Ind) × (alloc.vec.Vec
-        serde_json.value.Value) × serde_json.value.Value ×
-        (core.slice.iter.Iter serde_json.value.Value) × (Array Str 11#usize) ×
-        (Array Str 11#usize)) ←
-        inductive.read_inds_loop iter input types (alloc.vec.Vec.new
-          inductive.Ind) val
+      let s : _root_.Sum ((alloc.vec.Vec inductive.Ind) × parse.Input × Str ×
+        json.Document × Std.U32) ((core.result.Result (alloc.vec.Vec
+        inductive.Ind) error_ast.Error) × parse.Input × Str × json.Document ×
+        Std.U32 × (alloc.vec.Vec inductive.Ind) × Str × json.Document × Std.U32
+        × Str × json.Document × Std.U32 × Std.Usize × Std.Usize × Std.U32 ×
+        (Array Str 11#usize) × Str × json.Document × (Array Str 11#usize)) ←
+        inductive.read_inds_loop input types.text types.doc types.index
+          (alloc.vec.Vec.new inductive.Ind) e e.array.text e.array.doc
       match s with
-      | Sum.inl t => let (v, _, _) := t
+      | Sum.inl t => let (v, _, _, _, _) := t
                      ok (core.result.Result.Ok v)
-      | Sum.inr t => let (r2, _, _, _, _, _, _, _, _) := t
-                     ok r2
+      | Sum.inr t =>
+        let (r2, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) := t
+        ok r2
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         (alloc.vec.Vec inductive.Ind) (core.convert.FromSame error_ast.Error)
@@ -63651,7 +63155,7 @@ def inductive.read_inds
   ok (r1, input)
 
 /-- [leap_kernel::inductive::add::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::add::{closure#2}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 244:13-244:69 -/
+    Source: 'src/inductive.rs', lines 245:13-245:69 -/
 def
   inductive.add.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.add.closure_2) (tupled_args : inductive.Ind) :
@@ -63665,7 +63169,7 @@ def
   ok (b2, c)
 
 /-- [leap_kernel::inductive::add::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::add::{closure#2}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 244:13-244:69 -/
+    Source: 'src/inductive.rs', lines 245:13-245:69 -/
 def
   inductive.add.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.add.closure_2) (i : inductive.Ind) : Result Bool := do
@@ -63675,7 +63179,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::add::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::add::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 244:13-244:69 -/
+    Source: 'src/inductive.rs', lines 245:13-245:69 -/
 @[reducible]
 def inductive.add.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool :
   core.ops.function.FnOnce inductive.add.closure_2 inductive.Ind Bool := {
@@ -63684,7 +63188,7 @@ def inductive.add.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool :
 }
 
 /-- Trait implementation: [leap_kernel::inductive::add::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::add::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 244:13-244:69 -/
+    Source: 'src/inductive.rs', lines 245:13-245:69 -/
 @[reducible]
 def inductive.add.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0IndBool :
   core.ops.function.FnMut inductive.add.closure_2 inductive.Ind Bool := {
@@ -63695,7 +63199,7 @@ def inductive.add.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0IndBool :
 }
 
 /-- [leap_kernel::inductive::add::{impl core::ops::function::FnMut<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::add::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 233:22-233:50 -/
+    Source: 'src/inductive.rs', lines 234:22-234:50 -/
 def
   inductive.add.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1CtorOptionUsize.call_mut
   (c : inductive.add.closure_1) (tupled_args : inductive.Ctor) :
@@ -63706,7 +63210,7 @@ def
   ok (o, c)
 
 /-- [leap_kernel::inductive::add::{impl core::ops::function::FnOnce<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::add::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 233:22-233:50 -/
+    Source: 'src/inductive.rs', lines 234:22-234:50 -/
 def
   inductive.add.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1CtorOptionUsize.call_once
   (c : inductive.add.closure_1) (c1 : inductive.Ctor) :
@@ -63718,7 +63222,7 @@ def
   ok o
 
 /-- Trait implementation: [leap_kernel::inductive::add::{impl core::ops::function::FnOnce<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::add::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 233:22-233:50 -/
+    Source: 'src/inductive.rs', lines 234:22-234:50 -/
 @[reducible]
 def
   inductive.add.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1CtorOptionUsize
@@ -63729,7 +63233,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::add::{impl core::ops::function::FnMut<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::add::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 233:22-233:50 -/
+    Source: 'src/inductive.rs', lines 234:22-234:50 -/
 @[reducible]
 def
   inductive.add.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1CtorOptionUsize
@@ -63742,7 +63246,7 @@ def
 }
 
 /-- [leap_kernel::inductive::add::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::add::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 222:32-222:44 -/
+    Source: 'src/inductive.rs', lines 223:32-223:44 -/
 def inductive.add.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.add.closure) (tupled_args : inductive.Ind) :
   Result (Std.U32 × inductive.add.closure)
@@ -63750,7 +63254,7 @@ def inductive.add.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::add::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::add::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 222:32-222:44 -/
+    Source: 'src/inductive.rs', lines 223:32-223:44 -/
 def
   inductive.add.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.add.closure) (i : inductive.Ind) : Result Std.U32 := do
@@ -63760,7 +63264,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::add::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::add::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 222:32-222:44 -/
+    Source: 'src/inductive.rs', lines 223:32-223:44 -/
 @[reducible]
 def inductive.add.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
   core.ops.function.FnOnce inductive.add.closure inductive.Ind Std.U32 := {
@@ -63769,7 +63273,7 @@ def inductive.add.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
 }
 
 /-- Trait implementation: [leap_kernel::inductive::add::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::add::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 222:32-222:44 -/
+    Source: 'src/inductive.rs', lines 223:32-223:44 -/
 @[reducible]
 def inductive.add.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32 :
   core.ops.function.FnMut inductive.add.closure inductive.Ind Std.U32 := {
@@ -63780,37 +63284,37 @@ def inductive.add.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32 :
 }
 
 /-- [leap_kernel::inductive::add]:
-    Source: 'src/inductive.rs', lines 212:0-250:1
+    Source: 'src/inductive.rs', lines 213:0-251:1
     Visibility: public -/
 def inductive.add
-  (input : parse.Input) (v : serde_json.value.Value) :
+  (input : parse.Input) (v : json.Value) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
   := do
   let s ← nbe.Store.Insts.CoreDefaultDefault.default
   let s1 ←
     lift (Array.to_slice
       (Array.make 3#usize [ toStr "types", toStr "ctors", toStr "recs" ]))
-  let r ← parse.exactly v s1
+  let r ← ingest.exactly v s1
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue _ =>
-    let r1 ← parse.field v (toStr "types")
+    let r1 ← json.Value.field v (toStr "types")
     let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
     let s2 : _root_.Sum ((core.result.Result Unit error_ast.Error) ×
       parse.Input) (_root_.Sum ((core.result.Result Unit error_ast.Error) ×
-      parse.Input × serde_json.value.Value) ((core.result.Result Unit
+      parse.Input × Str × json.Document) ((core.result.Result Unit
       error_ast.Error) × parse.Input)) ←
       match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue val =>
+      | core.ops.control_flow.ControlFlow.Continue v1 =>
         do
-        let (r2, input1) ← inductive.read_inds { input with checks := s } val
+        let (r2, input1) ← inductive.read_inds { input with checks := s } v1
         let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
         match cf2 with
-        | core.ops.control_flow.ControlFlow.Continue val1 =>
-          let b ← alloc.vec.Vec.is_empty alloc.alloc.Global val1
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let b ← alloc.vec.Vec.is_empty alloc.alloc.Global val
           let s3 : _root_.Sum ((core.result.Result Unit error_ast.Error) ×
             parse.Input) ((core.result.Result Unit error_ast.Error) ×
-            parse.Input × serde_json.value.Value) ←
+            parse.Input × Str × json.Document) ←
             if b
             then
               do
@@ -63821,7 +63325,7 @@ def inductive.add
               ok (Sum.inl (core.result.Result.Err e, input1))
             else
               do
-              let s4 := alloc.vec.Vec.deref val1
+              let s4 := alloc.vec.Vec.deref val
               let i ← core.slice.Slice.iter s4
               let m ←
                 core.iter.traits.iterator.Iterator.map.default
@@ -63836,31 +63340,30 @@ def inductive.add
                   (core.iter.traits.collect.FromIteratorVec Std.U32) m
               let i1 ←
                 alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  inductive.Ind) val1 0#usize
+                  inductive.Ind) val 0#usize
               let ps ← alloc.vec.CloneVec.clone core.clone.CloneU32 i1.d.params
               let s5 := alloc.vec.Vec.deref ps
               let (levels, t) ← term.Terms.param_levels input1.t s5
-              let r3 ← parse.field v (toStr "ctors")
+              let r3 ← json.Value.field v (toStr "ctors")
               let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
               let s6 : _root_.Sum ((core.result.Result Unit error_ast.Error) ×
                 parse.Input) (_root_.Sum ((core.result.Result Unit
-                error_ast.Error) × parse.Input × serde_json.value.Value)
+                error_ast.Error) × parse.Input × Str × json.Document)
                 ((core.result.Result Unit error_ast.Error) × parse.Input)) ←
                 match cf3 with
-                | core.ops.control_flow.ControlFlow.Continue val2 =>
+                | core.ops.control_flow.ControlFlow.Continue v2 =>
                   do
-                  let (r4, input2) ←
-                    inductive.read_ctors { input1 with t } val2
+                  let (r4, input2) ← inductive.read_ctors { input1 with t } v2
                   let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                   match cf4 with
-                  | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    let s7 := alloc.vec.Vec.deref val1
+                  | core.ops.control_flow.ControlFlow.Continue val1 =>
+                    let s7 := alloc.vec.Vec.deref val
                     let order ← inductive.ctor_order s7
                     let i2 := alloc.vec.Vec.len order
-                    let i3 := alloc.vec.Vec.len val3
+                    let i3 := alloc.vec.Vec.len val1
                     let s8 : _root_.Sum parse.Input (_root_.Sum
                       ((core.result.Result Unit error_ast.Error) × parse.Input
-                      × serde_json.value.Value) ((core.result.Result Unit
+                      × Str × json.Document) ((core.result.Result Unit
                       error_ast.Error) × parse.Input × (alloc.vec.Vec
                       inductive.Ctor))) ←
                       if i2 != i3
@@ -63868,42 +63371,40 @@ def inductive.add
                       else
                         do
                         let s9 := alloc.vec.Vec.deref order
-                        let s10 := alloc.vec.Vec.deref val3
+                        let s10 := alloc.vec.Vec.deref val1
                         let b1 ← inductive.all_ordered s9 s10
                         if b1
                         then
                           let (s11, deref_mut_back) ←
-                            lift (alloc.vec.Vec.deref_mut val3)
+                            lift (alloc.vec.Vec.deref_mut val1)
                           let s12 ←
                             alloc.slice.Slice.sort_by_key
                               inductive.add.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1CtorOptionUsize
                               (core.option.Option.Insts.CoreCmpOrd
                               core.cmp.OrdUsize) s11 order
-                          let r5 ← parse.field v (toStr "recs")
+                          let r5 ← json.Value.field v (toStr "recs")
                           let cf5 ←
                             core.result.Result.Insts.CoreOpsTry.branch r5
                           let s13 : _root_.Sum ((core.result.Result Unit
                             error_ast.Error) × parse.Input × (alloc.vec.Vec
                             inductive.Ctor)) (_root_.Sum ((core.result.Result
-                            Unit error_ast.Error) × parse.Input ×
-                            serde_json.value.Value) ((core.result.Result Unit
+                            Unit error_ast.Error) × parse.Input × Str ×
+                            json.Document) ((core.result.Result Unit
                             error_ast.Error) × parse.Input × (alloc.vec.Vec
                             inductive.Ctor))) ←
                             match cf5 with
-                            | core.ops.control_flow.ControlFlow.Continue val4
-                              =>
+                            | core.ops.control_flow.ControlFlow.Continue v3 =>
                               do
-                              let (r6, input3) ←
-                                inductive.read_recs input2 val4
+                              let (r6, input3) ← inductive.read_recs input2 v3
                               let cf6 ←
                                 core.result.Result.Insts.CoreOpsTry.branch r6
                               match cf6 with
-                              | core.ops.control_flow.ControlFlow.Continue val5
+                              | core.ops.control_flow.ControlFlow.Continue val2
                                 =>
-                                let s14 := alloc.vec.Vec.deref val1
-                                let val6 := deref_mut_back s12
-                                let s15 := alloc.vec.Vec.deref val6
-                                let s16 := alloc.vec.Vec.deref val5
+                                let s14 := alloc.vec.Vec.deref val
+                                let val3 := deref_mut_back s12
+                                let s15 := alloc.vec.Vec.deref val3
+                                let s16 := alloc.vec.Vec.deref val2
                                 let r7 ←
                                   inductive.reserve_names input3 s14 s15 s16
                                 let cf7 ←
@@ -63911,12 +63412,12 @@ def inductive.add
                                 let s17 : _root_.Sum ((core.result.Result Unit
                                   error_ast.Error) × parse.Input)
                                   ((core.result.Result Unit error_ast.Error) ×
-                                  parse.Input × serde_json.value.Value) ←
+                                  parse.Input × Str × json.Document) ←
                                   match cf7 with
                                   | core.ops.control_flow.ControlFlow.Continue
-                                    val7 =>
+                                    val4 =>
                                     do
-                                    let s18 := alloc.vec.Vec.deref val1
+                                    let s18 := alloc.vec.Vec.deref val
                                     let s19 := alloc.vec.Vec.deref ps
                                     let s20 := alloc.vec.Vec.deref names
                                     let r8 ←
@@ -63928,14 +63429,14 @@ def inductive.add
                                     let s21 : _root_.Sum ((core.result.Result
                                       Unit error_ast.Error) × parse.Input)
                                       ((core.result.Result Unit
-                                      error_ast.Error) × parse.Input ×
-                                      serde_json.value.Value) ←
+                                      error_ast.Error) × parse.Input × Str ×
+                                      json.Document) ←
                                       match cf8 with
                                       |
                                         core.ops.control_flow.ControlFlow.Continue
                                         _ =>
                                         do
-                                        let s22 := alloc.vec.Vec.deref val6
+                                        let s22 := alloc.vec.Vec.deref val3
                                         let s23 := alloc.vec.Vec.deref ps
                                         let s24 := alloc.vec.Vec.deref names
                                         let s25 := alloc.vec.Vec.deref levels
@@ -63949,8 +63450,8 @@ def inductive.add
                                         |
                                           core.ops.control_flow.ControlFlow.Continue
                                           _ =>
-                                          let s26 := alloc.vec.Vec.deref val1
-                                          let s27 := alloc.vec.Vec.deref val6
+                                          let s26 := alloc.vec.Vec.deref val
+                                          let s27 := alloc.vec.Vec.deref val3
                                           let r10 ←
                                             inductive.reject_block_nested_names
                                               input3 s26 s27
@@ -63970,7 +63471,7 @@ def inductive.add
                                               alloc.vec.Vec.deref recnames
                                             let s30 :=
                                               alloc.vec.Vec.deref names
-                                            let s31 := alloc.vec.Vec.deref val6
+                                            let s31 := alloc.vec.Vec.deref val3
                                             let r11 ←
                                               inductive.check_recursor_names
                                                 input4 s29 s30 s31
@@ -63982,16 +63483,16 @@ def inductive.add
                                               error_ast.Error) × parse.Input)
                                               ((core.result.Result Unit
                                               error_ast.Error) × parse.Input ×
-                                              serde_json.value.Value) ←
+                                              Str × json.Document) ←
                                               match cf11 with
                                               |
                                                 core.ops.control_flow.ControlFlow.Continue
                                                 _ =>
                                                 do
                                                 let s33 :=
-                                                  alloc.vec.Vec.deref val1
+                                                  alloc.vec.Vec.deref val
                                                 let s34 :=
-                                                  alloc.vec.Vec.deref val6
+                                                  alloc.vec.Vec.deref val3
                                                 let s35 :=
                                                   alloc.vec.Vec.deref recnames
                                                 let (r12, input5) ←
@@ -64003,12 +63504,12 @@ def inductive.add
                                                 match cf12 with
                                                 |
                                                   core.ops.control_flow.ControlFlow.Continue
-                                                  val8 =>
+                                                  val5 =>
                                                   let (generated, recursive,
                                                     reflexive) :=
-                                                    val8
+                                                    val5
                                                   let s36 :=
-                                                    alloc.vec.Vec.deref val1
+                                                    alloc.vec.Vec.deref val
                                                   let i4 ←
                                                     core.slice.Slice.iter s36
                                                   let (b2, _) ←
@@ -64021,8 +63522,8 @@ def inductive.add
                                                     parse.Input)
                                                     ((core.result.Result Unit
                                                     error_ast.Error) ×
-                                                    parse.Input ×
-                                                    serde_json.value.Value) ←
+                                                    parse.Input × Str ×
+                                                    json.Document) ←
                                                     if b2
                                                     then
                                                       do
@@ -64038,7 +63539,7 @@ def inductive.add
                                                       do
                                                       let s38 :=
                                                         alloc.vec.Vec.deref
-                                                          val5
+                                                          val2
                                                       let s39 :=
                                                         alloc.vec.Vec.deref
                                                           generated
@@ -64057,9 +63558,10 @@ def inductive.add
                                                         _ =>
                                                         let (r14, input7) ←
                                                           inductive.validate_all
-                                                            input6 val7
+                                                            input6 val4
                                                         ok (Sum.inr (r14,
-                                                          input7, v))
+                                                          input7, v.text,
+                                                          v.doc))
                                                       |
                                                         core.ops.control_flow.ControlFlow.Break
                                                         residual =>
@@ -64133,7 +63635,7 @@ def inductive.add
                                 match s17 with
                                 | Sum.inl p =>
                                   let (r8, input4) := p
-                                  ok (Sum.inr (Sum.inr (r8, input4, val6)))
+                                  ok (Sum.inr (Sum.inr (r8, input4, val3)))
                                 | Sum.inr t1 => ok (Sum.inr (Sum.inl t1))
                               | core.ops.control_flow.ControlFlow.Break
                                 residual =>
@@ -64141,8 +63643,8 @@ def inductive.add
                                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                     Unit (core.convert.FromSame
                                     error_ast.Error) residual
-                                let val5 := deref_mut_back s12
-                                ok (Sum.inl (r7, input3, val5))
+                                let val2 := deref_mut_back s12
+                                ok (Sum.inl (r7, input3, val2))
                             | core.ops.control_flow.ControlFlow.Break residual
                               =>
                               do
@@ -64150,13 +63652,13 @@ def inductive.add
                                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                   Unit (core.convert.FromSame error_ast.Error)
                                   residual
-                              let val4 := deref_mut_back s12
-                              ok (Sum.inl (r6, input2, val4))
+                              let val2 := deref_mut_back s12
+                              ok (Sum.inl (r6, input2, val2))
                           let s14 : _root_.Sum ((core.result.Result Unit
                             error_ast.Error) × parse.Input × (alloc.vec.Vec
                             inductive.Ctor)) ((core.result.Result Unit
-                            error_ast.Error) × parse.Input ×
-                            serde_json.value.Value) ←
+                            error_ast.Error) × parse.Input × Str ×
+                            json.Document) ←
                             match s13 with
                             | Sum.inl t1 => ok (Sum.inl t1)
                             | Sum.inr s15 =>
@@ -64170,8 +63672,7 @@ def inductive.add
                     let s9 : _root_.Sum ((core.result.Result Unit
                       error_ast.Error) × parse.Input × (alloc.vec.Vec
                       inductive.Ctor)) ((core.result.Result Unit
-                      error_ast.Error) × parse.Input × serde_json.value.Value)
-                      ←
+                      error_ast.Error) × parse.Input × Str × json.Document) ←
                       match s8 with
                       | Sum.inl input3 =>
                         do
@@ -64180,7 +63681,7 @@ def inductive.add
                             error_ast.Error.Insts.CoreConvertFromShared0Str
                             (toStr
                             "constructor list or recursion metadata mismatch")
-                        ok (Sum.inl (core.result.Result.Err e, input3, val3))
+                        ok (Sum.inl (core.result.Result.Err e, input3, val1))
                       | Sum.inr s10 =>
                         match s10 with
                         | Sum.inl t1 => ok (Sum.inr t1)
@@ -64203,7 +63704,7 @@ def inductive.add
                   ok (Sum.inl (r4, { input1 with t }))
               let s7 : _root_.Sum ((core.result.Result Unit error_ast.Error) ×
                 parse.Input) ((core.result.Result Unit error_ast.Error) ×
-                parse.Input × serde_json.value.Value) ←
+                parse.Input × Str × json.Document) ←
                 match s6 with
                 | Sum.inl p => ok (Sum.inl p)
                 | Sum.inr s8 =>
@@ -64229,7 +63730,7 @@ def inductive.add
         ok (Sum.inl (r2, { input with checks := s }))
     let s3 : _root_.Sum ((core.result.Result Unit error_ast.Error) ×
       parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input ×
-      serde_json.value.Value) ←
+      Str × json.Document) ←
       match s2 with
       | Sum.inl p => ok (Sum.inl p)
       | Sum.inr s4 =>
@@ -64238,7 +63739,7 @@ def inductive.add
         | Sum.inr p => ok (Sum.inl p)
     match s3 with
     | Sum.inl p => ok p
-    | Sum.inr t => ok (let (r2, i, _) := t
+    | Sum.inr t => ok (let (r2, i, _, _) := t
                        (r2, i))
   | core.ops.control_flow.ControlFlow.Break residual =>
     let r1 ←
@@ -64247,7 +63748,7 @@ def inductive.add
     ok (r1, { input with checks := s })
 
 /-- [leap_kernel::inductive::check_recursor_rules::{closure}::{impl core::ops::function::FnOnce<(), u32> for leap_kernel::inductive::check_recursor_rules::{closure}::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 1033:45-1033:65 -/
+    Source: 'src/inductive.rs', lines 1034:45-1034:65 -/
 def
   inductive.check_recursor_rules.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32.call_once
   (c : inductive.check_recursor_rules.closure.closure) (_ : Unit) :
@@ -64316,13 +63817,13 @@ def ingest.Index.Insts.CoreMarkerStructuralPartialEq :
 }
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::new]:
-    Source: 'src/ingest.rs', lines 224:4-226:5
+    Source: 'src/ingest.rs', lines 221:4-223:5
     Visibility: public -/
 def ingest.Exact.new (bytes : Slice Std.U8) : Result ingest.Exact := do
   ok { bytes, «at» := 0#usize }
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::literal]:
-    Source: 'src/ingest.rs', lines 228:4-231:5
+    Source: 'src/ingest.rs', lines 225:4-228:5
     Visibility: public -/
 def ingest.Exact.literal
   (self : ingest.Exact) (s : Slice Std.U8) :
@@ -64351,7 +63852,7 @@ def ingest.Exact.literal
   ok (o1, { self with «at» := i1 })
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::literal::{impl core::ops::function::FnOnce<(), ()> for leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::literal::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/ingest.rs', lines 230:50-230:66 -/
+    Source: 'src/ingest.rs', lines 227:50-227:66 -/
 def
   ingest.Exact.literal.closure.Insts.CoreOpsFunctionFnOnceTupleTuple.call_once
   (c : ingest.Exact.literal.closure) (_ : Unit) :
@@ -64361,12 +63862,12 @@ def
   ok ((), (i, i))
 
 /-- [leap_kernel::ingest::ZEROS]
-    Source: 'src/ingest.rs', lines 311:0-311:41 -/
+    Source: 'src/ingest.rs', lines 308:0-308:41 -/
 @[global_simps, irreducible]
 def ingest.ZEROS : Std.U64 := 3472328296227680304#u64
 
 /-- [leap_kernel::ingest::swar_natural::{impl core::ops::function::Fn<(usize,), core::option::Option<u64>> for leap_kernel::ingest::swar_natural::{closure}<'_0>}::call]:
-    Source: 'src/ingest.rs', lines 340:15-343:5 -/
+    Source: 'src/ingest.rs', lines 337:15-340:5 -/
 def ingest.swar_natural.closure.Insts.CoreOpsFunctionFnTupleUsizeOptionU64.call
   (c : ingest.swar_natural.closure) (tupled_args : Std.Usize) :
   Result (Option Std.U64)
@@ -64395,7 +63896,7 @@ def ingest.swar_natural.closure.Insts.CoreOpsFunctionFnTupleUsizeOptionU64.call
       Std.U64 residual
 
 /-- [leap_kernel::ingest::digits_value]:
-    Source: 'src/ingest.rs', lines 328:0-334:1 -/
+    Source: 'src/ingest.rs', lines 325:0-331:1 -/
 def ingest.digits_value (w : Std.U64) (run : Std.Usize) : Result Std.U64 := do
   let i ← 8#usize * run
   let i1 ← 64#usize - i
@@ -64416,7 +63917,7 @@ def ingest.digits_value (w : Std.U64) (run : Std.Usize) : Result Std.U64 := do
   i11 >>> 32#i32
 
 /-- [leap_kernel::ingest::digit_run]:
-    Source: 'src/ingest.rs', lines 319:0-322:1 -/
+    Source: 'src/ingest.rs', lines 316:0-319:1 -/
 def ingest.digit_run (w : Std.U64) : Result Std.Usize := do
   let i ← lift (core.num.U64.wrapping_add w 8536140394893047414#u64)
   let i1 ← lift (i ||| w)
@@ -64426,7 +63927,7 @@ def ingest.digit_run (w : Std.U64) : Result Std.Usize := do
   ok (UScalar.cast .Usize i3)
 
 /-- [leap_kernel::ingest::POWERS_OF_TEN]
-    Source: 'src/ingest.rs', lines 313:0-313:92 -/
+    Source: 'src/ingest.rs', lines 310:0-310:92 -/
 @[global_simps, irreducible]
 def ingest.POWERS_OF_TEN : Array Std.U64 8#usize :=
   Array.make 8#usize [
@@ -64435,7 +63936,7 @@ def ingest.POWERS_OF_TEN : Array Std.U64 8#usize :=
     ]
 
 /-- [leap_kernel::ingest::swar_natural]:
-    Source: 'src/ingest.rs', lines 339:0-359:1 -/
+    Source: 'src/ingest.rs', lines 336:0-356:1 -/
 def ingest.swar_natural
   (s : Slice Std.U8) : Result (Option (Std.U64 × Std.Usize)) := do
   let o ←
@@ -64479,7 +63980,7 @@ def ingest.swar_natural
       (Std.U64 × Std.Usize) residual
 
 /-- [leap_kernel::ingest::bytewise_natural]: loop 0:
-    Source: 'src/ingest.rs', lines 299:14-299:31 -/
+    Source: 'src/ingest.rs', lines 296:14-296:31 -/
 @[rust_loop]
 def ingest.bytewise_natural_loop
   (s : Slice Std.U8) (n : Std.U64) (len : Std.Usize)
@@ -64513,7 +64014,7 @@ def ingest.bytewise_natural_loop
 partial_fixpoint
 
 /-- [leap_kernel::ingest::bytewise_natural]:
-    Source: 'src/ingest.rs', lines 297:0-309:1 -/
+    Source: 'src/ingest.rs', lines 294:0-306:1 -/
 def ingest.bytewise_natural
   (s : Slice Std.U8) : Result (Option (Std.U64 × Std.Usize)) := do
   let i ← core.slice.Slice.iter s
@@ -64528,7 +64029,7 @@ def ingest.bytewise_natural
   core.bool.Bool.then_some b (n, len)
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::natural]:
-    Source: 'src/ingest.rs', lines 234:4-246:5
+    Source: 'src/ingest.rs', lines 231:4-243:5
     Visibility: public -/
 def ingest.Exact.natural
   (self : ingest.Exact) : Result ((Option Std.U64) × ingest.Exact) := do
@@ -64588,7 +64089,7 @@ def ingest.Exact.natural
   ok (o1, { bytes := s2, «at» := i })
 
 /-- [leap_kernel::ingest::plain_end]: loop 0:
-    Source: 'src/ingest.rs', lines 284:4-292:1 -/
+    Source: 'src/ingest.rs', lines 281:4-289:1 -/
 @[rust_loop]
 def ingest.plain_end_loop
   (bytes : Slice Std.U8) («at» : Std.Usize) : Result (Option Std.Usize) := do
@@ -64642,14 +64143,14 @@ def ingest.plain_end_loop
 partial_fixpoint
 
 /-- [leap_kernel::ingest::plain_end]:
-    Source: 'src/ingest.rs', lines 283:0-292:1 -/
+    Source: 'src/ingest.rs', lines 280:0-289:1 -/
 @[reducible]
 def ingest.plain_end
   (bytes : Slice Std.U8) («at» : Std.Usize) : Result (Option Std.Usize) := do
   ingest.plain_end_loop bytes «at»
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::plain_string]:
-    Source: 'src/ingest.rs', lines 248:4-255:5
+    Source: 'src/ingest.rs', lines 245:4-252:5
     Visibility: public -/
 def ingest.Exact.plain_string
   (self : ingest.Exact) : Result ((Option Str) × ingest.Exact) := do
@@ -64690,7 +64191,7 @@ def ingest.Exact.plain_string
     ok (o1, self1)
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::binder_info]: loop 0:
-    Source: 'src/ingest.rs', lines 258:20-270:5
+    Source: 'src/ingest.rs', lines 255:20-267:5
     Visibility: public -/
 @[rust_loop]
 def ingest.Exact.binder_info_loop
@@ -64732,7 +64233,7 @@ def ingest.Exact.binder_info_loop
 partial_fixpoint
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::binder_info]:
-    Source: 'src/ingest.rs', lines 256:4-270:5
+    Source: 'src/ingest.rs', lines 253:4-267:5
     Visibility: public -/
 def ingest.Exact.binder_info
   (self : ingest.Exact) : Result ((Option Unit) × ingest.Exact) := do
@@ -64783,7 +64284,7 @@ def ingest.Exact.binder_info
   ok (o, { bytes := s4, «at» := i })
 
 /-- [leap_kernel::ingest::{leap_kernel::ingest::Exact<'a>}::line_end]:
-    Source: 'src/ingest.rs', lines 272:4-277:5
+    Source: 'src/ingest.rs', lines 269:4-274:5
     Visibility: public -/
 def ingest.Exact.line_end
   (self : ingest.Exact) : Result (Option Std.Usize) := do
@@ -64797,12 +64298,12 @@ def ingest.Exact.line_end
               | _ => ok none
 
 /-- [leap_kernel::ingest::BLOCK_BYTES]
-    Source: 'src/ingest.rs', lines 361:0-361:35 -/
+    Source: 'src/ingest.rs', lines 358:0-358:35 -/
 @[global_simps, irreducible]
 def ingest.BLOCK_BYTES : Result Std.Usize := 4#usize <<< 20#i32
 
 /-- [leap_kernel::ingest::read_blocks::{impl core::ops::function::FnOnce<(core::io::error::Error,), alloc::string::String> for leap_kernel::ingest::read_blocks::{closure}<T0>}::call_once]:
-    Source: 'src/ingest.rs', lines 418:21-418:38 -/
+    Source: 'src/ingest.rs', lines 415:21-415:38 -/
 def
   ingest.read_blocks.closure.Insts.CoreOpsFunctionFnOnceTupleErrorString.call_once
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
@@ -64813,7 +64314,7 @@ def
     core.io.error.Error.Insts.CoreFmtDisplay tupled_args
 
 /-- Trait implementation: [leap_kernel::ingest::read_blocks::{impl core::ops::function::FnOnce<(core::io::error::Error,), alloc::string::String> for leap_kernel::ingest::read_blocks::{closure}<T0>}]
-    Source: 'src/ingest.rs', lines 418:21-418:38 -/
+    Source: 'src/ingest.rs', lines 415:21-415:38 -/
 @[reducible]
 def ingest.read_blocks.closure.Insts.CoreOpsFunctionFnOnceTupleErrorString {T0
   : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
@@ -64825,7 +64326,7 @@ def ingest.read_blocks.closure.Insts.CoreOpsFunctionFnOnceTupleErrorString {T0
 }
 
 /-- [leap_kernel::ingest::read_blocks]: loop 0:
-    Source: 'src/ingest.rs', lines 413:8-418:41 -/
+    Source: 'src/ingest.rs', lines 410:8-415:41 -/
 @[rust_loop]
 def ingest.read_blocks_loop
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) (input : T0)
@@ -64939,7 +64440,7 @@ def ingest.read_blocks_loop
 partial_fixpoint
 
 /-- [leap_kernel::ingest::read_blocks]:
-    Source: 'src/ingest.rs', lines 405:0-447:1 -/
+    Source: 'src/ingest.rs', lines 402:0-444:1 -/
 @[reducible]
 def ingest.read_blocks
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) (input : T0)
@@ -64999,6 +64500,19 @@ def json.Value.Insts.CoreCloneClone : core.clone.Clone json.Value := {
 def json.Value.Insts.CoreMarkerCopy : core.marker.Copy json.Value := {
   cloneInst := json.Value.Insts.CoreCloneClone
 }
+
+/-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::is_object]:
+    Source: 'src/json.rs', lines 389:4-391:5
+    Visibility: public -/
+def json.Value.is_object (self : json.Value) : Result Bool := do
+  let i ← json.Value.item self
+  match i with
+  | json.Item.Null => ok false
+  | json.Item.Bool _ => ok false
+  | json.Item.Number _ _ => ok false
+  | json.Item.String _ _ _ => ok false
+  | json.Item.Array _ _ => ok false
+  | json.Item.Object _ _ => ok true
 
 /-- [leap_kernel::level_ast::{impl core::clone::Clone for leap_kernel::level_ast::Univ}::clone]:
     Source: 'src/level_ast.rs', lines 5:13-5:18
@@ -65109,7 +64623,7 @@ def _.__rust_alloc_zeroed
 @[global_simps, irreducible] def «_» : Unit := ()
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::expr::{impl core::ops::function::FnMut<((&'_2 u32, &'_3 u32),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::expr::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/native.rs', lines 218:52-218:79 -/
+    Source: 'src/native.rs', lines 220:52-220:79 -/
 def
   native.Match.expr.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2U32Shared3U32Bool.call_mut
   (c : native.Match.expr.closure) (tupled_args : (Std.U32 × Std.U32)) :
@@ -65122,7 +64636,7 @@ def
   ok (b, m, back)
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::kind::{impl core::ops::function::FnMut<((&'_2 leap_kernel::env::Rule, &'_3 leap_kernel::env::Rule),), bool> for leap_kernel::native::{leap_kernel::native::Match<'_0>}::kind::{closure}<'_0, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/native.rs', lines 299:45-303:21 -/
+    Source: 'src/native.rs', lines 301:45-305:21 -/
 def
   native.Match.kind.closure.Insts.CoreOpsFunctionFnMutTuplePairShared2RuleShared3RuleBool.call_mut
   (c : native.Match.kind.closure) (tupled_args : (env.Rule × env.Rule)) :
@@ -66258,216 +65772,192 @@ def parse.IndexMap.Insts.CoreIterTraitsCollectFromIteratorPairIndexU32 :
     coreitertraitscollectIntoIteratorPPairIndexU32PInst
 }
 
-/-- [leap_kernel::parse::metadata::{impl core::ops::function::FnOnce<(&'_0 serde_json::map::Map<alloc::string::String, serde_json::value::Value>,), bool> for leap_kernel::parse::metadata::{closure}<'_0>}::call_once]:
-    Source: 'src/parse.rs', lines 105:32-105:58 -/
-def
-  parse.metadata.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapStringValueBool.call_once
-  (c : parse.metadata.closure)
-  (tupled_args : serde_json.map.Map String serde_json.value.Value) :
-  Result Bool
-  := do
-  let i ← serde_json.map.MapStringValue.len tupled_args
-  ok (i != 1#usize)
-
-/-- Trait implementation: [leap_kernel::parse::metadata::{impl core::ops::function::FnOnce<(&'_0 serde_json::map::Map<alloc::string::String, serde_json::value::Value>,), bool> for leap_kernel::parse::metadata::{closure}<'_0>}]
-    Source: 'src/parse.rs', lines 105:32-105:58 -/
-@[reducible]
-def
-  parse.metadata.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapStringValueBool
-  : core.ops.function.FnOnce parse.metadata.closure (serde_json.map.Map String
-  serde_json.value.Value) Bool := {
-  call_once :=
-    parse.metadata.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapStringValueBool.call_once
-}
-
 /-- [leap_kernel::parse::metadata]:
-    Source: 'src/parse.rs', lines 101:0-117:1 -/
+    Source: 'src/parse.rs', lines 80:0-100:1 -/
 def parse.metadata
   (record : ingest.Record) :
   Result (core.result.Result Unit error_ast.Error)
   := do
-  let s : _root_.Sum (core.result.Result Unit error_ast.Error)
-    (core.result.Result Unit error_ast.Error) ←
-    match record with
-    | ingest.Record.Name _ _ _ =>
-      do
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-          "initial record must contain only metadata")
-      ok (Sum.inl (core.result.Result.Err e))
-    | ingest.Record.Level _ _ =>
-      do
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-          "initial record must contain only metadata")
-      ok (Sum.inl (core.result.Result.Err e))
-    | ingest.Record.Expr _ _ =>
-      do
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-          "initial record must contain only metadata")
-      ok (Sum.inl (core.result.Result.Err e))
-    | ingest.Record.Other v =>
-      do
-      let o ← serde_json.value.Value.as_object v
-      let b ←
-        core.option.Option.is_none_or
-          parse.metadata.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapStringValueBool
-          o ()
+  match record with
+  | ingest.Record.Name _ _ _ =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "initial record must contain only metadata")
+    ok (core.result.Result.Err e)
+  | ingest.Record.Level _ _ =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "initial record must contain only metadata")
+    ok (core.result.Result.Err e)
+  | ingest.Record.Expr _ _ =>
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "initial record must contain only metadata")
+    ok (core.result.Result.Err e)
+  | ingest.Record.Other v =>
+    let b ← json.Value.is_object v
+    let s : _root_.Sum Unit (_root_.Sum ((core.result.Result Unit
+      error_ast.Error) × ingest.Record) (core.result.Result Unit
+      error_ast.Error)) ←
       if b
       then
+        do
+        let i ← json.Value.len v
+        if i != 1#usize
+        then ok (Sum.inl ())
+        else
+          let r ← json.Value.field v (toStr "meta")
+          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+          let s1 : _root_.Sum (core.result.Result Unit error_ast.Error)
+            (_root_.Sum ((core.result.Result Unit error_ast.Error) ×
+            ingest.Record) (core.result.Result Unit error_ast.Error)) ←
+            match cf with
+            | core.ops.control_flow.ControlFlow.Continue v1 =>
+              do
+              let r1 ← json.Value.field v1 (toStr "format")
+              let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+              match cf1 with
+              | core.ops.control_flow.ControlFlow.Continue v2 =>
+                let r2 ← json.Value.field v2 (toStr "version")
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                match cf2 with
+                | core.ops.control_flow.ControlFlow.Continue v3 =>
+                  let r3 ← json.Value.as_str v3
+                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                  match cf3 with
+                  | core.ops.control_flow.ControlFlow.Continue val =>
+                    let s2 ←
+                      alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref
+                        Str.Insts.AllocBorrowToOwnedString val
+                    let version ← core.str.Str.as_bytes s2
+                    let i1 := Slice.len version
+                    let s3 : _root_.Sum Unit ((core.result.Result Unit
+                      error_ast.Error) × ingest.Record) ←
+                      if i1 > 4#usize
+                      then
+                        do
+                        let s4 ←
+                          lift (Array.to_slice
+                            (Array.make 4#usize [ 51#u8, 46#u8, 49#u8, 46#u8 ]))
+                        let b1 ←
+                          core.slice.Slice.starts_with core.cmp.PartialEqU8
+                            version s4
+                        let s5 : _root_.Sum Unit ((core.result.Result Unit
+                          error_ast.Error) × ingest.Record) ←
+                          if b1
+                          then
+                            do
+                            let s6 ←
+                              core.slice.index.Slice.index
+                                (core.slice.index.SliceIndexRangeFromUsizeSlice
+                                Std.U8) version { start := 4#usize }
+                            let i2 ← core.slice.Slice.iter s6
+                            let (b2, _) ←
+                              core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.all
+                                core.num.U8.is_ascii_digit.Insts.CoreOpsFunctionFnMutTupleShared0U8Bool
+                                i2 ()
+                            if b2
+                            then
+                              ok (Sum.inr (core.result.Result.Ok (), record))
+                            else ok (Sum.inl ())
+                          else ok (Sum.inl ())
+                        match s5 with
+                        | Sum.inl _ => ok (Sum.inl ())
+                        | Sum.inr _ => ok s5
+                      else ok (Sum.inl ())
+                    match s3 with
+                    | Sum.inl _ =>
+                      let e ←
+                        core.convert.IntoFrom.into
+                          error_ast.Error.Insts.CoreConvertFromShared0Str
+                          (toStr "unsupported export format")
+                      ok (Sum.inr (Sum.inr (core.result.Result.Err e)))
+                    | Sum.inr p => ok (Sum.inr (Sum.inl p))
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r4 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Unit (core.convert.FromSame error_ast.Error) residual
+                    ok (Sum.inl r4)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r3 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame error_ast.Error) residual
+                  ok (Sum.inl r3)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r2 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame error_ast.Error) residual
+                ok (Sum.inl r2)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              do
+              let r1 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame error_ast.Error) residual
+              ok (Sum.inl r1)
+          let s2 : _root_.Sum (core.result.Result Unit error_ast.Error)
+            ((core.result.Result Unit error_ast.Error) × ingest.Record) ←
+            match s1 with
+            | Sum.inl r1 => ok (Sum.inl r1)
+            | Sum.inr s3 =>
+              match s3 with
+              | Sum.inl p => ok (Sum.inr p)
+              | Sum.inr r1 => ok (Sum.inl r1)
+          match s2 with
+          | Sum.inl r1 => ok (Sum.inr (Sum.inr r1))
+          | Sum.inr p => ok (Sum.inr (Sum.inl p))
+      else ok (Sum.inl ())
+    let s1 : _root_.Sum (core.result.Result Unit error_ast.Error)
+      ((core.result.Result Unit error_ast.Error) × ingest.Record) ←
+      match s with
+      | Sum.inl _ =>
+        do
         let e ←
           core.convert.IntoFrom.into
             error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
             "initial record must contain only metadata")
         ok (Sum.inl (core.result.Result.Err e))
-      else
-        let r ← parse.field v (toStr "meta")
-        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-        let s1 : _root_.Sum (core.result.Result Unit error_ast.Error)
-          (_root_.Sum (core.result.Result Unit error_ast.Error)
-          (core.result.Result Unit error_ast.Error)) ←
-          match cf with
-          | core.ops.control_flow.ControlFlow.Continue val =>
-            do
-            let r1 ← parse.field val (toStr "format")
-            let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-            match cf1 with
-            | core.ops.control_flow.ControlFlow.Continue val1 =>
-              let r2 ← parse.field val1 (toStr "version")
-              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-              match cf2 with
-              | core.ops.control_flow.ControlFlow.Continue val2 =>
-                let r3 ← parse.string val2
-                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                match cf3 with
-                | core.ops.control_flow.ControlFlow.Continue val3 =>
-                  let version ← core.str.Str.as_bytes val3
-                  let i := Slice.len version
-                  let s2 : _root_.Sum Unit (core.result.Result Unit
-                    error_ast.Error) ←
-                    if i > 4#usize
-                    then
-                      do
-                      let s3 ←
-                        lift (Array.to_slice
-                          (Array.make 4#usize [ 51#u8, 46#u8, 49#u8, 46#u8 ]))
-                      let b1 ←
-                        core.slice.Slice.starts_with core.cmp.PartialEqU8
-                          version s3
-                      let s4 : _root_.Sum Unit (core.result.Result Unit
-                        error_ast.Error) ←
-                        if b1
-                        then
-                          do
-                          let s5 ←
-                            core.slice.index.Slice.index
-                              (core.slice.index.SliceIndexRangeFromUsizeSlice
-                              Std.U8) version { start := 4#usize }
-                          let i1 ← core.slice.Slice.iter s5
-                          let (b2, _) ←
-                            core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.all
-                              core.num.U8.is_ascii_digit.Insts.CoreOpsFunctionFnMutTupleShared0U8Bool
-                              i1 ()
-                          if b2
-                          then ok (Sum.inr (core.result.Result.Ok ()))
-                          else ok (Sum.inl ())
-                        else ok (Sum.inl ())
-                      match s4 with
-                      | Sum.inl _ => ok (Sum.inl ())
-                      | Sum.inr _ => ok s4
-                    else ok (Sum.inl ())
-                  match s2 with
-                  | Sum.inl _ =>
-                    let e ←
-                      core.convert.IntoFrom.into
-                        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-                        "unsupported export format")
-                    ok (Sum.inr (Sum.inr (core.result.Result.Err e)))
-                  | Sum.inr r4 => ok (Sum.inr (Sum.inl r4))
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  let r4 ←
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      Unit (core.convert.FromSame error_ast.Error) residual
-                  ok (Sum.inl r4)
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r3 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Unit (core.convert.FromSame error_ast.Error) residual
-                ok (Sum.inl r3)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r2 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame error_ast.Error) residual
-              ok (Sum.inl r2)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            do
-            let r1 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame error_ast.Error) residual
-            ok (Sum.inl r1)
-        match s1 with
-        | Sum.inl r1 => ok (Sum.inl r1)
-        | Sum.inr s2 =>
-          match s2 with
-          | Sum.inl r1 => ok (Sum.inr r1)
-          | Sum.inr r1 => ok (Sum.inl r1)
-  match s with
-  | Sum.inl r => ok r
-  | Sum.inr r => ok r
-
-/-- [leap_kernel::parse::{impl core::ops::function::FnOnce<(leap_kernel::ingest::Record,), core::result::Result<(), leap_kernel::error_ast::Error>> for leap_kernel::parse::metadata}::call_once]:
-    Source: 'src/parse.rs', lines 101:0-117:1 -/
-def
-  parse.metadata.Insts.CoreOpsFunctionFnOnceTupleRecordResultTupleError.call_once
-  (_ : Unit) (args : ingest.Record) :
-  Result (core.result.Result Unit error_ast.Error)
-  := do
-  parse.metadata args
-
-/-- Trait implementation: [leap_kernel::parse::{impl core::ops::function::FnOnce<(leap_kernel::ingest::Record,), core::result::Result<(), leap_kernel::error_ast::Error>> for leap_kernel::parse::metadata}]
-    Source: 'src/parse.rs', lines 101:0-117:1 -/
-@[reducible]
-def parse.metadata.Insts.CoreOpsFunctionFnOnceTupleRecordResultTupleError :
-  core.ops.function.FnOnce Unit ingest.Record (core.result.Result Unit
-  error_ast.Error) := {
-  call_once :=
-    parse.metadata.Insts.CoreOpsFunctionFnOnceTupleRecordResultTupleError.call_once
-}
+      | Sum.inr s2 =>
+        match s2 with
+        | Sum.inl p => ok (Sum.inr p)
+        | Sum.inr r => ok (Sum.inl r)
+    match s1 with
+    | Sum.inl r => ok r
+    | Sum.inr p => ok (let (r, _) := p
+                       r)
 
 /-- [leap_kernel::parse::{impl core::clone::Clone for leap_kernel::parse::Constant}::clone]:
-    Source: 'src/parse.rs', lines 120:9-120:14
+    Source: 'src/parse.rs', lines 103:9-103:14
     Visibility: public -/
 def parse.Constant.Insts.CoreCloneClone.clone
   (self : parse.Constant) : Result parse.Constant := do
   ok self
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::clone::Clone for leap_kernel::parse::Constant}]
-    Source: 'src/parse.rs', lines 120:9-120:14 -/
+    Source: 'src/parse.rs', lines 103:9-103:14 -/
 @[reducible]
 def parse.Constant.Insts.CoreCloneClone : core.clone.Clone parse.Constant := {
   clone := parse.Constant.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::marker::Copy for leap_kernel::parse::Constant}]
-    Source: 'src/parse.rs', lines 120:16-120:20 -/
+    Source: 'src/parse.rs', lines 103:16-103:20 -/
 @[reducible]
 def parse.Constant.Insts.CoreMarkerCopy : core.marker.Copy parse.Constant := {
   cloneInst := parse.Constant.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::marker::StructuralPartialEq for leap_kernel::parse::Constant}]
-    Source: 'src/parse.rs', lines 120:22-120:31 -/
+    Source: 'src/parse.rs', lines 103:22-103:31 -/
 @[reducible]
 def parse.Constant.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq parse.Constant := {
 }
 
 /-- [leap_kernel::parse::{impl core::cmp::PartialEq<leap_kernel::parse::Constant> for leap_kernel::parse::Constant}::eq]:
-    Source: 'src/parse.rs', lines 120:22-120:31
+    Source: 'src/parse.rs', lines 103:22-103:31
     Visibility: public -/
 def parse.Constant.Insts.CoreCmpPartialEqConstant.eq
   (self : parse.Constant) (other : parse.Constant) : Result Bool := do
@@ -66476,7 +65966,7 @@ def parse.Constant.Insts.CoreCmpPartialEqConstant.eq
   ok (decide (self1 = other1))
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::cmp::PartialEq<leap_kernel::parse::Constant> for leap_kernel::parse::Constant}]
-    Source: 'src/parse.rs', lines 120:22-120:31 -/
+    Source: 'src/parse.rs', lines 103:22-103:31 -/
 @[reducible]
 impl_def parse.Constant.Insts.CoreCmpPartialEqConstant : core.cmp.PartialEq
   parse.Constant parse.Constant := {
@@ -66486,7 +65976,7 @@ impl_def parse.Constant.Insts.CoreCmpPartialEqConstant : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [leap_kernel::parse::{impl core::ops::drop::Drop for leap_kernel::parse::Input}]
-    Source: 'src/parse.rs', lines 177:0-181:1 -/
+    Source: 'src/parse.rs', lines 144:0-148:1 -/
 @[reducible]
 def parse.Input.Insts.CoreOpsDropDrop : core.ops.drop.Drop parse.Input := {
   drop := parse.Input.Insts.CoreOpsDropDrop.drop
@@ -66562,7 +66052,7 @@ def term.Terms.reserve
   ok { self with scope := { self.scope with nodes := a, «meta» := a1 } }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush]:
-    Source: 'src/parse.rs', lines 796:4-799:5 -/
+    Source: 'src/parse.rs', lines 778:4-781:5 -/
 def parse.Input.flush
   (self : parse.Input) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -66578,7 +66068,7 @@ def parse.Input.flush
     ok (r1, self1)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::read]:
-    Source: 'src/parse.rs', lines 235:4-301:5
+    Source: 'src/parse.rs', lines 208:4-264:5
     Visibility: public -/
 def parse.Input.read
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
@@ -66597,13 +66087,13 @@ def parse.Input.read
       let v ← alloc.vec.Vec.reserve alloc.alloc.Global self.exprs.dense nodes
       ok { self with t, exprs := { self.exprs with dense := v } }
   let doc ← json.Document.Insts.CoreDefaultDefault.default
-  let (r, c, c1, c2, lines_back) ←
-    ingest.linesT0readclosure_1 allocioreadReadInst allocioreadReadInst input
+  let (r, c, c1, c2) ←
+    ingest.linesT0readclosure allocioreadReadInst allocioreadReadInst input
       (0#u64, self1, doc)
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   let s : _root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input ×
-    Std.U64 × (parse.Input.read.closure T0) × (parse.Input.read.closure T0 →
-    json.Document)) ((core.result.Result Unit error_ast.Error) × parse.Input) ←
+    Std.U64 × json.Document) ((core.result.Result Unit error_ast.Error) ×
+    parse.Input) ←
     match cf with
     | core.ops.control_flow.ControlFlow.Continue _ =>
       let (lines, _, _) := c
@@ -66614,11 +66104,9 @@ def parse.Input.read
           core.convert.IntoFrom.into
             error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
             "missing metadata")
-        let (_, _, decode) := c2
+        let (_, _, doc1) := c2
         let (_, self2, _) := c1
-        ok (Sum.inl (core.result.Result.Err e, self2, lines, decode,
-          fun c3 => let (_, _, d) := lines_back (0#u64, self1, c3)
-                    d))
+        ok (Sum.inl (core.result.Result.Err e, self2, lines, doc1))
       else
         do
         let o ←
@@ -66743,72 +66231,17 @@ def parse.Input.read
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           Unit (core.convert.FromSame error_ast.Error) residual
-      let (_, _, decode) := c2
+      let (_, _, doc1) := c2
       let (_, self2, _) := c1
       let (lines, _, _) := c
-      ok (Sum.inl (r1, self2, lines, decode,
-        fun c3 => let (_, _, d) := lines_back (0#u64, self1, c3)
-                  d))
+      ok (Sum.inl (r1, self2, lines, doc1))
   match s with
-  | Sum.inl t => let (r1, self2, _, _, _) := t
+  | Sum.inl t => let (r1, self2, _, _) := t
                  ok (r1, self2)
   | Sum.inr p => ok p
 
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<(core::str::error::Utf8Error,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure}<'_0, T0>}::call_once]:
-    Source: 'src/parse.rs', lines 245:57-245:87 -/
-def
-  parse.Input.read.closure.closure.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorShared0Str.call_once
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
-  (c : parse.Input.read.closure.closure T0)
-  (tupled_args : core.str.error.Utf8Error) :
-  Result Str
-  := do
-  ok (toStr "input is not valid UTF-8")
-
-/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<(core::str::error::Utf8Error,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure}<'_0, T0>}]
-    Source: 'src/parse.rs', lines 245:57-245:87 -/
-@[reducible]
-def
-  parse.Input.read.closure.closure.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorShared0Str
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
-  core.ops.function.FnOnce (parse.Input.read.closure.closure T0)
-  core.str.error.Utf8Error Str := {
-  call_once :=
-    parse.Input.read.closure.closure.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorShared0Str.call_once
-    allocioreadReadInst
-}
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{impl core::ops::function::FnMut<(&'_1 [u8],), core::result::Result<leap_kernel::ingest::Record, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}<'_0, T0>}::call_mut]:
-    Source: 'src/parse.rs', lines 244:25-247:9 -/
-def
-  parse.Input.read.closure.Insts.CoreOpsFunctionFnMutTupleShared1SliceU8ResultRecordError.call_mut
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
-  (c : parse.Input.read.closure T0) (tupled_args : Slice Std.U8) :
-  Result ((core.result.Result ingest.Record error_ast.Error) ×
-    (parse.Input.read.closure T0) × (parse.Input.read.closure T0 →
-    parse.Input.read.closure T0))
-  := do
-  let r ← core.str.converts.from_utf8 tupled_args
-  let r1 ←
-    core.result.Result.map_err
-      (parse.Input.read.closure.closure.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorShared0Str
-      allocioreadReadInst) r ()
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
-  let (r2, d) ←
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val => ingest.decode c val
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      do
-      let r3 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          ingest.Record error_ast.Error.Insts.CoreConvertFromShared0Str
-          residual
-      ok (r3, c)
-  let back := fun c1 => c1
-  ok (r2, d, back)
-
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_list]: loop 0:
-    Source: 'src/parse.rs', lines 715:8-721:9 -/
+    Source: 'src/parse.rs', lines 697:8-703:9 -/
 @[rust_loop]
 def parse.Input.name_list_loop
   (self : parse.Input) (c : ingest.Exact) (names : alloc.vec.Vec Std.U32) :
@@ -66853,7 +66286,7 @@ def parse.Input.name_list_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_list]:
-    Source: 'src/parse.rs', lines 710:4-722:5 -/
+    Source: 'src/parse.rs', lines 692:4-704:5 -/
 def parse.Input.name_list
   (self : parse.Input) (c : ingest.Exact) :
   Result ((Option (alloc.vec.Vec Std.U32)) × ingest.Exact)
@@ -66866,7 +66299,7 @@ def parse.Input.name_list
   else parse.Input.name_list_loop self c1 (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::fast_declaration]:
-    Source: 'src/parse.rs', lines 657:4-708:5 -/
+    Source: 'src/parse.rs', lines 639:4-690:5 -/
 def parse.Input.fast_declaration
   (self : parse.Input) (rest : Slice Std.U8) :
   Result (Option (env.Decl × Std.U32 × Bool × Std.Usize))
@@ -67460,11 +66893,11 @@ def parse.Input.fast_declaration
                      o1)
 
 /-- [leap_kernel::parse::BATCH]
-    Source: 'src/parse.rs', lines 863:0-863:27 -/
+    Source: 'src/parse.rs', lines 845:0-845:27 -/
 @[global_simps, irreducible] def parse.BATCH : Std.Usize := 32768#usize
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse.rs', lines 778:28-778:73 -/
+    Source: 'src/parse.rs', lines 760:28-760:73 -/
 def
   parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
   (c : parse.Input.literal_dependencies.closure) (_ : Unit) :
@@ -67485,7 +66918,7 @@ def
   core.hint.must_use s
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse.rs', lines 778:28-778:73 -/
+    Source: 'src/parse.rs', lines 760:28-760:73 -/
 @[reducible]
 def
   parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString
@@ -67496,7 +66929,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies]: loop 0:
-    Source: 'src/parse.rs', lines 773:8-782:5 -/
+    Source: 'src/parse.rs', lines 755:8-764:5 -/
 @[rust_loop]
 def parse.Input.literal_dependencies_loop
   (self : parse.Input) (iter : core.slice.iter.Iter Str) :
@@ -67559,7 +66992,7 @@ def parse.Input.literal_dependencies_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies]:
-    Source: 'src/parse.rs', lines 772:4-782:5 -/
+    Source: 'src/parse.rs', lines 754:4-764:5 -/
 def parse.Input.literal_dependencies
   (self : parse.Input) (names : Slice Str) :
   Result (core.result.Result Unit error_ast.Error)
@@ -67570,7 +67003,7 @@ def parse.Input.literal_dependencies
   parse.Input.literal_dependencies_loop self iter
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies::{impl core::ops::function::FnMut<(u32,), ()> for leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/parse.rs', lines 736:28-740:13 -/
+    Source: 'src/parse.rs', lines 718:28-722:13 -/
 def
   parse.Input.check_dependencies.closure.Insts.CoreOpsFunctionFnMutTupleU32Tuple.call_mut
   (c : parse.Input.check_dependencies.closure) (tupled_args : Std.U32) :
@@ -67605,7 +67038,7 @@ def
   ok ((), (v2, v3), back, back1)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies]: loop 0:
-    Source: 'src/parse.rs', lines 735:8-771:5 -/
+    Source: 'src/parse.rs', lines 717:8-753:5 -/
 @[rust_loop]
 def parse.Input.check_dependencies_loop
   (todo : alloc.vec.Vec Std.U32) (t : term.Terms) (e : env.Environment)
@@ -67839,7 +67272,7 @@ def parse.Input.check_dependencies_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies]:
-    Source: 'src/parse.rs', lines 724:4-771:5 -/
+    Source: 'src/parse.rs', lines 706:4-753:5 -/
 def parse.Input.check_dependencies
   (self : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -67907,7 +67340,7 @@ def parse.Input.check_dependencies
   ok (r, { self with dependencies := v1 })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::declaration]:
-    Source: 'src/parse.rs', lines 629:4-653:5 -/
+    Source: 'src/parse.rs', lines 611:4-635:5 -/
 def parse.Input.declaration
   (self : parse.Input) (d : env.Decl) (value : Option Std.U32)
   («theorem» : Bool) :
@@ -68111,7 +67544,7 @@ def term.Terms.import_compound
   ok (i4, { self with scope := s })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::binder_fields]:
-    Source: 'src/parse.rs', lines 422:4-431:5 -/
+    Source: 'src/parse.rs', lines 401:4-410:5 -/
 def parse.Input.binder_fields
   (self : parse.Input) (c : ingest.Exact) :
   Result ((Option (Std.U32 × Std.U32)) × ingest.Exact)
@@ -68263,7 +67696,7 @@ def parse.Input.binder_fields
     ok (o1, c1)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::fast_line]: loop 0:
-    Source: 'src/parse.rs', lines 374:16-382:17 -/
+    Source: 'src/parse.rs', lines 353:16-361:17 -/
 @[rust_loop]
 def parse.Input.fast_line_loop
   (t : term.Terms) (e : env.Environment) (im : parse.IndexMap)
@@ -68372,7 +67805,7 @@ def parse.Input.fast_line_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::fast_line]:
-    Source: 'src/parse.rs', lines 326:4-419:5 -/
+    Source: 'src/parse.rs', lines 305:4-398:5 -/
 def parse.Input.fast_line
   (self : parse.Input) (rest : Slice Std.U8) :
   Result ((Option Std.Usize) × parse.Input)
@@ -69413,235 +68846,6 @@ def parse.Input.fast_line
   | Sum.inr t => ok (let (o1, i, _) := t
                      (o1, i))
 
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{closure#4}<'_0, T0>}::call_once]:
-    Source: 'src/parse.rs', lines 270:25-270:66 -/
-def
-  parse.Input.read.closure_1.closure_4.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
-  (c : parse.Input.read.closure_1.closure_4 T0) (tupled_args : error_ast.Error)
-  :
-  Result error_ast.Error
-  := do
-  let a ← core.fmt.rt.Argument.new_display U64.Insts.CoreFmtDisplay c
-  let a1 ←
-    core.fmt.Arguments.new
-      (Array.make 8#usize [
-        5#u8, 108#u8, 105#u8, 110#u8, 101#u8, 32#u8, 192#u8, 0#u8
-        ]) (Array.make 1#usize [ a ])
-  let s ← alloc.fmt.format a1
-  let s1 ← core.hint.must_use s
-  let s2 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s1
-  error.Error.context tupled_args s2
-
-/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{closure#4}<'_0, T0>}]
-    Source: 'src/parse.rs', lines 270:25-270:66 -/
-@[reducible]
-def
-  parse.Input.read.closure_1.closure_4.Insts.CoreOpsFunctionFnOnceTupleErrorError
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
-  core.ops.function.FnOnce (parse.Input.read.closure_1.closure_4 T0)
-  error_ast.Error error_ast.Error := {
-  call_once :=
-    parse.Input.read.closure_1.closure_4.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
-    allocioreadReadInst
-}
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{closure#3}<'_0, T0>}::call_once]:
-    Source: 'src/parse.rs', lines 269:21-269:29 -/
-def
-  parse.Input.read.closure_1.closure_3.Insts.CoreOpsFunctionFnOnceTupleTupleUsize.call_once
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
-  (c : parse.Input.read.closure_1.closure_3 T0) (_ : Unit) :
-  Result Std.Usize
-  := do
-  ok c
-
-/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{closure#3}<'_0, T0>}]
-    Source: 'src/parse.rs', lines 269:21-269:29 -/
-@[reducible]
-def
-  parse.Input.read.closure_1.closure_3.Insts.CoreOpsFunctionFnOnceTupleTupleUsize
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
-  core.ops.function.FnOnce (parse.Input.read.closure_1.closure_3 T0) Unit
-  Std.Usize := {
-  call_once :=
-    parse.Input.read.closure_1.closure_3.Insts.CoreOpsFunctionFnOnceTupleTupleUsize.call_once
-    allocioreadReadInst
-}
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{closure#1}<'_0, T0>}::call_once]:
-    Source: 'src/parse.rs', lines 258:33-258:74 -/
-def
-  parse.Input.read.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
-  (c : parse.Input.read.closure_1.closure_1 T0) (tupled_args : error_ast.Error)
-  :
-  Result error_ast.Error
-  := do
-  let a ← core.fmt.rt.Argument.new_display U64.Insts.CoreFmtDisplay c
-  let a1 ←
-    core.fmt.Arguments.new
-      (Array.make 8#usize [
-        5#u8, 108#u8, 105#u8, 110#u8, 101#u8, 32#u8, 192#u8, 0#u8
-        ]) (Array.make 1#usize [ a ])
-  let s ← alloc.fmt.format a1
-  let s1 ← core.hint.must_use s
-  let s2 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s1
-  error.Error.context tupled_args s2
-
-/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{closure#1}<'_0, T0>}]
-    Source: 'src/parse.rs', lines 258:33-258:74 -/
-@[reducible]
-def
-  parse.Input.read.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorError
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
-  core.ops.function.FnOnce (parse.Input.read.closure_1.closure_1 T0)
-  error_ast.Error error_ast.Error := {
-  call_once :=
-    parse.Input.read.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
-    allocioreadReadInst
-}
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{closure}<'_0, T0>}::call_once]:
-    Source: 'src/parse.rs', lines 257:29-257:37 -/
-def
-  parse.Input.read.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleTupleUsize.call_once
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
-  (c : parse.Input.read.closure_1.closure T0) (_ : Unit) :
-  Result Std.Usize
-  := do
-  ok c
-
-/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{closure}<'_0, T0>}]
-    Source: 'src/parse.rs', lines 257:29-257:37 -/
-@[reducible]
-def
-  parse.Input.read.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleTupleUsize
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
-  core.ops.function.FnOnce (parse.Input.read.closure_1.closure T0) Unit
-  Std.Usize := {
-  call_once :=
-    parse.Input.read.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleTupleUsize.call_once
-    allocioreadReadInst
-}
-
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{impl core::ops::function::FnMut<(u64, &'_4 [u8]), core::result::Result<usize, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}<'_0, '_1, '_2, '_3, T0>}::call_mut]:
-    Source: 'src/parse.rs', lines 248:36-271:9 -/
-def
-  parse.Input.read.closure_1.Insts.CoreOpsFunctionFnMutPairU64Shared4SliceU8ResultUsizeError.call_mut
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
-  (c : parse.Input.read.closure_1 T0)
-  (tupled_args : (Std.U64 × (Slice Std.U8))) :
-  Result ((core.result.Result Std.Usize error_ast.Error) ×
-    (parse.Input.read.closure_1 T0) × (parse.Input.read.closure_1 T0 →
-    parse.Input.read.closure_1 T0) × (parse.Input.read.closure_1 T0 →
-    parse.Input.read.closure_1 T0) × (parse.Input.read.closure_1 T0 →
-    parse.Input.read.closure_1 T0) × (parse.Input.read.closure_1 T0 →
-    ((parse.Input.read.closure_1 T0) × (parse.Input.read.closure_1 T0 →
-    parse.Input.read.closure_1 T0))))
-  := do
-  let (i, i1, c1) := c
-  let (line_no, rest) := tupled_args
-  let s : _root_.Sum (Std.U64 × parse.Input × (Slice Std.U8))
-    ((core.result.Result Std.Usize error_ast.Error) × Std.U64 × parse.Input ×
-    json.Document × (Slice Std.U8) × (json.Document → json.Document)) ←
-    if line_no > 1#u64
-    then
-      do
-      let (o, i2) ← parse.Input.fast_line i1 rest
-      let s1 : _root_.Sum ((core.result.Result Std.Usize error_ast.Error) ×
-        parse.Input) (Std.U64 × parse.Input × (Slice Std.U8)) ←
-        match o with
-        | none =>
-          do
-          let o1 ← parse.Input.fast_declaration i2 rest
-          match o1 with
-          | none => ok (Sum.inr (line_no, i2, rest))
-          | some t =>
-            let (d, value, «theorem», len) := t
-            let (r, i3) ← parse.Input.declaration i2 d (some value) «theorem»
-            let r1 ←
-              core.result.Result.map
-                (parse.Input.read.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleTupleUsize
-                allocioreadReadInst) r len
-            let r2 ←
-              core.result.Result.map_err
-                (parse.Input.read.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorError
-                allocioreadReadInst) r1 line_no
-            ok (Sum.inl (r2, i3))
-        | some len => ok (Sum.inl (core.result.Result.Ok len, i2))
-      match s1 with
-      | Sum.inl p =>
-        let (r, i3) := p
-        ok (Sum.inr (r, line_no, i3, c1, rest, fun d => d))
-      | Sum.inr t => ok (Sum.inl t)
-    else ok (Sum.inl (line_no, i1, rest))
-  let (r, i2, i3, d, back) ←
-    match s with
-    | Sum.inl t =>
-      do
-      let (i4, i5, rest1) := t
-      let o ← memchr.memchr.memchr 10#u8 rest1
-      let i6 := Slice.len rest1
-      let len ← lift (core.option.Option.unwrap_or o i6)
-      let line ←
-        core.slice.index.Slice.index
-          (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8) rest1
-          { «end» := len }
-      let (i7, c2, result, back1) ←
-        if line_no = 1#u64
-        then
-          do
-          let (r1, c3, call_mut_back) ←
-            parse.Input.read.closure.Insts.CoreOpsFunctionFnMutTupleShared1SliceU8ResultRecordError.call_mut
-              allocioreadReadInst c1 line
-          let result1 ←
-            core.result.Result.and_then
-              parse.metadata.Insts.CoreOpsFunctionFnOnceTupleRecordResultTupleError
-              r1 ()
-          ok (i5, c3, result1, fun c4 => let d1 := call_mut_back c4
-                                         d1)
-        else
-          do
-          let (r1, c3, call_mut_back) ←
-            parse.Input.read.closure.Insts.CoreOpsFunctionFnMutTupleShared1SliceU8ResultRecordError.call_mut
-              allocioreadReadInst c1 line
-          let (result1, c4) ←
-            core.result.Result.and_thenRecordErrorTuplereadclosure_1closure_2
-              allocioreadReadInst r1 i5
-          ok (c4, c3, result1, fun c5 => let d1 := call_mut_back c5
-                                         d1)
-      let r1 ←
-        core.result.Result.map
-          (parse.Input.read.closure_1.closure_3.Insts.CoreOpsFunctionFnOnceTupleTupleUsize
-          allocioreadReadInst) result len
-      let r2 ←
-        core.result.Result.map_err
-          (parse.Input.read.closure_1.closure_4.Insts.CoreOpsFunctionFnOnceTupleErrorError
-          allocioreadReadInst) r1 line_no
-      ok (r2, i4, i7, c2, fun d1 => back1 d1)
-    | Sum.inr t => ok (let (r1, i4, i5, d1, _, f) := t
-                       (r1, i4, i5, d1, f))
-  let back1 :=
-    fun (c2 : parse.Input.read.closure_1 T0) =>
-      let (i4, _, _) := c2
-      (i4, i1, c1)
-  let back2 :=
-    fun (c2 : parse.Input.read.closure_1 T0) =>
-      let (_, i4, _) := c2
-      (i, i4, c1)
-  let back3 :=
-    fun (c2 : parse.Input.read.closure_1 T0) =>
-      let (_, _, c3) := c2
-      (i, i1, c3)
-  let back4 :=
-    fun c2 => (c2,
-      fun (c3 : parse.Input.read.closure_1 T0) =>
-        let (_, _, d1) := c3
-        let d2 := back d1
-        (i, i1, d2))
-  ok (r, (i2, i3, d), back1, back2, back3, back4)
-
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::remove]:
     Source: 'src/verified_macros.rs', lines 43:8-43:63; this code is generated from a macro invocation at: 'src/verified_interner.rs', lines 39:0-81:1
     Visibility: public -/
@@ -70055,90 +69259,91 @@ def term.Terms.checkpoint
   ok (i, i1)
 
 /-- [leap_kernel::quotient::add]:
-    Source: 'src/quotient.rs', lines 8:0-132:1
+    Source: 'src/quotient.rs', lines 9:0-134:1
     Visibility: public -/
-def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((core.result.Result Unit error_ast.Error) × parse.Input) := do
+def quotient.add (input : parse.Input) (v : json.Value) : Result ((core.result.Result Unit error_ast.Error) × parse.Input) := do
   let s ← nbe.Store.Insts.CoreDefaultDefault.default
   let s1 ← lift (Array.to_slice (Array.make 4#usize [ toStr "name", toStr "levelParams", toStr "type", toStr "kind" ]))
-  let r ← parse.exactly v s1
+  let r ← ingest.exactly v s1
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   let (r1, t, e, s2) ←
     match cf with
     | core.ops.control_flow.ControlFlow.Continue _ =>
       do
-      let r2 ← parse.field v (toStr "kind")
+      let r2 ← json.Value.field v (toStr "kind")
       let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r2
       let s3 : _root_.Sum (core.result.Result Unit error_ast.Error) (_root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms ×
-        env.Environment × nbe.Store × serde_json.value.Value) ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment ×
-        nbe.Store)) ←
+        env.Environment × nbe.Store × Str × json.Document) ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store))
+        ←
         match cf1 with
-        | core.ops.control_flow.ControlFlow.Continue val =>
+        | core.ops.control_flow.ControlFlow.Continue v1 =>
           do
-          let r3 ← parse.string val
+          let r3 ← json.Value.as_str v1
           let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r3
           match cf2 with
-          | core.ops.control_flow.ControlFlow.Continue val1 =>
-            let s4 ← core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str val1
+          | core.ops.control_flow.ControlFlow.Continue val =>
+            let kind ← alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref Str.Insts.AllocBorrowToOwnedString val
+            let s4 ← core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str kind
             let r4 ← parse.Input.base_decl { input with checks := s } v (env.Kind.Quot s4)
             let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r4
             let s5 : _root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store) ((core.result.Result Unit
-              error_ast.Error) × term.Terms × env.Environment × nbe.Store × serde_json.value.Value) ←
+              error_ast.Error) × term.Terms × env.Environment × nbe.Store × Str × json.Document) ←
               match cf3 with
-              | core.ops.control_flow.ControlFlow.Continue val2 =>
+              | core.ops.control_flow.ControlFlow.Continue val1 =>
                 do
-                let b ← Str.Insts.CoreCmpPartialEqStr.eq val1 (toStr "type")
+                let b ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "type")
                 let s6 : _root_.Sum Str ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store × env.Decl) ←
                   if b
                   then ok (Sum.inl (toStr "Quot"))
                   else
                     do
-                    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq val1 (toStr "ctor")
+                    let b1 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ctor")
                     if b1
                     then ok (Sum.inl (toStr "Quot.mk"))
                     else
-                      let b2 ← Str.Insts.CoreCmpPartialEqStr.eq val1 (toStr "lift")
+                      let b2 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
                       if b2
                       then ok (Sum.inl (toStr "Quot.lift"))
                       else
-                        let b3 ← Str.Insts.CoreCmpPartialEqStr.eq val1 (toStr "ind")
+                        let b3 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
                         if b3
                         then ok (Sum.inl (toStr "Quot.ind"))
                         else
                           let e1 ← core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str (toStr "unknown quotient kind")
-                          ok (Sum.inr (core.result.Result.Err e1, input.t, input.env, s, val2))
+                          ok (Sum.inr (core.result.Result.Err e1, input.t, input.env, s, val1))
                 let s7 : _root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store × env.Decl)
-                  ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store × serde_json.value.Value) ←
+                  ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store × Str × json.Document) ←
                   match s6 with
                   | Sum.inl expected =>
                     do
-                    let i ← lift (UScalar.cast .Usize val2.name)
+                    let i ← lift (UScalar.cast .Usize val1.name)
                     let a ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index input.env.names i
                     let s8 ← lift (alloc.sync.Arc.as_ref a)
                     let b1 ← core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr s8 expected
                     if b1
                     then
                       let e1 ← core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str (toStr "invalid quotient name")
-                      ok (Sum.inl (core.result.Result.Err e1, input.t, input.env, s, val2))
+                      ok (Sum.inl (core.result.Result.Err e1, input.t, input.env, s, val1))
                     else
-                      let b2 ← Str.Insts.CoreCmpPartialEqStr.eq val1 (toStr "lift")
+                      let b2 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
                       let count ← if b2
                                   then ok 2#usize
                                   else ok 1#usize
-                      let i1 := alloc.vec.Vec.len val2.params
+                      let i1 := alloc.vec.Vec.len val1.params
                       if i1 != count
                       then
                         let e1 ← core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str (toStr "quotient universe arity")
-                        ok (Sum.inl (core.result.Result.Err e1, input.t, input.env, s, val2))
+                        ok (Sum.inl (core.result.Result.Err e1, input.t, input.env, s, val1))
                       else
-                        let i2 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) val2.params 0#usize
+                        let i2 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) val1.params 0#usize
                         let (u, t1) ← term.Terms.level input.t (level_ast.Univ.Param i2)
-                        let (t2, v1) ←
+                        let (t2, v2) ←
                           if count = 2#usize
                           then
                             do
-                            let i3 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) val2.params 1#usize
-                            let (v2, t3) ← term.Terms.level t1 (level_ast.Univ.Param i3)
-                            ok (t3, v2)
+                            let i3 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) val1.params 1#usize
+                            let (v3, t3) ← term.Terms.level t1 (level_ast.Univ.Param i3)
+                            ok (t3, v3)
                           else ok (t1, 0#u32)
                         let (quot, e1) ← env.Environment.name input.env (toStr "Quot")
                         let (mk, e2) ← env.Environment.name e1 (toStr "Quot.mk")
@@ -70146,30 +69351,30 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                         let r5 ← env.Environment.get e3 eq
                         let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r5
                         let s9 : _root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms × nbe.Store) ((core.result.Result Unit
-                          error_ast.Error) × term.Terms × env.Environment × nbe.Store × serde_json.value.Value) ←
+                          error_ast.Error) × term.Terms × env.Environment × nbe.Store × Str × json.Document) ←
                           match cf4 with
-                          | core.ops.control_flow.ControlFlow.Continue val3 =>
+                          | core.ops.control_flow.ControlFlow.Continue val2 =>
                             do
                             let s10 : _root_.Sum (env.Kind × env.Kind) (_root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms ×
-                              env.Environment × nbe.Store × serde_json.value.Value) ((core.result.Result Unit error_ast.Error) × term.Terms ×
+                              env.Environment × nbe.Store × Str × json.Document) ((core.result.Result Unit error_ast.Error) × term.Terms ×
                               nbe.Store)) ←
-                              match val3.kind with
+                              match val2.kind with
                               | env.Kind.Axiom => ok (Sum.inl (env.Kind.Axiom, env.Kind.Axiom))
-                              | env.Kind.Definition _ _ => ok (Sum.inl (val3.kind, val3.kind))
+                              | env.Kind.Definition _ _ => ok (Sum.inl (val2.kind, val2.kind))
                               | env.Kind.Opaque => ok (Sum.inl (env.Kind.Opaque, env.Kind.Opaque))
                               | env.Kind.Inductive i3 i4 ctors _ _ =>
                                 do
                                 let s11 : _root_.Sum Unit (_root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment ×
-                                  nbe.Store × serde_json.value.Value) ((core.result.Result Unit error_ast.Error) × term.Terms × nbe.Store)) ←
+                                  nbe.Store × Str × json.Document) ((core.result.Result Unit error_ast.Error) × term.Terms × nbe.Store)) ←
                                   match i3.val with
                                   | 2 =>
                                     match i4.val with
                                     | 1 =>
                                       do
-                                      let i5 := alloc.vec.Vec.len val3.params
+                                      let i5 := alloc.vec.Vec.len val2.params
                                       let s12 : _root_.Sum Unit (_root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms ×
-                                        env.Environment × nbe.Store × serde_json.value.Value) ((core.result.Result Unit error_ast.Error) ×
-                                        term.Terms × nbe.Store)) ←
+                                        env.Environment × nbe.Store × Str × json.Document) ((core.result.Result Unit error_ast.Error) × term.Terms
+                                        × nbe.Store)) ←
                                         if i5 != 1#usize
                                         then ok (Sum.inl ())
                                         else
@@ -70182,15 +69387,15 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                             let r6 ← env.Environment.get e3 i7
                                             let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r6
                                             let s13 : _root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms × nbe.Store)
-                                              ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store ×
-                                              serde_json.value.Value) ←
+                                              ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store × Str ×
+                                              json.Document) ←
                                               match cf5 with
-                                              | core.ops.control_flow.ControlFlow.Continue val4 =>
+                                              | core.ops.control_flow.ControlFlow.Continue val3 =>
                                                 do
-                                                let i8 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) val3.params 0#usize
+                                                let i8 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) val2.params 0#usize
                                                 let (eu, t3) ← term.Terms.level t2 (level_ast.Univ.Param i8)
-                                                let v2 ← alloc.vec.CloneVec.clone core.clone.CloneU32 val3.params
-                                                let (eqcheck, new_back) ← check.Checker.new t3 e3 s v2
+                                                let v3 ← alloc.vec.CloneVec.clone core.clone.CloneU32 val2.params
+                                                let (eqcheck, new_back) ← check.Checker.new t3 e3 s v3
                                                 let (sort, t4) ← term.Terms.node eqcheck.t (expr_ast.Node.Sort eu)
                                                 let (prop, t5) ← term.Terms.node t4 (expr_ast.Node.Sort 0#u32)
                                                 let (a1, eqcheck1, local_back) ← check.Checker.local { eqcheck with t := t5 } sort none
@@ -70198,7 +69403,7 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                                 let (y, eqcheck3, local_back2) ← check.Checker.local eqcheck2 a1 none
                                                 let s14 ← lift (Array.to_slice (Array.make 3#usize [ a1, x, y ]))
                                                 let (expected_eq, eqcheck4, bind_back) ← check.Checker.bind eqcheck3 s14 prop false
-                                                let b3 ← term.Terms.same_structure eqcheck4.t expected_eq val3.ty
+                                                let b3 ← term.Terms.same_structure eqcheck4.t expected_eq val2.ty
                                                 if b3
                                                 then
                                                   let s15 ← lift (Array.to_slice (Array.make 1#usize [ eu ]))
@@ -70208,13 +69413,13 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                                   let s17 ← lift (Array.to_slice (Array.make 2#usize [ a1, x ]))
                                                   let (expected_ctor, eqcheck5, bind_back1) ←
                                                     check.Checker.bind { eqcheck4 with t := t7 } s17 et false
-                                                  let s18 := alloc.vec.Vec.deref val4.params
+                                                  let s18 := alloc.vec.Vec.deref val3.params
                                                   let s19 ← lift (Array.to_slice (Array.make 1#usize [ eu ]))
-                                                  let (actual_ctor, t8) ← term.Terms.instantiate_levels eqcheck5.t val4.ty s18 s19
+                                                  let (actual_ctor, t8) ← term.Terms.instantiate_levels eqcheck5.t val3.ty s18 s19
                                                   let b4 ← term.Terms.same_structure t8 expected_ctor actual_ctor
                                                   let s20 : _root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms × nbe.Store)
-                                                    ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store ×
-                                                    serde_json.value.Value) ←
+                                                    ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store × Str ×
+                                                    json.Document) ←
                                                     if b4
                                                     then
                                                       do
@@ -70225,8 +69430,8 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                                       let c4 := local_back1 { eqcheck2 with t := c3.t, store := c3.store }
                                                       let c5 := local_back { eqcheck1 with t := c4.t, store := c4.store }
                                                       let (t9, s21) := new_back { eqcheck with t := c5.t, store := c5.store }
-                                                      let v3 ← alloc.vec.CloneVec.clone core.clone.CloneU32 val2.params
-                                                      let (ck, new_back1) ← check.Checker.new t9 e3 s21 v3
+                                                      let v4 ← alloc.vec.CloneVec.clone core.clone.CloneU32 val1.params
+                                                      let (ck, new_back1) ← check.Checker.new t9 e3 s21 v4
                                                       let (su, t10) ← term.Terms.node ck.t (expr_ast.Node.Sort u)
                                                       let (prop1, t11) ← term.Terms.node t10 (expr_ast.Node.Sort 0#u32)
                                                       let (alpha, ck1, local_back3) ← check.Checker.local { ck with t := t11 } su none
@@ -70249,7 +69454,7 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                                                                         (c7.t, c7.store))
                                                         else
                                                           do
-                                                          let b6 ← Str.Insts.CoreCmpPartialEqStr.eq val1 (toStr "ctor")
+                                                          let b6 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ctor")
                                                           if b6
                                                           then
                                                             let s25 ← lift (Array.to_slice (Array.make 3#usize [ alpha, rel, a2 ]))
@@ -70260,7 +69465,7 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                                           else
                                                             if b2
                                                             then
-                                                              let (sv, t14) ← term.Terms.node t13 (expr_ast.Node.Sort v1)
+                                                              let (sv, t14) ← term.Terms.node t13 (expr_ast.Node.Sort v2)
                                                               let (beta, ck7, local_back7) ← check.Checker.local { ck5 with t := t14 } sv none
                                                               let s25 ← lift (Array.to_slice (Array.make 1#usize [ a2 ]))
                                                               let (ft, ck8, bind_back3) ← check.Checker.bind ck7 s25 beta false
@@ -70270,7 +69475,7 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                                               let (h, ck10, local_back9) ← check.Checker.local { ck9 with t := t15 } rab none
                                                               let (fa, t16) ← term.Terms.app ck10.t f a2
                                                               let (fb, t17) ← term.Terms.app t16 f b5
-                                                              let s27 ← lift (Array.to_slice (Array.make 1#usize [ v1 ]))
+                                                              let s27 ← lift (Array.to_slice (Array.make 1#usize [ v2 ]))
                                                               let (eq1, t18) ← term.Terms.constant t17 eq s27
                                                               let s28 ← lift (Array.to_slice (Array.make 3#usize [ beta, fa, fb ]))
                                                               let (eq2, t19) ← term.Terms.apps t18 eq1 s28
@@ -70292,7 +69497,7 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                                                   let c14 := local_back7 { ck7 with t := c13.t, store := c13.store }
                                                                   (c14.t, c14.store))
                                                             else
-                                                              let b7 ← Str.Insts.CoreCmpPartialEqStr.eq val1 (toStr "ind")
+                                                              let b7 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
                                                               massert b7
                                                               let (x1, ck7, local_back7) ← check.Checker.local { ck5 with t := t13 } q1 none
                                                               let s25 ← lift (Array.to_slice (Array.make 1#usize [ x1 ]))
@@ -70321,19 +69526,19 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                                                   let c12 := bind_back3 { ck8 with t := c11.t, store := c11.store }
                                                                   let c13 := local_back7 { ck7 with t := c12.t, store := c12.store }
                                                                   (c13.t, c13.store))
-                                                      let (r7, ck7, defeq_back) ← check.Checker.defeq ck6 val2.ty expected1
+                                                      let (r7, ck7, defeq_back) ← check.Checker.defeq ck6 val1.ty expected1
                                                       let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r7
                                                       let s25 : _root_.Sum ((core.result.Result Unit error_ast.Error) × check.Checker ×
                                                         (check.Checker → (term.Terms × nbe.Store))) (_root_.Sum ((core.result.Result Unit
-                                                        error_ast.Error) × term.Terms × env.Environment × nbe.Store × serde_json.value.Value)
+                                                        error_ast.Error) × term.Terms × env.Environment × nbe.Store × Str × json.Document)
                                                         ((core.result.Result Unit error_ast.Error) × check.Checker × (check.Checker → (term.Terms ×
                                                         nbe.Store)))) ←
                                                         match cf6 with
-                                                        | core.ops.control_flow.ControlFlow.Continue val5 =>
-                                                          if val5
+                                                        | core.ops.control_flow.ControlFlow.Continue val4 =>
+                                                          if val4
                                                           then
                                                             do
-                                                            let (r8, ck8, infer_sort_back) ← check.Checker.infer_sort ck7 val2.ty true
+                                                            let (r8, ck8, infer_sort_back) ← check.Checker.infer_sort ck7 val1.ty true
                                                             let cf7 ← core.result.Result.Insts.CoreOpsTry.branch r8
                                                             match cf7 with
                                                             | core.ops.control_flow.ControlFlow.Continue _ =>
@@ -70347,8 +69552,8 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                                               let c12 := local_back4 { ck2 with t := c11.t, store := c11.store }
                                                               let c13 := local_back3 { ck1 with t := c12.t, store := c12.store }
                                                               let (t15, s27) := new_back1 { ck with t := c13.t, store := c13.store }
-                                                              let (r9, e4) ← env.Environment.insert e3 val2
-                                                              ok (Sum.inr (Sum.inl (r9, t15, e4, s27, v)))
+                                                              let (r9, e4) ← env.Environment.insert e3 val1
+                                                              ok (Sum.inr (Sum.inl (r9, t15, e4, s27, v.text, v.doc)))
                                                             | core.ops.control_flow.ControlFlow.Break residual =>
                                                               let r9 ←
                                                                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit
@@ -70375,7 +69580,7 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                                                                           (c7.t, c7.store)))
                                                       let s26 : _root_.Sum ((core.result.Result Unit error_ast.Error) × check.Checker ×
                                                         (check.Checker → (term.Terms × nbe.Store))) ((core.result.Result Unit error_ast.Error) ×
-                                                        term.Terms × env.Environment × nbe.Store × serde_json.value.Value) ←
+                                                        term.Terms × env.Environment × nbe.Store × Str × json.Document) ←
                                                         match s25 with
                                                         | Sum.inl t14 =>
                                                           let (r8, ck8, back1) := t14
@@ -70435,8 +69640,8 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                             | Sum.inl t3 => ok (Sum.inr (Sum.inr t3))
                                             | Sum.inr t3 => ok (Sum.inr (Sum.inl t3))
                                       let s13 : _root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms × nbe.Store)
-                                        ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store ×
-                                        serde_json.value.Value) ←
+                                        ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store × Str ×
+                                        json.Document) ←
                                         match s12 with
                                         | Sum.inl _ =>
                                           do
@@ -70453,11 +69658,11 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                                     | _ => ok (Sum.inl ())
                                   | _ => ok (Sum.inl ())
                                 match s11 with
-                                | Sum.inl _ => ok (Sum.inl (val3.kind, val3.kind))
+                                | Sum.inl _ => ok (Sum.inl (val2.kind, val2.kind))
                                 | Sum.inr s12 => ok (Sum.inr s12)
-                              | env.Kind.Constructor _ _ _ => ok (Sum.inl (val3.kind, val3.kind))
-                              | env.Kind.Recursor _ _ _ _ _ _ _ => ok (Sum.inl (val3.kind, val3.kind))
-                              | env.Kind.Quot _ => ok (Sum.inl (val3.kind, val3.kind))
+                              | env.Kind.Constructor _ _ _ => ok (Sum.inl (val2.kind, val2.kind))
+                              | env.Kind.Recursor _ _ _ _ _ _ _ => ok (Sum.inl (val2.kind, val2.kind))
+                              | env.Kind.Quot _ => ok (Sum.inl (val2.kind, val2.kind))
                             match s10 with
                             | Sum.inl _ =>
                               let e4 ←
@@ -70475,7 +69680,7 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                             ok (Sum.inl (r6, t2, s))
                         match s9 with
                         | Sum.inl t3 => let (r6, t4, s10) := t3
-                                        ok (Sum.inl (r6, t4, e3, s10, val2))
+                                        ok (Sum.inl (r6, t4, e3, s10, val1))
                         | Sum.inr t3 => ok (Sum.inr t3)
                   | Sum.inr t1 => ok (Sum.inl t1)
                 match s7 with
@@ -70499,7 +69704,7 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
           let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual Unit (core.convert.FromSame error_ast.Error) residual
           ok (Sum.inl r3)
       let s4 : _root_.Sum ((core.result.Result Unit error_ast.Error) × term.Terms × env.Environment × nbe.Store) ((core.result.Result Unit
-        error_ast.Error) × term.Terms × env.Environment × nbe.Store × serde_json.value.Value) ←
+        error_ast.Error) × term.Terms × env.Environment × nbe.Store × Str × json.Document) ←
         match s3 with
         | Sum.inl r3 => ok (Sum.inl (r3, input.t, input.env, s))
         | Sum.inr s5 => match s5 with
@@ -70507,7 +69712,7 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
                         | Sum.inr t1 => ok (Sum.inl t1)
       match s4 with
       | Sum.inl t1 => ok t1
-      | Sum.inr t1 => ok (let (r3, t2, e1, s5, _) := t1
+      | Sum.inr t1 => ok (let (r3, t2, e1, s5, _, _) := t1
                           (r3, t2, e1, s5))
     | core.ops.control_flow.ControlFlow.Break residual =>
       do
@@ -70516,7 +69721,7 @@ def quotient.add (input : parse.Input) (v : serde_json.value.Value) : Result ((c
   ok (r1, { input with t, env := e, checks := s2 })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::constant::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::constant::{closure}<'_0>}::call_once]:
-    Source: 'src/parse.rs', lines 597:37-597:68 -/
+    Source: 'src/parse.rs', lines 579:37-579:68 -/
 def
   parse.Input.constant.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str.call_once
   (c : parse.Input.constant.closure)
@@ -70526,7 +69731,7 @@ def
   ok (toStr "definition height too big")
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::constant::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::constant::{closure}<'_0>}]
-    Source: 'src/parse.rs', lines 597:37-597:68 -/
+    Source: 'src/parse.rs', lines 579:37-579:68 -/
 @[reducible]
 def
   parse.Input.constant.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
@@ -70537,13 +69742,14 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::constant]:
-    Source: 'src/parse.rs', lines 564:4-626:5 -/
+    Source: 'src/parse.rs', lines 545:4-608:5 -/
 def parse.Input.constant
-  (self : parse.Input) (v : serde_json.value.Value) (c : parse.Constant) :
+  (self : parse.Input) (v : json.Value) (c : parse.Constant) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
   := do
-  let s : _root_.Sum parse.Constant ((core.result.Result Unit error_ast.Error)
-    × parse.Input × serde_json.value.Value × parse.Constant) ←
+  let s : _root_.Sum (parse.Constant × Str × json.Document × Std.U32)
+    ((core.result.Result Unit error_ast.Error) × Str × json.Document ×
+    parse.Constant) ←
     match c with
     | parse.Constant.Axiom =>
       do
@@ -70552,16 +69758,16 @@ def parse.Input.constant
           (Array.make 4#usize [
             toStr "name", toStr "levelParams", toStr "type", toStr "isUnsafe"
             ]))
-      let r ← parse.exactly v s1
+      let r ← ingest.exactly v s1
       let cf ← core.result.Result.Insts.CoreOpsTry.branch r
       match cf with
-      | core.ops.control_flow.ControlFlow.Continue _ =>
-        ok (Sum.inl parse.Constant.Axiom)
+      | core.ops.control_flow.ControlFlow.Continue v1 =>
+        ok (Sum.inl (parse.Constant.Axiom, v1.text, v1.doc, v1.index))
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame error_ast.Error) residual
-        ok (Sum.inr (r1, self, v, parse.Constant.Axiom))
+        ok (Sum.inr (r1, v.text, v.doc, parse.Constant.Axiom))
     | parse.Constant.Definition =>
       do
       let s1 ←
@@ -70570,16 +69776,16 @@ def parse.Input.constant
             toStr "name", toStr "levelParams", toStr "type", toStr "value",
             toStr "hints", toStr "safety", toStr "all"
             ]))
-      let r ← parse.exactly v s1
+      let r ← ingest.exactly v s1
       let cf ← core.result.Result.Insts.CoreOpsTry.branch r
       match cf with
-      | core.ops.control_flow.ControlFlow.Continue _ =>
-        ok (Sum.inl parse.Constant.Definition)
+      | core.ops.control_flow.ControlFlow.Continue v1 =>
+        ok (Sum.inl (parse.Constant.Definition, v1.text, v1.doc, v1.index))
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame error_ast.Error) residual
-        ok (Sum.inr (r1, self, v, parse.Constant.Definition))
+        ok (Sum.inr (r1, v.text, v.doc, parse.Constant.Definition))
     | parse.Constant.Opaque =>
       do
       let s1 ←
@@ -70588,16 +69794,16 @@ def parse.Input.constant
             toStr "name", toStr "levelParams", toStr "type", toStr "value",
             toStr "isUnsafe", toStr "all"
             ]))
-      let r ← parse.exactly v s1
+      let r ← ingest.exactly v s1
       let cf ← core.result.Result.Insts.CoreOpsTry.branch r
       match cf with
-      | core.ops.control_flow.ControlFlow.Continue _ =>
-        ok (Sum.inl parse.Constant.Opaque)
+      | core.ops.control_flow.ControlFlow.Continue v1 =>
+        ok (Sum.inl (parse.Constant.Opaque, v1.text, v1.doc, v1.index))
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame error_ast.Error) residual
-        ok (Sum.inr (r1, self, v, parse.Constant.Opaque))
+        ok (Sum.inr (r1, v.text, v.doc, parse.Constant.Opaque))
     | parse.Constant.Theorem =>
       do
       let s1 ←
@@ -70606,512 +69812,509 @@ def parse.Input.constant
             toStr "name", toStr "levelParams", toStr "type", toStr "value",
             toStr "all"
             ]))
-      let r ← parse.exactly v s1
+      let r ← ingest.exactly v s1
       let cf ← core.result.Result.Insts.CoreOpsTry.branch r
       match cf with
-      | core.ops.control_flow.ControlFlow.Continue _ =>
-        ok (Sum.inl parse.Constant.Theorem)
+      | core.ops.control_flow.ControlFlow.Continue v1 =>
+        ok (Sum.inl (parse.Constant.Theorem, v1.text, v1.doc, v1.index))
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame error_ast.Error) residual
-        ok (Sum.inr (r1, self, v, parse.Constant.Theorem))
-  match s with
-  | Sum.inl c1 =>
-    let s1 : _root_.Sum (parse.Constant × env.Kind) ((core.result.Result Unit
-      error_ast.Error) × parse.Constant) ←
-      match c1 with
-      | parse.Constant.Axiom =>
-        ok (Sum.inl (parse.Constant.Axiom, env.Kind.Axiom))
-      | parse.Constant.Definition =>
-        do
-        let r ← parse.field v (toStr "value")
-        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-        let s2 : _root_.Sum (core.result.Result Unit error_ast.Error)
-          (_root_.Sum (parse.Constant × env.Kind) (core.result.Result Unit
-          error_ast.Error)) ←
-          match cf with
-          | core.ops.control_flow.ControlFlow.Continue val =>
-            do
-            let r1 ← parse.Input.expr self val
-            let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-            match cf1 with
-            | core.ops.control_flow.ControlFlow.Continue val1 =>
-              let r2 ← parse.field v (toStr "hints")
-              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-              let s3 : _root_.Sum (core.result.Result Unit error_ast.Error)
-                (parse.Constant × env.Kind) ←
-                match cf2 with
-                | core.ops.control_flow.ControlFlow.Continue val2 =>
-                  do
-                  let b ←
-                    serde_json.value.Value.Insts.CoreCmpPartialEqStr.eq val2
-                      (toStr "abbrev")
-                  if b
-                  then
-                    ok (Sum.inr (parse.Constant.Definition, env.Kind.Definition
-                      val1 env.Hints.Abbrev))
-                  else
-                    let b1 ←
-                      serde_json.value.Value.Insts.CoreCmpPartialEqStr.eq val2
-                        (toStr "opaque")
-                    let s4 : _root_.Sum env.Hints (core.result.Result Unit
-                      error_ast.Error) ←
-                      if b1
-                      then ok (Sum.inl env.Hints.Opaque)
-                      else
-                        do
-                        let s5 ←
-                          lift (Array.to_slice
-                            (Array.make 1#usize [ toStr "regular" ]))
-                        let r3 ← parse.exactly val2 s5
-                        let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-                        let s6 : _root_.Sum (core.result.Result Unit
-                          error_ast.Error) env.Hints ←
-                          match cf3 with
-                          | core.ops.control_flow.ControlFlow.Continue _ =>
-                            do
-                            let r4 ← parse.uint val2 (toStr "regular")
-                            let cf4 ←
-                              core.result.Result.Insts.CoreOpsTry.branch r4
-                            match cf4 with
-                            | core.ops.control_flow.ControlFlow.Continue val3
-                              =>
-                              let r5 ←
-                                core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from
-                                  val3
-                              let r6 ←
-                                core.result.Result.map_err
-                                  parse.Input.constant.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
-                                  r5 ()
-                              let cf5 ←
-                                core.result.Result.Insts.CoreOpsTry.branch r6
-                              match cf5 with
-                              | core.ops.control_flow.ControlFlow.Continue val4
+        ok (Sum.inr (r1, v.text, v.doc, parse.Constant.Theorem))
+  let s1 : _root_.Sum ((core.result.Result Unit error_ast.Error) × Str ×
+    json.Document × parse.Constant) ((core.result.Result Unit error_ast.Error)
+    × parse.Input × Str × json.Document × parse.Constant) ←
+    match s with
+    | Sum.inl t =>
+      do
+      let (c1, _, _, _) := t
+      let s2 : _root_.Sum (parse.Constant × env.Kind) ((core.result.Result Unit
+        error_ast.Error) × parse.Constant) ←
+        match c1 with
+        | parse.Constant.Axiom =>
+          ok (Sum.inl (parse.Constant.Axiom, env.Kind.Axiom))
+        | parse.Constant.Definition =>
+          do
+          let r ← json.Value.field v (toStr "value")
+          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+          let s3 : _root_.Sum (core.result.Result Unit error_ast.Error)
+            (_root_.Sum (parse.Constant × env.Kind) (core.result.Result Unit
+            error_ast.Error)) ←
+            match cf with
+            | core.ops.control_flow.ControlFlow.Continue v1 =>
+              do
+              let r1 ← parse.Input.expr self v1
+              let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+              match cf1 with
+              | core.ops.control_flow.ControlFlow.Continue val =>
+                let r2 ← json.Value.field v (toStr "hints")
+                let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                let s4 : _root_.Sum (core.result.Result Unit error_ast.Error)
+                  (parse.Constant × env.Kind) ←
+                  match cf2 with
+                  | core.ops.control_flow.ControlFlow.Continue v2 =>
+                    do
+                    let r3 ← json.Value.as_str v2
+                    let hint ← core.result.Result.ok r3
+                    let o ←
+                      core.option.Option.as_deref
+                        (alloc.borrow.Cow.Insts.CoreOpsDerefDeref
+                        Str.Insts.AllocBorrowToOwnedString) hint
+                    let b ←
+                      core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                        (core.cmp.PartialEqShared
+                        Str.Insts.CoreCmpPartialEqStr) o (some (toStr
+                        "abbrev"))
+                    if b
+                    then
+                      ok (Sum.inr (parse.Constant.Definition,
+                        env.Kind.Definition val env.Hints.Abbrev))
+                    else
+                      let b1 ←
+                        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                          (core.cmp.PartialEqShared
+                          Str.Insts.CoreCmpPartialEqStr) o (some (toStr
+                          "opaque"))
+                      let s5 : _root_.Sum env.Hints (core.result.Result Unit
+                        error_ast.Error) ←
+                        if b1
+                        then ok (Sum.inl env.Hints.Opaque)
+                        else
+                          do
+                          let s6 ←
+                            lift (Array.to_slice
+                              (Array.make 1#usize [ toStr "regular" ]))
+                          let r4 ← ingest.exactly v2 s6
+                          let cf3 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r4
+                          let s7 : _root_.Sum (core.result.Result Unit
+                            error_ast.Error) env.Hints ←
+                            match cf3 with
+                            | core.ops.control_flow.ControlFlow.Continue _ =>
+                              do
+                              let r5 ← parse.uint v2 (toStr "regular")
+                              let cf4 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r5
+                              match cf4 with
+                              | core.ops.control_flow.ControlFlow.Continue val1
                                 =>
-                                ok (Sum.inr (env.Hints.Regular val4))
+                                let r6 ←
+                                  core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from
+                                    val1
+                                let r7 ←
+                                  core.result.Result.map_err
+                                    parse.Input.constant.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
+                                    r6 ()
+                                let cf5 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch r7
+                                match cf5 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val2 =>
+                                  ok (Sum.inr (env.Hints.Regular val2))
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r8 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      Unit
+                                      error_ast.Error.Insts.CoreConvertFromShared0Str
+                                      residual
+                                  ok (Sum.inl r8)
                               | core.ops.control_flow.ControlFlow.Break
                                 residual =>
-                                let r7 ←
+                                let r6 ←
                                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                    Unit
-                                    error_ast.Error.Insts.CoreConvertFromShared0Str
-                                    residual
-                                ok (Sum.inl r7)
+                                    Unit (core.convert.FromSame
+                                    error_ast.Error) residual
+                                ok (Sum.inl r6)
                             | core.ops.control_flow.ControlFlow.Break residual
                               =>
+                              do
                               let r5 ←
                                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                   Unit (core.convert.FromSame error_ast.Error)
                                   residual
                               ok (Sum.inl r5)
-                          | core.ops.control_flow.ControlFlow.Break residual =>
-                            do
-                            let r4 ←
-                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                Unit (core.convert.FromSame error_ast.Error)
-                                residual
-                            ok (Sum.inl r4)
-                        match s6 with
-                        | Sum.inl r4 => ok (Sum.inr r4)
-                        | Sum.inr h => ok (Sum.inl h)
-                    match s4 with
-                    | Sum.inl hints =>
-                      ok (Sum.inr (parse.Constant.Definition,
-                        env.Kind.Definition val1 hints))
-                    | Sum.inr r3 => ok (Sum.inl r3)
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  do
-                  let r3 ←
-                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                      Unit (core.convert.FromSame error_ast.Error) residual
-                  ok (Sum.inl r3)
-              match s3 with
-              | Sum.inl r3 => ok (Sum.inr (Sum.inr r3))
-              | Sum.inr p => ok (Sum.inr (Sum.inl p))
+                          match s7 with
+                          | Sum.inl r5 => ok (Sum.inr r5)
+                          | Sum.inr h => ok (Sum.inl h)
+                      match s5 with
+                      | Sum.inl hints =>
+                        ok (Sum.inr (parse.Constant.Definition,
+                          env.Kind.Definition val hints))
+                      | Sum.inr r4 => ok (Sum.inl r4)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    do
+                    let r3 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Unit (core.convert.FromSame error_ast.Error) residual
+                    ok (Sum.inl r3)
+                match s4 with
+                | Sum.inl r3 => ok (Sum.inr (Sum.inr r3))
+                | Sum.inr p => ok (Sum.inr (Sum.inl p))
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r2 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame error_ast.Error) residual
+                ok (Sum.inl r2)
             | core.ops.control_flow.ControlFlow.Break residual =>
-              let r2 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame error_ast.Error) residual
-              ok (Sum.inl r2)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            do
-            let r1 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame error_ast.Error) residual
-            ok (Sum.inl r1)
-        let s3 : _root_.Sum (core.result.Result Unit error_ast.Error)
-          (parse.Constant × env.Kind) ←
-          match s2 with
-          | Sum.inl r1 => ok (Sum.inl r1)
-          | Sum.inr s4 =>
-            match s4 with
-            | Sum.inl p => ok (Sum.inr p)
-            | Sum.inr r1 => ok (Sum.inl r1)
-        match s3 with
-        | Sum.inl r1 => ok (Sum.inr (r1, parse.Constant.Definition))
-        | Sum.inr p => ok (Sum.inl p)
-      | parse.Constant.Opaque =>
-        ok (Sum.inl (parse.Constant.Opaque, env.Kind.Opaque))
-      | parse.Constant.Theorem =>
-        ok (Sum.inl (parse.Constant.Theorem, env.Kind.Opaque))
-    let s2 : _root_.Sum ((core.result.Result Unit error_ast.Error) ×
-      parse.Constant) ((core.result.Result Unit error_ast.Error) × parse.Input
-      × serde_json.value.Value × parse.Constant) ←
-      match s1 with
-      | Sum.inl p =>
-        do
-        let (c2, kind) := p
-        let b ←
-          match c2 with
-          | parse.Constant.Axiom => ok true
-          | parse.Constant.Definition => ok false
-          | parse.Constant.Opaque => ok true
-          | parse.Constant.Theorem => ok false
-        let s3 : _root_.Sum Unit (core.result.Result Unit error_ast.Error) ←
-          if b
-          then
-            do
-            let r ← parse.flag v (toStr "isUnsafe")
-            let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-            match cf with
-            | core.ops.control_flow.ControlFlow.Continue _ => ok (Sum.inl ())
-            | core.ops.control_flow.ControlFlow.Break residual =>
+              do
               let r1 ←
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   Unit (core.convert.FromSame error_ast.Error) residual
-              ok (Sum.inr r1)
-          else ok (Sum.inl ())
-        let s4 : _root_.Sum (core.result.Result Unit error_ast.Error)
-          ((core.result.Result Unit error_ast.Error) × parse.Input ×
-          serde_json.value.Value × parse.Constant) ←
-          match s3 with
-          | Sum.inl _ =>
-            do
-            let b1 ←
-              core.cmp.PartialEq.ne.trait_default
-                parse.Constant.Insts.CoreCmpPartialEqConstant c2
-                parse.Constant.Axiom
-            let s5 : _root_.Sum Unit (core.result.Result Unit error_ast.Error)
-              ←
-              if b1
-              then
-                do
-                let r ← parse.field v (toStr "all")
-                let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-                let s6 : _root_.Sum (core.result.Result Unit error_ast.Error)
-                  Unit ←
-                  match cf with
-                  | core.ops.control_flow.ControlFlow.Continue val =>
-                    do
-                    let r1 ← parse.Input.impl.names self val
-                    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-                    match cf1 with
-                    | core.ops.control_flow.ControlFlow.Continue _ =>
-                      ok (Sum.inr ())
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      let r2 ←
-                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                          Unit (core.convert.FromSame error_ast.Error) residual
-                      ok (Sum.inl r2)
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    do
-                    let r1 ←
-                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                        Unit (core.convert.FromSame error_ast.Error) residual
-                    ok (Sum.inl r1)
-                match s6 with
-                | Sum.inl r1 => ok (Sum.inr r1)
-                | Sum.inr _ => ok (Sum.inl ())
-              else ok (Sum.inl ())
-            match s5 with
-            | Sum.inl _ =>
-              let r ← parse.Input.base_decl self v kind
+              ok (Sum.inl r1)
+          let s4 : _root_.Sum (core.result.Result Unit error_ast.Error)
+            (parse.Constant × env.Kind) ←
+            match s3 with
+            | Sum.inl r1 => ok (Sum.inl r1)
+            | Sum.inr s5 =>
+              match s5 with
+              | Sum.inl p => ok (Sum.inr p)
+              | Sum.inr r1 => ok (Sum.inl r1)
+          match s4 with
+          | Sum.inl r1 => ok (Sum.inr (r1, parse.Constant.Definition))
+          | Sum.inr p => ok (Sum.inl p)
+        | parse.Constant.Opaque =>
+          ok (Sum.inl (parse.Constant.Opaque, env.Kind.Opaque))
+        | parse.Constant.Theorem =>
+          ok (Sum.inl (parse.Constant.Theorem, env.Kind.Opaque))
+      let s3 : _root_.Sum ((core.result.Result Unit error_ast.Error) ×
+        parse.Constant) ((core.result.Result Unit error_ast.Error) ×
+        parse.Input × Str × json.Document × parse.Constant) ←
+        match s2 with
+        | Sum.inl p =>
+          do
+          let (c2, kind) := p
+          let b ←
+            match c2 with
+            | parse.Constant.Axiom => ok true
+            | parse.Constant.Definition => ok false
+            | parse.Constant.Opaque => ok true
+            | parse.Constant.Theorem => ok false
+          let s4 : _root_.Sum Unit (core.result.Result Unit error_ast.Error) ←
+            if b
+            then
+              do
+              let r ← parse.flag v (toStr "isUnsafe")
               let cf ← core.result.Result.Insts.CoreOpsTry.branch r
               match cf with
-              | core.ops.control_flow.ControlFlow.Continue val =>
-                let b2 ←
-                  parse.Constant.Insts.CoreCmpPartialEqConstant.eq c2
-                    parse.Constant.Definition
-                let s6 : _root_.Sum env.Decl ((core.result.Result Unit
-                  error_ast.Error) × env.Decl) ←
-                  if b2
-                  then
-                    do
-                    let r1 ← parse.field v (toStr "safety")
-                    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-                    let s7 : _root_.Sum (core.result.Result Unit
-                      error_ast.Error) env.Decl ←
+              | core.ops.control_flow.ControlFlow.Continue _ => ok (Sum.inl ())
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r1 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame error_ast.Error) residual
+                ok (Sum.inr r1)
+            else ok (Sum.inl ())
+          let s5 : _root_.Sum (core.result.Result Unit error_ast.Error)
+            ((core.result.Result Unit error_ast.Error) × parse.Input × Str ×
+            json.Document × parse.Constant) ←
+            match s4 with
+            | Sum.inl _ =>
+              do
+              let b1 ←
+                core.cmp.PartialEq.ne.trait_default
+                  parse.Constant.Insts.CoreCmpPartialEqConstant c2
+                  parse.Constant.Axiom
+              let s6 : _root_.Sum Unit (core.result.Result Unit
+                error_ast.Error) ←
+                if b1
+                then
+                  do
+                  let r ← json.Value.field v (toStr "all")
+                  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+                  let s7 : _root_.Sum (core.result.Result Unit error_ast.Error)
+                    Unit ←
+                    match cf with
+                    | core.ops.control_flow.ControlFlow.Continue v1 =>
+                      do
+                      let r1 ← parse.Input.impl.names self v1
+                      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
                       match cf1 with
-                      | core.ops.control_flow.ControlFlow.Continue val1 =>
-                        do
-                        let r2 ← parse.string val1
-                        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-                        match cf2 with
-                        | core.ops.control_flow.ControlFlow.Continue val2 =>
-                          let b3 ←
-                            Str.Insts.CoreCmpPartialEqStr.eq val2 (toStr
-                              "safe")
-                          if b3
-                          then ok (Sum.inr val)
-                          else
-                            let b4 ←
-                              Str.Insts.CoreCmpPartialEqStr.eq val2 (toStr
-                                "unsafe")
-                            if b4
-                            then ok (Sum.inr { val with unsafe_ := true })
-                            else
-                              let b5 ←
-                                Str.Insts.CoreCmpPartialEqStr.eq val2 (toStr
-                                  "partial")
-                              if b5
-                              then ok (Sum.inr { val with «partial» := true })
-                              else
-                                let e ←
-                                  core.convert.IntoFrom.into
-                                    error_ast.Error.Insts.CoreConvertFromShared0Str
-                                    (toStr "unknown definition safety")
-                                ok (Sum.inl (core.result.Result.Err e))
-                        | core.ops.control_flow.ControlFlow.Break residual =>
-                          let r3 ←
-                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                              Unit (core.convert.FromSame error_ast.Error)
-                              residual
-                          ok (Sum.inl r3)
+                      | core.ops.control_flow.ControlFlow.Continue _ =>
+                        ok (Sum.inr ())
                       | core.ops.control_flow.ControlFlow.Break residual =>
-                        do
                         let r2 ←
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             Unit (core.convert.FromSame error_ast.Error)
                             residual
                         ok (Sum.inl r2)
-                    match s7 with
-                    | Sum.inl r2 => ok (Sum.inr (r2, val))
-                    | Sum.inr d => ok (Sum.inl d)
-                  else ok (Sum.inl val)
-                let s7 : _root_.Sum ((core.result.Result Unit error_ast.Error)
-                  × env.Decl) ((core.result.Result Unit error_ast.Error) ×
-                  parse.Input × serde_json.value.Value × parse.Constant) ←
-                  match s6 with
-                  | Sum.inl d =>
-                    do
-                    let b3 ←
-                      parse.Constant.Insts.CoreCmpPartialEqConstant.eq c2
-                        parse.Constant.Axiom
-                    let s8 : _root_.Sum (Option Std.U32) ((core.result.Result
-                      Unit error_ast.Error) × env.Decl) ←
-                      if b3
-                      then ok (Sum.inl none)
-                      else
-                        do
-                        let r1 ← parse.field v (toStr "value")
-                        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-                        let s9 : _root_.Sum (core.result.Result Unit
-                          error_ast.Error) (Option Std.U32) ←
-                          match cf1 with
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      do
+                      let r1 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          Unit (core.convert.FromSame error_ast.Error) residual
+                      ok (Sum.inl r1)
+                  match s7 with
+                  | Sum.inl r1 => ok (Sum.inr r1)
+                  | Sum.inr _ => ok (Sum.inl ())
+                else ok (Sum.inl ())
+              match s6 with
+              | Sum.inl _ =>
+                let r ← parse.Input.base_decl self v kind
+                let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+                match cf with
+                | core.ops.control_flow.ControlFlow.Continue val =>
+                  let b2 ←
+                    parse.Constant.Insts.CoreCmpPartialEqConstant.eq c2
+                      parse.Constant.Definition
+                  let s7 : _root_.Sum env.Decl ((core.result.Result Unit
+                    error_ast.Error) × env.Decl) ←
+                    if b2
+                    then
+                      do
+                      let r1 ← json.Value.field v (toStr "safety")
+                      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+                      let s8 : _root_.Sum (core.result.Result Unit
+                        error_ast.Error) env.Decl ←
+                        match cf1 with
+                        | core.ops.control_flow.ControlFlow.Continue v1 =>
+                          do
+                          let r2 ← json.Value.as_str v1
+                          let cf2 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r2
+                          match cf2 with
                           | core.ops.control_flow.ControlFlow.Continue val1 =>
-                            do
-                            let r2 ← parse.Input.expr self val1
-                            let cf2 ←
-                              core.result.Result.Insts.CoreOpsTry.branch r2
-                            match cf2 with
-                            | core.ops.control_flow.ControlFlow.Continue val2
-                              =>
-                              ok (Sum.inr (some val2))
-                            | core.ops.control_flow.ControlFlow.Break residual
-                              =>
-                              let r3 ←
-                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                                  Unit (core.convert.FromSame error_ast.Error)
-                                  residual
-                              ok (Sum.inl r3)
+                            let s9 ←
+                              alloc.borrow.Cow.Insts.CoreOpsDerefDeref.deref
+                                Str.Insts.AllocBorrowToOwnedString val1
+                            let b3 ←
+                              Str.Insts.CoreCmpPartialEqStr.eq s9 (toStr
+                                "safe")
+                            if b3
+                            then ok (Sum.inr val)
+                            else
+                              let b4 ←
+                                Str.Insts.CoreCmpPartialEqStr.eq s9 (toStr
+                                  "unsafe")
+                              if b4
+                              then ok (Sum.inr { val with unsafe_ := true })
+                              else
+                                let b5 ←
+                                  Str.Insts.CoreCmpPartialEqStr.eq s9 (toStr
+                                    "partial")
+                                if b5
+                                then
+                                  ok (Sum.inr { val with «partial» := true })
+                                else
+                                  let e ←
+                                    core.convert.IntoFrom.into
+                                      error_ast.Error.Insts.CoreConvertFromShared0Str
+                                      (toStr "unknown definition safety")
+                                  ok (Sum.inl (core.result.Result.Err e))
                           | core.ops.control_flow.ControlFlow.Break residual =>
-                            do
-                            let r2 ←
+                            let r3 ←
                               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                                 Unit (core.convert.FromSame error_ast.Error)
                                 residual
-                            ok (Sum.inl r2)
-                        match s9 with
-                        | Sum.inl r2 => ok (Sum.inr (r2, d))
-                        | Sum.inr o => ok (Sum.inl o)
-                    match s8 with
-                    | Sum.inl value =>
-                      let b4 ←
+                            ok (Sum.inl r3)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          do
+                          let r2 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              Unit (core.convert.FromSame error_ast.Error)
+                              residual
+                          ok (Sum.inl r2)
+                      match s8 with
+                      | Sum.inl r2 => ok (Sum.inr (r2, val))
+                      | Sum.inr d => ok (Sum.inl d)
+                    else ok (Sum.inl val)
+                  let s8 : _root_.Sum ((core.result.Result Unit
+                    error_ast.Error) × env.Decl) ((core.result.Result Unit
+                    error_ast.Error) × parse.Input × Str × json.Document ×
+                    parse.Constant) ←
+                    match s7 with
+                    | Sum.inl d =>
+                      do
+                      let b3 ←
                         parse.Constant.Insts.CoreCmpPartialEqConstant.eq c2
-                          parse.Constant.Theorem
-                      let (r1, self1) ← parse.Input.declaration self d value b4
-                      ok (Sum.inr (r1, self1, v, c2))
+                          parse.Constant.Axiom
+                      let s9 : _root_.Sum (Option Std.U32) ((core.result.Result
+                        Unit error_ast.Error) × env.Decl) ←
+                        if b3
+                        then ok (Sum.inl none)
+                        else
+                          do
+                          let r1 ← json.Value.field v (toStr "value")
+                          let cf1 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r1
+                          let s10 : _root_.Sum (core.result.Result Unit
+                            error_ast.Error) (Option Std.U32) ←
+                            match cf1 with
+                            | core.ops.control_flow.ControlFlow.Continue v1 =>
+                              do
+                              let r2 ← parse.Input.expr self v1
+                              let cf2 ←
+                                core.result.Result.Insts.CoreOpsTry.branch r2
+                              match cf2 with
+                              | core.ops.control_flow.ControlFlow.Continue val1
+                                =>
+                                ok (Sum.inr (some val1))
+                              | core.ops.control_flow.ControlFlow.Break
+                                residual =>
+                                let r3 ←
+                                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                    Unit (core.convert.FromSame
+                                    error_ast.Error) residual
+                                ok (Sum.inl r3)
+                            | core.ops.control_flow.ControlFlow.Break residual
+                              =>
+                              do
+                              let r2 ←
+                                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                  Unit (core.convert.FromSame error_ast.Error)
+                                  residual
+                              ok (Sum.inl r2)
+                          match s10 with
+                          | Sum.inl r2 => ok (Sum.inr (r2, d))
+                          | Sum.inr o => ok (Sum.inl o)
+                      match s9 with
+                      | Sum.inl value =>
+                        let b4 ←
+                          parse.Constant.Insts.CoreCmpPartialEqConstant.eq c2
+                            parse.Constant.Theorem
+                        let (r1, self1) ←
+                          parse.Input.declaration self d value b4
+                        ok (Sum.inr (r1, self1, v.text, v.doc, c2))
+                      | Sum.inr p1 => ok (Sum.inl p1)
                     | Sum.inr p1 => ok (Sum.inl p1)
-                  | Sum.inr p1 => ok (Sum.inl p1)
-                match s7 with
-                | Sum.inl p1 => let (r1, _) := p1
-                                ok (Sum.inl r1)
-                | Sum.inr t => ok (Sum.inr t)
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r1 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Unit (core.convert.FromSame error_ast.Error) residual
-                ok (Sum.inl r1)
+                  match s8 with
+                  | Sum.inl p1 => let (r1, _) := p1
+                                  ok (Sum.inl r1)
+                  | Sum.inr t1 => ok (Sum.inr t1)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r1 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame error_ast.Error) residual
+                  ok (Sum.inl r1)
+              | Sum.inr r => ok (Sum.inl r)
             | Sum.inr r => ok (Sum.inl r)
-          | Sum.inr r => ok (Sum.inl r)
-        match s4 with
-        | Sum.inl r => ok (Sum.inl (r, c2))
-        | Sum.inr t => ok (Sum.inr t)
-      | Sum.inr p => ok (Sum.inl p)
-    match s2 with
-    | Sum.inl p => let (r, _) := p
-                   ok (r, self)
-    | Sum.inr t => ok (let (r, i, _, _) := t
-                       (r, i))
-  | Sum.inr t => ok (let (r, i, _, _) := t
+          match s5 with
+          | Sum.inl r => ok (Sum.inl (r, c2))
+          | Sum.inr t1 => ok (Sum.inr t1)
+        | Sum.inr p => ok (Sum.inl p)
+      match s3 with
+      | Sum.inl p => let (r, c2) := p
+                     ok (Sum.inr (r, self, v.text, v.doc, c2))
+      | Sum.inr t1 => ok (Sum.inr t1)
+    | Sum.inr t => ok (Sum.inl t)
+  match s1 with
+  | Sum.inl t => let (r, _, _, _) := t
+                 ok (r, self)
+  | Sum.inr t => ok (let (r, i, _, _, _) := t
                      (r, i))
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::record]: loop 0:
-    Source: 'src/parse.rs', lines 550:8-559:9
+    Source: 'src/parse.rs', lines 531:8-540:9
     Visibility: public -/
 @[rust_loop]
 def parse.Input.record_loop
   (iter : core.array.iter.IntoIter (Str × parse.Constant) 4#usize)
-  (self : parse.Input) (v : serde_json.value.Value)
-  (object : serde_json.map.Map String serde_json.value.Value) (s : Str)
-  (s1 : Str) (s2 : Str) (s3 : Str) (s4 : Str) (s5 : Str) (s6 : Str) :
-  Result (_root_.Sum (parse.Input × serde_json.value.Value ×
-    (serde_json.map.Map String serde_json.value.Value) × Str × Str × Str ×
-    (core.array.iter.IntoIter (Str × parse.Constant) 4#usize) × Str × Str × Str
+  (self : parse.Input) (s : Str) (d : json.Document) (i : Std.U32) (s1 : Str)
+  (s2 : Str) (s3 : Str) (s4 : Str) (s5 : Str) (s6 : Str) :
+  Result (_root_.Sum (parse.Input × Str × json.Document × Std.U32 × Str × Str ×
+    Str × (core.array.iter.IntoIter (Str × parse.Constant) 4#usize) × Str × Str
     × Str × (Option (Str × parse.Constant))) ((core.result.Result Unit
-    error_ast.Error) × parse.Input × serde_json.value.Value ×
-    (serde_json.map.Map String serde_json.value.Value) × Str × Str × Str × Str
-    × Str × Str × Str))
+    error_ast.Error) × parse.Input × Str × json.Document × Std.U32 × Str × Str
+    × Str × Str × Str × Str))
   := do
   let (o, iter1) ←
     core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next iter
   match o with
-  | none => ok (Sum.inl (self, v, object, s, s1, s2, iter1, s3, s4, s5, s6, o))
+  | none => ok (Sum.inl (self, s, d, i, s1, s2, s3, iter1, s4, s5, s6, o))
   | some p =>
     let (key, c) := p
-    let o1 ←
-      serde_json.value.Value.get (Shared0T.Insts.Serde_jsonValueIndexIndex
-        Str.Insts.Serde_jsonValueIndexIndex) v key
+    let o1 ← json.Value.get { text := s, doc := d, index := i } key
     match o1 with
-    | none => parse.Input.record_loop iter1 self v object s s1 s2 s3 s4 s5 s6
-    | some v1 =>
-      let (r, self1) ← parse.Input.constant self v1 c
-      ok (Sum.inr (r, self1, v, object, s3, s4, s5, s6, s, s1, s2))
+    | none => parse.Input.record_loop iter1 self s d i s1 s2 s3 s4 s5 s6
+    | some v =>
+      let (r, self1) ← parse.Input.constant self v c
+      ok (Sum.inr (r, self1, s, d, i, s4, s5, s6, s1, s2, s3))
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::record]:
-    Source: 'src/parse.rs', lines 535:4-561:5
+    Source: 'src/parse.rs', lines 514:4-542:5
     Visibility: public -/
 def parse.Input.record
-  (self : parse.Input) (v : serde_json.value.Value) :
+  (self : parse.Input) (v : json.Value) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
   := do
-  let o ← serde_json.value.Value.as_object v
-  let r ← core.option.Option.ok_or o (toStr "export record must be an object")
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  let s : _root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input ×
-    serde_json.value.Value) ((core.result.Result Unit error_ast.Error) ×
-    parse.Input × serde_json.value.Value) ←
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      do
-      let i ← serde_json.map.MapStringValue.len val
-      if i != 1#usize
-      then
-        let e ←
-          core.convert.IntoFrom.into
-            error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-            "record must contain exactly one constructor")
-        ok (Sum.inl (core.result.Result.Err e, self, v))
-      else
-        let o1 ←
-          serde_json.value.Value.get (Shared0T.Insts.Serde_jsonValueIndexIndex
-            Str.Insts.Serde_jsonValueIndexIndex) v (toStr "inductive")
+  let b ← json.Value.is_object v
+  if b
+  then
+    let i ← json.Value.len v
+    if i != 1#usize
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+          "record must contain exactly one constructor")
+      ok (core.result.Result.Err e, self)
+    else
+      let o ← json.Value.get v (toStr "inductive")
+      match o with
+      | none =>
+        let o1 ← json.Value.get v (toStr "quot")
         match o1 with
         | none =>
-          let o2 ←
-            serde_json.value.Value.get
-              (Shared0T.Insts.Serde_jsonValueIndexIndex
-              Str.Insts.Serde_jsonValueIndexIndex) v (toStr "quot")
-          match o2 with
-          | none =>
-            let iter ←
-              Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
-                (Array.make 4#usize [
-                  (toStr "axiom", parse.Constant.Axiom), (toStr "def",
-                  parse.Constant.Definition), (toStr "opaque",
-                  parse.Constant.Opaque), (toStr "thm", parse.Constant.Theorem)
-                  ])
-            let s1 : _root_.Sum (parse.Input × serde_json.value.Value ×
-              (serde_json.map.Map String serde_json.value.Value) × Str × Str ×
-              Str × (core.array.iter.IntoIter (Str × parse.Constant) 4#usize) ×
-              Str × Str × Str × Str × (Option (Str × parse.Constant)))
-              ((core.result.Result Unit error_ast.Error) × parse.Input ×
-              serde_json.value.Value × (serde_json.map.Map String
-              serde_json.value.Value) × Str × Str × Str × Str × Str × Str ×
-              Str) ←
-              parse.Input.record_loop iter self v val (toStr "def") (toStr
-                "opaque") (toStr "thm") (toStr
-                "export record must be an object") (toStr "inductive") (toStr
-                "quot") (toStr "axiom")
-            match s1 with
-            | Sum.inl t =>
-              let (self1, v1, _, _, _, _, _, _, _, _, _, _) := t
-              let e ←
-                core.convert.IntoFrom.into
-                  error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-                  "unknown record")
-              ok (Sum.inr (core.result.Result.Err e, self1, v1))
-            | Sum.inr t =>
-              let (r1, self1, v1, _, _, _, _, _, _, _, _) := t
-              ok (Sum.inl (r1, self1, v1))
-          | some v1 =>
-            let (r1, self1) ← quotient.add self v1
-            let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-            let (r2, self2) ←
-              match cf1 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                do
-                let i1 ← self1.count + 1#usize
-                ok (core.result.Result.Ok (), { self1 with count := i1 })
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                do
-                let r3 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Unit (core.convert.FromSame error_ast.Error) residual
-                ok (r3, self1)
-            ok (Sum.inl (r2, self2, v))
+          let iter ←
+            Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
+              (Array.make 4#usize [
+                (toStr "axiom", parse.Constant.Axiom), (toStr "def",
+                parse.Constant.Definition), (toStr "opaque",
+                parse.Constant.Opaque), (toStr "thm", parse.Constant.Theorem)
+                ])
+          let s : _root_.Sum (parse.Input × Str × json.Document × Std.U32 × Str
+            × Str × Str × (core.array.iter.IntoIter (Str × parse.Constant)
+            4#usize) × Str × Str × Str × (Option (Str × parse.Constant)))
+            ((core.result.Result Unit error_ast.Error) × parse.Input × Str ×
+            json.Document × Std.U32 × Str × Str × Str × Str × Str × Str) ←
+            parse.Input.record_loop iter self v.text v.doc v.index (toStr
+              "def") (toStr "opaque") (toStr "thm") (toStr "inductive") (toStr
+              "quot") (toStr "axiom")
+          match s with
+          | Sum.inl t =>
+            let (self1, _, _, _, _, _, _, _, _, _, _, _) := t
+            let e ←
+              core.convert.IntoFrom.into
+                error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                "unknown record")
+            ok (core.result.Result.Err e, self1)
+          | Sum.inr t =>
+            let (r, self1, _, _, _, _, _, _, _, _, _) := t
+            ok (r, self1)
         | some v1 =>
-          let (r1, self1) ← inductive.add self v1
-          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-          let (r2, self2) ←
-            match cf1 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              do
-              let i1 ← self1.count + 1#usize
-              ok (core.result.Result.Ok (), { self1 with count := i1 })
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              do
-              let r3 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame error_ast.Error) residual
-              ok (r3, self1)
-          ok (Sum.inl (r2, self2, v))
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      do
-      let r1 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Unit error_ast.Error.Insts.CoreConvertFromShared0Str residual
-      ok (Sum.inl (r1, self, v))
-  match s with
-  | Sum.inl t => let (r1, self1, _) := t
-                 ok (r1, self1)
-  | Sum.inr t => ok (let (r1, i, _) := t
-                     (r1, i))
+          let (r, self1) ← quotient.add self v1
+          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+          match cf with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let i1 ← self1.count + 1#usize
+            ok (core.result.Result.Ok (), { self1 with count := i1 })
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r1 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame error_ast.Error) residual
+            ok (r1, self1)
+      | some v1 =>
+        let (r, self1) ← inductive.add self v1
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let i1 ← self1.count + 1#usize
+          ok (core.result.Result.Ok (), { self1 with count := i1 })
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r1 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame error_ast.Error) residual
+          ok (r1, self1)
+  else
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "export record must be an object")
+    ok (core.result.Result.Err e, self)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::commit]:
-    Source: 'src/parse.rs', lines 302:4-309:5
+    Source: 'src/parse.rs', lines 281:4-288:5
     Visibility: public -/
 def parse.Input.commit
   (self : parse.Input) (record : ingest.Record) :
@@ -71123,28 +70326,22 @@ def parse.Input.commit
     ((core.result.Result Unit error_ast.Error) × parse.Input) ←
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val =>
-      do
-      let s1 : _root_.Sum parse.Input ((core.result.Result Unit
-        error_ast.Error) × parse.Input) ←
-        match val with
-        | none => ok (Sum.inl self1)
-        | some v =>
-          do
-          let cp ← term.Terms.checkpoint self1.t
-          let (r1, self2) ← parse.Input.record self1 v
-          let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-          match cf1 with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            let t ← term.Terms.rewind self2.t cp
-            ok (Sum.inl { self2 with t })
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r2 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame error_ast.Error) residual
-            ok (Sum.inr (r2, self2))
-      match s1 with
-      | Sum.inl self2 => ok (Sum.inr (core.result.Result.Ok (), self2))
-      | Sum.inr p => ok (Sum.inl p)
+      match val with
+      | none => ok (Sum.inr (core.result.Result.Ok (), self1))
+      | some v =>
+        do
+        let cp ← term.Terms.checkpoint self1.t
+        let (r1, self2) ← parse.Input.record self1 v
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let t ← term.Terms.rewind self2.t cp
+          ok (Sum.inr (core.result.Result.Ok (), { self2 with t }))
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r2 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame error_ast.Error) residual
+          ok (Sum.inl (r2, self2))
     | core.ops.control_flow.ControlFlow.Break residual =>
       do
       let r1 ←
@@ -71155,39 +70352,288 @@ def parse.Input.commit
   | Sum.inl p => ok p
   | Sum.inr p => ok p
 
-/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{impl core::ops::function::FnOnce<(leap_kernel::ingest::Record,), core::result::Result<(), leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure#1}::{closure#2}<'_0, T0>}::call_once]:
-    Source: 'src/parse.rs', lines 266:38-266:66 -/
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::general_line::{impl core::ops::function::FnOnce<(core::str::error::Utf8Error,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::general_line::{closure}<'_0>}::call_once]:
+    Source: 'src/parse.rs', lines 273:53-273:83 -/
 def
-  parse.Input.read.closure_1.closure_2.Insts.CoreOpsFunctionFnOnceTupleRecordResultTupleError.call_once
-  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
-  (c : parse.Input.read.closure_1.closure_2 T0) (tupled_args : ingest.Record) :
-  Result ((core.result.Result Unit error_ast.Error) ×
-    (parse.Input.read.closure_1.closure_2 T0))
+  parse.Input.general_line.closure.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorShared0Str.call_once
+  (c : parse.Input.general_line.closure)
+  (tupled_args : core.str.error.Utf8Error) :
+  Result Str
   := do
-  let (r, i) ← parse.Input.commit c tupled_args
-  ok (r, i)
+  ok (toStr "input is not valid UTF-8")
+
+/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::general_line::{impl core::ops::function::FnOnce<(core::str::error::Utf8Error,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::general_line::{closure}<'_0>}]
+    Source: 'src/parse.rs', lines 273:53-273:83 -/
+@[reducible]
+def
+  parse.Input.general_line.closure.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorShared0Str
+  : core.ops.function.FnOnce parse.Input.general_line.closure
+  core.str.error.Utf8Error Str := {
+  call_once :=
+    parse.Input.general_line.closure.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorShared0Str.call_once
+}
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::general_line]:
+    Source: 'src/parse.rs', lines 267:4-280:5 -/
+def parse.Input.general_line
+  (self : parse.Input) (doc : json.Document) (first : Bool)
+  (line : Slice Std.U8) :
+  Result ((core.result.Result Unit error_ast.Error) × parse.Input ×
+    json.Document)
+  := do
+  let r ← core.str.converts.from_utf8 line
+  let r1 ←
+    core.result.Result.map_err
+      parse.Input.general_line.closure.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorShared0Str
+      r ()
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  let s : _root_.Sum ((core.result.Result Unit error_ast.Error) × json.Document
+    × (Slice Std.U8)) ((core.result.Result Unit error_ast.Error) × parse.Input
+    × json.Document × (Slice Std.U8)) ←
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      do
+      let (r2, doc1) ← ingest.decode doc val
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r2
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        if first
+        then let r3 ← parse.metadata val1
+             ok (Sum.inr (r3, self, doc1, line))
+        else
+          let (r3, self1) ← parse.Input.commit self val1
+          ok (Sum.inr (r3, self1, doc1, line))
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r3 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame error_ast.Error) residual
+        ok (Sum.inl (r3, doc1, line))
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      do
+      let r2 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit error_ast.Error.Insts.CoreConvertFromShared0Str residual
+      ok (Sum.inl (r2, doc, line))
+  match s with
+  | Sum.inl t => let (r2, doc1, _) := t
+                 ok (r2, self, doc1)
+  | Sum.inr t => ok (let (r2, i, d, _) := t
+                     (r2, i, d))
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#3}<'_0, T0>}::call_once]:
+    Source: 'src/parse.rs', lines 233:25-233:66 -/
+def
+  parse.Input.read.closure.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
+  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
+  (c : parse.Input.read.closure.closure_3 T0) (tupled_args : error_ast.Error) :
+  Result error_ast.Error
+  := do
+  let a ← core.fmt.rt.Argument.new_display U64.Insts.CoreFmtDisplay c
+  let a1 ←
+    core.fmt.Arguments.new
+      (Array.make 8#usize [
+        5#u8, 108#u8, 105#u8, 110#u8, 101#u8, 32#u8, 192#u8, 0#u8
+        ]) (Array.make 1#usize [ a ])
+  let s ← alloc.fmt.format a1
+  let s1 ← core.hint.must_use s
+  let s2 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s1
+  error.Error.context tupled_args s2
+
+/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#3}<'_0, T0>}]
+    Source: 'src/parse.rs', lines 233:25-233:66 -/
+@[reducible]
+def
+  parse.Input.read.closure.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorError
+  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
+  core.ops.function.FnOnce (parse.Input.read.closure.closure_3 T0)
+  error_ast.Error error_ast.Error := {
+  call_once :=
+    parse.Input.read.closure.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
+    allocioreadReadInst
+}
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#2}<'_0, T0>}::call_once]:
+    Source: 'src/parse.rs', lines 232:21-232:29 -/
+def
+  parse.Input.read.closure.closure_2.Insts.CoreOpsFunctionFnOnceTupleTupleUsize.call_once
+  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
+  (c : parse.Input.read.closure.closure_2 T0) (_ : Unit) :
+  Result Std.Usize
+  := do
+  ok c
+
+/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#2}<'_0, T0>}]
+    Source: 'src/parse.rs', lines 232:21-232:29 -/
+@[reducible]
+def
+  parse.Input.read.closure.closure_2.Insts.CoreOpsFunctionFnOnceTupleTupleUsize
+  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
+  core.ops.function.FnOnce (parse.Input.read.closure.closure_2 T0) Unit
+  Std.Usize := {
+  call_once :=
+    parse.Input.read.closure.closure_2.Insts.CoreOpsFunctionFnOnceTupleTupleUsize.call_once
+    allocioreadReadInst
+}
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#1}<'_0, T0>}::call_once]:
+    Source: 'src/parse.rs', lines 227:33-227:74 -/
+def
+  parse.Input.read.closure.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
+  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
+  (c : parse.Input.read.closure.closure_1 T0) (tupled_args : error_ast.Error) :
+  Result error_ast.Error
+  := do
+  let a ← core.fmt.rt.Argument.new_display U64.Insts.CoreFmtDisplay c
+  let a1 ←
+    core.fmt.Arguments.new
+      (Array.make 8#usize [
+        5#u8, 108#u8, 105#u8, 110#u8, 101#u8, 32#u8, 192#u8, 0#u8
+        ]) (Array.make 1#usize [ a ])
+  let s ← alloc.fmt.format a1
+  let s1 ← core.hint.must_use s
+  let s2 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s1
+  error.Error.context tupled_args s2
+
+/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure#1}<'_0, T0>}]
+    Source: 'src/parse.rs', lines 227:33-227:74 -/
+@[reducible]
+def
+  parse.Input.read.closure.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorError
+  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
+  core.ops.function.FnOnce (parse.Input.read.closure.closure_1 T0)
+  error_ast.Error error_ast.Error := {
+  call_once :=
+    parse.Input.read.closure.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
+    allocioreadReadInst
+}
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure}<'_0, T0>}::call_once]:
+    Source: 'src/parse.rs', lines 226:29-226:37 -/
+def
+  parse.Input.read.closure.closure.Insts.CoreOpsFunctionFnOnceTupleTupleUsize.call_once
+  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
+  (c : parse.Input.read.closure.closure T0) (_ : Unit) :
+  Result Std.Usize
+  := do
+  ok c
+
+/-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{impl core::ops::function::FnOnce<((),), usize> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}::{closure}<'_0, T0>}]
+    Source: 'src/parse.rs', lines 226:29-226:37 -/
+@[reducible]
+def parse.Input.read.closure.closure.Insts.CoreOpsFunctionFnOnceTupleTupleUsize
+  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0) :
+  core.ops.function.FnOnce (parse.Input.read.closure.closure T0) Unit Std.Usize
+  := {
+  call_once :=
+    parse.Input.read.closure.closure.Insts.CoreOpsFunctionFnOnceTupleTupleUsize.call_once
+    allocioreadReadInst
+}
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::read::{impl core::ops::function::FnMut<(u64, &'_3 [u8]), core::result::Result<usize, leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}<'_0, '_1, '_2, T0>}::call_mut]:
+    Source: 'src/parse.rs', lines 217:36-234:9 -/
+def
+  parse.Input.read.closure.Insts.CoreOpsFunctionFnMutPairU64Shared3SliceU8ResultUsizeError.call_mut
+  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
+  (c : parse.Input.read.closure T0) (tupled_args : (Std.U64 × (Slice Std.U8)))
+  :
+  Result ((core.result.Result Std.Usize error_ast.Error) ×
+    (parse.Input.read.closure T0) × (parse.Input.read.closure T0 →
+    parse.Input.read.closure T0) × (parse.Input.read.closure T0 →
+    parse.Input.read.closure T0) × (parse.Input.read.closure T0 →
+    parse.Input.read.closure T0))
+  := do
+  let (i, i1, d) := c
+  let (line_no, rest) := tupled_args
+  let s : _root_.Sum (Std.U64 × parse.Input × (Slice Std.U8))
+    ((core.result.Result Std.Usize error_ast.Error) × Std.U64 × parse.Input ×
+    json.Document × (Slice Std.U8)) ←
+    if line_no > 1#u64
+    then
+      do
+      let (o, i2) ← parse.Input.fast_line i1 rest
+      let s1 : _root_.Sum ((core.result.Result Std.Usize error_ast.Error) ×
+        parse.Input) (Std.U64 × parse.Input × (Slice Std.U8)) ←
+        match o with
+        | none =>
+          do
+          let o1 ← parse.Input.fast_declaration i2 rest
+          match o1 with
+          | none => ok (Sum.inr (line_no, i2, rest))
+          | some t =>
+            let (d1, value, «theorem», len) := t
+            let (r, i3) ← parse.Input.declaration i2 d1 (some value) «theorem»
+            let r1 ←
+              core.result.Result.map
+                (parse.Input.read.closure.closure.Insts.CoreOpsFunctionFnOnceTupleTupleUsize
+                allocioreadReadInst) r len
+            let r2 ←
+              core.result.Result.map_err
+                (parse.Input.read.closure.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorError
+                allocioreadReadInst) r1 line_no
+            ok (Sum.inl (r2, i3))
+        | some len => ok (Sum.inl (core.result.Result.Ok len, i2))
+      match s1 with
+      | Sum.inl p => let (r, i3) := p
+                     ok (Sum.inr (r, line_no, i3, d, rest))
+      | Sum.inr t => ok (Sum.inl t)
+    else ok (Sum.inl (line_no, i1, rest))
+  let (r, i2, i3, d1) ←
+    match s with
+    | Sum.inl t =>
+      do
+      let (i4, i5, rest1) := t
+      let o ← memchr.memchr.memchr 10#u8 rest1
+      let i6 := Slice.len rest1
+      let len ← lift (core.option.Option.unwrap_or o i6)
+      let s1 ←
+        core.slice.index.Slice.index
+          (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8) rest1
+          { «end» := len }
+      let (r1, i7, d2) ←
+        parse.Input.general_line i5 d (decide (line_no = 1#u64)) s1
+      let r2 ←
+        core.result.Result.map
+          (parse.Input.read.closure.closure_2.Insts.CoreOpsFunctionFnOnceTupleTupleUsize
+          allocioreadReadInst) r1 len
+      let r3 ←
+        core.result.Result.map_err
+          (parse.Input.read.closure.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorError
+          allocioreadReadInst) r2 line_no
+      ok (r3, i4, i7, d2)
+    | Sum.inr t => ok (let (r1, i4, i5, d2, _) := t
+                       (r1, i4, i5, d2))
+  let back :=
+    fun (c1 : parse.Input.read.closure T0) => let (i4, _, _) := c1
+                                              (i4, i1, d)
+  let back1 :=
+    fun (c1 : parse.Input.read.closure T0) => let (_, i4, _) := c1
+                                              (i, i4, d)
+  let back2 :=
+    fun (c1 : parse.Input.read.closure T0) => let (_, _, d2) := c1
+                                              (i, i1, d2)
+  ok (r, (i2, i3, d1), back, back1, back2)
 
 /-- [leap_kernel::parse::STACK_BYTES]
-    Source: 'src/parse.rs', lines 857:0-857:39
+    Source: 'src/parse.rs', lines 839:0-839:39
     Visibility: public -/
 @[global_simps, irreducible]
 def parse.STACK_BYTES : Result Std.Usize := 1#usize <<< 30#i32
 
 /-- [leap_kernel::parse::STORE_BYTES]
-    Source: 'src/parse.rs', lines 860:0-860:37 -/
+    Source: 'src/parse.rs', lines 842:0-842:37 -/
 @[global_simps, irreducible]
 def parse.STORE_BYTES : Result Std.Usize := 256#usize <<< 20#i32
 
 /-- [leap_kernel::parse::MIN_RUN]
-    Source: 'src/parse.rs', lines 865:0-865:26 -/
+    Source: 'src/parse.rs', lines 847:0-847:26 -/
 @[global_simps, irreducible] def parse.MIN_RUN : Std.Usize := 16#usize
 
 /-- [leap_kernel::parse::MAX_RUN]
-    Source: 'src/parse.rs', lines 866:0-866:28 -/
+    Source: 'src/parse.rs', lines 848:0-848:28 -/
 @[global_simps, irreducible] def parse.MAX_RUN : Std.Usize := 4096#usize
 
 /-- [leap_kernel::parse::check_job]:
-    Source: 'src/parse.rs', lines 895:0-898:1 -/
+    Source: 'src/parse.rs', lines 877:0-880:1 -/
 def parse.check_job
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (job : parse.Job) :
@@ -71205,7 +70651,7 @@ def parse.check_job
     ok (r1, t1, store)
 
 /-- [leap_kernel::parse::check_run::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::check_run::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse.rs', lines 886:46-886:95 -/
+    Source: 'src/parse.rs', lines 868:46-868:95 -/
 def
   parse.check_run.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError.call_once
   (c : parse.check_run.closure) (tupled_args : error_ast.Error) :
@@ -71218,7 +70664,7 @@ def
   error.Error.context tupled_args s
 
 /-- Trait implementation: [leap_kernel::parse::check_run::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error,), leap_kernel::error_ast::Error> for leap_kernel::parse::check_run::{closure}<'_0, '_1>}]
-    Source: 'src/parse.rs', lines 886:46-886:95 -/
+    Source: 'src/parse.rs', lines 868:46-868:95 -/
 @[reducible]
 def parse.check_run.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError :
   core.ops.function.FnOnce parse.check_run.closure error_ast.Error
@@ -71228,7 +70674,7 @@ def parse.check_run.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError :
 }
 
 /-- [leap_kernel::parse::check_run]: loop 0:
-    Source: 'src/parse.rs', lines 882:15-893:1 -/
+    Source: 'src/parse.rs', lines 864:15-875:1 -/
 @[rust_loop]
 def parse.check_run_loop
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
@@ -71312,7 +70758,7 @@ def parse.check_run_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::check_run]:
-    Source: 'src/parse.rs', lines 875:0-893:1 -/
+    Source: 'src/parse.rs', lines 857:0-875:1 -/
 def parse.check_run
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (jobs : Slice parse.Job) (base : (Std.Usize × Std.Usize)) :
