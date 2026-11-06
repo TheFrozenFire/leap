@@ -876,6 +876,11 @@ impl Meta {
         }
         r
     }
+    /// `whnfForall`: `e` in weak head normal form if that is a binder, `e` otherwise.
+    pub fn whnf_forall(&mut self, e: Expr) -> Expr {
+        let w = self.whnf(e);
+        if matches!(self.st.get(w), E::Pi(..)) { w } else { e }
+    }
     pub fn whnf_r(&mut self, e: Expr) -> Expr {
         self.with_transparency(T::Reducible, |m| m.whnf(e))
     }

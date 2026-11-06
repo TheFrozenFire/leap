@@ -591,7 +591,7 @@ impl Elab {
             return Ok(ImplicitLambda::No);
         }
         let et = self.m.instantiate_mvars(expected);
-        let et = self.m.whnf_r(et);
+        let et = self.m.whnf_forall(et);
         let E::Pi(_, bi, _, _) = self.m.st.get(et) else { return Ok(ImplicitLambda::No) };
         if bi != BI::Implicit && bi != BI::Inst {
             return Ok(ImplicitLambda::No);
@@ -619,7 +619,7 @@ impl Elab {
                 let h = self.m.push_local(x, d, None, bi, false);
                 xs.push(h);
                 let b = self.m.st.instantiate1(b, h);
-                t = self.m.whnf_r(b);
+                t = self.m.whnf_forall(b);
             }
             let body = self.elab_term(stx, Some(t), true, true)?;
             let body = self.ensure_has_type(Some(t), body)?;
