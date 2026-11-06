@@ -534,8 +534,9 @@ impl Meta {
                 if self.info.matchers.contains_key(&c) {
                     return None;
                 }
-                if self.has_smart_unfolding(c) {
-                    let r = self.delta_beta(c, us, &args)?;
+                if let Some(sc) = self.smart_unfolding(c) {
+                    let r = self.delta_beta(sc, us, &args)?;
+                    let r = self.smart_unfolding_reduce(r, c)?;
                     if let Some(&pos) = self.info.structural_rec.get(&c) {
                         let pos = pos as usize;
                         if pos >= args.len() {
@@ -566,7 +567,7 @@ impl Meta {
             }
             E::Const(c, us) => {
                 self.unfoldable_value(c)?;
-                if self.has_smart_unfolding(c) {
+                if self.smart_unfolding(c).is_some() {
                     return None;
                 }
                 self.instantiate_value(c, us)
@@ -575,14 +576,115 @@ impl Meta {
         }
     }
 
-    fn has_smart_unfolding(&mut self, c: Name) -> bool {
-        if let Some(&b) = self.caches.sunfold.get(&c) {
-            return b;
+    /// The `_sunfold` auxiliary definition of `c`, if any.
+    fn smart_unfolding(&mut self, c: Name) -> Option<Name> {
+        if let Some(&r) = self.caches.sunfold.get(&c) {
+            return r;
         }
         let n = self.st.names.str(c, "_sunfold");
-        let b = self.env.get(n).is_some();
-        self.caches.sunfold.insert(c, b);
-        b
+        let r = self.env.get(n).is_some().then_some(n);
+        self.caches.sunfold.insert(c, r);
+        r
+    }
+
+    /// `smartUnfoldingReduce?` on an unfolded `f._sunfold` application. The export drops `mdata`, so the
+    /// `sunfoldMatch`/`sunfoldMatchAlt` markers are recomputed as `addSmartUnfoldingDef` places them: a matcher
+    /// application is marked iff it contains a recursive call of `f` whose recursion argument mentions variables
+    /// bound inside it, and a reduced alternative is marked iff it contains no marked matcher.
+    fn smart_unfolding_reduce(&mut self, e: Expr, f: Name) -> Option<Expr> {
+        let pos = *self.info.structural_rec.get(&f)? as usize;
+        self.sunfold_go(e, f, pos)
+    }
+
+    fn sunfold_go(&mut self, e: Expr, f: Name, pos: usize) -> Option<Expr> {
+        match self.st.get(e) {
+            E::Let(n, t, v, b, nd) => {
+                let v2 = self.sunfold_go(v, f, pos)?;
+                let b2 = self.sunfold_go(b, f, pos)?;
+                Some(self.st.mk(E::Let(n, t, v2, b2, nd)))
+            }
+            E::Lam(n, bi, t, b) => {
+                let b2 = self.sunfold_go(b, f, pos)?;
+                Some(self.st.mk(E::Lam(n, bi, t, b2)))
+            }
+            E::App(..) => {
+                if self.sunfold_marked(e, f, pos) {
+                    return self.sunfold_match(e, f, pos);
+                }
+                let (h, args) = self.st.app_args(e);
+                let mut r = self.sunfold_go(h, f, pos)?;
+                for a in args {
+                    let a2 = self.sunfold_go(a, f, pos)?;
+                    r = self.st.app(r, a2);
+                }
+                Some(r)
+            }
+            E::Proj(n, i, x) => {
+                let x2 = self.sunfold_go(x, f, pos)?;
+                Some(self.st.mk(E::Proj(n, i, x2)))
+            }
+            _ => Some(e),
+        }
+    }
+
+    fn sunfold_match(&mut self, e: Expr, f: Name, pos: usize) -> Option<Expr> {
+        match self.reduce_matcher(e) {
+            Matcher::Reduced(r) => {
+                if self.sunfold_contains_marked(r, f, pos) {
+                    self.sunfold_go(r, f, pos)
+                } else {
+                    Some(r)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `e` is a full matcher application carrying a `sunfoldMatch` marker.
+    fn sunfold_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
+        let (h, args) = self.st.app_args(e);
+        let Some(c) = self.st.const_name(h) else { return false };
+        let Some(mi) = self.info.matchers.get(&c) else { return false };
+        if args.len() < (mi.num_params + 1 + mi.num_discrs) as usize + mi.alt_num_params.len() {
+            return false;
+        }
+        self.rec_arg_bound_inside(e, f, pos, 0)
+    }
+
+    fn rec_arg_bound_inside(&self, e: Expr, f: Name, pos: usize, d: u32) -> bool {
+        match self.st.get(e) {
+            E::App(..) => {
+                let (h, args) = self.st.app_args(e);
+                if self.st.const_name(h) == Some(f) && args.len() > pos && self.st.has_loose_bvar_below(args[pos], d) {
+                    return true;
+                }
+                self.rec_arg_bound_inside(h, f, pos, d) || args.iter().any(|&a| self.rec_arg_bound_inside(a, f, pos, d))
+            }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.rec_arg_bound_inside(t, f, pos, d) || self.rec_arg_bound_inside(b, f, pos, d + 1),
+            E::Let(_, t, v, b, _) => {
+                self.rec_arg_bound_inside(t, f, pos, d) || self.rec_arg_bound_inside(v, f, pos, d) || self.rec_arg_bound_inside(b, f, pos, d + 1)
+            }
+            E::Proj(_, _, x) => self.rec_arg_bound_inside(x, f, pos, d),
+            _ => false,
+        }
+    }
+
+    fn sunfold_contains_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
+        match self.st.get(e) {
+            E::App(..) => {
+                if self.sunfold_marked(e, f, pos) {
+                    return true;
+                }
+                let (h, args) = self.st.app_args(e);
+                self.sunfold_contains_marked(h, f, pos) || args.iter().any(|&a| self.sunfold_contains_marked(a, f, pos))
+            }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.sunfold_contains_marked(t, f, pos) || self.sunfold_contains_marked(b, f, pos),
+            E::Let(_, t, v, b, _) => {
+                self.sunfold_contains_marked(t, f, pos) || self.sunfold_contains_marked(v, f, pos) || self.sunfold_contains_marked(b, f, pos)
+            }
+            E::Proj(_, _, x) => self.sunfold_contains_marked(x, f, pos),
+            _ => false,
+        }
     }
 
     pub fn reduce_nat(&mut self, e: Expr) -> Option<Expr> {

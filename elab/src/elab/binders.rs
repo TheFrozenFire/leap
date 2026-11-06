@@ -35,6 +35,12 @@ impl Elab {
             let id = self.binder_ident_name(b);
             return Ok(vec![BinderView { id, bi: BI::Default, ty: self.hole() }]);
         }
+        if k == self.k.type_ascription && (b.arg(1).is_ident() || b.arg(1).kind() == self.k.hole) {
+            // `fun (x : T) => …`, parsed as an ascription (Lean's `expandFunBinders`).
+            let id = self.binder_ident_name(&b.arg(1));
+            let ty = if b.arg(3).nargs() > 0 { b.arg(3).arg(0) } else { self.hole() };
+            return Ok(vec![BinderView { id, bi: BI::Default, ty }]);
+        }
         let (bi, ids, ty) = if k == self.k.explicit_binder {
             (BI::Default, b.arg(1), b.arg(2))
         } else if k == self.k.implicit_binder {
@@ -160,7 +166,7 @@ impl Elab {
             return self.elab_fun_patterns(&binders, &body, expected);
         }
         for bd in &binders {
-            if bd.kind() == self.k.type_ascription || bd.kind() == self.k.tuple {
+            if bd.kind() == self.k.tuple {
                 return err("unsupported fun binder pattern");
             }
             let mut vs = self.binder_views(bd)?;

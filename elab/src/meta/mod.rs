@@ -174,6 +174,8 @@ pub struct Meta {
     /// after it, and its snapshot.
     snap_mark: Option<(usize, usize, Rc<Snap>)>,
     pub trace_tc: bool,
+    pub trace_defeq: bool,
+    pub defeq_depth: usize,
 }
 
 impl Meta {
@@ -217,6 +219,8 @@ impl Meta {
             fresh: 0,
             snap_mark: None,
             trace_tc: std::env::var_os("LEAP_TRACE_TC").is_some(),
+            trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
+            defeq_depth: 0,
         };
         m.st.lv.checkpoint();
         m.st.ex.set_checkpoint();

@@ -51,6 +51,13 @@ pub enum Postpone {
     Partial,
 }
 
+/// `useImplicitLambda`'s outcome, with the elaborated lambda when it applied.
+enum ImplicitLambda {
+    No,
+    Done(Expr),
+    Postpone,
+}
+
 pub struct Elab {
     pub m: Meta,
     pub k: Kinds,
@@ -152,6 +159,19 @@ impl Elab {
         }
     }
 
+    /// Assign a synthetic opaque metavariable, unless `v` mentions it.
+    fn assign_checked(&mut self, id: u32, v: Expr) -> bool {
+        if self.m.is_assigned(id) {
+            return true;
+        }
+        let v = self.m.instantiate_mvars(v);
+        if self.m.collect_mvars(v).contains(&id) {
+            return false;
+        }
+        self.m.assign(id, v);
+        true
+    }
+
     /// `synthesizeInstMVarCore`: true if solved, false to retry later.
     pub fn synth_inst_core(&mut self, id: u32) -> R<bool> {
         let ty = self.m.mvars[id as usize].ty;
@@ -235,15 +255,10 @@ impl Elab {
                 let r = (|| {
                     let et = self.m.infer(e)?;
                     if self.m.with_transparency(T::Default, |m| m.is_def_eq(et, expected))? {
-                        let mv = self.m.st.mvar(id);
-                        self.m.is_def_eq(mv, e)?;
-                        return Ok(true);
+                        return Ok(self.assign_checked(id, e));
                     }
                     match self.coerce(e, expected)? {
-                        Some(c) => {
-                            let mv = self.m.st.mvar(id);
-                            Ok(self.m.is_def_eq(mv, c)?)
-                        }
+                        Some(c) => Ok(self.assign_checked(id, c)),
                         None => Ok(false),
                     }
                 })();
@@ -262,14 +277,8 @@ impl Elab {
                 let r = (|| {
                     let v = self.elab_term(&stx, Some(expected), false, true)?;
                     let v = self.ensure_has_type(Some(expected), v)?;
-                    let mv = self.m.st.mvar(id);
                     let v = self.m.instantiate_mvars(v);
-                    if self.m.is_assigned(id) {
-                        let old = self.m.instantiate_mvars(mv);
-                        return Ok(self.m.is_def_eq(old, v)?);
-                    }
-                    self.m.assign(id, v);
-                    Ok(true)
+                    Ok(self.assign_checked(id, v))
                 })();
                 self.m.lctx = saved_lctx;
                 match r {
@@ -485,11 +494,15 @@ impl Elab {
         if !self.m.tick() {
             return err("elaboration: out of fuel");
         }
-        if implicit_lambda
-            && let Some(et) = expected
-            && let Some(r) = self.try_implicit_lambda(stx, et)?
-        {
-            return Ok(r);
+        if implicit_lambda && let Some(et) = expected {
+            match self.try_implicit_lambda(stx, et)? {
+                ImplicitLambda::Done(r) => return Ok(r),
+                // A local variable whose type is still a metavariable: wait for its type.
+                ImplicitLambda::Postpone if self.may_postpone => {
+                    return if catch_postpone { self.postpone_elab(stx, expected) } else { Err(Ex::Postpone) };
+                }
+                _ => {}
+            }
         }
         let s = self.m.save();
         if self.trace {
@@ -528,7 +541,7 @@ impl Elab {
             Some(t) => t,
             None => self.m.new_type_mvar(),
         };
-        let mv = self.m.new_mvar(ty, MKind::Synthetic);
+        let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
         self.register(id, SynthKind::Postponed { stx: stx.clone(), lctx: self.m.lctx });
         Ok(mv)
@@ -558,15 +571,26 @@ impl Elab {
         false
     }
 
-    fn try_implicit_lambda(&mut self, stx: &Syntax, expected: Expr) -> R<Option<Expr>> {
+    fn try_implicit_lambda(&mut self, stx: &Syntax, expected: Expr) -> R<ImplicitLambda> {
         if self.blocks_implicit_lambda(stx) {
-            return Ok(None);
+            return Ok(ImplicitLambda::No);
         }
         let et = self.m.instantiate_mvars(expected);
         let et = self.m.whnf_r(et);
-        let E::Pi(_, bi, _, _) = self.m.st.get(et) else { return Ok(None) };
-        if bi == BI::Default {
-            return Ok(None);
+        let E::Pi(_, bi, _, _) = self.m.st.get(et) else { return Ok(ImplicitLambda::No) };
+        if bi != BI::Implicit && bi != BI::Inst {
+            return Ok(ImplicitLambda::No);
+        }
+        if let Some(n) = stx.ident_name()
+            && let Some((x, projs)) = self.resolve_local(n)
+            && projs.is_empty()
+        {
+            let t = self.m.infer(x)?;
+            let t = self.m.instantiate_mvars(t);
+            let t = self.m.whnf_r(t);
+            if matches!(self.m.st.get(self.m.st.app_fn(t)), E::MVar(_)) {
+                return Ok(ImplicitLambda::Postpone);
+            }
         }
         let saved = self.m.lctx;
         let r = (|| {
@@ -589,7 +613,7 @@ impl Elab {
             self.m.mk_lambda(&xs, body)
         })();
         self.m.lctx = saved;
-        r.map(Some)
+        r.map(ImplicitLambda::Done)
     }
 
     // Types and coercions.
@@ -619,7 +643,7 @@ impl Elab {
             }
             Err(Ex::Stuck) => {
                 // Delay the coercion until the types are known.
-                let mv = self.m.new_mvar(expected, MKind::Synthetic);
+                let mv = self.m.new_mvar(expected, MKind::SyntheticOpaque);
                 let id = self.mvar_id(mv);
                 self.register(id, SynthKind::Coe { e, expected });
                 Ok(mv)

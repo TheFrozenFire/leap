@@ -271,6 +271,20 @@ impl Store {
         cache.insert((e, s), r);
         r
     }
+    /// Whether `e` has a loose bound variable with index below `d`.
+    pub fn has_loose_bvar_below(&self, e: Expr, d: u32) -> bool {
+        if d == 0 || self.ex.lbr(e) == 0 {
+            return false;
+        }
+        match self.get(e) {
+            E::BVar(j) => j < d,
+            E::App(f, a) => self.has_loose_bvar_below(f, d) || self.has_loose_bvar_below(a, d),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.has_loose_bvar_below(t, d) || self.has_loose_bvar_below(b, d + 1),
+            E::Let(_, t, v, b, _) => self.has_loose_bvar_below(t, d) || self.has_loose_bvar_below(v, d) || self.has_loose_bvar_below(b, d + 1),
+            E::Proj(_, _, x) => self.has_loose_bvar_below(x, d),
+            _ => false,
+        }
+    }
     pub fn has_loose_bvar(&self, e: Expr, i: u32) -> bool {
         if self.ex.lbr(e) <= i {
             return false;
