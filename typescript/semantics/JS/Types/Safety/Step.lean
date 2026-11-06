@@ -117,29 +117,16 @@ theorem Assigns.trans {W W₁ : StoreTy} {s s₁ s₂ : State} {env : EnvLoc} {s
   obtain ⟨e₁, he₁, _⟩ := hp.envs l e he
   obtain ⟨hwl₁, hsh⟩ := hw.2 l bs hwl
   have lift : (e₁.vars.lookup x = e.vars.lookup x ∨ (x ∈ sm₁.assigned ∧ Resolves s env x l) ∨
-      (sm₁.calls = true ∧ x ∈ W.shared l) ∨
-      (x ∈ inits ∧ l = env ∧ (e.vars.lookup x).bind (·.value) = none)) := h₁ l bs x t e e₁ hwl hm he he₁
-  rcases h₂ l bs x t e₁ e₂ hwl₁ hm he₁ he₂ with h | ⟨ha, hr⟩ | ⟨hc, hsh'⟩ | ⟨hi, hl, hv⟩
-  · rcases lift with h' | ⟨ha, hr⟩ | ⟨hc, hsh'⟩ | ⟨hi, hl, hv⟩
+      (sm₁.calls = true ∧ x ∈ W.shared l) ∨ (x ∈ inits ∧ l = env)) := h₁ l bs x t e e₁ hwl hm he he₁
+  rcases lift with h' | ⟨ha, hr⟩ | ⟨hc, hsh'⟩ | hi
+  · rcases h₂ l bs x t e₁ e₂ hwl₁ hm he₁ he₂ with h | ⟨ha, hr⟩ | ⟨hc, hsh'⟩ | hi
     · exact .inl (h.trans h')
-    · exact .inr (.inl ⟨List.mem_append_left _ ha, hr⟩)
-    · exact .inr (.inr (.inl ⟨by simp [hc], hsh'⟩))
-    · exact .inr (.inr (.inr ⟨hi, hl, hv⟩))
-  · rcases lift with h' | ⟨ha', hr'⟩ | ⟨hc, hsh'⟩ | ⟨hi, hl, hv⟩
     · exact .inr (.inl ⟨List.mem_append_right _ ha, hp.resolves_back hs hr henv⟩)
-    · exact .inr (.inl ⟨List.mem_append_left _ ha', hr'⟩)
-    · exact .inr (.inr (.inl ⟨by simp [hc], hsh'⟩))
-    · exact .inr (.inr (.inr ⟨hi, hl, hv⟩))
-  · rcases lift with h' | ⟨ha', hr'⟩ | ⟨hc', hsh''⟩ | ⟨hi, hl, hv⟩
     · exact .inr (.inr (.inl ⟨by simp [hc], hsh ▸ hsh'⟩))
-    · exact .inr (.inl ⟨List.mem_append_left _ ha', hr'⟩)
-    · exact .inr (.inr (.inl ⟨by simp [hc'], hsh''⟩))
-    · exact .inr (.inr (.inr ⟨hi, hl, hv⟩))
-  · rcases lift with h' | ⟨ha', hr'⟩ | ⟨hc', hsh''⟩ | ⟨hi', hl', hv'⟩
-    · exact .inr (.inr (.inr ⟨hi, hl, by rw [← h']; exact hv⟩))
-    · exact .inr (.inl ⟨List.mem_append_left _ ha', hr'⟩)
-    · exact .inr (.inr (.inl ⟨by simp [hc'], hsh''⟩))
-    · exact .inr (.inr (.inr ⟨hi', hl', hv'⟩))
+    · exact .inr (.inr (.inr hi))
+  · exact .inr (.inl ⟨List.mem_append_left _ ha, hr⟩)
+  · exact .inr (.inr (.inl ⟨by simp [hc], hsh'⟩))
+  · exact .inr (.inr (.inr hi))
 
 /-! ## Steps -/
 

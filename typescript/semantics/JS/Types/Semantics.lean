@@ -240,14 +240,13 @@ structure Preserves (W : StoreTy) (s s' : State) : Prop where
   globalEnv : s'.globalEnv = s.globalEnv
 
 /-- The typed bindings evaluation changes: those it assigns through `env` by name, shared ones
-when it calls functions, and uninitialized ones of `env` itself among `inits` when it
-initializes declarations. -/
+when it calls functions, and those of `env` itself among `inits` when it initializes
+declarations. -/
 def Assigns (W : StoreTy) (s s' : State) (env : EnvLoc) (sm : Summary) (inits : List String) :
     Prop :=
   ∀ l bs x t e e', W.envs l = some bs → (x, t) ∈ bs → s.env? l = some e → s'.env? l = some e' →
     e'.vars.lookup x = e.vars.lookup x ∨ (x ∈ sm.assigned ∧ Resolves s env x l) ∨
-    (sm.calls = true ∧ x ∈ W.shared l) ∨
-    (x ∈ inits ∧ l = env ∧ (e.vars.lookup x).bind (·.value) = none)
+    (sm.calls = true ∧ x ∈ W.shared l) ∨ (x ∈ inits ∧ l = env)
 
 /-- A call changes only shared typed bindings. -/
 def Unshared (W : StoreTy) (s s' : State) : Prop :=

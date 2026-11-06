@@ -2,3 +2,4 @@ import JS.Types.Safety.Fragment
 import JS.Types.Safety.MathLib
 import JS.Types.Safety.Bindings
 import JS.Types.Safety.Assign
+import JS.Types.Safety.Stmt
