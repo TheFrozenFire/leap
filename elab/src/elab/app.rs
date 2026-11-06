@@ -734,6 +734,9 @@ impl Elab {
         if !named.is_empty() || !args.is_empty() {
             self.try_postpone_if_mvar(ft)?;
         }
+        if let Some(info) = self.elab_as_elim_info(f, &named, &args, explicit, ellipsis)? {
+            return self.elab_as_elim(f, named, args, expected, info);
+        }
         let num_implicit = named.iter().map(|n| n.num_implicit).max().unwrap_or(0);
         let propagate = match self.m.st.head_const(f) {
             Some(c) => !self.m.info.elab_without_expected_type.contains(&c),

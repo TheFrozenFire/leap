@@ -2,6 +2,7 @@
 pub mod app;
 pub mod binders;
 pub mod decl;
+pub mod elim;
 pub mod kinds;
 pub mod notation;
 pub mod resolve;
