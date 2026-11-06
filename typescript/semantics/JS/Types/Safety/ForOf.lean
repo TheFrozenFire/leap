@@ -1,0 +1,356 @@
+import JS.Types.Safety.ForDecl
+
+/-!
+# `for`-`of` loops
+
+`for (let p of e) body` and `for (const p of e) body` over an array, a tuple or a string: the
+iterable is evaluated with the loop's names in their temporal dead zone, then each iteration binds
+the pattern to the next element in a record of its own and runs the body there; an iteration that
+leaves the loop closes the iterator, which for the built-in iterators does nothing. The iterator is
+an object the store typing does not type, so evaluation between its steps leaves it as it is; its
+steps are typed steps only from before its allocation, so outcomes are stated from there.
+-/
+
+namespace JS.Types
+
+open JS.Logic (run run_bind run_bind_ok run_bind_error run_pure run_throw)
+
+/-! ## Steps within a later record -/
+
+/-- A step within a record allocated after `s`, whose outer record is `env`, is a step of `env`
+from `s`. -/
+theorem Step.within {W W₁ W₃ : StoreTy} {s s₁ s₃ : State} {env n : EnvLoc} {r : EnvRec}
+    {sm₀ sm : Summary} {inits : List String} (hs : StoreOK W s) (henv : ∃ e, s.env? env = some e)
+    (hpre : Step W s W₁ s₁ env sm₀ []) (hle : s.envs.size ≤ n) (hn₁ : s₁.env? n = some r)
+    (hr : r.outer = some env) (hst : Step W₁ s₁ W₃ s₃ n sm inits) :
+    Step W s W₃ s₃ env (sm₀ ++ sm) [] where
+  ext := hpre.ext.trans hst.ext
+  ok := hst.ok
+  preserves := hpre.preserves.trans hpre.ext (fun l d h h' => (hpre.newObjs l d h h').1) hst.preserves
+  assigns := by
+    intro l bs x t e e₃ hwl hm he he₃
+    have hlt := Logic.lt_of_env? he
+    obtain ⟨e₁, he₁, _⟩ := hpre.preserves.envs l e he
+    have hwl₁ := (hpre.ext.2 l bs hwl).1
+    have hln : l ≠ n := fun h => by subst h; exact absurd hle (Nat.not_le.mpr hlt)
+    have hres : ∀ {y}, Resolves s₁ n y l → Resolves s env y l := by
+      intro y hres
+      cases hres with
+      | here _ _ => exact absurd rfl hln
+      | outer he' _ _ ho hres' =>
+        rw [hn₁] at he'; cases he'
+        rw [hr] at ho; cases ho
+        exact hpre.preserves.resolves_back hs hres' henv
+    have step₂ : e₃.vars.lookup x = e₁.vars.lookup x ∨ (x ∈ sm.assigned ∧ Resolves s env x l) ∨
+        (sm.calls = true ∧ x ∈ W.shared l) := by
+      rcases hst.assigns l bs x t e₁ e₃ hwl₁ hm he₁ he₃ with h | ⟨ha, hr'⟩ | ⟨hc, hsh⟩ | ⟨_, hl⟩
+      · exact .inl h
+      · exact .inr (.inl ⟨ha, hres hr'⟩)
+      · exact .inr (.inr ⟨hc, by rw [← (hpre.ext.2 l bs hwl).2]; exact hsh⟩)
+      · exact absurd hl hln
+    rcases hpre.assigns l bs x t e e₁ hwl hm he he₁ with h₁ | ⟨ha, hr₁⟩ | ⟨hc, hsh⟩ | ⟨hi, _⟩
+    · rcases step₂ with h | ⟨ha, hr'⟩ | ⟨hc, hsh⟩
+      · exact .inl (h.trans h₁)
+      · exact .inr (.inl ⟨by simp [ha], hr'⟩)
+      · exact .inr (.inr (.inl ⟨by simp [hc], hsh⟩))
+    · exact .inr (.inl ⟨by simp [ha], hr₁⟩)
+    · exact .inr (.inr (.inl ⟨by simp [hc], hsh⟩))
+    · cases hi
+  newObjs := by
+    intro l d h h'
+    cases h₁ : W₁.objs l with
+    | none =>
+      obtain ⟨hge, hk⟩ := hst.newObjs l d h h₁
+      exact ⟨Nat.le_trans hpre.preserves.objs_size hge, hk⟩
+    | some d₁ =>
+      have hd := hst.ext.1 l d₁ h₁
+      rw [h] at hd
+      exact Option.some.inj hd ▸ hpre.newObjs l d₁ h₁ h'
+  newEnvs := by
+    intro l bs h h'
+    cases h₁ : W₁.envs l with
+    | none => exact Nat.le_trans hpre.preserves.envs_size (hst.newEnvs l bs h h₁)
+    | some bs₁ => exact hpre.newEnvs l bs₁ h₁ h'
+  closures := hst.closures ∘ hpre.closures
+
+/-- An outcome within a record allocated after `s`, seen from its outer record; its results keep
+the steps within the record. -/
+theorem Out.within {α : Type} {W W₁ W₂ : StoreTy} {s s₁ s₂ : State} {env n : EnvLoc} {r : EnvRec}
+    {sm₀ sm₁ sm₂ : Summary} {inits : List String} {R : StoreTy → α → State → Prop}
+    {o : Except Abort α × State} (hs : StoreOK W s) (henv : ∃ e, s.env? env = some e)
+    (hpre : Step W s W₁ s₁ env sm₀ []) (hle : s.envs.size ≤ n) (hn₁ : s₁.env? n = some r)
+    (hr : r.outer = some env) (hin : Step W₁ s₁ W₂ s₂ n sm₁ inits) (h : Out W₂ s₂ n sm₂ inits R o) :
+    Out W s env (sm₀ ++ (sm₁ ++ sm₂)) []
+      (fun W' a s' => Step W₁ s₁ W' s' n (sm₁ ++ sm₂) inits ∧ Step W₂ s₂ W' s' n sm₂ inits ∧ R W' a s') o := by
+  have hfull : ∀ W' s', Step W₂ s₂ W' s' n sm₂ inits → Step W₁ s₁ W' s' n (sm₁ ++ sm₂) inits :=
+    fun W' s' hst => Step.trans hpre.ok ⟨r, hn₁⟩ hin hst
+  rcases o with ⟨res, s'⟩
+  rcases res with e | a
+  · cases e with
+    | throw v =>
+      obtain ⟨W', hst, hv⟩ := h
+      exact ⟨W', Step.within hs henv hpre hle hn₁ hr (hfull W' s' hst), hv⟩
+    | outOfFuel => trivial
+    | limit _ => trivial
+    | unsupported => exact h
+  · obtain ⟨W', hst, hRa⟩ := h
+    exact ⟨W', Step.within hs henv hpre hle hn₁ hr (hfull W' s' hst), hfull W' s' hst, hst, hRa⟩
+
+/-- Outcomes from an earlier state compose along `bind` after a step from it. -/
+theorem Out.bindVia {α β : Type} {W W₁ : StoreTy} {s s₁ : State} {env : EnvLoc} {sm₀ sm₁ sm : Summary}
+    {R₁ : StoreTy → α → State → Prop} {R : StoreTy → β → State → Prop} {c : M α} {d : α → M β}
+    (hs : StoreOK W s) (henv : ∃ e, s.env? env = some e) (hpre : Step W s W₁ s₁ env sm₀ [])
+    (h₁ : Out W₁ s₁ env sm₁ [] R₁ (run c s₁))
+    (h₂ : ∀ W₂ a s₂, Step W₁ s₁ W₂ s₂ env sm₁ [] → R₁ W₂ a s₂ → Out W s env sm [] R (run (d a) s₂))
+    (ha : ∀ x ∈ (sm₀ ++ sm₁).assigned, x ∈ sm.assigned) (hc : (sm₀ ++ sm₁).calls = true → sm.calls = true) :
+    Out W s env sm [] R (run (c >>= d) s₁) := by
+  rw [run_bind]
+  generalize run c s₁ = o at h₁ ⊢
+  rcases o with ⟨res, s₂⟩
+  rcases res with e | a
+  · cases e with
+    | throw v =>
+      obtain ⟨W', hst, hv⟩ := h₁
+      exact ⟨W', (Step.trans hs henv hpre hst).mono ha hc (fun _ h => h), hv⟩
+    | outOfFuel => trivial
+    | limit _ => trivial
+    | unsupported => exact h₁
+  · obtain ⟨W', hst, hR⟩ := h₁; exact h₂ W' a s₂ hst hR
+
+/-! ## The iterator -/
+
+/-- The iterator `it`, with the `next` method `nf`, of a `for`-`of` loop over the value `v` of type
+`src` under `σ`, which the store typing does not type: an array iterator over the array or tuple
+`v`, or a string iterator over the string `v`. -/
+def OfIter (W : StoreTy) (s : State) (it nf : Loc) (σ : List (String × Ty)) (src : Ty) (v : Value) : Prop :=
+  s.intrinsics.objectPrototype < s.objs.size ∧ Logic.CellsWF s ∧ ValueHasType W v (src.subst σ) ∧
+  W.objs it = none ∧ (∀ d, W.objs nf = some d → d.storage = false) ∧
+  ((∃ l i fo, v = .object l ∧ l ≠ it ∧
+      s.obj? it = some (Logic.arrayIterator s.intrinsics.arrayIteratorPrototype l i) ∧
+      s.intrinsics.arrayIteratorPrototype < it ∧ s.obj? nf = some fo ∧
+      fo.kind = .builtin "%ArrayIteratorPrototype%.next" ∧
+      ((∃ t ro, src = .array t ro) ∨ (∃ ts ro, src = .tuple ts ro))) ∨
+   (∃ str pos fo, v = .string str ∧ (src = .string ∨ ∃ x, src = .lit (.str x)) ∧
+      s.obj? it = some (stringIterator s.intrinsics.stringIteratorPrototype str pos) ∧
+      s.intrinsics.stringIteratorPrototype < it ∧ s.obj? nf = some fo ∧
+      fo.kind = .builtin "%StringIteratorPrototype%.next"))
+
+/-- A step of the iterator `it`: it changes, and a result object is added. -/
+def IterStepped (s s' : State) (it : Loc) : Prop :=
+  ∃ o₀ o res, s.obj? it = some o₀ ∧ KindGrows o₀.kind o.kind ∧ s' = Logic.stepped s it o res ∧
+    Logic.ObjWF s it o ∧ Logic.ObjWF s' s.objs.size res ∧ ∀ c, res.kind ≠ .closure c
+
+section iter
+
+variable {W : StoreTy} {s : State} {it nf : Loc} {σ : List (String × Ty)} {src : Ty} {v : Value}
+
+theorem OfIter.it_lt (h : OfIter W s it nf σ src v) : it < s.objs.size := by
+  obtain ⟨_, _, _, _, _, ⟨_, _, _, _, _, hit, _⟩ | ⟨_, _, _, _, _, hit, _⟩⟩ := h <;> exact Logic.lt_of_obj? hit
+
+/-- The iteration as the destructuring of an array pattern sees it. -/
+theorem OfIter.srcAt (hs : StoreOK W s) (h : OfIter W s it nf σ src v) : ∃ i, SrcAt W s it nf σ src 0 i := by
+  obtain ⟨hop, hc, hv, _, _, ⟨l, i, fo, rfl, hne, hit, haip, hfo, hfk, hsrc⟩ |
+    ⟨str, pos, fo, rfl, hstr, hit, hsip, hfo, hfk⟩⟩ := h
+  · rcases hsrc with ⟨t, ro, rfl⟩ | ⟨ts, ro, rfl⟩
+    · obtain ⟨l', he, hview⟩ := hv.arrayView hs
+      cases he
+      obtain ⟨o, len, w, ho, hk, _⟩ := hview.obj
+      exact ⟨i, hop, hc, .inl ⟨l, o, len, w, fo, ho, hk, hne, hit, haip, hfo, hfk,
+        .inl ⟨t, ro, rfl, hview, Nat.zero_le _⟩⟩⟩
+    · obtain ⟨l', he, hview⟩ := hv.tupleView hs
+      cases he
+      obtain ⟨l'', o, w, he', ho, hk, hpos⟩ := hv.tupleObj hs
+      cases he'
+      exact ⟨i, hop, hc, .inl ⟨l, o, ts.length, w, fo, ho, hk, hne, hit, haip, hfo, hfk,
+        .inr ⟨ts, ro, rfl, hview, rfl, hpos⟩⟩⟩
+  · exact ⟨pos, hop, hc, .inr ⟨str, pos, fo, hstr, hit, hsip, hfo, hfk⟩⟩
+
+/-- Closing the iterator does nothing. -/
+theorem OfIter.close (hs : StoreOK W s) (hl : LibraryOK W s) (h : OfIter W s it nf σ src v) (k : Nat) :
+    run (iteratorClose (callFunction k) ⟨it, .object nf⟩) s = (.ok ⟨⟩, s) := by
+  obtain ⟨i, hsrc⟩ := h.srcAt hs
+  exact hsrc.close hl k
+
+/-- Evaluation between steps of the iterator keeps it. -/
+theorem OfIter.transfer {W' : StoreTy} {s' : State} {env : EnvLoc} {sm : Summary} {inits : List String}
+    (h : OfIter W s it nf σ src v) (hst : Step W s W' s' env sm inits) : OfIter W' s' it nf σ src v := by
+  have hp := hst.preserves
+  have hitl := h.it_lt
+  obtain ⟨hop, _, hv, hW, hnf, hcase⟩ := h
+  have keep : ∀ l o, s.obj? l = some o → (∀ d, W.objs l = some d → d.storage = false) → s'.obj? l = some o :=
+    fun l o ho hd => (hp.objs l o ho).resolve_left fun ⟨d, hd', hs⟩ => by simp [hd d hd'] at hs
+  have hkeepit : ∀ o, s.obj? it = some o → s'.obj? it = some o :=
+    fun o ho => keep it o ho fun d h => by rw [hW] at h; cases h
+  have hW' : W'.objs it = none := by
+    cases h' : W'.objs it with
+    | none => rfl
+    | some d => exact absurd (hst.newObjs it d h' hW).1 (Nat.not_le.mpr hitl)
+  have hnf' : ∀ fo, s.obj? nf = some fo → (∀ d, W'.objs nf = some d → d.storage = false) := by
+    intro fo hfo d hd
+    cases h0 : W.objs nf with
+    | some d₀ =>
+      have := hst.ext.1 nf d₀ h0
+      rw [hd] at this; cases this
+      exact hnf _ h0
+    | none => exact absurd (hst.newObjs nf d hd h0).1 (Nat.not_le.mpr (Logic.lt_of_obj? hfo))
+  refine ⟨by rw [hp.intrinsics]; exact Nat.lt_of_lt_of_le hop hp.objs_size, hst.ok.cells,
+    ValueHasType.mono hst.ext _ hv, hW', ?_, ?_⟩
+  · rcases hcase with ⟨_, _, fo, _, _, _, _, hfo, _⟩ | ⟨_, _, fo, _, _, _, _, hfo, _⟩ <;> exact hnf' fo hfo
+  · rcases hcase with ⟨l, i, fo, hvl, hne, hit, haip, hfo, hfk, hsrc⟩ | ⟨str, pos, fo, hvs, hstr, hit, hsip, hfo, hfk⟩
+    · exact .inl ⟨l, i, fo, hvl, hne, by rw [hp.intrinsics]; exact hkeepit _ hit, by rw [hp.intrinsics]; exact haip,
+        keep nf fo hfo hnf, hfk, hsrc⟩
+    · exact .inr ⟨str, pos, fo, hvs, hstr, by rw [hp.intrinsics]; exact hkeepit _ hit,
+        by rw [hp.intrinsics]; exact hsip, keep nf fo hfo hnf, hfk⟩
+
+theorem StoreOK.objs_size_none (hs : StoreOK W s) : W.objs s.objs.size = none := by
+  cases h : W.objs s.objs.size with
+  | none => rfl
+  | some d =>
+    obtain ⟨o, ho, _⟩ := hs.objs _ d h
+    exact absurd (Logic.lt_of_obj? ho) (Nat.lt_irrefl _)
+
+/-- GetIterator of a value of an iterable type: a new iterator of the loop. -/
+theorem OfIter.start (hs : StoreOK W s) (hl : LibraryOK W s) (hv : ValueHasType W v (src.subst σ)) {u : Ty}
+    (hu : src.iterElem = some u) (k : Nat) :
+    ∃ nf o, run (getIterator (callFunction (k + 1)) v) s =
+        (.ok ⟨s.objs.size, .object nf⟩, { s with objs := s.objs.push o }) ∧ (∀ c, o.kind ≠ .closure c) ∧
+      Logic.ObjWF s s.objs.size o ∧ OfIter W { s with objs := s.objs.push o } s.objs.size nf σ src v := by
+  obtain ⟨oo, hoo, _⟩ := hl.objectProto
+  have hop := Logic.lt_of_obj? hoo
+  have hW0 := hs.objs_size_none
+  have hobj : ∀ (o : Obj) l, l < s.objs.size → ({ s with objs := s.objs.push o } : State).obj? l = s.obj? l := by
+    intro o l hl; simp [State.obj?, Array.getElem?_push, Nat.ne_of_lt hl]
+  have arr : ∀ {l : Loc} {t : Ty}, v = .object l → ArrayView W s l t →
+      ((∃ t ro, src = .array t ro) ∨ (∃ ts ro, src = .tuple ts ro)) →
+      ∃ nf o, run (getIterator (callFunction (k + 1)) v) s =
+          (.ok ⟨s.objs.size, .object nf⟩, { s with objs := s.objs.push o }) ∧ (∀ c, o.kind ≠ .closure c) ∧
+        Logic.ObjWF s s.objs.size o ∧ OfIter W { s with objs := s.objs.push o } s.objs.size nf σ src v := by
+    intro l t hvl hview hsrc
+    obtain ⟨nf, hrun, ao, w, e, c, fo, hao, hnp, hfo, hfk⟩ := run_getIterator_array hs hl hview k
+    obtain ⟨ao', w', e', c', f, fo', hao', hnp', _, _, _, hfs⟩ := hl.arrayNext
+    rw [hao] at hao'; cases hao'
+    rw [hnp] at hnp'; cases hnp'
+    obtain ⟨ol, len, wl, hol, _, _⟩ := hview.obj
+    have hll := Logic.lt_of_obj? hol
+    have haip := Logic.lt_of_obj? hao
+    have hnfl := Logic.lt_of_obj? hfo
+    have hwf : Logic.ObjWF s s.objs.size (Logic.arrayIterator s.intrinsics.arrayIteratorPrototype l 0) :=
+      ⟨fun p hp => by simp [Logic.arrayIterator] at hp; rw [← hp]; exact haip,
+        fun _ h => by simp [Logic.arrayIterator] at h, trivial⟩
+    subst hvl
+    exact ⟨nf, _, hrun, fun _ h => by simp [Logic.arrayIterator] at h, hwf, Nat.lt_of_lt_of_le hop (by simp),
+      hs.cells.pushObj ⟨fun p hp => by simp [Logic.arrayIterator] at hp; rw [← hp]; exact haip,
+        fun _ h => by simp [Logic.arrayIterator] at h, trivial⟩, hv, hW0, hfs, .inl ⟨l, 0, fo, rfl, Nat.ne_of_lt hll, by simp, by simpa using haip,
+        by rw [hobj _ _ hnfl]; exact hfo, hfk, hsrc⟩⟩
+  have strs : ∀ {str : JSString}, v = .string str → (src = .string ∨ ∃ x, src = .lit (.str x)) →
+      ∃ nf o, run (getIterator (callFunction (k + 1)) v) s =
+          (.ok ⟨s.objs.size, .object nf⟩, { s with objs := s.objs.push o }) ∧ (∀ c, o.kind ≠ .closure c) ∧
+        Logic.ObjWF s s.objs.size o ∧ OfIter W { s with objs := s.objs.push o } s.objs.size nf σ src v := by
+    intro str hvs hstr
+    subst hvs
+    obtain ⟨nf, hrun, so, w, e, c, fo, hso, hnp, hfo, hfk⟩ := run_getIterator_string hs hl str k
+    obtain ⟨so', w', e', c', f, fo', hso', hnp', _, _, _, hfs⟩ := hl.stringNext
+    rw [hso] at hso'; cases hso'
+    rw [hnp] at hnp'; cases hnp'
+    have hsip := Logic.lt_of_obj? hso
+    have hnfl := Logic.lt_of_obj? hfo
+    have hwf : Logic.ObjWF s s.objs.size (stringIterator s.intrinsics.stringIteratorPrototype str 0) :=
+      ⟨fun p hp => by simp [stringIterator] at hp; rw [← hp]; exact hsip, fun _ h => by simp [stringIterator] at h,
+        trivial⟩
+    exact ⟨nf, _, hrun, fun _ h => by simp [stringIterator] at h, hwf, Nat.lt_of_lt_of_le hop (by simp),
+      hs.cells.pushObj ⟨fun p hp => by simp [stringIterator] at hp; rw [← hp]; exact hsip,
+        fun _ h => by simp [stringIterator] at h, trivial⟩, hv, hW0, hfs, .inr ⟨str, 0, fo, rfl, hstr, by simp, by simpa using hsip,
+        by rw [hobj _ _ hnfl]; exact hfo, hfk⟩⟩
+  cases src with
+  | array t ro =>
+    obtain ⟨l, rfl, hview⟩ := hv.arrayView hs
+    exact arr rfl hview (.inl ⟨t, ro, rfl⟩)
+  | tuple ts ro =>
+    obtain ⟨l, rfl, hview⟩ := hv.tupleView hs
+    exact arr rfl hview (.inr ⟨ts, ro, rfl⟩)
+  | string =>
+    obtain ⟨x, hx⟩ : ∃ x, v = .string x := by simpa [ValueHasType] using hv
+    exact strs hx (.inl rfl)
+  | lit l =>
+    cases l with
+    | str y => exact strs (by simpa [ValueHasType] using hv) (.inr ⟨y, rfl⟩)
+    | _ => simp [Ty.iterElem] at hu
+  | _ => simp [Ty.iterElem] at hu
+
+/-- A step of the iterator: the next element, of the element type, with the iterator kept; or
+none, when it is done. -/
+theorem OfIter.step (hs : StoreOK W s) (h : OfIter W s it nf σ src v) {u : Ty} (hu : src.iterElem = some u)
+    (k : Nat) :
+    (∃ x s', run (iteratorStepValue (callFunction (k + 1)) ⟨it, .object nf⟩) s = (.ok (some x), s') ∧
+      ValueHasType W x (u.subst σ) ∧ x.Valid s' ∧ OfIter W s' it nf σ src v ∧ IterStepped s s' it) ∨
+    (∃ s', run (iteratorStepValue (callFunction (k + 1)) ⟨it, .object nf⟩) s = (.ok none, s') ∧
+      IterStepped s s' it) := by
+  obtain ⟨hop, hc, hv, hW, hnf, hcase⟩ := h
+  have hresWF : ∀ (o' : Obj) (v : Value) (done : Bool), v.Valid s →
+      Logic.ObjWF (Logic.stepped s it o' (Logic.iterResult s.intrinsics.objectPrototype v done)) s.objs.size
+        (Logic.iterResult s.intrinsics.objectPrototype v done) := by
+    intro o' v done hvv
+    refine ⟨fun p hp => by cases hp; exact hop, fun kp hkp => ?_, trivial⟩
+    simp only [Logic.iterResult, List.mem_cons, List.not_mem_nil, or_false] at hkp
+    rcases hkp with rfl | rfl
+    · exact Value.Valid.mono (by simp [Logic.stepped]) hvv
+    · trivial
+  have hresk : ∀ (v : Value) (done : Bool) c, (Logic.iterResult s.intrinsics.objectPrototype v done).kind ≠ .closure c :=
+    fun _ _ _ h => by simp [Logic.iterResult] at h
+  rcases hcase with ⟨l, i, fo, rfl, hne, hit, haip, hfo, hfk, hsrc⟩ | ⟨str, pos, fo, rfl, hstr, hit, hsip, hfo, hfk⟩
+  · have hitl := Logic.lt_of_obj? hit
+    have hview : ArrayView W s l (u.subst σ) := by
+      rcases hsrc with ⟨t, ro, rfl⟩ | ⟨ts, ro, rfl⟩
+      · simp only [Ty.iterElem, Option.some.injEq] at hu
+        subst hu
+        obtain ⟨l', he, hview⟩ := hv.arrayView hs
+        cases he
+        exact hview
+      · simp only [Ty.iterElem, Option.some.injEq] at hu
+        subst hu
+        obtain ⟨l', he, hview⟩ := hv.tupleView hs
+        cases he
+        exact hview
+    obtain ⟨o, len, w, ho, hk, _⟩ := hview.obj
+    have hiterWF : ∀ g, Logic.ObjWF s it
+        { kind := .generator .arrayIterator g, proto := some s.intrinsics.arrayIteratorPrototype } :=
+      fun g => ⟨fun p hp => by cases hp; exact haip, fun kp hkp => by simp at hkp, trivial⟩
+    rcases run_iterStep_array hc hit hview ho hk hne hfo hfk k with ⟨x, _, hrun, hxv, hxt, _⟩ | ⟨_, hrun⟩
+    · have hr := IterOnly.stepped (o := Logic.arrayIterator s.intrinsics.arrayIteratorPrototype l (i + 1))
+        (res := Logic.iterResult s.intrinsics.objectPrototype x false) hitl
+        (fun _ h => by simp [Logic.arrayIterator] at h) (hresk x false)
+      have hnfl := Logic.lt_of_obj? hfo
+      have hnfit : nf ≠ it := by intro h; rw [h, hit] at hfo; cases hfo; simp [Logic.arrayIterator] at hfk
+      refine .inl ⟨x, _, hrun, hxt, Value.Valid.mono (by simp [Logic.stepped]) hxv,
+        ⟨Nat.lt_of_lt_of_le hop (by simp [Logic.stepped]), cells_stepped hc (hiterWF _) (hresWF _ x false hxv), hv,
+          hW, hnf, .inl ⟨l, i + 1, fo, rfl, hne, by rw [Logic.Iterating.obj?_stepped hitl]; simp [Nat.ne_of_lt hitl],
+            haip, by rw [hr.objs nf hnfl hnfit]; exact hfo, hfk, hsrc⟩⟩,
+        _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _, hresWF _ x false hxv, hresk x false⟩
+    · exact .inr ⟨_, hrun, _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _,
+        hresWF _ .undefined true trivial, hresk .undefined true⟩
+  · have hitl := Logic.lt_of_obj? hit
+    have hiterWF : ∀ g, Logic.ObjWF s it
+        { kind := .generator .stringIterator g, proto := some s.intrinsics.stringIteratorPrototype } :=
+      fun g => ⟨fun p hp => by cases hp; exact hsip, fun kp hkp => by simp at hkp, trivial⟩
+    have hu' : u = .string := by rcases hstr with rfl | ⟨x, rfl⟩ <;> simpa [Ty.iterElem, eq_comm] using hu
+    subst hu'
+    rcases run_iterStep_string hit hfo hfk k with ⟨_, hrun⟩ | ⟨_, hrun⟩
+    · have hnfl := Logic.lt_of_obj? hfo
+      have hnfit : nf ≠ it := by intro h; rw [h, hit] at hfo; cases hfo; simp [stringIterator] at hfk
+      have hr := IterOnly.stepped (o := stringIterator s.intrinsics.stringIteratorPrototype str
+        (pos + Builtins.Iterator.codeUnitCount str pos))
+        (res := Logic.iterResult s.intrinsics.objectPrototype
+          (.string (str.substring pos (pos + Builtins.Iterator.codeUnitCount str pos))) false) hitl
+        (fun _ h => by simp [stringIterator] at h) (hresk _ false)
+      refine .inl ⟨_, _, hrun, by simp [ValueHasType], trivial,
+        ⟨Nat.lt_of_lt_of_le hop (by simp [Logic.stepped]), cells_stepped hc (hiterWF _) (hresWF _ _ false trivial),
+          hv, hW, hnf, .inr ⟨str, _, fo, rfl, hstr, by rw [Logic.Iterating.obj?_stepped hitl]; simp [Nat.ne_of_lt hitl]; rfl,
+            hsip, by rw [hr.objs nf hnfl hnfit]; exact hfo, hfk⟩⟩,
+        _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _, hresWF _ _ false trivial, hresk _ false⟩
+    · exact .inr ⟨_, hrun, _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _,
+        hresWF _ .undefined true trivial, hresk .undefined true⟩
+
+end iter
+
+
+end JS.Types
