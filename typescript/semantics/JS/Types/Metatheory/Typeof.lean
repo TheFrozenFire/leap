@@ -28,7 +28,7 @@ theorem sub_view_typeof {d : ObjTy} {t : Ty} {tag : String}
 
 private theorem typeOf_object {s : State} {l : Loc} {o : Obj} (ho : s.obj? l = some o) :
     (typeOf (.object l)).run s =
-      (.ok (JSString.ofString (if o.kind matches .closure _ | .builtin _ then "function" else "object")), s) := by
+      (.ok (JSString.ofString (if o.kind matches .closure _ | .builtin _ | .builtinClosure _ then "function" else "object")), s) := by
   simp only [typeOf, isCallable, getObj, ExceptT.run, ExceptT.bind, ExceptT.pure,
     ExceptT.mk, ExceptT.bindCont, StateT.bind, bind, pure]
   rw [show (get : M State) s = (.ok s, s) from rfl]

@@ -8,9 +8,10 @@ A deep embedding of a subset of JavaScript in Lean: the strict-mode semantics of
 | `JS/Number*`, `JS/String*` | binary64 Numbers by bit pattern with exact rational operations; UTF-16 strings |
 | `JS/Value.lean`, `JS/Object.lean` | values, objects with data and accessor properties, environment records, the state and the evaluation monad; the internal methods of ordinary and exotic objects |
 | `JS/Operations.lean`, `JS/Iterator.lean` | type conversion, comparison and the operators; the iterator protocol |
-| `JS/Interp.lean` | evaluation of expressions, statements, functions, classes and modules |
-| `JS/Builtins/`, `JS/Realm.lean` | the built-in objects and the initial realm; properties of the specification that are not modelled are marked, so that looking them up aborts |
-| `JS/Run.lean`, `JSRun.lean` | running a module's export, and `jsrun`, the executable the differential tests use |
+| `JS/Interp.lean` | evaluation of expressions, statements, functions, classes and modules; the small-step machine for the bodies of generators, async functions and modules with top-level `await`, which suspend |
+| `JS/Builtins/`, `JS/Realm.lean` | the built-in objects, among them promises and their jobs, and the initial realm; properties of the specification that are not modelled are marked, so that looking them up aborts |
+| `JS/Host.lean` | the host-defined globals, as specifications separate from ECMA-262: `console.log` and its output trace, `setTimeout` and `clearTimeout` |
+| `JS/Run.lean`, `JSRun.lean` | running a module's export and the host's event loop (the job queue, then the timers), and `jsrun`, the executable the differential tests use |
 | `JS/Json.lean`, `JS/Import.lean` | decoding the frontend's JSON AST, and `import_js "file.ts"`, which defines `<stem>.module : JS.Module` |
 | `JS/Logic/` | the metatheory for proofs about programs: fuel stability, and the admissibility of built-ins |
 | `JS/Types/` | the typing layer for TypeScript's annotations: types, the typing judgment, a checker proved sound against it, value and store typing |
