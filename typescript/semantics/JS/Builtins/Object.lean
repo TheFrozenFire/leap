@@ -84,8 +84,13 @@ def assign (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
 
 /-- Object.fromEntries (§20.1.2.7), with the intrinsic array iterator (§23.1.5.2.1). -/
 partial def fromEntries (call : CallFn) (_ : Value) (args : List Value) : M Value := do
+  let iterable := arg args 0
+  if iterable == .undefined || iterable == .null then throwError .type "Value is not iterable"
   let result ← allocOrdinary
-  let .object source := arg args 0 | throwError .type "Value is not iterable"
+  let source ← match iterable with
+    | .object source => pure source
+    | .string _ => unsupported "fromEntries on a string iterable"
+    | _ => throwError .type "Value is not iterable"
   let .array _ := (← getObj source).kind | unsupported "fromEntries on a non-array iterable"
   let mut i := 0
   repeat

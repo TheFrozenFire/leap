@@ -54,11 +54,23 @@ def relativeIndex (call : CallFn) (v : Value) (len : Nat) : M Nat := do
 /-- Array (§23.1.1.1), called or constructed with the intrinsic NewTarget. -/
 def constructor : Native := fun _ _ args => do
   match args with
-  | [.number n] =>
-    let len := n.toUint32Nat
-    unless Number.equal (.ofNat len) n do throwError .range "Invalid array length"
-    pure (.object (← arrayCreate len))
-  | _ => pure (.object (← allocArray args))
+  | [] => pure (.object (← arrayCreate 0))
+  | [value] =>
+    let a ← arrayCreate 0
+    let len ← match value with
+      | .number n => do
+        let len := n.toUint32Nat
+        unless Number.equal (.ofNat len) n do throwError .range "Invalid array length"
+        pure len
+      | _ => do
+        createIndex a 0 value
+        pure 1
+    setLength a len
+    pure (.object a)
+  | _ =>
+    let a ← arrayCreate args.length
+    for k in [0:args.length] do createIndex a k (arg args k)
+    pure (.object a)
 
 /-- Array.isArray (§23.1.2.2). -/
 def isArray : Native := fun _ _ args => do pure (.bool (← isArrayValue (arg args 0)))
@@ -85,6 +97,17 @@ def of : Native := fun _ this args => do
   setLength a args.length
   pure (.object a)
 
+/-- The intrinsic @@iterator inherited from Array.prototype or String.prototype (§23.1.5, §22.1.5). Symbols cannot be overridden in the subset. -/
+def iteratorKind (o : Loc) : M String := do
+  let i ← intrinsics
+  let mut current := some o
+  for _ in [0:(← get).objs.size + 1] do
+    let some l := current | return "none"
+    if l == i.arrayPrototype then return "array"
+    if l == i.stringPrototype then return "string"
+    current := (← getObj l).proto
+  unsupported "a cyclic prototype chain"
+
 /-- Array.from (§23.1.2.1), with intrinsic array and string iterators and array-like objects. -/
 partial def fromArray : Native := fun call this args => do
   let items := arg args 0
@@ -93,16 +116,12 @@ partial def fromArray : Native := fun call this args => do
   if mapping then
     unless ← isCallable mapper do throwError .type "Array.from mapper is not callable"
   let source ← toObject items
-  let string ← match (← getObj source).kind with
-    | .stringWrapper s => pure (some s)
-    | _ => pure none
-  let iterable := (← isArrayValue items) || string.isSome
+  let iterator ← iteratorKind source
+  let iterable := iterator != "none"
   checkConstructor this
   if iterable then
     let a ← arrayCreate 0
-    let string ← match string with
-      | some _ => do pure (some (← toJSString call items))
-      | none => pure none
+    let string ← if iterator == "string" then pure (some (← toJSString call items)) else pure none
     let mut k := 0
     let mut position := 0
     repeat
