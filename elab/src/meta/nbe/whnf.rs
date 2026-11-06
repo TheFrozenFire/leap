@@ -1,5 +1,5 @@
 //! Weak head normalization on values (Lean's `whnfCore`, `unfoldDefinition?` and `whnf`).
-use super::{Head, Nbe, Sp, V, W};
+use super::{H, Head, Nbe, Sp, V, W};
 use crate::env::Kind;
 use crate::expr::{E, Expr};
 use crate::info::Red;
@@ -22,9 +22,15 @@ impl Nbe {
     pub(crate) fn v_whnf_core(&mut self, v: V) -> V {
         let mut v = v;
         loop {
-            let (v0, w) = self.whnf_view(v);
-            v = v0;
-            match w {
+            v = self.whnf_redex(v);
+            // Only these heads reduce: the spine is made for them alone.
+            match self.hview(v) {
+                H::App(Head::MVar(_), _) | H::Proj(..) => {}
+                H::App(Head::FVar(x), _) if self.fvars[x as usize].val.is_some() && !self.fvars[x as usize].nondep => {}
+                H::App(Head::Const(c, _), n) if n > 0 && self.v_whnf_core_head(c) => {}
+                _ => return v,
+            }
+            match self.view(v) {
                 W::App(Head::MVar(m), sp) => {
                     if let Some(val) = self.assignment(m) {
                         v = self.apply(V::ex(val), &sp);
@@ -53,6 +59,15 @@ impl Nbe {
                 _ => return v,
             }
         }
+    }
+
+    /// Whether `whnfCore` may reduce an application of `c`: a matcher, recursor, quotient
+    /// operation or auxiliary recursor.
+    fn v_whnf_core_head(&mut self, c: Name) -> bool {
+        if self.info.matchers.contains_key(&c) || self.info.aux_recursors.contains(&c) {
+            return true;
+        }
+        matches!(self.find(c).map(|ci| &ci.kind), Some(Kind::Rec { .. } | Kind::Quot(_)))
     }
 
     /// A delayed assignment applied to enough arguments, once its pending metavariable is solved.
@@ -204,12 +219,13 @@ impl Nbe {
 
     /// `v` as `a + k` for a literal `k` (`Nat.succ`, `Nat.add`, `HAdd.hAdd` on `Nat`).
     pub(crate) fn v_nat_offset(&mut self, v: V) -> Option<(V, u64)> {
-        let W::App(Head::Const(c, _), sp) = self.view(v) else {
+        let H::App(Head::Const(c, _), _) = self.hview(v) else {
             return None;
         };
         if c != self.k.nat_succ && c != self.k.nat_add && c != self.k.hadd {
             return None;
         }
+        let sp = self.spine(v);
         if c == self.k.nat_succ && sp.len() == 1 {
             let (a, k) = self.v_nat_offset(sp[0]).unwrap_or((sp[0], 0));
             return Some((a, k + 1));
@@ -229,22 +245,25 @@ impl Nbe {
         Some((a2, k2 + k))
     }
     pub(crate) fn v_is_const(&mut self, v: V, n: Name) -> bool {
-        matches!(self.view(v), W::App(Head::Const(c, _), sp) if c == n && sp.is_empty())
+        matches!(self.hview(v), H::App(Head::Const(c, _), 0) if c == n)
     }
     /// A raw literal or `OfNat.ofNat Nat k _`.
     pub(crate) fn v_nat_lit_value(&mut self, v: V) -> Option<u64> {
-        match self.view(v) {
-            W::Atom(e) => match self.st.get(e) {
+        match self.hview(v) {
+            H::Atom(e) => match self.st.get(e) {
                 E::Nat(k) => Some(k),
                 _ => None,
             },
-            W::App(Head::Const(c, _), sp) if c == self.k.of_nat && sp.len() == 3 => match self.view(sp[1]) {
-                W::Atom(e) => match self.st.get(e) {
-                    E::Nat(k) => Some(k),
+            H::App(Head::Const(c, _), 3) if c == self.k.of_nat => {
+                let x = self.spine(v)[1];
+                match self.hview(x) {
+                    H::Atom(e) => match self.st.get(e) {
+                        E::Nat(k) => Some(k),
+                        _ => None,
+                    },
                     _ => None,
-                },
-                _ => None,
-            },
+                }
+            }
             _ => None,
         }
     }
@@ -458,10 +477,10 @@ impl Nbe {
         self.v_unfold_go(v)
     }
     fn v_unfold_go(&mut self, v: V) -> Option<V> {
-        let W::App(Head::Const(c, us), sp) = self.view(v) else {
+        let H::App(Head::Const(c, us), n) = self.hview(v) else {
             return None;
         };
-        if sp.is_empty() {
+        if n == 0 {
             self.unfoldable_value(c)?;
             if self.smart_unfolding(c).is_some() {
                 return None;
@@ -469,11 +488,13 @@ impl Nbe {
             return self.instantiate_value(c, us).map(V::ex);
         }
         if self.unfoldable_value(c).is_none() {
-            if matches!(self.transparency, T::Instances | T::Implicit) {
+            if matches!(self.transparency, T::Instances | T::Implicit) && self.is_proj_inst(c) {
+                let sp = self.spine(v);
                 return self.v_unfold_proj_inst(c, us, &sp);
             }
             return None;
         }
+        let sp = self.spine(v);
         if self.info.matchers.contains_key(&c) {
             return None;
         }
@@ -622,12 +643,13 @@ impl Nbe {
 
     /// Literal arithmetic on `Nat` (Lean's `reduceNat?`).
     pub(crate) fn v_reduce_nat(&mut self, v: V) -> Option<V> {
-        let W::App(Head::Const(c, _), sp) = self.view(v) else {
+        let H::App(Head::Const(c, _), _) = self.hview(v) else {
             return None;
         };
         if self.st.names.prefix(c) != self.k.nat {
             return None;
         }
+        let sp = self.spine(v);
         let k = &self.k;
         let op = if c == k.nat_succ {
             0

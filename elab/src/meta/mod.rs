@@ -10,6 +10,7 @@ pub mod levels;
 pub mod nbe;
 pub mod synth;
 pub mod whnf;
+pub mod xcache;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};
@@ -251,8 +252,37 @@ pub struct Meta {
     pub track: bool,
     pub dirty_m: Vec<u32>,
     pub dirty_l: Vec<u32>,
+    /// Instance answers shared across declarations.
+    pub xcache: xcache::XCache,
+    /// The constants this declaration has looked up, with all their prefixes: what anything it stores for
+    /// other declarations may depend on.
+    pub found: Found,
+    /// While positive, an instance search is running; `searched_hidden` notes a lookup of the hidden target in it.
+    pub searching: u32,
+    pub searched_hidden: std::cell::Cell<bool>,
     /// The number of names right after the environment and elaboration data were loaded.
     pub data_names: u32,
+}
+
+pub type Found = Rc<std::cell::RefCell<FoundSet>>;
+
+/// Constants looked up, with all their prefixes; `recent` remembers names just recorded, most lookups being
+/// repeats.
+pub struct FoundSet {
+    pub names: rustc_hash::FxHashSet<Name>,
+    recent: [Name; 256],
+}
+
+impl Default for FoundSet {
+    fn default() -> Self {
+        FoundSet { names: Default::default(), recent: [Name::ANON; 256] }
+    }
+}
+
+impl FoundSet {
+    pub fn contains(&self, n: Name) -> bool {
+        self.names.contains(&n)
+    }
 }
 
 impl Meta {
@@ -311,6 +341,10 @@ impl Meta {
             track: false,
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
+            xcache: xcache::XCache::default(),
+            found: Default::default(),
+            searching: 0,
+            searched_hidden: Default::default(),
             data_names: 0,
         };
         m.st.lv.checkpoint();
@@ -338,9 +372,11 @@ impl Meta {
         self.allow_level_assign = false;
         self.transparency = Transparency::Default;
         self.cfg = defeq::Cfg::default();
-        self.dq = defeq::DefEqState::default();
-        self.caches = inst::Caches::default();
+        self.dq.transient.clear();
+        self.dq.fun_info.clear();
+        self.caches.clear();
         self.synth = synth::State::default();
+        self.found = Default::default();
         self.st.ex.rewind();
         self.st.lv.rewind();
     }
@@ -357,9 +393,22 @@ impl Meta {
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
         if self.is_hidden(n) {
+            if self.searching > 0 {
+                self.searched_hidden.set(true);
+            }
             return None;
         }
-        self.env.get(n)
+        let c = self.env.get(n)?;
+        let mut found = self.found.borrow_mut();
+        let slot = (n.0 & 255) as usize;
+        if found.recent[slot] != n {
+            found.recent[slot] = n;
+            let mut x = n;
+            while x != Name::ANON && found.names.insert(x) {
+                x = self.st.names.prefix(x);
+            }
+        }
+        Some(c)
     }
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
     /// (an internal name under it, a matcher, an abstracted proof, an equation lemma, ...).

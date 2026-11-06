@@ -121,6 +121,8 @@ fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String])
         i += 1;
     }
     run::run(&mut e, &args[4], &args[5], &run::Options { only, verbose });
+    let x = &e.m.as_mut().xcache;
+    eprintln!("instance answers from earlier declarations: {} reused, {} not read for the hidden target, {} stored", x.hits, x.refused, x.stores);
     if let Some(q) = &e.m.as_mut().qlog {
         eprintln!("query log: {} queries, {:.1} MB", q.queries, q.bytes as f64 / 1e6);
     }
@@ -135,6 +137,25 @@ fn replay<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[Strin
     files.sort();
     let files: Vec<_> = (0..repeat).flat_map(|_| files.iter().cloned()).collect();
     let mut stats = qlog::Stats::default();
+    if std::env::var_os("LEAP_REUSE").is_some() {
+        let mut r = qlog::Reuse::default();
+        // LEAP_REUSE=CORPUS counts only reuse within a module of the corpus.
+        if let Some(path) = std::env::var_os("LEAP_REUSE").filter(|p| !p.is_empty()) {
+            use std::hash::{Hash, Hasher};
+            let text = std::fs::read_to_string(path).expect("corpus");
+            r.modules = Some(
+                text.lines()
+                    .map(|l| {
+                        let v: serde_json::Value = serde_json::from_str(l).unwrap_or_default();
+                        let mut h = std::collections::hash_map::DefaultHasher::new();
+                        v["module"].as_str().unwrap_or("").hash(&mut h);
+                        h.finish()
+                    })
+                    .collect(),
+            );
+        }
+        stats.reuse = Some(r);
+    }
     for f in files {
         let idx: usize = f.file_stem().unwrap().to_str().unwrap().parse().unwrap();
         if only.as_ref().is_some_and(|o| !o.contains(&idx)) {
@@ -149,6 +170,9 @@ fn replay<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[Strin
         }
     }
     qlog::print_stats(&stats);
+    if let Some(r) = &stats.reuse {
+        r.print();
+    }
 }
 
 /// Record what the base part of the store can mention.

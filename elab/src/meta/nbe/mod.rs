@@ -97,6 +97,15 @@ pub enum W {
     Atom(Expr),
 }
 
+/// The outermost structure of a value without its spine: the head and the number of arguments.
+#[derive(Clone, Copy, Debug)]
+pub enum H {
+    App(Head, u32),
+    Bind(Expr, Env),
+    Proj(Name, u32, V, u32),
+    Atom(Expr),
+}
+
 #[derive(Default)]
 pub struct Arena {
     nodes: Vec<N>,
@@ -418,14 +427,62 @@ impl Nbe {
             }
         }
     }
-    /// `v` with a beta redex or `let` at its head reduced and a thunk forced, and its view.
-    pub(crate) fn whnf_view(&mut self, v: V) -> (V, W) {
+    /// The head of `v` and its number of arguments, as `view` gives them, without making the spine.
+    pub(crate) fn hview(&mut self, v: V) -> H {
+        if let Some(e) = v.term() {
+            let (mut f, mut n) = (e, 0);
+            while let E::App(g, _) = self.st.get(f) {
+                f = g;
+                n += 1;
+            }
+            return match self.st.get(f) {
+                E::Const(c, us) => H::App(Head::Const(c, us), n),
+                E::FVar(x) => H::App(Head::FVar(x), n),
+                E::MVar(m) => H::App(Head::MVar(m), n),
+                E::Proj(s, i, x) => H::Proj(s, i, V::ex(x), n),
+                E::Lam(..) | E::Pi(..) if n == 0 => H::Bind(e, 0),
+                E::Lam(..) | E::Let(..) => {
+                    let w = self.view(v);
+                    Self::h_of(&w)
+                }
+                _ if n == 0 => H::Atom(e),
+                _ => H::App(Head::Atom(f), n),
+            };
+        }
+        match self.a.nodes[v.idx()] {
+            N::App(h, _, n) => H::App(h, n),
+            N::Bind(e, env) => H::Bind(e, env),
+            N::Proj(s, i, x, _, n) => H::Proj(s, i, x, n),
+            N::Thunk(..) | N::Forced(..) => {
+                let r = self.force_thunk(v);
+                self.hview(r)
+            }
+        }
+    }
+    /// The spine of `v` as `view` gives it.
+    pub(crate) fn spine(&mut self, v: V) -> Sp {
+        match self.view(v) {
+            W::App(_, sp) | W::Proj(_, _, _, sp) => sp,
+            W::Bind(..) | W::Atom(_) => Sp::new(),
+        }
+    }
+    fn h_of(w: &W) -> H {
+        match *w {
+            W::App(h, ref sp) => H::App(h, sp.len() as u32),
+            W::Bind(e, env) => H::Bind(e, env),
+            W::Proj(s, i, x, ref sp) => H::Proj(s, i, x, sp.len() as u32),
+            W::Atom(e) => H::Atom(e),
+        }
+    }
+
+    /// `v` with a beta redex or `let` at its head reduced and a thunk forced.
+    pub(crate) fn whnf_redex(&mut self, v: V) -> V {
         if let Some(e) = v.term() {
             match self.st.get(e) {
                 E::Let(_, _, val, b, _) => {
                     let env = self.cons(V::ex(val), 0);
                     let r = self.eval(b, env);
-                    return self.whnf_view(r);
+                    return self.whnf_redex(r);
                 }
                 E::App(..) => {
                     let f = self.st.app_fn(e);
@@ -433,20 +490,25 @@ impl Nbe {
                         let (_, args) = self.st.app_args(e);
                         let sp: Sp = args.iter().map(|&a| V::ex(a)).collect();
                         let r = self.apply(V::ex(f), &sp);
-                        return self.whnf_view(r);
+                        return self.whnf_redex(r);
                     }
                 }
                 _ => {}
             }
-            return (v, self.view_term(e));
+            return v;
         }
         match self.a.nodes[v.idx()] {
             N::Thunk(..) | N::Forced(..) => {
                 let r = self.force_thunk(v);
-                self.whnf_view(r)
+                self.whnf_redex(r)
             }
-            _ => (v, self.view(v)),
+            _ => v,
         }
+    }
+    /// `whnf_redex` and the view of the result.
+    pub(crate) fn whnf_view(&mut self, v: V) -> (V, W) {
+        let v = self.whnf_redex(v);
+        (v, self.view(v))
     }
     fn view_term(&mut self, e: Expr) -> W {
         match self.st.get(e) {

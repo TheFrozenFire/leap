@@ -30,6 +30,25 @@ pub const FUEL: u64 = 20_000_000;
 /// Terms made while elaborating one declaration, at most.
 pub const MAX_LOCAL_NODES: usize = 40_000_000;
 
+impl Caches {
+    /// Forget everything, keeping the tables' capacity for the next declaration.
+    pub fn clear(&mut self) {
+        self.whnf.clear();
+        self.infer.clear();
+        self.const_type.clear();
+        self.const_value.clear();
+        self.unfold.clear();
+        self.delta.clear();
+        self.is_class.clear();
+        self.sunfold.clear();
+        self.sunfold_marked.clear();
+        self.sunfold_contains.clear();
+        self.defeq.clear();
+        self.inst_pos.clear();
+        self.fuel = FUEL;
+    }
+}
+
 impl Default for Caches {
     fn default() -> Self {
         Caches {
