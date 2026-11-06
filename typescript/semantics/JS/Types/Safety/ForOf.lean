@@ -433,4 +433,196 @@ theorem evalForOf_succ {n : Nat} {env : EnvLoc} {L : List String} {kind : Option
   rcases hk with rfl | rfl <;> simp only [evalForOf, bind_assoc] <;> congr 1 <;> funext o <;> cases o <;> rfl
 
 
+/-! ## The loop -/
+
+/-- The iterations of a `for`-`of` loop, from before the allocation of its iterator: each binds
+the pattern to the next element in a record of its own and runs the body there. -/
+theorem safe_forOfBody {k : Nat} (ihs : ∀ j ≤ k, StmtSafe FragmentStmt j) {Γ : Ctx}
+    {σ : List (String × Ty)} {env : EnvLoc} {L : List String} {kd : DeclKind} {target : Pattern}
+    {iter : Expr} {body : Stmt} {decls : List (String × VarTy)} {u : Ty} {Φh : Flow} {Φb Φe : Fl}
+    {J : Jumps} {W₀ : StoreTy} {s₀ : State} {it nf : Loc} {src : Ty} {v₀ : Value}
+    (hk : kd = .let ∨ kd = .const) (hp : target.isNames = true) (hn : decls.map (·.1) = target.names)
+    (hmut : decls.all (fun d => d.2.mutable == (kd == .let)) = true)
+    (hfresh : Γ.fresh (decls.map (·.1)) = true) (hwfd : decls.all (Γ.wf ·.2.ty) = true)
+    (hbp : BindsPattern (Γ.extend decls) (some (Φh.declare target.names)) target u 0 Φb)
+    (hQ : FragmentStmt body) (hdb : HasStmt ((Γ.extend decls).pushJump (.loop L)) Φb [] body Φe J)
+    (hle₁ : Fl.le Γ (Φe.map (·.drop target.names)) (some Φh) = true)
+    (hle₂ : Fl.le Γ ((J.flow (isContinue L)).map (·.drop target.names)) (some Φh) = true)
+    (hc : Γ.Covers (Stmt.forOf (some kd) target iter body).summary) (hu : src.iterElem = some u)
+    (hs₀ : StoreOK W₀ s₀) (henv₀ : ∃ e, s₀.env? env = some e) (hl₀ : LibraryOK W₀ s₀)
+    (hfc₀ : FragmentClosures s₀) (hit₀ : s₀.objs.size ≤ it) :
+    ∀ n ≤ k, ∀ {W : StoreTy} {s : State},
+      Step W₀ s₀ W s env (Stmt.forOf (some kd) target iter body).summary [] →
+      OfIter W s it nf σ src v₀ → Typed W s env Γ σ Φh →
+      Out W₀ s₀ env (Stmt.forOf (some kd) target iter body).summary []
+        (StmtR env Γ σ (Fl.join (some Φh) ((J.flow isBreak).map (·.drop target.names)))
+          ((J.rest (isLoopJump L)).mapFlows (·.drop target.names)))
+        (run (evalForOf n env L (some kd) target ⟨it, .object nf⟩ body) s) := by
+  generalize hS : (Stmt.forOf (some kd) target iter body).summary = S at hc ⊢
+  have hS' : S = target.summary ++ iter.summary ++ body.summary := by rw [← hS]; simp only [Stmt.summary]
+  have hbodyS : (∀ x ∈ body.summary.assigned, x ∈ S.assigned) ∧ (body.summary.calls = true → S.calls = true) :=
+    ⟨fun x hx => by rw [hS']; simp [hx], fun h => by rw [hS']; simp [h]⟩
+  have hcovb : (Γ.extend decls).Covers body.summary := fun y hy => hc y (by rw [hS']; simp [hy])
+  have sub2 : ∀ {a b : Summary}, (∀ x ∈ a.assigned, x ∈ S.assigned) → (a.calls = true → S.calls = true) →
+      (∀ x ∈ b.assigned, x ∈ S.assigned) → (b.calls = true → S.calls = true) →
+      (∀ x ∈ (a ++ b).assigned, x ∈ S.assigned) ∧ ((a ++ b).calls = true → S.calls = true) :=
+    fun ha hca hb hcb => ⟨fun x hx => by
+      rw [Summary.append_assigned, List.mem_append] at hx; rcases hx with h | h
+      · exact ha x h
+      · exact hb x h, fun h => by
+      rw [Summary.append_calls, Bool.or_eq_true] at h; rcases h with h | h
+      · exact hca h
+      · exact hcb h⟩
+  have hSelf := sub2 (a := S) (b := S) (fun _ h => h) (fun h => h) (fun _ h => h) (fun h => h)
+  have hbn : target.boundNames = decls.map (·.1) := by rw [boundNames_isNames hp, hn]
+  have hop₀ : s₀.intrinsics.objectPrototype < s₀.objs.size := by
+    obtain ⟨o, ho, _⟩ := hl₀.objectProto; exact Logic.lt_of_obj? ho
+  intro n
+  induction n with
+  | zero => intros; simp only [evalForOf, run_throw]; trivial
+  | succ n ih =>
+  intro hn' W s hpre hit ht
+  rw [evalForOf_succ (by rcases hk with rfl | rfl <;> simp)]
+  cases n with
+  | zero => rw [run_bind, hit.step_zero]; trivial
+  | succ m =>
+  have hitl := hit.it_lt
+  have hW : W.objs it = none := hit.2.2.2.1
+  have hgen : ∀ len w, (s.obj? it).map (·.kind) ≠ some (.array len w) := by
+    obtain ⟨_, _, _, _, _, ⟨_, _, _, _, _, hiter, _⟩ | ⟨_, _, _, _, _, hiter, _⟩⟩ := hit <;>
+      simp [hiter, Logic.arrayIterator, stringIterator]
+  have hne : s.intrinsics.objectPrototype ≠ it := by
+    rw [hpre.preserves.intrinsics]; exact Nat.ne_of_lt (Nat.lt_of_lt_of_le hop₀ hit₀)
+  have stepped : ∀ {s'}, IterStepped s s' it → Step W₀ s₀ W s' env S [] ∧ Typed W s' env Γ σ Φh := by
+    intro s' hstp
+    obtain ⟨o₀, o, res, ho₀, hkg, hs', hwf, hres, hresk⟩ := hstp
+    subst hs'
+    have hst := Step.stepped hs₀ henv₀ hpre hit₀ ho₀ hW hkg (hl₀.step hpre) hne hwf hres hresk
+    exact ⟨hst, ht.tvars, hst.ok, hl₀.step hst, FlowOK.stepped ht.flow hitl hgen, ht.closed, hst.closures hfc₀,
+      ht.wf⟩
+  rcases hit.step ht.store hu m with ⟨x, s', hrun, hxt, hxv, hit', hstp⟩ | ⟨s', hrun, hstp⟩
+  · obtain ⟨hst', ht'⟩ := stepped hstp
+    rw [run_bind, hrun]
+    dsimp only
+    obtain ⟨W₁, hrunE, hen, hir, hWe, hdecl, ht₁⟩ := loop_entry (Φ := Φh) (ds := [(target, none)])
+      (xs := target.boundNames) (m := decide (some kd = some .let))
+      (rest := fun e => bindPattern (m + 1) e .init target x >>= fun _ => pure e)
+      hk (by simp) (by simp) hbn hmut hfresh hwfd ht'
+    rw [hn] at hdecl ht₁
+    have hbp' := hbp
+    have hx₁ : ValueHasType W₁ x (u.subst σ) := ValueHasType.mono hen.ext _ hxt
+    have hxv₁ : x.Valid (scopeState s' { outer := some env } [Stmt.decl kd [(target, none)]]) :=
+      Value.Valid.of_step hen hxv
+    -- the iteration's record and the binding of the pattern
+    have hX : Out W s' env S []
+        (fun W₂ e s₂ => e = s'.envs.size ∧ Step W₁ (scopeState s' { outer := some env } [Stmt.decl kd [(target, none)]])
+          W₂ s₂ s'.envs.size {} target.names ∧ EnvMatches W₂ s₂ s'.envs.size (Γ.extend decls) σ Φb ∧
+          InitIn s₂ s'.envs.size target.names)
+        (run (do
+          let ienv ← allocEnv { outer := some env }
+          for x in target.boundNames do declare ienv x (decide (some kd = some .let)) none
+          bindPattern (m + 1) ienv .init target x
+          pure ienv) s') := by
+      rw [hrunE]
+      have hb := Out.bind (sm₂ := {}) ht₁.store ht₁.env (safe_bindNames ht₁ hp hbp' hx₁ hxv₁ hdecl m)
+        (fun W₂ _ s₂ hst₂ hR => Out.pure (R := fun W₂ e s₂ => e = s'.envs.size ∧
+          EnvMatches W₂ s₂ s'.envs.size (Γ.extend decls) σ Φb ∧ InitIn s₂ s'.envs.size target.names)
+          (a := s'.envs.size) hst₂.ok ⟨rfl, hR⟩)
+      exact (Out.scope ht'.store ht'.env hen scopeState_env?_new rfl (Step.refl hen.ok _ {} target.names) hb).mono
+        (fun _ h => by simp at h) (fun h => by simp at h) (fun _ h => h)
+        (fun _ _ _ _ ⟨hin, _, he, hf, hi⟩ => ⟨he, hin.mono (fun _ h => by simp at h) (fun h => by simp at h)
+          (fun _ h => h), hf, hi⟩)
+    -- the binding, then the body, both closing the iterator when they throw
+    have h₁ : Out W s' env S []
+        (fun W₃ c s₃ => (∃ S₃, Step W₁ (scopeState s' { outer := some env } [Stmt.decl kd [(target, none)]])
+          W₃ s₃ s'.envs.size S₃ target.names) ∧
+          StmtR s'.envs.size ((Γ.extend decls).pushJump (.loop L)) σ Φe J W₃ c s₃)
+        (run (do
+          let ienv ← closeIfAbrupt (callFunction (m + 1)) ⟨it, .object nf⟩ (do
+            let ienv ← allocEnv { outer := some env }
+            for x in target.boundNames do declare ienv x (decide (some kd = some .let)) none
+            bindPattern (m + 1) ienv .init target x
+            pure ienv)
+          closeIfAbrupt (callFunction (m + 1)) ⟨it, .object nf⟩ (evalStmt (m + 1) ienv body)) s') := by
+      refine Out.bindFrom (Out.closeAbrupt hit' ht'.library hX)
+        (fun W₂ e s₂ _ ⟨he, hin₂, hf₂, _⟩ => ?_) (fun _ h => h) (fun h => h)
+      subst he
+      obtain ⟨Φb', hΦb, hfb⟩ := hf₂.some_of
+      rw [hΦb] at hdb
+      have htb := ht₁.next hin₂ hfb
+      rw [evalStmt_succ]
+      refine Out.closeAbrupt hit' ht'.library ?_
+      exact (Out.scope ht'.store ht'.env hen scopeState_env?_new rfl hin₂
+        ((ihs m (by omega) hQ hdb hcovb htb.pushJump).mono (fun _ h => h) (fun h => h) (fun _ h => by cases h)
+          (fun _ _ _ _ h => h))).mono (sub2 (fun _ h => by simp at h) (fun h => by simp at h)
+            (fun x hx => hbodyS.1 x (by simpa using hx)) (fun h => hbodyS.2 (by simpa using h))).1
+          (sub2 (fun _ h => by simp at h) (fun h => by simp at h)
+            (fun x hx => hbodyS.1 x (by simpa using hx)) (fun h => hbodyS.2 (by simpa using h))).2
+          (fun _ h => h) (fun _ _ _ _ ⟨hin, _, hR⟩ => ⟨⟨_, hin⟩, hR⟩)
+    refine Out.bindVia hs₀ henv₀ hst' h₁ (fun W₃ c s₃ hst₃ ⟨⟨S₃, hin₃⟩, hR⟩ => ?_) hSelf.1 hSelf.2
+    have hs₃ := hst₃.ok
+    have hpre₃ : Step W₀ s₀ W₃ s₃ env S [] := (Step.trans hs₀ henv₀ hst' hst₃).mono hSelf.1 hSelf.2 (fun _ h => h)
+    have hit₃ := hit'.transfer hst₃
+    have hir₃ := hir.preserve hin₃.preserves
+    have leave : ∀ {c' : Completion} {Ψ : Fl} {J' : Jumps},
+        StmtR s'.envs.size (Γ.extend decls) σ Ψ J' W₃ c' s₃ →
+        StmtR env Γ σ (Ψ.map (·.drop target.names)) (J'.mapFlows (·.drop target.names)) W₃ c' s₃ := by
+      intro c' Ψ J' h
+      have := StmtR.leave hfresh ht'.store ht'.flow hst₃ hir₃ h
+      rwa [hn] at this
+    have pop : ∀ j Ψ, (j, Ψ) ∈ J → isLoopJump L j = false →
+        FlowOK W₃ s₃ s'.envs.size ((Γ.extend decls).pushJump (.loop L)) σ Ψ →
+        StmtR env Γ σ (Fl.join (some Φh) ((J.flow isBreak).map (·.drop target.names)))
+          ((J.rest (isLoopJump L)).mapFlows (·.drop target.names)) W₃
+          (match j with | (true, l) => .brk l | (false, l) => .cont l) s₃ := by
+      intro j Ψ hm hj hf
+      rcases j with ⟨_ | _, l⟩
+      · exact leave (c' := .cont l) (Ψ := none) (J' := J.rest (isLoopJump L))
+          ⟨Ψ, List.mem_filter.mpr ⟨hm, by simp [hj]⟩, hf.popJump⟩
+      · exact leave (c' := .brk l) (Ψ := none) (J' := J.rest (isLoopJump L))
+          ⟨Ψ, List.mem_filter.mpr ⟨hm, by simp [hj]⟩, hf.popJump⟩
+    cases hlc : loopContinues c L
+    · simp only [Bool.not_false, ↓reduceIte]
+      rw [run_bind, hit₃.close hs₃ (hl₀.step hpre₃)]
+      dsimp only
+      rw [run_pure]
+      refine ⟨W₃, hpre₃, ?_⟩
+      cases c with
+      | normal => simp [loopContinues] at hlc
+      | brk l =>
+        obtain ⟨Ψ, hm, hf⟩ := hR
+        cases l with
+        | none =>
+          exact EnvMatches.join_right _ (leave (c' := .normal) (Ψ := J.flow isBreak) (J' := [])
+            (Jumps.flow_mem (p := isBreak) hs₃ hm rfl hf.popJump)) hs₃
+        | some l => exact pop _ Ψ hm (by simp [isLoopJump, isBreak, isContinue]) hf
+      | cont l =>
+        obtain ⟨Ψ, hm, hf⟩ := hR
+        cases l with
+        | none => simp [loopContinues] at hlc
+        | some l =>
+          simp only [loopContinues] at hlc
+          have hl : l ∉ L := by simpa using hlc
+          exact pop _ Ψ hm (by simp [isLoopJump, isBreak, isContinue, hl]) hf
+      | ret v => exact leave (c' := .ret v) (Ψ := none) (J' := []) hR
+    · simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      have hmid : FlowOK W₃ s₃ env Γ σ Φh := by
+        cases c with
+        | normal => exact EnvMatches.le (leave (c' := .normal) (J' := []) (EnvMatches.popJump hR)) hs₃ hle₁
+        | brk l => simp [loopContinues] at hlc
+        | cont l =>
+          obtain ⟨Ψ, hm, hf⟩ := hR
+          have hp' : isContinue L (false, l) = true := by
+            cases l with
+            | none => rfl
+            | some l => simpa [isContinue, loopContinues] using hlc
+          exact EnvMatches.le (leave (c' := .normal) (J' := []) (Jumps.flow_mem hs₃ hm hp' hf.popJump)) hs₃ hle₂
+        | ret v => simp [loopContinues] at hlc
+      exact ih (by omega) hpre₃ hit₃ ⟨ht.tvars, hs₃, hl₀.step hpre₃, hmid, ht.closed, hpre₃.closures hfc₀, ht.wf⟩
+  · obtain ⟨hst', ht'⟩ := stepped hstp
+    rw [run_bind, hrun]
+    dsimp only
+    rw [run_pure]
+    exact ⟨W, hst', (show EnvMatches W s' env Γ σ (some Φh) from ht'.flow).join_left _ hst'.ok⟩
+
 end JS.Types
