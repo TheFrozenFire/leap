@@ -40,6 +40,7 @@ pub trait Core {
     fn reset(&mut self);
     fn set_hidden(&mut self, n: Option<Name>);
     fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]);
+    fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
     fn cfg_mut(&mut self) -> &mut Cfg;
     /// Fuel for the current declaration; false when it is spent.
@@ -183,6 +184,9 @@ impl Core for Meta {
     }
     fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
+    }
+    fn opts(&self) -> &Opts {
+        &self.opts
     }
     fn opts_mut(&mut self) -> &mut Opts {
         &mut self.opts

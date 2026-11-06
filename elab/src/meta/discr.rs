@@ -11,6 +11,8 @@ pub enum Key {
     Other,
     Arrow,
     Lit(u64),
+    /// A literal beyond `u64`: its index in `Info::big_lits` (`u32::MAX` for one no key has).
+    BigLit(u32),
     Str,
     Const(Name, u32),
     FVar(u32, u32),
@@ -82,7 +84,7 @@ fn push_comp(names: &mut Names, n: Name, c: &str, escaped: bool) -> Name {
     }
 }
 
-pub fn parse_key(names: &mut Names, s: &str) -> Key {
+pub fn parse_key(names: &mut Names, big_lits: &mut FxHashMap<num_bigint::BigUint, u32>, s: &str) -> Key {
     match s {
         "*" => return Key::Star,
         "other" => return Key::Other,
@@ -99,8 +101,14 @@ pub fn parse_key(names: &mut Names, s: &str) -> Key {
         return Key::Proj(parse_name(names, n), i.parse().unwrap(), a.parse().unwrap());
     }
     if let Some(r) = s.strip_prefix("lit:") {
-        return match r.parse() {
-            Ok(k) => Key::Lit(k),
+        if let Ok(k) = r.parse() {
+            return Key::Lit(k);
+        }
+        return match r.parse::<num_bigint::BigUint>() {
+            Ok(b) => {
+                let n = big_lits.len() as u32;
+                Key::BigLit(*big_lits.entry(b).or_insert(n))
+            }
             Err(_) => Key::Str,
         };
     }
@@ -200,24 +208,33 @@ impl Meta {
         self.dt_reduce(g, root)
     }
 
-    fn is_numeral(&self, e: Expr) -> Option<u64> {
+    /// The key of a numeral: a literal, `Nat.zero`, `Nat.succ` of a numeral, or `OfNat.ofNat _ n _`.
+    fn numeral_key(&self, e: Expr) -> Option<Key> {
         match self.st.get(e) {
-            E::Nat(k) => Some(k),
+            E::Nat(k) => Some(Key::Lit(k)),
+            E::BigNat(i) => Some(self.big_lit_key(i)),
             _ => {
                 let (f, args) = self.st.app_args(e);
                 let c = self.st.const_name(f)?;
                 if c == self.k.nat_succ && args.len() == 1 {
-                    return self.is_numeral(args[0]).map(|k| k + 1);
+                    return match self.numeral_key(args[0])? {
+                        Key::Lit(k) => k.checked_add(1).map(Key::Lit),
+                        _ => None,
+                    };
                 }
                 if c == self.k.of_nat && args.len() == 3 {
-                    return self.is_numeral(args[1]);
+                    return self.numeral_key(args[1]);
                 }
                 if c == self.k.nat_zero && args.is_empty() {
-                    return Some(0);
+                    return Some(Key::Lit(0));
                 }
                 None
             }
         }
+    }
+
+    fn big_lit_key(&self, i: u32) -> Key {
+        Key::BigLit(self.info.big_lits.get(&self.st.ex.bignats[i as usize]).copied().unwrap_or(u32::MAX))
     }
 
     /// The key of a query term and its arguments to visit (last first).
@@ -228,14 +245,15 @@ impl Meta {
     /// metavariable is `other`, so that only patterns' wildcards match it.
     fn dt_key_args_mode(&mut self, e: Expr, root: bool, is_match: bool) -> R<(Key, Vec<Expr>)> {
         let e = self.dt_reduce(e, root);
-        if !root && let Some(k) = self.is_numeral(e) {
-            return Ok((Key::Lit(k), Vec::new()));
+        if !root && let Some(k) = self.numeral_key(e) {
+            return Ok((k, Vec::new()));
         }
         let (f, args) = self.st.app_args(e);
         let mut rev: Vec<Expr> = args.iter().rev().copied().collect();
         match self.st.get(f) {
             E::Nat(k) => Ok((Key::Lit(k), Vec::new())),
-            E::BigNat(_) | E::Str(_) => Ok((Key::Str, Vec::new())),
+            E::BigNat(i) => Ok((self.big_lit_key(i), Vec::new())),
+            E::Str(_) => Ok((Key::Str, Vec::new())),
             E::Const(c, _) => {
                 if self.cfg.stuck_ex && self.st.has_mvar(e) {
                     if self.info.red(c) == crate::info::Red::Reducible {

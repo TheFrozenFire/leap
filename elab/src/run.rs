@@ -95,6 +95,7 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
                     Ex::Error(s) => s,
                     Ex::Postpone => "postponed".to_string(),
                     Ex::Stuck => "stuck".to_string(),
+                    Ex::AutoBound(n) => format!("unknown identifier '{}'", e.m.st().names.display(n)),
                 };
                 frag.write_all(header(Some(msg.clone())).as_bytes()).unwrap();
                 frag.write_all(b"\n").unwrap();
