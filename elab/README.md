@@ -3,14 +3,14 @@
 An elaborator for Lean 4 terms in Rust, the first milestone of [a Lean stack in Rust](../ideas/rust-stack.md). It elaborates the term-mode Mathlib declarations of the [term-elab benchmark](../bench/term-elab.md) from their macro-expanded syntax and preamble, against Mathlib's environment, and leap-kernel checks the results.
 
 ```sh
-cargo build --release && ./target/release/leap-elab build-env EXPORT ENV_DIR   # environment snapshot from a lean4export stream
+cargo build --release && ./target/release/leap-elab build-env EXPORT META ENV_DIR   # environment snapshot from a lean4export stream and the elaboration data
 ./build.sh                                                     # profile-guided build, trained on a tenth of the corpus
-./target/release/leap-elab run ENV_DIR META CORPUS OUT [-Dname=value]... [--only 0-99] [-v]   # elaborate the corpus
+./target/release/leap-elab run ENV_DIR CORPUS OUT [-Dname=value]... [--only 0-99] [-v]   # elaborate the corpus
 ./score.sh OUT                                                 # build, elaborate, gate and print the scoreboard
 ./verif.sh CORPUS OUT                                          # the same for a verification corpus, by project and by term and tactic part
 ```
 
-`EXPORT` is Mathlib exported by [bench/term-elab/export](../bench/term-elab/export), lean4export with expressions deduplicated up to binder names and binder infos (stock lean4export merges alpha-equivalent terms, which loses the binder infos elaboration depends on). `META` is the elaboration data written by `TermElab.lean meta`. `-D` sets the project's Lean options as the harness's `-D` arguments do (Lean's defaults otherwise; `score.sh` passes Mathlib's). `LEAP_TRACE=1` traces term elaboration, `LEAP_TRACE_TC=1` instance search, `LEAP_TRACE_DEFEQ=1` unification problems, `LEAP_TC_STATS=1` prints each instance problem with the instructions it took, and `LEAP_TRACE_OMEGA=1` the facts, atoms and constraints of each `omega`.
+`EXPORT` is Mathlib exported by [bench/term-elab/export](../bench/term-elab/export), lean4export with expressions deduplicated up to binder names and binder infos (stock lean4export merges alpha-equivalent terms, which loses the binder infos elaboration depends on). `META` is the elaboration data written by `TermElab.lean meta`, which `build-env` stores in the snapshot. `-D` sets the project's Lean options as the harness's `-D` arguments do (Lean's defaults otherwise; `score.sh` passes Mathlib's). `LEAP_TRACE=1` traces term elaboration, `LEAP_TRACE_TC=1` instance search, `LEAP_TRACE_DEFEQ=1` unification problems, `LEAP_TC_STATS=1` prints each instance problem with the instructions it took, and `LEAP_TRACE_OMEGA=1` the facts, atoms and constraints of each `omega`.
 
 | path | what |
 | --- | --- |

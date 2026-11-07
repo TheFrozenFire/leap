@@ -9,7 +9,7 @@ use num_bigint::BigUint;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
 pub struct Expr(pub u32);
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum BI {
     Default,
     Implicit,
@@ -235,8 +235,9 @@ pub struct Base<'a> {
 /// [`crate::env::Store::persist`] copies there outlives the declaration that made it. Persisted terms have ids
 /// from `base + LOCAL_CAP`, after the declaration's own.
 pub const PERSIST_BASE: u32 = 1 << 30;
-/// The number of terms a declaration makes at most, and the number the persistent segment holds at most.
-pub const LOCAL_CAP: usize = 1 << 26;
+/// The number of terms after the environment's that a declaration, or the ingest of an environment, makes at most,
+/// and the number the persistent segment holds at most.
+pub const LOCAL_CAP: usize = 1 << 28;
 pub const PERSIST_CAP: usize = 1 << 24;
 
 /// The terms (or their data) made after the environment: a declaration's from index 0, the persisted ones from

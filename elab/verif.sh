@@ -14,7 +14,7 @@ s=${SCRATCH:-$HOME/code/leap-scratch}
 (cd "$here/gate" && cargo build --release -q)
 projects=$(python3 -c 'import json, sys; print(" ".join(sorted({json.loads(l)["project"] for l in open(sys.argv[1])})))' "$corpus/corpus.jsonl")
 for p in $projects; do
-  [ -d "$out/$p-env" ] || "$here/target/release/leap-elab" build-env "$corpus/$p-env/export.ndjson" "$out/$p-env"
+  [ -d "$out/$p-env" ] || "$here/target/release/leap-elab" build-env "$corpus/$p-env/export.ndjson" "$corpus/$p-env/meta.jsonl" "$out/$p-env"
   python3 - "$corpus/corpus.jsonl" "$p" "$out" <<'EOF'
 import json, os, sys
 corpus, project, out = sys.argv[1:]
@@ -31,7 +31,7 @@ for part, lines in parts.items():
 EOF
   for part in term tac; do
     d="$out/$part/$p"
-    echo "$part $p: $(systemd-run --user --scope -q -p MemoryMax=16G "$here/target/release/leap-elab" run "$out/$p-env" "$corpus/$p-env/meta.jsonl" "$d/corpus.jsonl" "$d" 2>&1 | grep elaborated)"
+    echo "$part $p: $(systemd-run --user --scope -q -p MemoryMax=16G "$here/target/release/leap-elab" run "$out/$p-env" "$d/corpus.jsonl" "$d" 2>&1 | grep elaborated)"
     KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G \
       "$here/gate/target/release/leap-gate" "$corpus/$p-env/export.ndjson" "$d/fragments.ndjson" "$d/gate.jsonl" 2>&1 | tail -1
   done
