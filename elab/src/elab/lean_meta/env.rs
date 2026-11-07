@@ -29,11 +29,20 @@ pub struct Exts {
     pub envs: FxHashMap<u32, O>,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
+    /// The extensions in `base` that are not persistent (their state is their initial state).
+    pub initial: rustc_hash::FxHashSet<usize>,
+    /// Instructions spent building extension states in this declaration (excluded from its count).
+    pub excluded: u64,
 }
 
 impl Exts {
     pub fn end_declaration(&mut self) {
         self.versions.clear();
+        // A non-persistent extension's state (often a cache updated in place) starts afresh in each environment
+        // stock Lean elaborates in, so each declaration gets its initial state again.
+        for i in self.initial.drain() {
+            self.base.remove(&i);
+        }
     }
 }
 
@@ -101,10 +110,11 @@ fn names<C: Core>(h: &mut H<C>, ns: &[Name]) -> O {
 
 /// The Lean `ConstantInfo` of an engine constant (persistent).
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
+    // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
+    let c = h.elab().m.find(n)?.clone();
     if let Some(&o) = h.exts.consts.get(&n.0) {
         return Some(o);
     }
-    let c = h.elab().m.find(n)?.clone();
     let name = lean_name(h, c.name);
     let lps = names(h, &c.lparams);
     let ty = expr(h, c.ty);
@@ -231,6 +241,7 @@ fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn module_idx<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(bx(0) as u64)
 }
+/// `false`: kernel diagnostics are off, and realizations (`realizeValue`, `realizeConst`) compute directly.
 fn kernel_diag<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(0)
 }
@@ -256,9 +267,76 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<O> {
     {
         return Ok(s);
     }
-    match rt.host.exts.base.get(&i) {
-        Some(&s) => Ok(s),
-        None => trap(format!("state of environment extension {i} (not built yet)")),
+    if let Some(&s) = rt.host.exts.base.get(&i) {
+        return Ok(s);
+    }
+    let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
+    rt.host.exts.excluded += d;
+    let s = r?;
+    mark_persistent(s);
+    rt.host.exts.base.insert(i, s);
+    Ok(s)
+}
+
+/// The state extension `ext` has in the environment, as Lean's import makes it: for a persistent extension
+/// (one in `persistentEnvExtensionsRef`), its `addImportedFn` on the entries of every imported module; for
+/// another, its initial state.
+fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
+    let i = ext_idx(ext);
+    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
+    let pexts = unsafe { *cell_val(r) };
+    let mut found = None;
+    for k in 0..unsafe { array_size(pexts) } {
+        let p = unsafe { array_get(pexts, k) };
+        if ext_idx(unsafe { ctor_get(p, 0) }) == i {
+            found = Some(p);
+            break;
+        }
+    }
+    let Some(p) = found else {
+        rt.host.exts.initial.insert(i);
+        let init = unsafe { ctor_get(ext, 1) };
+        inc(init);
+        let out = rt.apply(init, &[bx(0)])?;
+        return est_value(out, "the initial state of an environment extension");
+    };
+    let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+    if std::env::var_os("LEAP_TRACE_META").is_some() {
+        eprintln!("[ext] building {name} (extension {i})");
+    }
+    let n = rt.host.im.modules.len();
+    let mut per_module = Vec::with_capacity(n);
+    for m in 0..n {
+        let parts = rt.host.im.olean(m).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
+        per_module.push(match lean_rt::images::Images::entries(parts[2].root, &name) {
+            Some(es) => es,
+            None => lean_rt::prims::array::mk_array(&[]),
+        });
+    }
+    let entries = lean_rt::prims::array::mk_array(&per_module);
+    let module = rt.host.elab().module;
+    let env = environment(rt, module)?;
+    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let ctx = mk(0, &[env, opts], 0);
+    let add = unsafe { ctor_get(p, 2) };
+    inc(add);
+    inc(entries);
+    let out = rt.apply(add, &[entries, ctx, bx(0)])?;
+    let st = est_value(out, &format!("the state of {name}"))?;
+    Ok(mk(0, &[entries, st], 0))
+}
+
+/// The value of an `EST.Out` (consumed), or a trap for an error.
+fn est_value(out: O, what: &str) -> R<O> {
+    unsafe {
+        if tag(out) != 0 {
+            dec(out);
+            return trap(format!("building {what} failed"));
+        }
+        let v = ctor_get(out, 0);
+        inc(v);
+        dec(out);
+        Ok(v)
     }
 }
 
@@ -282,6 +360,17 @@ fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: O, ext: O, s: O) -> R<O> {
     Ok(o)
 }
 
+// `getStateUnsafe (σ) (inst : @&) (ext : @&) (env) (asyncMode : @&) (asyncDecl)`: the state in the
+// environment's extension states, whatever the extension's async mode.
+fn get_state_unsafe<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let env = a[3] as O;
+    let exts = unsafe { ctor_get(ctor_get(ctor_get(env, 0), 0), 3) };
+    let v = exts_version(exts)?;
+    let s = state(rt, a[2] as O, v)?;
+    inc(s);
+    Ok(s as u64)
+}
+
 // `modifyStateImpl (σ) (ext : @&) (exts) (f)`.
 fn modify_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (ext, exts, f) = (a[1] as O, a[2] as O, a[3] as O);
@@ -298,6 +387,29 @@ fn set_state_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(set_version(rt, exts, ext, s)? as u64)
 }
 
+/// `evalConstCore (α) (env : @&) (opts : @&) (constName : @&)`: `Except String α`, the value of a nullary
+/// declaration or the closure of a function, from its IR.
+fn eval_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let n = a[3] as O;
+    let Some(f) = rt.find(n).filter(|&f| rt.arity(f).is_some()) else {
+        let msg = mk_string(&format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n)));
+        return Ok(mk(0, &[msg], 0) as u64);
+    };
+    let v = match rt.arity(f).unwrap() {
+        0 => {
+            let v = rt.call(f, &[])? as O;
+            inc(v);
+            v
+        }
+        k => unsafe { alloc_closure(f as usize, k as u16, 0) },
+    };
+    Ok(mk(1, &[v], 0) as u64)
+}
+/// `evalCheckMeta (env) (constName)`: `Except.ok ()`; the meta layer runs whatever IR the environment has.
+fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+    Ok(mk(1, &[bx(0)], 0) as u64)
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
@@ -308,9 +420,14 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.findTask", find_task),
         ("Lean.Environment.findAsync?", find_async),
         ("Lean.Environment.isImportedConst", is_imported),
+        ("Lean.Environment.containsOnBranch", is_imported),
         ("Lean.Environment.getModuleIdxFor?", module_idx),
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag),
+        ("Lean.Environment.areRealizationsEnabledForConst", kernel_diag),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl", get_state_impl),
+        ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe),
+        ("_private.Lean.Environment.0.Lean.Environment.evalConstCore", eval_const),
+        ("_private.Lean.Environment.0.Lean.Environment.evalCheckMeta", eval_check_meta),
         ("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl),
         ("_private.Lean.Environment.0.Lean.EnvExtension.setStateImpl", set_state_impl),
     ];

@@ -23,7 +23,9 @@ fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(O, O)>, region::Error> 
     Ok(v)
 }
 
-/// Build the interpreter for `roots` and their imports. `setup` registers the host's overrides.
+/// Build the interpreter for `roots` and their imports. `setup` registers the host's overrides. The `IO Unit`
+/// initializers (`[builtin_init]`, then `[init]`, each in import order) are listed in `io_inits`, for
+/// [`Rt::run_io_inits`].
 pub fn load<H: Host>(host: H, search: Vec<std::path::PathBuf>, roots: &[O], setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
     let mut rt = Rt::new(host);
     crate::prims::register(&mut rt);
@@ -37,6 +39,7 @@ pub fn load<H: Host>(host: H, search: Vec<std::path::PathBuf>, roots: &[O], setu
             }
         }
     }
+    rt.link_reduced();
     let mut exports: FxHashMap<String, O> = FxHashMap::default();
     for (decl, sym) in parametric(&mut im, "Lean.exportAttr")? {
         exports.insert(name_string(sym), decl);
@@ -56,10 +59,10 @@ pub fn load<H: Host>(host: H, search: Vec<std::path::PathBuf>, roots: &[O], setu
     }
     for ext in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
         for (decl, init) in parametric(&mut im, ext)? {
+            let Some(d) = rt.find(decl) else { continue };
             if is_scalar(init) {
-                continue;
-            }
-            if let (Some(d), Some(i)) = (rt.find(decl), rt.find(init)) {
+                rt.io_inits.push(d);
+            } else if let Some(i) = rt.find(init) {
                 rt.inits.insert(d, i);
             }
         }

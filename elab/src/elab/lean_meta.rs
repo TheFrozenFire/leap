@@ -30,6 +30,7 @@ pub struct HostFns {
     mk_error: u32,
     options_empty: u32,
     phm_empty: u32,
+    pexts_ref: u32,
 }
 
 /// The interpreter's host: the elaborator it runs on behalf of.
@@ -48,6 +49,8 @@ pub struct MetaHost<C: Core> {
     exts: env::Exts,
     /// Lean tactics run, numbering the prefixes of their fresh names.
     runs: usize,
+    /// The images the interpreter's objects live in.
+    im: Images,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -68,11 +71,9 @@ impl<C: Core> Host for MetaHost<C> {
     }
 }
 
-/// The meta layer of a thread: the interpreter and the images its objects live in.
+/// The meta layer of a thread.
 pub struct Meta<C: Core> {
     pub rt: Rt<MetaHost<C>>,
-    #[allow(dead_code)]
-    pub im: Images,
     /// Function ids of the closures making up `Macro.Methods`.
     methods: [u32; 5],
 }
@@ -130,6 +131,7 @@ impl<C: Core> Meta<C> {
             fns: HostFns::default(),
             exts: env::Exts::default(),
             runs: 0,
+            im: Images::new(Vec::new()),
         };
         let (mut rt, mut im) = lean_rt::load::load(host, path.split(':').map(Into::into).collect(), &roots, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
@@ -143,6 +145,7 @@ impl<C: Core> Meta<C> {
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
+        rt.host.im = im;
         let methods = ["expandMacro?", "getCurrNamespace", "hasDecl", "resolveNamespace", "resolveGlobalName"].map(|m| rt.fun_id(mk_name(&format!("leap.macro.{m}"))));
         let ectors = ["bvar", "fvar", "mvar", "sort", "const", "app", "lam", "forallE", "letE", "lit", "mdata", "proj"];
         for (i, c) in ectors.iter().enumerate() {
@@ -160,15 +163,27 @@ impl<C: Core> Meta<C> {
             lctx_empty: fun(&mut rt, "Lean.LocalContext.empty"),
             mctx_empty: fun(&mut rt, "Lean.instInhabitedMetavarContext"),
             phm_insert: fun(&mut rt, "Lean.PersistentHashMap.insert"),
+            add_lmvar_decl: fun(&mut rt, "Lean.MetavarContext.addLevelMVarDecl"),
+            assign_level: fun(&mut rt, "Lean.assignLevelMVarExp"),
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty") };
-        rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();
-        if std::env::var_os("LEAP_META_SEGV").is_some() {
-            lean_rt::interp::install_segv_backtrace();
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef") };
+        let t = std::time::Instant::now();
+        let n = rt.io_inits.len();
+        let failed = rt.run_io_inits();
+        eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
+        if std::env::var_os("LEAP_TRACE_META").is_some() {
+            for f in &failed {
+                eprintln!("[init] failed: {f}");
+            }
         }
-        Some(Box::new(Meta { rt, im, methods }))
+        rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();
+        let m = Box::new(Meta { rt, methods });
+        if std::env::var_os("LEAP_META_SEGV").is_some() {
+            m.rt.install_segv_backtrace();
+        }
+        Some(m)
     }
 
     /// The meta layer of this thread, loaded on first use.
@@ -372,6 +387,10 @@ pub fn preload<C: Core>() {
 /// Forget the declaration's terms, metavariables and contexts: the store discards them.
 pub fn end_declaration<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
+        if m.rt.host.exts.excluded > 0 {
+            eprintln!("meta layer: {} instructions building environment extension states, excluded from the declaration", m.rt.host.exts.excluded);
+            m.rt.host.exts.excluded = 0;
+        }
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
         m.rt.host.exts.end_declaration();
@@ -383,6 +402,17 @@ impl<C: Core> Elab<C> {
     pub(super) fn lean_meta_tactic(&mut self, stx: &Stx, goals: &mut Goals) -> Option<R<()>> {
         let meta = Meta::<C>::get()?;
         let kind = self.m.st_ref().names.display(stx.kind());
+        if kind == "choice" {
+            // Lean's `evalChoice`: the first alternative that does not reject its syntax as unsupported.
+            for alt in stx.args().to_vec() {
+                let r = self.backtracking(goals, |e, g| e.eval_tactic(&alt, g));
+                match &r {
+                    Err(crate::meta::Ex::Error(m)) if m.starts_with("tactic not supported") || m.starts_with("unsupported syntax") => continue,
+                    _ => return Some(r),
+                }
+            }
+            return Some(err("unsupported syntax choice"));
+        }
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
         let out = self.lean_meta_tactic_go(meta, &kind, stx, goals);

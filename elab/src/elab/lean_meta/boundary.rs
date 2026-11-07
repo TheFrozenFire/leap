@@ -389,20 +389,20 @@ fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool
     }
     true
 }
+fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
+    match known(rt, &[a[0] as O, a[1] as O])? {
+        Some(v) => Ok(eq_terms(rt, v[0], v[1], binders) as u64),
+        None => Ok(terms::eq(rt, a[0] as O, a[1] as O, binders)? as u64),
+    }
+}
 fn eqv<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let x = to_expr(&mut rt.host, a[0] as O)?;
-    let y = to_expr(&mut rt.host, a[1] as O)?;
-    Ok(eq_terms(rt, x, y, false) as u64)
+    eq_go(rt, a, false)
 }
 fn equal<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let x = to_expr(&mut rt.host, a[0] as O)?;
-    let y = to_expr(&mut rt.host, a[1] as O)?;
-    Ok(eq_terms(rt, x, y, true) as u64)
+    eq_go(rt, a, true)
 }
 fn level_beq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let x = to_level(&mut rt.host, a[0] as O)?;
-    let y = to_level(&mut rt.host, a[1] as O)?;
-    Ok((x == y) as u64)
+    Ok(terms::level_eq(rt, a[0] as O, a[1] as O)? as u64)
 }
 fn dbg_to_string<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let e = to_expr(&mut rt.host, a[0] as O)?;
@@ -412,50 +412,58 @@ fn dbg_to_string<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
 fn replace<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = a[0] as O;
-    let e = to_expr(&mut rt.host, a[1] as O)?;
-    let mut memo = rustc_hash::FxHashMap::default();
-    let r = replace_go(rt, f, e, &mut memo)?;
-    Ok(expr(&mut rt.host, r) as u64)
+    // On store terms while the replacements are terms the engine knows; on Lean objects otherwise.
+    if let Some(e) = handles::try_expr(&mut rt.host, a[1] as O)? {
+        let mut memo = rustc_hash::FxHashMap::default();
+        if let Some(r) = replace_go(rt, f, e, &mut memo)? {
+            return Ok(expr(&mut rt.host, r) as u64);
+        }
+    }
+    Ok(terms::replace_with(rt, a[1] as O, f)? as u64)
 }
-fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
+/// `None` when a replacement mentions variables the engine does not know yet.
+fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Option<Expr>> {
     if let Some(&r) = memo.get(&e) {
-        return Ok(r);
+        return Ok(Some(r));
     }
     let h = expr(&mut rt.host, e);
     inc(f);
     let r = rt.apply(f, &[h])?;
     let out = if !is_scalar(r) {
-        let v = to_expr(&mut rt.host, unsafe { ctor_get(r, 0) })?;
+        let v = handles::try_expr(&mut rt.host, unsafe { ctor_get(r, 0) })?;
         dec(r);
-        v
+        match v {
+            Some(v) => v,
+            None => return Ok(None),
+        }
     } else {
         let n = rt.host.elab().m.st_ref().get(e);
         match n {
             E::App(g, x) => {
-                let g = replace_go(rt, f, g, memo)?;
-                let x = replace_go(rt, f, x, memo)?;
+                let Some(g) = replace_go(rt, f, g, memo)? else { return Ok(None) };
+                let Some(x) = replace_go(rt, f, x, memo)? else { return Ok(None) };
                 rt.host.elab().m.st().app(g, x)
             }
             E::Lam(n, bi, t, b) | E::Pi(n, bi, t, b) => {
-                let t = replace_go(rt, f, t, memo)?;
-                let b = replace_go(rt, f, b, memo)?;
+                let Some(t) = replace_go(rt, f, t, memo)? else { return Ok(None) };
+                let Some(b) = replace_go(rt, f, b, memo)? else { return Ok(None) };
                 if matches!(rt.host.elab().m.st_ref().get(e), E::Lam(..)) { rt.host.elab().m.st().lam(n, bi, t, b) } else { rt.host.elab().m.st().pi(n, bi, t, b) }
             }
             E::Let(n, t, v, b, nd) => {
-                let t = replace_go(rt, f, t, memo)?;
-                let v = replace_go(rt, f, v, memo)?;
-                let b = replace_go(rt, f, b, memo)?;
+                let Some(t) = replace_go(rt, f, t, memo)? else { return Ok(None) };
+                let Some(v) = replace_go(rt, f, v, memo)? else { return Ok(None) };
+                let Some(b) = replace_go(rt, f, b, memo)? else { return Ok(None) };
                 rt.host.elab().m.st().mk(E::Let(n, t, v, b, nd))
             }
             E::Proj(s, i, y) => {
-                let y = replace_go(rt, f, y, memo)?;
+                let Some(y) = replace_go(rt, f, y, memo)? else { return Ok(None) };
                 rt.host.elab().m.st().mk(E::Proj(s, i, y))
             }
             _ => e,
         }
     };
     memo.insert(e, out);
-    Ok(out)
+    Ok(Some(out))
 }
 /// `findImpl? (p : Expr → Bool) (e)`: the first subterm satisfying `p`, pre-order.
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -517,6 +525,112 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
+    match e {
+        crate::meta::Ex::Error(s) => meta_error(rt, &s),
+        e => meta_error(rt, &format!("{e:?}")),
+    }
+}
+
+// `Term.elabTerm (stx) (expectedType?) (catchExPostpone) (implicitLambda)`, then the term, meta and core
+// contexts and references: the native term elaborator.
+fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (meta_ctx, ms_ref) = (a[6] as O, a[7] as O);
+    let old = enter(rt, meta_ctx, ms_ref)?;
+    let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
+    let expected = if is_scalar(a[1] as O) { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(a[1] as O, 0) })?) };
+    let r = rt.host.elab().elab_term(&stx, expected, a[2] != 0, a[3] != 0);
+    leave(rt, ms_ref, old)?;
+    match r {
+        Ok(e) => ok(expr(&mut rt.host, e)),
+        Err(e) => ex_error(rt, e),
+    }
+}
+fn postpone(b: u64) -> crate::elab::Postpone {
+    match b {
+        0 => crate::elab::Postpone::Yes,
+        1 => crate::elab::Postpone::No,
+        _ => crate::elab::Postpone::Partial,
+    }
+}
+// `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)` and its contexts: the native synthesis loop.
+fn synthesize<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let old = enter(rt, a[4] as O, a[5] as O)?;
+    let r = rt.host.elab().synthesize(postpone(a[0]));
+    leave(rt, a[5] as O, old)?;
+    match r {
+        Ok(()) => ok(bx(0)),
+        Err(e) => ex_error(rt, e),
+    }
+}
+fn synthesize_no_postponing<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let old = enter(rt, a[3] as O, a[4] as O)?;
+    let r = rt.host.elab().synthesize(crate::elab::Postpone::No);
+    leave(rt, a[4] as O, old)?;
+    match r {
+        Ok(()) => ok(bx(0)),
+        Err(e) => ex_error(rt, e),
+    }
+}
+
+/// `mkLambdaFVars`/`mkForallFVars`/`mkLetFVars`: the engine's binding when the flags are Lean's defaults and the
+/// variables are free variables the engine knows; Lean's code otherwise. `defaults` says whether the flags are
+/// the defaults, `used_only` is `usedOnly`, `ctx` the position of `Meta.Context` among the arguments.
+fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], lambda: bool, defaults: bool, used_only: bool, ctx: usize) -> R<u64> {
+    let xs = objs(a[0] as O);
+    if xs.is_empty() {
+        inc(a[1] as O);
+        return ok(a[1] as O);
+    }
+    if defaults {
+        let old = enter(rt, a[ctx] as O, a[ctx + 1] as O)?;
+        let mut all = xs.clone();
+        all.push(a[1] as O);
+        if let Some(v) = known(rt, &all)? {
+            let ids: Option<Vec<u32>> = v[..xs.len()]
+                .iter()
+                .map(|&x| match rt.host.elab().m.st_ref().get(x) {
+                    E::FVar(i) => Some(i),
+                    _ => None,
+                })
+                .collect();
+            if let Some(ids) = ids {
+                let r = rt.host.elab().m.mk_binding(lambda, &ids, v[xs.len()], used_only);
+                leave(rt, a[ctx + 1] as O, old)?;
+                return match r {
+                    Ok(e) => ok(expr(&mut rt.host, e)),
+                    Err(e) => ex_error(rt, e),
+                };
+            }
+        }
+        leave(rt, a[ctx + 1] as O, old)?;
+    }
+    let f = rt.current();
+    inc(a[1] as O);
+    rt.call_ir(f, a)
+}
+// `mkLambdaFVars (xs) (e) (usedOnly) (usedLetOnly) (etaReduce) (generalizeNondepLet) (binderInfoForMVars)`.
+fn mk_lambda_fvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let defaults = a[3] == 1 && a[4] == 0 && a[5] == 1 && a[6] == 1;
+    binding(rt, a, true, defaults, a[2] != 0, 7)
+}
+// `mkForallFVars (xs) (e) (usedOnly) (usedLetOnly) (generalizeNondepLet) (binderInfoForMVars)`.
+fn mk_forall_fvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let defaults = a[3] == 1 && a[4] == 1 && a[5] == 1;
+    binding(rt, a, false, defaults, a[2] != 0, 6)
+}
+
+/// `mkAuxTheorem (type) (value) (zetaDelta) (kind?) (cache)`: the proof itself. Stock Lean adds an auxiliary
+/// lemma and refers to it; the term is the lemma's value applied to what it closed over, so the declaration's
+/// type, which is what the gate compares for a theorem, is the same.
+fn mk_aux_theorem<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    inc(a[1] as O);
+    ok(a[1] as O)
+}
+fn add_decl<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+    trap("adding a declaration to the environment from Lean code")
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
@@ -549,6 +663,13 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Expr.replaceImpl", replace),
         ("Lean.Expr.findImpl?", find),
         ("Lean.Elab.Tactic.evalTactic", eval_tactic),
+        ("Lean.Elab.Term.elabTerm", elab_term),
+        ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize),
+        ("Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing", synthesize_no_postponing),
+        ("Lean.Meta.mkLambdaFVars", mk_lambda_fvars),
+        ("Lean.Meta.mkForallFVars", mk_forall_fvars),
+        ("Lean.Meta.mkAuxTheorem", mk_aux_theorem),
+        ("Lean.addDecl", add_decl),
     ];
     for (n, f) in ps {
         rt.over(n, *f, b);

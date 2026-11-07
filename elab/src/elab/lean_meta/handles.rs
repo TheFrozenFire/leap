@@ -71,7 +71,10 @@ impl Handles {
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
         for &o in &self.made {
-            unsafe { *((o as *mut u8).add(8) as *mut usize) = K_DEAD };
+            // Handles become dead; the lists and literals made for them stay as they are.
+            if unsafe { tag(o) } == EXTERNAL {
+                unsafe { *((o as *mut u8).add(8) as *mut usize) = K_DEAD };
+            }
         }
         self.made.clear();
         self.local.clear();
@@ -465,6 +468,10 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Ex
 }
 
 pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Level> {
+    if is_scalar(o) {
+        // `Level.zero`, the only constructor without fields.
+        return Ok(crate::level::LevelStore::ZERO);
+    }
     unsafe {
         if tag(o) == EXTERNAL {
             let (k, d) = live(o)?;
@@ -490,7 +497,7 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Level> {
         }
         5 => match h.hs.lmvar_of.get(&NameKey(f(0))) {
             Some(&m) => h.elab().m.st().lv.mvar(m),
-            None => return trap(format!("unknown universe metavariable {}", lean_rt::name::name_string(f(0)))),
+            None => return trap(format!("{UNKNOWN}universe metavariable {}", lean_rt::name::name_string(f(0)))),
         },
         t => return trap(format!("an object with tag {t} as a level")),
     })

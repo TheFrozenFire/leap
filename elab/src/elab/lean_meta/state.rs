@@ -20,6 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// `MetavarContext`'s fields.
 mod mctx {
     pub const DEPTH: usize = 0;
+    pub const LDECLS: usize = 4;
     pub const DECLS: usize = 5;
     pub const LASSIGNMENT: usize = 7;
     pub const EASSIGNMENT: usize = 8;
@@ -34,6 +35,9 @@ pub struct Version<S> {
     /// The engine's metavariables it declares and those it assigns, and its depth.
     pub mvars: usize,
     pub assigned: FxHashSet<u32>,
+    /// The engine's universe metavariables it declares and those it assigns.
+    pub lmvars: FxHashSet<u32>,
+    pub lassigned: FxHashSet<u32>,
     pub depth: usize,
 }
 
@@ -56,6 +60,8 @@ pub struct Fns {
     pub lctx_empty: u32,
     pub mctx_empty: u32,
     pub phm_insert: u32,
+    pub add_lmvar_decl: u32,
+    pub assign_level: u32,
     pub beq_mvar: u32,
     pub hash_mvar: u32,
 }
@@ -285,10 +291,38 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
             assigned.insert(i);
         }
     }
+    let (m, lmvars, lassigned) = add_levels(rt, m, &FxHashSet::default(), &FxHashSet::default())?;
     let saved = rt.host.elab().m.save();
     inc(m);
-    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, assigned, depth: 0 });
+    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, assigned, lmvars, lassigned, depth: 0 });
     Ok(m)
+}
+
+/// Add to `m` (consumed) the engine's universe metavariables Lean code has seen (those with Lean names) and
+/// their assignments, beyond `known` and `lassigned`.
+fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, known: &FxHashSet<u32>, lassigned: &FxHashSet<u32>) -> R<(O, FxHashSet<u32>, FxHashSet<u32>)> {
+    let f = rt.host.sync.f;
+    let mut m = m;
+    let (mut known, mut lassigned) = (known.clone(), lassigned.clone());
+    let mut ls: Vec<u32> = rt.host.hs.lmvar_name.keys().copied().collect();
+    ls.sort();
+    for &i in &ls {
+        if known.insert(i) {
+            let name = rt.host.hs.lmvar_name[&i];
+            m = call(rt, f.add_lmvar_decl, &[m as u64, name as u64])?;
+        }
+    }
+    for &i in &ls {
+        if !lassigned.contains(&i)
+            && let Some(l) = rt.host.elab().m.lassignment(i)
+        {
+            let name = rt.host.hs.lmvar_name[&i];
+            let v = super::handles::level(&mut rt.host, l);
+            m = call(rt, f.assign_level, &[m as u64, name as u64, v as u64])?;
+            lassigned.insert(i);
+        }
+    }
+    Ok((m, known, lassigned))
 }
 
 /// Add engine metavariable `i`'s delayed assignment to `m` (consumed): `{ fvars, mvarIdPending }`.
@@ -400,6 +434,9 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         return Ok(());
     }
     if let Some(i) = rt.host.sync.versions.iter().rposition(|v| v.obj == m) {
+        if std::env::var_os("LEAP_TRACE_META").is_some() {
+            eprintln!("[sync] restore version {i} of {top}");
+        }
         // A context Lean restored.
         let saved = rt.host.sync.versions[i].saved.clone();
         rt.host.elab().m.restore(saved);
@@ -420,11 +457,11 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             if !d.is_empty() {
                 return trap("delayed assignment made by Lean code");
             }
-            let mut la = Vec::new();
-            phm_added(ctor_get(base, mctx::LASSIGNMENT), ctor_get(m, mctx::LASSIGNMENT), &mut la, &mut removed);
-            if !la.is_empty() {
-                return trap("universe assignment made by Lean code");
-            }
+        }
+        let (mut ldecls, mut lassigns) = (Vec::new(), Vec::new());
+        unsafe {
+            phm_added(ctor_get(base, mctx::LDECLS), ctor_get(m, mctx::LDECLS), &mut ldecls, &mut removed);
+            phm_added(ctor_get(base, mctx::LASSIGNMENT), ctor_get(m, mctx::LASSIGNMENT), &mut lassigns, &mut removed);
         }
         // Entries the version has that `m` lacks mean `m` does not extend it.
         if removed {
@@ -438,6 +475,8 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             }
         }
         let mut assigned = rt.host.sync.versions[i].assigned.clone();
+        let mut lmvars = rt.host.sync.versions[i].lmvars.clone();
+        let mut lassigned = rt.host.sync.versions[i].lassigned.clone();
         let base_depth = rt.host.sync.versions[i].depth;
         let depth = depth_of(m);
         for _ in base_depth..depth {
@@ -446,6 +485,36 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         for _ in depth..base_depth {
             rt.host.elab().m.exit_depth();
         }
+        if std::env::var_os("LEAP_TRACE_META").is_some() {
+            eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {base_depth} -> {depth}", decls.len(), assigns.len(), ldecls.len(), lassigns.len());
+        }
+        for (k, _) in ldecls {
+            if rt.host.hs.lmvar_of.contains_key(&NameKey(k)) {
+                continue;
+            }
+            let l = rt.host.elab().m.new_lmvar();
+            let j = match rt.host.elab().m.st_ref().lv.get(l) {
+                crate::level::LNode::MVar(j) => j,
+                _ => unreachable!(),
+            };
+            mark_persistent(k);
+            rt.host.hs.lmvar_name.insert(j, k);
+            rt.host.hs.lmvar_of.insert(NameKey(k), j);
+            lmvars.insert(j);
+        }
+        for (k, v) in lassigns {
+            let Some(&j) = rt.host.hs.lmvar_of.get(&NameKey(k)) else {
+                return trap(format!("assignment of unknown universe metavariable {}", name_string(k)));
+            };
+            let v = super::handles::to_level(&mut rt.host, v)?;
+            if rt.host.elab().m.lassignment(j) != Some(v) {
+                rt.host.elab().m.lassign_set(j, v);
+            }
+            lassigned.insert(j);
+        }
+        // In the order Lean made them (`MetavarDecl.index`): a type may mention an earlier metavariable.
+        let mut decls = decls;
+        decls.sort_by_key(|(_, d)| unbx(unsafe { ctor_get(*d, 6) }));
         for (k, d) in decls {
             if rt.host.hs.mvar_of.contains_key(&NameKey(k)) {
                 continue;
@@ -478,7 +547,7 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let saved = rt.host.elab().m.save();
         let mvars = rt.host.elab().m.num_mvars();
         inc(m);
-        rt.host.sync.versions.push(Version { obj: m, saved, mvars, assigned, depth });
+        rt.host.sync.versions.push(Version { obj: m, saved, mvars, assigned, lmvars, lassigned, depth });
         return Ok(());
     }
     trap("a metavariable context that extends none synchronized before")
@@ -488,9 +557,9 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
 /// version.
 pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<O> {
     let top = rt.host.sync.versions.len() - 1;
-    let (known, mut assigned) = {
+    let (known, mut assigned, lknown, lassigned0) = {
         let v = &rt.host.sync.versions[top];
-        (v.mvars, v.assigned.clone())
+        (v.mvars, v.assigned.clone(), v.lmvars.clone(), v.lassigned.clone())
     };
     let n = rt.host.elab().m.num_mvars();
     let mut fresh = Vec::new();
@@ -499,7 +568,9 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<O> {
             fresh.push(i);
         }
     }
-    if n == known && fresh.is_empty() {
+    let ls: Vec<u32> = rt.host.hs.lmvar_name.keys().copied().collect();
+    let levels_new = ls.iter().any(|i| !lknown.contains(i) || (!lassigned0.contains(i) && rt.host.elab().m.lassignment(*i).is_some()));
+    if n == known && fresh.is_empty() && !levels_new {
         return Ok(m);
     }
     let f = rt.host.sync.f;
@@ -519,10 +590,11 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<O> {
         m = call(rt, f.assign, &[m as u64, name as u64, v as u64])?;
         assigned.insert(i);
     }
+    let (m, lmvars, lassigned) = add_levels(rt, m, &lknown, &lassigned0)?;
     let depth = rt.host.sync.versions[top].depth;
     let saved = rt.host.elab().m.save();
     inc(m);
-    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, assigned, depth });
+    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, assigned, lmvars, lassigned, depth });
     Ok(m)
 }
 

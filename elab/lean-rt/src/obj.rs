@@ -93,12 +93,13 @@ unsafe fn init(o: O, tag: u8, other: u8, cs_sz: u16) {
     }
 }
 
-/// `lean_alloc_ctor`.
+/// `lean_alloc_ctor`, with the scalar area zeroed (fields not set read as 0, `false`).
 pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     let sz = align8(8 + 8 * num_objs + scalar_sz);
     unsafe {
         let o = raw_alloc(sz);
         init(o, tag, num_objs as u8, sz as u16);
+        ptr::write_bytes((o as *mut u8).add(8 + 8 * num_objs), 0, sz - 8 - 8 * num_objs);
         o
     }
 }
@@ -309,6 +310,7 @@ pub unsafe fn mpz_value(o: O) -> BigInt {
     }
 }
 
+
 // Reference counting.
 
 #[inline(always)]
@@ -357,7 +359,8 @@ pub unsafe fn is_shared(o: O) -> bool {
 pub fn mark_persistent(o: O) {
     let mut todo = vec![o];
     while let Some(o) = todo.pop() {
-        if is_scalar(o) {
+        // A thunk not forced yet holds a null value.
+        if is_scalar(o) || o.is_null() {
             continue;
         }
         unsafe {

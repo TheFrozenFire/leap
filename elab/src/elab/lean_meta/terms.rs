@@ -241,3 +241,151 @@ pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: O, i: u32) -> R<bool> {
     }
     Ok(found)
 }
+
+/// The tag and fields of a level (scalar `zero`, handle or Lean's object).
+fn level_view<C: Core>(rt: &mut Rt<H<C>>, l: O) -> R<(usize, Vec<O>)> {
+    if is_scalar(l) {
+        return Ok((0, Vec::new()));
+    }
+    let t = tag_of(rt, l)?;
+    let n = [0, 1, 2, 2, 1, 1][t];
+    let mut v = Vec::with_capacity(n);
+    for i in 0..n {
+        v.push(field(rt, l, i)?);
+    }
+    Ok((t, v))
+}
+pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O) -> R<bool> {
+    if a == b {
+        return Ok(true);
+    }
+    let (ta, fa) = level_view(rt, a)?;
+    let (tb, fb) = level_view(rt, b)?;
+    if ta != tb {
+        return Ok(false);
+    }
+    if ta >= 4 {
+        return Ok(unsafe { name_eq(fa[0], fb[0]) });
+    }
+    for (x, y) in fa.into_iter().zip(fb) {
+        if !level_eq(rt, x, y)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+fn levels_eq<C: Core>(rt: &mut Rt<H<C>>, mut a: O, mut b: O) -> R<bool> {
+    loop {
+        match (is_scalar(a), is_scalar(b)) {
+            (true, true) => return Ok(true),
+            (false, false) => {}
+            _ => return Ok(false),
+        }
+        if !level_eq(rt, unsafe { ctor_get(a, 0) }, unsafe { ctor_get(b, 0) })? {
+            return Ok(false);
+        }
+        a = unsafe { ctor_get(a, 1) };
+        b = unsafe { ctor_get(b, 1) };
+    }
+}
+
+/// Structural equality of terms on Lean objects: `Expr.equal` with `binders`, `Expr.eqv` (binder names and
+/// infos ignored) without.
+pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
+    let mut todo = vec![(a, b)];
+    while let Some((a, b)) = todo.pop() {
+        if a == b {
+            continue;
+        }
+        if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
+            return Ok(false);
+        }
+        let (ta, tb) = (tag_of(rt, a)?, tag_of(rt, b)?);
+        if ta != tb {
+            return Ok(false);
+        }
+        let f = |rt: &mut Rt<H<C>>, o: O, i: usize| field(rt, o, i);
+        match ta {
+            BVAR | 9 => {
+                let (x, y) = (f(rt, a, 0)?, f(rt, b, 0)?);
+                let same = if ta == BVAR { x == y } else { lit_eq(x, y) };
+                if !same {
+                    return Ok(false);
+                }
+            }
+            FVAR | MVAR => {
+                if !unsafe { name_eq(f(rt, a, 0)?, f(rt, b, 0)?) } {
+                    return Ok(false);
+                }
+            }
+            3 => {
+                let (x, y) = (f(rt, a, 0)?, f(rt, b, 0)?);
+                if !level_eq(rt, x, y)? {
+                    return Ok(false);
+                }
+            }
+            4 => {
+                if !unsafe { name_eq(f(rt, a, 0)?, f(rt, b, 0)?) } {
+                    return Ok(false);
+                }
+                let (x, y) = (f(rt, a, 1)?, f(rt, b, 1)?);
+                if !levels_eq(rt, x, y)? {
+                    return Ok(false);
+                }
+            }
+            APP => todo.extend([(f(rt, a, 0)?, f(rt, b, 0)?), (f(rt, a, 1)?, f(rt, b, 1)?)]),
+            LAM | FORALL => {
+                if binders && (!unsafe { name_eq(f(rt, a, 0)?, f(rt, b, 0)?) } || binder_byte(rt, a, 3)? != binder_byte(rt, b, 3)?) {
+                    return Ok(false);
+                }
+                todo.extend([(f(rt, a, 1)?, f(rt, b, 1)?), (f(rt, a, 2)?, f(rt, b, 2)?)]);
+            }
+            LET => {
+                if binder_byte(rt, a, 4)? != binder_byte(rt, b, 4)? || (binders && !unsafe { name_eq(f(rt, a, 0)?, f(rt, b, 0)?) }) {
+                    return Ok(false);
+                }
+                todo.extend([(f(rt, a, 1)?, f(rt, b, 1)?), (f(rt, a, 2)?, f(rt, b, 2)?), (f(rt, a, 3)?, f(rt, b, 3)?)]);
+            }
+            MDATA => todo.push((f(rt, a, 1)?, f(rt, b, 1)?)),
+            PROJ => {
+                if !unsafe { name_eq(f(rt, a, 0)?, f(rt, b, 0)?) } || f(rt, a, 1)? != f(rt, b, 1)? {
+                    return Ok(false);
+                }
+                todo.push((f(rt, a, 2)?, f(rt, b, 2)?));
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+/// Equality of `Literal`s: `natVal` (small or big) or `strVal`.
+fn lit_eq(x: O, y: O) -> bool {
+    unsafe {
+        if tag(x) != tag(y) {
+            return false;
+        }
+        let (a, b) = (ctor_get(x, 0), ctor_get(y, 0));
+        if tag(x) == 0 {
+            lean_rt::prims::num::big(a) == lean_rt::prims::num::big(b)
+        } else {
+            str_bytes(a) == str_bytes(b)
+        }
+    }
+}
+
+/// `replaceImpl f? e` on Lean objects: `f?` (a Lean closure, borrowed) gives replacements, top-down (owned).
+pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: O, f: O) -> R<O> {
+    replace(rt, e, &mut |rt, m, _| {
+        inc(f);
+        inc(m);
+        let r = rt.apply(f, &[m])?;
+        if is_scalar(r) {
+            return Ok(None);
+        }
+        let v = unsafe { ctor_get(r, 0) };
+        inc(v);
+        dec(r);
+        Ok(Some(v))
+    })
+}

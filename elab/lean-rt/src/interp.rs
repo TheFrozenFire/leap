@@ -45,6 +45,8 @@ pub enum Kind<H: Host> {
     Prim(Prim<H>, Own),
     /// An extern implemented in Lean under `@[export]`: the implementing function.
     Alias(u32),
+    /// The `_redArg` variant of a replaced function: that function, with its erased arguments put back.
+    Expand(u32),
     /// A name the IR mentions without a declaration or primitive.
     Missing,
 }
@@ -83,11 +85,13 @@ pub struct Rt<H: Host> {
     pub frames: Vec<u32>,
     /// The number of `[init]` initializers running (`IO.initializing`).
     pub initializing: u32,
+    /// The `IO Unit` initializers, in the order stock Lean runs them.
+    pub io_inits: Vec<u32>,
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Vec::with_capacity(1 << 20), host, calls: 0, trace: false, frames: Vec::new(), initializing: 0 }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Vec::with_capacity(1 << 20), host, calls: 0, trace: false, frames: Vec::new(), initializing: 0, io_inits: Vec::new() }
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
@@ -101,6 +105,22 @@ impl<H: Host> Rt<H> {
     pub fn over(&mut self, name: &str, f: Prim<H>, own: Own) {
         assert!(self.fns.is_empty(), "override {name} registered after the IR");
         self.overrides.insert(name.to_string(), (f, own));
+    }
+
+    /// Send the `_redArg` variants of replaced functions to the replacements (after the IR is added).
+    pub fn link_reduced(&mut self) {
+        for f in 0..self.fns.len() {
+            if !matches!(self.fns[f].kind, Kind::Prim(..)) || self.fns[f].head.is_none() {
+                continue;
+            }
+            let red = crate::name::mk_name_str(self.fns[f].name, "_redArg");
+            if let Some(r) = self.find(red)
+                && self.fns[r as usize].head.is_some()
+                && !matches!(self.fns[r as usize].kind, Kind::Prim(..))
+            {
+                self.fns[r as usize].kind = Kind::Expand(f as u32);
+            }
+        }
     }
 
     /// Run the IR of `f` when it is an extern implemented in Lean (`@[export sym]` on `imp`).
@@ -184,7 +204,9 @@ impl<H: Host> Rt<H> {
                 if self.trace {
                     eprintln!("[prim] {}", name_string(fun.name));
                 }
+                self.frames.push(f);
                 let r = p(self, args)?;
+                self.frames.pop();
                 if own == Own::Borrow {
                     if let Some(h) = &self.fns[f as usize].head {
                         for (p, &a) in h.params.iter().zip(args) {
@@ -217,6 +239,32 @@ impl<H: Host> Rt<H> {
                 }
                 Ok(r)
             }
+            Kind::Expand(full) => {
+                let (red, fh) = (self.fns[f as usize].head.as_ref().unwrap(), self.fns[full as usize].head.as_ref().unwrap());
+                let mut all = Vec::with_capacity(fh.params.len());
+                let mut after = Vec::new();
+                let mut it = red.params.iter().zip(args);
+                for p in &fh.params {
+                    if p.ty == Ty::Erased {
+                        all.push(bx(0) as u64);
+                        continue;
+                    }
+                    let Some((rp, &a)) = it.next() else { return trap("reduced-arity variant with more arguments") };
+                    if rp.ty.is_obj() {
+                        if rp.borrow && !p.borrow {
+                            inc(a as O);
+                        } else if !rp.borrow && p.borrow {
+                            after.push(a);
+                        }
+                    }
+                    all.push(a);
+                }
+                let r = self.call(full, &all)?;
+                for a in after {
+                    dec(a as O);
+                }
+                Ok(r)
+            }
             Kind::Missing => {
                 let what = if fun.head.as_ref().is_some_and(|h| h.ext.is_some()) { "primitive" } else { "function" };
                 trap(format!("missing {what} {}", name_string(fun.name)))
@@ -244,6 +292,54 @@ impl<H: Host> Rt<H> {
                 r
             }
         }
+    }
+
+    /// Run `f`'s IR, also when a primitive replaces it (a replacement falling back to Lean's code).
+    pub fn call_ir(&mut self, f: u32, args: &[u64]) -> R<u64> {
+        if self.fns[f as usize].head.as_ref().is_none_or(|h| h.ext.is_some()) {
+            return trap(format!("no IR for {}", self.name_of(f)));
+        }
+        let code = self.code(f);
+        let base = self.stack.len();
+        self.stack.resize(base + code.nvars as usize, 0);
+        let params: Vec<u32> = self.fns[f as usize].head.as_ref().unwrap().params.iter().map(|p| p.x).collect();
+        for (p, &a) in params.iter().zip(args) {
+            self.stack[base + *p as usize] = a;
+        }
+        self.frames.push(f);
+        let r = self.exec(f, &code, &params, base);
+        self.stack.truncate(base);
+        if r.is_ok() {
+            self.frames.pop();
+        }
+        r
+    }
+
+    /// The function currently running a primitive (the innermost frame).
+    pub fn current(&self) -> u32 {
+        *self.frames.last().unwrap()
+    }
+
+    /// Run the `IO Unit` initializers, as stock Lean does at startup and import: the names of those that fail.
+    pub fn run_io_inits(&mut self) -> Vec<String> {
+        let mut failed = Vec::new();
+        for f in std::mem::take(&mut self.io_inits) {
+            self.initializing += 1;
+            let r = self.call(f, &[bx(0) as u64]);
+            self.initializing -= 1;
+            match r {
+                Ok(v) if unsafe { tag(v as O) } == 0 => dec(v as O),
+                Ok(v) => {
+                    dec(v as O);
+                    failed.push(self.name_of(f));
+                }
+                Err(Trap(t)) => {
+                    self.frames.clear();
+                    failed.push(format!("{}: {t}", self.name_of(f)));
+                }
+            }
+        }
+        failed
     }
 
     /// The value of a nullary declaration: its initializer's result, or its body's, computed once.
@@ -383,7 +479,7 @@ impl<H: Host> Rt<H> {
                     }
                     match next {
                         Some(b) => block = b,
-                        None => return trap(format!("no alternative for tag {t} in {}", self.name_of(f))),
+                        None => return trap(format!("no alternative for tag {t} of x_{x} = {v:x} in {}", self.name_of(f))),
                     }
                 }
                 Term::Unreachable => return trap(format!("unreachable code in {}", self.name_of(f))),
@@ -565,13 +661,26 @@ pub fn unbox_scalar(ty: &Ty, o: O) -> u64 {
     }
 }
 
-/// Print a backtrace and the running IR functions on a segmentation fault (debugging).
-pub fn install_segv_backtrace() {
-    extern "C" fn handler(_: libc::c_int) {
-        eprintln!("segmentation fault in the meta layer:\n{}", std::backtrace::Backtrace::force_capture());
-        unsafe { libc::_exit(139) };
-    }
-    unsafe {
-        libc::signal(libc::SIGSEGV, handler as *const () as libc::sighandler_t);
+static mut SEGV_RT: *const () = std::ptr::null();
+static mut SEGV_NAMES: Option<fn(*const ()) -> String> = None;
+
+impl<H: Host> Rt<H> {
+    /// Print a backtrace and the running IR functions on a segmentation fault (debugging); `self` must stay
+    /// in place.
+    pub fn install_segv_backtrace(&self) {
+        fn names<H: Host>(p: *const ()) -> String {
+            let rt = unsafe { &*(p as *const Rt<H>) };
+            rt.frames.iter().rev().take(12).map(|&f| rt.name_of(f)).collect::<Vec<_>>().join(" < ")
+        }
+        extern "C" fn handler(_: libc::c_int) {
+            let frames = unsafe { SEGV_NAMES.map(|f| f(SEGV_RT)).unwrap_or_default() };
+            eprintln!("segmentation fault in the meta layer, in {frames}:\n{}", std::backtrace::Backtrace::force_capture());
+            unsafe { libc::_exit(139) };
+        }
+        unsafe {
+            SEGV_RT = self as *const Self as *const ();
+            SEGV_NAMES = Some(names::<H>);
+            libc::signal(libc::SIGSEGV, handler as *const () as libc::sighandler_t);
+        }
     }
 }
