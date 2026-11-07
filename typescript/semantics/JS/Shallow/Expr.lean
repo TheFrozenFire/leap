@@ -113,13 +113,13 @@ theorem pure_toNum {e : Expr} {f : σ → Option Int} (h : SimPure Δ scs e f) :
   obtain ⟨k, hk, rfl⟩ := ha
   exact ⟨(h L E es s st k hr hk).1, trivial⟩
 
-/-- An array read used as a Number value: stuck at `undefined`. -/
-theorem pure_defined {e : Expr} {f : σ → Option (Option Number)} (h : SimPure Δ scs e f) :
+/-- An array read used as a value of its element type: stuck at `undefined`. -/
+theorem pure_defined {α : Type} [Prim α] {e : Expr} {f : σ → Option (Option α)} (h : SimPure Δ scs e f) :
     SimPure Δ scs e (fun s => (f s).bind id) := by
   intro L E es s st a hr ha
   simp only [Option.bind_eq_some_iff, id] at ha
   obtain ⟨r, hr', rfl⟩ := ha
-  exact ⟨(h L E es s st _ hr hr').1, trivial⟩
+  exact ⟨(h L E es s st _ hr hr').1, Prim.okay _⟩
 
 section binary
 

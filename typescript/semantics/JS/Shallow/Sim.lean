@@ -104,9 +104,7 @@ instance : Ret Int := Ret.scalar
 instance : Ret Bool := Ret.scalar
 instance : Ret JSString := Ret.scalar
 instance : Ret Unit := Ret.scalar
-/-- `T | null`. -/
-instance {ρ : Type} [Ret ρ] : Ret (Option ρ) :=
-  ⟨fun s₀ ps r v st => match r with | some r => Ret.rel s₀ ps r v st | none => v = .null⟩
+instance : Ret (Option Int) := Ret.scalar
 instance (priority := low) {α : Type} [Shape α] : Ret α := Ret.object
 
 section judgments

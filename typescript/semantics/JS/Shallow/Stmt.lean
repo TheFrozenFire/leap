@@ -302,12 +302,12 @@ theorem sim_return_obj {α : Type} [Shape α] {sl : Slot ν} (hsl : sl ∈ scs.f
     (evalP_converges (.ident _) (v := .object (L sl.var)) (by simpa [evalP] using hl))
     ⟨L, scs, rfl, hr, L sl.var, rfl, hd, horig⟩))
 
-/-- `return null` from a function returning `T | null`. -/
-theorem sim_return_null {τ : Type} [Ret τ] :
-    Sim Δ scs (.return (some .null)) (SM.ret (σ := σ) (ρ := Option τ) fun _ => some none) scs (· = scs) := by
+/-- `return null` from a function returning `number | null`. -/
+theorem sim_return_null :
+    Sim Δ scs (.return (some .null)) (SM.ret (σ := σ) (ρ := Option Int) fun _ => some none) scs (· = scs) := by
   intro E es s σ' ⟨L, hr⟩ _
   exact evalStmt_labeled (evalLabeled_return (Total.of_converges
-    (evalP_converges .null (v := .null) rfl) ⟨L, scs, rfl, hr, rfl⟩))
+    (evalP_converges .null (v := .null) rfl) ⟨L, scs, rfl, hr, rfl, trivial⟩))
 
 /-- `if (c) t else e`. -/
 theorem sim_if {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {t e : Stmt} {mt me : SM σ ρ Unit}

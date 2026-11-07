@@ -51,6 +51,22 @@ def SimObj {α : Type} [Shape α] (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr
     Total (evalExpr · E e) ⟨fun v st' => World st' ∧ Extends st st' ∧ ∃ l, v = .object l ∧
       (Shape.toS a).Holds st' l ∧ ObjFrom Δ L scs s st weak l, fun _ _ => False⟩ st
 
+theorem ObjFrom.extend {L : ν → Loc} {s : σ} {st st' : State} {weak : Bool} {l : Loc}
+    (h : ObjFrom Δ L scs s st' weak l) (hle : st.objs.size ≤ st'.objs.size) : ObjFrom Δ L scs s st weak l := by
+  rcases h with h | h
+  · exact .inl (Nat.le_trans hle h)
+  · exact .inr h
+
+theorem ObjFrom.var {L : ν → Loc} {s : σ} {st : State} {x : ν} (hx : Live scs x) (ho : (Vars.val s x).isObj = true)
+    (hw : x ∉ Δ.writable) : ObjFrom Δ L scs s st true (L x) :=
+  .inr ⟨rfl, x, hx, ho, hw, rfl⟩
+
+theorem ObjFrom.realm {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State} {weak : Bool} {l : Loc}
+    (hr : RepL Δ L Es scs s st) (h : ObjFrom Δ L scs s st weak l) : Δ.realm.objs.size ≤ l := by
+  rcases h with h | ⟨-, x, hx, ho, -, rfl⟩
+  · exact Nat.le_trans hr.realm.objs_size h
+  · exact (hr.objs x hx ho).2.1
+
 theorem SimObj.weaken {α : Type} [Shape α] {e : Expr} {f : σ → Option α} {weak : Bool} (h : SimObj Δ scs e f weak) :
     SimObj Δ scs e f true := by
   intro L E es s st a hr ha

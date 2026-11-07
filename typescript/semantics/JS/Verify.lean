@@ -1,54 +1,8 @@
 import JS.Import
-import JS.Logic
+import JS.Shallow
 import JS.Verify.State
 import JS.Verify.Display
 
-namespace JS.Logic
-
-theorem generated_beq {α : Type} [BEq α] [LawfulBEq α] [DecidableEq α] (a b : α) :
-    (a == b) = decide (a = b) := by
-  apply Bool.eq_iff_iff.mpr
-  simp
-
-theorem numbers_valid (xs : Array Number) (s : State) :
-    ∀ w ∈ xs.toList.map Value.number, w.Valid s := by
-  intro w hw
-  obtain ⟨n, _, rfl⟩ := List.mem_map.mp hw
-  trivial
-
-theorem DenseNumbers.of_obj_eq {s s' : State} {l : Loc} {xs : Array Number}
-    (ho : s'.obj? l = s.obj? l) (hi : s'.intrinsics = s.intrinsics)
-    (h : DenseNumbers s l xs) : DenseNumbers s' l xs := by
-  simp only [DenseNumbers, DenseArray, hi, ho] at *
-  exact h
-
-/-- A call returning the exact primitive value while preserving the caller's cells. -/
-def ReturnsScalar (s : State) (v : Value) : Post Value :=
-  ⟨fun w s' => w = v ∧ World s' ∧ Extends s s', fun _ _ => False⟩
-
-theorem Frame.returnsScalar {c : Ctx} {Γ : List (String × Binding)} {env : EnvLoc} {σ : State}
-    {v w : Value} (hF : Frame c Γ env σ) (h : w = v) :
-    (StmtPost.ofCall (ReturnsScalar c.s₀ v)).ret w σ :=
-  ⟨h, hF.world, hF.ext⟩
-
-theorem Total.returnsScalar {call : Nat → M Value} {s : State} {v : Value}
-    (h : Total call (ReturnsScalar s v) s) :
-    ∃ k₀ w s', (∀ k, k₀ ≤ k → run (call k) s = (.ok w, s')) ∧ w = v ∧ World s' ∧ Extends s s' := by
-  obtain ⟨k₀, ⟨r, s'⟩, hk, hq⟩ := h.converges
-  rcases r with e | w
-  · cases e <;> cases hq
-  · exact ⟨k₀, w, s', hk, hq⟩
-
-theorem Total.returnsScalar_frame {c : Ctx} {Γ : List (String × Binding)} {env : EnvLoc}
-    {σ : State} {call : Nat → M Value} {v : Value} {Q : Post Value}
-    (hF : Frame c Γ env σ) (h : Total call (ReturnsScalar σ v) σ)
-    (hv : ∀ σ, v.Valid σ)
-    (hk : ∀ σ', Frame c Γ env σ' → Kept σ σ' → v.Valid σ' → Q.ok v σ') : Total call Q σ := by
-  refine Total.mono h (fun w σ' ⟨hv, hw, hx⟩ => ?_) (fun _ _ h => h.elim)
-  subst w
-  exact hk σ' (hF.extend hw hx) hx.kept (hv σ')
-
-end JS.Logic
 
 namespace JS
 open Lean Elab Command

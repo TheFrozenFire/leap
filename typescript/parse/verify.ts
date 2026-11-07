@@ -2,1181 +2,1566 @@ import ts from 'typescript';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { translateModule } from './ts2ast.ts';
-import { projectArgs } from './project.ts';
-import { checkContracts, readContracts, type FunctionContract, type Tag } from './contracts.ts';
+import { numberBits } from './serialize.mjs';
 
-type Ty = 'array' | 'booleans' | 'strings' | 'number' | 'nat' | 'boolean' | 'string' | `record:${string}` | `records:${string}`;
-type E = { code: string; type: Ty; prop: string };
-type V = E & { mutable: boolean; local: boolean; loc: string; dense: string; fresh: string };
-type Vars = Map<string, V>;
-type Fn = { node: ts.FunctionDeclaration; name: string; params: [string, Ty][]; result: Ty; calls: Set<string>; recursive: boolean; group: number; effect: string; loops: Loop[]; each: Each[]; size: number };
-type Loop = { node: ts.WhileStatement | ts.ForStatement; name: string; params: string[]; changed: string[]; counters: [string, string][]; vars: Vars };
-type Each = { node: ts.ForOfStatement; name: string; target: string; array: string; params: string[]; changed: string[]; vars: Vars };
+/** The type of a variable: a scalar, an array of primitives, a record, or an array of records. */
+type Prim = 'num' | 'bool' | 'str';
+type Ty =
+  | { k: 'int' } | { k: 'num' } | { k: 'bool' } | { k: 'str' }
+  | { k: 'arr'; el: Prim }
+  | { k: 'rec'; name: string }
+  | { k: 'recs'; name: string };
+/** The kind of a pure expression: a scalar, or an array read, which is an element or `undefined`. */
+type Kind = 'int' | 'num' | 'bool' | 'str' | 'numU' | 'boolU' | 'strU';
+type Var = { name: string; ty: Ty; param: boolean; node: ts.Node };
+type Slot = { v: Var; mutable: boolean; init: boolean };
+type Scope = Slot[];
+/** A pure expression: its shallow value as a Lean term of type `Option α` in the state `s`, and
+the proof of its `SimPure` judgment. */
+type PE = { kind: Kind; model: string; proof: string };
+/** An object-valued expression: its type, its shallow value, the proof of its `SimObj` judgment,
+and whether its object may be a live variable's. */
+type OE = { ty: Ty; model: string; proof: string; weak: boolean };
+/** A statement: its shallow model, the proof of its `Sim` judgment, and the scopes after it
+completes normally. */
+type SE = { model: string; proof: string; after: Scope[] };
+
+type Result = { ty: Ty | { k: 'unit' }; nullable: boolean };
+/** A function: its signature, as its callers see it, and the emission of its model and link. */
+type FnInfo = {
+  name: string; params: Var[];
+  /** Which parameters are arrays the function writes; their final contents are part of the
+  model's result. */
+  writes: boolean[];
+  result: Result;
+  /** The functions of its strongly connected component of the call graph. */
+  scc: string[];
+  /** The Lean type of the model's result. */
+  outType: string;
+  emit: () => string;
+};
+type Record = { name: string; fields: [string, Prim][] };
+
 const q = (s: string) => `«${s}»`;
 const str = JSON.stringify;
-const par = (s: string) => `(${s})`;
-const isRecordArray = (t: Ty) => t.startsWith('records:');
-const recordType = (t: Ty): Ty => `record:${t.slice(8)}`;
-const isRecord = (t: Ty) => t.startsWith('record:');
-const isHeap = (t: Ty) => isArray(t) || isRecord(t);
-const codec = (t: Ty) => q(t.slice(7) + '_fields');
-const isArray = (t: Ty) => ['array', 'booleans', 'strings'].includes(t) || isRecordArray(t);
-const element = (t: Ty): Ty => isRecordArray(t) ? recordType(t) : t === 'booleans' ? 'boolean' : t === 'strings' ? 'string' : 'number';
-const encode = (t: Ty) => t === 'booleans' ? 'Value.bool' : t === 'strings' ? 'Value.string' : 'Value.number';
-const denseType = (t: Ty) => isRecordArray(t) ? `DenseRecords ${codec(recordType(t))}` : isRecord(t) ? `RecordValues ${codec(t)}` : t === 'array' ? 'DenseNumbers' : `DenseValues ${encode(t)}`;
-const denseCtor = (t: Ty) => isRecord(t) ? 'RecordValues' : t === 'array' ? 'DenseNumbers' : 'DenseValues';
-const returns = (t: Ty) => isRecordArray(t) ? `ReturnsRecords ${codec(recordType(t))}` : isRecord(t) ? `ReturnsRecord ${codec(t)}` : t === 'array' ? 'ReturnsNumbers' : `ReturnsValues ${encode(t)}`;
-const returnsMethod = (t: Ty) => isRecordArray(t) ? 'returnsRecords' : isRecord(t) ? 'returnsRecord' : t === 'array' ? 'returnsNumbers' : 'returnsValues';
-const typ = (t: Ty): string => isRecordArray(t) ? `Array ${typ(recordType(t))}` : isRecord(t) ? q(t.slice(7)) : ({ array: 'Array JS.Number', booleans: 'Array Bool', strings: 'Array JS.JSString', string: 'JS.JSString', number: 'JS.Number', nat: 'Nat', boolean: 'Bool' })[t as Exclude<Ty, `record:${string}` | `records:${string}`>];
-const tuple = (xs: string[]) => xs.length === 1 ? xs[0] : `(${xs.join(', ')})`;
-const value = (e: E, loc: string) => isHeap(e.type) ? `.object ${loc}` : e.type === 'string' ? `.string (${e.code})` : e.type === 'boolean' ? `.bool ${e.code}` : `.number ${e.type === 'nat' ? `(.ofNat ${e.code})` : e.code}`;
-const statements = (s: ts.Statement) => ts.isBlock(s) ? [...s.statements] : [s];
-const indent = (s: string, n = 2) => s.split('\n').map(l => ' '.repeat(n) + l).join('\n');
-const makeV = (e: E, mutable: boolean, local: boolean): V => ({ ...e, mutable, local, loc: '', dense: '', fresh: '' });
+const indent = (s: string, n = 2) => s.split('\n').map(l => l ? ' '.repeat(n) + l : l).join('\n');
+const numberLit = (v: number) => `(⟨0x${numberBits(v)}⟩ : JS.Number)`;
+const isObj = (t: Ty) => t.k === 'arr' || t.k === 'rec' || t.k === 'recs';
+const primLean: Record<Prim, string> = { num: 'JS.Number', bool: 'Bool', str: 'JS.JSString' } as never;
+const tyEq = (a: Ty, b: Ty) => JSON.stringify(a) === JSON.stringify(b);
+const jsString = (s: string) => `(JS.JSString.ofString ${str(s)})`;
 
-/** Generates a Lean file. The kernel checks every emitted proof against the imported AST. */
-export function generate(file: string, project?: string): string {
-  const tr = translateModule(file, project);
+/** Generates the shallow models and link proofs of a module. */
+export function generate(file: string): string {
+  const tr = translateModule(file);
   const { source } = tr;
   const fail: (node: ts.Node, message: string) => never = tr.fail;
   const position = (n: ts.Node) => {
-    const p = source.getLineAndCharacterOfPosition(n.getStart());
+    const p = source.getLineAndCharacterOfPosition(n.getStart(source));
     return `${tr.file}:${p.line + 1}:${p.character + 1}`;
   };
   const at = (n: ts.Node, code: string) => `ts_source ${str(position(n))} in\n${code}`;
-  const fns = new Map<string, Fn>();
-  const shapes = new Map<string, [string, Ty][]>();
-  const typeOf = (n: ts.TypeNode): Ty => {
-    if (n.kind === ts.SyntaxKind.NumberKeyword) return 'number';
-    if (n.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
-    if (n.kind === ts.SyntaxKind.StringKeyword) return 'string';
-    if (ts.isArrayTypeNode(n) && ts.isTypeReferenceNode(n.elementType) && ts.isIdentifier(n.elementType.typeName) && shapes.has(n.elementType.typeName.text)) return `records:${n.elementType.typeName.text}`;
-    if (ts.isArrayTypeNode(n) && n.elementType.kind === ts.SyntaxKind.BooleanKeyword) return 'booleans';
-    if (ts.isArrayTypeNode(n) && n.elementType.kind === ts.SyntaxKind.StringKeyword) return 'strings';
-    if (ts.isArrayTypeNode(n) && n.elementType.kind === ts.SyntaxKind.NumberKeyword) return 'array';
-    if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName) && shapes.has(n.typeName.text)) return `record:${n.typeName.text}`;
-    return fail(n, 'verification supports number, boolean, string, and primitive arrays');
-  };
+  const out: string[] = [];
+  const stem = tr.file.replace(/^.*\//, '').replace(/\.ts$/, '');
+  out.push(`import_js ${str(tr.file)}`);
+  // Records: interfaces and object type aliases with primitive fields.
+  const records = new Map<string, Record>();
+  const decls: ts.FunctionDeclaration[] = [];
   for (const s of source.statements) {
     if (ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s)) {
-      if (ts.isInterfaceDeclaration(s) && (s.heritageClauses || s.typeParameters)) fail(s, 'record interfaces require fixed fields');
-      if (ts.isTypeAliasDeclaration(s) && (!ts.isTypeLiteralNode(s.type) || s.typeParameters)) fail(s, 'record aliases require fixed fields');
-      const members = ts.isInterfaceDeclaration(s) ? s.members : (s.type as ts.TypeLiteralNode).members;
-      const fields: [string, Ty][] = members.map(m => {
-        if (!ts.isPropertySignature(m) || !m.name || !ts.isIdentifier(m.name) || !m.type || m.questionToken || m.modifiers?.length) return fail(m, 'record fields require mandatory primitive properties');
-        const ty = typeOf(m.type);
-        if (isHeap(ty) || m.name.text === '__proto__') return fail(m, 'record fields require primitive values and ordinary keys');
-        return [m.name.text, ty];
+      const members = ts.isInterfaceDeclaration(s) ? s.members : ts.isTypeLiteralNode(s.type) ? s.type.members : fail(s, 'type aliases declare records');
+      if (s.typeParameters || (ts.isInterfaceDeclaration(s) && s.heritageClauses)) fail(s, 'records have fixed fields');
+      const fields: [string, Prim][] = members.map(m => {
+        if (!ts.isPropertySignature(m) || !m.name || !ts.isIdentifier(m.name) || !m.type || m.questionToken) return fail(m, 'record fields are mandatory primitive properties');
+        const k = m.type.kind === ts.SyntaxKind.NumberKeyword ? 'num' : m.type.kind === ts.SyntaxKind.BooleanKeyword ? 'bool' : m.type.kind === ts.SyntaxKind.StringKeyword ? 'str' : fail(m, 'record fields are numbers, Booleans or strings');
+        if (m.name.text === '__proto__') fail(m, 'a record field cannot be named __proto__');
+        return [m.name.text, k as Prim];
       });
-      if (new Set(fields.map(([n]) => n)).size !== fields.length) fail(s, 'record keys must be distinct');
-      shapes.set(s.name.text, fields);
+      if (new Set(fields.map(f => f[0])).size !== fields.length) fail(s, 'record fields are distinct');
+      records.set(s.name.text, { name: s.name.text, fields });
+      continue;
     }
+    if (!ts.isFunctionDeclaration(s) || !s.name || !s.body) fail(s, 'verification requires named function declarations, interfaces and type aliases');
+    decls.push(s);
   }
-  for (const s of source.statements) {
-    if (ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s)) continue;
-    if (!ts.isFunctionDeclaration(s) || !s.name || !s.body || !s.type) fail(s, 'verification requires named, typed function declarations');
-    if (s.typeParameters || s.asteriskToken || s.modifiers?.some(m => m.kind !== ts.SyntaxKind.ExportKeyword)) fail(s, 'verification requires ordinary first-order functions');
-    const params: [string, Ty][] = s.parameters.map(p => {
-      if (!ts.isIdentifier(p.name) || !p.type || p.initializer || p.questionToken || p.dotDotDotToken) return fail(p, 'verification requires identifier parameters with explicit types');
-      return [p.name.text, typeOf(p.type)];
-    });
-    if (params.some(([n]) => source.statements.some(d => ts.isFunctionDeclaration(d) && d.name?.text === n))) fail(s, 'parameter names must be distinct from module functions');
-    fns.set(s.name.text, { node: s, name: s.name.text, params, result: typeOf(s.type), calls: new Set(), recursive: false, group: -1, effect: '', loops: [], each: [], size: 0 });
-  }
-  if (!fns.size) fail(source, 'verification requires at least one function');
-  const contracts = readContracts(source, fail);
-  checkContracts(tr.file, source, contracts);
-  const noContract: FunctionContract = { requires: [], ensures: [], decreases: undefined, spec: false };
-  const contractOf = (f: Fn) => contracts.functions.get(f.node) ?? noContract;
-  const loopContract = (node: ts.Node) => contracts.loops.get(node as ts.WhileStatement | ts.ForStatement);
-  for (const f of fns.values()) if (contractOf(f).ensures.length && f.params.some(([n]) => n === 'result')) fail(f.node, 'a function with @ensures cannot name a parameter result');
-  const stem = source.fileName.split('/').pop()!.replace(/\.ts$/, '');
-  const envName = `${stem[0].toUpperCase()}${stem.slice(1)}Env`;
-  let serial = 0;
-  const fresh = (s: string) => `${s}${++serial}`;
-  const jsString = (s: string) => `JS.JSString.mk [${Array.from({ length: s.length }, (_, i) => `(UInt16.ofNat ${s.charCodeAt(i)})`).join(', ')}]`;
-  const pure = (code: string, type: Ty, prop = ''): E => ({ code, type, prop });
-  const coerce = (e: E, t: Ty, n: ts.Node): E => {
-    if (e.type === t) return e;
-    if (e.type === 'nat' && t === 'number') return pure(`(JS.Number.ofNat ${e.code})`, t);
-    return fail(n, `expected ${t}, found ${e.type}`);
+  const fnNames = new Set(decls.map(d => d.name!.text));
+  // Strongly connected components of the call graph, callees first.
+  const calls = new Map(decls.map(d => [d.name!.text, callees(d)]));
+  const sccs = tarjan();
+  const sccOf = new Map<string, string[]>();
+  for (const c of sccs) for (const n of c) sccOf.set(n, c);
+  let moduleMath = false;
+  const findMath = (n: ts.Node) => {
+    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'Math') moduleMath = true;
+    ts.forEachChild(n, findMath);
   };
-  const asText = (e: E, n: ts.Node) => e.type === 'string' ? e.code : e.type === 'number' ? `${e.code}.toJSString` : e.type === 'nat' ? `(JS.Number.ofNat ${e.code}).toJSString` : fail(n, 'template substitutions require numbers or strings');
-  /** The translation mode: code, or a contract proposition (`@requires`, `@ensures`, `@invariant`), or a `@decreases` measure; `oldVars` is the pre-state of an `@ensures`. */
-  let contract: '' | 'logic' | 'measure' = '';
-  let oldVars: Vars | undefined;
-  function translate(mode: 'logic' | 'measure', n: ts.Expression, vs: Vars, old: Vars | undefined, f: Fn): E {
-    const saved: [typeof contract, typeof oldVars] = [contract, oldVars];
-    [contract, oldVars] = [mode, old];
-    try {
-      const want: Ty = mode === 'logic' ? 'boolean' : 'nat';
-      return coerce(expr(n, vs, want, { ...f, calls: new Set(), loops: [], each: [] }), want, n);
-    } finally {
-      [contract, oldVars] = saved;
-    }
+  findMath(source);
+  const order = sccs.flat().map(n => decls.find(d => d.name!.text === n)!);
+  const fnLoc = (n: string) => q(n + '_fn');
+  const env = q(stem + '_Env');
+  const locNames = [...order.map(d => fnLoc(d.name!.text)), ...(moduleMath ? ['mo'] : [])];
+  const locs = locNames.map(l => `(${l} : Loc)`).join(' ');
+  const locsImplicit = locNames.map(l => `{${l} : Loc}`).join(' ');
+  const locArgs = locNames.join(' ');
+  const infos = new Map<string, FnInfo>();
+  for (const r of records.values()) {
+    out.push(`structure ${q(r.name)} where\n${r.fields.map(([f, k]) => `  ${q(f)} : ${primLean[k]}`).join('\n')}\n  deriving DecidableEq, Inhabited`);
+    out.push(`instance : JS.Shallow.Record ${q(r.name)} := ⟨fun r => [${r.fields.map(([f]) => `(.string ${jsString(f)}, .data (Enc.enc r.${q(f)}))`).join(', ')}]⟩`);
   }
-  const proposition = (n: ts.Expression, vs: Vars, old: Vars | undefined, f: Fn) => cond(translate('logic', n, vs, old, f));
-  /** The contract vocabulary of `spec.d.ts`, `!`, `Number.isNaN`, `String` and `toReversed`. */
-  function vocabulary(n: ts.Expression, vs: Vars, f: Fn): E | undefined {
-    const decided = (p: string) => pure(`(decide (${p}))`, 'boolean', p);
-    if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken) {
-      const a = coerce(expr(n.operand, vs, 'boolean', f), 'boolean', n.operand);
-      return pure(`(!${a.code})`, 'boolean', `¬(${cond(a)})`);
-    }
-    if (!ts.isCallExpression(n)) return undefined;
-    const c = n.expression, args = n.arguments;
-    const arity = (k: number) => { if (args.length !== k) fail(n, `${c.getText()} takes ${k} arguments`); };
-    if (ts.isIdentifier(c) && !fns.has(c.text)) {
-      if (c.text === 'forall' || c.text === 'exists') {
-        arity(3);
-        const i = args[0];
-        if (!ts.isIdentifier(i) || vs.has(i.text) || fns.has(i.text)) return fail(i, 'a quantified variable must be a fresh identifier');
-        const inner = new Map(vs);
-        inner.set(i.text, makeV(pure(q(i.text), 'nat'), false, false));
-        const range = cond(coerce(expr(args[1], inner, 'boolean', f), 'boolean', args[1]));
-        const body = cond(coerce(expr(args[2], inner, 'boolean', f), 'boolean', args[2]));
-        return decided(`${c.text === 'forall' ? '∀' : '∃'} ${q(i.text)} : Nat, ${c.text === 'forall' ? '∀' : '∃'} ${q('h_' + i.text)} : ${range}, ${body}`);
-      }
-      if (c.text === 'same') {
-        arity(2);
-        const a = expr(args[0], vs, undefined, f);
-        return decided(`${a.code} = ${coerce(expr(args[1], vs, a.type, f), a.type, args[1]).code}`);
-      }
-      if (c.text === 'permutation') {
-        arity(2);
-        const a = expr(args[0], vs, undefined, f);
-        if (!isArray(a.type)) return fail(args[0], 'permutation compares arrays');
-        return decided(`${a.code}.toList.Perm ${coerce(expr(args[1], vs, a.type, f), a.type, args[1]).code}.toList`);
-      }
-      if (c.text === 'old') {
-        arity(1);
-        if (!oldVars) return fail(n, 'old(e) is available in @ensures');
-        return expr(args[0], oldVars, undefined, f);
-      }
-      if (c.text === 'String') {
-        arity(1);
-        return pure(asText(expr(args[0], vs, 'number', f), args[0]), 'string');
-      }
-    }
-    if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Number' && c.name.text === 'isNaN') {
-      arity(1);
-      return pure(`(JS.Number.isNaN ${coerce(expr(args[0], vs, 'number', f), 'number', args[0]).code})`, 'boolean');
-    }
-    if (ts.isPropertyAccessExpression(c) && c.name.text === 'toReversed') {
-      arity(0);
-      const a = expr(c.expression, vs, undefined, f);
-      if (!isArray(a.type)) return fail(c.expression, 'toReversed requires an array');
-      return pure(`${a.code}.reverse`, a.type);
-    }
-    return undefined;
+  // The declarations of every function come first; the module environment refers to them.
+  for (const d of decls) {
+    const n = d.name!.text;
+    const ps = d.parameters.map(p => p.name.getText(source));
+    out.push(`namespace ${q(n)}\n\ndef «fn» : JS.Function := match ${q(stem)}.module.body[${decls.indexOf(d)}]? with\n  | some (JS.Stmt.funDecl _ f) => f\n  | _ => default\n\ndef stmts : List Stmt := match «fn» with | .mk _ _ _ b _ => b\n\ntheorem fn_eq : «fn» = .mk (some ${str(n)}) [${ps.map(x => `.ident ${str(x)}`).join(', ')}] none stmts .normal := rfl\n\nend ${q(n)}`);
   }
-  function expr(n: ts.Expression, vs: Vars, want: Ty | undefined, f: Fn): E {
-    if (ts.isParenthesizedExpression(n)) return expr(n.expression, vs, want, f);
-    if (contract) {
-      const e = vocabulary(n, vs, f);
-      if (e) return e;
-    }
-    if (ts.isIdentifier(n)) {
-      const v = vs.get(n.text);
-      if (!v) return fail(n, 'unbound verification variable');
-      return v;
-    }
-    if (ts.isNumericLiteral(n)) {
-      const x = Number(n.text);
-      if (!Number.isSafeInteger(x) || x < 0) fail(n, 'verification requires nonnegative safe integer literals');
-      return want === 'number' ? pure(`(JS.Number.ofNat ${x})`, 'number') : pure(String(x), 'nat');
-    }
-    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return pure(jsString(n.text), 'string');
-    if (ts.isTemplateExpression(n)) {
-      let acc = jsString(n.head.text);
-      for (const span of n.templateSpans) acc = `(${acc} ++ ${asText(expr(span.expression, vs, undefined, f), span.expression)} ++ ${jsString(span.literal.text)})`;
-      return pure(acc, 'string');
-    }
-    if (n.kind === ts.SyntaxKind.TrueKeyword || n.kind === ts.SyntaxKind.FalseKeyword) return pure(n.kind === ts.SyntaxKind.TrueKeyword ? 'true' : 'false', 'boolean');
-    if (ts.isObjectLiteralExpression(n)) {
-      if (!want || !isRecord(want)) return fail(n, 'object literals require an explicit interface or record alias');
-      const fields = shapes.get(want.slice(7))!;
-      if (n.properties.length !== fields.length) return fail(n, 'object literals must initialize every field');
-      const values = new Map<string, E>();
-      for (const p of n.properties) {
-        if (!ts.isPropertyAssignment(p) || !ts.isIdentifier(p.name) || !isPure(p.initializer)) return fail(p, 'record initializers require fixed keys and pure primitive values');
-        const field = fields.find(([key]) => key === p.name.getText());
-        if (!field || values.has(field[0])) return fail(p, 'record literal keys must match its declared shape');
-        values.set(field[0], coerce(expr(p.initializer, vs, field[1], f), field[1], p.initializer));
-      }
-      return pure(`(${q(want.slice(7))}.mk ${fields.map(([key]) => values.get(key)!.code).join(' ')})`, want);
-    }
-    if (ts.isPropertyAccessExpression(n)) {
-      const a = expr(n.expression, vs, undefined, f);
-      if (isRecord(a.type)) {
-        const field = shapes.get(a.type.slice(7))!.find(([key]) => key === n.name.text);
-        if (!field) return fail(n, 'property is absent from the declared record shape');
-        return pure(`${a.code}.${q(field[0])}`, field[1]);
-      }
-    }
-    if (ts.isPropertyAccessExpression(n) && n.name.text === 'length') {
-      const a = expr(n.expression, vs, undefined, f);
-      if (!isArray(a.type) && a.type !== 'string') return fail(n.expression, 'length requires an array or string');
-      return pure(`${a.code}.${a.type === 'string' ? 'length' : 'size'}`, 'nat');
-    }
-    if (ts.isElementAccessExpression(n)) {
-      const a = expr(n.expression, vs, undefined, f);
-      if (!isArray(a.type) && a.type !== 'string') return fail(n.expression, 'indexing requires an array or string');
-      const i = coerce(expr(n.argumentExpression, vs, 'nat', f), 'nat', n.argumentExpression);
-      if (a.type === 'string') return pure(`(JS.JSString.mk [${a.code}.units[${i.code}]'(by change ${i.code} < ${a.code}.length; ts_omega ${str(position(n))})])`, 'string');
-      return pure(`(${a.code}[${i.code}]'(by ts_omega ${str(position(n))}))`, element(a.type));
-    }
-    if (assignment(n)) return assigned(n, vs, f)[1];
-    if (ts.isBinaryExpression(n)) {
-      const op = n.operatorToken.getText();
-      if (op === '&&' || op === '||') {
-        const b = coerce(expr(n.right, vs, 'boolean', f), 'boolean', n.right);
-        if (contract && op === '||' && ts.isPrefixUnaryExpression(n.left) && n.left.operator === ts.SyntaxKind.ExclamationToken) {
-          const p = `(${cond(coerce(expr(n.left.operand, vs, 'boolean', f), 'boolean', n.left.operand))}) → (${cond(b)})`;
-          return pure(`(decide (${p}))`, 'boolean', p);
-        }
-        const a = coerce(expr(n.left, vs, 'boolean', f), 'boolean', n.left);
-        const p = `(${cond(a)}) ${op === '&&' ? '∧' : '∨'} (${cond(b)})`;
-        return pure(`(decide (${p}))`, 'boolean', p);
-      }
-      let a = expr(n.left, vs, want, f), b = expr(n.right, vs, a.type, f);
-      if (a.type === 'nat' && b.type === 'number') a = coerce(a, 'number', n.left);
-      if (a.type === 'number' && b.type === 'nat') b = coerce(b, 'number', n.right);
-      if (contract && op === '*') {
-        if (a.type !== 'nat' || b.type !== 'nat') return fail(n, 'contract multiplication requires lengths, counters and nonnegative integer literals');
-        return pure(`(${a.code} * ${b.code})`, 'nat');
-      }
-      if (contract === 'logic' && op === '-' && a.type === 'nat') return fail(n, 'contracts subtract lengths and counters only in @decreases; add on the other side instead');
-      return binary(n, a, b);
-    }
+  const envFields = order.flatMap(d => {
+    const n = d.name!.text;
+    return [`  ${q(n + '_binding')} : lookupVar s menv ${str(n)} = some (.object ${fnLoc(n)})`, `  ${q(n + '_closure')} : ClosureAt s ${fnLoc(n)} ${q(n)}.fn menv`];
+  });
+  if (moduleMath) envFields.push('  math : MathEnv s menv realm mo');
+  out.push(`/-- The module's functions and the realm values they read, from the closures' environment \`menv\`. -/\nstructure ${env} (s : State) (menv : EnvLoc) (realm : State) ${locs} : Prop where\n${envFields.join('\n')}`);
+  out.push(`theorem ${env}.of_rep {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {L : ν → Loc} {Es : List EnvLoc} {scs : List (Scope ν)} {s : σ} {st : State} ${locsImplicit}
+    (h : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs}) (hr : RepL Δ L Es scs s st)
+    (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c) :
+    ${env} st Δ.menv Δ.realm ${locArgs} :=
+  ⟨${[...order.flatMap(d => [`(hr.lookup_menv _).trans h.${q(d.name!.text + '_binding')}`, `hr.closureAt h.${q(d.name!.text + '_closure')} hown`]), ...(moduleMath ? ['hr.mathEnv h.math'] : [])].join(',\n    ')}⟩`);
+  for (const c of sccs) out.push(...component(c.map(n => decls.find(d => d.name!.text === n)!)));
+  return `import JS.Verify\n\nverify_commands\nsection\n\nset_option linter.unusedVariables false\n\nopen JS JS.Logic JS.Shallow\n\n${out.join('\n\n')}\nend\nend_verify\n`;
 
-    if (ts.isConditionalExpression(n)) {
-      const c = cond(expr(n.condition, vs, 'boolean', f));
-      const a = expr(n.whenTrue, vs, want, f), b = coerce(expr(n.whenFalse, vs, want ?? a.type, f), a.type, n.whenFalse);
-      return pure(`(if h : ${c} then ${a.code} else ${b.code})`, a.type);
-    }
-    if (ts.isArrayLiteralExpression(n)) {
-      const t: Ty = want && isArray(want) ? want : n.elements.length ? (() => {
-        const e = n.elements[0];
-        const t = expr(ts.isSpreadElement(e) ? e.expression : e, vs, undefined, f).type;
-        return isArray(t) ? t : isRecord(t) ? `records:${t.slice(7)}` : t === 'boolean' ? 'booleans' : t === 'string' ? 'strings' : 'array';
-      })() : 'array';
-      const parts = n.elements.map(e => ts.isSpreadElement(e)
-        ? coerce(expr(e.expression, vs, t, f), t, e).code
-        : `#[${coerce(expr(e, vs, element(t), f), element(t), e).code}]`);
-      return pure(parts.length ? par(parts.join(' ++ ')) : `(#[] : ${typ(t)})`, t);
-    }
-    if (ts.isCallExpression(n)) {
-      const c = n.expression;
-      if (ts.isPropertyAccessExpression(c)) {
-        if (ts.isIdentifier(c.expression) && c.expression.text === 'Math' && c.name.text === 'floor') {
-          const a = n.arguments[0];
-          if (n.arguments.length !== 1 || !ts.isBinaryExpression(a) || a.operatorToken.kind !== ts.SyntaxKind.SlashToken || a.right.getText() !== '2') return fail(n, 'verification supports Math.floor(n / 2)');
-          return pure(`(${coerce(expr(a.left, vs, 'nat', f), 'nat', a.left).code} / 2)`, 'nat');
-        }
-        const receiver = expr(c.expression, vs, undefined, f);
-        if (receiver.type === 'string') {
-          const name = c.name.text;
-          if (name === 'slice' && n.arguments.length >= 1 && n.arguments.length <= 2) {
-            const a = coerce(expr(n.arguments[0], vs, 'number', f), 'number', n.arguments[0]);
-            const b = n.arguments[1] ? coerce(expr(n.arguments[1], vs, 'number', f), 'number', n.arguments[1]) : pure(`(JS.Number.ofNat ${receiver.code}.length)`, 'number');
-            return pure(`(sliceString ${receiver.code} ${a.code} ${b.code})`, 'string');
-          }
-          if (['startsWith', 'includes', 'indexOf'].includes(name) && n.arguments.length === 1) {
-            const needle = coerce(expr(n.arguments[0], vs, 'string', f), 'string', n.arguments[0]);
-            const found = `(JS.Builtins.String.findPosition false ${receiver.code} ${needle.code} 0)`;
-            if (name === 'startsWith') return pure(`(JS.Builtins.String.matchesAt ${receiver.code} ${needle.code} 0)`, 'boolean');
-            if (name === 'includes') return pure(`${found}.isSome`, 'boolean');
-            return pure(`(match ${found} with | some i => JS.Number.ofNat i | none => JS.Number.ofInt (-1))`, 'number');
-          }
-          return fail(n, 'string verification supports slice(start, end), startsWith, includes and indexOf with one search argument');
-        }
-        if (c.name.text === 'slice' && n.arguments.length >= 1 && n.arguments.length <= 2) {
-          const a = expr(c.expression, vs, undefined, f);
-          if (!isArray(a.type)) return fail(c.expression, 'slice requires a primitive array');
-          const start = coerce(expr(n.arguments[0], vs, 'nat', f), 'nat', n.arguments[0]).code;
-          const stop = n.arguments[1] ? coerce(expr(n.arguments[1], vs, 'nat', f), 'nat', n.arguments[1]).code : `${a.code}.size`;
-          return pure(`(${a.code}.extract ${start} ${stop})`, a.type);
-        }
-        return fail(n, 'verification supports slice, push, and Math.floor');
-      }
-      if (!ts.isIdentifier(c) || !fns.has(c.text)) return fail(c, 'verification calls must name module functions');
-      const g = fns.get(c.text)!;
-      if (g.effect) return fail(n, 'calls to functions with argument effects require effect composition');
-      if (g === f) f.recursive = true; else f.calls.add(g.name);
-      if (n.arguments.length !== g.params.length) return fail(n, 'verification requires full application');
-      return pure(`(${q(g.name)} ${n.arguments.map((a, i) => coerce(expr(a, vs, g.params[i][1], f), g.params[i][1], a).code).join(' ')})`, g.result);
-    }
-    return fail(n, `verification does not support ${ts.SyntaxKind[n.kind]}`);
-  }
-  function binary(n: ts.BinaryExpression, a: E, b: E): E {
-    const op = n.operatorToken.getText().replace(/=$/, m => ['+=', '-='].includes(n.operatorToken.getText()) ? '' : m);
-      if (op === '+' && a.type === 'string' && b.type === 'string') return pure(`(${a.code} ++ ${b.code})`, 'string');
-      if (op === '+' || op === '-') {
-        if (a.type !== b.type || !['nat', 'number'].includes(a.type)) return fail(n, 'arithmetic requires numeric operands');
-        return a.type === 'nat' ? pure(`(${a.code} ${op} ${b.code})`, 'nat') : pure(`(JS.Number.${op === '+' ? 'add' : 'sub'} ${a.code} ${b.code})`, 'number');
-      }
-      if (!['<', '<=', '>', '>=', '===', '!=='].includes(op)) return fail(n, `verification does not support operator ${op}`);
-      let p: string;
-      if (a.type === 'nat' && b.type === 'nat') {
-        p = `${a.code} ${{ '<': '<', '<=': '≤', '>': '>', '>=': '≥', '===': '=', '!==': '≠' }[op]} ${b.code}`;
-      } else if (a.type === 'number' && b.type === 'number') {
-        p = op === '<=' ? `JS.Number.lessThan ${b.code} ${a.code} = some false`
-          : op === '>=' ? `JS.Number.lessThan ${a.code} ${b.code} = some false`
-          : op === '<' ? `JS.Number.lessThan ${a.code} ${b.code} = some true`
-          : op === '>' ? `JS.Number.lessThan ${b.code} ${a.code} = some true`
-          : `JS.Number.equal ${a.code} ${b.code} = ${op === '===' ? 'true' : 'false'}`;
-      } else if (a.type === b.type && ['boolean', 'string'].includes(a.type) && ['===', '!=='].includes(op)) p = `${a.code} ${op === '===' ? '=' : '≠'} ${b.code}`;
-      else return fail(n, 'verification comparison has incompatible operands');
-      return pure(`(decide (${p}))`, 'boolean', p);
-  }
-  const assignment = (n: ts.Expression): n is ts.BinaryExpression => ts.isBinaryExpression(n) && ['=', '+=', '-='].includes(n.operatorToken.getText());
-  function assigned(n: ts.BinaryExpression, vs: Vars, f: Fn): [string, E] {
-    if (!ts.isIdentifier(n.left)) return fail(n.left, 'verification assignment requires a local identifier');
-    const name = n.left.text, old = vs.get(name);
-    if (!old?.mutable || isArray(old.type)) return fail(n, 'verification assignment requires a mutable scalar');
-    if (!isPure(n.right)) return fail(n.right, 'assignment right operand must be pure');
-    const rhs = coerce(expr(n.right, vs, old.type, f), old.type, n.right);
-    return [name, n.operatorToken.kind === ts.SyntaxKind.EqualsToken ? rhs : binary(n, old, rhs)];
-  }
-  function stateExpr(n: ts.Expression, vs: Vars, want: Ty | undefined, f: Fn): [E, Vars] {
-    if (ts.isParenthesizedExpression(n)) return stateExpr(n.expression, vs, want, f);
-    if (assignment(n)) {
-      const [name, e] = assigned(n, vs, f), next = new Map(vs);
-      next.set(name, { ...vs.get(name)!, ...e });
-      return [e, next];
-    }
-    if (ts.isBinaryExpression(n) && !isPure(n)) {
-      if (['&&', '||'].includes(n.operatorToken.getText())) return fail(n, 'effectful short-circuit operands require branch state joining');
-      const [a, vs1] = stateExpr(n.left, vs, want, f);
-      const [b, vs2] = stateExpr(n.right, vs1, a.type, f);
-      return [binary(n, a, b), vs2];
-    }
-    return [expr(n, vs, want, f), vs];
-  }
-  function cond(e: E): string {
-    if (e.type !== 'boolean') throw new Error('nonboolean condition');
-    return e.prop || `${e.code} = true`;
-  }
-  function decl(n: ts.VariableStatement, vs: Vars, f: Fn): [string, Vars] {
-    if (!(n.declarationList.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let))) fail(n, 'verification does not support var');
-    const mutable = !!(n.declarationList.flags & ts.NodeFlags.Let);
-    if (n.declarationList.declarations.length !== 1) fail(n, 'verification requires one declaration per statement');
-    const d = n.declarationList.declarations[0];
-    if (!d.initializer) return fail(d, 'verification requires initialized declarations');
-    const [e, vs1] = stateExpr(d.initializer, vs, d.type ? typeOf(d.type) : undefined, f);
-    const next = new Map(vs1);
-    if (isHeap(e.type) && ts.isIdentifier(d.initializer)) {
-      for (const [name, v] of next) if (isHeap(v.type) && v.code === e.code) next.set(name, { ...v, local: false });
-    }
-    let code = '';
-    const bind = (name: string, e: E, local: boolean) => {
-      if (vs.has(name) || fns.has(name) || name === 'arguments' || name === 'Math') fail(d, 'verification requires distinct local names');
-      code += `let ${q(name)} := ${e.code}\n`;
-      next.set(name, makeV(pure(q(name), e.type), mutable, local));
+  /** The module functions a declaration calls. */
+  function callees(d: ts.FunctionDeclaration): Set<string> {
+    const r = new Set<string>();
+    const walk = (n: ts.Node) => {
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && decls.some(e => e.name!.text === (n.expression as ts.Identifier).text)) r.add(n.expression.text);
+      ts.forEachChild(n, walk);
     };
-    if (ts.isIdentifier(d.name)) bind(d.name.text, e, ts.isArrayLiteralExpression(d.initializer) || ts.isObjectLiteralExpression(d.initializer));
-    else if (ts.isArrayBindingPattern(d.name)) {
-      const [h, t] = d.name.elements;
-      if (d.name.elements.length !== 2 || !ts.isBindingElement(h) || !ts.isBindingElement(t) || !ts.isIdentifier(h.name) || !ts.isIdentifier(t.name) || h.dotDotDotToken || !t.dotDotDotToken || h.initializer || t.initializer || e.type !== 'array') return fail(d, 'verification supports numeric [head, ...tail]');
-      bind(h.name.text, pure(`(${e.code}[0]'(by ts_omega ${str(position(d))}))`, 'number'), false);
-      bind(t.name.text, pure(`(${e.code}.extract 1 ${e.code}.size)`, 'array'), true);
-    } else fail(d, 'unsupported verification binding');
-    return [code, next];
+    walk(d.body!);
+    return r;
   }
-  function change(s: ts.ExpressionStatement, vs: Vars, f: Fn): [string, E] {
-    const e = s.expression;
-    if (assignment(e) && ts.isPropertyAccessExpression(e.left) && ts.isIdentifier(e.left.expression)) {
-      const name = e.left.expression.text, v = vs.get(name);
-      if (!v?.local || !isRecord(v.type) || e.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return fail(e, 'record writes require a fresh unshared record and simple assignment');
-      const field = shapes.get(v.type.slice(7))!.find(([key]) => key === (e.left as ts.PropertyAccessExpression).name.text);
-      if (!field || !isPure(e.right)) return fail(e, 'record writes require an existing field and a pure value');
-      const rhs = coerce(expr(e.right, vs, field[1], f), field[1], e.right);
-      return [name, pure(`({ ${v.code} with ${q(field[0])} := ${rhs.code} })`, v.type)];
-    }
-    if (assignment(e)) return assigned(e, vs, f);
-    if ((ts.isPostfixUnaryExpression(e) || ts.isPrefixUnaryExpression(e)) && (e.operator === ts.SyntaxKind.PlusPlusToken || e.operator === ts.SyntaxKind.MinusMinusToken) && ts.isIdentifier(e.operand)) {
-      const v = vs.get(e.operand.text);
-      if (!v?.mutable || v.type !== 'nat') return fail(e, 'verification updates require mutable natural counters');
-      return [e.operand.text, pure(`(${v.code} ${e.operator === ts.SyntaxKind.PlusPlusToken ? '+' : '-'} 1)`, 'nat')];
-    }
-    if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'push' && ts.isIdentifier(e.expression.expression)) {
-      const name = e.expression.expression.text, v = vs.get(name);
-      if ((!v?.local && f.effect !== name) || !v || !isArray(v.type) || isRecordArray(v.type) || e.arguments.length !== 1) return fail(e, 'verification push requires a fresh unshared array and one argument');
-      return [name, pure(`(${v.code}.push ${coerce(expr(e.arguments[0], vs, element(v.type), f), element(v.type), e.arguments[0]).code})`, v.type)];
-    }
-    return fail(s, 'verification assignment rule is not available for this statement');
-  }
-  type ModelControl = { brk: (vs: Vars) => string; cont: (vs: Vars) => string } | undefined;
-  /** The shallow model of statements; with `site`, the proposition `site` gives at the function's loop instead of the loop and what follows it. */
-  function model(ss: ts.Statement[], vs: Vars, f: Fn, done: (v: Vars) => string, control: ModelControl, site: ((vs: Vars) => string) | undefined): string {
-    const [s, ...rest] = ss;
-    if (!s) return done(vs);
-    const next = (v: Vars) => model(rest, v, f, done, control, site);
-    if (ts.isReturnStatement(s) && s.expression) return coerce(stateExpr(s.expression, vs, f.result, f)[0], f.result, s.expression).code;
-    if (ts.isVariableStatement(s)) {
-      const [c, v] = decl(s, vs, f);
-      return c + next(v);
-    }
-    if (ts.isExpressionStatement(s)) {
-      const [name, e] = change(s, vs, f);
-      return `let ${q(name)} := ${e.code}\n${next(vs)}`;
-    }
-    if (ts.isIfStatement(s)) {
-      const c = cond(expr(s.expression, vs, 'boolean', f));
-      return `if h : ${c} then\n${indent(model(statements(s.thenStatement), vs, f, next, control, site))}\nelse\n${indent(s.elseStatement ? model(statements(s.elseStatement), vs, f, next, control, site) : next(vs))}`;
-    }
-    if (ts.isForOfStatement(s)) {
-      if (!ts.isIdentifier(s.initializer) || !ts.isIdentifier(s.expression)) return fail(s, 'verified for-of requires an enclosing target binding and a named dense array');
-      const target = s.initializer.text, array = s.expression.text;
-      const arrayType = vs.get(array)?.type;
-      if (!arrayType || !isArray(arrayType) || isRecordArray(arrayType) || vs.get(target)?.type !== element(arrayType) || !vs.get(target)?.mutable) return fail(s, 'for-of target must be a mutable primitive matching the dense array elements');
-      const changed = new Set([target]);
-      const scan = (n: ts.Node) => {
-        if (ts.isExpressionStatement(n)) changed.add(change(n, vs, f)[0]);
-        ts.forEachChild(n, scan);
-      };
-      scan(s.statement);
-      if ([...changed].some(n => isArray(vs.get(n)!.type))) return fail(s, 'for-of body must keep its arrays');
-      const names = [...vs.keys()], writes = names.filter(n => changed.has(n));
-      const reads = names.filter(n => !changed.has(n) && (n === array || new RegExp(`\\b${n}\\b`).test(s.getText())));
-      const loop: Each = { node: s, name: f.name + 'Each', target, array, params: [...reads, ...writes], changed: writes, vars: new Map(vs) };
-      f.each.push(loop);
-      return `let ${tuple(writes.map(q))} := (${q(loop.name)} 0 ${loop.params.map(n => vs.get(n)!.code).join(' ')})\n${next(vs)}`;
-    }
-    if ((ts.isBreakStatement(s) || ts.isContinueStatement(s)) && control && !s.label) return (ts.isBreakStatement(s) ? control.brk : control.cont)(vs);
-    if ((ts.isWhileStatement(s) || ts.isForStatement(s)) && site) return site(vs);
-    if (ts.isWhileStatement(s) || ts.isForStatement(s)) {
-      if (ts.isForStatement(s) && (s.initializer || !s.condition || !s.incrementor)) return fail(s, 'verified for loops require an enclosing counter, a test, and an update');
-      const changed = new Set<string>();
-      const scan = (n: ts.Node) => {
-        if (ts.isExpressionStatement(n)) changed.add(change(n, vs, f)[0]);
-        ts.forEachChild(n, scan);
-      };
-      scan(s.statement);
-      if (ts.isForStatement(s)) changed.add(change(ts.factory.createExpressionStatement(s.incrementor!), vs, f)[0]);
-      const names = [...vs.keys()], writes = names.filter(n => changed.has(n));
-      const tags = loopContract(s);
-      const text = [s.getText(), ...(tags ? [...tags.invariant, ...(tags.decreases ? [tags.decreases] : [])].map(t => t.text) : [])].join(' ');
-      const reads = names.filter(n => !changed.has(n) && new RegExp(`\\b${n}\\b`).test(text));
-      const counters: [string, string][] = [];
-      const bounds = (n: ts.Expression) => {
-        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) { bounds(n.left); bounds(n.right); return; }
-        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.LessThanToken && ts.isIdentifier(n.left) && changed.has(n.left.text) && ts.isPropertyAccessExpression(n.right) && n.right.name.text === 'length' && ts.isIdentifier(n.right.expression)) counters.push([n.left.text, n.right.expression.text]);
-      };
-      bounds(ts.isWhileStatement(s) ? s.expression : s.condition!);
-      if (!counters.length) return fail(s, 'cannot derive a decreasing length-bounded counter measure');
-      const loop: Loop = { node: s, name: f.name + 'Loop', params: [...reads, ...writes], changed: writes, counters, vars: new Map(vs) };
-      f.loops.push(loop);
-      const call = `(${q(loop.name)} ${loop.params.map(q).join(' ')})`;
-      return `let ${tuple(writes.map(q))} := ${call}\n${next(vs)}`;
-    }
-    return fail(s, 'verification statement is outside the subset');
-  }
-  const models: string[] = [];
-  const order: Fn[] = [], active = new Set<string>();
-  const modelBodies = new Map<string, string>();
-  for (const f of fns.values()) {
-    const ss = [...f.node.body!.statements];
-    const first = ss[0];
-    if (ts.isExpressionStatement(first) && ts.isCallExpression(first.expression) && ts.isPropertyAccessExpression(first.expression.expression) && first.expression.expression.name.text === 'push' && ts.isIdentifier(first.expression.expression.expression)) {
-      const name = first.expression.expression.expression.text;
-      if (f.params.some(([n, t]) => n === name && t === 'array')) {
-        if (ss.length !== 2 || !ts.isReturnStatement(ss[1]) || !ss[1].expression || ss[1].expression.getText() !== name) fail(f.node, 'argument-array effects require a push followed by return of that array');
-        f.effect = name;
+
+  /** The strongly connected components of the call graph, each after the ones it calls. */
+  function tarjan(): string[][] {
+    let index = 0;
+    const idx = new Map<string, number>(), low = new Map<string, number>(), stack: string[] = [], on = new Set<string>(), res: string[][] = [];
+    const visit = (v: string) => {
+      idx.set(v, index); low.set(v, index); index++; stack.push(v); on.add(v);
+      for (const w of calls.get(v)!) {
+        if (!idx.has(w)) { visit(w); low.set(v, Math.min(low.get(v)!, low.get(w)!)); }
+        else if (on.has(w)) low.set(v, Math.min(low.get(v)!, idx.get(w)!));
       }
+      if (low.get(v) === idx.get(v)) {
+        const c: string[] = [];
+        for (let w = stack.pop()!; ; w = stack.pop()!) { on.delete(w); c.push(w); if (w === v) break; }
+        res.push(decls.map(d => d.name!.text).filter(n => c.includes(n)));
+      }
+    };
+    for (const d of decls) if (!idx.has(d.name!.text)) visit(d.name!.text);
+    return res;
+  }
+
+  /** The type of a TypeScript type annotation. */
+  function typeOf(t: ts.TypeNode | undefined, node: ts.Node): Ty | undefined {
+    if (!t) return undefined;
+    if (t.kind === ts.SyntaxKind.NumberKeyword) return { k: 'num' };
+    if (t.kind === ts.SyntaxKind.BooleanKeyword) return { k: 'bool' };
+    if (t.kind === ts.SyntaxKind.StringKeyword) return { k: 'str' };
+    if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && records.has(t.typeName.text)) return { k: 'rec', name: t.typeName.text };
+    const el = ts.isArrayTypeNode(t) ? t.elementType : ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && t.typeName.text === 'Array' && t.typeArguments?.length === 1 ? t.typeArguments[0] : undefined;
+    if (el) {
+      const e = typeOf(el, node);
+      if (e && (e.k === 'num' || e.k === 'bool' || e.k === 'str')) return { k: 'arr', el: e.k };
+      if (e && e.k === 'rec') return { k: 'recs', name: e.name };
+    }
+    return fail(node, 'verification supports numbers, Booleans, strings, records and arrays of these');
+  }
+  /** The type of a TypeScript type the checker infers. */
+  function checkedType(ty: ts.Type, node: ts.Node): Ty {
+    if (ty.flags & ts.TypeFlags.NumberLike) return { k: 'num' };
+    if (ty.flags & ts.TypeFlags.BooleanLike) return { k: 'bool' };
+    if (ty.flags & ts.TypeFlags.StringLike) return { k: 'str' };
+    const sym = ty.aliasSymbol ?? ty.getSymbol();
+    if (sym && records.has(sym.name)) return { k: 'rec', name: sym.name };
+    if (tr.checker.isArrayType(ty)) {
+      const [el] = tr.checker.getTypeArguments(ty as ts.TypeReference);
+      const e = el && checkedType(el, node);
+      if (e && (e.k === 'num' || e.k === 'bool' || e.k === 'str')) return { k: 'arr', el: e.k };
+      if (e && e.k === 'rec') return { k: 'recs', name: e.name };
+    }
+    return fail(node, `verification supports numbers, Booleans, strings, records and arrays of these, not ${tr.checker.typeToString(ty)}`);
+  }
+  function leanType(t: Ty): string {
+    switch (t.k) {
+      case 'int': return 'Int';
+      case 'num': return 'JS.Number';
+      case 'bool': return 'Bool';
+      case 'str': return 'JS.JSString';
+      case 'arr': return `Array ${primLean[t.el]}`;
+      case 'rec': return q(t.name);
+      case 'recs': return `Array ${q(t.name)}`;
     }
   }
-  for (const f of fns.values()) {
-    const vs = new Map(f.params.map(([n, t]) => [n, makeV(pure(q(n), t), true, false)]));
-    modelBodies.set(f.name, model([...f.node.body!.statements], vs, f, () => fail(f.node, 'function can finish without returning'), undefined, undefined));
-    if (f.recursive && !f.params.some(p => isArray(p[1]))) fail(f.node, 'recursive termination requires array arguments');
-    if (f.loops.length + f.each.length > 1) fail(f.node, 'verification supports one loop per function');
-    // Array sizes are affine candidates; each candidate is separately proved by Lean.
-    const initial = f.node.body!.statements[0];
-    if (ts.isIfStatement(initial) && ts.isReturnStatement(initial.thenStatement) && initial.thenStatement.expression && ts.isArrayLiteralExpression(initial.thenStatement.expression)) f.size = initial.thenStatement.expression.elements.filter(e => !ts.isSpreadElement(e)).length;
+  /** The shallow value of a variable `x` of the state `s`. */
+  function sval(t: Ty, x: string): string {
+    switch (t.k) {
+      case 'int': return `.int ${x}`;
+      case 'num': return `.num ${x}`;
+      case 'bool': return `.bool ${x}`;
+      case 'str': return `.str ${x}`;
+      case 'arr': return `.arr (${x}.toList.map Enc.enc)`;
+      case 'rec': return `.record (JS.Shallow.Record.fields ${x})`;
+      case 'recs': return `.records (${x}.toList.map JS.Shallow.Record.fields)`;
+    }
   }
-  const groups: Fn[][] = [];
-  const indexes = new Map<string, number>(), low = new Map<string, number>(), stack: Fn[] = [];
-  const visit = (f: Fn) => {
-    indexes.set(f.name, indexes.size); low.set(f.name, indexes.get(f.name)!);
-    stack.push(f); active.add(f.name);
-    for (const name of f.calls) {
-      const g = fns.get(name)!;
-      if (!indexes.has(name)) { visit(g); low.set(f.name, Math.min(low.get(f.name)!, low.get(name)!)); }
-      else if (active.has(name)) low.set(f.name, Math.min(low.get(f.name)!, indexes.get(name)!));
+  function zero(t: Ty): string {
+    switch (t.k) {
+      case 'int': return '0';
+      case 'num': return 'JS.Number.posZero';
+      case 'bool': return 'false';
+      case 'str': return '(JS.JSString.ofString "")';
+      case 'arr': case 'recs': return '#[]';
+      case 'rec': return 'default';
     }
-    if (low.get(f.name) !== indexes.get(f.name)) return;
-    const group: Fn[] = [];
-    let g: Fn;
-    do { g = stack.pop()!; active.delete(g.name); group.push(g); } while (g !== f);
-    for (const g of group) {
-      g.group = groups.length;
-      if (group.length > 1 && !g.params.some(p => isArray(p[1]))) fail(g.node, 'mutual termination requires an array measure on every function');
-      order.push(g);
-    }
-    groups.push(group);
+  }
+
+  /** The commands of a strongly connected component of functions. */
+  function component(fs: ts.FunctionDeclaration[]): string[] {
+    const names = fs.map(f => f.name!.text);
+    const recursive = fs.length > 1 || calls.get(names[0])!.has(names[0]);
+    for (const f of fs) infos.set(f.name!.text, signature(f, names));
+    if (recursive) fs.forEach(f => fn(f, names, recursive, true));
+    const parts = fs.map(f => fn(f, names, recursive));
+    return [...parts.map(p => p.decls), ...linkCommands(parts, recursive)];
+  }
+
+  type Part = {
+    f: ts.FunctionDeclaration; name: string; info: FnInfo; decls: string;
+    measure: string; pBinders: string; pNames: string; recArgs: string; proof: string; specArgs: string;
   };
-  for (const f of fns.values()) if (!indexes.has(f.name)) visit(f);
-  const mutual = (f: Fn) => groups[f.group].length > 1;
-  for (const f of fns.values()) {
-    const d = contractOf(f).decreases;
-    if (!d) continue;
-    if (!f.recursive || mutual(f)) fail(d.expr, '@decreases annotates a function that calls itself and no other function of its cycle');
-    const scalars = new Set(f.params.filter(p => !isArray(p[1])).map(p => p[0]));
-    const check = (n: ts.Node) => {
-      if (ts.isIdentifier(n) && scalars.has(n.text)) fail(n, 'a function measure can mention only array parameters');
-      ts.forEachChild(n, check);
-    };
-    check(d.expr);
-  }
-  /** The termination measure of a recursive function at the arguments `vs`: its `@decreases`, or the sum of its array arguments' sizes. */
-  function measure(f: Fn, vs: Vars): string {
-    const d = contractOf(f).decreases;
-    if (d) return translate('measure', d.expr, vs, undefined, f).code;
-    return f.params.filter(p => isArray(p[1])).map(([n]) => `${vs.get(n)!.code}.size`).join(' + ') || '0';
-  }
-  const paramVars = (f: Fn): Vars => new Map(f.params.map(([n, t]) => [n, makeV(pure(q(n), t), false, false)]));
-  function loopMeasure(l: Loop, vs: Vars, f: Fn): string {
-    const d = loopContract(l.node)?.decreases;
-    if (d) return translate('measure', d.expr, vs, undefined, f).code;
-    return l.counters.map(([i, a]) => `(${vs.get(a)!.code}.size - ${vs.get(i)!.code})`).join(' + ');
-  }
-  for (const f of order) {
-    if (mutual(f) && groups[f.group][0] === f) models.push("mutual");
-    for (const l of f.each) {
-      const iterate = (vs: Vars) => `(${q(l.name)} (index + 1) ${l.params.map(n => vs.get(n)!.code).join(' ')})`;
-      const body = model(statements(l.node.statement), l.vars, f, iterate, { brk: vs => tuple(l.changed.map(n => vs.get(n)!.code)), cont: iterate }, undefined);
-      models.push(at(l.node, `def ${q(l.name)} (index : Nat) ${l.params.map(n => `(${q(n)} : ${typ(l.vars.get(n)!.type)})`).join(' ')} : ${l.changed.map(n => typ(l.vars.get(n)!.type)).join(' × ')} :=\n  if h : index < ${q(l.array)}.size then\n    let ${q(l.target)} := ${q(l.array)}[index]\n${indent(body, 4)}\n  else ${tuple(l.changed.map(q))}\ntermination_by ${q(l.array)}.size - index\ndecreasing_by all_goals omega`));
-    }
-    for (const l of f.loops) {
-      const call = `(${q(l.name)} ${l.params.map(q).join(' ')})`;
-      const iterate = (vs: Vars) => {
-        if (ts.isWhileStatement(l.node)) return `(${q(l.name)} ${l.params.map(n => vs.get(n)!.code).join(' ')})`;
-        const [name, e] = change(ts.factory.createExpressionStatement(l.node.incrementor!), vs, f);
-        const next = new Map(vs); next.set(name, { ...next.get(name)!, ...e });
-        return `(${q(l.name)} ${l.params.map(n => next.get(n)!.code).join(' ')})`;
-      };
-      const body = model(statements(l.node.statement), l.vars, f, iterate, { brk: vs => tuple(l.changed.map(n => vs.get(n)!.code)), cont: iterate }, undefined);
-      models.push(at(l.node, `def ${q(l.name)} ${l.params.map(n => `(${q(n)} : ${typ(l.vars.get(n)!.type)})`).join(' ')} : ${l.changed.map(n => typ(l.vars.get(n)!.type)).join(' × ')} :=\n  if h : ${cond(expr(ts.isWhileStatement(l.node) ? l.node.expression : l.node.condition!, l.vars, 'boolean', f))} then\n${indent(body, 4)}\n  else ${tuple(l.changed.map(q))}\ntermination_by ${loopMeasure(l, l.vars, f)}\ndecreasing_by all_goals omega\n`));
-    }
-    models.push((mutual(f) ? (code: string) => code : (code: string) => at(f.node, code))(`def ${q(f.name)} ${f.params.map(([n, t]) => `(${q(n)} : ${typ(t)})`).join(' ')} : ${typ(f.result)} :=\n${indent(modelBodies.get(f.name)!)}\n${f.recursive || mutual(f) ? `termination_by ${measure(f, paramVars(f))}\ndecreasing_by all_goals simp [Array.size_extract]; ts_omega ${str(position(f.node))}\n` : ''}`));
-    if (mutual(f) && groups[f.group].at(-1) === f) models.push('end');
-  }
-  type PC = { vars: Vars; arrays: V[]; frame: string; state: string; env: string; hyps: string[]; f: Fn; iterator?: string; control?: { brk: (c: PC) => string; cont: (c: PC) => string } };
-  const leanSimp = (xs: string[]) => `[${xs.filter(Boolean).join(', ')}]`;
-  const arith = (c: PC) => `(try simp only ${leanSimp([...order.slice(0, order.indexOf(c.f) + 1).filter(f => isArray(f.result) && (f.recursive || f.loops.length)).map(f => q(f.name + '_size')), 'Array.size_extract', 'Array.size_append', 'Array.size_push', 'Array.size_empty', 'Array.size_singleton', 'List.length_map', 'List.length_nil', 'List.length_cons', 'List.length_append', 'Array.length_toList', 'Nat.min_self', 'Nat.min_zero', 'Nat.zero_min', 'Nat.add_zero', 'Nat.sub_zero'])}) <;> ts_omega ${str(position(c.f.node))}`;
-  function move(c: PC, state: string, frame: string, kept: string): PC {
-    const transport = (v: V) => isHeap(v.type) ? { ...v, dense: `(${v.dense}.kept ${par(kept)})` } : v;
-    return { ...c, state, frame, iterator: c.iterator ? `(${c.iterator}.extend ${frame}.world ${par(kept)})` : undefined, vars: new Map([...c.vars].map(([n, v]) => [n, transport(v)])), arrays: c.arrays.map(transport) };
-  }
-  const heapProof = (c: PC, v: V) => dense(c, v) + (isRecordArray(v.type) ? ".dense" : "");
-  const dense = (c: PC, v: V) => c.arrays.find(a => a.loc === v.loc)?.dense ?? v.dense;
-  function pureProof(n: ts.Expression, c: PC): string {
-    const facts: string[] = ['evalPure', 'evalPureArgs', 'binaryP', 'isStrictlyEqual', 'number_zero', 'number_one', 'number_two', 'toBoolean', 'generated_beq'];
-    const seen = new Set<string>();
-    const lookups: string[] = [];
-    const numFacts: string[] = [];
-    const natFact = (lemma: string) => {
-      const h = fresh('hnum');
-      numFacts.push(`have ${h} := ${lemma}\ntry simp only [Array.size_extract, Nat.min_self, Nat.zero_min, Nat.min_zero, Nat.add_zero, Nat.sub_zero] at ${h}`); facts.push(h);
-    };
-    const scan = (n: ts.Node) => {
-      if (ts.isIdentifier(n) && c.vars.has(n.text) && !seen.has(n.text)) {
-        seen.add(n.text);
-        const h = fresh('hlookup'), v = c.vars.get(n.text)!;
-        lookups.push(`have ${h} : lookupVar ${c.state} ${c.env} ${str(n.text)} = some (${value(v, v.loc)}) := ${c.frame}.var rfl`);
-        facts.push(h);
-      }
-      if (ts.isNumericLiteral(n) && !['0', '1', '2'].includes(n.text)) {
-        const h = fresh('hliteral');
-        const bits = new DataView(new ArrayBuffer(8)); bits.setFloat64(0, Number(n.text));
-        numFacts.push(`have ${h} : (⟨${bits.getBigUint64(0)}⟩ : Number) = .ofNat ${n.text} := by decide +kernel`);
-        facts.push(h);
-      }
-      if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression)) {
-        const v = c.vars.get(n.expression.text);
-        if (v && isRecord(v.type)) facts.push(`${dense(c, v)}.getMemberP (key := ${str(n.name.text)}) (v := ${value(expr(n, c.vars, undefined, c.f), '')}) (by rfl)`);
-      }
-      if (ts.isPropertyAccessExpression(n) && n.name.text === 'length' && ts.isIdentifier(n.expression) && !isRecord(c.vars.get(n.expression.text)!.type)) {
-        const v = c.vars.get(n.expression.text)!;
-        facts.push(v.type === 'string' ? `getMemberP_string_length ${c.state} ${v.code}` : `${dense(c, v)}.getMemberP_length`);
-      }
-      if (ts.isElementAccessExpression(n) && ts.isIdentifier(n.expression)) {
-        const v = c.vars.get(n.expression.text)!;
-        facts.push(v.type === 'string' ? `getMemberP_string_index ${c.state} ${v.code} (i := ${expr(n.argumentExpression, c.vars, 'nat', c.f).code}) (by ${arith(c)}) (by ${arith(c)})` : `${dense(c, v)}.getMemberP_index (i := ${expr(n.argumentExpression, c.vars, 'nat', c.f).code}) (${dense(c, v)}.size_le ${c.frame}.world) (by ${arith(c)})`);
-      }
-      if (ts.isBinaryExpression(n) && !['&&', '||'].includes(n.operatorToken.getText())) {
-        let a = expr(n.left, c.vars, undefined, c.f), b = expr(n.right, c.vars, a.type, c.f);
-        if (a.type === 'nat' && b.type === 'nat') {
-          const op = n.operatorToken.getText();
-          if (['<', '<=', '>', '>='].includes(op)) {
-            if (op === '<=' || op === '>') [a, b] = [b, a];
-            natFact(`Number.lessThan_ofNat (a := ${a.code}) (b := ${b.code}) (by ${arith(c)}) (by ${arith(c)})`);
-          }
-          if (op === '===' || op === '!==') natFact(`Number.equal_ofNat (a := ${a.code}) (b := ${b.code}) (by ${arith(c)}) (by ${arith(c)})`);
-          if (op === '+') natFact(`Number.add_ofNat (a := ${a.code}) (b := ${b.code}) (by ${arith(c)})`);
-          if (op === '-') natFact(`Number.sub_ofNat (a := ${a.code}) (b := ${b.code}) (by ${arith(c)}) (by ${arith(c)})`);
-        }
-      }
-      ts.forEachChild(n, scan);
-    };
-    scan(n);
-    let split = '';
-    if (ts.isBinaryExpression(n) && ['&&', '||'].includes(n.operatorToken.getText())) {
-      const h = fresh('hshort'); split = `by_cases ${h} : ${cond(expr(n.left, c.vars, 'boolean', c.f))} <;> `; facts.push(h);
-    }
-    return `by\n  as_aux_lemma =>\n${indent(`${lookups.join('\n')}\n${c.arrays.filter(a => isArray(a.type)).map(a => `have := ${a.dense}.size_le ${c.frame}.world`).join('\n')}\n${numFacts.join('\n')}\n${split}simp ${leanSimp(facts)}\n${` <;> first | rfl | (ts_omega ${str(position(n))})`}`, 4)}`;
-  }
-  function deep(n: ts.Expression): string {
-    if (ts.isParenthesizedExpression(n)) return deep(n.expression);
-    if (ts.isIdentifier(n)) return `(.ident ${str(n.text)})`;
-    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return `(.str (${jsString(n.text)}))`;
-    if (n.kind === ts.SyntaxKind.TrueKeyword || n.kind === ts.SyntaxKind.FalseKeyword) return `(.bool ${n.kind === ts.SyntaxKind.TrueKeyword ? 'true' : 'false'})`;
-    if (ts.isNumericLiteral(n)) {
-      const b = new DataView(new ArrayBuffer(8)); b.setFloat64(0, Number(n.text));
-      return `(.num ⟨${b.getBigUint64(0)}⟩)`;
-    }
-    if (ts.isPropertyAccessExpression(n)) return `(.member ${deep(n.expression)} ${str(n.name.text)})`;
-    if (ts.isElementAccessExpression(n)) return `(.index ${deep(n.expression)} ${deep(n.argumentExpression)})`;
-    if (ts.isBinaryExpression(n)) {
-      const op = ({ '+': 'add', '-': 'sub', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '===': 'strictEq', '!==': 'strictNe' } as Record<string, string>)[n.operatorToken.getText()];
-      if (op) return `(.binary .${op} ${deep(n.left)} ${deep(n.right)})`;
-    }
-    return fail(n, 'cannot encode a pure expression');
-  }
-  function isPure(n: ts.Expression): boolean {
-    if (ts.isObjectLiteralExpression(n) || ts.isTemplateExpression(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isCallExpression(n) || ts.isArrayLiteralExpression(n) || ts.isConditionalExpression(n) || assignment(n) || ts.isPostfixUnaryExpression(n) || ts.isPrefixUnaryExpression(n)) return false;
-    let yes = true;
-    ts.forEachChild(n, child => { if (ts.isExpression(child) && !isPure(child)) yes = false; });
-    return yes;
-  }
-  function evaluate(n: ts.Expression, want: Ty | undefined, c: PC, k: (v: V, c: PC) => string): string {
-    if (ts.isParenthesizedExpression(n)) return evaluate(n.expression, want, c, k);
-    const e = stateExpr(n, c.vars, want, c.f)[0];
-    if (ts.isPropertyAccessExpression(n) && isRecord(expr(n.expression, c.vars, undefined, c.f).type) && !ts.isIdentifier(n.expression)) {
-      return `refine evalExpr_member ?_\n${evaluate(n.expression, undefined, c, (v, c1) => `refine ⟨${value(e, '')}, ${dense(c1, v)}.getMemberP (by rfl), ?_⟩\n${k(makeV(e, false, false), c1)}`)}`;
-    }
-    if (ts.isElementAccessExpression(n) && isRecord(e.type) && ts.isIdentifier(n.expression)) {
-      const a = c.vars.get(n.expression.text)!, i = expr(n.argumentExpression, c.vars, 'nat', c.f).code;
-      const hd = dense(c, a);
-      const v: V = { ...makeV(e, false, false), loc: `(${hd}.refs[${i}]!)`, dense: `(${hd}.at (by ${arith(c)}))` };
-      return `refine Total.evalPure (v := .object ${v.loc}) (${pureProof(n, c)}) ?_\n${k(v, { ...c, arrays: [...c.arrays, v] })}`;
-    }
-    if (ts.isObjectLiteralExpression(n)) {
-      const loc = `${c.state}.objs.size`, state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk'), ho = fresh('ho');
-      const props = n.properties as ts.NodeArray<ts.PropertyAssignment>;
-      const fields = shapes.get(e.type.slice(7))!;
-      const object = (values: string[]) => `recordObject ${c.state}.intrinsics.objectPrototype [${values.join(', ')}]`;
-      const c1 = move(c, state, frame, kept);
-      const build = (i: number, cur: PC, objProof: string, values: string[], keep: string): string => {
-        if (i === props.length) {
-          const hd = fresh('hd');
-          const v: V = { ...makeV(e, false, true), loc, dense: hd, fresh: `${c.frame}.ext.objs_size` };
-          const next: PC = { ...cur, arrays: [...cur.arrays, v] };
-          return `refine recordParts_nil ?_\nhave ${hd} : ${denseType(e.type)} ${cur.state} ${loc} ${e.code} := by\n  simpa [RecordValues, ${codec(e.type)}, recordObject] using ${objProof}\n${k(v, next)}`;
-        }
-        const prop = props[i], key = prop.name.getText(), ty = fields.find(([name]) => name === key)![1];
-        return `refine recordParts_cons (by decide) (by simp) (by simp) ?_\n${evaluate(prop.initializer, ty, cur, (v, cur1) => {
-          const nextState = fresh('σ'), nextFrame = fresh('hF'), nextKeep = fresh('hk'), nextObj = fresh('ho');
-          const nextValues = [...values, `(.string (ofString ${str(key)}), .data (${value(v, '')}))`];
-          const next = move(c, nextState, nextFrame, nextKeep);
-          const valid = `by intro kp h; simp only [recordObject, List.mem_cons, List.mem_nil_iff, or_false] at h; rcases h with ${nextValues.map(() => 'rfl').join(' | ')} <;> trivial`;
-          return `refine ⟨${object(values)}, ${objProof}, rfl, rfl, rfl, (by simp [recordObject] <;> decide +kernel), ?_⟩\nlet ${nextState} : State := { ${cur1.state} with objs := ${cur1.state}.objs.set! (${loc}) (${object(nextValues)}) }\nhave ${nextFrame} : Frame _ _ ${cur1.env} ${nextState} := ${cur1.frame}.setObj ${c.frame}.ext.objs_size (ObjWF.recordObject (by rw [${keep}.intrinsics]; exact ${c.frame}.world.objectPrototype_lt) (${valid}))\nhave ${nextKeep} : Kept ${c.state} ${nextState} := ${keep}.setObj (Nat.le_refl _) _\nhave ${nextObj} : ${nextState}.obj? (${loc}) = some (${object(nextValues)}) := by\n  simp [${nextState}, lt_of_obj? ${objProof}]\nchange Total (fun k => recordParts k ${cur1.env} (${loc}) _) _ ${nextState}\n${build(i + 1, next, nextObj, nextValues, nextKeep)}`;
-        })}`;
-      };
-      return `have ${fresh('halloc')} := ${c.frame}.ext.objs_size\n${c.arrays.map(old => `have ${fresh('hne')} : ${old.loc} ≠ ${loc} := by have := lt_of_obj? ${old.dense}${isRecordArray(old.type) ? ".dense" : ""}; ts_omega ${str(position(n))}`).join('\n')}\nrefine evalExpr_record (parts := [${props.map(p => `(${jsString(p.name.getText())}, ${deep(p.initializer)})`).join(', ')}]) ?_\nlet ${state} : State := { ${c.state} with objs := ${c.state}.objs.push (${object([])}) }\nhave ${frame} : Frame _ _ ${c.env} ${state} := ${c.frame}.alloc (ObjWF.recordObject ${c.frame}.world.objectPrototype_lt (by simp [recordObject]))\nhave ${kept} : Kept ${c.state} ${state} := (Extends.pushObj _).kept\nhave ${ho} : ${state}.obj? (${loc}) = some (${object([])}) := by simp [${state}]\nchange Total (fun k => recordParts k ${c.env} (${loc}) _) _ ${state}\n${build(0, c1, ho, [], kept)}`;
-    }
-    if (ts.isTemplateExpression(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
-      const spans = ts.isTemplateExpression(n) ? n.templateSpans : [];
-      const parts = (i: number, c1: PC): string => {
-        if (i === spans.length) return `refine templateParts_nil ?_\n${k(makeV(e, false, false), c1)}`;
-        const span = spans[i];
-        return `refine templateParts_cons ?_\n${evaluate(span.expression, undefined, c1, (v, c2) => `refine ⟨${asText(v, span.expression)}, (by intro k; simp [toJSString, primitiveToString]), ?_⟩\n${parts(i + 1, c2)}`)}`;
-      };
-      return `refine evalExpr_template ?_\nsimp only [List.headD_cons, List.tail_cons, List.zip_cons_cons, List.zip_nil_left, List.zip_nil_right]\n${parts(0, c)}`;
-    }
-    if (isPure(n)) {
-      const v = ts.isIdentifier(n) ? c.vars.get(n.text)! : makeV(e, false, false);
-      return `refine Total.evalPure (v := ${value(v, v.loc)}) (${pureProof(n, c)}) ?_\n${k(v, c)}`;
-    }
-    if (assignment(n)) {
-      const [name, result] = assigned(n, c.vars, c.f), old = c.vars.get(name)!;
-      const state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk');
-      const c1 = move(c, state, frame, kept), v = makeV(result, false, false);
-      c1.vars.set(name, { ...old, ...result });
-      const compound = n.operatorToken.kind !== ts.SyntaxKind.EqualsToken;
-      const rhs = expr(n.right, c.vars, old.type, c.f);
-      const numberFact = old.type === 'nat' && compound ? `Number.${n.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken ? 'add' : 'sub'}_ofNat (a := ${old.code}) (b := ${rhs.code}) (by ${arith(c)})${n.operatorToken.kind === ts.SyntaxKind.MinusEqualsToken ? ` (by ${arith(c)})` : ''}` : '';
-      return `refine ${c.frame}.${compound ? 'compound' : 'assign'} (v := ${value(rhs, '')}) ${compound ? `(result := ${value(v, '')}) ` : ''}rfl (${pureProof(n.right, c)}) ${compound ? `(by simp [binaryP${numberFact ? ', ' + numberFact : ''}]) ` : ''}trivial ?_\nintro ${state} ${frame} ${kept}\n${k(v, c1)}`;
-    }
-    if (ts.isBinaryExpression(n)) {
-      return `refine evalExpr_binary (by decide) ?_\n${evaluate(n.left, want, c, (a, c1) => evaluate(n.right, a.type, c1, (b, c2) => {
-        const v = makeV(binary(n, a, b), false, false);
-        return `refine ⟨${value(v, '')}, by simp [binaryP, isStrictlyEqual, generated_beq], ?_⟩\n${k(v, c2)}`;
-      }))}`;
-    }
-    if (ts.isConditionalExpression(n)) {
-      const test = expr(n.condition, c.vars, 'boolean', c.f), h = fresh('h');
-      return `refine evalExpr_cond ?_\n${evaluate(n.condition, 'boolean', c, (_, c1) => `by_cases ${h} : ${cond(test)}\n· simp only [toBoolean, ${test.prop ? `decide_eq_true ${h}` : h}, ↓reduceIte]\n${indent(evaluate(n.whenTrue, want, { ...c1, hyps: [...c1.hyps, h] }, k))}\n· simp only [toBoolean, ${test.prop ? `decide_eq_false ${h}` : `Bool.eq_false_iff.mpr ${h}`}, Bool.false_eq_true, ↓reduceIte]\n${indent(evaluate(n.whenFalse, want, { ...c1, hyps: [...c1.hyps, h] }, k))}`)}`;
-    }
-    if (ts.isArrayLiteralExpression(n)) {
-      return `refine ${c.frame}.array ?_\n${elements([...n.elements], element(e.type), c, [], (parts, c1) => {
-        const a = parts.length ? par(parts.map(v => isArray(v.type) ? v.code : `#[${coerce(v, element(e.type), n).code}]`).join(' ++ ')) : `(#[] : ${typ(e.type)})`;
-        if (isRecordArray(e.type)) {
-          if (n.elements.some(ts.isSpreadElement)) return fail(n, 'record array literals require explicit elements');
-          const state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk'), hd = fresh('hd'), hdr = fresh('hdr');
-          const refs = `#[${parts.map(v => v.loc).join(', ')}]`;
-          const v: V = { ...makeV(pure(a, e.type), false, true), loc: `${c1.state}.objs.size`, dense: hdr, fresh: `${c1.frame}.ext.objs_size` };
-          const c2 = move(c1, state, frame, kept); c2.arrays.push(v);
-          return `refine evalElems_nil ⟨${refs}.toList.map Value.object, by simp, ${c1.frame}, (by\n  intro w hw\n  simp only [List.toList_toArray, List.map_cons, List.map_nil, List.mem_cons, List.mem_nil_iff, or_false] at hw\n  ${parts.length ? `rcases hw with ${parts.map(() => 'rfl').join(' | ')}` : 'all_goals cases hw'}\n${parts.map(v => `  · exact lt_of_obj? ${heapProof(c1, v)}`).join('\n')}), (by simp), ?_⟩\nintro ${state} ${frame} ${kept} ${hd}\nhave ${hdr} : ${denseType(e.type)} ${state} ${v.loc} ${a} := by\n  refine ⟨${refs}, ${hd}, rfl, ?_⟩\n  intro i hi\n${parts.length ? `  have cases : ${parts.map((_, i) => `i = ${i}`).join(' ∨ ')} := by simp at hi; omega\n  rcases cases with ${parts.map(() => 'rfl').join(' | ')}` : '  simp at hi'}\n${parts.map(v => `  · exact ${dense(c1, v)}.kept ${kept}`).join('\n')}\n${k(v, c2)}`;
-        }
-        const state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk'), hd = fresh('hd');
-        const v: V = { ...makeV(pure(a, e.type), false, true), loc: `${c1.state}.objs.size`, dense: `(${denseCtor(e.type)}.of_dense ${e.type === 'array' ? '' : `(encode := ${encode(e.type)}) `}${hd} rfl)`, fresh: `${c1.frame}.ext.objs_size` };
-        const c2 = move(c1, state, frame, kept); c2.arrays.push(v);
-        return `${c1.arrays.map(old => `have ${fresh('hne')} : ${old.loc} ≠ ${v.loc} := by have := lt_of_obj? ${old.dense}${isRecordArray(old.type) ? ".dense" : ""}; ts_omega ${str(position(n))}`).join('\n')}\nrefine evalElems_nil ⟨${a}.toList.map ${encode(e.type)}, by simp, ${c1.frame}, (by intro w hw; obtain ⟨x, _, rfl⟩ := List.mem_map.mp hw; trivial), by ${arith(c1)}, ?_⟩\nintro ${state} ${frame} ${kept} ${hd}\n${k(v, c2)}`;
-      })}`;
-    }
-    if (ts.isCallExpression(n)) {
-      const callee = n.expression;
-      if (ts.isPropertyAccessExpression(callee)) {
-        if (callee.name.text === 'floor') {
-          const a = n.arguments[0] as ts.BinaryExpression;
-          const numerator = expr(a.left, c.vars, 'nat', c.f).code;
-          const hm = fresh('hm');
-          const v = makeV(e, false, false);
-          return `obtain ⟨m, mf, mo, hm, hmf, hmo, hmk⟩ := henv.math\nhave ${hm} : lookupVar ${c.state} ${c.env} "Math" = some (.object m) :=\n  (${c.frame}.lookupVar_outer rfl).trans (by simpa [hcenv] using hm)\nrefine evalExpr_call_floor (x := Number.div (.ofNat ${numerator}) (.ofNat 2))\n  (by simp [evalPure, ${hm}]) (getPropP_kept ${c.frame}.ext.kept hmf)\n  ((${c.frame}.ext.obj mf (lt_of_obj? hmo)).trans hmo) hmk\n  (${pureProof(a, c)}) ?_\nsimp only [Number.floor_div_ofNat_two ${numerator} (by ${arith(c)})]\n${k(v, c)}`;
-        }
-        const receiver = expr(callee.expression, c.vars, undefined, c.f);
-        if (receiver.type === 'string') {
-          const name = callee.name.text;
-          const argTypes: Ty[] = n.arguments.map(() => name === 'slice' ? 'number' : 'string');
-          const av = n.arguments.map((a, i) => coerce(expr(a, c.vars, argTypes[i], c.f), argTypes[i], a));
-          const argsProof = `by simp [evalPureArgs, ${n.arguments.map((a, i) => `show evalPure ${c.state} ${c.env} ${deep(a)} = some (${value(av[i], '')}) from ${pureProof(a, c)}`).join(', ')}]`;
-          const hb = name === 'slice' ? 'findBuiltin_string_slice' : 'findBuiltin_string_search (by simp)';
-          const run = name === 'slice' ? `run_string_slice${av.length === 1 ? '_default' : ''} (s := ${c.state}) ${receiver.code} ${av[0].code} ${av[1]?.code ?? `(by ${arith(c)})`}` : `run_string_search (s := ${c.state}) ${receiver.code} ${av[0].code} (name := ${str(name)}) (by simp)`;
-          return `refine evalExpr_string_builtin (text := ${receiver.code}) (name := ${str(name)}) (v := ${value(e, '')}) (vs := [${av.map(a => value(a, '')).join(', ')}]) ${c.frame}.world (by decide) rfl (${hb}) (${pureProof(callee.expression, c)}) (${argsProof}) ?_ ?_\n· intro k; exact (${run} (call := callFunction k)).trans (by simp [JS.Builtins.String.searchResult] <;> rfl)\n${k(makeV(e, false, false), c)}`;
-        }
-        if (callee.name.text === 'slice') {
-          if (!ts.isIdentifier(callee.expression)) return fail(callee, 'slice requires a named dense array');
-          const a = c.vars.get(callee.expression.text)!;
-          const start = expr(n.arguments[0], c.vars, 'nat', c.f).code;
-          const stop = n.arguments[1] ? expr(n.arguments[1], c.vars, 'nat', c.f).code : `${a.code}.size`;
-          const args = n.arguments.map(a => expr(a, c.vars, 'nat', c.f));
-          const state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk'), hd = fresh('hd'), hdN = fresh('hdN');
-          const c1 = move(c, state, frame, kept);
-          const v: V = { ...makeV(e, false, true), loc: `${c.state}.objs.size`, dense: hdN, fresh: `${c.frame}.ext.objs_size` }; c1.arrays.push(v);
-          return `refine ${c.frame}.slice (vs := [${args.map(a => value(a, '')).join(', ')}]) (a := ${start}) (stop := ${stop}) (${pureProof(callee.expression, c)}) ${dense(c, a)}.dense\n  (by simp [evalPureArgs, ${args.map((_, i) => `show evalPure ${c.state} ${c.env} ${deep(n.arguments[i])} = some (${value(args[i], "")}) from ${pureProof(n.arguments[i], c)}`).join(', ')}])\n  (by simp [arg, number_zero]) (by ${arith(c)})\n  (${n.arguments[1] ? `Or.inr ⟨${stop}, rfl, by ${arith(c)}, by simp; ts_omega ${str(position(n))}⟩` : 'Or.inl ⟨rfl, by simp⟩'}) ?_\nintro ${state} ${frame} ${kept} ${hd}\nhave ${hdN} : ${denseType(e.type)} ${state} ${v.loc} ${v.code} := ${denseCtor(e.type)}.of_dense ${hd} (by simp only [List.length_map, Array.length_toList]; exact values_slice ${encode(e.type)} ${a.code} ${start} ${stop})\n${k(v, c1)}`;
-        }
 
-      }
-      if (!ts.isIdentifier(callee)) return fail(callee, 'unsupported verification call');
-      const g = fns.get(callee.text)!;
-      const hl = fresh('hl');
-      return `have ${hl} : lookupVar ${c.state} _ ${str(g.name)} = some (.object ${q(g.name + 'L')}) :=\n  (${c.frame}.lookupVar_outer rfl).trans (by simpa [hcenv] using henv.${q(g.name)})\nrefine evalExpr_call_ident ${hl} (evalArgs_total ?_)\n${args([...n.arguments], g.params.map(p => p[1]), c, [], (av, c1) => {
-        const arrays = av.filter(v => isHeap(v.type));
-        const argv = arrays.map(a => a.code).join(' ');
-        const link = g === c.f && !mutual(g) ? `ih (${measure(g, new Map(g.params.map(([name], i) => [name, av[i]])))}) (by ${arith(c1)})` : q(g.name + '_link') + ' _';
-        const invocation = `${link} ${argv} rfl (s := ${c1.state}) (menv := menv) ${av.filter(v => !isHeap(v.type)).map((v, i) => {
-          const name = g.params.filter(p => !isHeap(p[1]))[i][0]; return `(${q(name)} := ${coerce(v, g.params.find(p => p[0] === name)![1], n).code})`;
-        }).join(' ')} ${c1.frame}.world (henv.extends ${c1.frame}.ext) ${av.filter(v => v.type === 'string').map(() => `(by ${arith(c1)})`).join(' ')} ${arrays.map(a => dense(c1, a)).join(' ')}${capacity(g) ? ` (by ${arith(c1)})` : ''}`;
-        const state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk'), hd = fresh('hd'), hf = fresh('hf'), loc = fresh('out');
-        const c2 = move(c1, state, frame, kept);
-        const v: V = { ...makeV(e, false, false), loc, dense: hd, fresh: `Nat.le_trans ${c1.frame}.ext.objs_size ${hf}` }; if (isHeap(e.type)) c2.arrays.push(v);
-        return `refine evalElems_nil ⟨(henv.${q(g.name + 'Closure')}.kept ${c1.frame}.ext.kept).callable, ?_⟩\nhave hcall := ${invocation}\nrefine hcall.${isHeap(e.type) ? returnsMethod(e.type) + '_frame' : 'returnsScalar_frame'} ${c1.frame} ${isHeap(e.type) ? '' : '(by intro; trivial)'} ?_\nintro ${isHeap(e.type) ? `${loc} ` : ''}${state} ${frame} ${kept} ${hd}${isHeap(e.type) ? ` ${hf}` : ''}\n${k(v, c2)}`;
-      })}`;
-    }
-    return fail(n, 'no total-correctness expression rule');
-  }
-  function elements(es: ts.Expression[], elem: Ty, c: PC, parts: V[], k: (parts: V[], c: PC) => string): string {
-    const [e, ...rest] = es;
-    if (!e) return k(parts, c);
-    if (ts.isSpreadElement(e)) {
-      return `refine ${c.frame}.spread ?_\n${evaluate(e.expression, undefined, c, (v, c1) => {
-        const state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk');
-        const c2 = move(c1, state, frame, kept);
-        return `refine ⟨${v.loc}, _, rfl, ${c1.frame}, ${dense(c1, v)}.dense, ?_⟩\nintro ${state} ${frame} ${kept}\n${elements(rest, elem, c2, [...parts, v], k)}`;
-      })}`;
-    }
-    return `refine evalElems_expr ?_\n${evaluate(e, elem, c, (v, c1) => elements(rest, elem, c1, [...parts, v], k))}`;
-  }
-  function args(es: ts.Expression[], types: Ty[], c: PC, parts: V[], k: (parts: V[], c: PC) => string): string {
-    if (!es.length) return k(parts, c);
-    return `refine evalElems_expr ?_\n${evaluate(es[0], types[0], c, (v, c1) => args(es.slice(1), types.slice(1), c1, [...parts, v], k))}`;
-  }
-  function capacity(f: Fn): string {
-    if (f.effect) return `${q(f.effect)}.size + 1 ≤ 2^32 - 1`;
-    const arrays = f.params.filter(p => isArray(p[1]));
-    return isArray(f.result) && (arrays.length > 1 || f.size > 0) ? `${arrays.map(([n]) => `${q(n)}.size`).join(' + ')} + ${f.size} ≤ 2^32 - 1` : '';
-  }
-  function alias(f: Fn): { condition: string; param: string } | undefined {
-    const s = f.node.body!.statements[0];
-    if (ts.isIfStatement(s) && ts.isReturnStatement(s.thenStatement) && s.thenStatement.expression && ts.isIdentifier(s.thenStatement.expression)) {
-      const name = s.thenStatement.expression.text;
-      if (f.params.some(p => p[0] === name && isHeap(p[1]))) {
-        const vs = new Map(f.params.map(([n, t]) => [n, makeV(pure(q(n), t), true, false)]));
-        return { condition: cond(expr(s.expression, vs, 'boolean', f)), param: name };
-      }
-    }
-    if (f.node.body!.statements.length === 1 && ts.isReturnStatement(s) && s.expression && ts.isIdentifier(s.expression) && f.params.some(p => p[0] === s.expression!.getText() && isHeap(p[1]))) return { condition: 'True', param: s.expression.text };
-    return undefined;
-  }
-  function freshContract(f: Fn): string {
-    if (f.effect) return `(· = ${q(f.effect + 'L')})`;
-    const a = alias(f);
-    return a ? `(fun out => (${a.condition} → out = ${q(a.param + 'L')}) ∧ (¬ (${a.condition}) → s.objs.size ≤ out))` : '(s.objs.size ≤ ·)';
-  }
-  function finish(v: V, c: PC): string {
-    const f = c.f, result = `(${q(f.name)} ${f.params.map(([n]) => q(n)).join(' ')})`;
-    const h = fresh('hmodel');
-    const eq = `have ${h} : ${result} = ${coerce(v, f.result, f.node).code} := by\n  rw [${q(f.name)}] <;> simp only ${leanSimp([...c.hyps, '↓reduceDIte', '↓reduceIte'])}\n`;
-    if (isHeap(f.result)) {
-      const a = alias(f);
-      const freshness = f.effect ? 'rfl' : a ? `by\n${indent(`constructor\n` + `· intro h; ${v.loc === q(a.param + 'L') ? 'rfl' : `exfalso; ${arith(c)}`}\n· intro h; ${v.fresh ? `exact ${v.fresh}` : `exfalso; ${arith(c)}`}`)}` : v.fresh;
-      return eq + `${f.effect ? `simpa only [arrayEffect, Ctx.call_s₀, ${h}, Array.toList_push, List.map_append, List.map_cons, List.map_nil] using ` : 'exact '}${c.frame}.${returnsMethod(f.result)} ${isArray(f.result) && !isRecordArray(f.result) ? `(ys := ${result}) (out := ${v.loc}) (fresh := ${freshContract(f)})` : `(x := ${result}) (l := ${v.loc})`} (by rw [${h}]; exact ${dense(c, v)}) (${freshness})`;
-    }
-    return eq + `exact ${c.frame}.returnsScalar (by simp only [${h}] <;> rfl)`;
-  }
-  function proof(ss: ts.Statement[], c: PC, done: (c: PC) => string): string {
-    if (!ss.length) return done(c);
-    return `as_aux_lemma =>\n${indent(proofCore(ss, c, done))}`;
-  }
-  function proofCore(ss: ts.Statement[], c: PC, done: (c: PC) => string): string {
-    const [s, ...rest] = ss;
-    if (!s) return done(c);
-    const next = (c: PC) => proof(rest, c, done);
-    if ((ts.isBreakStatement(s) || ts.isContinueStatement(s)) && c.control && !s.label) return `refine evalStmts_cons (evalStmt_labeled (evalLabeled_${ts.isBreakStatement(s) ? 'break' : 'continue'} ?_))\n${(ts.isBreakStatement(s) ? c.control.brk : c.control.cont)(c)}`;
-    if (ts.isReturnStatement(s) && s.expression) return `refine evalStmts_cons (evalStmt_labeled (evalLabeled_return ?_))\n${evaluate(s.expression, c.f.result, c, finish)}`;
-    if (ts.isVariableStatement(s)) {
-      const d = s.declarationList.declarations[0];
-      if (ts.isIdentifier(d.name)) {
-        const name = d.name.text, mutable = !!(s.declarationList.flags & ts.NodeFlags.Let);
-        return `refine ${c.frame}.declIdent (by decide) rfl (by simp) (by simp) ?_\n${evaluate(d.initializer!, d.type ? typeOf(d.type) : undefined, c, (v, c1) => {
-          const state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk');
-          const c2 = move(c1, state, frame, kept); c2.vars.set(name, { ...v, mutable, local: ts.isArrayLiteralExpression(d.initializer!) || ts.isObjectLiteralExpression(d.initializer!) });
-          return `refine ⟨_, ${c1.frame}, rfl, ${isHeap(v.type) ? `lt_of_obj? ${heapProof(c1, v)}` : 'trivial'}, ?_⟩\nintro ${state} ${frame} ${kept}\n${next(c2)}`;
-        })}`;
-      }
-      if (ts.isArrayBindingPattern(d.name) && ts.isIdentifier(d.initializer!)) {
-        const h = d.name.elements[0] as ts.BindingElement, t = d.name.elements[1] as ts.BindingElement;
-        const a = c.vars.get(d.initializer.text)!;
-        const loc = fresh('tailL'), state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk'), hf = fresh('hf'), hd = fresh('hd'), hdt = fresh('hdt');
-        const c1 = move(c, state, frame, kept);
-        const hv = makeV(pure(`(${a.code}[0]'(by ${arith(c)}))`, 'number'), false, false);
-        const tv: V = { ...makeV(pure(`(${a.code}.extract 1 ${a.code}.size)`, 'array'), false, true), loc, dense: hdt, fresh: `Nat.le_trans ${c.frame}.ext.objs_size ${hf}` };
-        c1.vars.set(h.name.getText(), hv); c1.vars.set(t.name.getText(), tv); c1.arrays.push(tv);
-        return `refine ${c.frame}.declHeadRest (v₀ := .number ${hv.code}) (by decide) rfl rfl (by simp) (by simp)\n  (${pureProof(d.initializer, c)}) ${dense(c, a)}.dense (by simp [show 0 < ${a.code}.size by ${arith(c)}]) ?_\nintro ${loc} ${state} ${frame} ${kept} ${hf} ${hd}\nhave ${hdt} := DenseNumbers.of_drop ${hd}\n${next(c1)}`;
-      }
-      return fail(d, 'no verification declaration rule');
-    }
-    if (ts.isIfStatement(s)) {
-      const e = expr(s.expression, c.vars, 'boolean', c.f), h = fresh('h');
-      const branch = (b: ts.Statement | undefined, c: PC) => b ? statementProof(b, c, next) : next(c);
-      return `refine evalStmts_cons (evalStmt_labeled (evalLabeled_if ?_))\n${evaluate(s.expression, 'boolean', c, (_, c1) => `by_cases ${h} : ${cond(e)}\n· simp only [toBoolean, ${e.prop ? `decide_eq_true ${h}` : h}, ↓reduceIte]\n${indent(branch(s.thenStatement, { ...c1, hyps: [...c1.hyps, h] }))}\n· simp only [toBoolean, ${e.prop ? `decide_eq_false ${h}` : `Bool.eq_false_iff.mpr ${h}`}, Bool.false_eq_true, ↓reduceIte]\n${indent(branch(s.elseStatement, { ...c1, hyps: [...c1.hyps, h] }))}`)}`;
-    }
-    if (ts.isExpressionStatement(s) && assignment(s.expression) && ts.isPropertyAccessExpression(s.expression.left)) {
-      const update = s.expression, left = update.left as ts.PropertyAccessExpression;
-      const [name, e] = change(s, c.vars, c.f), old = c.vars.get(name)!;
-      const ty = shapes.get(old.type.slice(7))!.find(([key]) => key === left.name.text)![1];
-      const rhs = coerce(expr(update.right, c.vars, ty, c.f), ty, update.right);
-      const state = fresh('σ'), frame = fresh('hF'), hd = fresh('hd'), ho = fresh('hother');
-      const c1: PC = { ...c, state, frame, vars: new Map(c.vars), arrays: c.arrays.map(a => a.loc === old.loc ? { ...old, ...e, dense: hd } : { ...a, dense: `(${denseCtor(a.type)}.of_obj_eq (${ho} ${a.loc} (by ts_omega ${str(position(s))})) rfl ${a.dense})` }) };
-      for (const [n, v] of c1.vars) if (isHeap(v.type)) c1.vars.set(n, { ...v, ...c1.arrays.find(a => a.loc === v.loc)! });
-      const obj = `recordObject ${c.state}.intrinsics.objectPrototype (${codec(old.type)} ${e.code})`;
-      const fields = shapes.get(old.type.slice(7))!;
-      return `refine evalStmts_cons (evalStmt_labeled (evalLabeled_expr (evalExpr_assign_record (v := ${value(rhs, '')}) (y := ${e.code}) (${pureProof(left.expression, c)}) (${pureProof(update.right, c)}) ${dense(c, old)} (by rfl) (by rfl) ?_)))\nlet ${state} : State := { ${c.state} with objs := ${c.state}.objs.set! (${old.loc}) (${obj}) }\nhave ${frame} : Frame _ _ ${c.env} ${state} := ${c.frame}.setObj ${old.fresh} (ObjWF.recordObject (${c.frame}.world.proto_lt ${dense(c, old)} rfl) (by\n  intro kp h; simp only [${codec(old.type)}, List.mem_cons, List.mem_nil_iff, or_false] at h\n  rcases h with ${fields.map(() => 'rfl').join(' | ')} <;> trivial))\nhave ${hd} : ${denseType(old.type)} ${state} ${old.loc} ${e.code} := by\n  simp [RecordValues, ${state}, lt_of_obj? ${dense(c, old)}]\nhave ${ho} : ∀ l', l' ≠ ${old.loc} → ${state}.obj? l' = ${c.state}.obj? l' := by\n  intro l' h; simp [${state}, Ne.symm h]\nchange Total (evalStmts · ${c.env} _) _ ${state}\n${next(c1)}`;
-    }
-    if (ts.isExpressionStatement(s) && assignment(s.expression)) return `refine evalStmts_cons (evalStmt_labeled (evalLabeled_expr ?_))\n${evaluate(s.expression, undefined, c, (_, c1) => next(c1))}`;
-    if (ts.isExpressionStatement(s)) {
-      const [name, e] = change(s, c.vars, c.f), old = c.vars.get(name)!;
-      const state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk');
-      const c1 = move(c, state, frame, kept); c1.vars.set(name, { ...old, ...e });
-      const update = s.expression;
-      if (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) {
-        const increment = update.operator === ts.SyntaxKind.PlusPlusToken;
-        return `refine evalStmts_cons (evalStmt_labeled (evalLabeled_expr (${c.frame}.update rfl ?_)))\nintro ${state} ${frame} ${kept}\nsimp only [Number.${increment ? 'add' : 'sub'}_ofNat (a := ${old.code}) (b := 1) (by ${arith(c)})${increment ? '' : ` (by ${arith(c)})`}] at ${frame}\n${next(c1)}`;
-      }
-      if (ts.isCallExpression(update)) {
-        const arg = update.arguments[0], v = coerce(expr(arg, c.vars, element(old.type), c.f), element(old.type), arg);
-        if (c.f.effect === name) {
-          const hd = fresh('hd'), hdN = fresh('hdN'), ho = fresh('hother');
-          const nextCtx: PC = { ...c, state, frame, vars: new Map(c.vars), arrays: c.arrays.map(a => a.loc === old.loc ? { ...old, ...e, dense: hdN } : { ...a, dense: `(${denseCtor(a.type)}.of_obj_eq (${ho} ${a.loc} (by have := lt_of_obj? ${a.dense}; have := lt_of_obj? ${dense(c, old)}; ts_omega ${str(position(s))})) rfl ${a.dense})` }) };
-          nextCtx.vars.set(name, { ...old, ...e, dense: hdN });
-          return `refine evalStmts_cons (${c.frame}.pushEffect (v := ${value(v, '')}) hr hxrealm hborrow ${q('h' + name)}.dense (${pureProof((update.expression as ts.PropertyAccessExpression).expression, c)}) ${dense(c, old)}.dense (${pureProof(arg, c)}) trivial (by ${arith(c)}) ?_)\nintro ${state} ${frame} ${hd} ${ho}\nhave ${hdN} : DenseNumbers ${state} ${old.loc} ${e.code} := DenseNumbers.of_dense ${hd} (by simp)\n${next(nextCtx)}`;
-        }
-        const hd = fresh('hd'), hdN = fresh('hdN'), ho = fresh('hother');
-        c1.arrays = c.arrays.map(a => a.loc === old.loc ? { ...a, ...e, dense: hdN } : { ...a, dense: `(${denseCtor(a.type)}.of_obj_eq (${ho} ${a.loc} (by have := lt_of_obj? ${dense(c, a)}; have := ${old.fresh}; ts_omega ${str(position(s))})) (${frame}.ext.intrinsics.trans ${c.frame}.ext.intrinsics.symm) ${a.dense})` });
-        c1.vars.set(name, { ...old, ...e, dense: hdN });
-        for (const [n, v] of c1.vars) if (isArray(v.type)) c1.vars.set(n, c1.arrays.find(a => a.loc === v.loc)!);
-        return `refine evalStmts_cons (${c.frame}.push (v := ${value(v, '')}) (by simp [evalPure, ${c.frame}.var (x := ${str(name)}) rfl]) ${dense(c, old)}.dense (${old.fresh}) (${pureProof(arg, c)}) trivial (by ${arith(c)}) ?_)\nintro ${state} ${frame} ${hd} ${ho}\nhave ${hdN} : ${denseType(old.type)} ${state} ${old.loc} ${e.code} := ${denseCtor(old.type)}.of_dense ${hd} (by simp)\n${next(c1)}`;
-      }
-    }
-    if (ts.isForOfStatement(s)) return eachProof(c.f.each.find(l => l.node === s)!, c, next);
-    if (ts.isWhileStatement(s) || ts.isForStatement(s)) return loopProof(c.f.loops.find(l => l.node === s)!, c, next);
-    return fail(s, 'no verification statement rule');
-  }
-  function evaluateUpdate(update: ts.Expression, c: PC, done: (c: PC) => string): string {
-    if (assignment(update)) return evaluate(update, undefined, c, (_, c1) => done(c1));
-    if ((!ts.isPostfixUnaryExpression(update) && !ts.isPrefixUnaryExpression(update)) || !ts.isIdentifier(update.operand)) return fail(update, 'for update requires a scalar assignment or counter update');
-    const [name, e] = change(ts.factory.createExpressionStatement(update), c.vars, c.f), old = c.vars.get(name)!;
-    const state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk');
-    const c1 = move(c, state, frame, kept); c1.vars.set(name, { ...old, ...e });
-    const increment = update.operator === ts.SyntaxKind.PlusPlusToken;
-    return `refine ${c.frame}.update (x := ${str(name)}) (n := .ofNat ${old.code}) (increment := ${increment}) (pre := ${ts.isPrefixUnaryExpression(update)}) rfl ?_\nintro ${state} ${frame} ${kept}\nsimp only [Number.${increment ? 'add' : 'sub'}_ofNat (a := ${old.code}) (b := 1) (by ${arith(c)})${increment ? '' : ` (by ${arith(c)})`}] at ${frame}\n${done(c1)}`;
-  }
-  function statementProof(s: ts.Statement, c: PC, done: (c: PC) => string): string {
-    if (ts.isBlock(s)) {
-      if (s.statements.some(ts.isVariableStatement)) return fail(s, 'block-local declarations need a block frame rule');
-      const state = fresh('σ'), frame = fresh('hF'), kept = fresh('hk');
-      return `refine ${c.frame}.blockStmt rfl rfl ?_\nintro ${state} ${frame} ${kept}\n${proof([...s.statements], { ...move(c, state, frame, kept), env: `${c.state}.envs.size` }, c => `refine evalStmts_nil ?_\n${done(c)}`)}`;
-    }
-    const code = proofCore([s], c, done);
-    return code.replace(/^refine evalStmts_cons /, 'refine ');
-  }
-  function lexical(f: Fn): [string, boolean][] {
-    return [...f.node.body!.statements].flatMap(s => {
-      if (!ts.isVariableStatement(s)) return [];
-      const mutable = !!(s.declarationList.flags & ts.NodeFlags.Let);
-      const d = s.declarationList.declarations[0];
-      return (ts.isIdentifier(d.name) ? [d.name.text] : (d.name as ts.ArrayBindingPattern).elements.map(e => (e as ts.BindingElement).name.getText())).map(n => [n, mutable] as [string, boolean]);
+  /** The signature of a function, from its declaration and its body's writes. */
+  function signature(f: ts.FunctionDeclaration, scc: string[]): FnInfo {
+    const name = f.name!.text;
+    const params: Var[] = f.parameters.map(p => {
+      if (!ts.isIdentifier(p.name) || !p.type || p.initializer || p.questionToken || p.dotDotDotToken) fail(p, 'verification requires identifier parameters with explicit types');
+      return { name: p.name.text, ty: typeOf(p.type, p)!, param: true, node: p };
     });
+    const result = resultOf(f);
+    return { name, params, writes: params.map(() => false), result, scc, outType: '', emit: () => '' };
   }
-  const invariants: string[] = [];
-  function bindings(c: PC, argsL: string): string {
-    const b = (n: string, m: boolean) => `(${str(n)}, ⟨${c.vars.has(n) ? `some (${value(c.vars.get(n)!, c.vars.get(n)!.loc)})` : 'none'}, ${m}⟩)`;
-    return `[("arguments", ⟨some (.object ${argsL}), false⟩), ${[...c.f.params.map(([n]) => b(n, true)), ...lexical(c.f).map(([n, m]) => b(n, m))].join(', ')}]`;
-  }
-  function loopProof(l: Loop, c: PC, next: (c: PC) => string): string {
-    const changedArrays = l.changed.filter(n => isArray(c.vars.get(n)!.type));
-    const allArrays = [...c.vars.keys()].filter(n => isArray(c.vars.get(n)!.type));
-    const invName = q(l.name + 'Inv'), state = fresh('τ'), frame = fresh('hF');
-    const invVars = new Map(c.vars);
-    for (const n of l.changed) invVars.set(n, { ...c.vars.get(n)!, code: q(n + '_loop') });
-    for (const n of allArrays) invVars.set(n, { ...invVars.get(n)!, dense: q('hd_' + n), fresh: changedArrays.includes(n) ? q('hf_' + n) : '' });
-    const cv: PC = { ...c, vars: invVars, state, frame, env: 's.envs.size', hyps: [], arrays: allArrays.map(n => invVars.get(n)!) };
-    const start = loopMeasure(l, c.vars, c.f);
-    const call = (vs: Vars) => `(${q(l.name)} ${l.params.map(n => vs.get(n)!.code).join(' ')})`;
-    const entryVars = new Map([...c.vars].map(([name, v]) => [name, { ...v, code: q(name + '_entry'), loc: q(name + '_loc') }]));
-    const currentVars = new Map(entryVars);
-    for (const name of l.changed) currentVars.set(name, { ...entryVars.get(name)!, code: q(name + '_loop') });
-    const invMeasure = loopMeasure(l, currentVars, c.f);
-    const invBounds = l.counters.map(([i, a]) => `${currentVars.get(i)!.code} ≤ ${currentVars.get(a)!.code}.size`);
-    const invCount = l.counters.map(([i]) => currentVars.get(i)!.code).join(' + ');
-    const bounded = l.changed.filter(n => isArray(c.vars.get(n)!.type) || (c.vars.get(n)!.type === 'nat' && !l.counters.some(([i]) => i === n)));
-    const bound = (n: string, vs: Vars) => vs.get(n)!.code + (isArray(vs.get(n)!.type) ? '.size' : '');
-    const pairs = changedArrays.flatMap((n, i) => allArrays.filter(m => m !== n && (!changedArrays.includes(m) || changedArrays.indexOf(m) > i)).map(m => [n, m]));
-    const terms = [`n = ${invMeasure}`, ...invBounds, ...bounded.map(n => `${bound(n, currentVars)} ≤ ${invCount}`), `${call(currentVars)} = ${call(entryVars)}`, `Frame ctx ${bindings({ ...c, vars: currentVars }, 'argsL')} ctx.fenv ${state}`,
-      ...allArrays.map(n => `${denseType(currentVars.get(n)!.type)} ${state} ${currentVars.get(n)!.loc} ${currentVars.get(n)!.code}`),
-      ...changedArrays.map(n => `ctx.s₀.objs.size ≤ ${currentVars.get(n)!.loc}`),
-      ...pairs.map(([n, m]) => `${currentVars.get(n)!.loc} ≠ ${currentVars.get(m)!.loc}`)];
-    const invLocs = allArrays.map(n => entryVars.get(n)!.loc);
-    const invParams = [...entryVars.values()].map(v => `(${v.code} : ${typ(v.type)})`).join(' ');
-    const I = `${invName} (Ctx.call s cl ${q(c.f.name + 'L')} .undefined) s.objs.size ${allArrays.map(n => c.vars.get(n)!.loc).join(' ')} ${[...c.vars.values()].map(v => v.code).join(' ')}`;
-    const witnesses = l.changed.map(n => `(${cv.vars.get(n)!.code} : ${typ(cv.vars.get(n)!.type)})`).join(' ');
-    const initWitness = l.changed.map(n => c.vars.get(n)!.code).join(', ');
-    const destruct = [...l.changed.map(n => cv.vars.get(n)!.code), 'hnloop', ...l.counters.map((_, i) => 'hbound' + i), ...bounded.map(n => q('hsize_' + n)), 'hloop', frame, ...allArrays.map(n => q('hd_' + n)), ...changedArrays.map(n => q('hf_' + n)), ...pairs.map((_, i) => 'hne' + i)];
-    const test = expr(ts.isWhileStatement(l.node) ? l.node.expression : l.node.condition!, cv.vars, 'boolean', c.f), hc = fresh('hcondition');
-    const continuation = (c1: PC): string => {
-      const nextM = loopMeasure(l, c1.vars, c.f);
-      const witnesses = l.changed.map(n => c1.vars.get(n)!.code);
-      return `have hstep : ${call(cv.vars)} = ${call(c1.vars)} := by\n  rw [${q(l.name)}]\n  simp only ${leanSimp([...c1.hyps, 'and_self', 'true_and', 'and_true', 'Bool.false_eq_true', '↓reduceDIte', '↓reduceIte'])}\n` +
-        `have hframe : Frame (Ctx.call s cl ${q(c.f.name + 'L')} .undefined) ${bindings(c1, 's.objs.size')} s.envs.size ${c1.state} := by\n  as_aux_lemma =>\n  exact ${c1.frame}.top.congr (by simp [updateVars])\nchange ∃ m < n, (${I}) m ${c1.state}\nas_aux_lemma =>\nrefine ⟨${nextM}, by ${arith(c1)}, ${witnesses.join(', ')}, rfl, ${[...l.counters.map(() => `by ${arith(c1)}`), ...bounded.map(() => `by ${arith(c1)}`), 'hstep.symm.trans hloop', 'hframe', ...allArrays.map(n => dense(c1, c1.vars.get(n)!)), ...changedArrays.map(n => q('hf_' + n)), ...pairs.map((_, i) => 'hne' + i)].join(', ')}⟩`;
-    };
-    const iterate = (c1: PC) => ts.isWhileStatement(l.node) ? continuation(c1) : evaluateUpdate(l.node.incrementor!, { ...c1, frame: `${c1.frame}.top`, env: 's.envs.size' }, continuation);
-    const breakExit = (c1: PC) => {
-      const hdone = fresh('hbreak');
-      return `have ${hdone} : ${call(c.vars)} = ${tuple(l.changed.map(n => c1.vars.get(n)!.code))} := by\n  rw [← hloop, ${q(l.name)}]\n  simp only ${leanSimp([...c1.hyps, '↓reduceDIte', '↓reduceIte'])}\n${next({ ...c1, frame: `${c1.frame}.top`, env: c.env, hyps: [...c.hyps, hdone] })}`;
-    };
-    const hdone = fresh('hdone');
-    const exit = `have ${hdone} : ${call(c.vars)} = ${tuple(l.changed.map(n => cv.vars.get(n)!.code))} := by\n  rw [← hloop, ${q(l.name)}]\n  simp only [${hc}, ↓reduceDIte, ↓reduceIte]\n${next({ ...cv, hyps: [...c.hyps, hc, hdone] })}`;
-    invariants.push(at(l.node, `def ${invName} (ctx : Ctx) (argsL ${invLocs.join(' ')} : Loc) ${invParams} (n : Nat) (${state} : State) : Prop :=\n  ∃ ${witnesses}, ${terms.join(' ∧ ')}`));
-    const initFacts = [...l.counters.map(() => 'by simp'), ...bounded.map(() => 'by simp'), 'rfl', '?_', ...allArrays.map(n => dense(c, c.vars.get(n)!)), ...changedArrays.map(n => c.vars.get(n)!.fresh), ...pairs.map(() => `by ts_omega ${str(position(l.node))}`)];
-    return `have hinit : (${I}) (${start}) ${c.state} := by\n  refine ⟨${initWitness}, rfl, ${initFacts.join(', ')}⟩\n  simpa [bodyVars, paramBindings, updateVars, ${q(c.f.name + 'Body_lexical')}, number_zero, number_one, number_two] using ${c.frame}\n` +
-      `refine evalStmts_cons (evalStmt_labeled (evalLabeled_${ts.isWhileStatement(l.node) ? 'while' : 'for'} (${ts.isWhileStatement(l.node) ? 'evalWhile_rule' : 'forBody_rule'} (${I}) ?_ _ ${c.state} hinit)))\nas_aux_lemma =>\nintro n ${state}\nclear hinit\nrintro ⟨${destruct.join(', ')}⟩\n` +
-      evaluate(ts.isWhileStatement(l.node) ? l.node.expression : l.node.condition!, 'boolean', cv, (_, c1) => `by_cases ${hc} : ${cond(test)}\n· simp only [toBoolean, decide_eq_true ${hc}, ↓reduceIte]\n${indent(`${l.counters.map((_, i) => `have htest${i} := ${hc}${l.counters.length === 1 ? '' : '.2'.repeat(i) + (i < l.counters.length - 1 ? '.1' : '')}`).join('\n')}\n${statementProof(l.node.statement, { ...c1, hyps: [hc], control: { brk: breakExit, cont: iterate } }, iterate)}`)}\n· simp only [toBoolean, decide_eq_false ${hc}, Bool.false_eq_true, ↓reduceIte]\n${indent(exit)}`);
-  }
-  function eachProof(l: Each, c: PC, next: (c: PC) => string): string {
-    const arr = c.vars.get(l.array)!;
-    if (c.arrays.some(a => a.loc !== arr.loc)) return fail(l.node, 'for-of proof requires a single input array');
-    const r = fresh('iter'), state0 = fresh('σ'), frame0 = fresh('hF'), hit0 = fresh('hit'), he0 = fresh('he'), hget = fresh('hget');
-    const I = fresh('I'), index = fresh('index'), state = fresh('τ'), frame = fresh('hF'), hit = fresh('hit');
-    const vs = new Map(c.vars);
-    for (const n of l.changed) vs.set(n, { ...vs.get(n)!, code: q(n + '_each') });
-    vs.set(l.array, { ...arr, dense: `(${denseCtor(arr.type)}.of_dense ${hit}.array rfl)` });
-    const cv: PC = { ...c, vars: vs, arrays: [vs.get(l.array)!], frame, state, iterator: hit };
-    const call = (i: string, v: Vars) => `(${q(l.name)} ${i} ${l.params.map(n => v.get(n)!.code).join(' ')})`;
-    const initial = call('0', c.vars);
-    const bounded = l.changed.filter(n => vs.get(n)!.type === 'nat');
-    const terms = [...bounded.map(n => `${vs.get(n)!.code} ≤ ${index}`), `${call(index, vs)} = ${initial}`, `Frame (Ctx.call s cl ${q(c.f.name + 'L')} .undefined) ${bindings(cv, 's.objs.size')} s.envs.size ${state}`, `Iterating s ${state} ${r} ${arr.loc} (${arr.code}.toList.map ${encode(arr.type)}) ${index}`];
-    const witnesses = l.changed.map(n => `(${vs.get(n)!.code} : ${typ(vs.get(n)!.type)})`).join(' ');
-    const destruct = [...l.changed.map(n => vs.get(n)!.code), ...bounded.map(n => q('hbound_' + n)), 'hloop', frame, hit].join(', ');
-    const nextState = fresh('σ'), nextFrame = fresh('hF'), nextHit = fresh('hit'), he = fresh('he');
-    const c1 = { ...cv, frame: nextFrame, state: nextState, iterator: nextHit, arrays: [{ ...vs.get(l.array)!, dense: `(${denseCtor(arr.type)}.of_dense ${nextHit}.array rfl)` }], vars: new Map(vs) };
-    c1.vars.set(l.array, c1.arrays[0]);
-    const bindState = fresh('σ'), bindFrame = fresh('hF'), kept = fresh('hk');
-    const c2 = move(c1, bindState, bindFrame, kept);
-    c2.vars.set(l.target, { ...vs.get(l.target)!, code: `(${arr.code}[${index}]'(by ts_omega ${str(position(l.node))}))` });
-    const continuation = (c3: PC) => `have hstep : ${call(index, vs)} = ${call(`(${index} + 1)`, c3.vars)} := by\n  rw [${q(l.name)}]\n  simp only ${leanSimp([`show ${index} < ${arr.code}.size by ts_omega ${str(position(l.node))}`, ...c3.hyps, 'Bool.false_eq_true', '↓reduceDIte', '↓reduceIte'])}\nchange (${I}) (${index} + 1) ${c3.state}\nrefine ⟨${l.changed.map(n => c3.vars.get(n)!.code).join(', ')}, ${[...bounded.map(() => `by ${arith(c3)}`), 'hstep.symm.trans hloop', '?_', c3.iterator!].join(', ')}⟩\nexact ${c3.frame}.top.congr (by simp [updateVars])`;
-    const breakExit = (c3: PC) => {
-      const hdone = fresh('hbreak');
-      return `refine ⟨rfl, ${c3.iterator!}, ?_⟩\nhave ${hdone} : ${initial} = ${tuple(l.changed.map(n => c3.vars.get(n)!.code))} := by\n  rw [← hloop, ${q(l.name)}]\n  simp only ${leanSimp([`show ${index} < ${arr.code}.size by ts_omega ${str(position(l.node))}`, ...c3.hyps, 'Bool.false_eq_true', '↓reduceDIte', '↓reduceIte'])}\n${next({ ...c3, frame: `${c3.frame}.top`, env: c.env, hyps: [...c.hyps, hdone] })}`;
-    };
-    const continueLoop = (c3: PC) => `refine ⟨rfl, ?_⟩\n${continuation(c3)}`;
-    const endState = fresh('σ'), endFrame = fresh('hF'), hworld = fresh('hw'), hkept = fresh('hk'), endEnv = fresh('he');
-    const endc: PC = { ...cv, state: endState, frame: endFrame, arrays: [], hyps: [] };
-    // The input array is a caller cell, so the terminal iterator step keeps it.
-    const originalArray = c.f.params.find(([n, t]) => n === l.array && isArray(t));
-    if (!originalArray) return fail(l.node, 'for-of iterable must be an input array');
-    const endArray = { ...vs.get(l.array)!, dense: `(${q('h' + l.array)}.kept ${hkept})` };
-    endc.vars = new Map(vs); endc.vars.set(l.array, endArray); endc.arrays = [endArray];
-    const hdone = fresh('hdone'); endc.hyps = [...c.hyps, hdone];
-    return `obtain ⟨${r}, ${state0}, _, ${hget}, ${hit0}, ${he0}⟩ := run_getIterator ${c.frame}.base ${c.frame}.ext.kept ${c.frame}.world.cells ${dense(c, arr)}.dense\nhave ${frame0} := ${c.frame}.of_iterator ${hit0}.world ${hit0}.kept ${he0}\nlet ${I} : Nat → State → Prop := fun ${index} ${state} => ∃ ${witnesses}, ${terms.join(' ∧ ')}\nhave hinit : ${I} 0 ${state0} := ⟨${l.changed.map(n => c.vars.get(n)!.code).join(', ')}, ${[...bounded.map(() => 'by simp'), 'rfl', frame0, hit0].join(', ')}⟩\nrefine evalStmts_cons (evalStmt_labeled (evalLabeled_forOf_assign ?_))\n${evaluate(l.node.expression, arr.type, c, () => `refine Total.of_succ (c := fun k => getIterator (callFunction k) (.object ${arr.loc})) (Total.of_forall ${hget} ?_)\nrefine evalForOf_rule (s₀ := s) (l := ${arr.loc}) (vals := ${arr.code}.toList.map ${encode(arr.type)}) ${I} ?_ ?_ ?_ 0 ${state0} hinit\n· intro ${index} ${state}\n  rintro ⟨${destruct}⟩\n  exact ${hit}\n· intro ${index} ${state}\n  rintro ⟨${destruct}⟩\n  intro hlt ${nextState} ${nextHit} ${he}\n  simp only [List.length_map, Array.length_toList] at hlt\n  have ${nextFrame} := ${frame}.of_iterator ${nextHit}.world ${nextHit}.kept ${he}\n  simp only [List.getElem_map, Array.getElem_toList]\n  refine ${nextFrame}.bindAssign (x := ${str(l.target)}) rfl trivial ?_\n  intro ${bindState} ${bindFrame} ${kept}\n${indent(statementProof(l.node.statement, { ...c2, control: { brk: breakExit, cont: continueLoop } }, continuation))}\n· intro ${state} ${endState}\n  rintro ⟨${destruct}⟩\n  intro ${hworld} ${hkept} ${endEnv}\n  have ${endFrame} := ${frame}.of_iterator (${frame}.base.of_kept ${hkept} ${hworld}) ${hkept} ${endEnv}\n  have ${hdone} : ${initial} = ${tuple(l.changed.map(n => vs.get(n)!.code))} := by\n    rw [← hloop, ${q(l.name)}]\n    simp only [Array.length_toList, List.length_map, Nat.lt_irrefl, ↓reduceDIte]\n${indent(next(endc))}`)}`;
-  }
-  function sizeProof(f: Fn): string[] {
-    if (!isArray(f.result) || (!f.recursive && !f.loops.length)) return [];
-    const rhs = f.params.filter(p => isArray(p[1])).map(([n]) => `${q(n)}.size`).join(' + ') + ` + ${f.size}`;
-    if (f.loops.length) {
-      const l = f.loops[0], arr = l.changed.find(n => isArray(l.vars.get(n)!.type))!;
-      const proj = (name: string) => {
-        const i = l.changed.indexOf(name), last = i === l.changed.length - 1;
-        return 'p' + '.2'.repeat(last ? i - 1 : i) + (last ? '.2' : '.1');
-      };
-      const call = `(${q(l.name)} ${l.params.map(q).join(' ')})`;
-      const lhs = `${proj(arr)}.size + ${l.counters.map(([i, a]) => `(${q(a)}.size - ${proj(i)})`).join(' + ')}`;
-      const rhsLoop = `${q(arr)}.size + ${l.counters.map(([i, a]) => `(${q(a)}.size - ${q(i)})`).join(' + ')}`;
-      const done = l.counters.length === 1 ? [at(l.node, `theorem ${q(l.name + '_done')} ${l.params.map(n => `(${q(n)} : ${typ(l.vars.get(n)!.type)})`).join(' ')} :\n    let p := ${call}\n    ${q(l.counters[0][1])}.size - ${proj(l.counters[0][0])} = 0 := by\n  fun_induction ${q(l.name)} ${l.params.map(q).join(' ')} <;> simp_all +zetaDelta <;> omega`)] : [];
-      return [...done, at(l.node, `theorem ${q(l.name + '_conservation')} ${l.params.map(n => `(${q(n)} : ${typ(l.vars.get(n)!.type)})`).join(' ')} :\n    let p := ${call}\n    ${lhs} = ${rhsLoop} := by\n  fun_induction ${q(l.name)} ${l.params.map(q).join(' ')} <;> simp_all +zetaDelta <;> omega`),
-        at(f.node, `theorem ${q(f.name + '_size')} ${f.params.map(([n, t]) => `(${q(n)} : ${typ(t)})`).join(' ')} :\n    (${q(f.name)} ${f.params.map(([n]) => q(n)).join(' ')}).size = ${rhs} := by\n  have h := ${q(l.name + '_conservation')} ${l.params.map(n => l.changed.includes(n) ? (n === arr ? '#[]' : '0') : q(n)).join(' ')}\n  ${l.counters.length === 1 ? `have hd := ${q(l.name + '_done')} ${l.params.map(n => l.changed.includes(n) ? (n === arr ? '#[]' : '0') : q(n)).join(' ')}\n  simp only [hd, Nat.add_zero] at h\n  ` : ''}simpa only [${q(f.name)}, Array.size_append, Array.size_extract, Array.size_empty, Nat.min_self, Nat.sub_zero, Nat.zero_add, Nat.add_zero] using h`)];
+
+  function resultOf(f: ts.FunctionDeclaration): Result {
+    const resultType = f.type;
+    if (resultType?.kind === ts.SyntaxKind.VoidKeyword) return { ty: { k: 'unit' }, nullable: false };
+    if (!resultType) {
+      const ty = tr.checker.getSignatureFromDeclaration(f)!.getReturnType();
+      if (ty.flags & ts.TypeFlags.Void) return { ty: { k: 'unit' }, nullable: false };
+      if (ty.isUnion() && !(ty.flags & ts.TypeFlags.BooleanLike)) {
+        const parts = ty.types.filter(u => !(u.flags & ts.TypeFlags.Null));
+        if (parts.length !== 1 || parts.length === ty.types.length) fail(f, 'unions other than T | null are not supported');
+        return { ty: checkedType(parts[0], f), nullable: true };
+      }
+      return { ty: checkedType(ty, f), nullable: false };
     }
-    return [at(f.node, `theorem ${q(f.name + '_size')} ${f.params.map(([n, t]) => `(${q(n)} : ${typ(t)})`).join(' ')} :\n    (${q(f.name)} ${f.params.map(([n]) => q(n)).join(' ')}).size = ${rhs} := by\n  fun_induction ${q(f.name)} ${f.params.map(([n]) => q(n)).join(' ')} <;> simp_all +zetaDelta ${leanSimp([...order.slice(0, order.indexOf(f)).filter(g => isArray(g.result) && (g.recursive || g.loops.length)).map(g => q(g.name + '_size')), 'Array.size_extract'])} <;> omega`)];
+    if (ts.isUnionTypeNode(resultType)) {
+      const parts = resultType.types.filter(t => !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword));
+      if (parts.length !== 1 || parts.length === resultType.types.length) fail(resultType, 'unions other than T | null are not supported');
+      return { ty: typeOf(parts[0], resultType)!, nullable: true };
+    }
+    return { ty: typeOf(resultType, f)!, nullable: false };
   }
-  function linkProof(f: Fn): string {
-    serial = 0;
-    const arrays = f.params.filter(p => isHeap(p[1])), scalars = f.params.filter(p => !isHeap(p[1]));
-    const locs = [...fns.keys()].map(n => q(n + 'L'));
-    const argv = f.params.map(([n, t]) => value(pure(q(n), t), q(n + 'L'))).join(', ');
-    const result = `(${q(f.name)} ${f.params.map(([n]) => q(n)).join(' ')})`;
-    const post = isHeap(f.result) ? `${returns(f.result)} ${f.effect ? `(arrayEffect s ${q(f.effect + 'L')} ${result})` : 's'} ${result} ${freshContract(f)}` : `ReturnsScalar s (${value(pure(result, f.result), '')})`;
-    const vars: Vars = new Map(f.params.map(([n, t]) => [n, {
-      ...makeV(pure(q(n), t), true, false), loc: q(n + 'L'), dense: `(${q('h' + n)}.kept hF.ext.kept)`, fresh: '',
-    }]));
-    const c: PC = { vars, arrays: [...vars.values()].filter(v => isHeap(v.type)), frame: 'hF', state: 'σ', env: 's.envs.size', hyps: [], f };
-    const valid = f.params.map(([n, t]) => isHeap(t) ? `exact lt_of_obj? ${q('h' + n)}${isRecordArray(t) ? ".dense" : ""}` : 'trivial');
-    const cap = capacity(f);
-    return (mutual(f) ? (code: string) => code : (code: string) => at(f.node, code))(`theorem ${q(f.name + '_link')} ${mutual(f) ? '(n : Nat)' : ''} : ∀ ${mutual(f) ? '' : '(n : Nat)'} ${arrays.map(([n, t]) => `(${q(n)} : ${typ(t)})`).join(' ')},\n    ${measure(f, paramVars(f))} = n →\n    ∀ {s : State} ${f.effect ? '{realm : State}' : ''} {menv : EnvLoc} {${[...locs, ...arrays.map(([n]) => q(n + 'L'))].join(' ')} : Loc}\n      ${scalars.map(([n, t]) => `{${q(n)} : ${typ(t)}}`).join(' ')},\n    World s → ${q(envName)} s menv ${locs.join(' ')} →\n    ${f.effect ? `World realm → Extends realm s → realm.objs.size ≤ ${q(f.effect + 'L')} →` : ''}\n    ${scalars.filter(p => p[1] === 'string').map(([n]) => `${q(n)}.length ≤ 2^32 - 1 →`).join(' ')}\n    ${arrays.map(([n, t]) => `${denseType(t)} s ${q(n + 'L')} ${q(n)} →`).join(' ')}\n    ${cap ? cap + ' →' : ''}\n    Total (callFunction · (.object ${q(f.name + 'L')}) .undefined [${argv}]) (${post}) s := by\n  ${mutual(f) ? '' : 'intro n'}\n${f.recursive && !mutual(f) ? '  induction n using Nat.strongRecOn with\n  | _ n ih =>\n' : ''}  intro ${[...arrays.map(([n]) => q(n)), 'hn', 's', ...(f.effect ? ['realm'] : []), 'menv', ...locs, ...arrays.map(([n]) => q(n + 'L')), ...scalars.map(([n]) => q(n)), 'hw', 'henv', ...(f.effect ? ['hr', 'hxrealm', 'hborrow'] : []), ...scalars.filter(p => p[1] === 'string').map(([n]) => q('hsize_' + n)), ...arrays.map(([n]) => q('h' + n)), ...(cap ? ['hcapacity'] : [])].join(' ')}\n${arrays.filter(([, t]) => isArray(t)).map(([n]) => `  have hsize_${n} := ${q('h' + n)}.size_le hw`).join('\n')}\n${arrays.map(([n, t]) => `  have hloc_${n} := lt_of_obj? ${q('h' + n)}${isRecordArray(t) ? '.dense' : ''}`).join('\n')}\n  obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(f.name + 'Closure')}\n  refine callFunction_frame hw ho hk (${q(f.name + '_simple')} hcode hkind) trivial\n    (by\n      simp only [List.mem_cons, List.mem_nil_iff, or_false]\n      rintro a (${valid.map(() => 'rfl').join(' | ')})\n${valid.map(v => '      · ' + v).join('\n')}) fun σ hF => ?_\n${indent(proof([...f.node.body!.statements], c, () => fail(f.node, 'missing return')))}`);
-  }
-  function corollaries(f: Fn): string {
-    const arrays = f.params.filter(p => isHeap(p[1])), scalars = f.params.filter(p => !isHeap(p[1])), locs = [...fns.keys()].map(n => q(n + 'L'));
-    const result = `(${q(f.name)} ${f.params.map(([n]) => q(n)).join(' ')})`;
-    const argv = f.params.map(([n, t]) => value(pure(q(n), t), q(n + 'L'))).join(', ');
-    const cap = capacity(f);
-    const post = isHeap(f.result) ? `${denseType(f.result)} s' out ${result} ∧ ${freshContract(f)} out` : `v = ${value(pure(result, f.result), '')}`;
-    return at(f.node, `theorem ${q(f.name + '_call')} {s : State} ${f.effect ? '{realm : State}' : ''} {menv : EnvLoc}\n    {${[...locs, ...arrays.map(([n]) => q(n + 'L'))].join(' ')} : Loc}\n    ${[...arrays, ...scalars].map(([n, t]) => `{${q(n)} : ${typ(t)}}`).join(' ')}\n    (hw : World s) (henv : ${q(envName)} s menv ${locs.join(' ')})\n    ${f.effect ? `(hr : World realm) (hxrealm : Extends realm s) (hborrow : realm.objs.size ≤ ${q(f.effect + 'L')})` : ''}\n    ${scalars.filter(p => p[1] === 'string').map(([n]) => `(${q('hsize_' + n)} : ${q(n)}.length ≤ 2^32 - 1)`).join(' ')}\n    ${arrays.map(([n, t]) => `(${q('h' + n)} : ${denseType(t)} s ${q(n + 'L')} ${q(n)})`).join(' ')}\n    ${cap ? `(hcapacity : ${cap})` : ''} :\n    ∃ k₀ ${isHeap(f.result) ? 'out' : 'v'} s', (∀ k, k₀ ≤ k → run (callFunction k (.object ${q(f.name + 'L')}) .undefined [${argv}]) s =\n      (.ok ${isHeap(f.result) ? '(.object out)' : 'v'}, s')) ∧\n      ${post} ∧ World s' ∧ Extends ${f.effect ? `(arrayEffect s ${q(f.effect + 'L')} ${result})` : 's'} s' := by\n  exact (${q(f.name + '_link')} _ ${arrays.map(([n]) => q(n)).join(' ')} rfl ${scalars.map(([n]) => `(${q(n)} := ${q(n)})`).join(' ')} hw henv ${f.effect ? 'hr hxrealm hborrow' : ''} ${scalars.filter(p => p[1] === 'string').map(([n]) => q('hsize_' + n)).join(' ')} ${arrays.map(([n]) => q('h' + n)).join(' ')} ${cap ? 'hcapacity' : ''}).${isHeap(f.result) ? returnsMethod(f.result) : 'returnsScalar'}`);
-  }
-  const hasBreak = (n: ts.Node): boolean => ts.isBreakStatement(n) || (!ts.isFunctionLike(n) && !!ts.forEachChild(n, c => hasBreak(c) || undefined));
-  const unique = (names: string[]) => names.map((n, i) => names.indexOf(n) === i ? n : `${n}_${names.slice(0, i).filter(m => m === n).length + 1}`);
-  const lineOf = (n: ts.Node) => source.getLineAndCharacterOfPosition(n.getStart()).line + 1;
-  /** The contract layer: per contract tag a `ts_obligation`, per contracted function its `_spec` theorem, per loop with `@invariant` its invariant, summary and entry theorems. */
-  function contractCommands(): string[] {
-    const out: string[] = [];
-    const spec = order.filter(g => contractOf(g).spec);
-    const specModels = spec.filter(g => !g.recursive && !mutual(g)).map(g => q(g.name));
-    // A recursive model's equation would make `simp` loop; `grind` instantiates it boundedly.
-    const eqs = spec.filter(g => g.recursive || mutual(g)).map(g => `${q(g.name)}.eq_1`).join(', ');
-    for (const f of order) {
-      const c = contractOf(f), params = paramVars(f);
-      const args = f.params.map(([n]) => q(n)).join(' ');
-      const binders = f.params.map(([n, t]) => `(${q(n)} : ${typ(t)})`).join(' ');
-      const reqNames = unique(c.requires.map(t => `requires_${lineOf(t.expr)}`));
-      const reqBinders = c.requires.map((t, i) => `(${reqNames[i]} : ${proposition(t.expr, params, undefined, f)})`).join(' ');
-      const reqArgs = reqNames.join(' ');
-      const callees = [...f.calls].map(n => fns.get(n)!).filter(g => contractOf(g).ensures.length);
-      const facts = [...callees.map(g => q(g.name + '_spec')), ...specModels];
-      const deps = callees.map(g => q(g.name + '_spec'));
-      const l = f.loops[0], tags = l ? loopContract(l.node)?.invariant ?? [] : [];
-      if (tags.length) {
-        const body = [...f.node.body!.statements], index = body.indexOf(l.node);
-        if (index < 0 || body.slice(0, index).some(s => !ts.isVariableStatement(s) && !ts.isExpressionStatement(s))) fail(l.node, 'a loop with @invariant follows only declarations and assignments at the top level of its function');
-        const scratch: Fn = { ...f, calls: new Set(), loops: [], each: [] };
-        const inv = `${q(l.name)}.invariant`, largs = l.params.map(q).join(' ');
-        const lbinders = l.params.map(n => `(${q(n)} : ${typ(l.vars.get(n)!.type)})`).join(' ');
-        const invAt = (vs: Vars) => `(${inv} ${l.params.map(n => vs.get(n)!.code).join(' ')})`;
-        const iterate = (vs: Vars) => {
-          if (ts.isWhileStatement(l.node)) return invAt(vs);
-          const [name, e] = change(ts.factory.createExpressionStatement(l.node.incrementor!), vs, scratch);
-          const next = new Map(vs); next.set(name, { ...next.get(name)!, ...e });
-          return invAt(next);
+
+  function fn(f: ts.FunctionDeclaration, scc: string[], recursive: boolean, firstPass = false): Part {
+    const name = f.name!.text;
+    const info = infos.get(name)!;
+    const vars = new Map<string, Var>();
+    const declare = (n: ts.Identifier, ty: Ty, param: boolean) => {
+      const prior = vars.get(n.text);
+      if (prior && (prior.param || param || !tyEq(prior.ty, ty))) fail(n, `the variable ${n.text} is declared twice with different types`);
+      if (n.text === 'arguments') fail(n, 'the name arguments is reserved');
+      if (fnNames.has(n.text)) fail(n, `the variable ${n.text} shadows a function`);
+      if (!prior) vars.set(n.text, { name: n.text, ty, param, node: n });
+    };
+    for (const p of info.params) declare(p.node.getChildAt(0) as ts.Identifier, p.ty, true);
+    // Locals, and the kinds of numeric variables: an integer when it is used as an integer (an
+    // index, an operand of a shift, or a definition of such a variable) or when all its
+    // definitions are integers. Definitions of an integer that are not integers are converted.
+    const defs = new Map<string, ts.Expression[]>();
+    const intDemand = new Set<string>();
+    /** Variables whose types are their elements', from destructuring. */
+    const fixed = new Set<string>();
+    const selfArgs: [string, number, ts.Expression][] = [];
+    const walk = (n: ts.Node) => {
+      if (ts.isVariableDeclarationList(n)) {
+        if (!(n.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) fail(n, 'verification requires let or const declarations');
+        for (const d of n.declarations) {
+          if (ts.isArrayBindingPattern(d.name)) {
+            if (!d.initializer) fail(d, 'a destructuring declaration has an initializer');
+            const els = d.name.elements;
+            if (els.length !== 2 || !ts.isBindingElement(els[0]) || !ts.isBindingElement(els[1]) || els[0].dotDotDotToken || !els[1].dotDotDotToken ||
+                !ts.isIdentifier(els[0].name) || !ts.isIdentifier(els[1].name) || els[0].initializer || els[1].initializer) fail(d, 'destructuring declarations have the form [head, ...tail]');
+            const at = checkedType(tr.checker.getTypeAtLocation(d.initializer!), d.initializer!);
+            if (at.k !== 'arr') fail(d.initializer!, 'a destructured array is an array of primitives');
+            declare(els[0].name as ts.Identifier, { k: at.el }, false);
+            fixed.add((els[0].name as ts.Identifier).text);
+            declare(els[1].name as ts.Identifier, at, false);
+            continue;
+          }
+          if (!ts.isIdentifier(d.name) || !d.initializer) fail(d, 'verification requires initialized identifier declarations');
+          const k = typeOf(d.type, d) ?? checkedType(tr.checker.getTypeAtLocation(d.name), d);
+          declare(d.name, k, false);
+          defs.set(d.name.text, [...(defs.get(d.name.text) ?? []), d.initializer]);
+        }
+      }
+      if (ts.isBinaryExpression(n) && ts.isIdentifier(n.left) && isAssign(n.operatorToken.kind)) {
+        defs.set(n.left.text, [...(defs.get(n.left.text) ?? []), n.right]);
+      }
+      if (ts.isElementAccessExpression(n)) demandInt(n.argumentExpression);
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.GreaterThanGreaterThanToken) demandInt(n.left);
+      if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && ts.isIdentifier(n.operand) &&
+          (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) intDemand.add(n.operand.text);
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'slice') n.arguments.forEach(demandInt);
+      if (ts.isCallExpression(n) && isModuleCall(n)) {
+        const g = (n.expression as ts.Identifier).text;
+        if (scc.includes(g)) n.arguments.forEach((a, i) => selfArgs.push([g, i, a]));
+        else n.arguments.forEach((a, i) => { if (infos.get(g)!.params[i]?.ty.k === 'int') demandInt(a); });
+      }
+      ts.forEachChild(n, walk);
+    };
+    const demandInt = (e: ts.Expression): void => {
+      e = strip(e);
+      if (ts.isIdentifier(e)) intDemand.add(e.text);
+      else if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source))) { demandInt(e.left); demandInt(e.right); }
+      else if (ts.isPrefixUnaryExpression(e) || ts.isPostfixUnaryExpression(e)) { if (ts.isIdentifier(e.operand)) intDemand.add(e.operand.text); }
+    };
+    walk(f.body!);
+    // The variables of `@decreases` measures are integers.
+    const tagged = (n: ts.Node) => {
+      const tag = ts.getJSDocTags(n).find(t => t.tagName.text === 'decreases');
+      if (tag && typeof tag.comment === 'string') {
+        const ids = (m: ts.Node) => { if (ts.isIdentifier(m) && !(ts.isPropertyAccessExpression(m.parent) && m.parent.name === m)) intDemand.add(m.text); ts.forEachChild(m, ids); };
+        ids(ts.createSourceFile('m.ts', tag.comment, ts.ScriptTarget.ESNext, true));
+      }
+      ts.forEachChild(n, tagged);
+    };
+    tagged(f);
+    for (let size = -1; size !== intDemand.size;) {
+      size = intDemand.size;
+      for (const n of [...intDemand]) for (const d of defs.get(n) ?? []) demandInt(d);
+      for (const [g, i, a] of selfArgs) {
+        const gd = decls.find(d => d.name!.text === g)!;
+        if (g === name ? intDemand.has(gd.parameters[i]?.name.getText(source)) : infos.get(g)!.params[i]?.ty.k === 'int') demandInt(a);
+      }
+    }
+    for (const v of vars.values()) if (v.ty.k === 'num' && !fixed.has(v.name) && (!v.param || intDemand.has(v.name))) v.ty = { k: 'int' };
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const v of vars.values()) {
+        if (v.ty.k !== 'int' || v.param || intDemand.has(v.name)) continue;
+        if ((defs.get(v.name) ?? []).some(d => !intExpr(d))) { v.ty = { k: 'num' }; changed = true; }
+      }
+    }
+    // Parameters keep the types callers see; a parameter used as an integer is an integer.
+    info.params.forEach((p, i) => { p.ty = vars.get(p.name)!.ty; });
+    function intExpr(e: ts.Expression): boolean {
+      e = strip(e);
+      if (ts.isNumericLiteral(e)) return Number.isInteger(Number(e.text));
+      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)) return Number.isInteger(Number(e.operand.text));
+      if (ts.isIdentifier(e)) return vars.get(e.text)?.ty.k === 'int';
+      if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') return true;
+      if (isModuleCall(e)) { const g = (e.expression as ts.Identifier).text; return (scc.includes(g) && firstPass) || infos.get(g)!.result.ty.k === 'int'; }
+      if (ts.isConditionalExpression(e)) return intExpr(e.whenTrue) && intExpr(e.whenFalse);
+      if (ts.isBinaryExpression(e)) {
+        const op = e.operatorToken.getText(source);
+        if (['+', '-', '*'].includes(op)) return intExpr(e.left) && intExpr(e.right);
+        if (op === '>>') return true;
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression) && e.expression.expression.text === 'Math' && e.expression.name.text === 'floor') return true;
+      return false;
+    }
+    const all = [...vars.values()];
+    const V = (n: string) => vars.get(n);
+    const varLit = (v: Var) => `.${q(v.name)}`;
+    const slotLit = (sl: Slot) => `⟨${varLit(sl.v)}, ${sl.mutable}, ${sl.init}⟩`;
+    const scopeLit = (sc: Scope) => `[${sc.map(slotLit).join(', ')}]`;
+    // Scope lists are shared: each distinct one is an abbreviation.
+    const scopeDefs = new Map<string, string>();
+    const scsLit = (scs: Scope[]) => {
+      const text = `[${scs.map(scopeLit).join(', ')}]`;
+      if (!scopeDefs.has(text)) scopeDefs.set(text, `scs${scopeDefs.size}`);
+      return scopeDefs.get(text)!;
+    };
+    const SCS = (scs: Scope[]) => `(σ := State) (scs := ${scsLit(scs)})`;
+    const find = (scs: Scope[], n: ts.Identifier): Slot => {
+      for (const sc of scs) for (const sl of sc) if (sl.v.name === n.text) {
+        if (!sl.init) fail(n, `${n.text} is read before its initialization`);
+        return sl;
+      }
+      return fail(n, `unknown variable ${n.text}`);
+    };
+    let fresh = 0;
+    const nm = () => `x${fresh++}`;
+    const getter = (v: Var) => `(fun (s : State) => s.${q(v.name)})`;
+    const hget = '(fun _ => rfl)';
+    const inScope = '(by decide)';
+
+    // Which variables the body writes: arrays it writes in place or passes to a function that
+    // writes them, and records whose fields it assigns.
+    const written = new Set<string>();
+    const sccCalls: [string, number, string][] = [];
+    const scanW = (n: ts.Node) => {
+      if (ts.isBinaryExpression(n) && isAssign(n.operatorToken.kind)) {
+        const l = strip(n.left);
+        const targets = ts.isArrayLiteralExpression(l) ? l.elements.map(x => strip(x as ts.Expression)) : [l];
+        for (const x of targets) {
+          if (ts.isElementAccessExpression(x) && ts.isIdentifier(x.expression)) written.add(x.expression.text);
+          if (ts.isPropertyAccessExpression(x) && ts.isIdentifier(x.expression)) written.add(x.expression.text);
+        }
+      }
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'push' && ts.isIdentifier(n.expression.expression)) written.add(n.expression.expression.text);
+      if (ts.isCallExpression(n) && isModuleCall(n)) {
+        const g = (n.expression as ts.Identifier).text;
+        n.arguments.forEach((a, i) => {
+          const x = strip(a);
+          if (!ts.isIdentifier(x)) return;
+          if (scc.includes(g)) sccCalls.push([g, i, x.text]);
+          else if (infos.get(g)!.writes[i]) written.add(x.text);
+        });
+      }
+      ts.forEachChild(n, scanW);
+    };
+    scanW(f.body!);
+    info.writes = info.params.map(v => isObj(v.ty) && written.has(v.name));
+    const result = info.result;
+    const params: Scope = info.params.map(v => ({ v: V(v.name)!, mutable: true, init: true }));
+    const writable = all.filter(v => isObj(v.ty) && written.has(v.name));
+    const hasRecs = all.some(v => v.ty.k === 'recs');
+    if (writable.some(v => v.ty.k === 'rec') && hasRecs) fail(f, 'a function writing a record has no arrays of records');
+    for (const v of writable) if (v.ty.k === 'recs') fail(v.node, 'arrays of records are not written');
+    for (const v of writable) if (v.ty.k === 'rec' && v.param) fail(v.node, 'record parameters are not written');
+
+    // Pure expressions.
+    function pure(e: ts.Expression, scs: Scope[]): PE {
+      e = strip(e);
+      const S = SCS(scs);
+      if (ts.isNumericLiteral(e) || (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand))) {
+        const v = ts.isNumericLiteral(e) ? Number(e.text) : -Number((e.operand as ts.NumericLiteral).text);
+        if (ts.isPrefixUnaryExpression(e)) {
+          if (!Number.isInteger(v) || v === 0) fail(e, 'negative literals are nonzero integers');
+          return { kind: 'int', model: `some (${v} : Int)`, proof: `(pure_int_neg ${S} (${v}) (n := ${numberLit(-v)}) (by decide) (by decide))` };
+        }
+        if (Number.isInteger(v) && Math.abs(v) <= 2 ** 53) return { kind: 'int', model: `some (${v} : Int)`, proof: `(pure_int ${S} ${v} (n := ${numberLit(v)}) (by decide) (by decide))` };
+        return { kind: 'num', model: `some ${numberLit(v)}`, proof: `(pure_num ${S} ${numberLit(v)})` };
+      }
+      if (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) {
+        const b = e.kind === ts.SyntaxKind.TrueKeyword;
+        return { kind: 'bool', model: `some ${b}`, proof: `(pure_bool ${S} ${b})` };
+      }
+      if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) {
+        return { kind: 'str', model: `some ${jsString(e.text)}`, proof: `(pure_str ${S} ${jsString(e.text)})` };
+      }
+      if (ts.isIdentifier(e)) {
+        const sl = find(scs, e);
+        if (isObj(sl.v.ty)) fail(e, 'an object is used as a value');
+        return { kind: sl.v.ty.k as Kind, model: `some s.${q(sl.v.name)}`, proof: `(pure_var ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})` };
+      }
+      if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') {
+        if (ts.isIdentifier(e.expression)) {
+          const v = V(e.expression.text);
+          if (v && (v.ty.k === 'arr' || v.ty.k === 'recs')) {
+            const sl = find(scs, e.expression);
+            return { kind: 'int', model: `some (len s.${q(sl.v.name)})`, proof: `(${v.ty.k === 'arr' ? 'pure_length' : 'pure_lengthRecords'} ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})` };
+          }
+        }
+        const t = pure(e.expression, scs);
+        if (t.kind !== 'str') fail(e, 'length of a string or an array variable');
+        return { kind: 'int', model: `(${t.model}).bind slen`, proof: `(pure_slength ${t.proof})` };
+      }
+      if (ts.isPropertyAccessExpression(e)) {
+        const fieldOf = (rname: string) => {
+          const fld = records.get(rname)!.fields.find(([n]) => n === e.name.text);
+          if (!fld) fail(e.name, `${rname} has no field ${e.name.text}`);
+          return fld![1];
         };
-        const guard = cond(expr(ts.isWhileStatement(l.node) ? l.node.expression : l.node.condition!, l.vars, 'boolean', scratch));
-        const step = model(statements(l.node.statement), l.vars, scratch, iterate, { brk: invAt, cont: iterate }, undefined);
-        const after = `let ${tuple(l.changed.map(q))} := (${q(l.name)} ${largs})\n${inv} ${largs}${hasBreak(l.node.statement) ? '' : ` ∧ ¬(${guard})`}`;
-        const prefix = (site: (vs: Vars) => string) => model(body, params, scratch, () => 'True', undefined, site);
-        const L = lineOf(l.node), pos = str(position(l.node));
-        const init = `${q(l.name)}.invariant_init_${L}`, preserved = `${q(l.name)}.invariant_preserved_${L}`;
-        const loopFacts = `[${[inv, ...facts].join(', ')}] [${eqs}]`;
-        out.push(at(l.node, `def ${inv} ${lbinders} : Prop :=\n  ${tags.map(t => par(proposition(t.expr, l.vars, undefined, f))).join(' ∧ ')}`));
-        out.push(at(l.node, `ts_obligation ${init} ${str(tr.file)} ${pos} "loop invariant on entry" [${deps.join(', ')}] ${binders} ${reqBinders} :\n${indent(prefix(invAt))} := by\n  ts_auto ${loopFacts}`));
-        out.push(at(l.node, `ts_obligation ${preserved} ${str(tr.file)} ${pos} "loop invariant preservation" [${deps.join(', ')}] ${lbinders} (hinv : ${inv} ${largs}) :\n  if h : ${guard} then\n${indent(step, 4)}\n  else True := by\n  repeat' split\n  all_goals ts_auto ${loopFacts}`));
-        out.push(at(l.node, `ts_theorem ${q(l.name + '_invariant')} ${pos} [${preserved}] ${lbinders} :\n  ${inv} ${largs} →\n${indent(after)} := by\n  fun_induction ${q(l.name)} ${largs} <;> intro hinv <;> have hstep := ${preserved} ${l.params.map(() => '_').join(' ')} hinv\n  all_goals first\n    | exact ⟨hinv, by assumption⟩\n    | exact hinv\n    | (simp only [↓reduceDIte, *] at hstep; first | exact hstep | (apply_assumption; exact hstep))`));
-        out.push(at(l.node, `ts_theorem ${q(l.name + '_entry')} ${pos} [${init}, ${q(l.name + '_invariant')}] ${binders} ${reqBinders} :\n${indent(prefix(() => after))} := by\n  exact ${q(l.name + '_invariant')} ${l.params.map(() => '_').join(' ')} (${init} ${args} ${reqArgs})`));
-        facts.push(inv);
-        deps.push(q(l.name + '_entry'));
+        const field = `(fun r => r.${q(e.name.text)}) (by intro r; rfl) (fun _ => trivial)`;
+        if (ts.isIdentifier(e.expression)) {
+          const sl = find(scs, e.expression);
+          if (sl.v.ty.k !== 'rec') fail(e, 'a field of a record variable');
+          const k = fieldOf((sl.v.ty as { name: string }).name);
+          return { kind: k, model: `some (s.${q(sl.v.name)}).${q(e.name.text)}`, proof: `(pure_field ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${str(e.name.text)} ${field})` };
+        }
+        const x = strip(e.expression);
+        if (ts.isElementAccessExpression(x) && ts.isIdentifier(x.expression)) {
+          const sl = find(scs, x.expression);
+          if (sl.v.ty.k !== 'recs') fail(e, 'a field of an element of an array of records');
+          const k = fieldOf(sl.v.ty.name);
+          const key = asInt(pure(x.argumentExpression, scs), x.argumentExpression);
+          const y = nm();
+          return { kind: k, model: `(${key.model}).bind fun ${y} => (idx s.${q(sl.v.name)} ${y}).map fun r => r.${q(e.name.text)}`, proof: `(pure_elemField ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${key.proof} ${str(e.name.text)} ${field})` };
+        }
+        fail(e, 'unsupported property access');
       }
-      const post = new Map(params), result = pure(`(${q(f.name)} ${args})`, f.result);
-      post.set('result', makeV(result, false, false));
-      if (f.effect) post.set(f.effect, makeV(result, false, false));
-      const ensNames = unique(c.ensures.map(t => `${q(f.name)}.ensures_${lineOf(t.expr)}`));
-      const concls = c.ensures.map(t => proposition(t.expr, post, params, f));
-      const auto = `ts_auto [${facts.join(', ')}] [${eqs}]`;
-      const steps = [
-        ...(tags.length ? [`have hloop := ${q(l.name + '_entry')} ${args} ${reqArgs}`] : []),
-        f.recursive && !mutual(f) ? `fun_induction ${q(f.name)} ${args} <;> ${auto}` : `unfold ${q(f.name)}\n  ${tags.length ? `ts_loop_result ${q(l.name)} (${l.changed.map(q).join(' ')})\n  ` : ''}${auto}`];
-      c.ensures.forEach((t, i) => out.push(at(t.expr, `ts_obligation ${ensNames[i]} ${str(tr.file)} ${str(position(t.expr))} ${str('postcondition `' + t.text + '`')} [${deps.join(', ')}] ${binders} ${reqBinders} :\n  ${concls[i]} := by\n  ${steps.join('\n  ')}`)));
-      if (c.ensures.length) out.push(at(f.node, `ts_theorem ${q(f.name + '_spec')} ${str(position(f.node))} [${ensNames.join(', ')}] ${binders} ${reqBinders} :\n  ${concls.map(par).join(' ∧ ')} := by\n  exact ${c.ensures.length === 1 ? `${ensNames[0]} ${args} ${reqArgs}` : `⟨${ensNames.map(n => `${n} ${args} ${reqArgs}`).join(', ')}⟩`}`));
+      if (ts.isElementAccessExpression(e) && ts.isIdentifier(e.expression) && V(e.expression.text)?.ty.k === 'arr') {
+        const sl = find(scs, e.expression);
+        const k = asInt(pure(e.argumentExpression, scs), e.argumentExpression);
+        const x = nm();
+        const el = (sl.v.ty as { el: Prim }).el;
+        return { kind: `${el}U` as Kind, model: `(${k.model}).bind fun ${x} => read s.${q(sl.v.name)} ${x}`, proof: `(pure_index ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${k.proof})` };
+      }
+      if (ts.isElementAccessExpression(e)) {
+        const t = pure(e.expression, scs);
+        if (t.kind !== 'str') fail(e, 'indexing a string or an array variable');
+        const k = asInt(pure(e.argumentExpression, scs), e.argumentExpression);
+        const x = nm(), y = nm();
+        return { kind: 'str', model: `(${t.model}).bind fun ${x} => (${k.model}).bind fun ${y} => sidx ${x} ${y}`, proof: `(pure_sindex ${t.proof} ${k.proof})` };
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression) &&
+          e.expression.expression.text === 'Math') {
+        const m = e.expression.name.text;
+        const g1: { [m: string]: [string, string] } = { floor: ['JS.Number.floor', 'mathP_floor'], round: ['JS.Number.round', 'mathP_round'], sqrt: ['JS.Number.sqrt', 'mathP_sqrt'] };
+        if (m in g1 && e.arguments.length === 1) {
+          const a = asNum(pure(e.arguments[0], scs), e.arguments[0]);
+          const [g, h] = g1[m];
+          const x = nm();
+          return { kind: 'num', model: `(${a.model}).bind fun ${x} => some (${g} ${x})`, proof: `(pure_math1 henv.math ${inScope} ${str(m)} (by decide) ${g} ${h} ${a.proof})` };
+        }
+        if (m === 'max' && e.arguments.length === 2) {
+          const a = asNum(pure(e.arguments[0], scs), e.arguments[0]), b = asNum(pure(e.arguments[1], scs), e.arguments[1]);
+          const x = nm(), y = nm();
+          return { kind: 'num', model: `(${a.model}).bind fun ${x} => (${b.model}).bind fun ${y} => some (maxP ${x} ${y})`, proof: `(pure_math2 henv.math ${inScope} "max" (by decide) maxP mathP_max ${a.proof} ${b.proof})` };
+        }
+        fail(e, `unsupported Math.${m}`);
+      }
+      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) {
+        const a = pure(e.operand, scs);
+        if (a.kind !== 'bool') fail(e, 'negation of a non-Boolean');
+        return { kind: 'bool', model: `(${a.model}).map (!·)`, proof: `(pure_not ${a.proof})` };
+      }
+      if (ts.isConditionalExpression(e)) {
+        const c = pure(e.condition, scs);
+        if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
+        const a = pure(e.whenTrue, scs), b = pure(e.whenFalse, scs);
+        const k = a.kind === 'int' && b.kind === 'int' ? 'int' : a.kind === b.kind ? a.kind : (a.kind === 'int' || a.kind === 'num') && (b.kind === 'int' || b.kind === 'num') ? 'num' : fail(e, 'the branches of a conditional have one type');
+        const ca = k === 'num' && a.kind === 'int' ? toNum(a) : a, cb = k === 'num' && b.kind === 'int' ? toNum(b) : b;
+        const x = nm();
+        return { kind: k, model: `(${c.model}).bind fun ${x} => if ${x} then ${ca.model} else ${cb.model}`, proof: `(pure_cond ${c.proof} ${ca.proof} ${cb.proof})` };
+      }
+      if (ts.isBinaryExpression(e)) {
+        const op = e.operatorToken.getText(source);
+        if (op === '&&' || op === '||') {
+          const a = pure(e.left, scs), b = pure(e.right, scs);
+          if (a.kind !== 'bool' || b.kind !== 'bool') fail(e, `${op} of non-Booleans`);
+          const x = nm();
+          return op === '&&'
+            ? { kind: 'bool', model: `(${a.model}).bind fun ${x} => if ${x} then ${b.model} else some false`, proof: `(pure_and ${a.proof} ${b.proof})` }
+            : { kind: 'bool', model: `(${a.model}).bind fun ${x} => if ${x} then some true else ${b.model}`, proof: `(pure_or ${a.proof} ${b.proof})` };
+        }
+        if (op === '>>') {
+          if (!ts.isNumericLiteral(e.right) || e.right.text !== '1') fail(e, 'only shifts by 1 are supported');
+          const a = asInt(pure(e.left, scs), e.left);
+          return { kind: 'int', model: `(${a.model}).bind isar1`, proof: `(pure_isar1 ${a.proof} (n := ${numberLit(1)}) (by decide))` };
+        }
+        const a = pure(e.left, scs), b = pure(e.right, scs);
+        const x = nm(), y = nm();
+        const both = (r: string, l = a, m = b) => `(${l.model}).bind fun ${x} => (${m.model}).bind fun ${y} => ${r}`;
+        if (a.kind === 'str' || b.kind === 'str') {
+          if (a.kind !== 'str' || b.kind !== 'str') fail(e, `${op} of a string and a non-string`);
+          if (op === '+') return { kind: 'str', model: `(${a.model}).bind fun ${x} => (${b.model}).map fun ${y} => ${x} ++ ${y}`, proof: `(pure_sconcat ${a.proof} ${b.proof})` };
+          if (op === '===' || op === '!==') return { kind: 'bool', model: both(`some (decide (${x} = ${y}) != ${op === '!=='})`), proof: `(pure_seq ${a.proof} ${b.proof} ${op === '!=='})` };
+          fail(e, `unsupported string operator ${op}`);
+        }
+        if (['+', '-', '*'].includes(op) && a.kind === 'int' && b.kind === 'int') {
+          const g = { '+': 'iadd', '-': 'isub', '*': 'imul' }[op]!;
+          return { kind: 'int', model: both(`${g} ${x} ${y}`), proof: `(pure_${g} ${a.proof} ${b.proof})` };
+        }
+        if (['+', '-', '*', '/'].includes(op)) {
+          numeric(a, e.left); numeric(b, e.right);
+          const g = { '+': 'Number.add', '-': 'Number.sub', '*': 'Number.mul', '/': 'Number.div' }[op]!;
+          const h = { '+': 'binaryQ_add', '-': 'binaryQ_sub', '*': 'binaryQ_mul', '/': 'binaryQ_div' }[op]!;
+          const tag = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div' }[op]!;
+          return { kind: 'num', model: both(`some (${g} (Numeric.toNum ${x}) (Numeric.toNum ${y}))`), proof: `(pure_narith ${a.proof} ${b.proof} .${tag} ${g} ${h} (by simp))` };
+        }
+        const cmp: { [op: string]: [string, string, string, string] } = {
+          '<': ['lt', 'decide (X < Y)', 'binaryQ_lt_int', 'lt'], '>': ['gt', 'decide (Y < X)', 'binaryQ_gt_int', 'gt'],
+          '<=': ['le', 'decide (X ≤ Y)', 'binaryQ_le_int', 'le'], '>=': ['ge', 'decide (Y ≤ X)', 'binaryQ_ge_int', 'ge'],
+          '===': ['strictEq', 'decide (X = Y)', 'binaryQ_eq_int', ''], '!==': ['strictNe', 'decide (X ≠ Y)', 'binaryQ_ne_int', ''],
+          '==': ['looseEq', 'decide (X = Y)', 'binaryQ_looseEq_int', ''], '!=': ['looseNe', 'decide (X ≠ Y)', 'binaryQ_looseNe_int', ''],
+        };
+        if (op in cmp) {
+          const [tag, r, h, nop] = cmp[op];
+          if (a.kind === 'int' && b.kind === 'int') {
+            const rr = r.replace('X', 'a').replace('Y', 'b');
+            return { kind: 'bool', model: both(`some (${r.replace('X', x).replace('Y', y)})`), proof: `(pure_icmp ${a.proof} ${b.proof} .${tag} (fun a b => ${rr}) ${h} (by simp))` };
+          }
+          if (a.kind === 'bool' && b.kind === 'bool' && (op === '===' || op === '!==')) fail(e, 'comparison of Booleans');
+          if (nop) {
+            numeric(a, e.left); numeric(b, e.right);
+            const lhs = a.kind === 'int' ? toNum(a) : a, rhs = b.kind === 'int' ? toNum(b) : b;
+            return { kind: 'bool', model: both(`some (${nop} (Numeric.toNum ${x}) (Numeric.toNum ${y}))`, lhs, rhs), proof: `(pure_ncmp ${lhs.proof} ${rhs.proof} .${tag} ${nop} binaryQ_${nop} (by simp))` };
+          }
+          const neg = op === '!==';
+          if (op === '===' || op === '!==') {
+            const lhs = a.kind === 'int' ? toNum(a) : a, rhs = b.kind === 'int' ? toNum(b) : b;
+            if (lhs.kind === 'num' && rhs.kind === 'num') return { kind: 'bool', model: both(`some (eq ${x} ${y} != ${neg})`, lhs, rhs), proof: `(pure_neq ${lhs.proof} ${rhs.proof} ${neg})` };
+            if (lhs.kind === 'numU' && rhs.kind === 'num') return { kind: 'bool', model: both(`some (eqU ${x} ${y} != ${neg})`, lhs, rhs), proof: `(pure_ueq ${lhs.proof} ${rhs.proof} ${neg})` };
+          }
+          if (op === '==' || op === '!=') {
+            const rhs = b.kind === 'int' ? toNum(b) : b;
+            if (a.kind === 'numU' && rhs.kind === 'num') return { kind: 'bool', model: both(`some (eqU ${x} ${y} != ${op === '!='})`, a, rhs), proof: `(pure_looseU ${a.proof} ${rhs.proof} ${op === '!='})` };
+          }
+          fail(e, `unsupported operand kinds ${a.kind} and ${b.kind} of ${op}`);
+        }
+      }
+      return fail(e, `unsupported expression ${ts.SyntaxKind[e.kind]}`);
     }
-    return out;
+    function asInt(p: PE, n: ts.Node): PE {
+      if (p.kind === 'num') return { kind: 'int', model: `(${p.model}).bind toIntP`, proof: `(pure_ofNum ${p.proof})` };
+      if (p.kind !== 'int') fail(n, 'expected an integer');
+      return p;
+    }
+    /** A value as a Number, for arithmetic and `Math`. */
+    function asNum(p: PE, n: ts.Node): PE {
+      if (p.kind === 'int') return toNum(p);
+      if (p.kind === 'numU') return { kind: 'num', model: `(${p.model}).bind id`, proof: `(pure_defined ${p.proof})` };
+      if (p.kind !== 'num') fail(n, 'expected a number');
+      return p;
+    }
+    function numeric(p: PE, n: ts.Node) {
+      if (!['int', 'num', 'numU'].includes(p.kind)) fail(n, 'expected a number');
+    }
+    function toNum(p: PE): PE {
+      return { kind: 'num', model: `(${p.model}).map JS.Number.ofInt`, proof: `(pure_toNum ${p.proof})` };
+    }
+    /** A value of `number | null`. */
+    function nullable(e: ts.Expression, scs: Scope[]): PE {
+      e = strip(e);
+      if (e.kind === ts.SyntaxKind.NullKeyword) return { kind: 'int', model: 'some none', proof: `(pure_null ${SCS(scs)})` };
+      if (ts.isConditionalExpression(e)) {
+        const c = pure(e.condition, scs);
+        if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
+        const a = nullable(e.whenTrue, scs), b = nullable(e.whenFalse, scs);
+        const x = nm();
+        return { kind: 'int', model: `(${c.model}).bind fun ${x} => if ${x} then ${a.model} else ${b.model}`, proof: `(pure_cond ${c.proof} ${a.proof} ${b.proof})` };
+      }
+      if (result.ty.k !== 'int') fail(e, 'a nullable result is an integer or null');
+      const v = stored(e, scs, result.ty as Ty);
+      return { kind: 'int', model: `(${v.model}).map some`, proof: `(pure_some ${v.proof})` };
+    }
+    /** An expression stored in a scalar variable of type `t`. */
+    function stored(e: ts.Expression, scs: Scope[], t: Ty): PE {
+      const p = pure(e, scs);
+      const k = t.k;
+      if (p.kind === k) return p;
+      if (p.kind === `${k}U`) return { kind: k as Kind, model: `(${p.model}).bind id`, proof: `(pure_defined ${p.proof})` };
+      if (k === 'num' && p.kind === 'int') return toNum(p);
+      if (k === 'int' && p.kind === 'num') return { kind: 'int', model: `(${p.model}).bind toIntP`, proof: `(pure_ofNum ${p.proof})` };
+      if (k === 'int' && p.kind === 'numU') return { kind: 'int', model: `((${p.model}).bind id).bind toIntP`, proof: `(pure_ofNum (pure_defined ${p.proof}))` };
+      return fail(e, `a ${p.kind} value is stored in a ${k} variable`);
+    }
+
+    /** Object-valued expressions. */
+    function obj(e: ts.Expression, scs: Scope[], want: Ty): OE {
+      e = strip(e);
+      const S = SCS(scs);
+      if (want.k === 'arr' && ts.isArrayLiteralExpression(e)) {
+        const el = want.el;
+        const elems = e.elements.map(x => {
+          if (ts.isSpreadElement(x)) {
+            const y = strip(x.expression);
+            if (ts.isIdentifier(y) && V(y.text)) {
+              const sl = find(scs, y);
+              if (!tyEq(sl.v.ty, want)) fail(x, 'a spread array has the element type of the literal');
+              return { model: (r: string) => `(${r}).map fun r => s.${q(sl.v.name)} ++ r`, proof: (r: string) => `(elems_spreadVar ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${r})` };
+            }
+            const o = obj(y, scs, want);
+            const t = nm();
+            return { model: (r: string) => `(${o.model}).bind fun ${t} => (${r}).map fun r => ${t} ++ r`, proof: (r: string) => `(elems_spreadObj ${o.proof} ${r})` };
+          }
+          const v = stored(x, scs, { k: el });
+          const t = nm();
+          return { model: (r: string) => `(${v.model}).bind fun ${t} => (${r}).map fun r => #[${t}] ++ r`, proof: (r: string) => `(elems_expr ${v.proof} ${r})` };
+        });
+        const model = elems.reduceRight((acc, p) => p.model(acc), 'some #[]');
+        const proof = elems.reduceRight((acc, p) => p.proof(acc), `(elems_nil ${S})`);
+        return { ty: want, model: `(${model}).bind arrayOf`, proof: `(simObj_array ${proof})`, weak: false };
+      }
+      if (want.k === 'recs' && ts.isArrayLiteralExpression(e)) {
+        const elems = e.elements.map(x => {
+          const y = strip(x as ts.Expression);
+          if (!ts.isIdentifier(y)) fail(x, 'an array of records lists record variables');
+          const sl = find(scs, y);
+          if (sl.v.ty.k !== 'rec' || sl.v.ty.name !== want.name) fail(x, `expected a ${want.name}`);
+          if (written.has(sl.v.name)) fail(x, 'a record the function writes is not put in an array');
+          return sl;
+        });
+        const model = elems.reduceRight((acc, sl) => `(${acc}).map fun r => #[s.${q(sl.v.name)}] ++ r`, 'some #[]');
+        const proof = elems.reduceRight((acc, sl) => `(refs_var ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${acc})`, `(refs_nil ${S})`);
+        return { ty: want, model: `(${model}).bind arrayOf`, proof: `(simObj_records ${proof})`, weak: false };
+      }
+      if (want.k === 'rec' && ts.isObjectLiteralExpression(e)) {
+        const rec = records.get(want.name)!;
+        const props = e.properties.map(p => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) ? p : fail(p, 'a record literal has fixed keys and values'));
+        if (props.length !== rec.fields.length || props.some((p, i) => (p.name as ts.Identifier).text !== rec.fields[i][0])) fail(e, `a ${want.name} literal lists the fields ${rec.fields.map(f => f[0]).join(', ')} in order`);
+        const vals = props.map((p, i) => stored(p.initializer, scs, { k: rec.fields[i][1] }));
+        const xs = vals.map(() => nm());
+        const model = vals.reduceRight((acc, v, i) => `(${v.model}).bind fun ${xs[i]} => ${acc}`, `some (⟨${xs.join(', ')}⟩ : ${q(want.name)})`);
+        const F = vals.reduceRight((acc, v) => `(vals_cons ${v.proof} ${acc})`, `(vals_nil ${S})`);
+        const keys = `[${rec.fields.map(f => jsString(f[0])).join(', ')}]`;
+        const hf = `(by intro s a h; ${vals.map((_, i) => `obtain ⟨${xs[i]}, h${xs[i]}, h⟩ := Option.bind_eq_some_iff.1 h`).join('; ')}; cases h; exact ⟨[${xs.map(x => `Enc.enc ${x}`).join(', ')}], by rw [${xs.map(x => `h${x}`).join(', ')}]; rfl, rfl⟩)`;
+        return { ty: want, model, proof: `(simObj_record ${keys} ${F} ${hf} rfl (by decide) (by decide) (by simp))`, weak: false };
+      }
+      if (ts.isConditionalExpression(e)) {
+        const c = pure(e.condition, scs);
+        if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
+        let a = obj(e.whenTrue, scs, want), b = obj(e.whenFalse, scs, want);
+        const weak = a.weak || b.weak;
+        const w = (o: OE) => weak && !o.weak ? `(SimObj.weaken ${o.proof})` : o.proof;
+        const x = nm();
+        return { ty: want, model: `(${c.model}).bind fun ${x} => if ${x} then ${a.model} else ${b.model}`, proof: `(simObj_cond ${c.proof} ${w(a)} ${w(b)})`, weak };
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'slice' && ts.isIdentifier(e.expression.expression) && (want.k === 'arr')) {
+        const sl = find(scs, e.expression.expression);
+        if (!tyEq(sl.v.ty, want)) fail(e, 'slice of an array variable');
+        if (e.arguments.length < 1 || e.arguments.length > 2) fail(e, 'slice takes one or two arguments');
+        for (const a of e.arguments) if (!pureSyntaxTs(a)) fail(a, 'a slice argument is a variable or a literal');
+        const i = asInt(pure(e.arguments[0], scs), e.arguments[0]);
+        const xi = nm(), xj = nm();
+        if (e.arguments.length === 1) {
+          return {
+            ty: want,
+            model: `(${i.model}).bind fun ${xi} => (some none).bind fun ${xj} => sliceA s.${q(sl.v.name)} ${xi} ${xj}`,
+            proof: `(simObj_slice ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${i.proof} rfl (je := none) (fj := fun _ => some none) (fun L E es s st b hr h => by cases h; exact ⟨[], rfl, by simp⟩) (by intro s b h; cases h; simp))`,
+            weak: false,
+          };
+        }
+        const j = asInt(pure(e.arguments[1], scs), e.arguments[1]);
+        return {
+          ty: want,
+          model: `(${i.model}).bind fun ${xi} => ((${j.model}).map some).bind fun ${xj} => sliceA s.${q(sl.v.name)} ${xi} ${xj}`,
+          proof: `(simObj_slice ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${i.proof} rfl (je := some ${deep(e.arguments[1])}) (fj := fun s => (${j.model}).map some) (fun L E es s st b hr h => by obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.1 h; have hj := ${j.proof} L E es s st k hr hk; exact ⟨[.number (.ofInt k)], by simpa [evalPureArgs, evalPure_eq_evalP _ rfl] using hj.1, fun k' h' => by cases h'; exact ⟨rfl, hj.2⟩⟩) (by intro s b h; obtain ⟨k, -, rfl⟩ := Option.map_eq_some_iff.1 h; simp))`,
+          weak: false,
+        };
+      }
+      if (isModuleCall(e)) {
+        const c = call(e, scs, 'obj');
+        if (!tyEq(c.info.result.ty as Ty, want) || c.info.result.nullable) fail(e, `the result of ${c.info.name} does not have the expected type`);
+        return { ty: want, model: c.model, proof: `(simObj_call (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(c.info.name)}) ${c.proof})`, weak: c.weak! };
+      }
+      return fail(e, 'unsupported object expression');
+    }
+    /** The deep syntax of a TypeScript expression, for side conditions. */
+    function deep(e: ts.Expression): string {
+      return `(${leanExpr(tr.expression(e))})`;
+    }
+
+    /** A call of a module function: its shallow value and state after it, and the proof of the
+    premise of `simE_call`, `simObj_call` or `sim_call_stmt`. */
+    function call(e: ts.CallExpression, scs: Scope[], mode: 'stmt' | 'scalar' | 'obj'): { model: string; proof: string; info: FnInfo; weak?: boolean } {
+      const g = (e.expression as ts.Identifier).text;
+      const gi = infos.get(g)!;
+      if (V(g)) fail(e, `the variable ${g} shadows the function`);
+      if (e.arguments.length !== gi.params.length) fail(e, `${g} takes ${gi.params.length} arguments`);
+      const binds: string[] = [], callArgs: string[] = [], steps: string[] = [], specHyps: string[] = [], objLocs: string[] = [], objFrom: string[] = [];
+      const argObjs: { sl?: Slot; written: boolean; loc: string; holds: string; realm: string; tempIdx?: number }[] = [];
+      let st = 'st', hr = 'hr', k = 0, hxs = '(Extends.refl st)';
+      const temps: { holds: string; idx: number }[] = [];
+      let weak = false;
+      e.arguments.forEach((a, i) => {
+        const p = gi.params[i];
+        if (isObj(p.ty)) {
+          const x = strip(a);
+          if (ts.isIdentifier(x) && V(x.text)) {
+            const sl = find(scs, x);
+            if (!tyEq(sl.v.ty, p.ty)) fail(a, `expected ${JSON.stringify(p.ty)}`);
+            if (argObjs.some(o => o.sl?.v === sl.v)) fail(a, `the object ${x.text} is passed twice`);
+            argObjs.push({ sl, written: gi.writes[i], loc: `(L ${varLit(sl.v)})`, holds: '', realm: '' });
+            callArgs.push(`s.${q(sl.v.name)}`);
+            steps.push(`refine argsK_pure (evalP_objVar ${hr} (sl := ${slotLit(sl)}) ${inScope} rfl rfl) ?_`);
+            objLocs.push(`(L ${varLit(sl.v)})`);
+            if (!gi.writes[i]) {
+              if (written.has(sl.v.name)) objFrom.push('none'); else objFrom.push(`(ObjFrom.var (st := st) ⟨${slotLit(sl)}, by decide, rfl, rfl⟩ rfl (by rw [hwr]; decide))`);
+              weak = true;
+            }
+          } else {
+            if (gi.writes[i]) fail(a, `${g} writes this argument, which must be a variable`);
+            const o = obj(x, scs, p.ty);
+            const t = nm(), j = k++;
+            binds.push(`(${o.model}).bind fun ${t} =>`);
+            callArgs.push(t);
+            steps.push(`obtain ⟨${t}, h${t}, hm⟩ := Option.bind_eq_some_iff.1 hm`);
+            steps.push(`refine argsK_eff (Total.mono (${o.proof} L E es s ${st} ${t} ${hr} h${t}) (fun v st${j} ⟨hw${j}, hx${j}, l${j}, hv${j}, hd${j}, hf${j}⟩ => ⟨hw${j}, hx${j}, ?_⟩) (fun _ _ h => h))`);
+            steps.push(`subst hv${j}`);
+            for (const tp of temps) steps.push(`replace hd${tp.idx} := hd${tp.idx}.kept hx${j}.kept`);
+            steps.push(`have hr${j} := ${hr}.extend hw${j} hx${j}`);
+            steps.push(`have hfr${j} : ObjFrom Δ L ${scsLit(scs)} s st ${o.weak} l${j} := hf${j}.extend ${hxs}.objs_size`);
+            temps.push({ holds: `hd${j}`, idx: j });
+            argObjs.push({ written: false, loc: `l${j}`, holds: `hd${j}`, realm: `(ObjFrom.realm hr hfr${j})`, tempIdx: j });
+            objLocs.push(`l${j}`);
+            objFrom.push(`hfr${j}`);
+            if (o.weak) weak = true;
+            st = `st${j}`; hr = `hr${j}`; hxs = `(${hxs}.trans hx${j})`;
+          }
+        } else {
+          const v = stored(a, scs, p.ty);
+          const x = nm();
+          binds.push(`(${v.model}).bind fun ${x} =>`);
+          callArgs.push(x);
+          steps.push(`obtain ⟨${x}, h${x}, hm⟩ := Option.bind_eq_some_iff.1 hm`, `have e${x} := ${v.proof} L E es s ${st} ${x} ${hr} h${x}`, `refine argsK_pure e${x}.1 ?_`);
+          if (p.ty.k === 'int') specHyps.push(`e${x}.2`);
+        }
+      });
+      // The hypotheses of the callee's `Spec` for its object parameters, in the final state.
+      const objHyps: string[] = [];
+      for (const o of argObjs) {
+        if (o.sl) objHyps.push(`(${hr}.holds ⟨${slotLit(o.sl)}, by decide, rfl, rfl⟩ rfl rfl)`, `(${hr}.objs ${varLit(o.sl.v)} ⟨${slotLit(o.sl)}, by decide, rfl, rfl⟩ rfl).2.1`);
+        else objHyps.push(o.holds, `(ObjFrom.realm hr hfr${o.tempIdx})`);
+      }
+      const distinct: string[] = [];
+      for (let a = 0; a < argObjs.length; a++) for (let b = a + 1; b < argObjs.length; b++) {
+        if (!argObjs[a].written && !argObjs[b].written) continue;
+        const x = argObjs[a].sl!, y = argObjs[b].sl!;
+        distinct.push(`(${hr}.distinct ${varLit(x.v)} ${varLit(y.v)} ⟨${slotLit(x)}, by decide, rfl, rfl⟩ ⟨${slotLit(y)}, by decide, rfl, rfl⟩ rfl rfl (by decide) (by rw [hwr]; decide))`);
+      }
+      const effs = argObjs.filter(a => a.written).map(a => a.sl!);
+      const comp = (i: number) => i === 0 ? (effs.length ? 'r.1' : 'r') : `r${'.2'.repeat(i)}${i === effs.length ? '' : '.1'}`;
+      const s1 = effs.length ? `{ s with ${effs.map((sl, i) => `${q(sl.v.name)} := ${comp(i + 1)}`).join(', ')} }` : 's';
+      const callee = gi.scc.includes(name) ? q('rec_' + g) : q(g);
+      const model = `${binds.join(' ')} (${callee} ${callArgs.join(' ')}).map fun r => ${mode === 'stmt' ? s1 : mode === 'obj' ? comp(0) : `(${comp(0)}, ${s1})`}`.trim();
+      const spec = gi.scc.includes(name) ? `(${q('hrec_' + g)} ${callArgs.map(() => '_').join(' ')} _ hcall)` : `(${q(g + '_link')} hcall)`;
+      const apply = `(${spec} ${st} ${objLocs.join(' ')} ${hr}.world ${hr}.realmWorld ${hr}.realm hc ${[...objHyps, ...specHyps, ...distinct].join(' ')})`;
+      let final: string;
+      if (effs.length) {
+        const effList = `[${effs.map((sl, i) => `(${varLit(sl.v)}, ${comp(i + 1)}.toList.map Enc.enc)`).join(', ')}]`;
+        const memList = '(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ' + effs.map(() => 'rfl').join(' | ');
+        const hlive = `${memList} <;> first ${effs.map(sl => `| exact ⟨⟨${slotLit(sl)}, by decide, rfl, rfl⟩, _, rfl⟩`).join(' ')})`;
+        const hwr = `${memList} <;> simp [hwr])`;
+        const hval = `${memList} <;> rfl)`;
+        const hq = mode === 'stmt' ? '(fun _ _ _ h => h)' : gi.result.ty.k === 'unit' ? '(fun _ _ h h\' => ⟨h.1, h.2, h\'⟩)' : '(fun _ _ h h\' => ⟨h.1, h.2, h\'⟩)';
+        if (mode === 'obj') fail(e, 'a call that writes its arguments returns no object');
+        final = `exact RepL.ofCall ${hr} ${effList} ${hlive} ${hwr} ${hval}\n    (by intro y hy; cases y <;> first | rfl | exact (hy (by simp)).elim) ${hq}\n    ${apply}`;
+      } else if (mode === 'obj') {
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => callPost_obj hp ${hxs}.objs_size ${objLocs.length ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${objLocs.map(() => 'rfl').join(' | ')} <;> first ${objFrom.filter(x => x !== 'none').map(x => `| exact ${x}`).join(' ')})` : '(by intro p hp; simp at hp)'}) (fun _ _ h => h)`;
+        if (objFrom.includes('none')) fail(e, 'a call returning an object takes no object its caller writes');
+      } else if (mode === 'stmt') {
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => ${hr}.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1))) (fun _ _ h => h)`;
+      } else {
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => by obtain ⟨h1, h2, h3, h4⟩ := callPost_scalar hp; exact ⟨h1, h2, ${hr}.extend h3 h4⟩) (fun _ _ h => h)`;
+      }
+      const head = mode === 'stmt' ? `(fun L E es s st s' hr hm => by` : mode === 'obj' ? `(fun L E es s st a hr hm => by` : `(fun L E es s st a s' hr hm => by`;
+      const proof = `${head}
+  try dsimp only at hm
+  have hc0 := ${env}.of_rep henv hr hown
+  refine ⟨_, (hr.lookup_outer (x := ${str(g)}) (by decide) (by decide)).trans henv.${q(g + '_binding')}, ?_⟩
+  ${steps.join('\n  ')}
+  obtain ⟨r, hcall, hm⟩ := Option.map_eq_some_iff.1 hm
+  cases hm
+  have hc := ${env}.of_rep henv ${hr} hown
+  refine argsK_nil ${hr}.world ⟨hc.${q(g + '_closure')}.callable, ?_⟩
+  ${final})`;
+      return { model, proof, info: gi, weak };
+    }
+    /** An expression with effects whose value is a scalar of type `k`: its shallow value and
+    state, and the proof of its `SimE` judgment. */
+    function effE(e: ts.Expression, scs: Scope[], t: Ty | { k: 'unit' }, nullableResult: boolean): { model: string; proof: string } {
+      e = strip(e);
+      if (isModuleCall(e)) {
+        const c = call(e, scs, 'scalar');
+        if (!tyEq(c.info.result.ty as Ty, t as Ty) || c.info.result.nullable !== nullableResult) fail(e, `the result of ${c.info.name} does not have the expected type`);
+        return { model: c.model, proof: `(simE_call (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(c.info.name)}) ${c.proof})` };
+      }
+      if (ts.isConditionalExpression(e)) {
+        const c = pure(e.condition, scs);
+        if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
+        const a = effE(e.whenTrue, scs, t, nullableResult), b = effE(e.whenFalse, scs, t, nullableResult);
+        const x = nm();
+        return { model: `(${c.model}).bind fun ${x} => if ${x} then ${a.model} else ${b.model}`, proof: `(simE_cond ${c.proof} ${a.proof} ${b.proof})` };
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ['slice', 'startsWith', 'includes', 'indexOf'].includes(e.expression.name.text)) {
+        const m = e.expression.name.text;
+        const recv = e.expression.expression;
+        if (!pureSyntaxTs(recv)) fail(recv, 'a string method receiver is a variable');
+        const r = pure(recv, scs);
+        if (r.kind !== 'str') fail(recv, `${m} of a non-string`);
+        for (const a of e.arguments) if (!pureSyntaxTs(a)) fail(a, 'a string method argument is a variable or a literal');
+        const x = nm();
+        if (m === 'slice') {
+          const i = asInt(pure(e.arguments[0], scs), e.arguments[0]);
+          const xi = nm();
+          if (t.k !== 'str') fail(e, 'slice of a string is a string');
+          if (e.arguments.length === 1) return { model: `((${r.model}).bind fun ${x} => (${i.model}).bind fun ${xi} => if ${x}.length ≤ 2^53 then some (JS.Logic.sliceString ${x} (.ofInt ${xi}) (.ofNat ${x}.length)) else none).map fun a => (a, s)`, proof: `(simE_sslice1 ${r.proof} rfl ${i.proof} rfl)` };
+          const j = asInt(pure(e.arguments[1], scs), e.arguments[1]);
+          const xj = nm();
+          return { model: `((${r.model}).bind fun ${x} => (${i.model}).bind fun ${xi} => (${j.model}).map fun ${xj} => JS.Logic.sliceString ${x} (.ofInt ${xi}) (.ofInt ${xj})).map fun a => (a, s)`, proof: `(simE_sslice2 ${r.proof} rfl ${i.proof} rfl ${j.proof} rfl)` };
+        }
+        const n = pure(e.arguments[0], scs);
+        if (n.kind !== 'str' || e.arguments.length !== 1) fail(e, `${m} takes one string`);
+        const y = nm();
+        const [fnm, lem, k] = m === 'startsWith' ? [`JS.Builtins.String.matchesAt ${x} ${y} 0`, 'simE_startsWith', 'bool'] : m === 'includes' ? [`(JS.Builtins.String.findPosition false ${x} ${y} 0).isSome`, 'simE_includes', 'bool'] : [`sindexOf ${x} ${y}`, 'simE_indexOf', 'num'];
+        if (t.k !== k) fail(e, `${m} gives a ${k}`);
+        return { model: `((${r.model}).bind fun ${x} => (${n.model}).map fun ${y} => ${fnm}).map fun a => (a, s)`, proof: `(${lem} ${r.proof} rfl ${n.proof} rfl)` };
+      }
+      if (ts.isTemplateExpression(e)) {
+        if (t.k !== 'str') fail(e, 'a template is a string');
+        const subs = e.templateSpans.map(sp => {
+          const p = pure(sp.expression, scs);
+          if (p.kind === 'str') return { p, lem: 'strs_str', conv: (x: string) => x };
+          if (p.kind === 'int' || p.kind === 'num') return { p, lem: '(strs_num (fun _ => rfl))', conv: (x: string) => `(Numeric.toNum ${x}).toJSString` };
+          return fail(sp.expression, 'a template substitutes strings and numbers');
+        });
+        const texts = [e.head.text, ...e.templateSpans.map(sp => sp.literal.text)];
+        const xs = subs.map(() => nm());
+        const F = subs.reduceRight((acc, sb, i) => `(${sb.p.model}).bind fun ${xs[i]} => (${acc}).map (${sb.conv(xs[i])} :: ·)`, 'some []');
+        const proof = subs.reduceRight((acc, sb) => `(${sb.lem} ${sb.p.proof} ${acc})`, `(strs_nil ${SCS(scs)})`);
+        return { model: `(${F}).map fun ts => (tmpl ${jsString(texts[0])} (ts.zip [${texts.slice(1).map(jsString).join(', ')}]), s)`, proof: `(simE_template (texts := [${texts.map(jsString).join(', ')}]) ${proof} rfl)` };
+      }
+      if (t.k === 'unit' || isObj(t as Ty)) fail(e, 'unsupported expression');
+      const v = nullableResult ? nullable(e, scs) : stored(e, scs, t as Ty);
+      return { model: `(${v.model}).map fun a => (a, s)`, proof: `(simE_pure ${v.proof})` };
+    }
+    function isModuleCall(e: ts.Expression): e is ts.CallExpression {
+      return ts.isCallExpression(e) && ts.isIdentifier(e.expression) && fnNames.has(e.expression.text);
+    }
+    function hasEffects(n: ts.Node): boolean {
+      let r = false;
+      const w = (m: ts.Node) => {
+        if (ts.isCallExpression(m) && (isModuleCall(m) || (ts.isPropertyAccessExpression(m.expression) && ['slice', 'startsWith', 'includes', 'indexOf'].includes(m.expression.name.text)))) r = true;
+        if (ts.isTemplateExpression(m)) r = true;
+        ts.forEachChild(m, w);
+      };
+      w(n);
+      return r;
+    }
+
+    // Statements.
+    const setter = (v: Var) => `set_${v.name}`;
+    const hother = (v: Var) => `set_${v.name}_other`;
+    const upd = (v: Var, x: string) => `{ s with ${q(v.name)} := ${x} }`;
+    const noFn = '(by intro fn h; cases h) (by intro n c h; cases h)';
+
+    function measure(n: ts.Node, cond: ts.Expression | undefined): string {
+      const tag = ts.getJSDocTags(n).find(t => t.tagName.text === 'decreases');
+      const text = tag && typeof tag.comment === 'string' ? tag.comment : undefined;
+      const intModel = (e: ts.Expression): string => {
+        e = strip(e);
+        if (ts.isNumericLiteral(e)) return `(${e.text} : Int)`;
+        if (ts.isIdentifier(e)) { const v = V(e.text); if (v?.ty.k !== 'int') fail(e, 'a measure is an integer expression'); return `s.${q(e.text)}`; }
+        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression)) return `len s.${q(e.expression.text)}`;
+        if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source))) return `(${intModel(e.left)} ${e.operatorToken.getText(source)} ${intModel(e.right)})`;
+        return fail(e, 'unsupported measure expression');
+      };
+      if (text) {
+        const m = ts.createSourceFile('m.ts', text, ts.ScriptTarget.ESNext, true);
+        const st = m.statements[0];
+        if (!st || !ts.isExpressionStatement(st)) fail(n, 'the @decreases tag needs an expression');
+        return `(fun (s : State) => (${intModelIn(st.expression, m)}).toNat)`;
+      }
+      const conj = (e: ts.Expression): ts.Expression[] => {
+        e = strip(e);
+        return ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ? [...conj(e.left), ...conj(e.right)] : [e];
+      };
+      for (const c of cond ? conj(cond) : []) {
+        if (!ts.isBinaryExpression(c)) continue;
+        const op = c.operatorToken.getText(source);
+        const ok = (x: ts.Expression) => { try { intModel(x); return true; } catch { return false; } };
+        if (!ok(c.left) || !ok(c.right)) continue;
+        if (op === '<') return `(fun (s : State) => (${intModel(c.right)} - ${intModel(c.left)}).toNat)`;
+        if (op === '<=') return `(fun (s : State) => (${intModel(c.right)} - ${intModel(c.left)} + 1).toNat)`;
+        if (op === '>') return `(fun (s : State) => (${intModel(c.left)} - ${intModel(c.right)}).toNat)`;
+        if (op === '>=') return `(fun (s : State) => (${intModel(c.left)} - ${intModel(c.right)} + 1).toNat)`;
+      }
+      return fail(n, 'cannot find a measure for this loop; add a @decreases tag');
+      function intModelIn(e: ts.Expression, sf: ts.SourceFile): string {
+        if (ts.isParenthesizedExpression(e)) return intModelIn(e.expression, sf);
+        if (ts.isNumericLiteral(e)) return `(${e.text} : Int)`;
+        if (ts.isIdentifier(e)) { const v = V(e.text); if (v?.ty.k !== 'int') fail(n, `the measure's ${e.text} is not an integer variable`); return `s.${q(e.text)}`; }
+        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression)) return `len s.${q(e.expression.text)}`;
+        if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(sf))) return `(${intModelIn(e.left, sf)} ${e.operatorToken.getText(sf)} ${intModelIn(e.right, sf)})`;
+        return fail(n, 'unsupported @decreases expression');
+      }
+    }
+
+    /** The effect of an expression statement. */
+    function effect(e: ts.Expression, scs: Scope[]): { model: string; proof: string } {
+      e = strip(e);
+      const S = SCS(scs);
+      if ((ts.isPostfixUnaryExpression(e) || ts.isPrefixUnaryExpression(e)) && ts.isIdentifier(e.operand) &&
+          (e.operator === ts.SyntaxKind.PlusPlusToken || e.operator === ts.SyntaxKind.MinusMinusToken)) {
+        const sl = find(scs, e.operand);
+        if (sl.v.ty.k !== 'int') fail(e, 'update of a non-integer');
+        if (!sl.mutable) fail(e, 'update of a constant');
+        const inc = e.operator === ts.SyntaxKind.PlusPlusToken;
+        const pre = ts.isPrefixUnaryExpression(e);
+        const x = nm();
+        return {
+          model: `SM.step fun (s : State) => (${inc ? 'iadd' : 'isub'} s.${q(sl.v.name)} 1).map fun ${x} => ${upd(sl.v, x)}`,
+          proof: `(eff_update ${S} (sl := ${slotLit(sl)}) ${inScope} rfl rfl ${inc} ${pre} ${getter(sl.v)} ${hget} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
+        };
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'push' && ts.isIdentifier(e.expression.expression)) {
+        const sl = find(scs, e.expression.expression);
+        if (sl.v.ty.k !== 'arr') fail(e, 'push to an array of primitives');
+        if (e.arguments.length !== 1 || !pureSyntaxTs(e.arguments[0])) fail(e, 'push takes one variable, literal or element');
+        const v = stored(e.arguments[0], scs, { k: sl.v.ty.el });
+        const x = nm();
+        return {
+          model: `SM.step fun (s : State) => (${v.model}).bind fun ${x} => (pushA s.${q(sl.v.name)} ${x}).map (${setter(sl.v)} s)`,
+          proof: `(eff_push ${S} (sl := ${slotLit(sl)}) ${inScope} rfl (by rw [hwr]; decide) ${getter(sl.v)} ${hget} ${v.proof} rfl ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
+        };
+      }
+      if (ts.isBinaryExpression(e) && isAssign(e.operatorToken.kind)) {
+        const op = e.operatorToken.getText(source);
+        if (ts.isIdentifier(e.left)) {
+          const sl = find(scs, e.left);
+          if (isObj(sl.v.ty)) fail(e, 'assignment to an object variable');
+          if (!sl.mutable) fail(e, 'assignment to a constant');
+          const x = nm();
+          if (op === '=') {
+            const v = stored(e.right, scs, sl.v.ty);
+            return {
+              model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => ${upd(sl.v, x)}`,
+              proof: `(eff_assign ${S} (sl := ${slotLit(sl)}) ${inScope} rfl rfl ${v.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)} ${noFn})`,
+            };
+          }
+          const bop = op.slice(0, -1);
+          const v = pureVirtual(e.left, bop, e.right, scs, sl.v.ty);
+          return {
+            model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => ${upd(sl.v, x)}`,
+            proof: `(eff_compound ${S} (sl := ${slotLit(sl)}) ${inScope} rfl rfl ${v.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
+          };
+        }
+        if (ts.isPropertyAccessExpression(e.left) && ts.isIdentifier(e.left.expression) && op === '=') {
+          const sl = find(scs, e.left.expression);
+          if (sl.v.ty.k !== 'rec') fail(e, 'assignment to a field of a record variable');
+          const fld = records.get(sl.v.ty.name)!.fields.find(([f]) => f === (e.left as ts.PropertyAccessExpression).name.text) ?? fail(e.left, 'unknown field');
+          if (!pureSyntaxTs(e.right)) fail(e.right, 'a field is assigned a variable, literal or field');
+          const v = stored(e.right, scs, { k: fld[1] });
+          const x = nm();
+          return {
+            model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => ${setter(sl.v)} s { s.${q(sl.v.name)} with ${q(fld[0])} := ${x} }`,
+            proof: `(eff_field ${S} (sl := ${slotLit(sl)}) ${inScope} rfl (by rw [hwr]; decide) ${getter(sl.v)} ${hget} ${str(fld[0])} ${v.proof} rfl (fun _ _ h => by cases h) (fun r b => { r with ${q(fld[0])} := b }) (fun r => ⟨_, rfl⟩) (fun r b => rfl) ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)} (by intro s y rs h; cases y <;> cases h))`,
+          };
+        }
+        if (ts.isArrayLiteralExpression(e.left) && ts.isArrayLiteralExpression(e.right) && op === '=' &&
+            e.left.elements.length === 2 && e.right.elements.length === 2) {
+          const [t1, t2] = e.left.elements.map(x => strip(x as ts.Expression));
+          if (!ts.isElementAccessExpression(t1) || !ts.isElementAccessExpression(t2) || !ts.isIdentifier(t1.expression) ||
+              !ts.isIdentifier(t2.expression) || t1.expression.text !== t2.expression.text) fail(e, 'destructuring assignment to two elements of one array');
+          const sl = find(scs, t1.expression);
+          if (sl.v.ty.k !== 'arr') fail(e, 'indexing a non-array');
+          for (const k of [t1.argumentExpression, t2.argumentExpression]) if (!envOnlyTs(k)) fail(k, 'a swapped key reads only variables');
+          const k1 = asInt(pure(t1.argumentExpression, scs), t1), k2 = asInt(pure(t2.argumentExpression, scs), t2);
+          const v1 = stored(e.right.elements[0], scs, { k: sl.v.ty.el }), v2 = stored(e.right.elements[1], scs, { k: sl.v.ty.el });
+          const [a, b, c, d, a1, a2] = [nm(), nm(), nm(), nm(), nm(), nm()];
+          return {
+            model: `SM.step fun (s : State) => (${v1.model}).bind fun ${a} => (${v2.model}).bind fun ${b} => (${k1.model}).bind fun ${c} => (${k2.model}).bind fun ${d} => (upd s.${q(sl.v.name)} ${c} ${a}).bind fun ${a1} => (upd ${a1} ${d} ${b}).map fun ${a2} => ${upd(sl.v, a2)}`,
+            proof: `(eff_swap ${S} (sl := ${slotLit(sl)}) ${inScope} rfl (by rw [hwr]; decide) ${getter(sl.v)} ${hget} ${k1.proof} ${k2.proof} ${v1.proof} ${v2.proof} (by decide) (by decide) ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
+          };
+        }
+        if (ts.isElementAccessExpression(e.left) && ts.isIdentifier(e.left.expression) && op === '=') {
+          const sl = find(scs, e.left.expression);
+          if (sl.v.ty.k !== 'arr') fail(e, 'indexing a non-array');
+          const k = asInt(pure(e.left.argumentExpression, scs), e.left.argumentExpression);
+          const v = stored(e.right, scs, { k: sl.v.ty.el });
+          const x = nm(), y = nm(), z = nm();
+          return {
+            model: `SM.step fun (s : State) => (${k.model}).bind fun ${x} => (${v.model}).bind fun ${y} => (upd s.${q(sl.v.name)} ${x} ${y}).map fun ${z} => ${upd(sl.v, z)}`,
+            proof: `(eff_index_assign ${S} (sl := ${slotLit(sl)}) ${inScope} rfl (by rw [hwr]; decide) ${getter(sl.v)} ${hget} ${k.proof} ${v.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
+          };
+        }
+      }
+      return fail(e, `unsupported expression statement ${ts.SyntaxKind[e.kind]}`);
+    }
+    /** `x op e` for a compound assignment `x op= e`. */
+    function pureVirtual(x: ts.Identifier, op: string, r: ts.Expression, scs: Scope[], t: Ty): PE {
+      const sl = find(scs, x);
+      const a: PE = { kind: sl.v.ty.k as Kind, model: `some s.${q(sl.v.name)}`, proof: `(pure_var ${SCS(scs)} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})` };
+      const b = pure(r, scs);
+      const y = nm(), z = nm();
+      if (['+', '-', '*'].includes(op) && a.kind === 'int' && b.kind === 'int') {
+        const g = { '+': 'iadd', '-': 'isub', '*': 'imul' }[op]!;
+        return { kind: 'int', model: `(${a.model}).bind fun ${y} => (${b.model}).bind fun ${z} => ${g} ${y} ${z}`, proof: `(pure_${g} ${a.proof} ${b.proof})` };
+      }
+      if (op === '>>' && a.kind === 'int' && ts.isNumericLiteral(r) && r.text === '1') {
+        return { kind: 'int', model: `(${a.model}).bind isar1`, proof: `(pure_isar1 ${a.proof} (n := ${numberLit(1)}) (by decide))` };
+      }
+      if (op === '+' && a.kind === 'str' && b.kind === 'str') {
+        return { kind: 'str', model: `(${a.model}).bind fun ${y} => (${b.model}).map fun ${z} => ${y} ++ ${z}`, proof: `(pure_sconcat ${a.proof} ${b.proof})` };
+      }
+      if (['+', '-', '*', '/'].includes(op) && t.k === 'num') {
+        numeric(b, r);
+        const g = { '+': 'Number.add', '-': 'Number.sub', '*': 'Number.mul', '/': 'Number.div' }[op]!;
+        const h = { '+': 'binaryQ_add', '-': 'binaryQ_sub', '*': 'binaryQ_mul', '/': 'binaryQ_div' }[op]!;
+        const tag = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div' }[op]!;
+        return { kind: 'num', model: `(${a.model}).bind fun ${y} => (${b.model}).bind fun ${z} => some (${g} (Numeric.toNum ${y}) (Numeric.toNum ${z}))`, proof: `(pure_narith ${a.proof} ${b.proof} .${tag} ${g} ${h} (by simp))` };
+      }
+      return fail(r, `unsupported compound assignment ${op}=`);
+    }
+
+    /** Lexical declarations of a statement list, as a scope of uninitialized slots. */
+    function lexical(sts: readonly ts.Statement[]): Scope {
+      const sc: Scope = [];
+      for (const st of sts) {
+        if (ts.isVariableStatement(st)) {
+          const mutable = !!(st.declarationList.flags & ts.NodeFlags.Let);
+          for (const d of st.declarationList.declarations) {
+            const names = ts.isArrayBindingPattern(d.name) ? d.name.elements.map(e => ((e as ts.BindingElement).name as ts.Identifier).text) : [(d.name as ts.Identifier).text];
+            for (const n of names) sc.push({ v: V(n)!, mutable, init: false });
+          }
+        }
+        if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) fail(st, 'nested declarations are not supported');
+      }
+      return sc;
+    }
+    const initHead = (scs: Scope[], v: Var): Scope[] => [scs[0].map(sl => sl.v === v ? { ...sl, init: true } : sl), ...scs.slice(1)];
+
+    /** The abrupt-completion predicate of a statement list and its proof from a statement's. */
+    type ListA = { lit: (scs: Scope[]) => string; mono: (scs: Scope[]) => string };
+    const blockA: ListA = { lit: scs => `(fun (x : List (Scope Var)) => ∃ sc', x = sc' :: ${scsLit(scs.slice(1))})`, mono: scs => `(fun x (h : x = ${scsLit(scs)}) => ⟨_, h⟩)` };
+    function stmts(sts: readonly ts.Statement[], scs: Scope[], A: ListA = blockA): SE {
+      if (sts.length === 0) return { model: 'SM.skip', proof: `(sims_nil (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) _)`, after: scs };
+      const [first, ...rest] = sts;
+      const h = stmt(first, scs, A);
+      const t = stmts(rest, h.after, A);
+      return { model: `SM.seq\n${indent(`(${h.model})\n(${t.model})`)}`, proof: `(sims_cons (scs₁ := ${scsLit(h.after)})\n${indent(`${h.proof}\n${t.proof}`)})`, after: t.after };
+    }
+    /** A statement; in a list, `listA` is the list's abrupt-completion predicate. */
+    function stmt(st: ts.Statement, scs: Scope[], listA?: ListA): SE {
+      const S = SCS(scs);
+      const mono = (p: string) => listA ? `(Sim.mono ${p} ${listA.mono(scs)})` : p;
+      const A = listA ? listA.lit(scs) : `(· = ${scsLit(scs)})`;
+      if (ts.isVariableStatement(st)) {
+        const decls = st.declarationList.declarations;
+        const kind = st.declarationList.flags & ts.NodeFlags.Let ? '.let' : '.const';
+        const declS = `(σ := State) (scs := ${scsLit(scs.slice(1))})`;
+        if (decls.length > 1) {
+          let cur = scs;
+          const parts: { model: string; proof: string; v: Var }[] = [];
+          for (const d of decls) {
+            const v = V((d.name as ts.Identifier).text)!;
+            if (isObj(v.ty)) fail(d, 'a declaration list declares scalars');
+            if (hasEffects(d.initializer!)) fail(d, 'a call in a declaration list');
+            const sl = cur[0].find(sl => sl.v === v)!;
+            const e = stored(d.initializer!, cur, v.ty);
+            parts.push({ model: e.model, proof: `(simDecls_cons (σ := State) (scs := ${scsLit(scs.slice(1))}) (kind := ${kind}) (by decide) (sc := ${scopeLit(cur[0])}) (sl := ${slotLit(sl)}) (by decide) rfl\n  ${e.proof}\n  ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn}`, v });
+            cur = initHead(cur, v);
+          }
+          const model = parts.reduceRight((acc, p) => { const x = nm(); return `(${p.model}).bind fun ${x} => let s := ${setter(p.v)} s ${x}; ${acc}`; }, 'some s');
+          const proof = parts.reduceRight((acc, p) => `${p.proof}\n  ${acc})`, `(simDecls_nil (σ := State) (Δ := Δ) (scs := ${scsLit(scs.slice(1))}) (kind := ${kind}) (sc := ${scopeLit(cur[0])}))`);
+          return { model: `SM.step fun (s : State) => ${model}`, proof: `(sim_decls (ρ := R) ${proof}\n  ${A})`, after: cur };
+        }
+        const d = decls[0];
+        if (ts.isArrayBindingPattern(d.name)) {
+          const [h, t] = d.name.elements.map(e => V(((e as ts.BindingElement).name as ts.Identifier).text)!);
+          const xs = strip(d.initializer!);
+          if (!ts.isIdentifier(xs)) fail(d.initializer!, 'a destructured array is a variable');
+          const sa = find(scs, xs);
+          const sh = scs[0].find(sl => sl.v === h)!, stl = scs[0].find(sl => sl.v === t)!;
+          const el = (t.ty as { el: Prim }).el;
+          const toS = { num: '.num', bool: '.bool', str: '.str' }[el];
+          return {
+            model: `SM.step fun (s : State) => (headTail s.${q(sa.v.name)}).map fun p => ${setter(t)} (${setter(h)} s p.1) p.2`,
+            proof: `(sim_declHeadTail ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sh := ${slotLit(sh)}) (stl := ${slotLit(stl)}) (by decide) (by decide) rfl rfl (by decide) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget}\n  ${toS} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(h)} (fun _ _ => rfl) ${hother(h)} ${setter(t)} (fun _ _ => rfl) ${hother(t)} (by rw [hpins]; decide) ${A})`,
+            after: initHead(initHead(scs, h), t),
+          };
+        }
+        const v = V((d.name as ts.Identifier).text)!;
+        const sl = scs[0].find(sl => sl.v === v);
+        if (!sl) fail(d, 'a declaration outside its scope');
+        if (isObj(v.ty)) {
+          const o = obj(d.initializer!, scs, v.ty);
+          if (o.weak && written.has(v.name)) fail(d, `${v.name} may alias an argument; the function writes it`);
+          return {
+            model: `SM.step fun (s : State) => (${o.model}).map (${setter(v)} s)`,
+            proof: `(sim_declObj ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  ${o.proof}\n  ${o.weak ? '(fun _ => by rw [hwr]; decide)' : '(fun h => by cases h)'} (by rw [hpins]; decide) ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
+            after: initHead(scs, v),
+          };
+        }
+        if (hasEffects(d.initializer!)) {
+          const c = effE(d.initializer!, scs, v.ty, false);
+          return {
+            model: `SM.step fun (s : State) => (${c.model}).map fun p => ${setter(v)} p.2 p.1`,
+            proof: `(simE_decl ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  ${c.proof}\n  ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
+            after: initHead(scs, v),
+          };
+        }
+        const e = stored(d.initializer!, scs, v.ty);
+        const x = nm();
+        return {
+          model: `SM.step fun (s : State) => (${e.model}).map fun ${x} => ${upd(v, x)}`,
+          proof: `(sim_decl ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  ${e.proof}\n  ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
+          after: initHead(scs, v),
+        };
+      }
+      if (ts.isExpressionStatement(st)) {
+        const ex = strip(st.expression);
+        if (isModuleCall(ex)) {
+          const c = call(ex, scs, 'stmt');
+          return { model: `SM.step fun (s : State) => ${c.model}`, proof: `(sim_call_stmt (σ := State) (ρ := R) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(c.info.name)})\n${indent(c.proof)}\n  ${A})`, after: scs };
+        }
+        if (ts.isBinaryExpression(ex) && ex.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(ex.left) && hasEffects(ex.right)) {
+          const sl = find(scs, ex.left);
+          if (isObj(sl.v.ty)) fail(ex, 'assignment to an object variable');
+          if (!sl.mutable) fail(ex, 'assignment to a constant');
+          const c = effE(ex.right, scs, sl.v.ty, false);
+          return {
+            model: `SM.step fun (s : State) => (${c.model}).map fun p => ${setter(sl.v)} p.2 p.1`,
+            proof: `(effE_assign ${S} (ρ := R) (sl := ${slotLit(sl)}) ${inScope} rfl rfl ${c.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)} ${noFn} ${A})`,
+            after: scs,
+          };
+        }
+        const eff = effect(st.expression, scs);
+        return { model: eff.model, proof: `(sim_expr (ρ := R) ${eff.proof} ${A})`, after: scs };
+      }
+      if (ts.isEmptyStatement(st)) return { model: 'SM.skip', proof: `(sim_empty (σ := State) (ρ := R) (Δ := Δ) (scs := ${scsLit(scs)}) ${A})`, after: scs };
+      if (ts.isBlock(st)) {
+        const sc = lexical(st.statements);
+        const inner = [sc, ...scs];
+        const b = stmts(st.statements, inner);
+        return {
+          model: b.model,
+          proof: mono(`(sim_block (σ := State) (ρ := R) (Δ := Δ) (scs := ${scsLit(scs)}) ${scopeLit(sc)} (by rfl) (by rfl) (by decide) (by decide) (scN := ${scopeLit(b.after[0])})\n${indent(b.proof)})`),
+          after: scs,
+        };
+      }
+      if (ts.isIfStatement(st)) {
+        const c = pure(st.expression, scs);
+        if (c.kind !== 'bool') fail(st.expression, 'a condition must be a Boolean');
+        const t = stmt(st.thenStatement, scs);
+        if (st.elseStatement) {
+          const e = stmt(st.elseStatement, scs);
+          return { model: `SM.ite (SM.lift fun (s : State) => ${c.model})\n${indent(`(${t.model})\n(${e.model})`)}`, proof: mono(`(sim_if ${c.proof}\n${indent(`${t.proof}\n${e.proof}`)})`), after: scs };
+        }
+        return { model: `SM.ite (SM.lift fun (s : State) => ${c.model})\n${indent(`(${t.model})\nSM.skip`)}`, proof: mono(`(sim_if_then ${c.proof}\n${indent(t.proof)})`), after: scs };
+      }
+      if (ts.isReturnStatement(st)) {
+        const rt = result.ty;
+        if (rt.k === 'unit') {
+          if (st.expression) fail(st, 'a function returning void returns no value');
+          return { model: 'SM.ret fun _ => some ()', proof: mono(`(sim_return_unit (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}))`), after: scs };
+        }
+        if (!st.expression) fail(st, 'a return without a value from a function with a result');
+        const e = strip(st.expression);
+        if (isObj(rt as Ty)) {
+          if (ts.isIdentifier(e)) {
+            const sl = find(scs, e);
+            if (!tyEq(sl.v.ty, rt as Ty)) fail(st, 'the returned object does not match the result type');
+            return { model: `SM.ret fun s => some s.${q(sl.v.name)}`, proof: mono(`(sim_return_obj ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})`), after: scs };
+          }
+          const o = obj(e, scs, rt as Ty);
+          return { model: `SM.ret fun (s : State) => ${o.model}`, proof: mono(`(sim_returnObj ${o.proof})`), after: scs };
+        }
+        if (hasEffects(e)) {
+          const c = effE(e, scs, rt, result.nullable);
+          const ok = '(fun _ _ _ _ h => ⟨rfl, h⟩)';
+          return { model: `SM.retWith fun (s : State) => ${c.model}`, proof: mono(`(simE_return ${c.proof} ${ok})`), after: scs };
+        }
+        if (result.nullable) {
+          const v = nullable(e, scs);
+          return { model: `SM.ret fun (s : State) => (${v.model}).map id`, proof: mono(`(sim_return ${v.proof} id (fun _ _ _ _ h => ⟨rfl, h⟩))`), after: scs };
+        }
+        const v = stored(e, scs, rt as Ty);
+        return { model: `SM.ret fun (s : State) => (${v.model}).map id`, proof: mono(`(sim_return ${v.proof} id (fun _ _ _ _ h => ⟨rfl, h⟩))`), after: scs };
+      }
+      if (ts.isBreakStatement(st) || ts.isContinueStatement(st)) {
+        if (st.label) fail(st, 'labels are not supported yet');
+        const brk = ts.isBreakStatement(st);
+        return { model: brk ? 'SM.brk none' : 'SM.cont none', proof: mono(`(${brk ? 'sim_break' : 'sim_continue'} ${S} (ρ := R) (Δ := Δ) none)`), after: scs };
+      }
+      if (ts.isWhileStatement(st)) {
+        const c = pure(st.expression, scs);
+        if (c.kind !== 'bool') fail(st.expression, 'a condition must be a Boolean');
+        const b = stmt(st.statement, scs);
+        const mu = measure(st, st.expression);
+        return {
+          model: `SM.whileLoop [] ${mu} (SM.lift fun (s : State) => ${c.model})\n${indent(`(${b.model})`)}`,
+          proof: mono(`(sim_while ${c.proof}\n${indent(b.proof)}\n  ${mu})`),
+          after: scs,
+        };
+      }
+      if (ts.isForStatement(st)) {
+        if (!st.condition || !st.incrementor) fail(st, 'for loops need a condition and an update');
+        if (!st.initializer) {
+          const c = pure(st.condition, scs);
+          const u = effect(st.incrementor, scs);
+          const b = stmt(st.statement, scs);
+          const mu = measure(st, st.condition);
+          return {
+            model: `SM.forLoop [] ${mu} (SM.lift fun (s : State) => ${c.model})\n${indent(`(${u.model})\n(${b.model})`)}`,
+            proof: mono(`(sim_for ${c.proof}\n${indent(`${u.proof}\n${b.proof}`)}\n  ${mu})`),
+            after: scs,
+          };
+        }
+        const init = st.initializer;
+        if (!ts.isVariableDeclarationList(init) || !(init.flags & ts.NodeFlags.Let) || init.declarations.length !== 1) fail(init, 'for loops declare one let variable');
+        const d = init.declarations[0];
+        const v = V((d.name as ts.Identifier).text)!;
+        if (isObj(v.ty)) fail(d, 'an object loop variable');
+        const j: Slot = { v, mutable: true, init: false };
+        const jI: Slot = { v, mutable: true, init: true };
+        const e = stored(d.initializer!, [[j], ...scs], v.ty);
+        const inner = [[jI], ...scs];
+        const c = pure(st.condition, inner);
+        const u = effect(st.incrementor, inner);
+        const b = stmt(st.statement, inner);
+        const mu = measure(st, st.condition);
+        const x = nm();
+        return {
+          model: `SM.seq (SM.step fun (s : State) => (${e.model}).map fun ${x} => ${upd(v, x)})\n${indent(`(SM.forLoop [] ${mu} (SM.lift fun (s : State) => ${c.model})\n${indent(`(${u.model})\n(${b.model})`)})`)}`,
+          proof: mono(`(sim_for_let (ρ := R) (scs := ${scsLit(scs)}) (j := ${slotLit(j)}) rfl rfl (by decide) (α := ${leanType(v.ty)})\n  ${e.proof}\n  ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn}\n  ${c.proof}\n  ${u.proof}\n${indent(b.proof)}\n  ${mu})`),
+          after: scs,
+        };
+      }
+      return fail(st, `unsupported statement ${ts.SyntaxKind[st.kind]}`);
+    }
+
+    // A numeric result is an integer when every returned value is one.
+    if (result.ty.k === 'num') {
+      const returns: ts.Expression[] = [];
+      const leaves = (e: ts.Expression) => {
+        e = strip(e);
+        if (ts.isConditionalExpression(e)) { leaves(e.whenTrue); leaves(e.whenFalse); }
+        else if (e.kind !== ts.SyntaxKind.NullKeyword) returns.push(e);
+      };
+      const collect = (n: ts.Node) => { if (ts.isReturnStatement(n) && n.expression) leaves(n.expression); ts.forEachChild(n, collect); };
+      collect(f.body!);
+      if (returns.length && returns.every(intExpr)) result.ty = { k: 'int' };
+    }
+    const resultTy = result.ty;
+    const scalar = resultTy.k === 'unit' ? undefined : leanType(resultTy as Ty);
+    const R = resultTy.k === 'unit' ? 'Unit' : result.nullable ? `(Option ${scalar})` : scalar!;
+    const arrParams = params.filter(sl => isObj(sl.v.ty));
+    const effParams = params.filter((sl, i) => info.writes[i]);
+    const outType = [R, ...effParams.map(sl => leanType(sl.v.ty))].join(' × ');
+    info.outType = outType;
+    // The measure of a recursive function: its `@decreases` tag over its parameters, or the sum
+    // of the sizes of its array parameters.
+    const measureOf = (): string => {
+      const tag = ts.getJSDocTags(f).find(t => t.tagName.text === 'decreases');
+      if (!tag) {
+        const arrs = params.filter(sl => sl.v.ty.k === 'arr' || sl.v.ty.k === 'recs');
+        if (!arrs.length) fail(f, 'a recursive function without array parameters needs a @decreases tag');
+        return arrs.map(sl => `${q(sl.v.name)}.size`).join(' + ');
+      }
+      const text = typeof tag.comment === 'string' ? tag.comment : fail(f, 'the @decreases tag needs an expression');
+      const m = ts.createSourceFile('m.ts', text, ts.ScriptTarget.ESNext, true);
+      const st = m.statements[0];
+      if (!st || !ts.isExpressionStatement(st)) fail(f, 'the @decreases tag needs an expression');
+      const render = (e: ts.Expression): string => {
+        if (ts.isParenthesizedExpression(e)) return render(e.expression);
+        if (ts.isNumericLiteral(e)) return `(${e.text} : Int)`;
+        if (ts.isIdentifier(e)) { const v = V(e.text); if (!v?.param || v.ty.k !== 'int') fail(f, `the measure's ${e.text} is not an integer parameter`); return q(e.text); }
+        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression) && V(e.expression.text)?.param) return `len ${q(e.expression.text)}`;
+        if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(m))) return `(${render(e.left)} ${e.operatorToken.getText(m)} ${render(e.right)})`;
+        return fail(f, 'unsupported @decreases expression');
+      };
+      return `(${render(st.expression)}).toNat`;
+    };
+    const measureBody = recursive ? measureOf() : '';
+
+    // The function scope and the model.
+    const lex = lexical(f.body!.statements);
+    const fnScope = [...params, ...lex];
+    const fnA: ListA = { lit: () => `(FnA (ν := Var) ${scopeLit(params)})`, mono: scs => `(fun x (h : x = ${scsLit(scs)}) => ⟨_, h, by decide⟩)` };
+    const body = stmts(f.body!.statements, [fnScope], fnA);
+    const fnScs = scsLit([fnScope]), afterScs = scsLit(body.after);
+    const fields = all.map(v => `  ${q(v.name)} : ${leanType(v.ty)}`).join('\n');
+    const lines: string[] = [];
+    const pBinders = params.map(sl => `(${q(sl.v.name)} : ${leanType(sl.v.ty)})`).join(' ');
+    const pNames = params.map(sl => q(sl.v.name)).join(' ');
+    const recs = recursive ? scc.map(g => `(${q('rec_' + g)} : ${infos.get(g)!.params.map(p => leanType(p.ty)).join(' → ')} → Option (${infos.get(g)!.outType || '_'}))`) : [];
+    lines.push(`namespace ${q(name)}`);
+    lines.push(`\ninductive Var where\n${all.map(v => `  | ${q(v.name)}`).join('\n')}\n  deriving DecidableEq`);
+    lines.push(`\ninstance : VarNames Var := ⟨fun\n${all.map(v => `  | .${q(v.name)} => ${str(v.name)}`).join('\n')}⟩`);
+    lines.push(`\nstructure State where\n${fields}`);
+    lines.push(`\ninstance : Vars State Var := ⟨fun s v => match v with\n${all.map(v => `  | .${q(v.name)} => ${sval(v.ty, `s.${q(v.name)}`)}`).join('\n')}⟩`);
+    for (const v of all) {
+      lines.push(`\ndef set_${v.name} (s : State) (a : ${leanType(v.ty)}) : State := { s with ${q(v.name)} := a }`);
+      lines.push(`theorem set_${v.name}_other (s : State) (a : ${leanType(v.ty)}) (y : Var) (hy : y ≠ .${q(v.name)}) :\n    Vars.val (set_${v.name} s a) y = Vars.val s y := by\n  cases y <;> first | rfl | exact absurd rfl hy`);
+    }
+    lines.push(`\nabbrev R := ${R}`);
+    // What a call does when the model gives `r`.
+    const component = (i: number) => i === 0 ? (effParams.length ? 'r.1' : 'r') : `r${'.2'.repeat(i)}${i === effParams.length ? '' : '.1'}`;
+    const ownedList = `[${effParams.map((sl, i) => `(${q(sl.v.name + 'L')}, ${sval(sl.v.ty, component(i + 1))})`).join(', ')}]`;
+    const objLocList = `[${arrParams.map(sl => q(sl.v.name + 'L')).join(', ')}]`;
+    const retPred = resultTy.k === 'unit' ? '(fun v _ => v = .undefined ∧ True)' : `(fun v st' => Ret.rel s ${objLocList} ${component(0)} v st')`;
+    const specHyps: string[] = [], specHypNames: string[] = [], args: string[] = [];
+    for (const sl of params) {
+      const x = q(sl.v.name);
+      if (isObj(sl.v.ty)) {
+        specHyps.push(`(Shape.toS ${x}).Holds s ${q(sl.v.name + 'L')}`, `realm.objs.size ≤ ${q(sl.v.name + 'L')}`);
+        specHypNames.push(q('h' + sl.v.name), q('h' + sl.v.name + '_own'));
+        args.push(`.object ${q(sl.v.name + 'L')}`);
+      } else if (sl.v.ty.k === 'int') {
+        specHyps.push(`${x}.natAbs ≤ 2^53`);
+        specHypNames.push(q('h' + sl.v.name));
+        args.push(`.number (.ofInt ${x})`);
+      } else args.push(sl.v.ty.k === 'bool' ? `.bool ${x}` : sl.v.ty.k === 'str' ? `.string ${x}` : `.number ${x}`);
+    }
+    const distinctPairs: [Slot, Slot, string][] = [];
+    for (let a = 0; a < arrParams.length; a++) for (let b = a + 1; b < arrParams.length; b++) {
+      if (!written.has(arrParams[a].v.name) && !written.has(arrParams[b].v.name)) continue;
+      const h = q('h' + arrParams[a].v.name + '_' + arrParams[b].v.name);
+      specHyps.push(`${q(arrParams[a].v.name + 'L')} ≠ ${q(arrParams[b].v.name + 'L')}`);
+      distinctPairs.push([arrParams[a], arrParams[b], h]);
+    }
+    specHypNames.push(...distinctPairs.map(p => p[2]));
+    lines.push(`\n/-- A call of \`${name}\`, from a world with the module's environment, does what the model's
+outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` and leaves the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}. -/
+def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType}) : Prop :=
+  ∀ (s : JS.State) ${arrParams.map(sl => `(${q(sl.v.name + 'L')} : Loc)`).join(' ')}, World s → World realm → Extends realm s → ${env} s menv realm ${locArgs} →
+    ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${fnLoc(name)}) .undefined [${args.join(', ')}])
+      (CallPost s realm ${ownedList} ${retPred}) s`);
+    if (recursive) lines.push(`\ndef measure ${pBinders} : Nat := ${measureBody}`);
+    lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\ndef body ${recs.join(' ')} : SM State R Unit :=\n${indent(body.model)}`);
+    for (const [text, def] of scopeDefs) lines.push(`\nabbrev ${def} : List (Scope Var) := ${text}`);
+    const recHyp = recursive ? scc.map(g => `\n    {${q('rec_' + g)} : ${infos.get(g)!.params.map(p => leanType(p.ty)).join(' → ')} → Option (${infos.get(g)!.outType})} (${q('hrec_' + g)} : ∀ ${infos.get(g)!.params.map(p => `(${q(p.name)} : ${leanType(p.ty)})`).join(' ')} (r : ${infos.get(g)!.outType}), ${q('rec_' + g)} ${infos.get(g)!.params.map(p => q(p.name)).join(' ')} = some r → ${q(g)}.Spec Δ.realm Δ.menv ${locArgs} ${infos.get(g)!.params.map(p => q(p.name)).join(' ')} r)`).join('') : '';
+    const recApp = recursive ? ' ' + scc.map(g => q('rec_' + g)).join(' ') : '';
+    lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${locsImplicit} (henv : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs})
+    (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c)
+    (hwr : Δ.writable = [${writable.map(varLit).join(', ')}]) (hpins : Δ.pins.map Prod.fst = [${arrParams.map(sl => varLit(sl.v)).join(', ')}])${recHyp} :
+    Sims (σ := State) Δ ${fnScs} stmts (body${recApp}) ${afterScs}
+      (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
+    lines.push(`\nend ${q(name)}`);
+    // The model as a function of the arguments.
+    const init = `⟨${all.map(v => v.param ? q(v.name) : zero(v.ty)).join(', ')}⟩`;
+    const effects = effParams.map(sl => `s.${q(sl.v.name)}`);
+    const retTuple = (r: string) => `(${[r, ...effects].join(', ')})`;
+    const onRet = `(fun r s => some ${retTuple('r')})`;
+    const onOk = resultTy.k === 'unit' ? `(fun s => some ${retTuple('()')})` : '(fun _ => none)';
+    const recArgs = recursive ? ' ' + scc.map(g => {
+      const gi = infos.get(g)!;
+      const ps = gi.params.map(p => q(p.name + "'")).join(' ');
+      return `(fun ${ps} => if _h : ${q(g)}.measure ${ps} < ${q(name)}.measure ${pNames} then ${q(g)} ${ps} else none)`;
+    }).join(' ') : '';
+    const model = `/-- \`${name}\`: the returned value${effParams.length ? ` and the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}; \`none\` where the model is stuck. -/\ndef ${q(name)} ${pBinders} : Option (${outType}) :=\n  runModel (${q(name)}.body${recArgs}) ${init}\n    ${onRet}\n    ${onOk}`;
+    // The link: the hypotheses of `link_call` from those of `Spec`.
+    const Lfun = `(fun (v : ${q(name)}.Var) => match v with ${arrParams.map(sl => `| .${q(sl.v.name)} => ${q(sl.v.name + 'L')} `).join('')}${arrParams.length < all.length ? '| _ => 0' : ''})`;
+    const pins = `([${arrParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
+    const wpins = `([${effParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
+    const hownProof = effParams.length
+      ? `(by intro l' hl o' ho' c'; simp only [fnCtx, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hl; rcases hl with ${effParams.map(() => 'rfl').join(' | ')} <;> first ${effParams.map(sl => `| exact SVal.Holds.not_closure ${q('h' + sl.v.name)} rfl ho' c'`).join(' ')})`
+      : `(by intro l' hl; simp [fnCtx] at hl)`;
+    const recLink = recursive ? scc.map(g => {
+      const gi = infos.get(g)!;
+      const ps = gi.params.map(p => q(p.name + "'")).join(' ');
+      const ih = scc.length > 1 ? projection(scc.indexOf(g) + 1, scc.length, 'ih') : 'ih';
+      return `\n        (fun ${ps} r' h => if hlt' : ${q(g)}.measure ${ps} < ${q(name)}.measure ${pNames} then ${ih} ${ps} r' (by omega) (by simpa [hlt'] using h) else by simp [hlt'] at h)`;
+    }).join('') : '';
+    const hpins = effParams.length
+      ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${effParams.map(() => 'rfl').join(' | ')} <;> first ${effParams.map(sl => `| exact ⟨${slotLit(sl)}, by simp, rfl, rfl, rfl⟩`).join(' ')})`
+      : '(by simp)';
+    const retProof = resultTy.k === 'unit' ? '⟨rfl, trivial⟩' : 'hrel';
+    const exit = `callPost_exit (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (wpins := ${wpins})`;
+    const proof = `intro s ${arrParams.map(sl => q(sl.v.name + 'L')).join(' ')} hw hrw hrx henv ${specHypNames.join(' ')}
+obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(name + '_closure')}
+subst hcenv
+refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} : ${q(name)}.State)) (L := ${Lfun})
+    (owned := (${wpins}).map Prod.snd) (pins := ${pins}) (writable := [${writable.map(v => `.${q(v.name)}`).join(', ')}])
+  hw hrw hrx ho hk (${scopeLit(params)} : Scope ${q(name)}.Var) (${scopeLit(lex)} : Scope ${q(name)}.Var)
+    ⟨hkind, ⟨_, _, by rw [hcode, ${q(name)}.fn_eq]; rfl⟩, by rfl, by rfl, by decide, by decide⟩
+    (by decide) (by rfl) (by decide) (by decide) (by simp)
+    (by intro sl hsl; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
+        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | trivial${params.filter(sl => sl.v.ty.k === 'int').map(sl => ` | exact ${q('h' + sl.v.name)}`).join('')})
+    (by intro sl hsl ho; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
+        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | (cases ho; done)${arrParams.map(sl => ` | exact ⟨${q('h' + sl.v.name)}, ${q('h' + sl.v.name + '_own')}, by simp, by simp⟩`).join('')})
+    (by intro x hx y hy ha hb hne hwx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
+        rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> rcases hy with ${params.map(() => 'rfl').join(' | ')} <;>
+          first | exact absurd rfl hne | (cases ha; done) | (cases hb; done) | (simp at hwx; done)${distinctPairs.map(p => ` | exact ${p[2]} | exact Ne.symm ${p[2]}`).join('')})
+    (${q(name)}.body_sim _ henv ${hownProof} rfl rfl${recLink}) hm ?_ ?_
+· intro x s' hout L sc st' w hpre hr hrel
+  cases hout
+  exact ${exit} hr hpre (by simp) ${hpins} ${resultTy.k === 'unit' ? '⟨by cases x; exact hrel.1, trivial⟩' : retProof}
+· intro s' hout${resultTy.k === 'unit' ? ` L st' hr
+  cases hout
+  exact ${exit} hr (by decide) (by simp) ${hpins} ⟨rfl, trivial⟩` : `
+  cases hout`}`;
+    const specArgs = `${q(name)}.Spec realm menv ${locArgs} ${pNames} r`;
+    return {
+      f, name, info, decls: at(f, lines.join('\n')), measure: recursive ? `${q(name)}.measure ${pNames}` : '',
+      pBinders, pNames, recArgs, proof, specArgs, model,
+    } as Part & { model: string };
   }
-  function emit(): string {
-    const list = [...fns.values()], locs = list.map(f => q(f.name + 'L'));
-    const fs = `[${list.map(f => `(${str(f.name)}, ${q(f.name + 'Fn')})`).join(', ')}]`;
-    const math = source.text.includes('Math.floor');
-    const commands = [`section`, `set_option linter.unusedSimpArgs false`, `set_option linter.unusedVariables false`, `set_option Elab.async false`, `open JS JS.Logic`, `open JSString (ofString)`, `import_js ${str(tr.file)}`, ...Array.from(shapes, ([name, fields]) => `structure ${q(name)} where\n${fields.map(([key, ty]) => `  ${q(key)} : ${typ(ty)}`).join('\n')}\n  deriving DecidableEq, Repr\n\ndef ${q(name + '_fields')} (x : ${q(name)}) : List (PropertyKey × Property) :=\n  [${fields.map(([key, ty]) => `(.string (ofString ${str(key)}), .data (${value(pure(`x.${q(key)}`, ty), '')}))`).join(', ')}]`), ...models];
-    for (const [i, f] of list.entries()) {
-      commands.push(at(f.node, `def ${q(f.name + 'Fn')} : JS.Function := match ${q(stem)}.module.body[${i}]? with\n  | some (JS.Stmt.funDecl _ f) => f\n  | _ => default`));
-      commands.push(`def ${q(f.name + 'Body')} : List Stmt := match ${q(f.name + 'Fn')} with | .mk _ _ _ b _ => b`);
-      commands.push(`theorem ${q(f.name + 'Body_lexical')} : lexicalNames ${q(f.name + 'Body')} = [${lexical(f).map(([n, m]) => `(${str(n)}, ${m})`).join(', ')}] := rfl`);
-      commands.push(`theorem ${q(f.name + 'Fn_eq')} : ${q(f.name + 'Fn')} = .mk (some ${str(f.name)}) [${f.params.map(([n]) => `.ident ${str(n)}`).join(', ')}] none ${q(f.name + 'Body')} .normal := rfl`);
-      commands.push(`theorem ${q(f.name + '_simple')} {c : Closure} (hcode : c.code = .function ${q(f.name + 'Fn')}) (hkind : c.kind = .normal) :\n    SimpleFunction c [${f.params.map(([n]) => str(n)).join(', ')}] ${q(f.name + 'Body')} :=\n  ⟨hkind, ⟨_, _, by rw [hcode, ${q(f.name + 'Fn_eq')}]; rfl⟩, rfl, rfl, by decide, by decide⟩`);
+
+  /** The models of a component and their link theorems: for a recursive component, by induction
+  on the measure, jointly. */
+  function linkCommands(parts: Part[], recursive: boolean): string[] {
+    const ps = parts as (Part & { model: string })[];
+    const cmds: string[] = [];
+    if (!recursive) {
+      const p = ps[0];
+      cmds.push(at(p.f, p.model));
+      cmds.push(at(p.f, `set_option maxRecDepth 100000 in\ntheorem ${q(p.name + '_link')} {realm : State} {menv : EnvLoc} ${locsImplicit} ${p.pBinders.replace(/\(/g, '{').replace(/\)/g, '}')} {r : ${p.info.outType}}
+    (hm : ${q(p.name)} ${p.pNames} = some r) : ${p.specArgs} := by
+${indent(p.proof, 2)}`));
+      return cmds;
     }
-    commands.push(`theorem ${q(stem + '_module_body')} : ${q(stem)}.module.body = ${fs}.map (fun p => .funDecl p.1 p.2) := rfl`);
-    commands.push(`structure ${q(envName)} (s : State) (menv : EnvLoc) (${locs.join(' ')} : Loc) : Prop where\n${list.map((f, i) => `  ${q(f.name)} : lookupVar s menv ${str(f.name)} = some (.object ${locs[i]})`).join('\n')}\n${list.map((f, i) => `  ${q(f.name + 'Closure')} : ClosureAt s ${locs[i]} ${q(f.name + 'Fn')} menv`).join('\n')}${math ? '\n  math : ∃ m f fo, lookupVar s menv "Math" = some (.object m) ∧ getPropP s m (ofString "floor") = some (.object f) ∧ s.obj? f = some fo ∧ fo.kind = .builtin "Math.floor"' : ''}`);
-    commands.push(`theorem ${q(envName)}.extends {s s' : State} {menv : EnvLoc} {${locs.join(' ')} : Loc}\n    (hx : Extends s s') (h : ${q(envName)} s menv ${locs.join(' ')}) : ${q(envName)} s' menv ${locs.join(' ')} := by\n${math ? '  obtain ⟨m, f, fo, hm, hf, hfo, hk⟩ := h.math\n' : ''}  exact ⟨${[...list.map(f => `lookupVar_extends hx h.${q(f.name)}`), ...list.map(f => `h.${q(f.name + 'Closure')}.kept hx.kept`), ...(math ? ['⟨m, f, fo, lookupVar_extends hx hm, getPropP_kept hx.kept hf, (hx.obj f (lt_of_obj? hfo)).trans hfo, hk⟩'] : [])].join(', ')}⟩`);
-    for (const f of order) {
-      const link = linkProof(f);
-      if (mutual(f) && groups[f.group][0] === f) commands.push('mutual');
-      commands.push(...sizeProof(f), ...invariants.splice(0), link + (mutual(f) ? `\ntermination_by n\ndecreasing_by all_goals simp_all [Array.size_extract]; ts_omega ${str(position(f.node))}` : ''));
-      if (mutual(f) && groups[f.group].at(-1) === f) {
-        commands.push('end', ...groups[f.group].map(corollaries));
-      } else if (!mutual(f)) commands.push(corollaries(f));
-    }
-    commands.push(at(source, `theorem ${q(stem + '_module')} {s : State} (hw : World s) :\n    ∃ s', Converges (evalModule · ${q(stem)}.module) s (.ok s.envs.size, s') ∧ World s' ∧ Extends s s' ∧\n      ${q(envName)} s' s.envs.size ${list.map((_, i) => `(s.objs.size + ${2 * i})`).join(' ')} := by\n  obtain ⟨s', hc, hw', hx, hrec, hb⟩ := evalModule_functions (fs := ${fs}) hw ${q(stem + '_module_body')} (by decide) (by\n    intro p hp\n    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hp\n    rcases hp with ${list.map(() => 'rfl').join(' | ')}\n${list.map(f => `    · exact ⟨_, _, _, _, ${q(f.name + 'Fn_eq')}⟩`).join('\n')})\n${list.map((_, i) => `  obtain ⟨h${i}, hc${i}⟩ := hb ${i} (by decide)`).join('\n')}\n${math ? '  obtain ⟨g, b, m, f, fo, hg, hgb, hbv, hf, hfo, hk⟩ := hw\'.mathFloor\n  have hglob : s.globalEnv < s.envs.size := by\n    obtain ⟨g\', _, _, _, hg\', _⟩ := hw.realm.math; exact lt_of_env? hg\'\n  have hmath : lookupVar s\' s.envs.size "Math" = some (.object m) := by\n    rw [lookupVar_outer hrec rfl rfl rfl hglob, ← hx.globalEnv, lookupVar_here hg hgb, hbv]\n' : ''}  exact ⟨s', hc, hw', hx, ⟨${[...list.map((_, i) => 'h' + i), ...list.map((_, i) => 'hc' + i), ...(math ? ['⟨m, f, fo, hmath, hf, hfo, hk⟩'] : [])].join(', ')}⟩⟩`));
-    commands.push(`theorem ${q(stem + '_initial')} :\n    ∃ s', Converges (evalModule · ${q(stem)}.module) initialState (.ok initialState.envs.size, s') ∧ World s' ∧\n      ${q(envName)} s' initialState.envs.size ${list.map((_, i) => `(initialState.objs.size + ${2 * i})`).join(' ')} := by\n  obtain ⟨s', hc, hw, _, he⟩ := ${q(stem + '_module')} world_initialState\n  exact ⟨s', hc, hw, he⟩`);
-    // Recursive models and loop models are well-founded definitions, irreducible already.
-    const opaque = order.filter(f => !contractOf(f).spec && !f.recursive && !mutual(f)).map(f => q(f.name));
-    if (opaque.length) commands.push(`attribute [irreducible] ${opaque.join(' ')}`);
-    const sizes = order.filter(f => isArray(f.result) && (f.recursive || f.loops.length)).map(f => q(f.name + '_size'));
-    if (sizes.length) commands.push(`attribute [ts_simp] ${sizes.join(' ')}`);
-    commands.push(...contractCommands());
-    return `verify_commands\n${commands.join('\n\n')}\nend\nend_verify\n`;
+    const models = ps.map(p => `${p.model}\ntermination_by ${p.measure}\ndecreasing_by all_goals simp_wf; assumption`);
+    cmds.push(at(ps[0].f, ps.length > 1 ? `mutual\n${models.join('\n\n')}\nend` : models[0]));
+    const stmtOf = (p: Part) => `(∀ ${p.pBinders} (r : ${p.info.outType}), ${p.measure} < n → ${q(p.name)} ${p.pNames} = some r → ${p.specArgs})`;
+    const lt = q(ps[0].name + '_link_lt');
+    const cases = ps.map((p, i) => `  · intro ${p.pNames} r hlt hm\n    rw [${q(p.name)}] at hm\n${indent(p.proof, 4)}`);
+    cmds.push(at(ps[0].f, `set_option maxRecDepth 100000 in\ntheorem ${lt} {realm : State} {menv : EnvLoc} ${locsImplicit} (n : Nat) :
+    ${ps.map(stmtOf).join(' ∧\n    ')} := by
+  induction n with
+  | zero => exact ${ps.length > 1 ? '⟨' : ''}${ps.map(p => `fun ${p.pNames} r h => absurd h (Nat.not_lt_zero _)`).join(', ')}${ps.length > 1 ? '⟩' : ''}
+  | succ n ih =>
+  ${ps.length > 1 ? `refine ⟨${ps.map(() => '?_').join(', ')}⟩` : 'show _'}
+${cases.join('\n')}`));
+    ps.forEach((p, i) => cmds.push(at(p.f, `theorem ${q(p.name + '_link')} {realm : State} {menv : EnvLoc} ${locsImplicit} ${p.pBinders.replace(/\(/g, '{').replace(/\)/g, '}')} {r : ${p.info.outType}}
+    (hm : ${q(p.name)} ${p.pNames} = some r) : ${p.specArgs} :=
+  ${ps.length > 1 ? projection(i + 1, ps.length, `(${lt} _)`) : `${lt} _`} ${p.pNames} r (Nat.lt_succ_self _) hm`)));
+    return cmds;
   }
-  return 'import JS.Verify\n\n' + emit();
+
+  function isAssign(k: ts.SyntaxKind) { return k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment; }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+/** The `i`-th component (from 1) of a conjunction of `n`. */
+function projection(i: number, n: number, h: string): string {
+  return i === n ? `${h}${'.2'.repeat(i - 1)}` : `${h}${'.2'.repeat(i - 1)}.1`;
+}
+
+/** The Lean syntax of a deep expression node. */
+function leanExpr(node: unknown): string {
+  if (node === null) return 'none';
+  if (Array.isArray(node)) return `[${node.map(leanExpr).join(', ')}]`;
+  if (typeof node === 'string') return str(node);
+  if (typeof node === 'boolean') return String(node);
+  if (typeof node === 'object') {
+    const n = node as { tag: string; args: unknown[] };
+    if (n.tag === 'num') return `(.num ⟨0x${(n.args[0] as string)}⟩)`;
+    return `(.${n.tag}${n.args.map(a => ' ' + leanExpr(a)).join('')})`;
+  }
+  return String(node);
+}
+
+/** Whether an expression reads only variables (`envOnly` in Lean). */
+function envOnlyTs(e: ts.Expression): boolean {
+  e = strip(e);
+  if (ts.isIdentifier(e) || ts.isNumericLiteral(e) || e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) return true;
+  if (ts.isBinaryExpression(e)) return envOnlyTs(e.left) && envOnlyTs(e.right);
+  if (ts.isPrefixUnaryExpression(e)) return envOnlyTs(e.operand);
+  return false;
+}
+
+/** Whether `evalPure` and `evalP` compute an expression alike (`pureSyntax` in Lean). */
+function pureSyntaxTs(e: ts.Expression): boolean {
+  e = strip(e);
+  if (ts.isIdentifier(e) || ts.isNumericLiteral(e) || ts.isStringLiteral(e) || e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword || e.kind === ts.SyntaxKind.NullKeyword) return true;
+  if (ts.isPropertyAccessExpression(e)) return pureSyntaxTs(e.expression);
+  if (ts.isElementAccessExpression(e)) return pureSyntaxTs(e.expression) && pureSyntaxTs(e.argumentExpression);
+  return false;
+}
+
+function strip(e: ts.Expression): ts.Expression {
+  while (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e)) e = e.expression;
+  return e;
+}
+
+if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
   try {
-    const { file, project } = projectArgs(process.argv.slice(2));
-    process.stdout.write(generate(file, project));
+    process.stdout.write(generate(process.argv[2]));
   } catch (e) {
-    console.error(e instanceof Error ? e.message : String(e)); process.exitCode = 1;
+    process.stderr.write(`${(e as Error).message}\n`);
+    process.exit(1);
   }
 }

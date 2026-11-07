@@ -22,6 +22,10 @@ section pure
 
 variable {e₁ e₂ : Expr}
 
+/-- A string literal. -/
+theorem pure_str (t : JSString) : SimPure Δ scs (.str t) (fun (_ : σ) => some t) := by
+  intro L E es s st a h ha; cases ha; exact ⟨by simp [evalP, Enc.enc], trivial⟩
+
 /-- `a + b` on strings. -/
 theorem pure_sconcat {f₁ f₂ : σ → Option JSString} (h₁ : SimPure Δ scs e₁ f₁) (h₂ : SimPure Δ scs e₂ f₂) :
     SimPure Δ scs (.binary .add e₁ e₂) (fun s => (f₁ s).bind fun a => (f₂ s).map fun b => a ++ b) := by
