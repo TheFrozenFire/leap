@@ -24,6 +24,10 @@ def RecursorRulesChecked (J : Checking) (b : Block) (params motives minors : Lis
       (ruleLeft r c b.levels params motives minors view)
       (ruleRight rule params motives minors view.fields)
 
+/-- Local allocation order for a minor premise: fields first, then each recursive argument telescope and its induction hypothesis, then the minor itself. -/
+def Minor.locals (m : Minor) : List Local :=
+  m.fields ++ (m.hypotheses.zip m.recursive).flatMap (fun (h, fr) => fr.2.arguments ++ [h]) ++ [m.minor]
+
 /-- Complete ordinary mutual generation. The checking phases use the original environment, the environment with type formers, the environment with constructors, and the environment with generated recursors, respectively. Every type and rule is determined by the common parameters, motives and minor premises. -/
 structure GeneratedBlock (before withFormers withConstructors withRecursors : Checking)
     (b : Block) (recnames : Name → Name) (recs : List Recursor) where
@@ -39,12 +43,14 @@ structure GeneratedBlock (before withFormers withConstructors withRecursors : Ch
   minorsChecked : List.Forall₂
     (fun cv m => MinorChecked withConstructors b checked.params motiveExpr cv.1 cv.2 m)
     (b.constructors.zip checked.views) minors
-  distinctPrefix : (checked.params ++ motives.map Motive.motive ++ minors.map Minor.minor).map Local.id |>.Nodup
+  distinctLocals : (checked.params ++ motives.flatMap (fun m => m.indices ++ [m.major, m.motive]) ++
+    minors.flatMap Minor.locals).map Local.id |>.Nodup
   k : Bool
   kChecked : k = true ↔ KLike b checked.result
   declarations : recs = (b.formers.zip motives).map (fun (i, m) =>
     generatedRecursor b recnames universes checked.params (motives.map Motive.motive)
       (minors.map Minor.minor) k i m (b.constructors.zip minors))
+  declarationTypesChecked : ∀ r ∈ recs, ∃ u, withRecursors.hasType [] true r.signature.type (.sort u)
   rulesChecked : ∀ r ∈ recs,
     RecursorRulesChecked withRecursors b checked.params (motives.map Motive.motive)
       (minors.map Minor.minor) checked.views r
