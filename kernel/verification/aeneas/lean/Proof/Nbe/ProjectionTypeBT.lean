@@ -171,7 +171,7 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
                   let s3 : _root_.Sum ((core.result.Result nbe.V
                     error_ast.Error) × nbe.Engine) (nbe.V × nbe.Engine) ←
                     Proof.Core.projection_type_loop0 fs iter self3 s st n i
-                      check1 val sn ls sp params indices ctors 
+                      check1 val sn ls sp params indices ctors
                       val1.name val1.params val1.ty params indices b1 v2
                       val1.unsafe_ val1.partial prop (nbe.Ty.Value val2)
                       type_args s2 self.nodes self.meta self.env
@@ -194,7 +194,7 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
 
 /-- Structure-name, declaration-shape, arity, and telescope checks establish projection typing. -/
 theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
-    (hargs : NeutralArgsBT W names) (hlen : SpineLengthBT W names) (hdecl : DeclKindBT W names)
+    (hargs : NeutralArgsBT W names)
     {self view s st n i check val sn ls sp out G Δ S us cls es key o}
     (h : projectionNamedBT fs self view s st n i check val sn ls sp = ok out)
     (hi : Inv W G Δ names self) (hview : nbe.Engine.view self = ok view)
@@ -231,7 +231,7 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
         cases Result.ok_injective h
         exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩
       | Ok d =>
-        obtain ⟨di, hdi, hkind⟩ := hdecl self view n d G Δ hview hd hi
+        obtain ⟨di, hdi, hkind⟩ := (declKind_of_worldBT W names) self view n d G Δ hview hd hi
         cases hdk : d.kind <;> simp only [hdk] at h <;> try (obtain ⟨err, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h; exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩)
         rename_i params indices ctors recursive all
         split at h
@@ -241,7 +241,7 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
         · rename_i hctors
           have hctorsLen : ctors.val.length = 1 := by simpa using hctors
           obtain ⟨len, hlength, h⟩ := bind_eq_ok h
-          have hlength' := hlen self view sp es len G Δ hview hlength hi hes
+          have hlength' := (spineLength_of_invBT W names) self view sp es len G Δ hview hlength hi hes
           obtain ⟨cast, hcast, h⟩ := bind_eq_ok h
           have hcast' : cast.val = len.val := by
             simpa only [U32.cast_Usize_val_eq] using (congrArg UScalar.val (Result.ok_injective hcast)).symm
@@ -338,7 +338,7 @@ theorem Derives.projType_whnfBT {W Δ g S T U n i D}
 constructor parameters and fields at the requested checking grade. -/
 theorem projection_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hargs : NeutralArgsBT W names) (hlen : SpineLengthBT W names) (hdecl : DeclKindBT W names) :
+    (hargs : NeutralArgsBT W names) :
     Contract.projection_type W names (Proof.Core.body fs) := by
   intro self s st n i check out h G Δ S T hi hS hT hbS hbT huS huT
   dsimp only [Proof.Core.projection_type, Proof.Core.body] at h
@@ -377,7 +377,7 @@ theorem projection_type_body (W : World) (names : verified_arena.Arena env.NameK
           exact LocalOrigin.Refines.join_left _ _
         have hov' : (G1.handles.val v).Refines o := hov.trans (LocalOrigin.Refines.join_right huS huT)
         change projectionNamedBT fs en1 view' s st n i check v sn ls sp = ok out at h
-        obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := projectionNamed_specBT ih hargs hlen hdecl (key := key) (o := o) h hi1 hvw'
+        obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := projectionNamed_specBT ih hargs (key := key) (o := o) h hi1 hvw'
           hv hls hes (hS.mono hs1) (fun _ hk => hk.1) (fun k hk => hscV k hk.2)
           hos hov' ⟨hf1.depth ▸ hbS, hf1.depth ▸ hbT⟩ (LocalOrigin.allows_frameBT hu hf1)
         have hwhnf := (((hatV.restrict (LocalOrigin.Refines.join_right huS huT)).grow hg2.locals)).frameBT hf2

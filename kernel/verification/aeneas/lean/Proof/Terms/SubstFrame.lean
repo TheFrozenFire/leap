@@ -8,15 +8,16 @@ namespace Kernel.Proof.Terms
 structure BlockContextFrame (s s' : scope_backend.Storage) : Prop where
   cache : s'.block_cache = s.block_cache
   values : s'.values = s.values
+  abstract : s'.abstract_cache = s.abstract_cache
 
-theorem BlockContextFrame.refl (s) : BlockContextFrame s s := ⟨rfl, rfl⟩
+theorem BlockContextFrame.refl (s) : BlockContextFrame s s := ⟨rfl, rfl, rfl⟩
 
 theorem BlockContextFrame.trans {s s' s''} (h : BlockContextFrame s s')
     (h' : BlockContextFrame s' s'') : BlockContextFrame s s'' :=
-  ⟨h'.cache.trans h.cache, h'.values.trans h.values⟩
+  ⟨h'.cache.trans h.cache, h'.values.trans h.values, h'.abstract.trans h.abstract⟩
 
 theorem ScopeFrame.blockContext {s s'} (h : ScopeFrame s s') : BlockContextFrame s s' :=
-  ⟨h.block, h.values⟩
+  ⟨h.block, h.values, h.abstract⟩
 
 private theorem save_subst_block_context {s e value depth result s'}
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_subst s e value depth result = ok s') :
@@ -27,10 +28,10 @@ private theorem save_subst_block_context {s e value depth result s'}
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨rfl, rfl⟩
+    exact ⟨rfl, rfl, rfl⟩
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨rfl, rfl⟩
+    exact ⟨rfl, rfl, rfl⟩
 
 private def blockChoiceStorage : Sum (scope_backend.Storage × scope_store.Shape)
     (Option U32 × scope_backend.Storage) → scope_backend.Storage

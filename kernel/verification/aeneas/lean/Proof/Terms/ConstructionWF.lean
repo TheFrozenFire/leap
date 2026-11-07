@@ -53,30 +53,16 @@ theorem free_variable_wf {t : term.Terms} {env locals var ty out}
       simp only [bind_ok] at h
       obtain ⟨length, hlen, h⟩ := bind_eq_ok h
       obtain ⟨converted, hconv, h⟩ := bind_eq_ok h
-      obtain ⟨index, hi, h⟩ := bind_eq_ok h
       cases converted with
-      | Err err =>
-        simp only [core.result.Result.ok, bind_ok] at hi
-        cases Result.ok_injective hi
+      | none =>
         cases Result.ok_injective h
         exact hw
-      | Ok index' =>
-        simp only [core.result.Result.ok] at hi
-        cases Result.ok_injective hi
+      | some index' =>
         obtain ⟨nodes, hn, h⟩ := bind_eq_ok h
         obtain ⟨metadata, hm, h⟩ := bind_eq_ok h
         obtain ⟨cache, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        have hs := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec length
-        rw [hconv] at hs
-        simp only [WP.spec_ok] at hs
-        have he : index'.val = length.val := by
-          by_cases hle : length.val ≤ U32.max
-          · obtain ⟨j, hj, hv⟩ := hs.1 hle
-            cases core.result.Result.Ok.inj hj
-            exact hv
-          · have := hs.2 (Nat.lt_of_not_ge hle)
-            contradiction
+        have he : index'.val = length.val := (next_index_some.mp hconv).2
         have hb := U32.checked_add_bv_spec var 1#u32
         rw [hfree] at hb
         exact hw.append_data (.free hl) trivial ⟨rfl, rfl, hb.2.1, rfl⟩
@@ -139,16 +125,11 @@ theorem storage_node_wf {t env locals node x leaf hints out}
                 exact hw
       | inl _ =>
         obtain ⟨converted, hconv, h⟩ := bind_eq_ok h
-        obtain ⟨index, hi, h⟩ := bind_eq_ok h
         cases converted with
-        | Err err =>
-          simp only [core.result.Result.ok] at hi
-          cases Result.ok_injective hi
+        | none =>
           cases Result.ok_injective h
           exact hw
-        | Ok id =>
-          simp only [core.result.Result.ok] at hi
-          cases Result.ok_injective hi
+        | some id =>
           obtain ⟨metadata, hm, h⟩ := bind_eq_ok h
           cases metadata with
           | none => cases Result.ok_injective h; exact hw
@@ -158,15 +139,7 @@ theorem storage_node_wf {t env locals node x leaf hints out}
             obtain ⟨metas, hmetas, h⟩ := bind_eq_ok h
             have hmeta := meta_of_spec hw.metadata hr hleaf hm
             have hid : id.val = (arenaData t.scope.nodes).length := by
-              have hs := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec length
-              rw [hconv] at hs
-              simp only [WP.spec_ok] at hs
-              by_cases hle : length.val ≤ U32.max
-              · obtain ⟨j, hj, hv⟩ := hs.1 hle
-                cases core.result.Result.Ok.inj hj
-                exact hv.trans (arena_len hlen)
-              · have := hs.2 (Nat.lt_of_not_ge hle)
-                contradiction
+              exact (next_index_some.mp hconv).2.trans (arena_len hlen)
             cases hint with
             | none =>
               cases Result.ok_injective h

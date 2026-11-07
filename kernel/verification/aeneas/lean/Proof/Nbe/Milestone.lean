@@ -59,7 +59,7 @@ def idWorld : World where
   natOp _ := none
   authorized _ := False
 
-def idFrame : Ctx := ⟨2, [], 0, fun _ => none, 0⟩
+def idFrame : Ctx := ⟨2, [], 0, fun _ => none, 0, []⟩
 
 /-- Two rigid captures: of types `Sort 0` and `Sort 1`. -/
 def capture₀ : CVal := .neutral (.rigid 0 (.sort fun _ => 0)) []
@@ -82,8 +82,8 @@ theorem idType_inst (d a : CVal) (k : Nat) (ty : CVal) (ha : a = .neutral (.rigi
   exact .vNeutral .headRigid .spineNil
 
 /-- The capture of type `Sort u` carries a certificate with its own type. -/
-noncomputable def captureCert (M : Model V) (k u : Nat) :
-    CaptureCert idWorld idFrame M emptyValuation (.neutral (.rigid k (.sort fun _ => u)) []) where
+noncomputable def captureCert (R : Reading V) (k u : Nat) :
+    CaptureCert idWorld idFrame R emptyValuation (.neutral (.rigid k (.sort fun _ => u)) []) where
   type := .sort fun _ => u
   shape := .atom (univ u)
   meaning := empty

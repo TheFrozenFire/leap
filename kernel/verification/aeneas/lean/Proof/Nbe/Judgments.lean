@@ -103,6 +103,7 @@ structure Ctx where
   scope : Nat
   locals : Nat → Option LocalCode
   context : Nat
+  termLocals : List (Std.U32 × Option Std.U32)
 
 /-- The locals each local context has created, by context identity and index.
 A context's locals only grow, and a created local keeps its meaning. -/

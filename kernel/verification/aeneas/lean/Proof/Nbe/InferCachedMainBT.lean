@@ -12,11 +12,10 @@ and records successful guarded inference at the selected checking stamp. -/
 theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
     (hkey : KeyEnvBT W names) (hfree : HasFreeBT W names)
     (hscope : ScopeIndependentInferBT W names) (hagree : InferAgreementBT W)
-    (hbound : EnvAllocationBoundsBT W names)
-    {self check env e view out G Δ σ}
+    {self check env view out G Δ σ} {e : Std.U32} (hbound : e.val < U32.max)
     (h : inferCachedBranchBT fs self check env e view = ok out) (hi : Inv W G Δ names self)
     (hv : nbe.Engine.view self = ok view) (he : EnvRep (Rd.ofEngine names self) env σ)
-    (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env) :
+    (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env) (hterms : TermScoped W Δ.termLocals.length e) :
     EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
   change (do
@@ -34,7 +33,7 @@ theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
       | .inr out => ok out
     | .inr err => ok err) = ok out at h
   obtain ⟨b, hhas, h⟩ := bind_eq_ok h
-  have hnofree := hfree self view e b G Δ hv hhas hi
+  have hnofree := hfree self view e b G Δ hv hhas hi hterms
   obtain ⟨phase, hphase, h⟩ := bind_eq_ok h
   have hpost := inferKey_specBT hkey hphase hi he hb hu
   cases phase with
@@ -58,7 +57,7 @@ theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
         rcases pair with ⟨store, key'⟩
         obtain ⟨hs, hk⟩ := hget
         subst store key'
-        exact inferCacheRun_specBT ih h hi1 he1 (hsc1 _ (hf1.depth ▸ hb)) hukey hnofree hst
+        exact inferCacheRun_specBT ih h hi1 he1 (hsc1 _ (hf1.depth ▸ hb)) hukey (by rw [hf1.termLocals]; exact hterms) hnofree hst
       | inr out1 =>
         cases Result.ok_injective h
         obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hget

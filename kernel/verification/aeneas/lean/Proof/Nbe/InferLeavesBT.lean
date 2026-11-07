@@ -39,7 +39,7 @@ theorem inferBound_specBT {W names fs} (ih : CoreSpec W names fs)
       (hatT.restrict ho).mono fun _ ht => .inferBound hn hcell ht⟩
 
 /-- Free-variable inference reads the current local and uses infer-only value typing. -/
-theorem inferFree_specBT {W names fs} (ih : CoreSpec W names fs) (hlocal : LocalLookupBT W names fs)
+theorem inferFree_specBT {W names fs} (ih : CoreSpec W names fs)
     {self check env e i out G Δ σ}
     (h : inferFreeBranchBT fs self check env e i = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Free i)) (he : EnvRep (Rd.ofEngine names self) env σ)
@@ -48,7 +48,7 @@ theorem inferFree_specBT {W names fs} (ih : CoreSpec W names fs) (hlocal : Local
       ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
   unfold inferFreeBranchBT at h
   obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hlocal self i _ G Δ hc1 hi
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := (localLookup_of_coreBT ih) self i _ G Δ hc1 hi
   cases r1 with
   | Err err =>
     cases Result.ok_injective h
@@ -118,7 +118,7 @@ theorem inferSort_specBT {W names fs} (himport : ImportLevelBT W names) (hsubst 
     | true => exact finish true out h (fun _ => hallowed en2 l2 G Δ (u.under σ) hi2 hl2 hc3)
 
 /-- Natural literals obtain the known Nat type without additional checking. -/
-theorem inferNat_specBT {W names fs} (hknown : KnownConstantBT W names) (hnamed : NamedEmptyBT W names)
+theorem inferNat_specBT {W names fs} (hnamed : NamedEmptyBT W names)
     {self check env e view b out G Δ σ}
     (h : inferNatBranchBT fs self check env e view = ok out) (hi : Inv W G Δ names self)
     (hv : nbe.Engine.view self = ok view) (hn : W.node e = some (.Nat b))
@@ -132,7 +132,7 @@ theorem inferNat_specBT {W names fs} (hknown : KnownConstantBT W names) (hnamed 
     cases Result.ok_injective h
     exact ⟨G, Δ, .refl _ _, .refl _, hi, .refl _, fun _ h => by cases h⟩
   | Ok n =>
-    have hk := hknown self view self.known.nat (toStr "Nat") n G Δ hv hr hi
+    have hk := (knownConstant_of_worldBT W names) self view self.known.nat (toStr "Nat") n G Δ hv hr hi
     rw [← hi.world.known] at hk
     obtain ⟨ls, hls, h⟩ := bind_eq_ok h
     simp only [lift, Std.Array.empty, Array.to_slice] at hls

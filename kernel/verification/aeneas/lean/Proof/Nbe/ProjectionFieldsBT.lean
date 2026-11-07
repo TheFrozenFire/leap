@@ -61,7 +61,7 @@ theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Are
     | Ok p =>
       simp only [core.result.Result.map_err] at herr
       cases Result.ok_injective herr
-      obtain ⟨P, hP, hscP, hop, hatP, hcap⟩ := hq1 p rfl
+      obtain ⟨P, hP, hscP, hop, hatP, hcap, hscTerms⟩ := hq1 p rfl
       obtain ⟨res, hr, h⟩ := bind_eq_ok h
       obtain ⟨⟨uses, en2⟩, hc2, hr⟩ := bind_eq_ok hr
       obtain ⟨hen2, hyes, hno⟩ := huses en1 p uses en2 G1 Δ1 P hc2 hi1 hP
@@ -69,7 +69,7 @@ theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Are
       obtain ⟨select, hselect, hr⟩ := bind_eq_ok hr
       change projectionSelectBT fs en1 p s n iter.start prop uses iter1 = ok select at hselect
       have hos1 : (G1.handles.val s).Refines o := by rw [hg1.valBT hS]; exact hos
-      have hpick := projectionSelect_specBT ih hunused hselect hi1 hP hscP hop hcap
+      have hpick := projectionSelect_specBT ih hunused hselect hi1 hP hscP hop hcap hscTerms
         (hS.mono hs1) hscS hos1 (hf1.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf1)
       cases select with
       | inr errOut =>
@@ -91,7 +91,7 @@ theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Are
         have hs02 := hs1.trans hs2
         have hop2 : (piOriginBT G2 p).Refines o := by rw [hP.originBT hg2]; exact hop
         obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := pi_apply_stateBT ih hc3 hi2 (hP.monoBT hs2)
-          hscP hop2 hcap hA hscA hoa (hf02.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf02)
+          hscP hop2 hcap (hscTerms.frameBT hf2) hA hscA hoa (hf02.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf02)
         have hg03 := hg02.trans hg3 hs02
         have hf03 := hf02.trans hf3
         have hs03 := hs02.trans hs3

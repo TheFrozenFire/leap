@@ -1,4 +1,5 @@
 import Proof.Nbe.InferSupportBT
+import Proof.Nbe.PeelBE
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -15,6 +16,31 @@ def PeelAppsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self view e out G Δ, nbe.Engine.view self = ok view →
     nbe.View.peel_apps view e (Array.repeat 16#usize 0#u32) (alloc.vec.Vec.new Std.U32) = ok out →
     Inv W G Δ names self → AppPathBT W out.1.1 out.1.2.val.reverse e
+
+/-- Evaluation's application path is the reverse traversal used by inference. -/
+theorem Peeled.appPathBT {W root args head} (h : Peeled W root args head) :
+    AppPathBT W head args.reverse root := by
+  induction h with
+  | done => exact .done
+  | next hp hn ih => simpa only [List.reverse_append, List.reverse_cons,
+      List.reverse_nil, List.nil_append, List.singleton_append] using AppPathBT.step hn ih
+
+/-- Evaluation's verified peeling supplies inference's traversal path. -/
+theorem peelApps_of_worldBT (W : World) (names : verified_arena.Arena env.NameKey) : PeelAppsBT W names := by
+  intro self view e out G Δ hv hp hi
+  exact (peel_apps_spec (fun e n hn => hi.world.terms view e n hv hn) rfl hp).appPathBT
+
+/-- Every peeled term retains the containing term's local declaration bound. -/
+theorem AppPathBT.scoped {W f args e count} (h : AppPathBT W f args e)
+    (ht : TermScoped W count e) : TermScoped W count f ∧ ∀ a ∈ args, TermScoped W count a := by
+  induction h with
+  | done => exact ⟨ht, fun _ ha => by cases ha⟩
+  | step hn hp ih =>
+    have ih := ih ht
+    exact ⟨ih.1.sub hn (by simp [nodeChildren]), fun a ha => by
+      rcases List.mem_cons.mp ha with rfl | ha
+      · exact ih.1.sub hn (by simp [nodeChildren])
+      · exact ih.2 a ha⟩
 
 /-- A peeled head and every argument inherit the containing term's local origin. -/
 theorem AppPathBT.origins {W Δ f args e} (h : AppPathBT W f args e) :

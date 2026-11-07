@@ -100,7 +100,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
       LocalOrigin.Refines.join hrefenv (termOrigin_refines hu (fun hf => hfree (Or.inl hf)))
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.infer self true env dom _ hc1 G Δ σ
-      hinv henv hb (hrefenv _ hu)
+      hinv henv hb (hrefenv _ hu) (hinv.termScopes.closures v _ hv hu).1
     cases r1 with
     | Err err =>
       cases Result.ok_injective h
@@ -151,6 +151,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
             en3 d env body _ hc4 G3 Δ3 D σ hi3 hD (henv.mono hs03)
             (hscD _ (hf03.depth ▸ hb)) (hf03.depth ▸ hb)
             (huD' _ (LocalOrigin.allows_frameBT hu hf03)) (hue _ (LocalOrigin.allows_frameBT hu hf03))
+            (by rw [hf03.termLocals]; exact (hinv.termScopes.closures v _ hv hu).2)
           have hg04 := hg03.trans hg4 hs03
           have hf04 := hf03.trans hf4
           have hs04 := hs03.trans hs4
@@ -177,7 +178,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
               rw [hg04.envBT henv]; exact hrefenv
             obtain ⟨G5, Δ5, hg5, hf5, hi5, hs5, hq5⟩ := hpush en4 d env body t en5 G4 Δ4 D σ hc5 hi4
               (hD.mono hs4) (henv.mono hs04) (hscD _ (hf04.depth ▸ hb)) (hf04.depth ▸ hb)
-              (huD4 _ (LocalOrigin.allows_frameBT hu hf04)) (hue4 _ (LocalOrigin.allows_frameBT hu hf04))
+              (huD4 _ (LocalOrigin.allows_frameBT hu hf04)) (hue4 _ (LocalOrigin.allows_frameBT hu hf04)) (by rw [hf04.termLocals]; exact (hinv.termScopes.closures v _ hv hu).2)
             obtain ⟨T, hT, hscT, hut, hat⟩ := hq5 t rfl
             have he := hat.here hi5.current
               (LocalOrigin.Refines.join (LocalOrigin.Refines.join huD4 hue4)
@@ -202,7 +203,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
       LocalOrigin.Refines.join hrefenv (termOrigin_refines hu (fun hf => hfree (Or.inl hf)))
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.infer self true env dom _ hc1 G Δ σ
-      hinv henv hb (hrefenv _ hu)
+      hinv henv hb (hrefenv _ hu) (hinv.termScopes.closures v _ hv hu).1
     cases r1 with
     | Err err =>
       cases Result.ok_injective h
@@ -253,6 +254,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
             en3 d env body _ hc4 G3 Δ3 D σ hi3 hD (henv.mono hs03)
             (hscD _ (hf03.depth ▸ hb)) (hf03.depth ▸ hb)
             (huD' _ (LocalOrigin.allows_frameBT hu hf03)) (hue _ (LocalOrigin.allows_frameBT hu hf03))
+            (by rw [hf03.termLocals]; exact (hinv.termScopes.closures v _ hv hu).2)
           have hg04 := hg03.trans hg4 hs03
           have hf04 := hf03.trans hf4
           have hs04 := hs03.trans hs4

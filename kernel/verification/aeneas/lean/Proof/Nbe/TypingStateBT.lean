@@ -108,14 +108,19 @@ theorem termOrigin_frameBT {W Δ Δ' e} (hf : FrameGrows Δ Δ') :
   unfold termOrigin
   split <;> simp_all [hf.context]
 
+/-- A syntactic Π keeps its term bound across frame growth. -/
+theorem PiTermScopedBT.frameBT {W Δ Δ' p} (h : PiTermScopedBT W Δ p)
+    (hf : FrameGrows Δ Δ') : PiTermScopedBT W Δ' p := by
+  cases p <;> simp_all [PiTermScopedBT, hf.termLocals]
+
 /-- Runtime type representations persist across an evaluator call. -/
 theorem TyRepBT.monoBT {W G G' Δ Δ' R R' key o ty tc}
     (h : TyRepBT W G Δ R key o ty tc) (hg : GhostExtends G G' R)
     (hf : FrameGrows Δ Δ') (hs : StoreExtends R R') : TyRepBT W G' Δ' R' key o ty tc := by
   cases h with
   | value hr hsc ho => exact .value (hr.mono hs) hsc (by rw [hg.valBT hr]; exact ho)
-  | term hr hsc ho =>
-    apply TyRepBT.term (hr.mono hs) hsc
+  | term hr hsc ho hterms =>
+    refine TyRepBT.term (hr.mono hs) hsc ?_ (by rw [hf.termLocals]; exact hterms)
     change ((G'.handles.env _).join (termOrigin W Δ' _)).Refines o
     rw [hg.envBT hr, termOrigin_frameBT hf]
     exact ho
@@ -141,9 +146,9 @@ theorem ty_value_stateBT {W names fs} (ih : CoreSpec W names fs)
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun v hv' => ?_⟩
     obtain ⟨T, hT, hscT, hut, hat⟩ := hq1 v hv'
     exact ⟨T, hT, fun k hk => hscT k (hsc k hk), hut.trans ho, hat.restrict ho⟩
-  | term he hsc ho =>
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.ty_value.2 self _ _ out h G Δ _ hi he (hsc _ hk)
-      ((LocalOrigin.Refines.join_left _ _).trans ho _ hu)
+  | term he hsc ho hterms =>
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.ty_value.2.1 self _ _ out h G Δ _ hi he (hsc _ hk)
+      ((LocalOrigin.Refines.join_left _ _).trans ho _ hu) hterms
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun v hv' => ?_⟩
     obtain ⟨T, hT, hscT, hut, hat⟩ := hq1 v hv'
     exact ⟨T, hT, fun k hk => hscT k (hsc k hk), hut.trans ho, hat.restrict ho⟩
@@ -160,29 +165,29 @@ theorem ty_pi_stateBT {W names fs} (ih : CoreSpec W names fs)
   | @value v A hv hsc ho =>
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.ty_pi.1 self v out h G Δ A hi hv (hsc _ hk) (ho _ hu)
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun p hp => ?_⟩
-    obtain ⟨P, hP, hscP, hup, hat, hcap⟩ := hq1 p hp
+    obtain ⟨P, hP, hscP, hup, hat, hcap, hscTerms⟩ := hq1 p hp
     exact ⟨P, hP, fun k hk => hscP k (hsc k hk), hup.trans ho,
-      (hat.restrict ho).mono (fun _ hw => ⟨A, rfl, hw⟩), hcap.refines ho⟩
-  | @term env e σ he hsc ho =>
+      (hat.restrict ho).mono (fun _ hw => ⟨A, rfl, hw⟩), hcap.refines ho, hscTerms⟩
+  | @term env e σ he hsc ho hterms =>
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.ty_pi.2 self env e out h G Δ σ hi he (hsc _ hk)
-      ((LocalOrigin.Refines.join_left _ _).trans ho _ hu)
+      ((LocalOrigin.Refines.join_left _ _).trans ho _ hu) hterms
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun p hp => ?_⟩
-    obtain ⟨P, hP, hscP, hup, hat, hcap⟩ := hq1 p hp
-    exact ⟨P, hP, fun k hk => hscP k (hsc k hk), hup.trans ho, hat.restrict ho, hcap.refines ho⟩
+    obtain ⟨P, hP, hscP, hup, hat, hcap, hscTerms⟩ := hq1 p hp
+    exact ⟨P, hP, fun k hk => hscP k (hsc k hk), hup.trans ho, hat.restrict ho, hcap.refines ho, hscTerms⟩
 
 /-- A represented Π view returns its domain with the enclosing neutral's
 scoping and origin. -/
 theorem pi_domain_stateBT {W names fs} (ih : CoreSpec W names fs)
     {self p out G Δ P key o} (h : Proof.Core.pi_domain fs self p = ok out)
     (hi : Inv W G Δ names self) (hr : PiReadsBT (Rd.ofEngine names self) p P)
-    (hsc : ScopedBy key P) (ho : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P)
+    (hsc : ScopedBy key P) (ho : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P) (hterms : PiTermScopedBT W Δ p)
     (hk : key Δ.depth) (hu : o.Allows Δ) :
     EnginePost W names G Δ self out (fun Δ' G' => ValOut key o (fun Δ'' D => Derives W Δ'' (.dom P D)) Δ' G') := by
   cases hr with
   | @term env d b σ he =>
     have hoe : (G.termOrigin W Δ env d).Refines o := LocalOrigin.Refines.join ho
       (termOrigin_refines hu (fun hf => hcap (Or.inl hf)))
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.pi_domain.1 b self env d out h G Δ σ hi he (hsc _ hk) (ho _ hu)
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := (ih.pi_domain.1 b).1 self env d out h G Δ σ hi he (hsc _ hk) (ho _ hu) hterms.1
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun v hv => ?_⟩
     obtain ⟨D, hD, hscD, hud, hat⟩ := hq1 v hv
     exact ⟨D, hD, fun k hk => hscD k (hsc k hk), hud.trans hoe, (hat.restrict hoe).mono fun _ he => .domPi he⟩
@@ -330,7 +335,7 @@ origins needed when its body is materialized. -/
 theorem pi_apply_stateBT {W names fs} (ih : CoreSpec W names fs)
     {self p a out G Δ P A key o} (h : Proof.Core.pi_apply fs self p a = ok out)
     (hi : Inv W G Δ names self) (hr : PiReadsBT (Rd.ofEngine names self) p P)
-    (hscP : ScopedBy key P) (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P)
+    (hscP : ScopedBy key P) (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P) (hterms : PiTermScopedBT W Δ p)
     (ha : ReadsVal (Rd.ofEngine names self) a A) (hscA : ScopedBy key A)
     (hoa : (G.handles.val a).Refines o) (hk : key Δ.depth) (hu : o.Allows Δ) :
     EnginePost W names G Δ self out (fun Δ' G' R ty =>
@@ -342,7 +347,7 @@ theorem pi_apply_stateBT {W names fs} (ih : CoreSpec W names fs)
       (hscP _ hk) (hscA _ hk) (hop _ hu) (hoa _ hu)
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun ty ht => ?_⟩
     obtain ⟨inner, rfl, hinner, hoinner⟩ := hq1 ty ht
-    refine ⟨.term (σ.push A) body, .term hinner (fun k hk => (hscP k hk).push (hscA k hk)) ?_,
+    refine ⟨.term (σ.push A) body, .term hinner (fun k hk => (hscP k hk).push (hscA k hk)) ?_ (by rw [hf1.termLocals]; exact hterms.2),
       fun _ _ _ _ _ => .term⟩
     apply LocalOrigin.Refines.join (hoinner.trans (LocalOrigin.Refines.join hop hoa))
     exact termOrigin_refines (LocalOrigin.allows_frameBT hu hf1) (fun hf => hcap (Or.inr hf))
@@ -352,7 +357,7 @@ theorem pi_apply_stateBT {W names fs} (ih : CoreSpec W names fs)
       (hscP _ hk) (hscA _ hk) (hoe _ hu) (hoa _ hu)
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun ty ht => ?_⟩
     obtain ⟨inner, rfl, hinner, hoinner⟩ := hq1 ty ht
-    refine ⟨.term (σ.push A) body, .term hinner (fun k hk => (hscP k hk).push (hscA k hk)) ?_,
+    refine ⟨.term (σ.push A) body, .term hinner (fun k hk => (hscP k hk).push (hscA k hk)) ?_ (by rw [hf1.termLocals]; exact (hi.termScopes.closures v _ hv (hop _ hu)).2),
       fun _ _ _ _ _ => .term⟩
     apply LocalOrigin.Refines.join (hoinner.trans (LocalOrigin.Refines.join hoe hoa))
     exact termOrigin_refines (LocalOrigin.allows_frameBT hu hf1) (fun hf => hcap (Or.inr hf))

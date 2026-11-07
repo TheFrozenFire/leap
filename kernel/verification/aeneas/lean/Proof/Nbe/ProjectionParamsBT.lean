@@ -40,12 +40,12 @@ theorem projection_type_loop0_body (W : World) (names : verified_arena.Arena env
       | Ok p =>
         simp only [core.result.Result.map_err] at herr
         cases Result.ok_injective herr
-        obtain ⟨P, hP, hscP, hop, hatP, hcap⟩ := hq1 p rfl
+        obtain ⟨P, hP, hscP, hop, hatP, hcap, hscTerms⟩ := hq1 p rfl
         obtain ⟨res, hr, h⟩ := bind_eq_ok h
         obtain ⟨⟨r3, en2⟩, hc2, hr⟩ := bind_eq_ok hr
         have hoa1 := hoa
         rw [← hg1.valBT ha] at hoa1
-        obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := pi_apply_stateBT ih hc2 hi1 hP hscP hop hcap
+        obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := pi_apply_stateBT ih hc2 hi1 hP hscP hop hcap hscTerms
           (ha.mono hs1) hscA hoa1 (hf1.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf1)
         have hg02 := hg1.trans hg2 hs1
         have hf02 := hf1.trans hf2

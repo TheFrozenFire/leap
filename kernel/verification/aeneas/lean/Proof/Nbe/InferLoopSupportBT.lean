@@ -53,7 +53,7 @@ theorem inferArgCheck_specBT {W names fs} (ih : CoreSpec W names fs)
     {self p e env a check iter out G Δ σ P key o}
     (h : inferArgCheckBT fs self p e env a check iter = ok out) (hi : Inv W G Δ names self)
     (hp : PiReadsBT (Rd.ofEngine names self) p P) (hscP : ScopedBy key P)
-    (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P)
+    (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P) (hscTerms : PiTermScopedBT W Δ p)
     (he : EnvRep (Rd.ofEngine names self) env σ) (hscE : ∀ k, key k → σ.Below k)
     (hoe : (G.handles.env env).Refines o) (hoa : (termOrigin W Δ a).Refines o)
     (hk : key Δ.depth) (hu : o.Allows Δ) :
@@ -70,7 +70,7 @@ theorem inferArgCheck_specBT {W names fs} (ih : CoreSpec W names fs)
       fun _ he => by cases he; exact fun _ _ _ _ _ h => by cases h⟩
   | true =>
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := pi_domain_stateBT ih hc1 hi hp hscP hop hcap hk hu
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := pi_domain_stateBT ih hc1 hi hp hscP hop hcap hscTerms hk hu
     obtain ⟨res, hr, h⟩ := bind_eq_ok h
     cases r1 with
     | Err err =>
@@ -122,7 +122,7 @@ theorem inferArgEval_specBT {W names fs} (ih : CoreSpec W names fs) (hunused : U
     (h : inferArgEvalBT fs self env a uses = ok out) (hi : Inv W G Δ names self)
     (he : EnvRep (Rd.ofEngine names self) env σ) (hscE : ∀ k, key k → σ.Below k)
     (hoe : (G.handles.env env).Refines o) (hoa : (termOrigin W Δ a).Refines o)
-    (hk : key Δ.depth) (hu : o.Allows Δ) :
+    (hk : key Δ.depth) (hu : o.Allows Δ) (hterms : TermScoped W Δ.termLocals.length a) :
     match out with
     | .inl (en, v) => EnginePost W names G Δ self (.Ok v, en)
         (fun Δ' G' => ValOut key o (fun Δ'' A => if uses then EvalD W Δ'' σ a A else A = .unused) Δ' G')
@@ -138,7 +138,7 @@ theorem inferArgEval_specBT {W names fs} (ih : CoreSpec W names fs) (hunused : U
         fun _ _ _ _ _ => rfl⟩⟩
   | true =>
     obtain ⟨⟨r, en⟩, hc, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.eval self env a _ hc G Δ σ hi he (hscE _ hk) (hoe _ hu)
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.eval self env a _ hc G Δ σ hi he (hscE _ hk) (hoe _ hu) hterms
     cases r with
     | Err err =>
       cases Result.ok_injective h

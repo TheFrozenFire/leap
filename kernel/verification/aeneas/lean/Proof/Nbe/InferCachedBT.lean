@@ -33,8 +33,7 @@ theorem inferKey_specBT {W names} (hkey : KeyEnvBT W names)
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
 
 /-- A cache hit replays only at its checked stamp, or at infer-only grade. -/
-theorem inferCacheGet_specBT {W names} (hbound : EnvAllocationBoundsBT W names)
-    {self check env e stamp b out G Δ σ}
+theorem inferCacheGet_specBT {W names} {self check env stamp b out G Δ σ} {e : Std.U32} (hbound : e.val < U32.max)
     (h : inferCacheGetBT self check env e stamp b = ok out) (hi : Inv W G Δ names self)
     (he : EnvRep (Rd.ofEngine names self) env σ)
     (hst : check = true → stamp = self.scope ∨ stamp = nbe.ANY_SCOPE) :
@@ -53,7 +52,7 @@ theorem inferCacheGet_specBT {W names} (hbound : EnvAllocationBoundsBT W names)
         EnginePost W names G Δ self (.Ok t, self) (fun Δ' G' =>
           ValOut σ.Below (G.handles.env env) (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
       intro t old hent hsame
-      have hget := table_getBT (hent ▸ hg) (packed_nonemptyBT (hbound self G Δ env σ hi he).1 hp)
+      have hget := table_getBT (hent ▸ hg) (packed_nonemptyBT hbound hp)
       obtain ⟨env', e', σ', T, hk, he', ht, hsc, hu, hev⟩ := hi.cache.infer key t old hget
       obtain ⟨h1, h2⟩ := pack_inj ((pack_val hp).symm.trans hk)
       subst env' e'
@@ -95,6 +94,7 @@ theorem inferCacheRun_specBT {W names fs} (ih : CoreSpec W names fs)
     {self check env e stamp b out G Δ σ}
     (h : inferCacheRunBT fs self check env e stamp b = ok out) (hi : Inv W G Δ names self)
     (he : EnvRep (Rd.ofEngine names self) env σ) (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env)
+    (hterms : TermScoped W Δ.termLocals.length e)
     (hfree : b = false → ¬ HasFree W e)
     (hst : (check = false → stamp = 0#u32) ∧
       (check = true → stamp = self.scope ∨ stamp = nbe.ANY_SCOPE ∧ InferScopeFreeBT W e)) :
@@ -106,7 +106,7 @@ theorem inferCacheRun_specBT {W names fs} (ih : CoreSpec W names fs)
       ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
     apply guarded_postBT hi hc1
     intro depth out hcall
-    exact ih.infer_closure_call_once { self with depth } check env e out hcall G Δ σ (hi.setDepthBT depth) he hb hu
+    exact ih.infer_closure_call_once { self with depth } check env e out hcall G Δ σ (hi.setDepthBT depth) he hb hu hterms
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpost
   cases r with
   | Err err =>

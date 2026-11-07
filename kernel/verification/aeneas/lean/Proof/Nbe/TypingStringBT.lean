@@ -11,8 +11,8 @@ set_option maxHeartbeats 2000000
 that can replay against every fitting class of the known string type. -/
 theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hnamed : NamedEmptyBT W names) (hknown : KnownConstantBT W names)
-    (hlist : StringListBT W names fs) (hparts : StringPartsBT W names)
+    (hnamed : NamedEmptyBT W names)
+    (hlist : StringListBT W names fs)
     (hconv : ConvNamedBT W names fs) :
     Contract.string_type W names (Proof.Core.body fs) := by
   intro self s check out h G Δ e hinv ha hb hu
@@ -24,7 +24,7 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases Result.ok_injective h
     exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
   | Ok n =>
-    have hkn := hknown self view self.known.string _ n G Δ hv hk hinv
+    have hkn := (knownConstant_of_worldBT W names) self view self.known.string _ n G Δ hv hk hinv
     have hkn' : W.Known W.known.string n := by simpa only [hinv.world.known] using hkn
     obtain ⟨levels, he, h⟩ := bind_eq_ok h
     have hempty : levels.val = [] := by
@@ -94,7 +94,7 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
               exact hd
             have hoL := LocalOrigin.refines_independentBT Δ2 huL
             obtain ⟨⟨r3, en3⟩, hc3, h⟩ := bind_eq_ok h
-            obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := hparts en2 _ hc3 G2 Δ2 hi2
+            obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := (stringParts_of_worldBT W names) en2 _ hc3 G2 Δ2 hi2
             have hg03 := hg02.trans hg3 hs02
             have hf03 := hf02.trans hf3
             have hs03 := hs02.trans hs3

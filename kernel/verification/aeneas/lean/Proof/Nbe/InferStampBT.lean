@@ -102,16 +102,18 @@ theorem Inv.insertInferBT {W names G Δ self env e t stamp tab σ T key}
     exact ⟨env, e, σ, T, pack_val hp, he, ht, hsc, hu, hev⟩
   · exact hi.cache.infer _ _ _ hold
 
-/-- A packed pair whose first id is allocated cannot be the empty table key. -/
+/-- A source term below the reserved maximum excludes the empty table key. -/
 theorem packed_nonemptyBT {a b : Std.U32} {key : Std.U64}
-    (ha : a.val < 4294967295) (h : table.pack a b = ok key) : key ≠ table.EMPTY := by
+    (hb : b.val < U32.max) (h : table.pack a b = ok key) : key ≠ table.EMPTY := by
   have hk := pack_val h
-  have hb := b.hBounds
-  simp only [UScalarTy.numBits] at hb
+  have ha := a.hBounds
+  simp only [UScalarTy.numBits] at ha
   intro he
   have he := congrArg UScalar.val he
   rw [table.EMPTY, core.num.U64.MAX] at he
   change key.val = 18446744073709551615 at he
+  have hm : U32.max = 4294967295 := U32.max_eq
+  rw [hm] at hb
   omega
 
 end Kernel.Proof.Nbe

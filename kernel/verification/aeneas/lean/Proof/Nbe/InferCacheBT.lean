@@ -60,10 +60,10 @@ theorem CacheOK.setInferBT {W G} {R : Rd}
   unfolded := fun n l t ht => by
     obtain ⟨us, d, value, hints, a, hus, ha, hb, hd, hk, hs, hl, hi, hev⟩ := h.unfolded n l t ht
     exact ⟨us, d, value, hints, a, hx.lvls hus, ha.mono hx, hb, hd, hk, hs, hl, hi, hev⟩
-  rules := fun rhs l t ht => by
-    obtain ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
-      h.rules rhs l t ht
-    exact ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hx.lvls hus, hl, ha.mono hx,
+  rules := fun recursor rhs l t ht => by
+    obtain ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
+      h.rules recursor rhs l t ht
+    exact ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hx.lvls hus, hl, ha.mono hx,
       hb, hi, hev⟩
   native := h.native
   signatures := h.signatures
@@ -141,10 +141,10 @@ theorem Inv.setInferBT {W G Δ names} {en : nbe.Engine}
         UsableBy (G.handles.env env) (G.handles.val t) ∧ InferEvidence W G (G.handles.env env) stamp.val σ e τ) :
     Inv W G Δ names { en with s := { en.s with infer } } := by
   have hx := inferStoreExtendsBT (Rd.ofEngine names en) infer
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines⟩,
     h.cache.setInferBT infer hinfer,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty⟩⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty⟩, ⟨h.termScopes.declarations, h.termScopes.closures⟩, h.prefixes.transfer hx rfl rfl⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
@@ -152,7 +152,7 @@ theorem Inv.setInferBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -215,10 +215,10 @@ theorem CacheOK.setConstInferBT {W G} {R : Rd}
   unfolded := fun n l t ht => by
     obtain ⟨us, d, value, hints, a, hus, ha, hb, hd, hk, hs, hl, hi, hev⟩ := h.unfolded n l t ht
     exact ⟨us, d, value, hints, a, hx.lvls hus, ha.mono hx, hb, hd, hk, hs, hl, hi, hev⟩
-  rules := fun rhs l t ht => by
-    obtain ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
-      h.rules rhs l t ht
-    exact ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hx.lvls hus, hl, ha.mono hx,
+  rules := fun recursor rhs l t ht => by
+    obtain ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
+      h.rules recursor rhs l t ht
+    exact ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hx.lvls hus, hl, ha.mono hx,
       hb, hi, hev⟩
   native := h.native
   signatures := h.signatures
@@ -297,10 +297,10 @@ theorem Inv.setConstInferBT {W G Δ names} {en : nbe.Engine}
         ∀ σ : CEnv, σ.subst = f → InferEvidence W G .independent checked.val σ e τ) :
     Inv W G Δ names { en with s := { en.s with const_infer } } := by
   have hx := const_inferStoreExtendsBT (Rd.ofEngine names en) const_infer
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines⟩,
     h.cache.setConstInferBT const_infer hconstInfer,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty⟩⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty⟩, ⟨h.termScopes.declarations, h.termScopes.closures⟩, h.prefixes.transfer hx rfl rfl⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
@@ -308,7 +308,7 @@ theorem Inv.setConstInferBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn

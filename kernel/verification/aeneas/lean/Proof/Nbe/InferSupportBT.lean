@@ -21,10 +21,10 @@ theorem infer_stateBT {W names fs} (ih : CoreSpec W names fs)
     (h : Proof.Core.infer fs self check env e = ok out) (hi : Inv W G Δ names self)
     (he : EnvRep (Rd.ofEngine names self) env σ) (hscE : ∀ k, key k → σ.Below k)
     (hoe : (G.handles.env env).Refines o) (hot : (termOrigin W Δ e).Refines o)
-    (hk : key Δ.depth) (hu : o.Allows Δ) :
+    (hk : key Δ.depth) (hu : o.Allows Δ) (hterms : TermScoped W Δ.termLocals.length e) :
     EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut key o (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.infer self check env e _ h G Δ σ hi he (hscE _ hk) (hoe _ hu)
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.infer self check env e _ h G Δ σ hi he (hscE _ hk) (hoe _ hu) hterms
   refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun t ht => ?_⟩
   obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq1 t ht
   have ho : (G.termOrigin W Δ env e).Refines o := LocalOrigin.Refines.join hoe hot
@@ -36,10 +36,10 @@ theorem eval_stateBT {W names fs} (ih : CoreSpec W names fs)
     (h : Proof.Core.eval fs self env e = ok out) (hi : Inv W G Δ names self)
     (he : EnvRep (Rd.ofEngine names self) env σ) (hscE : ∀ k, key k → σ.Below k)
     (hoe : (G.handles.env env).Refines o) (hot : (termOrigin W Δ e).Refines o)
-    (hk : key Δ.depth) (hu : o.Allows Δ) :
+    (hk : key Δ.depth) (hu : o.Allows Δ) (hterms : TermScoped W Δ.termLocals.length e) :
     EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut key o (fun Δ'' T => EvalD W Δ'' σ e T) Δ' G') := by
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.eval self env e _ h G Δ σ hi he (hscE _ hk) (hoe _ hu)
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.eval self env e _ h G Δ σ hi he (hscE _ hk) (hoe _ hu) hterms
   refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun t ht => ?_⟩
   obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq1 t ht
   have ho : (G.termOrigin W Δ env e).Refines o := LocalOrigin.Refines.join hoe hot
@@ -60,13 +60,13 @@ theorem inferDomain_specBT {W names fs} (ih : CoreSpec W names fs)
     (h : inferDomainBT fs self env dom check = ok out) (hi : Inv W G Δ names self)
     (he : EnvRep (Rd.ofEngine names self) env σ) (hscE : ∀ k, key k → σ.Below k)
     (hoe : (G.handles.env env).Refines o) (hot : (termOrigin W Δ dom).Refines o)
-    (hk : key Δ.depth) (hu : o.Allows Δ) :
+    (hk : key Δ.depth) (hu : o.Allows Δ) (hterms : TermScoped W Δ.termLocals.length dom) :
     EnginePost W names G Δ self out (fun Δ' G' R l => ∃ u, R.LvlReads l u ∧
       AtOrigin G' o Δ' fun Δ'' => ∃ T, InferD W Δ'' (if check then .full else .io) σ dom T ∧
         WhnfD W Δ'' T (.sort u)) := by
   unfold inferDomainBT at h
   obtain ⟨⟨r, en1⟩, hc1, h⟩ := bind_eq_ok h
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := infer_stateBT ih hc1 hi he hscE hoe hot hk hu
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := infer_stateBT ih hc1 hi he hscE hoe hot hk hu hterms
   cases r with
   | Err err =>
     cases Result.ok_injective h

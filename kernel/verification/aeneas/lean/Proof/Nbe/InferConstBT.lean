@@ -75,7 +75,7 @@ theorem inferConstHit_specBT {W names} (hcheck : CheckConstantBT W names)
 substitution, revalidates checked hits, and populates base-term misses. -/
 theorem inferConst_specBT {W names fs} (ih : CoreSpec W names fs)
     (hlevels : ConstLevelsBT W names) (hsubst : SubstListBT W names) (hcheck : CheckConstantBT W names)
-    (hbound : EnvAllocationBoundsBT W names)
+    (hbound : NeedsBE.TermIndexBelowMax W)
     {self check env e n tus out G Δ σ}
     (h : inferConstBranchBT fs self check env e n = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Const n tus)) (he : EnvRep (Rd.ofEngine names self) env σ)
@@ -111,7 +111,7 @@ theorem inferConst_specBT {W names fs} (ih : CoreSpec W names fs)
     | none => exact inferConstMiss_specBT ih hlevels hsubst hcheck h hi hn he hsub hp
     | some pair =>
       rcases pair with ⟨t, l, stamp⟩
-      have hne := packed_nonemptyBT ((hbound self G Δ env σ hi he).2 _ henv) hp
+      have hne := packed_nonemptyBT (hbound e _ hn) hp
       have hentry' := table_getBT hentry hne
       obtain ⟨subst', e', n', tus', us, f, T, hk, hsub', hn', ha, hl, ht, hsc, ho, hct, hev⟩ :=
         hi.cache.constInfer key t l stamp hentry'

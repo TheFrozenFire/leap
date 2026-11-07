@@ -81,7 +81,7 @@ theorem spineArgStep_specBT {W names fs} (ih : CoreSpec W names fs)
     {self p a check iter out G Δ P A key o}
     (h : spineArgStepBT fs self p a check iter = ok out)
     (hi : Inv W G Δ names self) (hp : PiReadsBT (Rd.ofEngine names self) p P)
-    (hscP : ScopedBy key P) (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P)
+    (hscP : ScopedBy key P) (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P) (hscTerms : PiTermScopedBT W Δ p)
     (ha : ReadsVal (Rd.ofEngine names self) a A) (hscA : ScopedBy key A)
     (hoa : (G.handles.val a).Refines o) (hk : key Δ.depth) (hu : o.Allows Δ) :
     SpineArgPostBT W names G Δ self o P A check iter out := by
@@ -94,7 +94,7 @@ theorem spineArgStep_specBT {W names fs} (ih : CoreSpec W names fs)
   | true =>
     simp only [ite_true] at h
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := pi_domain_stateBT ih hc1 hi hp hscP hop hcap hk hu
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := pi_domain_stateBT ih hc1 hi hp hscP hop hcap hscTerms hk hu
     cases r1 with
     | Err err =>
       try simp only [Aeneas.Std.uncurry, bind_ok] at h
@@ -260,12 +260,12 @@ theorem spineElimStep_specBT {W names fs} (ih : CoreSpec W names fs)
       cases Result.ok_injective h
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
     | Ok p =>
-      obtain ⟨P, hP, hscP, hop, hatP, hcap⟩ := hq1 p rfl
+      obtain ⟨P, hP, hscP, hop, hatP, hcap, hscTerms⟩ := hq1 p rfl
       try simp only [Aeneas.Std.uncurry, Aeneas.Std.bind_assoc] at h
       obtain ⟨arg, hc2, h2⟩ := bind_eq_ok h
       have hoa : (G1.handles.val a).Refines o := by rw [hg1.valBT ha]; exact hoe
       have hscA : ScopedBy key A := fun k hk => (hscE k hk).1
-      have harg := spineArgStep_specBT ih hc2 hi1 hP hscP hop hcap (ha.mono hs1) hscA hoa
+      have harg := spineArgStep_specBT ih hc2 hi1 hP hscP hop hcap hscTerms (ha.mono hs1) hscA hoa
         (hf1.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf1)
       cases arg with
       | inr out1 =>
@@ -284,7 +284,7 @@ theorem spineElimStep_specBT {W names fs} (ih : CoreSpec W names fs)
         have hop2 : (piOriginBT G2 p).Refines o := by rw [hP.originBT hg2]; exact hop
         have hoa2 : (G2.handles.val a).Refines o := by rw [hg2.valBT (ha.mono hs1)]; exact hoa
         obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := pi_apply_stateBT ih hc3 hi2 (hP.monoBT hs2)
-          hscP hop2 hcap (ha.mono hs02) hscA hoa2 (hf02.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf02)
+          hscP hop2 hcap (hscTerms.frameBT hf2) (ha.mono hs02) hscA hoa2 (hf02.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf02)
         have hg03 := (hg1.trans hg2 hs1).trans hg3 hs02
         have hf03 := hf02.trans hf3
         have hs03 := hs02.trans hs3

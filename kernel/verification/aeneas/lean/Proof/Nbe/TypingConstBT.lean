@@ -64,6 +64,7 @@ theorem const_type_body (W : World) (names : verified_arena.Arena env.NameKey)
           have hb : (CEnv.root di.params us).Below Δ1.depth := trivial
           obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := ih.eval en1 root d.ty _ hc2 G1 Δ1
             (CEnv.root di.params us) hi1 hr hb (by change (G1.handles.env root).Allows Δ1; rw [hro]; trivial)
+            (TermScoped.of_no_free (hty ▸ hfree))
           have ho : G1.termOrigin W Δ1 root d.ty = .independent := by
             unfold Ghost.termOrigin
             rw [hro, ← hty, termOrigin_closed hfree]

@@ -204,23 +204,23 @@ noncomputable def inferProjBT (fs : Proof.Core.Functions) (self : nbe.Engine)
   | core.result.Result.Err _ => ok (r, self1)
 
 /-- Peeling and application traversal reconstruct the complete application's inference. -/
-theorem inferApp_specBT {W names fs} (ih : CoreSpec W names fs) (hpeel : PeelAppsBT W names)
+theorem inferApp_specBT {W names fs} (ih : CoreSpec W names fs)
     {self check env e view out G Δ σ}
     (h : inferAppBT fs self check env e view = ok out) (hi : Inv W G Δ names self)
     (hv : nbe.Engine.view self = ok view) (he : EnvRep (Rd.ofEngine names self) env σ)
-    (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env) :
+    (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env) (hterms : TermScoped W Δ.termLocals.length e) :
     EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
   unfold inferAppBT at h
   obtain ⟨⟨⟨head, args⟩, rest⟩, hp, h⟩ := bind_eq_ok h
-  have hpath := hpeel self view e _ G Δ hv hp hi
+  have hpath := (peelApps_of_worldBT W names) self view e _ G Δ hv hp hi
   have ho := hpath.origins (Δ := Δ)
   let o := G.termOrigin W Δ env e
   have huO : o.Allows Δ := LocalOrigin.join_allows hu (termOrigin_allows W Δ e)
   have hoe : (G.handles.env env).Refines o := LocalOrigin.Refines.join_left _ _
   have hohead : (termOrigin W Δ head).Refines o := ho.1.trans (LocalOrigin.Refines.join_right hu (termOrigin_allows W Δ e))
   obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := infer_stateBT ih hc1 hi he (fun _ h => h) hoe hohead hb huO
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := infer_stateBT ih hc1 hi he (fun _ h => h) hoe hohead hb huO (hpath.scoped hterms).1
   cases r1 with
   | Err err =>
     cases Result.ok_injective h
@@ -240,6 +240,7 @@ theorem inferApp_specBT {W names fs} (ih : CoreSpec W names fs) (hpeel : PeelApp
       (.value hT hscT hot) (fun a ha => by
         rw [termOrigin_frameBT hf1]
         exact (ho.2 a (by simpa using ha)).trans (LocalOrigin.Refines.join_right hu (termOrigin_allows W Δ e)))
+      (fun a ha => by rw [hf1.termLocals]; exact (hpath.scoped hterms).2 a (by simpa using ha))
     have heq : inferLoopResultBT res = out := by cases res <;> exact Result.ok_injective h
     subst out
     have hhead := (hatT.grow hg2.locals).frameBT hf2
@@ -254,7 +255,7 @@ theorem inferProj_specBT {W names fs} (ih : CoreSpec W names fs)
     {self check env e n i s out G Δ σ}
     (h : inferProjBT fs self check env e n i s = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Proj n i s)) (he : EnvRep (Rd.ofEngine names self) env σ)
-    (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env) :
+    (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env) (hterms : TermScoped W Δ.termLocals.length e) :
     EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
   let o := G.termOrigin W Δ env e
@@ -264,7 +265,7 @@ theorem inferProj_specBT {W names fs} (ih : CoreSpec W names fs)
     (termOrigin_childBT hn (by simp [nodeChildren])).trans (LocalOrigin.Refines.join_right hu (termOrigin_allows W Δ e))
   unfold inferProjBT at h
   obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := infer_stateBT ih hc1 hi he (fun _ h => h) hoe hos hb huO
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := infer_stateBT ih hc1 hi he (fun _ h => h) hoe hos hb huO (by term_scopeBT)
   cases r1 with
   | Err err =>
     cases Result.ok_injective h
@@ -274,7 +275,7 @@ theorem inferProj_specBT {W names fs} (ih : CoreSpec W names fs)
     obtain ⟨⟨r2, en2⟩, hc2, h⟩ := bind_eq_ok h
     obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := eval_stateBT ih hc2 hi1 (he.mono hs1) (fun _ h => h)
       (by rw [hg1.envBT he]; exact hoe) (by rw [termOrigin_frameBT hf1]; exact hos)
-      (hf1.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf1)
+      (hf1.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf1) (by rw [hf1.termLocals]; term_scopeBT)
     have hg02 := hg1.trans hg2 hs1
     have hf02 := hf1.trans hf2
     have hs02 := hs1.trans hs2
@@ -303,7 +304,7 @@ theorem inferLamGuard_specBT {W names fs} (ih : CoreSpec W names fs)
     (h : inferLamGuardBT fs self check env dom body = ok out) (hi : Inv W G Δ names self)
     (he : EnvRep (Rd.ofEngine names self) env σ) (hscE : ∀ k, key k → σ.Below k)
     (hoe : (G.handles.env env).Refines o) (hot : (termOrigin W Δ dom).Refines o)
-    (hk : key Δ.depth) (hu : o.Allows Δ) :
+    (hk : key Δ.depth) (hu : o.Allows Δ) (hterms : TermScoped W Δ.termLocals.length dom) :
     match out with
     | .inl (en, d, b) => d = dom ∧ b = body ∧ EnginePost W names G Δ self (.Ok (), en)
         (fun Δ' G' _ _ => AtOrigin G' o Δ' fun Δ'' => check = true →
@@ -317,7 +318,7 @@ theorem inferLamGuard_specBT {W names fs} (ih : CoreSpec W names fs)
       fun _ he => by cases he; exact fun _ _ _ _ _ he => by cases he⟩
   | true =>
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := infer_stateBT ih hc1 hi he hscE hoe hot hk hu
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := infer_stateBT ih hc1 hi he hscE hoe hot hk hu (by term_scopeBT)
     cases r1 with
     | Err err =>
       cases Result.ok_injective h
@@ -348,12 +349,12 @@ theorem pushLamInfer_specBT {W names} (hpush : PushLamTypeBT W names)
     (he : EnvRep (Rd.ofEngine names self) env σ) (hscD : ScopedBy key D)
     (hscE : ∀ k, key k → σ.Below k) (hod : (G.handles.val d).Refines o)
     (hoe : (G.handles.env env).Refines o) (hot : (termOrigin W Δ body).Refines o)
-    (hk : key Δ.depth) (hu : o.Allows Δ)
+    (hk : key Δ.depth) (hu : o.Allows Δ) (hterms : TermScoped W Δ.termLocals.length body)
     (hrel : AtOrigin G o Δ fun Δ'' => InferD W Δ'' g σ e (.lamType D σ body)) :
     EnginePost W names G Δ self (.Ok v, en) (fun Δ' G' =>
       ValOut key o (fun Δ'' T => InferD W Δ'' g σ e T) Δ' G') := by
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpush self d env body v en G Δ D σ h hi hd he
-    (hscD _ hk) (hscE _ hk) (hod _ hu) (hoe _ hu)
+    (hscD _ hk) (hscE _ hk) (hod _ hu) (hoe _ hu) hterms
   obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq1 v rfl
   have ho : (((G.handles.val d).join (G.handles.env env)).join (termOrigin W Δ body)).Refines o :=
     LocalOrigin.Refines.join (LocalOrigin.Refines.join hod hoe) hot
@@ -371,7 +372,7 @@ theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
     {self check env e dom body out G Δ σ}
     (h : inferLamBT fs self check env e dom body = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Lam dom body)) (he : EnvRep (Rd.ofEngine names self) env σ)
-    (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env) :
+    (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env) (hterms : TermScoped W Δ.termLocals.length e) :
     EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
   let o := G.termOrigin W Δ env e
@@ -383,7 +384,7 @@ theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
     (termOrigin_childBT hn (by simp [nodeChildren])).trans (LocalOrigin.Refines.join_right hu (termOrigin_allows W Δ e))
   unfold inferLamBT at h
   obtain ⟨phase, hphase, h⟩ := bind_eq_ok h
-  have hp := inferLamGuard_specBT ih hphase hi he (fun _ h => h) hoe hod hb huO
+  have hp := inferLamGuard_specBT ih hphase hi he (fun _ h => h) hoe hod hb huO (by term_scopeBT)
   cases phase with
   | inr out1 =>
     cases Result.ok_injective h
@@ -396,7 +397,7 @@ theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
     obtain ⟨⟨r2, en2⟩, hc2, h⟩ := bind_eq_ok h
     obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := eval_stateBT ih hc2 hi1 (he.mono hs1) (fun _ h => h)
       (by rw [hg1.envBT he]; exact hoe) (by rw [termOrigin_frameBT hf1]; exact hod)
-      (hf1.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf1)
+      (hf1.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf1) (by rw [hf1.termLocals]; term_scopeBT)
     have hg02 := hg1.trans hg2 hs1
     have hf02 := hf1.trans hf2
     have hs02 := hs1.trans hs2
@@ -413,14 +414,14 @@ theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
         obtain ⟨⟨v, en3⟩, hc3, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := pushLamInfer_specBT hpush hc3 hi2 hD (he.mono hs02) hscD (fun _ h => h)
-          hoD hoe2 hob2 (hf02.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf02)
+          hoD hoe2 hob2 (hf02.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf02) (by rw [hf02.termLocals]; term_scopeBT)
           (hatD.mono fun _ hd => .lamIO hn hd (Agree.refl _ _ _))
         exact ⟨G3, Δ3, hg02.trans hg3 hs02, hf02.trans hf3, hi3, hs02.trans hs3, hq3⟩
       | true =>
         obtain ⟨⟨r3, en3⟩, hc3, h⟩ := bind_eq_ok h
         obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := hunder ih.infer_compound_closure_call_once en2 domv env body _ hc3 G2 Δ2 D σ hi2 hD (he.mono hs02)
           (hscD _ (hf02.depth ▸ hb)) (hf02.depth ▸ hb) (hoD _ (LocalOrigin.allows_frameBT huO hf02))
-          (hoe2 _ (LocalOrigin.allows_frameBT huO hf02))
+          (hoe2 _ (LocalOrigin.allows_frameBT huO hf02)) (by rw [hf02.termLocals]; term_scopeBT)
         have hg03 := hg02.trans hg3 hs02
         have hf03 := hf02.trans hf3
         have hs03 := hs02.trans hs3
@@ -440,7 +441,7 @@ theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
             exact ⟨T, u, ht.locals_mono hf, hw.locals_mono hf⟩)).frameBT (hf2.trans hf3)
           obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := pushLamInfer_specBT hpush hc4 hi3 (hD.mono hs3) (he.mono hs03) hscD (fun _ h => h)
             (by rw [hg3.valBT hD]; exact hoD) (by rw [hg03.envBT he]; exact hoe)
-            (by rw [termOrigin_frameBT hf03]; exact hob) (hf03.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf03)
+            (by rw [termOrigin_frameBT hf03]; exact hob) (hf03.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf03) (by rw [hf03.termLocals]; term_scopeBT)
             (fun Δ'' hc ho hp hs => by
               obtain ⟨T, u, ht, hw⟩ := hguard Δ'' hc ho hp hs rfl
               obtain ⟨k, B, hDk, hσk, hB⟩ := hbody Δ'' hc ho hp hs
@@ -454,7 +455,7 @@ theorem inferPi_specBT {W names fs} (ih : CoreSpec W names fs)
     {self check env e dom body out G Δ σ}
     (h : inferPiBT fs self check env e dom body = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Pi dom body)) (he : EnvRep (Rd.ofEngine names self) env σ)
-    (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env) :
+    (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env) (hterms : TermScoped W Δ.termLocals.length e) :
     EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
   let o := G.termOrigin W Δ env e
@@ -466,7 +467,7 @@ theorem inferPi_specBT {W names fs} (ih : CoreSpec W names fs)
     (termOrigin_childBT hn (by simp [nodeChildren])).trans (LocalOrigin.Refines.join_right hu (termOrigin_allows W Δ e))
   unfold inferPiBT at h
   obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := infer_stateBT ih hc1 hi he (fun _ h => h) hoe hod hb huO
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := infer_stateBT ih hc1 hi he (fun _ h => h) hoe hod hb huO (by term_scopeBT)
   cases r1 with
   | Err err =>
     cases Result.ok_injective h
@@ -488,7 +489,7 @@ theorem inferPi_specBT {W names fs} (ih : CoreSpec W names fs)
       obtain ⟨⟨r3, en3⟩, hc3, h⟩ := bind_eq_ok h
       obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := eval_stateBT ih hc3 hi2 (he.mono hs02) (fun _ h => h)
         (by rw [hg02.envBT he]; exact hoe) (by rw [termOrigin_frameBT hf02]; exact hod)
-        (hf02.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf02)
+        (hf02.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf02) (by rw [hf02.termLocals]; term_scopeBT)
       have hg03 := hg02.trans hg3 hs02
       have hf03 := hf02.trans hf3
       have hs03 := hs02.trans hs3
@@ -503,7 +504,7 @@ theorem inferPi_specBT {W names fs} (ih : CoreSpec W names fs)
         obtain ⟨⟨r4, en4⟩, hc4, h⟩ := bind_eq_ok h
         obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := hunder ih.infer_compound_closure_1_call_once en3 d env body check _ hc4
           G3 Δ3 D σ hi3 hD (he.mono hs03) (hscD _ (hf03.depth ▸ hb)) (hf03.depth ▸ hb)
-          (hoD _ (LocalOrigin.allows_frameBT huO hf03)) (hoe3 _ (LocalOrigin.allows_frameBT huO hf03))
+          (hoD _ (LocalOrigin.allows_frameBT huO hf03)) (hoe3 _ (LocalOrigin.allows_frameBT huO hf03)) (by rw [hf03.termLocals]; term_scopeBT)
         have hg04 := hg03.trans hg4 hs03
         have hf04 := hf03.trans hf4
         have hs04 := hs03.trans hs4

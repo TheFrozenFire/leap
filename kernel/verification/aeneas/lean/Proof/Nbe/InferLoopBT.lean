@@ -46,7 +46,7 @@ theorem infer_compound_loop_body (W : World) (names : verified_arena.Arena env.N
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (huses : PiUsesBinderBT W names) (hunused : UnusedValueBT W names) :
     Contract.infer_compound_loop W names (Proof.Core.body fs) := by
-  intro iter self check env e head args ty prior out h G Δ σ key o tc hi he hscE hoe hk hu ht hterms
+  intro iter self check env e head args ty prior out h G Δ σ key o tc hi he hscE hoe hk hu ht hterms hscArgs
   dsimp only [Proof.Core.infer_compound_loop, Proof.Core.body] at h
   obtain ⟨⟨next, iter1⟩, hn, h⟩ := bind_eq_ok h
   have hnext := infer_nextBT hn
@@ -69,12 +69,12 @@ theorem infer_compound_loop_body (W : World) (names : verified_arena.Arena env.N
       cases Result.ok_injective h
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
     | Ok p =>
-      obtain ⟨P, hP, hscP, hop, hatP, hcap⟩ := hq1 p rfl
+      obtain ⟨P, hP, hscP, hop, hatP, hcap, hscTerms⟩ := hq1 p rfl
       obtain ⟨checked, hcheck, hr⟩ := bind_eq_ok hr
       change inferArgCheckBT fs en1 p e env a check iter1 = ok checked at hcheck
       have hoe1 : (G1.handles.env env).Refines o := by rw [hg1.envBT he]; exact hoe
       have hoa1 : (termOrigin W Δ1 a).Refines o := by rw [termOrigin_frameBT hf1]; exact hoa
-      have hchecked := inferArgCheck_specBT ih hcheck hi1 hP hscP hop hcap (he.mono hs1) hscE hoe1 hoa1
+      have hchecked := inferArgCheck_specBT ih hcheck hi1 hP hscP hop hcap hscTerms (he.mono hs1) hscE hoe1 hoa1
         (hf1.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf1)
       cases checked with
       | inr errOut =>
@@ -97,7 +97,7 @@ theorem infer_compound_loop_body (W : World) (names : verified_arena.Arena env.N
         have hoe2 : (G2.handles.env env).Refines o := by rw [hg02.envBT he]; exact hoe
         have hoa2 : (termOrigin W Δ2 a).Refines o := by rw [termOrigin_frameBT hf02]; exact hoa
         have hselected := inferArgEval_specBT ih hunused hselect hi2 (he.mono hs02) hscE hoe2 hoa2
-          (hf02.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf02)
+          (hf02.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf02) (by rw [hf02.termLocals]; exact hscArgs a (by rw [hnext]; simp))
         obtain ⟨res', hr', hr⟩ := bind_eq_ok hr
         cases selected with
         | inr errOut =>
@@ -115,7 +115,7 @@ theorem infer_compound_loop_body (W : World) (names : verified_arena.Arena env.N
           have hs03 := hs02.trans hs3
           obtain ⟨⟨r4, en4⟩, hc4, hr'⟩ := bind_eq_ok hr'
           have hop3 : (piOriginBT G3 p).Refines o := by rw [hP.originBT (hg2.trans hg3 hs2)]; exact hop
-          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := pi_apply_stateBT ih hc4 hi3 (hP.monoBT (hs2.trans hs3)) hscP hop3 hcap
+          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := pi_apply_stateBT ih hc4 hi3 (hP.monoBT (hs2.trans hs3)) hscP hop3 hcap (hscTerms.frameBT (hf2.trans hf3))
             hA hscA hoA (hf03.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf03)
           have hg04 := hg03.trans hg4 hs03
           have hf04 := hf03.trans hf4
@@ -134,6 +134,7 @@ theorem infer_compound_loop_body (W : World) (names : verified_arena.Arena env.N
               G4 Δ4 σ key o tc' hi4 (he.mono hs04) hscE (by rw [hg04.envBT he]; exact hoe)
               (hf04.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf04) ht'
               (fun a ha => by rw [termOrigin_frameBT hf04]; exact hterms a (by rw [hnext]; simp [ha]))
+              (fun a ha => by rw [hf04.termLocals]; exact hscArgs a (by rw [hnext]; simp [ha]))
             have hpi := (hatP.growPredBT (hg2.trans ((hg3.trans hg4 hs3).trans hg5 (hs3.trans hs4)) hs2).locals
               (fun _ _ hf h => by obtain ⟨T, hm, hw⟩ := h; exact ⟨T, hm.locals_mono hf, hw.locals_mono hf⟩)).frameBT (((hf2.trans hf3).trans hf4).trans hf5)
             have hchecks := ((hq2 () rfl).growPredBT ((hg3.trans hg4 hs3).trans hg5 (hs3.trans hs4)).locals

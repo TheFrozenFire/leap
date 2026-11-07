@@ -91,10 +91,10 @@ theorem projectionFinish_specBT {W names fs} (ih : CoreSpec W names fs)
   | Ok p =>
     simp only [core.result.Result.map_err] at he
     cases Result.ok_injective he
-    obtain ⟨P, hP, hscP, hop, hatP, hcap⟩ := hq1 p rfl
+    obtain ⟨P, hP, hscP, hop, hatP, hcap, hscTerms⟩ := hq1 p rfl
     obtain ⟨res, hr, h⟩ := bind_eq_ok h
     obtain ⟨⟨r3, en2⟩, hc2, hr⟩ := bind_eq_ok hr
-    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := pi_domain_stateBT ih hc2 hi1 hP hscP hop hcap
+    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := pi_domain_stateBT ih hc2 hi1 hP hscP hop hcap hscTerms
       (hf1.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf1)
     have hg02 := hg1.trans hg2 hs1
     have hf02 := hf1.trans hf2

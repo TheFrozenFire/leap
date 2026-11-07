@@ -77,7 +77,7 @@ theorem projectionCheck_specBT {W names fs} (ih : CoreSpec W names fs)
     {self p prop iter out G Δ key o P}
     (h : projectionCheckBT fs self p prop iter = ok out) (hi : Inv W G Δ names self)
     (hP : PiReadsBT (Rd.ofEngine names self) p P) (hscP : ScopedBy key P)
-    (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P)
+    (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P) (hscTerms : PiTermScopedBT W Δ p)
     (hk : key Δ.depth) (hu : o.Allows Δ) :
     match out with
     | .inl (en, it) => it = iter ∧ EnginePost W names G Δ self (.Ok (), en)
@@ -92,7 +92,7 @@ theorem projectionCheck_specBT {W names fs} (ih : CoreSpec W names fs)
       fun _ he => by cases he; exact fun _ _ _ _ _ he => by cases he⟩
   | true =>
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := pi_domain_stateBT ih hc1 hi hP hscP hop hcap hk hu
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := pi_domain_stateBT ih hc1 hi hP hscP hop hcap hscTerms hk hu
     obtain ⟨res, hr, h⟩ := bind_eq_ok h
     cases r1 with
     | Err err =>
@@ -140,7 +140,7 @@ theorem projectionSelect_specBT {W names fs} (ih : CoreSpec W names fs)
     {self p s n f prop uses iter out G Δ key o P S}
     (h : projectionSelectBT fs self p s n f prop uses iter = ok out)
     (hi : Inv W G Δ names self) (hP : PiReadsBT (Rd.ofEngine names self) p P)
-    (hscP : ScopedBy key P) (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P)
+    (hscP : ScopedBy key P) (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P) (hscTerms : PiTermScopedBT W Δ p)
     (hS : ReadsVal (Rd.ofEngine names self) s S) (hscS : ScopedBy key S)
     (hos : (G.handles.val s).Refines o) (hk : key Δ.depth) (hu : o.Allows Δ) :
     match out with
@@ -162,7 +162,7 @@ theorem projectionSelect_specBT {W names fs} (ih : CoreSpec W names fs)
           fun _ _ _ _ _ => rfl⟩⟩
   | true =>
     obtain ⟨res, hr, h⟩ := bind_eq_ok h
-    have hcheck := projectionCheck_specBT ih hr hi hP hscP hop hcap hk hu
+    have hcheck := projectionCheck_specBT ih hr hi hP hscP hop hcap hscTerms hk hu
     cases res with
     | inr out1 =>
       obtain ⟨res', hr', h⟩ := bind_eq_ok h

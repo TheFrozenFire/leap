@@ -1,4 +1,6 @@
 import Proof.Nbe.Contracts
+import Proof.Nbe.NeedsBE
+import Proof.Nbe.StringSupportBE
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -265,7 +267,7 @@ def PushLamTypeBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
   ∀ self d env b v en G Δ D σ, nbe.Engine.push self (.LamType d env b) = ok (v, en) →
     Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) d D →
     EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
-    G.UsableVal Δ d → G.UsableEnv Δ env →
+    G.UsableVal Δ d → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length b →
     EnginePost W names G Δ self (.Ok v, en) (fun Δ' G' =>
       ValOut (fun k => D.Below k ∧ σ.Below k)
         (((G.handles.val d).join (G.handles.env env)).join (termOrigin W Δ b))
@@ -284,6 +286,11 @@ def KnownConstantBT (W : World) (names : verified_arena.Arena env.NameKey) : Pro
   ∀ self view k what n G Δ, nbe.Engine.view self = ok view →
     nbe.View.impl.known view k what = ok (.Ok n) → Inv W G Δ names self → W.Known k n
 
+/-- The shared world invariant certifies successful known-constant lookup. -/
+theorem knownConstant_of_worldBT (W : World) (names : verified_arena.Arena env.NameKey) : KnownConstantBT W names := by
+  intro self view k what n G Δ hv hk hi
+  exact hi.world.string_known hv hk
+
 /-- Checking that a stored level is allowed certifies its parameter support. -/
 def LevelAllowedBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self l G Δ u, Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
@@ -300,7 +307,7 @@ def UnderCheckedLamBT (W : World) (names : verified_arena.Arena env.NameKey)
       self dom (env, body) = ok out →
     ∀ G Δ D σ, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
       EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
-      G.UsableVal Δ dom → G.UsableEnv Δ env →
+      G.UsableVal Δ dom → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length body →
       EnginePost W names G Δ self out (fun Δ' G' _ _ =>
         AtOrigin G' (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
           fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧
@@ -317,7 +324,7 @@ def UnderCheckedPiBT (W : World) (names : verified_arena.Arena env.NameKey)
       self dom (env, body) = ok out →
     ∀ G Δ D σ, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
       EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
-      G.UsableVal Δ dom → G.UsableEnv Δ env →
+      G.UsableVal Δ dom → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length body →
       EnginePost W names G Δ self out (fun Δ' G' R l =>
         ∃ u, R.LvlReads l u ∧ AtOrigin G'
           (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
@@ -371,6 +378,19 @@ world's `String.ofList` declaration. -/
 def StringPartsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self out, nbe.Engine.string_parts self = ok out → ∀ G Δ, Inv W G Δ names self →
     EnginePost W names G Δ self out (fun _ _ _ parts => W.Known W.known.string_of_list parts.2.2.2.2)
+
+/-- Evaluation's string-parts lookup certifies the constructor name without changing the engine. -/
+theorem stringParts_of_worldBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    StringPartsBT W names := by
+  intro self out h G Δ hi
+  obtain ⟨he, hq⟩ := string_parts_spec hi.world h
+  rcases out with ⟨r, en⟩
+  dsimp at he
+  subst en
+  refine ⟨G, Δ, .refl _ _, .refl _, hi, .refl _, ?_⟩
+  intro parts hp
+  rcases parts with ⟨ch, ni, co, cn, ol⟩
+  exact (hq ch ni co cn ol hp).2.2.2.2
 
 /-- Conversion against a named type certifies the comparison for every fitting
 class of that name, as required by the string-type cache's replay rule. -/
@@ -446,6 +466,11 @@ def DeclKindBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self view n d G Δ, nbe.Engine.view self = ok view → nbe.View.decl view n = ok (.Ok d) →
     Inv W G Δ names self → ∃ di, W.decl n = some di ∧ di.kind = d.kind
 
+/-- The shared world invariant certifies declaration-kind lookup. -/
+theorem declKind_of_worldBT (W : World) (names : verified_arena.Arena env.NameKey) : DeclKindBT W names := by
+  intro self view n d G Δ hv hd hi
+  exact hi.world.string_decl hv hd
+
 /-- Fresh-binder entry for inferred lambdas restores the frame and retains full body inference. -/
 def UnderInferLamBT (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
@@ -455,7 +480,7 @@ def UnderInferLamBT (W : World) (names : verified_arena.Arena env.NameKey)
     self dom (env, body) = ok out → ∀ G Δ D σ,
     Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
     EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
-    G.UsableVal Δ dom → G.UsableEnv Δ env →
+    G.UsableVal Δ dom → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length body →
     EnginePost W names G Δ self out (fun Δ' G' _ _ =>
       AtOrigin G' (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
         fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧ InferD W Δ'' .full (σ.push (.rigidVar k D)) body T)
@@ -469,7 +494,7 @@ def UnderInferPiBT (W : World) (names : verified_arena.Arena env.NameKey)
     self dom (env, check, body) = ok out → ∀ G Δ D σ,
     Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
     EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
-    G.UsableVal Δ dom → G.UsableEnv Δ env →
+    G.UsableVal Δ dom → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length body →
     EnginePost W names G Δ self out (fun Δ' G' R l => ∃ u, R.LvlReads l u ∧
       AtOrigin G' (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
         fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧
@@ -496,6 +521,30 @@ def LocalLookupBT (W : World) (names : verified_arena.Arena env.NameKey)
       ReadsVal R v (l.code i.val) ∧ Closed (l.code i.val) ∧
       (G'.handles.val v).Refines (.dependent Δ.context) ∧
       AtOrigin G' (.dependent Δ.context) Δ' (fun Δ'' => Δ''.locals i.val = some l))
+
+/-- Evaluation's local contract supplies the local lookup evidence used by inference. -/
+theorem localLookup_of_coreBT {W names fs} (ih : CoreSpec W names fs) : LocalLookupBT W names fs := by
+  intro self i out G Δ h hi
+  obtain ⟨G', Δ', hg, hf, hi', hx, hq⟩ := ih.local self i out h G Δ hi
+  refine ⟨G', Δ', hg, hf, hi', hx, fun v hv => ?_⟩
+  obtain ⟨a, ha, hs, ho, hat⟩ := hq v hv
+  obtain ⟨l, hl, rfl⟩ := hat.here hi'.current (by simp [LocalOrigin.Allows, hf.context])
+  refine ⟨l, ha, fun k => hs k trivial, ho, ?_⟩
+  intro Δ'' hc hu hp hscope
+  obtain ⟨l', hl', heq⟩ := hat Δ'' hc hu hp hscope
+  have he : l' = l := by
+    cases l; cases l'
+    simp only [LocalCode.code, CVal.neutral.injEq, CHead.loc.injEq] at heq
+    rcases heq with ⟨⟨rfl, _, rfl, rfl⟩, _⟩
+    rfl
+  simpa only [he] using hl'
+
+/-- Spine metadata in the invariant supplies the length used by projection typing. -/
+theorem spineLength_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    SpineLengthBT W names := by
+  intro self view sp es len G Δ hv hlen hi hr
+  cases Result.ok_injective hv
+  exact (spine_len_spec hi.store.spines hr hlen).symm
 
 /-- String literal interning preserves the represented term handle. -/
 def StringLiteralBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
@@ -528,7 +577,7 @@ def KeyEnvBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
 /-- A negative local-occurrence query excludes free local nodes from the term. -/
 def HasFreeBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self view e b G Δ, nbe.Engine.view self = ok view → nbe.View.has_free view e = ok b →
-    Inv W G Δ names self → b = false → ¬ HasFree W e
+    Inv W G Δ names self → TermScoped W Δ.termLocals.length e → b = false → ¬ HasFree W e
 
 /-- Closed monomorphic term metadata certifies full inference's independence
 of checking parameters and scope; local-table contents remain fixed. -/
@@ -541,10 +590,5 @@ def ScopeIndependentInferBT (W : World) (names : verified_arena.Arena env.NameKe
 key to an agreeing environment while retaining the returned captured type. -/
 def InferAgreementBT (W : World) : Prop :=
   ∀ Δ g σ σ' e T, ¬ HasFree W e → Agree W e σ σ' → InferD W Δ g σ e T → InferD W Δ g σ' e T
-
-/-- Allocated environment and substitution ids exclude the reserved upper id. -/
-def EnvAllocationBoundsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ self G Δ env σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
-    env.val < 4294967295 ∧ ∀ node, (Rd.ofEngine names self).envAt env = some node → node.subst.val < 4294967295
 
 end Kernel.Proof.Nbe

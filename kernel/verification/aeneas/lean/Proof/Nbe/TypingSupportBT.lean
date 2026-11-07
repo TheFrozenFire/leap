@@ -6,13 +6,56 @@ open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
 namespace Kernel.Proof.Nbe
 
+/-- Term scoping follows the unchanged declaration prefix of a call. -/
+theorem TermScoped.frameBT {W e} {Δ Δ' : Ctx} (hf : FrameGrows Δ Δ')
+    (h : TermScoped W Δ.termLocals.length e) : TermScoped W Δ'.termLocals.length e := by
+  rw [hf.termLocals]; exact h
+
+theorem TermScoped.lam_domBT {W count e dom body}
+    (hn : W.node e = some (.Lam dom body)) (h : TermScoped W count e) :
+    TermScoped W count dom := h.sub hn (by simp [nodeChildren])
+
+theorem TermScoped.lam_bodyBT {W count e dom body}
+    (hn : W.node e = some (.Lam dom body)) (h : TermScoped W count e) :
+    TermScoped W count body := h.sub hn (by simp [nodeChildren])
+
+theorem TermScoped.pi_domBT {W count e dom body}
+    (hn : W.node e = some (.Pi dom body)) (h : TermScoped W count e) :
+    TermScoped W count dom := h.sub hn (by simp [nodeChildren])
+
+theorem TermScoped.pi_bodyBT {W count e dom body}
+    (hn : W.node e = some (.Pi dom body)) (h : TermScoped W count e) :
+    TermScoped W count body := h.sub hn (by simp [nodeChildren])
+
+theorem TermScoped.let_tyBT {W count e ty value body}
+    (hn : W.node e = some (.Let ty value body)) (h : TermScoped W count e) :
+    TermScoped W count ty := h.sub hn (by simp [nodeChildren])
+
+theorem TermScoped.let_valueBT {W count e ty value body}
+    (hn : W.node e = some (.Let ty value body)) (h : TermScoped W count e) :
+    TermScoped W count value := h.sub hn (by simp [nodeChildren])
+
+theorem TermScoped.let_bodyBT {W count e ty value body}
+    (hn : W.node e = some (.Let ty value body)) (h : TermScoped W count e) :
+    TermScoped W count body := h.sub hn (by simp [nodeChildren])
+
+theorem TermScoped.proj_subjectBT {W count e n i subject}
+    (hn : W.node e = some (.Proj n i subject)) (h : TermScoped W count e) :
+    TermScoped W count subject := h.sub hn (by simp [nodeChildren])
+
+macro "term_scopeBT" : tactic =>
+  `(tactic| solve_by_elim (maxDepth := 5) [TermScoped.frameBT,
+    TermScoped.lam_domBT, TermScoped.lam_bodyBT, TermScoped.pi_domBT, TermScoped.pi_bodyBT,
+    TermScoped.let_tyBT, TermScoped.let_valueBT, TermScoped.let_bodyBT, TermScoped.proj_subjectBT,
+    TermScoped.of_no_free])
+
 /-- Changing the recursion budget counter preserves the evaluator invariant. -/
 theorem Inv.setDepthBT {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en)
     (depth : Std.U32) : Inv W G Δ names { en with depth } := by
   refine ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
-    h.frame.locals, h.frame.created⟩, h.current, h.scope, ?_, h.store, h.cache, h.handles⟩
+    h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes⟩
   refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-    h.world.known, h.world.natOp, h.world.authorized⟩
+    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
   intro view e n hv hn
   cases Result.ok_injective hv
   exact h.world.terms _ e n rfl hn
@@ -193,7 +236,7 @@ noncomputable def inferLevelBinderBT (fs : Proof.Core.Functions) (check : Bool)
 origin of its environment, argument and captured body. -/
 theorem inferLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs) (check : Bool) :
     InferLevelContractBT W names check (inferLevelBinderBT fs check) := by
-  intro self env body a out h G Δ σ ca hinv henv ha hb hba hu hua
+  intro self env body a out h G Δ σ ca hinv henv ha hb hba hu hua hterms
   unfold inferLevelBinderBT at h
   obtain ⟨⟨inner, en⟩, hx, h⟩ := bind_eq_ok h
   obtain ⟨hs0, hok0, hr0, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
@@ -202,7 +245,7 @@ theorem inferLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs) (check :
     hinv.extend hs0 hok0 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
   obtain ⟨⟨r, en1⟩, hinfer, h⟩ := bind_eq_ok h
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
-    ih.infer _ check inner body _ hinfer G0 Δ (σ.push ca) hi0 hr0 (hb.push hba) huse0
+    ih.infer _ check inner body _ hinfer G0 Δ (σ.push ca) hi0 hr0 (hb.push hba) huse0 hterms
   have ho : (G0.termOrigin W Δ inner body).Refines
       (((G.handles.env env).join (G.handles.val a)).join (termOrigin W Δ body)) :=
     LocalOrigin.Refines.join (href0.trans (LocalOrigin.Refines.join_left _ _))
@@ -289,7 +332,7 @@ theorem LocalOrigin.Refines.nonindependentBT {a b : LocalOrigin} (h : a.Refines 
   cases a with
   | independent => exact ha rfl
   | dependent c =>
-    have he := h { depth := 0, params := [], scope := 0, context := c + 1, locals := fun _ => none } trivial
+    have he := h { depth := 0, params := [], scope := 0, context := c + 1, locals := fun _ => none, termLocals := [] } trivial
     change c + 1 = c at he
     omega
 
@@ -341,7 +384,7 @@ theorem tyPiWhnf_specBT {W names fs} (ih : CoreSpec W names fs) :
       cases Result.ok_injective h
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1,
         fun _ he => by cases he; exact ⟨_, .closure hv henv, hscP, huP, hatw,
-          fun hf => huP.nonindependentBT ((hi1.slotOriginsBT hv).2.2 hf)⟩⟩
+          (fun hf => huP.nonindependentBT ((hi1.slotOriginsBT hv).2.2 hf)), trivial⟩⟩
     | lamType hv hd henv =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -351,7 +394,7 @@ theorem tyPiWhnf_specBT {W names fs} (ih : CoreSpec W names fs) :
       cases Result.ok_injective h
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1,
         fun _ he => by cases he; exact ⟨_, .value hp0 trivial, hscP, huP, hatw,
-          fun hf => huP.nonindependentBT ((hi1.slotOriginsBT hv).2.2.2.2 hf)⟩⟩
+          (fun hf => huP.nonindependentBT ((hi1.slotOriginsBT hv).2.2.2.2 hf)), trivial⟩⟩
     | neutral hv | lam hv | sort hv | nat hv | str hv | unused hv =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
