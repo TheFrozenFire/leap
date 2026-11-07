@@ -1,5 +1,6 @@
 import Proof.Reader.ExprConstants
 import Proof.Reader.NameFrames
+import Proof.Reader.Utf8
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
 
@@ -68,6 +69,29 @@ theorem fast_name_tables {before : parse.Input} {tables : RecordTables}
   have base := tables_read_mono (after := {before with env := environment}) ht
     ⟨.refl _, .refl _, he⟩ rfl rfl rfl
   exact tables_read_add_name base hf' (index_fresh_push_adds hf hp) hr
+
+/-- A successful generated plain-string probe returns bytes with a complete mathematical reading. -/
+theorem plain_string_readable {cursor out : ingest.Exact} {bytes : Str}
+    (h : ingest.Exact.plain_string cursor = ok (some bytes, out)) : ∃ text, StrReads bytes text := by
+  unfold ingest.Exact.plain_string at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨⟨matched, nextCursor⟩, _, h⟩ := bind_eq_ok h
+  cases matched with
+  | none => simp at h
+  | some unit =>
+    obtain ⟨ending, _, h⟩ := bind_eq_ok h
+    cases ending with
+    | none => simp at h
+    | some ending =>
+      obtain ⟨slice, _, h⟩ := bind_eq_ok h
+      obtain ⟨result, hr, h⟩ := bind_eq_ok h
+      cases result with
+      | Err error => simp [core.result.Result.ok] at h
+      | Ok text =>
+        simp only [core.result.Result.ok, bind_ok] at h
+        obtain ⟨next, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact from_utf8_readable hr
 
 /-- Successful binder-field parsing resolves its domain and body to their original source expressions. -/
 theorem binder_fields_reads {before : parse.Input} {tables : RecordTables}
