@@ -1,4 +1,5 @@
 import Proof.Nbe.Bodies
+import Proof.Nbe.NeedsBT
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -54,5 +55,127 @@ theorem GhostExtends.valBT {G G' R v a} (hg : GhostExtends G G' R)
 theorem LocalOrigin.allows_frameBT {o : LocalOrigin} {Δ Δ' : Ctx}
     (h : o.Allows Δ) (hf : FrameGrows Δ Δ') : o.Allows Δ' := by
   cases o <;> simpa [LocalOrigin.Allows, hf.context] using h
+
+private theorem whnf_trans_auxBT {W Δ f} (h : Derives W Δ f) :
+    ∀ a b c, f = .whnf a b → WhnfD W Δ b c → WhnfD W Δ a c := by
+  induction h <;> intro a b c hf hbc <;> cases hf
+  · exact hbc
+  · rename_i Δ v v' r hs hw ihs ihw
+    exact Derives.whnfStep hs (ihw _ _ _ rfl hbc)
+
+/-- Weak-head reduction composes. -/
+theorem Derives.whnf_transBT {W Δ a b c} (hab : WhnfD W Δ a b) (hbc : WhnfD W Δ b c) :
+    WhnfD W Δ a c := whnf_trans_auxBT hab a b c rfl hbc
+
+/-- Computing a level after weak-head reduction computes the original type's level. -/
+theorem Derives.level_whnfBT {W Δ a b u} (hw : WhnfD W Δ a b)
+    (hl : Derives W Δ (.level b u)) : Derives W Δ (.level a u) := by
+  cases hl with
+  | levelSort h => exact .levelSort (hw.whnf_transBT h)
+  | levelPi h hp hd hl hf hdf hi hb => exact .levelPi (hw.whnf_transBT h) hp hd hl hf hdf hi hb
+  | levelNeutral h ht hs => exact .levelNeutral (hw.whnf_transBT h) ht hs
+
+/-- The common Π and delayed-lambda branch of the level closure. -/
+noncomputable def typeLevelBinderBT (fs : Proof.Core.Functions) (self : nbe.Engine) (p : nbe.V) :
+    Result (core.result.Result Std.U32 error_ast.Error × nbe.Engine) := do
+  let (r1, en1) ← Proof.Core.lam_domain fs self p
+  match r1 with
+  | core.result.Result.Ok val1 =>
+    let (r2, en2) ← Proof.Core.type_level fs en1 val1
+    match r2 with
+    | core.result.Result.Ok val2 =>
+      let (r3, en3) ←
+        nbe.Engine.under
+          ({
+            call_once :=
+              Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once fs
+            } :
+            core.ops.function.FnOnce
+            nbe.Engine.type_level.closure.closure
+            (nbe.Engine
+            ×
+            nbe.V)
+            ((core.result.Result
+            Std.U32
+            error_ast.Error)
+            ×
+            nbe.Engine)) en2 val1 p
+      match r3 with
+      | core.result.Result.Ok val3 =>
+        let (i, u) ← term.Universes.imax en3.s.u val2 val3
+        ok (core.result.Result.Ok i, { en3 with s := { en3.s with u } })
+      | core.result.Result.Err _ => ok (r3, en3)
+    | core.result.Result.Err _ => ok (r2, en2)
+  | core.result.Result.Err e => ok (core.result.Result.Err e, en1)
+
+/-- Binder level computation combines the domain level and fresh body level. -/
+theorem typeLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs)
+    (huniv : UniverseConstructorsBT W names) (hunder : UnderTypeLevelBT W names fs)
+    {self p out G Δ P} (h : typeLevelBinderBT fs self p = ok out)
+    (hinv : Inv W G Δ names self) (hp : ReadsVal (Rd.ofEngine names self) p P)
+    (hb : P.Below Δ.depth) (hu : G.UsableVal Δ p) (hpi : IsPi P) :
+    EnginePost W names G Δ self out (fun Δ' G' R l =>
+      ∃ u, R.LvlReads l u ∧ AtOrigin G' (G.handles.val p) Δ' fun Δ'' => Derives W Δ'' (.level P u)) := by
+  unfold typeLevelBinderBT at h
+  obtain ⟨⟨r1, en1⟩, hd, h⟩ := bind_eq_ok h
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.lam_domain self p _ hd G Δ P hinv hp hb hu
+  cases r1 with
+  | Err e =>
+    cases Result.ok_injective h
+    exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
+  | Ok d =>
+    obtain ⟨D, hD, hscD, huD, hatD⟩ := hq1 d rfl
+    have hup1 : G1.UsableVal Δ1 p := by
+      unfold Ghost.UsableVal
+      rw [hg1.valBT hp]
+      exact LocalOrigin.allows_frameBT hu hf1
+    have hud1 : G1.UsableVal Δ1 d := huD _ (LocalOrigin.allows_frameBT hu hf1)
+    obtain ⟨⟨r2, en2⟩, hl, h⟩ := bind_eq_ok h
+    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
+      ih.type_level en1 d _ hl G1 Δ1 D hi1 hD (hscD _ (hf1.depth ▸ hb)) hud1
+    cases r2 with
+    | Err e =>
+      cases Result.ok_injective h
+      exact ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun _ h => by cases h⟩
+    | Ok l =>
+      obtain ⟨u, hlu, hatu⟩ := hq2 l rfl
+      have hp2 := hp.mono (hs1.trans hs2)
+      have hD2 := hD.mono hs2
+      have hup2 : G2.UsableVal Δ2 p := by
+        unfold Ghost.UsableVal
+        rw [hg2.valBT (hp.mono hs1)]
+        exact LocalOrigin.allows_frameBT hup1 hf2
+      have hud2 : G2.UsableVal Δ2 d := by
+        unfold Ghost.UsableVal
+        rw [hg2.valBT hD]
+        exact LocalOrigin.allows_frameBT hud1 hf2
+      obtain ⟨⟨r3, en3⟩, hunderCall, h⟩ := bind_eq_ok h
+      obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ :=
+        hunder ih.type_level_closure_closure_call_once en2 d p _ hunderCall G2 Δ2 D P hi2
+          hD2 hp2 (hscD _ ((hf1.trans hf2).depth ▸ hb)) ((hf1.trans hf2).depth ▸ hb) hud2 hup2
+      cases r3 with
+      | Err e =>
+        cases Result.ok_injective h
+        exact ⟨G3, Δ3, (hg1.trans hg2 hs1).trans hg3 (hs1.trans hs2),
+          (hf1.trans hf2).trans hf3, hi3, (hs1.trans hs2).trans hs3, fun _ h => by cases h⟩
+      | Ok r =>
+        obtain ⟨v, hrv, hatv⟩ := hq3 r rfl
+        obtain ⟨⟨i, u'⟩, himax, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        obtain ⟨hi4, hs4, hiu⟩ := huniv.2 en3 l r i u' G3 Δ3 u v himax hi3 (hs3.lvl hlu) hrv
+        refine ⟨G3, Δ3, (hg1.trans hg2 hs1).trans hg3 (hs1.trans hs2),
+          (hf1.trans hf2).trans hf3, hi4, ((hs1.trans hs2).trans hs3).trans hs4, fun _ he => ?_⟩
+        cases he
+        have ho : (G2.pairOrigin p d).Refines (G.handles.val p) := by
+          unfold Ghost.pairOrigin
+          rw [hg2.valBT (hp.mono hs1), hg1.valBT hp, hg2.valBT hD]
+          exact LocalOrigin.Refines.join (LocalOrigin.Refines.refl _) huD
+        have hdom := ((hatD.grow hg2.locals).grow hg3.locals).frameBT (hf2.trans hf3)
+        have hdomLevel := ((hatu.restrict huD).grow hg3.locals).frameBT hf3
+        have hbody := hatv.restrict ho
+        refine ⟨u.imax v, hiu, fun Δ'' hc ho hps hscope => ?_⟩
+        obtain ⟨k, B, hpk, hdk, hinst, hlevel⟩ := hbody Δ'' hc ho hps hscope
+        exact .levelPi .whnfRefl hpi (hdom Δ'' hc ho hps hscope)
+          (hdomLevel Δ'' hc ho hps hscope) hpk hdk hinst hlevel
 
 end Kernel.Proof.Nbe

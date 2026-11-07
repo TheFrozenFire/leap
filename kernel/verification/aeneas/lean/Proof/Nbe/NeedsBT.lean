@@ -186,4 +186,36 @@ theorem quote_missing_nodeBT {W names fs self v out G Δ a view e n}
     (hn : nbe.View.node view e = ok n) (hmissing : W.node e = none) : False := by
   exact enginePost_missing_nodeBT hv hn hmissing (hquote self v out hcall G Δ a hinv ha hb hu)
 
+/-- Universe constructors preserve the evaluator invariant and return the
+natural valuation of the requested successor or impredicative maximum. -/
+def UniverseConstructorsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  (∀ self l i u' G Δ u, term.Universes.succ self.s.u l = ok (i, u') →
+    Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
+    Inv W G Δ names { self with s := { self.s with u := u' } } ∧
+    StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names { self with s := { self.s with u := u' } }) ∧
+    (Rd.ofEngine names { self with s := { self.s with u := u' } }).LvlReads i u.succ) ∧
+  (∀ self l r i u' G Δ u v, term.Universes.imax self.s.u l r = ok (i, u') →
+    Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
+    (Rd.ofEngine names self).LvlReads r v →
+    Inv W G Δ names { self with s := { self.s with u := u' } } ∧
+    StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names { self with s := { self.s with u := u' } }) ∧
+    (Rd.ofEngine names { self with s := { self.s with u := u' } }).LvlReads i (u.imax v))
+
+/-- Binder entry for the level closure supplies a fresh rigid argument,
+restores the caller's depth on errors and success, and retains binder evidence. -/
+def UnderTypeLevelBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.type_level_closure_closure_call_once W names fs →
+  ∀ self dom p out,
+    nbe.Engine.under
+      { call_once := Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once fs }
+      self dom p = ok out →
+    ∀ G Δ D P, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
+      ReadsVal (Rd.ofEngine names self) p P → D.Below Δ.depth → P.Below Δ.depth →
+      G.UsableVal Δ dom → G.UsableVal Δ p →
+      EnginePost W names G Δ self out (fun Δ' G' R l =>
+        ∃ u, R.LvlReads l u ∧ AtOrigin G' (G.pairOrigin p dom) Δ' fun Δ'' =>
+          ∃ k B, P.Fresh k ∧ D.Fresh k ∧ InstD W Δ'' P (.rigidVar k D) B ∧
+            Derives W Δ'' (.level B u))
+
 end Kernel.Proof.Nbe

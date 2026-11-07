@@ -194,4 +194,100 @@ theorem type_level_closure_closure_call_once_body (W : World)
     exact ⟨u, hlu, fun Δ'' hc ho hps hscope =>
       ⟨B, hat2 Δ'' hc ho hps hscope, hlevel2 Δ'' hc ho hps hscope⟩⟩
 
+/-- The level closure derives the level of neutral, sort and binder types. -/
+theorem type_level_closure_call_once_body (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
+    (ih : CoreSpec W names fs) (huniv : UniverseConstructorsBT W names)
+    (hunder : UnderTypeLevelBT W names fs) :
+    Contract.type_level_closure_call_once W names (Proof.Core.body fs) := by
+  intro self v out h G Δ a hinv ha hb hu
+  dsimp only [Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Error.call_once,
+    Proof.Core.body] at h
+  obtain ⟨⟨r, en⟩, hw, h⟩ := bind_eq_ok h
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.whnf self v _ hw G Δ a hinv ha hb hu
+  cases r with
+  | Err e =>
+    cases Result.ok_injective h
+    exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
+  | Ok p =>
+    obtain ⟨P, hp, hsc, hup, hatw⟩ := hq1 p rfl
+    have hbp : P.Below Δ1.depth := hsc _ (hf1.depth ▸ hb)
+    have hup1 : G1.UsableVal Δ1 p := hup _ (LocalOrigin.allows_frameBT hu hf1)
+    have finish :
+        EnginePost W names G1 Δ1 en out (fun Δ' G' R l =>
+          ∃ u, R.LvlReads l u ∧ AtOrigin G' (G1.handles.val p) Δ' fun Δ'' => Derives W Δ'' (.level P u)) →
+        EnginePost W names G Δ self out (fun Δ' G' R l =>
+          ∃ u, R.LvlReads l u ∧ AtOrigin G' (G.handles.val v) Δ' fun Δ'' => Derives W Δ'' (.level a u)) := by
+      rintro ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩
+      refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun l hl => ?_⟩
+      obtain ⟨u, hlu, hatl⟩ := hq2 l hl
+      have hw2 := (hatw.grow hg2.locals).frameBT hf2
+      have hl2 := hatl.restrict hup
+      exact ⟨u, hlu, fun Δ'' hc ho hps hscope =>
+        (hw2 Δ'' hc ho hps hscope).level_whnfBT (hl2 Δ'' hc ho hps hscope)⟩
+    apply finish
+    obtain ⟨view0, hview0, h⟩ := bind_eq_ok h
+    obtain ⟨slot, hslot, h⟩ := bind_eq_ok h
+    have hp0 := hp
+    cases hp with
+    | neutral hv hh hsp =>
+      obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+      have he := Result.ok_injective (hview0.symm.trans hv1)
+      subst view0
+      have he := Result.ok_injective (hslot.symm.trans hv2)
+      subst slot
+      obtain ⟨⟨r1, en1⟩, ht, h⟩ := bind_eq_ok h
+      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
+        ih.value_type en p _ ht G1 Δ1 _ hi1 hp0 hbp hup1
+      cases r1 with
+      | Err e =>
+        cases Result.ok_injective h
+        exact ⟨G2, Δ2, hg2, hf2, hi2, hs2, fun _ h => by cases h⟩
+      | Ok t =>
+        obtain ⟨T, hT, hscT, huT, hatT⟩ := hq2 t rfl
+        have hut : G2.UsableVal Δ2 t := huT _ (LocalOrigin.allows_frameBT hup1 hf2)
+        obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ :=
+          ih.sort_level en1 t out h G2 Δ2 T hi2 hT (hscT _ (hf2.depth ▸ hbp)) hut
+        refine ⟨G3, Δ3, hg2.trans hg3 hs2, hf2.trans hf3, hi3, hs2.trans hs3, fun l hl => ?_⟩
+        obtain ⟨u, hlu, hatSort⟩ := hq3 l hl
+        have ht3 := (hatT.grow hg3.locals).frameBT hf3
+        have hs3 := hatSort.restrict huT
+        exact ⟨u, hlu, fun Δ'' hc ho hps hscope =>
+          .levelNeutral .whnfRefl (ht3 Δ'' hc ho hps hscope) (hs3 Δ'' hc ho hps hscope)⟩
+    | pi hv henv =>
+      obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+      have he := Result.ok_injective (hview0.symm.trans hv1)
+      subst view0
+      have he := Result.ok_injective (hslot.symm.trans hv2)
+      subst slot
+      exact typeLevelBinder_specBT ih huniv hunder (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
+    | lamType hv hd henv =>
+      obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+      have he := Result.ok_injective (hview0.symm.trans hv1)
+      subst view0
+      have he := Result.ok_injective (hslot.symm.trans hv2)
+      subst slot
+      exact typeLevelBinder_specBT ih huniv hunder (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
+    | sort hv hl =>
+      obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+      have he := Result.ok_injective (hview0.symm.trans hv1)
+      subst view0
+      have he := Result.ok_injective (hslot.symm.trans hv2)
+      subst slot
+      obtain ⟨⟨i, u'⟩, hsucc, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      obtain ⟨hi2, hs2, hlu⟩ := huniv.1 en _ i u' G1 Δ1 _ hsucc hi1 hl
+      exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi2, hs2,
+        fun _ he => by cases he; exact ⟨_, hlu, fun _ _ _ _ _ => .levelSort .whnfRefl⟩⟩
+    | lam hv | nat hv | str hv | unused hv =>
+      obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+      have he := Result.ok_injective (hview0.symm.trans hv1)
+      subst view0
+      have he := Result.ok_injective (hslot.symm.trans hv2)
+      subst slot
+      obtain ⟨e, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi1, StoreExtends.refl _,
+        fun _ h => by cases h⟩
+
 end Kernel.Proof.Nbe
