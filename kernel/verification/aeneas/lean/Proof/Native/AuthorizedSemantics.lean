@@ -1,5 +1,4 @@
-import Proof.Native.PackageLayout
-import Proof.Native.LoaderNames
+import Proof.Native.SuccessfulLoading
 
 open Aeneas Aeneas.Std Result ConLeche ConLeche.SetTheory ConLeche.SetModel
 
@@ -21,16 +20,16 @@ theorem readingMatches_authorizedWorld {W : World} {R : Reading V}
     (h : ReadingMatches W R) : ReadingMatches (authorizedWorld W R.t R.env) R :=
   ⟨h.nodes, h.levels, h.decls, h.known⟩
 
-/-- The generated authorization gate satisfies `SemWorld.native` from its
-whole-package matcher, fixed loader readings and layouts, and the named
-conservative model-construction and structural dispatch bridges. The fixed
-syntax certificates are data obligations, not semantic assumptions about
-native arithmetic. -/
+/-- The generated authorization gate satisfies `SemWorld.native` from fixed
+successful-load certificates, the whole-package matcher, and the named model
+construction and structural dispatch bridges. Each reference witness comes
+from the accepting execution itself; the Arc model need not prove that all
+embedded loads succeed under every erased ownership choice. -/
 theorem native_of_authorizedWorld {W : World} {R : Reading V}
-    (hR : ReadingMatches W R) (pins : ∀ version, VersionReading version)
-    (sources : ∀ version, VersionCertificateSource (pins version))
-    (hl : ∀ version, NativeReferenceLayout (pins version).image)
-    (hp : ∀ version, NativePackageLayout (pins version).reference (pins version).image)
+    (hR : ReadingMatches W R) (pins : ∀ version, SuccessfulLoaderCertificate version)
+    (sources : ∀ version reference
+      (loaded : native.Reference.load version.source = ok reference),
+      VersionCertificateSource ((pins version).reading loaded))
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
@@ -38,8 +37,10 @@ theorem native_of_authorizedWorld {W : World} {R : Reading V}
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (clean : Name → Prop)
-    (hc : ∀ version members,
-      ConservativeSupportConstruction (pins version) (sources version) R clean members) :
+    (hc : ∀ version reference
+      (loaded : native.Reference.load version.source = ok reference) members,
+      ConservativeSupportConstruction ((pins version).reading loaded)
+        (sources version reference loaded) R clean members) :
     let W' := authorizedWorld W R.t R.env
     ∀ n d op a b r (us : List Lvl), W'.authorized n → W'.natOp n = some op →
       W'.decl n = some d → d.params.length = us.length → NativeResult W' op a b r →
@@ -49,7 +50,24 @@ theorem native_of_authorizedWorld {W : World} {R : Reading V}
   have hn' : NativeDispatchNames W' R := hn
   have hd' : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W'.natOp n) := hd
-  exact native_of_conservative_support (readingMatches_authorizedWorld hR) pins sources hl clean hc
-    (nativePackagesRead_of_authorized pins ha (fun version => (pins version).names_coherent) hd' hn' hr hw (fun _ h => h) hp)
+  apply native_of_binaryMeaning
+  intro n d op us φ C hgate hop _ _ hC
+  obtain ⟨version, reference, loaded, hmatch⟩ := authorized_version hgate
+  let pin := (pins version).reading loaded
+  have hb : Reader.NamesCoherent reference.input.env :=
+    reference_load_names_coherent version.source_readable loaded
+  obtain ⟨ids, hchecked, hpackage, hoperation⟩ :=
+    matches_operation_package hmatch ha hb hd' hn' hop hr hw pin.reads
+  have hi : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
+      Spec.CNameReads reference.input.env b nm → a = b := by
+    intro a b nm hA hB
+    obtain ⟨A, hA, heA⟩ := hA
+    obtain ⟨B, hB, heB⟩ := hB
+    exact hb.namesInjective a b A B hA hB (heA.symm.trans heB)
+  obtain ⟨hz, hs, hbool⟩ := hchecked.native_constructors pin.reads hi
+    ((pins version).packageLayout reference loaded) hoperation
+  exact binaryMeaning_of_conservative_support (readingMatches_authorizedWorld hR)
+    (pins version).referenceLayout (hc version reference loaded _) hpackage hz hs op
+    hoperation hbool (hn' n op hop) hC
 
 end Kernel.Proof.Native

@@ -55,12 +55,13 @@ theorem FixedLineLayout.realizes {text bytes lines start before after}
 
 /-- A fixed source certificate starts at the generated initial private maps,
 uses the exact source bytes, and proves the top-level loader result. -/
-theorem fixed_load_of_records {text bytes lines after}
+theorem fixed_load_of_records {text bytes lines after} {input : parse.Input}
+    (hinput : parse.Input.new FixedData.threads = ok input)
     (hbytes : core.str.Str.as_bytes text = ok bytes)
     (layout : FixedLineLayout text bytes lines 0#usize)
-    (records : FixedRecordTrace lines FixedData.initial after) :
+    (records : FixedRecordTrace lines (FixedData.initial input) after) :
     native.Reference.load text = ok after := by
-  rw [FixedData.load_initial, hbytes, bind_ok]
+  rw [FixedData.load_initial, hinput, bind_ok, hbytes, bind_ok]
   exact layout.realizes records FixedData.document
 
 end Kernel.Proof.Native

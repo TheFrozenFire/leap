@@ -215,8 +215,9 @@ scanner evidence are discharged by this theorem; only actual record updates
 remain in the fixed transition certificate. -/
 theorem fixed_load_of_tree {version : ReferenceVersion} (source : FixedSource version)
     (h : source.tree.printable = true) (hb : source.tree.byteCount ≤ 4294967294)
-    {after : native.Reference}
-    (records : FixedRecordTrace source.tree.rustLines FixedData.initial after) :
+    {after : native.Reference} {input : parse.Input}
+    (hinput : parse.Input.new FixedData.threads = ok input)
+    (records : FixedRecordTrace source.tree.rustLines (FixedData.initial input) after) :
     native.Reference.load version.source = ok after := by
   rw [source.exactBytes]
   have hb' : source.tree.byteCount ≤ 4294967295 := by omega
@@ -231,7 +232,7 @@ theorem fixed_load_of_tree {version : ReferenceVersion} (source : FixedSource ve
     rw [hcount]
     have hmax := FixedEval.portable_bound (n := 4294967295) (by decide)
     omega
-  apply fixed_load_of_records (by
+  apply fixed_load_of_records hinput (by
     unfold core.str.Str.as_bytes
     congr 1
     apply (Slice.eq_iff _ _).mpr
