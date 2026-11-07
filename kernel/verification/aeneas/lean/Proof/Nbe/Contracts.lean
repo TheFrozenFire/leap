@@ -447,8 +447,16 @@ def conv_eta (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def conv_eta_closure_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def proof_irrelevant (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+/-- The proof-irrelevance probe derives conversion whenever it returns
+  `some true`, and preserves the invariant on every return. -/
+def proof_irrelevant (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self v w out, Proof.Core.proof_irrelevant fs self v w = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      ReadsVal (Rd.ofEngine names self) w b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ v → G.UsableVal Δ w →
+      EnginePost W names G Δ self out (fun Δ' G' _ r =>
+        r = some true → AtOrigin G' (G.pairOrigin v w) Δ' fun Δ'' => ConvD W Δ'' a b)
 def is_prop_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    PropContract W names (Proof.Core.is_prop_type fs)
@@ -808,7 +816,14 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.proof_irrelevant.admissible
+      (fun f => ∀ self v w out, f self v w = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      ReadsVal (Rd.ofEngine names self) w b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ v → G.UsableVal Δ w →
+      EnginePost W names G Δ self out (fun Δ' G' _ r =>
+        r = some true → AtOrigin G' (G.pairOrigin v w) Δ' fun Δ'' => ConvD W Δ'' a b))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.is_prop_type.admissible (PropContract W names)
       (by unfold PropContract; admissible_ok_imp)
