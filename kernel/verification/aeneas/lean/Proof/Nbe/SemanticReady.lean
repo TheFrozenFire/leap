@@ -147,10 +147,10 @@ inductive InstVal (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) :
   | cons {ι θ' e x} : InstVal W R Δ θ ι θ' → ValDenotes W R Δ θ e.val x →
       InstVal W R Δ θ (e :: ι) (θ'.bind e.level e.dom x)
 
-/-- The meaning of a descriptor type: its term's denotation under its captured
-cells' denotations, or its code's denotation. -/
+/-- The meaning of a descriptor type: its term's denotation under the
+denotations of the captured cells it mentions, or its code's denotation. -/
 def DescrTy.Den (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : DescrTy → V → Prop
-  | .term σ t, X => ∃ ρ, CellsDenote (ValDenotes W R Δ θ) σ ρ ∧
+  | .term σ t, X => ∃ ρ, (∀ i a, Mentions W t i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) ∧
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ t X
   | .code τ, X => ValDenotes W R Δ θ τ X
 
@@ -173,12 +173,40 @@ def ReadySat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (v : CVal
 def ReadyTypeSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (τ : CVal) : Prop :=
   ∃ u ι, ReadySat W R Δ θ τ ⟨.code (.sort u), ι⟩
 
-/-- **Typed captures**: every captured cell denotes the corresponding value of
-`ρ` and has satisfied leaves, and every cell term `e` mentions is satisfied-ready
-and in the typed relation at its descriptor. -/
+/-- The values a computation can reach inside value `v`: its spine arguments,
+the captured cells its closure's terms mention, and a lambda type's domain. -/
+inductive SubVal (W : World) : CVal → CVal → Prop
+  | arg {h es a} : CElim.app a ∈ es → SubVal W (.neutral h es) a
+  | lam {d σ b i c} : ClosureMentions W d b i → σ.cell i = some c → SubVal W (.lam d σ b) c
+  | pi {d σ b i c} : ClosureMentions W d b i → σ.cell i = some c → SubVal W (.pi d σ b) c
+  | lamTypeDom {d σ b} : SubVal W (.lamType d σ b) d
+  | lamTypeEnv {d σ b i c} : Mentions W b (i + 1) → σ.cell i = some c → SubVal W (.lamType d σ b) c
+
+/-- **Goodness**, the logical relation: a value is graded with satisfied leaves,
+denotes, and is satisfied-ready at a descriptor whose typed relation every
+denotation is in; a closure's body is ready under its environment extended by
+every argument ready at its domain; and every value it reaches is good. It is
+defined by the code's finite structure, independently of the semantic
+theorems. -/
+inductive Good (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : CVal → Prop
+  | mk {v} : ValGraded W R Δ θ v → LeafSat W R Δ θ v → (∃ x, ValDenotes W R Δ θ v x) →
+      (∃ A, ReadySat W R Δ θ v A ∧ ∀ x, ValDenotes W R Δ θ v x → TypedRel W R Δ θ A v x) →
+      (∀ d σ b, v = .lam d σ b → ∀ a ι, ReadyVal W Δ a ⟨.term σ d, ι⟩ →
+        ∃ τ ι', ReadyTerm W Δ (σ.push a) b τ ι') →
+      (∀ c, SubVal W v c → Good W R Δ θ c) → Good W R Δ θ v
+
+/-- **Ready captures**: every cell term `e` mentions denotes the corresponding
+value of `ρ`, has satisfied leaves, and is satisfied-ready and in the typed
+relation at its descriptor. -/
+def ReadyCaptures (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (σ : CEnv)
+    (e : Std.U32) (ρ : Nat → V) : Prop :=
+  (∀ i a, Mentions W e i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) ∧
+    (∀ i a, Mentions W e i → σ.cell i = some a → LeafSat W R Δ θ a) ∧
+    ∀ i a, Mentions W e i → σ.cell i = some a → ∃ A, ReadySat W R Δ θ a A ∧ TypedRel W R Δ θ A a (ρ i)
+
+/-- **Typed captures**: ready captures that are good. -/
 def TypedCaptures (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (σ : CEnv)
     (e : Std.U32) (ρ : Nat → V) : Prop :=
-  CellsDenote (ValDenotes W R Δ θ) σ ρ ∧ (∀ i a, σ.cell i = some a → LeafSat W R Δ θ a) ∧
-    ∀ i a, Mentions W e i → σ.cell i = some a → ∃ A, ReadySat W R Δ θ a A ∧ TypedRel W R Δ θ A a (ρ i)
+  ReadyCaptures W R Δ θ σ e ρ ∧ ∀ i a, Mentions W e i → σ.cell i = some a → Good W R Δ θ a
 
 end Kernel.Proof.Nbe
