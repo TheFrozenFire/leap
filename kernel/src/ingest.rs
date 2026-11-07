@@ -166,12 +166,11 @@ fn expression(v: json::Value<'_>) -> Result<ExprRecord> {
         ExprRecord::Sort(index(a)?)
     } else if let Some(a) = v.get("const") {
         let a = exactly(a, &["name", "us"])?;
-        let us = a
-            .field("us")?
-            .elements()?
-            .map(index)
-            .collect::<Result<_>>()?;
-        ExprRecord::Const(index_field(a, "name")?, us)
+        let mut us = Vec::new();
+        for level in a.field("us")?.elements()? {
+            us.push(index(level)?);
+        }
+        ExprRecord::Const(index_field(a, "name")?, us.into())
     } else if let Some(a) = v.get("app") {
         let a = exactly(a, &["fn", "arg"])?;
         ExprRecord::App(index_field(a, "fn")?, index_field(a, "arg")?)

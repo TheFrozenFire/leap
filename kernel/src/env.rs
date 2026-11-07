@@ -1,5 +1,6 @@
 use crate::term::*;
 use num_bigint::BigUint;
+use num_traits::ToPrimitive;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 #[derive(Clone, Debug)]
@@ -127,12 +128,20 @@ impl Environment {
             NameKey::Str(pre, part) => (
                 *pre,
                 if needs_escape(part) {
-                    Arc::<str>::from(format!("«{part}»"))
+                    let mut text = String::new();
+                    text.push_str("«");
+                    text.push_str(part);
+                    text.push_str("»");
+                    Arc::<str>::from(text)
                 } else {
                     part.clone()
                 },
             ),
-            NameKey::Num(pre, i) => (*pre, Arc::<str>::from(format!("#{i}"))),
+            NameKey::Num(pre, i) => {
+                let mut text = String::from("#");
+                push_big_decimal(&mut text, i);
+                (*pre, Arc::<str>::from(text))
+            }
         };
         let display: Arc<str> = if pre == 0 {
             part
@@ -168,7 +177,12 @@ impl Environment {
     }
     pub fn append_after(&mut self, n: Name, suffix: &str) -> Name {
         match self.name_keys[n as usize].clone() {
-            NameKey::Str(pre, s) => self.str_name(pre, &format!("{s}{suffix}")),
+            NameKey::Str(pre, s) => {
+                let mut text = String::with_capacity(s.len() + suffix.len());
+                text.push_str(&s);
+                text.push_str(suffix);
+                self.str_name(pre, &text)
+            }
             _ => self.str_name(n, suffix),
         }
     }
@@ -204,6 +218,42 @@ impl Environment {
     }
 }
 
+/// Append the canonical decimal digits of a 64-bit unsigned integer.
+pub fn push_decimal(text: &mut String, n: u64) {
+    if n >= 10 {
+        push_decimal(text, n / 10);
+    }
+    push_digit(text, (n % 10) as usize);
+}
+
+/// Append the canonical decimal digits of an arbitrary-size name component.
+fn push_big_decimal(text: &mut String, n: &BigUint) {
+    if let Some(small) = n.to_u64() {
+        push_decimal(text, small);
+        return;
+    }
+    let mut n = n.clone();
+    let mut digits = Vec::new();
+    let ten = BigUint::from(10u32);
+    while n >= ten {
+        let digit = (n.clone() % ten.clone()).to_u32().unwrap() as u8;
+        digits.push(digit);
+        n = n / ten.clone();
+    }
+    push_digit(text, n.to_u32().unwrap() as usize);
+    push_reversed_digits(text, digits);
+}
+
+fn push_reversed_digits(text: &mut String, digits: Vec<u8>) {
+    for digit in digits.into_iter().rev() {
+        push_digit(text, digit as usize);
+    }
+}
+
+fn push_digit(text: &mut String, digit: usize) {
+    text.push_str(&"0123456789"[digit..digit + 1]);
+}
+
 /// Whether a name component is displayed between « and »: when it is empty,
 /// starts with `#`, or contains `.`, `«` or `»`. UTF-8 encodes « as C2 AB and
 /// » as C2 BB, and C2 starts a character wherever it occurs.
@@ -227,6 +277,34 @@ fn needs_escape(part: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn decimal_name_components_preserve_display_and_lookup() {
+        let mut env = Environment::new();
+        let prefix = env.name("prefix");
+        for n in [0, 1, 9, 10, 99, 100, u64::MAX] {
+            let mut text = String::from("suffix");
+            push_decimal(&mut text, n);
+            assert_eq!(text, format!("suffix{n}"));
+        }
+        for digits in ["0", "9", "10", "18446744073709551615", "18446744073709551616", "12345678901234567890123456789012345678901234567890"] {
+            let number = BigUint::parse_bytes(digits.as_bytes(), 10).unwrap();
+            let name = env.num_name(prefix, number);
+            let display = format!("prefix.#{digits}");
+            assert_eq!(env.names[name as usize].as_ref(), display);
+            assert_eq!(env.name_map.get(display.as_str()), Some(&name));
+        }
+        for component in ["", "#0", "a.b", "«x»", "α"] {
+            let name = env.str_name(prefix, component);
+            let display = if needs_escape(component) {
+                format!("prefix.«{component}»")
+            } else {
+                format!("prefix.{component}")
+            };
+            assert_eq!(env.names[name as usize].as_ref(), display);
+            let appended = env.append_after(name, "42");
+            assert_eq!(appended, env.str_name(prefix, &format!("{component}42")));
+        }
+    }
     #[test]
     fn immutable_name_snapshots_preserve_structural_identity() {
         let mut env = Environment::new();

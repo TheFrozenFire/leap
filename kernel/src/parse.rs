@@ -473,11 +473,11 @@ impl Input {
             ExprRecord::Sort(l) => Node::Sort(self.level_index(&l)?),
             ExprRecord::Const(n, us) => {
                 let n = self.name_index(&n)?;
-                let us = us
-                    .iter()
-                    .map(|l| self.level_index(l))
-                    .collect::<Result<Vec<_>>>()?;
-                Node::Const(n, us.into())
+                let mut levels = Vec::with_capacity(us.len());
+                for l in &us {
+                    levels.push(self.level_index(l)?);
+                }
+                Node::Const(n, levels.into())
             }
             ExprRecord::App(f, a) => Node::App(self.expr_index(&f)?, self.expr_index(&a)?),
             ExprRecord::Binder(name, lambda, d, b) => {

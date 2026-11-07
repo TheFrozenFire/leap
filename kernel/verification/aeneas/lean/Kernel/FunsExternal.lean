@@ -24,31 +24,6 @@ set_option maxHeartbeats 1000000
 set_option maxRecDepth 2048
 open Kernel
 
-/-- Specialized closure extraction boundary: the callback dictionary is omitted and its body is generated after the functions that call this operation. Defining the operation requires higher-order extraction or a shared fixpoint; no closure equation is assumed here.
-
-    [core::bool::{bool}::then::<leap_kernel::nbe::V, leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::spine_type::{closure}<_, _, _, _, _>>]:
-    Source: '/rustc/library/core/src/bool.rs', lines 65:4-65:94
-    Name pattern: [core::bool::{bool}::then]
-    Visibility: public -/
-@[rust_fun "core::bool::{bool}::then"]
-axiom core.bool.Bool.thenVspine_typeclosure
-  :
-  Bool → nbe.Engine.spine_type.closure → Result ((Option nbe.V) ×
-    nbe.Engine.spine_type.closure)
-
-/-- Specialized closure extraction boundary: the callback dictionary is omitted and its body is generated after the functions that call this operation. Defining the operation requires higher-order extraction or a shared fixpoint; no closure equation is assumed here.
-
-    [core::bool::{bool}::then::<u32, leap_kernel::inductive::recursor_rules_preserve_types::{closure}::{closure}<_, _, _>>]:
-    Source: '/rustc/library/core/src/bool.rs', lines 65:4-65:94
-    Name pattern: [core::bool::{bool}::then]
-    Visibility: public -/
-@[rust_fun "core::bool::{bool}::then"]
-axiom core.bool.Bool.thenU32recursor_rules_preserve_typesclosureclosure
-  :
-  Bool → inductive.recursor_rules_preserve_types.closure.closure → Result
-    ((Option Std.U32) ×
-    inductive.recursor_rules_preserve_types.closure.closure)
-
 /-- Trusted I/O formatting in the reader thread; no call from the sequential semantic roots.
 
     [core::io::error::{impl core::fmt::Display for core::io::error::Error}::fmt]:
@@ -61,34 +36,6 @@ axiom core.io.error.Error.Insts.CoreFmtDisplay.fmt
   :
   core.io.error.Error → core.fmt.Formatter → Result ((core.result.Result Unit
     core.fmt.Error) × core.fmt.Formatter)
-
-/-- Specialized closure extraction boundary: the stateful callback dictionary and backward borrow are omitted from this interface, and their generated bodies depend on the calling recursive matcher.
-
-    [core::iter::traits::iterator::Iterator::all::<_, _, leap_kernel::native::{leap_kernel::native::Match<'_0>}::expr::{closure}<_, _, _, _, _, _>, (&_ u32, &_ u32)>]:
-    Source: '/rustc/library/core/src/iter/traits/iterator.rs', lines 2840:4-2843:64
-    Name pattern: [core::iter::traits::iterator::Iterator::all]
-    Visibility: public -/
-@[trait_default, rust_fun "core::iter::traits::iterator::Iterator::all"]
-axiom
-  core.iter.traits.iterator.Iterator.all0T0exprclosurePairShared7U32Shared8U32.default
-  {T0 : Type _} (IteratorT0PairShared7U32Shared8U32Inst :
-  core.iter.traits.iterator.Iterator T0 (Std.U32 × Std.U32)) :
-  T0 → native.Match.expr.closure → Result (Bool × T0 ×
-    native.Match.expr.closure)
-
-/-- Specialized closure extraction boundary: the stateful callback dictionary and backward borrow are omitted from this interface, and their generated bodies depend on the calling recursive matcher.
-
-    [core::iter::traits::iterator::Iterator::all::<_, _, leap_kernel::native::{leap_kernel::native::Match<'_0>}::kind::{closure}<_, _, _, _, _, _>, (&_ leap_kernel::env::Rule, &_ leap_kernel::env::Rule)>]:
-    Source: '/rustc/library/core/src/iter/traits/iterator.rs', lines 2840:4-2843:64
-    Name pattern: [core::iter::traits::iterator::Iterator::all]
-    Visibility: public -/
-@[trait_default, rust_fun "core::iter::traits::iterator::Iterator::all"]
-axiom
-  core.iter.traits.iterator.Iterator.all0T0kindclosurePairShared7RuleShared8Rule.default
-  {T0 : Type _} (IteratorT0PairShared7RuleShared8RuleInst :
-  core.iter.traits.iterator.Iterator T0 (env.Rule × env.Rule)) :
-  T0 → native.Match.kind.closure → Result (Bool × T0 ×
-    native.Match.kind.closure)
 
 /-- Rust layout is erased: distinct Rust types can have the same Lean representation (Arc T and T, for example) and different sizes. A general layout function cannot be defined from this Type argument alone. Calls occur in Store.size and diagnostic accounting; Store.size also controls cache clearing in the shell.
 
@@ -110,24 +57,6 @@ def core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN
   Result (core.num.nonzero.NonZero Std.Usize
     core.num.niche_types.NonZeroUsizeInner) :=
   ok ⟨⟨1#usize, by simp⟩⟩
-
-/-- Rust Result collection uses a shared error slot while an arbitrary FromIterator consumes the fallible iterator. The imported rank-polymorphic collector returns no iterator state or error slot. Eagerly traversing the whole iterator is unsound for a collector that stops early. This implementation dictionary has no direct generated call outside its trait wrapper.
-
-    [core::result::{impl core::iter::traits::collect::FromIterator<core::result::Result<T, E>> for core::result::Result<V, E>}::from_iter]:
-    Source: '/rustc/library/core/src/result.rs', lines 2158:4-2158:79
-    Name pattern: [core::result::{core::iter::traits::collect::FromIterator<core::result::Result<@V, @E>, core::result::Result<@T, @E>>}::from_iter]
-    Visibility: public -/
-@[rust_fun
-  "core::result::{core::iter::traits::collect::FromIterator<core::result::Result<@V, @E>, core::result::Result<@T, @E>>}::from_iter"]
-axiom
-  core.result.Result.Insts.CoreIterTraitsCollectFromIteratorResult.from_iter
-  {T : Type _} {E : Type _} {V : Type _} {I : Type _} {Clause1_IntoIter :
-  Type _} (itertraitscollectFromIteratorInst :
-  core.iter.traits.collect.FromIterator V T)
-  (itertraitscollectIntoIteratorIResultClause1_IntoIterInst :
-  core.iter.traits.collect.IntoIterator I (core.result.Result T E)
-  Clause1_IntoIter) :
-  I → Result (core.result.Result V E)
 
 /-- Trusted process I/O: diagnostic flags are reachable from native matching, Input.read and check_jobs; their values are unspecified.
 
