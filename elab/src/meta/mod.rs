@@ -8,6 +8,7 @@ pub mod infer;
 pub mod inst;
 pub mod kabstract;
 pub mod levels;
+pub mod mpool;
 pub mod nbe;
 pub mod synth;
 pub mod whnf;
@@ -265,6 +266,8 @@ pub struct Meta {
     pub xcands: xcands::XCands,
     /// The newest free variable of terms, for instantiating delayed assignments.
     pub fvbound: fvbound::FvBound,
+    /// Exact memo tables lent to traversals.
+    pub memo_pool: mpool::MemoPool,
     /// The constants this declaration has looked up, with all their prefixes: what anything it stores for
     /// other declarations may depend on.
     pub found: Found,
@@ -357,6 +360,7 @@ impl Meta {
             xcache: xcache::XCache::default(),
             xcands: xcands::XCands::default(),
             fvbound: fvbound::FvBound::default(),
+            memo_pool: mpool::MemoPool::default(),
             found: Default::default(),
             searching: 0,
             searched_hidden: Default::default(),

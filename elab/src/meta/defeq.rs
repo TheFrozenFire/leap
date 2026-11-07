@@ -246,8 +246,13 @@ impl Meta {
         let mut out: Vec<ParamInfo> = Vec::with_capacity(nargs);
         let mut fvars: Vec<u32> = Vec::new();
         let mut ho: Vec<u32> = Vec::new();
+        // The binders of `ft` refer to `hs[start..]`, substituted into each domain and, when reducing, the body.
+        let mut hs: Vec<Expr> = Vec::new();
+        let mut start = 0;
         while out.len() < nargs {
             if !matches!(self.st.get(ft), E::Pi(..)) {
+                ft = self.st.instantiate_rev(ft, &hs[start..]);
+                start = hs.len();
                 let t2 = self.whnf(ft);
                 if !matches!(self.st.get(t2), E::Pi(..)) {
                     break;
@@ -255,6 +260,7 @@ impl Meta {
                 ft = t2;
             }
             let E::Pi(x, bi, d, b) = self.st.get(ft) else { break };
+            let d = self.st.instantiate_rev(d, &hs[start..]);
             let dep_ho = !ho.is_empty() && ho.iter().any(|&h| self.mentions_fvar(d, h));
             let class = self.is_class(d);
             let is_inst = class.is_some() && !bi.is_explicit();
@@ -284,7 +290,8 @@ impl Meta {
                 }
             }
             fvars.push(hid);
-            ft = self.st.instantiate1(b, h);
+            hs.push(h);
+            ft = b;
         }
         self.transparency = old;
         self.lctx = saved;
@@ -591,8 +598,10 @@ impl Meta {
         let fv: Vec<u32> = fvars.iter().map(|&x| self.fvar_id(x)).collect();
         let has_ctx_locals = fv.iter().any(|&x| self.ctx_contains(decl_lctx, x));
         let v = self.instantiate_mvars(v);
-        let mut cache = FxHashMap::default();
-        match self.ca_check(m, decl_lctx, &fv, has_ctx_locals, v, &mut cache) {
+        let mut cache = self.take_map();
+        let r = self.ca_check(m, decl_lctx, &fv, has_ctx_locals, v, &mut cache);
+        self.give_map(cache);
+        match r {
             Ok(v) => {
                 if self.type_occurs(m, v) {
                     return Ok(None);
@@ -609,8 +618,10 @@ impl Meta {
             return false;
         }
         let e = self.instantiate_mvars(e);
-        let mut seen = rustc_hash::FxHashSet::default();
-        self.occurs_go(m, e, &mut seen)
+        let mut seen = self.take_set();
+        let r = self.occurs_go(m, e, &mut seen);
+        self.give_set(seen);
+        r
     }
     fn occurs_go(&mut self, m: u32, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> bool {
         if !self.st.has_mvar(e) || !seen.insert(e) {

@@ -202,6 +202,7 @@ pub fn load(env_dir: &str, meta: &str) -> meta::Meta {
     m.data_names = data_names;
     let keys = std::mem::take(&mut m.info.inst_keys);
     m.build_instance_index(&keys);
+    m.prepare_instance_indexes();
     m.st.lv.checkpoint();
     m.st.ex.set_checkpoint();
     m
