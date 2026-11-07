@@ -508,8 +508,10 @@ def proof_irrelevant (_W : World)
 def is_prop_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    PropContract W names (Proof.Core.is_prop_type fs)
-def is_prop_type_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def is_prop_type_closure_call_once (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  PropContract W names (fun self v =>
+    Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolError.call_once fs v self)
 def is_prop_type_closure_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ∀ self p a out,
@@ -922,7 +924,9 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.is_prop_type.admissible (PropContract W names)
       (by unfold PropContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolError.call_once.admissible
+      (fun f => PropContract W names (fun self v => f v self))
+      (by unfold PropContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once.admissible
       (fun f => ∀ self p a out, f p (self, a) = ok out →

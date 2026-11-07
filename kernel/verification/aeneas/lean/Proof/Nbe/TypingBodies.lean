@@ -447,4 +447,82 @@ theorem checked_type_closure_closure_2_call_once_body (W : World)
       exact ⟨u, hlu, fun Δ'' hc ho hps hscope =>
         ⟨B, hi3 Δ'' hc ho hps hscope, T, ht3 Δ'' hc ho hps hscope, hs3 Δ'' hc ho hps hscope⟩⟩
 
+/-- The proposition-test closure derives either verdict for every accepted
+type shape, including equality and inequality with the zero universe. -/
+theorem is_prop_type_closure_call_once_body (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
+    (ih : CoreSpec W names fs) (heq : LevelEqZeroBT W names) (hunder : UnderPropBT W names fs) :
+    Contract.is_prop_type_closure_call_once W names (Proof.Core.body fs) := by
+  intro self p out h G Δ P hinv hp hb hu
+  dsimp only [Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolError.call_once,
+    Proof.Core.body] at h
+  obtain ⟨view0, hview0, h⟩ := bind_eq_ok h
+  obtain ⟨slot, hslot, h⟩ := bind_eq_ok h
+  have hp0 := hp
+  cases hp with
+  | neutral hv hh hsp =>
+    obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+    have he := Result.ok_injective (hview0.symm.trans hv1)
+    subst view0
+    have he := Result.ok_injective (hslot.symm.trans hv2)
+    subst slot
+    obtain ⟨⟨r1, en1⟩, ht, h⟩ := bind_eq_ok h
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.value_type self p _ ht G Δ _ hinv hp0 hb hu
+    cases r1 with
+    | Err e =>
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
+    | Ok t =>
+      obtain ⟨T, hT, hscT, huT, hatT⟩ := hq1 t rfl
+      have hut : G1.UsableVal Δ1 t := huT _ (LocalOrigin.allows_frameBT hu hf1)
+      obtain ⟨⟨r2, en2⟩, hs, h⟩ := bind_eq_ok h
+      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
+        ih.sort_level en1 t _ hs G1 Δ1 T hi1 hT (hscT _ (hf1.depth ▸ hb)) hut
+      cases r2 with
+      | Err e =>
+        cases Result.ok_injective h
+        exact ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun _ h => by cases h⟩
+      | Ok l =>
+        obtain ⟨u, hlu, hatSort⟩ := hq2 l rfl
+        obtain ⟨⟨answer, en3⟩, heqCall, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        obtain ⟨hi3, hs3, heqVerdict⟩ := heq en2 l answer en3 G2 Δ2 u heqCall hi2 hlu
+        refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi3, (hs1.trans hs2).trans hs3, fun b he => ?_⟩
+        cases he
+        have ht2 := (hatT.grow hg2.locals).frameBT hf2
+        have hs2 := hatSort.restrict huT
+        intro Δ'' hc ho hps hscope
+        cases answer with
+        | true =>
+          exact .propYes .whnfRefl (ht2 Δ'' hc ho hps hscope)
+            (hs2 Δ'' hc ho hps hscope) (heqVerdict.mp rfl)
+        | false =>
+          exact .propNo .whnfRefl (ht2 Δ'' hc ho hps hscope)
+            (hs2 Δ'' hc ho hps hscope) (by intro hz; cases heqVerdict.mpr hz)
+  | pi hv henv | lamType hv hd henv =>
+    obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+    have he := Result.ok_injective (hview0.symm.trans hv1)
+    subst view0
+    have he := Result.ok_injective (hslot.symm.trans hv2)
+    subst slot
+    exact propBinder_specBT ih hunder (by unfold propBinderBT; convert h using 1) hinv hp0 hb hu trivial
+  | sort hv hl =>
+    obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+    have he := Result.ok_injective (hview0.symm.trans hv1)
+    subst view0
+    have he := Result.ok_injective (hslot.symm.trans hv2)
+    subst slot
+    cases Result.ok_injective h
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
+      fun _ he => by cases he; exact fun _ _ _ _ _ => .propSort .whnfRefl⟩
+  | lam hv | nat hv | str hv | unused hv =>
+    obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+    have he := Result.ok_injective (hview0.symm.trans hv1)
+    subst view0
+    have he := Result.ok_injective (hslot.symm.trans hv2)
+    subst slot
+    obtain ⟨e, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+
 end Kernel.Proof.Nbe

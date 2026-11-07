@@ -225,4 +225,51 @@ theorem inferLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs) (check :
     exact ⟨u, hlu, fun Δ'' hc ho hps hscope =>
       ⟨T, ht2 Δ'' hc ho hps hscope, hu2 Δ'' hc ho hps hscope⟩⟩
 
+/-- The common binder branch of the proposition-test closure. -/
+noncomputable def propBinderBT (fs : Proof.Core.Functions) (self : nbe.Engine) (p : nbe.V) :
+    Result (core.result.Result Bool error_ast.Error × nbe.Engine) := do
+  let (r, en) ← Proof.Core.lam_domain fs self p
+  match r with
+  | .Ok d =>
+    nbe.Engine.under
+      { call_once := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once fs }
+      en d p
+  | .Err e => ok (.Err e, en)
+
+/-- A binder is a proposition exactly when the tested fresh body is. -/
+theorem propBinder_specBT {W names fs} (ih : CoreSpec W names fs)
+    (hunder : UnderPropBT W names fs) {self p out G Δ P}
+    (h : propBinderBT fs self p = ok out) (hinv : Inv W G Δ names self)
+    (hp : ReadsVal (Rd.ofEngine names self) p P) (hb : P.Below Δ.depth)
+    (hu : G.UsableVal Δ p) (hpi : IsPi P) :
+    EnginePost W names G Δ self out (fun Δ' G' _ b =>
+      AtOrigin G' (G.handles.val p) Δ' fun Δ'' => Derives W Δ'' (.isProp P b)) := by
+  unfold propBinderBT at h
+  obtain ⟨⟨r, en⟩, hd, h⟩ := bind_eq_ok h
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.lam_domain self p _ hd G Δ P hinv hp hb hu
+  cases r with
+  | Err e =>
+    cases Result.ok_injective h
+    exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
+  | Ok d =>
+    obtain ⟨D, hD, hscD, huD, hatD⟩ := hq1 d rfl
+    have hup1 : G1.UsableVal Δ1 p := by
+      unfold Ghost.UsableVal
+      rw [hg1.valBT hp]
+      exact LocalOrigin.allows_frameBT hu hf1
+    have hud1 : G1.UsableVal Δ1 d := huD _ (LocalOrigin.allows_frameBT hu hf1)
+    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
+      hunder ih.is_prop_type_closure_closure_call_once en d p out h G1 Δ1 D P hi1
+        hD (hp.mono hs1) (hscD _ (hf1.depth ▸ hb)) (hf1.depth ▸ hb) hud1 hup1
+    refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun b he => ?_⟩
+    have ho : (G1.pairOrigin p d).Refines (G.handles.val p) := by
+      unfold Ghost.pairOrigin
+      rw [hg1.valBT hp]
+      exact LocalOrigin.Refines.join (LocalOrigin.Refines.refl _) huD
+    have hbody := (hq2 b he).restrict ho
+    have hdom := (hatD.grow hg2.locals).frameBT hf2
+    intro Δ'' hc ho hps hscope
+    obtain ⟨k, B, hpk, hdk, hi, hprop⟩ := hbody Δ'' hc ho hps hscope
+    exact .propPi .whnfRefl hpi (hdom Δ'' hc ho hps hscope) hpk hdk hi hprop
+
 end Kernel.Proof.Nbe

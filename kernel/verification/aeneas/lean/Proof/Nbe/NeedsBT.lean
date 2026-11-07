@@ -218,4 +218,29 @@ def UnderTypeLevelBT (W : World) (names : verified_arena.Arena env.NameKey)
           ∃ k B, P.Fresh k ∧ D.Fresh k ∧ InstD W Δ'' P (.rigidVar k D) B ∧
             Derives W Δ'' (.level B u))
 
+/-- Equality with the canonical zero level certifies both verdicts and
+preserves the evaluator invariant, including the equality cache. -/
+def LevelEqZeroBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self l answer en G Δ u, nbe.Engine.level_eq self l 0#u32 = ok (answer, en) →
+    Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
+    Inv W G Δ names en ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+    (answer = true ↔ u = Lvl.zero)
+
+/-- Binder entry for the proposition closure supplies a fresh rigid argument
+and restores the caller's depth while retaining the body proposition test. -/
+def UnderPropBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.is_prop_type_closure_closure_call_once W names fs →
+  ∀ self dom p out,
+    nbe.Engine.under
+      { call_once := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once fs }
+      self dom p = ok out →
+    ∀ G Δ D P, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
+      ReadsVal (Rd.ofEngine names self) p P → D.Below Δ.depth → P.Below Δ.depth →
+      G.UsableVal Δ dom → G.UsableVal Δ p →
+      EnginePost W names G Δ self out (fun Δ' G' _ b =>
+        AtOrigin G' (G.pairOrigin p dom) Δ' fun Δ'' =>
+          ∃ k B, P.Fresh k ∧ D.Fresh k ∧ InstD W Δ'' P (.rigidVar k D) B ∧
+            Derives W Δ'' (.isProp B b))
+
 end Kernel.Proof.Nbe
