@@ -1,4 +1,5 @@
 import Proof.Reader.Initialization
+import Proof.Terms.CopyOnWrite
 import Proof.Levels.Substitution
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
@@ -145,11 +146,16 @@ theorem environment_new_names_coherent {e : env.Environment}
   obtain ⟨names, hn, h⟩ := bind_eq_ok h
   obtain ⟨keys, hk, h⟩ := bind_eq_ok h
   obtain ⟨⟨_, intern⟩, hinter, h⟩ := bind_eq_ok h
+  obtain ⟨⟨borrowed, back⟩, hc, h⟩ := bind_eq_ok h
+  obtain ⟨contents, commit⟩ := Terms.copy_on_write_map (by intro k; rfl) (by intro v; rfl) hc
   obtain ⟨⟨_, display⟩, hmap, h⟩ := bind_eq_ok h
+  simp only [commit] at h
   cases Result.ok_injective h
   have hki := map_insert_contents name_key_eq_spec hinter
   have hdi := map_insert_contents display_eq_spec hmap
+  rw [contents] at hdi
   unfold env.Environment.Insts.CoreDefaultDefault.default at hi
+  simp only [alloc.sync.Arc.default] at hi
   obtain ⟨decls, _, hi⟩ := bind_eq_ok hi
   obtain ⟨oldNames, ho, hi⟩ := bind_eq_ok hi
   obtain ⟨oldMap, hm, hi⟩ := bind_eq_ok hi

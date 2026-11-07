@@ -449,6 +449,10 @@ noncomputable def alloc.sync.Arc.get_mut
   alloc.sync.Arc T → Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
   fun value => ok (Kernel.Model.arcGetMut A value).val
 
+/-- Testing an optional mutable borrow observes only whether it is absent. -/
+def core.option.Option.is_none0Mut1T0 {T : Type} (value : Option T) : Bool :=
+  value.isNone
+
 /-- [alloc::vec::{alloc::vec::Vec<T>}::capacity]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1444:4-1444:41
     Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::capacity]
