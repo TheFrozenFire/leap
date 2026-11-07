@@ -1,4 +1,4 @@
-import Proof.Nbe.TypingSupportBT
+import Proof.Nbe.TypingCacheBT
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -524,5 +524,68 @@ theorem is_prop_type_closure_call_once_body (W : World)
     obtain ⟨e, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+
+/-- The proposition-test wrapper replays justified cache hits and records
+fresh verdicts with evidence at the queried value's origin. -/
+theorem is_prop_type_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.is_prop_type W names (Proof.Core.body fs) := by
+  intro self v out h G Δ a hinv ha hb hu
+  dsimp only [Proof.Core.is_prop_type, Proof.Core.body] at h
+  obtain ⟨⟨r, en1⟩, hw, h⟩ := bind_eq_ok h
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.whnf self v _ hw G Δ a hinv ha hb hu
+  cases r with
+  | Err e =>
+    cases Result.ok_injective h
+    exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
+  | Ok p =>
+    obtain ⟨P, hp, hscP, huP, hatw⟩ := hq1 p rfl
+    have hbp : P.Below Δ1.depth := hscP _ (hf1.depth ▸ hb)
+    have hup : G1.UsableVal Δ1 p := huP _ (LocalOrigin.allows_frameBT hu hf1)
+    have finish :
+        EnginePost W names G1 Δ1 en1 out (fun Δ' G' _ b =>
+          AtOrigin G' (G1.handles.val p) Δ' fun Δ'' => Derives W Δ'' (.isProp P b)) →
+        EnginePost W names G Δ self out (fun Δ' G' _ b =>
+          AtOrigin G' (G.handles.val v) Δ' fun Δ'' => Derives W Δ'' (.isProp a b)) := by
+      rintro ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩
+      refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun b he => ?_⟩
+      have hw2 := (hatw.grow hg2.locals).frameBT hf2
+      have hp2 := (hq2 b he).restrict huP
+      exact fun Δ'' hc ho hps hscope =>
+        (hw2 Δ'' hc ho hps hscope).prop_whnfBT (hp2 Δ'' hc ho hps hscope)
+    apply finish
+    obtain ⟨found, hget, h⟩ := bind_eq_ok h
+    have hlookup := get_valueBT hget
+    cases found with
+    | some b =>
+      cases Result.ok_injective h
+      obtain ⟨P', hp', hev⟩ := hi1.cache.props p b hlookup
+      have he := Reads.functional hp hp'
+      subst P'
+      exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi1, StoreExtends.refl _,
+        fun _ he => by cases he; exact fun Δ'' hc ho _ _ => hev Δ'' hc ho⟩
+    | none =>
+      obtain ⟨⟨r2, en2⟩, hguard, h⟩ := bind_eq_ok h
+      have hpost : EnginePost W names G1 Δ1 en1 (r2, en2) (fun Δ' G' _ b =>
+          AtOrigin G' (G1.handles.val p) Δ' fun Δ'' => Derives W Δ'' (.isProp P b)) := by
+        apply guarded_postBT hi1 hguard
+        intro depth out hc
+        exact ih.is_prop_type_closure_call_once _ p out hc G1 Δ1 P (hi1.setDepthBT depth) hp hbp hup
+      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hpost
+      cases r2 with
+      | Err e =>
+        cases Result.ok_injective h
+        exact ⟨G2, Δ2, hg2, hf2, hi2, hs2, fun _ h => by cases h⟩
+      | Ok b =>
+        have hprop := hq2 b rfl
+        obtain ⟨⟨old, props⟩, hins, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        have hp2 := hp.mono hs2
+        have hev : Evidence W G2.locals (G2.handles.val p) (.isProp P b) := by
+          rw [hg2.valBT hp]
+          exact hprop.evidence trivial
+        have hi3 := hi2.insertPropBT hp2 hev hins
+        exact ⟨G2, Δ2, hg2, hf2, hi3, hs2.trans (props_store_extendsBT _ props),
+          fun _ he => by cases he; exact hprop⟩
 
 end Kernel.Proof.Nbe
