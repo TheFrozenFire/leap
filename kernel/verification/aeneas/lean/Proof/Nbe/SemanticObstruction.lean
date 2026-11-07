@@ -1,5 +1,6 @@
 import Proof.Nbe.SemanticSpec
 import Proof.Nbe.SemanticStorage
+import Proof.Nbe.SemanticAgree
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -385,6 +386,53 @@ theorem beta_off_domain :
       ¬ (univ 0 : V) ∈ˢ unitSet ∧ app (pt : V) (univ 0) ≠ univ 0 :=
   ⟨.beta (.bound node4 rfl), lam_denotes, prop_denotes,
    fun h => univ0_ne_pt (mem_unitSet_iff.mp h), by rw [app_pt]; exact univ0_ne_pt.symm⟩
+
+/-! ### Evaluation does not keep every captured leaf satisfied -/
+
+/-- `λ h : t, h` mentions no captured cell. -/
+theorem lam_mentions_none (i : Nat) : ¬ Mentions world 5#u32 i := by
+  intro h
+  cases h with
+  | lamD hn hd => rw [node5] at hn; cases hn; cases hd <;> simp_all [world, nodes]
+  | lamB hn hb =>
+    rw [node5] at hn; cases hn
+    generalize hj : i + 1 = j at hb
+    cases hb with
+    | bound hn' => rw [node4] at hn'; cases hn'; simp at hj
+    | _ => simp_all [world, nodes]
+  | _ => simp_all [world, nodes]
+
+/-- A captured variable of type `Prop` whose value is not a proposition. -/
+def junk : CEnv := σ0.push (.rigidVar 0 (.sort Lvl.zero))
+
+noncomputable def junkVal : Valuation V := { val with rigid := fun _ _ => univ 0 }
+
+theorem junk_frameSat : FrameSat world (reading (V := V)) frame junkVal := by
+  intro i l hl
+  obtain ⟨hb, hm, hv⟩ := frameSat (V := V) i l hl
+  refine ⟨hb, fun T hT => hm T ?_, hv⟩
+  exact hT.agree (fun i l hl => (frameSat (V := V) i l hl).1) (val (V := V)).rigid
+    fun _ _ ho => absurd ho (Occ.not_below_zero hb)
+
+/-- **Evaluation keeps no unmentioned captured leaf satisfied.** In a satisfied
+frame, under an environment without cells, `λ h : t, h` evaluates to a closure
+that captures, in a cell its terms do not mention, a variable of type `Prop`
+whose value is not a proposition. -/
+theorem eval_unmentioned_leaf :
+    FrameSat world (reading (V := V)) frame junkVal ∧
+      EvalD world frame σ0 5#u32 (.lam 2#u32 junk 4#u32) ∧
+      ¬ LeafSat world (reading (V := V)) frame junkVal (.lam 2#u32 junk 4#u32) := by
+  refine ⟨junk_frameSat, .lam node5 ⟨rfl, fun i hi => absurd hi (lam_mentions_none i)⟩, fun h => ?_⟩
+  have hs := h (.rigid 0 (.sort Lvl.zero)) (.lam (.cell (i := 0) rfl .head))
+  have hm := hs (.atom (univ 0)) .rSort
+  have hn := univ_not_mem_univZero (V := V) 0
+  rw [← univ_zero] at hn
+  exact hn hm
+
+theorem not_leafSatPreserved : ¬ LeafSatPreserved world (reading (V := V)) := by
+  intro h
+  obtain ⟨hFS, hev, hng⟩ := eval_unmentioned_leaf (V := V)
+  exact hng ((h frame junkVal σ0 hFS fun _ _ hc => by simp [σ0, CEnv.cell, CEnv.cells] at hc).1 _ _ hev)
 
 end EvalObstruction
 
