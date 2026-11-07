@@ -111,4 +111,30 @@ theorem checker_bind_loop1_telescope_spec {environment locals context lambda ite
   refine ⟨invariant, growth, ?_⟩
   cases lambda <;> exact read
 
+/-- The checker uses the general capture-avoiding closure when the selected local handles are not consecutive. -/
+theorem checker_bind_nonconsecutive_spec {before after vars handle out lambda locals expr binders}
+    (hi : Levels.NamesInjective before.en.env.name_keys)
+    (hw : Terms.StoreInvariant before.en.t before.en.env locals)
+    (hr : ExprReads before.en.t before.en.env locals handle expr)
+    (hb : List.Forall₂ (BinderReading before.en.t before.en.env locals before.en.locals) vars.val binders)
+    (nonconsecutive : check.Checker.consecutive before vars = ok false)
+    (h : check.Checker.bind before vars handle lambda = ok (out, after)) :
+    after = {en := {before.en with t := after.en.t}} ∧
+    Terms.StoreInvariant after.en.t before.en.env locals ∧
+    ReadingExtends before.en.t after.en.t before.en.env before.en.env ∧
+    ExprReads after.en.t before.en.env locals out
+      (if lambda then bindLambda binders expr else bindPi binders expr) := by
+  unfold check.Checker.bind at h
+  obtain ⟨first, _, h⟩ := bind_eq_ok h
+  obtain ⟨last, _, h⟩ := bind_eq_ok h
+  cases first <;> cases last <;>
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+  all_goals try (rw [nonconsecutive] at h; simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at h)
+  all_goals
+    simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.rev.trait_default,
+      core.iter.traits.iterator.Iterator.rev.default, bind_ok] at h
+    obtain ⟨⟨terms, closed⟩, hc, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨rfl, checker_bind_loop1_telescope_spec hi hw hr (by simpa using hb) hc⟩
+
 end Kernel.Proof.Inductive
