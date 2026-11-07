@@ -437,4 +437,311 @@ theorem simObj_record {α : Type} [Record α] (keys : List JSString) {exprs : Li
   rw [h6, hfa, hzip1, h2.intrinsics]
   simp
 
+/-! ## Declarations and returns of objects -/
+
+section stmts
+
+variable {ρ : Type} [Ret ρ]
+
+theorem SVal.ok_of_obj {v : SVal} (h : v.isObj = true) : v.Ok := by
+  cases v <;> simp_all [SVal.isObj, SVal.Ok]
+
+/-- The locations `L` with `x` at `l`. -/
+def updL [DecidableEq ν] (L : ν → Loc) (x : ν) (l : Loc) : ν → Loc := fun y => if y = x then l else L y
+
+/-- `let x = e;` or `const x = e;` for an object variable of the innermost scope. -/
+theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (hk : kind ≠ .var) {sc : Scope ν}
+    {sl : Slot ν} (hsl : sl ∈ sc) (hun : sl.init = false) {e : Expr} {f : σ → Option α} {weak : Bool}
+    (he : SimObj Δ (sc :: scs) e f weak) (hweak : weak = true → sl.var ∉ Δ.writable)
+    (hpin : sl.var ∉ Δ.pins.map Prod.fst)
+    (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Shape.toS a)
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c) (A : List (Scope ν) → Prop) :
+    Sim (ρ := ρ) Δ (sc :: scs) (.decl kind [(.ident (VarNames.name sl.var), some e)])
+      (SM.step fun s => (f s).map (upd s)) (sc.initSlot sl.var :: scs) A := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  simp only [Option.map_eq_some_iff] at hs'
+  obtain ⟨a, ha, rfl⟩ := hs'
+  have hm : (SM.step (ρ := ρ) fun s => (f s).map (upd s)) s = .ok () (upd s a) := by simp [SM.step, ha]
+  rw [hm]
+  refine evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk ?_))
+  refine Total.mono (evalNamed_expr hf hc (he L E es s st a hr ha)) (fun v st1 ⟨hw1, hx1, l, hv, hd, hfrom⟩ => ?_)
+    (fun _ _ h => h)
+  subst hv
+  have hr1 := hr.extend hw1 hx1
+  have hobj' : (Vars.val (upd s a) sl.var).isObj = true := by rw [hval]; exact Shape.obj a
+  have hL' : ∀ y, y ≠ sl.var → updL L sl.var l y = L y := fun y hy => by simp [updL, hy]
+  have hLx : updL L sl.var l sl.var = l := by simp [updL]
+  have hst : Δ.s₀.objs.size ≤ st.objs.size := hr.keeps.objs_size
+  have hprem : (Vars.val (upd s a) sl.var).isObj = true →
+      (Vars.val (upd s a) sl.var).Holds st1 (updL L sl.var l sl.var) ∧
+        Δ.realm.objs.size ≤ updL L sl.var l sl.var ∧
+        (sl.var ∈ Δ.writable → Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
+          updL L sl.var l sl.var ∈ Δ.owned) ∧
+        (Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
+          updL L sl.var l sl.var ∈ Δ.pins.map Prod.snd) ∧
+        (∀ y, Live (sc :: scs) y → (Vars.val s y).isObj = true → (sl.var ∈ Δ.writable ∨ y ∈ Δ.writable) →
+          L y ≠ updL L sl.var l sl.var) ∧
+        (∀ p ∈ Δ.temps, updL L sl.var l sl.var ≠ p.1) := by
+    intro _
+    rw [hLx, hval]
+    rcases hfrom with hfr | ⟨hw, z, hz, hoz, hzw, rfl⟩
+    · refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), .inl (by omega), ?_, ?_⟩
+      · intro y hy hoy _ e
+        exact absurd e (Nat.ne_of_lt (Nat.lt_of_lt_of_le ((hr.objs y hy hoy).1.lt hoy) hfr))
+      · intro p hp e
+        exact absurd e.symm (Nat.ne_of_lt (Nat.lt_of_lt_of_le (lt_of_obj? (hr.temps p hp).1) hfr))
+    · obtain ⟨-, hrl, -, horig⟩ := hr1.objs z hz hoz
+      refine ⟨hd, hrl, fun hx => absurd hx (hweak hw), horig, ?_, fun p hp => (hr1.temps p hp).2.2 z hz hoz⟩
+      intro y hy hoy hwy
+      rcases hwy with hwx | hwy
+      · exact absurd hwx (hweak hw)
+      · exact hr1.distinct y z hy hz hoy hoz (fun e => hzw (e ▸ hwy)) (.inl hwy)
+  obtain ⟨r, hrE, hlk, hr'⟩ := hr1.declareAt (L' := updL L sl.var l) hsl hun (hother s a) hL'
+    (by rw [hLx, SVal.enc_obj hobj']; exact hd.lt (Shape.obj a))
+    (SVal.ok_of_obj hobj') hprem (.inl hpin)
+  rw [SVal.enc_obj hobj', hLx] at hr'
+  exact bindPattern_ident hrE hlk (evalDecls_nil ⟨_, hr'⟩)
+
+/-- `return e` with `e` an object-valued expression. -/
+theorem sim_returnObj {α : Type} [Shape α] {e : Expr} {f : σ → Option α} {weak : Bool}
+    (he : SimObj Δ scs e f weak) :
+    Sim Δ scs (.return (some e)) (SM.ret (ρ := α) f) scs (· = scs) := by
+  intro E es s st ⟨L, hr⟩ hns
+  simp only [SM.ret] at hns ⊢
+  cases hf : f s with
+  | none => simp [hf] at hns
+  | some a =>
+    simp only
+    refine evalStmt_labeled (evalLabeled_return (Total.mono (he L E es s st a hr hf)
+      (fun v st' ⟨hw, hx, l, hv, hd, hfrom⟩ => ⟨L, scs, rfl, hr.extend hw hx, l, hv, hd, ?_⟩) (fun _ _ h => h)))
+    rcases hfrom with hfr | ⟨-, z, hz, hoz, -, rfl⟩
+    · exact .inl (Nat.le_trans hr.keeps.objs_size hfr)
+    · exact (hr.objs z hz hoz).2.2.2
+
+end stmts
+
+/-! ## Writes -/
+
+section writes
+
+variable {ρ : Type}
+
+/-- `a.push(v)` inside the array capacity. -/
+@[inline] def pushA {α : Type} (a : Array α) (v : α) : Option (Array α) :=
+  if a.size < 2^32 - 1 then some (a.push v) else none
+
+/-- `x.push(e)` for an array variable `x` the body writes, with `e` without effects. -/
+theorem eff_push {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (hwr : sl.var ∈ Δ.writable)
+    (get : σ → Array α) (hget : ∀ s, Vars.val s sl.var = .arr ((get s).toList.map Enc.enc))
+    {e : Expr} {fe : σ → Option α} (he : SimPure Δ scs e fe) (hpe : pureSyntax e = true)
+    (set : σ → Array α → σ) (hval : ∀ s a, Vars.val (set s a) sl.var = .arr (a.toList.map Enc.enc))
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y) :
+    SimEff (ρ := ρ) Δ scs (.call (.member (.ident (VarNames.name sl.var)) "push") [.expr e])
+      (SM.step fun s => (fe s).bind fun v => (pushA (get s) v).map (set s)) := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hs'
+  obtain ⟨v, hv, a', ha', rfl⟩ := hs'
+  unfold pushA at ha'
+  split at ha' <;> cases ha'
+  rename_i hsize
+  obtain ⟨ev, -⟩ := he L E es s st v hr hv
+  have hl := hr.read_obj hsl hinit (hget s) rfl
+  have hd : DenseArray st (L sl.var) ((get s).toList.map Enc.enc) := hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
+  have hr' := hr.writeArr ⟨sl, hsl, rfl, hinit⟩ hwr (hget s)
+    (vs' := ((get s).push v).toList.map Enc.enc) (by simp; omega)
+    (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x st)
+    (hval s _) (hother s _)
+  refine evalExpr_call_push hr.world (by simpa [evalPure] using hl) hd
+    (by rw [evalPure_eq_evalP e hpe]; exact ev) (by simpa using hsize) ⟨set s ((get s).push v), ?_, L, ?_⟩
+  · simp [SM.step, hv, pushA, hsize]
+  · simpa [RepL.arrayWrite] using hr'
+
+/-- `x.k = e` for a record variable `x` the body writes, with `e` without effects, in a function
+without arrays of records. -/
+theorem eff_field {α β : Type} [Record α] [Enc β] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (hwr : sl.var ∈ Δ.writable)
+    (get : σ → α) (hget : ∀ s, Vars.val s sl.var = .record (Record.fields (get s)))
+    (key : String) {e : Expr} {fe : σ → Option β} (he : SimPure Δ scs e fe) (hpe : pureSyntax e = true)
+    (hprim : ∀ (b : β) l, Enc.enc b ≠ Value.object l)
+    (setF : α → β → α)
+    (hlook : ∀ r : α, ∃ old, (Record.fields r).lookup (.string (ofString key)) = some (.data old))
+    (hrep : ∀ (r : α) (b : β), replaceData (Record.fields r) (.string (ofString key)) (Enc.enc b) = Record.fields (setF r b))
+    (set : σ → α → σ) (hval : ∀ s a, Vars.val (set s a) sl.var = .record (Record.fields a))
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y)
+    (hnorecs : ∀ (s : σ) y rs, Vars.val s y ≠ .records rs) :
+    SimEff (ρ := ρ) Δ scs (.assign none (.member (.ident (VarNames.name sl.var)) key) e)
+      (SM.step fun s => (fe s).map fun b => set s (setF (get s) b)) := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  simp only [Option.map_eq_some_iff] at hs'
+  obtain ⟨b, hb, rfl⟩ := hs'
+  obtain ⟨ev, -⟩ := he L E es s st b hr hb
+  have hl := hr.read_obj hsl hinit (hget s) rfl
+  have hd : st.obj? (L sl.var) = some (recordObject st.intrinsics.objectPrototype (Record.fields (get s))) :=
+    hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
+  obtain ⟨old, hold⟩ := hlook (get s)
+  have hwf : ObjWF st (L sl.var) (recordObject st.intrinsics.objectPrototype (Record.fields (setF (get s) b))) := by
+    refine ObjWF.recordObject ((hr.world.cells.objs _ _ hd).proto _ rfl) ?_
+    intro kp hkp
+    rw [← hrep] at hkp
+    simp only [replaceData, List.mem_map] at hkp
+    obtain ⟨⟨k', p'⟩, hm, rfl⟩ := hkp
+    split
+    · cases h : (Enc.enc b : Value) with
+      | object m => exact absurd h (hprim b m)
+      | _ => simp [Property.Valid, h, Value.Valid]
+    · exact (hr.world.cells.objs _ _ hd).props _ hm
+  have hr' := hr.writeObj ⟨sl, hsl, rfl, hinit⟩ hwr (by rw [hget]; rfl) hwf (s' := set s (setF (get s) b))
+    (by rw [hval]; rfl) (by rw [hval]; simp [SVal.Holds, lt_of_obj? hd]) (by rw [hval]; trivial) (hother s _)
+    (fun y _ rs hrs => absurd hrs (hnorecs s y rs))
+  refine evalExpr_assign_record (encode := Record.fields) (x := get s) (y := setF (get s) b)
+    (by simpa [evalPure] using hl) (by rw [evalPure_eq_evalP e hpe]; exact ev) hd hold (hrep _ _) ⟨_, ?_, L, hr'⟩
+  simp [SM.step, hb]
+
+end writes
+
+/-! ## Reads of records -/
+
+section reads
+
+/-- `x.k` of a record variable. -/
+theorem pure_field {α β : Type} [Record α] [Enc β] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (get : σ → α) (hget : ∀ s, Vars.val s sl.var = .record (Record.fields (get s)))
+    (key : String) (g : α → β)
+    (hg : ∀ r, (Record.fields r).lookup (.string (ofString key)) = some (.data (Enc.enc (g r))))
+    (hok : ∀ r, Enc.ok (g r)) :
+    SimPure Δ scs (.member (.ident (VarNames.name sl.var)) key) (fun s => some (g (get s))) := by
+  intro L E es s st c hr hc
+  cases hc
+  have hl := hr.read_obj hsl hinit (hget s) rfl
+  have hd : st.obj? (L sl.var) = some (recordObject st.intrinsics.objectPrototype (Record.fields (get s))) :=
+    hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
+  refine ⟨?_, hok _⟩
+  simp only [evalP, hl, Option.bind_some]
+  exact RecordValues.getMemberP (encode := Record.fields) hd (hg _)
+
+/-- `a[k].f` of an array of records. -/
+theorem pure_elemField {α β : Type} [Record α] [Enc β] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (get : σ → Array α) (hget : ∀ s, Vars.val s sl.var = .records ((get s).toList.map Record.fields))
+    {ke : Expr} {fk : σ → Option Int} (hk : SimPure Δ scs ke fk)
+    (key : String) (g : α → β)
+    (hg : ∀ r, (Record.fields r).lookup (.string (ofString key)) = some (.data (Enc.enc (g r))))
+    (hok : ∀ r, Enc.ok (g r)) :
+    SimPure Δ scs (.member (.index (.ident (VarNames.name sl.var)) ke) key)
+      (fun s => (fk s).bind fun k => (idx (get s) k).map g) := by
+  intro L E es s st c hr hc
+  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hc
+  obtain ⟨k, hkv, r, hr', rfl⟩ := hc
+  obtain ⟨ek, -⟩ := hk L E es s st k hr hkv
+  simp only [idx] at hr'
+  split at hr' <;> cases hr'
+  rename_i hb
+  refine ⟨?_, hok _⟩
+  have hl := hr.read_obj hsl hinit (hget s) rfl
+  obtain ⟨refs, hdr, hn, hf⟩ : (SVal.records ((get s).toList.map Record.fields)).Holds st (L sl.var) :=
+    hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
+  have hsize := hdr.length_le hr.world
+  simp only [List.length_map] at hsize hn
+  have hkn : k.toNat < refs.length := by rw [hn]; simpa using hb.2
+  have hkey : Number.ofInt k = Number.ofNat k.toNat := by rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hb.1]
+  have hmem : (refs[k.toNat], Record.fields (get s)[k.toNat]) ∈ refs.zip ((get s).toList.map Record.fields) := by
+    rw [List.mem_iff_getElem]
+    refine ⟨k.toNat, by simp [hn]; omega, ?_⟩
+    simp
+  have hobj := hf _ hmem
+  have hi := hdr.getMemberP_index (by simpa using hsize) (i := k.toNat) (by simpa using hkn)
+  simp only [List.getElem_map] at hi
+  simp only [evalP, hl, Option.bind_some, ek, Enc.enc, hkey, hi]
+  exact RecordValues.getMemberP (encode := Record.fields) hobj (hg _)
+
+/-- `a.length` of an array of records. -/
+theorem pure_lengthRecords {α : Type} [Record α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (get : σ → Array α) (hget : ∀ s, Vars.val s sl.var = .records ((get s).toList.map Record.fields)) :
+    SimPure Δ scs (.member (.ident (VarNames.name sl.var)) "length") (fun s => some (len (get s))) := by
+  intro L E es s st c hr hc
+  cases hc
+  have hl := hr.read_obj hsl hinit (hget s) rfl
+  obtain ⟨refs, hdr, hn, -⟩ : (SVal.records ((get s).toList.map Record.fields)).Holds st (L sl.var) :=
+    hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
+  have hsize := hdr.length_le hr.world
+  simp only [List.length_map, Array.length_toList] at hsize hn
+  refine ⟨?_, by show ((get s).size : Int).natAbs ≤ 2^53; omega⟩
+  simp only [evalP, hl, Option.bind_some, hdr.getMemberP_length, Enc.enc, len, List.length_map, hn]
+  rfl
+
+end reads
+
+/-! ## Literals of records -/
+
+/-- Elements of an array literal that are record variables: the references to their records. -/
+def SimRefs {α : Type} [Record α] (Δ : Fn ν) (scs : List (Scope ν)) (elems : List ArrayElem)
+    (f : σ → Option (Array α)) : Prop :=
+  ∀ L E es s st a, RepL Δ L (E :: es) scs s st → f s = some a →
+    Total (evalElems · E elems) ⟨fun vals st' => st' = st ∧ ∃ refs : List Loc,
+      vals = refs.map (some ∘ .object) ∧ refs.length = a.size ∧
+      ∀ p ∈ refs.zip (a.toList.map Record.fields), st.obj? p.1 = some (recordObject st.intrinsics.objectPrototype p.2),
+      fun _ _ => False⟩ st
+
+theorem refs_nil {α : Type} [Record α] : SimRefs (α := α) Δ scs [] (fun (_ : σ) => some #[]) := by
+  intro L E es s st a hr ha
+  cases ha
+  exact evalElems_nil ⟨rfl, [], rfl, rfl, by simp⟩
+
+theorem refs_var {α : Type} [Record α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (get : σ → α) (hget : ∀ s, Vars.val s sl.var = .record (Record.fields (get s)))
+    {rest : List ArrayElem} {fr : σ → Option (Array α)} (hr : SimRefs Δ scs rest fr) :
+    SimRefs Δ scs (.expr (.ident (VarNames.name sl.var)) :: rest) (fun s => (fr s).map fun r => #[get s] ++ r) := by
+  intro L E es s st a hrep ha
+  simp only [Option.map_eq_some_iff] at ha
+  obtain ⟨r, hrr, rfl⟩ := ha
+  have hl := hrep.read_obj hsl hinit (hget s) rfl
+  have hd : st.obj? (L sl.var) = some (recordObject st.intrinsics.objectPrototype (Record.fields (get s))) :=
+    hrep.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
+  refine evalElems_expr (Total.of_converges (evalP_converges (.ident _) (v := .object (L sl.var))
+    (by simpa [evalP] using hl)) ?_)
+  refine Total.mono (hr L E es s st r hrep hrr) (fun vals st' ⟨he, refs, hv, hn, hf⟩ => ⟨he, L sl.var :: refs, ?_, ?_, ?_⟩)
+    (fun _ _ h => h)
+  · rw [hv]; rfl
+  · simp [hn, Nat.add_comm]
+  · intro p hp
+    have hl' : ((#[get s] ++ r).toList.map Record.fields) = Record.fields (get s) :: r.toList.map Record.fields := by
+      simp
+    rw [hl', List.zip_cons_cons, List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · exact hd
+    · exact hf p (by simpa using hp)
+
+/-- An array literal of record variables allocates an array of references to their records. -/
+theorem simObj_records {α : Type} [Record α] {elems : List ArrayElem} {f : σ → Option (Array α)}
+    (h : SimRefs Δ scs elems f) :
+    SimObj Δ scs (.array elems) (fun s => (f s).bind arrayOf) false := by
+  intro L E es s st a hr ha
+  obtain ⟨a', ha', hs⟩ := Option.bind_eq_some_iff.1 ha
+  unfold arrayOf at hs
+  split at hs <;> cases hs
+  rename_i hsize
+  refine evalExpr_array (Total.mono (h L E es s st a hr ha') (fun vals st1 ⟨he, refs, hv, hn, hf⟩ => ?_) (fun _ _ h => h))
+  subst st1 hv
+  refine ⟨by simp [hn]; exact hsize, ?_⟩
+  have hvals : refs.map (some ∘ Value.object) = (refs.map Value.object).map some := by simp
+  rw [hvals, literalArray_some]
+  have hwf : ObjWF { st with objs := st.objs.push (denseArray st.intrinsics.arrayPrototype (refs.map .object)) }
+      st.objs.size (denseArray st.intrinsics.arrayPrototype (refs.map .object)) :=
+    ObjWF.denseArray hr.world.arrayPrototype_lt (by simp [hn]; exact hsize) fun w hw => by
+      obtain ⟨r, hrm, rfl⟩ := List.mem_map.1 hw
+      obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 hrm
+      have := hf (refs[i], (a.toList.map Record.fields)[i]'(by simp; omega))
+        (List.mem_iff_getElem.2 ⟨i, by simp [hn]; omega, by simp⟩)
+      exact Nat.lt_of_lt_of_le (lt_of_obj? this) (by simp)
+  refine ⟨hr.world.pushObj hwf, Extends.pushObj _, st.objs.size, rfl, ⟨refs, ?_, by simp [hn], fun p hp => ?_⟩,
+    .inl (Nat.le_refl _)⟩
+  · simp [DenseArray, State.obj?]
+  · have := hf p hp
+    have hlt := lt_of_obj? this
+    simpa [State.obj?, Array.getElem?_push, Nat.ne_of_lt hlt] using this
+
 end JS.Shallow

@@ -851,8 +851,11 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
     (hvalid : ((Vars.val s' sl.var).enc (L' sl.var)).Valid st)
     (hok : (Vars.val s' sl.var).Ok)
     (hobj : (Vars.val s' sl.var).isObj = true →
-      (Vars.val s' sl.var).Holds st (L' sl.var) ∧ Δ.s₀.objs.size ≤ L' sl.var ∧
-        (∀ y, Live (sc :: scs) y → (Vars.val s y).isObj = true → L y ≠ L' sl.var) ∧
+      (Vars.val s' sl.var).Holds st (L' sl.var) ∧ Δ.realm.objs.size ≤ L' sl.var ∧
+        (sl.var ∈ Δ.writable → Δ.s₀.objs.size ≤ L' sl.var ∨ L' sl.var ∈ Δ.owned) ∧
+        (Δ.s₀.objs.size ≤ L' sl.var ∨ L' sl.var ∈ Δ.pins.map Prod.snd) ∧
+        (∀ y, Live (sc :: scs) y → (Vars.val s y).isObj = true → (sl.var ∈ Δ.writable ∨ y ∈ Δ.writable) →
+          L y ≠ L' sl.var) ∧
         (∀ p ∈ Δ.temps, L' sl.var ≠ p.1))
     (hpin : sl.var ∉ Δ.pins.map Prod.fst ∨ L' sl.var = L sl.var) :
     ∃ r, st.env? E = some r ∧ r.vars.lookup (VarNames.name sl.var) = some ⟨none, sl.mutable⟩ ∧
@@ -896,8 +899,8 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
   · intro y hy ho
     by_cases hye : y = sl.var
     · subst hye
-      obtain ⟨hd, hs₀, -, -⟩ := hobj ho
-      refine ⟨hd.of_objs rfl rfl, Nat.le_trans h.realm_s₀.objs_size hs₀, fun _ => .inl hs₀, .inl hs₀⟩
+      obtain ⟨hd, hrl, hwl, horig, -, -⟩ := hobj ho
+      exact ⟨hd.of_objs rfl rfl, hrl, hwl, horig⟩
     · obtain ⟨h1, h2, h3⟩ := hold y hy hye
       rw [h1] at ho ⊢; rw [h2]
       obtain ⟨hd, h4, h5, h6⟩ := h.objs y h3 ho
@@ -908,12 +911,12 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
       have hze : z ≠ sl.var := fun e => hne e.symm
       obtain ⟨h1, h2, h3⟩ := hold z hz hze
       rw [h1] at hoz; rw [h2]
-      exact fun _ e => (hobj hoy).2.2.1 z h3 hoz e.symm
+      exact fun hw e => (hobj hoy).2.2.2.2.1 z h3 hoz hw e.symm
     · by_cases hze : z = sl.var
       · subst hze
         obtain ⟨h1, h2, h3⟩ := hold y hy hye
         rw [h1] at hoy; rw [h2]
-        exact fun _ => (hobj hoz).2.2.1 y h3 hoy
+        exact fun hw => (hobj hoz).2.2.2.2.1 y h3 hoy hw.symm
       · obtain ⟨h1, h2, h3⟩ := hold y hy hye
         obtain ⟨h1', h2', h3'⟩ := hold z hz hze
         rw [h1] at hoy; rw [h1'] at hoz; rw [h2, h2']
@@ -928,7 +931,7 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
     obtain ⟨h1, h2, h3⟩ := h.temps p hp
     refine ⟨by simpa using h1, h2, fun y hy ho => ?_⟩
     by_cases hye : y = sl.var
-    · subst hye; exact (hobj ho).2.2.2 p hp
+    · subst hye; exact (hobj ho).2.2.2.2.2 p hp
     · obtain ⟨h4, h5, h6⟩ := hold y hy hye
       rw [h4] at ho; rw [h5]; exact h3 y h6 ho
 
