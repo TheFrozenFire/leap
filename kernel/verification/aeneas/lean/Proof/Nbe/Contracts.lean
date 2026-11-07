@@ -212,6 +212,17 @@ def StepContract (W : World) (names : verified_arena.Arena env.NameKey)
         ∀ r, o = some r →
           ValOut a.Below (G.handles.val v) (fun Δ'' b => Derives W Δ'' (.step a b)) Δ' G' R r
 
+/-- An optional reduct of one usable value, with evidence at that value's origin. -/
+def OptionalValContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (rel : Ctx → CVal → CVal → Prop)
+    (f : nbe.Engine → nbe.V →
+      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self v out, f self v = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      a.Below Δ.depth → G.UsableVal Δ v →
+      EnginePost W names G Δ self out (fun d g R opt => ∀ r, opt = some r →
+        ValOut a.Below (G.handles.val v) (fun d' b => rel d' a b) d g R r)
+
 /-- A constant-headed helper derives a step at its source handle's origin. -/
 def ConstStepContract (W : World) (names : verified_arena.Arena env.NameKey)
     (classes : nbe.Class → Prop)
@@ -802,8 +813,11 @@ def fields_are_proofs (W : World)
 def fields_are_proofs_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   FieldsClosureContract W names (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once fs)
-def k_constructor (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def k_constructor (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  ∀ induct params, OptionalValContract W names
+    (fun d m c => Derives W d (.kCtor induct params.val m c))
+    (fun en v => Proof.Core.k_constructor fs en induct params v)
 def unfold (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   UnfoldContract W names (Proof.Core.unfold fs)
@@ -1157,7 +1171,10 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once.admissible (FieldsClosureContract W names)
       (by unfold FieldsClosureContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.k_constructor.admissible (fun f => ∀ induct params,
+      OptionalValContract W names (fun d m c => Derives W d (.kCtor induct params.val m c))
+        (fun en v => f en induct params v))
+      (by unfold OptionalValContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.unfold.admissible (UnfoldContract W names)
       (by unfold UnfoldContract; admissible_ok_imp)

@@ -62,4 +62,21 @@ def LevelsEqSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :
       (Rd.ofEngine names self).LvlsReads al us → (Rd.ofEngine names self).LvlsReads bl vs →
       EnginePost W names G Δ self (.Ok out.1, out.2) (fun _ _ _ b => b = true → us = vs)
 
+/-- Constant interning returns an independent named constant and preserves the engine invariant. -/
+def ConstantSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self n levels out, nbe.Engine.constant self n levels = ok out →
+    ∀ G Δ us, Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads levels us →
+      EnginePost W names G Δ self (.Ok out.1, out.2)
+        (fun d g => ValOut (fun _ => True) .independent (fun _ a => W.Named n us a) d g)
+
+/-- Applying an argument slice preserves the common scope and origin. -/
+def ApplyManySpec (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self v (args : Slice nbe.V) out, Proof.Core.apply_many fs self v args = ok out →
+    ∀ G Δ a codes key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      ScopedBy key a → UsableBy o (G.handles.val v) →
+      ArgsIn (Rd.ofEngine names self) G key o args.val codes → key Δ.depth → o.Allows Δ →
+      EnginePost W names G Δ self out (fun d g =>
+        ValOut key o (fun d' r => Derives W d' (.applyElims a (appElims codes) r)) d g)
+
 end Kernel.Proof.Nbe.NeedsBR
