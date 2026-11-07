@@ -448,12 +448,12 @@ impl Nbe {
             alts.push(self.mk_app(Head::Alt(base + j as u32), &[]));
         }
         let app = self.apply(aux, &alts);
-        let old = self.transparency;
-        if matches!(old, T::Reducible | T::Instances | T::Implicit) {
-            self.transparency = T::Default;
-        }
+        // Lean's `whnfMatcher`: below default transparency, the transparency stays and
+        // `canUnfoldAtMatcher` also unfolds (`at_matcher`).
+        let old = self.at_matcher;
+        self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
         let r = self.v_whnf(app);
-        self.transparency = old;
+        self.at_matcher = old;
         if let W::App(Head::Alt(a), rargs) = self.view(r) {
             let j = a.wrapping_sub(base) as usize;
             if j < nalts {
@@ -467,6 +467,10 @@ impl Nbe {
 
     /// `whnf`: `whnfCore`, literal arithmetic and delta steps.
     pub(crate) fn v_whnf(&mut self, v: V) -> V {
+        // Match reduction's unfolding predicate bypasses the caches, which are by transparency.
+        if self.at_matcher {
+            return self.v_whnf_go(v);
+        }
         if let Some(e) = v.term()
             && !self.st.has_mvar(e)
         {
@@ -518,8 +522,9 @@ impl Nbe {
     /// One delta step (Lean's `unfoldDefinition?`).
     pub(crate) fn v_unfold(&mut self, v: V) -> Option<V> {
         // A term without metavariables unfolds the same way every time: cached by term, as the
-        // reference's `unfoldDefinition?`.
+        // reference's `unfoldDefinition?`, but for match reduction's unfolding predicate.
         if let Some(e) = v.term()
+            && !self.at_matcher
             && !self.st.ex.has_any_mvar(e)
         {
             let key = (e, self.transparency);
@@ -577,7 +582,7 @@ impl Nbe {
         let f = self.st.cnst_l(c, us);
         let app = self.st.apps(f, &args);
         // The result is syntactic: cached by term, as the reference's `unfoldDefinition?`.
-        if self.st.ex.has_any_mvar(app) {
+        if self.at_matcher || self.st.ex.has_any_mvar(app) {
             return self.v_smart_unfold_go(c, sc, us, sp, &args, app);
         }
         let key = (app, self.transparency);

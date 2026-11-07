@@ -342,6 +342,13 @@ impl Nbe {
                 return e;
             }
         }
+        // Match reduction's unfolding predicate bypasses the caches, which are by transparency.
+        if self.at_matcher {
+            return self.v_scope(|m| {
+                let v = m.v_whnf(V::ex(e));
+                m.quote(v)
+            });
+        }
         // Results for terms with metavariables hold while no assignment changes.
         let use_cache = !self.st.has_mvar(e);
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - crate::meta::IMV_MEMO_BITS)) as usize;

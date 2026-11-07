@@ -1447,6 +1447,9 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
             }
         }
         let line = format!("decl {index} {}: {}", KIND_NAMES[q.kind as usize], problems.join("; "));
+        if std::env::var_os("LEAP_QSTATS").is_some() {
+            eprintln!("mismatch {line}");
+        }
         let defeq = (got == logged || result_ok) && state_ok;
         let list = if defeq { &mut stats.first_defeq } else { &mut stats.first_mismatches };
         if list.len() < 20 {
