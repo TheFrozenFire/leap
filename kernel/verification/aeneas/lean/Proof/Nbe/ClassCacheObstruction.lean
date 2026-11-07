@@ -1,4 +1,5 @@
 import Proof.Nbe.LocalContext
+import Proof.Nbe.ClassGate
 import Proof.Nbe.Realize
 
 open Aeneas Aeneas.Std
@@ -10,18 +11,25 @@ def nodes (e : Std.U32) : Option expr_ast.Node :=
   if e = 0#u32 then some (.Const 0#u32 none)
   else if e = 1#u32 then some (.App 0#u32 0#u32) else none
 
+def noKnown : nbe.Known := ⟨none, none, none, none, none, none, none, none, none, none, none, none⟩
+
+/-- The world before the constant is declared. -/
 def world : World where
   node := nodes
   level _ := none
   decl _ := none
-  cls _ := .Opaque
-  nat := none
-  natSucc := none
-  string := none
-  whnf a b := a = b
-  conv _ _ := False
-  projType _ _ _ _ _ _ := False
-  strChecked _ := False
+  known := noKnown
+  natOp _ := none
+  authorized _ := False
+
+/-- A later world declaring the constant as a definition. -/
+def declared : World where
+  node := nodes
+  level _ := none
+  decl n := if n = 0#u32 then some ⟨[], 0#u32, .Definition 0#u32 .Abbrev, false, false⟩ else none
+  known := noKnown
+  natOp _ := none
+  authorized _ := False
 
 def root : CEnv := .mk id []
 def atom : CVal := .neutral (.const 0#u32 [] .Opaque) []
@@ -30,57 +38,41 @@ def applied : CVal := .neutral (.const 0#u32 [] .Opaque) [.app atom]
 theorem const_node : nodes 0#u32 = some (.Const 0#u32 none) := by simp [nodes]
 theorem app_node : nodes 1#u32 = some (.App 0#u32 0#u32) := by simp [nodes]
 
+/-- The compound evaluation of world `W` with these terms, with the constant
+recorded as opaque. -/
+theorem eval_opaque {W : World} (hn : W.node = nodes) (hs : W.known.nat_succ = none) (Δ : Ctx) :
+    EvalD W Δ root 1#u32 applied := by
+  have ha : EvalD W Δ root 0#u32 atom :=
+    .const (ls := []) (hn ▸ const_node) rfl (Or.inr rfl) rfl
+  exact .app (hn ▸ app_node) ha ha (.neutralApp (by simp [SuccLit, hs]))
+
 /-- The compound evaluation can be cached while its constant is undeclared. -/
-theorem eval_before_declaration (Δ : Ctx) : EvalD world Δ root 1#u32 applied := by
-  have ha : EvalD world Δ root 0#u32 atom := .const (ls := []) const_node rfl
-  exact .app app_node ha ha (.neutralApp (by simp [SuccLit, world]))
+theorem eval_before_declaration (Δ : Ctx) : EvalD world Δ root 1#u32 applied :=
+  eval_opaque rfl rfl Δ
 
-/-- The cache-free constant rule fixes the class to the current world. -/
-theorem eval_constant_inv {W Δ σ e n v} (hn : W.node e = some (.Const n none))
-    (h : EvalD W Δ σ e v) : v = .neutral (.const n [] (W.cls n)) [] := by
-  cases h with
-  | const hn' ha =>
-    rw [hn] at hn'
-    cases hn'
-    simp only [World.args, Spec.universeIds, List.mapM_nil, Option.pure_def,
-      Option.some.injEq] at ha
-    subst ha
-    rfl
-  | _ => simp_all
+/-- The constant's current class in the later world enables unfolding. -/
+theorem declared_class : declared.cls 0#u32 = .Definition := by
+  simp [World.cls, declared, classOf]
 
-theorem apply_neutral_head_inv {W Δ h es a h' es'}
-    (he : Evals W Δ (.apply (.neutral h es) a (.neutral h' es'))) : h' = h := by
-  cases he
-  rfl
+/-- Declaring the opaque atom is a world extension. -/
+theorem class_change_world_extension : WorldExtends world declared :=
+  ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => by simp [world] at h, rfl, rfl, fun _ h => h⟩
 
-/-- A world with the same stored terms and a different current class cannot
-derive the exact stale opaque application that an evaluation-cache hit returns.
-The declaration lookup and every other world field are unrestricted. -/
-theorem stale_opaque_not_replayed {W : World} (hn : W.node = nodes)
-    (hc : W.cls 0#u32 ≠ .Opaque) (Δ : Ctx) : ¬ EvalD W Δ root 1#u32 applied := by
-  intro h
-  have hconst : W.node 0#u32 = some (.Const 0#u32 none) := hn ▸ const_node
-  have happ : W.node 1#u32 = some (.App 0#u32 0#u32) := hn ▸ app_node
-  generalize hv : applied = v at h
-  cases h with
-  | app hn' hf ha hr =>
-    rw [happ] at hn'
-    cases hn'
-    have hf' := eval_constant_inv hconst hf
-    have ha' := eval_constant_inv hconst ha
-    subst hf'
-    subst ha'
-    rw [← hv] at hr
-    have hh := apply_neutral_head_inv hr
-    exact hc (CHead.const.inj hh).2.2.symm
-  | _ => simp_all
+/-- The stale opaque application that an evaluation-cache hit returns is still
+the exact result of evaluation once its constant is declared with a class that
+enables reduction: a recorded class need only fit the world. -/
+theorem stale_opaque_replayed (Δ : Ctx) : EvalD declared Δ root 1#u32 applied :=
+  class_change_world_extension.derives (fun e n h => by
+    simp only [world, nodes] at h
+    split at h
+    · cases h; simp [nodeChildren]
+    · split at h
+      · cases h; simp [nodeChildren, world, nodes]
+      · cases h) (eval_before_declaration Δ)
 
-/-- The world-extension relation excludes declaring an opaque atom
-with a class that enables reduction. -/
-theorem class_change_not_world_extension {W : World} (hc : W.cls 0#u32 ≠ .Opaque) :
-    ¬ WorldExtends world W := by
-  intro h
-  exact hc (congrFun h.cls 0#u32)
+/-- The recorded opaque class blocks every reduction of the replayed application. -/
+theorem stale_opaque_stuck (Δ : Ctx) (r : CVal) : ¬ Derives declared Δ (.step applied r) :=
+  step_opaque
 
 /-- Constant denotation itself is independent of the recorded class. -/
 theorem constant_meaning {V : Type u} [ConLeche.SetTheory V] (W : World) (M : Model V)

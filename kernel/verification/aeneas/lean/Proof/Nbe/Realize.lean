@@ -51,9 +51,9 @@ def CellsDenote (P : CVal → V → Prop) (σ : CEnv) (ρ : Nat → V) : Prop :=
 
 /-- Denotation follows a value's structure, its captured environment and its
 body term's meaning; it never runs the evaluator. Realization is
-constructor-directed: a Π evaluates its body under a fresh variable, a
-lambda's type infers its body there, and that open code is fixed before the
-fresh variable's value varies. -/
+constructor-directed: a Π evaluates its body under a rigid variable fresh for
+the binder, a lambda's type infers its body there, and that open code is fixed
+before the fresh variable's value varies. -/
 inductive Sem (W : World) (M : Model V) : SForm V → Prop
   | rigid {Δ θ k ty} : Sem W M (.val Δ θ (.neutral (.rigid k ty) []) (θ.rigid k ty))
   | loc {Δ θ id i ty val} : Sem W M (.val Δ θ (.neutral (.loc id i ty val) []) (θ.loc id))
@@ -79,13 +79,13 @@ inductive Sem (W : World) (M : Model V) : SForm V → Prop
   | rSort {Δ θ u} : Sem W M (.realizes Δ θ (.sort u) (.atom (univ (u θ.φ))))
   | rNeutral {Δ θ h es X} : Sem W M (.val Δ θ (.neutral h es) X) →
       Sem W M (.realizes Δ θ (.neutral h es) (.atom X))
-  | rPi {Δ θ d σ b dc D β B} : EvalD W Δ σ d dc → Sem W M (.realizes Δ θ dc D) →
-      EvalD W Δ.under (σ.push (Δ.fresh dc)) b β →
-      (∀ x, x ∈ˢ D.meaning → Sem W M (.realizes Δ.under (θ.bind Δ.depth dc x) β (B x))) →
+  | rPi {Δ θ d σ b dc D k β B} : EvalD W Δ σ d dc → Sem W M (.realizes Δ θ dc D) →
+      σ.Fresh k → dc.Fresh k → EvalD W Δ (σ.push (.rigidVar k dc)) b β →
+      (∀ x, x ∈ˢ D.meaning → Sem W M (.realizes Δ (θ.bind k dc x) β (B x))) →
       Sem W M (.realizes Δ θ (.pi d σ b) (.pi (.pi d σ b) D.meaning B))
-  | rLamType {Δ θ d σ b D β B} : Sem W M (.realizes Δ θ d D) →
-      InferD W Δ.under .io (σ.push (Δ.fresh d)) b β →
-      (∀ x, x ∈ˢ D.meaning → Sem W M (.realizes Δ.under (θ.bind Δ.depth d x) β (B x))) →
+  | rLamType {Δ θ d σ b D k β B} : Sem W M (.realizes Δ θ d D) →
+      d.Fresh k → σ.Fresh k → InferD W Δ .io (σ.push (.rigidVar k d)) b β →
+      (∀ x, x ∈ˢ D.meaning → Sem W M (.realizes Δ (θ.bind k d x) β (B x))) →
       Sem W M (.realizes Δ θ (.lamType d σ b) (.pi (.lamType d σ b) D.meaning B))
 
 /-- Value `a` denotes `x`. -/
@@ -95,11 +95,6 @@ abbrev ValDenotes (W : World) (M : Model V) (Δ : Ctx) (θ : Valuation V) (a : C
 /-- Type code `τ` realizes the type view `T`. -/
 abbrev TypeRealizes (W : World) (Δ : Ctx) (M : Model V) (θ : Valuation V) (τ : CVal)
     (T : TypeShape CVal V) : Prop := Sem W M (.realizes Δ θ τ T)
-
-/-- A value is a neutral: the stronger infer-only clause applies to it. -/
-def CVal.IsNeutral : CVal → Prop
-  | .neutral .. => True
-  | _ => False
 
 /-- The typing evidence of a captured value: its own derived type (not a
 binder annotation, nor any type containing its denotation), that type's
