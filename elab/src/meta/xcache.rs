@@ -29,13 +29,13 @@ pub struct XCache {
     /// The hidden target last checked, and whether it is an instance or a prefix of one.
     hidden_inst: Option<(Name, bool)>,
     /// The instances' names and all their prefixes.
-    inst_prefixes: Option<rustc_hash::FxHashSet<Name>>,
+    inst_prefixes: rustc_hash::FxHashSet<Name>,
     /// The serialized local instances of the contexts met in this declaration (see `xkey`).
     inst_blocks: FxHashMap<Vec<u32>, Rc<InstBlock>>,
     /// The declaration `inst_blocks` belong to, by its set of looked-up constants.
     blocks_of: super::Found,
     /// The namespaces that have scoped instances.
-    scoped: Option<rustc_hash::FxHashSet<Name>>,
+    scoped: rustc_hash::FxHashSet<Name>,
     pub hits: u64,
     pub stores: u64,
     /// Answers not read because the declaration that found them looked up the hidden target.
@@ -62,6 +62,21 @@ pub struct XKey {
 const TC_FVAR_BASE: u32 = 0xF000_0000;
 
 impl Meta {
+    /// The indexes of the environment's instances that sharing across declarations consults; built with the
+    /// environment, as they depend only on it.
+    pub fn prepare_instance_indexes(&mut self) {
+        let mut set = rustc_hash::FxHashSet::default();
+        for i in &self.info.instances {
+            let mut n = i.name;
+            while n != Name::ANON && set.insert(n) {
+                n = self.st.names.prefix(n);
+            }
+        }
+        self.xcache.inst_prefixes = set;
+        self.xcache.scoped = self.info.instances.iter().filter_map(|i| i.scope).collect();
+        self.prepare_instance_lparams();
+    }
+
     /// Whether instance answers may be shared with other declarations.
     fn xcache_usable(&mut self) -> bool {
         !self.hidden_may_be_instance()
@@ -75,17 +90,7 @@ impl Meta {
         {
             return inst;
         }
-        if self.xcache.inst_prefixes.is_none() {
-            let mut set = rustc_hash::FxHashSet::default();
-            for i in &self.info.instances {
-                let mut n = i.name;
-                while n != Name::ANON && set.insert(n) {
-                    n = self.st.names.prefix(n);
-                }
-            }
-            self.xcache.inst_prefixes = Some(set);
-        }
-        let inst = self.xcache.inst_prefixes.as_ref().unwrap().contains(&h);
+        let inst = self.xcache.inst_prefixes.contains(&h);
         self.xcache.hidden_inst = Some((h, inst));
         inst
     }
@@ -127,10 +132,7 @@ impl Meta {
         toks.push(self.cfg.bits());
         toks.push(self.opts.respect_transparency as u32 | (self.opts.respect_transparency_types as u32) << 1);
         // Of the open namespaces only those with scoped instances change answers.
-        if self.xcache.scoped.is_none() {
-            self.xcache.scoped = Some(self.info.instances.iter().filter_map(|i| i.scope).collect());
-        }
-        let scoped = self.xcache.scoped.as_ref().unwrap();
+        let scoped = &self.xcache.scoped;
         let mut active: Vec<u32> = self.active_ns.iter().filter(|n| scoped.contains(n)).map(|n| n.0).collect();
         active.sort();
         toks.push(active.len() as u32);

@@ -58,11 +58,12 @@ impl Meta {
         Ok(c)
     }
 
+    pub(super) fn prepare_instance_lparams(&mut self) {
+        self.xcands.lparams = self.info.instances.iter().map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)).collect();
+    }
+
     /// The number of universe parameters of instance `i`, `None` when it is not in the environment.
-    pub(crate) fn instance_lparams(&mut self, i: u32) -> Option<usize> {
-        if self.xcands.lparams.is_empty() {
-            self.xcands.lparams = self.info.instances.iter().map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)).collect();
-        }
+    pub(crate) fn instance_lparams(&self, i: u32) -> Option<usize> {
         let n = self.xcands.lparams[i as usize];
         (n != u32::MAX).then_some(n as usize)
     }
