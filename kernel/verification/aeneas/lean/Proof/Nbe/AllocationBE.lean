@@ -95,7 +95,8 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     (o : LocalOrigin)
     (hparts : SlotOrigins W (G.withVal v o).handles (Rd.ofEngine names self') v val)
     (hclass : ∀ n l c sp, val = .Neutral (.Const n l c) sp → W.ClassFits n c)
-    (hterms : SlotTermScoped W Δ.termLocals.length val) :
+    (hterms : SlotTermScoped W Δ.termLocals.length val)
+    (hstring : ∀ e, val = .Str e → ∃ s, W.node e = some (.Str s)) :
     Inv W (G.withVal v o) Δ names self' ∧
       GhostExtends G (G.withVal v o) (Rd.ofEngine names self) ∧
       StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self') ∧
@@ -178,7 +179,7 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     · intro e node hn hp
       obtain ⟨σ, σ', hσ, hσ', hsub, hcell, hu⟩ := hc.pruned e node hn hp
       exact ⟨σ, σ', hσ.mono hx, hσ'.mono hx, hsub, hcell, hu⟩
-  refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, ?_, ?_, h.prefixes.transfer hx rfl rfl⟩,
+  refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, ?_, ?_, h.prefixes.transfer hx rfl rfl, h.termStore⟩,
     ⟨fun _ _ hs => hs, fun _ _ _ hl => hl,
       fun w x hw => hgv w (by rw [hw]; rfl), fun _ _ _ => rfl, fun _ _ _ => rfl⟩, hx, ?_⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
@@ -193,18 +194,29 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ _ _ rfl hn
-  · refine ⟨h.store.extended, ?_, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines⟩
-    intro w n l c sp hw
-    obtain ⟨slot, hs, hsl⟩ := Option.map_eq_some_iff.mp hw
-    by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome
-    · obtain ⟨x, hv⟩ := Option.isSome_iff_exists.mp hex
-      obtain ⟨old, ho, -⟩ := Option.map_eq_some_iff.mp hv
-      have hh := hold _ _ ho
-      rw [hs] at hh
-      cases hh
-      exact h.store.classes w n l c sp (Option.map_eq_some_iff.mpr ⟨slot, ho, hsl⟩)
-    · obtain ⟨rfl, rfl⟩ := hnew w slot hs (by simpa using hex)
-      exact hclass n l c sp hsl
+  · refine ⟨h.store.extended, ?_, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, ?_⟩
+    · intro w n l c sp hw
+      obtain ⟨slot, hs, hsl⟩ := Option.map_eq_some_iff.mp hw
+      by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome
+      · obtain ⟨x, hv⟩ := Option.isSome_iff_exists.mp hex
+        obtain ⟨old, ho, -⟩ := Option.map_eq_some_iff.mp hv
+        have hh := hold _ _ ho
+        rw [hs] at hh
+        cases hh
+        exact h.store.classes w n l c sp (Option.map_eq_some_iff.mpr ⟨slot, ho, hsl⟩)
+      · obtain ⟨rfl, rfl⟩ := hnew w slot hs (by simpa using hex)
+        exact hclass n l c sp hsl
+    · intro w e hw
+      obtain ⟨slot, hs, hsl⟩ := Option.map_eq_some_iff.mp hw
+      by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome
+      · obtain ⟨x, hv⟩ := Option.isSome_iff_exists.mp hex
+        obtain ⟨old, ho, -⟩ := Option.map_eq_some_iff.mp hv
+        have hh := hold _ _ ho
+        rw [hs] at hh
+        cases hh
+        exact h.store.strings w e (Option.map_eq_some_iff.mpr ⟨slot, ho, hsl⟩)
+      · obtain ⟨rfl, rfl⟩ := hnew w slot hs (by simpa using hex)
+        exact hstring e hsl
   · apply h.handles.appendVals hold hgv rfl rfl
     intro w slot hs hn
     obtain ⟨rfl, rfl⟩ := hnew w slot hs hn

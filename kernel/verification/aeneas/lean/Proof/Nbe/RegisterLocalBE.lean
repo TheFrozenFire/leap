@@ -64,12 +64,12 @@ theorem Inv.registerLocal {W G Δ names self} (h : Inv W G Δ names self)
     · exact Or.inr (by simpa [hput, Model.FiniteMap.lookup_put_other _ _ _ _ heq] using hw)
   have hx := StoreExtends.localIdTable (Rd.ofEngine names self) table
   have hcache := h.cache.grow (G' := G.withLocal Δ.context i.val l) rfl hg (fun _ _ => rfl) (fun _ _ => rfl)
-  refine ⟨?_, ?_, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines⟩,
+  refine ⟨?_, ?_, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings⟩,
     hcache.setLocalId hput hv.isSome ?_,
     ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty⟩,
     ⟨h.termScopes.declarations, fun w val hw hu => h.termScopes.closures w val hw (by
       cases horig : G.handles.val w <;>
-        simpa [Ghost.UsableVal, Ghost.withLocal, Ctx.withLocal, LocalOrigin.Allows, horig] using hu)⟩, h.prefixes.transfer hx rfl rfl⟩
+        simpa [Ghost.UsableVal, Ghost.withLocal, Ctx.withLocal, LocalOrigin.Allows, horig] using hu)⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, ?_, h.frame.termLocals, ?_⟩
     · intro j old hj
       by_cases hji : j = i.val

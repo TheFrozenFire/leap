@@ -130,7 +130,10 @@ theorem eval_leaf_result (W : World) (names : verified_arena.Arena env.NameKey)
       obtain ⟨storage, hstorage, h⟩ := bind_eq_ok h
       obtain ⟨base, hbase, h⟩ := bind_eq_ok h
       split at h
-      · obtain ⟨declared, hdeclared, h⟩ := bind_eq_ok h
+      · obtain ⟨decls, hdecls, h⟩ := bind_eq_ok h
+        simp only [alloc.sync.Arc.deref, lift] at hdecls
+        cases Result.ok_injective hdecls
+        obtain ⟨declared, hdeclared, h⟩ := bind_eq_ok h
         split at h
         · obtain ⟨tbl, hw, h⟩ := bind_eq_ok h
           exact finish _ _ (Result.ok_injective h).symm (leaf_value_insert hpost hs (pack_val hk) hw)

@@ -1,5 +1,6 @@
 import Proof.Nbe.AllocationBE
 import Proof.Nbe.Support
+import Proof.Nbe.FrameGrowth
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -21,13 +22,6 @@ theorem eval_memo_closure_semantics (W : World) (names : verified_arena.Arena en
     EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once (Proof.Core.body fs) (env, e) self) := by
   intro self env e out h
   exact ih.eval_compound self env e out h
-
-/-- Origins are usable in a grown frame with the same context. -/
-theorem FrameGrows.allows {Δ Δ' : Ctx} (h : FrameGrows Δ Δ') {o : LocalOrigin}
-    (ho : o.Allows Δ) : o.Allows Δ' := by
-  cases o with
-  | independent => trivial
-  | dependent c => exact h.context.trans ho
 
 /-- A subterm's local dependency refines the containing term's dependency. -/
 theorem termOrigin_subterm {W : World} {Δ : Ctx} {e c : Std.U32}
@@ -161,6 +155,7 @@ theorem eval_compound_semantics (W : World) (names : verified_arena.Arena env.Na
     obtain ⟨hinv1, hg, hs, hsv⟩ := hinv.push hp (G.termOrigin W Δ env e) hparts (by
       intro n l c sp hc; cases hc)
       ⟨hterms.sub hn (by simp [nodeChildren]), hterms.sub hn (by simp [nodeChildren])⟩
+      (by intro e he; cases he)
     refine ⟨_, Δ, hg, .refl _, hinv1, hs, fun w hw => ?_⟩
     cases hw
     exact ⟨.lam d σ b, .lam hsv (henv.mono hs), fun _ hk => hk,
@@ -183,6 +178,7 @@ theorem eval_compound_semantics (W : World) (names : verified_arena.Arena env.Na
     obtain ⟨hinv1, hg, hs, hsv⟩ := hinv.push hp (G.termOrigin W Δ env e) hparts (by
       intro n l c sp hc; cases hc)
       ⟨hterms.sub hn (by simp [nodeChildren]), hterms.sub hn (by simp [nodeChildren])⟩
+      (by intro e he; cases he)
     refine ⟨_, Δ, hg, .refl _, hinv1, hs, fun w hw => ?_⟩
     cases hw
     exact ⟨.pi d σ b, .pi hsv (henv.mono hs), fun _ hk => hk,
