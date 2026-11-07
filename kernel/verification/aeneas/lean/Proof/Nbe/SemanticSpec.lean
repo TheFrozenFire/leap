@@ -274,11 +274,11 @@ def LeafSatPreserved (W : World) (R : Reading V) : Prop :=
     (∀ e v, EvalD W Δ σ e v → LeafSat W R Δ θ v) ∧
       ∀ e τ, InferD W Δ .io σ e τ → LeafSat W R Δ θ τ
 
-/-- **Fresh variables are invisible**: binding a rigid variable a code is fresh
-for changes none of its denotations, realizations, grading or leaf
+/-- **Fresh variables are invisible**: in a frame whose local types mention no
+rigid variable, binding a rigid variable a code is fresh for changes none of its denotations, realizations, grading or leaf
 satisfaction. -/
 def FreshInvariant (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ k d x a, a.Fresh k →
+  ∀ Δ θ k d x a, (∀ i l, Δ.locals i = some l → l.ty.Below 0) → a.Fresh k →
     (∀ y, ValDenotes W R Δ θ a y ↔ ValDenotes W R Δ (θ.bind k d x) a y) ∧
     (∀ T, TypeRealizes W Δ R θ a T ↔ TypeRealizes W Δ R (θ.bind k d x) a T) ∧
     (ValGraded W R Δ θ a ↔ ValGraded W R Δ (θ.bind k d x) a) ∧

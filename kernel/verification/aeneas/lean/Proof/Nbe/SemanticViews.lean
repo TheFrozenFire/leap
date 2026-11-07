@@ -45,6 +45,7 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
   | @rPi Δ θ d σ b dc D β Bk B hd hD hβ hB he ihD ihB =>
     intro _ _ _ _ heq hFS hL hτ
     cases heq
+    have hrf : ∀ i l, Δ.locals i = some l → l.ty.Below 0 := fun i l hl => (hFS i l hl).1
     obtain ⟨u, ι, hr, hent⟩ := hτ
     obtain ⟨⟨u', hdc⟩, hbody⟩ := hPP.1 Δ d σ b u ι hr dc hd
     have hcells : ∀ i c, σ.cell i = some c → LeafSat W R Δ θ c := fun _ _ hc => hL.pi_cell hc
@@ -61,10 +62,10 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     have hιk : ∀ e ∈ ι, e.val.Fresh k := fun e he =>
       hk1 e.val (List.mem_cons_of_mem _ (List.mem_map_of_mem he))
     have hFS₂ := hFS.bind hFI k dc x
-    have hLdc₂ : LeafSat W R Δ (θ.bind k dc x) dc := ((hFI Δ θ k dc x dc hdck).2.2.2).mp hLdc
+    have hLdc₂ : LeafSat W R Δ (θ.bind k dc x) dc := ((hFI Δ θ k dc x dc hrf hdck).2.2.2).mp hLdc
     have hHS : HeadSat W R Δ (θ.bind k dc x) (.rigid k dc) := fun T' hT' => by
       rw [Valuation.bind_rigid]
-      have hT'θ := ((hFI Δ θ k dc x dc hdck).2.1 T').mpr hT'
+      have hT'θ := ((hFI Δ θ k dc x dc hrf hdck).2.1 T').mpr hT'
       rw [hRD Δ θ dc T' ydc hSW hFS hLdc hgdc hRdc hT'θ hydc, ← hDm]
       exact hx
     have hLv₂ := LeafSat.rigidVar hHS hLdc₂
@@ -77,19 +78,20 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
         subst hc; exact hLv₂
       | succ i =>
         simp only [CEnv.cell_push_succ] at hc
-        exact ((hFI Δ θ k dc x c (hσk.cell hc)).2.2.2).mp (hcells i c hc)
+        exact ((hFI Δ θ k dc x c hrf (hσk.cell hc)).2.2.2).mp (hcells i c hc)
     have hβk := hβ k hσk hdck
     have hLβ := (hLS Δ _ _ hFS₂ hcells₂).1 b (β k) hβk
     obtain ⟨u'', ι', hβr, hsub⟩ := hbody k (β k) hσk hdck hβk
     have hRβ : ReadyTypeSat W R Δ (θ.bind k dc x) (β k) := ⟨u'', ι', hβr, fun e he => by
       rcases hsub e he with he' | he'
-      · exact ((hFI Δ θ k dc x e.val (hιk e he')).2.2.2).mp (hent e he')
+      · exact ((hFI Δ θ k dc x e.val hrf (hιk e he')).2.2.2).mp (hent e he')
       · rw [he']; exact hLv₂⟩
     exact (he k hσk hdck x hx).graded
       (ihB k hσk hdck x hx Δ _ (β k) (Bk k x) rfl hFS₂ hLβ hRβ)
   | @rLamType Δ θ d σ b D β Bk B hD hβ hB he ihD ihB =>
     intro _ _ _ _ heq hFS hL hτ
     cases heq
+    have hrf : ∀ i l, Δ.locals i = some l → l.ty.Below 0 := fun i l hl => (hFS i l hl).1
     obtain ⟨u, ι, hr, hent⟩ := hτ
     obtain ⟨⟨u', hdr⟩, hbody⟩ := hPP.2 Δ d σ b u ι hr
     have hcells : ∀ i c, σ.cell i = some c → LeafSat W R Δ θ c :=
@@ -107,10 +109,10 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     have hιk : ∀ e ∈ ι, e.val.Fresh k := fun e he =>
       hk1 e.val (List.mem_cons_of_mem _ (List.mem_map_of_mem he))
     have hFS₂ := hFS.bind hFI k d x
-    have hLd₂ : LeafSat W R Δ (θ.bind k d x) d := ((hFI Δ θ k d x d hdk).2.2.2).mp hLd
+    have hLd₂ : LeafSat W R Δ (θ.bind k d x) d := ((hFI Δ θ k d x d hrf hdk).2.2.2).mp hLd
     have hHS : HeadSat W R Δ (θ.bind k d x) (.rigid k d) := fun T' hT' => by
       rw [Valuation.bind_rigid]
-      have hT'θ := ((hFI Δ θ k d x d hdk).2.1 T').mpr hT'
+      have hT'θ := ((hFI Δ θ k d x d hrf hdk).2.1 T').mpr hT'
       rw [hRD Δ θ d T' yd hSW hFS hLd hgd hRd hT'θ hyd, ← hDm]
       exact hx
     have hLv₂ := LeafSat.rigidVar hHS hLd₂
@@ -123,13 +125,13 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
         subst hc; exact hLv₂
       | succ i =>
         simp only [CEnv.cell_push_succ] at hc
-        exact ((hFI Δ θ k d x c (hσk.cell hc)).2.2.2).mp (hcells i c hc)
+        exact ((hFI Δ θ k d x c hrf (hσk.cell hc)).2.2.2).mp (hcells i c hc)
     have hβk := hβ k hdk hσk
     have hLβ := (hLS Δ _ _ hFS₂ hcells₂).2 b (β k) hβk
     obtain ⟨u'', ι', hβr, hsub⟩ := hbody k (β k) hσk hdk hβk
     have hRβ : ReadyTypeSat W R Δ (θ.bind k d x) (β k) := ⟨u'', ι', hβr, fun e he => by
       rcases hsub e he with he' | he'
-      · exact ((hFI Δ θ k d x e.val (hιk e he')).2.2.2).mp (hent e he')
+      · exact ((hFI Δ θ k d x e.val hrf (hιk e he')).2.2.2).mp (hent e he')
       · rw [he']; exact hLv₂⟩
     exact (he k hdk hσk x hx).graded
       (ihB k hdk hσk x hx Δ _ (β k) (Bk k x) rfl hFS₂ hLβ hRβ)
