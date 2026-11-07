@@ -6,7 +6,8 @@ namespace Kernel.Proof.Reader
 
 noncomputable section
 
-private theorem trailingZeros_le (width n : Nat) :
+/-- The bounded trailing-zero scan returns at most its width. -/
+theorem trailingZeros_le (width n : Nat) :
     StdModel.trailingZeros width n ≤ width := by
   induction width generalizing n with
   | zero => simp [StdModel.trailingZeros]
@@ -14,7 +15,8 @@ private theorem trailingZeros_le (width n : Nat) :
     simp only [StdModel.trailingZeros]
     split <;> have := ih (n / 2) <;> omega
 
-private theorem trailingZeros_bit {width n i : Nat}
+/-- Every bit below the bounded trailing-zero count is zero. -/
+theorem trailingZeros_bit {width n i : Nat}
     (h : i < StdModel.trailingZeros width n) : n.testBit i = false := by
   induction width generalizing n i with
   | zero => simp [StdModel.trailingZeros] at h
@@ -52,7 +54,8 @@ private theorem newline_marker (w : BitVec 64) (j : Nat) (hj : j < 8)
     rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
   simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, hsub, hmask, Bool.or_true, Bool.and_self]
 
-private theorem from_le_bytes_extract (a : Array U8 8#usize) (j : Nat) (hj : j < 8) :
+/-- Extracting a byte from a little-endian word recovers its original array byte. -/
+theorem from_le_bytes_extract (a : Array U8 8#usize) (j : Nat) (hj : j < 8) :
     (core.num.U64.from_le_bytes a).bv.extractLsb' (8 * j) 8 =
       (a.val[j]'(by have := a.property; scalar_tac)).bv := by
   apply BitVec.eq_of_getLsbD_eq

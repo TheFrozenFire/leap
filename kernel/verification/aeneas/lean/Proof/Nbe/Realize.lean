@@ -70,17 +70,23 @@ inductive SForm (V : Type v) where
   | realizes (Δ : Ctx) (θ : Valuation V) (τ : CVal) (T : TypeShape CVal V)
   | graded (Δ : Ctx) (θ : Valuation V) (a : CVal)
 
+/-- A closure of domain `d` and body `b` reads cell `i`: the domain mentions it,
+or the body mentions it under the binder. -/
+def ClosureMentions (W : World) (d b : Std.U32) (i : Nat) : Prop :=
+  Mentions W d i ∨ Mentions W b (i + 1)
+
 /-- A closure's captured cells denote the corresponding values of `ρ`. -/
 def CellsDenote (P : CVal → V → Prop) (σ : CEnv) (ρ : Nat → V) : Prop :=
   ∀ i a, σ.cell i = some a → P a (ρ i)
 
-/-- Denotation follows a value's structure, its captured environment and its
-body term's meaning; it never runs the evaluator. Realization is
-constructor-directed: a Π evaluates its body under a rigid variable fresh for
-the binder, a lambda's type infers its body there, and that open code is fixed
-before the fresh variable's value varies. Grading is con-leche's
+/-- Denotation follows a value's structure, the captured cells its terms mention
+and its body term's meaning; it never runs the evaluator. Realization is
+constructor-directed: a Π evaluates its body under every rigid variable fresh
+for the binder, a lambda's type infers its body there, each open code fixed
+before the fresh variable's value varies, and the fibre views at every such
+level agree structurally with the view's fibre family. Grading is con-leche's
 well-denotedness read on codes: a neutral spine applies members of function
-spaces to members of their domains, a closure's captures are graded and its
+spaces to members of their domains, a closure's mentioned captures are graded and its
 terms well-denoted on its domain, a lambda's type has a graded view; heads
 and literals are graded. -/
 inductive Sem (W : World) (R : Reading V) : SForm V → Prop
@@ -91,11 +97,13 @@ inductive Sem (W : World) (R : Reading V) : SForm V → Prop
       Sem W R (.val Δ θ (.neutral h (es ++ [.app a])) (app F A))
   | spineProj {Δ θ h es n i S} : Sem W R (.val Δ θ (.neutral h es) S) → R.ProjAt n i →
       Sem W R (.val Δ θ (.neutral h (es ++ [.proj n i])) (field (i + 1) S))
-  | lam {Δ θ d σ b ρ D F} : (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+  | lam {Δ θ d σ b ρ D F} :
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D →
       (∀ x, x ∈ˢ D → TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (F x)) →
       Sem W R (.val Δ θ (.lam d σ b) (lamV D F))
-  | pi {Δ θ d σ b ρ D B} : (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+  | pi {Δ θ d σ b ρ D B} :
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D →
       (∀ x, x ∈ˢ D → TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (B x)) →
       Sem W R (.val Δ θ (.pi d σ b) (piV D B))
@@ -107,13 +115,17 @@ inductive Sem (W : World) (R : Reading V) : SForm V → Prop
   | rSort {Δ θ u} : Sem W R (.realizes Δ θ (.sort u) (.atom (univ (u θ.φ))))
   | rNeutral {Δ θ h es X} : Sem W R (.val Δ θ (.neutral h es) X) →
       Sem W R (.realizes Δ θ (.neutral h es) (.atom X))
-  | rPi {Δ θ d σ b dc D k β B} : EvalD W Δ σ d dc → Sem W R (.realizes Δ θ dc D) →
-      σ.Fresh k → dc.Fresh k → EvalD W Δ (σ.push (.rigidVar k dc)) b β →
-      (∀ x, x ∈ˢ D.meaning → Sem W R (.realizes Δ (θ.bind k dc x) β (B x))) →
+  | rPi {Δ θ d σ b dc D} {β : Nat → CVal} {Bk : Nat → V → TypeShape CVal V} {B} : EvalD W Δ σ d dc → Sem W R (.realizes Δ θ dc D) →
+      (∀ k, σ.Fresh k → dc.Fresh k → EvalD W Δ (σ.push (.rigidVar k dc)) b (β k)) →
+      (∀ k, σ.Fresh k → dc.Fresh k → ∀ x, x ∈ˢ D.meaning →
+        Sem W R (.realizes Δ (θ.bind k dc x) (β k) (Bk k x))) →
+      (∀ k, σ.Fresh k → dc.Fresh k → ∀ x, x ∈ˢ D.meaning → (Bk k x).Equivalent (B x)) →
       Sem W R (.realizes Δ θ (.pi d σ b) (.pi (.pi d σ b) D.meaning B))
-  | rLamType {Δ θ d σ b D k β B} : Sem W R (.realizes Δ θ d D) →
-      d.Fresh k → σ.Fresh k → InferD W Δ .io (σ.push (.rigidVar k d)) b β →
-      (∀ x, x ∈ˢ D.meaning → Sem W R (.realizes Δ (θ.bind k d x) β (B x))) →
+  | rLamType {Δ θ d σ b D} {β : Nat → CVal} {Bk : Nat → V → TypeShape CVal V} {B} : Sem W R (.realizes Δ θ d D) →
+      (∀ k, d.Fresh k → σ.Fresh k → InferD W Δ .io (σ.push (.rigidVar k d)) b (β k)) →
+      (∀ k, d.Fresh k → σ.Fresh k → ∀ x, x ∈ˢ D.meaning →
+        Sem W R (.realizes Δ (θ.bind k d x) (β k) (Bk k x))) →
+      (∀ k, d.Fresh k → σ.Fresh k → ∀ x, x ∈ˢ D.meaning → (Bk k x).Equivalent (B x)) →
       Sem W R (.realizes Δ θ (.lamType d σ b) (.pi (.lamType d σ b) D.meaning B))
   | gHead {Δ θ h} : Sem W R (.graded Δ θ (.neutral h []))
   | gApp {Δ θ h es a F X} : Sem W R (.graded Δ θ (.neutral h es)) → Sem W R (.graded Δ θ a) →
@@ -123,16 +135,18 @@ inductive Sem (W : World) (R : Reading V) : SForm V → Prop
       Sem W R (.graded Δ θ (.neutral h (es ++ [.app a])))
   | gProj {Δ θ h es n i} : Sem W R (.graded Δ θ (.neutral h es)) →
       Sem W R (.graded Δ θ (.neutral h (es ++ [.proj n i])))
-  | gLam {Δ θ d σ b ρ} : (∀ i a, σ.cell i = some a → Sem W R (.graded Δ θ a)) →
-      (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+  | gLam {Δ θ d σ b ρ} :
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.graded Δ θ a)) →
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
       TermWD R (σ.subst θ.φ) (θ.free Δ) ρ d →
       (∀ D, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → IsTy D ∧
         (∀ x, x ∈ˢ D → TermWD R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b) ∧
         ∃ B : V → V, (∀ x, x ∈ˢ D → ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b y →
           y ∈ˢ B x) ∧ ∀ x, x ∈ˢ D → IsTy (B x)) →
       Sem W R (.graded Δ θ (.lam d σ b))
-  | gPi {Δ θ d σ b ρ} : (∀ i a, σ.cell i = some a → Sem W R (.graded Δ θ a)) →
-      (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+  | gPi {Δ θ d σ b ρ} :
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.graded Δ θ a)) →
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
       TermWD R (σ.subst θ.φ) (θ.free Δ) ρ d →
       (∀ D, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → IsTy D ∧
         (∀ x, x ∈ˢ D → TermWD R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b) ∧
@@ -143,6 +157,11 @@ inductive Sem (W : World) (R : Reading V) : SForm V → Prop
   | gSort {Δ θ u} : Sem W R (.graded Δ θ (.sort u))
   | gNat {Δ θ n} : Sem W R (.graded Δ θ (.nat n))
   | gStr {Δ θ e} : Sem W R (.graded Δ θ (.str e))
+
+/-- A view structurally agreeing with an atom is that atom. -/
+theorem TypeShape.Equivalent.atom_left {X : V} {U : TypeShape CVal V}
+    (h : (TypeShape.atom X : TypeShape CVal V).Equivalent U) : U = .atom X := by
+  cases h; rfl
 
 /-- Value `a` denotes `x`. -/
 abbrev ValDenotes (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (a : CVal) (x : V) :
@@ -181,40 +200,41 @@ def EnvSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (g : Grade)
 
 mutual
 
-/-- Head `h` occurs in value `a`: as its neutral head, inside a spine
-argument, a captured cell, a lambda type's domain, or the type of a head. -/
-inductive HeadIn : CHead → CVal → Prop
-  | head {h es} : HeadIn h (.neutral h es)
-  | headTy {h h' es} : HeadInHead h h' → HeadIn h (.neutral h' es)
-  | arg {h h' es a} : HeadIn h a → CElim.app a ∈ es → HeadIn h (.neutral h' es)
-  | lam {h d σ b} : HeadInEnv h σ → HeadIn h (.lam d σ b)
-  | pi {h d σ b} : HeadInEnv h σ → HeadIn h (.pi d σ b)
-  | lamTypeDom {h d σ b} : HeadIn h d → HeadIn h (.lamType d σ b)
-  | lamTypeEnv {h d σ b} : HeadInEnv h σ → HeadIn h (.lamType d σ b)
+/-- Head `h` occurs in value `a` where a computation can reach it: as its
+neutral head, inside a spine argument, a captured cell its closure's terms
+mention, a lambda type's domain, or the type of a head. -/
+inductive HeadIn (W : World) : CHead → CVal → Prop
+  | head {h es} : HeadIn W h (.neutral h es)
+  | headTy {h h' es} : HeadInHead W h h' → HeadIn W h (.neutral h' es)
+  | arg {h h' es a} : CElim.app a ∈ es → HeadIn W h a → HeadIn W h (.neutral h' es)
+  | lam {h d σ b i a} : ClosureMentions W d b i → σ.cell i = some a → HeadIn W h a →
+      HeadIn W h (.lam d σ b)
+  | pi {h d σ b i a} : ClosureMentions W d b i → σ.cell i = some a → HeadIn W h a →
+      HeadIn W h (.pi d σ b)
+  | lamTypeDom {h d σ b} : HeadIn W h d → HeadIn W h (.lamType d σ b)
+  | lamTypeEnv {h d σ b i a} : Mentions W b (i + 1) → σ.cell i = some a → HeadIn W h a →
+      HeadIn W h (.lamType d σ b)
 
 /-- Head `h` occurs in the type of head `h'`. -/
-inductive HeadInHead : CHead → CHead → Prop
-  | rigid {h k ty} : HeadIn h ty → HeadInHead h (.rigid k ty)
-  | loc {h id i ty val} : HeadIn h ty → HeadInHead h (.loc id i ty val)
-
-/-- Head `h` occurs in a captured cell of `σ`. -/
-inductive HeadInEnv : CHead → CEnv → Prop
-  | cell {h σ i a} : σ.cell i = some a → HeadIn h a → HeadInEnv h σ
+inductive HeadInHead (W : World) : CHead → CHead → Prop
+  | rigid {h k ty} : HeadIn W h ty → HeadInHead W h (.rigid k ty)
+  | loc {h id i ty val} : HeadIn W h ty → HeadInHead W h (.loc id i ty val)
 
 end
 
-/-- A rigid or local head's value lies in every type view its type realizes,
-and a let-local's value is its defining term's denotation. -/
+/-- A rigid or local head's value lies in the meaning of every type view its
+type realizes, and a let-local's value is its defining term's denotation.
+Grading of the views comes from the type's readiness, not from the leaf. -/
 def HeadSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : CHead → Prop
-  | .rigid k ty => ∀ T, TypeRealizes W Δ R θ ty T → IOMem T (θ.rigid k ty)
-  | .loc id _ ty val => (∀ T, TypeRealizes W Δ R θ ty T → IOMem T (θ.loc id)) ∧
+  | .rigid k ty => ∀ T, TypeRealizes W Δ R θ ty T → θ.rigid k ty ∈ˢ T.meaning
+  | .loc id _ ty val => (∀ T, TypeRealizes W Δ R θ ty T → θ.loc id ∈ˢ T.meaning) ∧
       ∀ t, val = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc id)
   | .const .. => True
 
-/-- Every rigid and local head of value `a`, including those embedded in its
-captures, spine arguments and head types, is satisfied. -/
+/-- Every rigid and local head a computation can reach in value `a`, including
+those in its mentioned captures, spine arguments and head types, is satisfied. -/
 def LeafSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (a : CVal) : Prop :=
-  ∀ h, HeadIn h a → HeadSat W R Δ θ h
+  ∀ h, HeadIn W h a → HeadSat W R Δ θ h
 
 theorem LeafSat.head {W : World} {R : Reading V} {Δ θ h es} (hs : LeafSat W R Δ θ (.neutral h es)) :
     HeadSat W R Δ θ h := hs h .head
@@ -250,11 +270,11 @@ theorem Sem.rescope {W : World} {R : Reading V} {f : SForm V} (h : Sem W R f) (p
   | str h => exact .str h
   | rSort => exact .rSort
   | rNeutral _ ih => exact .rNeutral ih
-  | rPi hd _ hσ hdc hb _ ihD ihB =>
-    exact .rPi (hd.unscoped trivial fun _ _ h => h) ihD hσ hdc
-      (hb.unscoped trivial fun _ _ h => h) ihB
-  | rLamType _ hd hσ hb _ ihD ihB =>
-    exact .rLamType ihD hd hσ (hb.unscoped rfl fun _ _ h => h) ihB
+  | rPi hd _ hb _ he ihD ihB =>
+    exact .rPi (hd.unscoped trivial fun _ _ h => h) ihD
+      (fun k hσ hdc => (hb k hσ hdc).unscoped trivial fun _ _ h => h) ihB he
+  | rLamType _ hb _ he ihD ihB =>
+    exact .rLamType ihD (fun k hd hσ => (hb k hd hσ).unscoped rfl fun _ _ h => h) ihB he
   | gHead => exact .gHead
   | gApp _ _ _ _ hc ih1 ih2 ih3 ih4 => exact .gApp ih1 ih2 ih3 ih4 hc
   | gProj _ ih => exact .gProj ih

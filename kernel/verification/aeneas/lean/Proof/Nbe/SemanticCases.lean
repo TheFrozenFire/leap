@@ -31,29 +31,35 @@ theorem ValDenotes.rigid_inv {W : World} {R : Reading V} {Δ θ k ty x}
   | lam | pi | lamType | sort | nat | str => cases ha
 
 /-- **The rigid-head case of `VTypeSound`.** A rigid variable's derived type is
-its recorded type; its value is a member of every view that type realizes by
-leaf satisfaction, so it is graded and satisfies the membership and infer-only
-clauses, at either grade. -/
-theorem vtypeSound_rigid {W : World} {R : Reading V} {g : Grade} {Δ θ k ty τ x T}
+its recorded type; its value lies in every view that type realizes by leaf
+satisfaction, and the views of the ready type are graded, so it satisfies the
+membership and infer-only clauses, at either grade. -/
+theorem vtypeSound_rigid {W : World} {R : Reading V} (hGV : ReadyViewsGraded W R) {g : Grade}
+    {Δ θ k ty τ x T} (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ)
     (hleaf : LeafSat W R Δ θ (.neutral (.rigid k ty) []))
     (ht : VTypeD W Δ g (.neutral (.rigid k ty) []) τ)
-    (hx : ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x) (hT : TypeRealizes W Δ R θ τ T) :
+    (hx : ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x) (hτ : ReadyTypeSat W R Δ θ τ)
+    (hT : TypeRealizes W Δ R θ τ T) :
     (g = .full → ValGraded W R Δ θ (.neutral (.rigid k ty) []) ∧ IOMem T x) ∧
       IORelN (CVal.neutral (.rigid k ty) []).IsNeutral T x := by
-  rw [vtype_rigid_inv ht] at hT
+  rw [vtype_rigid_inv ht] at hT hτ
   rw [hx.rigid_inv]
-  have hm : IOMem T (θ.rigid k ty) := hleaf.head T hT
+  have hty : LeafSat W R Δ θ ty := fun h hin => hleaf h (.headTy (.rigid hin))
+  have hm : IOMem T (θ.rigid k ty) := ⟨hGV Δ θ ty T hSW hFS hty hτ hT, hleaf.head T hT⟩
   exact ⟨fun _ => ⟨.gHead, hm⟩, IORelN.of_mem hm⟩
 
-/-- `VTypeSound` holds on every rigid variable, at either grade. -/
-theorem vtypeSound_rigid_case (W : World) (R : Reading V) (g : Grade) :
+/-- `VTypeSound` holds on every rigid variable, at either grade, given the
+graded-views lemma. -/
+theorem vtypeSound_rigid_case (W : World) (R : Reading V) (hGV : ReadyViewsGraded W R)
+    (g : Grade) :
     ∀ Δ θ k ty τ x T, SemWorld W R → FrameSat W R Δ θ →
       LeafSat W R Δ θ (.neutral (.rigid k ty) []) → VTypeD W Δ g (.neutral (.rigid k ty) []) τ →
       ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x →
-      (g = .io → ∃ A, ReadyVal W Δ (.neutral (.rigid k ty) []) A) → TypeRealizes W Δ R θ τ T →
+      (g = .io → ∃ A, ReadyVal W Δ (.neutral (.rigid k ty) []) A) → ReadyTypeSat W R Δ θ τ →
+      TypeRealizes W Δ R θ τ T →
       (g = .full → ValGraded W R Δ θ (.neutral (.rigid k ty) []) ∧ IOMem T x) ∧
         IORelN (CVal.neutral (.rigid k ty) []).IsNeutral T x :=
-  fun _ _ _ _ _ _ _ _ _ hl ht hx _ hT => vtypeSound_rigid hl ht hx hT
+  fun _ _ _ _ _ _ _ hSW hFS hl ht hx _ hτ hT => vtypeSound_rigid hGV hSW hFS hl ht hx hτ hT
 
 /-! ## Instantiating `∀ A : Type, A` at a Π type -/
 
@@ -158,14 +164,20 @@ theorem fibre_atom {R : Reading V} {Δ θ code D B}
     (hp : TypeRealizes world Δ R θ piAll (.pi code D B)) :
     ∀ x, x ∈ˢ D → B x = .atom x := by
   cases hp with
-  | @rPi _ _ _ _ _ dc D0 k β _ hd _ _ _ hβ hB =>
+  | @rPi _ _ _ _ _ dc D0 β Bk _ hd _ hβ hB he =>
     intro x hx
-    have hcell := eval_bound hβ
+    obtain rfl := eval_sort hd
+    have h0 : root.Fresh 0 := by simp [root, CEnv.Fresh, CEnv.FreshCells]
+    have hs : (CVal.sort fun _ => 1).Fresh 0 := by simp [CVal.Fresh]
+    have hcell := eval_bound (hβ 0 h0 hs)
     simp only [CEnv.cell_push_zero, Option.some.injEq] at hcell
-    subst hcell
-    obtain ⟨X, hX, hden⟩ := realizes_neutral_atom (hB x hx)
+    have hb := hB 0 h0 hs x hx
+    rw [← hcell] at hb
+    obtain ⟨X, hX, hden⟩ := realizes_neutral_atom hb
+    have he' := he 0 h0 hs x hx
     rw [hX, show X = x from by
-      rw [ValDenotes.rigid_inv hden]; simp [Valuation.bind]]
+      rw [ValDenotes.rigid_inv hden]; simp [Valuation.bind]] at he'
+    exact he'.atom_left
 
 /-- **The previous `InstSound` conclusion fails.** Instantiating
 `∀ A : Type, A` at `Type → Type` returns a Π-shaped type, whose every view is a
@@ -194,13 +206,20 @@ theorem termDen_sort {R : Reading V} (hR : ReadingMatches world R) {φ loc ρ y}
 theorem arg_meaning {R : Reading V} {Δ θ T} (hT : TypeRealizes world Δ R θ arg T) :
     T.meaning = piV (univ 1) fun _ => univ 1 := by
   cases hT with
-  | @rPi _ _ _ _ _ dc D k β B hd hD _ _ hβ hB =>
-    rw [eval_sort hd] at hD
+  | @rPi _ _ _ _ _ dc D β Bk B hd hD hβ hB he =>
+    obtain rfl := eval_sort hd
     have hDe := sort_realizes hD
     subst hDe
-    rw [eval_sort hβ] at hB
-    simp only [TypeShape.meaning] at hB ⊢
-    exact piV_congr fun y hy => by rw [sort_realizes (hB y hy)]; rfl
+    have h0 : root.Fresh 0 := by simp [root, CEnv.Fresh, CEnv.FreshCells]
+    have hs : (CVal.sort fun _ => 1).Fresh 0 := by simp [CVal.Fresh]
+    have hB' : ∀ y, y ∈ˢ (univ 1 : V) → B y = .atom (univ 1) := fun y hy => by
+      have h1 := hB 0 h0 hs y hy
+      rw [eval_sort (hβ 0 h0 hs)] at h1
+      have h2 := he 0 h0 hs y hy
+      rw [sort_realizes h1] at h2
+      exact h2.atom_left
+    simp only [TypeShape.meaning]
+    exact piV_congr fun y hy => by rw [hB' y hy]; rfl
 
 /-- The denotation of `Type → Type`. -/
 theorem arg_denotes {R : Reading V} (hR : ReadingMatches world R) {Δ θ x}
@@ -228,7 +247,8 @@ end InstCounterexample
 
 theorem ValDenotes.lam_inv {W : World} {R : Reading V} {Δ θ d σ b f}
     (h : ValDenotes W R Δ θ (.lam d σ b) f) :
-    ∃ ρ D F, CellsDenote (ValDenotes W R Δ θ) σ ρ ∧ TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D ∧
+    ∃ ρ D F, (∀ i a, ClosureMentions W d b i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) ∧
+      TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D ∧
       (∀ x, x ∈ˢ D → TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (F x)) ∧ f = lamV D F := by
   generalize ha : (CVal.lam d σ b : CVal) = c at h
   cases h with
@@ -253,9 +273,11 @@ relation supplies (`ReadyVal.app`'s argument ready at the domain) is what the
 (`EvalObstruction.beta_off_domain`). -/
 theorem typed_beta {W : World} {R : Reading V} {Δ θ d σ b f a X r}
     (hf : ValDenotes W R Δ θ (.lam d σ b) f)
-    (hdom : ∀ ρ D, CellsDenote (ValDenotes W R Δ θ) σ ρ →
+    (hdom : ∀ ρ D, (∀ i a, ClosureMentions W d b i → σ.cell i = some a →
+      ValDenotes W R Δ θ a (ρ i)) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → X ∈ˢ D)
-    (hbody : ∀ ρ y, CellsDenote (ValDenotes W R Δ θ) σ ρ →
+    (hbody : ∀ ρ y, (∀ i a, ClosureMentions W d b i → σ.cell i = some a →
+      ValDenotes W R Δ θ a (ρ i)) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) (push X ρ) b y → EvalD W Δ (σ.push a) b r →
       ValDenotes W R Δ θ r y)
     (hr : Derives W Δ (.apply (.lam d σ b) a r)) : ValDenotes W R Δ θ r (app f X) := by
@@ -264,10 +286,10 @@ theorem typed_beta {W : World} {R : Reading V} {Δ θ d σ b f a X r}
   rw [app_lamV hX]
   exact hbody ρ (F X) hc (hF X hX) (apply_lam_inv hr)
 
-/-- The typed relation places a value in each view of its descriptor's type. -/
-theorem TypedRel.mem {W : World} {R : Reading V} {Δ θ A a X θ' T}
+/-- The typed relation places a value in its descriptor type's meaning. -/
+theorem TypedRel.mem {W : World} {R : Reading V} {Δ θ A a X θ' Y}
     (h : TypedRel W R Δ θ A a X) (hi : InstVal W R Δ θ A.inst θ')
-    (hT : TypeRealizes W Δ R θ' A.ty T) : X ∈ˢ T.meaning :=
-  h.2.2.2 θ' hi T hT
+    (hY : A.ty.Den W R Δ θ' Y) : X ∈ˢ Y :=
+  h.2.2.2 θ' hi Y hY
 
 end Kernel.Proof.Nbe
