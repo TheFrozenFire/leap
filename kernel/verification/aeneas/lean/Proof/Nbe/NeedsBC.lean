@@ -87,4 +87,24 @@ def PiBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
             InstD W Δ'' P (.rigidVar x D) B ∧ InstD W Δ'' Q (.rigidVar x D) C ∧
             ConvD W Δ'' B C)
 
+/-- The binder primitive lifts a verified lambda continuation at a variable
+ fresh for both closures and both domains. -/
+def LambdaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.conv_lambdas_closure_call_once W names fs →
+  ∀ self dom p q out,
+    nbe.Engine.under
+      ⟨Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once fs⟩
+      self dom (p, q) = ok out →
+    ∀ G Δ P Q D (E : CVal), Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
+      ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) dom D →
+      P.Below Δ.depth → Q.Below Δ.depth → D.Below Δ.depth → E.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ dom → IsLam P → IsLam Q →
+      EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
+        AtOrigin G' ((G.pairOrigin p q).join (G.handles.val dom)) Δ' fun Δ'' =>
+          ∃ x B C, P.Fresh x ∧ Q.Fresh x ∧ D.Fresh x ∧ E.Fresh x ∧
+            Derives W Δ'' (.apply P (.rigidVar x D) B) ∧
+            Derives W Δ'' (.apply Q (.rigidVar x D) C) ∧
+            Derives W Δ'' (.lamBodies P Q (.rigidVar x D) B C) ∧ ConvD W Δ'' B C)
+
 end Kernel.Proof.Nbe.NeedsBC
