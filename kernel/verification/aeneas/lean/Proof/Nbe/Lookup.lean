@@ -1,4 +1,5 @@
 import Proof.Nbe.Extend
+import Proof.Nbe.Use
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -48,10 +49,11 @@ theorem countOnes_masked (m i : Nat) (hi : i < 64) :
 /-! ## Variable lookup -/
 
 theorem lookup_loop_spec (names : verified_arena.Arena env.NameKey) (t : term.Terms)
-    (s : nbe.Store) (e : env.Environment) (k : nbe.Known) (v : nbe.V) :
+    (s : nbe.Store) (e : env.Environment) (k : nbe.Known) (v : nbe.V) {W : World} {H : Handles}
+    (hH : HandlesOK W H ⟨names, s⟩) :
     ∀ env i, nbe.View.lookup_loop t s e k env i = ok (.Ok v) →
       ∀ σ, EnvRep ⟨names, s⟩ env σ → i.val < σ.cells.length →
-        ∃ a, σ.cell i.val = some a ∧ ReadsVal ⟨names, s⟩ v a := by
+        (∃ a, σ.cell i.val = some a ∧ ReadsVal ⟨names, s⟩ v a) ∧ (H.val v).Refines (H.env env) := by
   partial_induct nbe.View.lookup_loop
   intro loop ih env i h σ hσ hi
   obtain ⟨j, hj, h⟩ := bind_eq_ok h
@@ -70,13 +72,17 @@ theorem lookup_loop_spec (names : verified_arena.Arena env.NameKey) (t : term.Te
     rw [henv] at he
     cases he
     simp only at hf
+    have hlen : node.len ≠ 0#u32 := by
+      intro h0
+      simp only [h0] at hl
+      simp at hl
     simp only [hf, bne_self_eq_false, Bool.false_eq_true, ite_false] at hs1
     split at hs1
     · rename_i hi0
       cases Result.ok_injective hs1
       cases Result.ok_injective h
       subst hi0
-      exact ⟨_, rfl, ha⟩
+      exact ⟨⟨_, rfl, ha⟩, ((hH.envs env node hnode').1 hf hlen).2.2.2⟩
     · rename_i hi0
       obtain ⟨i2, hi2, hs1⟩ := bind_eq_ok hs1
       cases Result.ok_injective hs1
@@ -86,8 +92,8 @@ theorem lookup_loop_spec (names : verified_arena.Arena env.NameKey) (t : term.Te
         simpa using this.2.1
       have hi0' : i.val ≠ 0 := fun h0 => hi0 (UScalar.eq_of_val_eq (by simpa using h0))
       simp only [CEnv.cells, List.length_cons] at hi
-      obtain ⟨a, hc, hr⟩ := ih _ _ h _ hp (by simp only [CEnv.cells]; omega)
-      refine ⟨a, ?_, hr⟩
+      obtain ⟨⟨a, hc, hr⟩, ho⟩ := ih _ _ h _ hp (by simp only [CEnv.cells]; omega)
+      refine ⟨⟨a, ?_, hr⟩, ho.trans ((hH.envs env node hnode').1 hf hlen).2.2.1⟩
       rw [show i.val = i2.val + 1 by omega]
       exact hc
   | @frame _ nd fr f cells he hf hfr hm hs hl hn hsome hv =>
@@ -180,14 +186,16 @@ theorem lookup_loop_spec (names : verified_arena.Arena env.NameKey) (t : term.Te
       | none => rw [(hn i.val hlt).mp hc] at hbit; cases hbit
       | some a => exact ⟨a, hc⟩
     obtain ⟨a, hc⟩ := hsome'
-    exact ⟨a, by simp [CEnv.cell, CEnv.cells, hc], hv i.val a hc v hfv⟩
+    exact ⟨⟨a, by simp [CEnv.cell, CEnv.cells, hc], hv i.val a hc v hfv⟩,
+      ((hH.envs env node hnode').2 hf fr hfr i.val v hbit hfv).2⟩
 
 /-- A successful lookup of a variable in an environment reading as `σ` returns
-a value reading as the variable's cell. -/
+a value reading as the variable's cell, usable wherever the environment is. -/
 theorem lookup_spec {names : verified_arena.Arena env.NameKey} {view : nbe.View} {env : nbe.EnvId}
-    {i : Std.U32} {v : nbe.V} {σ : CEnv} (h : nbe.View.lookup view env i = ok (.Ok v))
+    {i : Std.U32} {v : nbe.V} {σ : CEnv} {W : World} {H : Handles}
+    (hH : HandlesOK W H ⟨names, view.s⟩) (h : nbe.View.lookup view env i = ok (.Ok v))
     (hσ : EnvRep ⟨names, view.s⟩ env σ) :
-    ∃ a, σ.cell i.val = some a ∧ ReadsVal ⟨names, view.s⟩ v a := by
+    (∃ a, σ.cell i.val = some a ∧ ReadsVal ⟨names, view.s⟩ v a) ∧ (H.val v).Refines (H.env env) := by
   unfold nbe.View.lookup at h
   obtain ⟨j, hj, h⟩ := bind_eq_ok h
   simp only [lift] at hj
@@ -203,6 +211,6 @@ theorem lookup_spec {names : verified_arena.Arena env.NameKey} {view : nbe.View}
     simp only [Rd.envAt, hen', Option.map_some, Option.some.injEq] at hn
     subst hn
     simp only [ge_iff_le, UScalar.le_equiv, not_le] at hlt
-    exact lookup_loop_spec names _ _ _ _ v env i h σ hσ (by rw [← hlen]; exact hlt)
+    exact lookup_loop_spec names _ _ _ _ v hH env i h σ hσ (by rw [← hlen]; exact hlt)
 
 end Kernel.Proof.Nbe

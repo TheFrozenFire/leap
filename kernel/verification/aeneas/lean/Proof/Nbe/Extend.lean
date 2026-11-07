@@ -277,7 +277,9 @@ theorem extend_spec (names : verified_arena.Arena env.NameKey) : ExtendSpec name
       ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h, fun _ _ h => h,
         fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
         fun _ _ h => h, fun _ _ h => h⟩
-    refine ⟨hx, fun k e' hk => hok k e' (hsub k e' hk), ?_, rfl, rfl, _, _, rfl⟩
+    refine ⟨hx, fun k e' hk => hok k e' (hsub k e' hk), ?_, rfl, rfl, _, _, rfl,
+      fun _ _ h => h, fun i x hi hle => absurd (List.getElem?_eq_some_iff.mp hi).1 (by omega),
+      fun k e' hk => Or.inl (hsub k e' hk), Or.inl ⟨key, hkv, hsub key e (hfound e rfl)⟩⟩
     obtain ⟨parent, value, node, pnode, hk, hn, hpn, hpar, hval, hf, hl, hs⟩ :=
       hok key e (hsub key e (hfound e rfl))
     obtain ⟨rfl, rfl⟩ := pack_inj (hkv.symm.trans hk)
@@ -327,7 +329,7 @@ theorem extend_spec (names : verified_arena.Arena env.NameKey) : ExtendSpec name
         env = some ⟨p1.parent, p1.value, p1.len, p1.subst, p1.frame⟩ := by
       simp only [Rd.envAt]
       rw [henvs _ _ hp1']; rfl
-    refine ⟨hx, ?_, ?_, rfl, rfl, _, _, rfl⟩
+    refine ⟨hx, ?_, ?_, rfl, rfl, _, _, rfl, henvs, ?_, ?_, Or.inr hlen⟩
     · intro k e hk
       rcases insert_at_has ht1 hk with ⟨rfl, rfl⟩ | hk
       · exact ⟨env, a, _, _, hkv, hnew, hpar, rfl, rfl, rfl, by simp [hi3'], rfl⟩
@@ -335,5 +337,20 @@ theorem extend_spec (names : verified_arena.Arena env.NameKey) : ExtendSpec name
           hok k e (hsub k e hk)
         exact ⟨parent, value, node, pnode, hk, hx.envs _ _ hn, hx.envs _ _ hpn, hpa, hva, hf, hl, hs⟩
     · exact EnvRep.push hnew hpar rfl rfl rfl (by simp [hi3']) rfl (henv.mono hx) (ha.mono hx)
+    · intro j x hj hle
+      rw [hv'] at hj
+      have hjl : j = self.s.envs.val.length := by
+        have := (List.getElem?_eq_some_iff.mp hj).1
+        simp at this; omega
+      subst hjl
+      rw [List.getElem?_concat_length] at hj
+      cases hj
+      refine ⟨rfl, by rw [hlen], rfl, rfl, rfl, rfl, fun h0 => ?_⟩
+      have := congrArg UScalar.val h0
+      simp [hi3'] at this
+    · intro k e' hk
+      rcases insert_at_has ht1 hk with ⟨rfl, rfl⟩ | hk
+      · exact Or.inr ⟨hkv, rfl⟩
+      · exact Or.inl (hsub k e' hk)
 
 end Kernel.Proof.Nbe
