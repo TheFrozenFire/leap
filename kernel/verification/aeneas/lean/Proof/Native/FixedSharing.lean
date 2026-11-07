@@ -18,27 +18,28 @@ def isSharedName : Name → Bool
 
 /-- Name closed structure values so the fixed-data evaluator can retain an
 unchanged state field without normalizing all of its allocation history.
-Each definition is an ordinary kernel-checked definition of the exact value. -/
+Each definition is an ordinary kernel-checked definition of the exact value.
+Scalar constructors stay visible because the parser matches their literal values. -/
 partial def shareFixedData (dataName : Name) (e : Expr) : StateT Nat MetaM Expr := do
   if let some declId := sharedData.getState (← getEnv) |>.get? e then
     return mkConst declId
   if e.hasLooseBVars || e.hasFVar || (← isProof e) then return e
   let .const head levels := e.getAppFn | return e
   let info ← getConstInfo head
-  let isScalar := head == ``Aeneas.Std.UScalar.ofNatCore
+  let isScalar := head == ``Aeneas.Std.UScalar.ofNatCore || head == ``Aeneas.Std.UScalar.mk ||
+    head == ``Aeneas.Std.IScalar.ofIntCore || head == ``Aeneas.Std.IScalar.mk
+  if isScalar then return e
   let isPacked := head ∈ [``Aeneas.Std.alloc.vec.Vec.from, ``Aeneas.Std.Slice.from,
     ``Aeneas.Std.Array.make, ``Aeneas.Std.Array.from]
   let env ← getEnv
   let structureCtor := match info with
     | .ctorInfo ci => (getStructureInfo? env ci.induct).isSome
     | _ => false
-  let mut rebuilt := e
-  if !isScalar then
-    let mut args := #[]
-    for arg in e.getAppArgs do
-      args := args.push (← shareFixedData dataName arg)
-    rebuilt := mkAppN (mkConst head levels) args
-  if !structureCtor && !isScalar && !isPacked then return rebuilt
+  let mut args := #[]
+  for arg in e.getAppArgs do
+    args := args.push (← shareFixedData dataName arg)
+  let rebuilt := mkAppN (mkConst head levels) args
+  if !structureCtor && !isPacked then return rebuilt
   if let some declId := sharedData.getState (← getEnv) |>.get? rebuilt then
     return mkConst declId
   let index ← get
