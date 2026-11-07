@@ -69,11 +69,11 @@ theorem strBytes_slice (s : Str) (start stop : Nat)
     List.toList_toArray, List.map_drop, List.map_take]
   rw [List.drop_take]
 
+set_option maxRecDepth 4096 in
 private theorem firstByte_bound (b : UInt8) (h : b.IsUTF8FirstByte) :
     b.toNat < 128 ∨ 192 ≤ b.toNat := by
-  unfold UInt8.IsUTF8FirstByte at h
-  have hb : b < (128 : UInt8) ∨ (192 : UInt8) ≤ b := by bv_decide
-  exact hb
+  have all : ∀ n : Fin 256, (UInt8.ofNat n.val).IsUTF8FirstByte → n.val < 128 ∨ 192 ≤ n.val := by decide
+  exact all ⟨b.toNat,b.toNat_lt⟩ (by simpa using h)
 
 /-- A decoded UTF-8 position passes the generated boundary test. -/
 theorem strReads_boundary {s : Str} {text : String} (h : StrReads s text) (i : Nat)
