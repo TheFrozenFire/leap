@@ -175,6 +175,19 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_classical {
             return self.tac_classical(stx, goals);
         }
+        if k == kk.tactic_simp_rw {
+            // Mathlib's `simp_rw [rules] (at loc)?`: `simp only [rule] (at loc)?` for each rule.
+            let rules: Vec<Syntax> = stx.arg(2).arg(1).args().iter().filter(|r| r.atom_val().is_none()).cloned().collect();
+            for r in rules {
+                let lemma = Syntax::node(self.k.simp_lemma, vec![Syntax::node(self.k.null, vec![]), r.arg(0), r.arg(1)]);
+                let args = Syntax::node(self.k.null, vec![Syntax::atom("["), Syntax::node(self.k.null, vec![lemma]), Syntax::atom("]")]);
+                let only = Syntax::node(self.k.null, vec![Syntax::atom("only")]);
+                let none = Syntax::node(self.k.null, vec![]);
+                let simp = Syntax::node(self.k.tactic_simp, vec![Syntax::atom("simp"), stx.arg(1), none, only, args, stx.arg(3)]);
+                self.eval_tactic(&simp, goals)?;
+            }
+            return Ok(());
+        }
         if k == kk.tactic_replace {
             // Lean's `evalReplace`: `have d`, then the hypotheses of the old context named like
             // the variables `d` binds are cleared where possible.
