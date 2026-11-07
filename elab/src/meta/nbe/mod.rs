@@ -87,6 +87,8 @@ const TERM_HEAD_BITS: u32 = 14;
 
 pub(crate) const VF_MVAR: u8 = 1;
 pub(crate) const VF_FVAR: u8 = 2;
+/// A matcher alternative being reduced may occur: the value is no term until the reduction ends.
+pub(crate) const VF_ALT: u8 = 4;
 
 /// The outermost structure of a value.
 #[derive(Clone, Debug)]
@@ -285,7 +287,8 @@ impl Nbe {
             N::App(h, a, k) => {
                 let hf = match h {
                     Head::MVar(_) => VF_MVAR,
-                    Head::FVar(_) | Head::Alt(_) => VF_FVAR,
+                    Head::FVar(_) => VF_FVAR,
+                    Head::Alt(_) => VF_FVAR | VF_ALT,
                     Head::Atom(e) => self.term_vflags(e),
                     Head::Const(..) => 0,
                 };
