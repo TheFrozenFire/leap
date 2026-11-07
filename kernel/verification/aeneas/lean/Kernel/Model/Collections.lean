@@ -1,5 +1,5 @@
 module
-public import Kernel.Types
+public import Kernel.Model.FxHash
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
@@ -20,9 +20,9 @@ The semantic roots are installation/checking and the sequential reference shell 
 
 OS strings are reachable: `native.matches`, `Input.read`, and `check_jobs` query diagnostic environment flags. Their byte representations and the str-to-OsStr conversion are concrete. `std.env.var_os` and stderr output remain trusted I/O functions; there is no assumption about environment contents or output success.
 
-OnceLock is reachable from `native.authorized`. The generated static `native.authorized.LOADED` evaluates one `OnceLock.new` and repeats the same value three times. Its `get_or_init` signature takes the cell by value and returns only T, with neither a state update nor an identity for the three cells. A persistent OnceLock cannot be implemented faithfully at that signature. Its type/new/get_or_init therefore remain explicit trusted translation boundaries, with no claim that the at-most-once state model below refines those axioms. `onceInit` supplies the correct sequential state transition and its cache-stability theorem; connecting it requires a state/identity-preserving translation of the static cells. In particular no axiom equates all three references or assumes that every later initializer equals the first one.
+OnceLock is reachable from `native.authorized`. The generated static `native.authorized.LOADED` repeats a token three times; cell identity and interior updates are erased. The program-restricted projection in `Kernel.Model.Library` recomputes the initializer. Its soundness premise is that each actual Rust `LOADED[i]` is initialized only with the pure, total `Reference::load(REFERENCES[i])`. The static is private to `authorized`, its only `get_or_init` call uses precisely that index, and the three reference strings are immutable `include_str!` constants (`kernel/src/native.rs:27–34,318–324`). `LibraryModel.CacheCoherent` states the per-cell canonical-value invariant and `once_recompute_refines` proves value-level cache erasure under it. Success of the pinned reference loaders and independence of their observable contents from allocation and hash-table layout remain program refinement obligations. This projection does not specify arbitrary OnceLock clients or claim to preserve cached allocation identities. `onceInit` supplies the persistent state transition used by the simulation theorem.
 
-The mathematical map specifications require explicit Rust Eq/Borrow lawfulness hypotheses. The content abstraction also requires lawful, total, effect-free Hash and Clone dictionaries and stable keys; these are refinement obligations for concrete key types, not axioms about arbitrary user implementations. Scanning the representation is valid in that domain because internal hash/probe order cannot affect an outcome. Hash iteration order, growth policy and hash values remain opaque and carry only universal Rust guarantees. Neither hash values nor the list's representation order may decide a semantic proof.
+The mathematical map specifications require explicit Rust Eq/Borrow lawfulness hypotheses. The content abstraction also requires lawful, total, effect-free Hash and Clone dictionaries and stable keys; these are refinement obligations for concrete key types, not axioms about arbitrary user implementations. Scanning the representation is valid in that domain because internal hash/probe order cannot affect an outcome. Hash iteration order and growth policy remain opaque and carry only universal Rust guarantees. The pinned x86-64 FxHasher byte-write algorithm is defined in `Kernel.Model.FxHash`; primitive-write dispatch is erased by the imported Hasher interface. Neither hash values nor the list's representation order may decide a semantic proof.
 -/
 
 namespace Kernel.Model
@@ -130,9 +130,6 @@ axiom setOrder (m : std.collections.hash.set.HashSet T S A) : List T
 /-- Every Rust set traversal yields each member exactly once, in an unspecified order. -/
 axiom setOrder_perm (m : std.collections.hash.set.HashSet T S A) :
   (setOrder m).Perm (m.map.contents.entries.map Prod.fst)
-
-/-- Hash values are deliberately opaque and deterministic for the full sequence of writes, including write boundaries. No numeric hash equation is assumed. -/
-axiom fxFinish (writes : List (List Std.U8)) : Std.U64
 
 /-- Short-circuiting traversal consumes the failing/succeeding element before returning the remaining iterator. Closure state is threaded through every call. -/
 def iterAll (f : core.ops.function.FnMut F T Bool) : F → List T → Result (Bool × List T)

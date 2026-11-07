@@ -64,11 +64,6 @@ axiom std.sync.mpsc.Receiver (T : Type _) : Type
 @[rust_type "std::sync::mpsc::SyncSender"]
 axiom std.sync.mpsc.SyncSender (T : Type _) : Type
 
-/-- A trusted interior-mutability boundary: the generated static aliases three cells and the API omits state updates. See `Kernel.Model.onceInit` and the reachability documentation in `Kernel.Model.Collections`.
-
-    [std::sync::once_lock::OnceLock]
-    Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22
-    Name pattern: [std::sync::once_lock::OnceLock]
-    Visibility: public -/
+/-- A token for a OnceLock cell. The extracted API erases cell identity and interior updates; this type deliberately records no cache value. The program-specific coherence obligation is `LibraryModel.CacheCoherent`. -/
 @[rust_type "std::sync::once_lock::OnceLock"]
-axiom std.sync.once_lock.OnceLock (T : Type _) : Type
+def std.sync.once_lock.OnceLock (T : Type _) : Type := Unit
