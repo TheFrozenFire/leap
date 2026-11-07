@@ -29,14 +29,15 @@ theorem checker_defeq_terms_spec {W names}
     (h : check.Checker.defeq before a b = ok out)
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
     (hw : Terms.TermsWF before.en.t before.en.env locals)
-    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth) :
+    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
+    (scopeA : Needs.TermScoping W Δ a) (scopeB : Needs.TermScoping W Δ b) :
     CheckerPost W names G Δ before.en (out.1, out.2.en) locals
       (fun world d _ _ verdict => verdict = true → ∃ x y,
         EvalD world d σ a x ∧ EvalD world d σ b y ∧ ConvD world d x y) := by
   unfold check.Checker.defeq at h
   obtain ⟨⟨ra, en1⟩, ha, h⟩ := bind_eq_ok h
   obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1, G1, Δ1, hg1, hf1, inv1, hx1, hqa⟩ :=
-    checker_eval_term_terms (core W) extension ha inv hw root below
+    checker_eval_term_terms (core W) extension ha inv hw root below scopeA.bound
   dsimp only at env1
   cases ra with
   | Err error =>
@@ -55,6 +56,7 @@ theorem checker_defeq_terms_spec {W names}
     have below1 : σ.Below Δ1.depth := by rw [hf1.depth]; exact below
     obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2, G2, Δ2, hg2, hf2, inv2, hx2, hqb⟩ :=
       checker_eval_term_terms (core W1) extension hb inv1 hw1 (root.mono hx1) below1
+        (scopeB.transport wx1.toWorldExtends closed hf1).bound
     dsimp only at env2
     have growth2 : ReadingExtends en1.t en2.t en1.env en1.env :=
       ⟨arenaExtends_of_prefix nodes2, arenaExtends_of_prefix levels2, .refl _⟩

@@ -16,7 +16,8 @@ theorem checker_pi_spec {W names}
     (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
     (input : ExprReads before.en.t before.en.env (localTypes context) e expr)
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
-    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth) :
+    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
+    (scopeInput : Needs.TermScoping W Δ e) :
     CheckerPost W names G Δ before.en (.Ok (domain, body), after.en) (localTypes context)
       (fun world d _ _ pair => ∃ a b,
         ExprReads after.en.t after.en.env (localTypes context) pair.1 a ∧
@@ -43,7 +44,7 @@ theorem checker_pi_spec {W names}
       cases Result.ok_injective h
       obtain ⟨world, wx, environment, locals, nodes, levels, wf,
         ghost, frame, hg, hf, invariant, hs, checked⟩ :=
-        checker_whnf_spec core extension readback normalization inv closed hw telescope root below
+        checker_whnf_spec core extension readback normalization inv closed hw telescope root below scopeInput
       dsimp only at wx environment locals nodes levels wf
       have indexed : (arenaData after.en.t.scope.nodes)[handle.val]? = some (.Pi domain body) := by
         simpa using Terms.node_index indexed

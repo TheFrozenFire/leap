@@ -26,13 +26,14 @@ theorem checker_checked_conversion {W names}
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
     (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
-    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth) :
+    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
+    (scopeActual : Needs.TermScoping W Δ actual) (scopeExpected : Needs.TermScoping W Δ expected) :
     CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
       (fun world d _ _ _ => CheckedConversion world d σ after.en.t after.en.env
         (localTypes context) actual expected) := by
   obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
     G1, Δ1, hg1, hf1, inv1, hx1, inferred⟩ :=
-    checker_infer_spec core extension readback inference inv closed hw telescope root below
+    checker_infer_spec core extension readback inference inv closed hw telescope root below scopeActual
   dsimp only at wx1 env1 locals1 nodes1 levels1 hw1
   obtain ⟨code, expr, typing, exprRead, reification⟩ := inferred type rfl
   have closed1 := wx1.closed closed hw1 inv1.world
@@ -40,6 +41,8 @@ theorem checker_checked_conversion {W names}
   obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
     G2, Δ2, hg2, hf2, inv2, hx2, converted⟩ :=
     checker_defeq_terms_spec core extension comparison inv1 closed1 hw1 (root.mono hx1) below1
+      (scopeActual.transport wx1.toWorldExtends closed hf1)
+      (scopeExpected.transport wx1.toWorldExtends closed hf1)
   dsimp only at wx2 env2 locals2 nodes2 levels2 hw2
   obtain ⟨value, expectedValue, evaluation, expectedEvaluation, conversion⟩ := converted true rfl rfl
   have growth : ReadingExtends middle.en.t after.en.t middle.en.env after.en.env := by
