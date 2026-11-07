@@ -168,7 +168,7 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
                           G2 Δ2 TX TY hi2 (htx.mono hs2) hty
                           (by rw [hf02.depth]; exact hscTX _ hba)
                           (by rw [hf02.depth]; exact hscTY _ hbb)
-                          (huTX2 _ (hf02.allows _ hux)) (huTY _ (hf02.allows _ huy))
+                          (huTX2 _ (hf02.allows hux)) (huTY _ (hf02.allows huy))
                         have hg03 := hg02.trans hg3 hs02
                         have hf03 := hf02.trans hf3
                         have hs03 := hs02.trans hs3
@@ -208,7 +208,7 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
                                   rw [hg03.vals x slot hslot]
                                   exact hol)
                                 (by rw [hf03.depth]; exact ⟨hba, hbb⟩)
-                                (hf03.allows _ (LocalOrigin.join_allows hux huy)) hreads rfl hreadsLen hfields
+                                (hf03.allows (LocalOrigin.join_allows hux huy)) hreads rfl hreadsLen hfields
                             refine ⟨G4, Δ4, hg03.trans hg4 hs03, hf03.trans hf4, ?_, ?_, ?_⟩
                             · cases loopOut <;> cases Result.ok_injective h <;> exact hi4
                             · cases loopOut <;> cases Result.ok_injective h <;> exact hs03.trans hs4

@@ -47,7 +47,7 @@ theorem conv_lambdas_body (W : World) (names : verified_arena.Arena env.NameKey)
       obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.conv en2 dx dy _ hc3 G2 Δ2 D E hi2
         (hd.mono hs2) he (by rw [hf02.depth]; exact hscD Δ.depth hba)
         (by rw [hf02.depth]; exact hscE Δ.depth hbb)
-        (huD2 Δ2 (hf02.allows _ hux)) (huE Δ2 (hf02.allows _ huy))
+        (huD2 Δ2 (hf02.allows hux)) (huE Δ2 (hf02.allows huy))
       have hg03 := hg02.trans hg3 hs02
       have hf03 := hf02.trans hf3
       have hs03 := hs02.trans hs3
@@ -68,7 +68,7 @@ theorem conv_lambdas_body (W : World) (names : verified_arena.Arena env.NameKey)
               (by rw [hf03.depth]; exact hscD Δ.depth hba)
               (by rw [hf03.depth]; exact hscE Δ.depth hbb)
               (hg03.usableVal hf03 hx hux) (hg03.usableVal hf03 hy huy)
-              (hg3.usableVal hf3 (hd.mono hs2) (huD2 Δ2 (hf02.allows _ hux))) hpa hpb
+              (hg3.usableVal hf3 (hd.mono hs2) (huD2 Δ2 (hf02.allows hux))) hpa hpb
           have hol := LocalOrigin.Refines.join_left (G.handles.val x) (G.handles.val y)
           have hor := LocalOrigin.Refines.join_right hux huy
           have hdoms : (G2.pairOrigin dx dy).Refines (G.pairOrigin x y) :=

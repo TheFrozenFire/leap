@@ -23,8 +23,8 @@ def function : CVal := .neutral (.loc 7 1 localType none) []
 def captures : CEnv := root.push function
 def localCode : LocalCode := ⟨3, .sort (fun _ => 0), none⟩
 def frame : Ctx := ⟨0, [], 1, fun i => if i = 0 then some localCode
-  else if i = 1 then some ⟨7, localType, none⟩ else none, 1⟩
-def emptyFrame : Ctx := ⟨0, [], 1, fun _ => none, 2⟩
+  else if i = 1 then some ⟨7, localType, none⟩ else none, 1, []⟩
+def emptyFrame : Ctx := ⟨0, [], 1, fun _ => none, 2, []⟩
 
 theorem free_node : world.node 0#u32 = some (.Free 0#u32) := by simp [world]
 theorem bound_node : world.node 1#u32 = some (.Bound 0#u32) := by simp [world]

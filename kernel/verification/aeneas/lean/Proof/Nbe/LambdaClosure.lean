@@ -92,7 +92,7 @@ theorem conv_lambdas_closure_body (W : World) (names : verified_arena.Arena env.
           (hb.mono hs2) hc
           (by rw [hf02.depth]; exact hscB Δ.depth ⟨hbP, hba⟩)
           (by rw [hf02.depth]; exact hscC Δ.depth ⟨hbQ, hba⟩)
-          (huB2 Δ2 (hf02.allows _ ho)) (huC2 Δ2 (hf02.allows _ ho))
+          (huB2 Δ2 (hf02.allows ho)) (huC2 Δ2 (hf02.allows ho))
         refine ⟨G3, Δ3, hg02.trans hg3 hs02, hf02.trans hf3, hi3, hs02.trans hs3, ?_⟩
         intro verdict hr ht
         have hconv := (hq3 verdict hr ht).restrict (LocalOrigin.Refines.join huB2 huC2)
@@ -142,7 +142,7 @@ theorem conv_lambdas_closure_body (W : World) (names : verified_arena.Arena env.
               (htb.mono hs4) htc
               (by rw [hf04.depth]; exact hscTB Δ.depth ⟨hbP, hba⟩)
               (by rw [hf04.depth]; exact hscTC Δ.depth ⟨hbQ, hba⟩)
-              (huTB4 Δ4 (hf04.allows _ ho)) (huTC4 Δ4 (hf04.allows _ ho))
+              (huTB4 Δ4 (hf04.allows ho)) (huTC4 Δ4 (hf04.allows ho))
             have hg05 := hg04.trans hg5 hs04
             have hf05 := hf04.trans hf5
             have hs05 := hs04.trans hs5
@@ -168,7 +168,7 @@ theorem conv_lambdas_closure_body (W : World) (names : verified_arena.Arena env.
                   ((hb.mono hs2).mono hs25) (hc.mono hs25)
                   (by rw [hf05.depth]; exact hscB Δ.depth ⟨hbP, hba⟩)
                   (by rw [hf05.depth]; exact hscC Δ.depth ⟨hbQ, hba⟩)
-                  (huB5 Δ5 (hf05.allows _ ho)) (huC5 Δ5 (hf05.allows _ ho))
+                  (huB5 Δ5 (hf05.allows ho)) (huC5 Δ5 (hf05.allows ho))
                 refine ⟨G6, Δ6, hg05.trans hg6 hs05, hf05.trans hf6, hi6, hs05.trans hs6, ?_⟩
                 intro verdict hr hv
                 have hconv := (hq6 verdict hr hv).restrict (LocalOrigin.Refines.join huB5 huC5)

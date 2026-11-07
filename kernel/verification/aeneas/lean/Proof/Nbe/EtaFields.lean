@@ -94,7 +94,7 @@ theorem conv_structure_eta_loop_body (W : World) (names : verified_arena.Arena e
         ih.conv en1 p arg _ hconv G1 Δ1 P vs[idx.val] hi1 hp (ha.mono hs1)
           (by rw [hf1.depth]; exact hbp _ (hb _ hk))
           (by rw [hf1.depth]; exact hba _ hk)
-          (hup _ (hf1.allows _ (hu _ ho)))
+          (hup _ (hf1.allows (hu _ ho)))
           (hg1.usableVal hf1 ha (hua _ ho))
       have hg02 := hg1.trans hg2 hs1
       have hf02 := hf1.trans hf2
@@ -116,7 +116,7 @@ theorem conv_structure_eta_loop_body (W : World) (names : verified_arena.Arena e
                 obtain ⟨slot, hslot⟩ := Option.isSome_iff_exists.mp (Reads.isSome hx)
                 rw [hg02.vals x slot hslot]
                 exact hu)
-              (by rw [hf02.depth]; exact hk) (hf02.allows _ ho)
+              (by rw [hf02.depth]; exact hk) (hf02.allows ho)
               ((hargs.grow hs1 hg1).grow hs2 hg2) (hend'.trans hend) hlen hfields
           refine ⟨G3, Δ3, hg02.trans hg3 hs02, hf02.trans hf3, hi3, hs02.trans hs3, ?_⟩
           intro b hr ht

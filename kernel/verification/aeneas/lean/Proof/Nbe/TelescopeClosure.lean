@@ -32,7 +32,7 @@ theorem telescope_signature_closure_body (W : World)
     obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
       ih.telescope_signature en1 t k1 out h G1 Δ1 B hi1 ht
         (by rw [hf1.depth]; exact hsc Δ.depth ⟨hbP, hba⟩)
-        (hu Δ1 (hf1.allows _ (LocalOrigin.join_allows hup hux)))
+        (hu Δ1 (hf1.allows (LocalOrigin.join_allows hup hux)))
     refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, ?_⟩
     intro sig hr i hlt hbit Δ'' hcur ho
     have hinst := (hat.evidence trivial).grow hg2.locals

@@ -77,7 +77,7 @@ theorem conv_eta_closure_body (W : World) (names : verified_arena.Arena env.Name
           rw [hg3.vals c cv hcv]; exact huC2
         obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := ih.checked_type en3 c _ hc4 G3 Δ3 C hi3
           (hc.mono hs3) (by rw [hf03.depth]; exact hscC Δ.depth ⟨hbQ, hba⟩)
-          (huC3 Δ3 (hf03.allows _ ho))
+          (huC3 Δ3 (hf03.allows ho))
         have hg04 := hg03.trans hg4 hs03
         have hf04 := hf03.trans hf4
         have hs04 := hs03.trans hs4
@@ -96,7 +96,7 @@ theorem conv_eta_closure_body (W : World) (names : verified_arena.Arena env.Name
             (htb.mono hs4) htc
             (by rw [hf04.depth]; exact hscTB Δ.depth ⟨hbP, hba⟩)
             (by rw [hf04.depth]; exact hscTC Δ.depth (hscC Δ.depth ⟨hbQ, hba⟩))
-            (huTB4 Δ4 (hf04.allows _ ho)) (huTC4 Δ4 (hf04.allows _ ho))
+            (huTB4 Δ4 (hf04.allows ho)) (huTC4 Δ4 (hf04.allows ho))
           have hg05 := hg04.trans hg5 hs04
           have hf05 := hf04.trans hf5
           have hs05 := hs04.trans hs5
@@ -121,7 +121,7 @@ theorem conv_eta_closure_body (W : World) (names : verified_arena.Arena env.Name
                 ((hb.mono hs2).mono hs25) (hc.mono hs25)
                 (by rw [hf05.depth]; exact hscB Δ.depth ⟨hbP, hba⟩)
                 (by rw [hf05.depth]; exact hscC Δ.depth ⟨hbQ, hba⟩)
-                (huB5 Δ5 (hf05.allows _ ho)) (huC5 Δ5 (hf05.allows _ ho))
+                (huB5 Δ5 (hf05.allows ho)) (huC5 Δ5 (hf05.allows ho))
               refine ⟨G6, Δ6, hg05.trans hg6 hs05, hf05.trans hf6, hi6, hs05.trans hs6, ?_⟩
               intro verdict hr hv
               have hconv := (hq6 verdict hr hv).restrict (LocalOrigin.Refines.join huB5 huC5)

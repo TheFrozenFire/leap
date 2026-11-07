@@ -1,15 +1,9 @@
 import Proof.Nbe.Conversion
+import Proof.Nbe.FrameGrowth
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
 namespace Kernel.Proof.Nbe
-
-/-- Growing a checking frame preserves the local contexts an origin allows. -/
-theorem FrameGrows.allows {Δ Δ'} (h : FrameGrows Δ Δ') (o : LocalOrigin)
-    (ho : o.Allows Δ) : o.Allows Δ' := by
-  cases o with
-  | independent => trivial
-  | dependent c => exact h.context.trans ho
 
 /-- A usable existing value remains usable after an engine call. -/
 theorem GhostExtends.usableVal {G G' Δ Δ' R v a} (h : GhostExtends G G' R)
@@ -18,7 +12,7 @@ theorem GhostExtends.usableVal {G G' Δ Δ' R v a} (h : GhostExtends G G' R)
   obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (Reads.isSome hr)
   unfold Ghost.UsableVal
   rw [h.vals v x hx]
-  exact hf.allows _ hu
+  exact hf.allows hu
 
 /-- The parameter and scope components of an origin judgment survive frame growth. -/
 theorem AtOrigin.reframe {G o Δ Δ' P} (h : AtOrigin G o Δ P) (hf : FrameGrows Δ Δ') :

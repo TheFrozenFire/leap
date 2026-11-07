@@ -187,7 +187,6 @@ noncomputable def convVisit (fs : Proof.Core.Functions) (self : nbe.Engine) (x y
 theorem convVisit_spec (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hReplay : NeedsBC.EqualCacheReplaySpec W names)
-    (hGuard : NeedsBC.GuardedConvSpec W names fs)
     {self x y curX curY visited eager env out}
     (h : convVisit fs self x y curX curY visited eager env = ok out)
     {G Δ a b} (hi : Inv W G Δ names self)
@@ -234,7 +233,7 @@ theorem convVisit_spec (W : World) (names : verified_arena.Arena env.NameKey)
         exact hpending.push hx hy hk
       obtain ⟨⟨step, en1⟩, hstep, h⟩ := bind_eq_ok h
       obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
-        hGuard ih.conv_closure_call_once self curX curY _ hstep G Δ a b hi hx hy hba hbb hux huy
+        NeedsBC.guardedConv W names fs ih.conv_closure_call_once self curX curY _ hstep G Δ a b hi hx hy hba hbb hux huy
       cases step with
       | Err err =>
         repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
@@ -263,7 +262,7 @@ theorem convVisit_spec (W : World) (names : verified_arena.Arena env.NameKey)
               intro Δ' hc ho
               exact htransfer G2.locals hg2.locals Δ' hc ho (hev Δ' hc (href _ ho))
             exact hpushed G2 R2 (hg1.trans hg2 hs1) (hs1.trans hs2) hold
-          have hcurrent : (G.pairOrigin curX curY).Allows Δ1 := hf1.allows _ (LocalOrigin.join_allows hux huy)
+          have hcurrent : (G.pairOrigin curX curY).Allows Δ1 := hf1.allows (LocalOrigin.join_allows hux huy)
           obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
             ih.conv_loop0 en1 x y newX newY visited1 eager env out h G1 Δ1 a' b' hi1 hx' hy'
               (hba' _ (by rw [hf1.depth]; exact ⟨hba, hbb⟩))
@@ -280,8 +279,7 @@ theorem convVisit_spec (W : World) (names : verified_arena.Arena env.NameKey)
 theorem conv_loop0_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hSame : NeedsBC.SameClosureSpec W names)
-    (hReplay : NeedsBC.EqualCacheReplaySpec W names)
-    (hGuard : NeedsBC.GuardedConvSpec W names fs) :
+    (hReplay : NeedsBC.EqualCacheReplaySpec W names) :
     Contract.conv_loop0 W names (Proof.Core.body fs) := by
   intro self x y curX curY visited eager env out h G Δ a b hi hx hy hba hbb hux huy hpending
   dsimp only [Proof.Core.conv_loop0, Proof.Core.body] at h
@@ -339,7 +337,7 @@ theorem conv_loop0_body (W : World) (names : verified_arena.Arena env.NameKey)
               (ConvLoopPost W (G.pairOrigin curX curY) a b out) := by
           intro probe hvisit
           apply grow G1 Δ1 {en1 with probe} hg1 hf1 hs1
-          exact convVisit_spec W names fs ih hReplay hGuard hvisit
+          exact convVisit_spec W names fs ih hReplay hvisit
             (hi1.probeControls probe en1.exhausted) (hx.mono hs1) (hy.mono hs1)
             (by rw [hf1.depth]; exact hba) (by rw [hf1.depth]; exact hbb)
             (hg1.usableVal hf1 hx hux) (hg1.usableVal hf1 hy huy) hpending1

@@ -34,6 +34,7 @@ theorem body_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) (hco Δ hup) hua
     obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
       ih.infer _ true env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hcp.push hca) huse1
+        (hinv.termScopes.closures p _ hv hup).2
     refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩
     obtain ⟨τ, hτ, hsc, hu, hat⟩ := hq t ht
     have hpair : ((G.handles.env envId).join (G.handles.val a)).Refines (G.pairOrigin p a) :=
@@ -54,10 +55,10 @@ theorem Inv.probeControls {W G Δ names} {self : nbe.Engine}
     (h : Inv W G Δ names self) (probe : Option Std.U32) (exhausted : Bool) :
     Inv W G Δ names { self with probe, exhausted } :=
   ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
-      h.frame.locals, h.frame.rigidFree, h.frame.created⟩, h.current, h.scope,
+      h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope,
     ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
-      h.world.installer, h.world.known, h.world.natOp, h.world.authorized⟩,
-    h.store, h.cache, h.handles, h.termStore⟩
+      h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete⟩,
+    h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore⟩
 
 /-- Type conversion preserves the invariant while saving and restoring the
  probe controls, and derives conversion on every positive return. -/

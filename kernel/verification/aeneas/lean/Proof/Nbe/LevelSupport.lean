@@ -155,9 +155,9 @@ theorem Inv.levelStore {W G Δ names} {en : nbe.Engine}
     Inv W G Δ names {en with s := levelStore en.s u lists ids eqs} := by
   have hx := StoreExtends.levelStore (Rd.ofEngine names en) u lists ids eqs hu hl
   refine ⟨?_, h.current, h.scope, ?_,
-    ⟨h.store.extended, h.store.classes, h.store.spines, hw, h.store.strings⟩,
-    h.cache.levelStore u lists ids eqs hu hl hids heq, ?_, h.termStore⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_⟩
+    ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, hw, h.store.strings⟩,
+    h.cache.levelStore u lists ids eqs hu hl hids heq, ?_, ⟨h.termScopes.declarations, h.termScopes.closures⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
@@ -165,7 +165,7 @@ theorem Inv.levelStore {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn

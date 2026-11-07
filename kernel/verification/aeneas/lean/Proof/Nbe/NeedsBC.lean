@@ -1,4 +1,5 @@
 import Proof.Nbe.Contracts
+import Proof.Nbe.GuardBE
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -214,6 +215,25 @@ def GuardedConvSpec (W : World) (names : verified_arena.Arena env.NameKey)
     ConvStepContract W names (fun self x y => nbe.Engine.guarded
       ⟨Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepError.call_once fs⟩
       self (x, y))
+
+/-- The recursion guard preserves a verified conversion transition. -/
+theorem guardedConv (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : GuardedConvSpec W names fs := by
+  intro hf self x y out h G Δ a b hi hx hy hba hbb hux huy
+  unfold nbe.Engine.guarded at h
+  obtain ⟨i, hiDepth, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨G, Δ, .refl _ _, .refl _, hi.recursionDepth i1, .refl _, fun _ h => by cases h⟩
+  · obtain ⟨⟨r, self1⟩, hc, h⟩ := bind_eq_ok h
+    obtain ⟨G1, Δ1, hg, hframe, hinv1, hstore, hq⟩ :=
+      hf { self with depth := i } x y _ hc G Δ a b
+        (hi.recursionDepth i) hx hy hba hbb hux huy
+    obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨G1, Δ1, hg, hframe, hinv1.recursionDepth i1, hstore, hq⟩
 
 /-- Numeral expansion preserves the engine and certifies its constructor code. -/
 def NatConstructorSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=

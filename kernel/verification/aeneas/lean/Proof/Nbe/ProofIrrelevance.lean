@@ -70,7 +70,7 @@ theorem proof_irrelevant_body (W : World) (names : verified_arena.Arena env.Name
             obtain ⟨⟨rp, en4⟩, hc4, h⟩ := bind_eq_ok h
             obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := ih.is_prop_type en3 tx _ hc4 G3 Δ3 τx hi3
               htx (by rw [hf03.depth]; exact hscx Δ.depth hba)
-              (husex Δ3 (hf03.allows _ hux))
+              (husex Δ3 (hf03.allows hux))
             have hg04 := hg03.trans hg4 hs03
             have hf04 := hf03.trans hf4
             have hs04 := hs03.trans hs4
@@ -109,7 +109,7 @@ theorem proof_irrelevant_body (W : World) (names : verified_arena.Arena env.Name
                     ih.conv_types en5 tx ty _ hc6 G5 Δ5 τx τy hi5 (htx.mono (hs4.trans hs5)) hty
                       (by rw [hf05.depth]; exact hscx Δ.depth hba)
                       (by rw [hf05.depth]; exact hscy Δ.depth hbb)
-                      (husex5 Δ5 (hf05.allows _ hux)) (husey Δ5 (hf05.allows _ huy))
+                      (husex5 Δ5 (hf05.allows hux)) (husey Δ5 (hf05.allows huy))
                   have hg06 := hg05.trans hg6 hs05
                   have hf06 := hf05.trans hf6
                   have hs06 := hs05.trans hs6

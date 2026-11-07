@@ -32,7 +32,7 @@ theorem conv_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨T, ht, hscT, huT, hatT⟩ := hq1 t rfl
     obtain ⟨⟨r2, en2⟩, hc2, h⟩ := bind_eq_ok h
     obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := ih.whnf en1 t _ hc2 G1 Δ1 T hi1 ht
-      (by rw [hf1.depth]; exact hscT Δ.depth hbb) (huT Δ1 (hf1.allows _ huy))
+      (by rw [hf1.depth]; exact hscT Δ.depth hbb) (huT Δ1 (hf1.allows huy))
     have hg02 := hg1.trans hg2 hs1
     have hf02 := hf1.trans hf2
     have hs02 := hs1.trans hs2
@@ -69,7 +69,7 @@ theorem conv_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
           obtain ⟨⟨r4, en4⟩, hc4, h⟩ := bind_eq_ok h
           obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := ih.lam_domain en3 p _ hc4 G3 Δ3 P hi3
             (hp.mono hs3) (by rw [hf03.depth]; exact hscP Δ.depth (hscT Δ.depth hbb))
-            (hg3.usableVal hf3 hp (huP2 Δ2 (hf02.allows _ huy)))
+            (hg3.usableVal hf3 hp (huP2 Δ2 (hf02.allows huy)))
           have hg04 := hg03.trans hg4 hs03
           have hf04 := hf03.trans hf4
           have hs04 := hs03.trans hs4
@@ -90,7 +90,7 @@ theorem conv_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
             obtain ⟨G5, Δ5, hg5, hf5, hi5, hs5, hq5⟩ := ih.conv en4 dl dt _ hc5 G4 Δ4 D E hi4
               (hd.mono hs4) he (by rw [hf04.depth]; exact hscD Δ.depth hba)
               (by rw [hf04.depth]; exact hscE Δ.depth (hscP Δ.depth (hscT Δ.depth hbb)))
-              (huD4 Δ4 (hf04.allows _ hux)) (huE4 Δ4 (hf04.allows _ huy))
+              (huD4 Δ4 (hf04.allows hux)) (huE4 Δ4 (hf04.allows huy))
             have hg05 := hg04.trans hg5 hs04
             have hf05 := hf04.trans hf5
             have hs05 := hs04.trans hs5
@@ -112,7 +112,7 @@ theorem conv_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
                     (by rw [hf05.depth]; exact hscD Δ.depth hba)
                     (by rw [hf05.depth]; exact hscE Δ.depth (hscP Δ.depth (hscT Δ.depth hbb)))
                     (hg05.usableVal hf05 ha hux) (hg05.usableVal hf05 hb huy)
-                    (hg5.usableVal hf5 (hd.mono hs4) (huD4 Δ4 (hf04.allows _ hux)))
+                    (hg5.usableVal hf5 (hd.mono hs4) (huD4 Δ4 (hf04.allows hux)))
                 have hol := LocalOrigin.Refines.join_left (G.handles.val lam) (G.handles.val other)
                 have hor := LocalOrigin.Refines.join_right hux huy
                 have hdoms : (G4.pairOrigin dl dt).Refines (G.pairOrigin lam other) :=

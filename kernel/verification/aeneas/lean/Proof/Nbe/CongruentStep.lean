@@ -220,7 +220,7 @@ theorem compareBinders_spec (W : World) (names : verified_arena.Arena env.NameKe
       obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.congruent en2 dx dy budget _ hc3 G2 Δ2 D E hi2
         (hd.mono hs2) he (by rw [hf02.depth]; exact hscD Δ.depth hba)
         (by rw [hf02.depth]; exact hscE Δ.depth hbb)
-        (huD2 Δ2 (hf02.allows _ hux)) (huE Δ2 (hf02.allows _ huy))
+        (huD2 Δ2 (hf02.allows hux)) (huE Δ2 (hf02.allows huy))
       have hg03 := hg02.trans hg3 hs02
       have hf03 := hf02.trans hf3
       have hs03 := hs02.trans hs3
@@ -255,7 +255,7 @@ theorem compareBinders_spec (W : World) (names : verified_arena.Arena env.NameKe
               (by rw [hf03.depth]; exact hba) (by rw [hf03.depth]; exact hbb)
               (by rw [hf03.depth]; exact hscD Δ.depth hba)
               (hg03.usableVal hf03 hx hux) (hg03.usableVal hf03 hy huy)
-              (hg3.usableVal hf3 (hd.mono hs2) (huD2 Δ2 (hf02.allows _ hux)))
+              (hg3.usableVal hf3 (hd.mono hs2) (huD2 Δ2 (hf02.allows hux)))
           obtain ⟨useApply', x', y', budget2⟩ := capture
           repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
           cases Result.ok_injective h
@@ -373,7 +373,7 @@ theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKe
               (by rw [hf1.depth]; exact hbb.2)
               (by rw [hg1.spines _ _ hnodeX]; exact huSpX.trans (LocalOrigin.Refines.join_left _ _))
               (by rw [hg1.spines _ _ hnodeY]; exact huSpY.trans (LocalOrigin.Refines.join_right hux huy))
-              (hf1.allows _ (LocalOrigin.join_allows hux huy))
+              (hf1.allows (LocalOrigin.join_allows hux huy))
           refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, ?_, ?_, ?_⟩
           · cases loopOut <;> simp only [bind_ok] at h <;> cases Result.ok_injective h <;> exact hi2
           · cases loopOut <;> simp only [bind_ok] at h <;> cases Result.ok_injective h <;> exact hs1.trans hs2

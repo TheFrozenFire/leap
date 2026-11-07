@@ -115,7 +115,7 @@ theorem telescope_signature_body (W : World) (names : verified_arena.Arena env.N
           have hpi : IsPi P := isPi_of_test hp hcPi
           obtain ⟨⟨r5, en5⟩, hc5, h⟩ := bind_eq_ok h
           obtain ⟨G5, Δ5, hg5, hf5, hi5, hs5, hq5⟩ := ih.lam_domain en4 p _ hc5 G4 Δ4 P hi4 hp
-            (by rw [hf04.depth]; exact hscP Δ.depth hb) (huP Δ4 (hf04.allows _ hu))
+            (by rw [hf04.depth]; exact hscP Δ.depth hb) (huP Δ4 (hf04.allows hu))
           have hg05 := hg04.trans hg5 hs04
           have hf05 := hf04.trans hf5
           have hs05 := hs04.trans hs5
@@ -128,7 +128,7 @@ theorem telescope_signature_body (W : World) (names : verified_arena.Arena env.N
             obtain ⟨⟨r6, en6⟩, hc6, h⟩ := bind_eq_ok h
             obtain ⟨G6, Δ6, hg6, hf6, hi6, hs6, hq6⟩ := ih.type_level en5 dom _ hc6 G5 Δ5 D hi5 hd
               (by rw [hf5.depth, hf04.depth]; exact hscD Δ.depth (hscP Δ.depth hb))
-              (huD Δ5 (hf5.allows _ (huP Δ4 (hf04.allows _ hu))))
+              (huD Δ5 (hf5.allows (huP Δ4 (hf04.allows hu))))
             have hg06 := hg05.trans hg6 hs05
             have hf06 := hf05.trans hf6
             have hs06 := hs05.trans hs6
@@ -179,7 +179,7 @@ theorem telescope_signature_body (W : World) (names : verified_arena.Arena env.N
                   (hp.mono hs47) (hd.mono (hs6.trans hs7))
                   (by rw [hf07.depth]; exact hscP Δ.depth hb)
                   (by rw [hf07.depth]; exact hscD Δ.depth (hscP Δ.depth hb))
-                  (huP7 Δ7 (hf07.allows _ hu)) (huD7 Δ7 (hf07.allows _ hu))
+                  (huP7 Δ7 (hf07.allows hu)) (huD7 Δ7 (hf07.allows hu))
               have hg08 := hg07.trans hg8 hs07
               have hf08 := hf07.trans hf8
               have hs08 := hs07.trans hs8

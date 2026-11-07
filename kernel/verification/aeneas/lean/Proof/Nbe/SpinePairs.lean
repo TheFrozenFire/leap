@@ -107,7 +107,7 @@ theorem conv_spines_loop1_body (W : World) (names : verified_arena.Arena env.Nam
         intro en G1 Δ1 hg1 hf1 hi1 hs1 hhead hloop
         obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
           ih.conv_spines_loop1 iter' en x y sx sy ignored pairs sx1 sy1 slice env nodes metadata env1 out hloop
-            G1 Δ1 _ key o hi1 (by rw [hf1.depth]; exact hk) (hf1.allows _ ho) (ElimPairsIn.grow htail hs1 hg1)
+            G1 Δ1 _ key o hi1 (by rw [hf1.depth]; exact hk) (hf1.allows ho) (ElimPairsIn.grow htail hs1 hg1)
         refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, ?_⟩
         intro verdict hr ht Δ' hc hoa hp hs
         have htail' := hq2 verdict hr ht Δ' hc hoa hp hs

@@ -41,7 +41,7 @@ theorem coldNatL_spec (W : World) (names : verified_arena.Arena env.NameKey)
     have huse : UsableBy (G.pairOrigin x y) (G1.handles.val c) :=
       hu.trans (LocalOrigin.Refines.join_left _ _)
     cases Result.ok_injective h
-    have hctor : NatCtor W k C := hat Δ1 hi1.current (hf1.allows _ hux) rfl rfl
+    have hctor : NatCtor W k C := hat Δ1 hi1.current (hf1.allows hux) rfl rfl
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, ?_⟩
     intro step heq
     cases heq
@@ -89,7 +89,7 @@ theorem coldNatR_spec (W : World) (names : verified_arena.Arena env.NameKey)
     have huse : UsableBy (G.pairOrigin x y) (G1.handles.val c) :=
       hu.trans (LocalOrigin.Refines.join_right hux huy)
     cases Result.ok_injective h
-    have hctor : NatCtor W k C := hat Δ1 hi1.current (hf1.allows _ huy) rfl rfl
+    have hctor : NatCtor W k C := hat Δ1 hi1.current (hf1.allows huy) rfl rfl
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, ?_⟩
     intro step heq
     cases heq
@@ -143,7 +143,7 @@ theorem coldStrL_spec (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
       ih.whnf en1 c _ hc2 G1 Δ1 C hi1 hc
         (by rw [hf1.depth]; exact hsc Δ.depth hba)
-        (hu Δ1 (hf1.allows _ hux))
+        (hu Δ1 (hf1.allows hux))
     have hg02 := hg1.trans hg2 hs1
     have hf02 := hf1.trans hf2
     have hs02 := hs1.trans hs2
@@ -211,7 +211,7 @@ theorem coldStrR_spec (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
       ih.whnf en1 c _ hc2 G1 Δ1 C hi1 hc
         (by rw [hf1.depth]; exact hsc Δ.depth hbb)
-        (hu Δ1 (hf1.allows _ huy))
+        (hu Δ1 (hf1.allows huy))
     have hg02 := hg1.trans hg2 hs1
     have hf02 := hf1.trans hf2
     have hs02 := hs1.trans hs2

@@ -115,7 +115,7 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
         obtain ⟨T, ht, hscT, huT, hatT⟩ := hq1 t rfl
         obtain ⟨⟨r2, en2⟩, hc2, h⟩ := bind_eq_ok h
         obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := ih.whnf en1 t _ hc2 G1 Δ1 T hi1 ht
-          (by rw [hf1.depth]; exact hscT Δ.depth hba) (huT Δ1 (hf1.allows _ hux))
+          (by rw [hf1.depth]; exact hscT Δ.depth hba) (huT Δ1 (hf1.allows hux))
         have hg02 := hg1.trans hg2 hs1
         have hf02 := hf1.trans hf2
         have hs02 := hs1.trans hs2
@@ -207,7 +207,7 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
                             obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := ih.conv_types en3 p ty out h G3 Δ3 _ Y hi3
                               (hp.mono hs3) hty (by rw [hf03.depth]; exact hscP Δ.depth (hscT Δ.depth hba))
                               (by rw [hf03.depth]; exact hscY Δ.depth hbb)
-                              (huP3 Δ3 (hf03.allows _ hux)) (huY Δ3 (hf03.allows _ huy))
+                              (huP3 Δ3 (hf03.allows hux)) (huY Δ3 (hf03.allows huy))
                             have hol := LocalOrigin.Refines.join_left (G.handles.val x) (G.handles.val y)
                             have hor := LocalOrigin.Refines.join_right hux huy
                             refine ⟨G4, Δ4, hg03.trans hg4 hs03, hf03.trans hf4, hi4, hs03.trans hs4, ?_⟩

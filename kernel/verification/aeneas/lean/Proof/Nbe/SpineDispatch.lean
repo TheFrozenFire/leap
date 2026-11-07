@@ -211,7 +211,7 @@ theorem conv_spines_body (W : World) (names : verified_arena.Arena env.NameKey)
         (by rw [hg1.spines _ _ hnx]; exact horiginX.trans (LocalOrigin.Refines.join_left _ _))
         (by rw [hg1.spines _ _ hny]; exact horiginY.trans (LocalOrigin.Refines.join_right hux huy))
         (by rw [hf1.depth]; exact ⟨hbx, hby⟩)
-        (hf1.allows _ (LocalOrigin.join_allows hux huy)) hc
+        (hf1.allows (LocalOrigin.join_allows hux huy)) hc
       obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hp
       exact ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2,
         fun b hb ht Δ' hcur ho hp hs => .convSpines hhead (hq2 b hb ht Δ' hcur ho hp hs)⟩

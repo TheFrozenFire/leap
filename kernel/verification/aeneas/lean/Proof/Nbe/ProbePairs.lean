@@ -12,10 +12,10 @@ theorem Inv.probeStatus {W G Δ names} {self : nbe.Engine}
     (h : Inv W G Δ names self) (probe : Option U32) (exhausted aborted : Bool) :
     Inv W G Δ names { self with probe, exhausted, aborted } :=
   ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
-      h.frame.locals, h.frame.rigidFree, h.frame.created⟩, h.current, h.scope,
+      h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope,
     ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
-      h.world.installer, h.world.known, h.world.natOp, h.world.authorized⟩,
-    h.store, h.cache, h.handles, h.termStore⟩
+      h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete⟩,
+    h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore⟩
 
 /-- Spine probes certify every pair on a positive return; an undecided probe
  prevents a positive verdict even when the remaining pairs compare equal. -/
@@ -53,7 +53,7 @@ theorem probe_spines_loop1_body (W : World) (names : verified_arena.Arena env.Na
         intro en G1 Δ1 decided1 hg1 hf1 hi1 hs1 hhead hloop
         obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
           ih.probe_spines_loop1 iter' en x y sx sy ignored pairs sx1 sy1 decided1 slice env nodes metadata env1 out hloop
-            G1 Δ1 _ key o hi1 (by rw [hf1.depth]; exact hk) (hf1.allows _ ho) (ElimPairsIn.grow htail hs1 hg1)
+            G1 Δ1 _ key o hi1 (by rw [hf1.depth]; exact hk) (hf1.allows ho) (ElimPairsIn.grow htail hs1 hg1)
         refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, ?_⟩
         intro verdict hr ht
         obtain ⟨hd, ht'⟩ := hq2 verdict hr ht

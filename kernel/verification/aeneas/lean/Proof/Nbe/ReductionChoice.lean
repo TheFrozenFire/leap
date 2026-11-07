@@ -99,7 +99,7 @@ theorem reduceBothAction_spec {W names fs} (ih : CoreSpec W names fs) :
       (key := fun k => a.Below k ∧ b.Below k) (o := G.pairOrigin x y)
       (fun _ hk => hk.2) (by rw [hg1.vals _ _ hslot]; exact LocalOrigin.Refines.join_right hux huy)
       (by rw [hf1.depth]; exact ⟨hba, hbb⟩)
-      (hf1.allows _ (LocalOrigin.join_allows hux huy)) hcy
+      (hf1.allows (LocalOrigin.join_allows hux huy)) hcy
     cases ry with
     | Err err =>
       cases Result.ok_injective hc

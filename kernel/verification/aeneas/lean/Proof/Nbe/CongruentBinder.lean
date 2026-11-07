@@ -1,5 +1,6 @@
 import Proof.Nbe.ConversionEffects
 import Proof.Nbe.NeedsBC
+import Proof.Nbe.Scope
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -8,35 +9,6 @@ namespace Kernel.Proof.Nbe
 set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
 
-mutual
-/-- Scope bounds persist when the binder depth grows. -/
-theorem CVal.Below.mono {k j : Nat} (hj : k ≤ j) : ∀ {a : CVal}, a.Below k → a.Below j
-  | .neutral _ _, ⟨hh, hs⟩ => ⟨CHead.Below.mono hj hh, CElim.BelowAll.mono hj hs⟩
-  | .lam _ _ _, h | .pi _ _ _, h => CEnv.Below.mono hj h
-  | .lamType _ _ _, ⟨hd, hs⟩ => ⟨CVal.Below.mono hj hd, CEnv.Below.mono hj hs⟩
-  | .sort _, _ | .nat _, _ | .str _, _ | .unused, _ => trivial
-
-theorem CHead.Below.mono {k j : Nat} (hj : k ≤ j) : ∀ {h : CHead}, h.Below k → h.Below j
-  | .rigid _ _, ⟨hl, ht⟩ => ⟨lt_of_lt_of_le hl hj, CVal.Below.mono hj ht⟩
-  | .loc _ _ _ _, ht => CVal.Below.mono hj ht
-  | .const .., _ => trivial
-
-theorem CElim.BelowAll.mono {k j : Nat} (hj : k ≤ j) : ∀ {es : List CElim},
-    CElim.BelowAll k es → CElim.BelowAll j es
-  | [], _ => trivial
-  | .app _ :: _, ⟨ha, hs⟩ => ⟨CVal.Below.mono hj ha, CElim.BelowAll.mono hj hs⟩
-  | .proj .. :: es, h => CElim.BelowAll.mono (es := es) hj h
-
-theorem CEnv.Below.mono {k j : Nat} (hj : k ≤ j) : ∀ {σ : CEnv}, σ.Below k → σ.Below j
-  | .mk _ _, h => CEnv.BelowCells.mono hj h
-
-theorem CEnv.BelowCells.mono {k j : Nat} (hj : k ≤ j) : ∀ {cs : List (Option CVal)},
-    CEnv.BelowCells k cs → CEnv.BelowCells j cs
-  | [], _ => trivial
-  | none :: cs, h => CEnv.BelowCells.mono (cs := cs) hj h
-  | some _ :: _, ⟨ha, hs⟩ => ⟨CVal.Below.mono hj ha, CEnv.BelowCells.mono hj hs⟩
-end
-
 /-- Changing binder depth preserves the local contexts an origin allows. -/
 theorem LocalOrigin.allows_depth (o : LocalOrigin) (Δ : Ctx) (d : Nat) :
     o.Allows {Δ with depth := d} ↔ o.Allows Δ := by cases o <;> rfl
@@ -44,11 +16,14 @@ theorem LocalOrigin.allows_depth (o : LocalOrigin) (Δ : Ctx) (d : Nat) :
 /-- Binder depth can change independently of locals, checking scope and caches. -/
 theorem Inv.withDepth {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en) (d : U32) :
     Inv W G {Δ with depth := d.val} names {en with d} := by
-  refine ⟨⟨rfl, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, h.frame.created⟩,
+  refine ⟨⟨rfl, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩,
     h.current, h.scope,
     ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
-      h.world.installer, h.world.known, h.world.natOp, h.world.authorized⟩,
-    h.store, h.cache, h.handles, h.termStore⟩
+      h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete⟩,
+    h.store, h.cache, h.handles,
+    ⟨h.termScopes.declarations, fun v val hv hu => h.termScopes.closures v val hv (by
+      simpa only [Ghost.UsableVal, LocalOrigin.allows_depth] using hu)⟩,
+    h.prefixes, h.termStore⟩
   intro i l hl
   obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
   exact ⟨info, term, ht, hi, hidx, hv, hr, he.unscoped trivial (fun _ _ hh => hh)⟩
@@ -81,7 +56,7 @@ theorem under01Boolcongruent_stepclosure_body (W : World) (names : verified_aren
       (by change (Δ.depth < up.val ∧ D.Below up.val) ∧ True; exact ⟨⟨by omega, hbD.mono (by omega)⟩, trivial⟩)
       (by simpa only [Ghost.UsableVal, Δup, LocalOrigin.allows_depth] using hg1.usableVal hf1 hp hup)
       (by simpa only [Ghost.UsableVal, Δup, LocalOrigin.allows_depth] using hg1.usableVal hf1 hq huq)
-      (huv _ (by simpa only [Δup, LocalOrigin.allows_depth] using hf1.allows _ hud))
+      (huv _ (by simpa only [Δup, LocalOrigin.allows_depth] using hf1.allows hud))
   obtain ⟨down, hdownCall, h⟩ := bind_eq_ok h
   cases capture with
   | mk useApply' rest =>
@@ -102,7 +77,8 @@ theorem under01Boolcongruent_stepclosure_body (W : World) (names : verified_aren
     have hfout : FrameGrows Δ Δout :=
       ⟨hdownVal, hf2.scope.trans hf1.scope, hf2.context.trans hf1.context,
         ⟨hf2.extends_.params.trans hf1.extends_.params,
-          fun i l hl => hf2.extends_.locals i l (hf1.extends_.locals i l hl)⟩⟩
+          fun i l hl => hf2.extends_.locals i l (hf1.extends_.locals i l hl)⟩,
+        hf2.termLocals.trans hf1.termLocals⟩
     refine ⟨G2, Δout, hg1.trans hg2 hs1, hfout, hi2.withDepth down, hs1.trans hs2, ?_⟩
     intro verdict hr ht
     have hbody := hq2 verdict hr ht

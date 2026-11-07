@@ -122,7 +122,7 @@ theorem congruent_step_loop_body (W : World) (names : verified_arena.Arena env.N
           G1 Δ1 px py o hi1 (hpx.mono hs1) (hpy.mono hs1) hplen
           (by rw [hf1.depth]; exact hbpx) (by rw [hf1.depth]; exact hbpy)
           (by rw [hg1.spines _ _ hnxprev]; exact huPrevX.trans huX)
-          (by rw [hg1.spines _ _ hnyprev]; exact huPrevY.trans huY) (hf1.allows _ ho)
+          (by rw [hg1.spines _ _ hnyprev]; exact huPrevY.trans huY) (hf1.allows ho)
       refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, ?_⟩
       intro verdict hr ht Δ' hc hoa hp hs
       have hp' := hq2 verdict hr ht Δ' hc hoa hp hs

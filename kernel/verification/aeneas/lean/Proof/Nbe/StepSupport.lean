@@ -88,9 +88,9 @@ theorem predecessorAction_spec {W names} (hPred : NeedsBC.NatPredecessorSpec W n
       cases Result.ok_injective hc
       obtain ⟨a', hvx, hscx, hux', hpredx⟩ := hq1 _ rfl vx rfl
       obtain ⟨b', hvy, hscy, huy', hpredy⟩ := hq2 _ rfl vy rfl
-      have hpx : natPred W a = some a' := hpredx Δ1 hi1.current (hf1.allows _ hux) rfl rfl
+      have hpx : natPred W a = some a' := hpredx Δ1 hi1.current (hf1.allows hux) rfl rfl
       have hpy : natPred W b = some b' := hpredy Δ2 hi2.current
-        (hf2.allows _ (hg1.usableVal hf1 hy huy)) rfl rfl
+        (hf2.allows (hg1.usableVal hf1 hy huy)) rfl rfl
       refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun _ hr => ?_⟩
       cases hr
       refine ⟨a', b', hvx.mono hs2, hvy, fun k hk => hscx k hk.1, fun k hk => hscy k hk.2, ?_, ?_,

@@ -58,8 +58,8 @@ theorem conv_pis_closure_body (W : World) (names : verified_arena.Arena env.Name
         ih.conv en2 b c out h G2 Δ2 B C hi2 (hb.mono hs2) hc
           (by rw [hf02.depth]; exact hscB Δ.depth ⟨hbP, hba⟩)
           (by rw [hf02.depth]; exact hscC Δ.depth ⟨hbQ, hba⟩)
-          (huB2 Δ2 (hf02.allows _ (LocalOrigin.join_allows (LocalOrigin.join_allows hup huq) hux)))
-          (huC2 Δ2 (hf02.allows _ (LocalOrigin.join_allows (LocalOrigin.join_allows hup huq) hux)))
+          (huB2 Δ2 (hf02.allows (LocalOrigin.join_allows (LocalOrigin.join_allows hup huq) hux)))
+          (huC2 Δ2 (hf02.allows (LocalOrigin.join_allows (LocalOrigin.join_allows hup huq) hux)))
       refine ⟨G3, Δ3, hg02.trans hg3 hs02, hf02.trans hf3, hi3, hs02.trans hs3, ?_⟩
       intro verdict hr hv
       have hconv := (hq3 verdict hr hv).restrict (LocalOrigin.Refines.join huB2 huC2)
