@@ -114,4 +114,49 @@ theorem check_restored_spec {before after declaration}
   cases Result.ok_injective h
   exact ⟨checker, checked, created, restored_types_spec checking, rfl⟩
 
+/-- Ordered restored-declaration checks, each with its actual fresh checker and exact transfer of syntax and checking storage back to the parser. -/
+inductive RestoredChecks : parse.Input → List env.Decl → parse.Input → Prop
+  | nil {input} : RestoredChecks input [] input
+  | cons {before middle after declaration rest checker checked} :
+      check.Checker.new before.t before.env before.checks declaration.params = ok checker →
+      CheckSequence checker (restoredTypeChecks declaration) checked →
+      middle = {before with t := checked.en.t, checks := checked.en.s} →
+      RestoredChecks middle rest after → RestoredChecks before (declaration :: rest) after
+
+/-- The restored-declaration loop checks every remaining declaration in input order. -/
+theorem check_all_restored_loop_spec :
+    ∀ iter before after,
+      inductive.check_all_restored_loop iter before = ok (.Ok (), after) →
+      RestoredChecks before (iter.slice.val.drop iter.i) after := by
+  partial_induct inductive.check_all_restored_loop
+  intro rec ih iter before after h
+  dsimp only at h
+  obtain ⟨⟨item, next⟩, step, h⟩ := bind_eq_ok h
+  have remaining := slice_next_remaining env.Decl _ _ _ step
+  cases item with
+  | none =>
+    cases Result.ok_injective h
+    dsimp only at remaining ⊢
+    rw [remaining]
+    exact .nil
+  | some declaration =>
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+    obtain ⟨⟨result, middle⟩, call, h⟩ := bind_eq_ok h
+    cases result with
+    | Err error => simp at h
+    | Ok unit =>
+      obtain ⟨checker, checked, creation, checking, transfer⟩ := check_restored_spec call
+      have tail := ih _ _ _ h
+      dsimp only at remaining ⊢
+      rw [remaining]
+      exact .cons creation checking transfer tail
+
+/-- Public restored-block checking executes all signature and rule checks with their actual checker initialization and store transfers. -/
+theorem check_all_restored_spec {before after declarations}
+    (h : inductive.check_all_restored before declarations = ok (.Ok (), after)) :
+    RestoredChecks before declarations.val after := by
+  unfold inductive.check_all_restored at h
+  simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at h
+  simpa only [List.drop_zero] using check_all_restored_loop_spec _ _ _ h
+
 end Kernel.Proof.Inductive
