@@ -1518,39 +1518,26 @@ impl<C: Core> Elab<C> {
         }
         // `reduceCtorEq`: an equation between applications of different constructors is `False`.
         if cname == "Eq" && args.len() == 3 && self.simproc_on(ctx, "reduceCtorEq")
-            && let Some(r) = self.reduce_ctor_eq(e, args[0], args[1], args[2])?
+            && let Some(r) = self.reduce_ctor_eq(e, args[1], args[2])?
         {
             return Ok(Some(Step::Done(r)));
         }
         Ok(None)
     }
 
-    /// `a = b ↦ False` by `eq_false' (fun h => T.noConfusion h)` when `a` and `b` are, at instances
-    /// transparency, applications of different constructors of an inductive type without indices.
-    fn reduce_ctor_eq(&mut self, e: Expr, alpha: Expr, a: Expr, b: Expr) -> R<Option<SRes>> {
+    /// `a = b ↦ False` by `eq_false' (fun h => noConfusion h)` when `a` and `b` are, at instances
+    /// transparency, applications of different constructors.
+    fn reduce_ctor_eq(&mut self, e: Expr, a: Expr, b: Expr) -> R<Option<SRes>> {
         let (aw, bw) = self.m.with_transparency(T::Instances, |m| (m.whnf(a), m.whnf(b)));
         let (Some(ac), Some(bc)) = (self.m.is_constructor_app(aw), self.m.is_constructor_app(bw)) else { return Ok(None) };
         if ac == bc {
             return Ok(None);
         }
-        let alpha = self.m.whnf(alpha);
-        let (ind, iargs) = self.m.st_ref().app_args(alpha);
-        let E::Const(iname, us) = self.m.st_ref().get(ind) else { return Ok(None) };
-        if !matches!(self.m.const_kind(iname), Some(crate::env::Kind::Induct { nindices: 0, .. })) {
-            return Ok(None);
-        }
-        let mut levels = vec![crate::level::LevelStore::ZERO];
-        levels.extend_from_slice(self.m.st_ref().lv.list_get(us));
-        let nc = self.m.st().names.str(iname, "noConfusion");
-        let nc = self.m.st().cnst(nc, &levels);
         let fls = self.mk_const_app("False", &[], &[]);
         let saved = self.m.lctx();
         let hn = self.m.n("h");
         let h = self.m.push_local(hn, e, None, BI::Default, false);
-        let mut all = iargs.to_vec();
-        all.extend([fls, a, b, h]);
-        let val = self.m.st().apps(nc, &all);
-        let lam = self.m.mk_lambda(&[h], val);
+        let lam = self.mk_no_confusion(fls, h).and_then(|val| self.m.mk_lambda(&[h], val));
         self.m.set_lctx(saved);
         let proof = self.mk_const_app("eq_false'", &[], &[e, lam?]);
         Ok(Some(SRes { expr: fls, proof: Some(proof) }))
