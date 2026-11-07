@@ -150,6 +150,53 @@ theorem swar_word_run {bytes : Slice U8} {start : Usize} {word : U64} {len : Usi
     omega
   exact he ▸ hn
 
+/-- A successful SWAR natural scan consumes a bounded newline-free prefix. -/
+theorem swar_natural_beforeNewline {bytes : Slice U8} {n : U64} {len : Usize}
+    (h : ingest.swar_natural bytes = ok (some (n, len))) :
+    BeforeNewline ⟨bytes, len⟩ := by
+  unfold ingest.swar_natural at h
+  obtain ⟨w0, hw0, h⟩ := bind_eq_ok h
+  cases w0 with
+  | none => simp at h
+  | some w0 =>
+    obtain ⟨r0, hr0, h⟩ := bind_eq_ok h
+    obtain ⟨hb0, he0, hn0⟩ := swar_word_run hw0 hr0
+    have hprefix : BeforeNewline ⟨bytes, r0⟩ := by
+      simpa [BeforeNewline, List.slice] using And.intro he0 hn0
+    split at h
+    · split at h
+      · cases Option.some.inj (Result.ok_injective h)
+        exact hprefix
+      · obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Option.some.inj (Result.ok_injective h)
+        exact hprefix
+    · rename_i hb
+      have he : r0.val = 8 := by scalar_tac
+      obtain ⟨w1, hw1, h⟩ := bind_eq_ok h
+      cases w1 with
+      | none => simp at h
+      | some w1 =>
+        obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
+        obtain ⟨hb1, he1, hn1⟩ := swar_word_run hw1 hr1
+        split at h
+        · obtain ⟨_, _, h⟩ := bind_eq_ok h
+          cases Option.some.inj (Result.ok_injective h)
+          simpa [BeforeNewline, he] using hprefix
+        · simp at h
+        · obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨stop, hs, h⟩ := bind_eq_ok h
+          cases Option.some.inj (Result.ok_injective h)
+          have hadd := UScalar.add_equiv 8#usize r1
+          rw [hs] at hadd
+          simp only [Result.match.ok] at hadd
+          have hstop : len.val = 8 + r1.val := by scalar_tac
+          apply beforeNewline_advance hprefix (stop := len) (by scalar_tac) (by scalar_tac)
+          simpa [he, hstop] using hn1
+
 end
 
 end Kernel.Proof.Reader
