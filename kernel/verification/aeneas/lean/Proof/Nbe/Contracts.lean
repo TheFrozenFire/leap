@@ -434,8 +434,13 @@ def conv_lambdas (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def conv_lambdas_closure_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def body_type (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+/-- A lambda's body type is inferred at full grade under its captured
+  environment extended by the supplied argument. -/
+def body_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Val2Contract W names (fun Δ a v τ => match a with
+    | .lam _ σ b => InferD W Δ .full (σ.push v) b τ
+    | _ => False) (Proof.Core.body_type fs)
 def conv_eta (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def conv_eta_closure_call_once (_W : World)
@@ -771,7 +776,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.body_type.admissible
+      (Val2Contract W names (fun Δ a v τ => match a with
+        | .lam _ σ b => InferD W Δ .full (σ.push v) b τ
+        | _ => False))
+      (by unfold Val2Contract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
