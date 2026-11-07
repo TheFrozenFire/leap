@@ -27,7 +27,7 @@ noncomputable def probeSpineTail (fs : Proof.Core.Functions) (self : nbe.Engine)
 /-- The tail's positive verdict certifies its head's full elimination comparison. -/
 theorem probeSpineTail_spec {W names fs self G Δ x y sx sy mask ch ex ey o out env0} {key : Nat → Prop}
     (ih : CoreSpec W names fs) (hi : Inv W G Δ names self)
-    (hguard : CollectorSkipGuard nbe.Engine.probe_spines_loop0 self) (hmask : IgnorableMask W G.locals ch mask)
+    (hmask : IgnorableMask W G.locals ch mask)
     (hx : Reads (Rd.ofEngine names self) .spine sx ex)
     (hy : Reads (Rd.ofEngine names self) .spine sy ey) (hlen : ex.length = ey.length)
     (hbx : ∀ k, key k → CElim.BelowAll k ex) (hby : ∀ k, key k → CElim.BelowAll k ey)
@@ -38,7 +38,7 @@ theorem probeSpineTail_spec {W names fs self G Δ x y sx sy mask ch ex ey o out 
   unfold probeSpineTail at hc
   simp only [smallvec.SmallVec.new, alloc.vec.Vec.new, bind_ok] at hc
   obtain ⟨⟨pairs, sx1, sy1⟩, hcollect, hc⟩ := bind_eq_ok hc
-  have hresult := probe_spines_collect hi hmask hguard sx sy _ ex ey [] _ hcollect hx hy hlen
+  have hresult := probe_spines_collect hi hmask sx sy _ ex ey [] _ hcollect hx hy hlen
     hbx hby hux huy (.nil) (fun _ _ _ _ _ hs _ => hs)
   obtain ⟨heq, pre, codes, hpre, hpairs, hcomplete⟩ := hresult
   simp only [smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref,
@@ -115,8 +115,7 @@ theorem probe_spines_body_eq (fs : Proof.Core.Functions) (self : nbe.Engine) (x 
           simp only [bind_ok, Aeneas.Std.bind_assoc] | split)
 
 theorem probeSpinesDispatch_spec (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hguard : ∀ self G Δ, Inv W G Δ names self → CollectorSkipGuard nbe.Engine.probe_spines_loop0 self) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     SpineContract W names (probeSpinesDispatch fs) := by
   intro self x y out hc G Δ ch ex ch' ey hi hx hy hbx hby hux huy hhead
   unfold probeSpinesDispatch at hc
@@ -145,7 +144,7 @@ theorem probeSpinesDispatch_spec (W : World) (names : verified_arena.Arena env.N
     obtain ⟨hexistsY, horiginY⟩ := neutral_spine_origins hi hy hvy
     obtain ⟨nx, hnx⟩ := Option.isSome_iff_exists.mp hexistsX
     obtain ⟨ny, hny⟩ := Option.isSome_iff_exists.mp hexistsY
-    have hp := probeSpineTail_spec ih hi1 (hguard _ _ _ hi1) (hq1 mask rfl)
+    have hp := probeSpineTail_spec ih hi1 (hq1 mask rfl)
       (hspx.mono hs1) (hspy.mono hs1) hlen'
       (key := fun k => (CVal.neutral ch ex).Below k ∧ (CVal.neutral ch' ey).Below k)
       (o := G.pairOrigin x y)
@@ -160,15 +159,14 @@ theorem probeSpinesDispatch_spec (W : World) (names : verified_arena.Arena env.N
 
 /-- Probe spine conversion derives a positive verdict from all retained comparisons. -/
 theorem probe_spines_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hguard : ∀ self G Δ, Inv W G Δ names self → CollectorSkipGuard nbe.Engine.probe_spines_loop0 self) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.probe_spines W names (Proof.Core.body fs) := by
   intro self x y out hc G Δ ch ex ch' ey hi hx hy hbx hby hux huy hhead
   rw [probe_spines_body_eq] at hc
   unfold probeSpinesEntry at hc
   split at hc
   · exact ih.conv_spines self x y out hc G Δ ch ex ch' ey hi hx hy hbx hby hux huy hhead
-  · exact probeSpinesDispatch_spec W names fs ih hguard self x y out hc G Δ ch ex ch' ey
+  · exact probeSpinesDispatch_spec W names fs ih self x y out hc G Δ ch ex ch' ey
       hi hx hy hbx hby hux huy hhead
 
 end Kernel.Proof.Nbe

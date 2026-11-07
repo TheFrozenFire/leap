@@ -16,43 +16,6 @@ def CollectedSpines (W : World) (R : Rd) (G : Ghost) (key : Nat → Prop)
     ElimPairsIn R G key o out.1.data.val.reverse codes ∧
     SpineCompletion W G.locals o h fullX fullY pre pre codes
 
-/-- The collector's generated body requires both inclusive projection counts to be zero. -/
-noncomputable def checkedCollectorBody
-    (recurse : nbe.Engine → U64 → SpinePairs → U32 → U32 → Result (SpinePairs × U32 × U32))
-    (self : nbe.Engine) (mask : U64) (pairs : SpinePairs) (sx sy : U32) : Result (SpinePairs × U32 × U32) := do
-  if sx != sy then
-    let ix ← lift (UScalar.cast .Usize sx)
-    let nx ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.SpineNode) self.s.spines ix
-    let iy ← lift (UScalar.cast .Usize sy)
-    let ny ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.SpineNode) self.s.spines iy
-    let pos ← nx.len - 1#u32
-    let choice : Sum Unit (SpinePairs × nbe.SpineNode × nbe.SpineNode) ← if pos < 64#u32 then do
-      let bit ← 1#u64 <<< pos
-      let masked ← lift (mask &&& bit)
-      let skip : Sum Unit (SpinePairs × nbe.SpineNode × nbe.SpineNode) ← if masked != 0#u64 then
-        if nx.projections = 0#u32 then
-          if ny.projections = 0#u32 then ok (Sum.inr (pairs, nx, ny)) else ok (Sum.inl ())
-        else ok (Sum.inl ())
-      else ok (Sum.inl ())
-      match skip with
-      | .inl _ => ok (.inl ())
-      | .inr _ => ok skip
-    else ok (.inl ())
-    let (pairs', nx', ny') ← match choice with
-      | .inl _ => do
-        let pairs' ← smallvec.SmallVec.push (ArrayT8.Insts.SmallvecArray SpinePair) pairs (pos, nx.elim, ny.elim)
-        ok (pairs', nx, ny)
-      | .inr t => ok t
-    recurse self mask pairs' nx'.prev ny'.prev
-  else ok (pairs, sx, sy)
-
-/-- The translated collector satisfies the unfolding equation with the two-sided skip guard. -/
-def CollectorSkipGuard
-    (f : nbe.Engine → U64 → SpinePairs → U32 → U32 → Result (SpinePairs × U32 × U32))
-    (self : nbe.Engine) : Prop :=
-  ∀ mask pairs sx sy out, f self mask pairs sx sy = ok out →
-    checkedCollectorBody f self mask pairs sx sy = ok out
-
 /-- A natural-number bit selected by a nonzero masked power is set. -/
 theorem mask_bit_of_nonzero {mask bit : U64} {i : U32}
     (hi : i.val < 64) (hshift : 1#u64 <<< i = ok bit)
@@ -78,10 +41,9 @@ theorem Reads.spine_empty {R sp es} (hr : Reads R .spine sp es) (he : es = []) :
   | nil => rfl
   | snoc _ _ _ _ => simp at he
 
-/-- Collecting matching-length prees preserves every comparison needed by their spines. -/
+/-- Collecting matching-length prefixes preserves every comparison needed by their spines. -/
 theorem conv_spines_collect {W names self G Δ key o hd fullX fullY mask}
-    (hi : Inv W G Δ names self) (hmask : IgnorableMask W G.locals hd mask)
-    (hguard : CollectorSkipGuard nbe.Engine.conv_spines_loop0 self) :
+    (hi : Inv W G Δ names self) (hmask : IgnorableMask W G.locals hd mask) :
     ∀ (sx sy : U32) (pairs : SpinePairs) xs ys codes out,
       nbe.Engine.conv_spines_loop0 self mask pairs sx sy = ok out →
       Reads (Rd.ofEngine names self) .spine sx xs →
@@ -97,8 +59,7 @@ theorem conv_spines_collect {W names self G Δ key o hd fullX fullY mask}
   | h n ih =>
     intro ys codes out hc hx hy hlen hbx hby hux huy hp hcomp
     have hlen : xs.length = ys.length := hn.trans hlen
-    have hc := hguard mask pairs sx sy out hc
-    unfold checkedCollectorBody at hc
+    rw [nbe.Engine.conv_spines_loop0] at hc
     split at hc
     · rename_i hne
       have hne' : sx ≠ sy := by simpa using hne
@@ -210,10 +171,9 @@ theorem conv_spines_collect {W names self G Δ key o hd fullX fullY mask}
       subst ys
       exact ⟨rfl, xs, codes, hx, hp, hcomp⟩
 
-/-- Collecting matching-length prees preserves every comparison needed by their spines. -/
+/-- Collecting matching-length prefixes preserves every comparison needed by their spines. -/
 theorem probe_spines_collect {W names self G Δ key o hd fullX fullY mask}
-    (hi : Inv W G Δ names self) (hmask : IgnorableMask W G.locals hd mask)
-    (hguard : CollectorSkipGuard nbe.Engine.probe_spines_loop0 self) :
+    (hi : Inv W G Δ names self) (hmask : IgnorableMask W G.locals hd mask) :
     ∀ (sx sy : U32) (pairs : SpinePairs) xs ys codes out,
       nbe.Engine.probe_spines_loop0 self mask pairs sx sy = ok out →
       Reads (Rd.ofEngine names self) .spine sx xs →
@@ -229,8 +189,7 @@ theorem probe_spines_collect {W names self G Δ key o hd fullX fullY mask}
   | h n ih =>
     intro ys codes out hc hx hy hlen hbx hby hux huy hp hcomp
     have hlen : xs.length = ys.length := hn.trans hlen
-    have hc := hguard mask pairs sx sy out hc
-    unfold checkedCollectorBody at hc
+    rw [nbe.Engine.probe_spines_loop0] at hc
     split at hc
     · rename_i hne
       have hne' : sx ≠ sy := by simpa using hne
