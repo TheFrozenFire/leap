@@ -190,4 +190,13 @@ def FreshSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
         ReadsVal R result (.rigidVar i.val D) ∧
           UsableBy (G.handles.val dom) (G'.handles.val result))
 
+/-- The neutral-head test certifies head identity and preserves the evaluator. -/
+def SameHeadSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self x y same self', nbe.Engine.same_head self x y = ok (same, self') →
+    ∀ G Δ hx ex hy ey, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) x (.neutral hx ex) →
+      ReadsVal (Rd.ofEngine names self) y (.neutral hy ey) →
+      G.UsableVal Δ x → G.UsableVal Δ y →
+      EnginePost W names G Δ self (.Ok same, self') (fun _ _ _ result => result = true → SameHead hx hy)
+
 end Kernel.Proof.Nbe.NeedsBC
