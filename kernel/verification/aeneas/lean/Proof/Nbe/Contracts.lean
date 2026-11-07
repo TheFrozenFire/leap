@@ -278,11 +278,25 @@ def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
     Prop := ValContract W names (fun Δ a D => Derives W Δ (.dom a D)) f
 
+/-- The weak-head loop returns a derived reduction result or a Rust error. -/
+def WhnfLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → Std.U32 → nbe.V → Std.U32 → env.Environment →
+      Result (Sum (nbe.Engine × nbe.V) (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+  ∀ (self : nbe.Engine) i cur i1 env out,
+    f self i cur i1 env = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) cur a →
+      a.Below Δ.depth → G.UsableVal Δ cur →
+      EnginePost W names G Δ self
+        (match out with | .inl (en, v) => (.Ok v, en) | .inr out => out)
+        (fun Δ' G' => ValOut a.Below (G.handles.val cur)
+          (fun Δ'' b => WhnfD W Δ'' a b) Δ' G')
+
 /-! ## The contracts of the shared fixed point
 
 Each function of the 116-function block has its own contract, `True` where it
 promises nothing yet. `CoreSpec` is their conjunction, so that body cases are
 proved separately under it for the recursive calls. -/
+
 
 namespace Contract
 
@@ -313,8 +327,8 @@ def ty_pi (_W : World)
 def whnf (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ValContract W names (fun Δ a b => WhnfD W Δ a b) (Proof.Core.whnf fs)
-def whnf_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def whnf_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop := WhnfLoopContract W names (Proof.Core.whnf_loop fs)
 def step (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    StepContract W names (Proof.Core.step fs)
@@ -644,7 +658,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (ValContract W names (fun Δ a b => WhnfD W Δ a b))
       (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.whnf_loop.admissible (WhnfLoopContract W names)
+      (by unfold WhnfLoopContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.step.admissible (StepContract W names)
       (by unfold StepContract; admissible_ok_imp)
