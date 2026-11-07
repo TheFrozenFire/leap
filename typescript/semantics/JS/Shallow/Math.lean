@@ -160,6 +160,20 @@ theorem toIntP_spec {n : Number} {k : Int} (h : toIntP n = some k) : Number.ofIn
     · cases h
   · cases h
 
+theorem toIntP_ofInt (k : Int) (hk : k.natAbs ≤ 2^53) : toIntP (Number.ofInt k) = some k := by
+  unfold toIntP
+  rw [Number.toRat?_ofInt k hk]
+  simp [hk]
+
+/-- `Math.floor(n / 2)` of a safe natural number `n`. -/
+theorem toIntP_floor_half (n : Nat) (hn : n < 2^53) :
+    toIntP (Number.floor (Number.div (Number.ofInt n) (Number.ofInt 2))) = some ((n : Int) / 2) := by
+  have h := Number.floor_div_ofNat_two n hn
+  simp only [Number.ofNat_eq_ofInt] at h
+  rw [show ((2 : Nat) : Int) = 2 from rfl] at h
+  rw [h, toIntP_ofInt _ (by omega)]
+  simp
+
 /-- A Number used as an integer, stuck unless it is a safe integer. -/
 theorem pure_ofNum {e : Expr} {f : σ → Option Number} (h : SimPure Δ scs e f) :
     SimPure Δ scs e (fun s => (f s).bind toIntP) := by

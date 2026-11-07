@@ -222,13 +222,16 @@ namespace JS
 attribute [ts_model] Shallow.SM.seq Shallow.SM.bind Shallow.SM.step Shallow.SM.skip Shallow.SM.ite Shallow.SM.lift
   Shallow.SM.ret Shallow.SM.retWith Shallow.SM.brk Shallow.SM.cont Shallow.runModel Shallow.safe Shallow.iadd
   Shallow.isub Shallow.imul Shallow.isar1 Shallow.ihalf Shallow.idx Shallow.read Shallow.upd Shallow.len
-  Shallow.arrayOf Shallow.sliceA Shallow.pushA Shallow.slen Shallow.sidx Shallow.headTail Shallow.tmpl List.zip_cons_cons
+  Shallow.toIntP_floor_half Shallow.lt Shallow.gt Shallow.le Shallow.ge Shallow.eq beq_iff_eq Shallow.arrayOf Shallow.sliceA Shallow.pushA Shallow.slen Shallow.sidx Shallow.headTail Shallow.tmpl List.zip_cons_cons
   List.zip_nil_left List.zip_nil_right JSString.length_append Option.bind_none Option.map_none
-  Array.size_empty Array.size_push Array.size_append Array.append_empty Array.empty_append Array.extract_size Nat.zero_le
-  Int.toNat_zero Int.toNat_natCast reduceIte reduceDIte
+  List.size_toArray List.length_cons List.length_nil Array.size_empty Array.size_push Array.size_append Array.append_empty Array.empty_append Array.extract_size Nat.zero_le
+  Int.natAbs_zero Int.toNat_zero Int.toNat_one Int.toNat_natCast Option.getD_none Option.getD_some reduceIte reduceDIte
 
 @[ts_model] theorem Shallow.toNum_number (n : Number) : Shallow.Numeric.toNum n = n := rfl
 @[ts_model] theorem Shallow.toNum_int (i : Int) : Shallow.Numeric.toNum i = Number.ofInt i := rfl
+@[ts_model] theorem Shallow.toNum_option (x : Option Number) : Shallow.Numeric.toNum x = Shallow.num x := rfl
+@[ts_model] theorem Shallow.num_some (n : Number) : Shallow.num (some n) = n := rfl
+@[ts_model] theorem Shallow.eqU_some (n t : Number) : Shallow.eqU (some n) t = Number.equal n t := rfl
 
 /-- The length of a string literal. -/
 dsimproc [ts_model] Shallow.reduceLiteralLength (JSString.length (JSString.ofString _)) := fun e => do
@@ -247,7 +250,7 @@ open Lean Meta Elab Tactic
 /-- `simp` with `ts_model`, deciding the tests of `if`s by a hypothesis or `omega`. -/
 syntax "ts_model_simp" (Lean.Parser.Tactic.location)? : tactic
 macro_rules
-  | `(tactic| ts_model_simp $[$loc]?) => `(tactic| simp (disch := first | assumption | omega | (simp only [ts_measure] at *; omega)) only [ts_model, Shallow.ite_pos,
+  | `(tactic| ts_model_simp $[$loc]?) => `(tactic| simp (disch := first | assumption | omega | (simp only [ts_measure, Array.size_extract] at *; omega)) only [ts_model, Shallow.ite_pos,
       Shallow.ite_neg, Shallow.dite_pos, Shallow.dite_neg, decide_eq_true, decide_eq_false, decide_eq_true_eq, decide_eq_false_iff_not, Option.some.injEq, reduceCtorEq,
       Shallow.Res.ok.injEq, Shallow.Res.ret.injEq, and_true, true_and, and_self, not_true_eq_false, not_false_eq_true,
       imp_false, false_implies, implies_true, Bool.true_eq_false, Bool.false_eq_true, exists_eq', exists_eq_left', and_imp,
@@ -295,8 +298,14 @@ partial def splitCandidate (env : Environment) (e : Lean.Expr) : MetaM (Option (
   | .mdata _ b | .proj _ _ b => splitCandidate env b
   | _ => return none
 
-/-- Side conditions of the facts `ts_exec` applies: a hypothesis, arithmetic, or `simp_all`. -/
-macro "ts_side" : tactic => `(tactic| first | assumption | omega | (simp only [ts_model, ts_measure] at *; omega) | (simp_all; done))
+/-- Side conditions of the facts `ts_exec` applies: a hypothesis, arithmetic with the lengths of permuted lists, or `simp_all`. -/
+elab "ts_side" : tactic => withMainContext do
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    if (← whnfR (← instantiateMVars d.type)).isAppOfArity ``List.Perm 3 then
+      evalTactic (← `(tactic| have := List.Perm.length_eq $(mkIdent d.userName)))
+  let lengths ← `(tactic| (simp only [ts_model, ts_measure, Array.size_extract, Array.length_toList, List.length_append, Array.toList_append] at *; omega))
+  evalTactic (← `(tactic| first | assumption | omega | ($lengths:tactic) | (simp_all; done)))
 
 /-- Applies the fact `f`, a theorem `∀ xs, hyps → ∃ r, g xs = some r ∧ post`, to the call `call` of `g`, proving `hyps` by `ts_side`, and rewrites the call to its result everywhere. -/
 def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
@@ -311,7 +320,7 @@ def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
     let r := mkIdent (← mkFreshUserName `r)
     let hr := mkIdent (← mkFreshUserName `h)
     let hp := mkIdent (← mkFreshUserName `h)
-    evalTactic (← `(tactic| obtain ⟨$r, $hr, $hp⟩ := $f $argStx* $sides*))
+    Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| obtain ⟨$r, $hr, $hp⟩ := $f $argStx* $sides*))
     let ok ← withMainContext do
       let some d := (← getLCtx).findFromUserName? hr.getId | return false
       let some (_, lhs, _) := (← instantiateMVars d.type).eq? | return false
@@ -380,17 +389,24 @@ elab "ts_exec " "[" facts:term,* "]" : tactic => tsExec facts.getElems 64
 
 open Lean Meta Elab Tactic
 
-/-- The closing stage of a contract obligation's generated proof: `simp_all` with `ts_simp` and the facts, then `omega` or `grind` with the facts and the unfolding equations `eqs`, or `grind` alone. -/
+/-- The closing stage of a contract obligation's generated proof: `simp_all` with `ts_simp` and the facts, then `omega` or `grind` with the facts, the unfolding equations `eqs` and the lengths of permuted lists, or `grind` alone. -/
 syntax "ts_auto " "[" term,* "]" " [" term,* "]" : tactic
 macro_rules
   | `(tactic| ts_auto [$facts,*] [$eqs,*]) => do
     let simps ← facts.getElems.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:term)
     let simps := #[← `(Lean.Parser.Tactic.simpLemma| ts_simp), ← `(Lean.Parser.Tactic.simpLemma| ts_measure)] ++ simps
     let grinds ← (facts.getElems ++ eqs.getElems).mapM fun f => `(Lean.Parser.Tactic.grindParam| $f:term)
+    let grinds := grinds.push (← `(Lean.Parser.Tactic.grindParam| List.Perm.length_eq))
     `(tactic|
       first
         | (simp_all [$simps,*] <;> first | omega | grind [$grinds,*])
         | grind [$grinds,*])
+
+/-- A loop body without `break` statements never leaves by `break`. -/
+macro "ts_no_break" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoBrk.seq | apply Shallow.SM.NoBrk.ite | apply Shallow.SM.NoBrk.whileLoop | apply Shallow.SM.NoBrk.step | apply Shallow.SM.NoBrk.skip | apply Shallow.SM.NoBrk.lift | apply Shallow.SM.NoBrk.ret | apply Shallow.SM.NoBrk.retWith | apply Shallow.SM.NoBrk.cont))
+
+/-- A loop body without `return` statements never leaves by `return`. -/
+macro "ts_no_return" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoRet.seq | apply Shallow.SM.NoRet.ite | apply Shallow.SM.NoRet.whileLoop | apply Shallow.SM.NoRet.step | apply Shallow.SM.NoRet.skip | apply Shallow.SM.NoRet.lift | apply Shallow.SM.NoRet.brk | apply Shallow.SM.NoRet.cont))
 
 /-- Runs the loop with the measure `μ` in the goal or a hypothesis on its state `s`: adds `exit s (by simp only [ts_model, entry, …] at *)`, the loop's outcome from the invariant at its entry, generalizes the outcome to `r` and cases on it. -/
 elab "ts_loop " μ:ident " (" exit:term ") " "[" eqs:term,* "]" : tactic => do
@@ -411,8 +427,8 @@ elab "ts_loop " μ:ident " (" exit:term ") " "[" eqs:term,* "]" : tactic => do
   evalTactic (← `(tactic| have $h := $exit $s (by simp only [ts_model, $simps,*] <;> rfl)))
   evalTactic (← `(tactic| generalize $call = r at *))
   evalTactic (← `(tactic| cases r <;> simp only [Shallow.SM.LoopExit, reduceCtorEq, ne_eq, not_true_eq_false,
-    false_and, true_and, Shallow.Res.ok.injEq, forall_eq', forall_const, imp_false, not_false_eq_true, false_implies,
-    implies_true, $simps,*] at $h:ident))
+    false_and, true_and, and_false, exists_const, exists_false, or_false, Shallow.Res.ok.injEq, forall_eq', forall_const,
+    imp_false, not_false_eq_true, false_implies, implies_true, $simps,*] at $h:ident))
 
 /-- Replaces the call of the loop model `loop` in the goal and the hypotheses by the tuple of the loop's final variables `xs`. -/
 elab "ts_loop_result " loop:ident " (" xs:ident* ")" : tactic => do

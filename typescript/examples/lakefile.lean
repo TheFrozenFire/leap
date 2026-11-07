@@ -61,13 +61,9 @@ input_dir shallowSources where
   path := "thealgorithms/shallow"
   text := true
 
-input_file shallowGenerator where
-  path := "../parse/shallow.ts"
-  text := true
-
 lean_lib TheAlgorithmsShallow where
   weakLeanArgs := #["-j1"]
-  extraDepTargets := #[`shallowSources, `shallowGenerator, `parser, `serializer]
+  extraDepTargets := #[`shallowSources, `generator, `parser, `serializer, `contracts, `specDeclaration]
 
 lean_lib TheAlgorithmsShallowProofs where
   weakLeanArgs := #["-j1"]

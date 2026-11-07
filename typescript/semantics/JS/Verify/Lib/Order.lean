@@ -66,6 +66,13 @@ theorem noNaN_iff {xs : Array JS.Number} : (∀ i (h : i < xs.size), ¬xs[i].isN
   · intro h i hi
     simp [h _ (Array.getElem_mem hi)]
 
+/-- `forall(i, i < xs.length, !Number.isNaN(xs[i]))`, with the contract's reads `xs[i]!`. -/
+theorem noNaN_bang_iff {xs : Array JS.Number} : (∀ i : Nat, i < xs.size → (!xs[i]!.isNaN) = true) ↔ NoNaN xs := by
+  rw [← noNaN_iff]
+  refine ⟨fun h i hi => ?_, fun h i hi => ?_⟩
+  · simpa [getElem!_pos xs i hi] using h i hi
+  · simpa [getElem!_pos xs i hi] using h i hi
+
 /-- Tests with the equations of the contracts' `isSorted` and `isSortedFrom`, which compare adjacent elements, decide `Sorted`. -/
 theorem isSorted_iff {isSortedFrom : JS.Number → Array JS.Number → Bool} {isSorted : Array JS.Number → Bool}
     (eqFrom : ∀ x xs, isSortedFrom x xs = if h : xs.size = 0 then true else
@@ -99,6 +106,47 @@ theorem isSorted_iff {isSortedFrom : JS.Number → Array JS.Number → Bool} {is
     exact sorted_of_size_le_one (by omega)
   · simp only [h0, ↓reduceDIte]
     rw [from_iff, Sorted, toList_head_tail h0]
+
+/-- The models of the contracts' `isSorted` and `isSortedFrom`, which compare adjacent elements and return `some` of a Boolean, decide `Sorted`. -/
+theorem isSorted_some_iff {isSortedFrom : JS.Number → Array JS.Number → Option Bool} {isSorted : Array JS.Number → Option Bool}
+    (eqFrom : ∀ x xs, isSortedFrom x xs = if h : xs.size = 0 then some true else
+      if JS.Number.lessThan xs[0] x = some false then isSortedFrom xs[0] (xs.extract 1 xs.size) else some false)
+    (eq : ∀ xs, isSorted xs = if h : xs.size = 0 then some true else isSortedFrom xs[0] (xs.extract 1 xs.size))
+    (xs : Array JS.Number) : isSorted xs = some true ↔ Sorted xs := by
+  have total : ∀ x xs, isSortedFrom x xs = some ((isSortedFrom x xs).getD false) := by
+    intro x xs
+    generalize hn : xs.size = n
+    induction n using Nat.strongRecOn generalizing x xs with
+    | _ n ih =>
+      rw [eqFrom]
+      by_cases h0 : xs.size = 0
+      · simp [h0]
+      · simp only [h0, ↓reduceDIte]
+        split
+        · exact ih _ (by simp; omega) _ _ rfl
+        · rfl
+  have h := isSorted_iff (isSortedFrom := fun x xs => (isSortedFrom x xs).getD false)
+    (isSorted := fun xs => (isSorted xs).getD false)
+    (fun x xs => by
+      show (isSortedFrom x xs).getD false = _
+      rw [eqFrom]
+      by_cases h0 : xs.size = 0
+      · simp [h0]
+      · simp only [h0, ↓reduceDIte]
+        split <;> rfl)
+    (fun xs => by
+      show (isSorted xs).getD false = _
+      rw [eq]
+      by_cases h0 : xs.size = 0 <;> simp [h0]) xs
+  rw [← h]
+  have hs : isSorted xs = some ((isSorted xs).getD false) := by
+    rw [eq]
+    by_cases h0 : xs.size = 0
+    · simp [h0]
+    · simp only [h0, ↓reduceDIte]
+      exact total _ _
+  rw [hs]
+  simp
 
 end JS.Verify.Lib
 

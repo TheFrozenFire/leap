@@ -14,6 +14,7 @@ function isSortedFrom(x: number, xs: number[]): boolean {
 }
 
 /**
+ * @requires xs.length < 4294967295
  * @ensures permutation(result, [x, ...xs])
  * @ensures !(!Number.isNaN(x) && forall(i, i < xs.length, !Number.isNaN(xs[i])) && isSorted(xs)) || isSorted(result)
  */

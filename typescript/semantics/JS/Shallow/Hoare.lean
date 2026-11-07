@@ -148,6 +148,138 @@ theorem forLoop_inv {c : σ → Option Bool} {u b : SM σ ρ Unit} {μ : σ → 
           simp only [afterBody]
           exact ⟨s, hI, hc, hb⟩
 
+/-- A computation that never leaves by `break`. -/
+def NoBrk {α : Type} (m : SM σ ρ α) : Prop := ∀ s l s', m s ≠ .brk l s'
+
+/-- A computation that never leaves by `return`. -/
+def NoRet {α : Type} (m : SM σ ρ α) : Prop := ∀ s r s', m s ≠ .ret r s'
+
+theorem NoBrk.lift {α : Type} (f : σ → Option α) : NoBrk (lift (ρ := ρ) f) := by
+  intro s l s' h; unfold SM.lift at h; split at h <;> cases h
+
+theorem NoRet.lift {α : Type} (f : σ → Option α) : NoRet (lift (ρ := ρ) f) := by
+  intro s r s' h; unfold SM.lift at h; split at h <;> cases h
+
+theorem NoBrk.step (f : σ → Option σ) : NoBrk (step (ρ := ρ) f) := by
+  intro s l s' h; unfold SM.step at h; split at h <;> cases h
+
+theorem NoRet.step (f : σ → Option σ) : NoRet (step (ρ := ρ) f) := by
+  intro s r s' h; unfold SM.step at h; split at h <;> cases h
+
+theorem NoBrk.skip : NoBrk (skip : SM σ ρ Unit) := by intro s l s' h; cases h
+
+theorem NoRet.skip : NoRet (skip : SM σ ρ Unit) := by intro s r s' h; cases h
+
+theorem NoBrk.ret (f : σ → Option ρ) : NoBrk (ret f) := by
+  intro s l s' h; unfold SM.ret at h; split at h <;> cases h
+
+theorem NoBrk.retWith (f : σ → Option (ρ × σ)) : NoBrk (retWith f) := by
+  intro s l s' h; unfold SM.retWith at h; split at h <;> cases h
+
+theorem NoRet.brk (l : Option String) : NoRet (brk l : SM σ ρ Unit) := by intro s r s' h; cases h
+
+theorem NoBrk.cont (l : Option String) : NoBrk (cont l : SM σ ρ Unit) := by intro s l' s' h; cases h
+
+theorem NoRet.cont (l : Option String) : NoRet (cont l : SM σ ρ Unit) := by intro s r s' h; cases h
+
+theorem NoBrk.bind {α β : Type} {m : SM σ ρ α} {k : α → SM σ ρ β} (hm : NoBrk m) (hk : ∀ a, NoBrk (k a)) :
+    NoBrk (SM.bind m k) := by
+  intro s l s' h; unfold SM.bind at h; split at h
+  · exact hk _ _ _ _ h
+  · exact hm _ _ _ (by assumption)
+  · cases h
+  · cases h
+  · cases h
+
+theorem NoRet.bind {α β : Type} {m : SM σ ρ α} {k : α → SM σ ρ β} (hm : NoRet m) (hk : ∀ a, NoRet (k a)) :
+    NoRet (SM.bind m k) := by
+  intro s r s' h; unfold SM.bind at h; split at h
+  · exact hk _ _ _ _ h
+  · cases h
+  · cases h
+  · exact hm _ _ _ (by assumption)
+  · cases h
+
+theorem NoBrk.seq {m k : SM σ ρ Unit} (hm : NoBrk m) (hk : NoBrk k) : NoBrk (seq m k) :=
+  NoBrk.bind hm fun _ => hk
+
+theorem NoRet.seq {m k : SM σ ρ Unit} (hm : NoRet m) (hk : NoRet k) : NoRet (seq m k) :=
+  NoRet.bind hm fun _ => hk
+
+theorem NoBrk.ite {c : SM σ ρ Bool} {t e : SM σ ρ Unit} (hc : NoBrk c) (ht : NoBrk t) (he : NoBrk e) :
+    NoBrk (ite c t e) := NoBrk.bind hc fun b => by cases b <;> assumption
+
+theorem NoRet.ite {c : SM σ ρ Bool} {t e : SM σ ρ Unit} (hc : NoRet c) (ht : NoRet t) (he : NoRet e) :
+    NoRet (ite c t e) := NoRet.bind hc fun b => by cases b <;> assumption
+
+theorem NoBrk.whileLoop {labels : List String} {μ : σ → Nat} {c : SM σ ρ Bool} {b : SM σ ρ Unit}
+    (hc : NoBrk c) (hb : NoBrk b) : NoBrk (whileLoop labels μ c b) := by
+  intro s
+  induction hn : μ s using Nat.strongRecOn generalizing s with
+  | _ n ih =>
+    intro l s'
+    rw [whileLoop_eq]
+    cases h : c s with
+    | ok v s₁ =>
+      cases v with
+      | false => simp
+      | true =>
+        simp only
+        cases hb' : b s₁ with
+        | ok u s₂ =>
+          simp only [afterBody]
+          split
+          · exact ih _ (by omega) _ rfl _ _
+          · simp
+        | cont l' s₂ =>
+          simp only [afterBody]
+          split
+          · split
+            · exact ih _ (by omega) _ rfl _ _
+            · simp
+          · simp
+        | brk l' s₂ => exact absurd hb' (hb _ _ _)
+        | ret r s₂ => simp [afterBody]
+        | stuck => simp [afterBody]
+    | brk l' s₁ => exact absurd h (hc _ _ _)
+    | cont l' s₁ => simp
+    | ret r s₁ => simp
+    | stuck => simp
+
+theorem NoRet.whileLoop {labels : List String} {μ : σ → Nat} {c : SM σ ρ Bool} {b : SM σ ρ Unit}
+    (hc : NoRet c) (hb : NoRet b) : NoRet (whileLoop labels μ c b) := by
+  intro s
+  induction hn : μ s using Nat.strongRecOn generalizing s with
+  | _ n ih =>
+    intro r s'
+    rw [whileLoop_eq]
+    cases h : c s with
+    | ok v s₁ =>
+      cases v with
+      | false => simp
+      | true =>
+        simp only
+        cases hb' : b s₁ with
+        | ok u s₂ =>
+          simp only [afterBody]
+          split
+          · exact ih _ (by omega) _ rfl _ _
+          · simp
+        | cont l' s₂ =>
+          simp only [afterBody]
+          split
+          · split
+            · exact ih _ (by omega) _ rfl _ _
+            · simp
+          · simp
+        | brk l' s₂ => cases l' <;> simp [afterBody]
+        | ret r' s₂ => exact absurd hb' (hb _ _ _)
+        | stuck => simp [afterBody]
+    | ret r' s₁ => exact absurd h (hc _ _ _)
+    | brk l' s₁ => simp
+    | cont l' s₁ => simp
+    | stuck => simp
+
 end SM
 
 end JS.Shallow

@@ -1,3 +1,3 @@
-import JS.Shallow.Verify
+import JS.Verify
 
-verify_shallow "../thealgorithms/shallow/insertion_sort.ts"
+verify_ts "../thealgorithms/shallow/insertion_sort.ts"

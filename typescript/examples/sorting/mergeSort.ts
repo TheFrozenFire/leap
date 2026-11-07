@@ -26,6 +26,7 @@ function isSortedFrom(x: number, xs: number[]): boolean {
 }
 
 /**
+ * @requires left.length + right.length <= 4294967295
  * @ensures permutation(result, [...left, ...right])
  * @ensures !(forall(i, i < left.length, !Number.isNaN(left[i])) && forall(i, i < right.length, !Number.isNaN(right[i])) && isSorted(left) && isSorted(right)) || isSorted(result)
  */
@@ -34,6 +35,7 @@ function merge(left: number[], right: number[]): number[] {
   let i = 0;
   let j = 0;
   /**
+   * @decreases left.length - i + (right.length - j)
    * @invariant permutation([...result, ...left.slice(i), ...right.slice(j)], [...left, ...right])
    * @invariant !(forall(k, k < left.length, !Number.isNaN(left[k])) && forall(k, k < right.length, !Number.isNaN(right[k])) && isSorted(left) && isSorted(right)) || (isSorted(result) && forall(a, a < result.length, forall(b, i <= b && b < left.length, result[a] <= left[b]) && forall(b, j <= b && b < right.length, result[a] <= right[b])))
    */

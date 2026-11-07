@@ -138,7 +138,10 @@ export function generate(file: string): string {
     ${env} st Δ.menv Δ.realm ${locArgs} :=
   ⟨${[...order.flatMap(d => [`(hr.lookup_menv _).trans h.${q(d.name!.text + '_binding')}`, `hr.closureAt h.${q(d.name!.text + '_closure')} hown`]), ...(moduleMath ? ['hr.mathEnv h.math'] : [])].join(',\n    ')}⟩`);
   for (const c of sccs) out.push(...component(c.map(n => decls.find(d => d.name!.text === n)!)));
-  return `import JS.Verify\n\nverify_commands\nsection\n\nset_option linter.unusedVariables false\n\nopen JS JS.Logic JS.Shallow\n\n${out.join('\n\n')}\nend\nend_verify\n`;
+  // The models' operations with short names are qualified, so that the namespaces open around
+  // `verify_ts` do not make them ambiguous.
+  const qualified = out.join('\n\n').split('\n').map(l => l.includes('/--') ? l : l.replace(/(?<![.\w«'])(lt|gt|le|ge|eq|eqU|read|idx|upd|len)(?= )/g, 'JS.Shallow.$1')).join('\n');
+  return `import JS.Verify\n\nverify_commands\nsection\n\nset_option linter.unusedVariables false\n\nopen JS JS.Logic JS.Shallow\n\n${qualified}\nend\nend_verify\n`;
 
   /** The module functions a declaration calls in its body, or with `inContracts` in its contract tags. */
   function callees(d: ts.FunctionDeclaration, inContracts: boolean): Set<string> {
@@ -1000,6 +1003,24 @@ export function generate(file: string): string {
     const topModels: string[] = [];
     const recBinders = () => recursive ? ' ' + scc.map(g => `(${q('rec_' + g)} : ${infos.get(g)!.params.map(p => leanType(p.ty)).join(' → ')} → Option (${infos.get(g)!.outType}))`).join(' ') : '';
     const recNames = () => recursive ? ' ' + scc.map(g => q('rec_' + g)).join(' ') : '';
+    /** Whether an integer variable of the function is a counter that stays non-negative: initialized
+    to a non-negative literal and only incremented by non-negative literals. */
+    function nonneg(name: string): boolean {
+      const lit = (e: ts.Expression | undefined) => !!e && ts.isNumericLiteral(strip(e)) && Number((strip(e) as ts.NumericLiteral).text) >= 0;
+      let good = true;
+      const scan = (n: ts.Node) => {
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name && !lit(n.initializer)) good = false;
+        if (ts.isBinaryExpression(n) && isAssign(n.operatorToken.kind) && ts.isIdentifier(strip(n.left)) && (strip(n.left) as ts.Identifier).text === name) {
+          const k = n.operatorToken.kind;
+          if (!((k === ts.SyntaxKind.EqualsToken || k === ts.SyntaxKind.PlusEqualsToken) && lit(n.right))) good = false;
+        }
+        if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && n.operator === ts.SyntaxKind.MinusMinusToken && ts.isIdentifier(strip(n.operand)) && (strip(n.operand) as ts.Identifier).text === name) good = false;
+        ts.forEachChild(n, scan);
+      };
+      scan(f.body!);
+      return good && !f.parameters.some(p => p.name.getText(source) === name);
+    }
+
     /** The variables a loop writes: assigned, declared, written in place or passed to a function that writes them. */
     function loopWrites(st: ts.Node): Set<string> {
       const wr = new Set<string>();
@@ -1032,9 +1053,11 @@ export function generate(file: string): string {
       loops.push({ k, node: st, kind, tags, top });
       const L = `loop_${k}`;
       const wr = loopWrites(st);
-      const ok = (v: Var) => v.ty.k === 'arr' || v.ty.k === 'recs' ? [`s.${q(v.name)}.size ≤ 4294967295`] : v.ty.k === 'int' ? [`s.${q(v.name)}.natAbs ≤ 2 ^ 53`] : [];
-      const frame = [...all.filter(v => !wr.has(v.name)).map(v => `s.${q(v.name)} = s₀.${q(v.name)}`), ...all.flatMap(ok)];
-      pieceDefs.push(`\n/-- What the loop ${k} of \`${name}\` keeps from the state \`s₀\` at its entry: the variables it does not write, and the bounds of arrays and integers. -/\ndef ${L}.frame (s₀ s : State) : Prop :=\n  ${frame.length ? frame.join(' ∧ ') : 'True'}`);
+      const ok = (v: Var) => v.ty.k === 'arr' || v.ty.k === 'recs' ? [`s.${q(v.name)}.size ≤ 4294967295`] : v.ty.k === 'int' ? [`s.${q(v.name)}.natAbs ≤ 2 ^ 53`, ...(nonneg(v.name) ? [`0 ≤ s.${q(v.name)}`] : [])] : [];
+      const isParam = (v: Var) => params.some(sl => sl.v.name === v.name);
+      const frame = [...all.filter(v => !wr.has(v.name)).map(v => `s.${q(v.name)} = ${isParam(v) ? '' : 's₀.'}${q(v.name)}`), ...all.flatMap(ok)];
+      const pb = params.map(sl => `(${q(sl.v.name)} : ${leanType(sl.v.ty)})`).join(' ');
+      pieceDefs.push(`\n/-- What the loop ${k} of \`${name}\` keeps: the parameters it does not write, the other variables it does not write from the state \`s₀\` at its entry, and the bounds of arrays and integers. -/\ndef ${L}.frame ${pb} (s₀ s : State) : Prop :=\n  ${frame.length ? frame.join(' ∧ ') : 'True'}`);
       pieceDefs.push(`\n/-- The test of the loop ${k} of \`${name}\`. -/\ndef ${L}.cond (s : State) : Option Bool := ${c}`);
       pieceDefs.push(`\n/-- The body of the loop ${k} of \`${name}\`. -/\ndef ${L}.body${recBinders()} : SM State R Unit :=\n${indent(b)}`);
       pieceDefs.push(`\n/-- The measure of the loop ${k} of \`${name}\`. -/\ndef ${L}.measure : State → Nat := ${mu}`);
@@ -1866,8 +1889,9 @@ ${cases.join('\n')}`));
     const factsOf = (p: CPart) => {
       const callees = [...new Set(p.contractInfo.callSites.map(c => c.g))].filter(g => !parts.some(x => x.name === g));
       const specs = callees.filter(g => specNames.has(g)).map(g => q(g + '_spec'));
-      const specFns = [...calls.get(p.name)!, ...contractCalls.get(p.name)!].filter((g, i, a) => specFnNames.has(g) && a.indexOf(g) === i).map(g => q(g));
-      return { deps: specs, facts: [...specs, ...specFns] };
+      const specFns = [...calls.get(p.name)!, ...contractCalls.get(p.name)!].filter((g, i, a) => specFnNames.has(g) && a.indexOf(g) === i);
+      const recursiveFn = (g: string) => sccOf.get(g)!.length > 1 || calls.get(g)!.has(g);
+      return { deps: specs, specs, facts: [...specs, ...specFns.filter(g => !recursiveFn(g)).map(q)], eqs: specFns.filter(recursiveFn).map(q) };
     };
     const unfoldModel = (p: CPart) => `ts_model, ${q(p.name)}.body`;
     for (const p of parts) {
@@ -1876,21 +1900,33 @@ ${cases.join('\n')}`));
       const c = specAt(p, xs, 'r');
       const ih = recursive ? parts.map(g => `(${q('ih_' + g.name)} : ${specProp(g, prime(g), measureOf(p, xs))})`).join(' ') : '';
       const binders = `${p.pBinders} ${c.ok.map((o, i) => `(${q('hok_' + i)} : ${o})`).join(' ')} ${c.req.map((r, i) => `(${q('requires_' + (i + 1))} : ${r})`).join(' ')} ${ih}`;
-      const { deps, facts } = factsOf(p);
+      const { deps, specs, facts, eqs } = factsOf(p);
       const hypArgs = [...xs, ...c.ok.map((_, i) => q('hok_' + i)), ...c.req.map((_, i) => q('requires_' + (i + 1))), ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(' ');
       /** Runs the loops `ls` of the model, each from its entry state by its `init` and `exit`. */
       const runLoops = (ls: CPart['contractInfo']['loops']) => ls.map(l => {
         const L = `${q(p.name)}.loop_${l.k}`;
-        return `ts_loop ${L}.measure (fun s h => ${L}.exit ${recursive ? hypArgs + ' ' : ''}s s (${L}.init ${hypArgs} s h)) [${L}.entry, ${L}.frame, ${L}.invariant, ${L}.cond, ${L}.body${l.kind === 'for' ? `, ${L}.update` : ''}, ${unfoldModel(p)}]; `;
+        const exits = [...(without(l, ts.SyntaxKind.BreakStatement) ? [`${L}.no_break`] : []), ...(without(l, ts.SyntaxKind.ReturnStatement) ? [`${L}.no_return`] : [])];
+        const body = exits.length === 2 ? [] : [`${L}.body`];
+        return `ts_loop ${L}.measure (fun s h => ${L}.exit ${hypArgs} s s (${L}.init ${hypArgs} s h)) [${[`${L}.entry`, `${L}.frame`, `${L}.invariant`, `${L}.cond`, ...exits, ...body, ...(l.kind === 'for' ? [`${L}.update`] : []), unfoldModel(p)].join(', ')}]; `;
       }).join('');
       /** The obligations and theorems the runs of the loops `ls` use. */
       const loopDeps = (ls: CPart['contractInfo']['loops']) => [...deps, ...ls.flatMap(l => [`${q(p.name)}.loop_${l.k}.init`, `${q(p.name)}.loop_${l.k}.exit`])].join(', ');
-      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `${pre}simp only [${unfoldModel(p)}] at *\n  ${runLoops(ls).replace(/; $/, '\n  ').replace(/; ts_loop/g, '\n  ts_loop')}ts_exec [${[...facts, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  all_goals ts_auto [${facts.join(', ')}] []`;
+      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `${pre}simp only [${unfoldModel(p)}] at *\n  ${runLoops(ls).replace(/; $/, '\n  ').replace(/; ts_loop/g, '\n  ts_loop')}ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
       const prefixDef = (nm: string, j: number) => {
         const models = ci.topModels.slice(0, j);
         const prefix = models.reduceRight((acc, m) => `SM.seq (${m}) (${acc})`, 'SM.skip');
         const inst = recursive ? prefix.replace(/«rec_([^»]*)»/g, (_, g) => `(${ci.recArgs.split(/ (?=\(fun)/)[parts.findIndex(x => x.name === g)]})`) : prefix;
         return `namespace ${q(p.name)}\n\n/-- The state at the top-level statement ${j + 1} of \`${p.name}\`. -/\ndef ${nm} ${p.pBinders} : Option State :=\n  match ((${inst} : SM State R Unit) (${ci.init} : State) : Res State R Unit) with\n  | .ok () s => some s\n  | _ => none\n\nend ${q(p.name)}`;
+      };
+      /** Whether a loop's body has a statement of kind `k`, and no nested `for` loop, whose models these facts do not cover. */
+      const without = (l: CPart['contractInfo']['loops'][number], k: ts.SyntaxKind) => {
+        let found = false;
+        const scan = (n: ts.Node) => {
+          if (n.kind === k || ts.isForStatement(n) || ts.isForOfStatement(n)) found = true;
+          ts.forEachChild(n, scan);
+        };
+        scan(l.node.statement);
+        return !found;
       };
       // Loops.
       for (const l of ci.loops) {
@@ -1898,14 +1934,17 @@ ${cases.join('\n')}`));
         const pos = str(position(l.node));
         out.push(at(l.node, `/-- The invariant of the loop ${l.k} of \`${p.name}\`. -/\ndef ${L}.invariant (s : ${q(p.name)}.State) : Prop :=\n  ${ci.invariant(l.tags)}`));
         out.push(at(l.node, prefixDef(`loop_${l.k}.entry`, l.top)));
+        const recB = recursive ? ' ' + ci.recArgs.split(/ (?=\(fun)/).map((_, i) => `(${q('rec_' + parts[i].name)} : ${parts[i].info.params.map(x => leanType(x.ty)).join(' → ')} → Option (${parts[i].info.outType}))`).join(' ') : '';
+        if (without(l, ts.SyntaxKind.BreakStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`break\`. -/\ntheorem ${L}.no_break${recB} (s s' : ${q(p.name)}.State) (lb : Option String) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .brk lb s') = False :=\n  eq_false (by unfold ${L}.body; ts_no_break)`));
+        if (without(l, ts.SyntaxKind.ReturnStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`return\`. -/\ntheorem ${L}.no_return${recB} (s s' : ${q(p.name)}.State) (v : ${q(p.name)}.R) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .ret v s') = False :=\n  eq_false (by unfold ${L}.body; ts_no_return)`));
         const body = `(${L}.body${recursive ? ' ' + ci.recArgs : ''})`;
-        out.push(at(l.node, `ts_obligation ${L}.init ${file} ${pos} "loop invariant on entry" [${loopDeps(ci.loops.filter(j => j.k < l.k))}] ${binders} :\n  ∀ s, ${L}.entry ${xs.join(' ')} = some s → ${L}.frame s s ∧ ${L}.invariant s := by\n  intro s hs\n  ${auto(`simp only [${L}.entry, ${L}.frame, ${L}.invariant] at *; `, ci.loops.filter(j => j.k < l.k))}`));
-        const I = `(fun s => ${L}.frame s₀ s ∧ ${L}.invariant s)`;
+        out.push(at(l.node, `ts_obligation ${L}.init ${file} ${pos} "loop invariant on entry" [${loopDeps(ci.loops.filter(j => j.k < l.k))}] ${binders} :\n  ∀ s, ${L}.entry ${xs.join(' ')} = some s → ${L}.frame ${xs.join(' ')} s s ∧ ${L}.invariant s := by\n  intro s hs\n  ${auto(`simp only [${L}.entry, ${L}.frame, ${L}.invariant] at *; `, ci.loops.filter(j => j.k < l.k))}`));
+        const I = `(fun s => ${L}.frame ${xs.join(' ')} s₀ s ∧ ${L}.invariant s)`;
         const step = l.kind === 'while' ? `SM.LoopStep ${L}.cond ${body} ${L}.measure ${I} s` : `SM.ForStep ${L}.cond ${L}.update ${body} ${L}.measure ${I} s`;
-        out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${deps.join(', ')}] ${recursive ? binders : ''} (s₀ s : ${q(p.name)}.State) (hframe : ${L}.frame s₀ s) (hinv : ${L}.invariant s) :\n  ${step} := by\n  ${auto(`simp only [SM.LoopStep, SM.ForStep, ${L}.cond, ${L}.body, ${L}.measure, ${L}.frame, ${L}.invariant${l.kind === 'for' ? `, ${L}.update` : ''}] at *; `, [])}`));
+        out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${deps.join(', ')}] ${binders} (s₀ s : ${q(p.name)}.State) (hframe : ${L}.frame ${xs.join(' ')} s₀ s) (hinv : ${L}.invariant s) :\n  ${step} := by\n  ${auto(`simp only [SM.LoopStep, SM.ForStep, ${L}.cond, ${L}.body, ${L}.measure, ${L}.frame, ${L}.invariant${l.kind === 'for' ? `, ${L}.update` : ''}] at *; `, [])}`));
         const loopTerm = l.kind === 'while' ? `SM.whileLoop [] ${L}.measure (SM.lift ${L}.cond) ${body} s` : `SM.forLoop [] ${L}.measure (SM.lift ${L}.cond) ${L}.update ${body} s`;
         const exit = l.kind === 'while' ? `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})` : `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})`;
-        out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${recursive ? binders : ''} :\n  ∀ s₀ s, ${L}.frame s₀ s ∧ ${L}.invariant s → ${exit} := by\n  exact fun s₀ => SM.${l.kind === 'while' ? 'whileLoop_inv' : 'forLoop_inv'} (fun s h => ${L}.preserved ${recursive ? hypArgs + ' ' : ''}s₀ s h.1 h.2)`));
+        out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${binders} :\n  ∀ s₀ s, ${L}.frame ${xs.join(' ')} s₀ s ∧ ${L}.invariant s → ${exit} := by\n  exact fun s₀ => SM.${l.kind === 'while' ? 'whileLoop_inv' : 'forLoop_inv'} (fun s h => ${L}.preserved ${hypArgs} s₀ s h.1 h.2)`));
       }
       // Calls of functions with contracts.
       const counts = new Map<string, number>();

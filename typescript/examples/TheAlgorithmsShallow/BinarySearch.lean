@@ -1,3 +1,3 @@
-import JS.Shallow.Verify
+import JS.Verify
 
-verify_shallow "../thealgorithms/shallow/binary_search.ts"
+verify_ts "../thealgorithms/shallow/binary_search.ts"
