@@ -67,15 +67,17 @@ theorem LeafSat.rigidVar {W : World} {R : Reading V} {Δ θ k d} (hh : HeadSat W
   cases hin with
   | head => exact hh
   | headTy hh' => cases hh' with | rigid hin => exact hd _ hin
-  | arg _ hm => simp at hm
+  | arg hm => simp at hm
 
 theorem LeafSat.pi_cell {W : World} {R : Reading V} {Δ θ d σ b i c}
-    (h : LeafSat W R Δ θ (.pi d σ b)) (hc : σ.cell i = some c) : LeafSat W R Δ θ c :=
-  fun hd hin => h hd (.pi (.cell hc hin))
+    (h : LeafSat W R Δ θ (.pi d σ b)) (hi : ClosureMentions W d b i) (hc : σ.cell i = some c) :
+    LeafSat W R Δ θ c :=
+  fun hd hin => h hd (.pi hi hc hin)
 
 theorem LeafSat.lamType_cell {W : World} {R : Reading V} {Δ θ d σ b i c}
-    (h : LeafSat W R Δ θ (.lamType d σ b)) (hc : σ.cell i = some c) : LeafSat W R Δ θ c :=
-  fun hd hin => h hd (.lamTypeEnv (.cell hc hin))
+    (h : LeafSat W R Δ θ (.lamType d σ b)) (hi : Mentions W b (i + 1)) (hc : σ.cell i = some c) :
+    LeafSat W R Δ θ c :=
+  fun hd hin => h hd (.lamTypeEnv hi hc hin)
 
 theorem LeafSat.lamType_dom {W : World} {R : Reading V} {Δ θ d σ b}
     (h : LeafSat W R Δ θ (.lamType d σ b)) : LeafSat W R Δ θ d :=
@@ -90,9 +92,9 @@ rigid variable. -/
 theorem FrameSat.bind {W : World} {R : Reading V} (hFI : FreshInvariant W R) {Δ θ}
     (h : FrameSat W R Δ θ) (k : Nat) (d : CVal) (x : V) : FrameSat W R Δ (θ.bind k d x) := by
   intro i l hl
-  obtain ⟨hb, hm, hv⟩ := h i l hl
-  refine ⟨hb, fun T hT => ?_, hv⟩
-  exact hm T (((hFI Δ θ k d x l.ty (hb.fresh (Nat.zero_le k))).2.1 T).mpr hT)
+  obtain ⟨hb, hls, ⟨hr, hg⟩, hm, hv⟩ := h i l hl
+  have hfi := hFI Δ θ k d x l.ty (fun i l hl => (h i l hl).1) (hb.fresh (Nat.zero_le k))
+  exact ⟨hb, hfi.2.2.2.mp hls, ⟨hr, hfi.2.2.1.mp hg⟩, fun T hT => hm T ((hfi.2.1 T).mpr hT), hv⟩
 
 /-- A satisfied instantiation has a valuation. -/
 theorem InstVal.exists {W : World} {R : Reading V} (hRS : ReadySound W R) {Δ θ}
