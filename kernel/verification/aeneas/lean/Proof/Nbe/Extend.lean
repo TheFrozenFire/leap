@@ -277,7 +277,7 @@ theorem extend_spec (names : verified_arena.Arena env.NameKey) : ExtendSpec name
       ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h, fun _ _ h => h,
         fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
         fun _ _ h => h, fun _ _ h => h⟩
-    refine ⟨hx, fun k e' hk => hok k e' (hsub k e' hk), ?_, rfl, rfl⟩
+    refine ⟨hx, fun k e' hk => hok k e' (hsub k e' hk), ?_, rfl, rfl, _, _, rfl⟩
     obtain ⟨parent, value, node, pnode, hk, hn, hpn, hpar, hval, hf, hl, hs⟩ :=
       hok key e (hsub key e (hfound e rfl))
     obtain ⟨rfl, rfl⟩ := pack_inj (hkv.symm.trans hk)
@@ -327,7 +327,7 @@ theorem extend_spec (names : verified_arena.Arena env.NameKey) : ExtendSpec name
         env = some ⟨p1.parent, p1.value, p1.len, p1.subst, p1.frame⟩ := by
       simp only [Rd.envAt]
       rw [henvs _ _ hp1']; rfl
-    refine ⟨hx, ?_, ?_, rfl, rfl⟩
+    refine ⟨hx, ?_, ?_, rfl, rfl, _, _, rfl⟩
     · intro k e hk
       rcases insert_at_has ht1 hk with ⟨rfl, rfl⟩ | hk
       · exact ⟨env, a, _, _, hkv, hnew, hpar, rfl, rfl, rfl, by simp [hi3'], rfl⟩

@@ -1,4 +1,5 @@
 import Proof.Nbe.Lookup
+import Proof.Nbe.LocalContext
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
 
@@ -7,92 +8,1246 @@ namespace Kernel.Proof.Nbe
 set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
 
-/-! ## The evaluator's store invariant -/
+/-! ## The evaluator's invariant -/
+
+/-- The ghost state the invariant is relative to: the scopes the store has
+issued and the insertion-time local contexts of cache entries and memos. -/
+structure Ghost where
+  scopes : Scopes
+  origins : CacheOrigins
+
+/-- Issued scopes persist. -/
+def GhostExtends (G G' : Ghost) : Prop :=
+  ∀ s ps, G.scopes s = some ps → G'.scopes s = some ps
+
+theorem GhostExtends.refl (G : Ghost) : GhostExtends G G := fun _ _ h => h
+
+theorem GhostExtends.trans {G G' G'' : Ghost} (h : GhostExtends G G') (h' : GhostExtends G' G'') :
+    GhostExtends G G'' := fun s ps hs => h' s ps (h s ps hs)
 
 /-- The engine's term view is the world's frozen term storage. -/
 def TermsMatch (W : World) (self : nbe.Engine) : Prop :=
   ∀ view e n, nbe.Engine.view self = ok view → nbe.View.node view e = ok n → W.node e = some n
 
-/-- Every evaluation memo entry is keyed by an environment and a term, and its
-value reads as the term's evaluation under that environment in frame `Δ`. -/
-def EvalMemoOK (W : World) (Δ : Ctx) (R : Rd) : Prop :=
-  ∀ (k : Std.U64) (v : nbe.V), TableHas R.s.eval k v →
-    ∃ (env : nbe.EnvId) (e : Std.U32) (σ : CEnv) (a : CVal), k.val = env.val * 2 ^ 32 + e.val ∧
-      EnvRep R env σ ∧ ReadsVal R v a ∧ EvalD W Δ σ e a
+/-- A stored declaration reads as a declaration record: the same type term,
+kind and flags, and its universe parameters as structural names. -/
+structure DeclInfoReads (e : env.Environment) (d : env.Decl) (di : DeclInfo) : Prop where
+  ty : di.ty = d.ty
+  kind : di.kind = d.kind
+  unsafe_ : di.unsafe_ = d.unsafe_
+  partial_ : di.partial_ = d.partial
+  params : List.Forall₂ (Spec.CNameReads e) d.params.val di.params
 
-/-- What evaluation keeps true of an engine checking in frame `Δ`: its frame,
-its term view, the extension table, the binder-domain memo and the evaluation memo. -/
-structure EvalInv (W : World) (Δ : Ctx) (names : verified_arena.Arena env.NameKey)
+/-- The world is the engine's: its frozen term view, term universe levels, the
+declaration lookup of the environment with its installer invariant, the known
+constants, the native operations constant names identify, and the native gate. -/
+structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
     (en : nbe.Engine) : Prop where
-  frame : EngineFrame en Δ
+  nameKeys : names = en.env.name_keys
   terms : TermsMatch W en
-  extended : ExtendedOK (Rd.ofEngine names en)
-  dom : DomCacheOK W Δ (Rd.ofEngine names en)
-  memo : EvalMemoOK W Δ (Rd.ofEngine names en)
+  levels : ∀ j u, W.level j = some u → ∃ u', Spec.LevelReads names en.t.u.levels j u' ∧
+    u = fun φ => ConLeche.Level.eval φ u'
+  decls : ∀ n, (∃ d di, Spec.lookupDecl en.env n = ok (some d) ∧ W.decl n = some di ∧
+      DeclInfoReads en.env d di) ∨ (Spec.lookupDecl en.env n = ok none ∧ W.decl n = none)
+  installer : ∃ image, Spec.InstallerInvariant en.t en.env image
+  known : W.known = en.known
+  natOp : ∀ n s, (Spec.arenaData en.env.names)[n.val]? = some s →
+    nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n)
+  authorized : ∀ n, native.authorized en.t en.env n = ok true → W.authorized n
 
-/-! ## Evaluation contracts -/
+/-- The engine's checking frame: its binder depth, checking scope and universe
+parameters, local context, and term-level locals. Each local of the frame is the
+store's local for the engine's local of that index, of the type its term
+evaluates to; every local the store created in the current context is one. -/
+structure FrameMatches (W : World) (names : verified_arena.Arena env.NameKey) (Δ : Ctx)
+    (en : nbe.Engine) : Prop where
+  depth : Δ.depth = en.d.val
+  scope : Δ.scope = en.scope.val
+  params : List.Forall₂ (Spec.CNameReads en.env) en.params.val Δ.params
+  context : Δ.context = en.s.context.val
+  locals : ∀ i l, Δ.locals i = some l → ∃ info term, en.locals.val[i]? = some (term, l.value) ∧
+    en.s.locals.val[l.id]? = some info ∧ info.index.val = i ∧ info.value = l.value ∧
+    ReadsVal (Rd.ofEngine names en) info.ty l.ty ∧ EvalD W Δ (.mk id []) term l.ty
+  created : ∀ (i : Std.U32) ty value v,
+    Kernel.Model.FiniteMap.lookup en.s.local_ids.contents (en.s.context, i, ty, value) = some v →
+    ∃ l, Δ.locals i.val = some l ∧ ReadsVal (Rd.ofEngine names en) v (l.code i.val)
 
-/-- What an evaluator call returning `out` establishes, on Rust error as on
-success: the invariant and append-only growth; a returned value moreover reads
-as an evaluation of the term under `σ`. -/
-def EvalPost (W : World) (Δ : Ctx) (names : verified_arena.Arena env.NameKey) (self : nbe.Engine)
-    (σ : CEnv) (e : Std.U32) (out : core.result.Result nbe.V error_ast.Error × nbe.Engine) : Prop :=
-  EvalInv W Δ names out.2 ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
-    ∀ v, out.1 = .Ok v → ∃ a, ReadsVal (Rd.ofEngine names out.2) v a ∧ EvalD W Δ σ e a
+/-- Store facts outside the caches: the extension table, and the classes of
+constant heads, which fit the world. -/
+structure StoreInv (W : World) (R : Rd) : Prop where
+  extended : ExtendedOK R
+  classes : ∀ v n l c sp, R.slotVal v = some (.Neutral (.Const n l c) sp) → W.ClassFits n c
 
-/-- The contract of an evaluator entry point `f`: from an engine satisfying the
-invariant and an environment reading as `σ`. -/
+/-- The evaluator's invariant in frame `Δ`: the frame, the world agreeing with
+the engine, the store facts and the context-tagged cache evidence. -/
+structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena env.NameKey)
+    (en : nbe.Engine) : Prop where
+  frame : FrameMatches W names Δ en
+  world : WorldMatches W names en
+  store : StoreInv W (Rd.ofEngine names en)
+  cache : CacheOK W G.scopes G.origins (Rd.ofEngine names en)
+
+/-- A frame after a call: the same depth, scope and local context, with more locals. -/
+structure FrameGrows (Δ Δ' : Ctx) : Prop where
+  depth : Δ'.depth = Δ.depth
+  scope : Δ'.scope = Δ.scope
+  context : Δ'.context = Δ.context
+  extends_ : FrameExtends Δ Δ'
+
+theorem FrameGrows.refl (Δ : Ctx) : FrameGrows Δ Δ := ⟨rfl, rfl, rfl, FrameExtends.refl Δ⟩
+
+theorem FrameGrows.trans {Δ Δ' Δ'' : Ctx} (h : FrameGrows Δ Δ') (h' : FrameGrows Δ' Δ'') :
+    FrameGrows Δ Δ'' :=
+  ⟨h'.depth.trans h.depth, h'.scope.trans h.scope, h'.context.trans h.context,
+    ⟨h'.extends_.params.trans h.extends_.params,
+      fun i l hl => h'.extends_.locals i l (h.extends_.locals i l hl)⟩⟩
+
+/-! ## Contract shapes -/
+
+/-- What an engine call returning `out` establishes from an engine `self`
+satisfying the invariant in frame `Δ`, on Rust error as on success: the
+invariant for an extended ghost state and a grown frame, and append-only growth
+of the store; a returned value moreover satisfies `Q` in the grown frame. -/
+def EnginePost (W : World) (names : verified_arena.Arena env.NameKey) (G : Ghost) (Δ : Ctx)
+    (self : nbe.Engine) {α : Type} (out : core.result.Result α error_ast.Error × nbe.Engine)
+    (Q : Ctx → Rd → α → Prop) : Prop :=
+  ∃ G' Δ', GhostExtends G G' ∧ FrameGrows Δ Δ' ∧ Inv W G' Δ' names out.2 ∧
+    StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
+    ∀ v, out.1 = .Ok v → Q Δ' (Rd.ofEngine names out.2) v
+
+/-- A returned value reads as a code scoped by the inputs and related to them by `rel`. -/
+def ValOut (key : Nat → Prop) (rel : Ctx → CVal → Prop) (Δ' : Ctx) (R : Rd) (v : nbe.V) : Prop :=
+  ∃ b, ReadsVal R v b ∧ ScopedBy key b ∧ rel Δ' b
+
+/-- The contract of an evaluator entry point: from an environment reading as
+`σ`, scoped below the binder depth, a returned value is an evaluation of the term. -/
 def EvalContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.EnvId → Std.U32 →
       Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) env e out, f self env e = ok out →
-    ∀ Δ σ, EvalInv W Δ names self → EnvRep (Rd.ofEngine names self) env σ →
-      EvalPost W Δ names self σ e out
+    ∀ G Δ σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth →
+      EnginePost W names G Δ self out (ValOut σ.Below fun Δ' a => EvalD W Δ' σ e a)
 
-/-- The evaluator's part of the simultaneous specification of the shared fixed
-point: `eval` and the two entry points it dispatches to. -/
-def EvaluatorSpec (W : World) (names : verified_arena.Arena env.NameKey)
+/-- The contract of inference: the grade is full when checking. -/
+def InferContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → Bool → nbe.EnvId → Std.U32 →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ (self : nbe.Engine) check env e out, f self check env e = ok out →
+    ∀ G Δ σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth →
+      EnginePost W names G Δ self out
+        (ValOut σ.Below fun Δ' τ => InferD W Δ' (if check then .full else .io) σ e τ)
+
+/-- The contract of an operation on one value, relating its code to the result's. -/
+def ValContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (rel : Ctx → CVal → CVal → Prop)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
+    Prop :=
+  ∀ (self : nbe.Engine) v out, f self v = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      EnginePost W names G Δ self out (ValOut a.Below fun Δ' b => rel Δ' a b)
+
+/-- The contract of an operation on two values. -/
+def Val2Contract (W : World) (names : verified_arena.Arena env.NameKey)
+    (rel : Ctx → CVal → CVal → CVal → Prop)
+    (f : nbe.Engine → nbe.V → nbe.V →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
+    Prop :=
+  ∀ (self : nbe.Engine) v w out, f self v w = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      ReadsVal (Rd.ofEngine names self) w b → a.Below Δ.depth → b.Below Δ.depth →
+      EnginePost W names G Δ self out
+        (ValOut (fun k => a.Below k ∧ b.Below k) fun Δ' c => rel Δ' a b c)
+
+/-- The contract of conversion: a positive verdict is a conversion derivation. -/
+def ConvContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → nbe.V →
+      Result (core.result.Result Bool error_ast.Error × nbe.Engine)) :
+    Prop :=
+  ∀ (self : nbe.Engine) v w out, f self v w = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      ReadsVal (Rd.ofEngine names self) w b → a.Below Δ.depth → b.Below Δ.depth →
+      EnginePost W names G Δ self out fun Δ' _ r => r = true → ConvD W Δ' a b
+
+/-- The contract of the proposition test: either verdict is derived. -/
+def PropContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result Bool error_ast.Error × nbe.Engine)) :
+    Prop :=
+  ∀ (self : nbe.Engine) v out, f self v = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      EnginePost W names G Δ self out fun Δ' _ r => Derives W Δ' (.isProp a r)
+
+/-- The contract of one head reduction step: a reduct is derived; no reduct promises nothing. -/
+def StepContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V →
+      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ (self : nbe.Engine) v out, f self v = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      EnginePost W names G Δ self out fun Δ' R o =>
+        ∀ r, o = some r → ValOut a.Below (fun Δ' b => Derives W Δ' (.step a b)) Δ' R r
+
+/-- The contract of projection evaluation. -/
+def ProjectContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → Std.U32 → Std.U32 →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ (self : nbe.Engine) v n i out, f self v n i = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      EnginePost W names G Δ self out
+        (ValOut a.Below fun Δ' b => Derives W Δ' (.project a n i.val b))
+
+/-- The contract of an operation returning a universe level of its value. -/
+def LevelContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (rel : Ctx → CVal → Lvl → Prop)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result Std.U32 error_ast.Error × nbe.Engine)) :
+    Prop :=
+  ∀ (self : nbe.Engine) v out, f self v = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      EnginePost W names G Δ self out fun Δ' R l => ∃ u, R.LvlReads l u ∧ rel Δ' a u
+
+/-- The contract of projection typing: the grade is full when checking. -/
+def ProjTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → nbe.V → Std.U32 → Std.U32 → Bool →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ (self : nbe.Engine) s st n i check out, f self s st n i check = ok out →
+    ∀ G Δ a T, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) s a →
+      ReadsVal (Rd.ofEngine names self) st T → a.Below Δ.depth → T.Below Δ.depth →
+      EnginePost W names G Δ self out
+        (ValOut (fun k => a.Below k ∧ T.Below k) fun Δ' τ =>
+          ProjTypeD W Δ' (if check then .full else .io) a T n i.val τ)
+
+/-- The contract of a constant's type at universe arguments. -/
+def ConstTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → Std.U32 → nbe.List →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ (self : nbe.Engine) n l out, f self n l = ok out →
+    ∀ G Δ us, Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads l us →
+      EnginePost W names G Δ self out
+        (ValOut (fun _ => True) fun Δ' T => Derives W Δ' (.constType n us T))
+
+/-- The contract of a string literal's type: the grade is full when checking. -/
+def StringTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → Bool →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ (self : nbe.Engine) v check out, f self v check = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      EnginePost W names G Δ self out
+        (ValOut a.Below fun Δ' τ => Derives W Δ' (.stringType (if check then .full else .io) a τ))
+
+/-- The contract of reading a value as a numeral. -/
+def AsNatContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V →
+      Result (core.result.Result (Option num_bigint.biguint.BigUint) error_ast.Error ×
+        nbe.Engine)) :
+    Prop :=
+  ∀ (self : nbe.Engine) v out, f self v = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      EnginePost W names G Δ self out fun Δ' _ o =>
+        ∀ b, o = some b → ∃ k, Spec.NatReads b k ∧ Derives W Δ' (.asNat a k)
+
+/-- The contract of a binder's domain. A memo hit is used only where its
+insertion-time local context allows the frame; establishing that for every
+input is the cache reachability invariant's obligation. -/
+def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
+    Prop :=
+  ∀ (self : nbe.Engine) v out, f self v = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      (G.origins.domains v).Allows Δ →
+      EnginePost W names G Δ self out (ValOut a.Below fun Δ' D => Derives W Δ' (.dom a D))
+
+/-! ## The contracts of the shared fixed point
+
+Each function of the 116-function block has its own contract, `True` where it
+promises nothing yet. `CoreSpec` is their conjunction, so that body cases are
+proved separately under it for the recursive calls. -/
+
+namespace Contract
+
+def under01Boolcongruent_stepclosure (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def congruent_step_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def instantiate (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
-  EvalContract W names (Proof.Core.eval fs) ∧ EvalContract W names (Proof.Core.eval_leaf fs) ∧
-    EvalContract W names (Proof.Core.eval_memo fs)
+   Val2Contract W names (fun Δ a b c => InstD W Δ a b c) (Proof.Core.instantiate fs)
+def infer (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   InferContract W names (Proof.Core.infer fs)
+def infer_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def infer_compound (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   InferContract W names (Proof.Core.infer_compound fs)
+def projection_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   ProjTypeContract W names (Proof.Core.projection_type fs)
+def projection_type_loop0 (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def pi_apply (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def ty_pi (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def whnf (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   ValContract W names (fun Δ a b => WhnfD W Δ a b) (Proof.Core.whnf fs)
+def whnf_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def step (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   StepContract W names (Proof.Core.step fs)
+def step_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def quot (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def apply_elims (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def apply_elims_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def project (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   ProjectContract W names (Proof.Core.project fs)
+def string_constructor (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   ValContract W names (fun Δ a b => Derives W Δ (.strCtor a b)) (Proof.Core.string_constructor fs)
+def apply (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   Val2Contract W names (fun Δ a b c => Derives W Δ (.apply a b c)) (Proof.Core.apply fs)
+def eval (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   EvalContract W names (Proof.Core.eval fs)
+def eval_leaf (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   EvalContract W names (Proof.Core.eval_leaf fs)
+def «local» (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_memo (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   EvalContract W names (Proof.Core.eval_memo fs)
+def eval_memo_closure_1_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_compound (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   EvalContract W names (Proof.Core.eval_compound fs)
+def eval_let (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_let_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_app (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_app_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_lam_args (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_lam_args_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_memo_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def string_list (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def string_list_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def checked_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   ValContract W names (fun Δ a b => VTypeD W Δ .full a b) (Proof.Core.checked_type fs)
+def checked_type_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def string_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   StringTypeContract W names (Proof.Core.string_type fs)
+def conv_types (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   ConvContract W names (Proof.Core.conv_types fs)
+def conv (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   ConvContract W names (Proof.Core.conv fs)
+def conv_loop0 (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_step (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_cold (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_unit (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def value_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   ValContract W names (fun Δ a b => VTypeD W Δ .io a b) (Proof.Core.value_type fs)
+def type_level (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   LevelContract W names (fun Δ a u => Derives W Δ (.level a u)) (Proof.Core.type_level fs)
+def type_level_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def type_level_closure_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def lam_domain (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   DomainContract W names (Proof.Core.lam_domain fs)
+def sort_level (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)) (Proof.Core.sort_level fs)
+def value_type_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def spine_type (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def spine_type_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def pi_domain (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def ty_value (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def head_type (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def const_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   ConstTypeContract W names (Proof.Core.const_type fs)
+def checked_head_type (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_structure_eta (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_structure_eta_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_lambdas (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_lambdas_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def body_type (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_eta (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_eta_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def proof_irrelevant (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def is_prop_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   PropContract W names (Proof.Core.is_prop_type fs)
+def is_prop_type_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def is_prop_type_closure_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def static_proof (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def signature (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def declared_signature (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def telescope_signature (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def telescope_signature_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_delta (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_spines (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_spines_loop1 (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def probe_spines (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def probe_spines_loop1 (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def congruent (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def congruent_step (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def congruent_step_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_pis (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_pis_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def checked_type_closure_closure_2_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def checked_type_closure_closure_1_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def checked_type_closure_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def apply_many (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def apply_many_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def same_family_instance (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def same_family_instance_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def major_premise (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def major_premise_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def iota (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def structure_eta (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def structure_eta_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def proof_only_structure (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def proof_only_structure_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def fields_are_proofs (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def fields_are_proofs_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def k_constructor (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def unfold (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def definition (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def native_arithmetic (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def as_nat (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+   AsNatContract W names (Proof.Core.as_nat fs)
+def as_nat_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def projection_type_loop0_loop0 (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def infer_compound_closure_1_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def infer_compound_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def infer_compound_loop (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def check_argument (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def quote (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def quote_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def quote_closure_closure_call_once (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def quote_closure_call_once_loop1 (_W : World)
+    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 
-theorem evaluatorSpec_admissible (W : World) (names : verified_arena.Arena env.NameKey) :
-    admissible (EvaluatorSpec W names) := by
+end Contract
+
+/-- The simultaneous specification of the shared fixed point: every function's contract. -/
+def CoreSpec (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) :
+    Prop :=
+  Contract.under01Boolcongruent_stepclosure W names fs ∧
+    Contract.congruent_step_closure_call_once W names fs ∧ Contract.instantiate W names fs ∧
+    Contract.infer W names fs ∧ Contract.infer_closure_call_once W names fs ∧
+    Contract.infer_compound W names fs ∧ Contract.projection_type W names fs ∧
+    Contract.projection_type_loop0 W names fs ∧ Contract.pi_apply W names fs ∧
+    Contract.ty_pi W names fs ∧ Contract.whnf W names fs ∧ Contract.whnf_loop W names fs ∧
+    Contract.step W names fs ∧ Contract.step_closure_call_once W names fs ∧
+    Contract.quot W names fs ∧ Contract.apply_elims W names fs ∧
+    Contract.apply_elims_loop W names fs ∧ Contract.project W names fs ∧
+    Contract.string_constructor W names fs ∧ Contract.apply W names fs ∧
+    Contract.eval W names fs ∧ Contract.eval_leaf W names fs ∧ Contract.«local» W names fs ∧
+    Contract.eval_memo W names fs ∧ Contract.eval_memo_closure_1_call_once W names fs ∧
+    Contract.eval_compound W names fs ∧ Contract.eval_let W names fs ∧
+    Contract.eval_let_loop W names fs ∧ Contract.eval_app W names fs ∧
+    Contract.eval_app_loop W names fs ∧ Contract.eval_lam_args W names fs ∧
+    Contract.eval_lam_args_loop W names fs ∧ Contract.eval_memo_closure_call_once W names fs ∧
+    Contract.string_list W names fs ∧ Contract.string_list_loop W names fs ∧
+    Contract.checked_type W names fs ∧ Contract.checked_type_closure_call_once W names fs ∧
+    Contract.string_type W names fs ∧ Contract.conv_types W names fs ∧ Contract.conv W names fs ∧
+    Contract.conv_loop0 W names fs ∧ Contract.conv_closure_call_once W names fs ∧
+    Contract.conv_step W names fs ∧ Contract.conv_cold W names fs ∧
+    Contract.conv_unit W names fs ∧ Contract.value_type W names fs ∧
+    Contract.type_level W names fs ∧ Contract.type_level_closure_call_once W names fs ∧
+    Contract.type_level_closure_closure_call_once W names fs ∧ Contract.lam_domain W names fs ∧
+    Contract.sort_level W names fs ∧ Contract.value_type_closure_call_once W names fs ∧
+    Contract.spine_type W names fs ∧ Contract.spine_type_loop W names fs ∧
+    Contract.pi_domain W names fs ∧ Contract.ty_value W names fs ∧
+    Contract.head_type W names fs ∧ Contract.const_type W names fs ∧
+    Contract.checked_head_type W names fs ∧ Contract.conv_structure_eta W names fs ∧
+    Contract.conv_structure_eta_loop W names fs ∧ Contract.conv_lambdas W names fs ∧
+    Contract.conv_lambdas_closure_call_once W names fs ∧ Contract.body_type W names fs ∧
+    Contract.conv_eta W names fs ∧ Contract.conv_eta_closure_call_once W names fs ∧
+    Contract.proof_irrelevant W names fs ∧ Contract.is_prop_type W names fs ∧
+    Contract.is_prop_type_closure_call_once W names fs ∧
+    Contract.is_prop_type_closure_closure_call_once W names fs ∧
+    Contract.static_proof W names fs ∧ Contract.signature W names fs ∧
+    Contract.declared_signature W names fs ∧ Contract.telescope_signature W names fs ∧
+    Contract.telescope_signature_closure_call_once W names fs ∧ Contract.conv_delta W names fs ∧
+    Contract.conv_spines W names fs ∧ Contract.conv_spines_loop1 W names fs ∧
+    Contract.probe_spines W names fs ∧ Contract.probe_spines_loop1 W names fs ∧
+    Contract.congruent W names fs ∧ Contract.congruent_step W names fs ∧
+    Contract.congruent_step_loop W names fs ∧ Contract.conv_pis W names fs ∧
+    Contract.conv_pis_closure_call_once W names fs ∧
+    Contract.checked_type_closure_closure_2_call_once W names fs ∧
+    Contract.checked_type_closure_closure_1_call_once W names fs ∧
+    Contract.checked_type_closure_closure_call_once W names fs ∧ Contract.apply_many W names fs ∧
+    Contract.apply_many_loop W names fs ∧ Contract.same_family_instance W names fs ∧
+    Contract.same_family_instance_loop W names fs ∧ Contract.major_premise W names fs ∧
+    Contract.major_premise_loop W names fs ∧ Contract.iota W names fs ∧
+    Contract.structure_eta W names fs ∧ Contract.structure_eta_loop W names fs ∧
+    Contract.proof_only_structure W names fs ∧ Contract.proof_only_structure_loop W names fs ∧
+    Contract.fields_are_proofs W names fs ∧
+    Contract.fields_are_proofs_closure_call_once W names fs ∧ Contract.k_constructor W names fs ∧
+    Contract.unfold W names fs ∧ Contract.definition W names fs ∧
+    Contract.native_arithmetic W names fs ∧ Contract.as_nat W names fs ∧
+    Contract.as_nat_loop W names fs ∧ Contract.projection_type_loop0_loop0 W names fs ∧
+    Contract.infer_compound_closure_1_call_once W names fs ∧
+    Contract.infer_compound_closure_call_once W names fs ∧
+    Contract.infer_compound_loop W names fs ∧ Contract.check_argument W names fs ∧
+    Contract.quote W names fs ∧ Contract.quote_closure_call_once W names fs ∧
+    Contract.quote_closure_closure_call_once W names fs ∧
+    Contract.quote_closure_call_once_loop1 W names fs
+
+theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKey) :
+    admissible (CoreSpec W names) := by
+  unfold CoreSpec
   apply admissible_and
-  · apply Proof.Core.eval.admissible (EvalContract W names)
-    unfold EvalContract
-    admissible_ok_imp
-  · apply admissible_and
-    · apply Proof.Core.eval_leaf.admissible (EvalContract W names)
-      unfold EvalContract
-      admissible_ok_imp
-    · apply Proof.Core.eval_memo.admissible (EvalContract W names)
-      unfold EvalContract
-      admissible_ok_imp
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.instantiate.admissible
+      (Val2Contract W names (fun Δ a b c => InstD W Δ a b c))
+      (by unfold Val2Contract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.infer.admissible (InferContract W names)
+      (by unfold InferContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.infer_compound.admissible (InferContract W names)
+      (by unfold InferContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.projection_type.admissible (ProjTypeContract W names)
+      (by unfold ProjTypeContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.whnf.admissible
+      (ValContract W names (fun Δ a b => WhnfD W Δ a b))
+      (by unfold ValContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.step.admissible (StepContract W names)
+      (by unfold StepContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.project.admissible (ProjectContract W names)
+      (by unfold ProjectContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.string_constructor.admissible
+      (ValContract W names (fun Δ a b => Derives W Δ (.strCtor a b)))
+      (by unfold ValContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.apply.admissible
+      (Val2Contract W names (fun Δ a b c => Derives W Δ (.apply a b c)))
+      (by unfold Val2Contract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.eval.admissible (EvalContract W names)
+      (by unfold EvalContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.eval_leaf.admissible (EvalContract W names)
+      (by unfold EvalContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.eval_memo.admissible (EvalContract W names)
+      (by unfold EvalContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.eval_compound.admissible (EvalContract W names)
+      (by unfold EvalContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.checked_type.admissible
+      (ValContract W names (fun Δ a b => VTypeD W Δ .full a b))
+      (by unfold ValContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.string_type.admissible (StringTypeContract W names)
+      (by unfold StringTypeContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.conv_types.admissible (ConvContract W names)
+      (by unfold ConvContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.conv.admissible (ConvContract W names)
+      (by unfold ConvContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.value_type.admissible
+      (ValContract W names (fun Δ a b => VTypeD W Δ .io a b))
+      (by unfold ValContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.type_level.admissible
+      (LevelContract W names (fun Δ a u => Derives W Δ (.level a u)))
+      (by unfold LevelContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.lam_domain.admissible (DomainContract W names)
+      (by unfold DomainContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.sort_level.admissible
+      (LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)))
+      (by unfold LevelContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.const_type.admissible (ConstTypeContract W names)
+      (by unfold ConstTypeContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.is_prop_type.admissible (PropContract W names)
+      (by unfold PropContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.as_nat.admissible (AsNatContract W names)
+      (by unfold AsNatContract; admissible_ok_imp)
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  exact admissible_const_true
 
-/-! ## The body of `eval` -/
+/-! ## The contracts of `CoreSpec` -/
 
-/-- The generated `eval` meets its contract, given the contracts of the entry
-points it dispatches compound and leaf terms to. A bound variable evaluates to
-its captured cell. -/
-theorem eval_body (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
-    (ih : EvaluatorSpec W names fs) : EvalContract W names (Proof.Core.eval (Proof.Core.body fs)) := by
-  intro self env e out h Δ σ hinv henv
-  dsimp only [Proof.Core.eval, Proof.Core.body] at h
-  obtain ⟨view, hview, h⟩ := bind_eq_ok h
-  obtain ⟨n, hn, h⟩ := bind_eq_ok h
-  have hW := hinv.terms view e n hview hn
-  cases Result.ok_injective hview
-  split at h
-  · rename_i i
-    obtain ⟨r, hr, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    refine ⟨hinv, StoreExtends.refl _, fun v hv => ?_⟩
-    subst hv
-    obtain ⟨a, hc, ha⟩ := lookup_spec (names := names) hr henv
-    exact ⟨a, ha, .bound hW hc⟩
-  all_goals first
-    | exact ih.2.2 self env e out h Δ σ hinv henv
-    | exact ih.2.1 self env e out h Δ σ hinv henv
+namespace CoreSpec
+
+set_option linter.unusedTactic false
+set_option linter.unreachableTactic false
+
+variable {W : World} {names : verified_arena.Arena env.NameKey} {fs : Proof.Core.Functions}
+
+theorem under01Boolcongruent_stepclosure (h : CoreSpec W names fs) :
+    Contract.under01Boolcongruent_stepclosure W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem congruent_step_closure_call_once (h : CoreSpec W names fs) :
+    Contract.congruent_step_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem instantiate (h : CoreSpec W names fs) : Contract.instantiate W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem infer (h : CoreSpec W names fs) : Contract.infer W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem infer_closure_call_once (h : CoreSpec W names fs) :
+    Contract.infer_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem infer_compound (h : CoreSpec W names fs) : Contract.infer_compound W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem projection_type (h : CoreSpec W names fs) : Contract.projection_type W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem projection_type_loop0 (h : CoreSpec W names fs) :
+    Contract.projection_type_loop0 W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem pi_apply (h : CoreSpec W names fs) : Contract.pi_apply W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem ty_pi (h : CoreSpec W names fs) : Contract.ty_pi W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem whnf (h : CoreSpec W names fs) : Contract.whnf W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem whnf_loop (h : CoreSpec W names fs) : Contract.whnf_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem step (h : CoreSpec W names fs) : Contract.step W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem step_closure_call_once (h : CoreSpec W names fs) :
+    Contract.step_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem quot (h : CoreSpec W names fs) : Contract.quot W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem apply_elims (h : CoreSpec W names fs) : Contract.apply_elims W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem apply_elims_loop (h : CoreSpec W names fs) : Contract.apply_elims_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem project (h : CoreSpec W names fs) : Contract.project W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem string_constructor (h : CoreSpec W names fs) : Contract.string_constructor W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem apply (h : CoreSpec W names fs) : Contract.apply W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval (h : CoreSpec W names fs) : Contract.eval W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval_leaf (h : CoreSpec W names fs) : Contract.eval_leaf W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem «local» (h : CoreSpec W names fs) : Contract.«local» W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval_memo (h : CoreSpec W names fs) : Contract.eval_memo W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval_memo_closure_1_call_once (h : CoreSpec W names fs) :
+    Contract.eval_memo_closure_1_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval_compound (h : CoreSpec W names fs) : Contract.eval_compound W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval_let (h : CoreSpec W names fs) : Contract.eval_let W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval_let_loop (h : CoreSpec W names fs) : Contract.eval_let_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval_app (h : CoreSpec W names fs) : Contract.eval_app W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval_app_loop (h : CoreSpec W names fs) : Contract.eval_app_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval_lam_args (h : CoreSpec W names fs) : Contract.eval_lam_args W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval_lam_args_loop (h : CoreSpec W names fs) : Contract.eval_lam_args_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem eval_memo_closure_call_once (h : CoreSpec W names fs) :
+    Contract.eval_memo_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem string_list (h : CoreSpec W names fs) : Contract.string_list W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem string_list_loop (h : CoreSpec W names fs) : Contract.string_list_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem checked_type (h : CoreSpec W names fs) : Contract.checked_type W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem checked_type_closure_call_once (h : CoreSpec W names fs) :
+    Contract.checked_type_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem string_type (h : CoreSpec W names fs) : Contract.string_type W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_types (h : CoreSpec W names fs) : Contract.conv_types W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv (h : CoreSpec W names fs) : Contract.conv W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_loop0 (h : CoreSpec W names fs) : Contract.conv_loop0 W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_closure_call_once (h : CoreSpec W names fs) :
+    Contract.conv_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_step (h : CoreSpec W names fs) : Contract.conv_step W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_cold (h : CoreSpec W names fs) : Contract.conv_cold W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_unit (h : CoreSpec W names fs) : Contract.conv_unit W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem value_type (h : CoreSpec W names fs) : Contract.value_type W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem type_level (h : CoreSpec W names fs) : Contract.type_level W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem type_level_closure_call_once (h : CoreSpec W names fs) :
+    Contract.type_level_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem type_level_closure_closure_call_once (h : CoreSpec W names fs) :
+    Contract.type_level_closure_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem lam_domain (h : CoreSpec W names fs) : Contract.lam_domain W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem sort_level (h : CoreSpec W names fs) : Contract.sort_level W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem value_type_closure_call_once (h : CoreSpec W names fs) :
+    Contract.value_type_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem spine_type (h : CoreSpec W names fs) : Contract.spine_type W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem spine_type_loop (h : CoreSpec W names fs) : Contract.spine_type_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem pi_domain (h : CoreSpec W names fs) : Contract.pi_domain W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem ty_value (h : CoreSpec W names fs) : Contract.ty_value W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem head_type (h : CoreSpec W names fs) : Contract.head_type W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem const_type (h : CoreSpec W names fs) : Contract.const_type W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem checked_head_type (h : CoreSpec W names fs) : Contract.checked_head_type W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_structure_eta (h : CoreSpec W names fs) : Contract.conv_structure_eta W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_structure_eta_loop (h : CoreSpec W names fs) :
+    Contract.conv_structure_eta_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_lambdas (h : CoreSpec W names fs) : Contract.conv_lambdas W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_lambdas_closure_call_once (h : CoreSpec W names fs) :
+    Contract.conv_lambdas_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem body_type (h : CoreSpec W names fs) : Contract.body_type W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_eta (h : CoreSpec W names fs) : Contract.conv_eta W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_eta_closure_call_once (h : CoreSpec W names fs) :
+    Contract.conv_eta_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem proof_irrelevant (h : CoreSpec W names fs) : Contract.proof_irrelevant W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem is_prop_type (h : CoreSpec W names fs) : Contract.is_prop_type W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem is_prop_type_closure_call_once (h : CoreSpec W names fs) :
+    Contract.is_prop_type_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem is_prop_type_closure_closure_call_once (h : CoreSpec W names fs) :
+    Contract.is_prop_type_closure_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem static_proof (h : CoreSpec W names fs) : Contract.static_proof W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem signature (h : CoreSpec W names fs) : Contract.signature W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem declared_signature (h : CoreSpec W names fs) : Contract.declared_signature W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem telescope_signature (h : CoreSpec W names fs) :
+    Contract.telescope_signature W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem telescope_signature_closure_call_once (h : CoreSpec W names fs) :
+    Contract.telescope_signature_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_delta (h : CoreSpec W names fs) : Contract.conv_delta W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_spines (h : CoreSpec W names fs) : Contract.conv_spines W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_spines_loop1 (h : CoreSpec W names fs) : Contract.conv_spines_loop1 W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem probe_spines (h : CoreSpec W names fs) : Contract.probe_spines W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem probe_spines_loop1 (h : CoreSpec W names fs) : Contract.probe_spines_loop1 W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem congruent (h : CoreSpec W names fs) : Contract.congruent W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem congruent_step (h : CoreSpec W names fs) : Contract.congruent_step W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem congruent_step_loop (h : CoreSpec W names fs) :
+    Contract.congruent_step_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_pis (h : CoreSpec W names fs) : Contract.conv_pis W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem conv_pis_closure_call_once (h : CoreSpec W names fs) :
+    Contract.conv_pis_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem checked_type_closure_closure_2_call_once (h : CoreSpec W names fs) :
+    Contract.checked_type_closure_closure_2_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem checked_type_closure_closure_1_call_once (h : CoreSpec W names fs) :
+    Contract.checked_type_closure_closure_1_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem checked_type_closure_closure_call_once (h : CoreSpec W names fs) :
+    Contract.checked_type_closure_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem apply_many (h : CoreSpec W names fs) : Contract.apply_many W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem apply_many_loop (h : CoreSpec W names fs) : Contract.apply_many_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem same_family_instance (h : CoreSpec W names fs) :
+    Contract.same_family_instance W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem same_family_instance_loop (h : CoreSpec W names fs) :
+    Contract.same_family_instance_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem major_premise (h : CoreSpec W names fs) : Contract.major_premise W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem major_premise_loop (h : CoreSpec W names fs) : Contract.major_premise_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem iota (h : CoreSpec W names fs) : Contract.iota W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem structure_eta (h : CoreSpec W names fs) : Contract.structure_eta W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem structure_eta_loop (h : CoreSpec W names fs) : Contract.structure_eta_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem proof_only_structure (h : CoreSpec W names fs) :
+    Contract.proof_only_structure W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem proof_only_structure_loop (h : CoreSpec W names fs) :
+    Contract.proof_only_structure_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem fields_are_proofs (h : CoreSpec W names fs) : Contract.fields_are_proofs W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem fields_are_proofs_closure_call_once (h : CoreSpec W names fs) :
+    Contract.fields_are_proofs_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem k_constructor (h : CoreSpec W names fs) : Contract.k_constructor W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem unfold (h : CoreSpec W names fs) : Contract.unfold W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem definition (h : CoreSpec W names fs) : Contract.definition W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem native_arithmetic (h : CoreSpec W names fs) : Contract.native_arithmetic W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem as_nat (h : CoreSpec W names fs) : Contract.as_nat W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem as_nat_loop (h : CoreSpec W names fs) : Contract.as_nat_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem projection_type_loop0_loop0 (h : CoreSpec W names fs) :
+    Contract.projection_type_loop0_loop0 W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem infer_compound_closure_1_call_once (h : CoreSpec W names fs) :
+    Contract.infer_compound_closure_1_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem infer_compound_closure_call_once (h : CoreSpec W names fs) :
+    Contract.infer_compound_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem infer_compound_loop (h : CoreSpec W names fs) :
+    Contract.infer_compound_loop W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem check_argument (h : CoreSpec W names fs) : Contract.check_argument W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem quote (h : CoreSpec W names fs) : Contract.quote W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem quote_closure_call_once (h : CoreSpec W names fs) :
+    Contract.quote_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem quote_closure_closure_call_once (h : CoreSpec W names fs) :
+    Contract.quote_closure_closure_call_once W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem quote_closure_call_once_loop1 (h : CoreSpec W names fs) :
+    Contract.quote_closure_call_once_loop1 W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+end CoreSpec
 
 end Kernel.Proof.Nbe

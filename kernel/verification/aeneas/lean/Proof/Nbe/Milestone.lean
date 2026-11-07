@@ -16,7 +16,8 @@ theorem vtype_rigid_inv {W Δ g k ty τ} (h : VTypeD W Δ g (.neutral (.rigid k 
   cases h with
   | vNeutral ht hs =>
     cases hs
-    exact ht
+    cases ht
+    rfl
   | vPiIO hp => exact hp.elim
 
 /-- Inferring a bound variable types the captured value itself: infer-only
@@ -26,11 +27,11 @@ theorem infer_bound_inv {W Δ g σ e i τ} (h : InferD W Δ g σ e τ)
     ∃ a, σ.cell i.val = some a ∧
       (VTypeD W Δ g a τ ∨ ∃ ps sc, VTypeD W (Δ.rescope ps sc) .full a τ) := by
   cases h with
-  | bound hn' hc hv =>
+  | inferBound hn' hc hv =>
     rw [hn] at hn'; cases hn'; exact ⟨_, hc, Or.inl hv⟩
   | ioOfFull hf =>
     cases hf with
-    | bound hn' hc hv =>
+    | inferBound hn' hc hv =>
       rw [hn] at hn'; cases hn'; exact ⟨_, hc, Or.inr ⟨_, _, hv⟩⟩
     | _ => simp_all
   | _ => simp_all
@@ -54,14 +55,9 @@ def idWorld : World where
   node e := if e = 0#u32 then some (.Bound 0#u32) else none
   level _ := none
   decl _ := none
-  cls _ := .Opaque
-  nat := none
-  natSucc := none
-  string := none
-  whnf a b := a = b
-  conv _ _ := False
-  projType _ _ _ _ _ _ := False
-  strChecked _ := False
+  known := ⟨none, none, none, none, none, none, none, none, none, none, none, none⟩
+  natOp _ := none
+  authorized _ := False
 
 def idFrame : Ctx := ⟨2, [], 0, fun _ => none, 0⟩
 
@@ -82,8 +78,8 @@ theorem idWorld_body : idWorld.node 0#u32 = some (.Bound 0#u32) := by simp [idWo
 theorem idType_inst (d a : CVal) (k : Nat) (ty : CVal) (ha : a = .neutral (.rigid k ty) []) :
     InstD idWorld idFrame (idType d) a ty := by
   subst ha
-  refine .instLamType (.bound idWorld_body rfl ?_)
-  exact .vNeutral (T := ty) rfl .spineNil
+  refine .instLamType (.inferBound idWorld_body rfl ?_)
+  exact .vNeutral .headRigid .spineNil
 
 /-- The capture of type `Sort u` carries a certificate with its own type. -/
 noncomputable def captureCert (M : Model V) (hg : M.graded empty) (k u : Nat) :
@@ -91,7 +87,7 @@ noncomputable def captureCert (M : Model V) (hg : M.graded empty) (k u : Nat) :
   type := .sort fun _ => u
   shape := .atom (univ u)
   meaning := empty
-  typing := .vNeutral rfl .spineNil
+  typing := .vNeutral .headRigid .spineNil
   realizes := .rSort
   denotes := .rigid
   graded := hg
@@ -139,18 +135,18 @@ theorem delayed_identity_two_captures (M : Model V) (hg : M.graded empty) (d : C
 declaration world `W` is certified in a later world `W'` by its own key,
 result code and derivation: infer-only in every compatible frame, and fully
 checked in compatible frames of its scope, or of every scope for an
-`ANY_SCOPE` entry. -/
+`ANY_SCOPE` entry, at every binder depth. -/
 theorem cache_entry_replays {W W' : World} {scopes origins R} (hx : WorldExtends W W') (hc : W.Closed)
     (h : CacheOK W scopes origins R) {k : Std.U64} {t : nbe.V} {stamp : Std.U32}
     (he : TableHas R.s.infer k (t, stamp)) :
     ∃ (env : nbe.EnvId) (e : Std.U32) (σ : CEnv) (τ : CVal), k.val = env.val * 2 ^ 32 + e.val ∧
       EnvRep R env σ ∧ ReadsVal R t τ ∧
-      (∀ Δ : Ctx, (origins.infer k).Allows Δ → σ.Below Δ.depth → InferD W' Δ .io σ e τ) ∧
-      (stamp.val = anyScope → ∀ Δ : Ctx, (origins.infer k).Allows Δ → σ.Below Δ.depth → InferD W' Δ .full σ e τ) ∧
+      (∀ Δ : Ctx, (origins.infer k).Allows Δ → InferD W' Δ .io σ e τ) ∧
+      (stamp.val = anyScope → ∀ Δ : Ctx, (origins.infer k).Allows Δ → InferD W' Δ .full σ e τ) ∧
       (stamp.val ≠ 0 → stamp.val ≠ anyScope → ∃ ps, scopes stamp.val = some ps ∧
-        ∀ Δ : Ctx, Δ.params = ps → Δ.scope = stamp.val → (origins.infer k).Allows Δ → σ.Below Δ.depth →
+        ∀ Δ : Ctx, Δ.params = ps → Δ.scope = stamp.val → (origins.infer k).Allows Δ →
           InferD W' Δ .full σ e τ) := by
-  obtain ⟨env, e, σ, τ, hk, hr, ht, hev⟩ := (h.replay hx hc).infer k t stamp he
+  obtain ⟨env, e, σ, τ, hk, hr, ht, -, hev⟩ := (h.replay hx hc).infer k t stamp he
   exact ⟨env, e, σ, τ, hk, hr, ht, hev.io, hev.2.1, hev.2.2⟩
 
 end Kernel.Proof.Nbe

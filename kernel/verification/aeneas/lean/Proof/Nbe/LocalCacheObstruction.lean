@@ -13,14 +13,9 @@ def world : World where
     else if e = 2#u32 then some (.App 1#u32 1#u32) else none
   level _ := none
   decl _ := none
-  cls _ := .Opaque
-  nat := none
-  natSucc := none
-  string := none
-  whnf a b := a = b
-  conv _ _ := False
-  projType _ _ _ _ _ _ := False
-  strChecked _ := False
+  known := ⟨none, none, none, none, none, none, none, none, none, none, none, none⟩
+  natOp _ := none
+  authorized _ := False
 
 def root : CEnv := .mk id []
 def localType : CVal := .pi 0#u32 root 0#u32
@@ -40,17 +35,12 @@ theorem application_nodes :
     world.node 2#u32 = some (.App 1#u32 1#u32) ∧
     world.node 1#u32 = some (.Bound 0#u32) := ⟨app_node, bound_node⟩
 
-/-- The rigid-depth side condition of inference-cache evidence holds in every frame. -/
-theorem captures_below (k : Nat) : captures.Below k := by
-  simp [captures, root, function, localType, CEnv.push, CEnv.subst, CEnv.cells,
-    CEnv.Below, CEnv.BelowCells, CVal.Below, CHead.Below, CElim.BelowAll]
-
 /-- Infer-only application can force a captured type containing a free node,
 even though the application itself contains only bound nodes. -/
 theorem infer_with_local : InferD world frame .io captures 2#u32 (localCode.code 0) := by
-  refine .appIO (T := localType) (P := localType) (A := .unused) app_node ?_ rfl
-    trivial (Or.inr ⟨Avoids.free free_node, rfl⟩) ?_
-  · exact .bound bound_node rfl (.vNeutral rfl .spineNil)
+  refine .appIOAvoids (T := localType) (P := localType) app_node ?_ .whnfRefl
+    trivial (Avoids.free free_node) ?_
+  · exact .inferBound bound_node rfl (.vNeutral .headLoc .spineNil)
   · exact .instPi (.free free_node rfl)
 
 theorem eval_free_empty {σ v} : ¬ EvalD world emptyFrame σ 0#u32 v := by
@@ -59,12 +49,12 @@ theorem eval_free_empty {σ v} : ¬ EvalD world emptyFrame σ 0#u32 v := by
 
 theorem function_type {Δ g τ} (h : VTypeD world Δ g function τ) : τ = localType := by
   cases h with
-  | vNeutral ht hs => cases hs; exact ht
+  | vNeutral ht hs => cases hs; cases ht; rfl
   | vPiIO hp => exact hp.elim
 
 theorem bound_type {Δ g τ} (h : InferD world Δ g captures 1#u32 τ) : τ = localType := by
   cases h with
-  | bound hn hc hv =>
+  | inferBound hn hc hv =>
     rw [bound_node] at hn
     cases hn
     simp only [captures, show (0#u32 : Std.U32).val = 0 from rfl,
@@ -73,7 +63,7 @@ theorem bound_type {Δ g τ} (h : InferD world Δ g captures 1#u32 τ) : τ = lo
     exact function_type hv
   | ioOfFull hf =>
     cases hf with
-    | bound hn hc hv =>
+    | inferBound hn hc hv =>
       rw [bound_node] at hn
       cases hn
       simp only [captures, show (0#u32 : Std.U32).val = 0 from rfl,
@@ -83,36 +73,42 @@ theorem bound_type {Δ g τ} (h : InferD world Δ g captures 1#u32 τ) : τ = lo
     | _ => simp_all [world]
   | _ => simp_all [world]
 
+/-- The weak head normal form of the local's Π type is itself. -/
+theorem whnf_localType {Δ P} (h : WhnfD world Δ localType P) : P = localType := by
+  cases h with
+  | whnfRefl => rfl
+  | whnfStep hs => cases hs
+
 /-- Replaying the application without its captured type's local context fails,
 in either grade and for every claimed result. -/
 theorem infer_empty {Δ g τ} (hΔ : Δ.locals = emptyFrame.locals) :
     ¬ InferD world Δ g captures 2#u32 τ := by
   intro h
-  have nofree : ∀ σ v, ¬ EvalD world Δ σ 0#u32 v := by
-    intro σ v he
-    cases he <;> simp_all [world, emptyFrame]
+  have nofree : ∀ Δ' σ v, Δ'.locals = Δ.locals → ¬ EvalD world Δ' σ 0#u32 v := by
+    intro Δ' σ v hl he
+    cases he with
+    | free _ hl' => rw [hl, hΔ] at hl'; cases hl'
+    | _ => simp_all [world]
+  have inst : ∀ Δ' A τ, Δ'.locals = Δ.locals → ¬ InstD world Δ' localType A τ := by
+    intro Δ' A τ hl hi
+    cases hi with
+    | instPi he => exact nofree _ _ _ hl he
   cases h with
-  | appIO hn hf hw hp hb hi | appFull hn hf hw hp hd ha hc hb hi =>
+  | appIOUses hn hf hw _ _ _ hi | appIOAvoids hn hf hw _ _ hi
+  | appFullUses hn hf hw _ _ _ _ _ _ hi | appFullAvoids hn hf hw _ _ _ _ _ hi =>
     rw [app_node] at hn
     cases hn
-    have ht := bound_type hf
-    change _ = _ at hw
-    rw [ht] at hw
-    subst hw
-    cases hi with
-    | instPi he => exact nofree _ _ he
+    rw [bound_type hf] at hw
+    rw [whnf_localType hw] at hi
+    exact inst _ _ _ rfl hi
   | ioOfFull hf =>
     cases hf with
-    | appFull hn hf hw hp hd ha hc hb hi =>
+    | appFullUses hn hf hw _ _ _ _ _ _ hi | appFullAvoids hn hf hw _ _ _ _ _ hi =>
       rw [app_node] at hn
       cases hn
-      have ht := bound_type hf
-      change _ = _ at hw
-      rw [ht] at hw
-      subst hw
-      cases hi with
-      | instPi he =>
-        cases he <;> simp_all [world, emptyFrame]
+      rw [bound_type hf] at hw
+      rw [whnf_localType hw] at hi
+      exact inst _ _ _ (by rfl) hi
     | _ => simp_all [world]
   | _ => simp_all [world]
 
@@ -123,7 +119,7 @@ theorem successful_infer_without_cache_evidence (scopes : Scopes) :
     InferD world frame .io captures 2#u32 (localCode.code 0) ∧
     ¬ InferEvidence world scopes .independent 0 captures 2#u32 (localCode.code 0) := by
   refine ⟨infer_with_local, fun h => ?_⟩
-  exact infer_empty rfl (h.1 rfl emptyFrame trivial (captures_below _))
+  exact infer_empty rfl (h.1 rfl emptyFrame trivial)
 
 /-- The entry has replayable evidence in extensions of its creation context. -/
 theorem dependent_cache_evidence (scopes : Scopes) :
@@ -131,10 +127,10 @@ theorem dependent_cache_evidence (scopes : Scopes) :
       (localCode.code 0) := by
   have hne : (0 : Nat) ≠ anyScope := by
     simp [anyScope, nbe.ANY_SCOPE, core.num.U32.MAX, U32.rMax]
-  refine ⟨fun _ Δ ho _ => ?_, fun h => (hne h).elim, fun h _ => (h rfl).elim⟩
-  refine .appIO (T := localType) (P := localType) (A := .unused) app_node ?_ rfl
-    trivial (Or.inr ⟨Avoids.free free_node, rfl⟩) ?_
-  · exact .bound bound_node rfl (.vNeutral rfl .spineNil)
+  refine ⟨fun _ Δ ho => ?_, fun h => (hne h).elim, fun h _ => (h rfl).elim⟩
+  refine .appIOAvoids (T := localType) (P := localType) app_node ?_ .whnfRefl
+    trivial (Avoids.free free_node) ?_
+  · exact .inferBound bound_node rfl (.vNeutral .headLoc .spineNil)
   · exact .instPi (.free free_node (ho.2 0 localCode rfl))
 
 /-- A different context cannot use the dependent entry, even at the same
