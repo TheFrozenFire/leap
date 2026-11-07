@@ -286,6 +286,29 @@ def AsNatLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
         ∀ b, o = some b → ∃ k, Spec.NatReads b (k + succs.val) ∧
           AtOrigin G' (G.handles.val v) Δ' fun Δ'' => Derives W Δ'' (.asNat a k)
 
+/-- Stored arguments with codes, scope bounds and origins under one input key. -/
+def ArgsIn (R : Rd) (G : Ghost) (key : Nat → Prop) (o : LocalOrigin)
+    (vs : List nbe.V) (codes : List CVal) : Prop :=
+  List.Forall₂ (fun v a => ReadsVal R v a ∧ ScopedBy key a ∧
+    UsableBy o (G.handles.val v)) vs codes
+
+/-- Telescope instantiation followed by the weak-head domain of its next binder. -/
+def MajorTailD (W : World) (Δ : Ctx) (T : CVal) (args : List CVal) (D : CVal) : Prop :=
+  ∃ R P, Derives W Δ (.instMany T args R) ∧ WhnfD W Δ R P ∧ IsPi P ∧
+    Derives W Δ (.dom P D)
+
+/-- The major-premise loop consumes its remaining arguments and returns the next domain. -/
+def MajorLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : core.slice.iter.Iter nbe.V → nbe.Engine → Std.U32 → nbe.List → nbe.V →
+      Result (Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
+        (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+  ∀ iter self n levels ty out, f iter self n levels ty = ok out →
+    ∀ G Δ T args key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) ty T →
+      ScopedBy key T → UsableBy o (G.handles.val ty) → key Δ.depth → o.Allows Δ →
+      ArgsIn (Rd.ofEngine names self) G key o (iter.slice.val.drop iter.i) args →
+      EnginePost W names G Δ self (match out with | .inl p | .inr p => p)
+        (fun d g => ValOut key o (fun d' D => MajorTailD W d' T args D) d g)
+
 /-- The contract of a binder's domain. -/
 def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
@@ -522,8 +545,9 @@ def same_family_instance_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def major_premise (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def major_premise_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def major_premise_loop (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  MajorLoopContract W names (Proof.Core.major_premise_loop fs)
 def iota (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def structure_eta (_W : World)
@@ -860,7 +884,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.major_premise_loop.admissible (MajorLoopContract W names)
+      (by unfold MajorLoopContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
