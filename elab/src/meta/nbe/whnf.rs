@@ -59,6 +59,21 @@ impl Nbe {
         }
     }
 
+    /// Whether `whnf` may change a value with head `h` (one whose head is no redex): `whnfCore`, a
+    /// delta step or `Nat` literal arithmetic.
+    pub(crate) fn v_may_whnf(&mut self, h: H) -> bool {
+        if self.v_may_whnf_core(h) {
+            return true;
+        }
+        match h {
+            H::App(Head::Const(c, _), _) => {
+                self.unfoldable_value(c).is_some()
+                    || (matches!(self.transparency, T::Instances | T::Implicit) && self.is_proj_inst(c))
+                    || self.st.names.prefix(c) == self.k.nat
+            }
+            _ => false,
+        }
+    }
     /// Whether `whnfCore` may reduce a value with head `h` (one whose head is no redex).
     pub(crate) fn v_may_whnf_core(&mut self, h: H) -> bool {
         match h {

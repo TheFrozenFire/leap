@@ -415,7 +415,7 @@ impl Nbe {
     }
 
     /// Whether `v` is a term with a beta redex or `let` at its head.
-    fn v_head_redex(&self, v: V) -> bool {
+    pub(crate) fn v_head_redex(&self, v: V) -> bool {
         v.term().is_some_and(|e| match self.st.get(e) {
             E::Let(..) => true,
             E::App(..) => matches!(self.st.get(self.st.app_fn(e)), E::Lam(..) | E::Let(..)),

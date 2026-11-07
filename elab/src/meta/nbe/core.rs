@@ -325,6 +325,14 @@ impl Nbe {
         if !self.tick() {
             return e;
         }
+        // A head that no step reduces.
+        let v = V::ex(e);
+        if !self.v_head_redex(v) {
+            let h = self.hview(v);
+            if !self.v_may_whnf(h) {
+                return e;
+            }
+        }
         // Results for terms with metavariables hold while no assignment changes.
         let use_cache = !self.st.has_mvar(e);
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - crate::meta::IMV_MEMO_BITS)) as usize;
