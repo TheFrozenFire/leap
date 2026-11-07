@@ -40,4 +40,19 @@ theorem guarded_postBT {α C : Type} {W G Δ names} {self : nbe.Engine} {c : C}
     cases Result.ok_injective h
     exact ⟨G', Δ', hg, hfg, hinv'.setDepthBT depth', hs, hq⟩
 
+/-- The anchor of origin evidence follows a call's unchanged parameters and scope. -/
+theorem AtOrigin.frameBT {G o Δ Δ' P} (h : AtOrigin G o Δ P)
+    (hf : FrameGrows Δ Δ') : AtOrigin G o Δ' P :=
+  fun Δ'' hc ho hp hs => h Δ'' hc ho (hp.trans hf.extends_.params) (hs.trans hf.scope)
+
+/-- Existing usable handles retain their origins across a call. -/
+theorem GhostExtends.valBT {G G' R v a} (hg : GhostExtends G G' R)
+    (h : ReadsVal R v a) : G'.handles.val v = G.handles.val v :=
+  hg.vals v _ (Option.isSome_iff_exists.mp h.isSome).choose_spec
+
+/-- Usability depends only on the frame's local context identity. -/
+theorem LocalOrigin.allows_frameBT {o : LocalOrigin} {Δ Δ' : Ctx}
+    (h : o.Allows Δ) (hf : FrameGrows Δ Δ') : o.Allows Δ' := by
+  cases o <;> simpa [LocalOrigin.Allows, hf.context] using h
+
 end Kernel.Proof.Nbe
