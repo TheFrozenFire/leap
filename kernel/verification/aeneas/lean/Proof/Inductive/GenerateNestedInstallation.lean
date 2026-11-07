@@ -1,0 +1,140 @@
+import Proof.Inductive.DeclareInductives
+import Proof.Inductive.DeclareConstructors
+import Proof.Inductive.RollbackDeclarations
+import Proof.Inductive.ConstructorCheckingFrame
+import Proof.Inductive.RestoredCheckingFrame
+import Proof.Inductive.ComputationCheckingFrame
+
+open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
+
+namespace Kernel.Proof.Inductive
+
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2000000
+
+/-- The nested generator's installation boundary: auxiliary recursors are generated and restored, the saved declaration map is recovered, and only the original formers, constructors and restored recursors are installed afterwards. -/
+def NestedReinstallation (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
+    (recnames : Slice U32) (decls : alloc.vec.Vec env.Decl)
+    (recursive reflexive : Bool) (after : parse.Input) : Prop :=
+  ∃ nested naming prepared temporary restored auxiliaryNames recmap auxiliaryDecls saved first names,
+    inductive.Nested.recursor_names nested naming inds recnames =
+      ok (.Ok (auxiliaryNames, recmap), prepared) ∧
+    inductive.generate prepared nested.inds.deref nested.ctors.deref auxiliaryNames.deref =
+      ok (.Ok (auxiliaryDecls, recursive, reflexive), temporary) ∧
+    inductive.Nested.restore_recursors nested temporary auxiliaryDecls recmap.deref =
+      ok (.Ok decls, restored) ∧
+    saved.contents = prepared.env.decls.contents ∧
+    Slice.index_usize inds 0#usize = ok first ∧ names.val = inds.val.map (·.d.name) ∧
+    Insertions {restored.env with decls := saved} after.env
+      ((inds.val.map (formerDeclaration first.params names recursive) ++
+        ctors.val.map (constructorDeclaration first.params)) ++ decls.val)
+
+/-- A successful nested generator either uses ordinary generation directly or performs the exact rollback and installation boundary certified by `NestedReinstallation`. The checks after reinstallation retain its declaration environment. -/
+theorem generate_nested_installation {before after inds ctors recnames decls recursive reflexive}
+    (h : inductive.generate_nested before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
+    (∃ expanded, inductive.generate expanded inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) ∨
+      NestedReinstallation inds ctors recnames decls recursive reflexive after := by
+  unfold inductive.generate_nested at h
+  obtain ⟨⟨created, expanded⟩, _, h⟩ := bind_eq_ok h
+  cases created with
+  | Err error => simp at h
+  | Ok initial =>
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+    obtain ⟨⟨replaced, nested, translated⟩, _, h⟩ := bind_eq_ok h
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+    cases replaced with
+    | Err error => simp at h
+    | Ok unit =>
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨mismatch, _⟩, _, h⟩ := bind_eq_ok h
+      dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+      cases mismatch with
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        simp at h
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        split at h
+        · exact .inl ⟨translated, h⟩
+        · obtain ⟨counted, _, h⟩ := bind_eq_ok h
+          obtain ⟨⟨named, prepared⟩, naming, h⟩ := bind_eq_ok h
+          dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+          cases named with
+          | Err error => simp at h
+          | Ok named =>
+            rcases named with ⟨auxiliaryNames, recmap⟩
+            dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+            obtain ⟨saved, snapshot, h⟩ := bind_eq_ok h
+            obtain ⟨⟨generated, temporary⟩, generation, h⟩ := bind_eq_ok h
+            dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+            cases generated with
+            | Err error => simp at h
+            | Ok generated =>
+              rcases generated with ⟨auxiliaryDecls, recursive', reflexive'⟩
+              dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+              obtain ⟨⟨restoredDecls, restored⟩, restoration, h⟩ := bind_eq_ok h
+              dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+              cases restoredDecls with
+              | Err error => simp at h
+              | Ok restoredDecls =>
+                obtain ⟨store, _, h⟩ := bind_eq_ok h
+                obtain ⟨⟨formerResult, withFormers⟩, formers, h⟩ := bind_eq_ok h
+                dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+                cases formerResult with
+                | Err error => simp at h
+                | Ok unit =>
+                  obtain ⟨first, head, h⟩ := bind_eq_ok h
+                  obtain ⟨⟨ctorResult, withConstructors⟩, constructors, h⟩ := bind_eq_ok h
+                  dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+                  cases ctorResult with
+                  | Err error => simp at h
+                  | Ok unit =>
+                    obtain ⟨⟨recResult, installed⟩, recursors, h⟩ := bind_eq_ok h
+                    dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+                    cases recResult with
+                    | Err error => simp at h
+                    | Ok unit =>
+                      obtain ⟨_, _, h⟩ := bind_eq_ok h
+                      obtain ⟨⟨typeResult, checkedTypes⟩, typeChecks, h⟩ := bind_eq_ok h
+                      dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+                      cases typeResult with
+                      | Err error => simp at h
+                      | Ok unit =>
+                        obtain ⟨⟨restoredResult, checkedRestored⟩, restoredChecks, h⟩ := bind_eq_ok h
+                        dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+                        cases restoredResult with
+                        | Err error => simp at h
+                        | Ok unit =>
+                          obtain ⟨⟨rulesResult, checkedRules⟩, rulesChecks, h⟩ := bind_eq_ok h
+                          dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+                          cases rulesResult with
+                          | Err error => simp at h
+                          | Ok unit =>
+                            cases Result.ok_injective h
+                            obtain ⟨names, formerEnv, namesEq, formerFrame, formerTrace⟩ :=
+                              declare_inductives_spec head formers
+                            obtain ⟨ctorEnv, ctorFrame, ctorTrace⟩ := declare_constructors_spec constructors
+                            obtain ⟨recEnv, recFrame, recTrace⟩ := declare_spec recursors
+                            have typeFrame := check_ctor_types_frame typeChecks
+                            have restoredFrame := check_all_restored_frame restoredChecks
+                            have rulesFrame := check_computation_rules_frame rulesChecks
+                            refine .inr ⟨counted, translated, prepared, temporary, restored,
+                              auxiliaryNames, recmap, auxiliaryDecls, saved, first, names,
+                              naming, generation, restoration, declaration_map_clone_contents snapshot,
+                              head, namesEq, ?_⟩
+                            have ctrace : Insertions formerEnv ctorEnv
+                                (ctors.val.map (constructorDeclaration first.params)) := by
+                              simpa only [formerFrame] using ctorTrace
+                            have rtrace : Insertions ctorEnv recEnv decls.val := by
+                              simpa only [ctorFrame, alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using recTrace
+                            have combined := (formerTrace.append ctrace).append rtrace
+                            have finalEnv : after.env = recEnv :=
+                              (congrArg parse.Input.env rulesFrame).trans
+                                ((congrArg parse.Input.env restoredFrame).trans
+                                  ((congrArg parse.Input.env typeFrame).trans
+                                    (congrArg parse.Input.env recFrame)))
+                            rw [finalEnv]
+                            simpa only [alloc.vec.Vec.deref] using combined
+
+end Kernel.Proof.Inductive
