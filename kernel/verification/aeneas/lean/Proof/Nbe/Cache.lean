@@ -517,9 +517,9 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
       d.kind = .Definition value hints ∧ d.Safe ∧ d.params.length = us.length ∧
       G.handles.val t = .independent ∧
       Evidence W G.locals .independent (.eval (CEnv.root d.params us) value a)
-  rules : ∀ (rhs : Std.U32) (l : Std.U32) (t : nbe.V),
-    Kernel.Model.FiniteMap.lookup R.s.rules.contents (rhs, l) = some t →
-    ∃ n d np ni nm nmin rs k induct us a, W.decl n = some d ∧
+  rules : ∀ (recursor rhs : Std.U32) (l : Std.U32) (t : nbe.V),
+    Kernel.Model.FiniteMap.lookup R.s.rules.contents (recursor, rhs, l) = some t →
+    ∃ d np ni nm nmin rs k induct us a, W.decl recursor = some d ∧
       d.kind = .Recursor np ni nm nmin rs k induct ∧ (∃ r ∈ rs.val, r.rhs = rhs) ∧
       R.LvlsReads l us ∧ d.params.length = us.length ∧ ReadsVal R t a ∧ Closed a ∧
       G.handles.val t = .independent ∧
@@ -680,10 +680,10 @@ theorem CacheOK.replay {W W' G R} (hx : WorldExtends W W') (hc : W.Closed)
   unfolded n l t ht := by
     obtain ⟨us, d, value, hints, a, hus, ha, hb, hd, hk, hs, hl, hi, hev⟩ := h.unfolded n l t ht
     exact ⟨us, d, value, hints, a, hus, ha, hb, hx.decl _ _ hd, hk, hs, hl, hi, hev.replay hx hc⟩
-  rules rhs l t ht := by
-    obtain ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
-      h.rules rhs l t ht
-    exact ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hx.decl _ _ hd, hk, hr, hus, hl, ha, hb,
+  rules recursor rhs l t ht := by
+    obtain ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
+      h.rules recursor rhs l t ht
+    exact ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hx.decl _ _ hd, hk, hr, hus, hl, ha, hb,
       hi, hev.replay hx hc⟩
   native n hn := hx.authorized n (h.native n hn)
   signatures n sig i hs hi :=
