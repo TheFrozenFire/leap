@@ -566,6 +566,20 @@ impl<C: Core> Elab<C> {
         Ok((es, g))
     }
 
+    /// The eliminator of `using e` (`getElimNameInfo`): the global constant `e`, at fresh levels.
+    fn using_elim(&mut self, stx: &Syntax) -> R<Expr> {
+        let Some(n) = stx.arg(1).ident_name() else { return err("induction: `using` expects an identifier") };
+        let cs = self.resolve_global(n);
+        let [(c, fields)] = cs.as_slice() else { return err("induction: unknown or ambiguous eliminator") };
+        if !fields.is_empty() {
+            return err("induction: unknown eliminator");
+        }
+        let c = *c;
+        let n = self.m.find(c).map_or(0, |ci| ci.lparams.len());
+        let us: Vec<crate::level::Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
+        Ok(self.m.st().cnst(c, &us))
+    }
+
     /// The default eliminator: `T.rec` for `induction`, `T.casesOn` for `cases`.
     fn default_elim(&mut self, target: Expr, induction: bool) -> R<Expr> {
         let t = self.m.infer(target)?;
@@ -586,16 +600,16 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_induction(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
-        if stx.arg(2).nargs() > 0 {
-            return err("induction: `using` is not supported");
-        }
         let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
         goals[0] = g;
         self.goal_type(g);
-        if targets.len() != 1 {
+        let elim = if stx.arg(2).nargs() > 0 {
+            self.using_elim(&stx.arg(2))?
+        } else if targets.len() == 1 {
+            self.default_elim(targets[0], true)?
+        } else {
             return err("induction: several targets need an eliminator");
-        }
-        let elim = self.default_elim(targets[0], true)?;
+        };
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let mut ids = Vec::new();

@@ -104,6 +104,12 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_exact {
             return self.tac_exact(&stx.arg(1), goals);
         }
+        if k == kk.tactic_set {
+            return self.tac_set(stx, goals);
+        }
+        if k == kk.tactic_if || k == kk.tactic_dep_if {
+            return self.tac_if(stx, k == kk.tactic_dep_if, goals);
+        }
         if k == kk.tactic_calc {
             // Lean's `evalCalc`, without extending the relation by a last step: the `calc` term
             // against the target, its unassigned holes new goals.
@@ -326,6 +332,14 @@ impl<C: Core> Elab<C> {
             // `let d` is `refine_lift let d; ?_`.
             let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
             let t = Syntax::node(self.k.let_, vec![Syntax::atom("let"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
+            let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
+            return self.tac_refine(&t, goals);
+        }
+        if k == kk.tactic_let_i || k == kk.tactic_have_i {
+            // `letI d`/`haveI d` (as Mathlib's linter declares them): `refine_lift letI d; ?_`.
+            let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
+            let (kind, kw) = if k == kk.tactic_let_i { (self.k.let_i, "letI") } else { (self.k.have_i, "haveI") };
+            let t = Syntax::node(kind, vec![Syntax::atom(kw), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
             let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
             return self.tac_refine(&t, goals);
         }
