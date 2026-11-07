@@ -254,11 +254,11 @@ def StringTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Bool →
       Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) v check out, f self v check = ok out →
-    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+    ∀ G Δ e, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v (.str e) → (CVal.str e).Below Δ.depth →
       G.UsableVal Δ v →
       EnginePost W names G Δ self out
-        (fun Δ' G' => ValOut a.Below (G.handles.val v)
-          (fun Δ'' τ => Derives W Δ'' (.stringType (if check then .full else .io) a τ)) Δ' G')
+        (fun Δ' G' => ValOut (CVal.str e).Below (G.handles.val v)
+          (fun Δ'' τ => Derives W Δ'' (.stringType (if check then .full else .io) (.str e) τ)) Δ' G')
 
 /-- The contract of reading a value as a numeral. -/
 def AsNatContract (W : World) (names : verified_arena.Arena env.NameKey)

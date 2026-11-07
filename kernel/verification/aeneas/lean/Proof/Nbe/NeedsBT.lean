@@ -356,4 +356,31 @@ def SubstRootBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
     EnginePost W names G Δ self out (fun _ G' R root =>
       EnvRep R root (CEnv.root di.params us) ∧ G'.handles.env root = .independent)
 
+/-- The checked string-list builder certifies each constructor in the literal's
+character list and returns a closed, independent list value. -/
+def StringListBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self s out, Proof.Core.string_list fs self s true = ok out → ∀ G Δ e,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) s (.str e) → G.UsableVal Δ s →
+    EnginePost W names G Δ self out (fun Δ' G' => ValOut (fun _ => True) .independent
+      (fun Δ'' L => ∃ str, W.node e = some (.Str str) ∧
+        Derives W Δ'' (.strList true (alloc.sync.Arc.deref str).toList L)) Δ' G')
+
+/-- String constructor-name lookup preserves the invariant and identifies the
+world's `String.ofList` declaration. -/
+def StringPartsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self out, nbe.Engine.string_parts self = ok out → ∀ G Δ, Inv W G Δ names self →
+    EnginePost W names G Δ self out (fun _ _ _ parts => W.Known W.known.string_of_list parts.2.2.2.2)
+
+/-- Conversion against a named type certifies the comparison for every fitting
+class of that name, as required by the string-type cache's replay rule. -/
+def ConvNamedBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self a b out, Proof.Core.conv_types fs self a b = ok out → ∀ G Δ A B n,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) a A →
+    ReadsVal (Rd.ofEngine names self) b B → W.Named n [] B →
+    A.Below Δ.depth → B.Below Δ.depth → G.UsableVal Δ a → G.UsableVal Δ b →
+    EnginePost W names G Δ self out (fun Δ' G' _ answer => answer = true →
+      AtOrigin G' (G.pairOrigin a b) Δ' fun Δ'' => ∀ T, W.Named n [] T → ConvD W Δ'' A T)
+
 end Kernel.Proof.Nbe
