@@ -51,4 +51,18 @@ theorem argument_suffix {args slice suffix count}
     simp only [Slice.drop, arguments_slice wf view, Slice.from_val]
   · simp at h
 
+/-- Slicing the parameter prefix of an argument view keeps precisely the corresponding initial arguments. -/
+theorem argument_prefix {args slice initial count}
+    (wf : Terms.ArgsWF args)
+    (view : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args = ok slice)
+    (h : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice U32)
+      slice {«end» := count} = ok initial) :
+    initial.val = (Terms.argsData args).take count.val := by
+  change core.slice.index.SliceIndexRangeToUsizeSlice.index _ _ = ok initial at h
+  unfold core.slice.index.SliceIndexRangeToUsizeSlice.index at h
+  split at h
+  · cases Result.ok_injective h
+    simp only [Slice.from_val, List.slice, List.drop_zero, Nat.sub_zero, arguments_slice wf view]
+  · simp at h
+
 end Kernel.Proof.Inductive
