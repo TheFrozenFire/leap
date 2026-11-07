@@ -60,7 +60,8 @@ theorem DeclarationAdditions.append {before middle after ds es}
 /-- Changing name arenas or other environment fields while retaining both declaration maps preserves the exact installation effect. -/
 theorem DeclarationAdditions.maps {before after before' after' ds}
     (effect : DeclarationAdditions before after ds)
-    (source : before'.decls = before.decls) (target : after'.decls = after.decls) :
+    (source : before'.decls.contents = before.decls.contents)
+    (target : after'.decls.contents = after.decls.contents) :
     DeclarationAdditions before' after' ds := by
   have sourceLookup : ∀ n, lookupDecl before' n = lookupDecl before n := by
     intro n; rw [lookupDecl_eq, lookupDecl_eq, source]
@@ -71,5 +72,33 @@ theorem DeclarationAdditions.maps {before after before' after' ds}
   · simpa only [targetLookup] using effect.present
   · simpa only [sourceLookup, targetLookup] using effect.coverage
   · simpa only [sourceLookup] using effect.fresh
+
+/-- Lookup after fresh installation selects the matching declaration, or retains the original lookup if no installed name matches. -/
+theorem DeclarationAdditions.lookup {before after ds}
+    (effect : DeclarationAdditions before after ds) (n : U32) :
+    after.decls.contents.lookup n =
+      match ds.find? (fun d => decide (d.name = n)) with
+      | some d => some d
+      | none => before.decls.contents.lookup n := by
+  cases found : ds.find? (fun d => decide (d.name = n)) with
+  | some d =>
+    have member := List.mem_of_find?_eq_some found
+    have key : d.name = n := by simpa using List.find?_some found
+    have present := effect.present d member
+    simpa only [key, lookupDecl_eq, Result.ok.injEq] using present
+  | none =>
+    have absent : ∀ d ∈ ds, d.name ≠ n := by
+      simpa using List.find?_eq_none.mp found
+    cases original : before.decls.contents.lookup n with
+    | some d =>
+      have retained := effect.retains n d (by rw [lookupDecl_eq, original])
+      simpa only [lookupDecl_eq, Result.ok.injEq] using retained
+    | none =>
+      cases final : after.decls.contents.lookup n with
+      | none => rfl
+      | some d =>
+        rcases effect.coverage n d (by rw [lookupDecl_eq, final]) with old | ⟨member, key⟩
+        · rw [lookupDecl_eq, original] at old; simp at old
+        · exact (absent d member key).elim
 
 end Kernel.Proof.Inductive

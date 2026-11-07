@@ -1,4 +1,6 @@
-import Proof.Inductive.GenerateInstallation
+import Proof.Inductive.ComputationCheckingFrame
+import Proof.Inductive.DeclareInductives
+import Proof.Inductive.DeclareConstructors
 import Proof.Inductive.NameDeclarationFrame
 import Proof.Inductive.DeclarationEffects
 
@@ -154,7 +156,8 @@ theorem generate_declarations {before after inds ctors recnames decls recursive 
                       (congrArg parse.Input.env (check_computation_rules_frame checking)).trans
                         (congrArg parse.Input.env recFrame)
                     simpa only [alloc.vec.Vec.deref, Slice.from_val] using
-                      recTrace.effect.maps eliminationFrame.symm (congrArg env.Environment.decls finalEnv)
+                      recTrace.effect.maps (congrArg (·.contents) eliminationFrame.symm)
+                        (congrArg (fun e => e.decls.contents) finalEnv)
                   exact ⟨first, names, head, namesEq, (fe.append ce).append re⟩
 
 end Kernel.Proof.Inductive
