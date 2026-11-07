@@ -31,11 +31,15 @@ impl<C: Core> Elab<C> {
     pub(super) fn run_tactic(&mut self, mvar: u32, code: &Syntax) -> R<()> {
         let saved_lctx = self.m.lctx();
         let saved_pending = std::mem::take(&mut self.pending);
+        // The enclosing synthesis step's permission to run tactic blocks is not the tactic's: its
+        // own elaborations synthesize as their callers ask (Lean's `runTactics` argument).
+        let saved_run = std::mem::replace(&mut self.run_tactics, false);
         let mut goals: Goals = vec![mvar];
         let r = (|| {
             self.eval_tactic(code, &mut goals)?;
             self.synthesize(Postpone::No)
         })();
+        self.run_tactics = saved_run;
         let new = std::mem::replace(&mut self.pending, saved_pending);
         self.pending.extend(new);
         self.m.set_lctx(saved_lctx);
@@ -82,6 +86,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `evalTactic` on a tactic or a tactic sequence.
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        // Each tactic starts in the main goal's context (`withMainContext`).
+        if let Some(&g) = goals.iter().find(|&&g| !self.m.is_assigned(g)) {
+            self.enter_goal(g);
+        }
         let k = stx.kind();
         let kk = &self.k;
         if k == kk.tactic_seq {
@@ -95,6 +103,18 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_exact {
             return self.tac_exact(&stx.arg(1), goals);
+        }
+        if k == kk.tactic_set {
+            return self.tac_set(stx, goals);
+        }
+        if k == kk.tactic_if || k == kk.tactic_dep_if {
+            return self.tac_if(stx, k == kk.tactic_dep_if, goals);
+        }
+        if k == kk.tactic_calc {
+            // Lean's `evalCalc`, without extending the relation by a last step: the `calc` term
+            // against the target, its unassigned holes new goals.
+            let term = Syntax::node(self.k.calc, stx.args().to_vec());
+            return self.tac_refine(&term, goals);
         }
         if k == kk.tactic_refine {
             return self.tac_refine(&stx.arg(1), goals);
@@ -177,8 +197,23 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_change {
             return self.tac_change(&stx.arg(1), &stx.arg(2), goals);
         }
-        if k == kk.tactic_show {
+        if k == kk.tactic_show || k == kk.tactic_show_mathlib {
             return self.tac_change(&stx.arg(1), &Syntax::node(self.k.null, vec![]), goals);
+        }
+        if k == kk.tactic_decide {
+            return self.tac_decide(stx, goals);
+        }
+        if k == kk.tactic_get_elem {
+            return self.tac_get_elem(goals);
+        }
+        if k == kk.tactic_split {
+            return self.tac_split(stx, goals);
+        }
+        if k == kk.tactic_by_contra {
+            return self.tac_by_contra(stx, goals);
+        }
+        if k == kk.tactic_funext {
+            return self.tac_funext(&stx.arg(1), goals);
         }
         if k == kk.tactic_by_cases {
             return self.tac_by_cases(stx, goals);
@@ -300,6 +335,14 @@ impl<C: Core> Elab<C> {
             let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
             return self.tac_refine(&t, goals);
         }
+        if k == kk.tactic_let_i || k == kk.tactic_have_i {
+            // `letI d`/`haveI d` (as Mathlib's linter declares them): `refine_lift letI d; ?_`.
+            let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
+            let (kind, kw) = if k == kk.tactic_let_i { (self.k.let_i, "letI") } else { (self.k.have_i, "haveI") };
+            let t = Syntax::node(kind, vec![Syntax::atom(kw), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
+            let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
+            return self.tac_refine(&t, goals);
+        }
         if k == kk.tactic_have {
             // `have d` is `refine_lift have d; ?_`.
             let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
@@ -312,7 +355,7 @@ impl<C: Core> Elab<C> {
 
     /// Run `f` on the goals; on failure restore the state and the goals (Lean's tactic
     /// `saveState`/`restore` around a `try`).
-    fn backtracking(&mut self, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<()>) -> R<()> {
+    pub(super) fn backtracking(&mut self, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<()>) -> R<()> {
         let s = self.save_elab();
         let saved_goals = goals.clone();
         let lctx = self.m.lctx();
@@ -348,10 +391,6 @@ impl<C: Core> Elab<C> {
         for t in items.args() {
             if t.atom_val().is_some() || t.kind() == self.k.null {
                 continue;
-            }
-            // Each tactic starts in the main goal's context (`withMainContext`).
-            if let Some(&g) = goals.iter().find(|&&g| !self.m.is_assigned(g)) {
-                self.enter_goal(g);
             }
             self.eval_tactic(t, goals)?;
         }
@@ -555,7 +594,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `MVarId.intro`: the goal becomes `fun x => ?g'` (or `let`).
-    fn intro1(&mut self, g: u32, name: Option<Name>) -> R<u32> {
+    pub(super) fn intro1(&mut self, g: u32, name: Option<Name>) -> R<u32> {
         let mut t = self.enter_goal(g);
         if !matches!(self.m.st_ref().get(t), E::Pi(..) | E::Let(..)) {
             t = self.m.whnf(t);
@@ -640,6 +679,16 @@ impl<C: Core> Elab<C> {
             self.m.restore(s);
         }
         err("constructor: no constructor applies")
+    }
+
+    /// `get_elem_tactic`: `first | done | assumption | get_elem_tactic_extensible`, of whose rules
+    /// `omega` is supported.
+    fn tac_get_elem(&mut self, goals: &mut Goals) -> R<()> {
+        self.prune(goals);
+        if goals.is_empty() || self.backtracking(goals, |me, gs| me.tac_assumption(gs)).is_ok() {
+            return Ok(());
+        }
+        self.backtracking(goals, |me, gs| me.tac_omega(gs)).or_else(|_| err("failed to prove index is valid"))
     }
 
     fn tac_assumption(&mut self, goals: &mut Goals) -> R<()> {
@@ -785,17 +834,28 @@ impl<C: Core> Elab<C> {
         self.m.info().structural_rec.contains_key(&c)
     }
 
+    /// Lean's `expandOptLocation` on an optional `location`: `None` for `at *`, else the
+    /// hypotheses and whether the target is a location (no `at`, or a `⊢` among the hypotheses).
+    pub(super) fn expand_location(&self, loc: &Syntax) -> Option<(Vec<Syntax>, bool)> {
+        if loc.nargs() == 0 {
+            return Some((Vec::new(), true));
+        }
+        let l = loc.arg(0).arg(1);
+        if l.kind() == self.k.tactic_location_wildcard {
+            return None;
+        }
+        let list = l.arg(0);
+        let all = list.args();
+        let hyps: Vec<Syntax> = all.iter().filter(|h| h.kind() != self.k.tactic_location_type).cloned().collect();
+        let target = hyps.len() < all.len();
+        Some((hyps, target))
+    }
+
     /// One rule at `loc` (the target if empty).
     fn rewrite_at(&mut self, rule: Rule, symm: bool, loc: &Syntax, goals: &mut Goals) -> R<()> {
         {
-            if loc.nargs() == 0 {
-                return self.rewrite_target(rule, symm, goals);
-            }
-            let l = loc.arg(0).arg(1);
-            if l.kind() == self.k.tactic_location_wildcard {
-                return err("rewrite at *: not supported");
-            }
-            for h in l.arg(0).args() {
+            let Some((hyps, target)) = self.expand_location(loc) else { return err("rewrite at *: not supported") };
+            for h in &hyps {
                 let g = self.main_goal(goals)?;
                 self.enter_goal(g);
                 let Some(n) = h.ident_name() else { return err("rewrite at: hypothesis expected") };
@@ -803,7 +863,7 @@ impl<C: Core> Elab<C> {
                 let x = self.m.fvar_id(x);
                 self.rewrite_hyp(rule, symm, x, goals)?;
             }
-            if l.arg(1).nargs() > 0 {
+            if target {
                 self.rewrite_target(rule, symm, goals)?;
             }
         }
@@ -900,7 +960,7 @@ impl<C: Core> Elab<C> {
         Ok((e_new, prf, new))
     }
 
-    fn rewrite_target(&mut self, rule: Rule, symm: bool, goals: &mut Goals) -> R<()> {
+    pub(super) fn rewrite_target(&mut self, rule: Rule, symm: bool, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let (t_new, prf, new) = self.with_synthesize(|el| el.rewrite_core(target, rule, symm))?;
@@ -919,7 +979,7 @@ impl<C: Core> Elab<C> {
 
     /// Rewrite hypothesis `x`: the goal continues with `x` replaced by a hypothesis of the new type,
     /// `Eq.mp prf x`.
-    fn rewrite_hyp(&mut self, rule: Rule, symm: bool, x: u32, goals: &mut Goals) -> R<()> {
+    pub(super) fn rewrite_hyp(&mut self, rule: Rule, symm: bool, x: u32, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let (xname, xty) = {
@@ -980,7 +1040,7 @@ impl<C: Core> Elab<C> {
 
 /// A rewrite rule: syntax to elaborate, or a term.
 #[derive(Clone, Copy)]
-enum Rule<'a> {
+pub(super) enum Rule<'a> {
     Stx(&'a Syntax),
     Term(Expr),
 }
