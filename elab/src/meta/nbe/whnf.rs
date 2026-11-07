@@ -436,7 +436,18 @@ impl Nbe {
             self.caches.whnf.insert(key, q);
             return V::ex(q);
         }
-        self.v_whnf_go(v)
+        // Other values: memoized for the arena's lifetime, in the assignment epoch when metavariables
+        // may occur.
+        let key = (v.0, self.transparency);
+        let epoch = if self.vflags(v) & super::VF_MVAR != 0 { self.assign_epoch } else { 0 };
+        if let Some(&(r, ep)) = self.a.whnf.get(&key)
+            && ep == epoch
+        {
+            return r;
+        }
+        let r = self.v_whnf_go(v);
+        self.a.whnf.insert(key, (r, epoch));
+        r
     }
     fn v_whnf_go(&mut self, v: V) -> V {
         let mut v = v;

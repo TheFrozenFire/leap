@@ -93,10 +93,23 @@ impl Nbe {
                 }
             }
         }
+        // Other values: memoized as `v_whnf` memoizes them.
+        let epoch = if self.vflags(v) & super::VF_MVAR != 0 { self.assign_epoch } else { 0 };
+        if v.term().is_none()
+            && let Some(&(t, ep)) = self.a.infer.get(&v.0)
+            && ep == epoch
+        {
+            return Ok(t);
+        }
         let old = self.transparency;
         self.transparency = old.max(T::Default);
         let r = self.v_infer_core(v);
         self.transparency = old;
+        if v.term().is_none()
+            && let Ok(t) = r
+        {
+            self.a.infer.insert(v.0, (t, epoch));
+        }
         r
     }
     fn v_infer_core(&mut self, v: V) -> R<V> {

@@ -128,6 +128,10 @@ pub struct Arena {
     alt_sets: Vec<(V, u32, Option<Vec<u32>>)>,
     /// Recursor rules' right-hand sides with universe levels instantiated.
     rhs: FxHashMap<(Expr, Levels), Expr>,
+    /// Results of `v_whnf` and `v_infer` of values other than terms without metavariables, with the
+    /// assignment epoch they hold in (0 for values without metavariables).
+    whnf: FxHashMap<(u32, Transparency), (V, u64)>,
+    infer: FxHashMap<u32, (V, u64)>,
     /// Results of `v_same` on pairs of values (smaller first), for the arena's lifetime.
     same: FxHashMap<(u32, u32), bool>,
     /// Whether a term is a marked matcher application of a smart unfolding, and whether it holds one,
@@ -174,6 +178,8 @@ impl Arena {
         self.quoted.clear();
         self.flags.clear();
         self.flag_memo.clear();
+        self.whnf.clear();
+        self.infer.clear();
         self.same.clear();
         self.spine.clear();
         self.envs.truncate(1);
