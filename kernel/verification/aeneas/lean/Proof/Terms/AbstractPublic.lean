@@ -7,7 +7,7 @@ open Kernel.Proof.Levels (NamesInjective)
 namespace Kernel.Proof.Terms
 
 /-- Public free-local abstraction refines con-leche abstraction using the canonical free-name table and preserves the term store and memo. -/
-theorem abstract_free_spec {t env locals e x var ty depth result t'}
+theorem abstract_free_of_memo {t env locals e x var ty depth result t'}
     (hi : NamesInjective env.name_keys) (hw : TermsWF t env locals)
     (hm : AbstractMemoWF t env locals t.scope.abstract_cache)
     (hl : locals var = some ty) (hr : ExprReads t env locals e x)

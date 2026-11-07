@@ -21,6 +21,13 @@ private theorem exprs_read_unique {t env locals ids xs ys}
     cases hy with
     | cons hy hys => exact congrArg₂ List.cons (hx.functional hy) (ih hys)
 
+/-- A stored block-argument vector has one semantic context. -/
+theorem BlockCacheWF.for_context {t env locals xs} (hw : BlockCacheWF t env locals)
+    (ha : List.Forall₂ (ExprReads t env locals) t.scope.values.val xs) :
+    BlockMemoWF t env locals xs t.scope.block_cache := by
+  obtain ⟨ys, hy, hm⟩ := hw
+  rwa [exprs_read_unique hy ha] at hm
+
 /-- Replacing the simultaneous-substitution arguments retains its memo only for the identical vector. -/
 theorem set_arguments_spec {t env locals values xs s'}
     (hw : TermsWF t env locals) (hm : BlockCacheWF t env locals)
@@ -136,7 +143,7 @@ theorem handles_to_vec {s : Slice U32} {v}
   exact congrArg Slice.val hs.symm
 
 /-- The public simultaneous-substitution adapter reads as the expression operation with oldest-to-newest arguments. -/
-theorem subst_many_spec {t env locals values xs e x result t'}
+theorem subst_many_of_memo {t env locals values xs e x result t'}
     (hw : TermsWF t env locals) (hm : BlockCacheWF t env locals)
     (hs : SubstMemoWF t env locals t.scope.subst_cache)
     (hr : ExprReads t env locals e x)
@@ -159,7 +166,7 @@ theorem subst_many_spec {t env locals values xs e x result t'}
     cases ha with
     | cons hv has =>
       cases has
-      obtain ⟨hw', hg, _, hr'⟩ := subst_at_spec hw hs hr hv h
+      obtain ⟨hw', hg, _, hr'⟩ := subst_at_of_memo hw hs hr hv h
       exact ⟨hw', hg, by simpa only [instantiateMany_singleton, show (0#u32 : U32).val = 0 from rfl] using hr'⟩
   · obtain ⟨copied, hcopy, h⟩ := bind_eq_ok h
     obtain ⟨⟨out, next⟩, hmany, h⟩ := bind_eq_ok h

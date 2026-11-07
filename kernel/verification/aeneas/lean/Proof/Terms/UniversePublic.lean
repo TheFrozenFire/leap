@@ -107,7 +107,7 @@ theorem vec_slice_ne {a : alloc.vec.Vec U32} {b : Slice U32} :
     simp [hne']
 
 /-- The public whole-term instantiator refines con-leche substitution under every universe valuation and preserves the term-store invariant. The caller supplies absence of reachable free locals and correctness of the persistent cache's stored context. -/
-theorem instantiate_levels_spec {t env locals e x ps us ks vs result t'}
+theorem instantiate_levels_of_memo {t env locals e x ps us ks vs result t'}
     (hi : NamesInjective env.name_keys) (hw : TermsWF t env locals)
     (hm : InstanceCacheWF t env locals) (hr : ExprReads t env locals e x) (hf : x.hasFvar = false)
     (hp : ParamsRead env.name_keys ps.val ks)
