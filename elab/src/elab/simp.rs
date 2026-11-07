@@ -1923,9 +1923,12 @@ impl<C: Core> Elab<C> {
             }
             _ => e,
         };
-        // post: `rfl` lemmas, then reduction.
+        // post: `rfl` lemmas, the literal `dsimprocs` (a `done` step), then reduction.
         if let Some(r) = self.rewrite(ctx, e1, true, true)? {
             return self.dsimp_go(ctx, r.expr, depth + 1, cache);
+        }
+        if let Some(v) = self.lit_dsimproc(ctx, e1) {
+            return Ok(v);
         }
         let e2 = self.reduce_step(ctx, e1)?;
         if e2 != e1 {
@@ -1936,7 +1939,7 @@ impl<C: Core> Elab<C> {
 
     // Simprocs.
 
-    fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
+    pub(super) fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
         (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
             && ctx.simproc_only.is_none_or(|o| o == n)
@@ -1978,6 +1981,13 @@ impl<C: Core> Elab<C> {
                 return Ok(Some(Step::Visit(SRes { expr: res, proof: Some(proof) })));
             }
             return Ok(None);
+        }
+        // The `Nat` and `Int` literal simprocs.
+        if let Some(v) = self.lit_dsimproc(ctx, e) {
+            return Ok(Some(Step::Done(SRes { expr: v, proof: None })));
+        }
+        if let Some(r) = self.lit_simproc(ctx, e)? {
+            return Ok(Some(Step::Done(r)));
         }
         // `USize.reduceToNat`: `USize.toNat n` is `n` for a literal `n < 2^32`.
         if c == self.m.n("USize.toNat") && args.len() == 1 && self.simproc_on(ctx, "USize.reduceToNat")
