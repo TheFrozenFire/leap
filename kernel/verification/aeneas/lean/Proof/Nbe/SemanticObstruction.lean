@@ -345,10 +345,17 @@ theorem counterexample :
   ⟨semWorld, frameSat, capturesSat, infer, termDen_eq (V := V) ▸ termDen, termWD, univ0_ne_pt,
    eval, stuck_not_graded⟩
 
-theorem not_evalSound_io : ¬ EvalSound world (reading (V := V)) .io := by
+/-- **The infer-only premise does not license evaluation**: infer-only typing,
+infer-only captures and con-leche's grading do not make the value of a term
+graded. -/
+theorem inferOnly_eval_unsound :
+    ¬ ∀ Δ (θ : Valuation V) σ e v τ ρ y, SemWorld world (reading (V := V)) → FrameSat world reading Δ θ →
+      CapturesSat world reading Δ θ .io σ e ρ → InferD world Δ .io σ e τ →
+      TermDen reading (σ.subst θ.φ) (θ.free Δ) ρ e y → TermWD reading (σ.subst θ.φ) (θ.free Δ) ρ e →
+      EvalD world Δ σ e v → ValGraded world reading Δ θ v := by
   intro h
   obtain ⟨hw, hf, hc, hi, hd, hwd, -, he, hng⟩ := counterexample (V := V)
-  exact hng (h _ _ _ _ _ _ _ _ hw hf hc hi hd (fun _ => hwd) he).2.1
+  exact hng (h _ _ _ _ _ _ _ _ hw hf hc hi hd hwd he)
 
 end EvalObstruction
 

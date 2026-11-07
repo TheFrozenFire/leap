@@ -50,7 +50,7 @@ theorem vtypeSound_rigid_case (W : World) (R : Reading V) (g : Grade) :
     ∀ Δ θ k ty τ x T, SemWorld W R → FrameSat W R Δ θ →
       LeafSat W R Δ θ (.neutral (.rigid k ty) []) → VTypeD W Δ g (.neutral (.rigid k ty) []) τ →
       ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x →
-      (g = .io → ValGraded W R Δ θ (.neutral (.rigid k ty) [])) → TypeRealizes W Δ R θ τ T →
+      (g = .io → ∃ A, ReadyVal W Δ (.neutral (.rigid k ty) []) A) → TypeRealizes W Δ R θ τ T →
       (g = .full → ValGraded W R Δ θ (.neutral (.rigid k ty) []) ∧ IOMem T x) ∧
         IORelN (CVal.neutral (.rigid k ty) []).IsNeutral T x :=
   fun _ _ _ _ _ _ _ _ _ hl ht hx _ hT => vtypeSound_rigid hl ht hx hT

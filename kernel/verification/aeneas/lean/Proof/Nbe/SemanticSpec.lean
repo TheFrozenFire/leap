@@ -1,4 +1,4 @@
-import Proof.Nbe.Realize
+import Proof.Nbe.SemanticReady
 import Proof.Nbe.Use
 import ConLeche.Denotes
 
@@ -42,6 +42,18 @@ structure RecFires (R : Reading V) (induct : Std.U32) (np : Nat) (indUs : List L
     cus.map (· φ) = indUs.map (· φ) ∧ cps = pre.take np
   kLike : k = true → fs = []
 
+/-- `args` instantiate the Π telescope of an expression: each lies in its
+binder's domain, read under the arguments before it. -/
+def ExprTele (R : Reading V) (φ : Assign) : (Nat → V) → ConLeche.Expr → List V → Prop
+  | _, _, [] => True
+  | ρ, .forallE t b, x :: xs =>
+      ∃ A, Denotes R.cval R.image φ ρ t A ∧ x ∈ˢ A ∧ ExprTele R φ (push x ρ) b xs
+  | _, _, _ :: _ => False
+
+/-- `args` instantiate the Π telescope of the closed type term `ty`. -/
+def Reading.TypeTele (R : Reading V) (φ : Assign) (ty : Std.U32) (args : List V) : Prop :=
+  ∃ E, Spec.ExprReads R.t R.env Spec.noLocals ty E ∧ ExprTele R φ (fun _ => pt) E args
+
 /-- The semantic laws of the declarations of `W` under reading `R`, in the form
 the evaluation, reduction and typing rules use them, each with the premises the
 kernel's checks establish before the rule fires: the reading is the world's;
@@ -50,8 +62,10 @@ authorized native operations compute their BigUint results at every universe
 arguments of matching arity; recursors and quotient eliminators compute on
 redexes meeting their firing premises; constructor projections select fields;
 and the elements of a non-recursive structure type are their constructor
-applied to their projections. The soundness package derives them from the
-installer invariant and the con-leche model of the environment image. -/
+applied to their projections. The equations of quotient eliminators and
+constructor projections hold for arguments in the declared types' telescopes.
+The soundness package derives them from the installer invariant and the
+con-leche model of the environment image. -/
 structure SemWorld (W : World) (R : Reading V) : Prop where
   reads : ReadingMatches W R
   constTyped : ∀ n d (us : List Lvl) φ C T, W.decl n = some d → d.params.length = us.length →
@@ -75,17 +89,22 @@ structure SemWorld (W : World) (R : Reading V) : Prop where
     RecFires R induct np.val (us.drop (us.length - id.params.length)) k rule.ctor cparent cus φ
       pre idx cps fs major →
     appN Rc (pre ++ idx ++ [major]) = appN Rr (pre ++ fs)
-  quotLift : ∀ n mk (us mus : List Lvl) φ L Mk (α r β f h a : V), W.ClassIs n .QuotLift →
-    W.ClassIs mk .QuotMk → R.ConstDen n us φ L → R.ConstDen mk mus φ Mk → a ∈ˢ α →
-    mus.map (· φ) = (us.take 1).map (· φ) →
+  quotLift : ∀ n mk dn dmk (us mus : List Lvl) φ L Mk (α r β f h a : V), W.ClassIs n .QuotLift →
+    W.ClassIs mk .QuotMk → W.decl n = some dn → W.decl mk = some dmk → R.ConstDen n us φ L →
+    R.ConstDen mk mus φ Mk → mus.map (· φ) = (us.take 1).map (· φ) →
+    R.TypeTele (substOf dmk.params mus φ) dmk.ty [α, r, a] →
+    R.TypeTele (substOf dn.params us φ) dn.ty [α, r, β, f, h, appN Mk [α, r, a]] →
     appN L [α, r, β, f, h, appN Mk [α, r, a]] = app f a
-  quotInd : ∀ n mk (us mus : List Lvl) φ L Mk (α r β h a : V), W.ClassIs n .QuotInd →
-    W.ClassIs mk .QuotMk → R.ConstDen n us φ L → R.ConstDen mk mus φ Mk → a ∈ˢ α →
-    mus.map (· φ) = (us.take 1).map (· φ) →
+  quotInd : ∀ n mk dn dmk (us mus : List Lvl) φ L Mk (α r β h a : V), W.ClassIs n .QuotInd →
+    W.ClassIs mk .QuotMk → W.decl n = some dn → W.decl mk = some dmk → R.ConstDen n us φ L →
+    R.ConstDen mk mus φ Mk → mus.map (· φ) = (us.take 1).map (· φ) →
+    R.TypeTele (substOf dmk.params mus φ) dmk.ty [α, r, a] →
+    R.TypeTele (substOf dn.params us φ) dn.ty [α, r, β, h, appN Mk [α, r, a]] →
     appN L [α, r, β, h, appN Mk [α, r, a]] = app h a
   projCtor : ∀ c d induct p f (us : List Lvl) φ C (args : List V) (i : Nat) (x : V),
     W.decl c = some d → d.kind = .Constructor induct p f → R.ConstDen c us φ C →
-    R.ProjAt induct i → args.length = p.val + f.val → i < f.val → args[p.val + i]? = some x →
+    R.ProjAt induct i → args.length = p.val + f.val →
+    R.TypeTele (substOf d.params us φ) d.ty args → i < f.val → args[p.val + i]? = some x →
     field (i + 1) (appN C args) = x
   structEta : ∀ induct d np ctors all ctor cd cparent cparams fields (us : List Lvl) φ I C
       (ps : List V) (s : V), W.decl induct = some d →
@@ -130,29 +149,41 @@ def RealizeFull (W : World) (R : Reading V) : Prop :=
     (∃ T, TypeRealizes W Δ R θ τ T ∧ T.Graded ∧ LeafSat W R Δ θ τ) ∧
       ∃ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y
 
-/-- **Infer-only inference.** A well-denoted subject satisfies the hereditary
+/-- **Infer-only inference** of a ready subject: it satisfies the hereditary
 infer-only relation of the type view its inferred type realizes, with the
 membership clause when its subject is neutral. -/
 def InferSoundIO (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ σ e τ ρ y T, SemWorld W R → FrameSat W R Δ θ → CapturesSat W R Δ θ .io σ e ρ →
-    InferD W Δ .io σ e τ → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
-    TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e →
+  ∀ Δ θ σ e A τ ρ y T, SemWorld W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
+    ReadyTerm W Δ σ e A → InferD W Δ .io σ e τ → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
     TypeRealizes W Δ R θ τ T → IORelN (SubjectNeutral W Δ σ e) T y
 
-/-- **Evaluation**, at grade `g`: a term with a derivation of grade `g`
-evaluates to a graded value, with satisfied leaves, denoting the term. -/
-def EvalSound (W : World) (R : Reading V) (g : Grade) : Prop :=
-  ∀ Δ θ σ e v τ ρ y, SemWorld W R → FrameSat W R Δ θ → CapturesSat W R Δ θ g σ e ρ →
-    InferD W Δ g σ e τ → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
-    (g = .io → TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e) →
-    EvalD W Δ σ e v → ValDenotes W R Δ θ v y ∧ ValGraded W R Δ θ v ∧ LeafSat W R Δ θ v
+/-- **Evaluation** of a ready term: the term evaluates to a graded value with
+satisfied leaves, denoting the term and ready at the term's descriptor. -/
+def EvalSound (W : World) (R : Reading V) : Prop :=
+  ∀ Δ θ σ e A v ρ y, SemWorld W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
+    ReadyTerm W Δ σ e A → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y → EvalD W Δ σ e v →
+    ValDenotes W R Δ θ v y ∧ ReadyVal W Δ v A ∧ ValGraded W R Δ θ v ∧ LeafSat W R Δ θ v
+
+/-- **The typed fundamental lemma**: a ready value with satisfied leaves, whose
+instantiating values have satisfied leaves, is in the typed relation at its
+descriptor. -/
+def ReadySound (W : World) (R : Reading V) : Prop :=
+  ∀ Δ θ v A x, SemWorld W R → FrameSat W R Δ θ → ReadyVal W Δ v A →
+    (∀ k d a, (k, d, a) ∈ A.inst → LeafSat W R Δ θ a) → LeafSat W R Δ θ v →
+    ValDenotes W R Δ θ v x → TypedRel W R Δ θ A v x
+
+/-- **Ready terms are well-denoted**: con-leche's grading is a consequence of
+typed provenance. -/
+def ReadyWellDenoted (W : World) (R : Reading V) : Prop :=
+  ∀ Δ θ σ e A ρ, SemWorld W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
+    ReadyTerm W Δ σ e A → TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e
 
 /-- **Value typing**, at grade `g`: a value with satisfied leaves belongs to
-every type view its derived type realizes (full) or satisfies it hereditarily
-(infer-only, for a graded value). -/
+every type view its derived type realizes (full) or, ready, satisfies it
+hereditarily (infer-only). -/
 def VTypeSound (W : World) (R : Reading V) (g : Grade) : Prop :=
   ∀ Δ θ a τ x T, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ a → VTypeD W Δ g a τ →
-    ValDenotes W R Δ θ a x → (g = .io → ValGraded W R Δ θ a) → TypeRealizes W Δ R θ τ T →
+    ValDenotes W R Δ θ a x → (g = .io → ∃ A, ReadyVal W Δ a A) → TypeRealizes W Δ R θ τ T →
     (g = .full → ValGraded W R Δ θ a ∧ IOMem T x) ∧ IORelN a.IsNeutral T x
 
 /-- **Weak head reduction**, con-leche's `RedSem`: at a valuation where a
@@ -171,17 +202,17 @@ def ConvSound (W : World) (R : Reading V) : Prop :=
     ValGraded W R Δ θ a → ValGraded W R Δ θ b → ValDenotes W R Δ θ a x →
     ValDenotes W R Δ θ b y → ConvD W Δ a b → x ≠ pt → y ≠ pt → x = y
 
+/-- The captured cells of an environment are ready. -/
+def ReadyCells (W : World) (Δ : Ctx) (σ : CEnv) : Prop :=
+  ∀ i a, σ.cell i = some a → ∃ A, ReadyVal W Δ a A
+
 /-- The evidence that an instantiation is checked and domain-compatible: the
-argument's checked type converts to the binder's evaluated domain, and the
-binder's body has its derivations under the actual argument and under a fresh
-variable of the domain. For a lambda's type the closure was checked: its body
-has a full inference under the fresh variable. -/
+binder is a checked Π (`PiChecked`) with ready captures, and the argument is
+ready at its domain. -/
 def InstCompatible (W : World) (Δ : Ctx) : CVal → CVal → Prop
-  | .pi d σ b, a => ∃ dc ta τa, EvalD W Δ σ d dc ∧ VTypeD W Δ .full a ta ∧ ConvD W Δ ta dc ∧
-      InferD W Δ .io (σ.push a) b τa ∧
-      ∀ k, σ.Fresh k → dc.Fresh k → ∃ τz, InferD W Δ .io (σ.push (.rigidVar k dc)) b τz
-  | .lamType d σ b, a => ∃ ta, VTypeD W Δ .full a ta ∧ ConvD W Δ ta d ∧
-      ∀ k, σ.Fresh k → d.Fresh k → ∃ β, InferD W Δ .full (σ.push (.rigidVar k d)) b β
+  | .pi d σ b, a => ∃ D, PiChecked W Δ [] (.pi d σ b) D ∧ ReadyCells W Δ σ ∧ ReadyVal W Δ a ⟨D, []⟩
+  | .lamType d σ b, a =>
+      PiChecked W Δ [] (.lamType d σ b) d ∧ ReadyCells W Δ σ ∧ ReadyVal W Δ a ⟨d, []⟩
   | _, _ => False
 
 /-- **Typed instantiation**: instantiating a realized Π view with a checked,
@@ -205,10 +236,10 @@ def InstRefines (W : World) (R : Reading V) : Prop :=
     ∀ y, IORel (B x) y → IORel T y
 
 /-- **Realization meets denotation**: a type view's meaning is every
-denotation of its code, for a graded code with satisfied leaves. -/
+denotation of its code, for a ready, graded type code with satisfied leaves. -/
 def RealizesDenote (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ τ T y, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ValGraded W R Δ θ τ →
-    TypeRealizes W Δ R θ τ T → ValDenotes W R Δ θ τ y → T.meaning = y
+    ReadyType W Δ τ → TypeRealizes W Δ R θ τ T → ValDenotes W R Δ θ τ y → T.meaning = y
 
 /-- **Fresh variables are invisible**: binding a rigid variable a code is fresh
 for changes none of its denotations, realizations, grading or leaf
