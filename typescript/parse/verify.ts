@@ -228,13 +228,13 @@ export function generate(file: string): string {
     const names = fs.map(f => f.name!.text);
     const recursive = fs.length > 1 || calls.get(names[0])!.has(names[0]);
     for (const f of fs) infos.set(f.name!.text, signature(f, names));
-    if (recursive) fs.forEach(f => fn(f, names, recursive, true));
+    if (recursive) for (let pass = 0; pass < 3; pass++) fs.forEach(f => fn(f, names, recursive, pass === 0, true));
     const parts = fs.map(f => fn(f, names, recursive));
-    return [...parts.map(p => p.decls), ...linkCommands(parts, recursive)];
+    return [...parts.map(p => p.decls), ...parts.map(p => p.declsB), ...linkCommands(parts, recursive)];
   }
 
   type Part = {
-    f: ts.FunctionDeclaration; name: string; info: FnInfo; decls: string;
+    f: ts.FunctionDeclaration; name: string; info: FnInfo; decls: string; declsB: string;
     measure: string; pBinders: string; pNames: string; recArgs: string; proof: string; specArgs: string;
   };
 
@@ -270,9 +270,10 @@ export function generate(file: string): string {
     return { ty: typeOf(resultType, f)!, nullable: false };
   }
 
-  function fn(f: ts.FunctionDeclaration, scc: string[], recursive: boolean, firstPass = false): Part {
+  function fn(f: ts.FunctionDeclaration, scc: string[], recursive: boolean, firstPass = false, inferOnly = false): Part {
     const name = f.name!.text;
     const info = infos.get(name)!;
+    info.result = resultOf(f);
     const vars = new Map<string, Var>();
     const declare = (n: ts.Identifier, ty: Ty, param: boolean) => {
       const prior = vars.get(n.text);
@@ -716,7 +717,7 @@ export function generate(file: string): string {
         const weak = a.weak || b.weak;
         const w = (o: OE) => weak && !o.weak ? `(SimObj.weaken ${o.proof})` : o.proof;
         const x = nm();
-        return { ty: want, model: `(${c.model}).bind fun ${x} => if ${x} then ${a.model} else ${b.model}`, proof: `(simObj_cond ${c.proof} ${w(a)} ${w(b)})`, weak };
+        return { ty: want, model: `(${c.model}).bind fun ${x} => if ${x} then ${a.model} else ${b.model}`, proof: `(simObj_cond (weak := ${weak}) ${c.proof} ${w(a)} ${w(b)})`, weak };
       }
       if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'slice' && ts.isIdentifier(e.expression.expression) && (want.k === 'arr')) {
         const sl = find(scs, e.expression.expression);
@@ -737,14 +738,14 @@ export function generate(file: string): string {
         return {
           ty: want,
           model: `(${i.model}).bind fun ${xi} => ((${j.model}).map some).bind fun ${xj} => sliceA s.${q(sl.v.name)} ${xi} ${xj}`,
-          proof: `(simObj_slice ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${i.proof} rfl (je := some ${deep(e.arguments[1])}) (fj := fun s => (${j.model}).map some) (fun L E es s st b hr h => by obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.1 h; have hj := ${j.proof} L E es s st k hr hk; exact ⟨[.number (.ofInt k)], by simpa [evalPureArgs, evalPure_eq_evalP _ rfl] using hj.1, fun k' h' => by cases h'; exact ⟨rfl, hj.2⟩⟩) (by intro s b h; obtain ⟨k, -, rfl⟩ := Option.map_eq_some_iff.1 h; simp))`,
+          proof: `(simObj_slice ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${i.proof} rfl (je := some ${deep(e.arguments[1])}) (fj := fun s => (${j.model}).map some) (fun L E es s st b hr h => by obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.1 h; have hj := ${j.proof} L E es s st k hr hk; exact ⟨[.number (.ofInt k)], evalPureArgs_one rfl hj.1, fun k' h' => by cases h'; exact ⟨rfl, hj.2⟩⟩) (by intro s b h; obtain ⟨k, -, rfl⟩ := Option.map_eq_some_iff.1 h; simp))`,
           weak: false,
         };
       }
       if (isModuleCall(e)) {
         const c = call(e, scs, 'obj');
         if (!tyEq(c.info.result.ty as Ty, want) || c.info.result.nullable) fail(e, `the result of ${c.info.name} does not have the expected type`);
-        return { ty: want, model: c.model, proof: `(simObj_call (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(c.info.name)}) ${c.proof})`, weak: c.weak! };
+        return { ty: want, model: c.model, proof: `(simObj_call (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(c.info.name)}) (weak := ${c.weak}) ${c.proof})`, weak: c.weak! };
       }
       return fail(e, 'unsupported object expression');
     }
@@ -1332,6 +1333,7 @@ export function generate(file: string): string {
     const effParams = params.filter((sl, i) => info.writes[i]);
     const outType = [R, ...effParams.map(sl => leanType(sl.v.ty))].join(' × ');
     info.outType = outType;
+    if (inferOnly) return undefined as unknown as Part;
     // The measure of a recursive function: its `@decreases` tag over its parameters, or the sum
     // of the sizes of its array parameters.
     const measureOf = (): string => {
@@ -1412,6 +1414,9 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
       (CallPost s realm ${ownedList} ${retPred}) s`);
     if (recursive) lines.push(`\ndef measure ${pBinders} : Nat := ${measureBody}`);
     lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\ndef body ${recs.join(' ')} : SM State R Unit :=\n${indent(body.model)}`);
+    lines.push(`\nend ${q(name)}`);
+    const declsA = lines.splice(0);
+    lines.push(`namespace ${q(name)}`);
     for (const [text, def] of scopeDefs) lines.push(`\nabbrev ${def} : List (Scope Var) := ${text}`);
     const recHyp = recursive ? scc.map(g => `\n    {${q('rec_' + g)} : ${infos.get(g)!.params.map(p => leanType(p.ty)).join(' → ')} → Option (${infos.get(g)!.outType})} (${q('hrec_' + g)} : ∀ ${infos.get(g)!.params.map(p => `(${q(p.name)} : ${leanType(p.ty)})`).join(' ')} (r : ${infos.get(g)!.outType}), ${q('rec_' + g)} ${infos.get(g)!.params.map(p => q(p.name)).join(' ')} = some r → ${q(g)}.Spec Δ.realm Δ.menv ${locArgs} ${infos.get(g)!.params.map(p => q(p.name)).join(' ')} r)`).join('') : '';
     const recApp = recursive ? ' ' + scc.map(g => q('rec_' + g)).join(' ') : '';
@@ -1476,7 +1481,7 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
   cases hout`}`;
     const specArgs = `${q(name)}.Spec realm menv ${locArgs} ${pNames} r`;
     return {
-      f, name, info, decls: at(f, lines.join('\n')), measure: recursive ? `${q(name)}.measure ${pNames}` : '',
+      f, name, info, decls: at(f, declsA.join('\n')), declsB: at(f, lines.join('\n')), measure: recursive ? `${q(name)}.measure ${pNames}` : '',
       pBinders, pNames, recArgs, proof, specArgs, model,
     } as Part & { model: string };
   }

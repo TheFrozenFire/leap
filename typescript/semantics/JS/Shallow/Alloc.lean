@@ -38,6 +38,10 @@ end pureSyntax
 
 variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Scope ν)}
 
+theorem evalPureArgs_one {st : State} {E : EnvLoc} {e : Expr} {v : Value} (hp : pureSyntax e = true)
+    (h : evalP st E e = some v) : evalPureArgs st E [.expr e] = some [v] := by
+  simp [evalPureArgs, evalPure_eq_evalP e hp, h]
+
 /-- Where an object value comes from: allocated after the state `st`, or, when `weak`, a live
 variable's object that the body does not write. -/
 def ObjFrom (Δ : Fn ν) (L : ν → Loc) (scs : List (Scope ν)) (s : σ) (st : State) (weak : Bool) (l : Loc) : Prop :=
