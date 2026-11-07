@@ -397,8 +397,9 @@ impl Nbe {
     }
 
     /// Whether `v` is a term with a beta redex or `let` at its head.
-    pub(crate) fn v_head_redex(&self, v: V) -> bool {
-        v.term().is_some_and(|e| match self.st.get(e) {
+    pub(crate) fn v_head_redex(&mut self, v: V) -> bool {
+        // A term with a memoized head has none.
+        v.term().is_some_and(|e| self.term_head_memo(e).is_none() && match self.st.get(e) {
             E::Let(..) => true,
             E::App(..) => matches!(self.st.get(self.st.app_fn(e)), E::Lam(..) | E::Let(..)),
             _ => false,
