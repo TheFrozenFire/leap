@@ -1,6 +1,8 @@
 import Proof.Nbe.Contracts
 import Proof.Nbe.Phases
 import Proof.Inductive.Syntax
+import Proof.Inductive.CodeReadback
+import Proof.Terms.Invariant
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
@@ -42,14 +44,21 @@ theorem is_prop_type {W names} (h : EvaluatorCore W names) :
     PropContract W names nbe.Engine.is_prop_type := by
   simpa only [Nbe.Contract.is_prop_type, Proof.Core.is_prop_type.eq_functions] using Nbe.CoreSpec.is_prop_type h
 
-/-- Read-back must give an expression reading related to the input code, preserve existing syntax, and maintain the caller's invariant. `Represents` fixes the mathematical code-to-expression relation; `State` fixes the phase invariant, including its explicit local assignment. This is an explicit obligation beyond `CoreSpec`, whose `quote` component promises `True`. -/
-def Readback (State : nbe.Engine → Prop) (locals : U32 → Option ConLeche.Expr)
-    (Represents : Nbe.CVal → ConLeche.Expr → Prop) (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ before handle result after code,
-    State before → Nbe.ReadsVal (Nbe.Rd.ofEngine names before) handle code →
-    nbe.Engine.quote before handle = ok (.Ok result, after) →
-    State after ∧ ReadingExtends before.t after.t before.env after.env ∧
-      ∃ expr, ExprReads after.t after.env locals result expr ∧ Represents code expr
+/-- The exact read-back obligation for installer clients. On either Rust verdict the world gains only appended terms, the environment is unchanged, and the evaluator invariant and store extension are retained. On success the returned term reads as the constructor-directed read-back of the input code in that extended world. -/
+def Readback (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ W G Δ before handle code out context,
+    Inv W G Δ names before → ReadsVal (Rd.ofEngine names before) handle code →
+    code.Below Δ.depth → G.UsableVal Δ handle →
+    LocalContextReads before.t before.env before.locals.val context →
+    Terms.TermsWF before.t before.env (localTypes context) →
+    nbe.Engine.quote before handle = ok out →
+    ∃ W' G' Δ', TermsWorldExtends W W' before.t out.2.t before.env ∧ ReadbackStorage before out.2 ∧
+      GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
+      Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
+      Terms.TermsWF out.2.t out.2.env (localTypes context) ∧
+      ∀ result, out.1 = .Ok result → ∃ expr,
+        ExprReads out.2.t out.2.env (localTypes context) result expr ∧
+        CodeReadback W' out.2.t out.2.env (localTypes context) Δ' code expr
 
 /-- Exporting a store level preserves its natural valuation in the term universe arena and existing readings. This is the level-copy obligation of `Checker.infer_sort` and `Checker.sort`. -/
 def ExportLevel (Ready : nbe.Engine → Prop) : Prop :=
