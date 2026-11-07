@@ -720,11 +720,9 @@ mod tests {
         let b = st.bvar(0);
         let body = st.app(k, b);
         let lam = st.lam(x, BI::Implicit, sort, body);
-        let big = st.ex.bignats.len() as u32;
-        st.ex.bignats.push(BigUint::from(1u32) << 100);
+        let big = st.ex.bignats.intern(BigUint::from(1u32) << 100);
         let n = st.mk(E::BigNat(big));
-        let s = st.ex.strs.len() as u32;
-        st.ex.strs.push("s".into());
+        let s = st.ex.strs.intern("s".into());
         let sv = st.mk(E::Str(s));
         let t = st.apps(lam, &[n, sv]);
         let p = st.persist(t).unwrap();
@@ -768,6 +766,27 @@ mod tests {
             d += 1;
         }
         assert_eq!(d, 100_000);
+    }
+
+    #[test]
+    fn equal_literals_are_one_term() {
+        let mut st = store();
+        let big = |st: &mut Store| {
+            let i = st.ex.bignats.intern(BigUint::from(3u32) << 70);
+            st.mk(E::BigNat(i))
+        };
+        let s = |st: &mut Store| {
+            let i = st.ex.strs.intern("range".into());
+            st.mk(E::Str(i))
+        };
+        let (b1, s1) = (big(&mut st), s(&mut st));
+        assert_eq!((big(&mut st), s(&mut st)), (b1, s1));
+        let p = st.persist(b1).unwrap();
+        st.ex.rewind();
+        // After the declaration, the value is the persisted literal.
+        assert_eq!(big(&mut st), p);
+        let s2 = s(&mut st);
+        assert_eq!(s(&mut st), s2);
     }
 
     #[test]

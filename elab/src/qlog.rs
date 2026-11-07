@@ -1169,19 +1169,15 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
                         E::BigNat(d.u32())
                     } else {
                         let v = BigUint::from_bytes_le(d.bytes());
-                        let i = m.st.ex.bignats.len() as u32;
-                        m.st.ex.bignats.push(v);
-                        E::BigNat(i)
+                        E::BigNat(m.st.ex.bignats.intern(v))
                     }
                 }
                 11 => {
                     if d.b() == 0 {
                         E::Str(d.u32())
                     } else {
-                        let s = std::str::from_utf8(d.bytes()).unwrap().to_string();
-                        let i = m.st.ex.strs.len() as u32;
-                        m.st.ex.strs.push(s.into());
-                        E::Str(i)
+                        let s = std::str::from_utf8(d.bytes()).unwrap();
+                        E::Str(m.st.ex.strs.intern(s.into()))
                     }
                 }
                 _ => {
