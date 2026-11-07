@@ -250,6 +250,26 @@ def StepClosureContract (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out fun d g R opt => ∀ r, opt = some r →
         ValOut a.Below (G.handles.val v) (fun d' b => Derives W d' (.step a b)) d g R r
 
+/-- Evaluation of a safe definition body at matching universe arguments. -/
+def DefinitionD (W : World) (Δ : Ctx) (n : Std.U32) (us : List Lvl) (a : CVal) : Prop :=
+  ∃ d value hints, W.decl n = some d ∧ d.kind = .Definition value hints ∧ d.Safe ∧
+    d.params.length = us.length ∧ EvalD W Δ (CEnv.root d.params us) value a
+
+/-- Definition bodies and their memo entries are independent of local contexts. -/
+def DefinitionContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → Std.U32 → nbe.List →
+      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self n levels out, f self n levels = ok out →
+    ∀ G Δ us, Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads levels us →
+      EnginePost W names G Δ self out fun d g R opt => ∀ r, opt = some r →
+        ValOut (fun _ => True) .independent (fun d' a => DefinitionD W d' n us a) d g R r
+
+/-- Native arithmetic derives a definition-class step at its represented source's origin. -/
+def NativeArithmeticContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → Std.U32 → Std.U32 →
+      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+  ConstStepContract W names (fun cls => cls = .Definition) (fun self n _ sp => f self n sp)
+
 /-- The contract of projection evaluation. -/
 def ProjectContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Std.U32 → Std.U32 →
@@ -761,10 +781,12 @@ def k_constructor (_W : World)
 def unfold (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   UnfoldContract W names (Proof.Core.unfold fs)
-def definition (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def native_arithmetic (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def definition (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  DefinitionContract W names (Proof.Core.definition fs)
+def native_arithmetic (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  NativeArithmeticContract W names (Proof.Core.native_arithmetic fs)
 def as_nat (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    AsNatContract W names (Proof.Core.as_nat fs)
@@ -1112,9 +1134,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.unfold.admissible (UnfoldContract W names)
       (by unfold UnfoldContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.definition.admissible (DefinitionContract W names)
+      (by unfold DefinitionContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.native_arithmetic.admissible (NativeArithmeticContract W names)
+      (by unfold NativeArithmeticContract ConstStepContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.as_nat.admissible (AsNatContract W names)
       (by unfold AsNatContract; admissible_ok_imp)
