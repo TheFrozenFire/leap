@@ -344,4 +344,17 @@ noncomputable def tyPiTermBT (fs : Proof.Core.Functions) (self : nbe.Engine)
   | .Ok v => tyPiWhnfBT fs en v
   | .Err err => ok (.Err err, en)
 
+/-- Existing usable environments retain their origins across a call. -/
+theorem GhostExtends.envBT {G G' R e σ} (hg : GhostExtends G G' R)
+    (h : EnvRep R e σ) : G'.handles.env e = G.handles.env e :=
+  hg.envs e _ (Option.isSome_iff_exists.mp h.isSome).choose_spec
+
+/-- A readable slot has the coherent origins recorded by the invariant. -/
+theorem Inv.slotOriginsBT {W G Δ names en v x} (h : Inv W G Δ names en)
+    (hv : (Rd.ofEngine names en).slotVal v = some x) :
+    SlotOrigins W G.handles (Rd.ofEngine names en) v x := by
+  obtain ⟨slot, hs, hval⟩ := Option.map_eq_some_iff.mp hv
+  have ho := h.handles.slots v slot hs
+  rwa [hval] at ho
+
 end Kernel.Proof.Nbe

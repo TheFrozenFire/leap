@@ -251,4 +251,37 @@ def CheckConstantBT (W : World) (names : verified_arena.Arena env.NameKey) : Pro
       out.2 = self ∧ (out.1 = .Ok () →
         ∃ d, W.decl n = some d ∧ d.Safe ∧ ∀ u ∈ us, Δ.Allows u)
 
+/-- Sort interning preserves the invariant and returns the represented sort
+with an independent origin. -/
+def SortValueBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self l v en G Δ u, nbe.Engine.sort self l = ok (v, en) →
+    Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
+    EnginePost W names G Δ self (.Ok v, en) (fun Δ' G' =>
+      ValOut (fun _ => True) .independent (fun _ b => b = .sort u) Δ' G')
+
+/-- Pushing a delayed lambda type retains its captured environment, domain
+and local term dependencies. -/
+def PushLamTypeBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self d env b v en G Δ D σ, nbe.Engine.push self (.LamType d env b) = ok (v, en) →
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) d D →
+    EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
+    G.UsableVal Δ d → G.UsableEnv Δ env →
+    EnginePost W names G Δ self (.Ok v, en) (fun Δ' G' =>
+      ValOut (fun k => D.Below k ∧ σ.Below k)
+        (((G.handles.val d).join (G.handles.env env)).join (termOrigin W Δ b))
+        (fun _ c => c = .lamType D σ b) Δ' G')
+
+/-- Naming a constant at an empty universe slice returns its class-fitting
+closed neutral value with an independent origin. -/
+def NamedEmptyBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self n levels v en G Δ, nbe.Engine.named self n levels = ok (v, en) →
+    levels.val = [] → Inv W G Δ names self →
+    EnginePost W names G Δ self (.Ok v, en) (fun Δ' G' =>
+      ValOut (fun _ => True) .independent (fun _ c => W.Named n [] c) Δ' G')
+
+/-- Successful known-constant lookup identifies the declared world constant. -/
+def KnownConstantBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self view k what n G Δ, nbe.Engine.view self = ok view →
+    nbe.View.impl.known view k what = ok (.Ok n) → Inv W G Δ names self → W.Known k n
+
 end Kernel.Proof.Nbe
