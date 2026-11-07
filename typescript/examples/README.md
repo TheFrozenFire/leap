@@ -30,6 +30,8 @@ The record links state fresh-container or input-identity contracts and preserve 
 
 The [generator documentation](../parse/README.md#generating-verified-shallow-models) describes the accepted syntax, invariant and size analysis, source diagnostics and rejection tests. Lake tracks the TypeScript sources and generator files as dependencies, so editing a program or the translator rechecks the generated links.
 
+The [TheAlgorithms case study](thealgorithms/README.md) pins fifteen real search/sort implementations, verifies adapted linear search and merge sort with `verify_ts`, and proves first-occurrence search and sorted-permutation correctness on their generated models. It retains thirteen blocked algorithms with reproducible diagnostics, records every source patch, and ranks proof/tool friction in [PAIN.md](thealgorithms/PAIN.md). Reusable comparison, search, and merge-invariant lemmas live in `Lib/`.
+
 ## TypeScript display and counterexamples
 
 Import `JS.Verify` and use `set_option ts.pp true` to display the shallow model vocabulary in goals and hovers. `verify_ts` enables this option in its surrounding scope. Set `ts.pp false` to inspect the Lean representation. Proofs still use ordinary Lean syntax: the display translates comparisons to `<`, `<=`, `===` and `!==`, array sizes and extracts to `.length` and `.slice(...)`, immutable pushes to `[...xs, x]`, Number arithmetic to `+`, `-` and `*`, model applications to calls, and generated records to object literals. Number bit patterns print as round-tripping decimal literals, with `NaN`, infinities and `-0` preserved; UTF-16 strings preserve lone surrogates as `\uXXXX` escapes. Expressions outside this vocabulary retain their Lean notation.

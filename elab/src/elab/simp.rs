@@ -125,6 +125,8 @@ pub struct SimpCtx {
     pub norm_cast: Option<NormCastStep>,
     /// The only simproc that runs, when set.
     pub simproc_only: Option<&'static str>,
+    /// The tactic of `(disch := tac)`, which discharges side conditions instead of simp.
+    pub disch: Option<Syntax>,
     discharge_depth: u32,
     cache: FxHashMap<Expr, SRes>,
     steps: u32,
@@ -147,6 +149,7 @@ impl SimpCtx {
             unfold_pre: None,
             norm_cast: None,
             simproc_only: None,
+            disch: None,
             discharge_depth: 0,
             cache: FxHashMap::default(),
             steps: 0,
@@ -1491,6 +1494,19 @@ impl<C: Core> Elab<C> {
         }
     }
     fn discharge_default(&mut self, ctx: &mut SimpCtx, ty: Expr) -> R<Option<Expr>> {
+        if let Some(tac) = ctx.disch.clone() {
+            // Lean's `tacticToDischarge`: the tactic on a goal of the side condition.
+            let g = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+            let mut gs = vec![self.mvar_id(g)];
+            let lctx = self.m.lctx();
+            let ok = self.backtracking(&mut gs, |me, gs| {
+                me.eval_tactic(&tac, gs)?;
+                me.prune(gs);
+                if gs.is_empty() { Ok(()) } else { err("discharger: unsolved goals") }
+            });
+            self.m.set_lctx(lctx);
+            return Ok(ok.is_ok().then(|| self.m.instantiate_mvars(g)));
+        }
         if ctx.norm_cast == Some(NormCastStep::Up) {
             // `NormCast.prove`: a hypothesis of the type.
             return self.local_of_type(ty);
@@ -2136,6 +2152,7 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
         let mut ctx = self.simp_ctx(only, &stx.arg(4), g)?;
+        ctx.disch = Self::discharger(&stx.arg(2));
         let loc = stx.arg(5);
         self.simp_location(&mut ctx, &loc, goals)
     }
@@ -2286,6 +2303,7 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
         let mut ctx = self.simp_ctx(only, &stx.arg(4), g)?;
+        ctx.disch = Self::discharger(&stx.arg(2));
         let fail = ctx.cfg.fail_if_unchanged;
         ctx.cfg.fail_if_unchanged = false;
         let target = self.goal_type(g);
@@ -2455,6 +2473,11 @@ impl<C: Core> Elab<C> {
         Ok(ctx)
     }
 
+    /// The tactic of an optional `(disch := tac)`.
+    fn discharger(opt: &Syntax) -> Option<Syntax> {
+        (opt.nargs() > 0).then(|| opt.arg(0).arg(3))
+    }
+
     /// `simpa [args] (using e)?`: simplify the target, and `e`'s type the same way, then close the
     /// goal with it (or by assumption).
     pub(super) fn tac_simpa(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
@@ -2463,6 +2486,7 @@ impl<C: Core> Elab<C> {
         let only = rest.arg(2).nargs() > 0;
         let args = if rest.arg(3).nargs() > 0 { rest.arg(3).arg(0) } else { Syntax::node(self.k.null, vec![]) };
         let mut ctx = self.simp_ctx(only, &args, g)?;
+        ctx.disch = Self::discharger(&rest.arg(1));
         ctx.cfg.fail_if_unchanged = false;
         let using = rest.arg(4);
         let Some(ng) = self.simp_target(&mut ctx, g)? else {
