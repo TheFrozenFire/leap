@@ -361,34 +361,65 @@ section params
 
 variable {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc}
 
-/-- Parameters of the fragment bound to arguments of their types; those without parameter
-expressions create no closures and no records. -/
-theorem safe_bindParams {K : Nat} (ihe : ∀ j < K, ExprSafe FragmentExpr j) :
-    ∀ (params : List Pattern) (ts : List Ty) (args : List Value) (m : Nat) (Ψ : Flow) (Φ' : Fl)
+theorem ArgsHaveTypes.rest {W : StoreTy} {r : Ty} :
+    ∀ {args : List Value}, ArgsHaveTypes W args [] (some r) → ∀ v ∈ args, ValueHasType W v r
+  | [], _, _, hv => by cases hv
+  | a :: as, h, v, hv => by
+    rcases List.mem_cons.mp hv with rfl | hv
+    · exact h.1
+    · exact ArgsHaveTypes.rest h.2 v hv
+
+/-- Parameters of the fragment, and a rest parameter, bound to arguments of their types; those
+without parameter expressions create no closures and no records. -/
+theorem safe_bindParams {K : Nat} (ihe : ∀ j < K, ExprSafe FragmentExpr j) {rest : Option Pattern}
+    {rt : Option Ty} (hfrr : Pattern.optInFragment rest = true) :
+    ∀ (params : List Pattern) (ts : List Ty) (args : List Value) (m : Nat) (Ψ : Flow) (Φp Φ' : Fl)
       (W : StoreTy) (s : State), m ≤ K → Pattern.listInFragment params = true →
-    BindsParams Γ (some Ψ) params ts Φ' → Γ.Covers (Pattern.summaries params) → Typed W s env Γ σ Ψ →
-    ArgsHaveTypes W args (ts.map (·.subst σ)) none → (∀ v ∈ args, v.Valid s) →
-    DeclaredIn s env (Pattern.listNames params) →
-    Out W s env (Pattern.summaries params) (Pattern.listNames params)
-      (fun W' _ s' => EnvMatches W' s' env Γ σ Φ' ∧ InitIn s' env (Pattern.listNames params) ∧
-        (params.any (·.containsExpression) = false → NoNew s s'))
-      (run (bindParams m env params none args) s)
-  | [], ts, args, m, Ψ, Φ', W, s, _, _, hb, _, ht, _, _, _ => by
+    BindsParams Γ (some Ψ) params ts Φp → BindsRest Γ Φp rest rt Φ' →
+    Γ.Covers (Pattern.summaries params ++ Pattern.optSummary rest) → Typed W s env Γ σ Ψ →
+    ArgsHaveTypes W args (ts.map (·.subst σ)) (rt.map (·.subst σ)) → (∀ v ∈ args, v.Valid s) →
+    DeclaredIn s env (Pattern.listNames params ++ Pattern.restNames rest) →
+    Out W s env (Pattern.summaries params ++ Pattern.optSummary rest)
+      (Pattern.listNames params ++ Pattern.restNames rest)
+      (fun W' _ s' => EnvMatches W' s' env Γ σ Φ' ∧
+        InitIn s' env (Pattern.listNames params ++ Pattern.restNames rest) ∧
+        ((params ++ rest.toList).any (·.containsExpression) = false → NoNew s s'))
+      (run (bindParams m env params rest args) s)
+  | [], ts, args, m, Ψ, Φp, Φ', W, s, hm, _, hb, hr, hc, ht, ha, hav, hdecl => by
     cases hb
     cases m with
     | zero => simp only [bindParams, run_throw]; trivial
     | succ m =>
+    cases hr with
+    | none =>
       simp only [bindParams]
-      exact Out.pure ht.store (show EnvMatches W s env Γ σ (some Ψ) ∧ InitIn s env (Pattern.listNames []) ∧ _ from
-        ⟨ht.flow, InitIn.nil ht.env, fun _ => NoNew.refl s⟩)
-  | p :: ps, ts, args, m, Ψ, Φ', W, s, hm, hfr, hb, hc, ht, ha, hav, hdecl => by
+      exact Out.pure ht.store (show EnvMatches W s env Γ σ (some Ψ) ∧ InitIn s env _ ∧ _ from
+        ⟨ht.flow, by simpa [Pattern.listNames, Pattern.restNames] using InitIn.nil ht.env, fun _ => NoNew.refl s⟩)
+    | some hrb =>
+      rename_i r u
+      simp only [Pattern.optInFragment] at hfrr
+      simp only [bindParams]
+      have hsum : Pattern.summaries [] ++ Pattern.optSummary (some r) = {} ++ r.summary := by
+        simp [Pattern.summaries, Pattern.optSummary]
+      have hnames : Pattern.listNames [] ++ Pattern.restNames (some r) = r.names := by
+        simp [Pattern.listNames, Pattern.restNames]
+      rw [hsum] at hc ⊢
+      rw [hnames] at hdecl ⊢
+      have hvs := ArgsHaveTypes.rest (by simpa using ha)
+      exact ((safe_allocRest (safe_bindPattern m (fun j hj => ihe j (by omega))) ht hfrr hrb hc.right hdecl args
+        (fun v hv => ⟨hvs v hv, hav v hv⟩)).mono (fun _ h => by simpa using h) (fun h => by simpa using h)
+        (fun _ h => h) (fun _ _ _ _ ⟨hf, hi, hn⟩ => ⟨hf, hi, fun h => hn (by simpa using h)⟩))
+  | p :: ps, ts, args, m, Ψ, Φp, Φ', W, s, hm, hfr, hb, hr, hc, ht, ha, hav, hdecl => by
     cases hb with
     | cons hp hrest =>
     rename_i τ Φ₁ ts'
     simp only [Pattern.listInFragment, Bool.and_eq_true] at hfr
-    have hsum : Pattern.summaries (p :: ps) = p.summary ++ Pattern.summaries ps := by
-      simp [Pattern.summaries]
-    have hnames : Pattern.listNames (p :: ps) = p.names ++ Pattern.listNames ps := rfl
+    have hsum : Pattern.summaries (p :: ps) ++ Pattern.optSummary rest =
+        p.summary ++ (Pattern.summaries ps ++ Pattern.optSummary rest) := by
+      simp [Pattern.summaries, Summary.append_assoc]
+    have hnames : Pattern.listNames (p :: ps) ++ Pattern.restNames rest =
+        p.names ++ (Pattern.listNames ps ++ Pattern.restNames rest) := by
+      simp [Pattern.listNames]
     rw [hsum] at hc ⊢
     rw [hnames] at hdecl ⊢
     cases m with
@@ -396,22 +427,24 @@ theorem safe_bindParams {K : Nat} (ihe : ∀ j < K, ExprSafe FragmentExpr j) :
     | succ m =>
     have hP : PatternSafe m := safe_bindPattern m (fun j hj => ihe j (by omega))
     have step : ∀ (a : Value) (as : List Value), ValueHasType W a (τ.subst σ) → a.Valid s →
-        ArgsHaveTypes W as (ts'.map (·.subst σ)) none → (∀ v ∈ as, v.Valid s) →
-        Out W s env (p.summary ++ Pattern.summaries ps) (p.names ++ Pattern.listNames ps)
-          (fun W' _ s' => EnvMatches W' s' env Γ σ Φ' ∧ InitIn s' env (p.names ++ Pattern.listNames ps) ∧
-            ((p :: ps).any (·.containsExpression) = false → NoNew s s'))
-          (run (bindPattern m env .init p a >>= fun _ => bindParams m env ps none as) s) := by
+        ArgsHaveTypes W as (ts'.map (·.subst σ)) (rt.map (·.subst σ)) → (∀ v ∈ as, v.Valid s) →
+        Out W s env (p.summary ++ (Pattern.summaries ps ++ Pattern.optSummary rest))
+          (p.names ++ (Pattern.listNames ps ++ Pattern.restNames rest))
+          (fun W' _ s' => EnvMatches W' s' env Γ σ Φ' ∧
+            InitIn s' env (p.names ++ (Pattern.listNames ps ++ Pattern.restNames rest)) ∧
+            ((p :: ps ++ rest.toList).any (·.containsExpression) = false → NoNew s s'))
+          (run (bindPattern m env .init p a >>= fun _ => bindParams m env ps rest as) s) := by
       intro a as hat hav' has hvs
       refine Out.bind ht.store ht.env ((hP hfr.1 hp hc.left ht hat hav' MinLen.zero
         (hdecl.sub fun _ h => List.mem_append_left _ h)).mono (fun _ h => h) (fun h => h)
         (fun _ h => List.mem_append_left _ h) (fun _ _ _ _ h => h)) (fun W₁ _ s₁ hst ⟨hf₁, hi₁, hn₁⟩ => ?_)
       obtain ⟨Ψ₁, rfl, hf₁'⟩ := hf₁.some_of
-      exact (safe_bindParams ihe ps ts' as m Ψ₁ Φ' W₁ s₁ (by omega) hfr.2 hrest hc.right (ht.next hst hf₁')
-        (ArgsHaveTypes.mono hst.ext _ _ _ has) (fun v hv => Value.Valid.of_step hst (hvs v hv))
+      exact (safe_bindParams ihe hfrr ps ts' as m Ψ₁ Φp Φ' W₁ s₁ (by omega) hfr.2 hrest hr hc.right
+        (ht.next hst hf₁') (ArgsHaveTypes.mono hst.ext _ _ _ has) (fun v hv => Value.Valid.of_step hst (hvs v hv))
         ((hdecl.preserve hst.preserves).sub fun _ h => List.mem_append_right _ h)).mono (fun _ h => h) (fun h => h)
         (fun _ h => List.mem_append_right _ h)
         (fun _ _ _ hst' ⟨hf, hi, hn⟩ => ⟨hf, (hi₁.preserve hst'.preserves).append hi, fun h => by
-          simp only [List.any_cons, Bool.or_eq_false_iff] at h
+          simp only [List.cons_append, List.any_cons, Bool.or_eq_false_iff] at h
           exact (hn₁ h.1).trans (hn h.2)⟩)
     cases args with
     | nil =>
@@ -568,6 +601,24 @@ theorem BindsProps.reach {Γ : Ctx} {τ : Ty} : ∀ {ps : List (PropName × Patt
 termination_by ps => sizeOf ps
 
 end
+
+theorem BindsRest.reach {Γ : Ctx} {Φ : Flow} {rest : Option Pattern} {rt : Option Ty} {Φ' : Fl}
+    (h : BindsRest Γ (Option.some Φ) rest rt Φ') : ∃ Ψ, Φ' = Option.some Ψ := by
+  cases h with
+  | none => exact ⟨_, rfl⟩
+  | some hb => exact BindsPattern.reach hb
+
+/-- The flow facts after binding parameters and a rest parameter without expressions. -/
+theorem BindsRest.flowFrom {Γ : Ctx} {params : List Pattern} {rest : Option Pattern} {ts : List Ty}
+    {rt : Option Ty} {Φ : Flow} {Φp Φ' : Fl} (hp : (params ++ rest.toList).any (·.containsExpression) = false)
+    (hb : BindsParams Γ (Option.some Φ) params ts Φp) (hr : BindsRest Γ Φp rest rt Φ') :
+    FlowFrom Φ (Pattern.listNames params ++ Pattern.restNames rest) Φ' := by
+  simp only [List.any_append, Bool.or_eq_false_iff] at hp
+  obtain ⟨Ψ, rfl, hty, hbd⟩ := BindsParams.flowFrom hp.1 hb
+  cases hr with
+  | none => simp only [Pattern.restNames, List.append_nil]; exact ⟨Ψ, rfl, hty, hbd⟩
+  | some hrb =>
+    exact FlowFrom.trans ⟨Ψ, rfl, hty, hbd⟩ (BindsPattern.flowFrom (by simpa using hp.2) hrb)
 
 theorem BindsParams.reach {Γ : Ctx} : ∀ {params : List Pattern} {ts : List Ty} {Φ : Flow} {Φ' : Fl},
     BindsParams Γ (some Φ) params ts Φ' → ∃ Ψ, Φ' = some Ψ

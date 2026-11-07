@@ -129,11 +129,12 @@ def Pattern.listInFragment : List Pattern → Bool
   | [] => true
   | p :: ps => p.inFragment && Pattern.listInFragment ps
 
-/-- A function of the fragment: an ordinary function, arrow function or method with parameters of
-the fragment and no rest parameter, whose body is of the fragment. -/
+/-- A function of the fragment: an ordinary function, arrow function or method with parameters and
+a rest parameter of the fragment, whose body is of the fragment. -/
 def Function.inFragment : Function → Bool
   | .mk _ params rest body kind =>
-    (kind == .normal || kind == .arrow || kind == .method) && Pattern.listInFragment params && rest.isNone &&
+    (kind == .normal || kind == .arrow || kind == .method) && Pattern.listInFragment params &&
+      Pattern.optInFragment rest &&
       Stmt.listInFragment body
 
 /-- A statement of the fragment. -/
