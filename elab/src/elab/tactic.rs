@@ -392,6 +392,10 @@ impl<C: Core> Elab<C> {
                 goals.splice(0..1, inner);
                 return Ok(());
             }
+            // `next xs => tac` is `case _ xs => tac`: the last inaccessible hypotheses named `xs`.
+            if stx.arg(1).nargs() > 0 {
+                self.tac_rename_i(stx, goals)?;
+            }
             return self.tac_focus(&seq, goals);
         }
         if k == kk.tactic_done {
