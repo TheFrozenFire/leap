@@ -1,5 +1,5 @@
 import Proof.Nbe.ConversionEffects
-import Proof.Nbe.NeedsBC
+import Proof.Nbe.LevelPrimitives
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -33,10 +33,9 @@ theorem signature_shift_bit {k : U32} {bit : U64} (hk : k.val < 64)
   exact he.symm
 
 /-- Telescope scanning derives a certificate for every proof-argument bit;
- the binder and zero-level comparison supply their primitive specifications. -/
+ the binder primitive supplies its continuation specification. -/
 theorem telescope_signature_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hZero : NeedsBC.LevelEqZeroSpec W names)
     (hUnder : NeedsBC.TelescopeBinderSpec W names fs) :
     Contract.telescope_signature W names (Proof.Core.body fs) := by
   intro self t k out h G Δ T hi ht hb hu
@@ -61,7 +60,7 @@ theorem telescope_signature_body (W : World) (names : verified_arena.Arena env.N
     | Ok lev =>
       obtain ⟨u, hlu, -⟩ := hq1 lev rfl
       obtain ⟨⟨b, en2⟩, hc2, h⟩ := bind_eq_ok h
-      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, -⟩ := hZero en1 lev b en2 hc2 G1 Δ1 u hi1 hlu
+      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, -⟩ := levelEqZero_spec W names en1 lev b en2 hc2 G1 Δ1 u hi1 hlu
       have hg02 := hg1.trans hg2 hs1
       have hf02 := hf1.trans hf2
       have hs02 := hs1.trans hs2
@@ -140,7 +139,7 @@ theorem telescope_signature_body (W : World) (names : verified_arena.Arena env.N
             | Ok dl =>
               obtain ⟨ud, hld, hatL⟩ := hq6 dl rfl
               obtain ⟨⟨isProp, en7⟩, hc7, h⟩ := bind_eq_ok h
-              obtain ⟨G7, Δ7, hg7, hf7, hi7, hs7, hq7⟩ := hZero en6 dl isProp en7 hc7 G6 Δ6 ud hi6 hld
+              obtain ⟨G7, Δ7, hg7, hf7, hi7, hs7, hq7⟩ := levelEqZero_spec W names en6 dl isProp en7 hc7 G6 Δ6 ud hi6 hld
               have hg07 := hg06.trans hg7 hs06
               have hf07 := hf06.trans hf7
               have hs07 := hs06.trans hs7
