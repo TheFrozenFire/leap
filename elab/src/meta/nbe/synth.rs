@@ -342,9 +342,10 @@ impl Nbe {
             // The binders of `cur` refer to `apps[start..]`, which are substituted lazily.
             let mut apps: Vec<Expr> = Vec::new();
             let mut start = 0;
+            let mut lists = Vec::new();
             let ity = loop {
                 if let E::Pi(_, _, d, b) = self.st.get(cur) {
-                    let d = self.st.instantiate_rev_lparams(d, &apps[start..], &ps, &us);
+                    let d = self.st.instantiate_rev_lparams_with(d, &apps[start..], &ps, &us, &mut lists);
                     let dt = self.mk_forall(&xs, d)?;
                     let mv = self.new_mvar_in(dt, lctx, MKind::Natural, Name::ANON);
                     let app = self.st.apps(mv, &xs);
@@ -354,7 +355,14 @@ impl Nbe {
                     cur = b;
                     continue;
                 }
-                let t = self.st.instantiate_rev_lparams(cur, &apps[start..], &ps, &us);
+                let t = self.st.instantiate_rev_lparams_with(cur, &apps[start..], &ps, &us, &mut lists);
+                // An application of an inductive type, as a class is, is its own weak head normal form.
+                let h = self.st.app_fn(t);
+                if let Some(n) = self.st.const_name(h)
+                    && matches!(self.const_kind(n), Some(crate::env::Kind::Induct { .. }))
+                {
+                    break t;
+                }
                 let t2 = self.whnf(t);
                 if !matches!(self.st.get(t2), E::Pi(..)) {
                     break t;
