@@ -464,8 +464,24 @@ def body_type (W : World) (names : verified_arena.Arena env.NameKey)
     | _ => False) (Proof.Core.body_type fs)
 def conv_eta (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def conv_eta_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+/-- Eta continuations compare fully checked applied bodies. -/
+def conv_eta_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ p q self x out,
+    Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once fs
+      (p, q) (self, x) = ok out →
+    ∀ G Δ d σ body Q a, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) p (.lam d σ body) →
+      ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) x a →
+      (CVal.lam d σ body).Below Δ.depth → Q.Below Δ.depth → a.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ x →
+      EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
+        AtOrigin G' ((G.pairOrigin p q).join (G.handles.val x)) Δ' fun Δ'' =>
+          ∃ B C TL TC ps sc, Derives W Δ'' (.apply (.lam d σ body) a B) ∧
+            Derives W Δ'' (.apply Q a C) ∧
+            InferD W (Δ''.rescope ps sc) .full (σ.push a) body TL ∧
+            VTypeD W (Δ''.rescope ps sc) .full C TC ∧
+            ConvD W Δ'' TL TC ∧ ConvD W Δ'' B C)
 /-- The proof-irrelevance probe derives conversion whenever it returns
   `some true`, and preserves the invariant on every return. -/
 def proof_irrelevant (W : World) (names : verified_arena.Arena env.NameKey)
@@ -889,7 +905,24 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once.admissible
+      (fun f =>
+  ∀ p q self x out,
+    f
+      (p, q) (self, x) = ok out →
+    ∀ G Δ d σ body Q a, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) p (.lam d σ body) →
+      ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) x a →
+      (CVal.lam d σ body).Below Δ.depth → Q.Below Δ.depth → a.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ x →
+      EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
+        AtOrigin G' ((G.pairOrigin p q).join (G.handles.val x)) Δ' fun Δ'' =>
+          ∃ B C TL TC ps sc, Derives W Δ'' (.apply (.lam d σ body) a B) ∧
+            Derives W Δ'' (.apply Q a C) ∧
+            InferD W (Δ''.rescope ps sc) .full (σ.push a) body TL ∧
+            VTypeD W (Δ''.rescope ps sc) .full C TC ∧
+            ConvD W Δ'' TL TC ∧ ConvD W Δ'' B C))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.proof_irrelevant.admissible
       (fun f => ∀ self v w out, f self v w = ok out →
