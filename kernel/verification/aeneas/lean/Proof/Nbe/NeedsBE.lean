@@ -134,4 +134,65 @@ def KeyEnvPrefixSpec (W : World) (names : verified_arena.Arena env.NameKey) : Pr
 def EntryPrefixSpec (W : World) (names : verified_arena.Arena env.NameKey)
     (self : nbe.Engine) : Prop := StorePrefixInv W (Rd.ofEngine names self)
 
+/-- Term-store allocation reserves the largest source-term index. -/
+def TermIndexBelowMax (W : World) : Prop :=
+  ∀ e node, W.node e = some node → e.val < U32.max
+
+/-- A store primitive preserves the engine invariant and creates no term-level locals. -/
+def StoreOpPost (W : World) (names : verified_arena.Arena env.NameKey) (G : Ghost) (Δ : Ctx)
+    (self : nbe.Engine) {α : Type} (v : α) (self' : nbe.Engine)
+    (Q : Ctx → Ghost → Rd → α → Prop) : Prop :=
+  EnginePost W names G Δ self (.Ok v, self') Q ∧ LocalFootprint 0 self self'
+
+/-- Universe import reads a source sort level in the frozen world. -/
+def ImportLevelSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self j l self', nbe.Engine.import_level self j = ok (l, self') → ∀ G Δ e,
+    Inv W G Δ names self → W.node e = some (.Sort j) →
+    StoreOpPost W names G Δ self l self' (fun _ _ R l =>
+      ∃ u, W.level j = some u ∧ R.LvlReads l u)
+
+/-- Universe substitution applies the environment's assignment substitution. -/
+def SubstLevelSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self env l l' self', nbe.Engine.subst_level self env l = ok (l', self') → ∀ G Δ σ u,
+    Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+    (Rd.ofEngine names self).LvlReads l u →
+    StoreOpPost W names G Δ self l' self' (fun _ _ R l' => R.LvlReads l' (u.under σ))
+
+/-- Sort interning returns an independent value at its represented universe. -/
+def SortSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self l v self', nbe.Engine.sort self l = ok (v, self') → ∀ G Δ u,
+    Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
+    StoreOpPost W names G Δ self v self' (fun _ G' R v =>
+      ReadsVal R v (.sort u) ∧ G'.handles.val v = .independent)
+
+/-- Constant argument import reads the source constant's universe argument list. -/
+def ConstLevelsSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self e l self', nbe.Engine.const_levels self e = ok (l, self') → ∀ G Δ n args,
+    Inv W G Δ names self → W.node e = some (.Const n args) →
+    StoreOpPost W names G Δ self l self' (fun _ _ R l =>
+      ∃ us, W.args args = some us ∧ R.LvlsReads l us)
+
+/-- Universe-list substitution applies the environment's assignment substitution levelwise. -/
+def SubstListSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self env l l' self', nbe.Engine.subst_list self env l = ok (l', self') → ∀ G Δ σ us,
+    Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+    (Rd.ofEngine names self).LvlsReads l us →
+    StoreOpPost W names G Δ self l' self' (fun _ _ R l' => R.LvlsReads l' (us.map (·.under σ)))
+
+/-- Constant interning returns an independent neutral with a class fitting the world. -/
+def ConstantSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self n l v self', nbe.Engine.constant self n l = ok (v, self') → ∀ G Δ us,
+    Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads l us →
+    StoreOpPost W names G Δ self v self' (fun _ G' R v =>
+      ∃ c, W.ClassFits n c ∧ ReadsVal R v (.neutral (.const n us c) []) ∧
+        G'.handles.val v = .independent)
+
+/-- Literal interning returns an independent, rigid-closed literal under every environment. -/
+def LiteralSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self e v self', nbe.Engine.literal self e = ok (v, self') → ∀ G Δ,
+    Inv W G Δ names self → (∃ b, W.node e = some (.Nat b)) ∨ (∃ s, W.node e = some (.Str s)) →
+    StoreOpPost W names G Δ self v self' (fun _ G' R v =>
+      ∃ a, ReadsVal R v a ∧ Closed a ∧ G'.handles.val v = .independent ∧
+        ∀ σ, Evidence W G'.locals .independent (.eval σ e a))
+
 end Kernel.Proof.Nbe.NeedsBE
