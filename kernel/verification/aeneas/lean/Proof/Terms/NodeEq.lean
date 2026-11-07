@@ -119,4 +119,28 @@ theorem same_node_reads {t e locals a b x} (hr : NodeReads t e locals a x)
     rw [as_str_injective hx hy he]
     exact .str
 
+/-- A validated hint can transfer the requested reading to the stored candidate in either comparison direction. -/
+theorem same_node_reads_left {t e locals a b x} (hr : NodeReads t e locals b x)
+    (h : verified_node_eq.same a b = ok true) : NodeReads t e locals a x := by
+  cases hr <;> cases a <;>
+    simp [verified_node_eq.same, lift, core.cmp.impls.PartialEqU32.eq,
+      Aeneas.Std.bind_assoc] at h
+  all_goals try { subst_vars; constructor <;> assumption }
+  all_goals repeat' (split at h <;> simp_all)
+  all_goals try { subst_vars; constructor <;> assumption }
+  all_goals try (solve | (constructor <;> simp_all [NatReads]))
+  · obtain ⟨xs, hx, h⟩ := bind_eq_ok h
+    obtain ⟨ys, hy, h⟩ := bind_eq_ok h
+    have he := same_indices_sound h
+    have hu := (universe_args_slice hy).symm.trans (he.symm.trans (universe_args_slice hx))
+    constructor
+    · assumption
+    · rwa [← hu]
+  · obtain ⟨xs, hx, h⟩ := bind_eq_ok h
+    obtain ⟨ys, hy, h⟩ := bind_eq_ok h
+    simp only [Str.Insts.CoreCmpPartialEqStr.eq] at h
+    have he : xs = ys := by simpa using h
+    rw [← as_str_injective hx hy he]
+    exact .str
+
 end Kernel.Proof.Terms
