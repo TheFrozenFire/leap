@@ -147,6 +147,9 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_simpa {
             return self.tac_simpa(stx, goals);
         }
+        if k == kk.tactic_omega {
+            return self.tac_omega(goals);
+        }
         if k == kk.tactic_rcases {
             return self.tac_rcases(stx, goals);
         }

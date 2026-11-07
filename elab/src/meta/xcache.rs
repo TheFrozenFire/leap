@@ -26,7 +26,7 @@ use std::rc::Rc;
 #[derive(Default)]
 pub struct XCache {
     map: FxHashMap<Vec<u32>, (Option<XAnswer>, super::Found)>,
-    /// The hidden target last checked, and whether it is an instance.
+    /// The hidden target last checked, and whether it is an instance or a prefix of one.
     hidden_inst: Option<(Name, bool)>,
     /// The instances' names and all their prefixes.
     inst_prefixes: Option<rustc_hash::FxHashSet<Name>>,
@@ -64,11 +64,16 @@ const TC_FVAR_BASE: u32 = 0xF000_0000;
 impl Meta {
     /// Whether instance answers may be shared with other declarations.
     fn xcache_usable(&mut self) -> bool {
-        let Some(h) = self.hidden else { return true };
+        !self.hidden_may_be_instance()
+    }
+
+    /// Whether the hidden target is an instance or a prefix of one, so that it may hide instances.
+    pub(crate) fn hidden_may_be_instance(&mut self) -> bool {
+        let Some(h) = self.hidden else { return false };
         if let Some((n, inst)) = self.xcache.hidden_inst
             && n == h
         {
-            return !inst;
+            return inst;
         }
         if self.xcache.inst_prefixes.is_none() {
             let mut set = rustc_hash::FxHashSet::default();
@@ -82,7 +87,7 @@ impl Meta {
         }
         let inst = self.xcache.inst_prefixes.as_ref().unwrap().contains(&h);
         self.xcache.hidden_inst = Some((h, inst));
-        !inst
+        inst
     }
 
     pub(crate) fn xkey(&mut self, key_ty: Expr, insts: &[u32]) -> Option<XKey> {
@@ -209,9 +214,10 @@ impl Meta {
         self.xcache.map.insert(k.toks, (a, found));
     }
 
-    /// `e` as tokens, with variables numbered by first occurrence in `vars`; `None` for universe metavariables,
-    /// strings and large literals.
-    fn ser(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>) -> Option<()> {
+    /// `e` as tokens, with variables numbered by first occurrence in `vars`, and terms that outlive the
+    /// declaration by their ids; `None` for universe metavariables, and strings and large literals of the
+    /// declaration.
+    pub(super) fn ser(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>) -> Option<()> {
         let var = |fv: bool, i: u32, vars: &mut Vec<(bool, u32)>| match vars.iter().position(|&v| v == (fv, i)) {
             Some(k) => k as u32,
             None => {
@@ -219,6 +225,11 @@ impl Meta {
                 vars.len() as u32 - 1
             }
         };
+        // A term that outlives the declaration is the only term of its shape, as the store is hash-consed.
+        if self.st.ex.is_lasting(e) && !self.st.ex.has_fvar(e) && !self.st.ex.has_any_mvar(e) {
+            out.extend([14, e.0]);
+            return Some(());
+        }
         match self.st.get(e) {
             E::BVar(i) => out.extend([0, i]),
             E::FVar(i) if i >= TC_FVAR_BASE - 1 => out.extend([13, i]),
@@ -319,6 +330,7 @@ impl Meta {
                 let i = next(p);
                 self.st.fvar(i)
             }
+            14 => Expr(next(p)),
             3 => {
                 let l = self.deser_level(t, p, lvars);
                 self.st.sort(l)

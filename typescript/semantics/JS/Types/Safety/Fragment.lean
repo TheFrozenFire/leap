@@ -4,14 +4,17 @@ import JS.Types.Safety.CompoundAssign
 import JS.Types.Safety.ObjectLit
 import JS.Types.Safety.NamedFunction
 import JS.Types.Safety.AssignPattern
+import JS.Types.Safety.Template
+import JS.Types.Safety.CallArgs
 
 /-!
 # Expressions of the fragment
 
-Literals, variables, `this`, the operators and tests, conditionals and logical operators, property
-and index reads, assignments and updates of variables, properties and elements, anonymous
-function literals, calls of variables, method calls, array literals of expressions, and object
-literals of initialized properties.
+Literals, template literals, variables, `this`, the operators and tests, conditionals and logical
+operators, property and index reads, assignments and updates of variables, properties and
+elements, destructuring assignments, function literals, calls of values and methods with
+expression and spread arguments, array literals, and object literals of initialized properties
+and methods.
 The safety of an expression at one more fuel follows from that of expressions with each fuel up
 to it and from that of calls with as much fuel.
 -/
@@ -21,19 +24,16 @@ namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_bind_error run_pure run_throw)
 
-theorem ArrayElem.exprsInFragment_mem {args : List ArrayElem} (h : ArrayElem.exprsInFragment args = true) :
-    ∀ el ∈ args, ∃ e, el = .expr e ∧ FragmentExpr e := by
-  induction args with
-  | nil => intro el hel; cases hel
-  | cons a args ih =>
-    intro el hel
-    cases a with
-    | expr e =>
-      simp only [ArrayElem.exprsInFragment, Bool.and_eq_true] at h
-      rcases List.mem_cons.mp hel with rfl | hel
-      · exact ⟨e, rfl, h.1⟩
-      · exact ih h.2 el hel
-    | _ => simp [ArrayElem.exprsInFragment] at h
+theorem Expr.listInFragment_mem {es : List Expr} (h : Expr.listInFragment es = true) :
+    ∀ e ∈ es, FragmentExpr e := by
+  induction es with
+  | nil => intro e he; cases he
+  | cons a es ih =>
+    intro e he
+    simp only [Expr.listInFragment, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp he with rfl | he
+    · exact h.1
+    · exact ih h.2 e he
 
 theorem ArrayElem.elemsInFragment_mem {elems : List ArrayElem} (h : ArrayElem.elemsInFragment elems = true) :
     ∀ el ∈ elems, ∃ e, (el = .expr e ∨ el = .spread e) ∧ FragmentExpr e := by
@@ -62,21 +62,25 @@ theorem HasTupleElems.exprs {Γ : Ctx} :
       · exact ⟨_, rfl⟩
       · exact hrest.exprs el hel
 
-theorem PropDef.initsInFragment_parts {props : List PropDef} (h : PropDef.initsInFragment props = true) :
-    ∃ parts : List (JSString × Expr), props = parts.map (fun ke => .init (.lit ke.1) ke.2) ∧
-      ∀ ke ∈ parts, FragmentExpr ke.2 := by
+theorem PropDef.initsInFragment_props {props : List PropDef} (h : PropDef.initsInFragment props = true) :
+    PropsIn FragmentExpr props := by
   induction props with
-  | nil => exact ⟨[], rfl, fun _ h => by cases h⟩
+  | nil => intro p hp; cases hp
   | cons p ps ih =>
+    intro q hq
     match p, h with
     | .init (.lit k) e, h =>
       simp only [PropDef.initsInFragment, Bool.and_eq_true] at h
-      obtain ⟨parts, rfl, hparts⟩ := ih h.2
-      refine ⟨(k, e) :: parts, rfl, fun ke hke => ?_⟩
-      rcases List.mem_cons.mp hke with rfl | hke
-      · exact h.1
-      · exact hparts ke hke
-    | .init (.computed _) _, h | .spread _, h | .method .., h => simp [PropDef.initsInFragment] at h
+      rcases List.mem_cons.mp hq with rfl | hq
+      · exact .inl ⟨k, e, rfl, h.1⟩
+      · exact ih h.2 q hq
+    | .method .method (.lit k) g, h =>
+      simp only [PropDef.initsInFragment, Bool.and_eq_true] at h
+      rcases List.mem_cons.mp hq with rfl | hq
+      · exact .inr ⟨k, g, rfl, h.1⟩
+      · exact ih h.2 q hq
+    | .init (.computed _) _, h | .spread _, h | .method .get .., h | .method .set .., h
+    | .method .method (.computed _) _, h => simp [PropDef.initsInFragment] at h
 
 /-- The place an identifier target denotes: its variable. -/
 theorem HasPlace.ident_inv {Γ : Ctx} {Φ : Flow} {x : String} {pl : Place} {r w : Ty} {Φ₁ : Fl}
@@ -101,14 +105,14 @@ theorem namedSafe {k : Nat} (ih : ExprSafe FragmentExpr k) : NamedSafe FragmentE
     cases nm with
     | some _ => simp [Expr.unnamed] at hun
     | none =>
-      obtain ⟨F, hwF, hf, hsub, rfl, rfl⟩ := hd.function_inv _ rfl Φ rfl
+      obtain ⟨F, hkd, hwF, hf, hsub, rfl, rfl⟩ := hd.function_inv _ rfl Φ rfl
       have heval : evalNamed (k + 1) env (.function (.mk none ps r b kd)) name =
           makeClosure (.mk none ps r b kd) env name := by
         simp only [evalNamed]
       rw [heval]
       simp only [FragmentExpr, Expr.inFragment] at hfo
       simp only [Expr.summary] at hc ⊢
-      refine (makeClosure_out ht hfo hf hwF hc).mono (fun _ h => h) (fun h => h) (fun _ h => h)
+      refine (makeClosure_out ht hfo hkd hf hwF hc).mono (fun _ h => h) (fun h => h) (fun _ h => h)
         (fun W' v s' _ ⟨hv, hty, hfl⟩ => ⟨hv, hty.of_subtype (sub_subst σ _ _ hsub), ?_⟩)
       simp only [ite_self]
       exact FlowOK.congr hfl rfl rfl
@@ -128,7 +132,7 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
       (s : State) (env : EnvLoc), some Φ = Φ' → FragmentExpr e → Γ.Covers e.summary →
       Typed W s env Γ σ Φ →
       Out W s env e.summary [] (ExprR env Γ σ τ Φt Φf) (run (evalExpr (k + 1) env e) s)) using hd
-  case dead => intro _ _ _ _ _ _ _ hΦ; cases hΦ
+  case dead => intro _ _ _ _ _ _ _ _ hΦ; cases hΦ
   case subsume =>
     intro Γ Φ e s t f τ _ hsub ihd Φ₀ σ W st env hΦ hfo hc ht
     exact (ihd Φ₀ σ W st env hΦ hfo hc ht).mono (fun _ h => h) (fun h => h) (fun _ h => h)
@@ -140,6 +144,10 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
   case bool => intro Γ Φ b Φ₀ σ W st env hΦ _ _ ht; cases hΦ; exact safe_bool ht
   case null => intro Γ Φ Φ₀ σ W st env hΦ _ _ ht; cases hΦ; exact safe_null ht
   case undefined => intro Γ Φ Φ₀ σ W st env hΦ _ _ ht; cases hΦ; exact safe_undefined ht
+  case template =>
+    intro strs subs Γ Φ Φ' hl hd _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
+    simp only [FragmentExpr, Expr.inFragment] at hfo
+    exact safe_template ihk hl (Expr.listInFragment_mem hfo) hd hc ht
   case ident =>
     intro Γ x vt Φ τ hx _ hτ Φ₀ σ W st env hΦ _ _ ht; cases hΦ; exact safe_ident hx hτ ht
   case this => intro Γ Φ Φ₀ σ W st env hΦ _ _ ht; cases hΦ; exact safe_this ht
@@ -318,12 +326,12 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
         | tupleElem hdo hl hi hts => exact safe_update_tuple (ih j (by omega)) hfo.1 hdo hl hi hts hr hn hsub hc ht
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case function =>
-    intro f Γ F Φ _ hfresh hwF hf _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
+    intro f Γ F Φ hkd hfresh hwF hf _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
     rcases f with ⟨nm, ps, r, b, kd⟩
     cases nm with
     | none =>
       simp only [FragmentExpr, Expr.inFragment] at hfo
-      exact safe_function hfo hwF hf hc ht
+      exact safe_function hfo (hkd.imp id (·.1)) hwF hf hc ht
     | some x =>
       cases kd with
       | normal =>
@@ -338,8 +346,8 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
     intro _ _ _ _ _ _ hprops hso _ _ Φ₀ σ W st env hΦ hfo hc ht
     cases hΦ
     simp only [FragmentExpr, Expr.inFragment] at hfo
-    obtain ⟨parts, rfl, hparts⟩ := PropDef.initsInFragment_parts hfo
-    exact safe_object_lit (fun j' hj => namedSafe (ih j' (by omega))) hparts hprops hso hc ht
+    exact safe_object_lit (fun j' hj => namedSafe (ih j' (by omega))) (PropDef.initsInFragment_props hfo)
+      hprops hso hc ht
   case tuple =>
     intro elems Γ Φ ts Φ' hde _ _ Φ₀ σ W st env hΦ hfo hc ht
     cases hΦ
@@ -354,18 +362,17 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
       hΦ hfo hc ht
     cases hΦ
     simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
-    exact safe_callMethod ih hcall hfo.1 (ArrayElem.exprsInFragment_mem hfo.2) hdo hm hlen hwf hav hr ha hc ht
+    exact safe_callMethod ih (fun n hn => argsSafe fun j hj => ih j (by omega)) hcall hfo.1
+      (ArrayElem.elemsInFragment_mem hfo.2) hdo hm hlen hwf hav hr ha hc ht
   case call =>
     intro callee tps recv ps rest res targs args Φa Γ Φ ct cf hpr hdf hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
       hΦ hfo hc ht
     cases hΦ
-    cases callee with
-    | ident x =>
-      simp only [FragmentExpr, Expr.inFragment] at hfo
-      exact safe_call_ident ih hcall (by simp [FragmentExpr, Expr.inFragment])
-        (ArrayElem.exprsInFragment_mem hfo) hdf hlen hwf hav hr ha hc ht
-    | member => simp [isPropRef] at hpr
-    | _ => simp [FragmentExpr, Expr.inFragment] at hfo
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+    have he : (∃ x, callee = .ident x) ∨ callee.isValueRef = true := by
+      cases callee <;> simp_all [isPropRef, Expr.isValueRef, Expr.inFragment]
+    exact safe_call ih (fun n hn => argsSafe fun j hj => ih j (by omega)) hcall he hfo.1
+      (ArrayElem.elemsInFragment_mem hfo.2) hdf hlen hwf hav hr ha hc ht
   case destructure =>
     intro target Γ Φ v sv t f Φ₁ hpat hdv ha _ _ Φ₀ σ W st env hΦ hfo hc ht
     cases hΦ

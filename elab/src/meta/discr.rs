@@ -157,6 +157,15 @@ impl Trie {
         }
         node.children.iter().find(|(k2, _)| *k2 == k).map(|&(_, c)| c)
     }
+    /// Lean's `mayMatchPrefix`: whether a pattern's root is the head of key `k` with fewer arguments.
+    fn may_match_prefix(&self, k: Key) -> bool {
+        match k {
+            Key::Const(c, a) => (0..a).any(|i| self.child(0, Key::Const(c, i)).is_some()),
+            Key::FVar(x, a) => (0..a).any(|i| self.child(0, Key::FVar(x, i)).is_some()),
+            Key::Proj(s, j, a) => (0..a).any(|i| self.child(0, Key::Proj(s, j, i)).is_some()),
+            _ => false,
+        }
+    }
 }
 
 impl Meta {
@@ -367,6 +376,10 @@ impl Meta {
     /// Lean's `getMatch`: the values of patterns that `e` is an instance of, at reducible
     /// transparency.
     pub fn dt_get_match(&mut self, trie: &Trie, e: Expr) -> R<Vec<u32>> {
+        Ok(self.dt_get_match_core(trie, e)?.1)
+    }
+    /// The matches of `e` and the key of `e` (Lean's `getMatchCore`).
+    fn dt_get_match_core(&mut self, trie: &Trie, e: Expr) -> R<(Key, Vec<u32>)> {
         self.with_transparency(T::Reducible, |m| {
             let mut out = Vec::new();
             if let Some(s) = trie.nodes[0].star {
@@ -377,7 +390,7 @@ impl Meta {
                 let mut todo = args;
                 m.dt_match_loop(trie, &mut todo, c, &mut out)?;
             }
-            Ok(out)
+            Ok((k, out))
         })
     }
     fn dt_match_loop(&mut self, trie: &Trie, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
@@ -406,19 +419,16 @@ impl Meta {
     /// Lean's `getMatchWithExtra`: matches of `e` and of its application prefixes, with the number of
     /// arguments left out.
     pub fn dt_get_match_with_extra(&mut self, trie: &Trie, e: Expr) -> R<Vec<(u32, u32)>> {
-        let mut out: Vec<(u32, u32)> = self.dt_get_match(trie, e)?.into_iter().map(|v| (v, 0)).collect();
-        let (f, args) = self.st.app_args(e);
-        let may_prefix = match self.st.get(f) {
-            E::Const(c, _) => trie.nodes[0].children.iter().any(|(k, _)| matches!(k, Key::Const(d, _) if *d == c)),
-            _ => !args.is_empty(),
-        };
-        if args.is_empty() || !may_prefix {
+        let (k, found) = self.dt_get_match_core(trie, e)?;
+        let mut out: Vec<(u32, u32)> = found.into_iter().map(|v| (v, 0)).collect();
+        if !matches!(self.st.get(e), E::App(..)) || !trie.may_match_prefix(k) {
             return Ok(out);
         }
-        for extra in 1..=args.len() {
-            let p = self.st.apps(f, &args[..args.len() - extra]);
+        let (mut p, mut extra) = (e, 0);
+        while let E::App(f, _) = self.st.get(p) {
+            (p, extra) = (f, extra + 1);
             for v in self.dt_get_match(trie, p)? {
-                out.push((v, extra as u32));
+                out.push((v, extra));
             }
         }
         Ok(out)

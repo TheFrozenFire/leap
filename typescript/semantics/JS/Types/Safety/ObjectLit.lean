@@ -6,8 +6,9 @@ import JS.Logic.Record
 # Object literals
 
 An object literal allocates an ordinary object inheriting from `Object.prototype` and defines its
-properties in order. While its values are evaluated the object is not yet typed: writes to it
-are invisible to typing, since nothing else refers to it. At the end it is typed with the
+properties in order, a method as a new closure whose home object is the literal's. While its
+values are evaluated the object is not yet typed: writes to it are invisible to typing, since
+nothing else refers to it. At the end it is typed with the
 literal's (instantiated) object type, which `storageOK` makes it agree with.
 -/
 
@@ -133,37 +134,117 @@ theorem keyName_eq {k : JSString} {n : String} (h : keyName k = some n) : k = JS
   · cases h; rename_i h; exact h.symm
   · cases h
 
+/-- The loop of an object literal over its properties. -/
+def litLoop (fuel : Nat) (env : EnvLoc) (l : Loc) (props : List PropDef) : M PUnit :=
+  forIn props PUnit.unit fun p _ => do
+    match p with
+    | .init (.lit k) _ =>
+      if k = JSString.ofString "__proto__" then unsupported "__proto__ in an object literal"
+    | _ => pure ()
+    match p with
+    | .init key value => do
+      let k ← evalPropName fuel env key
+      let v ← evalNamed fuel env value (← functionName k)
+      createDataPropertyOrThrow (callFunction fuel) l k v
+    | .spread src => copyDataProperties (callFunction fuel) l (← evalExpr fuel env src) []
+    | .method kind key f => evalMethodDefinition fuel env l kind key f true
+    pure (.yield ())
+
+theorem evalExpr_object {fuel : Nat} {env : EnvLoc} {props : List PropDef} :
+    evalExpr (fuel + 1) env (.object props) = (do
+      let l ← allocOrdinary
+      litLoop fuel env l props
+      pure (.object l)) := by
+  simp only [evalExpr]; rfl
+
+theorem litLoop_nil {fuel : Nat} {env : EnvLoc} {l : Loc} : litLoop fuel env l [] = pure () := rfl
+
+theorem litLoop_init {fuel : Nat} {env : EnvLoc} {l : Loc} {key : JSString} {v : Expr} {ps : List PropDef}
+    (hne : key ≠ JSString.ofString "__proto__") :
+    litLoop fuel env l (.init (.lit key) v :: ps) = (do
+      let k ← evalPropName fuel env (.lit key)
+      let v ← evalNamed fuel env v (← functionName k)
+      createDataPropertyOrThrow (callFunction fuel) l k v
+      litLoop fuel env l ps) := by
+  simp [litLoop, List.forIn_cons, hne]
+
+theorem litLoop_method {fuel : Nat} {env : EnvLoc} {l : Loc} {key : JSString} {g : Function} {ps : List PropDef} :
+    litLoop fuel env l (.method .method (.lit key) g :: ps) = (do
+      evalMethodDefinition fuel env l .method (.lit key) g true
+      litLoop fuel env l ps) := by
+  simp [litLoop, List.forIn_cons]
+
+/-- The function object of a method of an object literal. -/
+def methodObj (f : Function) (env : EnvLoc) (home : Loc) (name : JSString) (fp : Loc) : Obj :=
+  { kind := .closure { code := .function f, env, kind := .method, homeObject := some home },
+    proto := some fp,
+    props := [(lengthKey, .data (.number (.ofNat (expectedArgumentCount (match f with
+        | .mk _ ps _ _ _ => ps)))) (writable := false) (enumerable := false)),
+      (JSString.ofString "name", .data (.string name) (writable := false) (enumerable := false))] }
+
+/-- The state after a method definition: the closure allocated and the property defined on the
+object. -/
+def methodState (s : State) (o : Obj) (l : Loc) (f : Function) (env : EnvLoc) (key : JSString) : State :=
+  let o' : Obj := { o with props := o.props ++ [(.string key, .data (.object s.objs.size))] }
+  { s with objs := (s.objs.push (methodObj f env l key s.intrinsics.functionPrototype)).set! l o' }
+
+theorem run_methodDef {j : Nat} {env : EnvLoc} {l : Loc} {key : JSString} {nm : Option String}
+    {params : List Pattern} {rest : Option Pattern} {body : List Stmt} {s : State} {o : Obj}
+    (ho : s.obj? l = some o) (hk : o.kind = .ordinary) (he : o.extensible = true) (hu : o.unmodelled = [])
+    (hp : o.props.lookup (.string key) = none) :
+    run (evalMethodDefinition (j + 2) env l .method (.lit key) (.mk nm params rest body .method) true) s =
+      (.ok (), methodState s o l (.mk nm params rest body .method) env key) := by
+  have hl := Logic.lt_of_obj? ho
+  have ho' : ({ s with objs := s.objs.push (methodObj (.mk nm params rest body .method) env l key
+      s.intrinsics.functionPrototype) } : State).obj? l = some o := by
+    simp [State.obj?, Array.getElem?_push, Nat.ne_of_lt hl]; exact ho
+  have hc : run (ordinaryFunctionCreate s.intrinsics.functionPrototype
+      { code := .function (.mk nm params rest body .method), env, kind := .method, homeObject := some l }
+      (expectedArgumentCount params) key) s =
+      (.ok s.objs.size, { s with objs := s.objs.push (methodObj (.mk nm params rest body .method) env l key
+        s.intrinsics.functionPrototype) }) := by
+    simp [ordinaryFunctionCreate, Logic.run_allocObj, methodObj]
+  simp only [evalMethodDefinition, evalPropName, functionName, functionPrototypeOf, run_bind, run_pure,
+    JS.intrinsics, Logic.run_get]
+  rw [hc]
+  simp [definePropertyOrThrow, defineOwnProperty, run_bind, Logic.run_getObj ho', hk, he, hu,
+    defineInProps, hp, validateAndApply, Descriptor.isAccessor, setObj, methodState]
+
 section parts
 
 variable {Γ : Ctx} {σ : List (String × Ty)} {W : StoreTy} {st : State} {env : EnvLoc}
 
-theorem parts_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → NamedSafe P j') {l : Loc}
+/-- The properties of an object literal of the fragment: initialized properties with literal keys
+and methods. -/
+def PropsIn (P : Expr → Prop) (props : List PropDef) : Prop :=
+  ∀ p ∈ props, (∃ k e, p = .init (.lit k) e ∧ P e) ∨ ∃ k g, p = .method .method (.lit k) g ∧ g.inFragment = true
+
+theorem props_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → NamedSafe P j') {l : Loc}
     {sm : Summary} {Φ₀ : Flow} {Φ' : Fl} (ht₀ : Typed W st env Γ σ Φ₀) (hl : st.objs.size ≤ l) :
-    ∀ (parts : List (JSString × Expr)) (present : List (String × Ty))
+    ∀ (props : List PropDef) (present : List (String × Ty))
       (dl : List (String × Ty × Value)) (Φ₁ : Flow) (W₁ : StoreTy) (s₁ : State),
-    (∀ ke ∈ parts, P ke.2) →
-    HasProps Γ (some Φ₁) (parts.map fun ke => .init (.lit ke.1) ke.2) present Φ' →
+    PropsIn P props → HasProps Γ (some Φ₁) props present Φ' →
     (dl.map (·.1) ++ present.map (·.1)).Nodup →
-    Γ.Covers (PropDef.summaries (parts.map fun ke => .init (.lit ke.1) ke.2)) →
-    (∀ x ∈ (PropDef.summaries (parts.map fun ke => .init (.lit ke.1) ke.2)).assigned, x ∈ sm.assigned) →
-    ((PropDef.summaries (parts.map fun ke => .init (.lit ke.1) ke.2)).calls = true → sm.calls = true) →
+    Γ.Covers (PropDef.summaries props) →
+    (∀ x ∈ (PropDef.summaries props).assigned, x ∈ sm.assigned) →
+    ((PropDef.summaries props).calls = true → sm.calls = true) →
     Step W st W₁ s₁ env sm [] → Typed W₁ s₁ env Γ σ Φ₁ → W₁.objs l = none →
     s₁.obj? l = some (litObj st.intrinsics.objectPrototype dl) → LitOK W₁ s₁ σ dl →
     Out W st env sm [] (fun W' _ s' => ∃ dl', dl'.map (fun x => (x.1, x.2.1)) =
         dl.map (fun x => (x.1, x.2.1)) ++ present ∧ W'.objs l = none ∧
         s'.obj? l = some (litObj st.intrinsics.objectPrototype dl') ∧ LitOK W' s' σ dl' ∧
         EnvMatches W' s' env Γ σ Φ')
-      (run (Logic.recordParts j env l parts) s₁)
+      (run (litLoop j env l props) s₁)
   | [], present, dl, Φ₁, W₁, s₁, _, hd, _, _, _, _, hst, ht, hw, ho, hok => by
     cases hd
-    simp only [Logic.recordParts, run_pure]
+    simp only [litLoop_nil, run_pure]
     exact ⟨W₁, hst, dl, by simp, hw, ho, hok, ht.flow⟩
-  | (key, e) :: rest, present, dl, Φ₁, W₁, s₁, hP, hd, hnd, hc, ha, hca, hst, ht, hw, ho, hok => by
-    have hPe := hP (key, e) (by simp)
-    simp only [List.map_cons] at hd hc ha hca
-    cases hd with
-    | init hkn hne hde hrest =>
-      simp only [Logic.recordParts, hne, ↓reduceIte]
+  | p :: rest, present, dl, Φ₁, W₁, s₁, hP, hd, hnd, hc, ha, hca, hst, ht, hw, ho, hok => by
+    have hP' : PropsIn P rest := fun q hq => hP q (by simp [hq])
+    rcases hP p (by simp) with ⟨key, e, rfl, hPe⟩ | ⟨key, g, rfl, hg⟩
+    · cases hd with
+      | init hkn hne hde hrest =>
+      rw [litLoop_init hne]
       cases j with
       | zero =>
         simp only [evalPropName]
@@ -238,36 +319,141 @@ theorem parts_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → NamedSa
             exact ⟨hvt, Value.Valid.mono (by simp) hvv⟩
         have hnd₃ : ((dl ++ [(n, s, v)]).map (·.1) ++ present'.map (·.1)).Nodup := by
           simpa using hnd
-        refine (parts_out ih ht₀ hl rest present' (dl ++ [(n, s, v)]) Φ₂ W₂ _
-          (fun ke hke => hP ke (by simp [hke])) hrest hnd₃ hc.right
+        refine (props_out ih ht₀ hl rest present' (dl ++ [(n, s, v)]) Φ₂ W₂ _
+          hP' hrest hnd₃ hc.right
           (fun x hx => ha x (by simp [hx])) (fun h => hca (by simp [h])) step₃ ht₃ hw₂
           (setObj_obj?_eq ho₂) hok₃).mono (fun _ h => h) (fun h => h) (fun _ h => h) ?_
         rintro W' _ s' _ ⟨dl', hdl', hrest'⟩
         exact ⟨dl', by rw [hdl']; simp, hrest'⟩
+    · cases hd with
+      | method hkn hne hgk hwF hgf hrest =>
+      rename_i n F present'
+      have hf := hgf
+      simp only [PropDef.summaries, PropName.summary] at hc ha hca
+      rw [litLoop_method]
+      cases j with
+      | zero => simp only [evalMethodDefinition]; rw [run_bind, run_throw]; trivial
+      | succ j =>
+      cases j with
+      | zero => simp only [evalMethodDefinition, evalPropName]; rw [run_bind, run_bind, run_throw]; trivial
+      | succ j =>
+      rcases g with ⟨nm, params, restp, body, fk⟩
+      simp only [Function.kind] at hgk
+      subst hgk
+      have hkey : (PropertyKey.string key) = .ofString n := by
+        rw [keyName_eq hkn]; rfl
+      have hnd' := List.nodup_append.mp hnd
+      have hnotin : n ∉ dl.map (·.1) := fun h => hnd'.2.2 n h n (by simp) rfl
+      have hlook : (litObj st.intrinsics.objectPrototype dl).props.lookup (.string key) = none := by
+        rw [hkey]
+        simp only [litObj, litProps_lookup, Option.map_eq_none_iff]
+        apply List.lookup_eq_none_iff.mpr
+        intro p hp
+        simp only [bne_iff_ne, ne_eq]
+        intro hpn
+        apply hnotin
+        simp only [List.mem_map] at hp ⊢
+        obtain ⟨x, hx, rfl⟩ := hp
+        exact ⟨x, hx, hpn.symm⟩
+      rw [run_bind, run_methodDef ho rfl rfl rfl hlook]
+      dsimp only
+      obtain ⟨tps, recv, ps, rst, res, rfl⟩ : ∃ a r ps rest res, F = .fn a r ps rest res := by
+        cases hf; exact ⟨_, _, _, _, _, rfl⟩
+      have hFs : ∃ a r ps' rest' res', (Ty.fn tps recv ps rst res).subst σ = .fn a r ps' rest' res' :=
+        ⟨_, _, _, _, _, Ty.subst_fn σ tps recv ps rst res⟩
+      let g : Function := .mk nm params restp body .method
+      let mo := methodObj g env l key s₁.intrinsics.functionPrototype
+      let sA : State := { s₁ with objs := s₁.objs.push mo }
+      have hll : l < s₁.objs.size := obj?_lt ho
+      have hfp := ht.library.functionPrototype_lt
+      obtain ⟨e₁, he₁⟩ := ht.env
+      have henv := Logic.lt_of_env? he₁
+      have hgA : Grows s₁ sA := Grows.push s₁ mo
+      have hcellsA : Logic.CellsWF sA := ht.store.cells.pushObj ⟨fun p hp => (by cases hp; exact hfp),
+        fun kp hkp => (by
+          simp only [mo, methodObj, List.mem_cons, List.not_mem_nil, or_false] at hkp
+          rcases hkp with rfl | rfl <;> simp [Property.Valid, Value.Valid]),
+        ⟨henv, fun h hh => (by cases hh; simp only [Array.size_push]; lomega), fun _ _ h => (by cases h)⟩⟩
+      have hcov : Γ.Covers g.summary.closure := fun y hy => hc.left.right y hy
+      have hct := closureHasType_new (c := { code := .function g, env, kind := .method, homeObject := some l })
+        ht.store ht.flow ht.tvars ht.closed ht.wf hf hwF hcov hgA rfl rfl rfl
+      have stepA : Step W₁ s₁ (W₁.withObj s₁.objs.size (.function ((Ty.fn tps recv ps rst res).subst σ))) sA env {} [] :=
+        Step.alloc_closure (o := mo) ht.store hgA hcellsA (by simp [sA]) rfl hFs hct rfl hg (by
+          intro l' o' c' ho' hk'
+          simp only [sA, Logic.obj?_pushObj] at ho'
+          split at ho'
+          · cases ho'; simp only [mo, methodObj, ObjKind.closure.injEq] at hk'; exact .inr hk'.symm
+          · exact .inl ⟨o', ho', hk'⟩)
+      let W₂ := W₁.withObj s₁.objs.size (.function ((Ty.fn tps recv ps rst res).subst σ))
+      have hstA : Step W st W₂ sA env sm [] :=
+        (Step.trans ht₀.store ht₀.env hst stepA).mono (fun x hx => by simpa using hx) (fun h => by simpa using h)
+          (fun _ h => h)
+      have hoA : sA.obj? l = some (litObj st.intrinsics.objectPrototype dl) := by
+        simp only [sA, Logic.obj?_pushObj, Nat.ne_of_lt hll, ↓reduceIte]; exact ho
+      have hw₂ : W₂.objs l = none := by
+        simp only [W₂, StoreTy.withObj, Nat.ne_of_lt hll, ↓reduceIte]; exact hw
+      let v : Value := .object s₁.objs.size
+      have hobj : ({ litObj st.intrinsics.objectPrototype dl with
+          props := (litObj st.intrinsics.objectPrototype dl).props ++ [(PropertyKey.string key, Property.data v)] } : Obj) =
+          litObj st.intrinsics.objectPrototype (dl ++ [(n, Ty.fn tps recv ps rst res, v)]) := by
+        simp [litObj, hkey]
+      show Out W st env sm [] _ (run (litLoop (j + 2) env l rest)
+        { sA with objs := sA.objs.set! l { litObj st.intrinsics.objectPrototype dl with
+          props := (litObj st.intrinsics.objectPrototype dl).props ++ [(PropertyKey.string key, Property.data v)] } })
+      rw [hobj]
+      obtain ⟨op, hop, _⟩ := ht₀.library.objectProto
+      have hopl : st.intrinsics.objectPrototype < st.objs.size := obj?_lt hop
+      have hne' : sA.intrinsics.objectPrototype ≠ l := by
+        rw [hstA.preserves.intrinsics]; intro h; rw [h] at hopl; lomega
+      have hszA : s₁.objs.size ≤ sA.objs.size := by simp [sA]
+      have hvv : v.Valid sA := by simp [v, sA, Value.Valid]
+      have hwf : Logic.ObjWF sA l (litObj st.intrinsics.objectPrototype (dl ++ [(n, Ty.fn tps recv ps rst res, v)])) := by
+        refine ⟨fun p hp => ?_, fun kp hkp => ?_, trivial⟩
+        · simp only [litObj, Option.some.injEq] at hp
+          subst hp
+          lomega
+        · simp only [litObj, List.map_append, List.map_cons, List.map_nil, List.mem_append,
+            List.mem_map, List.mem_singleton] at hkp
+          rcases hkp with ⟨x, hx, rfl⟩ | rfl
+          · exact Value.Valid.mono hszA (hok x hx).2
+          · exact hvv
+      let o₃ := litObj st.intrinsics.objectPrototype (dl ++ [(n, Ty.fn tps recv ps rst res, v)])
+      have step₃ := Step.setObj_fresh (o' := o₃) hstA hl hoA hw₂ (.inl rfl) (ht₀.library.step hstA).toRealmOK hne' hwf
+      have hfA : FlowOK W₂ sA env Γ σ Φ₁ := (hgA.flowOK ht.flow).withObj ht.store.objs_none
+      have ht₃ := ht₀.next step₃ (FlowOK.congr (Ψ := Φ₁.capture (Function.mk nm params restp body .method).summary.closure.inner)
+        (setObj_flowOK (o' := o₃) hoA (.inl rfl) hfA) rfl rfl)
+      have hok₃ : LitOK W₂ ({ sA with objs := sA.objs.set! l o₃ } : State) σ (dl ++ [(n, Ty.fn tps recv ps rst res, v)]) := by
+        intro x hx
+        rcases List.mem_append.mp hx with hx | hx
+        · exact ⟨ValueHasType.mono stepA.ext _ (hok x hx).1,
+            Value.Valid.mono (by simpa using hszA) (hok x hx).2⟩
+        · simp only [List.mem_singleton] at hx
+          subst hx
+          exact ⟨ValueHasType.of_fn (d := .function ((Ty.fn tps recv ps rst res).subst σ))
+            (by simp [W₂, StoreTy.withObj]) (sub_refl _) hFs, Value.Valid.mono (by simp) hvv⟩
+      have hnd₃ : ((dl ++ [(n, Ty.fn tps recv ps rst res, v)]).map (·.1) ++ present'.map (·.1)).Nodup := by
+        simpa using hnd
+      refine (props_out ih ht₀ hl rest present' (dl ++ [(n, Ty.fn tps recv ps rst res, v)]) _ W₂ _
+        hP' hrest hnd₃ hc.right
+        (fun x hx => ha x (by simp [hx])) (fun h => hca (by simp [h])) step₃ ht₃ hw₂
+        (setObj_obj?_eq hoA) hok₃).mono (fun _ h => h) (fun h => h) (fun _ h => h) ?_
+      rintro W' _ s' _ ⟨dl', hdl', hrest'⟩
+      exact ⟨dl', by rw [hdl']; simp, hrest'⟩
 
-/-- An object literal of initialized properties evaluates to a new record of its object type. -/
+/-- An object literal of initialized properties and methods evaluates to a new record of its object
+type. -/
 theorem safe_object_lit {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → NamedSafe P j') {Φ : Flow}
-    {parts : List (JSString × Expr)} (hP : ∀ ke ∈ parts, P ke.2)
+    {props : List PropDef} (hP : PropsIn P props)
     {present : List (String × Ty)} {fs : List Field} {Φ' : Fl}
-    (hd : HasProps Γ (some Φ) (parts.map fun ke => .init (.lit ke.1) ke.2) present Φ')
+    (hd : HasProps Γ (some Φ) props present Φ')
     (hso : storageOK present fs = true)
-    (hc : Γ.Covers (Expr.object (parts.map fun ke => .init (.lit ke.1) ke.2)).summary)
+    (hc : Γ.Covers (Expr.object props).summary)
     (ht : Typed W st env Γ σ Φ) :
-    Out W st env (Expr.object (parts.map fun ke => .init (.lit ke.1) ke.2)).summary []
+    Out W st env (Expr.object props).summary []
       (ExprR env Γ σ (.object fs) Φ' Φ')
-      (run (evalExpr (j + 1) env (.object (parts.map fun ke => .init (.lit ke.1) ke.2))) st) := by
+      (run (evalExpr (j + 1) env (.object props)) st) := by
   simp only [Expr.summary] at hc ⊢
-  simp only [evalExpr, List.forIn_map]
-  show Out _ _ _ _ _ _ (run (do
-    let l ← allocOrdinary
-    (forIn parts () fun (key, e) _ => do
-      if key = JSString.ofString "__proto__" then unsupported "__proto__ in an object literal"
-      let k ← evalPropName j env (.lit key)
-      let v ← evalNamed j env e (← functionName k)
-      createDataPropertyOrThrow (callFunction j) l k v
-      pure (.yield ()))
-    pure (Value.object l)) st)
-  simp only [Logic.recordParts_forIn]
+  rw [evalExpr_object]
   let op := st.intrinsics.objectPrototype
   have halloc : run allocOrdinary st =
       (.ok st.objs.size, { st with objs := st.objs.push (litObj op []) }) := by
@@ -279,12 +465,12 @@ theorem safe_object_lit {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → N
     ht.store.cells.pushObj ⟨fun p hp => by simp only [litObj, Option.some.injEq] at hp; subst hp; exact hopl,
       fun kp hkp => by simp [litObj] at hkp, trivial⟩
   have step₀ : Step W st W { st with objs := st.objs.push (litObj op []) } env
-      (PropDef.summaries (parts.map fun ke => .init (.lit ke.1) ke.2)) [] :=
+      (PropDef.summaries props) [] :=
     (Grows.push st _).step ht.store hcells (ClosuresFrom.push st _ (fun _ h => by simp [litObj] at h)) env _ []
   have ht₀ := ht.next step₀ ((Grows.push st _).flowOK ht.flow)
   simp only [storageOK, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hso
   obtain ⟨⟨⟨_, hpnd⟩, hpres⟩, hfs⟩ := hso
-  have hloop := parts_out ih ht (Nat.le_refl _) parts present [] Φ W _ hP hd
+  have hloop := props_out ih ht (Nat.le_refl _) props present [] Φ W _ hP hd
     (by simpa using nodup_of_eraseDups_length _ _ (Nat.le_refl _) (by simpa using hpnd)) hc (fun _ h => h) (fun h => h) step₀ ht₀
     ht.store.objs_none (by simp [op]) (fun x hx => by cases hx)
   refine Out.bind_from hloop fun W' _ s' hstep ⟨dl', hdl, hw', ho', hok', hflow⟩ => ?_

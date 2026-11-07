@@ -3,6 +3,7 @@
 //! synthesis) on the store's terms.
 pub mod defeq;
 pub mod discr;
+pub mod fvbound;
 pub mod infer;
 pub mod inst;
 pub mod kabstract;
@@ -11,6 +12,7 @@ pub mod nbe;
 pub mod synth;
 pub mod whnf;
 pub mod xcache;
+pub mod xcands;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};
@@ -256,6 +258,10 @@ pub struct Meta {
     pub dirty_l: Vec<u32>,
     /// Instance answers shared across declarations.
     pub xcache: xcache::XCache,
+    /// Instance candidates shared across declarations.
+    pub xcands: xcands::XCands,
+    /// The newest free variable of terms, for instantiating delayed assignments.
+    pub fvbound: fvbound::FvBound,
     /// The constants this declaration has looked up, with all their prefixes: what anything it stores for
     /// other declarations may depend on.
     pub found: Found,
@@ -345,6 +351,8 @@ impl Meta {
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
+            xcands: xcands::XCands::default(),
+            fvbound: fvbound::FvBound::default(),
             found: Default::default(),
             searching: 0,
             searched_hidden: Default::default(),
@@ -380,6 +388,7 @@ impl Meta {
         self.caches.clear();
         self.synth = synth::State::default();
         self.found = Default::default();
+        self.fvbound.clear();
         self.st.ex.rewind();
         self.st.lv.rewind();
     }

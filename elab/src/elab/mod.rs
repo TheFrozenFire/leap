@@ -7,6 +7,8 @@ pub mod goal;
 pub mod induction;
 pub mod kinds;
 pub mod notation;
+pub mod omega;
+pub mod omega_tac;
 pub mod rcases;
 pub mod resolve;
 pub mod simp;

@@ -173,8 +173,8 @@ variable {Γ : Ctx} {σ : List (String × Ty)} {W : StoreTy} {s : State} {env : 
 
 /-- After the callee: the arguments, the check that the callee is callable, the call, and the facts
 calls preserve. -/
-theorem safe_call_tail {P : Expr → Prop} {j : Nat} (ih : ∀ i ≤ j, ExprSafe P i)
-    {args : List ArrayElem} (hP : ∀ el ∈ args, ∃ e, el = .expr e ∧ P e) {ps : List Ty}
+theorem safe_call_tail {P : Expr → Prop} {j : Nat} (hargs : ArgsSafe P j)
+    {args : List ArrayElem} (hP : ∀ el ∈ args, ∃ e, (el = .expr e ∨ el = .spread e) ∧ P e) {ps : List Ty}
     {rest : Option Ty} {Φ₁ : Flow} {Φa : Fl} {f thisV : Value} {τ : Ty}
     (ha : HasArgs Γ (some Φ₁) args ps rest Φa) (hc : Γ.Covers (ArrayElem.summaries args))
     (ht : Typed W s env Γ σ Φ₁) (hfv : f.Valid s)
@@ -192,7 +192,7 @@ theorem safe_call_tail {P : Expr → Prop} {j : Nat} (ih : ∀ i ≤ j, ExprSafe
           callFunction (j + 1) f thisV argv) s) := by
   simp only [evalArgs, bind_assoc]
   refine Out.bind_into (sm₂ := { calls := true }) ht.store ht.env
-    (safe_elems_args (n := j) ih args (m := j) (by omega) hP ha hc ht)
+    (hargs args (m := j) (by omega) hP ha hc ht)
     (fun W₂ vals s₂ hst₂ ⟨vs, hvs, hargs, hvv, hfa⟩ => ?_) (fun _ h => h) (fun h => h)
   subst hvs
   simp only [List.map_map, Function.comp_def, Option.getD_some, List.map_id', pure_bind]
@@ -307,9 +307,10 @@ variable {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreTy} {s : St
 
 /-- A call of a method of a value: an admitted array or string method, or a function-typed property
 of an object. -/
-theorem safe_callMethod {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe P j) (hcall : CallSafe k)
+theorem safe_callMethod {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe P j)
+    (hargs : ∀ n < k, ArgsSafe P n) (hcall : CallSafe k)
     {o : Expr} {name : String} {args : List ArrayElem} (hPo : P o)
-    (hP : ∀ el ∈ args, ∃ e, el = .expr e ∧ P e) {st : Ty} {tps : List String} {recv : Ty}
+    (hP : ∀ el ∈ args, ∃ e, (el = .expr e ∨ el = .spread e) ∧ P e) {st : Ty} {tps : List String} {recv : Ty}
     {ps : List Ty} {rest : Option Ty} {res : Ty} {ot of Φa : Fl} {targs : List Ty}
     (hdo : HasType Γ (some Φ) o st ot of) (hm : methodTy st name = some (.fn tps recv ps rest res))
     (hlen : targs.length = tps.length) (hwf : targs.all Γ.wf = true)
@@ -347,7 +348,7 @@ theorem safe_callMethod {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSaf
     have hfl := hf₁.frame hs₁ hst₂.ext hst₂.ok hst₂.preserves hst₂.assigns hst₂.newEnvs
     have ht₂ := ht₁.next hst₂ (FlowOK.congr (Ψ := Φ₁) hfl (by simp [Flow.weaken, Flow.forget_nil, Flow.capture])
       (by simp [Flow.weaken, Flow.forget_nil, Flow.capture]))
-    exact safe_call_tail (fun i hi => ih i (by omega)) hP ha hc.left.right ht₂ hfv hcf
+    exact safe_call_tail (hargs j (by omega)) hP ha hc.left.right ht₂ hfv hcf
   have hthis : ValueHasType W₁ b ((recv.subst (tps.zip targs)).subst σ) :=
     hbt.of_subtype (sub_subst σ _ _ hr)
   cases st with

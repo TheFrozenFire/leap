@@ -147,7 +147,7 @@ impl Meta {
                                 if self.st.has_mvar(pv) {
                                     self.st.apps(f, &args2)
                                 } else {
-                                    let ab = self.st.abstract_fvars(pv, &d.fvars);
+                                    let ab = self.abstract_fvars_newer(pv, &d.fvars);
                                     let n = d.fvars.len();
                                     let body = self.st.instantiate_rev(ab, &args2[..n]);
                                     let r = self.st.beta(body, &args2[n..]);
