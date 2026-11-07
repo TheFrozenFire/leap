@@ -14,6 +14,7 @@ import JS.Shallow.Alloc
 import JS.Shallow.Str
 import JS.Shallow.Destructure
 import JS.Shallow.ForOf
+import JS.Shallow.Hoare
 
 /-!
 # Shallow models over explicit state
