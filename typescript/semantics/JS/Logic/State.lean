@@ -130,7 +130,8 @@ prototype chains, `Array.prototype` inherits from it and has `push`, `slice`, `c
 (`Array`, with its `@@species` getter) and `@@iterator` (`Array.prototype.values`), neither has
 array-index properties, `%ArrayIteratorPrototype%` has `next` and inherits from
 `%IteratorPrototype%`, which inherits from `Object.prototype`, none of the three having `return`;
-the global `Math` has `floor`; and the intrinsics an arguments object refers to exist. -/
+the global `Math` has `floor`; and the intrinsics an arguments object refers to and
+`%Promise.prototype%` exist. -/
 structure Realm (s : State) : Prop where
   objectPrototype : ∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ o.proto = none ∧
     NoIndexProps o
@@ -149,6 +150,7 @@ structure Realm (s : State) : Prop where
   functionPrototype : s.intrinsics.functionPrototype < s.objs.size
   throwTypeError : s.intrinsics.throwTypeError < s.objs.size
   arrayValues : s.intrinsics.arrayValues < s.objs.size
+  promisePrototype : s.intrinsics.promisePrototype < s.objs.size
   math : ∃ g b m mo, s.env? s.globalEnv = some g ∧ g.vars.lookup "Math" = some b ∧
     b.value = some (.object m) ∧ s.obj? m = some mo ∧
     HasBuiltinMethod s mo (ofString "floor") "Math.floor"
@@ -384,7 +386,7 @@ theorem HasArrayConstructor.extend {s s' : State} {o : Obj} (hx : Kept s s')
 
 theorem Realm.kept {s s' : State} (h : Realm s) (hx : Kept s s') : Realm s' := by
   obtain ⟨⟨oo, hoo, hop, hoi⟩, ⟨ao, hao, hap, hai, hpush, hslice, hctor, hiter⟩,
-    ⟨io, hio, hnext, hiop, hior⟩, ⟨po, hpo, hpop, hpor⟩, hor, hfp, htt, hav,
+    ⟨io, hio, hnext, hiop, hior⟩, ⟨po, hpo, hpop, hpor⟩, hor, hfp, htt, hav, hpp,
     ⟨g, b, m, mo, hg, hb, hbv, hm, hfloor⟩, ⟨so, hso, hsm⟩⟩ := h
   have ho : ∀ {l o}, s.obj? l = some o → s'.obj? l = some o :=
     fun hl => (hx.obj _ (lt_of_obj? hl)).trans hl
@@ -402,6 +404,7 @@ theorem Realm.kept {s s' : State} (h : Realm s) (hx : Kept s s') : Realm s' := b
   · exact hlt hfp
   · exact hlt htt
   · exact hlt hav
+  · exact hlt hpp
   · exact ⟨g, b, m, mo, hx.global g hg, hb, hbv, ho hm, hfloor.extend hx⟩
 
   · exact ⟨so, ho hso, fun name hn => (hsm name hn).extend hx⟩
@@ -413,6 +416,16 @@ theorem World.of_kept {s s' : State} (h : World s) (hx : Kept s s') (hc : CellsW
 /-- A state that keeps the cells of a world and whose cells are well-formed is a world. -/
 theorem World.of_extends {s s' : State} (h : World s) (hx : Extends s s') (hc : CellsWF s') :
     World s' := h.of_kept hx.kept hc
+
+/-- Module records are not cells: changing them keeps every cell. -/
+theorem Extends.modules {s : State} (ms : Array ModuleRecord) : Extends s { s with modules := ms } :=
+  ⟨Nat.le_refl _, Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
+
+theorem World.modules {s : State} (h : World s) (ms : Array ModuleRecord) :
+    World { s with modules := ms } :=
+  h.of_extends (Extends.modules ms)
+    ⟨fun l o ho => ObjWF.mono (s := s) (Nat.le_refl _) (Nat.le_refl _) (h.cells.objs l o ho),
+     fun e r he => EnvWF.mono (s := s) (Nat.le_refl _) (h.cells.envs e r he)⟩
 
 theorem World.arrayPrototype_lt {s : State} (h : World s) :
     s.intrinsics.arrayPrototype < s.objs.size := by

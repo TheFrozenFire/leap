@@ -132,11 +132,13 @@ theorem Grows.objOK {W : StoreTy} {o : Obj} {d : ObjTy} (h : ObjOK W s o d) : Ob
 
 /-- New objects keep a state typed, when its cells stay well-formed. -/
 theorem Grows.storeOK {W : StoreTy} (h : StoreOK W s) (hc : Logic.CellsWF s') : StoreOK W s' := by
-  refine ⟨fun l d hd => ?_, fun l bs hb => ?_, hc⟩
+  refine ⟨fun l d hd => ?_, fun l bs hb => ?_, hc, fun l bs hb => ?_⟩
   · obtain ⟨o, ho, hok⟩ := h.objs l d hd
     exact ⟨o, hg.objs l o ho, hg.objOK hok⟩
   · obtain ⟨hnd, e, he, hv⟩ := h.envs l bs hb
     exact ⟨hnd, e, by rw [hg.envs]; exact he, hv⟩
+  · obtain ⟨e, he, hi⟩ := h.direct l bs hb
+    exact ⟨e, by rw [hg.envs]; exact he, hi⟩
 
 theorem Grows.preserves (W : StoreTy) : Preserves W s s' where
   objs_size := hg.objs_size
@@ -150,6 +152,7 @@ theorem Grows.preserves (W : StoreTy) : Preserves W s s' where
     | some o => rw [hl] at h; exact ⟨len, w, by rw [hg.objs l o hl]; exact h, Nat.le_refl _⟩
   intrinsics := hg.intrinsics
   globalEnv := hg.globalEnv
+  indirect := fun l _ _ h h' => by rw [hg.envs, h] at h'; cases h'; rfl
 
 theorem Grows.assigns (W : StoreTy) (env : EnvLoc) (sm : Summary) (inits : List String) :
     Assigns W s s' env sm inits := by

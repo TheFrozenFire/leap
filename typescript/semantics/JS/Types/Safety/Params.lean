@@ -313,7 +313,18 @@ theorem StoreOK.pop {W : StoreTy} (h : StoreOK W s)
     (hclo : ∀ l o c, s.obj? l = some o → o.kind = .closure c → c.env < n) :
     StoreOK (W.dropEnv n) s.popEnv := by
   have hobjs : ∀ l d, W.objs l = some d → (W.dropEnv n).objs l = some d := fun _ _ h => h
-  refine ⟨fun l d hd => ?_, fun l bs hb => ?_, CellsWF.pop hn h.cells hclo⟩
+  refine ⟨fun l d hd => ?_, fun l bs hb => ?_, CellsWF.pop hn h.cells hclo, fun l bs hb => ?_⟩
+  rotate_right
+  · have hl : l ≠ n := by
+      rintro rfl
+      simp [StoreTy.dropEnv] at hb
+    rw [(dropEnv_envs hl).1] at hb
+    obtain ⟨e, he, hi⟩ := h.direct l bs hb
+    have hlt : l < n := by
+      have h₁ : l < s.envs.size := Logic.lt_of_env? he
+      rw [hn] at h₁
+      exact Nat.lt_of_le_of_ne (Nat.le_of_lt_succ h₁) hl
+    exact ⟨e, by rw [popEnv_env? hn hlt]; exact he, hi⟩
   · obtain ⟨o, ho, hok⟩ := h.objs l d hd
     exact ⟨o, ho, hok.pop hn h.cells (fun c hk => hclo l o c ho hk)⟩
   · have hl : l ≠ n := by
@@ -343,7 +354,8 @@ theorem Step.pop {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summary}
   ok := hst.ok.pop hn hclo
   preserves := by
     have hp := hst.preserves
-    refine ⟨hp.objs_size, by simp [hn], fun l e he => ?_, hp.objs, hp.lengths, hp.intrinsics, hp.globalEnv⟩
+    refine ⟨hp.objs_size, by simp [hn], fun l e he => ?_, hp.objs, hp.lengths, hp.intrinsics, hp.globalEnv,
+      fun l e e' he he' => hp.indirect l e e' he (popEnv_env?_some hn he').2⟩
     rw [popEnv_env? hn (Logic.lt_of_env? he)]
     exact hp.envs l e he
   assigns := fun l bs x t e e' hw hm he he' =>

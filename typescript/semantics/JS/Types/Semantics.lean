@@ -225,12 +225,14 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
 agrees with its type, a typed record declares each name once, and initialized bindings hold
 values of their declared types. Its cells
 are well-formed (`JS.Logic.CellsWF`): values refer to existing objects, and prototype and
-environment chains point backwards in the stores, so they are acyclic. -/
+environment chains point backwards in the stores, so they are acyclic. Typed records have no
+import bindings. -/
 structure StoreOK (W : StoreTy) (s : State) : Prop where
   objs : ∀ l d, W.objs l = some d → ∃ o, s.obj? l = some o ∧ ObjOK W s o d
   envs : ∀ l bs, W.envs l = some bs → (bs.map (·.1)).Nodup ∧ ∃ e, s.env? l = some e ∧
     ∀ x t, (x, t) ∈ bs → ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t
   cells : Logic.CellsWF s
+  direct : ∀ l bs, W.envs l = some bs → ∃ e, s.env? l = some e ∧ e.indirect = []
 
 /-- What evaluation may change: the stores only grow; existing environment records keep their
 outer records, `this` bindings and the names and mutability of their bindings, and initialized
@@ -250,6 +252,7 @@ structure Preserves (W : StoreTy) (s s' : State) : Prop where
     ∃ len' w', (s'.obj? l).map (·.kind) = some (.array len' w') ∧ len ≤ len'
   intrinsics : s'.intrinsics = s.intrinsics
   globalEnv : s'.globalEnv = s.globalEnv
+  indirect : ∀ l e e', s.env? l = some e → s'.env? l = some e' → e'.indirect = e.indirect
 
 /-- The typed bindings evaluation changes: those it assigns through `env` by name, shared ones
 when it calls functions, and those of `env` itself among `inits` when it initializes

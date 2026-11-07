@@ -598,7 +598,7 @@ theorem entry_typed {W : StoreTy} {sa : State} {c : Closure} {Γc : Ctx} {σc σ
     (hfd : (Γc.enter pdecls tps recvT res₀ ia).fresh (decls.map (·.1)) = true)
     (hwfe : ((Γc.enter pdecls tps recvT res₀ ia).extend decls).WF)
     (htv : (σ ++ σc).map (·.1) = ((Γc.enter pdecls tps recvT res₀ ia).extend decls).tvars)
-    (hcl : Closed (σ ++ σc)) (hRo : R.outer = some c.env) (hRu : R.unmodelled = [])
+    (hcl : Closed (σ ++ σc)) (hRo : R.outer = some c.env) (hRu : R.unmodelled = []) (hRi : R.indirect = [])
     (hEwf : Logic.EnvWF sa sa.envs.size R) (hdsnd : ((decls ++ pdecls).map (·.1)).Nodup)
     (hRp : ∀ x ∈ names, ∃ b, (R.vars ++ Logic.functionBindings sa.objs.size fds).lookup x = some b ∧
       b.mutable = true ∧ ∀ v, b.value = some v → ∀ t, Ψp.typeOf (Γc.enter pdecls tps recvT res₀ ia) x = some t →
@@ -639,7 +639,7 @@ theorem entry_typed {W : StoreTy} {sa : State} {c : Closure} {Γc : Ctx} {σc σ
   have hpnd : (pdecls.map (·.1)).Nodup := (List.nodup_append.mp (by simpa using hdsnd)).2.1
   have hok : StoreOK (fnTy W sa (entryTy (σ ++ σc) (decls ++ pdecls)) (entryShared ia (decls ++ pdecls)) (σ ++ σc)
       decls fds) (fnState sa R fds) :=
-    fnState_storeOK hsa hl hEwf (by simp only [entryTy, List.map_map]; exact hdsnd) (fun x t hm => ?_) hflow
+    fnState_storeOK hsa hl hEwf hRi (by simp only [entryTy, List.map_map]; exact hdsnd) (fun x t hm => ?_) hflow
       hfd' (fun p hp => (hnorm p hp).1) hwfe htv hcl
   rotate_left
   · obtain ⟨⟨y, vt⟩, hm', he⟩ := List.mem_map.mp hm
@@ -939,7 +939,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
     obtain ⟨ht₁, hstep₁⟩ := entry_typed (W := W) (sa := sa) (decls := []) (fds := [])
       (R := paramEntry c A names tb) (Ψ := entryFlow names) (Ψp := entryFlow names) hsa hlsa hfca hclo'
       hsh' hwfc hσ htps hpn hpm (hpn ▸ hfp) (by simp [Ctx.fresh]) (by rw [Ctx.extend_nil]; exact hwfe)
-      (by simp [Ctx.extend, Ctx.enter, hσ, hσc]) (hcls.append hclc) rfl rfl hEwf (by simpa using hpnd')
+      (by simp [Ctx.extend, Ctx.enter, hσ, hσc]) (hcls.append hclc) rfl rfl rfl hEwf (by simpa using hpnd')
       (fun x hx => ⟨⟨none, true⟩, by rw [hlook₁]; simp [(fresh_lookup_none (hpn ▸ hfp) hx).2, hx], rfl,
         fun v hv => by cases hv⟩)
       (fun x vt hx => by cases hx)
@@ -1236,7 +1236,8 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
           (Stmt.summaries (body.filter (· matches .funDecl ..))).inner) (Ψp := Ψr)
         hsa₂ hl₂ hfc₂ hclo₂' hsh₂ hwfc hσ htps hpn hpm (hpn ▸ hfp) hfd (hwfe.extend hdw (fresh_arguments hfd))
         (by simp [Ctx.extend, Ctx.enter, hσ, hσc]) (hcls.append hclc) (by simp [hro₂, paramEntry])
-        (by simp [hru₂, paramEntry]) hEwf₂ hdsnd hRp₂ hRd₂ hRn₂ hrecp₂
+        (by simp [hru₂, paramEntry])
+        (show r₂.indirect = [] from (hst₂.preserves.indirect _ _ _ hn₁ hr₂).trans rfl) hEwf₂ hdsnd hRp₂ hRd₂ hRn₂ hrecp₂
         (fun q hq => by simpa [entryFlow, hnm] using htysr q hq)
         (List.eq_nil_iff_forall_not_mem.mpr fun q hq => by simpa [entryFlow] using hbdsr q hq) rfl rfl hthis₂
         hfd' (fun p hp => hnorm p hp)

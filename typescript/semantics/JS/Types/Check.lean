@@ -1187,6 +1187,10 @@ end
 /-! ## Modules -/
 
 def checkModule (m : Module) : CheckM {sig // HasModule m sig} := do
+  let ⟨hr⟩ ← need (m.requests = []) [] "an import or re-export"
+  let ⟨hi⟩ ← need (m.imports = []) [] "an import"
+  let ⟨hx⟩ ← need (m.indirectExports = []) [] "a re-export"
+  let ⟨hs⟩ ← need (m.starExports = []) [] "a re-export"
   let decls ← scopeDecls m.body []
   let ⟨h1⟩ ← need (decls.map (·.1) = (scopeNames m.body).map (·.1)) [] "internal: module names"
   let ⟨h2⟩ ← need ((decls.map (·.2.mutable)) = (scopeNames m.body).map (·.2)) [] "internal: module mutability"
@@ -1194,13 +1198,13 @@ def checkModule (m : Module) : CheckM {sig // HasModule m sig} := do
   let ⟨h4⟩ ← need (decls.all (moduleCtx.wf ·.2.ty) = true) [] "a declared type mentions type parameters"
   let Γ : Ctx := { moduleCtx.extend decls with closureWritten := (Stmt.summaries m.body).innerAssigned }
   let ⟨hf⟩ ← checkFunDecls Γ m.body [] 0
-  let ⟨⟨_, J⟩, hs⟩ ← checkStmts Γ
+  let ⟨⟨_, J⟩, hb⟩ ← checkStmts Γ
     (some ((Flow.declare {} ((lexicalNames m.body).map (·.1))).capture
       (Stmt.summaries (m.body.filter (· matches .funDecl ..))).inner)) m.body [] 0
   let ⟨hJ⟩ ← need (J.isEmpty = true) [] "a jump out of the module body"
   let ⟨he⟩ ← need (m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true) [] "an export of an undeclared name"
   let ⟨hn⟩ ← need (m.exports.map (·.1)).Nodup [] "an export name used twice"
-  pure ⟨_, .mk h1 h2 h3 h4 rfl hf (List.isEmpty_iff.mp hJ ▸ hs) rfl he hn⟩
+  pure ⟨_, .mk hr hi hx hs h1 h2 h3 h4 rfl hf (List.isEmpty_iff.mp hJ ▸ hb) rfl he hn⟩
 
 /-- Type checks a typed module: the types of its exports. -/
 def typecheck (tm : TypedModule) : Except TypeError (List (String × Ty)) :=

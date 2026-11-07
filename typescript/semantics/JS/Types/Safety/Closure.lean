@@ -150,7 +150,7 @@ theorem Step.alloc_closure {F : Ty} {c : Closure} {o : Obj} {f : Function} {sm :
   ext := StoreTy.withObj_ext hs.objs_none
   ok := by
     have hl := hs.objs_none
-    refine ⟨fun l d hd => ?_, fun l bs hb => ?_, hcells⟩
+    refine ⟨fun l d hd => ?_, fun l bs hb => ?_, hcells, fun l bs hb => (hs.direct l bs hb).imp fun e ⟨he, hi⟩ => ⟨by rw [hg.envs]; exact he, hi⟩⟩
     · simp only [StoreTy.withObj] at hd
       split at hd
       · rename_i he
@@ -334,7 +334,7 @@ theorem Step.alloc_storage {W : StoreTy} {s : State} {o : Obj} {d : ObjTy} {env 
   ok := by
     have hl := hs.objs_none
     have hg := Grows.push s o
-    refine ⟨fun l d' hd' => ?_, fun l bs hb => ?_, hcells⟩
+    refine ⟨fun l d' hd' => ?_, fun l bs hb => ?_, hcells, fun l bs hb => (hs.direct l bs hb).imp fun e ⟨he, hi⟩ => ⟨by rw [hg.envs]; exact he, hi⟩⟩
     · simp only [StoreTy.withObj] at hd'
       split at hd'
       · rename_i he; subst he; cases hd'

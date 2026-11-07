@@ -146,7 +146,7 @@ is well-formed. -/
 theorem setObj_storeOK (hs : StoreOK W s) (hl : RealmOK W s) (hne : s.intrinsics.objectPrototype ≠ l)
     (hok : ∀ d', W.objs l = some d' → ObjOK W s o' d') (hwf : Logic.ObjWF s l o') :
     StoreOK W ({ s with objs := s.objs.set! l o' } : State) := by
-  refine ⟨fun l₂ d₂ hd₂ => ?_, fun l₂ bs hb => ?_, hs.cells.setObj hwf⟩
+  refine ⟨fun l₂ d₂ hd₂ => ?_, fun l₂ bs hb => ?_, hs.cells.setObj hwf, hs.direct⟩
   · by_cases hl₂ : l₂ = l
     · subst hl₂
       exact ⟨o', setObj_obj?_eq ho, setObj_objOK ho hk hl hne (hok d₂ hd₂)⟩
@@ -168,6 +168,9 @@ theorem setObj_preserves : Preserves W s ({ s with objs := s.objs.set! l o' } : 
     exact ⟨len', w, h', hle⟩
   intrinsics := rfl
   globalEnv := rfl
+  indirect := fun l₂ _ e' h h' => by
+    change s.env? l₂ = some e' at h'
+    rw [h] at h'; cases h'; rfl
 
 include ho hk in
 theorem setObj_closuresFrom : ClosuresFrom s ({ s with objs := s.objs.set! l o' } : State) := by
@@ -216,7 +219,7 @@ theorem Step.setObj_fresh {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : S
   preserves := by
     have P := hst.preserves
     refine ⟨by simpa using P.objs_size, P.envs_size, P.envs, fun l₂ o₂ ho₂ => ?_, fun l₂ len w h => ?_,
-      P.intrinsics, P.globalEnv⟩
+      P.intrinsics, P.globalEnv, fun l₂ e e' h h' => P.indirect l₂ e e' h h'⟩
     · have hne₂ : l₂ ≠ l := by have := obj?_lt ho₂; lomega
       rcases P.objs l₂ o₂ ho₂ with hd | ho₂'
       · exact .inl hd

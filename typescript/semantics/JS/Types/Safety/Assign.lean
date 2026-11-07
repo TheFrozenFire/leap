@@ -19,13 +19,16 @@ section
 
 variable {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
 
-theorem run_setBinding_tdz {x : String} {l : EnvLoc} {b : Binding} {v : Value}
-    (hs : StoreOK W s) (hb : BindingAt s env x l b) (hv : b.value = none) :
+theorem run_setBinding_tdz {x : String} {l : EnvLoc} {b : Binding} {v : Value} {bs : List (String × Ty)}
+    (hs : StoreOK W s) (hb : BindingAt s env x l b) (hl : W.envs l = some bs) (hv : b.value = none) :
     run (setBinding env x v) s =
       run (throwError .reference s!"Cannot access '{x}' before initialization" : M Unit) s := by
   obtain ⟨r, hr, hbr⟩ := Logic.lookupBinding_record (hb.lookupBinding hs)
+  obtain ⟨e, he, hi⟩ := hs.direct l bs hl
+  rw [hr] at he
+  cases he
   simp [setBinding, run_bind, Logic.run_resolve (hb.lookupBinding hs), Logic.run_getEnv hr, hbr, hv,
-    run_throwError]
+    run_throwError, hi]
 
 /-- The write of `x`'s binding changes only it, which the assignment's summary allows. -/
 theorem Assigns.write {x : String} {l : EnvLoc} {e : EnvRec} {b b' : Binding}
@@ -57,7 +60,7 @@ theorem setBinding_out {x : String} {vt : VarTy} {v : Value} {tnew : Ty} (ht : T
   obtain ⟨l, b, bs, hb, hw, hm, hmut', _⟩ := ht.flow.vars x vt hx
   cases hval : b.value with
   | none =>
-    rw [run_setBinding_tdz ht.store hb hval]
+    rw [run_setBinding_tdz ht.store hb hw hval]
     exact Out.throwError ht.store ht.library.toRealmOK _ _
   | some u =>
     obtain ⟨r, hr, hbr⟩ := Logic.lookupBinding_record (hb.lookupBinding ht.store)
@@ -189,13 +192,13 @@ theorem safe_update_var {k : Nat} {x : String} {vt : VarTy} {r n : Ty}
         (Fl.placeAfter (some Φ) n (.var x)))
       (run (evalExpr (k + 2) env (.update incr pre (.ident x))) s) := by
   simp only [evalExpr, evalRef_ident]
-  obtain ⟨l, b, bs, hb, _⟩ := ht.flow.vars x vt hx
+  obtain ⟨l, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
   rw [Logic.run_bind, run_pure]
   dsimp only
   simp only [getRef_binding]
   cases hval : b.value with
   | none =>
-    rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
+    rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hbs hval, run_throwError]
     exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
   | some u =>
@@ -232,13 +235,13 @@ theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)
       (run (evalExpr (k + 2) env (.assign (some op) (.ident x) v)) s) := by
   simp only [evalExpr, evalRef_ident]
   simp only [Expr.summary, Expr.targetSummary] at hc ⊢
-  obtain ⟨l, b, bs, hb, _⟩ := ht.flow.vars x vt hx
+  obtain ⟨l, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
   rw [Logic.run_bind, run_pure]
   dsimp only
   simp only [getRef_binding]
   cases hval : b.value with
   | none =>
-    rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hval, run_throwError]
+    rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hbs hval, run_throwError]
     exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
   | some u =>

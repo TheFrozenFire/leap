@@ -213,7 +213,7 @@ theorem safe_block {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
     exact ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv), hvt⟩
   obtain ⟨hen, hflow⟩ := scope_entry (r₀ := { outer := some env }) (Ψ := (Φ.declare ((lexicalNames body).map
       (·.1))).capture (Stmt.summaries (body.filter (· matches .funDecl ..))).inner)
-    ht.store ht.library ht.env rfl rfl hwf₀ ht.tvars ht.closed (ht.wf.extend hdw (fresh_arguments hfresh))
+    ht.store ht.library ht.env rfl rfl rfl hwf₀ ht.tvars ht.closed (ht.wf.extend hdw (fresh_arguments hfresh))
     hfresh hlex hdecl hfd hnd hnorm (fun p hp => covers_functionDecls hc hp) hdw ht.flow.vars ht.flow.scope
     ht.flow.types ht.flow.bounds hthis rfl rfl
   have hd : DeclaredIn (scopeState s { outer := some env } body) s.envs.size (lexNames body) := by

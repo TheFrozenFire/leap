@@ -58,10 +58,10 @@ variable {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreT
 
 /-- Reading a variable that throws in its temporal dead zone. -/
 theorem Out.tdz {α : Type} {R : StoreTy → α → State → Prop} {sm : Summary} {x : String}
-    {l : EnvLoc} {b : Binding} {d : Value → M α} (ht : Typed W s env Γ σ Φ)
-    (hb : BindingAt s env x l b) (hv : b.value = none) :
+    {l : EnvLoc} {b : Binding} {bs : List (String × Ty)} {d : Value → M α} (ht : Typed W s env Γ σ Φ)
+    (hb : BindingAt s env x l b) (hl : W.envs l = some bs) (hv : b.value = none) :
     Out W s env sm [] R (run (getBinding env x >>= d) s) := by
-  rw [run_bind, run_getBinding_none ht.store hb hv, run_throwError]
+  rw [run_bind, run_getBinding_none ht.store hb hl hv, run_throwError]
   exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env sm [], by simp [Value.Valid]⟩
 
@@ -77,10 +77,10 @@ theorem safe_eqLit {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ u :
   cases k with
   | zero => rw [run_bind, run_evalExpr_zero]; trivial
   | succ k =>
-    obtain ⟨lb, b, bs, hb, _⟩ := ht.flow.vars x vt hx
+    obtain ⟨lb, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
     rw [evalExpr_ident]
     cases hv : b.value with
-    | none => exact Out.tdz ht hb hv
+    | none => exact Out.tdz ht hb hbs hv
     | some v =>
       obtain ⟨w, w', hw, hw', he⟩ := lit_eval hl
       rw [run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hv]
@@ -122,11 +122,11 @@ theorem safe_eqTypeof {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ 
     cases k with
     | zero => rw [run_bind, run_bind, run_evalExpr_zero]; trivial
     | succ k =>
-      obtain ⟨lb, b, bs, hb, _⟩ := ht.flow.vars x vt hx
+      obtain ⟨lb, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
       rw [evalExpr_ident]
       cases hv : b.value with
       | none =>
-        rw [run_bind, run_bind, run_getBinding_none ht.store hb hv, run_throwError]
+        rw [run_bind, run_bind, run_getBinding_none ht.store hb hbs hv, run_throwError]
         exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
       | some v =>
@@ -191,11 +191,11 @@ theorem safe_eqField {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ f
     cases k with
     | zero => rw [run_bind, run_bind, run_evalExpr_zero]; trivial
     | succ k =>
-      obtain ⟨lb, b, bs, hb, _⟩ := ht.flow.vars x vt hx
+      obtain ⟨lb, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
       rw [evalExpr_ident]
       cases hv : b.value with
       | none =>
-        rw [run_bind, run_bind, run_getBinding_none ht.store hb hv, run_throwError]
+        rw [run_bind, run_bind, run_getBinding_none ht.store hb hbs hv, run_throwError]
         exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
       | some v =>

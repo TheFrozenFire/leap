@@ -174,7 +174,7 @@ theorem typed_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : HasMod
     (Φ := ({} : Flow)) (body := m.body) (decls := decls)
     (Ψ := (Flow.declare {} ((lexicalNames m.body).map (·.1))).capture
       (Stmt.summaries (m.body.filter (· matches .funDecl ..))).inner)
-    hs₀ hl₀ ⟨g, hg⟩ rfl rfl hwf₀ rfl (fun _ h => by cases h) hΓwf hfresh₀ hlex hdecl hfd hnd hnorm
+    hs₀ hl₀ ⟨g, hg⟩ rfl rfl rfl hwf₀ rfl (fun _ h => by cases h) hΓwf hfresh₀ hlex hdecl hfd hnd hnorm
     (fun p hp => covers_functionDecls hcov hp) hdw hvars hscope (fun _ _ h => by cases h)
     (fun _ _ h => by cases h) hthis rfl rfl
   have ht₁ : Typed _ (scopeState s (moduleRec s) m.body) s.envs.size (Γ₀.extend decls) []

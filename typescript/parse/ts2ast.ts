@@ -433,8 +433,9 @@ function translateSource(source: ts.SourceFile, checker: ts.TypeChecker, program
       const moduleRequest = request(s.moduleSpecifier);
       const c = s.importClause;
       if (c?.name) imports.push({ moduleRequest, importName: n('name', 'default'), localName: id(c.name) });
-      if (c?.namedBindings && ts.isNamespaceImport(c.namedBindings)) imports.push({ moduleRequest, importName: n('namespaceObject'), localName: id(c.namedBindings.name) });
-      else if (c?.namedBindings) for (const e of c.namedBindings.elements) {
+      const bindings = c?.namedBindings;
+      if (bindings && ts.isNamespaceImport(bindings)) imports.push({ moduleRequest, importName: n('namespaceObject'), localName: id(bindings.name) });
+      else if (bindings) for (const e of bindings.elements) {
         if (!e.isTypeOnly) imports.push({ moduleRequest, importName: n('name', (e.propertyName ?? e.name).text), localName: id(e.name) });
       }
     } else if (ts.isImportEqualsDeclaration(s)) {

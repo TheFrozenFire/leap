@@ -556,10 +556,11 @@ inductive AssignsProps : Ctx → Fl → Ty → List PropDef → Fl → Prop
 
 end
 
-/-- A module whose exports have the given types: its top level is a scope in the library
-context, and it completes normally. -/
+/-- A module whose exports have the given types: it requests no modules, its top level is a scope
+in the library context, and it completes normally. -/
 inductive HasModule : Module → List (String × Ty) → Prop
-  | mk : decls.map (·.1) = (scopeNames m.body).map (·.1) →
+  | mk : m.requests = [] → m.imports = [] → m.indirectExports = [] → m.starExports = [] →
+      decls.map (·.1) = (scopeNames m.body).map (·.1) →
       (decls.map (·.2.mutable)) = (scopeNames m.body).map (·.2) →
       moduleCtx.fresh (decls.map (·.1)) = true → decls.all (moduleCtx.wf ·.2.ty) = true →
       Γ = { moduleCtx.extend decls with closureWritten := (Stmt.summaries m.body).innerAssigned } →

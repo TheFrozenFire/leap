@@ -579,7 +579,8 @@ declarations, and the closures of the function declarations, typed with their de
 the facts of the enclosing scope hold in the record for the context extended with the
 declarations. -/
 theorem scope_entry (hs : StoreOK W s) (hl : LibraryOK W s) (henv : ∃ e, s.env? env = some e)
-    (hro : r₀.outer = some env) (hru : r₀.unmodelled = []) (hwf₀ : Logic.EnvWF s s.envs.size r₀)
+    (hro : r₀.outer = some env) (hru : r₀.unmodelled = []) (hri : r₀.indirect = [])
+    (hwf₀ : Logic.EnvWF s s.envs.size r₀)
     (hσ : σ.map (·.1) = Γ.tvars) (hcl : Closed σ) (hΓ : (Γ.extend decls).WF)
     (hfresh : Γ.fresh (decls.map (·.1)) = true)
     (hlex : ∀ x m, (x, m) ∈ lexicalNames body → ∃ vt, decls.lookup x = some vt ∧ vt.mutable = m)
@@ -722,7 +723,16 @@ theorem scope_entry (hs : StoreOK W s) (hl : LibraryOK W s) (henv : ∃ e, s.env
   have hstore : StoreOK ((W.withEnv s.envs.size (blockTy σ decls) (blockShared Γ decls)).withFns σ decls
       s.objs.size (functionDecls body)) (scopeState s r₀ body) := by
     refine ⟨fun l d hd => ?_, henvs, scopeState_cells hs.cells hwf₀ hl.functionPrototype_lt
-      hl.objectPrototype_lt⟩
+      hl.objectPrototype_lt, fun l bs h => ?_⟩
+    rotate_right
+    · rw [hWenv.1] at h
+      simp only [StoreTy.withEnv] at h
+      split at h
+      · rename_i hl
+        subst hl
+        exact ⟨_, hn, hri⟩
+      · obtain ⟨e, he, hi⟩ := hs.direct l bs h
+        exact ⟨e, by rw [scopeState_env?_old (Logic.lt_of_env? he)]; exact he, hi⟩
     rcases withFns_objs_cases _ s.objs.size (functionDecls body) l with h | ⟨i, hi, rfl, h⟩
     · rw [h] at hd
       obtain ⟨o, ho, hok⟩ := hs.objs l d hd
@@ -762,7 +772,7 @@ theorem scope_entry (hs : StoreOK W s) (hl : LibraryOK W s) (henv : ∃ e, s.env
   refine ⟨⟨hext, hstore, ?_, ?_, ?_, ?_, ?_⟩, hflow⟩
   · refine ⟨by rw [scopeState_objs_size]; omega, by simp [scopeState], fun l e he => ?_,
       fun l o ho => .inr (by rw [scopeState_obj?_old (Logic.lt_of_obj? ho)]; exact ho), fun l len w h => ?_,
-      rfl, rfl⟩
+      rfl, rfl, fun l e e' h h' => by rw [scopeState_env?_old (Logic.lt_of_env? h), h] at h'; cases h'; rfl⟩
     · exact ⟨e, by rw [scopeState_env?_old (Logic.lt_of_env? he)]; exact he, rfl, rfl, rfl, fun _ => rfl,
         fun _ b hb hi => ⟨b, hb, hi⟩⟩
     · cases hlo : s.obj? l with
@@ -826,7 +836,7 @@ theorem fnTy_ext (hs : StoreOK W s) : W ≼ fnTy W s bs sh σ decls fds :=
 /-- The state's store typing: the new record by `bs`, whose bindings hold values of their types,
 and the closures by their declared types, their code typed in the context the record matches. -/
 theorem fnState_storeOK {Γ : Ctx} {Ψ : Flow} (hs : StoreOK W s) (hl : LibraryOK W s)
-    (hwf : Logic.EnvWF s s.envs.size r) (hbs : (bs.map (·.1)).Nodup)
+    (hwf : Logic.EnvWF s s.envs.size r) (hri : r.indirect = []) (hbs : (bs.map (·.1)).Nodup)
     (hrec : ∀ x t, (x, t) ∈ bs → ∃ b, (r.vars ++ Logic.functionBindings s.objs.size fds).lookup x = some b ∧
       ∀ v, b.value = some v → ValueHasType (fnTy W s bs sh σ decls fds) v t)
     (hflow : FlowOK (fnTy W s bs sh σ decls fds) (fnState s r fds) s.envs.size Γ σ Ψ)
@@ -855,7 +865,17 @@ theorem fnState_storeOK {Γ : Ctx} {Ψ : Flow} (hs : StoreOK W s) (hl : LibraryO
       obtain ⟨b, hb, hvb⟩ := hv x t hm
       exact ⟨b, hb, fun v h => ValueHasType.mono hext _ (hvb v h)⟩
   have hentry := FlowOK.entry_of henvs hflow
-  refine ⟨fun l d hd => ?_, henvs, fnState_cells hs.cells hwf hl.functionPrototype_lt hl.objectPrototype_lt⟩
+  refine ⟨fun l d hd => ?_, henvs, fnState_cells hs.cells hwf hl.functionPrototype_lt hl.objectPrototype_lt,
+    fun l bs' h => ?_⟩
+  rotate_right
+  · rw [hWenv.1] at h
+    simp only [StoreTy.withEnv] at h
+    split at h
+    · rename_i hl'
+      subst hl'
+      exact ⟨_, fnState_env?_new, hri⟩
+    · obtain ⟨e, he, hi⟩ := hs.direct l bs' h
+      exact ⟨e, by rw [fnState_env?_old (Logic.lt_of_env? he)]; exact he, hi⟩
   rcases withFns_objs_cases _ s.objs.size fds l with h | ⟨i, hi, rfl, h⟩
   · rw [h] at hd
     obtain ⟨o, ho, hok⟩ := hs.objs l d hd

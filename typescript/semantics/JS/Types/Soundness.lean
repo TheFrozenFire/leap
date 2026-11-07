@@ -68,21 +68,25 @@ built-ins by their contracts. -/
 def CallSafety : Prop :=
   ∀ W s f F, StoreOK W s → LibraryOK W s → ValueHasType W f F → CallOK W f F
 
-/-- The outcome of evaluating a module with the given export types: its exports are bound in the
-module environment to values of their types, in a typed state whose library is intact. -/
-def ModuleOutcome (m : Module) (sig : List (String × Ty)) : Except Abort EnvLoc × State → Prop
-  | (.ok menv, s') => ∃ W, StoreOK W s' ∧ LibraryOK W s' ∧ ∀ e l t, (e, l) ∈ m.exports →
-      (e, t) ∈ sig → ∃ b v, BindingAt s' menv l menv b ∧ b.value = some v ∧ ValueHasType W v t
+/-- The outcome of evaluating the program of a module with the given export types: a typed state
+whose library is intact, in which, when the module's evaluation did not throw, its exports are
+bound in its environment record to values of their types. -/
+def ModuleOutcome (m : Module) (sig : List (String × Ty)) : Except Abort Value × State → Prop
+  | (.ok _, s') => ∃ W, StoreOK W s' ∧ LibraryOK W s' ∧
+      ((s'.modules[0]?).bind (·.evaluationError) = none → ∃ menv, (s'.modules[0]?).bind (·.environment) = some menv ∧
+        ∀ e l t, (e, l) ∈ m.exports → (e, t) ∈ sig → ∃ b v, BindingAt s' menv l menv b ∧ b.value = some v ∧
+          ValueHasType W v t)
   | (.error (.throw _), _) => True
   | (.error .outOfFuel, _) => True
   | (.error (.limit _), _) => True
   | (.error (.unsupported _), _) => False
 
-/-- A typed module evaluates, from the initial realm, without reaching an unmodelled case, to
-exports of their types; with `CallSafety`, calls of its exports with arguments of their
-parameter types are safe. -/
+/-- The program of a typed module evaluates, from the initial realm, without reaching an
+unmodelled case, to exports of their types; with `CallSafety`, calls of its exports with arguments
+of their parameter types are safe. -/
 def ModuleSafety : Prop :=
-  ∀ m sig, HasModule m sig → ∀ k, ModuleOutcome m sig ((evalModule k m).run initialState)
+  ∀ m sig, HasModule m sig → ∀ file k,
+    ModuleOutcome m sig ((evalProgram k ⟨[⟨file, m, []⟩]⟩).run initialState)
 
 /-! ## Basic facts -/
 

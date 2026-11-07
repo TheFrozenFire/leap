@@ -258,7 +258,15 @@ theorem safe_named_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {
     exact hsh hmut (hc y hy)
   have hstore : StoreOK W' (selfState s env x (.mk (some x) ps r b .normal)) := by
     refine ⟨fun l d hd => ?_, henvs, selfState_cells hs.cells (Logic.lt_of_env? he₀)
-      ht.library.functionPrototype_lt ht.library.objectPrototype_lt⟩
+      ht.library.functionPrototype_lt ht.library.objectPrototype_lt, fun l bs h => ?_⟩
+    rotate_right
+    · simp only [W', StoreTy.withObj, StoreTy.withEnv] at h
+      split at h
+      · rename_i hl
+        subst hl
+        exact ⟨_, hn, rfl⟩
+      · obtain ⟨e, he, hi⟩ := hs.direct l bs h
+        exact ⟨e, by rw [selfState_env?_old (Logic.lt_of_env? he)]; exact he, hi⟩
     simp only [W', StoreTy.withObj] at hd
     split at hd
     · rename_i hl
@@ -272,7 +280,7 @@ theorem safe_named_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {
   refine ⟨W', ⟨hext, hstore, ?_, ?_, ?_, ?_, ?_⟩, by simp [Value.Valid, selfState]; lomega, hval, ?_⟩
   · refine ⟨by simp [selfState]; omega, by simp [selfState], fun l e he => ?_,
       fun l o ho => .inr (by rw [selfState_obj?_old (Logic.lt_of_obj? ho)]; exact ho), fun l len w h => ?_,
-      rfl, rfl⟩
+      rfl, rfl, fun l e e' h h' => by rw [selfState_env?_old (Logic.lt_of_env? h), h] at h'; cases h'; rfl⟩
     · exact ⟨e, by rw [selfState_env?_old (Logic.lt_of_env? he)]; exact he, rfl, rfl, rfl, fun _ => rfl,
         fun _ b hb hi => ⟨b, hb, hi⟩⟩
     · cases hlo : s.obj? l with

@@ -155,7 +155,7 @@ theorem copy_typed {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {bs : List 
     obtain ⟨hndb, e, he, hbt⟩ := hs.envs le bs hW
     rw [hr] at he; cases he
     refine hs.pushEnv hndb (fun x t hm => ?_) ⟨fun o ho => ?_, fun xb hxb v hv => ?_, fun _ h => by
-      simp [rn, copyRec] at h⟩
+      simp [rn, copyRec] at h⟩ rfl
     · obtain ⟨b, hb, hbv⟩ := hbt x t hm
       have hx : x ∈ names := (hkeys x).mp (by simp [hb])
       exact ⟨{ value := b.value, mutable := true }, by simp [rn, copyRec, lookup_copyVars hx, hb], hbv⟩
@@ -713,7 +713,7 @@ theorem loop_entry {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : Lis
     obtain ⟨v, hv, hvt⟩ := ht.flow.this
     exact ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv), hvt⟩
   obtain ⟨hen, hflow⟩ := scope_entry (r₀ := r₀) (body := [Stmt.decl kd ds]) (decls := decls)
-    (Ψ := Φ.declare (decls.map (·.1))) ht.store ht.library ht.env rfl rfl hwf₀ ht.tvars ht.closed
+    (Ψ := Φ.declare (decls.map (·.1))) ht.store ht.library ht.env rfl rfl rfl hwf₀ ht.tvars ht.closed
     (ht.wf.extend hwfd (fresh_arguments hfresh)) hfresh hlex
     (fun x vt hx => .inl (by rw [hlexn]; exact List.mem_map.mpr ⟨(x, vt), lookup_mem hx, rfl⟩))
     (fun p hp => by rw [hfdn] at hp; cases hp) hndl (fun p hp => by rw [hfdn] at hp; cases hp)
