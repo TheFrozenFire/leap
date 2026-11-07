@@ -1,9 +1,4 @@
-import Lean
-
-/-! The state of `verify_ts`'s contract obligations within a Lean file, and the simp set of its automation. -/
-
-/-- The simp set of `ts_auto`: Number, Array, List and string lemmas over the shallow models' vocabulary, and each verified module's size theorems. -/
-register_simp_attr ts_simp
+import JS.Verify.Lib.Simp
 
 namespace JS.Contract
 open Lean Elab

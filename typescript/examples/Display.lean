@@ -1,6 +1,6 @@
 import Generated
 import Sorting.Merge
-import Sorting.Order
+import JS.Verify.Lib
 
 namespace DisplayDefaults
 
@@ -107,14 +107,14 @@ right = [1]
 -/
 #guard_msgs in
 #ts_check ∀ left right : Array Number,
-  Sorting.Sorted left → Sorting.Sorted right → Sorting.Sorted (Sorting.Merge.merge left right)
+  JS.Verify.Lib.Sorted left → JS.Verify.Lib.Sorted right → JS.Verify.Lib.Sorted (Sorting.Merge.merge left right)
 
 /--
 info: Counterexample (test 4/512):
 xs = [1, NaN, 0]
 -/
 #guard_msgs in
-#ts_check ∀ xs : Array Number, Sorting.Sorted (Sorting.Merge.mergeSort xs)
+#ts_check ∀ xs : Array Number, JS.Verify.Lib.Sorted (Sorting.Merge.mergeSort xs)
 
 /-- info: No counterexample found in 512 tests (not a proof). -/
 #guard_msgs in
@@ -146,13 +146,13 @@ right = [1]
 ---
 error: unsolved goals
 left right : Array Number
-hl : Sorting.Sorted left
-hr : Sorting.Sorted right
-⊢ Sorting.Sorted (Sorting.Merge.merge(left, right))
+hl : Verify.Lib.Sorted left
+hr : Verify.Lib.Sorted right
+⊢ Verify.Lib.Sorted (Sorting.Merge.merge(left, right))
 -/
 #guard_msgs in
-example (left right : Array Number) (hl : Sorting.Sorted left) (hr : Sorting.Sorted right) :
-    Sorting.Sorted (Sorting.Merge.merge left right) := by
+example (left right : Array Number) (hl : JS.Verify.Lib.Sorted left) (hr : JS.Verify.Lib.Sorted right) :
+    JS.Verify.Lib.Sorted (Sorting.Merge.merge left right) := by
   ts_counterexample
 
 /-- info: fun xs h => xs[0] : (xs : Array Number) → 0 < xs.length → Number -/
