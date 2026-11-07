@@ -265,6 +265,15 @@ def ReadyPiParts (W : World) : Prop :=
     ∀ k β, σ.Fresh k → D.Fresh k → InferD W Δ .io (σ.push (.rigidVar k D)) b β →
       ∃ u' ι', ReadyVal W Δ β ⟨.code (.sort u'), ι'⟩ ∧ ∀ e ∈ ι', e ∈ ι ∨ e.val = .rigidVar k D
 
+/-- **Evaluation and inference keep leaves satisfied**: the values and
+infer-only types computed under an environment whose cells have satisfied
+leaves, in a satisfied frame, have satisfied leaves. Their heads are the
+cells', the frame locals' and constants'. -/
+def LeafSatPreserved (W : World) (R : Reading V) : Prop :=
+  ∀ Δ θ σ, FrameSat W R Δ θ → (∀ i c, σ.cell i = some c → LeafSat W R Δ θ c) →
+    (∀ e v, EvalD W Δ σ e v → LeafSat W R Δ θ v) ∧
+      ∀ e τ, InferD W Δ .io σ e τ → LeafSat W R Δ θ τ
+
 /-- **Fresh variables are invisible**: binding a rigid variable a code is fresh
 for changes none of its denotations, realizations, grading or leaf
 satisfaction. -/
