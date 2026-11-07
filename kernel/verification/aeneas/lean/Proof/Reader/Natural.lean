@@ -1,4 +1,4 @@
-import Proof.Reader.Cursor
+import Proof.Reader.Swar
 
 open Aeneas Aeneas.Std Result WP Proof.Fixpoint
 
@@ -79,6 +79,72 @@ theorem bytewise_natural_beforeNewline {bytes : Slice U8} {n : U64} {len : Usize
   cases b <;> simp [core.bool.Bool.then_some] at h
   obtain ⟨rfl, rfl⟩ := h
   exact hc
+
+/-- Natural-number parsing preserves the source bytes and a bounded newline-free consumed prefix on every returning probe. -/
+theorem natural_beforeNewline {c : ingest.Exact} {number : Option U64} {out : ingest.Exact}
+    (hc : BeforeNewline c) (h : ingest.Exact.natural c = ok (number, out)) :
+    out.bytes = c.bytes ∧ BeforeNewline out := by
+  unfold ingest.Exact.natural at h
+  simp only [core.slice.index.Slice.index, core.slice.index.SliceIndexRangeFromUsizeSlice,
+    core.slice.index.SliceIndexRangeFromUsizeSlice.index] at h
+  split at h
+  · simp only [bind_ok] at h
+    obtain ⟨parsed, hp, h⟩ := bind_eq_ok h
+    obtain ⟨selected, hs, h⟩ := bind_eq_ok h
+    have hselected : (fun choice : (U64 × Usize) ⊕ (Option U64 × ingest.Exact) => match choice with
+        | Sum.inl p => BeforeNewline ⟨c.bytes.drop c.at, p.2⟩
+        | Sum.inr result => result = (none, c)) selected := by
+      cases parsed with
+      | none =>
+        obtain ⟨fallback, hf, hs⟩ := bind_eq_ok hs
+        cases fallback with
+        | none => cases Result.ok_injective hs; rfl
+        | some pair =>
+          cases Result.ok_injective hs
+          exact bytewise_natural_beforeNewline hf
+      | some pair =>
+        rcases pair with ⟨p, len⟩
+        dsimp! (config := {zeta := true, iota := true, proj := true}) only at hs
+        split at hs
+        · cases Result.ok_injective hs; rfl
+        · cases Result.ok_injective hs
+          exact swar_natural_beforeNewline hp
+    cases selected with
+    | inr result =>
+      dsimp! (config := {zeta := true, iota := true, proj := true}) only at hselected h
+      subst result
+      cases Result.ok_injective h
+      exact ⟨rfl, hc⟩
+    | inl pair =>
+      rcases pair with ⟨n, len⟩
+      dsimp! (config := {zeta := true, iota := true, proj := true}) only at hselected h
+      have advance : ∀ next, c.at + len = ok next →
+          BeforeNewline { c with «at» := next } := by
+        intro next hn
+        have hadd := UScalar.add_equiv c.at len
+        rw [hn] at hadd
+        simp only [Result.match.ok] at hadd
+        have hslen : len.val ≤ c.bytes.val.length - c.at.val := by
+          simpa [BeforeNewline, Slice.drop] using hselected.1
+        apply beforeNewline_advance hc (by scalar_tac) (by scalar_tac)
+        have he : (c.bytes.drop c.at).val.take len.val =
+            c.bytes.val.slice c.at.val next.val := by
+          simp only [Slice.drop, Slice.from_val, List.slice, List.take_drop]
+          congr 2
+          scalar_tac
+        exact he ▸ hselected.2
+      split at h
+      · obtain ⟨b, _, h⟩ := bind_eq_ok h
+        split at h
+        · cases Result.ok_injective h
+          exact ⟨rfl, hc⟩
+        · obtain ⟨next, hn, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact ⟨rfl, advance next hn⟩
+      · obtain ⟨next, hn, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact ⟨rfl, advance next hn⟩
+  · simp at h
 
 end
 
