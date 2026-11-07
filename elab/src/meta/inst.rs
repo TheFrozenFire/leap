@@ -15,6 +15,9 @@ pub struct Caches {
     pub const_value: FxHashMap<(Name, Levels), Expr>,
     pub unfold: FxHashMap<(Expr, Transparency), Option<Expr>>,
     pub delta: FxHashMap<(Name, Expr), Expr>,
+    /// The alternative taken by a matcher's application to its parameters, motive and discriminants, and its
+    /// arguments, by that application and transparency.
+    pub matcher: FxHashMap<(Expr, Transparency), Option<(usize, Vec<Expr>)>>,
     pub is_class: FxHashMap<Expr, Option<Name>>,
     pub sunfold: FxHashMap<Name, Option<Name>>,
     /// Whether a term is a marked matcher application of the smart unfolding of a function, and
@@ -47,6 +50,7 @@ impl Caches {
         self.const_value.clear();
         self.unfold.clear();
         self.delta.clear();
+        self.matcher.clear();
         self.is_class.clear();
         self.sunfold.clear();
         self.sunfold_marked.clear();
@@ -69,6 +73,7 @@ impl Default for Caches {
             const_value: FxHashMap::default(),
             unfold: FxHashMap::default(),
             delta: FxHashMap::default(),
+            matcher: FxHashMap::default(),
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
             sunfold_marked: FxHashMap::default(),
