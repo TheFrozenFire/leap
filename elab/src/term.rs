@@ -184,7 +184,15 @@ impl Store {
     }
     /// Replace `#0` by `v`.
     pub fn instantiate1(&mut self, e: Expr, v: Expr) -> Expr {
-        self.instantiate_rev(e, &[v])
+        if self.ex.lbr(e) == 0 {
+            return e;
+        }
+        if let Some(r) = self.ex.inst1_get(e, v) {
+            return r;
+        }
+        let r = self.instantiate_rev(e, &[v]);
+        self.ex.inst1_put(e, v, r);
+        r
     }
     fn inst_go(&mut self, e: Expr, off: u32, subst: &[Expr], cache: &mut TCache) -> Expr {
         if self.ex.lbr(e) <= off {

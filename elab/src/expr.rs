@@ -355,6 +355,9 @@ pub struct Exprs {
     pbits: Box<[u64]>,
     /// Direct-mapped cache in front of both tables: the last node interned per hash slot.
     front: Box<[u32; FRONT_SIZE]>,
+    /// Results of instantiating one bound variable, by body and value (see [`Exprs::inst1_get`]).
+    inst1: Box<[(u32, u32, u32, u32); INST1_SIZE]>,
+    inst1_gen: u32,
     pub bignats: Pool<BigUint>,
     pub strs: Pool<Box<str>>,
     base_len: u32,
@@ -378,6 +381,8 @@ impl Exprs {
             ptable: LocalTable::new(),
             pbits: vec![0; PBITS_WORDS].into_boxed_slice(),
             front: vec![FRONT_EMPTY; FRONT_SIZE].into_boxed_slice().try_into().unwrap(),
+            inst1: vec![(0, 0, 0, 0); INST1_SIZE].into_boxed_slice().try_into().unwrap(),
+            inst1_gen: 1,
             bignats: Pool::new(bignats),
             strs: Pool::new(strs),
             base_len,
@@ -408,6 +413,21 @@ impl Exprs {
         } else {
             *self.info.at((e.0 - self.base_len) as usize)
         }
+    }
+    /// The instantiation of `e`'s loose bound variable 0 by `v` made earlier in the declaration, if remembered: a
+    /// direct-mapped table, as the same `let` and β-redexes are reduced again and again.
+    #[inline]
+    pub fn inst1_get(&self, e: Expr, v: Expr) -> Option<Expr> {
+        let (a, b, r, g) = self.inst1[Self::inst1_slot(e, v)];
+        (a == e.0 && b == v.0 && g == self.inst1_gen).then_some(Expr(r))
+    }
+    #[inline]
+    pub fn inst1_put(&mut self, e: Expr, v: Expr, r: Expr) {
+        self.inst1[Self::inst1_slot(e, v)] = (e.0, v.0, r.0, self.inst1_gen);
+    }
+    #[inline]
+    fn inst1_slot(e: Expr, v: Expr) -> usize {
+        ((e.0 as u64 | (v.0 as u64) << 32).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - INST1_BITS)) as usize
     }
     /// The number of terms in the persistent segment.
     pub fn persisted_len(&self) -> usize {
@@ -641,12 +661,19 @@ impl Exprs {
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
         self.local.rebuild(cap, self.info.local());
         self.front.fill(FRONT_EMPTY);
+        self.inst1_gen = self.inst1_gen.wrapping_add(1);
+        if self.inst1_gen == 0 {
+            self.inst1.fill((0, 0, 0, 0));
+            self.inst1_gen = 1;
+        }
         self.bignats.truncate(b);
         self.strs.truncate(s);
     }
 }
 
 const FRONT_BITS: u32 = 18;
+const INST1_BITS: u32 = 14;
+const INST1_SIZE: usize = 1 << INST1_BITS;
 const PBITS: u32 = 24;
 const PBITS_WORDS: usize = (1 << PBITS) / 64;
 const FRONT_SIZE: usize = 1 << FRONT_BITS;
