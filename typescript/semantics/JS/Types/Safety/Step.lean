@@ -1,7 +1,7 @@
 import JS.Types.Soundness
 import JS.Types.Metatheory
 import JS.Logic.Env
-import JS.Types.Safety.Syntax
+
 
 /-!
 # Typed steps

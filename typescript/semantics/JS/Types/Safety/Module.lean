@@ -66,12 +66,12 @@ theorem globals_immutable {x : String} {vt : VarTy} (h : globals.lookup x = some
   simp only [globals, List.mem_cons, List.not_mem_nil, or_false] at hmem
   rcases hmem with h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h <;> rfl
 
-/-- A typed module of the fragment evaluates, from the initial realm, to exports of their types,
-in a state whose closures run functions of the fragment. -/
-theorem fragment_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : HasModule m sig)
-    (hfo : Stmt.listInFragment m.body = true) (k : Nat) :
+/-- A typed module evaluates, from the initial realm, to exports of their types, in a state whose
+closures run functions of the fragment. -/
+theorem typed_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : HasModule m sig) (k : Nat) :
     ModuleOutcome m sig ((evalModule k m).run initialState) ∧
       ∀ menv s', (evalModule k m).run initialState = (.ok menv, s') → FragmentClosures s' := by
+  have hfo := hm.fragment
   obtain ⟨hs₀, hl₀, hfc₀⟩ := initial_realm
   generalize hs : initialState = s at hs₀ hl₀ hfc₀ ⊢
   cases hm with
@@ -245,5 +245,9 @@ theorem fragment_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : Has
   rw [hb] at hb'
   cases hb'
   simpa using hbt v hv
+
+/-- Every module the checker accepts evaluates, from the initial realm, without reaching an
+unmodelled case, to exports of their types. -/
+theorem moduleSafety : ModuleSafety := fun _ _ hm k => (typed_moduleSafety hm k).1
 
 end JS.Types

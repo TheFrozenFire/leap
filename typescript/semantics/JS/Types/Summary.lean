@@ -25,6 +25,15 @@ instance : Append Summary :=
   ⟨fun a b => ⟨a.reads ++ b.reads, a.assigned ++ b.assigned, a.calls || b.calls,
     a.inner ++ b.inner, a.innerAssigned ++ b.innerAssigned⟩⟩
 
+theorem Summary.append_assoc (a b c : Summary) : a ++ b ++ c = a ++ (b ++ c) := by
+  show Summary.mk (a.reads ++ b.reads ++ c.reads) (a.assigned ++ b.assigned ++ c.assigned)
+      (a.calls || b.calls || c.calls) (a.inner ++ b.inner ++ c.inner)
+      (a.innerAssigned ++ b.innerAssigned ++ c.innerAssigned) =
+    Summary.mk (a.reads ++ (b.reads ++ c.reads)) (a.assigned ++ (b.assigned ++ c.assigned))
+      (a.calls || (b.calls || c.calls)) (a.inner ++ (b.inner ++ c.inner))
+      (a.innerAssigned ++ (b.innerAssigned ++ c.innerAssigned))
+  simp only [List.append_assoc, Bool.or_assoc]
+
 /-- The summary of a function's code, as seen from where the function is created. -/
 def Summary.closure (s : Summary) : Summary :=
   { inner := s.reads ++ s.assigned ++ s.inner, innerAssigned := s.assigned ++ s.innerAssigned }

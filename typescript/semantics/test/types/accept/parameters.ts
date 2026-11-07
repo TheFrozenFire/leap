@@ -25,3 +25,15 @@ export function area({ w = 1, h = 1 }: { w?: number; h?: number }): number {
 export function nested([[a, b], { c }]: [[number, number], { c: number }]): number {
   return a + b + c;
 }
+
+export function sumAll(first: number, ...rest: number[]): number {
+  let total = first;
+  for (const x of rest) {
+    total += x;
+  }
+  return total;
+}
+
+export function callSpread(xs: number[], pair: [number, number]): number {
+  return sumAll(0, ...xs) + sumAll(0, ...pair) + sumAll(1, 2, 3);
+}
