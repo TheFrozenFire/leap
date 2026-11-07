@@ -85,11 +85,12 @@ theorem restored_types_refines {W names}
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
     (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
-    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth) :
+    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
+    (scopeInput : ∀ entry ∈ (restoredTypeChecks declaration), Needs.TermScoping W Δ entry.2) :
     CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
       (fun world d _ _ _ => List.Forall
         (CheckEvidence world d σ after.en.t after.en.env (localTypes context)) (restoredTypeChecks declaration)) :=
-  (restored_types_spec h).refines core extension readback inv closed hw telescope root below
+  (restored_types_spec h).refines core extension readback inv closed hw telescope root below scopeInput
 
 /-- The parser wrapper transfers exactly its syntax and checking store into a fresh checker, executes all restored-type checks, and transfers the resulting stores back. -/
 theorem check_restored_spec {before after declaration}

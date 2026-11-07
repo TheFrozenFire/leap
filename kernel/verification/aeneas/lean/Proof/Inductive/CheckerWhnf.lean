@@ -15,7 +15,8 @@ theorem checker_whnf_spec {W names}
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
     (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
-    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth) :
+    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
+    (scopeInput : Needs.TermScoping W Δ e) :
     CheckerPost W names G Δ before.en (out.1, out.2.en) (localTypes context)
       (fun world d _ _ result => result = e ∨ ∃ value normal expr,
         EvalD world d σ e value ∧ WhnfD world d value normal ∧
@@ -34,7 +35,7 @@ theorem checker_whnf_spec {W names}
     obtain ⟨⟨result, evaluated⟩, evalCall, h⟩ := bind_eq_ok h
     obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
       G1, Δ1, hg1, hf1, inv1, hx1, evaluatedCode⟩ :=
-      checker_eval_term_terms (core W) extension evalCall inv hw root below
+      checker_eval_term_terms (core W) extension evalCall inv hw root below scopeInput.bound
     dsimp only at env1 locals1 nodes1 levels1 hw1
     cases result with
     | Err error =>

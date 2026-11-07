@@ -51,12 +51,13 @@ theorem ctor_types_refines {W names}
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
     (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
-    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth) :
+    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
+    (scopeInput : ∀ entry ∈ (constructors.val.map (fun ctor => (CheckKind.sort, ctor.d.ty))), Needs.TermScoping W Δ entry.2) :
     CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
       (fun world d _ _ _ => List.Forall
         (CheckEvidence world d σ after.en.t after.en.env (localTypes context))
         (constructors.val.map (fun ctor => (.sort, ctor.d.ty)))) :=
-  (ctor_types_spec h).refines core extension readback inv closed hw telescope root below
+  (ctor_types_spec h).refines core extension readback inv closed hw telescope root below scopeInput
 
 /-- Constructor rechecking transfers the parser's actual stores into its fresh checker and back, retaining the complete ordered checking sequence. -/
 theorem check_ctor_types_spec {before after params constructors}
