@@ -264,10 +264,10 @@ theorem typed_beta {W : World} {R : Reading V} {Δ θ d σ b f a X r}
   rw [app_lamV hX]
   exact hbody ρ (F X) hc (hF X hX) (apply_lam_inv hr)
 
-/-- The typed relation places a value in each view of its descriptor's type. -/
-theorem TypedRel.mem {W : World} {R : Reading V} {Δ θ A a X θ' T}
+/-- The typed relation places a value in its descriptor type's meaning. -/
+theorem TypedRel.mem {W : World} {R : Reading V} {Δ θ A a X θ' Y}
     (h : TypedRel W R Δ θ A a X) (hi : InstVal W R Δ θ A.inst θ')
-    (hT : TypeRealizes W Δ R θ' A.ty T) : X ∈ˢ T.meaning :=
-  h.2.2.2 θ' hi T hT
+    (hY : A.ty.Den W R Δ θ' Y) : X ∈ˢ Y :=
+  h.2.2.2 θ' hi Y hY
 
 end Kernel.Proof.Nbe
