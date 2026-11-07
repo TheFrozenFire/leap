@@ -99,16 +99,16 @@ impl Nbe {
             _ => None,
         };
         let np = self.postponed.len();
+        let epoch = self.m.assign_epoch;
         let r = self.v_expensive(t, s)?;
         if np == self.postponed.len()
             && let Some((a, b, perm)) = key
         {
             if perm {
                 self.m.caches.defeq.insert((a, b, self.m.transparency), r);
-            } else {
-                let a2 = self.instantiate_mvars(a);
-                let b2 = self.instantiate_mvars(b);
-                self.dq.transient.insert((a2, b2), r);
+            } else if self.m.assign_epoch == epoch {
+                // No assignment was made or undone, so the keys are still the instantiated terms.
+                self.dq.transient.insert((a, b), r);
             }
         }
         Ok(r)
