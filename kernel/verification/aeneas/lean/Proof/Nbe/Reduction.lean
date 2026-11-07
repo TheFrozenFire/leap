@@ -244,15 +244,20 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
     exact h.world.terms _ e n rfl hn
   store := by
     refine ⟨h.store.extended, (fun w n l c sp hw => h.store.classes w n l c sp ?_), h.store.emptySpine,
-      h.store.rootEnv.mono (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf), h.store.spines⟩
-    rw [← slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w]
-    exact hw
+      h.store.rootEnv.mono (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf), h.store.spines, h.store.universes, ?_⟩
+    · rw [← slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w]
+      exact hw
+    · intro w e hw
+      apply h.store.strings w e
+      rw [← slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w]
+      exact hw
   cache := h.cache.setWhnf hi hs ha hd hsc hu hev
   handles := h.handles.setWhnf hs
   termScopes := ⟨h.termScopes.declarations, fun w val hw huw => by
     rw [slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf] at hw
     exact h.termScopes.closures w val hw huw⟩
   prefixes := h.prefixes.transfer (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf) rfl rfl
+  termStore := h.termStore
 
 
 /-- Weak-head reduction returns a derived reduct and records replayable memo evidence. -/

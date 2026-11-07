@@ -1,4 +1,5 @@
 import Proof.Nbe.Contracts
+import Proof.Nbe.Scope
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -8,25 +9,6 @@ set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
 
 /-! ## Scoping of captured cells -/
-
-theorem CEnv.BelowCells.get {k : Nat} : ∀ {cs : List (Option CVal)} {i : Nat} {a : CVal},
-    CEnv.BelowCells k cs → cs[i]? = some (some a) → a.Below k
-  | [], _, _, _, h => by simp at h
-  | none :: _, 0, _, _, h => by simp at h
-  | none :: cs, i + 1, _, h, h' => CEnv.BelowCells.get (cs := cs) h (by simpa using h')
-  | some _ :: _, 0, _, ⟨hb, _⟩, h => by simp at h; subst h; exact hb
-  | some _ :: cs, i + 1, _, ⟨_, hs⟩, h' => CEnv.BelowCells.get (cs := cs) hs (by simpa using h')
-
-/-- A captured cell is scoped like its environment. -/
-theorem CEnv.Below.cell {k : Nat} {σ : CEnv} {i : Nat} {a : CVal} (h : σ.Below k)
-    (hc : σ.cell i = some a) : a.Below k := by
-  obtain ⟨s, cs⟩ := σ
-  exact CEnv.BelowCells.get h (Option.join_eq_some_iff.mp hc)
-
-theorem CEnv.Below.push {k : Nat} {σ : CEnv} {a : CVal} (h : σ.Below k) (ha : a.Below k) :
-    (σ.push a).Below k := by
-  obtain ⟨s, cs⟩ := σ
-  exact ⟨ha, h⟩
 
 /-! ## The invariant across environment growth and memo writes -/
 
@@ -459,7 +441,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     have hl := hlenR env henv
     simp only [Rd.envAt, Rd.ofEngine, nbe.ROOT]
     rw [List.getElem?_eq_getElem (by simp; omega)]; rfl
-  refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines⟩, ?_, ?_, ?_, h.prefixes.transfer hx rfl rfl⟩,
+  refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings⟩, ?_, ?_, ?_, h.prefixes.transfer hx rfl rfl, h.termStore⟩,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
     rfl, rfl, rfl, hret' Δ hJ, hret'⟩
@@ -628,15 +610,20 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     exact h.world.terms _ e n rfl hn
   store := by
     refine ⟨h.store.extended, fun w n l c sp hw => h.store.classes w n l c sp ?_, h.store.emptySpine,
-      h.store.rootEnv.mono (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom), h.store.spines⟩
-    rw [← slotVal_setDom (Rd.ofEngine names en) i slot hs dom w]
-    exact hw
+      h.store.rootEnv.mono (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom), h.store.spines, h.store.universes, ?_⟩
+    · rw [← slotVal_setDom (Rd.ofEngine names en) i slot hs dom w]
+      exact hw
+    · intro w e hw
+      apply h.store.strings w e
+      rw [← slotVal_setDom (Rd.ofEngine names en) i slot hs dom w]
+      exact hw
   cache := h.cache.setDom hi hs ha hd hsc hu hev
   handles := h.handles.setDom hs
   termScopes := ⟨h.termScopes.declarations, fun w val hw huw => by
     rw [slotVal_setDom (Rd.ofEngine names en) i slot hs dom] at hw
     exact h.termScopes.closures w val hw huw⟩
   prefixes := h.prefixes.transfer (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom) rfl rfl
+  termStore := h.termStore
 
 /-- The parts of a usable closure are usable: its environment, and the frame's
 local context for a term with a local. -/

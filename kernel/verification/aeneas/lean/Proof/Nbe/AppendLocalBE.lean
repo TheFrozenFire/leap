@@ -147,8 +147,8 @@ theorem Inv.appendLocals {W G Δ names self} (h : Inv W G Δ names self)
     (hp : StorePrefixInv W ⟨names, { self.s with locals := locals }⟩) :
     Inv W G Δ names { self with s := { self.s with locals := locals } } := by
   have hx := StoreExtends.appendLocals (Rd.ofEngine names self) locals hold
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines⟩, h.cache.appendLocals locals hold,
-    h.handles.appendLocals locals hold, ⟨h.termScopes.declarations, h.termScopes.closures⟩, hp⟩
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings⟩, h.cache.appendLocals locals hold,
+    h.handles.appendLocals locals hold, ⟨h.termScopes.declarations, h.termScopes.closures⟩, hp, h.termStore⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_,
       h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
