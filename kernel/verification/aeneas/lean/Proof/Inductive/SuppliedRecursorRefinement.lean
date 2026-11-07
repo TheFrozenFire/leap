@@ -23,20 +23,21 @@ theorem SuppliedRecursorChecks.refines {names}
     (checks : SuppliedRecursorChecks tySame actual expected entries before after)
     {W G Δ σ context}
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
-    (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
+    (ambient : AmbientLocals context)
+    (hw : Terms.TermsWF before.en.t before.en.env ambient.assignment)
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
     (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
     (scopeActual : Needs.TermScoping W Δ actual) (scopeExpected : Needs.TermScoping W Δ expected.ty)
     (scopeInput : ∀ entry ∈ entries, Needs.TermScoping W Δ entry.1.1 ∧
       Needs.TermScoping W Δ entry.1.2.rhs) :
-    CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
+    CheckerPost W names G Δ before.en (.Ok (), after.en) ambient.assignment
       (fun world d _ _ _ => SuppliedCheckedAt world d σ after.en (localTypes context)
         tySame actual expected entries) := by
   cases checks with
   | same equal rules =>
     obtain ⟨world, wx, environment, locals, nodes, levels, wf,
       ghost, frame, hg, hf, invariant, hs, checked⟩ :=
-      rules.refines core extension readback inv closed hw telescope root below scopeInput
+      rules.refines core extension readback inv closed ambient hw telescope root below scopeInput
     exact ⟨world, wx, environment, locals, nodes, levels, wf,
       ghost, frame, hg, hf, invariant, hs, fun result positive => ⟨.inl equal, checked result positive⟩⟩
   | @checked middle next final level equal inference comparison rules =>
@@ -56,7 +57,7 @@ theorem SuppliedRecursorChecks.refines {names}
       exact localContextReads_mono telescope growth1
     obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
       G2, Δ2, hg2, hf2, inv2, hx2, checkedRules⟩ :=
-      rules.refines core extension readback inv1 closed1 hw1 telescope1 (root.mono hx1) below1
+      rules.refines core extension readback inv1 closed1 ambient hw1 telescope1 (root.mono hx1) below1
         (fun entry member => ⟨(scopeInput entry member).1.transport wx1.toWorldExtends closed hf1,
           (scopeInput entry member).2.transport wx1.toWorldExtends closed hf1⟩)
     dsimp only at wx2 env2 locals2 nodes2 levels2 hw2
@@ -81,15 +82,16 @@ theorem check_supplied_recursor_refines {W names}
     {before after tySame actual expected rhss generated same G Δ σ context}
     (h : inductive.check_supplied_recursor before tySame actual expected rhss generated same = ok (.Ok (), after))
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
-    (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
+    (ambient : AmbientLocals context)
+    (hw : Terms.TermsWF before.en.t before.en.env ambient.assignment)
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
     (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
     (scopeActual : Needs.TermScoping W Δ actual) (scopeExpected : Needs.TermScoping W Δ expected.ty)
     (scopeInput : ∀ entry ∈ ((rhss.val.zip generated.val).zip same.val),
       Needs.TermScoping W Δ entry.1.1 ∧ Needs.TermScoping W Δ entry.1.2.rhs) :
-    CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
+    CheckerPost W names G Δ before.en (.Ok (), after.en) ambient.assignment
       (fun world d _ _ _ => SuppliedCheckedAt world d σ after.en (localTypes context)
         tySame actual expected ((rhss.val.zip generated.val).zip same.val)) :=
-  (check_supplied_recursor_spec h).refines core extension readback inv closed hw telescope root below scopeActual scopeExpected scopeInput
+  (check_supplied_recursor_spec h).refines core extension readback inv closed ambient hw telescope root below scopeActual scopeExpected scopeInput
 
 end Kernel.Proof.Inductive

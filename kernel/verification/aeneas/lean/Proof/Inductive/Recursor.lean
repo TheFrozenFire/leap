@@ -52,10 +52,11 @@ def RecursiveArgument (J : Checking) (b : Block) (params Γ : List Local)
   ∃ result, FullTelescope J Γ field.type r.arguments result ∧
     FamilyApp b.names b.indexCount b.levels (arguments params) result r.target r.indices
 
-/-- A field's recursive classification; absence is certified by the failed mathematical recursive-argument test. -/
+/-- A field classification uses the exposed telescope of the actual run. A negative result rejects the syntactic family test on that residual expression, rather than every possible weak-head derivation. -/
 def FieldClassification (J : Checking) (b : Block) (params Γ : List Local)
     (field : Local) : Option Recursion → Prop
-  | none => ¬ ∃ r, RecursiveArgument J b params Γ field r
+  | none => ∃ xs result, FullTelescope J Γ field.type xs result ∧
+      ¬ ∃ target indices, FamilyApp b.names b.indexCount b.levels (arguments params) result target indices
   | some r => RecursiveArgument J b params Γ field r
 
 /-- The recursive descriptors for one constructor, in field order, and its induction-hypothesis and minor-premise locals. -/
@@ -120,10 +121,23 @@ def generatedRecursor (b : Block) (recnames : Name → Name) (recuniverses : Lis
     ((constructors.filter (fun cm => cm.1.parent == i.signature.name)).map fun (c, m) =>
       generatedRule recnames (recuniverses.map Level.param) params motives minors c m), k, i.signature.name⟩
 
-/-- The elimination universe is zero for restricted elimination; large elimination introduces a fresh leading universe parameter. -/
+/-- An unfixed field has an actual inferred type whose proposition test returned false, and fails the syntactic result-argument test. The negative weak-head witness may be a sort or a non-sort; no assertion excludes other inference or normalization witnesses. -/
+def UnfixedDataField (J : Checking) (params : List Local) (view : ConstructorView) : Prop :=
+  ∃ field ∈ view.fields, ∃ type,
+    J.hasType (params ++ view.fields) false field.expr type ∧
+    J.isProp (params ++ view.fields) type false ∧ field.expr ∉ view.result.getAppArgs
+
+/-- Restricted elimination records the run's universe test, constructor counts, and an actual unfixed-field witness when required. It does not negate existential checking judgments. -/
+def RestrictedElimination (J : Checking) (b : Block) (params : List Local) (result : Level)
+    (views : List ConstructorView) : Prop :=
+  ¬ PositiveLevel result ∧
+    (b.formers.length ≠ 1 ∨ 1 < b.constructors.length ∨
+      ∃ c view, b.constructors = [c] ∧ views = [view] ∧ UnfixedDataField J params view)
+
+/-- The elimination universe is zero for restricted elimination; large elimination introduces a fresh leading universe parameter. Classifications retain actual checking witnesses, so weak-head normalization need not be deterministic. -/
 def EliminationScope (J : Checking) (b : Block) (params : List Local) (result : Level)
     (views : List ConstructorView) (recuniverses : List Name) (elim : Level) : Prop :=
-  (¬ LargeElimination J b params result views ∧ recuniverses = b.universes ∧ elim = .zero) ∨
+  (RestrictedElimination J b params result views ∧ recuniverses = b.universes ∧ elim = .zero) ∨
   (LargeElimination J b params result views ∧ ∃ u, u ∉ b.universes ∧
     recuniverses = u :: b.universes ∧ elim = .param u)
 

@@ -13,11 +13,12 @@ theorem checker_infer_spec {W names}
     {before : check.Checker} {e checking out G Δ σ context}
     (h : check.Checker.infer before e checking = ok out)
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
-    (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
+    (ambient : AmbientLocals context)
+    (hw : Terms.TermsWF before.en.t before.en.env ambient.assignment)
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
     (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
     (scopeInput : Needs.TermScoping W Δ e) :
-    CheckerPost W names G Δ before.en (out.1, out.2.en) (localTypes context)
+    CheckerPost W names G Δ before.en (out.1, out.2.en) ambient.assignment
       (fun world d _ _ result => ∃ code expr,
         InferD world d (if checking then .full else .io) σ e code ∧
         ExprReads out.2.en.t out.2.en.env (localTypes context) result expr ∧
@@ -54,7 +55,7 @@ theorem checker_infer_spec {W names}
     obtain ⟨⟨verdict, quoted⟩, quoteCall, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     obtain ⟨W2, G2, Δ2, wx2, storage2, hg2, hf2, inv2, hx2, hw2, quotedCode⟩ :=
-      readback W1 G1 Δ1 inferred handle code _ context inv1 reading codeBelow codeUsable
+      readback W1 G1 Δ1 inferred handle code _ context ambient inv1 reading codeBelow codeUsable
         telescope1 hw1 quoteCall
     have wx2' : TermsWorldExtends W1 W2 inferred.t quoted.t before.en.env := by
       simpa only [env1] using wx2

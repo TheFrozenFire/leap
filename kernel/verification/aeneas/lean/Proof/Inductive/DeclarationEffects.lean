@@ -4,18 +4,9 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
 namespace Kernel.Proof.Inductive
 
-/-- The exact declaration effect of fresh installation: old bindings survive, every supplied declaration is installed, and there are no other new bindings. The relation depends only on declaration maps, so name allocation may occur between installation phases. -/
-structure DeclarationAdditions (before after : env.Environment) (declarations : List env.Decl) : Prop where
-  retains : ∀ n d, lookupDecl before n = ok (some d) → lookupDecl after n = ok (some d)
-  present : ∀ d ∈ declarations, lookupDecl after d.name = ok (some d)
-  coverage : ∀ n d, lookupDecl after n = ok (some d) →
-    lookupDecl before n = ok (some d) ∨ d ∈ declarations ∧ d.name = n
-  fresh : ∀ d ∈ declarations, lookupDecl before d.name = ok none
-
-/-- Every successful generated insertion sequence has its exact fresh declaration effect. -/
-theorem Insertions.effect {before after ds} (trace : Insertions before after ds) :
-    DeclarationAdditions before after ds := by
-  refine ⟨trace.retains, trace.present, trace.coverage, ?_⟩
+/-- Every declaration in a successful insertion sequence was absent from its initial environment. -/
+theorem Insertions.fresh {before after ds} (trace : Insertions before after ds) :
+    ∀ d ∈ ds, lookupDecl before d.name = ok none := by
   induction trace with
   | nil => simp
   | @cons before middle after d ds call tail ih =>
@@ -29,11 +20,42 @@ theorem Insertions.effect {before after ds} (trace : Insertions before after ds)
       · simp at missing
       · exact missing
 
+/-- Successful insertions give every declaration a distinct name, including repeated records with otherwise identical fields. -/
+theorem Insertions.names_nodup {before after ds} (trace : Insertions before after ds) :
+    (ds.map env.Decl.name).Nodup := by
+  induction trace with
+  | nil => simp
+  | @cons before middle after d ds call tail ih =>
+    rw [List.map_cons, List.nodup_cons]
+    refine ⟨?_, ih⟩
+    intro member
+    obtain ⟨other, member, nameEq⟩ := List.mem_map.mp member
+    have absent := tail.fresh other member
+    have present : lookupDecl middle d.name = ok (some d) := by
+      rw [(environment_insert_spec call).2.1]
+      simp
+    rw [nameEq, present] at absent
+    simp at absent
+
+/-- The exact declaration effect of fresh installation: old bindings survive, every supplied declaration is installed once at a distinct name, and there are no other new bindings. The relation depends only on declaration maps, so name allocation may occur between installation phases. -/
+structure DeclarationAdditions (before after : env.Environment) (declarations : List env.Decl) : Prop where
+  retains : ∀ n d, lookupDecl before n = ok (some d) → lookupDecl after n = ok (some d)
+  present : ∀ d ∈ declarations, lookupDecl after d.name = ok (some d)
+  coverage : ∀ n d, lookupDecl after n = ok (some d) →
+    lookupDecl before n = ok (some d) ∨ d ∈ declarations ∧ d.name = n
+  fresh : ∀ d ∈ declarations, lookupDecl before d.name = ok none
+  unique : (declarations.map env.Decl.name).Nodup
+
+/-- Every successful generated insertion sequence has its exact fresh declaration effect and a distinct declaration-name list. -/
+theorem Insertions.effect {before after ds} (trace : Insertions before after ds) :
+    DeclarationAdditions before after ds :=
+  ⟨trace.retains, trace.present, trace.coverage, trace.fresh, trace.names_nodup⟩
+
 /-- Consecutive declaration effects compose in the supplied declaration order. -/
 theorem DeclarationAdditions.append {before middle after ds es}
     (first : DeclarationAdditions before middle ds) (second : DeclarationAdditions middle after es) :
     DeclarationAdditions before after (ds ++ es) := by
-  refine ⟨fun n d h => second.retains n d (first.retains n d h), ?_, ?_, ?_⟩
+  refine ⟨fun n d h => second.retains n d (first.retains n d h), ?_, ?_, ?_, ?_⟩
   · intro d member
     rcases List.mem_append.mp member with member | member
     · exact second.retains d.name d (first.present d member)
@@ -56,6 +78,17 @@ theorem DeclarationAdditions.append {before middle after ds es}
         rw [lookupDecl_eq] at retained
         rw [retained] at absent
         simp at absent
+  · rw [List.map_append, List.nodup_append]
+    refine ⟨first.unique, second.unique, ?_⟩
+    intro n inFirst m inSecond equal
+    subst m
+    obtain ⟨old, oldMember, oldName⟩ := List.mem_map.mp inFirst
+    obtain ⟨fresh, freshMember, freshName⟩ := List.mem_map.mp inSecond
+    have present := first.present old oldMember
+    have absent := second.fresh fresh freshMember
+    rw [oldName] at present
+    rw [freshName, present] at absent
+    simp at absent
 
 /-- Changing name arenas or other environment fields while retaining both declaration maps preserves the exact installation effect. -/
 theorem DeclarationAdditions.maps {before after before' after' ds}
@@ -67,7 +100,7 @@ theorem DeclarationAdditions.maps {before after before' after' ds}
     intro n; rw [lookupDecl_eq, lookupDecl_eq, source]
   have targetLookup : ∀ n, lookupDecl after' n = lookupDecl after n := by
     intro n; rw [lookupDecl_eq, lookupDecl_eq, target]
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, effect.unique⟩
   · simpa only [sourceLookup, targetLookup] using effect.retains
   · simpa only [targetLookup] using effect.present
   · simpa only [sourceLookup, targetLookup] using effect.coverage
