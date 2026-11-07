@@ -383,4 +383,24 @@ def ConvNamedBT (W : World) (names : verified_arena.Arena env.NameKey)
     EnginePost W names G Δ self out (fun Δ' G' _ answer => answer = true →
       AtOrigin G' (G.pairOrigin a b) Δ' fun Δ'' => ∀ T, W.Named n [] T → ConvD W Δ'' A T)
 
+/-- Head interning returns the represented neutral head and preserves its
+containing value's usable origin. -/
+def HeadValueBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self h t en G Δ v ch, nbe.Engine.head_value self h = ok (t, en) →
+    Inv W G Δ names self → Reads (Rd.ofEngine names self) .head h ch →
+    HeadOrigins G.handles (Rd.ofEngine names self) v h →
+    (CVal.neutral ch []).Below Δ.depth → G.UsableVal Δ v →
+    EnginePost W names G Δ self (.Ok t, en) (fun Δ' G' =>
+      ValOut (CVal.neutral ch []).Below (G.handles.val v) (fun _ C => C = .neutral ch []) Δ' G')
+
+/-- Flattening the eliminations of a readable neutral preserves their order,
+readings and inherited handle origins. -/
+def NeutralElimsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self view v h sp es elims G Δ, nbe.Engine.view self = ok view →
+    nbe.View.elims view sp = ok elims → Inv W G Δ names self →
+    (Rd.ofEngine names self).slotVal v = some (.Neutral h sp) →
+    Reads (Rd.ofEngine names self) .spine sp es →
+    List.Forall₂ (fun x ce => Reads (Rd.ofEngine names self) .elim x ce ∧ ElimUseBT G (G.handles.val v) x)
+      elims.data.val es
+
 end Kernel.Proof.Nbe

@@ -7,6 +7,7 @@ namespace Kernel.Proof.Nbe
 
 set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
+set_option synthInstance.maxSize 1048576
 
 /-! ## The evaluator's invariant -/
 
@@ -370,6 +371,82 @@ def TyPiTermContractBT (W : World) (names : verified_arena.Arena env.NameKey)
       PiOutBT W σ.Below (G.termOrigin W Δ env e)
         (fun Δ'' P => ∃ A, EvalD W Δ'' σ e A ∧ WhnfD W Δ'' A P) Δ' G')
 
+/-- A materialized type or the captured term whose evaluation materializes it. -/
+inductive TyCodeBT where
+  | value (A : CVal)
+  | term (σ : CEnv) (e : Std.U32)
+
+/-- Materialization reads a value directly or evaluates a suspended term. -/
+def MaterializesBT (W : World) (Δ : Ctx) : TyCodeBT → CVal → Prop
+  | .value A, B => B = A
+  | .term σ e, B => EvalD W Δ σ e B
+
+/-- A runtime type retains its code, scoping and captured-term origin. -/
+inductive TyRepBT (W : World) (G : Ghost) (Δ : Ctx) (R : Rd)
+    (key : Nat → Prop) (o : LocalOrigin) : nbe.Ty → TyCodeBT → Prop
+  | value {v A} : ReadsVal R v A → ScopedBy key A → (G.handles.val v).Refines o →
+      TyRepBT W G Δ R key o (.Value v) (.value A)
+  | term {env e σ} : EnvRep R env σ → (∀ k, key k → σ.Below k) →
+      (G.termOrigin W Δ env e).Refines o → TyRepBT W G Δ R key o (.Term env e) (.term σ e)
+
+/-- Instantiation either returns a value or suspends an ordinary Π body. -/
+inductive InstResultBT (W : World) (Δ : Ctx) : CVal → CVal → TyCodeBT → Prop
+  | value {P a T} : InstD W Δ P a T → InstResultBT W Δ P a (.value T)
+  | term {dom σ body a} : InstResultBT W Δ (.pi dom σ body) a (.term (σ.push a) body)
+
+/-- The checked arguments of one spine application. -/
+def SpineArgBT (W : World) (Δ : Ctx) (g : Grade) (P a : CVal) : Prop :=
+  g = .full → ∃ D ta, Derives W Δ (.dom P D) ∧ VTypeD W Δ .full a ta ∧ ConvD W Δ D ta
+
+/-- A typed neutral prefix retains all checks performed before its suspended
+or materialized final type. -/
+inductive SpineTrailBT (W : World) (Δ : Ctx) (g : Grade) (h : CHead) :
+    List CElim → TyCodeBT → Prop
+  | start {T} : Derives W Δ (.headTy g h T) → SpineTrailBT W Δ g h [] (.value T)
+  | app {done tc T P a result} : SpineTrailBT W Δ g h done tc →
+      MaterializesBT W Δ tc T → WhnfD W Δ T P → IsPi P → SpineArgBT W Δ g P a →
+      InstResultBT W Δ P a result → SpineTrailBT W Δ g h (done ++ [.app a]) result
+  | proj {done tc T n i T'} : SpineTrailBT W Δ g h done tc → MaterializesBT W Δ tc T →
+      ProjTypeD W Δ g (.neutral h done) T n i T' →
+      SpineTrailBT W Δ g h (done ++ [.proj n i]) (.value T')
+
+/-- Elimination handles are usable wherever the enclosing neutral is usable. -/
+def ElimUseBT (G : Ghost) (o : LocalOrigin) : nbe.Elim → Prop
+  | .App a => (G.handles.val a).Refines o
+  | .Proj .. => True
+
+/-- The optional prefix value represents the eliminations already traversed. -/
+def CurRepBT (R : Rd) (G : Ghost) (o : LocalOrigin) (h : CHead) (done : List CElim) :
+    Option nbe.V → Prop
+  | none => True
+  | some c => ReadsVal R c (.neutral h done) ∧ (G.handles.val c).Refines o
+
+/-- Both generated loop exits return the same evaluator result. -/
+def loopResultBT {α : Type} : Sum α α → α
+  | .inl a | .inr a => a
+
+/-- The spine loop consumes its remaining eliminations, retaining the checked
+prefix and the exact materialization of a suspended type. -/
+def SpineLoopContractBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim → nbe.Engine → nbe.Head → Std.U32 →
+      Bool → nbe.V → Option nbe.V → nbe.Ty → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → env.Environment → Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
+      Result (Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
+        (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+  ∀ iter self h sp check t cur ty s s1 e e1 s2 s3 e2 out,
+    f iter self h sp check t cur ty s s1 e e1 s2 s3 e2 = ok out →
+    ∀ G Δ v ch es done rest tc, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) v (.neutral ch es) →
+      (CVal.neutral ch es).Below Δ.depth → G.UsableVal Δ v → es = done ++ rest →
+      List.Forall₂ (fun x ce => Reads (Rd.ofEngine names self) .elim x ce ∧ ElimUseBT G (G.handles.val v) x)
+        iter.remaining rest →
+      TyRepBT W G Δ (Rd.ofEngine names self) (CVal.neutral ch es).Below (G.handles.val v) ty tc →
+      CurRepBT (Rd.ofEngine names self) G (G.handles.val v) ch done cur →
+      AtOrigin G (G.handles.val v) Δ (fun Δ'' => SpineTrailBT W Δ'' (if check then .full else .io) ch done tc) →
+      EnginePost W names G Δ self (loopResultBT out) (fun Δ' G' =>
+        ValOut (CVal.neutral ch es).Below (G.handles.val v)
+          (fun Δ'' T => VTypeD W Δ'' (if check then .full else .io) (.neutral ch es) T) Δ' G')
+
 /-! ## The contracts of the shared fixed point
 
 Each function of the 116-function block has its own contract, `True` where it
@@ -536,8 +613,9 @@ def value_type_closure_call_once (W : World)
 def spine_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ check, SpineTypeContractBT W names check (fun self h sp => Proof.Core.spine_type fs self h sp check)
-def spine_type_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def spine_type_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop := SpineLoopContractBT W names (Proof.Core.spine_type_loop fs)
+
 def pi_domain (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   (∀ b, EvalContract W names (fun self env d => Proof.Core.pi_domain fs self (.Term env d b))) ∧
@@ -967,7 +1045,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (fun f => ∀ check, SpineTypeContractBT W names check (fun self h sp => f self h sp check))
       (by unfold SpineTypeContractBT; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.spine_type_loop.admissible (SpineLoopContractBT W names)
+      (by unfold SpineLoopContractBT; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.pi_domain.admissible
       (fun f => (∀ b, EvalContract W names (fun self env d => f self (.Term env d b))) ∧
