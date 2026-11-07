@@ -75,6 +75,16 @@ impl Meta {
         self.xcache.inst_prefixes = set;
         self.xcache.scoped = self.info.instances.iter().filter_map(|i| i.scope).collect();
         self.prepare_instance_lparams();
+        self.prepare_local_instances();
+    }
+
+    /// Count `n` and its prefixes among the instances' names, for a local instance.
+    pub(super) fn note_instance_name(&mut self, n: Name) {
+        let mut n = n;
+        while n != Name::ANON && self.xcache.inst_prefixes.insert(n) {
+            n = self.st.names.prefix(n);
+        }
+        self.xcache.hidden_inst = None;
     }
 
     /// Starts a computation whose result may be shared with later declarations (see `shared_end`).
@@ -147,10 +157,12 @@ impl Meta {
         active.sort();
         toks.push(active.len() as u32);
         toks.extend(active);
-        for ns in [&self.local_insts, &self.erased_insts] {
-            toks.push(ns.len() as u32);
-            toks.extend(ns.iter().map(|n| n.0));
+        toks.push(self.local_insts.len() as u32);
+        for &(n, prio) in &self.local_insts {
+            toks.extend([n.0, prio]);
         }
+        toks.push(self.erased_insts.len() as u32);
+        toks.extend(self.erased_insts.iter().map(|n| n.0));
         Some(XKey { toks, vars, lvars })
     }
 

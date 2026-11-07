@@ -673,19 +673,6 @@ impl Meta {
                 self.hidden_candidate();
             }
             let mut out = cands.0.clone();
-            for n in self.local_insts.clone() {
-                if self.is_hidden(n) {
-                    self.hidden_candidate();
-                    continue;
-                }
-                let Some(c) = self.find(n) else { continue };
-                let (ty, nl) = (c.ty, c.lparams.len());
-                if self.is_class(ty) != Some(class) {
-                    continue;
-                }
-                let order = self.inst_binder_positions(ty);
-                out.push(Cand { val: CandVal::Const(n, nl), synth_order: Rc::new(order) });
-            }
             let mut locals = self.ctx_insts(lctx);
             locals.reverse();
             for x in locals {

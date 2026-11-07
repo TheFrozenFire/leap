@@ -47,7 +47,7 @@ pub trait Core {
     // The declaration being elaborated.
     fn reset(&mut self);
     fn set_hidden(&mut self, n: Option<Name>);
-    fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]);
+    fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
     fn cfg_mut(&mut self) -> &mut Cfg;
@@ -199,7 +199,7 @@ impl Core for Meta {
     fn set_hidden(&mut self, n: Option<Name>) {
         self.hidden = n;
     }
-    fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]) {
+    fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
     }
     fn opts(&self) -> &Opts {

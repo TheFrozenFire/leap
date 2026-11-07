@@ -173,7 +173,7 @@ impl<C: Core> Elab<C> {
                         for &t in &targets {
                             let rs = self.resolve_global(t);
                             for (n, _) in rs {
-                                self.scope.local_instances.push(n);
+                                self.scope.local_instances.push((n, 1000));
                             }
                         }
                     }

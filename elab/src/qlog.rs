@@ -141,7 +141,7 @@ pub struct QLog {
     n_mvars: usize,
     n_lmvars: usize,
     postponed: Vec<(u32, u32)>,
-    scope: Option<(Vec<Name>, Vec<Name>, Vec<Name>)>,
+    scope: Option<(Vec<Name>, Vec<(Name, u32)>, Vec<Name>)>,
     /// The number of names right after the environment and elaboration data are loaded.
     name_base: u32,
     pub queries: u64,
@@ -511,18 +511,28 @@ impl QLog {
         }
         let scope = (m.active_ns.clone(), m.local_insts.clone(), m.erased_insts.clone());
         if self.scope.as_ref() != Some(&scope) {
-            for ns in [&scope.0, &scope.1, &scope.2] {
+            for ns in [&scope.0, &scope.2] {
                 for &n in ns {
                     self.name(m, n);
                 }
             }
+            for &(n, _) in &scope.1 {
+                self.name(m, n);
+            }
             let o = &mut self.out;
             o.b(T_SCOPE);
-            for ns in [&scope.0, &scope.1, &scope.2] {
-                o.u(ns.len() as u64);
-                for &n in ns {
-                    o.u(n.0 as u64);
-                }
+            o.u(scope.0.len() as u64);
+            for &n in &scope.0 {
+                o.u(n.0 as u64);
+            }
+            o.u(scope.1.len() as u64);
+            for &(n, prio) in &scope.1 {
+                o.u(n.0 as u64);
+                o.u(prio as u64);
+            }
+            o.u(scope.2.len() as u64);
+            for &n in &scope.2 {
+                o.u(n.0 as u64);
             }
             self.scope = Some(scope);
         }
@@ -785,7 +795,7 @@ enum Change {
     Delayed(u32, Option<Delayed>),
     Kind(u32, MKind),
     Postponed(Vec<Postponed>),
-    Scope(Vec<Name>, Vec<Name>, Vec<Name>),
+    Scope(Vec<Name>, Vec<(Name, u32)>, Vec<Name>),
 }
 
 struct Query {
@@ -1259,7 +1269,8 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
                 (0..n).map(|_| ids.name(d.u32())).collect()
             };
             let a = rd(d);
-            let l = rd(d);
+            let n = d.u() as usize;
+            let l = (0..n).map(|_| (ids.name(d.u32()), d.u32())).collect();
             let e = rd(d);
             Some(Change::Scope(a, l, e))
         }

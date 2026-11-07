@@ -16,6 +16,7 @@
 use super::discr::Trie;
 use super::{MKind, Meta, R};
 use crate::expr::Expr;
+use crate::name::Name;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -59,6 +60,14 @@ impl Meta {
         self.xcands.lparams = self.info.instances.iter().map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)).collect();
     }
 
+    pub(super) fn push_instance_lparams(&mut self, n: Name) {
+        let k = self.env.get(n).map_or(u32::MAX, |c| c.lparams.len() as u32);
+        self.xcands.lparams.push(k);
+    }
+    pub(super) fn pop_instance_lparams(&mut self) {
+        self.xcands.lparams.pop();
+    }
+
     /// The number of universe parameters of instance `i`, `None` when it is not in the environment.
     pub(crate) fn instance_lparams(&self, i: u32) -> Option<usize> {
         let n = self.xcands.lparams[i as usize];
@@ -74,6 +83,11 @@ impl Meta {
     fn xcands_key(&mut self, body: Expr) -> Option<Vec<u32>> {
         let (mut toks, mut vars, mut lvars) = (Vec::with_capacity(32), Vec::new(), Vec::new());
         toks.push(self.cfg.bits());
+        // The local instances are entries of the index.
+        toks.push(self.local_insts.len() as u32);
+        for &(n, prio) in &self.local_insts {
+            toks.extend([n.0, prio]);
+        }
         self.ser(body, &mut toks, &mut vars, &mut lvars)?;
         toks.push(u32::MAX);
         for (fv, i) in vars {
