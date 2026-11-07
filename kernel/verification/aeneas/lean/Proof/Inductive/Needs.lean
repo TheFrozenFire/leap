@@ -1,6 +1,8 @@
 import Proof.Nbe.Contracts
 import Proof.Nbe.Phases
 import Proof.Inductive.Syntax
+import Proof.Inductive.CodeReadback
+import Proof.Terms.StoreInvariant
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
@@ -12,6 +14,51 @@ open Nbe
 def EvaluatorCore (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   Nbe.CoreSpec W names Proof.Core.functions
 
+/-- A checker input already belongs to its world and mentions only the frame's term-level locals. Presence prevents later allocation from changing a vacuous scope certificate for an absent handle. -/
+structure TermScoping (W : World) (Δ : Ctx) (e : U32) : Prop where
+  present : (W.node e).isSome
+  bound : TermScoped W Δ.termLocals.length e
+
+/-- Actual evaluator entry-point calls made by the term-level checker. The term-store supplement applies to executions of these generated methods. -/
+inductive EvaluatorCall : {α : Type} → nbe.Engine → (core.result.Result α error_ast.Error × nbe.Engine) → Prop
+  | eval {before env term out} : nbe.Engine.eval before env term = ok out → EvaluatorCall before out
+  | infer {before check env term out} : nbe.Engine.infer before check env term = ok out → EvaluatorCall before out
+  | whnf {before value out} : nbe.Engine.whnf before value = ok out → EvaluatorCall before out
+  | convTypes {before left right out} : nbe.Engine.conv_types before left right = ok out → EvaluatorCall before out
+  | sortLevel {before value out} : nbe.Engine.sort_level before value = ok out → EvaluatorCall before out
+  | isPropType {before value out} : nbe.Engine.is_prop_type before value = ok out → EvaluatorCall before out
+  | quote {before value out} : nbe.Engine.quote before value = ok out → EvaluatorCall before out
+  | exportLevel {before level result after} : nbe.Engine.export_level before level = ok (result, after) →
+      EvaluatorCall before (.Ok result, after)
+  | isSortZero {before value out} : nbe.Engine.is_sort_zero before value = ok out → EvaluatorCall before out
+
+/-- An evaluator call may append term nodes and term-universe levels while leaving its declaration environment fixed. Its term-level locals are unchanged, its final world extends only those term arenas, and its term-store and evaluator invariants hold in that world. The evaluator postcondition retains its code-level evidence. -/
+def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.NameKey)
+    (G : Ghost) (Δ : Ctx) (before : nbe.Engine)
+    (out : core.result.Result α error_ast.Error × nbe.Engine)
+    (locals : U32 → Option ConLeche.Expr)
+    (Q : Ctx → Ghost → Rd → α → Prop) : Prop :=
+  ∃ W', TermsWorldExtends W W' before.t out.2.t before.env ∧
+    out.2.env = before.env ∧
+    out.2.locals = before.locals ∧
+    arenaData before.t.scope.nodes <+: arenaData out.2.t.scope.nodes ∧
+    arenaData before.t.u.levels <+: arenaData out.2.t.u.levels ∧
+    Terms.TermsWF out.2.t out.2.env locals ∧
+    EnginePost W' names G Δ before out Q
+
+/-- The term-store extension supplement for every evaluator entry-point call used by checker clients, on both Rust success and error. It preserves the full evaluator postcondition, including `StoreInv`, in a terms-only extended world, appends the engine's term arenas, preserves its term-level locals exactly, and preserves the full `Terms.StoreInvariant`, including scope caches, instance caches and canonical free names. -/
+structure EnginePostTermsExtend (names : verified_arena.Arena env.NameKey) : Prop where
+  frame : ∀ {α : Type} W G Δ before (out : core.result.Result α error_ast.Error × nbe.Engine) locals,
+    Inv W G Δ names before → Terms.TermsWF before.t before.env locals →
+    EvaluatorCall before out → TermsEnginePost W names G Δ before out locals (fun _ _ _ _ => True)
+  strengthen : ∀ {α : Type} W G Δ before (out : core.result.Result α error_ast.Error × nbe.Engine) locals Q,
+    Inv W G Δ names before → Terms.TermsWF before.t before.env locals →
+    EvaluatorCall before out → EnginePost W names G Δ before out Q →
+    TermsEnginePost W names G Δ before out locals Q
+  storeInvariant : ∀ {α : Type} W G Δ before (out : core.result.Result α error_ast.Error × nbe.Engine) locals,
+    Inv W G Δ names before → Terms.StoreInvariant before.t before.env locals →
+    EvaluatorCall before out → Terms.StoreInvariant out.2.t out.2.env locals
+
 /-- The evaluator's inference contract applies to the generated method called by `Checker.infer` and `Checker.infer_sort`. -/
 theorem infer {W names} (h : EvaluatorCore W names) :
     InferContract W names nbe.Engine.infer := by
@@ -20,7 +67,7 @@ theorem infer {W names} (h : EvaluatorCore W names) :
 /-- The evaluator's evaluation contract applies to the generated method called by `Checker.whnf`, `Checker.sort` and `Checker.defeq`. -/
 theorem eval {W names} (h : EvaluatorCore W names) :
     EvalContract W names nbe.Engine.eval := by
-  simpa only [Nbe.Contract.eval, Proof.Core.eval.eq_functions] using Nbe.CoreSpec.eval h
+  simpa only [Nbe.Contract.eval, Proof.Core.eval.eq_functions] using Nbe.CoreSpec.eval_contract h
 
 /-- Weak-head normalization has the evaluator's code-level derivation contract. -/
 theorem whnf {W names} (h : EvaluatorCore W names) :
@@ -42,14 +89,21 @@ theorem is_prop_type {W names} (h : EvaluatorCore W names) :
     PropContract W names nbe.Engine.is_prop_type := by
   simpa only [Nbe.Contract.is_prop_type, Proof.Core.is_prop_type.eq_functions] using Nbe.CoreSpec.is_prop_type h
 
-/-- Read-back must give an expression reading related to the input code, preserve existing syntax, and maintain the caller's invariant. `Represents` fixes the mathematical code-to-expression relation; `State` fixes the phase invariant, including its explicit local assignment. This is an explicit obligation beyond `CoreSpec`, whose `quote` component promises `True`. -/
-def Readback (State : nbe.Engine → Prop) (locals : U32 → Option ConLeche.Expr)
-    (Represents : Nbe.CVal → ConLeche.Expr → Prop) (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ before handle result after code,
-    State before → Nbe.ReadsVal (Nbe.Rd.ofEngine names before) handle code →
-    nbe.Engine.quote before handle = ok (.Ok result, after) →
-    State after ∧ ReadingExtends before.t after.t before.env after.env ∧
-      ∃ expr, ExprReads after.t after.env locals result expr ∧ Represents code expr
+/-- The exact read-back obligation for installer clients. On either Rust verdict the world gains only appended terms, the environment is unchanged, and the evaluator invariant and store extension are retained. On success the returned term reads as the constructor-directed read-back of the input code in that extended world. -/
+def Readback (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ W G Δ before handle code out context,
+    Inv W G Δ names before → ReadsVal (Rd.ofEngine names before) handle code →
+    code.Below Δ.depth → G.UsableVal Δ handle →
+    LocalContextReads before.t before.env before.locals.val context →
+    Terms.TermsWF before.t before.env (localTypes context) →
+    nbe.Engine.quote before handle = ok out →
+    ∃ W' G' Δ', TermsWorldExtends W W' before.t out.2.t before.env ∧ ReadbackStorage before out.2 ∧
+      GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
+      Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
+      Terms.TermsWF out.2.t out.2.env (localTypes context) ∧
+      ∀ result, out.1 = .Ok result → ∃ expr,
+        ExprReads out.2.t out.2.env (localTypes context) result expr ∧
+        CodeReadback W' out.2.t out.2.env (localTypes context) Δ' code expr
 
 /-- Exporting a store level preserves its natural valuation in the term universe arena and existing readings. This is the level-copy obligation of `Checker.infer_sort` and `Checker.sort`. -/
 def ExportLevel (Ready : nbe.Engine → Prop) : Prop :=

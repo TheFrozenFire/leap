@@ -8,6 +8,6 @@ package «kernel» {}
 
 @[default_target] lean_lib Kernel
 
-/-- The correctness proof of the translated kernel: every module under `Proof/`. -/
+/-- The correctness proof and its axiom audit: every module under `Proof/`. -/
 @[default_target] lean_lib Proof where
   globs := #[.andSubmodules `Proof]

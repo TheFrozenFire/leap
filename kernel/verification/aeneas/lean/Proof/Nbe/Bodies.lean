@@ -1,4 +1,5 @@
 import Proof.Nbe.Contracts
+import Proof.Nbe.Scope
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -8,25 +9,6 @@ set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
 
 /-! ## Scoping of captured cells -/
-
-theorem CEnv.BelowCells.get {k : Nat} : ∀ {cs : List (Option CVal)} {i : Nat} {a : CVal},
-    CEnv.BelowCells k cs → cs[i]? = some (some a) → a.Below k
-  | [], _, _, _, h => by simp at h
-  | none :: _, 0, _, _, h => by simp at h
-  | none :: cs, i + 1, _, h, h' => CEnv.BelowCells.get (cs := cs) h (by simpa using h')
-  | some _ :: _, 0, _, ⟨hb, _⟩, h => by simp at h; subst h; exact hb
-  | some _ :: cs, i + 1, _, ⟨_, hs⟩, h' => CEnv.BelowCells.get (cs := cs) hs (by simpa using h')
-
-/-- A captured cell is scoped like its environment. -/
-theorem CEnv.Below.cell {k : Nat} {σ : CEnv} {i : Nat} {a : CVal} (h : σ.Below k)
-    (hc : σ.cell i = some a) : a.Below k := by
-  obtain ⟨s, cs⟩ := σ
-  exact CEnv.BelowCells.get h (Option.join_eq_some_iff.mp hc)
-
-theorem CEnv.Below.push {k : Nat} {σ : CEnv} {a : CVal} (h : σ.Below k) (ha : a.Below k) :
-    (σ.push a).Below k := by
-  obtain ⟨s, cs⟩ := σ
-  exact ⟨ha, h⟩
 
 /-! ## The invariant across environment growth and memo writes -/
 
@@ -459,11 +441,11 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     have hl := hlenR env henv
     simp only [Rd.envAt, Rd.ofEngine, nbe.ROOT]
     rw [List.getElem?_eq_getElem (by simp; omega)]; rfl
-  refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.spines⟩, ?_, ?_⟩,
+  refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings⟩, ?_, ?_, ?_, h.prefixes.transfer hx rfl rfl, h.termStore⟩,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
     rfl, rfl, rfl, hret' Δ hJ, hret'⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
@@ -471,7 +453,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -501,6 +483,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     refine ⟨hf, hl, by rw [hp]; exact hx.isSome_env henv, by rw [hva]; exact hx.isSome_val ha, ?_, ?_⟩
     · rw [hp, hnewo hlen, hGenv]; exact LocalOrigin.Refines.join_left _ _
     · rw [hva, hnewo hlen]; exact LocalOrigin.Refines.join_right huse husa
+  · exact ⟨h.termScopes.declarations, fun v val hv hu => h.termScopes.closures v val hv hu⟩
 
 theorem slotVal_setDom (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
     (hs : R.s.vals.val[i.val]? = some slot) (dom : Std.U32) (w : nbe.V) :
@@ -610,7 +593,7 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     Inv W G Δ names { en with s := { en.s with vals := en.s.vals.set i { slot with dom := dom } } } where
   frame := by
     have hx := StoreExtends.memo (Rd.ofEngine names en) i slot hs dom
-    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_⟩
+    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro j l hl
       obtain ⟨info, term, ht, hj, hidx, hv, hr, he⟩ := h.frame.locals j l hl
       exact ⟨info, term, ht, hj, hidx, hv, hr.mono hx, he⟩
@@ -621,16 +604,26 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   scope := h.scope
   world := by
     refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   store := by
-    refine ⟨h.store.extended, (fun w n l c sp hw => h.store.classes w n l c sp ?_), h.store.spines⟩
-    rw [← slotVal_setDom (Rd.ofEngine names en) i slot hs dom w]
-    exact hw
+    refine ⟨h.store.extended, fun w n l c sp hw => h.store.classes w n l c sp ?_, h.store.emptySpine,
+      h.store.rootEnv.mono (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom), h.store.spines, h.store.universes, ?_⟩
+    · rw [← slotVal_setDom (Rd.ofEngine names en) i slot hs dom w]
+      exact hw
+    · intro w e hw
+      apply h.store.strings w e
+      rw [← slotVal_setDom (Rd.ofEngine names en) i slot hs dom w]
+      exact hw
   cache := h.cache.setDom hi hs ha hd hsc hu hev
   handles := h.handles.setDom hs
+  termScopes := ⟨h.termScopes.declarations, fun w val hw huw => by
+    rw [slotVal_setDom (Rd.ofEngine names en) i slot hs dom] at hw
+    exact h.termScopes.closures w val hw huw⟩
+  prefixes := h.prefixes.transfer (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom) rfl rfl
+  termStore := h.termStore
 
 /-- The parts of a usable closure are usable: its environment, and the frame's
 local context for a term with a local. -/
@@ -645,9 +638,9 @@ theorem SlotOrigins.closure_origin {W : World} {H : Handles} {v : nbe.V} {d env 
 /-- The generated `eval` meets its contract, given the contracts of the entry
 points it dispatches compound and leaf terms to. A bound variable evaluates to
 its captured cell, usable wherever the environment is. -/
-theorem eval_body (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
-    (ih : CoreSpec W names fs) : Contract.eval W names (Proof.Core.body fs) := by
-  intro self env e out h G Δ σ hinv henv hb hu
+theorem eval_semantics (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
+    (ih : CoreSpec W names fs) : EvalSemantics W names (Proof.Core.eval (Proof.Core.body fs)) := by
+  intro self env e out h G Δ σ hinv henv hb hu hterms
   dsimp only [Proof.Core.eval, Proof.Core.body] at h
   obtain ⟨view, hview, h⟩ := bind_eq_ok h
   obtain ⟨n, hn, h⟩ := bind_eq_ok h
@@ -664,8 +657,8 @@ theorem eval_body (W : World) (names : verified_arena.Arena env.NameKey) (fs : P
     exact ⟨a, ha, fun k hk => hk.cell hc, ho.trans (LocalOrigin.Refines.join_left _ _),
       fun _ _ _ _ _ => .bound hW hc⟩
   all_goals first
-    | exact ih.eval_memo self env e out h G Δ σ hinv henv hb hu
-    | exact ih.eval_leaf self env e out h G Δ σ hinv henv hb hu
+    | exact ih.eval_memo self env e out h G Δ σ hinv henv hb hu hterms
+    | exact ih.eval_leaf self env e out h G Δ σ hinv henv hb hu hterms
 
 /-! ## Binder domains -/
 
@@ -706,6 +699,7 @@ theorem lam_domain_correct (W : World) (names : verified_arena.Arena env.NameKey
       have hco := hso.2
       have hue : G.UsableEnv Δ _ := hco.1 Δ hu
       obtain ⟨G1, Δ1, hg, hfg, hinv1, hs1, hq⟩ := ih.eval self _ _ _ he G Δ _ hinv henv hb hue
+          ((hinv.termScopes.closures v _ hv hu).1)
       cases r with
       | Err err =>
         cases Result.ok_injective h
@@ -739,6 +733,7 @@ theorem lam_domain_correct (W : World) (names : verified_arena.Arena env.NameKey
       have hco := hso.2
       have hue : G.UsableEnv Δ _ := hco.1 Δ hu
       obtain ⟨G1, Δ1, hg, hfg, hinv1, hs1, hq⟩ := ih.eval self _ _ _ he G Δ _ hinv henv hb hue
+          ((hinv.termScopes.closures v _ hv hu).1)
       cases r with
       | Err err =>
         cases Result.ok_injective h
@@ -812,7 +807,7 @@ theorem instantiate_lamType_exact {W names} {fs : Proof.Core.Functions} (ih : Co
     obtain ⟨G1, hinv1, hg1, -, -, hval1, huse1, href1⟩ :=
       hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) (hco Δ hup) hua
     obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
-      ih.infer _ false env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hσ.push hca) huse1
+      ih.infer _ false env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hσ.push hca) huse1 (hinv.termScopes.closures p _ hv hup)
     refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩
     obtain ⟨τ, hτ, hsc, hu, hat⟩ := hq t ht
     have hpair : ((G.handles.env envId).join (G.handles.val a)).Refines (G.pairOrigin p a) :=

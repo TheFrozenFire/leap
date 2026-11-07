@@ -15,6 +15,49 @@ noncomputable section
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 20000
 
+private def ByteHeaderFacts (a : UInt8) : Prop :=
+  (a < 0x80 → a &&& 0x80 = 0) ∧
+  ((0xc2 ≤ a ∧ a ≤ 0xdf) → a &&& 0x80 ≠ 0 ∧ a &&& 0xe0 = 0xc0) ∧
+  ((0xe0 ≤ a ∧ a ≤ 0xef) → a &&& 0x80 ≠ 0 ∧ a &&& 0xe0 ≠ 0xc0 ∧ a &&& 0xf0 = 0xe0) ∧
+  ((0xf0 ≤ a ∧ a ≤ 0xf4) → a &&& 0x80 ≠ 0 ∧ a &&& 0xe0 ≠ 0xc0 ∧
+    a &&& 0xf0 ≠ 0xe0 ∧ a &&& 0xf8 = 0xf0) ∧
+  ((0x80 ≤ a ∧ a ≤ 0xbf) → ByteArray.utf8DecodeChar?.isInvalidContinuationByte a = false)
+
+private theorem byte_header_facts (a : UInt8) : ByteHeaderFacts a := by
+  have h : ∀ n : Fin 256, ByteHeaderFacts (UInt8.ofNat n.val) := by
+    unfold ByteHeaderFacts
+    decide
+  simpa using h a.toFin
+
+private theorem append_nat (a : BitVec m) (b : BitVec n) :
+    (a ++ b).toNat = a.toNat * 2 ^ n + b.toNat := by
+  rw [BitVec.toNat_append, ← Nat.shiftLeft_add_eq_or_of_lt b.isLt, Nat.shiftLeft_eq]
+
+private theorem assemble_two_nat (a b : UInt8) :
+    (ByteArray.utf8DecodeChar?.assemble₂Unchecked a b).toNat =
+      a.toNat % 32 * 64 + b.toNat % 64 := by
+  rw [← UInt32.toNat_toBitVec, ByteArray.utf8DecodeChar?.toBitVec_assemble₂Unchecked,
+    BitVec.toNat_setWidth_of_le (by decide), append_nat]
+  simp [BitVec.toNat_setWidth, UInt8.toNat_toBitVec]
+
+private theorem assemble_three_nat (a b c : UInt8) :
+    (ByteArray.utf8DecodeChar?.assemble₃Unchecked a b c).toNat =
+      a.toNat % 16 * 4096 + b.toNat % 64 * 64 + c.toNat % 64 := by
+  rw [← UInt32.toNat_toBitVec, ByteArray.utf8DecodeChar?.toBitVec_assemble₃Unchecked,
+    BitVec.toNat_setWidth_of_le (by decide), append_nat, append_nat]
+  simp only [BitVec.toNat_setWidth, UInt8.toNat_toBitVec]
+  norm_num
+  omega
+
+private theorem assemble_four_nat (a b c d : UInt8) :
+    (ByteArray.utf8DecodeChar?.assemble₄Unchecked a b c d).toNat =
+      a.toNat % 8 * 262144 + b.toNat % 64 * 4096 + c.toNat % 64 * 64 + d.toNat % 64 := by
+  rw [← UInt32.toNat_toBitVec, ByteArray.utf8DecodeChar?.toBitVec_assemble₄Unchecked,
+    BitVec.toNat_setWidth_of_le (by decide), append_nat, append_nat, append_nat]
+  simp only [BitVec.toNat_setWidth, UInt8.toNat_toBitVec]
+  norm_num
+  omega
+
 private theorem utf8_chunk_valid (bytes : ByteArray) (hpos : 0 < bytes.size)
     (hv : bytes.validateUTF8At 0 = true)
     (hs : ∀ h : bytes[0].IsUTF8FirstByte, bytes[0].utf8ByteSize h = bytes.size) :
@@ -31,7 +74,7 @@ private theorem utf8_chunk_valid (bytes : ByteArray) (hpos : 0 < bytes.size)
 
 private theorem utf8_one (a : UInt8) (ha : a < 0x80) :
     ([a].toByteArray).IsValidUTF8 := by
-  have hm : a &&& 0x80 = 0 := by bv_decide
+  have hm : a &&& 0x80 = 0 := (byte_header_facts a).1 ha
   apply utf8_chunk_valid _ (by simp)
   · unfold ByteArray.validateUTF8At
     split
@@ -43,13 +86,14 @@ private theorem utf8_one (a : UInt8) (ha : a < 0x80) :
 
 private theorem utf8_two (a b : UInt8) (ha : 0xc2 ≤ a ∧ a ≤ 0xdf)
     (hb : 0x80 ≤ b ∧ b ≤ 0xbf) : ([a, b].toByteArray).IsValidUTF8 := by
-  have hm0 : a &&& 0x80 ≠ 0 := by bv_decide
-  have hm1 : a &&& 0xe0 = 0xc0 := by bv_decide
+  have hm0 : a &&& 0x80 ≠ 0 := ((byte_header_facts a).2.1 ha).1
+  have hm1 : a &&& 0xe0 = 0xc0 := ((byte_header_facts a).2.1 ha).2
   have hv : ByteArray.utf8DecodeChar?.verify₂ a b = true := by
-    simp only [ByteArray.utf8DecodeChar?.verify₂,
-      ByteArray.utf8DecodeChar?.isInvalidContinuationByte,
-      ByteArray.utf8DecodeChar?.assemble₂Unchecked, bne]
-    bv_decide
+    have hb' := (byte_header_facts b).2.2.2.2 hb
+    simp only [ByteArray.utf8DecodeChar?.verify₂, hb', Bool.false_eq_true, ↓reduceIte,
+      decide_eq_true_eq, UInt32.le_iff_toNat_le, UInt32.reduceToNat, assemble_two_nat]
+    simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at ha hb
+    omega
   apply utf8_chunk_valid _ (by simp)
   · unfold ByteArray.validateUTF8At
     split
@@ -62,15 +106,21 @@ private theorem utf8_three (a b c : UInt8) (ha : 0xe0 ≤ a ∧ a ≤ 0xef)
     (hb : if a = 0xe0 then 0xa0 ≤ b ∧ b ≤ 0xbf else
       if a = 0xed then 0x80 ≤ b ∧ b ≤ 0x9f else 0x80 ≤ b ∧ b ≤ 0xbf)
     (hc : 0x80 ≤ c ∧ c ≤ 0xbf) : ([a, b, c].toByteArray).IsValidUTF8 := by
-  have hm0 : a &&& 0x80 ≠ 0 := by bv_decide
-  have hm1 : a &&& 0xe0 ≠ 0xc0 := by bv_decide
-  have hm2 : a &&& 0xf0 = 0xe0 := by bv_decide
+  have hm0 : a &&& 0x80 ≠ 0 := ((byte_header_facts a).2.2.1 ha).1
+  have hm1 : a &&& 0xe0 ≠ 0xc0 := ((byte_header_facts a).2.2.1 ha).2.1
+  have hm2 : a &&& 0xf0 = 0xe0 := ((byte_header_facts a).2.2.1 ha).2.2
   have hv : ByteArray.utf8DecodeChar?.verify₃ a b c = true := by
-    simp only [ByteArray.utf8DecodeChar?.verify₃,
-      ByteArray.utf8DecodeChar?.isInvalidContinuationByte,
-      ByteArray.utf8DecodeChar?.assemble₃Unchecked, bne]
-    try split_ifs at hb
-    all_goals bv_decide
+    have hb' : 0x80 ≤ b ∧ b ≤ 0xbf := by
+      split_ifs at hb <;> simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at hb ⊢ <;> omega
+    have hbc := (byte_header_facts b).2.2.2.2 hb'
+    have hcc := (byte_header_facts c).2.2.2.2 hc
+    simp only [ByteArray.utf8DecodeChar?.verify₃, hbc, hcc, Bool.false_or,
+      Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq, UInt32.le_iff_toNat_le,
+      UInt32.lt_iff_toNat_lt, UInt32.reduceToNat, assemble_three_nat]
+    split_ifs at hb
+    all_goals
+      simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat, ← UInt8.toNat_inj] at *
+      omega
   apply utf8_chunk_valid _ (by simp)
   · unfold ByteArray.validateUTF8At
     split
@@ -84,16 +134,23 @@ private theorem utf8_four (a b c d : UInt8) (ha : 0xf0 ≤ a ∧ a ≤ 0xf4)
       if a = 0xf4 then 0x80 ≤ b ∧ b ≤ 0x8f else 0x80 ≤ b ∧ b ≤ 0xbf)
     (hc : 0x80 ≤ c ∧ c ≤ 0xbf) (hd : 0x80 ≤ d ∧ d ≤ 0xbf) :
     ([a, b, c, d].toByteArray).IsValidUTF8 := by
-  have hm0 : a &&& 0x80 ≠ 0 := by bv_decide
-  have hm1 : a &&& 0xe0 ≠ 0xc0 := by bv_decide
-  have hm2 : a &&& 0xf0 ≠ 0xe0 := by bv_decide
-  have hm3 : a &&& 0xf8 = 0xf0 := by bv_decide
+  have hm0 : a &&& 0x80 ≠ 0 := ((byte_header_facts a).2.2.2.1 ha).1
+  have hm1 : a &&& 0xe0 ≠ 0xc0 := ((byte_header_facts a).2.2.2.1 ha).2.1
+  have hm2 : a &&& 0xf0 ≠ 0xe0 := ((byte_header_facts a).2.2.2.1 ha).2.2.1
+  have hm3 : a &&& 0xf8 = 0xf0 := ((byte_header_facts a).2.2.2.1 ha).2.2.2
   have hv : ByteArray.utf8DecodeChar?.verify₄ a b c d = true := by
-    simp only [ByteArray.utf8DecodeChar?.verify₄,
-      ByteArray.utf8DecodeChar?.isInvalidContinuationByte,
-      ByteArray.utf8DecodeChar?.assemble₄Unchecked, bne]
-    try split_ifs at hb
-    all_goals bv_decide
+    have hb' : 0x80 ≤ b ∧ b ≤ 0xbf := by
+      split_ifs at hb <;> simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat] at hb ⊢ <;> omega
+    have hbc := (byte_header_facts b).2.2.2.2 hb'
+    have hcc := (byte_header_facts c).2.2.2.2 hc
+    have hdc := (byte_header_facts d).2.2.2.2 hd
+    simp only [ByteArray.utf8DecodeChar?.verify₄, hbc, hcc, hdc, Bool.false_or,
+      Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq, UInt32.le_iff_toNat_le,
+      UInt32.reduceToNat, assemble_four_nat]
+    split_ifs at hb
+    all_goals
+      simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat, ← UInt8.toNat_inj] at *
+      omega
   apply utf8_chunk_valid _ (by simp)
   · unfold ByteArray.validateUTF8At
     split
