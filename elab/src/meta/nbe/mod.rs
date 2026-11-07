@@ -457,6 +457,17 @@ impl Nbe {
     /// The head of `v` and its number of arguments, as `view` gives them, without making the spine.
     pub(crate) fn hview(&mut self, v: V) -> H {
         if let Some(e) = v.term() {
+            // The store keeps the heads of the terms made after the environment; those of the
+            // environment's terms are memoized.
+            if !self.st.ex.is_base(e) {
+                return match self.hview_term(e) {
+                    Some(h) => h,
+                    None => {
+                        let w = self.view(v);
+                        Self::h_of(&w)
+                    }
+                };
+            }
             if let Some(h) = self.term_head_memo(e) {
                 return h;
             }
@@ -495,11 +506,7 @@ impl Nbe {
     }
     /// The head of a term, unless its head is a redex.
     fn hview_term(&self, e: Expr) -> Option<H> {
-        let (mut f, mut n) = (e, 0);
-        while let E::App(g, _) = self.st.get(f) {
-            f = g;
-            n += 1;
-        }
+        let (f, n) = self.st.app_head(e);
         Some(match self.st.get(f) {
             E::Const(c, us) => H::App(Head::Const(c, us), n),
             E::FVar(x) => H::App(Head::FVar(x), n),
