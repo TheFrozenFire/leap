@@ -246,8 +246,13 @@ impl Meta {
         let mut out: Vec<ParamInfo> = Vec::with_capacity(nargs);
         let mut fvars: Vec<u32> = Vec::new();
         let mut ho: Vec<u32> = Vec::new();
+        // The binders of `ft` refer to `hs[start..]`, substituted into each domain and, when reducing, the body.
+        let mut hs: Vec<Expr> = Vec::new();
+        let mut start = 0;
         while out.len() < nargs {
             if !matches!(self.st.get(ft), E::Pi(..)) {
+                ft = self.st.instantiate_rev(ft, &hs[start..]);
+                start = hs.len();
                 let t2 = self.whnf(ft);
                 if !matches!(self.st.get(t2), E::Pi(..)) {
                     break;
@@ -255,6 +260,7 @@ impl Meta {
                 ft = t2;
             }
             let E::Pi(x, bi, d, b) = self.st.get(ft) else { break };
+            let d = self.st.instantiate_rev(d, &hs[start..]);
             let dep_ho = !ho.is_empty() && ho.iter().any(|&h| self.mentions_fvar(d, h));
             let class = self.is_class(d);
             let is_inst = class.is_some() && !bi.is_explicit();
@@ -284,7 +290,8 @@ impl Meta {
                 }
             }
             fvars.push(hid);
-            ft = self.st.instantiate1(b, h);
+            hs.push(h);
+            ft = b;
         }
         self.transparency = old;
         self.lctx = saved;
