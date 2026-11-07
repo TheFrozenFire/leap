@@ -615,8 +615,14 @@ def const_type (W : World) (names : verified_arena.Arena env.NameKey)
    ConstTypeContract W names (Proof.Core.const_type fs)
 def checked_head_type (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def conv_structure_eta (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_structure_eta (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self x y out, Proof.Core.conv_structure_eta fs self x y = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
+      ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ x → G.UsableVal Δ y →
+      EnginePost W names G Δ self out (fun Δ' G' _ r =>
+        r = true → AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.etaConv a b))
 def conv_structure_eta_loop (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ iter self x y c sp induct params fields tx ty args e s s1 e1 s2 s3 e2 s4 s5 e3 out,
@@ -1089,7 +1095,15 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_structure_eta.admissible
+      (fun f =>
+  ∀ self x y out, f self x y = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
+      ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ x → G.UsableVal Δ y →
+      EnginePost W names G Δ self out (fun Δ' G' _ r =>
+        r = true → AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.etaConv a b)))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.conv_structure_eta_loop.admissible
       (fun f =>

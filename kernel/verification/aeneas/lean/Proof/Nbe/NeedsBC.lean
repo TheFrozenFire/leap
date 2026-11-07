@@ -140,4 +140,16 @@ def EtaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
             VTypeD W (Δ''.rescope ps sc) .full C TC ∧
             ConvD W Δ'' TL TC ∧ ConvD W Δ'' B C)
 
+/-- Reading a neutral spine's application arguments preserves their codes,
+ scope bounds and handle origins. -/
+def NeutralArgumentsSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self v rh sp ch es args,
+    Rd.slotVal (Rd.ofEngine names self) v = some (.Neutral rh sp) →
+    ReadsVal (Rd.ofEngine names self) v (.neutral ch es) →
+    nbe.View.args ⟨self.t, self.s, self.nodes, self.meta, self.env,
+      alloc.vec.Vec.deref self.locals, self.known⟩ sp = ok args →
+    ∀ G Δ key o, Inv W G Δ names self → ScopedBy key (.neutral ch es) →
+      UsableBy o (G.handles.val v) →
+      ∃ vs, appArgs es = some vs ∧ ArgsIn (Rd.ofEngine names self) G key o args.data.val vs
+
 end Kernel.Proof.Nbe.NeedsBC
