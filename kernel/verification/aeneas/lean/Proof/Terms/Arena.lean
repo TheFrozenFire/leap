@@ -102,4 +102,79 @@ theorem arena_truncate_preserves {α : Type} {a b : verified_arena.Arena α} {n 
   rw [arena_truncate h]
   cases answer <;> simp [hi]
 
+/-- Draining a suffix returns the retained prefix and, on success, the removed suffix. -/
+theorem arena_drain_from {α : Type} {a b : verified_arena.Arena α} {n removed}
+    (h : verified_arena.Arena.drain_from a n = ok (removed, b)) :
+    arenaData b = if removed.isSome then (arenaData a).take n.val else arenaData a := by
+  unfold verified_arena.Arena.drain_from at h
+  simp only [lift, bind_ok] at h
+  split at h
+  · obtain ⟨k, hk, h⟩ := bind_eq_ok h
+    obtain ⟨⟨suffix, tail⟩, ht, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have hs := UScalar.sub_equiv n (alloc.vec.Vec.len (alloc.sync.Arc.deref a.base))
+    rw [hk] at hs
+    simp only [Result.match.ok] at hs
+    unfold alloc.vec.Vec.split_off at ht
+    split at ht
+    · cases Result.ok_injective ht
+      simp only [Option.isSome_some, ↓reduceIte, arenaData, List.take_append]
+      have hle : (alloc.sync.Arc.deref a.base).val.length ≤ n.val := by scalar_tac
+      rw [List.take_of_length_le hle]
+      have hkval : k.val = n.val - (alloc.sync.Arc.deref a.base).val.length := by
+        simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at hs
+        omega
+      simp [hkval]
+    · simp_all
+  · split at h
+    · cases Result.ok_injective h; rfl
+    · simp only [alloc.vec.Vec.is_empty, bind_ok] at h
+      split at h
+      · next hempty =>
+        obtain ⟨⟨out, back⟩, hm, h⟩ := bind_eq_ok h
+        obtain ⟨hn, hs⟩ := arc_mut hm
+        cases out with
+        | none =>
+          cases Result.ok_injective h
+          simp [arenaData, hn]
+        | some value =>
+          obtain ⟨hv, hb⟩ := hs.resolve_left (by simp)
+          cases Option.some.inj hv
+          obtain ⟨⟨suffix, base⟩, ht, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          unfold alloc.vec.Vec.split_off at ht
+          split at ht
+          · cases Result.ok_injective ht
+            have htail : a.tail.val = [] := by simpa using hempty
+            simp [arenaData, hb, htail, alloc.sync.Arc.deref]
+          · simp_all
+      · cases Result.ok_injective h; rfl
+
+/-- Reserving capacity preserves every logical arena slot. -/
+theorem arena_reserve {α : Type} {a b : verified_arena.Arena α} {n}
+    (h : verified_arena.Arena.reserve a n = ok b) : arenaData b = arenaData a := by
+  unfold verified_arena.Arena.reserve at h
+  split at h
+  · cases Result.ok_injective h; rfl
+  · obtain ⟨empty, _, h⟩ := bind_eq_ok h
+    cases empty with
+    | false => cases Result.ok_injective h; rfl
+    | true =>
+      obtain ⟨⟨out, back⟩, hm, h⟩ := bind_eq_ok h
+      obtain ⟨hn, hs⟩ := arc_mut hm
+      cases out with
+      | none =>
+        cases Result.ok_injective h
+        simp only [arenaData, hn]
+      | some value =>
+        obtain ⟨hv, hb⟩ := hs.resolve_left (by simp)
+        cases Option.some.inj hv
+        obtain ⟨base, hr, h⟩ := bind_eq_ok h
+        unfold alloc.vec.Vec.reserve at hr
+        split at hr
+        · cases Result.ok_injective hr
+          cases Result.ok_injective h
+          simp only [arenaData, hb]
+        · simp_all
+
 end Kernel.Proof.Terms
