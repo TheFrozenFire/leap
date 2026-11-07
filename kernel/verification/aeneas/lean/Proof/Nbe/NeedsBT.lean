@@ -284,4 +284,62 @@ def KnownConstantBT (W : World) (names : verified_arena.Arena env.NameKey) : Pro
   ∀ self view k what n G Δ, nbe.Engine.view self = ok view →
     nbe.View.impl.known view k what = ok (.Ok n) → Inv W G Δ names self → W.Known k n
 
+/-- Checking that a stored level is allowed certifies its parameter support. -/
+def LevelAllowedBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self l G Δ u, Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
+    term.Universes.level_allowed self.s.u l (alloc.vec.Vec.deref self.params) = ok true → Δ.Allows u
+
+/-- Fresh-binder entry for a checked lambda restores the frame and retains
+full inference of its captured body. -/
+def UnderCheckedLamBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.checked_type_closure_closure_call_once W names fs →
+  ∀ self dom env body out,
+    nbe.Engine.under
+      { call_once := Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once fs }
+      self dom (env, body) = ok out →
+    ∀ G Δ D σ, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
+      EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
+      G.UsableVal Δ dom → G.UsableEnv Δ env →
+      EnginePost W names G Δ self out (fun Δ' G' _ _ =>
+        AtOrigin G' (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
+          fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧
+            InferD W Δ'' .full (σ.push (.rigidVar k D)) body T)
+
+/-- Fresh-binder entry for a checked Π restores the frame and retains the
+body's full inference and sort level. -/
+def UnderCheckedPiBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.checked_type_closure_closure_1_call_once W names fs →
+  ∀ self dom env body out,
+    nbe.Engine.under
+      { call_once := Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Error.call_once fs }
+      self dom (env, body) = ok out →
+    ∀ G Δ D σ, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
+      EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
+      G.UsableVal Δ dom → G.UsableEnv Δ env →
+      EnginePost W names G Δ self out (fun Δ' G' R l =>
+        ∃ u, R.LvlReads l u ∧ AtOrigin G'
+          (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
+          fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧
+            InferD W Δ'' .full (σ.push (.rigidVar k D)) body T ∧ WhnfD W Δ'' T (.sort u))
+
+/-- Fresh-binder entry for a delayed lambda type retains its instantiated
+body's full type and sort level and restores the caller's frame. -/
+def UnderCheckedLamTypeBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.checked_type_closure_closure_2_call_once W names fs →
+  ∀ self dom p out,
+    nbe.Engine.under
+      { call_once := Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once fs }
+      self dom p = ok out →
+    ∀ G Δ D σ body, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
+      ReadsVal (Rd.ofEngine names self) p (.lamType D σ body) →
+      D.Below Δ.depth → σ.Below Δ.depth → G.UsableVal Δ dom → G.UsableVal Δ p →
+      EnginePost W names G Δ self out (fun Δ' G' R l =>
+        ∃ u, R.LvlReads l u ∧ AtOrigin G' (G.pairOrigin p dom) Δ'
+          fun Δ'' => ∃ k B T, D.Fresh k ∧ σ.Fresh k ∧
+            InstD W Δ'' (.lamType D σ body) (.rigidVar k D) B ∧
+            VTypeD W Δ'' .full B T ∧ WhnfD W Δ'' T (.sort u))
+
 end Kernel.Proof.Nbe
