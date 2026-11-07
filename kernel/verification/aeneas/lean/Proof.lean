@@ -4,3 +4,6 @@ import Proof.Core.Integration
 import Proof.Spec.Public
 import Proof.Nbe.TransportObstruction
 import Proof.Nbe.DelayedType
+import Proof.Nbe.Support
+import Proof.Nbe.Milestone
+import Proof.Nbe.Bridge
