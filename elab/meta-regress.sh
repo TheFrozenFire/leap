@@ -25,7 +25,7 @@ lines = {}
 for l in open(src):
     j = json.loads(l)
     if j['project'] == project:
-        lines['.'.join(j['name'])] = l
+        lines['.'.join(map(str, j['name']))] = l
 open(dst, 'w').writelines(lines[n] for n in names)
 EOF
   LEAP_LEAN_PATH="$(cat "$corpus/$p-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean" LEAP_LEAN_IMPORTS="$corpus/$p/imports.txt" \
