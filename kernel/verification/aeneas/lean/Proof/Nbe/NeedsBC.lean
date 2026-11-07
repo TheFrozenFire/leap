@@ -24,4 +24,22 @@ def AbsentArgumentsSpec (W : World) (names : verified_arena.Arena env.NameKey) :
       EnginePost W names G Δ self (.Ok mask, self') (fun _ _ _ result =>
         ∀ i, i < 64 → result.val.testBit i = true → AbsentArg W n i)
 
+/-- Universe parameter construction preserves the engine invariant and reads
+ each result at the corresponding structural parameter. -/
+def ParameterLevelsSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self (ps : alloc.vec.Vec Std.U32) cps levels u,
+    List.Forall₂ (Spec.CNameReads self.env) ps.val cps →
+    term.Universes.param_levels self.s.u (alloc.vec.Vec.deref ps) = ok (levels, u) →
+    ∀ G Δ, Inv W G Δ names self →
+      EnginePost W names G Δ self
+        (.Ok levels, { self with s := { self.s with u } })
+        (fun _ _ R result => List.Forall₂ R.LvlReads result.val (paramLevels cps))
+
+/-- Level-list interning preserves the invariant and the supplied readings. -/
+def LevelListSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self levels l self', nbe.Engine.list self levels = ok (l, self') →
+    ∀ G Δ us, Inv W G Δ names self →
+      List.Forall₂ (Rd.ofEngine names self).LvlReads levels.val us →
+      EnginePost W names G Δ self (.Ok l, self') (fun _ _ R result => R.LvlsReads result us)
+
 end Kernel.Proof.Nbe.NeedsBC

@@ -490,8 +490,15 @@ def declared_signature (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out (fun _ G' _ sig =>
         ∀ i, i < 64 → sig.argument_props.val.testBit i = true →
           Evidence W G'.locals .independent (.sigArg n i))
-def telescope_signature (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+/-- Telescope masks certify proof arguments at their absolute argument index. -/
+def telescope_signature (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self t k out, Proof.Core.telescope_signature fs self t k = ok out →
+    ∀ G Δ T, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) t T →
+      T.Below Δ.depth → G.UsableVal Δ t →
+      EnginePost W names G Δ self out (fun _ G' _ sig =>
+        ∀ i, i < 64 → sig.argument_props.val.testBit i = true →
+          Evidence W G'.locals (G.handles.val t) (.teleArg T k.val i))
 def telescope_signature_closure_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def conv_delta (_W : World)
@@ -856,7 +863,14 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
           Evidence W G'.locals .independent (.sigArg n i)))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.telescope_signature.admissible
+      (fun f => ∀ self t k out, f self t k = ok out →
+    ∀ G Δ T, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) t T →
+      T.Below Δ.depth → G.UsableVal Δ t →
+      EnginePost W names G Δ self out (fun _ G' _ sig =>
+        ∀ i, i < 64 → sig.argument_props.val.testBit i = true →
+          Evidence W G'.locals (G.handles.val t) (.teleArg T k.val i)))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
