@@ -24,11 +24,9 @@ impl Nbe {
         loop {
             v = self.whnf_redex(v);
             // Only these heads reduce: the spine is made for them alone.
-            match self.hview(v) {
-                H::App(Head::MVar(_), _) | H::Proj(..) => {}
-                H::App(Head::FVar(x), _) if self.fvars[x as usize].val.is_some() && !self.fvars[x as usize].nondep => {}
-                H::App(Head::Const(c, _), n) if n > 0 && self.v_whnf_core_head(c) => {}
-                _ => return v,
+            let h = self.hview(v);
+            if !self.v_may_whnf_core(h) {
+                return v;
             }
             match self.view(v) {
                 W::App(Head::MVar(m), sp) => {
@@ -61,6 +59,15 @@ impl Nbe {
         }
     }
 
+    /// Whether `whnfCore` may reduce a value with head `h` (one whose head is no redex).
+    pub(crate) fn v_may_whnf_core(&mut self, h: H) -> bool {
+        match h {
+            H::App(Head::MVar(_), _) | H::Proj(..) => true,
+            H::App(Head::FVar(x), _) => self.fvars[x as usize].val.is_some() && !self.fvars[x as usize].nondep,
+            H::App(Head::Const(c, _), n) => n > 0 && self.v_whnf_core_head(c),
+            _ => false,
+        }
+    }
     /// Whether `whnfCore` may reduce an application of `c`: a matcher, recursor, quotient
     /// operation or auxiliary recursor.
     fn v_whnf_core_head(&mut self, c: Name) -> bool {

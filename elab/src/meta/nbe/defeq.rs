@@ -343,33 +343,53 @@ impl Nbe {
     // The main steps.
 
     fn v_expensive(&mut self, t: V, s: V) -> R<bool> {
-        match self.v_eta(t, s)? {
-            LB::True => return Ok(true),
-            LB::False => return Ok(false),
-            LB::Undef => {}
+        // The heads decide which steps apply; each step takes them again only when it applies.
+        let (ht, hs) = (self.hview(t), self.hview(s));
+        let lam = |me: &Self, h: H| matches!(h, H::Bind(e, _) if matches!(me.st.get(e), E::Lam(..)));
+        let (lt, ls) = (lam(self, ht), lam(self, hs));
+        if lt && !ls {
+            match self.v_eta(t, s)? {
+                LB::True => return Ok(true),
+                LB::False => return Ok(false),
+                LB::Undef => {}
+            }
         }
-        match self.v_eta(s, t)? {
-            LB::True => return Ok(true),
-            LB::False => return Ok(false),
-            LB::Undef => {}
+        if ls && !lt {
+            match self.v_eta(s, t)? {
+                LB::True => return Ok(true),
+                LB::False => return Ok(false),
+                LB::Undef => {}
+            }
         }
-        if self.v_defeq_proj(t, s)? {
+        if (matches!(ht, H::Proj(_, _, _, 0)) || matches!(hs, H::Proj(_, _, _, 0))) && self.v_defeq_proj(t, s)? {
             return Ok(true);
         }
-        let t2 = self.v_whnf_core(t);
-        let s2 = self.v_whnf_core(s);
-        if t2 != t || s2 != s {
-            return self.v_defeq(t2, s2);
+        if self.v_may_whnf_core(ht) || self.v_may_whnf_core(hs) || self.v_head_redex(t) || self.v_head_redex(s) {
+            let t2 = self.v_whnf_core(t);
+            let s2 = self.v_whnf_core(s);
+            if t2 != t || s2 != s {
+                return self.v_defeq(t2, s2);
+            }
         }
-        match self.v_nat(t, s)? {
-            LB::True => return Ok(true),
-            LB::False => return Ok(false),
-            LB::Undef => {}
+        let nat_op = |me: &Self, h: H| matches!(h, H::App(Head::Const(c, _), _) if me.st.names.prefix(c) == me.k.nat);
+        if nat_op(self, ht) || nat_op(self, hs) {
+            match self.v_nat(t, s)? {
+                LB::True => return Ok(true),
+                LB::False => return Ok(false),
+                LB::Undef => {}
+            }
         }
-        match self.v_offset(t, s)? {
-            LB::True => return Ok(true),
-            LB::False => return Ok(false),
-            LB::Undef => {}
+        let numeral = |me: &Self, h: H| match h {
+            H::App(Head::Const(c, _), _) => c == me.k.nat_succ || c == me.k.nat_add || c == me.k.hadd || c == me.k.of_nat || c == me.k.nat_zero,
+            H::Atom(_) => true,
+            _ => false,
+        };
+        if numeral(self, ht) || numeral(self, hs) {
+            match self.v_offset(t, s)? {
+                LB::True => return Ok(true),
+                LB::False => return Ok(false),
+                LB::Undef => {}
+            }
         }
         match self.v_delta_defeq(t, s)? {
             LB::True => return Ok(true),
@@ -377,6 +397,15 @@ impl Nbe {
             LB::Undef => {}
         }
         self.v_after_delta(t, s)
+    }
+
+    /// Whether `v` is a term with a beta redex or `let` at its head.
+    fn v_head_redex(&self, v: V) -> bool {
+        v.term().is_some_and(|e| match self.st.get(e) {
+            E::Let(..) => true,
+            E::App(..) => matches!(self.st.get(self.st.app_fn(e)), E::Lam(..) | E::Let(..)),
+            _ => false,
+        })
     }
 
     fn v_eta(&mut self, a: V, b: V) -> R<LB> {
