@@ -393,8 +393,10 @@ def conv_step (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def conv_cold (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def conv_unit (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+/-- Unit-type conversion compares the inferred types after recognizing a unit structure. -/
+def conv_unit (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ConvContract W names (Proof.Core.conv_unit fs)
 def value_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ValContract W names (fun Δ a b => VTypeD W Δ .io a b) (Proof.Core.value_type fs)
@@ -837,7 +839,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_unit.admissible (ConvContract W names)
+      (by unfold ConvContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.value_type.admissible
       (ValContract W names (fun Δ a b => VTypeD W Δ .io a b))
