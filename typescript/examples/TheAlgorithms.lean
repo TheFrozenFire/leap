@@ -1,0 +1,2 @@
+import TheAlgorithms.MergeSort
+import TheAlgorithms.LinearSearch
