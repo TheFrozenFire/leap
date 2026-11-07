@@ -149,7 +149,16 @@ impl Nbe {
     }
 
     /// The value of `c` applied to `sp`.
+    /// Universe levels with metavariables are seldom unfolded twice, so instantiating the value with
+    /// them is wasted: the levels and the arguments go in in one pass, cached by the application, as the
+    /// reference's `delta_beta`.
     pub(crate) fn v_delta(&mut self, c: Name, us: Levels, sp: &[V]) -> Option<V> {
+        if self.st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 && sp.iter().all(|&a| self.vflags(a) & super::VF_ALT == 0) {
+            let args: smallvec::SmallVec<[Expr; 8]> = sp.iter().map(|&a| self.quote(a)).collect();
+            let f = self.st.cnst_l(c, us);
+            let app = self.st.apps(f, &args);
+            return self.delta_beta(c, us, &args, app).map(V::ex);
+        }
         let val = self.instantiate_value(c, us)?;
         Some(self.apply(V::ex(val), sp))
     }
