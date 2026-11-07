@@ -60,6 +60,34 @@ structure Ctx where
   params : List ConLeche.Name
   scope : Nat
   locals : Nat → Option LocalCode
+  context : Nat
+
+/-- The local context in which a dependent value is created. Its typed
+local declarations persist when more locals are appended. -/
+structure LocalContext where
+  id : Nat
+  locals : Nat → Option LocalCode
+
+/-- The local-context snapshot of a checking frame. -/
+def Ctx.localContext (Δ : Ctx) : LocalContext := ⟨Δ.context, Δ.locals⟩
+
+/-- A local context has the same identity and preserves every local already
+declared in the earlier context. -/
+def LocalContext.Extends (c c' : LocalContext) : Prop :=
+  c'.id = c.id ∧ ∀ i l, c.locals i = some l → c'.locals i = some l
+
+/-- The origin of a reading: independent of term-level locals, or dependent
+on one creation-time local context. Origins belong to value identities,
+so identical structural codes may have different origins. -/
+inductive LocalOrigin where
+  | independent
+  | dependent (creation : LocalContext)
+
+/-- A frame can use an independent reading in every context and a dependent
+reading only in an extension of its creation-time local context. -/
+def LocalOrigin.Allows : LocalOrigin → Ctx → Prop
+  | .independent, _ => True
+  | .dependent c, Δ => c.Extends Δ.localContext
 
 /-- The frame under one more binder. -/
 def Ctx.under (Δ : Ctx) : Ctx := { Δ with depth := Δ.depth + 1 }
