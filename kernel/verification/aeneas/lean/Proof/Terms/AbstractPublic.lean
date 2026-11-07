@@ -1,18 +1,17 @@
 import Proof.Terms.Abstraction
-import Proof.Terms.FreeSharing
+import Proof.Terms.FreeEffects
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 open Kernel.Proof.Levels (NamesInjective)
 
 namespace Kernel.Proof.Terms
 
-/-- Public free-local abstraction refines con-leche abstraction and preserves the term store and memo. The canonical-target obligation connects handle comparison to local-id comparison. -/
+/-- Public free-local abstraction refines con-leche abstraction using the canonical free-name table and preserves the term store and memo. -/
 theorem abstract_free_spec {t env locals e x var ty depth result t'}
     (hi : NamesInjective env.name_keys) (hw : TermsWF t env locals)
     (hm : AbstractMemoWF t env locals t.scope.abstract_cache)
     (hl : locals var = some ty) (hr : ExprReads t env locals e x)
-    (canonical : ∀ target next, term.Terms.node t (.Free var) = ok (target, next) →
-      ∀ index type, ExprReads next env locals index (.fvar var.val type) → index = target)
+    (hf : FreeNamesWF t.scope)
     (h : term.Terms.abstract_free t e var depth = ok (result, t')) :
     TermsWF t' env locals ∧ ReadingExtends t t' env env ∧
       AbstractMemoWF t' env locals t'.scope.abstract_cache ∧
@@ -31,7 +30,7 @@ theorem abstract_free_spec {t env locals e x var ty depth result t'}
     have hw' := node_wf hi hw (.free hl) hn
     have hm' := hm.mono hg
     rw [← (free_node_scope_frame hn).abstract] at hm'
-    have ht : FreeTarget next env locals target var ty := ⟨htarget, canonical target next hn⟩
+    have ht : FreeTarget next env locals target var ty := (hf.node hn).target htarget
     obtain ⟨⟨out, final⟩, hc, h⟩ := bind_eq_ok h
     obtain ⟨index, he, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
