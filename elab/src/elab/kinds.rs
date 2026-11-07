@@ -163,6 +163,7 @@ kinds! {
     tactic_replace = "Lean.Parser.Tactic.replace",
     tactic_simp_rw = "Mathlib.Tactic.tacticSimp_rw___",
     tactic_convert = "Mathlib.Tactic.convert",
+    tactic_dep_rw = "Mathlib.Tactic.DepRewrite.depRwSeq",
     simp_lemma = "Lean.Parser.Tactic.simpLemma",
     tactic_classical = "Lean.Parser.Tactic.classical",
     tactic_simp_all = "Lean.Parser.Tactic.simpAll",

@@ -4,6 +4,7 @@ pub mod binders;
 pub mod congr;
 pub mod conv;
 pub mod decl;
+pub mod dep_rw;
 pub mod elim;
 pub mod ext;
 pub mod goal;

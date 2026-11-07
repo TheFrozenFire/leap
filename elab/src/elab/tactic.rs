@@ -175,6 +175,9 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_classical {
             return self.tac_classical(stx, goals);
         }
+        if k == kk.tactic_dep_rw {
+            return self.tac_dep_rw(stx, goals);
+        }
         if k == kk.tactic_convert {
             return self.tac_convert(stx, goals);
         }
