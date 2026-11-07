@@ -45,7 +45,9 @@ structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The engine's checking frame: its binder depth, checking scope and universe
 parameters, local context, and term-level locals. Each local of the frame is the
 store's local for the engine's local of that index, of the type its term
-evaluates to; every local the store created in the current context is one. -/
+evaluates to, and that type mentions no rigid variable (`Engine::local`
+evaluates it under `ROOT`, and term-level locals are created outside every
+binder); every local the store created in the current context is one. -/
 structure FrameMatches (W : World) (names : verified_arena.Arena env.NameKey) (Δ : Ctx)
     (en : nbe.Engine) : Prop where
   depth : Δ.depth = en.d.val
@@ -55,6 +57,7 @@ structure FrameMatches (W : World) (names : verified_arena.Arena env.NameKey) (�
   locals : ∀ i l, Δ.locals i = some l → ∃ info term, en.locals.val[i]? = some (term, l.value) ∧
     en.s.locals.val[l.id]? = some info ∧ info.index.val = i ∧ info.value = l.value ∧
     ReadsVal (Rd.ofEngine names en) info.ty l.ty ∧ EvalD W Δ (.mk id []) term l.ty
+  rigidFree : ∀ i l, Δ.locals i = some l → l.ty.Below 0
   created : ∀ (i : Std.U32) ty value v,
     Kernel.Model.FiniteMap.lookup en.s.local_ids.contents (en.s.context, i, ty, value) = some v →
     ∃ l, Δ.locals i.val = some l ∧ ReadsVal (Rd.ofEngine names en) v (l.code i.val)

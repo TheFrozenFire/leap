@@ -464,7 +464,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
     rfl, rfl, rfl, hret' Δ hJ, hret'⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
@@ -611,7 +611,7 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     Inv W G Δ names { en with s := { en.s with vals := en.s.vals.set i { slot with dom := dom } } } where
   frame := by
     have hx := StoreExtends.memo (Rd.ofEngine names en) i slot hs dom
-    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_⟩
+    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_⟩
     · intro j l hl
       obtain ⟨info, term, ht, hj, hidx, hv, hr, he⟩ := h.frame.locals j l hl
       exact ⟨info, term, ht, hj, hidx, hv, hr.mono hx, he⟩
