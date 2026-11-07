@@ -20,6 +20,15 @@ pub fn trap<T>(s: impl Into<String>) -> R<T> {
     Err(Trap(s.into()))
 }
 
+impl<H: Host> Rt<H> {
+    /// The innermost IR functions of the last trap, and reset the record.
+    pub fn trap_frames(&mut self) -> String {
+        let fs: Vec<String> = self.frames.iter().rev().take(8).map(|&f| self.name_of(f)).collect();
+        self.frames.clear();
+        fs.join(" < ")
+    }
+}
+
 pub type Prim<H> = fn(&mut Rt<H>, &[u64]) -> R<u64>;
 
 /// How a primitive treats its arguments.
@@ -70,11 +79,15 @@ pub struct Rt<H: Host> {
     /// Calls made, for the trace of what ran.
     pub calls: u64,
     pub trace: bool,
+    /// The IR functions running, innermost last, for the context of a trap.
+    pub frames: Vec<u32>,
+    /// The number of `[init]` initializers running (`IO.initializing`).
+    pub initializing: u32,
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Vec::with_capacity(1 << 20), host, calls: 0, trace: false }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Vec::with_capacity(1 << 20), host, calls: 0, trace: false, frames: Vec::new(), initializing: 0 }
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
@@ -168,6 +181,9 @@ impl<H: Host> Rt<H> {
         let fun = &self.fns[f as usize];
         match fun.kind {
             Kind::Prim(p, own) => {
+                if self.trace {
+                    eprintln!("[prim] {}", name_string(fun.name));
+                }
                 let r = p(self, args)?;
                 if own == Own::Borrow {
                     if let Some(h) = &self.fns[f as usize].head {
@@ -210,7 +226,7 @@ impl<H: Host> Rt<H> {
                     return self.constant(f);
                 }
                 if self.trace {
-                    eprintln!("[ir] {}", name_string(fun.name));
+                    eprintln!("[ir] {} {:x?}", name_string(fun.name), args);
                 }
                 let code = self.code(f);
                 let base = self.stack.len();
@@ -219,8 +235,12 @@ impl<H: Host> Rt<H> {
                 for (p, &a) in params.iter().zip(args) {
                     self.stack[base + *p as usize] = a;
                 }
+                self.frames.push(f);
                 let r = self.exec(f, &code, &params, base);
                 self.stack.truncate(base);
+                if r.is_ok() {
+                    self.frames.pop();
+                }
                 r
             }
         }
@@ -232,11 +252,16 @@ impl<H: Host> Rt<H> {
             return Ok(v);
         }
         let v = if let Some(&init) = self.inits.get(&f) {
-            let r = self.call(init, &[bx(0) as u64])? as O;
+            self.initializing += 1;
+            let r = self.call(init, &[bx(0) as u64]);
+            self.initializing -= 1;
+            let r = r? as O;
             // `EST.Out.ok a` or `EST.Out.error e`.
             unsafe {
                 if tag(r) != 0 {
-                    return trap(format!("initializer of {} failed", self.name_of(f)));
+                    let e = ctor_get(r, 0);
+                    let msg = if !is_scalar(e) && ctor_num_objs(e) > 0 && !is_scalar(ctor_get(e, 0)) && tag(ctor_get(e, 0)) == STRING { str_ref(ctor_get(e, 0)).to_string() } else { String::new() };
+                    return trap(format!("initializer of {} failed: {msg}", self.name_of(f)));
                 }
                 let a = ctor_get(r, 0);
                 inc(a);
@@ -315,7 +340,13 @@ impl<H: Host> Rt<H> {
                     },
                     Instr::Inc(x, k, _) => inc_n(self.var(base, *x), *k),
                     Instr::Dec(x, _, _) => dec(self.var(base, *x)),
-                    Instr::Del(x) => unsafe { free_cell(self.var(base, *x)) },
+                    Instr::Del(x) => {
+                        // `lean_del_object`: the cell of an unshared object, nothing for a scalar.
+                        let o = self.var(base, *x);
+                        if !is_scalar(o) {
+                            unsafe { free_cell(o) }
+                        }
+                    }
                 }
             }
             match &*block.term {
@@ -531,5 +562,16 @@ pub fn unbox_scalar(ty: &Ty, o: O) -> u64 {
             Ty::Float32 => *(ctor_scalar(o, 0, 0) as *const u32) as u64,
             _ => o as u64,
         }
+    }
+}
+
+/// Print a backtrace and the running IR functions on a segmentation fault (debugging).
+pub fn install_segv_backtrace() {
+    extern "C" fn handler(_: libc::c_int) {
+        eprintln!("segmentation fault in the meta layer:\n{}", std::backtrace::Backtrace::force_capture());
+        unsafe { libc::_exit(139) };
+    }
+    unsafe {
+        libc::signal(libc::SIGSEGV, handler as *const () as libc::sighandler_t);
     }
 }

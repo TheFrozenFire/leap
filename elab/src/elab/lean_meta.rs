@@ -1,10 +1,16 @@
 //! The meta layer ([META.md](../../META.md)): macros and tactics written in Lean, run from stock Lean's IR
 //! by `lean-rt`, for the syntax kinds the elaborator does not handle natively.
 //!
-//! The IR comes from the `.ir` files of the project's import closure, found on `LEAP_LEAN_PATH` (Lean's
-//! `LEAN_PATH` layout); `LEAP_LEAN_IMPORTS` names a file listing the modules (`imports.txt` of a
-//! verification corpus). Without them the layer is off and every kind stays unsupported.
+//! The IR comes from the `.ir` files of the project's import closure and of `elab/lean-meta` (the entry
+//! points, `LeapMeta`), found on `LEAP_LEAN_PATH` (Lean's `LEAN_PATH` layout); `LEAP_LEAN_IMPORTS` names a
+//! file listing the project's modules (`imports.txt` of a verification corpus). Without them the layer is off
+//! and every kind stays unsupported.
+mod boundary;
+mod env;
+mod handles;
+mod state;
 mod syntax;
+mod terms;
 
 use super::Elab;
 use super::tactic::Goals;
@@ -13,9 +19,18 @@ use crate::meta::{R, err};
 use crate::syntax::Syntax as Stx;
 use lean_rt::images::{Images, mk_name};
 use lean_rt::interp::{Host, Own, Rt, Trap};
-use lean_rt::name::name_string;
+use lean_rt::name::{NameKey, name_string};
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
+
+/// IR functions the host calls.
+#[derive(Default, Clone, Copy)]
+pub struct HostFns {
+    run_tactic: u32,
+    mk_error: u32,
+    options_empty: u32,
+    phm_empty: u32,
+}
 
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
@@ -27,6 +42,12 @@ pub struct MetaHost<C: Core> {
     tactics: FxHashMap<String, Vec<(u32, Option<String>)>>,
     /// The next fresh macro scope, past those of the corpus's syntax.
     next_scope: usize,
+    hs: handles::Handles,
+    sync: state::Sync<C>,
+    fns: HostFns,
+    exts: env::Exts,
+    /// Lean tactics run, numbering the prefixes of their fresh names.
+    runs: usize,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -36,21 +57,21 @@ impl<C: Core> MetaHost<C> {
 }
 
 impl<C: Core> Host for MetaHost<C> {
-    fn ext_tag(_: &mut Rt<Self>, _: O) -> lean_rt::interp::R<usize> {
-        lean_rt::interp::trap("case on an engine handle")
+    fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
+        handles::case_tag(rt, o)
     }
-    fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> lean_rt::interp::R<O> {
-        lean_rt::interp::trap("projection of an engine handle")
+    fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> lean_rt::interp::R<O> {
+        handles::proj(rt, o, i)
     }
-    fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> lean_rt::interp::R<u64> {
-        lean_rt::interp::trap("scalar projection of an engine handle")
+    fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> lean_rt::interp::R<u64> {
+        handles::sproj(rt, o, n, off)
     }
 }
 
-#[allow(dead_code)]
+/// The meta layer of a thread: the interpreter and the images its objects live in.
 pub struct Meta<C: Core> {
     pub rt: Rt<MetaHost<C>>,
-    /// The images the interpreter's objects live in.
+    #[allow(dead_code)]
     pub im: Images,
     /// Function ids of the closures making up `Macro.Methods`.
     methods: [u32; 5],
@@ -81,28 +102,72 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashM
     t
 }
 
+fn fun<H: Host>(rt: &mut Rt<H>, n: &str) -> u32 {
+    let f = rt.find(mk_name(n)).unwrap_or_else(|| panic!("meta layer: no function {n}"));
+    assert!(rt.fns[f as usize].head.is_some(), "meta layer: no IR for {n}");
+    f
+}
+
 impl<C: Core> Meta<C> {
     fn load() -> Option<Box<Meta<C>>> {
         let path = std::env::var("LEAP_LEAN_PATH").ok()?;
         let imports = std::env::var("LEAP_LEAN_IMPORTS").ok()?;
-        let roots: Vec<O> = std::fs::read_to_string(&imports)
+        let mut roots: Vec<O> = std::fs::read_to_string(&imports)
             .unwrap_or_else(|e| panic!("{imports}: {e}"))
             .lines()
             .filter(|l| !l.is_empty())
             .map(mk_name)
             .collect();
-        let host = MetaHost { elab: std::ptr::null_mut(), names: FxHashMap::default(), macros: FxHashMap::default(), tactics: FxHashMap::default(), next_scope: 1 << 30 };
+        roots.push(mk_name("LeapMeta"));
+        let host = MetaHost {
+            elab: std::ptr::null_mut(),
+            names: FxHashMap::default(),
+            macros: FxHashMap::default(),
+            tactics: FxHashMap::default(),
+            next_scope: 1 << 30,
+            hs: handles::Handles::default(),
+            sync: state::Sync::new(state::Fns::default()),
+            fns: HostFns::default(),
+            exts: env::Exts::default(),
+            runs: 0,
+        };
         let (mut rt, mut im) = lean_rt::load::load(host, path.split(':').map(Into::into).collect(), &roots, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
             rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
             rt.over("leap.macro.hasDecl", m_has_decl::<C>, Own::Decl);
             rt.over("leap.macro.resolveNamespace", m_resolve_namespace::<C>, Own::Decl);
             rt.over("leap.macro.resolveGlobalName", m_resolve_global_name::<C>, Own::Decl);
+            boundary::register(rt);
+            env::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
         let methods = ["expandMacro?", "getCurrNamespace", "hasDecl", "resolveNamespace", "resolveGlobalName"].map(|m| rt.fun_id(mk_name(&format!("leap.macro.{m}"))));
+        let ectors = ["bvar", "fvar", "mvar", "sort", "const", "app", "lam", "forallE", "letE", "lit", "mdata", "proj"];
+        for (i, c) in ectors.iter().enumerate() {
+            rt.host.hs.expr_ctor[i] = fun(&mut rt, &format!("Lean.Expr.{c}._override"));
+        }
+        for (i, c) in ["zero", "succ", "max", "imax", "param", "mvar"].iter().enumerate() {
+            rt.host.hs.level_ctor[i] = fun(&mut rt, &format!("Lean.Level.{c}._override"));
+        }
+        rt.host.hs.level_data_fn = fun(&mut rt, "Lean.Level.data._override");
+        rt.host.sync.f = state::Fns {
+            add_mvar_decl: fun(&mut rt, "Lean.MetavarContext.addExprMVarDecl"),
+            assign: fun(&mut rt, "Lean.assignExp"),
+            mk_local_decl: fun(&mut rt, "Lean.LocalContext.mkLocalDecl"),
+            mk_let_decl: fun(&mut rt, "Lean.LocalContext.mkLetDecl"),
+            lctx_empty: fun(&mut rt, "Lean.LocalContext.empty"),
+            mctx_empty: fun(&mut rt, "Lean.instInhabitedMetavarContext"),
+            phm_insert: fun(&mut rt, "Lean.PersistentHashMap.insert"),
+            beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
+            hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
+        };
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty") };
+        rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();
+        if std::env::var_os("LEAP_META_SEGV").is_some() {
+            lean_rt::interp::install_segv_backtrace();
+        }
         Some(Box::new(Meta { rt, im, methods }))
     }
 
@@ -158,17 +223,21 @@ impl<C: Core> Meta<C> {
         }
     }
 
+    /// The entries of `table` for `kind` whose scope is active, newest first.
+    fn applicable(&mut self, table: &FxHashMap<String, Vec<(u32, Option<String>)>>, kind: &str) -> Vec<u32> {
+        let Some(es) = table.get(kind) else { return Vec::new() };
+        let e = self.rt.host.elab();
+        let active: Vec<String> = e.scope.active.iter().map(|n| e.m.st_ref().names.display(*n)).collect();
+        es.iter().rev().filter(|(_, ns)| ns.as_ref().is_none_or(|ns| active.contains(ns))).map(|(f, _)| *f).collect()
+    }
+
     /// Expand `stx` (a Lean `Syntax`, consumed) with the macros of its kind: `Ok(None)` when none applies.
     fn expand(&mut self, stx: O) -> Result<Option<O>, String> {
         let kind = unsafe { if is_scalar(stx) || tag(stx) != 1 { String::new() } else { name_string(ctor_get(stx, 1)) } };
-        let ms = self.rt.host.macros.get(&kind).cloned().unwrap_or_default();
-        let e = self.rt.host.elab();
-        let active: Vec<String> = e.scope.active.iter().map(|n| e.m.st_ref().names.display(*n)).collect();
-        for (f, ns) in ms.iter().rev() {
-            if ns.as_ref().is_some_and(|ns| !active.contains(ns)) {
-                continue;
-            }
-            let f = *f;
+        let table = std::mem::take(&mut self.rt.host.macros);
+        let ms = self.applicable(&table, &kind);
+        self.rt.host.macros = table;
+        for f in ms {
             inc(stx);
             let ctx = self.macro_context(stx);
             let st = self.macro_state();
@@ -198,6 +267,101 @@ impl<C: Core> Meta<C> {
         dec(stx);
         Ok(None)
     }
+
+    /// Run the tactic elaborator `f` on `stx` (consumed) for `goals`: `Ok(Some(goals left))`, or `Ok(None)` when
+    /// it throws `unsupportedSyntax`.
+    fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> Result<Option<Goals>, String> {
+        let rt = &mut self.rt;
+        let tr = |Trap(t)| format!("meta layer: {t}");
+        let mctx = state::initial(rt).map_err(tr)?;
+        let g0 = goals.iter().copied().find(|&g| !rt.host.elab().m.is_assigned(g));
+        let c = match g0 {
+            Some(g) => rt.host.elab().m.mdecl(g).lctx,
+            None => rt.host.elab().m.lctx(),
+        };
+        let lctx = state::lean_lctx(rt, c).map_err(tr)?;
+        inc(lctx);
+        let insts = lean_rt::prims::array::mk_array(&[]);
+        let gl = lean_goals(&mut rt.host, goals);
+        let arity = rt.arity(f).unwrap_or(10);
+        let tac = unsafe { alloc_closure(f as usize, arity as u16, 0) };
+        let opts = rt.call(rt.host.fns.options_empty, &[]).map_err(tr)?;
+        let e = rt.host.elab();
+        let module = e.module;
+        let ns = e.scope.ns;
+        let module = syntax::lean_name(&mut rt.host, module);
+        let ns = syntax::lean_name(&mut rt.host, ns);
+        let module_n = rt.host.elab().module;
+        let env = env::environment(rt, module_n).map_err(tr)?;
+        let scope = rt.host.next_scope;
+        rt.host.runs += 1;
+        let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
+        let args = [tac as u64, stx as u64, env as u64, opts, module as u64, ns as u64, bx(0) as u64, lctx as u64, insts as u64, mctx as u64, gl as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        let r = match rt.call(rt.host.fns.run_tactic, &args) {
+            Ok(r) => r as O,
+            Err(Trap(t)) => return Err(format!("meta layer: {t} (in {})", rt.trap_frames())),
+        };
+        unsafe {
+            // `EST.Out.ok (Except String (List MVarId × MetavarContext × Nat))`.
+            let ex = ctor_get(r, 0);
+            if tag(ex) == 0 {
+                let msg = str_ref(ctor_get(ex, 0)).to_string();
+                dec(r);
+                let first = rt.host.sync.versions[0].obj;
+                state::sync(rt, first).map_err(tr)?;
+                return if msg.contains("unsupported syntax") { Ok(None) } else { Err(msg) };
+            }
+            let t = ctor_get(ex, 0);
+            let (gs, rest) = (ctor_get(t, 0), ctor_get(t, 1));
+            let (m, scope) = (ctor_get(rest, 0), ctor_get(rest, 1));
+            rt.host.next_scope = unbx(scope);
+            state::sync(rt, m).map_err(tr)?;
+            let out = goals_of(&mut rt.host, gs).map_err(tr)?;
+            dec(r);
+            if std::env::var_os("LEAP_TRACE_META").is_some() {
+                let e = rt.host.elab();
+                let show = |e: &mut Elab<C>, gs: &[u32]| -> Vec<String> {
+                    gs.iter().map(|&g| {
+                        let ty = e.m.mdecl(g).ty;
+                        let ty = e.m.instantiate_mvars(ty);
+                        format!("?{g}{} : {}", if e.m.is_assigned(g) { " (assigned)" } else { "" }, e.show(ty))
+                    }).collect()
+                };
+                eprintln!("[meta] {} goals in: {:?}", e.m.st_ref().names.display(e.module), show(e, goals));
+                eprintln!("[meta] goals out: {:?}", show(e, &out));
+            }
+            Ok(Some(out))
+        }
+    }
+}
+
+/// Native goals as a Lean `List MVarId`.
+pub fn lean_goals<C: Core>(h: &mut MetaHost<C>, goals: &[u32]) -> O {
+    let mut l = bx(0);
+    for &g in goals.iter().rev() {
+        let n = handles::mvar_name(h, g);
+        unsafe {
+            let c = alloc_ctor(1, 2, 0);
+            ctor_set(c, 0, n);
+            ctor_set(c, 1, l);
+            l = c;
+        }
+    }
+    l
+}
+
+/// A Lean `List MVarId` (borrowed) as native goals.
+pub fn goals_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> lean_rt::interp::R<Goals> {
+    let mut v = Vec::new();
+    while !is_scalar(l) {
+        let n = unsafe { ctor_get(l, 0) };
+        match h.hs.mvar_of.get(&NameKey(n)) {
+            Some(&m) => v.push(m),
+            None => return lean_rt::interp::trap(format!("unknown goal {}", name_string(n))),
+        }
+        l = unsafe { ctor_get(l, 1) };
+    }
+    Ok(v)
 }
 
 /// Load the meta layer with the environment, before any declaration is measured.
@@ -205,31 +369,65 @@ pub fn preload<C: Core>() {
     Meta::<C>::get();
 }
 
+/// Forget the declaration's terms, metavariables and contexts: the store discards them.
+pub fn end_declaration<C: Core>() {
+    if let Some(m) = Meta::<C>::get() {
+        m.rt.host.hs.end_declaration();
+        m.rt.host.sync.end_declaration();
+        m.rt.host.exts.end_declaration();
+    }
+}
+
 impl<C: Core> Elab<C> {
     /// Run the Lean macros or tactic elaborators of `stx`'s kind; `None` when it has none.
     pub(super) fn lean_meta_tactic(&mut self, stx: &Stx, goals: &mut Goals) -> Option<R<()>> {
         let meta = Meta::<C>::get()?;
         let kind = self.m.st_ref().names.display(stx.kind());
-        let has_macro = meta.rt.host.macros.contains_key(&kind);
-        if !has_macro {
-            return None;
-        }
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-        let r = meta.expand(lstx);
-        let out = match r {
-            Ok(Some(e)) => {
-                let s = syntax::of_lean(&mut meta.rt.host, e);
-                dec(e);
-                meta.rt.host.elab = saved;
-                return Some(self.eval_tactic(&s, goals));
-            }
-            Ok(None) => None,
-            Err(msg) => Some(err(msg)),
-        };
+        let out = self.lean_meta_tactic_go(meta, &kind, stx, goals);
         meta.rt.host.elab = saved;
         out
+    }
+
+    fn lean_meta_tactic_go(&mut self, meta: &mut Meta<C>, kind: &str, stx: &Stx, goals: &mut Goals) -> Option<R<()>> {
+        if meta.rt.host.macros.contains_key(kind) {
+            let lstx = syntax::to_lean(&mut meta.rt.host, stx);
+            match meta.expand(lstx) {
+                Ok(Some(e)) => {
+                    let s = syntax::of_lean(&mut meta.rt.host, e);
+                    dec(e);
+                    return Some(self.eval_tactic(&s, goals));
+                }
+                Ok(None) => {}
+                Err(msg) => return Some(err(msg)),
+            }
+        }
+        let table = std::mem::take(&mut meta.rt.host.tactics);
+        let fs = meta.applicable(&table, kind);
+        meta.rt.host.tactics = table;
+        if fs.is_empty() {
+            return None;
+        }
+        if !meta.rt.host.sync.versions.is_empty() {
+            return Some(err("meta layer: a Lean tactic inside a Lean tactic"));
+        }
+        for f in fs {
+            let lstx = syntax::to_lean(&mut meta.rt.host, stx);
+            let r = meta.run_tactic(f, lstx, goals);
+            for v in meta.rt.host.sync.versions.drain(..) {
+                dec(v.obj);
+            }
+            match r {
+                Ok(Some(gs)) => {
+                    *goals = gs;
+                    return Some(Ok(()));
+                }
+                Ok(None) => continue,
+                Err(msg) => return Some(err(msg)),
+            }
+        }
+        Some(err(format!("unsupported syntax {kind}")))
     }
 }
 
@@ -245,9 +443,8 @@ fn est_ok(v: O, s: O) -> u64 {
     }
 }
 
-fn m_expand_macro<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::R<u64> {
+fn m_expand_macro<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::R<u64> {
     let meta: &mut Meta<C> = Meta::<C>::get().unwrap();
-    let _ = rt;
     dec(a[1] as O);
     let r = meta.expand(a[0] as O).map_err(Trap)?;
     let opt = match r {
@@ -270,8 +467,7 @@ fn m_has_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::
     let n = syntax::native_name(&mut rt.host, a[0] as O);
     dec(a[0] as O);
     dec(a[1] as O);
-    let e = rt.host.elab();
-    let has = e.m.find(n).is_some();
+    let has = rt.host.elab().m.find(n).is_some();
     Ok(est_ok(bx(has as usize), a[2] as O))
 }
 fn m_resolve_namespace<C: Core>(_: &mut Rt<MetaHost<C>>, _: &[u64]) -> lean_rt::interp::R<u64> {

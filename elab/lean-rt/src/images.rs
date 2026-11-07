@@ -34,9 +34,10 @@ impl Images {
         Images { search, modules: Vec::new() }
     }
 
+    /// The path of module `n` without extension: where its `.olean` is.
     fn locate(&self, n: O) -> Option<PathBuf> {
         let rel = rel_path(n);
-        self.search.iter().map(|d| d.join(&rel)).find(|p| p.with_extension("ir").exists())
+        self.search.iter().map(|d| d.join(&rel)).find(|p| p.with_extension("olean").exists())
     }
 
     /// Load the IR of `roots` and everything they import, in import order (dependencies first).
@@ -55,8 +56,13 @@ impl Images {
                     let Some(path) = self.locate(n) else {
                         return Err(region::Error::Format(format!("module {key} not found")));
                     };
-                    let sig = region::read(&path.with_extension("ir.sig"), &[])?;
-                    let ir = region::read(&path.with_extension("ir"), &[sig])?;
+                    // A module of the module system has its IR in `.ir`; others in their only `.olean`.
+                    let ir = if path.with_extension("ir").exists() {
+                        let sig = region::read(&path.with_extension("ir.sig"), &[])?;
+                        region::read(&path.with_extension("ir"), &[sig])?
+                    } else {
+                        region::read(&path.with_extension("olean"), &[])?
+                    };
                     (ir, path)
                 }
             };
@@ -94,12 +100,17 @@ impl Images {
         None
     }
 
-    /// Map module `i`'s `.olean` parts.
+    /// Map module `i`'s `.olean` parts (a module outside the module system has one, its IR image).
     pub fn olean(&mut self, i: usize) -> Result<[Region; 3], region::Error> {
         if let Some(r) = self.modules[i].olean {
             return Ok(r);
         }
         let p = self.modules[i].path.with_extension("olean");
+        if !self.modules[i].path.with_extension("ir").exists() {
+            let r = self.modules[i].ir;
+            self.modules[i].olean = Some([r, r, r]);
+            return Ok([r, r, r]);
+        }
         let a = region::read(&p, &[])?;
         let b = region::read(&PathBuf::from(format!("{}.server", p.display())), &[a])?;
         let c = region::read(&PathBuf::from(format!("{}.private", p.display())), &[a, b])?;

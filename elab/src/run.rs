@@ -43,6 +43,7 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
         ));
         let preamble: Vec<syntax::Syntax> = v["preamble"].as_array().unwrap().iter().map(|p| syntax::of_json(&mut e.m.st().names, p)).collect();
         let decl = syntax::of_json(&mut e.m.st().names, &v["decl"]);
+        crate::elab::lean_meta::end_declaration::<C>();
         e.reset();
         crate::stack::take_exceeded();
         e.module = module;

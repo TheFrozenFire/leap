@@ -93,25 +93,6 @@ fn main() {
         }
     }
     eprintln!("{} modules, {decls} IR declarations ({externs} extern) in {:?}", im.modules.len(), t.elapsed());
-    if args[1] == "olean-all" {
-        let mut n = 0;
-        for i in 0..im.modules.len() {
-            eprintln!("{}", name_string(im.modules[i].name));
-            let parts = im.olean(i).unwrap();
-            for ext in ["Lean.Elab.macroAttribute", "Lean.Elab.Tactic.tacticElabAttribute"] {
-                if let Some(es) = Images::entries(parts[2].root, ext) {
-                    for k in 0..unsafe { array_size(es) } {
-                        let e = unsafe { array_get(es, k) };
-                        if k == 0 { unsafe { eprintln!("  entry tag {} objs {} cs {} f0 {:?} f0tag {}", tag(e), ctor_num_objs(e), (*e).cs_sz, ctor_get(e,0), if is_scalar(ctor_get(e,0)) {99} else {tag(ctor_get(e,0))}) }; }
-                        let (key, decl) = unsafe { (ctor_get(e, 0), ctor_get(e, 1)) };
-                        eprintln!("  {} {}", name_string(key), name_string(decl));
-                        n += 1;
-                    }
-                }
-            }
-        }
-        println!("{n} tactic elaborators");
-    }
     if args[1] == "entries" {
         let i = im.modules.len() - 1;
         let show = |root: O, what: &str| unsafe {

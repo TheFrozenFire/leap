@@ -283,6 +283,9 @@ fn name_eq<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
 fn konst_nat<const N: u64, H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
     o(mk_nat_u64(N))
 }
+fn initializing<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    Ok((rt.initializing > 0) as u64)
+}
 fn konst_false<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
     Ok(0)
 }
@@ -336,6 +339,7 @@ pub fn register<H: Host>(rt: &mut Rt<H>) {
         ("IO.monoNanosNow", mono_nanos, b),
         ("IO.monoMsNow", mono_ms, b),
         ("IO.getTID", get_tid, b),
+        ("IO.initializing", initializing, b),
         ("IO.setStdout", set_stream, d),
         ("IO.setStderr", set_stream, d),
         ("IO.setStdin", set_stream, d),

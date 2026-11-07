@@ -1,0 +1,556 @@
+//! The functions of Lean's meta code that run on the engine instead of from their IR: `MetaM`'s core queries,
+//! the term primitives Lean implements in C++, and re-entry into the elaborator.
+//!
+//! A `MetaM` function takes its arguments, then `Meta.Context`, the `Meta.State` reference, `Core.Context`,
+//! the `Core.State` reference and the world, and returns `EST.Out`. Before an engine call the engine takes the
+//! local context and transparency of `Meta.Context` and the metavariable context of `Meta.State`
+//! ([`state::sync`]); after it, what the engine added is written back into `Meta.State`.
+use super::handles::{self, expr, level, to_expr, to_level};
+use super::{MetaHost, state, terms};
+use crate::core::Core;
+use crate::expr::{E, Expr};
+use crate::meta::Transparency;
+use lean_rt::interp::{Own, Prim, R, Rt, trap};
+use lean_rt::obj::*;
+use lean_rt::prims::sys::io_ok;
+
+type H<C> = MetaHost<C>;
+
+/// `Meta.Context`'s fields.
+const MCTX_CONFIG: usize = 0;
+const MCTX_LCTX: usize = 2;
+
+fn transparency(cfg_with_key: O) -> R<Transparency> {
+    let cfg = unsafe { ctor_get(cfg_with_key, 0) };
+    Ok(match unsafe { *ctor_scalar(cfg, 0, 9) } {
+        0 => Transparency::All,
+        1 => Transparency::Default,
+        2 => Transparency::Reducible,
+        3 => Transparency::Instances,
+        5 => Transparency::Implicit,
+        t => return trap(format!("transparency mode {t}")),
+    })
+}
+
+/// Set the engine up for a call from `MetaM`: local context, transparency, metavariable context.
+fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O) -> R<Transparency> {
+    let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
+    let c = state::to_ctx(rt, lctx)?;
+    rt.host.elab().m.set_lctx(c);
+    let t = transparency(unsafe { ctor_get(meta_ctx, MCTX_CONFIG) })?;
+    let old = rt.host.elab().m.transparency();
+    rt.host.elab().m.set_transparency(t);
+    let st = unsafe { *cell_val(ms_ref) };
+    state::sync(rt, unsafe { ctor_get(st, 0) })?;
+    Ok(old)
+}
+
+/// After the call: write what the engine added into `Meta.State`.
+fn leave<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Transparency) -> R<()> {
+    rt.host.elab().m.set_transparency(old);
+    let st = unsafe { *cell_val(ms_ref) };
+    let m = unsafe { ctor_get(st, 0) };
+    inc(m);
+    let m2 = state::write_back(rt, m)?;
+    if m2 == m {
+        dec(m2);
+        return Ok(());
+    }
+    unsafe {
+        let st = *cell_val(ms_ref);
+        let st2 = if is_exclusive(st) { st } else { copy_ctor(st) };
+        if st2 != st {
+            dec(st);
+        }
+        dec(ctor_get(st2, 0));
+        ctor_set(st2, 0, m2);
+        *cell_val(ms_ref) = st2;
+    }
+    Ok(())
+}
+
+fn ok(v: O) -> R<u64> {
+    Ok(io_ok(v) as u64)
+}
+
+/// The error `throwError msg` raises: `Exception.error ref (MessageData.ofFormat (format msg))`.
+fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
+    let f = rt.host.fns.mk_error;
+    let m = mk_string(msg);
+    let e = rt.call(f, &[m as u64])? as O;
+    unsafe {
+        let r = alloc_ctor(1, 1, 0);
+        ctor_set(r, 0, e);
+        Ok(r as u64)
+    }
+}
+
+fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<u64>> {
+    match r {
+        Ok(v) => Ok(v),
+        Err(crate::meta::Ex::Error(s)) => Err(meta_error(rt, &s)),
+        Err(e) => Err(meta_error(rt, &format!("{e:?}"))),
+    }
+}
+
+// `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
+fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let old = enter(rt, a[1] as O, a[2] as O)?;
+    let e = to_expr(&mut rt.host, a[0] as O)?;
+    let r = rt.host.elab().m.whnf(e);
+    leave(rt, a[2] as O, old)?;
+    ok(expr(&mut rt.host, r))
+}
+fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let old = enter(rt, a[1] as O, a[2] as O)?;
+    let e = to_expr(&mut rt.host, a[0] as O)?;
+    let r = rt.host.elab().m.infer(e);
+    let r = match engine_err(rt, r) {
+        Ok(r) => r,
+        Err(e) => {
+            leave(rt, a[2] as O, old)?;
+            return e;
+        }
+    };
+    leave(rt, a[2] as O, old)?;
+    ok(expr(&mut rt.host, r))
+}
+fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let old = enter(rt, a[2] as O, a[3] as O)?;
+    let x = to_expr(&mut rt.host, a[0] as O)?;
+    let y = to_expr(&mut rt.host, a[1] as O)?;
+    let r = rt.host.elab().m.is_def_eq(x, y);
+    let r = match engine_err(rt, r) {
+        Ok(r) => r,
+        Err(e) => {
+            leave(rt, a[3] as O, old)?;
+            return e;
+        }
+    };
+    leave(rt, a[3] as O, old)?;
+    ok(bx(r as usize))
+}
+fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let old = enter(rt, a[2] as O, a[3] as O)?;
+    let x = to_level(&mut rt.host, a[0] as O)?;
+    let y = to_level(&mut rt.host, a[1] as O)?;
+    let sx = rt.host.elab().m.st().sort(x);
+    let sy = rt.host.elab().m.st().sort(y);
+    let r = rt.host.elab().m.is_def_eq(sx, sy).unwrap_or(false);
+    leave(rt, a[3] as O, old)?;
+    ok(bx(r as usize))
+}
+/// `synthPending (mvarId)`: the engine resumes postponed problems itself; Lean's pending instance
+/// problems of interpreted code are not resumed here.
+fn synth_pending<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+    ok(bx(0))
+}
+// `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
+fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let old = enter(rt, a[2] as O, a[3] as O)?;
+    let ty = to_expr(&mut rt.host, a[0] as O)?;
+    let r = rt.host.elab().m.synth_instance(ty);
+    let r = match engine_err(rt, r) {
+        Ok(r) => r,
+        Err(e) => {
+            leave(rt, a[3] as O, old)?;
+            return e;
+        }
+    };
+    leave(rt, a[3] as O, old)?;
+    let v = match r {
+        None => bx(0),
+        Some(e) => unsafe {
+            let s = alloc_ctor(1, 1, 0);
+            ctor_set(s, 0, expr(&mut rt.host, e));
+            s
+        },
+    };
+    ok(v)
+}
+/// `instantiateExprMVarsImp (mctx) (e)`: `(mctx, e')`.
+fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let m = a[0] as O;
+    state::sync(rt, m)?;
+    let e = to_expr(&mut rt.host, a[1] as O)?;
+    let r = rt.host.elab().m.instantiate_mvars(e);
+    let h = expr(&mut rt.host, r);
+    inc(m);
+    unsafe {
+        let p = alloc_ctor(0, 2, 0);
+        ctor_set(p, 0, m);
+        ctor_set(p, 1, h);
+        Ok(p as u64)
+    }
+}
+fn instantiate_lmvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let m = a[0] as O;
+    state::sync(rt, m)?;
+    let l = to_level(&mut rt.host, a[1] as O)?;
+    let r = rt.host.elab().m.instantiate_level(l);
+    let h = level(&mut rt.host, r);
+    inc(m);
+    unsafe {
+        let p = alloc_ctor(0, 2, 0);
+        ctor_set(p, 0, m);
+        ctor_set(p, 1, h);
+        Ok(p as u64)
+    }
+}
+
+// Term primitives (all arguments borrowed).
+
+fn e_data<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    handles::expr_data(rt, a[0] as O)
+}
+/// `lean_expr_mk_data (hash) (looseBVarRange) (approxDepth) (hasFVar hasExprMVar hasLevelMVar hasLevelParam)`.
+fn mk_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let range = a[1] as O;
+    if !is_scalar(range) || unbx(range) > 1048575 {
+        return trap("too many bound variables");
+    }
+    let depth = a[2].min(255);
+    Ok((a[0] as u32 as u64) + (depth << 32) + (a[3] << 40) + (a[4] << 41) + (a[5] << 42) + (a[6] << 43) + ((unbx(range) as u64) << 44))
+}
+fn mk_app_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (f, x) = (a[0], a[1]);
+    let depth = (((f >> 32) & 255).max((x >> 32) & 255) + 1).min(255);
+    let range = (f >> 44).max(x >> 44);
+    let h = lean_rt::name::mix_hash(f, x) as u32 as u64;
+    Ok(((f | x) & (15 << 40)) | h | (depth << 32) | (range << 44))
+}
+/// `lean_level_mk_data (hash) (depth) (hasMVar) (hasParam)`.
+fn level_mk_data<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let depth = a[1] as O;
+    if !is_scalar(depth) || unbx(depth) >= (1 << 24) {
+        return trap("universe level depth is too big");
+    }
+    Ok((a[0] as u32 as u64) + ((a[2] & 1) << 32) + ((a[3] & 1) << 33) + ((unbx(depth) as u64) << 40))
+}
+fn objs(arr: O) -> Vec<O> {
+    (0..unsafe { array_size(arr) }).map(|i| unsafe { array_get(arr, i) }).collect()
+}
+fn nat(o: O) -> R<usize> {
+    if is_scalar(o) { Ok(unbx(o)) } else { trap("index out of range") }
+}
+/// The store terms of `os`, or `None` when one mentions variables the engine does not know yet.
+fn known<C: Core>(rt: &mut Rt<H<C>>, os: &[O]) -> R<Option<Vec<Expr>>> {
+    let mut v = Vec::with_capacity(os.len());
+    for &o in os {
+        match handles::try_expr(&mut rt.host, o)? {
+            Some(e) => v.push(e),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(v))
+}
+/// `instantiate` and its variants: bound variable `i` (past `s`) becomes `subst[i]`, or `subst[n - 1 - i]`
+/// when `rev`.
+fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: O, subst: &[O], rev: bool) -> R<u64> {
+    let mut all = vec![e];
+    all.extend_from_slice(subst);
+    match known(rt, &all)? {
+        Some(v) => {
+            let mut s = v[1..].to_vec();
+            if !rev {
+                s.reverse();
+            }
+            let r = rt.host.elab().m.st().instantiate_rev(v[0], &s);
+            Ok(expr(&mut rt.host, r) as u64)
+        }
+        None => Ok(terms::instantiate(rt, e, 0, subst, rev)? as u64),
+    }
+}
+fn instantiate<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let s = objs(a[1] as O);
+    inst_go(rt, a[0] as O, &s, false)
+}
+fn instantiate1<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    inst_go(rt, a[0] as O, &[a[1] as O], false)
+}
+fn instantiate_rev<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let s = objs(a[1] as O);
+    inst_go(rt, a[0] as O, &s, true)
+}
+fn instantiate_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (b, en) = (nat(a[1] as O)?, nat(a[2] as O)?);
+    let s = objs(a[3] as O);
+    if b > en || en > s.len() {
+        return trap("instantiateRange: invalid range");
+    }
+    inst_go(rt, a[0] as O, &s[b..en], false)
+}
+fn instantiate_rev_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (b, en) = (nat(a[1] as O)?, nat(a[2] as O)?);
+    let s = objs(a[3] as O);
+    if b > en || en > s.len() {
+        return trap("instantiateRevRange: invalid range");
+    }
+    inst_go(rt, a[0] as O, &s[b..en], true)
+}
+/// `abstract`: free variables (or metavariables) `xs` to bound variables, `xs[n - 1]` the innermost.
+fn abstract_go<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<u64> {
+    let mut all = vec![e];
+    all.extend_from_slice(xs);
+    if let Some(v) = known(rt, &all)? {
+        let ids: Option<Vec<u32>> = v[1..]
+            .iter()
+            .map(|&x| match rt.host.elab().m.st_ref().get(x) {
+                E::FVar(i) => Some(i),
+                _ => None,
+            })
+            .collect();
+        if let Some(ids) = ids {
+            let r = rt.host.elab().m.st().abstract_fvars(v[0], &ids);
+            return Ok(expr(&mut rt.host, r) as u64);
+        }
+    }
+    Ok(terms::abstract_(rt, e, xs)? as u64)
+}
+fn abstract_<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let xs = objs(a[1] as O);
+    abstract_go(rt, a[0] as O, &xs)
+}
+fn abstract_range<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let xs = objs(a[2] as O);
+    let n = if is_scalar(a[1] as O) { unbx(a[1] as O).min(xs.len()) } else { xs.len() };
+    abstract_go(rt, a[0] as O, &xs[..n])
+}
+fn lift_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (s, d) = (nat(a[1] as O)?, nat(a[2] as O)?);
+    match handles::try_expr(&mut rt.host, a[0] as O)? {
+        Some(e) => {
+            let r = rt.host.elab().m.st().lift_loose(e, s as u32, d as u32);
+            Ok(expr(&mut rt.host, r) as u64)
+        }
+        None => Ok(terms::lift(rt, a[0] as O, s as u32, d as u32)? as u64),
+    }
+}
+fn lower_loose<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (s, d) = (nat(a[1] as O)?, nat(a[2] as O)?);
+    match handles::try_expr(&mut rt.host, a[0] as O)? {
+        Some(e) => {
+            let r = rt.host.elab().m.st().lower_loose(e, s as u32, d as u32);
+            Ok(expr(&mut rt.host, r) as u64)
+        }
+        None => Ok(terms::lower(rt, a[0] as O, s as u32, d as u32)? as u64),
+    }
+}
+fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let i = nat(a[1] as O)?;
+    match handles::try_expr(&mut rt.host, a[0] as O)? {
+        Some(e) => Ok(rt.host.elab().m.st_ref().has_loose_bvar(e, i as u32) as u64),
+        None => Ok(terms::has_loose_bvar(rt, a[0] as O, i as u32)? as u64),
+    }
+}
+/// Structural equality: ignoring binder names and infos (`eqv`, Lean's `==`) or not (`equal`).
+fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool {
+    if x == y {
+        return true;
+    }
+    let st = rt.host.elab().m.st_ref();
+    let mut todo = vec![(x, y)];
+    while let Some((x, y)) = todo.pop() {
+        if x == y {
+            continue;
+        }
+        match (st.get(x), st.get(y)) {
+            (E::App(f, a), E::App(g, b)) => todo.extend([(f, g), (a, b)]),
+            (E::Lam(n, bi, t, b), E::Lam(m, bj, u, c)) | (E::Pi(n, bi, t, b), E::Pi(m, bj, u, c)) => {
+                if binders && (n != m || bi != bj) {
+                    return false;
+                }
+                todo.extend([(t, u), (b, c)]);
+            }
+            (E::Let(n, t, v, b, nd), E::Let(m, u, w, c, ne)) => {
+                if nd != ne || (binders && n != m) {
+                    return false;
+                }
+                todo.extend([(t, u), (v, w), (b, c)]);
+            }
+            (E::Proj(s, i, e), E::Proj(t, j, f)) => {
+                if s != t || i != j {
+                    return false;
+                }
+                todo.push((e, f));
+            }
+            (E::Str(i), E::Str(j)) => {
+                if st.ex.strs[i as usize] != st.ex.strs[j as usize] {
+                    return false;
+                }
+            }
+            (E::BigNat(i), E::BigNat(j)) => {
+                if st.ex.bignats[i as usize] != st.ex.bignats[j as usize] {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+fn eqv<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let x = to_expr(&mut rt.host, a[0] as O)?;
+    let y = to_expr(&mut rt.host, a[1] as O)?;
+    Ok(eq_terms(rt, x, y, false) as u64)
+}
+fn equal<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let x = to_expr(&mut rt.host, a[0] as O)?;
+    let y = to_expr(&mut rt.host, a[1] as O)?;
+    Ok(eq_terms(rt, x, y, true) as u64)
+}
+fn level_beq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let x = to_level(&mut rt.host, a[0] as O)?;
+    let y = to_level(&mut rt.host, a[1] as O)?;
+    Ok((x == y) as u64)
+}
+fn dbg_to_string<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let e = to_expr(&mut rt.host, a[0] as O)?;
+    let s = format!("{e:?}");
+    Ok(mk_string(&s) as u64)
+}
+/// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
+fn replace<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let f = a[0] as O;
+    let e = to_expr(&mut rt.host, a[1] as O)?;
+    let mut memo = rustc_hash::FxHashMap::default();
+    let r = replace_go(rt, f, e, &mut memo)?;
+    Ok(expr(&mut rt.host, r) as u64)
+}
+fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
+    if let Some(&r) = memo.get(&e) {
+        return Ok(r);
+    }
+    let h = expr(&mut rt.host, e);
+    inc(f);
+    let r = rt.apply(f, &[h])?;
+    let out = if !is_scalar(r) {
+        let v = to_expr(&mut rt.host, unsafe { ctor_get(r, 0) })?;
+        dec(r);
+        v
+    } else {
+        let n = rt.host.elab().m.st_ref().get(e);
+        match n {
+            E::App(g, x) => {
+                let g = replace_go(rt, f, g, memo)?;
+                let x = replace_go(rt, f, x, memo)?;
+                rt.host.elab().m.st().app(g, x)
+            }
+            E::Lam(n, bi, t, b) | E::Pi(n, bi, t, b) => {
+                let t = replace_go(rt, f, t, memo)?;
+                let b = replace_go(rt, f, b, memo)?;
+                if matches!(rt.host.elab().m.st_ref().get(e), E::Lam(..)) { rt.host.elab().m.st().lam(n, bi, t, b) } else { rt.host.elab().m.st().pi(n, bi, t, b) }
+            }
+            E::Let(n, t, v, b, nd) => {
+                let t = replace_go(rt, f, t, memo)?;
+                let v = replace_go(rt, f, v, memo)?;
+                let b = replace_go(rt, f, b, memo)?;
+                rt.host.elab().m.st().mk(E::Let(n, t, v, b, nd))
+            }
+            E::Proj(s, i, y) => {
+                let y = replace_go(rt, f, y, memo)?;
+                rt.host.elab().m.st().mk(E::Proj(s, i, y))
+            }
+            _ => e,
+        }
+    };
+    memo.insert(e, out);
+    Ok(out)
+}
+/// `findImpl? (p : Expr → Bool) (e)`: the first subterm satisfying `p`, pre-order.
+fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let p = a[0] as O;
+    let e = to_expr(&mut rt.host, a[1] as O)?;
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut todo = vec![e];
+    while let Some(x) = todo.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        let h = expr(&mut rt.host, x);
+        inc(p);
+        if rt.apply(p, &[h])? as usize == bx(1) as usize {
+            unsafe {
+                let s = alloc_ctor(1, 1, 0);
+                ctor_set(s, 0, h);
+                return Ok(s as u64);
+            }
+        }
+        match rt.host.elab().m.st_ref().get(x) {
+            E::App(g, y) => todo.extend([y, g]),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
+            E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+            E::Proj(_, _, y) => todo.push(y),
+            _ => {}
+        }
+    }
+    Ok(bx(0) as u64)
+}
+
+/// `evalTactic (stx)` with the tactic, term, meta and core contexts and state references (all borrowed but
+/// `stx`): the elaborator's tactic, on the goals of `Tactic.State`.
+fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (ts_ref, meta_ctx, ms_ref) = (a[2] as O, a[5] as O, a[6] as O);
+    let old = enter(rt, meta_ctx, ms_ref)?;
+    let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
+    let goals_l = unsafe { ctor_get(*cell_val(ts_ref), 0) };
+    let mut goals = super::goals_of(&mut rt.host, goals_l)?;
+    let r = rt.host.elab().eval_tactic(&stx, &mut goals);
+    leave(rt, ms_ref, old)?;
+    match r {
+        Ok(()) => {
+            let gl = super::lean_goals(&mut rt.host, &goals);
+            unsafe {
+                let ts = *cell_val(ts_ref);
+                let ts2 = if is_exclusive(ts) { ts } else { copy_ctor(ts) };
+                if ts2 != ts {
+                    dec(ts);
+                }
+                dec(ctor_get(ts2, 0));
+                ctor_set(ts2, 0, gl);
+                *cell_val(ts_ref) = ts2;
+            }
+            ok(bx(0))
+        }
+        Err(crate::meta::Ex::Error(s)) => meta_error(rt, &s),
+        Err(e) => meta_error(rt, &format!("{e:?}")),
+    }
+}
+
+pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    let b = Own::Borrow;
+    let ps: &[(&str, Prim<H<C>>)] = &[
+        ("Lean.Meta.whnf", whnf),
+        ("Lean.Meta.inferType", infer_type),
+        ("Lean.Meta.isExprDefEqAux", is_def_eq),
+        ("Lean.Meta.isLevelDefEqAux", is_level_def_eq),
+        ("Lean.Meta.synthPending", synth_pending),
+        ("Lean.Meta.synthInstance?", synth_instance),
+        ("Lean.instantiateExprMVarsImp", instantiate_mvars),
+        ("Lean.instantiateLevelMVarsImp", instantiate_lmvars),
+        ("Lean.Expr.data", e_data),
+        ("Lean.Expr.mkData", mk_data),
+        ("Lean.Expr.mkAppData", mk_app_data),
+        ("Lean.Level.mkData", level_mk_data),
+        ("Lean.Expr.instantiate", instantiate),
+        ("Lean.Expr.instantiate1", instantiate1),
+        ("Lean.Expr.instantiateRev", instantiate_rev),
+        ("Lean.Expr.instantiateRange", instantiate_range),
+        ("Lean.Expr.instantiateRevRange", instantiate_rev_range),
+        ("Lean.Expr.abstract", abstract_),
+        ("Lean.Expr.abstractRange", abstract_range),
+        ("Lean.Expr.liftLooseBVars", lift_loose),
+        ("Lean.Expr.lowerLooseBVars", lower_loose),
+        ("Lean.Expr.hasLooseBVar", has_loose_bvar),
+        ("Lean.Expr.eqv", eqv),
+        ("Lean.Expr.equal", equal),
+        ("Lean.Level.beq", level_beq),
+        ("Lean.Expr.dbgToString", dbg_to_string),
+        ("Lean.Expr.replaceImpl", replace),
+        ("Lean.Expr.findImpl?", find),
+        ("Lean.Elab.Tactic.evalTactic", eval_tactic),
+    ];
+    for (n, f) in ps {
+        rt.over(n, *f, b);
+    }
+}
