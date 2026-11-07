@@ -109,7 +109,7 @@ theorem declaration_clone_result {decl out : env.Decl}
   obtain ⟨kind, hk, h⟩ := bind_eq_ok h
   have he := kind_clone_result hk
   subst kind
-  simp only [lift, core.clone.impls.CloneBool.clone, bind_ok] at h
+  simp only [core.clone.impls.CloneBool.clone] at h
   exact (Result.ok_injective h).symm
 
 /-- A successful declaration call enqueues the exact original job in the same term and environment snapshot, before a possible batch submission. -/
@@ -156,6 +156,24 @@ theorem declaration_captures_reads {before after : parse.Input} {decl : env.Decl
       JobReads captured.t captured.env ⟨decl, value, theoremFlag⟩ source := by
   obtain ⟨captured, queued, ht, he, hp, hm⟩ := declaration_captures h
   exact ⟨captured, queued, ht, he, hp, hm, by simpa [ht, he] using hr⟩
+
+/-- Fast declarations have safe flags and retain the exact association between the theorem bit, stored kind and definition body. -/
+theorem fast_declaration_flags {before : parse.Input} {rest : Slice U8}
+    {decl : env.Decl} {value : U32} {theoremFlag : Bool} {len : Usize}
+    (h : parse.Input.fast_declaration before rest = ok (some (decl, value, theoremFlag, len))) :
+    decl.unsafe_ = false ∧ decl.partial = false ∧
+      ((theoremFlag = true ∧ decl.kind = .Opaque) ∨
+        (theoremFlag = false ∧ ∃ hint, decl.kind = .Definition value hint)) := by
+  unfold parse.Input.fast_declaration at h
+  repeat' (first
+    | (simp only [Result.ok.injEq, Option.some.injEq, Prod.mk.injEq,
+        reduceCtorEq, false_and] at h; done)
+    | dependency_step h)
+  all_goals
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := Option.some.inj (Result.ok_injective h)
+    simp_all only [Bool.not_eq_true, Bool.false_eq_true, false_and, true_and,
+      or_false, false_or, Bool.true_eq_false]
+  all_goals exact ⟨_, rfl⟩
 
 end
 
