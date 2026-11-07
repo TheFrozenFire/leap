@@ -1,8 +1,23 @@
-import Sorting.Proofs
+import JS.Verify.Lib.Order
 
-namespace TheAlgorithms.Lib
+/-! Sorted merge invariants over array suffixes. -/
 
-open Sorting
+namespace JS.Verify.Lib
+
+/-- What a merge loop keeps true, for sorted inputs without NaN: `result` is sorted and no greater than anything that remains. -/
+def Invariant (left right result : Array JS.Number) (i j : Nat) : Prop :=
+  result.toList.Pairwise (fun a b => le a b) ∧
+    ∀ a ∈ result.toList, ∀ b ∈ left.toList.drop i ++ right.toList.drop j, le a b
+
+theorem sorted_drop_head {xs : Array JS.Number} (hs : Sorted xs) {i : Nat} (h : i < xs.size) :
+    ∀ b ∈ xs.toList.drop (i + 1), le xs[i] b := by
+  have := hs.sublist (List.drop_sublist i _)
+  rw [List.drop_eq_getElem_cons (by simpa using h), List.pairwise_cons] at this
+  simpa using this.1
+
+theorem mem_drop_succ {l : List α} {b : α} (hb : b ∈ l.drop (i + 1)) : b ∈ l.drop i := by
+  rw [← List.tail_drop] at hb; exact List.mem_of_mem_tail hb
+
 
 theorem invariant_left {left right result : Array JS.Number} {i j : Nat}
     (hl : Sorted left) (hr : Sorted right) (h : i < left.size ∧ j < right.size)
@@ -64,4 +79,23 @@ theorem invariant_finish {left right result : Array JS.Number} {i j : Nat}
   · simp [List.drop_eq_nil_of_le (by rw [Array.length_toList]; exact h)] at ha
   · simp [List.drop_eq_nil_of_le (by rw [Array.length_toList]; exact h)] at hb
 
-end TheAlgorithms.Lib
+/-- The invariant's bound, `result[a] <= left[b]` for `i <= b` and `result[a] <= right[b]` for `j <= b`: no element of `result` is greater than what remains. -/
+theorem bounds_iff {result left right : Array JS.Number} {i j : Nat} :
+    (∀ a (ha : a < result.size), (∀ b (hb : i ≤ b ∧ b < left.size), JS.Number.lessThan left[b] result[a] = some false) ∧
+      ∀ b (hb : j ≤ b ∧ b < right.size), JS.Number.lessThan right[b] result[a] = some false) ↔
+    ∀ x ∈ result.toList, ∀ y ∈ left.toList.drop i ++ right.toList.drop j, le x y := by
+  constructor
+  · intro h x hx y hy
+    obtain ⟨a, ha, rfl⟩ := List.getElem_of_mem hx
+    rcases List.mem_append.mp hy with hy | hy
+    · obtain ⟨k, hk, rfl⟩ := List.mem_drop_iff_getElem.mp hy
+      simpa using (h a (by simpa using ha)).1 (i + k) ⟨by omega, by simp at hk; omega⟩
+    · obtain ⟨k, hk, rfl⟩ := List.mem_drop_iff_getElem.mp hy
+      simpa using (h a (by simpa using ha)).2 (j + k) ⟨by omega, by simp at hk; omega⟩
+  · intro h a ha
+    have hx : result[a] ∈ result.toList := Array.mem_def.mp (Array.getElem_mem ha)
+    refine ⟨fun b hb => h _ hx _ (List.mem_append_left _ ?_), fun b hb => h _ hx _ (List.mem_append_right _ ?_)⟩
+    · exact List.mem_drop_iff_getElem.mpr ⟨b - i, by simp; omega, by simp [Nat.add_sub_cancel' hb.1]⟩
+    · exact List.mem_drop_iff_getElem.mpr ⟨b - j, by simp; omega, by simp [Nat.add_sub_cancel' hb.1]⟩
+
+end JS.Verify.Lib

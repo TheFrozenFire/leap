@@ -2186,8 +2186,9 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            // A term: a proof of an equation or proposition.
-            let e = self.with_synthesize_partial(|el| el.elab_term(&term, None, true, true))?;
+            // A term: a proof of an equation or proposition, its tactic blocks run (Lean's
+            // `elabSimpTheorem`, `synthesizeSyntheticMVars (postpone := .no) (ignoreStuckTC := true)`).
+            let e = self.with_synthesize_as(super::Postpone::Partial, |el| el.elab_term(&term, None, true, true))?;
             let e = self.m.instantiate_mvars(e);
             self.add_hyp_thm(&mut ctx, e, inv, !post)?;
         }
@@ -2271,10 +2272,16 @@ impl<C: Core> Elab<C> {
         self.m.restore(s);
         let ps = ps?;
         let plain = !inv && ps.len() == 1 && ps[0] == val;
+        // Stock's keys where the statement has `no_index` annotations.
+        let stock = self.m.info().no_index_keys.get(&(c, inv)).filter(|ks| ks.len() == ps.len()).cloned();
         let mut out = Vec::new();
         for i in 0..ps.len() {
             let proof = if plain { LocalProof::Const(c) } else { LocalProof::ConstPre(c, i as u32, inv) };
             if let Some((keys, perm)) = self.local_proof_keys_val(proof)? {
+                let keys = match &stock {
+                    Some(ks) => ks[i].clone(),
+                    None => keys,
+                };
                 out.push((proof, keys, perm));
             }
         }

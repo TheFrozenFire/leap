@@ -428,6 +428,15 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
       | .perCtor arity fields => [("arity", toJson arity), ("fields", toJson fields)]
   if let some info := Elab.Structural.eqnInfoExt.find? env n then
     o.emit [("structuralRec", j), ("recArgPos", info.recArgPos)]
+  -- A theorem whose statement has `no_index` annotations, which the kernel export drops: the keys
+  -- of the simp theorems `simp [n]` and `simp [← n]` make of it.
+  if let some (.thmInfo t) := env.find? n then
+    if (t.type.find? Meta.DiscrTree.hasNoindexAnnotation).isSome then
+      for inv in [false, true] do
+        let thms? ← try some <$> (Meta.mkSimpTheoremFromConst n (inv := inv)).run' catch _ => pure none
+        if let some thms := thms? then
+          o.emit [("noIndex", j), ("inv", toJson inv),
+            ("keys", Json.arr (thms.map fun t => toJson (t.keys.map keyToString)))]
 
 /-- Entries that a module adds to extensions, in the order the module adds them. -/
 def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit := do

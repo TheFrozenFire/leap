@@ -1,122 +1,11 @@
 import TheAlgorithmsShallow.BinarySearch
-import Sorting.Order
+import JS.Verify.Lib
+
+open JS.Verify.Lib
 
 namespace TheAlgorithmsShallowProofs.BinarySearchIterative
 
-open JS.Shallow Sorting
-
-/-! ## Comparisons of NaN-free Numbers -/
-
-theorem nonNaN_cases {x : JS.Number} (hx : x.isNaN = false) :
-    (∃ r, x.toRat? = some r) ∨ x = JS.Number.negInf ∨ x = JS.Number.posInf := by
-  by_cases hf : x.isFinite = true
-  · left
-    simp only [JS.Number.toRat?, hf, ↓reduceIte]
-    exact ⟨_, rfl⟩
-  · right
-    have hm : x.magnitude = 0x7ff0000000000000 := by
-      simp only [JS.Number.isFinite, JS.Number.isNaN, decide_eq_true_eq, decide_eq_false_iff_not] at hf hx
-      omega
-    have hb := x.bits.toFin.isLt
-    simp only [UInt64.size] at hb
-    have hbits : x.bits.toNat = 0xfff0000000000000 ∨ x.bits.toNat = 0x7ff0000000000000 := by
-      unfold JS.Number.magnitude at hm
-      change x.bits.toNat < 2^64 at hb
-      omega
-    rcases hbits with h | h
-    · left
-      cases x
-      congr 1
-      exact UInt64.toNat_inj.mp h
-    · right
-      cases x
-      congr 1
-      exact UInt64.toNat_inj.mp h
-
-theorem bits_eq_iff {x y : JS.Number} : x.bits = y.bits ↔ x = y := by
-  constructor
-  · intro hb
-    cases x; cases y; cases hb; rfl
-  · exact congrArg JS.Number.bits
-
-theorem negInf_ne_posInf : JS.Number.negInf ≠ JS.Number.posInf := by decide
-
-/-- `lessThan` is defined outside NaN. -/
-theorem lessThan_some {a b : JS.Number} (ha : a.isNaN = false) (hb : b.isNaN = false) :
-    ∃ c, JS.Number.lessThan a b = some c := by
-  unfold JS.Number.lessThan
-  simp only [ha, hb, Bool.or_false, Bool.false_eq_true, ↓reduceIte]
-  split
-  · exact ⟨_, rfl⟩
-  · split
-    · exact ⟨_, rfl⟩
-    · split <;> exact ⟨_, rfl⟩
-
-/-- `a < b <= c` gives `a < c`. -/
-theorem lt_of_lt_of_le {a b c : JS.Number} (h₁ : lt a b = true) (h₂ : Sorting.le b c) : lt a c = true := by
-  have hab : JS.Number.lessThan a b = some true := by simpa [lt] using h₁
-  obtain ⟨ha, _⟩ := JS.Number.isNaN_of_lessThan hab
-  obtain ⟨hc, _⟩ := JS.Number.isNaN_of_lessThan h₂
-  obtain ⟨d, hd⟩ := lessThan_some ha hc
-  cases d
-  · have : Sorting.le b a := Sorting.le_trans h₂ hd
-    simp [Sorting.le, hab] at this
-  · simp [lt, hd]
-
-/-- `a <= b < c` gives `a < c`. -/
-theorem lt_of_le_of_lt {a b c : JS.Number} (h₁ : Sorting.le a b) (h₂ : lt b c = true) : lt a c = true := by
-  have hbc : JS.Number.lessThan b c = some true := by simpa [lt] using h₂
-  obtain ⟨_, ha⟩ := JS.Number.isNaN_of_lessThan h₁
-  obtain ⟨_, hc⟩ := JS.Number.isNaN_of_lessThan hbc
-  obtain ⟨d, hd⟩ := lessThan_some ha hc
-  cases d
-  · have : Sorting.le c b := Sorting.le_trans hd h₁
-    simp [Sorting.le, hbc] at this
-  · simp [lt, hd]
-
-/-- Strictly equal Numbers are not ordered strictly either way. -/
-theorem lessThan_of_equal {x y : JS.Number} (h : JS.Number.equal x y = true) :
-    JS.Number.lessThan x y = some false ∧ JS.Number.lessThan y x = some false := by
-  have hn : x.isNaN = false ∧ y.isNaN = false := by
-    unfold JS.Number.equal at h
-    split at h
-    · contradiction
-    · rename_i hnn; simpa using hnn
-  rcases nonNaN_cases hn.1 with ⟨a, ha⟩ | rfl | rfl <;>
-    rcases nonNaN_cases hn.2 with ⟨b, hb⟩ | rfl | rfl <;>
-    simp_all [JS.Number.lessThan, JS.Number.equal, bits_eq_iff, negInf_ne_posInf, Ne.symm negInf_ne_posInf]
-
-/-- A strict comparison rules out strict equality. -/
-theorem equal_false_of_lt {x y : JS.Number} (h : lt x y = true) : JS.Number.equal x y = false := by
-  cases he : JS.Number.equal x y
-  · rfl
-  · simp [lt, (lessThan_of_equal he).1] at h
-
-/-- A strict comparison rules out strict equality. -/
-theorem equal_false_of_gt {x y : JS.Number} (h : lt y x = true) : JS.Number.equal x y = false := by
-  cases he : JS.Number.equal x y
-  · rfl
-  · simp [lt, (lessThan_of_equal he).2] at h
-
-/-- `x <= t` and `x !== t` give `x < t` outside NaN. -/
-theorem lt_of_not_lt_of_ne {x t : JS.Number} (hx : x.isNaN = false) (ht : t.isNaN = false)
-    (h : lt t x = false) (he : JS.Number.equal x t = false) : lt x t = true := by
-  obtain ⟨c, hc⟩ := lessThan_some ht hx
-  cases c
-  case true => simp [lt, hc] at h
-  simp only [lt]
-  rcases nonNaN_cases hx with ⟨a, ha⟩ | rfl | rfl <;>
-    rcases nonNaN_cases ht with ⟨b, hb⟩ | rfl | rfl <;>
-    simp_all [JS.Number.lessThan, JS.Number.equal, bits_eq_iff, negInf_ne_posInf, Ne.symm negInf_ne_posInf]
-  · exact Rat.lt_of_le_of_ne (Rat.not_lt.mp hc) he
-  all_goals grind
-
-theorem sorted_le {a : Array JS.Number} (hs : Sorted a) (hn : NoNaN a) {i j : Nat} (hi : i < a.size)
-    (hj : j < a.size) (hij : i ≤ j) : Sorting.le a[i] a[j] := by
-  rcases Nat.lt_or_eq_of_le hij with h | rfl
-  · have := List.pairwise_iff_getElem.mp hs i j (by simpa using hi) (by simpa using hj) h
-    simpa using this
-  · exact Sorting.le_refl (hn _ (Array.getElem_mem hi))
+open JS.Shallow
 
 /-! ## The model -/
 
@@ -166,22 +55,6 @@ def final : SM St R Unit :=
 theorem body_eq : «binarySearchIterative».body =
     SM.seq emptyCheck (SM.seq boundsCheck (SM.seq setMiddle (SM.seq loop final))) := rfl
 
-theorem seq_ok {m k : SM St R Unit} {s s' : St} (h : m s = .ok () s') : SM.seq m k s = k s' := by
-  simp [SM.seq, SM.bind, h]
-
-theorem seq_ret {m k : SM St R Unit} {s s' : St} {r : R} (h : m s = .ret r s') :
-    SM.seq m k s = .ret r s' := by
-  simp [SM.seq, SM.bind, h]
-
-theorem read_eq {a : Array JS.Number} {k : Int} (h₀ : 0 ≤ k) (h₁ : k < a.size) (hn : a.size ≤ 2^30) :
-    read a k = some (some a[k.toNat]) := by
-  have h₂ : 0 ≤ k ∧ k < 2^32 - 1 := by omega
-  have h₃ : 0 ≤ k ∧ k.toNat < a.size := by omega
-  simp only [JS.Shallow.read, JS.Shallow.idx, h₂, h₃, and_self, ↓reduceIte, ↓reduceDIte]
-
-theorem toNum_some (x : JS.Number) : Numeric.toNum (some x) = x := rfl
-theorem toNum_num (x : JS.Number) : Numeric.toNum x = x := rfl
-
 /-- The search window `start..end` of the loop: every element before it is below the target and
 every element after it is above. -/
 structure Inv (a : Array JS.Number) (t : JS.Number) (st en : Int) : Prop where
@@ -200,18 +73,18 @@ theorem cond_eq {a : Array JS.Number} {t x : JS.Number} {st en m : Int} (hr : re
 theorem loopBody_lt {a : Array JS.Number} {t x : JS.Number} {st en m : Int} (hr : read a m = some (some x))
     (hlt : lt t x = true) (h₀ : 0 ≤ st) (h₁ : st ≤ m) (h₂ : m < 2^30) :
     loopBody ⟨a, t, st, en, m⟩ = .ok () ⟨a, t, st, m - 1, (st + (m - 1)) / 2⟩ := by
-  have e₁ : isub m 1 = some (m - 1) := by simp [isub, safe]; omega
-  have e₂ : iadd st (m - 1) = some (st + (m - 1)) := by simp [iadd, safe]; omega
-  have e₃ : isar1 (st + (m - 1)) = some ((st + (m - 1)) / 2) := by simp [isar1]; omega
-  simp [loopBody, SM.seq, SM.bind, SM.ite, SM.lift, SM.step, SM.skip, hr, toNum_some, toNum_num, hlt, e₁, e₂, e₃]
+  have e₁ : isub m 1 = some (m - 1) := isub_of (by omega)
+  have e₂ : iadd st (m - 1) = some (st + (m - 1)) := iadd_of (by omega)
+  have e₃ : isar1 (st + (m - 1)) = some ((st + (m - 1)) / 2) := isar1_of (by omega) (by omega)
+  simp [loopBody, SM.seq, SM.bind, SM.ite, SM.lift, SM.step, SM.skip, hr, toNum_option, num_some, toNum_number, hlt, e₁, e₂, e₃]
 
 theorem loopBody_ge {a : Array JS.Number} {t x : JS.Number} {st en m : Int} (hr : read a m = some (some x))
     (hlt : lt t x = false) (h₀ : 0 ≤ m) (h₁ : m ≤ en) (h₂ : en < 2^30) :
     loopBody ⟨a, t, st, en, m⟩ = .ok () ⟨a, t, m + 1, en, (m + 1 + en) / 2⟩ := by
-  have e₁ : iadd m 1 = some (m + 1) := by simp [iadd, safe]; omega
-  have e₂ : iadd (m + 1) en = some (m + 1 + en) := by simp [iadd, safe]; omega
-  have e₃ : isar1 (m + 1 + en) = some ((m + 1 + en) / 2) := by simp [isar1]; omega
-  simp [loopBody, SM.seq, SM.bind, SM.ite, SM.lift, SM.step, SM.skip, hr, toNum_some, toNum_num, hlt, e₁, e₂, e₃]
+  have e₁ : iadd m 1 = some (m + 1) := iadd_of (by omega)
+  have e₂ : iadd (m + 1) en = some (m + 1 + en) := iadd_of (by omega)
+  have e₃ : isar1 (m + 1 + en) = some ((m + 1 + en) / 2) := isar1_of (by omega) (by omega)
+  simp [loopBody, SM.seq, SM.bind, SM.ite, SM.lift, SM.step, SM.skip, hr, toNum_option, num_some, toNum_number, hlt, e₁, e₂, e₃]
 
 /-- The window does not end before the first element, which is not above the target. -/
 theorem Inv.end_nonneg {a : Array JS.Number} {t : JS.Number} {st en : Int} (hI : Inv a t st en)
@@ -233,7 +106,7 @@ theorem loop_spec {a : Array JS.Number} {t : JS.Number} (hs : Sorted a) (hn : No
   have hel := hI.end_lt
   have hsl := hI.start_le
   have hm : ((st + en) / 2).toNat < a.size := by omega
-  have hr := read_eq (a := a) (k := (st + en) / 2) (by omega) (by omega) hsize
+  have hr := read_getElem (a := a) (k := (st + en) / 2) (by omega) (by omega) (by omega)
   rw [loop, SM.whileLoop_eq, cond_eq hr]
   cases hc : (!(JS.Number.equal a[((st + en) / 2).toNat] t) && decide (st ≤ en))
   · refine ⟨st, en, rfl, hI, ?_⟩
@@ -277,7 +150,7 @@ theorem boundsCheck_eq {a : Array JS.Number} {t x y : JS.Number} {st en m : Int}
   simp only [boundsCheck, SM.ite, SM.bind, SM.lift, Option.bind_some]
   rw [hx, hy]
   have hg : gt t y = lt y t := rfl
-  cases h₁ : lt t x <;> cases h₂ : lt y t <;> simp [toNum_some, toNum_num, hg, h₁, h₂, SM.ret, SM.skip]
+  cases h₁ : lt t x <;> cases h₂ : lt y t <;> simp [toNum_option, num_some, toNum_number, hg, h₁, h₂, SM.ret, SM.skip]
 
 theorem boundsCheck_below {a : Array JS.Number} {t x y : JS.Number} {st en m : Int}
     (hx : read a st = some (some x)) (hy : read a en = some (some y)) (h : lt t x = true) :
@@ -296,8 +169,8 @@ theorem boundsCheck_within {a : Array JS.Number} {t x y : JS.Number} {st en m : 
 
 theorem setMiddle_eq {a : Array JS.Number} {t : JS.Number} {st en m : Int} (h₀ : -2^31 ≤ st + en)
     (h₁ : st + en < 2^31) : setMiddle ⟨a, t, st, en, m⟩ = .ok () ⟨a, t, st, en, (st + en) / 2⟩ := by
-  have e₁ : iadd st en = some (st + en) := by simp [iadd, safe]; omega
-  have e₂ : isar1 (st + en) = some ((st + en) / 2) := by simp [isar1]; omega
+  have e₁ : iadd st en = some (st + en) := iadd_of (by omega)
+  have e₂ : isar1 (st + en) = some ((st + en) / 2) := isar1_of (by omega) (by omega)
   simp [setMiddle, SM.step, e₁, e₂]
 
 theorem final_eq {a : Array JS.Number} {t x : JS.Number} {st en m : Int} (hr : read a m = some (some x)) :
@@ -322,8 +195,8 @@ theorem binarySearchIterative_correct (array : Array JS.Number) (target : JS.Num
     have := Array.size_pos_of_mem hx
     omega
   rw [seq_ok (emptyCheck_ne hne)]
-  have h₀ := read_eq (a := array) (k := 0) (by omega) (by omega) hsize
-  have h₁ := read_eq (a := array) (k := (array.size : Int) - 1) (by omega) (by omega) hsize
+  have h₀ := read_getElem (a := array) (k := 0) (by omega) (by omega) (by omega)
+  have h₁ := read_getElem (a := array) (k := (array.size : Int) - 1) (by omega) (by omega) (by omega)
   simp only [Int.toNat_zero] at h₀
   have hlast : ((array.size : Int) - 1).toNat < array.size := by omega
   cases hlo : lt target array[0]
@@ -348,7 +221,7 @@ theorem binarySearchIterative_correct (array : Array JS.Number) (target : JS.Num
   have hel := hI.end_lt
   have hsl := hI.start_le
   have hm : ((st + en) / 2).toNat < array.size := by omega
-  have hr := read_eq (a := array) (k := (st + en) / 2) (by omega) (by omega) hsize
+  have hr := read_getElem (a := array) (k := (st + en) / 2) (by omega) (by omega) (by omega)
   rw [final_eq hr]
   cases heq : JS.Number.equal array[((st + en) / 2).toNat] target
   · refine ⟨none, by simp, by simp, fun _ x hx => ?_⟩

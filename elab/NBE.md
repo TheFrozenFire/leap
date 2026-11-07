@@ -175,3 +175,15 @@ Of the gap of 558 M (3.5%), none is in the heavy reductions: there the value cor
 
 Where values belong if the term core wins: in reduction only, entered by what a reduction costs as it runs rather than by a prediction of it. The term core's `whnf` runs as it does; a reduction that goes on past a budget of steps (unfoldings, matcher and recursor steps) continues on values from there, and its result is quoted into the caches by term, where `isDefEq` and later queries find it. That keeps values where they win (CompStark's reductions, `decide`-style computation, structural recursion, long matcher chains), keeps them out of the medium reductions where they lose, and needs no rule fitted to logs (the hybrid's routing by head kind lost 4% on held-out code). Unification, instance search and `inferType` stay on terms: their work sharing is keyed by terms (see the section above), and their steps are too small for evaluation to pay.
 
+## Handing reductions over mid-way
+
+The branch `nbe-handover` (`--core reduce`) builds that: the term core's `whnf` and `whnfCore` count their reduction steps (unfoldings, matcher and recursor steps) since the outermost call, and a reduction past a budget continues on values, its answer quoted to the term the term core returns and cached under the same key. It is exact: the query-log replays have the term core's mismatches at every budget, and end to end no fragment changes and the pass sets are the same (902/1036 on the verification corpus, 972/991 on term-mode Mathlib). It saves little:
+
+| budget | CompPoly | CompStark | Aeneas | CompPoly, tactic part | CompStark, tactic part | Aeneas, tactic part | Mathlib |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 1.00 | 0.99 | 1.00 | 0.99 | 0.99 | 1.01 | 1.01 |
+| 8 | 1.00 | 1.00 | 1.00 | 0.99 | 1.00 | 1.00 | 1.00 |
+| 32 | 1.00 | 1.00 | 1.00 | 0.99 | 1.00 | 1.00 | 1.00 |
+
+End to end at budget 8, against the term core of the same build: 8.616 against 8.658 G on the verification corpus (0.995), 11.820 against 11.808 G on Mathlib (1.001); counting the reduction steps in every `whnfCore` call costs the term core itself 0.25%. The verification corpus's slowest declarations do not move (CompPoly's `witness_divByLinearY_decomposition`, 0.885 → 0.875 G): their matcher and recursor steps run in `whnfCore` under `isDefEq` (`kabstract`'s unifications, 90% of that declaration), each step is already expensive (tens of thousands of instructions, half of it substituting into matcher and `casesOn` bodies), and a reduction there is short in steps. Handing a matcher application to values before its first step makes that declaration slower (1.30 G): `isDefEq` goes on with the result, which must be a term, so quoting it substitutes into the alternative's body as the term core does, and the term core reuses, within a declaration, the alternative that a metavariable-free matcher application took, which values cannot key. So mid-way handover does not pay on this workload, and the hook stays on its branch.
+

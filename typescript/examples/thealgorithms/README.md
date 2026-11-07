@@ -44,7 +44,7 @@ The `blocked/` files are diagnostic fixtures, not alternative public APIs. Retai
 
 Search matches use `JS.Number.equal`, the semantics of numeric `===`, not equality of Number bit patterns: `+0` matches `-0`; NaN never matches, including a NaN target. Linear search needs no sortedness or no-NaN precondition. The public iff theorems' size bound ensures that the returned index has an exact, injective binary64 encoding; the semantic array model already enforces the JavaScript capacity bound. Sort permutation uses bit equality, so it preserves signed zeros and even NaN payloads exactly. Sortedness uses JavaScript `<=` for every earlier/later pair, with the necessary no-NaN hypothesis.
 
-Reusable additions live in [`Lib/NumberOrder.lean`](../Lib/NumberOrder.lean), [`Lib/Search.lean`](../Lib/Search.lean), and [`Lib/Merge.lean`](../Lib/Merge.lean). The merge lemmas reuse the established `Sorting.Invariant` and existing array/list facts instead of introducing a different sortedness definition. The proof pain and proposed semantics-package additions are in [PAIN.md](PAIN.md).
+Reusable Number, array, sortedness, permutation and loop-invariant facts live in the semantics package's [`JS.Verify.Lib`](../../semantics/JS/Verify/Lib/README.md), imported by both verification commands. The examples use its single `Sorted` definition. [`Lib/Search.lean`](../Lib/Search.lean) contains the algorithm-specific first-occurrence search predicates and uniqueness theorem. Proof/tool friction is catalogued in [PAIN.md](PAIN.md).
 
 ## Reproducing the checks
 
@@ -55,15 +55,15 @@ git clone https://github.com/TheAlgorithms/TypeScript.git /home/agent/code/theal
 git -C /home/agent/code/thealgorithms-typescript checkout 19b4ced86c99815f142d4a46a028f55487b8038a
 ```
 
-Build each package with warnings treated as failures. On the shared server, the address-space limit below keeps each elaboration below 16 GiB; the new libraries use one Lean worker to avoid thread-allocation failures under that limit.
+Build each package with warnings treated as failures. On the shared server, cap resident memory with a cgroup for the build or Lean's `-M15000` option for a single elaboration, and use one Lean worker. The cgroup below limits all processes of each build to 15 GiB.
 
 ```sh
-ulimit -v 16777216
-export LEAN_NUM_THREADS=1
 cd typescript/semantics
-lake --wfail build
+systemd-run --user --scope -p MemoryMax=15G env LEAN_NUM_THREADS=1 lake --wfail build
+LEAN_NUM_THREADS=1 lake env lean -M15000 -j1 test/verify/Lib.lean
 cd ../examples
-lake --wfail build
+systemd-run --user --scope -p MemoryMax=15G env LEAN_NUM_THREADS=1 lake --wfail build
+systemd-run --user --scope -p MemoryMax=15G env LEAN_NUM_THREADS=1 lake --wfail build TheAlgorithmsShallowProofs
 node thealgorithms/check.mjs /home/agent/code/thealgorithms-typescript
 ```
 
@@ -96,6 +96,6 @@ The complete check script, including fresh link elaboration, thirteen expected `
 
 The link theorem `«f_link»` of a function holds whenever its model returns `some r`; a model that is stuck on an input says nothing about that input. The hand proofs in [`TheAlgorithmsShallowProofs/`](../TheAlgorithmsShallowProofs) show the models return a result and that it is correct.
 
-The sort theorems state that for an array without NaN of at most `2^32 - 1` elements, the JavaScript array capacity, the model returns a result whose returned array and final argument contents are one sorted permutation of the input. The search theorems state that for a sorted array without NaN of at most `2^30` elements and a target other than NaN, the search over `0` to `array.length - 1` returns a result; an index holds an element strictly equal to the target, and `null` means no element is. The bound `2^30` is needed: `(start + end) >> 1` is the floor of the half only while the sum is below `2^31`, and the models are stuck beyond it. Each proof splits the generated body into named pieces with an equation by `rfl` and proves each loop by induction on its measure; it is 220–360 lines and elaborates in 3–7 s. The link theorems and the five correctness theorems depend only on `propext`, `Classical.choice` and `Quot.sound`.
+The sort theorems state that for an array without NaN of at most `2^32 - 1` elements, the JavaScript array capacity, the model returns a result whose returned array and final argument contents are one sorted permutation of the input. The search theorems state that for a sorted array without NaN of at most `2^30` elements and a target other than NaN, the search over `0` to `array.length - 1` returns a result; an index holds an element strictly equal to the target, and `null` means no element is. The bound `2^30` is needed: `(start + end) >> 1` is the floor of the half only while the sum is below `2^31`, and the models are stuck beyond it. Each proof splits the generated body into named pieces with an equation by `rfl`, proves each loop by induction on its measure, and uses `JS.Verify.Lib` for order, array operations and sorting invariants. The link theorems and the five correctness theorems depend only on `propext`, `Classical.choice` and `Quot.sound`.
 
 Measured on the shared host under load, single file with `lake env lean`, including 2.5–3.3 s of imports: the body proofs are 1.1–2.1k characters per TypeScript statement, the link proof 2.3–3.3k characters per function, and a module elaborates in 6–14 s. On the three examples both generators accept, `verify_shallow` against `verify_ts`: `counterFor` 174 against 264 lines (8.4 s against 10.0 s), `isEmpty` 116 against 115 lines (7.9 s against 5.9 s), `linearSearch` 196 against 252 lines (7.7 s against 10.1 s).
