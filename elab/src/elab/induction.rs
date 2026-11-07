@@ -565,9 +565,7 @@ impl<C: Core> Elab<C> {
             return err("induction: unknown eliminator");
         }
         let c = *c;
-        let n = self.m.find(c).map_or(0, |ci| ci.lparams.len());
-        let us: Vec<crate::level::Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
-        Ok(self.m.st().cnst(c, &us))
+        Ok(self.const_fresh(c))
     }
 
     /// Lean's `getElimNameInfo` without `using`: the custom eliminator for the head constants of the
@@ -597,9 +595,10 @@ impl<C: Core> Elab<C> {
         self.default_elim(targets[0], induction)
     }
 
+    /// Lean's `mkConstWithFreshMVarLevels`.
     pub(super) fn const_fresh(&mut self, c: Name) -> Expr {
         let n = self.m.find(c).map_or(0, |ci| ci.lparams.len());
-        let us: Vec<crate::level::Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
+        let us = self.fresh_levels(n);
         self.m.st().cnst(c, &us)
     }
 
@@ -613,10 +612,10 @@ impl<C: Core> Elab<C> {
             return err("induction: major premise type is not an inductive type");
         }
         let name = self.m.st().names.str(ind, if induction { "rec" } else { "casesOn" });
-        let Some(ci) = self.m.find(name) else { return err("induction: eliminator not found") };
-        let n = ci.lparams.len();
-        let us: Vec<crate::level::Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
-        Ok(self.m.st().cnst(name, &us))
+        if self.m.find(name).is_none() {
+            return err("induction: eliminator not found");
+        }
+        Ok(self.const_fresh(name))
     }
 
     /// `induction x (generalizing ys)? (with alts)?` (Lean's `evalInduction`).

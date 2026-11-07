@@ -152,13 +152,13 @@ impl<C: Core> Elab<C> {
         let u = self.m.get_level(t)?;
         Ok(self.mk_const_app("Eq.refl", &[u], &[t, e]))
     }
-    fn get_proof(&mut self, r: SRes) -> R<Expr> {
+    pub(super) fn get_proof(&mut self, r: SRes) -> R<Expr> {
         match r.proof {
             Some(p) => Ok(p),
             None => self.mk_refl(r.expr),
         }
     }
-    fn mk_eq_trans(&mut self, p1: Expr, p2: Expr) -> R<Expr> {
+    pub(super) fn mk_eq_trans(&mut self, p1: Expr, p2: Expr) -> R<Expr> {
         let t1 = self.m.infer(p1)?;
         let t2 = self.m.infer(p2)?;
         let (Some((a, x, y, us)), Some((_, _, z, _))) = (self.eq_parts(t1), self.eq_parts(t2)) else { return err("Eq.trans: equalities expected") };
@@ -183,7 +183,7 @@ impl<C: Core> Elab<C> {
         let v = self.m.get_level(b)?;
         Ok(self.mk_const_app("congrArg", &[u, v], &[a, b, x, y, f, h]))
     }
-    fn mk_congr_fun(&mut self, h: Expr, a: Expr) -> R<Expr> {
+    pub(super) fn mk_congr_fun(&mut self, h: Expr, a: Expr) -> R<Expr> {
         let ht = self.m.infer(h)?;
         let Some((ft, f, g, _)) = self.eq_parts(ht) else { return err("congrFun: equality expected") };
         let ft = self.m.whnf(ft);
@@ -519,7 +519,19 @@ impl<C: Core> Elab<C> {
     }
 
     /// The parameters of `f` applied to `n` arguments (Lean's `FunInfo`).
-    fn param_deps(&mut self, f: Expr, n: usize) -> Vec<ParamDeps> {
+    fn param_deps(&mut self, f: Expr, n: usize) -> std::rc::Rc<Vec<ParamDeps>> {
+        if self.m.st_ref().ex.has_any_mvar(f) {
+            return self.param_deps_core(f, n).into();
+        }
+        let key = (f, n, self.m.transparency());
+        if let Some(r) = self.simp_param_deps.get(&key) {
+            return r.clone();
+        }
+        let r: std::rc::Rc<Vec<ParamDeps>> = self.param_deps_core(f, n).into();
+        self.simp_param_deps.insert(key, r.clone());
+        r
+    }
+    fn param_deps_core(&mut self, f: Expr, n: usize) -> Vec<ParamDeps> {
         let saved = self.m.lctx();
         let r = (|| {
             let ft = self.m.infer(f).ok()?;
@@ -543,7 +555,7 @@ impl<C: Core> Elab<C> {
                     self.mentions(d, xj)
                 }).collect();
                 let xe = self.m.push_local(x, d, None, bi, false);
-                out.push(ParamDeps { inst: bi == BI::Inst, fwd: false, res_dep: false, is_prop, is_dec, back });
+                out.push(ParamDeps { inst: bi == BI::Inst, explicit: bi == BI::Default, fwd: false, res_dep: false, is_prop, is_dec, back });
                 doms.push(d);
                 xs.push(xe);
                 t = self.m.st().instantiate1(b, xe);
@@ -757,6 +769,61 @@ impl<C: Core> Elab<C> {
         };
         self.m.assign(g, proof);
         Ok(Some(goals))
+    }
+
+    /// The congruence step of the conv tactics `arg` and `congr` (Lean's `mkCongrArgZeroThm` and
+    /// `mkCongrThm`): `f args = f args'`, where each selected argument `args[i]` becomes a new `?rᵢ`
+    /// with a new goal `?gᵢ : args[i] = ?rᵢ`. `arg_zero` selects the first argument with the kinds
+    /// of `getCongrSimpKindsForArgZero`; otherwise the explicit arguments the congruence kinds
+    /// equate. Returns the step and the new goals.
+    pub(super) fn conv_congr(&mut self, f: Expr, args: &[Expr], arg_zero: bool) -> R<(SRes, Vec<Expr>)> {
+        let infos = self.param_deps(f, args.len());
+        if infos.len() != args.len() {
+            return err("conv: failed to create congruence theorem");
+        }
+        let kinds = if arg_zero {
+            let mut kinds: Vec<Kind> = Vec::with_capacity(infos.len());
+            for (i, p) in infos.iter().enumerate() {
+                let k = if p.res_dep {
+                    Kind::Fixed
+                } else if i == 0 {
+                    Kind::Eq
+                } else if p.is_prop {
+                    Kind::Cast
+                } else if p.inst && p.is_dec && p.back.iter().any(|&j| kinds[j] == Kind::Eq) {
+                    Kind::Subsingleton
+                } else {
+                    Kind::Fixed
+                };
+                kinds.push(k);
+            }
+            for i in 0..infos.len() {
+                if (i + 1..infos.len()).any(|j| infos[j].back.contains(&i) && matches!(kinds[j], Kind::Eq | Kind::Fixed)) {
+                    kinds[i] = Kind::Fixed;
+                }
+            }
+            if kinds[0] != Kind::Eq {
+                return err("conv: cannot select argument");
+            }
+            kinds
+        } else {
+            Self::congr_kinds(&infos)
+        };
+        let mut changes = Vec::new();
+        let mut goals = Vec::new();
+        for i in 0..args.len() {
+            if kinds[i] != Kind::Eq || !(arg_zero && i == 0 || !arg_zero && infos[i].explicit) {
+                continue;
+            }
+            let ty = self.m.infer(args[i])?;
+            let r = self.m.new_mvar(ty, crate::meta::MKind::Natural);
+            let eq = self.mk_eq(args[i], r)?;
+            let h = self.m.new_mvar(eq, crate::meta::MKind::SyntheticOpaque);
+            goals.push(h);
+            changes.push((i, SRes { expr: r, proof: Some(h) }));
+        }
+        let r = self.congr_steps(f, args.to_vec(), &infos, &kinds, changes)?;
+        Ok((r, goals))
     }
 
     /// The type of parameter `k` of `f` given `args` for the earlier ones.
@@ -1841,6 +1908,10 @@ impl<C: Core> Elab<C> {
             E::FVar(x) => Some(self.m.fdecl(x).name),
             _ => None,
         };
+        self.add_hyp_thm_as(ctx, h, inv, pre, origin)
+    }
+
+    fn add_hyp_thm_as(&mut self, ctx: &mut SimpCtx, h: Expr, inv: bool, pre: bool, origin: Option<Name>) -> R<()> {
         for p in self.preprocess(h, inv)? {
             let Some((keys, perm)) = self.thm_keys(p)? else { continue };
             let i = ctx.local.len() as u32;
@@ -2027,6 +2098,146 @@ impl<C: Core> Elab<C> {
         Ok(HypResult::New(self.mvar_id(ng)))
     }
 
+    /// `simp_all [args]` (Lean's `SimpAll.main`): every propositional hypothesis is a simp theorem;
+    /// each hypothesis no other declaration or the target depends on is simplified by the others
+    /// until nothing changes, then the target. The changed hypotheses (and those after the first
+    /// changed one) are asserted anew and the old ones cleared where possible.
+    pub(super) fn tac_simp_all(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
+        struct Entry {
+            fvar: u32,
+            name: Name,
+            id: Name,
+            orig: Expr,
+            ty: Expr,
+            proof: Expr,
+        }
+        let g = self.main_goal_pub(goals)?;
+        let only = stx.arg(3).nargs() > 0;
+        let mut ctx = self.simp_ctx(only, &stx.arg(4), g)?;
+        let fail = ctx.cfg.fail_if_unchanged;
+        ctx.cfg.fail_if_unchanged = false;
+        let target = self.goal_type(g);
+        let lctx = self.m.lctx();
+        let xs = self.m.ctx_fvars(lctx);
+        let id_base = self.m.n("_simp_all");
+        let mut next_id = 0u64;
+        let mut entries = Vec::new();
+        for &x in &xs {
+            let (ty, name) = {
+                let d = self.m.fdecl(x);
+                (d.ty, d.name)
+            };
+            if !self.m.is_prop(ty) || ctx.erased.contains(&name) {
+                continue;
+            }
+            let h = self.m.st().fvar(x);
+            let id = self.m.st().names.num(id_base, next_id);
+            next_id += 1;
+            self.add_hyp_thm_as(&mut ctx, h, false, false, Some(id))?;
+            let dep = self.mentions(target, x) || xs.iter().any(|&y| y != x && {
+                let t = self.m.fdecl(y).ty;
+                self.mentions(t, x)
+            });
+            if !dep {
+                let ty = self.m.instantiate_mvars(ty);
+                entries.push(Entry { fvar: x, name, id, orig: ty, ty, proof: h });
+            }
+        }
+        let fvar_ids: Vec<Name> = entries.iter().map(|e| e.id).collect();
+        let mut cur = g;
+        let closed = 'run: loop {
+            let mut modified = false;
+            for i in 0..entries.len() {
+                let (id, ty, proof) = (entries[i].id, entries[i].ty, entries[i].proof);
+                let fresh = ctx.erased.insert(id);
+                ctx.cache.clear();
+                self.goal_type(cur);
+                let r = self.simp(&mut ctx, ty);
+                if fresh {
+                    ctx.erased.remove(&id);
+                }
+                let r = r?;
+                let proof2 = match r.proof {
+                    None => proof,
+                    Some(p) => self.mk_const_app("Eq.mp", &[crate::level::LevelStore::ZERO], &[ty, r.expr, p, proof]),
+                };
+                if self.m.st_ref().is_const_of(r.expr, self.m.k().false_) {
+                    let t = self.goal_type(cur);
+                    let u = self.m.get_level(t)?;
+                    let v = self.mk_const_app("False.elim", &[u], &[t, proof2]);
+                    self.m.assign(cur, v);
+                    break 'run true;
+                }
+                if r.expr != ty {
+                    // The hypothesis as it was is no longer a theorem; its new form is, by a new id.
+                    ctx.erased.insert(fvar_ids[i]);
+                    let id2 = self.m.st().names.num(id_base, next_id);
+                    next_id += 1;
+                    let hint = if r.proof.is_none() { self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[r.expr, proof2]) } else { proof2 };
+                    self.add_hyp_thm_as(&mut ctx, hint, false, false, Some(id2))?;
+                    entries[i].ty = r.expr;
+                    entries[i].proof = proof2;
+                    entries[i].id = id2;
+                    modified = true;
+                }
+            }
+            ctx.cache.clear();
+            let before = self.m.mdecl(cur).ty;
+            match self.simp_target(&mut ctx, cur)? {
+                None => break true,
+                Some(ng) => {
+                    if ng != cur || self.m.mdecl(ng).ty != before {
+                        modified = true;
+                    }
+                    cur = ng;
+                }
+            }
+            if !modified {
+                break false;
+            }
+        };
+        if closed {
+            goals.remove(0);
+            return Ok(());
+        }
+        // `assertHypotheses` then `tryClearMany`.
+        let mut assert = Vec::new();
+        let mut clear = Vec::new();
+        let mut changed = false;
+        for e in &entries {
+            if self.m.st_ref().is_const_of(e.ty, self.m.k().true_) {
+                clear.push(e.fvar);
+            } else if changed || e.ty != e.orig {
+                clear.push(e.fvar);
+                assert.push((e.name, e.ty, e.proof));
+                changed = true;
+            }
+        }
+        if fail && cur == g && assert.is_empty() && clear.is_empty() {
+            return err("simp_all made no progress");
+        }
+        let t = self.goal_type(cur);
+        let saved = self.m.lctx();
+        let mut hs = Vec::new();
+        for &(n, ty, _) in &assert {
+            hs.push(self.m.push_local(n, ty, None, BI::Default, false));
+        }
+        let ng = self.m.new_mvar(t, crate::meta::MKind::SyntheticOpaque);
+        let lam = self.m.mk_lambda(&hs, ng)?;
+        self.m.set_lctx(saved);
+        let proofs: Vec<Expr> = assert.iter().map(|a| a.2).collect();
+        let v = self.m.st().apps(lam, &proofs);
+        self.m.assign(cur, v);
+        let mut out = self.mvar_id(ng);
+        for x in clear.into_iter().rev() {
+            if let Ok(g2) = self.clear(out, x) {
+                out = g2;
+            }
+        }
+        goals[0] = out;
+        Ok(())
+    }
+
     /// `unfold ids (at loc)?` (Lean's `evalUnfold`): each declaration by `Meta.unfold`, each `let`
     /// variable by its value.
     pub(super) fn tac_unfold(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
@@ -2034,36 +2245,42 @@ impl<C: Core> Elab<C> {
             let g = self.main_goal_pub(goals)?;
             let lctx = self.m.mdecl(g).lctx;
             self.m.set_lctx(lctx);
-            let Some(n) = id.ident_name() else { return err("unfold: identifier expected") };
-            let pre = if let Some((x, fs)) = self.resolve_local(n) {
-                if !fs.is_empty() {
-                    return err("unfold: unknown declaration");
-                }
-                UnfoldPre::Local(self.m.fvar_id(x))
-            } else {
-                let cs = self.resolve_name(n, id.pre(), &[])?;
-                let [(c, fs)] = cs.as_slice() else { return err("unfold: ambiguous declaration") };
-                let Some(c) = self.m.st_ref().const_name(*c).filter(|_| fs.is_empty()) else { return err("unfold: unknown declaration") };
-                let eq_def = self.m.st().names.str(c, "eq_def");
-                if let Some(ci) = self.m.find(eq_def) {
-                    let mut arity = 0;
-                    let mut t = ci.ty;
-                    while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                        arity += 1;
-                        t = b;
-                    }
-                    UnfoldPre::EqDef { decl: c, eq_def, arity }
-                } else {
-                    UnfoldPre::Delta(c)
-                }
-            };
-            let cfg = SimpCfg { neutral: true, ..SimpCfg::default() };
-            let mut ctx = SimpCtx::new(Vec::new(), cfg);
-            ctx.simprocs = false;
-            ctx.unfold_pre = Some(pre);
+            let mut ctx = self.unfold_ctx(id)?;
             self.simp_location(&mut ctx, &stx.arg(2), goals)?;
         }
         Ok(())
+    }
+
+    /// The simp context of `unfold id` in the current local context.
+    pub(super) fn unfold_ctx(&mut self, id: &Syntax) -> R<SimpCtx> {
+        let Some(n) = id.ident_name() else { return err("unfold: identifier expected") };
+        let pre = if let Some((x, fs)) = self.resolve_local(n) {
+            if !fs.is_empty() {
+                return err("unfold: unknown declaration");
+            }
+            UnfoldPre::Local(self.m.fvar_id(x))
+        } else {
+            let cs = self.resolve_name(n, id.pre(), &[])?;
+            let [(c, fs)] = cs.as_slice() else { return err("unfold: ambiguous declaration") };
+            let Some(c) = self.m.st_ref().const_name(*c).filter(|_| fs.is_empty()) else { return err("unfold: unknown declaration") };
+            let eq_def = self.m.st().names.str(c, "eq_def");
+            if let Some(ci) = self.m.find(eq_def) {
+                let mut arity = 0;
+                let mut t = ci.ty;
+                while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                    arity += 1;
+                    t = b;
+                }
+                UnfoldPre::EqDef { decl: c, eq_def, arity }
+            } else {
+                UnfoldPre::Delta(c)
+            }
+        };
+        let cfg = SimpCfg { neutral: true, ..SimpCfg::default() };
+        let mut ctx = SimpCtx::new(Vec::new(), cfg);
+        ctx.simprocs = false;
+        ctx.unfold_pre = Some(pre);
+        Ok(ctx)
     }
 
     /// `simpa [args] (using e)?`: simplify the target, and `e`'s type the same way, then close the
@@ -2225,8 +2442,9 @@ enum HypResult {
 }
 
 #[derive(Clone, Default, Debug)]
-struct ParamDeps {
+pub struct ParamDeps {
     inst: bool,
+    explicit: bool,
     fwd: bool,
     res_dep: bool,
     is_prop: bool,

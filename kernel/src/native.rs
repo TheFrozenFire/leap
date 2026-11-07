@@ -3,8 +3,7 @@
 //! checker, an executable oracle, a list of accepted input hashes, or an axiom.
 use crate::{
     env::{Decl, Environment, Hints, Kind, Rule},
-    ingest::Record,
-    parse::{Input, array, field, flag, string, uint},
+    parse::{Input, flag, uint},
     term::*,
 };
 #[cfg(test)]
@@ -12,7 +11,7 @@ use num_bigint::BigUint;
 #[cfg(test)]
 use num_traits::Zero;
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde_json::Value;
+use std::num::NonZeroUsize;
 use std::sync::OnceLock;
 
 pub use crate::verified_shift::shift_right;
@@ -23,117 +22,147 @@ struct Reference {
     group: FxHashMap<Name, Vec<Name>>,
 }
 
-/// The pinned arithmetic packages, one per supported Lean release.
-const REFERENCES: [&str; 2] = [
+/// The pinned arithmetic packages, one per supported Lean release, in the
+/// order they are tried; each is loaded when it is first tried.
+const REFERENCES: [&str; 3] = [
     include_str!("nat_reference/v4.34.1.ndjson"),
+    include_str!("nat_reference/v4.35.0.ndjson"),
     include_str!("nat_reference/v4.29.1.ndjson"),
 ];
 
 impl Reference {
     fn load(text: &str) -> Self {
-        let mut input = Input::new(1);
-        let mut declarations = FxHashMap::default();
-        let mut group = FxHashMap::default();
+        let mut reference = Self {
+            input: Input::new(NonZeroUsize::MIN),
+            declarations: FxHashMap::default(),
+            group: FxHashMap::default(),
+        };
         let mut doc = crate::json::Document::default();
-        for line in text.lines() {
-            let v: Value = match crate::ingest::decode(&mut doc, line) {
-                Ok(Record::Other(v)) => *v,
-                Ok(record) => {
-                    input
-                        .commit(record)
-                        .expect("invalid built-in reference term");
-                    continue;
-                }
-                Err(e) => panic!("invalid built-in reference record: {e}"),
-            };
-            if v.get("meta").is_some() {
-                continue;
-            }
-            let mut members = Vec::new();
-            if let Some(v) = v.get("inductive") {
-                for d in array(field(v, "types").unwrap()).unwrap() {
-                    let d = input
-                        .base_decl(
-                            d,
-                            Kind::Inductive {
-                                params: uint(d, "numParams").unwrap(),
-                                indices: uint(d, "numIndices").unwrap(),
-                                ctors: input.names(field(d, "ctors").unwrap()).unwrap(),
-                                recursive: flag(d, "isRec").unwrap(),
-                                all: input.names(field(d, "all").unwrap()).unwrap(),
-                            },
-                        )
-                        .unwrap();
-                    members.push(d.name);
-                    declarations.insert(d.name, d);
-                }
-                for d in array(field(v, "ctors").unwrap()).unwrap() {
-                    let d = input
-                        .base_decl(
-                            d,
-                            Kind::Constructor {
-                                induct: input.name(field(d, "induct").unwrap()).unwrap(),
-                                params: uint(d, "numParams").unwrap(),
-                                fields: uint(d, "numFields").unwrap(),
-                            },
-                        )
-                        .unwrap();
-                    members.push(d.name);
-                    declarations.insert(d.name, d);
-                }
-                for d in array(field(v, "recs").unwrap()).unwrap() {
-                    let rules = array(field(d, "rules").unwrap())
-                        .unwrap()
-                        .iter()
-                        .map(|r| Rule {
-                            ctor: input.name(field(r, "ctor").unwrap()).unwrap(),
-                            nfields: uint(r, "nfields").unwrap(),
-                            rhs: input.expr(field(r, "rhs").unwrap()).unwrap(),
-                        })
-                        .collect();
-                    let d = input
-                        .base_decl(
-                            d,
-                            Kind::Recursor {
-                                params: uint(d, "numParams").unwrap(),
-                                indices: uint(d, "numIndices").unwrap(),
-                                motives: uint(d, "numMotives").unwrap(),
-                                minors: uint(d, "numMinors").unwrap(),
-                                rules,
-                                k: flag(d, "k").unwrap(),
-                                induct: 0,
-                            },
-                        )
-                        .unwrap();
-                    members.push(d.name);
-                    declarations.insert(d.name, d);
-                }
+        let bytes = text.as_bytes();
+        let mut start = 0;
+        while start < bytes.len() {
+            let end = line_end(bytes, start);
+            // A line ends at `\n` or `\r\n`; the last line may lack its ending.
+            let line = if end < bytes.len() && end > start && bytes[end - 1] == b'\r' {
+                &text[start..end - 1]
             } else {
-                let (key, v) = v.as_object().unwrap().iter().next().unwrap();
-                let kind = match key.as_str() {
-                    "def" => Kind::Definition {
-                        value: input.expr(field(v, "value").unwrap()).unwrap(),
-                        hints: Hints::Opaque,
-                    },
-                    "axiom" => Kind::Axiom,
-                    "thm" | "opaque" => Kind::Opaque,
-                    "quot" => Kind::Quot(string(field(v, "kind").unwrap()).unwrap().into()),
-                    _ => panic!("unknown reference declaration"),
-                };
-                let d = input.base_decl(v, kind).unwrap();
-                members.push(d.name);
-                declarations.insert(d.name, d);
-            }
-            for &n in &members {
-                group.insert(n, members.clone());
-            }
+                &text[start..end]
+            };
+            reference.record(&mut doc, line);
+            start = end + 1;
         }
-        Self {
+        reference
+    }
+
+    fn record(&mut self, doc: &mut crate::json::Document, line: &str) {
+        let Self {
             input,
             declarations,
             group,
+        } = self;
+        let record = match crate::ingest::decode(doc, line) {
+            Ok(record) => record,
+            Err(e) => panic!("invalid built-in reference record: {e}"),
+        };
+        let Some(v) = input
+            .commit_term(record)
+            .expect("invalid built-in reference term")
+        else {
+            return;
+        };
+        if v.get("meta").is_some() {
+            return;
+        }
+        let mut members = Vec::new();
+        if let Some(v) = v.get("inductive") {
+            for d in v.field("types").unwrap().elements().unwrap() {
+                let d = input
+                    .base_decl(
+                        d,
+                        Kind::Inductive {
+                            params: uint(d, "numParams").unwrap(),
+                            indices: uint(d, "numIndices").unwrap(),
+                            ctors: input.names(d.field("ctors").unwrap()).unwrap(),
+                            recursive: flag(d, "isRec").unwrap(),
+                            all: input.names(d.field("all").unwrap()).unwrap(),
+                        },
+                    )
+                    .unwrap();
+                members.push(d.name);
+                declarations.insert(d.name, d);
+            }
+            for d in v.field("ctors").unwrap().elements().unwrap() {
+                let d = input
+                    .base_decl(
+                        d,
+                        Kind::Constructor {
+                            induct: input.name(d.field("induct").unwrap()).unwrap(),
+                            params: uint(d, "numParams").unwrap(),
+                            fields: uint(d, "numFields").unwrap(),
+                        },
+                    )
+                    .unwrap();
+                members.push(d.name);
+                declarations.insert(d.name, d);
+            }
+            for d in v.field("recs").unwrap().elements().unwrap() {
+                let rules = d
+                    .field("rules")
+                    .unwrap()
+                    .elements()
+                    .unwrap()
+                    .map(|r| Rule {
+                        ctor: input.name(r.field("ctor").unwrap()).unwrap(),
+                        nfields: uint(r, "nfields").unwrap(),
+                        rhs: input.expr(r.field("rhs").unwrap()).unwrap(),
+                    })
+                    .collect();
+                let d = input
+                    .base_decl(
+                        d,
+                        Kind::Recursor {
+                            params: uint(d, "numParams").unwrap(),
+                            indices: uint(d, "numIndices").unwrap(),
+                            motives: uint(d, "numMotives").unwrap(),
+                            minors: uint(d, "numMinors").unwrap(),
+                            rules,
+                            k: flag(d, "k").unwrap(),
+                            induct: 0,
+                        },
+                    )
+                    .unwrap();
+                members.push(d.name);
+                declarations.insert(d.name, d);
+            }
+        } else {
+            let (key, v) = v.members().next().unwrap();
+            let kind = match &*key.unwrap() {
+                "def" => Kind::Definition {
+                    value: input.expr(v.field("value").unwrap()).unwrap(),
+                    hints: Hints::Opaque,
+                },
+                "axiom" => Kind::Axiom,
+                "thm" | "opaque" => Kind::Opaque,
+                "quot" => Kind::Quot(v.field("kind").unwrap().as_str().unwrap().into()),
+                _ => panic!("unknown reference declaration"),
+            };
+            let d = input.base_decl(v, kind).unwrap();
+            members.push(d.name);
+            declarations.insert(d.name, d);
+        }
+        for &n in &members {
+            group.insert(n, members.clone());
         }
     }
+}
+
+/// The index of the first `\n` in `bytes` at or after `start`, or the length.
+fn line_end(bytes: &[u8], start: usize) -> usize {
+    let mut i = start;
+    while i < bytes.len() && bytes[i] != b'\n' {
+        i += 1;
+    }
+    i
 }
 
 struct Match<'a> {
@@ -287,11 +316,17 @@ impl Match<'_> {
 /// Whether operation `name`'s whole defining package is one of the pinned
 /// references.
 pub fn authorized(t: &Terms, env: &Environment, name: Name) -> bool {
-    static LOADED: OnceLock<Vec<Reference>> = OnceLock::new();
-    LOADED
-        .get_or_init(|| REFERENCES.map(Reference::load).into())
-        .iter()
-        .any(|reference| matches(reference, t, env, name))
+    static LOADED: [OnceLock<Reference>; REFERENCES.len()] =
+        [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    let mut i = 0;
+    while i < REFERENCES.len() {
+        let reference = LOADED[i].get_or_init(|| Reference::load(REFERENCES[i]));
+        if matches(reference, t, env, name) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> bool {
@@ -369,7 +404,7 @@ mod tests {
         }
     }
     fn pinned_arithmetic_package_authorizes_its_operations(source: &str) {
-        let mut input = Input::new(1);
+        let mut input = Input::new(NonZeroUsize::MIN);
         input.read(source.as_bytes(), None).unwrap();
         for operation in [
             "add",

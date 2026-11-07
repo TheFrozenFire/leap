@@ -94,11 +94,18 @@ impl Environment {
         if let Some(&n) = self.name_map.get(s) {
             return n;
         }
+        let bytes = s.as_bytes();
         let mut n = 0;
-        for part in s.split('.') {
-            if !part.is_empty() {
-                n = self.str_name(n, part);
+        let mut start = 0;
+        let mut i = 0;
+        while i <= bytes.len() {
+            if i == bytes.len() || bytes[i] == b'.' {
+                if i > start {
+                    n = self.str_name(n, &s[start..i]);
+                }
+                start = i + 1;
             }
+            i += 1;
         }
         n
     }
@@ -114,15 +121,12 @@ impl Environment {
             std::collections::hash_map::Entry::Occupied(found) => return *found.get(),
             std::collections::hash_map::Entry::Vacant(entry) => entry,
         };
-        let (pre, part) = match entry.key() {
+        let key = entry.key().clone();
+        let (pre, part) = match &key {
             NameKey::Root => return 0,
             NameKey::Str(pre, part) => (
                 *pre,
-                if part.is_empty()
-                    || part.contains('.')
-                    || part.starts_with('#')
-                    || part.contains(['«', '»'])
-                {
+                if needs_escape(part) {
                     Arc::<str>::from(format!("«{part}»"))
                 } else {
                     part.clone()
@@ -140,8 +144,8 @@ impl Environment {
             text.push_str(&part);
             text.into()
         };
-        self.name_keys.push(entry.key().clone());
         entry.insert(n);
+        self.name_keys.push(key);
         self.names.push(display.clone());
         self.name_map.insert(display, n);
         n
@@ -198,6 +202,26 @@ impl Environment {
         self.decls.insert(d.name, Arc::new(d));
         Ok(())
     }
+}
+
+/// Whether a name component is displayed between « and »: when it is empty,
+/// starts with `#`, or contains `.`, `«` or `»`. UTF-8 encodes « as C2 AB and
+/// » as C2 BB, and C2 starts a character wherever it occurs.
+fn needs_escape(part: &str) -> bool {
+    let b = part.as_bytes();
+    if b.is_empty() || b[0] == b'#' {
+        return true;
+    }
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'.'
+            || (b[i] == 0xC2 && i + 1 < b.len() && (b[i + 1] == 0xAB || b[i + 1] == 0xBB))
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 #[cfg(test)]

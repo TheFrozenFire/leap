@@ -243,6 +243,33 @@ impl Storage {
             Node::Nat(_) | Node::Str(_) => Meta::default(),
         })
     }
+    /// The node equal to `node` among the ones hinted at `hash` in the base
+    /// or the local hints.
+    #[inline]
+    fn find_hinted(&self, hash: u64, base: bool, node: &Node, leaf: bool) -> Option<u32> {
+        let mut bucket = if base {
+            self.hints.get_base(&hash)
+        } else {
+            self.hints.get_local(&hash)
+        };
+        while let Some(found) = bucket {
+            let index = found.id;
+            if let Some(old) = self.nodes.try_get(index as usize) {
+                // A leaf is shared only with one of the same parameter flag.
+                let respects = match node {
+                    Node::Sort(_) | Node::Const(..) => {
+                        !leaf || self.meta[index as usize].polymorphic
+                    }
+                    _ => true,
+                };
+                if crate::verified_node_eq::same(old, node) && respects {
+                    return Some(index);
+                }
+            }
+            bucket = found.rest.as_deref();
+        }
+        None
+    }
     /// The node equal to `node`, appending it if there is none; `hints` is
     /// whether to look for an equal one and record it for later lookups.
     fn node(&mut self, node: Node, leaf: bool, use_hints: bool) -> Option<u32> {
@@ -260,31 +287,11 @@ impl Storage {
         if use_hints {
             let include_base = self.base_len == 0
                 || crate::verified_node_eq::children_before(&node, self.base_len);
-            for phase in 0..2 {
-                let mut bucket = if phase == 0 {
-                    self.hints.get_local(&hash)
-                } else if include_base {
-                    self.hints.get_base(&hash)
-                } else {
-                    None
-                };
-                while let Some(found) = bucket {
-                    let index = found.id;
-                    if let Some(old) = self.nodes.try_get(index as usize) {
-                        // A leaf is shared only with one of the same
-                        // parameter flag.
-                        let respects = match &node {
-                            Node::Sort(_) | Node::Const(..) => {
-                                !leaf || self.meta[index as usize].polymorphic
-                            }
-                            _ => true,
-                        };
-                        if crate::verified_node_eq::same(old, &node) && respects {
-                            return Some(index);
-                        }
-                    }
-                    bucket = found.rest.as_deref();
-                }
+            if let Some(index) = self.find_hinted(hash, false, &node, leaf) {
+                return Some(index);
+            }
+            if include_base && let Some(index) = self.find_hinted(hash, true, &node, leaf) {
+                return Some(index);
             }
         }
         let index = u32::try_from(self.nodes.len()).ok()?;

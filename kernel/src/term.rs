@@ -157,6 +157,9 @@ impl Terms {
     pub fn level(&mut self, n: Univ) -> Level {
         self.u.level(n)
     }
+    pub fn param_levels(&mut self, ps: &[Name]) -> Vec<Level> {
+        self.u.param_levels(ps)
+    }
 
     pub fn succ(&mut self, a: Level) -> Level {
         self.u.succ(a)
@@ -265,9 +268,7 @@ impl Terms {
             }
             let n = match t.nodes[e as usize].clone() {
                 Node::Sort(l) => Node::Sort(t.subst_level(l, ps, us)),
-                Node::Const(n, ls) => {
-                    Node::Const(n, ls.iter().map(|&l| t.subst_level(l, ps, us)).collect())
-                }
+                Node::Const(n, ls) => Node::Const(n, subst_levels(t, &ls, ps, us)),
                 Node::App(a, b) => Node::App(go(t, a, ps, us, cache), go(t, b, ps, us, cache)),
                 Node::Pi(a, b) => Node::Pi(go(t, a, ps, us, cache), go(t, b, ps, us, cache)),
                 Node::Lam(a, b) => Node::Lam(go(t, a, ps, us, cache), go(t, b, ps, us, cache)),
@@ -286,6 +287,18 @@ impl Terms {
             };
             cache.insert(e, r);
             r
+        }
+        fn subst_levels(
+            t: &mut Terms,
+            ls: &[Level],
+            ps: &[Name],
+            us: &[Level],
+        ) -> crate::expr_ast::UniverseArgs {
+            let mut out = Vec::with_capacity(ls.len());
+            for &l in ls {
+                out.push(t.subst_level(l, ps, us));
+            }
+            crate::expr_ast::UniverseArgs::new(out)
         }
         if ps.is_empty()
             || !self.meta[e as usize].polymorphic
@@ -346,6 +359,14 @@ impl Universes {
     pub fn level(&mut self, n: Univ) -> Level {
         crate::verified_level_store::intern(&mut self.levels, &mut self.map, n)
             .expect("universe construction exhausted its representation or used an invalid child")
+    }
+    /// The levels of the universe parameters `ps`.
+    pub fn param_levels(&mut self, ps: &[Name]) -> Vec<Level> {
+        let mut levels = Vec::with_capacity(ps.len());
+        for &p in ps {
+            levels.push(self.level(Univ::Param(p)));
+        }
+        levels
     }
     pub fn succ(&mut self, a: Level) -> Level {
         self.level(Univ::Succ(a))

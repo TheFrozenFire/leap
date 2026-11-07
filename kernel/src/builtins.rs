@@ -3,11 +3,46 @@
 use crate::{
     check::{Checker, Result},
     env::{Decl, Environment, Kind},
-    term::{Expr, Node, Terms, Univ},
+    term::{Expr, Level, Name, Node, Terms, Univ},
 };
 
+/// The constructor names of a reserved inductive, in order.
+#[derive(Clone, Copy)]
+enum Ctors {
+    None,
+    TrueIntro,
+    EqRefl,
+    Nat,
+    Bool,
+    NonemptyIntro,
+    IffIntro,
+}
+
+impl Ctors {
+    fn len(self) -> usize {
+        match self {
+            Ctors::None => 0,
+            Ctors::Nat | Ctors::Bool => 2,
+            _ => 1,
+        }
+    }
+    fn name(self, i: usize) -> &'static str {
+        match (self, i) {
+            (Ctors::TrueIntro, 0) => "True.intro",
+            (Ctors::EqRefl, 0) => "Eq.refl",
+            (Ctors::Nat, 0) => "Nat.zero",
+            (Ctors::Nat, 1) => "Nat.succ",
+            (Ctors::Bool, 0) => "Bool.false",
+            (Ctors::Bool, 1) => "Bool.true",
+            (Ctors::NonemptyIntro, 0) => "Nonempty.intro",
+            (Ctors::IffIntro, 0) => "Iff.intro",
+            _ => unreachable!(),
+        }
+    }
+}
+
 enum Shape {
-    Inductive(usize, usize, &'static [&'static str]),
+    Inductive(usize, usize, Ctors),
     Constructor(&'static str, usize, usize),
     Axiom,
 }
@@ -31,25 +66,8 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
             Err("reserved quotient name is not a quotient declaration".into())
         };
     }
-    let (arity, shape) = match name {
-        "False" => (0, Shape::Inductive(0, 0, &[])),
-        "True" => (0, Shape::Inductive(0, 0, &["True.intro"])),
-        "True.intro" => (0, Shape::Constructor("True", 0, 0)),
-        "Eq" => (1, Shape::Inductive(2, 1, &["Eq.refl"])),
-        "Eq.refl" => (1, Shape::Constructor("Eq", 2, 0)),
-        "Nat" => (0, Shape::Inductive(0, 0, &["Nat.zero", "Nat.succ"])),
-        "Nat.zero" => (0, Shape::Constructor("Nat", 0, 0)),
-        "Nat.succ" => (0, Shape::Constructor("Nat", 0, 1)),
-        "Bool" => (0, Shape::Inductive(0, 0, &["Bool.false", "Bool.true"])),
-        "Bool.false" | "Bool.true" => (0, Shape::Constructor("Bool", 0, 0)),
-        "Nonempty" => (1, Shape::Inductive(1, 0, &["Nonempty.intro"])),
-        "Nonempty.intro" => (1, Shape::Constructor("Nonempty", 1, 1)),
-        "Iff" => (0, Shape::Inductive(2, 0, &["Iff.intro"])),
-        "Iff.intro" => (0, Shape::Constructor("Iff", 2, 2)),
-        "propext" => (0, Shape::Axiom),
-        "Classical.choice" | "Quot.sound" => (1, Shape::Axiom),
-        "Lean.trustCompiler" => (0, Shape::Axiom),
-        _ => return Ok(()),
+    let Some((arity, shape)) = reserved_shape(name) else {
+        return Ok(());
     };
     if d.params.len() != arity {
         return Err(format!("reserved declaration universe arity: {name}").into());
@@ -68,11 +86,7 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
             if *params != np
                 || *indices != ni
                 || all.as_slice() != [d.name]
-                || ctors.len() != expected.len()
-                || ctors
-                    .iter()
-                    .zip(expected)
-                    .any(|(&c, n)| env.names[c as usize].as_ref() != *n)
+                || !ctors_match(env, ctors, expected)
             {
                 return Err(format!("reserved inductive package mismatch: {name}").into());
             }
@@ -97,13 +111,72 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
     } else {
         0
     };
-    let one = t.succ(0);
-    let mut store = crate::nbe::Store::default();
-    let mut ck = Checker::new(t, env, &mut store, d.params.clone());
-    let prop = ck.t.node(Node::Sort(0));
-    let type_ = ck.t.node(Node::Sort(one));
-    let sort_u = ck.t.node(Node::Sort(u));
-    let expected: Expr = match name {
+    let mut ck = Checker::new(
+        std::mem::take(t),
+        env,
+        crate::nbe::Store::default(),
+        d.params.clone(),
+    );
+    let r = check_signature(&mut ck, name, u, d.ty);
+    *t = ck.into_parts().0;
+    r
+}
+
+/// Check that `ty` is the canonical type of reserved declaration `name`.
+fn check_signature(ck: &mut Checker<'_>, name: &str, u: Level, ty: Expr) -> Result<()> {
+    let expected = expected_type(ck, name, u)?;
+    if !ck.en.t.same_structure(ty, expected) {
+        return Err(format!("reserved declaration signature mismatch: {name}").into());
+    }
+    Ok(())
+}
+
+/// Whether `ctors` are named as `expected`, in order.
+fn ctors_match(env: &Environment, ctors: &[Name], expected: Ctors) -> bool {
+    if ctors.len() != expected.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < ctors.len() {
+        if env.names[ctors[i] as usize].as_ref() != expected.name(i) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The universe arity and shape of a reserved declaration name.
+fn reserved_shape(name: &str) -> Option<(usize, Shape)> {
+    Some(match name {
+        "False" => (0, Shape::Inductive(0, 0, Ctors::None)),
+        "True" => (0, Shape::Inductive(0, 0, Ctors::TrueIntro)),
+        "True.intro" => (0, Shape::Constructor("True", 0, 0)),
+        "Eq" => (1, Shape::Inductive(2, 1, Ctors::EqRefl)),
+        "Eq.refl" => (1, Shape::Constructor("Eq", 2, 0)),
+        "Nat" => (0, Shape::Inductive(0, 0, Ctors::Nat)),
+        "Nat.zero" => (0, Shape::Constructor("Nat", 0, 0)),
+        "Nat.succ" => (0, Shape::Constructor("Nat", 0, 1)),
+        "Bool" => (0, Shape::Inductive(0, 0, Ctors::Bool)),
+        "Bool.false" | "Bool.true" => (0, Shape::Constructor("Bool", 0, 0)),
+        "Nonempty" => (1, Shape::Inductive(1, 0, Ctors::NonemptyIntro)),
+        "Nonempty.intro" => (1, Shape::Constructor("Nonempty", 1, 1)),
+        "Iff" => (0, Shape::Inductive(2, 0, Ctors::IffIntro)),
+        "Iff.intro" => (0, Shape::Constructor("Iff", 2, 2)),
+        "propext" => (0, Shape::Axiom),
+        "Classical.choice" | "Quot.sound" => (1, Shape::Axiom),
+        "Lean.trustCompiler" => (0, Shape::Axiom),
+        _ => return None,
+    })
+}
+
+/// The canonical type of the reserved declaration `name` at universe `u`.
+fn expected_type(ck: &mut Checker<'_>, name: &str, u: Level) -> Result<Expr> {
+    let one = ck.en.t.succ(0);
+    let prop = ck.en.t.node(Node::Sort(0));
+    let type_ = ck.en.t.node(Node::Sort(one));
+    let sort_u = ck.en.t.node(Node::Sort(u));
+    Ok(match name {
         "False" | "True" => prop,
         "Nat" | "Bool" => type_,
         "True.intro" => ck.named_const("True", &[])?,
@@ -122,7 +195,7 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
                 ck.bind(&[a, x, y], prop, false)
             } else {
                 let eq = ck.named_const("Eq", &[u])?;
-                let r = ck.t.apps(eq, &[a, x, x]);
+                let r = ck.en.t.apps(eq, &[a, x, x]);
                 ck.bind(&[a, x], r, false)
             }
         }
@@ -132,7 +205,7 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
                 ck.bind(&[a], prop, false)
             } else {
                 let ne = ck.named_const("Nonempty", &[u])?;
-                let ne = ck.t.app(ne, a);
+                let ne = ck.en.t.app(ne, a);
                 if name == "Nonempty.intro" {
                     let x = ck.local(a, None);
                     ck.bind(&[a, x], ne, false)
@@ -149,7 +222,7 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
                 ck.bind(&[a, b], prop, false)
             } else {
                 let iff = ck.named_const("Iff", &[])?;
-                let iff = ck.t.apps(iff, &[a, b]);
+                let iff = ck.en.t.apps(iff, &[a, b]);
                 if name == "Iff.intro" {
                     let x = ck.local(a, None);
                     let ab = ck.bind(&[x], b, false);
@@ -161,7 +234,7 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
                 } else {
                     let h = ck.local(iff, None);
                     let eq = ck.named_const("Eq", &[one])?;
-                    let eq = ck.t.apps(eq, &[prop, a, b]);
+                    let eq = ck.en.t.apps(eq, &[prop, a, b]);
                     ck.bind(&[a, b, h], eq, false)
                 }
             }
@@ -172,22 +245,18 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
             let y = ck.local(a, None);
             let relation_type = ck.bind(&[x, y], prop, false);
             let relation = ck.local(relation_type, None);
-            let rxy = ck.t.apps(relation, &[x, y]);
+            let rxy = ck.en.t.apps(relation, &[x, y]);
             let h = ck.local(rxy, None);
             let q = ck.named_const("Quot", &[u])?;
-            let q = ck.t.apps(q, &[a, relation]);
+            let q = ck.en.t.apps(q, &[a, relation]);
             let mk = ck.named_const("Quot.mk", &[u])?;
-            let qx = ck.t.apps(mk, &[a, relation, x]);
-            let qy = ck.t.apps(mk, &[a, relation, y]);
+            let qx = ck.en.t.apps(mk, &[a, relation, x]);
+            let qy = ck.en.t.apps(mk, &[a, relation, y]);
             let eq = ck.named_const("Eq", &[u])?;
-            let eq = ck.t.apps(eq, &[q, qx, qy]);
+            let eq = ck.en.t.apps(eq, &[q, qx, qy]);
             ck.bind(&[a, relation, x, y, h], eq, false)
         }
         "Lean.trustCompiler" => ck.named_const("True", &[])?,
         _ => unreachable!(),
-    };
-    if !ck.t.same_structure(d.ty, expected) {
-        return Err(format!("reserved declaration signature mismatch: {name}").into());
-    }
-    Ok(())
+    })
 }

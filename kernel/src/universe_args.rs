@@ -69,9 +69,3 @@ impl From<Vec<u32>> for UniverseArgs {
         Self::new(values)
     }
 }
-#[cfg(not(verus))]
-impl FromIterator<u32> for UniverseArgs {
-    fn from_iter<T: IntoIterator<Item = u32>>(values: T) -> Self {
-        Self::new(values.into_iter().collect())
-    }
-}

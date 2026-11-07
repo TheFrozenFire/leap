@@ -497,12 +497,45 @@ impl Meta {
         if args.len() < prefix + nalts {
             return Matcher::Partial;
         }
-        let Some(mut fv) = self.instantiate_value(c, us) else { return Matcher::NotMatcher };
+        // The alternative taken and its arguments depend on the matcher's application to its parameters, motive
+        // and discriminants alone; without metavariables, by transparency, they are reused.
+        let mut head = e;
+        for _ in prefix..args.len() {
+            let E::App(f, _) = self.st.get(head) else { unreachable!() };
+            head = f;
+        }
+        let key = (head, self.transparency);
+        let plain = !self.st.ex.has_any_mvar(head);
+        if plain && let Some(r) = self.caches.matcher.get(&key) {
+            return match r.clone() {
+                Some((j, rargs)) => self.matcher_alt(&args, prefix, nalts, j, &rargs),
+                None => Matcher::Stuck,
+            };
+        }
+        let (r, local) = self.matcher_alt_of(c, us, &args, prefix, nalts);
+        if plain && !local {
+            self.caches.matcher.insert(key, r.clone());
+        }
+        match r {
+            Some((j, rargs)) => self.matcher_alt(&args, prefix, nalts, j, &rargs),
+            None => Matcher::Stuck,
+        }
+    }
+    fn matcher_alt(&mut self, args: &[Expr], prefix: usize, nalts: usize, j: usize, rargs: &[Expr]) -> Matcher {
+        let alt = self.st.apps(args[prefix + j], rargs);
+        let res = self.st.apps(alt, &args[prefix + nalts..]);
+        Matcher::Reduced(self.st.head_beta(res))
+    }
+    /// The alternative a matcher application reduces to and the alternative's arguments, `None` when stuck; and
+    /// whether the arguments mention the locals standing for the alternatives.
+    #[allow(clippy::type_complexity)]
+    fn matcher_alt_of(&mut self, c: Name, us: crate::level::Levels, args: &[Expr], prefix: usize, nalts: usize) -> (Option<(usize, Vec<Expr>)>, bool) {
+        let Some(mut fv) = self.instantiate_value(c, us) else { return (None, false) };
         if matches!(self.transparency, T::Reducible | T::Instances | T::Implicit) {
             fv = self.unfold_nested_dite(fv);
         }
         let aux = self.st.apps(fv, &args[..prefix]);
-        let Ok(aux_ty) = self.infer(aux) else { return Matcher::Stuck };
+        let Ok(aux_ty) = self.infer(aux) else { return (None, false) };
         let saved = self.lctx;
         let mut hs = Vec::with_capacity(nalts);
         let mut ty = aux_ty;
@@ -510,7 +543,7 @@ impl Meta {
             ty = self.whnf(ty);
             let E::Pi(x, bi, d, b) = self.st.get(ty) else {
                 self.lctx = saved;
-                return Matcher::Stuck;
+                return (None, false);
             };
             let h = self.push_local(x, d, None, bi, false);
             hs.push(h);
@@ -524,14 +557,35 @@ impl Meta {
         self.at_matcher = old;
         self.lctx = saved;
         let (rf, rargs) = self.st.app_args(r);
-        for (j, &h) in hs.iter().enumerate() {
-            if rf == h {
-                let alt = self.st.apps(args[prefix + j], &rargs);
-                let res = self.st.apps(alt, &args[prefix + nalts..]);
-                return Matcher::Reduced(self.st.head_beta(res));
-            }
+        let Some(j) = hs.iter().position(|&h| rf == h) else { return (None, false) };
+        let first = self.fvar_id(hs[0]);
+        let local = rargs.iter().any(|&a| self.st.has_fvar(a) && self.mentions_fvar_from(a, first));
+        (Some((j, rargs.to_vec())), local)
+    }
+
+    /// Whether `e` mentions a free variable numbered `first` or later.
+    fn mentions_fvar_from(&mut self, e: Expr, first: u32) -> bool {
+        let mut seen = self.st.pool.take();
+        let r = self.mff_go(e, first, &mut seen);
+        self.st.pool.give(seen);
+        r
+    }
+    fn mff_go(&self, e: Expr, first: u32, seen: &mut crate::env::TCache) -> bool {
+        if !self.st.has_fvar(e) || seen.get(e, 0).is_some() {
+            return false;
         }
-        Matcher::Stuck
+        let r = match self.st.get(e) {
+            E::FVar(x) => x >= first,
+            E::App(f, a) => self.mff_go(f, first, seen) || self.mff_go(a, first, seen),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.mff_go(t, first, seen) || self.mff_go(b, first, seen),
+            E::Let(_, t, v, b, _) => self.mff_go(t, first, seen) || self.mff_go(v, first, seen) || self.mff_go(b, first, seen),
+            E::Proj(_, _, x) => self.mff_go(x, first, seen),
+            _ => false,
+        };
+        if !r {
+            seen.put(e, 0, e);
+        }
+        r
     }
 
     pub(crate) fn unfold_nested_dite(&mut self, e: Expr) -> Expr {

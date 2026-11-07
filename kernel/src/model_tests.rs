@@ -281,13 +281,12 @@ fn accepted_inference_and_conversion_obey_finite_set_reading() {
     let mut typed = Vec::new();
     let mut membership = 0;
     let mut skipped = 0;
-    let mut store = crate::nbe::Store::default();
-    let mut ck = Checker::new(&mut t, &env, &mut store, vec![]);
+    let mut ck = Checker::new(t, &env, crate::nbe::Store::default(), vec![]);
     for &e in &initial {
         let Ok(ty) = ck.infer(e, true) else {
             continue;
         };
-        match (model.closed(ck.t, e), model.closed(ck.t, ty)) {
+        match (model.closed(&ck.en.t, e), model.closed(&ck.en.t, ty)) {
             (Ok(v), Ok(a)) => {
                 assert!(
                     model.sets.contains(a, v),
@@ -298,7 +297,7 @@ fn accepted_inference_and_conversion_obey_finite_set_reading() {
                 membership += 1;
                 let w = ck.whnf(e).unwrap();
                 assert_eq!(
-                    model.closed(ck.t, w).unwrap(),
+                    model.closed(&ck.en.t, w).unwrap(),
                     v,
                     "reduction changed a denotation"
                 );
@@ -307,7 +306,7 @@ fn accepted_inference_and_conversion_obey_finite_set_reading() {
             (Ok(v), Err(Outside::HigherUniverse | Outside::TooLarge)) => {
                 skipped += 1;
                 let w = ck.whnf(e).unwrap();
-                assert_eq!(model.closed(ck.t, w).unwrap(), v);
+                assert_eq!(model.closed(&ck.en.t, w).unwrap(), v);
                 typed.push((e, ty, v));
             }
             (Err(Outside::HigherUniverse | Outside::TooLarge), _)
@@ -335,7 +334,7 @@ fn accepted_inference_and_conversion_obey_finite_set_reading() {
         for _ in 0..3 {
             let (_, expected, _) = typed[random(&mut state, typed.len())];
             if ck.check_type(e, expected).unwrap_or(false) {
-                match (model.closed(ck.t, e), model.closed(ck.t, expected)) {
+                match (model.closed(&ck.en.t, e), model.closed(&ck.en.t, expected)) {
                     (Ok(value), Ok(ty)) => {
                         assert!(
                             model.sets.contains(ty, value),
@@ -356,18 +355,18 @@ fn accepted_inference_and_conversion_obey_finite_set_reading() {
     let mut comparisons = 0;
     for &(e, ty, value) in &typed {
         // Checking a lambda/application/let expansion guards more than identities.
-        let shifted = ck.t.node(Node::Bound(0));
-        let identity = ck.t.node(Node::Lam(ty, shifted));
-        let expanded = ck.t.app(identity, e);
+        let shifted = ck.en.t.node(Node::Bound(0));
+        let identity = ck.en.t.node(Node::Lam(ty, shifted));
+        let expanded = ck.en.t.app(identity, e);
         assert!(ck.defeq(e, expanded).unwrap());
-        match model.closed(ck.t, expanded) {
+        match model.closed(&ck.en.t, expanded) {
             Ok(actual) => assert_eq!(actual, value),
             Err(Outside::HigherUniverse | Outside::TooLarge) => skipped += 1,
             error => panic!("unexpected expansion error: {error:?}"),
         }
-        let zeta = ck.t.node(Node::Let(ty, e, shifted));
+        let zeta = ck.en.t.node(Node::Let(ty, e, shifted));
         assert!(ck.defeq(e, zeta).unwrap());
-        assert_eq!(model.closed(ck.t, zeta).unwrap(), value);
+        assert_eq!(model.closed(&ck.en.t, zeta).unwrap(), value);
         for _ in 0..12 {
             let &(other, _, v) = &typed[random(&mut state, typed.len())];
             if value != model.proof && v != model.proof && ck.defeq(e, other).unwrap_or(false) {
@@ -405,14 +404,13 @@ fn reused_locals_stay_fresh_for_open_terms_and_nested_binders() {
     assert_eq!(reading.closed(&terms, impossible).unwrap(), reading.false_);
     let denotation = reading.closed(&terms, value).unwrap();
     assert!(!reading.sets.contains(reading.false_, denotation));
-    let mut store = crate::nbe::Store::default();
-    let mut checker = Checker::new(&mut terms, &env, &mut store, vec![]);
+    let mut checker = Checker::new(terms, &env, crate::nbe::Store::default(), vec![]);
     checker.infer(impossible, true).unwrap();
     checker.infer(value, true).unwrap();
     assert!(!checker.check_type(value, impossible).unwrap_or(false));
     let outer = checker.local(prop, None);
-    let constant = checker.t.node(Node::Lam(prop, outer));
-    let identity = checker.t.node(Node::Lam(prop, zero));
+    let constant = checker.en.t.node(Node::Lam(prop, outer));
+    let identity = checker.en.t.node(Node::Lam(prop, zero));
     checker.infer(constant, true).unwrap();
     checker.infer(identity, true).unwrap();
     assert!(!checker.defeq(constant, identity).unwrap_or(false));
@@ -458,8 +456,7 @@ fn lambda_conversion_checks_the_body_before_untyped_beta() {
     assert_eq!(model.application(left_value, zero).unwrap(), model.proof);
     assert_eq!(model.application(left_value, one).unwrap(), one);
     assert_eq!(model.application(right_value, zero).unwrap(), one);
-    let mut store = crate::nbe::Store::default();
-    let mut checker = Checker::new(&mut t, &env, &mut store, vec![]);
+    let mut checker = Checker::new(t, &env, crate::nbe::Store::default(), vec![]);
     assert!(checker.infer(right, true).is_ok());
     assert!(checker.infer(left, true).is_err());
     assert!(!checker.defeq(left, right).unwrap_or(false));
@@ -496,8 +493,7 @@ fn checked_lambda_proofs_still_require_a_common_proposition() {
     assert_eq!(reading.closed(&t, left).unwrap(), marker);
     assert_eq!(reading.closed(&t, same_proof).unwrap(), marker);
     assert_ne!(reading.closed(&t, right).unwrap(), marker);
-    let mut store = crate::nbe::Store::default();
-    let mut checker = Checker::new(&mut t, &env, &mut store, vec![]);
+    let mut checker = Checker::new(t, &env, crate::nbe::Store::default(), vec![]);
     checker.infer(left, true).unwrap();
     checker.infer(right, true).unwrap();
     checker.infer(same_proof, true).unwrap();

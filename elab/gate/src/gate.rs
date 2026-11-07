@@ -158,7 +158,7 @@ fn feed(input: &mut Input, records: &str) -> Result<(), String> {
 }
 
 pub fn run(export: &str, fragments: &str, out: &str) -> i32 {
-    let threads = std::env::var("KERNEL_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+    let threads = std::env::var("KERNEL_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(std::num::NonZeroUsize::new(4).expect("4 is positive"));
     let from: usize = std::env::var("LEAP_GATE_FROM").ok().map_or(0, |v| v.parse().expect("LEAP_GATE_FROM"));
     let blocks = blocks(fragments);
     let mut input = match crate::snapshot::environment(export, threads) {

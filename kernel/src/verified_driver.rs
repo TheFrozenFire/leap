@@ -1,4 +1,4 @@
-//! Shared worker-count and sticky error aggregation at the verdict boundary.
+//! Shared worker-count and first-error aggregation at the verdict boundary.
 #[cfg(verus)]
 use vstd::prelude::*;
 verified_fn! {
@@ -8,31 +8,46 @@ verified_fn! {
     {if configured<jobs {configured} else {jobs}}
 }
 verified_items! {
-    pub struct Results<E> {result:Result<(),E>}
+    /// The first error of a batch in job order, from the errors the workers
+    /// report, each keyed by the first job of the run it occurred in.
+    pub struct Results<E> {result:Result<(),(usize,E)>}
 }
 #[cfg(verus)]
 verus! {
     impl<E> View for Results<E> {
-        type V=Result<(),E>;
-        closed spec fn view(&self) -> Result<(),E> {self.result}
+        type V=Result<(),(usize,E)>;
+        closed spec fn view(&self) -> Result<(),(usize,E)> {self.result}
+    }
+    pub open spec fn earlier<E>(next:Result<(),(usize,E)>,current:Result<(),(usize,E)>) -> bool {
+        match (current,next) {
+            (Ok(()),_)=>true,
+            (Err(_),Ok(()))=>false,
+            (Err((k,_)),Err((j,_)))=>j<k,
+        }
     }
 }
 verified_impl! {
     [impl<E> Default for Results<E>] {
         fn default() -> (result:Self)
-        [ensures result@==Ok(()),]
+        [ensures result@==Ok::<(),(usize,E)>(()),]
         {Self {result:Ok(())}}
     }
 }
 verified_impl! {
     [impl<E> Results<E>] {
-        pub fn add(&mut self,next:Result<(),E>) -> (_done:())
-        [ensures final(self)@.is_ok()==(old(self)@.is_ok() && next.is_ok()),
-            final(self)@==if old(self)@.is_ok() {next} else {old(self)@},]
-        {if self.result.is_ok() {self.result=next;}}
+        pub fn add(&mut self,next:Result<(),(usize,E)>) -> (_done:())
+        [ensures final(self)@==if earlier(next,old(self)@) {next} else {old(self)@},]
+        {
+            let replace=match (&self.result,&next) {
+                (Ok(()),_)=>true,
+                (Err(_),Ok(()))=>false,
+                (Err((k,_)),Err((j,_)))=>*j<*k,
+            };
+            if replace {self.result=next;}
+        }
         pub fn finish(this:Self) -> (result:Result<(),E>)
-        [ensures result==this@,]
-        {this.result}
+        [ensures result==match this@ {Ok(())=>Ok(()),Err((_,e))=>Err(e)},]
+        {match this.result {Ok(())=>Ok(()),Err((_,e))=>Err(e)}}
     }
 }
 verified_fn! {
