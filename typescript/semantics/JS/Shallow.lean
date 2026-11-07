@@ -12,6 +12,7 @@ import JS.Shallow.Swap
 import JS.Shallow.Effects
 import JS.Shallow.Alloc
 import JS.Shallow.Str
+import JS.Shallow.Destructure
 
 /-!
 # Shallow models over explicit state
