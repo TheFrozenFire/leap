@@ -494,6 +494,9 @@ impl Nbe {
                 return r;
             }
             match self.v_unfold(v) {
+                // An unfolded term goes through the caches by term, as the reference's `whnf` recursion,
+                // so chains of unfoldings that meet share their rest.
+                Some(v2) if v2.term().is_some() => return self.v_whnf(v2),
                 Some(v2) => v = v2,
                 None => return v,
             }
