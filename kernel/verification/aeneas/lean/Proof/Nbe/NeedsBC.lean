@@ -152,4 +152,33 @@ def NeutralArgumentsSpec (W : World) (names : verified_arena.Arena env.NameKey) 
       UsableBy o (G.handles.val v) →
       ∃ vs, appArgs es = some vs ∧ ArgsIn (Rd.ofEngine names self) G key o args.data.val vs
 
+/-- Packed equality-cache keys identify an unordered pair of value handles. -/
+def PairKey (key : U64) (x y : nbe.V) : Prop :=
+  key.val = x.val * 2 ^ 32 + y.val ∨ key.val = y.val * 2 ^ 32 + x.val
+
+/-- A positive closure-identity test certifies conversion and preserves the engine. -/
+def SameClosureSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ConvContract W names nbe.Engine.same_closure
+
+/-- Equality-cache replay certifies conversion in the requested orientation.
+ The unordered-key case requires symmetry of the conversion judgment. -/
+def EqualCacheReplaySpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self x y eager key t hit,
+    Array.index_usize self.s.equal eager = ok t →
+    table.Table.get (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault t key = ok hit →
+    hit.isSome = true → PairKey key x y →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
+      ReadsVal (Rd.ofEngine names self) y b →
+      AtOrigin G (G.pairOrigin x y) Δ fun Δ'' => ConvD W Δ'' a b
+
+/-- Recording a justified congruence verdict changes only comparison caches. -/
+def RecordCongruenceSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self eager key same decided store,
+    nbe.Store.record_congruence self.s eager key same decided = ok store →
+    ∀ G Δ x y a b, Inv W G Δ names self → PairKey key x y →
+      ReadsVal (Rd.ofEngine names self) x a → ReadsVal (Rd.ofEngine names self) y b →
+      (same = true → AtOrigin G (G.pairOrigin x y) Δ fun Δ'' => ConvD W Δ'' a b) →
+      Inv W G Δ names {self with s := store} ∧
+        StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names {self with s := store})
+
 end Kernel.Proof.Nbe.NeedsBC

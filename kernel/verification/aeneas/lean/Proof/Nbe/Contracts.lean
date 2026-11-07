@@ -771,8 +771,9 @@ def probe_spines_loop1 (_W : World)
 def congruent (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   CongruentContract W names (Proof.Core.congruent fs)
-def congruent_step (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def congruent_step (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  CongruentContract W names (Proof.Core.congruent_step fs)
 def congruent_step_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 /-- Conversion of two Π codes compares their domains and codomains. -/
@@ -1256,7 +1257,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.congruent.admissible (CongruentContract W names)
       (by unfold CongruentContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.congruent_step.admissible (CongruentContract W names)
+      (by unfold CongruentContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
