@@ -19,12 +19,26 @@ impl Meta {
     /// Whether a constant may be unfolded at the current transparency.
     pub fn can_unfold_name(&self, n: Name) -> bool {
         let r = self.info.red(n);
-        match self.transparency {
+        let ok = match self.transparency {
             T::All => true,
             T::Default => r != Red::Irreducible,
             T::Instances => matches!(r, Red::Reducible | Red::InstanceReducible),
             T::Implicit => matches!(r, Red::Reducible | Red::InstanceReducible | Red::ImplicitReducible),
             T::Reducible => r == Red::Reducible,
+        };
+        ok || self.at_matcher && self.can_unfold_at_matcher(n)
+    }
+    /// Lean's `canUnfoldAtMatcher` beyond the transparency: `@[match_pattern]` definitions and the
+    /// definitions that expose constructors of literals and decidable equality in discriminants.
+    fn can_unfold_at_matcher(&self, n: Name) -> bool {
+        const NAMES: [&str; 21] = [
+            "OfNat.ofNat", "NatCast.natCast", "Zero.zero", "One.one", "decEq", "Nat.decEq", "Char.ofNat", "Char.ofNatAux",
+            "String.decEq", "List.hasDecEq", "Fin.ofNat", "UInt8.ofNat", "UInt8.decEq", "UInt16.ofNat", "UInt16.decEq", "UInt32.ofNat",
+            "UInt32.decEq", "UInt64.ofNat", "UInt64.decEq", "HMod.hMod", "Mod.mod",
+        ];
+        self.info.match_patterns.contains(&n) || {
+            let s = self.st.names.display(n);
+            NAMES.contains(&s.as_str())
         }
     }
     /// The value of an unfoldable definition (or theorem at `All`).
@@ -503,12 +517,11 @@ impl Meta {
             ty = self.st.instantiate1(b, h);
         }
         let app = self.st.apps(aux, &hs);
-        let old = self.transparency;
-        if matches!(old, T::Reducible | T::Instances | T::Implicit) {
-            self.transparency = T::Default;
-        }
+        // `whnfMatcher`: below default transparency, with `canUnfoldAtMatcher`.
+        let old = self.at_matcher;
+        self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
         let r = self.whnf(app);
-        self.transparency = old;
+        self.at_matcher = old;
         self.lctx = saved;
         let (rf, rargs) = self.st.app_args(r);
         for (j, &h) in hs.iter().enumerate() {
@@ -564,7 +577,7 @@ impl Meta {
     }
 
     pub fn unfold_definition(&mut self, e: Expr) -> Option<Expr> {
-        if self.st.ex.has_any_mvar(e) {
+        if self.at_matcher || self.st.ex.has_any_mvar(e) {
             return self.unfold_definition_core(e);
         }
         let key = (e, self.transparency);
@@ -903,6 +916,17 @@ impl Meta {
         }
         // Free variables are never reused within a declaration and their declarations never change; results for
         // terms with metavariables hold while no assignment changes.
+        // Match reduction's unfolding predicate bypasses the caches, which are by transparency.
+        if self.at_matcher {
+            let e1 = self.whnf_core(e);
+            return if let Some(v) = self.reduce_nat(e1) {
+                v
+            } else if let Some(e2) = self.unfold_definition_core(e1) {
+                self.whnf(e2)
+            } else {
+                e1
+            };
+        }
         let use_cache = !self.st.has_mvar(e);
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         if use_cache {

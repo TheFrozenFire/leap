@@ -421,6 +421,7 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
   if Meta.coeDeclAttr.hasTag env n then o.emit [("coeDecl", j)]
   if isProtected env n then o.emit [("protected", j)]
   if isAuxRecursor env n then o.emit [("auxRecursor", j)]
+  if hasMatchPatternAttribute env n then o.emit [("matchPattern", j)]
   if let some info := noConfusionExt.find? env n then
     o.emit <| ("noConfusion", j) :: match info with
       | .regular arity lhs rhs => [("arity", toJson arity), ("lhs", toJson lhs), ("rhs", toJson rhs)]

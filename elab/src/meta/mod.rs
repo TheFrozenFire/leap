@@ -210,6 +210,8 @@ pub struct Meta {
     pub depth: u32,
     pub allow_level_assign: bool,
     pub transparency: Transparency,
+    /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
+    pub at_matcher: bool,
     pub cfg: defeq::Cfg,
     pub opts: Opts,
     /// The project's options, which every declaration starts from.
@@ -327,6 +329,7 @@ impl Meta {
             depth: 0,
             allow_level_assign: false,
             transparency: Transparency::Default,
+            at_matcher: false,
             cfg: defeq::Cfg::default(),
             opts: Opts::default(),
             project_opts: Opts::default(),

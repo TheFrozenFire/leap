@@ -143,6 +143,8 @@ pub struct Info {
     pub projections: FxHashMap<Name, ProjInfo>,
     pub matchers: FxHashMap<Name, MatcherInfo>,
     pub aux_recursors: FxHashSet<Name>,
+    /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
+    pub match_patterns: FxHashSet<Name>,
     pub no_confusion: FxHashSet<Name>,
     pub elab_as_elim: FxHashSet<Name>,
     pub elab_without_expected_type: FxHashSet<Name>,
@@ -346,6 +348,9 @@ impl Info {
                     let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
                     self.ext_theorems.push(ExtEntry { name: name(names, x), prio: u(&v["priority"]), keys });
                 }
+            }
+            "matchPattern" => {
+                self.match_patterns.insert(name(names, x));
             }
             "auxRecursor" => {
                 self.aux_recursors.insert(name(names, x));
