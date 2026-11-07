@@ -151,4 +151,37 @@ theorem renameSupportEnv_find (place : Name → Name) (hi : Function.Injective p
     exact Bool.eq_iff_iff.mpr (by simp only [beq_iff_eq, hi.eq_iff])
   simp only [List.find?_map, hp]
 
+/-- A renamed template exposes precisely the copied source projection table.
+The constant-presence gate and first-table lookup order are preserved. -/
+theorem renameSupportEnv_findTable (place : Name → Name) (hi : Function.Injective place)
+    (image : Env) (n : Name) :
+    (renameSupportEnv place image).findTable? (place n) =
+      (image.findTable? n).map (renameSupportTable place) := by
+  classical
+  simp only [Env.findTable?, renameSupportEnv_find place hi, Option.isSome_map]
+  split
+  · have hp : ((fun x => x.structName == place n) ∘ renameSupportTable place) =
+        (fun x => x.structName == n) := by
+      funext tbl
+      simp only [Function.comp_apply, renameSupportTable]
+      exact Bool.eq_iff_iff.mpr (by simp only [beq_iff_eq, hi.eq_iff])
+    simp only [renameSupportEnv, List.find?_map, hp]
+  · rfl
+
+/-- Every source field position is available in the renamed support table.
+This is the projection-lookup premise consumed by exact denotation transport. -/
+theorem renameSupportEnv_findProj (place : Name → Name) (hi : Function.Injective place)
+    {image : Env} {n i entry} (hf : image.findProj? n i = some entry) :
+    ∃ copied, (renameSupportEnv place image).findProj? (place n) i = some copied := by
+  unfold Env.findProj? at hf ⊢
+  rw [renameSupportEnv_findTable place hi]
+  cases ht : image.findTable? n with
+  | none => simp only [ht] at hf; cases hf
+  | some tbl =>
+    simp only [ht, Option.map_some] at hf ⊢
+    split at hf
+    · rename_i hlt
+      exact ⟨_, if_pos hlt⟩
+    · cases hf
+
 end Kernel.Proof.Native

@@ -82,4 +82,21 @@ theorem support_denotes_actual {source actual extended : Env} {place : Name → 
     Denotes targetVal actual φ ρ (renameSupportExpr place e) x :=
   (hext.denotes_iff hr).mp (hi.denotes hz hs he h)
 
+/-- Exact copies supply the support interpretation from leaf agreement alone.
+Fresh placement proves lookup correspondence; the model construction proves
+the equality of its interpreted leaves, at every universe assignment. -/
+theorem supportInterpretation_copy (source : Env) (place : Name → Name)
+    (hi : Function.Injective place) (sourceVal targetVal : Name → (Name → Nat) → V)
+    (hv : ∀ n ci, source.find? n = some ci → ∀ φ,
+      sourceVal n φ = targetVal (place n) φ) :
+    SupportInterpretation source (renameSupportEnv place source) place sourceVal targetVal where
+  constants n ci hf := by
+    refine ⟨renameSupportDecl place ci, ?_, ?_, ?_⟩
+    · rw [renameSupportEnv_find place hi, hf]; rfl
+    · rw [renameSupportDecl_params]
+    · intro us φ _
+      rw [renameSupportDecl_params]
+      exact hv n ci hf _
+  projections _ _ _ hf := renameSupportEnv_findProj place hi hf
+
 end Kernel.Proof.Native

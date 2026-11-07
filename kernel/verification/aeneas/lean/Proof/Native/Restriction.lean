@@ -104,6 +104,26 @@ theorem supportExtension_clash {actual support : Env} {n : Name} {ci fixed : Con
     (ha : actual.find? n = some ci) (hs : support.find? n = some fixed) :
     (supportExtension actual support).find? n = some ci := supportExtension_find ha
 
+/-- A missing actual name exposes the fixed support declaration, including
+when other support names clash with unrelated actual declarations. -/
+theorem supportExtension_find_missing {actual support : Env} {n : Name} {ci : ConstantInfo}
+    (ha : actual.find? n = none) (hs : support.find? n = some ci) :
+    (supportExtension actual support).find? n = some ci := by
+  change ((actual.consts ++ support.consts.filter (fun c => (actual.find? c.name).isNone)).find?
+    (fun c => c.name == n)) = some ci
+  rw [List.find?_append]
+  change (actual.find? n).or _ = some ci
+  rw [ha]
+  simp only [Option.none_or, List.find?_filter]
+  have hp : (fun c : ConstantInfo => decide ((actual.find? c.name).isNone ∧ c.name == n)) =
+      (fun c => c.name == n) := by
+    funext c
+    by_cases he : c.name = n
+    · simp [he, ha]
+    · simp [he]
+  rw [hp]
+  exact hs
+
 /-- The append construction satisfies lookup conservation independently of
 name clashes. Compatibility or fresh placement is needed separately to
 supply the certificate's support lookups. -/
@@ -136,15 +156,32 @@ theorem supportExtension_restriction (actual support : Env) (clean : Name → Pr
   members _ hc := List.mem_append_left _ hc
   types := ht
 
-/-- An auxiliary relevant model restricts to the actual image without changing
-any constant's value, its positional universe interpretation, or any clean
-constant's type and membership. The model-construction package supplies
-`RestrictionConditions`; no model of arbitrary extra support is inferred. -/
-theorem relevantModel_restrict {actual extended : Env} {clean : Name → Prop}
-    (hr : RestrictionConditions actual extended clean)
-    (hm : Spec.RelevantModel V extended clean) : Spec.RelevantModel V actual clean := by
-  obtain ⟨cval, hmem, hfalse, heq⟩ := hm
-  refine ⟨cval, ?_, ?_, ?_⟩
+/-- A specified valuation models the clean constants of an image. This is
+`Spec.RelevantModel` with its valuation exposed, so restriction states that
+the actual constants keep their exact values and memberships. The
+model-construction package establishes this for its chosen interpretation of
+the auxiliary image, under `RestrictionConditions`. It is not an extension
+principle for arbitrary valuations or arbitrary added declarations. -/
+def RelevantValuation (image : Env) (clean : Name → Prop)
+    (cval : Name → (Name → Nat) → V) : Prop :=
+  (∀ c ∈ image.consts, clean c.name → ∀ (φ : Name → Nat) (ρ : Nat → V),
+    ∃ T, Denotes cval image φ ρ c.toConstantVal.type T ∧ cval c.name φ ∈ˢ T) ∧
+  (∀ (φ : Name → Nat) (ρ : Nat → V) F,
+    Denotes cval image φ ρ (.const falseName []) F → F = empty) ∧
+  (∀ (u : Level) (φ : Name → Nat) (ρ : Nat → V) E A a b,
+    Denotes cval image φ ρ (.const eqName [u]) E →
+    A ∈ˢ univ (Level.eval φ u) → a ∈ˢ A → b ∈ˢ A →
+    app (app (app E A) a) b = eqv a b)
+
+/-- An auxiliary model restricts at its specified valuation. Every clean
+actual type has exactly the same denotations and its constant remains a
+member of that same type value. Lookup conservation explicitly forbids a
+conflicting support declaration from replacing the actual declaration. -/
+theorem RestrictionConditions.restrict_valuation {actual extended : Env} {clean : Name → Prop}
+    (hr : RestrictionConditions actual extended clean) {cval : Name → (Name → Nat) → V}
+    (hm : RelevantValuation extended clean cval) : RelevantValuation actual clean cval := by
+  obtain ⟨hmem, hfalse, heq⟩ := hm
+  refine ⟨?_, ?_, ?_⟩
   · intro c hc hclean φ ρ
     obtain ⟨T, hT, hC⟩ := hmem c (hr.members c hc) hclean φ ρ
     exact ⟨T, (hr.toLookupExtension.denotes_iff (hr.types c hc hclean)).mp hT, hC⟩
@@ -152,5 +189,15 @@ theorem relevantModel_restrict {actual extended : Env} {clean : Name → Prop}
     exact hfalse φ ρ F (hr.toLookupExtension.denotes hF)
   · intro u φ ρ E A a b hE hA ha hb
     exact heq u φ ρ E A a b (hr.toLookupExtension.denotes hE) hA ha hb
+
+/-- An auxiliary relevant model restricts to the actual image without changing
+any constant's value, its positional universe interpretation, or any clean
+constant's type and membership. The model-construction package supplies
+`RestrictionConditions`; no model of arbitrary extra support is inferred. -/
+theorem relevantModel_restrict {actual extended : Env} {clean : Name → Prop}
+    (hr : RestrictionConditions actual extended clean)
+    (hm : Spec.RelevantModel V extended clean) : Spec.RelevantModel V actual clean := by
+  obtain ⟨cval, hm⟩ := hm
+  exact ⟨cval, hr.restrict_valuation hm⟩
 
 end Kernel.Proof.Native
