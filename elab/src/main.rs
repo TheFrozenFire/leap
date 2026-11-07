@@ -123,6 +123,9 @@ fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String])
     run::run(&mut e, &args[4], &args[5], &run::Options { only, verbose });
     let x = &e.m.as_mut().xcache;
     eprintln!("instance answers from earlier declarations: {} reused, {} not read for the hidden target, {} stored", x.hits, x.refused, x.stores);
+    let st = &e.m.as_mut().st;
+    let (pl, pls) = st.lv.persisted_len();
+    eprintln!("persistent segment: {} terms, {} levels, {} level lists", st.ex.persisted_len(), pl, pls);
     if let Some(q) = &e.m.as_mut().qlog {
         eprintln!("query log: {} queries, {:.1} MB", q.queries, q.bytes as f64 / 1e6);
     }
