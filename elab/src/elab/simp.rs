@@ -521,6 +521,10 @@ impl<C: Core> Elab<C> {
                     let x2 = self.delta_expand(x, c, cache);
                     self.m.st().mk(E::Proj(sn, i, x2))
                 }
+                E::MData(kv, x) => {
+                    let x2 = self.delta_expand(x, c, cache);
+                    self.m.st().mdata(kv, x2)
+                }
                 _ => e,
             }
         };
@@ -578,6 +582,10 @@ impl<C: Core> Elab<C> {
             E::Proj(..) | E::Let(..) => Ok(SRes { expr: self.dsimp(ctx, e)?, proof: None }),
             E::Const(..) => Ok(SRes::same(self.reduce_step(ctx, e)?)),
             E::MVar(_) => Ok(SRes::same(self.m.instantiate_mvars(e))),
+            E::MData(kv, x) => {
+                let r = self.simp(ctx, x)?;
+                Ok(SRes { expr: self.m.st().mdata(kv, r.expr), proof: r.proof })
+            }
             E::FVar(x) => {
                 let d = self.m.fdecl(x);
                 match d.val {
@@ -941,6 +949,7 @@ impl<C: Core> Elab<C> {
         let t = self.goal_type(g);
         let t = self.m.whnf(t);
         let Some((_, lhs, rhs)) = self.match_eq(t) else { return Ok(None) };
+        let lhs = self.cleanup_annotations(lhs);
         let (f, xs) = self.m.st_ref().app_args(lhs);
         if xs.is_empty() {
             return Ok(None);
@@ -1756,7 +1765,7 @@ impl<C: Core> Elab<C> {
                     return Ok(Some(self.mk_const_app("not_not_intro", &[], &[a, xe])));
                 }
             }
-            if self.m.st_ref().is_const_of(prop, self.m.k().true_) {
+            if self.is_true(prop) {
                 return Ok(Some(self.mk_const_app("True.intro", &[], &[])));
             }
             return Ok(None);
@@ -1781,7 +1790,7 @@ impl<C: Core> Elab<C> {
         // Hypotheses of the local context (as `dischargeUsingAssumption?` for equation lemmas, and
         // what simp to `True` finds through `of_eq_true`).
         let r = self.simp(ctx, ty)?;
-        if self.m.st_ref().is_const_of(r.expr, self.m.k().true_) {
+        if self.is_true(r.expr) {
             let h = self.get_proof(r)?;
             return Ok(Some(self.mk_const_app("of_eq_true", &[], &[ty, h])));
         }
@@ -1811,6 +1820,13 @@ impl<C: Core> Elab<C> {
     fn lpo_lt(&mut self, a: Expr, b: Expr) -> bool {
         if a == b {
             return false;
+        }
+        // Metadata is ignored.
+        if let E::MData(_, x) = self.m.st_ref().get(a) {
+            return self.lpo_lt(x, b);
+        }
+        if let E::MData(_, y) = self.m.st_ref().get(b) {
+            return self.lpo_lt(a, y);
         }
         if !self.all_children_lt(b, a) {
             return true;
@@ -1987,6 +2003,10 @@ impl<C: Core> Elab<C> {
                 let x2 = self.dsimp_go(ctx, x, depth + 1, cache)?;
                 if x2 == x { e } else { self.m.st().mk(E::Proj(sn, i, x2)) }
             }
+            E::MData(kv, x) => {
+                let x2 = self.dsimp_go(ctx, x, depth + 1, cache)?;
+                if x2 == x { e } else { self.m.st().mdata(kv, x2) }
+            }
             // `reduceFVar`: a `let` variable given as an argument.
             E::FVar(x) if ctx.unfold_fvars.contains(&x) => {
                 let d = self.m.fdecl(x);
@@ -2030,8 +2050,8 @@ impl<C: Core> Elab<C> {
             if (c == ite && args.len() == 5 && self.simproc_on(ctx, "reduceIte")) || (c == dite && args.len() == 5 && self.simproc_on(ctx, "reduceDIte")) {
                 let cond = args[1];
                 let rc = self.simp(ctx, cond)?;
-                let is_true = self.m.st_ref().is_const_of(rc.expr, self.m.k().true_);
-                let is_false = self.m.st_ref().is_const_of(rc.expr, self.m.k().false_);
+                let is_true = self.is_true(rc.expr);
+                let is_false = self.is_false(rc.expr);
                 if !is_true && !is_false {
                     return Ok(None);
                 }
@@ -2121,7 +2141,7 @@ impl<C: Core> Elab<C> {
             }
             return Ok(Some(g));
         }
-        if self.m.st_ref().is_const_of(r.expr, self.m.k().true_) {
+        if self.is_true(r.expr) {
             let h = self.get_proof(r)?;
             let v = self.mk_const_app("of_eq_true", &[], &[t, h]);
             self.m.assign(g, v);
@@ -2517,6 +2537,8 @@ impl<C: Core> Elab<C> {
             },
             (E::Pi(_, _, d1, b1), E::Pi(_, _, d2, b2)) | (E::Lam(_, _, d1, b1), E::Lam(_, _, d2, b2)) => self.is_perm(d1, d2, map) && self.is_perm(b1, b2, map),
             (E::Proj(_, i, x), E::Proj(_, j, y)) => i == j && self.is_perm(x, y, map),
+            (E::MData(_, x), _) => self.is_perm(x, b, map),
+            (_, E::MData(_, y)) => self.is_perm(a, y, map),
             _ => a == b,
         }
     }
@@ -2624,7 +2646,7 @@ impl<C: Core> Elab<C> {
             None => xe,
             Some(p) => self.mk_const_app("Eq.mp", &[crate::level::LevelStore::ZERO], &[ty, r.expr, p, xe]),
         };
-        if self.m.st_ref().is_const_of(r.expr, self.m.k().false_) {
+        if self.is_false(r.expr) {
             let u = self.m.get_level(target)?;
             let v = self.mk_const_app("False.elim", &[u], &[target, hv]);
             self.m.assign(g, v);
@@ -2637,7 +2659,7 @@ impl<C: Core> Elab<C> {
         });
         let c = if depends { lctx } else { self.m.ctx_erase(lctx, &[x]) };
         self.m.set_lctx(c);
-        let true_ = self.m.st_ref().is_const_of(r.expr, self.m.k().true_);
+        let true_ = self.is_true(r.expr);
         if true_ && !depends {
             // A hypothesis that became `True` is cleared.
             let ng = self.m.new_mvar(target, crate::meta::MKind::SyntheticOpaque);
@@ -2718,7 +2740,7 @@ impl<C: Core> Elab<C> {
                     None => proof,
                     Some(p) => self.mk_const_app("Eq.mp", &[crate::level::LevelStore::ZERO], &[ty, r.expr, p, proof]),
                 };
-                if self.m.st_ref().is_const_of(r.expr, self.m.k().false_) {
+                if self.is_false(r.expr) {
                     let t = self.goal_type(cur);
                     let u = self.m.get_level(t)?;
                     let v = self.mk_const_app("False.elim", &[u], &[t, proof2]);
@@ -2762,7 +2784,7 @@ impl<C: Core> Elab<C> {
         let mut clear = Vec::new();
         let mut changed = false;
         for e in &entries {
-            if self.m.st_ref().is_const_of(e.ty, self.m.k().true_) {
+            if self.is_true(e.ty) {
                 clear.push(e.fvar);
             } else if changed || e.ty != e.orig {
                 clear.push(e.fvar);
@@ -2877,7 +2899,7 @@ impl<C: Core> Elab<C> {
             Some(p) => self.mk_const_app("Eq.mp", &[crate::level::LevelStore::ZERO], &[et, r.expr, p, e]),
         };
         let t = self.m.instantiate_mvars(t);
-        if self.m.st_ref().is_const_of(r.expr, self.m.k().false_) {
+        if self.is_false(r.expr) {
             let u = self.m.get_level(t)?;
             let v = self.mk_const_app("False.elim", &[u], &[t, h]);
             self.m.assign(ng, v);
@@ -2926,7 +2948,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             progress = true;
-            if self.m.st_ref().is_const_of(t2, self.m.k().false_) {
+            if self.is_false(t2) {
                 let target = self.goal_type(g);
                 let u = self.m.get_level(target)?;
                 let xe = self.m.st().fvar(x);
@@ -2953,7 +2975,7 @@ impl<C: Core> Elab<C> {
         let g = goals[0];
         let t = self.goal_type(g);
         let t2 = self.dsimp(ctx, t)?;
-        if self.m.st_ref().is_const_of(t2, self.m.k().true_) {
+        if self.is_true(t2) {
             let v = self.mk_const_app("True.intro", &[], &[]);
             self.m.assign(g, v);
             goals.remove(0);

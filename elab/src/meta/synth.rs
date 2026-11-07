@@ -417,6 +417,10 @@ impl Meta {
                 let x = self.abst_go(x, emap, lmap, fvars, lparams)?;
                 self.st.mk(E::Proj(s, i, x))
             }
+            E::MData(kv, x) => {
+                let x = self.abst_go(x, emap, lmap, fvars, lparams)?;
+                self.st.mdata(kv, x)
+            }
             _ => e,
         })
     }
@@ -533,6 +537,10 @@ impl Meta {
             E::Proj(s, i, x) => {
                 let x2 = self.tk_go(x, next, emap, lmap, seen);
                 if x2 == x { e } else { self.st.mk(E::Proj(s, i, x2)) }
+            }
+            E::MData(kv, x) => {
+                let x2 = self.tk_go(x, next, emap, lmap, seen);
+                if x2 == x { e } else { self.st.mdata(kv, x2) }
             }
             _ => e,
         };

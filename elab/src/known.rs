@@ -121,4 +121,5 @@ known! {
     natcast_natcast = "NatCast.natCast",
     nat_cast = "Nat.cast",
     inst_natcast_int = "instNatCastInt",
+    no_implicit_lambda = "noImplicitLambda",
 }
