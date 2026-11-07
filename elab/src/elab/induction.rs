@@ -570,6 +570,39 @@ impl<C: Core> Elab<C> {
         Ok(self.m.st().cnst(c, &us))
     }
 
+    /// Lean's `getElimNameInfo` without `using`: the custom eliminator for the head constants of the
+    /// targets' types (`getCustomEliminator?`), else the default one of a single target.
+    fn elim_for(&mut self, targets: &[Expr], induction: bool) -> R<Expr> {
+        let mut key = Vec::with_capacity(targets.len());
+        for &t in targets {
+            let ty = self.m.infer(t)?;
+            let ty = self.m.instantiate_mvars(ty);
+            let ty = self.m.st().head_beta(ty);
+            match self.m.st_ref().const_name(self.m.st_ref().app_fn(ty)) {
+                Some(c) => key.push(c),
+                None => {
+                    key.clear();
+                    break;
+                }
+            }
+        }
+        if !key.is_empty()
+            && let Some(&c) = self.m.info().custom_eliminators.get(&(induction, key))
+        {
+            return Ok(self.const_fresh(c));
+        }
+        if targets.len() != 1 {
+            return err("induction: an eliminator must be given for several targets");
+        }
+        self.default_elim(targets[0], induction)
+    }
+
+    fn const_fresh(&mut self, c: Name) -> Expr {
+        let n = self.m.find(c).map_or(0, |ci| ci.lparams.len());
+        let us: Vec<crate::level::Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
+        self.m.st().cnst(c, &us)
+    }
+
     /// The default eliminator: `T.rec` for `induction`, `T.casesOn` for `cases`.
     fn default_elim(&mut self, target: Expr, induction: bool) -> R<Expr> {
         let t = self.m.infer(target)?;
@@ -593,13 +626,7 @@ impl<C: Core> Elab<C> {
         let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
         goals[0] = g;
         self.goal_type(g);
-        let elim = if stx.arg(2).nargs() > 0 {
-            self.using_elim(&stx.arg(2))?
-        } else if targets.len() == 1 {
-            self.default_elim(targets[0], true)?
-        } else {
-            return err("induction: several targets need an eliminator");
-        };
+        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(&targets, true)? };
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let mut ids = Vec::new();
@@ -636,16 +663,10 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
-        if stx.arg(2).nargs() > 0 {
-            return err("cases: `using` is not supported");
-        }
         let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
         goals[0] = g;
         self.goal_type(g);
-        if targets.len() != 1 {
-            return err("cases: several targets need an eliminator");
-        }
-        let elim = self.default_elim(targets[0], false)?;
+        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(&targets, false)? };
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let app = self.mk_elim_app(&info, &targets)?;
