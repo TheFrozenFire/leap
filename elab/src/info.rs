@@ -121,6 +121,20 @@ pub struct SimpSet {
     pub unfold_thms: FxHashMap<Name, Vec<Name>>,
 }
 
+/// A fingerprint of the sources of the types `Info` is written as, which `elab.bin` records: data written by an
+/// elaborator whose types differ is refused rather than misread.
+const SCHEMA: u64 = fnv(include_bytes!("info.rs")) ^ fnv(include_bytes!("meta/discr.rs")).rotate_left(1);
+
+const fn fnv(b: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut i = 0;
+    while i < b.len() {
+        h = (h ^ b[i] as u64).wrapping_mul(0x0100_0000_01b3);
+        i += 1;
+    }
+    h
+}
+
 /// The simp sets by name, each decoded from the elaboration data the first time it is used: most declarations
 /// use few or none.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -285,10 +299,12 @@ fn u(v: &Value) -> u32 {
 }
 
 impl Info {
-    /// Write the data to `path`, after the stamp of the snapshot whose name table holds its names.
+    /// Write the data to `path`, after the stamp of the snapshot whose name table holds its names and the
+    /// fingerprint of the types it is written as.
     pub fn save(&self, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
         let mut w = std::io::BufWriter::new(std::fs::File::create(path)?);
         std::io::Write::write_all(&mut w, &stamp.to_le_bytes())?;
+        std::io::Write::write_all(&mut w, &SCHEMA.to_le_bytes())?;
         bincode::serialize_into(&mut w, self).map_err(std::io::Error::other)?;
         std::io::Write::flush(&mut w)
     }
@@ -297,7 +313,9 @@ impl Info {
         let data = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let saved = u64::from_le_bytes(data[..8].try_into().expect("elaboration data stamp"));
         assert_eq!(saved, stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
-        bincode::deserialize(&data[8..]).expect("elaboration data")
+        let schema = u64::from_le_bytes(data[8..16].try_into().expect("elaboration data schema"));
+        assert_eq!(schema, SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
+        bincode::deserialize(&data[16..]).expect("elaboration data")
     }
     pub fn load(names: &mut Names, input: impl BufRead) -> Info {
         let mut info = Info::default();
