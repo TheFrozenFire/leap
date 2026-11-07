@@ -157,7 +157,7 @@ theorem Inv.levelStore {W G Δ names} {en : nbe.Engine}
   refine ⟨?_, h.current, h.scope, ?_,
     ⟨h.store.extended, h.store.classes, h.store.spines, hw⟩,
     h.cache.levelStore u lists ids eqs hu hl hids heq, ?_, h.termStore⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩

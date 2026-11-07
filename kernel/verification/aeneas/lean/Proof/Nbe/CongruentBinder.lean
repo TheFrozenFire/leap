@@ -44,7 +44,7 @@ theorem LocalOrigin.allows_depth (o : LocalOrigin) (Δ : Ctx) (d : Nat) :
 /-- Binder depth can change independently of locals, checking scope and caches. -/
 theorem Inv.withDepth {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en) (d : U32) :
     Inv W G {Δ with depth := d.val} names {en with d} := by
-  refine ⟨⟨rfl, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.created⟩,
+  refine ⟨⟨rfl, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, h.frame.created⟩,
     h.current, h.scope,
     ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
       h.world.installer, h.world.known, h.world.natOp, h.world.authorized⟩,

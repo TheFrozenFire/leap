@@ -54,7 +54,7 @@ theorem Inv.probeControls {W G Δ names} {self : nbe.Engine}
     (h : Inv W G Δ names self) (probe : Option Std.U32) (exhausted : Bool) :
     Inv W G Δ names { self with probe, exhausted } :=
   ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
-      h.frame.locals, h.frame.created⟩, h.current, h.scope,
+      h.frame.locals, h.frame.rigidFree, h.frame.created⟩, h.current, h.scope,
     ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
       h.world.installer, h.world.known, h.world.natOp, h.world.authorized⟩,
     h.store, h.cache, h.handles, h.termStore⟩

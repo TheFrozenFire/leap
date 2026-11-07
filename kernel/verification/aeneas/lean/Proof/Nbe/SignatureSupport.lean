@@ -142,7 +142,7 @@ theorem Inv.withSignatures {W G Δ names} {en : nbe.Engine}
   have hx := StoreExtends.signatures (Rd.ofEngine names en) signatures
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.spines, h.store.universes⟩,
     h.cache.withSignatures signatures hsig, ?_, h.termStore⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
