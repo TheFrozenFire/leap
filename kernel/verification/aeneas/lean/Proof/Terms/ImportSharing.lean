@@ -1,5 +1,9 @@
 import Proof.Terms.Sharing
 
+/-!
+Imported compound nodes occupy distinct handles even when their immediate syntax agrees. Hash-consing completeness therefore applies to canonical interned representatives and construction requests. Scope caches are keyed by handles, positive hits carry reading proofs, and negative caches assert no semantic fact; duplicate imported readings do not require handle injectivity.
+-/
+
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
 namespace Kernel.Proof.Terms
