@@ -102,6 +102,7 @@ Total instructions over the verification logs (CompPoly / CompStark / Aeneas, va
 | `whnf` unfolds without the cache by term (tactic parts 1.06 / 1.02 / 1.09, Mathlib 1.09) | 1.05 / 1.02 / 1.06 |
 | whether a value is stuck on a metavariable decided from its head before its spine (logs recorded again with Lean's simp) | 1.04 / 1.02 / 1.05 |
 | the types of terms inferred inside a query kept in the caches by term, as the reference keeps them (tactic parts 1.02 / 1.00 / 1.05, Mathlib 1.05) | 1.03 / 0.99 / 1.05 |
+| structure eta projects a term as a term, for the caches by term (logs recorded again) | 1.03 / 0.99 / 1.05 |
 
 What did not work:
 
