@@ -355,6 +355,13 @@ impl Nbe {
         if !self.v_head_redex(v) {
             let h = self.hview(v);
             if !self.v_may_whnf(h) {
+                if !self.at_matcher {
+                    if use_cache {
+                        self.m.caches.whnf.insert((e, self.m.transparency), e);
+                    } else {
+                        self.m.whnf_memo[slot] = (e.0, e.0, self.m.assign_epoch, self.m.transparency);
+                    }
+                }
                 return e;
             }
         }

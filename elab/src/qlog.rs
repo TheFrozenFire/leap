@@ -1348,6 +1348,7 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
     m.fresh = q.fresh;
     m.dirty_m.clear();
     m.dirty_l.clear();
+    let feats = (q.kind == Q_WHNF && std::env::var_os("LEAP_QSTATS").is_some()).then(|| crate::meta::nbe::hybrid::WhnfFeatures::of(m, q.ins[0]));
     let saved = m.save();
     let i0 = crate::instr::count();
     let got = match q.kind {
@@ -1372,7 +1373,10 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
         && instr >= t
     {
         let ins: Vec<String> = q.ins.iter().map(|&e| crate::pp::pp(m, e, 3)).collect();
-        eprintln!("query decl {index} {} {instr}: {}", KIND_NAMES[q.kind as usize], ins.join("  =?=  "));
+        match feats {
+            Some(f) => eprintln!("query decl {index} {} {instr} {:?}/{}/{}/{}/{:?}: {}", KIND_NAMES[q.kind as usize], f.head, f.nargs, f.mvar as u8, f.cached as u8, f.transparency, ins.join("  =?=  ")),
+            None => eprintln!("query decl {index} {} {instr}: {}", KIND_NAMES[q.kind as usize], ins.join("  =?=  ")),
+        }
     }
     if let Some(r) = &mut stats.reuse {
         r.record(m, q, instr, index);

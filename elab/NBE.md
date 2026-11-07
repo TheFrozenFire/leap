@@ -18,14 +18,14 @@ The metavariable context, local contexts, saved states and caches keyed by terms
 
 `leap-elab replay ENV META LOG --core nbe` runs the value core over a [query log](REPORT.md#query-log), checks each answer and state change exactly, and checks mismatches up to definitional equality with the reference in the logged state. The logs are the reference's, recorded on the term-mode part of the [verification corpus](../bench/verif-elab.md) (CompPoly 159, CompStark 153 and Aeneas 196 declarations) and on the [term-mode Mathlib corpus](../bench/term-elab.md) (991 declarations, Mathlib's options). Instructions are counted in-process, without profile guidance, which would favor the code it was trained on.
 
-Current numbers, reference → value core (M instructions):
+Current numbers, reference → value core (M instructions), on the logs recorded with Lean's `evalNat` in `isDefEq`'s offset step:
 
 | log | isDefEq | whnf | inferType | synthInstance | all |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| CompPoly | 104 → 110 | 6.9 → 7.9 | 20.0 → 21.2 | 125 → 132 | 286 → 301 (1.05) |
-| CompStark | 122 → 133 | 40.7 → 35.9 | 16.2 → 17.5 | 168 → 174 | 368 → 382 (1.04) |
-| Aeneas | 19.2 → 20.8 | 4.9 → 5.5 | 6.4 → 6.7 | 29.4 → 30.6 | 66.5 → 70.2 (1.06) |
-| Mathlib | 2,175 → 2,439 | 115 → 129 | 157 → 161 | 8,964 → 9,520 | 11,715 → 12,555 (1.07) |
+| CompPoly | 100.5 → 107.6 | 7.8 → 7.6 | 21.1 → 22.3 | 120.5 → 126.6 | 280.6 → 294.8 (1.05) |
+| CompStark | 124.7 → 130.9 | 43.0 → 36.2 | 17.2 → 18.5 | 163.0 → 167.4 | 369.8 → 374.7 (1.01) |
+| Aeneas | 18.8 → 20.5 | 5.2 → 5.8 | 6.8 → 7.1 | 28.6 → 29.7 | 66.3 → 70.1 (1.06) |
+| Mathlib | 2,049 → 2,372 | 119 → 134 | 163 → 167 | 8,412 → 9,050 | 11,057 → 12,037 (1.09) |
 
 `instantiateMVars` is the reference's in both cores. Every answer agrees with the reference's; the state changes that are not definitionally equal to the logged ones are 12 on CompStark and 1 on Mathlib, universe assignments the reference leaves open and solutions with metavariables made in a different order.
 
@@ -44,30 +44,30 @@ The same declarations pass in both cores, with the same failures.
 
 ## Reduction-heavy work and the hybrid
 
-The query logs of the verification corpus's tactic part, recorded with the reference, reduce more than the term-mode logs. `--core hybrid` answers top-level `whnf` (the logged `whnf` queries) with the value core and every other query with the reference. On the logs recorded with match reduction as Lean's `whnfMatcher` (below default transparency it keeps the transparency, and unfolds `@[match_pattern]` definitions and the `canUnfoldAtMatcher` list), all three cores on one build (M instructions):
+The query logs of the verification corpus's tactic part, recorded with the reference, reduce more than the term-mode logs. `--core hybrid` answers every query with the reference but top-level `whnf` (the logged `whnf` queries), which it routes by a prediction made before the query runs. Terms that need no step and cache hits it answers as both cores do. Otherwise the kind of the head (memoized per constant and transparency), the number of arguments and the transparency choose: heads that do not unfold (constructors, axioms, definitions the transparency keeps closed), structural recursion, matchers and recursors go to values, as do beta and `let` redexes with four or more arguments or below default transparency, reducible definitions at default transparency and class projections at reducible transparency; the rest stays on terms. All three cores on one build (M instructions):
 
-| log | reference | value core | ratio | value core `whnf` | hybrid | ratio |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| CompPoly | 290.9 | 304.7 | 1.05 | 1.16 | 292.7 | 1.01 |
-| CompStark | 371.5 | 384.2 | 1.03 | 0.88 | 370.4 | 1.00 |
-| Aeneas | 67.8 | 71.2 | 1.05 | 1.11 | 68.6 | 1.01 |
-| CompPoly, tactic part | 2,180.6 | 2,276.8 | 1.04 | 0.90 | 2,171.9 | 1.00 |
-| CompStark, tactic part | 1,354.7 | 1,377.1 | 1.02 | 0.89 | 1,339.4 | 0.99 |
-| Aeneas, tactic part | 453.1 | 488.6 | 1.08 | 1.00 | 454.2 | 1.00 |
-| Mathlib | 11,534 | 12,341 | 1.07 | 1.12 | 11,551 | 1.00 |
+| log | reference | value core | ratio | value core `whnf` | hybrid | ratio | hybrid `whnf` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CompPoly | 280.6 | 294.8 | 1.05 | 0.97 | 280.6 | 1.00 | 1.01 |
+| CompStark | 369.8 | 374.7 | 1.01 | 0.84 | 366.5 | 0.99 | 0.90 |
+| Aeneas | 66.3 | 70.1 | 1.06 | 1.12 | 66.8 | 1.01 | 1.10 |
+| CompPoly, tactic part | 2,138.2 | 2,272.6 | 1.06 | 0.89 | 2,133.1 | 1.00 | 0.94 |
+| CompStark, tactic part | 1,374.5 | 1,403.0 | 1.02 | 0.85 | 1,363.4 | 0.99 | 0.91 |
+| Aeneas, tactic part | 445.6 | 487.4 | 1.09 | 1.00 | 445.7 | 1.00 | 0.99 |
+| Mathlib | 11,057 | 12,037 | 1.09 | 1.12 | 11,062 | 1.00 | 1.04 |
 
-Before match reduction stopped raising the transparency to default, the value core's `whnf` was 0.76 on Aeneas's tactic part: much of its advantage was in those default-transparency reductions of discriminants. By the reference's cost of a `whnf` query, the value core wins queries of 300 to 1,000 instructions (0.60) and over 10,000 (0.78 to 0.91), and loses the cheapest (1.37, cache hits and immediate returns) and those of 1,000 to 10,000 (1.36 to 1.74). Reductions inside the reference's queries stay on terms in the hybrid, and its `whnf` populates the reference's caches by term less than the reference's own does (CompStark's `isDefEq` 1.03 under the hybrid).
+The rule is fitted to the costs of each `whnf` query in both cores. Taken from separate runs of each core, those costs promise 0.90 of the reference's `whnf` (the per-query oracle 0.84); taken inside the hybrid, with every query on values against the reference's own run, 0.92 (oracle 0.86). The hybrid gets 0.96 (0.975 with every query on values): what a query costs depends on what earlier queries left in the caches, and each choice changes that for the queries after it. Of the hybrid's remaining loss, CompStark's `isDefEq` (1.01) is the reference missing entries its own `whnf` makes in caches other than `whnf`'s: the types of matchers' motives and the `isDefEq` of `toCtorWhenK` (`inferType`, `isDefEq` and delta caches, 30 to 50% smaller under the hybrid). Unfolding values through the caches by term does not bring them back.
 
-End to end (`run --core`, gated, at `e2e0e84`), all three cores pass the same declarations, 838/1036 on the verification corpus and 972/991 on term-mode Mathlib:
+End to end (`run --core`, gated, at `5f164e4`), the reference and the routed hybrid pass the same declarations, 847/1036 on the verification corpus and 972/991 on term-mode Mathlib:
 
-| | reference | value core | hybrid |
-| --- | ---: | ---: | ---: |
-| verification, all | 7.38 G | 7.70 G | 7.37 G |
-| geometric mean over stock, term part | 15.6× | 15.0× | 15.5× |
-| geometric mean over stock, tactic part | 10.6× | 10.1× | 10.5× |
-| term-mode Mathlib | 12.66 G | 13.49 G | 12.68 G |
+| | reference | hybrid |
+| --- | ---: | ---: |
+| verification, all | 7.464 G | 7.455 G |
+| geometric mean over stock, term part | 15.6× | 15.5× |
+| geometric mean over stock, tactic part | 10.6× | 10.6× |
+| term-mode Mathlib | 12.447 G | 12.452 G |
 
-Per declaration, the hybrid is faster than the reference by more than 1% on 26 declarations and slower on 107: its wins are a few heavy reductions (CompStark's `terminal_afterTrace`, 0.96 of 80 M), its losses many small declarations whose `whnf` queries are cheap.
+The hybrid's gains are a few heavy reductions on CompStark (2.898 against 2.905 G on its tactic part); on the many small declarations whose `whnf` queries are cheap, routing costs a little more than it saves.
 
 ## Scoreboard
 
@@ -95,6 +95,8 @@ Total instructions over the verification logs (CompPoly / CompStark / Aeneas, va
 | redex heads from the head memo; `whnf` recursing through unfolded terms | 1.04 / 1.03 / 1.05 |
 | constants at universe levels with metavariables unfolded by one substitution of levels and arguments, cached by the application (Mathlib `whnf` 1.27 → 1.13) | 1.04 / 1.03 / 1.04 |
 | heads of terms from the store's spine table, in both cores | 1.05 / 1.04 / 1.06 |
+| `whnf` of a term whose head no step reduces cached as the reference caches it | 1.04 / 1.03 / 1.05 |
+| Lean's `evalNat` and `mkNatLit` in the offset step, in both cores (logs recorded again) | 1.05 / 1.01 / 1.06 |
 
 What did not work:
 
@@ -106,6 +108,8 @@ What did not work:
 - `toCtorWhenK` and proof irrelevance taking values through their quoted terms for the caches by term: no gain, even with quotes memoized by `isDefEq`.
 - Universe levels substituted lazily: environments carry a level substitution, evaluation applies it at the constants and sorts it reaches and quoting at the terms it quotes. For constants' values, matchers and recursor rules (1.06 / 1.05 / 1.06), and for the types of heads alone (1.06 / 1.05 / 1.06), it loses to instantiating once per constant and levels, which the declaration's later unfoldings reuse, while every visit and quote of a lazy value pays the substitution's lookup again.
 - A per-declaration table of term heads reallocated at every declaration: the allocation costs more than it saves on many small declarations (Aeneas 1.22); stamping entries with the declaration instead fixes it.
+- Routing each top-level `whnf` of the hybrid to the core that its features predict cheaper, without memoizing the head's kind: computing the features (six table lookups) costs as much as an average `whnf` query, and the routed hybrid's `whnf` was slower than with every query on values.
+- In the hybrid, unfolding the value core's values through the caches by term, so that its `whnf` leaves the reference's chain of `whnf` and unfolding entries behind: the hybrid's `isDefEq` does not change, and the value core loses 8 to 18% in `isDefEq` and instance search.
 
 ## Where the cost is
 
