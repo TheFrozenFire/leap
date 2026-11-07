@@ -63,9 +63,9 @@ enum NameKey {
 }
 #[derive(Default)]
 pub struct Environment {
-    pub decls: FxHashMap<Name, Arc<Decl>>,
+    pub decls: Arc<FxHashMap<Name, Arc<Decl>>>,
     pub names: crate::arena::Arena<Arc<str>>,
-    pub name_map: FxHashMap<Arc<str>, Name>,
+    pub name_map: Arc<FxHashMap<Arc<str>, Name>>,
     name_keys: crate::arena::Arena<NameKey>,
     name_intern: FxHashMap<NameKey, Name>,
 }
@@ -75,7 +75,7 @@ impl Environment {
         e.names.push(Arc::from(""));
         e.name_keys.push(NameKey::Root);
         e.name_intern.insert(NameKey::Root, 0);
-        e.name_map.insert(Arc::from(""), 0);
+        copy_on_write(&mut e.name_map).insert(Arc::from(""), 0);
         e
     }
     /// Immutable checker view. Structural name records are shared through
@@ -84,9 +84,9 @@ impl Environment {
         assert!(self.names.freeze(), "cannot freeze displayed names");
         assert!(self.name_keys.freeze(), "cannot freeze structural names");
         Self {
-            decls: self.decls.clone(),
+            decls: Arc::clone(&self.decls),
             names: self.names.fork(),
-            name_map: self.name_map.clone(),
+            name_map: Arc::clone(&self.name_map),
             name_keys: self.name_keys.fork(),
             name_intern: FxHashMap::default(),
         }
@@ -156,7 +156,7 @@ impl Environment {
         entry.insert(n);
         self.name_keys.push(key);
         self.names.push(display.clone());
-        self.name_map.insert(display, n);
+        copy_on_write(&mut self.name_map).insert(display, n);
         n
     }
     pub fn replace_prefix(&mut self, n: Name, old: Name, new: Name) -> Option<Name> {
@@ -213,7 +213,7 @@ impl Environment {
         if self.decls.contains_key(&d.name) {
             return Err(format!("duplicate declaration {}", self.names[d.name as usize]).into());
         }
-        self.decls.insert(d.name, Arc::new(d));
+        copy_on_write(&mut self.decls).insert(d.name, Arc::new(d));
         Ok(())
     }
 }
@@ -274,9 +274,45 @@ fn needs_escape(part: &str) -> bool {
     false
 }
 
+/// Copy-on-write access to shared contents.
+pub fn copy_on_write<T: Clone>(shared: &mut Arc<T>) -> &mut T {
+    if Arc::get_mut(shared).is_none() {
+        *shared = Arc::new((**shared).clone());
+    }
+    match Arc::get_mut(shared) {
+        Some(value) => value,
+        None => panic!("copy-on-write contents must be uniquely owned"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checking_snapshots_share_maps_until_a_writer_needs_them() {
+        let mut env = Environment::new();
+        let first = env.name("first");
+        env.insert(Decl { name: first, params: Vec::new(), ty: 0, kind: Kind::Axiom,
+            unsafe_: false, partial: false }).unwrap();
+        let snapshot = env.snapshot_for_checking();
+        assert!(Arc::ptr_eq(&env.decls, &snapshot.decls));
+        assert!(Arc::ptr_eq(&env.name_map, &snapshot.name_map));
+        let second = env.name("second");
+        env.insert(Decl { name: second, params: Vec::new(), ty: 0, kind: Kind::Axiom,
+            unsafe_: false, partial: false }).unwrap();
+        assert!(!Arc::ptr_eq(&env.decls, &snapshot.decls));
+        assert!(!Arc::ptr_eq(&env.name_map, &snapshot.name_map));
+        assert!(snapshot.decls.get(&second).is_none());
+        assert!(snapshot.name_map.get("second").is_none());
+        drop(snapshot);
+        let decls = Arc::as_ptr(&env.decls);
+        let names = Arc::as_ptr(&env.name_map);
+        let third = env.name("third");
+        env.insert(Decl { name: third, params: Vec::new(), ty: 0, kind: Kind::Axiom,
+            unsafe_: false, partial: false }).unwrap();
+        assert_eq!(Arc::as_ptr(&env.decls), decls);
+        assert_eq!(Arc::as_ptr(&env.name_map), names);
+    }
     #[test]
     fn decimal_name_components_preserve_display_and_lookup() {
         let mut env = Environment::new();
