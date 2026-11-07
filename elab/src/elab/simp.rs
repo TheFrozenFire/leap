@@ -1956,9 +1956,12 @@ impl<C: Core> Elab<C> {
         if let Some(v) = self.lit_dsimproc(ctx, e1) {
             return Ok(v);
         }
-        if let Some((v, done)) = self.lean_dsimproc(ctx, e1)? {
-            return if done { Ok(v) } else { self.dsimp_go(ctx, v, depth + 1, cache) };
-        }
+        let e1 = match self.lean_dsimproc(ctx, e1)? {
+            Some(Step::Done(r)) => return Ok(r.expr),
+            Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
+            Some(Step::Continue(Some(r))) => r.expr,
+            _ => e1,
+        };
         let e2 = self.reduce_step(ctx, e1)?;
         if e2 != e1 {
             return self.dsimp_go(ctx, e2, depth + 1, cache);
@@ -1975,41 +1978,56 @@ impl<C: Core> Elab<C> {
             && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n)
     }
 
-    /// The Lean simprocs of `ctx` whose keys match `e`, in the order given, up to the first that applies.
+    /// The Lean simprocs of `ctx` whose keys match `e` or a prefix of it, in discrimination tree order, up to the
+    /// first that applies (Lean's `simprocCore`); one matching a prefix runs on it, and the result takes the
+    /// remaining arguments again (`SimprocEntry.try`, `Step.addExtraArgs`).
     fn lean_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
         if ctx.lean_simprocs.is_empty() {
             return Ok(None);
         }
-        let trie: *const Trie = if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre };
-        // SAFETY: the tries are not modified while simp runs.
-        let mut found: Vec<u32> = self.m.dt_get_match_with_extra(unsafe { &*trie }, e)?.into_iter().filter(|&(_, extra)| extra == 0).map(|(i, _)| i).collect();
-        found.sort_unstable();
-        for i in found {
+        let found = self.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e)?;
+        for (i, extra) in found {
             let h = ctx.lean_simprocs[i as usize].clone();
-            match self.lean_meta_simproc(&h, ctx.discharge_depth, e)? {
+            let (p, rest) = self.peel(e, extra);
+            let s = self.lean_meta_simproc(&h, ctx.discharge_depth, p)?;
+            let add = |me: &mut Self, r: SRes| -> R<SRes> { rest.iter().try_fold(r, |r, &a| me.congr_fun_res(r, a)) };
+            match s {
                 Step::Continue(None) => {}
-                s => return Ok(Some(s)),
+                Step::Done(r) => return Ok(Some(Step::Done(add(self, r)?))),
+                Step::Visit(r) => return Ok(Some(Step::Visit(add(self, r)?))),
+                Step::Continue(Some(r)) => return Ok(Some(Step::Continue(Some(add(self, r)?)))),
             }
         }
         Ok(None)
     }
 
-    /// The Lean `dsimproc`s of `ctx` (post) whose keys match `e`: the result and whether it is final.
-    fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<(Expr, bool)>> {
+    /// `e` without its last `extra` arguments, and those arguments.
+    fn peel(&mut self, e: Expr, extra: u32) -> (Expr, Vec<Expr>) {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let k = args.len() - extra as usize;
+        let p = self.m.st().apps(f, &args[..k]);
+        (p, args[k..].to_vec())
+    }
+
+    /// The Lean `dsimproc`s of `ctx` (post) whose keys match `e` or a prefix of it, up to the first that applies
+    /// (Lean's `dsimprocCore`), the remaining arguments applied again.
+    fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<Step>> {
         if ctx.lean_simprocs.is_empty() {
             return Ok(None);
         }
-        let trie: *const Trie = &ctx.lean_simproc_post;
-        // SAFETY: the tries are not modified while simp runs.
-        let mut found: Vec<u32> = self.m.dt_get_match_with_extra(unsafe { &*trie }, e)?.into_iter().filter(|&(_, extra)| extra == 0).map(|(i, _)| i).collect();
-        found.sort_unstable();
-        for i in found {
+        let found = self.m.dt_get_match_with_extra(&ctx.lean_simproc_post, e)?;
+        for (i, extra) in found {
             let h = ctx.lean_simprocs[i as usize].clone();
             if !h.dsimp {
                 continue;
             }
-            if let Some(r) = self.lean_meta_dsimproc(&h, ctx.discharge_depth, e)? {
-                return Ok(Some(r));
+            let (p, rest) = self.peel(e, extra);
+            let add = |me: &mut Self, r: SRes| SRes::same(me.m.st().apps(r.expr, &rest));
+            match self.lean_meta_dsimproc(&h, ctx.discharge_depth, p)? {
+                Step::Continue(None) => {}
+                Step::Done(r) => return Ok(Some(Step::Done(add(self, r)))),
+                Step::Visit(r) => return Ok(Some(Step::Visit(add(self, r)))),
+                Step::Continue(Some(r)) => return Ok(Some(Step::Continue(Some(add(self, r))))),
             }
         }
         Ok(None)

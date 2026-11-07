@@ -731,11 +731,7 @@ impl<C: Core> Elab<C> {
         if h.dsimp {
             let s = transform_step(rt, r);
             dec(r);
-            return Ok(match engine::<C, _>(s.map(Ok))? {
-                None => Step::Continue(None),
-                Some((v, true)) => Step::Done(SRes::same(v)),
-                Some((v, false)) => Step::Visit(SRes::same(v)),
-            });
+            return engine::<C, _>(s.map(Ok));
         }
         let s = (|| -> R<Step> {
             unsafe {
@@ -759,7 +755,7 @@ impl<C: Core> Elab<C> {
         engine::<C, _>(s.map(Ok))
     }
 
-    pub(crate) fn lean_meta_dsimproc(&mut self, h: &LeanSimproc, depth: u32, e: Expr) -> crate::meta::R<Option<(Expr, bool)>> {
+    pub(crate) fn lean_meta_dsimproc(&mut self, h: &LeanSimproc, depth: u32, e: Expr) -> crate::meta::R<Step> {
         let rt = get::<C>();
         let r = engine::<C, _>(callback(rt, &h.h, depth, e))?;
         let s = transform_step(rt, r);
@@ -768,15 +764,15 @@ impl<C: Core> Elab<C> {
     }
 }
 
-/// A `TransformStep` (borrowed): the term and whether it is final, `None` for `continue none`.
-fn transform_step<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Option<(Expr, bool)>> {
+/// A `TransformStep` (borrowed) as a step without proofs.
+fn transform_step<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Step> {
     unsafe {
         Ok(match tag(r) {
-            0 => Some((to_expr(&mut rt.host, ctor_get(r, 0))?, true)),
-            1 => Some((to_expr(&mut rt.host, ctor_get(r, 0))?, false)),
+            0 => Step::Done(SRes::same(to_expr(&mut rt.host, ctor_get(r, 0))?)),
+            1 => Step::Visit(SRes::same(to_expr(&mut rt.host, ctor_get(r, 0))?)),
             _ => {
                 let o = ctor_get(r, 0);
-                if is_scalar(o) { None } else { Some((to_expr(&mut rt.host, ctor_get(o, 0))?, false)) }
+                Step::Continue(if is_scalar(o) { None } else { Some(SRes::same(to_expr(&mut rt.host, ctor_get(o, 0))?)) })
             }
         })
     }
