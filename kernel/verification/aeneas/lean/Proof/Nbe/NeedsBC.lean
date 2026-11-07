@@ -181,4 +181,13 @@ def RecordCongruenceSpec (W : World) (names : verified_arena.Arena env.NameKey) 
       Inv W G Δ names {self with s := store} ∧
         StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names {self with s := store})
 
+/-- Fresh rigid-variable allocation preserves the engine and gives the new
+ handle an origin usable wherever its type is. -/
+def FreshSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self i dom v self', nbe.Engine.fresh self i dom = ok (v, self') →
+    ∀ G Δ D, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
+      EnginePost W names G Δ self (.Ok v, self') (fun _ G' R result =>
+        ReadsVal R result (.rigidVar i.val D) ∧
+          UsableBy (G.handles.val dom) (G'.handles.val result))
+
 end Kernel.Proof.Nbe.NeedsBC
