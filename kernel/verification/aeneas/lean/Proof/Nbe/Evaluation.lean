@@ -1,4 +1,5 @@
-import Proof.Nbe.Bodies
+import Proof.Nbe.AllocationBE
+import Proof.Nbe.Support
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -121,5 +122,96 @@ theorem eval_let_body (W : World) (names : verified_arena.Arena env.NameKey)
     Contract.eval_let W names (Proof.Core.body fs) := by
   intro self env value body out h
   exact ih.eval_let_loop value self env body out h
+
+/-- A term containing a local has an origin dependent on a local context. -/
+theorem Ghost.termOrigin_ne_independent {W : World} {G : Ghost} {Δ : Ctx} {env e : U32} (hf : HasFree W e) :
+    G.termOrigin W Δ env e ≠ .independent := by
+  simp only [Ghost.termOrigin, Nbe.termOrigin, hf, ite_true]
+  cases G.handles.env env <;> simp [LocalOrigin.join]
+
+/-- Compound evaluation dispatches applications and lets, allocates binder
+closures, and composes evaluation with projection. -/
+theorem eval_compound_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.eval_compound W names (Proof.Core.body fs) := by
+  intro self env e out h G Δ σ hinv henv hb hu
+  dsimp only [Proof.Core.eval_compound, Proof.Core.body] at h
+  obtain ⟨view, hview, h⟩ := bind_eq_ok h
+  obtain ⟨node, hnode, h⟩ := bind_eq_ok h
+  have hn := hinv.world.terms view e node hview hnode
+  cases node with
+  | App f a => exact ih.eval_app self env e out h G Δ σ hinv henv hb hu
+  | Lam d b =>
+    obtain ⟨⟨v, self1⟩, hp, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨hi, vals, hvals, rfl⟩ := push_structure hp
+    have hparts : SlotOrigins W (G.withVal v (G.termOrigin W Δ env e)).handles
+        (Rd.ofEngine names { self with s := { self.s with vals := vals } }) v (.Lam d env b) := by
+      refine ⟨henv.isSome, ?_, ?_⟩
+      · simp only [Ghost.withVal, Function.update_self]
+        exact LocalOrigin.Refines.join_left _ _
+      · simp only [Ghost.withVal, Function.update_self]
+        intro hf
+        rcases hf with hf | hf
+        · exact Ghost.termOrigin_ne_independent (HasFree.sub hn (by simp [nodeChildren]) hf)
+        · exact Ghost.termOrigin_ne_independent (HasFree.sub hn (by simp [nodeChildren]) hf)
+    obtain ⟨hinv1, hg, hs, hsv⟩ := hinv.push hp (G.termOrigin W Δ env e) hparts (by
+      intro n l c sp hc; cases hc)
+    refine ⟨_, Δ, hg, .refl _, hinv1, hs, fun w hw => ?_⟩
+    cases hw
+    exact ⟨.lam d σ b, .lam hsv (henv.mono hs), fun _ hk => hk,
+      by simp [Ghost.withVal]; exact LocalOrigin.Refines.refl _,
+      fun _ _ _ _ _ => .lam hn (Agree.refl _ _ _)⟩
+  | Pi d b =>
+    obtain ⟨⟨v, self1⟩, hp, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨hi, vals, hvals, rfl⟩ := push_structure hp
+    have hparts : SlotOrigins W (G.withVal v (G.termOrigin W Δ env e)).handles
+        (Rd.ofEngine names { self with s := { self.s with vals := vals } }) v (.Pi d env b) := by
+      refine ⟨henv.isSome, ?_, ?_⟩
+      · simp only [Ghost.withVal, Function.update_self]
+        exact LocalOrigin.Refines.join_left _ _
+      · simp only [Ghost.withVal, Function.update_self]
+        intro hf
+        rcases hf with hf | hf
+        · exact Ghost.termOrigin_ne_independent (HasFree.sub hn (by simp [nodeChildren]) hf)
+        · exact Ghost.termOrigin_ne_independent (HasFree.sub hn (by simp [nodeChildren]) hf)
+    obtain ⟨hinv1, hg, hs, hsv⟩ := hinv.push hp (G.termOrigin W Δ env e) hparts (by
+      intro n l c sp hc; cases hc)
+    refine ⟨_, Δ, hg, .refl _, hinv1, hs, fun w hw => ?_⟩
+    cases hw
+    exact ⟨.pi d σ b, .pi hsv (henv.mono hs), fun _ hk => hk,
+      by simp [Ghost.withVal]; exact LocalOrigin.Refines.refl _,
+      fun _ _ _ _ _ => .pi hn (Agree.refl _ _ _)⟩
+  | Let ty value body => exact ih.eval_let self env value body out h G Δ σ e ty hinv henv hb hu hn
+  | Proj n i s =>
+    obtain ⟨⟨r, self1⟩, he, h⟩ := bind_eq_ok h
+    obtain ⟨G1, Δ1, hg1, hf1, hinv1, hs1, hq1⟩ :=
+      ih.eval self env s _ he G Δ σ hinv henv hb hu
+    cases r with
+    | Err err =>
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, hg1, hf1, hinv1, hs1, fun _ h => by cases h⟩
+    | Ok val =>
+      obtain ⟨a, ha, hsc, huse, hat⟩ := hq1 val rfl
+      have hua : G1.UsableVal Δ1 val :=
+        huse Δ1 (hf1.allows (LocalOrigin.join_allows hu (termOrigin_allows W Δ s)))
+      obtain ⟨G2, Δ2, hg2, hf2, hinv2, hs2, hq2⟩ :=
+        ih.project self1 val n i out h G1 Δ1 a hinv1 ha
+          (by rw [hf1.depth]; exact hsc _ hb) hua
+      have ho : (G.termOrigin W Δ env s).Refines (G.termOrigin W Δ env e) :=
+        LocalOrigin.Refines.join (LocalOrigin.Refines.join_left _ _)
+          ((termOrigin_subterm (fun hf => HasFree.sub hn (by simp [nodeChildren]) hf)).trans
+            (LocalOrigin.Refines.join_right hu (termOrigin_allows W Δ e)))
+      have ho2 := huse.trans ho
+      refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hinv2, hs1.trans hs2, fun v hv => ?_⟩
+      obtain ⟨b, hb2, hsc2, hu2, hat2⟩ := hq2 v hv
+      refine ⟨b, hb2, fun k hk => hsc2 k (hsc k hk), hu2.trans ho2, ?_⟩
+      have hat1 := (hat.restrict ho).grow hg2.locals
+      intro Δ'' hc ho hp hs
+      exact .proj hn
+        (hat1 Δ'' hc ho (hp.trans hf2.extends_.params) (hs.trans hf2.scope))
+        ((hat2.restrict ho2) Δ'' hc ho hp hs)
+  | _ => simp at h
 
 end Kernel.Proof.Nbe

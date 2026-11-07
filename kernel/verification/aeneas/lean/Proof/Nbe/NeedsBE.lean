@@ -4,16 +4,14 @@ open Aeneas Aeneas.Std
 
 namespace Kernel.Proof.Nbe.NeedsBE
 
-/-- Universe-store well-formedness and world coverage give a world reading for
-every occupied source level handle. -/
+/-- World coverage gives an exact reading for every occupied source universe handle. -/
 theorem world_level_of_occupied {W names en j node}
     (hm : WorldMatches W names en)
-    (hw : Levels.UniversesWF names en.t.u)
     (hn : (Spec.arenaData en.t.u.levels)[j.val]? = some node) :
     ∃ u, Spec.LevelReads names en.t.u.levels j u ∧
       W.level j = some (fun φ => ConLeche.Level.eval φ u) := by
-  obtain ⟨u, hu⟩ := hw.reads j node hn
-  exact ⟨u, hu, hm.levelsComplete j u (hm.nameKeys ▸ hu)⟩
+  obtain ⟨u, hu, hW⟩ := hm.levelsComplete j node hn
+  exact ⟨u, hm.nameKeys.symm ▸ hu, hW⟩
 
 open Classical in
 /-- The source universe arena interpreted at every assignment. -/
@@ -28,12 +26,15 @@ def WorldLevelConstruction (W : World) (en : nbe.Engine) : Prop :=
   W.level = sourceLevels en
 
 /-- World construction from source readings establishes level coverage. -/
-theorem levelsComplete_of_construction {W en} (hc : WorldLevelConstruction W en) :
-    LevelsComplete W en := by
-  intro j u hu
+theorem levelsComplete_of_construction {W en}
+    (hw : Levels.UniversesWF en.env.name_keys en.t.u)
+    (hc : WorldLevelConstruction W en) : LevelsComplete W en := by
+  intro j node hn
+  obtain ⟨u, hu⟩ := hw.reads j node hn
+  refine ⟨u, hu, ?_⟩
   rw [hc]
   have hex : ∃ u, Spec.LevelReads en.env.name_keys en.t.u.levels j u := ⟨u, hu⟩
-  simp only [sourceLevels, dif_pos hex]
+  simp only [sourceLevels, dite_eq_left hex]
   rw [hu.functional hex.choose_spec]
 
 end Kernel.Proof.Nbe.NeedsBE

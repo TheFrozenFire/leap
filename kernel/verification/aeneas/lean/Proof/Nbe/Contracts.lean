@@ -14,10 +14,11 @@ set_option maxHeartbeats 2000000
 def TermsMatch (W : World) (self : nbe.Engine) : Prop :=
   ∀ view e n, nbe.Engine.view self = ok view → nbe.View.node view e = ok n → W.node e = some n
 
-/-- Every readable source universe level has its exact interpretation in the world. -/
+/-- Every occupied source universe handle has a reading and its exact world interpretation. -/
 def LevelsComplete (W : World) (en : nbe.Engine) : Prop :=
-  ∀ j u, Spec.LevelReads en.env.name_keys en.t.u.levels j u →
-    W.level j = some (fun φ => ConLeche.Level.eval φ u)
+  ∀ j node, (Spec.arenaData en.t.u.levels)[j.val]? = some node →
+    ∃ u, Spec.LevelReads en.env.name_keys en.t.u.levels j u ∧
+      W.level j = some (fun φ => ConLeche.Level.eval φ u)
 
 /-- A stored declaration reads as a declaration record: the same type term,
 kind and flags, and its universe parameters as structural names. -/
@@ -376,8 +377,9 @@ def eval_let_loop (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out
         (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e)
           (fun Δ'' a => EvalD W Δ'' σ e a) Δ' G')
-def eval_app (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_app (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  EvalContract W names (Proof.Core.eval_app fs)
 def eval_app_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def eval_lam_args (_W : World)
@@ -730,7 +732,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
                 (fun Δ'' a => EvalD W Δ'' σ e a) Δ' G'))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.eval_app.admissible (EvalContract W names)
+      (by unfold EvalContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
