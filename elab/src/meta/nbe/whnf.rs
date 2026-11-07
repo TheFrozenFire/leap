@@ -591,9 +591,6 @@ impl Nbe {
     /// (recomputed as `addSmartUnfoldingDef` places them, see the reference) reduced, each on values.
     /// Whether a term holds a marked matcher is syntactic, so it is memoized per term.
     fn v_sunfold_go(&mut self, e: Expr, f: Name, pos: usize) -> Option<Expr> {
-        if !self.v_sunfold_contains_marked(e, f, pos) {
-            return Some(e);
-        }
         match self.st.get(e) {
             E::Let(n, t, v, b, nd) => {
                 let v2 = self.v_sunfold_go(v, f, pos)?;
