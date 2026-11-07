@@ -842,8 +842,9 @@ def telescope_signature_closure_call_once (W : World)
         ∀ i, i < 64 → sig.argument_props.val.testBit i = true →
           ∀ Δ'', Δ''.Current G'.locals → (G.pairOrigin p x).Allows Δ'' →
             ∃ B, InstD W Δ'' P a B ∧ Derives W Δ'' (.teleArg B (k.val + 1) i))
-def conv_delta (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_delta (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  ConvStepContract W names (Proof.Core.conv_delta fs)
 def conv_spines (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   SpineContract W names (Proof.Core.conv_spines fs)
@@ -1372,7 +1373,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
             ∃ B, InstD W Δ'' P a B ∧ Derives W Δ'' (.teleArg B (k.val + 1) i)))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_delta.admissible (ConvStepContract W names)
+      (by unfold ConvStepContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.conv_spines.admissible (SpineContract W names)
       (by unfold SpineContract; admissible_ok_imp)

@@ -221,4 +221,27 @@ def NatConstructorSpec (W : World) (names : verified_arena.Arena env.NameKey) : 
     | .nat k => NatCtor W k b
     | _ => False) nbe.Engine.nat_constructor
 
+/-- Numeral predecessor recognition preserves the evaluator and certifies its predecessor code. -/
+def NatPredecessorSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self v result en, nbe.Engine.nat_predecessor self v = ok (result, en) →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      a.Below Δ.depth → G.UsableVal Δ v →
+      EnginePost W names G Δ self (.Ok result, en) (fun d g R r =>
+        ∀ v', r = some v' → ValOut a.Below (G.handles.val v)
+          (fun _ b => natPred W a = some b) d g R v')
+
+/-- The read-only zero test certifies the literal or zero-constructor shape it recognizes. -/
+def NatZeroSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self view v a, nbe.Engine.view self = ok view →
+    ReadsVal (Rd.ofEngine names self) v a →
+    ∀ G Δ, Inv W G Δ names self → nbe.View.nat_zero view v = ok true → NatZero W a
+
+/-- The head test preserves the evaluator on arbitrary inputs, and positive tests expose matching neutral heads. -/
+def SameHeadGeneralSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self x y same en, nbe.Engine.same_head self x y = ok (same, en) →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
+      ReadsVal (Rd.ofEngine names self) y b → G.UsableVal Δ x → G.UsableVal Δ y →
+      EnginePost W names G Δ self (.Ok same, en) (fun _ _ _ r => r = true →
+        ∃ hx ex hy ey, a = .neutral hx ex ∧ b = .neutral hy ey ∧ SameHead hx hy)
+
 end Kernel.Proof.Nbe.NeedsBC
