@@ -38,8 +38,8 @@ def Expr.inFragment : Expr → Bool
   | .update _ _ (.index o k) => o.inFragment && k.inFragment
   | .function (.mk none ps r b k) => Function.inFragment (.mk none ps r b k)
   | .function (.mk (some x) ps r b .normal) => Function.inFragment (.mk (some x) ps r b .normal)
-  | .call (.ident _) args => ArrayElem.exprsInFragment args
-  | .call (.member o _) args => o.inFragment && ArrayElem.exprsInFragment args
+  | .call (.ident _) args => ArrayElem.elemsInFragment args
+  | .call (.member o _) args => o.inFragment && ArrayElem.elemsInFragment args
   | .array elems => ArrayElem.elemsInFragment elems
   | .object props => PropDef.initsInFragment props
   | _ => false
@@ -84,13 +84,8 @@ def PropDef.targetsInFragment : List PropDef → Bool
   | .init (.lit _) e :: ps => e.elemTargetInFragment && PropDef.targetsInFragment ps
   | _ :: _ => false
 
-/-- Elements of the fragment: expressions. -/
-def ArrayElem.exprsInFragment : List ArrayElem → Bool
-  | [] => true
-  | .expr e :: es => e.inFragment && ArrayElem.exprsInFragment es
-  | _ :: _ => false
-
-/-- Array literal elements of the fragment: expressions and spreads of expressions. -/
+/-- Array literal elements and call arguments of the fragment: expressions and spreads of
+expressions. -/
 def ArrayElem.elemsInFragment : List ArrayElem → Bool
   | [] => true
   | .expr e :: es | .spread e :: es => e.inFragment && ArrayElem.elemsInFragment es

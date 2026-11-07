@@ -23,61 +23,14 @@ def ArgsR (env : EnvLoc) (Γ : Ctx) (σ : List (String × Ty)) (ps : List Ty) (r
   fun W vals s => ∃ vs, vals = vs.map some ∧ ArgsHaveTypes W vs (ps.map (·.subst σ)) (rest.map (·.subst σ)) ∧
     (∀ v ∈ vs, v.Valid s) ∧ EnvMatches W s env Γ σ Φa
 
-/-- Argument lists of expressions satisfying `P` are safe with each fuel up to `n + 1`. -/
-theorem safe_elems_args {P : Expr → Prop} {n : Nat} (ih : ∀ j ≤ n, ExprSafe P j) :
-    ∀ (args : List ArrayElem) {m : Nat} {ps : List Ty} {rest : Option Ty} {Φ : Flow} {Φa : Fl}
-      {W : StoreTy} {s : State}, m ≤ n + 1 → (∀ el ∈ args, ∃ e, el = .expr e ∧ P e) →
-      HasArgs Γ (some Φ) args ps rest Φa → Γ.Covers (ArrayElem.summaries args) → Typed W s env Γ σ Φ →
-      Out W s env (ArrayElem.summaries args) [] (ArgsR env Γ σ ps rest Φa) (run (evalElems m env args) s)
-  | [], m, ps, rest, Φ, Φa, W, s, hm, _, hd, _, ht => by
-    cases m with
-    | zero => simp only [evalElems, run_throw]; trivial
-    | succ m =>
-      cases hd with
-      | nil hu =>
-        simp only [evalElems]
-        refine Out.pure ht.store ⟨[], rfl, fun p hp => ?_, fun _ h => (by cases h), ht.flow⟩
-        obtain ⟨p', hp', rfl⟩ := List.mem_map.mp hp
-        exact ValueHasType.of_subtype (s := .undefined) rfl (by simpa using sub_subst σ _ _ (hu p' hp'))
-  | el :: args, m, ps, rest, Φ, Φa, W, s, hm, hP, hd, hc, ht => by
-    obtain ⟨e, rfl, hPe⟩ := hP el (by simp)
-    have hP' : ∀ el ∈ args, ∃ e, el = .expr e ∧ P e := fun el h => hP el (List.mem_cons_of_mem _ h)
-    cases m with
-    | zero => simp only [evalElems, run_throw]; trivial
-    | succ m =>
-    simp only [evalElems, ArrayElem.summaries] at hc ⊢
-    cases hd with
-    | expr hde hsub hrest =>
-      refine Out.bind_into (sm₂ := ArrayElem.summaries args) ht.store ht.env
-        (ih m (by omega) hPe hde hc.left ht) (fun W₁ v s₁ hst ⟨hv, hty, hf⟩ => ?_) (fun _ h => h) (fun h => h)
-      obtain ⟨Φ₁, heq, hf₁⟩ := (hf.val hst.ok).some_of
-      rw [heq] at hrest
-      have ho := safe_elems_args (n := n) ih args (m := m) (by omega) hP' hrest hc.right (ht.next hst hf₁)
-      refine (Out.bind (sm₁ := ArrayElem.summaries args) (sm₂ := {}) hst.ok (ht.next hst hf₁).env ho
-        (fun W₂ vals s₂ hst₂ ⟨vs, hvs, hargs, hvv, hfa⟩ => Out.pure hst₂.ok ?_)).mono
-          (by simp) (by simp) (fun _ h => h) (fun _ _ _ _ h => h)
-      refine ⟨v :: vs, by simp [hvs], ⟨ValueHasType.mono hst₂.ext _ (hty.of_subtype (sub_subst σ _ _ hsub)),
-        hargs⟩, fun w hw => ?_, hfa⟩
-      rcases List.mem_cons.mp hw with rfl | hw
-      · exact Value.Valid.mono hst₂.preserves.objs_size hv
-      · exact hvv w hw
-    | extra hde hsub hrest =>
-      refine Out.bind_into (sm₂ := ArrayElem.summaries args) ht.store ht.env
-        (ih m (by omega) hPe hde hc.left ht) (fun W₁ v s₁ hst ⟨hv, hty, hf⟩ => ?_) (fun _ h => h) (fun h => h)
-      obtain ⟨Φ₁, heq, hf₁⟩ := (hf.val hst.ok).some_of
-      rw [heq] at hrest
-      have ho := safe_elems_args (n := n) ih args (m := m) (by omega) hP' hrest hc.right (ht.next hst hf₁)
-      refine (Out.bind (sm₁ := ArrayElem.summaries args) (sm₂ := {}) hst.ok (ht.next hst hf₁).env ho
-        (fun W₂ vals s₂ hst₂ ⟨vs, hvs, hargs, hvv, hfa⟩ => Out.pure hst₂.ok ?_)).mono
-          (by simp) (by simp) (fun _ h => h) (fun _ _ _ _ h => h)
-      refine ⟨v :: vs, by simp [hvs], ?_, fun w hw => ?_, hfa⟩
-      · cases rest with
-        | none => exact hargs
-        | some r =>
-          exact ⟨ValueHasType.mono hst₂.ext _ (hty.of_subtype (sub_subst σ _ _ (hsub r rfl))), hargs⟩
-      · rcases List.mem_cons.mp hw with rfl | hw
-        · exact Value.Valid.mono hst₂.preserves.objs_size hv
-        · exact hvv w hw
+/-- Argument lists of expressions and spread arguments satisfying `P` are safe with each fuel up
+to `n + 1`. -/
+def ArgsSafe (P : Expr → Prop) (n : Nat) : Prop :=
+  ∀ {Γ : Ctx} {σ : List (String × Ty)} {env : EnvLoc} (args : List ArrayElem) {m : Nat} {ps : List Ty}
+    {rest : Option Ty} {Φ : Flow} {Φa : Fl} {W : StoreTy} {s : State}, m ≤ n + 1 →
+    (∀ el ∈ args, ∃ e, (el = .expr e ∨ el = .spread e) ∧ P e) →
+    HasArgs Γ (some Φ) args ps rest Φa → Γ.Covers (ArrayElem.summaries args) → Typed W s env Γ σ Φ →
+    Out W s env (ArrayElem.summaries args) [] (ArgsR env Γ σ ps rest Φa) (run (evalElems m env args) s)
 
 end args
 
@@ -131,9 +84,10 @@ theorem evalExpr_call_ident {m : Nat} {x : String} {args : List ArrayElem} :
 
 
 /-- A call of a variable holding a function value, with argument expressions. -/
-theorem safe_call_ident {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe P j) (hcall : CallSafe k)
+theorem safe_call_ident {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe P j)
+    (hargs : ∀ n < k, ArgsSafe P n) (hcall : CallSafe k)
     {x : String} {args : List ArrayElem} (hPx : P (.ident x))
-    (hP : ∀ el ∈ args, ∃ e, el = .expr e ∧ P e) {tps : List String} {recv : Ty} {ps : List Ty}
+    (hP : ∀ el ∈ args, ∃ e, (el = .expr e ∨ el = .spread e) ∧ P e) {tps : List String} {recv : Ty} {ps : List Ty}
     {rest : Option Ty} {res : Ty} {ct cf Φa : Fl} {targs : List Ty}
     (hdf : HasType Γ (some Φ) (.ident x) (.fn tps recv ps rest res) ct cf)
     (hlen : targs.length = tps.length) (hwf : targs.all Γ.wf = true)
@@ -160,7 +114,7 @@ theorem safe_call_ident {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSaf
   have ht₁ := ht.next hst hf₁
   simp only [evalArgs, bind_assoc]
   refine Out.bind_into (sm₂ := { calls := true }) ht₁.store ht₁.env
-    (safe_elems_args (n := m) (fun j hj => ih j (by omega)) args (m := m) (by omega) hP ha hc.left.right ht₁)
+    (hargs m (by omega) args (m := m) (by omega) hP ha hc.left.right ht₁)
     (fun W₂ vals s₂ hst₂ ⟨vs, hvs, hargs, hvv, hfa⟩ => ?_)
     (fun y hy => by simp only [Summary.append_assigned, List.mem_append] at hy ⊢; exact hy)
     (fun h => by simp only [Summary.append_calls, Bool.or_eq_true] at h ⊢; exact h)

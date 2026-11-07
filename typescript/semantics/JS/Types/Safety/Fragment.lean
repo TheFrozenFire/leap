@@ -5,6 +5,7 @@ import JS.Types.Safety.ObjectLit
 import JS.Types.Safety.NamedFunction
 import JS.Types.Safety.AssignPattern
 import JS.Types.Safety.Template
+import JS.Types.Safety.CallArgs
 
 /-!
 # Expressions of the fragment
@@ -21,20 +22,6 @@ to it and from that of calls with as much fuel.
 namespace JS.Types
 
 open JS.Logic (run run_bind run_bind_ok run_bind_error run_pure run_throw)
-
-theorem ArrayElem.exprsInFragment_mem {args : List ArrayElem} (h : ArrayElem.exprsInFragment args = true) :
-    ∀ el ∈ args, ∃ e, el = .expr e ∧ FragmentExpr e := by
-  induction args with
-  | nil => intro el hel; cases hel
-  | cons a args ih =>
-    intro el hel
-    cases a with
-    | expr e =>
-      simp only [ArrayElem.exprsInFragment, Bool.and_eq_true] at h
-      rcases List.mem_cons.mp hel with rfl | hel
-      · exact ⟨e, rfl, h.1⟩
-      · exact ih h.2 el hel
-    | _ => simp [ArrayElem.exprsInFragment] at h
 
 theorem Expr.listInFragment_mem {es : List Expr} (h : Expr.listInFragment es = true) :
     ∀ e ∈ es, FragmentExpr e := by
@@ -374,7 +361,8 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
       hΦ hfo hc ht
     cases hΦ
     simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
-    exact safe_callMethod ih hcall hfo.1 (ArrayElem.exprsInFragment_mem hfo.2) hdo hm hlen hwf hav hr ha hc ht
+    exact safe_callMethod ih (fun n hn => argsSafe fun j hj => ih j (by omega)) hcall hfo.1
+      (ArrayElem.elemsInFragment_mem hfo.2) hdo hm hlen hwf hav hr ha hc ht
   case call =>
     intro callee tps recv ps rest res targs args Φa Γ Φ ct cf hpr hdf hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
       hΦ hfo hc ht
@@ -382,8 +370,8 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
     cases callee with
     | ident x =>
       simp only [FragmentExpr, Expr.inFragment] at hfo
-      exact safe_call_ident ih hcall (by simp [FragmentExpr, Expr.inFragment])
-        (ArrayElem.exprsInFragment_mem hfo) hdf hlen hwf hav hr ha hc ht
+      exact safe_call_ident ih (fun n hn => argsSafe fun j hj => ih j (by omega)) hcall (by simp [FragmentExpr, Expr.inFragment])
+        (ArrayElem.elemsInFragment_mem hfo) hdf hlen hwf hav hr ha hc ht
     | member => simp [isPropRef] at hpr
     | _ => simp [FragmentExpr, Expr.inFragment] at hfo
   case destructure =>
