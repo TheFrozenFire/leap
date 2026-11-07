@@ -32,6 +32,16 @@ theorem conv_types {W names} (h : EvaluatorCore W names) :
     ConvContract W names nbe.Engine.conv_types := by
   simpa only [Nbe.Contract.conv_types, Proof.Core.conv_types.eq_functions] using Nbe.CoreSpec.conv_types h
 
+/-- The evaluator supplies the reduced sort's universe to `Checker.infer_sort` and `Checker.sort`. -/
+theorem sort_level {W names} (h : EvaluatorCore W names) :
+    LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)) nbe.Engine.sort_level := by
+  simpa only [Nbe.Contract.sort_level, Proof.Core.sort_level.eq_functions] using Nbe.CoreSpec.sort_level h
+
+/-- Proposition testing for large elimination has derivation evidence for either Boolean result. -/
+theorem is_prop_type {W names} (h : EvaluatorCore W names) :
+    PropContract W names nbe.Engine.is_prop_type := by
+  simpa only [Nbe.Contract.is_prop_type, Proof.Core.is_prop_type.eq_functions] using Nbe.CoreSpec.is_prop_type h
+
 /-- Read-back must give an expression reading related to the input code, preserve existing syntax, and maintain the caller's invariant. `Represents` fixes the mathematical code-to-expression relation; `State` fixes the phase invariant, including its explicit local assignment. This is an explicit obligation beyond `CoreSpec`, whose `quote` component promises `True`. -/
 def Readback (State : nbe.Engine → Prop) (locals : U32 → Option ConLeche.Expr)
     (Represents : Nbe.CVal → ConLeche.Expr → Prop) (names : verified_arena.Arena env.NameKey) : Prop :=
