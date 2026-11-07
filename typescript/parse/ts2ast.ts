@@ -19,8 +19,8 @@ const binary = new Map<string, string>(Object.entries({
 type Module = { body: Node[]; exports: string[][] };
 
 /** A translated module with what typed mode needs: the TypeScript node each syntax node comes
-from, and the program. */
-type Translation = { module: Module; origins: Map<Node, ts.Node>; checker: ts.TypeChecker; program: ts.Program; source: ts.SourceFile; file: string; fail: (node: ts.Node, message: string) => never };
+from, and the program; and the expression translator, for contract expressions. */
+type Translation = { module: Module; origins: Map<Node, ts.Node>; checker: ts.TypeChecker; program: ts.Program; source: ts.SourceFile; file: string; fail: (node: ts.Node, message: string) => never; expression: (node: ts.Expression) => Node };
 
 export function translate(file: string): Module {
   return translateModule(file).module;
@@ -278,7 +278,7 @@ export function translateModule(file: string): Translation {
     }
     if (ts.isPostfixUnaryExpression(node)) return n('update', node.operator === ts.SyntaxKind.PlusPlusToken, false, target(node.operand));
     if (ts.isBinaryExpression(node)) {
-      const op = node.operatorToken.getText(source);
+      const op = node.operatorToken.getText();
       if (op === ',') return n('seq', expr(node.left), expr(node.right));
       if (op === '=') return n('assign', null, assignTarget(node.left), expr(node.right));
       if (!binary.has(op) && op.endsWith('=') && binary.has(op.slice(0, -1))) return n('assign', n(binary.get(op.slice(0, -1))!), target(node.left), expr(node.right));
@@ -362,7 +362,7 @@ export function translateModule(file: string): Translation {
       } else if (!ts.isInterfaceDeclaration(s) && !ts.isTypeAliasDeclaration(s)) fail(s, 'unsupported export');
     }
   }
-  return { module: { body: statements(source.statements), exports }, origins, checker, program, source, file, fail };
+  return { module: { body: statements(source.statements), exports }, origins, checker, program, source, file, fail, expression: expr };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

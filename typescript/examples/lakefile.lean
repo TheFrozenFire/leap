@@ -25,12 +25,18 @@ input_file serializer where
   path := "../parse/serialize.mjs"
   text := true
 
+input_file contracts where
+  path := "../parse/contracts.ts"
+  text := true
+
+input_file specDeclaration where
+  path := "../parse/spec.d.ts"
+  text := true
+
 @[default_target]
 lean_lib Sorting where
-  extraDepTargets := #[`sortingSources, `generator, `parser, `serializer]
-
-lean_lib Generated where
-  extraDepTargets := #[`generatedSources, `generator, `parser, `serializer]
+  extraDepTargets := #[`sortingSources, `generator, `parser, `serializer, `contracts, `specDeclaration]
 
 @[default_target]
-lean_lib GeneratedProperties
+lean_lib Generated where
+  extraDepTargets := #[`generatedSources, `generator, `parser, `serializer, `contracts, `specDeclaration]
