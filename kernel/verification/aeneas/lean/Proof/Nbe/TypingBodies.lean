@@ -89,4 +89,12 @@ theorem sort_level_body (W : World) (names : verified_arena.Arena env.NameKey)
       cases Result.ok_injective h
       exact ⟨G1, Δ1, hg, hfg, hinv1, hs, fun _ h => by cases h⟩
 
+/-- The guarded inference closure dispatches to compound inference with its
+captured checking grade, environment and term. -/
+theorem infer_closure_call_once_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.infer_closure_call_once W names (Proof.Core.body fs) := by
+  intro self check env e out h G Δ σ hinv henv hb hu
+  exact ih.infer_compound self check env e out h G Δ σ hinv henv hb hu
+
 end Kernel.Proof.Nbe

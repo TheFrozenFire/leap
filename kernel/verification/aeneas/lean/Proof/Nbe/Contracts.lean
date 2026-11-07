@@ -296,8 +296,10 @@ def instantiate (W : World) (names : verified_arena.Arena env.NameKey)
 def infer (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    InferContract W names (Proof.Core.infer fs)
-def infer_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def infer_closure_call_once (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  InferContract W names (fun self check env e =>
+    Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVError.call_once fs (check, env, e) self)
 def infer_compound (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    InferContract W names (Proof.Core.infer_compound fs)
@@ -626,7 +628,9 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.infer.admissible (InferContract W names)
       (by unfold InferContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVError.call_once.admissible
+      (fun f => InferContract W names (fun self check env e => f (check, env, e) self))
+      (by unfold InferContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.infer_compound.admissible (InferContract W names)
       (by unfold InferContract; admissible_ok_imp)
