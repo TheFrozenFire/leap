@@ -193,12 +193,9 @@ theorem storage_node_repeated {s next final : scope_backend.Storage} {node leaf 
         exact ⟨rfl, rfl⟩
       | inl ignored =>
         obtain ⟨converted, hconvert, hfirst⟩ := bind_eq_ok hfirst
-        obtain ⟨index, hi, hfirst⟩ := bind_eq_ok hfirst
         cases converted with
-        | Err err => simp [core.result.Result.ok] at hi; subst index; simp at hfirst
-        | Ok index' =>
-          simp only [core.result.Result.ok] at hi
-          cases Result.ok_injective hi
+        | none => simp at hfirst
+        | some index' =>
           obtain ⟨metadata, hm, hfirst⟩ := bind_eq_ok hfirst
           cases metadata with
           | none => simp at hfirst
@@ -216,14 +213,7 @@ theorem storage_node_repeated {s next final : scope_backend.Storage} {node leaf 
               obtain ⟨previous, _, hbucket⟩ := bind_eq_ok hbucket
               exact hint_extend_id hbucket
             have hf : first.val = (arenaData s.nodes).length := by
-              have hs := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec length
-              rw [hconvert, WP.spec_ok] at hs
-              by_cases hle : length.val ≤ U32.max
-              · obtain ⟨j, hj, hv⟩ := hs.1 hle
-                cases core.result.Result.Ok.inj hj
-                exact hv.trans (Kernel.Proof.Levels.arena_len hl)
-              · have := hs.2 (Nat.lt_of_not_ge hle)
-                contradiction
+              exact (next_index_some.mp hconvert).2.trans (Kernel.Proof.Levels.arena_len hl)
             have hi : (arenaData nodes)[bucket.id.val]? = some node := by
               simp [hid, Kernel.Proof.Levels.arena_push hnodes, hf]
             have hb : verified_interner.Interner.get_local U64.Insts.CoreHashHash core.cmp.EqU64 hints hash = ok (some bucket) ∨

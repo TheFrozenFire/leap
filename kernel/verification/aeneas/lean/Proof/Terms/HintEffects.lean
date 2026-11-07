@@ -4,15 +4,15 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
 namespace Kernel.Proof.Terms
 
-/-- A store property preserved by constructors and arena growth that retains hint routing. -/
+/-- A store property preserved by constructors and updates that retain node contents and hint routing. -/
 class RequestInvariant (P : scope_backend.Storage → Prop) : Prop where
   node : ∀ {s node leaf hints out}, P s → scope_backend.Storage.node s node leaf hints = ok out → P out.2
-  frame : ∀ {s s'}, P s → HintFrame s s' → P s'
+  frame : ∀ {s s'}, P s → HintFrame s s' → arenaData s'.nodes = arenaData s.nodes → P s'
 
 instance canonicalRequestInvariant (node index) :
     RequestInvariant (fun s => CanonicalRepresentative s node index) where
   node := fun hc h => hc.storage_node h
-  frame := fun hc hf => hc.hint_frame hf
+  frame := fun hc hf _ => hc.hint_frame hf
 
 variable {P : scope_backend.Storage → Prop} [RequestInvariant P]
 
@@ -53,10 +53,10 @@ private theorem save_subst_request {s e value depth result s'}
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨fun hw => RequestInvariant.frame hw ⟨.refl _, rfl, rfl⟩⟩
+    exact ⟨fun hw => RequestInvariant.frame hw ⟨.refl _, rfl, rfl⟩ rfl⟩
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨fun hw => RequestInvariant.frame hw ⟨.refl _, rfl, rfl⟩⟩
+    exact ⟨fun hw => RequestInvariant.frame hw ⟨.refl _, rfl, rfl⟩ rfl⟩
 
 private theorem save_abstract_request {s e target depth result s'}
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target depth result = ok s') :
@@ -64,7 +64,7 @@ private theorem save_abstract_request {s e target depth result s'}
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact ⟨fun hw => RequestInvariant.frame hw ⟨.refl _, rfl, rfl⟩⟩
+  exact ⟨fun hw => RequestInvariant.frame hw ⟨.refl _, rfl, rfl⟩ rfl⟩
 
 private theorem save_block_request {s e depth result s'}
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block s e depth result = ok s') :
@@ -72,7 +72,7 @@ private theorem save_block_request {s e depth result s'}
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact ⟨fun hw => RequestInvariant.frame hw ⟨.refl _, rfl, rfl⟩⟩
+  exact ⟨fun hw => RequestInvariant.frame hw ⟨.refl _, rfl, rfl⟩ rfl⟩
 
 /-- Lifting preserves constructor invariants. -/
 theorem request_shift {s e depth amount out} (hw : P s)
@@ -110,7 +110,7 @@ theorem request_set_arguments {s values s'} (hw : P s)
   | false =>
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact RequestInvariant.frame hw ⟨.refl _, rfl, rfl⟩
+    exact RequestInvariant.frame hw ⟨.refl _, rfl, rfl⟩ rfl
 
 /-- All simultaneous-substitution fast paths preserve constructor invariants. -/
 theorem request_many {s values e out} (hw : P s)
