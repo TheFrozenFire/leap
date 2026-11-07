@@ -645,8 +645,9 @@ def conv_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey
 def conv_step (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ConvStepContract W names (Proof.Core.conv_step fs)
-def conv_cold (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_cold (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ConvStepContract W names (Proof.Core.conv_cold fs)
 /-- Unit-type conversion compares the inferred types after recognizing a unit structure. -/
 def conv_unit (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
@@ -1165,7 +1166,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.conv_step.admissible (ConvStepContract W names)
       (by unfold ConvStepContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_cold.admissible (ConvStepContract W names)
+      (by unfold ConvStepContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.conv_unit.admissible (ConvContract W names)
       (by unfold ConvContract; admissible_ok_imp)

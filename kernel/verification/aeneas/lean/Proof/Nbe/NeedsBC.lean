@@ -215,4 +215,10 @@ def GuardedConvSpec (W : World) (names : verified_arena.Arena env.NameKey)
       ⟨Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepError.call_once fs⟩
       self (x, y))
 
+/-- Numeral expansion preserves the engine and certifies its constructor code. -/
+def NatConstructorSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ValContract W names (fun _ a b => match a with
+    | .nat k => NatCtor W k b
+    | _ => False) nbe.Engine.nat_constructor
+
 end Kernel.Proof.Nbe.NeedsBC
