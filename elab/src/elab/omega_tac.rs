@@ -104,6 +104,28 @@ impl<C: Core> omega::Atoms for BmodAtoms<'_, C> {
     }
 }
 
+/// The displayed name of a head constant, rendered once per name and declaration.
+pub(super) struct Head(std::rc::Rc<str>);
+
+impl Head {
+    fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for Head {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<&str> for Head {
+    fn eq(&self, other: &&str) -> bool {
+        &*self.0 == *other
+    }
+}
+
 impl<C: Core> Elab<C> {
     /// The library constant `s` as Lean's omega frontend resolves it under `open Lean Omega`
     /// (and `open Constraint` in the core).
@@ -264,10 +286,16 @@ impl<C: Core> Elab<C> {
     }
 
     /// The head constant's name and the arguments.
-    fn head_args(&mut self, e: Expr) -> (String, Vec<Expr>) {
+    fn head_args(&mut self, e: Expr) -> (Head, Vec<Expr>) {
         let (f, args) = self.m.st_ref().app_args(e);
-        let name = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c)).unwrap_or_default();
-        (name, args.to_vec())
+        let args = args.to_vec();
+        let Some(c) = self.m.st_ref().const_name(f) else { return (Head(std::rc::Rc::from("")), args) };
+        if let Some(h) = self.omega_heads.get(&c) {
+            return (Head(h.clone()), args);
+        }
+        let h: std::rc::Rc<str> = std::rc::Rc::from(self.m.st_ref().names.display(c));
+        self.omega_heads.insert(c, h.clone());
+        (Head(h), args)
     }
     /// Lean's `Expr.nat?`: a raw literal or `OfNat.ofNat Nat n _`.
     fn nat_lit_val(&mut self, e: Expr) -> Option<Int> {
