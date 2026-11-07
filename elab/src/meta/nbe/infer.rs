@@ -1,6 +1,6 @@
 //! Type inference on values (Lean's `inferType`): the type of an application is its head's type
 //! with the arguments put in the binders' environment, not substituted.
-use super::{Head, Nbe, Sp, V, W};
+use super::{H, Head, Nbe, Sp, V, W};
 use crate::expr::{E, Expr};
 use crate::meta::infer::{LB3, LSub};
 use crate::meta::{Ex, R, Transparency as T, err};
@@ -160,20 +160,27 @@ impl Nbe {
     /// The body of the function type `ft` with the arguments `args` for its binders (whnf-ing to
     /// expose binders), quoted with beta as Lean's `instantiateBetaRevRange` when `beta`.
     pub(crate) fn v_instantiate_forall(&mut self, mut ft: V, args: &[V], beta: bool) -> R<V> {
-        for &a in args {
-            let (e, env) = match self.view(ft) {
-                W::Bind(e, env) if matches!(self.st.get(e), E::Pi(..)) => (e, env),
+        let mut i = 0;
+        while i < args.len() {
+            let (mut e, mut env) = match self.hview(ft) {
+                H::Bind(e, env) if matches!(self.st.get(e), E::Pi(..)) => (e, env),
                 _ => {
                     let w = self.v_whnf(ft);
-                    match self.view(w) {
-                        W::Bind(e, env) if matches!(self.st.get(e), E::Pi(..)) => (e, env),
+                    match self.hview(w) {
+                        H::Bind(e, env) if matches!(self.st.get(e), E::Pi(..)) => (e, env),
                         _ => return err("function expected"),
                     }
                 }
             };
-            let E::Pi(_, _, _, b) = self.st.get(e) else { unreachable!() };
-            let env2 = self.cons(a, env);
-            ft = self.thunk(b, env2, beta);
+            // The binders of the telescope as written take the arguments in one environment.
+            while i < args.len()
+                && let E::Pi(_, _, _, b) = self.st.get(e)
+            {
+                env = self.cons(args[i], env);
+                e = b;
+                i += 1;
+            }
+            ft = self.thunk(e, env, beta);
         }
         Ok(ft)
     }
