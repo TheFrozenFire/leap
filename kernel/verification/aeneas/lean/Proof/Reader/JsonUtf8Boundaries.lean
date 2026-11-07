@@ -14,9 +14,10 @@ theorem strReads_length {s : Str} {text : String} (h : StrReads s text) :
   rw [← String.size_toByteArray, ← strReads_iff_bytes.mp h]
   simp [strBytes, ByteArray.size]
 
+set_option maxRecDepth 4096 in
 private theorem ascii_first_byte (b : UInt8) (hb : b < (128 : UInt8)) : b.IsUTF8FirstByte := by
-  unfold UInt8.IsUTF8FirstByte
-  bv_decide
+  have all : ∀ n : Fin 256, UInt8.ofNat n.val < (128 : UInt8) → (UInt8.ofNat n.val).IsUTF8FirstByte := by decide
+  simpa using all ⟨b.toNat,b.toNat_lt⟩ (by simpa using hb)
 
 /-- An ASCII byte in a valid UTF-8 input lies at a character boundary. -/
 theorem strReads_ascii_boundary {s : Str} {text : String} {i : Nat} {b : U8}
