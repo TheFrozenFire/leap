@@ -728,6 +728,10 @@ impl<C: Core> Elab<C> {
         if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription && false || k == kk.hole || k == kk.synthetic_hole {
             return true;
         }
+        // `isTacticBlock` and `isExplicitApp`.
+        if k == kk.by_tactic || k == kk.app && stx.arg(0).kind() == kk.explicit {
+            return true;
+        }
         if k == kk.fun_ {
             // `fun {x} => ...` with an implicit first binder.
             let b = stx.arg(1);

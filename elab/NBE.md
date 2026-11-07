@@ -22,10 +22,10 @@ Current numbers, reference → value core (M instructions):
 
 | log | isDefEq | whnf | inferType | synthInstance | all |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| CompPoly | 98.6 → 104.9 | 7.3 → 6.9 | 21.1 → 22.3 | 119.1 → 124.9 | 277.1 → 290.0 (1.05) |
-| CompStark | 124.2 → 131.0 | 40.1 → 33.3 | 17.1 → 18.2 | 161.8 → 166.8 | 365.1 → 371.2 (1.02) |
-| Aeneas | 18.4 → 20.2 | 4.8 → 5.1 | 6.7 → 7.1 | 28.4 → 29.5 | 65.3 → 68.9 (1.06) |
-| Mathlib | 1,962 → 2,272 | 104 → 113 | 160 → 165 | 8,289 → 8,924 | 10,830 → 11,791 (1.09) |
+| CompPoly | 98.6 → 103.9 | 7.4 → 7.0 | 21.1 → 22.3 | 119.7 → 121.9 | 277.7 → 286.1 (1.03) |
+| CompStark | 124.2 → 122.3 | 40.1 → 33.4 | 17.1 → 18.2 | 162.2 → 166.1 | 365.4 → 361.9 (0.99) |
+| Aeneas | 18.4 → 20.1 | 4.8 → 5.1 | 6.7 → 7.0 | 28.5 → 29.3 | 65.4 → 68.5 (1.05) |
+| Mathlib | 1,961 → 2,173 | 104 → 113 | 160 → 165 | 8,281 → 8,567 | 10,821 → 11,334 (1.05) |
 
 `instantiateMVars` is the reference's in both cores. Every answer agrees with the reference's; the state changes that are not definitionally equal to the logged ones are 12 on CompStark and 1 on Mathlib, universe assignments the reference leaves open and solutions with metavariables made in a different order.
 
@@ -69,6 +69,8 @@ End to end (`run --core`, gated, at `5f164e4`), the reference and the routed hyb
 
 The hybrid's gains are a few heavy reductions on CompStark (2.898 against 2.905 G on its tactic part); on the many small declarations whose `whnf` queries are cheap, routing costs a little more than it saves.
 
+The value core alone, at `035bbf7` with the types of terms kept in the caches by term, passes the same declarations as the reference (884/1036 on the verification corpus, 972/991 on term-mode Mathlib): 7.351 against 7.153 G on the verification corpus (1.03; geometric means over stock 15.4× against 15.9× on the term part and 10.8× against 11.1× on the tactic part) and 12.30 against 11.80 G on Mathlib (1.04).
+
 ## Scoreboard
 
 Total instructions over the verification logs (CompPoly / CompStark / Aeneas, value core over reference). Changes that apply to both cores (the speed thread's) are in both columns.
@@ -98,6 +100,8 @@ Total instructions over the verification logs (CompPoly / CompStark / Aeneas, va
 | `whnf` of a term whose head no step reduces cached as the reference caches it | 1.04 / 1.03 / 1.05 |
 | Lean's `evalNat` and `mkNatLit` in the offset step, in both cores (logs recorded again) | 1.05 / 1.01 / 1.06 |
 | `whnf` unfolds without the cache by term (tactic parts 1.06 / 1.02 / 1.09, Mathlib 1.09) | 1.05 / 1.02 / 1.06 |
+| whether a value is stuck on a metavariable decided from its head before its spine (logs recorded again with Lean's simp) | 1.04 / 1.02 / 1.05 |
+| the types of terms inferred inside a query kept in the caches by term, as the reference keeps them (tactic parts 1.02 / 1.00 / 1.05, Mathlib 1.05) | 1.03 / 0.99 / 1.05 |
 
 What did not work:
 
@@ -112,6 +116,7 @@ What did not work:
 - Routing each top-level `whnf` of the hybrid to the core that its features predict cheaper, without memoizing the head's kind: computing the features (six table lookups) costs as much as an average `whnf` query, and the routed hybrid's `whnf` was slower than with every query on values.
 - In the hybrid, unfolding the value core's values through the caches by term, so that its `whnf` leaves the reference's chain of `whnf` and unfolding entries behind: the hybrid's `isDefEq` does not change, and the value core loses 8 to 18% in `isDefEq` and instance search.
 - `whnf` of terms inside a query reading the cache by term without quoting its own results into it, and `isDefEq`'s lazy delta unfolding without that cache: `isDefEq` reuses both (Mathlib's `isDefEq` 1.16 → 1.19 and 1.26).
+- `whnf` of terms with metavariables inside a query kept in the reference's memo by assignment epoch: slower on every log (Mathlib 11.33 → 11.37 G).
 
 ## Where the cost is
 

@@ -131,13 +131,23 @@ impl Nbe {
         self.transparency = old.max(T::Default);
         let r = self.v_infer_core(v);
         self.transparency = old;
-        if v.term().is_none()
-            && let Ok(t) = r
-        {
-            self.a.used = true;
-            self.a.infer.insert(v.0, (t, epoch));
+        let t = r?;
+        // Types of terms go to the caches by term, as the reference's; other values' to the arena.
+        if let Some(e) = v.term() {
+            let q = self.quote(t);
+            if !self.st.has_mvar(e) {
+                if !self.st.has_mvar(q) {
+                    self.m.caches.infer.insert(e, q);
+                }
+            } else {
+                let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - crate::meta::IMV_MEMO_BITS)) as usize;
+                self.m.infer_memo[slot] = (e.0, q.0, self.m.assign_epoch);
+            }
+            return Ok(V::ex(q));
         }
-        r
+        self.a.used = true;
+        self.a.infer.insert(v.0, (t, epoch));
+        Ok(t)
     }
     fn v_infer_core(&mut self, v: V) -> R<V> {
         // A `fun` applied: the head's type instantiated, as Lean infers it.

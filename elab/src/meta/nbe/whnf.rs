@@ -814,6 +814,21 @@ impl Nbe {
 
     /// The metavariable blocking reduction of `v`, if any (Lean's `getStuckMVar?`).
     pub(crate) fn v_get_stuck_mvar(&mut self, v: V) -> Option<u32> {
+        // Most heads decide without the spine.
+        match self.hview(v) {
+            H::Proj(_, _, x, _) => {
+                let x = self.v_whnf(x);
+                return self.v_get_stuck_mvar(x);
+            }
+            H::App(Head::MVar(m), _) if self.assignment(m).is_none() => return Some(m),
+            H::App(Head::MVar(_), _) => {}
+            H::App(Head::Const(c, _), n) if n > 0 => match self.find(c).map(|ci| &ci.kind) {
+                Some(Kind::Rec { .. } | Kind::Quot(_)) => {}
+                Some(_) if self.info.projections.get(&c).is_some_and(|p| p.from_class) => {}
+                _ => return None,
+            },
+            _ => return None,
+        }
         match self.view(v) {
             W::Proj(_, _, x, _) => {
                 let x = self.v_whnf(x);
