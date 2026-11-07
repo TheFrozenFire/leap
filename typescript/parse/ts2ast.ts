@@ -161,6 +161,7 @@ export function translateModule(file: string, project?: string): Translation {
     const ext = node.heritageClauses?.find(h => h.token === ts.SyntaxKind.ExtendsKeyword);
     let ctor: Node | null = null; const elems: Node[] = [];
     for (const m of node.members) {
+      if (ts.canHaveDecorators(m) && ts.getDecorators(m)?.length) fail(m, 'decorators are unsupported');
       if (erasedDeclaration(m) || ts.isIndexSignatureDeclaration(m)) continue;
       modifiers(m);
       if (ts.isConstructorDeclaration(m)) {
@@ -173,6 +174,7 @@ export function translateModule(file: string, project?: string): Translation {
       else if (ts.isGetAccessorDeclaration(m)) elems.push(n('method', isStatic(m), n('get'), key(m.name), func(m)));
       else if (ts.isSetAccessorDeclaration(m)) elems.push(n('method', isStatic(m), n('set'), key(m.name), func(m)));
       else if (ts.isPropertyDeclaration(m)) {
+        if (ts.isPrivateIdentifier(m.name)) fail(m.name, 'private names are unsupported');
         const defineFields = file.endsWith('.js') || (options.useDefineForClassFields ?? (options.target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2022);
         if (!defineFields) {
           if (m.initializer) fail(m, 'assignment-style class field initialization is unsupported');
