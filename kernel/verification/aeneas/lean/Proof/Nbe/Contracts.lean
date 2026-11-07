@@ -354,8 +354,15 @@ def eval_compound (W : World) (names : verified_arena.Arena env.NameKey)
    EvalContract W names (Proof.Core.eval_compound fs)
 def eval_let (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def eval_let_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_let_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (value : Std.U32) (self : nbe.Engine) env body out,
+    Proof.Core.eval_let_loop fs value self env body = ok out →
+    ∀ G Δ σ e ty, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      σ.Below Δ.depth → G.UsableEnv Δ env → W.node e = some (.Let ty value body) →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e)
+          (fun Δ'' a => EvalD W Δ'' σ e a) Δ' G')
 def eval_app (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def eval_app_loop (_W : World)
@@ -692,7 +699,15 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.eval_let_loop.admissible
+      (fun f => ∀ (value : Std.U32) (self : nbe.Engine) env body out,
+    f value self env body = ok out →
+    ∀ G Δ σ e ty, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      σ.Below Δ.depth → G.UsableEnv Δ env → W.node e = some (.Let ty value body) →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e)
+          (fun Δ'' a => EvalD W Δ'' σ e a) Δ' G'))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
