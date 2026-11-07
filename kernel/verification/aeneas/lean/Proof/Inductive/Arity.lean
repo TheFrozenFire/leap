@@ -24,9 +24,7 @@ theorem pi_arity_loop_spec (t : term.Terms) (env : env.Environment)
   have he : node = stored := Option.some.inj (hslot.symm.trans hstored)
   subst node
   cases hn <;> simp only at h
-  all_goals first
-    | (cases Result.ok_injective h; simp [piArity])
-    | skip
+  all_goals try (cases Result.ok_injective h; simp [piArity])
   next a b A B hA hB =>
     obtain ⟨next, hnext, h⟩ := bind_eq_ok h
     have hadd := UScalar.add_equiv arity 1#usize

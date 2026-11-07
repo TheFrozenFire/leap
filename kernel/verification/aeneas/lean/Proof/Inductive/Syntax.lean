@@ -83,7 +83,7 @@ structure Checking where
 inductive Opens (J : Checking) : List Local → Expr → List Local → Expr → Prop
   | nil {Γ e} : Opens J Γ e [] e
   | cons {Γ e a b x xs rest} :
-      J.whnf Γ e (.forallE a b) → J.defeq Γ a x.type →
+      J.whnf Γ e (.forallE a b) → J.defeq Γ a x.type → x.id ∉ Γ.map Local.id →
       Opens J (Γ ++ [x]) (b.instantiate1 x.expr) xs rest →
       Opens J Γ e (x :: xs) rest
 
@@ -105,7 +105,7 @@ inductive StrictPositive (J : Checking) (names : List Name) (nindices : Name →
   | absent {Γ e w} : J.whnf Γ e w → occurs names w = false →
       StrictPositive J names nindices levels params Γ e
   | function {Γ e a b x} : J.whnf Γ e (.forallE a b) →
-      occurs names a = false → x.type = a →
+      occurs names a = false → x.type = a → x.id ∉ Γ.map Local.id →
       StrictPositive J names nindices levels params (Γ ++ [x]) (b.instantiate1 x.expr) →
       StrictPositive J names nindices levels params Γ e
   | family {Γ e w n is} : J.whnf Γ e w → FamilyApp names nindices levels params w n is →

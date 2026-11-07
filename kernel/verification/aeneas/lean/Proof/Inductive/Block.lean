@@ -50,12 +50,15 @@ def Block.Shape (b : Block) : Prop :=
   b.formers ≠ [] ∧
   (b.names ++ b.constructors.map (·.signature.name)).Nodup ∧
   (∀ i ∈ b.formers, i.nparams = b.nparams ∧ i.signature.levelParams = b.universes ∧
-    i.all = b.names ∧ i.isUnsafe = false ∧
+    i.isUnsafe = false ∧
     i.ctors = (b.constructors.filter (fun c => c.parent == i.signature.name)).map (·.signature.name)) ∧
   (∀ c ∈ b.constructors, c.nparams = b.nparams ∧ c.signature.levelParams = b.universes ∧
     c.isUnsafe = false ∧ ∃ i ∈ b.formers, i.signature.name = c.parent ∧
       i.ctors[c.index]? = some c.signature.name) ∧
   b.constructors.map (·.signature.name) = b.formers.flatMap Former.ctors
+
+/-- The stream's mutual-membership metadata refers to the original block, before nested auxiliaries are introduced. -/
+def Block.SourceMetadata (b : Block) : Prop := ∀ i ∈ b.formers, i.all = b.names
 
 /-- The type former has the common parameter telescope, its declared index arity and the block's common result universe. It is checked in the environment before any member is installed. -/
 def FormerChecked (J : Checking) (params : List Local) (result : Level) (i : Former) : Prop :=
