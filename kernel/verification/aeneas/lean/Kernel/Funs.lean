@@ -755,6 +755,21 @@ def TupleWVUT.Insts.CoreCmpEq {W : Type _} {V : Type _} {U : Type _} {T :
     cmpEqInst3.partialEqInst
 }
 
+/-- Trait implementation: [std::collections::hash::map::{impl core::clone::Clone for std::collections::hash::map::HashMap<K, V, S, A>}]
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1429:0-1434:25
+    Name pattern: [core::clone::Clone<std::collections::hash::map::HashMap<@K, @V, @S, @A>>] -/
+@[reducible, rust_trait_impl
+  "core::clone::Clone<std::collections::hash::map::HashMap<@K, @V, @S, @A>>"]
+def std.collections.hash.map.HashMap.Insts.CoreCloneClone {K : Type _} {V :
+  Type _} {S : Type _} {A : Type _} (corecloneCloneInst : core.clone.Clone K)
+  (corecloneCloneInst1 : core.clone.Clone V) (corecloneCloneInst2 :
+  core.clone.Clone S) (corecloneCloneInst3 : core.clone.Clone A) :
+  core.clone.Clone (std.collections.hash.map.HashMap K V S A) := {
+  clone := std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
+    corecloneCloneInst corecloneCloneInst1 corecloneCloneInst2
+    corecloneCloneInst3
+}
+
 /-- Trait implementation: [std::collections::hash::map::{impl core::default::Default for std::collections::hash::map::HashMap<K, V, S, alloc::alloc::Global>}]
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1488:0-1490:23
     Name pattern: [core::default::Default<std::collections::hash::map::HashMap<@K, @V, @S, alloc::alloc::Global>>] -/
@@ -2230,14 +2245,15 @@ def nbe.Known.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
   (c : nbe.Known.new.closure) (tupled_args : Str) :
   Result (Option Std.U32)
   := do
+  let hm ← lift (alloc.sync.Arc.deref c.name_map)
   let o ←
     std.collections.hash.map.HashMap.get (alloc.sync.Arc.Insts.CoreCmpEq
       alloc.alloc.Global Str.Insts.CoreCmpEq)
       (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
       Str.Insts.CoreHashHash)
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-      (core.borrow.BorrowArc Str) Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-      c.name_map tupled_args
+      (core.borrow.BorrowArc Str) Str.Insts.CoreHashHash Str.Insts.CoreCmpEq hm
+      tupled_args
   core.option.OptionShared0T.copied core.marker.CopyU32 o
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Known}::new]:
@@ -3812,11 +3828,12 @@ def env.Environment.get
   (self : env.Environment) (n : Std.U32) :
   Result (core.result.Result env.Decl error_ast.Error)
   := do
+  let hm ← lift (alloc.sync.Arc.deref self.decls)
   let o ←
     std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-      core.cmp.EqU32 self.decls n
+      core.cmp.EqU32 hm n
   let o1 ←
     core.option.Option.map
       (alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T
@@ -3860,14 +3877,15 @@ def check.Checker.named_const
   (self : check.Checker) (n : Str) (us : Slice Std.U32) :
   Result ((core.result.Result Std.U32 error_ast.Error) × check.Checker)
   := do
+  let hm ← lift (alloc.sync.Arc.deref self.en.env.name_map)
   let o ←
     std.collections.hash.map.HashMap.get (alloc.sync.Arc.Insts.CoreCmpEq
       alloc.alloc.Global Str.Insts.CoreCmpEq)
       (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
       Str.Insts.CoreHashHash)
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-      (core.borrow.BorrowArc Str) Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-      self.en.env.name_map n
+      (core.borrow.BorrowArc Str) Str.Insts.CoreHashHash Str.Insts.CoreCmpEq hm
+      n
   let r ←
     core.option.Option.ok_or_else
       check.Checker.named_const.closure.Insts.CoreOpsFunctionFnOnceTupleString
@@ -8212,11 +8230,12 @@ def
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::class]:
     Source: 'src/nbe.rs', lines 682:4-696:5 -/
 def nbe.View.class (self : nbe.View) (n : Std.U32) : Result nbe.Class := do
+  let hm ← lift (alloc.sync.Arc.deref self.env.decls)
   let o ←
     std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-      core.cmp.EqU32 self.env.decls n
+      core.cmp.EqU32 hm n
   let o1 ←
     core.option.Option.map
       nbe.View.class.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind
@@ -8257,12 +8276,13 @@ def nbe.Engine.constant
       self.s.heads i
   match o with
   | none =>
+    let hm ← lift (alloc.sync.Arc.deref self.env.decls)
     let declared ←
       std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
         U32.Insts.CoreHashHash
         rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
         (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-        core.cmp.EqU32 self.env.decls n
+        core.cmp.EqU32 hm n
     let v ← nbe.Engine.view self
     let c ← nbe.View.class v n
     let (v1, self1) ←
@@ -9746,12 +9766,13 @@ def nbe.View.delta_rank
     | nbe.Head.Const n _ c =>
       match c with
       | nbe.Class.Definition =>
+        let hm ← lift (alloc.sync.Arc.deref self.env.decls)
         let o ←
           std.collections.hash.map.HashMap.get core.cmp.EqU32
             U32.Insts.CoreHashHash
             rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
             (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-            core.cmp.EqU32 self.env.decls n
+            core.cmp.EqU32 hm n
         let o1 ←
           core.option.Option.map
             nbe.View.delta_rank.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind
@@ -9796,11 +9817,12 @@ def
     Source: 'src/nbe.rs', lines 988:4-991:5 -/
 def nbe.View.nonrec_structure
   (self : nbe.View) (n : Std.U32) : Result Bool := do
+  let hm ← lift (alloc.sync.Arc.deref self.env.decls)
   let o ←
     std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-      core.cmp.EqU32 self.env.decls n
+      core.cmp.EqU32 hm n
   let o1 ←
     core.option.Option.map
       nbe.View.nonrec_structure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind
@@ -11006,6 +11028,8 @@ def native.Match.expr
         match n1 with
         | expr_ast.Node.Nat b1 =>
           do
+          let hm ←
+            lift (alloc.sync.Arc.deref self.reference.input.env.name_map)
           let o ←
             std.collections.hash.map.HashMap.get
               (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global
@@ -11013,8 +11037,7 @@ def native.Match.expr
               alloc.alloc.Global Str.Insts.CoreHashHash)
               rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
               (core.borrow.BorrowArc Str) Str.Insts.CoreHashHash
-              Str.Insts.CoreCmpEq self.reference.input.env.name_map (toStr
-              "Nat")
+              Str.Insts.CoreCmpEq hm (toStr "Nat")
           match o with
           | none =>
             let b2 ←
@@ -11227,6 +11250,7 @@ def native.matches_loop
         | none => ok (Sum.inl ())
         | some expected =>
           do
+          let hm ← lift (alloc.sync.Arc.deref e.name_map)
           let i ← lift (UScalar.cast .Usize n)
           let a ←
             verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
@@ -11240,7 +11264,7 @@ def native.matches_loop
               (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
               (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
               Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
-              alloc.alloc.Global Str.Insts.CoreCmpEq) e.name_map a
+              alloc.alloc.Global Str.Insts.CoreCmpEq) hm a
           let s1 : _root_.Sum Unit (native.Reference × term.Terms ×
             env.Environment × Std.U32 × Std.U32 × (alloc.vec.Vec Std.U32) ×
             (std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
@@ -11249,12 +11273,13 @@ def native.matches_loop
             | none => ok (Sum.inl ())
             | some actual_name =>
               do
+              let hm1 ← lift (alloc.sync.Arc.deref e.decls)
               let o3 ←
                 std.collections.hash.map.HashMap.get core.cmp.EqU32
                   U32.Insts.CoreHashHash
                   rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
                   (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-                  core.cmp.EqU32 e.decls actual_name
+                  core.cmp.EqU32 hm1 actual_name
               let s2 : _root_.Sum Unit (native.Reference × term.Terms ×
                 env.Environment × Std.U32 × Std.U32 × (alloc.vec.Vec Std.U32) ×
                 (std.collections.hash.set.HashSet Std.U32
@@ -11424,6 +11449,7 @@ def native.matches
   («name» : Std.U32) :
   Result Bool
   := do
+  let hm ← lift (alloc.sync.Arc.deref reference.input.env.name_map)
   let i ← lift (UScalar.cast .Usize «name»)
   let a ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index env1.names i
   let o ←
@@ -11435,7 +11461,7 @@ def native.matches
       (core.borrow.Borrow.Blanket (alloc.sync.Arc Str))
       (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
       Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq
-      alloc.alloc.Global Str.Insts.CoreCmpEq) reference.input.env.name_map a
+      alloc.alloc.Global Str.Insts.CoreCmpEq) hm a
   match o with
   | none => ok false
   | some root =>
@@ -11633,32 +11659,59 @@ def
     coreitertraitscollectIntoIteratorTPairIndexU32Clause0_IntoIterInst iter
     result
 
+/-- [leap_kernel::env::copy_on_write]:
+    Source: 'src/env.rs', lines 278:0-286:1
+    Visibility: public -/
+def env.copy_on_write
+  {T : Type _} (corecloneCloneInst : core.clone.Clone T)
+  (shared : alloc.sync.Arc T) :
+  Result (T × (T → alloc.sync.Arc T))
+  := do
+  let (o, get_mut_back) ← alloc.sync.Arc.get_mut alloc.alloc.Global shared
+  let b := core.option.Option.is_none0Mut1T0 o
+  let shared1 ←
+    if b
+    then
+      do
+      let shared2 := get_mut_back o
+      let t ← lift (alloc.sync.Arc.deref shared2)
+      let t1 ← corecloneCloneInst.clone t
+      ok (alloc.sync.Arc.new t1)
+    else ok (get_mut_back o)
+  let (o1, get_mut_back1) ← alloc.sync.Arc.get_mut alloc.alloc.Global shared1
+  match o1 with
+  | none => fail panic
+  | some value => let back := fun t => get_mut_back1 (some t)
+                  ok (value, back)
+
 /-- [leap_kernel::env::{impl core::default::Default for leap_kernel::env::Environment}::default]:
     Source: 'src/env.rs', lines 64:9-64:16
     Visibility: public -/
 def env.Environment.Insts.CoreDefaultDefault.default
   : Result env.Environment := do
-  let hm ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-      Std.U32 (alloc.sync.Arc env.Decl)
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
   let a ←
+    alloc.sync.Arc.default
+      (std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault
+      Std.U32 (alloc.sync.Arc env.Decl)
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault)
+  let a1 ←
     verified_arena.Arena.Insts.CoreDefaultDefault.default (alloc.sync.Arc Str)
-  let hm1 ←
-    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+  let a2 ←
+    alloc.sync.Arc.default
+      (std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault
       (alloc.sync.Arc Str) Std.U32
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
-  let a1 ← verified_arena.Arena.Insts.CoreDefaultDefault.default env.NameKey
-  let hm2 ←
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault)
+  let a3 ← verified_arena.Arena.Insts.CoreDefaultDefault.default env.NameKey
+  let hm ←
     std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
       env.NameKey Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
   ok
     {
-      decls := hm,
-      names := a,
-      name_map := hm1,
-      name_keys := a1,
-      name_intern := hm2
+      decls := a,
+      names := a1,
+      name_map := a2,
+      name_keys := a3,
+      name_intern := hm
     }
 
 /-- [leap_kernel::env::{impl core::cmp::PartialEq<leap_kernel::env::NameKey> for leap_kernel::env::NameKey}::eq]:
@@ -11751,15 +11804,19 @@ def env.Environment.new : Result env.Environment := do
       env.NameKey.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher e.name_intern
       env.NameKey.Root 0#u32
-  let (_, hm1) ←
+  let (hm1, copy_on_write_back) ←
+    env.copy_on_write (std.collections.hash.map.HashMap.Insts.CoreCloneClone
+      (core.clone.CloneArc Str) core.clone.CloneU32
+      rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal)
+      e.name_map
+  let (_, hm2) ←
     std.collections.hash.map.HashMap.insert (alloc.sync.Arc.Insts.CoreCmpEq
       alloc.alloc.Global Str.Insts.CoreCmpEq)
       (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
       Str.Insts.CoreHashHash)
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher e.name_map a
-      0#u32
-  ok
-    { e with names := a1, name_map := hm1, name_keys := a2, name_intern := hm }
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher hm1 a 0#u32
+  let a3 := copy_on_write_back hm2
+  ok { e with names := a1, name_map := a3, name_keys := a2, name_intern := hm }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::new]:
     Source: 'src/parse.rs', lines 151:4-166:5
@@ -12533,20 +12590,27 @@ def env.Environment.intern_name
         let a ← verified_arena.Arena.push self.name_keys key2
         let a1 ← lift (alloc.sync.Arc.clone part)
         let a2 ← verified_arena.Arena.push self.names a1
-        let (_, hm) ←
+        let (hm, copy_on_write_back) ←
+          env.copy_on_write
+            (std.collections.hash.map.HashMap.Insts.CoreCloneClone
+            (core.clone.CloneArc Str) core.clone.CloneU32
+            rustc_hash.FxBuildHasher.Insts.CoreCloneClone
+            core.clone.CloneGlobal) self.name_map
+        let (_, hm1) ←
           std.collections.hash.map.HashMap.insert
             (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global
             Str.Insts.CoreCmpEq) (alloc.sync.Arc.Insts.CoreHashHash
             alloc.alloc.Global Str.Insts.CoreHashHash)
-            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-            self.name_map part n
+            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher hm part
+            n
+        let a3 := copy_on_write_back hm1
         let entry1 := insert_back i1
-        let hm1 := entry_back (std.collections.hash.map.Entry.Vacant entry1)
+        let hm2 := entry_back (std.collections.hash.map.Entry.Vacant entry1)
         ok (n,
           {
             self
               with
-              names := a2, name_map := hm, name_keys := a, name_intern := hm1
+              names := a2, name_map := a3, name_keys := a, name_intern := hm2
           })
       else
         let i1 ← lift (UScalar.cast .Usize pre)
@@ -12573,20 +12637,27 @@ def env.Environment.intern_name
         let a ← verified_arena.Arena.push self.name_keys key2
         let a1 ← lift (alloc.sync.Arc.clone display)
         let a2 ← verified_arena.Arena.push self.names a1
-        let (_, hm) ←
+        let (hm, copy_on_write_back) ←
+          env.copy_on_write
+            (std.collections.hash.map.HashMap.Insts.CoreCloneClone
+            (core.clone.CloneArc Str) core.clone.CloneU32
+            rustc_hash.FxBuildHasher.Insts.CoreCloneClone
+            core.clone.CloneGlobal) self.name_map
+        let (_, hm1) ←
           std.collections.hash.map.HashMap.insert
             (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global
             Str.Insts.CoreCmpEq) (alloc.sync.Arc.Insts.CoreHashHash
             alloc.alloc.Global Str.Insts.CoreHashHash)
-            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-            self.name_map display n
+            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher hm
+            display n
+        let a3 := copy_on_write_back hm1
         let entry1 := insert_back i6
-        let hm1 := entry_back (std.collections.hash.map.Entry.Vacant entry1)
+        let hm2 := entry_back (std.collections.hash.map.Entry.Vacant entry1)
         ok (n,
           {
             self
               with
-              names := a2, name_map := hm, name_keys := a, name_intern := hm1
+              names := a2, name_map := a3, name_keys := a, name_intern := hm2
           })
     | Sum.inr p => ok p
 
@@ -16572,12 +16643,13 @@ def nbe.Engine.eval_leaf
       let i2 ← verified_arena.Arena.base_len s.nodes
       if i1 < i2
       then
+        let hm ← lift (alloc.sync.Arc.deref self3.env.decls)
         let b ←
           std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
             U32.Insts.CoreHashHash
             rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
             (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-            core.cmp.EqU32 self3.env.decls n1
+            core.cmp.EqU32 hm n1
         if b
         then
           let t ←
@@ -25056,12 +25128,13 @@ def check.Checker.is_whnf
         check.Checker.is_whnf.closure.Insts.CoreOpsFunctionFnOnceTupleShared1PairU32OptionU32Bool
         o ()
     | expr_ast.Node.Const n2 _ =>
+      let hm ← lift (alloc.sync.Arc.deref self.en.env.decls)
       let o ←
         std.collections.hash.map.HashMap.get core.cmp.EqU32
           U32.Insts.CoreHashHash
           rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
           (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-          core.cmp.EqU32 self.en.env.decls n2
+          core.cmp.EqU32 hm n2
       let o1 ←
         core.option.Option.map
           check.Checker.is_whnf.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1ArcDeclShared2Kind
@@ -25898,28 +25971,20 @@ def env.Environment.snapshot_for_checking
   massert b
   let (b1, a1) ← verified_arena.Arena.freeze self.name_keys
   massert b1
+  let a2 ← lift (alloc.sync.Arc.clone self.decls)
+  let a3 ← verified_arena.Arena.fork a
+  let a4 ← lift (alloc.sync.Arc.clone self.name_map)
+  let a5 ← verified_arena.Arena.fork a1
   let hm ←
-    std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
-      core.clone.CloneU32 (core.clone.CloneArc env.Decl)
-      rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal
-      self.decls
-  let a2 ← verified_arena.Arena.fork a
-  let hm1 ←
-    std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
-      (core.clone.CloneArc Str) core.clone.CloneU32
-      rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal
-      self.name_map
-  let a3 ← verified_arena.Arena.fork a1
-  let hm2 ←
     std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
       env.NameKey Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
   ok
     ({
-       decls := hm,
-       names := a2,
-       name_map := hm1,
-       name_keys := a3,
-       name_intern := hm2
+       decls := a2,
+       names := a3,
+       name_map := a4,
+       name_keys := a5,
+       name_intern := hm
      }, { self with names := a, name_keys := a1 })
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::name]: loop 0:
@@ -25972,14 +26037,15 @@ partial_fixpoint
     Visibility: public -/
 def env.Environment.name
   (self : env.Environment) (s : Str) : Result (Std.U32 × env.Environment) := do
+  let hm ← lift (alloc.sync.Arc.deref self.name_map)
   let o ←
     std.collections.hash.map.HashMap.get (alloc.sync.Arc.Insts.CoreCmpEq
       alloc.alloc.Global Str.Insts.CoreCmpEq)
       (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
       Str.Insts.CoreHashHash)
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-      (core.borrow.BorrowArc Str) Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-      self.name_map s
+      (core.borrow.BorrowArc Str) Str.Insts.CoreHashHash Str.Insts.CoreCmpEq hm
+      s
   match o with
   | none =>
     let bytes ← core.str.Str.as_bytes s
@@ -26085,12 +26151,13 @@ def env.Environment.insert
   (self : env.Environment) (d : env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × env.Environment)
   := do
+  let hm ← lift (alloc.sync.Arc.deref self.decls)
   let b ←
     std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
       U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-      core.cmp.EqU32 self.decls d.name
+      core.cmp.EqU32 hm d.name
   if b
   then
     let i ← lift (UScalar.cast .Usize d.name)
@@ -26112,13 +26179,19 @@ def env.Environment.insert
       core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromString s1
     ok (core.result.Result.Err e, self)
   else
+    let (hm1, copy_on_write_back) ←
+      env.copy_on_write (std.collections.hash.map.HashMap.Insts.CoreCloneClone
+        core.clone.CloneU32 (core.clone.CloneArc env.Decl)
+        rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal)
+        self.decls
     let a ← lift (alloc.sync.Arc.new d)
-    let (_, hm) ←
+    let (_, hm2) ←
       std.collections.hash.map.HashMap.insert core.cmp.EqU32
         U32.Insts.CoreHashHash
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher self.decls
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher hm1 
         d.name a
-    ok (core.result.Result.Ok (), { self with decls := hm })
+    let a1 := copy_on_write_back hm2
+    ok (core.result.Result.Ok (), { self with decls := a1 })
 
 /-- [leap_kernel::error::{leap_kernel::error_ast::Error}::context]:
     Source: 'src/error.rs', lines 5:4-10:5
@@ -28214,12 +28287,13 @@ def inductive.Nested.recursor_names_loop
     let i3 ← Slice.index_usize inds 0#usize
     let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref suffix1
     let (new, e1) ← env.Environment.str_name e i3.d.name s
+    let hm ← lift (alloc.sync.Arc.deref e1.decls)
     let b ←
       std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
         U32.Insts.CoreHashHash
         rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
         (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-        core.cmp.EqU32 e1.decls new
+        core.cmp.EqU32 hm new
     if b
     then
       let e2 ←
@@ -28752,12 +28826,13 @@ def inductive.Nested.auxiliary_name_loop
   let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref suffix1
   let (aux, e2) ← env.Environment.append_after e1 base s
   let i1 ← self.next + 1#usize
+  let hm ← lift (alloc.sync.Arc.deref e2.decls)
   let b ←
     std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
       U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-      core.cmp.EqU32 e2.decls aux
+      core.cmp.EqU32 hm aux
   if b
   then
     inductive.Nested.auxiliary_name_loop { self with next := i1 }
@@ -29226,12 +29301,13 @@ def inductive.Nested.replace_uncached
     match n1 with
     | expr_ast.Node.Const n2 us =>
       do
+      let hm ← lift (alloc.sync.Arc.deref input.env.decls)
       let o ←
         std.collections.hash.map.HashMap.get core.cmp.EqU32
           U32.Insts.CoreHashHash
           rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
           (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-          core.cmp.EqU32 input.env.decls n2
+          core.cmp.EqU32 hm n2
       let o1 ←
         core.option.OptionShared0T.cloned (core.clone.CloneArc env.Decl) o
       let s2 : _root_.Sum _ (_root_.Sum ((core.result.Result Std.U32
@@ -31538,11 +31614,7 @@ def inductive.generate_nested
           match r2 with
           | core.result.Result.Ok val2 =>
             let (auxrecnames, recmap) := val2
-            let original ←
-              std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
-                core.clone.CloneU32 (core.clone.CloneArc env.Decl)
-                rustc_hash.FxBuildHasher.Insts.CoreCloneClone
-                core.clone.CloneGlobal input3.env.decls
+            let original ← lift (alloc.sync.Arc.clone input3.env.decls)
             let s := alloc.vec.Vec.deref nested.inds
             let s1 := alloc.vec.Vec.deref nested.ctors
             let s2 := alloc.vec.Vec.deref auxrecnames
@@ -32125,14 +32197,20 @@ def inductive.declare_supplied_loop
           ok (env.Kind.Recursor i1 i2 i3 i4 v b b1)
         | _ => ok d.kind
       | _ => ok d.kind
+    let (hm, copy_on_write_back) ←
+      env.copy_on_write (std.collections.hash.map.HashMap.Insts.CoreCloneClone
+        core.clone.CloneU32 (core.clone.CloneArc env.Decl)
+        rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal)
+        input.env.decls
     let a ← lift (alloc.sync.Arc.new { d with kind := k })
-    let (_, hm) ←
+    let (_, hm1) ←
       std.collections.hash.map.HashMap.insert core.cmp.EqU32
         U32.Insts.CoreHashHash
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-        input.env.decls d.name a
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher hm 
+        d.name a
+    let a1 := copy_on_write_back hm1
     inductive.declare_supplied_loop generated iter1
-      { input with env := { input.env with decls := hm } }
+      { input with env := { input.env with decls := a1 } }
 partial_fixpoint
 
 /-- [leap_kernel::inductive::declare_supplied]:
@@ -32528,12 +32606,13 @@ def inductive.check_recursor_names_loop
   match o with
   | none => ok (core.result.Result.Ok ())
   | some rn =>
+    let hm ← lift (alloc.sync.Arc.deref input.env.decls)
     let b ←
       std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
         U32.Insts.CoreHashHash
         rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
         (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-        core.cmp.EqU32 input.env.decls rn
+        core.cmp.EqU32 hm rn
     if b
     then
       let e ←
@@ -33159,12 +33238,13 @@ def inductive.reserve_names_loop
   match o with
   | none => ok (core.result.Result.Ok used)
   | some n =>
+    let hm ← lift (alloc.sync.Arc.deref input.env.decls)
     let b ←
       std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
         U32.Insts.CoreHashHash
         rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
         (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-        core.cmp.EqU32 input.env.decls n
+        core.cmp.EqU32 hm n
     if b
     then
       let e ←
@@ -36295,7 +36375,8 @@ def parse.Input.read
         let i6 ← verified_arena.Arena.len s.nodes
         let i7 ← verified_arena.Arena.len self2.t.u.levels
         let i8 ← verified_arena.Arena.len self2.env.names
-        let i9 ← std.collections.hash.map.HashMap.len self2.env.decls
+        let hm ← lift (alloc.sync.Arc.deref self2.env.decls)
+        let i9 ← std.collections.hash.map.HashMap.len hm
         let i10 ← core.mem.size_of expr_ast.Node
         let a7 ← core.fmt.rt.Argument.new_display Usize.Insts.CoreFmtDisplay i6
         let a8 ← core.fmt.rt.Argument.new_display Usize.Insts.CoreFmtDisplay i7
@@ -36679,6 +36760,7 @@ def parse.Input.literal_dependencies_loop
   match o with
   | none => ok (core.result.Result.Ok ())
   | some «name» =>
+    let hm ← lift (alloc.sync.Arc.deref self.env.name_map)
     let o1 ←
       std.collections.hash.map.HashMap.get (alloc.sync.Arc.Insts.CoreCmpEq
         alloc.alloc.Global Str.Insts.CoreCmpEq)
@@ -36686,7 +36768,7 @@ def parse.Input.literal_dependencies_loop
         Str.Insts.CoreHashHash)
         rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
         (core.borrow.BorrowArc Str) Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-        self.env.name_map «name»
+        hm «name»
     let r ←
       core.option.Option.ok_or_else
         parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString
@@ -36938,12 +37020,13 @@ def parse.Input.declaration
   («theorem» : Bool) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
   := do
+  let hm ← lift (alloc.sync.Arc.deref self.env.decls)
   let b ←
     std.collections.hash.map.HashMap.contains_key core.cmp.EqU32
       U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash
-      core.cmp.EqU32 self.env.decls d.name
+      core.cmp.EqU32 hm d.name
   if b
   then
     let i ← lift (UScalar.cast .Usize d.name)

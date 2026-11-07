@@ -608,11 +608,11 @@ inductive env.NameKey where
     Source: 'src/env.rs', lines 65:0-71:1
     Visibility: public -/
 structure env.Environment where
-  decls : std.collections.hash.map.HashMap Std.U32 (alloc.sync.Arc env.Decl)
-    rustc_hash.FxBuildHasher alloc.alloc.Global
+  decls : alloc.sync.Arc (std.collections.hash.map.HashMap Std.U32
+    (alloc.sync.Arc env.Decl) rustc_hash.FxBuildHasher alloc.alloc.Global)
   names : verified_arena.Arena (alloc.sync.Arc Str)
-  name_map : std.collections.hash.map.HashMap (alloc.sync.Arc Str) Std.U32
-    rustc_hash.FxBuildHasher alloc.alloc.Global
+  name_map : alloc.sync.Arc (std.collections.hash.map.HashMap (alloc.sync.Arc
+    Str) Std.U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
   name_keys : verified_arena.Arena env.NameKey
   name_intern : std.collections.hash.map.HashMap env.NameKey Std.U32
     rustc_hash.FxBuildHasher alloc.alloc.Global
