@@ -210,6 +210,8 @@ kinds! {
     tactic_any_goals = "Lean.Parser.Tactic.anyGoals",
     tactic_repeat = "Lean.Parser.Tactic.tacticRepeat_",
     tactic_swap = "Batteries.Tactic.tacticSwap",
+    tactic_apply_at = "Mathlib.Tactic.tacticApply_At_",
+    tactic_beta_reduce = "Mathlib.Tactic.betaReduceStx",
     tactic_split_ands = "Batteries.Tactic.tacticSplit_ands",
     tactic_skip = "Lean.Parser.Tactic.skip",
     tactic_paren = "Lean.Parser.Tactic.paren",
