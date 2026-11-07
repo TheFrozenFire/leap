@@ -508,9 +508,10 @@ impl Nbe {
             if let Some(r) = self.v_reduce_nat(v) {
                 return r;
             }
-            match self.v_unfold(v) {
-                // An unfolded term goes through the caches by term, as the reference's `whnf` recursion,
-                // so chains of unfoldings that meet share their rest.
+            // Unfolding takes no cache by term here: quoting each step for its key costs more than
+            // the hits save. An unfolded term goes through the caches by term, as the reference's
+            // `whnf` recursion, so chains of unfoldings that meet share their rest.
+            match self.v_unfold_go(v) {
                 Some(v2) if v2.term().is_some() => return self.v_whnf(v2),
                 Some(v2) => v = v2,
                 None => return v,
