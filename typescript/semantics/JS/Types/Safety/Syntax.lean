@@ -43,9 +43,12 @@ def Expr.inFragment : Expr → Bool
   | .object props => PropDef.initsInFragment props
   | _ => false
 
-/-- A target of an assignment pattern of the fragment: a variable or a nested pattern. -/
+/-- A target of an assignment pattern of the fragment: a variable, a property or element of the
+fragment, or a nested pattern. -/
 def Expr.targetInFragment : Expr → Bool
   | .ident _ => true
+  | .member o _ => o.inFragment
+  | .index o k => o.inFragment && k.inFragment
   | .array elems => ArrayElem.targetsInFragment elems
   | .object props => PropDef.targetsInFragment props
   | _ => false
@@ -54,6 +57,8 @@ def Expr.targetInFragment : Expr → Bool
 def Expr.elemTargetInFragment : Expr → Bool
   | .assign none t d => t.targetInFragment && d.inFragment
   | .ident _ => true
+  | .member o _ => o.inFragment
+  | .index o k => o.inFragment && k.inFragment
   | .array elems => ArrayElem.targetsInFragment elems
   | .object props => PropDef.targetsInFragment props
   | _ => false
@@ -112,11 +117,15 @@ def Pattern.propsInFragment : List (PropName × Pattern) → Bool
   | [] => true
   | (_, p) :: ps => p.inFragment && Pattern.propsInFragment ps
 
-/-- A function of the fragment: an ordinary or arrow function with named parameters and no rest
-parameter, whose body is of the fragment. -/
+def Pattern.listInFragment : List Pattern → Bool
+  | [] => true
+  | p :: ps => p.inFragment && Pattern.listInFragment ps
+
+/-- A function of the fragment: an ordinary or arrow function with parameters of the fragment and
+no rest parameter, whose body is of the fragment. -/
 def Function.inFragment : Function → Bool
   | .mk _ params rest body kind =>
-    (kind == .normal || kind == .arrow) && params.all Pattern.isIdent && rest.isNone &&
+    (kind == .normal || kind == .arrow) && Pattern.listInFragment params && rest.isNone &&
       Stmt.listInFragment body
 
 /-- A statement of the fragment. -/

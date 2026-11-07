@@ -9,6 +9,62 @@ use smallvec::SmallVec;
 pub type Args = SmallVec<[Expr; 8]>;
 
 impl Store {
+    /// `e` copied into the persistent segment, with its levels, big numbers and strings: the result stays valid
+    /// for the rest of the process, and interning a term equal to it gives it back. `None` when the segment is
+    /// full. Terms with free variables, metavariables or universe metavariables are per-declaration and must not
+    /// be persisted; loose bound variables are fine. A term made in the current declaration keeps its own id
+    /// until the declaration ends, so `==` with the persisted copy holds only for terms interned after it: a
+    /// cache that keeps results for later declarations persists them when its declaration ends, before `rewind`.
+    ///
+    /// What is cached on persisted terms is cached for an environment: a cache kept across declarations must be
+    /// keyed by, or cleared on, every change to the environment it depends on.
+    pub fn persist(&mut self, e: Expr) -> Option<Expr> {
+        assert!(!self.ex.has_fvar(e) && !self.ex.has_any_mvar(e), "persisting a term of the declaration");
+        if self.ex.is_lasting(e) {
+            return Some(e);
+        }
+        let mut memo = FxHashMap::default();
+        self.persist_go(e, &mut memo)
+    }
+    /// The persisted copy of `e`, children first with an explicit stack: terms can be very deep.
+    fn persist_go(&mut self, e: Expr, memo: &mut FxHashMap<Expr, Expr>) -> Option<Expr> {
+        let mut stack = vec![(e, false)];
+        while let Some((x, ready)) = stack.pop() {
+            if self.ex.is_lasting(x) || memo.contains_key(&x) {
+                continue;
+            }
+            let kids: smallvec::SmallVec<[Expr; 3]> = match self.get(x) {
+                E::App(f, a) => smallvec::smallvec![f, a],
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => smallvec::smallvec![t, b],
+                E::Let(_, t, v, b, _) => smallvec::smallvec![t, v, b],
+                E::Proj(_, _, y) => smallvec::smallvec![y],
+                _ => smallvec::SmallVec::new(),
+            };
+            if !ready {
+                stack.push((x, true));
+                stack.extend(kids.iter().map(|&k| (k, false)));
+                continue;
+            }
+            let p = |k: Expr| if self.ex.is_lasting(k) { k } else { memo[&k] };
+            let n = match self.get(x) {
+                E::BVar(_) | E::Nat(_) => self.get(x),
+                E::FVar(_) | E::MVar(_) => unreachable!("no free variables or metavariables here"),
+                E::Sort(l) => E::Sort(self.lv.persist(l)?),
+                E::Const(c, us) => E::Const(c, self.lv.persist_list(us)?),
+                E::App(f, a) => E::App(p(f), p(a)),
+                E::Lam(x, bi, t, b) => E::Lam(x, bi, p(t), p(b)),
+                E::Pi(x, bi, t, b) => E::Pi(x, bi, p(t), p(b)),
+                E::Let(x, t, v, b, nd) => E::Let(x, p(t), p(v), p(b), nd),
+                E::BigNat(i) => E::BigNat(self.ex.persist_bignat(i)),
+                E::Str(i) => E::Str(self.ex.persist_str(i)),
+                E::Proj(s, i, y) => E::Proj(s, i, p(y)),
+            };
+            let r = self.ex.intern_persisted(&self.lv, Node::of(n))?;
+            memo.insert(x, r);
+        }
+        Some(if self.ex.is_lasting(e) { e } else { memo[&e] })
+    }
+
     #[inline]
     pub fn mk(&mut self, e: E) -> Expr {
         self.ex.intern(&self.lv, Node::of(e))
@@ -615,5 +671,91 @@ impl Store {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::env::{MapPool, Store};
+    use crate::expr::{BI, Base, E, Exprs};
+    use crate::level::LevelStore;
+    use crate::name::Names;
+    use num_bigint::BigUint;
+
+    fn store() -> Store {
+        let base = Base { nodes: &[], info: &[], table: &[] };
+        let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new()), pool: MapPool::default() };
+        st.lv.checkpoint();
+        st.ex.set_checkpoint();
+        st
+    }
+
+    #[test]
+    fn persisted_terms_outlive_the_declaration() {
+        let mut st = store();
+        let (c, x, u) = (st.names.of("c"), st.names.of("x"), st.names.of("u"));
+        let lu = st.lv.param(u);
+        let l1 = st.lv.succ(lu);
+        let k = st.cnst(c, &[l1]);
+        let sort = st.sort(l1);
+        let b = st.bvar(0);
+        let body = st.app(k, b);
+        let lam = st.lam(x, BI::Implicit, sort, body);
+        let big = st.ex.bignats.len() as u32;
+        st.ex.bignats.push(BigUint::from(1u32) << 100);
+        let n = st.mk(E::BigNat(big));
+        let s = st.ex.strs.len() as u32;
+        st.ex.strs.push("s".into());
+        let sv = st.mk(E::Str(s));
+        let t = st.apps(lam, &[n, sv]);
+        let p = st.persist(t).unwrap();
+        assert_eq!(st.persist(p), Some(p));
+        assert_eq!(st.ex.persisted_len(), 9);
+        st.ex.rewind();
+        st.lv.rewind();
+        // The copy is intact, and the same term built again interns to it.
+        let E::App(f, sv2) = st.get(p) else { panic!() };
+        let E::Str(si) = st.get(sv2) else { panic!() };
+        assert_eq!(&*st.ex.strs[si as usize], "s");
+        let E::App(lam2, n2) = st.get(f) else { panic!() };
+        let E::BigNat(bi) = st.get(n2) else { panic!() };
+        assert_eq!(st.ex.bignats[bi as usize], BigUint::from(1u32) << 100);
+        let lu = st.lv.param(u);
+        let l1 = st.lv.succ(lu);
+        let k = st.cnst(c, &[l1]);
+        let sort = st.sort(l1);
+        let b = st.bvar(0);
+        let body = st.app(k, b);
+        assert_eq!(st.lam(x, BI::Implicit, sort, body), lam2);
+        assert_eq!(st.app(lam2, n2), f);
+    }
+
+    #[test]
+    fn deep_terms_are_persisted() {
+        let mut st = store();
+        let (f, x) = (st.names.of("f"), st.names.of("x"));
+        let f = st.cnst(f, &[]);
+        let mut t = st.cnst(x, &[]);
+        for _ in 0..100_000 {
+            t = st.app(f, t);
+        }
+        let p = st.persist(t).unwrap();
+        assert_eq!(st.ex.persisted_len(), 100_002);
+        st.ex.rewind();
+        let mut d = 0;
+        let mut y = p;
+        while let E::App(_, a) = st.get(y) {
+            y = a;
+            d += 1;
+        }
+        assert_eq!(d, 100_000);
+    }
+
+    #[test]
+    #[should_panic]
+    fn free_variables_are_not_persisted() {
+        let mut st = store();
+        let v = st.fvar(0);
+        st.persist(v);
     }
 }

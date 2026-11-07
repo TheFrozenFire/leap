@@ -222,17 +222,132 @@ pub struct Base<'a> {
     pub table: &'a [u32],
 }
 
+/// The first id of the persistent segment of levels, level lists, big numbers and strings: what
+/// [`crate::env::Store::persist`] copies there outlives the declaration that made it. Persisted terms have ids
+/// from `base + LOCAL_CAP`, after the declaration's own.
+pub const PERSIST_BASE: u32 = 1 << 30;
+/// The number of terms a declaration makes at most, and the number the persistent segment holds at most.
+pub const LOCAL_CAP: usize = 1 << 26;
+pub const PERSIST_CAP: usize = 1 << 24;
+
+/// The terms (or their data) made after the environment: a declaration's from index 0, the persisted ones from
+/// `LOCAL_CAP`, in one mapping whose pages are committed when written, so one subtraction finds either.
+struct Slab<T: Copy> {
+    ptr: *mut T,
+    len: usize,
+    plen: usize,
+}
+
+impl<T: Copy> Slab<T> {
+    fn new() -> Slab<T> {
+        let bytes = (LOCAL_CAP + PERSIST_CAP) * std::mem::size_of::<T>();
+        // SAFETY: an anonymous private mapping, owned by the slab and unmapped when it is dropped.
+        let p = unsafe {
+            libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
+        };
+        assert!(p != libc::MAP_FAILED, "mapping the term store");
+        Slab { ptr: p as *mut T, len: 0, plen: 0 }
+    }
+    #[inline(always)]
+    fn at(&self, i: usize) -> &T {
+        debug_assert!(i < self.len || (i >= LOCAL_CAP && i < LOCAL_CAP + self.plen));
+        // SAFETY: `i` is below `len` or in the persisted part, both written and inside the mapping.
+        unsafe { &*self.ptr.add(i) }
+    }
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn push(&mut self, x: T) {
+        assert!(self.len < LOCAL_CAP, "a declaration made more than {LOCAL_CAP} terms");
+        // SAFETY: inside the mapping's local part.
+        unsafe { self.ptr.add(self.len).write(x) };
+        self.len += 1;
+    }
+    fn truncate(&mut self, n: usize) {
+        self.len = self.len.min(n);
+    }
+    fn local(&self) -> &[T] {
+        // SAFETY: the first `len` entries are written.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+    fn persisted(&self) -> &[T] {
+        // SAFETY: the `plen` entries from `LOCAL_CAP` are written.
+        unsafe { std::slice::from_raw_parts(self.ptr.add(LOCAL_CAP), self.plen) }
+    }
+    fn persist(&mut self, x: T) {
+        // SAFETY: inside the mapping's persistent part; the caller checks `PERSIST_CAP`.
+        unsafe { self.ptr.add(LOCAL_CAP + self.plen).write(x) };
+        self.plen += 1;
+    }
+}
+
+impl<T: Copy> Drop for Slab<T> {
+    fn drop(&mut self) {
+        // SAFETY: the mapping made in `new`, with its size.
+        unsafe { libc::munmap(self.ptr as *mut libc::c_void, (LOCAL_CAP + PERSIST_CAP) * std::mem::size_of::<T>()) };
+    }
+}
+
+/// Big numbers or strings: those of the environment and the current declaration, from 0, and the persisted
+/// ones, from `PERSIST_BASE`.
+pub struct Pool<T> {
+    local: Vec<T>,
+    persisted: Vec<T>,
+}
+
+impl<T> Pool<T> {
+    pub fn new(local: Vec<T>) -> Pool<T> {
+        Pool { local, persisted: Vec::new() }
+    }
+    /// The number of entries outside the persistent segment, the index the next `push` gets.
+    pub fn len(&self) -> usize {
+        self.local.len()
+    }
+    pub fn push(&mut self, x: T) {
+        self.local.push(x)
+    }
+    pub fn truncate(&mut self, n: usize) {
+        self.local.truncate(n)
+    }
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.local.iter()
+    }
+    fn persist(&mut self, x: T) -> u32 {
+        self.persisted.push(x);
+        PERSIST_BASE + self.persisted.len() as u32 - 1
+    }
+}
+
+impl<T> std::ops::Index<usize> for Pool<T> {
+    type Output = T;
+    fn index(&self, i: usize) -> &T {
+        if i >= PERSIST_BASE as usize { &self.persisted[i - PERSIST_BASE as usize] } else { &self.local[i] }
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Pool<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.local.iter()
+    }
+}
+
 pub struct Exprs {
     base_nodes: &'static [Node],
     base_info: &'static [Info],
     base_table: &'static [u32],
-    nodes: Vec<Node>,
-    info: Vec<Info>,
+    nodes: Slab<Node>,
+    info: Slab<Info>,
     local: LocalTable,
+    /// The persistent segment's table: terms kept across declarations.
+    ptable: LocalTable,
+    /// One bit per hash slot, set for the hashes of persisted terms: most terms are not, and need no probe.
+    pbits: Box<[u64]>,
     /// Direct-mapped cache in front of both tables: the last node interned per hash slot.
     front: Box<[u32]>,
-    pub bignats: Vec<BigUint>,
-    pub strs: Vec<Box<str>>,
+    pub bignats: Pool<BigUint>,
+    pub strs: Pool<Box<str>>,
     base_len: u32,
     /// Counts of the names, levels, level lists, big numbers and strings the
     /// base can mention: a node mentioning a later one is not in the base.
@@ -247,12 +362,14 @@ impl Exprs {
             base_nodes: base.nodes,
             base_info: base.info,
             base_table: base.table,
-            nodes: Vec::new(),
-            info: Vec::new(),
+            nodes: Slab::new(),
+            info: Slab::new(),
             local: LocalTable::new(),
+            ptable: LocalTable::new(),
+            pbits: vec![0; PBITS_WORDS].into_boxed_slice(),
             front: vec![FRONT_EMPTY; FRONT_SIZE].into_boxed_slice(),
-            bignats,
-            strs,
+            bignats: Pool::new(bignats),
+            strs: Pool::new(strs),
             base_len,
             base_limits: [u32::MAX; 5],
             checkpoint: (0, 0, 0),
@@ -260,25 +377,33 @@ impl Exprs {
         e.checkpoint = (0, e.bignats.len(), e.strs.len());
         e
     }
-    #[inline]
+    #[inline(always)]
     pub fn node(&self, e: Expr) -> &Node {
         if e.0 < self.base_len {
             &self.base_nodes[e.0 as usize]
         } else {
-            &self.nodes[(e.0 - self.base_len) as usize]
+            self.nodes.at((e.0 - self.base_len) as usize)
         }
     }
-    #[inline]
+    #[inline(always)]
     pub fn get(&self, e: Expr) -> E {
         self.node(e).view()
     }
-    #[inline]
+    #[inline(always)]
     pub fn info(&self, e: Expr) -> Info {
         if e.0 < self.base_len {
             self.base_info[e.0 as usize]
         } else {
-            self.info[(e.0 - self.base_len) as usize]
+            *self.info.at((e.0 - self.base_len) as usize)
         }
+    }
+    /// The number of terms in the persistent segment.
+    pub fn persisted_len(&self) -> usize {
+        self.nodes.plen
+    }
+    /// Whether `e` outlives the declaration: it is in the environment, made before the checkpoint, or persisted.
+    pub fn is_lasting(&self, e: Expr) -> bool {
+        e.0 < self.base_len + self.checkpoint.0 as u32 || e.0 >= self.persist_start()
     }
     pub fn len(&self) -> usize {
         self.base_len as usize + self.nodes.len()
@@ -406,7 +531,14 @@ impl Exprs {
         {
             return e;
         }
-        let slot = match self.local.find(h, &n, &self.nodes) {
+        if self.nodes.plen > 0
+            && self.pbits[(h >> (32 - PBITS)) as usize >> 6] & (1 << ((h >> (32 - PBITS)) & 63)) != 0
+            && !self.has_local_child(&n)
+            && let Ok(idx) = self.ptable.find(h, &n, self.nodes.persisted())
+        {
+            return Expr(self.persist_start() + idx);
+        }
+        let slot = match self.local.find(h, &n, self.nodes.local()) {
             Ok(idx) => return Expr(self.base_len + idx),
             Err(slot) => slot,
         };
@@ -414,8 +546,68 @@ impl Exprs {
         let idx = self.nodes.len() as u32;
         self.nodes.push(n);
         self.info.push(info);
-        self.local.insert(slot, h, idx, &self.info);
+        self.local.insert(slot, h, idx, self.info.local());
         Expr(self.base_len + idx)
+    }
+
+    /// Whether a child of `n` is a term of the current declaration (so `n` is not persisted).
+    #[inline]
+    fn has_local_child(&self, n: &Node) -> bool {
+        let local = |x: u32| x >= self.base_len && x < self.persist_start();
+        match n.tag & 0xff {
+            T_APP => local(n.a) || local(n.b),
+            T_LAM | T_PI => local(n.b) || local(n.c),
+            T_LET => local(n.b) || local(n.c) || local(n.d),
+            T_PROJ => local(n.c),
+            _ => false,
+        }
+    }
+
+    /// The persisted node equal to `n`, whose children are all lasting, added if missing; `None` when the
+    /// segment is full.
+    pub(crate) fn intern_persisted(&mut self, lv: &LevelStore, n: Node) -> Option<Expr> {
+        let h = hash_node(&n);
+        if self.may_be_base(&n)
+            && let Some(e) = self.base_find(&n, h)
+        {
+            return Some(e);
+        }
+        let slot = match self.ptable.find(h, &n, self.nodes.persisted()) {
+            Ok(idx) => return Some(Expr(self.persist_start() + idx)),
+            Err(slot) => slot,
+        };
+        if self.nodes.plen >= PERSIST_CAP {
+            return None;
+        }
+        let info = self.compute_info(lv, &n);
+        let idx = self.nodes.plen as u32;
+        self.nodes.persist(n);
+        self.info.persist(info);
+        self.ptable.insert(slot, h, idx, self.info.persisted());
+        self.pbits[(h >> (32 - PBITS)) as usize >> 6] |= 1 << ((h >> (32 - PBITS)) & 63);
+        let e = Expr(self.persist_start() + idx);
+        // A local copy may sit in the front cache: from now on interning finds the persisted one.
+        self.front[(h >> (32 - FRONT_BITS)) as usize] = e.0;
+        Some(e)
+    }
+    /// The id of the first persisted term.
+    #[inline]
+    fn persist_start(&self) -> u32 {
+        self.base_len + LOCAL_CAP as u32
+    }
+    pub(crate) fn persist_bignat(&mut self, i: u32) -> u32 {
+        if i >= PERSIST_BASE || (i as usize) < self.checkpoint.1 {
+            return i;
+        }
+        let v = self.bignats[i as usize].clone();
+        self.bignats.persist(v)
+    }
+    pub(crate) fn persist_str(&mut self, i: u32) -> u32 {
+        if i >= PERSIST_BASE || (i as usize) < self.checkpoint.2 {
+            return i;
+        }
+        let v = self.strs[i as usize].clone();
+        self.strs.persist(v)
     }
 
     /// The first term id made after the checkpoint, and the numbers of big numbers and strings at it.
@@ -433,7 +625,7 @@ impl Exprs {
         // Keep the table's size unless it is far larger than what remains needs.
         let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
-        self.local.rebuild(cap, &self.info);
+        self.local.rebuild(cap, self.info.local());
         self.front.fill(FRONT_EMPTY);
         self.bignats.truncate(b);
         self.strs.truncate(s);
@@ -441,6 +633,8 @@ impl Exprs {
 }
 
 const FRONT_BITS: u32 = 18;
+const PBITS: u32 = 24;
+const PBITS_WORDS: usize = (1 << PBITS) / 64;
 const FRONT_SIZE: usize = 1 << FRONT_BITS;
 const FRONT_EMPTY: u32 = u32::MAX;
 
