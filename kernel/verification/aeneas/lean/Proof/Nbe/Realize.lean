@@ -1,4 +1,5 @@
 import Proof.Nbe.LocalContext
+import Proof.Nbe.SemanticReading
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -7,112 +8,42 @@ namespace Kernel.Proof.Nbe
 
 universe v
 
-/-- The meanings a semantic world assigns to what the syntax does not fix:
-constants at universe values, structure projections and literals. Every other
-term former is read by con-leche's fixed set operations (`TermDen`). -/
-structure Model (V : Type v) where
-  const : Std.U32 → List Nat → V
-  proj : Std.U32 → Nat → V → V
-  nat : Nat → V
-  str : Std.U32 → V
-
 variable {V : Type v} [SetTheory V]
 
-/-- The denotation of a stored term under a universe assignment, bound values
-and local values: con-leche's `Denotes`, one rule per syntax form, read on
-the world's term storage. A binder's body is read on its domain only. -/
-inductive TermDen (W : World) (M : Model V) (φ : Assign) (loc : Nat → V) :
-    (Nat → V) → Std.U32 → V → Prop
-  | bound {ρ e i} : W.node e = some (.Bound i) → TermDen W M φ loc ρ e (ρ i.val)
-  | free {ρ e i} : W.node e = some (.Free i) → TermDen W M φ loc ρ e (loc i.val)
-  | sort {ρ e j u} : W.node e = some (.Sort j) → W.level j = some u →
-      TermDen W M φ loc ρ e (univ (u φ))
-  | const {ρ e n us ls} : W.node e = some (.Const n us) → W.args us = some ls →
-      TermDen W M φ loc ρ e (M.const n (ls.map (· φ)))
-  | app {ρ e f a F X} : W.node e = some (.App f a) → TermDen W M φ loc ρ f F →
-      TermDen W M φ loc ρ a X → TermDen W M φ loc ρ e (app F X)
-  | lam {ρ e d b A F} : W.node e = some (.Lam d b) → TermDen W M φ loc ρ d A →
-      (∀ x, x ∈ˢ A → TermDen W M φ loc (push x ρ) b (F x)) → TermDen W M φ loc ρ e (lamV A F)
-  | pi {ρ e d b A B} : W.node e = some (.Pi d b) → TermDen W M φ loc ρ d A →
-      (∀ x, x ∈ˢ A → TermDen W M φ loc (push x ρ) b (B x)) → TermDen W M φ loc ρ e (piV A B)
-  | letE {ρ e t val b Y X} : W.node e = some (.Let t val b) → TermDen W M φ loc ρ val Y →
-      TermDen W M φ loc (push Y ρ) b X → TermDen W M φ loc ρ e X
-  | proj {ρ e n i s P} : W.node e = some (.Proj n i s) → TermDen W M φ loc ρ s P →
-      TermDen W M φ loc ρ e (M.proj n i.val P)
-  | nat {ρ e b k} : W.node e = some (.Nat b) → Spec.NatReads (alloc.sync.Arc.deref b) k →
-      TermDen W M φ loc ρ e (M.nat k)
-  | str {ρ e s} : W.node e = some (.Str s) → TermDen W M φ loc ρ e (M.str e)
-
-/-- A term has at most one denotation. -/
-theorem TermDen.functional {W : World} {M : Model V} {φ loc ρ e x y}
-    (hx : TermDen W M φ loc ρ e x) (hy : TermDen W M φ loc ρ e y) : x = y := by
-  induction hx generalizing y with
-  | bound hn => cases hy <;> simp_all
-  | free hn => cases hy <;> simp_all
-  | sort hn hl =>
-    cases hy <;> simp_all
-  | const hn ha =>
-    cases hy <;> simp_all
-  | app hn _ _ ihf iha =>
-    cases hy with
-    | app hn' hf ha => rw [hn] at hn'; cases hn'; rw [ihf hf, iha ha]
-    | _ => simp_all
-  | lam hn _ _ ihA ihF =>
-    cases hy with
-    | lam hn' hA hF =>
-      rw [hn] at hn'; cases hn'
-      obtain rfl := ihA hA
-      exact lamV_congr fun x hx => ihF x hx (hF x hx)
-    | _ => simp_all
-  | pi hn _ _ ihA ihB =>
-    cases hy with
-    | pi hn' hA hB =>
-      rw [hn] at hn'; cases hn'
-      obtain rfl := ihA hA
-      exact piV_congr fun x hx => ihB x hx (hB x hx)
-    | _ => simp_all
-  | letE hn _ _ ihv ihb =>
-    cases hy with
-    | letE hn' hv hb => rw [hn] at hn'; cases hn'; obtain rfl := ihv hv; exact ihb hb
-    | _ => simp_all
-  | proj hn _ ih =>
-    cases hy with
-    | proj hn' hs => rw [hn] at hn'; cases hn'; rw [ih hs]
-    | _ => simp_all
-  | nat hn hk =>
-    cases hy with
-    | nat hn' hk' =>
-      rw [hn] at hn'; cases hn'; rw [Spec.NatReads.functional hk hk']
-    | _ => simp_all
-  | str hn => cases hy <;> simp_all
-
-/-- Con-leche's well-denotedness of a stored term: its subterms are
+/-- Con-leche's well-denotedness of an expression: its subterms are
 well-denoted and each application, binder and `let` meets the condition
 `ConLeche.Semantics.WellDenoted` records for it. An application applies a
 member of a function space to a member of its domain; a binder's domain is a
 type and its body is well-denoted on the domain, a Π's body denoting a type
 there and a λ's body bounded by a family of types. Leaves are well-denoted. -/
-inductive TermWD (W : World) (M : Model V) (φ : Assign) (loc : Nat → V) :
-    (Nat → V) → Std.U32 → Prop
-  | leaf {ρ e n} : W.node e = some n → nodeChildren n = [] → TermWD W M φ loc ρ e
-  | app {ρ e f a F X} : W.node e = some (.App f a) → TermWD W M φ loc ρ f →
-      TermWD W M φ loc ρ a → TermDen W M φ loc ρ f F → TermDen W M φ loc ρ a X →
+inductive ExprWD (R : Reading V) (φ : Assign) (loc : Nat → V) :
+    (Nat → V) → ConLeche.Expr → Prop
+  | bvar {ρ i} : ExprWD R φ loc ρ (.bvar i)
+  | fvar {ρ j ty} : ExprWD R φ loc ρ (.fvar j ty)
+  | sort {ρ u} : ExprWD R φ loc ρ (.sort u)
+  | const {ρ n us} : ExprWD R φ loc ρ (.const n us)
+  | lit {ρ l} : ExprWD R φ loc ρ (.lit l)
+  | app {ρ f a F X} : ExprWD R φ loc ρ f → ExprWD R φ loc ρ a →
+      OpenDenotes R.cval R.image φ loc ρ f F → OpenDenotes R.cval R.image φ loc ρ a X →
       (∃ (u : Nat) (A : V) (B : V → V), F ∈ˢ piR u A B ∧ X ∈ˢ A ∧
         (u = 0 → ∀ x, x ∈ˢ A → B x ∈ˢ (univZero : V)) ∧ (u ≠ 0 → IsTy A)) →
-      TermWD W M φ loc ρ e
-  | lam {ρ e d b A} : W.node e = some (.Lam d b) → TermWD W M φ loc ρ d →
-      TermDen W M φ loc ρ d A → IsTy A → (∀ x, x ∈ˢ A → TermWD W M φ loc (push x ρ) b) →
-      (∃ B : V → V, (∀ x, x ∈ˢ A → ∀ y, TermDen W M φ loc (push x ρ) b y → y ∈ˢ B x) ∧
-        ∀ x, x ∈ˢ A → IsTy (B x)) →
-      TermWD W M φ loc ρ e
-  | pi {ρ e d b A} : W.node e = some (.Pi d b) → TermWD W M φ loc ρ d →
-      TermDen W M φ loc ρ d A → IsTy A → (∀ x, x ∈ˢ A → TermWD W M φ loc (push x ρ) b) →
-      (∀ x, x ∈ˢ A → ∀ y, TermDen W M φ loc (push x ρ) b y → IsTy y) →
-      TermWD W M φ loc ρ e
-  | letE {ρ e t val b Y} : W.node e = some (.Let t val b) → TermWD W M φ loc ρ val →
-      TermDen W M φ loc ρ val Y → TermWD W M φ loc (push Y ρ) b → TermWD W M φ loc ρ e
-  | proj {ρ e n i s} : W.node e = some (.Proj n i s) → TermWD W M φ loc ρ s →
-      TermWD W M φ loc ρ e
+      ExprWD R φ loc ρ (.app f a)
+  | lam {ρ t b A} : ExprWD R φ loc ρ t → OpenDenotes R.cval R.image φ loc ρ t A → IsTy A →
+      (∀ x, x ∈ˢ A → ExprWD R φ loc (push x ρ) b) →
+      (∃ B : V → V, (∀ x, x ∈ˢ A → ∀ y, OpenDenotes R.cval R.image φ loc (push x ρ) b y →
+          y ∈ˢ B x) ∧ ∀ x, x ∈ˢ A → IsTy (B x)) →
+      ExprWD R φ loc ρ (.lam t b)
+  | pi {ρ t b A} : ExprWD R φ loc ρ t → OpenDenotes R.cval R.image φ loc ρ t A → IsTy A →
+      (∀ x, x ∈ˢ A → ExprWD R φ loc (push x ρ) b) →
+      (∀ x, x ∈ˢ A → ∀ y, OpenDenotes R.cval R.image φ loc (push x ρ) b y → IsTy y) →
+      ExprWD R φ loc ρ (.forallE t b)
+  | letE {ρ t v b Y} : ExprWD R φ loc ρ v → OpenDenotes R.cval R.image φ loc ρ v Y →
+      ExprWD R φ loc (push Y ρ) b → ExprWD R φ loc ρ (.letE t v b)
+  | proj {ρ s i e} : ExprWD R φ loc ρ e → ExprWD R φ loc ρ (.proj s i e)
+
+/-- Well-denotedness of a stored term: of its expression reading. -/
+def TermWD (R : Reading V) (φ : Assign) (loc ρ : Nat → V) (e : Std.U32) : Prop :=
+  ∃ E, Spec.ExprReads R.t R.env R.locals e E ∧ ExprWD R φ loc ρ E
 
 /-- A semantic valuation: universe parameters, rigid variables by depth and
 type, and the store's locals. -/
@@ -152,100 +83,99 @@ well-denotedness read on codes: a neutral spine applies members of function
 spaces to members of their domains, a closure's captures are graded and its
 terms well-denoted on its domain, a lambda's type has a graded view; heads
 and literals are graded. -/
-inductive Sem (W : World) (M : Model V) : SForm V → Prop
-  | rigid {Δ θ k ty} : Sem W M (.val Δ θ (.neutral (.rigid k ty) []) (θ.rigid k ty))
-  | loc {Δ θ id i ty val} : Sem W M (.val Δ θ (.neutral (.loc id i ty val) []) (θ.loc id))
-  | const {Δ θ n us c} :
-      Sem W M (.val Δ θ (.neutral (.const n us c) []) (M.const n (us.map (· θ.φ))))
-  | spineApp {Δ θ h es a F A} : Sem W M (.val Δ θ (.neutral h es) F) → Sem W M (.val Δ θ a A) →
-      Sem W M (.val Δ θ (.neutral h (es ++ [.app a])) (app F A))
-  | spineProj {Δ θ h es n i S} : Sem W M (.val Δ θ (.neutral h es) S) →
-      Sem W M (.val Δ θ (.neutral h (es ++ [.proj n i])) (M.proj n i S))
-  | lam {Δ θ d σ b ρ D F} : (∀ i a, σ.cell i = some a → Sem W M (.val Δ θ a (ρ i))) →
-      TermDen W M (σ.subst θ.φ) (θ.free Δ) ρ d D →
-      (∀ x, x ∈ˢ D → TermDen W M (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (F x)) →
-      Sem W M (.val Δ θ (.lam d σ b) (lamV D F))
-  | pi {Δ θ d σ b ρ D B} : (∀ i a, σ.cell i = some a → Sem W M (.val Δ θ a (ρ i))) →
-      TermDen W M (σ.subst θ.φ) (θ.free Δ) ρ d D →
-      (∀ x, x ∈ˢ D → TermDen W M (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (B x)) →
-      Sem W M (.val Δ θ (.pi d σ b) (piV D B))
-  | lamType {Δ θ d σ b T} : Sem W M (.realizes Δ θ (.lamType d σ b) T) →
-      Sem W M (.val Δ θ (.lamType d σ b) T.meaning)
-  | sort {Δ θ u} : Sem W M (.val Δ θ (.sort u) (univ (u θ.φ)))
-  | nat {Δ θ n} : Sem W M (.val Δ θ (.nat n) (M.nat n))
-  | str {Δ θ e} : Sem W M (.val Δ θ (.str e) (M.str e))
-  | rSort {Δ θ u} : Sem W M (.realizes Δ θ (.sort u) (.atom (univ (u θ.φ))))
-  | rNeutral {Δ θ h es X} : Sem W M (.val Δ θ (.neutral h es) X) →
-      Sem W M (.realizes Δ θ (.neutral h es) (.atom X))
-  | rPi {Δ θ d σ b dc D k β B} : EvalD W Δ σ d dc → Sem W M (.realizes Δ θ dc D) →
+inductive Sem (W : World) (R : Reading V) : SForm V → Prop
+  | rigid {Δ θ k ty} : Sem W R (.val Δ θ (.neutral (.rigid k ty) []) (θ.rigid k ty))
+  | loc {Δ θ id i ty val} : Sem W R (.val Δ θ (.neutral (.loc id i ty val) []) (θ.loc id))
+  | const {Δ θ n us c X} : R.ConstDen n us θ.φ X → Sem W R (.val Δ θ (.neutral (.const n us c) []) X)
+  | spineApp {Δ θ h es a F A} : Sem W R (.val Δ θ (.neutral h es) F) → Sem W R (.val Δ θ a A) →
+      Sem W R (.val Δ θ (.neutral h (es ++ [.app a])) (app F A))
+  | spineProj {Δ θ h es n i S} : Sem W R (.val Δ θ (.neutral h es) S) → R.ProjAt n i →
+      Sem W R (.val Δ θ (.neutral h (es ++ [.proj n i])) (field (i + 1) S))
+  | lam {Δ θ d σ b ρ D F} : (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+      TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D →
+      (∀ x, x ∈ˢ D → TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (F x)) →
+      Sem W R (.val Δ θ (.lam d σ b) (lamV D F))
+  | pi {Δ θ d σ b ρ D B} : (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+      TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D →
+      (∀ x, x ∈ˢ D → TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (B x)) →
+      Sem W R (.val Δ θ (.pi d σ b) (piV D B))
+  | lamType {Δ θ d σ b T} : Sem W R (.realizes Δ θ (.lamType d σ b) T) →
+      Sem W R (.val Δ θ (.lamType d σ b) T.meaning)
+  | sort {Δ θ u} : Sem W R (.val Δ θ (.sort u) (univ (u θ.φ)))
+  | nat {Δ θ n X} : R.NatDen θ.φ n X → Sem W R (.val Δ θ (.nat n) X)
+  | str {Δ θ e X} : TermDen R θ.φ (θ.free Δ) (fun _ => pt) e X → Sem W R (.val Δ θ (.str e) X)
+  | rSort {Δ θ u} : Sem W R (.realizes Δ θ (.sort u) (.atom (univ (u θ.φ))))
+  | rNeutral {Δ θ h es X} : Sem W R (.val Δ θ (.neutral h es) X) →
+      Sem W R (.realizes Δ θ (.neutral h es) (.atom X))
+  | rPi {Δ θ d σ b dc D k β B} : EvalD W Δ σ d dc → Sem W R (.realizes Δ θ dc D) →
       σ.Fresh k → dc.Fresh k → EvalD W Δ (σ.push (.rigidVar k dc)) b β →
-      (∀ x, x ∈ˢ D.meaning → Sem W M (.realizes Δ (θ.bind k dc x) β (B x))) →
-      Sem W M (.realizes Δ θ (.pi d σ b) (.pi (.pi d σ b) D.meaning B))
-  | rLamType {Δ θ d σ b D k β B} : Sem W M (.realizes Δ θ d D) →
+      (∀ x, x ∈ˢ D.meaning → Sem W R (.realizes Δ (θ.bind k dc x) β (B x))) →
+      Sem W R (.realizes Δ θ (.pi d σ b) (.pi (.pi d σ b) D.meaning B))
+  | rLamType {Δ θ d σ b D k β B} : Sem W R (.realizes Δ θ d D) →
       d.Fresh k → σ.Fresh k → InferD W Δ .io (σ.push (.rigidVar k d)) b β →
-      (∀ x, x ∈ˢ D.meaning → Sem W M (.realizes Δ (θ.bind k d x) β (B x))) →
-      Sem W M (.realizes Δ θ (.lamType d σ b) (.pi (.lamType d σ b) D.meaning B))
-  | gHead {Δ θ h} : Sem W M (.graded Δ θ (.neutral h []))
-  | gApp {Δ θ h es a F X} : Sem W M (.graded Δ θ (.neutral h es)) → Sem W M (.graded Δ θ a) →
-      Sem W M (.val Δ θ (.neutral h es) F) → Sem W M (.val Δ θ a X) →
+      (∀ x, x ∈ˢ D.meaning → Sem W R (.realizes Δ (θ.bind k d x) β (B x))) →
+      Sem W R (.realizes Δ θ (.lamType d σ b) (.pi (.lamType d σ b) D.meaning B))
+  | gHead {Δ θ h} : Sem W R (.graded Δ θ (.neutral h []))
+  | gApp {Δ θ h es a F X} : Sem W R (.graded Δ θ (.neutral h es)) → Sem W R (.graded Δ θ a) →
+      Sem W R (.val Δ θ (.neutral h es) F) → Sem W R (.val Δ θ a X) →
       (∃ (u : Nat) (A : V) (B : V → V), F ∈ˢ piR u A B ∧ X ∈ˢ A ∧
         (u = 0 → ∀ x, x ∈ˢ A → B x ∈ˢ (univZero : V)) ∧ (u ≠ 0 → IsTy A)) →
-      Sem W M (.graded Δ θ (.neutral h (es ++ [.app a])))
-  | gProj {Δ θ h es n i} : Sem W M (.graded Δ θ (.neutral h es)) →
-      Sem W M (.graded Δ θ (.neutral h (es ++ [.proj n i])))
-  | gLam {Δ θ d σ b ρ} : (∀ i a, σ.cell i = some a → Sem W M (.graded Δ θ a)) →
-      (∀ i a, σ.cell i = some a → Sem W M (.val Δ θ a (ρ i))) →
-      TermWD W M (σ.subst θ.φ) (θ.free Δ) ρ d →
-      (∀ D, TermDen W M (σ.subst θ.φ) (θ.free Δ) ρ d D → IsTy D ∧
-        (∀ x, x ∈ˢ D → TermWD W M (σ.subst θ.φ) (θ.free Δ) (push x ρ) b) ∧
-        ∃ B : V → V, (∀ x, x ∈ˢ D → ∀ y, TermDen W M (σ.subst θ.φ) (θ.free Δ) (push x ρ) b y →
+      Sem W R (.graded Δ θ (.neutral h (es ++ [.app a])))
+  | gProj {Δ θ h es n i} : Sem W R (.graded Δ θ (.neutral h es)) →
+      Sem W R (.graded Δ θ (.neutral h (es ++ [.proj n i])))
+  | gLam {Δ θ d σ b ρ} : (∀ i a, σ.cell i = some a → Sem W R (.graded Δ θ a)) →
+      (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+      TermWD R (σ.subst θ.φ) (θ.free Δ) ρ d →
+      (∀ D, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → IsTy D ∧
+        (∀ x, x ∈ˢ D → TermWD R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b) ∧
+        ∃ B : V → V, (∀ x, x ∈ˢ D → ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b y →
           y ∈ˢ B x) ∧ ∀ x, x ∈ˢ D → IsTy (B x)) →
-      Sem W M (.graded Δ θ (.lam d σ b))
-  | gPi {Δ θ d σ b ρ} : (∀ i a, σ.cell i = some a → Sem W M (.graded Δ θ a)) →
-      (∀ i a, σ.cell i = some a → Sem W M (.val Δ θ a (ρ i))) →
-      TermWD W M (σ.subst θ.φ) (θ.free Δ) ρ d →
-      (∀ D, TermDen W M (σ.subst θ.φ) (θ.free Δ) ρ d D → IsTy D ∧
-        (∀ x, x ∈ˢ D → TermWD W M (σ.subst θ.φ) (θ.free Δ) (push x ρ) b) ∧
-        ∀ x, x ∈ˢ D → ∀ y, TermDen W M (σ.subst θ.φ) (θ.free Δ) (push x ρ) b y → IsTy y) →
-      Sem W M (.graded Δ θ (.pi d σ b))
-  | gLamType {Δ θ d σ b T} : Sem W M (.realizes Δ θ (.lamType d σ b) T) → T.Graded →
-      Sem W M (.graded Δ θ (.lamType d σ b))
-  | gSort {Δ θ u} : Sem W M (.graded Δ θ (.sort u))
-  | gNat {Δ θ n} : Sem W M (.graded Δ θ (.nat n))
-  | gStr {Δ θ e} : Sem W M (.graded Δ θ (.str e))
+      Sem W R (.graded Δ θ (.lam d σ b))
+  | gPi {Δ θ d σ b ρ} : (∀ i a, σ.cell i = some a → Sem W R (.graded Δ θ a)) →
+      (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+      TermWD R (σ.subst θ.φ) (θ.free Δ) ρ d →
+      (∀ D, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → IsTy D ∧
+        (∀ x, x ∈ˢ D → TermWD R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b) ∧
+        ∀ x, x ∈ˢ D → ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b y → IsTy y) →
+      Sem W R (.graded Δ θ (.pi d σ b))
+  | gLamType {Δ θ d σ b T} : Sem W R (.realizes Δ θ (.lamType d σ b) T) → T.Graded →
+      Sem W R (.graded Δ θ (.lamType d σ b))
+  | gSort {Δ θ u} : Sem W R (.graded Δ θ (.sort u))
+  | gNat {Δ θ n} : Sem W R (.graded Δ θ (.nat n))
+  | gStr {Δ θ e} : Sem W R (.graded Δ θ (.str e))
 
 /-- Value `a` denotes `x`. -/
-abbrev ValDenotes (W : World) (M : Model V) (Δ : Ctx) (θ : Valuation V) (a : CVal) (x : V) :
-    Prop := Sem W M (.val Δ θ a x)
+abbrev ValDenotes (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (a : CVal) (x : V) :
+    Prop := Sem W R (.val Δ θ a x)
 
 /-- Type code `τ` realizes the type view `T`. -/
-abbrev TypeRealizes (W : World) (Δ : Ctx) (M : Model V) (θ : Valuation V) (τ : CVal)
-    (T : TypeShape CVal V) : Prop := Sem W M (.realizes Δ θ τ T)
+abbrev TypeRealizes (W : World) (Δ : Ctx) (R : Reading V) (θ : Valuation V) (τ : CVal)
+    (T : TypeShape CVal V) : Prop := Sem W R (.realizes Δ θ τ T)
 
 /-- Value `a` is structurally graded. -/
-abbrev ValGraded (W : World) (M : Model V) (Δ : Ctx) (θ : Valuation V) (a : CVal) : Prop :=
-  Sem W M (.graded Δ θ a)
+abbrev ValGraded (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (a : CVal) : Prop :=
+  Sem W R (.graded Δ θ a)
 
 /-- The typing evidence of a captured value: its own derived type (not a
 binder annotation, nor any type containing its denotation), that type's
 realization, the value's denotation and grading, and the infer-only claim. -/
-structure CaptureCert (W : World) (Δ : Ctx) (M : Model V) (θ : Valuation V) (a : CVal) where
+structure CaptureCert (W : World) (Δ : Ctx) (R : Reading V) (θ : Valuation V) (a : CVal) where
   type : CVal
   shape : TypeShape CVal V
   meaning : V
   typing : VTypeD W Δ .io a type
-  realizes : TypeRealizes W Δ M θ type shape
-  denotes : ValDenotes W M Δ θ a meaning
-  graded : ValGraded W M Δ θ a
+  realizes : TypeRealizes W Δ R θ type shape
+  denotes : ValDenotes W R Δ θ a meaning
+  graded : ValGraded W R Δ θ a
   claim : IORelN a.IsNeutral shape meaning
 
 /-- The captured cells a computation demands carry typing evidence; a
 full-grade capture is moreover a member of its type. Cells nothing demands,
 such as `Unused`, need none. -/
-def EnvSat (W : World) (M : Model V) (Δ : Ctx) (θ : Valuation V) (g : Grade) (σ : CEnv)
+def EnvSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (g : Grade) (σ : CEnv)
     (demand : Nat → Prop) : Prop :=
   ∀ i a, demand i → σ.cell i = some a →
-    ∃ c : CaptureCert W Δ M θ a, g = .full → IOMem c.shape c.meaning
+    ∃ c : CaptureCert W Δ R θ a, g = .full → IOMem c.shape c.meaning
 
 /-! ## Heads and leaf satisfaction -/
 
@@ -275,19 +205,19 @@ end
 
 /-- A rigid or local head's value lies in every type view its type realizes,
 and a let-local's value is its defining term's denotation. -/
-def HeadSat (W : World) (M : Model V) (Δ : Ctx) (θ : Valuation V) : CHead → Prop
-  | .rigid k ty => ∀ T, TypeRealizes W Δ M θ ty T → IOMem T (θ.rigid k ty)
-  | .loc id _ ty val => (∀ T, TypeRealizes W Δ M θ ty T → IOMem T (θ.loc id)) ∧
-      ∀ t, val = some t → TermDen W M θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc id)
+def HeadSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : CHead → Prop
+  | .rigid k ty => ∀ T, TypeRealizes W Δ R θ ty T → IOMem T (θ.rigid k ty)
+  | .loc id _ ty val => (∀ T, TypeRealizes W Δ R θ ty T → IOMem T (θ.loc id)) ∧
+      ∀ t, val = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc id)
   | .const .. => True
 
 /-- Every rigid and local head of value `a`, including those embedded in its
 captures, spine arguments and head types, is satisfied. -/
-def LeafSat (W : World) (M : Model V) (Δ : Ctx) (θ : Valuation V) (a : CVal) : Prop :=
-  ∀ h, HeadIn h a → HeadSat W M Δ θ h
+def LeafSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (a : CVal) : Prop :=
+  ∀ h, HeadIn h a → HeadSat W R Δ θ h
 
-theorem LeafSat.head {W : World} {M : Model V} {Δ θ h es} (hs : LeafSat W M Δ θ (.neutral h es)) :
-    HeadSat W M Δ θ h := hs h .head
+theorem LeafSat.head {W : World} {R : Reading V} {Δ θ h es} (hs : LeafSat W R Δ θ (.neutral h es)) :
+    HeadSat W R Δ θ h := hs h .head
 
 /-! ## Rescoping -/
 
@@ -304,20 +234,20 @@ theorem Valuation.free_rescope (θ : Valuation V) (Δ : Ctx) (ps sc) :
 depend on the checking scope or its universe parameters: the universe
 assignment is the valuation's, and the evaluations a realization fixes are
 unscoped judgments. -/
-theorem Sem.rescope {W : World} {M : Model V} {f : SForm V} (h : Sem W M f) (ps sc) :
-    Sem W M (f.rescope ps sc) := by
+theorem Sem.rescope {W : World} {R : Reading V} {f : SForm V} (h : Sem W R f) (ps sc) :
+    Sem W R (f.rescope ps sc) := by
   induction h with
   | rigid => exact .rigid
   | loc => exact .loc
-  | const => exact .const
+  | const h => exact .const h
   | spineApp _ _ ih ih' => exact .spineApp ih ih'
-  | spineProj _ ih => exact .spineProj ih
+  | spineProj _ hp ih => exact .spineProj ih hp
   | lam _ hd hb ih => exact .lam ih hd hb
   | pi _ hd hb ih => exact .pi ih hd hb
   | lamType _ ih => exact .lamType ih
   | sort => exact .sort
-  | nat => exact .nat
-  | str => exact .str
+  | nat h => exact .nat h
+  | str h => exact .str h
   | rSort => exact .rSort
   | rNeutral _ ih => exact .rNeutral ih
   | rPi hd _ hσ hdc hb _ ihD ihB =>
@@ -335,20 +265,20 @@ theorem Sem.rescope {W : World} {M : Model V} {f : SForm V} (h : Sem W M f) (ps 
   | gNat => exact .gNat
   | gStr => exact .gStr
 
-theorem TypeRealizes.rescope {W : World} {M : Model V} {Δ θ τ T}
-    (h : TypeRealizes W Δ M θ τ T) (ps sc) : TypeRealizes W (Δ.rescope ps sc) M θ τ T :=
+theorem TypeRealizes.rescope {W : World} {R : Reading V} {Δ θ τ T}
+    (h : TypeRealizes W Δ R θ τ T) (ps sc) : TypeRealizes W (Δ.rescope ps sc) R θ τ T :=
   Sem.rescope h ps sc
 
-theorem ValDenotes.rescope {W : World} {M : Model V} {Δ θ a x}
-    (h : ValDenotes W M Δ θ a x) (ps sc) : ValDenotes W M (Δ.rescope ps sc) θ a x :=
+theorem ValDenotes.rescope {W : World} {R : Reading V} {Δ θ a x}
+    (h : ValDenotes W R Δ θ a x) (ps sc) : ValDenotes W R (Δ.rescope ps sc) θ a x :=
   Sem.rescope h ps sc
 
 /-- Leaf satisfaction is rescope-invariant. -/
-theorem LeafSat.rescope {W : World} {M : Model V} {Δ θ a} (h : LeafSat W M Δ θ a) (ps sc) :
-    LeafSat W M (Δ.rescope ps sc) θ a := by
+theorem LeafSat.rescope {W : World} {R : Reading V} {Δ θ a} (h : LeafSat W R Δ θ a) (ps sc) :
+    LeafSat W R (Δ.rescope ps sc) θ a := by
   intro hd hin
   have := h hd hin
-  have hback : ∀ τ T, TypeRealizes W (Δ.rescope ps sc) M θ τ T → TypeRealizes W Δ M θ τ T :=
+  have hback : ∀ τ T, TypeRealizes W (Δ.rescope ps sc) R θ τ T → TypeRealizes W Δ R θ τ T :=
     fun τ T hT => hT.rescope Δ.params Δ.scope
   cases hd with
   | rigid k ty => exact fun T hT => this T (hback _ _ hT)

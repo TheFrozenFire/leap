@@ -1,4 +1,5 @@
 import Proof.Nbe.SemanticSpec
+import Proof.Nbe.SemanticStorage
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -17,7 +18,7 @@ to that value then reads off its function's domain.
 With locals `t : Prop` and `T : t → Type`, the term `T ((λ h : t, h) Prop)` is
 well-denoted, infers at the infer-only grade and denotes `univ 0`, not the
 point. It evaluates to the neutral `T Prop`, which is not graded: `Prop` lies
-outside `T`'s domain `t`. So `EvalSound W M .io` fails, and so does its
+outside `T`'s domain `t`. So `EvalSound W R .io` fails, and so does its
 `RedSem`-style restriction to subjects that are not the point. -/
 
 universe v
@@ -26,8 +27,8 @@ variable {V : Type v} [SetTheory V]
 
 /-! ## Inversions of the semantic judgments -/
 
-theorem ValDenotes.loc_inv {W : World} {M : Model V} {Δ θ id i ty val x}
-    (h : ValDenotes W M Δ θ (.neutral (.loc id i ty val) []) x) : x = θ.loc id := by
+theorem ValDenotes.loc_inv {W : World} {R : Reading V} {Δ θ id i ty val x}
+    (h : ValDenotes W R Δ θ (.neutral (.loc id i ty val) []) x) : x = θ.loc id := by
   generalize ha : (CVal.neutral (.loc id i ty val) [] : CVal) = a at h
   cases h with
   | loc => cases ha; rfl
@@ -36,19 +37,19 @@ theorem ValDenotes.loc_inv {W : World} {M : Model V} {Δ θ id i ty val x}
   | spineProj => simp at ha
   | lam | pi | lamType | sort | nat | str => cases ha
 
-theorem ValDenotes.sort_inv {W : World} {M : Model V} {Δ θ u x}
-    (h : ValDenotes W M Δ θ (.sort u) x) : x = univ (u θ.φ) := by
+theorem ValDenotes.sort_inv {W : World} {R : Reading V} {Δ θ u x}
+    (h : ValDenotes W R Δ θ (.sort u) x) : x = univ (u θ.φ) := by
   generalize ha : (CVal.sort u : CVal) = a at h
   cases h <;> cases ha; rfl
 
-theorem TypeRealizes.sort_inv {W : World} {M : Model V} {Δ θ u T}
-    (h : TypeRealizes W Δ M θ (.sort u) T) : T = .atom (univ (u θ.φ)) := by
+theorem TypeRealizes.sort_inv {W : World} {R : Reading V} {Δ θ u T}
+    (h : TypeRealizes W Δ R θ (.sort u) T) : T = .atom (univ (u θ.φ)) := by
   generalize ha : (CVal.sort u : CVal) = a at h
   cases h <;> cases ha; rfl
 
-theorem TypeRealizes.neutral_inv {W : World} {M : Model V} {Δ θ h es T}
-    (hr : TypeRealizes W Δ M θ (.neutral h es) T) :
-    ∃ X, T = .atom X ∧ ValDenotes W M Δ θ (.neutral h es) X := by
+theorem TypeRealizes.neutral_inv {W : World} {R : Reading V} {Δ θ h es T}
+    (hr : TypeRealizes W Δ R θ (.neutral h es) T) :
+    ∃ X, T = .atom X ∧ ValDenotes W R Δ θ (.neutral h es) X := by
   generalize ha : (CVal.neutral h es : CVal) = a at hr
   cases hr with
   | rNeutral hX => cases ha; exact ⟨_, rfl, hX⟩
@@ -68,6 +69,13 @@ def nodes : Nat → Option expr_ast.Node
   | 6 => some (.App 5#u32 0#u32)
   | 7 => some (.App 3#u32 6#u32)
   | _ => none
+
+def nodeList : List expr_ast.Node :=
+  [.Sort 0#u32, .Sort 1#u32, .Free 0#u32, .Free 1#u32, .Bound 0#u32, .Lam 2#u32 4#u32,
+   .App 5#u32 0#u32, .App 3#u32 6#u32]
+
+theorem nodes_eq (n : Nat) : nodes n = nodeList[n]? := by
+  rcases n with _ | _ | _ | _ | _ | _ | _ | _ | n <;> simp [nodes, nodeList]
 
 def world : World where
   node e := nodes e.val
@@ -111,7 +119,42 @@ noncomputable def val : Valuation V where
   rigid _ _ := pt
   loc i := if i = 0 then unitSet else tFam
 
-noncomputable def model : Model V := ⟨fun _ _ => pt, fun _ _ _ => pt, fun _ => pt, fun _ => pt⟩
+/-- The reading of `world`: its nodes, the levels `0` and `1`, no declarations,
+and the locals' types `Prop` and `t → Type`. -/
+noncomputable def reading : Reading V where
+  t := Storage.terms nodeList [.Zero, .Succ 0#u32] (by decide) (by decide)
+  env := Storage.environment
+  image := ConLeche.Env.empty
+  cval _ _ := pt
+  locals j := if j = 0#u32 then some (.sort .zero)
+    else if j = 1#u32 then some (.forallE (.fvar 0 (.sort .zero)) (.sort (.succ .zero))) else none
+
+theorem reading_nodes : Spec.arenaData (reading (V := V)).t.scope.nodes = nodeList :=
+  Storage.terms_nodes _ _ _ _
+
+theorem reading_levels : Spec.arenaData (reading (V := V)).t.u.levels = [.Zero, .Succ 0#u32] :=
+  Storage.terms_levels _ _ _ _
+
+theorem reads : ReadingMatches world (reading (V := V)) where
+  nodes e := by rw [reading_nodes]; exact nodes_eq e.val
+  levels j u h := by
+    by_cases h0 : j = 0#u32
+    · subst h0
+      simp only [world, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      exact ⟨.zero, .zero (by simp [reading_levels]), rfl⟩
+    · by_cases h1 : j = 1#u32
+      · subst h1
+        simp only [world, h0, ↓reduceIte, Option.some.injEq] at h
+        subst h
+        refine ⟨.succ .zero, .succ (j := 0#u32) (by simp [reading_levels]) (.zero ?_), ?_⟩
+        · simp [reading_levels]
+        · funext φ; simp [Level.eval]
+      · simp [world, h0, h1] at h
+  decls n d h := by cases h
+  known p hp n hn := by
+    simp only [knownNames, world, List.mem_cons, List.mem_nil_iff, or_false] at hp
+    rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> cases hn
 
 /-- The value of `T Prop`. -/
 def stuck : CVal := .neutral (.loc 1 1 lT.ty none) ([] ++ [.app (.sort (Lvl.under σ0 Lvl.zero))])
@@ -140,27 +183,16 @@ theorem lamId_eq_pt : lamV (unitSet : V) (fun x => x) = pt :=
 
 /-! ### The world has no declarations -/
 
-theorem semWorld : SemWorld world (model (V := V)) where
-  constTyped := by intro n d _ _ _ hd; cases hd
-  natCtor := by
-    intro k c _ _ _ hc
-    cases k <;> simp [NatCtor, World.Known, world] at hc
-  strCtor := by
-    intro e r Δ θ x hd
-    generalize hf : (Form.strCtor (.str e) r) = f at hd
-    cases hd <;> cases hf
-    exact absurd ‹world.Known world.known.string_of_list _› (by simp [World.Known, world])
-  delta := by intro n d _ _ _ _ _ hd; cases hd
-  native := by intro n d _ _ _ _ _ ha; exact ha.elim
-  recursor := by intro n d _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hd; cases hd
-  quotLift := by
-    intro n _ _ _ _ _ _ _ _ _ _ hn
-    simp [World.ClassIs, World.cls, classOf, world] at hn
-  quotInd := by
-    intro n _ _ _ _ _ _ _ _ _ hn
-    simp [World.ClassIs, World.cls, classOf, world] at hn
-  projCtor := by intro c d _ _ _ _ _ _ _ _ hd; cases hd
-  structEta := by intro induct d _ _ _ _ _ _ _ _ _ _ _ _ hd; cases hd
+theorem semWorld : SemWorld world (reading (V := V)) where
+  reads := reads
+  constTyped := by intros; simp_all [world]
+  delta := by intros; simp_all [world]
+  native := by intros; simp_all [world]
+  recursor := by intros; simp_all [world]
+  quotLift := by intros; simp_all [world, World.ClassIs, World.cls, classOf]
+  quotInd := by intros; simp_all [world, World.ClassIs, World.cls, classOf]
+  projCtor := by intros; simp_all [world]
+  structEta := by intros; simp_all [world]
 
 /-! ### The frame is satisfied -/
 
@@ -186,7 +218,7 @@ theorem eval_type {Δ σ v} (h : EvalD world Δ σ 1#u32 v) : v = .sort (Lvl.und
     exact hv
   | _ => simp_all [world, nodes]
 
-theorem frameSat : FrameSat world (model (V := V)) frame val := by
+theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   intro i l hl
   by_cases h0 : i = 0
   · subst h0
@@ -219,26 +251,38 @@ theorem frameSat : FrameSat world (model (V := V)) frame val := by
 
 /-! ### The subject -/
 
+/-- The reading of `T ((λ h : t, h) Prop)`. -/
+def subject : ConLeche.Expr :=
+  .app (.fvar 1 (.forallE (.fvar 0 (.sort .zero)) (.sort (.succ .zero))))
+    (.app (.lam (.fvar 0 (.sort .zero)) (.bvar 0)) (.sort .zero))
+
+theorem subject_reads : Spec.ExprReads (reading (V := V)).t (reading (V := V)).env
+    (reading (V := V)).locals 7#u32 subject := by
+  have hn : ∀ i : Nat, (Spec.arenaData (reading (V := V)).t.scope.nodes)[i]? = nodeList[i]? := by
+    simp [reading_nodes]
+  have h1 : (reading (V := V)).locals 1#u32 =
+      some (.forallE (.fvar 0 (.sort .zero)) (.sort (.succ .zero))) := rfl
+  have h0 : (reading (V := V)).locals 0#u32 = some (.sort .zero) := rfl
+  exact .app (hn 7) (.free (j := 1#u32) (hn 3) h1)
+    (.app (hn 6) (.lam (hn 5) (.free (j := 0#u32) (hn 2) h0) (.bound (j := 0#u32) (hn 4)))
+      (.sort (j := 0#u32) (hn 0) (.zero (by simp [reading_levels]))))
+
 /-- `T ((λ h : t, h) Prop)` reads as `T` at the point. -/
-theorem termDen {ρ} : TermDen world (model (V := V)) (σ0.subst (val (V := V)).φ) ((val (V := V)).free frame) ρ 7#u32
+theorem termDen {ρ} : TermDen (reading (V := V)) (σ0.subst (val (V := V)).φ) ((val (V := V)).free frame) ρ 7#u32
     (app tFam (app (lamV unitSet fun x => x) (univ 0))) :=
-  .app node7 (.free node3) (.app node6
-    (.lam node5 (.free node2) fun _ _ => .bound node4) (.sort node0 rfl))
+  ⟨_, subject_reads, .app .fvar (.app (.lam .fvar fun _ _ => .bvar) .sort)⟩
 
 theorem termDen_eq : app (tFam : V) (app (lamV unitSet fun x => x) (univ 0)) = univ 0 := by
   rw [lamId_eq_pt, app_pt, tFam, app_lamV pt_mem_unitSet]
 
-theorem termWD {ρ} : TermWD world (model (V := V)) (σ0.subst (val (V := V)).φ) ((val (V := V)).free frame) ρ 7#u32 := by
-  have hlam : TermWD world (model (V := V)) (σ0.subst (val (V := V)).φ) ((val (V := V)).free frame) ρ 5#u32 :=
-    .lam node5 (.leaf node2 rfl) (.free node2) unitSet_isTy (fun _ _ => .leaf node4 rfl)
-      ⟨fun _ => unitSet, fun x hx y hy => by
-        cases hy with
-        | bound hn => rw [node4] at hn; cases hn; exact hx
-        | _ => simp_all [world, nodes],
-       fun _ _ => unitSet_isTy⟩
-  refine .app node7 (.leaf node3 rfl) (.app node6 hlam (.leaf node0 rfl)
-    (.lam node5 (.free node2) fun _ _ => .bound node4) (.sort node0 rfl) ?_)
-    (.free node3) (.app node6 (.lam node5 (.free node2) fun _ _ => .bound node4) (.sort node0 rfl)) ?_
+theorem termWD {ρ} : TermWD (reading (V := V)) (σ0.subst (val (V := V)).φ) ((val (V := V)).free frame) ρ 7#u32 := by
+  refine ⟨_, subject_reads, ?_⟩
+  have hlam : ExprWD (reading (V := V)) (σ0.subst (val (V := V)).φ) ((val (V := V)).free frame) ρ
+      (.lam (.fvar 0 (.sort .zero)) (.bvar 0)) :=
+    .lam .fvar .fvar unitSet_isTy (fun _ _ => .bvar)
+      ⟨fun _ => unitSet, fun x hx y hy => by cases hy; exact hx, fun _ _ => unitSet_isTy⟩
+  refine .app .fvar (.app hlam .sort (.lam .fvar fun _ _ => .bvar) .sort ?_)
+    .fvar (.app (.lam .fvar fun _ _ => .bvar) .sort) ?_
   · refine ⟨0, univ 1, fun _ => unitSet, ?_, univ_mem_univ 0, fun _ _ _ => unitSet_mem, fun h => (h rfl).elim⟩
     show lamV (unitSet : V) (fun x => x) ∈ˢ _
     rw [lamId_eq_pt]
@@ -249,7 +293,7 @@ theorem termWD {ρ} : TermWD world (model (V := V)) (σ0.subst (val (V := V)).φ
     rw [lamId_eq_pt, app_pt]
     exact pt_mem_unitSet
 
-theorem capturesSat {ρ} : CapturesSat world (model (V := V)) frame val .io σ0 7#u32 ρ :=
+theorem capturesSat {ρ} : CapturesSat world (reading (V := V)) frame val .io σ0 7#u32 ρ :=
   ⟨fun _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h, fun _ _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h,
    fun _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h⟩
 
@@ -267,7 +311,7 @@ theorem eval : EvalD world frame σ0 7#u32 stuck :=
     (.neutralApp fun ⟨_, _, _, _, h, _⟩ => by cases h)
 
 /-- `T Prop` is not graded: `Prop` is not in `T`'s domain. -/
-theorem stuck_not_graded : ¬ ValGraded world (model (V := V)) frame val stuck := by
+theorem stuck_not_graded : ¬ ValGraded world (reading (V := V)) frame val stuck := by
   intro h
   generalize hs : stuck = s at h
   cases h with
@@ -292,19 +336,51 @@ theorem stuck_not_graded : ¬ ValGraded world (model (V := V)) frame val stuck :
 infers at the infer-only grade and does not denote the point evaluates to an
 ungraded value. -/
 theorem counterexample :
-    let M := model (V := V); let θ := val (V := V); let ρ := fun _ => (pt : V)
-    SemWorld world M ∧ FrameSat world M frame θ ∧ CapturesSat world M frame θ .io σ0 7#u32 ρ ∧
+    let R := reading (V := V); let θ := val (V := V); let ρ := fun _ => (pt : V)
+    SemWorld world R ∧ FrameSat world R frame θ ∧ CapturesSat world R frame θ .io σ0 7#u32 ρ ∧
       InferD world frame .io σ0 7#u32 (.sort (Lvl.under (σ0.push .unused) fun _ => 1)) ∧
-      TermDen world M (σ0.subst θ.φ) (θ.free frame) ρ 7#u32 (univ 0) ∧
-      TermWD world M (σ0.subst θ.φ) (θ.free frame) ρ 7#u32 ∧ (univ 0 : V) ≠ pt ∧
-      EvalD world frame σ0 7#u32 stuck ∧ ¬ ValGraded world M frame θ stuck :=
+      TermDen R (σ0.subst θ.φ) (θ.free frame) ρ 7#u32 (univ 0) ∧
+      TermWD R (σ0.subst θ.φ) (θ.free frame) ρ 7#u32 ∧ (univ 0 : V) ≠ pt ∧
+      EvalD world frame σ0 7#u32 stuck ∧ ¬ ValGraded world R frame θ stuck :=
   ⟨semWorld, frameSat, capturesSat, infer, termDen_eq (V := V) ▸ termDen, termWD, univ0_ne_pt,
    eval, stuck_not_graded⟩
 
-theorem not_evalSound_io : ¬ EvalSound world (model (V := V)) .io := by
+/-- **The infer-only premise does not license evaluation**: infer-only typing,
+infer-only captures and con-leche's grading do not make the value of a term
+graded. -/
+theorem inferOnly_eval_unsound :
+    ¬ ∀ Δ (θ : Valuation V) σ e v τ ρ y, SemWorld world (reading (V := V)) → FrameSat world reading Δ θ →
+      CapturesSat world reading Δ θ .io σ e ρ → InferD world Δ .io σ e τ →
+      TermDen reading (σ.subst θ.φ) (θ.free Δ) ρ e y → TermWD reading (σ.subst θ.φ) (θ.free Δ) ρ e →
+      EvalD world Δ σ e v → ValGraded world reading Δ θ v := by
   intro h
   obtain ⟨hw, hf, hc, hi, hd, hwd, -, he, hng⟩ := counterexample (V := V)
-  exact hng (h _ _ _ _ _ _ _ _ hw hf hc hi hd (fun _ => hwd) he).2.1
+  exact hng (h _ _ _ _ _ _ _ _ hw hf hc hi hd hwd he)
+
+/-! ### β past the domain -/
+
+/-- `λ h : t, h` denotes the proof point. -/
+theorem lam_denotes : ValDenotes world (reading (V := V)) frame val (.lam 2#u32 σ0 4#u32) pt := by
+  rw [← lamId_eq_pt]
+  refine .lam (ρ := fun _ => pt) (fun _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h)
+    ⟨_, .free (j := 0#u32) (by simp [reading_nodes, nodeList]) rfl, .fvar⟩ fun x _ =>
+      ⟨_, .bound (j := 0#u32) (by simp [reading_nodes, nodeList]), .bvar⟩
+
+/-- `Prop` as a value. -/
+def propV : CVal := .sort (Lvl.under σ0 Lvl.zero)
+
+theorem prop_denotes : ValDenotes world (reading (V := V)) frame val propV (univ 0) := .sort
+
+/-- **β outside the domain.** Applying `λ h : t, h`, which denotes the proof
+point, to `Prop`, which lies outside its domain `t`, β-reduces to `Prop`, whose
+denotation is not the application's. -/
+theorem beta_off_domain :
+    Derives world frame (.apply (.lam 2#u32 σ0 4#u32) propV propV) ∧
+      ValDenotes world (reading (V := V)) frame val (.lam 2#u32 σ0 4#u32) pt ∧
+      ValDenotes world (reading (V := V)) frame val propV (univ 0) ∧
+      ¬ (univ 0 : V) ∈ˢ unitSet ∧ app (pt : V) (univ 0) ≠ univ 0 :=
+  ⟨.beta (.bound node4 rfl), lam_denotes, prop_denotes,
+   fun h => univ0_ne_pt (mem_unitSet_iff.mp h), by rw [app_pt]; exact univ0_ne_pt.symm⟩
 
 end EvalObstruction
 
