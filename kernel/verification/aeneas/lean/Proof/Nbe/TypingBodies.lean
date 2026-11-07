@@ -147,4 +147,12 @@ theorem infer_compound_closure_call_once_body (W : World)
       (LocalOrigin.Refines.join_right (LocalOrigin.join_allows hu hua) (termOrigin_allows W Δ body))
   exact ⟨τ, hτ, fun k hk => hsc k (hk.1.push hk.2), huse.trans ho, hat.restrict ho⟩
 
+/-- The checked lambda's binder closure performs the full inference of the
+body under its captured environment extended with the supplied argument. -/
+theorem checked_type_closure_closure_call_once_body (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
+    (ih : CoreSpec W names fs) :
+    Contract.checked_type_closure_closure_call_once W names (Proof.Core.body fs) := by
+  exact infer_compound_closure_call_once_body W names fs ih
+
 end Kernel.Proof.Nbe
