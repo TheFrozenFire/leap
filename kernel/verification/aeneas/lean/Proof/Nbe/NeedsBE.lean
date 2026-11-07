@@ -98,4 +98,27 @@ def KeyEnvSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
         (G'.handles.env key).Refines (G.handles.env env) ∧ Agree W e τ σ ∧
         key.val < U32.max)
 
+/-- Store construction obligation for named constants at represented universe arguments. -/
+def NamedSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self n (levels : Slice U32) v self', nbe.Engine.named self n levels = ok (v, self') →
+    ∀ G Δ us, Inv W G Δ names self →
+      List.Forall₂ (Rd.ofEngine names self).LvlReads levels.val us →
+      EnginePost W names G Δ self (.Ok v, self') (fun _ G' R r =>
+        ∃ a, ReadsVal R r a ∧ Closed a ∧ G'.handles.val r = .independent ∧ W.Named n us a)
+
+/-- Universe-store obligation: the reserved zero level denotes zero. -/
+def ZeroLevelSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ {G Δ self}, Inv W G Δ names self → (Rd.ofEngine names self).LvlReads 0#u32 Lvl.zero
+
+/-- String-model obligation: the initialized reverse iterator enumerates Unicode scalar values. -/
+def StringIteratorSpec : Prop :=
+  ∀ (text : alloc.sync.Arc String) str string chars iter,
+    lift (alloc.sync.Arc.deref text) = ok string →
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref string = ok str →
+    core.str.Str.chars str = ok chars →
+    core.iter.traits.iterator.Iterator.rev.trait_default
+      core.iter.traits.iterator.IteratorChars
+      core.str.iter.Chars.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorChar chars = ok iter →
+    RevCharsRead iter (alloc.sync.Arc.deref text).toList.reverse
+
 end Kernel.Proof.Nbe.NeedsBE

@@ -1,12 +1,15 @@
 import Proof.Nbe.Lookup
 import Proof.Nbe.TermScope
 import Proof.Nbe.EvaluationCodeBE
+import Proof.Nbe.StringCodeBE
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
 
 namespace Kernel.Proof.Nbe
 
 set_option maxRecDepth 20000
+set_option synthInstance.maxSize 1000000000000000
+set_option maxSynthPendingDepth 256
 set_option maxHeartbeats 2000000
 
 /-! ## The evaluator's invariant -/
@@ -446,10 +449,36 @@ def eval_memo_closure_call_once (W : World)
   EvalContract W names (fun self env e =>
     Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once
       fs (env, e) self)
-def string_list (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def string_list_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def string_list (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ check, ValContract W names (StringListRel W check) (fun self s => Proof.Core.string_list fs self s check)
+def string_list_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (iter : core.iter.adapters.rev.Rev core.str.iter.Chars) (self : nbe.Engine)
+  (s : nbe.V) (check1 : Bool) (e : Std.U32) (text : alloc.sync.Arc String)
+  (char_ : Std.U32) (nil : Std.U32) (cons : Std.U32) (of_nat : Std.U32)
+  (char_ty : nbe.V) (nil1 : nbe.V) (cons1 : nbe.V) (of_nat1 : nbe.V)
+  (list : nbe.V) (cons2 : nbe.V) (s1 : Str) (s2 : String)
+  (a : Array Std.U32 0#usize) (a1 : Array Std.U32 1#usize)
+  (a2 : Array Std.U32 1#usize) (a3 : Array Std.U32 0#usize)
+  (e1 : env.Environment) (s3 : Slice expr_ast.Node)
+  (s4 : Slice scope_backend.Meta) (e2 : env.Environment)
+  (s5 : Slice expr_ast.Node) (s6 : Slice scope_backend.Meta)
+  (e3 : env.Environment) (s7 : Slice expr_ast.Node)
+  (s8 : Slice scope_backend.Meta) (e4 : env.Environment)
+  (s9 : Slice expr_ast.Node) (s10 : Slice scope_backend.Meta)
+  (e5 : env.Environment) (s11 : Slice expr_ast.Node)
+  (s12 : Slice scope_backend.Meta) (e6 : env.Environment)
+  (s13 : Slice expr_ast.Node) (s14 : Slice scope_backend.Meta)
+  (e7 : env.Environment) out,
+    Proof.Core.string_list_loop fs iter self s check1 e text char_ nil cons of_nat
+      char_ty nil1 cons1 of_nat1 list cons2 s1 s2 a a1 a2 a3 e1 s3 s4 e2 s5 s6 e3 s7 s8
+      e4 s9 s10 e5 s11 s12 e6 s13 s14 e7 = ok out →
+    ∀ G Δ o chars suffix, Inv W G Δ names self → o.Allows Δ → RevCharsRead iter chars →
+      StringBuildState W check1 G Δ (Rd.ofEngine names self) o char_ty cons1 of_nat1 list cons2 suffix →
+      EnginePost W names G Δ self (stringLoopResult out) (fun Δ' G' R v =>
+        ∃ hr : ClosedHandle G' R o v,
+          AtOrigin G' o Δ' fun Δ'' => Derives W Δ'' (.strList check1 (chars.reverse ++ suffix) hr.code))
 def checked_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ValContract W names (fun Δ a b => VTypeD W Δ .full a b) (Proof.Core.checked_type fs)
@@ -873,9 +902,41 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (fun f => EvalContract W names (fun self env e => f (env, e) self))
       (by unfold EvalContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.string_list.admissible
+      (fun fn => ∀ check, ValContract W names (StringListRel W check) (fun self s => fn self s check))
+      (by
+        apply admissible_pi
+        intro check
+        unfold ValContract
+        admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.string_list_loop.admissible
+      (fun fn =>
+  ∀ (iter : core.iter.adapters.rev.Rev core.str.iter.Chars) (self : nbe.Engine)
+  (s : nbe.V) (check1 : Bool) (e : Std.U32) (text : alloc.sync.Arc String)
+  (char_ : Std.U32) (nil : Std.U32) (cons : Std.U32) (of_nat : Std.U32)
+  (char_ty : nbe.V) (nil1 : nbe.V) (cons1 : nbe.V) (of_nat1 : nbe.V)
+  (list : nbe.V) (cons2 : nbe.V) (s1 : Str) (s2 : String)
+  (a : Array Std.U32 0#usize) (a1 : Array Std.U32 1#usize)
+  (a2 : Array Std.U32 1#usize) (a3 : Array Std.U32 0#usize)
+  (e1 : env.Environment) (s3 : Slice expr_ast.Node)
+  (s4 : Slice scope_backend.Meta) (e2 : env.Environment)
+  (s5 : Slice expr_ast.Node) (s6 : Slice scope_backend.Meta)
+  (e3 : env.Environment) (s7 : Slice expr_ast.Node)
+  (s8 : Slice scope_backend.Meta) (e4 : env.Environment)
+  (s9 : Slice expr_ast.Node) (s10 : Slice scope_backend.Meta)
+  (e5 : env.Environment) (s11 : Slice expr_ast.Node)
+  (s12 : Slice scope_backend.Meta) (e6 : env.Environment)
+  (s13 : Slice expr_ast.Node) (s14 : Slice scope_backend.Meta)
+  (e7 : env.Environment) out,
+    fn iter self s check1 e text char_ nil cons of_nat
+      char_ty nil1 cons1 of_nat1 list cons2 s1 s2 a a1 a2 a3 e1 s3 s4 e2 s5 s6 e3 s7 s8
+      e4 s9 s10 e5 s11 s12 e6 s13 s14 e7 = ok out →
+    ∀ G Δ o chars suffix, Inv W G Δ names self → o.Allows Δ → RevCharsRead iter chars →
+      StringBuildState W check1 G Δ (Rd.ofEngine names self) o char_ty cons1 of_nat1 list cons2 suffix →
+      EnginePost W names G Δ self (stringLoopResult out) (fun Δ' G' R v =>
+        ∃ hr : ClosedHandle G' R o v,
+          AtOrigin G' o Δ' fun Δ'' => Derives W Δ'' (.strList check1 (chars.reverse ++ suffix) hr.code))) (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.checked_type.admissible
       (ValContract W names (fun Δ a b => VTypeD W Δ .full a b))
