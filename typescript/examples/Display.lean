@@ -173,3 +173,7 @@ p = {x: 1, y: 0}
 -/
 #guard_msgs in
 #ts_check ∀ p : Generated.Point, p.x = p.y
+
+/-- info: fun s => s.length : JSString → Nat -/
+#guard_msgs in
+#check fun (s : JSString) => s.length

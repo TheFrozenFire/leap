@@ -65,9 +65,9 @@ syntax:50 term:51 " !== " term:51 : tsDisplay
 syntax:65 term:66 " + " term:66 : tsDisplay
 syntax:65 term:66 " - " term:66 : tsDisplay
 syntax:70 term:71 " * " term:71 : tsDisplay
-syntax (name := tsLength) term:max noWs ".length" : tsDisplay
-syntax (name := tsSliceFrom) term:max noWs ".slice(" term ")" : tsDisplay
-syntax (name := tsSliceRange) term:max noWs ".slice(" term ", " term ")" : tsDisplay
+syntax (name := tsLength) term:max noWs "." ident : tsDisplay
+syntax (name := tsSliceFrom) term:max noWs "." ident noWs "(" term ")" : tsDisplay
+syntax (name := tsSliceRange) term:max noWs "." ident noWs "(" term ", " term ")" : tsDisplay
 syntax "[..." term ", " term "]" : tsDisplay
 syntax term:max noWs "(" term,* ")" : tsDisplay
 declare_syntax_cat tsField
@@ -138,7 +138,7 @@ def delabLength : Delab := do
   enabled
   guard ((← getExpr).getAppNumArgs == 2)
   let a ← arg 1
-  return ⟨mkNode ``tsLength #[a, mkAtom ".length"]⟩
+  return ⟨mkNode ``tsLength #[a, mkAtom ".", mkIdent `length]⟩
 
 @[delab app.Array.extract]
 def delabSlice : Delab := do
@@ -148,9 +148,9 @@ def delabSlice : Delab := do
   let a ← arg 1
   let i ← arg 2
   if args[3]!.isAppOfArity ``Array.size 2 && args[3]!.appArg! == args[1]! then
-    return ⟨mkNode ``tsSliceFrom #[a, mkAtom ".slice(", i, mkAtom ")"]⟩
+    return ⟨mkNode ``tsSliceFrom #[a, mkAtom ".", mkIdent `slice, mkAtom "(", i, mkAtom ")"]⟩
   let j ← arg 3
-  return ⟨mkNode ``tsSliceRange #[a, mkAtom ".slice(", i, mkAtom ",", j, mkAtom ")"]⟩
+  return ⟨mkNode ``tsSliceRange #[a, mkAtom ".", mkIdent `slice, mkAtom "(", i, mkAtom ",", j, mkAtom ")"]⟩
 
 @[delab app.Array.push]
 def delabPush : Delab := do
