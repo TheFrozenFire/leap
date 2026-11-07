@@ -54,4 +54,18 @@ def NeutralAppSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop
       EnginePost W names G Δ self (.Ok v, self')
         (fun _ G' R r => ReadsVal R r (.neutral h (es ++ [ce])) ∧ (G'.handles.val r).Refines o)
 
+/-- Spine storage obligation: metadata and argument enumeration agree with the represented spine. -/
+structure SpineViewSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop where
+  projections : ∀ {G Δ self view sp es b}, Inv W G Δ names self →
+    nbe.Engine.view self = ok view → Reads (Rd.ofEngine names self) .spine sp es →
+    nbe.View.has_projections view sp = ok b → (b = false ↔ NoProj es)
+  length : ∀ {G Δ self view sp es len}, Inv W G Δ names self →
+    nbe.Engine.view self = ok view → Reads (Rd.ofEngine names self) .spine sp es →
+    nbe.View.spine_len view sp = ok len → len.val = es.length
+  args : ∀ {G Δ self view sp es args}, Inv W G Δ names self →
+    nbe.Engine.view self = ok view → Reads (Rd.ofEngine names self) .spine sp es →
+    nbe.View.args view sp = ok args → ∃ xs, es = appElims xs ∧
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.data.val xs ∧
+      (∀ v ∈ args.data.val, (G.handles.val v).Refines (G.handles.spine sp))
+
 end Kernel.Proof.Nbe.NeedsBE
