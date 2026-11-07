@@ -454,10 +454,23 @@ def is_prop_type_closure_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def is_prop_type_closure_closure_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def static_proof (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def signature (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+/-- Static proof hints only refuse conversion; callers need preservation of
+  the invariant, rather than evidence for a positive hint. -/
+def static_proof (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self v out, Proof.Core.static_proof fs self v = ok out →
+    ∀ G Δ, Inv W G Δ names self →
+      EnginePost W names G Δ self (.Ok out.1, out.2) (fun _ _ _ _ => True)
+/-- Returned signature masks certify the arguments conversion may skip. -/
+def signature (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self n out, Proof.Core.signature fs self n = ok out →
+    ∀ G Δ, Inv W G Δ names self →
+      EnginePost W names G Δ self (.Ok out.1, out.2) (fun _ G' _ sig =>
+        ∀ i, i < 64 →
+          (sig.argument_props.val.testBit i = true →
+            Evidence W G'.locals .independent (.sigArg n i)) ∧
+          (sig.absent.val.testBit i = true → AbsentArg W n i))
 def declared_signature (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def telescope_signature (_W : World)
@@ -795,9 +808,21 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.static_proof.admissible
+      (fun f => ∀ self v out, f self v = ok out →
+        ∀ G Δ, Inv W G Δ names self →
+          EnginePost W names G Δ self (.Ok out.1, out.2) (fun _ _ _ _ => True))
+      (by admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.signature.admissible
+      (fun f => ∀ self n out, f self n = ok out →
+        ∀ G Δ, Inv W G Δ names self →
+          EnginePost W names G Δ self (.Ok out.1, out.2) (fun _ G' _ sig =>
+            ∀ i, i < 64 →
+              (sig.argument_props.val.testBit i = true →
+                Evidence W G'.locals .independent (.sigArg n i)) ∧
+              (sig.absent.val.testBit i = true → AbsentArg W n i)))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and

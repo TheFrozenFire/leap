@@ -81,4 +81,39 @@ theorem conv_types_body (W : World) (names : verified_arena.Arena env.NameKey)
       ih.conv _ x y _ hc G Δ a b (hinv.probeControls none false) ha hb hba hbb hux huy
     exact ⟨G1, Δ1, hg, hfg, hi.probeControls self.probe self.exhausted, hs, hq⟩
 
+/-- Static proof hints preserve the invariant on every return. -/
+theorem static_proof_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.static_proof W names (Proof.Core.body fs) := by
+  intro self v out h G Δ hinv
+  dsimp only [Proof.Core.static_proof, Proof.Core.body] at h
+  obtain ⟨view, -, h⟩ := bind_eq_ok h
+  obtain ⟨val, -, h⟩ := bind_eq_ok h
+  split at h
+  · split at h
+    · obtain ⟨k, -, h⟩ := bind_eq_ok h
+      split at h
+      · cases Result.ok_injective h
+        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv,
+          StoreExtends.refl _, fun _ _ => trivial⟩
+      · obtain ⟨hasProj, -, h⟩ := bind_eq_ok h
+        split at h
+        · cases Result.ok_injective h
+          exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv,
+            StoreExtends.refl _, fun _ _ => trivial⟩
+        · obtain ⟨⟨sig, self1⟩, hs, h⟩ := bind_eq_ok h
+          obtain ⟨i, -, h⟩ := bind_eq_ok h
+          obtain ⟨i1, -, h⟩ := bind_eq_ok h
+          obtain ⟨i2, -, h⟩ := bind_eq_ok h
+          obtain ⟨o, -, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          obtain ⟨G1, Δ1, hg, hfg, hi, hx, -⟩ := ih.signature self _ _ hs G Δ hinv
+          exact ⟨G1, Δ1, hg, hfg, hi, hx, fun _ _ => trivial⟩
+    · cases Result.ok_injective h
+      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv,
+        StoreExtends.refl _, fun _ _ => trivial⟩
+  · cases Result.ok_injective h
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv,
+      StoreExtends.refl _, fun _ _ => trivial⟩
+
 end Kernel.Proof.Nbe
