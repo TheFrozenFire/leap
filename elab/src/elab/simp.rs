@@ -2150,6 +2150,9 @@ impl<C: Core> Elab<C> {
     pub(super) fn simp_ctx(&mut self, only: bool, args: &Syntax, goal: u32) -> R<SimpCtx> {
         let mut ctx = SimpCtx::new(if only { Vec::new() } else { vec![self.m.n("simp")] }, SimpCfg::default());
         ctx.simprocs = !only;
+        for set in ctx.sets.clone() {
+            self.add_set_unfolds(&mut ctx, set);
+        }
         if only {
             for n in ["eq_self", "iff_self"] {
                 let c = self.m.n(n);
@@ -2159,6 +2162,7 @@ impl<C: Core> Elab<C> {
         // Local `attribute [-simp]` erasures of the scope.
         for &n in &self.scope.erased_simp.clone() {
             ctx.erased.insert(n);
+            ctx.unfold.remove(&n);
         }
         if args.nargs() == 0 {
             return Ok(ctx);
@@ -2225,6 +2229,7 @@ impl<C: Core> Elab<C> {
                 let n_plain = self.m.st_ref().names.erase_macro_scopes(n);
                 if self.m.info().simp_sets.contains_key(&n_plain) {
                     ctx.sets.push(n_plain);
+                    self.add_set_unfolds(&mut ctx, n_plain);
                     continue;
                 }
                 // Lean's `resolveSimpIdTheorem?`: a constant that is a simproc, else a builtin
@@ -2286,6 +2291,14 @@ impl<C: Core> Elab<C> {
         }
         let _ = goal;
         Ok(ctx)
+    }
+
+    /// A simp set's declarations to unfold (Lean's `SimpTheorems.toUnfold`, `@[simp]` on a
+    /// definition), those of inactive scopes left out.
+    fn add_set_unfolds(&mut self, ctx: &mut SimpCtx, set: Name) {
+        let Some(s) = self.m.info().simp_sets.get(&set) else { return };
+        let ns: Vec<Name> = s.unfold.iter().filter(|(_, scope)| scope.is_none_or(|ns| self.scope.active.contains(&ns))).map(|&(n, _)| n).collect();
+        ctx.unfold.extend(ns);
     }
 
     /// Lean's `getEqnsFor?` for a definition by structural or well-founded recursion or by a
