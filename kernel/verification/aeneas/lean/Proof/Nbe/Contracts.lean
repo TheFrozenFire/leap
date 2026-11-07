@@ -340,6 +340,28 @@ def SameFamilyLoopContract (W : World) (names : verified_arena.Arena env.NameKey
         (match out with | .inl en => (.Ok true, en) | .inr p => p)
         (fun d g _ b => b = true → AtOrigin g o d fun d' => Derives W d' (.convArgs xs ys))
 
+/-- A positive test on a value establishes its judgment at the input origin. -/
+def BoolValContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (rel : Ctx → CVal → Prop)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self v out, f self v = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      a.Below Δ.depth → G.UsableVal Δ v →
+      EnginePost W names G Δ self out
+        (fun d g _ b => b = true → AtOrigin g (G.handles.val v) d fun d' => rel d' a)
+
+/-- The fields closure instantiates one binder and tests the remaining fields. -/
+def FieldsClosureContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.V → (nbe.Engine × nbe.V) →
+      Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ P self x out, f P (self, x) = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) P a →
+      ReadsVal (Rd.ofEngine names self) x b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ P → G.UsableVal Δ x →
+      EnginePost W names G Δ self out (fun d g _ r => r = true →
+        AtOrigin g (G.pairOrigin P x) d fun d' =>
+          ∃ B, InstD W d' a b B ∧ Derives W d' (.fieldsProofs B))
+
 /-- The contract of a binder's domain. -/
 def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
@@ -591,10 +613,12 @@ def proof_only_structure (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def proof_only_structure_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def fields_are_proofs (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def fields_are_proofs_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def fields_are_proofs (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  BoolValContract W names (fun d T => Derives W d (.fieldsProofs T)) (Proof.Core.fields_are_proofs fs)
+def fields_are_proofs_closure_call_once (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  FieldsClosureContract W names (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once fs)
 def k_constructor (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def unfold (_W : World)
@@ -933,9 +957,12 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.fields_are_proofs.admissible
+      (BoolValContract W names (fun d T => Derives W d (.fieldsProofs T)))
+      (by unfold BoolValContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once.admissible (FieldsClosureContract W names)
+      (by unfold FieldsClosureContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
