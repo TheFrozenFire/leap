@@ -5,9 +5,9 @@ import JS.Types.Safety
 /-!
 # Type safety of the sorting modules
 
-The type checker accepts both sorting modules, evaluated in the kernel, and both lie in the
-fragment the safety proof covers. So evaluating either module from the initial realm reaches no
-unmodelled case, and when it completes it binds its exports to functions of their declared types.
+The type checker accepts both sorting modules, evaluated in the kernel. So evaluating either
+module from the initial realm reaches no unmodelled case, and when it completes it binds its
+exports to functions of their declared types.
 -/
 
 namespace Sorting
@@ -43,34 +43,28 @@ theorem sort_hasModule : HasModule sortModule sortSig := by
 theorem mergeSort_hasModule : HasModule mergeSortModule mergeSortSig := by
   unfold mergeSortModule; exact typecheck_sound (typecheck_eq (by decide +kernel))
 
-theorem sort_fragment : Stmt.listInFragment sortModule.body = true := by
-  unfold sortModule; decide +kernel
-
-theorem mergeSort_fragment : Stmt.listInFragment mergeSortModule.body = true := by
-  unfold mergeSortModule; decide +kernel
-
 /-- Evaluating `sort.ts` from the initial realm binds `insert` and `sort` to functions of their
 declared types, unless it throws or runs out of fuel or a resource limit. -/
 theorem sort_moduleSafety (k : Nat) :
     ModuleOutcome sortModule sortSig ((evalModule k sortModule).run initialState) :=
-  (fragment_moduleSafety sort_hasModule sort_fragment k).1
+  moduleSafety _ _ sort_hasModule k
 
 /-- Evaluating `mergeSort.ts` from the initial realm binds `mergeSort` to a function of its
 declared type, unless it throws or runs out of fuel or a resource limit. -/
 theorem mergeSort_moduleSafety (k : Nat) :
     ModuleOutcome mergeSortModule mergeSortSig ((evalModule k mergeSortModule).run initialState) :=
-  (fragment_moduleSafety mergeSort_hasModule mergeSort_fragment k).1
+  moduleSafety _ _ mergeSort_hasModule k
 
-/-- Calling an export of a sort type, in the state a module of the fragment leaves, on arguments
-of the parameter types completes as the type says. -/
+/-- Calling an export of a sort type, in the state a typed module leaves, on arguments of the
+parameter types completes as the type says. -/
 theorem export_callSafety {m : Module} {sig : List (String × Ty)} {e : String} {k : Nat} {menv : EnvLoc}
-    {s : State} (hm : HasModule m sig) (hfo : Stmt.listInFragment m.body = true)
+    {s : State} (hm : HasModule m sig)
     (he : (e, e) ∈ m.exports) (hsig : (e, sortTy) ∈ sig)
     (hk : (evalModule k m).run initialState = (.ok menv, s)) :
     ∃ W b f, StoreOK W s ∧ LibraryOK W s ∧ BindingAt s menv e menv b ∧ b.value = some f ∧
       ∀ k' args, ArgsHaveTypes W args [.array .number false] none → (∀ a ∈ args, a.Valid s) →
         CallOutcome W s (.array .number false) ((callFunction k' f .undefined args).run s) := by
-  have h := fragment_moduleSafety hm hfo k
+  have h := typed_moduleSafety hm k
   rw [hk] at h
   obtain ⟨⟨W, hs, hl, hex⟩, hfc⟩ := h
   obtain ⟨b, f, hb, hv, hft⟩ := hex e e sortTy he hsig
@@ -87,7 +81,7 @@ theorem sort_callSafety {k : Nat} {menv : EnvLoc} {s : State}
     ∃ W b f, StoreOK W s ∧ LibraryOK W s ∧ BindingAt s menv "sort" menv b ∧ b.value = some f ∧
       ∀ k' args, ArgsHaveTypes W args [.array .number false] none → (∀ a ∈ args, a.Valid s) →
         CallOutcome W s (.array .number false) ((callFunction k' f .undefined args).run s) :=
-  export_callSafety sort_hasModule sort_fragment (by unfold sortModule; decide +kernel) (by simp [sortSig]) hk
+  export_callSafety sort_hasModule (by unfold sortModule; decide +kernel) (by simp [sortSig]) hk
 
 /-- Calling `mergeSort`, once `mergeSort.ts` has evaluated, on a number array completes as its
 type says. -/
@@ -96,7 +90,7 @@ theorem mergeSort_callSafety {k : Nat} {menv : EnvLoc} {s : State}
     ∃ W b f, StoreOK W s ∧ LibraryOK W s ∧ BindingAt s menv "mergeSort" menv b ∧ b.value = some f ∧
       ∀ k' args, ArgsHaveTypes W args [.array .number false] none → (∀ a ∈ args, a.Valid s) →
         CallOutcome W s (.array .number false) ((callFunction k' f .undefined args).run s) :=
-  export_callSafety mergeSort_hasModule mergeSort_fragment (by unfold mergeSortModule; decide +kernel)
+  export_callSafety mergeSort_hasModule (by unfold mergeSortModule; decide +kernel)
     (by simp [mergeSortSig]) hk
 
 end Sorting

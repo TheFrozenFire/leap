@@ -10,10 +10,11 @@ import JS.Types.Safety.CallArgs
 /-!
 # Expressions of the fragment
 
-Literals, variables, `this`, the operators and tests, conditionals and logical operators, property
-and index reads, assignments and updates of variables, properties and elements, anonymous
-function literals, calls of variables, method calls, array literals of expressions, and object
-literals of initialized properties.
+Literals, template literals, variables, `this`, the operators and tests, conditionals and logical
+operators, property and index reads, assignments and updates of variables, properties and
+elements, destructuring assignments, function literals, calls of values and methods with
+expression and spread arguments, array literals, and object literals of initialized properties
+and methods.
 The safety of an expression at one more fuel follows from that of expressions with each fuel up
 to it and from that of calls with as much fuel.
 -/

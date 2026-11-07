@@ -6,8 +6,9 @@ import JS.Logic.Record
 # Object literals
 
 An object literal allocates an ordinary object inheriting from `Object.prototype` and defines its
-properties in order. While its values are evaluated the object is not yet typed: writes to it
-are invisible to typing, since nothing else refers to it. At the end it is typed with the
+properties in order, a method as a new closure whose home object is the literal's. While its
+values are evaluated the object is not yet typed: writes to it are invisible to typing, since
+nothing else refers to it. At the end it is typed with the
 literal's (instantiated) object type, which `storageOK` makes it agree with.
 -/
 
