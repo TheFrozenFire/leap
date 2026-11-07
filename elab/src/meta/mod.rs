@@ -14,6 +14,7 @@ pub mod synth;
 pub mod whnf;
 pub mod xcache;
 pub mod xcands;
+pub mod lasting;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};
@@ -266,6 +267,7 @@ pub struct Meta {
     pub xcache: xcache::XCache,
     /// Instance candidates shared across declarations.
     pub xcands: xcands::XCands,
+    pub lasting: lasting::Lasting,
     /// The newest free variable of terms, for instantiating delayed assignments.
     pub fvbound: fvbound::FvBound,
     /// Exact memo tables lent to traversals.
@@ -362,6 +364,7 @@ impl Meta {
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
             xcands: xcands::XCands::default(),
+            lasting: lasting::Lasting::default(),
             fvbound: fvbound::FvBound::default(),
             memo_pool: mpool::MemoPool::default(),
             found: Default::default(),
@@ -376,6 +379,7 @@ impl Meta {
 
     /// Forget everything about the previous declaration.
     pub fn reset(&mut self) {
+        self.lasting_persist();
         self.opts = self.project_opts;
         self.fvars.truncate(1);
         self.ctx_nodes.truncate(1);
