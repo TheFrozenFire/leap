@@ -56,7 +56,7 @@ Every field of `nbe::Store` and every memo field, with what a reader returns fro
 - `scopes`: issued scope identities read as the ghost's parameters (`Engine::new`); `Inv.scope` ties the frame's scope to them.
 - `native`, `signatures`: the native gate, proof-argument bits and absent-argument bits (`static_proof`'s `known`/`proofs` bits only refuse).
 - Interning tables, read as representations: `sorts`, `nat_ids`, `vars`, `heads`, `apps`, `proj_apps`, `extended` (with `ExtendedOK` in `StoreInv`), `frame_ids`, environment `pruned` memos (agreement on the mask's cells), `subst_ids`, `subst_levels`, `subst_lists`, `imported`, `const_lists`, `list_ids`, `local_ids` (current-context entries in `FrameMatches.created`, every entry's origin is its context).
-- Representation data read through `Reads`: `u`, `vals`, `spines` (their `len`/`projections` metadata is a representation fact still to state in `StoreInv` for `spine_len`/`has_projections`), `envs` (`presence` needs none: returning the environment itself is always sound), `frames`, `frame_values`, `lists`, `nats`, `substs`, `locals`, `context`.
+- Representation data read through `Reads`: `u`, `vals`, `spines` (their `len` and `projections` satisfy `StoreInv.spines`; `SpineMetadata.lean` proves helper preservation and the `spine_len`/`has_projections` specifications), `envs` (`presence` needs none: returning the environment itself is always sound), `frames`, `frame_values`, `lists`, `nats`, `substs`, `locals`, `context`.
 
 ## World phases
 
@@ -82,14 +82,14 @@ The definitions in the interface files are shared: a package adds theorem files 
 
 ## Remaining body-case packages
 
-Proved: `eval`, `lam_domain`, and the lambda-type case of `instantiate` (`Bodies.lean`).
+Proved: `eval`, `lam_domain`, and the lambda-type case of `instantiate` (`Bodies.lean`); `whnf`, `whnf_loop`, `as_nat`, `as_nat_loop`, `major_premise`, `major_premise_loop`, `same_family_instance_loop`, `proof_only_structure_loop`, and the closure of `fields_are_proofs` (`Reduction*.lean`).
 
 - Evaluation: `eval_leaf`, `local`, `eval_memo` and its two closures, `eval_compound`, `eval_let`, `eval_let_loop`, `eval_app`, `eval_app_loop`, `eval_lam_args`, `eval_lam_args_loop`, `apply`, `apply_many`, `apply_many_loop`, `apply_elims`, `apply_elims_loop`, `project`, `string_constructor`, `string_list`, `string_list_loop`.
-- Reduction: `whnf`, `whnf_loop`, `step` and its closure, `unfold`, `definition`, `native_arithmetic`, `as_nat`, `as_nat_loop`, `iota`, `k_constructor`, `structure_eta`, `structure_eta_loop`, `proof_only_structure`, `proof_only_structure_loop`, `fields_are_proofs` and its closure, `major_premise`, `major_premise_loop`, `same_family_instance`, `same_family_instance_loop`, `quot`.
+- Reduction: `step` and its closure, `unfold`, `definition`, `native_arithmetic`, `iota`, `k_constructor`, `structure_eta`, `structure_eta_loop`, `proof_only_structure`, `fields_are_proofs`, `same_family_instance`, `quot`.
 - Conversion: `conv_types`, `conv`, `conv_loop0` and the closure of `conv`, `conv_step`, `conv_cold`, `conv_unit`, `conv_delta`, `conv_spines`, `conv_spines_loop1`, `probe_spines`, `probe_spines_loop1`, `congruent`, `congruent_step`, `congruent_step_loop`, the closure of `congruent_step` and `under01Boolcongruent_stepclosure`, `conv_pis` and its closure, `conv_lambdas` and its closure, `body_type`, `conv_eta` and its closure, `conv_structure_eta`, `conv_structure_eta_loop`, `proof_irrelevant`, `static_proof`, `signature`, `declared_signature`, `telescope_signature` and its closure.
 - Typing: `infer` and its closure, `infer_compound`, its two closures and `infer_compound_loop`, `check_argument`, `value_type` and its closure, `checked_type` and its four closures, `checked_head_type`, `head_type`, `const_type`, `spine_type`, `spine_type_loop`, `instantiate` (Π case), `pi_apply`, `ty_pi`, `ty_value`, `pi_domain`, `type_level` and its two closures, `sort_level`, `is_prop_type` and its two closures, `projection_type`, `projection_type_loop0`, `projection_type_loop0_loop0`, `string_type`.
 - Read-back: `quote`, its two closures and the loop of its first closure; their contracts stay `True` unless a client needs one.
 
-Cross-cutting obligations: `Inv` at engine creation (`WorldMatches`, `Engine::new`'s scope entry and `new_local_context`, with the ghost table empty for the new context; installer and native packages); `DefaultStoreSpec` and `StoreClearSpec`; `ClearCarries` for the declaration loop; the spine metadata fact; and the theorems of `SemanticSpec.lean`, starting with `ReadingAgrees`, `RealizesDenote`, `FreshInvariant`, `BinderSat` and `EvalSound`.
+Cross-cutting obligations: `Inv` at engine creation (`WorldMatches`, `Engine::new`'s scope entry and `new_local_context`, with the ghost table empty for the new context; installer and native packages); `DefaultStoreSpec` and `StoreClearSpec`; `ClearCarries` for the declaration loop; and the theorems of `SemanticSpec.lean`, starting with `ReadingAgrees`, `RealizesDenote`, `FreshInvariant`, `BinderSat` and `EvalSound`.
 
 Body packages allocating handles assign their origins as `Inv.extend` does (the join of the parts' origins for a new handle, the existing origin for an interned hit) and record memos at the slot's origin from the callee's `AtOrigin` evidence (`Inv.setDom`).

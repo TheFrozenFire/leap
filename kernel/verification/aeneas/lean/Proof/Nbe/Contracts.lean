@@ -362,6 +362,25 @@ def FieldsClosureContract (W : World) (names : verified_arena.Arena env.NameKey)
         AtOrigin g (G.pairOrigin P x) d fun d' =>
           ∃ B, InstD W d' a b B ∧ Derives W d' (.fieldsProofs B))
 
+/-- Instantiating a constructor's parameters and testing its remaining fields. -/
+def ProofOnlyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : core.slice.iter.Iter nbe.V → nbe.Engine → Std.U32 → nbe.List → Std.U32 →
+      Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 →
+      Std.Usize → Std.Usize → Bool → alloc.vec.Vec Std.U32 → Bool → Bool → nbe.V →
+      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V → Slice nbe.V →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → env.Environment →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
+      Result (Sum (core.result.Result Bool error_ast.Error × nbe.Engine)
+        (core.result.Result Bool error_ast.Error × nbe.Engine))) : Prop :=
+  ∀ iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 out,
+    f iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 = ok out →
+    ∀ G Δ T args key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) ty T →
+      ScopedBy key T → UsableBy o (G.handles.val ty) → key Δ.depth → o.Allows Δ →
+      ArgsIn (Rd.ofEngine names self) G key o (iter.slice.val.drop iter.i) args →
+      EnginePost W names G Δ self (match out with | .inl p | .inr p => p)
+        (fun d g _ b => b = true → AtOrigin g o d fun d' =>
+          ∃ B, Derives W d' (.instMany T args B) ∧ Derives W d' (.fieldsProofs B))
+
 /-- The contract of a binder's domain. -/
 def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
@@ -611,8 +630,9 @@ def structure_eta_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def proof_only_structure (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def proof_only_structure_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def proof_only_structure_loop (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  ProofOnlyLoopContract W names (Proof.Core.proof_only_structure_loop fs)
 def fields_are_proofs (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   BoolValContract W names (fun d T => Derives W d (.fieldsProofs T)) (Proof.Core.fields_are_proofs fs)
@@ -955,7 +975,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.proof_only_structure_loop.admissible (ProofOnlyLoopContract W names)
+      (by unfold ProofOnlyLoopContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.fields_are_proofs.admissible
       (BoolValContract W names (fun d T => Derives W d (.fieldsProofs T)))
