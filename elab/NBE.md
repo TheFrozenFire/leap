@@ -42,21 +42,32 @@ Current numbers, reference → value core (M instructions):
 
 The same declarations pass in both cores, with the same failures.
 
-## Reduction-heavy work
+## Reduction-heavy work and the hybrid
 
-Query logs of the verification corpus's tactic part, recorded with the reference, reduce more than the term-mode logs. Over all 528 declarations the value core takes 3,997 M instructions to the reference's 3,882 M (1.03), with `whnf` at 0.86 (CompPoly 0.88, CompStark 0.89, Aeneas 0.76).
+The query logs of the verification corpus's tactic part, recorded with the reference, reduce more than the term-mode logs. `--core hybrid` answers top-level `whnf` (the logged `whnf` queries) with the value core and every other query with the reference. On the logs recorded with match reduction as Lean's `whnfMatcher` (below default transparency it keeps the transparency, and unfolds `@[match_pattern]` definitions and the `canUnfoldAtMatcher` list), all three cores on one build (M instructions):
 
-The reduction-heavy log is the declarations chosen by the reference's side alone: of the verification corpus, those using `decide`, `rfl`, `norm_num` or `unfold` or in the `sextic`, `NTTFast`, Montgomery and field-arithmetic families, and of all four corpora, those where the reference spends a third or more in `whnf` (291 declarations; only 4 from Mathlib, whose `whnf` is under 1% of its cost and unfolds instances and category structure rather than computing). Replayed on its own:
+| log | reference | value core | ratio | value core `whnf` | hybrid | ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CompPoly | 290.9 | 304.7 | 1.05 | 1.16 | 292.7 | 1.01 |
+| CompStark | 371.5 | 384.2 | 1.03 | 0.88 | 370.4 | 1.00 |
+| Aeneas | 67.8 | 71.2 | 1.05 | 1.11 | 68.6 | 1.01 |
+| CompPoly, tactic part | 2,180.6 | 2,276.8 | 1.04 | 0.90 | 2,171.9 | 1.00 |
+| CompStark, tactic part | 1,354.7 | 1,377.1 | 1.02 | 0.89 | 1,339.4 | 0.99 |
+| Aeneas, tactic part | 453.1 | 488.6 | 1.08 | 1.00 | 454.2 | 1.00 |
+| Mathlib | 11,534 | 12,341 | 1.07 | 1.12 | 11,551 | 1.00 |
 
-| query | reference | value core | ratio |
+Before match reduction stopped raising the transparency to default, the value core's `whnf` was 0.76 on Aeneas's tactic part: much of its advantage was in those default-transparency reductions of discriminants. By the reference's cost of a `whnf` query, the value core wins queries of 300 to 1,000 instructions (0.60) and over 10,000 (0.78 to 0.91), and loses the cheapest (1.37, cache hits and immediate returns) and those of 1,000 to 10,000 (1.36 to 1.74). Reductions inside the reference's queries stay on terms in the hybrid, and its `whnf` populates the reference's caches by term less than the reference's own does (CompStark's `isDefEq` 1.03 under the hybrid).
+
+End to end (`run --core`, gated, at `e2e0e84`), all three cores pass the same declarations, 838/1036 on the verification corpus and 972/991 on term-mode Mathlib:
+
+| | reference | value core | hybrid |
 | --- | ---: | ---: | ---: |
-| isDefEq | 910.4 M | 925.4 M | 1.02 |
-| whnf | 329.7 M | 275.8 M | 0.84 |
-| inferType | 163.5 M | 173.7 M | 1.06 |
-| synthInstance | 628.4 M | 672.6 M | 1.07 |
-| all | 2,222.5 M | 2,237.8 M | 1.007 |
+| verification, all | 7.38 G | 7.70 G | 7.37 G |
+| geometric mean over stock, term part | 15.6× | 15.0× | 15.5× |
+| geometric mean over stock, tactic part | 10.6× | 10.1× | 10.5× |
+| term-mode Mathlib | 12.66 G | 13.49 G | 12.68 G |
 
-The value core wins the reductions and loses the instance search those declarations also do. A hybrid that answers top-level `whnf` with the value core and every other query with the reference takes 2,168.6 M on this log (0.976) and 0.994 / 0.985 / 0.958 of the reference on the three tactic parts; sending each query to whichever core is cheaper for it, which no router can know in advance, bounds it at 0.926 here and 0.93 to 0.96 on the tactic parts. On Mathlib the value core's `whnf` loses (1.13), about a tenth of a percent of the total.
+Per declaration, the hybrid is faster than the reference by more than 1% on 26 declarations and slower on 107: its wins are a few heavy reductions (CompStark's `terminal_afterTrace`, 0.96 of 80 M), its losses many small declarations whose `whnf` queries are cheap.
 
 ## Scoreboard
 

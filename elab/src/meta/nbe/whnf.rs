@@ -440,6 +440,7 @@ impl Nbe {
         }
         let aux = self.apply(V::ex(fv), &sp[..prefix]);
         let set = self.a.alt_sets.len() as u32;
+        self.a.used = true;
         self.a.alt_sets.push((aux, nalts as u32, None));
         let base = self.a.alts.len() as u32;
         let mut alts: Sp = Sp::new();
@@ -493,6 +494,7 @@ impl Nbe {
             return r;
         }
         let r = self.v_whnf_go(v);
+        self.a.used = true;
         self.a.whnf.insert(key, (r, epoch));
         r
     }
@@ -915,6 +917,7 @@ impl Nbe {
             return r;
         }
         let r = self.v_flags_go(v, only_mvar);
+        self.a.used = true;
         self.a.flag_memo.insert(key, (r, self.assign_epoch));
         r
     }
