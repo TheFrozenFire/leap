@@ -2,7 +2,8 @@
 //! restores, each with the gate's snapshot code as a child module (`snap`). The copies differ from
 //! the kernel's files only in that: inner attributes and doc comments become comments, nested module
 //! paths are absolute, and the child module is appended. Also derives `GATE_SNAPSHOT_VERSION`, a
-//! hash of the kernel's and the gate's sources, which a snapshot must match to be loaded.
+//! hash of the sources that determine a snapshot (the kernel's, and the gate's but for the checking
+//! loop `gate.rs` and `main.rs`), which a snapshot must match to be loaded.
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 
@@ -37,7 +38,7 @@ fn main() {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for dir in [&kernel, &gate] {
         println!("cargo:rerun-if-changed={}", dir.display());
-        let mut files: Vec<_> = walk(dir);
+        let mut files: Vec<_> = walk(dir).into_iter().filter(|f| *dir == kernel || !f.ends_with("gate.rs") && !f.ends_with("main.rs")).collect();
         files.sort();
         for f in files {
             f.to_string_lossy().rsplit('/').next().hash(&mut h);

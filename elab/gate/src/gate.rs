@@ -13,11 +13,38 @@
 //!
 //! A declaration passes when the kernel accepts all parts, the universe parameters of
 //! `leap.gate.I` are those of `X`, and the `decl` part mentions neither `X` nor an auxiliary
-//! declaration Lean makes for `X` (`is_hidden`). Writes one verdict line per block.
+//! declaration Lean makes for `X` (`is_hidden`). Writes one verdict line per block, with the CPU
+//! seconds its check took.
+//!
+//! A block whose check takes more than `BUDGET_SECS` CPU seconds gets the verdict stage `timeout`:
+//! a watchdog writes it and re-executes the gate with `LEAP_GATE_FROM` set to the next block, which
+//! appends the remaining verdicts.
 use crate::parse::Input;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// The CPU seconds one declaration's check may take. Every declaration that passes takes far less.
+const BUDGET_SECS: u64 = 120;
+/// `/proc` reports CPU time in these ticks per second on Linux.
+const TICKS_PER_SEC: u64 = 100;
+const NONE: usize = usize::MAX;
+
+/// The process's CPU time in ticks (`utime + stime` of `/proc/self/stat`).
+fn cpu_ticks() -> u64 {
+    let stat = std::fs::read_to_string("/proc/self/stat").expect("/proc/self/stat");
+    let fields: Vec<&str> = stat[stat.rfind(')').expect("stat") + 2..].split(' ').collect();
+    // Fields 14 and 15 of the line, counted from the state, the third.
+    fields[11].parse::<u64>().expect("utime") + fields[12].parse::<u64>().expect("stime")
+}
+
+/// The block being checked (its position, or `NONE`) and the CPU ticks when its check began.
+struct Watch {
+    current: AtomicUsize,
+    start: AtomicU64,
+}
 
 const META: &str = "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n";
 
@@ -132,6 +159,7 @@ fn feed(input: &mut Input, records: &str) -> Result<(), String> {
 
 pub fn run(export: &str, fragments: &str, out: &str) -> i32 {
     let threads = std::env::var("KERNEL_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+    let from: usize = std::env::var("LEAP_GATE_FROM").ok().map_or(0, |v| v.parse().expect("LEAP_GATE_FROM"));
     let blocks = blocks(fragments);
     let mut input = match crate::snapshot::environment(export, threads) {
         Ok(i) => i,
@@ -141,25 +169,67 @@ pub fn run(export: &str, fragments: &str, out: &str) -> i32 {
         }
     };
     eprintln!("export read: {} declarations", input.count);
-    let mut w = std::io::BufWriter::new(std::fs::File::create(out).expect("out"));
-    let mut pass = 0;
-    for b in &blocks {
+    let file = if from == 0 { std::fs::File::create(out) } else { std::fs::OpenOptions::new().append(true).open(out) };
+    let w = Arc::new(Mutex::new(std::io::BufWriter::new(file.expect("out"))));
+    let watch = Arc::new(Watch { current: AtomicUsize::new(NONE), start: AtomicU64::new(0) });
+    watchdog(watch.clone(), w.clone(), &blocks);
+    for (i, b) in blocks.iter().enumerate().skip(from) {
+        watch.start.store(cpu_ticks(), Ordering::SeqCst);
+        watch.current.store(i, Ordering::SeqCst);
         let verdict = check(&mut input, b);
-        if verdict.is_ok() {
-            pass += 1;
+        let secs = (cpu_ticks() - watch.start.load(Ordering::SeqCst)) as f64 / TICKS_PER_SEC as f64;
+        // The watchdog may have claimed this block already.
+        if watch.current.compare_exchange(i, NONE, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            loop {
+                std::thread::park();
+            }
         }
         let (ok, stage, reason) = match verdict {
             Ok(()) => (true, "", String::new()),
             Err((s, r)) => (false, s, r),
         };
-        let line = serde_json::json!({"index": b.index, "name": b.target, "pass": ok, "stage": stage, "reason": reason});
-        writeln!(w, "{line}").unwrap();
-        w.flush().unwrap();
+        verdict_line(&w, b.index, &b.target, ok, stage, &reason, secs);
     }
-    eprintln!("gate: {pass} of {} pass", blocks.len());
+    let (mut pass, mut timeouts) = (0, 0);
+    for line in std::fs::read_to_string(out).expect("out").lines() {
+        let v: Value = serde_json::from_str(line).expect("verdict");
+        pass += (v["pass"].as_bool() == Some(true)) as usize;
+        timeouts += (v["stage"] == "timeout") as usize;
+    }
+    eprintln!("gate: {pass} of {} pass, {timeouts} timeouts", blocks.len());
     // The process ends here; tearing the environment down would only cost time.
     std::mem::forget(input);
     0
+}
+
+fn verdict_line(w: &Mutex<std::io::BufWriter<std::fs::File>>, index: u64, name: &str, ok: bool, stage: &str, reason: &str, secs: f64) {
+    let line = serde_json::json!({"index": index, "name": name, "pass": ok, "stage": stage, "reason": reason, "cpu": secs});
+    let mut w = w.lock().unwrap();
+    writeln!(w, "{line}").unwrap();
+    w.flush().unwrap();
+}
+
+/// Checks once a second whether the current block's check is over budget; if so, writes its
+/// `timeout` verdict and re-executes the gate from the next block.
+fn watchdog(watch: Arc<Watch>, w: Arc<Mutex<std::io::BufWriter<std::fs::File>>>, blocks: &[Block]) {
+    let heads: Vec<(u64, String)> = blocks.iter().map(|b| (b.index, b.target.clone())).collect();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let i = watch.current.load(Ordering::SeqCst);
+        if i == NONE || cpu_ticks() - watch.start.load(Ordering::SeqCst) <= BUDGET_SECS * TICKS_PER_SEC {
+            continue;
+        }
+        if watch.current.compare_exchange(i, NONE, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            continue;
+        }
+        verdict_line(&w, heads[i].0, &heads[i].1, false, "timeout", &format!("gate timeout: over {BUDGET_SECS} CPU seconds"), BUDGET_SECS as f64);
+        use std::os::unix::process::CommandExt;
+        let e = std::process::Command::new(std::env::current_exe().expect("gate executable"))
+            .args(std::env::args().skip(1))
+            .env("LEAP_GATE_FROM", (i + 1).to_string())
+            .exec();
+        panic!("re-executing the gate: {e}");
+    });
 }
 
 fn check(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {
