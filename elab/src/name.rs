@@ -26,6 +26,8 @@ pub struct Names {
     map: FxHashMap<(Name, Part), Name>,
     strs: Vec<Box<str>>,
     str_map: FxHashMap<Box<str>, u32>,
+    /// The names `of` made, by their dotted strings.
+    of_map: FxHashMap<Box<str>, Name>,
 }
 
 impl Names {
@@ -72,10 +74,14 @@ impl Names {
     }
     /// The name with the given dot-separated components (no escaping).
     pub fn of(&mut self, s: &str) -> Name {
+        if let Some(&n) = self.of_map.get(s) {
+            return n;
+        }
         let mut n = Name::ANON;
         for c in s.split('.') {
             n = self.str(n, c);
         }
+        self.of_map.insert(s.into(), n);
         n
     }
     pub fn prefix(&self, n: Name) -> Name {
