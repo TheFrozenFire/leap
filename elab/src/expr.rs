@@ -464,6 +464,10 @@ impl Exprs {
     pub fn is_lasting(&self, e: Expr) -> bool {
         e.0 < self.base_len + self.checkpoint.0 as u32 || e.0 >= self.persist_start()
     }
+    /// Whether `e` was made before the checkpoint (by the environment or before the declarations).
+    pub fn is_before_checkpoint(&self, e: Expr) -> bool {
+        e.0 < self.base_len + self.checkpoint.0 as u32
+    }
     pub fn len(&self) -> usize {
         self.base_len as usize + self.nodes.len()
     }

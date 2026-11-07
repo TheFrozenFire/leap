@@ -4,10 +4,10 @@
 use super::{H, Head, Nbe, Sp, V, W};
 use crate::env::{Hints, Kind};
 use crate::expr::{BI, E, Expr};
-use crate::level::Levels;
 use crate::meta::defeq::LB;
 use crate::meta::{Ex, MKind, R, Transparency as T};
 use crate::name::Name;
+use num_bigint::BigUint;
 
 fn lb(b: bool) -> LB {
     if b { LB::True } else { LB::False }
@@ -454,19 +454,15 @@ impl Nbe {
         }
     }
 
-    fn v_eval_nat(&mut self, v: V) -> Option<u64> {
-        if let Some(k) = self.v_nat_lit_value(v) {
-            return Some(k);
-        }
-        let z = self.k.nat_zero;
-        self.v_is_const(v, z).then_some(0)
+    /// Lean's `evalNat` on the value's term.
+    fn v_eval_nat(&mut self, v: V) -> Option<BigUint> {
+        let e = self.quote(v);
+        self.m.eval_nat(e)
     }
+    /// Lean's `mkOffset` on the value's term.
     fn v_mk_offset(&mut self, v: V, k: u64) -> V {
-        if k == 0 {
-            return v;
-        }
-        let lit = V::ex(self.st.nat_lit(k));
-        self.mk_app(Head::Const(self.k.nat_add, Levels(0)), &[v, lit])
+        let e = self.quote(v);
+        V::ex(self.m.mk_offset(e, k))
     }
     fn v_is_nat(&mut self, v: V) -> R<bool> {
         let ty = self.v_infer(v)?;
@@ -495,8 +491,8 @@ impl Nbe {
                     if !self.v_is_nat(s)? {
                         return Ok(LB::Undef);
                     }
-                    if v >= k1 {
-                        let lit = V::ex(self.st.nat_lit(v - k1));
+                    if v >= BigUint::from(k1) {
+                        let lit = V::ex(self.m.mk_nat_lit(v - k1));
                         Ok(lb(self.v_defeq(s1, lit)?))
                     } else {
                         Ok(LB::False)
@@ -509,8 +505,8 @@ impl Nbe {
                     if !self.v_is_nat(t)? {
                         return Ok(LB::Undef);
                     }
-                    if v >= k2 {
-                        let lit = V::ex(self.st.nat_lit(v - k2));
+                    if v >= BigUint::from(k2) {
+                        let lit = V::ex(self.m.mk_nat_lit(v - k2));
                         Ok(lb(self.v_defeq(lit, t1)?))
                     } else {
                         Ok(LB::False)
@@ -518,18 +514,15 @@ impl Nbe {
                 }
                 None => Ok(LB::Undef),
             },
-            (None, None) => {
-                let raw = |me: &mut Self, v: V| matches!(me.view(v), W::Atom(e) if matches!(me.st.get(e), E::Nat(_)));
-                match (self.v_eval_nat(s), self.v_eval_nat(t)) {
-                    (Some(a), Some(b)) if raw(self, s) || raw(self, t) => {
-                        if !self.v_is_nat(s)? {
-                            return Ok(LB::Undef);
-                        }
-                        Ok(lb(a == b))
+            (None, None) => match (self.v_eval_nat(s), self.v_eval_nat(t)) {
+                (Some(a), Some(b)) => {
+                    if !self.v_is_nat(s)? {
+                        return Ok(LB::Undef);
                     }
-                    _ => Ok(LB::Undef),
+                    Ok(lb(a == b))
                 }
-            }
+                _ => Ok(LB::Undef),
+            },
         }
     }
 

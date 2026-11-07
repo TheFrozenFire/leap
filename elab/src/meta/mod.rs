@@ -14,6 +14,8 @@ pub mod synth;
 pub mod whnf;
 pub mod xcache;
 pub mod xcands;
+pub mod lasting;
+pub mod localinst;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};
@@ -228,7 +230,8 @@ pub struct Meta {
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
     /// `attribute [local instance]` constants, and erased instances.
-    pub local_insts: Vec<Name>,
+    pub local_insts: Vec<(Name, u32)>,
+    pub local: localinst::LocalInsts,
     pub erased_insts: Vec<Name>,
     pub fresh: u64,
     /// The base trail length of the last `goto`, the trail length right
@@ -266,6 +269,7 @@ pub struct Meta {
     pub xcache: xcache::XCache,
     /// Instance candidates shared across declarations.
     pub xcands: xcands::XCands,
+    pub lasting: lasting::Lasting,
     /// The newest free variable of terms, for instantiating delayed assignments.
     pub fvbound: fvbound::FvBound,
     /// Exact memo tables lent to traversals.
@@ -341,6 +345,7 @@ impl Meta {
             synth: synth::State::default(),
             active_ns: Vec::new(),
             local_insts: Vec::new(),
+            local: localinst::LocalInsts::default(),
             erased_insts: Vec::new(),
             fresh: 0,
             snap_mark: None,
@@ -362,6 +367,7 @@ impl Meta {
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
             xcands: xcands::XCands::default(),
+            lasting: lasting::Lasting::default(),
             fvbound: fvbound::FvBound::default(),
             memo_pool: mpool::MemoPool::default(),
             found: Default::default(),
@@ -376,6 +382,7 @@ impl Meta {
 
     /// Forget everything about the previous declaration.
     pub fn reset(&mut self) {
+        self.lasting_persist();
         self.opts = self.project_opts;
         self.fvars.truncate(1);
         self.ctx_nodes.truncate(1);
@@ -405,8 +412,9 @@ impl Meta {
         self.st.lv.rewind();
     }
 
-    pub fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]) {
+    pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         self.active_ns = active.to_vec();
+        self.set_local_instances(local);
         self.local_insts = local.to_vec();
         self.erased_insts = erased.to_vec();
         self.synth.clear_scope_caches();

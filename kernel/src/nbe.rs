@@ -708,6 +708,19 @@ impl<'v, 'a> View<'v, 'a> {
         self.s.spines[sp as usize].projections > 0
     }
 
+    fn identity_levels(self, params: &[Name], levels: List) -> bool {
+        let levels = self.levels(levels);
+        if params.len() != levels.len() {
+            return false;
+        }
+        for (&p, &l) in params.iter().zip(levels) {
+            if !matches!(self.s.u.levels[l as usize], Univ::Param(q) if q == p) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// The eliminations of a spine, oldest first.
     fn elims(self, mut sp: u32) -> Elims {
         let mut out = Elims::new();
@@ -1364,12 +1377,7 @@ impl<'a> Engine<'a> {
     /// The root environment of constant `n`'s universe substitution.
     fn subst_root(&mut self, n: Name, levels: List) -> Result<EnvId> {
         let d = self.view().decl(n)?;
-        let identity = d.params.len() == self.view().levels(levels).len()
-            && d.params
-                .iter()
-                .zip(self.view().levels(levels))
-                .all(|(&p, &l)| matches!(self.s.u.levels[l as usize], Univ::Param(q) if q == p));
-        if identity {
+        if self.view().identity_levels(&d.params, levels) {
             return Ok(ROOT);
         }
         if let Some(&s) = self.s.subst_ids.get(&(n, levels)) {
@@ -2480,7 +2488,11 @@ impl<'a> Engine<'a> {
             self.head_type(h)?
         };
         // The prefix of the spine, needed only to type projections.
-        let mut cur = self.view().has_projections(sp).then(|| self.head_value(h));
+        let mut cur = if self.view().has_projections(sp) {
+            Some(self.head_value(h))
+        } else {
+            None
+        };
         let mut ty = Ty::Value(t);
         for e in self.view().elims(sp) {
             match e {

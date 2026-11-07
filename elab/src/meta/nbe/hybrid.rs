@@ -1,8 +1,9 @@
-//! The hybrid core: the reference core's queries, except that top-level `whnf` runs on values, where
-//! the value core is faster; reductions inside the reference's own queries stay on terms.
+//! The hybrid core: the reference core's queries, except that a top-level `whnf` whose cost predicts the
+//! value core to be faster runs on values; reductions inside the reference's own queries stay on terms.
 use super::Nbe;
 use crate::core::Core;
 use crate::env::{Const, Env, Kind, Store};
+use crate::expr::E;
 use crate::expr::{BI, Expr};
 use crate::info::Info;
 use crate::known::Known;
@@ -14,13 +15,54 @@ use num_bigint::BigUint;
 
 pub struct Hybrid {
     pub n: Nbe,
+    /// The kind of applications headed by a constant, by constant and transparency, direct-mapped
+    /// for the session.
+    heads: Vec<(u32, Transparency, HeadKind)>,
 }
 
 impl Hybrid {
     pub fn new(m: Meta) -> Hybrid {
-        Hybrid { n: Nbe::new(m) }
+        Hybrid { n: Nbe::new(m), heads: vec![(u32::MAX, Transparency::All, HeadKind::Inert); 1 << HEAD_BITS] }
+    }
+
+    /// Whether the value core is predicted to take `e` to weak head normal form in fewer
+    /// instructions than the reference, from the kind of its head, its number of arguments and the
+    /// transparency. The rule is fitted to per-query costs over the query logs (elab/NBE.md).
+    fn by_values(&mut self, e: Expr) -> bool {
+        let m = &self.n.m;
+        let (h, n) = m.st.app_head(e);
+        let t = m.transparency;
+        let head = match m.st.get(h) {
+            E::Const(c, _) => {
+                let slot = ((c.0 ^ (t as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - HEAD_BITS)) as usize;
+                let (k, kt, kind) = self.heads[slot];
+                if k == c.0 && kt == t {
+                    kind
+                } else {
+                    let kind = match HeadKind::of_const(m, c) {
+                        HeadKind::Reducible | HeadKind::Instance | HeadKind::Regular if !m.can_unfold_name(c) => HeadKind::Stuck,
+                        k => k,
+                    };
+                    self.heads[slot] = (c.0, t, kind);
+                    kind
+                }
+            }
+            E::Lam(..) | E::Let(..) => HeadKind::Redex,
+            E::FVar(x) if m.fvars[x as usize].val.is_some() => HeadKind::Redex,
+            E::MVar(x) if m.massign.get(x as usize).copied().flatten().is_some() => HeadKind::Redex,
+            _ => return false,
+        };
+        match head {
+            HeadKind::Stuck | HeadKind::StructRec | HeadKind::Matcher | HeadKind::Recursor => true,
+            HeadKind::Redex => n >= 4 || t < Transparency::Default,
+            HeadKind::Reducible => t == Transparency::Default,
+            HeadKind::ClassProj => t == Transparency::Reducible,
+            _ => false,
+        }
     }
 }
+
+const HEAD_BITS: u32 = 12;
 
 impl AsMut<Meta> for Hybrid {
     fn as_mut(&mut self) -> &mut Meta {
@@ -84,7 +126,7 @@ impl Core for Hybrid {
     fn set_hidden(&mut self, n: Option<Name>) {
         self.n.m.hidden = n;
     }
-    fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]) {
+    fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(&mut self.n.m, active, local, erased)
     }
     fn opts(&self) -> &Opts {
@@ -221,16 +263,33 @@ impl Core for Hybrid {
         Meta::full_approx_def_eq(&mut self.n.m, t, s)
     }
     fn whnf(&mut self, e: Expr) -> Expr {
-        self.n.whnf(e)
+        // Both cores answer the terms that need no step and the cached ones first, as here, before any
+        // routing.
+        let m = &mut self.n.m;
+        if m.at_matcher || matches!(m.st.get(e), E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) | E::FVar(_) | E::MVar(_)) {
+            return Meta::whnf(m, e);
+        }
+        let hit = if !m.st.has_mvar(e) {
+            m.caches.whnf.get(&(e, m.transparency)).copied()
+        } else {
+            let slot = ((e.0 ^ (m.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - crate::meta::IMV_MEMO_BITS)) as usize;
+            let (k, r, ep, t) = m.whnf_memo[slot];
+            (k == e.0 && t == m.transparency && ep == m.assign_epoch).then_some(Expr(r))
+        };
+        if let Some(r) = hit {
+            return if m.tick() { r } else { e };
+        }
+        if self.by_values(e) { self.n.whnf(e) } else { Meta::whnf(&mut self.n.m, e) }
     }
     fn whnf_r(&mut self, e: Expr) -> Expr {
-        self.n.whnf_r(e)
+        self.with_transparency(Transparency::Reducible, |h| h.whnf(e))
     }
     fn whnf_core(&mut self, e: Expr) -> Expr {
         Meta::whnf_core(&mut self.n.m, e)
     }
     fn whnf_forall(&mut self, e: Expr) -> Expr {
-        self.n.whnf_forall(e)
+        let w = self.whnf(e);
+        if matches!(self.n.st.get(w), E::Pi(..)) { w } else { e }
     }
     fn unfold_definition(&mut self, e: Expr) -> Option<Expr> {
         Meta::unfold_definition(&mut self.n.m, e)
@@ -320,5 +379,92 @@ impl Core for Hybrid {
     }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
         Meta::dt_path(&mut self.n.m, e)
+    }
+}
+
+/// What the hybrid knows of a `whnf` query before it runs: the kind of the term's head, its number
+/// of arguments, and whether the reference's cache already holds the answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WhnfFeatures {
+    pub head: HeadKind,
+    pub nargs: u32,
+    pub mvar: bool,
+    pub cached: bool,
+    pub transparency: Transparency,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HeadKind {
+    /// No step reduces the term: a sort, binder, literal, unassigned metavariable or a local
+    /// without a value.
+    Inert,
+    /// A beta redex or `let`, an assigned metavariable or a local with a value.
+    Redex,
+    Matcher,
+    Recursor,
+    /// A structurally recursive definition (smart unfolding).
+    StructRec,
+    /// A class projection function.
+    ClassProj,
+    /// A `Nat` operation on literals.
+    NatOp,
+    /// Another definition, by reducibility.
+    Reducible,
+    Instance,
+    Regular,
+    /// A constant that does not unfold at this transparency (a constructor, inductive, axiom, or
+    /// irreducible definition).
+    Stuck,
+    Proj,
+}
+
+impl WhnfFeatures {
+    pub fn of(m: &Meta, e: Expr) -> WhnfFeatures {
+        let (head, nargs) = HeadKind::of(m, e);
+        let mvar = m.st.has_mvar(e);
+        let cached = !mvar && m.caches.whnf.contains_key(&(e, m.transparency));
+        WhnfFeatures { head, nargs, mvar, cached, transparency: m.transparency }
+    }
+}
+
+impl HeadKind {
+    /// The kind of `e`'s head and its number of arguments.
+    pub fn of(m: &Meta, e: Expr) -> (HeadKind, u32) {
+        let (h, n) = m.st.app_head(e);
+        let head = match m.st.get(h) {
+            E::Const(c, _) => match HeadKind::of_const(m, c) {
+                HeadKind::Reducible | HeadKind::Instance | HeadKind::Regular if !m.can_unfold_name(c) => HeadKind::Stuck,
+                k => k,
+            },
+            E::Lam(..) | E::Let(..) => HeadKind::Redex,
+            E::FVar(x) if m.fvars[x as usize].val.is_some() => HeadKind::Redex,
+            E::MVar(x) if m.massign.get(x as usize).copied().flatten().is_some() => HeadKind::Redex,
+            E::Proj(..) => HeadKind::Proj,
+            _ => HeadKind::Inert,
+        };
+        (head, n)
+    }
+
+    /// The kind of an application of `c`, at a transparency that unfolds it if it is a definition.
+    fn of_const(m: &Meta, c: Name) -> HeadKind {
+        if m.info.matchers.contains_key(&c) {
+            HeadKind::Matcher
+        } else if m.info.structural_rec.contains_key(&c) {
+            HeadKind::StructRec
+        } else if m.info.projections.get(&c).is_some_and(|p| p.from_class) {
+            HeadKind::ClassProj
+        } else if m.st.names.prefix(c) == m.k.nat {
+            HeadKind::NatOp
+        } else {
+            match m.env.get(c).map(|ci| &ci.kind) {
+                Some(Kind::Rec { .. } | Kind::Quot(_)) => HeadKind::Recursor,
+                Some(Kind::Def { .. }) => match m.info.red(c) {
+                    crate::info::Red::Reducible => HeadKind::Reducible,
+                    crate::info::Red::InstanceReducible => HeadKind::Instance,
+                    _ => HeadKind::Regular,
+                },
+                _ => HeadKind::Stuck,
+            }
+        }
     }
 }

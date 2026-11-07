@@ -48,7 +48,8 @@ pub struct Scope {
     pub omit_types: Vec<(Syntax, usize)>,
     /// Namespaces whose scoped entries are active.
     pub active: Vec<Name>,
-    pub local_instances: Vec<Name>,
+    /// Local instances with their priorities, in the order they were added.
+    pub local_instances: Vec<(Name, u32)>,
     pub erased_instances: Vec<Name>,
     /// `attribute [-simp]` declarations.
     pub erased_simp: Vec<Name>,
