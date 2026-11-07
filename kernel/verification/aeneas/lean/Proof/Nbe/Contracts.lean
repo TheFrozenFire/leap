@@ -320,6 +320,26 @@ def MajorContract (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out
         (fun d g => ValOut key o (fun d' D => Derives W d' (.majorPremise n us args D)) d g)
 
+/-- Pairwise comparison of the remaining arguments in a same-family test. -/
+def SameFamilyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : core.iter.adapters.zip.Zip (core.slice.iter.Iter nbe.V) (core.slice.iter.Iter nbe.V) →
+      nbe.Engine → nbe.V → nbe.V → nbe.V → nbe.V →
+      Std.U32 → nbe.List → Std.U32 → Std.U32 → nbe.List → Std.U32 →
+      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
+      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V → Slice nbe.V → Slice nbe.V →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
+      Result (Sum nbe.Engine (core.result.Result Bool error_ast.Error × nbe.Engine))) : Prop :=
+  ∀ iter self actual expected actual1 expected1 an al asp en el esp aa ea s s1 s2 s3 e s4 s5 e1 s6 s7 e2 out, f iter self actual expected actual1 expected1 an al asp en el esp aa ea s s1 s2 s3 e s4 s5 e1 s6 s7 e2 = ok out →
+    ∀ G Δ xs ys key o, Inv W G Δ names self → key Δ.depth → o.Allows Δ →
+      ArgsIn (Rd.ofEngine names self) G key o (iter.fst.slice.val.drop iter.fst.i) xs →
+      ArgsIn (Rd.ofEngine names self) G key o (iter.snd.slice.val.drop iter.snd.i) ys →
+      xs.length = ys.length →
+      EnginePost W names G Δ self
+        (match out with | .inl en => (.Ok true, en) | .inr p => p)
+        (fun d g _ b => b = true → AtOrigin g o d fun d' => Derives W d' (.convArgs xs ys))
+
 /-- The contract of a binder's domain. -/
 def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
@@ -552,8 +572,9 @@ def apply_many_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def same_family_instance (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def same_family_instance_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def same_family_instance_loop (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  SameFamilyLoopContract W names (Proof.Core.same_family_instance_loop fs)
 def major_premise (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   MajorContract W names (Proof.Core.major_premise fs)
@@ -674,6 +695,7 @@ def CoreSpec (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.
     Contract.quote_closure_closure_call_once W names fs ∧
     Contract.quote_closure_call_once_loop1 W names fs
 
+set_option synthInstance.maxSize 1000000000 in
 theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKey) :
     admissible (CoreSpec W names) := by
   unfold CoreSpec
@@ -892,7 +914,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.same_family_instance_loop.admissible (SameFamilyLoopContract W names)
+      (by unfold SameFamilyLoopContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.major_premise.admissible (MajorContract W names)
       (by unfold MajorContract; admissible_ok_imp)
