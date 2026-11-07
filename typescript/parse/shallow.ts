@@ -18,6 +18,19 @@ type PE = { kind: Kind; model: string; proof: string };
 completes normally. */
 type SE = { model: string; proof: string; after: Scope[] };
 
+type Result = { kind: VarKind | 'unit'; nullable: boolean };
+/** A function: its signature, as its callers see it, and the emission of its model and link. */
+type FnInfo = {
+  name: string; params: Var[];
+  /** Which parameters are arrays the function writes; their final contents are part of the
+  model's result. */
+  writes: boolean[];
+  result: Result; recursive: boolean;
+  /** The Lean type of the model's result. */
+  outType: string;
+  emit: () => string;
+};
+
 const q = (s: string) => `«${s}»`;
 const str = JSON.stringify;
 const indent = (s: string, n = 2) => s.split('\n').map(l => l ? ' '.repeat(n) + l : l).join('\n');
@@ -39,14 +52,71 @@ export function generate(file: string): string {
   const out: string[] = [];
   const stem = tr.file.replace(/^.*\//, '').replace(/\.ts$/, '');
   out.push(`import_js ${str(tr.file)}`);
-  let index = 0;
+  const decls: ts.FunctionDeclaration[] = [];
   for (const s of source.statements) {
     if (!ts.isFunctionDeclaration(s) || !s.name || !s.body) fail(s, 'verification requires named function declarations');
-    out.push(fn(s, index++));
+    decls.push(s);
   }
+  const fnNames = new Set(decls.map(d => d.name!.text));
+  // Callees first; a function may call itself.
+  const calls = new Map(decls.map(d => [d.name!.text, callees(d)]));
+  const order: ts.FunctionDeclaration[] = [];
+  const state = new Map<string, 'visiting' | 'done'>();
+  const visit = (d: ts.FunctionDeclaration) => {
+    const n = d.name!.text;
+    if (state.get(n) === 'done') return;
+    if (state.get(n) === 'visiting') fail(d, 'mutual recursion is not supported');
+    state.set(n, 'visiting');
+    for (const c of calls.get(n)!) if (c !== n) visit(decls.find(e => e.name!.text === c)!);
+    state.set(n, 'done');
+    order.push(d);
+  };
+  decls.forEach(visit);
+  let moduleMath = false;
+  const findMath = (n: ts.Node) => {
+    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'Math') moduleMath = true;
+    ts.forEachChild(n, findMath);
+  };
+  findMath(source);
+  const fnLoc = (n: string) => q(n + '_fn');
+  const env = q(stem + '_Env');
+  const locNames = [...order.map(d => fnLoc(d.name!.text)), ...(moduleMath ? ['mo'] : [])];
+  const locs = locNames.map(l => `(${l} : Loc)`).join(' ');
+  const locsImplicit = locNames.map(l => `{${l} : Loc}`).join(' ');
+  const locArgs = locNames.join(' ');
+  const infos = new Map<string, FnInfo>();
+  // The declarations of every function come first; the module environment refers to them.
+  for (const d of decls) {
+    const n = d.name!.text;
+    const ps = d.parameters.map(p => p.name.getText(source));
+    out.push(`namespace ${q(n)}\n\ndef «fn» : JS.Function := match ${q(stem)}.module.body[${decls.indexOf(d)}]? with\n  | some (JS.Stmt.funDecl _ f) => f\n  | _ => default\n\ndef stmts : List Stmt := match «fn» with | .mk _ _ _ b _ => b\n\ntheorem fn_eq : «fn» = .mk (some ${str(n)}) [${ps.map(x => `.ident ${str(x)}`).join(', ')}] none stmts .normal := rfl\n\nend ${q(n)}`);
+  }
+  const envFields = order.flatMap(d => {
+    const n = d.name!.text;
+    return [`  ${q(n + '_binding')} : lookupVar s menv ${str(n)} = some (.object ${fnLoc(n)})`, `  ${q(n + '_closure')} : ClosureAt s ${fnLoc(n)} ${q(n)}.fn menv`];
+  });
+  if (moduleMath) envFields.push('  math : MathEnv s menv realm mo');
+  out.push(`/-- The module's functions and the realm values they read, from the closures' environment \`menv\`. -/\nstructure ${env} (s : State) (menv : EnvLoc) (realm : State) ${locs} : Prop where\n${envFields.join('\n')}`);
+  out.push(`theorem ${env}.of_rep {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {L : ν → Loc} {Es : List EnvLoc} {scs : List (Scope ν)} {s : σ} {st : State} ${locsImplicit}
+    (h : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs}) (hr : RepL Δ L Es scs s st)
+    (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c) :
+    ${env} st Δ.menv Δ.realm ${locArgs} :=
+  ⟨${[...order.flatMap(d => [`(hr.lookup_menv _).trans h.${q(d.name!.text + '_binding')}`, `hr.closureAt h.${q(d.name!.text + '_closure')} hown`]), ...(moduleMath ? ['hr.mathEnv h.math'] : [])].join(',\n    ')}⟩`);
+  for (const d of order) out.push(fn(d).emit());
   return `import JS.Shallow.Verify\n\nverify_commands\nsection\n\nset_option linter.unusedVariables false\n\nopen JS JS.Logic JS.Shallow\n\n${out.join('\n\n')}\nend\nend_verify\n`;
 
-  function fn(f: ts.FunctionDeclaration, position: number): string {
+  /** The module functions a declaration calls. */
+  function callees(d: ts.FunctionDeclaration): Set<string> {
+    const r = new Set<string>();
+    const walk = (n: ts.Node) => {
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && decls.some(e => e.name!.text === (n.expression as ts.Identifier).text)) r.add(n.expression.text);
+      ts.forEachChild(n, walk);
+    };
+    walk(d.body!);
+    return r;
+  }
+
+  function fn(f: ts.FunctionDeclaration): FnInfo {
     const name = f.name!.text;
     const vars = new Map<string, Var>();
     const declare = (n: ts.Identifier, kind: VarKind, param: boolean) => {
@@ -81,6 +151,7 @@ export function generate(file: string): string {
     // definitions are integers. Definitions of an integer that are not integers are converted.
     const defs = new Map<string, ts.Expression[]>();
     const intDemand = new Set<string>();
+    const selfArgs: [number, ts.Expression][] = [];
     const walk = (n: ts.Node) => {
       if (ts.isVariableDeclarationList(n)) {
         if (!(n.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) fail(n, 'verification requires let or const declarations');
@@ -96,6 +167,13 @@ export function generate(file: string): string {
       }
       if (ts.isElementAccessExpression(n)) demandInt(n.argumentExpression);
       if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.GreaterThanGreaterThanToken) demandInt(n.left);
+      if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && ts.isIdentifier(n.operand) &&
+          (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) intDemand.add(n.operand.text);
+      if (ts.isCallExpression(n) && isModuleCall(n)) {
+        const g = (n.expression as ts.Identifier).text;
+        if (g === name) selfArgs.push(...n.arguments.map((a, i) => [i, a] as [number, ts.Expression]));
+        else n.arguments.forEach((a, i) => { if (infos.get(g)!.params[i]?.kind === 'int') demandInt(a); });
+      }
       ts.forEachChild(n, walk);
     };
     const demandInt = (e: ts.Expression): void => {
@@ -105,9 +183,20 @@ export function generate(file: string): string {
       else if (ts.isPrefixUnaryExpression(e) || ts.isPostfixUnaryExpression(e)) { if (ts.isIdentifier(e.operand)) intDemand.add(e.operand.text); }
     };
     walk(f.body!);
+    // The variables of `@decreases` measures are integers.
+    const tagged = (n: ts.Node) => {
+      const tag = ts.getJSDocTags(n).find(t => t.tagName.text === 'decreases');
+      if (tag && typeof tag.comment === 'string') {
+        const ids = (m: ts.Node) => { if (ts.isIdentifier(m) && !(ts.isPropertyAccessExpression(m.parent) && m.parent.name === m)) intDemand.add(m.text); ts.forEachChild(m, ids); };
+        ids(ts.createSourceFile('m.ts', tag.comment, ts.ScriptTarget.ESNext, true));
+      }
+      ts.forEachChild(n, tagged);
+    };
+    tagged(f);
     for (let size = -1; size !== intDemand.size;) {
       size = intDemand.size;
       for (const n of [...intDemand]) for (const d of defs.get(n) ?? []) demandInt(d);
+      for (const [i, a] of selfArgs) if (intDemand.has(f.parameters[i]?.name.getText(source))) demandInt(a);
     }
     for (const v of vars.values()) if (v.kind === 'num' && (!v.param || intDemand.has(v.name))) v.kind = 'int';
     for (let changed = true; changed;) {
@@ -123,6 +212,8 @@ export function generate(file: string): string {
       if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)) return Number.isInteger(Number(e.operand.text));
       if (ts.isIdentifier(e)) return vars.get(e.text)?.kind === 'int';
       if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') return true;
+      if (isModuleCall(e)) { const g = (e.expression as ts.Identifier).text; return g === name || infos.get(g)!.result.kind === 'int'; }
+      if (ts.isConditionalExpression(e)) return intExpr(e.whenTrue) && intExpr(e.whenFalse);
       if (ts.isBinaryExpression(e)) {
         const op = e.operatorToken.getText(source);
         if (['+', '-', '*'].includes(op)) return intExpr(e.left) && intExpr(e.right);
@@ -145,7 +236,6 @@ export function generate(file: string): string {
       return fail(n, `unknown variable ${n.text}`);
     };
     let fresh = 0;
-    let usesMath = false;
     const nm = () => `x${fresh++}`;
     const getter = (v: Var) => `(fun (s : State) => s.${q(v.name)})`;
     const hget = '(fun _ => rfl)';
@@ -187,18 +277,17 @@ export function generate(file: string): string {
       if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression) &&
           e.expression.expression.text === 'Math') {
         const m = e.expression.name.text;
-        usesMath = true;
         const g1: Record<string, [string, string]> = { floor: ['JS.Number.floor', 'mathP_floor'], round: ['JS.Number.round', 'mathP_round'], sqrt: ['JS.Number.sqrt', 'mathP_sqrt'] };
         if (m in g1 && e.arguments.length === 1) {
           const a = asNum(pure(e.arguments[0], scs), e.arguments[0]);
           const [g, h] = g1[m];
           const x = nm();
-          return { kind: 'num', model: `(${a.model}).bind fun ${x} => some (${g} ${x})`, proof: `(pure_math1 hM (by decide) ${str(m)} (by decide) ${g} ${h} ${a.proof})` };
+          return { kind: 'num', model: `(${a.model}).bind fun ${x} => some (${g} ${x})`, proof: `(pure_math1 henv.math (by decide) ${str(m)} (by decide) ${g} ${h} ${a.proof})` };
         }
         if (m === 'max' && e.arguments.length === 2) {
           const a = asNum(pure(e.arguments[0], scs), e.arguments[0]), b = asNum(pure(e.arguments[1], scs), e.arguments[1]);
           const x = nm(), y = nm();
-          return { kind: 'num', model: `(${a.model}).bind fun ${x} => (${b.model}).bind fun ${y} => some (maxP ${x} ${y})`, proof: `(pure_math2 hM (by decide) "max" (by decide) maxP mathP_max ${a.proof} ${b.proof})` };
+          return { kind: 'num', model: `(${a.model}).bind fun ${x} => (${b.model}).bind fun ${y} => some (maxP ${x} ${y})`, proof: `(pure_math2 henv.math (by decide) "max" (by decide) maxP mathP_max ${a.proof} ${b.proof})` };
         }
         fail(e, `unsupported Math.${m}`);
       }
@@ -308,6 +397,97 @@ export function generate(file: string): string {
       return fail(e, `a ${p.kind} value is stored in a ${k} variable`);
     }
 
+    /** A call of a module function, in `s`: the shallow value and state after it, and the proof
+    of the premise of `simE_call` (or of `sim_call_stmt`, which keeps only the state). */
+    function call(e: ts.CallExpression, scs: Scope[], stmt: boolean): { model: string; proof: string; info: FnInfo } {
+      const g = (e.expression as ts.Identifier).text;
+      const gi = infos.get(g)!;
+      if (V(g)) fail(e, `the variable ${g} shadows the function`);
+      if (e.arguments.length !== gi.params.length) fail(e, `${g} takes ${gi.params.length} arguments`);
+      const binds: string[] = [], callArgs: string[] = [], evs: string[] = [], steps: string[] = [], specHyps: string[] = [];
+      const arrs: { sl: Slot; written: boolean }[] = [];
+      e.arguments.forEach((a, i) => {
+        const p = gi.params[i];
+        if (p.kind === 'arr') {
+          const x = strip(a);
+          if (!ts.isIdentifier(x)) fail(a, 'an array argument is a variable');
+          const sl = find(scs, x);
+          if (sl.v.kind !== 'arr') fail(a, 'expected an array');
+          if (arrs.some(o => o.sl.v === sl.v)) fail(a, `the array ${x.text} is passed twice`);
+          arrs.push({ sl, written: gi.writes[i] });
+          callArgs.push(`s.${q(sl.v.name)}`);
+          const h = `ha${arrs.length}`;
+          steps.push(`have ${h} := hr.arrays ${varLit(sl.v)} ⟨${slotLit(sl)}, by decide, rfl, rfl⟩ _ rfl`);
+          evs.push(`(evalP_arrVar hr (sl := ${slotLit(sl)}) (by decide) rfl rfl)`);
+          specHyps.push(`${h}.1`, `${h}.2.1`);
+        } else {
+          const v = stored(a, scs, p.kind);
+          const x = nm();
+          binds.push(`(${v.model}).bind fun ${x} =>`);
+          callArgs.push(x);
+          steps.push(`obtain ⟨${x}, h${x}, hm⟩ := Option.bind_eq_some_iff.1 hm`, `have e${x} := ${v.proof} L E es s st ${x} hr h${x}`);
+          evs.push(`e${x}.1`);
+          if (p.kind === 'int') specHyps.push(`e${x}.2`);
+        }
+      });
+      for (let a = 0; a < arrs.length; a++) for (let b = a + 1; b < arrs.length; b++)
+        specHyps.push(`(hr.distinct ${varLit(arrs[a].sl.v)} ${varLit(arrs[b].sl.v)} ⟨${slotLit(arrs[a].sl)}, by decide, rfl, rfl⟩ ⟨${slotLit(arrs[b].sl)}, by decide, rfl, rfl⟩ _ _ rfl rfl (by decide))`);
+      const effs = arrs.filter(a => a.written).map(a => a.sl);
+      const comp = (i: number) => i === 0 ? (effs.length ? 'r.1' : 'r') : `r${'.2'.repeat(i)}${i === effs.length ? '' : '.1'}`;
+      const s1 = effs.length ? `{ s with ${effs.map((sl, i) => `${q(sl.v.name)} := ${comp(i + 1)}`).join(', ')} }` : 's';
+      const callee = g === name ? 'rec' : q(g);
+      const model = `${binds.join(' ')} (${callee} ${callArgs.join(' ')}).map fun r => ${stmt ? s1 : `(${comp(0)}, ${s1})`}`.trim();
+      const effList = `[${effs.map((sl, i) => `(${varLit(sl.v)}, ${comp(i + 1)})`).join(', ')}]`;
+      const memList = '(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ' + effs.map(() => 'rfl').join(' | ');
+      const hlive = effs.length ? `${memList} <;> first ${effs.map(sl => `| exact ⟨⟨${slotLit(sl)}, by decide, rfl, rfl⟩, _, rfl⟩`).join(' ')})` : '(by simp)';
+      const hwr = effs.length ? `${memList} <;> simp [hwr])` : '(by simp)';
+      const hval = effs.length ? `${memList} <;> rfl)` : '(by simp)';
+      const spec = g === name ? `(hrec ${callArgs.map(() => '_').join(' ')} _ hcall)` : `(${q(g + '_link')} hcall)`;
+      const hq = stmt ? '(fun _ _ _ h => h)' : gi.result.kind === 'unit' ? '(fun _ _ h h\' => ⟨h, trivial, h\'⟩)'
+        : gi.result.nullable ? '(fun _ _ h h\' => ⟨h.1.trans (RetEnc.renc_optInt _ _), RetEnc.rok_optInt h.2, h\'⟩)' : '(fun _ _ h h\' => ⟨h.1, h.2, h\'⟩)';
+      const proof = `(fun L E es s st ${stmt ? '' : 'a '}s' hr hm => by
+  try dsimp only at hm
+  ${steps.join('\n  ')}
+  obtain ⟨r, hcall, hm⟩ := Option.map_eq_some_iff.1 hm
+  cases hm
+  have hc := ${env}.of_rep henv hr hown
+  refine ⟨_, _, (hr.lookup_outer (x := ${str(g)}) (by decide) (by decide)).trans henv.${q(g + '_binding')},
+    ${evs.reduceRight((acc, ev) => `evalPArgs_cons ${ev} (${acc})`, 'evalPArgs_nil')}, hc.${q(g + '_closure')}.callable, ?_⟩
+  exact RepL.ofCall hr ${effList} ${hlive} ${hwr} ${hval}
+    (by intro y hy; cases y <;> first | rfl | exact (hy (by simp)).elim) ${hq}
+    (${spec} st ${arrs.map(a => `(L ${varLit(a.sl.v)})`).join(' ')} hr.world hr.realmWorld hr.realm hc ${specHyps.join(' ')}))`;
+      return { model, proof, info: gi };
+    }
+    /** An expression that may call module functions, of kind `k`: its shallow value and state, and
+    the proof of its `SimE` judgment. */
+    function effE(e: ts.Expression, scs: Scope[], k: VarKind | 'unit', nullableResult: boolean): { model: string; proof: string } {
+      e = strip(e);
+      if (isModuleCall(e)) {
+        const c = call(e, scs, false);
+        if (c.info.result.kind !== k || c.info.result.nullable !== nullableResult) fail(e, `the result of ${c.info.name} does not have the expected type`);
+        return { model: c.model, proof: `(simE_call (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(c.info.name)}) ${c.proof})` };
+      }
+      if (ts.isConditionalExpression(e)) {
+        const c = pure(e.condition, scs);
+        if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
+        const a = effE(e.whenTrue, scs, k, nullableResult), b = effE(e.whenFalse, scs, k, nullableResult);
+        const x = nm();
+        return { model: `(${c.model}).bind fun ${x} => if ${x} then ${a.model} else ${b.model}`, proof: `(simE_cond ${c.proof} ${a.proof} ${b.proof})` };
+      }
+      if (k === 'unit' || k === 'arr') fail(e, 'unsupported expression');
+      const v = nullableResult ? nullable(e, scs) : stored(e, scs, k);
+      return { model: `(${v.model}).map fun a => (a, s)`, proof: `(simE_pure ${v.proof})` };
+    }
+    function isModuleCall(e: ts.Expression): e is ts.CallExpression {
+      return ts.isCallExpression(e) && ts.isIdentifier(e.expression) && fnNames.has(e.expression.text);
+    }
+    function hasModuleCall(n: ts.Node): boolean {
+      let r = false;
+      const w = (m: ts.Node) => { if (ts.isCallExpression(m) && isModuleCall(m)) r = true; ts.forEachChild(m, w); };
+      w(n);
+      return r;
+    }
+
     // Statements.
     const setter = (v: Var) => `set_${v.name}`;
     const hother = (v: Var) => `set_${v.name}_other`;
@@ -388,9 +568,6 @@ export function generate(file: string): string {
             };
           }
           const bop = op.slice(0, -1);
-          const virtual = ts.factory.createBinaryExpression(e.left, ts.factory.createToken(binaryToken(bop, e)), e.right);
-          ts.setTextRange(virtual, e);
-          (virtual as any).parent = e;
           const v = pureVirtual(e.left, bop, e.right, scs, sl.v.kind);
           return {
             model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => ${upd(sl.v, x)}`,
@@ -410,7 +587,7 @@ export function generate(file: string): string {
           const [a, b, c, d, a1, a2] = [nm(), nm(), nm(), nm(), nm(), nm()];
           return {
             model: `SM.step fun (s : State) => (${v1.model}).bind fun ${a} => (${v2.model}).bind fun ${b} => (${k1.model}).bind fun ${c} => (${k2.model}).bind fun ${d} => (upd s.${q(sl.v.name)} ${c} ${a}).bind fun ${a1} => (upd ${a1} ${d} ${b}).map fun ${a2} => ${upd(sl.v, a2)}`,
-            proof: `(eff_swap ${S} (sl := ${slotLit(sl)}) (by decide) rfl ${getter(sl.v)} ${hget} ${k1.proof} ${k2.proof} ${v1.proof} ${v2.proof} (by decide) (by decide) ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
+            proof: `(eff_swap ${S} (sl := ${slotLit(sl)}) (by decide) rfl (by rw [hwr]; decide) ${getter(sl.v)} ${hget} ${k1.proof} ${k2.proof} ${v1.proof} ${v2.proof} (by decide) (by decide) ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
           };
         }
         if (ts.isElementAccessExpression(e.left) && ts.isIdentifier(e.left.expression) && op === '=') {
@@ -421,7 +598,7 @@ export function generate(file: string): string {
           const x = nm(), y = nm(), z = nm();
           return {
             model: `SM.step fun (s : State) => (${k.model}).bind fun ${x} => (${v.model}).bind fun ${y} => (upd s.${q(sl.v.name)} ${x} ${y}).map fun ${z} => ${upd(sl.v, z)}`,
-            proof: `(eff_index_assign ${S} (sl := ${slotLit(sl)}) (by decide) rfl ${getter(sl.v)} ${hget} ${k.proof} ${v.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
+            proof: `(eff_index_assign ${S} (sl := ${slotLit(sl)}) (by decide) rfl (by rw [hwr]; decide) ${getter(sl.v)} ${hget} ${k.proof} ${v.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
           };
         }
       }
@@ -466,8 +643,8 @@ export function generate(file: string): string {
     const headA = (scs: Scope[]) => `(fun (x : List (Scope Var)) => ∃ sc', x = sc' :: ${scsLit(scs.slice(1))})`;
 
     /** The abrupt-completion predicate of a statement list and its proof from a statement's. */
-    type ListA = { lit: (scs: Scope[]) => string; mono: string };
-    const blockA: ListA = { lit: headA, mono: '(fun x h => ⟨_, h⟩)' };
+    type ListA = { lit: (scs: Scope[]) => string; mono: (scs: Scope[]) => string };
+    const blockA: ListA = { lit: headA, mono: scs => `(fun x (h : x = ${scsLit(scs)}) => ⟨_, h⟩)` };
     function stmts(sts: readonly ts.Statement[], scs: Scope[], A: ListA = blockA): SE {
       if (sts.length === 0) return { model: 'SM.skip', proof: `(sims_nil (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) _)`, after: scs };
       const [first, ...rest] = sts;
@@ -478,7 +655,7 @@ export function generate(file: string): string {
     /** A statement; in a list, `listA` is the list's abrupt-completion predicate. */
     function stmt(st: ts.Statement, scs: Scope[], listA?: ListA): SE {
       const S = SCS(scs);
-      const mono = (p: string) => listA ? `(Sim.mono ${p} ${listA.mono})` : p;
+      const mono = (p: string) => listA ? `(Sim.mono ${p} ${listA.mono(scs)})` : p;
       const A = listA ? listA.lit(scs) : `(· = ${scsLit(scs)})`;
       if (ts.isVariableStatement(st)) {
         const decls = st.declarationList.declarations;
@@ -488,16 +665,41 @@ export function generate(file: string): string {
         if (v.kind === 'arr') fail(d, 'array declarations are not supported yet');
         const sl = scs[0].find(sl => sl.v === v);
         if (!sl) fail(d, 'a declaration outside its scope');
+        const kind = st.declarationList.flags & ts.NodeFlags.Let ? '.let' : '.const';
+        const declS = S.replace(`(scs := ${scsLit(scs)})`, `(scs := ${scsLit(scs.slice(1))})`);
+        if (hasModuleCall(d.initializer!)) {
+          const c = effE(d.initializer!, scs, v.kind, false);
+          return {
+            model: `SM.step fun (s : State) => (${c.model}).map fun p => ${setter(v)} p.2 p.1`,
+            proof: `(simE_decl ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  ${c.proof}\n  ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
+            after: initHead(scs, v),
+          };
+        }
         const e = stored(d.initializer!, scs, v.kind);
         const x = nm();
-        const kind = st.declarationList.flags & ts.NodeFlags.Let ? '.let' : '.const';
         return {
           model: `SM.step fun (s : State) => (${e.model}).map fun ${x} => ${upd(v, x)}`,
-          proof: `(sim_decl ${S.replace(`(scs := ${scsLit(scs)})`, `(scs := ${scsLit(scs.slice(1))})`)} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  ${e.proof}\n  ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
+          proof: `(sim_decl ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  ${e.proof}\n  ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
           after: initHead(scs, v),
         };
       }
       if (ts.isExpressionStatement(st)) {
+        const ex = strip(st.expression);
+        if (isModuleCall(ex)) {
+          const c = call(ex, scs, true);
+          return { model: `SM.step fun (s : State) => ${c.model}`, proof: `(sim_call_stmt (σ := State) (ρ := R) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(c.info.name)})\n${indent(c.proof)}\n  ${A})`, after: scs };
+        }
+        if (ts.isBinaryExpression(ex) && ex.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(ex.left) && hasModuleCall(ex.right)) {
+          const sl = find(scs, ex.left);
+          if (sl.v.kind === 'arr') fail(ex, 'assignment to an array variable');
+          if (!sl.mutable) fail(ex, 'assignment to a constant');
+          const c = effE(ex.right, scs, sl.v.kind, false);
+          return {
+            model: `SM.step fun (s : State) => (${c.model}).map fun p => ${setter(sl.v)} p.2 p.1`,
+            proof: `(effE_assign ${S} (ρ := R) (sl := ${slotLit(sl)}) (by decide) rfl rfl ${c.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)} ${noFn} ${A})`,
+            after: scs,
+          };
+        }
         const eff = effect(st.expression, scs);
         return { model: eff.model, proof: `(sim_expr (ρ := R) ${eff.proof} ${A})`, after: scs };
       }
@@ -524,8 +726,18 @@ export function generate(file: string): string {
         return { model: `SM.ite (SM.lift fun (s : State) => ${c.model})\n${indent(`(${t.model})\nSM.skip`)}`, proof: mono(`(sim_if_then ${c.proof}\n${indent(t.proof)})`), after: scs };
       }
       if (ts.isReturnStatement(st)) {
-        if (!st.expression) fail(st, 'return without a value is not supported yet');
+        if (result.kind === 'unit') {
+          if (st.expression) fail(st, 'a function returning void returns no value');
+          return { model: 'SM.ret fun _ => some ()', proof: mono(`(sim_return_unit (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}))`), after: scs };
+        }
+        if (!st.expression) fail(st, 'a return without a value from a function with a result');
         const e = strip(st.expression);
+        if (hasModuleCall(e)) {
+          if (result.kind === 'arr') fail(e, 'an array result is an array parameter');
+          const c = effE(e, scs, result.kind, result.nullable);
+          const ok = result.nullable ? '(by intro a h; cases a <;> exact h)' : '(fun _ h => h)';
+          return { model: `SM.retWith fun (s : State) => ${c.model}`, proof: mono(`(simE_return ${c.proof} ${result.nullable ? '(by intro L a; cases a <;> rfl)' : '(fun _ _ => rfl)'} ${ok})`), after: scs };
+        }
         if (ts.isIdentifier(e) && V(e.text)?.kind === 'arr') {
           const sl = find(scs, e);
           if (result.kind !== 'arr') fail(st, 'the returned array does not match the result type');
@@ -533,12 +745,12 @@ export function generate(file: string): string {
         }
         if (result.nullable) {
           const v = nullable(e, scs);
-          return { model: `SM.ret fun (s : State) => ${v.model}`, proof: mono(`(sim_return ${v.proof} id (by intro L a; cases a <;> rfl))`), after: scs };
+          return { model: `SM.ret fun (s : State) => (${v.model}).map id`, proof: mono(`(sim_return ${v.proof} id (by intro L a; cases a <;> rfl) (by intro a h; cases a <;> exact h))`), after: scs };
         }
         const k = result.kind as VarKind;
         if (k === 'arr') fail(st, 'returning an array that is not a variable');
         const v = stored(e, scs, k);
-        return { model: `SM.ret fun (s : State) => (${v.model}).map id`, proof: mono(`(sim_return ${v.proof} id (fun _ _ => rfl))`), after: scs };
+        return { model: `SM.ret fun (s : State) => (${v.model}).map id`, proof: mono(`(sim_return ${v.proof} id (fun _ _ => rfl) (fun _ h => h))`), after: scs };
       }
       if (ts.isBreakStatement(st) || ts.isContinueStatement(st)) {
         if (st.label) fail(st, 'labels are not supported yet');
@@ -594,9 +806,11 @@ export function generate(file: string): string {
 
     // The result type.
     const resultType = f.type;
-    const result: { kind: VarKind; nullable: boolean } = (() => {
+    const result: Result = (() => {
+      if (resultType?.kind === ts.SyntaxKind.VoidKeyword) return { kind: 'unit', nullable: false };
       if (!resultType) {
         const ty = tr.checker.getSignatureFromDeclaration(f)!.getReturnType();
+        if (ty.flags & ts.TypeFlags.Void) return { kind: 'unit', nullable: false };
         if (ty.isUnion()) {
           const parts = ty.types.filter(u => !(u.flags & ts.TypeFlags.Null));
           if (parts.length !== 1 || parts.length === ty.types.length) fail(f, 'unions other than T | null are not supported');
@@ -623,7 +837,6 @@ export function generate(file: string): string {
       collect(f.body!);
       if (returns.length && returns.every(intExpr)) result.kind = 'int';
     }
-    function resultScalar() { return leanType[result.kind]; }
     function returnedParam(): Var {
       const names = new Set<string>();
       const collect = (n: ts.Node) => { if (ts.isReturnStatement(n) && n.expression) { const e = strip(n.expression); if (ts.isIdentifier(e)) names.add(e.text); else fail(n, 'an array result is an array parameter'); } ts.forEachChild(n, collect); };
@@ -633,16 +846,80 @@ export function generate(file: string): string {
       if (names.size !== 1 || !v?.param) fail(f, 'an array result is one array parameter, returned by every return');
       return v!;
     }
-    const R = result.kind === 'arr' ? 'Var' : result.nullable ? `(Option ${resultScalar()})` : resultScalar();
+    const scalar = result.kind === 'arr' || result.kind === 'unit' ? undefined : leanType[result.kind];
+    const R = result.kind === 'arr' ? 'Var' : result.kind === 'unit' ? 'Unit' : result.nullable ? `(Option ${scalar})` : scalar!;
+    const resLean = result.kind === 'arr' ? 'Array JS.Number' : R;
+
+    // The arrays the function writes: its own writes, and the arrays it passes where a callee
+    // writes, including itself.
+    const written = new Set<string>();
+    const selfCalls: [number, string][] = [];
+    const scanW = (n: ts.Node) => {
+      if (ts.isBinaryExpression(n) && isAssign(n.operatorToken.kind)) {
+        const l = strip(n.left);
+        const targets = ts.isArrayLiteralExpression(l) ? l.elements.map(x => strip(x as ts.Expression)) : [l];
+        for (const x of targets) if (ts.isElementAccessExpression(x) && ts.isIdentifier(x.expression)) written.add(x.expression.text);
+      }
+      if (ts.isCallExpression(n) && isModuleCall(n)) {
+        const g = (n.expression as ts.Identifier).text;
+        n.arguments.forEach((a, i) => {
+          const x = strip(a);
+          if (!ts.isIdentifier(x)) return;
+          if (g === name) selfCalls.push([i, x.text]);
+          else if (infos.get(g)!.writes[i]) written.add(x.text);
+        });
+      }
+      ts.forEachChild(n, scanW);
+    };
+    scanW(f.body!);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const [i, x] of selfCalls) {
+        const p = f.parameters[i];
+        if (p && written.has(p.name.getText(source)) && !written.has(x)) { written.add(x); changed = true; }
+      }
+    }
+    const params: Scope = f.parameters.map(p => ({ v: V((p.name as ts.Identifier).text)!, mutable: true, init: true }));
+    const paramVars = params.map(sl => sl.v);
+    const writes = paramVars.map(v => v.kind === 'arr' && written.has(v.name));
+    const writable = all.filter(v => v.kind === 'arr' && written.has(v.name));
+    const arrParams = params.filter(sl => sl.v.kind === 'arr');
+    const effParams = params.filter((_, i) => writes[i]);
+    const outType = [resLean, ...effParams.map(() => 'Array JS.Number')].join(' × ');
+    const recursive = calls.get(name)!.has(name);
+    let emitted = '';
+    const info: FnInfo = { name, params: paramVars, writes, result, recursive, outType, emit: () => emitted };
+    infos.set(name, info);
+    // The measure of a recursive function, from its `@decreases` tag over its parameters.
+    const measureOf = (): string => {
+      const tag = ts.getJSDocTags(f).find(t => t.tagName.text === 'decreases');
+      const text = tag && typeof tag.comment === 'string' ? tag.comment : fail(f, 'a recursive function needs a @decreases tag');
+      const m = ts.createSourceFile('m.ts', text, ts.ScriptTarget.ESNext, true);
+      const st = m.statements[0];
+      if (!st || !ts.isExpressionStatement(st)) fail(f, 'the @decreases tag needs an expression');
+      const render = (e: ts.Expression): string => {
+        if (ts.isParenthesizedExpression(e)) return render(e.expression);
+        if (ts.isNumericLiteral(e)) return `(${e.text} : Int)`;
+        if (ts.isIdentifier(e)) { const v = V(e.text); if (!v?.param || v.kind !== 'int') fail(f, `the measure's ${e.text} is not an integer parameter`); return q(e.text); }
+        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression) && V(e.expression.text)?.param) return `len ${q(e.expression.text)}`;
+        if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(m))) return `(${render(e.left)} ${e.operatorToken.getText(m)} ${render(e.right)})`;
+        return fail(f, 'unsupported @decreases expression');
+      };
+      return `(${render(st.expression)}).toNat`;
+    };
+    const measureBody = recursive ? measureOf() : '';
 
     // The function scope and the model.
-    const params: Scope = f.parameters.map(p => ({ v: V((p.name as ts.Identifier).text)!, mutable: true, init: true }));
     const lex = lexical(f.body!.statements);
     const fnScope = [...params, ...lex];
-    const fnA: ListA = { lit: () => `(FnA (ν := Var) ${scopeLit(params)})`, mono: '(fun x h => ⟨_, h, by decide⟩)' };
+    const fnA: ListA = { lit: () => `(FnA (ν := Var) ${scopeLit(params)})`, mono: scs => `(fun x (h : x = ${scsLit(scs)}) => ⟨_, h, by decide⟩)` };
     const body = stmts(f.body!.statements, [fnScope], fnA);
     const fields = all.map(v => `  ${q(v.name)} : ${leanType[v.kind]}`).join('\n');
     const lines: string[] = [];
+    const pBinders = params.map(sl => `(${q(sl.v.name)} : ${leanType[sl.v.kind]})`).join(' ');
+    const pNames = params.map(sl => q(sl.v.name)).join(' ');
+    const pPrimed = params.map(sl => q(sl.v.name + "'")).join(' ');
+    const recType = `${params.map(sl => leanType[sl.v.kind]).join(' → ')} → Option (${outType})`;
     lines.push(`namespace ${q(name)}`);
     lines.push(`\ninductive Var where\n${all.map(v => `  | ${q(v.name)}`).join('\n')}\n  deriving DecidableEq`);
     lines.push(`\ninstance : VarNames Var := ⟨fun\n${all.map(v => `  | .${q(v.name)} => ${str(v.name)}`).join('\n')}⟩`);
@@ -653,99 +930,122 @@ export function generate(file: string): string {
       lines.push(`theorem set_${v.name}_other (s : State) (a : ${leanType[v.kind]}) (y : Var) (hy : y ≠ .${q(v.name)}) :\n    Vars.val (set_${v.name} s a) y = Vars.val s y := by\n  cases y <;> first | rfl | exact absurd rfl hy`);
     }
     lines.push(`\nabbrev R := ${R}`);
-    lines.push(`\n/-- The shallow model of the body of \`${name}\`. -/\ndef body : SM State R Unit :=\n${indent(body.model)}`);
-    lines.push(`\ndef «fn» : JS.Function := match ${q(stem)}.module.body[${position}]? with\n  | some (JS.Stmt.funDecl _ f) => f\n  | _ => default`);
-    lines.push(`\ndef stmts : List Stmt := match «fn» with | .mk _ _ _ b _ => b`);
-    lines.push(`\ntheorem fn_eq : «fn» = .mk (some ${str(name)}) [${params.map(sl => `.ident ${str(sl.v.name)}`).join(', ')}] none stmts .normal := rfl`);
-    const mathHyp = usesMath ? ' {mo : Loc} (hM : MathEnv Δ.s₀ Δ.menv Δ.realm mo)' : '';
-    lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var)${mathHyp} :\n    Sims (σ := State) Δ ${scsLit([fnScope])} stmts body ${scsLit(body.after)}\n      (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
-    lines.push(`\nend ${q(name)}`);
-    // The model as a function of the arguments, and its link.
-    const arrParams = params.filter(sl => sl.v.kind === 'arr');
-    const resLean = result.kind === 'arr' ? 'Array JS.Number' : R;
-    const outType = [resLean, ...arrParams.map(() => 'Array JS.Number')].join(' × ');
-    const init = `⟨${all.map(v => v.param ? q(v.name) : zero[v.kind]).join(', ')}⟩`;
-    const effects = arrParams.map(sl => `s.${q(sl.v.name)}`);
+    // What a call does when the model gives `r`.
+    const component = (i: number) => i === 0 ? (effParams.length ? 'r.1' : 'r') : `r${'.2'.repeat(i)}${i === effParams.length ? '' : '.1'}`;
+    const ownedList = `[${effParams.map((sl, i) => `(${q(sl.v.name + 'L')}, ${component(i + 1)})`).join(', ')}]`;
     const returnedArr = result.kind === 'arr' ? returnedParam() : undefined;
-    const retTuple = (r: string) => `(${[r, ...effects].join(', ')})`;
-    const okBranch = result.kind === 'arr' ? '' : '';
-    const onRet = result.kind === 'arr'
-      ? `(fun r s => if r = .${q(returnedArr!.name)} then some ${retTuple(`s.${q(returnedArr!.name)}`)} else none)`
-      : `(fun r s => some ${retTuple('r')})`;
-    lines.push(`\n/-- \`${name}\`: the returned value${arrParams.length ? ` and the final contents of ${arrParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}; \`none\` where the model is stuck. -/\ndef ${q(name)} ${params.map(sl => `(${q(sl.v.name)} : ${leanType[sl.v.kind]})`).join(' ')} : Option (${outType}) :=\n  runModel ${q(name)}.body ${init}\n    ${onRet}\n    (fun _ => none)`);
-    // Hypotheses of the link theorem.
-    const hyps: string[] = [];
-    const args: string[] = [];
+    const retPred = result.kind === 'arr' ? `(fun v _ => v = .object ${q(returnedArr!.name + 'L')})`
+      : result.kind === 'unit' ? '(fun v _ => v = .undefined)'
+      : `(fun v _ => v = RetEnc.renc (ν := Var) (fun _ => 0) ${component(0)} ∧ RetEnc.rok (ν := Var) ${component(0)})`;
+    const specHyps: string[] = [], specHypNames: string[] = [], args: string[] = [];
     for (const sl of params) {
       const x = q(sl.v.name);
       if (sl.v.kind === 'arr') {
-        hyps.push(`{${x} : Array JS.Number} {${q(sl.v.name + 'L')} : Loc} (${q('h' + sl.v.name)} : DenseNumbers s ${q(sl.v.name + 'L')} ${x}) (${q('h' + sl.v.name + '_own')} : realm.objs.size ≤ ${q(sl.v.name + 'L')})`);
+        specHyps.push(`DenseNumbers s ${q(sl.v.name + 'L')} ${x}`, `realm.objs.size ≤ ${q(sl.v.name + 'L')}`);
+        specHypNames.push(q('h' + sl.v.name), q('h' + sl.v.name + '_own'));
         args.push(`.object ${q(sl.v.name + 'L')}`);
       } else if (sl.v.kind === 'int') {
-        hyps.push(`{${x} : Int} (${q('h' + sl.v.name)} : ${x}.natAbs ≤ 2^53)`);
+        specHyps.push(`${x}.natAbs ≤ 2^53`);
+        specHypNames.push(q('h' + sl.v.name));
         args.push(`.number (.ofInt ${x})`);
-      } else {
-        hyps.push(`{${x} : ${leanType[sl.v.kind]}}`);
-        args.push(sl.v.kind === 'bool' ? `.bool ${x}` : `.number ${x}`);
-      }
+      } else args.push(sl.v.kind === 'bool' ? `.bool ${x}` : `.number ${x}`);
     }
-    for (let a = 0; a < arrParams.length; a++) for (let b = a + 1; b < arrParams.length; b++)
-      hyps.push(`(${q('h' + arrParams[a].v.name + '_' + arrParams[b].v.name)} : ${q(arrParams[a].v.name + 'L')} ≠ ${q(arrParams[b].v.name + 'L')})`);
-    const intParams = params.filter(sl => sl.v.kind === 'int');
     const distinct: string[] = [];
-    for (let a = 0; a < arrParams.length; a++) for (let b = a + 1; b < arrParams.length; b++) distinct.push(q('h' + arrParams[a].v.name + '_' + arrParams[b].v.name));
-    const owned = `[${arrParams.map((sl, i) => `(${q(sl.v.name + 'L')}, r.${'2.'.repeat(i)}${i === arrParams.length - 1 ? '2' : '1'})`.replace(/\.$/, '')).join(', ')}]`;
-    const component = (i: number) => i === 0 ? (arrParams.length ? 'r.1' : 'r') : `r${'.2'.repeat(i)}${i === arrParams.length ? '' : '.1'}`;
-    const ownedList = `[${arrParams.map((sl, i) => `(${q(sl.v.name + 'L')}, ${component(i + 1)})`).join(', ')}]`;
-    const retPred = result.kind === 'arr' ? `(fun v _ => v = .object ${q(returnedArr!.name + 'L')})`
-      : `(fun v _ => v = RetEnc.renc (ν := ${q(name)}.Var) (fun _ => 0) ${component(0)})`;
+    for (let a = 0; a < arrParams.length; a++) for (let b = a + 1; b < arrParams.length; b++) {
+      specHyps.push(`${q(arrParams[a].v.name + 'L')} ≠ ${q(arrParams[b].v.name + 'L')}`);
+      distinct.push(q('h' + arrParams[a].v.name + '_' + arrParams[b].v.name));
+    }
+    specHypNames.push(...distinct);
+    lines.push(`\n/-- A call of \`${name}\`, from a world with the module's environment, does what the model's
+outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` and leaves the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}. -/
+def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType}) : Prop :=
+  ∀ (s : JS.State) ${arrParams.map(sl => `(${q(sl.v.name + 'L')} : Loc)`).join(' ')}, World s → World realm → Extends realm s → ${env} s menv realm ${locArgs} →
+    ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${fnLoc(name)}) .undefined [${args.join(', ')}])
+      (CallPost s realm ${ownedList} ${retPred}) s`);
+    if (recursive) lines.push(`\ndef measure ${pBinders} : Nat := ${measureBody}`);
+    lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with `rec` for its recursive calls' : ''}. -/\ndef body${recursive ? ` (rec : ${recType})` : ''} : SM State R Unit :=\n${indent(body.model)}`);
+    const recHyp = recursive ? `\n    {rec : ${recType}} (hrec : ∀ ${pBinders} (r : ${outType}), rec ${pNames} = some r → Spec Δ.realm Δ.menv ${locArgs} ${pNames} r)` : '';
+    lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${locsImplicit} (henv : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs})
+    (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c)
+    (hwr : Δ.writable = [${writable.map(varLit).join(', ')}])${recHyp} :
+    Sims (σ := State) Δ ${scsLit([fnScope])} stmts ${recursive ? '(body rec)' : 'body'} ${scsLit(body.after)}
+      (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
+    lines.push(`\nend ${q(name)}`);
+    // The model as a function of the arguments, and its link.
+    const init = `⟨${all.map(v => v.param ? q(v.name) : zero[v.kind]).join(', ')}⟩`;
+    const effects = effParams.map(sl => `s.${q(sl.v.name)}`);
+    const retTuple = (r: string) => `(${[r, ...effects].join(', ')})`;
+    const onRet = result.kind === 'arr'
+      ? `(fun r s => if r = .${q(returnedArr!.name)} then some ${retTuple(`s.${q(returnedArr!.name)}`)} else none)`
+      : `(fun r s => some ${retTuple('r')})`;
+    const onOk = result.kind === 'unit' ? `(fun s => some ${retTuple('()')})` : '(fun _ => none)';
+    const recArg = `(fun ${pPrimed} => if _h : ${q(name)}.measure ${pPrimed} < ${q(name)}.measure ${pNames} then ${q(name)} ${pPrimed} else none)`;
+    lines.push(`\n/-- \`${name}\`: the returned value${effParams.length ? ` and the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}; \`none\` where the model is stuck. -/\ndef ${q(name)} ${pBinders} : Option (${outType}) :=\n  runModel (${q(name)}.body${recursive ? ` ${recArg}` : ''}) ${init}\n    ${onRet}\n    ${onOk}${recursive ? `\ntermination_by ${q(name)}.measure ${pNames}\ndecreasing_by all_goals simp_wf; assumption` : ''}`);
+    // The link: the hypotheses of `link_call` from those of `Spec`.
+    const intParams = params.filter(sl => sl.v.kind === 'int');
     const Lfun = `(fun (v : ${q(name)}.Var) => match v with ${arrParams.map(sl => `| .${q(sl.v.name)} => ${q(sl.v.name + 'L')} `).join('')}| _ => 0)`;
     const pins = `([${arrParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
-    lines.push(`\nset_option maxRecDepth 100000 in\ntheorem ${q(name + '_link')} {s realm : State} {menv : EnvLoc} {fL : Loc}
-    (hw : World s) (hrw : World realm) (hrx : Extends realm s) (hf : ClosureAt s fL ${q(name)}.fn menv)${usesMath ? '\n    {mo : Loc} (hmath : MathEnv s menv realm mo)' : ''}
-    ${hyps.join('\n    ')}
-    {r : ${outType}} (hm : ${q(name)} ${params.map(sl => q(sl.v.name)).join(' ')} = some r) :
-    Total (callFunction · (.object fL) .undefined [${args.join(', ')}])
-      (CallPost s realm ${ownedList} ${retPred}) s := by
-  obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := hf
-  rcases runModel_some hm with ⟨x, s', hb, hout⟩ | ⟨s', hb, hout⟩
-  case inr => cases hout
+    const wpins = `([${effParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
+    const hownProof = effParams.length
+      ? `(by intro l' hl o' ho' c'; simp only [fnCtx, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hl; rcases hl with ${effParams.map(() => 'rfl').join(' | ')} <;> first ${effParams.map(sl => `| exact DenseNumbers.not_closure ${q('h' + sl.v.name)} ho' c'`).join(' ')})`
+      : `(by intro l' hl; simp [fnCtx] at hl)`;
+    const rec = recursive ? ` (rec := ${recArg})\n        (fun ${pPrimed} r' h => if hlt' : ${q(name)}.measure ${pPrimed} < ${q(name)}.measure ${pNames} then ih ${pPrimed} r' (by omega) (by simpa [hlt'] using h) else by simp [hlt'] at h)` : '';
+    const hpins = effParams.length
+      ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${effParams.map(() => 'rfl').join(' | ')} <;> first ${effParams.map(sl => `| exact ⟨${slotLit(sl)}, by simp, rfl, rfl, _, rfl⟩`).join(' ')})`
+      : '(by simp)';
+    const retProof = result.kind === 'arr' ? `(by simp [RetEnc.renc, hr.pins (.${q(returnedArr!.name)}, ${q(returnedArr!.name + 'L')}) (by simp [fnCtx])])`
+      : result.kind === 'unit' ? 'rfl' : '⟨rfl, hok⟩';
+    const exit = `callPost_exit (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (wpins := ${wpins})`;
+    const proof = `intro s ${arrParams.map(sl => q(sl.v.name + 'L')).join(' ')} hw hrw hrx henv ${specHypNames.join(' ')}
+obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(name + '_closure')}
+subst hcenv
+refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} : ${q(name)}.State)) (L := ${Lfun})
+    (owned := (${wpins}).map Prod.snd) (pins := ${pins}) (writable := [${writable.map(v => `.${q(v.name)}`).join(', ')}])
+  hw hrw hrx ho hk (${scopeLit(params)} : Scope ${q(name)}.Var) (${scopeLit(lex)} : Scope ${q(name)}.Var)
+    ⟨hkind, ⟨_, _, by rw [hcode, ${q(name)}.fn_eq]; rfl⟩, by rfl, by rfl, by decide, by decide⟩
+    (by decide) (by rfl) (by decide) (by decide) (by simp)
+    (by intro sl hsl k hk; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
+        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> cases hk${intParams.length ? ` <;> first ${intParams.map(sl => `| exact ${q('h' + sl.v.name)}`).join(' ')}` : ''})
+    (by intro sl hsl a ha; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
+        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> cases ha${arrParams.length ? ` <;> first ${arrParams.map(sl => `| exact ⟨${q('h' + sl.v.name)}, ${q('h' + sl.v.name + '_own')}, by simp⟩`).join(' ')}` : ''})
+    (by intro x hx y hy a b ha hb hne; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
+        rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> rcases hy with ${params.map(() => 'rfl').join(' | ')} <;>
+          first | exact absurd rfl hne | (cases ha; done) | (cases hb; done)${distinct.map(h => ` | exact ${h} | exact Ne.symm ${h}`).join('')})
+    (${q(name)}.body_sim _ henv ${hownProof} rfl${rec}) hm ?_ ?_
+· intro x s' hout L sc st' hpre hr hok
   ${result.kind === 'arr' ? `by_cases hx : x = .${q(returnedArr!.name)}
   case neg => simp [hx] at hout
   subst hx
   simp only [↓reduceIte] at hout
   ` : ''}cases hout
-  refine link_call (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} : ${q(name)}.State)) (L := ${Lfun}) (owned := (${pins}).map Prod.snd) (pins := ${pins})
-    hw hrw hrx ho hk (${scopeLit(params)} : Scope ${q(name)}.Var) (${scopeLit(lex)} : Scope ${q(name)}.Var)
-      ⟨hkind, ⟨_, _, by rw [hcode, ${q(name)}.fn_eq]; rfl⟩, by rfl, by rfl, by decide, by decide⟩
-      (by decide) (by rfl) (by decide) (by decide) (by simp)
-      (by intro sl hsl k hk; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
-          rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> cases hk${intParams.length ? ` <;> first ${intParams.map(sl => `| exact ${q('h' + sl.v.name)}`).join(' ')}` : ''})
-      (by intro sl hsl a ha; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
-          rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> cases ha${arrParams.length ? ` <;> first ${arrParams.map(sl => `| exact ⟨${q('h' + sl.v.name)}, ${q('h' + sl.v.name + '_own')}, by simp⟩`).join(' ')}` : ''})
-      (by intro x hx y hy a b ha hb hne; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
-          rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> rcases hy with ${params.map(() => 'rfl').join(' | ')} <;>
-            first | exact absurd rfl hne | (cases ha; done) | (cases hb; done)${distinct.map(h => ` | exact ${h} | exact Ne.symm ${h}`).join('')})
-      (${q(name)}.body_sim _${usesMath ? ' (hcenv ▸ hmath)' : ''}) (by rw [hb]; simp) ?_
-  rw [hb]
-  intro L sc st' hpre hr
-  exact callPost_exit (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) hr hpre
-    (by intro p hp; simp at hp; ${arrParams.length ? `rcases hp with ${arrParams.map(() => 'rfl').join(' | ')} <;> first ${arrParams.map(sl => `| exact ⟨${slotLit(sl)}, by simp, rfl, rfl, _, rfl⟩`).join(' ')}` : 'cases hp'})
-    ${result.kind === 'arr' ? `(by simp [RetEnc.renc, hr.pins (.${q(returnedArr!.name)}, ${q(returnedArr!.name + 'L')}) (by simp [fnCtx])])` : 'rfl'}`);
-    return at(f, lines.join('\n'));
+  exact ${exit} hr hpre (by simp) ${hpins} ${retProof}
+· intro s' hout${result.kind === 'unit' ? ` L st' hr
+  cases hout
+  exact ${exit} hr (by decide) (by simp) ${hpins} rfl` : `
+  cases hout`}`;
+    const specArgs = `${q(name)}.Spec realm menv ${locArgs} ${pNames} r`;
+    if (recursive) {
+      lines.push(`\nset_option maxRecDepth 100000 in\ntheorem ${q(name + '_link_lt')} {realm : State} {menv : EnvLoc} ${locsImplicit} (n : Nat) :
+    ∀ ${pBinders} (r : ${outType}), ${q(name)}.measure ${pNames} < n → ${q(name)} ${pNames} = some r → ${specArgs} := by
+  induction n with
+  | zero => intro ${pNames} r h; exact absurd h (Nat.not_lt_zero _)
+  | succ n ih =>
+    intro ${pNames} r hlt hm
+    rw [${q(name)}] at hm
+${indent(proof, 4)}`);
+      lines.push(`\ntheorem ${q(name + '_link')} {realm : State} {menv : EnvLoc} ${locsImplicit} ${pBinders.replace(/\(/g, '{').replace(/\)/g, '}')} {r : ${outType}}
+    (hm : ${q(name)} ${pNames} = some r) : ${specArgs} :=
+  ${q(name + '_link_lt')} _ ${pNames} r (Nat.lt_succ_self _) hm`);
+    } else {
+      lines.push(`\nset_option maxRecDepth 100000 in\ntheorem ${q(name + '_link')} {realm : State} {menv : EnvLoc} ${locsImplicit} ${pBinders.replace(/\(/g, '{').replace(/\)/g, '}')} {r : ${outType}}
+    (hm : ${q(name)} ${pNames} = some r) : ${specArgs} := by
+${indent(proof, 2)}`);
+    }
+    emitted = at(f, lines.join('\n'));
+    return info;
   }
 
-  function isArrayInit(e: ts.Expression) { return ts.isArrayLiteralExpression(e) || ts.isNewExpression(e); }
-  function isBool(e: ts.Expression) {
-    e = strip(e);
-    if (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) return true;
-    return ts.isBinaryExpression(e) && ['<', '>', '<=', '>=', '===', '!==', '==', '!=', '&&', '||'].includes(e.operatorToken.getText(source));
-  }
   function isAssign(k: ts.SyntaxKind) { return k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment; }
-  function binaryToken(op: string, n: ts.Node): ts.BinaryOperator {
-    const m: Record<string, ts.BinaryOperator> = { '+': ts.SyntaxKind.PlusToken, '-': ts.SyntaxKind.MinusToken, '*': ts.SyntaxKind.AsteriskToken, '/': ts.SyntaxKind.SlashToken, '>>': ts.SyntaxKind.GreaterThanGreaterThanToken };
-    return m[op] ?? fail(n, `unsupported compound assignment ${op}=`);
-  }
 }
 
 /** Whether an expression reads only variables (`envOnly` in Lean). */

@@ -33,6 +33,7 @@ function buildMaxHeap(arr: number[]): void {
 }
 
 // Function to heapify a subtree rooted at a given index
+/** @decreases size - index */
 function heapify(arr: number[], index: number, size: number): void {
   let largest = index
   const left = 2 * index + 1

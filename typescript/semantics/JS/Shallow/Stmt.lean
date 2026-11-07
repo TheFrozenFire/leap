@@ -183,7 +183,7 @@ theorem eff_update {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = 
   simp only [SM.step, ha, Option.map_some]
 
 /-- `a[k] = e` for an array variable `a`, inside the array. -/
-theorem eff_index_assign {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+theorem eff_index_assign {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true) (hwr : sl.var ∈ Δ.writable)
     (get : σ → Array Number) (hget : ∀ s, Vars.val s sl.var = .arr (get s))
     {key e : Expr} {fk : σ → Option Int} {fv : σ → Option Number} (hk : SimPure Δ scs key fk)
     (he : SimPure Δ scs e fv) (set : σ → Array Number → σ)
@@ -204,7 +204,7 @@ theorem eff_index_assign {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.i
   obtain ⟨hd, -⟩ := hr.arrays sl.var ⟨sl, hsl, rfl, hinit⟩ _ (hget s)
   have hsize := hd.size_le hr.world
   have hkey : Number.ofInt k = Number.ofNat k.toNat := by rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hb.1]
-  have hr' := hr.writeArr ⟨sl, hsl, rfl, hinit⟩ (hget s) (a' := (get s).set! k.toNat v) (by simpa using hsize)
+  have hr' := hr.writeArr ⟨sl, hsl, rfl, hinit⟩ hwr (hget s) (a' := (get s).set! k.toNat v) (by simpa using hsize)
     (hval s _) (hother s _)
   refine total_assign_index (l := L sl.var) (pk := .ofNat k.toNat) (by simp [evalP, hl, SVal.enc]) ek ev
     (by simp [Enc.enc, propertyKeyP, hkey, Number.toJSString_ofNat (show k.toNat < 2^52 by omega)]; rfl)
@@ -231,7 +231,7 @@ theorem Sim.mono {st : Stmt} {m : SM σ ρ Unit} {scsN : List (Scope ν)} {A A' 
     simp only [outPost, StmtPost.post] at hc ⊢ <;> first
       | exact hc
       | (obtain ⟨h1, scs', h2, h3⟩ := hc; exact ⟨h1, scs', hA _ h2, h3⟩)
-      | (obtain ⟨L, scs', h2, h3, h4⟩ := hc; exact ⟨L, scs', hA _ h2, h3, h4⟩)
+      | (obtain ⟨L, scs', h2, h3, h4, h5⟩ := hc; exact ⟨L, scs', hA _ h2, h3, h4, h5⟩)
 
 /-- An expression statement evaluated for its effect. -/
 theorem sim_expr {e : Expr} {m : SM σ ρ Unit} (h : SimEff Δ scs e m) (A : List (Scope ν) → Prop) :
@@ -261,7 +261,7 @@ theorem sim_continue (l : Option String) :
 
 /-- `return e` with a scalar `e`. -/
 theorem sim_return {α : Type} [Enc α] {e : Expr} {f : σ → Option α} (he : SimPure Δ scs e f) (g : α → ρ)
-    (hg : ∀ (L : ν → Loc) a, RetEnc.renc L (g a) = Enc.enc a) :
+    (hg : ∀ (L : ν → Loc) a, RetEnc.renc L (g a) = Enc.enc a) (hok : ∀ a, Enc.ok a → RetEnc.rok (ν := ν) (g a)) :
     Sim Δ scs (.return (some e)) (SM.ret fun s => (f s).map g) scs (· = scs) := by
   intro E es s σ' ⟨L, hr⟩ hns
   simp only [SM.ret] at hns
@@ -272,7 +272,7 @@ theorem sim_return {α : Type} [Enc α] {e : Expr} {f : σ → Option α} (he : 
     have hm : (SM.ret (ρ := ρ) fun s => (f s).map g) s = .ret (g a) s := by simp [SM.ret, ha]
     rw [hm]
     exact evalStmt_labeled (evalLabeled_return (Total.of_converges
-      (evalP_converges e (he L E es s σ' a hr ha).1) ⟨L, scs, rfl, hr, (hg L a).symm⟩))
+      (evalP_converges e (he L E es s σ' a hr ha).1) ⟨L, scs, rfl, hr, (hg L a).symm, hok a (he L E es s σ' a hr ha).2⟩))
   · exact absurd rfl hns
 
 /-- `return x` for an array variable `x`: the array itself. -/
@@ -286,14 +286,14 @@ theorem sim_return_arr {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.ini
   rw [ha] at hl
   exact evalStmt_labeled (evalLabeled_return (Total.of_converges
     (evalP_converges (.ident _) (v := .object (L sl.var)) (by simpa [evalP, SVal.enc] using hl))
-    ⟨L, scs, rfl, hr, rfl⟩))
+    ⟨L, scs, rfl, hr, rfl, trivial⟩))
 
 /-- `return null` from a function returning `T | null`. -/
 theorem sim_return_null {τ : Type} [RetEnc τ ν] :
     Sim Δ scs (.return (some .null)) (SM.ret (σ := σ) (ρ := Option τ) fun _ => some none) scs (· = scs) := by
   intro E es s σ' ⟨L, hr⟩ _
   exact evalStmt_labeled (evalLabeled_return (Total.of_converges
-    (evalP_converges .null (v := .null) rfl) ⟨L, scs, rfl, hr, rfl⟩))
+    (evalP_converges .null (v := .null) rfl) ⟨L, scs, rfl, hr, rfl, trivial⟩))
 
 /-- `if (c) t else e`. -/
 theorem sim_if {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {t e : Stmt} {mt me : SM σ ρ Unit}
@@ -391,7 +391,7 @@ theorem outPost_tail {E E' : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {r : Res
     | exact h
     | (obtain ⟨L, hL⟩ := h; exact ⟨L, hL.tail⟩)
     | (obtain ⟨h1, x, ⟨sc', rfl⟩, L, hL⟩ := h; exact ⟨h1, scs, rfl, L, hL.tail⟩)
-    | (obtain ⟨L, x, ⟨sc', rfl⟩, hL, hv⟩ := h; exact ⟨L, scs, rfl, hL.tail, hv⟩)
+    | (obtain ⟨L, x, ⟨sc', rfl⟩, hL, hv, ho⟩ := h; exact ⟨L, scs, rfl, hL.tail, hv, ho⟩)
 
 theorem blockRec_lexical {L : ν → Loc} {s : σ} {sc : Scope ν} (E : EnvLoc) (hun : ∀ sl ∈ sc, sl.init = false) :
     ({ (({ outer := some E } : EnvRec)) with

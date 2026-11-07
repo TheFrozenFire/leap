@@ -4,3 +4,5 @@ import TheAlgorithmsShallow.SelectionSort
 import TheAlgorithmsShallow.GnomeSort
 import TheAlgorithmsShallow.ShellSort
 import TheAlgorithmsShallow.InterpolationSearch
+import TheAlgorithmsShallow.HeapSort
+import TheAlgorithmsShallow.BinarySearch

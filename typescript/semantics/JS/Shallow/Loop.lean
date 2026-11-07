@@ -296,9 +296,9 @@ theorem forBody_post {Es EsB : List EnvLoc} {scs scsB : List (Scope ν)} {μ : �
     cases cpl <;> simp only [outPost, StmtPost.post] at h ⊢
     simp only [SM.afterBody] at hR
     simp only [StmtPost.loopBody, ← hR, outPost]
-    obtain ⟨L, x, hx, hrep, hv⟩ := h
+    obtain ⟨L, x, hx, hrep, hv, ho⟩ := h
     rw [hx] at hrep
-    exact ⟨L, scs, rfl, exitL L _ _ hrep, hv⟩
+    exact ⟨L, scs, rfl, exitL L _ _ hrep, hv, ho⟩
 
 /-- `for (; c; u) b` with the measure `μ`. -/
 theorem sim_for {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → Option Bool}

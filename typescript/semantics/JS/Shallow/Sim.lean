@@ -32,6 +32,8 @@ class Enc (α : Type) where
 instance : Enc Number := ⟨.number, fun _ => True⟩
 instance : Enc Int := ⟨fun k => .number (.ofInt k), fun k => k.natAbs ≤ 2^53⟩
 instance : Enc Bool := ⟨.bool, fun _ => True⟩
+/-- The value of a call of a function without a result. -/
+instance : Enc Unit := ⟨fun _ => .undefined, fun _ => True⟩
 /-- An integer or `null`, the values of `number | null`. -/
 instance : Enc (Option Int) := ⟨fun | some k => .number (.ofInt k) | none => .null,
   fun | some k => k.natAbs ≤ 2^53 | none => True⟩
@@ -67,19 +69,28 @@ instance : Slotted Bool where
   ok_of_toS _ _ := trivial
   scalar _ _ h := by cases h
 
-/-- The deep value a shallow return value encodes, given the locations of the array variables. -/
+/-- The deep value a shallow return value encodes, given the locations of the array variables,
+and the representation invariant of returned values. -/
 class RetEnc (ρ ν : Type) where
   renc : (ν → Loc) → ρ → Value
+  rok : ρ → Prop
 
-instance {ν : Type} : RetEnc Number ν := ⟨fun _ => .number⟩
-instance {ν : Type} : RetEnc Int ν := ⟨fun _ k => .number (.ofInt k)⟩
-instance {ν : Type} : RetEnc Bool ν := ⟨fun _ => .bool⟩
-instance {ν : Type} : RetEnc Unit ν := ⟨fun _ _ => .undefined⟩
+instance {ν : Type} : RetEnc Number ν := ⟨fun _ => .number, fun _ => True⟩
+instance {ν : Type} : RetEnc Int ν := ⟨fun _ k => .number (.ofInt k), fun k => k.natAbs ≤ 2^53⟩
+instance {ν : Type} : RetEnc Bool ν := ⟨fun _ => .bool, fun _ => True⟩
+instance {ν : Type} : RetEnc Unit ν := ⟨fun _ _ => .undefined, fun _ => True⟩
 /-- `T | null`. -/
 instance {ρ ν : Type} [RetEnc ρ ν] : RetEnc (Option ρ) ν :=
-  ⟨fun L r => match r with | some r => RetEnc.renc L r | none => .null⟩
+  ⟨fun L r => match r with | some r => RetEnc.renc L r | none => .null,
+   fun r => match r with | some r => RetEnc.rok (ν := ν) r | none => True⟩
 /-- An array variable, returned by identity. -/
-instance {ν : Type} : RetEnc ν ν := ⟨fun L x => .object (L x)⟩
+instance {ν : Type} : RetEnc ν ν := ⟨fun L x => .object (L x), fun _ => True⟩
+
+theorem RetEnc.renc_optInt {ν : Type} (L : ν → Loc) (a : Option Int) : RetEnc.renc L a = Enc.enc a := by
+  cases a <;> rfl
+
+theorem RetEnc.rok_optInt {ν : Type} {a : Option Int} (h : RetEnc.rok (ν := ν) a) : Enc.ok a := by
+  cases a <;> exact h
 
 section judgments
 
@@ -94,7 +105,8 @@ def outPost (Δ : Fn ν) (Es : List EnvLoc) (scsN : List (Scope ν)) (A : List (
       fun _ _ => False, fun _ _ => False⟩
   | .cont l s' => ⟨fun _ => False, fun _ _ => False, fun _ _ => False,
       fun l' st' => l' = l ∧ ∃ scs', A scs' ∧ Rep Δ Es scs' s' st', fun _ _ => False⟩
-  | .ret r s' => ⟨fun _ => False, fun v st' => ∃ L scs', A scs' ∧ RepL Δ L Es scs' s' st' ∧ v = RetEnc.renc L r,
+  | .ret r s' => ⟨fun _ => False, fun v st' => ∃ L scs', A scs' ∧ RepL Δ L Es scs' s' st' ∧ v = RetEnc.renc L r ∧
+      RetEnc.rok (ν := ν) r,
       fun _ _ => False, fun _ _ => False, fun _ _ => False⟩
   | .stuck => ⟨fun _ => True, fun _ _ => True, fun _ _ => True, fun _ _ => True, fun _ _ => True⟩
 

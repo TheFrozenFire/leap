@@ -9,3 +9,4 @@ import JS.Shallow.Loop
 import JS.Shallow.Call
 import JS.Shallow.Math
 import JS.Shallow.Swap
+import JS.Shallow.Effects

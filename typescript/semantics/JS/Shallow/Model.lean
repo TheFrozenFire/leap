@@ -80,6 +80,12 @@ instance : Monad (SM σ ρ) where
   | some r => .ret r s
   | none => .stuck
 
+/-- `return e` for an expression `e` whose evaluation changes the state. -/
+def retWith (m : σ → Option (ρ × σ)) : SM σ ρ Unit := fun s =>
+  match m s with
+  | some (r, s') => .ret r s'
+  | none => .stuck
+
 /-- `break` with an optional label. -/
 @[inline] def brk (l : Option String) : SM σ ρ Unit := fun s => .brk l s
 

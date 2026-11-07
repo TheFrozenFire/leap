@@ -194,7 +194,7 @@ variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {L : ν → Loc}
 /-- A later world that keeps every record and every object except the array of the live
 variable `x`, which then holds the contents of `x` in `s'`. -/
 theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {x : ν}
-    (hx : Live scs x) {a : Array Number} (ha : Vars.val s x = .arr a) {a' : Array Number} {s' : σ}
+    (hx : Live scs x) (hwr : x ∈ Δ.writable) {a : Array Number} (ha : Vars.val s x = .arr a) {a' : Array Number} {s' : σ}
     (hx' : Vars.val s' x = .arr a') (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y)
     {st' : State} (hw : World st') (henv : ∀ e, e < st.envs.size → st'.env? e = st.env? e)
     (hesize : st.envs.size ≤ st'.envs.size) (hosize : st.objs.size ≤ st'.objs.size)
@@ -220,7 +220,7 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
       hint.trans h.keeps.intrinsics, hglob.trans h.keeps.globalEnv⟩
     have hne : l ≠ L x := by
       rintro rfl
-      rcases hown with h' | h'
+      rcases hown hwr with h' | h'
       · lomega
       · exact ho h'
     rw [hobj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) hne]
@@ -457,7 +457,7 @@ theorem map_number_set (a : Array Number) (k : Nat) (v : Number) :
   simp [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.map_set]
 
 /-- A destructuring swap of two elements of an array variable. -/
-theorem eff_swap {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+theorem eff_swap {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true) (hwr : sl.var ∈ Δ.writable)
     (get : σ → Array Number) (hget : ∀ s, Vars.val s sl.var = .arr (get s))
     {k1E k2E v1E v2E : Expr} {fk1 fk2 : σ → Option Int} {fv1 fv2 : σ → Option Number}
     (hk1 : SimPure Δ scs k1E fk1) (hk2 : SimPure Δ scs k2E fk2) (hv1 : SimPure Δ scs v1E fv1)
@@ -494,7 +494,7 @@ theorem eff_swap {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = tr
     (by rw [ek2]; simp [Enc.enc, hkey k2 hb2.1]) (by simpa using hb1.2) (by simpa using hb2') (fun _ _ h => h)
     (fun v st' hw' henv' hes hos hobj hint hglob hd' => ⟨set s (((get s).set! k1.toNat x1).set! k2.toNat x2),
       by simp [SM.step, hx1, hx2, hk1v, hk2v, upd, hb1, hb2i, hb2.1], L, ?_⟩)
-  refine hr.change ⟨sl, hsl, rfl, hinit⟩ (hget s) (hval s _) (hother s _) hw' (fun e _ => henv' e) hes hos hobj hint hglob ?_
+  refine hr.change ⟨sl, hsl, rfl, hinit⟩ hwr (hget s) (hval s _) (hother s _) hw' (fun e _ => henv' e) hes hos hobj hint hglob ?_
   simp only [DenseNumbers, map_number_set]
   exact hd'
 

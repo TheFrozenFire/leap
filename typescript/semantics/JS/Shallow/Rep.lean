@@ -100,8 +100,8 @@ theorem KeepsBut.refl (s : State) (owned : List Loc) : KeepsBut s s owned :=
 
 /-- The fixed parts of a running call: the caller's state `s₀`, an earlier world `realm` whose
 cells the call keeps, the function environment record and the closure's environment, the
-record's `this` binding and arguments object, the caller's arrays the call may write, and the
-array parameters with the locations they hold. -/
+record's `this` binding and arguments object, the caller's arrays the call may write, the
+array parameters with the locations they hold, and the array variables the body may write. -/
 structure Fn (ν : Type) where
   s₀ : State
   realm : State
@@ -111,6 +111,7 @@ structure Fn (ν : Type) where
   argsL : Loc
   owned : List Loc
   pins : List (ν × Loc)
+  writable : List ν
 
 section
 
@@ -150,7 +151,7 @@ structure RepL (Δ : Fn ν) (L : ν → Loc) (Es : List EnvLoc) (scs : List (Sco
   nodup : ("arguments" :: names scs).Nodup
   ints : ∀ x, Live scs x → ∀ k, Vars.val s x = .int k → k.natAbs ≤ 2^53
   arrays : ∀ x, Live scs x → ∀ a, Vars.val s x = .arr a →
-    DenseNumbers st (L x) a ∧ Δ.realm.objs.size ≤ L x ∧ (Δ.s₀.objs.size ≤ L x ∨ L x ∈ Δ.owned)
+    DenseNumbers st (L x) a ∧ Δ.realm.objs.size ≤ L x ∧ (x ∈ Δ.writable → Δ.s₀.objs.size ≤ L x ∨ L x ∈ Δ.owned)
   distinct : ∀ x y, Live scs x → Live scs y → ∀ a b, Vars.val s x = .arr a → Vars.val s y = .arr b →
     x ≠ y → L x ≠ L y
   pins : ∀ p ∈ Δ.pins, L p.1 = p.2
@@ -556,7 +557,7 @@ def arrayWrite (st : State) (l : Loc) (a : Array Number) : State :=
 
 /-- Writing the contents of an array variable. -/
 theorem writeArr {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {x : ν}
-    (hx : Live scs x) {a : Array Number} (ha : Vars.val s x = .arr a) {a' : Array Number}
+    (hx : Live scs x) (hwr : x ∈ Δ.writable) {a : Array Number} (ha : Vars.val s x = .arr a) {a' : Array Number}
     (hsize : a'.size ≤ 2^32 - 1) {s' : σ} (hx' : Vars.val s' x = .arr a')
     (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) :
     RepL Δ L Es scs s' (arrayWrite st (L x) a') := by
@@ -577,7 +578,7 @@ theorem writeArr {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
       fun l hl ho' => ?_, fun e he => h.keeps.env e he, h.keeps.intrinsics, h.keeps.globalEnv⟩
     have hne : L x ≠ l := by
       rintro rfl
-      rcases hown with h' | h'
+      rcases hown hwr with h' | h'
       · lomega
       · exact ho' h'
     simp only [arrayWrite, obj?_setObj, hne, ↓reduceIte]

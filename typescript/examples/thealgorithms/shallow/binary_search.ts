@@ -40,6 +40,7 @@ export function binarySearchIterative(
   return array[middle] === target ? middle : null
 }
 
+/** @decreases end - start + 1 */
 export function binarySearchRecursive(
   array: number[],
   target: number,
