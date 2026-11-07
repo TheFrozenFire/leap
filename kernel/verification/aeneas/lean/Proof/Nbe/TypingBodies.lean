@@ -368,4 +368,33 @@ theorem infer_compound_closure_1_call_once_body (W : World)
   rcases z with ⟨r, en1⟩
   cases r <;> rfl
 
+/-- The proposition binder closure instantiates its captured type and tests
+whether the instantiation is a proposition. -/
+theorem is_prop_type_closure_closure_call_once_body (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
+    (ih : CoreSpec W names fs) :
+    Contract.is_prop_type_closure_closure_call_once W names (Proof.Core.body fs) := by
+  intro self p a out h G Δ cp ca hinv hp ha hbp hba hup hua
+  dsimp only [Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once,
+    Proof.Core.body] at h
+  obtain ⟨⟨r, en⟩, hi, h⟩ := bind_eq_ok h
+  obtain ⟨G1, Δ1, hg1, hf1, hinv1, hs1, hq1⟩ :=
+    ih.instantiate self p a _ hi G Δ cp ca hinv hp ha hbp hba hup hua
+  cases r with
+  | Err err =>
+    cases Result.ok_injective h
+    exact ⟨G1, Δ1, hg1, hf1, hinv1, hs1, fun _ h => by cases h⟩
+  | Ok b =>
+    obtain ⟨B, hB, hsc, hu, hat⟩ := hq1 b rfl
+    have hup1 : G1.UsableVal Δ1 b :=
+      hu _ (LocalOrigin.allows_frameBT (LocalOrigin.join_allows hup hua) hf1)
+    obtain ⟨G2, Δ2, hg2, hf2, hinv2, hs2, hq2⟩ :=
+      ih.is_prop_type en b out h G1 Δ1 B hinv1 hB (hsc _ ⟨hf1.depth ▸ hbp, hf1.depth ▸ hba⟩) hup1
+    refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hinv2, hs1.trans hs2, fun l hl => ?_⟩
+    have hprop := hq2 l hl
+    have hat2 := (hat.grow hg2.locals).frameBT hf2
+    have hprop2 := hprop.restrict hu
+    exact fun Δ'' hc ho hps hscope =>
+      ⟨B, hat2 Δ'' hc ho hps hscope, hprop2 Δ'' hc ho hps hscope⟩
+
 end Kernel.Proof.Nbe
