@@ -207,4 +207,12 @@ def RecordComparisonsSpec (W : World) (names : verified_arena.Arena env.NameKey)
       (verdict = true → ConversionBatch W G (Rd.ofEngine names self) iter.remaining) →
       Inv W G Δ names self' ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self')
 
+/-- Guarding the verified conversion continuation preserves its step contract. -/
+def GuardedConvSpec (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.conv_closure_call_once W names fs →
+    ConvStepContract W names (fun self x y => nbe.Engine.guarded
+      ⟨Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepError.call_once fs⟩
+      self (x, y))
+
 end Kernel.Proof.Nbe.NeedsBC
