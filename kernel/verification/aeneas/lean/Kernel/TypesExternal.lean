@@ -1,8 +1,9 @@
--- External types not provided by Aeneas. Concrete library models are imported below.
+-- External types not provided by Aeneas. Library models are imported below; the types left here are opaque.
 module
 public import Aeneas
 public import Kernel.Model.BigUintTypes
 public import Kernel.Model.StdTypes
+public import Kernel.Model.CollectionsTypes
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -19,29 +20,9 @@ set_option maxHeartbeats 1000000
 /- You can set the `maxRecDepth` value with the `-max-recdepth` CLI option -/
 set_option maxRecDepth 2048
 
-/-- [core::mem::alignment::Alignment]
-    Source: '/rustc/library/core/src/mem/alignment.rs', lines 17:0-17:20
-    Name pattern: [core::mem::alignment::Alignment]
-    Visibility: public -/
-@[rust_type "core::mem::alignment::Alignment"]
-axiom core.mem.alignment.Alignment : Type
+/-- A shell handle interpreted by `Kernel.Shell.joinResult`, outside the sequential semantic roots.
 
-/-- [std::collections::hash::map::HashMap]
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 245:0-250:1
-    Name pattern: [std::collections::hash::map::HashMap]
-    Visibility: public -/
-@[rust_type "std::collections::hash::map::HashMap"]
-axiom std.collections.hash.map.HashMap (K : Type _) (V : Type _) (S : Type _)
-  (A : Type _) : Type
-
-/-- [core::io::error::Error]
-    Source: '/rustc/library/core/src/io/error.rs', lines 87:0-87:16
-    Name pattern: [core::io::error::Error]
-    Visibility: public -/
-@[rust_type "core::io::error::Error"]
-axiom core.io.error.Error : Type
-
-/-- [std::thread::join_handle::JoinHandle]
+    [std::thread::join_handle::JoinHandle]
     Source: '/rustc/library/std/src/thread/join_handle.rs', lines 71:0-71:24
     Name pattern: [std::thread::join_handle::JoinHandle]
     Visibility: public -/
@@ -65,104 +46,29 @@ structure core.num.niche_types.NonZeroUsizeInner : Type where
   val : Std.Usize
   ne_zero : val.val ≠ 0
 
-/-- [std::collections::hash::set::HashSet]
-    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 126:0-130:1
-    Name pattern: [std::collections::hash::set::HashSet]
-    Visibility: public -/
-@[rust_type "std::collections::hash::set::HashSet"]
-axiom std.collections.hash.set.HashSet (T : Type _) (S : Type _) (A : Type _) :
-  Type
+/-- A reader-thread channel hidden by the `ingest.lines` shell contract.
 
-/-- [core::mem::maybe_uninit::MaybeUninit]
-    Source: '/rustc/library/core/src/mem/maybe_uninit.rs', lines 355:0-355:24
-    Name pattern: [core::mem::maybe_uninit::MaybeUninit]
-    Visibility: public -/
-@[rust_type "core::mem::maybe_uninit::MaybeUninit"]
-axiom core.mem.maybe_uninit.MaybeUninit (T : Type _) : Type
-
-/-- [std::collections::hash::map::Iter]
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1575:0-1575:33
-    Name pattern: [std::collections::hash::map::Iter]
-    Visibility: public -/
-@[rust_type "std::collections::hash::map::Iter"]
-axiom std.collections.hash.map.Iter (K : Type _) (V : Type _) : Type
-
-/-- [std::collections::hash::map::VacantEntry]
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1999:0-2004:1
-    Name pattern: [std::collections::hash::map::VacantEntry]
-    Visibility: public -/
-@[rust_type "std::collections::hash::map::VacantEntry" (mutRegions := #[0])]
-axiom std.collections.hash.map.VacantEntry (K : Type _) (V : Type _) (A :
-  Type _) : Type
-
-/-- [std::collections::hash::map::OccupiedEntry]
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1977:0-1982:1
-    Name pattern: [std::collections::hash::map::OccupiedEntry]
-    Visibility: public -/
-@[rust_type "std::collections::hash::map::OccupiedEntry" (mutRegions := #[0])]
-axiom std.collections.hash.map.OccupiedEntry (K : Type _) (V : Type _) (A :
-  Type _) : Type
-
-/-- [std::collections::hash::set::IntoIter]
-    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1469:0-1472:1
-    Name pattern: [std::collections::hash::set::IntoIter]
-    Visibility: public -/
-@[rust_type "std::collections::hash::set::IntoIter"]
-axiom std.collections.hash.set.IntoIter (K : Type _) (A : Type _) : Type
-
-/-- [std::ffi::os_str::OsStr]
-    Source: '/rustc/library/std/src/ffi/os_str.rs', lines 115:0-115:16
-    Name pattern: [std::ffi::os_str::OsStr]
-    Visibility: public -/
-@[rust_type "std::ffi::os_str::OsStr"]
-axiom std.ffi.os_str.OsStr : Type
-
-/-- [std::ffi::os_str::OsString]
-    Source: '/rustc/library/std/src/ffi/os_str.rs', lines 93:0-93:19
-    Name pattern: [std::ffi::os_str::OsString]
-    Visibility: public -/
-@[rust_type "std::ffi::os_str::OsString"]
-axiom std.ffi.os_str.OsString : Type
-
-/-- [std::sync::mpsc::Receiver]
+    [std::sync::mpsc::Receiver]
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 181:0-181:22
     Name pattern: [std::sync::mpsc::Receiver]
     Visibility: public -/
 @[rust_type "std::sync::mpsc::Receiver"]
 axiom std.sync.mpsc.Receiver (T : Type _) : Type
 
-/-- [std::sync::mpsc::SyncSender]
+/-- A reader-thread channel hidden by the `ingest.lines` shell contract.
+
+    [std::sync::mpsc::SyncSender]
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 399:0-399:24
     Name pattern: [std::sync::mpsc::SyncSender]
     Visibility: public -/
 @[rust_type "std::sync::mpsc::SyncSender"]
 axiom std.sync.mpsc.SyncSender (T : Type _) : Type
 
-/-- [std::sync::once_lock::OnceLock]
+/-- A trusted interior-mutability boundary: the generated static aliases three cells and the API omits state updates. See `Kernel.Model.onceInit` and the reachability documentation in `Kernel.Model.Collections`.
+
+    [std::sync::once_lock::OnceLock]
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22
     Name pattern: [std::sync::once_lock::OnceLock]
     Visibility: public -/
 @[rust_type "std::sync::once_lock::OnceLock"]
 axiom std.sync.once_lock.OnceLock (T : Type _) : Type
-
-/-- [rustc_hash::FxHasher]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 65:0-65:19
-    Name pattern: [rustc_hash::FxHasher]
-    Visibility: public -/
-@[rust_type "rustc_hash::FxHasher"]
-axiom rustc_hash.FxHasher : Type
-
-/-- [smallvec::SmallVec]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 833:0-833:29
-    Name pattern: [smallvec::SmallVec]
-    Visibility: public -/
-@[rust_type "smallvec::SmallVec"]
-axiom smallvec.SmallVec (A : Type _) (Clause0_Item : Type _) : Type
-
-/-- [smallvec::IntoIter]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2460:0-2460:29
-    Name pattern: [smallvec::IntoIter]
-    Visibility: public -/
-@[rust_type "smallvec::IntoIter"]
-axiom smallvec.IntoIter (A : Type _) (Clause0_Item : Type _) : Type
-
