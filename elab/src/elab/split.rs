@@ -22,19 +22,16 @@ impl<C: Core> Elab<C> {
         }
         let g = self.main_goal_pub(goals)?;
         let target = self.goal_type(g);
-        let loc = stx.arg(2);
-        let hyp = if loc.nargs() == 0 {
-            None
-        } else {
-            let l = loc.arg(0).arg(1);
-            if l.kind() == self.k.tactic_location_wildcard || l.arg(0).nargs() != 1 || l.arg(1).nargs() > 0 {
-                return err("split: one hypothesis or the target expected");
+        let hyp = match self.expand_location(&stx.arg(2)) {
+            Some((hs, true)) if hs.is_empty() => None,
+            Some((hs, false)) if hs.len() == 1 => {
+                let Some(n) = hs[0].ident_name() else { return err("split at: hypothesis expected") };
+                if self.resolve_local(n).is_none() {
+                    return err("split at: unknown hypothesis");
+                }
+                Some(n)
             }
-            let Some(n) = l.arg(0).arg(0).ident_name() else { return err("split at: hypothesis expected") };
-            if self.resolve_local(n).is_none() {
-                return err("split at: unknown hypothesis");
-            }
-            Some(n)
+            _ => return err("split: one hypothesis or the target expected"),
         };
         let e = match hyp {
             None => target,

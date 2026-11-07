@@ -1,7 +1,7 @@
 //! Tactics over hypotheses and the target (Lean's `BuiltinTactic.lean`, `Change.lean` and the
 //! `by_cases`, `exfalso`, `left`/`right` and `funext` macros).
 use super::Elab;
-use super::tactic::Goals;
+use super::tactic::{Goals, Rule};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{MKind, R, Transparency as T, err};
@@ -122,7 +122,19 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_change(&mut self, t_stx: &Syntax, loc: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let target = self.goal_type(g);
-        let hyps: Vec<u32> = if loc.nargs() == 0 { Vec::new() } else { self.local_ids(&loc.arg(0).arg(1).arg(0))? };
+        let hyps: Vec<u32> = match self.expand_location(loc) {
+            Some((hs, false)) => {
+                let mut out = Vec::new();
+                for h in &hs {
+                    let Some(n) = h.ident_name() else { return err("change at: hypothesis expected") };
+                    let Some((x, _)) = self.resolve_local(n) else { return err("change at: unknown hypothesis") };
+                    out.push(self.m.fvar_id(x));
+                }
+                out
+            }
+            Some((hs, true)) if hs.is_empty() => Vec::new(),
+            _ => return err("change: one hypothesis or the target expected"),
+        };
         let old = match hyps.as_slice() {
             [] => target,
             [h] => self.m.fdecl(*h).ty,
@@ -183,6 +195,100 @@ impl<C: Core> Elab<C> {
         let p = self.m.instantiate_mvars(p);
         let (gp, gn) = self.by_cases_core(g, p, name)?;
         goals.splice(0..1, [gp, gn]);
+        Ok(())
+    }
+
+    /// `if (h :)? c then pos else neg` (Lean's `expandIfThenElse`): `open Classical in refine if h : c
+    /// then ?pos else ?neg; case pos => pos; case neg => neg`, a hole branch left as a goal.
+    pub(super) fn tac_if(&mut self, stx: &Syntax, dep: bool, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        let a = if dep { 3 } else { 1 };
+        let name = match dep.then(|| stx.arg(1).arg(0).ident_name()).flatten() {
+            Some(n) => n,
+            None => {
+                let h = self.m.n("h");
+                self.inaccessible(h)
+            }
+        };
+        let p = self.with_synthesize(|el| el.elab_type(&stx.arg(a)))?;
+        let p = self.m.instantiate_mvars(p);
+        let (gp, gn) = self.by_cases_core(g, p, name)?;
+        let mut out = Vec::new();
+        for (sg, branch) in [(gp, stx.arg(a + 2)), (gn, stx.arg(a + 4))] {
+            if branch.kind() == self.k.hole || branch.kind() == self.k.synthetic_hole {
+                out.push(sg);
+                continue;
+            }
+            let mut gs: Goals = vec![sg];
+            self.eval_tactic(&branch, &mut gs)?;
+            if let Some(&u) = gs.iter().find(|&&u| !self.m.is_assigned(u)) {
+                let ty = self.goal_type(u);
+                return err(format!("unsolved goals: {}", self.show(ty)));
+            }
+        }
+        goals.splice(0..1, out);
+        Ok(())
+    }
+
+    /// Mathlib's `set a (: ty)? := val (with ←? h)?`: the let variable `a := val`; unless `set!`,
+    /// `try rewrite [show val = a from rfl] at *`; and `h : a = val` (`val = a` with `←`) by `rfl`.
+    pub(super) fn tac_set(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let rest = stx.arg(2);
+        let a = rest.arg(0).arg(0).ident_name().unwrap_or_else(|| self.m.n("a"));
+        let g = self.main_goal_pub(goals)?;
+        let target = self.goal_type(g);
+        let (ty, val) = if rest.arg(1).nargs() > 0 {
+            let ty = self.with_synthesize(|el| el.elab_type(&rest.arg(1).arg(1)))?;
+            let v = self.with_synthesize(|el| el.elab_ensuring(&rest.arg(3), Some(ty)))?;
+            (ty, v)
+        } else {
+            let v = self.with_synthesize(|el| el.elab_term(&rest.arg(3), None, true, true))?;
+            (self.m.infer(v)?, v)
+        };
+        let (ty, val) = (self.m.instantiate_mvars(ty), self.m.instantiate_mvars(val));
+        // `define` and `intro1P`.
+        let let_ty = self.m.st().mk(E::Let(a, ty, val, target, false));
+        let ng = self.m.new_mvar(let_ty, MKind::SyntheticOpaque);
+        self.m.assign(g, ng);
+        let ng = self.mvar_id(ng);
+        let (x, g) = self.intro_n(ng, 1, &[a], false, true)?;
+        let xe = self.m.st().fvar(x[0]);
+        goals[0] = g;
+        if stx.arg(1).nargs() == 0 {
+            let eq = self.mk_eq(val, xe)?;
+            let refl = self.mk_eq_refl(val)?;
+            let this = self.m.n("this");
+            let b = self.m.st().bvar(0);
+            let rule = self.m.st().mk(E::Let(this, eq, refl, b, true));
+            // `withLocation` at `*`: the target, then the hypotheses from the newest.
+            let _ = self.backtracking(goals, |me, gs| me.rewrite_target(Rule::Term(rule), false, gs));
+            let g = self.main_goal_pub(goals)?;
+            self.goal_type(g);
+            let lctx = self.m.lctx();
+            for y in self.m.ctx_fvars(lctx).into_iter().rev() {
+                if y != x[0] {
+                    let _ = self.backtracking(goals, |me, gs| {
+                        let g = me.main_goal_pub(gs)?;
+                        me.goal_type(g);
+                        me.rewrite_hyp(Rule::Term(rule), false, y, gs)
+                    });
+                }
+            }
+        }
+        let with = rest.arg(4);
+        if with.nargs() > 0 {
+            let h = with.arg(2).arg(0).ident_name().unwrap_or_else(|| self.m.n("h"));
+            let (hty, prf) = if with.arg(1).nargs() > 0 {
+                (self.mk_eq(val, xe)?, self.mk_eq_refl(val)?)
+            } else {
+                (self.mk_eq(xe, val)?, self.mk_eq_refl(xe)?)
+            };
+            let g = self.main_goal_pub(goals)?;
+            self.goal_type(g);
+            let g = self.assert_hyp(g, h, hty, prf)?;
+            goals[0] = self.intro_n(g, 1, &[h], false, true)?.1;
+        }
         Ok(())
     }
 
