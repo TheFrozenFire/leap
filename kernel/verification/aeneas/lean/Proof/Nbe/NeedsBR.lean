@@ -55,4 +55,11 @@ def DefinitionSyntaxSpec (W : World) (names : verified_arena.Arena env.NameKey) 
   ∀ self G Δ n d value hints, Inv W G Δ names self → W.decl n = some d →
     d.kind = .Definition value hints → ¬ HasFree W value
 
+/-- Level-list comparison preserves the invariant and identifies equal level readings. -/
+def LevelsEqSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self al bl out, nbe.Engine.levels_eq self al bl = ok out →
+    ∀ G Δ us vs, Inv W G Δ names self →
+      (Rd.ofEngine names self).LvlsReads al us → (Rd.ofEngine names self).LvlsReads bl vs →
+      EnginePost W names G Δ self (.Ok out.1, out.2) (fun _ _ _ b => b = true → us = vs)
+
 end Kernel.Proof.Nbe.NeedsBR

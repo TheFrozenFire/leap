@@ -383,6 +383,18 @@ def MajorContract (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out
         (fun d g => ValOut key o (fun d' D => Derives W d' (.majorPremise n us args D)) d g)
 
+/-- Same-family comparison certifies the input types at their common origin. -/
+def SameFamilyContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → nbe.V →
+      Result (core.result.Result Bool error_ast.Error × nbe.Engine)) :
+    Prop :=
+  ∀ (self : nbe.Engine) v w out, f self v w = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      ReadsVal (Rd.ofEngine names self) w b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ v → G.UsableVal Δ w →
+      EnginePost W names G Δ self out fun Δ' G' _ r =>
+        r = true → AtOrigin G' (G.pairOrigin v w) Δ' fun Δ'' => Derives W Δ'' (.sameFamily a b)
+
 /-- Pairwise comparison of the remaining arguments in a same-family test. -/
 def SameFamilyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : core.iter.adapters.zip.Zip (core.slice.iter.Iter nbe.V) (core.slice.iter.Iter nbe.V) →
@@ -758,8 +770,9 @@ def apply_many (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def apply_many_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def same_family_instance (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def same_family_instance (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  SameFamilyContract W names (Proof.Core.same_family_instance fs)
 def same_family_instance_loop (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   SameFamilyLoopContract W names (Proof.Core.same_family_instance_loop fs)
@@ -1111,7 +1124,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.same_family_instance.admissible (SameFamilyContract W names)
+      (by unfold SameFamilyContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.same_family_instance_loop.admissible (SameFamilyLoopContract W names)
       (by unfold SameFamilyLoopContract; admissible_ok_imp)
