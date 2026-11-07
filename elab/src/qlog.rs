@@ -1357,8 +1357,8 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
     if let Some(t) = std::env::var("LEAP_QSTATS").ok().and_then(|x| x.parse::<u64>().ok())
         && instr >= t
     {
-        let ins: Vec<String> = q.ins.iter().map(|&e| crate::pp::pp(m, e, 6)).collect();
-        eprintln!("query decl {index} {} {:.1} M: {}", KIND_NAMES[q.kind as usize], instr as f64 / 1e6, ins.join("  =?=  "));
+        let ins: Vec<String> = q.ins.iter().map(|&e| crate::pp::pp(m, e, 3)).collect();
+        eprintln!("query decl {index} {} {instr}: {}", KIND_NAMES[q.kind as usize], ins.join("  =?=  "));
     }
     if let Some(r) = &mut stats.reuse {
         r.record(m, q, instr, index);
