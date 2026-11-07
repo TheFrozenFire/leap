@@ -114,11 +114,12 @@ structure SemWorld (W : World) (R : Reading V) : Prop where
     s = appN C (ps ++ (List.range fields.val).map fun i => field (i + 1) s)
 
 /-- The term-level locals of the frame are satisfied: each local's type
-mentions no rigid variable (`FrameMatches.rigidFree`), its value lies in the
-meaning of every type view its type realizes, and a let-local equals its
-defining term's denotation. -/
+mentions no rigid variable (`FrameMatches.rigidFree`), has satisfied leaves and
+is a graded type ready at a sort under no source variables, its value lies in the meaning of every type
+view its type realizes, and a let-local equals its defining term's denotation. -/
 def FrameSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : Prop :=
-  ∀ i l, Δ.locals i = some l → l.ty.Below 0 ∧
+  ∀ i l, Δ.locals i = some l → l.ty.Below 0 ∧ LeafSat W R Δ θ l.ty ∧
+    ((∃ u, ReadyVal W Δ l.ty ⟨.code (.sort u), []⟩) ∧ ValGraded W R Δ θ l.ty) ∧
     (∀ T, TypeRealizes W Δ R θ l.ty T → θ.loc l.id ∈ˢ T.meaning) ∧ ∀ t, l.value = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc l.id)
 
 /-- The cells a term mentions denote the corresponding values of `ρ` and carry
@@ -158,19 +159,20 @@ def InferSoundIO (W : World) (R : Reading V) : Prop :=
     ReadyTerm W Δ σ e τ₀ ι → InferD W Δ .io σ e τ → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
     TypeRealizes W Δ R θ τ T → IORelN (SubjectNeutral W Δ σ e) T y
 
-/-- **Evaluation** of a ready term: the term evaluates to a graded value with
-satisfied leaves, denoting the term and ready at the term's type. -/
+/-- **Evaluation** of a ready term with good captures: the term evaluates to a
+good value, denoting the term and ready at the term's type. -/
 def EvalSound (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ σ e τ ι v ρ y, SemWorld W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
     ReadyTerm W Δ σ e τ ι → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y → EvalD W Δ σ e v →
     ValDenotes W R Δ θ v y ∧ ReadyVal W Δ v ⟨.code τ, ι⟩ ∧ ValGraded W R Δ θ v ∧
-      LeafSat W R Δ θ v
+      LeafSat W R Δ θ v ∧ Good W R Δ θ v
 
 /-- **The typed fundamental lemma**: a satisfied-ready value with satisfied
-leaves denotes, and is in the typed relation at its descriptor. -/
+leaves denotes, is in the typed relation at its descriptor, and is good. -/
 def ReadySound (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ v A, SemWorld W R → FrameSat W R Δ θ → ReadySat W R Δ θ v A → LeafSat W R Δ θ v →
-    (∃ x, ValDenotes W R Δ θ v x) ∧ ∀ x, ValDenotes W R Δ θ v x → TypedRel W R Δ θ A v x
+    (∃ x, ValDenotes W R Δ θ v x) ∧ (∀ x, ValDenotes W R Δ θ v x → TypedRel W R Δ θ A v x) ∧
+      Good W R Δ θ v
 
 /-- **Ready terms denote and are well-denoted**: con-leche's grading is a
 consequence of typed provenance. -/
@@ -188,13 +190,12 @@ def VTypeSound (W : World) (R : Reading V) (g : Grade) : Prop :=
     TypeRealizes W Δ R θ τ T →
     (g = .full → ValGraded W R Δ θ a ∧ IOMem T x) ∧ IORelN a.IsNeutral T x
 
-/-- **Weak head reduction**, con-leche's `RedSem`: at a valuation where a
-graded subject with satisfied leaves is not the proof point, its reduct is
-graded, has satisfied leaves and the same denotation. -/
+/-- **Weak head reduction**, con-leche's `RedSem`: at a valuation where a good
+subject is not the proof point, its reduct is good with the same denotation. -/
 def WhnfSound (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ a b x, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ a → ValGraded W R Δ θ a →
+  ∀ Δ θ a b x, SemWorld W R → FrameSat W R Δ θ → Good W R Δ θ a →
     ValDenotes W R Δ θ a x → x ≠ pt → WhnfD W Δ a b →
-    ValGraded W R Δ θ b ∧ LeafSat W R Δ θ b ∧ ValDenotes W R Δ θ b x
+    Good W R Δ θ b ∧ ValDenotes W R Δ θ b x
 
 /-- **Conversion**, con-leche's `DefEqSem`: two graded values with satisfied
 leaves the kernel identifies have equal denotations unless one of them is the
@@ -243,6 +244,13 @@ def RealizesDenote (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ τ T y, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ValGraded W R Δ θ τ →
     ReadyTypeSat W R Δ θ τ → TypeRealizes W Δ R θ τ T → ValDenotes W R Δ θ τ y → T.meaning = y
 
+/-- **Ready types have views**: a satisfied, graded type ready at a sort, with
+satisfied leaves, realizes some type view. Full-grade result realization
+(`RealizeFull`) is its instance at inferred types. -/
+def ReadyRealizes (W : World) (R : Reading V) : Prop :=
+  ∀ Δ θ τ, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ValGraded W R Δ θ τ →
+    ReadyTypeSat W R Δ θ τ → ∃ T, TypeRealizes W Δ R θ τ T
+
 /-- **The views of a ready type are graded.** -/
 def ReadyViewsGraded (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ τ T, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ReadyTypeSat W R Δ θ τ →
@@ -265,20 +273,21 @@ def ReadyPiParts (W : World) : Prop :=
     ∀ k β, σ.Fresh k → D.Fresh k → InferD W Δ .io (σ.push (.rigidVar k D)) b β →
       ∃ u' ι', ReadyVal W Δ β ⟨.code (.sort u'), ι'⟩ ∧ ∀ e ∈ ι', e ∈ ι ∨ e.val = .rigidVar k D
 
-/-- **Evaluation and inference keep leaves satisfied**: the values and
-infer-only types computed under an environment whose cells have satisfied
-leaves, in a satisfied frame, have satisfied leaves. Their heads are the
-cells', the frame locals' and constants'. -/
+/-- **Evaluation and inference keep leaves satisfied**: the value and
+infer-only type of a term whose mentioned cells have satisfied leaves, in a
+satisfied frame, have satisfied leaves. Their heads are the cells', the frame
+locals' and constants'. Cells the term does not mention may be anything
+(`EvalObstruction.not_leafSatPreserved`). -/
 def LeafSatPreserved (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ σ, FrameSat W R Δ θ → (∀ i c, σ.cell i = some c → LeafSat W R Δ θ c) →
-    (∀ e v, EvalD W Δ σ e v → LeafSat W R Δ θ v) ∧
-      ∀ e τ, InferD W Δ .io σ e τ → LeafSat W R Δ θ τ
+  ∀ Δ θ σ e, FrameSat W R Δ θ → (∀ i c, Mentions W e i → σ.cell i = some c → LeafSat W R Δ θ c) →
+    (∀ v, EvalD W Δ σ e v → LeafSat W R Δ θ v) ∧
+      ∀ τ, InferD W Δ .io σ e τ → LeafSat W R Δ θ τ
 
-/-- **Fresh variables are invisible**: binding a rigid variable a code is fresh
-for changes none of its denotations, realizations, grading or leaf
+/-- **Fresh variables are invisible**: in a frame whose local types mention no
+rigid variable, binding a rigid variable a code is fresh for changes none of its denotations, realizations, grading or leaf
 satisfaction. -/
 def FreshInvariant (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ k d x a, a.Fresh k →
+  ∀ Δ θ k d x a, (∀ i l, Δ.locals i = some l → l.ty.Below 0) → a.Fresh k →
     (∀ y, ValDenotes W R Δ θ a y ↔ ValDenotes W R Δ (θ.bind k d x) a y) ∧
     (∀ T, TypeRealizes W Δ R θ a T ↔ TypeRealizes W Δ R (θ.bind k d x) a T) ∧
     (ValGraded W R Δ θ a ↔ ValGraded W R Δ (θ.bind k d x) a) ∧
@@ -315,5 +324,13 @@ def ProjTypeSound (W : World) (R : Reading V) (g : Grade) : Prop :=
     ValDenotes W R Δ θ s x → TypeRealizes W Δ R θ st Ts → IOMem Ts x →
     TypeRealizes W Δ R θ τ T → R.ProjAt n i → (g = .full → IOMem T (field (i + 1) x)) ∧
       IORel T (field (i + 1) x)
+
+/-- **The fundamental theorem**, proved by one structural induction: evaluation,
+the typed fundamental lemma, realization existence and meaning, the readiness
+of ready terms' denotations and of Π types' parts, and weak head reduction,
+given conversion soundness. -/
+def Fundamental (W : World) (R : Reading V) : Prop :=
+  ConvSound W R → EvalSound W R ∧ ReadySound W R ∧ RealizesDenote W R ∧ ReadyRealizes W R ∧
+    ReadyWellDenoted W R ∧ ReadyPiParts W ∧ WhnfSound W R
 
 end Kernel.Proof.Nbe

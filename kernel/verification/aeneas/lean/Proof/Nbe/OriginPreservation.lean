@@ -78,7 +78,7 @@ theorem LocalOrigin.Refines.eq_independent {a : LocalOrigin} (h : a.Refines .ind
   cases a with
   | independent => rfl
   | dependent c =>
-    have he := h ⟨0, [], 0, fun _ => none, c + 1⟩ trivial
+    have he := h ⟨0, [], 0, fun _ => none, c + 1, []⟩ trivial
     change c + 1 = c at he
     omega
 

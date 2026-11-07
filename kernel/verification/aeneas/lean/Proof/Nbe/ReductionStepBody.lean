@@ -11,14 +11,17 @@ set_option maxHeartbeats 2000000
 theorem Inv.control {W G Δ names} {self : nbe.Engine} (h : Inv W G Δ names self)
     (probe : Option Std.U32) (aborted : Bool) (depth : Std.U32) :
     Inv W G Δ names { self with probe := probe, aborted := aborted, depth := depth } where
-  frame := ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, h.frame.locals, h.frame.rigidFree, h.frame.created⟩
+  frame := ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩
   current := h.current
   scope := h.scope
   world := ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls, h.world.installer,
-    h.world.known, h.world.natOp, h.world.authorized⟩
+    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
   store := h.store
   cache := h.cache
   handles := h.handles
+  termScopes := h.termScopes
+  prefixes := h.prefixes
+  termStore := h.termStore
 
 /-- The recursion guard preserves the step callback's specification on success and Rust error. -/
 theorem guarded_step_spec (W : World) (names : verified_arena.Arena env.NameKey)

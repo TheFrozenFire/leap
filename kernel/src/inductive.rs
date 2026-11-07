@@ -1232,7 +1232,7 @@ fn declare_supplied(input: &mut Input, recs: &[Rec], generated: &[Decl]) {
         {
             *a = *b;
         }
-        input.env.decls.insert(d.name, std::sync::Arc::new(d));
+        crate::env::copy_on_write(&mut input.env.decls).insert(d.name, std::sync::Arc::new(d));
     }
 }
 

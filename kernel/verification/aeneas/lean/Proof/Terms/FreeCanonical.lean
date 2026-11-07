@@ -96,16 +96,11 @@ theorem FreeNamesWF.free_variable {s var out} (hw : FreeNamesWF s)
       simp only [bind_ok] at h
       obtain ⟨length, hlen, h⟩ := bind_eq_ok h
       obtain ⟨converted, hconv, h⟩ := bind_eq_ok h
-      obtain ⟨index, hi, h⟩ := bind_eq_ok h
       cases converted with
-      | Err err =>
-        simp only [core.result.Result.ok, bind_ok] at hi
-        cases Result.ok_injective hi
+      | none =>
         cases Result.ok_injective h
         exact hw
-      | Ok index' =>
-        simp only [core.result.Result.ok] at hi
-        cases Result.ok_injective hi
+      | some index' =>
         obtain ⟨nodes, hn, h⟩ := bind_eq_ok h
         obtain ⟨metadata, hm, h⟩ := bind_eq_ok h
         obtain ⟨cache, hcache, h⟩ := bind_eq_ok h
@@ -126,14 +121,7 @@ theorem FreeNamesWF.free_variable {s var out} (hw : FreeNamesWF s)
                 List.getElem?_append_right (Nat.le_of_not_gt hlt)] at hfound
               have hidx := (List.getElem?_eq_some_iff.mp hfound).1
               have hvalue : index'.val = (arenaData s.nodes).length := by
-                have hs := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec length
-                rw [hconv, WP.spec_ok] at hs
-                by_cases hle : length.val ≤ U32.max
-                · obtain ⟨j, hj, hv⟩ := hs.1 hle
-                  cases core.result.Result.Ok.inj hj
-                  exact hv.trans (Kernel.Proof.Levels.arena_len hlen)
-                · have := hs.2 (Nat.lt_of_not_ge hle)
-                  contradiction
+                exact (next_index_some.mp hconv).2.trans (Kernel.Proof.Levels.arena_len hlen)
               apply UScalar.eq_of_val_eq
               simp only [List.length_singleton] at hidx
               omega
@@ -188,16 +176,11 @@ theorem FreeNamesWF.storage_node {s node leaf hints out}
                 exact hw
       | inl _ =>
         obtain ⟨converted, hconv, h⟩ := bind_eq_ok h
-        obtain ⟨index, hi, h⟩ := bind_eq_ok h
         cases converted with
-        | Err err =>
-          simp only [core.result.Result.ok] at hi
-          cases Result.ok_injective hi
+        | none =>
           cases Result.ok_injective h
           exact hw
-        | Ok id =>
-          simp only [core.result.Result.ok] at hi
-          cases Result.ok_injective hi
+        | some id =>
           obtain ⟨metadata, hm, h⟩ := bind_eq_ok h
           cases metadata with
           | none => cases Result.ok_injective h; exact hw

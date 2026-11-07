@@ -38,9 +38,9 @@ theorem Inv.setNative {W G Δ names} {en : nbe.Engine} {n yes old memo}
     (hauth : yes = true → W.authorized n) :
     Inv W G Δ names { en with s := { en.s with native := memo } } := by
   have hx := StoreExtends.setNative (Rd.ofEngine names en) memo
-  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore⟩
   · refine ⟨hinv.frame.depth, hinv.frame.scope, hinv.frame.params, hinv.frame.context,
-      ?_, hinv.frame.rigidFree, ?_⟩
+      ?_, hinv.frame.rigidFree, ?_, hinv.frame.termLocals, hinv.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hj, hv, hr, hev⟩ := hinv.frame.locals i l hl
       exact ⟨info, term, ht, hi, hj, hv, hr.mono hx, hev⟩
@@ -48,11 +48,11 @@ theorem Inv.setNative {W G Δ names} {en : nbe.Engine} {n yes old memo}
       obtain ⟨l, hl, hr⟩ := hinv.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨hinv.world.nameKeys, ?_, hinv.world.levels, hinv.world.decls,
-      hinv.world.installer, hinv.world.known, hinv.world.natOp, hinv.world.authorized⟩
+      hinv.world.installer, hinv.world.known, hinv.world.natOp, hinv.world.authorized, hinv.world.levelsComplete⟩
     intro view e node hv hn
     cases Result.ok_injective hv
     exact hinv.world.terms _ e node rfl hn
-  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.spines, hinv.store.root.mono hx⟩
+  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, hinv.store.spines, hinv.store.universes, hinv.store.strings⟩
   · have h := hinv.cache
     refine {
     types := fun v t ht => by
@@ -88,10 +88,10 @@ theorem Inv.setNative {W G Δ names} {en : nbe.Engine} {n yes old memo}
     unfolded := fun n l t ht => by
       obtain ⟨us, d, body, hints, a, hl, ha, hb, hd, hk, hs, hn, ho, hev⟩ := h.unfolded n l t ht
       exact ⟨us, d, body, hints, a, hx.lvls hl, ha.mono hx, hb, hd, hk, hs, hn, ho, hev⟩
-    rules := fun rhs l t ht => by
-      obtain ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
-        h.rules rhs l t ht
-      exact ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hx.lvls hus, hl, ha.mono hx,
+    rules := fun n rhs l t ht => by
+      obtain ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
+        h.rules n rhs l t ht
+      exact ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hx.lvls hus, hl, ha.mono hx,
         hb, hi, hev⟩
     native := ?_
     signatures := h.signatures

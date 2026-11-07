@@ -8,6 +8,7 @@ namespace Kernel.Proof.Nbe
 theorem view_decl_lookup {view : nbe.View} {n : Std.U32} {d : env.Decl}
     (h : nbe.View.decl view n = ok (.Ok d)) : Spec.lookupDecl view.env n = ok (some d) := by
   unfold nbe.View.decl env.Environment.get at h
+  simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
   change Spec.lookupDecl view.env n = ok o at ho
   cases o with

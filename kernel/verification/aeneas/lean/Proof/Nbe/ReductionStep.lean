@@ -63,7 +63,10 @@ theorem step_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
           exact termOrigin_refines hu (fun _ => hinv.handles.localHeads v lid sp hv)
         obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
           ih.eval self nbe.ROOT value _ hev G Δ (.mk id []) hinv hinv.store.root
-            trivial (hinv.handles.root_usable G rfl Δ)
+            trivial (hinv.handles.root_usable G rfl Δ) (by
+              obtain ⟨info', hi', hb'⟩ := hinv.termScopes.localHeads v lid sp hv hu
+              rw [hi] at hi'; cases hi'
+              exact (hinv.prefixes.locals lid.val info hi).choose_spec.2.2.2 value he |>.mono (by omega))
         cases r with
         | Err err =>
           repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc, core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once] at h)

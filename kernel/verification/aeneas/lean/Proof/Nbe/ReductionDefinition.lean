@@ -53,9 +53,9 @@ theorem Inv.setUnfolded {W G Δ names} {en : nbe.Engine} {n levels value old mem
       Evidence W G.locals .independent (.eval (CEnv.root d.params us) body a)) :
     Inv W G Δ names { en with s := { en.s with unfolded := memo } } := by
   have hx := StoreExtends.setUnfolded (Rd.ofEngine names en) memo
-  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore⟩
   · refine ⟨hinv.frame.depth, hinv.frame.scope, hinv.frame.params, hinv.frame.context,
-      ?_, hinv.frame.rigidFree, ?_⟩
+      ?_, hinv.frame.rigidFree, ?_, hinv.frame.termLocals, hinv.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hj, hv, hr, hev⟩ := hinv.frame.locals i l hl
       exact ⟨info, term, ht, hi, hj, hv, hr.mono hx, hev⟩
@@ -63,11 +63,11 @@ theorem Inv.setUnfolded {W G Δ names} {en : nbe.Engine} {n levels value old mem
       obtain ⟨l, hl, hr⟩ := hinv.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨hinv.world.nameKeys, ?_, hinv.world.levels, hinv.world.decls,
-      hinv.world.installer, hinv.world.known, hinv.world.natOp, hinv.world.authorized⟩
+      hinv.world.installer, hinv.world.known, hinv.world.natOp, hinv.world.authorized, hinv.world.levelsComplete⟩
     intro view e node hv hn
     cases Result.ok_injective hv
     exact hinv.world.terms _ e node rfl hn
-  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.spines, hinv.store.root.mono hx⟩
+  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, hinv.store.spines, hinv.store.universes, hinv.store.strings⟩
   · have h := hinv.cache
     refine {
     types := fun v t ht => by
@@ -101,10 +101,10 @@ theorem Inv.setUnfolded {W G Δ names} {en : nbe.Engine} {n levels value old mem
       obtain ⟨us, τ, hus, hτ, hs, hi, hev⟩ := h.constTypes n l t ht
       exact ⟨us, τ, hx.lvls hus, hτ.mono hx, hs, hi, hev⟩
     unfolded := ?_
-    rules := fun rhs l t ht => by
-      obtain ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
-        h.rules rhs l t ht
-      exact ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hx.lvls hus, hl, ha.mono hx,
+    rules := fun n rhs l t ht => by
+      obtain ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
+        h.rules n rhs l t ht
+      exact ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hx.lvls hus, hl, ha.mono hx,
         hb, hi, hev⟩
     native := h.native
     signatures := h.signatures
@@ -269,6 +269,7 @@ theorem definition_body (W : World) (names : verified_arena.Arena env.NameKey)
               obtain ⟨G2, Δ2, hg2, hfg2, hinv2, hx2, hq2⟩ :=
                 ih.eval en1 root value _ heval G1 Δ1 (CEnv.root di.params us) hinv1 hr
                   trivial (by unfold Ghost.UsableEnv; rw [hro]; trivial)
+                  (TermScoped.of_no_free (hsyntax self G Δ n di value hints hinv hdi hkind))
               cases r2 with
               | Err err =>
                 dsimp! at h

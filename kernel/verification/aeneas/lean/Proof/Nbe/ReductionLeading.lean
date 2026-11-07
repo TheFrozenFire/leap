@@ -128,6 +128,7 @@ theorem WorldMatches.classRead {W names en n cls} (hw : WorldMatches W names en)
     (h : nbe.View.class ⟨en.t, en.s, en.nodes, en.meta, en.env, en.locals.deref, en.known⟩ n = ok cls) :
     cls = W.cls n := by
   unfold nbe.View.class at h
+  simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
   obtain ⟨decl, hd, h⟩ := bind_eq_ok h
   change Spec.lookupDecl en.env n = ok decl at hd
   rcases hw.decls n with ⟨d, di, hd', hdi, hread⟩ | ⟨hd', hdi⟩

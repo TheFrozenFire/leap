@@ -1,4 +1,5 @@
 import Proof.Nbe.ReductionNativeOps
+import Proof.Nbe.ReductionClosedMemo
 import Proof.Nbe.ReductionK
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -147,30 +148,39 @@ theorem native_arithmetic_body (W : World) (names : verified_arena.Arena env.Nam
           have hb' : ReadsVal ⟨names, { self.s with native := memo }⟩ bv b ∧ ScopedBy (CVal.neutral (.const n us .Definition) es).Below b ∧
               (G.handles.val bv).Refines (G.handles.val v) := hb'
           obtain ⟨choice, hchoice, h⟩ := bind_eq_ok h
-          have hchoiceEmpty : ∀ p, choice = .inr p → EnginePost W names G Δ self p
-              (fun d g R opt => ∀ r, opt = some r → ValOut (CVal.neutral (.const n us .Definition) es).Below
-                (G.handles.val v) (fun d' b => Derives W d' (.step (.neutral (.const n us .Definition) es) b)) d g R r) := by
-            intro p he
-            subst choice
+          have hchoiceFrame : match choice with
+              | .inl ready => ∃ closed, ready = {self with s := {self.s with native := memo, closed}}
+              | .inr p => ∃ closed, p = (.Ok none, {self with s := {self.s with native := memo, closed}}) := by
             split at hchoice
             · cases Result.ok_injective hchoice
+              exact ⟨_, rfl⟩
             · obtain ⟨arg, harg, hchoice⟩ := bind_eq_ok hchoice
-              obtain ⟨closed, hclosed, hchoice⟩ := bind_eq_ok hchoice
+              obtain ⟨⟨isclosed, enClosed⟩, hclosed, hchoice⟩ := bind_eq_ok hchoice
+              obtain ⟨closed1, rfl⟩ := closed_frame hclosed
+              dsimp! at hchoice
               split at hchoice
               · obtain ⟨arg, harg, hchoice⟩ := bind_eq_ok hchoice
-                obtain ⟨closed, hclosed, hchoice⟩ := bind_eq_ok hchoice
+                obtain ⟨⟨isclosed2, enClosed2⟩, hclosed2, hchoice⟩ := bind_eq_ok hchoice
+                obtain ⟨closed2, rfl⟩ := closed_frame hclosed2
+                dsimp! at hchoice
                 split at hchoice
-                · cases Result.ok_injective hchoice
-                · cases Result.ok_injective hchoice
-                  exact empty (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv0 hx0 _ (by simp)
+                all_goals cases Result.ok_injective hchoice; exact ⟨_, rfl⟩
               · cases Result.ok_injective hchoice
-                exact empty (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv0 hx0 _ (by simp)
+                exact ⟨_, rfl⟩
           cases choice with
           | inr p =>
+            obtain ⟨closed, rfl⟩ := hchoiceFrame
             dsimp! at h
             cases Result.ok_injective h
-            exact hchoiceEmpty _ rfl
+            exact empty (.refl _ _) (.refl _) (hinv0.setClosed closed)
+              (hx0.trans (StoreExtends.setClosed _ closed)) _ (by simp)
           | inl ready =>
+            obtain ⟨closed, rfl⟩ := hchoiceFrame
+            have hxClosed := StoreExtends.setClosed (Rd.ofEngine names {self with s := {self.s with native := memo}}) closed
+            have hinv0 := hinv0.setClosed closed
+            have hx0 := hx0.trans hxClosed
+            have ha := And.intro (ha.1.mono hxClosed) ha.2
+            have hb' := And.intro (hb'.1.mono hxClosed) hb'.2
             dsimp! at h
             simp only [smallvec.SmallVec.Insts.CoreOpsIndexIndex.index,
               Slice.index_usize, Slice.getElem?_Usize_eq, show args.data.slice.val = [av, bv] from hlist,
