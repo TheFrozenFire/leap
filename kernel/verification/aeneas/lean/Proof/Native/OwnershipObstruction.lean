@@ -14,6 +14,35 @@ theorem absent_borrow_admissible (value : T) :
           ∀ replacement, (fun (_ : Option T) => value) (some replacement) = replacement)) :=
   ⟨rfl, Or.inl rfl⟩
 
+/-- The copy-on-write helper takes its panic branch when cloning succeeds
+but the erased Arc model refuses both mutable borrows, including the borrow
+of the freshly allocated clone. The two conditions concern the model's
+payloads; no fresh-allocation ownership fact is available in `Arc T = T`. -/
+theorem copy_on_write_panic_of_absent_borrows {T : Type}
+    (clone : core.clone.Clone T) {shared copied : T}
+    (first : (Model.arcGetMut alloc.alloc.Global shared).val.1 = none)
+    (cloned : clone.clone shared = ok copied)
+    (second : (Model.arcGetMut alloc.alloc.Global copied).val.1 = none) :
+    env.copy_on_write clone shared = fail panic := by
+  have release : (Model.arcGetMut alloc.alloc.Global shared).val.2 none = shared :=
+    (Model.arcGetMut alloc.alloc.Global shared).property.1
+  simp only [env.copy_on_write, alloc.sync.Arc.get_mut, bind_ok]
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only
+  rw [first]
+  simp only [core.option.Option.is_none0Mut1T0, Option.isNone_none, ite_true,
+    release, alloc.sync.Arc.deref, alloc.sync.Arc.new, lift, bind_ok, cloned,
+    second]
+
+/-- With a value-preserving clone, erasing Arc identity makes the two borrow
+queries identical. A single admitted absent borrow therefore forces panic
+even though the Rust helper allocates a fresh Arc between those queries. -/
+theorem copy_on_write_panic_of_absent_identity_clone {T : Type}
+    (clone : core.clone.Clone T) {shared : T}
+    (absent : (Model.arcGetMut alloc.alloc.Global shared).val.1 = none)
+    (cloned : clone.clone shared = ok shared) :
+    env.copy_on_write clone shared = fail panic :=
+  copy_on_write_panic_of_absent_borrows clone absent cloned absent
+
 /-- If the erased model chooses no mutable borrow for every payload, the
 copy-on-write helper cannot return successfully. In Rust the clone is placed
 in a fresh Arc, whose unique ownership makes the second `get_mut` succeed;
