@@ -1,7 +1,2 @@
-import Proof.ConLeche
-import Proof.Telescope
-import Proof.Core.Integration
+/-! The correctness proof of the translated kernel. The library builds every module under `Proof/`; this root imports the statements the proof is aiming at. -/
 import Proof.Spec.Public
-import Proof.Nbe.TransportObstruction
-import Proof.Nbe.DelayedType
-import Proof.Levels
