@@ -507,6 +507,9 @@ impl<C: Core> Elab<C> {
             let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
             return self.tac_refine(&t, goals);
         }
+        if let Some(r) = self.lean_meta_tactic(stx, goals) {
+            return r;
+        }
         err(format!("tactic not supported: {}", self.m.st_ref().names.display(k)))
     }
 

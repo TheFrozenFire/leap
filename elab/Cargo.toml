@@ -20,6 +20,7 @@ bytemuck = { version = "1", features = ["derive"] }
 smallvec = "1"
 mimalloc = { version = "0.1", default-features = false }
 libc = "0.2"
+lean-rt = { path = "lean-rt" }
 
 [profile.release]
 debug = 1

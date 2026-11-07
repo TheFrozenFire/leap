@@ -11,6 +11,7 @@ pub mod goal;
 pub mod induction;
 pub mod norm_cast;
 pub mod kinds;
+pub mod lean_meta;
 pub mod notation;
 pub mod omega;
 pub mod omega_tac;

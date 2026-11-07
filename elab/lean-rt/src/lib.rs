@@ -1,0 +1,10 @@
+//! Lean 4.35's runtime for leap: the object model, compacted `.olean`/`.ir` images, and an interpreter
+//! of the IR stock Lean compiles meta code to (see `elab/META.md`).
+pub mod interp;
+pub mod load;
+pub mod ir;
+pub mod name;
+pub mod images;
+pub mod obj;
+pub mod prims;
+pub mod region;
