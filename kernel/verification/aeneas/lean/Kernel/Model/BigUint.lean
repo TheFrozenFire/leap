@@ -263,14 +263,6 @@ def num_bigint.biguint.BigUint.Insts.CoreCloneClone.clone (a : num_bigint.biguin
     num_bigint.biguint.BigUint.Insts.CoreCloneClone.clone a =
       (.ok a) := rfl
 
-/-- Hashing delegates to an arbitrary Rust hasher. Its output and state are unspecified; this axiom imposes no claim on either and permits every Rust hasher behavior. Equal BigUint values have identical arguments because the representation is canonical. -/
-@[rust_fun
-  "num_bigint::biguint::{core::hash::Hash<num_bigint::biguint::BigUint>}::hash"]
-axiom num_bigint.biguint.BigUint.Insts.CoreHashHash.hash
-  {H : Type _} (corehashHasherInst : core.hash.Hasher H) :
-  num_bigint.biguint.BigUint → H → Result H
-
-
 @[rust_fun
   "num_bigint::biguint::{core::cmp::PartialEq<num_bigint::biguint::BigUint, num_bigint::biguint::BigUint>}::eq"]
 def num_bigint.biguint.BigUint.Insts.CoreCmpPartialEqBigUint.eq (a b : num_bigint.biguint.BigUint) :
