@@ -63,8 +63,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn str_lit(&mut self, s: String) -> Expr {
-        let i = self.m.st().ex.strs.len() as u32;
-        self.m.st().ex.strs.push(s.into());
+        let i = self.m.st().ex.strs.intern(s.into());
         self.m.st().mk(E::Str(i))
     }
 
@@ -126,8 +125,7 @@ impl<C: Core> Elab<C> {
         if k == kk.str {
             let s = stx.arg(0).atom_val().unwrap_or("\"\"").to_string();
             let s = unescape(&s);
-            let i = self.m.st().ex.strs.len() as u32;
-            self.m.st().ex.strs.push(s.into());
+            let i = self.m.st().ex.strs.intern(s.into());
             return Ok(self.m.st().mk(E::Str(i)));
         }
         if k == kk.type_ {

@@ -153,6 +153,7 @@ impl Meta {
                 self.whnf_core(r)
             }
             E::App(..) => self.whnf_core_app(e),
+            E::MData(_, x) => self.whnf_core(x),
             E::Proj(_, i, c) => {
                 let c2 = self.whnf(c);
                 match self.project_core(c2, i) {
@@ -295,8 +296,7 @@ impl Meta {
         match n.to_u64() {
             Some(k) => self.st.nat_lit(k),
             None => {
-                let i = self.st.ex.bignats.len() as u32;
-                self.st.ex.bignats.push(n);
+                let i = self.st.ex.bignats.intern(n);
                 self.st.mk(E::BigNat(i))
             }
         }

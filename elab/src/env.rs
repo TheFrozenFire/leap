@@ -268,7 +268,7 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32) -> std::io::Resul
     Ok(stamp)
 }
 
-fn map(path: &Path) -> &'static [u8] {
+pub(crate) fn map(path: &Path) -> &'static [u8] {
     let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     // SAFETY: the snapshot files are written once by `save` and not modified
     // while mapped.

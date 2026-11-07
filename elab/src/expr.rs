@@ -54,6 +54,22 @@ pub enum E {
     BigNat(u32),
     Str(u32),
     Proj(Name, u32, Expr),
+    /// A term annotated with metadata, an index into the store's metadata maps.
+    MData(KV, Expr),
+}
+
+/// A metadata map: an index into [`Exprs::kvs`], whose entries keep the order they were given in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct KV(pub u32);
+
+/// A metadata value, as Lean's `DataValue` without `ofSyntax`.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum KVal {
+    Str(Box<str>),
+    Bool(bool),
+    Name(Name),
+    Nat(BigUint),
+    Int(num_bigint::BigInt),
 }
 
 /// The stored form of a node.
@@ -89,6 +105,7 @@ const T_NAT: u32 = 9;
 const T_BIGNAT: u32 = 10;
 const T_STR: u32 = 11;
 const T_PROJ: u32 = 12;
+const T_MDATA: u32 = 13;
 
 impl Node {
     pub fn of(e: E) -> Node {
@@ -107,6 +124,7 @@ impl Node {
             E::BigNat(i) => n(T_BIGNAT, i, 0, 0, 0),
             E::Str(i) => n(T_STR, i, 0, 0, 0),
             E::Proj(s, i, x) => n(T_PROJ, s.0, i, x.0, 0),
+            E::MData(kv, x) => n(T_MDATA, kv.0, x.0, 0, 0),
         }
     }
     #[inline]
@@ -126,6 +144,7 @@ impl Node {
             T_BIGNAT => E::BigNat(self.a),
             T_STR => E::Str(self.a),
             T_PROJ => E::Proj(Name(self.a), self.b, Expr(self.c)),
+            T_MDATA => E::MData(KV(self.a), Expr(self.b)),
             _ => unreachable!("bad node tag"),
         }
     }
@@ -137,6 +156,7 @@ pub const F_LMVAR: u32 = 4;
 pub const F_LPARAM: u32 = 8;
 pub const F_LET: u32 = 16;
 pub const F_PROJ: u32 = 32;
+pub const F_MDATA: u32 = 64;
 
 /// Cached data of a node: its hash and `(loose bvar range << 8) | flags`.
 #[derive(Clone, Copy, PartialEq, Eq, Pod, Zeroable, Debug, Default)]
@@ -299,32 +319,70 @@ impl<T: Copy> Drop for Slab<T> {
 }
 
 /// Big numbers or strings: those of the environment and the current declaration, from 0, and the persisted
-/// ones, from `PERSIST_BASE`.
+/// ones, from `PERSIST_BASE`. Each value has one index, so that equal literals are one term, as Lean's `Expr`
+/// equality compares literals by value.
 pub struct Pool<T> {
     local: Vec<T>,
     persisted: Vec<T>,
+    /// The index of each value, made on the first `intern` (the environment's entries are distinct already).
+    index: Option<rustc_hash::FxHashMap<T, u32>>,
 }
 
-impl<T> Pool<T> {
+impl<T: Clone + Eq + std::hash::Hash> Pool<T> {
     pub fn new(local: Vec<T>) -> Pool<T> {
-        Pool { local, persisted: Vec::new() }
+        Pool { local, persisted: Vec::new(), index: None }
     }
-    /// The number of entries outside the persistent segment, the index the next `push` gets.
+    /// The number of entries outside the persistent segment.
     pub fn len(&self) -> usize {
         self.local.len()
     }
-    pub fn push(&mut self, x: T) {
-        self.local.push(x)
+    fn index(&mut self) -> &mut rustc_hash::FxHashMap<T, u32> {
+        let (local, persisted) = (&self.local, &self.persisted);
+        self.index.get_or_insert_with(|| {
+            let mut m = rustc_hash::FxHashMap::default();
+            for (i, x) in local.iter().enumerate() {
+                m.insert(x.clone(), i as u32);
+            }
+            for (i, x) in persisted.iter().enumerate() {
+                m.insert(x.clone(), PERSIST_BASE + i as u32);
+            }
+            m
+        })
+    }
+    /// The index of `x`, added if it is new.
+    pub fn intern(&mut self, x: T) -> u32 {
+        if let Some(&i) = self.index().get(&x) {
+            return i;
+        }
+        let i = self.local.len() as u32;
+        self.local.push(x.clone());
+        self.index().insert(x, i);
+        i
     }
     pub fn truncate(&mut self, n: usize) {
+        if let Some(m) = &mut self.index {
+            for (i, x) in self.local.iter().enumerate().skip(n) {
+                // A value persisted since keeps its persisted index.
+                if m.get(x) == Some(&(i as u32)) {
+                    m.remove(x);
+                }
+            }
+        }
         self.local.truncate(n)
     }
     pub fn iter(&self) -> std::slice::Iter<'_, T> {
         self.local.iter()
     }
     fn persist(&mut self, x: T) -> u32 {
-        self.persisted.push(x);
-        PERSIST_BASE + self.persisted.len() as u32 - 1
+        if let Some(&i) = self.index().get(&x)
+            && i >= PERSIST_BASE
+        {
+            return i;
+        }
+        self.persisted.push(x.clone());
+        let i = PERSIST_BASE + self.persisted.len() as u32 - 1;
+        self.index().insert(x, i);
+        i
     }
 }
 
@@ -364,11 +422,13 @@ pub struct Exprs {
     inst1_gen: u32,
     pub bignats: Pool<BigUint>,
     pub strs: Pool<Box<str>>,
+    /// The metadata maps; the environment's terms have none.
+    pub kvs: Pool<Box<[(Name, KVal)]>>,
     base_len: u32,
     /// Counts of the names, levels, level lists, big numbers and strings the
     /// base can mention: a node mentioning a later one is not in the base.
     pub base_limits: [u32; 5],
-    checkpoint: (usize, usize, usize),
+    checkpoint: (usize, usize, usize, usize),
 }
 
 impl Exprs {
@@ -390,11 +450,12 @@ impl Exprs {
             inst1_gen: 1,
             bignats: Pool::new(bignats),
             strs: Pool::new(strs),
+            kvs: Pool::new(Vec::new()),
             base_len,
             base_limits: [u32::MAX; 5],
-            checkpoint: (0, 0, 0),
+            checkpoint: (0, 0, 0, 0),
         };
-        e.checkpoint = (0, e.bignats.len(), e.strs.len());
+        e.checkpoint = (0, e.bignats.len(), e.strs.len(), 0);
         e
     }
     #[inline(always)]
@@ -533,6 +594,10 @@ impl Exprs {
                 let x = self.info(x);
                 (x.lbr(), x.flags() | F_PROJ)
             }
+            E::MData(_, x) => {
+                let x = self.info(x);
+                (x.lbr(), x.flags() | F_MDATA)
+            }
         };
         Info { hash: hash_node(n), data: (lbr.min(0xff_ffff) << 8) | flags }
     }
@@ -573,6 +638,7 @@ impl Exprs {
             T_BIGNAT => n.a < nats,
             T_STR => n.a < strs,
             T_PROJ => n.a < names && n.c < b,
+            T_MDATA => false,
             _ => true,
         }
     }
@@ -627,6 +693,7 @@ impl Exprs {
             T_LAM | T_PI => local(n.b) || local(n.c),
             T_LET => local(n.b) || local(n.c) || local(n.d),
             T_PROJ => local(n.c),
+            T_MDATA => (n.a as usize >= self.checkpoint.3 && n.a < PERSIST_BASE) || local(n.b),
             _ => false,
         }
     }
@@ -679,17 +746,24 @@ impl Exprs {
         let v = self.strs[i as usize].clone();
         self.strs.persist(v)
     }
+    pub(crate) fn persist_kv(&mut self, kv: KV) -> KV {
+        if kv.0 >= PERSIST_BASE || (kv.0 as usize) < self.checkpoint.3 {
+            return kv;
+        }
+        let v = self.kvs[kv.0 as usize].clone();
+        KV(self.kvs.persist(v))
+    }
 
     /// The first term id made after the checkpoint, and the numbers of big numbers and strings at it.
     pub fn checkpoint_lens(&self) -> (u32, u32, u32) {
         (self.base_len + self.checkpoint.0 as u32, self.checkpoint.1 as u32, self.checkpoint.2 as u32)
     }
     pub fn set_checkpoint(&mut self) {
-        self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len());
+        self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
     }
     /// Forget the terms made since the checkpoint.
     pub fn rewind(&mut self) {
-        let (n, b, s) = self.checkpoint;
+        let (n, b, s, k) = self.checkpoint;
         self.nodes.truncate(n);
         self.info.truncate(n);
         self.spine.truncate(n);
@@ -705,6 +779,7 @@ impl Exprs {
         }
         self.bignats.truncate(b);
         self.strs.truncate(s);
+        self.kvs.truncate(k);
     }
 }
 

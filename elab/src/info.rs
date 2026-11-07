@@ -1,5 +1,6 @@
 //! Elaboration data beyond kernel terms, from `TermElab.lean meta`.
 use crate::expr::BI;
+use crate::meta::discr::{FlatArrays, FlatNode, FlatTrie, Key, KeyRec};
 use crate::name::{Name, Names};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
@@ -92,7 +93,7 @@ pub struct CoeInfo {
     pub coercee: u32,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+/// A simp theorem as the data is read.
 pub struct SimpThm {
     /// The declaration the theorem comes from (what `-x` erases).
     pub origin: Name,
@@ -109,8 +110,9 @@ pub struct SimpThm {
     pub keys: Vec<crate::meta::discr::Key>,
 }
 
-/// A simp set (`@[simp]` and the sets registered with `register_simp_attr`).
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+/// A simp set (`@[simp]` and the sets registered with `register_simp_attr`) as the data is read, which
+/// [`Info::save`] writes to `simp.bin` for [`SimpSets`] to read in place.
+#[derive(Default)]
 pub struct SimpSet {
     pub thms: Vec<SimpThm>,
     pub pre: crate::meta::discr::Trie,
@@ -135,68 +137,217 @@ const fn fnv(b: &[u8]) -> u64 {
     h
 }
 
-/// The simp sets by name, each decoded from the elaboration data the first time it is used: most declarations
-/// use few or none.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-pub struct SimpSets(FxHashMap<Name, LazySet>);
-
-struct LazySet {
-    bytes: Vec<u8>,
-    set: std::cell::OnceCell<SimpSet>,
+/// A simp theorem in `simp.bin`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ThmRec {
+    origin: u32,
+    proof: u32,
+    prio: u32,
+    /// The scope, or `u32::MAX`.
+    scope: u32,
+    keys_start: u32,
+    keys_len: u32,
+    /// `INV | POST | PERM | RFL`.
+    flags: u32,
 }
 
-impl LazySet {
-    fn get(&self) -> &SimpSet {
-        self.set.get_or_init(|| bincode::deserialize(&self.bytes).expect("simp set"))
-    }
+const INV: u32 = 1;
+const POST: u32 = 2;
+const PERM: u32 = 4;
+const RFL: u32 = 8;
+
+/// A simp set in `simp.bin`: its name and ranges of the file's arrays.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SetRec {
+    name: u32,
+    thms: [u32; 2],
+    pre: [u32; 2],
+    post: [u32; 2],
+    unfold: [u32; 2],
+    unfold_thms: [u32; 2],
 }
 
-impl serde::Serialize for LazySet {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let bytes = bincode::serialize(self.get()).map_err(serde::ser::Error::custom)?;
-        s.serialize_bytes(&bytes)
-    }
+/// The equation lemmas of a definition in `simp.bin`: a range of its names.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct UnfoldThms {
+    name: Name,
+    start: u32,
+    len: u32,
 }
 
-impl<'de> serde::Deserialize<'de> for LazySet {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl serde::de::Visitor<'_> for V {
-            type Value = Vec<u8>;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("an encoded simp set")
-            }
-            fn visit_bytes<E: serde::de::Error>(self, b: &[u8]) -> Result<Vec<u8>, E> {
-                Ok(b.to_vec())
-            }
-            fn visit_byte_buf<E: serde::de::Error>(self, b: Vec<u8>) -> Result<Vec<u8>, E> {
-                Ok(b)
-            }
+/// A theorem of a simp set.
+#[derive(Clone, Copy)]
+pub struct SetThm {
+    /// The declaration the theorem comes from (what `-x` erases).
+    pub origin: Name,
+    /// Whether the theorem is the declaration used right to left (`@[simp ←]`).
+    pub inv: bool,
+    /// The equation's proof: the declaration or an auxiliary lemma from preprocessing.
+    pub proof: Name,
+    pub prio: u32,
+    pub perm: bool,
+    pub rfl: bool,
+    pub scope: Option<Name>,
+}
+
+/// A simp set read in place from `simp.bin`.
+pub struct FlatSet {
+    thms: &'static [ThmRec],
+    keys: &'static [KeyRec],
+    pub pre: FlatTrie<'static>,
+    pub post: FlatTrie<'static>,
+    /// Declarations unfolded by the set, with the namespace that scopes them (`u32::MAX` for none).
+    unfold: &'static [[Name; 2]],
+    /// Sorted by name.
+    unfold_thms: &'static [UnfoldThms],
+    unfold_names: &'static [Name],
+}
+
+impl FlatSet {
+    pub fn thm(&self, i: u32) -> SetThm {
+        let t = &self.thms[i as usize];
+        SetThm {
+            origin: Name(t.origin),
+            inv: t.flags & INV != 0,
+            proof: Name(t.proof),
+            prio: t.prio,
+            perm: t.flags & PERM != 0,
+            rfl: t.flags & RFL != 0,
+            scope: (t.scope != u32::MAX).then_some(Name(t.scope)),
         }
-        Ok(LazySet { bytes: d.deserialize_byte_buf(V)?, set: std::cell::OnceCell::new() })
+    }
+    /// The discrimination tree path of theorem `i`'s left side.
+    pub fn keys(&self, i: u32) -> Vec<Key> {
+        let t = &self.thms[i as usize];
+        self.keys[t.keys_start as usize..(t.keys_start + t.keys_len) as usize].iter().map(|&k| Key::of_rec(k)).collect()
+    }
+    /// Declarations unfolded by the set, with the namespace that scopes them.
+    pub fn unfold(&self) -> impl Iterator<Item = (Name, Option<Name>)> + '_ {
+        self.unfold.iter().map(|&[n, s]| (n, (s.0 != u32::MAX).then_some(s)))
+    }
+    /// The equation lemmas of definition `c` in the set.
+    pub fn unfold_thms(&self, c: Name) -> Option<&'static [Name]> {
+        let u = self.unfold_thms;
+        let i = u.binary_search_by_key(&c, |x| x.name).ok()?;
+        Some(&self.unfold_names[u[i].start as usize..(u[i].start + u[i].len) as usize])
     }
 }
+
+/// The simp sets by name, mapped from `simp.bin`.
+#[derive(Default)]
+pub struct SimpSets(FxHashMap<Name, FlatSet>);
 
 impl SimpSets {
-    pub fn get(&self, n: &Name) -> Option<&SimpSet> {
-        self.0.get(n).map(LazySet::get)
+    pub fn get(&self, n: &Name) -> Option<&FlatSet> {
+        self.0.get(n)
     }
     pub fn contains_key(&self, n: &Name) -> bool {
         self.0.contains_key(n)
     }
-    pub fn values(&self) -> impl Iterator<Item = &SimpSet> {
-        self.0.values().map(LazySet::get)
+    pub fn values(&self) -> impl Iterator<Item = &FlatSet> {
+        self.0.values()
     }
-    /// The set `n`, made empty if missing, while the data is read.
-    fn entry(&mut self, n: Name) -> &mut SimpSet {
-        let l = self.0.entry(n).or_insert_with(|| LazySet { bytes: Vec::new(), set: std::cell::OnceCell::from(SimpSet::default()) });
-        l.set.get_mut().expect("sets read from the data are decoded")
+    /// Write `sets` to `path`, after the stamp of the snapshot whose name table holds their names and the
+    /// fingerprint of the types they are written as: a header, a directory of the arrays below as byte ranges,
+    /// then the arrays.
+    fn save(sets: &FxHashMap<Name, SimpSet>, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
+        let (mut recs, mut thms, mut keys, mut tries) = (Vec::new(), Vec::new(), Vec::new(), FlatArrays::default());
+        let (mut unfold, mut unfold_thms, mut unfold_names) = (Vec::new(), Vec::new(), Vec::new());
+        for (&name, s) in sets {
+            let thms_start = thms.len() as u32;
+            for t in &s.thms {
+                let flags = (t.inv as u32 * INV) | (t.post as u32 * POST) | (t.perm as u32 * PERM) | (t.rfl as u32 * RFL);
+                let scope = t.scope.map_or(u32::MAX, |n| n.0);
+                let (keys_start, keys_len) = (keys.len() as u32, t.keys.len() as u32);
+                keys.extend(t.keys.iter().map(|k| k.rec()));
+                thms.push(ThmRec { origin: t.origin.0, proof: t.proof.0, prio: t.prio, scope, keys_start, keys_len, flags });
+            }
+            let (p0, p1) = s.pre.flatten(&mut tries);
+            let (q0, q1) = s.post.flatten(&mut tries);
+            let unfold_start = unfold.len() as u32;
+            unfold.extend(s.unfold.iter().map(|&(n, sc)| [n, sc.unwrap_or(Name(u32::MAX))]));
+            let ut_start = unfold_thms.len() as u32;
+            let mut ut: Vec<_> = s.unfold_thms.iter().collect();
+            ut.sort_by_key(|(n, _)| **n);
+            for (&n, ns) in ut {
+                unfold_thms.push(UnfoldThms { name: n, start: unfold_names.len() as u32, len: ns.len() as u32 });
+                unfold_names.extend_from_slice(ns);
+            }
+            recs.push(SetRec {
+                name: name.0,
+                thms: [thms_start, s.thms.len() as u32],
+                pre: [p0, p1],
+                post: [q0, q1],
+                unfold: [unfold_start, s.unfold.len() as u32],
+                unfold_thms: [ut_start, s.unfold_thms.len() as u32],
+            });
+        }
+        let arrays: [&[u8]; 10] = [
+            bytemuck::cast_slice(&recs),
+            bytemuck::cast_slice(&thms),
+            bytemuck::cast_slice(&keys),
+            bytemuck::cast_slice(&tries.nodes),
+            bytemuck::cast_slice(&tries.vals),
+            bytemuck::cast_slice(&tries.kids),
+            bytemuck::cast_slice(&tries.table),
+            bytemuck::cast_slice(&unfold),
+            bytemuck::cast_slice(&unfold_thms),
+            bytemuck::cast_slice(&unfold_names),
+        ];
+        let mut out = Vec::new();
+        out.extend_from_slice(&stamp.to_le_bytes());
+        out.extend_from_slice(&SCHEMA.to_le_bytes());
+        let mut at = 16 + 8 * arrays.len() as u32;
+        for a in arrays {
+            out.extend_from_slice(&at.to_le_bytes());
+            out.extend_from_slice(&(a.len() as u32).to_le_bytes());
+            at += a.len() as u32;
+        }
+        for a in arrays {
+            out.extend_from_slice(a);
+        }
+        std::fs::write(path, out)
+    }
+    /// The sets `save` wrote to `path`, for the snapshot with `stamp`, mapped.
+    fn map(path: &std::path::Path, stamp: u64) -> SimpSets {
+        let data = crate::env::map(path);
+        let word = |i: usize| u64::from_le_bytes(data[8 * i..8 * i + 8].try_into().unwrap());
+        assert_eq!(word(0), stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
+        assert_eq!(word(1), SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
+        let array = |i: usize| {
+            let at = |j: usize| u32::from_le_bytes(data[16 + 8 * i + 4 * j..16 + 8 * i + 4 * j + 4].try_into().unwrap()) as usize;
+            &data[at(0)..at(0) + at(1)]
+        };
+        let recs: &[SetRec] = bytemuck::cast_slice(array(0));
+        let (thms, keys): (&[ThmRec], &[KeyRec]) = (bytemuck::cast_slice(array(1)), bytemuck::cast_slice(array(2)));
+        let nodes: &[FlatNode] = bytemuck::cast_slice(array(3));
+        let (vals, kids, table) = (bytemuck::cast_slice(array(4)), bytemuck::cast_slice(array(5)), bytemuck::cast_slice(array(6)));
+        let (unfold, unfold_thms): (&[[Name; 2]], &[UnfoldThms]) = (bytemuck::cast_slice(array(7)), bytemuck::cast_slice(array(8)));
+        let unfold_names: &[Name] = bytemuck::cast_slice(array(9));
+        let range = |r: [u32; 2]| r[0] as usize..(r[0] + r[1]) as usize;
+        let trie = |r: [u32; 2]| FlatTrie { nodes: &nodes[range(r)], vals, kids, table };
+        let sets = recs.iter().map(|r| {
+            let set = FlatSet {
+                thms: &thms[range(r.thms)],
+                keys,
+                pre: trie(r.pre),
+                post: trie(r.post),
+                unfold: &unfold[range(r.unfold)],
+                unfold_thms: &unfold_thms[range(r.unfold_thms)],
+                unfold_names,
+            };
+            (Name(r.name), set)
+        });
+        SimpSets(sets.collect())
     }
 }
 
 impl std::ops::Index<&Name> for SimpSets {
-    type Output = SimpSet;
-    fn index(&self, n: &Name) -> &SimpSet {
+    type Output = FlatSet;
+    fn index(&self, n: &Name) -> &FlatSet {
         self.get(n).expect("simp set")
     }
 }
@@ -214,7 +365,12 @@ pub struct SimprocEntry {
 pub struct Info {
     /// The literals beyond `u64` in discrimination tree keys, numbered.
     pub big_lits: FxHashMap<num_bigint::BigUint, u32>,
+    /// The simp sets, mapped from `simp.bin`.
+    #[serde(skip)]
     pub simp_sets: SimpSets,
+    /// The simp sets while the data is read, which `save` writes to `simp.bin`.
+    #[serde(skip)]
+    simp_data: FxHashMap<Name, SimpSet>,
     pub simprocs: Vec<SimprocEntry>,
     pub red: FxHashMap<Name, Red>,
     pub instances: Vec<InstEntry>,
@@ -303,23 +459,27 @@ fn u(v: &Value) -> u32 {
 }
 
 impl Info {
-    /// Write the data to `path`, after the stamp of the snapshot whose name table holds its names and the
-    /// fingerprint of the types it is written as.
-    pub fn save(&self, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
-        let mut w = std::io::BufWriter::new(std::fs::File::create(path)?);
+    /// Write the data to `elab.bin` and `simp.bin` in `dir`, after the stamp of the snapshot whose name table
+    /// holds its names and the fingerprint of the types it is written as.
+    pub fn save(&self, dir: &std::path::Path, stamp: u64) -> std::io::Result<()> {
+        SimpSets::save(&self.simp_data, &dir.join("simp.bin"), stamp)?;
+        let mut w = std::io::BufWriter::new(std::fs::File::create(dir.join("elab.bin"))?);
         std::io::Write::write_all(&mut w, &stamp.to_le_bytes())?;
         std::io::Write::write_all(&mut w, &SCHEMA.to_le_bytes())?;
         bincode::serialize_into(&mut w, self).map_err(std::io::Error::other)?;
         std::io::Write::flush(&mut w)
     }
-    /// The data `save` wrote to `path`, for the snapshot with `stamp`.
-    pub fn read(path: &std::path::Path, stamp: u64) -> Info {
+    /// The data `save` wrote to `dir`, for the snapshot with `stamp`.
+    pub fn read(dir: &std::path::Path, stamp: u64) -> Info {
+        let path = &dir.join("elab.bin");
         let data = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let saved = u64::from_le_bytes(data[..8].try_into().expect("elaboration data stamp"));
         assert_eq!(saved, stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
         let schema = u64::from_le_bytes(data[8..16].try_into().expect("elaboration data schema"));
         assert_eq!(schema, SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
-        bincode::deserialize(&data[16..]).expect("elaboration data")
+        let mut info: Info = bincode::deserialize(&data[16..]).expect("elaboration data");
+        info.simp_sets = SimpSets::map(&dir.join("simp.bin"), stamp);
+        info
     }
     pub fn load(names: &mut Names, input: impl BufRead) -> Info {
         let mut info = Info::default();
@@ -395,17 +555,17 @@ impl Info {
                         keys: v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect(),
                     };
                     let keys = thm.keys.clone();
-                    let s = self.simp_sets.entry(set);
+                    let s = self.simp_data.entry(set).or_default();
                     let i = s.thms.len() as u32;
                     if thm.post { s.post.insert(&keys, i) } else { s.pre.insert(&keys, i) }
                     s.thms.push(thm);
                 } else if let Some(n) = v.get("unfold") {
                     let n = name(names, n);
-                    self.simp_sets.entry(set).unfold.push((n, scope));
+                    self.simp_data.entry(set).or_default().unfold.push((n, scope));
                 } else if let Some(n) = v.get("unfoldThms") {
                     let n = name(names, n);
                     let thms = v["thms"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
-                    self.simp_sets.entry(set).unfold_thms.insert(n, thms);
+                    self.simp_data.entry(set).or_default().unfold_thms.insert(n, thms);
                 }
             }
             "simproc" => {

@@ -733,4 +733,103 @@ impl<C: Core> Elab<C> {
         let alts_stx = (alts_stx.nargs() > 0).then(|| alts_stx.arg(0));
         self.eval_alts(app.alts, alts_stx.as_ref(), ts.len(), 0, &news, goals)
     }
+
+    /// Mathlib's `fin_cases h, …` on the main goal: each hypothesis split on every goal so far
+    /// (`allGoals`).
+    pub(super) fn tac_fin_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        if stx.arg(2).nargs() > 0 {
+            return err("fin_cases: `with` is not supported");
+        }
+        let g = self.main_goal_pub(goals)?;
+        let names: Vec<Name> = stx.arg(1).args().iter().filter(|a| a.atom_val().is_none()).map(|a| a.ident_name().ok_or_else(|| crate::meta::Ex::Error("fin_cases: hypothesis expected".into()))).collect::<R<_>>()?;
+        let mut gs = vec![g];
+        for n in names {
+            let mut out = Vec::new();
+            for g in gs {
+                self.goal_type(g);
+                let Some((x, fs)) = self.resolve_local(n) else { return err("fin_cases: unknown hypothesis") };
+                if !fs.is_empty() {
+                    return err("fin_cases: unknown hypothesis");
+                }
+                let x = self.m.fvar_id(x);
+                out.extend(self.fin_cases_at(g, x)?);
+            }
+            gs = out;
+        }
+        goals.splice(0..1, gs);
+        Ok(())
+    }
+
+    /// `finCasesAt`: `h : a ∈ A` (`A` a `List`, `Multiset` or `Finset`) split by `unfoldCases`;
+    /// `x : A` with `[Fintype A]` first given `this : x ∈ Fintype.elems` (`Fintype.complete`).
+    fn fin_cases_at(&mut self, g: u32, h: u32) -> R<Goals> {
+        self.goal_type(g);
+        let ty = self.m.fdecl(h).ty;
+        let ty = self.m.instantiate_mvars(ty);
+        let (f, args) = self.m.st_ref().app_args(ty);
+        if self.m.st_ref().const_name(f).is_some_and(|c| self.m.st_ref().names.display(c).to_string() == "Membership.mem") && args.len() == 5 {
+            let coll = self.m.st_ref().head_const(args[1]).map(|c| self.m.st_ref().names.display(c).to_string());
+            if !matches!(coll.as_deref(), Some("List" | "Multiset" | "Finset")) {
+                return err("fin_cases: the hypothesis must be a membership in a List, Multiset or Finset");
+            }
+            return self.unfold_cases(g, h);
+        }
+        let u = self.dec_level_of(ty)?;
+        let ft = self.mk_const_app("Fintype", &[u], &[ty]);
+        let Some(inst) = self.m.synth_instance(ft)? else { return err("fin_cases: no Fintype instance") };
+        let elems = self.mk_const_app("Fintype.elems", &[u], &[ty, inst]);
+        let fin_ty = self.mk_const_app("Finset", &[u], &[ty]);
+        let mem_cls = self.mk_const_app("Membership", &[u, u], &[ty, fin_ty]);
+        let Some(mem_inst) = self.m.synth_instance(mem_cls)? else { return err("fin_cases: no Membership instance") };
+        let xe = self.m.st().fvar(h);
+        let t = self.mk_const_app("Membership.mem", &[u, u], &[ty, fin_ty, mem_inst, elems, xe]);
+        let v = self.mk_const_app("Fintype.complete", &[u], &[ty, inst, xe]);
+        let this = self.m.n("this");
+        let g2 = self.assert_hyp(g, this, t, v)?;
+        let (xs, g3) = self.intro_n(g2, 1, &[this], false, true)?;
+        self.fin_cases_at(g3, xs[0])
+    }
+
+    /// `cases` on the hypothesis `h` (the `cases` tactic without alternatives), each
+    /// alternative's explicit fields named by `vars`: its goals, and the field `field` of each
+    /// (`fields[field]` of Lean's `CasesSubgoal`), as the explicit fields are numbered.
+    fn cases_fields(&mut self, g: u32, h: u32, vars: &[Name], field: usize) -> R<Vec<(u32, Option<u32>)>> {
+        let he = self.m.st().fvar(h);
+        let target = self.expr_syntax(he);
+        let et = Syntax::node(self.k.elim_target, vec![Syntax::node(self.k.null, vec![]), target]);
+        let (targets, g) = self.elim_targets(g, &Syntax::node(self.k.null, vec![et]))?;
+        self.goal_type(g);
+        let elim = self.elim_for(&targets, false)?;
+        let info = self.tac_elim_info(elim)?;
+        let targets = self.add_implicit_targets(&info, &targets)?;
+        let app = self.mk_elim_app(&info, &targets)?;
+        let ts: Vec<Expr> = info.targets_pos.iter().map(|&i| self.m.instantiate_mvars(app.args[i])).collect();
+        let motive_ty = self.m.infer(app.args[info.motive_pos])?;
+        let g = self.generalize_targets_eq(g, motive_ty, &ts)?;
+        let (news, g) = self.intro_n(g, ts.len(), &[], false, false)?;
+        self.set_motive_arg(g, app.motive, &news)?;
+        self.m.assign(g, app.app);
+        let mut out = Vec::new();
+        for alt in app.alts {
+            let Some(g) = self.alt_goal(&alt, vars, false, ts.len(), 0, &news)? else { continue };
+            self.goal_type(g);
+            let named = vars.get(field).and_then(|&n| self.resolve_local(n)).map(|(x, _)| self.m.fvar_id(x));
+            out.push((g, named));
+        }
+        Ok(out)
+    }
+
+    /// `unfoldCases`: `cases h` (on `List.Mem`), and while it gives two goals, the second again on
+    /// the membership proof of its `tail` alternative; the first goals in order, none when a later
+    /// step fails.
+    fn unfold_cases(&mut self, g: u32, h: u32) -> R<Goals> {
+        // The membership proof is the newest `h`, which the next `cases` consumes.
+        let vars = [self.m.n("_"), self.m.n("h")];
+        let gs = self.cases_fields(g, h, &vars, 1)?;
+        let [(g1, _), (g2, Some(field))] = gs[..] else { return Ok(Vec::new()) };
+        let Ok(rest) = self.unfold_cases(g2, field) else { return Ok(Vec::new()) };
+        let mut out = vec![g1];
+        out.extend(rest);
+        Ok(out)
+    }
 }

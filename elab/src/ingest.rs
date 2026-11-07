@@ -15,8 +15,6 @@ struct Builder {
     names: Vec<Name>,
     levels: Vec<Level>,
     exprs: Vec<Expr>,
-    nats: FxHashMap<BigUint, u32>,
-    strs: FxHashMap<String, u32>,
 }
 
 fn u(v: &Value) -> u64 {
@@ -242,24 +240,12 @@ impl Builder {
             let n: BigUint = n.as_str().unwrap().parse().unwrap();
             let e = match u64::try_from(&n) {
                 Ok(k) => E::Nat(k),
-                Err(_) => {
-                    let next = self.st.ex.bignats.len() as u32;
-                    let i = *self.nats.entry(n.clone()).or_insert(next);
-                    if i == next {
-                        self.st.ex.bignats.push(n);
-                    }
-                    E::BigNat(i)
-                }
+                Err(_) => E::BigNat(self.st.ex.bignats.intern(n)),
             };
             return self.mk(e);
         }
         if let Some(s) = o.get("strVal") {
-            let s = s.as_str().unwrap();
-            let next = self.st.ex.strs.len() as u32;
-            let i = *self.strs.entry(s.to_string()).or_insert(next);
-            if i == next {
-                self.st.ex.strs.push(s.into());
-            }
+            let i = self.st.ex.strs.intern(s.as_str().unwrap().into());
             return self.mk(E::Str(i));
         }
         if let Some(m) = o.get("mdata") {
@@ -278,8 +264,6 @@ pub fn build(input: impl BufRead) -> (Store, Env) {
         names: vec![Name::ANON],
         levels: vec![LevelStore::ZERO],
         exprs: Vec::new(),
-        nats: FxHashMap::default(),
-        strs: FxHashMap::default(),
     };
     for (i, line) in input.split(b'\n').enumerate() {
         let line = line.expect("read");

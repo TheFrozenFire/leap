@@ -38,7 +38,7 @@ fn command() {
             eprintln!("{} constants, {} nodes, {} names, {} levels", env.len(), st.ex.len(), st.names.len(), st.lv.len());
             let dir = std::path::Path::new(&args[4]);
             let stamp = env::save(dir, &st, &env, env_names).expect("save");
-            info.save(&dir.join("elab.bin"), stamp).expect("save elaboration data");
+            info.save(dir, stamp).expect("save elaboration data");
         }
         Some("build-meta") => {
             // build-meta META DIR: replace the elaboration data of the snapshot in DIR by META's.
@@ -47,7 +47,7 @@ fn command() {
             let m = std::fs::File::open(&args[2]).expect("open meta");
             let info = info::Info::load(&mut names, std::io::BufReader::new(m));
             let stamp = env::save_names(dir, &names).expect("save names");
-            info.save(&dir.join("elab.bin"), stamp).expect("save elaboration data");
+            info.save(dir, stamp).expect("save elaboration data");
         }
         Some("rehash") => env::rehash(std::path::Path::new(&args[2])).expect("rehash"),
         Some("lparams") => {
@@ -208,10 +208,7 @@ fn replay<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[Strin
 pub fn load(env_dir: &str) -> meta::Meta {
     let dir = std::path::Path::new(env_dir);
     let (st, env, stamp) = env::load(dir);
-    let info = info::Info::read(&dir.join("elab.bin"), stamp);
-    // Decoded before the declarations, as stock Lean builds its environment at import: a declaration's count
-    // leaves it out.
-    info.simp_sets.values().for_each(drop);
+    let info = info::Info::read(dir, stamp);
     let data_names = st.names.len() as u32;
     let mut m = meta::Meta::new(st, env, info);
     m.data_names = data_names;

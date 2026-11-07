@@ -403,6 +403,7 @@ impl Meta {
                 }
             }
             E::App(f, _) => self.is_prop_quick_app(f, 1, sub),
+            E::MData(_, x) => self.is_prop_quick_sub(x, sub),
             E::BVar(_) | E::Proj(..) => LB3::Undef,
         }
     }
@@ -461,6 +462,7 @@ impl Meta {
                 None => LB3::Undef,
             },
             E::App(f, _) => self.is_proof_quick_app(f, 1),
+            E::MData(_, x) => self.is_proof_quick(x),
         }
     }
     /// Whether `e` is a type (its type is a sort).
