@@ -61,4 +61,52 @@ theorem cached_level_eq_sound {names source cache key u v}
     ∀ φ, ConLeche.Level.eval φ u = ConLeche.Level.eval φ v :=
   hw.sound (lookupLevelEq_entry h) hu hv
 
+/-- The exact insertion used by the engine's universe-comparison cache. -/
+noncomputable def insertLevelEq
+    (cache : std.collections.hash.map.HashMap (U32 × U32) Bool
+      rustc_hash.FxBuildHasher alloc.alloc.Global) (key : U32 × U32) (answer : Bool) :=
+  std.collections.hash.map.HashMap.insert
+    (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32)
+    (Pair.Insts.CoreHashHash U32.Insts.CoreHashHash U32.Insts.CoreHashHash)
+    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher cache key answer
+
+private theorem with_contents {m : std.collections.hash.map.HashMap K V S A}
+    {c : Model.FiniteMap K V} {m'} (h : Model.withContents m c = ok m') : m'.contents = c := by
+  unfold Model.withContents at h
+  split at h
+  · cases Result.ok_injective h; rfl
+  · split at h
+    · cases Result.ok_injective h; rfl
+    · simp at h
+
+/-- Cache insertion replaces exactly its requested key and preserves every other entry. -/
+theorem insertLevelEq_contents {cache key answer old cache'}
+    (h : insertLevelEq cache key answer = ok (old, cache')) :
+    cache'.contents = cache.contents.put key answer := by
+  unfold insertLevelEq std.collections.hash.map.HashMap.insert at h
+  obtain ⟨found, hf, h⟩ := bind_eq_ok h
+  obtain ⟨m, hm, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hc := with_contents hm
+  cases found with
+  | none => exact hc
+  | some entry =>
+    have he := (search_pair _ key entry hf).2
+    simpa only [he] using hc
+
+/-- Inserting either a justified true answer or an arbitrary false answer preserves cache soundness. -/
+theorem insertLevelEq_wf {names source cache key answer old cache' u v}
+    (hw : LevelEqCacheWF names source cache)
+    (hu : LevelReads names source key.1 u) (hv : LevelReads names source key.2 v)
+    (he : answer = true → ∀ φ, ConLeche.Level.eval φ u = ConLeche.Level.eval φ v)
+    (h : insertLevelEq cache key answer = ok (old, cache')) :
+    LevelEqCacheWF names source cache' := by
+  intro k hk
+  rw [insertLevelEq_contents h] at hk
+  simp only [Model.FiniteMap.put, Model.FiniteMap.erase, List.mem_cons, List.mem_filter] at hk
+  rcases hk with hk | ⟨hk, _⟩
+  · obtain ⟨rfl, ha⟩ := Prod.mk.inj hk
+    exact ⟨u, v, hu, hv, he ha.symm⟩
+  · exact hw k hk
+
 end Kernel.Proof.Levels
