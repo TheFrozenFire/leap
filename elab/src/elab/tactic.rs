@@ -444,6 +444,27 @@ impl<C: Core> Elab<C> {
             *goals = out;
             return Ok(());
         }
+        if k == kk.tactic_swap {
+            // Batteries' `swap` is `pick_goal 2`.
+            if goals.len() < 2 {
+                return err("swap: not enough goals");
+            }
+            let g = goals.remove(1);
+            goals.insert(0, g);
+            return Ok(());
+        }
+        if k == kk.tactic_split_ands {
+            // Batteries' `split_ands` is `repeat' refine And.intro ?_ ?_`.
+            let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
+            let intro = self.m.n("And.intro");
+            let t = Syntax::node(self.k.app, vec![Syntax::ident(intro), Syntax::node(self.k.null, vec![hole.clone(), hole])]);
+            let mut out = Vec::new();
+            for g in std::mem::take(goals) {
+                self.repeat_prime(&t, g, &mut out)?;
+            }
+            *goals = out;
+            return Ok(());
+        }
         if k == kk.tactic_repeat {
             // `repeat t`: `first | (t; repeat t) | skip`, on the main goal each time.
             for _ in 0..100_000 {
@@ -509,6 +530,20 @@ impl<C: Core> Elab<C> {
             return self.tac_refine(&t, goals);
         }
         err(format!("tactic not supported: {}", self.m.st_ref().names.display(k)))
+    }
+
+    /// Lean's `repeat'` of the `refine` term `t` from goal `g`: on each new goal again, a goal kept
+    /// where it fails.
+    fn repeat_prime(&mut self, t: &Syntax, g: u32, out: &mut Goals) -> R<()> {
+        let mut gs = vec![g];
+        if self.backtracking(&mut gs, |me, gs| me.tac_refine(t, gs)).is_err() {
+            out.push(g);
+            return Ok(());
+        }
+        for g2 in gs {
+            self.repeat_prime(t, g2, out)?;
+        }
+        Ok(())
     }
 
     /// Run `f` on the goals; on failure restore the state and the goals (Lean's tactic

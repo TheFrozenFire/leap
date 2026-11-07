@@ -209,6 +209,8 @@ kinds! {
     tactic_all_goals = "Lean.Parser.Tactic.allGoals",
     tactic_any_goals = "Lean.Parser.Tactic.anyGoals",
     tactic_repeat = "Lean.Parser.Tactic.tacticRepeat_",
+    tactic_swap = "Batteries.Tactic.tacticSwap",
+    tactic_split_ands = "Batteries.Tactic.tacticSplit_ands",
     tactic_skip = "Lean.Parser.Tactic.skip",
     tactic_paren = "Lean.Parser.Tactic.paren",
     tactic_next = "Lean.Parser.Tactic.tacticNext_=>_",
