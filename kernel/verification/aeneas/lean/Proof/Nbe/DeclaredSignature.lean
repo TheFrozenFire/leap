@@ -1,5 +1,5 @@
 import Proof.Nbe.ConversionEffects
-import Proof.Nbe.NeedsBC
+import Proof.Nbe.LevelPrimitives
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -39,9 +39,7 @@ theorem declared_info {W G Δ names self n d}
 /-- Declared signatures compute the telescope at the declaration's own
  universe parameters and certify its proof-argument mask. -/
 theorem declared_signature_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hParams : NeedsBC.ParameterLevelsSpec W names)
-    (hList : NeedsBC.LevelListSpec W names) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.declared_signature W names (Proof.Core.body fs) := by
   intro self n out h G Δ hi
   dsimp only [Proof.Core.declared_signature, Proof.Core.body] at h
@@ -56,10 +54,10 @@ theorem declared_signature_body (W : World) (names : verified_arena.Arena env.Na
   | Ok d =>
     obtain ⟨di, hw, hdi⟩ := declared_info hi hd
     obtain ⟨⟨levels, u⟩, hp, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hParams self d.params di.params levels u
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := parameterLevels_spec W names self d.params di.params levels u
       hdi.params hp G Δ hi
     obtain ⟨⟨l, en2⟩, hl, h⟩ := bind_eq_ok h
-    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hList _ _ l en2 hl G1 Δ1
+    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := levelList_spec W names _ _ l en2 hl G1 Δ1
       (paramLevels di.params) hi1 (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using hq1 levels rfl)
     obtain ⟨⟨rt, en3⟩, ht, h⟩ := bind_eq_ok h
     obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.const_type en2 n l _ ht G2 Δ2
