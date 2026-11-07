@@ -269,6 +269,25 @@ impl Meta {
                 let s = self.st.cnst(s, &[]);
                 self.st.app(s, p)
             }
+            // `String.ofList [Char.ofNat c, …]` in weak head normal form.
+            E::Str(i) => {
+                let cs: Vec<u32> = self.st.ex.strs[i as usize].chars().map(|c| c as u32).collect();
+                let z = crate::level::LevelStore::ZERO;
+                let [nc, nof, ncons, nnil, nlist] = ["Char", "Char.ofNat", "List.cons", "List.nil", "String.ofList"].map(|n| self.st.names.of(n));
+                let char_ty = self.st.cnst(nc, &[]);
+                let of_nat = self.st.cnst(nof, &[]);
+                let cons = self.st.cnst(ncons, &[z]);
+                let nil = self.st.cnst(nnil, &[z]);
+                let mut l = self.st.app(nil, char_ty);
+                for &c in cs.iter().rev() {
+                    let lit = self.st.nat_lit(c as u64);
+                    let ch = self.st.app(of_nat, lit);
+                    l = self.st.apps(cons, &[char_ty, ch, l]);
+                }
+                let of_list = self.st.cnst(nlist, &[]);
+                let s = self.st.app(of_list, l);
+                self.whnf(s)
+            }
             _ => e,
         }
     }
