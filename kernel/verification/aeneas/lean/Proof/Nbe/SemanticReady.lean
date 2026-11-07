@@ -162,12 +162,23 @@ def TypedRel (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (A : Desc
   ValDenotes W R Δ θ v x ∧ ValGraded W R Δ θ v ∧ LeafSat W R Δ θ v ∧
     ∀ θ', InstVal W R Δ θ A.inst θ' → ∀ X, A.ty.Den W R Δ θ' X → x ∈ˢ X
 
+/-- **Satisfied readiness**: ready at `A`, with every instantiating value's
+leaves satisfied. The instantiating values are ready at their descriptors under
+the same instantiation, so this covers them recursively. -/
+def ReadySat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (v : CVal) (A : Descr) :
+    Prop :=
+  ReadyVal W Δ v A ∧ ∀ e ∈ A.inst, LeafSat W R Δ θ e.val
+
+/-- A satisfied ready type: satisfied-ready at a sort. -/
+def ReadyTypeSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (τ : CVal) : Prop :=
+  ∃ u ι, ReadySat W R Δ θ τ ⟨.code (.sort u), ι⟩
+
 /-- **Typed captures**: every captured cell denotes the corresponding value of
-`ρ` and has satisfied leaves, and every cell term `e` mentions is ready and in
-the typed relation at its descriptor. -/
+`ρ` and has satisfied leaves, and every cell term `e` mentions is satisfied-ready
+and in the typed relation at its descriptor. -/
 def TypedCaptures (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (σ : CEnv)
     (e : Std.U32) (ρ : Nat → V) : Prop :=
   CellsDenote (ValDenotes W R Δ θ) σ ρ ∧ (∀ i a, σ.cell i = some a → LeafSat W R Δ θ a) ∧
-    ∀ i a, Mentions W e i → σ.cell i = some a → ∃ A, ReadyVal W Δ a A ∧ TypedRel W R Δ θ A a (ρ i)
+    ∀ i a, Mentions W e i → σ.cell i = some a → ∃ A, ReadySat W R Δ θ a A ∧ TypedRel W R Δ θ A a (ρ i)
 
 end Kernel.Proof.Nbe

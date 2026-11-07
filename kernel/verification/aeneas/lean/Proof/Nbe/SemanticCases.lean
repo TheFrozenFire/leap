@@ -38,7 +38,7 @@ theorem vtypeSound_rigid {W : World} {R : Reading V} (hGV : ReadyViewsGraded W R
     {Δ θ k ty τ x T} (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ)
     (hleaf : LeafSat W R Δ θ (.neutral (.rigid k ty) []))
     (ht : VTypeD W Δ g (.neutral (.rigid k ty) []) τ)
-    (hx : ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x) (hτ : ReadyType W Δ τ)
+    (hx : ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x) (hτ : ReadyTypeSat W R Δ θ τ)
     (hT : TypeRealizes W Δ R θ τ T) :
     (g = .full → ValGraded W R Δ θ (.neutral (.rigid k ty) []) ∧ IOMem T x) ∧
       IORelN (CVal.neutral (.rigid k ty) []).IsNeutral T x := by
@@ -55,7 +55,7 @@ theorem vtypeSound_rigid_case (W : World) (R : Reading V) (hGV : ReadyViewsGrade
     ∀ Δ θ k ty τ x T, SemWorld W R → FrameSat W R Δ θ →
       LeafSat W R Δ θ (.neutral (.rigid k ty) []) → VTypeD W Δ g (.neutral (.rigid k ty) []) τ →
       ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x →
-      (g = .io → ∃ A, ReadyVal W Δ (.neutral (.rigid k ty) []) A) → ReadyType W Δ τ →
+      (g = .io → ∃ A, ReadyVal W Δ (.neutral (.rigid k ty) []) A) → ReadyTypeSat W R Δ θ τ →
       TypeRealizes W Δ R θ τ T →
       (g = .full → ValGraded W R Δ θ (.neutral (.rigid k ty) []) ∧ IOMem T x) ∧
         IORelN (CVal.neutral (.rigid k ty) []).IsNeutral T x :=

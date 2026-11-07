@@ -224,7 +224,7 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   · subst h0
     simp only [frame, ↓reduceIte] at hl
     cases hl
-    refine ⟨fun T hT => ?_, fun _ h => by cases h⟩
+    refine ⟨trivial, fun T hT => ?_, fun _ h => by cases h⟩
     rw [TypeRealizes.sort_inv hT]
     show (unitSet : V) ∈ˢ univ 0
     rw [univ_zero]
@@ -233,7 +233,7 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   · subst h1
     simp only [frame, Nat.one_ne_zero, ↓reduceIte] at hl
     cases hl
-    refine ⟨fun T hT => ?_, fun _ h => by cases h⟩
+    refine ⟨trivial, fun T hT => ?_, fun _ h => by cases h⟩
     cases hT with
     | @rPi _ _ _ _ _ dc D k β B hd hD _ _ hβ hB =>
       rw [eval_free0 rfl hd] at hD

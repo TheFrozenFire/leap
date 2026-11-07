@@ -77,7 +77,7 @@ def CellsDenote (P : CVal → V → Prop) (σ : CEnv) (ρ : Nat → V) : Prop :=
 /-- Denotation follows a value's structure, its captured environment and its
 body term's meaning; it never runs the evaluator. Realization is
 constructor-directed: a Π evaluates its body under a rigid variable fresh for
-the binder and the frame's local types, a lambda's type infers its body there, and that open code is fixed
+the binder, a lambda's type infers its body there, and that open code is fixed
 before the fresh variable's value varies. Grading is con-leche's
 well-denotedness read on codes: a neutral spine applies members of function
 spaces to members of their domains, a closure's captures are graded and its
@@ -110,12 +110,10 @@ inductive Sem (W : World) (R : Reading V) : SForm V → Prop
   | rPi {Δ θ d σ b dc D k β B} : EvalD W Δ σ d dc → Sem W R (.realizes Δ θ dc D) →
       σ.Fresh k → dc.Fresh k → EvalD W Δ (σ.push (.rigidVar k dc)) b β →
       (∀ x, x ∈ˢ D.meaning → Sem W R (.realizes Δ (θ.bind k dc x) β (B x))) →
-      (∀ i l, Δ.locals i = some l → l.ty.Fresh k) →
       Sem W R (.realizes Δ θ (.pi d σ b) (.pi (.pi d σ b) D.meaning B))
   | rLamType {Δ θ d σ b D k β B} : Sem W R (.realizes Δ θ d D) →
       d.Fresh k → σ.Fresh k → InferD W Δ .io (σ.push (.rigidVar k d)) b β →
       (∀ x, x ∈ˢ D.meaning → Sem W R (.realizes Δ (θ.bind k d x) β (B x))) →
-      (∀ i l, Δ.locals i = some l → l.ty.Fresh k) →
       Sem W R (.realizes Δ θ (.lamType d σ b) (.pi (.lamType d σ b) D.meaning B))
   | gHead {Δ θ h} : Sem W R (.graded Δ θ (.neutral h []))
   | gApp {Δ θ h es a F X} : Sem W R (.graded Δ θ (.neutral h es)) → Sem W R (.graded Δ θ a) →
@@ -253,11 +251,11 @@ theorem Sem.rescope {W : World} {R : Reading V} {f : SForm V} (h : Sem W R f) (p
   | str h => exact .str h
   | rSort => exact .rSort
   | rNeutral _ ih => exact .rNeutral ih
-  | rPi hd _ hσ hdc hb _ hl ihD ihB =>
+  | rPi hd _ hσ hdc hb _ ihD ihB =>
     exact .rPi (hd.unscoped trivial fun _ _ h => h) ihD hσ hdc
-      (hb.unscoped trivial fun _ _ h => h) ihB hl
-  | rLamType _ hd hσ hb _ hl ihD ihB =>
-    exact .rLamType ihD hd hσ (hb.unscoped rfl fun _ _ h => h) ihB hl
+      (hb.unscoped trivial fun _ _ h => h) ihB
+  | rLamType _ hd hσ hb _ ihD ihB =>
+    exact .rLamType ihD hd hσ (hb.unscoped rfl fun _ _ h => h) ihB
   | gHead => exact .gHead
   | gApp _ _ _ _ hc ih1 ih2 ih3 ih4 => exact .gApp ih1 ih2 ih3 ih4 hc
   | gProj _ ih => exact .gProj ih
