@@ -175,7 +175,7 @@ theorem update_number {W : StoreTy} {σ : List (String × Ty)} {m : Number} {r n
     · simp only [hnr, Bool.true_and, ↓reduceIte, Ty.subst_nat]
       obtain ⟨m', he, hm'⟩ := hu.nat_of_sub hnr
       rw [← Value.number.inj he] at hm'
-      exact ⟨_, rfl, Number.isNatValued_add_one hm' (Number.equal_self (Number.isNaN_ofNat 1))⟩
+      exact ⟨_, rfl, Number.isNatValued_add_one hm' (Number.equal_refl (Number.isNaN_ofNat 1))⟩
     · simp only [hnr, Bool.true_and, Bool.false_eq_true, ↓reduceIte, Ty.subst_number]
       exact ⟨_, rfl⟩
 

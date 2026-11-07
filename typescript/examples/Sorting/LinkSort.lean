@@ -1,5 +1,7 @@
 import Sorting.Insertion
 
+open JS.Verify.Lib
+
 namespace Sorting.Insertion
 
 open JS JS.Logic

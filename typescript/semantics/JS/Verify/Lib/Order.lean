@@ -1,6 +1,6 @@
-import JS.Number.Order
+import JS.Verify.Lib.Number
 
-namespace Sorting
+namespace JS.Verify.Lib
 
 /-- JavaScript's `a <= b` is true precisely when `Number::lessThan(b, a)` is false. -/
 abbrev le (a b : JS.Number) : Prop := JS.Number.lessThan b a = some false
@@ -18,6 +18,8 @@ theorem le_trans {a b c : JS.Number} (hab : le a b) (hbc : le b c) : le a c := b
 /-- JavaScript's `<=` is total when neither Number is NaN. -/
 theorem le_total {a b : JS.Number} (ha : a.isNaN = false) (hb : b.isNaN = false) :
     le a b ∨ le b a := JS.Number.not_lessThan_total ha hb
+
+grind_pattern le_total => JS.Number.lessThan a b
 
 /-- Every earlier element compares `<=` every later element in JavaScript. -/
 def Sorted (xs : Array JS.Number) : Prop := xs.toList.Pairwise le
@@ -98,4 +100,17 @@ theorem isSorted_iff {isSortedFrom : JS.Number → Array JS.Number → Bool} {is
   · simp only [h0, ↓reduceDIte]
     rw [from_iff, Sorted, toList_head_tail h0]
 
-end Sorting
+end JS.Verify.Lib
+
+namespace JS
+
+@[ts_simp] theorem JSString.length_mk (units : List UInt16) : (JSString.mk units).length = units.length := rfl
+
+/-- What `const [head, ...tail] = xs` takes apart, put back together. -/
+@[ts_simp] theorem head_append_tail {α : Type} {xs : Array α} (h : xs.size ≠ 0) :
+    #[xs[0]] ++ xs.extract 1 xs.size = xs := by
+  rcases xs with ⟨_ | ⟨a, l⟩⟩
+  · simp at h
+  · simp
+
+end JS

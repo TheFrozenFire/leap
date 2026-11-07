@@ -106,6 +106,6 @@ theorem ValueHasType.ofNumber {W : StoreTy} {n : Number} {l : Lit} (h : Lit.ofNu
       exact ⟨n, rfl, Number.equal_posZero_of_isZero hz⟩
     · simp only [hz, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
       subst h
-      exact ⟨n, rfl, Number.equal_self hn'⟩
+      exact ⟨n, rfl, Number.equal_refl hn'⟩
 
 end JS.Types

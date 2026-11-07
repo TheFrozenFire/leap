@@ -1,5 +1,7 @@
 import TheAlgorithmsShallow.SelectionSort
-import Sorting.Order
+import JS.Verify.Lib
+
+open JS.Verify.Lib
 
 /-!
 # Correctness of the shallow `selectionSort` model
@@ -77,45 +79,6 @@ theorem body_eq : «selectionSort».body =
     SM.seq (SM.seq (SM.step fun (s : St) => (some (0 : Int)).map fun x25 => { s with «i» := x25 }) outer)
       (SM.seq (SM.ret fun _ => some .«items») SM.skip) := rfl
 
-theorem read_int {a : Array JS.Number} {k : Int} (h0 : 0 ≤ k) (hk : k < a.size)
-    (hs : a.size < 2^32) : read a k = some (some a[k.toNat]!) := by
-  have : k.toNat < a.size := by omega
-  simp [JS.Shallow.read, idx, this]; omega
-
-theorem iadd_int {k : Int} (h0 : 0 ≤ k) (hk : k < 2^53) : iadd k 1 = some (k + 1) := by
-  simp [iadd, safe]; omega
-
-/-- `lessThan` is defined outside NaN. -/
-theorem lessThan_some {a b : JS.Number} (ha : a.isNaN = false) (hb : b.isNaN = false) :
-    ∃ c, JS.Number.lessThan a b = some c := by
-  unfold JS.Number.lessThan
-  simp only [ha, hb, Bool.or_false, Bool.false_eq_true, ↓reduceIte]
-  split
-  · exact ⟨_, rfl⟩
-  · split
-    · exact ⟨_, rfl⟩
-    · split <;> exact ⟨_, rfl⟩
-
-/-- `a < b` being false is `b <= a` outside NaN. -/
-theorem le_of_not_lt {a b : JS.Number} (ha : a.isNaN = false) (hb : b.isNaN = false)
-    (h : lt a b = false) : Sorting.le b a := by
-  obtain ⟨c, hc⟩ := lessThan_some ha hb
-  cases c
-  · exact hc
-  · simp [lt, hc] at h
-
-/-- `a < b` being true gives `a <= b`. -/
-theorem le_of_lt {a b : JS.Number} (h : lt a b = true) : Sorting.le a b := by
-  have hab : JS.Number.lessThan a b = some true := by simpa [lt] using h
-  obtain ⟨ha, hb⟩ := JS.Number.isNaN_of_lessThan hab
-  rcases Sorting.le_total ha hb with h' | h'
-  · exact h'
-  · simp [Sorting.le, hab] at h'
-
-theorem nan_at {a : Array JS.Number} (hn : Sorting.NoNaN a) {k : Nat} (hk : k < a.size) :
-    a[k]!.isNaN = false := by
-  rw [getElem!_pos a k hk]; exact hn _ (Array.getElem_mem hk)
-
 theorem jb_eval {a : Array JS.Number} (hs : a.size < 2^32) {i m j : Int} (hj0 : 0 ≤ j)
     (hj : j < a.size) (hm0 : 0 ≤ m) (hm : m < a.size) :
     jb ⟨a, i, m, j⟩ = .ok () ⟨a, i, if lt a[j.toNat]! a[m.toNat]! then j else m, j⟩ := by
@@ -132,10 +95,10 @@ theorem jc_eval (a : Array JS.Number) (i m j : Int) :
 
 /-- The inner loop finds the position `m'` of a least element of `items[i..]`, given that `items[m]`
 is least in `items[i..j)`. -/
-theorem inner_spec {a : Array JS.Number} (hn : Sorting.NoNaN a) (hs : a.size < 2^32) (i : Int) :
+theorem inner_spec {a : Array JS.Number} (hn : NoNaN a) (hs : a.size < 2^32) (i : Int) :
     ∀ d (j m : Int), (a.size - j).toNat = d → j ≤ a.size → 0 ≤ i → i ≤ m → m < j →
-      (∀ k : Nat, k < a.size → i ≤ k → k < j → Sorting.le a[m.toNat]! a[k]!) →
-      ∃ m' j' : Int, i ≤ m' ∧ m' < a.size ∧ (∀ k : Nat, k < a.size → i ≤ k → Sorting.le a[m'.toNat]! a[k]!) ∧
+      (∀ k : Nat, k < a.size → i ≤ k → k < j → JS.Verify.Lib.le a[m.toNat]! a[k]!) →
+      ∃ m' j' : Int, i ≤ m' ∧ m' < a.size ∧ (∀ k : Nat, k < a.size → i ≤ k → JS.Verify.Lib.le a[m'.toNat]! a[k]!) ∧
         inner ⟨a, i, m, j⟩ = .ok () ⟨a, i, m', j'⟩ := by
   intro d
   induction d using Nat.strongRecOn with
@@ -154,15 +117,15 @@ theorem inner_spec {a : Array JS.Number} (hn : Sorting.NoNaN a) (hs : a.size < 2
         split
         · rename_i hlt
           by_cases hkj' : (k : Int) < j
-          · exact Sorting.le_trans (le_of_lt hlt) (hmin k hk hik hkj')
+          · exact JS.Verify.Lib.le_trans (le_of_lt hlt) (hmin k hk hik hkj')
           · have : j.toNat = k := by omega
-            rw [this]; exact Sorting.le_refl (nan_at hn hk)
+            rw [this]; exact JS.Verify.Lib.le_refl (nan_at hn hk)
         · rename_i hlt
           by_cases hkj' : (k : Int) < j
           · exact hmin k hk hik hkj'
           · have : j.toNat = k := by omega
             have hjm := le_of_not_lt (nan_at hn (show j.toNat < a.size by omega))
-              (nan_at hn (show m.toNat < a.size by omega)) (by simpa using hlt)
+              (nan_at hn (show m.toNat < a.size by omega)) (Bool.eq_false_iff.mpr hlt)
             rw [this] at hjm; exact hjm)
     refine ⟨m', j', h1, h2, h3, ?_⟩
     have hμ : (len a - (j + 1)).toNat < (len a - j).toNat := by simp only [len]; omega
@@ -171,38 +134,6 @@ theorem inner_spec {a : Array JS.Number} (hn : Sorting.NoNaN a) (hs : a.size < 2
     exact heq
   · refine ⟨m, j, him, by omega, fun k hk hik => hmin k hk hik (by omega), ?_⟩
     simp [hjn]
-
-theorem seq_ok {m k : SM St «selectionSort».R Unit} {s s' : St} (h : m s = .ok () s') :
-    SM.seq m k s = k s' := by
-  simp [SM.seq, SM.bind, h]
-
-theorem upd_int {a : Array JS.Number} {k : Int} (h0 : 0 ≤ k) (hk : k < a.size) (v : JS.Number) :
-    upd a k v = some (a.set! k.toNat v) := by
-  have : k.toNat < a.size := by omega
-  simp [upd, h0, this]
-
-/-- The destructuring swap of `items[p]` and `items[q]`. -/
-def sw (a : Array JS.Number) (p q : Nat) : Array JS.Number := (a.set! p a[q]!).set! q a[p]!
-
-theorem size_sw (a : Array JS.Number) (p q : Nat) : (sw a p q).size = a.size := by
-  simp [sw]
-
-theorem getElem!_sw {a : Array JS.Number} {p q k : Nat} (hp : p < a.size) (hq : q < a.size)
-    (hk : k < a.size) :
-    (sw a p q)[k]! = if k = q then a[p]! else if k = p then a[q]! else a[k]! := by
-  simp only [sw, Array.set!_eq_setIfInBounds]
-  rw [getElem!_pos _ k (by simpa using hk), Array.getElem_setIfInBounds (by simpa using hk),
-    Array.getElem_setIfInBounds hk]
-  by_cases h1 : k = q
-  · subst h1; simp
-  · by_cases h2 : k = p
-    · subst h2; simp [Ne.symm h1, h1]
-    · simp [h1, h2, Ne.symm h1, Ne.symm h2, getElem!_pos a k hk]
-
-theorem sw_perm {a : Array JS.Number} {p q : Nat} (hp : p < a.size) (hq : q < a.size) :
-    (sw a p q).toList.Perm a.toList := by
-  have h := List.set_set_perm (as := a.toList) (i := p) (j := q) (by simpa using hp) (by simpa using hq)
-  simpa [sw, getElem!_pos a p hp, getElem!_pos a q hq] using h
 
 theorem swap_eval {a : Array JS.Number} {i m j : Int} (hi0 : 0 ≤ i) (hi : i < a.size) (hm0 : 0 ≤ m)
     (hm : m < a.size) (hs : a.size < 2^32) :
@@ -223,15 +154,15 @@ theorem iu_eval {a : Array JS.Number} {i m j : Int} (hi0 : 0 ≤ i) (hi : i < 2^
   simp [iu, SM.step, iadd_int hi0 hi]
 
 /-- One outer iteration finds a least element of `items[i..]` at `m'` and swaps it to `i`. -/
-theorem ob_eval {a : Array JS.Number} (hn : Sorting.NoNaN a) (hs : a.size < 2^32) {i : Int}
+theorem ob_eval {a : Array JS.Number} (hn : NoNaN a) (hs : a.size < 2^32) {i : Int}
     (hi0 : 0 ≤ i) (hi : i < a.size) (m j : Int) :
-    ∃ m' j' : Int, i ≤ m' ∧ m' < a.size ∧ (∀ k : Nat, k < a.size → i ≤ k → Sorting.le a[m'.toNat]! a[k]!) ∧
+    ∃ m' j' : Int, i ≤ m' ∧ m' < a.size ∧ (∀ k : Nat, k < a.size → i ≤ k → JS.Verify.Lib.le a[m'.toNat]! a[k]!) ∧
       ob ⟨a, i, m, j⟩ = .ok () ⟨if i = m' then a else sw a i.toNat m'.toNat, i, m', j'⟩ := by
   obtain ⟨m', j', h1, h2, h3, hin⟩ := inner_spec hn hs i (a.size - (i + 1)).toNat (i + 1) i rfl
     (by omega) hi0 (Int.le_refl _) (by omega) (by
       intro k hk hik hki
       have : i.toNat = k := by omega
-      rw [this]; exact Sorting.le_refl (nan_at hn hk))
+      rw [this]; exact JS.Verify.Lib.le_refl (nan_at hn hk))
   refine ⟨m', j', h1, h2, h3, ?_⟩
   have hinit : (SM.step fun (s : St) => ((some s.«i»).bind fun x4 => (some (1 : Int)).bind fun x5 => iadd x4 x5).map fun x14 => { s with «j» := x14 } : SM St «selectionSort».R Unit) ⟨a, i, i, j⟩ = .ok () ⟨a, i, i, i + 1⟩ := by
     simp [SM.step, iadd_int hi0 (by omega)]
@@ -239,60 +170,19 @@ theorem ob_eval {a : Array JS.Number} (hn : Sorting.NoNaN a) (hs : a.size < 2^32
   rw [ob, seq_ok hset, seq_ok ((seq_ok hinit).trans hin),
     swap_eval hi0 hi (by omega) h2 hs]
 
-/-- Swapping a least element of `a[I..]` to `I` extends the sorted prefix that is below the rest. -/
-theorem step_inv {a a' : Array JS.Number} {I M : Nat} (hI : I ≤ M) (hM : M < a.size)
-    (hsz : a'.size = a.size)
-    (hget : ∀ k, k < a.size → a'[k]! = if k = M then a[I]! else if k = I then a[M]! else a[k]!)
-    (hP : ∀ p q : Nat, p < q → q < a.size → p < I → Sorting.le a[p]! a[q]!)
-    (hmin : ∀ k : Nat, k < a.size → I ≤ k → Sorting.le a[M]! a[k]!) :
-    ∀ p q : Nat, p < q → q < a'.size → p < I + 1 → Sorting.le a'[p]! a'[q]! := by
-  intro p q hpq hq hp
-  rw [hsz] at hq
-  rw [hget p (by omega), hget q hq]
-  by_cases hpI : p < I
-  · have h1 : p ≠ M := by omega
-    have h2 : p ≠ I := by omega
-    simp only [h1, h2, ↓reduceIte]
-    split
-    · exact hP p I hpI (by omega) hpI
-    · split
-      · exact hP p M (by omega) hM hpI
-      · exact hP p q hpq hq hpI
-  · have hpI' : p = I := by omega
-    rw [hpI']
-    have hq1 : q ≠ I := by omega
-    have hl : (if I = M then a[I]! else if I = I then a[M]! else a[I]!) = a[M]! := by
-      by_cases h : I = M
-      · simp only [h, ↓reduceIte]
-      · simp only [h, ↓reduceIte]
-    rw [hl]
-    split
-    · exact hmin I (by omega) (Nat.le_refl _)
-    · exact hmin q hq (by omega)
-
-theorem sorted_of {a : Array JS.Number} (hP : ∀ p q : Nat, p < q → q < a.size → Sorting.le a[p]! a[q]!) :
-    Sorting.Sorted a := by
-  unfold Sorting.Sorted
-  rw [List.pairwise_iff_getElem]
-  intro p q hp hq hpq
-  simp only [Array.length_toList] at hp hq
-  have := hP p q hpq hq
-  simpa [getElem!_pos a p hp, getElem!_pos a q hq] using this
-
 /-- The outer loop sorts `items[i..]` below a sorted prefix that is below the rest. -/
-theorem outer_spec {items : Array JS.Number} (hn : Sorting.NoNaN items) (hs : items.size < 2^32) :
+theorem outer_spec {items : Array JS.Number} (hn : NoNaN items) (hs : items.size < 2^32) :
     ∀ d (a : Array JS.Number) (i m j : Int), (a.size - i).toNat = d → a.size = items.size →
       a.toList.Perm items.toList → 0 ≤ i → i ≤ a.size →
-      (∀ p q : Nat, p < q → q < a.size → (p : Int) < i → Sorting.le a[p]! a[q]!) →
+      (∀ p q : Nat, p < q → q < a.size → (p : Int) < i → JS.Verify.Lib.le a[p]! a[q]!) →
       ∃ (a' : Array JS.Number) (i' m' j' : Int), outer ⟨a, i, m, j⟩ = .ok () ⟨a', i', m', j'⟩ ∧
-        a'.toList.Perm items.toList ∧ Sorting.Sorted a' := by
+        a'.toList.Perm items.toList ∧ Sorted a' := by
   intro d
   induction d using Nat.strongRecOn with
   | ind d ih =>
   intro a i m j hd hsz hperm hi0 hin hP
   have hs' : a.size < 2^32 := by omega
-  have hna : Sorting.NoNaN a := fun x hx =>
-    hn x (Array.mem_toList_iff.mp (hperm.mem_iff.mp (Array.mem_toList_iff.mpr hx)))
+  have hna : NoNaN a := noNaN_of_perm hperm hn
   rw [outer, SM.forLoop_eq, ic_eval]
   by_cases hia : i < a.size
   · obtain ⟨m', j', h1, h2, h3, hob⟩ := ob_eval hna hs' hi0 hia m j
@@ -317,7 +207,7 @@ theorem outer_spec {items : Array JS.Number} (hn : Sorting.NoNaN items) (hs : it
         · simp only [hk', ↓reduceIte]
         · simp only [hk', ↓reduceIte]
       · exact getElem!_sw (by omega) (by omega) hk
-    have hP' := step_inv (I := i.toNat) (M := m'.toNat) (by omega) (by omega) hsz' hget
+    have hP' := selection_step (I := i.toNat) (M := m'.toNat) (by omega) (by omega) hsz' hget
       (fun p q hpq hq hp => hP p q hpq hq (by omega)) (fun k hk hik => h3 k hk (by omega))
     obtain ⟨a'', i'', m'', j'', hout, hperm'', hsorted⟩ := ih (a'.size - (i + 1)).toNat (by omega)
       a' (i + 1) m' j' rfl (by omega) (hperm'.trans hperm) (by omega) (by omega)
@@ -327,12 +217,12 @@ theorem outer_spec {items : Array JS.Number} (hn : Sorting.NoNaN items) (hs : it
     simp only [hia, decide_true, hob, SM.afterBody, iu_eval hi0 (show i < 2^53 by omega), hμ,
       ↓reduceIte]
     exact hout
-  · refine ⟨a, i, m, j, by simp [hia], hperm, sorted_of fun p q hpq hq => hP p q hpq hq (by omega)⟩
+  · refine ⟨a, i, m, j, by simp [hia], hperm, sorted_of_getElem! fun p q hpq hq => hP p q hpq hq (by omega)⟩
 
 /-- The model of `selectionSort` sorts every NaN-free array in place and returns it. -/
-theorem selectionSort_correct (items : Array JS.Number) (hn : Sorting.NoNaN items)
+theorem selectionSort_correct (items : Array JS.Number) (hn : NoNaN items)
     (hsize : items.size < 2^32) :
-    ∃ a, «selectionSort» items = some (a, a) ∧ Sorting.Sorted a ∧ a.toList.Perm items.toList := by
+    ∃ a, «selectionSort» items = some (a, a) ∧ Sorted a ∧ a.toList.Perm items.toList := by
   obtain ⟨a, i, m, j, hout, hperm, hsorted⟩ := outer_spec hn hsize _ items 0 0 0 rfl rfl
     (List.Perm.refl _) (Int.le_refl 0) (by omega) (fun p q hpq hq hp => by omega)
   refine ⟨a, ?_, hsorted, hperm⟩
