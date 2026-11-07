@@ -855,8 +855,9 @@ def conv_spines_loop1 (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self
         (match out with | .inl en => (.Ok true, en) | .inr p => p)
         (fun Δ' G' _ result => result = true → AtOrigin G' o Δ' fun Δ'' => ElimPairsD W Δ'' codes)
-def probe_spines (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def probe_spines (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  SpineContract W names (Proof.Core.probe_spines fs)
 def probe_spines_loop1 (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ iter self x y sx sy ignored pairs sx1 sy1 decided slice env nodes metadata env1 out,
@@ -1386,7 +1387,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
               (fun Δ' G' _ result => result = true → AtOrigin G' o Δ' fun Δ'' => ElimPairsD W Δ'' codes))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.probe_spines.admissible (SpineContract W names)
+      (by unfold SpineContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.probe_spines_loop1.admissible
       (fun f =>
