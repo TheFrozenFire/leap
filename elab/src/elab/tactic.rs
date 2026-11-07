@@ -189,14 +189,15 @@ impl<C: Core> Elab<C> {
             return self.tac_split_ifs(stx, goals);
         }
         if k == kk.tactic_nth_rw {
-            // Mathlib's `nth_rw ns [rules]` is `rw (occs := .pos ns) [rules]`.
+            // Mathlib's `nth_rw ns [rules]` is `rw (occs := .pos ns) [rules]`; its `ppSpace` is the
+            // empty node before the numbers.
             let mut occs = Vec::new();
-            for n in stx.arg(2).args() {
+            for n in stx.arg(3).args() {
                 let Some(v) = n.arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("nth_rw: occurrence expected") };
                 occs.push(v);
             }
             self.rw_occs = Some(occs);
-            let r = self.tac_rewrite(&stx.arg(3), &stx.arg(4), goals);
+            let r = self.tac_rewrite(&stx.arg(4), &stx.arg(5), goals);
             self.rw_occs = None;
             r?;
             let s = self.save_elab();
