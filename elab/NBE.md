@@ -77,6 +77,7 @@ What did not work:
 - `whnf` of a value through its quoted term, so the caches by term key it: values holding a matcher's alternatives must stay values (quoting makes the alternatives locals, and answers change); of the others, those with metavariables win on CompStark (1.01) and lose more on instance search in CompPoly (1.10), and those without lose on all three.
 - Smart unfolding traversing the unfolded body as the reference does, without the memo of which subterms hold a marked matcher: the bodies share subterms, and CompStark's `isDefEq` triples.
 - `toCtorWhenK` and proof irrelevance taking values through their quoted terms for the caches by term: no gain, even with quotes memoized by `isDefEq`.
+- Universe levels substituted lazily: environments carry a level substitution, evaluation applies it at the constants and sorts it reaches and quoting at the terms it quotes. For constants' values, matchers and recursor rules (1.06 / 1.05 / 1.06), and for the types of heads alone (1.06 / 1.05 / 1.06), it loses to instantiating once per constant and levels, which the declaration's later unfoldings reuse, while every visit and quote of a lazy value pays the substitution's lookup again.
 - A per-declaration table of term heads reallocated at every declaration: the allocation costs more than it saves on many small declarations (Aeneas 1.22); stamping entries with the declaration instead fixes it.
 
 ## Where the cost is
