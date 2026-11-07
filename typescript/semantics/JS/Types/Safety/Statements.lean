@@ -85,9 +85,9 @@ theorem fragment_stmt_step {j : Nat} (ihe : ∀ i ≤ j, ExprSafe FragmentExpr i
     rcases hk with rfl | rfl <;> simp only [Stmt.inFragment, Bool.and_eq_true] at hfo <;>
     exact safe_forOfStmt ihe ihs hfo.1.1 hfo.1.2 hfo.2
       (.forOf (by simp) hn hmut hfresh hwfd hde hu hle₀ hbp hdb hle₁ hle₂) hc ht
-  | switch hdd hval hlit hscope hdef hcases =>
+  | switch hdd hval hlit hscope hnd hdef hcases =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
-    exact safe_switchStmt ihe ihs hfo.1 (noDecl_cases hfo.2) (.switch hdd hval hlit hscope hdef hcases) hc ht
+    exact safe_switchStmt ihe ihs hfo.1 (noDecl_cases hfo.2) (.switch hdd hval hlit hscope hnd hdef hcases) hc ht
   | doWhileLoop hle hdb hdc hle₁ =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
     exact safe_doWhileStmt ihe ihs hfo.2 hfo.1 hle hdb hdc hle₁ hc ht
@@ -105,16 +105,16 @@ theorem fragment_stmt_step {j : Nat} (ihe : ∀ i ≤ j, ExprSafe FragmentExpr i
     exact safe_try ihe ihs hfo.1.1 (fun p hb h => by
         subst h
         rcases p with _ | p
-        · simp_all [Stmt.handlerInFragment]
-        · cases p <;> simp_all [Stmt.handlerInFragment])
+        · simp_all [Stmt.handlerInFragment, Pattern.optInFragment]
+        · simp_all [Stmt.handlerInFragment, Pattern.optInFragment])
       (fun fb h => by cases h) (.tryCatch hsb hh) hc ht
   | tryFinally hsb hh hsf =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
     exact safe_try ihe ihs hfo.1.1 (fun p hb h => by
         subst h
         rcases p with _ | p
-        · simp_all [Stmt.handlerInFragment]
-        · cases p <;> simp_all [Stmt.handlerInFragment])
+        · simp_all [Stmt.handlerInFragment, Pattern.optInFragment]
+        · simp_all [Stmt.handlerInFragment, Pattern.optInFragment])
       (fun fb h => by cases h; simpa [Stmt.finInFragment] using hfo.2) (.tryFinally hsb hh hsf) hc ht
   | _ => simp [Stmt.inFragment] at hfo
 

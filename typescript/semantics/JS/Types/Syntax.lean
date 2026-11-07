@@ -3,8 +3,10 @@ import JS.Syntax
 /-!
 # The fragment
 
-The programs the safety proofs cover: expressions, statements and functions whose every part is
-of a kind the proofs handle.
+The syntax of the typed language: expressions, statements and functions whose every part is of a
+kind the typing judgment types. Typed code lies in the fragment; code the judgment does not
+type, because it is unreachable or a function declaration outside a scope's declarations, is
+required to.
 -/
 
 namespace JS
@@ -24,6 +26,7 @@ mutual
 /-- An expression of the fragment. -/
 def Expr.inFragment : Expr → Bool
   | .num _ | .str _ | .bool _ | .null | .undefined | .ident _ | .this => true
+  | .template _ subs => Expr.listInFragment subs
   | .unary _ e | .member e _ => e.inFragment
   | .binary _ a b | .logical _ a b | .seq a b | .index a b => a.inFragment && b.inFragment
   | .cond a b c => a.inFragment && b.inFragment && c.inFragment
@@ -37,11 +40,15 @@ def Expr.inFragment : Expr → Bool
   | .update _ _ (.index o k) => o.inFragment && k.inFragment
   | .function (.mk none ps r b k) => Function.inFragment (.mk none ps r b k)
   | .function (.mk (some x) ps r b .normal) => Function.inFragment (.mk (some x) ps r b .normal)
-  | .call (.ident _) args => ArrayElem.exprsInFragment args
-  | .call (.member o _) args => o.inFragment && ArrayElem.exprsInFragment args
+  | .call callee args => callee.inFragment && ArrayElem.elemsInFragment args
   | .array elems => ArrayElem.elemsInFragment elems
   | .object props => PropDef.initsInFragment props
   | _ => false
+
+/-- Expressions of the fragment. -/
+def Expr.listInFragment : List Expr → Bool
+  | [] => true
+  | e :: es => e.inFragment && Expr.listInFragment es
 
 /-- A target of an assignment pattern of the fragment: a variable, a property or element of the
 fragment, or a nested pattern. -/
@@ -78,22 +85,19 @@ def PropDef.targetsInFragment : List PropDef → Bool
   | .init (.lit _) e :: ps => e.elemTargetInFragment && PropDef.targetsInFragment ps
   | _ :: _ => false
 
-/-- Elements of the fragment: expressions. -/
-def ArrayElem.exprsInFragment : List ArrayElem → Bool
-  | [] => true
-  | .expr e :: es => e.inFragment && ArrayElem.exprsInFragment es
-  | _ :: _ => false
-
-/-- Array literal elements of the fragment: expressions and spreads of expressions. -/
+/-- Array literal elements and call arguments of the fragment: expressions and spreads of
+expressions. -/
 def ArrayElem.elemsInFragment : List ArrayElem → Bool
   | [] => true
   | .expr e :: es | .spread e :: es => e.inFragment && ArrayElem.elemsInFragment es
   | .hole :: _ => false
 
-/-- Properties of the fragment: literal keys initialized by expressions of the fragment. -/
+/-- Properties of the fragment: literal keys initialized by expressions of the fragment, and
+methods of the fragment. -/
 def PropDef.initsInFragment : List PropDef → Bool
   | [] => true
   | .init (.lit _) e :: ps => e.inFragment && PropDef.initsInFragment ps
+  | .method .method (.lit _) g :: ps => g.inFragment && PropDef.initsInFragment ps
   | _ :: _ => false
 
 /-- A binding pattern of the fragment: names, defaults of the fragment, and array and object
@@ -121,11 +125,12 @@ def Pattern.listInFragment : List Pattern → Bool
   | [] => true
   | p :: ps => p.inFragment && Pattern.listInFragment ps
 
-/-- A function of the fragment: an ordinary or arrow function with parameters of the fragment and
-no rest parameter, whose body is of the fragment. -/
+/-- A function of the fragment: an ordinary function, arrow function or method with parameters and
+a rest parameter of the fragment, whose body is of the fragment. -/
 def Function.inFragment : Function → Bool
   | .mk _ params rest body kind =>
-    (kind == .normal || kind == .arrow) && Pattern.listInFragment params && rest.isNone &&
+    (kind == .normal || kind == .arrow || kind == .method) && Pattern.listInFragment params &&
+      Pattern.optInFragment rest &&
       Stmt.listInFragment body
 
 /-- A statement of the fragment. -/
@@ -162,11 +167,12 @@ def Stmt.listInFragment : List Stmt → Bool
   | [] => true
   | s :: ss => s.inFragment && Stmt.listInFragment ss
 
-/-- Handlers of the fragment: blocks without a parameter or with a name as parameter. -/
+/-- Handlers of the fragment: blocks without a parameter or with a pattern of the fragment as
+parameter. -/
 def Stmt.handlerInFragment : Option (Option Pattern × List Stmt) → Bool
   | none => true
   | some (none, body) => Stmt.listInFragment body
-  | some (some p, body) => p.isIdent && Stmt.listInFragment body
+  | some (some p, body) => p.inFragment && Stmt.listInFragment body
 
 def Stmt.finInFragment : Option (List Stmt) → Bool
   | none => true

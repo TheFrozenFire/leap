@@ -2,6 +2,7 @@ import JS.Types.Safety.Destructure
 import JS.Types.Safety.Assign
 import JS.Types.Safety.Props
 import JS.Types.Safety.PlaceAssign
+import JS.Types.Safety.Typed
 
 /-!
 # Assignment patterns
@@ -243,11 +244,6 @@ theorem elemTargetSummary_target {e : Expr} (h : e.targetInFragment = true) :
   cases e with
   | assign op => cases op <;> simp_all [Expr.targetInFragment]
   | _ => simp [Expr.elemTargetSummary]
-
-theorem elemTargetInFragment_target {e : Expr} (h : e.targetInFragment = true) : e.elemTargetInFragment = true := by
-  cases e with
-  | assign op => cases op <;> simp_all [Expr.targetInFragment]
-  | _ => simp_all [Expr.targetInFragment, Expr.elemTargetInFragment]
 
 theorem splitDefault_cases (e : Expr) :
     e.splitDefault = (e, none) ∨ ∃ t d, e = .assign none t d ∧ e.splitDefault = (t, some d) := by

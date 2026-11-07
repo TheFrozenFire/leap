@@ -52,3 +52,14 @@ export function withDefault(a: number, b = 10): number {
 export function variadic(...xs: number[]): number {
   return Math.max(...xs);
 }
+
+export function adder(n: number): (x: number) => number {
+  return (x: number): number => x + n;
+}
+
+export function callees(flag: boolean, x: number): number {
+  const inc = (y: number): number => y + 1;
+  const dec = (y: number): number => y - 1;
+  const iife = ((y: number): number => y * 2)(x);
+  return adder(1)(x) + (flag ? inc : dec)(x) + iife;
+}
