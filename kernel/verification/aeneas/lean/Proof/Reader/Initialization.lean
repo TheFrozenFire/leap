@@ -76,16 +76,21 @@ theorem environment_new_root {e : env.Environment}
   refine ⟨.anonymous, .root ?_, rfl⟩
   simp [Levels.arena_push hk, hempty]
 
-/-- New term stores have the distinguished zero universe at handle zero. -/
-theorem terms_new_zero {t : term.Terms} {names : verified_arena.Arena env.NameKey}
-    (h : term.Terms.new = ok t) : LevelReads names t.u.levels 0#u32 .zero := by
+/-- New term stores satisfy the universe arena invariant for every name arena. -/
+theorem terms_new_universes_wf {t : term.Terms} {names : verified_arena.Arena env.NameKey}
+    (h : term.Terms.new = ok t) : Levels.UniversesWF names t.u := by
   unfold term.Terms.new term.Terms.Insts.CoreDefaultDefault.default at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨u, hu, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact (Levels.universes_default_wf hu).zero_reads
+  exact Levels.universes_default_wf hu
+
+/-- New term stores have the distinguished zero universe at handle zero. -/
+theorem terms_new_zero {t : term.Terms} {names : verified_arena.Arena env.NameKey}
+    (h : term.Terms.new = ok t) : LevelReads names t.u.levels 0#u32 .zero :=
+  (terms_new_universes_wf h).zero_reads
 
 /-- Reading the initial generated input gives precisely the distinguished empty source tables, including complete handle coverage. -/
 theorem input_new_tables {threads initial}
@@ -155,6 +160,19 @@ theorem input_new_tables {threads initial}
   · intro n id hi
     obtain ⟨rfl, rfl⟩ := (hzero _ _).mp hi
     exact ⟨_, by simp [RecordTables.empty], hroot⟩
+
+/-- Input initialization establishes the universe invariant needed by record construction. -/
+theorem input_new_universes_wf {threads initial}
+    (h : parse.Input.new threads = ok initial) :
+    Levels.UniversesWF initial.env.name_keys initial.t.u := by
+  unfold parse.Input.new at h
+  obtain ⟨t, ht, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact terms_new_universes_wf ht
 
 end
 
