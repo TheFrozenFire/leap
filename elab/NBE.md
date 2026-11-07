@@ -69,7 +69,7 @@ End to end (`run --core`, gated, at `5f164e4`), the reference and the routed hyb
 
 The hybrid's gains are a few heavy reductions on CompStark (2.898 against 2.905 G on its tactic part); on the many small declarations whose `whnf` queries are cheap, routing costs a little more than it saves.
 
-The value core alone, at `b1e8f15` with the types of terms kept in the caches by term, passes the same declarations as the reference (884/1036 on the verification corpus, 972/991 on term-mode Mathlib): 7.351 against 7.153 G on the verification corpus (1.03; geometric means over stock 15.4× against 15.9× on the term part and 10.8× against 11.1× on the tactic part) and 12.30 against 11.80 G on Mathlib (1.04).
+The value core alone, at `035bbf7` with the types of terms kept in the caches by term, passes the same declarations as the reference (884/1036 on the verification corpus, 972/991 on term-mode Mathlib): 7.351 against 7.153 G on the verification corpus (1.03; geometric means over stock 15.4× against 15.9× on the term part and 10.8× against 11.1× on the tactic part) and 12.30 against 11.80 G on Mathlib (1.04).
 
 ## Scoreboard
 
