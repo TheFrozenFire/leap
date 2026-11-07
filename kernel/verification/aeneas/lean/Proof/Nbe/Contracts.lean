@@ -219,6 +219,33 @@ def ConvStepContract (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out
         (ConvStepOut W (fun d => a.Below d ∧ b.Below d) (G.pairOrigin x y) a b)
 
+/-- Budgeted congruence certifies every positive result and preserves the evaluator. -/
+def CongruentContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → nbe.V → U32 →
+      Result (core.result.Result Bool error_ast.Error × nbe.Engine × U32)) : Prop :=
+  ∀ self x y budget out, f self x y budget = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
+      ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ x → G.UsableVal Δ y →
+      EnginePost W names G Δ self (out.1, out.2.1) (fun Δ' G' _ result => result = true →
+        AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.cong a b))
+
+/-- The congruence continuation applies or instantiates its two captured
+binders at one argument, and compares the resulting codes. -/
+def CongruentClosureContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine.congruent_step.closure → (nbe.Engine × nbe.V) →
+      Result (core.result.Result Bool error_ast.Error × nbe.Engine × nbe.Engine.congruent_step.closure)) : Prop :=
+  ∀ useApply p q budget self x out, f (useApply, p, q, budget) (self, x) = ok out →
+    ∀ G Δ P Q a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
+      ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) x a →
+      P.Below Δ.depth → Q.Below Δ.depth → a.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ x →
+      EnginePost W names G Δ self (out.1, out.2.1) (fun Δ' G' _ result => result = true →
+        AtOrigin G' ((G.pairOrigin p q).join (G.handles.val x)) Δ' fun Δ'' =>
+          ∃ B C, Derives W Δ'' (if useApply then .apply P a B else .inst P a B) ∧
+            Derives W Δ'' (if useApply then .apply Q a C else .inst Q a C) ∧
+            Derives W Δ'' (.cong B C))
+
 /-- The contract of the proposition test: either verdict is derived. -/
 def PropContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result Bool error_ast.Error × nbe.Engine)) :
@@ -443,8 +470,10 @@ namespace Contract
 
 def under01Boolcongruent_stepclosure (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def congruent_step_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def congruent_step_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  CongruentClosureContract W names
+    (Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolError.call_once fs)
 def instantiate (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    Val2Contract W names (fun Δ a b c => InstD W Δ a b c) (Proof.Core.instantiate fs)
@@ -721,8 +750,9 @@ def probe_spines (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def probe_spines_loop1 (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def congruent (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def congruent (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  CongruentContract W names (Proof.Core.congruent fs)
 def congruent_step (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def congruent_step_loop (_W : World)
@@ -894,7 +924,9 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolError.call_once.admissible
+      (CongruentClosureContract W names)
+      (by unfold CongruentClosureContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.instantiate.admissible
       (Val2Contract W names (fun Δ a b c => InstD W Δ a b c))
@@ -1181,7 +1213,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.congruent.admissible (CongruentContract W names)
+      (by unfold CongruentContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
