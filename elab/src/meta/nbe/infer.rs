@@ -29,6 +29,7 @@ impl Nbe {
         let r = match self.st.get(e) {
             E::Pi(..) => self.infer_pi(e),
             E::Lam(..) | E::Let(..) => self.infer_lambda(e),
+            E::App(..) if !matches!(self.st.get(self.st.app_fn(e)), E::Lam(..) | E::Let(..)) => self.infer_app_term(e),
             _ => self.v_scope(|m| {
                 let t = m.v_infer(V::ex(e))?;
                 Ok(m.quote(t))
@@ -42,6 +43,31 @@ impl Nbe {
             self.infer_memo[slot] = (e.0, t.0, self.assign_epoch);
         }
         Ok(t)
+    }
+
+    /// The type of an application term: the head's type with the arguments for its binders in one
+    /// substitution, `whnf` exposing the binders the type does not show.
+    fn infer_app_term(&mut self, e: Expr) -> R<Expr> {
+        let (f, args) = self.st.app_args(e);
+        let mut ft = self.v_infer_top(f)?;
+        let mut j = 0;
+        for i in 0..args.len() {
+            match self.st.get(ft) {
+                E::Pi(_, _, _, b) => ft = b,
+                _ => {
+                    let t = self.instantiate_beta_rev(ft, &args[j..i]);
+                    let t = self.whnf(t);
+                    match self.st.get(t) {
+                        E::Pi(_, _, _, b) => {
+                            j = i;
+                            ft = b;
+                        }
+                        _ => return err("function expected"),
+                    }
+                }
+            }
+        }
+        Ok(self.instantiate_beta_rev(ft, &args[j..]))
     }
 
     /// The type of a variable, sort, literal or constant.

@@ -81,7 +81,7 @@ impl Nbe {
         if self.st.has_mvar(val) {
             return None;
         }
-        let body = self.st.abstract_fvars(val, &d.fvars);
+        let body = self.m.abstract_fvars_newer(val, &d.fvars);
         let mut env = 0;
         for &a in &sp[..d.fvars.len()] {
             env = self.cons(a, env);
