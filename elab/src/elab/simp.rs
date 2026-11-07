@@ -29,7 +29,7 @@ impl SRes {
     }
 }
 
-enum Step {
+pub(super) enum Step {
     Done(SRes),
     Visit(SRes),
     Continue(Option<SRes>),
@@ -50,6 +50,16 @@ impl Default for SimpCfg {
     fn default() -> Self {
         SimpCfg { max_steps: 100_000, max_discharge_depth: 2, dsimp: true, fail_if_unchanged: true, zeta_delta: false, neutral: false }
     }
+}
+
+/// The steps of `norm_cast`'s `derive` that use their own `post` method and no `pre` method.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NormCastStep {
+    /// Numerals `(n : α)` become `((n : ℕ) : α)`.
+    Numerals,
+    /// Casts move up by the `up` set (hypotheses discharging side conditions) and the splitting
+    /// procedure.
+    Up,
 }
 
 /// Lean's `Meta.unfold` and `zetaDeltaTarget`: with an unfold equation, simp's `pre` method
@@ -86,6 +96,8 @@ pub struct LocalThm {
     pub rfl: bool,
     /// The declaration or hypothesis it stands for (for erasure), if any.
     pub origin: Option<Name>,
+    /// The discrimination tree path of the left side.
+    pub keys: Vec<crate::meta::discr::Key>,
 }
 
 /// What `simp` rewrites with, and its state during one call.
@@ -99,6 +111,8 @@ pub struct SimpCtx {
     pub erased_dir: FxHashSet<(Name, bool)>,
     /// Declarations to unfold.
     pub unfold: FxHashSet<Name>,
+    /// `let` variables to unfold (`addLetDeclToUnfold`).
+    pub unfold_fvars: FxHashSet<u32>,
     pub local: Vec<LocalThm>,
     pub local_pre: Trie,
     pub local_post: Trie,
@@ -107,6 +121,10 @@ pub struct SimpCtx {
     pub simprocs: bool,
     pub erased_simprocs: FxHashSet<Name>,
     pub unfold_pre: Option<UnfoldPre>,
+    /// A step of `norm_cast`'s `derive`, whose `post` method replaces simp's rewriting.
+    pub norm_cast: Option<NormCastStep>,
+    /// The only simproc that runs, when set.
+    pub simproc_only: Option<&'static str>,
     discharge_depth: u32,
     cache: FxHashMap<Expr, SRes>,
     steps: u32,
@@ -119,6 +137,7 @@ impl SimpCtx {
             erased: FxHashSet::default(),
             erased_dir: FxHashSet::default(),
             unfold: FxHashSet::default(),
+            unfold_fvars: FxHashSet::default(),
             local: Vec::new(),
             local_pre: Trie::new(),
             local_post: Trie::new(),
@@ -126,6 +145,8 @@ impl SimpCtx {
             simprocs: true,
             erased_simprocs: FxHashSet::default(),
             unfold_pre: None,
+            norm_cast: None,
+            simproc_only: None,
             discharge_depth: 0,
             cache: FxHashMap::default(),
             steps: 0,
@@ -166,7 +187,7 @@ impl<C: Core> Elab<C> {
         Ok(self.mk_const_app("Eq.trans", &us, &[a, x, y, z, p1, p2]))
     }
     /// `r₁` then `r₂` (`Result.mkEqTrans`).
-    fn trans(&mut self, r1: SRes, r2: SRes) -> R<SRes> {
+    pub(super) fn trans(&mut self, r1: SRes, r2: SRes) -> R<SRes> {
         let proof = match (r1.proof, r2.proof) {
             (None, p) => p,
             (Some(p), None) => Some(p),
@@ -206,7 +227,7 @@ impl<C: Core> Elab<C> {
         Ok(self.mk_const_app("congr", &[u, v], &[a, b, f, g, x, y, h1, h2]))
     }
     /// `f a` from results for `f` and `a` (`mkCongr`).
-    fn congr_app(&mut self, rf: SRes, ra: SRes) -> R<SRes> {
+    pub(super) fn congr_app(&mut self, rf: SRes, ra: SRes) -> R<SRes> {
         let e = self.m.st().app(rf.expr, ra.expr);
         let proof = match (rf.proof, ra.proof) {
             (None, None) => None,
@@ -216,7 +237,7 @@ impl<C: Core> Elab<C> {
         };
         Ok(SRes { expr: e, proof })
     }
-    fn congr_fun_res(&mut self, rf: SRes, a: Expr) -> R<SRes> {
+    pub(super) fn congr_fun_res(&mut self, rf: SRes, a: Expr) -> R<SRes> {
         let e = self.m.st().app(rf.expr, a);
         let proof = match rf.proof {
             None => None,
@@ -289,6 +310,9 @@ impl<C: Core> Elab<C> {
     }
 
     fn simp_pre(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
+        if ctx.norm_cast.is_some() {
+            return Ok(Step::Continue(None));
+        }
         if let Some(u) = ctx.unfold_pre {
             match u {
                 UnfoldPre::Delta(c) => {
@@ -324,13 +348,22 @@ impl<C: Core> Elab<C> {
     }
 
     fn simp_post(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
+        if let Some(step) = ctx.norm_cast {
+            return self.norm_cast_post(ctx, step, e);
+        }
+        // `Meta.unfold` gives `Simp.main` a `pre` method only; `Methods.post` defaults to `done`.
+        if ctx.unfold_pre.is_some() {
+            return Ok(Step::Done(SRes::same(e)));
+        }
         if let Some(r) = self.rewrite(ctx, e, true, false)? {
             return Ok(Step::Visit(r));
         }
         if let Some(s) = self.simproc(ctx, e, true)? {
             return Ok(s);
         }
-        Ok(Step::Done(SRes::same(e)))
+        // Lean's `postDefault` continues when nothing applies, so a term the step changed is
+        // simplified again (`visitPostContinue`).
+        Ok(Step::Continue(None))
     }
 
     /// Lean's `reduceStep`: beta, projections, matchers and recursors, `let`, unfolding of the
@@ -510,7 +543,7 @@ impl<C: Core> Elab<C> {
                 let d = self.m.fdecl(x);
                 match d.val {
                     // `getValue?`: not the value of a nondependent `let` (`have`).
-                    Some(v) if ctx.cfg.zeta_delta && !d.nondep => Ok(SRes::same(v)),
+                    Some(v) if (ctx.cfg.zeta_delta || ctx.unfold_fvars.contains(&x)) && !d.nondep => Ok(SRes::same(v)),
                     _ => Ok(SRes::same(e)),
                 }
             }
@@ -1057,71 +1090,86 @@ impl<C: Core> Elab<C> {
 
     /// `rewrite?` with the pre or post theorems of every set, then the local ones: the first that
     /// applies, by priority.
-    fn rewrite(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, rfl_only: bool) -> R<Option<SRes>> {
+    pub(super) fn rewrite(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, rfl_only: bool) -> R<Option<SRes>> {
+        // Lean's `simpTheorems` array: the first set and the arguments share one tree, the other
+        // sets follow.
         let sets = ctx.sets.clone();
-        for set in sets {
-            let mut cands: Vec<(u32, u32, u32)> = Vec::new();
-            {
+        for gi in 0..sets.len().max(1) {
+            // (the set and theorem, or the local theorem; extra arguments; priority; keys)
+            let mut cands: Vec<(Option<Name>, u32, u32, u32, Vec<crate::meta::discr::Key>)> = Vec::new();
+            if let Some(&set) = sets.get(gi) {
                 let info = self.m.info();
-                let Some(s) = info.simp_sets.get(&set) else { continue };
-                let trie: *const Trie = if post { &s.post } else { &s.pre };
-                // SAFETY: the trie lives in the core's elaboration data, which simp does not modify.
+                if let Some(s) = info.simp_sets.get(&set) {
+                    let trie: *const Trie = if post { &s.post } else { &s.pre };
+                    // SAFETY: the trie lives in the core's elaboration data, which simp does not modify.
+                    let found = self.m.dt_get_match_with_extra(unsafe { &*trie }, e)?;
+                    let s = &self.m.info().simp_sets[&set];
+                    for (i, extra) in found {
+                        let t = &s.thms[i as usize];
+                        cands.push((Some(set), i, extra, t.prio, t.keys.clone()));
+                    }
+                }
+            }
+            if gi == 0 {
+                let trie: *const Trie = if post { &ctx.local_post } else { &ctx.local_pre };
+                // SAFETY: `ctx.local_*` are not modified while rewriting.
                 let found = self.m.dt_get_match_with_extra(unsafe { &*trie }, e)?;
-                let info = self.m.info();
-                let s = &info.simp_sets[&set];
+                if self.trace_simp && !found.is_empty() {
+                    eprintln!("  local candidates {} for {}", found.len(), self.show(e));
+                }
+                let merge = !cands.is_empty() && !found.is_empty();
                 for (i, extra) in found {
-                    let t = &s.thms[i as usize];
-                    cands.push((i, extra, t.prio));
+                    cands.push((None, i, extra, 1000, ctx.local[i as usize].keys.clone()));
+                }
+                if merge {
+                    // `getMatchWithExtra` on the shared tree: by extra arguments, then in the order
+                    // of its depth-first traversal (wildcards first), the set's entries before the
+                    // arguments at the same node.
+                    cands.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| crate::meta::discr::dfs_order(&a.4, &b.4)));
                 }
             }
-            cands.sort_by(|a, b| b.2.cmp(&a.2));
-            for (i, extra, _) in cands {
-                let (origin, inv, proof, perm, rfl, scope) = {
-                    let t = &self.m.info().simp_sets[&set].thms[i as usize];
-                    (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope)
-                };
-                if ctx.erased.contains(&origin) || ctx.erased_dir.contains(&(origin, inv)) || (rfl_only && !rfl) {
-                    continue;
+            cands.sort_by(|a, b| b.3.cmp(&a.3));
+            for (set, i, extra, _, _) in cands {
+                if let Some(set) = set {
+                    let (origin, inv, proof, perm, rfl, scope) = {
+                        let t = &self.m.info().simp_sets[&set].thms[i as usize];
+                        (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope)
+                    };
+                    if ctx.erased.contains(&origin) || ctx.erased_dir.contains(&(origin, inv)) || (rfl_only && !rfl) {
+                        continue;
+                    }
+                    if let Some(ns) = scope
+                        && !self.scope.active.contains(&ns)
+                    {
+                        continue;
+                    }
+                    if self.m.find(proof).is_none() {
+                        continue;
+                    }
+                    let key = (proof, extra, e);
+                    let mvar_free = !self.m.st_ref().ex.has_any_mvar(e);
+                    if mvar_free && self.simp_unify_failed.contains(&key) {
+                        continue;
+                    }
+                    self.simp_last_unify_failed = false;
+                    if let Some(r) = self.try_theorem(ctx, e, LocalProof::Const(proof), perm, rfl, extra)? {
+                        return Ok(Some(r));
+                    }
+                    if mvar_free && self.simp_last_unify_failed {
+                        self.simp_unify_failed.insert(key);
+                    }
+                } else {
+                    let (proof, perm, rfl, origin) = {
+                        let t = &ctx.local[i as usize];
+                        (t.proof, t.perm, t.rfl, t.origin)
+                    };
+                    if rfl_only && !rfl || origin.is_some_and(|o| ctx.erased.contains(&o)) {
+                        continue;
+                    }
+                    if let Some(r) = self.try_theorem(ctx, e, proof, perm, rfl, extra)? {
+                        return Ok(Some(r));
+                    }
                 }
-                if let Some(ns) = scope
-                    && !self.scope.active.contains(&ns)
-                {
-                    continue;
-                }
-                if self.m.find(proof).is_none() {
-                    continue;
-                }
-                let key = (proof, extra, e);
-                let mvar_free = !self.m.st_ref().ex.has_any_mvar(e);
-                if mvar_free && self.simp_unify_failed.contains(&key) {
-                    continue;
-                }
-                self.simp_last_unify_failed = false;
-                if let Some(r) = self.try_theorem(ctx, e, LocalProof::Const(proof), perm, rfl, extra)? {
-                    return Ok(Some(r));
-                }
-                if mvar_free && self.simp_last_unify_failed {
-                    self.simp_unify_failed.insert(key);
-                }
-            }
-        }
-        // Local theorems.
-        let trie: *const Trie = if post { &ctx.local_post } else { &ctx.local_pre };
-        // SAFETY: `ctx.local_*` are not modified while rewriting.
-        let found = self.m.dt_get_match_with_extra(unsafe { &*trie }, e)?;
-        if self.trace_simp && !found.is_empty() {
-            eprintln!("  local candidates {} for {}", found.len(), self.show(e));
-        }
-        for (i, extra) in found {
-            let (proof, perm, rfl, origin) = {
-                let t = &ctx.local[i as usize];
-                (t.proof, t.perm, t.rfl, t.origin)
-            };
-            if rfl_only && !rfl || origin.is_some_and(|o| ctx.erased.contains(&o)) {
-                continue;
-            }
-            if let Some(r) = self.try_theorem(ctx, e, proof, perm, rfl, extra)? {
-                return Ok(Some(r));
             }
         }
         Ok(None)
@@ -1400,6 +1448,10 @@ impl<C: Core> Elab<C> {
         }
     }
     fn discharge_default(&mut self, ctx: &mut SimpCtx, ty: Expr) -> R<Option<Expr>> {
+        if ctx.norm_cast == Some(NormCastStep::Up) {
+            // `NormCast.prove`: a hypothesis of the type.
+            return self.local_of_type(ty);
+        }
         // Hypotheses of the local context (as `dischargeUsingAssumption?` for equation lemmas, and
         // what simp to `True` finds through `of_eq_true`).
         let r = self.simp(ctx, ty)?;
@@ -1624,7 +1676,7 @@ impl<C: Core> Elab<C> {
     // Simprocs.
 
     fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
-        ctx.simprocs && !ctx.erased_simprocs.iter().any(|&x| self.m.st_ref().names.display(x) == n)
+        ctx.simprocs && ctx.simproc_only.is_none_or(|o| o == n) && !ctx.erased_simprocs.iter().any(|&x| self.m.st_ref().names.display(x) == n)
     }
 
     /// The default simprocs leap-elab implements, by Lean's names.
@@ -1787,7 +1839,18 @@ impl<C: Core> Elab<C> {
             let term = it.arg(2);
             if let Some(n) = term.ident_name() {
                 if let Some((x, _)) = self.resolve_local(n) {
-                    self.add_hyp_thm(&mut ctx, x, inv, !post)?;
+                    let id = self.m.fvar_id(x);
+                    let (ty, val) = {
+                        let d = self.m.fdecl(id);
+                        (d.ty, d.val)
+                    };
+                    if self.m.is_prop(ty) {
+                        self.add_hyp_thm(&mut ctx, x, inv, !post)?;
+                    } else if val.is_some() && !inv {
+                        ctx.unfold_fvars.insert(id);
+                    } else {
+                        return err("simp: the argument is not a proposition or let-declaration");
+                    }
                     continue;
                 }
                 // A simp set by its attribute name.
@@ -1804,12 +1867,18 @@ impl<C: Core> Elab<C> {
                 {
                     match self.m.find(c).map(|ci| ci.kind.clone()) {
                         Some(crate::env::Kind::Def { .. }) => {
-                            // Equation lemmas of a definition by pattern matching, else unfolding.
-                            let eqns = self.m.info().simp_sets.values().find_map(|s| s.unfold_thms.get(&c).cloned());
+                            // Lean's `mkSimpEntryOfDeclToUnfold`: the equation lemmas of a definition
+                            // by pattern matching or recursion (unfolded too with smart unfolding),
+                            // else unfolding.
+                            let eqns = self.m.info().simp_sets.values().find_map(|s| s.unfold_thms.get(&c).cloned()).or_else(|| self.recursive_eqns(c));
                             match eqns {
                                 Some(thms) if !inv => {
                                     for t in thms {
                                         self.add_local_thm(&mut ctx, t, false, !post, Some(c))?;
+                                    }
+                                    let sunfold = self.m.st().names.str(c, "_sunfold");
+                                    if self.m.find(sunfold).is_some() {
+                                        ctx.unfold.insert(c);
                                     }
                                 }
                                 _ => {
@@ -1840,6 +1909,45 @@ impl<C: Core> Elab<C> {
         Ok(ctx)
     }
 
+    /// Lean's `getEqnsFor?` for a definition by structural or well-founded recursion: its
+    /// equation lemmas `c.eq_1`, `c.eq_2`, … in the environment.
+    fn recursive_eqns(&mut self, c: Name) -> Option<Vec<Name>> {
+        let unary = self.m.st().names.str(c, "_unary");
+        let recursive = self.m.info().structural_rec.contains_key(&c) || self.m.find(unary).is_some() || {
+            let wf_fix = self.m.n("WellFounded.fix");
+            let crate::env::Kind::Def { value, .. } = self.m.find(c)?.kind else { return None };
+            self.mentions_const(value, wf_fix)
+        };
+        if !recursive {
+            return None;
+        }
+        let mut out = Vec::new();
+        for i in 1.. {
+            let eq = self.m.st().names.str(c, &format!("eq_{i}"));
+            if self.m.find(eq).is_none() {
+                break;
+            }
+            out.push(eq);
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    fn mentions_const(&self, e: Expr, c: Name) -> bool {
+        let st = self.m.st_ref();
+        let mut stack = vec![e];
+        while let Some(e) = stack.pop() {
+            match st.get(e) {
+                E::Const(d, _) if d == c => return true,
+                E::App(f, a) => stack.extend([f, a]),
+                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
+                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+                E::Proj(_, _, x) => stack.push(x),
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>) -> R<()> {
         ctx.erased_dir.insert((c, !inv));
         // A constant's theorems depend on the environment only, so they are shared with later declarations.
@@ -1859,7 +1967,7 @@ impl<C: Core> Elab<C> {
         for (proof, keys, perm) in thms.iter() {
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(keys, i) } else { ctx.local_post.insert(keys, i) }
-            ctx.local.push(LocalThm { proof: *proof, perm: *perm, rfl: false, origin });
+            ctx.local.push(LocalThm { proof: *proof, perm: *perm, rfl: false, origin, keys: keys.clone() });
         }
         Ok(())
     }
@@ -1888,7 +1996,7 @@ impl<C: Core> Elab<C> {
         let Some((keys, perm)) = self.local_proof_keys_val(proof)? else { return Ok(()) };
         let i = ctx.local.len() as u32;
         if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
-        ctx.local.push(LocalThm { proof, perm, rfl: false, origin: Some(c) });
+        ctx.local.push(LocalThm { proof, perm, rfl: false, origin: Some(c), keys });
         Ok(())
     }
 
@@ -1914,9 +2022,16 @@ impl<C: Core> Elab<C> {
     fn add_hyp_thm_as(&mut self, ctx: &mut SimpCtx, h: Expr, inv: bool, pre: bool, origin: Option<Name>) -> R<()> {
         for p in self.preprocess(h, inv)? {
             let Some((keys, perm)) = self.thm_keys(p)? else { continue };
+            // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`: the arguments of
+            // its left side's head are wildcards.
+            use crate::meta::discr::Key;
+            let keys = match keys[0] {
+                Key::Const(_, n) | Key::FVar(_, n) => std::iter::once(keys[0]).chain((0..n).map(|_| Key::Star)).collect(),
+                _ => keys,
+            };
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
-            ctx.local.push(LocalThm { proof: LocalProof::Term(p), perm, rfl: false, origin });
+            ctx.local.push(LocalThm { proof: LocalProof::Term(p), perm, rfl: false, origin, keys });
         }
         Ok(())
     }
@@ -1970,6 +2085,10 @@ impl<C: Core> Elab<C> {
         let mut ctx = self.simp_ctx(only, &stx.arg(4), g)?;
         let loc = stx.arg(5);
         self.simp_location(&mut ctx, &loc, goals)
+    }
+
+    pub(super) fn simp_location_pub(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<()> {
+        self.simp_location(ctx, loc, goals)
     }
 
     fn simp_location(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<()> {

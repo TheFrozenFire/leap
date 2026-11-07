@@ -160,6 +160,15 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
+        if k == kk.tactic_exact_mod_cast {
+            return self.tac_exact_mod_cast(stx, goals);
+        }
+        if k == kk.tactic_norm_cast {
+            return self.tac_norm_cast(stx, goals);
+        }
+        if k == kk.tactic_push_cast {
+            return self.tac_push_cast(stx, goals);
+        }
         if k == kk.tactic_simp_all {
             return self.tac_simp_all(stx, goals);
         }
@@ -433,6 +442,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// The unassigned metavariables of `e` that are not delayed-assigned (`getMVarsNoDelayed`).
+    pub(super) fn mvars_no_delayed_pub(&mut self, e: Expr) -> Vec<u32> {
+        self.mvars_no_delayed(e)
+    }
     fn mvars_no_delayed(&mut self, e: Expr) -> Vec<u32> {
         let ms = self.m.collect_mvars(e);
         ms.into_iter().filter(|&m| self.m.delayed(m).is_none()).collect()

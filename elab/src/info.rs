@@ -104,6 +104,8 @@ pub struct SimpThm {
     pub perm: bool,
     pub rfl: bool,
     pub scope: Option<Name>,
+    /// The discrimination tree path of the left side.
+    pub keys: Vec<crate::meta::discr::Key>,
 }
 
 /// A simp set (`@[simp]` and the sets registered with `register_simp_attr`).
@@ -240,8 +242,9 @@ impl Info {
                         perm: v["perm"].as_bool().unwrap(),
                         rfl: v["rfl"].as_bool().unwrap(),
                         scope,
+                        keys: v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect(),
                     };
-                    let keys: Vec<crate::meta::discr::Key> = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
+                    let keys = thm.keys.clone();
                     let s = self.simp_sets.entry(set).or_default();
                     let i = s.thms.len() as u32;
                     if thm.post { s.post.insert(&keys, i) } else { s.pre.insert(&keys, i) }

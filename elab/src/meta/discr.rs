@@ -5,6 +5,18 @@ use crate::expr::{E, Expr};
 use crate::name::{Name, Names};
 use rustc_hash::FxHashMap;
 
+/// The order in which a depth-first `getMatch` over one tree visits two matched paths: at their
+/// first difference, the wildcard first.
+pub fn dfs_order(a: &[Key], b: &[Key]) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    for (x, y) in a.iter().zip(b) {
+        if x != y {
+            return if *x == Key::Star { Ordering::Less } else if *y == Key::Star { Ordering::Greater } else { Ordering::Equal };
+        }
+    }
+    Ordering::Equal
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
     Star,
@@ -460,6 +472,15 @@ impl Meta {
                     continue;
                 }
                 let was_root = root;
+                // `shouldAddAsStar`: a nested offset term is a wildcard, so that `Nat.succ x` and
+                // `x + 1` match each other and numerals.
+                if !was_root {
+                    let r = m.dt_reduce(e, false);
+                    if m.numeral_key(r).is_none() && m.dt_is_offset(r) {
+                        keys.push(Key::Star);
+                        continue;
+                    }
+                }
                 let (k, args) = m.dt_key_args(e, root)?;
                 root = false;
                 keys.push(k);
@@ -481,6 +502,28 @@ impl Meta {
             }
             Ok(keys)
         })
+    }
+
+    /// Lean's `DiscrTree.isOffset`: `Nat.succ _`, or `_ + k` for a numeral `k` by `Nat.add`, or by
+    /// `Add.add`/`HAdd.hAdd` at `Nat`.
+    fn dt_is_offset(&mut self, e: Expr) -> bool {
+        let (f, args) = self.st.app_args(e);
+        let Some(c) = self.st.const_name(f) else { return false };
+        let is_nat = |m: &mut Self, t: Expr| {
+            let t = m.whnf(t);
+            m.st.is_const_of(t, m.k.nat)
+        };
+        if c == self.k.nat_succ {
+            args.len() == 1
+        } else if c == self.k.nat_add && args.len() == 2 {
+            self.numeral_key(args[1]).is_some()
+        } else if c == self.k.add_add && args.len() == 4 {
+            is_nat(self, args[0]) && self.numeral_key(args[3]).is_some()
+        } else if c == self.k.hadd && args.len() == 6 {
+            is_nat(self, args[1]) && self.numeral_key(args[5]).is_some()
+        } else {
+            false
+        }
     }
 
     /// Lean's `DiscrTree.ignoreArg`: instance arguments, implicit arguments that are not types,
