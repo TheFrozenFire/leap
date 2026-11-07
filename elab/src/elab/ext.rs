@@ -1,0 +1,130 @@
+//! `ext` (Lean's `Elab/Tactic/Ext.lean`): `@[ext]` theorems applied as far as they go, with
+//! `rintro` patterns for the variables they introduce.
+use super::Elab;
+use super::tactic::Goals;
+use crate::core::Core;
+use crate::expr::E;
+use crate::meta::{R, Transparency as T, err};
+use crate::syntax::Syntax;
+
+impl<C: Core> Elab<C> {
+    /// `ext pats* (: depth)?`, the depth 100 by default.
+    pub(super) fn tac_ext(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let mut pats = Vec::new();
+        for rp in stx.arg(1).args() {
+            if self.last_kind(rp) != "one" {
+                return err("ext: binder patterns are not supported");
+            }
+            pats.push(rp.arg(0));
+        }
+        let depth = if stx.arg(2).nargs() > 0 {
+            stx.arg(2).arg(1).arg(0).atom_val().and_then(|n| n.parse().ok()).ok_or_else(|| crate::meta::Ex::Error("ext: depth expected".into()))?
+        } else {
+            100
+        };
+        let g = self.main_goal_pub(goals)?;
+        let gs = self.ext_n(g, &pats, depth, true)?;
+        goals.splice(0..1, gs);
+        Ok(())
+    }
+
+    /// `withExtN`: below the first level, a goal no theorem applies to is left as it is.
+    fn ext_n(&mut self, g: u32, pats: &[Syntax], depth: u32, fail_if_unchanged: bool) -> R<Goals> {
+        if depth == 0 {
+            return Ok(vec![g]);
+        }
+        let s = self.save_elab();
+        match self.ext_1(g, pats, depth - 1) {
+            Err(_) if !fail_if_unchanged => {
+                self.restore_elab(&s);
+                Ok(vec![g])
+            }
+            r => r,
+        }
+    }
+
+    /// `withExt1`: one theorem, then the patterns, then `ext_n` on each new goal.
+    fn ext_1(&mut self, g: u32, pats: &[Syntax], depth: u32) -> R<Goals> {
+        let mut out = Vec::new();
+        for g2 in self.apply_ext_theorem_at(g)? {
+            out.extend(self.ext_intros(g2, pats, depth)?);
+        }
+        Ok(out)
+    }
+
+    /// `tryIntros`: each pattern `rintro`s a binder of a `∀` target; without patterns, `intros`.
+    fn ext_intros(&mut self, g: u32, pats: &[Syntax], depth: u32) -> R<Goals> {
+        match pats.split_first() {
+            None => {
+                let mut t = self.goal_type(g);
+                let mut n = 0;
+                while let E::Pi(_, _, _, b) | E::Let(_, _, _, b, _) = self.m.st_ref().get(t) {
+                    n += 1;
+                    t = b;
+                }
+                let (_, g2) = self.intro_n(g, n, &[], false, false)?;
+                self.ext_n(g2, &[], depth, false)
+            }
+            Some((p, rest)) => {
+                let t = self.goal_type(g);
+                let t = self.m.whnf(t);
+                if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                    return self.ext_n(g, pats, depth, false);
+                }
+                let mut out = Vec::new();
+                for g2 in self.rintro_one(g, p)? {
+                    out.extend(self.ext_intros(g2, rest, depth)?);
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    /// `applyExtTheoremAt`: the first `@[ext]` theorem for the equation's type, highest priority
+    /// first, whose conclusion unifies with the target, applied with every new goal.
+    fn apply_ext_theorem_at(&mut self, g: u32) -> R<Goals> {
+        let tgt = self.goal_type(g);
+        let tgt = self.m.whnf(tgt);
+        let Some((alpha, _, _)) = self.match_eq(tgt) else { return err("ext: the target is not an equation") };
+        // `getExtTheorems`: the matches of the type, stably sorted by priority, reversed.
+        let mut trie = crate::meta::discr::Trie::new();
+        for (i, e) in self.m.info().ext_theorems.iter().enumerate() {
+            trie.insert(&e.keys, i as u32);
+        }
+        let mut cands: Vec<u32> = self.m.dt_get_match_with_extra(&trie, alpha)?.into_iter().filter(|&(_, extra)| extra == 0).map(|(i, _)| i).collect();
+        cands.sort_by_key(|&i| self.m.info().ext_theorems[i as usize].prio);
+        cands.reverse();
+        for i in cands {
+            let name = self.m.info().ext_theorems[i as usize].name;
+            let s = self.save_elab();
+            // The theorem's conclusion must unify with the target as it is (`withNewMCtxDepth`).
+            let fits = {
+                let saved = self.m.save();
+                self.m.enter_depth();
+                let c = self.const_fresh(name);
+                let r = (|| -> R<bool> {
+                    let ty = self.m.infer(c)?;
+                    let old = self.m.transparency();
+                    self.m.set_transparency(T::Default);
+                    let (n, _) = self.expected_num_args(ty);
+                    let (_, _, concl) = self.meta_telescope(ty, n);
+                    self.m.set_transparency(old);
+                    self.m.is_def_eq(tgt, concl)
+                })();
+                self.m.exit_depth();
+                self.m.restore(saved);
+                r.unwrap_or(false)
+            };
+            if fits {
+                let c = self.const_fresh(name);
+                if let Ok(mut gs) = self.apply_core(g, c) {
+                    // `newGoals := .all`: the new goals in the order they were made.
+                    gs.sort();
+                    return Ok(gs);
+                }
+            }
+            self.restore_elab(&s);
+        }
+        err(format!("ext: no applicable extensionality theorem for {}", self.show(alpha)))
+    }
+}

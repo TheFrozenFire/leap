@@ -1,8 +1,10 @@
 //! The term elaborator: Lean's `TermElabM` on the engine.
 pub mod app;
 pub mod binders;
+pub mod congr;
 pub mod decl;
 pub mod elim;
+pub mod ext;
 pub mod goal;
 pub mod induction;
 pub mod kinds;

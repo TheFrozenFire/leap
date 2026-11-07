@@ -60,7 +60,7 @@ impl Pat {
 }
 
 impl<C: Core> Elab<C> {
-    fn last_kind(&self, s: &Syntax) -> String {
+    pub(super) fn last_kind(&self, s: &Syntax) -> String {
         let n = s.kind();
         self.m.st_ref().names.last_str(n).unwrap_or("").to_string()
     }
@@ -493,20 +493,25 @@ impl<C: Core> Elab<C> {
             if self.last_kind(rp) != "one" {
                 return err("rintro: binder patterns are not supported");
             }
-            let p = self.parse_pat(&rp.arg(0))?;
-            let us = self.m.n("_");
-            let rfl = self.m.n("rfl");
             let mut next = Vec::new();
             for g in cur {
-                let name = p.name(us, rfl).unwrap_or(us);
-                let (v, g2) = self.intro_n(g, 1, &[name], false, false)?;
-                let ve = self.m.st().fvar(v[0]);
-                next.extend(self.rc_core(g2, FVarSubst::default(), Vec::new(), ve, p.clone(), Vec::new())?);
+                next.extend(self.rintro_one(g, &rp.arg(0))?);
             }
             cur = next;
         }
         goals.splice(0..1, cur);
         Ok(())
+    }
+
+    /// `rintro p` for one binder of the target of `g`.
+    pub(super) fn rintro_one(&mut self, g: u32, p: &Syntax) -> R<Goals> {
+        let p = self.parse_pat(p)?;
+        let us = self.m.n("_");
+        let rfl = self.m.n("rfl");
+        let name = p.name(us, rfl).unwrap_or(us);
+        let (v, g2) = self.intro_n(g, 1, &[name], false, false)?;
+        let ve = self.m.st().fvar(v[0]);
+        self.rc_core(g2, FVarSubst::default(), Vec::new(), ve, p, Vec::new())
     }
 
     /// Batteries' `by_contra pat? (: ty)?`: `by_contra_core; rintro (pat (: ty)?)`, where
