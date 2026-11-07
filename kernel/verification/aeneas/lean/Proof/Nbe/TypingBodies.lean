@@ -945,4 +945,56 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
         exact ⟨_, hT, fun k _ => hsc k trivial, hut.trans (LocalOrigin.Refines.independent _),
           hlevel.mono fun _ hl => .vPiIO trivial hl⟩⟩
 
+/-- Full value typing replays checks only in their issued scope and records
+fresh checks with the same scope and origin. -/
+theorem checked_type_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.checked_type W names (Proof.Core.body fs) := by
+  intro self v out h G Δ a hinv ha hb hu
+  dsimp only [Proof.Core.checked_type, Proof.Core.body] at h
+  obtain ⟨key, hkey, h⟩ := bind_eq_ok h
+  obtain ⟨found, hget, h⟩ := bind_eq_ok h
+  cases found with
+  | some t =>
+    cases Result.ok_injective h
+    have hlookup := table_getBT hget (hinv.pack_nonemptyBT hkey)
+    obtain ⟨v', sc, A, T, hk, hA, hT, hsc, hut, ps, hps, hev⟩ := hinv.cache.checked key t hlookup
+    have he := pack_inj ((pack_val hkey).symm.trans hk)
+    obtain ⟨rfl, rfl⟩ := he
+    have he := Reads.functional ha hA
+    subst A
+    have hps' : ps = Δ.params := by
+      rw [← hinv.frame.scope, hinv.scope.1] at hps
+      exact Option.some.inj hps.symm
+    subst ps
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
+      fun _ he => by
+        cases he
+        exact ⟨T, hT, hsc, hut, fun Δ'' hc ho hp hs => hev Δ'' hc hp
+          (hs.trans hinv.frame.scope) ho⟩⟩
+  | none =>
+    obtain ⟨⟨r, en⟩, hguard, h⟩ := bind_eq_ok h
+    have hpost : EnginePost W names G Δ self (r, en) (fun Δ' G' =>
+        ValOut a.Below (G.handles.val v) (fun Δ'' T => VTypeD W Δ'' .full a T) Δ' G') := by
+      apply guarded_postBT hinv hguard
+      intro depth out hc
+      exact ih.checked_type_closure_call_once _ v out hc G Δ a (hinv.setDepthBT depth) ha hb hu
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpost
+    cases r with
+    | Err err =>
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ he => by cases he⟩
+    | Ok t =>
+      obtain ⟨T, hT, hsc, hut, hat⟩ := hq1 t rfl
+      obtain ⟨key1, hkey1, h⟩ := bind_eq_ok h
+      obtain ⟨checked, hc, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      have hut' : UsableBy (G1.handles.val v) (G1.handles.val t) := by rwa [hg1.valBT ha]
+      have hat' : AtOrigin G1 (G1.handles.val v) Δ1 fun Δ'' => VTypeD W Δ'' .full a T := by
+        rwa [hg1.valBT ha]
+      have hi2 := hi1.insertCheckedBT (ha.mono hs1) hT hsc hut' hat' hkey1 hc
+      have hs2 := checked_store_extendsBT (Rd.ofEngine names en) checked
+      exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2,
+        fun _ he => by cases he; exact ⟨T, hT.mono hs2, hsc, hut, hat⟩⟩
+
 end Kernel.Proof.Nbe

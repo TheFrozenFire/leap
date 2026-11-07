@@ -368,4 +368,272 @@ theorem Inv.insertTypeBT {W G Δ names} {en : nbe.Engine} {v t old types a τ}
   · rw [Kernel.Model.FiniteMap.lookup_put_other _ _ _ _ heq] at hl
     exact h.cache.types v' t' hl
 
+/-- Updating only the checked-type memo preserves every store reading. -/
+theorem checked_store_extendsBT (R : Rd)
+    (checked : table.Table nbe.V) :
+    StoreExtends R ⟨R.names, { R.s with checked }⟩ :=
+  ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+    fun _ _ h => h, fun _ _ h => h⟩
+
+/-- Replacing the checked-type memo with justified entries preserves all cache evidence. -/
+theorem CacheOK.setCheckedBT {W G} {R : Rd}
+    (checked : table.Table nbe.V)
+    (h : CacheOK W G R)
+    (hchecked : ∀ k t, TableHas checked k t →
+      ∃ (v sc : Std.U32) (a τ : CVal), k.val = v.val * 2 ^ 32 + sc.val ∧ ReadsVal R v a ∧ ReadsVal R t τ ∧
+        ScopedBy a.Below τ ∧ UsableBy (G.handles.val v) (G.handles.val t) ∧
+        ScopedEvidence W G (G.handles.val v) sc.val (.vtype .full a τ)) :
+    CacheOK W G ⟨R.names, { R.s with checked }⟩ := by
+  let R' : Rd := ⟨R.names, { R.s with checked }⟩
+  have hx : StoreExtends R R' := checked_store_extendsBT R checked
+  exact {
+  types := fun v t ht => by
+    obtain ⟨a, τ, ha, hτ, hs, hu, hd⟩ := h.types v t ht
+    exact ⟨a, τ, ha.mono hx, hτ.mono hx, hs, hu, hd⟩
+  infer := fun k t stamp ht => by
+    obtain ⟨env, e, σ, τ, hk, he, hτ, hs, hu, hev⟩ := h.infer k t stamp ht
+    exact ⟨env, e, σ, τ, hk, he.mono hx, hτ.mono hx, hs, hu, hev⟩
+  eval := fun k v ht => by
+    obtain ⟨env, e, σ, a, hk, he, ha, hs, hu, hev⟩ := h.eval k v ht
+    exact ⟨env, e, σ, a, hk, he.mono hx, ha.mono hx, hs, hu, hev⟩
+  domains := fun v slot hs hd => by
+    obtain ⟨a, D, ha, hD, hsc, hu, hev⟩ := h.domains v slot hs hd
+    exact ⟨a, D, ha.mono hx, hD.mono hx, hsc, hu, hev⟩
+  whnf := fun v slot r hs hm => by
+    obtain ⟨a, b, ha, hb, hsc, hu, hev⟩ := h.whnf v slot r hs hm
+    exact ⟨a, b, ha.mono hx, hb.mono hx, hsc, hu, hev⟩
+  red := fun v slot r hs hm hr => by
+    obtain ⟨a, b, ha, hb, hsc, hu, hev⟩ := h.red v slot r hs hm hr
+    exact ⟨a, b, ha.mono hx, hb.mono hx, hsc, hu, hev⟩
+  equal := fun i hi k hk => by
+    obtain ⟨x, y, a, b, hkey, ha, hb, hev⟩ := h.equal i hi k hk
+    exact ⟨x, y, a, b, hkey, ha.mono hx, hb.mono hx, hev⟩
+  checked := fun k t hk => by
+    obtain ⟨v, sc, a, τ, hkey, ha, hτ, hs, hu, hev⟩ := hchecked k t hk
+    exact ⟨v, sc, a, τ, hkey, ha.mono hx, hτ.mono hx, hs, hu, hev⟩
+  props := fun v b hp => by
+    obtain ⟨a, ha, hev⟩ := h.props v b hp
+    exact ⟨a, ha.mono hx, hev⟩
+  constTypes := fun n l t ht => by
+    obtain ⟨us, τ, hus, hτ, hs, hi, hev⟩ := h.constTypes n l t ht
+    exact ⟨us, τ, hx.lvls hus, hτ.mono hx, hs, hi, hev⟩
+  unfolded := fun n l t ht => by
+    obtain ⟨us, d, value, hints, a, hus, ha, hb, hd, hk, hs, hl, hi, hev⟩ := h.unfolded n l t ht
+    exact ⟨us, d, value, hints, a, hx.lvls hus, ha.mono hx, hb, hd, hk, hs, hl, hi, hev⟩
+  rules := fun rhs l t ht => by
+    obtain ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
+      h.rules rhs l t ht
+    exact ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hx.lvls hus, hl, ha.mono hx,
+      hb, hi, hev⟩
+  native := h.native
+  signatures := h.signatures
+  consts := fun k v hk => by
+    obtain ⟨subst, e, f, a, hkey, hf, ha, hb, hi, hev⟩ := h.consts k v hk
+    exact ⟨subst, e, f, a, hkey, hx.subst hf, ha.mono hx, hb, hi, hev⟩
+  literals := fun e v hl => by
+    obtain ⟨a, ha, hb, hi, hev⟩ := h.literals e v hl
+    exact ⟨a, ha.mono hx, hb, hi, hev⟩
+  constInfer := fun k t l checked hk => by
+    obtain ⟨subst, e, n, tus, ls, f, τ, hkey, hf, hn, hargs, hl, hτ, hb, hi, hct, hev⟩ :=
+      h.constInfer k t l checked hk
+    exact ⟨subst, e, n, tus, ls, f, τ, hkey, hx.subst hf, hn, hargs, hx.lvls hl, hτ.mono hx, hb,
+      hi, hct, hev⟩
+  stringTypes := h.stringTypes
+  levelEqs := h.levelEqs.mono hx.levels
+  scopes := h.scopes
+  sorts := fun l v hl => by
+    obtain ⟨u, hu, hv, hi⟩ := h.sorts l v hl
+    exact ⟨u, hx.lvl hu, hv.mono hx, hi⟩
+  natIds := fun b v hb => by
+    obtain ⟨k, hk, hv, hi⟩ := h.natIds b v hb
+    exact ⟨k, hk, hv.mono hx, hi⟩
+  vars := fun k v hk => by
+    obtain ⟨level, ty, τ, hkey, hty, hv, hu⟩ := h.vars k v hk
+    exact ⟨level, ty, τ, hkey, hty.mono hx, hv.mono hx, hu⟩
+  heads := fun k v hk => by
+    obtain ⟨n, l, us, c, hkey, hus, hv, hi⟩ := h.heads k v hk
+    exact ⟨n, l, us, c, hkey, hx.lvls hus, hv.mono hx, hi⟩
+  apps := fun k v hk => by
+    obtain ⟨f, a, hd, es, ca, hkey, hf, ha, hv, hu⟩ := h.apps k v hk
+    exact ⟨f, a, hd, es, ca, hkey, hf.mono hx, ha.mono hx, hv.mono hx, hu⟩
+  projApps := fun f elim v hl => by
+    obtain ⟨hd, es, ce, hf, he, hv, hu⟩ := h.projApps f elim v hl
+    exact ⟨hd, es, ce, hf.mono hx, he.mono hx, hv.mono hx, hu⟩
+  extended := fun k e hk => by
+    obtain ⟨parent, value, hkey, hp, hv, he, hu⟩ := h.extended k e hk
+    exact ⟨parent, value, hkey, hx.isSome_env hp, hx.isSome_val hv, hx.isSome_env he, hu⟩
+  frameIds := fun hh f hk => by
+    obtain ⟨node, fr, σ, hn, hf, hfr, hσ, hex, hu⟩ := h.frameIds hh f hk
+    refine ⟨node, fr, σ, hx.envs _ _ hn, hf, hx.frames _ _ hfr, hσ.mono hx, fun i v hi hb hv => ?_, hu⟩
+    obtain ⟨x, hx'⟩ := Option.isSome_iff_exists.mp (hex i v hi hb hv)
+    rw [hx.vals _ _ hx']; rfl
+  pruned := fun e node hn hp => by
+    obtain ⟨σ, σ', hσ, hσ', hs, hc, hu⟩ := h.pruned e node hn hp
+    exact ⟨σ, σ', hσ.mono hx, hσ'.mono hx, hs, hc, hu⟩
+  substIds := fun n l s hs => by
+    obtain ⟨sb, d, us, hsb, hd, hus, hr, hi⟩ := h.substIds n l s hs
+    exact ⟨sb, d, us, hx.substs _ _ hsb, hd, hx.lvls hus, hr.mono hx, hi⟩
+  substLevels := fun s l r hl => by
+    obtain ⟨f, u, hf, hu, hr⟩ := h.substLevels s l r hl
+    exact ⟨f, u, hx.subst hf, hx.lvl hu, hx.lvl hr⟩
+  substLists := fun s l r hl => by
+    obtain ⟨f, us, hf, hus, hr⟩ := h.substLists s l r hl
+    exact ⟨f, us, hx.subst hf, hx.lvls hus, hx.lvls hr⟩
+  imported := fun l r hl => by
+    obtain ⟨u, hu, hr⟩ := h.imported l r hl
+    exact ⟨u, hu, hx.lvl hr⟩
+  constLists := fun e l hl => by
+    obtain ⟨n, tus, ls, hn, ha, hr⟩ := h.constLists e l hl
+    exact ⟨n, tus, ls, hn, ha, hx.lvls hr⟩
+  listIds := fun b l hl => hx.lists _ _ (h.listIds b l hl)
+  localIds := fun c i ty value v hl => by
+    obtain ⟨hv, ho⟩ := h.localIds c i ty value v hl
+    obtain ⟨x, hx'⟩ := Option.isSome_iff_exists.mp hv
+    exact ⟨by rw [hx.vals _ _ hx']; rfl, ho⟩ }
+
+/-- Replacing a checked-type memo with justified entries preserves the engine invariant. -/
+theorem Inv.setCheckedBT {W G Δ names} {en : nbe.Engine}
+    (h : Inv W G Δ names en)
+    (checked : table.Table nbe.V)
+    (hchecked : ∀ k t, TableHas checked k t →
+      ∃ (v sc : Std.U32) (a τ : CVal), k.val = v.val * 2 ^ 32 + sc.val ∧
+        ReadsVal (Rd.ofEngine names en) v a ∧ ReadsVal (Rd.ofEngine names en) t τ ∧
+        ScopedBy a.Below τ ∧ UsableBy (G.handles.val v) (G.handles.val t) ∧
+        ScopedEvidence W G (G.handles.val v) sc.val (.vtype .full a τ)) :
+    Inv W G Δ names { en with s := { en.s with checked } } := by
+  have hx := checked_store_extendsBT (Rd.ofEngine names en) checked
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes⟩,
+    h.cache.setCheckedBT checked hchecked,
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty⟩⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_⟩
+    · intro i l hl
+      obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
+      exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
+    · intro i ty value v hv
+      obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
+      exact ⟨l, hl, hr.mono hx⟩
+  · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
+      h.world.known, h.world.natOp, h.world.authorized⟩
+    intro view e n hv hn
+    cases Result.ok_injective hv
+    exact h.world.terms _ e n rfl hn
+
+
+/-- A successful table lookup returns an occupied pair. -/
+theorem table_get_loopBT {T : Type} {t : table.Table T} {key mask} :
+    ∀ i v, table.Table.get_loop t key mask i = ok (some v) → (key, v) ∈ t.slots.val := by
+  partial_induct table.Table.get_loop
+  intro loop ih i v h
+  obtain ⟨⟨k, w⟩, hi, h⟩ := bind_eq_ok h
+  have hi' := vec_index hi
+  obtain ⟨next, hn, h⟩ := bind_eq_ok h
+  change (if k = key then _ else _) = _ at hn
+  split at hn
+  · rename_i hk
+    cases Result.ok_injective hn
+    cases Result.ok_injective h
+    rw [← hk]
+    exact List.mem_of_getElem? hi'
+  · split at hn
+    · cases Result.ok_injective hn
+      simp at h
+    · obtain ⟨j, _, hn⟩ := bind_eq_ok hn
+      obtain ⟨j', _, hn⟩ := bind_eq_ok hn
+      cases Result.ok_injective hn
+      exact ih j' v h
+
+/-- A successful table lookup at a nonempty key is cache membership. -/
+theorem table_getBT {T : Type} {C D} {t : table.Table T} {key v}
+    (h : table.Table.get C D t key = ok (some v)) (hne : key ≠ table.EMPTY) : TableHas t key v := by
+  unfold table.Table.get at h
+  split at h
+  · simp at h
+  · obtain ⟨mask, _, h⟩ := bind_eq_ok h
+    obtain ⟨home, _, h⟩ := bind_eq_ok h
+    exact ⟨table_get_loopBT home v h, hne⟩
+
+/-- The replacement loop locates an existing entry at the requested key. -/
+theorem table_insert_loopBT {T : Type} {t : table.Table T} {key mask} :
+    ∀ i j, table.Table.insert_loop t key mask i = ok j →
+      ∃ x, t.slots.val[j.val]? = some (key, x) := by
+  partial_induct table.Table.insert_loop
+  intro loop ih i j h
+  obtain ⟨⟨k, w⟩, hi, h⟩ := bind_eq_ok h
+  have hi' := vec_index hi
+  change (if (k != key) = true then _ else _) = _ at h
+  split at h
+  · obtain ⟨i', _, h⟩ := bind_eq_ok h
+    obtain ⟨i'', _, h⟩ := bind_eq_ok h
+    exact ih i'' j h
+  · rename_i he
+    have hk : k = key := by simpa only [bne_iff_ne, not_not] using he
+    cases Result.ok_injective h
+    exact ⟨w, hk ▸ hi'⟩
+
+/-- An inserted table contains only old pairs and the requested new pair. -/
+theorem table_insertBT {T : Type} {C D} {t t' : table.Table T} {key x}
+    (h : table.Table.insert C D t key x = ok t') {k y} (hk : TableHas t' k y) :
+    (k = key ∧ y = x) ∨ TableHas t k y := by
+  unfold table.Table.insert at h
+  obtain ⟨⟨p, tab⟩, hp, h⟩ := bind_eq_ok h
+  obtain ⟨hsub, _⟩ := probe_has hp
+  cases p with
+  | Vacant slot =>
+    rcases insert_at_has (C := C) (D := D) h hk with hn | ho
+    · exact Or.inl hn
+    · exact Or.inr (hsub _ _ ho)
+  | Found v =>
+    obtain ⟨mask, _, h⟩ := bind_eq_ok h
+    obtain ⟨home, _, h⟩ := bind_eq_ok h
+    obtain ⟨j, hj, h⟩ := bind_eq_ok h
+    obtain ⟨⟨⟨oldkey, old⟩, back⟩, hm, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨z, hz⟩ := table_insert_loopBT home j hj
+    have hm' : tab.slots.val[j.val]? = some (oldkey, old) := by
+      simp only [alloc.vec.Vec.index_mut_slice_index, alloc.vec.Vec.index_mut_usize] at hm
+      obtain ⟨pair, hr, hm⟩ := bind_eq_ok hm
+      cases Result.ok_injective hm
+      exact vec_index hr
+    have he := Option.some.inj (hm'.symm.trans hz)
+    have hekey := congrArg Prod.fst he
+    rcases vec_index_mut_mem hm (oldkey, x) (k, y) hk.1 with he | ho
+    · exact Or.inl ⟨(congrArg Prod.fst he).trans hekey, congrArg Prod.snd he⟩
+    · exact Or.inr (hsub _ _ ⟨ho, hk.2⟩)
+
+/-- Issued scopes make packed value keys distinct from the empty sentinel. -/
+theorem Inv.pack_nonemptyBT {W G Δ names self v k} (hi : Inv W G Δ names self)
+    (h : table.pack v self.scope = ok k) : k ≠ table.EMPTY := by
+  have hk := pack_val h
+  have hscope := hi.scope.2.2
+  have hf := hi.frame.scope
+  have hv := v.hBounds
+  intro he
+  have he' := congrArg UScalar.val he
+  rw [table.EMPTY, core.num.U64.MAX] at he'
+  change k.val = 18446744073709551615 at he'
+  rw [anyScope, nbe.ANY_SCOPE, core.num.U32.MAX] at hscope
+  change Δ.scope < 4294967295 at hscope
+  simp only [UScalarTy.numBits] at hv
+  omega
+
+/-- Inserting a scoped full type preserves the engine invariant. -/
+theorem Inv.insertCheckedBT {W G Δ names} {en : nbe.Engine} {v t k checked a τ}
+    (hi : Inv W G Δ names en) (hv : ReadsVal (Rd.ofEngine names en) v a)
+    (ht : ReadsVal (Rd.ofEngine names en) t τ) (hsc : ScopedBy a.Below τ)
+    (hu : UsableBy (G.handles.val v) (G.handles.val t))
+    (hev : AtOrigin G (G.handles.val v) Δ fun Δ'' => VTypeD W Δ'' .full a τ)
+    (hp : table.pack v en.scope = ok k)
+    (hc : table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
+      en.s.checked k t = ok checked) :
+    Inv W G Δ names { en with s := { en.s with checked } } := by
+  apply hi.setCheckedBT checked
+  intro k' t' hk
+  rcases table_insertBT hc hk with ⟨rfl, rfl⟩ | hold
+  · refine ⟨v, en.scope, a, τ, pack_val hp, hv, ht, hsc, hu, Δ.params, ?_, ?_⟩
+    · simpa only [← hi.frame.scope] using hi.scope.1
+    · intro Δ'' hcur hparams hscope huse
+      exact hev Δ'' hcur huse hparams (hscope.trans hi.frame.scope.symm)
+  · exact hi.cache.checked _ _ hold
+
 end Kernel.Proof.Nbe

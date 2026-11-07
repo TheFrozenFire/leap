@@ -471,8 +471,11 @@ def string_list_loop (_W : World)
 def checked_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ValContract W names (fun Δ a b => VTypeD W Δ .full a b) (Proof.Core.checked_type fs)
-def checked_type_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def checked_type_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ValContract W names (fun Δ a b => VTypeD W Δ .full a b)
+    (fun self v => Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVError.call_once fs v self)
+
 def string_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    StringTypeContract W names (Proof.Core.string_type fs)
@@ -898,7 +901,9 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (ValContract W names (fun Δ a b => VTypeD W Δ .full a b))
       (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVError.call_once.admissible
+      (fun f => ValContract W names (fun Δ a b => VTypeD W Δ .full a b) (fun self v => f v self))
+      (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.string_type.admissible (StringTypeContract W names)
       (by unfold StringTypeContract; admissible_ok_imp)
