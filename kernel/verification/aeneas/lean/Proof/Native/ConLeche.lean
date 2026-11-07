@@ -45,32 +45,35 @@ structure ConLecheAgreement (R : Reading V) (ψ : Assign) {image : ConLeche.Env}
 /-- Four named constructor-head denotations establish all interpretation
 agreement needed by the source arithmetic theorems. Numeral agreement follows
 from the exact reading, without an independent literal law. -/
-theorem conLecheAgreement_of_heads {R : Reading V} {ψ : Assign} {image : ConLeche.Env}
+theorem conLecheAgreement_of_heads {W : World} {R : Reading V} {ψ : Assign}
+    {image : ConLeche.Env} (hR : ReadingMatches W R) {z s : U32}
+    (hz : W.known.nat_zero = some z) (hs : W.known.nat_succ = some s)
     (m : ConLeche.Model.EnvModel V image) (φ : ConLeche.Name → Nat) (ρ : Nat → V)
-    (hz : Denotes R.cval R.image ψ (fun _ => pt) (.const natZeroName [])
+    (hzero : R.ConstDen z [] ψ
       (ConLeche.Semantics.interp V ρ (m.acval natZeroName φ)))
-    (hs : Denotes R.cval R.image ψ (fun _ => pt) (.const natSuccName [])
+    (hsucc : R.ConstDen s [] ψ
       (ConLeche.Semantics.interp V ρ (m.acval natSuccName φ)))
     (ht : Denotes R.cval R.image ψ (fun _ => pt) (.const boolTrueName [])
       (ConLeche.Semantics.interp V ρ (m.acval boolTrueName φ)))
     (hf : Denotes R.cval R.image ψ (fun _ => pt) (.const boolFalseName [])
       (ConLeche.Semantics.interp V ρ (m.acval boolFalseName φ))) :
     ConLecheAgreement R ψ m φ ρ :=
-  ⟨numeral_spine _ _ ρ hz hs, fun _ hx => Denotes_functional hx ht,
+  ⟨numeral_spine hR hz hs ψ _ _ ρ hzero hsucc, fun _ hx => Denotes_functional hx ht,
     fun _ hx => Denotes_functional hx hf⟩
 
 /-- The fourteen con-leche numeral theorems imply the evaluator's operation
 meanings under explicit interpretation agreement. `NatOps`, `NatHeads`,
 `DivMod` and the definition lookup concern `image`, not the Rust environment;
 they must be transported or established separately. -/
-theorem binaryMeaning_of_conLeche {R : Reading V} {ψ : Assign} {image : ConLeche.Env}
+theorem binaryMeaning_of_conLeche {W : World} {R : Reading V} {ψ : Assign}
+    {image : ConLeche.Env} (hR : ReadingMatches W R)
     (m : ConLeche.Model.EnvModel V image) (φ : ConLeche.Name → Nat) (ρ : Nat → V)
     (hops : ConLeche.Model.NatOps m φ) (hheads : ConLeche.Model.NatHeads m φ)
     (hdm : ConLeche.Model.DivMod m φ) (ha : ConLecheAgreement R ψ m φ ρ)
     (op : nbe.NatOp) {cv : ConLeche.ConstantVal} {body : ConLeche.Expr}
     {hint : ConLeche.ReducibilityHint}
     (hf : image.find? (operationName op) = some (.defnInfo cv body hint)) :
-    BinaryMeaning R ψ (ConLeche.Semantics.interp V ρ (m.acval (operationName op) φ)) op := by
+    BinaryMeaning W R ψ (ConLeche.Semantics.interp V ρ (m.acval (operationName op) φ)) op := by
   cases op with
   | Add =>
     intro a b A B X hA hB hX
@@ -121,24 +124,24 @@ theorem binaryMeaning_of_conLeche {R : Reading V} {ψ : Assign} {image : ConLech
     rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a >>> b) X hX]
     exact ConLeche.Model.natOpV_shiftRight hops hheads hdm hf ρ a b
   | Beq =>
-    intro a b A B X hA hB hX
+    intro a b k A B X hk hA hB hX
     simp only [operationName]
     rw [ha.numerals a A hA, ha.numerals b B hB,
       ConLeche.Model.natOpV_beq m hops hheads hf ρ a b]
     by_cases h : a = b
-    · simp only [h, decide_true, ite_true] at hX ⊢
-      exact (ha.boolTrue X hX).symm
-    · simp only [h, decide_false, ite_false] at hX ⊢
-      exact (ha.boolFalse X hX).symm
+    · simp only [h, ite_true] at hk ⊢
+      exact (ha.boolTrue X (constDen_known hR (by simp [knownNames]) hk.1 hX)).symm
+    · simp only [h, ite_false] at hk ⊢
+      exact (ha.boolFalse X (constDen_known hR (by simp [knownNames]) hk.1 hX)).symm
   | Ble =>
-    intro a b A B X hA hB hX
+    intro a b k A B X hk hA hB hX
     simp only [operationName]
     rw [ha.numerals a A hA, ha.numerals b B hB,
       ConLeche.Model.natOpV_ble m hops hheads hf ρ a b]
     by_cases h : a ≤ b
-    · simp only [h, decide_true, ite_true] at hX ⊢
-      exact (ha.boolTrue X hX).symm
-    · simp only [h, decide_false, ite_false] at hX ⊢
-      exact (ha.boolFalse X hX).symm
+    · simp only [h, ite_true] at hk ⊢
+      exact (ha.boolTrue X (constDen_known hR (by simp [knownNames]) hk.1 hX)).symm
+    · simp only [h, ite_false] at hk ⊢
+      exact (ha.boolFalse X (constDen_known hR (by simp [knownNames]) hk.1 hX)).symm
 
 end Kernel.Proof.Native

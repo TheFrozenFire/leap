@@ -1,5 +1,6 @@
 import Proof.Nbe.Lookup
 import Proof.Nbe.Use
+import Proof.Nbe.SpineMetadata
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
 
@@ -57,11 +58,12 @@ structure FrameMatches (W : World) (names : verified_arena.Arena env.NameKey) (�
     Kernel.Model.FiniteMap.lookup en.s.local_ids.contents (en.s.context, i, ty, value) = some v →
     ∃ l, Δ.locals i.val = some l ∧ ReadsVal (Rd.ofEngine names en) v (l.code i.val)
 
-/-- Store facts outside the caches: the extension table, and the classes of
-constant heads, which fit the world. -/
+/-- Store facts outside the caches: the extension table, constant-head classes
+that fit the world, and spine length and projection metadata. -/
 structure StoreInv (W : World) (R : Rd) : Prop where
   extended : ExtendedOK R
   classes : ∀ v n l c sp, R.slotVal v = some (.Neutral (.Const n l c) sp) → W.ClassFits n c
+  spines : SpineMetadata R.s.spines
 
 /-- The evaluator's invariant in frame `Δ`: the frame, current for the ghost
 local table and with its checking scope issued at its universe parameters; the
@@ -273,16 +275,136 @@ def AsNatContract (W : World) (names : verified_arena.Arena env.NameKey)
         ∀ b, o = some b → ∃ k, Spec.NatReads b k ∧
           AtOrigin G' (G.handles.val v) Δ' fun Δ'' => Derives W Δ'' (.asNat a k)
 
+/-- Numeral recognition with the number of constructor successors already traversed. -/
+def AsNatLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.V → nbe.Engine → Std.U64 →
+      Result (core.result.Result (Option num_bigint.biguint.BigUint) error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ v self succs out, f v self succs = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      G.UsableVal Δ v →
+      EnginePost W names G Δ self out fun Δ' G' _ o =>
+        ∀ b, o = some b → ∃ k, Spec.NatReads b (k + succs.val) ∧
+          AtOrigin G' (G.handles.val v) Δ' fun Δ'' => Derives W Δ'' (.asNat a k)
+
+/-- Stored arguments with codes, scope bounds and origins under one input key. -/
+def ArgsIn (R : Rd) (G : Ghost) (key : Nat → Prop) (o : LocalOrigin)
+    (vs : List nbe.V) (codes : List CVal) : Prop :=
+  List.Forall₂ (fun v a => ReadsVal R v a ∧ ScopedBy key a ∧
+    UsableBy o (G.handles.val v)) vs codes
+
+/-- Telescope instantiation followed by the weak-head domain of its next binder. -/
+def MajorTailD (W : World) (Δ : Ctx) (T : CVal) (args : List CVal) (D : CVal) : Prop :=
+  ∃ R P, Derives W Δ (.instMany T args R) ∧ WhnfD W Δ R P ∧ IsPi P ∧
+    Derives W Δ (.dom P D)
+
+/-- The major-premise loop consumes its remaining arguments and returns the next domain. -/
+def MajorLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : core.slice.iter.Iter nbe.V → nbe.Engine → Std.U32 → nbe.List → nbe.V →
+      Result (Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
+        (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+  ∀ iter self n levels ty out, f iter self n levels ty = ok out →
+    ∀ G Δ T args key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) ty T →
+      ScopedBy key T → UsableBy o (G.handles.val ty) → key Δ.depth → o.Allows Δ →
+      ArgsIn (Rd.ofEngine names self) G key o (iter.slice.val.drop iter.i) args →
+      EnginePost W names G Δ self (match out with | .inl p | .inr p => p)
+        (fun d g => ValOut key o (fun d' D => MajorTailD W d' T args D) d g)
+
+/-- The major premise of a constant applied to a prefix of its arguments. -/
+def MajorContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → Std.U32 → nbe.List → Slice nbe.V →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self n levels pre out, f self n levels pre = ok out →
+    ∀ G Δ us args key o, Inv W G Δ names self →
+      (Rd.ofEngine names self).LvlsReads levels us → key Δ.depth → o.Allows Δ →
+      ArgsIn (Rd.ofEngine names self) G key o pre.val args →
+      EnginePost W names G Δ self out
+        (fun d g => ValOut key o (fun d' D => Derives W d' (.majorPremise n us args D)) d g)
+
+/-- Pairwise comparison of the remaining arguments in a same-family test. -/
+def SameFamilyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : core.iter.adapters.zip.Zip (core.slice.iter.Iter nbe.V) (core.slice.iter.Iter nbe.V) →
+      nbe.Engine → nbe.V → nbe.V → nbe.V → nbe.V →
+      Std.U32 → nbe.List → Std.U32 → Std.U32 → nbe.List → Std.U32 →
+      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
+      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V → Slice nbe.V → Slice nbe.V →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
+      Result (Sum nbe.Engine (core.result.Result Bool error_ast.Error × nbe.Engine))) : Prop :=
+  ∀ iter self actual expected actual1 expected1 an al asp en el esp aa ea s s1 s2 s3 e s4 s5 e1 s6 s7 e2 out, f iter self actual expected actual1 expected1 an al asp en el esp aa ea s s1 s2 s3 e s4 s5 e1 s6 s7 e2 = ok out →
+    ∀ G Δ xs ys key o, Inv W G Δ names self → key Δ.depth → o.Allows Δ →
+      ArgsIn (Rd.ofEngine names self) G key o (iter.fst.slice.val.drop iter.fst.i) xs →
+      ArgsIn (Rd.ofEngine names self) G key o (iter.snd.slice.val.drop iter.snd.i) ys →
+      xs.length = ys.length →
+      EnginePost W names G Δ self
+        (match out with | .inl en => (.Ok true, en) | .inr p => p)
+        (fun d g _ b => b = true → AtOrigin g o d fun d' => Derives W d' (.convArgs xs ys))
+
+/-- A positive test on a value establishes its judgment at the input origin. -/
+def BoolValContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (rel : Ctx → CVal → Prop)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self v out, f self v = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      a.Below Δ.depth → G.UsableVal Δ v →
+      EnginePost W names G Δ self out
+        (fun d g _ b => b = true → AtOrigin g (G.handles.val v) d fun d' => rel d' a)
+
+/-- The fields closure instantiates one binder and tests the remaining fields. -/
+def FieldsClosureContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.V → (nbe.Engine × nbe.V) →
+      Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ P self x out, f P (self, x) = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) P a →
+      ReadsVal (Rd.ofEngine names self) x b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ P → G.UsableVal Δ x →
+      EnginePost W names G Δ self out (fun d g _ r => r = true →
+        AtOrigin g (G.pairOrigin P x) d fun d' =>
+          ∃ B, InstD W d' a b B ∧ Derives W d' (.fieldsProofs B))
+
+/-- Instantiating a constructor's parameters and testing its remaining fields. -/
+def ProofOnlyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : core.slice.iter.Iter nbe.V → nbe.Engine → Std.U32 → nbe.List → Std.U32 →
+      Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 →
+      Std.Usize → Std.Usize → Bool → alloc.vec.Vec Std.U32 → Bool → Bool → nbe.V →
+      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V → Slice nbe.V →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → env.Environment →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
+      Result (Sum (core.result.Result Bool error_ast.Error × nbe.Engine)
+        (core.result.Result Bool error_ast.Error × nbe.Engine))) : Prop :=
+  ∀ iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 out,
+    f iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 = ok out →
+    ∀ G Δ T args key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) ty T →
+      ScopedBy key T → UsableBy o (G.handles.val ty) → key Δ.depth → o.Allows Δ →
+      ArgsIn (Rd.ofEngine names self) G key o (iter.slice.val.drop iter.i) args →
+      EnginePost W names G Δ self (match out with | .inl p | .inr p => p)
+        (fun d g _ b => b = true → AtOrigin g o d fun d' =>
+          ∃ B, Derives W d' (.instMany T args B) ∧ Derives W d' (.fieldsProofs B))
+
 /-- The contract of a binder's domain. -/
 def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
     Prop := ValContract W names (fun Δ a D => Derives W Δ (.dom a D)) f
+
+/-- The weak-head loop returns a derived reduction result or a Rust error. -/
+def WhnfLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → Std.U32 → nbe.V → Std.U32 → env.Environment →
+      Result (Sum (nbe.Engine × nbe.V) (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+  ∀ (self : nbe.Engine) i cur i1 env out,
+    f self i cur i1 env = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) cur a →
+      a.Below Δ.depth → G.UsableVal Δ cur →
+      EnginePost W names G Δ self
+        (match out with | .inl (en, v) => (.Ok v, en) | .inr out => out)
+        (fun Δ' G' => ValOut a.Below (G.handles.val cur)
+          (fun Δ'' b => WhnfD W Δ'' a b) Δ' G')
 
 /-! ## The contracts of the shared fixed point
 
 Each function of the 116-function block has its own contract, `True` where it
 promises nothing yet. `CoreSpec` is their conjunction, so that body cases are
 proved separately under it for the recursive calls. -/
+
 
 namespace Contract
 
@@ -313,8 +435,8 @@ def ty_pi (_W : World)
 def whnf (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ValContract W names (fun Δ a b => WhnfD W Δ a b) (Proof.Core.whnf fs)
-def whnf_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def whnf_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop := WhnfLoopContract W names (Proof.Core.whnf_loop fs)
 def step (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    StepContract W names (Proof.Core.step fs)
@@ -491,12 +613,15 @@ def apply_many_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def same_family_instance (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def same_family_instance_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def major_premise (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def major_premise_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def same_family_instance_loop (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  SameFamilyLoopContract W names (Proof.Core.same_family_instance_loop fs)
+def major_premise (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  MajorContract W names (Proof.Core.major_premise fs)
+def major_premise_loop (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  MajorLoopContract W names (Proof.Core.major_premise_loop fs)
 def iota (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def structure_eta (_W : World)
@@ -505,12 +630,15 @@ def structure_eta_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def proof_only_structure (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def proof_only_structure_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def fields_are_proofs (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def fields_are_proofs_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def proof_only_structure_loop (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  ProofOnlyLoopContract W names (Proof.Core.proof_only_structure_loop fs)
+def fields_are_proofs (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  BoolValContract W names (fun d T => Derives W d (.fieldsProofs T)) (Proof.Core.fields_are_proofs fs)
+def fields_are_proofs_closure_call_once (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  FieldsClosureContract W names (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once fs)
 def k_constructor (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def unfold (_W : World)
@@ -522,8 +650,8 @@ def native_arithmetic (_W : World)
 def as_nat (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    AsNatContract W names (Proof.Core.as_nat fs)
-def as_nat_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def as_nat_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop := AsNatLoopContract W names (Proof.Core.as_nat_loop fs)
 def projection_type_loop0_loop0 (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def infer_compound_closure_1_call_once (_W : World)
@@ -611,6 +739,7 @@ def CoreSpec (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.
     Contract.quote_closure_closure_call_once W names fs ∧
     Contract.quote_closure_call_once_loop1 W names fs
 
+set_option synthInstance.maxSize 1000000000 in
 theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKey) :
     admissible (CoreSpec W names) := by
   unfold CoreSpec
@@ -644,7 +773,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (ValContract W names (fun Δ a b => WhnfD W Δ a b))
       (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.whnf_loop.admissible (WhnfLoopContract W names)
+      (by unfold WhnfLoopContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.step.admissible (StepContract W names)
       (by unfold StepContract; admissible_ok_imp)
@@ -828,7 +958,14 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.same_family_instance_loop.admissible (SameFamilyLoopContract W names)
+      (by unfold SameFamilyLoopContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.major_premise.admissible (MajorContract W names)
+      (by unfold MajorContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.major_premise_loop.admissible (MajorLoopContract W names)
+      (by unfold MajorLoopContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
@@ -838,15 +975,15 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.proof_only_structure_loop.admissible (ProofOnlyLoopContract W names)
+      (by unfold ProofOnlyLoopContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.fields_are_proofs.admissible
+      (BoolValContract W names (fun d T => Derives W d (.fieldsProofs T)))
+      (by unfold BoolValContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
-  apply admissible_and
-  · exact admissible_const_true
-  apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once.admissible (FieldsClosureContract W names)
+      (by unfold FieldsClosureContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
@@ -859,7 +996,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.as_nat.admissible (AsNatContract W names)
       (by unfold AsNatContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.as_nat_loop.admissible (AsNatLoopContract W names)
+      (by unfold AsNatLoopContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
