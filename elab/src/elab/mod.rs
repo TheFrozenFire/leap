@@ -97,6 +97,9 @@ pub struct Elab<C: Core> {
     /// Global simp lemmas, with the arguments left out, whose left side did not unify with a metavariable-free
     /// term in this declaration: unification at reducible transparency fails again on the same term.
     pub simp_unify_failed: rustc_hash::FxHashSet<(Name, u32, Expr)>,
+    /// Simp's parameter information of metavariable-free functions, by function, number of arguments and
+    /// transparency (as Lean's `getFunInfo` cache).
+    pub simp_param_deps: rustc_hash::FxHashMap<(Expr, usize, crate::meta::Transparency), std::rc::Rc<Vec<simp::ParamDeps>>>,
     /// Whether the last simp theorem tried failed at unifying its left side.
     pub simp_last_unify_failed: bool,
     /// The simp theorems a constant gives (by constant and direction), with their keys, shared across
@@ -144,6 +147,7 @@ impl<C: Core> Elab<C> {
             expr_stx: Vec::new(),
             auto_bound: None,
             simp_unify_failed: Default::default(),
+            simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
             simp_const_thms: Default::default(),
         }
@@ -162,6 +166,7 @@ impl<C: Core> Elab<C> {
         self.expr_stx.clear();
         self.auto_bound = None;
         self.simp_unify_failed.clear();
+        self.simp_param_deps.clear();
     }
 
     /// Syntax standing for an elaborated term.

@@ -519,7 +519,19 @@ impl<C: Core> Elab<C> {
     }
 
     /// The parameters of `f` applied to `n` arguments (Lean's `FunInfo`).
-    fn param_deps(&mut self, f: Expr, n: usize) -> Vec<ParamDeps> {
+    fn param_deps(&mut self, f: Expr, n: usize) -> std::rc::Rc<Vec<ParamDeps>> {
+        if self.m.st_ref().ex.has_any_mvar(f) {
+            return self.param_deps_core(f, n).into();
+        }
+        let key = (f, n, self.m.transparency());
+        if let Some(r) = self.simp_param_deps.get(&key) {
+            return r.clone();
+        }
+        let r: std::rc::Rc<Vec<ParamDeps>> = self.param_deps_core(f, n).into();
+        self.simp_param_deps.insert(key, r.clone());
+        r
+    }
+    fn param_deps_core(&mut self, f: Expr, n: usize) -> Vec<ParamDeps> {
         let saved = self.m.lctx();
         let r = (|| {
             let ft = self.m.infer(f).ok()?;
@@ -2225,7 +2237,7 @@ enum HypResult {
 }
 
 #[derive(Clone, Default, Debug)]
-struct ParamDeps {
+pub struct ParamDeps {
     inst: bool,
     fwd: bool,
     res_dep: bool,
