@@ -1,5 +1,6 @@
 import Proof.Nbe.Contracts
 import Proof.Nbe.Phases
+import Proof.Inductive.AmbientLocals
 import Proof.Inductive.Syntax
 import Proof.Inductive.CodeReadback
 import Proof.Terms.StoreInvariant
@@ -59,6 +60,12 @@ structure EnginePostTermsExtend (names : verified_arena.Arena env.NameKey) : Pro
     Inv W G Δ names before → Terms.StoreInvariant before.t before.env locals →
     EvaluatorCall before out → Terms.StoreInvariant out.2.t out.2.env locals
 
+/-- Rebinding a total ambient assignment outside the active telescope preserves the full term-store invariant: its structural fields are independent of the local types, and all retained free nodes have readings under either total assignment. Scope-cache, instance-cache and canonical-free-name invariants are included. -/
+def StoreInvariantRebind : Prop :=
+  ∀ context terms environment (before after : AmbientLocals context),
+    Terms.StoreInvariant terms environment before.assignment →
+    Terms.StoreInvariant terms environment after.assignment
+
 /-- The evaluator's inference contract applies to the generated method called by `Checker.infer` and `Checker.infer_sort`. -/
 theorem infer {W names} (h : EvaluatorCore W names) :
     InferContract W names nbe.Engine.infer := by
@@ -91,16 +98,16 @@ theorem is_prop_type {W names} (h : EvaluatorCore W names) :
 
 /-- The exact read-back obligation for installer clients. On either Rust verdict the world gains only appended terms, the environment is unchanged, and the evaluator invariant and store extension are retained. On success the returned term reads as the constructor-directed read-back of the input code in that extended world. -/
 def Readback (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ W G Δ before handle code out context,
+  ∀ W G Δ before handle code out context (ambient : AmbientLocals context),
     Inv W G Δ names before → ReadsVal (Rd.ofEngine names before) handle code →
     code.Below Δ.depth → G.UsableVal Δ handle →
     LocalContextReads before.t before.env before.locals.val context →
-    Terms.TermsWF before.t before.env (localTypes context) →
+    Terms.TermsWF before.t before.env ambient.assignment →
     nbe.Engine.quote before handle = ok out →
     ∃ W' G' Δ', TermsWorldExtends W W' before.t out.2.t before.env ∧ ReadbackStorage before out.2 ∧
       GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
       Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
-      Terms.TermsWF out.2.t out.2.env (localTypes context) ∧
+      Terms.TermsWF out.2.t out.2.env ambient.assignment ∧
       ∀ result, out.1 = .Ok result → ∃ expr,
         ExprReads out.2.t out.2.env (localTypes context) result expr ∧
         CodeReadback W' out.2.t out.2.env (localTypes context) Δ' code expr
