@@ -22,10 +22,10 @@ pub struct State {
     pub pending_depth: u32,
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
     /// trying order), by class and number of arguments; valid for one instance scope.
-    pub(crate) star_insts: FxHashMap<(Name, usize), Rc<Vec<Cand>>>,
+    pub(crate) star_insts: FxHashMap<(Name, usize), Rc<(Vec<Cand>, bool)>>,
     /// The global candidates of an instantiated goal; instance search treats metavariables as
     /// wildcards, so retrieval depends only on the goal. Valid for one instance scope.
-    goal_insts: FxHashMap<Expr, Rc<Vec<Cand>>>,
+    goal_insts: FxHashMap<Expr, Rc<(Vec<Cand>, bool)>>,
 }
 
 impl State {
@@ -604,25 +604,39 @@ impl Meta {
         args.iter().all(|&a| matches!(self.st.get(a), E::MVar(_))).then_some((c, args.len()))
     }
 
-    /// The global instances that may unify with `body`, in trying order.
-    fn global_candidates(&mut self, body: Expr) -> R<Vec<Cand>> {
+    /// The global instances that may unify with `body`, in trying order, and whether one of them was left out
+    /// for being hidden.
+    fn global_candidates(&mut self, body: Expr) -> R<(Vec<Cand>, bool)> {
         let trie = std::mem::take(&mut self.inst_trie);
         let found = self.inst_unify(&trie, body);
         self.inst_trie = trie;
         let found = found?;
         let maybe_hidden = self.hidden_may_be_instance();
         let mut out = Vec::with_capacity(found.len());
+        let mut hid = false;
         for &i in found.iter() {
             let e = &self.info.instances[i as usize];
             let (name, scope) = (e.name, e.scope);
-            if (maybe_hidden && self.is_hidden(name)) || self.erased_insts.contains(&name) || scope.is_some_and(|ns| !self.active_ns.contains(&ns)) {
+            if maybe_hidden && self.is_hidden(name) {
+                hid = true;
+                continue;
+            }
+            if self.erased_insts.contains(&name) || scope.is_some_and(|ns| !self.active_ns.contains(&ns)) {
                 continue;
             }
             let synth_order = e.synth_order.clone();
             let Some(nl) = self.instance_lparams(i) else { continue };
             out.push(Cand { val: CandVal::Const(name, nl), synth_order });
         }
-        Ok(out)
+        Ok((out, hid))
+    }
+
+    /// Notes that the search under way would have had the hidden target, so that what it finds is not shared:
+    /// outside this declaration it would see the target.
+    fn hidden_candidate(&self) {
+        if self.searching > 0 {
+            self.searched_hidden.set(true);
+        }
     }
 
     pub(crate) fn get_instances(&mut self, ty: Expr) -> R<Vec<Cand>> {
@@ -633,12 +647,12 @@ impl Meta {
             let Some(class) = self.is_class(body) else {
                 return Err(Ex::Error("type class instance expected".into()));
             };
-            let mut out = match self.star_key(body) {
+            let cands = match self.star_key(body) {
                 Some(k) => match self.synth.star_insts.get(&k) {
-                    Some(c) => c.as_ref().clone(),
+                    Some(c) => c.clone(),
                     None => {
-                        let c = self.global_candidates(body)?;
-                        self.synth.star_insts.insert(k, Rc::new(c.clone()));
+                        let c = Rc::new(self.global_candidates(body)?);
+                        self.synth.star_insts.insert(k, c.clone());
                         c
                     }
                 },
@@ -646,17 +660,22 @@ impl Meta {
                     debug_assert!(self.cfg.stuck_ex);
                     let key = self.instantiate_mvars(body);
                     match self.synth.goal_insts.get(&key) {
-                        Some(c) => c.as_ref().clone(),
+                        Some(c) => c.clone(),
                         None => {
-                            let c = self.global_candidates(key)?;
-                            self.synth.goal_insts.insert(key, Rc::new(c.clone()));
+                            let c = Rc::new(self.global_candidates(key)?);
+                            self.synth.goal_insts.insert(key, c.clone());
                             c
                         }
                     }
                 }
             };
+            if cands.1 {
+                self.hidden_candidate();
+            }
+            let mut out = cands.0.clone();
             for n in self.local_insts.clone() {
                 if self.is_hidden(n) {
+                    self.hidden_candidate();
                     continue;
                 }
                 let Some(c) = self.find(n) else { continue };
