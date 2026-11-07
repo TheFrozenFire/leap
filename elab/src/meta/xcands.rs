@@ -9,6 +9,8 @@
 //! A declaration must not see its target, which is hidden. As for instance answers (see `xcache`), the
 //! candidates are stored with the constants their declaration looked up, a declaration whose target is among
 //! them does not read them, and a retrieval that tried to look up its own declaration's target is not stored.
+//! Listing a candidate is not looking it up: a declaration whose target is an instance filters it out of every
+//! list, and does not share instance answers.
 //! The key assumes a fixed environment, as in the benchmark: where instances or reducibility change, entries
 //! must be keyed by, or cleared on, those changes.
 use super::discr::Trie;
@@ -24,6 +26,8 @@ pub struct XCands {
     pub stores: u64,
     /// Candidates not read because the declaration that found them looked up the hidden target.
     pub refused: u64,
+    /// The number of universe parameters of each instance, `u32::MAX` for one missing from the environment.
+    lparams: Vec<u32>,
 }
 
 impl Meta {
@@ -52,6 +56,15 @@ impl Meta {
             self.xcands.map.insert(key, (c.clone(), self.found.clone()));
         }
         Ok(c)
+    }
+
+    /// The number of universe parameters of instance `i`, `None` when it is not in the environment.
+    pub(crate) fn instance_lparams(&mut self, i: u32) -> Option<usize> {
+        if self.xcands.lparams.is_empty() {
+            self.xcands.lparams = self.info.instances.iter().map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)).collect();
+        }
+        let n = self.xcands.lparams[i as usize];
+        (n != u32::MAX).then_some(n as usize)
     }
 
     fn inst_unify_go(&mut self, trie: &Trie, body: Expr) -> R<Rc<[u32]>> {

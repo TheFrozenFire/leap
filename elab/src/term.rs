@@ -490,8 +490,10 @@ impl Store {
                 let ls2 = match cache.lists.iter().find(|(a, _)| *a == ls.0) {
                     Some(&(_, b)) => Levels(b),
                     None => {
-                        let v: SmallVec<[Level; 4]> = self.lv.list_get(ls).iter().copied().collect();
-                        let v: SmallVec<[Level; 4]> = v.iter().map(|&l| self.lv.instantiate(l, ps, us)).collect();
+                        let mut v: SmallVec<[Level; 4]> = SmallVec::from_slice(self.lv.list_get(ls));
+                        for l in v.iter_mut() {
+                            *l = self.lv.instantiate(*l, ps, us);
+                        }
                         let ls2 = self.lv.list(&v);
                         cache.lists.push((ls.0, ls2.0));
                         ls2
@@ -536,6 +538,19 @@ impl Store {
         }
         let mut cache = self.pool.take();
         let r = self.irl_go(e, 0, subst, ps, us, &mut cache);
+        self.pool.give(cache);
+        r
+    }
+    /// `instantiate_rev_lparams`, with `lists` the level lists already instantiated by `ps := us`, kept by the
+    /// caller across calls with the same `ps` and `us`.
+    pub fn instantiate_rev_lparams_with(&mut self, e: Expr, subst: &[Expr], ps: &[Name], us: &[Level], lists: &mut Vec<(u32, u32)>) -> Expr {
+        if ps.is_empty() {
+            return self.instantiate_rev(e, subst);
+        }
+        let mut cache = self.pool.take();
+        std::mem::swap(&mut cache.lists, lists);
+        let r = self.irl_go(e, 0, subst, ps, us, &mut cache);
+        std::mem::swap(&mut cache.lists, lists);
         self.pool.give(cache);
         r
     }
