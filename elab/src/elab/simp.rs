@@ -890,14 +890,17 @@ impl<C: Core> Elab<C> {
             let h = self.get_proof(r)?;
             let mut next = cur.clone();
             next[i] = r.expr;
-            // The dependent instances and proofs at the new argument.
+            // The dependent instances and proofs at the new argument. A proof is cast unless the
+            // rewrite is by reflexivity (Lean's `removeUnnecessaryCasts`).
             for &k in &deps {
+                if kinds[k] == Kind::Cast {
+                    next[k] = if r.proof.is_none() { cur[k] } else { self.cast_dep_proof(f, &cur, i, k, r.expr, h)? };
+                    continue;
+                }
                 let d = self.simp_param_type(f, &next, k)?;
                 let at = self.m.infer(cur[k])?;
                 next[k] = if self.m.is_def_eq(at, d)? {
                     cur[k]
-                } else if kinds[k] == Kind::Cast {
-                    self.cast_dep_proof(f, &cur, i, k, r.expr, h)?
                 } else {
                     match self.m.synth_instance(d)? {
                         Some(v) => v,
@@ -2750,36 +2753,26 @@ impl<C: Core> Elab<C> {
     fn dsimp_at(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let mut g = self.main_goal_pub(goals)?;
         self.goal_type(g);
-        let (hyps, target) = match self.expand_location(loc) {
+        // Lean's `dsimpLocation`/`dsimpGoal`: the hypotheses by their place in the context, which
+        // `replace_local_defeq` keeps.
+        let (xs, target) = match self.expand_location(loc) {
             Some((hs, t)) => {
                 let mut xs = Vec::new();
                 for h in &hs {
                     let Some(n) = h.ident_name() else { return err("dsimp at: hypothesis expected") };
                     let Some((x, _)) = self.resolve_local(n) else { return err("dsimp at: unknown hypothesis") };
-                    xs.push(self.m.fdecl(self.m.fvar_id(x)).name);
+                    xs.push(self.m.fvar_id(x));
                 }
                 (xs, t)
             }
-            None => {
-                let lctx = self.m.lctx();
-                let mut xs = Vec::new();
-                for x in self.m.ctx_fvars(lctx) {
-                    let (ty, name) = {
-                        let d = self.m.fdecl(x);
-                        (d.ty, d.name)
-                    };
-                    if !self.m.st_ref().names.display(name).contains('✝') && self.m.is_prop(ty) {
-                        xs.push(name);
-                    }
-                }
-                (xs, true)
-            }
+            None => (self.nondep_prop_hyps(g), true),
         };
+        let order = self.m.ctx_fvars(self.m.lctx());
+        let places: Vec<usize> = xs.iter().filter_map(|x| order.iter().position(|y| y == x)).collect();
         let mut progress = false;
-        for n in hyps {
+        for i in places {
             self.goal_type(g);
-            let Some((x, _)) = self.resolve_local(n) else { continue };
-            let x = self.m.fvar_id(x);
+            let x = self.m.ctx_fvars(self.m.lctx())[i];
             let t = self.m.fdecl(x).ty;
             let t = self.m.instantiate_mvars(t);
             let t2 = self.dsimp(ctx, t)?;
@@ -2796,29 +2789,44 @@ impl<C: Core> Elab<C> {
                 goals.remove(0);
                 return Ok(());
             }
-            g = if self.m.st_ref().is_const_of(t2, self.m.k().true_) { self.clear(g, x)? } else { self.replace_local_defeq(g, x, t2)? };
+            g = self.replace_local_defeq(g, x, t2)?;
         }
         goals[0] = g;
         if target {
-            let t = self.goal_type(g);
-            let t2 = self.dsimp(ctx, t)?;
-            if t2 != t {
-                progress = true;
-                if self.m.st_ref().is_const_of(t2, self.m.k().true_) {
-                    let v = self.mk_const_app("True.intro", &[], &[]);
-                    self.m.assign(g, v);
-                    goals.remove(0);
-                    return Ok(());
-                }
-                let ng = self.m.new_mvar(t2, crate::meta::MKind::SyntheticOpaque);
-                self.m.assign(g, ng);
-                goals[0] = self.mvar_id(ng);
-            }
+            progress |= self.dsimp_target(ctx, goals)?;
         }
         if !progress {
             return err("dsimp made no progress");
         }
         Ok(())
+    }
+
+    /// Lean's `dsimpGoal` on the main goal's target: closed when it becomes `True` or an equation
+    /// whose sides are defeq at reducible transparency, else replaced. Whether the goal changed.
+    fn dsimp_target(&mut self, ctx: &mut SimpCtx, goals: &mut Vec<u32>) -> R<bool> {
+        let g = goals[0];
+        let t = self.goal_type(g);
+        let t2 = self.dsimp(ctx, t)?;
+        if self.m.st_ref().is_const_of(t2, self.m.k().true_) {
+            let v = self.mk_const_app("True.intro", &[], &[]);
+            self.m.assign(g, v);
+            goals.remove(0);
+            return Ok(true);
+        }
+        let (f, args) = self.m.st_ref().app_args(t2);
+        if self.m.st_ref().is_const_of(f, self.m.k().eq) && args.len() == 3 && self.m.with_transparency(T::Reducible, |m| m.is_def_eq(args[1], args[2]))? {
+            let v = self.mk_eq_refl(args[1])?;
+            self.m.assign(g, v);
+            goals.remove(0);
+            return Ok(true);
+        }
+        if t2 == t {
+            return Ok(false);
+        }
+        let ng = self.m.new_mvar(t2, crate::meta::MKind::SyntheticOpaque);
+        self.m.assign(g, ng);
+        goals[0] = self.mvar_id(ng);
+        Ok(true)
     }
 
     pub(super) fn tac_dsimp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
@@ -2828,23 +2836,9 @@ impl<C: Core> Elab<C> {
         if stx.arg(5).nargs() > 0 {
             return self.dsimp_at(&mut ctx, &stx.arg(5), goals);
         }
-        let d = self.m.mdecl(g);
-        let (t, lctx) = (d.ty, d.lctx);
-        self.m.set_lctx(lctx);
-        let t = self.m.instantiate_mvars(t);
-        let t2 = self.dsimp(&mut ctx, t)?;
-        if t2 == t {
+        if !self.dsimp_target(&mut ctx, goals)? {
             return err("dsimp made no progress");
         }
-        if self.m.st_ref().is_const_of(t2, self.m.k().true_) {
-            let v = self.mk_const_app("True.intro", &[], &[]);
-            self.m.assign(g, v);
-            goals.remove(0);
-            return Ok(());
-        }
-        let ng = self.m.new_mvar(t2, crate::meta::MKind::SyntheticOpaque);
-        self.m.assign(g, ng);
-        goals[0] = self.mvar_id(ng);
         Ok(())
     }
 }
