@@ -43,7 +43,6 @@ theorem inductive_check_restored_names_coherent : ∀ {input : parse.Input} {d :
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
-  | trace_state
 
 /-- Returning `inductive.check_all_restored_loop` executions preserve canonical structural names. -/
 theorem inductive_check_all_restored_loop_names_coherent : ∀ {iter : core.slice.iter.Iter env.Decl} {input : parse.Input} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
@@ -79,7 +78,6 @@ theorem inductive_check_all_restored_loop_names_coherent : ∀ {iter : core.slic
   | (cases Result.ok_injective h; name_finish)
   | exact ih h (by name_assumption)
   | exact inductive_check_restored_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.check_all_restored` executions preserve canonical structural names. -/
 theorem inductive_check_all_restored_names_coherent : ∀ {input : parse.Input} {restored : Slice env.Decl} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
@@ -105,7 +103,6 @@ theorem inductive_check_all_restored_names_coherent : ∀ {input : parse.Input} 
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
   | exact inductive_check_all_restored_loop_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.check_ctor_types` executions preserve canonical structural names. -/
 theorem inductive_check_ctor_types_names_coherent : ∀ {input : parse.Input} {ps : alloc.vec.Vec Std.U32} {ctors : Slice inductive.Ctor} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
@@ -123,7 +120,6 @@ theorem inductive_check_ctor_types_names_coherent : ∀ {input : parse.Input} {p
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
-  | trace_state
 
 /-- Returning `inductive.declare_loop` executions preserve canonical structural names. -/
 theorem inductive_declare_loop_names_coherent : ∀ {iter : core.slice.iter.Iter env.Decl} {input : parse.Input} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
@@ -158,7 +154,6 @@ theorem inductive_declare_loop_names_coherent : ∀ {iter : core.slice.iter.Iter
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
   | exact ih h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.declare` executions preserve canonical structural names. -/
 theorem inductive_declare_names_coherent : ∀ {input : parse.Input} {decls : Slice env.Decl} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
@@ -184,7 +179,6 @@ theorem inductive_declare_names_coherent : ∀ {input : parse.Input} {decls : Sl
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
   | exact inductive_declare_loop_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.declare_constructors_loop` executions preserve canonical structural names. -/
 theorem inductive_declare_constructors_loop_names_coherent : ∀ {iter : core.slice.iter.Iter inductive.Ctor} {input : parse.Input} {np : Std.Usize} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
@@ -229,7 +223,6 @@ theorem inductive_declare_constructors_loop_names_coherent : ∀ {iter : core.sl
   | (cases Result.ok_injective h; name_finish)
   | exact ih h (by name_assumption)
   | exact inductive_declare_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.declare_constructors` executions preserve canonical structural names. -/
 theorem inductive_declare_constructors_names_coherent : ∀ {input : parse.Input} {ctors : Slice inductive.Ctor} {np : Std.Usize} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
@@ -263,7 +256,6 @@ theorem inductive_declare_constructors_names_coherent : ∀ {input : parse.Input
   | (cases Result.ok_injective h; name_finish)
   | exact inductive_declare_names_coherent h (by name_assumption)
   | exact inductive_declare_constructors_loop_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.declare_inductives_loop` executions preserve canonical structural names. -/
 theorem inductive_declare_inductives_loop_names_coherent : ∀ {inds : Slice inductive.Ind} {iter : core.slice.iter.Iter inductive.Ind} {input : parse.Input} {recursive : Bool} {names : alloc.vec.Vec Std.U32} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
@@ -308,7 +300,6 @@ theorem inductive_declare_inductives_loop_names_coherent : ∀ {inds : Slice ind
   | (cases Result.ok_injective h; name_finish)
   | exact ih h (by name_assumption)
   | exact inductive_declare_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.declare_inductives` executions preserve canonical structural names. -/
 theorem inductive_declare_inductives_names_coherent : ∀ {input : parse.Input} {inds : Slice inductive.Ind} {recursive : Bool} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
@@ -342,7 +333,6 @@ theorem inductive_declare_inductives_names_coherent : ∀ {input : parse.Input} 
   | (cases Result.ok_injective h; name_finish)
   | exact inductive_declare_names_coherent h (by name_assumption)
   | exact inductive_declare_inductives_loop_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.bind` executions preserve canonical structural names. -/
 theorem inductive_Nested_bind_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {lambda : Bool} {finalResult : (Std.U32 × parse.Input)},
@@ -360,7 +350,6 @@ theorem inductive_Nested_bind_names_coherent : ∀ {self : inductive.Nested} {in
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
-  | trace_state
 
 /-- Returning `inductive.Nested.restore_all_loop` executions preserve canonical structural names. -/
 theorem inductive_Nested_restore_all_loop_names_coherent : ∀ {recmap : Slice (Std.U32 × Std.U32)} {iter : core.slice.iter.Iter Std.U32} {self : inductive.Nested} {input : parse.Input} {out : alloc.vec.Vec Std.U32} {finalResult : ((core.result.Result (alloc.vec.Vec Std.U32) error_ast.Error) ×
@@ -406,7 +395,6 @@ theorem inductive_Nested_restore_all_loop_names_coherent : ∀ {recmap : Slice (
     | (cases Result.ok_injective h; name_finish)
     | exact ih1 h (by name_assumption)
     | exact ih2 h (by name_assumption)
-    | trace_state
   · intro callback2 callback3 callback4 ih2 ih3 ih4 self input e finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -441,7 +429,6 @@ theorem inductive_Nested_restore_all_loop_names_coherent : ∀ {recmap : Slice (
     | exact ih3 h (by name_assumption)
     | exact ih4 h (by name_assumption)
     | exact inductive_Nested_bind_names_coherent h (by name_assumption)
-    | trace_state
   · intro callback1 ih1 self input es finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -464,7 +451,6 @@ theorem inductive_Nested_restore_all_loop_names_coherent : ∀ {recmap : Slice (
     | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
     | (cases Result.ok_injective h; name_finish)
     | exact ih1 h (by name_assumption)
-    | trace_state
   · intro callback2 callback3 callback4 ih2 ih3 ih4 n input e f args n1 n2 us aux nf template template1 s s1 iter finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -491,7 +477,6 @@ theorem inductive_Nested_restore_all_loop_names_coherent : ∀ {recmap : Slice (
     | exact ih2 h (by name_assumption)
     | exact ih3 h (by name_assumption)
     | exact ih4 h (by name_assumption)
-    | trace_state
 
 /-- Returning `inductive.Nested.restore_all` executions preserve canonical structural names. -/
 theorem inductive_Nested_restore_all_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {es : Slice Std.U32} {recmap : Slice (Std.U32 × Std.U32)} {finalResult : ((core.result.Result (alloc.vec.Vec Std.U32) error_ast.Error) ×
@@ -538,7 +523,6 @@ theorem inductive_Nested_restore_all_names_coherent : ∀ {self : inductive.Nest
     | (cases Result.ok_injective h; name_finish)
     | exact ih1 h (by name_assumption)
     | exact ih2 h (by name_assumption)
-    | trace_state
   · intro callback2 callback3 callback4 ih2 ih3 ih4 self input e finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -573,7 +557,6 @@ theorem inductive_Nested_restore_all_names_coherent : ∀ {self : inductive.Nest
     | exact ih3 h (by name_assumption)
     | exact ih4 h (by name_assumption)
     | exact inductive_Nested_bind_names_coherent h (by name_assumption)
-    | trace_state
   · intro callback1 ih1 self input es finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -596,7 +579,6 @@ theorem inductive_Nested_restore_all_names_coherent : ∀ {self : inductive.Nest
     | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
     | (cases Result.ok_injective h; name_finish)
     | exact ih1 h (by name_assumption)
-    | trace_state
   · intro callback2 callback3 callback4 ih2 ih3 ih4 n input e f args n1 n2 us aux nf template template1 s s1 iter finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -623,7 +605,6 @@ theorem inductive_Nested_restore_all_names_coherent : ∀ {self : inductive.Nest
     | exact ih2 h (by name_assumption)
     | exact ih3 h (by name_assumption)
     | exact ih4 h (by name_assumption)
-    | trace_state
 
 /-- Returning `inductive.Nested.restore_loop` executions preserve canonical structural names. -/
 theorem inductive_Nested_restore_loop_names_coherent : ∀ {recmap : Slice (Std.U32 × Std.U32)} {n : inductive.Nested} {input : parse.Input} {e : Std.U32} {f : Std.U32} {args : small_args.Arguments} {n1 : Std.U32} {n2 : Std.U32} {us : expr_ast.universe_args.UniverseArgs} {aux : Std.U32} {nf : Std.U32} {template : Std.U32} {template1 : Std.U32} {s : Slice Std.U32} {s1 : Slice Std.U32} {iter : core.slice.iter.Iter Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × parse.Input)},
@@ -668,7 +649,6 @@ theorem inductive_Nested_restore_loop_names_coherent : ∀ {recmap : Slice (Std.
     | (cases Result.ok_injective h; name_finish)
     | exact ih1 h (by name_assumption)
     | exact ih2 h (by name_assumption)
-    | trace_state
   · intro callback2 callback3 callback4 ih2 ih3 ih4 self input e finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -703,7 +683,6 @@ theorem inductive_Nested_restore_loop_names_coherent : ∀ {recmap : Slice (Std.
     | exact ih3 h (by name_assumption)
     | exact ih4 h (by name_assumption)
     | exact inductive_Nested_bind_names_coherent h (by name_assumption)
-    | trace_state
   · intro callback1 ih1 self input es finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -726,7 +705,6 @@ theorem inductive_Nested_restore_loop_names_coherent : ∀ {recmap : Slice (Std.
     | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
     | (cases Result.ok_injective h; name_finish)
     | exact ih1 h (by name_assumption)
-    | trace_state
   · intro callback2 callback3 callback4 ih2 ih3 ih4 n input e f args n1 n2 us aux nf template template1 s s1 iter finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -753,7 +731,6 @@ theorem inductive_Nested_restore_loop_names_coherent : ∀ {recmap : Slice (Std.
     | exact ih2 h (by name_assumption)
     | exact ih3 h (by name_assumption)
     | exact ih4 h (by name_assumption)
-    | trace_state
 
 /-- Returning `inductive.Nested.restore` executions preserve canonical structural names. -/
 theorem inductive_Nested_restore_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {recmap : Slice (Std.U32 × Std.U32)} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × parse.Input)},
@@ -799,7 +776,6 @@ theorem inductive_Nested_restore_names_coherent : ∀ {self : inductive.Nested} 
     | (cases Result.ok_injective h; name_finish)
     | exact ih1 h (by name_assumption)
     | exact ih2 h (by name_assumption)
-    | trace_state
   · intro callback2 callback3 callback4 ih2 ih3 ih4 self input e finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -834,7 +810,6 @@ theorem inductive_Nested_restore_names_coherent : ∀ {self : inductive.Nested} 
     | exact ih3 h (by name_assumption)
     | exact ih4 h (by name_assumption)
     | exact inductive_Nested_bind_names_coherent h (by name_assumption)
-    | trace_state
   · intro callback1 ih1 self input es finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -857,7 +832,6 @@ theorem inductive_Nested_restore_names_coherent : ∀ {self : inductive.Nested} 
     | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
     | (cases Result.ok_injective h; name_finish)
     | exact ih1 h (by name_assumption)
-    | trace_state
   · intro callback2 callback3 callback4 ih2 ih3 ih4 n input e f args n1 n2 us aux nf template template1 s s1 iter finalResult h hw
     dsimp! only at h
     repeat' (first
@@ -884,7 +858,6 @@ theorem inductive_Nested_restore_names_coherent : ∀ {self : inductive.Nested} 
     | exact ih2 h (by name_assumption)
     | exact ih3 h (by name_assumption)
     | exact ih4 h (by name_assumption)
-    | trace_state
 
 /-- Returning `inductive.Nested.restore_binders_loop` executions preserve canonical structural names. -/
 theorem inductive_Nested_restore_binders_loop_names_coherent : ∀ {recmap : Slice (Std.U32 × Std.U32)} {iter : core.slice.iter.Iter Std.U32} {n : inductive.Nested} {i : parse.Input} {e : Std.U32} {lambda : Bool} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × parse.Input)},
@@ -930,7 +903,6 @@ theorem inductive_Nested_restore_binders_loop_names_coherent : ∀ {recmap : Sli
   | exact ih h (by name_assumption)
   | exact inductive_Nested_bind_names_coherent h (by name_assumption)
   | exact inductive_Nested_restore_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.restore_binders` executions preserve canonical structural names. -/
 theorem inductive_Nested_restore_binders_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {recmap : Slice (Std.U32 × Std.U32)} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × parse.Input)},
@@ -964,7 +936,6 @@ theorem inductive_Nested_restore_binders_names_coherent : ∀ {self : inductive.
   | (cases Result.ok_injective h; name_finish)
   | exact inductive_Nested_restore_names_coherent h (by name_assumption)
   | exact inductive_Nested_restore_binders_loop_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.restore_recursor_loop` executions preserve canonical structural names. -/
 theorem inductive_Nested_restore_recursor_loop_names_coherent : ∀ {recmap : Slice (Std.U32 × Std.U32)} {iter : alloc.vec.into_iter.IntoIter env.Rule} {self : inductive.Nested} {input : parse.Input} {newrules : alloc.vec.Vec env.Rule} {finalResult : (_root_.Sum (inductive.Nested × parse.Input × (alloc.vec.Vec
@@ -1011,7 +982,6 @@ theorem inductive_Nested_restore_recursor_loop_names_coherent : ∀ {recmap : Sl
   | exact ih h (by name_assumption)
   | exact inductive_Nested_restore_names_coherent h (by name_assumption)
   | exact inductive_Nested_restore_binders_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.restore_recursor` executions preserve canonical structural names. -/
 theorem inductive_Nested_restore_recursor_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {d : env.Decl} {recmap : Slice (Std.U32 × Std.U32)} {finalResult : ((core.result.Result env.Decl error_ast.Error) × parse.Input)},
@@ -1053,7 +1023,6 @@ theorem inductive_Nested_restore_recursor_names_coherent : ∀ {self : inductive
   | exact inductive_Nested_restore_names_coherent h (by name_assumption)
   | exact inductive_Nested_restore_binders_names_coherent h (by name_assumption)
   | exact inductive_Nested_restore_recursor_loop_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.restore_recursors_loop` executions preserve canonical structural names. -/
 theorem inductive_Nested_restore_recursors_loop_names_coherent : ∀ {recmap : Slice (Std.U32 × Std.U32)} {iter : alloc.vec.into_iter.IntoIter env.Decl} {self : inductive.Nested} {input : parse.Input} {restored : alloc.vec.Vec env.Decl} {finalResult : ((core.result.Result (alloc.vec.Vec env.Decl) error_ast.Error) ×
@@ -1100,7 +1069,6 @@ theorem inductive_Nested_restore_recursors_loop_names_coherent : ∀ {recmap : S
   | exact ih h (by name_assumption)
   | exact inductive_Nested_restore_names_coherent h (by name_assumption)
   | exact inductive_Nested_restore_recursor_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.restore_recursors` executions preserve canonical structural names. -/
 theorem inductive_Nested_restore_recursors_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {generated : alloc.vec.Vec env.Decl} {recmap : Slice (Std.U32 × Std.U32)} {finalResult : ((core.result.Result (alloc.vec.Vec env.Decl) error_ast.Error) ×
@@ -1143,7 +1111,6 @@ theorem inductive_Nested_restore_recursors_names_coherent : ∀ {self : inductiv
   | exact inductive_Nested_restore_names_coherent h (by name_assumption)
   | exact inductive_Nested_restore_recursor_names_coherent h (by name_assumption)
   | exact inductive_Nested_restore_recursors_loop_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.recursor_names_loop` executions preserve canonical structural names. -/
 theorem inductive_Nested_recursor_names_loop_names_coherent : ∀ {inds : Slice inductive.Ind} {iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
@@ -1181,7 +1148,6 @@ theorem inductive_Nested_recursor_names_loop_names_coherent : ∀ {inds : Slice 
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
   | exact ih h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.recursor_names` executions preserve canonical structural names. -/
 theorem inductive_Nested_recursor_names_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {inds : Slice inductive.Ind} {recnames : Slice Std.U32} {finalResult : ((core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
@@ -1208,7 +1174,6 @@ theorem inductive_Nested_recursor_names_names_coherent : ∀ {self : inductive.N
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
   | exact inductive_Nested_recursor_names_loop_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.instantiate_params_loop` executions preserve canonical structural names. -/
 theorem inductive_Nested_instantiate_params_loop_names_coherent : ∀ {iter : core.slice.iter.Iter Std.U32} {input : parse.Input} {e : Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × parse.Input)},
@@ -1236,7 +1201,6 @@ theorem inductive_Nested_instantiate_params_loop_names_coherent : ∀ {iter : co
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
   | exact ih h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.instantiate_params` executions preserve canonical structural names. -/
 theorem inductive_Nested_instantiate_params_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {params : Slice Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × parse.Input)},
@@ -1262,7 +1226,6 @@ theorem inductive_Nested_instantiate_params_names_coherent : ∀ {self : inducti
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
   | exact inductive_Nested_instantiate_params_loop_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.add_auxiliary_ctor` executions preserve canonical structural names. -/
 theorem inductive_Nested_add_auxiliary_ctor_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {j : Std.U32} {aux : Std.U32} {idx : Std.Usize} {cn : Std.U32} {us : Slice Std.U32} {params : Slice Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
@@ -1304,7 +1267,6 @@ theorem inductive_Nested_add_auxiliary_ctor_names_coherent : ∀ {self : inducti
   | (cases Result.ok_injective h; name_finish)
   | exact inductive_Nested_bind_names_coherent h (by name_assumption)
   | exact inductive_Nested_instantiate_params_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.auxiliary_name_loop` executions preserve canonical structural names. -/
 theorem inductive_Nested_auxiliary_name_loop_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {j : Std.U32} {finalResult : (Std.U32 × inductive.Nested × parse.Input)},
@@ -1355,7 +1317,6 @@ theorem inductive_Nested_auxiliary_name_loop_names_coherent : ∀ {self : induct
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
   | exact ih h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.auxiliary_name` executions preserve canonical structural names. -/
 theorem inductive_Nested_auxiliary_name_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {j : Std.U32} {finalResult : (Std.U32 × inductive.Nested × parse.Input)},
@@ -1381,7 +1342,6 @@ theorem inductive_Nested_auxiliary_name_names_coherent : ∀ {self : inductive.N
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
   | (cases Result.ok_injective h; name_finish)
   | exact inductive_Nested_auxiliary_name_loop_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.add_auxiliary_loop` executions preserve canonical structural names. -/
 theorem inductive_Nested_add_auxiliary_loop_names_coherent : ∀ {us : Slice Std.U32} {params : Slice Std.U32} {iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
@@ -1422,7 +1382,6 @@ theorem inductive_Nested_add_auxiliary_loop_names_coherent : ∀ {us : Slice Std
   | (cases Result.ok_injective h; name_finish)
   | exact ih h (by name_assumption)
   | exact inductive_Nested_add_auxiliary_ctor_names_coherent h (by name_assumption)
-  | trace_state
 
 /-- Returning `inductive.Nested.add_auxiliary` executions preserve canonical structural names. -/
 theorem inductive_Nested_add_auxiliary_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {j : Std.U32} {us : Slice Std.U32} {params : Slice Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
@@ -1473,7 +1432,6 @@ theorem inductive_Nested_add_auxiliary_names_coherent : ∀ {self : inductive.Ne
   | exact inductive_Nested_instantiate_params_names_coherent h (by name_assumption)
   | exact inductive_Nested_auxiliary_name_names_coherent h (by name_assumption)
   | exact inductive_Nested_add_auxiliary_loop_names_coherent h (by name_assumption)
-  | trace_state
 
 end
 end Kernel.Proof.Reader

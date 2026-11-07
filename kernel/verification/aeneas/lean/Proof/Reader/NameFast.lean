@@ -8,6 +8,7 @@ noncomputable section
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 20000
 set_option synthInstance.maxSize 65536
+set_option linter.unusedTactic false
 
 /-- Fast universe-list parsing returns the original reader whenever it returns a reader state. -/
 theorem fast_line_loop_input : ∀ (before : parse.Input) cursor tag constant us a a1 a2 s s1 s2 s3 result,
