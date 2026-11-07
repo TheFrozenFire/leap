@@ -81,8 +81,8 @@ impl Nbe {
         }
         let t0 = self.v_zonk(t);
         let s0 = self.v_zonk(s);
-        let tq = self.quote_cheap(t0).map(|e| self.instantiate_mvars(e));
-        let sq = self.quote_cheap(s0).map(|e| self.instantiate_mvars(e));
+        let tq = Some(self.quote(t0)).map(|e| self.instantiate_mvars(e));
+        let sq = Some(self.quote(s0)).map(|e| self.instantiate_mvars(e));
         // As the reference, go on with the terms with solved metavariables instantiated. Instantiating
         // the arguments of an application keeps its head; other heads are taken again.
         let t2 = tq.map_or(t0, V::ex);
