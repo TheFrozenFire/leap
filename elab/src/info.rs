@@ -172,6 +172,8 @@ pub struct Info {
     /// is set) makes of a theorem whose statement has `no_index` annotations, which the
     /// environment export drops; one per theorem in `preprocess` order.
     pub no_index_keys: FxHashMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>,
+    /// Theorems with Lean's `@[defeq]` tag (proved by `rfl`), which `dsimp` may use.
+    pub defeq: FxHashSet<Name>,
 }
 
 /// A user congruence theorem: its name, the positions of its hypotheses, its priority.
@@ -384,6 +386,9 @@ impl Info {
                     let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
                     self.refl_lemmas.push((name(names, x), keys));
                 }
+            }
+            "defeq" => {
+                self.defeq.insert(name(names, x));
             }
             "noIndex" => {
                 let keys = v["keys"].as_array().unwrap().iter().map(|ks| ks.as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect()).collect();

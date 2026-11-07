@@ -891,10 +891,12 @@ impl<C: Core> Elab<C> {
             let mut next = cur.clone();
             next[i] = r.expr;
             // The dependent instances and proofs at the new argument. A proof is cast unless the
-            // rewrite is by reflexivity (Lean's `removeUnnecessaryCasts`).
+            // rewrite is `Eq.refl`, a proofless one between reducibly defeq terms (Lean's
+            // `Result.getProof'` and `removeUnnecessaryCasts`).
+            let refl = r.proof.is_none() && self.m.with_transparency(T::Reducible, |m| m.is_def_eq(cur[i], r.expr))?;
             for &k in &deps {
                 if kinds[k] == Kind::Cast {
-                    next[k] = if r.proof.is_none() { cur[k] } else { self.cast_dep_proof(f, &cur, i, k, r.expr, h)? };
+                    next[k] = if refl { cur[k] } else { self.cast_dep_proof(f, &cur, i, k, r.expr, h)? };
                     continue;
                 }
                 let d = self.simp_param_type(f, &next, k)?;
@@ -2255,23 +2257,39 @@ impl<C: Core> Elab<C> {
                 t
             }
         };
+        // Lean's `isRflTheorem`: the constant's `@[defeq]` tag, which its `←` form inherits.
+        let tagged = self.m.info().defeq.contains(&c);
         for (proof, keys, perm) in thms.iter() {
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(keys, i) } else { ctx.local_post.insert(keys, i) }
-            ctx.local.push(LocalThm { proof: *proof, perm: *perm, rfl: false, origin, keys: keys.clone() });
+            let rfl = tagged && matches!(proof, LocalProof::Const(_) | LocalProof::ConstPre(_, _, true));
+            ctx.local.push(LocalThm { proof: *proof, perm: *perm, rfl, origin, keys: keys.clone() });
         }
         Ok(())
     }
+    /// Whether the type of `h`, under its binders at reducible transparency, is an equation.
+    fn concludes_in_eq(&mut self, h: Expr) -> R<bool> {
+        let saved = self.m.lctx();
+        let t = self.m.infer(h)?;
+        let (_, body) = self.m.with_transparency(T::Reducible, |m| m.forall_telescope_reducing(t));
+        let (f, args) = self.m.st_ref().app_args(body);
+        let r = self.m.st_ref().is_const_of(f, self.m.k().eq) && args.len() == 3;
+        self.m.set_lctx(saved);
+        Ok(r)
+    }
+
     /// The theorems `preprocess` makes of the constant `c`, with their keys and whether they are permutations.
     fn const_thms(&mut self, c: Name, inv: bool) -> R<Vec<ConstThm>> {
         let s = self.m.save();
         self.m.enter_depth();
         let val = self.const_fresh_levels(c);
         let ps = self.preprocess(val, inv);
+        // Lean's `shouldPreprocess`: a statement concluding in an equation is the constant itself.
+        let eq = self.concludes_in_eq(val);
         self.m.exit_depth();
         self.m.restore(s);
         let ps = ps?;
-        let plain = !inv && ps.len() == 1 && ps[0] == val;
+        let plain = !inv && eq?;
         // Stock's keys where the statement has `no_index` annotations.
         let stock = self.m.info().no_index_keys.get(&(c, inv)).filter(|ks| ks.len() == ps.len()).cloned();
         let mut out = Vec::new();
