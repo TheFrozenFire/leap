@@ -2186,8 +2186,9 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            // A term: a proof of an equation or proposition.
-            let e = self.with_synthesize_partial(|el| el.elab_term(&term, None, true, true))?;
+            // A term: a proof of an equation or proposition, its tactic blocks run (Lean's
+            // `elabSimpTheorem`, `synthesizeSyntheticMVars (postpone := .no) (ignoreStuckTC := true)`).
+            let e = self.with_synthesize_as(super::Postpone::Partial, |el| el.elab_term(&term, None, true, true))?;
             let e = self.m.instantiate_mvars(e);
             self.add_hyp_thm(&mut ctx, e, inv, !post)?;
         }
