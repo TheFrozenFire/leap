@@ -165,11 +165,12 @@ def Stmt.listInFragment : List Stmt → Bool
   | [] => true
   | s :: ss => s.inFragment && Stmt.listInFragment ss
 
-/-- Handlers of the fragment: blocks without a parameter or with a name as parameter. -/
+/-- Handlers of the fragment: blocks without a parameter or with a pattern of the fragment as
+parameter. -/
 def Stmt.handlerInFragment : Option (Option Pattern × List Stmt) → Bool
   | none => true
   | some (none, body) => Stmt.listInFragment body
-  | some (some p, body) => p.isIdent && Stmt.listInFragment body
+  | some (some p, body) => p.inFragment && Stmt.listInFragment body
 
 def Stmt.finInFragment : Option (List Stmt) → Bool
   | none => true

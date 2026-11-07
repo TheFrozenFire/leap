@@ -105,16 +105,16 @@ theorem fragment_stmt_step {j : Nat} (ihe : ∀ i ≤ j, ExprSafe FragmentExpr i
     exact safe_try ihe ihs hfo.1.1 (fun p hb h => by
         subst h
         rcases p with _ | p
-        · simp_all [Stmt.handlerInFragment]
-        · cases p <;> simp_all [Stmt.handlerInFragment])
+        · simp_all [Stmt.handlerInFragment, Pattern.optInFragment]
+        · simp_all [Stmt.handlerInFragment, Pattern.optInFragment])
       (fun fb h => by cases h) (.tryCatch hsb hh) hc ht
   | tryFinally hsb hh hsf =>
     simp only [Stmt.inFragment, Bool.and_eq_true] at hfo
     exact safe_try ihe ihs hfo.1.1 (fun p hb h => by
         subst h
         rcases p with _ | p
-        · simp_all [Stmt.handlerInFragment]
-        · cases p <;> simp_all [Stmt.handlerInFragment])
+        · simp_all [Stmt.handlerInFragment, Pattern.optInFragment]
+        · simp_all [Stmt.handlerInFragment, Pattern.optInFragment])
       (fun fb h => by cases h; simpa [Stmt.finInFragment] using hfo.2) (.tryFinally hsb hh hsf) hc ht
   | _ => simp [Stmt.inFragment] at hfo
 

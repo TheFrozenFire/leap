@@ -161,103 +161,121 @@ theorem safe_catch {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
     | limit _ => trivial
     | unsupported _ => exact ho
 
-/-- The scope of a `catch` parameter `x`: that of a block declaring `x` with `let`. -/
-def catchScope (x : String) : List Stmt := [.decl .let [(.ident x, none)]]
+/-- The scope of a `catch` parameter `p`: that of a block declaring `p` with `let`. -/
+def catchScope (p : Pattern) : List Stmt := [.decl .let [(p, none)]]
 
-theorem run_catchParam {k : Nat} {env : EnvLoc} {x : String} {body : List Stmt} {v : Value} {s : State} :
-    run (evalCatch (k + 1) env (some (.ident x)) body v) s =
-      run (bindPattern k s.envs.size .init (.ident x) v >>= fun _ => evalBlock k s.envs.size body)
-        (scopeState s { outer := some env } (catchScope x)) := by
-  have hi := run_instantiate (s := s) (r₀ := { outer := some env }) rfl (body := catchScope x)
-    (by simp [catchScope, lexicalNames, functionDecls, Pattern.boundNames]) (by simp [catchScope, functionDecls])
+theorem lexicalNames_catchScope (p : Pattern) : lexicalNames (catchScope p) = p.names.map (·, true) := by
+  simp [catchScope, lexicalNames, Pattern.boundNames_eq]
+
+theorem run_catchParam {k : Nat} {env : EnvLoc} {p : Pattern} {body : List Stmt} {v : Value} {s : State}
+    (hnd : p.boundNames.Nodup) :
+    run (evalCatch (k + 1) env (some p) body v) s =
+      run (bindPattern k s.envs.size .init p v >>= fun _ => evalBlock k s.envs.size body)
+        (scopeState s { outer := some env } (catchScope p)) := by
+  have hi := run_instantiate (s := s) (r₀ := { outer := some env }) rfl (body := catchScope p)
+    (by simpa [catchScope, lexicalNames, functionDecls, List.map_map, Function.comp_def] using hnd)
+    (by simp [catchScope, functionDecls])
   simp only [instantiateLexical, catchScope, lexicalNames, functionDecls, List.flatMap_cons, List.flatMap_nil,
-    Pattern.boundNames, List.map_cons, List.map_nil, List.append_nil, List.filterMap_cons, List.filterMap_nil,
-    List.forIn_nil] at hi
-  simp only [evalCatch, Pattern.boundNames]
+    List.append_nil, List.filterMap_cons, List.filterMap_nil, List.forIn_nil, List.forIn_map, pure_bind,
+    bind_pure_unit] at hi
+  simp only [evalCatch]
   rw [run_bind, Logic.run_allocEnv]
   dsimp only
   rw [run_bind]
-  simp only [List.forIn_cons, List.forIn_nil, bind_assoc, pure_bind] at hi ⊢
   simp only [State.pushEnv] at hi
   rw [hi]
   rfl
 
-/-- A `catch` clause with a parameter `x`: its block, in a record that binds `x` to the thrown
+/-- A `catch` clause with a parameter `p`: its block, in a record that binds `p` to the thrown
 value. -/
 theorem safe_catchParam {k : Nat} (ihe : ∀ j ≤ k + 1, ExprSafe FragmentExpr j)
-    (ihs : ∀ j ≤ k + 1, StmtSafe FragmentStmt j) {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {x : String}
+    (ihs : ∀ j ≤ k + 1, StmtSafe FragmentStmt j) {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {p : Pattern}
     {body : List Stmt} {decls : List (String × VarTy)} {Φ₁ Φ' : Fl} {J : Jumps} {W : StoreTy} {s : State}
     {env : EnvLoc} {v : Value}
-    (hfo : Stmt.listInFragment body = true) (hn : decls.map (·.1) = [x])
+    (hfp : p.inFragment = true) (hfo : Stmt.listInFragment body = true) (hn : decls.map (·.1) = p.names)
     (hm : decls.all (fun d => d.2.mutable && d.2.ty == .unknown) = true)
     (hfresh : Γ.fresh (decls.map (·.1)) = true)
-    (hb : BindsPattern (Γ.extend decls) (some (Φ.declare [x])) (.ident x) .unknown 0 Φ₁)
+    (hb : BindsPattern (Γ.extend decls) (some (Φ.declare p.names)) p .unknown 0 Φ₁)
     (hsc : HasScope (Γ.extend decls) Φ₁ body Φ' J)
-    (hc : Γ.Covers (Stmt.summaries body)) (ht : Typed W s env Γ σ Φ) (hvv : v.Valid s) :
-    Out W s env (Stmt.summaries body) [] (StmtR env Γ σ (Φ'.map (·.drop [x])) (J.mapFlows (·.drop [x])))
-      (run (evalCatch (k + 2) env (some (.ident x)) body v) s) := by
-  obtain ⟨vt, rfl⟩ : ∃ vt, decls = [(x, vt)] := by
-    match decls, hn with
-    | [(y, vt)], h => simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at h; exact ⟨vt, by rw [h]⟩
-  simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true, beq_iff_eq] at hm
-  have hdw : [(x, vt)].all (Γ.wf ·.2.ty) = true := by simp [hm.2, Ctx.wf, Ty.freeVars]
-  have hwfΓ : (Γ.extend [(x, vt)]).WF := ht.wf.extend hdw (fresh_arguments hfresh)
-  rw [run_catchParam, bindPattern_ident]
+    (hc : Γ.Covers (p.summary ++ Stmt.summaries body)) (ht : Typed W s env Γ σ Φ) (hvv : v.Valid s) :
+    Out W s env (p.summary ++ Stmt.summaries body) []
+      (StmtR env Γ σ (Φ'.map (·.drop p.names)) (J.mapFlows (·.drop p.names)))
+      (run (evalCatch (k + 2) env (some p) body v) s) := by
+  have hdnd := fresh_nodup hfresh
+  have hpnd : p.names.Nodup := hn ▸ hdnd
+  have hm' : ∀ d ∈ decls, d.2.mutable = true ∧ d.2.ty = .unknown := by
+    intro d hd
+    have := List.all_eq_true.mp hm d hd
+    simpa using this
+  have hdw : decls.all (Γ.wf ·.2.ty) = true :=
+    List.all_eq_true.mpr fun d hd => by rw [(hm' d hd).2]; simp [Ctx.wf, Ty.freeVars]
+  have hwfΓ : (Γ.extend decls).WF := ht.wf.extend hdw (fresh_arguments hfresh)
+  rw [run_catchParam (by simpa [Pattern.boundNames_eq] using hpnd)]
   obtain ⟨e₀, he₀⟩ := ht.env
   have hwf₀ : Logic.EnvWF s s.envs.size { outer := some env } :=
     ⟨fun o ho => by cases ho; exact Logic.lt_of_env? he₀, fun _ h => by simp at h, fun _ h => by cases h⟩
-  have hlexx : (x, true) ∈ lexicalNames (catchScope x) := by
-    simp [catchScope, lexicalNames, Pattern.boundNames]
-  have hnd : ((lexicalNames (catchScope x)).map (·.1) ++ (functionDecls (catchScope x)).map (·.1)).Nodup := by
-    simp [catchScope, lexicalNames, functionDecls, Pattern.boundNames]
-  have hthis : ∃ v, ThisIs (s.pushEnv (scopeRec { outer := some env } s.objs.size (catchScope x))) s.envs.size v ∧
+  have hnd : ((lexicalNames (catchScope p)).map (·.1) ++ (functionDecls (catchScope p)).map (·.1)).Nodup := by
+    rw [lexicalNames_catchScope]
+    simpa [catchScope, functionDecls, List.map_map, Function.comp_def] using hpnd
+  have hthis : ∃ v, ThisIs (s.pushEnv (scopeRec { outer := some env } s.objs.size (catchScope p))) s.envs.size v ∧
       ValueHasType W v (Γ.this.subst σ) := by
     obtain ⟨v, hv, hvt⟩ := ht.flow.this
     exact ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv), hvt⟩
-  obtain ⟨hen, hflow⟩ := scope_entry (r₀ := { outer := some env }) (body := catchScope x)
-    (decls := [(x, vt)]) (Ψ := Φ.declare [x])
+  have hmemd : ∀ y, y ∈ p.names → ∃ vt, decls.lookup y = some vt ∧ vt.mutable = true := by
+    intro y hy
+    rw [← hn] at hy
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hy
+    exact ⟨d.2, nodup_mem_lookup hdnd hd, (hm' d hd).1⟩
+  obtain ⟨hen, hflow⟩ := scope_entry (r₀ := { outer := some env }) (body := catchScope p)
+    (decls := decls) (Ψ := Φ.declare p.names)
     ht.store ht.library ht.env rfl rfl hwf₀ ht.tvars ht.closed hwfΓ hfresh
     (fun y m h => by
-      simp [catchScope, lexicalNames, Pattern.boundNames] at h
-      obtain ⟨rfl, rfl⟩ := h
-      exact ⟨vt, by simp, hm.1⟩)
+      rw [lexicalNames_catchScope] at h
+      obtain ⟨y', hy', he⟩ := List.mem_map.mp h
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact hmemd y' hy')
     (fun y vt' h => by
-      simp only [List.lookup_cons, List.lookup_nil] at h
-      split at h
-      · rename_i hy; simp only [beq_iff_eq] at hy; subst hy; exact .inl (List.mem_map.mpr ⟨_, hlexx, rfl⟩)
-      · cases h)
+      have hy : y ∈ decls.map (·.1) := List.mem_map.mpr ⟨(y, vt'), lookup_mem h, rfl⟩
+      rw [hn] at hy
+      exact .inl (by rw [lexicalNames_catchScope]; simpa [List.map_map, Function.comp_def] using hy))
     (fun _ h => by simp [catchScope, functionDecls] at h) hnd (fun _ h => by simp [catchScope, functionDecls] at h)
     (fun _ h => by simp [catchScope, functionDecls] at h) hdw
     ht.flow.vars ht.flow.scope ht.flow.types ht.flow.bounds hthis rfl rfl
-  have ht₁ : Typed _ (scopeState s { outer := some env } (catchScope x)) s.envs.size (Γ.extend [(x, vt)]) σ
-      (Φ.declare [x]) :=
+  have ht₁ : Typed _ (scopeState s { outer := some env } (catchScope p)) s.envs.size (Γ.extend decls) σ
+      (Φ.declare p.names) :=
     ⟨ht.tvars, hen.ok, ht.library.step hen, hflow, ht.closed, hen.closures ht.closures, hwfΓ⟩
-  have hd : DeclaredIn (scopeState s { outer := some env } (catchScope x)) s.envs.size [x] := by
+  have hd : DeclaredIn (scopeState s { outer := some env } (catchScope p)) s.envs.size p.names := by
     refine ⟨_, scopeState_env?_new, fun y hy => ?_⟩
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
-    subst hy
-    simp [scopeRec_lexical hnd hlexx]
-  obtain ⟨vt', hx, hsub, hΦ₁⟩ := hb.ident_inv
-  subst hΦ₁
-  have hinner := Out.bind (sm₁ := {}) (sm₂ := Stmt.summaries body) ht₁.store ht₁.env
-    ((initializeBinding_out ht₁ hx hd (v := v) (by rw [Ty.subst_unknown]; trivial) hsub
-      (Value.Valid.of_step hen hvv)).mono (fun _ h => h) (fun h => h) (fun _ h => h) (fun _ _ _ _ h => h))
-    (fun W₂ _ s₂ hst₂ hf₂ => (safe_evalBlock (k := k + 1) ihe ihs hfo hsc hc (ht₁.next hst₂ hf₂.1)).mono
-      (fun _ h => h) (fun h => h) (fun _ h => by cases h) (fun _ _ _ _ h => h))
-  have hrv : ∀ y, [(x, vt)].lookup y = none →
-      (scopeRec { outer := some env } s.objs.size (catchScope x)).vars.lookup y = none := by
+    have hlex : (y, true) ∈ lexicalNames (catchScope p) := by
+      rw [lexicalNames_catchScope]; exact List.mem_map.mpr ⟨y, hy, rfl⟩
+    simp [scopeRec_lexical hnd hlex]
+  have hcp : (Γ.extend decls).Covers p.summary := fun y hy => hc.left y hy
+  have hcb : (Γ.extend decls).Covers (Stmt.summaries body) := fun y hy => hc.right y hy
+  have hinner := Out.bind (sm₁ := p.summary) (sm₂ := Stmt.summaries body) ht₁.store ht₁.env
+    (safe_bindPattern (k + 1) (fun j hj => ihe j (by omega)) hfp hb hcp ht₁ (v := v)
+      (by rw [Ty.subst_unknown]; trivial) (Value.Valid.of_step hen hvv) MinLen.zero hd)
+    (fun W₂ _ s₂ hst₂ ⟨hf₂, _, _⟩ => by
+      obtain ⟨Ψ₁, hΨ₁, hf₂'⟩ := hf₂.some_of
+      exact Out.mono (inits := []) (inits' := p.names)
+        (safe_evalBlock (k := k + 1) ihe ihs hfo (hΨ₁ ▸ hsc) hcb (ht₁.next hst₂ hf₂'))
+        (fun _ h => h) (fun h => h) (fun _ h => by cases h) (fun _ _ _ _ h => h))
+  have hrv : ∀ y, decls.lookup y = none →
+      (scopeRec { outer := some env } s.objs.size (catchScope p)).vars.lookup y = none := by
     intro y hy
     refine scopeRec_none (fun hm' => ?_) (fun hm' => by simp [catchScope, functionDecls] at hm')
-    simp [catchScope, lexicalNames, Pattern.boundNames] at hm'
-    subst hm'
-    simp at hy
-  generalize run (initializeBinding s.envs.size x v >>= fun _ => evalBlock (k + 1) s.envs.size body)
-    (scopeState s { outer := some env } (catchScope x)) = r at hinner ⊢
+    rw [lexicalNames_catchScope] at hm'
+    simp only [List.map_map, Function.comp_def, List.map_id'] at hm'
+    obtain ⟨vt, hvt, _⟩ := hmemd y hm'
+    rw [hvt] at hy; cases hy
+  generalize run (bindPattern (k + 1) s.envs.size .init p v >>= fun _ => evalBlock (k + 1) s.envs.size body)
+    (scopeState s { outer := some env } (catchScope p)) = r at hinner ⊢
   rcases r with ⟨res, s₃⟩
   cases res with
   | ok c =>
     obtain ⟨W₃, hst, hR⟩ := hinner
     have hb := Step.scope ht.store ht.env hen scopeState_env?_new rfl hst
+    rw [← hn]
     exact ⟨W₃, hb.mono (fun _ h => by simpa using h) (fun h => by simpa using h) (fun _ h => h),
       StmtR.exit hfresh ht.store ht.flow scopeState_env?_new rfl rfl hrv hst hb hR⟩
   | error a =>
@@ -384,8 +402,7 @@ theorem handler_out {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs 
     {handler : Option (Option Pattern × List Stmt)} {fin : Option (List Stmt)}
     {sb sm : Summary} {Φb Φh : Fl} {Jb Jh : Jumps} {rv : Except Value Completion}
     {R : StoreTy → Completion → State → Prop}
-    (hfh : ∀ p hb, handler = some (p, hb) → (p = none ∨ ∃ x, p = some (.ident x)) ∧
-      Stmt.listInFragment hb = true)
+    (hfh : ∀ p hb, handler = some (p, hb) → Pattern.optInFragment p = true ∧ Stmt.listInFragment hb = true)
     (hh : HasHandler Γ (Φ.weaken Γ sb) handler Φh Jh) (hch : Γ.Covers (Stmt.handlerSummary handler))
     (ht : Typed W s env Γ σ Φ) (hst₁ : Step W s W₁ s₁ env sb []) (hR₁ : TryR (StmtR env Γ σ Φb Jb) W₁ rv s₁)
     (ha : ∀ x ∈ (sb ++ Stmt.handlerSummary handler).assigned, x ∈ sm.assigned)
@@ -420,36 +437,43 @@ theorem handler_out {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs 
       obtain ⟨p, hb⟩ := ph
       obtain ⟨hp, hfo⟩ := hfh p hb rfl
       have ht₁ : Typed W₁ s₁ env Γ σ (Φ.weaken Γ sb) := ht.next hst₁ (ht.flow.after ht.store hst₁)
-      have hch' : Γ.Covers (Stmt.summaries hb) := by
-        have h := hch
-        simp only [Stmt.handlerSummary] at h
-        exact h.right
-      have hcatch : Out W₁ s₁ env (Stmt.summaries hb) [] (StmtR env Γ σ Φh Jh)
+      have hch' : Γ.Covers (Pattern.optSummary p ++ Stmt.summaries hb) := by
+        simpa only [Stmt.handlerSummary] using hch
+      have hcatch : Out W₁ s₁ env (Pattern.optSummary p ++ Stmt.summaries hb) [] (StmtR env Γ σ Φh Jh)
           (run (evalCatch k env p hb v) s₁) := by
-        cases hh with
-        | noParam hsc =>
+        rcases p with _ | q
+        · cases hh with
+          | noParam hsc =>
           cases k with
           | zero => simp only [evalCatch, run_throw]; trivial
-          | succ k => exact safe_catch (fun j hj => ihe j (by omega)) (fun j hj => ihs j (by omega)) hfo hsc hch' ht₁
-        | param hn hm hfresh hbp hsc =>
-          obtain ⟨x, rfl⟩ : ∃ x, _ = Pattern.ident x := by simpa using hp
+          | succ k =>
+            exact (safe_catch (fun j hj => ihe j (by omega)) (fun j hj => ihs j (by omega)) hfo hsc
+              hch'.right ht₁).mono (fun _ h => by simpa [Pattern.optSummary] using h)
+              (fun h => by simpa [Pattern.optSummary] using h) (fun _ h => h) (fun _ _ _ _ h => h)
+        · cases hh with
+          | param hn hm hfresh hbp hsc =>
+          simp only [Pattern.optInFragment] at hp
+          simp only [Pattern.optSummary] at hch' ⊢
+          have hqnd : q.boundNames.Nodup := by
+            simpa [Pattern.boundNames_eq] using hn ▸ fresh_nodup hfresh
           match k with
           | 0 => simp only [evalCatch, run_throw]; trivial
-          | 1 => rw [run_catchParam]; simp only [bindPattern, run_bind, run_throw]; trivial
+          | 1 => rw [run_catchParam hqnd]; simp only [bindPattern, run_bind, run_throw]; trivial
           | k + 2 =>
-            exact safe_catchParam (fun j hj => ihe j (by omega)) (fun j hj => ihs j (by omega)) hfo hn hm hfresh
+            exact safe_catchParam (fun j hj => ihe j (by omega)) (fun j hj => ihs j (by omega)) hp hfo hn hm hfresh
               hbp hsc hch' ht₁ hR₁
-      have ha' : ∀ x ∈ (sb ++ Stmt.summaries hb).assigned, x ∈ (sb ++ Stmt.handlerSummary (some (p, hb))).assigned := by
+      have ha' : ∀ x ∈ (sb ++ (Pattern.optSummary p ++ Stmt.summaries hb)).assigned,
+          x ∈ (sb ++ Stmt.handlerSummary (some (p, hb))).assigned := by
         intro x hx
-        simp only [Stmt.handlerSummary, Summary.append_assigned, List.mem_append] at hx ⊢
-        rcases hx with h | h <;> simp [h]
-      have hc' : (sb ++ Stmt.summaries hb).calls = true → (sb ++ Stmt.handlerSummary (some (p, hb))).calls = true := by
+        simpa only [Stmt.handlerSummary] using hx
+      have hc' : (sb ++ (Pattern.optSummary p ++ Stmt.summaries hb)).calls = true →
+          (sb ++ Stmt.handlerSummary (some (p, hb))).calls = true := by
         intro h
-        simp only [Stmt.handlerSummary, Summary.append_calls, Bool.or_eq_true] at h ⊢
-        rcases h with h | h <;> simp [h]
+        simpa only [Stmt.handlerSummary] using h
       simp only [handlerRest]
       refine Out.after ht.store ht.env (mono₁.mono ha hca (fun _ h => h)) (Out.catchThrow hcatch)
-        (fun x hx => ha x (ha' x (by simp [hx]))) (fun h => hca (hc' (by simp [h])))
+        (fun x hx => ha x (ha' x (by simp only [Summary.append_assigned, List.mem_append] at hx ⊢; exact .inr hx)))
+        (fun h => hca (hc' (by simp only [Summary.append_calls, Bool.or_eq_true] at h ⊢; exact .inr h)))
         (fun W₂ rv₂ s₂ _ hst₂ hR₂ => ?_)
       refine hfin W₂ rv₂ s₂ ((Step.trans ht.store ht.env hst₁ hst₂).mono ha' hc' (fun _ h => h)) ?_
       cases rv₂ with
@@ -462,8 +486,7 @@ theorem safe_try {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs : �
     {handler : Option (Option Pattern × List Stmt)} {fin : Option (List Stmt)} {Φ' : Fl} {J : Jumps}
     {W : StoreTy} {s : State} {env : EnvLoc}
     (hfb : Stmt.listInFragment block = true)
-    (hfh : ∀ p hb, handler = some (p, hb) → (p = none ∨ ∃ x, p = some (.ident x)) ∧
-      Stmt.listInFragment hb = true)
+    (hfh : ∀ p hb, handler = some (p, hb) → Pattern.optInFragment p = true ∧ Stmt.listInFragment hb = true)
     (hff : ∀ fb, fin = some fb → Stmt.listInFragment fb = true)
     (hd : HasStmt Γ (some Φ) L (.try block handler fin) Φ' J)
     (hc : Γ.Covers (Stmt.try block handler fin).summary) (ht : Typed W s env Γ σ Φ) :
