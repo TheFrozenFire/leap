@@ -163,6 +163,65 @@ theorem index_insert_result {m out : parse.IndexMap} {ix : ingest.Index} {id : U
       have hl := m.dense.property
       scalar_tac
 
+/-- One generated export index has a unique mathematical value, including arbitrary-precision keys. -/
+theorem index_value_functional {ix : ingest.Index} {a b : Nat}
+    (ha : IndexValue ix a) (hb : IndexValue ix b) : a = b := by
+  cases ha <;> cases hb
+  · rfl
+  · exact NatReads.functional ‹_› ‹_›
+
+/-- The generated map adds one mathematical binding while retaining every existing binding. -/
+def IndexAdds (before after : parse.IndexMap) (index : Nat) (id : U32) : Prop :=
+  ∀ n handle, IndexResolves after n handle ↔
+    (n = index ∧ handle = id) ∨ IndexResolves before n handle
+
+/-- Inserting an absent generated key adds its mathematical binding with complete handle coverage. -/
+theorem index_insert_adds {m out : parse.IndexMap} {ix : ingest.Index} {index : Nat} {id : U32}
+    (hv : IndexValue ix index) (hf : indexLookup m ix = none)
+    (h : parse.IndexMap.insert m ix id = ok out) : IndexAdds m out index id := by
+  intro n handle
+  constructor
+  · rintro ⟨query, hq, hg⟩
+    rw [index_get_eq, index_insert_result h] at hg
+    by_cases he : query = ix
+    · subst query
+      simp only [↓reduceIte, Result.ok.injEq, Option.some.injEq] at hg
+      exact .inl ⟨index_value_functional hq hv, hg.symm⟩
+    · exact .inr ⟨query, hq, by simpa [he, index_get_eq] using hg⟩
+  · rintro (⟨rfl, rfl⟩ | ⟨query, hq, hg⟩)
+    · exact ⟨ix, hv, by simp [index_get_eq, index_insert_result h]⟩
+    · have he : query ≠ ix := by
+        intro he
+        subst query
+        simp [index_get_eq, hf] at hg
+      exact ⟨query, hq, by simpa [index_get_eq, index_insert_result h, he] using hg⟩
+
+/-- Appending after a successful fast-path freshness probe adds precisely one mathematical binding. -/
+theorem index_fresh_push_adds {m : parse.IndexMap} {n : U64} {id : U32}
+    {dense : alloc.vec.Vec U32}
+    (hf : parse.IndexMap.fresh m n = ok (some ()))
+    (hp : alloc.vec.Vec.push m.dense id = ok dense) :
+    IndexAdds m { m with dense := dense } n.val id := by
+  obtain ⟨hs, hn⟩ := index_fresh_result hf
+  have habsent : indexLookup m (.Small n) = none := by
+    simp [indexLookup, hn, Model.FiniteMap.lookup, hs]
+  intro k handle
+  constructor
+  · rintro ⟨query, hq, hg⟩
+    rw [index_get_eq, index_fresh_push hf hp] at hg
+    by_cases he : query = .Small n
+    · subst query
+      simp only [↓reduceIte, Result.ok.injEq, Option.some.injEq] at hg
+      exact .inl ⟨index_value_functional hq .small, hg.symm⟩
+    · exact .inr ⟨query, hq, by simpa [he, index_get_eq] using hg⟩
+  · rintro (⟨rfl, rfl⟩ | ⟨query, hq, hg⟩)
+    · exact index_fresh_push_resolves hf hp
+    · have he : query ≠ .Small n := by
+        intro he
+        subst query
+        simp [index_get_eq, habsent] at hg
+      exact ⟨query, hq, by simpa [index_get_eq, index_fresh_push hf hp, he] using hg⟩
+
 end
 
 end Kernel.Proof.Reader
