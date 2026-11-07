@@ -32,69 +32,86 @@ class Enc (α : Type) where
 instance : Enc Number := ⟨.number, fun _ => True⟩
 instance : Enc Int := ⟨fun k => .number (.ofInt k), fun k => k.natAbs ≤ 2^53⟩
 instance : Enc Bool := ⟨.bool, fun _ => True⟩
+instance : Enc JSString := ⟨.string, fun _ => True⟩
 /-- The value of a call of a function without a result. -/
 instance : Enc Unit := ⟨fun _ => .undefined, fun _ => True⟩
 /-- An integer or `null`, the values of `number | null`. -/
 instance : Enc (Option Int) := ⟨fun | some k => .number (.ofInt k) | none => .null,
   fun | some k => k.natAbs ≤ 2^53 | none => True⟩
+
+/-- A primitive type of array elements. -/
+class Prim (α : Type) extends Enc α where
+  prim : ∀ a l, enc a ≠ .object l
+  okay : ∀ a, ok a
+
+instance : Prim Number := { prim := fun _ _ h => (by cases h), okay := fun _ => trivial }
+instance : Prim Bool := { prim := fun _ _ h => (by cases h), okay := fun _ => trivial }
+instance : Prim JSString := { prim := fun _ _ h => (by cases h), okay := fun _ => trivial }
+
 /-- An array read: `undefined` outside the array. -/
-instance : Enc (Option Number) := ⟨fun | some n => .number n | none => .undefined, fun _ => True⟩
+instance {α : Type} [Prim α] : Enc (Option α) := ⟨fun | some a => Enc.enc a | none => .undefined, fun _ => True⟩
+
+theorem Prim.valid {α : Type} [Prim α] (a : α) (st : State) : (Enc.enc a).Valid st := by
+  cases h : (Enc.enc a : Value) with
+  | object l => exact absurd h (Prim.prim a l)
+  | _ => trivial
+
+/-- A record type: its values are the data properties of a record object. -/
+class Record (α : Type) where
+  fields : α → Fields
 
 /-- A scalar type of variables. -/
 class Slotted (α : Type) extends Enc α where
   toS : α → SVal
   enc_toS : ∀ a l, (toS a).enc l = enc a
-  ok_toS : ∀ a, ok a → ∀ k, toS a = .int k → k.natAbs ≤ 2^53
-  ok_of_toS : ∀ a, (∀ k, toS a = .int k → k.natAbs ≤ 2^53) → ok a
-  scalar : ∀ a b, toS a ≠ .arr b
+  ok_iff : ∀ a, (toS a).Ok ↔ ok a
+  scalar : ∀ a, (toS a).isObj = false
 
-instance : Slotted Number where
-  toS := .num
-  enc_toS _ _ := rfl
-  ok_toS _ _ _ h := by cases h
-  ok_of_toS _ _ := trivial
-  scalar _ _ h := by cases h
+instance : Slotted Number := ⟨.num, fun _ _ => rfl, fun _ => Iff.rfl, fun _ => rfl⟩
+instance : Slotted Int := ⟨.int, fun _ _ => rfl, fun _ => Iff.rfl, fun _ => rfl⟩
+instance : Slotted Bool := ⟨.bool, fun _ _ => rfl, fun _ => Iff.rfl, fun _ => rfl⟩
+instance : Slotted JSString := ⟨.str, fun _ _ => rfl, fun _ => Iff.rfl, fun _ => rfl⟩
 
-instance : Slotted Int where
-  toS := .int
-  enc_toS _ _ := rfl
-  ok_toS _ h _ e := by cases e; exact h
-  ok_of_toS a h := h a rfl
-  scalar _ _ h := by cases h
+/-- An object type of variables: arrays of primitives, records and arrays of records. -/
+class Shape (α : Type) where
+  toS : α → SVal
+  obj : ∀ a, (toS a).isObj = true
 
-instance : Slotted Bool where
-  toS := .bool
-  enc_toS _ _ := rfl
-  ok_toS _ _ _ h := by cases h
-  ok_of_toS _ _ := trivial
-  scalar _ _ h := by cases h
+instance {α : Type} [Prim α] : Shape (Array α) := ⟨fun a => .arr (a.toList.map Enc.enc), fun _ => rfl⟩
 
-/-- The deep value a shallow return value encodes, given the locations of the array variables,
-and the representation invariant of returned values. -/
-class RetEnc (ρ ν : Type) where
-  renc : (ν → Loc) → ρ → Value
-  rok : ρ → Prop
+/-- A record, as a variable's value. -/
+@[reducible] def Record.shape {α : Type} [Record α] : Shape α := ⟨fun a => .record (Record.fields a), fun _ => rfl⟩
 
-instance {ν : Type} : RetEnc Number ν := ⟨fun _ => .number, fun _ => True⟩
-instance {ν : Type} : RetEnc Int ν := ⟨fun _ k => .number (.ofInt k), fun k => k.natAbs ≤ 2^53⟩
-instance {ν : Type} : RetEnc Bool ν := ⟨fun _ => .bool, fun _ => True⟩
-instance {ν : Type} : RetEnc Unit ν := ⟨fun _ _ => .undefined, fun _ => True⟩
+/-- An array of records, as a variable's value. -/
+@[reducible] def Record.arrayShape {α : Type} [Record α] : Shape (Array α) :=
+  ⟨fun a => .records (a.toList.map Record.fields), fun _ => rfl⟩
+
+/-- How a returned value relates to the deep value of the call, from the call's state `s₀`, with
+the locations `ps` of the object parameters and the final state: a scalar is its encoding; an
+object is at a location allocated by the call or at a parameter's, holding its contents. -/
+class Ret (ρ : Type) where
+  rel : State → List Loc → ρ → Value → State → Prop
+
+/-- The relation of a scalar. -/
+@[reducible] def Ret.scalar {ρ : Type} [Enc ρ] : Ret ρ := ⟨fun _ _ r v _ => v = Enc.enc r ∧ Enc.ok r⟩
+
+/-- The relation of an object. -/
+@[reducible] def Ret.object {ρ : Type} [Shape ρ] : Ret ρ :=
+  ⟨fun s₀ ps r v st => ∃ l, v = .object l ∧ (Shape.toS r).Holds st l ∧ (s₀.objs.size ≤ l ∨ l ∈ ps)⟩
+
+instance : Ret Number := Ret.scalar
+instance : Ret Int := Ret.scalar
+instance : Ret Bool := Ret.scalar
+instance : Ret JSString := Ret.scalar
+instance : Ret Unit := Ret.scalar
 /-- `T | null`. -/
-instance {ρ ν : Type} [RetEnc ρ ν] : RetEnc (Option ρ) ν :=
-  ⟨fun L r => match r with | some r => RetEnc.renc L r | none => .null,
-   fun r => match r with | some r => RetEnc.rok (ν := ν) r | none => True⟩
-/-- An array variable, returned by identity. -/
-instance {ν : Type} : RetEnc ν ν := ⟨fun L x => .object (L x), fun _ => True⟩
-
-theorem RetEnc.renc_optInt {ν : Type} (L : ν → Loc) (a : Option Int) : RetEnc.renc L a = Enc.enc a := by
-  cases a <;> rfl
-
-theorem RetEnc.rok_optInt {ν : Type} {a : Option Int} (h : RetEnc.rok (ν := ν) a) : Enc.ok a := by
-  cases a <;> exact h
+instance {ρ : Type} [Ret ρ] : Ret (Option ρ) :=
+  ⟨fun s₀ ps r v st => match r with | some r => Ret.rel s₀ ps r v st | none => v = .null⟩
+instance (priority := low) {α : Type} [Shape α] : Ret α := Ret.object
 
 section judgments
 
-variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [RetEnc ρ ν]
+variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ]
 
 /-- The deep postcondition of a statement whose shallow outcome is `r`. -/
 def outPost (Δ : Fn ν) (Es : List EnvLoc) (scsN : List (Scope ν)) (A : List (Scope ν) → Prop) :
@@ -105,8 +122,8 @@ def outPost (Δ : Fn ν) (Es : List EnvLoc) (scsN : List (Scope ν)) (A : List (
       fun _ _ => False, fun _ _ => False⟩
   | .cont l s' => ⟨fun _ => False, fun _ _ => False, fun _ _ => False,
       fun l' st' => l' = l ∧ ∃ scs', A scs' ∧ Rep Δ Es scs' s' st', fun _ _ => False⟩
-  | .ret r s' => ⟨fun _ => False, fun v st' => ∃ L scs', A scs' ∧ RepL Δ L Es scs' s' st' ∧ v = RetEnc.renc L r ∧
-      RetEnc.rok (ν := ν) r,
+  | .ret r s' => ⟨fun _ => False, fun v st' => ∃ L scs', A scs' ∧ RepL Δ L Es scs' s' st' ∧
+      Ret.rel Δ.s₀ (Δ.pins.map Prod.snd) r v st',
       fun _ _ => False, fun _ _ => False, fun _ _ => False⟩
   | .stuck => ⟨fun _ => True, fun _ _ => True, fun _ _ => True, fun _ _ => True, fun _ _ => True⟩
 

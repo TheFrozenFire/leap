@@ -194,27 +194,46 @@ variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {L : ν → Loc}
 /-- A later world that keeps every record and every object except the array of the live
 variable `x`, which then holds the contents of `x` in `s'`. -/
 theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {x : ν}
-    (hx : Live scs x) (hwr : x ∈ Δ.writable) {a : Array Number} (ha : Vars.val s x = .arr a) {a' : Array Number} {s' : σ}
-    (hx' : Vars.val s' x = .arr a') (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y)
+    (hx : Live scs x) (hwr : x ∈ Δ.writable) {vs : List Value} (ha : Vars.val s x = .arr vs) {vs' : List Value}
+    {s' : σ} (hx' : Vars.val s' x = .arr vs') (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y)
     {st' : State} (hw : World st') (henv : ∀ e, e < st.envs.size → st'.env? e = st.env? e)
     (hesize : st.envs.size ≤ st'.envs.size) (hosize : st.objs.size ≤ st'.objs.size)
     (hobj : ∀ l, l < st.objs.size → l ≠ L x → st'.obj? l = st.obj? l)
     (hint : st'.intrinsics = st.intrinsics) (hglob : st'.globalEnv = st.globalEnv)
-    (hd : DenseNumbers st' (L x) a') : RepL Δ L Es scs s' st' := by
-  obtain ⟨-, hrealm, hown⟩ := h.arrays x hx a ha
+    (hd : DenseArray st' (L x) vs') : RepL Δ L Es scs s' st' := by
+  have hox : (Vars.val s x).isObj = true := by rw [ha]; rfl
+  obtain ⟨hd0, hrealm, hown, horig⟩ := h.objs x hx hox
+  rw [ha] at hd0
   have hbind : ∀ sl ∈ scs.flatten, bindingOf L s' sl = bindingOf L s sl := by
     intro sl hsl
     by_cases hv : sl.var = x
     · simp [bindingOf, hv, ha, hx', SVal.enc]
     · simp [bindingOf, hother _ hv]
+  have hkind : ∀ y, (Vars.val s' y).isObj = (Vars.val s y).isObj := by
+    intro y; by_cases hy : y = x
+    · subst hy; rw [ha, hx']; rfl
+    · rw [hother y hy]
   have hrx : Extends Δ.realm st' := by
     refine ⟨Nat.le_trans h.realm.objs_size hosize, Nat.le_trans h.realm.envs_size hesize, fun l hl => ?_,
       fun e he => (henv e (Nat.lt_of_lt_of_le he h.realm.envs_size)).trans (h.realm.env e he),
       hint.trans h.realm.intrinsics, hglob.trans h.realm.globalEnv⟩
     rw [hobj l (Nat.lt_of_lt_of_le hl h.realm.objs_size) (by lomega)]
     exact h.realm.obj l hl
+  have hkeep : ∀ (v : SVal) l, v.Holds st l → l ≠ L x → v.Holds st' l := by
+    intro v l hv hl
+    cases v with
+    | arr ws => simp only [SVal.Holds, DenseArray] at hv ⊢; rw [hobj l (lt_of_obj? hv) hl, hint]; exact hv
+    | record fs => simp only [SVal.Holds] at hv ⊢; rw [hobj l (lt_of_obj? hv) hl, hint]; exact hv
+    | records rs =>
+      obtain ⟨refs, hdr, hn, hf⟩ := hv
+      refine ⟨refs, ?_, hn, fun p hp => ?_⟩
+      · simp only [DenseArray] at hdr ⊢; rw [hobj l (lt_of_obj? hdr) hl, hint]; exact hdr
+      · have hr := hf p hp
+        have hne : p.1 ≠ L x := by intro e; rw [e] at hr; exact DenseArray.not_record hd0 p.2 hr
+        rw [hobj p.1 (lt_of_obj? hr) hne, hint]; exact hr
+    | _ => trivial
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend henv, h.nodup, ?_, ?_, ?_, h.pins⟩
+    (h.chain.congr_bindings hbind).extend henv, h.nodup, ?_, ?_, ?_, h.pins, ?_⟩
   · refine ⟨Nat.le_trans h.keeps.objs_size hosize, Nat.le_trans h.keeps.envs_size hesize, fun l hl ho => ?_,
       fun e he => (henv e (Nat.lt_of_lt_of_le he h.keeps.envs_size)).trans (h.keeps.env e he),
       hint.trans h.keeps.intrinsics, hglob.trans h.keeps.globalEnv⟩
@@ -225,33 +244,26 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
       · exact ho h'
     rw [hobj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) hne]
     exact h.keeps.obj l hl ho
-  · intro y hy k hk
+  · intro y hy
     by_cases hye : y = x
-    · subst hye; rw [hx'] at hk; cases hk
-    · exact h.ints y hy k ((hother y hye).symm.trans hk)
-  · intro y hy b hb
+    · subst hye; rw [hx']; trivial
+    · rw [hother y hye]; exact h.oks y hy
+  · intro y hy hoy
     by_cases hye : y = x
     · subst hye
-      rw [hx'] at hb; cases hb
-      exact ⟨hd, hrealm, hown⟩
-    · have hb' := (hother y hye).symm.trans hb
-      obtain ⟨hdy, h3, h4⟩ := h.arrays y hy b hb'
-      have hne : L x ≠ L y := h.distinct x y hx hy a b ha hb' (Ne.symm hye)
-      refine ⟨?_, h3, h4⟩
-      simp only [DenseNumbers, DenseArray] at hdy ⊢
-      rw [hobj _ (lt_of_obj? hdy) (Ne.symm hne), hint]; exact hdy
-  · intro y z hy hz b c hb hc hne
-    have hb' : ∃ b', Vars.val s y = .arr b' := by
-      by_cases hye : y = x
-      · subst hye; exact ⟨a, ha⟩
-      · exact ⟨b, (hother y hye).symm.trans hb⟩
-    have hc' : ∃ c', Vars.val s z = .arr c' := by
-      by_cases hze : z = x
-      · subst hze; exact ⟨a, ha⟩
-      · exact ⟨c, (hother z hze).symm.trans hc⟩
-    obtain ⟨b', hb'⟩ := hb'
-    obtain ⟨c', hc'⟩ := hc'
-    exact h.distinct y z hy hz b' c' hb' hc' hne
+      rw [hx']
+      exact ⟨hd, hrealm, hown, horig⟩
+    · rw [hother y hye] at hoy ⊢
+      obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
+      have hne : L y ≠ L x := h.distinct y x hy hx hoy hox hye
+      exact ⟨hkeep _ _ hdy hne, h3, h4, h5⟩
+  · intro y z hy hz hoy hoz hne
+    rw [hkind] at hoy hoz
+    exact h.distinct y z hy hz hoy hoz hne
+  · intro p hp
+    obtain ⟨h1, h2, h3⟩ := h.temps p hp
+    have hne : p.1 ≠ L x := fun e => h3 x hx hox e.symm
+    exact ⟨by rw [hobj p.1 (lt_of_obj? h1) hne]; exact h1, h2, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
 
 end RepL
 
@@ -452,17 +464,14 @@ section eff
 
 variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Scope ν)}
 
-theorem map_number_set (a : Array Number) (k : Nat) (v : Number) :
-    (a.set! k v).toList.map Value.number = (a.toList.map Value.number).set k (.number v) := by
-  simp [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.map_set]
-
 /-- A destructuring swap of two elements of an array variable. -/
-theorem eff_swap {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true) (hwr : sl.var ∈ Δ.writable)
-    (get : σ → Array Number) (hget : ∀ s, Vars.val s sl.var = .arr (get s))
-    {k1E k2E v1E v2E : Expr} {fk1 fk2 : σ → Option Int} {fv1 fv2 : σ → Option Number}
+theorem eff_swap {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (hwr : sl.var ∈ Δ.writable)
+    (get : σ → Array α) (hget : ∀ s, Vars.val s sl.var = .arr ((get s).toList.map Enc.enc))
+    {k1E k2E v1E v2E : Expr} {fk1 fk2 : σ → Option Int} {fv1 fv2 : σ → Option α}
     (hk1 : SimPure Δ scs k1E fk1) (hk2 : SimPure Δ scs k2E fk2) (hv1 : SimPure Δ scs v1E fv1)
     (hv2 : SimPure Δ scs v2E fv2) (henv1 : envOnly k1E = true) (henv2 : envOnly k2E = true)
-    (set : σ → Array Number → σ) (hval : ∀ s a, Vars.val (set s a) sl.var = .arr a)
+    (set : σ → Array α → σ) (hval : ∀ s a, Vars.val (set s a) sl.var = .arr (a.toList.map Enc.enc))
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y) :
     SimEff (ρ := ρ) Δ scs (.assign none (.array [.expr (.index (.ident (VarNames.name sl.var)) k1E),
         .expr (.index (.ident (VarNames.name sl.var)) k2E)]) (.array [.expr v1E, .expr v2E]))
@@ -481,21 +490,22 @@ theorem eff_swap {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = tr
   obtain ⟨ek2, -⟩ := hk2 L E es s st k2 hr hk2v
   obtain ⟨ev1, -⟩ := hv1 L E es s st x1 hr hx1
   obtain ⟨ev2, -⟩ := hv2 L E es s st x2 hr hx2
-  have hl := hr.read hsl hinit
-  rw [hget] at hl
-  obtain ⟨hd, hrealm, -⟩ := hr.arrays sl.var ⟨sl, hsl, rfl, hinit⟩ _ (hget s)
-  have hsize := hd.size_le hr.world
+  have hl := hr.read_obj hsl hinit (hget s) rfl
+  have hd : DenseArray st (L sl.var) ((get s).toList.map Enc.enc) := hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
+  have hrealm := (hr.objs sl.var ⟨sl, hsl, rfl, hinit⟩ (by rw [hget s]; rfl)).2.1
+  have hsize := hd.length_le hr.world
+  simp only [List.length_map, Array.length_toList] at hsize
   have hb2' : k2.toNat < (get s).size := by simpa using hb2.2
   have hb2i : k2 < ((get s).size : Int) := by omega
   have hkey : ∀ k : Int, 0 ≤ k → Number.ofInt k = Number.ofNat k.toNat := fun k hk => by
     rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hk]
-  refine total_swap (realm := Δ.realm) (i1 := k1.toNat) (i2 := k2.toNat) hr.world hr.realmWorld hr.realm.kept hrealm hd.dense
-    (by simpa [SVal.enc] using hl) ev1 ev2 trivial trivial henv1 henv2 (by rw [ek1]; simp [Enc.enc, hkey k1 hb1.1])
+  refine total_swap (realm := Δ.realm) (i1 := k1.toNat) (i2 := k2.toNat) hr.world hr.realmWorld hr.realm.kept hrealm hd
+    hl ev1 ev2 (Prim.valid _ _) (Prim.valid _ _) henv1 henv2 (by rw [ek1]; simp [Enc.enc, hkey k1 hb1.1])
     (by rw [ek2]; simp [Enc.enc, hkey k2 hb2.1]) (by simpa using hb1.2) (by simpa using hb2') (fun _ _ h => h)
     (fun v st' hw' henv' hes hos hobj hint hglob hd' => ⟨set s (((get s).set! k1.toNat x1).set! k2.toNat x2),
       by simp [SM.step, hx1, hx2, hk1v, hk2v, upd, hb1, hb2i, hb2.1], L, ?_⟩)
   refine hr.change ⟨sl, hsl, rfl, hinit⟩ hwr (hget s) (hval s _) (hother s _) hw' (fun e _ => henv' e) hes hos hobj hint hglob ?_
-  simp only [DenseNumbers, map_number_set]
+  simp only [map_enc_set]
   exact hd'
 
 end eff

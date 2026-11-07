@@ -94,21 +94,23 @@ end deep
 
 section effects
 
-variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [RetEnc ρ ν] {Δ : Fn ν} {scs : List (Scope ν)}
+variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {Δ : Fn ν} {scs : List (Scope ν)}
 
+omit [Ret ρ] in
 /-- An expression evaluated for its effect on the state simulates the shallow statement `m`, which
 completes normally or is stuck. -/
 def SimEff (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr) (m : SM σ ρ Unit) : Prop :=
   ∀ E es s st, Rep Δ (E :: es) scs s st → m s ≠ .stuck →
     Total (evalExpr · E e) ⟨fun _ st' => ∃ s', m s = .ok () s' ∧ Rep Δ (E :: es) scs s' st', fun _ _ => False⟩ st
 
+omit [Ret ρ] in
 theorem step_some {f : σ → Option σ} {s : σ} (h : (SM.step (ρ := ρ) f) s ≠ .stuck) : ∃ s', f s = some s' := by
   simp only [SM.step] at h
   split at h
   · exact ⟨_, by assumption⟩
   · exact absurd rfl h
 
-omit [RetEnc ρ ν] in
+omit [Ret ρ] in
 /-- `x = e` for a scalar variable `x`. -/
 theorem eff_assign {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
     (hmut : sl.mutable = true) {e : Expr} {f : σ → Option α} (he : SimPure Δ scs e f)
@@ -123,11 +125,11 @@ theorem eff_assign {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.fla
   obtain ⟨a, ha, rfl⟩ := hs'
   obtain ⟨ev, ok⟩ := he L E es s st a hr ha
   obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a)
-    (by rw [hval]; exact Slotted.scalar a) (fun k hk => Slotted.ok_toS a ok k ((hval s a).symm.trans hk))
+    (by rw [hval]; exact Slotted.scalar a) (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   rw [hval, Slotted.enc_toS] at hrun
   exact total_assign_ident ev hf hc hrun ⟨_, by simp [SM.step, ha], L, hr'⟩
 
-omit [RetEnc ρ ν] in
+omit [Ret ρ] in
 /-- `x op= e` for a scalar variable `x`, with `x op e` without effects. -/
 theorem eff_compound {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
     (hmut : sl.mutable = true) {op : BinaryOp} {e : Expr} {f : σ → Option α}
@@ -147,11 +149,11 @@ theorem eff_compound {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.f
   · simp only [Option.bind_eq_some_iff] at ev
     obtain ⟨old, hold, v, hv, hb⟩ := ev
     obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a)
-      (by rw [hval]; exact Slotted.scalar a) (fun k hk => Slotted.ok_toS a ok k ((hval s a).symm.trans hk))
+      (by rw [hval]; exact Slotted.scalar a) (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
     rw [hval, Slotted.enc_toS] at hrun
     exact total_compound_ident hold hv hb hrun ⟨_, by simp [SM.step, ha], L, hr'⟩
 
-omit [RetEnc ρ ν] in
+omit [Ret ρ] in
 /-- `x++`, `x--`, `++x`, `--x` for an integer variable `x`, evaluated for the effect. -/
 theorem eff_update {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true) (hmut : sl.mutable = true)
     (increment pre : Bool) (get : σ → Int) (hget : ∀ s, Vars.val s sl.var = .int (get s))
@@ -163,7 +165,8 @@ theorem eff_update {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = 
   obtain ⟨s', hs'⟩ := step_some hns
   simp only [Option.map_eq_some_iff] at hs'
   obtain ⟨a, ha, rfl⟩ := hs'
-  have hk := hr.ints sl.var ⟨sl, hsl, rfl, hinit⟩ (get s) (hget s)
+  have hk : (get s).natAbs ≤ 2^53 := by
+    have := hr.oks sl.var ⟨sl, hsl, rfl, hinit⟩; rw [hget] at this; exact this
   have hx := hr.read hsl hinit
   rw [hget] at hx
   have h1 : Number.ofNat 1 = Number.ofInt 1 := rfl
@@ -180,18 +183,23 @@ theorem eff_update {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = 
       · cases ha
   obtain ⟨hb, hn⟩ := key
   obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a)
-    (by rw [hval]; exact fun _ h => by cases h) (fun k h => by rw [hval] at h; cases h; exact hb)
+    (by rw [hval]; rfl) (by rw [hval]; exact hb)
   rw [hval] at hrun
   refine total_update_ident (n := .ofInt (get s)) hx (by rw [hn]; exact hrun) ⟨_, ?_, L, hr'⟩
   simp only [SM.step, ha, Option.map_some]
 
-omit [RetEnc ρ ν] in
+omit [Ret ρ] in
+theorem map_enc_set {α : Type} [Enc α] (a : Array α) (k : Nat) (v : α) :
+    (a.set! k v).toList.map Enc.enc = (a.toList.map Enc.enc).set k (Enc.enc v) := by
+  simp [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.map_set]
+
 /-- `a[k] = e` for an array variable `a`, inside the array. -/
-theorem eff_index_assign {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true) (hwr : sl.var ∈ Δ.writable)
-    (get : σ → Array Number) (hget : ∀ s, Vars.val s sl.var = .arr (get s))
-    {key e : Expr} {fk : σ → Option Int} {fv : σ → Option Number} (hk : SimPure Δ scs key fk)
-    (he : SimPure Δ scs e fv) (set : σ → Array Number → σ)
-    (hval : ∀ s a, Vars.val (set s a) sl.var = .arr a)
+theorem eff_index_assign {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (hwr : sl.var ∈ Δ.writable)
+    (get : σ → Array α) (hget : ∀ s, Vars.val s sl.var = .arr ((get s).toList.map Enc.enc))
+    {key e : Expr} {fk : σ → Option Int} {fv : σ → Option α} (hk : SimPure Δ scs key fk)
+    (he : SimPure Δ scs e fv) (set : σ → Array α → σ)
+    (hval : ∀ s a, Vars.val (set s a) sl.var = .arr (a.toList.map Enc.enc))
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y) :
     SimEff (ρ := ρ) Δ scs (.assign none (.index (.ident (VarNames.name sl.var)) key) e)
       (SM.step fun s => (fk s).bind fun k => (fv s).bind fun v => (upd (get s) k v).map (set s)) := by
@@ -203,18 +211,20 @@ theorem eff_index_assign {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.i
   obtain ⟨ev, -⟩ := he L E es s st v hr hv
   simp only [upd] at ha'; split at ha' <;> cases ha'
   rename_i hb
-  have hl := hr.read hsl hinit
-  rw [hget] at hl
-  obtain ⟨hd, -⟩ := hr.arrays sl.var ⟨sl, hsl, rfl, hinit⟩ _ (hget s)
-  have hsize := hd.size_le hr.world
+  have hl := hr.read_obj hsl hinit (hget s) rfl
+  have hd : DenseArray st (L sl.var) ((get s).toList.map Enc.enc) := hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
+  have hsize := hd.length_le hr.world
+  simp only [List.length_map, Array.length_toList] at hsize
   have hkey : Number.ofInt k = Number.ofNat k.toNat := by rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hb.1]
-  have hr' := hr.writeArr ⟨sl, hsl, rfl, hinit⟩ hwr (hget s) (a' := (get s).set! k.toNat v) (by simpa using hsize)
+  have hr' := hr.writeArr ⟨sl, hsl, rfl, hinit⟩ hwr (hget s)
+    (vs' := ((get s).set! k.toNat v).toList.map Enc.enc) (by simpa using hsize)
+    (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x st)
     (hval s _) (hother s _)
-  refine total_assign_index (l := L sl.var) (pk := .ofNat k.toNat) (by simp [evalP, hl, SVal.enc]) ek ev
+  refine total_assign_index (l := L sl.var) (pk := .ofNat k.toNat) (by simp [evalP, hl]) ek ev
     (by simp [Enc.enc, propertyKeyP, hkey, Number.toJSString_ofNat (show k.toNat < 2^52 by omega)]; rfl)
     (fun call => by
-      rw [run_putV_index hd.dense (by simpa using hsize) (by simpa using hb.2)]
-      simp [RepL.arrayWrite, Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, Enc.enc])
+      rw [run_putV_index hd (by simpa using hsize) (by simpa using hb.2)]
+      simp [RepL.arrayWrite])
     ⟨_, by simp [SM.step, upd, hb, hkv, hv], L, hr'⟩
 
 end effects
@@ -223,7 +233,7 @@ end effects
 
 section stmts
 
-variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [RetEnc ρ ν] {Δ : Fn ν} {scs : List (Scope ν)}
+variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {Δ : Fn ν} {scs : List (Scope ν)}
 
 theorem Sim.mono {st : Stmt} {m : SM σ ρ Unit} {scsN : List (Scope ν)} {A A' : List (Scope ν) → Prop}
     (h : Sim Δ scs st m scsN A) (hA : ∀ x, A x → A' x) : Sim Δ scs st m scsN A' := by
@@ -235,7 +245,7 @@ theorem Sim.mono {st : Stmt} {m : SM σ ρ Unit} {scsN : List (Scope ν)} {A A' 
     simp only [outPost, StmtPost.post] at hc ⊢ <;> first
       | exact hc
       | (obtain ⟨h1, scs', h2, h3⟩ := hc; exact ⟨h1, scs', hA _ h2, h3⟩)
-      | (obtain ⟨L, scs', h2, h3, h4, h5⟩ := hc; exact ⟨L, scs', hA _ h2, h3, h4, h5⟩)
+      | (obtain ⟨L, scs', h2, h3, h4⟩ := hc; exact ⟨L, scs', hA _ h2, h3, h4⟩)
 
 /-- An expression statement evaluated for its effect. -/
 theorem sim_expr {e : Expr} {m : SM σ ρ Unit} (h : SimEff Δ scs e m) (A : List (Scope ν) → Prop) :
@@ -265,7 +275,7 @@ theorem sim_continue (l : Option String) :
 
 /-- `return e` with a scalar `e`. -/
 theorem sim_return {α : Type} [Enc α] {e : Expr} {f : σ → Option α} (he : SimPure Δ scs e f) (g : α → ρ)
-    (hg : ∀ (L : ν → Loc) a, RetEnc.renc L (g a) = Enc.enc a) (hok : ∀ a, Enc.ok a → RetEnc.rok (ν := ν) (g a)) :
+    (hg : ∀ s₀ ps a st, Enc.ok a → Ret.rel s₀ ps (g a) (Enc.enc a) st) :
     Sim Δ scs (.return (some e)) (SM.ret fun s => (f s).map g) scs (· = scs) := by
   intro E es s σ' ⟨L, hr⟩ hns
   simp only [SM.ret] at hns
@@ -276,28 +286,28 @@ theorem sim_return {α : Type} [Enc α] {e : Expr} {f : σ → Option α} (he : 
     have hm : (SM.ret (ρ := ρ) fun s => (f s).map g) s = .ret (g a) s := by simp [SM.ret, ha]
     rw [hm]
     exact evalStmt_labeled (evalLabeled_return (Total.of_converges
-      (evalP_converges e (he L E es s σ' a hr ha).1) ⟨L, scs, rfl, hr, (hg L a).symm, hok a (he L E es s σ' a hr ha).2⟩))
+      (evalP_converges e (he L E es s σ' a hr ha).1) ⟨L, scs, rfl, hr, hg _ _ _ _ (he L E es s σ' a hr ha).2⟩))
   · exact absurd rfl hns
 
-/-- `return x` for an array variable `x`: the array itself. -/
-theorem sim_return_arr {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
-    (harr : ∀ s : σ, ∃ a, Vars.val s sl.var = .arr a) :
-    Sim Δ scs (.return (some (.ident (VarNames.name sl.var)))) (SM.ret (σ := σ) (ρ := ν) fun _ => some sl.var) scs
+/-- `return x` for an object variable `x`: the object itself. -/
+theorem sim_return_obj {α : Type} [Shape α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (get : σ → α) (hget : ∀ s, Vars.val s sl.var = Shape.toS (get s)) :
+    Sim Δ scs (.return (some (.ident (VarNames.name sl.var)))) (SM.ret (ρ := α) fun s => some (get s)) scs
       (· = scs) := by
   intro E es s σ' ⟨L, hr⟩ _
-  obtain ⟨a, ha⟩ := harr s
-  have hl := hr.read hsl hinit
-  rw [ha] at hl
+  have hl := hr.read_obj hsl hinit (hget s) (Shape.obj _)
+  obtain ⟨hd, -, -, horig⟩ := hr.objs sl.var ⟨sl, hsl, rfl, hinit⟩ (by rw [hget]; exact Shape.obj _)
+  rw [hget] at hd
   exact evalStmt_labeled (evalLabeled_return (Total.of_converges
-    (evalP_converges (.ident _) (v := .object (L sl.var)) (by simpa [evalP, SVal.enc] using hl))
-    ⟨L, scs, rfl, hr, rfl, trivial⟩))
+    (evalP_converges (.ident _) (v := .object (L sl.var)) (by simpa [evalP] using hl))
+    ⟨L, scs, rfl, hr, L sl.var, rfl, hd, horig.imp_right fun h => List.mem_map.2 ⟨_, h, rfl⟩⟩))
 
 /-- `return null` from a function returning `T | null`. -/
-theorem sim_return_null {τ : Type} [RetEnc τ ν] :
+theorem sim_return_null {τ : Type} [Ret τ] :
     Sim Δ scs (.return (some .null)) (SM.ret (σ := σ) (ρ := Option τ) fun _ => some none) scs (· = scs) := by
   intro E es s σ' ⟨L, hr⟩ _
   exact evalStmt_labeled (evalLabeled_return (Total.of_converges
-    (evalP_converges .null (v := .null) rfl) ⟨L, scs, rfl, hr, rfl, trivial⟩))
+    (evalP_converges .null (v := .null) rfl) ⟨L, scs, rfl, hr, rfl⟩))
 
 /-- `if (c) t else e`. -/
 theorem sim_if {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {t e : Stmt} {mt me : SM σ ρ Unit}
@@ -382,7 +392,7 @@ end stmts
 
 section blocks
 
-variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [DecidableEq ν] [RetEnc ρ ν] {Δ : Fn ν}
+variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [DecidableEq ν] [Ret ρ] {Δ : Fn ν}
   {scs : List (Scope ν)}
 
 omit [DecidableEq ν] in
@@ -396,7 +406,7 @@ theorem outPost_tail {E E' : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {r : Res
     | exact h
     | (obtain ⟨L, hL⟩ := h; exact ⟨L, hL.tail⟩)
     | (obtain ⟨h1, x, ⟨sc', rfl⟩, L, hL⟩ := h; exact ⟨h1, scs, rfl, L, hL.tail⟩)
-    | (obtain ⟨L, x, ⟨sc', rfl⟩, hL, hv, ho⟩ := h; exact ⟨L, scs, rfl, hL.tail, hv, ho⟩)
+    | (obtain ⟨L, x, ⟨sc', rfl⟩, hL, hv⟩ := h; exact ⟨L, scs, rfl, hL.tail, hv⟩)
 
 omit [DecidableEq ν] in
 theorem blockRec_lexical {L : ν → Loc} {s : σ} {sc : Scope ν} (E : EnvLoc) (hun : ∀ sl ∈ sc, sl.init = false) :
@@ -445,7 +455,7 @@ theorem sim_decl {α : Type} [Slotted α] {kind : DeclKind} (hk : kind ≠ .var)
   obtain ⟨a, ha, rfl⟩ := hs'
   obtain ⟨ev, ok⟩ := he L E es s σ' a hr ha
   obtain ⟨r, hrE, hlk, hr'⟩ := hr.declare hsl hun (hother s a) (by rw [hval]; exact Slotted.scalar a)
-    (fun k hk => Slotted.ok_toS a ok k ((hval s a).symm.trans hk))
+    (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   rw [hval, Slotted.enc_toS] at hr'
   have hm : (SM.step (ρ := ρ) fun s => (f s).map (upd s)) s = .ok () (upd s a) := by simp [SM.step, ha]
   rw [hm]
@@ -480,7 +490,7 @@ theorem simDecls_cons {α : Type} [Slotted α] {scs : List (Scope ν)} {kind : D
   obtain ⟨a, ha, hm⟩ := hm
   obtain ⟨ev, ok⟩ := he L E es s st a hr ha
   obtain ⟨r, hrE, hlk, hr'⟩ := hr.declare hsl hun (hother s a) (by rw [hval]; exact Slotted.scalar a)
-    (fun k hk => Slotted.ok_toS a ok k ((hval s a).symm.trans hk))
+    (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   rw [hval, Slotted.enc_toS] at hr'
   refine evalDecls_cons hk ?_
   exact Total.of_converges (evalNamed_P ev hf hc) (bindPattern_ident hrE hlk (hrest L E es _ _ s' hr' hm))
@@ -503,7 +513,7 @@ end blocks
 
 section loops
 
-variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [RetEnc ρ ν] {Δ : Fn ν} {scs : List (Scope ν)}
+variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {Δ : Fn ν} {scs : List (Scope ν)}
 
 /-- `while (c) b` with the measure `μ`. -/
 theorem sim_while {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {body : Stmt}

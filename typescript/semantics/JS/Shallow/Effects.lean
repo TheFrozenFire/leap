@@ -115,14 +115,12 @@ theorem ClosureAt.callable {st : State} {l : Loc} {f : Function} {env : EnvLoc} 
   obtain ⟨o, c, ho, hk, -⟩ := h
   exact ⟨l, o, rfl, ho, .inl ⟨c, hk⟩⟩
 
-/-- An array variable as a value: its location. -/
-theorem evalP_arrVar {L : ν → Loc} {E : EnvLoc} {es : List EnvLoc} {s : σ} {st : State}
+/-- An object variable as a value: its location. -/
+theorem evalP_objVar {L : ν → Loc} {E : EnvLoc} {es : List EnvLoc} {s : σ} {st : State}
     (hr : RepL Δ L (E :: es) scs s st) {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
-    {a : Array Number} (ha : Vars.val s sl.var = .arr a) :
+    (ho : (Vars.val s sl.var).isObj = true) :
     evalP st E (.ident (VarNames.name sl.var)) = some (.object (L sl.var)) := by
-  have := hr.read hsl hinit
-  rw [ha] at this
-  simpa [evalP, SVal.enc] using this
+  simpa [evalP] using hr.read_obj hsl hinit rfl ho
 
 /-- A name the scopes do not bind resolves from the closure's environment, as in the caller's
 state. -/
@@ -153,84 +151,103 @@ theorem RepL.closureAt {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
 /-- After a call that kept every cell of the caller's state except the arrays of the live,
 distinct variables `eff`, which hold their new contents. -/
 theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
-    (h : RepL Δ L Es scs s st) (eff : List (ν × Array Number))
-    (hlive : ∀ p ∈ eff, Live scs p.1 ∧ ∃ a, Vars.val s p.1 = .arr a) (hwr : ∀ p ∈ eff, p.1 ∈ Δ.writable)
+    (h : RepL Δ L Es scs s st) (eff : List (ν × List Value))
+    (hlive : ∀ p ∈ eff, Live scs p.1 ∧ ∃ vs, Vars.val s p.1 = .arr vs) (hwr : ∀ p ∈ eff, p.1 ∈ Δ.writable)
     {s' : σ} (hval : ∀ p ∈ eff, Vars.val s' p.1 = .arr p.2)
     (hother : ∀ y, y ∉ eff.map Prod.fst → Vars.val s' y = Vars.val s y)
     {st' : State} (hw : World st') (hrx : Extends Δ.realm st')
-    (hk : KeepsBut st st' (eff.map fun p => L p.1)) (hd : ∀ p ∈ eff, DenseNumbers st' (L p.1) p.2) :
+    (hk : KeepsBut st st' (eff.map fun p => L p.1)) (hd : ∀ p ∈ eff, DenseArray st' (L p.1) p.2) :
     RepL Δ L Es scs s' st' := by
-  have hkind : ∀ y, ∀ a, Vars.val s y = .arr a → ∃ b, Vars.val s' y = .arr b := by
-    intro y a ha
+  have hobjp : ∀ p ∈ eff, (Vars.val s p.1).isObj = true := fun p hp => by
+    obtain ⟨vs, hvs⟩ := (hlive p hp).2; rw [hvs]; rfl
+  have hkind : ∀ y, (Vars.val s' y).isObj = (Vars.val s y).isObj := by
+    intro y
     by_cases hy : y ∈ eff.map Prod.fst
-    · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hy; exact ⟨_, hval p hp⟩
-    · exact ⟨a, (hother y hy).trans ha⟩
-  have hkind' : ∀ y, ∀ b, Vars.val s' y = .arr b → ∃ a, Vars.val s y = .arr a := by
-    intro y b hb
-    by_cases hy : y ∈ eff.map Prod.fst
-    · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hy; exact (hlive p hp).2
-    · exact ⟨b, (hother y hy).symm.trans hb⟩
+    · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hy; rw [hval p hp, hobjp p hp]; rfl
+    · rw [hother y hy]
   have hbind : ∀ sl ∈ scs.flatten, bindingOf L s' sl = bindingOf L s sl := by
     intro sl hsl
     by_cases hy : sl.var ∈ eff.map Prod.fst
     · obtain ⟨p, hp, hpv⟩ := List.mem_map.1 hy
-      obtain ⟨a, ha⟩ := (hlive p hp).2
-      simp [bindingOf, ← hpv, ha, hval p hp, SVal.enc]
+      obtain ⟨vs, hvs⟩ := (hlive p hp).2
+      simp [bindingOf, ← hpv, hvs, hval p hp, SVal.enc]
     · simp [bindingOf, hother _ hy]
-  have hne : ∀ y a, Live scs y → Vars.val s y = .arr a → y ∉ eff.map Prod.fst → L y ∉ eff.map fun p => L p.1 := by
-    intro y a hy ha hy' hm
+  have hne : ∀ y, Live scs y → (Vars.val s y).isObj = true → y ∉ eff.map Prod.fst →
+      L y ∉ eff.map fun p => L p.1 := by
+    intro y hy ho hy' hm
     obtain ⟨p, hp, hpl⟩ := List.mem_map.1 hm
-    obtain ⟨b, hb⟩ := (hlive p hp).2
-    exact h.distinct p.1 y (hlive p hp).1 hy b a hb ha (fun e => hy' (e ▸ List.mem_map_of_mem hp)) hpl
+    exact h.distinct p.1 y (hlive p hp).1 hy (hobjp p hp) ho (fun e => hy' (e ▸ List.mem_map_of_mem hp)) hpl
+  -- the objects of the caller's state at the locations of `eff` are arrays
+  have hdense : ∀ m ∈ eff.map (fun p => L p.1), ∃ vs, DenseArray st m vs := by
+    intro m hm
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hm
+    obtain ⟨vs, hvs⟩ := (hlive p hp).2
+    exact ⟨vs, h.holds (hlive p hp).1 hvs rfl⟩
+  have hkept : ∀ m, m < st.objs.size → m ∉ eff.map (fun p => L p.1) → st'.obj? m = st.obj? m :=
+    fun m hm hn => hk.obj m hm hn
+  have hkeep : ∀ (v : SVal) l, v.Holds st l → l ∉ eff.map (fun p => L p.1) → v.Holds st' l := by
+    intro v l hv hl
+    cases v with
+    | arr ws => simp only [SVal.Holds, DenseArray] at hv ⊢; rw [hkept l (lt_of_obj? hv) hl, hk.intrinsics]; exact hv
+    | record fs => simp only [SVal.Holds] at hv ⊢; rw [hkept l (lt_of_obj? hv) hl, hk.intrinsics]; exact hv
+    | records rs =>
+      obtain ⟨refs, hdr, hn, hf⟩ := hv
+      refine ⟨refs, ?_, hn, fun p hp => ?_⟩
+      · simp only [DenseArray] at hdr ⊢; rw [hkept l (lt_of_obj? hdr) hl, hk.intrinsics]; exact hdr
+      · have hr := hf p hp
+        have hpn : p.1 ∉ eff.map (fun p => L p.1) := by
+          intro hm; obtain ⟨vs, hvs⟩ := hdense _ hm; exact DenseArray.not_record hvs p.2 hr
+        rw [hkept p.1 (lt_of_obj? hr) hpn, hk.intrinsics]; exact hr
+    | _ => trivial
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins⟩
+    (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_⟩
   · refine ⟨Nat.le_trans h.keeps.objs_size hk.objs_size, Nat.le_trans h.keeps.envs_size hk.envs_size,
       fun l hl ho => ?_, fun e he => (hk.env e (Nat.lt_of_lt_of_le he h.keeps.envs_size)).trans (h.keeps.env e he),
       hk.intrinsics.trans h.keeps.intrinsics, hk.globalEnv.trans h.keeps.globalEnv⟩
     have hnot : l ∉ eff.map fun p => L p.1 := by
       intro hm
       obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hm
-      obtain ⟨a, ha⟩ := (hlive p hp).2
-      obtain ⟨-, -, hown⟩ := h.arrays p.1 (hlive p hp).1 a ha
+      obtain ⟨-, -, hown, -⟩ := h.objs p.1 (hlive p hp).1 (hobjp p hp)
       rcases hown (hwr p hp) with h' | h'
       · lomega
       · exact ho h'
     rw [hk.obj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) hnot]
     exact h.keeps.obj l hl ho
-  · intro y hy k hk'
-    obtain ⟨a, ha⟩ : ∃ a, Vars.val s y = .int k := by
-      by_cases hy' : y ∈ eff.map Prod.fst
-      · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hy'; rw [hval p hp] at hk'; cases hk'
-      · exact ⟨k, (hother y hy').symm.trans hk'⟩
-    exact h.ints y hy k ha
-  · intro y hy b hb
+  · intro y hy
+    by_cases hy' : y ∈ eff.map Prod.fst
+    · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hy'; rw [hval p hp]; trivial
+    · rw [hother y hy']; exact h.oks y hy
+  · intro y hy hoy
     by_cases hy' : y ∈ eff.map Prod.fst
     · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hy'
-      rw [hval p hp] at hb; cases hb
-      obtain ⟨a, ha⟩ := (hlive p hp).2
-      obtain ⟨-, h3, h4⟩ := h.arrays p.1 (hlive p hp).1 a ha
-      exact ⟨hd p hp, h3, h4⟩
-    · have hb' := (hother y hy').symm.trans hb
-      obtain ⟨hdy, h3, h4⟩ := h.arrays y hy b hb'
-      refine ⟨?_, h3, h4⟩
-      simp only [DenseNumbers, DenseArray] at hdy ⊢
-      rw [hk.obj _ (lt_of_obj? hdy) (hne y b hy hb' hy'), hk.intrinsics]; exact hdy
-  · intro y z hy hz b c hb hc hyz
-    obtain ⟨b', hb'⟩ := hkind' y b hb
-    obtain ⟨c', hc'⟩ := hkind' z c hc
-    exact h.distinct y z hy hz b' c' hb' hc' hyz
+      rw [hval p hp]
+      obtain ⟨-, h3, h4, h5⟩ := h.objs p.1 (hlive p hp).1 (hobjp p hp)
+      exact ⟨hd p hp, h3, h4, h5⟩
+    · rw [hother y hy'] at hoy ⊢
+      obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
+      exact ⟨hkeep _ _ hdy (hne y hy hoy hy'), h3, h4, h5⟩
+  · intro y z hy hz hoy hoz hyz
+    rw [hkind] at hoy hoz
+    exact h.distinct y z hy hz hoy hoz hyz
+  · intro p hp
+    obtain ⟨h1, h2, h3⟩ := h.temps p hp
+    have hpn : p.1 ∉ eff.map (fun p => L p.1) := by
+      intro hm; obtain ⟨q, hq, he⟩ := List.mem_map.1 hm
+      exact h3 q.1 (hlive q hq).1 (hobjp q hq) he
+    exact ⟨by rw [hkept p.1 (lt_of_obj? h1) hpn]; exact h1, h2, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
 
 /-- A call whose postcondition is the callee's `CallPost` with the arrays of the variables `eff`
 keeps the representation with the shallow state `s'`, where those variables hold the new
 contents. -/
 theorem RepL.ofCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
-    (h : RepL Δ L Es scs s st) (eff : List (ν × Array Number))
-    (hlive : ∀ p ∈ eff, Live scs p.1 ∧ ∃ a, Vars.val s p.1 = .arr a) (hwr : ∀ p ∈ eff, p.1 ∈ Δ.writable)
+    (h : RepL Δ L Es scs s st) (eff : List (ν × List Value))
+    (hlive : ∀ p ∈ eff, Live scs p.1 ∧ ∃ vs, Vars.val s p.1 = .arr vs) (hwr : ∀ p ∈ eff, p.1 ∈ Δ.writable)
     {s' : σ} (hval : ∀ p ∈ eff, Vars.val s' p.1 = .arr p.2)
     (hother : ∀ y, y ∉ eff.map Prod.fst → Vars.val s' y = Vars.val s y)
     {fv : Value} {vs : List Value} {ret Q : Value → State → Prop}
     (hq : ∀ v st', ret v st' → RepL Δ L Es scs s' st' → Q v st')
-    (ht : Total (callFunction · fv .undefined vs) (CallPost st Δ.realm (eff.map fun p => (L p.1, p.2)) ret) st) :
+    (ht : Total (callFunction · fv .undefined vs)
+      (CallPost st Δ.realm (eff.map fun p => (L p.1, .arr p.2)) ret) st) :
     Total (callFunction · fv .undefined vs) ⟨Q, fun _ _ => False⟩ st := by
   refine Total.mono ht (fun v st' ⟨hret, hw, hx, hk, hd⟩ => hq v st' hret ?_) (fun _ _ h => h)
   refine h.afterCall eff hlive hwr hval hother hw hx (by simpa [List.map_map, Function.comp_def] using hk) ?_
@@ -255,7 +272,7 @@ end effects
 
 section stmts
 
-variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [RetEnc ρ ν] {Δ : Fn ν} {scs : List (Scope ν)}
+variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {Δ : Fn ν} {scs : List (Scope ν)}
 
 /-- An expression statement whose expression has effects. -/
 theorem sim_exprE {α : Type} [Enc α] {e : Expr} {m : σ → Option (α × σ)} (h : SimE Δ scs e m)
@@ -295,7 +312,7 @@ theorem effE_assign {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.fl
     (fun _ _ h => h.elim)
   subst hv
   obtain ⟨st', hrun, hr', -⟩ := hr₁.assign hsl hinit hmut (hother s₁ a)
-    (by rw [hval]; exact Slotted.scalar a) (fun k hk => Slotted.ok_toS a ok k ((hval s₁ a).symm.trans hk))
+    (by rw [hval]; exact Slotted.scalar a) (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   rw [hval, Slotted.enc_toS] at hrun
   change Total (fun _ => setBinding E (VarNames.name sl.var) (Enc.enc a) >>= fun _ => pure (Enc.enc a)) _ st₁
   exact Total.of_run (o := (.ok _, _)) (by rw [run_bind_ok hrun]; rfl) ⟨L, hr'⟩
@@ -321,13 +338,13 @@ theorem simE_decl {α : Type} [DecidableEq ν] [Slotted α] {kind : DeclKind} (h
     (fun _ _ h => h.elim)
   subst hv
   obtain ⟨r, hrE, hlk, hr'⟩ := hr₁.declare hsl hun (hother s₁ a) (by rw [hval]; exact Slotted.scalar a)
-    (fun k hk => Slotted.ok_toS a ok k ((hval s₁ a).symm.trans hk))
+    (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   rw [hval, Slotted.enc_toS] at hr'
   exact bindPattern_ident hrE hlk (evalDecls_nil ⟨L, hr'⟩)
 
 /-- `return e` with `e` an expression with effects. -/
 theorem simE_return [Enc ρ] {e : Expr} {m : σ → Option (ρ × σ)} (he : SimE Δ scs e m)
-    (hg : ∀ (L : ν → Loc) (a : ρ), RetEnc.renc L a = Enc.enc a) (hok : ∀ a : ρ, Enc.ok a → RetEnc.rok (ν := ν) a) :
+    (hg : ∀ s₀ ps (a : ρ) st, Enc.ok a → Ret.rel s₀ ps a (Enc.enc a) st) :
     Sim Δ scs (.return (some e)) (SM.retWith m) scs (· = scs) := by
   intro E es s st ⟨L, hr⟩ hns
   unfold SM.retWith at hns ⊢
@@ -337,7 +354,7 @@ theorem simE_return [Enc ρ] {e : Expr} {m : σ → Option (ρ × σ)} (he : Sim
     obtain ⟨a, s₁⟩ := p
     simp only
     exact evalStmt_labeled (evalLabeled_return (Total.mono (he L E es s st a s₁ hr hm)
-      (fun v st' ⟨hv, ok, hr'⟩ => ⟨L, scs, rfl, hr', by rw [hv, hg], hok a ok⟩) (fun _ _ h => h.elim)))
+      (fun v st' ⟨hv, ok, hr'⟩ => ⟨L, scs, rfl, hr', by rw [hv]; exact hg _ _ _ _ ok⟩) (fun _ _ h => h.elim)))
 
 /-- A call statement `g(args);` of a function bound to `g`, with arguments without effects: the
 callee's call keeps the representation with the shallow state `m` gives; its value is discarded. -/
@@ -355,10 +372,14 @@ theorem sim_call_stmt {g : String} {args : List ArrayElem} {m : σ → Option σ
   exact evalStmt_labeled (evalLabeled_expr (evalExpr_call_ident hl (total_evalArgsP hv
     ⟨hc, Total.mono ht (fun _ st' h => ⟨L, h⟩) (fun _ _ h => h.elim)⟩)))
 
-/-- A dense array is not a closure. -/
-theorem DenseNumbers.not_closure {st : State} {l : Loc} {a : Array Number} (h : DenseNumbers st l a)
+/-- An object is not a closure. -/
+theorem SVal.Holds.not_closure {st : State} {l : Loc} {v : SVal} (h : v.Holds st l) (hv : v.isObj = true)
     {o : Obj} (ho : st.obj? l = some o) (c : Closure) : o.kind ≠ .closure c := by
-  rw [h] at ho; cases ho; simp [denseArray, arrayPrefix]
+  cases v with
+  | arr vs => rw [show st.obj? l = _ from h] at ho; cases ho; simp [denseArray, arrayPrefix]
+  | record fs => rw [show st.obj? l = _ from h] at ho; cases ho; simp [recordObject]
+  | records rs => obtain ⟨_, hd, _⟩ := h; rw [show st.obj? l = _ from hd] at ho; cases ho; simp [denseArray, arrayPrefix]
+  | _ => simp [SVal.isObj] at hv
 
 /-- `return;` from a function returning `undefined`. -/
 theorem sim_return_unit :

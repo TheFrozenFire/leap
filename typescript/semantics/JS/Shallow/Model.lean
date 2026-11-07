@@ -189,12 +189,12 @@ end SM
 /-! ## Arrays -/
 
 /-- `a[k]`: `none` outside the array, which reads `undefined`. -/
-@[inline] def idx (a : Array Number) (k : Int) : Option Number :=
+@[inline] def idx {α : Type} (a : Array α) (k : Int) : Option α :=
   if h : 0 ≤ k ∧ k.toNat < a.size then some a[k.toNat] else none
 
 /-- `a[k]` at an integer key below `2^32 - 1`, the keys whose reads the translation models: the
 element, or `none` for `undefined` at a negative key or beyond the end. Other keys are stuck. -/
-@[inline] def read (a : Array Number) (k : Int) : Option (Option Number) :=
+@[inline] def read {α : Type} (a : Array α) (k : Int) : Option (Option α) :=
   if 0 ≤ k ∧ k < 2^32 - 1 then some (idx a k) else none
 
 /-- `===` between an array read and a Number. -/
@@ -208,11 +208,11 @@ element, or `none` for `undefined` at a negative key or beyond the end. Other ke
   | none => Number.nan
 
 /-- `a[k] = v` inside the array. -/
-@[inline] def upd (a : Array Number) (k : Int) (v : Number) : Option (Array Number) :=
+@[inline] def upd {α : Type} (a : Array α) (k : Int) (v : α) : Option (Array α) :=
   if 0 ≤ k ∧ k.toNat < a.size then some (a.set! k.toNat v) else none
 
 /-- `a.length`. -/
-@[inline] def len (a : Array Number) : Int := a.size
+@[inline] def len {α : Type} (a : Array α) : Int := a.size
 
 /-! ## Comparisons, as JavaScript's operators on Numbers -/
 
