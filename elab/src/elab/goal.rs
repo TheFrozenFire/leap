@@ -352,15 +352,20 @@ impl<C: Core> Elab<C> {
         Ok(self.m.st().apps(r, &[t, a]))
     }
 
-    /// Lean's `MVarId.generalize`: each `(e, h?)` replaced by a new variable `x✝` in the target
-    /// (`kabstract` at implicit transparency), with `h : e = x✝` (`HEq` across types) when named. The
-    /// new variables, followed by the equations, and the new goal.
-    pub(super) fn generalize(&mut self, g: u32, args: &[(Expr, Option<Name>)]) -> R<(Vec<u32>, u32)> {
+    /// Lean's `MVarId.generalize`: each `(e, x?, h?)` replaced by a new variable `x` (`x✝` when not
+    /// named) in the target (`kabstract` at implicit transparency), with `h : e = x` (`HEq` across
+    /// types) when named. The new variables, followed by the equations, and the new goal.
+    pub(super) fn generalize(&mut self, g: u32, args: &[(Expr, Option<Name>, Option<Name>)]) -> R<(Vec<u32>, u32)> {
         let target = self.goal_type(g);
         let mut t = target;
-        for &(e, _) in args.iter().rev() {
-            let x = self.m.n("x");
-            let x = self.inaccessible(x);
+        for &(e, x, _) in args.iter().rev() {
+            let x = match x {
+                Some(x) => x,
+                None => {
+                    let x = self.m.n("x");
+                    self.inaccessible(x)
+                }
+            };
             let e = self.m.instantiate_mvars(e);
             let ety = self.m.infer(e)?;
             let ety = self.m.instantiate_mvars(ety);
@@ -370,8 +375,8 @@ impl<C: Core> Elab<C> {
         if !self.m.is_type_correct(t) {
             return err(format!("generalize: result is not type correct: {}", self.show(t)));
         }
-        let es: Vec<Expr> = args.iter().map(|&(e, _)| e).collect();
-        let named = args.iter().filter(|(_, h)| h.is_some()).count();
+        let es: Vec<Expr> = args.iter().map(|&(e, _, _)| e).collect();
+        let named = args.iter().filter(|(_, _, h)| h.is_some()).count();
         let mut new_t = t;
         let mut rfls = Vec::new();
         if named > 0 {
@@ -388,7 +393,7 @@ impl<C: Core> Elab<C> {
                 }
                 let body = self.m.st().instantiate_rev(b, &xs);
                 let mut hyps = Vec::new();
-                for (i, &(e, h)) in args.iter().enumerate() {
+                for (i, &(e, _, h)) in args.iter().enumerate() {
                     let Some(h) = h else { continue };
                     let xty = self.m.infer(xs[i])?;
                     let ety = self.m.infer(e)?;

@@ -401,7 +401,25 @@ impl<C: Core> Elab<C> {
             return err(format!("don't know how to synthesize placeholder in {which}: {}", self.show(if which == "type" { fty } else { fval })));
         }
         if self.m.st().has_fvar(fty) || self.m.st().has_fvar(fval) {
-            return err("elaborated term mentions a free variable");
+            let mut names = Vec::new();
+            let mut seen = rustc_hash::FxHashSet::default();
+            let mut stack = vec![fty, fval];
+            while let Some(e) = stack.pop() {
+                if !self.m.st_ref().has_fvar(e) || !seen.insert(e) {
+                    continue;
+                }
+                match self.m.st_ref().get(e) {
+                    E::FVar(x) => names.push(self.m.st_ref().names.display(self.m.fdecl(x).name)),
+                    E::App(f, a) => stack.extend([f, a]),
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
+                    E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+                    E::Proj(_, _, x) => stack.push(x),
+                    _ => {}
+                }
+            }
+            names.sort();
+            names.dedup();
+            return err(format!("elaborated term mentions free variables {}", names.join(", ")));
         }
         let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
         Ok(Elaborated { lparams, ty: fty, value: fval, kind })

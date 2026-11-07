@@ -544,7 +544,7 @@ impl<C: Core> Elab<C> {
         if to_gen.iter().all(|a| a.is_none()) {
             return Ok((es, g));
         }
-        let args: Vec<(Expr, Option<Name>)> = es.iter().zip(&to_gen).filter_map(|(&e, a)| a.map(|h| (e, h))).collect();
+        let args: Vec<(Expr, Option<Name>, Option<Name>)> = es.iter().zip(&to_gen).filter_map(|(&e, a)| a.map(|h| (e, None, h))).collect();
         let (vars, g) = self.generalize(g, &args)?;
         let mut j = 0;
         for (e, a) in es.iter_mut().zip(&to_gen) {

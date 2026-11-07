@@ -606,7 +606,8 @@ impl<C: Core> Elab<C> {
         };
         let e = match resolved {
             Some(e) => e,
-            None => self.with_synthesize(|el| el.elab_term(stx, None, true, false))?,
+            // Instances may wait for the unification with the target (`mayPostpone`).
+            None => self.with_synthesize_as(Postpone::Yes, |el| el.elab_term(stx, None, true, false))?,
         };
         let e = self.m.instantiate_mvars(e);
         let new = self.apply_core(g, e)?;
