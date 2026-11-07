@@ -482,7 +482,11 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
 /-- A module's entries of every simp set and simproc set, sets in name order. -/
 def emitSimpEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit := do
   let sets := (← Meta.simpExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
-  for (attr, ext) in sets do
+  -- `norm_cast`'s three simp sets, which are not simp attributes.
+  let normCast := #[(`Lean.Meta.NormCast.normCastExt.up, Meta.NormCast.normCastExt.up),
+    (`Lean.Meta.NormCast.normCastExt.down, Meta.NormCast.normCastExt.down),
+    (`Lean.Meta.NormCast.normCastExt.squash, Meta.NormCast.normCastExt.squash)]
+  for (attr, ext) in sets ++ normCast do
     for e in ext.ext.getModuleEntries env i do
       let (scope, e) := scopeOf e
       match e with

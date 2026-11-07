@@ -8,6 +8,7 @@ pub mod elim;
 pub mod ext;
 pub mod goal;
 pub mod induction;
+pub mod norm_cast;
 pub mod kinds;
 pub mod notation;
 pub mod omega;
