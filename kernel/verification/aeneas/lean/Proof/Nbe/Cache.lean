@@ -1,6 +1,7 @@
 import Proof.Nbe.Reads
 import Proof.Nbe.Judgments
 import Proof.Nbe.Rebuild
+import Proof.Levels.Invariant
 
 open Aeneas Aeneas.Std
 
@@ -306,46 +307,138 @@ theorem derives (hx : WorldExtends W W') (hc : W.Closed) {Δ f} (h : Derives W �
 
 end WorldExtends
 
-/-! ## Cache evidence -/
+/-! ## Local origins -/
+
+/-- A reading may be used wherever another may: `a.Refines b` when every frame
+that can use `b` can use `a`. -/
+def LocalOrigin.Refines (a b : LocalOrigin) : Prop := ∀ Δ, b.Allows Δ → a.Allows Δ
+
+theorem LocalOrigin.Refines.refl (o : LocalOrigin) : o.Refines o := fun _ h => h
+
+theorem LocalOrigin.Refines.trans {a b c : LocalOrigin}
+    (hab : a.Refines b) (hbc : b.Refines c) : a.Refines c := fun Δ h => hab Δ (hbc Δ h)
+
+theorem LocalOrigin.Refines.independent (o : LocalOrigin) : LocalOrigin.independent.Refines o :=
+  fun _ _ => trivial
+
+/-- The origin of a reading built from two others: dependent on a context if
+either part is. Parts of one reading always share their context. -/
+def LocalOrigin.join : LocalOrigin → LocalOrigin → LocalOrigin
+  | .independent, o => o
+  | .dependent c, _ => .dependent c
+
+@[simp] theorem LocalOrigin.allows_rescope (o : LocalOrigin) (Δ : Ctx) (ps sc) :
+    o.Allows (Δ.rescope ps sc) ↔ o.Allows Δ := by cases o <;> rfl
+
+theorem LocalOrigin.join_allows {a b : LocalOrigin} {Δ : Ctx} (ha : a.Allows Δ) (hb : b.Allows Δ) :
+    (a.join b).Allows Δ := by
+  cases a <;> simpa [LocalOrigin.join] using (by assumption)
+
+theorem LocalOrigin.Refines.join_left (a b : LocalOrigin) : a.Refines (a.join b) := by
+  intro Δ h; cases a with
+  | independent => trivial
+  | dependent c => exact h
+
+/-- The right part of a join is usable wherever the join is, when both parts
+are usable in some common frame. -/
+theorem LocalOrigin.Refines.join_right {a b : LocalOrigin} {Δ : Ctx} (ha : a.Allows Δ)
+    (hb : b.Allows Δ) : b.Refines (a.join b) := by
+  intro Δ' h
+  cases a with
+  | independent => exact h
+  | dependent c =>
+    cases b with
+    | independent => trivial
+    | dependent c' =>
+      have ha : Δ.context = c := ha
+      have hb : Δ.context = c' := hb
+      have h : Δ'.context = c := h
+      exact h.trans (ha.symm.trans hb)
+
+theorem LocalOrigin.Refines.join {a b o : LocalOrigin} (ha : a.Refines o) (hb : b.Refines o) :
+    (a.join b).Refines o := by
+  intro Δ h; exact LocalOrigin.join_allows (ha Δ h) (hb Δ h)
+
+/-! ## Ghost state -/
 
 /-- The scope identities the store has issued, with their universe parameters. -/
 abbrev Scopes := Nat → Option (List ConLeche.Name)
 
+/-- The local origin of every store handle: values, environments and spines.
+A handle keeps its origin for its lifetime. -/
+structure Handles where
+  val : nbe.V → LocalOrigin
+  env : nbe.EnvId → LocalOrigin
+  spine : Std.U32 → LocalOrigin
+
+/-- The ghost state the evaluator's invariant is relative to: the scopes the
+store has issued, the locals each local context has created, and the origins
+of the store's handles. Cache entries and memo fields have the origin of the
+handles they are keyed by. -/
+structure Ghost where
+  scopes : Scopes
+  locals : LocalTable
+  handles : Handles
+
+/-- A later ghost state of store `R`: issued scopes and created locals persist,
+and every handle of `R` keeps its origin. -/
+structure GhostExtends (G G' : Ghost) (R : Rd) : Prop where
+  scopes : ∀ s ps, G.scopes s = some ps → G'.scopes s = some ps
+  locals : ∀ c i l, G.locals c i = some l → G'.locals c i = some l
+  vals : ∀ v x, R.slotVal v = some x → G'.handles.val v = G.handles.val v
+  envs : ∀ e x, R.envAt e = some x → G'.handles.env e = G.handles.env e
+  spines : ∀ (sp : Std.U32) x, R.s.spines.val[sp.val]? = some x →
+    G'.handles.spine sp = G.handles.spine sp
+
+theorem GhostExtends.refl (G : Ghost) (R : Rd) : GhostExtends G G R :=
+  ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
+
+theorem GhostExtends.trans {G G' G'' : Ghost} {R R' : Rd} (h : GhostExtends G G' R)
+    (h' : GhostExtends G' G'' R') (hx : StoreExtends R R') : GhostExtends G G'' R :=
+  ⟨fun s ps hs => h'.scopes s ps (h.scopes s ps hs),
+    fun c i l hl => h'.locals c i l (h.locals c i l hl),
+    fun v x hv => (h'.vals v x (hx.vals v x hv)).trans (h.vals v x hv),
+    fun e x he => (h'.envs e x (hx.envs e x he)).trans (h.envs e x he),
+    fun sp x hs => (h'.spines sp x (hx.spines _ x hs)).trans (h.spines sp x hs)⟩
+
+/-! ## Cache evidence -/
+
 /-- The checking scope of terms whose checks no declaration context affects. -/
 def anyScope : Nat := nbe.ANY_SCOPE.val
 
-/-- A cached judgment replays in every frame compatible with its origin, at
+/-- A cached judgment replays in every current frame its origin allows, at
 every binder depth. -/
-def Evidence (W : World) (origin : LocalOrigin) (f : Form) : Prop :=
-  ∀ Δ : Ctx, origin.Allows Δ → Derives W Δ f
+def Evidence (W : World) (T : LocalTable) (origin : LocalOrigin) (f : Form) : Prop :=
+  ∀ Δ : Ctx, Δ.Current T → origin.Allows Δ → Derives W Δ f
 
-/-- A judgment checked in scope `stamp` replays in the compatible frames of that
-scope, whose universe parameters are the scope's. -/
-def ScopedEvidence (W : World) (scopes : Scopes) (origin : LocalOrigin) (stamp : Nat)
-    (f : Form) : Prop :=
-  ∃ ps, scopes stamp = some ps ∧
-    ∀ Δ : Ctx, Δ.params = ps → Δ.scope = stamp → origin.Allows Δ → Derives W Δ f
+/-- A judgment checked in scope `stamp` replays in the current frames of that
+scope its origin allows, whose universe parameters are the scope's. -/
+def ScopedEvidence (W : World) (G : Ghost) (origin : LocalOrigin) (stamp : Nat) (f : Form) :
+    Prop :=
+  ∃ ps, G.scopes stamp = some ps ∧
+    ∀ Δ : Ctx, Δ.Current G.locals → Δ.params = ps → Δ.scope = stamp → origin.Allows Δ →
+      Derives W Δ f
 
-/-- A cached evaluation replays in every compatible frame. -/
-abbrev EvalEvidence (W : World) (origin : LocalOrigin) (σ : CEnv) (e : Std.U32) (a : CVal) :
-    Prop := Evidence W origin (.eval σ e a)
+/-- A cached evaluation replays in every current frame its origin allows. -/
+abbrev EvalEvidence (W : World) (T : LocalTable) (origin : LocalOrigin) (σ : CEnv) (e : Std.U32)
+    (a : CVal) : Prop := Evidence W T origin (.eval σ e a)
 
-/-- A cached value type replays in every compatible frame. -/
-abbrev TypeEvidence (W : World) (origin : LocalOrigin) (a τ : CVal) : Prop :=
-  Evidence W origin (.vtype .io a τ)
+/-- A cached value type replays in every current frame its origin allows. -/
+abbrev TypeEvidence (W : World) (T : LocalTable) (origin : LocalOrigin) (a τ : CVal) : Prop :=
+  Evidence W T origin (.vtype .io a τ)
 
-/-- A domain memo replays in every compatible frame. -/
-abbrev DomainEvidence (W : World) (origin : LocalOrigin) (a D : CVal) : Prop :=
-  Evidence W origin (.dom a D)
+/-- A domain memo replays in every current frame its origin allows. -/
+abbrev DomainEvidence (W : World) (T : LocalTable) (origin : LocalOrigin) (a D : CVal) : Prop :=
+  Evidence W T origin (.dom a D)
 
-/-- An unchecked entry certifies infer-only inference in compatible frames;
-an `ANY_SCOPE` entry full inference in every checking scope of those frames;
-another checked entry full inference in its recorded checking scope. -/
-def InferEvidence (W : World) (scopes : Scopes) (origin : LocalOrigin) (stamp : Nat)
+/-- An unchecked entry certifies infer-only inference; an `ANY_SCOPE` entry
+full inference in every checking scope; another checked entry full inference
+in its recorded checking scope. -/
+def InferEvidence (W : World) (G : Ghost) (origin : LocalOrigin) (stamp : Nat)
     (σ : CEnv) (e : Std.U32) (τ : CVal) : Prop :=
-  (stamp = 0 → Evidence W origin (.infer .io σ e τ)) ∧
-  (stamp = anyScope → Evidence W origin (.infer .full σ e τ)) ∧
-  (stamp ≠ 0 → stamp ≠ anyScope → ScopedEvidence W scopes origin stamp (.infer .full σ e τ))
+  (stamp = 0 → Evidence W G.locals origin (.infer .io σ e τ)) ∧
+  (stamp = anyScope → Evidence W G.locals origin (.infer .full σ e τ)) ∧
+  (stamp ≠ 0 → stamp ≠ anyScope → ScopedEvidence W G origin stamp (.infer .full σ e τ))
 
 /-- A stored pair of an open-addressing table. -/
 def TableHas {α : Type} (t : table.Table α) (k : Std.U64) (x : α) : Prop :=
@@ -354,154 +447,291 @@ def TableHas {α : Type} (t : table.Table α) (k : Std.U64) (x : α) : Prop :=
 /-- The value of a store slot's memo field when it is set. -/
 def Memo (m : Std.U32) : Option nbe.V := if m = nbe.NONE then none else some m
 
-/-- The insertion-time local-context snapshots of cache entries and memos. These
-are ghost records indexed by the runtime keys. A memo forced from an older
-closure records the locals present when the memo is written. -/
-structure CacheOrigins where
-  infer : Std.U64 → LocalOrigin
-  eval : Std.U64 → LocalOrigin
-  types : nbe.V → LocalOrigin
-  domains : nbe.V → LocalOrigin
-  whnf : nbe.V → LocalOrigin
-  red : nbe.V → LocalOrigin
-  equal : Nat → Std.U64 → LocalOrigin
-  checked : Std.U64 → LocalOrigin
-  props : nbe.V → LocalOrigin
-
 /-- A result is scoped by its key: below every rigid level the key is below. -/
 def ScopedBy (key : Nat → Prop) (r : CVal) : Prop := ∀ k, key k → r.Below k
 
-/-- The caches hold replayable evidence: their keys and results read as codes
-with cache-free derivations in every frame compatible with the insertion-time
-local context, and results scoped by their keys. The inference, evaluation, value-type and domain caches; the
-weak head normal form and head reduct memos; the conversion tables; checked
-types per scope; the proposition test; constant types, definition values and
-recursor rules; leaf evaluation and constant inference; checked string
-literals; the native gate; and the proof arguments of signatures. -/
-structure CacheOK (W : World) (scopes : Scopes) (origins : CacheOrigins) (R : Rd) : Prop where
+/-- A cached result handle is usable wherever its key's handles are. -/
+def UsableBy (key r : LocalOrigin) : Prop := r.Refines key
+
+/-- A cached result that holds in every frame. -/
+def Closed (a : CVal) : Prop := ∀ k, a.Below k
+
+/-- The store's caches hold replayable evidence: every entry a reader returns
+from reads as codes with a cache-free derivation, valid in every current frame
+its key's origin allows, and a result handle usable wherever the key is.
+Covered: inference, evaluation, value types, binder domains, weak head normal
+forms and head reducts, conversion verdicts, checked types per scope, the
+proposition test, constant types, definition values and recursor rules, leaf
+evaluation of constants and sorts, constant inference, literal values, checked
+string literals, level equivalence, the native gate, signature bits, and the
+interning tables (sorts, numerals, rigid variables, constant heads, neutral
+applications and projections, environment frames, pruned environments,
+universe substitutions and level lists). Conversion failure, structural
+difference (`unequal`, `incongruent`) and static non-proofs assert nothing:
+their readers only refuse. -/
+structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
   types : ∀ v t, Kernel.Model.FiniteMap.lookup R.s.types.contents v = some t →
     ∃ a τ, ReadsVal R v a ∧ ReadsVal R t τ ∧ ScopedBy a.Below τ ∧
-      TypeEvidence W (origins.types v) a τ
+      UsableBy (G.handles.val v) (G.handles.val t) ∧
+      TypeEvidence W G.locals (G.handles.val v) a τ
   infer : ∀ (k : Std.U64) (t : nbe.V) (stamp : Std.U32), TableHas R.s.infer k (t, stamp) →
     ∃ (env : nbe.EnvId) (e : Std.U32) (σ : CEnv) (τ : CVal), k.val = env.val * 2 ^ 32 + e.val ∧
       EnvRep R env σ ∧ ReadsVal R t τ ∧ ScopedBy σ.Below τ ∧
-      InferEvidence W scopes (origins.infer k) stamp.val σ e τ
+      UsableBy (G.handles.env env) (G.handles.val t) ∧
+      InferEvidence W G (G.handles.env env) stamp.val σ e τ
   eval : ∀ (k : Std.U64) (v : nbe.V), TableHas R.s.eval k v →
     ∃ (env : nbe.EnvId) (e : Std.U32) (σ : CEnv) (a : CVal),
       k.val = env.val * 2 ^ 32 + e.val ∧ EnvRep R env σ ∧ ReadsVal R v a ∧ ScopedBy σ.Below a ∧
-      EvalEvidence W (origins.eval k) σ e a
+      UsableBy (G.handles.env env) (G.handles.val v) ∧
+      EvalEvidence W G.locals (G.handles.env env) σ e a
   domains : ∀ (v : nbe.V) (slot : nbe.Slot), R.s.vals.val[v.val]? = some slot →
     slot.dom ≠ nbe.NONE → ∃ a D, ReadsVal R v a ∧ ReadsVal R slot.dom D ∧ ScopedBy a.Below D ∧
-      DomainEvidence W (origins.domains v) a D
+      UsableBy (G.handles.val v) (G.handles.val slot.dom) ∧
+      DomainEvidence W G.locals (G.handles.val v) a D
   whnf : ∀ (v : nbe.V) (slot : nbe.Slot) (r : nbe.V), R.s.vals.val[v.val]? = some slot →
     Memo slot.whnf = some r → ∃ a b, ReadsVal R v a ∧ ReadsVal R r b ∧ ScopedBy a.Below b ∧
-      Evidence W (origins.whnf v) (.whnf a b)
+      UsableBy (G.handles.val v) (G.handles.val r) ∧
+      Evidence W G.locals (G.handles.val v) (.whnf a b)
   red : ∀ (v : nbe.V) (slot : nbe.Slot) (r : nbe.V), R.s.vals.val[v.val]? = some slot →
     Memo slot.red = some r → r.val ≠ U32.max - 1 → ∃ a b, ReadsVal R v a ∧ ReadsVal R r b ∧
-      ScopedBy a.Below b ∧ Evidence W (origins.red v) (.step a b)
+      ScopedBy a.Below b ∧ UsableBy (G.handles.val v) (G.handles.val r) ∧
+      Evidence W G.locals (G.handles.val v) (.step a b)
   equal : ∀ (i : Nat) (hi : i < 2) (k : Std.U64), TableHas (R.s.equal.val[i]'(by simpa using hi)) k () →
     ∃ (x y : nbe.V) (a b : CVal), (k.val = x.val * 2 ^ 32 + y.val ∨ k.val = y.val * 2 ^ 32 + x.val) ∧
-      ReadsVal R x a ∧ ReadsVal R y b ∧ Evidence W (origins.equal i k) (.conv a b)
+      ReadsVal R x a ∧ ReadsVal R y b ∧
+      Evidence W G.locals ((G.handles.val x).join (G.handles.val y)) (.conv a b)
   checked : ∀ (k : Std.U64) (t : nbe.V), TableHas R.s.checked k t →
     ∃ (v : nbe.V) (scope : Std.U32) (a τ : CVal), k.val = v.val * 2 ^ 32 + scope.val ∧
       ReadsVal R v a ∧ ReadsVal R t τ ∧ ScopedBy a.Below τ ∧
-      ScopedEvidence W scopes (origins.checked k) scope.val (.vtype .full a τ)
+      UsableBy (G.handles.val v) (G.handles.val t) ∧
+      ScopedEvidence W G (G.handles.val v) scope.val (.vtype .full a τ)
   props : ∀ (v : nbe.V) (b : Bool), Kernel.Model.FiniteMap.lookup R.s.props.contents v = some b →
-    ∃ a, ReadsVal R v a ∧ Evidence W (origins.props v) (.isProp a b)
+    ∃ a, ReadsVal R v a ∧ Evidence W G.locals (G.handles.val v) (.isProp a b)
   constTypes : ∀ (n : Std.U32) (l : nbe.List) (t : nbe.V),
     Kernel.Model.FiniteMap.lookup R.s.const_types.contents (n, l) = some t →
-    ∃ us τ, R.LvlsReads l us ∧ ReadsVal R t τ ∧ (∀ k, τ.Below k) ∧
-      Evidence W .independent (.constType n us τ)
+    ∃ us τ, R.LvlsReads l us ∧ ReadsVal R t τ ∧ Closed τ ∧ G.handles.val t = .independent ∧
+      Evidence W G.locals .independent (.constType n us τ)
   unfolded : ∀ (n : Std.U32) (l : nbe.List) (t : nbe.V),
     Kernel.Model.FiniteMap.lookup R.s.unfolded.contents (n, l) = some t →
-    ∃ us d value hints a, R.LvlsReads l us ∧ ReadsVal R t a ∧ (∀ k, a.Below k) ∧ W.decl n = some d ∧
+    ∃ us d value hints a, R.LvlsReads l us ∧ ReadsVal R t a ∧ Closed a ∧ W.decl n = some d ∧
       d.kind = .Definition value hints ∧ d.Safe ∧ d.params.length = us.length ∧
-      Evidence W .independent (.eval (CEnv.root d.params us) value a)
+      G.handles.val t = .independent ∧
+      Evidence W G.locals .independent (.eval (CEnv.root d.params us) value a)
   rules : ∀ (rhs : Std.U32) (l : Std.U32) (t : nbe.V),
     Kernel.Model.FiniteMap.lookup R.s.rules.contents (rhs, l) = some t →
     ∃ n d np ni nm nmin rs k induct us a, W.decl n = some d ∧
       d.kind = .Recursor np ni nm nmin rs k induct ∧ (∃ r ∈ rs.val, r.rhs = rhs) ∧
-      R.LvlsReads l us ∧ d.params.length = us.length ∧ ReadsVal R t a ∧ (∀ k, a.Below k) ∧
-      Evidence W .independent (.eval (CEnv.root d.params us) rhs a)
+      R.LvlsReads l us ∧ d.params.length = us.length ∧ ReadsVal R t a ∧ Closed a ∧
+      G.handles.val t = .independent ∧
+      Evidence W G.locals .independent (.eval (CEnv.root d.params us) rhs a)
   native : ∀ n, Kernel.Model.FiniteMap.lookup R.s.native.contents n = some true → W.authorized n
   signatures : ∀ n (sig : nbe.Signature) (i : Nat),
     Kernel.Model.FiniteMap.lookup R.s.signatures.contents n = some sig → i < 64 →
-    sig.argument_props.val.testBit i = true → Evidence W .independent (.sigArg n i)
+    (sig.argument_props.val.testBit i = true → Evidence W G.locals .independent (.sigArg n i)) ∧
+    (sig.absent.val.testBit i = true → AbsentArg W n i)
+  consts : ∀ (k : Std.U64) (v : nbe.V), TableHas R.s.consts k v →
+    ∃ (subst e : Std.U32) (f : Assign → Assign) (a : CVal), k.val = subst.val * 2 ^ 32 + e.val ∧
+      R.SubstReads subst f ∧ ReadsVal R v a ∧ Closed a ∧ G.handles.val v = .independent ∧
+      ∀ σ : CEnv, σ.subst = f → Evidence W G.locals .independent (.eval σ e a)
+  literals : ∀ (e : Std.U32) (v : nbe.V), Kernel.Model.FiniteMap.lookup R.s.literals.contents e = some v →
+    ∃ a, ReadsVal R v a ∧ Closed a ∧ G.handles.val v = .independent ∧
+      ∀ σ : CEnv, Evidence W G.locals .independent (.eval σ e a)
+  constInfer : ∀ (k : Std.U64) (t : nbe.V) (l : nbe.List) (checked : Std.U32),
+    TableHas R.s.const_infer k (t, l, checked) →
+    ∃ (subst e n : Std.U32) (tus : expr_ast.universe_args.UniverseArgs) (ls : List Lvl)
+      (f : Assign → Assign) (τ : CVal),
+      k.val = subst.val * 2 ^ 32 + e.val ∧ R.SubstReads subst f ∧ W.node e = some (.Const n tus) ∧
+      W.args tus = some ls ∧ R.LvlsReads l (ls.map fun u φ => u (f φ)) ∧ ReadsVal R t τ ∧
+      Closed τ ∧ G.handles.val t = .independent ∧
+      Evidence W G.locals .independent (.constType n (ls.map fun u φ => u (f φ)) τ) ∧
+      ∀ σ : CEnv, σ.subst = f → InferEvidence W G .independent checked.val σ e τ
+  stringTypes : ∀ (e scope : Std.U32) (t : nbe.V),
+    Kernel.Model.FiniteMap.lookup R.s.string_types.contents (e, scope) = some t →
+    ∃ n, W.Known W.known.string n ∧ ∀ τ, W.Named n [] τ →
+      ScopedEvidence W G .independent scope.val (.stringType .full (.str e) τ)
+  levelEqs : Levels.LevelEqCacheWF R.names R.s.u.levels R.s.level_eqs
+  scopes : ∀ (ps : alloc.vec.Vec Std.U32) (u p : Bool) (s : Std.U32),
+    Kernel.Model.FiniteMap.lookup R.s.scopes.contents (ps, u, p) = some s →
+    ∃ cps, List.Forall₂ (fun p n => ∃ ln, Spec.NameReads R.names p ln ∧
+      n = ConLeche.Name.ofLeanName ln) ps.val cps ∧ G.scopes s.val = some cps
+  sorts : ∀ (l : Std.U32) (v : nbe.V), Kernel.Model.FiniteMap.lookup R.s.sorts.contents l = some v →
+    ∃ u, R.LvlReads l u ∧ ReadsVal R v (.sort u) ∧ G.handles.val v = .independent
+  natIds : ∀ (b : num_bigint.biguint.BigUint) (v : nbe.V),
+    Kernel.Model.FiniteMap.lookup R.s.nat_ids.contents b = some v →
+    ∃ k, Spec.NatReads b k ∧ ReadsVal R v (.nat k) ∧ G.handles.val v = .independent
+  vars : ∀ (k : Std.U64) (v : nbe.V), TableHas R.s.vars k v →
+    ∃ (level : Std.U32) (ty : nbe.V) (τ : CVal), k.val = level.val * 2 ^ 32 + ty.val ∧
+      ReadsVal R ty τ ∧ ReadsVal R v (.neutral (.rigid level.val τ) []) ∧
+      UsableBy (G.handles.val ty) (G.handles.val v)
+  heads : ∀ (k : Std.U64) (v : nbe.V), TableHas R.s.heads k v →
+    ∃ (n : Std.U32) (l : nbe.List) (us : List Lvl) (c : nbe.Class), k.val = n.val * 2 ^ 32 + l.val ∧ R.LvlsReads l us ∧
+      ReadsVal R v (.neutral (.const n us c) []) ∧ G.handles.val v = .independent
+  apps : ∀ (k : Std.U64) (v : nbe.V), TableHas R.s.apps k v →
+    ∃ (f a : nbe.V) (h : CHead) (es : List CElim) (ca : CVal), k.val = f.val * 2 ^ 32 + a.val ∧ ReadsVal R f (.neutral h es) ∧
+      ReadsVal R a ca ∧ ReadsVal R v (.neutral h (es ++ [.app ca])) ∧
+      UsableBy ((G.handles.val f).join (G.handles.val a)) (G.handles.val v)
+  projApps : ∀ (f : nbe.V) (elim : nbe.Elim) (v : nbe.V),
+    Kernel.Model.FiniteMap.lookup R.s.proj_apps.contents (f, elim) = some v →
+    ∃ h es ce, ReadsVal R f (.neutral h es) ∧ Reads R .elim elim ce ∧
+      ReadsVal R v (.neutral h (es ++ [ce])) ∧ UsableBy (G.handles.val f) (G.handles.val v)
+  extended : ∀ (k : Std.U64) (e : nbe.EnvId), TableHas R.s.extended k e →
+    ∃ (parent : nbe.EnvId) (value : nbe.V), k.val = parent.val * 2 ^ 32 + value.val ∧
+      (R.envAt parent).isSome ∧ (R.slotVal value).isSome ∧ (R.envAt e).isSome ∧
+      UsableBy ((G.handles.env parent).join (G.handles.val value)) (G.handles.env e)
+  frameIds : ∀ (h : Std.U64) (f : nbe.EnvId), TableHas R.s.frame_ids h f →
+    ∃ node fr σ, R.envAt f = some node ∧ node.frame ≠ nbe.NONE ∧
+      R.s.frames.val[node.frame.val]? = some fr ∧ EnvRep R f σ ∧
+      (∀ i v, i < node.len.val → fr.mask.val.testBit i → frameValue R.s fr i = some v →
+        (R.slotVal v).isSome) ∧
+      ∀ Δ, (∀ i v, i < node.len.val → fr.mask.val.testBit i → frameValue R.s fr i = some v →
+        (G.handles.val v).Allows Δ) → (G.handles.env f).Allows Δ
+  pruned : ∀ (e : nbe.EnvId) (node : nbe.EnvNode), R.s.envs.val[e.val]? = some node →
+    node.pruned ≠ nbe.ROOT → ∃ σ σ', EnvRep R e σ ∧ EnvRep R node.pruned σ' ∧
+      σ'.subst = σ.subst ∧ (∀ i, node.pruned_mask.val.testBit i → σ'.cell i = σ.cell i) ∧
+      UsableBy (G.handles.env e) (G.handles.env node.pruned)
+  substIds : ∀ (n : Std.U32) (l : nbe.List) (s : Std.U32),
+    Kernel.Model.FiniteMap.lookup R.s.subst_ids.contents (n, l) = some s →
+    ∃ sb d us, R.s.substs.val[s.val]? = some sb ∧ W.decl n = some d ∧ R.LvlsReads l us ∧
+      EnvRep R sb.root (.mk (if d.params.length = us.length then substOf d.params us else id) []) ∧
+      G.handles.env sb.root = .independent
+  substLevels : ∀ (s l r : Std.U32),
+    Kernel.Model.FiniteMap.lookup R.s.subst_levels.contents (s, l) = some r →
+    ∃ f u, R.SubstReads s f ∧ R.LvlReads l u ∧ R.LvlReads r fun φ => u (f φ)
+  substLists : ∀ (s : Std.U32) (l r : nbe.List),
+    Kernel.Model.FiniteMap.lookup R.s.subst_lists.contents (s, l) = some r →
+    ∃ f us, R.SubstReads s f ∧ R.LvlsReads l us ∧ R.LvlsReads r (us.map fun u φ => u (f φ))
+  imported : ∀ (l r : Std.U32), Kernel.Model.FiniteMap.lookup R.s.imported.contents l = some r →
+    ∃ u, W.level l = some u ∧ R.LvlReads r u
+  constLists : ∀ (e : Std.U32) (l : nbe.List),
+    Kernel.Model.FiniteMap.lookup R.s.const_lists.contents e = some l →
+    ∃ n tus ls, W.node e = some (.Const n tus) ∧ W.args tus = some ls ∧ R.LvlsReads l ls
+  listIds : ∀ (b : Slice Std.U32) (l : nbe.List),
+    Kernel.Model.FiniteMap.lookup R.s.list_ids.contents b = some l → R.s.lists.val[l.val]? = some b
+  localIds : ∀ (c i ty : Std.U32) (value : Option Std.U32) (v : nbe.V),
+    Kernel.Model.FiniteMap.lookup R.s.local_ids.contents (c, i, ty, value) = some v →
+    (R.slotVal v).isSome ∧ (G.handles.val v = .independent ∨ G.handles.val v = .dependent c.val)
 
-/-- Every compatible frame can use a checked entry for infer-only inference
-by forgetting its checks. Rescoping preserves its local context. -/
-theorem InferEvidence.io {W scopes origin stamp σ e τ}
-    (h : InferEvidence W scopes origin stamp σ e τ)
-    (Δ : Ctx) (ho : origin.Allows Δ) : InferD W Δ .io σ e τ := by
+/-- Every current frame its origin allows can use a checked entry for
+infer-only inference by forgetting its checks. Rescoping keeps the frame's
+local context. -/
+theorem InferEvidence.io {W G origin stamp σ e τ}
+    (h : InferEvidence W G origin stamp σ e τ)
+    (Δ : Ctx) (hc : Δ.Current G.locals) (ho : origin.Allows Δ) : InferD W Δ .io σ e τ := by
   obtain ⟨h0, hany, hs⟩ := h
   by_cases z : stamp = 0
-  · exact h0 z Δ ho
+  · exact h0 z Δ hc ho
   by_cases a : stamp = anyScope
-  · exact .ioOfFull (ps := Δ.params) (sc := Δ.scope) (hany a _ ho)
+  · exact .ioOfFull (ps := Δ.params) (sc := Δ.scope) (hany a _ hc ho)
   · obtain ⟨ps, _, hf⟩ := hs z a
     have ho' : origin.Allows (Δ.rescope ps stamp) := by cases origin <;> exact ho
-    exact .ioOfFull (hf (Δ.rescope ps stamp) rfl rfl ho')
+    exact .ioOfFull (hf (Δ.rescope ps stamp) hc rfl rfl ho')
 
-theorem Evidence.replay {W W' origin f} (hx : WorldExtends W W') (hc : W.Closed)
-    (h : Evidence W origin f) : Evidence W' origin f :=
-  fun Δ ho => hx.derives hc (h Δ ho)
+theorem Evidence.replay {W W' T origin f} (hx : WorldExtends W W') (hc : W.Closed)
+    (h : Evidence W T origin f) : Evidence W' T origin f :=
+  fun Δ hΔ ho => hx.derives hc (h Δ hΔ ho)
 
-theorem ScopedEvidence.replay {W W' scopes origin stamp f} (hx : WorldExtends W W')
-    (hc : W.Closed) (h : ScopedEvidence W scopes origin stamp f) :
-    ScopedEvidence W' scopes origin stamp f := by
+theorem ScopedEvidence.replay {W W' G origin stamp f} (hx : WorldExtends W W')
+    (hc : W.Closed) (h : ScopedEvidence W G origin stamp f) :
+    ScopedEvidence W' G origin stamp f := by
   obtain ⟨ps, hps, hf⟩ := h
-  exact ⟨ps, hps, fun Δ hp hsc ho => hx.derives hc (hf Δ hp hsc ho)⟩
+  exact ⟨ps, hps, fun Δ hΔ hp hsc ho => hx.derives hc (hf Δ hΔ hp hsc ho)⟩
 
-theorem InferEvidence.replay {W W' scopes origin stamp σ e τ}
+theorem InferEvidence.replay {W W' G origin stamp σ e τ}
     (hx : WorldExtends W W') (hc : W.Closed)
-    (h : InferEvidence W scopes origin stamp σ e τ) :
-    InferEvidence W' scopes origin stamp σ e τ :=
+    (h : InferEvidence W G origin stamp σ e τ) :
+    InferEvidence W' G origin stamp σ e τ :=
   ⟨fun z => (h.1 z).replay hx hc, fun a => (h.2.1 a).replay hx hc,
     fun z a => (h.2.2 z a).replay hx hc⟩
 
-/-- Cache entries retain their exact readings and compatible-frame derivations
-in a later declaration world. -/
-theorem CacheOK.replay {W W' scopes origins R} (hx : WorldExtends W W') (hc : W.Closed)
-    (h : CacheOK W scopes origins R) : CacheOK W' scopes origins R where
+/-- Cache entries retain their exact readings and derivations in a later
+declaration world. -/
+theorem CacheOK.replay {W W' G R} (hx : WorldExtends W W') (hc : W.Closed)
+    (h : CacheOK W G R) : CacheOK W' G R where
   types v t ht := by
-    obtain ⟨a, τ, ha, hτ, hs, hd⟩ := h.types v t ht
-    exact ⟨a, τ, ha, hτ, hs, hd.replay hx hc⟩
+    obtain ⟨a, τ, ha, hτ, hs, hu, hd⟩ := h.types v t ht
+    exact ⟨a, τ, ha, hτ, hs, hu, hd.replay hx hc⟩
   infer k t stamp ht := by
-    obtain ⟨env, e, σ, τ, hk, he, hτ, hs, hev⟩ := h.infer k t stamp ht
-    exact ⟨env, e, σ, τ, hk, he, hτ, hs, hev.replay hx hc⟩
+    obtain ⟨env, e, σ, τ, hk, he, hτ, hs, hu, hev⟩ := h.infer k t stamp ht
+    exact ⟨env, e, σ, τ, hk, he, hτ, hs, hu, hev.replay hx hc⟩
   eval k v ht := by
-    obtain ⟨env, e, σ, a, hk, he, ha, hs, hev⟩ := h.eval k v ht
-    exact ⟨env, e, σ, a, hk, he, ha, hs, hev.replay hx hc⟩
+    obtain ⟨env, e, σ, a, hk, he, ha, hs, hu, hev⟩ := h.eval k v ht
+    exact ⟨env, e, σ, a, hk, he, ha, hs, hu, hev.replay hx hc⟩
   domains v slot hs hd := by
-    obtain ⟨a, D, ha, hD, hsc, hev⟩ := h.domains v slot hs hd
-    exact ⟨a, D, ha, hD, hsc, hev.replay hx hc⟩
+    obtain ⟨a, D, ha, hD, hsc, hu, hev⟩ := h.domains v slot hs hd
+    exact ⟨a, D, ha, hD, hsc, hu, hev.replay hx hc⟩
   whnf v slot r hs hm := by
-    obtain ⟨a, b, ha, hb, hsc, hev⟩ := h.whnf v slot r hs hm
-    exact ⟨a, b, ha, hb, hsc, hev.replay hx hc⟩
+    obtain ⟨a, b, ha, hb, hsc, hu, hev⟩ := h.whnf v slot r hs hm
+    exact ⟨a, b, ha, hb, hsc, hu, hev.replay hx hc⟩
   red v slot r hs hm hst := by
-    obtain ⟨a, b, ha, hb, hsc, hev⟩ := h.red v slot r hs hm hst
-    exact ⟨a, b, ha, hb, hsc, hev.replay hx hc⟩
+    obtain ⟨a, b, ha, hb, hsc, hu, hev⟩ := h.red v slot r hs hm hst
+    exact ⟨a, b, ha, hb, hsc, hu, hev.replay hx hc⟩
   equal i hi k hk := by
     obtain ⟨x, y, a, b, hkey, ha, hb, hev⟩ := h.equal i hi k hk
     exact ⟨x, y, a, b, hkey, ha, hb, hev.replay hx hc⟩
   checked k t hk := by
-    obtain ⟨v, sc, a, τ, hkey, ha, hτ, hs, hev⟩ := h.checked k t hk
-    exact ⟨v, sc, a, τ, hkey, ha, hτ, hs, hev.replay hx hc⟩
+    obtain ⟨v, sc, a, τ, hkey, ha, hτ, hs, hu, hev⟩ := h.checked k t hk
+    exact ⟨v, sc, a, τ, hkey, ha, hτ, hs, hu, hev.replay hx hc⟩
   props v b hp := by
     obtain ⟨a, ha, hev⟩ := h.props v b hp
     exact ⟨a, ha, hev.replay hx hc⟩
   constTypes n l t ht := by
-    obtain ⟨us, τ, hus, hτ, hs, hev⟩ := h.constTypes n l t ht
-    exact ⟨us, τ, hus, hτ, hs, hev.replay hx hc⟩
+    obtain ⟨us, τ, hus, hτ, hs, hi, hev⟩ := h.constTypes n l t ht
+    exact ⟨us, τ, hus, hτ, hs, hi, hev.replay hx hc⟩
   unfolded n l t ht := by
-    obtain ⟨us, d, value, hints, a, hus, ha, hb, hd, hk, hs, hl, hev⟩ := h.unfolded n l t ht
-    exact ⟨us, d, value, hints, a, hus, ha, hb, hx.decl _ _ hd, hk, hs, hl, hev.replay hx hc⟩
+    obtain ⟨us, d, value, hints, a, hus, ha, hb, hd, hk, hs, hl, hi, hev⟩ := h.unfolded n l t ht
+    exact ⟨us, d, value, hints, a, hus, ha, hb, hx.decl _ _ hd, hk, hs, hl, hi, hev.replay hx hc⟩
   rules rhs l t ht := by
-    obtain ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hev⟩ :=
+    obtain ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
       h.rules rhs l t ht
     exact ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hx.decl _ _ hd, hk, hr, hus, hl, ha, hb,
-      hev.replay hx hc⟩
+      hi, hev.replay hx hc⟩
   native n hn := hx.authorized n (h.native n hn)
-  signatures n sig i hs hi hb := (h.signatures n sig i hs hi hb).replay hx hc
+  signatures n sig i hs hi :=
+    ⟨fun hb => ((h.signatures n sig i hs hi).1 hb).replay hx hc,
+      fun hb => hx.absentArg ((h.signatures n sig i hs hi).2 hb)⟩
+  consts k v hk := by
+    obtain ⟨subst, e, f, a, hkey, hf, ha, hb, hi, hev⟩ := h.consts k v hk
+    exact ⟨subst, e, f, a, hkey, hf, ha, hb, hi, fun σ hσ => (hev σ hσ).replay hx hc⟩
+  literals e v hl := by
+    obtain ⟨a, ha, hb, hi, hev⟩ := h.literals e v hl
+    exact ⟨a, ha, hb, hi, fun σ => (hev σ).replay hx hc⟩
+  constInfer k t l checked hk := by
+    obtain ⟨subst, e, n, tus, ls, f, τ, hkey, hf, hn, hargs, hl, hτ, hb, hi, hct, hev⟩ :=
+      h.constInfer k t l checked hk
+    exact ⟨subst, e, n, tus, ls, f, τ, hkey, hf, hx.node _ _ hn, hx.args hargs, hl, hτ, hb, hi,
+      hct.replay hx hc, fun σ hσ => (hev σ hσ).replay hx hc⟩
+  stringTypes e scope t hs := by
+    obtain ⟨n, hn, hev⟩ := h.stringTypes e scope t hs
+    refine ⟨n, by rw [hx.known]; exact hx.known' hn, fun τ hτ => ?_⟩
+    obtain ⟨c, hcf, rfl⟩ := hτ
+    rcases hcf with hcf | hcf
+    · obtain ⟨-, hd⟩ := hn
+      obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hd
+      exact (hev _ ⟨c, Or.inl (hcf.trans (hx.cls hd)), rfl⟩).replay hx hc
+    · exact (hev _ ⟨c, Or.inr hcf, rfl⟩).replay hx hc
+  levelEqs := h.levelEqs
+  scopes := h.scopes
+  sorts := h.sorts
+  natIds := h.natIds
+  vars := h.vars
+  heads := h.heads
+  apps := h.apps
+  projApps := h.projApps
+  extended := h.extended
+  frameIds := h.frameIds
+  pruned := h.pruned
+  substIds l n s hs := by
+    obtain ⟨sb, d, us, hsb, hd, hus, hr, hi⟩ := h.substIds l n s hs
+    exact ⟨sb, d, us, hsb, hx.decl _ _ hd, hus, hr, hi⟩
+  substLevels := h.substLevels
+  substLists := h.substLists
+  imported l r hl := by
+    obtain ⟨u, hu, hr⟩ := h.imported l r hl
+    exact ⟨u, hx.level _ _ hu, hr⟩
+  constLists e l hl := by
+    obtain ⟨n, tus, ls, hn, ha, hr⟩ := h.constLists e l hl
+    exact ⟨n, tus, ls, hx.node _ _ hn, hx.args ha, hr⟩
+  listIds := h.listIds
+  localIds := h.localIds
 
 end Kernel.Proof.Nbe

@@ -1,5 +1,5 @@
 import Proof.Nbe.Lookup
-import Proof.Nbe.LocalContext
+import Proof.Nbe.Use
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
 
@@ -9,21 +9,6 @@ set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
 
 /-! ## The evaluator's invariant -/
-
-/-- The ghost state the invariant is relative to: the scopes the store has
-issued and the insertion-time local contexts of cache entries and memos. -/
-structure Ghost where
-  scopes : Scopes
-  origins : CacheOrigins
-
-/-- Issued scopes persist. -/
-def GhostExtends (G G' : Ghost) : Prop :=
-  ∀ s ps, G.scopes s = some ps → G'.scopes s = some ps
-
-theorem GhostExtends.refl (G : Ghost) : GhostExtends G G := fun _ _ h => h
-
-theorem GhostExtends.trans {G G' G'' : Ghost} (h : GhostExtends G G') (h' : GhostExtends G' G'') :
-    GhostExtends G G'' := fun s ps hs => h' s ps (h s ps hs)
 
 /-- The engine's term view is the world's frozen term storage. -/
 def TermsMatch (W : World) (self : nbe.Engine) : Prop :=
@@ -78,14 +63,19 @@ structure StoreInv (W : World) (R : Rd) : Prop where
   extended : ExtendedOK R
   classes : ∀ v n l c sp, R.slotVal v = some (.Neutral (.Const n l c) sp) → W.ClassFits n c
 
-/-- The evaluator's invariant in frame `Δ`: the frame, the world agreeing with
-the engine, the store facts and the context-tagged cache evidence. -/
+/-- The evaluator's invariant in frame `Δ`: the frame, current for the ghost
+local table and with its checking scope issued at its universe parameters; the
+world agreeing with the engine; the store facts; the context-tagged cache
+evidence; and coherent handle origins. -/
 structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena env.NameKey)
     (en : nbe.Engine) : Prop where
   frame : FrameMatches W names Δ en
+  current : Δ.Current G.locals
+  scope : G.scopes Δ.scope = some Δ.params
   world : WorldMatches W names en
   store : StoreInv W (Rd.ofEngine names en)
-  cache : CacheOK W G.scopes G.origins (Rd.ofEngine names en)
+  cache : CacheOK W G (Rd.ofEngine names en)
+  handles : HandlesOK W G.handles (Rd.ofEngine names en)
 
 /-- A frame after a call: the same depth, scope and local context, with more locals. -/
 structure FrameGrows (Δ Δ' : Ctx) : Prop where
@@ -106,27 +96,45 @@ theorem FrameGrows.trans {Δ Δ' Δ'' : Ctx} (h : FrameGrows Δ Δ') (h' : Frame
 
 /-- What an engine call returning `out` establishes from an engine `self`
 satisfying the invariant in frame `Δ`, on Rust error as on success: the
-invariant for an extended ghost state and a grown frame, and append-only growth
-of the store; a returned value moreover satisfies `Q` in the grown frame. -/
+invariant for an extended ghost state, in which every existing handle keeps its
+origin, and a grown frame, and append-only growth of the store; a returned
+value moreover satisfies `Q` in the grown frame. -/
 def EnginePost (W : World) (names : verified_arena.Arena env.NameKey) (G : Ghost) (Δ : Ctx)
     (self : nbe.Engine) {α : Type} (out : core.result.Result α error_ast.Error × nbe.Engine)
-    (Q : Ctx → Rd → α → Prop) : Prop :=
-  ∃ G' Δ', GhostExtends G G' ∧ FrameGrows Δ Δ' ∧ Inv W G' Δ' names out.2 ∧
-    StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
-    ∀ v, out.1 = .Ok v → Q Δ' (Rd.ofEngine names out.2) v
+    (Q : Ctx → Ghost → Rd → α → Prop) : Prop :=
+  ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names self) ∧ FrameGrows Δ Δ' ∧
+    Inv W G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
+    ∀ v, out.1 = .Ok v → Q Δ' G' (Rd.ofEngine names out.2) v
 
-/-- A returned value reads as a code scoped by the inputs and related to them by `rel`. -/
-def ValOut (key : Nat → Prop) (rel : Ctx → CVal → Prop) (Δ' : Ctx) (R : Rd) (v : nbe.V) : Prop :=
-  ∃ b, ReadsVal R v b ∧ ScopedBy key b ∧ rel Δ' b
+/-- A returned value reads as a code scoped by the inputs, usable wherever the
+inputs' origin `o` is, and related to them by `rel` in every current frame `o`
+allows at the call's checking scope, so that a caller may record it as cache
+evidence for its key. -/
+def ValOut (key : Nat → Prop) (o : LocalOrigin) (rel : Ctx → CVal → Prop) (Δ' : Ctx) (G' : Ghost)
+    (R : Rd) (v : nbe.V) : Prop :=
+  ∃ b, ReadsVal R v b ∧ ScopedBy key b ∧ UsableBy o (G'.handles.val v) ∧
+    AtOrigin G' o Δ' fun Δ'' => rel Δ'' b
 
-/-- The contract of an evaluator entry point: from an environment reading as
-`σ`, scoped below the binder depth, a returned value is an evaluation of the term. -/
+/-- The origin of evaluating or inferring term `e` under environment `env`. -/
+noncomputable def Ghost.termOrigin (G : Ghost) (W : World) (Δ : Ctx) (env : nbe.EnvId)
+    (e : Std.U32) : LocalOrigin :=
+  (G.handles.env env).join (Nbe.termOrigin W Δ e)
+
+/-- The origin of a pair of values. -/
+def Ghost.pairOrigin (G : Ghost) (v w : nbe.V) : LocalOrigin :=
+  (G.handles.val v).join (G.handles.val w)
+
+/-- The contract of an evaluator entry point: from a usable environment reading
+as `σ`, scoped below the binder depth, a returned value is an evaluation of the
+term. -/
 def EvalContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.EnvId → Std.U32 →
       Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) env e out, f self env e = ok out →
     ∀ G Δ σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth →
-      EnginePost W names G Δ self out (ValOut σ.Below fun Δ' a => EvalD W Δ' σ e a)
+      G.UsableEnv Δ env →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' a => EvalD W Δ'' σ e a) Δ' G')
 
 /-- The contract of inference: the grade is full when checking. -/
 def InferContract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -134,19 +142,23 @@ def InferContract (W : World) (names : verified_arena.Arena env.NameKey)
       Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) check env e out, f self check env e = ok out →
     ∀ G Δ σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth →
+      G.UsableEnv Δ env →
       EnginePost W names G Δ self out
-        (ValOut σ.Below fun Δ' τ => InferD W Δ' (if check then .full else .io) σ e τ)
+        (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e)
+          (fun Δ'' τ => InferD W Δ'' (if check then .full else .io) σ e τ) Δ' G')
 
-/-- The contract of an operation on one value, relating its code to the result's. -/
+/-- The contract of an operation on one usable value, relating its code to the result's. -/
 def ValContract (W : World) (names : verified_arena.Arena env.NameKey)
     (rel : Ctx → CVal → CVal → Prop)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
     Prop :=
   ∀ (self : nbe.Engine) v out, f self v = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
-      EnginePost W names G Δ self out (ValOut a.Below fun Δ' b => rel Δ' a b)
+      G.UsableVal Δ v →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut a.Below (G.handles.val v) (fun Δ'' b => rel Δ'' a b) Δ' G')
 
-/-- The contract of an operation on two values. -/
+/-- The contract of an operation on two usable values. -/
 def Val2Contract (W : World) (names : verified_arena.Arena env.NameKey)
     (rel : Ctx → CVal → CVal → CVal → Prop)
     (f : nbe.Engine → nbe.V → nbe.V →
@@ -155,8 +167,10 @@ def Val2Contract (W : World) (names : verified_arena.Arena env.NameKey)
   ∀ (self : nbe.Engine) v w out, f self v w = ok out →
     ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
       ReadsVal (Rd.ofEngine names self) w b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ v → G.UsableVal Δ w →
       EnginePost W names G Δ self out
-        (ValOut (fun k => a.Below k ∧ b.Below k) fun Δ' c => rel Δ' a b c)
+        (fun Δ' G' => ValOut (fun k => a.Below k ∧ b.Below k) (G.pairOrigin v w)
+          (fun Δ'' c => rel Δ'' a b c) Δ' G')
 
 /-- The contract of conversion: a positive verdict is a conversion derivation. -/
 def ConvContract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -166,7 +180,9 @@ def ConvContract (W : World) (names : verified_arena.Arena env.NameKey)
   ∀ (self : nbe.Engine) v w out, f self v w = ok out →
     ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
       ReadsVal (Rd.ofEngine names self) w b → a.Below Δ.depth → b.Below Δ.depth →
-      EnginePost W names G Δ self out fun Δ' _ r => r = true → ConvD W Δ' a b
+      G.UsableVal Δ v → G.UsableVal Δ w →
+      EnginePost W names G Δ self out fun Δ' G' _ r =>
+        r = true → AtOrigin G' (G.pairOrigin v w) Δ' fun Δ'' => ConvD W Δ'' a b
 
 /-- The contract of the proposition test: either verdict is derived. -/
 def PropContract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -174,7 +190,9 @@ def PropContract (W : World) (names : verified_arena.Arena env.NameKey)
     Prop :=
   ∀ (self : nbe.Engine) v out, f self v = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
-      EnginePost W names G Δ self out fun Δ' _ r => Derives W Δ' (.isProp a r)
+      G.UsableVal Δ v →
+      EnginePost W names G Δ self out fun Δ' G' _ r =>
+        AtOrigin G' (G.handles.val v) Δ' fun Δ'' => Derives W Δ'' (.isProp a r)
 
 /-- The contract of one head reduction step: a reduct is derived; no reduct promises nothing. -/
 def StepContract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -182,8 +200,10 @@ def StepContract (W : World) (names : verified_arena.Arena env.NameKey)
       Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) v out, f self v = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
-      EnginePost W names G Δ self out fun Δ' R o =>
-        ∀ r, o = some r → ValOut a.Below (fun Δ' b => Derives W Δ' (.step a b)) Δ' R r
+      G.UsableVal Δ v →
+      EnginePost W names G Δ self out fun Δ' G' R o =>
+        ∀ r, o = some r →
+          ValOut a.Below (G.handles.val v) (fun Δ'' b => Derives W Δ'' (.step a b)) Δ' G' R r
 
 /-- The contract of projection evaluation. -/
 def ProjectContract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -191,8 +211,10 @@ def ProjectContract (W : World) (names : verified_arena.Arena env.NameKey)
       Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) v n i out, f self v n i = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      G.UsableVal Δ v →
       EnginePost W names G Δ self out
-        (ValOut a.Below fun Δ' b => Derives W Δ' (.project a n i.val b))
+        (fun Δ' G' => ValOut a.Below (G.handles.val v)
+          (fun Δ'' b => Derives W Δ'' (.project a n i.val b)) Δ' G')
 
 /-- The contract of an operation returning a universe level of its value. -/
 def LevelContract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -201,7 +223,9 @@ def LevelContract (W : World) (names : verified_arena.Arena env.NameKey)
     Prop :=
   ∀ (self : nbe.Engine) v out, f self v = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
-      EnginePost W names G Δ self out fun Δ' R l => ∃ u, R.LvlReads l u ∧ rel Δ' a u
+      G.UsableVal Δ v →
+      EnginePost W names G Δ self out fun Δ' G' R l =>
+        ∃ u, R.LvlReads l u ∧ AtOrigin G' (G.handles.val v) Δ' fun Δ'' => rel Δ'' a u
 
 /-- The contract of projection typing: the grade is full when checking. -/
 def ProjTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -210,18 +234,20 @@ def ProjTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
   ∀ (self : nbe.Engine) s st n i check out, f self s st n i check = ok out →
     ∀ G Δ a T, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) s a →
       ReadsVal (Rd.ofEngine names self) st T → a.Below Δ.depth → T.Below Δ.depth →
+      G.UsableVal Δ s → G.UsableVal Δ st →
       EnginePost W names G Δ self out
-        (ValOut (fun k => a.Below k ∧ T.Below k) fun Δ' τ =>
-          ProjTypeD W Δ' (if check then .full else .io) a T n i.val τ)
+        (fun Δ' G' => ValOut (fun k => a.Below k ∧ T.Below k) (G.pairOrigin s st) (fun Δ'' τ =>
+          ProjTypeD W Δ'' (if check then .full else .io) a T n i.val τ) Δ' G')
 
-/-- The contract of a constant's type at universe arguments. -/
+/-- The contract of a constant's type at universe arguments: an independent result. -/
 def ConstTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → Std.U32 → nbe.List →
       Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) n l out, f self n l = ok out →
     ∀ G Δ us, Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads l us →
       EnginePost W names G Δ self out
-        (ValOut (fun _ => True) fun Δ' T => Derives W Δ' (.constType n us T))
+        (fun Δ' G' => ValOut (fun _ => True) .independent
+          (fun Δ'' T => Derives W Δ'' (.constType n us T)) Δ' G')
 
 /-- The contract of a string literal's type: the grade is full when checking. -/
 def StringTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -229,8 +255,10 @@ def StringTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
       Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) v check out, f self v check = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      G.UsableVal Δ v →
       EnginePost W names G Δ self out
-        (ValOut a.Below fun Δ' τ => Derives W Δ' (.stringType (if check then .full else .io) a τ))
+        (fun Δ' G' => ValOut a.Below (G.handles.val v)
+          (fun Δ'' τ => Derives W Δ'' (.stringType (if check then .full else .io) a τ)) Δ' G')
 
 /-- The contract of reading a value as a numeral. -/
 def AsNatContract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -240,19 +268,15 @@ def AsNatContract (W : World) (names : verified_arena.Arena env.NameKey)
     Prop :=
   ∀ (self : nbe.Engine) v out, f self v = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
-      EnginePost W names G Δ self out fun Δ' _ o =>
-        ∀ b, o = some b → ∃ k, Spec.NatReads b k ∧ Derives W Δ' (.asNat a k)
+      G.UsableVal Δ v →
+      EnginePost W names G Δ self out fun Δ' G' _ o =>
+        ∀ b, o = some b → ∃ k, Spec.NatReads b k ∧
+          AtOrigin G' (G.handles.val v) Δ' fun Δ'' => Derives W Δ'' (.asNat a k)
 
-/-- The contract of a binder's domain. A memo hit is used only where its
-insertion-time local context allows the frame; establishing that for every
-input is the cache reachability invariant's obligation. -/
+/-- The contract of a binder's domain. -/
 def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
-    Prop :=
-  ∀ (self : nbe.Engine) v out, f self v = ok out →
-    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
-      (G.origins.domains v).Allows Δ →
-      EnginePost W names G Δ self out (ValOut a.Below fun Δ' D => Derives W Δ' (.dom a D))
+    Prop := ValContract W names (fun Δ a D => Derives W Δ (.dom a D)) f
 
 /-! ## The contracts of the shared fixed point
 
@@ -716,7 +740,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact admissible_const_true
   apply admissible_and
   · exact Proof.Core.lam_domain.admissible (DomainContract W names)
-      (by unfold DomainContract; admissible_ok_imp)
+      (by unfold DomainContract ValContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.sort_level.admissible
       (LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)))
