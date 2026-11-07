@@ -1,5 +1,6 @@
 import Proof.Nbe.Lookup
 import Proof.Nbe.Use
+import Proof.Nbe.TermStore
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
 
@@ -76,6 +77,7 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   store : StoreInv W (Rd.ofEngine names en)
   cache : CacheOK W G (Rd.ofEngine names en)
   handles : HandlesOK W G.handles (Rd.ofEngine names en)
+  termStore : TermViewWF W en
 
 /-- A frame after a call: the same depth, scope and local context, with more locals. -/
 structure FrameGrows (Δ Δ' : Ctx) : Prop where
