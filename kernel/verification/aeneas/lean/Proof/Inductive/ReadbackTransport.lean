@@ -8,7 +8,8 @@ open Nbe
 
 private theorem under_frame {Δ Δ' : Ctx} (frame : FrameGrows Δ Δ') :
     FrameGrows {Δ with depth := Δ.depth + 1} {Δ' with depth := Δ'.depth + 1} :=
-  ⟨by simp only [frame.depth], frame.scope, frame.context, ⟨frame.extends_.params, frame.extends_.locals⟩⟩
+  ⟨by simp only [frame.depth], frame.scope, frame.context, ⟨frame.extends_.params, frame.extends_.locals⟩,
+    frame.termLocals⟩
 
 /-- Mathematical read-back persists when terms and the world extend and the checking frame gains locals at the same depth. Its expression retains its exact syntax. -/
 theorem CodeReadback.transport {W t environment locals Δ code expr}
