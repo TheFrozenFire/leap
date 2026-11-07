@@ -122,7 +122,19 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_change(&mut self, t_stx: &Syntax, loc: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let target = self.goal_type(g);
-        let hyps: Vec<u32> = if loc.nargs() == 0 { Vec::new() } else { self.local_ids(&loc.arg(0).arg(1).arg(0))? };
+        let hyps: Vec<u32> = match self.expand_location(loc) {
+            Some((hs, false)) => {
+                let mut out = Vec::new();
+                for h in &hs {
+                    let Some(n) = h.ident_name() else { return err("change at: hypothesis expected") };
+                    let Some((x, _)) = self.resolve_local(n) else { return err("change at: unknown hypothesis") };
+                    out.push(self.m.fvar_id(x));
+                }
+                out
+            }
+            Some((hs, true)) if hs.is_empty() => Vec::new(),
+            _ => return err("change: one hypothesis or the target expected"),
+        };
         let old = match hyps.as_slice() {
             [] => target,
             [h] => self.m.fdecl(*h).ty,

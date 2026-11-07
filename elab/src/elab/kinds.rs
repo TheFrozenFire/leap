@@ -156,6 +156,7 @@ kinds! {
     tactic_rewrite = "Lean.Parser.Tactic.rewriteSeq",
     tactic_rwa = "Lean.Parser.Tactic.rwa",
     tactic_location_wildcard = "Lean.Parser.Tactic.locationWildcard",
+    tactic_location_type = "Lean.Parser.Tactic.locationType",
     tactic_then_all = "Lean.Parser.Tactic.tactic_<;>_",
     tactic_first = "Lean.Parser.Tactic.first",
     tactic_try = "Lean.Parser.Tactic.tacticTry_",

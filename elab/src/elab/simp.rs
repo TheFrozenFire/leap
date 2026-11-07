@@ -1811,13 +1811,12 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
-        let l = loc.arg(0).arg(1);
-        let wildcard = l.kind() == self.k.tactic_location_wildcard;
+        let location = self.expand_location(loc);
         let mut hyps: Vec<u32> = Vec::new();
         let target;
         let lctx = self.m.mdecl(g).lctx;
         self.m.set_lctx(lctx);
-        if wildcard {
+        if location.is_none() {
             for x in self.m.ctx_fvars(lctx) {
                 let (ty, name) = {
                     let d = self.m.fdecl(x);
@@ -1829,12 +1828,13 @@ impl<C: Core> Elab<C> {
             }
             target = true;
         } else {
-            for h in l.arg(0).args() {
+            let (hs, t) = location.unwrap();
+            for h in &hs {
                 let Some(n) = h.ident_name() else { return err("simp at: hypothesis expected") };
                 let Some((x, _)) = self.resolve_local(n) else { return err("simp at: unknown hypothesis") };
                 hyps.push(self.m.fvar_id(x));
             }
-            target = l.arg(1).nargs() > 0;
+            target = t;
         }
         let mut progress = false;
         let fail = ctx.cfg.fail_if_unchanged;
