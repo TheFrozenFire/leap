@@ -1,6 +1,6 @@
 //! Definitional equality with metavariable assignment (Lean's `ExprDefEq.lean`).
 use super::{Ex, MKind, Meta, R, Transparency as T};
-use crate::env::{Hints, Kind};
+use crate::env::{Hints, Kind, TCache};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::name::Name;
@@ -598,9 +598,17 @@ impl Meta {
         let fv: Vec<u32> = fvars.iter().map(|&x| self.fvar_id(x)).collect();
         let has_ctx_locals = fv.iter().any(|&x| self.ctx_contains(decl_lctx, x));
         let v = self.instantiate_mvars(v);
-        let mut cache = self.take_map();
-        let r = self.ca_check(m, decl_lctx, &fv, has_ctx_locals, v, &mut cache);
-        self.give_map(cache);
+        let mut seen = self.st.pool.take();
+        let quick = self.ca_quick(m, decl_lctx, &fv, has_ctx_locals, v, &mut seen);
+        self.st.pool.give(seen);
+        let r = if quick {
+            Ok(v)
+        } else {
+            let mut cache = self.take_map();
+            let r = self.ca_check(m, decl_lctx, &fv, has_ctx_locals, v, &mut cache);
+            self.give_map(cache);
+            r
+        };
         match r {
             Ok(v) => {
                 if self.type_occurs(m, v) {
@@ -689,6 +697,43 @@ impl Meta {
             }
         }
         out
+    }
+
+    /// `CheckAssignmentQuick`: whether `ca_check` would return `e` itself without assigning, by checks alone.
+    /// A let-bound free variable outside the context, a metavariable with a delayed assignment and
+    /// one whose context needs restricting are left to `ca_check`.
+    fn ca_quick(&self, m: u32, lctx: super::Ctx, fvars: &[u32], hcl: bool, e: Expr, seen: &mut TCache) -> bool {
+        if !self.st.has_mvar(e) && !self.st.has_fvar(e) || seen.get(e, 0).is_some() {
+            return true;
+        }
+        let ok = match self.st.get(e) {
+            E::App(f, a) => self.ca_quick(m, lctx, fvars, hcl, f, seen) && self.ca_quick(m, lctx, fvars, hcl, a, seen),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                self.ca_quick(m, lctx, fvars, hcl, t, seen) && self.ca_quick(m, lctx, fvars, hcl, b, seen)
+            }
+            E::Let(_, t, v, b, _) => {
+                self.ca_quick(m, lctx, fvars, hcl, t, seen)
+                    && self.ca_quick(m, lctx, fvars, hcl, v, seen)
+                    && self.ca_quick(m, lctx, fvars, hcl, b, seen)
+            }
+            E::Proj(_, _, x) => self.ca_quick(m, lctx, fvars, hcl, x, seen),
+            E::FVar(x) => {
+                self.ctx_contains(lctx, x)
+                    || (self.fvars[x as usize].val.is_none() || self.fvars[x as usize].nondep) && fvars.contains(&x)
+            }
+            E::MVar(n) => {
+                n != m
+                    && !hcl
+                    && self.assignment(n).is_none()
+                    && !self.dassign.contains_key(&n)
+                    && self.is_sub_prefix(self.mvars[n as usize].lctx, lctx, fvars)
+            }
+            _ => true,
+        };
+        if ok {
+            seen.put(e, 0, e);
+        }
+        ok
     }
 
     fn ca_check(
