@@ -475,4 +475,76 @@ def UnderInferPiBT (W : World) (names : verified_arena.Arena env.NameKey)
         fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧
           InferD W Δ'' (if check then .full else .io) (σ.push (.rigidVar k D)) body T ∧ WhnfD W Δ'' T (.sort u))
 
+/-- Importing a term level yields its world reading and preserves the engine. -/
+def ImportLevelBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self j l en G Δ, nbe.Engine.import_level self j = ok (l, en) → Inv W G Δ names self →
+    ∃ u, W.level j = some u ∧ Inv W G Δ names en ∧
+      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧ (Rd.ofEngine names en).LvlReads l u
+
+/-- Level substitution follows the represented environment's universe assignment. -/
+def SubstLevelBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self env l r en G Δ σ u, nbe.Engine.subst_level self env l = ok (r, en) →
+    Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → (Rd.ofEngine names self).LvlReads l u →
+    Inv W G Δ names en ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+      (Rd.ofEngine names en).LvlReads r (u.under σ)
+
+/-- Local lookup returns the current frame's stored local and its origin. -/
+def LocalLookupBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self i out G Δ, Proof.Core.«local» fs self i = ok out → Inv W G Δ names self →
+    EnginePost W names G Δ self out (fun Δ' G' R v => ∃ l,
+      ReadsVal R v (l.code i.val) ∧ Closed (l.code i.val) ∧
+      (G'.handles.val v).Refines (.dependent Δ.context) ∧
+      AtOrigin G' (.dependent Δ.context) Δ' (fun Δ'' => Δ''.locals i.val = some l))
+
+/-- String literal interning preserves the represented term handle. -/
+def StringLiteralBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self e s v en G Δ, nbe.Engine.literal self e = ok (v, en) →
+    Inv W G Δ names self → W.node e = some (.Str s) →
+    EnginePost W names G Δ self (.Ok v, en) (fun Δ' G' =>
+      ValOut (fun _ => True) .independent (fun _ a => a = .str e) Δ' G')
+
+/-- Reading a constant's level list retains its declaration-world arguments. -/
+def ConstLevelsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self e n tus l en G Δ, nbe.Engine.const_levels self e = ok (l, en) →
+    Inv W G Δ names self → W.node e = some (.Const n tus) →
+    ∃ us, W.args tus = some us ∧ Inv W G Δ names en ∧
+      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧ (Rd.ofEngine names en).LvlsReads l us
+
+/-- List substitution follows the represented environment's universe assignment. -/
+def SubstListBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self env l r en G Δ σ us, nbe.Engine.subst_list self env l = ok (r, en) →
+    Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → (Rd.ofEngine names self).LvlsReads l us →
+    Inv W G Δ names en ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+      (Rd.ofEngine names en).LvlsReads r (us.map (·.under σ))
+
+/-- Environment normalization preserves term agreement, binder bounds and origin. -/
+def KeyEnvBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self env e out G Δ σ, nbe.Engine.key_env self env e = ok out →
+    Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth → G.UsableEnv Δ env →
+    EnginePost W names G Δ self out (fun _ G' R key => ∃ σ', EnvRep R key σ' ∧
+      (∀ k, σ.Below k → σ'.Below k) ∧ (G'.handles.env key).Refines (G.handles.env env) ∧ Agree W e σ σ')
+
+/-- A negative local-occurrence query excludes free local nodes from the term. -/
+def HasFreeBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self view e b G Δ, nbe.Engine.view self = ok view → nbe.View.has_free view e = ok b →
+    Inv W G Δ names self → b = false → ¬ HasFree W e
+
+/-- Closed monomorphic term metadata certifies full inference's independence
+of checking parameters and scope; local-table contents remain fixed. -/
+def ScopeIndependentInferBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self view e G Δ, nbe.Engine.view self = ok view → nbe.View.loose view e = ok 0#u64 →
+    nbe.View.polymorphic view e = ok false → Inv W G Δ names self →
+    ∀ Δ' ps sc σ T, InferD W Δ' .full σ e T → InferD W (Δ'.rescope ps sc) .full σ e T
+
+/-- Inference of a term without free locals transports from its normalized
+key to an agreeing environment while retaining the returned captured type. -/
+def InferAgreementBT (W : World) : Prop :=
+  ∀ Δ g σ σ' e T, ¬ HasFree W e → Agree W e σ σ' → InferD W Δ g σ e T → InferD W Δ g σ' e T
+
+/-- Allocated environment and substitution ids exclude the reserved upper id. -/
+def EnvAllocationBoundsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self G Δ env σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+    env.val < 4294967295 ∧ ∀ node, (Rd.ofEngine names self).envAt env = some node → node.subst.val < 4294967295
+
 end Kernel.Proof.Nbe
