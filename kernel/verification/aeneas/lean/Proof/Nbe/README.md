@@ -107,10 +107,10 @@ The definitions in the interface files are shared: a package adds theorem files 
 
 ## Remaining body-case packages
 
-Proved: `eval`, `lam_domain`, and the lambda-type case of `instantiate` (`Bodies.lean`); `whnf`, `whnf_loop`, `as_nat`, `as_nat_loop`, `major_premise`, `major_premise_loop`, `same_family_instance_loop`, `proof_only_structure_loop`, `fields_are_proofs` and its closure, `structure_eta_loop`, `step` with its closure, and `unfold` (`Reduction*.lean`).
+Proved: `eval`, `lam_domain`, and the lambda-type case of `instantiate` (`Bodies.lean`); `whnf`, `whnf_loop`, `as_nat`, `as_nat_loop`, `major_premise`, `major_premise_loop`, `same_family_instance_loop`, `proof_only_structure_loop`, `fields_are_proofs` and its closure, `structure_eta_loop`, `step` with its closure, `unfold`, and `definition` (`Reduction*.lean`).
 
 - Evaluation: `eval_leaf`, `local`, `eval_memo` and its two closures, `eval_compound`, `eval_let`, `eval_let_loop`, `eval_app`, `eval_app_loop`, `eval_lam_args`, `eval_lam_args_loop`, `apply`, `apply_many`, `apply_many_loop`, `apply_elims`, `apply_elims_loop`, `project`, `string_constructor`, `string_list`, `string_list_loop`.
-- Reduction: `definition`, `native_arithmetic`, `iota`, `k_constructor`, `structure_eta`, `proof_only_structure`, `same_family_instance`, `quot`.
+- Reduction: `native_arithmetic`, `iota`, `k_constructor`, `structure_eta`, `proof_only_structure`, `same_family_instance`, `quot`.
 - Conversion: `conv_types`, `conv`, `conv_loop0` and the closure of `conv`, `conv_step`, `conv_cold`, `conv_unit`, `conv_delta`, `conv_spines`, `conv_spines_loop1`, `probe_spines`, `probe_spines_loop1`, `congruent`, `congruent_step`, `congruent_step_loop`, the closure of `congruent_step` and `under01Boolcongruent_stepclosure`, `conv_pis` and its closure, `conv_lambdas` and its closure, `body_type`, `conv_eta` and its closure, `conv_structure_eta`, `conv_structure_eta_loop`, `proof_irrelevant`, `static_proof`, `signature`, `declared_signature`, `telescope_signature` and its closure.
 - Typing: `infer` and its closure, `infer_compound`, its two closures and `infer_compound_loop`, `check_argument`, `value_type` and its closure, `checked_type` and its four closures, `checked_head_type`, `head_type`, `const_type`, `spine_type`, `spine_type_loop`, `instantiate` (Π case), `pi_apply`, `ty_pi`, `ty_value`, `pi_domain`, `type_level` and its two closures, `sort_level`, `is_prop_type` and its two closures, `projection_type`, `projection_type_loop0`, `projection_type_loop0_loop0`, `string_type`.
 - Read-back: `quote`, its two closures and the loop of its first closure; their contracts stay `True` unless a client needs one.
@@ -122,3 +122,5 @@ Body packages allocating handles assign their origins as `Inv.extend` does (the 
 `fields_are_proofs_body` uses the named binder-helper obligation `NeedsBR.UnderBoolSpec`: allocation of a fresh rigid variable, invocation of a callback satisfying its contract, and restoration of binder depth preserve `Inv`.
 
 `step_closure_body` uses `NeedsBR.ApplyElimsSpec`, the evaluation package's invariant-preserving elimination application contract. Its local branch evaluates under `StoreInv.root` and restricts the resulting origin using `HandlesOK.localHeads`; `ReductionSpines.lean` proves the spine reader and its argument-origin preservation.
+
+`definition_body` uses `NeedsBR.SubstRootSpec` for substitution-root allocation and `NeedsBR.DefinitionSyntaxSpec` for the installed definition body's absence of free locals in the engine's frozen term view; its unfolded-memo write is proved in `ReductionDefinition.lean`.
