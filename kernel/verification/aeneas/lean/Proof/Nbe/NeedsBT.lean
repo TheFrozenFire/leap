@@ -446,4 +446,33 @@ def DeclKindBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self view n d G Δ, nbe.Engine.view self = ok view → nbe.View.decl view n = ok (.Ok d) →
     Inv W G Δ names self → ∃ di, W.decl n = some di ∧ di.kind = d.kind
 
+/-- Fresh-binder entry for inferred lambdas restores the frame and retains full body inference. -/
+def UnderInferLamBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.infer_compound_closure_call_once W names fs →
+  ∀ self dom env body out, nbe.Engine.under
+    { call_once := Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once fs }
+    self dom (env, body) = ok out → ∀ G Δ D σ,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
+    EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
+    G.UsableVal Δ dom → G.UsableEnv Δ env →
+    EnginePost W names G Δ self out (fun Δ' G' _ _ =>
+      AtOrigin G' (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
+        fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧ InferD W Δ'' .full (σ.push (.rigidVar k D)) body T)
+
+/-- Fresh-binder entry for inferred Π types retains the body's inference and sort level. -/
+def UnderInferPiBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.infer_compound_closure_1_call_once W names fs →
+  ∀ self dom env body check out, nbe.Engine.under
+    { call_once := Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Error.call_once fs }
+    self dom (env, check, body) = ok out → ∀ G Δ D σ,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
+    EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
+    G.UsableVal Δ dom → G.UsableEnv Δ env →
+    EnginePost W names G Δ self out (fun Δ' G' R l => ∃ u, R.LvlReads l u ∧
+      AtOrigin G' (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
+        fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧
+          InferD W Δ'' (if check then .full else .io) (σ.push (.rigidVar k D)) body T ∧ WhnfD W Δ'' T (.sort u))
+
 end Kernel.Proof.Nbe
