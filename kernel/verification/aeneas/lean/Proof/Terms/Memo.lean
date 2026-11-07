@@ -90,4 +90,16 @@ theorem u32_eq_spec : Model.EqSpec core.cmp.EqU32 := by
   intro a b
   simp [core.cmp.EqU32, core.cmp.PartialEqU32, UScalar.eq_equiv]
 
+/-- Lawful map lookup is the finite-map lookup, independently of allocation layout. -/
+theorem map_get_lookup {K V S A H : Type} {eqK : core.cmp.Eq K} {hashK : core.hash.Hash K}
+    {build : core.hash.BuildHasher S H} (heq : Model.EqSpec eqK)
+    (memo : std.collections.hash.map.HashMap K V S A) (key : K) :
+    std.collections.hash.map.HashMap.get eqK hashK build
+      (core.borrow.Borrow.Blanket K) hashK eqK memo key = ok (memo.contents.lookup key) := by
+  classical
+  unfold std.collections.hash.map.HashMap.get
+  rw [show core.borrow.Borrow.Blanket K = ⟨fun k => ok k⟩ from rfl,
+    Model.search_identity eqK heq]
+  simp [Model.FiniteMap.lookup]
+
 end Kernel.Proof.Terms
