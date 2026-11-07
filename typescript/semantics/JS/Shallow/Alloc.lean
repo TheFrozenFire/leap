@@ -513,7 +513,7 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
       · intro p hp e
         exact absurd e.symm (Nat.ne_of_lt (Nat.lt_of_lt_of_le (lt_of_obj? (hr.temps p hp).1) hfr))
     · obtain ⟨-, hrl, -, horig⟩ := hr1.objs z hz hoz
-      refine ⟨hd, hrl, fun hx => absurd hx (hweak hw), horig, ?_, fun p hp => (hr1.temps p hp).2.2 z hz hoz⟩
+      refine ⟨hd, hrl, fun hx => absurd hx (hweak hw), horig, ?_, fun p hp => (hr1.temps p hp).2 z hz hoz⟩
       intro y hy hoy hwy
       rcases hwy with hwx | hwy
       · exact absurd hwx (hweak hw)

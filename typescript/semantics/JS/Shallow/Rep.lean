@@ -188,8 +188,7 @@ structure RepL (Δ : Fn ν) (L : ν → Loc) (Es : List EnvLoc) (scs : List (Sco
   distinct : ∀ x y, Live scs x → Live scs y → (Vars.val s x).isObj → (Vars.val s y).isObj →
     x ≠ y → (x ∈ Δ.writable ∨ y ∈ Δ.writable) → L x ≠ L y
   pins : ∀ p ∈ Δ.pins, L p.1 = p.2
-  temps : ∀ p ∈ Δ.temps, st.obj? p.1 = some p.2 ∧ Δ.s₀.objs.size ≤ p.1 ∧
-    ∀ x, Live scs x → (Vars.val s x).isObj → L x ≠ p.1
+  temps : ∀ p ∈ Δ.temps, st.obj? p.1 = some p.2 ∧ ∀ x, Live scs x → (Vars.val s x).isObj → L x ≠ p.1
 
 /-- The representation relation: the code runs in the first record of `Es`. -/
 def Rep (Δ : Fn ν) (Es : List EnvLoc) (scs : List (Scope ν)) (s : σ) (st : State) : Prop :=
@@ -608,13 +607,13 @@ theorem extend {Es : List EnvLoc} {scs : List (Scope ν)} {st' : State} (h : Rep
   nodup := h.nodup
   oks := h.oks
   objs := fun x hx' ho => by
-    obtain ⟨hd, h1, h2, h3⟩ := h.objs x hx' ho
-    exact ⟨hd.kept hx.kept, h1, h2, h3⟩
+    obtain ⟨hd, h1, h3⟩ := h.objs x hx' ho
+    exact ⟨hd.kept hx.kept, h1, h3⟩
   distinct := h.distinct
   pins := h.pins
   temps := fun p hp => by
-    obtain ⟨h1, h2, h3⟩ := h.temps p hp
-    exact ⟨(hx.obj _ (lt_of_obj? h1)).trans h1, h2, h3⟩
+    obtain ⟨h1, h3⟩ := h.temps p hp
+    exact ⟨(hx.obj _ (lt_of_obj? h1)).trans h1, h3⟩
 
 /-- The same state for a shallow state that agrees on the variables of the scopes. -/
 theorem congr {Es : List EnvLoc} {scs : List (Scope ν)} {s' : σ} (h : RepL Δ L Es scs s st)
@@ -626,8 +625,8 @@ theorem congr {Es : List EnvLoc} {scs : List (Scope ν)} {s' : σ} (h : RepL Δ 
     fun x hx ho => by rw [hl x hx] at ho ⊢; exact h.objs x hx ho,
     fun x y hx hy ho1 ho2 => by rw [hl x hx] at ho1; rw [hl y hy] at ho2; exact h.distinct x y hx hy ho1 ho2,
     h.pins, fun p hp => by
-      obtain ⟨h1, h2, h3⟩ := h.temps p hp
-      exact ⟨h1, h2, fun x hx ho => by rw [hl x hx] at ho; exact h3 x hx ho⟩⟩
+      obtain ⟨h1, h3⟩ := h.temps p hp
+      exact ⟨h1, fun x hx ho => by rw [hl x hx] at ho; exact h3 x hx ho⟩⟩
 
 /-- Writing a scalar variable. -/
 theorem assign {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L (E :: es) scs s st)
@@ -670,8 +669,8 @@ theorem assign {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : RepL
     rw [hval x hxe] at ho1; rw [hval y hye] at ho2
     exact h.distinct x y hx hy ho1 ho2 hxy
   · intro p hp
-    obtain ⟨h1, h2, h3⟩ := h.temps p hp
-    exact ⟨by simpa using h1, h2, fun x hx ho => by
+    obtain ⟨h1, h3⟩ := h.temps p hp
+    exact ⟨by simpa using h1, fun x hx ho => by
       have hxe := hne x ho; rw [hval x hxe] at ho; exact h3 x hx ho⟩
 
 /-- Writing the object of an object variable: the object at its location becomes `o`, which
@@ -724,9 +723,9 @@ theorem writeObj {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
     rw [hkind] at hoy hoz
     exact h.distinct y z hy hz hoy hoz hne
   · intro p hp
-    obtain ⟨h1, h2, h3⟩ := h.temps p hp
+    obtain ⟨h1, h3⟩ := h.temps p hp
     have hne : L x ≠ p.1 := h3 x hx hobj
-    exact ⟨by simpa [hne] using h1, h2, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
+    exact ⟨by simpa [hne] using h1, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
 
 /-- The state after writing the contents of an array variable. -/
 def arrayWrite (st : State) (l : Loc) (vs : List Value) : State :=
@@ -754,8 +753,8 @@ theorem tail {E e : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (Scop
     fun x hx => h.oks x hx.tail, fun x hx => h.objs x hx.tail,
     fun x y hx hy => h.distinct x y hx.tail hy.tail, h.pins,
     fun p hp => by
-      obtain ⟨h1, h2, h3⟩ := h.temps p hp
-      exact ⟨h1, h2, fun x hx => h3 x hx.tail⟩⟩
+      obtain ⟨h1, h3⟩ := h.temps p hp
+      exact ⟨h1, fun x hx => h3 x hx.tail⟩⟩
 
 end RepL
 
@@ -928,8 +927,8 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
       · rw [hpx, hpin, ← hpx]; exact h.pins p hp
     · rw [hL' p.1 hpx]; exact h.pins p hp
   · intro p hp
-    obtain ⟨h1, h2, h3⟩ := h.temps p hp
-    refine ⟨by simpa using h1, h2, fun y hy ho => ?_⟩
+    obtain ⟨h1, h3⟩ := h.temps p hp
+    refine ⟨by simpa using h1, fun y hy ho => ?_⟩
     by_cases hye : y = sl.var
     · subst hye; exact (hobj ho).2.2.2.2.2 p hp
     · obtain ⟨h4, h5, h6⟩ := hold y hy hye
@@ -972,8 +971,8 @@ theorem push {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : RepL �
     fun y z hy hz => h.distinct y z (hlive y hy) (hlive z hz), h.pins, fun p hp => ?_⟩
   · obtain ⟨hd, h3, h4, h5⟩ := h.objs y (hlive y hy) ho
     exact ⟨hd.of_objs rfl rfl, h3, h4, h5⟩
-  · obtain ⟨h1, h2, h3⟩ := h.temps p hp
-    exact ⟨by simpa [State.obj?] using h1, h2, fun x hx => h3 x (hlive x hx)⟩
+  · obtain ⟨h1, h3⟩ := h.temps p hp
+    exact ⟨by simpa [State.obj?] using h1, fun x hx => h3 x (hlive x hx)⟩
 
 end RepL
 

@@ -55,6 +55,45 @@ theorem simE_binary {α β γ : Type} [Enc α] [Enc β] [Enc γ] {op : BinaryOp}
   obtain ⟨h1, h2⟩ := hg a b c' oa ob hc
   exact ⟨_, h1, rfl, h2, hrep'⟩
 
+/-- `l op r` with `r` without effects, evaluated after `l`. -/
+theorem simE_binaryL {α β γ : Type} [Enc α] [Enc β] [Enc γ] {op : BinaryOp} {l r : Expr}
+    {ml : σ → Option (α × σ)} {fr : σ → Option β} (hop : op ≠ .instanceof ∧ op ≠ .in)
+    (hl : SimE Δ scs l ml) (hr : SimPure Δ scs r fr) (g : α → β → Option γ)
+    (hg : ∀ a b c, Enc.ok a → Enc.ok b → g a b = some c →
+      binaryP op (Enc.enc a) (Enc.enc b) = some (Enc.enc c) ∧ Enc.ok c) :
+    SimE Δ scs (.binary op l r)
+      (fun s => (ml s).bind fun p => (fr p.2).bind fun b => (g p.1 b).map fun c => (c, p.2)) := by
+  intro L E es s st c s' hrep hm
+  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at hm
+  obtain ⟨⟨a, s₁⟩, ha, b, hb, c', hc, rfl, rfl⟩ := hm
+  refine evalExpr_binary hop (Total.mono (hl L E es s st a s₁ hrep ha) (fun v st₁ ⟨hv, oa, hrep₁⟩ => ?_)
+    (fun _ _ h => h))
+  subst hv
+  obtain ⟨er, ob⟩ := hr L E es s₁ st₁ b hrep₁ hb
+  obtain ⟨h1, h2⟩ := hg a b c' oa ob hc
+  exact Total.of_converges (evalP_converges r er) ⟨_, h1, rfl, h2, hrep₁⟩
+
+/-- `x op= e` as an expression: its value is the new value of `x`. -/
+theorem simE_compound {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (hmut : sl.mutable = true) {op : BinaryOp} {e : Expr} {f : σ → Option α}
+    (he : SimPure Δ scs (.binary op (.ident (VarNames.name sl.var)) e) f)
+    (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Slotted.toS a)
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y) :
+    SimE Δ scs (.assign (some op) (.ident (VarNames.name sl.var)) e) (fun s => (f s).map fun a => (a, upd s a)) := by
+  intro L E es s st a s' hr hm
+  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hm
+  obtain ⟨a', ha, rfl, rfl⟩ := hm
+  obtain ⟨ev, ok⟩ := he L E es s st a' hr ha
+  simp only [evalP] at ev
+  split at ev
+  · cases ev
+  · simp only [Option.bind_eq_some_iff] at ev
+    obtain ⟨old, hold, v, hv, hb⟩ := ev
+    obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a')
+      (by rw [hval]; exact Slotted.scalar a') (by rw [hval]; exact (Slotted.ok_iff a').2 ok)
+    rw [hval, Slotted.enc_toS] at hrun
+    exact total_compound_ident hold hv hb hrun ⟨rfl, ok, hr'⟩
+
 theorem binaryP_iadd (a b c : Int) (ha : a.natAbs ≤ 2^53) (hb : b.natAbs ≤ 2^53) (hc : iadd a b = some c) :
     binaryP .add (Enc.enc a) (Enc.enc b) = some (Enc.enc c) ∧ Enc.ok c := by
   simp only [iadd, safe] at hc; split at hc <;> cases hc
@@ -238,11 +277,11 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
     rw [hkind] at hoy hoz
     exact h.distinct y z hy hz hoy hoz hyz
   · intro p hp
-    obtain ⟨h1, h2, h3⟩ := h.temps p hp
+    obtain ⟨h1, h3⟩ := h.temps p hp
     have hpn : p.1 ∉ eff.map (fun p => L p.1) := by
       intro hm; obtain ⟨q, hq, he⟩ := List.mem_map.1 hm
       exact h3 q.1 (hlive q hq).1 (hobjp q hq) he
-    exact ⟨by rw [hkept p.1 (lt_of_obj? h1) hpn]; exact h1, h2, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
+    exact ⟨by rw [hkept p.1 (lt_of_obj? h1) hpn]; exact h1, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
 
 /-- A call whose postcondition is the callee's `CallPost` with the arrays of the variables `eff`
 keeps the representation with the shallow state `s'`, where those variables hold the new

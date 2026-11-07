@@ -168,8 +168,8 @@ theorem RepL.copy {E e' : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List
     h.oks, fun y hy ho => ?_, h.distinct, h.pins, fun p hp => ?_⟩
   · obtain ⟨hd, h3, h4, h5⟩ := h.objs y hy ho
     exact ⟨hd.of_objs rfl rfl, h3, h4, h5⟩
-  · obtain ⟨h1, h2, h3⟩ := h.temps p hp
-    exact ⟨by simpa [State.obj?] using h1, h2, h3⟩
+  · obtain ⟨h1, h3⟩ := h.temps p hp
+    exact ⟨by simpa [State.obj?] using h1, h3⟩
 
 end copy
 

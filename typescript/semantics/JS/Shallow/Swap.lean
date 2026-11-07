@@ -261,9 +261,9 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
     rw [hkind] at hoy hoz
     exact h.distinct y z hy hz hoy hoz hne
   · intro p hp
-    obtain ⟨h1, h2, h3⟩ := h.temps p hp
+    obtain ⟨h1, h3⟩ := h.temps p hp
     have hne : p.1 ≠ L x := fun e => h3 x hx hox e.symm
-    exact ⟨by rw [hobj p.1 (lt_of_obj? h1) hne]; exact h1, h2, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
+    exact ⟨by rw [hobj p.1 (lt_of_obj? h1) hne]; exact h1, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
 
 end RepL
 

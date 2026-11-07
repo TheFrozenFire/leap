@@ -900,6 +900,24 @@ export function generate(file: string): string {
         if (t.k !== k) fail(e, `${m} gives a ${k}`);
         return { model: `((${r.model}).bind fun ${x} => (${n.model}).map fun ${y} => ${fnm}).map fun a => (a, s)`, proof: `(${lem} ${r.proof} rfl ${n.proof} rfl)` };
       }
+      if (ts.isBinaryExpression(e) && isAssign(e.operatorToken.kind) && e.operatorToken.kind !== ts.SyntaxKind.EqualsToken && ts.isIdentifier(e.left)) {
+        const sl = find(scs, e.left);
+        if (isObj(sl.v.ty) || !sl.mutable) fail(e, 'compound assignment to a mutable scalar');
+        if (!tyEq(sl.v.ty, t as Ty)) fail(e, 'the assigned variable does not have the expected type');
+        const v = pureVirtual(e.left, e.operatorToken.getText(source).slice(0, -1), e.right, scs, sl.v.ty);
+        return { model: `(${v.model}).map fun a => (a, ${setter(sl.v)} s a)`, proof: `(simE_compound ${SCS(scs)} (sl := ${slotLit(sl)}) ${inScope} rfl rfl ${v.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})` };
+      }
+      if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source)) && hasEffects(e.left) && !hasEffects(e.right)) {
+        const op = e.operatorToken.getText(source);
+        if (t.k !== 'num' && t.k !== 'int') fail(e, 'arithmetic on numbers');
+        const l = effE(e.left, scs, t, false);
+        const r = stored(e.right, scs, t as Ty);
+        const tag = { '+': 'add', '-': 'sub', '*': 'mul' }[op]!;
+        const [g, hg] = t.k === 'int'
+          ? [{ '+': 'iadd', '-': 'isub', '*': 'imul' }[op]!, op === '+' ? 'binaryP_iadd' : fail(e, 'integer arithmetic after an effect is addition')]
+          : [`(fun a b => some (Number.${tag} a b))`, '(fun a b c _ _ h => by cases h; exact ⟨by simp [binaryP, Enc.enc], trivial⟩)'];
+        return { model: `(${l.model}).bind fun p => (${r.model.replace(/\bs\./g, 'p.2.')}).bind fun b => (${g} p.1 b).map fun c => (c, p.2)`, proof: `(simE_binaryL (op := .${tag}) (by simp) ${l.proof} ${r.proof} ${g} ${hg})` };
+      }
       if (ts.isTemplateExpression(e)) {
         if (t.k !== 'str') fail(e, 'a template is a string');
         const subs = e.templateSpans.map(sp => {
@@ -926,6 +944,7 @@ export function generate(file: string): string {
       const w = (m: ts.Node) => {
         if (ts.isCallExpression(m) && (isModuleCall(m) || (ts.isPropertyAccessExpression(m.expression) && ['slice', 'startsWith', 'includes', 'indexOf'].includes(m.expression.name.text)))) r = true;
         if (ts.isTemplateExpression(m)) r = true;
+        if (ts.isBinaryExpression(m) && isAssign(m.operatorToken.kind)) r = true;
         ts.forEachChild(m, w);
       };
       w(n);

@@ -1,0 +1,3 @@
+import JS.Verify
+
+verify_ts "../generated/append.ts"

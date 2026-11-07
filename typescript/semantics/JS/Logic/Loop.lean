@@ -152,7 +152,7 @@ theorem evalForOf_rule {s₀ : State} {env : EnvLoc} {r : IteratorRecord} {l : L
         exact (ih (vals.length - (i + 1)) (by omega) (i + 1) s2 rfl hc).succ
     · have hie : i = vals.length := by have := hi.le; omega
       subst i
-      obtain ⟨s', _, hs, hw, hk, he⟩ := hi.finish
+      obtain ⟨s', _, hs, hw, hk, he, -⟩ := hi.finish
       exact Total.bind_step hs (Total.pure (hdone s s' hI hw hk he))
 
 /-- A frame survives an iterator step that keeps the caller and leaves environments unchanged. -/

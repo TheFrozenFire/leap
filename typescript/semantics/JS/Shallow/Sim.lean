@@ -91,13 +91,18 @@ the locations `ps` of the object parameters and the final state: a scalar is its
 object is at a location allocated by the call or at a parameter's, holding its contents. -/
 class Ret (ρ : Type) where
   rel : State → List Loc → ρ → Value → State → Prop
+  mono : ∀ s₀ ps ps' r v st, (∀ l ∈ ps, s₀.objs.size ≤ l ∨ l ∈ ps') → rel s₀ ps r v st → rel s₀ ps' r v st
 
 /-- The relation of a scalar. -/
-@[reducible] def Ret.scalar {ρ : Type} [Enc ρ] : Ret ρ := ⟨fun _ _ r v _ => v = Enc.enc r ∧ Enc.ok r⟩
+@[reducible] def Ret.scalar {ρ : Type} [Enc ρ] : Ret ρ := ⟨fun _ _ r v _ => v = Enc.enc r ∧ Enc.ok r, fun _ _ _ _ _ _ _ h => h⟩
 
 /-- The relation of an object. -/
 @[reducible] def Ret.object {ρ : Type} [Shape ρ] : Ret ρ :=
-  ⟨fun s₀ ps r v st => ∃ l, v = .object l ∧ (Shape.toS r).Holds st l ∧ (s₀.objs.size ≤ l ∨ l ∈ ps)⟩
+  ⟨fun s₀ ps r v st => ∃ l, v = .object l ∧ (Shape.toS r).Holds st l ∧ (s₀.objs.size ≤ l ∨ l ∈ ps),
+    fun _ _ _ _ _ _ hps ⟨l, hv, hh, hl⟩ => ⟨l, hv, hh, by
+      rcases hl with hl | hl
+      · exact .inl hl
+      · exact hps l hl⟩⟩
 
 instance : Ret Number := Ret.scalar
 instance : Ret Int := Ret.scalar
