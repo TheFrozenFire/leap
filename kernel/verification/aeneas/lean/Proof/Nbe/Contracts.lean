@@ -381,8 +381,17 @@ def eval_let_loop (W : World) (names : verified_arena.Arena env.NameKey)
 def eval_app (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   EvalContract W names (Proof.Core.eval_app fs)
-def eval_app_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_app_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (self : nbe.Engine) env e head (args : Slice U32) f i out,
+    Proof.Core.eval_app_loop fs self env e head args f i = ok out →
+    ∀ G Δ σ a, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      ReadsVal (Rd.ofEngine names self) f a → σ.Below Δ.depth → a.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableVal Δ f → i.val ≤ args.val.length →
+      EnginePost W names G Δ self (appLoopResult out)
+        (fun Δ' G' => ValOut (fun k => σ.Below k ∧ a.Below k)
+          (appOrigin G W Δ env f args.val)
+          (fun Δ'' r => AppTermsD W Δ'' σ args.val i.val a r) Δ' G')
 def eval_lam_args (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ (self : nbe.Engine) env (args : Slice U32) i lenv body out,
@@ -750,7 +759,17 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.eval_app.admissible (EvalContract W names)
       (by unfold EvalContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.eval_app_loop.admissible
+      (fun f => ∀ (self : nbe.Engine) env e head (args : Slice U32) v i out,
+    f self env e head args v i = ok out →
+    ∀ G Δ σ a, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      ReadsVal (Rd.ofEngine names self) v a → σ.Below Δ.depth → a.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableVal Δ v → i.val ≤ args.val.length →
+      EnginePost W names G Δ self (appLoopResult out)
+        (fun Δ' G' => ValOut (fun k => σ.Below k ∧ a.Below k)
+          (appOrigin G W Δ env v args.val)
+          (fun Δ'' r => AppTermsD W Δ'' σ args.val i.val a r) Δ' G'))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.eval_lam_args.admissible
       (fun f => ∀ (self : nbe.Engine) env (args : Slice U32) i lenv body out,

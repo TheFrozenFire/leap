@@ -100,4 +100,89 @@ theorem LamArgsD.atOrigin_grow {W} {G G' : Ghost} {o Δ σ args τ body i τ' bo
   rw [hc]
   exact hT _ _ _ hl
 
+/-- Applying the remaining expression arguments from right to left. -/
+inductive AppTermsD (W : World) (Δ : Ctx) (σ : CEnv) (args : List U32) :
+    Nat → CVal → CVal → Prop where
+  | done {f} : AppTermsD W Δ σ args 0 f f
+  | next {i term a f f' r} : args[i]? = some term → EvalD W Δ σ term a →
+      Derives W Δ (.apply f a f') → AppTermsD W Δ σ args i f' r →
+      AppTermsD W Δ σ args (i + 1) f r
+
+/-- Argument application evidence persists as local declarations grow. -/
+theorem AppTermsD.locals_mono {W Δ σ args i f r}
+    (h : AppTermsD W Δ σ args i f r) {Δ'} (hx : FrameExtends Δ Δ') :
+    AppTermsD W Δ' σ args i f r := by
+  induction h with
+  | done => exact .done
+  | next hi he ha _ ih => exact .next hi (he.locals_mono hx) (ha.locals_mono hx) ih
+
+/-- Application evidence replays after local-table growth. -/
+theorem AppTermsD.atOrigin_grow {W} {G G' : Ghost} {o Δ σ args i f r}
+    (hT : LocalTable.Grows G.locals G'.locals)
+    (h : AtOrigin G o Δ fun Δ'' => AppTermsD W Δ'' σ args i f r) :
+    AtOrigin G' o Δ fun Δ'' => AppTermsD W Δ'' σ args i f r := by
+  intro Δ'' hc ho hp hs
+  have hd := h (Δ''.restrictTo G.locals) rfl (by cases o <;> exact ho) hp hs
+  refine hd.locals_mono ⟨rfl, fun j l hl => ?_⟩
+  rw [hc]
+  exact hT _ _ _ hl
+
+/-- A finite prefix of ordinary applications, stopping at a remaining argument index. -/
+inductive AppPrefixD (W : World) (Δ : Ctx) (σ : CEnv) (args : List U32) :
+    Nat → CVal → Nat → CVal → Prop where
+  | done {i f} : AppPrefixD W Δ σ args i f i f
+  | next {i term a f f' j r} : args[i]? = some term → EvalD W Δ σ term a →
+      Derives W Δ (.apply f a f') → AppPrefixD W Δ σ args i f' j r →
+      AppPrefixD W Δ σ args (i + 1) f j r
+
+/-- A prefix composes with the remaining argument applications. -/
+theorem AppPrefixD.finish {W Δ σ args i f j g r}
+    (h : AppPrefixD W Δ σ args i f j g) (hr : AppTermsD W Δ σ args j g r) :
+    AppTermsD W Δ σ args i f r := by
+  induction h with
+  | done => exact hr
+  | next hi he ha _ ih => exact .next hi he ha (ih hr)
+
+/-- Application prefixes persist as local declarations grow. -/
+theorem AppPrefixD.locals_mono {W Δ σ args i f j g}
+    (h : AppPrefixD W Δ σ args i f j g) {Δ'} (hx : FrameExtends Δ Δ') :
+    AppPrefixD W Δ' σ args i f j g := by
+  induction h with
+  | done => exact .done
+  | next hi he ha _ ih => exact .next hi (he.locals_mono hx) (ha.locals_mono hx) ih
+
+/-- Application prefixes replay after local-table growth. -/
+theorem AppPrefixD.atOrigin_grow {W} {G G' : Ghost} {o Δ σ args i f j g}
+    (hT : LocalTable.Grows G.locals G'.locals)
+    (h : AtOrigin G o Δ fun Δ'' => AppPrefixD W Δ'' σ args i f j g) :
+    AtOrigin G' o Δ fun Δ'' => AppPrefixD W Δ'' σ args i f j g := by
+  intro Δ'' hc ho hp hs
+  have hd := h (Δ''.restrictTo G.locals) rfl (by cases o <;> exact ho) hp hs
+  refine hd.locals_mono ⟨rfl, fun k l hl => ?_⟩
+  rw [hc]
+  exact hT _ _ _ hl
+
+/-- The dependency of an application loop's environments, function and arguments. -/
+noncomputable def appOrigin (G : Ghost) (W : World) (Δ : Ctx)
+    (env : nbe.EnvId) (f : nbe.V) (args : List U32) : LocalOrigin :=
+  (G.handles.env env).join ((G.handles.val f).join (termsOrigin W Δ args))
+
+/-- The application dependency is usable in the input frame. -/
+theorem appOrigin_allows {G W Δ env f args}
+    (he : G.UsableEnv Δ env) (hf : G.UsableVal Δ f) :
+    (appOrigin G W Δ env f args).Allows Δ :=
+  LocalOrigin.join_allows he (LocalOrigin.join_allows hf (termsOrigin_allows _ _ _))
+
+/-- An argument with locals makes the application dependency contextual. -/
+theorem appOrigin_ne_independent {G W Δ env f args}
+    (hf : ∃ e ∈ args, HasFree W e) : appOrigin G W Δ env f args ≠ .independent := by
+  simp only [appOrigin, termsOrigin, hf, ite_true]
+  cases G.handles.env env <;> cases G.handles.val f <;> simp [LocalOrigin.join]
+
+/-- Both exit forms of the application loop as an engine result. -/
+def appLoopResult : Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
+    (nbe.V × nbe.Engine) → core.result.Result nbe.V error_ast.Error × nbe.Engine
+  | .inl out => out
+  | .inr (v, en) => (.Ok v, en)
+
 end Kernel.Proof.Nbe
