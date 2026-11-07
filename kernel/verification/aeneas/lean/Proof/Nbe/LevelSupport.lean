@@ -73,10 +73,10 @@ theorem CacheOK.levelStore {W G R} (h : CacheOK W G R) (u lists ids eqs)
   unfolded := fun n l t ht => by
     obtain ⟨us, d, value, hints, a, hus, ha, hb, hd, hk, hs, hl, hi, hev⟩ := h.unfolded n l t ht
     exact ⟨us, d, value, hints, a, hx.lvls hus, ha.mono hx, hb, hd, hk, hs, hl, hi, hev⟩
-  rules := fun rhs l t ht => by
-    obtain ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
-      h.rules rhs l t ht
-    exact ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hx.lvls hus, hl, ha.mono hx,
+  rules := fun recursor rhs l t ht => by
+    obtain ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hl, ha, hb, hi, hev⟩ :=
+      h.rules recursor rhs l t ht
+    exact ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hx.lvls hus, hl, ha.mono hx,
       hb, hi, hev⟩
   native := h.native
   signatures := h.signatures
@@ -155,7 +155,7 @@ theorem Inv.levelStore {W G Δ names} {en : nbe.Engine}
     Inv W G Δ names {en with s := levelStore en.s u lists ids eqs} := by
   have hx := StoreExtends.levelStore (Rd.ofEngine names en) u lists ids eqs hu hl
   refine ⟨?_, h.current, h.scope, ?_,
-    ⟨h.store.extended, h.store.classes, h.store.spines, hw⟩,
+    ⟨h.store.extended, h.store.classes, h.store.spines, hw, h.store.strings⟩,
     h.cache.levelStore u lists ids eqs hu hl hids heq, ?_, h.termStore⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_⟩
     · intro i l hl

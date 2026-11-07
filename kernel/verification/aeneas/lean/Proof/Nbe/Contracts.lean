@@ -71,6 +71,8 @@ structure StoreInv (W : World) (R : Rd) : Prop where
   /-- Canonical zero and readable, topologically ordered universe storage.
   Preservation is supplied by the constructor and substitution specifications in `Proof/Levels`. -/
   universes : Levels.UniversesWF R.names R.s.u
+  /-- A string value retains a frozen string-literal term. -/
+  strings : ∀ v e, R.slotVal v = some (.Str e) → ∃ s, W.node e = some (.Str s)
 
 /-- The evaluator's invariant in frame `Δ`: the frame, current for the ghost
 local table and with its checking scope issued at its universe parameters; the
