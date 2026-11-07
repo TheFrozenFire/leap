@@ -1,8 +1,9 @@
 //! The `omega` tactic (Lean's `Elab/Tactic/Omega/Frontend.lean` and `OmegaM.lean`): the goal turned
 //! into `False`, hypotheses into linear facts over atoms with proofs that the linear combinations
 //! evaluate to the original terms, the core procedure of `omega.rs`, and case splits on
-//! disjunctions. The atom list in the proofs is a metavariable, assigned once the atoms are known
-//! (Lean defers building those proofs instead).
+//! disjunctions. The atom list in the proofs is a metavariable, assigned once the atoms are known.
+//! As in Lean, where these proofs are `OmegaM Expr` computations, the proofs that linear combinations
+//! evaluate to their terms are built only for the assumptions a contradiction uses.
 use super::omega::{self, Coeffs, Constraint, Fact, Int, Just, Problem};
 use super::tactic::Goals;
 use super::Elab;
@@ -44,13 +45,40 @@ impl Lc {
     }
 }
 
+/// A proof that a term equals a linear combination evaluated at the atoms, built when a
+/// justification needs it (Lean's `OmegaM Expr` proofs of `asLinearCombo`).
+#[derive(Clone)]
+enum Prf {
+    /// `e = lc.eval atoms` by `rfl` (`mkEvalRflProof`).
+    EvalRfl(Expr, Lc),
+    /// `e = (coordinate i).eval atoms` for the atom `e` at `i` (`mkCoordinateEvalAtomsEq`).
+    Atom(Expr, usize),
+    /// A sum (`true`) or difference of two combinations, from the proofs for the parts.
+    AddSub(bool, Lc, Lc, Rc<Prf>, Rc<Prf>),
+    Neg(Lc, Rc<Prf>),
+    /// A product of two combinations one of which is constant.
+    Mul(Lc, Lc, Rc<Prf>, Rc<Prf>),
+    /// `rw.trans p` for a rewrite `rw : e = e'` and the proof for `e'`.
+    Rewrite(Expr, Rc<Prf>),
+}
+
+/// An assumption `h : x = 0` (`exact`) or `h : 0 ≤ x` of the problem, with the proof for `x`'s linear
+/// combination: its proof of `lc.sat atoms` is built when a justification uses it.
+#[derive(Clone)]
+struct Assumption {
+    h: Expr,
+    exact: bool,
+    lc: Lc,
+    prf: Rc<Prf>,
+}
+
 /// The state of one `omega` run (Lean's `OmegaM` and `MetaProblem`).
 #[derive(Clone)]
 struct State {
     atoms: Vec<Expr>,
     problem: Problem,
-    /// Proofs of the assumptions, in the order `Just::Assumption` refers to them.
-    assumptions: Vec<Expr>,
+    /// The assumptions, in the order `Just::Assumption` refers to them.
+    assumptions: Vec<Assumption>,
     facts: Vec<Expr>,
     disjunctions: Vec<Expr>,
     processed: Vec<Expr>,
@@ -379,140 +407,179 @@ impl<C: Core> Elab<C> {
     }
 
     /// `e = coordinate i` evaluated at the atoms.
-    fn atom_lc(&mut self, st: &mut State, e: Expr, atoms: Expr) -> R<(Lc, Expr, Vec<Expr>)> {
+    fn atom_lc(&mut self, st: &mut State, e: Expr) -> R<(Lc, Prf, Vec<Expr>)> {
         let (i, facts) = self.omega_atom(st, e)?;
         let mut coeffs = vec![Int::zero(); i + 1];
         coeffs[i] = Int::one();
-        let ie = self.m.st().nat_lit(i as u64);
-        let get = self.oapp("Coeffs.get", &[atoms, ie]);
-        let h1 = self.eq_refl_hint(e, get)?;
-        let ce = self.oapp("LinearCombo.coordinate_eval", &[ie, atoms]);
-        let h2 = self.mk_eq_symm(ce)?;
-        let prf = self.eq_trans(h1, h2)?;
-        Ok((Lc { constant: Int::zero(), coeffs }, prf, facts))
+        Ok((Lc { constant: Int::zero(), coeffs }, Prf::Atom(e, i), facts))
+    }
+
+    /// The proof a `Prf` describes.
+    fn prf_term(&mut self, p: &Prf, atoms: Expr) -> R<Expr> {
+        match p {
+            Prf::EvalRfl(e, lc) => {
+                let le = self.lc_expr(lc);
+                let ev = self.oapp("LinearCombo.eval", &[le, atoms]);
+                self.eq_refl_hint(*e, ev)
+            }
+            Prf::Atom(e, i) => {
+                let ie = self.m.st().nat_lit(*i as u64);
+                let get = self.oapp("Coeffs.get", &[atoms, ie]);
+                let h1 = self.eq_refl_hint(*e, get)?;
+                let ce = self.oapp("LinearCombo.coordinate_eval", &[ie, atoms]);
+                let h2 = self.mk_eq_symm(ce)?;
+                self.eq_trans(h1, h2)
+            }
+            Prf::AddSub(add, l1, l2, p1, p2) => {
+                let (p1, p2) = (self.prf_term(p1, atoms)?, self.prf_term(p2, atoms)?);
+                let (le1, le2) = (self.lc_expr(l1), self.lc_expr(l2));
+                let ev = self.oapp(if *add { "LinearCombo.add_eval" } else { "LinearCombo.sub_eval" }, &[le1, le2, atoms]);
+                let c = self.app_m_s(if *add { "Int.add_congr" } else { "Int.sub_congr" }, &[p1, p2])?;
+                let s = self.mk_eq_symm(ev)?;
+                self.eq_trans(c, s)
+            }
+            Prf::Neg(l, p) => {
+                let p = self.prf_term(p, atoms)?;
+                let le = self.lc_expr(l);
+                let ev = self.oapp("LinearCombo.neg_eval", &[le, atoms]);
+                let c = self.app_m_s("Int.neg_congr", &[p])?;
+                let s = self.mk_eq_symm(ev)?;
+                self.eq_trans(c, s)
+            }
+            Prf::Mul(l1, l2, p1, p2) => {
+                let (p1, p2) = (self.prf_term(p1, atoms)?, self.prf_term(p2, atoms)?);
+                let (c1, c2) = (self.list_int(&l1.coeffs), self.list_int(&l2.coeffs));
+                let z1 = self.oapp("Coeffs.isZero", &[c1]);
+                let z2 = self.oapp("Coeffs.isZero", &[c2]);
+                let or = self.mk_const_app("Or", &[], &[z1, z2]);
+                let hdec = self.decide_proof(or)?;
+                let (le1, le2) = (self.lc_expr(l1), self.lc_expr(l2));
+                let ev = self.oapp("LinearCombo.mul_eval", &[le1, le2, atoms, hdec]);
+                let c = self.app_m_s("Int.mul_congr", &[p1, p2])?;
+                let s = self.mk_eq_symm(ev)?;
+                self.eq_trans(c, s)
+            }
+            Prf::Rewrite(rw, p) => {
+                let p = self.prf_term(p, atoms)?;
+                self.eq_trans(*rw, p)
+            }
+        }
+    }
+
+    /// The proof of `lc.sat atoms` for an assumption (Lean's `addEquality_sat`/`addInequality_sat` step).
+    fn assumption_term(&mut self, a: &Assumption, atoms: Expr) -> R<Expr> {
+        let prf = self.prf_term(&a.prf, atoms)?;
+        let p = if a.exact {
+            let s = self.mk_eq_symm(prf)?;
+            self.eq_trans(s, a.h)?
+        } else {
+            self.app_m_s("le_of_le_of_eq", &[a.h, prf])?
+        };
+        let (ce, xe) = (self.int_expr(&a.lc.constant), self.list_int(&a.lc.coeffs));
+        Ok(self.oapp(if a.exact { "addEquality_sat" } else { "addInequality_sat" }, &[ce, xe, atoms, p]))
     }
 
     /// Lean's `asLinearCombo`: a linear combination of the atoms equal to `e : Int`, the proof of
     /// `e = lc.eval atoms`, and new facts.
-    fn as_lc(&mut self, st: &mut State, e: Expr, atoms: Expr, depth: u32) -> R<(Lc, Expr, Vec<Expr>)> {
+    fn as_lc(&mut self, st: &mut State, e: Expr, depth: u32) -> R<(Lc, Prf, Vec<Expr>)> {
         if depth > 200 {
             return err("omega: term too deep");
         }
         if let Some(i) = self.ground_int(e) {
             let lc = Lc { constant: i, coeffs: Vec::new() };
-            let le = self.lc_expr(&lc);
-            let ev = self.oapp("LinearCombo.eval", &[le, atoms]);
-            let p = self.eq_refl_hint(e, ev)?;
-            return Ok((lc, p, Vec::new()));
+            return Ok((lc.clone(), Prf::EvalRfl(e, lc), Vec::new()));
         }
         if let E::FVar(x) = self.m.st_ref().get(e) {
             if let Some(v) = self.fvar_value(x) {
                 let rw = self.eq_refl_hint(e, v)?;
-                return self.lc_rewrite(st, rw, atoms, depth);
+                return self.lc_rewrite(st, rw, depth);
             }
-            return self.atom_lc(st, e, atoms);
+            return self.atom_lc(st, e);
         }
         let (h, a) = self.head_args(e);
         match (h.as_str(), a.len()) {
             ("HAdd.hAdd", 6) | ("HSub.hSub", 6) => {
-                let (l1, p1, f1) = self.as_lc(st, a[4], atoms, depth + 1)?;
-                let (l2, p2, f2) = self.as_lc(st, a[5], atoms, depth + 1)?;
+                let (l1, p1, f1) = self.as_lc(st, a[4], depth + 1)?;
+                let (l2, p2, f2) = self.as_lc(st, a[5], depth + 1)?;
                 let add = h == "HAdd.hAdd";
-                let (le1, le2) = (self.lc_expr(&l1), self.lc_expr(&l2));
-                let ev = self.oapp(if add { "LinearCombo.add_eval" } else { "LinearCombo.sub_eval" }, &[le1, le2, atoms]);
-                let c = self.app_m_s(if add { "Int.add_congr" } else { "Int.sub_congr" }, &[p1, p2])?;
-                let s = self.mk_eq_symm(ev)?;
-                let p = self.eq_trans(c, s)?;
+                let l = if add { l1.add(&l2) } else { l1.sub(&l2) };
                 let mut f = f1;
                 f.extend(f2);
-                Ok((if add { l1.add(&l2) } else { l1.sub(&l2) }, p, f))
+                Ok((l, Prf::AddSub(add, l1, l2, Rc::new(p1), Rc::new(p2)), f))
             }
             ("Neg.neg", 3) => {
-                let (l, p, f) = self.as_lc(st, a[2], atoms, depth + 1)?;
-                let le = self.lc_expr(&l);
-                let ev = self.oapp("LinearCombo.neg_eval", &[le, atoms]);
-                let c = self.app_m_s("Int.neg_congr", &[p])?;
-                let s = self.mk_eq_symm(ev)?;
-                Ok((l.neg(), self.eq_trans(c, s)?, f))
+                let (l, p, f) = self.as_lc(st, a[2], depth + 1)?;
+                Ok((l.neg(), Prf::Neg(l, Rc::new(p)), f))
             }
             ("HMul.hMul", 6) => {
                 let saved = st.clone();
                 let s0 = self.m.save();
-                let (l1, p1, f1) = self.as_lc(st, a[4], atoms, depth + 1)?;
-                let (l2, p2, f2) = self.as_lc(st, a[5], atoms, depth + 1)?;
+                let (l1, p1, f1) = self.as_lc(st, a[4], depth + 1)?;
+                let (l2, p2, f2) = self.as_lc(st, a[5], depth + 1)?;
                 if omega::is_zero(&l1.coeffs) || omega::is_zero(&l2.coeffs) {
-                    let (c1, c2) = (self.list_int(&l1.coeffs), self.list_int(&l2.coeffs));
-                    let z1 = self.oapp("Coeffs.isZero", &[c1]);
-                    let z2 = self.oapp("Coeffs.isZero", &[c2]);
-                    let or = self.mk_const_app("Or", &[], &[z1, z2]);
-                    let hdec = self.decide_proof(or)?;
-                    let (le1, le2) = (self.lc_expr(&l1), self.lc_expr(&l2));
-                    let ev = self.oapp("LinearCombo.mul_eval", &[le1, le2, atoms, hdec]);
-                    let c = self.app_m_s("Int.mul_congr", &[p1, p2])?;
-                    let s = self.mk_eq_symm(ev)?;
                     let mut f = f1;
                     f.extend(f2);
-                    Ok((l1.mul(&l2), self.eq_trans(c, s)?, f))
+                    Ok((l1.mul(&l2), Prf::Mul(l1, l2, Rc::new(p1), Rc::new(p2)), f))
                 } else {
                     *st = saved;
                     self.m.restore(s0);
-                    self.atom_lc(st, e, atoms)
+                    self.atom_lc(st, e)
                 }
             }
             ("HMod.hMod", 6) => match self.ground_nat(a[5]) {
                 Some(k) => {
                     let ke = self.int_expr(&k);
                     let rw = self.oapp("Int.emod_def", &[a[4], ke]);
-                    self.lc_rewrite(st, rw, atoms, depth)
+                    self.lc_rewrite(st, rw, depth)
                 }
-                None => self.atom_lc(st, e, atoms),
+                None => self.atom_lc(st, e),
             },
             ("HDiv.hDiv", 6) => match self.ground_int(a[5]) {
                 Some(i) if i.is_zero() => {
                     let rw = self.oapp("Int.ediv_zero", &[a[4]]);
-                    self.lc_rewrite(st, rw, atoms, depth)
+                    self.lc_rewrite(st, rw, depth)
                 }
                 Some(i) if i.is_negative() => {
                     let ni = self.int_expr(&-i);
                     let rw = self.oapp("Int.ediv_neg", &[a[4], ni]);
-                    self.lc_rewrite(st, rw, atoms, depth)
+                    self.lc_rewrite(st, rw, depth)
                 }
-                _ => self.atom_lc(st, e, atoms),
+                _ => self.atom_lc(st, e),
             },
             ("Min.min", 4) => {
                 let rw = self.oapp("Int.min_def", &[a[2], a[3]]);
-                self.lc_rewrite(st, rw, atoms, depth)
+                self.lc_rewrite(st, rw, depth)
             }
             ("Max.max", 4) => {
                 let rw = self.oapp("Int.max_def", &[a[2], a[3]]);
-                self.lc_rewrite(st, rw, atoms, depth)
+                self.lc_rewrite(st, rw, depth)
             }
             ("Nat.cast", 3) if self.m.st_ref().const_name(a[0]).is_some_and(|c| self.m.st_ref().names.display(c) == "Int") => {
-                self.nat_cast_lc(st, e, a[1], a[2], atoms, depth)
+                self.nat_cast_lc(st, e, a[1], a[2], depth)
             }
             ("Int.negSucc", 1) => {
                 let rw = self.oapp("Int.negSucc_eq", &[a[0]]);
-                self.lc_rewrite(st, rw, atoms, depth)
+                self.lc_rewrite(st, rw, depth)
             }
             ("HPow.hPow", 6) => match self.succ_of(a[5]) {
                 Some(k) if self.ground_int(a[4]).is_some() => {
                     let rw = self.oapp("Int.pow_succ", &[a[4], k]);
-                    self.lc_rewrite(st, rw, atoms, depth)
+                    self.lc_rewrite(st, rw, depth)
                 }
-                _ => self.atom_lc(st, e, atoms),
+                _ => self.atom_lc(st, e),
             },
             ("Prod.fst", 3) | ("Prod.snd", 3) => {
                 let (hp, ap) = self.head_args(a[2]);
-                let E::Const(_, us) = self.m.st_ref().get(self.m.st_ref().app_fn(a[2])) else { return self.atom_lc(st, e, atoms) };
+                let E::Const(_, us) = self.m.st_ref().get(self.m.st_ref().app_fn(a[2])) else { return self.atom_lc(st, e) };
                 if hp != "Prod.mk" || ap.len() != 4 {
-                    return self.atom_lc(st, e, atoms);
+                    return self.atom_lc(st, e);
                 }
                 let us = self.m.st_ref().lv.list_get(us).to_vec();
                 let lemma = if h == "Prod.fst" { "Prod.fst_mk" } else { "Prod.snd_mk" };
                 let rw = self.oapp_l(lemma, &us, &[ap[0], ap[2], ap[1], ap[3]]);
-                self.lc_rewrite(st, rw, atoms, depth)
+                self.lc_rewrite(st, rw, depth)
             }
-            _ => self.atom_lc(st, e, atoms),
+            _ => self.atom_lc(st, e),
         }
     }
 
@@ -533,23 +600,23 @@ impl<C: Core> Elab<C> {
     }
 
     /// Rewrite by `rw : e = e'` and continue with `e'`.
-    fn lc_rewrite(&mut self, st: &mut State, rw: Expr, atoms: Expr, depth: u32) -> R<(Lc, Expr, Vec<Expr>)> {
+    fn lc_rewrite(&mut self, st: &mut State, rw: Expr, depth: u32) -> R<(Lc, Prf, Vec<Expr>)> {
         let t = self.m.infer(rw)?;
         let Some((_, _, rhs)) = self.match_eq(t) else { return err("omega: invalid rewrite rule") };
-        let (lc, p, f) = self.as_lc(st, rhs, atoms, depth + 1)?;
-        Ok((lc, self.eq_trans(rw, p)?, f))
+        let (lc, p, f) = self.as_lc(st, rhs, depth + 1)?;
+        Ok((lc, Prf::Rewrite(rw, Rc::new(p)), f))
     }
 
     /// `handleNatCast`: push the cast through `+`, `*`, `/`, `%`, numerals, and others.
-    fn nat_cast_lc(&mut self, st: &mut State, e: Expr, i: Expr, n: Expr, atoms: Expr, depth: u32) -> R<(Lc, Expr, Vec<Expr>)> {
+    fn nat_cast_lc(&mut self, st: &mut State, e: Expr, i: Expr, n: Expr, depth: u32) -> R<(Lc, Prf, Vec<Expr>)> {
         if let E::FVar(x) = self.m.st_ref().get(n) {
             if let Some(v) = self.fvar_value(x) {
                 let it = self.int_ty();
                 let c = self.mk_const_app("Nat.cast", &[LevelStore::ZERO], &[it, i, v]);
                 let rw = self.eq_refl_hint(e, c)?;
-                return self.lc_rewrite(st, rw, atoms, depth);
+                return self.lc_rewrite(st, rw, depth);
             }
-            return self.atom_lc(st, e, atoms);
+            return self.atom_lc(st, e);
         }
         let (h, a) = self.head_args(n);
         let rw = match (h.as_str(), a.len()) {
@@ -557,7 +624,7 @@ impl<C: Core> Elab<C> {
             ("HAdd.hAdd", 6) => self.oapp("Int.natCast_add", &[a[4], a[5]]),
             ("HMul.hMul", 6) => {
                 let rw = self.oapp("Int.natCast_mul", &[a[4], a[5]]);
-                let (lc, p, mut f) = self.lc_rewrite(st, rw, atoms, depth)?;
+                let (lc, p, mut f) = self.lc_rewrite(st, rw, depth)?;
                 f.push(self.oapp("Int.ofNat_mul_nonneg", &[a[4], a[5]]));
                 return Ok((lc, p, f));
             }
@@ -569,7 +636,7 @@ impl<C: Core> Elab<C> {
                 if h2 == "HSub.hSub" && a2.len() == 6 {
                     self.oapp("Int.ofNat_sub_sub", &[a2[4], a2[5], a[5]])
                 } else {
-                    return self.atom_lc(st, e, atoms);
+                    return self.atom_lc(st, e);
                 }
             }
             ("HPow.hPow", 6) if self.ground_nat(a[4]).is_some() => self.oapp("Int.ofNat_pow", &[a[4], a[5]]),
@@ -577,14 +644,14 @@ impl<C: Core> Elab<C> {
             ("Max.max", 4) => self.oapp("Int.ofNat_max", &[a[2], a[3]]),
             ("Int.toNat", 1) => self.oapp("Int.toNat_eq_max", &[a[0]]),
             ("Int.natAbs", 1) => self.oapp("Int.ofNat_natAbs", &[a[0]]),
-            _ => return self.atom_lc(st, e, atoms),
+            _ => return self.atom_lc(st, e),
         };
-        self.lc_rewrite(st, rw, atoms, depth)
+        self.lc_rewrite(st, rw, depth)
     }
 
     /// `addIntEquality`/`addIntInequality`: `h : x = 0` (or `0 ≤ y`).
-    fn omega_add_int(&mut self, st: &mut State, h: Expr, x: Expr, exact: bool, atoms: Expr) -> R<()> {
-        let (lc, prf, facts) = self.as_lc(st, x, atoms, 0)?;
+    fn omega_add_int(&mut self, st: &mut State, h: Expr, x: Expr, exact: bool) -> R<()> {
+        let (lc, prf, facts) = self.as_lc(st, x, 0)?;
         if self.trace_omega {
             eprintln!("omega add {}: {:?} atoms {}", if exact { "=" } else { "≥" }, lc, st.atoms.len());
         }
@@ -593,16 +660,8 @@ impl<C: Core> Elab<C> {
                 st.facts.insert(0, f);
             }
         }
-        let p = if exact {
-            let s = self.mk_eq_symm(prf)?;
-            self.eq_trans(s, h)?
-        } else {
-            self.app_m_s("le_of_le_of_eq", &[h, prf])?
-        };
-        let (ce, xe) = (self.int_expr(&lc.constant), self.list_int(&lc.coeffs));
-        let pa = self.oapp(if exact { "addEquality_sat" } else { "addInequality_sat" }, &[ce, xe, atoms, p]);
         let i = st.assumptions.len();
-        st.assumptions.push(pa);
+        st.assumptions.push(Assumption { h, exact, lc: lc.clone(), prf: Rc::new(prf) });
         st.problem.add_assumption(&lc.constant, lc.coeffs, exact, i);
         self.omega_solve(st);
         Ok(())
@@ -668,7 +727,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `addFact`: the number of facts added.
-    fn omega_add_fact(&mut self, st: &mut State, h: Expr, atoms: Expr, depth: u32) -> R<usize> {
+    fn omega_add_fact(&mut self, st: &mut State, h: Expr, depth: u32) -> R<usize> {
         if !st.problem.possible() || depth > 64 {
             return Ok(0);
         }
@@ -682,7 +741,7 @@ impl<C: Core> Elab<C> {
             if self.m.st_ref().ex.lbr(y) == 0 && self.m.is_prop(x) && self.m.is_prop(y) {
                 let d = self.classical(x);
                 let h2 = self.oapp_l("Decidable.not_or_of_imp", &[], &[x, y, d, h]);
-                return self.omega_add_fact(st, h2, atoms, depth + 1);
+                return self.omega_add_fact(st, h2, depth + 1);
             }
             return Ok(0);
         }
@@ -692,7 +751,7 @@ impl<C: Core> Elab<C> {
             ("Eq", 3) => match ty(self, a[0]).as_str() {
                 "Int" => {
                     if self.int_lit_val(a[2]).is_some_and(|v| v.is_zero()) {
-                        self.omega_add_int(st, h, a[1], true, atoms)?;
+                        self.omega_add_int(st, h, a[1], true)?;
                         return Ok(1);
                     }
                     self.oapp("Int.sub_eq_zero_of_eq", &[a[1], a[2], h])
@@ -703,7 +762,7 @@ impl<C: Core> Elab<C> {
             ("LE.le", 4) => match ty(self, a[0]).as_str() {
                 "Int" => {
                     if self.int_lit_val(a[2]).is_some_and(|v| v.is_zero()) {
-                        self.omega_add_int(st, h, a[3], false, atoms)?;
+                        self.omega_add_int(st, h, a[3], false)?;
                         return Ok(1);
                     }
                     self.oapp("Int.sub_nonneg_of_le", &[a[3], a[2], h])
@@ -743,8 +802,8 @@ impl<C: Core> Elab<C> {
             ("And", 2) => {
                 let l = self.mk_const_app("And.left", &[], &[a[0], a[1], h]);
                 let r = self.mk_const_app("And.right", &[], &[a[0], a[1], h]);
-                let n1 = self.omega_add_fact(st, l, atoms, depth + 1)?;
-                let n2 = self.omega_add_fact(st, r, atoms, depth + 1)?;
+                let n1 = self.omega_add_fact(st, l, depth + 1)?;
+                let n2 = self.omega_add_fact(st, r, depth + 1)?;
                 return Ok(n1 + n2);
             }
             ("Exists", 2) => {
@@ -765,18 +824,18 @@ impl<C: Core> Elab<C> {
             }
             _ => return Ok(0),
         };
-        self.omega_add_fact(st, next, atoms, depth + 1)
+        self.omega_add_fact(st, next, depth + 1)
     }
 
     /// Lean's `processFacts`.
-    fn omega_process(&mut self, st: &mut State, atoms: Expr) -> R<usize> {
+    fn omega_process(&mut self, st: &mut State) -> R<usize> {
         let mut n = 0;
         while let Some(h) = (!st.facts.is_empty()).then(|| st.facts.remove(0)) {
             if st.processed.contains(&h) {
                 continue;
             }
             st.processed.push(h);
-            n += self.omega_add_fact(st, h, atoms, 0)?;
+            n += self.omega_add_fact(st, h, 0)?;
         }
         Ok(n)
     }
@@ -784,7 +843,7 @@ impl<C: Core> Elab<C> {
     /// The proof of `s.sat' x atoms` a fact's justification makes.
     fn just_proof(&mut self, st: &State, f: &Rc<Fact>, atoms: Expr) -> R<Expr> {
         Ok(match &f.just {
-            Just::Assumption(i) => st.assumptions[*i],
+            Just::Assumption(i) => self.assumption_term(&st.assumptions[*i], atoms)?,
             Just::Tidy(g) => {
                 let p = self.just_proof(st, g, atoms)?;
                 let (s, x) = (self.constraint_expr(&g.constraint), self.list_int(&g.coeffs));
@@ -829,7 +888,7 @@ impl<C: Core> Elab<C> {
         }
         self.goal_type(g);
         let atoms = self.m.st().mvar(atoms_mv);
-        self.omega_process(&mut st, atoms)?;
+        self.omega_process(&mut st)?;
         // Elimination works on a copy: disjunctions are split from the problem before it.
         let mut eliminated = st.problem.clone();
         if eliminated.possible() {
@@ -870,7 +929,7 @@ impl<C: Core> Elab<C> {
             let mut st1 = st.clone();
             st1.facts = vec![h1];
             self.goal_type(g1);
-            let n = self.omega_process(&mut st1, atoms)?;
+            let n = self.omega_process(&mut st1)?;
             if n > 0 {
                 let atoms1 = self.omega_impl(st1, g1, atoms_mv, depth + 1)?;
                 // The second case continues the atom list; the atoms the first case found are new
