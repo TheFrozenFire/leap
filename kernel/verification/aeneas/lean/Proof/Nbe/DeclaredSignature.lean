@@ -18,6 +18,7 @@ theorem declared_info {W G Δ names self n d}
   · obtain ⟨d', di, hd, hw, hr⟩ := hdecl
     change Spec.lookupDecl self.env n = ok (some d') at hd
     unfold nbe.View.decl env.Environment.get at h
+    simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
     rw [show std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash core.cmp.EqU32
@@ -28,6 +29,7 @@ theorem declared_info {W G Δ names self n d}
     cases h
     exact ⟨di, hw, hr⟩
   · unfold nbe.View.decl env.Environment.get at h
+    simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
     rw [show std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash core.cmp.EqU32

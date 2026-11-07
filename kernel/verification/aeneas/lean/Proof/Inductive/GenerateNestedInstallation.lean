@@ -72,6 +72,7 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
             rcases named with ⟨auxiliaryNames, recmap⟩
             dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
             obtain ⟨saved, snapshot, h⟩ := bind_eq_ok h
+            simp only [alloc.sync.Arc.clone, lift] at snapshot
             obtain ⟨⟨generated, temporary⟩, generation, h⟩ := bind_eq_ok h
             dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
             cases generated with
@@ -127,7 +128,8 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
                             have rulesFrame := check_computation_rules_frame rulesChecks
                             refine .inr ⟨counted, translated, prepared, temporary, restored,
                               auxiliaryNames, recmap, auxiliaryDecls, saved, first, names,
-                              naming, generation, restoration, declaration_map_clone_contents snapshot,
+                              naming, generation, restoration,
+                              congrArg (·.contents) (Result.ok_injective snapshot).symm,
                               ?_, head, namesEq, ?_⟩
                             · exact congrArg (·.contents) ((nested_recursor_names_declarations naming).trans
                                 ((replace_ctors_declarations replacement).trans
