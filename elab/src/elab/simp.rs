@@ -759,8 +759,9 @@ impl<C: Core> Elab<C> {
             let res = t;
             for i in 0..out.len() {
                 let xi = self.m.fvar_id(xs[i]);
-                out[i].fwd = doms[i + 1..].iter().any(|&d| self.mentions(d, xi));
                 out[i].res_dep = self.mentions(res, xi);
+                // Lean's `hasFwdDeps`: a later parameter's type or the result type depends on it.
+                out[i].fwd = out[i].res_dep || doms[i + 1..].iter().any(|&d| self.mentions(d, xi));
             }
             Some(out)
         })();
