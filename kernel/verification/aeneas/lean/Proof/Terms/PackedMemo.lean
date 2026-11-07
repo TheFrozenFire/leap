@@ -39,7 +39,7 @@ theorem scope_pack_spec (a b c : U32) : verified_cache.pack a b c = ok (scopeKey
 def PackedMemoWF (P : (U32 × U32 × U32) → U32 → Prop) (memo : verified_cache.Cache) : Prop :=
   MemoWF (fun packed value => ∃ key, packed = scopeKey key ∧ P key value) memo.data
 
-private theorem u128_eq_spec : Model.EqSpec core.cmp.EqU128 := by
+theorem u128_eq_spec : Model.EqSpec core.cmp.EqU128 := by
   intro a b
   simp [core.cmp.EqU128, core.cmp.PartialEqU128, UScalar.eq_equiv]
 
@@ -100,5 +100,19 @@ theorem packed_memo_insert_get {memo key value memo'}
       Model.search_identity _ u128_eq_spec, hc]
     simp [Model.FiniteMap.put]
   simp [verified_cache.Cache.get, scope_pack_spec, hget]
+
+/-- Insertion retains every different packed request. -/
+theorem packed_memo_insert_other {memo key value memo' query}
+    (hne : query ≠ key) (h : verified_cache.Cache.insert memo key value = ok memo') :
+    verified_cache.Cache.get memo' query = verified_cache.Cache.get memo query := by
+  rcases key with ⟨a, b, c⟩
+  rcases query with ⟨x, y, z⟩
+  simp only [verified_cache.Cache.insert, scope_pack_spec, bind_ok] at h
+  obtain ⟨⟨old, next⟩, hi, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hc := map_insert_contents u128_eq_spec hi
+  have hk : scopeKey (x, y, z) ≠ scopeKey (a, b, c) := fun he => hne (scopeKey_injective he)
+  simp [verified_cache.Cache.get, scope_pack_spec, map_get_lookup u128_eq_spec, hc,
+    Model.FiniteMap.lookup_put_other _ _ _ _ hk]
 
 end Kernel.Proof.Terms
