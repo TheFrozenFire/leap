@@ -772,7 +772,7 @@ theorem scope_entry (hs : StoreOK W s) (hl : LibraryOK W s) (henv : ∃ e, s.env
   refine ⟨⟨hext, hstore, ?_, ?_, ?_, ?_, ?_⟩, hflow⟩
   · refine ⟨by rw [scopeState_objs_size]; omega, by simp [scopeState], fun l e he => ?_,
       fun l o ho => .inr (by rw [scopeState_obj?_old (Logic.lt_of_obj? ho)]; exact ho), fun l len w h => ?_,
-      rfl, rfl, fun l e e' h h' => by rw [scopeState_env?_old (Logic.lt_of_env? h), h] at h'; cases h'; rfl⟩
+      rfl, rfl, fun l e e' h h' => by rw [scopeState_env?_old (Logic.lt_of_env? h), h] at h'; cases h'; rfl, rfl⟩
     · exact ⟨e, by rw [scopeState_env?_old (Logic.lt_of_env? he)]; exact he, rfl, rfl, rfl, fun _ => rfl,
         fun _ b hb hi => ⟨b, hb, hi⟩⟩
     · cases hlo : s.obj? l with
@@ -913,13 +913,13 @@ theorem fnState_storeOK {Γ : Ctx} {Ψ : Flow} (hs : StoreOK W s) (hl : LibraryO
 /-- Entering the new record after growing `s` to `sa`: a step from `s` that types the record and
 the closures, changing nothing typed. -/
 theorem Step.fnState_entry {sa : State} {env : EnvLoc} (hsa : StoreOK W sa) (hg : Grows s sa)
-    (hcl : ClosuresFrom s sa) (hok : StoreOK (fnTy W sa bs sh σ decls fds) (fnState sa r fds))
+    (hm : sa.modules = s.modules) (hcl : ClosuresFrom s sa) (hok : StoreOK (fnTy W sa bs sh σ decls fds) (fnState sa r fds))
     (hfr : ∀ p ∈ fds, p.2.inFragment = true) :
     Step W s (fnTy W sa bs sh σ decls fds) (fnState sa r fds) env {} [] where
   ext := fnTy_ext hsa
   ok := hok
   preserves := by
-    have hpa : Preserves W s sa := hg.preserves W
+    have hpa : Preserves W s sa := hg.preserves W hm
     have hpb : Preserves W sa (sa.pushEnv { r with vars := r.vars ++ Logic.functionBindings sa.objs.size fds }) :=
       Preserves.pushEnv
     have hpc : Preserves W (sa.pushEnv { r with vars := r.vars ++ Logic.functionBindings sa.objs.size fds })

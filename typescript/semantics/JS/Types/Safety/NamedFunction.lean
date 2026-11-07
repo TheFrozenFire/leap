@@ -280,7 +280,7 @@ theorem safe_named_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {
   refine ⟨W', ⟨hext, hstore, ?_, ?_, ?_, ?_, ?_⟩, by simp [Value.Valid, selfState]; lomega, hval, ?_⟩
   · refine ⟨by simp [selfState]; omega, by simp [selfState], fun l e he => ?_,
       fun l o ho => .inr (by rw [selfState_obj?_old (Logic.lt_of_obj? ho)]; exact ho), fun l len w h => ?_,
-      rfl, rfl, fun l e e' h h' => by rw [selfState_env?_old (Logic.lt_of_env? h), h] at h'; cases h'; rfl⟩
+      rfl, rfl, fun l e e' h h' => by rw [selfState_env?_old (Logic.lt_of_env? h), h] at h'; cases h'; rfl, rfl⟩
     · exact ⟨e, by rw [selfState_env?_old (Logic.lt_of_env? he)]; exact he, rfl, rfl, rfl, fun _ => rfl,
         fun _ b hb hi => ⟨b, hb, hi⟩⟩
     · cases hlo : s.obj? l with

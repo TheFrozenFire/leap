@@ -355,7 +355,7 @@ theorem Step.pop {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summary}
   preserves := by
     have hp := hst.preserves
     refine ⟨hp.objs_size, by simp [hn], fun l e he => ?_, hp.objs, hp.lengths, hp.intrinsics, hp.globalEnv,
-      fun l e e' he he' => hp.indirect l e e' he (popEnv_env?_some hn he').2⟩
+      fun l e e' he he' => hp.indirect l e e' he (popEnv_env?_some hn he').2, hp.modules⟩
     rw [popEnv_env? hn (Logic.lt_of_env? he)]
     exact hp.envs l e he
   assigns := fun l bs x t e e' hw hm he he' =>

@@ -140,7 +140,7 @@ theorem Grows.storeOK {W : StoreTy} (h : StoreOK W s) (hc : Logic.CellsWF s') : 
   · obtain ⟨e, he, hi⟩ := h.direct l bs hb
     exact ⟨e, by rw [hg.envs]; exact he, hi⟩
 
-theorem Grows.preserves (W : StoreTy) : Preserves W s s' where
+theorem Grows.preserves (W : StoreTy) (hm : s'.modules = s.modules := by rfl) : Preserves W s s' where
   objs_size := hg.objs_size
   envs_size := hg.envs_size ▸ Nat.le_refl _
   envs := fun l e he => ⟨e, by rw [hg.envs]; exact he, rfl, rfl, rfl, fun _ => rfl,
@@ -153,6 +153,7 @@ theorem Grows.preserves (W : StoreTy) : Preserves W s s' where
   intrinsics := hg.intrinsics
   globalEnv := hg.globalEnv
   indirect := fun l _ _ h h' => by rw [hg.envs, h] at h'; cases h'; rfl
+  modules := hm
 
 theorem Grows.assigns (W : StoreTy) (env : EnvLoc) (sm : Summary) (inits : List String) :
     Assigns W s s' env sm inits := by
@@ -163,10 +164,11 @@ theorem Grows.assigns (W : StoreTy) (env : EnvLoc) (sm : Summary) (inits : List 
 
 /-- A step that only allocates objects other than closures. -/
 theorem Grows.step {W : StoreTy} (h : StoreOK W s) (hc : Logic.CellsWF s') (hcl : ClosuresFrom s s')
-    (env : EnvLoc) (sm : Summary) (inits : List String) : Step W s W s' env sm inits where
+    (env : EnvLoc) (sm : Summary) (inits : List String) (hm : s'.modules = s.modules := by rfl) :
+    Step W s W s' env sm inits where
   ext := WorldExtends.refl W
   ok := hg.storeOK h hc
-  preserves := hg.preserves W
+  preserves := hg.preserves W hm
   assigns := hg.assigns W env sm inits
   newObjs := fun _ _ h h' => by rw [h] at h'; cases h'
   newEnvs := fun _ _ h h' => by rw [h] at h'; cases h'

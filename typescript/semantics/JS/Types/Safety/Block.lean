@@ -115,6 +115,7 @@ theorem Preserves.pushEnv : Preserves W s (s.pushEnv r) where
   globalEnv := rfl
   indirect := fun l _ _ h h' => by
     rw [pushEnv_env?_old (Logic.lt_of_env? h), h] at h'; cases h'; rfl
+  modules := rfl
 
 theorem Assigns.pushEnv (env : EnvLoc) (sm : Summary) (inits : List String) :
     Assigns W s (s.pushEnv r) env sm inits := by

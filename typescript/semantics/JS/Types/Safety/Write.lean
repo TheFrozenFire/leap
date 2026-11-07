@@ -15,7 +15,8 @@ namespace JS.Types
 built-in iterator in another state. -/
 def KindGrows (k k' : ObjKind) : Prop :=
   k' = k ∨ (∃ len len' w, k = .array len w ∧ k' = .array len' w ∧ len ≤ len') ∨
-    ∃ b g g', k = .generator b g ∧ k' = .generator b g'
+    (∃ b g g', k = .generator b g ∧ k' = .generator b g') ∨
+    ∃ st f r h st' f' r' h', k = .promise st f r h ∧ k' = .promise st' f' r' h'
 
 section write
 
@@ -63,11 +64,12 @@ theorem setObj_kind {l' : Loc} {len : Nat} {w : Bool}
   · subst hl
     rw [ho, Option.map_some, Option.some.injEq] at h
     rw [setObj_obj?_eq ho, Option.map_some]
-    rcases hk with hk | ⟨len₁, len₂, w', h₁, h₂, hle⟩ | ⟨b, g, g', h₁, _⟩
+    rcases hk with hk | ⟨len₁, len₂, w', h₁, h₂, hle⟩ | ⟨b, g, g', h₁, _⟩ | ⟨_, _, _, _, _, _, _, _, h₁, _⟩
     · exact ⟨len, by rw [hk, h], Nat.le_refl _⟩
     · rw [h₁] at h
       cases h
       exact ⟨len₂, by rw [h₂], hle⟩
+    · rw [h₁] at h; cases h
     · rw [h₁] at h; cases h
   · rw [setObj_obj?_ne hl]
     exact ⟨len, h, Nat.le_refl _⟩
@@ -171,6 +173,7 @@ theorem setObj_preserves : Preserves W s ({ s with objs := s.objs.set! l o' } : 
   indirect := fun l₂ _ e' h h' => by
     change s.env? l₂ = some e' at h'
     rw [h] at h'; cases h'; rfl
+  modules := rfl
 
 include ho hk in
 theorem setObj_closuresFrom : ClosuresFrom s ({ s with objs := s.objs.set! l o' } : State) := by
@@ -180,8 +183,9 @@ theorem setObj_closuresFrom : ClosuresFrom s ({ s with objs := s.objs.set! l o' 
     rw [setObj_obj?_eq ho] at ho₂
     cases ho₂
     refine ⟨o, ho, ?_⟩
-    rcases hk with hk | ⟨_, _, _, _, h₂, _⟩ | ⟨_, _, _, _, h₂⟩
+    rcases hk with hk | ⟨_, _, _, _, h₂, _⟩ | ⟨_, _, _, _, h₂⟩ | ⟨_, _, _, _, _, _, _, _, _, h₂⟩
     · rw [← hk, hc]
+    · rw [hc] at h₂; cases h₂
     · rw [hc] at h₂; cases h₂
     · rw [hc] at h₂; cases h₂
   · exact ⟨o₂, by rw [setObj_obj?_ne hl₂] at ho₂; exact ho₂, hc⟩
@@ -219,7 +223,7 @@ theorem Step.setObj_fresh {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : S
   preserves := by
     have P := hst.preserves
     refine ⟨by simpa using P.objs_size, P.envs_size, P.envs, fun l₂ o₂ ho₂ => ?_, fun l₂ len w h => ?_,
-      P.intrinsics, P.globalEnv, fun l₂ e e' h h' => P.indirect l₂ e e' h h'⟩
+      P.intrinsics, P.globalEnv, fun l₂ e e' h h' => P.indirect l₂ e e' h h', P.modules⟩
     · have hne₂ : l₂ ≠ l := by have := obj?_lt ho₂; lomega
       rcases P.objs l₂ o₂ ho₂ with hd | ho₂'
       · exact .inl hd

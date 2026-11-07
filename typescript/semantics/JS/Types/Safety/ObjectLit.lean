@@ -378,7 +378,7 @@ theorem props_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → NamedSa
       have hct := closureHasType_new (c := { code := .function g, env, kind := .method, homeObject := some l })
         ht.store ht.flow ht.tvars ht.closed ht.wf hf hwF hcov hgA rfl rfl rfl
       have stepA : Step W₁ s₁ (W₁.withObj s₁.objs.size (.function ((Ty.fn tps recv ps rst res).subst σ))) sA env {} [] :=
-        Step.alloc_closure (o := mo) ht.store hgA hcellsA (by simp [sA]) rfl hFs hct rfl hg (by
+        Step.alloc_closure (o := mo) ht.store hgA rfl hcellsA (by simp [sA]) rfl hFs hct rfl hg (by
           intro l' o' c' ho' hk'
           simp only [sA, Logic.obj?_pushObj] at ho'
           split at ho'

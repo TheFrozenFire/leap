@@ -139,8 +139,8 @@ theorem closureHasType_new {f : Function} {F : Ty} {c : Closure} (hs : StoreOK W
 
 /-- Allocating a typed closure object, and objects that are not closures, is a typed step. -/
 theorem Step.alloc_closure {F : Ty} {c : Closure} {o : Obj} {f : Function} {sm : Summary}
-    {inits : List String} (hs : StoreOK W s) (hg : Grows s s') (hcells : Logic.CellsWF s')
-    (ho : s'.obj? s.objs.size = some o) (hk : o.kind = .closure c)
+    {inits : List String} (hs : StoreOK W s) (hg : Grows s s') (hm : s'.modules = s.modules)
+    (hcells : Logic.CellsWF s') (ho : s'.obj? s.objs.size = some o) (hk : o.kind = .closure c)
     (hF : ∃ a r ps rest res, F = .fn a r ps rest res)
     (hct : ClosureHasType (W.withObj s.objs.size (.function F)) s' c F)
     (hcode : c.code = .function f) (hfrag : f.inFragment = true)
@@ -165,7 +165,7 @@ theorem Step.alloc_closure {F : Ty} {c : Closure} {o : Obj} {f : Function} {sm :
       refine ⟨hnd, e, by rw [hg.envs]; exact he, fun x t hm => ?_⟩
       obtain ⟨b, hb', hbv⟩ := hv x t hm
       exact ⟨b, hb', fun v hv' => ValueHasType.mono (StoreTy.withObj_ext hl) _ (hbv v hv')⟩
-  preserves := hg.preserves W
+  preserves := hg.preserves W hm
   assigns := hg.assigns W env sm inits
   newObjs := fun l d h h' => by
     simp only [StoreTy.withObj] at h
@@ -257,7 +257,7 @@ theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
         rcases hkp with rfl
         simp [Property.Valid, Value.Valid]; lomega
     have hcells := ht.store.cells.pushObj₂ h₁ h₂
-    refine ⟨_, Step.alloc_closure (o := o₁) ht.store hg hcells
+    refine ⟨_, Step.alloc_closure (o := o₁) ht.store hg rfl hcells
       (by simp [o₁, State.obj?, Array.getElem?_push]) rfl hFs
       (closureHasType_new ht.store ht.flow ht.tvars ht.closed ht.wf hf hwF hc hg rfl rfl rfl) rfl hfrag ?_, ?_⟩
     · intro l o' c' ho' hk'
@@ -281,7 +281,7 @@ theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
         ⟨henv, fun _ h => (by cases h), fun _ _ h => (by cases h)⟩⟩
     refine ⟨_, Step.alloc_closure
       (o := arrowObj (.mk name params restPat body .arrow) env nm s.intrinsics.functionPrototype)
-      ht.store hg hcells (by simp) rfl hFs
+      ht.store hg rfl hcells (by simp) rfl hFs
       (closureHasType_new ht.store ht.flow ht.tvars ht.closed ht.wf hf hwF hc hg rfl rfl rfl) rfl hfrag ?_, ?_⟩
     · intro l o' c' ho' hk'
       simp only [Logic.obj?_pushObj] at ho'

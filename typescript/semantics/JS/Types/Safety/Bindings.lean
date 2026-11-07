@@ -87,6 +87,7 @@ theorem Preserves.write (he : s.env? l = some e) (hb : e.vars.lookup x = some b)
       cases he''
       rfl
     · rw [he'] at he''; cases he''; rfl
+  modules := rfl
 
 /-- The binding a name resolves to after a write: the written one, or the one before. -/
 theorem write_binding (he : s.env? l = some e) (hb : e.vars.lookup x = some b) {env l' : EnvLoc}

@@ -167,7 +167,7 @@ theorem copy_typed {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {bs : List 
       simp only [Option.bind_eq_some_iff] at hv
       obtain ⟨b, hb, hbv⟩ := hv
       exact hwf.vars (x, b) (lookup_mem_beq hb) v hbv
-  refine ⟨Step.call_entry hs (Grows.refl s) (fun l o c ho hk => ⟨o, ho, hk⟩) hok, ?_⟩
+  refine ⟨Step.call_entry hs (Grows.refl s) rfl (fun l o c ho hk => ⟨o, ho, hk⟩) hok, ?_⟩
   refine ⟨fun x vt hx => ?_, fun y l bs' t hres hwl hm => ?_, h.types, fun i a hi => ?_, ?_⟩
   · obtain ⟨l, b, bs', hb, hwl, hm, hmut, hval, hst, hsh⟩ := h.vars x vt hx
     have hl : l < s.envs.size := by

@@ -237,7 +237,8 @@ structure StoreOK (W : StoreTy) (s : State) : Prop where
 /-- What evaluation may change: the stores only grow; existing environment records keep their
 outer records, `this` bindings and the names and mutability of their bindings, and initialized
 bindings stay initialized; objects typed code may not write are unchanged; arrays do not shrink;
-the intrinsics and the global environment stay. -/
+the intrinsics, the global environment, the import bindings of existing records and the module
+records stay. -/
 structure Preserves (W : StoreTy) (s s' : State) : Prop where
   objs_size : s.objs.size ≤ s'.objs.size
   envs_size : s.envs.size ≤ s'.envs.size
@@ -253,6 +254,7 @@ structure Preserves (W : StoreTy) (s s' : State) : Prop where
   intrinsics : s'.intrinsics = s.intrinsics
   globalEnv : s'.globalEnv = s.globalEnv
   indirect : ∀ l e e', s.env? l = some e → s'.env? l = some e' → e'.indirect = e.indirect
+  modules : s'.modules = s.modules
 
 /-- The typed bindings evaluation changes: those it assigns through `env` by name, shared ones
 when it calls functions, and those of `env` itself among `inits` when it initializes

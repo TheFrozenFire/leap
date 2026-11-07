@@ -70,6 +70,7 @@ theorem Preserves.refl (W : StoreTy) (s : State) : Preserves W s s where
   intrinsics := rfl
   globalEnv := rfl
   indirect := fun _ _ _ h h' => by rw [h] at h'; cases h'; rfl
+  modules := rfl
 
 theorem obj?_lt {s : State} {l : Loc} {o : Obj} (h : s.obj? l = some o) : l < s.objs.size := by
   simp only [State.obj?] at h
@@ -111,6 +112,7 @@ theorem Preserves.trans {W W₁ : StoreTy} {s s₁ s₂ : State} (h₁ : Preserv
     intro l e e₂ he he₂
     obtain ⟨e₁, he₁, _⟩ := h₁.envs l e he
     exact (h₂.indirect l e₁ e₂ he₁ he₂).trans (h₁.indirect l e e₁ he he₁)
+  modules := h₂.modules.trans h₁.modules
 
 /-! ## Assignments -/
 

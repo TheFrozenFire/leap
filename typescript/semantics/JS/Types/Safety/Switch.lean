@@ -542,7 +542,7 @@ theorem safe_switchStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
   have hokb : StoreOK (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) :=
     hs₁.pushEnv (by simp) (fun _ _ h => by cases h) hwfb rfl
   have henb : Step W₁ s₁ (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) env {} [] :=
-    Step.call_entry hs₁ (Grows.refl s₁) (fun l o c ho hk => ⟨o, ho, hk⟩) hokb
+    Step.call_entry hs₁ (Grows.refl s₁) rfl (fun l o c ho hk => ⟨o, ho, hk⟩) hokb
   have enter : ∀ {Ψ : Flow}, FlowOK W₁ s₁ env (Γ.pushJump .switch) σ Ψ →
       FlowOK (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) s₁.envs.size (Γ.pushJump .switch) σ Ψ := by
     intro Ψ h

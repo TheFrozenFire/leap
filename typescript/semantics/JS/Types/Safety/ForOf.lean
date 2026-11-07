@@ -280,7 +280,7 @@ theorem safe_forOfStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
   have hok : StoreOK (W.withEnv s.envs.size [] []) (s.pushEnv rt) :=
     ht.store.pushEnv (by simp) (fun _ _ h => by cases h) hwft rfl
   have hen : Step W s (W.withEnv s.envs.size [] []) (s.pushEnv rt) env {} [] :=
-    Step.call_entry ht.store (Grows.refl s) (fun l o c ho hk => ⟨o, ho, hk⟩) hok
+    Step.call_entry ht.store (Grows.refl s) rfl (fun l o c ho hk => ⟨o, ho, hk⟩) hok
   have hrt : ∀ x, (Γ.lookup x).isSome = true → rt.vars.lookup x = none := by
     intro x hx
     apply Logic.lookup_none_of_not_mem
