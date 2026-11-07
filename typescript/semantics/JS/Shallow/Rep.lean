@@ -184,9 +184,9 @@ structure RepL (Δ : Fn ν) (L : ν → Loc) (Es : List EnvLoc) (scs : List (Sco
   objs : ∀ x, Live scs x → (Vars.val s x).isObj →
     (Vars.val s x).Holds st (L x) ∧ Δ.realm.objs.size ≤ L x ∧
       (x ∈ Δ.writable → Δ.s₀.objs.size ≤ L x ∨ L x ∈ Δ.owned) ∧
-      (Δ.s₀.objs.size ≤ L x ∨ (x, L x) ∈ Δ.pins)
+      (Δ.s₀.objs.size ≤ L x ∨ L x ∈ Δ.pins.map Prod.snd)
   distinct : ∀ x y, Live scs x → Live scs y → (Vars.val s x).isObj → (Vars.val s y).isObj →
-    x ≠ y → L x ≠ L y
+    x ≠ y → (x ∈ Δ.writable ∨ y ∈ Δ.writable) → L x ≠ L y
   pins : ∀ p ∈ Δ.pins, L p.1 = p.2
   temps : ∀ p ∈ Δ.temps, st.obj? p.1 = some p.2 ∧ Δ.s₀.objs.size ≤ p.1 ∧
     ∀ x, Live scs x → (Vars.val s x).isObj → L x ≠ p.1
@@ -718,7 +718,7 @@ theorem writeObj {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
       exact ⟨hholds, hrealm, hown, horig⟩
     · rw [hother y hye] at hoy ⊢
       obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
-      have hne : L y ≠ L x := h.distinct y x hy hx hoy hobj hye
+      have hne : L y ≠ L x := h.distinct y x hy hx hoy hobj hye (.inr hwr)
       exact ⟨hdy.setObj hne (hrecs y hy), h3, h4, h5⟩
   · intro y z hy hz hoy hoz hne
     rw [hkind] at hoy hoz
@@ -908,12 +908,12 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
       have hze : z ≠ sl.var := fun e => hne e.symm
       obtain ⟨h1, h2, h3⟩ := hold z hz hze
       rw [h1] at hoz; rw [h2]
-      exact fun e => (hobj hoy).2.2.1 z h3 hoz e.symm
+      exact fun _ e => (hobj hoy).2.2.1 z h3 hoz e.symm
     · by_cases hze : z = sl.var
       · subst hze
         obtain ⟨h1, h2, h3⟩ := hold y hy hye
         rw [h1] at hoy; rw [h2]
-        exact (hobj hoz).2.2.1 y h3 hoy
+        exact fun _ => (hobj hoz).2.2.1 y h3 hoy
       · obtain ⟨h1, h2, h3⟩ := hold y hy hye
         obtain ⟨h1', h2', h3'⟩ := hold z hz hze
         rw [h1] at hoy; rw [h1'] at hoz; rw [h2, h2']

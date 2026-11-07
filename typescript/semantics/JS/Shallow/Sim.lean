@@ -80,10 +80,10 @@ class Shape (α : Type) where
 instance {α : Type} [Prim α] : Shape (Array α) := ⟨fun a => .arr (a.toList.map Enc.enc), fun _ => rfl⟩
 
 /-- A record, as a variable's value. -/
-@[reducible] def Record.shape {α : Type} [Record α] : Shape α := ⟨fun a => .record (Record.fields a), fun _ => rfl⟩
+instance (priority := low) Record.shape {α : Type} [Record α] : Shape α := ⟨fun a => .record (Record.fields a), fun _ => rfl⟩
 
 /-- An array of records, as a variable's value. -/
-@[reducible] def Record.arrayShape {α : Type} [Record α] : Shape (Array α) :=
+instance (priority := low) Record.arrayShape {α : Type} [Record α] : Shape (Array α) :=
   ⟨fun a => .records (a.toList.map Record.fields), fun _ => rfl⟩
 
 /-- How a returned value relates to the deep value of the call, from the call's state `s₀`, with

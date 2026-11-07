@@ -176,7 +176,7 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
       L y ∉ eff.map fun p => L p.1 := by
     intro y hy ho hy' hm
     obtain ⟨p, hp, hpl⟩ := List.mem_map.1 hm
-    exact h.distinct p.1 y (hlive p hp).1 hy (hobjp p hp) ho (fun e => hy' (e ▸ List.mem_map_of_mem hp)) hpl
+    exact h.distinct p.1 y (hlive p hp).1 hy (hobjp p hp) ho (fun e => hy' (e ▸ List.mem_map_of_mem hp)) (.inl (hwr p hp)) hpl
   -- the objects of the caller's state at the locations of `eff` are arrays
   have hdense : ∀ m ∈ eff.map (fun p => L p.1), ∃ vs, DenseArray st m vs := by
     intro m hm

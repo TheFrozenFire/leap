@@ -255,7 +255,7 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
       exact ⟨hd, hrealm, hown, horig⟩
     · rw [hother y hye] at hoy ⊢
       obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
-      have hne : L y ≠ L x := h.distinct y x hy hx hoy hox hye
+      have hne : L y ≠ L x := h.distinct y x hy hx hoy hox hye (.inr hwr)
       exact ⟨hkeep _ _ hdy hne, h3, h4, h5⟩
   · intro y z hy hz hoy hoz hne
     rw [hkind] at hoy hoz

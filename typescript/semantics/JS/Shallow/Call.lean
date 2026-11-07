@@ -68,7 +68,8 @@ theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : L
       (Vars.val s₀ sl.var).Holds s (L sl.var) ∧ realm.objs.size ≤ L sl.var ∧
         (sl.var ∈ writable → L sl.var ∈ owned) ∧ (sl.var, L sl.var) ∈ pins)
     (hdistinct : ∀ x ∈ params, ∀ y ∈ params, (Vars.val s₀ x.var).isObj = true →
-      (Vars.val s₀ y.var).isObj = true → x.var ≠ y.var → L x.var ≠ L y.var)
+      (Vars.val s₀ y.var).isObj = true → x.var ≠ y.var → (x.var ∈ writable ∨ y.var ∈ writable) →
+        L x.var ≠ L y.var)
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (fnCtx s realm l cl owned pins writable) [params ++ lex] body m [scN] (FnA params))
     (hns : m s₀ ≠ .stuck) {Q : Post Value} (hq : FnExit (fnCtx s realm l cl owned pins writable) params scN (m s₀) Q) :
@@ -106,7 +107,7 @@ theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : L
     · intro x hx hob
       obtain ⟨sl, hsl, rfl⟩ := hlive x hx
       obtain ⟨hd, h1, h2, h3⟩ := hobjs sl hsl hob
-      exact ⟨hd.kept hF.ext.kept, h1, fun hw => .inr (h2 hw), .inr h3⟩
+      exact ⟨hd.kept hF.ext.kept, h1, fun hw => .inr (h2 hw), .inr (List.mem_map.2 ⟨_, h3, rfl⟩)⟩
     · intro x y hx hy ha hb hne
       obtain ⟨sx, hsx, rfl⟩ := hlive x hx
       obtain ⟨sy, hsy, rfl⟩ := hlive y hy
@@ -171,7 +172,8 @@ theorem link_run {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm 
       (Vars.val s₀ sl.var).Holds s (L sl.var) ∧ realm.objs.size ≤ L sl.var ∧
         (sl.var ∈ writable → L sl.var ∈ owned) ∧ (sl.var, L sl.var) ∈ pins)
     (hdistinct : ∀ x ∈ params, ∀ y ∈ params, (Vars.val s₀ x.var).isObj = true →
-      (Vars.val s₀ y.var).isObj = true → x.var ≠ y.var → L x.var ≠ L y.var)
+      (Vars.val s₀ y.var).isObj = true → x.var ≠ y.var → (x.var ∈ writable ∨ y.var ∈ writable) →
+        L x.var ≠ L y.var)
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (fnCtx s realm l cl owned pins writable) [params ++ lex] body m [scN] (FnA params))
     {α : Type} {onRet : ρ → σ → Option α} {onOk : σ → Option α} {a : α} (hm : runModel m s₀ onRet onOk = some a)

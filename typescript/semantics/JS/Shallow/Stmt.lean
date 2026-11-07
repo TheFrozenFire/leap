@@ -300,7 +300,7 @@ theorem sim_return_obj {α : Type} [Shape α] {sl : Slot ν} (hsl : sl ∈ scs.f
   rw [hget] at hd
   exact evalStmt_labeled (evalLabeled_return (Total.of_converges
     (evalP_converges (.ident _) (v := .object (L sl.var)) (by simpa [evalP] using hl))
-    ⟨L, scs, rfl, hr, L sl.var, rfl, hd, horig.imp_right fun h => List.mem_map.2 ⟨_, h, rfl⟩⟩))
+    ⟨L, scs, rfl, hr, L sl.var, rfl, hd, horig⟩))
 
 /-- `return null` from a function returning `T | null`. -/
 theorem sim_return_null {τ : Type} [Ret τ] :
