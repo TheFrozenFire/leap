@@ -140,7 +140,16 @@ impl<C: Core> Elab<C> {
             [h] => self.m.fdecl(*h).ty,
             _ => return err("change: one location expected"),
         };
-        let t = self.with_synthesize_partial(|el| el.elab_type(t_stx))?;
+        // Lean's `elabChange`: `runTermElab` synthesizes everything (tactic blocks included) after
+        // unifying with the old type, retried once after synthesizing with postponement.
+        let t = self.with_synthesize(|el| {
+            let t = el.elab_type(t_stx)?;
+            if !el.m.is_def_eq(t, old)? {
+                el.synthesize(super::Postpone::Partial)?;
+                el.m.is_def_eq(t, old)?;
+            }
+            Ok(t)
+        })?;
         let ok = {
             let o = self.m.cfg_mut().assign_synthetic_opaque;
             self.m.cfg_mut().assign_synthetic_opaque = true;
