@@ -123,4 +123,28 @@ theorem pi_domain_body (W : World) (names : verified_arena.Arena env.NameKey)
   · intro self p out h G Δ a hinv ha hb hu
     exact ih.lam_domain self p out h G Δ a hinv ha hb hu
 
+/-- The full-inference binder closure infers its captured body under its
+captured environment extended with the supplied argument. -/
+theorem infer_compound_closure_call_once_body (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
+    (ih : CoreSpec W names fs) :
+    Contract.infer_compound_closure_call_once W names (Proof.Core.body fs) := by
+  intro self env body a out h G Δ σ ca hinv henv ha hb hba hu hua
+  dsimp only [Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once,
+    Proof.Core.body] at h
+  obtain ⟨⟨inner, self1⟩, hx, h⟩ := bind_eq_ok h
+  obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
+    extend_spec names self env a inner self1 σ ca hinv.store.extended hx henv ha
+  obtain ⟨G1, hinv1, hg1, -, -, _, huse1, href1⟩ :=
+    hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+  obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
+    ih.infer _ true inner body out h G1 Δ (σ.push ca) hinv1 hr1 (hb.push hba) huse1
+  refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩
+  obtain ⟨τ, hτ, hsc, huse, hat⟩ := hq t ht
+  have ho : (G1.termOrigin W Δ inner body).Refines
+      (((G.handles.env env).join (G.handles.val a)).join (termOrigin W Δ body)) :=
+    LocalOrigin.Refines.join (href1.trans (LocalOrigin.Refines.join_left _ _))
+      (LocalOrigin.Refines.join_right (LocalOrigin.join_allows hu hua) (termOrigin_allows W Δ body))
+  exact ⟨τ, hτ, fun k hk => hsc k (hk.1.push hk.2), huse.trans ho, hat.restrict ho⟩
+
 end Kernel.Proof.Nbe

@@ -537,8 +537,18 @@ def projection_type_loop0_loop0 (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def infer_compound_closure_1_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def infer_compound_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def infer_compound_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self env body a out,
+    Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once
+      fs (env, body) (self, a) = ok out →
+    ∀ G Δ σ ca, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      ReadsVal (Rd.ofEngine names self) a ca → σ.Below Δ.depth → ca.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableVal Δ a →
+      EnginePost W names G Δ self out (fun Δ' G' =>
+        ValOut (fun k => σ.Below k ∧ ca.Below k)
+          (((G.handles.env env).join (G.handles.val a)).join (termOrigin W Δ body))
+          (fun Δ'' τ => InferD W Δ'' .full (σ.push ca) body τ) Δ' G')
 def infer_compound_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def check_argument (_W : World)
@@ -892,7 +902,16 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once.admissible
+      (fun f => ∀ self env body a out, f (env, body) (self, a) = ok out →
+        ∀ G Δ σ ca, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+          ReadsVal (Rd.ofEngine names self) a ca → σ.Below Δ.depth → ca.Below Δ.depth →
+          G.UsableEnv Δ env → G.UsableVal Δ a →
+          EnginePost W names G Δ self out (fun Δ' G' =>
+            ValOut (fun k => σ.Below k ∧ ca.Below k)
+              (((G.handles.env env).join (G.handles.val a)).join (termOrigin W Δ body))
+              (fun Δ'' τ => InferD W Δ'' .full (σ.push ca) body τ) Δ' G'))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
