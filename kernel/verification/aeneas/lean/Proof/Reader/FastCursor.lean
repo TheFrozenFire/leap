@@ -7,6 +7,8 @@ namespace Kernel.Proof.Reader
 noncomputable section
 
 set_option maxHeartbeats 1000000
+set_option maxRecDepth 20000
+set_option synthInstance.maxSize 65536
 
 open Lean Elab Tactic Meta in
 /-- Inspect the first call of a generated monadic computation without unfolding it. -/
@@ -93,6 +95,33 @@ theorem name_list_beforeNewline {input : parse.Input} {c : ingest.Exact}
      exact ⟨hr.1.trans (by simp_all only), hr.2⟩)
   | (cases Result.ok_injective h
      exact ⟨by simp_all only, by assumption⟩)
+
+/-- The universe-list loop either abandons the fast path or returns a bounded newline-free cursor over the same bytes. -/
+def FastLineLoopBound (bytes : Slice U8) :
+    ((Option Usize × parse.Input) ⊕ (ingest.Exact × alloc.vec.Vec U32)) → Prop
+  | .inl result => result.1 = none
+  | .inr result => result.1.bytes = bytes ∧ BeforeNewline result.1
+
+/-- The generated constant fast path's universe-list loop consumes no newline. -/
+theorem fast_line_loop_beforeNewline :
+    ∀ input c tag constant us
+      (a : Array U8 17#usize) (a1 : Array U8 7#usize) (a2 : Array U8 1#usize)
+      (s s1 s2 s3 : Slice U8) result,
+      parse.Input.fast_line_loop input c tag constant us a a1 a2 s s1 s2 s3 = ok result →
+      BeforeNewline c → FastLineLoopBound c.bytes result := by
+  partial_induct parse.Input.fast_line_loop
+  intro f ih input c tag constant us a a1 a2 s s1 s2 s3 result h hc
+  dsimp only at h
+  repeat' cursor_step h
+  all_goals first
+  | (have hr := ih _ _ _ _ _ _ _ _ _ _ _ _ _ h (by assumption)
+     cases result with
+     | inl result => exact hr
+     | inr result => exact ⟨hr.1.trans (by simp_all only), hr.2⟩)
+  | (cases Result.ok_injective h
+     first
+     | exact rfl
+     | exact ⟨by simp_all only, by assumption⟩)
 
 end
 
