@@ -10,8 +10,11 @@ pub mod arena;
 pub mod builtins;
 #[path = "../../../kernel/src/check.rs"]
 pub mod check;
-#[path = "../../../kernel/src/env.rs"]
-pub mod env;
+/// The kernel module with the snapshot code as a child (see build.rs).
+#[allow(clippy::all)]
+pub mod env {
+    include!(concat!(env!("OUT_DIR"), "/env.rs"));
+}
 #[path = "../../../kernel/src/error.rs"]
 pub mod error;
 #[path = "../../../kernel/src/error_ast.rs"]
@@ -34,6 +37,7 @@ pub mod nbe;
 pub mod parse {
     include!("../../../kernel/src/parse.rs");
     pub mod trusted;
+    pub mod snap;
 }
 #[path = "../../../kernel/src/quotient.rs"]
 pub mod quotient;
@@ -45,18 +49,30 @@ pub mod scope_store;
 pub mod small_args;
 #[path = "../../../kernel/src/table.rs"]
 pub mod table;
-#[path = "../../../kernel/src/term.rs"]
-pub mod term;
+/// The kernel module with the snapshot code as a child (see build.rs).
+#[allow(clippy::all)]
+pub mod term {
+    include!(concat!(env!("OUT_DIR"), "/term.rs"));
+}
 #[path = "../../../kernel/src/universe.rs"]
 pub mod universe;
-#[path = "../../../kernel/src/verified_arena.rs"]
-pub mod verified_arena;
-#[path = "../../../kernel/src/verified_cache.rs"]
-pub mod verified_cache;
+/// The kernel module with the snapshot code as a child (see build.rs).
+#[allow(clippy::all)]
+pub mod verified_arena {
+    include!(concat!(env!("OUT_DIR"), "/verified_arena.rs"));
+}
+/// The kernel module with the snapshot code as a child (see build.rs).
+#[allow(clippy::all)]
+pub mod verified_cache {
+    include!(concat!(env!("OUT_DIR"), "/verified_cache.rs"));
+}
 #[path = "../../../kernel/src/verified_driver.rs"]
 pub mod verified_driver;
-#[path = "../../../kernel/src/verified_interner.rs"]
-pub mod verified_interner;
+/// The kernel module with the snapshot code as a child (see build.rs).
+#[allow(clippy::all)]
+pub mod verified_interner {
+    include!(concat!(env!("OUT_DIR"), "/verified_interner.rs"));
+}
 #[path = "../../../kernel/src/verified_leaf_scope.rs"]
 pub mod verified_leaf_scope;
 #[path = "../../../kernel/src/verified_level.rs"]
@@ -83,6 +99,7 @@ pub mod verified_structural;
 pub mod verified_universe;
 
 mod gate;
+mod snapshot;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;

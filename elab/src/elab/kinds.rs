@@ -169,6 +169,7 @@ kinds! {
     tactic_subst = "Lean.Parser.Tactic.subst",
     tactic_induction = "Lean.Parser.Tactic.induction",
     tactic_rcases = "Lean.Parser.Tactic.rcases",
+    tactic_omega = "Lean.Parser.Tactic.omega",
     tactic_obtain = "Lean.Parser.Tactic.obtain",
     tactic_rintro = "Lean.Parser.Tactic.rintro",
     tactic_intros = "Lean.Parser.Tactic.intros",

@@ -1,6 +1,6 @@
 //! The gate of the term-elab benchmark (bench/term-elab.md).
 //!
-//! Reads Mathlib's export, trusting it, then one block per corpus
+//! Reads Mathlib's export, trusting it (through its snapshot, `snapshot.rs`), then one block per corpus
 //! declaration from the elaborator's fragments: a header line
 //! `{"leapGate":{"index":I,"target":NAME,"error":null|STRING}}` and three parts, each
 //! introduced by `{"leapPart":"decl"|"ty"|"val"}` and holding export records:
@@ -133,13 +133,13 @@ fn feed(input: &mut Input, records: &str) -> Result<(), String> {
 pub fn run(export: &str, fragments: &str, out: &str) -> i32 {
     let threads = std::env::var("KERNEL_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
     let blocks = blocks(fragments);
-    let mut input = Input::new(threads);
-    let f = std::fs::File::open(export).expect("export");
-    let size = f.metadata().ok().map(|m| m.len());
-    if let Err(e) = input.read_trusted(std::io::BufReader::with_capacity(1 << 22, f), size) {
-        eprintln!("export rejected: {e}");
-        return 1;
-    }
+    let mut input = match crate::snapshot::environment(export, threads) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
     eprintln!("export read: {} declarations", input.count);
     let mut w = std::io::BufWriter::new(std::fs::File::create(out).expect("out"));
     let mut pass = 0;
@@ -157,6 +157,8 @@ pub fn run(export: &str, fragments: &str, out: &str) -> i32 {
         w.flush().unwrap();
     }
     eprintln!("gate: {pass} of {} pass", blocks.len());
+    // The process ends here; tearing the environment down would only cost time.
+    std::mem::forget(input);
     0
 }
 
