@@ -4,34 +4,6 @@ open Aeneas Aeneas.Std
 
 namespace Kernel.Proof.Nbe
 
-theorem LocalContext.Extends.refl (c : LocalContext) : c.Extends c :=
-  ⟨rfl, fun _ _ h => h⟩
-
-theorem LocalContext.Extends.trans {a b c : LocalContext}
-    (hab : a.Extends b) (hbc : b.Extends c) : a.Extends c :=
-  ⟨hbc.1.trans hab.1, fun i l h => hbc.2 i l (hab.2 i l h)⟩
-
-@[simp] theorem LocalOrigin.allows_rescope (o : LocalOrigin) (Δ : Ctx) (ps sc) :
-    o.Allows (Δ.rescope ps sc) ↔ o.Allows Δ := by cases o <;> rfl
-
-theorem LocalOrigin.allows_creation (Δ : Ctx) :
-    (LocalOrigin.dependent Δ.localContext).Allows Δ := LocalContext.Extends.refl _
-
-/-- A reading may be used only where all of its dependent parts may be used. -/
-def LocalOrigin.Refines (part whole : LocalOrigin) : Prop :=
-  ∀ Δ, whole.Allows Δ → part.Allows Δ
-
-theorem LocalOrigin.Refines.refl (o : LocalOrigin) : o.Refines o := fun _ h => h
-
-theorem LocalOrigin.Refines.trans {a b c : LocalOrigin}
-    (hab : a.Refines b) (hbc : b.Refines c) : a.Refines c := fun Δ h => hab Δ (hbc Δ h)
-
-/-- A dependent part and its whole have one context identity. -/
-theorem LocalOrigin.Refines.context {a b : LocalContext}
-    (h : (LocalOrigin.dependent a).Refines (.dependent b)) : a.id = b.id := by
-  have hb := h ⟨0, [], 0, b.locals, b.id⟩ (LocalContext.Extends.refl _)
-  exact hb.1.symm
-
 /-! ## Frames with more locals -/
 
 /-- Frames with the same universe parameters whose local declarations persist.
@@ -108,34 +80,59 @@ theorem Derives.unscoped {W Δ f} (h : Derives W Δ f) :
     | exact hx _ _ ‹_›
     | (intro h; simp only [Form.Unscoped] at hu; simp [h] at hu)
 
-/-- A dependent evaluation certificate is obtained from an execution in its
-creation context: evaluation observes locals but not rigid depth or scope. -/
-theorem EvalEvidence.of_dependent {W Δ σ e a} (h : EvalD W Δ σ e a) :
-    EvalEvidence W (.dependent Δ.localContext) σ e a :=
-  fun _ ho => h.unscoped trivial ho.2
+/-- A local table grows: every created local persists. -/
+def LocalTable.Grows (T T' : LocalTable) : Prop := ∀ c i l, T c i = some l → T' c i = some l
 
-/-- Restricting frames to a later local-context snapshot preserves evidence. -/
-theorem Evidence.restrict {W a b f} (ho : a.Refines b) (h : Evidence W a f) : Evidence W b f :=
-  fun Δ hΔ => h Δ (ho Δ hΔ)
+/-- The current frame of a smaller table under a frame of a larger one. -/
+def Ctx.restrictTo (Δ : Ctx) (T : LocalTable) : Ctx := { Δ with locals := T Δ.context }
 
-theorem ScopedEvidence.restrict {W scopes a b stamp f} (ho : a.Refines b)
-    (h : ScopedEvidence W scopes a stamp f) : ScopedEvidence W scopes b stamp f := by
+/-- Evidence for the frames of a local table holds for the frames of every
+larger table: a frame of the larger table has more locals than the frame of
+the smaller one with the same identity. -/
+theorem Evidence.grow {W T T' origin f} (hT : LocalTable.Grows T T') (h : Evidence W T origin f) :
+    Evidence W T' origin f := by
+  intro Δ hc ho
+  have hd := h (Δ.restrictTo T) rfl (by cases origin <;> exact ho)
+  refine hd.locals_mono ⟨rfl, fun i l hl => ?_⟩
+  rw [hc]; exact hT _ _ _ hl
+
+theorem ScopedEvidence.grow {W G G' origin stamp f} (hs : ∀ s ps, G.scopes s = some ps → G'.scopes s = some ps)
+    (hT : LocalTable.Grows G.locals G'.locals) (h : ScopedEvidence W G origin stamp f) :
+    ScopedEvidence W G' origin stamp f := by
   obtain ⟨ps, hp, hf⟩ := h
-  exact ⟨ps, hp, fun Δ hps hsc hΔ => hf Δ hps hsc (ho Δ hΔ)⟩
+  refine ⟨ps, hs _ _ hp, fun Δ hc hps hsc ho => ?_⟩
+  have hd := hf (Δ.restrictTo G.locals) rfl hps hsc (by cases origin <;> exact ho)
+  refine hd.locals_mono ⟨rfl, fun i l hl => ?_⟩
+  rw [hc]; exact hT _ _ _ hl
 
-theorem InferEvidence.restrict {W scopes a b stamp σ e τ} (ho : a.Refines b)
-    (h : InferEvidence W scopes a stamp σ e τ) :
-    InferEvidence W scopes b stamp σ e τ :=
+theorem InferEvidence.grow {W G G' origin stamp σ e τ}
+    (hs : ∀ s ps, G.scopes s = some ps → G'.scopes s = some ps)
+    (hT : LocalTable.Grows G.locals G'.locals) (h : InferEvidence W G origin stamp σ e τ) :
+    InferEvidence W G' origin stamp σ e τ :=
+  ⟨fun z => (h.1 z).grow hT, fun z => (h.2.1 z).grow hT, fun z a => (h.2.2 z a).grow hs hT⟩
+
+/-- A derivation of an unscoped judgment in a current frame is evidence for
+every current frame of its local context. -/
+theorem Evidence.of_current {W T Δ f} (h : Derives W Δ f) (hu : f.Unscoped) (hc : Δ.Current T) :
+    Evidence W T (.dependent Δ.context) f := by
+  intro Δ' hc' ho
+  refine h.unscoped hu fun i l hl => ?_
+  have ho : Δ'.context = Δ.context := ho
+  rw [hc', ho, ← hc]; exact hl
+
+/-- Restricting to the frames of a more restrictive origin preserves evidence. -/
+theorem Evidence.restrict {W T a b f} (ho : a.Refines b) (h : Evidence W T a f) : Evidence W T b f :=
+  fun Δ hc hΔ => h Δ hc (ho Δ hΔ)
+
+theorem ScopedEvidence.restrict {W G a b stamp f} (ho : a.Refines b)
+    (h : ScopedEvidence W G a stamp f) : ScopedEvidence W G b stamp f := by
+  obtain ⟨ps, hp, hf⟩ := h
+  exact ⟨ps, hp, fun Δ hc hps hsc hΔ => hf Δ hc hps hsc (ho Δ hΔ)⟩
+
+theorem InferEvidence.restrict {W G a b stamp σ e τ} (ho : a.Refines b)
+    (h : InferEvidence W G a stamp σ e τ) :
+    InferEvidence W G b stamp σ e τ :=
   ⟨fun z => (h.1 z).restrict ho, fun z => (h.2.1 z).restrict ho,
     fun hz ha => (h.2.2 hz ha).restrict ho⟩
-
-theorem EvalEvidence.restrict {W a b σ e v} (ho : a.Refines b)
-    (h : EvalEvidence W a σ e v) : EvalEvidence W b σ e v := Evidence.restrict ho h
-
-theorem TypeEvidence.restrict {W a b v τ} (ho : a.Refines b)
-    (h : TypeEvidence W a v τ) : TypeEvidence W b v τ := Evidence.restrict ho h
-
-theorem DomainEvidence.restrict {W a b v D} (ho : a.Refines b)
-    (h : DomainEvidence W a v D) : DomainEvidence W b v D := Evidence.restrict ho h
 
 end Kernel.Proof.Nbe

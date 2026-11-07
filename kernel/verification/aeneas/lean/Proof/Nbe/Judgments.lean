@@ -104,32 +104,27 @@ structure Ctx where
   locals : Nat → Option LocalCode
   context : Nat
 
-/-- The local context in which a dependent value is created. Its typed
-local declarations persist when more locals are appended. -/
-structure LocalContext where
-  id : Nat
-  locals : Nat → Option LocalCode
+/-- The locals each local context has created, by context identity and index.
+A context's locals only grow, and a created local keeps its meaning. -/
+abbrev LocalTable := Nat → Nat → Option LocalCode
 
-/-- The local-context snapshot of a checking frame. -/
-def Ctx.localContext (Δ : Ctx) : LocalContext := ⟨Δ.context, Δ.locals⟩
+/-- A frame is current for a local table: its locals are exactly those its
+local context has created. The engine's frames are current for the ghost
+table, which records every local the store creates. -/
+def Ctx.Current (T : LocalTable) (Δ : Ctx) : Prop := Δ.locals = T Δ.context
 
-/-- A local context has the same identity and preserves every local already
-declared in the earlier context. -/
-def LocalContext.Extends (c c' : LocalContext) : Prop :=
-  c'.id = c.id ∧ ∀ i l, c.locals i = some l → c'.locals i = some l
-
-/-- The origin of a reading: independent of term-level locals, or dependent
-on one creation-time local context. Origins belong to value identities,
-so identical structural codes may have different origins. -/
+/-- The origin of a reading: independent of term-level locals, or dependent on
+the locals of one local context. Origins belong to value identities, so
+identical structural codes may have different origins. -/
 inductive LocalOrigin where
   | independent
-  | dependent (creation : LocalContext)
+  | dependent (context : Nat)
 
 /-- A frame can use an independent reading in every context and a dependent
-reading only in an extension of its creation-time local context. -/
+reading only in its own context. -/
 def LocalOrigin.Allows : LocalOrigin → Ctx → Prop
   | .independent, _ => True
-  | .dependent c, Δ => c.Extends Δ.localContext
+  | .dependent c, Δ => Δ.context = c
 
 /-- The frame with another checking scope. -/
 def Ctx.rescope (Δ : Ctx) (params : List ConLeche.Name) (scope : Nat) : Ctx :=
