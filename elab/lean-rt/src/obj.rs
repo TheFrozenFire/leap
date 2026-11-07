@@ -5,7 +5,9 @@
 //! start with Lean's header; a reference count of 0 marks a persistent object (from an image, or a
 //! cached constant), which reference counting never touches.
 use num_bigint::BigInt;
-use std::alloc::{Layout, alloc, dealloc};
+use std::alloc::{Layout, alloc};
+#[cfg(not(feature = "rc-check"))]
+use std::alloc::dealloc;
 use std::ptr;
 
 #[repr(C)]
@@ -50,7 +52,49 @@ pub fn unbx(o: O) -> usize {
 }
 #[inline(always)]
 pub unsafe fn tag(o: O) -> u8 {
+    check_live(o, "tag");
     unsafe { (*o).tag }
+}
+
+/// Under `rc-check`, the object `LEAN_RT_WATCH` names (an address in hexadecimal): its allocation, reference
+/// counting, stores and releases are printed with the IR functions running (the addresses of a run are
+/// deterministic there, since nothing is freed).
+#[cfg(feature = "rc-check")]
+pub static WATCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "rc-check")]
+pub static mut WATCH_FRAMES: Option<fn() -> String> = None;
+#[inline(always)]
+pub fn watch(o: O, what: &str) {
+    #[cfg(feature = "rc-check")]
+    {
+        let w = WATCH.load(std::sync::atomic::Ordering::Relaxed);
+        if w != 0 && o as usize == w {
+            let rc = if is_scalar(o) { 0 } else { unsafe { (*o).rc } };
+            let fr = unsafe { WATCH_FRAMES.map(|f| f()).unwrap_or_default() };
+            eprintln!("[watch] {what} rc {rc} tag {} in {fr}", unsafe { (*o).tag });
+        }
+    }
+    #[cfg(not(feature = "rc-check"))]
+    let _ = (o, what);
+}
+
+/// The reference count of a freed object under `rc-check`.
+#[cfg(feature = "rc-check")]
+const POISON: i32 = -0x5eadbeef;
+
+/// Under `rc-check`: that `o` (an object) is live and its count is not negative.
+#[inline(always)]
+pub fn check_live(o: O, what: &str) {
+    #[cfg(feature = "rc-check")]
+    unsafe {
+        if !is_scalar(o) && !o.is_null() && (*o).rc < 0 {
+            let why = if (*o).rc == POISON { "a freed object" } else { "an object with a negative count" };
+            eprintln!("rc-check: {what} of {why} {o:?} (tag {})", (*o).tag);
+            libc::raise(libc::SIGSEGV);
+        }
+    }
+    #[cfg(not(feature = "rc-check"))]
+    let _ = (o, what);
 }
 #[inline(always)]
 pub unsafe fn other(o: O) -> u8 {
@@ -78,7 +122,15 @@ unsafe fn raw_alloc(sz: usize) -> O {
     }
 }
 unsafe fn raw_free(o: O, sz: usize) {
-    unsafe { dealloc(o as *mut u8, Layout::from_size_align_unchecked(sz, 8)) }
+    #[cfg(feature = "rc-check")]
+    unsafe {
+        let _ = sz;
+        (*o).rc = POISON;
+    }
+    #[cfg(not(feature = "rc-check"))]
+    unsafe {
+        dealloc(o as *mut u8, Layout::from_size_align_unchecked(sz, 8))
+    }
 }
 #[inline(always)]
 fn align8(n: usize) -> usize {
@@ -100,6 +152,7 @@ pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
         let o = raw_alloc(sz);
         init(o, tag, num_objs as u8, sz as u16);
         ptr::write_bytes((o as *mut u8).add(8 + 8 * num_objs), 0, sz - 8 - 8 * num_objs);
+        watch(o, "alloc_ctor");
         o
     }
 }
@@ -113,10 +166,13 @@ pub unsafe fn ctor_objs(o: O) -> *mut O {
 }
 #[inline(always)]
 pub unsafe fn ctor_get(o: O, i: usize) -> O {
+    check_live(o, "field read");
     unsafe { *ctor_objs(o).add(i) }
 }
 #[inline(always)]
 pub unsafe fn ctor_set(o: O, i: usize, v: O) {
+    watch(o, "ctor_set");
+    watch(v, "stored by ctor_set");
     unsafe { *ctor_objs(o).add(i) = v }
 }
 /// The address of byte `off` of the scalar area past the first `n` pointer-sized fields
@@ -316,6 +372,8 @@ pub unsafe fn mpz_value(o: O) -> BigInt {
 #[inline(always)]
 pub fn inc(o: O) {
     if !is_scalar(o) {
+        check_live(o, "inc");
+        watch(o, "inc");
         unsafe {
             if (*o).rc > 0 {
                 (*o).rc += 1;
@@ -326,6 +384,8 @@ pub fn inc(o: O) {
 #[inline(always)]
 pub fn inc_n(o: O, n: u32) {
     if !is_scalar(o) {
+        check_live(o, "inc");
+        watch(o, "inc_n");
         unsafe {
             if (*o).rc > 0 {
                 (*o).rc += n as i32;
@@ -336,6 +396,8 @@ pub fn inc_n(o: O, n: u32) {
 #[inline(always)]
 pub fn dec(o: O) {
     if !is_scalar(o) {
+        check_live(o, "dec");
+        watch(o, "dec");
         unsafe {
             if (*o).rc > 1 {
                 (*o).rc -= 1;
@@ -431,6 +493,8 @@ unsafe fn free_rec(o: O) {
             kids.clear();
             children(o, &mut kids);
             for &c in &kids {
+                check_live(c, "release of a field");
+                watch(c, "release as a field");
                 if !is_scalar(c) && !c.is_null() {
                     if (*c).rc > 1 {
                         (*c).rc -= 1;

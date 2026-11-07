@@ -241,6 +241,34 @@ impl<H: Host> Rt<H> {
 
     /// Call function `f` with arguments as its declaration takes them (owned or borrowed).
     pub fn call(&mut self, f: u32, args: &[u64]) -> R<u64> {
+        #[cfg(feature = "rc-check")]
+        {
+            self.check_borrowed(f, args, "a borrowed argument at the call");
+            let r = self.call_checked(f, args);
+            if r.is_ok() {
+                self.check_borrowed(f, args, "a borrowed argument after the call");
+            }
+            r
+        }
+        #[cfg(not(feature = "rc-check"))]
+        self.call_checked(f, args)
+    }
+
+    #[cfg(feature = "rc-check")]
+    fn check_borrowed(&self, f: u32, args: &[u64], what: &str) {
+        if let Some(h) = &self.fns[f as usize].head {
+            for (p, &a) in h.params.iter().zip(args) {
+                if p.borrow && p.ty.is_obj() {
+                    if !is_scalar(a as O) && unsafe { (*(a as O)).rc } < 0 {
+                        eprintln!("rc-check: {what} of {}", self.name_of(f));
+                    }
+                    check_live(a as O, what);
+                }
+            }
+        }
+    }
+
+    fn call_checked(&mut self, f: u32, args: &[u64]) -> R<u64> {
         self.calls += 1;
         if let Some(p) = &mut self.profile
             && self.calls % p.every == 0
@@ -587,6 +615,7 @@ impl<H: Host> Rt<H> {
             Expr::UProj(i, x) => unsafe { *((self.var(base, *x) as *mut u8).add(8 + 8 * *i as usize) as *const u64) },
             Expr::Reset(nn, x) => unsafe {
                 let o = self.var(base, *x);
+                watch(o, "reset");
                 if is_exclusive(o) {
                     for i in 0..*nn as usize {
                         dec(ctor_get(o, i));
@@ -730,6 +759,18 @@ impl<H: Host> Rt<H> {
             eprintln!("segmentation fault in the meta layer, in {frames}:\n{}", std::backtrace::Backtrace::force_capture());
             unsafe { libc::_exit(139) };
         }
+        fn now<H: Host>() -> String {
+            unsafe { SEGV_NAMES.map(|f| f(SEGV_RT)).unwrap_or_default() }
+        }
+        #[cfg(feature = "rc-check")]
+        unsafe {
+            WATCH_FRAMES = Some(now::<H>);
+            if let Ok(w) = std::env::var("LEAN_RT_WATCH") {
+                WATCH.store(usize::from_str_radix(w.trim_start_matches("0x"), 16).unwrap(), std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        #[cfg(not(feature = "rc-check"))]
+        let _ = now::<H>;
         unsafe {
             SEGV_RT = self as *const Self as *const ();
             SEGV_NAMES = Some(names::<H>);

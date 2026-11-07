@@ -246,12 +246,12 @@ fn kernel_diag<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(0)
 }
 
-// `replayConsts (dest oldEnv newEnv) (skipExisting) (world)`: Lean code adds no constants here, so `newEnv` has
-// none `oldEnv` lacks and the result is `dest`.
+// `replayConsts (dest oldEnv newEnv) (skipExisting) (world) : BaseIO Environment`: Lean code adds no constants
+// here, so `newEnv` has none `oldEnv` lacks and the result is `dest` (a `BaseIO` result, so not an `EST.Out`).
 fn replay_consts<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let dest = a[0] as O;
     inc(dest);
-    Ok(lean_rt::prims::sys::io_ok(dest) as u64)
+    Ok(dest as u64)
 }
 
 /// The index of an `EnvExtension` (borrowed).
