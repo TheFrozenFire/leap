@@ -1,0 +1,81 @@
+//! Instance candidates reused across declarations. Retrieving the global instances that may unify with a goal
+//! (Lean's `getUnify` on the instance tree) depends only on the goal's shape after reducible reduction: its
+//! constants and literals, which metavariables count as wildcards, and the values of let-bound free variables.
+//! A goal is keyed by its tokens with variables numbered by first occurrence, each metavariable's wildcard
+//! status and delayed assignment, and the configuration; goals mentioning let-bound free variables are not
+//! shared. The candidates are kept before the per-declaration filters (hidden target, erased and scoped
+//! instances), which are applied on every use.
+//!
+//! A declaration must not see its target, which is hidden. As for instance answers (see `xcache`), the
+//! candidates are stored with the constants their declaration looked up, a declaration whose target is among
+//! them does not read them, and a retrieval that tried to look up its own declaration's target is not stored.
+//! The key assumes a fixed environment, as in the benchmark: where instances or reducibility change, entries
+//! must be keyed by, or cleared on, those changes.
+use super::discr::Trie;
+use super::{MKind, Meta, R};
+use crate::expr::Expr;
+use rustc_hash::FxHashMap;
+use std::rc::Rc;
+
+#[derive(Default)]
+pub struct XCands {
+    map: FxHashMap<Vec<u32>, (Rc<[u32]>, super::Found)>,
+    pub hits: u64,
+    pub stores: u64,
+    /// Candidates not read because the declaration that found them looked up the hidden target.
+    pub refused: u64,
+}
+
+impl Meta {
+    /// `dt_get_unify` on the instance tree, by priority (a stable sort), from an earlier declaration when it
+    /// retrieved the same.
+    pub(crate) fn inst_unify(&mut self, trie: &Trie, body: Expr) -> R<Rc<[u32]>> {
+        let Some(key) = self.xcands_key(body) else {
+            return self.inst_unify_go(trie, body);
+        };
+        if let Some((c, found)) = self.xcands.map.get(&key) {
+            if self.hidden.is_some_and(|h| found.borrow().contains(h)) {
+                self.xcands.refused += 1;
+            } else {
+                self.xcands.hits += 1;
+                return Ok(c.clone());
+            }
+        }
+        let outer_hidden = self.searched_hidden.replace(false);
+        self.searching += 1;
+        let r = self.inst_unify_go(trie, body);
+        self.searching -= 1;
+        let searched_hidden = self.searched_hidden.replace(outer_hidden || self.searched_hidden.get());
+        let c = r?;
+        if !searched_hidden {
+            self.xcands.stores += 1;
+            self.xcands.map.insert(key, (c.clone(), self.found.clone()));
+        }
+        Ok(c)
+    }
+
+    fn inst_unify_go(&mut self, trie: &Trie, body: Expr) -> R<Rc<[u32]>> {
+        let mut c = self.dt_get_unify(trie, body)?;
+        c.sort_by_key(|&i| self.info.instances[i as usize].prio);
+        Ok(c.into())
+    }
+
+    fn xcands_key(&mut self, body: Expr) -> Option<Vec<u32>> {
+        let (mut toks, mut vars, mut lvars) = (Vec::with_capacity(32), Vec::new(), Vec::new());
+        toks.push(self.cfg.bits());
+        self.ser(body, &mut toks, &mut vars, &mut lvars)?;
+        toks.push(u32::MAX);
+        for (fv, i) in vars {
+            if fv {
+                let d = &self.fvars[i as usize];
+                if d.val.is_some() && !d.nondep {
+                    return None;
+                }
+            } else {
+                let wild = self.cfg.stuck_ex || (self.is_assignable(i) && self.mvars[i as usize].kind != MKind::SyntheticOpaque);
+                toks.push(wild as u32 | (self.dassign.contains_key(&i) as u32) << 1);
+            }
+        }
+        Some(toks)
+    }
+}

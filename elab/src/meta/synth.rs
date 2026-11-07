@@ -607,21 +607,18 @@ impl Meta {
     /// The global instances that may unify with `body`, in trying order.
     fn global_candidates(&mut self, body: Expr) -> R<Vec<Cand>> {
         let trie = std::mem::take(&mut self.inst_trie);
-        let found = self.dt_get_unify(&trie, body);
+        let found = self.inst_unify(&trie, body);
         self.inst_trie = trie;
-        let mut found = found?;
-        found.retain(|&i| {
-            let e = &self.info.instances[i as usize];
-            !self.is_hidden(e.name)
-                && !self.erased_insts.contains(&e.name)
-                && e.scope.is_none_or(|ns| self.active_ns.contains(&ns))
-        });
-        // Stable sort by priority, ascending.
-        found.sort_by_key(|&i| self.info.instances[i as usize].prio);
+        let found = found?;
+        let maybe_hidden = self.hidden_may_be_instance();
         let mut out = Vec::with_capacity(found.len());
-        for i in found {
+        for &i in found.iter() {
             let e = &self.info.instances[i as usize];
-            let (name, synth_order) = (e.name, e.synth_order.clone());
+            let (name, scope) = (e.name, e.scope);
+            if (maybe_hidden && self.is_hidden(name)) || self.erased_insts.contains(&name) || scope.is_some_and(|ns| !self.active_ns.contains(&ns)) {
+                continue;
+            }
+            let synth_order = e.synth_order.clone();
             let Some(c) = self.find(name) else { continue };
             out.push(Cand { val: CandVal::Const(name, c.lparams.len()), synth_order });
         }
