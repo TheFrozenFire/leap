@@ -26,5 +26,7 @@ import Proof.Reader.CursorEncoding
 import Proof.Reader.NameListSource
 import Proof.Reader.DeclarationSource
 import Proof.Reader.DeclarationJson
+import Proof.Reader.DeclarationHeight
+import Proof.Reader.FastDeclarationBridge
 
 /-! The correctness proof of the translated kernel. The library builds every module under `Proof/`; this root imports the statements the proof is aiming at. -/
