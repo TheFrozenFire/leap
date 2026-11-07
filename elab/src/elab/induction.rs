@@ -419,7 +419,7 @@ impl<C: Core> Elab<C> {
     fn injection_core(&mut self, g: u32, h: u32) -> R<Option<(u32, usize)>> {
         let target = self.goal_type(g);
         let hty = self.m.fdecl(h).ty;
-        let Some((alpha, a, b)) = self.match_eq(hty) else { return err("injection: equality expected") };
+        let Some((_, a, b)) = self.match_eq(hty) else { return err("injection: equality expected") };
         let a = self.m.whnf(a);
         let b = self.m.whnf(b);
         let (Some(ac), Some(bc)) = (self.m.is_constructor_app(a), self.m.is_constructor_app(b)) else {
@@ -429,18 +429,8 @@ impl<C: Core> Elab<C> {
             Some(crate::env::Kind::Ctor { nfields, .. }) => *nfields as usize,
             _ => return err("injection: constructor expected"),
         };
-        let alpha = self.m.whnf(alpha);
-        let (ind, iargs) = self.m.st_ref().app_args(alpha);
-        let E::Const(iname, us) = self.m.st_ref().get(ind) else { return err("injection: inductive type expected") };
-        let u = self.m.get_level(target)?;
-        let mut levels = vec![u];
-        levels.extend_from_slice(self.m.st_ref().lv.list_get(us));
-        let nc = self.m.st().names.str(iname, "noConfusion");
-        let ncc = self.m.st().cnst(nc, &levels);
         let he = self.m.st().fvar(h);
-        let mut all = iargs.to_vec();
-        all.extend([target, a, b, he]);
-        let val = self.m.st().apps(ncc, &all);
+        let val = self.mk_no_confusion(target, he)?;
         if ac != bc {
             self.m.assign(g, val);
             return Ok(None);
