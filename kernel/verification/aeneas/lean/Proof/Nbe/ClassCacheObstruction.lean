@@ -75,19 +75,19 @@ theorem stale_opaque_stuck (Δ : Ctx) (r : CVal) : ¬ Derives declared Δ (.step
   step_opaque
 
 /-- Constant denotation itself is independent of the recorded class. -/
-theorem constant_meaning {V : Type u} [ConLeche.SetTheory V] (W : World) (M : Model V)
-    (Δ : Ctx) (θ : Valuation V) (n : Std.U32) (us : List Lvl) (c c' : nbe.Class) :
-    ValDenotes W M Δ θ (.neutral (.const n us c) []) (M.const n (us.map (· θ.φ))) ∧
-    ValDenotes W M Δ θ (.neutral (.const n us c') []) (M.const n (us.map (· θ.φ))) :=
-  ⟨.const, .const⟩
+theorem constant_meaning {V : Type u} [ConLeche.SetTheory V] (W : World) (R : Reading V)
+    (Δ : Ctx) (θ : Valuation V) (n : Std.U32) (us : List Lvl) (c c' : nbe.Class) {X : V}
+    (hX : R.ConstDen n us θ.φ X) :
+    ValDenotes W R Δ θ (.neutral (.const n us c) []) X ∧
+    ValDenotes W R Δ θ (.neutral (.const n us c') []) X :=
+  ⟨.const hX, .const hX⟩
 
 /-- The exact cached application still denotes its constant applied to itself
 in every world, independently of the current evaluation class. -/
-theorem applied_meaning {V : Type u} [ConLeche.SetTheory V] (W : World) (M : Model V)
-    (Δ : Ctx) (θ : Valuation V) :
-    ValDenotes W M Δ θ applied
-      (ConLeche.SetTheory.app (M.const 0#u32 []) (M.const 0#u32 [])) := by
-  have ha : ValDenotes W M Δ θ atom (M.const 0#u32 []) := .const
+theorem applied_meaning {V : Type u} [ConLeche.SetTheory V] (W : World) (R : Reading V)
+    (Δ : Ctx) (θ : Valuation V) {X : V} (hX : R.ConstDen 0#u32 [] θ.φ X) :
+    ValDenotes W R Δ θ applied (ConLeche.SetTheory.app X X) := by
+  have ha : ValDenotes W R Δ θ atom X := .const hX
   exact .spineApp ha ha
 
 end Kernel.Proof.Nbe.ClassCacheObstruction
