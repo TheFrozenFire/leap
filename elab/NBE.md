@@ -58,6 +58,7 @@ What did not work:
 - Turning an application term into an arena node the first time it is viewed, so later views read the node: most terms are viewed a few times, and making the node costs more than the walks it saves (1.26 / 1.19 / 1.21).
 - Skipping `toCtorWhenK` when the major premise already is the constructor: the cost is in majors that are not (no change).
 - Values whose terms are cheap to make taking the caches by term in `whnf` and `inferType`: the quoting costs more than the hits save (CompPoly 1.24, and 1.16 for `inferType` alone).
+- `whnf` of a value through its quoted term, so the caches by term key it: values holding a matcher's alternatives must stay values (quoting makes the alternatives locals, and answers change); of the others, those with metavariables win on CompStark (1.01) and lose more on instance search in CompPoly (1.10), and those without lose on all three.
 - A per-declaration table of term heads reallocated at every declaration: the allocation costs more than it saves on many small declarations (Aeneas 1.22); stamping entries with the declaration instead fixes it.
 
 ## Where the cost is
