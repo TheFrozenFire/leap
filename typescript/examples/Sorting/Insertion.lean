@@ -1,5 +1,7 @@
 import JS.Verify
-import Sorting.Order
+import JS.Verify.Lib
+
+open JS.Verify.Lib
 
 /-!
 # Insertion sort
@@ -81,16 +83,8 @@ theorem sort.ensures_28 := by
 
 /-! Without the NaN condition sortedness fails: `sort([1, NaN, 0])` is `[0, NaN, 1]`, and `0 <= NaN` is false. -/
 
-private theorem lessThan_zero_nan : lessThan (ofNat 0) nan = none := by decide
-
-private theorem lessThan_nan_one : lessThan nan (ofNat 1) = none := by decide
-
-private theorem lessThan_zero_one : lessThan (ofNat 0) (ofNat 1) = some true := by
-  rw [ofNat, ofNat, lessThan_ofInt _ _ (by decide) (by decide)]
-  rfl
-
 theorem sort_with_nan : sort #[ofNat 1, nan, ofNat 0] = #[ofNat 0, nan, ofNat 1] := by
-  simp [sort, insert, lessThan_zero_nan, lessThan_nan_one, lessThan_zero_one]
+  simp [sort, insert, lessThan_ofNat]
 
 theorem sort_with_nan_unsorted : ¬ Sorted (sort #[ofNat 1, nan, ofNat 0]) := by
   rw [sort_with_nan]

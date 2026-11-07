@@ -1,6 +1,7 @@
 import JS.Import
 import JS.Shallow
 import JS.Verify.State
+import JS.Verify.Lib
 import JS.Verify.Display
 
 
@@ -209,29 +210,6 @@ end JS
 namespace JS
 
 /-! The lemmas `ts_auto` adds to the default `simp` and `grind` sets. -/
-
-theorem Number.equal_self {x : Number} (h : x.isNaN = false) : equal x x = true := by
-  unfold equal
-  simp only [h, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-  split
-  · rename_i ha hb
-    rw [ha] at hb
-    cases hb
-    simp
-  · simp
-
-/-- Equal naturals are equal Numbers, also beyond `2^53`, where `ofNat` rounds. -/
-@[grind ←] theorem Number.equal_ofNat_of_eq {a b : Nat} (h : a = b) : equal (ofNat a) (ofNat b) = true :=
-  h ▸ equal_self (isNaN_ofNat a)
-
-@[ts_simp] theorem JSString.length_mk (units : List UInt16) : (JSString.mk units).length = units.length := rfl
-
-/-- What `const [head, ...tail] = xs` takes apart, put back together. -/
-@[ts_simp] theorem head_append_tail {α : Type} {xs : Array α} (h : xs.size ≠ 0) :
-    #[xs[0]] ++ xs.extract 1 xs.size = xs := by
-  rcases xs with ⟨_ | ⟨a, l⟩⟩
-  · simp at h
-  · simp
 
 /-- `Option.bind_some` as a rewrite that is not definitional for `simp`: used definitionally, the kernel checks `(some k).bind f` against `f k` by unfolding `f`, which can recurse too deeply. -/
 @[ts_model] theorem Shallow.bind_some' {α β : Type} (a : α) (f : α → Option β) : (some a).bind f = f a := by

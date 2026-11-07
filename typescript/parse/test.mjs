@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { translate } from './ts2ast.ts';
+import { translate, translateModule } from './ts2ast.ts';
 import { translateTyped } from './typed.ts';
 import { serialize, serializeString, numberBits } from './serialize.mjs';
+
+const moduleOf = file => translateModule(file).module;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const corpus = resolve(here, '../semantics/test/programs');
@@ -57,7 +59,7 @@ test('CLI prints JSON and reports failures on stderr', () => {
 });
 
 test('binary64 and UTF-16 literals preserve engine values', () => {
-  const ast = fixture('js', 'export function main() { return [0.1, 0xFF, 0b10, 1_000, 9007199254740993, "\\ud800😀", `a${true}b`]; }', translate);
+  const ast = fixture('js', 'export function main() { return [0.1, 0xFF, 0b10, 1_000, 9007199254740993, "\\ud800😀", `a${true}b`]; }', moduleOf);
   const array = ast.body[0].args[1].args[3][0].args[0];
   const elements = array.args[0];
   assert.deepEqual(elements.slice(0, 5).map(e => e.args[0].args[0]), [0.1, 255, 2, 1000, 9007199254740992].map(numberBits));
@@ -66,39 +68,39 @@ test('binary64 and UTF-16 literals preserve engine values', () => {
 });
 
 test('undefined is a literal only when it denotes the realm binding', () => {
-  const global = translate(join(corpus, 'global_undefined.js'));
-  const shadow = translate(join(corpus, 'shadow_undefined.js'));
+  const global = moduleOf(join(corpus, 'global_undefined.js'));
+  const shadow = moduleOf(join(corpus, 'shadow_undefined.js'));
   assert.equal(global.body[0].args[1].args[3][0].args[0].tag, 'undefined');
   assert.deepEqual(shadow.body[0].args[1].args[3][1].args[0], { tag: 'ident', args: ['undefined'] });
-  const assigned = fixture('js', 'export function main() { undefined = true; }', translate);
+  const assigned = fixture('js', 'export function main() { undefined = true; }', moduleOf);
   assert.deepEqual(assigned.body[0].args[1].args[3][0].args[0].args[1], { tag: 'ident', args: ['undefined'] });
 });
 
 test('strict TypeScript checking and type erasure', () => {
   fixture('ts', 'export function main(): boolean { const x: number = "bad"; return true; }', file => {
-    assert.throws(() => translate(file), /fixture\.ts:1:\d+: Type 'string' is not assignable to type 'number'/);
+    assert.throws(() => moduleOf(file), /fixture\.ts:1:\d+: Type 'string' is not assignable to type 'number'/);
   });
   fixture('ts', 'export function main(x) { return x; }', file => {
-    assert.throws(() => translate(file), /implicitly has an 'any' type/);
+    assert.throws(() => moduleOf(file), /implicitly has an 'any' type/);
   });
-  assert.doesNotThrow(() => fixture('js', 'export function main(x) { return x.missing; }', translate));
-  assert.doesNotThrow(() => translate(join(corpus, 'types.ts')));
-  assert.doesNotThrow(() => translate(join(corpus, 'assertions.ts')));
+  assert.doesNotThrow(() => fixture('js', 'export function main(x) { return x.missing; }', moduleOf));
+  assert.doesNotThrow(() => moduleOf(join(corpus, 'types.ts')));
+  assert.doesNotThrow(() => moduleOf(join(corpus, 'assertions.ts')));
 });
 
 test('unsupported syntax and ECMAScript early errors have source locations', () => {
   for (const source of [
     'async function* f() {}', 'const o = { async *m() {} };',
     'delete x.a;', 'const x = /a/;',
-    'import x from "x";', 'export * from "x";', 'export {x} from "x";',
-    'export default true;', 'for (const x in {}) {}', 'for await (const x of []) {}',
+    'import x from "x";', 'export * from "x";', 'export {x} from "x";', 'import "./missing.js";',
+    'import x = require("x");', 'for (const x in {}) {}', 'for await (const x of []) {}',
     'let x; x &&= true;', 'let x; x ||= true;', 'let x; x ??= true;',
     'const x = 1n;', 'const x = tag`a`;', 'const x = import("x");',
     'const x = new.target;', 'const x = super.a;', 'debugger;',
     'const x = eval("true");', 'using x = {};',
     'const x = true; const x = false;', 'return true;', 'break missing;',
     'continue;', 'let x: boolean = true;', 'export {missing};',
-  ]) fixture('js', source, file => assert.throws(() => translate(file), /fixture\.js:\d+:\d+: /, source));
+  ]) fixture('js', source, file => assert.throws(() => moduleOf(file), /fixture\.js:\d+:\d+: /, source));
 });
 
 test('serialization matches JS.serialize for supported values', () => {
@@ -140,7 +142,7 @@ const astNode = (tag, ...args) => ({ tag, args });
 const ident = name => astNode('ident', name);
 const prop = name => astNode('lit', Array.from(name, c => c.charCodeAt(0)));
 function expression(source) {
-  return fixture('js', `export function main() { return ${source}; }`, translate).body[0].args[1].args[3][0].args[0];
+  return fixture('js', `export function main() { return ${source}; }`, moduleOf).body[0].args[1].args[3][0].args[0];
 }
 
 test('classes preserve heritage, constructor kind, member kinds, names, and element order', () => {
@@ -151,7 +153,7 @@ test('classes preserve heritage, constructor kind, member kinds, names, and elem
     get current() { return this.value; }
     set current(x) { this.value = x; }
     ['read']() { return super.toString(); }
-  }`, translate);
+  }`, moduleOf);
   assert.deepEqual(ast.exports, [['Box', 'Box']]);
   const [name, cls] = ast.body[0].args;
   assert.equal(name, 'Box');
@@ -196,7 +198,7 @@ test('optional chains group ordinary links, nest at each question dot, and stop 
     ['a?.b().c?.()', chain(chain(ident('a'), member('b'), call, member('c')), call)],
   ]) assert.deepEqual(expression(source), expected, source);
   fixture('ts', 'export function main(a: {b?: {c: number}} | null) { return a?.b!!.c; }', file => {
-    const result = translate(file).body[0].args[1].args[3][0].args[0];
+    const result = moduleOf(file).body[0].args[1].args[3][0].args[0];
     assert.deepEqual(result, chain(ident('a'), member('b'), member('c')));
   });
 });
@@ -230,7 +232,7 @@ test('TypeScript class modifiers, generics, optional fields and implements erase
     read() { return this.value; }
     echo(x) { return x; }
   }`;
-  assert.deepEqual(fixture('ts', tsSource, translate), fixture('js', jsSource, translate));
+  assert.deepEqual(fixture('ts', tsSource, moduleOf), fixture('js', jsSource, moduleOf));
 });
 
 test('unrepresentable class elements and invalid super uses are rejected at their source locations', () => {
@@ -247,18 +249,18 @@ test('unrepresentable class elements and invalid super uses are rejected at thei
     ['js', 'class X { x = super(); }', /super/],
     ['js', 'class X { [super.x]() {} }', /super/],
   ]) fixture(ext, source, file => {
-    assert.throws(() => translate(file), error => /fixture\.(ts|js):\d+:\d+: /.test(error.message) && message.test(error.message), source);
+    assert.throws(() => moduleOf(file), error => /fixture\.(ts|js):\d+:\d+: /.test(error.message) && message.test(error.message), source);
   });
   for (const source of [
     'class X extends Object { constructor() { (() => super())(); } }',
     'class X { m() { return () => super.x; } x = super.x; static x = super.x; }',
     'const x = { get a() { return super.a; }, set a(v) { super.a = v; } };',
     'const x = { m() { return class { [super.x]() {} }; } };',
-  ]) assert.doesNotThrow(() => fixture('js', source, translate), source);
+  ]) assert.doesNotThrow(() => fixture('js', source, moduleOf), source);
 });
 
 test('arguments identifiers translate and serialization inspects accessor descriptors', () => {
-  assert.doesNotThrow(() => fixture('js', 'export function main() { return arguments.length; }', translate));
+  assert.doesNotThrow(() => fixture('js', 'export function main() { return arguments.length; }', moduleOf));
   const object = {};
   Object.defineProperty(object, 'x', {enumerable: true, get() {throw new Error('getter called');}});
   const array = [];
@@ -270,7 +272,7 @@ test('arguments identifiers translate and serialization inspects accessor descri
 test('typed mode keeps the module and annotates functions, bindings and literals by path', () => {
   const file = resolve(here, '../examples/sorting/sort.ts');
   const typed = translateTyped(file);
-  assert.deepEqual(typed.module, translate(file));
+  assert.deepEqual(typed.module, moduleOf(file));
   const at = path => typed.types.find(([p]) => p.join() === path.join())?.[1];
   const numberArray = { tag: 'array', args: [{ tag: 'number', args: [] }, false] };
   assert.deepEqual(at([2, 1]), { tag: 'fn', args: [[], { tag: 'unknown', args: [] }, [{ tag: 'number', args: [] }, numberArray], null, numberArray] });
@@ -279,4 +281,42 @@ test('typed mode keeps the module and annotates functions, bindings and literals
   fixture('ts', 'export function main(x: any): number { return x; }', file => {
     assert.throws(() => translateTyped(file), /fixture\.ts:1:25: 'any' is unsupported in typed code/);
   });
+});
+
+test('a module graph has its modules, resolved requests and export entries sorted as ParseModule sorts them', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-parser-test-'));
+  try {
+    writeFileSync(join(dir, 'main.js'), [
+      "import d, { a as b } from './lib.js';",
+      "import * as ns from './lib.js';",
+      "export { b, ns, b as c };",
+      "export * from './other.js';",
+      "export * as all from './other.js';",
+      "export { x as y } from './lib.js';",
+      "export default function () {}",
+    ].join('\n'));
+    writeFileSync(join(dir, 'lib.js'), "export const a = 1, x = 2;\nexport default class {}\n");
+    writeFileSync(join(dir, 'other.js'), "import './lib.js';\nexport let o = 1;\nexport default o + 1;\n");
+    const program = translate(join(dir, 'main.js'));
+    assert.deepEqual(program.modules.map(m => m.file), ['main.js', 'lib.js', 'other.js']);
+    assert.deepEqual(program.modules.map(m => m.resolved), [[['./lib.js', 1], ['./other.js', 2]], [], [['./lib.js', 1]]]);
+    const name = n => ({ tag: 'name', args: [n] });
+    const [main, lib, other] = program.modules.map(m => m.module);
+    assert.deepEqual(main.requests, ['./lib.js', './other.js']);
+    assert.deepEqual(main.imports, [
+      { moduleRequest: './lib.js', importName: name('default'), localName: 'd' },
+      { moduleRequest: './lib.js', importName: name('a'), localName: 'b' },
+      { moduleRequest: './lib.js', importName: { tag: 'namespaceObject', args: [] }, localName: 'ns' }]);
+    assert.deepEqual(main.exports, [['ns', 'ns'], ['default', 'default']]);
+    assert.deepEqual(main.indirectExports, [
+      { exportName: 'b', moduleRequest: './lib.js', importName: name('a') },
+      { exportName: 'c', moduleRequest: './lib.js', importName: name('a') },
+      { exportName: 'all', moduleRequest: './other.js', importName: { tag: 'namespaceObject', args: [] } },
+      { exportName: 'y', moduleRequest: './lib.js', importName: name('x') }]);
+    assert.deepEqual(main.starExports, ['./other.js']);
+    assert.deepEqual(main.body.map(s => [s.tag, s.args[0]]), [['funDecl', 'default']]);
+    assert.deepEqual(lib.body.map(s => s.tag), ['decl', 'classDecl']);
+    assert.deepEqual(lib.body[1].args[0], 'default');
+    assert.deepEqual(other.body[1].args[1][0][0], { tag: 'ident', args: ['default'] });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

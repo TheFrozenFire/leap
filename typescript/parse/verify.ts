@@ -57,6 +57,8 @@ export function generate(file: string): string {
   const tr = translateModule(file);
   const { source } = tr;
   const fail: (node: ts.Node, message: string) => never = tr.fail;
+  const request = source.statements.find(s => (ts.isImportDeclaration(s) || ts.isExportDeclaration(s)) && s.moduleSpecifier && ts.isStringLiteral(s.moduleSpecifier) && tr.module.requests.includes(s.moduleSpecifier.text));
+  if (request) fail(request, 'modules that import other modules are unsupported');
   const position = (n: ts.Node) => {
     const p = source.getLineAndCharacterOfPosition(n.getStart(source));
     return `${tr.file}:${p.line + 1}:${p.character + 1}`;

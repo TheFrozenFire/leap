@@ -63,10 +63,14 @@ theorem BindingAt.lookupBinding {W : StoreTy} {s : State} {env l : EnvLoc} {x : 
 
 /-- Reading a binding: its value, or a ReferenceError in its temporal dead zone. -/
 theorem run_getBinding_none {W : StoreTy} {s : State} {env l : EnvLoc} {x : String} {b : Binding}
-    (hs : StoreOK W s) (h : BindingAt s env x l b) (hv : b.value = none) :
+    {bs : List (String × Ty)} (hs : StoreOK W s) (h : BindingAt s env x l b) (hl : W.envs l = some bs)
+    (hv : b.value = none) :
     run (getBinding env x) s = run (JS.throwError .reference s!"Cannot access '{x}' before initialization" : M Value) s := by
   obtain ⟨r, hr, hb⟩ := Logic.lookupBinding_record (h.lookupBinding hs)
-  simp [getBinding, run_bind, Logic.run_resolve (h.lookupBinding hs), Logic.run_getEnv hr, hb, hv]
+  obtain ⟨e, he, hi⟩ := hs.direct l bs hl
+  rw [hr] at he
+  cases he
+  simp [getBinding, run_bind, Logic.run_resolve (h.lookupBinding hs), Logic.run_getEnv hr, hb, hv, hi]
 
 end JS.Types
 

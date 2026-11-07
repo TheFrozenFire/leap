@@ -113,6 +113,9 @@ theorem Preserves.pushEnv : Preserves W s (s.pushEnv r) where
   lengths := fun _ len w h => ⟨len, w, h, Nat.le_refl _⟩
   intrinsics := rfl
   globalEnv := rfl
+  indirect := fun l _ _ h h' => by
+    rw [pushEnv_env?_old (Logic.lt_of_env? h), h] at h'; cases h'; rfl
+  modules := rfl
 
 theorem Assigns.pushEnv (env : EnvLoc) (sm : Summary) (inits : List String) :
     Assigns W s (s.pushEnv r) env sm inits := by
@@ -218,10 +221,18 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
 theorem StoreOK.pushEnv {bs : List (String × Ty)} {sh : List String} (hs : StoreOK W s)
     (hnd : (bs.map (·.1)).Nodup)
     (hb : ∀ x t, (x, t) ∈ bs → ∃ b, r.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t)
-    (hwf : Logic.EnvWF s s.envs.size r) :
+    (hwf : Logic.EnvWF s s.envs.size r) (hri : r.indirect = []) :
     StoreOK (W.withEnv s.envs.size bs sh) (s.pushEnv r) := by
   have hw := hs.withEnv_ext (s := s) bs sh
-  refine ⟨fun l d hd => ?_, fun l bs' hw' => ?_, hs.cells.pushEnv hwf⟩
+  refine ⟨fun l d hd => ?_, fun l bs' hw' => ?_, hs.cells.pushEnv hwf, fun l bs' hw' => ?_⟩
+  rotate_right
+  · simp only [StoreTy.withEnv] at hw'
+    split at hw'
+    · rename_i hl
+      subst hl
+      exact ⟨r, pushEnv_env?_new, hri⟩
+    · obtain ⟨e, he, hi⟩ := hs.direct l bs' hw'
+      exact ⟨e, by rw [pushEnv_env?_old (Logic.lt_of_env? he)]; exact he, hi⟩
   · obtain ⟨o, ho, hok⟩ := hs.objs l d hd
     exact ⟨o, ho, hok.pushEnv hs⟩
   · simp only [StoreTy.withEnv] at hw'

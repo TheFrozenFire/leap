@@ -77,6 +77,17 @@ theorem Preserves.write (he : s.env? l = some e) (hb : e.vars.lookup x = some b)
   lengths := fun _ len w h => ⟨len, w, by simpa using h, Nat.le_refl _⟩
   intrinsics := rfl
   globalEnv := rfl
+  indirect := by
+    intro l' e' e'' he' he''
+    rw [writeBinding_env?' he] at he''
+    split at he''
+    · rename_i hl
+      subst hl
+      cases Option.some.inj (he.symm.trans he')
+      cases he''
+      rfl
+    · rw [he'] at he''; cases he''; rfl
+  modules := rfl
 
 /-- The binding a name resolves to after a write: the written one, or the one before. -/
 theorem write_binding (he : s.env? l = some e) (hb : e.vars.lookup x = some b) {env l' : EnvLoc}
@@ -184,7 +195,7 @@ theorem StoreOK.write {bs : List (String × Ty)} {t : Ty} {v : Value} (hs : Stor
     (he : s.env? l = some e) (hb : e.vars.lookup x = some b) (hw : W.envs l = some bs)
     (hm : (x, t) ∈ bs) (hv : ValueHasType W v t) (hvv : v.Valid s) :
     StoreOK W (writeBinding s l e x { b with value := some v }) := by
-  refine ⟨fun l' d hd => ?_, fun l' bs' hw' => ?_, ?_⟩
+  refine ⟨fun l' d hd => ?_, fun l' bs' hw' => ?_, ?_, fun l' bs' hw' => ?_⟩
   · obtain ⟨o, ho, hok⟩ := hs.objs l' d hd
     refine ⟨o, by simpa using ho, ?_⟩
     cases d with
@@ -222,6 +233,14 @@ theorem StoreOK.write {bs : List (String × Ty)} {t : Ty} {v : Value} (hs : Stor
     rcases mem_updateVars hp with hp' | hp'
     · rw [hp'] at hv'; cases hv'; exact hvv
     · exact hwf.vars p hp' v' hv'
+  · obtain ⟨e', he', hi⟩ := hs.direct l' bs' hw'
+    rw [writeBinding_env?' he]
+    split
+    · rename_i hl
+      subst hl
+      cases Option.some.inj (he.symm.trans he')
+      exact ⟨_, rfl, hi⟩
+    · exact ⟨e', he', hi⟩
 
 end write
 

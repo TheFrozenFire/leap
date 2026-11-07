@@ -177,10 +177,10 @@ theorem disc_eval {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W
       run (getBinding env x >>= g) s = (.ok a, s'') →
       ∃ l b xv, BindingAt s env x l b ∧ b.value = some xv ∧ run (getBinding env x >>= g) s = run (g xv) s := by
     intro x vt hx β g a s'' hrun
-    obtain ⟨l, b, bs, hb, _⟩ := ht.flow.vars x vt hx
+    obtain ⟨l, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
     cases hv : b.value with
     | none =>
-      rw [run_bind, run_getBinding_none ht.store hb hv, run_throwError] at hrun
+      rw [run_bind, run_getBinding_none ht.store hb hbs hv, run_throwError] at hrun
       cases hrun
     | some xv =>
       exact ⟨l, b, xv, hb, hv, by rw [run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hv]⟩
@@ -540,9 +540,9 @@ theorem safe_switchStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
   have hwfb : Logic.EnvWF s₁ s₁.envs.size rb :=
     ⟨fun o ho => by cases ho; exact Logic.lt_of_env? he₁, fun _ h => by simp [rb] at h, fun _ h => by cases h⟩
   have hokb : StoreOK (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) :=
-    hs₁.pushEnv (by simp) (fun _ _ h => by cases h) hwfb
+    hs₁.pushEnv (by simp) (fun _ _ h => by cases h) hwfb rfl
   have henb : Step W₁ s₁ (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) env {} [] :=
-    Step.call_entry hs₁ (Grows.refl s₁) (fun l o c ho hk => ⟨o, ho, hk⟩) hokb
+    Step.call_entry hs₁ (Grows.refl s₁) rfl (fun l o c ho hk => ⟨o, ho, hk⟩) hokb
   have enter : ∀ {Ψ : Flow}, FlowOK W₁ s₁ env (Γ.pushJump .switch) σ Ψ →
       FlowOK (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) s₁.envs.size (Γ.pushJump .switch) σ Ψ := by
     intro Ψ h

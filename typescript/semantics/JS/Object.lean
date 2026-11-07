@@ -1,4 +1,4 @@
-import JS.Value
+import JS.ModuleRecord
 import JS.Number
 import JS.String
 
@@ -6,7 +6,7 @@ import JS.String
 # Objects
 
 The internal methods of the objects in the subset (§10.1 ordinary objects, §10.4.2 Array exotic
-objects, §10.4.3 String exotic objects). [[Get]] and [[Set]] call the getter or setter of an
+objects, §10.4.3 String exotic objects, §10.4.6 module namespace exotic objects). [[Get]] and [[Set]] call the getter or setter of an
 accessor property, so they take the call operation as a parameter.
 -/
 
@@ -41,44 +41,6 @@ def Obj.ownProperty? (o : Obj) (k : PropertyKey) : Option Property :=
       else o.props.lookup k
   | _ => o.props.lookup k
 
-def getOwnProperty? (l : Loc) (k : PropertyKey) : M (Option Property) := do
-  let o ← getObj l
-  if o.unmodelled.contains k then unsupported s!"the built-in property {k.describe}"
-  pure (o.ownProperty? k)
-
-/-- Finds a property along the prototype chain from `l`, as [[Get]], [[Set]] and [[HasProperty]]
-of the objects in the subset do (§10.1.7.1, §10.1.8.1, §10.1.9.1). OrdinarySetPrototypeOf preserves acyclicity; a chain longer than the store is reported as
-unsupported. -/
-def findProperty? (l : Loc) (k : PropertyKey) : M (Option Property) := do
-  let mut cur := l
-  for _ in [0:(← get).objs.size + 1] do
-    let o ← getObj cur
-    match o.ownProperty? k with
-    | some p => return some p
-    | none =>
-      if o.unmodelled.contains k then unsupported s!"the built-in property {k.describe}"
-      match o.proto with
-      | some p => cur := p
-      | none => return none
-  unsupported "a cyclic prototype chain"
-
-/-- The value of a property found on a prototype chain (OrdinaryGet, §10.1.8.1, steps 3 to 7):
-an accessor property's getter is called with the receiver. -/
-def propertyValue (call : CallFn) (p : Option Property) (receiver : Value) : M Value :=
-  match p with
-  | none => pure .undefined
-  | some (.data v ..) => pure v
-  | some (.accessor getter ..) =>
-    if getter matches .undefined then pure .undefined else call getter receiver []
-
-/-- [[Get]] (OrdinaryGet, §10.1.8.1). -/
-def objGet (call : CallFn) (l : Loc) (k : PropertyKey) (receiver : Value) : M Value := do
-  propertyValue call (← findProperty? l k) receiver
-
-/-- Get (§7.3.2). -/
-def getProp (call : CallFn) (l : Loc) (k : PropertyKey) : M Value :=
-  objGet call l k (.object l)
-
 /-- The native error constructors' prototypes. -/
 def errorPrototype (kind : ErrorKind) : M Loc := do
   let i ← intrinsics
@@ -101,6 +63,73 @@ def newError (kind : ErrorKind) (msg : String) : M Value := do
 /-- Throws a new native error of the given kind (`newError`). -/
 def throwError (kind : ErrorKind) (msg : String) : M α := do
   throw (.throw (← newError kind msg))
+
+/-- GetBindingValue (§9.1.1.1.6) of the target binding of an import binding or a namespace
+object's export, which is a direct binding of a module environment record. -/
+def targetBindingValue (env : EnvLoc) (x : String) : M Value := do
+  match ((← getEnv env).vars.lookup x).bind (·.value) with
+  | some v => pure v
+  | none => throwError .reference s!"Cannot access '{x}' before initialization"
+
+/-- The value of a namespace object's export ([[Get]], §10.4.6.8, steps 7 to 12), from the binding
+it resolves to. -/
+def namespaceValue : ResolvedBinding → M Value
+  | .namespaceObject m => do pure (.object (← getModuleNamespace m))
+  | .binding m x => do
+    let some env := (← getModule m).environment
+      | throwError .reference s!"Cannot access '{x}' before initialization"
+    targetBindingValue env x
+
+/-- The property of a namespace object's export ([[GetOwnProperty]], §10.4.6.5). -/
+def namespaceProperty (b : ResolvedBinding) : M Property := do
+  pure (.data (← namespaceValue b) true true false)
+
+def getOwnProperty? (l : Loc) (k : PropertyKey) : M (Option Property) := do
+  let o ← getObj l
+  if o.unmodelled.contains k then
+    match o.kind with
+    | .moduleNamespace _ exports =>
+      match k with
+      | .string name => if let some b := exports.lookup name then return some (← namespaceProperty b)
+      | .symbol _ => pure ()
+    | _ => pure ()
+    unsupported s!"the built-in property {k.describe}"
+  pure (o.ownProperty? k)
+
+/-- Finds a property along the prototype chain from `l`, as [[Get]], [[Set]] and [[HasProperty]]
+of the objects in the subset do (§10.1.7.1, §10.1.8.1, §10.1.9.1). OrdinarySetPrototypeOf preserves acyclicity; a chain longer than the store is reported as
+unsupported. -/
+def findProperty? (l : Loc) (k : PropertyKey) : M (Option Property) := do
+  let mut cur := l
+  for _ in [0:(← get).objs.size + 1] do
+    let o ← getObj cur
+    match o.ownProperty? k with
+    | some p => return some p
+    | none =>
+      if o.unmodelled.contains k then
+        if let .moduleNamespace .. := o.kind then return ← getOwnProperty? cur k
+        unsupported s!"the built-in property {k.describe}"
+      match o.proto with
+      | some p => cur := p
+      | none => return none
+  unsupported "a cyclic prototype chain"
+
+/-- The value of a property found on a prototype chain (OrdinaryGet, §10.1.8.1, steps 3 to 7):
+an accessor property's getter is called with the receiver. -/
+def propertyValue (call : CallFn) (p : Option Property) (receiver : Value) : M Value :=
+  match p with
+  | none => pure .undefined
+  | some (.data v ..) => pure v
+  | some (.accessor getter ..) =>
+    if getter matches .undefined then pure .undefined else call getter receiver []
+
+/-- [[Get]] (OrdinaryGet, §10.1.8.1). -/
+def objGet (call : CallFn) (l : Loc) (k : PropertyKey) (receiver : Value) : M Value := do
+  propertyValue call (← findProperty? l k) receiver
+
+/-- Get (§7.3.2). -/
+def getProp (call : CallFn) (l : Loc) (k : PropertyKey) : M Value :=
+  objGet call l k (.object l)
 
 /-- A Property Descriptor (§6.2.6): the attributes it has fields for. -/
 structure Descriptor where
@@ -283,10 +312,20 @@ def defineInProps (l : Loc) (o : Obj) (k : PropertyKey) (d : Descriptor) : M Boo
     setObj l { o with props }
     pure true
 
-/-- [[DefineOwnProperty]] (§10.1.6, §10.4.2.1, §10.4.3.2). -/
+/-- [[DefineOwnProperty]] (§10.1.6, §10.4.2.1, §10.4.3.2, §10.4.6.6). -/
 def defineOwnProperty (call : CallFn) (l : Loc) (k : PropertyKey) (d : Descriptor) : M Bool := do
   let o ← getObj l
-  if o.unmodelled.contains k then unsupported "defining an unmodelled own property"
+  if o.unmodelled.contains k then
+    if let .moduleNamespace _ exports := o.kind then
+      if let .string name := k then
+        if let some b := exports.lookup name then
+          -- §10.4.6.6, steps 2 to 9.
+          let current ← namespaceValue b
+          if d.configurable = some true || d.enumerable = some false || d.isAccessor ||
+              d.writable = some false then
+            return false
+          return d.value.all (·.sameValue current)
+    unsupported "defining an unmodelled own property"
   match o.kind with
   | .array length writable =>
     if k = lengthKey then return ← arraySetLength call l d
@@ -336,19 +375,22 @@ def setWithOwnDescriptor (call : CallFn) (k : PropertyKey) (v : Value) (receiver
     let _ ← call setter receiver [v]
     pure true
 
-/-- [[Set]] (OrdinarySet, §10.1.9.1): whether the assignment succeeded. -/
+/-- [[Set]] (OrdinarySet, §10.1.9.1, and §10.4.6.9): whether the assignment succeeded. -/
 def objSet (call : CallFn) (l : Loc) (k : PropertyKey) (v : Value) (receiver : Value) : M Bool := do
+  if (← getObj l).kind matches .moduleNamespace .. then return false
   setWithOwnDescriptor call k v receiver (← findProperty? l k)
 
 /-- [[OwnPropertyKeys]] (OrdinaryOwnPropertyKeys, §10.1.11.1, and §10.4.2, §10.4.3.3): array
 indices in ascending order, then the other String keys and then the Symbol keys, each in
-creation order. Unmodelled own properties are left out; they are non-enumerable. -/
+creation order; of a module namespace object, its exports and then its Symbol keys (§10.4.6.11).
+Unmodelled own properties are left out; they are non-enumerable. -/
 def enumerationKeys (l : Loc) : M (List PropertyKey) := do
   let o ← getObj l
   let keys := o.props.map (·.1)
   let indices := (keys.filterMap (·.isArrayIndex?)).mergeSort (· ≤ ·)
   let strings := keys.filter fun k => k matches .string _ && k.isArrayIndex?.isNone
   let symbols := keys.filter (· matches .symbol _)
+  if let .moduleNamespace _ exports := o.kind then return exports.map (.string ·.1) ++ symbols
   let indexed := match o.kind with
     | .stringWrapper s => List.range s.length ++ indices
     | _ => indices
@@ -360,19 +402,27 @@ def enumerationKeys (l : Loc) : M (List PropertyKey) := do
 /-- [[OwnPropertyKeys]] (§10.1.11.1). Algorithms that inspect non-enumerable keys require all
 own keys to be modelled. -/
 def ownPropertyKeys (l : Loc) : M (List PropertyKey) := do
-  unless (← getObj l).unmodelled.isEmpty do unsupported "unmodelled own property keys"
+  let o ← getObj l
+  unless o.unmodelled.isEmpty || o.kind matches .moduleNamespace .. do
+    unsupported "unmodelled own property keys"
   enumerationKeys l
 
 /-- The String keys among property keys, in order. -/
 def stringKeys (keys : List PropertyKey) : List JSString :=
   keys.filterMap fun | .string s => some s | .symbol _ => none
 
+/-- A module namespace object as the [[Prototype]] of another object is not modelled, as the
+ordinary internal methods do not call the namespace object's along a prototype chain. -/
+def checkPrototype (p : Loc) : M Unit := do
+  if (← getObj p).kind matches .moduleNamespace .. then
+    unsupported "a module namespace object as a prototype"
+
 /-- GetPrototypeFromConstructor (§10.1.14): the constructor's `prototype` if it is an object,
 else the intrinsic default prototype. -/
 def getPrototypeFromConstructor (call : CallFn) (constructor : Loc) (intrinsicDefaultProto : Loc) :
     M Loc := do
   match ← getProp call constructor (ofString "prototype") with
-  | .object p => pure p
+  | .object p => checkPrototype p; pure p
   | _ => pure intrinsicDefaultProto
 
 /-- OrdinaryObjectCreate (§10.1.12) with the given [[Prototype]]. -/
@@ -398,6 +448,7 @@ def setPrototypeOf (l : Loc) (proto : Option Loc) : M Bool := do
   let o ← getObj l
   if o.proto == proto then return true
   if l == (← intrinsics).objectPrototype || !o.extensible then return false
+  if let some p := proto then checkPrototype p
   let mut current := proto
   for _ in [0:(← get).objs.size + 1] do
     match current with

@@ -358,7 +358,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getNondepPropHyps` of goal `g`.
-    fn nondep_prop_hyps(&mut self, g: u32) -> Vec<u32> {
+    pub(super) fn nondep_prop_hyps(&mut self, g: u32) -> Vec<u32> {
         let t = self.goal_type(g);
         let xs = self.m.ctx_fvars(self.m.lctx());
         let mut out = Vec::new();

@@ -15,7 +15,8 @@ namespace JS.Types
 built-in iterator in another state. -/
 def KindGrows (k k' : ObjKind) : Prop :=
   k' = k ∨ (∃ len len' w, k = .array len w ∧ k' = .array len' w ∧ len ≤ len') ∨
-    ∃ b g g', k = .generator b g ∧ k' = .generator b g'
+    (∃ b g g', k = .generator b g ∧ k' = .generator b g') ∨
+    ((∀ c, k ≠ .closure c) ∧ (∀ c, k' ≠ .closure c) ∧ (∀ n w, k ≠ .array n w) ∧ ∀ n w, k' ≠ .array n w)
 
 section write
 
@@ -63,12 +64,13 @@ theorem setObj_kind {l' : Loc} {len : Nat} {w : Bool}
   · subst hl
     rw [ho, Option.map_some, Option.some.injEq] at h
     rw [setObj_obj?_eq ho, Option.map_some]
-    rcases hk with hk | ⟨len₁, len₂, w', h₁, h₂, hle⟩ | ⟨b, g, g', h₁, _⟩
+    rcases hk with hk | ⟨len₁, len₂, w', h₁, h₂, hle⟩ | ⟨b, g, g', h₁, _⟩ | ⟨_, _, hna, _⟩
     · exact ⟨len, by rw [hk, h], Nat.le_refl _⟩
     · rw [h₁] at h
       cases h
       exact ⟨len₂, by rw [h₂], hle⟩
     · rw [h₁] at h; cases h
+    · exact absurd h (hna len w)
   · rw [setObj_obj?_ne hl]
     exact ⟨len, h, Nat.le_refl _⟩
 
@@ -146,7 +148,7 @@ is well-formed. -/
 theorem setObj_storeOK (hs : StoreOK W s) (hl : RealmOK W s) (hne : s.intrinsics.objectPrototype ≠ l)
     (hok : ∀ d', W.objs l = some d' → ObjOK W s o' d') (hwf : Logic.ObjWF s l o') :
     StoreOK W ({ s with objs := s.objs.set! l o' } : State) := by
-  refine ⟨fun l₂ d₂ hd₂ => ?_, fun l₂ bs hb => ?_, hs.cells.setObj hwf⟩
+  refine ⟨fun l₂ d₂ hd₂ => ?_, fun l₂ bs hb => ?_, hs.cells.setObj hwf, hs.direct⟩
   · by_cases hl₂ : l₂ = l
     · subst hl₂
       exact ⟨o', setObj_obj?_eq ho, setObj_objOK ho hk hl hne (hok d₂ hd₂)⟩
@@ -168,6 +170,10 @@ theorem setObj_preserves : Preserves W s ({ s with objs := s.objs.set! l o' } : 
     exact ⟨len', w, h', hle⟩
   intrinsics := rfl
   globalEnv := rfl
+  indirect := fun l₂ _ e' h h' => by
+    change s.env? l₂ = some e' at h'
+    rw [h] at h'; cases h'; rfl
+  modules := rfl
 
 include ho hk in
 theorem setObj_closuresFrom : ClosuresFrom s ({ s with objs := s.objs.set! l o' } : State) := by
@@ -177,10 +183,11 @@ theorem setObj_closuresFrom : ClosuresFrom s ({ s with objs := s.objs.set! l o' 
     rw [setObj_obj?_eq ho] at ho₂
     cases ho₂
     refine ⟨o, ho, ?_⟩
-    rcases hk with hk | ⟨_, _, _, _, h₂, _⟩ | ⟨_, _, _, _, h₂⟩
+    rcases hk with hk | ⟨_, _, _, _, h₂, _⟩ | ⟨_, _, _, _, h₂⟩ | ⟨_, hnc, _, _⟩
     · rw [← hk, hc]
     · rw [hc] at h₂; cases h₂
     · rw [hc] at h₂; cases h₂
+    · exact absurd hc (hnc c)
   · exact ⟨o₂, by rw [setObj_obj?_ne hl₂] at ho₂; exact ho₂, hc⟩
 
 include ho hd hsd hk in
@@ -216,7 +223,7 @@ theorem Step.setObj_fresh {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : S
   preserves := by
     have P := hst.preserves
     refine ⟨by simpa using P.objs_size, P.envs_size, P.envs, fun l₂ o₂ ho₂ => ?_, fun l₂ len w h => ?_,
-      P.intrinsics, P.globalEnv⟩
+      P.intrinsics, P.globalEnv, fun l₂ e e' h h' => P.indirect l₂ e e' h h', P.modules⟩
     · have hne₂ : l₂ ≠ l := by have := obj?_lt ho₂; lomega
       rcases P.objs l₂ o₂ ho₂ with hd | ho₂'
       · exact .inl hd
@@ -230,5 +237,82 @@ theorem Step.setObj_fresh {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : S
   newObjs := hst.newObjs
   newEnvs := hst.newEnvs
   closures := fun hf => (setObj_closuresFrom ho hk).fragment (hst.closures hf)
+
+/-! ## Writes outside the library -/
+
+section other
+
+variable {W : StoreTy} {s : State} {l : Loc} {o o' : Obj}
+  (ho : s.obj? l = some o) (hb : ∀ b, o.kind ≠ .builtin b)
+
+include ho hb in
+theorem MethodAtKey.setObj_other {proto : Loc} {key : PropertyKey} {b : String}
+    (h : MethodAtKey W s proto key b) (hp : proto ≠ l) :
+    MethodAtKey W ({ s with objs := s.objs.set! l o' } : State) proto key b := by
+  obtain ⟨po, w, e, c, f, fo, hpo, hown, hu, hf, hk, hfs⟩ := h
+  have hfl : f ≠ l := by
+    rintro rfl
+    rw [ho] at hf
+    cases hf
+    exact hb b hk
+  exact ⟨po, w, e, c, f, fo, by rw [setObj_obj?_ne hp]; exact hpo, hown, hu,
+    by rw [setObj_obj?_ne hfl]; exact hf, hk, hfs⟩
+
+include ho hb in
+/-- A write to an object other than the library's prototypes and built-in functions keeps the
+realm typed. -/
+theorem RealmOK.setObj_other (h : RealmOK W s) (hlib : l ∉ libraryObjects s) :
+    RealmOK W ({ s with objs := s.objs.set! l o' } : State) := by
+  obtain ⟨hgt, hgs, hgb, hobj, harrp, hstrp, hstorage, hprotos, hres,
+    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor, hnat⟩ := h
+  have hne : ∀ p ∈ libraryObjects s, p ≠ l := fun p hp h => hlib (h ▸ hp)
+  have hop := hne s.intrinsics.objectPrototype (by simp [libraryObjects])
+  have hap := hne s.intrinsics.arrayPrototype (by simp [libraryObjects])
+  have hsp := hne s.intrinsics.stringPrototype (by simp [libraryObjects])
+  have haip' := hne s.intrinsics.arrayIteratorPrototype (by simp [libraryObjects])
+  have hip' := hne s.intrinsics.iteratorPrototype (by simp [libraryObjects])
+  have hsip' := hne s.intrinsics.stringIteratorPrototype (by simp [libraryObjects])
+  refine ⟨hgt, hgs, fun x vt hx => ?_, ?_, ?_, ?_, hstorage, fun l' hl' => by simpa using hprotos l' hl', ?_,
+    hvalues.setObj_other ho hb hap, hnext.setObj_other ho hb haip', ?_, ?_,
+    hsvalues.setObj_other ho hb hsp, hsnext.setObj_other ho hb hsip', ?_, ?_, fun l' hl' o₂ ho₂ => ?_⟩
+  · obtain ⟨b', hb', hv⟩ := hgb x vt hx
+    exact ⟨b', setObj_binding.mpr hb', hv⟩
+  · obtain ⟨o₁, ho₁, hp₁, hn₁⟩ := hobj
+    exact ⟨o₁, by rw [setObj_obj?_ne hop]; exact ho₁, hp₁, hn₁⟩
+  · obtain ⟨o₁, ho₁, hp₁, hn₁⟩ := harrp
+    exact ⟨o₁, by rw [setObj_obj?_ne hap]; exact ho₁, hp₁, hn₁⟩
+  · obtain ⟨o₁, ho₁, hp₁, hn₁⟩ := hstrp
+    exact ⟨o₁, by rw [setObj_obj?_ne hsp]; exact ho₁, hp₁, hn₁⟩
+  · obtain ⟨o₁, ho₁, hn₁⟩ := hres
+    exact ⟨o₁, by rw [setObj_obj?_ne hop]; exact ho₁, hn₁⟩
+  · obtain ⟨o₁, ho₁, hp₁, hl₁⟩ := haip
+    exact ⟨o₁, by rw [setObj_obj?_ne haip']; exact ho₁, hp₁, hl₁⟩
+  · obtain ⟨o₁, ho₁, hp₁, hl₁⟩ := hip
+    exact ⟨o₁, by rw [setObj_obj?_ne hip']; exact ho₁, hp₁, hl₁⟩
+  · obtain ⟨o₁, ho₁, hp₁, hl₁⟩ := hsip
+    exact ⟨o₁, by rw [setObj_obj?_ne hsip']; exact ho₁, hp₁, hl₁⟩
+  · obtain ⟨ao, f, w, e, c, fo, g, ge, gc, go, hao, hf, hfo, hfk, hfs, hspc, hgo, hgk, hgs'⟩ := hctor
+    have hfl : f ≠ l := by rintro rfl; rw [ho] at hfo; cases hfo; exact hb _ hfk
+    have hgl : g ≠ l := by rintro rfl; rw [ho] at hgo; cases hgo; exact hb _ hgk
+    exact ⟨ao, f, w, e, c, fo, g, ge, gc, go, by rw [setObj_obj?_ne hap]; exact hao, hf,
+      by rw [setObj_obj?_ne hfl]; exact hfo, hfk, hfs, hspc, by rw [setObj_obj?_ne hgl]; exact hgo, hgk, hgs'⟩
+  · have hl'l : l' ≠ l := by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hl'
+      rcases hl' with rfl | rfl
+      · exact hop
+      · exact hap
+    rw [setObj_obj?_ne hl'l] at ho₂
+    exact hnat l' (by simpa using hl') o₂ ho₂
+
+include ho hb in
+theorem LibraryOK.setObj_other (h : LibraryOK W s) (hlib : l ∉ libraryObjects s) :
+    LibraryOK W ({ s with objs := s.objs.set! l o' } : State) :=
+  ⟨h.toRealmOK.setObj_other ho hb hlib, h.builtins,
+    fun t ro m F hm => (h.arrayMethods t ro m F hm).imp fun _ ⟨hf, hc⟩ =>
+      ⟨hf.setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects])), hc⟩,
+    fun m F hm => (h.stringMethods m F hm).imp fun _ ⟨hf, hc⟩ =>
+      ⟨hf.setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects])), hc⟩⟩
+
+end other
 
 end JS.Types

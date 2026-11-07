@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 /** Compiler settings for a single source file, using its project when one exists. */
 export function compilerOptions(file: string, project: string | undefined): ts.CompilerOptions {
   const config = project ? resolve(project) : ts.findConfigFile(dirname(file), ts.sys.fileExists);
-  if (!config) return { strict: true, noEmit: true, types: [], target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleDetection: ts.ModuleDetectionKind.Force };
+  if (!config) return { strict: true, noEmit: true, types: [], target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, allowImportingTsExtensions: true, allowJs: true, checkJs: false, moduleDetection: ts.ModuleDetectionKind.Force };
   const errors: ts.Diagnostic[] = [];
   const parsed = ts.getParsedCommandLineOfConfigFile(config, { noEmit: true }, {
     ...ts.sys, onUnRecoverableConfigFileDiagnostic: d => errors.push(d),

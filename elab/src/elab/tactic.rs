@@ -827,7 +827,8 @@ impl<C: Core> Elab<C> {
         if stx.arg(1).nargs() > 0 {
             return err("use: a discharger is not supported");
         }
-        let args: Vec<Syntax> = stx.arg(2).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
+        // Mathlib's `use (discharger)? ppSpace terms,+`: the terms after the empty node `ppSpace` leaves.
+        let args: Vec<Syntax> = stx.arg(3).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
         let g = self.main_goal(goals)?;
         let mut gs: std::collections::VecDeque<u32> = [g].into();
         let mut acc: Goals = Vec::new();

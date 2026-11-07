@@ -130,7 +130,7 @@ theorem safe_catch {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
     obtain ⟨v, hv, hvt⟩ := ht.flow.this
     exact ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv), hvt⟩
   obtain ⟨hen, hflow⟩ := scope_entry (r₀ := { outer := some env }) (body := []) (decls := []) (Ψ := Φ)
-    ht.store ht.library ht.env rfl rfl hwf₀ ht.tvars ht.closed (by rw [Ctx.extend_nil]; exact ht.wf)
+    ht.store ht.library ht.env rfl rfl rfl hwf₀ ht.tvars ht.closed (by rw [Ctx.extend_nil]; exact ht.wf)
     (by simp [Ctx.fresh]) (fun _ _ h => by simp [lexicalNames] at h) (fun _ _ h => by simp at h)
     (fun _ h => by simp [functionDecls] at h) (by simp [lexicalNames, functionDecls])
     (fun _ h => by simp [functionDecls] at h) (fun _ h => by simp [functionDecls] at h) rfl
@@ -228,7 +228,7 @@ theorem safe_catchParam {k : Nat} (ihe : ∀ j ≤ k + 1, ExprSafe FragmentExpr 
     exact ⟨d.2, nodup_mem_lookup hdnd hd, (hm' d hd).1⟩
   obtain ⟨hen, hflow⟩ := scope_entry (r₀ := { outer := some env }) (body := catchScope p)
     (decls := decls) (Ψ := Φ.declare p.names)
-    ht.store ht.library ht.env rfl rfl hwf₀ ht.tvars ht.closed hwfΓ hfresh
+    ht.store ht.library ht.env rfl rfl rfl hwf₀ ht.tvars ht.closed hwfΓ hfresh
     (fun y m h => by
       rw [lexicalNames_catchScope] at h
       obtain ⟨y', hy', he⟩ := List.mem_map.mp h

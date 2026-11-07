@@ -175,7 +175,7 @@ inductive IndexValue : ingest.Index → Nat → Prop
 def IndexResolves (map : parse.IndexMap) (n : Nat) (id : Std.U32) : Prop :=
   ∃ ix, IndexValue ix n ∧ parse.IndexMap.get map ix = ok (some id)
 
-/-- Every export index and every mathematical table entry agree with the generated maps in this snapshot; expression and universe normalization preserve mathematical meaning. -/
+/-- Every mathematical table entry has a generated binding, and every generated binding reads as its source entry at its actual handle. Expression and universe normalization preserve mathematical meaning. -/
 structure RecordTablesRead (i : parse.Input) (tables : RecordTables) : Prop where
   names : ∀ index n, tables.names index = some n ↔
     ∃ id, IndexResolves i.names index id ∧ CNameReads i.env id n
@@ -183,8 +183,12 @@ structure RecordTablesRead (i : parse.Input) (tables : RecordTables) : Prop wher
     ∃ id v, IndexResolves i.levels index id ∧ LevelReads i.env.name_keys i.t.u.levels id v ∧ LevelsAgree u v
   exprs : ∀ index expr, tables.exprs index = some expr →
     ∃ id value, IndexResolves i.exprs index id ∧ ExprReads i.t i.env noLocals id value ∧ SyntaxAgrees expr value
-  levelCoverage : ∀ index id, IndexResolves i.levels index id → ∃ u, tables.levels index = some u
-  exprCoverage : ∀ index id, IndexResolves i.exprs index id → ∃ expr, tables.exprs index = some expr
+  levelCoverage : ∀ index id, IndexResolves i.levels index id →
+    ∃ u v, tables.levels index = some u ∧ LevelReads i.env.name_keys i.t.u.levels id v ∧ LevelsAgree u v
+  exprCoverage : ∀ index id, IndexResolves i.exprs index id →
+    ∃ expr value, tables.exprs index = some expr ∧ ExprReads i.t i.env noLocals id value ∧ SyntaxAgrees expr value
+  nameCoverage : ∀ index id, IndexResolves i.names index id →
+    ∃ n, tables.names index = some n ∧ CNameReads i.env id n
 
 /-- A borrowed or owned Rust string has its actual decoded mathematical string. -/
 def CowStringReads (cow : alloc.borrow.Cow Str String) (text : String) : Prop :=
