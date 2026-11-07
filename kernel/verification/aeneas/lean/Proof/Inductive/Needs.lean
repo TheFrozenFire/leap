@@ -2,7 +2,7 @@ import Proof.Nbe.Contracts
 import Proof.Nbe.Phases
 import Proof.Inductive.Syntax
 import Proof.Inductive.CodeReadback
-import Proof.Terms.Invariant
+import Proof.Terms.StoreInvariant
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
@@ -41,7 +41,7 @@ def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.Na
     Terms.TermsWF out.2.t out.2.env locals ∧
     EnginePost W' names G Δ before out Q
 
-/-- The term-store extension supplement for every evaluator entry-point call used by checker clients, on both Rust success and error. It preserves the full evaluator postcondition, including `StoreInv`, in a terms-only extended world, appends the engine's term arenas, preserves its term-level locals exactly, and preserves `TermsWF`. -/
+/-- The term-store extension supplement for every evaluator entry-point call used by checker clients, on both Rust success and error. It preserves the full evaluator postcondition, including `StoreInv`, in a terms-only extended world, appends the engine's term arenas, preserves its term-level locals exactly, and preserves the full `Terms.StoreInvariant`, including scope caches, instance caches and canonical free names. -/
 structure EnginePostTermsExtend (names : verified_arena.Arena env.NameKey) : Prop where
   frame : ∀ {α : Type} W G Δ before (out : core.result.Result α error_ast.Error × nbe.Engine) locals,
     Inv W G Δ names before → Terms.TermsWF before.t before.env locals →
@@ -50,6 +50,9 @@ structure EnginePostTermsExtend (names : verified_arena.Arena env.NameKey) : Pro
     Inv W G Δ names before → Terms.TermsWF before.t before.env locals →
     EvaluatorCall before out → EnginePost W names G Δ before out Q →
     TermsEnginePost W names G Δ before out locals Q
+  storeInvariant : ∀ {α : Type} W G Δ before (out : core.result.Result α error_ast.Error × nbe.Engine) locals,
+    Inv W G Δ names before → Terms.StoreInvariant before.t before.env locals →
+    EvaluatorCall before out → Terms.StoreInvariant out.2.t out.2.env locals
 
 /-- The evaluator's inference contract applies to the generated method called by `Checker.infer` and `Checker.infer_sort`. -/
 theorem infer {W names} (h : EvaluatorCore W names) :
