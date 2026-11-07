@@ -165,12 +165,12 @@ def EvalSound (W : World) (R : Reading V) : Prop :=
     ValDenotes W R Δ θ v y ∧ ReadyVal W Δ v A ∧ ValGraded W R Δ θ v ∧ LeafSat W R Δ θ v
 
 /-- **The typed fundamental lemma**: a ready value with satisfied leaves, whose
-instantiating values have satisfied leaves, is in the typed relation at its
-descriptor. -/
+instantiating values have satisfied leaves, denotes, and is in the typed
+relation at its descriptor. -/
 def ReadySound (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ v A x, SemWorld W R → FrameSat W R Δ θ → ReadyVal W Δ v A →
+  ∀ Δ θ v A, SemWorld W R → FrameSat W R Δ θ → ReadyVal W Δ v A →
     (∀ k d a, (k, d, a) ∈ A.inst → LeafSat W R Δ θ a) → LeafSat W R Δ θ v →
-    ValDenotes W R Δ θ v x → TypedRel W R Δ θ A v x
+    (∃ x, ValDenotes W R Δ θ v x) ∧ ∀ x, ValDenotes W R Δ θ v x → TypedRel W R Δ θ A v x
 
 /-- **Ready terms are well-denoted**: con-leche's grading is a consequence of
 typed provenance. -/

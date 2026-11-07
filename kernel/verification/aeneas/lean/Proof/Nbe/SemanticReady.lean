@@ -82,13 +82,16 @@ inductive ReadyInst (W : World) : Ctx → List (Nat × CVal × CVal) → Prop
   | cons {Δ k d a ι} : ReadyInst W Δ ι → k ∉ instLevels ι → ReadyVal W Δ a ⟨d, ι⟩ →
       ReadyInst W Δ ((k, d, a) :: ι)
 
-/-- **A checked Π of domain `D`.** An ordinary Π has a full value typing to a
-sort, which checks its domain as a type and its body as a type under a fresh
-variable of the domain, and `D` is its evaluated domain. A lambda's type has a
-ready domain type and a fully checked body under a fresh variable of it. -/
+/-- **A checked Π of domain `D`.** An ordinary Π's domain is fully checked
+as a type and evaluates to `D`, and its body is fully checked as a type under
+every fresh variable of `D`. A lambda's type has a ready domain type and a fully
+checked body under every fresh variable of it. -/
 inductive PiChecked (W : World) : Ctx → List (Nat × CVal × CVal) → CVal → CVal → Prop
-  | pi {Δ ι d σ b D u ps sc} : EvalD W Δ σ d D →
-      VTypeD W (Δ.rescope ps sc) .full (.pi d σ b) (.sort u) → PiChecked W Δ ι (.pi d σ b) D
+  | pi {Δ ι d σ b D dt u ps sc} : InferD W (Δ.rescope ps sc) .full σ d dt →
+      WhnfD W Δ dt (.sort u) → EvalD W Δ σ d D →
+      (∀ k, σ.Fresh k → D.Fresh k → ∃ ps sc bt u', InferD W (Δ.rescope ps sc) .full
+        (σ.push (.rigidVar k D)) b bt ∧ WhnfD W Δ bt (.sort u')) →
+      PiChecked W Δ ι (.pi d σ b) D
   | lamType {Δ ι D σ b S u} : ReadyVal W Δ D ⟨S, ι⟩ → WhnfD W Δ S (.sort u) →
       (∀ k, σ.Fresh k → D.Fresh k →
         ∃ ps sc β, InferD W (Δ.rescope ps sc) .full (σ.push (.rigidVar k D)) b β) →
