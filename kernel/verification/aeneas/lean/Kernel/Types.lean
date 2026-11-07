@@ -1177,17 +1177,17 @@ def parse.Input.base_decl.closure := Unit
 def parse.Input.name.closure := Unit
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural::{closure}]
-    Source: 'src/json.rs', lines 464:41-468:9 -/
+    Source: 'src/json.rs', lines 473:41-477:9 -/
 @[reducible]
 def json.Value.as_natural.closure := Str
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{closure}]
-    Source: 'src/json.rs', lines 447:31-447:53 -/
+    Source: 'src/json.rs', lines 456:31-456:53 -/
 @[reducible]
 def json.Value.natural_digits.closure := Unit
 
 /-- [leap_kernel::json::Elements]
-    Source: 'src/json.rs', lines 351:0-356:1
+    Source: 'src/json.rs', lines 360:0-365:1
     Visibility: public -/
 structure json.Elements where
   array : json.Value
@@ -1200,27 +1200,27 @@ structure json.Elements where
 def parse.Input.expr.closure := Unit
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{closure}]
-    Source: 'src/json.rs', lines 415:24-415:64 -/
+    Source: 'src/json.rs', lines 424:24-424:64 -/
 @[reducible]
 def json.Value.field.closure := Str
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure#1}]
-    Source: 'src/json.rs', lines 410:17-410:27 -/
+    Source: 'src/json.rs', lines 419:17-419:27 -/
 @[reducible]
 def json.Value.get.closure_1 := Unit
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{closure}]
-    Source: 'src/json.rs', lines 409:48-409:60 -/
+    Source: 'src/json.rs', lines 418:48-418:60 -/
 @[reducible]
 def json.Value.get.closure.closure := Str
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}]
-    Source: 'src/json.rs', lines 409:18-409:61 -/
+    Source: 'src/json.rs', lines 418:18-418:61 -/
 @[reducible]
 def json.Value.get.closure := Str
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{closure}]
-    Source: 'src/json.rs', lines 400:34-403:9 -/
+    Source: 'src/json.rs', lines 409:34-412:9 -/
 @[reducible]
 def json.Value.members.closure := json.Value
 
@@ -1228,16 +1228,6 @@ def json.Value.members.closure := json.Value
     Source: 'src/json.rs', lines 253:18-253:63 -/
 @[reducible]
 def json.unicode_escape.closure := Unit
-
-/-- [leap_kernel::json::unicode_escape::{closure#2}]
-    Source: 'src/json.rs', lines 259:41-259:54 -/
-@[reducible]
-def json.unicode_escape.closure_2 := json.unicode_escape.closure
-
-/-- [leap_kernel::json::unicode_escape::{closure#1}]
-    Source: 'src/json.rs', lines 258:47-258:60 -/
-@[reducible]
-def json.unicode_escape.closure_1 := json.unicode_escape.closure
 
 /-- [leap_kernel::parse::flag::{closure}]
     Source: 'src/parse.rs', lines 143:17-143:59 -/
@@ -1260,7 +1250,7 @@ def parse.uint.closure_1 := Unit
 def parse.uint.closure := Unit
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{closure}]
-    Source: 'src/json.rs', lines 457:21-457:62 -/
+    Source: 'src/json.rs', lines 466:21-466:62 -/
 @[reducible]
 def json.Value.as_u64.closure := Unit
 
@@ -1270,7 +1260,7 @@ def json.Value.as_u64.closure := Unit
 def native.Reference.record.closure := parse.Input
 
 /-- [leap_kernel::json::number::{closure}]
-    Source: 'src/json.rs', lines 265:17-271:5 -/
+    Source: 'src/json.rs', lines 274:17-280:5 -/
 @[reducible]
 def json.number.closure := Slice Std.U8
 

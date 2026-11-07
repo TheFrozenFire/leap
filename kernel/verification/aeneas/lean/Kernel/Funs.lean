@@ -12674,7 +12674,7 @@ def parse.Input.name.closure.Insts.CoreOpsFunctionFnOnceTupleError :
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), num_bigint::biguint::BigUint> for leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural::{closure}<'a, '_1, '_2>}::call_once]:
-    Source: 'src/json.rs', lines 464:41-468:9 -/
+    Source: 'src/json.rs', lines 473:41-477:9 -/
 def
   json.Value.as_natural.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorBigUint.call_once
   (c : json.Value.as_natural.closure)
@@ -12688,7 +12688,7 @@ def
     (toStr "digits form a natural number")
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), num_bigint::biguint::BigUint> for leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural::{closure}<'a, '_1, '_2>}]
-    Source: 'src/json.rs', lines 464:41-468:9 -/
+    Source: 'src/json.rs', lines 473:41-477:9 -/
 @[reducible]
 def
   json.Value.as_natural.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorBigUint
@@ -12699,7 +12699,7 @@ def
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{impl core::ops::function::FnMut<(u8,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{closure}<'a, '_1>}::call_mut]:
-    Source: 'src/json.rs', lines 447:31-447:53 -/
+    Source: 'src/json.rs', lines 456:31-456:53 -/
 def
   json.Value.natural_digits.closure.Insts.CoreOpsFunctionFnMutTupleU8Bool.call_mut
   (c : json.Value.natural_digits.closure) (tupled_args : Std.U8) :
@@ -12709,7 +12709,7 @@ def
   ok (b, ())
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{impl core::ops::function::FnOnce<(u8,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{closure}<'a, '_1>}::call_once]:
-    Source: 'src/json.rs', lines 447:31-447:53 -/
+    Source: 'src/json.rs', lines 456:31-456:53 -/
 def
   json.Value.natural_digits.closure.Insts.CoreOpsFunctionFnOnceTupleU8Bool.call_once
   (c : json.Value.natural_digits.closure) (i : Std.U8) : Result Bool := do
@@ -12719,7 +12719,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{impl core::ops::function::FnOnce<(u8,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{closure}<'a, '_1>}]
-    Source: 'src/json.rs', lines 447:31-447:53 -/
+    Source: 'src/json.rs', lines 456:31-456:53 -/
 @[reducible]
 def json.Value.natural_digits.closure.Insts.CoreOpsFunctionFnOnceTupleU8Bool :
   core.ops.function.FnOnce json.Value.natural_digits.closure Std.U8 Bool := {
@@ -12728,7 +12728,7 @@ def json.Value.natural_digits.closure.Insts.CoreOpsFunctionFnOnceTupleU8Bool :
 }
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{impl core::ops::function::FnMut<(u8,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits::{closure}<'a, '_1>}]
-    Source: 'src/json.rs', lines 447:31-447:53 -/
+    Source: 'src/json.rs', lines 456:31-456:53 -/
 @[reducible]
 def json.Value.natural_digits.closure.Insts.CoreOpsFunctionFnMutTupleU8Bool :
   core.ops.function.FnMut json.Value.natural_digits.closure Std.U8 Bool := {
@@ -12739,14 +12739,14 @@ def json.Value.natural_digits.closure.Insts.CoreOpsFunctionFnMutTupleU8Bool :
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::item]:
-    Source: 'src/json.rs', lines 374:4-376:5 -/
+    Source: 'src/json.rs', lines 383:4-385:5 -/
 def json.Value.item (self : json.Value) : Result json.Item := do
   let i ← lift (UScalar.cast .Usize self.index)
   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice json.Item)
     self.doc.items i
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::natural_digits]:
-    Source: 'src/json.rs', lines 442:4-451:5 -/
+    Source: 'src/json.rs', lines 451:4-460:5 -/
 def json.Value.natural_digits
   (self : json.Value) : Result (core.result.Result Str error_ast.Error) := do
   let i ← json.Value.item self
@@ -12779,7 +12779,7 @@ def json.Value.natural_digits
     ok (core.result.Result.Err e)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_natural]:
-    Source: 'src/json.rs', lines 462:4-469:5
+    Source: 'src/json.rs', lines 471:4-478:5
     Visibility: public -/
 def json.Value.as_natural
   (self : json.Value) :
@@ -12831,7 +12831,7 @@ def parse.Input.name
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::elements]:
-    Source: 'src/json.rs', lines 418:4-427:5
+    Source: 'src/json.rs', lines 427:4-436:5
     Visibility: public -/
 def json.Value.elements
   (self : json.Value) :
@@ -12852,13 +12852,13 @@ def json.Value.elements
     ok (core.result.Result.Err e)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::at]:
-    Source: 'src/json.rs', lines 377:4-379:5 -/
+    Source: 'src/json.rs', lines 386:4-388:5 -/
 def json.Value.at
   (self : json.Value) (index : Std.U32) : Result json.Value := do
   ok { self with index }
 
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::next]:
-    Source: 'src/json.rs', lines 360:4-367:5
+    Source: 'src/json.rs', lines 369:4-376:5
     Visibility: public -/
 def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next
   (self : json.Elements) : Result ((Option json.Value) × json.Elements) := do
@@ -12873,7 +12873,7 @@ def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.next
     ok (some v, { self with next := i1 })
 
 /-- Trait implementation: [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}]
-    Source: 'src/json.rs', lines 358:0-371:1 -/
+    Source: 'src/json.rs', lines 367:0-380:1 -/
 @[reducible]
 impl_def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue :
   core.iter.traits.iterator.Iterator json.Elements json.Value := {
@@ -12993,7 +12993,7 @@ def parse.has_duplicates (names : Slice Std.U32) : Result Bool := do
   parse.has_duplicates_loop iter seen
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_bool]:
-    Source: 'src/json.rs', lines 433:4-438:5
+    Source: 'src/json.rs', lines 442:4-447:5
     Visibility: public -/
 def json.Value.as_bool
   (self : json.Value) : Result (core.result.Result Bool error_ast.Error) := do
@@ -13008,7 +13008,7 @@ def json.Value.as_bool
     ok (core.result.Result.Err e)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/json.rs', lines 415:24-415:64 -/
+    Source: 'src/json.rs', lines 424:24-424:64 -/
 def json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : json.Value.field.closure) (_ : Unit) : Result error_ast.Error := do
   let a ←
@@ -13025,7 +13025,7 @@ def json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromString s1
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::field::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/json.rs', lines 415:24-415:64 -/
+    Source: 'src/json.rs', lines 424:24-424:64 -/
 @[reducible]
 def json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError :
   core.ops.function.FnOnce json.Value.field.closure Unit error_ast.Error := {
@@ -13034,7 +13034,7 @@ def json.Value.field.closure.Insts.CoreOpsFunctionFnOnceTupleError :
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<((core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), leap_kernel::json::Value<'_4>> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/json.rs', lines 410:17-410:27 -/
+    Source: 'src/json.rs', lines 419:17-419:27 -/
 def
   json.Value.get.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairResultCow1StrStringErrorValueValue.call_once
   (c : json.Value.get.closure_1)
@@ -13046,7 +13046,7 @@ def
   ok v
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<((core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), leap_kernel::json::Value<'_4>> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/json.rs', lines 410:17-410:27 -/
+    Source: 'src/json.rs', lines 419:17-419:27 -/
 @[reducible]
 def
   json.Value.get.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairResultCow1StrStringErrorValueValue
@@ -13057,7 +13057,7 @@ def
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{impl core::ops::function::FnOnce<(&'_2 alloc::borrow::Cow<'_3, str, alloc::string::String>,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/json.rs', lines 409:48-409:60 -/
+    Source: 'src/json.rs', lines 418:48-418:60 -/
 def
   json.Value.get.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool.call_once
   (c : json.Value.get.closure.closure)
@@ -13067,7 +13067,7 @@ def
   alloc.borrow.Cow0StrString.Insts.CoreCmpPartialEqStr.eq tupled_args c
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{impl core::ops::function::FnOnce<(&'_2 alloc::borrow::Cow<'_3, str, alloc::string::String>,), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/json.rs', lines 409:48-409:60 -/
+    Source: 'src/json.rs', lines 418:48-418:60 -/
 @[reducible]
 def
   json.Value.get.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Cow2StrStringBool
@@ -13078,7 +13078,7 @@ def
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnMut<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/json.rs', lines 409:18-409:61 -/
+    Source: 'src/json.rs', lines 418:18-418:61 -/
 def
   json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorValueBool.call_mut
   (c : json.Value.get.closure)
@@ -13095,7 +13095,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/json.rs', lines 409:18-409:61 -/
+    Source: 'src/json.rs', lines 418:18-418:61 -/
 def
   json.Value.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairResultCow1StrStringErrorValueBool.call_once
   (c : json.Value.get.closure)
@@ -13109,7 +13109,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnOnce<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/json.rs', lines 409:18-409:61 -/
+    Source: 'src/json.rs', lines 418:18-418:61 -/
 @[reducible]
 def
   json.Value.get.closure.Insts.CoreOpsFunctionFnOnceTupleShared5PairResultCow1StrStringErrorValueBool
@@ -13120,7 +13120,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{impl core::ops::function::FnMut<(&'_6 (core::result::Result<alloc::borrow::Cow<'_2, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_3>),), bool> for leap_kernel::json::{leap_kernel::json::Value<'a>}::get::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/json.rs', lines 409:18-409:61 -/
+    Source: 'src/json.rs', lines 418:18-418:61 -/
 @[reducible]
 def
   json.Value.get.closure.Insts.CoreOpsFunctionFnMutTupleShared5PairResultCow1StrStringErrorValueBool
@@ -13138,48 +13138,6 @@ def json.unicode_escape.closure.Insts.CoreOpsFunctionFnTupleError.call
   (c : json.unicode_escape.closure) (_ : Unit) : Result error_ast.Error := do
   error_ast.Error.Insts.CoreConvertFromShared0Str.from (toStr
     "invalid JSON unicode escape")
-
-/-- [leap_kernel::json::unicode_escape::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), leap_kernel::error_ast::Error> for leap_kernel::json::unicode_escape::{closure#2}<'_0>}::call_once]:
-    Source: 'src/json.rs', lines 259:41-259:54 -/
-def
-  json.unicode_escape.closure_2.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError.call_once
-  (c : json.unicode_escape.closure_2)
-  (tupled_args : core.num.error.ParseIntError) :
-  Result error_ast.Error
-  := do
-  json.unicode_escape.closure.Insts.CoreOpsFunctionFnTupleError.call c ()
-
-/-- Trait implementation: [leap_kernel::json::unicode_escape::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), leap_kernel::error_ast::Error> for leap_kernel::json::unicode_escape::{closure#2}<'_0>}]
-    Source: 'src/json.rs', lines 259:41-259:54 -/
-@[reducible]
-def
-  json.unicode_escape.closure_2.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError
-  : core.ops.function.FnOnce json.unicode_escape.closure_2
-  core.num.error.ParseIntError error_ast.Error := {
-  call_once :=
-    json.unicode_escape.closure_2.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError.call_once
-}
-
-/-- [leap_kernel::json::unicode_escape::{impl core::ops::function::FnOnce<(core::str::error::Utf8Error,), leap_kernel::error_ast::Error> for leap_kernel::json::unicode_escape::{closure#1}<'_0>}::call_once]:
-    Source: 'src/json.rs', lines 258:47-258:60 -/
-def
-  json.unicode_escape.closure_1.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorError.call_once
-  (c : json.unicode_escape.closure_1) (tupled_args : core.str.error.Utf8Error)
-  :
-  Result error_ast.Error
-  := do
-  json.unicode_escape.closure.Insts.CoreOpsFunctionFnTupleError.call c ()
-
-/-- Trait implementation: [leap_kernel::json::unicode_escape::{impl core::ops::function::FnOnce<(core::str::error::Utf8Error,), leap_kernel::error_ast::Error> for leap_kernel::json::unicode_escape::{closure#1}<'_0>}]
-    Source: 'src/json.rs', lines 258:47-258:60 -/
-@[reducible]
-def
-  json.unicode_escape.closure_1.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorError
-  : core.ops.function.FnOnce json.unicode_escape.closure_1
-  core.str.error.Utf8Error error_ast.Error := {
-  call_once :=
-    json.unicode_escape.closure_1.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorError.call_once
-}
 
 /-- [leap_kernel::json::unicode_escape::{impl core::ops::function::FnMut<(), leap_kernel::error_ast::Error> for leap_kernel::json::unicode_escape::{closure}}::call_mut]:
     Source: 'src/json.rs', lines 253:18-253:63 -/
@@ -13210,8 +13168,75 @@ def json.unicode_escape.closure.Insts.CoreOpsFunctionFnOnceTupleError :
     json.unicode_escape.closure.Insts.CoreOpsFunctionFnOnceTupleError.call_once
 }
 
+/-- [leap_kernel::json::unicode_escape]: loop 0:
+    Source: 'src/json.rs', lines 259:4-267:5 -/
+@[rust_loop]
+def json.unicode_escape_loop
+  (iter : core.slice.iter.Iter Std.U8) (unit : Std.U32) :
+  Result (_root_.Sum Std.U32 error_ast.Error)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (Sum.inl unit)
+  | some b =>
+    let s ←
+      if 48#u8 <= b
+      then
+        if b <= 57#u8
+        then do
+             let digit ← b - 48#u8
+             ok (Sum.inr (iter1, digit))
+        else ok (Sum.inl iter1)
+      else ok (Sum.inl iter1)
+    let s1 ←
+      match s with
+      | Sum.inl i =>
+        do
+        let s2 ←
+          if 97#u8 <= b
+          then
+            if b <= 102#u8
+            then
+              do
+              let i1 ← b - 97#u8
+              let digit ← i1 + 10#u8
+              ok (Sum.inr (i, digit))
+            else ok (Sum.inl ())
+          else ok (Sum.inl ())
+        match s2 with
+        | Sum.inl _ =>
+          let s3 ←
+            if 65#u8 <= b
+            then
+              if b <= 70#u8
+              then
+                do
+                let i1 ← b - 65#u8
+                let digit ← i1 + 10#u8
+                ok (Sum.inr (i, digit))
+              else ok (Sum.inl ())
+            else ok (Sum.inl ())
+          match s3 with
+          | Sum.inl _ =>
+            let e ←
+              json.unicode_escape.closure.Insts.CoreOpsFunctionFnTupleError.call
+                () ()
+            ok (Sum.inr e)
+          | Sum.inr p => ok (Sum.inl p)
+        | Sum.inr p => ok (Sum.inl p)
+      | Sum.inr p => ok (Sum.inl p)
+    match s1 with
+    | Sum.inl p =>
+      let (iter2, digit) := p
+      let i ← unit * 16#u32
+      let i1 ← lift (core.convert.num.FromU32U8.from digit)
+      let unit1 ← i + i1
+      json.unicode_escape_loop iter2 unit1
+    | Sum.inr e => ok (Sum.inr e)
+partial_fixpoint
+
 /-- [leap_kernel::json::unicode_escape]:
-    Source: 'src/json.rs', lines 252:0-260:1 -/
+    Source: 'src/json.rs', lines 252:0-269:1 -/
 def json.unicode_escape
   (bytes : Slice Std.U8) («at» : Std.Usize) :
   Result (core.result.Result Std.U32 error_ast.Error)
@@ -13241,22 +13266,18 @@ def json.unicode_escape
         json.unicode_escape.closure.Insts.CoreOpsFunctionFnOnceTupleError o1 ()
     match r with
     | core.result.Result.Ok val =>
-      let r1 ← core.str.converts.from_utf8 val
-      let r2 ←
-        core.result.Result.map_err
-          json.unicode_escape.closure_1.Insts.CoreOpsFunctionFnOnceTupleUtf8ErrorError
-          r1 ()
-      match r2 with
-      | core.result.Result.Ok val1 =>
-        let r3 ← core.num.U32.from_str_radix val1 16#u32
-        core.result.Result.map_err
-          json.unicode_escape.closure_2.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError
-          r3 ()
-      | core.result.Result.Err e => ok (core.result.Result.Err e)
+      let iter ←
+        SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+          val
+      let s1 : _root_.Sum Std.U32 error_ast.Error ←
+        json.unicode_escape_loop iter 0#u32
+      match s1 with
+      | Sum.inl unit => ok (core.result.Result.Ok unit)
+      | Sum.inr e => ok (core.result.Result.Err e)
     | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::json::decode]: loop 0:
-    Source: 'src/json.rs', lines 316:4-348:1 -/
+    Source: 'src/json.rs', lines 325:4-357:1 -/
 @[rust_loop]
 def json.decode_loop
   (raw : Str) (bytes : Slice Std.U8) (out : String) (run : Std.Usize)
@@ -13352,7 +13373,7 @@ def json.decode_loop
 partial_fixpoint
 
 /-- [leap_kernel::json::decode]:
-    Source: 'src/json.rs', lines 298:0-348:1 -/
+    Source: 'src/json.rs', lines 307:0-357:1 -/
 def json.decode
   (text : Str) (item : json.Item) :
   Result (core.result.Result (alloc.borrow.Cow Str String) error_ast.Error)
@@ -13385,7 +13406,7 @@ def json.decode
     ok (core.result.Result.Err e)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{impl core::ops::function::FnMut<(&'_2 [u32],), (core::result::Result<alloc::borrow::Cow<'_3, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_4>)> for leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/json.rs', lines 400:34-403:9 -/
+    Source: 'src/json.rs', lines 409:34-412:9 -/
 def
   json.Value.members.closure.Insts.CoreOpsFunctionFnMutTupleShared1SliceU32PairResultCow2StrStringErrorValue.call_mut
   (c : json.Value.members.closure) (tupled_args : Slice Std.U32) :
@@ -13403,7 +13424,7 @@ def
   ok ((key, v), c)
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{impl core::ops::function::FnOnce<(&'_2 [u32],), (core::result::Result<alloc::borrow::Cow<'_3, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_4>)> for leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/json.rs', lines 400:34-403:9 -/
+    Source: 'src/json.rs', lines 409:34-412:9 -/
 def
   json.Value.members.closure.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32PairResultCow2StrStringErrorValue.call_once
   (c : json.Value.members.closure) (s : Slice Std.U32) :
@@ -13416,7 +13437,7 @@ def
   ok (r, v)
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{impl core::ops::function::FnOnce<(&'_2 [u32],), (core::result::Result<alloc::borrow::Cow<'_3, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_4>)> for leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/json.rs', lines 400:34-403:9 -/
+    Source: 'src/json.rs', lines 409:34-412:9 -/
 @[reducible]
 def
   json.Value.members.closure.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32PairResultCow2StrStringErrorValue
@@ -13428,7 +13449,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{impl core::ops::function::FnMut<(&'_2 [u32],), (core::result::Result<alloc::borrow::Cow<'_3, str, alloc::string::String>, leap_kernel::error_ast::Error>, leap_kernel::json::Value<'_4>)> for leap_kernel::json::{leap_kernel::json::Value<'a>}::members::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/json.rs', lines 400:34-403:9 -/
+    Source: 'src/json.rs', lines 409:34-412:9 -/
 @[reducible]
 def
   json.Value.members.closure.Insts.CoreOpsFunctionFnMutTupleShared1SliceU32PairResultCow2StrStringErrorValue
@@ -13442,7 +13463,7 @@ def
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::members]:
-    Source: 'src/json.rs', lines 394:4-404:5
+    Source: 'src/json.rs', lines 403:4-413:5
     Visibility: public -/
 def json.Value.members
   (self : json.Value) :
@@ -13477,7 +13498,7 @@ def json.Value.members
       ce self
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::get]:
-    Source: 'src/json.rs', lines 407:4-411:5
+    Source: 'src/json.rs', lines 416:4-420:5
     Visibility: public -/
 def json.Value.get
   (self : json.Value) (key : Str) : Result (Option json.Value) := do
@@ -13493,7 +13514,7 @@ def json.Value.get
     o ()
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::field]:
-    Source: 'src/json.rs', lines 413:4-416:5
+    Source: 'src/json.rs', lines 422:4-425:5
     Visibility: public -/
 def json.Value.field
   (self : json.Value) (key : Str) :
@@ -13675,7 +13696,7 @@ def parse.uint.closure.Insts.CoreOpsFunctionFnOnceTupleErrorShared0Str :
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{closure}<'a, '_1>}::call_once]:
-    Source: 'src/json.rs', lines 457:21-457:62 -/
+    Source: 'src/json.rs', lines 466:21-466:62 -/
 def
   json.Value.as_u64.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError.call_once
   (c : json.Value.as_u64.closure) (tupled_args : core.num.error.ParseIntError)
@@ -13686,7 +13707,7 @@ def
     (toStr "expected nonnegative integer")
 
 /-- Trait implementation: [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{impl core::ops::function::FnOnce<(core::num::error::ParseIntError,), leap_kernel::error_ast::Error> for leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64::{closure}<'a, '_1>}]
-    Source: 'src/json.rs', lines 457:21-457:62 -/
+    Source: 'src/json.rs', lines 466:21-466:62 -/
 @[reducible]
 def
   json.Value.as_u64.closure.Insts.CoreOpsFunctionFnOnceTupleParseIntErrorError
@@ -13697,7 +13718,7 @@ def
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_u64]:
-    Source: 'src/json.rs', lines 454:4-458:5
+    Source: 'src/json.rs', lines 463:4-467:5
     Visibility: public -/
 def json.Value.as_u64
   (self : json.Value) :
@@ -13822,7 +13843,7 @@ def native.Reference.record.closure.Insts.CoreOpsFunctionFnMutTupleValueRule :
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::as_str]:
-    Source: 'src/json.rs', lines 429:4-431:5
+    Source: 'src/json.rs', lines 438:4-440:5
     Visibility: public -/
 def json.Value.as_str
   (self : json.Value) :
@@ -13832,7 +13853,7 @@ def json.Value.as_str
   json.decode self.text i
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::len]:
-    Source: 'src/json.rs', lines 382:4-387:5
+    Source: 'src/json.rs', lines 391:4-396:5
     Visibility: public -/
 def json.Value.len (self : json.Value) : Result Std.Usize := do
   let i ← json.Value.item self
@@ -13873,7 +13894,7 @@ def json.skip_whitespace
   json.skip_whitespace_loop bytes cursor
 
 /-- [leap_kernel::json::number::{impl core::ops::function::Fn<(&'_1 mut usize,), usize> for leap_kernel::json::number::{closure}<'_0>}::call]: loop 0:
-    Source: 'src/json.rs', lines 267:8-269:9 -/
+    Source: 'src/json.rs', lines 276:8-278:9 -/
 @[rust_loop]
 def json.number.closure.Insts.CoreOpsFunctionFnTupleMut1UsizeUsize.call_loop
   (c : json.number.closure) (cursor : Std.Usize) : Result Std.Usize := do
@@ -13893,7 +13914,7 @@ def json.number.closure.Insts.CoreOpsFunctionFnTupleMut1UsizeUsize.call_loop
 partial_fixpoint
 
 /-- [leap_kernel::json::number::{impl core::ops::function::Fn<(&'_1 mut usize,), usize> for leap_kernel::json::number::{closure}<'_0>}::call]:
-    Source: 'src/json.rs', lines 265:17-271:5 -/
+    Source: 'src/json.rs', lines 274:17-280:5 -/
 def json.number.closure.Insts.CoreOpsFunctionFnTupleMut1UsizeUsize.call
   (c : json.number.closure) (tupled_args : Std.Usize) :
   Result (Std.Usize × Std.Usize)
@@ -13905,7 +13926,7 @@ def json.number.closure.Insts.CoreOpsFunctionFnTupleMut1UsizeUsize.call
   ok (i, tupled_args1)
 
 /-- [leap_kernel::json::number]:
-    Source: 'src/json.rs', lines 263:0-296:1 -/
+    Source: 'src/json.rs', lines 272:0-305:1 -/
 def json.number
   (bytes : Slice Std.U8) (cursor : Std.Usize) :
   Result ((core.result.Result (Std.U32 × Std.U32) error_ast.Error) × Std.Usize)
@@ -34795,7 +34816,7 @@ def json.Value.Insts.CoreMarkerCopy : core.marker.Copy json.Value := {
 }
 
 /-- [leap_kernel::json::{leap_kernel::json::Value<'a>}::is_object]:
-    Source: 'src/json.rs', lines 389:4-391:5
+    Source: 'src/json.rs', lines 398:4-400:5
     Visibility: public -/
 def json.Value.is_object (self : json.Value) : Result Bool := do
   let i ← json.Value.item self
