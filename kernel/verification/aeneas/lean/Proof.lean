@@ -4,3 +4,8 @@ import Proof.Core.Integration
 import Proof.Spec.Public
 import Proof.Nbe.TransportObstruction
 import Proof.Nbe.DelayedType
+import Proof.Reader.Indices
+import Proof.Reader.JsonObstruction
+import Proof.Reader.Levels
+import Proof.Reader.Lines
+import Proof.Reader.Tables
