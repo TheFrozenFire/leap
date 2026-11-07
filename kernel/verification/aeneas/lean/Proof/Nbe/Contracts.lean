@@ -535,10 +535,28 @@ def checked_type_closure_closure_1_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def checked_type_closure_closure_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def apply_many (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def apply_many_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def apply_many (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (self : nbe.Engine) f (args : Slice nbe.V) out,
+    Proof.Core.apply_many fs self f args = ok out →
+    ∀ G Δ a xs o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.val xs →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.val, (G.handles.val v).Refines o) →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut (fun k => a.Below k ∧ ∀ a ∈ xs, a.Below k) o
+          (fun Δ'' r => Derives W Δ'' (.applyElims a (appElims xs) r)) Δ' G')
+def apply_many_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (args : Slice nbe.V) (self : nbe.Engine) f i out,
+    Proof.Core.apply_many_loop fs args self f i = ok out →
+    ∀ G Δ a xs o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.val xs →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.val, (G.handles.val v).Refines o) →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut (fun k => a.Below k ∧ ∀ a ∈ xs, a.Below k) o
+          (fun Δ'' r => Derives W Δ'' (.applyElims a (appElims (xs.drop i.val)) r)) Δ' G')
 def same_family_instance (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def same_family_instance_loop (_W : World)
@@ -919,9 +937,29 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.apply_many.admissible
+      (fun fn => ∀ (self : nbe.Engine) f (args : Slice nbe.V) out,
+    fn self f args = ok out →
+    ∀ G Δ a xs o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.val xs →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.val, (G.handles.val v).Refines o) →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut (fun k => a.Below k ∧ ∀ a ∈ xs, a.Below k) o
+          (fun Δ'' r => Derives W Δ'' (.applyElims a (appElims xs) r)) Δ' G'))
+      (by admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.apply_many_loop.admissible
+      (fun fn => ∀ (args : Slice nbe.V) (self : nbe.Engine) f i out,
+    fn args self f i = ok out →
+    ∀ G Δ a xs o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.val xs →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.val, (G.handles.val v).Refines o) →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut (fun k => a.Below k ∧ ∀ a ∈ xs, a.Below k) o
+          (fun Δ'' r => Derives W Δ'' (.applyElims a (appElims (xs.drop i.val)) r)) Δ' G'))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
