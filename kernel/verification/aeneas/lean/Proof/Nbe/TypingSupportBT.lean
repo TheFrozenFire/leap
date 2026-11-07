@@ -1,5 +1,6 @@
 import Proof.Nbe.Bodies
 import Proof.Nbe.NeedsBT
+import Proof.Nbe.Support
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -271,5 +272,76 @@ theorem propBinder_specBT {W names fs} (ih : CoreSpec W names fs)
     intro Δ'' hc ho hps hscope
     obtain ⟨k, B, hpk, hdk, hi, hprop⟩ := hbody Δ'' hc ho hps hscope
     exact .propPi .whnfRefl hpi (hdom Δ'' hc ho hps hscope) hpk hdk hi hprop
+
+/-- Materializing a Π view after weak-head reduction. -/
+noncomputable def tyPiWhnfBT (fs : Proof.Core.Functions) (self : nbe.Engine) (v : nbe.V) :
+    Result (core.result.Result nbe.Pi error_ast.Error × nbe.Engine) := do
+  let (r, en) ← Proof.Core.whnf fs self v
+  match r with
+  | .Ok p =>
+    let view ← nbe.Engine.view en
+    let slot ← nbe.View.val view p
+    match slot with
+    | .Pi _ env b => ok (.Ok (.Closure p env b), en)
+    | .LamType .. => ok (.Ok (.Value p), en)
+    | _ =>
+      let e ← core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
+        (toStr "function type expected")
+      ok (.Err e, en)
+  | .Err e => ok (.Err e, en)
+
+/-- Weak-head viewing returns a scoped Π whose origin refines the input's. -/
+theorem tyPiWhnf_specBT {W names fs} (ih : CoreSpec W names fs) :
+    TyPiValueContractBT W names (tyPiWhnfBT fs) := by
+  intro self v out h G Δ a hinv ha hb hu
+  unfold tyPiWhnfBT at h
+  obtain ⟨⟨r, en⟩, hw, h⟩ := bind_eq_ok h
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.whnf self v _ hw G Δ a hinv ha hb hu
+  cases r with
+  | Err e =>
+    cases Result.ok_injective h
+    exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
+  | Ok p =>
+    obtain ⟨P, hp, hscP, huP, hatw⟩ := hq1 p rfl
+    obtain ⟨view0, hview0, h⟩ := bind_eq_ok h
+    obtain ⟨slot, hslot, h⟩ := bind_eq_ok h
+    have hp0 := hp
+    cases hp with
+    | pi hv henv =>
+      obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+      have he := Result.ok_injective (hview0.symm.trans hv1)
+      subst view0
+      have he := Result.ok_injective (hslot.symm.trans hv2)
+      subst slot
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, hg1, hf1, hi1, hs1,
+        fun _ he => by cases he; exact ⟨_, .closure hp0 henv, hscP, huP, hatw⟩⟩
+    | lamType hv hd henv =>
+      obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+      have he := Result.ok_injective (hview0.symm.trans hv1)
+      subst view0
+      have he := Result.ok_injective (hslot.symm.trans hv2)
+      subst slot
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, hg1, hf1, hi1, hs1,
+        fun _ he => by cases he; exact ⟨_, .value hp0 trivial, hscP, huP, hatw⟩⟩
+    | neutral hv | lam hv | sort hv | nat hv | str hv | unused hv =>
+      obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+      have he := Result.ok_injective (hview0.symm.trans hv1)
+      subst view0
+      have he := Result.ok_injective (hslot.symm.trans hv2)
+      subst slot
+      obtain ⟨e, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
+
+/-- Evaluating a suspended type before weak-head viewing. -/
+noncomputable def tyPiTermBT (fs : Proof.Core.Functions) (self : nbe.Engine)
+    (env : nbe.EnvId) (e : Std.U32) :
+    Result (core.result.Result nbe.Pi error_ast.Error × nbe.Engine) := do
+  let (r, en) ← Proof.Core.ty_value fs self (.Term env e)
+  match r with
+  | .Ok v => tyPiWhnfBT fs en v
+  | .Err err => ok (.Err err, en)
 
 end Kernel.Proof.Nbe

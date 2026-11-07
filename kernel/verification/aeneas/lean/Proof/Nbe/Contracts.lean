@@ -328,6 +328,42 @@ def ApplyTermContractBT (W : World) (names : verified_arena.Arena env.NameKey)
       ∃ inner, ty = .Term inner b ∧ EnvRep R inner (σ.push ca) ∧
         (G'.handles.env inner).Refines ((G.handles.env env).join (G.handles.val a)))
 
+/-- A Π view retains either a suspended syntactic Π or its materialized value. -/
+inductive PiReadsBT (R : Rd) : nbe.Pi → CVal → Prop
+  | term {env d b σ} : EnvRep R env σ → PiReadsBT R (.Term env d b) (.pi d σ b)
+  | closure {v env d b σ} : ReadsVal R v (.pi d σ b) → EnvRep R env σ →
+      PiReadsBT R (.Closure v env b) (.pi d σ b)
+  | value {v P} : ReadsVal R v P → IsPi P → PiReadsBT R (.Value v) P
+
+/-- The handles retained by a Π view determine its local origin. -/
+def piOriginBT (G : Ghost) : nbe.Pi → LocalOrigin
+  | .Term env .. => G.handles.env env
+  | .Closure v .. | .Value v => G.handles.val v
+
+/-- A Π view is scoped, usable, and carries the requested weak-head evidence. -/
+def PiOutBT (key : Nat → Prop) (o : LocalOrigin) (rel : Ctx → CVal → Prop)
+    (Δ : Ctx) (G : Ghost) (R : Rd) (p : nbe.Pi) : Prop :=
+  ∃ P, PiReadsBT R p P ∧ ScopedBy key P ∧ (piOriginBT G p).Refines o ∧
+    AtOrigin G o Δ fun Δ'' => rel Δ'' P
+
+/-- Viewing a materialized type as a Π returns a weak-head Π view. -/
+def TyPiValueContractBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.Pi error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self v out, f self v = ok out → ∀ G Δ a, Inv W G Δ names self →
+    ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
+    EnginePost W names G Δ self out (fun Δ' G' =>
+      PiOutBT a.Below (G.handles.val v) (fun Δ'' P => WhnfD W Δ'' a P) Δ' G')
+
+/-- Viewing a suspended type as a Π retains its evaluation and weak-head evidence. -/
+def TyPiTermContractBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.EnvId → Std.U32 →
+      Result (core.result.Result nbe.Pi error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self env e out, f self env e = ok out → ∀ G Δ σ, Inv W G Δ names self →
+    EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth → G.UsableEnv Δ env →
+    EnginePost W names G Δ self out (fun Δ' G' =>
+      PiOutBT σ.Below (G.termOrigin W Δ env e)
+        (fun Δ'' P => ∃ A, EvalD W Δ'' σ e A ∧ WhnfD W Δ'' A P) Δ' G')
+
 /-! ## The contracts of the shared fixed point
 
 Each function of the 116-function block has its own contract, `True` where it
@@ -369,8 +405,10 @@ def pi_apply (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out (fun Δ' G' R ty =>
         ∃ v, ty = .Value v ∧ ValOut (fun k => cp.Below k ∧ ca.Below k) (G.pairOrigin p a)
           (fun Δ'' τ => InstD W Δ'' cp ca τ) Δ' G' R v))
-def ty_pi (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def ty_pi (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  TyPiValueContractBT W names (fun self v => Proof.Core.ty_pi fs self (.Value v)) ∧
+  TyPiTermContractBT W names (fun self env e => Proof.Core.ty_pi fs self (.Term env e))
 def whnf (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ValContract W names (fun Δ a b => WhnfD W Δ a b) (Proof.Core.whnf fs)
@@ -786,7 +824,13 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
         · unfold ApplyTermContractBT; admissible_ok_imp
         admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.ty_pi.admissible
+      (fun f => TyPiValueContractBT W names (fun self v => f self (.Value v)) ∧
+        TyPiTermContractBT W names (fun self env e => f self (.Term env e)))
+      (by
+        apply admissible_and
+        · unfold TyPiValueContractBT; admissible_ok_imp
+        · unfold TyPiTermContractBT; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.whnf.admissible
       (ValContract W names (fun Δ a b => WhnfD W Δ a b))

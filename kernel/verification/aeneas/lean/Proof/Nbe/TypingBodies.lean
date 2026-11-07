@@ -669,4 +669,85 @@ theorem pi_apply_body (W : World) (names : verified_arena.Arena env.NameKey)
       cases Result.ok_injective h
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ he => by cases he; exact ⟨v, rfl, hq1 v rfl⟩⟩
 
+/-- Viewing a suspended type as a Π keeps syntactic Π bodies suspended;
+other types are evaluated and viewed after weak-head reduction. -/
+theorem ty_pi_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.ty_pi W names (Proof.Core.body fs) := by
+  constructor
+  · intro self v out h G Δ a hinv ha hb hu
+    dsimp only [Proof.Core.ty_pi, Proof.Core.body] at h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    cases Result.ok_injective hs
+    obtain ⟨⟨r, en⟩, hty, h⟩ := bind_eq_ok h
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.ty_value.1 self v _ hty G Δ a hinv ha hb hu
+    cases r with
+    | Err e =>
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
+    | Ok v1 =>
+      obtain ⟨A, hA, hscA, huA, hatA⟩ := hq1 v1 rfl
+      have he := hatA.here hi1.current (LocalOrigin.allows_frameBT hu hf1)
+      subst A
+      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := tyPiWhnf_specBT ih en v1 out
+        (by
+          unfold tyPiWhnfBT Proof.Core.whnf
+          convert h using 1
+          apply congrArg (fun k => Proof.Core.whnf fs en v1 >>= k)
+          funext z
+          rcases z with ⟨r, en2⟩
+          cases r <;> rfl) G1 Δ1 a hi1 hA (hscA _ (hf1.depth ▸ hb))
+        (huA _ (LocalOrigin.allows_frameBT hu hf1))
+      refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun p he => ?_⟩
+      obtain ⟨P, hp, hsc, hup, hat⟩ := hq2 p he
+      exact ⟨P, hp, fun k hk => hsc k (hscA k hk), hup.trans huA, hat.restrict huA⟩
+  · intro self env e out h G Δ σ hinv henv hb hu
+    dsimp only [Proof.Core.ty_pi, Proof.Core.body] at h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    obtain ⟨view, hv, hs⟩ := bind_eq_ok hs
+    obtain ⟨node, hn, hs⟩ := bind_eq_ok hs
+    have hnode := hinv.world.terms view e node hv hn
+    have fallback (h : tyPiTermBT fs self env e = ok out) :
+        EnginePost W names G Δ self out (fun Δ' G' =>
+          PiOutBT σ.Below (G.termOrigin W Δ env e)
+            (fun Δ'' P => ∃ A, EvalD W Δ'' σ e A ∧ WhnfD W Δ'' A P) Δ' G') := by
+      unfold tyPiTermBT at h
+      obtain ⟨⟨r, en⟩, hty, h⟩ := bind_eq_ok h
+      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.ty_value.2 self env e _ hty G Δ σ hinv henv hb hu
+      cases r with
+      | Err err =>
+        cases Result.ok_injective h
+        exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
+      | Ok v =>
+        obtain ⟨A, hA, hscA, huA, hatA⟩ := hq1 v rfl
+        have huv := huA _ (LocalOrigin.allows_frameBT
+          (LocalOrigin.join_allows hu (termOrigin_allows W Δ e)) hf1)
+        obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := tyPiWhnf_specBT ih en v out
+          h G1 Δ1 A hi1 hA (hscA _ (hf1.depth ▸ hb)) huv
+        refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun p he => ?_⟩
+        obtain ⟨P, hp, hsc, hup, hat⟩ := hq2 p he
+        have ha2 := (hatA.grow hg2.locals).frameBT hf2
+        have hw2 := hat.restrict huA
+        exact ⟨P, hp, fun k hk => hsc k (hscA k hk), hup.trans huA,
+          fun Δ'' hc ho hps hscope => ⟨A, ha2 Δ'' hc ho hps hscope, hw2 Δ'' hc ho hps hscope⟩⟩
+    cases node with
+    | Pi d b =>
+      obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs1
+      cases Result.ok_injective hs
+      cases Result.ok_injective h
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
+        fun _ he => by
+          cases he
+          exact ⟨_, .term henv, fun _ h => h,
+            LocalOrigin.Refines.join_left _ _, fun _ _ _ _ _ =>
+              ⟨_, .pi hnode (Agree.refl _ _ _), .whnfRefl⟩⟩⟩
+    | Bound _ | Free _ | «Sort» _ | Const _ _ | App _ _ | Lam _ _ | Let _ _ _ | Proj _ _ _ | Nat _ | Str _ =>
+      obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs1
+      cases Result.ok_injective hs
+      apply fallback
+      unfold tyPiTermBT tyPiWhnfBT
+      convert h using 1
+
 end Kernel.Proof.Nbe
