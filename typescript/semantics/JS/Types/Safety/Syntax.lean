@@ -24,6 +24,7 @@ mutual
 /-- An expression of the fragment. -/
 def Expr.inFragment : Expr → Bool
   | .num _ | .str _ | .bool _ | .null | .undefined | .ident _ | .this => true
+  | .template _ subs => Expr.listInFragment subs
   | .unary _ e | .member e _ => e.inFragment
   | .binary _ a b | .logical _ a b | .seq a b | .index a b => a.inFragment && b.inFragment
   | .cond a b c => a.inFragment && b.inFragment && c.inFragment
@@ -42,6 +43,11 @@ def Expr.inFragment : Expr → Bool
   | .array elems => ArrayElem.elemsInFragment elems
   | .object props => PropDef.initsInFragment props
   | _ => false
+
+/-- Expressions of the fragment. -/
+def Expr.listInFragment : List Expr → Bool
+  | [] => true
+  | e :: es => e.inFragment && Expr.listInFragment es
 
 /-- A target of an assignment pattern of the fragment: a variable, a property or element of the
 fragment, or a nested pattern. -/

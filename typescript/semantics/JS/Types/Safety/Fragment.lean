@@ -4,6 +4,7 @@ import JS.Types.Safety.CompoundAssign
 import JS.Types.Safety.ObjectLit
 import JS.Types.Safety.NamedFunction
 import JS.Types.Safety.AssignPattern
+import JS.Types.Safety.Template
 
 /-!
 # Expressions of the fragment
@@ -34,6 +35,17 @@ theorem ArrayElem.exprsInFragment_mem {args : List ArrayElem} (h : ArrayElem.exp
       · exact ⟨e, rfl, h.1⟩
       · exact ih h.2 el hel
     | _ => simp [ArrayElem.exprsInFragment] at h
+
+theorem Expr.listInFragment_mem {es : List Expr} (h : Expr.listInFragment es = true) :
+    ∀ e ∈ es, FragmentExpr e := by
+  induction es with
+  | nil => intro e he; cases he
+  | cons a es ih =>
+    intro e he
+    simp only [Expr.listInFragment, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp he with rfl | he
+    · exact h.1
+    · exact ih h.2 e he
 
 theorem ArrayElem.elemsInFragment_mem {elems : List ArrayElem} (h : ArrayElem.elemsInFragment elems = true) :
     ∀ el ∈ elems, ∃ e, (el = .expr e ∨ el = .spread e) ∧ FragmentExpr e := by
@@ -140,6 +152,10 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
   case bool => intro Γ Φ b Φ₀ σ W st env hΦ _ _ ht; cases hΦ; exact safe_bool ht
   case null => intro Γ Φ Φ₀ σ W st env hΦ _ _ ht; cases hΦ; exact safe_null ht
   case undefined => intro Γ Φ Φ₀ σ W st env hΦ _ _ ht; cases hΦ; exact safe_undefined ht
+  case template =>
+    intro strs subs Γ Φ Φ' hl hd _ Φ₀ σ W st env hΦ hfo hc ht; cases hΦ
+    simp only [FragmentExpr, Expr.inFragment] at hfo
+    exact safe_template ihk hl (Expr.listInFragment_mem hfo) hd hc ht
   case ident =>
     intro Γ x vt Φ τ hx _ hτ Φ₀ σ W st env hΦ _ _ ht; cases hΦ; exact safe_ident hx hτ ht
   case this => intro Γ Φ Φ₀ σ W st env hΦ _ _ ht; cases hΦ; exact safe_this ht

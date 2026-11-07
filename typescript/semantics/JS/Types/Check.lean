@@ -207,8 +207,9 @@ def synth (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
   | some Φ, .null, _ => pure ⟨(.null, some Φ, some Φ), .null⟩
   | some Φ, .undefined, _ => pure ⟨(.undefined, some Φ, some Φ), .undefined⟩
   | some Φ, .template strs subs, p => do
+    let ⟨hl⟩ ← need (strs.length = subs.length + 1) p "internal: a template literal's strings"
     let ⟨Φ', h⟩ ← synthSubs Γ (some Φ) subs (p ++ [1]) 0
-    pure (ok (.template (strs := strs) h))
+    pure (ok (.template hl h))
   | some Φ, .ident x, p => do
     let ⟨vt, hvt⟩ ← needSome (Γ.lookup x) p s!"cannot find name '{x}'"
     let ⟨hu⟩ ← need (Φ.uninit.contains x = false) p s!"'{x}' is used before its initialization"

@@ -158,7 +158,8 @@ inductive HasType : Ctx → Fl → Expr → Ty → Fl → Fl → Prop
   | bool : HasType Γ (some Φ) (.bool b) (.lit (.bool b)) (some Φ) (some Φ)
   | null : HasType Γ (some Φ) .null .null (some Φ) (some Φ)
   | undefined : HasType Γ (some Φ) .undefined .undefined (some Φ) (some Φ)
-  | template : HasSubs Γ (some Φ) subs Φ' → HasType Γ (some Φ) (.template strs subs) .string Φ' Φ'
+  | template : strs.length = subs.length + 1 → HasSubs Γ (some Φ) subs Φ' →
+      HasType Γ (some Φ) (.template strs subs) .string Φ' Φ'
   | ident : Γ.lookup x = some vt → Φ.uninit.contains x = false → Φ.typeOf Γ x = some τ →
       HasType Γ (some Φ) (.ident x) τ (Φ.refine x (τ.narrowTruthy true)) (Φ.refine x (τ.narrowTruthy false))
   | this : HasType Γ (some Φ) .this Γ.this (some Φ) (some Φ)
