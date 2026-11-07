@@ -68,6 +68,8 @@ Every field of `nbe::Store` and every memo field, with what a reader returns fro
 
 Proved acceptance cases (`SemanticCases.lean`): the rigid-head case of `VTypeSound` at both grades, and for `∀ A : Type, A` instantiated at a Π type, that the previous conclusion (`Equivalent` views) fails while the restated meaning equality holds in every model. The general ordinary-Π case of `InstSound` rests on `EvalSound`, `RealizesDenote` and the binder lemmas.
 
+`SemanticObstruction.lean` refutes `EvalSound W M .io`: with locals `t : Prop` and `T : t → Type`, the well-denoted, infer-only-typed term `T ((λ h : t, h) Prop)` denotes `univ 0`, not the point, and evaluates to the ungraded neutral `T Prop`. Con-leche's grading constrains nothing at an application of the proof point, and its reduction keeps the argument term, whose reading is the point; evaluation binds the argument's value instead.
+
 ## Decisions
 
 - Local origins are context identities, and evidence quantifies over current frames of the ghost local table. Snapshot origins (a context and its locals at creation) cannot certify memos of a closure whose term's locals the store creates later, on evaluation; a context's locals are fixed once created, so every current frame of the context agrees on them.
