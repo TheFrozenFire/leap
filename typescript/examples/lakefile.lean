@@ -58,3 +58,6 @@ input_file shallowGenerator where
 lean_lib TheAlgorithmsShallow where
   weakLeanArgs := #["-j1"]
   extraDepTargets := #[`shallowSources, `shallowGenerator, `parser, `serializer]
+
+lean_lib TheAlgorithmsShallowProofs where
+  weakLeanArgs := #["-j1"]
