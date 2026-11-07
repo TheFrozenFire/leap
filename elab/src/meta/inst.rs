@@ -26,6 +26,9 @@ pub struct Caches {
     pub rec_arg_bound: FxHashMap<(Expr, u32, Name), bool>,
     pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
     pub inst_pos: FxHashMap<Expr, Vec<u32>>,
+    /// Discrimination-tree keys and arguments of metavariable-free terms, by term, root position, match mode,
+    /// transparency and configuration.
+    pub dt_key: FxHashMap<(Expr, u32), (super::discr::Key, Vec<Expr>)>,
     pub fuel: u64,
 }
 
@@ -49,6 +52,7 @@ impl Caches {
         self.rec_arg_bound.clear();
         self.defeq.clear();
         self.inst_pos.clear();
+        self.dt_key.clear();
         self.fuel = FUEL;
     }
 }
@@ -69,6 +73,7 @@ impl Default for Caches {
             rec_arg_bound: FxHashMap::default(),
             defeq: FxHashMap::default(),
             inst_pos: FxHashMap::default(),
+            dt_key: FxHashMap::default(),
             fuel: FUEL,
         }
     }
