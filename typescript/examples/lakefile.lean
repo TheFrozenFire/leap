@@ -46,3 +46,7 @@ lean_lib Lib where
 lean_lib TheAlgorithms where
   weakLeanArgs := #["-j1"]
   extraDepTargets := #[`theAlgorithmsSources, `generator, `parser, `serializer]
+
+@[default_target]
+lean_lib Display where
+  weakLeanArgs := #["-j1"]

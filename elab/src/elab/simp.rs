@@ -535,6 +535,10 @@ impl<C: Core> Elab<C> {
                 if self.is_of_nat_lit(e) {
                     return Ok(SRes::same(e));
                 }
+                // Lean's `Simp.congr`: the user congruence theorems of the head first.
+                if let Some(r) = self.user_congr(ctx, e)? {
+                    return Ok(r);
+                }
                 self.simp_app(ctx, e)
             }
             E::Lam(..) => self.simp_lambda(ctx, e),
@@ -552,6 +556,138 @@ impl<C: Core> Elab<C> {
             }
             _ => Ok(SRes::same(e)),
         }
+    }
+
+    /// The first `@[congr]` theorem for `e`'s head constant that rewrites a part of `e`.
+    fn user_congr(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<SRes>> {
+        let f = self.m.st_ref().app_fn(e);
+        let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
+        let Some(thms) = self.m.info().congr_thms.get(&c).cloned() else { return Ok(None) };
+        for t in thms {
+            let saved = self.m.save();
+            self.m.enter_depth();
+            let r = self.try_simp_congr(ctx, e, &t);
+            self.m.exit_depth();
+            match r {
+                Ok(Some(r)) => return Ok(Some(r)),
+                Ok(None) => self.m.restore(saved),
+                Err(x) => {
+                    self.m.restore(saved);
+                    return Err(x);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Lean's `trySimpCongrTheorem?`: the theorem's left side unifies with `e` (less extra
+    /// arguments), each hypothesis `∀ zs, lhs = ?rhs zs` is solved by simplifying `lhs`, and at
+    /// least one of them changes something.
+    fn try_simp_congr(&mut self, ctx: &mut SimpCtx, e: Expr, t: &crate::info::CongrThm) -> R<Option<SRes>> {
+        if self.m.find(t.name).is_none() {
+            return Ok(None);
+        }
+        let thm = self.const_fresh(t.name);
+        let ty = self.m.infer(thm)?;
+        let n = self.expected_num_args(ty).0;
+        let (xs, bis, ty) = self.meta_telescope(ty, n);
+        if t.hyps.iter().any(|&i| i as usize >= xs.len()) {
+            return Ok(None);
+        }
+        let ty = self.m.instantiate_mvars(ty);
+        let (head, targs) = self.m.st_ref().app_args(ty);
+        let is_iff = self.m.st_ref().const_name(head) == Some(self.m.n("Iff"));
+        if targs.len() < 2 {
+            return Ok(None);
+        }
+        let (lhs, rhs) = (targs[targs.len() - 2], targs[targs.len() - 1]);
+        let num = self.m.st_ref().app_args(lhs).1.len();
+        let (f, args) = self.m.st_ref().app_args(e);
+        if args.len() < num {
+            return Ok(None);
+        }
+        let core = self.m.st().apps(f, &args[..num]);
+        let extra: Vec<Expr> = args[num..].to_vec();
+        if !self.m.with_transparency(T::Instances, |m| m.is_def_eq(lhs, core))? {
+            return Ok(None);
+        }
+        let mut modified = false;
+        for &i in &t.hyps {
+            let h = xs[i as usize];
+            let ht = self.m.infer(h)?;
+            let ht = self.m.instantiate_mvars(ht);
+            match self.process_congr_hyp(ctx, h, ht) {
+                Ok(true) => modified = true,
+                Ok(false) => {}
+                Err(_) => return Ok(None),
+            }
+        }
+        if !modified || !self.synthesize_args(ctx, &xs, &bis)? {
+            return Ok(None);
+        }
+        let e_new = self.m.instantiate_mvars(rhs);
+        let p = self.m.st().apps(thm, &xs);
+        let mut proof = self.m.instantiate_mvars(p);
+        if is_iff {
+            let l = self.m.instantiate_mvars(lhs);
+            proof = self.mk_const_app("propext", &[], &[l, e_new, proof]);
+        }
+        if self.has_assignable_mvar(proof) || self.has_assignable_mvar(e_new) {
+            return Ok(None);
+        }
+        // `congrArgs` with the extra arguments.
+        let mut r = SRes { expr: e_new, proof: Some(proof) };
+        for a in extra {
+            let ra = self.simp(ctx, a)?;
+            r = self.congr_app(r, ra)?;
+        }
+        Ok(Some(r))
+    }
+
+    /// Lean's `processCongrHypothesis`: for `h : ∀ xs, lhs = ?m zs`, `lhs` simplified, `?m` assigned
+    /// `fun zs => lhs'` and `h` the proof; whether that changed something.
+    fn process_congr_hyp(&mut self, ctx: &mut SimpCtx, h: Expr, ht: Expr) -> R<bool> {
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut t = ht;
+            let mut locals = Vec::new();
+            loop {
+                if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                    let w = self.m.whnf(t);
+                    if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
+                        break;
+                    }
+                    t = w;
+                }
+                let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { break };
+                let l = self.m.push_local(x, d, None, bi, false);
+                locals.push(l);
+                t = self.m.st().instantiate1(b, l);
+            }
+            let (head, args) = self.m.st_ref().app_args(t);
+            if args.len() < 2 {
+                return err("congr: hypothesis is not an equation");
+            }
+            let is_iff = self.m.st_ref().const_name(head) == Some(self.m.n("Iff"));
+            let lhs = self.m.instantiate_mvars(args[args.len() - 2]);
+            let r = self.simp(ctx, lhs)?;
+            let (m, zs) = self.m.st_ref().app_args(args[args.len() - 1]);
+            let val = self.m.mk_lambda(&zs, r.expr)?;
+            if !self.m.with_transparency(T::Instances, |me| me.is_def_eq(m, val))? {
+                return err("congr: hypothesis failed");
+            }
+            let mut proof = self.get_proof(r)?;
+            if is_iff {
+                proof = self.mk_const_app("iff_of_eq", &[], &[lhs, r.expr, proof]);
+            }
+            let pl = self.m.mk_lambda(&locals, proof)?;
+            if !self.m.is_def_eq(h, pl)? {
+                return err("congr: hypothesis failed");
+            }
+            Ok(r.proof.is_some() || (!locals.is_empty() && lhs != r.expr))
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     /// The parameters of `f` applied to `n` arguments (Lean's `FunInfo`).
