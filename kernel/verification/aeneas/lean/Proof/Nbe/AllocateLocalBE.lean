@@ -63,7 +63,14 @@ theorem allocate_local {W G Δ names self self2} (h : Inv W G Δ names self)
     · simpa [Ghost.withVal, Function.update_of_ne hne] using href
   obtain ⟨hinv1, hg1, hs1, hslot⟩ := hinv0.push (push_appendLocals hpush locals)
     (.dependent Δ.context) hparts (by intro n l c sp hc; cases hc) trivial
-    (by intro e he; cases he)
+    (by intro e he; cases he) (by
+      intro lid sp he
+      cases he
+      constructor
+      · intro he; cases he
+      · refine ⟨_, hinfo, ?_⟩
+        rw [h.frame.termLocals]
+        exact (List.getElem?_eq_some_iff.mp ht).1)
   let localCode : LocalCode := ⟨idLocal.val, a, value⟩
   have hr : ReadsVal
       (Rd.ofEngine names { self with s := { self.s with locals := locals, vals := vals } }) v

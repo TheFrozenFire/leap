@@ -125,7 +125,7 @@ theorem CacheOK.appendLocals {W G R} (h : CacheOK W G R) (locals : alloc.vec.Vec
 theorem HandlesOK.appendLocals {W H R} (h : HandlesOK W H R) (locals : alloc.vec.Vec nbe.LocalInfo)
     (hold : ∀ (i : Nat) info, R.s.locals.val[i]? = some info → locals.val[i]? = some info) :
     HandlesOK W H ⟨R.names, { R.s with locals := locals }⟩ := by
-  refine ⟨?_, h.envs, h.spines, h.root, h.empty⟩
+  refine ⟨?_, h.envs, h.spines, h.root, h.empty, h.localHeads⟩
   intro v slot hs
   have hp := h.slots v slot hs
   unfold SlotOrigins at hp ⊢
@@ -148,7 +148,9 @@ theorem Inv.appendLocals {W G Δ names self} (h : Inv W G Δ names self)
     Inv W G Δ names { self with s := { self.s with locals := locals } } := by
   have hx := StoreExtends.appendLocals (Rd.ofEngine names self) locals hold
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings⟩, h.cache.appendLocals locals hold,
-    h.handles.appendLocals locals hold, ⟨h.termScopes.declarations, h.termScopes.closures⟩, hp, h.termStore⟩
+    h.handles.appendLocals locals hold, ⟨h.termScopes.declarations, h.termScopes.closures, fun v lid sp hv hu => by
+      obtain ⟨info, hi, hb⟩ := h.termScopes.localHeads v lid sp hv hu
+      exact ⟨info, hold _ _ hi, hb⟩⟩, hp, h.termStore⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_,
       h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl

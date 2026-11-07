@@ -22,6 +22,7 @@ theorem Inv.withDepth {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en)
       h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete⟩,
     h.store, h.cache, h.handles,
     ⟨h.termScopes.declarations, fun v val hv hu => h.termScopes.closures v val hv (by
+      simpa only [Ghost.UsableVal, LocalOrigin.allows_depth] using hu), fun v lid sp hv hu => h.termScopes.localHeads v lid sp hv (by
       simpa only [Ghost.UsableVal, LocalOrigin.allows_depth] using hu)⟩,
     h.prefixes, h.termStore⟩
   intro i l hl

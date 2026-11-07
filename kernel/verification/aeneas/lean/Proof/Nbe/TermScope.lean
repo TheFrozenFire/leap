@@ -64,5 +64,7 @@ structure FrameTermScopes (W : World) (G : Ghost) (Δ : Ctx) (R : Rd) : Prop whe
     TermScoped W i ty ∧ ∀ e, value = some e → TermScoped W i e
   closures : ∀ v val, R.slotVal v = some val → G.UsableVal Δ v →
     SlotTermScoped W Δ.termLocals.length val
+  localHeads : ∀ v lid sp, R.slotVal v = some (.Neutral (.Local lid) sp) → G.UsableVal Δ v →
+    ∃ info, R.s.locals.val[lid.val]? = some info ∧ info.index.val < Δ.termLocals.length
 
 end Kernel.Proof.Nbe

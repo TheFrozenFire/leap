@@ -44,6 +44,16 @@ import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.ReductionFamily
 import Proof.Nbe.ReductionFields
 import Proof.Nbe.ReductionNat
+import Proof.Nbe.ReductionStepBody
+import Proof.Nbe.ReductionUnfold
+import Proof.Nbe.ReductionDefinition
+import Proof.Nbe.ReductionK
+import Proof.Nbe.ReductionEtaBody
+import Proof.Nbe.ReductionProofOnly
+import Proof.Nbe.ReductionFamilyBody
+import Proof.Nbe.ReductionNativeBody
+import Proof.Nbe.ReductionQuotBody
+import Proof.Nbe.ReductionIotaBody
 import Proof.Nbe.SemanticCases
 import Proof.Nbe.SemanticInst
 import Proof.Nbe.SemanticLeaf

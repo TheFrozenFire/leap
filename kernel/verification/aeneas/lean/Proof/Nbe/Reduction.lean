@@ -186,7 +186,7 @@ theorem HandlesOK.setWhnf {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
     HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }⟩ := by
   have hx := StoreExtends.whnfMemo R i slot hs whnf
   have hsv := slotVal_setWhnf R i slot hs whnf
-  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty⟩
+  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty, h.localHeads.congr hsv rfl⟩
   · have hval : ∃ s0, R.s.vals.val[w.val]? = some s0 ∧ s0.val = s'.val := by
       rcases slot_setWhnf hs hw with ⟨hwi, rfl⟩ | ⟨_, hw⟩
       · exact ⟨slot, hwi ▸ hs, rfl⟩
@@ -255,7 +255,9 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
   handles := h.handles.setWhnf hs
   termScopes := ⟨h.termScopes.declarations, fun w val hw huw => by
     rw [slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf] at hw
-    exact h.termScopes.closures w val hw huw⟩
+    exact h.termScopes.closures w val hw huw, fun w lid sp hw huw => by
+    rw [slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf] at hw
+    exact h.termScopes.localHeads w lid sp hw huw⟩
   prefixes := h.prefixes.transfer (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf) rfl rfl
   termStore := h.termStore
 

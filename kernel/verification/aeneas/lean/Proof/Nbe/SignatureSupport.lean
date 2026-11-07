@@ -141,7 +141,7 @@ theorem Inv.withSignatures {W G Δ names} {en : nbe.Engine}
     Inv W G Δ names {en with s := {en.s with signatures}} := by
   have hx := StoreExtends.signatures (Rd.ofEngine names en) signatures
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings⟩,
-    h.cache.withSignatures signatures hsig, ?_, ⟨h.termScopes.declarations, h.termScopes.closures⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
+    h.cache.withSignatures signatures hsig, ?_, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -154,6 +154,6 @@ theorem Inv.withSignatures {W G Δ names} {en : nbe.Engine}
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
-  · exact ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty⟩
+  · exact ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩
 
 end Kernel.Proof.Nbe

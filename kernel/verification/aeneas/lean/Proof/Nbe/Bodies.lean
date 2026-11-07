@@ -356,6 +356,7 @@ theorem HandlesOK.envs_grow {W H H'} {R R' : Rd} (h : HandlesOK W H R) (hx : Sto
       fun a ha => ⟨hx.isSome_val (h3 a ha).1, by rw [hv, hsp]; exact (h3 a ha).2⟩⟩
   root := by rw [he _ hroot]; exact h.root
   empty := by rw [hsp]; exact h.empty
+  localHeads := h.localHeads.congr (by intro v; simp [Rd.slotVal, hvals]) hv
 
 /-- Growing the environment storage by `extend` keeps the invariant: a new
 environment takes the join of its parent's and value's origins, and the
@@ -483,7 +484,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     refine ⟨hf, hl, by rw [hp]; exact hx.isSome_env henv, by rw [hva]; exact hx.isSome_val ha, ?_, ?_⟩
     · rw [hp, hnewo hlen, hGenv]; exact LocalOrigin.Refines.join_left _ _
     · rw [hva, hnewo hlen]; exact LocalOrigin.Refines.join_right huse husa
-  · exact ⟨h.termScopes.declarations, fun v val hv hu => h.termScopes.closures v val hv hu⟩
+  · exact ⟨h.termScopes.declarations, fun v val hv hu => h.termScopes.closures v val hv hu, h.termScopes.localHeads⟩
 
 theorem slotVal_setDom (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
     (hs : R.s.vals.val[i.val]? = some slot) (dom : Std.U32) (w : nbe.V) :
@@ -552,7 +553,7 @@ theorem HandlesOK.setDom {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
     HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with dom := dom } }⟩ := by
   have hx := StoreExtends.memo R i slot hs dom
   have hsv := slotVal_setDom R i slot hs dom
-  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty⟩
+  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty, h.localHeads.congr hsv rfl⟩
   · have hval : ∃ s0, R.s.vals.val[w.val]? = some s0 ∧ s0.val = s'.val := by
       rcases slot_setDom hs hw with ⟨hwi, rfl⟩ | ⟨_, hw⟩
       · exact ⟨slot, hwi ▸ hs, rfl⟩
@@ -621,7 +622,9 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   handles := h.handles.setDom hs
   termScopes := ⟨h.termScopes.declarations, fun w val hw huw => by
     rw [slotVal_setDom (Rd.ofEngine names en) i slot hs dom] at hw
-    exact h.termScopes.closures w val hw huw⟩
+    exact h.termScopes.closures w val hw huw, fun w lid sp hw huw => by
+    rw [slotVal_setDom (Rd.ofEngine names en) i slot hs dom] at hw
+    exact h.termScopes.localHeads w lid sp hw huw⟩
   prefixes := h.prefixes.transfer (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom) rfl rfl
   termStore := h.termStore
 
