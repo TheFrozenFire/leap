@@ -1,8 +1,7 @@
--- [leap_kernel]: the external types the translation leaves opaque, as
--- axioms but for `NonZero<usize>`, defined as in Rust. Aeneas generates
--- them in TypesExternal_Template.lean.
+-- External types not provided by Aeneas. Concrete library models are imported below.
 module
 public import Aeneas
+public import Kernel.Model.BigUintTypes
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -54,13 +53,6 @@ axiom core.iter.adapters.chain.Chain (A : Type _) (B : Type _) : Type
 @[rust_type "std::collections::hash::map::HashMap"]
 axiom std.collections.hash.map.HashMap (K : Type _) (V : Type _) (S : Type _)
   (A : Type _) : Type
-
-/-- [num_bigint::biguint::BigUint]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 46:0-46:18
-    Name pattern: [num_bigint::biguint::BigUint]
-    Visibility: public -/
-@[rust_type "num_bigint::biguint::BigUint"]
-axiom num_bigint.biguint.BigUint : Type
 
 /-- [core::io::error::Error]
     Source: '/rustc/library/core/src/io/error.rs', lines 87:0-87:16
@@ -200,13 +192,6 @@ axiom std.sync.once_lock.OnceLock (T : Type _) : Type
     Visibility: public -/
 @[rust_type "alloc::vec::drain::Drain"]
 axiom alloc.vec.drain.Drain (T : Type _) (A : Type _) : Type
-
-/-- [num_bigint::ParseBigIntError]
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/lib.rs', lines 129:0-129:27
-    Name pattern: [num_bigint::ParseBigIntError]
-    Visibility: public -/
-@[rust_type "num_bigint::ParseBigIntError"]
-axiom num_bigint.ParseBigIntError : Type
 
 /-- [rustc_hash::FxHasher]
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 65:0-65:19
