@@ -499,8 +499,18 @@ def telescope_signature (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out (fun _ G' _ sig =>
         ∀ i, i < 64 → sig.argument_props.val.testBit i = true →
           Evidence W G'.locals (G.handles.val t) (.teleArg T k.val i))
-def telescope_signature_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+/-- A telescope continuation instantiates the binder before scanning its tail. -/
+def telescope_signature_closure_call_once (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  ∀ p k self x out,
+    Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureError.call_once fs (p, k) (self, x) = ok out →
+    ∀ G Δ P a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
+      ReadsVal (Rd.ofEngine names self) x a → P.Below Δ.depth → a.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ x →
+      EnginePost W names G Δ self out (fun _ G' _ sig =>
+        ∀ i, i < 64 → sig.argument_props.val.testBit i = true →
+          ∀ Δ'', Δ''.Current G'.locals → (G.pairOrigin p x).Allows Δ'' →
+            ∃ B, InstD W Δ'' P a B ∧ Derives W Δ'' (.teleArg B (k.val + 1) i))
 def conv_delta (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def conv_spines (_W : World)
@@ -872,7 +882,18 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
           Evidence W G'.locals (G.handles.val t) (.teleArg T k.val i)))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureError.call_once.admissible
+      (fun f =>
+  ∀ p k self x out,
+    f (p, k) (self, x) = ok out →
+    ∀ G Δ P a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
+      ReadsVal (Rd.ofEngine names self) x a → P.Below Δ.depth → a.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ x →
+      EnginePost W names G Δ self out (fun _ G' _ sig =>
+        ∀ i, i < 64 → sig.argument_props.val.testBit i = true →
+          ∀ Δ'', Δ''.Current G'.locals → (G.pairOrigin p x).Allows Δ'' →
+            ∃ B, InstD W Δ'' P a B ∧ Derives W Δ'' (.teleArg B (k.val + 1) i)))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
