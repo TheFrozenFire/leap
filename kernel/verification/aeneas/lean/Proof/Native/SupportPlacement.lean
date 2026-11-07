@@ -92,10 +92,15 @@ def renameSupportDecl (place : Name → Name) (ci : ConstantInfo) : ConstantInfo
   | .thmInfo _ => .thmInfo cv'
   | .defnInfo _ b h => .defnInfo cv' (renameSupportExpr place b) h
   | .indInfo _ caps => .indInfo cv'
-      { caps with all := caps.all.map place, ctors := caps.ctors.map place }
+      { caps with etaCtor := place caps.etaCtor, all := caps.all.map place, ctors := caps.ctors.map place }
   | .ctorInfo _ np nf => .ctorInfo cv' np nf
   | .recInfo _ major rulePrefix rules => .recInfo cv' major rulePrefix
-      (rules.map fun r => { r with ctor := place r.ctor, rhs := renameSupportExpr place r.rhs })
+      (rules.map fun r => { r with
+        ctor := place r.ctor
+        rhs := renameSupportExpr place r.rhs
+        fire := match r.fire with
+          | .plain => .plain
+          | .nested us pins => .nested us (pins.map (renameSupportExpr place)) })
 
 @[simp] theorem renameSupportDecl_name (place : Name → Name) (ci : ConstantInfo) :
     (renameSupportDecl place ci).name = place ci.name := by cases ci <;> rfl
@@ -116,5 +121,34 @@ theorem renamed_support_no_clash (actual : Env) (kept : List Name) (ci : Constan
   have hf := supportPlacement_fresh (actual.consts.map ConstantInfo.name) kept hn
   apply hf
   exact List.mem_map.mpr ⟨c, hc, by simpa only [renameSupportDecl_name] using hname.symm⟩
+
+/-- Renaming the projection metadata of a fixed support template, including
+its constructor and field type bodies. Universe levels remain bound locally. -/
+def renameSupportTable (place : Name → Name) (tbl : ProjTable) : ProjTable :=
+  { tbl with
+    structName := place tbl.structName
+    ctor := place tbl.ctor
+    bodies := tbl.bodies.map (renameSupportExpr place) }
+
+/-- A copy of fixed reference data under an injective placement of constant
+names. The original template and its declaration order are independent of the
+actual input; placement changes only identities and their occurrences. -/
+def renameSupportEnv (place : Name → Name) (image : Env) : Env :=
+  ⟨image.consts.map (renameSupportDecl place), image.tables.map (renameSupportTable place)⟩
+
+/-- Injective placement commutes with the fixed template's constant lookup,
+including absence and duplicate-name lookup order. -/
+theorem renameSupportEnv_find (place : Name → Name) (hi : Function.Injective place)
+    (image : Env) (n : Name) :
+    (renameSupportEnv place image).find? (place n) =
+      (image.find? n).map (renameSupportDecl place) := by
+  classical
+  unfold Env.find? renameSupportEnv
+  have hp : ((fun x => x.name == place n) ∘ renameSupportDecl place) =
+      (fun x => x.name == n) := by
+    funext ci
+    simp only [Function.comp_apply, renameSupportDecl_name]
+    exact Bool.eq_iff_iff.mpr (by simp only [beq_iff_eq, hi.eq_iff])
+  simp only [List.find?_map, hp]
 
 end Kernel.Proof.Native
