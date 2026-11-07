@@ -329,4 +329,11 @@ theorem eval_lam_args_loop_body (W : World) (names : verified_arena.Arena env.Na
   · cases Result.ok_injective h
     exact hdone
 
+/-- The lambda-argument entry point has the loop's consumption contract. -/
+theorem eval_lam_args_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.eval_lam_args W names (Proof.Core.body fs) := by
+  intro self env args i lenv body out h
+  exact ih.eval_lam_args_loop args self env i lenv body out h
+
 end Kernel.Proof.Nbe
