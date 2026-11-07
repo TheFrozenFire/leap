@@ -56,7 +56,7 @@ theorem TermsWorldExtends.trans {W W' W'' source middle target environment}
 theorem Needs.TermsEnginePost.reading {α W names G Δ before out locals Q}
     (post : @Needs.TermsEnginePost α W names G Δ before out locals Q) :
     ReadingExtends before.t out.2.t before.env out.2.env := by
-  obtain ⟨_, _, environment, nodes, levels, _, _⟩ := post
+  obtain ⟨_, _, environment, _, nodes, levels, _, _⟩ := post
   refine ⟨arenaExtends_of_prefix nodes, arenaExtends_of_prefix levels, ?_⟩
   rw [environment]
   exact .refl _

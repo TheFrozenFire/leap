@@ -15,6 +15,7 @@ def CheckerPost {α : Type} (W : World) (names : verified_arena.Arena env.NameKe
     (Q : World → Ctx → Ghost → Rd → α → Prop) : Prop :=
   ∃ W', TermsWorldExtends W W' before.t out.2.t before.env ∧
     out.2.env = before.env ∧
+    out.2.locals = before.locals ∧
     arenaData before.t.scope.nodes <+: arenaData out.2.t.scope.nodes ∧
     arenaData before.t.u.levels <+: arenaData out.2.t.u.levels ∧
     Terms.TermsWF out.2.t out.2.env locals ∧
@@ -34,14 +35,14 @@ theorem checker_defeq_terms_spec {W names}
         EvalD world d σ a x ∧ EvalD world d σ b y ∧ ConvD world d x y) := by
   unfold check.Checker.defeq at h
   obtain ⟨⟨ra, en1⟩, ha, h⟩ := bind_eq_ok h
-  obtain ⟨W1, wx1, env1, nodes1, levels1, hw1, G1, Δ1, hg1, hf1, inv1, hx1, hqa⟩ :=
+  obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1, G1, Δ1, hg1, hf1, inv1, hx1, hqa⟩ :=
     checker_eval_term_terms (core W) extension ha inv hw root below
   dsimp only at env1
   cases ra with
   | Err error =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     cases Result.ok_injective h
-    exact ⟨W1, wx1, env1, nodes1, levels1, hw1, G1, Δ1, hg1, hf1, inv1, hx1, by simp⟩
+    exact ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1, G1, Δ1, hg1, hf1, inv1, hx1, by simp⟩
   | Ok va =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     obtain ⟨x, hrx, hbx, hux, hax⟩ := hqa va rfl
@@ -52,7 +53,7 @@ theorem checker_defeq_terms_spec {W names}
     have closed1 := wx1.closed closed hw1 inv1.world
     obtain ⟨⟨rb, en2⟩, hb, h⟩ := bind_eq_ok h
     have below1 : σ.Below Δ1.depth := by rw [hf1.depth]; exact below
-    obtain ⟨W2, wx2, env2, nodes2, levels2, hw2, G2, Δ2, hg2, hf2, inv2, hx2, hqb⟩ :=
+    obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2, G2, Δ2, hg2, hf2, inv2, hx2, hqb⟩ :=
       checker_eval_term_terms (core W1) extension hb inv1 hw1 (root.mono hx1) below1
     dsimp only at env2
     have growth2 : ReadingExtends en1.t en2.t en1.env en1.env :=
@@ -66,7 +67,7 @@ theorem checker_defeq_terms_spec {W names}
     | Err error =>
       dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
       cases Result.ok_injective h
-      exact ⟨W2, both, env2.trans env1, nodes1.trans nodes2, levels1.trans levels2,
+      exact ⟨W2, both, env2.trans env1, locals2.trans locals1, nodes1.trans nodes2, levels1.trans levels2,
         hw2, G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, inv2, hx1.trans hx2, by simp⟩
     | Ok vb =>
       dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
@@ -91,7 +92,7 @@ theorem checker_defeq_terms_spec {W names}
       have hby2 : y.Below Δ2.depth := hby _ (by rw [hf2.depth]; exact below1)
       have converted := Needs.conv_types (core W2) en2 va vb _ hc G2 Δ2 x y inv2
         (hrx.mono hx2) hry hbx2 hby2 huv2 huvb
-      obtain ⟨W3, wx3, env3, nodes3, levels3, hw3, G3, Δ3, hg3, hf3, inv3, hx3, hqc⟩ :=
+      obtain ⟨W3, wx3, env3, locals3, nodes3, levels3, hw3, G3, Δ3, hg3, hf3, inv3, hx3, hqc⟩ :=
         extension W2 G2 Δ2 en2 _ locals _ inv2 hw2 (.convTypes hc) converted
       dsimp only at env3
       have wx3' : TermsWorldExtends W2 W3 en2.t en3.t before.en.env := by
@@ -99,7 +100,7 @@ theorem checker_defeq_terms_spec {W names}
       have growth3 : ReadingExtends en2.t en3.t before.en.env before.en.env :=
         ⟨arenaExtends_of_prefix nodes3, arenaExtends_of_prefix levels3, .refl _⟩
       refine ⟨W3, both.trans wx3' (nodes1.trans nodes2) (levels1.trans levels2) growth3,
-        env3.trans (env2.trans env1), (nodes1.trans nodes2).trans nodes3,
+        env3.trans (env2.trans env1), locals3.trans (locals2.trans locals1), (nodes1.trans nodes2).trans nodes3,
         (levels1.trans levels2).trans levels3, hw3,
         G3, Δ3, (hg1.trans hg2 hx1).trans hg3 (hx1.trans hx2),
         (hf1.trans hf2).trans hf3, inv3, (hx1.trans hx2).trans hx3, ?_⟩

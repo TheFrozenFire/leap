@@ -24,7 +24,7 @@ inductive EvaluatorCall : {α : Type} → nbe.Engine → (core.result.Result α 
   | isPropType {before value out} : nbe.Engine.is_prop_type before value = ok out → EvaluatorCall before out
   | quote {before value out} : nbe.Engine.quote before value = ok out → EvaluatorCall before out
 
-/-- An evaluator call may append term nodes and term-universe levels while leaving its declaration environment fixed. Its final world extends only those term arenas, and its term-store and evaluator invariants hold in that world. The evaluator postcondition retains its code-level evidence. -/
+/-- An evaluator call may append term nodes and term-universe levels while leaving its declaration environment fixed. Its term-level locals are unchanged, its final world extends only those term arenas, and its term-store and evaluator invariants hold in that world. The evaluator postcondition retains its code-level evidence. -/
 def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.NameKey)
     (G : Ghost) (Δ : Ctx) (before : nbe.Engine)
     (out : core.result.Result α error_ast.Error × nbe.Engine)
@@ -32,12 +32,13 @@ def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.Na
     (Q : Ctx → Ghost → Rd → α → Prop) : Prop :=
   ∃ W', TermsWorldExtends W W' before.t out.2.t before.env ∧
     out.2.env = before.env ∧
+    out.2.locals = before.locals ∧
     arenaData before.t.scope.nodes <+: arenaData out.2.t.scope.nodes ∧
     arenaData before.t.u.levels <+: arenaData out.2.t.u.levels ∧
     Terms.TermsWF out.2.t out.2.env locals ∧
     EnginePost W' names G Δ before out Q
 
-/-- The term-store extension supplement for every evaluator entry-point call used by checker clients, on both Rust success and error. It preserves the full evaluator postcondition, including `StoreInv`, in a terms-only extended world, appends the engine's term arenas, and preserves `TermsWF`. -/
+/-- The term-store extension supplement for every evaluator entry-point call used by checker clients, on both Rust success and error. It preserves the full evaluator postcondition, including `StoreInv`, in a terms-only extended world, appends the engine's term arenas, preserves its term-level locals exactly, and preserves `TermsWF`. -/
 def EnginePostTermsExtend (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ {α : Type} W G Δ before (out : core.result.Result α error_ast.Error × nbe.Engine) locals Q,
     Inv W G Δ names before → Terms.TermsWF before.t before.env locals →
