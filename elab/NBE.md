@@ -42,6 +42,22 @@ Current numbers, reference → value core (M instructions):
 
 The same declarations pass in both cores, with the same failures.
 
+## Reduction-heavy work
+
+Query logs of the verification corpus's tactic part, recorded with the reference, reduce more than the term-mode logs. Over all 528 declarations the value core takes 3,997 M instructions to the reference's 3,882 M (1.03), with `whnf` at 0.86 (CompPoly 0.88, CompStark 0.89, Aeneas 0.76).
+
+The reduction-heavy log is the declarations chosen by the reference's side alone: of the verification corpus, those using `decide`, `rfl`, `norm_num` or `unfold` or in the `sextic`, `NTTFast`, Montgomery and field-arithmetic families, and of all four corpora, those where the reference spends a third or more in `whnf` (291 declarations; only 4 from Mathlib, whose `whnf` is under 1% of its cost and unfolds instances and category structure rather than computing). Replayed on its own:
+
+| query | reference | value core | ratio |
+| --- | ---: | ---: | ---: |
+| isDefEq | 910.4 M | 925.4 M | 1.02 |
+| whnf | 329.7 M | 275.8 M | 0.84 |
+| inferType | 163.5 M | 173.7 M | 1.06 |
+| synthInstance | 628.4 M | 672.6 M | 1.07 |
+| all | 2,222.5 M | 2,237.8 M | 1.007 |
+
+The value core wins the reductions and loses the instance search those declarations also do. A hybrid that answers top-level `whnf` with the value core and every other query with the reference takes 2,168.6 M on this log (0.976) and 0.994 / 0.985 / 0.958 of the reference on the three tactic parts; sending each query to whichever core is cheaper for it, which no router can know in advance, bounds it at 0.926 here and 0.93 to 0.96 on the tactic parts. On Mathlib the value core's `whnf` loses (1.13), about a tenth of a percent of the total.
+
 ## Scoreboard
 
 Total instructions over the verification logs (CompPoly / CompStark / Aeneas, value core over reference). Changes that apply to both cores (the speed thread's) are in both columns.
