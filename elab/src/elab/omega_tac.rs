@@ -220,9 +220,9 @@ impl<C: Core> Elab<C> {
         Ok(self.mk_const_app("id", &[LevelStore::ZERO], &[eq, refl]))
     }
     /// Lean's `mkDecideProof`: `of_decide_eq_true (Eq.refl true : decide p = true)`.
-    fn decide_proof(&mut self, p: Expr) -> R<Expr> {
+    pub(super) fn decide_proof(&mut self, p: Expr) -> R<Expr> {
         let dec = self.mk_const_app("Decidable", &[], &[p]);
-        let Some(inst) = self.m.synth_instance(dec)? else { return err("omega: failed to synthesize a Decidable instance") };
+        let Some(inst) = self.m.synth_instance(dec)? else { return err("failed to synthesize a Decidable instance") };
         let b = self.m.n("Bool");
         let bt = self.m.st().cnst(b, &[]);
         let tr = self.mk_const_app("Bool.true", &[], &[]);
