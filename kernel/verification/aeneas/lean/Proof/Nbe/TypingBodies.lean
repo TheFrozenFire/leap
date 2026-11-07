@@ -330,4 +330,23 @@ theorem head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases hct with
     | constType hd hlen he => exact .headConst hd hlen (by intro h; cases h) (.constType hd hlen he)
 
+/-- The checked Π binder closure infers its body fully and returns its sort level. -/
+theorem checked_type_closure_closure_1_call_once_body (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
+    (ih : CoreSpec W names fs) :
+    Contract.checked_type_closure_closure_1_call_once W names (Proof.Core.body fs) := by
+  intro self env body a out h G Δ σ ca hinv henv ha hb hba hu hua
+  dsimp only [Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Error.call_once,
+    Proof.Core.body] at h
+  apply inferLevelBinder_specBT ih true self env body a out ?_ G Δ σ ca hinv henv ha hb hba hu hua
+  unfold inferLevelBinderBT Proof.Core.infer Proof.Core.sort_level
+  convert h using 1
+  apply congrArg (fun k => nbe.Engine.extend self env a >>= k)
+  funext z
+  rcases z with ⟨inner, en⟩
+  apply congrArg (fun k => Proof.Core.infer fs en true inner body >>= k)
+  funext z
+  rcases z with ⟨r, en1⟩
+  cases r <;> rfl
+
 end Kernel.Proof.Nbe

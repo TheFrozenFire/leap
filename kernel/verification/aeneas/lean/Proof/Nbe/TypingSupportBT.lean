@@ -178,4 +178,51 @@ theorem typeLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs)
         exact .levelPi .whnfRefl hpi (hdom Δ'' hc ho hps hscope)
           (hdomLevel Δ'' hc ho hps hscope) hpk hdk hinst hlevel
 
+/-- Inference and sort reading under an environment extended by an argument. -/
+noncomputable def inferLevelBinderBT (fs : Proof.Core.Functions) (check : Bool)
+    (self : nbe.Engine) (env : nbe.EnvId) (body : Std.U32) (a : nbe.V) :
+    Result (core.result.Result Std.U32 error_ast.Error × nbe.Engine) := do
+  let (inner, en) ← nbe.Engine.extend self env a
+  let (r, en1) ← Proof.Core.infer fs en check inner body
+  match r with
+  | .Ok t => Proof.Core.sort_level fs en1 t
+  | .Err e => ok (.Err e, en1)
+
+/-- The level binder closure retains inference and sort evidence at the
+origin of its environment, argument and captured body. -/
+theorem inferLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs) (check : Bool) :
+    InferLevelContractBT W names check (inferLevelBinderBT fs check) := by
+  intro self env body a out h G Δ σ ca hinv henv ha hb hba hu hua
+  unfold inferLevelBinderBT at h
+  obtain ⟨⟨inner, en⟩, hx, h⟩ := bind_eq_ok h
+  obtain ⟨hs0, hok0, hr0, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
+    extend_spec names self env a inner en σ ca hinv.store.extended hx henv ha
+  obtain ⟨G0, hi0, hg0, -, -, _, huse0, href0⟩ :=
+    hinv.extend hs0 hok0 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+  obtain ⟨⟨r, en1⟩, hinfer, h⟩ := bind_eq_ok h
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
+    ih.infer _ check inner body _ hinfer G0 Δ (σ.push ca) hi0 hr0 (hb.push hba) huse0
+  have ho : (G0.termOrigin W Δ inner body).Refines
+      (((G.handles.env env).join (G.handles.val a)).join (termOrigin W Δ body)) :=
+    LocalOrigin.Refines.join (href0.trans (LocalOrigin.Refines.join_left _ _))
+      (LocalOrigin.Refines.join_right (LocalOrigin.join_allows hu hua) (termOrigin_allows W Δ body))
+  cases r with
+  | Err e =>
+    cases Result.ok_injective h
+    exact ⟨G1, Δ1, hg0.trans hg1 hs0, hf1, hi1, hs0.trans hs1, fun _ h => by cases h⟩
+  | Ok t =>
+    obtain ⟨T, hT, hscT, huT, hatT⟩ := hq1 t rfl
+    have hut : G1.UsableVal Δ1 t := huT _
+      (LocalOrigin.allows_frameBT (LocalOrigin.join_allows huse0 (termOrigin_allows W Δ body)) hf1)
+    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
+      ih.sort_level en1 t out h G1 Δ1 T hi1 hT
+        (hscT _ (hf1.depth ▸ (hb.push hba))) hut
+    refine ⟨G2, Δ2, (hg0.trans hg1 hs0).trans hg2 (hs0.trans hs1), hf1.trans hf2,
+      hi2, (hs0.trans hs1).trans hs2, fun l hl => ?_⟩
+    obtain ⟨u, hlu, hatu⟩ := hq2 l hl
+    have ht2 := ((hatT.restrict ho).grow hg2.locals).frameBT hf2
+    have hu2 := hatu.restrict (huT.trans ho)
+    exact ⟨u, hlu, fun Δ'' hc ho hps hscope =>
+      ⟨T, ht2 Δ'' hc ho hps hscope, hu2 Δ'' hc ho hps hscope⟩⟩
+
 end Kernel.Proof.Nbe

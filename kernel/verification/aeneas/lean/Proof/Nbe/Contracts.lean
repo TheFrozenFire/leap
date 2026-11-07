@@ -289,6 +289,20 @@ def HeadTypeContractBT (W : World) (names : verified_arena.Arena env.NameKey) (g
       ValOut (CVal.neutral ch []).Below (G.handles.val v)
         (fun Δ'' τ => Derives W Δ'' (.headTy g ch τ)) Δ' G')
 
+/-- A binder closure infers the captured body and reads a sort from its type. -/
+def InferLevelContractBT (W : World) (names : verified_arena.Arena env.NameKey) (check : Bool)
+    (f : nbe.Engine → nbe.EnvId → Std.U32 → nbe.V →
+      Result (core.result.Result Std.U32 error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self env body a out, f self env body a = ok out →
+    ∀ G Δ σ ca, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      ReadsVal (Rd.ofEngine names self) a ca → σ.Below Δ.depth → ca.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableVal Δ a →
+      EnginePost W names G Δ self out (fun Δ' G' R l =>
+        ∃ u, R.LvlReads l u ∧ AtOrigin G'
+          (((G.handles.env env).join (G.handles.val a)).join (termOrigin W Δ body)) Δ'
+          fun Δ'' => ∃ T, InferD W Δ'' (if check then .full else .io) (σ.push ca) body T ∧
+            WhnfD W Δ'' T (.sort u))
+
 /-! ## The contracts of the shared fixed point
 
 Each function of the 116-function block has its own contract, `True` where it
@@ -513,8 +527,11 @@ def conv_pis_closure_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def checked_type_closure_closure_2_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def checked_type_closure_closure_1_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def checked_type_closure_closure_1_call_once (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  InferLevelContractBT W names true (fun self env body a =>
+    Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Error.call_once
+      fs (env, body) (self, a))
 def checked_type_closure_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ self env body a out,
@@ -899,7 +916,9 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Error.call_once.admissible
+      (fun f => InferLevelContractBT W names true (fun self env body a => f (env, body) (self, a)))
+      (by unfold InferLevelContractBT; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once.admissible
       (fun f => ∀ self env body a out, f (env, body) (self, a) = ok out →
