@@ -462,18 +462,7 @@ impl<C: Core> Elab<C> {
     /// The number of arguments `ty` expects (binders after `whnf`), and whether its result has a
     /// metavariable head (`getExpectedNumArgsAux`).
     pub(super) fn expected_num_args(&mut self, ty: Expr) -> (usize, bool) {
-        // Binders over an application of an inductive type: the telescope would end there, as it is its own weak
-        // head normal form.
-        let mut body = ty;
-        let mut n = 0;
-        while let E::Pi(_, _, _, b) = self.m.st_ref().get(body) {
-            body = b;
-            n += 1;
-        }
-        let h = self.m.st_ref().app_fn(body);
-        if let Some(c) = self.m.st_ref().const_name(h)
-            && matches!(self.m.const_kind(c), Some(crate::env::Kind::Induct { .. }))
-        {
+        if let Some(n) = self.binders_over_inductive(ty) {
             return (n, false);
         }
         let saved = self.m.lctx();
@@ -482,6 +471,39 @@ impl<C: Core> Elab<C> {
         let h = self.m.st_ref().app_fn(body);
         let mvar_head = matches!(self.m.st_ref().get(h), E::MVar(_));
         (xs.len(), mvar_head)
+    }
+
+    /// The number of binders of `ty` when they end in an application of an inductive type: the telescope
+    /// ends there, as such a term is its own weak head normal form.
+    pub(super) fn binders_over_inductive(&mut self, ty: Expr) -> Option<usize> {
+        let mut body = ty;
+        let mut n = 0;
+        while let E::Pi(_, _, _, b) = self.m.st_ref().get(body) {
+            body = b;
+            n += 1;
+        }
+        let h = self.m.st_ref().app_fn(body);
+        let c = self.m.st_ref().const_name(h)?;
+        matches!(self.m.const_kind(c), Some(crate::env::Kind::Induct { .. })).then_some(n)
+    }
+
+    /// `meta_telescope` of `ty` with its universe parameters `ps` replaced by `us` (`n` at most its binders),
+    /// substituting both in one pass per domain.
+    pub(super) fn meta_telescope_lparams(&mut self, ty: Expr, n: usize, ps: &[Name], us: &[crate::level::Level]) -> (Vec<Expr>, Vec<BI>, Expr) {
+        let mut t = ty;
+        let mut ms = Vec::new();
+        let mut bis = Vec::new();
+        let mut lists = Vec::new();
+        while ms.len() < n {
+            let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { break };
+            let d = self.m.st().instantiate_rev_lparams_with(d, &ms, ps, us, &mut lists);
+            let mv = self.m.new_mvar(d, MKind::Natural);
+            ms.push(mv);
+            bis.push(bi);
+            t = b;
+        }
+        let t = self.m.st().instantiate_rev_lparams_with(t, &ms, ps, us, &mut lists);
+        (ms, bis, t)
     }
 
     /// `forallMetaTelescopeReducing ty n`: natural metavariables for the first `n` binders.

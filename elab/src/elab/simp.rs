@@ -1030,10 +1030,25 @@ impl<C: Core> Elab<C> {
     }
 
     fn try_theorem_core(&mut self, ctx: &mut SimpCtx, e: Expr, val: Expr, perm: bool, rfl: bool) -> R<Option<SRes>> {
-        let ty = self.m.infer(val)?;
-        let ty = self.m.instantiate_mvars(ty);
-        let n = self.expected_num_args(ty).0;
-        let (ms, bis, ty) = self.meta_telescope(ty, n);
+        // A constant at fresh universe levels over an inductive conclusion: its type's levels and binders are
+        // substituted together.
+        let raw = match self.m.st_ref().get(val) {
+            E::Const(c, us) => self.m.find(c).filter(|ci| !ci.lparams.is_empty()).map(|ci| (ci.ty, ci.lparams.clone(), us)),
+            _ => None,
+        };
+        let raw = raw.and_then(|(t, ps, us)| self.binders_over_inductive(t).map(|n| (t, ps, us, n)));
+        let (ms, bis, ty) = match raw {
+            Some((t, ps, us, n)) => {
+                let us: Vec<Level> = self.m.st_ref().lv.list_get(us).to_vec();
+                self.meta_telescope_lparams(t, n, &ps, &us)
+            }
+            None => {
+                let ty = self.m.infer(val)?;
+                let ty = self.m.instantiate_mvars(ty);
+                let n = self.expected_num_args(ty).0;
+                self.meta_telescope(ty, n)
+            }
+        };
         let ty = self.m.instantiate_mvars(ty);
         let ty = self.m.whnf(ty);
         let Some((_, lhs, rhs0, _)) = self.eq_parts(ty) else { return Ok(None) };
