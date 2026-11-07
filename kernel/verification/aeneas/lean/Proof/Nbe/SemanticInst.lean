@@ -84,6 +84,15 @@ theorem envInst_self {W : World} {Δ e σ} : EnvInst W Δ e [] σ σ :=
   ⟨rfl, fun _ _ _ h => by rw [h]; rfl, fun _ _ _ _ h h' => by
     rw [h] at h'; cases h'; exact .same fun _ hj => by simp [instLevels] at hj⟩
 
+/-- Ready captures are good, by the typed fundamental lemma. -/
+theorem ReadyCaptures.typed {V : Type v} [SetTheory V] {W : World} {R : Reading V} {Δ : Ctx}
+    {θ : Valuation V} {σ : CEnv} {e : Std.U32} {ρ : Nat → V}
+    (hc : ReadyCaptures W R Δ θ σ e ρ) (hRS : ReadySound W R) (hSW : SemWorld W R)
+    (hFS : FrameSat W R Δ θ) : TypedCaptures W R Δ θ σ e ρ :=
+  ⟨hc, fun i a hm ha => by
+    obtain ⟨A, hA, -⟩ := hc.2.2 i a hm ha
+    exact (hRS Δ θ a A hSW hFS hA (hc.2.1 i a hm ha)).2.2⟩
+
 /-- A rigid variable at an evaluation of a domain term is ready at the term. -/
 theorem readyVal_rigidVar {W : World} {Δ σ d k dc} (hd : EvalD W Δ σ d dc) :
     ReadyVal W Δ (.rigidVar k dc) ⟨.term σ d, []⟩ :=
@@ -126,14 +135,15 @@ theorem instSound_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : Rea
     · exact ⟨pt, fun _ h => absurd h hi⟩
   choose ρ hρ using hden
   -- The domain.
-  have hcap : TypedCaptures W R Δ θ σ d ρ := ⟨fun i c hm hc => hρ i c (Or.inl hm) hc,
+  have hcap' : ReadyCaptures W R Δ θ σ d ρ := ⟨fun i c hm hc => hρ i c (Or.inl hm) hc,
     fun i c hm hc => hcells i c (Or.inl hm) hc, fun i c hm hc => by
       obtain ⟨A, hA, -⟩ := hcellsA i c hc
-      exact ⟨A, hA, (hRS Δ θ c A hSW hFS hA (hcells i c (Or.inl hm) hc)).2 _
+      exact ⟨A, hA, (hRS Δ θ c A hSW hFS hA (hcells i c (Or.inl hm) hc)).2.1 _
         (hρ i c (Or.inl hm) hc)⟩⟩
+  have hcap := ReadyCaptures.typed hcap' hRS hSW hFS
   have hRTd : ReadyTerm W Δ σ d _ [] := ⟨σ, _, _, .nil, hdt, envInst_self⟩
   obtain ⟨yd, hyd⟩ := (hWD Δ θ σ d _ [] ρ hSW hFS hcap hRTd).2
-  obtain ⟨hvdc, hRdc, hgdc, hLdc⟩ := hE Δ θ σ d _ [] dc ρ yd hSW hFS hcap hRTd hyd hd
+  obtain ⟨hvdc, hRdc, hgdc, hLdc, -⟩ := hE Δ θ σ d _ [] dc ρ yd hSW hFS hcap hRTd hyd hd
   have hRTdc : ReadyTypeSat W R Δ θ dc := ReadySat.type ⟨hRdc, fun _ h => by cases h⟩ hdts
   have hDm : D'.meaning = yd := hRD Δ θ dc D' yd hSW hFS hLdc hgdc hRTdc hD' hvdc
   -- The fibre, at a level fresh for everything it depends on.
@@ -153,7 +163,7 @@ theorem instSound_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : Rea
   have hvv₂ : ValDenotes W R Δ (θ.bind k dc x) (.rigidVar k dc) x := by
     have h := Sem.rigid (W := W) (R := R) (Δ := Δ) (θ := θ.bind k dc x) (k := k) (ty := dc)
     rwa [Valuation.bind_rigid] at h
-  have hcap₂ : TypedCaptures W R Δ (θ.bind k dc x) (σ.push (.rigidVar k dc)) b (push x ρ) := by
+  have hcap₂' : ReadyCaptures W R Δ (θ.bind k dc x) (σ.push (.rigidVar k dc)) b (push x ρ) := by
     refine ⟨fun i c hm hc => ?_, fun i c hm hc => ?_, fun i c hm hc => ?_⟩
     · cases i with
       | zero =>
@@ -175,26 +185,27 @@ theorem instSound_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : Rea
         subst hc
         have hs : ReadySat W R Δ (θ.bind k dc x) (.rigidVar k dc) ⟨.term σ d, []⟩ :=
           ⟨hRv, fun _ h => by cases h⟩
-        exact ⟨_, hs, (hRS Δ _ _ _ hSW hFS₂ hs hLv₂).2 x hvv₂⟩
+        exact ⟨_, hs, (hRS Δ _ _ _ hSW hFS₂ hs hLv₂).2.1 x hvv₂⟩
       | succ i =>
         simp only [CEnv.cell_push_succ] at hc
         obtain ⟨A, hA, hb⟩ := hcellsA i c hc
         have hs : ReadySat W R Δ (θ.bind k dc x) c A := ⟨hA.1, fun e he =>
           ((hFI Δ θ k dc x e.val hrf ((hb e he).fresh hkK)).2.2.2).mp (hA.2 e he)⟩
         have hLc := ((hFI Δ θ k dc x c hrf (hfr i c hc)).2.2.2).mp (hcells i c (Or.inr hm) hc)
-        exact ⟨A, hs, (hRS Δ _ c A hSW hFS₂ hs hLc).2 _
+        exact ⟨A, hs, (hRS Δ _ c A hSW hFS₂ hs hLc).2.1 _
           (((hFI Δ θ k dc x c hrf (hfr i c hc)).1 _).mp (hρ i c (Or.inr hm) hc))⟩
+  have hcap₂ := ReadyCaptures.typed hcap₂' hRS hSW hFS₂
   have hRTb₂ : ReadyTerm W Δ (σ.push (.rigidVar k dc)) b _ [⟨_, _, .term σ d, .rigidVar k dc⟩] :=
     ⟨_, _, _, .cons .nil (by simp [instLevels]) hD₁ hRv, hbt, envInst_push hσ₁⟩
   obtain ⟨yb, hyb⟩ := (hWD Δ _ _ b _ _ _ hSW hFS₂ hcap₂ hRTb₂).2
   have hβk := hβ k hσk hdck
-  obtain ⟨hvβ, hRβ, hgβ, hLβ⟩ := hE Δ _ _ b _ _ (β k) _ yb hSW hFS₂ hcap₂ hRTb₂ hyb hβk
+  obtain ⟨hvβ, hRβ, hgβ, hLβ, -⟩ := hE Δ _ _ b _ _ (β k) _ yb hSW hFS₂ hcap₂ hRTb₂ hyb hβk
   have hRTβ : ReadyTypeSat W R Δ (θ.bind k dc x) (β k) := ReadySat.type ⟨hRβ, fun e he => by
     simp only [List.mem_singleton] at he; subst he; exact hLv₂⟩ hbts
   have hBm : (Bk k x).meaning = yb :=
     hRD Δ _ (β k) (Bk k x) yb hSW hFS₂ hLβ hgβ hRTβ (hB k hσk hdck x hxD) hvβ
   -- The instantiated type.
-  have hcapa : TypedCaptures W R Δ θ (σ.push a) b (push x ρ) := by
+  have hcapa' : ReadyCaptures W R Δ θ (σ.push a) b (push x ρ) := by
     refine ⟨fun i c hm hc => ?_, fun i c hm hc => ?_, fun i c hm hc => ?_⟩
     · cases i with
       | zero =>
@@ -211,13 +222,14 @@ theorem instSound_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : Rea
         simp only [CEnv.cell_push_zero, Option.some.injEq] at hc
         subst hc
         have hs : ReadySat W R Δ θ a ⟨.term σ d, []⟩ := ⟨haR, fun _ h => by cases h⟩
-        exact ⟨_, hs, (hRS Δ θ a _ hSW hFS hs hLa).2 x hx⟩
+        exact ⟨_, hs, (hRS Δ θ a _ hSW hFS hs hLa).2.1 x hx⟩
       | succ i =>
         obtain ⟨A, hA, -⟩ := hcellsA i c hc
-        exact ⟨A, hA, (hRS Δ θ c A hSW hFS hA (hcells i c (Or.inr hm) hc)).2 _ (hρ i c (Or.inr hm) hc)⟩
+        exact ⟨A, hA, (hRS Δ θ c A hSW hFS hA (hcells i c (Or.inr hm) hc)).2.1 _ (hρ i c (Or.inr hm) hc)⟩
+  have hcapa := ReadyCaptures.typed hcapa' hRS hSW hFS
   have hRTba : ReadyTerm W Δ (σ.push a) b _ [⟨_, _, .term σ d, a⟩] :=
     ⟨_, _, _, .cons .nil (by simp [instLevels]) hD₁ haR, hbt, envInst_push hσ₁⟩
-  obtain ⟨hvτ, hRτ, hgτ, hLτ⟩ := hE Δ θ _ b _ _ τ _ yb hSW hFS hcapa hRTba hyb hτ
+  obtain ⟨hvτ, hRτ, hgτ, hLτ, -⟩ := hE Δ θ _ b _ _ τ _ yb hSW hFS hcapa hRTba hyb hτ
   have hRTτ : ReadyTypeSat W R Δ θ τ := ReadySat.type ⟨hRτ, fun e he => by
     simp only [List.mem_singleton] at he; subst he; exact hLa⟩ hbts
   rw [hRD Δ θ τ T yb hSW hFS hLτ hgτ hRTτ hT hvτ, (he k hσk hdck x hxD).meaning_eq.symm, hBm]

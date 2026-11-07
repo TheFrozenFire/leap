@@ -40,7 +40,7 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     cases he
     obtain ⟨u, ι, hr, hent⟩ := hτ
     obtain ⟨θ₁, hθ₁⟩ := InstVal.exists hRS hSW hFS hr.readyInst hent
-    have hrel := (hRS _ _ _ _ hSW hFS ⟨hr, hent⟩ hL).2 _ hX
+    have hrel := (hRS _ _ _ _ hSW hFS ⟨hr, hent⟩ hL).2.1 _ hX
     exact IsTy_of_mem_univ (hrel.2.2.2 θ₁ hθ₁ _ .sort)
   | @rPi Δ θ d σ b dc D β Bk B hd hD hβ hB he ihD ihB =>
     intro _ _ _ _ heq hFS hL hτ
@@ -54,7 +54,7 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     have hRdc : ReadyTypeSat W R Δ θ dc := ⟨u', ι, hdc, hent⟩
     have hDg := ihD Δ θ dc D rfl hFS hLdc hRdc
     obtain ⟨⟨ydc, hydc⟩, hreldc⟩ := hRS Δ θ dc _ hSW hFS ⟨hdc, hent⟩ hLdc
-    have hgdc := (hreldc ydc hydc).2.1
+    have hgdc := (hreldc.1 ydc hydc).2.1
     have hDm : D.meaning = ydc := hRD Δ θ dc D ydc hSW hFS hLdc hgdc hRdc hD hydc
     refine ⟨hDg.isTy, fun x hx => ?_⟩
     obtain ⟨k, -, hk1, hk2⟩ := exists_fresh (dc :: ι.map (·.val)) [σ] 0
@@ -101,7 +101,7 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     have hRd : ReadyTypeSat W R Δ θ d := ⟨u', ι, hdr, hent⟩
     have hDg := ihD Δ θ d D rfl hFS hLd hRd
     obtain ⟨⟨yd, hyd⟩, hreld⟩ := hRS Δ θ d _ hSW hFS ⟨hdr, hent⟩ hLd
-    have hgd := (hreld yd hyd).2.1
+    have hgd := (hreld.1 yd hyd).2.1
     have hDm : D.meaning = yd := hRD Δ θ d D yd hSW hFS hLd hgd hRd hD hyd
     refine ⟨hDg.isTy, fun x hx => ?_⟩
     obtain ⟨k, -, hk1, hk2⟩ := exists_fresh (d :: ι.map (·.val)) [σ] 0

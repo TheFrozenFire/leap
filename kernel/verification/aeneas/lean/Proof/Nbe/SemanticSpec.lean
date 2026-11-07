@@ -158,19 +158,20 @@ def InferSoundIO (W : World) (R : Reading V) : Prop :=
     ReadyTerm W Δ σ e τ₀ ι → InferD W Δ .io σ e τ → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
     TypeRealizes W Δ R θ τ T → IORelN (SubjectNeutral W Δ σ e) T y
 
-/-- **Evaluation** of a ready term: the term evaluates to a graded value with
-satisfied leaves, denoting the term and ready at the term's type. -/
+/-- **Evaluation** of a ready term with good captures: the term evaluates to a
+good value, denoting the term and ready at the term's type. -/
 def EvalSound (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ σ e τ ι v ρ y, SemWorld W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
     ReadyTerm W Δ σ e τ ι → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y → EvalD W Δ σ e v →
     ValDenotes W R Δ θ v y ∧ ReadyVal W Δ v ⟨.code τ, ι⟩ ∧ ValGraded W R Δ θ v ∧
-      LeafSat W R Δ θ v
+      LeafSat W R Δ θ v ∧ Good W R Δ θ v
 
 /-- **The typed fundamental lemma**: a satisfied-ready value with satisfied
-leaves denotes, and is in the typed relation at its descriptor. -/
+leaves denotes, is in the typed relation at its descriptor, and is good. -/
 def ReadySound (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ v A, SemWorld W R → FrameSat W R Δ θ → ReadySat W R Δ θ v A → LeafSat W R Δ θ v →
-    (∃ x, ValDenotes W R Δ θ v x) ∧ ∀ x, ValDenotes W R Δ θ v x → TypedRel W R Δ θ A v x
+    (∃ x, ValDenotes W R Δ θ v x) ∧ (∀ x, ValDenotes W R Δ θ v x → TypedRel W R Δ θ A v x) ∧
+      Good W R Δ θ v
 
 /-- **Ready terms denote and are well-denoted**: con-leche's grading is a
 consequence of typed provenance. -/
@@ -188,13 +189,12 @@ def VTypeSound (W : World) (R : Reading V) (g : Grade) : Prop :=
     TypeRealizes W Δ R θ τ T →
     (g = .full → ValGraded W R Δ θ a ∧ IOMem T x) ∧ IORelN a.IsNeutral T x
 
-/-- **Weak head reduction**, con-leche's `RedSem`: at a valuation where a
-graded subject with satisfied leaves is not the proof point, its reduct is
-graded, has satisfied leaves and the same denotation. -/
+/-- **Weak head reduction**, con-leche's `RedSem`: at a valuation where a good
+subject is not the proof point, its reduct is good with the same denotation. -/
 def WhnfSound (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ a b x, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ a → ValGraded W R Δ θ a →
+  ∀ Δ θ a b x, SemWorld W R → FrameSat W R Δ θ → Good W R Δ θ a →
     ValDenotes W R Δ θ a x → x ≠ pt → WhnfD W Δ a b →
-    ValGraded W R Δ θ b ∧ LeafSat W R Δ θ b ∧ ValDenotes W R Δ θ b x
+    Good W R Δ θ b ∧ ValDenotes W R Δ θ b x
 
 /-- **Conversion**, con-leche's `DefEqSem`: two graded values with satisfied
 leaves the kernel identifies have equal denotations unless one of them is the
