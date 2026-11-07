@@ -10,7 +10,7 @@ Quotation turns a suspended term back into exactly the term it stands for (`inst
 
 `whnf`, `inferType` and `isDefEq` follow the reference's decisions step by step: quick checks, proof irrelevance, `whnfCore` (matchers reduce through alternative markers, made into Lean's locals only when a term or type mentions them; recursors, quotients, projections, literals, smart unfolding), eta, projections, `Nat` literals and offsets, lazy delta reduction with the same heuristics, the comparison of applications in `FunInfo` order, structure eta, and the fallbacks. Metavariables are solved on values: the arguments are checked as a pattern on values, the solution is the quoted (unreduced, eta-short) value, checked with Lean's `checkAssignment`, and its type compared on values.
 
-What the reference gets from hash-consing the value core recovers explicitly: equality of values (same term, same suspended term in the same environment, or after head beta the same head and pairwise-equal spines) memoized per pair; per node and environment cell, whether metavariables or free variables may occur; and before the expensive steps, values whose terms are cheap to make are quoted and instantiated, which gives the reference's cache keys and its instantiated terms to go on with.
+What the reference gets from hash-consing the value core recovers explicitly: equality of values (same term, same suspended term in the same environment, or after head beta the same head and pairwise-equal spines) memoized per pair; per node and environment cell, whether metavariables or free variables may occur; and before the expensive steps of `isDefEq`, both values are quoted and instantiated, which gives the reference's cache keys and its instantiated terms to go on with: quotes are memoized per node, and without the keys the results of values that unfolding made are never cached, so the same problems are solved again (on Mathlib, unifications of binder types 30 times the reference's cost).
 
 The metavariable context, local contexts, saved states and caches keyed by terms are the reference's.
 
@@ -50,6 +50,8 @@ Total instructions over the verification logs (CompPoly / CompStark / Aeneas, va
 | top-level `whnf` of terms with metavariables in the epoch-stamped memo | 1.12 / 1.10 / 1.08 |
 | cheaper interning and substitution in the shared store, in both cores | 1.13 / 1.12 / 1.10 |
 | `isDefEq` takes both heads once per step; whether `whnfCore` reduces a constant memoized | 1.09 / 1.09 / 1.06 |
+| top-level `whnf` returns a term whose head no step reduces without an arena | 1.08 / 1.08 / 1.05 |
+| every `isDefEq` step keyed by its quoted terms, not only cheap ones | 1.04 / 1.03 / 1.05 |
 
 What did not work:
 
