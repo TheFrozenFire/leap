@@ -23,6 +23,9 @@ inductive EvaluatorCall : {α : Type} → nbe.Engine → (core.result.Result α 
   | sortLevel {before value out} : nbe.Engine.sort_level before value = ok out → EvaluatorCall before out
   | isPropType {before value out} : nbe.Engine.is_prop_type before value = ok out → EvaluatorCall before out
   | quote {before value out} : nbe.Engine.quote before value = ok out → EvaluatorCall before out
+  | exportLevel {before level result after} : nbe.Engine.export_level before level = ok (result, after) →
+      EvaluatorCall before (.Ok result, after)
+  | isSortZero {before value out} : nbe.Engine.is_sort_zero before value = ok out → EvaluatorCall before out
 
 /-- An evaluator call may append term nodes and term-universe levels while leaving its declaration environment fixed. Its term-level locals are unchanged, its final world extends only those term arenas, and its term-store and evaluator invariants hold in that world. The evaluator postcondition retains its code-level evidence. -/
 def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.NameKey)
@@ -39,8 +42,11 @@ def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.Na
     EnginePost W' names G Δ before out Q
 
 /-- The term-store extension supplement for every evaluator entry-point call used by checker clients, on both Rust success and error. It preserves the full evaluator postcondition, including `StoreInv`, in a terms-only extended world, appends the engine's term arenas, preserves its term-level locals exactly, and preserves `TermsWF`. -/
-def EnginePostTermsExtend (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ {α : Type} W G Δ before (out : core.result.Result α error_ast.Error × nbe.Engine) locals Q,
+structure EnginePostTermsExtend (names : verified_arena.Arena env.NameKey) : Prop where
+  frame : ∀ {α : Type} W G Δ before (out : core.result.Result α error_ast.Error × nbe.Engine) locals,
+    Inv W G Δ names before → Terms.TermsWF before.t before.env locals →
+    EvaluatorCall before out → TermsEnginePost W names G Δ before out locals (fun _ _ _ _ => True)
+  strengthen : ∀ {α : Type} W G Δ before (out : core.result.Result α error_ast.Error × nbe.Engine) locals Q,
     Inv W G Δ names before → Terms.TermsWF before.t before.env locals →
     EvaluatorCall before out → EnginePost W names G Δ before out Q →
     TermsEnginePost W names G Δ before out locals Q

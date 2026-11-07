@@ -93,7 +93,7 @@ theorem checker_defeq_terms_spec {W names}
       have converted := Needs.conv_types (core W2) en2 va vb _ hc G2 Δ2 x y inv2
         (hrx.mono hx2) hry hbx2 hby2 huv2 huvb
       obtain ⟨W3, wx3, env3, locals3, nodes3, levels3, hw3, G3, Δ3, hg3, hf3, inv3, hx3, hqc⟩ :=
-        extension W2 G2 Δ2 en2 _ locals _ inv2 hw2 (.convTypes hc) converted
+        extension.strengthen W2 G2 Δ2 en2 _ locals _ inv2 hw2 (.convTypes hc) converted
       dsimp only at env3
       have wx3' : TermsWorldExtends W2 W3 en2.t en3.t before.en.env := by
         simpa only [env2, env1] using wx3

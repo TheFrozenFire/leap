@@ -17,7 +17,7 @@ theorem checker_eval_term_terms {W names} (core : Needs.EvaluatorCore W names)
     Needs.TermsEnginePost W names G Δ before out locals
       (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ nbe.ROOT e)
         (fun d a => EvalD W d σ e a) Δ' G') := by
-  exact extension W G Δ before out locals _ inv hw (.eval h)
+  exact extension.strengthen W G Δ before out locals _ inv hw (.eval h)
     (checker_eval_term core h inv root below)
 
 /-- Term-level inference retains its requested checking grade and inferred code while preserving term arenas and `TermsWF`; its final evaluator invariant is in a terms-only extended world. -/
@@ -31,7 +31,7 @@ theorem checker_infer_term_terms {W names} (core : Needs.EvaluatorCore W names)
     Needs.TermsEnginePost W names G Δ before out locals
       (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ nbe.ROOT e)
         (fun d a => InferD W d (if check then .full else .io) σ e a) Δ' G') := by
-  exact extension W G Δ before out locals _ inv hw (.infer h)
+  exact extension.strengthen W G Δ before out locals _ inv hw (.infer h)
     (checker_infer_term core h inv root below)
 
 end Kernel.Proof.Inductive
