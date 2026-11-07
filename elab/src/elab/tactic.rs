@@ -277,7 +277,8 @@ impl<C: Core> Elab<C> {
                     olds.push(self.m.fvar_id(x));
                 }
             }
-            let have = Syntax::node(self.k.tactic_have, vec![Syntax::atom("have"), stx.arg(1)]);
+            let config = Syntax::node(self.k.let_config, vec![Syntax::node(self.k.null, vec![])]);
+            let have = Syntax::node(self.k.tactic_have, vec![Syntax::atom("have"), config, stx.arg(1)]);
             self.eval_tactic(&have, goals)?;
             for x in olds {
                 let g = self.main_goal(goals)?;
@@ -497,9 +498,6 @@ impl<C: Core> Elab<C> {
             let t = Syntax::node(kind, vec![Syntax::atom(kw), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
             let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
             return self.tac_refine(&t, goals);
-        }
-        if k == kk.tactic_have && [self.m.n("Lean.Parser.Term.letPatDecl"), self.m.n("Lean.Parser.Term.havePatDecl")].contains(&stx.arg(1).arg(0).kind()) {
-            return self.tac_have_pattern(&stx.arg(1).arg(0), goals);
         }
         if k == kk.tactic_have {
             // `have d` is `refine_lift have d; ?_`.

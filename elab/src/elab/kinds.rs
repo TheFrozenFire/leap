@@ -60,6 +60,7 @@ kinds! {
     have_i = "Lean.Parser.Term.haveI",
     let_id_decl = "Lean.Parser.Term.letIdDecl",
     let_pat_decl = "Lean.Parser.Term.letPatDecl",
+    let_config = "Lean.Parser.Term.letConfig",
     let_mvar = "Lean.Parser.Term.letMVar",
     wait_if_type_mvar = "Lean.Parser.Term.waitIfTypeMVar",
     show = "Lean.Parser.Term.show",
