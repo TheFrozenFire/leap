@@ -2428,15 +2428,8 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.mdecl(g).lctx;
         self.m.set_lctx(lctx);
         if location.is_none() {
-            for x in self.m.ctx_fvars(lctx) {
-                let (ty, name) = {
-                    let d = self.m.fdecl(x);
-                    (d.ty, d.name)
-                };
-                if self.m.is_prop(ty) && !self.m.st_ref().names.display(name).contains('✝') {
-                    hyps.push(x);
-                }
-            }
+            // Lean's `simpLocation` at `*`: `getNondepPropHyps`, inaccessible ones included.
+            hyps = self.nondep_prop_hyps(g);
             target = true;
         } else {
             let (hs, t) = location.unwrap();

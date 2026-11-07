@@ -206,6 +206,7 @@ impl<C: Core> Elab<C> {
                 "reducible" => Red::Reducible,
                 "semireducible" => Red::Semireducible,
                 "instance_reducible" => Red::InstanceReducible,
+                "implicit_reducible" => Red::ImplicitReducible,
                 _ => continue,
             };
             if local {
