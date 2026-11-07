@@ -437,7 +437,7 @@ impl<C: Core> Elab<C> {
                     E::App(f, a) => stack.extend([f, a]),
                     E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
                     E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-                    E::Proj(_, _, x) => stack.push(x),
+                    E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
                     _ => {}
                 }
             }
@@ -627,7 +627,7 @@ impl<C: Core> Elab<C> {
                     todo.push(v);
                     todo.push(t)
                 }
-                E::Proj(_, _, x) => todo.push(x),
+                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
                 _ => {}
             }
         }
@@ -682,7 +682,7 @@ impl<C: Core> Elab<C> {
                 self.collect_lparams(v, out, seen);
                 self.collect_lparams(b, out, seen);
             }
-            E::Proj(_, _, x) => self.collect_lparams(x, out, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.collect_lparams(x, out, seen),
             _ => {}
         }
     }

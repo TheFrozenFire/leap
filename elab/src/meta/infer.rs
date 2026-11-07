@@ -71,6 +71,10 @@ impl Meta {
                 let x2 = self.ibr(x, off, args, cache);
                 self.st.mk(E::Proj(s, i, x2))
             }
+            E::MData(kv, x) => {
+                let x2 = self.ibr(x, off, args, cache);
+                self.st.mdata(kv, x2)
+            }
             _ => e,
         };
         cache.put(e, off, r);
@@ -140,6 +144,7 @@ impl Meta {
             E::Pi(..) => self.infer_pi(e),
             E::Lam(..) | E::Let(..) => self.infer_lambda(e),
             E::Proj(s, i, x) => self.infer_proj(s, i, x),
+            E::MData(_, x) => self.infer(x),
             _ => unreachable!(),
         }
     }
@@ -368,6 +373,7 @@ impl Meta {
             E::Pi(..) if n == 0 => LB3::False,
             E::Pi(_, _, _, b) => self.is_arrow_prop(b, n - 1, sub),
             E::Let(_, _, _, b, _) => self.is_arrow_prop(b, n, sub),
+            E::MData(_, x) => self.is_arrow_prop(x, n, sub),
             _ => LB3::Undef,
         }
     }
@@ -384,6 +390,7 @@ impl Meta {
             E::Let(_, _, _, b, _) => self.is_prop_quick_app(b, n, sub),
             E::Lam(..) if n == 0 => LB3::False,
             E::Lam(_, _, _, b) => self.is_prop_quick_app(b, n - 1, sub),
+            E::MData(_, x) => self.is_prop_quick_app(x, n, sub),
             _ => LB3::Undef,
         }
     }
@@ -412,6 +419,7 @@ impl Meta {
         let r = match self.st.get(t) {
             E::Pi(_, _, d, b) if n > 0 => (self.is_arrow_proposition(b, n - 1, sub), d),
             E::Let(_, d, _, b, _) => (self.is_arrow_proposition(b, n, sub), d),
+            E::MData(_, x) => return self.is_arrow_proposition(x, n, sub),
             E::BVar(i) if n == 0 => return Err(i),
             _ if n == 0 => return Ok(self.is_prop_quick_sub(t, sub)),
             _ => return Ok(LB3::Undef),
@@ -448,6 +456,7 @@ impl Meta {
             E::Let(_, _, _, b, _) => self.is_proof_quick_app(b, n),
             E::Lam(_, _, _, b) if n == 0 => self.is_proof_quick(b),
             E::Lam(_, _, _, b) => self.is_proof_quick_app(b, n - 1),
+            E::MData(_, x) => self.is_proof_quick_app(x, n),
             _ => LB3::Undef,
         }
     }

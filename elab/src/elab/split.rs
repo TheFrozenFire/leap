@@ -130,7 +130,7 @@ impl<C: Core> Elab<C> {
                 }
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([b, t]),
                 E::Let(_, t, v, b, _) => stack.extend([b, v, t]),
-                E::Proj(_, _, x) => stack.push(x),
+                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
                 _ => {}
             }
         }
@@ -262,7 +262,7 @@ impl<C: Core> Elab<C> {
                 self.find_split_go(v, found, seen);
                 self.find_split_go(b, found, seen);
             }
-            E::Proj(_, _, x) => self.find_split_go(x, found, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.find_split_go(x, found, seen),
             _ => {}
         }
     }
@@ -325,7 +325,7 @@ impl<C: Core> Elab<C> {
             E::App(..) => std::iter::once(f).chain(args).find_map(|a| self.find_if_on(a, cond, seen)),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.find_if_on(t, cond, seen).or_else(|| self.find_if_on(b, cond, seen)),
             E::Let(_, t, v, b, _) => self.find_if_on(t, cond, seen).or_else(|| self.find_if_on(v, cond, seen)).or_else(|| self.find_if_on(b, cond, seen)),
-            E::Proj(_, _, x) => self.find_if_on(x, cond, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.find_if_on(x, cond, seen),
             _ => None,
         }
     }

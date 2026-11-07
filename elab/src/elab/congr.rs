@@ -131,6 +131,7 @@ impl<C: Core> Elab<C> {
             _ => return Ok(None),
         };
         for side in sides {
+            let side = self.cleanup_annotations(side);
             let Some(head) = self.m.st_ref().head_const(side) else { continue };
             let thms: Vec<Name> = self.m.info().congr_thms.get(&head).map(|ts| ts.iter().map(|t| t.name).collect()).unwrap_or_default();
             for thm in thms {
@@ -153,6 +154,7 @@ impl<C: Core> Elab<C> {
     fn obvious_funext(&mut self, g: u32) -> R<Goals> {
         let t = self.goal_type(g);
         let Some((_, l, r)) = self.match_eq(t) else { return err("funext: equation expected") };
+        let (l, r) = (self.cleanup_annotations(l), self.cleanup_annotations(r));
         let lam = |e: crate::expr::Expr, me: &Self| matches!(me.m.st_ref().get(e), crate::expr::E::Lam(..));
         if !lam(l, self) && !lam(r, self) {
             return err("funext: no function on either side");
@@ -269,7 +271,8 @@ impl<C: Core> Elab<C> {
         if !self.m.st_ref().is_const_of(h, self.m.k().heq) || args.len() != 4 {
             return Ok(None);
         }
-        let (f, xs) = self.m.st_ref().app_args(args[1]);
+        let lhs = self.cleanup_annotations(args[1]);
+        let (f, xs) = self.m.st_ref().app_args(lhs);
         if xs.is_empty() {
             return Ok(None);
         }

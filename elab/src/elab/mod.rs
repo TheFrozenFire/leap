@@ -288,7 +288,7 @@ impl<C: Core> Elab<C> {
                 E::Pi(_, _, d, b) | E::Lam(_, _, d, b) => stack.extend([d, b]),
                 E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
                 E::App(f, a) => stack.extend([f, a]),
-                E::Proj(_, _, b) => stack.push(b),
+                E::Proj(_, _, b) | E::MData(_, b) => stack.push(b),
                 E::FVar(x) => stack.extend(self.m.fdecl(x).val),
                 E::MVar(m) => {
                     let i = self.m.instantiate_mvars(e);
@@ -735,6 +735,49 @@ impl<C: Core> Elab<C> {
         Ok(mv)
     }
 
+    /// Lean's `annotation?`: the term that `e` annotates with `kind` alone.
+    pub(crate) fn annotation(&self, kind: Name, e: Expr) -> Option<Expr> {
+        let st = self.m.st_ref();
+        let E::MData(kv, x) = st.get(e) else { return None };
+        match st.kv_entries(kv) {
+            [(k, crate::expr::KVal::Bool(true))] if *k == kind => Some(x),
+            _ => None,
+        }
+    }
+
+    /// Lean's `cleanupAnnotations`: `e` without metadata and type annotations at the root.
+    pub(crate) fn cleanup_annotations(&mut self, mut e: Expr) -> Expr {
+        loop {
+            let mut e2 = e;
+            while let E::MData(_, x) = self.m.st_ref().get(e2) {
+                e2 = x;
+            }
+            let e2 = self.m.consume_type_annotations(e2);
+            if e2 == e {
+                return e;
+            }
+            e = e2;
+        }
+    }
+
+    /// Lean's `Expr.isTrue`.
+    pub(crate) fn is_true(&mut self, e: Expr) -> bool {
+        let e = self.cleanup_annotations(e);
+        self.m.st_ref().is_const_of(e, self.m.k().true_)
+    }
+
+    /// Lean's `Expr.isFalse`.
+    pub(crate) fn is_false(&mut self, e: Expr) -> bool {
+        let e = self.cleanup_annotations(e);
+        self.m.st_ref().is_const_of(e, self.m.k().false_)
+    }
+
+    /// Lean's `mkAnnotation`.
+    pub(crate) fn mk_annotation(&mut self, kind: Name, e: Expr) -> Expr {
+        let kv = self.m.st().kv(&[(kind, crate::expr::KVal::Bool(true))]);
+        self.m.st().mdata(kv, e)
+    }
+
     fn blocks_implicit_lambda(&self, stx: &Syntax) -> bool {
         let k = stx.kind();
         let kk = &self.k;
@@ -764,7 +807,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn try_implicit_lambda(&mut self, stx: &Syntax, expected: Expr) -> R<ImplicitLambda> {
-        if self.blocks_implicit_lambda(stx) {
+        if self.blocks_implicit_lambda(stx) || self.annotation(self.m.k().no_implicit_lambda, expected).is_some() {
             return Ok(ImplicitLambda::No);
         }
         let et = self.m.instantiate_mvars(expected);
@@ -1160,7 +1203,7 @@ impl<C: Core> Elab<C> {
                 self.collect_level_mvars(v, out, seen);
                 self.collect_level_mvars(b, out, seen);
             }
-            E::Proj(_, _, x) => self.collect_level_mvars(x, out, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.collect_level_mvars(x, out, seen),
             _ => {}
         }
     }
@@ -1211,6 +1254,10 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32) -> Expr {
             let t2 = expand_coe_go(m, t, depth + 1);
             let b2 = expand_coe_go(m, b, depth + 1);
             m.st().pi(x, bi, t2, b2)
+        }
+        E::MData(kv, x) => {
+            let x2 = expand_coe_go(m, x, depth + 1);
+            m.st().mdata(kv, x2)
         }
         _ => e,
     }
