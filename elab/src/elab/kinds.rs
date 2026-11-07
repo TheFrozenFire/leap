@@ -161,6 +161,8 @@ kinds! {
     tactic_generalize = "Lean.Parser.Tactic.generalize",
     tactic_exists = "Lean.Parser.Tactic.tacticExists_,,",
     tactic_replace = "Lean.Parser.Tactic.replace",
+    tactic_simp_rw = "Mathlib.Tactic.tacticSimp_rw___",
+    simp_lemma = "Lean.Parser.Tactic.simpLemma",
     tactic_classical = "Lean.Parser.Tactic.classical",
     tactic_simp_all = "Lean.Parser.Tactic.simpAll",
     tactic_exact_mod_cast = "Lean.Parser.Tactic.tacticExact_mod_cast_",
