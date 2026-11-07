@@ -1,0 +1,56 @@
+import Proof.Nbe.Bodies
+
+open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
+
+namespace Kernel.Proof.Nbe
+
+set_option maxRecDepth 20000
+set_option maxHeartbeats 2000000
+
+/-- Instantiating a Π evaluates its body under its captured environment extended
+with the actual argument; a delayed lambda type infers its body there. -/
+theorem instantiate_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.instantiate W names (Proof.Core.body fs) := by
+  intro self p a out h G Δ cp ca hinv hp ha hbp hba hup hua
+  have hp0 := hp
+  cases hp with
+  | @pi _ d envId b σ hv henv =>
+    obtain ⟨slot, hs, hsl⟩ := Option.map_eq_some_iff.mp hv
+    have hso := hinv.handles.slots p slot hs
+    rw [hsl] at hso
+    obtain ⟨-, hco, hfree⟩ := hso
+    dsimp only [Proof.Core.instantiate, Proof.Core.body] at h
+    obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+    simp only [hv1, hv2, bind_ok] at h
+    obtain ⟨⟨env2, self1⟩, hx, h⟩ := bind_eq_ok h
+    obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
+      extend_spec names self envId a env2 self1 σ ca hinv.store.extended hx henv ha
+    obtain ⟨G1, hinv1, hg1, -, -, hval1, huse1, href1⟩ :=
+      hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha)
+        (hco Δ hup) hua
+    obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
+      ih.eval _ env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hbp.push hba) huse1
+    refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩
+    obtain ⟨τ, hτ, hsc, hu, hat⟩ := hq t ht
+    have hpair : ((G.handles.env envId).join (G.handles.val a)).Refines (G.pairOrigin p a) :=
+      LocalOrigin.Refines.join (hco.trans (LocalOrigin.Refines.join_left _ _))
+        (LocalOrigin.Refines.join_right hup hua)
+    have ho : (G1.termOrigin W Δ env2 b).Refines (G.pairOrigin p a) :=
+      LocalOrigin.Refines.join (href1.trans hpair)
+        ((termOrigin_refines hup (fun hf => hfree (Or.inr hf))).trans
+          (LocalOrigin.Refines.join_left _ _))
+    exact ⟨τ, hτ, fun k hk => hsc k (hk.1.push hk.2), hu.trans ho,
+      (hat.restrict ho).mono fun _ hi => .instPi hi⟩
+  | lamType hv hd henv =>
+    obtain ⟨G', Δ', hg, hfg, hinv', hs, hq⟩ :=
+      instantiate_lamType_exact ih hinv hp0 ha hbp.2 hba hup hua h
+    refine ⟨G', Δ', hg, hfg, hinv', hs, fun t ht => ?_⟩
+    obtain ⟨τ, hτ, hsc, hu, hat⟩ := hq t ht
+    exact ⟨τ, hτ, fun k hk => hsc k ⟨hk.1.2, hk.2⟩, hu, hat⟩
+  | neutral hv | lam hv | sort hv | nat hv | str hv | unused hv =>
+    dsimp only [Proof.Core.instantiate, Proof.Core.body] at h
+    obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+    simp [hv1, hv2] at h
+
+end Kernel.Proof.Nbe
