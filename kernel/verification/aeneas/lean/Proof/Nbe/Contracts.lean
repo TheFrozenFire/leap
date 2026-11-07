@@ -576,6 +576,54 @@ def ProjectionParamsContractBT (W : World) (names : verified_arena.Arena env.Nam
       EnginePost W names G Δ self (projectionLoopResultBT out) (fun Δ' G' =>
         ValOut key o (fun Δ'' D => ProjectionParamsBT W Δ'' S n prop As i.val tc D) Δ' G')
 
+/-- Inference through the remaining application arguments, retaining suspended bodies. -/
+inductive InferAppsBT (W : World) (Δ : Ctx) (g : Grade) (σ : CEnv) :
+    TyCodeBT → List Std.U32 → CVal → Prop
+  | done {tc T} : MaterializesBT W Δ tc T → InferAppsBT W Δ g σ tc [] T
+  | uses {tc a args T P D ta A result R} : MaterializesBT W Δ tc T →
+      WhnfD W Δ T P → IsPi P → PiUses W P →
+      (g = .full → Derives W Δ (.dom P D) ∧ InferD W Δ .full σ a ta ∧ ConvD W Δ D ta) →
+      EvalD W Δ σ a A → InstResultBT W Δ P A result →
+      InferAppsBT W Δ g σ result args R → InferAppsBT W Δ g σ tc (a :: args) R
+  | avoids {tc a args T P D ta result R} : MaterializesBT W Δ tc T →
+      WhnfD W Δ T P → IsPi P → PiAvoids W P →
+      (g = .full → Derives W Δ (.dom P D) ∧ InferD W Δ .full σ a ta ∧ ConvD W Δ D ta) →
+      InstResultBT W Δ P .unused result → InferAppsBT W Δ g σ result args R →
+      InferAppsBT W Δ g σ tc (a :: args) R
+
+/-- Either return of the application loop has the same Rust result type. -/
+def inferLoopResultBT {α : Type} : Sum α α → α
+  | .inl out => out
+  | .inr out => out
+
+/-- Application traversal retains its pending type and the unconsumed arguments. -/
+def InferLoopContractBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : core.iter.adapters.rev.Rev (core.slice.iter.Iter Std.U32) → nbe.Engine → Bool →
+      nbe.EnvId → Std.U32 → Std.U32 → Slice Std.U32 → nbe.Ty → env.Environment →
+      Result (Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
+        (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+  ∀ iter self check env e head args ty prior out,
+    f iter self check env e head args ty prior = ok out →
+    ∀ G Δ σ key o tc, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      (∀ k, key k → σ.Below k) → (G.handles.env env).Refines o →
+      key Δ.depth → o.Allows Δ → TyRepBT W G Δ (Rd.ofEngine names self) key o ty tc →
+      (∀ a ∈ (iter.iter.slice.val.drop iter.iter.i).reverse, (termOrigin W Δ a).Refines o) →
+      EnginePost W names G Δ self (inferLoopResultBT out) (fun Δ' G' =>
+        ValOut key o (fun Δ'' T => InferAppsBT W Δ'' (if check then .full else .io) σ tc
+          (iter.iter.slice.val.drop iter.iter.i).reverse T) Δ' G')
+
+/-- Checking an application argument supplies its inferred type and domain conversion. -/
+def CheckArgumentContractBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → Std.U32 → nbe.EnvId → Std.U32 → nbe.V →
+      Result (core.result.Result Unit error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self e env a dom out, f self e env a dom = ok out → ∀ G Δ σ D,
+    Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+    ReadsVal (Rd.ofEngine names self) dom D → σ.Below Δ.depth → D.Below Δ.depth →
+    G.UsableEnv Δ env → G.UsableVal Δ dom →
+    EnginePost W names G Δ self out (fun Δ' G' _ _ =>
+      AtOrigin G' ((G.termOrigin W Δ env a).join (G.handles.val dom)) Δ' fun Δ'' =>
+        ∃ ta, InferD W Δ'' .full σ a ta ∧ ConvD W Δ'' D ta)
+
 /-! ## The contracts of the shared fixed point
 
 Each function of the 116-function block has its own contract, `True` where it
@@ -915,10 +963,10 @@ def infer_compound_closure_call_once (W : World) (names : verified_arena.Arena e
         ValOut (fun k => σ.Below k ∧ ca.Below k)
           (((G.handles.env env).join (G.handles.val a)).join (termOrigin W Δ body))
           (fun Δ'' τ => InferD W Δ'' .full (σ.push ca) body τ) Δ' G')
-def infer_compound_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def check_argument (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def infer_compound_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop := InferLoopContractBT W names (Proof.Core.infer_compound_loop fs)
+def check_argument (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop := CheckArgumentContractBT W names (Proof.Core.check_argument fs)
 def quote (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def quote_closure_call_once (_W : World)
@@ -1353,9 +1401,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
               (fun Δ'' τ => InferD W Δ'' .full (σ.push ca) body τ) Δ' G'))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.infer_compound_loop.admissible (InferLoopContractBT W names)
+      (by unfold InferLoopContractBT; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.check_argument.admissible (CheckArgumentContractBT W names)
+      (by unfold CheckArgumentContractBT; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
