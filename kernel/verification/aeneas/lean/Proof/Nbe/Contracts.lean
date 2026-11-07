@@ -1,5 +1,5 @@
 import Proof.Nbe.Lookup
-import Proof.Nbe.Use
+import Proof.Nbe.TermScope
 import Proof.Nbe.EvaluationCodeBE
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
@@ -64,6 +64,7 @@ structure FrameMatches (W : World) (names : verified_arena.Arena env.NameKey) (�
   created : ∀ (i : Std.U32) ty value v,
     Kernel.Model.FiniteMap.lookup en.s.local_ids.contents (en.s.context, i, ty, value) = some v →
     ∃ l, Δ.locals i.val = some l ∧ ReadsVal (Rd.ofEngine names en) v (l.code i.val)
+  termLocals : Δ.termLocals = en.locals.val
 
 /-- Store facts outside the caches: the extension table, and the classes of
 constant heads, which fit the world. -/
@@ -84,6 +85,7 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   store : StoreInv W (Rd.ofEngine names en)
   cache : CacheOK W G (Rd.ofEngine names en)
   handles : HandlesOK W G.handles (Rd.ofEngine names en)
+  termScopes : FrameTermScopes W G Δ (Rd.ofEngine names en)
 
 /-- A frame after a call: the same depth, scope and local context, with more locals. -/
 structure FrameGrows (Δ Δ' : Ctx) : Prop where
@@ -91,14 +93,16 @@ structure FrameGrows (Δ Δ' : Ctx) : Prop where
   scope : Δ'.scope = Δ.scope
   context : Δ'.context = Δ.context
   extends_ : FrameExtends Δ Δ'
+  termLocals : Δ'.termLocals = Δ.termLocals
 
-theorem FrameGrows.refl (Δ : Ctx) : FrameGrows Δ Δ := ⟨rfl, rfl, rfl, FrameExtends.refl Δ⟩
+theorem FrameGrows.refl (Δ : Ctx) : FrameGrows Δ Δ := ⟨rfl, rfl, rfl, FrameExtends.refl Δ, rfl⟩
 
 theorem FrameGrows.trans {Δ Δ' Δ'' : Ctx} (h : FrameGrows Δ Δ') (h' : FrameGrows Δ' Δ'') :
     FrameGrows Δ Δ'' :=
   ⟨h'.depth.trans h.depth, h'.scope.trans h.scope, h'.context.trans h.context,
     ⟨h'.extends_.params.trans h.extends_.params,
-      fun i l hl => h'.extends_.locals i l (h.extends_.locals i l hl)⟩⟩
+      fun i l hl => h'.extends_.locals i l (h.extends_.locals i l hl)⟩,
+    h'.termLocals.trans h.termLocals⟩
 
 /-! ## Contract shapes -/
 
@@ -140,7 +144,7 @@ def EvalContract (W : World) (names : verified_arena.Arena env.NameKey)
       Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) env e out, f self env e = ok out →
     ∀ G Δ σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth →
-      G.UsableEnv Δ env →
+      G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
       EnginePost W names G Δ self out
         (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' a => EvalD W Δ'' σ e a) Δ' G')
 
@@ -150,7 +154,7 @@ def InferContract (W : World) (names : verified_arena.Arena env.NameKey)
       Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) check env e out, f self check env e = ok out →
     ∀ G Δ σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth →
-      G.UsableEnv Δ env →
+      G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
       EnginePost W names G Δ self out
         (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e)
           (fun Δ'' τ => InferD W Δ'' (if check then .full else .io) σ e τ) Δ' G')
@@ -387,7 +391,8 @@ def eval_let (W : World) (names : verified_arena.Arena env.NameKey)
   ∀ (self : nbe.Engine) env value body out,
     Proof.Core.eval_let fs self env value body = ok out →
     ∀ G Δ σ e ty, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
-      σ.Below Δ.depth → G.UsableEnv Δ env → W.node e = some (.Let ty value body) →
+      σ.Below Δ.depth → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
+      W.node e = some (.Let ty value body) →
       EnginePost W names G Δ self out
         (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e)
           (fun Δ'' a => EvalD W Δ'' σ e a) Δ' G')
@@ -396,7 +401,8 @@ def eval_let_loop (W : World) (names : verified_arena.Arena env.NameKey)
   ∀ (value : Std.U32) (self : nbe.Engine) env body out,
     Proof.Core.eval_let_loop fs value self env body = ok out →
     ∀ G Δ σ e ty, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
-      σ.Below Δ.depth → G.UsableEnv Δ env → W.node e = some (.Let ty value body) →
+      σ.Below Δ.depth → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
+      W.node e = some (.Let ty value body) →
       EnginePost W names G Δ self out
         (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e)
           (fun Δ'' a => EvalD W Δ'' σ e a) Δ' G')
@@ -410,6 +416,7 @@ def eval_app_loop (W : World) (names : verified_arena.Arena env.NameKey)
     ∀ G Δ σ a, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
       ReadsVal (Rd.ofEngine names self) f a → σ.Below Δ.depth → a.Below Δ.depth →
       G.UsableEnv Δ env → G.UsableVal Δ f → i.val ≤ args.val.length →
+      (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
       EnginePost W names G Δ self (appLoopResult out)
         (fun Δ' G' => ValOut (fun k => σ.Below k ∧ a.Below k)
           (appOrigin G W Δ env f args.val)
@@ -421,6 +428,7 @@ def eval_lam_args (W : World) (names : verified_arena.Arena env.NameKey)
     ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
       EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
       G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      TermScoped W Δ.termLocals.length body → (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
       EnginePost W names G Δ self out
         (LamArgsOut W σ τ (lamArgsOrigin G W Δ env lenv args.val body) args.val body i.val)
 def eval_lam_args_loop (W : World) (names : verified_arena.Arena env.NameKey)
@@ -430,6 +438,7 @@ def eval_lam_args_loop (W : World) (names : verified_arena.Arena env.NameKey)
     ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
       EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
       G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      TermScoped W Δ.termLocals.length body → (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
       EnginePost W names G Δ self out
         (LamArgsOut W σ τ (lamArgsOrigin G W Δ env lenv args.val body) args.val body i.val)
 def eval_memo_closure_call_once (W : World)
@@ -804,7 +813,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (fun f => ∀ (self : nbe.Engine) env value body out,
           f self env value body = ok out →
           ∀ G Δ σ e ty, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
-            σ.Below Δ.depth → G.UsableEnv Δ env → W.node e = some (.Let ty value body) →
+            σ.Below Δ.depth → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
+      W.node e = some (.Let ty value body) →
             EnginePost W names G Δ self out
               (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e)
                 (fun Δ'' a => EvalD W Δ'' σ e a) Δ' G'))
@@ -814,7 +824,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (fun f => ∀ (value : Std.U32) (self : nbe.Engine) env body out,
           f value self env body = ok out →
           ∀ G Δ σ e ty, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
-            σ.Below Δ.depth → G.UsableEnv Δ env → W.node e = some (.Let ty value body) →
+            σ.Below Δ.depth → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
+      W.node e = some (.Let ty value body) →
             EnginePost W names G Δ self out
               (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e)
                 (fun Δ'' a => EvalD W Δ'' σ e a) Δ' G'))
@@ -829,6 +840,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
     ∀ G Δ σ a, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
       ReadsVal (Rd.ofEngine names self) v a → σ.Below Δ.depth → a.Below Δ.depth →
       G.UsableEnv Δ env → G.UsableVal Δ v → i.val ≤ args.val.length →
+      (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
       EnginePost W names G Δ self (appLoopResult out)
         (fun Δ' G' => ValOut (fun k => σ.Below k ∧ a.Below k)
           (appOrigin G W Δ env v args.val)
@@ -841,6 +853,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
     ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
       EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
       G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      TermScoped W Δ.termLocals.length body → (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
       EnginePost W names G Δ self out
         (LamArgsOut W σ τ (lamArgsOrigin G W Δ env lenv args.val body) args.val body i.val))
       (by admissible_ok_imp)
@@ -851,6 +864,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
     ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
       EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
       G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      TermScoped W Δ.termLocals.length body → (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
       EnginePost W names G Δ self out
         (LamArgsOut W σ τ (lamArgsOrigin G W Δ env lenv args.val body) args.val body i.val))
       (by admissible_ok_imp)

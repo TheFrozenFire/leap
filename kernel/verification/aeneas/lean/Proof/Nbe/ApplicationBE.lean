@@ -12,7 +12,7 @@ set_option maxHeartbeats 2000000
 theorem eval_app_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.eval_app W names (Proof.Core.body fs) := by
-  intro self env e out h G Δ σ hinv hσ hbσ huσ
+  intro self env e out h G Δ σ hinv hσ hbσ huσ hterms
   dsimp only [Proof.Core.eval_app, Proof.Core.body] at h
   obtain ⟨view, hv, h⟩ := bind_eq_ok h
   obtain ⟨⟨⟨head, args⟩, buf, spill⟩, hp, h⟩ := bind_eq_ok h
@@ -25,7 +25,7 @@ theorem eval_app_body (W : World) (names : verified_arena.Arena env.NameKey)
       (termOrigin_refines huo (fun hf => Ghost.termOrigin_ne_independent (hpeel.free.1 hf)))
   obtain ⟨⟨r, self1⟩, heval, h⟩ := bind_eq_ok h
   obtain ⟨G1, Δ1, hg1, hf1, hinv1, hs1, hq1⟩ :=
-    ih.eval self env head _ heval G Δ σ hinv hσ hbσ huσ
+    ih.eval self env head _ heval G Δ σ hinv hσ hbσ huσ (hpeel.scoped hterms).1
   cases r with
   | Err err =>
     cases Result.ok_injective h
@@ -52,6 +52,7 @@ theorem eval_app_body (W : World) (names : verified_arena.Arena env.NameKey)
       ih.eval_app_loop self1 env e head args val (Slice.len args) s hloop G1 Δ1 σ a hinv1
         (hσ.mono hs1) ha (by rw [hf1.depth]; exact hbσ)
         (by rw [hf1.depth]; exact hsca _ hbσ) huenv1 huval1 (by simp [Slice.len])
+        (by rw [hf1.termLocals]; exact (hpeel.scoped hterms).2)
     refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hinv2, hs1.trans hs2, fun v hv => ?_⟩
     obtain ⟨b, hb, hscb, hub, hatb⟩ := hq2 v hv
     refine ⟨b, hb, fun k hk => hscb k ⟨hk, hsca k hk⟩, hub.trans hol, ?_⟩

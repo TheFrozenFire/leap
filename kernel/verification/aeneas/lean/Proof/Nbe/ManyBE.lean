@@ -93,6 +93,7 @@ theorem apply_many_loop_body (W : World) (names : verified_arena.Arena env.NameK
       obtain ⟨G2, Δ2, hg2, hf2, hinv2, hx2, hq2⟩ :=
         ih.eval self1 env1 body1 _ heval G1 Δ τ' hinv1 hτ'
           (hscτ' _ hba hbas) (huτ' _ huo)
+          (hpath.scoped (hinv.termScopes.closures f _ hslot (huf _ huo)).2)
       cases r with
       | Err err =>
         cases Result.ok_injective hstep

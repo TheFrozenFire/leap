@@ -28,6 +28,20 @@ theorem Peeled.free {W root args head} (h : Peeled W root args head) :
       subst e
       exact ih.1 (.sub hn (by simp [nodeChildren]) hf)
 
+/-- Application peeling preserves scoping of both the head and every argument. -/
+theorem Peeled.scoped {W root args head count} (h : Peeled W root args head)
+    (hs : TermScoped W count root) : TermScoped W count head ∧
+      ∀ e ∈ args, TermScoped W count e := by
+  induction h with
+  | done => exact ⟨hs, by simp⟩
+  | next _ hn ih =>
+    refine ⟨ih.1.sub hn (by simp [nodeChildren]), ?_⟩
+    intro e he
+    rcases List.mem_append.mp he with he | he
+    · exact ih.2 e he
+    · obtain rfl := List.mem_singleton.mp he
+      exact ih.1.sub hn (by simp [nodeChildren])
+
 /-- Application evidence depends only on the inspected argument prefix. -/
 theorem AppTermsD.args_congr {W Δ σ args i f r} (h : AppTermsD W Δ σ args i f r)
     {args' : List U32} (heq : ∀ j < i, args'[j]? = args[j]?) :

@@ -68,4 +68,24 @@ structure SpineViewSpec (W : World) (names : verified_arena.Arena env.NameKey) :
       List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.data.val xs ∧
       (∀ v ∈ args.data.val, (G.handles.val v).Refines (G.handles.spine sp))
 
+/-- Reader obligation: every parsed term is free of term-level locals. -/
+def ReaderTermsScoped (W : World) (parsed : List U32) : Prop :=
+  ∀ e ∈ parsed, ¬ HasFree W e
+
+/-- Parsed terms satisfy the evaluator's scoping input in every frame. -/
+theorem reader_term_scoped {W parsed count e} (h : ReaderTermsScoped W parsed)
+    (he : e ∈ parsed) : TermScoped W count e :=
+  TermScoped.of_no_free (h e he)
+
+/-- Installer obligation: checker-built terms use only its own local declarations. -/
+def InstallerTermsScoped (W : World) (locals : List (U32 × Option U32))
+    (built : List U32) : Prop :=
+  ∀ e ∈ built, TermScoped W locals.length e
+
+/-- Terms-package obligation: the free-local metadata detects exactly the world's free nodes. -/
+def FreeMetadataSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ {G Δ self view e count}, Inv W G Δ names self →
+    nbe.Engine.view self = ok view → nbe.View.free view e = ok count →
+    (0 < count.val ↔ HasFree W e)
+
 end Kernel.Proof.Nbe.NeedsBE

@@ -1,4 +1,4 @@
-import Proof.Nbe.Use
+import Proof.Nbe.TermScope
 
 open Aeneas Aeneas.Std
 
@@ -79,6 +79,14 @@ theorem lamArgsOrigin_ne_independent {G : Ghost} {W : World} {Δ : Ctx} {env len
     lamArgsOrigin G W Δ env lenv args body ≠ .independent := by
   simp only [lamArgsOrigin, termsOrigin, hf, ite_true]
   cases G.handles.env env <;> cases G.handles.env lenv <;> simp [LocalOrigin.join]
+
+/-- Lambda consumption preserves the local declaration bound of its original body. -/
+theorem LamArgsD.scoped {W Δ σ args τ body i τ' body' next count}
+    (h : LamArgsD W Δ σ args τ body i τ' body' next) (hs : TermScoped W count body) :
+    TermScoped W count body' := by
+  induction h with
+  | done => exact hs
+  | next hn _ _ _ ih => exact ih (hs.sub hn (by simp [nodeChildren]))
 
 /-- A returned lambda-argument environment has a scoped reading and usable
 origin, and its body and remaining index have a cache-free consumption path. -/

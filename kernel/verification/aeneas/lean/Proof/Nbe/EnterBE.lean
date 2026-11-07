@@ -66,6 +66,14 @@ theorem EnterArgs.free_body {W xs τ body i τ' body' next}
   | done => exact id
   | next hn _ _ ih => exact fun hf => .sub hn (by simp [nodeChildren]) (ih hf)
 
+/-- Lambda entry preserves its original body's local declaration bound. -/
+theorem EnterArgs.scoped {W xs τ body i τ' body' next count}
+    (h : EnterArgs W xs τ body i τ' body' next) (hs : TermScoped W count body) :
+    TermScoped W count body' := by
+  induction h with
+  | done => exact hs
+  | next hn _ _ ih => exact ih (hs.sub hn (by simp [nodeChildren]))
+
 /-- Evaluating a consumed lambda body reconstructs ordinary value applications. -/
 theorem EnterArgs.resume {W xs τ body i τ' body' next}
     (h : EnterArgs W xs τ body i τ' body' next) {Δ v r}

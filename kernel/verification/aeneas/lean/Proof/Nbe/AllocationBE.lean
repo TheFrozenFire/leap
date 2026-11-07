@@ -94,7 +94,8 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     (h : Inv W G Δ names self) (hp : nbe.Engine.push self val = ok (v, self'))
     (o : LocalOrigin)
     (hparts : SlotOrigins W (G.withVal v o).handles (Rd.ofEngine names self') v val)
-    (hclass : ∀ n l c sp, val = .Neutral (.Const n l c) sp → W.ClassFits n c) :
+    (hclass : ∀ n l c sp, val = .Neutral (.Const n l c) sp → W.ClassFits n c)
+    (hterms : SlotTermScoped W Δ.termLocals.length val) :
     Inv W (G.withVal v o) Δ names self' ∧
       GhostExtends G (G.withVal v o) (Rd.ofEngine names self) ∧
       StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self') ∧
@@ -177,10 +178,10 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     · intro e node hn hp
       obtain ⟨σ, σ', hσ, hσ', hsub, hcell, hu⟩ := hc.pruned e node hn hp
       exact ⟨σ, σ', hσ.mono hx, hσ'.mono hx, hsub, hcell, hu⟩
-  refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, ?_⟩,
+  refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, ?_, ?_⟩,
     ⟨fun _ _ hs => hs, fun _ _ _ hl => hl,
       fun w x hw => hgv w (by rw [hw]; rfl), fun _ _ _ => rfl, fun _ _ _ => rfl⟩, hx, ?_⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
@@ -208,6 +209,21 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     intro w slot hs hn
     obtain ⟨rfl, rfl⟩ := hnew w slot hs hn
     exact hparts
+  · refine ⟨h.termScopes.declarations, ?_⟩
+    intro w value hw hu
+    by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome
+    · obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hex
+      have hx' := (StoreExtends.appendVals (Rd.ofEngine names self) vals hold).vals w x hx
+      rw [hw] at hx'
+      cases hx'
+      apply h.termScopes.closures w value hx
+      change ((G.withVal v o).handles.val w).Allows Δ at hu
+      rw [hgv w hex] at hu
+      exact hu
+    · obtain ⟨slot, hs, he⟩ := Option.map_eq_some_iff.mp hw
+      obtain ⟨rfl, rfl⟩ := hnew w slot hs (by simpa using hex)
+      cases he
+      exact hterms
   · simp [Rd.slotVal, hvals, hi]
 
 end Kernel.Proof.Nbe

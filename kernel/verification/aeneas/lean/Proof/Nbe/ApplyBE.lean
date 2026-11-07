@@ -188,7 +188,7 @@ theorem apply_body (W : World) (names : verified_arena.Arena env.NameKey)
       apply LocalOrigin.Refines.join (href1.trans (LocalOrigin.Refines.join (hol.trans hof) hoa))
       exact termOrigin_refines huo (fun hf => hof.ne_independent (hfree hf))
     obtain ⟨G2, Δ2, hg2, hf2, hinv2, hx2, hq2⟩ :=
-      ih.eval _ env1 body out h G1 Δ (τ.push b) hinv1 hr1 (hba.push hbb) huenv1
+      ih.eval _ env1 body out h G1 Δ (τ.push b) hinv1 hr1 (hba.push hbb) huenv1 ((hinv.termScopes.closures f _ hslot huf).2)
     refine ⟨G2, Δ2, hg1.trans hg2 hx1, hf2, hinv2, hx1.trans hx2, fun r hr => ?_⟩
     obtain ⟨c, hc, hsc, hu, hat⟩ := hq2 r hr
     exact ⟨c, hc, fun k hk => hsc k (hk.1.push hk.2), hu.trans hor,

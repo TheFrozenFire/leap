@@ -50,11 +50,12 @@ readings, usable origins, and evaluation evidence across local-table growth. -/
 theorem eval_let_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.eval_let_loop W names (Proof.Core.body fs) := by
-  intro value self env body out h G Δ σ e ty hinv henv hb hu hn
+  intro value self env body out h G Δ σ e ty hinv henv hb hu hterms hn
   dsimp only [Proof.Core.eval_let_loop, Proof.Core.body] at h
   obtain ⟨⟨r, self1⟩, hv, h⟩ := bind_eq_ok h
   obtain ⟨G1, Δ1, hg1, hf1, hinv1, hs1, hq1⟩ :=
     ih.eval self env value _ hv G Δ σ hinv henv hb hu
+      (hterms.sub hn (by simp [nodeChildren]))
   cases r with
   | Err err =>
     cases Result.ok_injective h
@@ -101,8 +102,10 @@ theorem eval_let_loop_body (W : World) (names : verified_arena.Arena env.NameKey
         (fun Δ' G' => ValOut (σ.push a).Below (G2.termOrigin W Δ1 env2 body)
           (fun Δ'' b => EvalD W Δ'' (σ.push a) body b) Δ' G') := by
       split at h
-      · exact ih.eval_let_loop _ _ _ _ out h G2 Δ1 (σ.push a) body _ hinv2 hr2 hb2 hue2 hW
-      all_goals exact ih.eval _ _ _ out h G2 Δ1 (σ.push a) hinv2 hr2 hb2 hue2
+      · exact ih.eval_let_loop _ _ _ _ out h G2 Δ1 (σ.push a) body _ hinv2 hr2 hb2 hue2 (by rw [hf1.termLocals]; exact hterms.sub hn (by simp [nodeChildren])) hW
+      all_goals
+        exact ih.eval _ _ _ out h G2 Δ1 (σ.push a) hinv2 hr2 hb2 hue2
+          (by rw [hf1.termLocals]; exact hterms.sub hn (by simp [nodeChildren]))
     obtain ⟨G3, Δ3, hg3, hf3, hinv3, hs3, hq3⟩ := hpost
     refine ⟨G3, Δ3, hg1.trans (hg2.trans hg3 hs2) hs1, hf1.trans hf3,
       hinv3, hs1.trans (hs2.trans hs3), fun v hv => ?_⟩
@@ -134,13 +137,13 @@ closures, and composes evaluation with projection. -/
 theorem eval_compound_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.eval_compound W names (Proof.Core.body fs) := by
-  intro self env e out h G Δ σ hinv henv hb hu
+  intro self env e out h G Δ σ hinv henv hb hu hterms
   dsimp only [Proof.Core.eval_compound, Proof.Core.body] at h
   obtain ⟨view, hview, h⟩ := bind_eq_ok h
   obtain ⟨node, hnode, h⟩ := bind_eq_ok h
   have hn := hinv.world.terms view e node hview hnode
   cases node with
-  | App f a => exact ih.eval_app self env e out h G Δ σ hinv henv hb hu
+  | App f a => exact ih.eval_app self env e out h G Δ σ hinv henv hb hu hterms
   | Lam d b =>
     obtain ⟨⟨v, self1⟩, hp, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
@@ -157,6 +160,7 @@ theorem eval_compound_body (W : World) (names : verified_arena.Arena env.NameKey
         · exact Ghost.termOrigin_ne_independent (HasFree.sub hn (by simp [nodeChildren]) hf)
     obtain ⟨hinv1, hg, hs, hsv⟩ := hinv.push hp (G.termOrigin W Δ env e) hparts (by
       intro n l c sp hc; cases hc)
+      ⟨hterms.sub hn (by simp [nodeChildren]), hterms.sub hn (by simp [nodeChildren])⟩
     refine ⟨_, Δ, hg, .refl _, hinv1, hs, fun w hw => ?_⟩
     cases hw
     exact ⟨.lam d σ b, .lam hsv (henv.mono hs), fun _ hk => hk,
@@ -178,16 +182,18 @@ theorem eval_compound_body (W : World) (names : verified_arena.Arena env.NameKey
         · exact Ghost.termOrigin_ne_independent (HasFree.sub hn (by simp [nodeChildren]) hf)
     obtain ⟨hinv1, hg, hs, hsv⟩ := hinv.push hp (G.termOrigin W Δ env e) hparts (by
       intro n l c sp hc; cases hc)
+      ⟨hterms.sub hn (by simp [nodeChildren]), hterms.sub hn (by simp [nodeChildren])⟩
     refine ⟨_, Δ, hg, .refl _, hinv1, hs, fun w hw => ?_⟩
     cases hw
     exact ⟨.pi d σ b, .pi hsv (henv.mono hs), fun _ hk => hk,
       by simp [Ghost.withVal]; exact LocalOrigin.Refines.refl _,
       fun _ _ _ _ _ => .pi hn (Agree.refl _ _ _)⟩
-  | Let ty value body => exact ih.eval_let self env value body out h G Δ σ e ty hinv henv hb hu hn
+  | Let ty value body => exact ih.eval_let self env value body out h G Δ σ e ty hinv henv hb hu hterms hn
   | Proj n i s =>
     obtain ⟨⟨r, self1⟩, he, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hf1, hinv1, hs1, hq1⟩ :=
       ih.eval self env s _ he G Δ σ hinv henv hb hu
+        (hterms.sub hn (by simp [nodeChildren]))
     cases r with
     | Err err =>
       cases Result.ok_injective h
@@ -225,7 +231,7 @@ arguments, preserving scoped environments and replayable consumption evidence. -
 theorem eval_lam_args_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.eval_lam_args_loop W names (Proof.Core.body fs) := by
-  intro args self env i lenv body out h G Δ σ τ hinv hσ hτ hbσ hbτ huσ huτ hi
+  intro args self env i lenv body out h G Δ σ τ hinv hσ hτ hbσ hbτ huσ huτ hi hbody hargs
   have huo := lamArgsOrigin_allows (W := W) (args := args.val) (body := body) huσ huτ
   have hoτ : (G.handles.env lenv).Refines (lamArgsOrigin G W Δ env lenv args.val body) :=
     (LocalOrigin.Refines.join_left _ _).trans
@@ -262,6 +268,7 @@ theorem eval_lam_args_loop_body (W : World) (names : verified_arena.Arena env.Na
       obtain ⟨⟨r, self1⟩, he, h⟩ := bind_eq_ok h
       obtain ⟨G1, Δ1, hg1, hf1, hinv1, hs1, hq1⟩ :=
         ih.eval self env term _ he G Δ σ hinv hσ hbσ huσ
+          (hargs term (List.mem_of_getElem? ht'))
       cases r with
       | Err err =>
         cases Result.ok_injective h
@@ -315,6 +322,8 @@ theorem eval_lam_args_loop_body (W : World) (names : verified_arena.Arena env.Na
           ih.eval_lam_args_loop args _ env i1 lenv1 b out h G2 Δ1 σ (τ.push a) hinv2
             (hσ.mono (hs1.trans hs2)) hr2 (by rw [hf1.depth]; exact hbσ)
             (by rw [hf1.depth]; exact hbτ.push (hsc _ hbσ)) huenv2 hulenv2 (by omega)
+            (by rw [hf1.termLocals]; exact hbody.sub hW (by simp [nodeChildren]))
+            (by rw [hf1.termLocals]; exact hargs)
         refine ⟨G3, Δ3, hg1.trans (hg2.trans hg3 hs2) hs1, hf1.trans hf3,
           hinv3, hs1.trans (hs2.trans hs3), fun result hresult => ?_⟩
         obtain ⟨τ', hτ', hsc', huse', hpath⟩ := hq3 result hresult
@@ -391,7 +400,7 @@ theorem LocalOrigin.Refines.ne_independent {a b : LocalOrigin} (h : a.Refines b)
   cases a with
   | independent => exact hne rfl
   | dependent c =>
-    let Δ : Ctx := ⟨0, [], 0, fun _ => none, c + 1⟩
+    let Δ : Ctx := ⟨0, [], 0, fun _ => none, c + 1, []⟩
     have hx := h Δ (by rw [hb]; trivial)
     change c + 1 = c at hx
     omega
@@ -401,7 +410,7 @@ preserving their ordinary application derivations at the input origin. -/
 theorem eval_app_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.eval_app_loop W names (Proof.Core.body fs) := by
-  intro self env e head args f i out h G Δ σ a hinv hσ ha hbσ hba huσ hua hi
+  intro self env e head args f i out h G Δ σ a hinv hσ ha hbσ hba huσ hua hi hargs
   let o := appOrigin G W Δ env f args.val
   have huo : o.Allows Δ := appOrigin_allows huσ hua
   have hoe : (G.handles.env env).Refines o := LocalOrigin.Refines.join_left _ _
@@ -439,6 +448,7 @@ theorem eval_app_loop_body (W : World) (names : verified_arena.Arena env.NameKey
       ih.eval_app_loop self' env e head args f' next out hcall G' Δ' σ a' hinv'
         (hσ.mono hx) hr (by rw [hf.depth]; exact hbσ)
         (by rw [hf.depth]; exact hsc _ ⟨hbσ, hba⟩) hue hur hn
+        (by rw [hf.termLocals]; exact hargs)
     refine ⟨G2, Δ2, hg.trans hg2 hx, hf.trans hf2, hinv2, hx.trans hx2, fun r hrr => ?_⟩
     obtain ⟨b, hread, hsc2, huse2, hat2⟩ := hq2 r hrr
     refine ⟨b, hread, fun k hk => hsc2 k ⟨hk.1, hsc k hk⟩, huse2.trans ho', ?_⟩
@@ -466,6 +476,7 @@ theorem eval_app_loop_body (W : World) (names : verified_arena.Arena env.NameKey
     obtain ⟨⟨r, self1⟩, he, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hf1, hinv1, hs1, hq1⟩ :=
       ih.eval self env term _ he G Δ σ hinv hσ hbσ huσ
+          (hargs term (List.mem_of_getElem? ht'))
     have hot : (G.termOrigin W Δ env term).Refines o :=
       LocalOrigin.Refines.join hoe
         (termOrigin_refines huo (fun hf =>
@@ -554,6 +565,8 @@ theorem eval_app_loop_body (W : World) (names : verified_arena.Arena env.NameKey
           ih.eval_lam_args _ env args i1 lenv1 body _ hlam G2 Δ1 σ (τ.push b) hinv2
             (hσ.mono (hs1.trans hs2)) hr2 (by rw [hf1.depth]; exact hbσ)
             (by rw [hf1.depth]; exact hbaτ.push (hscb _ hbσ)) huenv2 hul2 (by omega)
+            ((hinv1.termScopes.closures f _ hslot huf1).2)
+            (by rw [hf1.termLocals]; exact hargs)
         cases rlam with
         | Err err =>
           obtain ⟨s1, hs1', hstep⟩ := bind_eq_ok hstep
@@ -580,6 +593,10 @@ theorem eval_app_loop_body (W : World) (names : verified_arena.Arena env.NameKey
             ih.eval self3 lenv2 body1 _ heval G3 Δ3 τ' hinv3 hτ'
               (by rw [hf3.depth, hf1.depth]; exact hscτ' _ hbσ (hbaτ.push (hscb _ hbσ)))
               (huτ' _ (hf3.allows (holam _ (hf1.allows huo))))
+              (by
+                rw [hf3.termLocals]
+                exact (hpath.here hinv3.current (hf3.allows (holam _ (hf1.allows huo)))).scoped
+                  ((hinv1.termScopes.closures f _ hslot huf1).2))
           cases reval with
           | Err err =>
             cases Result.ok_injective hinner
