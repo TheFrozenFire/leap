@@ -383,6 +383,76 @@ def ProofOnlyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
         (fun d g _ b => b = true → AtOrigin g o d fun d' =>
           ∃ B, Derives W d' (.instMany T args B) ∧ Derives W d' (.fieldsProofs B))
 
+/-- The structure-eta loop projects and applies the remaining fields. -/
+def StructureEtaLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : core.ops.range.Range Std.Usize →
+      nbe.Engine →
+      Std.U32 →
+      nbe.V →
+      nbe.V →
+      nbe.V →
+      Std.U32 →
+      nbe.List →
+      Std.U32 →
+      Std.Usize →
+      alloc.vec.Vec Std.U32 →
+      Std.U32 →
+      alloc.vec.Vec Std.U32 →
+      Std.U32 →
+      Std.Usize →
+      Std.Usize →
+      Bool →
+      alloc.vec.Vec Std.U32 →
+      Bool →
+      Bool →
+      Std.U32 →
+      Std.Usize →
+      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
+      nbe.V →
+      nbe.V →
+      env.Environment →
+      Slice expr_ast.Node →
+      Slice scope_backend.Meta →
+      env.Environment →
+      Slice expr_ast.Node →
+      Slice scope_backend.Meta →
+      env.Environment →
+      Slice expr_ast.Node →
+      Slice scope_backend.Meta →
+      env.Environment →
+      Slice expr_ast.Node →
+      Slice scope_backend.Meta →
+      env.Environment →
+      Slice expr_ast.Node →
+      Slice scope_backend.Meta →
+      env.Environment →
+      Result (Sum (nbe.V × nbe.Engine) (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+  ∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine)
+  (induct : Std.U32) (major : nbe.V) (ty : nbe.V) (ty1 : nbe.V) (i : Std.U32)
+  (ls : nbe.List) (sp : Std.U32) (params : Std.Usize)
+  (ctors : alloc.vec.Vec Std.U32) (i1 : Std.U32) (v : alloc.vec.Vec Std.U32)
+  (i2 : Std.U32) (params1 : Std.Usize) (i3 : Std.Usize) (b : Bool)
+  (v1 : alloc.vec.Vec Std.U32) (b1 : Bool) (b2 : Bool) (ctor : Std.U32)
+  (fields : Std.Usize)
+  (type_args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) (c : nbe.V)
+  (r : nbe.V) (e : env.Environment) (s : Slice expr_ast.Node)
+  (s1 : Slice scope_backend.Meta) (e1 : env.Environment)
+  (s2 : Slice expr_ast.Node) (s3 : Slice scope_backend.Meta)
+  (e2 : env.Environment) (s4 : Slice expr_ast.Node)
+  (s5 : Slice scope_backend.Meta) (e3 : env.Environment)
+  (s6 : Slice expr_ast.Node) (s7 : Slice scope_backend.Meta)
+  (e4 : env.Environment) (s8 : Slice expr_ast.Node)
+  (s9 : Slice scope_backend.Meta) (e5 : env.Environment) out,
+    f iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b v1 b1 b2 ctor fields type_args c r e s s1 e1 s2 s3 e2 s4 s5 e3 s6 s7 e4 s8 s9 e5 = ok out →
+    ∀ G Δ m acc key o, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) major m → ReadsVal (Rd.ofEngine names self) r acc →
+      ScopedBy key m → ScopedBy key acc → UsableBy o (G.handles.val major) →
+      UsableBy o (G.handles.val r) → key Δ.depth → o.Allows Δ → iter.start.val ≤ iter.end.val → iter.end.val ≤ U32.max + 1 →
+      EnginePost W names G Δ self
+        (match out with | .inl (v, en) => (.Ok v, en) | .inr p => p)
+        (fun d g => ValOut key o
+          (fun d' res => Derives W d' (.etaFields m induct iter.start.val iter.end.val acc res)) d g)
+
 /-- The contract of a binder's domain. -/
 def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
@@ -628,8 +698,9 @@ def iota (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def structure_eta (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def structure_eta_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def structure_eta_loop (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  StructureEtaLoopContract W names (Proof.Core.structure_eta_loop fs)
 def proof_only_structure (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def proof_only_structure_loop (W : World)
@@ -741,7 +812,7 @@ def CoreSpec (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.
     Contract.quote_closure_closure_call_once W names fs ∧
     Contract.quote_closure_call_once_loop1 W names fs
 
-set_option synthInstance.maxSize 1000000000 in
+set_option synthInstance.maxSize 1000000000000000000 in
 theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKey) :
     admissible (CoreSpec W names) := by
   unfold CoreSpec
@@ -973,7 +1044,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.structure_eta_loop.admissible (StructureEtaLoopContract W names)
+      (by unfold StructureEtaLoopContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
