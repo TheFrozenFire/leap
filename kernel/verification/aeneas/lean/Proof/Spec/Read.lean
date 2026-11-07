@@ -34,21 +34,18 @@ theorem arenaExtends_of_prefix {a b : verified_arena.Arena α}
   rw [List.getElem?_append_left (List.getElem_of_getElem? hi).choose]
   exact hi
 
-/-- Little-endian base-2^32 digits, the public BigUint observation used by the reading. -/
-def digitsValue : List Std.U32 → Nat
-  | [] => 0
-  | d :: ds => d.val + 2^32 * digitsValue ds
+/-- The natural number represented by the BigUint model. -/
+def NatReads (b : num_bigint.biguint.BigUint) (n : Nat) : Prop := n = b.val
 
-/-- This relation needs only the actual digit API; it makes no new library assumption. -/
-def NatReads (b : num_bigint.biguint.BigUint) (n : Nat) : Prop :=
-  ∃ ds, num_bigint.biguint.BigUint.to_u32_digits b = ok ds ∧ n = digitsValue ds.val
+/-- A BigUint has exactly one mathematical reading. -/
+theorem NatReads.functional {b n m} (h : NatReads b n) (h' : NatReads b m) : n = m :=
+  h.trans h'.symm
 
-theorem NatReads.functional {b n m} (h : NatReads b n) (h' : NatReads b m) : n = m := by
-  obtain ⟨ds, hd, rfl⟩ := h
-  obtain ⟨ds', hd', rfl⟩ := h'
-  rw [hd] at hd'
-  have : ds = ds' := by simpa using hd'
-  rw [this]
+/-- Successful digit extraction agrees with the BigUint reading. -/
+theorem NatReads.digits {b n ds} (h : NatReads b n)
+    (hd : num_bigint.biguint.BigUint.to_u32_digits b = ok ds) :
+    num_bigint.biguint.BigUint.digitsValue ds.val = n := by
+  rw [h, (num_bigint.biguint.BigUint.to_u32_digits_value b ds hd).2]
 
 /-- The bytes of a Rust string slice, before UTF-8 decoding. -/
 def strBytes (s : Str) : ByteArray :=
@@ -122,10 +119,7 @@ def universeIds : expr_ast.universe_args.UniverseArgs → List Std.U32
   | none => []
   | some us => (alloc.sync.Arc.deref us).val
 
-/-- `Free i` reads as con-leche's typed de Bruijn-level local, using an explicit local-type
-assignment. It is never confused with `Bound i`: binders shift indices but do not shift levels.
-`ConLeche.Denotes` is a relation for closed expressions; a later open-term semantic contract
-must close these fvars using its satisfying local assignment. Stored declarations use `noLocals`. -/
+/-- `Free i` reads as con-leche's typed de Bruijn-level local, using an explicit local-type assignment. It is never confused with `Bound i`: binders shift indices but do not shift levels. `ConLeche.Denotes` is a relation for closed expressions; a later open-term semantic contract must close these fvars using its satisfying local assignment. Stored declarations use `noLocals`. -/
 inductive ExprReads (t : term.Terms) (e : env.Environment)
     (localTypes : Std.U32 → Option ConLeche.Expr) : Std.U32 → ConLeche.Expr → Prop
   | bound {i j} : (arenaData t.scope.nodes)[i.val]? = some (.Bound j) →
@@ -154,6 +148,7 @@ inductive ExprReads (t : term.Terms) (e : env.Environment)
   | str {i s} : (arenaData t.scope.nodes)[i.val]? = some (.Str s) →
       ExprReads t e localTypes i (.lit (.strVal (alloc.sync.Arc.deref s)))
 
+/-- The local-type assignment for closed declaration syntax. -/
 def noLocals : Std.U32 → Option ConLeche.Expr := fun _ => none
 
 theorem ExprReads.functional {t e locals i a b}
@@ -183,6 +178,53 @@ theorem ExprReads.mono {t t' e e' locals i a} (h : ExprReads t e locals i a)
   | proj hi hn _ ih => exact .proj (he.nodes _ _ hi) (hn.mono he.names) ih
   | nat hi hn => exact .nat (he.nodes _ _ hi) hn
   | str hi => exact .str (he.nodes _ _ hi)
+
+/-- An explicit local declaration, with its type and optional let definition. -/
+structure LocalDecl where
+  type : ConLeche.Expr
+  value : Option ConLeche.Expr
+
+/-- Local types indexed by explicit `Free` levels in a telescope. -/
+def localTypes (ctx : List LocalDecl) (i : Std.U32) : Option ConLeche.Expr :=
+  (ctx[i.val]?).map LocalDecl.type
+
+/-- Every explicit free local, including locals in annotations, precedes the given telescope boundary. NbE head levels are outside this namespace. -/
+def LocallyScoped (bound : Nat) : ConLeche.Expr → Prop
+  | .fvar i ty => i < bound ∧ LocallyScoped bound ty
+  | .app f a | .lam f a | .forallE f a => LocallyScoped bound f ∧ LocallyScoped bound a
+  | .letE a v b => LocallyScoped bound a ∧ LocallyScoped bound v ∧ LocallyScoped bound b
+  | .proj _ _ a => LocallyScoped bound a
+  | _ => True
+
+/-- The engine's ordered explicit-local telescope reads through each preceding prefix; let values and types cannot refer to later locals. -/
+def LocalContextReads (t : term.Terms) (e : env.Environment)
+    (locals : List (Std.U32 × Option Std.U32)) (ctx : List LocalDecl) : Prop :=
+  locals.length = ctx.length ∧ ∀ i raw decl,
+    locals[i]? = some raw → ctx[i]? = some decl →
+    ExprReads t e (localTypes (ctx.take i)) raw.1 decl.type ∧ LocallyScoped i decl.type ∧
+    match raw.2, decl.value with
+    | none, none => True
+    | some v, some value => ExprReads t e (localTypes (ctx.take i)) v value ∧ LocallyScoped i value
+    | _, _ => False
+
+/-- Satisfaction of explicit locals requires membership in each local's type and equality to each let-local's value. The denotation relation is indexed by telescope prefix. -/
+def LocalContextSat {V : Type _} [ConLeche.SetTheory V]
+    (denotes : Nat → ConLeche.Expr → V → Prop) (ctx : List LocalDecl) (ρ : Nat → V) : Prop :=
+  ∀ i decl, ctx[i]? = some decl → ∃ T, denotes i decl.type T ∧
+    (ConLeche.SetTheory.Mem (ρ i) T) ∧ ∀ value, decl.value = some value → denotes i value (ρ i)
+
+/-- The occupied arena indices on which a committed reading depends. -/
+structure ReadFootprint where
+  nodes : List Nat
+  levels : List Nat
+  names : List Nat
+
+/-- Scratch mutation preserves the occupied slots of a specified footprint; slots outside it may be rewound or replaced. -/
+structure ScratchPreserves (foot : ReadFootprint) (t t' : term.Terms)
+    (e e' : env.Environment) : Prop where
+  nodes : ∀ i ∈ foot.nodes, (arenaData t.scope.nodes)[i]? = (arenaData t'.scope.nodes)[i]?
+  levels : ∀ i ∈ foot.levels, (arenaData t.u.levels)[i]? = (arenaData t'.u.levels)[i]?
+  names : ∀ i ∈ foot.names, (arenaData e.name_keys)[i]? = (arenaData e'.name_keys)[i]?
 
 /-- The declaration-map lookup used by the generated environment API, before error formatting. -/
 def lookupDecl (e : env.Environment) (n : Std.U32) : Result (Option env.Decl) :=
@@ -223,8 +265,7 @@ theorem ConstantValReads.mono {t t' e e' d cv} (h : ConstantValReads t e d cv)
     (he : ReadingExtends t t' e e') : ConstantValReads t' e' d cv :=
   ⟨h.nm.mono he, h.params.imp fun _ _ h => h.mono he, h.type.mono he⟩
 
-/-- A recursor rule's semantic syntax. Con-leche's evaluator-only fields are canonical
-placeholders: this reading is for `Denotes`, not a simulation of con-leche's checker. -/
+/-- A recursor rule's semantic syntax. Con-leche's evaluator-only fields are canonical placeholders: this reading is for `Denotes`, not a simulation of con-leche's checker. -/
 inductive RuleReads (t : term.Terms) (e : env.Environment) : env.Rule → ConLeche.RecRule → Prop
   | rule {r nm rhs} : CNameReads e r.ctor nm → ExprReads t e noLocals r.rhs rhs →
       RuleReads t e r { ctor := nm, nfields := r.nfields.val, ctorParams := 0, fire := .plain, rhs := rhs }
@@ -238,14 +279,13 @@ theorem RuleReads.mono {t t' e e' r v} (h : RuleReads t e r v)
   cases h with
   | rule hn hr => exact .rule (hn.mono he) (hr.mono he)
 
+/-- The denotation image of a stored reducibility hint. -/
 def hintsRead : env.Hints → ConLeche.ReducibilityHint
   | .Opaque => .opaque
   | .Abbrev => .abbrev
   | .Regular h => .regular h.val
 
-/-- Declaration kinds preserve their types, definition bodies, inductive package names,
-constructor counts and recursor rules. Quotient primitives and opaque declarations expose
-only their signatures to `Denotes`. No con-leche evaluator capability is asserted by this reading. -/
+/-- Declaration kinds preserve their types, definition bodies, inductive package names, constructor counts and recursor rules. Quotient primitives and opaque declarations expose only their signatures to `Denotes`. No con-leche evaluator capability is asserted by this reading. -/
 inductive KindReads (t : term.Terms) (e : env.Environment) (cv : ConLeche.ConstantVal) :
     env.Kind → ConLeche.ConstantInfo → Prop
   | axiomK : KindReads t e cv .Axiom (.axiomInfo cv)
@@ -296,7 +336,7 @@ theorem DeclReads.mono {t t' e e' d ci} (h : DeclReads t e d ci)
   cases h with
   | decl hv hk => exact .decl (hv.mono he) (hk.mono he)
 
-/-- A declaration and the arenas on which it depends survive an environment extension. -/
+/-- Committed installation-boundary extension: declarations and all occupied arena slots survive. This is not required of scratch rewinds or temporary recursor replacement. -/
 structure EnvironmentExtends (t t' : term.Terms) (e e' : env.Environment) : Prop extends ReadingExtends t t' e e' where
   decls : ∀ n d, lookupDecl e n = ok (some d) → lookupDecl e' n = ok (some d)
 
@@ -305,8 +345,7 @@ theorem declaration_read_stable {t t' e e' n d ci}
     (hr : DeclReads t e d ci) : lookupDecl e' n = ok (some d) ∧ DeclReads t' e' d ci :=
   ⟨he.decls n d hd, hr.mono he.toReadingExtends⟩
 
-/-- The semantic projection table of a single-constructor inductive. Only its name and field
-count are read by `Denotes`; bodies, guards and evaluator capabilities are not a checker refinement. -/
+/-- The semantic projection table of a single-constructor inductive. Only its name and field count are read by `Denotes`; bodies, guards and evaluator capabilities are not a checker refinement. -/
 def projectionTable (cs : List ConLeche.ConstantInfo) : ConLeche.ConstantInfo → Option ConLeche.ProjTable
   | .indInfo cv caps => match caps.ctors with
     | [ctor] => match cs.find? (fun c => c.name == ctor) with
@@ -315,6 +354,7 @@ def projectionTable (cs : List ConLeche.ConstantInfo) : ConLeche.ConstantInfo �
     | _ => none
   | _ => none
 
+/-- The projection tables induced by the constants in their enumeration order. -/
 def projectionTables (cs : List ConLeche.ConstantInfo) : List ConLeche.ProjTable :=
   cs.filterMap (projectionTable cs)
 
@@ -328,9 +368,7 @@ theorem SlotReads.functional {t e i a b} (h : SlotReads t e i a) (h' : SlotReads
   cases h <;> cases h' <;> simp_all
   exact DeclReads.functional ‹_› ‹_›
 
-/-- A canonical environment image enumerates declaration slots in structural-name arena order.
-Coverage prevents hiding declarations outside that arena. The projection tables are derived
-from the same constants; their only semantic content is the single constructor's field count. -/
+/-- A canonical environment image enumerates declaration slots in structural-name arena order. Coverage prevents hiding declarations outside that arena. The projection tables are derived from the same constants; their only semantic content is the single constructor's field count. -/
 inductive EnvironmentReads (t : term.Terms) (e : env.Environment) : ConLeche.Env → Prop
   | image {slots} :
       (∀ n d, lookupDecl e n = ok (some d) → n.val < (arenaData e.name_keys).length) →
@@ -443,6 +481,112 @@ theorem EnvironmentReads.tables_mono {t t' e e' env env'}
   obtain ⟨ci, hci, htable⟩ := List.mem_filterMap.mp ht
   refine List.mem_filterMap.mpr ⟨ci, h.mono h' he ci hci, ?_⟩
   exact projectionTable_stable (fun n c hf => h.find?_mono h' he hu hf) htable
+
+/-- Reachable-state name facts needed to identify list lookup with declaration-map lookup. -/
+structure LookupCoherent (t : term.Terms) (e : env.Environment) (image : ConLeche.Env) : Prop where
+  keys : ∀ id d, lookupDecl e id = ok (some d) → d.name = id
+  names : ∀ id jd n, CNameReads e id n → CNameReads e jd n → id = jd
+  unique : ∀ c ∈ image.consts, ∀ d ∈ image.consts, c.name = d.name → c = d
+
+/-- Every declaration reading retains its structural name. -/
+theorem DeclReads.name {t e d ci} (h : DeclReads t e d ci) : CNameReads e d.name ci.name := by
+  cases h with
+  | decl hv hk =>
+    generalize hd : d.kind = k at hk
+    cases hk <;> exact hv.nm
+
+/-- Constant lookup in the denotation image agrees exactly with stored declarations, assuming reachable-state key coherence and uniqueness. -/
+theorem EnvironmentReads.lookup_iff {t e image} (hr : EnvironmentReads t e image)
+    (hw : LookupCoherent t e image) {id n ci} (hn : CNameReads e id n) :
+    image.find? n = some ci ↔ ∃ d, lookupDecl e id = ok (some d) ∧ DeclReads t e d ci := by
+  constructor
+  · intro hf
+    have hm := List.mem_of_find?_eq_some hf
+    have hname : ci.name = n := by simpa using List.find?_some hf
+    obtain ⟨jd, d, hd, hread⟩ := (hr.mem_iff ci).mp hm
+    have hdn := hread.name
+    rw [hw.keys jd d hd, hname] at hdn
+    obtain rfl := hw.names jd id n hdn hn
+    exact ⟨d, hd, hread⟩
+  · rintro ⟨d, hd, hread⟩
+    have hm := (hr.mem_iff ci).mpr ⟨id, d, hd, hread⟩
+    have hname := hread.name
+    rw [hw.keys id d hd] at hname
+    have heq := hname.functional hn
+    simpa [ConLeche.Env.find?, heq] using
+      find_constant_of_mem hm (fun c hc => hw.unique c hc ci hm)
+
+/-- Projection lookup of a read table is its field view, assuming unique structural table names. -/
+theorem EnvironmentReads.projection_lookup {t e image table} (_hr : EnvironmentReads t e image)
+    (hm : table ∈ image.tables) (hc : (image.find? table.structName).isSome = true)
+    (hu : ∀ other ∈ image.tables, other.structName = table.structName → other = table) (i : Nat) :
+    image.findProj? table.structName i = if i < table.numFields then some (table.entry i) else none := by
+  have helper : ∀ (tables : List ConLeche.ProjTable), table ∈ tables →
+      (∀ other ∈ tables, other.structName = table.structName → other = table) →
+      tables.find? (fun other => other.structName == table.structName) = some table := by
+    intro tables
+    induction tables with
+    | nil => simp
+    | cons x xs ih =>
+      intro hm hu
+      by_cases he : x.structName = table.structName
+      · obtain rfl := hu x (by simp) he
+        simp
+      · have hx : x ≠ table := fun h => he (h ▸ rfl)
+        have ht : table ∈ xs := by simpa [hx.symm] using hm
+        simpa [he] using ih ht (fun x hx => hu x (List.mem_cons_of_mem _ hx))
+  have hf := helper image.tables hm hu
+  simp [ConLeche.Env.findProj?, ConLeche.Env.findTable?, hc, hf]
+
+/-- A denotation projection table retains the structural name of its originating inductive. -/
+theorem projectionTable_name {cs ci table} (h : projectionTable cs ci = some table) :
+    table.structName = ci.name := by
+  cases ci <;> simp only [projectionTable] at h <;> try contradiction
+  case indInfo cv caps =>
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    obtain rfl := Option.some.inj h
+    rfl
+
+/-- Projection lookup arising from an actual stored declaration agrees with the generated denotation table and its field bound, assuming unique constant and projection names. -/
+theorem EnvironmentReads.projection_of_declaration {t e image id d ci table}
+    (hr : EnvironmentReads t e image) (hw : LookupCoherent t e image)
+    (hd : lookupDecl e id = ok (some d)) (hc : DeclReads t e d ci)
+    (ht : projectionTable image.consts ci = some table)
+    (hu : ∀ other ∈ image.tables, other.structName = table.structName → other = table) (i : Nat) :
+    image.findProj? table.structName i = if i < table.numFields then some (table.entry i) else none := by
+  have hci := (hr.mem_iff ci).mpr ⟨id, d, hd, hc⟩
+  have htables : image.tables = projectionTables image.consts := by cases hr; rfl
+  have hmem : table ∈ image.tables := by
+    rw [htables]
+    exact List.mem_filterMap.mpr ⟨ci, hci, ht⟩
+  have hlookup := find_constant_of_mem hci (fun c h => hw.unique c h ci hci)
+  have hgate : (image.find? table.structName).isSome = true := by
+    rw [projectionTable_name ht]
+    simpa [ConLeche.Env.find?] using congrArg Option.isSome hlookup
+  exact hr.projection_lookup hmem hgate hu i
+
+/-- Installer invariants retain actual constructor parents, index counts and recursor-rule metadata separately from the denotation image. They do not assert con-leche's `EnvWF` or semantic `RulesInputs`: those require the installer's real projection guards, bodies and elimination certificates. -/
+structure InstallerInvariant (t : term.Terms) (e : env.Environment) (image : ConLeche.Env) : Prop where
+  reading : EnvironmentReads t e image
+  lookup : LookupCoherent t e image
+  constructors : ∀ id d parent np nf,
+    lookupDecl e id = ok (some d) → d.kind = .Constructor parent np nf →
+    ∃ p ni ctors recursive all, lookupDecl e parent = ok (some p) ∧
+      p.kind = .Inductive np ni ctors recursive all ∧ id ∈ ctors.val
+  recursors : ∀ id d np ni nm minors rules k parent,
+    lookupDecl e id = ok (some d) → d.kind = .Recursor np ni nm minors rules k parent →
+    ∃ p ctors recursive all, lookupDecl e parent = ok (some p) ∧
+      p.kind = .Inductive np ni ctors recursive all
+  rules : ∀ id d np ni nm minors rules k parent,
+    lookupDecl e id = ok (some d) → d.kind = .Recursor np ni nm minors rules k parent →
+    ∀ rule ∈ rules.val, ∃ ctor ctorParent ctorParams,
+      lookupDecl e rule.ctor = ok (some ctor) ∧ ctor.kind = .Constructor ctorParent ctorParams rule.nfields
+  projections : ∀ table ∈ image.tables, ∃ id d np ni ctors recursive all ctor cd nf,
+    CNameReads e id table.structName ∧ lookupDecl e id = ok (some d) ∧
+    d.kind = .Inductive np ni ctors recursive all ∧ ctors.val = [ctor] ∧
+    lookupDecl e ctor = ok (some cd) ∧ cd.kind = .Constructor id np nf ∧
+    table.numParams = np.val ∧ table.numFields = nf.val
 
 end
 
