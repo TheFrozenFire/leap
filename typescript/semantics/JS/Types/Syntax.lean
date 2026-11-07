@@ -3,8 +3,10 @@ import JS.Syntax
 /-!
 # The fragment
 
-The programs the safety proofs cover: expressions, statements and functions whose every part is
-of a kind the proofs handle.
+The syntax of the typed language: expressions, statements and functions whose every part is of a
+kind the typing judgment types. Typed code lies in the fragment; code the judgment does not
+type, because it is unreachable or a function declaration outside a scope's declarations, is
+required to.
 -/
 
 namespace JS

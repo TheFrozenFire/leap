@@ -131,7 +131,7 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
       (s : State) (env : EnvLoc), some Φ = Φ' → FragmentExpr e → Γ.Covers e.summary →
       Typed W s env Γ σ Φ →
       Out W s env e.summary [] (ExprR env Γ σ τ Φt Φf) (run (evalExpr (k + 1) env e) s)) using hd
-  case dead => intro _ _ _ _ _ _ _ hΦ; cases hΦ
+  case dead => intro _ _ _ _ _ _ _ _ hΦ; cases hΦ
   case subsume =>
     intro Γ Φ e s t f τ _ hsub ihd Φ₀ σ W st env hΦ hfo hc ht
     exact (ihd Φ₀ σ W st env hΦ hfo hc ht).mono (fun _ h => h) (fun h => h) (fun _ h => h)
@@ -330,7 +330,7 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
     cases nm with
     | none =>
       simp only [FragmentExpr, Expr.inFragment] at hfo
-      exact safe_function hfo hkd hwF hf hc ht
+      exact safe_function hfo (hkd.imp id (·.1)) hwF hf hc ht
     | some x =>
       cases kd with
       | normal =>

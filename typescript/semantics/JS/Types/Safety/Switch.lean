@@ -494,7 +494,7 @@ theorem safe_switchStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
     Out W s env (Stmt.switch d cases).summary [] (StmtR env Γ σ Φ' J)
       (run (evalLabeled (k + 1) env L (.switch d cases)) s) := by
   cases hd with
-  | switch hdd hval hlit hscope _ hcases =>
+  | switch hdd hval hlit hscope _hnd _ hcases =>
   rename_i δ t f Φd Φend J₀ _
   have hS : (Stmt.switch d cases).summary = d.summary ++ Stmt.caseSummaries cases := by simp only [Stmt.summary]
   have hdS : SubSummary d.summary (Stmt.switch d cases).summary := hS ▸ SubSummary.left _ _

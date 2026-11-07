@@ -195,7 +195,9 @@ mutual
 
 def synth (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
     CheckM {r : Ty × Fl × Fl // HasType Γ Φ e r.1 r.2.1 r.2.2}
-  | none, _, _ => pure ⟨(.never, none, none), .dead⟩
+  | none, e, p => do
+    let ⟨h⟩ ← need (e.inFragment = true) p "unreachable code must lie in the typed language"
+    pure ⟨(.never, none, none), .dead h⟩
   | some Φ, .num n, p =>
     match h : Lit.ofNumber? n with
     | some l => pure ⟨(.lit l, some Φ, some Φ), .num h⟩
@@ -237,7 +239,8 @@ def synth (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
     | t => fail p s!"an object literal annotated with '{t}'"
   | some Φ, .function f, p => do
     let F ← annotation (p ++ [0]) "a function"
-    let ⟨hk⟩ ← need (f.kind = .normal ∨ f.kind = .arrow) p "classes are unsupported in typed code"
+    let ⟨hk⟩ ← need (f.kind = .normal ∨ (f.kind = .arrow ∧ f.name = none)) p
+      "generators, async functions and named arrow functions are unsupported in typed code"
     let ⟨hf⟩ ← need (Γ.fresh (selfName f) = true) p "a function name may not shadow a binding in scope"
     let ⟨hwf⟩ ← need (Γ.wf F = true) p s!"type '{F}' mentions type parameters not in scope"
     let ⟨h⟩ ← checkFunction (Γ.withSelf f F) f F (p ++ [0])
@@ -575,11 +578,9 @@ def synthProps (Γ : Ctx) (Φ : Fl) : (ps : List PropDef) → List Field → Pat
     let ⟨hgk⟩ ← need (g.kind = .method) (p ++ [i, 2]) "internal: a method whose function is not a method"
     let F ← annotation (p ++ [i, 2]) "a method"
     let ⟨hw⟩ ← need (Γ.wf F = true) (p ++ [i, 2]) s!"type '{F}' mentions type parameters not in scope"
-    let hg ← match hΦ : Φ with
-      | some _ => do let ⟨hg⟩ ← checkFunction Γ g F (p ++ [i, 2]); pure (PLift.up fun _ _ => hg)
-      | none => pure (PLift.up fun _ h => by rw [hΦ] at h; cases h)
+    let ⟨hg⟩ ← checkFunction Γ g F (p ++ [i, 2])
     let ⟨⟨present, Φ'⟩, hs⟩ ← synthProps Γ (Φ.map (·.capture g.summary.closure.inner)) ps fs p (i + 1)
-    pure ⟨((n, F) :: present, Φ'), .method hn hp hgk hw hg.down hs⟩
+    pure ⟨((n, F) :: present, Φ'), .method hn hp hgk hw hg hs⟩
   | .method _ _ _ :: _, _, p, i => fail (p ++ [i]) "getters, setters and computed method names are unsupported in typed code"
   | .init (.computed _) _ :: _, _, p, i => fail (p ++ [i]) "computed property names are unsupported in typed code"
   | .spread _ :: _, _, p, i => fail (p ++ [i]) "object spread is unsupported in typed code: it copies properties the type does not mention"
@@ -647,7 +648,9 @@ decreasing_by all_goals check_decreasing
 /-- A target of an assignment pattern. -/
 def assignTarget (Γ : Ctx) : (Φ : Fl) → (e : Expr) → (τ : Ty) → Path →
     CheckM {Φ' // AssignsTarget Γ Φ e τ Φ'}
-  | none, _, _, _ => pure ⟨none, .dead⟩
+  | none, e, _, p => do
+    let ⟨h⟩ ← need (e.targetInFragment = true) p "unreachable code must lie in the typed language"
+    pure ⟨none, .dead h⟩
   | some Φ, .ident x, τ, p => do
     let ⟨vt, hvt⟩ ← needSome (Γ.lookup x) p s!"cannot find name '{x}'"
     let ⟨hm⟩ ← need (vt.mutable = true) p s!"cannot assign to '{x}' because it is a constant"
@@ -745,7 +748,9 @@ decreasing_by all_goals check_decreasing
 
 def bindPattern (Γ : Ctx) : (Φ : Fl) → (q : Pattern) → (τ : Ty) → (n : Nat) → Path →
     CheckM {Φ' // BindsPattern Γ Φ q τ n Φ'}
-  | none, _, _, _, _ => pure ⟨none, .dead⟩
+  | none, q, _, _, p => do
+    let ⟨h⟩ ← need (q.inFragment = true) p "unreachable code must lie in the typed language"
+    pure ⟨none, .dead h⟩
   | some Φ, .ident x, τ, _, p => do
     let ⟨vt, hvt⟩ ← needSome (Γ.lookup x) p s!"cannot find name '{x}'"
     let ⟨hs⟩ ← need (sub τ vt.ty = true) p s!"'{x}': {explain τ vt.ty}"
@@ -820,7 +825,9 @@ decreasing_by all_goals check_decreasing
 
 def checkDecls (Γ : Ctx) : (Φ : Fl) → (k : DeclKind) → (ds : List (Pattern × Option Expr)) → Path → Nat →
     CheckM {Φ' // HasDecls Γ Φ k ds Φ'}
-  | none, _, _, _, _ => pure ⟨none, .dead⟩
+  | none, _, ds, p, _ => do
+    let ⟨h⟩ ← need (Stmt.declsInFragment ds = true) p "unreachable code must lie in the typed language"
+    pure ⟨none, .dead h⟩
   | some Φ, _, [], _, _ => pure ⟨some Φ, .nil⟩
   | some Φ, k, (q, some e) :: ds, p, i => do
     let ⟨⟨s, t, f⟩, he⟩ ← match q with
@@ -874,7 +881,9 @@ termination_by 8 * sizeOf f + 7
 decreasing_by all_goals check_decreasing
 
 def checkScope (Γ : Ctx) : (Φ : Fl) → (body : List Stmt) → Path → CheckM {r : Fl × Jumps // HasScope Γ Φ body r.1 r.2}
-  | none, _, _ => pure ⟨(none, []), .dead⟩
+  | none, body, p => do
+    let ⟨h⟩ ← need (Stmt.listInFragment body = true) p "unreachable code must lie in the typed language"
+    pure ⟨(none, []), .dead h⟩
   | some Φ, body, p => do
     let decls ← scopeDecls body p
     let ⟨h1⟩ ← need (decls.map (·.1) = (scopeNames body).map (·.1)) p "internal: scope names"
@@ -935,13 +944,18 @@ decreasing_by all_goals check_decreasing
 
 def checkStmt (Γ : Ctx) : (Φ : Fl) → (L : List String) → (s : Stmt) → Path →
     CheckM {r : Fl × Jumps // HasStmt Γ Φ L s r.1 r.2}
-  | none, _, _, _ => pure ⟨(none, []), .dead⟩
+  | none, _, s, p => do
+    let ⟨h⟩ ← need (s.inFragment = true) p "unreachable code must lie in the typed language"
+    pure ⟨(none, []), .dead h⟩
   | some Φ, _, .expr e, p => do
     let ⟨⟨_, _, _⟩, h⟩ ← synth Γ (some Φ) e (p ++ [0])
     pure ⟨(_, _), .expr h⟩
   | some _, _, .decl .var _, p => fail p "'var' declarations are unsupported in typed code; use 'let' or 'const'"
   | some _, _, .decl _ _, p => fail p "a lexical declaration must be directly in a block"
-  | some Φ, _, .funDecl _ _, _ => pure ⟨(_, _), .funDecl⟩
+  | some Φ, _, .funDecl x g, p => do
+    let ⟨h⟩ ← need ((Stmt.funDecl x g).inFragment = true) p
+      "a function declaration must be an ordinary function of the typed language"
+    pure ⟨(_, _), .funDecl h⟩
   | some Φ, _, .empty, _ => pure ⟨(_, _), .empty⟩
   | some Φ, _, .block body, p => do
     let ⟨_, h⟩ ← checkScope Γ (some Φ) body (p ++ [0])
@@ -1024,9 +1038,11 @@ def checkStmt (Γ : Ctx) : (Φ : Fl) → (L : List String) → (s : Stmt) → Pa
       "case tests must be literals in typed code"
     let ⟨h2⟩ ← need (scopeNames (cases.flatMap (·.2)) = []) p
       "declarations directly in case clauses are unsupported in typed code; use a block"
+    let ⟨h2'⟩ ← need ((cases.flatMap (·.2)).all (!· matches .decl ..) = true) p
+      "declarations directly in case clauses are unsupported in typed code; use a block"
     let ⟨h3⟩ ← need ((cases.filter (·.1.isNone)).length ≤ 1) p "duplicate default clauses"
     let ⟨_, hc⟩ ← checkCases (Γ.pushJump .switch) Φd d none cases (p ++ [1]) 0
-    pure ⟨(_, _), .switch hd hΦ h1 h2 h3 hc⟩
+    pure ⟨(_, _), .switch hd hΦ h1 h2 h2' h3 hc⟩
 termination_by _ _ s => 8 * sizeOf s + 4
 decreasing_by all_goals check_decreasing
 

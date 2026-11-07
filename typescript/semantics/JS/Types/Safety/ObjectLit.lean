@@ -327,7 +327,7 @@ theorem props_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → NamedSa
     · cases hd with
       | method hkn hne hgk hwF hgf hrest =>
       rename_i n F present'
-      have hf := hgf Φ₁ rfl
+      have hf := hgf
       simp only [PropDef.summaries, PropName.summary] at hc ha hca
       rw [litLoop_method]
       cases j with

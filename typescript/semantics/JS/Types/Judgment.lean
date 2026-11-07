@@ -1,4 +1,5 @@
 import JS.Types.Library
+import JS.Types.Syntax
 
 /-!
 # Typing judgments
@@ -24,6 +25,9 @@ open JSString (ofString)
 
 def _root_.JS.Function.kind : Function → FunctionKind
   | .mk _ _ _ _ k => k
+
+def _root_.JS.Function.name : Function → Option String
+  | .mk n _ _ _ _ => n
 
 /-- The facts after an expression whose value is not tested. -/
 abbrev Fl.val (t f : Fl) : Fl := Fl.join t f
@@ -147,7 +151,7 @@ def isPropRef : Expr → Bool
 mutual
 
 inductive HasType : Ctx → Fl → Expr → Ty → Fl → Fl → Prop
-  | dead : HasType Γ none e .never none none
+  | dead : e.inFragment = true → HasType Γ none e .never none none
   | subsume : HasType Γ Φ e s t f → sub s τ = true → HasType Γ Φ e τ t f
   | num : Lit.ofNumber? n = some l → HasType Γ (some Φ) (.num n) (.lit l) (some Φ) (some Φ)
   /-- A negated literal, such as `-1`, has a literal type. -/
@@ -169,7 +173,7 @@ inductive HasType : Ctx → Fl → Expr → Ty → Fl → Fl → Prop
       HasType Γ (some Φ) (.array elems) (.tuple ts false) Φ' Φ'
   | object : HasProps Γ (some Φ) props present Φ' → storageOK present fs = true →
       Γ.wf (.object fs) = true → HasType Γ (some Φ) (.object props) (.object fs) Φ' Φ'
-  | function : f.kind = .normal ∨ f.kind = .arrow → Γ.fresh (selfName f) = true → Γ.wf F = true → HasFunction (Γ.withSelf f F) f F →
+  | function : f.kind = .normal ∨ (f.kind = .arrow ∧ f.name = none) → Γ.fresh (selfName f) = true → Γ.wf F = true → HasFunction (Γ.withSelf f F) f F →
       HasType Γ (some Φ) (.function f) F (some (Φ.capture f.summary.closure.inner))
         (some (Φ.capture f.summary.closure.inner))
   | numeric : op = .neg ∨ op = .plus ∨ op = .bitNot → HasType Γ (some Φ) e τ t f →
@@ -282,7 +286,7 @@ inductive HasProps : Ctx → Fl → List PropDef → List (String × Ty) → Fl 
       HasProps Γ (Fl.val t f) ps present Φ' → HasProps Γ Φ (.init (.lit k) v :: ps) ((n, s) :: present) Φ'
   /-- A method: a function value of kind `method`, whose receiver type is declared. -/
   | method : keyName k = some n → k ≠ ofString "__proto__" → g.kind = .method → Γ.wf F = true →
-      (∀ Φ₀, Φ = some Φ₀ → HasFunction Γ g F) →
+      HasFunction Γ g F →
       HasProps Γ (Φ.map (·.capture g.summary.closure.inner)) ps present Φ' →
       HasProps Γ Φ (.method .method (.lit k) g :: ps) ((n, F) :: present) Φ'
 
@@ -313,7 +317,7 @@ inductive HasPlace : Ctx → Fl → Expr → Place → Ty → Ty → Fl → Prop
 /-- Binding a pattern to a value of type `τ`, which has at least `n` elements if it is an array,
 initializing the names it binds. -/
 inductive BindsPattern : Ctx → Fl → Pattern → Ty → Nat → Fl → Prop
-  | dead : BindsPattern Γ none p τ n none
+  | dead : p.inFragment = true → BindsPattern Γ none p τ n none
   | ident : Γ.lookup x = some vt → sub τ vt.ty = true → Φ.uninit.contains x = true →
       BindsPattern Γ (some Φ) (.ident x) τ n (some (Φ.init x τ))
   | default : HasType Γ (some Φ) d δ t f →
@@ -353,7 +357,7 @@ inductive HasDecls : Ctx → Fl → DeclKind → List (Pattern × Option Expr) �
       HasDecls Γ Φ₁ k ds Φ' → HasDecls Γ (some Φ) k ((p, some e) :: ds) Φ'
   | uninit : BindsPattern Γ (some Φ) (.ident x) .undefined 0 Φ₁ → HasDecls Γ Φ₁ .let ds Φ' →
       HasDecls Γ (some Φ) .let ((.ident x, none) :: ds) Φ'
-  | dead : HasDecls Γ none k ds none
+  | dead : Stmt.declsInFragment ds = true → HasDecls Γ none k ds none
 
 /-- A function value of type `F`: its parameters bound to arguments of the parameter types and
 its body typed in a context where every binding in scope is initialized; a body that completes
@@ -377,7 +381,7 @@ inductive HasFunction : Ctx → Function → Ty → Prop
 /-- A statement list in a new scope: its `let`, `const` and function declarations get types,
 the functions are typed, and the declarations are in their temporal dead zone until reached. -/
 inductive HasScope : Ctx → Fl → List Stmt → Fl → Jumps → Prop
-  | dead : HasScope Γ none body none []
+  | dead : Stmt.listInFragment body = true → HasScope Γ none body none []
   | mk : decls.map (·.1) = (scopeNames body).map (·.1) →
       (decls.map (·.2.mutable)) = (scopeNames body).map (·.2) →
       Γ.fresh (decls.map (·.1)) = true → decls.all (Γ.wf ·.2.ty) = true →
@@ -400,9 +404,9 @@ inductive HasStmts : Ctx → Fl → List Stmt → Fl → Jumps → Prop
 /-- A statement with the labels directly preceding it: the facts after it completes normally,
 and those at the `break` and `continue` statements that leave it. -/
 inductive HasStmt : Ctx → Fl → List String → Stmt → Fl → Jumps → Prop
-  | dead : HasStmt Γ none L s none []
+  | dead : s.inFragment = true → HasStmt Γ none L s none []
   | expr : HasType Γ (some Φ) e τ t f → HasStmt Γ (some Φ) L (.expr e) (Fl.val t f) []
-  | funDecl : HasStmt Γ (some Φ) L (.funDecl x f) (some Φ) []
+  | funDecl : (Stmt.funDecl x f).inFragment = true → HasStmt Γ (some Φ) L (.funDecl x f) (some Φ) []
   | empty : HasStmt Γ (some Φ) L .empty (some Φ) []
   | block : HasScope Γ (some Φ) body Φ' J → HasStmt Γ (some Φ) L (.block body) Φ' J
   | ite : HasType Γ (some Φ) c τ t f → HasStmt Γ t [] s₁ Φ₁ J₁ → HasStmt Γ f [] s₂ Φ₂ J₂ →
@@ -467,7 +471,8 @@ inductive HasStmt : Ctx → Fl → List String → Stmt → Fl → Jumps → Pro
   /-- `switch` with literal case tests and no declarations in its clauses. -/
   | switch : HasType Γ (some Φ) d δ t f → Fl.val t f = some Φd →
       cases.all (fun c => c.1.all (litExprTy · |>.isSome)) = true →
-      scopeNames (cases.flatMap (·.2)) = [] → (cases.filter (·.1.isNone)).length ≤ 1 →
+      scopeNames (cases.flatMap (·.2)) = [] → (cases.flatMap (·.2)).all (!· matches .decl ..) = true →
+      (cases.filter (·.1.isNone)).length ≤ 1 →
       HasCases (Γ.pushJump .switch) Φd d none cases Φend J →
       HasStmt Γ (some Φ) L (.switch d cases)
         (Fl.join Φend (Fl.join
@@ -514,7 +519,7 @@ inductive HasHandler : Ctx → Flow → Option (Option Pattern × List Stmt) →
 /-- Assigning a value of type `τ` to a target of an assignment pattern: a variable, an array or
 object pattern of targets, or a property or element place, whose reference is evaluated first. -/
 inductive AssignsTarget : Ctx → Fl → Expr → Ty → Fl → Prop
-  | dead : AssignsTarget Γ none e τ none
+  | dead : e.targetInFragment = true → AssignsTarget Γ none e τ none
   | var : Γ.lookup x = some vt → vt.mutable = true → Φ.uninit.contains x = false → sub τ vt.ty = true →
       AssignsTarget Γ (some Φ) (.ident x) τ (some (Φ.assign x τ))
   | array : τ.restElem 0 ≠ none → AssignsElems Γ (some Φ) τ 0 elems Φ' →

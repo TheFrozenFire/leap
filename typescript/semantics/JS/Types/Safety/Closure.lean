@@ -371,7 +371,7 @@ theorem HasType.function_inv {Γ : Ctx} {Φ : Fl} {e : Expr} {τ : Ty} {t f : Fl
   has_type_rec (fun Γ Φ e τ t f _ => ∀ g, e = .function g → ∀ Φ₀, Φ = some Φ₀ →
       ∃ F, (g.kind = .normal ∨ g.kind = .arrow) ∧ Γ.wf F = true ∧ HasFunction (Γ.withSelf g F) g F ∧
         sub F τ = true ∧ t = some (Φ₀.capture g.summary.closure.inner) ∧ f = t) using hd
-  case dead => intro _ _ _ _ _ hΦ; cases hΦ
+  case dead => intro _ _ _ _ _ _ hΦ; cases hΦ
   case subsume =>
     intro _ _ _ s _ _ _ _ hsub ih g he Φ₀ hΦ
     obtain ⟨F, hk, hwF, hf, hF, ht, hft⟩ := ih g he Φ₀ hΦ
@@ -379,7 +379,7 @@ theorem HasType.function_inv {Γ : Ctx} {Φ : Fl} {e : Expr} {τ : Ty} {t f : Fl
   case function =>
     intro _ _ _ _ hk _ hwF hf _ g he Φ₀ hΦ
     cases he; cases hΦ
-    exact ⟨_, hk, hwF, hf, sub_refl _, rfl, rfl⟩
+    exact ⟨_, hk.imp id (·.1), hwF, hf, sub_refl _, rfl, rfl⟩
   all_goals intros
   all_goals first
     | exact True.intro
