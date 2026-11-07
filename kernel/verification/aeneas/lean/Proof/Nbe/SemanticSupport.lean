@@ -1,4 +1,5 @@
 import Proof.Nbe.Realize
+import Proof.Nbe.Scope
 
 open Aeneas Aeneas.Std
 
@@ -90,32 +91,6 @@ theorem CElim.BelowAll.mem {K : Nat} {a : CVal} :
     rcases List.mem_cons.mp hm with he | he
     · cases he
     · exact CElim.BelowAll.mem h he
-
-theorem CEnv.BelowCells.cell {K : Nat} {c : CVal} :
-    ∀ {cs : List (Option CVal)} {i : Nat}, CEnv.BelowCells K cs → (cs[i]?).join = some c →
-      c.Below K := by
-  intro cs
-  induction cs with
-  | nil => intro i _ hc; simp at hc
-  | cons o cs ih =>
-    intro i h hc
-    cases o with
-    | none =>
-      cases i with
-      | zero => simp at hc
-      | succ i => exact ih (i := i) (by simpa [CEnv.BelowCells] using h) (by simpa using hc)
-    | some a =>
-      simp only [CEnv.BelowCells] at h
-      cases i with
-      | zero =>
-        simp only [List.getElem?_cons_zero, Option.join_some, Option.some.injEq] at hc
-        subst hc; exact h.1
-      | succ i => exact ih (i := i) h.2 (by simpa using hc)
-
-theorem CEnv.Below.cell {K : Nat} {σ : CEnv} {i c} (h : σ.Below K) (hc : σ.cell i = some c) :
-    c.Below K := by
-  cases σ with
-  | mk s cs => exact CEnv.BelowCells.cell h hc
 
 
 mutual

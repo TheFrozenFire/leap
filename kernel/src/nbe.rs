@@ -21,7 +21,7 @@ use crate::{env::*, error::Error, term::*};
 use num_bigint::BigUint;
 use num_integer::Integer;
 use num_traits::{One, ToPrimitive, Zero};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::Arc;
 
@@ -277,6 +277,8 @@ pub struct Store {
     checked: Table<V>,
     string_types: FxHashMap<(Expr, u32), V>,
     props: FxHashMap<V, bool>,
+    /// Closedness of immutable value graphs, computed only when queried.
+    closed: Vec<Option<bool>>,
     /// Conversion verdicts by ordered pair, for lazy and eager comparison.
     equal: [Table<()>; 2],
     unequal: [Table<()>; 2],
@@ -329,6 +331,7 @@ impl Default for Store {
             checked: Default::default(),
             string_types: Default::default(),
             props: Default::default(),
+            closed: Default::default(),
             equal: Default::default(),
             unequal: Default::default(),
             incongruent: Default::default(),
@@ -386,6 +389,7 @@ impl Store {
             checked,
             string_types,
             props,
+            closed,
             equal,
             unequal,
             incongruent,
@@ -432,6 +436,7 @@ impl Store {
         checked.clear();
         string_types.clear();
         props.clear();
+        closed.clear();
         equal[0].clear();
         equal[1].clear();
         unequal[0].clear();
@@ -508,6 +513,7 @@ impl Store {
             + map(&self.types)
             + table(&self.checked)
             + map(&self.props)
+            + vec(&self.closed)
             + map(&self.const_types)
             + map(&self.unfolded)
             + self
@@ -936,53 +942,37 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     /// Pushes the arguments of spine `sp`.
-    fn push_spine_args(self, mut sp: u32, todo: &mut Vec<V>) {
+    fn push_spine_args(self, mut sp: u32, todo: &mut Vec<(V, bool)>) {
         while sp != 0 {
             let node = self.s.spines[sp as usize];
             if let Elim::App(a) = node.elim {
-                todo.push(a);
+                todo.push((a, false));
             }
             sp = node.prev;
         }
     }
 
     /// Pushes the values `env` holds.
-    fn push_env_values(self, mut e: EnvId, todo: &mut Vec<V>) {
+    fn push_env_values(self, mut e: EnvId, todo: &mut Vec<(V, bool)>) {
         while self.s.envs[e.0 as usize].len > 0 {
             let node = self.s.envs[e.0 as usize];
             if node.frame != NONE {
                 let frame = &self.s.frames[node.frame as usize];
-                let start = frame.start as usize;
-                let len = frame.mask.count_ones() as usize;
-                todo.extend_from_slice(&self.s.frame_values[start..start + len]);
+                self.push_closed_frame(*frame, todo);
                 return;
             }
-            todo.push(node.value);
+            todo.push((node.value, false));
             e = node.parent;
         }
     }
 
-    /// Whether a value mentions no bound variable.
-    fn closed(self, v: V) -> bool {
-        let mut todo = vec![v];
-        let mut seen = FxHashSet::default();
-        while let Some(v) = todo.pop() {
-            if !seen.insert(v) {
-                continue;
-            }
-            match self.val(v) {
-                Val::Neutral(Head::Var(..), _) => return false,
-                Val::Neutral(_, sp) => self.push_spine_args(sp, &mut todo),
-                Val::Lam(_, env, _) | Val::Pi(_, env, _) | Val::LamType(_, env, _) => {
-                    self.push_env_values(env, &mut todo);
-                    if let Val::LamType(d, ..) = self.val(v) {
-                        todo.push(d);
-                    }
-                }
-                _ => {}
-            }
+    /// Pushes the captured values of one compact environment frame.
+    fn push_closed_frame(self, frame: Frame, todo: &mut Vec<(V, bool)>) {
+        let start = frame.start as usize;
+        let len = frame.mask.count_ones() as usize;
+        for value in &self.s.frame_values[start..start + len] {
+            todo.push((*value, false));
         }
-        true
     }
 
     fn nonrec_structure(self, n: Name) -> bool {
@@ -2055,6 +2045,53 @@ impl<'a> Engine<'a> {
         self.apply_elims(h, &elims).map(Some)
     }
 
+    /// Whether an immutable value graph contains no bound variable.
+    fn closed(&mut self, root: V) -> bool {
+        if let Some(&Some(closed)) = self.s.closed.get(root.0 as usize) {
+            return closed;
+        }
+        self.s.closed.resize(self.s.vals.len(), None);
+        self.closed_loop(root)
+    }
+
+    /// Computes dependencies before committing a closed value; stored values only reference earlier values.
+    fn closed_loop(&mut self, root: V) -> bool {
+        let mut todo = vec![(root, false)];
+        while let Some((v, done)) = todo.pop() {
+            if let Some(closed) = self.s.closed[v.0 as usize] {
+                if !closed {
+                    self.s.closed[root.0 as usize] = Some(false);
+                    return false;
+                }
+                continue;
+            }
+            if done {
+                self.s.closed[v.0 as usize] = Some(true);
+                continue;
+            }
+            match self.view().val(v) {
+                Val::Neutral(Head::Var(..), _) => {
+                    self.s.closed[v.0 as usize] = Some(false);
+                    self.s.closed[root.0 as usize] = Some(false);
+                    return false;
+                }
+                Val::Neutral(_, sp) => {
+                    todo.push((v, true));
+                    self.view().push_spine_args(sp, &mut todo);
+                }
+                Val::Lam(_, env, _) | Val::Pi(_, env, _) | Val::LamType(_, env, _) => {
+                    todo.push((v, true));
+                    self.view().push_env_values(env, &mut todo);
+                    if let Val::LamType(domain, ..) = self.view().val(v) {
+                        todo.push((domain, false));
+                    }
+                }
+                _ => self.s.closed[v.0 as usize] = Some(true),
+            }
+        }
+        true
+    }
+
     /// Binary Nat operations on numerals, computed with big integers when the
     /// operation's whole defining package is the pinned reference.
     fn native_arithmetic(&mut self, n: Name, sp: u32) -> Result<Option<V>> {
@@ -2076,7 +2113,7 @@ impl<'a> Engine<'a> {
             return Ok(None);
         }
         let args = self.view().args(sp);
-        if !self.eager && !(self.view().closed(args[0]) && self.view().closed(args[1])) {
+        if !self.eager && !(self.closed(args[0]) && self.closed(args[1])) {
             return Ok(None);
         }
         let Some(a) = self.as_nat(args[0])? else {
@@ -3723,5 +3760,54 @@ impl<'a> Engine<'a> {
     pub fn is_sort_zero(&mut self, v: V) -> Result<bool> {
         let w = self.whnf(v)?;
         Ok(matches!(self.view().val(w), Val::Sort(l) if self.level_eq(l, 0)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closedness_cache_tracks_immutable_graphs_and_is_cleared_with_values() {
+        let environment = Environment::new();
+        let mut engine = Engine::new(
+            Terms::new(),
+            &[],
+            &[],
+            &environment,
+            Store::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let numeral = engine.nat(BigUint::zero());
+        let variable = engine.fresh(0, numeral);
+        let closed_env = engine.extend(ROOT, numeral);
+        let open_env = engine.extend(ROOT, variable);
+        let closed_lambda = engine.push(Val::Lam(0, closed_env, 0));
+        let open_lambda = engine.push(Val::Lam(0, open_env, 0));
+        let open_domain = engine.push(Val::LamType(variable, closed_env, 0));
+        let head = engine.push(Val::Neutral(Head::Local(0), 0));
+        let open_app = engine.neutral_app(head, Elim::App(variable));
+        let mixed = engine.push(Val::LamType(closed_lambda, open_env, 0));
+        assert!(!engine.closed(mixed));
+        assert_eq!(engine.s.closed[closed_lambda.0 as usize], Some(true));
+        for _ in 0..2 {
+            assert!(engine.closed(numeral));
+            assert!(engine.closed(closed_lambda));
+            assert!(!engine.closed(variable));
+            assert!(!engine.closed(open_lambda));
+            assert!(!engine.closed(open_domain));
+            assert!(!engine.closed(open_app));
+        }
+        let mut deep = closed_lambda;
+        for _ in 0..20_000 {
+            deep = engine.push(Val::LamType(deep, ROOT, 0));
+        }
+        assert!(engine.closed(deep));
+        engine.s.clear();
+        let reused = engine.fresh(0, V(0));
+        assert_eq!(reused, numeral);
+        assert!(!engine.closed(reused));
     }
 }

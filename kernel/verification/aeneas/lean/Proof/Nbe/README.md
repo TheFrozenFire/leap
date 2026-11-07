@@ -58,7 +58,7 @@ Every field of `nbe::Store` and every memo field, with what a reader returns fro
 - `scopes`: issued scope identities read as the ghost's parameters (`Engine::new`); `Inv.scope` ties the frame's scope to them.
 - `native`, `signatures`: the native gate, proof-argument bits and absent-argument bits (`static_proof`'s `known`/`proofs` bits only refuse).
 - Interning tables, read as representations: `sorts`, `nat_ids`, `vars`, `heads`, `apps`, `proj_apps`, `extended` (with `ExtendedOK` in `StoreInv`), `frame_ids`, environment `pruned` memos (agreement on the mask's cells), `subst_ids`, `subst_levels`, `subst_lists`, `imported`, `const_lists`, `list_ids`, `local_ids` (current-context entries in `FrameMatches.created`, every entry's origin is its context).
-- Representation data read through `Reads`: `u`, `vals`, `spines` (their `len` and `projections` satisfy `StoreInv.spines`; `SpineMetadata.lean` proves helper preservation and the `spine_len`/`has_projections` specifications), `envs` (`presence` needs none: returning the environment itself is always sound), `frames`, `frame_values`, `lists`, `nats`, `substs`, `locals`, `context`.
+- Representation data read through `Reads`: `u` (its `Proof/Levels.UniversesWF` invariant is `StoreInv.universes`; the level constructors and substitutions preserve it), `vals`, `spines` (their `len` and `projections` satisfy `StoreInv.spines`; `SpineMetadata.lean` proves helper preservation and the `spine_len`/`has_projections` specifications), `envs` (`presence` needs none: returning the environment itself is always sound), `frames`, `frame_values`, `lists`, `nats`, `substs`, `locals`, `context`.
 
 ## World phases
 

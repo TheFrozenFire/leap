@@ -59,7 +59,7 @@ def idWorld : World where
   natOp _ := none
   authorized _ := False
 
-def idFrame : Ctx := ⟨2, [], 0, fun _ => none, 0⟩
+def idFrame : Ctx := ⟨2, [], 0, fun _ => none, 0, []⟩
 
 /-- Two rigid captures: of types `Sort 0` and `Sort 1`. -/
 def capture₀ : CVal := .neutral (.rigid 0 (.sort fun _ => 0)) []
