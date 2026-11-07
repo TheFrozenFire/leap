@@ -164,14 +164,20 @@ theorem fibre_atom {R : Reading V} {Δ θ code D B}
     (hp : TypeRealizes world Δ R θ piAll (.pi code D B)) :
     ∀ x, x ∈ˢ D → B x = .atom x := by
   cases hp with
-  | @rPi _ _ _ _ _ dc D0 k β _ hd _ _ _ hβ hB =>
+  | @rPi _ _ _ _ _ dc D0 β Bk _ hd _ hβ hB he =>
     intro x hx
-    have hcell := eval_bound hβ
+    obtain rfl := eval_sort hd
+    have h0 : root.Fresh 0 := by simp [root, CEnv.Fresh, CEnv.FreshCells]
+    have hs : (CVal.sort fun _ => 1).Fresh 0 := by simp [CVal.Fresh]
+    have hcell := eval_bound (hβ 0 h0 hs)
     simp only [CEnv.cell_push_zero, Option.some.injEq] at hcell
-    subst hcell
-    obtain ⟨X, hX, hden⟩ := realizes_neutral_atom (hB x hx)
+    have hb := hB 0 h0 hs x hx
+    rw [← hcell] at hb
+    obtain ⟨X, hX, hden⟩ := realizes_neutral_atom hb
+    have he' := he 0 h0 hs x hx
     rw [hX, show X = x from by
-      rw [ValDenotes.rigid_inv hden]; simp [Valuation.bind]]
+      rw [ValDenotes.rigid_inv hden]; simp [Valuation.bind]] at he'
+    exact he'.atom_left
 
 /-- **The previous `InstSound` conclusion fails.** Instantiating
 `∀ A : Type, A` at `Type → Type` returns a Π-shaped type, whose every view is a
@@ -200,13 +206,20 @@ theorem termDen_sort {R : Reading V} (hR : ReadingMatches world R) {φ loc ρ y}
 theorem arg_meaning {R : Reading V} {Δ θ T} (hT : TypeRealizes world Δ R θ arg T) :
     T.meaning = piV (univ 1) fun _ => univ 1 := by
   cases hT with
-  | @rPi _ _ _ _ _ dc D k β B hd hD _ _ hβ hB =>
-    rw [eval_sort hd] at hD
+  | @rPi _ _ _ _ _ dc D β Bk B hd hD hβ hB he =>
+    obtain rfl := eval_sort hd
     have hDe := sort_realizes hD
     subst hDe
-    rw [eval_sort hβ] at hB
-    simp only [TypeShape.meaning] at hB ⊢
-    exact piV_congr fun y hy => by rw [sort_realizes (hB y hy)]; rfl
+    have h0 : root.Fresh 0 := by simp [root, CEnv.Fresh, CEnv.FreshCells]
+    have hs : (CVal.sort fun _ => 1).Fresh 0 := by simp [CVal.Fresh]
+    have hB' : ∀ y, y ∈ˢ (univ 1 : V) → B y = .atom (univ 1) := fun y hy => by
+      have h1 := hB 0 h0 hs y hy
+      rw [eval_sort (hβ 0 h0 hs)] at h1
+      have h2 := he 0 h0 hs y hy
+      rw [sort_realizes h1] at h2
+      exact h2.atom_left
+    simp only [TypeShape.meaning]
+    exact piV_congr fun y hy => by rw [hB' y hy]; rfl
 
 /-- The denotation of `Type → Type`. -/
 theorem arg_denotes {R : Reading V} (hR : ReadingMatches world R) {Δ θ x}

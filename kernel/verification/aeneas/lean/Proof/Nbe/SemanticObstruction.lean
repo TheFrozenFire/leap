@@ -235,13 +235,19 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
     cases hl
     refine ⟨trivial, fun T hT => ?_, fun _ h => by cases h⟩
     cases hT with
-    | @rPi _ _ _ _ _ dc D k β B hd hD _ _ hβ hB =>
-      rw [eval_free0 rfl hd] at hD
+    | @rPi _ _ _ _ _ dc D β Bk B hd hD hβ hB he =>
+      obtain rfl := eval_free0 rfl hd
       obtain ⟨X, rfl, hX⟩ := TypeRealizes.neutral_inv hD
-      rw [ValDenotes.loc_inv hX] at hB ⊢
-      rw [eval_type hβ] at hB
-      have hB' : ∀ x, x ∈ˢ (unitSet : V) → B x = .atom (univ 1) := fun x hx =>
-        TypeRealizes.sort_inv (hB x hx)
+      rw [ValDenotes.loc_inv hX] at hB he ⊢
+      have h0 : σ0.Fresh 0 := by simp [σ0, CEnv.Fresh, CEnv.FreshCells]
+      have hs : (lt.code 0).Fresh 0 := by
+        simp [lt, LocalCode.code, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
+      have hB' : ∀ x, x ∈ˢ (unitSet : V) → B x = .atom (univ 1) := fun x hx => by
+        have h1 := hB 0 h0 hs x hx
+        rw [eval_type (hβ 0 h0 hs)] at h1
+        have h2 := he 0 h0 hs x hx
+        rw [TypeRealizes.sort_inv h1] at h2
+        exact h2.atom_left
       simp only [TypeShape.meaning]
       rw [piV_congr fun x hx => by rw [hB' x hx]]
       exact tFam_mem

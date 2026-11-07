@@ -76,9 +76,10 @@ def CellsDenote (P : CVal → V → Prop) (σ : CEnv) (ρ : Nat → V) : Prop :=
 
 /-- Denotation follows a value's structure, its captured environment and its
 body term's meaning; it never runs the evaluator. Realization is
-constructor-directed: a Π evaluates its body under a rigid variable fresh for
-the binder, a lambda's type infers its body there, and that open code is fixed
-before the fresh variable's value varies. Grading is con-leche's
+constructor-directed: a Π evaluates its body under every rigid variable fresh
+for the binder, a lambda's type infers its body there, each open code fixed
+before the fresh variable's value varies, and the fibre views at every such
+level agree structurally with the view's fibre family. Grading is con-leche's
 well-denotedness read on codes: a neutral spine applies members of function
 spaces to members of their domains, a closure's captures are graded and its
 terms well-denoted on its domain, a lambda's type has a graded view; heads
@@ -107,13 +108,17 @@ inductive Sem (W : World) (R : Reading V) : SForm V → Prop
   | rSort {Δ θ u} : Sem W R (.realizes Δ θ (.sort u) (.atom (univ (u θ.φ))))
   | rNeutral {Δ θ h es X} : Sem W R (.val Δ θ (.neutral h es) X) →
       Sem W R (.realizes Δ θ (.neutral h es) (.atom X))
-  | rPi {Δ θ d σ b dc D k β B} : EvalD W Δ σ d dc → Sem W R (.realizes Δ θ dc D) →
-      σ.Fresh k → dc.Fresh k → EvalD W Δ (σ.push (.rigidVar k dc)) b β →
-      (∀ x, x ∈ˢ D.meaning → Sem W R (.realizes Δ (θ.bind k dc x) β (B x))) →
+  | rPi {Δ θ d σ b dc D} {β : Nat → CVal} {Bk : Nat → V → TypeShape CVal V} {B} : EvalD W Δ σ d dc → Sem W R (.realizes Δ θ dc D) →
+      (∀ k, σ.Fresh k → dc.Fresh k → EvalD W Δ (σ.push (.rigidVar k dc)) b (β k)) →
+      (∀ k, σ.Fresh k → dc.Fresh k → ∀ x, x ∈ˢ D.meaning →
+        Sem W R (.realizes Δ (θ.bind k dc x) (β k) (Bk k x))) →
+      (∀ k, σ.Fresh k → dc.Fresh k → ∀ x, x ∈ˢ D.meaning → (Bk k x).Equivalent (B x)) →
       Sem W R (.realizes Δ θ (.pi d σ b) (.pi (.pi d σ b) D.meaning B))
-  | rLamType {Δ θ d σ b D k β B} : Sem W R (.realizes Δ θ d D) →
-      d.Fresh k → σ.Fresh k → InferD W Δ .io (σ.push (.rigidVar k d)) b β →
-      (∀ x, x ∈ˢ D.meaning → Sem W R (.realizes Δ (θ.bind k d x) β (B x))) →
+  | rLamType {Δ θ d σ b D} {β : Nat → CVal} {Bk : Nat → V → TypeShape CVal V} {B} : Sem W R (.realizes Δ θ d D) →
+      (∀ k, d.Fresh k → σ.Fresh k → InferD W Δ .io (σ.push (.rigidVar k d)) b (β k)) →
+      (∀ k, d.Fresh k → σ.Fresh k → ∀ x, x ∈ˢ D.meaning →
+        Sem W R (.realizes Δ (θ.bind k d x) (β k) (Bk k x))) →
+      (∀ k, d.Fresh k → σ.Fresh k → ∀ x, x ∈ˢ D.meaning → (Bk k x).Equivalent (B x)) →
       Sem W R (.realizes Δ θ (.lamType d σ b) (.pi (.lamType d σ b) D.meaning B))
   | gHead {Δ θ h} : Sem W R (.graded Δ θ (.neutral h []))
   | gApp {Δ θ h es a F X} : Sem W R (.graded Δ θ (.neutral h es)) → Sem W R (.graded Δ θ a) →
@@ -143,6 +148,11 @@ inductive Sem (W : World) (R : Reading V) : SForm V → Prop
   | gSort {Δ θ u} : Sem W R (.graded Δ θ (.sort u))
   | gNat {Δ θ n} : Sem W R (.graded Δ θ (.nat n))
   | gStr {Δ θ e} : Sem W R (.graded Δ θ (.str e))
+
+/-- A view structurally agreeing with an atom is that atom. -/
+theorem TypeShape.Equivalent.atom_left {X : V} {U : TypeShape CVal V}
+    (h : (TypeShape.atom X : TypeShape CVal V).Equivalent U) : U = .atom X := by
+  cases h; rfl
 
 /-- Value `a` denotes `x`. -/
 abbrev ValDenotes (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (a : CVal) (x : V) :
@@ -251,11 +261,11 @@ theorem Sem.rescope {W : World} {R : Reading V} {f : SForm V} (h : Sem W R f) (p
   | str h => exact .str h
   | rSort => exact .rSort
   | rNeutral _ ih => exact .rNeutral ih
-  | rPi hd _ hσ hdc hb _ ihD ihB =>
-    exact .rPi (hd.unscoped trivial fun _ _ h => h) ihD hσ hdc
-      (hb.unscoped trivial fun _ _ h => h) ihB
-  | rLamType _ hd hσ hb _ ihD ihB =>
-    exact .rLamType ihD hd hσ (hb.unscoped rfl fun _ _ h => h) ihB
+  | rPi hd _ hb _ he ihD ihB =>
+    exact .rPi (hd.unscoped trivial fun _ _ h => h) ihD
+      (fun k hσ hdc => (hb k hσ hdc).unscoped trivial fun _ _ h => h) ihB he
+  | rLamType _ hb _ he ihD ihB =>
+    exact .rLamType ihD (fun k hd hσ => (hb k hd hσ).unscoped rfl fun _ _ h => h) ihB he
   | gHead => exact .gHead
   | gApp _ _ _ _ hc ih1 ih2 ih3 ih4 => exact .gApp ih1 ih2 ih3 ih4 hc
   | gProj _ ih => exact .gProj ih
