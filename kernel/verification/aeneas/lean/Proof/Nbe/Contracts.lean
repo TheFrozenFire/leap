@@ -316,6 +316,18 @@ def SpineTypeContractBT (W : World) (names : verified_arena.Arena env.NameKey) (
       ValOut (CVal.neutral ch es).Below (G.handles.val v)
         (fun Δ'' τ => VTypeD W Δ'' (if check then .full else .io) (.neutral ch es) τ) Δ' G')
 
+/-- Applying a suspended Π returns its body under the extended environment. -/
+def ApplyTermContractBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.EnvId → Std.U32 → nbe.V →
+      Result (core.result.Result nbe.Ty error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self env b a out, f self env b a = ok out → ∀ G Δ σ ca,
+    Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+    ReadsVal (Rd.ofEngine names self) a ca → σ.Below Δ.depth → ca.Below Δ.depth →
+    G.UsableEnv Δ env → G.UsableVal Δ a →
+    EnginePost W names G Δ self out (fun _ G' R ty =>
+      ∃ inner, ty = .Term inner b ∧ EnvRep R inner (σ.push ca) ∧
+        (G'.handles.env inner).Refines ((G.handles.env env).join (G.handles.val a)))
+
 /-! ## The contracts of the shared fixed point
 
 Each function of the 116-function block has its own contract, `True` where it
@@ -346,8 +358,17 @@ def projection_type (W : World) (names : verified_arena.Arena env.NameKey)
    ProjTypeContract W names (Proof.Core.projection_type fs)
 def projection_type_loop0 (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def pi_apply (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def pi_apply (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  (∀ d, ApplyTermContractBT W names (fun self env b a => Proof.Core.pi_apply fs self (.Term env d b) a)) ∧
+  (∀ p, ApplyTermContractBT W names (fun self env b a => Proof.Core.pi_apply fs self (.Closure p env b) a)) ∧
+  (∀ self p a out, Proof.Core.pi_apply fs self (.Value p) a = ok out →
+    ∀ G Δ cp ca, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p cp →
+      ReadsVal (Rd.ofEngine names self) a ca → cp.Below Δ.depth → ca.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ a →
+      EnginePost W names G Δ self out (fun Δ' G' R ty =>
+        ∃ v, ty = .Value v ∧ ValOut (fun k => cp.Below k ∧ ca.Below k) (G.pairOrigin p a)
+          (fun Δ'' τ => InstD W Δ'' cp ca τ) Δ' G' R v))
 def ty_pi (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def whnf (W : World) (names : verified_arena.Arena env.NameKey)
@@ -748,7 +769,22 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.pi_apply.admissible
+      (fun f => (∀ d, ApplyTermContractBT W names (fun self env b a => f self (.Term env d b) a)) ∧
+        (∀ p, ApplyTermContractBT W names (fun self env b a => f self (.Closure p env b) a)) ∧
+        (∀ self p a out, f self (.Value p) a = ok out →
+          ∀ G Δ cp ca, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p cp →
+            ReadsVal (Rd.ofEngine names self) a ca → cp.Below Δ.depth → ca.Below Δ.depth →
+            G.UsableVal Δ p → G.UsableVal Δ a →
+            EnginePost W names G Δ self out (fun Δ' G' R ty =>
+              ∃ v, ty = .Value v ∧ ValOut (fun k => cp.Below k ∧ ca.Below k) (G.pairOrigin p a)
+                (fun Δ'' τ => InstD W Δ'' cp ca τ) Δ' G' R v)))
+      (by
+        apply admissible_and
+        · unfold ApplyTermContractBT; admissible_ok_imp
+        apply admissible_and
+        · unfold ApplyTermContractBT; admissible_ok_imp
+        admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and

@@ -631,4 +631,42 @@ theorem checked_head_type_body (W : World) (names : verified_arena.Arena env.Nam
         refine ⟨hsafe, fun u hu => ?_⟩
         simpa only [Ctx.Allows, hps, hf.extends_.params] using hallowed u hu
 
+/-- Applying a Π keeps a suspended body suspended, or wraps the materialized
+instantiation of a delayed lambda type as a materialized type. -/
+theorem pi_apply_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.pi_apply W names (Proof.Core.body fs) := by
+  have hterm : ∀ d, ApplyTermContractBT W names
+      (fun self env b a => Proof.Core.pi_apply (Proof.Core.body fs) self (.Term env d b) a) := by
+    intro d self env b a out h G Δ σ ca hinv henv ha hb hba hu hua
+    dsimp only [Proof.Core.pi_apply, Proof.Core.body] at h
+    obtain ⟨⟨inner, en⟩, hx, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨hs, hok, hr, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
+      extend_spec names self env a inner en σ ca hinv.store.extended hx henv ha
+    obtain ⟨G1, hi1, hg1, -, -, _, _, href1⟩ :=
+      hinv.extend hs hok hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+    exact ⟨G1, Δ, hg1, FrameGrows.refl _, hi1, hs, fun _ he => by cases he; exact ⟨inner, rfl, hr, href1⟩⟩
+  refine ⟨hterm, ?_, ?_⟩
+  · intro p self env b a out h G Δ σ ca hinv henv ha hb hba hu hua
+    exact hterm 0#u32 self env b a out h G Δ σ ca hinv henv ha hb hba hu hua
+  · intro self p a out h G Δ cp ca hinv hp ha hbp hba hup hua
+    dsimp only [Proof.Core.pi_apply, Proof.Core.body] at h
+    obtain ⟨⟨r, en⟩, hi, h⟩ := bind_eq_ok h
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
+      ih.instantiate self p a _ hi G Δ cp ca hinv hp ha hbp hba hup hua
+    obtain ⟨mapped, hmap, h⟩ := bind_eq_ok h
+    cases r with
+    | Err e =>
+      change ok (core.result.Result.Err e) = ok mapped at hmap
+      cases Result.ok_injective hmap
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
+    | Ok v =>
+      simp only [core.result.Result.map, nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy,
+        nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy.call_once, nbe.Ty.Value.constructor, bind_ok] at hmap
+      cases Result.ok_injective hmap
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ he => by cases he; exact ⟨v, rfl, hq1 v rfl⟩⟩
+
 end Kernel.Proof.Nbe
