@@ -56,7 +56,7 @@ theorem run_callFunction_closure {s : State} {l : Loc} {o : Obj} {c : Closure} {
     {params : List Pattern} {body : List Stmt} {fk : FunctionKind} {thisV : Value} {args : List Value}
     (ho : s.obj? l = some o) (hk : o.kind = .closure c)
     (hcode : c.code = .function (.mk nm params none body fk))
-    (hck : c.kind = .normal ∨ c.kind = .arrow) (hvar : varNames body = [])
+    (hck : c.kind = .normal ∨ c.kind = .arrow ∨ c.kind = .method) (hvar : varNames body = [])
     (harg : "arguments" ∉ Pattern.listNames params ++ (lexicalNames body).map Prod.fst ++
       (functionDecls body).map Prod.fst)
     (hnd : (Pattern.listNames params).Nodup) (k : Nat) :
@@ -76,8 +76,64 @@ theorem run_callFunction_closure {s : State} {l : Loc} {o : Obj} {c : Closure} {
   cases k with
   | zero => exact .inl ⟨_, rfl⟩
   | succ k =>
-  rcases hck with hck | hck
+  rcases hck with hck | hck | hck
+  rotate_left
   · simp only [callFunction, run_bind, Logic.run_getObj ho, hk, hck, Bool.false_eq_true, ↓reduceIte,
+      newFunctionEnv, Logic.run_allocEnv]
+    let R0 : EnvRec := { outer := some c.env, thisBinding := none }
+    cases k with
+    | zero =>
+      refine .inl ⟨{ s with envs := s.envs.push R0 }, ?_⟩
+      simp only [evalBody, run_throw]
+      rfl
+    | succ k =>
+    cases k with
+    | zero =>
+      refine .inl ⟨{ s with envs := s.envs.push R0 }, ?_⟩
+      simp [evalBody, hck, hcode, instantiateFunction, run_throw]
+      rfl
+    | succ i =>
+    refine .inr ⟨i, by omega, ?_⟩
+    simp only [evalBody, hck, hcode, run_bind]
+    simp only [instantiateFunction, hcode, hck, flatMap_boundNames, hany, hvar, hargs, hlex, hfns,
+      List.contains_append, Bool.false_or, Bool.not_false, Bool.not_true, Bool.and_true, Bool.false_and,
+      Bool.false_eq_true, ↓reduceIte, List.forIn_nil, pure_bind]
+    have e3 := Logic.run_forIn_declare s true (Pattern.listNames params) R0 hnd (fun x _ => rfl)
+    dsimp only [R0] at e3
+    simp only [run_bind, e3]
+    have hst : ((argState s c args).pushEnv (paramRec c l thisV s.objs.size (Pattern.listNames params))) =
+        { s with envs := s.envs.push { R0 with vars := [] ++ (Pattern.listNames params).map fun x => (x, ⟨none, true⟩) } } := by
+      simp [argState, paramRec, hck, R0]
+    dsimp only [R0] at hst
+    rw [hst]
+    generalize run (bindParams i s.envs.size params none args) _ = r
+    rcases r with ⟨r, s'⟩
+    rcases r with e | a
+    · rfl
+    · cases hE : params.any (·.containsExpression)
+      · simp only [bodyRun, ↓reduceIte, Bool.false_eq_true, run_bind]
+        generalize run (instantiateLexical s.envs.size body) s' = r
+        rcases r with ⟨r, s''⟩
+        rcases r with e | a
+        · rfl
+        · generalize run (evalStmts (i + 1) s.envs.size body) s'' = r
+          rcases r with ⟨r, s'''⟩
+          rcases r with e | a
+          · rfl
+          · cases a <;> rfl
+      · simp only [bodyRun, ↓reduceIte, evalBlock, run_bind, Logic.run_allocEnv]
+        generalize run (instantiateLexical _ body) _ = r
+        rcases r with ⟨r, s''⟩
+        rcases r with e | a
+        · rfl
+        · simp only [run_pure]
+          generalize run (evalStmts (i + 1) _ body) s'' = r
+          rcases r with ⟨r, s'''⟩
+          rcases r with e | a
+          · rfl
+          · cases a <;> rfl
+  all_goals
+    simp only [callFunction, run_bind, Logic.run_getObj ho, hk, hck, Bool.false_eq_true, ↓reduceIte,
       newFunctionEnv, Logic.run_allocEnv]
     cases k with
     | zero =>
@@ -115,60 +171,6 @@ theorem run_callFunction_closure {s : State} {l : Loc} {o : Obj} {c : Closure} {
         { s0 with envs := s0.envs.push { R1 with vars := A ++ (Pattern.listNames params).map fun x => (x, ⟨none, true⟩) } } := by
       simp [argState, paramRec, hck, s0, R1, A, Logic.callEnv]
     dsimp only [s0, R1, A, Logic.callEnv] at hst
-    rw [hst]
-    generalize run (bindParams i s.envs.size params none args) _ = r
-    rcases r with ⟨r, s'⟩
-    rcases r with e | a
-    · rfl
-    · cases hE : params.any (·.containsExpression)
-      · simp only [bodyRun, ↓reduceIte, Bool.false_eq_true, run_bind]
-        generalize run (instantiateLexical s.envs.size body) s' = r
-        rcases r with ⟨r, s''⟩
-        rcases r with e | a
-        · rfl
-        · generalize run (evalStmts (i + 1) s.envs.size body) s'' = r
-          rcases r with ⟨r, s'''⟩
-          rcases r with e | a
-          · rfl
-          · cases a <;> rfl
-      · simp only [bodyRun, ↓reduceIte, evalBlock, run_bind, Logic.run_allocEnv]
-        generalize run (instantiateLexical _ body) _ = r
-        rcases r with ⟨r, s''⟩
-        rcases r with e | a
-        · rfl
-        · simp only [run_pure]
-          generalize run (evalStmts (i + 1) _ body) s'' = r
-          rcases r with ⟨r, s'''⟩
-          rcases r with e | a
-          · rfl
-          · cases a <;> rfl
-  · simp only [callFunction, run_bind, Logic.run_getObj ho, hk, hck, Bool.false_eq_true, ↓reduceIte,
-      newFunctionEnv, Logic.run_allocEnv]
-    let R0 : EnvRec := { outer := some c.env, thisBinding := none }
-    cases k with
-    | zero =>
-      refine .inl ⟨{ s with envs := s.envs.push R0 }, ?_⟩
-      simp only [evalBody, run_throw]
-      rfl
-    | succ k =>
-    cases k with
-    | zero =>
-      refine .inl ⟨{ s with envs := s.envs.push R0 }, ?_⟩
-      simp [evalBody, hck, hcode, instantiateFunction, run_throw]
-      rfl
-    | succ i =>
-    refine .inr ⟨i, by omega, ?_⟩
-    simp only [evalBody, hck, hcode, run_bind]
-    simp only [instantiateFunction, hcode, hck, flatMap_boundNames, hany, hvar, hargs, hlex, hfns,
-      List.contains_append, Bool.false_or, Bool.not_false, Bool.not_true, Bool.and_true, Bool.false_and,
-      Bool.false_eq_true, ↓reduceIte, List.forIn_nil, pure_bind]
-    have e3 := Logic.run_forIn_declare s true (Pattern.listNames params) R0 hnd (fun x _ => rfl)
-    dsimp only [R0] at e3
-    simp only [run_bind, e3]
-    have hst : ((argState s c args).pushEnv (paramRec c l thisV s.objs.size (Pattern.listNames params))) =
-        { s with envs := s.envs.push { R0 with vars := [] ++ (Pattern.listNames params).map fun x => (x, ⟨none, true⟩) } } := by
-      simp [argState, paramRec, hck, R0]
-    dsimp only [R0] at hst
     rw [hst]
     generalize run (bindParams i s.envs.size params none args) _ = r
     rcases r with ⟨r, s'⟩
@@ -797,8 +799,8 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
       rw [List.append_assoc, List.mem_append, not_or]
       exact ⟨fun h => (fresh_lookup_none (hpn ▸ hfp) h).2 rfl,
         fun h => (fresh_lookup_none hfd (hindecl _ h)).2 rfl⟩
-    have hck : c.kind = .normal ∨ c.kind = .arrow := by
-      rw [hkind]; rcases hfk with rfl | rfl <;> simp [closureKindOf, Function.kind]
+    have hck : c.kind = .normal ∨ c.kind = .arrow ∨ c.kind = .method := by
+      rw [hkind]; rcases hfk with (rfl | rfl) | rfl <;> simp [closureKindOf, Function.kind]
     rcases run_callFunction_closure (thisV := thisV) (args := args) ho hk hcode hck
       (varNames_nil hbody) (hnm ▸ harg) (hnm ▸ hpnd) k with ⟨s', hrun⟩ | ⟨i, hi, hrun⟩
     · rw [hrun]; trivial
@@ -824,8 +826,22 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
         simp only [declared, List.map_map, List.mem_map] at hxb
         obtain ⟨_, _, rfl⟩ := hxb
         cases hv
-      rcases hfk with rfl | rfl
-      · have hck' : c.kind = .normal := by rw [hkind]; rfl
+      by_cases hfa : fk = .arrow
+      · subst hfa
+        have hck' : c.kind = .arrow := by rw [hkind]; rfl
+        refine ⟨s, [], none, ?_, Grows.refl s, fun _ o _ h hk => ⟨o, h, hk⟩, hs.cells,
+          fun _ _ => rfl, ?_, ?_⟩
+        · simp only [argState, paramRec, hck', paramEntry, fnState_nil, declared, List.map_map]
+          simp [Function.comp_def]
+        · obtain ⟨v, hv, htv'⟩ := hclo.this
+          refine ⟨v, .outer fnState_env?_new rfl rfl (fnState_grows.this ((Preserves.pushEnv (W := W)).this hv)), ?_⟩
+          simp only [ite_true]
+          rw [subst_call_outer hσ htps hwfc.2.1]
+          exact htv'
+        · refine ⟨fun o' ho' => ?_, fun xb hxb v hv => (hdv xb (by simpa [paramEntry] using hxb) v hv).elim,
+            fun b hb => by cases hb⟩
+          simp only [paramEntry, Option.some.injEq] at ho'; subst ho'; exact hcenv
+      · have hck' : (c.kind matches .arrow) = false := by rw [hkind]; cases fk <;> simp_all [closureKindOf, Function.kind]
         let tb : ThisBinding := { value := some thisV, functionObject := some l, newTarget := .undefined }
         have hav' := hl.exist s.intrinsics.arrayValues (by simp)
         have htt := hl.exist s.intrinsics.throwTypeError (by simp)
@@ -849,7 +865,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
           have : (x == "arguments") = false := by simpa using hx
           simp [List.lookup_cons, this]
         · refine ⟨thisV, .here fnState_env?_new rfl rfl, ?_⟩
-          simp only [show (FunctionKind.normal = FunctionKind.arrow) = False from by simp, ite_false]
+          simp only [hfa, ite_false]
           rw [← subst_call_inner hσ hclc recv₀]
           exact ht
         · refine ⟨fun o' ho' => ?_, fun xb hxb v hv => ?_, fun b hb => ?_⟩
@@ -863,19 +879,6 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
             refine ⟨fun v hv => ?_, fun f hf => ?_, trivial⟩
             · cases hv; exact Value.Valid.mono (by simp) htv
             · cases hf; simp; lomega
-      · have hck' : c.kind = .arrow := by rw [hkind]; rfl
-        refine ⟨s, [], none, ?_, Grows.refl s, fun _ o _ h hk => ⟨o, h, hk⟩, hs.cells,
-          fun _ _ => rfl, ?_, ?_⟩
-        · simp only [argState, paramRec, hck', paramEntry, fnState_nil, declared, List.map_map]
-          simp [Function.comp_def]
-        · obtain ⟨v, hv, htv'⟩ := hclo.this
-          refine ⟨v, .outer fnState_env?_new rfl rfl (fnState_grows.this ((Preserves.pushEnv (W := W)).this hv)), ?_⟩
-          simp only [ite_true]
-          rw [subst_call_outer hσ htps hwfc.2.1]
-          exact htv'
-        · refine ⟨fun o' ho' => ?_, fun xb hxb v hv => (hdv xb (by simpa [paramEntry] using hxb) v hv).elim,
-            fun b hb => by cases hb⟩
-          simp only [paramEntry, Option.some.injEq] at ho'; subst ho'; exact hcenv
     have hsz : sa.envs.size = s.envs.size := hg.envs_size
     rw [hstate, ← hsz]
     rw [← hsz] at hthis hEwf

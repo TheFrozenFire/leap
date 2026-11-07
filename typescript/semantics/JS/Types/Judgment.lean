@@ -281,7 +281,7 @@ inductive HasProps : Ctx → Fl → List PropDef → List (String × Ty) → Fl 
   | init : keyName k = some n → k ≠ ofString "__proto__" → HasType Γ Φ v s t f →
       HasProps Γ (Fl.val t f) ps present Φ' → HasProps Γ Φ (.init (.lit k) v :: ps) ((n, s) :: present) Φ'
   /-- A method: a function value of kind `method`, whose receiver type is declared. -/
-  | method : keyName k = some n → k ≠ ofString "__proto__" → Γ.wf F = true →
+  | method : keyName k = some n → k ≠ ofString "__proto__" → g.kind = .method → Γ.wf F = true →
       (∀ Φ₀, Φ = some Φ₀ → HasFunction Γ g F) →
       HasProps Γ (Φ.map (·.capture g.summary.closure.inner)) ps present Φ' →
       HasProps Γ Φ (.method .method (.lit k) g :: ps) ((n, F) :: present) Φ'

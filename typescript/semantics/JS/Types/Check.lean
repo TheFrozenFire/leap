@@ -572,13 +572,14 @@ def synthProps (Γ : Ctx) (Φ : Fl) : (ps : List PropDef) → List Field → Pat
   | .method .method (.lit k) g :: ps, fs, p, i => do
     let ⟨n, hn⟩ ← needSome (keyName k) (p ++ [i, 1]) "a property name that is not a valid identifier string"
     let ⟨hp⟩ ← need (k ≠ ofString "__proto__") (p ++ [i, 1]) "'__proto__' in an object literal is unsupported"
+    let ⟨hgk⟩ ← need (g.kind = .method) (p ++ [i, 2]) "internal: a method whose function is not a method"
     let F ← annotation (p ++ [i, 2]) "a method"
     let ⟨hw⟩ ← need (Γ.wf F = true) (p ++ [i, 2]) s!"type '{F}' mentions type parameters not in scope"
     let hg ← match hΦ : Φ with
       | some _ => do let ⟨hg⟩ ← checkFunction Γ g F (p ++ [i, 2]); pure (PLift.up fun _ _ => hg)
       | none => pure (PLift.up fun _ h => by rw [hΦ] at h; cases h)
     let ⟨⟨present, Φ'⟩, hs⟩ ← synthProps Γ (Φ.map (·.capture g.summary.closure.inner)) ps fs p (i + 1)
-    pure ⟨((n, F) :: present, Φ'), .method hn hp hw hg.down hs⟩
+    pure ⟨((n, F) :: present, Φ'), .method hn hp hgk hw hg.down hs⟩
   | .method _ _ _ :: _, _, p, i => fail (p ++ [i]) "getters, setters and computed method names are unsupported in typed code"
   | .init (.computed _) _ :: _, _, p, i => fail (p ++ [i]) "computed property names are unsupported in typed code"
   | .spread _ :: _, _, p, i => fail (p ++ [i]) "object spread is unsupported in typed code: it copies properties the type does not mention"

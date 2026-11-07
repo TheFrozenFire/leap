@@ -223,7 +223,7 @@ theorem LibraryOK.objectPrototype_lt (hl : LibraryOK W s) :
 of the function's type, the facts unchanged. -/
 theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
     {inits : List String} (ht : Typed W s env Γ σ Φ) (hfrag : f.inFragment = true)
-    (hf : HasFunction Γ f F) (hwF : Γ.wf F = true) (hc : Γ.Covers f.summary.closure) :
+    (hkind : f.kind = .normal ∨ f.kind = .arrow) (hf : HasFunction Γ f F) (hwF : Γ.wf F = true) (hc : Γ.Covers f.summary.closure) :
     Out W s env sm inits
       (fun W' v s' => v.Valid s' ∧ ValueHasType W' v (F.subst σ) ∧ FlowOK W' s' env Γ σ Φ)
       (run (makeClosure f env nm) s) := by
@@ -237,9 +237,6 @@ theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
   have henv := Logic.lt_of_env? he
   have hl := ht.store.objs_none
   rcases f with ⟨name, params, restPat, body, kind⟩
-  have hkind : kind = .normal ∨ kind = .arrow := by
-    simp only [Function.inFragment, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hfrag
-    exact hfrag.1.1.1
   rcases hkind with rfl | rfl
   · rw [Logic.run_makeClosure_normal]
     let o₁ := Logic.closureObj (.mk name params restPat body .normal) env nm
@@ -307,7 +304,7 @@ open JS.Logic (run)
 theorem safe_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx}
     {σ : List (String × Ty)} {Φ : Flow} {ps : List Pattern} {r : Option Pattern} {b : List Stmt}
     {kd : FunctionKind} {F : Ty} (hfrag : (Function.mk none ps r b kd).inFragment = true)
-    (hwF : Γ.wf F = true) (hf : HasFunction Γ (.mk none ps r b kd) F)
+    (hkind : kd = .normal ∨ kd = .arrow) (hwF : Γ.wf F = true) (hf : HasFunction Γ (.mk none ps r b kd) F)
     (hc : Γ.Covers (Expr.function (.mk none ps r b kd)).summary) (ht : Typed W s env Γ σ Φ) :
     Out W s env (Expr.function (.mk none ps r b kd)).summary []
       (ExprR env Γ σ F (some (Φ.capture (Function.mk none ps r b kd).summary.closure.inner))
@@ -318,7 +315,7 @@ theorem safe_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {Γ : C
     simp only [evalExpr, makeFunctionExpression]
   rw [heval]
   simp only [Expr.summary] at hc ⊢
-  refine (makeClosure_out ht hfrag hf hwF hc).mono (fun _ h => h) (fun h => h) (fun _ h => h)
+  refine (makeClosure_out ht hfrag hkind hf hwF hc).mono (fun _ h => h) (fun h => h) (fun _ h => h)
     (fun W' v s' _ ⟨hv, hty, hfl⟩ => ⟨hv, hty, ?_⟩)
   simp only [ite_self]
   exact FlowOK.congr hfl rfl rfl
@@ -369,20 +366,20 @@ namespace JS.Types
 /-- A function literal has the type of its function, up to subtyping. -/
 theorem HasType.function_inv {Γ : Ctx} {Φ : Fl} {e : Expr} {τ : Ty} {t f : Fl}
     (hd : HasType Γ Φ e τ t f) : ∀ g, e = .function g → ∀ Φ₀, Φ = some Φ₀ →
-      ∃ F, Γ.wf F = true ∧ HasFunction (Γ.withSelf g F) g F ∧ sub F τ = true ∧
-        t = some (Φ₀.capture g.summary.closure.inner) ∧ f = t := by
+      ∃ F, (g.kind = .normal ∨ g.kind = .arrow) ∧ Γ.wf F = true ∧ HasFunction (Γ.withSelf g F) g F ∧
+        sub F τ = true ∧ t = some (Φ₀.capture g.summary.closure.inner) ∧ f = t := by
   has_type_rec (fun Γ Φ e τ t f _ => ∀ g, e = .function g → ∀ Φ₀, Φ = some Φ₀ →
-      ∃ F, Γ.wf F = true ∧ HasFunction (Γ.withSelf g F) g F ∧ sub F τ = true ∧
-        t = some (Φ₀.capture g.summary.closure.inner) ∧ f = t) using hd
+      ∃ F, (g.kind = .normal ∨ g.kind = .arrow) ∧ Γ.wf F = true ∧ HasFunction (Γ.withSelf g F) g F ∧
+        sub F τ = true ∧ t = some (Φ₀.capture g.summary.closure.inner) ∧ f = t) using hd
   case dead => intro _ _ _ _ _ hΦ; cases hΦ
   case subsume =>
     intro _ _ _ s _ _ _ _ hsub ih g he Φ₀ hΦ
-    obtain ⟨F, hwF, hf, hF, ht, hft⟩ := ih g he Φ₀ hΦ
-    exact ⟨F, hwF, hf, sub_trans _ _ _ hF hsub, ht, hft⟩
+    obtain ⟨F, hk, hwF, hf, hF, ht, hft⟩ := ih g he Φ₀ hΦ
+    exact ⟨F, hk, hwF, hf, sub_trans _ _ _ hF hsub, ht, hft⟩
   case function =>
-    intro _ _ _ _ _ _ hwF hf _ g he Φ₀ hΦ
+    intro _ _ _ _ hk _ hwF hf _ g he Φ₀ hΦ
     cases he; cases hΦ
-    exact ⟨_, hwF, hf, sub_refl _, rfl, rfl⟩
+    exact ⟨_, hk, hwF, hf, sub_refl _, rfl, rfl⟩
   all_goals intros
   all_goals first
     | exact True.intro

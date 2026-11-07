@@ -96,10 +96,12 @@ def ArrayElem.elemsInFragment : List ArrayElem → Bool
   | .expr e :: es | .spread e :: es => e.inFragment && ArrayElem.elemsInFragment es
   | .hole :: _ => false
 
-/-- Properties of the fragment: literal keys initialized by expressions of the fragment. -/
+/-- Properties of the fragment: literal keys initialized by expressions of the fragment, and
+methods of the fragment. -/
 def PropDef.initsInFragment : List PropDef → Bool
   | [] => true
   | .init (.lit _) e :: ps => e.inFragment && PropDef.initsInFragment ps
+  | .method .method (.lit _) g :: ps => g.inFragment && PropDef.initsInFragment ps
   | _ :: _ => false
 
 /-- A binding pattern of the fragment: names, defaults of the fragment, and array and object
@@ -127,11 +129,11 @@ def Pattern.listInFragment : List Pattern → Bool
   | [] => true
   | p :: ps => p.inFragment && Pattern.listInFragment ps
 
-/-- A function of the fragment: an ordinary or arrow function with parameters of the fragment and
-no rest parameter, whose body is of the fragment. -/
+/-- A function of the fragment: an ordinary function, arrow function or method with parameters of
+the fragment and no rest parameter, whose body is of the fragment. -/
 def Function.inFragment : Function → Bool
   | .mk _ params rest body kind =>
-    (kind == .normal || kind == .arrow) && Pattern.listInFragment params && rest.isNone &&
+    (kind == .normal || kind == .arrow || kind == .method) && Pattern.listInFragment params && rest.isNone &&
       Stmt.listInFragment body
 
 /-- A statement of the fragment. -/
