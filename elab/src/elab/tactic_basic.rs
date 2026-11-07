@@ -418,6 +418,21 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// `classical tacs` (Lean's `Elab.Tactic.classical`): `tacs` with `Classical.propDecidable` a
+    /// local instance at priority 10.
+    pub(super) fn tac_classical(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let (active, erased) = (self.scope.active.clone(), self.scope.erased_instances.clone());
+        let local = self.scope.local_instances.clone();
+        let mut inner = local.clone();
+        inner.push((self.m.n("Classical.propDecidable"), 10));
+        self.scope.local_instances = inner.clone();
+        self.m.set_scope(&active, &inner, &erased);
+        let r = self.eval_tactic(&stx.arg(1), goals);
+        self.scope.local_instances = local.clone();
+        self.m.set_scope(&active, &local, &erased);
+        r
+    }
+
     /// `trivial`: the first of its `macro_rules` expansions that succeeds, the latest first:
     /// `apply And.intro <;> trivial`, `apply True.intro`, `decide`, `contradiction`, `rfl`,
     /// `assumption`.

@@ -172,6 +172,9 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_simp_all {
             return self.tac_simp_all(stx, goals);
         }
+        if k == kk.tactic_classical {
+            return self.tac_classical(stx, goals);
+        }
         if k == kk.tactic_generalize {
             return self.tac_generalize(stx, goals);
         }

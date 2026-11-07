@@ -159,6 +159,7 @@ kinds! {
     tactic_conv = "Lean.Parser.Tactic.Conv.conv",
     tactic_contradiction = "Lean.Parser.Tactic.contradiction",
     tactic_generalize = "Lean.Parser.Tactic.generalize",
+    tactic_classical = "Lean.Parser.Tactic.classical",
     tactic_simp_all = "Lean.Parser.Tactic.simpAll",
     tactic_exact_mod_cast = "Lean.Parser.Tactic.tacticExact_mod_cast_",
     tactic_norm_cast = "Lean.Parser.Tactic.tacticNorm_cast__",

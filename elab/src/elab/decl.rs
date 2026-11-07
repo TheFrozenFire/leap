@@ -32,6 +32,28 @@ pub struct Elaborated {
 }
 
 impl<C: Core> Elab<C> {
+    /// The value of a `prio` (Lean's `evalPrio`): a numeral, `default`, `low`, `mid`, `high`, sums,
+    /// differences and parentheses.
+    fn priority(&self, stx: &Syntax) -> R<u32> {
+        if let Some(a) = stx.atom_val() {
+            return match a {
+                "default" => Ok(1000),
+                "low" => Ok(100),
+                "mid" => Ok(500),
+                "high" => Ok(10000),
+                _ => a.parse().map_err(|_| crate::meta::Ex::Error(format!("invalid priority {a}"))),
+            };
+        }
+        let args = stx.args();
+        match args {
+            [x] => self.priority(x),
+            [l, op, r] if op.atom_val() == Some("+") => Ok(self.priority(l)? + self.priority(r)?),
+            [l, op, r] if op.atom_val() == Some("-") => Ok(self.priority(l)?.saturating_sub(self.priority(r)?)),
+            [open, x, close] if open.atom_val() == Some("(") && close.atom_val() == Some(")") => self.priority(x),
+            _ => err("invalid priority"),
+        }
+    }
+
     /// Interpret the preamble's scope commands.
     pub fn process_preamble(&mut self, cmds: &[Syntax]) -> R<Vec<Var>> {
         self.scope = Scope::default();
@@ -170,10 +192,11 @@ impl<C: Core> Elab<C> {
             let red = match name.as_str() {
                 "instance" => {
                     if local {
+                        let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
                         for &t in &targets {
                             let rs = self.resolve_global(t);
                             for (n, _) in rs {
-                                self.scope.local_instances.push((n, 1000));
+                                self.scope.local_instances.push((n, prio));
                             }
                         }
                     }
