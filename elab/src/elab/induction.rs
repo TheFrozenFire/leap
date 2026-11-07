@@ -414,6 +414,59 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// `injection e (with xs)?` (Lean's `evalInjection`): `injectionCore` on `e` (a hypothesis, or
+    /// the term asserted as one), the field equations introduced with the names `xs` (an `HEq`
+    /// between terms of one type as an `Eq`), then `assumption` tried.
+    pub(super) fn tac_injection(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let mut g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        let local = stx.arg(1).ident_name().and_then(|n| self.resolve_local(n)).filter(|(_, fs)| fs.is_empty());
+        let h = match local {
+            Some((x, _)) => self.m.fvar_id(x),
+            None => {
+                let e = self.with_synthesize(|el| el.elab_term(&stx.arg(1), None, true, true))?;
+                let t = self.m.infer(e)?;
+                let t = self.m.instantiate_mvars(t);
+                let n = self.m.n("h");
+                let n = self.inaccessible(n);
+                let g2 = self.assert_hyp(g, n, t, e)?;
+                let (xs, g3) = self.intro_n(g2, 1, &[n], false, true)?;
+                g = g3;
+                xs[0]
+            }
+        };
+        let names: Vec<Option<Name>> = if stx.arg(2).nargs() > 0 { stx.arg(2).arg(1).args().iter().map(|a| a.ident_name()).collect() } else { Vec::new() };
+        let Some((mut g, k)) = self.injection_core(g, h)? else {
+            goals.remove(0);
+            return Ok(());
+        };
+        for i in 0..k {
+            g = self.intro1(g, names.get(i).copied().flatten())?;
+            // `heqToEq`.
+            self.goal_type(g);
+            let x = *self.m.ctx_fvars(self.m.lctx()).last().unwrap();
+            let (xn, xt) = {
+                let d = self.m.fdecl(x);
+                (d.name, d.ty)
+            };
+            let xt = self.m.whnf_r(xt);
+            let (f, a) = self.m.st_ref().app_args(xt);
+            if self.m.st_ref().const_name(f) == Some(self.m.n("HEq")) && a.len() == 4 && self.m.is_def_eq(a[0], a[2])? {
+                let xe = self.m.st().fvar(x);
+                let u = self.m.get_level(a[0])?;
+                let pf = self.mk_const_app("eq_of_heq", &[u], &[a[0], a[1], a[3], xe]);
+                let eq = self.mk_eq(a[1], a[3])?;
+                let g2 = self.assert_hyp(g, xn, eq, pf)?;
+                let (_, g3) = self.intro_n(g2, 1, &[xn], false, true)?;
+                g = self.clear(g3, x).unwrap_or(g3);
+            }
+        }
+        let mut one = vec![g];
+        let _ = self.backtracking(&mut one, |me, gs| me.tac_assumption_pub(gs));
+        goals.splice(0..1, one);
+        Ok(())
+    }
+
     /// Lean's `injectionCore`: `C as = D bs` closes the goal when the constructors differ, else
     /// `noConfusion` leaves the goal with the field equations as premises.
     fn injection_core(&mut self, g: u32, h: u32) -> R<Option<(u32, usize)>> {

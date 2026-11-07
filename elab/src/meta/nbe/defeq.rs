@@ -1060,7 +1060,11 @@ impl Nbe {
         self.v_checkpoint(|me| {
             for i in nparams as usize..bargs.len() {
                 let j = (i - nparams as usize) as u32;
-                let proj = me.mk_proj(induct, j, a, &[]);
+                // The projection of a term is the term, as the reference's, for its caches by term.
+                let proj = match a.term() {
+                    Some(e) => V::ex(me.st.mk(E::Proj(induct, j, e))),
+                    None => me.mk_proj(induct, j, a, &[]),
+                };
                 if me.v_is_proof(proj) && !me.v_abstracted_mvar(bargs[i]) {
                     continue;
                 }

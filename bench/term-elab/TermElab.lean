@@ -470,6 +470,10 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
     let (scope, e) := scopeOf e
     o.emit [("ext", nameToJson e.declName), ("priority", e.priority),
       ("keys", toJson (e.keys.map keyToString)), ("scope", scope)]
+  for e in Meta.congrExtension.ext.getModuleEntries env i do
+    let (scope, e) := scopeOf e
+    o.emit [("congr", nameToJson e.theoremName), ("fun", nameToJson e.funName),
+      ("hyps", toJson e.hypothesesPos), ("priority", e.priority), ("scope", scope)]
   for e in Meta.Rfl.reflExt.ext.getModuleEntries env i do
     let (scope, (decl, keys)) := scopeOf e
     o.emit [("refl", nameToJson decl), ("keys", toJson (keys.map keyToString)), ("scope", scope)]

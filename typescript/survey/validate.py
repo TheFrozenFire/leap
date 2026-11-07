@@ -30,7 +30,7 @@ def main():
     assert len(module_map) == len(modules), "duplicate module keys"
     assert len({(f['corpus'], f['file'], f['name'], f['kind']) for f in functions}) == len(functions), "duplicate callable"
     for name, digest in run["tool_sha256"].items():
-        assert hashlib.sha256((Path(__file__).parent / name).read_bytes()).hexdigest() == digest, f"tool provenance mismatch: {name}"
+        assert hashlib.sha256((Path(__file__).resolve().parents[2] / name).read_bytes()).hexdigest() == digest, f"tool provenance mismatch: {name}"
     used = set(module_map)
     for module in modules:
         assert ".leap-survey-" not in module["file"], "temporary probe inventoried as source"

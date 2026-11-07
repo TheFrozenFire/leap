@@ -1,3 +1,4 @@
+/** @ensures same(result, xs) */
 export function stringCopy(xs: string[]): string[] {
   return xs.slice(0);
 }
