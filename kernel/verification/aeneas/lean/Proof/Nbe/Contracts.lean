@@ -791,8 +791,17 @@ def congruent (W : World) (names : verified_arena.Arena env.NameKey)
 def congruent_step (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   CongruentContract W names (Proof.Core.congruent_step fs)
-def congruent_step_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def congruent_step_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self x y budget h sx h1 sy sx1 sy1 sx2 sy2 e1 s s1 e2 out,
+    Proof.Core.congruent_step_loop fs self x y budget h sx h1 sy sx1 sy1 sx2 sy2 e1 s s1 e2 = ok out →
+    ∀ G Δ xs ys o, Inv W G Δ names self → Reads (Rd.ofEngine names self) .spine sx2 xs →
+      Reads (Rd.ofEngine names self) .spine sy2 ys → xs.length = ys.length →
+      CElim.BelowAll Δ.depth xs → CElim.BelowAll Δ.depth ys →
+      UsableBy o (G.handles.spine sx2) → UsableBy o (G.handles.spine sy2) → o.Allows Δ →
+      EnginePost W names G Δ self
+        (match out with | .inl t => (t.1, t.2.1) | .inr p => (.Ok true, p.1))
+        (fun Δ' G' _ result => result = true → AtOrigin G' o Δ' fun Δ'' => Derives W Δ'' (.congElims xs ys))
 /-- Conversion of two Π codes compares their domains and codomains. -/
 def conv_pis (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
@@ -1278,7 +1287,18 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.congruent_step.admissible (CongruentContract W names)
       (by unfold CongruentContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.congruent_step_loop.admissible
+      (fun f =>
+  ∀ self x y budget h sx h1 sy sx1 sy1 sx2 sy2 e1 s s1 e2 out,
+    f self x y budget h sx h1 sy sx1 sy1 sx2 sy2 e1 s s1 e2 = ok out →
+    ∀ G Δ xs ys o, Inv W G Δ names self → Reads (Rd.ofEngine names self) .spine sx2 xs →
+      Reads (Rd.ofEngine names self) .spine sy2 ys → xs.length = ys.length →
+      CElim.BelowAll Δ.depth xs → CElim.BelowAll Δ.depth ys →
+      UsableBy o (G.handles.spine sx2) → UsableBy o (G.handles.spine sy2) → o.Allows Δ →
+      EnginePost W names G Δ self
+        (match out with | .inl t => (t.1, t.2.1) | .inr p => (.Ok true, p.1))
+        (fun Δ' G' _ result => result = true → AtOrigin G' o Δ' fun Δ'' => Derives W Δ'' (.congElims xs ys)))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.conv_pis.admissible
       (fun f =>
