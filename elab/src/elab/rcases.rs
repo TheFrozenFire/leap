@@ -1,4 +1,4 @@
-//! `rcases`, `obtain` and `rintro` (Lean's `Elab/Tactic/RCases.lean`) on Lean's `MVarId.cases`
+//! `rcases`, `obtain`, `rintro` (Lean's `Elab/Tactic/RCases.lean`) and Batteries' `by_contra`, on Lean's `MVarId.cases`
 //! (`Meta/Tactic/Cases.lean` and the `casesOn` instance of `MVarId.induction`).
 use super::Elab;
 use super::goal::FVarSubst;
@@ -506,6 +506,49 @@ impl<C: Core> Elab<C> {
             cur = next;
         }
         goals.splice(0..1, cur);
+        Ok(())
+    }
+
+    /// Batteries' `by_contra pat? (: ty)?`: `by_contra_core; rintro (pat (: ty)?)`, where
+    /// `by_contra_core` turns `¬q` into `q → False`, else refines `@Decidable.byContradiction _ _ ?_`
+    /// when the target is decidable, else `@Classical.byContradiction _ ?_`.
+    pub(super) fn tac_by_contra(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        let target = self.goal_type(g);
+        let fls = self.mk_const_app("False", &[], &[]);
+        let (f, args) = self.m.st_ref().app_args(target);
+        let new_ty = if self.m.st_ref().const_name(f) == Some(self.m.n("Not")) && args.len() == 1 {
+            let x = self.m.n("a");
+            self.m.st().pi(x, BI::Default, args[0], fls)
+        } else {
+            let not = self.mk_const_app("Not", &[], &[target]);
+            let x = self.m.n("a");
+            self.m.st().pi(x, BI::Default, not, fls)
+        };
+        let ng = self.m.new_mvar(new_ty, MKind::SyntheticOpaque);
+        let v = if self.m.st_ref().const_name(f) == Some(self.m.n("Not")) && args.len() == 1 {
+            ng
+        } else {
+            let dec = self.mk_const_app("Decidable", &[], &[target]);
+            match self.m.synth_instance(dec)? {
+                Some(inst) => self.mk_const_app("Decidable.byContradiction", &[], &[target, inst, ng]),
+                None => self.mk_const_app("Classical.byContradiction", &[], &[target, ng]),
+            }
+        };
+        self.m.assign(g, v);
+        let g = self.mvar_id(ng);
+        let this = self.m.n("this");
+        let mut p = if stx.arg(1).nargs() > 0 { self.parse_pat(&stx.arg(1).arg(0))? } else { Pat::One(this) };
+        if stx.arg(2).nargs() > 0 {
+            p = Pat::Typed(Box::new(p), stx.arg(2).arg(1));
+        }
+        let us = self.m.n("_");
+        let rfl = self.m.n("rfl");
+        let name = p.name(us, rfl).unwrap_or(us);
+        let (v, g2) = self.intro_n(g, 1, &[name], false, false)?;
+        let ve = self.m.st().fvar(v[0]);
+        let gs = self.rc_core(g2, FVarSubst::default(), Vec::new(), ve, p, Vec::new())?;
+        goals.splice(0..1, gs);
         Ok(())
     }
 }

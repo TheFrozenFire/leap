@@ -21,6 +21,9 @@ pub struct Caches {
     /// whether it holds one, by term and function: both are syntactic.
     pub sunfold_marked: FxHashMap<(Expr, Name), bool>,
     pub sunfold_contains: FxHashMap<(Expr, Name), bool>,
+    /// Whether the recursive argument of a function's call in a term mentions a bound variable
+    /// below a depth, by term, depth and function: syntactic.
+    pub rec_arg_bound: FxHashMap<(Expr, u32, Name), bool>,
     pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
     pub inst_pos: FxHashMap<Expr, Vec<u32>>,
     pub fuel: u64,
@@ -43,6 +46,7 @@ impl Caches {
         self.sunfold.clear();
         self.sunfold_marked.clear();
         self.sunfold_contains.clear();
+        self.rec_arg_bound.clear();
         self.defeq.clear();
         self.inst_pos.clear();
         self.fuel = FUEL;
@@ -62,6 +66,7 @@ impl Default for Caches {
             sunfold: FxHashMap::default(),
             sunfold_marked: FxHashMap::default(),
             sunfold_contains: FxHashMap::default(),
+            rec_arg_bound: FxHashMap::default(),
             defeq: FxHashMap::default(),
             inst_pos: FxHashMap::default(),
             fuel: FUEL,

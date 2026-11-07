@@ -12,6 +12,7 @@ pub mod omega_tac;
 pub mod rcases;
 pub mod resolve;
 pub mod simp;
+pub mod split;
 pub mod structinst;
 pub mod tactic;
 pub mod tactic_basic;
@@ -94,6 +95,7 @@ pub struct Elab<C: Core> {
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
     pub trace_simp: bool,
+    pub trace_omega: bool,
     pub module: Name,
     /// Errors raised while resuming postponed problems with `postponeOnError` off.
     pub errors: Vec<String>,
@@ -123,6 +125,7 @@ impl<C: Core> Elab<C> {
             may_postpone: true,
             run_tactics: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
+            trace_omega: std::env::var_os("LEAP_TRACE_OMEGA").is_some(),
             module: Name::ANON,
             errors: Vec::new(),
             trace: std::env::var_os("LEAP_TRACE").is_some(),

@@ -417,3 +417,42 @@ impl Problem {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoAtoms;
+    impl Atoms for NoAtoms {
+        fn bmod_atom(&mut self, _: &Int, _: &Coeffs) -> usize {
+            unreachable!()
+        }
+    }
+
+    fn ints(xs: &[i64]) -> Coeffs {
+        xs.iter().map(|&x| Int::from(x)).collect()
+    }
+
+    /// `a - v - 1 ≥ 0`, `v ≥ 0`, `r = s`, `s ≥ 0`, `r ≥ 0`, `v - r - 1 ≥ 0`, `a - 1 ≥ 0`, `s = a - 1`
+    /// over atoms `a, v, r, s`: contradictory.
+    #[test]
+    fn finds_the_contradiction() {
+        let mut p = Problem::default();
+        let facts: [(i64, &[i64], bool); 8] = [
+            (-1, &[1, -1], false),
+            (0, &[0, 1], false),
+            (0, &[0, 0, 1, -1], true),
+            (0, &[0, 0, 0, 1], false),
+            (0, &[0, 0, 1], false),
+            (-1, &[0, 1, -1], false),
+            (-1, &[1], false),
+            (1, &[-1, 0, 0, 1], true),
+        ];
+        for (i, (c, x, exact)) in facts.into_iter().enumerate() {
+            p.add_assumption(&Int::from(c), ints(x), exact, i);
+            p.solve_equalities(&mut NoAtoms);
+        }
+        p.run(&mut NoAtoms);
+        assert!(!p.possible());
+    }
+}

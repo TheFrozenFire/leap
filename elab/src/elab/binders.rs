@@ -452,15 +452,24 @@ impl<C: Core> Elab<C> {
     }
 
     /// `show T from e` / `show T by tac`.
-    pub fn elab_show(&mut self, stx: &Syntax, _expected: Option<Expr>) -> R<Expr> {
-        let ty = self.elab_type(&stx.arg(1))?;
+    /// Lean's `elabShow`: `show T from e` is `have this : T := e; this`, whose type is `T`
+    /// structurally (as a `simp` or `rw` argument needs).
+    pub fn elab_show(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let from = stx.arg(2);
         if from.kind() != self.k.from_term {
             return err("unsupported show");
         }
+        let ty = self.with_synthesize_as(super::Postpone::Yes, |el| {
+            let t = el.elab_type(&stx.arg(1))?;
+            if let Some(x) = expected {
+                el.m.is_def_eq(x, t)?;
+            }
+            Ok(t)
+        })?;
         let v = self.elab_ensuring(&from.arg(1), Some(ty))?;
-        // `show T from e` is `(e : T)` up to a `let_fun`; use the ascription.
-        Ok(v)
+        let this = self.m.n("this");
+        let b = self.m.st().bvar(0);
+        Ok(self.m.st().mk(E::Let(this, ty, v, b, true)))
     }
 
     fn expr_syntax_const(&mut self, c: Name) -> Syntax {
