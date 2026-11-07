@@ -1,4 +1,5 @@
 import Proof.Native.FixedUniverses
+import Proof.Native.FixedHints
 
 open Aeneas Aeneas.Std Result
 

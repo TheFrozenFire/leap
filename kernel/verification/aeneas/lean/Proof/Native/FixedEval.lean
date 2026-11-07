@@ -93,6 +93,13 @@ on the scalar width. The general overflow behavior remains the scalar model's. -
     omega
   · rfl
 
+@[cbv_eval] theorem usizeMax_le (n : Nat) :
+    (n ≤ Usize.max) = (if n ≤ 4294967295 then True else n ≤ Usize.max) := by
+  split
+  · apply propext
+    exact iff_true_intro (portable_bound (by assumption))
+  · rfl
+
 @[cbv_eval] theorem cast_eval {source : UScalarTy} (dest : UScalarTy) (x : UScalar source) :
     UScalar.cast dest x = if h : x.val ≤ UScalar.cMax dest then
       UScalar.ofNatCore x.val (UScalar.bound_suffices dest x.val h)

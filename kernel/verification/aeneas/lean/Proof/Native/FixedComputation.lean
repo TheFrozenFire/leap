@@ -1,4 +1,6 @@
 import Proof.Native.FixedReduction
+import Proof.Native.FixedSharing
+import Proof.Native.FixedLiterals
 import Lean.Elab.Command
 
 open Lean Meta Elab Command Term
@@ -13,13 +15,13 @@ elab "checked_result " resultName:ident " := " callTerm:term : command => do
     let call ← elabTerm callTerm none
     synthesizeSyntheticMVarsNoPostponing
     let call ← instantiateMVars call
-    let result ← Lean.Meta.Tactic.Cbv.cbvEntry call
+    let result ← checkedCbv call
     let reduced := result.getResultExpr call
     unless reduced.isAppOfArity ``Aeneas.Std.Result.ok 2 do
       throwError "fixed computation did not reduce to success: {reduced}"
-    let value := reduced.appArg!
-    let type ← inferType value
     let declName := (← getCurrNamespace) ++ resultName.getId
+    let value ← (shareFixedData declName reduced.appArg!).run' 0
+    let type ← inferType value
     let proofName := declName.appendAfter "_eq"
     let proof ← match result with
       | .rfl .. => mkEqRefl call

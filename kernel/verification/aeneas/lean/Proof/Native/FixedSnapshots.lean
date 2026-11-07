@@ -26,7 +26,7 @@ model's ownership choices. -/
 
 noncomputable section
 
-def insertSnapshot (s : InternerSnapshot K V eq) (key : K) (value : V)
+@[cbv_opaque] def insertSnapshot (s : InternerSnapshot K V eq) (key : K) (value : V)
     (heq : ∀ a b, eq a b = true ↔ a = b)
     (h : s.entries.length + 1 ≤ Usize.max) : InternerSnapshot K V eq where
   state := insertInterner s.state key value s.entries.length s.size h
@@ -64,12 +64,20 @@ theorem snapshot_insert_eq {K V : Type} {eq : K → K → Bool}
 def emptyMap (K V : Type) : InternerMap K V :=
   ⟨Model.FiniteMap.empty, 0#usize, by simp [Model.FiniteMap.empty]⟩
 
-def emptySnapshot (K V : Type) (eq : K → K → Bool) : InternerSnapshot K V eq where
+@[cbv_opaque] def emptySnapshot (K V : Type) (eq : K → K → Bool) : InternerSnapshot K V eq where
   state := ⟨emptyMap K V, emptyMap K V, false⟩
   entries := []
   size := by simp [InternerBound, emptyMap, Model.FiniteMap.empty]
   reads key := by simp [internerLookup, emptyMap, Model.FiniteMap.lookup,
     Model.FiniteMap.empty, historyLookup]
+
+@[cbv_eval] theorem emptySnapshot_entries (K V : Type) (eq : K → K → Bool) :
+    (emptySnapshot K V eq).entries = [] := rfl
+
+@[cbv_eval] theorem insertSnapshot_entries (s : InternerSnapshot K V eq)
+    (key : K) (value : V) (heq : ∀ a b, eq a b = true ↔ a = b)
+    (h : s.entries.length + 1 ≤ Usize.max) :
+    (insertSnapshot s key value heq h).entries = (key, value) :: s.entries := rfl
 
 theorem interner_default_eq (K V : Type) (eq : K → K → Bool) :
     verified_interner.Interner.Insts.CoreDefaultDefault.default K V =
