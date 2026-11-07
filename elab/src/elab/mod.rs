@@ -97,6 +97,9 @@ pub struct Elab<C: Core> {
     pub simp_unify_failed: rustc_hash::FxHashSet<(Name, u32, Expr)>,
     /// Whether the last simp theorem tried failed at unifying its left side.
     pub simp_last_unify_failed: bool,
+    /// The simp theorems a constant gives (by constant and direction), with their keys, shared across
+    /// declarations under the record of what the declaration that made them looked up (see `Core::shared_end`).
+    pub simp_const_thms: rustc_hash::FxHashMap<(Name, bool), (std::rc::Rc<Vec<simp::ConstThm>>, crate::meta::Found)>,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
     pub trace_simp: bool,
@@ -140,6 +143,7 @@ impl<C: Core> Elab<C> {
             auto_bound: None,
             simp_unify_failed: Default::default(),
             simp_last_unify_failed: false,
+            simp_const_thms: Default::default(),
         }
     }
 

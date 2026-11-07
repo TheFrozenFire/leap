@@ -50,6 +50,15 @@ impl Core for Nbe {
     fn is_hidden(&self, n: Name) -> bool {
         Meta::is_hidden(&self.m, n)
     }
+    fn shared_begin(&mut self) -> bool {
+        Meta::shared_begin(&mut self.m)
+    }
+    fn shared_end(&mut self, mark: bool) -> Option<crate::meta::Found> {
+        Meta::shared_end(&mut self.m, mark)
+    }
+    fn shared_readable(&self, found: &crate::meta::Found) -> bool {
+        Meta::shared_readable(&self.m, found)
+    }
     fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)> {
         Meta::is_structure_like(&self.m, n)
     }

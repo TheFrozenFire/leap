@@ -34,6 +34,14 @@ pub trait Core {
     fn find(&self, n: Name) -> Option<&Const>;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
+    /// Starts a computation whose result may be shared with later declarations, ended by `shared_end` with
+    /// the mark returned (these nest).
+    fn shared_begin(&mut self) -> bool;
+    /// Ends the computation `shared_begin` started: the record of the constants this declaration has looked up,
+    /// under which its result may be shared, or `None` when it tried to look up the hidden target.
+    fn shared_end(&mut self, mark: bool) -> Option<crate::meta::Found>;
+    /// Whether a result shared under `found` may be used in this declaration.
+    fn shared_readable(&self, found: &crate::meta::Found) -> bool;
     fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)>;
 
     // The declaration being elaborated.
@@ -171,6 +179,15 @@ impl Core for Meta {
     }
     fn is_hidden(&self, n: Name) -> bool {
         Meta::is_hidden(self, n)
+    }
+    fn shared_begin(&mut self) -> bool {
+        Meta::shared_begin(self)
+    }
+    fn shared_end(&mut self, mark: bool) -> Option<crate::meta::Found> {
+        Meta::shared_end(self, mark)
+    }
+    fn shared_readable(&self, found: &crate::meta::Found) -> bool {
+        Meta::shared_readable(self, found)
     }
     fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)> {
         Meta::is_structure_like(self, n)

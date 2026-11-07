@@ -66,6 +66,9 @@ pub enum UnfoldPre {
 
 /// The proof of a local theorem: a constant (instantiated with fresh universe levels at each
 /// use) or a term.
+/// A theorem a constant gives: its proof, keys, and whether it is a permutation.
+pub type ConstThm = (LocalProof, Vec<crate::meta::discr::Key>, bool);
+
 #[derive(Clone, Copy)]
 pub enum LocalProof {
     Const(Name),
@@ -1696,6 +1699,29 @@ impl<C: Core> Elab<C> {
     }
 
     fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>) -> R<()> {
+        // A constant's theorems depend on the environment only, so they are shared with later declarations.
+        let thms = match self.simp_const_thms.get(&(c, inv)) {
+            Some((t, found)) if self.m.shared_readable(found) => t.clone(),
+            _ => {
+                let mark = self.m.shared_begin();
+                let t = self.const_thms(c, inv);
+                let found = self.m.shared_end(mark);
+                let t = std::rc::Rc::new(t?);
+                if let Some(found) = found {
+                    self.simp_const_thms.insert((c, inv), (t.clone(), found));
+                }
+                t
+            }
+        };
+        for (proof, keys, perm) in thms.iter() {
+            let i = ctx.local.len() as u32;
+            if pre { ctx.local_pre.insert(keys, i) } else { ctx.local_post.insert(keys, i) }
+            ctx.local.push(LocalThm { proof: *proof, perm: *perm, rfl: false, origin });
+        }
+        Ok(())
+    }
+    /// The theorems `preprocess` makes of the constant `c`, with their keys and whether they are permutations.
+    fn const_thms(&mut self, c: Name, inv: bool) -> R<Vec<ConstThm>> {
         let s = self.m.save();
         self.m.enter_depth();
         let val = self.const_fresh_levels(c);
@@ -1704,16 +1730,14 @@ impl<C: Core> Elab<C> {
         self.m.restore(s);
         let ps = ps?;
         let plain = !inv && ps.len() == 1 && ps[0] == val;
-        for (i, &p) in ps.iter().enumerate() {
+        let mut out = Vec::new();
+        for i in 0..ps.len() {
             let proof = if plain { LocalProof::Const(c) } else { LocalProof::ConstPre(c, i as u32, inv) };
-            let _ = p;
-            let pv = self.local_proof_keys_val(proof)?;
-            let Some((keys, perm)) = pv else { continue };
-            let i = ctx.local.len() as u32;
-            if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
-            ctx.local.push(LocalThm { proof, perm, rfl: false, origin });
+            if let Some((keys, perm)) = self.local_proof_keys_val(proof)? {
+                out.push((proof, keys, perm));
+            }
         }
-        Ok(())
+        Ok(out)
     }
 
     fn add_eqn1_thm(&mut self, ctx: &mut SimpCtx, c: Name, pre: bool) -> R<()> {

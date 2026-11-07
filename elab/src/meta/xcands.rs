@@ -38,22 +38,19 @@ impl Meta {
             return self.inst_unify_go(trie, body);
         };
         if let Some((c, found)) = self.xcands.map.get(&key) {
-            if self.hidden.is_some_and(|h| found.borrow().contains(h)) {
-                self.xcands.refused += 1;
-            } else {
+            if self.shared_readable(found) {
                 self.xcands.hits += 1;
                 return Ok(c.clone());
             }
+            self.xcands.refused += 1;
         }
-        let outer_hidden = self.searched_hidden.replace(false);
-        self.searching += 1;
+        let mark = self.shared_begin();
         let r = self.inst_unify_go(trie, body);
-        self.searching -= 1;
-        let searched_hidden = self.searched_hidden.replace(outer_hidden || self.searched_hidden.get());
+        let found = self.shared_end(mark);
         let c = r?;
-        if !searched_hidden {
+        if let Some(found) = found {
             self.xcands.stores += 1;
-            self.xcands.map.insert(key, (c.clone(), self.found.clone()));
+            self.xcands.map.insert(key, (c.clone(), found));
         }
         Ok(c)
     }

@@ -77,6 +77,24 @@ impl Meta {
         self.prepare_instance_lparams();
     }
 
+    /// Starts a computation whose result may be shared with later declarations (see `shared_end`).
+    pub fn shared_begin(&mut self) -> bool {
+        self.searching += 1;
+        self.searched_hidden.replace(false)
+    }
+    /// Ends the computation `shared_begin` started, given its mark: the constants this declaration has looked
+    /// up, by then or later, under which the result may be shared, or `None` when it tried to look up the hidden
+    /// target.
+    pub fn shared_end(&mut self, outer: bool) -> Option<super::Found> {
+        self.searching -= 1;
+        let hidden = self.searched_hidden.replace(outer || self.searched_hidden.get());
+        (!hidden).then(|| self.found.clone())
+    }
+    /// Whether a result shared under `found` may be used in this declaration: its target is not among them.
+    pub fn shared_readable(&self, found: &super::Found) -> bool {
+        !self.hidden.is_some_and(|h| found.borrow().contains(h))
+    }
+
     /// Whether instance answers may be shared with other declarations.
     fn xcache_usable(&mut self) -> bool {
         !self.hidden_may_be_instance()
