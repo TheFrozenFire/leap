@@ -218,9 +218,15 @@ impl Match<'_> {
             (Node::Sort(a), Node::Sort(b)) => self.level(*a, *b),
             (Node::Const(a, us), Node::Const(b, vs)) => {
                 self.dependencies.push(*b);
-                self.name(*a, *b)
-                    && us.len() == vs.len()
-                    && us.iter().zip(vs.iter()).all(|(&u, &v)| self.level(u, v))
+                if !self.name(*a, *b) || us.len() != vs.len() {
+                    return false;
+                }
+                for (&u, &v) in us.iter().zip(vs.iter()) {
+                    if !self.level(u, v) {
+                        return false;
+                    }
+                }
+                true
             }
             (Node::App(a, b), Node::App(c, d))
             | (Node::Pi(a, b), Node::Pi(c, d))
@@ -299,13 +305,18 @@ impl Match<'_> {
                     ..
                 },
             ) => {
-                (ap, ai, am, an, ak) == (bp, bi, bm, bn, bk)
-                    && ar.len() == br.len()
-                    && ar.iter().zip(br).all(|(a, b)| {
-                        self.name(a.ctor, b.ctor)
-                            && a.nfields == b.nfields
-                            && self.expr(a.rhs, b.rhs)
-                    })
+                if (ap, ai, am, an, ak) != (bp, bi, bm, bn, bk) || ar.len() != br.len() {
+                    return false;
+                }
+                for (a, b) in ar.iter().zip(br) {
+                    if !self.name(a.ctor, b.ctor)
+                        || a.nfields != b.nfields
+                        || !self.expr(a.rhs, b.rhs)
+                    {
+                        return false;
+                    }
+                }
+                true
             }
             (Kind::Quot(a), Kind::Quot(b)) => a == b,
             _ => false,

@@ -9,9 +9,9 @@ set_option maxHeartbeats 1000000
 set_option maxRecDepth 2048
 
 /-!
-Formatting is reachable from successful installation and checking, as well as error paths. `Environment.intern_name` and `append_after` construct interned names; `inductive.fresh_universe`, `Nested.recursor_names` and `Nested.auxiliary_name` construct names tested for equality and collisions. Numeric `ToString` is used on these paths. `Checker.show`/`Engine.show`, error context and stderr diagnostics also use formatting.
+Formatting produces diagnostic text in `Checker.show`/`Engine.show`, error context and stderr. Interned names and generated universe, recursor and auxiliary names use concrete string construction and decimal-digit writers in Rust.
 
-The imported `core.fmt.Arguments` and `core.fmt.rt.Argument` are both `Unit`; their constructors discard literal pieces and argument values. Consequently all `alloc.fmt.format` calls have the same argument in this translation. An axiom at that signature cannot restore the lost distinctions, such as `u1` versus `u2`. The formatting declarations remain explicit unresolved boundaries. A verdict-refinement proof must preserve formatting arguments or prove suitable concrete name-construction models against repaired extraction. Sink-only formatter operations additionally hide flags and output state. Box, String and Cow forwarding has concrete definitions in `Kernel.Model.Library`.
+The imported `core.fmt.Arguments` and `core.fmt.rt.Argument` are both `Unit`; their constructors discard literal pieces and argument values. The formatting declarations remain explicit diagnostic boundaries with no output or sink-success equations. Sink-only formatter operations additionally hide flags and output state. Box, String and Cow forwarding has concrete definitions in `Kernel.Model.Library`.
 -/
 
 /-- Opaque formatting boundary; no output or sink-success equation is assumed.

@@ -770,10 +770,16 @@ fn has_unfixed_data_field(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Re
 }
 /// A universe parameter name, `u` or `u1`, `u2`, ..., not among `ps`.
 fn fresh_universe(env: &mut Environment, ps: &[Name]) -> Name {
-    let mut s = "u".to_string();
-    let mut idx = 1;
+    let mut s = String::from("u");
+    let mut idx = 1i32;
     while ps.iter().any(|&p| env.names[p as usize].as_ref() == s) {
-        s = format!("u{idx}");
+        s = String::from("u");
+        if idx < 0 {
+            s.push('-');
+            push_decimal(&mut s, (-(idx as i64)) as u64);
+        } else {
+            push_decimal(&mut s, idx as u64);
+        }
         idx += 1;
     }
     env.name(&s)
@@ -1086,11 +1092,13 @@ fn recursor_rules_preserve_types(ck: &mut Checker<'_>, d: &Decl) -> Result<()> {
     let us = ck.en.t.param_levels(&d.params);
     ck.infer_sort(d.ty, true)?;
     let leading = params + motives + minors + indices;
-    let (mut prefix, rest) =
-        ck.telescope(
-            d.ty,
-            |ck, i, a| Ok((i < leading).then(|| ck.local(a, None))),
-        )?;
+    let (mut prefix, rest) = ck.telescope(d.ty, |ck, i, a| {
+        Ok(if i < leading {
+            Some(ck.local(a, None))
+        } else {
+            None
+        })
+    })?;
     if prefix.len() < leading {
         return Err("recursor type has fewer binders than its arguments".into());
     }
@@ -1449,9 +1457,9 @@ impl Nested {
         let mut recmap = Vec::new();
         for (idx, i) in self.inds[inds.len()..].iter().enumerate() {
             let old = input.env.str_name(i.d.name, "rec");
-            let new = input
-                .env
-                .str_name(inds[0].d.name, &format!("rec_{}", idx + 1));
+            let mut suffix = String::from("rec_");
+            push_decimal(&mut suffix, (idx + 1) as u64);
+            let new = input.env.str_name(inds[0].d.name, &suffix);
             if input.env.decls.contains_key(&new) {
                 return Err("nested recursor name collision".into());
             }
@@ -1619,7 +1627,9 @@ impl Nested {
         loop {
             let prefix = input.env.name("_nested");
             let base = input.env.replace_prefix(j, 0, prefix).unwrap();
-            let aux = input.env.append_after(base, &self.next.to_string());
+            let mut suffix = String::new();
+            push_decimal(&mut suffix, self.next as u64);
+            let aux = input.env.append_after(base, &suffix);
             self.next += 1;
             if !input.env.decls.contains_key(&aux) && !self.inds.iter().any(|i| i.d.name == aux) {
                 return aux;

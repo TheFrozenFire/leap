@@ -878,3 +878,52 @@ theorem alignment_supported (alignment : core.mem.alignment.Alignment) :
     exact ⟨trivial, (alignments_correct (n, a) hm).symm.trans he⟩
 
 end LibraryModel
+
+/-- A newly constructed Rust string has empty contents. -/
+@[rust_fun "alloc::string::{alloc::string::String}::new"]
+def alloc.string.String.new : Result String := ok ""
+
+@[step] theorem alloc.string.String.new_spec :
+    alloc.string.String.new ⦃ text => text = "" ⦄ := by
+  simp [alloc.string.String.new, WP.spec_ok]
+
+/-- Borrowed iteration over a boxed slice starts at its first element. -/
+@[rust_fun
+  "alloc::boxed::iter::{core::iter::traits::collect::IntoIterator<&'a Box<[@T]>, &'a @T, core::slice::iter::Iter<'a, @T>>}::into_iter"]
+def SharedABoxSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+    {T : Type _} (A : Type _) (slice : Slice T) : Result (core.slice.iter.Iter T) :=
+  core.slice.Slice.iter slice
+
+@[step] theorem SharedABoxSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter_spec
+    {T : Type _} (A : Type _) (slice : Slice T) :
+    SharedABoxSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter A slice
+      ⦃ iter => iter.slice = slice ∧ iter.i = 0 ⦄ := by
+  simp [SharedABoxSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
+    core.slice.Slice.iter, WP.spec_ok]
+
+/-- Reverse vector iteration removes the final remaining element, preserving the prefix. -/
+@[rust_fun
+  "alloc::vec::into_iter::{core::iter::traits::double_ended::DoubleEndedIterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>}::next_back"
+  (keepParams := [true, false])]
+def alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsDouble_endedDoubleEndedIterator.next_back
+    {T : Type _} (iter : alloc.vec.into_iter.IntoIter T) :
+    Result (Option T × alloc.vec.into_iter.IntoIter T) :=
+  if h : 0 < iter.val.length then
+    let n := iter.val.length - 1
+    let last := iter.val[n]'(by omega)
+    ok (some last, .from (iter.val.take n) (by have := iter.property; simp; omega))
+  else ok (none, iter)
+
+@[step] theorem alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsDouble_endedDoubleEndedIterator.next_back_spec
+    {T : Type _} (iter : alloc.vec.into_iter.IntoIter T) :
+    alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsDouble_endedDoubleEndedIterator.next_back
+      iter
+      ⦃ result => result.1 = iter.val.getLast? ∧
+        result.2.val = iter.val.take (iter.val.length - 1) ⦄ := by
+  unfold alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsDouble_endedDoubleEndedIterator.next_back
+  split
+  · rename_i h
+    simp [WP.spec_ok, List.getLast?_eq_getElem?]
+  · rename_i h
+    have empty : iter.val = [] := List.eq_nil_of_length_eq_zero (by omega)
+    simp [empty, WP.spec_ok]
