@@ -94,7 +94,7 @@ theorem NamesCoherent.append {before after : env.Environment} {key : env.NameKey
         exact ⟨fresh, by simp [hd]⟩
       · exact ⟨owner, by simp [hd, hs, ho]⟩
 
-/-- A structural component's reading resolves its prefix in the current arena. -/
+/-- A structural component's reading resolves its parentName in the current arena. -/
 inductive NameKeyReads (names : verified_arena.Arena env.NameKey) : env.NameKey → Lean.Name → Prop
   | root : NameKeyReads names .Root .anonymous
   | str {pre part n text} : NameReads names pre n → StrReads (alloc.sync.Arc.deref part) text →
@@ -188,6 +188,170 @@ theorem NamesCoherent.congr {before after : env.Environment} (hw : NamesCoherent
 /-- Cloning a structural name key preserves its value. -/
 theorem name_key_clone (key : env.NameKey) : env.NameKey.Insts.CoreCloneClone.clone key = ok key := by
   cases key <;> simp [env.NameKey.Insts.CoreCloneClone.clone, lift, core.clone.impls.CloneU32.clone, alloc.sync.Arc.clone]
+
+/-- A successful address-space conversion preserves the arena's natural length. -/
+private theorem name_length_cast {length : Usize} {r : core.result.Result U32 core.num.error.TryFromIntError}
+    {fresh : U32}
+    (hc : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from length = ok r)
+    (he : core.result.Result.expect core.num.error.TryFromIntError.Insts.CoreFmtDebug
+      r (toStr "name arena exhausted its index type") = ok fresh) : fresh.val = length.val := by
+  unfold core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from core.num.tryFromUScalar at hc
+  split at hc
+  · cases Result.ok_injective hc
+    simp only [core.result.Result.expect, bind_ok] at he
+    cases Result.ok_injective he
+    simp only [UScalar.cast_val_eq]
+    apply Nat.mod_eq_of_lt
+    scalar_tac
+  · cases Result.ok_injective hc
+    simp [core.result.Result.expect] at he
+
+
+private theorem name_commit_spec {before after : env.Environment} {key : env.NameKey}
+    {n : Lean.Name} {id fresh : U32} {text : alloc.sync.Arc Str}
+    {vacant : std.collections.hash.map.VacantEntry env.NameKey U32 alloc.alloc.Global}
+    {back : std.collections.hash.map.Entry env.NameKey U32 alloc.alloc.Global →
+      std.collections.hash.map.HashMap env.NameKey U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    (hw : NamesCoherent before) (hr : NameKeyReads before.name_keys key n)
+    (hf : fresh.val = (arenaData before.name_keys).length)
+    (ha : before.name_intern.contents.lookup key = none)
+    (hb : (back (.Vacant {vacant with value := some fresh})).contents =
+      before.name_intern.contents.put key fresh)
+    (h : (do
+      let keys ← verified_arena.Arena.push before.name_keys key
+      let names ← verified_arena.Arena.push before.names text
+      let (_, display) ← std.collections.hash.map.HashMap.insert
+        (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+        (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher before.name_map text fresh
+      ok (fresh, {before with name_keys := keys, names := names, name_map := display, name_intern := back (.Vacant {vacant with value := some fresh})})) = ok (id, after)) :
+    NamesCoherent after ∧ ArenaExtends before.name_keys after.name_keys ∧
+      NameReads after.name_keys id n := by
+  have step := bind_eq_ok h
+  clear h
+  obtain ⟨keys, hk, h⟩ := step
+  have step := bind_eq_ok h
+  clear h
+  obtain ⟨names, hn, h⟩ := step
+  have step := bind_eq_ok h
+  clear h
+  obtain ⟨⟨_, display⟩, hd, h⟩ := step
+  cases Result.ok_injective h
+  have he := Levels.arena_push_extends hk
+  have hread := (hr.mono he).at_handle (id := id) (by rw [Levels.arena_push hk, hf]; simp)
+  exact ⟨hw.append hf ha (Levels.arena_push hk) (Levels.arena_push hn) hb
+    (map_insert_contents display_eq_spec hd) hread, he, hread⟩
+
+/-- Name interning preserves coherent structural identity and reads the requested component. -/
+theorem intern_name_spec {before after : env.Environment} {key : env.NameKey}
+    {n : Lean.Name} {id : U32}
+    (hw : NamesCoherent before) (hr : NameKeyReads before.name_keys key n)
+    (h : env.Environment.intern_name before key = ok (id, after)) :
+    NamesCoherent after ∧ ArenaExtends before.name_keys after.name_keys ∧
+      NameReads after.name_keys id n := by
+  unfold env.Environment.intern_name at h
+  have step := bind_eq_ok h
+  clear h
+  obtain ⟨length, hlen, h⟩ := step
+  have step := bind_eq_ok h
+  clear h
+  obtain ⟨cast, hc, h⟩ := step
+  have step := bind_eq_ok h
+  clear h
+  obtain ⟨fresh, hf, h⟩ := step
+  have hfresh : fresh.val = (arenaData before.name_keys).length :=
+    (name_length_cast hc hf).trans ((Levels.arena_len hlen).trans hw.aligned)
+  have step := bind_eq_ok h
+  clear h
+  obtain ⟨⟨entry, back⟩, he, h⟩ := step
+  have heffect := map_entry_effect name_key_eq_spec he
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+  cases entry with
+  | Occupied occupied =>
+    simp only [std.collections.hash.map.OccupiedEntry.get, bind_ok] at h
+    cases Result.ok_injective h
+    refine ⟨hw.congr rfl rfl heffect.2 (fun _ => rfl), .refl _, ?_⟩
+    exact hr.at_handle ((hw.intern _ _).mp heffect.1)
+  | Vacant vacant =>
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+    obtain ⟨hkey, habsent, hback⟩ := heffect
+    simp only [std.collections.hash.map.VacantEntry.key, bind_ok, hkey, name_key_clone] at h
+    cases key with
+    | Root =>
+      have hex := (hw.intern .Root 0#u32).mpr hw.root
+      simp [habsent] at hex
+    | Str pre component =>
+      simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at h
+      have step := bind_eq_ok h
+      clear h
+      obtain ⟨escape, _, h⟩ := step
+      have step := bind_eq_ok h
+      clear h
+      obtain ⟨part, _, h⟩ := step
+      try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+      split at h
+      · simp only [std.collections.hash.map.VacantEntry.insert, bind_ok, lift,
+          alloc.sync.Arc.clone] at h
+        try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+        exact name_commit_spec hw hr hfresh habsent (hback fresh) h
+      · try simp only [lift, bind_ok] at h
+        iterate 10
+          have step := bind_eq_ok h
+          clear h
+          obtain ⟨_, _, h⟩ := step
+        simp only [std.collections.hash.map.VacantEntry.insert, bind_ok, lift,
+          alloc.sync.Arc.clone] at h
+        try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+        exact name_commit_spec hw hr hfresh habsent (hback fresh) h
+    | Num pre number =>
+      simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at h
+      have step := bind_eq_ok h
+      clear h
+      obtain ⟨text, _, h⟩ := step
+      have step := bind_eq_ok h
+      clear h
+      obtain ⟨rendered, _, h⟩ := step
+      have step := bind_eq_ok h
+      clear h
+      obtain ⟨part, _, h⟩ := step
+      try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+      split at h
+      · simp only [std.collections.hash.map.VacantEntry.insert, bind_ok, lift,
+          alloc.sync.Arc.clone] at h
+        try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+        exact name_commit_spec hw hr hfresh habsent (hback fresh) h
+      · try simp only [lift, bind_ok] at h
+        iterate 10
+          have step := bind_eq_ok h
+          clear h
+          obtain ⟨_, _, h⟩ := step
+        simp only [std.collections.hash.map.VacantEntry.insert, bind_ok, lift,
+          alloc.sync.Arc.clone] at h
+        try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+        exact name_commit_spec hw hr hfresh habsent (hback fresh) h
+
+/-- Interning a string component preserves canonical structural names. -/
+theorem str_name_spec {before after : env.Environment} {pre id : U32}
+    {part : Str} {parentName : Lean.Name} {text : String}
+    (hw : NamesCoherent before) (hp : NameReads before.name_keys pre parentName)
+    (hs : StrReads part text)
+    (h : env.Environment.str_name before pre part = ok (id, after)) :
+    NamesCoherent after ∧ ArenaExtends before.name_keys after.name_keys ∧
+      NameReads after.name_keys id (.str parentName text) := by
+  simp only [env.Environment.str_name, core.convert.IntoFrom.into,
+    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str,
+    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h
+  exact intern_name_spec hw (.str hp hs) h
+
+/-- Interning a numeric component preserves canonical structural names. -/
+theorem num_name_spec {before after : env.Environment} {pre id : U32}
+    {value : num_bigint.biguint.BigUint} {parentName : Lean.Name} {k : Nat}
+    (hw : NamesCoherent before) (hp : NameReads before.name_keys pre parentName)
+    (hn : NatReads value k)
+    (h : env.Environment.num_name before pre value = ok (id, after)) :
+    NamesCoherent after ∧ ArenaExtends before.name_keys after.name_keys ∧
+      NameReads after.name_keys id (.num parentName k) :=
+  intern_name_spec hw (.num hp hn) h
 
 end
 end Kernel.Proof.Reader
