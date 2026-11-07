@@ -267,7 +267,8 @@ impl<C: Core> Elab<C> {
     fn elab_mod_cast(&mut self, stx: &Syntax, expected: Expr) -> R<Expr> {
         let expected = self.m.instantiate_mvars(expected);
         let re = self.norm_cast_derive(expected)?;
-        let e = self.with_synthesize(|el| el.elab_term(stx, None, true, true))?;
+        // Tactic blocks in `e` wait until its type has been unified with `expected`.
+        let e = self.with_synthesize_partial(|el| el.elab_term(stx, None, true, true))?;
         let et = self.m.infer(e)?;
         let et = self.m.instantiate_mvars(et);
         let rt = self.norm_cast_derive(et)?;
@@ -293,11 +294,14 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let mark = self.m.num_mvars() as u32;
-        let v = self.elab_mod_cast(&stx.arg(1), target)?;
-        let vt = self.m.infer(v)?;
-        if !self.m.is_def_eq(vt, target)? {
-            return err("exact_mod_cast: type mismatch");
-        }
+        let v = self.with_synthesize(|el| {
+            let v = el.elab_mod_cast(&stx.arg(1), target)?;
+            let vt = el.m.infer(v)?;
+            if !el.m.is_def_eq(vt, target)? {
+                return err("exact_mod_cast: type mismatch");
+            }
+            Ok(v)
+        })?;
         let v = self.m.instantiate_mvars(v);
         if self.mvars_no_delayed_pub(v).iter().any(|&m| m >= mark) {
             return err("exact_mod_cast: the term has unassigned metavariables");

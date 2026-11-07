@@ -765,8 +765,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.whnf(t);
         let Some((_, lhs, rhs)) = self.match_eq(t) else { return Ok(None) };
         let (f, xs) = self.m.st_ref().app_args(lhs);
-        let (f2, ys) = self.m.st_ref().app_args(rhs);
-        if xs.is_empty() || xs.len() != ys.len() || !self.m.is_def_eq(f, f2)? {
+        if xs.is_empty() {
             return Ok(None);
         }
         let infos = self.param_deps(f, xs.len());
@@ -774,6 +773,28 @@ impl<C: Core> Elab<C> {
         if kinds.len() != xs.len() {
             return Ok(None);
         }
+        // `apply` with the congruence theorem: its right side `f ys`, the fixed arguments shared
+        // with the left side, unifies with the goal's (which may unfold it).
+        let (f2, ys) = self.m.st_ref().app_args(rhs);
+        let ys: Vec<Expr> = if ys.len() == xs.len() && self.m.is_def_eq(f, f2)? {
+            ys.to_vec()
+        } else {
+            let mut ys = Vec::with_capacity(xs.len());
+            for i in 0..xs.len() {
+                let y = if kinds[i] == Kind::Fixed {
+                    xs[i]
+                } else {
+                    let ty = self.simp_param_type(f, &ys, i)?;
+                    self.m.new_mvar(ty, crate::meta::MKind::Natural)
+                };
+                ys.push(y);
+            }
+            let image = self.m.st().apps(f, &ys);
+            if !self.m.is_def_eq(image, rhs)? {
+                return Ok(None);
+            }
+            ys.into_iter().map(|y| self.m.instantiate_mvars(y)).collect()
+        };
         let mut changes = Vec::new();
         let mut goals = Vec::new();
         for i in 0..xs.len() {
