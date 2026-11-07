@@ -20,5 +20,8 @@ import Proof.Reader.SwarBytes
 import Proof.Reader.DecimalBytes
 import Proof.Reader.SwarNatural
 import Proof.Reader.BytewiseNatural
+import Proof.Reader.NaturalSource
+import Proof.Reader.NaturalJson
+import Proof.Reader.CursorEncoding
 
 /-! The correctness proof of the translated kernel. The library builds every module under `Proof/`; this root imports the statements the proof is aiming at. -/
