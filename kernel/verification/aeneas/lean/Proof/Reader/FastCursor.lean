@@ -1,0 +1,99 @@
+import Proof.Reader.Natural
+
+open Aeneas Aeneas.Std Result WP Proof.Fixpoint
+
+namespace Kernel.Proof.Reader
+
+noncomputable section
+
+set_option maxHeartbeats 1000000
+
+open Lean Elab Tactic Meta in
+/-- Inspect the first call of a generated monadic computation without unfolding it. -/
+elab "guard_cursor_call" h:ident fn:ident : tactic => withMainContext do
+  let ht ← inferType (mkFVar (← getFVarId h))
+  let args := ht.getAppArgs
+  unless ht.getAppFn.isConstOf ``Eq && args.size == 3 do throwError "expected an equality"
+  let lhs := args[1]!
+  unless lhs.getAppFn.isConstOf ``Aeneas.Std.bind || lhs.getAppFn.isConstOf ``Bind.bind do
+    throwError "expected a bind"
+  let args := lhs.getAppArgs
+  let call := args[args.size - 2]!
+  unless fn.getId.eraseMacroScopes == `any || call.getAppFn.isConstOf (← realizeGlobalConstNoOverloadWithInfo fn) do
+    throwError "different cursor call"
+
+open Lean Elab Tactic Meta in
+elab "guard_cursor_bind" h:ident : tactic => withMainContext do
+  let ht ← inferType (mkFVar (← getFVarId h))
+  let args := ht.getAppArgs
+  unless ht.getAppFn.isConstOf ``Eq && args.size == 3 do throwError "expected an equality"
+  let lhs := args[1]!
+  unless lhs.getAppFn.isConstOf ``Aeneas.Std.bind || lhs.getAppFn.isConstOf ``Bind.bind do
+    throwError "expected a bind"
+
+/-- Normalize a generated cursor computation and collect its elementary cursor invariants. -/
+macro "cursor_step" h:ident : tactic => `(tactic|
+  first
+  | dsimp! (config := {zeta := true, iota := true, proj := true}) only at $h:ident
+  | simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at $h:ident
+  | (guard_cursor_call $h ingest.Exact.literal
+     obtain ⟨⟨matched, next⟩, hr, $h⟩ := bind_eq_ok $h
+     have hbytes := (literal_result hr).1
+     have hcursor := literal_beforeNewline (by assumption) (by decide) hr)
+  | (guard_cursor_call $h ingest.Exact.natural
+     obtain ⟨⟨number, next⟩, hr, $h⟩ := bind_eq_ok $h
+     obtain ⟨hbytes, hcursor⟩ := natural_beforeNewline (by assumption) hr)
+  | (guard_cursor_call $h ingest.Exact.plain_string
+     obtain ⟨⟨text, next⟩, hr, $h⟩ := bind_eq_ok $h
+     obtain ⟨hbytes, hcursor⟩ := plain_string_beforeNewline (by assumption) hr)
+  | (guard_cursor_call $h ingest.Exact.binder_info
+     obtain ⟨⟨matched, next⟩, hr, $h⟩ := bind_eq_ok $h
+     obtain ⟨hbytes, hcursor⟩ := binder_info_beforeNewline (by assumption) hr)
+  | split at $h:ident
+  | (guard_cursor_bind $h
+     obtain ⟨value, hr, $h⟩ := bind_eq_ok $h))
+
+/-- Binder field probes preserve the source bytes and consume no newline. -/
+theorem binder_fields_beforeNewline {input : parse.Input} {c : ingest.Exact}
+    {fields : Option (U32 × U32)} {out : ingest.Exact}
+    (hc : BeforeNewline c) (h : parse.Input.binder_fields input c = ok (fields, out)) :
+    out.bytes = c.bytes ∧ BeforeNewline out := by
+  unfold parse.Input.binder_fields at h
+  repeat' cursor_step h
+  all_goals
+    cases Result.ok_injective h
+    constructor
+    · simp_all only
+    · assumption
+
+/-- The dense-name list loop preserves source bytes and its newline-free prefix. -/
+theorem name_list_loop_beforeNewline (input : parse.Input) :
+    ∀ c names values out,
+      parse.Input.name_list_loop c input names = ok (values, out) →
+      BeforeNewline c → out.bytes = c.bytes ∧ BeforeNewline out := by
+  partial_induct parse.Input.name_list_loop
+  intro f ih c names values out h hc
+  dsimp only at h
+  repeat' cursor_step h
+  all_goals first
+  | (have hr := ih _ _ _ _ h (by assumption)
+     exact ⟨hr.1.trans (by simp_all only), hr.2⟩)
+  | (cases Result.ok_injective h
+     exact ⟨by simp_all only, by assumption⟩)
+
+/-- A dense-name list probe preserves source bytes and consumes no newline. -/
+theorem name_list_beforeNewline {input : parse.Input} {c : ingest.Exact}
+    {values : Option (alloc.vec.Vec U32)} {out : ingest.Exact}
+    (hc : BeforeNewline c) (h : parse.Input.name_list input c = ok (values, out)) :
+    out.bytes = c.bytes ∧ BeforeNewline out := by
+  unfold parse.Input.name_list at h
+  repeat' cursor_step h
+  all_goals first
+  | (have hr := name_list_loop_beforeNewline input _ _ _ _ h (by assumption)
+     exact ⟨hr.1.trans (by simp_all only), hr.2⟩)
+  | (cases Result.ok_injective h
+     exact ⟨by simp_all only, by assumption⟩)
+
+end
+
+end Kernel.Proof.Reader
