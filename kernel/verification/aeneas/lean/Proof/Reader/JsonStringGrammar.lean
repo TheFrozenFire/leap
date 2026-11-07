@@ -306,4 +306,3 @@ theorem json_string_scan_grammar :
 end
 
 end Kernel.Proof.Reader
-
