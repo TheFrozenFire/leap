@@ -143,9 +143,16 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_cdot {
             return self.tac_focus(&stx.arg(1), goals);
         }
-        if k == kk.tactic_rw || k == kk.tactic_rewrite {
-            self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals)?;
-            if k == self.k.tactic_rw {
+        if k == kk.tactic_rw || k == kk.tactic_rewrite || k == kk.tactic_erw {
+            // `erw` is `rw (transparency := .default)`.
+            let erw = k == kk.tactic_erw;
+            if erw {
+                self.rw_transparency = T::Default;
+            }
+            let r = self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals);
+            self.rw_transparency = T::Reducible;
+            r?;
+            if k != self.k.tactic_rewrite {
                 // `rw` is `rewrite` followed by `try (with_reducible rfl)`.
                 let s = self.save_elab();
                 let mut gs = goals.clone();
@@ -174,6 +181,68 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_classical {
             return self.tac_classical(stx, goals);
+        }
+        if k == kk.tactic_nth_rw {
+            // Mathlib's `nth_rw ns [rules]` is `rw (occs := .pos ns) [rules]`.
+            let mut occs = Vec::new();
+            for n in stx.arg(2).args() {
+                let Some(v) = n.arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("nth_rw: occurrence expected") };
+                occs.push(v);
+            }
+            self.rw_occs = Some(occs);
+            let r = self.tac_rewrite(&stx.arg(3), &stx.arg(4), goals);
+            self.rw_occs = None;
+            r?;
+            let s = self.save_elab();
+            let mut gs = goals.clone();
+            let old = self.m.transparency();
+            self.m.set_transparency(T::Reducible);
+            let ok = self.tac_rfl(&mut gs);
+            self.m.set_transparency(old);
+            match ok {
+                Ok(()) => *goals = gs,
+                Err(_) => self.restore_elab(&s),
+            }
+            return Ok(());
+        }
+        if k == kk.tactic_exacts {
+            // Batteries' `exacts [es,*]`: `exact e` for each, then `done`.
+            for e in stx.arg(2).args().iter().filter(|a| a.atom_val().is_none()) {
+                self.tac_exact(e, goals)?;
+            }
+            self.prune(goals);
+            if !goals.is_empty() {
+                return err("exacts: unsolved goals");
+            }
+            return Ok(());
+        }
+        if k == kk.tactic_suffices {
+            // `suffices d` is `refine_lift suffices d; ?_`, and `suffices x : t rhs; b` is
+            // `have x : t := b; rhs` (Lean's `expandSuffices`).
+            let d = stx.arg(1);
+            let name = d.arg(0).arg(0).ident_name();
+            let id = Syntax::node(self.k.null, vec![name.map(Syntax::ident).unwrap_or_else(|| Syntax::node(self.k.null, vec![]))]);
+            let ty = Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![Syntax::atom(":"), d.arg(1)])]);
+            let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
+            let decl = Syntax::node(self.k.null, vec![Syntax::node(self.k.let_id_decl, vec![id, Syntax::node(self.k.null, vec![]), ty, Syntax::atom(":="), hole])]);
+            let rhs = d.arg(2);
+            let body = if rhs.atom_val().is_none() && rhs.arg(0).atom_val() == Some("by") {
+                Syntax::node(self.k.by_tactic, rhs.args().to_vec())
+            } else {
+                rhs.arg(1)
+            };
+            let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), Syntax::node(self.k.null, vec![]), decl, Syntax::node(self.k.null, vec![]), body]);
+            let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
+            return self.tac_refine(&t, goals);
+        }
+        if k == kk.tactic_injection {
+            return self.tac_injection(stx, goals);
+        }
+        if k == kk.tactic_dep_rw {
+            return self.tac_dep_rw(stx, goals);
+        }
+        if k == kk.tactic_convert {
+            return self.tac_convert(stx, goals);
         }
         if k == kk.tactic_simp_rw {
             // Mathlib's `simp_rw [rules] (at loc)?`: `simp only [rule] (at loc)?` for each rule.
@@ -746,6 +815,63 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(ng))
     }
 
+    /// Lean's `kabstract` with `occs := .pos occs`: the instances of `p` in `e`, counted from 1 in its
+    /// traversal order, abstracted where their position is in `occs`.
+    fn kabstract_occs(&mut self, e: Expr, p: Expr, occs: &[u32], off: u32, i: &mut u32) -> R<Expr> {
+        let head = |me: &Self, e: Expr| {
+            let (f, args) = me.m.st_ref().app_args(e);
+            let k = match me.m.st_ref().get(f) {
+                E::Const(c, _) => Some((0, c.0)),
+                E::FVar(x) => Some((1, x)),
+                E::MVar(m) => Some((2, m)),
+                E::Proj(_, j, _) => Some((3, j)),
+                _ => None,
+            };
+            (k, args.len())
+        };
+        if self.m.st_ref().ex.lbr(e) == 0 && head(self, e) == head(self, p) && head(self, p).0.is_some() {
+            let s = self.m.save();
+            if self.m.is_def_eq(e, p)? {
+                let n = *i;
+                *i += 1;
+                if occs.contains(&n) {
+                    return Ok(self.m.st().bvar(off));
+                }
+                self.m.restore(s);
+            } else {
+                self.m.restore(s);
+            }
+        }
+        Ok(match self.m.st_ref().get(e) {
+            E::App(f, a) => {
+                let f2 = self.kabstract_occs(f, p, occs, off, i)?;
+                let a2 = self.kabstract_occs(a, p, occs, off, i)?;
+                self.m.st().app(f2, a2)
+            }
+            E::Proj(n, j, b) => {
+                let b2 = self.kabstract_occs(b, p, occs, off, i)?;
+                self.m.st().mk(E::Proj(n, j, b2))
+            }
+            E::Let(n, t, v, b, nd) => {
+                let t2 = self.kabstract_occs(t, p, occs, off, i)?;
+                let v2 = self.kabstract_occs(v, p, occs, off, i)?;
+                let b2 = self.kabstract_occs(b, p, occs, off + 1, i)?;
+                self.m.st().mk(E::Let(n, t2, v2, b2, nd))
+            }
+            E::Lam(n, bi, d, b) => {
+                let d2 = self.kabstract_occs(d, p, occs, off, i)?;
+                let b2 = self.kabstract_occs(b, p, occs, off + 1, i)?;
+                self.m.st().lam(n, bi, d2, b2)
+            }
+            E::Pi(n, bi, d, b) => {
+                let d2 = self.kabstract_occs(d, p, occs, off, i)?;
+                let b2 = self.kabstract_occs(b, p, occs, off + 1, i)?;
+                self.m.st().pi(n, bi, d2, b2)
+            }
+            _ => e,
+        })
+    }
+
     /// Lean's `getDoHaveVars` for a `have` declaration: its name (`this` without one), or the
     /// variables of its pattern.
     fn have_decl_vars(&mut self, decl: &Syntax) -> Vec<Name> {
@@ -1213,7 +1339,18 @@ impl<C: Core> Elab<C> {
             return err("rewrite: the pattern is a metavariable");
         }
         let e = self.m.instantiate_mvars(e);
-        let abst = self.m.with_transparency(T::Reducible, |m| m.kabstract(e, lhs))?;
+        let rt = self.rw_transparency;
+        let abst = match self.rw_occs.clone() {
+            None => self.m.with_transparency(rt, |m| m.kabstract(e, lhs))?,
+            Some(occs) => {
+                let old = self.m.transparency();
+                self.m.set_transparency(rt);
+                let mut i = 1;
+                let r = self.kabstract_occs(e, lhs, &occs, 0, &mut i);
+                self.m.set_transparency(old);
+                r?
+            }
+        };
         if self.m.st_ref().ex.lbr(abst) == 0 {
             return err(format!("rewrite: did not find an occurrence of {} in {}", self.show(lhs), self.show(e)));
         }

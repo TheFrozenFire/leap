@@ -1886,10 +1886,10 @@ impl<C: Core> Elab<C> {
     fn simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
         let (f, args) = self.m.st_ref().app_args(e);
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
-        let cname = self.m.st_ref().names.display(c);
+        let (ite, dite) = (self.m.k().ite, self.m.k().dite);
         if !post {
             // `reduceIte`, `reduceDIte`: a condition that simplifies to `True` or `False`.
-            if (cname == "ite" && args.len() == 5 && self.simproc_on(ctx, "reduceIte")) || (cname == "dite" && args.len() == 5 && self.simproc_on(ctx, "reduceDIte")) {
+            if (c == ite && args.len() == 5 && self.simproc_on(ctx, "reduceIte")) || (c == dite && args.len() == 5 && self.simproc_on(ctx, "reduceDIte")) {
                 let cond = args[1];
                 let rc = self.simp(ctx, cond)?;
                 let is_true = self.m.st_ref().is_const_of(rc.expr, self.m.k().true_);
@@ -1903,7 +1903,7 @@ impl<C: Core> Elab<C> {
                 };
                 let h = self.get_proof(rc)?;
                 let (alpha, inst, t, el) = (args[0], args[2], args[3], args[4]);
-                let (res, lemma) = if cname == "ite" {
+                let (res, lemma) = if c == ite {
                     if is_true { (t, "ite_cond_eq_true") } else { (el, "ite_cond_eq_false") }
                 } else {
                     // `dite c t e` is `t h` or `e h`, with `h` from `of_eq_true`/`of_eq_false`.
@@ -1919,7 +1919,7 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         // `reduceCtorEq`: an equation between applications of different constructors is `False`.
-        if cname == "Eq" && args.len() == 3 && self.simproc_on(ctx, "reduceCtorEq")
+        if c == self.m.k().eq && args.len() == 3 && self.simproc_on(ctx, "reduceCtorEq")
             && let Some(r) = self.reduce_ctor_eq(e, args[1], args[2])?
         {
             return Ok(Some(Step::Done(r)));

@@ -1,10 +1,10 @@
 import JS.Types.Safety.FirstOrder
 
 /-!
-# The contracts of Math
+# Primitive global contracts
 
-The methods of `Math` the library types admit (`globals`) satisfy their contracts against their
-implementations: with Number arguments they run no code, change nothing and return a Number.
+The admitted `Math` methods and callable globals satisfy their contracts against their
+implementations without executing user code or changing the state.
 -/
 
 namespace JS.Types
@@ -164,5 +164,50 @@ theorem builtinOK_extremum (b : Bool) :
       · simp only [hn, Bool.false_eq_true, ↓reduceIte]
         exact ⟨_, run_ite_yield _ _ _ _ _, .inl rfl⟩
     · rcases hp with hp | hp <;> simp only [hp] <;> exact CallOutcome.number hs
+
+/-- The numeric overload of `Number` does not coerce an object or execute user code. -/
+theorem builtinOK_Number : BuiltinOK "Number" numberFn := by
+  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs _ ho hk _ _ hargs _
+  simp only [numberFn, Ty.fn.injEq] at hF
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hF
+  have := typed_fn_nil hσ
+  subst this
+  simp only [List.map_cons, List.map_nil, Ty.subst_nil, Option.map_none] at hargs ⊢
+  obtain ⟨n, vs, rfl⟩ := hargs.first_number
+  cases k with
+  | zero => exact ⟨trivial, KeepsClosures.self⟩
+  | succ k =>
+    show CallOutcome W s .number (run (callFunction (k + 1) (.object l) thisV (.number n :: vs)) s) ∧
+      KeepsClosures s (run (callFunction (k + 1) (.object l) thisV (.number n :: vs)) s)
+    rw [run_callFunction_builtin ho hk (show findBuiltin "Number" = some
+      { name := "Number", call := fun _ => Builtins.Number.numberCall,
+        construct := some (fun _ call args _ => do
+          let _ ← Builtins.Number.numberCall call .undefined args
+          unsupported "Number wrapper objects") } from rfl)]
+    simp only [Builtins.Number.numberCall, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
+      run_bind, toNumber, arg, List.getD_cons_zero, run_pure]
+    exact CallOutcome.number hs
+
+/-- `Boolean` tests truthiness without coercion or user code. -/
+theorem builtinOK_Boolean : BuiltinOK "Boolean" (.fn ["T"] .unknown [.var "T"] none .boolean) := by
+  intro tps recv ps rest res σ hF hσ W s k l o thisV args hs _ ho hk _ _ _ _
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := Ty.fn.inj hF
+  simp only [Ty.subst]
+  cases k with
+  | zero => exact ⟨trivial, KeepsClosures.self⟩
+  | succ k =>
+    show CallOutcome W s .boolean (run (callFunction (k + 1) (.object l) thisV args) s) ∧
+      KeepsClosures s (run (callFunction (k + 1) (.object l) thisV args) s)
+    rw [run_callFunction_builtin ho hk (show findBuiltin "Boolean" = some
+      { name := "Boolean", call := fun _ _ _ args => pure (.bool (toBoolean (arg args 0))),
+        construct := some (fun _ _ _ _ => unsupported "Boolean wrapper objects") } from rfl)]
+    exact CallOutcome.unchanged hs ⟨_, rfl⟩ trivial
+
+theorem globalFnTy_contract {name : String} {F : Ty} (h : globalFnTy name = some F) :
+    (∃ a r ps rest res, F = .fn a r ps rest res) ∧ BuiltinOK name F := by
+  unfold globalFnTy at h
+  split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
+  · subst h; exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_Number⟩
+  · subst h; exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_Boolean⟩
 
 end JS.Types

@@ -1,0 +1,18 @@
+/**
+ * The contract vocabulary of leap's TypeScript verifier, for the expressions of `@requires`, `@ensures`, `@invariant` and `@decreases` tags. The checker binds `result` in each `@ensures` to the function's return type, and the bound variable of each `forall` and `exists` to `number`.
+ */
+
+/** The value of `value` when the function was called. */
+declare function old<T>(value: T): T;
+
+/** `body` holds for every natural number `i` satisfying `range`. */
+declare function forall(i: number, range: boolean, body: boolean): boolean;
+
+/** `body` holds for some natural number `i` satisfying `range`. */
+declare function exists(i: number, range: boolean, body: boolean): boolean;
+
+/** `a` and `b` are the same value: equal primitives, with `Object.is` on numbers, or arrays and records with the same elements and fields. */
+declare function same<T>(a: T, b: T): boolean;
+
+/** `a` and `b` contain the same elements, each as often, in any order. */
+declare function permutation<T>(a: readonly T[], b: readonly T[]): boolean;
