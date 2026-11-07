@@ -124,6 +124,6 @@ theorem HasStmts.fragment {Γ : Ctx} {Φ : Fl} {ss : List Stmt} {Φ' : Fl} {J : 
 theorem HasModule.fragment {m : Module} {sig : List (String × Ty)} (h : HasModule m sig) :
     Stmt.listInFragment m.body = true := by
   cases h with
-  | mk _ _ _ _ _ _ _ _ _ _ hbody => exact hbody.fragment
+  | mk _ _ _ _ _ _ _ _ _ _ _ hbody => exact hbody.fragment
 
 end JS.Types

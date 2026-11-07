@@ -294,8 +294,11 @@ theorem ClosuresFrom.stepped {s : State} {it : Loc} {o₀ o res : Obj} (ho : s.o
     · cases h
       rename_i hl
       subst hl
-      rcases hk with he | ⟨_, _, _, _, he, _⟩ | ⟨_, _, _, _, he⟩ | ⟨_, _, _, _, _, _, _, _, _, he⟩ <;> rw [he] at hc <;>
-        first | exact absurd hc (hc₀ c) | cases hc
+      rcases hk with he | ⟨_, _, _, _, he, _⟩ | ⟨_, _, _, _, he⟩ | ⟨_, hnc, _, _⟩
+      · rw [he] at hc; exact absurd hc (hc₀ c)
+      · rw [he] at hc; cases hc
+      · rw [he] at hc; cases hc
+      · exact absurd hc (hnc c)
     · exact ⟨o', h, hc⟩
 
 /-- Evaluation from `s` to `s'` creates no closures and no environment records. -/

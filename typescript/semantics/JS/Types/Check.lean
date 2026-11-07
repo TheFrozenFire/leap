@@ -1191,6 +1191,7 @@ def checkModule (m : Module) : CheckM {sig // HasModule m sig} := do
   let ⟨hi⟩ ← need (m.imports = []) [] "an import"
   let ⟨hx⟩ ← need (m.indirectExports = []) [] "a re-export"
   let ⟨hs⟩ ← need (m.starExports = []) [] "a re-export"
+  let ⟨hw⟩ ← need (Stmt.listSuspends m.body = false) [] "top-level await"
   let decls ← scopeDecls m.body []
   let ⟨h1⟩ ← need (decls.map (·.1) = (scopeNames m.body).map (·.1)) [] "internal: module names"
   let ⟨h2⟩ ← need ((decls.map (·.2.mutable)) = (scopeNames m.body).map (·.2)) [] "internal: module mutability"
@@ -1204,7 +1205,7 @@ def checkModule (m : Module) : CheckM {sig // HasModule m sig} := do
   let ⟨hJ⟩ ← need (J.isEmpty = true) [] "a jump out of the module body"
   let ⟨he⟩ ← need (m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true) [] "an export of an undeclared name"
   let ⟨hn⟩ ← need (m.exports.map (·.1)).Nodup [] "an export name used twice"
-  pure ⟨_, .mk hr hi hx hs h1 h2 h3 h4 rfl hf (List.isEmpty_iff.mp hJ ▸ hb) rfl he hn⟩
+  pure ⟨_, .mk hr hi hx hs hw h1 h2 h3 h4 rfl hf (List.isEmpty_iff.mp hJ ▸ hb) rfl he hn⟩
 
 /-- Type checks a typed module: the types of its exports. -/
 def typecheck (tm : TypedModule) : Except TypeError (List (String × Ty)) :=
