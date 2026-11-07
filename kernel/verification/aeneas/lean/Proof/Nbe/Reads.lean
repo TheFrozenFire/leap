@@ -1,4 +1,5 @@
 import Proof.Nbe.Code
+import Proof.Nbe.Judgments
 
 open Aeneas Aeneas.Std
 
@@ -75,6 +76,11 @@ inductive RKind where
   | .elim => CElim
   | .spine => List CElim
   | .env => CEnv
+
+/-- Ghost provenance indexed by runtime identities. It records the local
+context of dependent readings without identifying equal structural codes
+allocated in different contexts. -/
+abbrev Origins := (k : RKind) → k.Handle → LocalOrigin
 
 /-- Store data reads as codes, following values, captured environments and
 spines, and ignoring memo fields. An environment reads as exactly the cells

@@ -1,10 +1,11 @@
 import TheAlgorithms.Models
-import Lib.NumberOrder
-import Lib.Merge
+import JS.Verify.Lib
+
+open JS.Verify.Lib
 
 namespace TheAlgorithms
 
-open Sorting JS.Number
+open JS.Number
 
 /-- The merge loop preserves every element, including NaNs and signed zeros. -/
 theorem mergeLoop_perm (left right result : Array JS.Number) (i j : Nat) :
@@ -30,11 +31,11 @@ theorem mergeLoop_invariant {left right : Array JS.Number} (hl : Sorted left) (h
     Invariant left right p.1 p.2.1 p.2.2 ∧ (left.size ≤ p.2.1 ∨ right.size ≤ p.2.2) := by
   fun_induction mergeLoop left right result i j with
   | case1 result i j h hlt _ _ ih =>
-    exact ih (Lib.invariant_left hl hr h (le_of_lessThan hlt) inv)
+    exact ih (invariant_left hl hr h (le_of_lessThan hlt) inv)
   | case2 result i j h hnlt _ _ ih =>
     have hge : le right[j] left[i] :=
       lessThan_false_of_not_true (nl _ (by simp)) (nr _ (by simp)) hnlt
-    exact ih (Lib.invariant_right hl hr h hge inv)
+    exact ih (invariant_right hl hr h hge inv)
   | case3 result i j h => exact ⟨inv, by dsimp only; omega⟩
 
 /-- Merging preserves the multiset of both input sequences without numeric preconditions. -/
@@ -53,7 +54,7 @@ theorem merge_sorted {left right : Array JS.Number} (hl : Sorted left) (hr : Sor
   have hi := mergeLoop_invariant hl hr nl nr #[] 0 0 ⟨by simp, by simp⟩
   simp only [merge]
   generalize mergeLoop left right #[] 0 0 = p at hi ⊢
-  exact Lib.invariant_finish hl hr hi.1 hi.2
+  exact invariant_finish hl hr hi.1 hi.2
 
 /-- Sorting preserves the exact Number encodings and their multiplicities. -/
 theorem mergeSort_perm (xs : Array JS.Number) : (mergeSort xs).toList.Perm xs.toList := by
@@ -61,17 +62,15 @@ theorem mergeSort_perm (xs : Array JS.Number) : (mergeSort xs).toList.Perm xs.to
   | case1 xs h => exact List.Perm.of_eq (by simp)
   | case2 xs h mid left right ihl ihr =>
     refine (merge_perm _ _).trans ((ihl.append ihr).trans (List.Perm.of_eq ?_))
-    dsimp only [left, right]
-    simp only [Array.toList_extract, List.extract_eq_take_drop, Nat.sub_zero, List.drop_zero]
-    rw [List.take_of_length_le (l := xs.toList.drop mid) (by simp), List.take_append_drop]
+    simpa only [Array.toList_append] using congrArg Array.toList (extract_partition xs mid)
 
 /-- Sorting is correct for all binary64 values except NaN, including infinities and signed zero. -/
 theorem mergeSort_sorted {xs : Array JS.Number} (hn : NoNaN xs) : Sorted (mergeSort xs) := by
   fun_induction mergeSort xs with
   | case1 xs h => simpa using sorted_of_size_le_one h
   | case2 xs h mid left right ihl ihr =>
-    have nl : NoNaN (xs.extract 0 mid) := fun b hb => hn b (mem_of_mem_extract hb)
-    have nr : NoNaN (xs.extract mid xs.size) := fun b hb => hn b (mem_of_mem_extract hb)
+    have nl : NoNaN (xs.extract 0 mid) := noNaN_extract hn _ _
+    have nr : NoNaN (xs.extract mid xs.size) := noNaN_extract hn _ _
     exact merge_sorted (ihl nl) (ihr nr) (noNaN_of_perm (mergeSort_perm _) nl)
       (noNaN_of_perm (mergeSort_perm _) nr)
 

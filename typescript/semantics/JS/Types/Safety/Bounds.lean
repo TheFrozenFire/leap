@@ -86,10 +86,10 @@ theorem index_out {P : Expr → Prop} (ih : ExprSafe P k) {i : Expr} {I : Idx} {
       simp only [idxOf?, Option.some.injEq] at hI
       subst hI
       obtain ⟨vt, hvt⟩ := Option.isSome_iff_exists.mp (hd.ident_inv y rfl rfl)
-      obtain ⟨l, b, bs, hb, _⟩ := ht.flow.vars y vt hvt
+      obtain ⟨l, b, bs, hb, hbs, _⟩ := ht.flow.vars y vt hvt
       rw [evalExpr_ident]
       cases hv : b.value with
-      | none => exact Out.tdz ht hb hv
+      | none => exact Out.tdz ht hb hbs hv
       | some v =>
         have hr := Logic.run_getBinding (hb.lookupBinding ht.store) hv
         obtain ⟨iv, rfl, hnat⟩ := typed v (by rw [evalExpr_ident]; exact hr)
@@ -125,11 +125,11 @@ theorem length_out {a : String} {e : Ty} {ro : Bool} {α : Type} {R : StoreTy �
     | zero => rw [run_bind, run_bind, run_evalExpr_zero]; trivial
     | succ k =>
       obtain ⟨vt, hvt⟩ := ht.flow.typeOf_lookup hτ
-      obtain ⟨l, b, bs, hb, _⟩ := ht.flow.vars a vt hvt
+      obtain ⟨l, b, bs, hb, hbs, _⟩ := ht.flow.vars a vt hvt
       rw [evalExpr_ident]
       cases hv : b.value with
       | none =>
-        rw [run_bind, run_bind, run_getBinding_none ht.store hb hv, run_throwError]
+        rw [run_bind, run_bind, run_getBinding_none ht.store hb hbs hv, run_throwError]
         exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
       | some v =>

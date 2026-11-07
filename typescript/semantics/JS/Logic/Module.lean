@@ -146,6 +146,7 @@ structure ModuleInv (s₀ : State) (R₀ : EnvRec) (done : List (String × Funct
   env : σ.env? s₀.envs.size = some { R₀ with vars := functionBindings s₀.objs.size done }
   objs : σ.objs.size = s₀.objs.size + 2 * done.length
   closures : ∀ i (h : i < done.length), ClosureAt σ (s₀.objs.size + 2 * i) done[i].2 s₀.envs.size
+  modules : σ.modules = s₀.modules
 
 /-- A function of kind `normal`. -/
 def IsNormalFunction (f : Function) : Prop := ∃ n ps r b, f = .mk n ps r b .normal
@@ -216,7 +217,7 @@ theorem moduleInv_step {s₀ : State} {R₀ : EnvRec} {done : List (String × Fu
   obtain ⟨hw3, hx3⟩ := World.write hw₀ hx2 hc2 (Nat.le_refl _) hσ2env
     (b := ⟨some (.object σ1.objs.size), true⟩) (x := x) (fun v hv => by
       cases hv; show σ1.objs.size < ((σ1.objs.push C).push P).size; rw [Array.size_push, Array.size_push]; exact Nat.lt_succ_of_lt (Nat.lt_succ_self _))
-  refine ⟨hw3, hx3, hσ3env, ?_, ?_⟩
+  refine ⟨hw3, hx3, hσ3env, ?_, ?_, hinv.modules⟩
   · simp [σ2, hobjs]; omega
   · intro i hi
     simp only [List.length_append, List.length_singleton] at hi
@@ -298,26 +299,113 @@ theorem evalStmts_funDecls {σ : State} {env : EnvLoc} (fs : List (String × Fun
       (c := fun k => evalLabeled (k + 1) env [] (.funDecl p.1 p.2)) (fun _ => rfl) ?_))
     exact ih
 
+theorem listSuspends_funDecls (fs : List (String × Function)) :
+    Stmt.listSuspends (fs.map fun p => .funDecl p.1 p.2) = false := by
+  induction fs with
+  | nil => rfl
+  | cons p ps ih => simp [Stmt.listSuspends, Stmt.suspends, ih]
+
 /-- The module environment record with the given bindings. -/
 def moduleEnvRec (global : EnvLoc) (vars : List (String × Binding)) : EnvRec :=
   { vars, outer := some global,
     thisBinding := some { value := some .undefined, functionObject := none, newTarget := .undefined } }
 
-/-- A module whose body declares ordinary functions with distinct names: its evaluation, from a
-world, allocates the module environment record, binds each name to a new closure over it, and
-ends in a world that keeps every cell of the initial state. -/
-theorem evalModule_functions {s : State} {m : Module} {fs : List (String × Function)}
-    (hw : World s) (hbody : m.body = fs.map fun p => .funDecl p.1 p.2)
+/-! ## Programs -/
+
+/-- A promise of %Promise.prototype% in the given state. -/
+def promiseObj (i : Intrinsics) (state : PromiseState) : Obj :=
+  { kind := .promise state [] [] false, proto := some i.promisePrototype }
+
+/-- A promise's [[AlreadyResolved]] record. -/
+def alreadyResolvedObj (b : Bool) : Obj := { kind := .record #[.bool b], proto := none }
+
+/-- A resolving function of a promise. -/
+def resolvingObj (i : Intrinsics) (c : BuiltinClosure) : Obj :=
+  { kind := .builtinClosure c, proto := some i.functionPrototype,
+    props := [(.string lengthKey, .data (.number (.ofNat 1)) false false),
+      (.ofString "name", .data (.string (ofString "")) false false)] }
+
+/-- The state after NewPromiseCapability(%Promise%): the promise, its record and its resolving
+functions, from `s.objs.size` on. -/
+def capabilityState (s : State) : State :=
+  let objs := (s.objs.push (promiseObj s.intrinsics .pending)).push (alreadyResolvedObj false)
+  let objs := objs.push (resolvingObj s.intrinsics (.promiseResolve s.objs.size (s.objs.size + 1)))
+  { s with objs := objs.push (resolvingObj s.intrinsics (.promiseReject s.objs.size (s.objs.size + 1))) }
+
+/-- The capability NewPromiseCapability(%Promise%) creates at `base`. -/
+def capabilityAt (base : Nat) : PromiseCapability :=
+  { promise := .object base, resolve := .object (base + 2), reject := .object (base + 3) }
+
+theorem run_newIntrinsicPromiseCapability {s : State} :
+    run Builtins.Promise.newIntrinsicPromiseCapability s = (.ok (capabilityAt s.objs.size), capabilityState s) := by
+  simp [Builtins.Promise.newIntrinsicPromiseCapability, Builtins.Promise.createResolvingFunctions,
+    Builtins.Promise.newRecord, Builtins.Promise.createClosure, run_bind, run_map, run_allocObj, intrinsics,
+    capabilityState, capabilityAt, promiseObj, alreadyResolvedObj, resolvingObj]
+
+/-- Resolving a pending capability created at `base` with `undefined` fulfills its promise. -/
+theorem run_resolve_capability {s : State} {base k : Nat} {i : Intrinsics}
+    (hp : s.obj? base = some (promiseObj i .pending)) (hr : s.obj? (base + 1) = some (alreadyResolvedObj false))
+    (hf : s.obj? (base + 2) = some (resolvingObj i (.promiseResolve base (base + 1)))) :
+    run (callValue (callFunction (k + 1)) (.object (base + 2)) .undefined [.undefined]) s =
+      (.ok .undefined, { s with
+        objs := (s.objs.set! (base + 1) (alreadyResolvedObj true)).set! base (promiseObj i (.fulfilled .undefined)) }) := by
+  have hr' : ({ s with objs := s.objs.setIfInBounds (base + 1) { kind := .record #[.bool true], proto := none } } :
+      State).obj? base = some (promiseObj i .pending) := by
+    simp [State.obj?, Array.getElem?_setIfInBounds]; exact hp
+  simp [callValue, isCallable, callFunction, arg, run_bind, run_getObj hf, resolvingObj,
+    Builtins.Promise.callClosure, Builtins.Promise.resolveFunction, Builtins.Promise.recordGet,
+    Builtins.Promise.recordSet, Builtins.Promise.recordFields, Builtins.Promise.setRecordFields, modifyObj,
+    setObj, run_getObj hr, alreadyResolvedObj, Value.sameValue, Builtins.Promise.fulfillPromise,
+    Builtins.Promise.pendingPromise, Builtins.Promise.triggerPromiseReactions]
+  simp [run_getObj hr', promiseObj]
+
+/-- Rejecting a pending capability created at `base` rejects its promise. -/
+theorem run_reject_capability {s : State} {base k : Nat} {i : Intrinsics} {v : Value}
+    (hp : s.obj? base = some (promiseObj i .pending)) (hr : s.obj? (base + 1) = some (alreadyResolvedObj false))
+    (hf : s.obj? (base + 3) = some (resolvingObj i (.promiseReject base (base + 1)))) :
+    run (callValue (callFunction (k + 1)) (.object (base + 3)) .undefined [v]) s =
+      (.ok .undefined, { s with
+        objs := (s.objs.set! (base + 1) (alreadyResolvedObj true)).set! base (promiseObj i (.rejected v)) }) := by
+  have hr' : ({ s with objs := s.objs.setIfInBounds (base + 1) { kind := .record #[.bool true], proto := none } } :
+      State).obj? base = some (promiseObj i .pending) := by
+    simp [State.obj?, Array.getElem?_setIfInBounds]; exact hp
+  simp [callValue, isCallable, callFunction, arg, run_bind, run_getObj hf, resolvingObj,
+    Builtins.Promise.callClosure, Builtins.Promise.rejectFunction, Builtins.Promise.recordGet,
+    Builtins.Promise.recordSet, Builtins.Promise.recordFields, Builtins.Promise.setRecordFields, modifyObj,
+    setObj, run_getObj hr, alreadyResolvedObj, Builtins.Promise.rejectPromise,
+    Builtins.Promise.pendingPromise, Builtins.Promise.triggerPromiseReactions]
+  simp [run_getObj hr', promiseObj]
+
+/-- A statement list of function declarations completes normally and changes nothing. -/
+theorem run_evalStmts_funDecls {env : EnvLoc} : ∀ (fs : List (String × Function)) (k : Nat) (σ : State),
+    2 * fs.length < k → run (evalStmts k env (fs.map fun p => .funDecl p.1 p.2)) σ = (.ok .normal, σ)
+  | [], k + 1, σ, _ => by simp [evalStmts]
+  | p :: ps, k + 2 + 1, σ, h => by
+    have ih := run_evalStmts_funDecls (env := env) ps (k + 2) σ (by simp at h; omega)
+    simp [evalStmts, evalStmt, evalLabeled, ih]
+  | p :: ps, 0, _, h | p :: ps, 1, _, h | p :: ps, 2, _, h => by simp at h <;> omega
+
+/-- A program of one module without requests, imports or indirect exports whose body declares
+ordinary functions with distinct names: its evaluation, from a world, links the module, which
+allocates its environment record and binds each name to a new closure over it, and evaluates its
+body, whose promise it fulfills; it ends in a world that keeps every cell of the initial state. -/
+theorem evalProgram_functions {s : State} {file : String} {m : Module} {fs : List (String × Function)}
+    (hw : World s) (hreq : m.requests = []) (himp : m.imports = []) (hind : m.indirectExports = [])
+    (hbody : m.body = fs.map fun p => .funDecl p.1 p.2)
     (hnd : (fs.map Prod.fst).Nodup) (hnormal : ∀ p ∈ fs, IsNormalFunction p.2) :
-    ∃ s', Converges (evalModule · m) s (.ok s.envs.size, s') ∧ World s' ∧ Extends s s' ∧
+    ∃ s' v, Converges (evalProgram · ⟨[⟨file, m, []⟩]⟩) s (.ok v, s') ∧ World s' ∧ Extends s s' ∧
+      (s'.modules[0]?).bind (·.environment) = some s.envs.size ∧
       s'.env? s.envs.size = some (moduleEnvRec s.globalEnv (functionBindings s.objs.size fs)) ∧
       ∀ i (hi : i < fs.length), lookupVar s' s.envs.size fs[i].1 = some (.object (s.objs.size + 2 * i)) ∧
         ClosureAt s' (s.objs.size + 2 * i) fs[i].2 s.envs.size := by
   let tb : ThisBinding := { value := some .undefined, functionObject := none, newTarget := .undefined }
   let R₀ : EnvRec := { outer := some s.globalEnv, thisBinding := some tb }
+  let r₂ : ModuleRecord := { source := m, loaded := [], status := .linking, environment := some s.envs.size }
+  let s₀ : State := { s with modules := #[r₂] }
+  have hw₀ : World s₀ := hw.modules _
   obtain ⟨g, _, _, _, hg, _⟩ := hw.realm.math
   have hgl := lt_of_env? hg
-  have hR₀ : EnvWF s s.envs.size R₀ := by
+  have hR₀ : EnvWF s₀ s₀.envs.size R₀ := by
     refine ⟨fun o ho => ?_, fun _ h => ?_, fun b hb => ?_⟩
     · cases ho; exact hgl
     · cases h
@@ -325,22 +413,96 @@ theorem evalModule_functions {s : State} {m : Module} {fs : List (String × Func
       refine ⟨fun v hv => ?_, fun f hf => ?_, trivial⟩
       · cases hv; trivial
       · cases hf
-  have hinv0 : ModuleInv s R₀ [] { s with envs := s.envs.push R₀ } :=
-    ⟨hw.pushEnv hR₀, Extends.pushEnv R₀, by simp [functionBindings, R₀], by simp, fun i h => by simp at h⟩
-  obtain ⟨σ, hloop, hinv⟩ := moduleInv_loop hw fs [] _ hinv0 (by simpa using hnd) hnormal
+  have hinv0 : ModuleInv s₀ R₀ [] { s₀ with envs := s₀.envs.push R₀ } :=
+    ⟨hw₀.pushEnv hR₀, Extends.pushEnv R₀, by simp [functionBindings, R₀, s₀, State.env?], by simp, fun i h => by simp at h, rfl⟩
+  obtain ⟨σ, hloop, hinv⟩ := moduleInv_loop hw₀ fs [] _ hinv0 (by simpa using hnd) hnormal
   simp only [List.nil_append] at hinv
-  obtain ⟨⟨r, σ'⟩, ⟨k₀, hk₀⟩, hq⟩ := evalStmts_funDecls (σ := σ) (env := s.envs.size) fs
-  rcases r with e | c
-  · cases e <;> simp [Post.holds] at hq
-  obtain ⟨rfl, rfl⟩ := hq
-  refine ⟨σ', ⟨k₀, fun k hk => ?_⟩, hinv.world, hinv.ext, hinv.env, fun i hi => ⟨?_, hinv.closures i hi⟩⟩
-  · simp only [R₀, tb] at hloop
-    simp only [evalModule, instantiateLexical, hbody, varNames_funDecls, lexicalNames_funDecls,
-      functionDecls_funDecls, run_bind, run_get, run_allocEnv, List.forIn_nil, run_pure]
-    rw [hloop]
-    simp [hk₀ k hk]
-  · rw [lookupVar_of_env hinv.env (by simp [functionBindings_lookup s.objs.size fs hnd i hi]),
-      functionBindings_lookup s.objs.size fs hnd i hi]
+  have hmods : σ.modules = #[{ source := m, loaded := [], status := .linking, environment := some s.envs.size }] :=
+    hinv.modules
+  let r₃ : ModuleRecord := { source := m, loaded := [], status := .linked, environment := some s.envs.size }
+  have hloop' : run (forIn fs PUnit.unit fun x _ => do
+        declare s.envs.size x.fst true none
+        let v ← makeClosure x.snd s.envs.size (ofString x.fst)
+        (fun _ => ForInStep.yield PUnit.unit) <$> initializeBinding s.envs.size x.fst v)
+      { s with envs := s.envs.push ⟨[], some s.globalEnv, some ⟨some .undefined, none, .undefined⟩, [], []⟩, modules := #[{ source := m, loaded := [], status := .linking, environment := some s.envs.size }] } =
+      (.ok ⟨⟩, σ) := by
+    simp only [bind_pure_comp] at hloop
+    exact hloop
+  have hlink : ∀ k, run (do loadProgram ⟨[⟨file, m, []⟩]⟩; link (k + 2) 0) s = (.ok (), { σ with modules := #[r₃] }) := by
+    intro k
+    simp [loadProgram, link, innerModuleLinking, initializeEnvironment, moduleEnvironment, getModule,
+      modifyModule, setModule, importedModule, hreq, himp, hind, hbody, instantiateLexical, varNames_funDecls,
+      lexicalNames_funDecls, functionDecls_funDecls, run_bind, run_get, run_allocEnv, run_map, run_tryCatch, hloop', hmods]
     rfl
+  have hsusp := listSuspends_funDecls fs
+  let n := σ.objs.size
+  let r₆ : ModuleRecord := { source := m, loaded := [], status := .evaluated, environment := some s.envs.size, cycleRoot := some 0, topLevelCapability := some (capabilityAt n) }
+  let ρ := capabilityState { σ with modules := #[r₆] }
+  let τ : State := { ρ with objs := (ρ.objs.set! (n + 1) (alreadyResolvedObj true)).set! n (promiseObj σ.intrinsics (.fulfilled .undefined)) }
+  have hp : ρ.obj? n = some (promiseObj σ.intrinsics .pending) := by
+    simp only [ρ, n, capabilityState, State.obj?, Array.getElem?_push, Array.size_push]
+    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos trivial]
+  have hr : ρ.obj? (n + 1) = some (alreadyResolvedObj false) := by
+    simp only [ρ, n, capabilityState, State.obj?, Array.getElem?_push, Array.size_push]
+    rw [if_neg (by omega), if_neg (by omega), if_pos trivial]
+  have hf : ρ.obj? (n + 2) = some (resolvingObj σ.intrinsics (.promiseResolve n (n + 1))) := by
+    simp only [ρ, n, capabilityState, State.obj?, Array.getElem?_push, Array.size_push]
+    rw [if_neg (by omega), if_pos trivial]
+  have heval : ∀ j, 2 * fs.length < j → run (evaluate (j + 2) 0) { σ with modules := #[r₃] } = (.ok (.object n), τ) := by
+    intro j hj
+    have hres := run_resolve_capability (k := j + 1) hp hr hf
+    simp [ρ, capabilityState, n, r₆, capabilityAt] at hres
+    simp [evaluate, innerModuleEvaluation, executeModule, getModule, modifyModule, setModule, importedModule,
+      hreq, hbody, hsusp, run_bind, run_get, run_map, run_tryCatch, run_newIntrinsicPromiseCapability,
+      run_evalStmts_funDecls _ _ _ hj, capabilityState, r₃, r₆, n, capabilityAt, hres, τ, ρ]
+  -- The final state is a world that keeps the cells of `s`.
+  let t₀ : State := { σ with modules := #[r₆] }
+  have hσ : World σ := hinv.world
+  have hpp : σ.intrinsics.promisePrototype < n := hσ.realm.promisePrototype
+  have hfp : σ.intrinsics.functionPrototype < n := hσ.realm.functionPrototype
+  have hw₁ : World t₀ := hσ.modules _
+  let t₁ : State := { t₀ with objs := t₀.objs.push (promiseObj σ.intrinsics .pending) }
+  let t₂ : State := { t₁ with objs := t₁.objs.push (alreadyResolvedObj false) }
+  let t₃ : State := { t₂ with objs := t₂.objs.push (resolvingObj σ.intrinsics (.promiseResolve n (n + 1))) }
+  let t₄ : State := { t₃ with objs := t₃.objs.push (resolvingObj σ.intrinsics (.promiseReject n (n + 1))) }
+  have hresolving : ∀ (t : State) (c : BuiltinClosure) (l : Loc), n < l →
+      ObjWF t l (resolvingObj σ.intrinsics c) := by
+    intro t c l hl
+    refine ⟨fun q hq => ?_, fun kp hkp => ?_, trivial⟩
+    · simp only [resolvingObj, Option.some.injEq] at hq; subst hq; exact Nat.lt_trans hfp hl
+    · simp only [resolvingObj, List.mem_cons, List.mem_nil_iff, or_false] at hkp
+      rcases hkp with rfl | rfl <;> trivial
+  have hw₂ : World t₁ := hw₁.pushObj ⟨fun q hq => by simp [promiseObj] at hq; subst hq; exact hpp,
+    fun _ h => by simp [promiseObj] at h, trivial⟩
+  have hw₃ : World t₂ := hw₂.pushObj ⟨fun q hq => by simp [alreadyResolvedObj] at hq,
+    fun _ h => by simp [alreadyResolvedObj] at h, trivial⟩
+  have hw₄ : World t₃ := hw₃.pushObj (hresolving _ _ _ (by simp only [t₂, t₁, t₀, n, Array.size_push]; omega))
+  have hw₅ : World t₄ := hw₄.pushObj (hresolving _ _ _ (by simp only [t₃, t₂, t₁, t₀, n, Array.size_push]; omega))
+  have hx₁ : Extends t₀ t₄ :=
+    ((Extends.pushObj _).trans (Extends.pushObj _)).trans ((Extends.pushObj _).trans (Extends.pushObj _))
+  have hρ : ρ = t₄ := rfl
+  obtain ⟨hw₆, hx₂⟩ := World.setObj hw₁ hx₁ hw₅.cells (l := n + 1) (o := alreadyResolvedObj true)
+    (by simp [t₀, n]) ⟨fun q hq => by simp [alreadyResolvedObj] at hq, fun _ h => by simp [alreadyResolvedObj] at h, trivial⟩
+  obtain ⟨hw₇, hx₃⟩ := World.setObj hw₁ hx₂ hw₆.cells (l := n) (o := promiseObj σ.intrinsics (.fulfilled .undefined))
+    (by simp [t₀, n]) ⟨fun q hq => by simp [promiseObj] at hq; subst hq; exact hpp, fun _ h => by simp [promiseObj] at h, trivial⟩
+  have hτ : τ = { ({ t₄ with objs := t₄.objs.set! (n + 1) (alreadyResolvedObj true) } : State) with
+      objs := (t₄.objs.set! (n + 1) (alreadyResolvedObj true)).set! n (promiseObj σ.intrinsics (.fulfilled .undefined)) } := rfl
+  have hxs : Extends s τ := (Extends.modules (s := s) #[r₂]).trans (hinv.ext.trans ((Extends.modules _).trans (hτ ▸ hx₃)))
+  have hwτ : World τ := hτ ▸ hw₇
+  have henv : τ.env? s.envs.size = σ.env? s.envs.size := rfl
+  refine ⟨τ, .object n, ⟨2 * fs.length + 3, fun k hk => ?_⟩, hwτ, hxs, rfl, henv.trans hinv.env, fun i hi => ⟨?_, ?_⟩⟩
+  · obtain ⟨j, rfl⟩ : ∃ j, k = j + 2 := ⟨k - 2, by omega⟩
+    have hprog : evalProgram (j + 2) ⟨[⟨file, m, []⟩]⟩ =
+        (do loadProgram ⟨[⟨file, m, []⟩]⟩; link (j + 2) 0) >>= fun _ => evaluate (j + 2) 0 := by
+      simp [evalProgram, bind_assoc]
+    show run (evalProgram (j + 2) _) s = _
+    rw [hprog, run_bind, hlink j]
+    exact heval j (by omega)
+  · have hlk := functionBindings_lookup s.objs.size fs hnd i hi
+    have he : τ.env? s.envs.size = some (moduleEnvRec s.globalEnv (functionBindings s.objs.size fs)) :=
+      henv.trans hinv.env
+    rw [lookupVar_of_env he (by simp only [moduleEnvRec, hlk]; rfl)]
+    simp only [moduleEnvRec, hlk]; rfl
+  · exact (hinv.closures i hi).kept ((Extends.modules _).trans (hτ ▸ hx₃)).kept
 
 end JS.Logic

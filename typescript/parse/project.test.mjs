@@ -32,7 +32,9 @@ test('project discovery resolves extends, paths, .ts imports, module resolution 
   assert.deepEqual(tr.module.exports, [['main', 'main']]);
   assert.doesNotThrow(() => translateTyped(file));
   put('src/main.ts', "import { n } from '@api/value.ts'; export const main = n;");
-  assert.throws(() => translate(file), /unsupported statement ImportDeclaration/);
+  const graph = translate(file);
+  assert.deepEqual(graph.modules.map(m => [m.file, m.resolved]), [['main.ts', [['@api/value.ts', 1]]], ['value.ts', []]]);
+  assert.deepEqual(graph.modules[0].module.imports, [{ moduleRequest: '@api/value.ts', importName: { tag: 'name', args: ['n'] }, localName: 'n' }]);
   put('src/main.ts', 'export const main = document;');
   assert.throws(() => translate(file), /Cannot find name 'document'/);
   put('tsconfig.json', '{"extends":"./base.json","compilerOptions":{"allowJs":true,"checkJs":true}}');
@@ -78,15 +80,15 @@ export { type Shape as OtherShape };
 export { Shape };`;
   const file = put('main.ts', source);
   const emitted = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
-  assert.deepEqual(translate(file), translate(put('emitted.js', emitted)));
+  assert.deepEqual(translateModule(file).module, translateModule(put('emitted.js', emitted)).module);
   put('tsconfig.json', '{"compilerOptions":{"target":"ES2016","strict":true}}');
-  assert.deepEqual(translate(put('main.ts', 'export class Box { field!: number; }')), translate(put('emitted.js', 'export class Box {}')));
+  assert.deepEqual(translateModule(put('main.ts', 'export class Box { field!: number; }')).module, translateModule(put('emitted.js', 'export class Box {}')).module);
   assert.throws(() => translate(put('main.ts', 'export class Box { field = 1; }')), /assignment-style class field initialization/);
   assert.throws(() => translate(put('main.ts', 'const obj = { get key(): "field" { return "field"; } }; export class Box { [obj.key]!: number; }')), /assignment-style computed class fields/);
   assert.throws(() => translate(put('main.ts', 'export class Box { #field!: number; }')), /private names/);
   put('tsconfig.json', '{"compilerOptions":{"target":"ES2016","strict":true,"experimentalDecorators":true}}');
   assert.throws(() => translate(put('main.ts', 'function dec(target: object, key: string) {} export class Box { @dec declare field: number; }')), /decorators/);
-  assert.equal(translate(put('emitted.js', 'export class Box { field; }')).body[0].args[1].args[2].length, 1);
+  assert.equal(translateModule(put('emitted.js', 'export class Box { field; }')).module.body[0].args[1].args[2].length, 1);
 }));
 
 test('type imports erase, respecting verbatimModuleSyntax', () => projectTest((root, put) => {
@@ -95,10 +97,16 @@ test('type imports erase, respecting verbatimModuleSyntax', () => projectTest((r
   assert.equal(translateTyped(file).module.body.length, 1);
   put('main.ts', "import { type T } from './types'; export const n: T = 1;");
   assert.equal(translateTyped(file).module.body.length, 1);
+  put('values.ts', 'export const v = 1;');
+  const unused = put('unused.ts', "import { v } from './values'; export const n = 1;");
+  assert.deepEqual(translate(unused).modules.map(m => m.file), ['unused.ts']);
   put('tsconfig.json', '{"compilerOptions":{"target":"ESNext","module":"ESNext","verbatimModuleSyntax":true}}');
-  assert.throws(() => translate(file), /unsupported statement ImportDeclaration/);
+  assert.deepEqual(translate(unused).modules.map(m => m.file), ['unused.ts', 'values.ts']);
+  const kept = translateModule(file).module;
+  assert.deepEqual([kept.requests, kept.imports], [['./types'], []]);
   put('main.ts', "export { type T } from './types';");
-  assert.throws(() => translate(file), /only local named value exports/);
+  const reexport = translateModule(file).module;
+  assert.deepEqual([reexport.requests, reexport.indirectExports], [['./types'], []]);
 }));
 
 test('predicates return boolean without call-site narrowing or unchecked assertions', () => projectTest((root, put) => {

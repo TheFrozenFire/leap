@@ -1,5 +1,7 @@
 import Sorting.Merge
 
+open JS.Verify.Lib
+
 namespace Sorting.Merge
 
 open JS JS.Logic

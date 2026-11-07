@@ -61,7 +61,7 @@ def TypedModule.ofJson (j : Lean.Json) : Except String TypedModule := do
   let field := JS.Decode.field "$" j
   return {
     file := ← JS.Decode.string "$.file" (← field "file")
-    module := ← Module.ofJson (← field "module")
+    module := ← Module.ofJson "$.module" (← field "module")
     types := ← JS.Decode.list (JS.Decode.pair Decode.path Decode.ty) "$.types" (← field "types")
     typeArgs := ← JS.Decode.list (JS.Decode.pair Decode.path (JS.Decode.list Decode.ty)) "$.typeArgs"
       (← field "typeArgs")

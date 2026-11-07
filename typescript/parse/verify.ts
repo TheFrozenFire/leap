@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { translateModule } from './ts2ast.ts';
 import { projectArgs } from './project.ts';
@@ -39,6 +39,8 @@ export function generate(file: string, project?: string): string {
   const tr = translateModule(file, project);
   const { source } = tr;
   const fail: (node: ts.Node, message: string) => never = tr.fail;
+  const request = source.statements.find(s => (ts.isImportDeclaration(s) || ts.isExportDeclaration(s)) && s.moduleSpecifier && ts.isStringLiteral(s.moduleSpecifier) && tr.module.requests.includes(s.moduleSpecifier.text));
+  if (request) fail(request, 'modules that import other modules are unsupported');
   const position = (n: ts.Node) => {
     const p = source.getLineAndCharacterOfPosition(n.getStart());
     return `${tr.file}:${p.line + 1}:${p.character + 1}`;
@@ -1159,8 +1161,9 @@ export function generate(file: string, project?: string): string {
         commands.push('end', ...groups[f.group].map(corollaries));
       } else if (!mutual(f)) commands.push(corollaries(f));
     }
-    commands.push(at(source, `theorem ${q(stem + '_module')} {s : State} (hw : World s) :\n    ∃ s', Converges (evalModule · ${q(stem)}.module) s (.ok s.envs.size, s') ∧ World s' ∧ Extends s s' ∧\n      ${q(envName)} s' s.envs.size ${list.map((_, i) => `(s.objs.size + ${2 * i})`).join(' ')} := by\n  obtain ⟨s', hc, hw', hx, hrec, hb⟩ := evalModule_functions (fs := ${fs}) hw ${q(stem + '_module_body')} (by decide) (by\n    intro p hp\n    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hp\n    rcases hp with ${list.map(() => 'rfl').join(' | ')}\n${list.map(f => `    · exact ⟨_, _, _, _, ${q(f.name + 'Fn_eq')}⟩`).join('\n')})\n${list.map((_, i) => `  obtain ⟨h${i}, hc${i}⟩ := hb ${i} (by decide)`).join('\n')}\n${math ? '  obtain ⟨g, b, m, f, fo, hg, hgb, hbv, hf, hfo, hk⟩ := hw\'.mathFloor\n  have hglob : s.globalEnv < s.envs.size := by\n    obtain ⟨g\', _, _, _, hg\', _⟩ := hw.realm.math; exact lt_of_env? hg\'\n  have hmath : lookupVar s\' s.envs.size "Math" = some (.object m) := by\n    rw [lookupVar_outer hrec rfl rfl rfl hglob, ← hx.globalEnv, lookupVar_here hg hgb, hbv]\n' : ''}  exact ⟨s', hc, hw', hx, ⟨${[...list.map((_, i) => 'h' + i), ...list.map((_, i) => 'hc' + i), ...(math ? ['⟨m, f, fo, hmath, hf, hfo, hk⟩'] : [])].join(', ')}⟩⟩`));
-    commands.push(`theorem ${q(stem + '_initial')} :\n    ∃ s', Converges (evalModule · ${q(stem)}.module) initialState (.ok initialState.envs.size, s') ∧ World s' ∧\n      ${q(envName)} s' initialState.envs.size ${list.map((_, i) => `(initialState.objs.size + ${2 * i})`).join(' ')} := by\n  obtain ⟨s', hc, hw, _, he⟩ := ${q(stem + '_module')} world_initialState\n  exact ⟨s', hc, hw, he⟩`);
+    commands.push(at(source, `theorem ${q(stem + '_module')} {s : State} (hw : World s) :\n    ∃ s' v, Converges (evalProgram · ${q(stem)}.program) s (.ok v, s') ∧ World s' ∧ Extends s s' ∧\n      ${q(envName)} s' s.envs.size ${list.map((_, i) => `(s.objs.size + ${2 * i})`).join(' ')} := by\n  obtain ⟨s', v, hc, hw', hx, -, hrec, hb⟩ := evalProgram_functions (file := ${str(basename(tr.file))}) (fs := ${fs}) hw
+    (by decide) (by decide) (by decide) ${q(stem + '_module_body')} (by decide) (by\n    intro p hp\n    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hp\n    rcases hp with ${list.map(() => 'rfl').join(' | ')}\n${list.map(f => `    · exact ⟨_, _, _, _, ${q(f.name + 'Fn_eq')}⟩`).join('\n')})\n${list.map((_, i) => `  obtain ⟨h${i}, hc${i}⟩ := hb ${i} (by decide)`).join('\n')}\n${math ? '  obtain ⟨g, b, m, f, fo, hg, hgb, hbv, hf, hfo, hk⟩ := hw\'.mathFloor\n  have hglob : s.globalEnv < s.envs.size := by\n    obtain ⟨g\', _, _, _, hg\', _⟩ := hw.realm.math; exact lt_of_env? hg\'\n  have hmath : lookupVar s\' s.envs.size "Math" = some (.object m) := by\n    rw [lookupVar_outer hrec rfl rfl rfl hglob, ← hx.globalEnv, lookupVar_here hg hgb, hbv]\n' : ''}  exact ⟨s', v, hc, hw', hx, ⟨${[...list.map((_, i) => 'h' + i), ...list.map((_, i) => 'hc' + i), ...(math ? ['⟨m, f, fo, hmath, hf, hfo, hk⟩'] : [])].join(', ')}⟩⟩`));
+    commands.push(`theorem ${q(stem + '_initial')} :\n    ∃ s' v, Converges (evalProgram · ${q(stem)}.program) initialState (.ok v, s') ∧ World s' ∧\n      ${q(envName)} s' initialState.envs.size ${list.map((_, i) => `(initialState.objs.size + ${2 * i})`).join(' ')} := by\n  obtain ⟨s', v, hc, hw, _, he⟩ := ${q(stem + '_module')} world_initialState\n  exact ⟨s', v, hc, hw, he⟩`);
     // Recursive models and loop models are well-founded definitions, irreducible already.
     const opaque = order.filter(f => !contractOf(f).spec && !f.recursive && !mutual(f)).map(f => q(f.name));
     if (opaque.length) commands.push(`attribute [irreducible] ${opaque.join(' ')}`);

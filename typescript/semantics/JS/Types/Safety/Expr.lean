@@ -140,10 +140,10 @@ theorem safe_ident {x : String} {vt : VarTy} {τ : Ty} (hx : Γ.lookup x = some 
       (ExprR env Γ σ τ (Φ.refine x (τ.narrowTruthy true)) (Φ.refine x (τ.narrowTruthy false)))
       (run (evalExpr (k + 1) env (.ident x)) s) := by
   simp only [evalExpr]
-  obtain ⟨l, b, bs, hb, _⟩ := ht.flow.vars x vt hx
+  obtain ⟨l, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
   cases hv : b.value with
   | none =>
-    rw [run_getBinding_none ht.store hb hv]
+    rw [run_getBinding_none ht.store hb hbs hv]
     exact Out.throwError ht.store ht.library.toRealmOK _ _
   | some v =>
     rw [Logic.run_getBinding (hb.lookupBinding ht.store) hv]

@@ -414,14 +414,19 @@ impl<C: Core> Elab<C> {
         let mut pairs = Vec::new();
         for ((h, t), p) in tgts.iter().zip(pats) {
             self.goal_type(g);
-            let (p, ty) = match p {
-                Pat::Typed(p2, ty_stx) => {
-                    let ty = self.elab_type(&ty_stx)?;
-                    (Pat::Typed(p2, ty_stx), Some(ty))
-                }
+            // The type and the target are synthesized together (Lean's `rcases` runs in one
+            // `withSynthesize`), so the type's tactic blocks run.
+            let (p, ty_stx) = match p {
+                Pat::Typed(p2, ty_stx) => (Pat::Typed(p2, ty_stx.clone()), Some(ty_stx)),
                 p => (p, None),
             };
-            let e = self.with_synthesize(|el| el.elab_ensuring(t, ty))?;
+            let e = self.with_synthesize(|el| {
+                let ty = match &ty_stx {
+                    Some(s) => Some(el.elab_type(s)?),
+                    None => None,
+                };
+                el.elab_ensuring(t, ty)
+            })?;
             let e = self.m.instantiate_mvars(e);
             let x = match (self.m.st_ref().get(e), h) {
                 (E::FVar(x), None) => x,

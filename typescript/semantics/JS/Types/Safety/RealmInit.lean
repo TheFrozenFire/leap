@@ -219,7 +219,7 @@ def globalValue? (s : State) : String → Option Value → Bool
 /-- The globals are bound in the global environment record, with values of their types. -/
 def globals? (s : State) : Bool :=
   match s.env? s.globalEnv with
-  | some g => globals.all fun xv => match g.vars.lookup xv.1 with
+  | some g => g.indirect.isEmpty && globals.all fun xv => match g.vars.lookup xv.1 with
     | some b => globalValue? s xv.1 b.value
     | none => false
   | none => false
@@ -402,13 +402,14 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
   simp only [realm?, Bool.and_eq_true, and_assoc] at h
   obtain ⟨hmath, hglob, hop, hap, hsp, hex, hvals, hnext, haip, hip, hsvals, hsnext, hsip, harr, hstr, hcl⟩ := h
   obtain ⟨m, mo, hml, hmo, hmk, hme, hmp, hmlib, hmf⟩ := mathOK?_sound hmath
-  obtain ⟨g, hg, hgv⟩ : ∃ g, s.env? s.globalEnv = some g ∧ ∀ xv ∈ globals, ∃ b, g.vars.lookup xv.1 = some b ∧
-      globalValue? s xv.1 b.value = true := by
+  obtain ⟨g, hg, hgi, hgv⟩ : ∃ g, s.env? s.globalEnv = some g ∧ g.indirect = [] ∧
+      ∀ xv ∈ globals, ∃ b, g.vars.lookup xv.1 = some b ∧ globalValue? s xv.1 b.value = true := by
     unfold globals? at hglob
     split at hglob
     · rename_i g hg
-      refine ⟨g, hg, fun xv hxv => ?_⟩
-      have := List.all_eq_true.mp hglob xv hxv
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hglob
+      refine ⟨g, hg, hglob.1, fun xv hxv => ?_⟩
+      have := List.all_eq_true.mp hglob.2 xv hxv
       split at this
       · rename_i b hb; exact ⟨b, hb, this⟩
       · cases this
@@ -417,7 +418,14 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
     ⟨m, .record mathFields, rfl, by simp [realmStoreTy, hml], sub_refl _⟩
   -- the store
   have hstore : StoreOK (realmStoreTy s) s := by
-    refine ⟨fun l d hd => ?_, fun l bs hb => ?_, hc⟩
+    refine ⟨fun l d hd => ?_, fun l bs hb => ?_, hc, fun l bs hb => ?_⟩
+    rotate_right
+    · simp only [realmStoreTy] at hb
+      split at hb
+      · rename_i hl
+        subst hl
+        exact ⟨g, hg, hgi⟩
+      · cases hb
     · rcases realmStoreTy_objs hd with ⟨hl, rfl⟩ | ⟨o, name, F, hl, ho, hk, hF, rfl⟩
       · rw [hml] at hl
         cases hl
