@@ -1208,10 +1208,6 @@ impl Meta {
         let t = self.consume_let(t);
         let s = self.consume_let(s);
         match (self.st.get(t), self.st.get(s)) {
-            // Literals are equal by value (Lean's `Literal` BEq); naturals beyond `u64` and strings
-            // are not shared in the store.
-            (E::BigNat(_), E::BigNat(_)) => Ok(lb(t == s || self.nat_value(t) == self.nat_value(s))),
-            (E::Str(i), E::Str(j)) => Ok(lb(t == s || self.st.ex.strs[i as usize] == self.st.ex.strs[j as usize])),
             (E::Nat(_) | E::BigNat(_) | E::Str(_), E::Nat(_) | E::BigNat(_) | E::Str(_)) => Ok(lb(t == s)),
             (E::Sort(u), E::Sort(v)) => Ok(lb(self.is_level_defeq(u, v))),
             (E::Lam(..), E::Lam(..)) | (E::Pi(..), E::Pi(..)) => {
