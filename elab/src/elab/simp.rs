@@ -890,14 +890,17 @@ impl<C: Core> Elab<C> {
             let h = self.get_proof(r)?;
             let mut next = cur.clone();
             next[i] = r.expr;
-            // The dependent instances and proofs at the new argument.
+            // The dependent instances and proofs at the new argument. A proof is cast unless the
+            // rewrite is by reflexivity (Lean's `removeUnnecessaryCasts`).
             for &k in &deps {
+                if kinds[k] == Kind::Cast {
+                    next[k] = if r.proof.is_none() { cur[k] } else { self.cast_dep_proof(f, &cur, i, k, r.expr, h)? };
+                    continue;
+                }
                 let d = self.simp_param_type(f, &next, k)?;
                 let at = self.m.infer(cur[k])?;
                 next[k] = if self.m.is_def_eq(at, d)? {
                     cur[k]
-                } else if kinds[k] == Kind::Cast {
-                    self.cast_dep_proof(f, &cur, i, k, r.expr, h)?
                 } else {
                     match self.m.synth_instance(d)? {
                         Some(v) => v,
