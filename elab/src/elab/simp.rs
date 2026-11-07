@@ -2212,15 +2212,11 @@ impl<C: Core> Elab<C> {
         Ok(ctx)
     }
 
-    /// Lean's `getEqnsFor?` for a definition by structural or well-founded recursion: its
-    /// equation lemmas `c.eq_1`, `c.eq_2`, … in the environment.
+    /// Lean's `getEqnsFor?` for a definition by structural or well-founded recursion or by a
+    /// fixpoint: its equation lemmas `c.eq_1`, `c.eq_2`, … in the environment.
     fn recursive_eqns(&mut self, c: Name) -> Option<Vec<Name>> {
-        let unary = self.m.st().names.str(c, "_unary");
-        let recursive = self.m.info().structural_rec.contains_key(&c) || self.m.find(unary).is_some() || {
-            let wf_fix = self.m.n("WellFounded.fix");
-            let crate::env::Kind::Def { value, .. } = self.m.find(c)?.kind else { return None };
-            self.mentions_const(value, wf_fix)
-        };
+        let info = self.m.info();
+        let recursive = info.structural_rec.contains_key(&c) || info.wf_rec.contains(&c) || info.partial_fixpoint.contains(&c);
         if !recursive {
             return None;
         }
@@ -2233,22 +2229,6 @@ impl<C: Core> Elab<C> {
             out.push(eq);
         }
         (!out.is_empty()).then_some(out)
-    }
-
-    fn mentions_const(&self, e: Expr, c: Name) -> bool {
-        let st = self.m.st_ref();
-        let mut stack = vec![e];
-        while let Some(e) = stack.pop() {
-            match st.get(e) {
-                E::Const(d, _) if d == c => return true,
-                E::App(f, a) => stack.extend([f, a]),
-                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
-                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-                E::Proj(_, _, x) => stack.push(x),
-                _ => {}
-            }
-        }
-        false
     }
 
     pub(super) fn add_local_thm_pub(&mut self, ctx: &mut SimpCtx, c: Name) -> R<()> {
