@@ -42,4 +42,30 @@ def LevelListSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
       List.Forall₂ (Rd.ofEngine names self).LvlReads levels.val us →
       EnginePost W names G Δ self (.Ok l, self') (fun _ _ R result => R.LvlsReads result us)
 
+/-- Equality with the store's zero level certifies semantic zero and preserves
+ the engine invariant. -/
+def LevelEqZeroSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self l equal self', nbe.Engine.level_eq self l 0#u32 = ok (equal, self') →
+    ∀ G Δ u, Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
+      EnginePost W names G Δ self (.Ok equal, self') (fun _ _ _ b => b = true → u = Lvl.zero)
+
+/-- The binder primitive lifts a verified telescope continuation using a
+ rigid variable fresh for its captured type and domain. -/
+def TelescopeBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.telescope_signature_closure_call_once W names fs →
+  ∀ self dom p k out,
+    nbe.Engine.under
+      ⟨Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureError.call_once fs⟩
+      self dom (p, k) = ok out →
+    ∀ G Δ P D, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
+      ReadsVal (Rd.ofEngine names self) dom D → P.Below Δ.depth → D.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ dom →
+      EnginePost W names G Δ self out (fun _ G' _ sig =>
+        ∀ i, i < 64 → sig.argument_props.val.testBit i = true →
+          ∀ Δ'', Δ''.Current G'.locals → (G.pairOrigin p dom).Allows Δ'' →
+            ∃ x B, P.Fresh x ∧ D.Fresh x ∧
+              InstD W Δ'' P (.rigidVar x D) B ∧
+              Derives W Δ'' (.teleArg B (k.val + 1) i))
+
 end Kernel.Proof.Nbe.NeedsBC
