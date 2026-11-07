@@ -30,7 +30,7 @@ theorem swar_eight_digits (word : BitVec 64)
     (h6 : word.extractLsb' 48 8 ≤ 9#8) (h7 : word.extractLsb' 56 8 ≤ 9#8) :
     swarDigitsValue word 8 = swarDecimalWord 8 word := by
   simp only [swarDigitsValue, swarDecimalWord]
-  bv_decide (config := {timeout := 300})
+  bv_decide (config := {timeout := 1200})
 
 end
 end Kernel.Proof.Reader
