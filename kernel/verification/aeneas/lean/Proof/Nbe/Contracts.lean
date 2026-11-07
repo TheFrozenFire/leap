@@ -585,8 +585,11 @@ def as_nat_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def projection_type_loop0_loop0 (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def infer_compound_closure_1_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def infer_compound_closure_1_call_once (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  ∀ check, InferLevelContractBT W names check (fun self env body a =>
+    Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Error.call_once
+      fs (env, check, body) (self, a))
 def infer_compound_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ self env body a out,
@@ -972,7 +975,10 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Error.call_once.admissible
+      (fun f => ∀ check, InferLevelContractBT W names check
+        (fun self env body a => f (env, check, body) (self, a)))
+      (by unfold InferLevelContractBT; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once.admissible
       (fun f => ∀ self env body a out, f (env, body) (self, a) = ok out →
