@@ -22,9 +22,11 @@ struct Reference {
     group: FxHashMap<Name, Vec<Name>>,
 }
 
-/// The pinned arithmetic packages, one per supported Lean release.
-const REFERENCES: [&str; 2] = [
+/// The pinned arithmetic packages, one per supported Lean release, in the
+/// order they are tried; each is loaded when it is first tried.
+const REFERENCES: [&str; 3] = [
     include_str!("nat_reference/v4.34.1.ndjson"),
+    include_str!("nat_reference/v4.35.0.ndjson"),
     include_str!("nat_reference/v4.29.1.ndjson"),
 ];
 
@@ -314,11 +316,17 @@ impl Match<'_> {
 /// Whether operation `name`'s whole defining package is one of the pinned
 /// references.
 pub fn authorized(t: &Terms, env: &Environment, name: Name) -> bool {
-    static LOADED: OnceLock<Vec<Reference>> = OnceLock::new();
-    LOADED
-        .get_or_init(|| REFERENCES.map(Reference::load).into())
-        .iter()
-        .any(|reference| matches(reference, t, env, name))
+    static LOADED: [OnceLock<Reference>; REFERENCES.len()] =
+        [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    let mut i = 0;
+    while i < REFERENCES.len() {
+        let reference = LOADED[i].get_or_init(|| Reference::load(REFERENCES[i]));
+        if matches(reference, t, env, name) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> bool {

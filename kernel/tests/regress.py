@@ -7,6 +7,8 @@
   verdict (it declines, times out or crashes) we must decline or run out of time or memory too.
 - `catalog/`: langbench-eval's soundness-bug witnesses, which must be rejected.
 - `official-findings/`: inputs the official kernel wrongly accepts, which must be rejected.
+- `slices/`: valid proofs by computation from verification projects (`tests/slices/`, made by
+  `tests/slice.py`), which must be accepted within the timeout.
 
 A rejected input that declares unsafe or partial constants may be declined instead: this
 checker does not vouch for unsafe code, and declining does not accept it.
@@ -83,6 +85,11 @@ def rejected_cases():
             yield expected, f"{prefix}/{path.relative_to(root)}", path, TIMEOUT
 
 
+def slice_cases():
+    for path in sorted((ROOT / "tests/slices").glob("*.ndjson.gz")):
+        yield ACCEPT, f"slices/{path.name}", path, TIMEOUT
+
+
 def check(path, timeout, threads):
     """Check the input at `path` with `threads` checking threads: the outcome (an exit code,
     "timeout" or "out-of-memory") and what the checker wrote to standard error."""
@@ -102,7 +109,7 @@ def check(path, timeout, threads):
 
 
 def cases():
-    return list(arena_cases()) + list(conleche_cases()) + list(rejected_cases())
+    return list(arena_cases()) + list(conleche_cases()) + list(rejected_cases()) + list(slice_cases())
 
 
 def run(case):

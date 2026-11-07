@@ -59,7 +59,7 @@ The engine keeps the premises the supplied soundness sketch needs from the runti
 - Conversion of λs compares domains and, at the innermost λ, the fully inferred body types; η compares the domain and the type of the other side applied to the fresh variable.
 - Proof irrelevance requires the type of one side to be a proposition and the two types to convert.
 - Iota and quotient reduction check that the constructor application inhabits the major premise's family instance whenever the family may be a proposition (its universe is not provably positive).
-- Literal arithmetic uses big integers only for operations whose transitive defining package matches a pinned reference, one per supported Lean release (`src/nat_reference/`: 4.34.1 and 4.29.1, extracted from each release's Init export by `verification/extract_nat_reference.py`); otherwise literals unfold to constructors.
+- Literal arithmetic uses big integers only for operations whose transitive defining package matches a pinned reference, one per supported Lean release (`src/nat_reference/`: 4.35.0, 4.34.1 and 4.29.1, extracted from each release's Init export by `verification/extract_nat_reference.py`); otherwise literals unfold to constructors.
 - A K-like recursor reduces only on the constructor its major premise's type forces; when the type forces none, the application is stuck, and the major premise, a proof, is never normalized.
 - Unsafe inductive declarations are declined.
 - The structural argument probe accepts only identical values, pairs already proven equal, and congruent heads, spines, closures, sorts and literals; it uses no reduction, η or proof irrelevance.
@@ -73,13 +73,14 @@ Arithmetic stays in range without runtime overflow checks: the verified modules 
 
 - the Arena's 226 small tests, with the outcome from their YAML files;
 - con-leche's 496 end-to-end fixtures (github.com/leanprover/con-leche at `e3fd221`), with con-leche's own expectations; where con-leche gives no verdict, this checker must decline or run out of time or memory too;
-- langbench-eval's 104 soundness-bug witnesses and the 2 official-kernel findings, which must be rejected; those that declare unsafe or partial constants may be declined instead.
+- langbench-eval's 104 soundness-bug witnesses and the 2 official-kernel findings, which must be rejected; those that declare unsafe or partial constants may be declined instead;
+- 2 slices of CompPoly (`tests/slices/`, made by `tests/slice.py`): `KoalaBear.sextic_trace_chain` and `Montgomery.Native64x4.subLimbs_borrow_eq_one_iff`, proofs by computation over a Lean 4.35.0 environment, which must be accepted within the timeout.
 
 `tests/deviations.tsv` lists the 75 con-leche fixtures where this checker deliberately differs, each with its reason. In short: recursor records must equal the generated recursors (con-leche installs its own and ignores the stream's) and type records the block's metadata; auxiliary recursors are identified by name and nested occurrences structurally, as in the official kernel, where con-leche identifies them up to definitional equality; malformed streams are rejected; custom axioms are ordinary declarations; `Empty` and `And` are not pinned; and a few accepts rest on proof irrelevance or level equivalence where con-leche declines or rejects.
 
-The suite passes all 828 cases. The unit tests (36) cover the JSON reader, the ingest fast path against the general reader, the hash table, both pinned arithmetic references, and finite-model checks of inference and conversion.
+The suite passes all 830 cases. The unit tests (44) cover the JSON reader, the ingest fast path against the general reader, the hash table, the pinned arithmetic references, and finite-model checks of inference and conversion.
 
-On the same suite, sokonanoda (revision `9a021b6`, with the Arena's flags) passes 714 of 828. It accepts 81 inputs that must be rejected: 58 con-leche fixtures, among them recursors with a K flag their inductive does not admit, swapped or missing recursor rules and large elimination from a nested Prop inductive, and 23 soundness witnesses, mostly counterfeit or redefined axioms and `False`, which its all-axioms mode admits. It exits with an internal error on 12 inputs, among them forged Nat and String literal packages.
+On the suite without the slices, sokonanoda (revision `9a021b6`, with the Arena's flags) passes 714 of 828. It accepts 81 inputs that must be rejected: 58 con-leche fixtures, among them recursors with a K flag their inductive does not admit, swapped or missing recursor rules and large elimination from a nested Prop inductive, and 23 soundness witnesses, mostly counterfeit or redefined axioms and `False`, which its all-axioms mode admits. It exits with an internal error on 12 inputs, among them forged Nat and String literal packages.
 
 ## Measurements
 
@@ -87,10 +88,20 @@ Instruction counts are user-mode instructions of the whole process (`perf stat -
 
 | Input | Instructions | Peak memory |
 | --- | ---: | ---: |
-| init | 28.4 G | 2.1 GB |
-| Mathlib | 626 G | 9.2 GB |
+| init | 28.6 G | 2.1 GB |
+| Mathlib | 625 G | 9.3 GB |
 
 For comparison on the same host, sokonanoda (revision `9a021b6`, built as the Arena builds it, for the native processor and profile-guided) executes 30.0 G instructions on init and 540 G on Mathlib. Wall times on this shared host vary with its load; the idle-machine figures in the summary are for revision `0bd12f8`, before the profile-guided build, run scheduling and the hash table.
+
+Three proofs by computation from verification projects on Lean 4.35.0, each checked in a slice export of its dependency closure (`tests/slice.py`) at `KERNEL_THREADS=1`, net of the same slice with the proof replaced by an axiom; the official kernel is the Arena's `official` checker (Lean 4.34.1) on the same slices:
+
+| Declaration | Instructions | Official kernel |
+| --- | ---: | ---: |
+| CompPoly `KoalaBear.sextic_trace_chain`, a 258-step `by rfl` over KoalaBear field arithmetic | 0.048 G | 0.22 G |
+| CompPoly `Montgomery.Native64x4.subLimbs_borrow_eq_one_iff`, `omega` over `UInt64` limbs | 0.020 G | 0.091 G |
+| CompStark `CompStark.Iop.wideBatch5Statement_secureRo`, `decide +kernel` | 7.5 G | 26.1 G |
+
+All three depend on literal arithmetic: without the 4.35.0 reference, `Nat.mod`, whose defining package differs from 4.34.1's, unfolds to its definition on every use, and none of the three checks finishes within 60 seconds.
 
 ## What the semantic argument would prove
 

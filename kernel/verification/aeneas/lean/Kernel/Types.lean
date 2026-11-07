@@ -559,7 +559,7 @@ structure native.Reference where
     rustc_hash.FxBuildHasher alloc.alloc.Global
 
 /-- [leap_kernel::native::Match]
-    Source: 'src/native.rs', lines 166:0-175:1 -/
+    Source: 'src/native.rs', lines 168:0-177:1 -/
 structure native.Match where
   actual : term.Terms
   env : env.Environment
@@ -573,12 +573,12 @@ structure native.Match where
   reference_params : Slice Std.U32
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::expr::{closure}]
-    Source: 'src/native.rs', lines 221:52-221:79 -/
+    Source: 'src/native.rs', lines 223:52-223:79 -/
 @[reducible]
 def native.Match.expr.closure := native.Match
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::kind::{closure}]
-    Source: 'src/native.rs', lines 302:45-306:21 -/
+    Source: 'src/native.rs', lines 304:45-308:21 -/
 @[reducible]
 def native.Match.kind.closure := native.Match
 
@@ -1075,28 +1075,24 @@ inductive nbe.Ty where
 | Term : nbe.EnvId → Std.U32 → nbe.Ty
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::names::{closure}]
-    Source: 'src/native.rs', lines 244:50-244:76 -/
+    Source: 'src/native.rs', lines 246:50-246:76 -/
 @[reducible]
 def native.Match.names.closure := native.Match
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure#1}]
-    Source: 'src/native.rs', lines 193:58-193:68 -/
+    Source: 'src/native.rs', lines 195:58-195:68 -/
 @[reducible]
 def native.Match.level.closure_1 := Std.U32
 
 /-- [leap_kernel::native::{leap_kernel::native::Match<'_0>}::level::{closure}]
-    Source: 'src/native.rs', lines 192:48-192:58 -/
+    Source: 'src/native.rs', lines 194:48-194:58 -/
 @[reducible]
 def native.Match.level.closure := Std.U32
 
-/-- [leap_kernel::native::authorized::{closure#1}]
-    Source: 'src/native.rs', lines 321:13-321:57 -/
-def native.authorized.closure_1 := term.Terms × env.Environment × Std.U32
-
 /-- [leap_kernel::native::authorized::{closure}]
-    Source: 'src/native.rs', lines 319:21-319:62 -/
+    Source: 'src/native.rs', lines 323:46-323:79 -/
 @[reducible]
-def native.authorized.closure := Unit
+def native.authorized.closure := Std.Usize
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::expr_record::{closure}]
     Source: 'src/parse.rs', lines 478:25-478:48 -/
@@ -1298,7 +1294,7 @@ def parse.uint.closure := Unit
 def json.Value.as_u64.closure := Unit
 
 /-- [leap_kernel::native::{leap_kernel::native::Reference}::record::{closure}]
-    Source: 'src/native.rs', lines 112:25-116:21 -/
+    Source: 'src/native.rs', lines 114:25-118:21 -/
 @[reducible]
 def native.Reference.record.closure := parse.Input
 
