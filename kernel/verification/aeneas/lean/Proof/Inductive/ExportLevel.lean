@@ -20,14 +20,20 @@ private theorem term_level {before after environment locals node level result}
   exact ⟨hw.levels (Levels.level_wf hw.terms.levels hr hu) growth,
     ⟨.refl _, growth, .refl _⟩, read⟩
 
-/-- Exporting an evaluator universe preserves its exact structural level reading and all term-store invariants. Only term storage changes; evaluator storage, declarations and checker fields retain their values. -/
-theorem export_level_spec (locals : U32 → Option ConLeche.Expr) :
-    ∀ before level result after value,
-      Terms.StoreInvariant before.t before.env locals →
+private theorem export_level_refines
+    (Invariant : term.Terms → env.Environment → Prop)
+    (construct : ∀ {before after environment node level result},
+      Invariant before environment →
+      Levels.NodeReads environment.name_keys before.u.levels node level →
+      term.Terms.level before node = ok (result, after) →
+      Invariant after environment ∧ ReadingExtends before after environment environment ∧
+        LevelReads environment.name_keys after.u.levels result level) :
+    ∀ (before : nbe.Engine) level result (after : nbe.Engine) value,
+      Invariant before.t before.env →
       LevelReads before.env.name_keys before.s.u.levels level value →
       nbe.Engine.export_level before level = ok (result, after) →
       after = {before with t := after.t} ∧
-      Terms.StoreInvariant after.t before.env locals ∧
+      Invariant after.t before.env ∧
       ReadingExtends before.t after.t before.env before.env ∧
       LevelReads before.env.name_keys after.t.u.levels result value := by
   partial_induct nbe.Engine.export_level
@@ -43,20 +49,20 @@ theorem export_level_spec (locals : U32 → Option ConLeche.Expr) :
     subst node
     obtain ⟨⟨index, terms⟩, hl, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨rfl, term_level hw .zero hl⟩
+    exact ⟨rfl, construct hw .zero hl⟩
   | param stored structuralName =>
     have eq := Option.some.inj (indexed.symm.trans stored)
     subst node
     obtain ⟨⟨index, terms⟩, hl, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨rfl, term_level hw (.param structuralName) hl⟩
+    exact ⟨rfl, construct hw (.param structuralName) hl⟩
   | succ stored child =>
     have eq := Option.some.inj (indexed.symm.trans stored)
     subst node
     obtain ⟨⟨index, intermediate⟩, hc, h⟩ := bind_eq_ok h
     obtain ⟨frame, hw', growth, read⟩ := ih _ _ _ _ _ hw child hc
     obtain ⟨⟨out, terms⟩, hl, h⟩ := bind_eq_ok h
-    obtain ⟨invariant, more, read'⟩ := term_level hw' (.succ read) hl
+    obtain ⟨invariant, more, read'⟩ := construct hw' (.succ read) hl
     cases Result.ok_injective h
     refine ⟨?_, invariant, Terms.readingExtends_trans growth more, read'⟩
     rw [frame]
@@ -79,7 +85,7 @@ theorem export_level_spec (locals : U32 → Option ConLeche.Expr) :
     have read2' := read2
     rw [environment1] at read2'
     obtain ⟨⟨out, terms⟩, hl, h⟩ := bind_eq_ok h
-    obtain ⟨invariant, more, read'⟩ := term_level
+    obtain ⟨invariant, more, read'⟩ := construct
       (by simpa only [environment1] using hw2) (.max (read1.mono (.refl _) growth2'.levels) read2') hl
     cases Result.ok_injective h
     refine ⟨?_, invariant, Terms.readingExtends_trans (Terms.readingExtends_trans growth1 growth2') more, read'⟩
@@ -103,11 +109,38 @@ theorem export_level_spec (locals : U32 → Option ConLeche.Expr) :
     have read2' := read2
     rw [environment1] at read2'
     obtain ⟨⟨out, terms⟩, hl, h⟩ := bind_eq_ok h
-    obtain ⟨invariant, more, read'⟩ := term_level
+    obtain ⟨invariant, more, read'⟩ := construct
       (by simpa only [environment1] using hw2) (.imax (read1.mono (.refl _) growth2'.levels) read2') hl
     cases Result.ok_injective h
     refine ⟨?_, invariant, Terms.readingExtends_trans (Terms.readingExtends_trans growth1 growth2') more, read'⟩
     rw [frame2, frame1]
+
+
+/-- Exporting an evaluator universe preserves its exact structural level reading and all term-store invariants. Only term storage changes; evaluator storage, declarations and checker fields retain their values. -/
+theorem export_level_spec (locals : U32 → Option ConLeche.Expr) :
+    ∀ before level result after value,
+      Terms.StoreInvariant before.t before.env locals →
+      LevelReads before.env.name_keys before.s.u.levels level value →
+      nbe.Engine.export_level before level = ok (result, after) →
+      after = {before with t := after.t} ∧
+      Terms.StoreInvariant after.t before.env locals ∧
+      ReadingExtends before.t after.t before.env before.env ∧
+      LevelReads before.env.name_keys after.t.u.levels result value :=
+  export_level_refines (fun terms environment => Terms.StoreInvariant terms environment locals)
+    (fun hw hr h => term_level hw hr h)
+
+/-- Universe export requires only readable term storage; it preserves `TermsWF` and every existing reading and returns the exact structural universe of its input evaluator level. -/
+theorem export_level_terms_spec (locals : U32 → Option ConLeche.Expr) :
+    ∀ before level result after value,
+      Terms.TermsWF before.t before.env locals →
+      LevelReads before.env.name_keys before.s.u.levels level value →
+      nbe.Engine.export_level before level = ok (result, after) →
+      after = {before with t := after.t} ∧
+      Terms.TermsWF after.t before.env locals ∧
+      ReadingExtends before.t after.t before.env before.env ∧
+      LevelReads before.env.name_keys after.t.u.levels result value :=
+  export_level_refines (fun terms environment => Terms.TermsWF terms environment locals)
+    (fun hw hr h => Terms.terms_level_wf hw hr h)
 
 /-- The named level-export obligation follows from the concrete term-store invariant without an evaluator assumption. -/
 theorem export_level_contract (locals : U32 → Option ConLeche.Expr) :
