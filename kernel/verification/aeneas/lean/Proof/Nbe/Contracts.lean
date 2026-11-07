@@ -14,6 +14,11 @@ set_option maxHeartbeats 2000000
 def TermsMatch (W : World) (self : nbe.Engine) : Prop :=
   ∀ view e n, nbe.Engine.view self = ok view → nbe.View.node view e = ok n → W.node e = some n
 
+/-- Every readable source universe level has its exact interpretation in the world. -/
+def LevelsComplete (W : World) (en : nbe.Engine) : Prop :=
+  ∀ j u, Spec.LevelReads en.env.name_keys en.t.u.levels j u →
+    W.level j = some (fun φ => ConLeche.Level.eval φ u)
+
 /-- A stored declaration reads as a declaration record: the same type term,
 kind and flags, and its universe parameters as structural names. -/
 structure DeclInfoReads (e : env.Environment) (d : env.Decl) (di : DeclInfo) : Prop where
@@ -39,6 +44,7 @@ structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
   natOp : ∀ n s, (Spec.arenaData en.env.names)[n.val]? = some s →
     nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n)
   authorized : ∀ n, native.authorized en.t en.env n = ok true → W.authorized n
+  levelsComplete : LevelsComplete W en
 
 /-- The engine's checking frame: its binder depth, checking scope and universe
 parameters, local context, and term-level locals. Each local of the frame is the
