@@ -21,10 +21,11 @@ elab "guard_cursor_call" h:ident fn:ident : tactic => withMainContext do
     throwError "expected a bind"
   let args := lhs.getAppArgs
   let call := args[args.size - 2]!
-  unless fn.getId.eraseMacroScopes == `any || call.getAppFn.isConstOf (← realizeGlobalConstNoOverloadWithInfo fn) do
+  unless call.getAppFn.isConstOf (← realizeGlobalConstNoOverloadWithInfo fn) do
     throwError "different cursor call"
 
 open Lean Elab Tactic Meta in
+/-- Recognize a generated monadic bind without unfolding its computation. -/
 elab "guard_cursor_bind" h:ident : tactic => withMainContext do
   let ht ← inferType (mkFVar (← getFVarId h))
   let args := ht.getAppArgs

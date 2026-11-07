@@ -30,15 +30,13 @@ theorem bytewise_natural_loop_beforeNewline :
     · rename_i hb
       repeat' (first
         | dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-        | simp only [bind_ok, lift, Aeneas.Std.bind_assoc] at h)
+        | simp only [bind_ok, lift] at h)
       split at h
       · simp only [bind_ok] at h
         cases Result.ok_injective h
         exact hc
       · rename_i hd
-        repeat' (first
-          | dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-          | simp only [bind_ok, lift, Aeneas.Std.bind_assoc] at h)
+        simp only [bind_ok, Aeneas.Std.bind_assoc] at h
         obtain ⟨next, hn, h⟩ := bind_eq_ok h
         have hadd := UScalar.add_equiv len 1#usize
         rw [hn] at hadd
@@ -85,7 +83,7 @@ theorem natural_beforeNewline {c : ingest.Exact} {number : Option U64} {out : in
     (hc : BeforeNewline c) (h : ingest.Exact.natural c = ok (number, out)) :
     out.bytes = c.bytes ∧ BeforeNewline out := by
   unfold ingest.Exact.natural at h
-  simp only [core.slice.index.Slice.index, core.slice.index.SliceIndexRangeFromUsizeSlice,
+  simp only [core.slice.index.Slice.index,
     core.slice.index.SliceIndexRangeFromUsizeSlice.index] at h
   split at h
   · simp only [bind_ok] at h
