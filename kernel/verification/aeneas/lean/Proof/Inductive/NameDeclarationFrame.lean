@@ -65,6 +65,7 @@ theorem name_declarations {before after text resultName}
     (h : env.Environment.name before text = ok (resultName, after)) :
     after.decls = before.decls := by
   unfold env.Environment.name at h
+  simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
   obtain ⟨found, _, h⟩ := bind_eq_ok h
   cases found with
   | some value => cases Result.ok_injective h; rfl

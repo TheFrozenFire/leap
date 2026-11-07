@@ -26,6 +26,7 @@ theorem nonrec_structure_of_test {W G Δ names self n}
       ⟨self.t, self.s, self.nodes, self.meta, self.env, alloc.vec.Vec.deref self.locals, self.known⟩ n = ok true) :
     NonrecStructure W n := by
   unfold nbe.View.nonrec_structure at h
+  simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
   rcases hi.world.decls n with ⟨d, di, hd, hw, hr⟩ | ⟨hd, -⟩
   · rw [show std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
         rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
