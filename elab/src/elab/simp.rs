@@ -119,6 +119,8 @@ pub struct SimpCtx {
     pub cfg: SimpCfg,
     /// Whether the default simprocs run.
     pub simprocs: bool,
+    /// The simprocs given as arguments, which run when the default ones do not.
+    pub listed_simprocs: FxHashSet<Name>,
     pub erased_simprocs: FxHashSet<Name>,
     pub unfold_pre: Option<UnfoldPre>,
     /// A step of `norm_cast`'s `derive`, whose `post` method replaces simp's rewriting.
@@ -147,6 +149,7 @@ impl SimpCtx {
             local_post: Trie::new(),
             cfg,
             simprocs: true,
+            listed_simprocs: FxHashSet::default(),
             erased_simprocs: FxHashSet::default(),
             unfold_pre: None,
             norm_cast: None,
@@ -524,6 +527,24 @@ impl<C: Core> Elab<C> {
         let nat = self.m.st().cnst(nat, &[]);
         let inst = self.mk_const_app("instOfNatNat", &[], &[lit]);
         self.mk_const_app("OfNat.ofNat", &[crate::level::LevelStore::ZERO], &[nat, lit, inst])
+    }
+
+    /// Whether `c` names a simproc (Lean's `Simp.isSimproc`/`isBuiltinSimproc`).
+    fn is_simproc(&self, c: Name) -> bool {
+        self.m.info().simprocs.iter().any(|s| s.name == c)
+    }
+
+    /// Lean's `getOfNatValue? e ty`: `n` of `OfNat.ofNat ty n _` with `n` a raw literal.
+    fn of_nat_value(&self, e: Expr, ty: &str) -> Option<u64> {
+        let st = self.m.st_ref();
+        let (f, args) = st.app_args(e);
+        if st.const_name(f) != Some(self.m.k().of_nat) || args.len() != 3 || st.head_const(args[0]).map(|c| st.names.display(c).to_string()).as_deref() != Some(ty) {
+            return None;
+        }
+        match st.get(args[1]) {
+            E::Nat(n) => Some(n),
+            _ => None,
+        }
     }
 
     fn is_of_nat_lit(&self, e: Expr) -> bool {
@@ -1910,7 +1931,10 @@ impl<C: Core> Elab<C> {
     // Simprocs.
 
     fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
-        ctx.simprocs && ctx.simproc_only.is_none_or(|o| o == n) && !ctx.erased_simprocs.iter().any(|&x| self.m.st_ref().names.display(x) == n)
+        let names = &self.m.st_ref().names;
+        (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
+            && ctx.simproc_only.is_none_or(|o| o == n)
+            && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n)
     }
 
     /// The default simprocs leap-elab implements, by Lean's names.
@@ -1948,6 +1972,21 @@ impl<C: Core> Elab<C> {
                 return Ok(Some(Step::Visit(SRes { expr: res, proof: Some(proof) })));
             }
             return Ok(None);
+        }
+        // `USize.reduceToNat`: `USize.toNat n` is `n` for a literal `n < 2^32`.
+        if c == self.m.n("USize.toNat") && args.len() == 1 && self.simproc_on(ctx, "USize.reduceToNat")
+            && let Some(n) = self.of_nat_value(args[0], "USize")
+            && n < 1 << 32
+        {
+            let r = self.mk_nat_lit_expr(n);
+            let nat = self.m.n("Nat");
+            let nat = self.m.st().cnst(nat, &[]);
+            let inst = self.mk_const_app("instLTNat", &[], &[]);
+            let bound = self.mk_nat_lit_expr(1 << 32);
+            let lt = self.mk_const_app("LT.lt", &[crate::level::LevelStore::ZERO], &[nat, inst, r, bound]);
+            let h = self.decide_proof(lt)?;
+            let proof = self.mk_const_app("USize.toNat_ofNat_of_lt_32", &[], &[r, h]);
+            return Ok(Some(Step::Done(SRes { expr: r, proof: Some(proof) })));
         }
         // `reduceCtorEq`: an equation between applications of different constructors is `False`.
         if c == self.m.k().eq && args.len() == 3 && self.simproc_on(ctx, "reduceCtorEq")
@@ -2018,6 +2057,7 @@ impl<C: Core> Elab<C> {
     /// unfold, simp sets, hypotheses (`*`), erasures (`-x`).
     pub(super) fn simp_ctx(&mut self, only: bool, args: &Syntax, goal: u32) -> R<SimpCtx> {
         let mut ctx = SimpCtx::new(if only { Vec::new() } else { vec![self.m.n("simp")] }, SimpCfg::default());
+        ctx.simprocs = !only;
         if only {
             for n in ["eq_self", "iff_self"] {
                 let c = self.m.n(n);
@@ -2095,12 +2135,19 @@ impl<C: Core> Elab<C> {
                     ctx.sets.push(n_plain);
                     continue;
                 }
+                // Lean's `resolveSimpIdTheorem?`: a constant that is a simproc, else a builtin
+                // simproc by the name.
                 let cs = self.resolve_name(n, term.pre(), &[]).ok();
-                if let Some(cs) = cs
-                    && cs.len() == 1
-                    && cs[0].1.is_empty()
-                    && let E::Const(c, _) = self.m.st_ref().get(cs[0].0)
-                {
+                let c = cs.filter(|cs| cs.len() == 1 && cs[0].1.is_empty()).and_then(|cs| self.m.st_ref().const_name(cs[0].0));
+                let simproc = match c {
+                    Some(c) => self.is_simproc(c).then_some(c),
+                    None => self.is_simproc(n_plain).then_some(n_plain),
+                };
+                if let Some(sp) = simproc {
+                    ctx.listed_simprocs.insert(sp);
+                    continue;
+                }
+                if let Some(c) = c {
                     match self.m.find(c).map(|ci| ci.kind.clone()) {
                         Some(crate::env::Kind::Def { .. }) => {
                             // Lean's `mkSimpEntryOfDeclToUnfold`: the equation lemmas of a definition
