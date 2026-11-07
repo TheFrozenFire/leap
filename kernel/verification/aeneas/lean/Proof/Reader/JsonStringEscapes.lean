@@ -64,7 +64,8 @@ theorem json_unicode_surrogate {bytes : Slice U8} {at_ next : Usize} {high low :
   simpa only [List.append_assoc] using
     JsonChar.surrogate hq lq hhigh.1 hhigh.2 hlow.1 hlow.2 hchar
 
-private def stringEscape (bytes : Slice U8) (cursor : Usize) (next : U8) :
+/-- The generated string scanner's escape continuation. -/
+def json_string_escape_step (bytes : Slice U8) (cursor : Usize) (next : U8) :
     Result (Sum Usize ((core.result.Result (U32 × U32 × Bool) error_ast.Error) × Usize)) :=
   match next with
   | 34#uscalar =>
@@ -181,13 +182,13 @@ private theorem range_u32 (lo hi x : U32) :
 
 set_option maxRecDepth 4096 in
 /-- Every successful string-scanner escape branch consumes a complete declarative escaped character. -/
-private theorem stringEscape_result {bytes : Slice U8} {cursor out : Usize} {next : U8}
+theorem json_string_escape_step_result {bytes : Slice U8} {cursor out : Usize} {next : U8}
     (hb : bytes.val[cursor.val]? = some 92#u8)
     (hn : bytes.val[cursor.val + 1]? = some next)
-    (h : stringEscape bytes cursor next = ok (.inl out)) :
+    (h : json_string_escape_step bytes cursor next = ok (.inl out)) :
     cursor.val < out.val ∧ out.val ≤ bytes.val.length ∧
       ∃ c, JsonChar (jsonAscii bytes cursor.val out.val) c := by
-  unfold stringEscape at h
+  unfold json_string_escape_step at h
   split at h
   · obtain ⟨tailCursor, ha, h⟩ := bind_eq_ok h
     have he : tailCursor = out := Sum.inl.inj (Result.ok_injective h)
