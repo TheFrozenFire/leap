@@ -83,30 +83,55 @@ theorem evalExpr_call_ident {m : Nat} {x : String} {args : List ArrayElem} :
   simp only [evalExpr, evalRef, getRef, bind_assoc, pure_bind, Ref.thisValue]
 
 
-/-- A call of a variable holding a function value, with argument expressions. -/
-theorem safe_call_ident {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe P j)
+/-- A callee whose reference is its value: not a variable or a property reference. -/
+def _root_.JS.Expr.isValueRef : Expr → Bool
+  | .ident _ | .member .. | .index .. | .superMember _ | .superIndex _ | .optionalChain .. => false
+  | _ => true
+
+/-- A call of a variable or of a value: the callee, then the arguments and the call with receiver
+`undefined`. -/
+theorem evalExpr_call_callee {m : Nat} {e : Expr} {args : List ArrayElem}
+    (he : (∃ x, e = .ident x) ∨ e.isValueRef = true) :
+    ∃ j ≤ m + 1, evalExpr (m + 2) env (.call e args) =
+      (do let f ← evalExpr j env e
+          let argv ← evalArgs (m + 1) env args
+          let c ← isCallable f
+          if c = true then callFunction (m + 1) f .undefined argv
+          else do
+            throwError .type "Value is not a function"
+            callFunction (m + 1) f .undefined argv) := by
+  rcases he with ⟨x, rfl⟩ | hv
+  · exact ⟨m + 1, Nat.le_refl _, evalExpr_call_ident⟩
+  · refine ⟨m, Nat.le_succ m, ?_⟩
+    cases e <;> first
+      | (simp only [evalExpr, evalRef, getRef, bind_assoc, pure_bind, Ref.thisValue]; done)
+      | simp [Expr.isValueRef] at hv
+
+/-- A call of a variable or of a value holding a function value. -/
+theorem safe_call {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe P j)
     (hargs : ∀ n < k, ArgsSafe P n) (hcall : CallSafe k)
-    {x : String} {args : List ArrayElem} (hPx : P (.ident x))
+    {e : Expr} {args : List ArrayElem} (he : (∃ x, e = .ident x) ∨ e.isValueRef = true) (hPx : P e)
     (hP : ∀ el ∈ args, ∃ e, (el = .expr e ∨ el = .spread e) ∧ P e) {tps : List String} {recv : Ty} {ps : List Ty}
     {rest : Option Ty} {res : Ty} {ct cf Φa : Fl} {targs : List Ty}
-    (hdf : HasType Γ (some Φ) (.ident x) (.fn tps recv ps rest res) ct cf)
+    (hdf : HasType Γ (some Φ) e (.fn tps recv ps rest res) ct cf)
     (hlen : targs.length = tps.length) (hwf : targs.all Γ.wf = true)
     (hav : Ty.argsAvoid recv ps rest res targs = true)
     (hr : sub .undefined (recv.subst (tps.zip targs)) = true)
     (ha : HasArgs Γ (Fl.val ct cf) args (ps.map (·.subst (tps.zip targs)))
       (rest.map (·.subst (tps.zip targs))) Φa)
-    (hc : Γ.Covers (Expr.call (.ident x) args).summary) (ht : Typed W s env Γ σ Φ) :
-    Out W s env (Expr.call (.ident x) args).summary []
+    (hc : Γ.Covers (Expr.call e args).summary) (ht : Typed W s env Γ σ Φ) :
+    Out W s env (Expr.call e args).summary []
       (ExprR env Γ σ (res.subst (tps.zip targs)) (Φa.map (·.afterCall Γ)) (Φa.map (·.afterCall Γ)))
-      (run (evalExpr (k + 1) env (.call (.ident x) args)) s) := by
+      (run (evalExpr (k + 1) env (.call e args)) s) := by
   cases k with
   | zero => simp only [evalExpr, evalRef, run_bind, run_throw]; trivial
   | succ m =>
-  rw [evalExpr_call_ident]
-  rw [show (Expr.call (.ident x) args).summary =
-    (Expr.ident x).summary ++ ArrayElem.summaries args ++ { calls := true } by simp only [Expr.summary]] at hc ⊢
+  obtain ⟨j, hj, heq⟩ := evalExpr_call_callee (env := env) (m := m) (args := args) he
+  rw [heq]
+  rw [show (Expr.call e args).summary =
+    e.summary ++ ArrayElem.summaries args ++ { calls := true } by simp only [Expr.summary]] at hc ⊢
   refine Out.bind_into (sm₂ := ArrayElem.summaries args ++ { calls := true }) ht.store ht.env
-    (ih (m + 1) (Nat.le_refl _) hPx hdf hc.left.left ht) (fun W₁ f s₁ hst ⟨hfv, hft, hff⟩ => ?_)
+    (ih j hj hPx hdf hc.left.left ht) (fun W₁ f s₁ hst ⟨hfv, hft, hff⟩ => ?_)
     (fun y hy => by simp only [Summary.append_assigned, List.mem_append, or_assoc] at hy ⊢; exact hy)
     (fun h => by simp only [Summary.append_calls, Bool.or_eq_true, or_assoc] at h ⊢; exact h)
   obtain ⟨Φ₁, heq, hf₁⟩ := (hff.val hst.ok).some_of

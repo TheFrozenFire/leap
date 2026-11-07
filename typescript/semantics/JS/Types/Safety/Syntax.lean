@@ -38,8 +38,7 @@ def Expr.inFragment : Expr → Bool
   | .update _ _ (.index o k) => o.inFragment && k.inFragment
   | .function (.mk none ps r b k) => Function.inFragment (.mk none ps r b k)
   | .function (.mk (some x) ps r b .normal) => Function.inFragment (.mk (some x) ps r b .normal)
-  | .call (.ident _) args => ArrayElem.elemsInFragment args
-  | .call (.member o _) args => o.inFragment && ArrayElem.elemsInFragment args
+  | .call callee args => callee.inFragment && ArrayElem.elemsInFragment args
   | .array elems => ArrayElem.elemsInFragment elems
   | .object props => PropDef.initsInFragment props
   | _ => false

@@ -367,13 +367,11 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
     intro callee tps recv ps rest res targs args Φa Γ Φ ct cf hpr hdf hlen hwf hav hr ha _ _ _ Φ₀ σ W st env
       hΦ hfo hc ht
     cases hΦ
-    cases callee with
-    | ident x =>
-      simp only [FragmentExpr, Expr.inFragment] at hfo
-      exact safe_call_ident ih (fun n hn => argsSafe fun j hj => ih j (by omega)) hcall (by simp [FragmentExpr, Expr.inFragment])
-        (ArrayElem.elemsInFragment_mem hfo) hdf hlen hwf hav hr ha hc ht
-    | member => simp [isPropRef] at hpr
-    | _ => simp [FragmentExpr, Expr.inFragment] at hfo
+    simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
+    have he : (∃ x, callee = .ident x) ∨ callee.isValueRef = true := by
+      cases callee <;> simp_all [isPropRef, Expr.isValueRef, Expr.inFragment]
+    exact safe_call ih (fun n hn => argsSafe fun j hj => ih j (by omega)) hcall he hfo.1
+      (ArrayElem.elemsInFragment_mem hfo.2) hdf hlen hwf hav hr ha hc ht
   case destructure =>
     intro target Γ Φ v sv t f Φ₁ hpat hdv ha _ _ Φ₀ σ W st env hΦ hfo hc ht
     cases hΦ
