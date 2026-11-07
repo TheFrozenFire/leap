@@ -53,4 +53,40 @@ theorem instantiate_body (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
     simp [hv1, hv2] at h
 
+/-- Reading a sort level returns the level of a sort reached by weak-head
+reduction, and preserves the engine invariant on errors as well as success. -/
+theorem sort_level_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.sort_level W names (Proof.Core.body fs) := by
+  intro self v out h G Δ a hinv ha hb hu
+  dsimp only [Proof.Core.sort_level, Proof.Core.body] at h
+  obtain ⟨⟨r, self1⟩, hw, h⟩ := bind_eq_ok h
+  obtain ⟨G1, Δ1, hg, hfg, hinv1, hs, hq⟩ := ih.whnf self v _ hw G Δ a hinv ha hb hu
+  cases r with
+  | Err err =>
+    cases Result.ok_injective h
+    exact ⟨G1, Δ1, hg, hfg, hinv1, hs, fun _ h => by cases h⟩
+  | Ok val =>
+    obtain ⟨b, hb, hsc, huse, hev⟩ := hq val rfl
+    obtain ⟨view0, hview0, h⟩ := bind_eq_ok h
+    obtain ⟨x, hx, h⟩ := bind_eq_ok h
+    cases hb with
+    | sort hv hl =>
+      obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+      have he : view0 = view := Result.ok_injective (hview0.symm.trans hv1)
+      subst view0
+      have he := Result.ok_injective (hx.symm.trans hv2)
+      subst x
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, hg, hfg, hinv1, hs, fun _ h => by cases h; exact ⟨_, hl, hev⟩⟩
+    | neutral hv | lam hv | pi hv | lamType hv | nat hv | str hv | unused hv =>
+      obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+      have he : view0 = view := Result.ok_injective (hview0.symm.trans hv1)
+      subst view0
+      have he := Result.ok_injective (hx.symm.trans hv2)
+      subst x
+      obtain ⟨err, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact ⟨G1, Δ1, hg, hfg, hinv1, hs, fun _ h => by cases h⟩
+
 end Kernel.Proof.Nbe
