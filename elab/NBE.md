@@ -30,6 +30,19 @@ The Mathlib log, last measured at 1.22 (14.46 G → 17.67 G), is measured again 
 
 `instantiateMVars` is the reference's in both cores. Every answer agrees with the reference's; the state changes that are not definitionally equal to the logged ones are 2 on CompPoly, 13 on CompStark and 1 on Mathlib, universe assignments the reference leaves open and solutions with metavariables made in a different order.
 
+## End to end
+
+`leap-elab run … --core nbe`, gated as [verif.sh](verif.sh) and [score.sh](score.sh) gate, both cores built alike without profile guidance (at `adfefe7`):
+
+| corpus | pass (both cores) | reference | value core | ratio | geomean over stock, reference → value core |
+| --- | --- | ---: | ---: | ---: | --- |
+| verification, term part | 500/508 | 0.88 G | 0.91 G | 1.03 | 15.5× → 14.9× |
+| verification, tactic part | 302/528 | 7.16 G | 7.40 G | 1.03 | 9.8× → 9.4× |
+| verification, total | 802/1036 | 8.05 G | 8.31 G | 1.03 | 13.0× → 12.5× |
+| term-mode Mathlib | 972/991 | 12.83 G | 13.64 G | 1.06 | |
+
+The same declarations pass in both cores, with the same failures.
+
 ## Scoreboard
 
 Total instructions over the verification logs (CompPoly / CompStark / Aeneas, value core over reference). Changes that apply to both cores (the speed thread's) are in both columns.
