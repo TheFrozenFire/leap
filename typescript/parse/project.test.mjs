@@ -82,7 +82,7 @@ export { Shape };`;
   put('tsconfig.json', '{"compilerOptions":{"target":"ES2016","strict":true}}');
   assert.deepEqual(translate(put('main.ts', 'export class Box { field!: number; }')), translate(put('emitted.js', 'export class Box {}')));
   assert.throws(() => translate(put('main.ts', 'export class Box { field = 1; }')), /assignment-style class field initialization/);
-  assert.throws(() => translate(put('main.ts', 'const key: unique symbol = Symbol(); function name(): typeof key { return key; } export class Box { [name()]!: number; }')), /assignment-style computed class fields/);
+  assert.throws(() => translate(put('main.ts', 'const obj = { get key(): "field" { return "field"; } }; export class Box { [obj.key]!: number; }')), /assignment-style computed class fields/);
   assert.equal(translate(put('emitted.js', 'export class Box { field; }')).body[0].args[1].args[2].length, 1);
 }));
 
