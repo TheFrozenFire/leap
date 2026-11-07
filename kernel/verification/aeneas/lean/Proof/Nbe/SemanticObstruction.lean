@@ -110,6 +110,7 @@ def frame : Ctx where
   scope := 0
   locals i := if i = 0 then some lt else if i = 1 then some lT else none
   context := 0
+  termLocals := []
 
 /-- `T`'s value: the constant family `Prop` on the proofs of `t`. -/
 noncomputable def tFam : V := lamV unitSet fun _ => univ 0
