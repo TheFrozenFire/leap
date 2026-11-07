@@ -11,6 +11,14 @@ inductive Insertions : env.Environment → env.Environment → List env.Decl →
   | cons {before middle after d ds} : env.Environment.insert before d = ok (.Ok (), middle) →
       Insertions middle after ds → Insertions before after (d :: ds)
 
+/-- Consecutive successful insertion sequences compose in declaration order. -/
+theorem Insertions.append {before middle after ds es}
+    (first : Insertions before middle ds) (second : Insertions middle after es) :
+    Insertions before after (ds ++ es) := by
+  induction first with
+  | nil => exact second
+  | cons hi _ ih => exact .cons hi (ih second)
+
 /-- Every declaration already installed before a successful insertion sequence retains its exact value. -/
 theorem Insertions.retains {before after ds} (h : Insertions before after ds) :
     ∀ n d, lookupDecl before n = ok (some d) → lookupDecl after n = ok (some d) := by
