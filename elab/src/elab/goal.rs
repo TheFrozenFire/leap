@@ -510,6 +510,10 @@ impl<C: Core> Elab<C> {
         Ok(self.m.st().app(e, h))
     }
 
+    pub(super) fn ctor_app_pub(&mut self, e: Expr) -> Option<Name> {
+        self.ctor_app(e).map(|(c, _)| c)
+    }
+
     /// Lean's `constructorApp'?` after `whnf`: the constructor and the arguments of `e`, a numeral
     /// as `Nat.zero` or `Nat.succ`.
     fn ctor_app(&mut self, e: Expr) -> Option<(Name, Vec<Expr>)> {
