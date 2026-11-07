@@ -374,6 +374,7 @@ theorem HandlesOK.envs_grow {W H H'} {R R' : Rd} (h : HandlesOK W H R) (hx : Sto
       fun a ha => ⟨hx.isSome_val (h3 a ha).1, by rw [hv, hsp]; exact (h3 a ha).2⟩⟩
   root := by rw [he _ hroot]; exact h.root
   empty := by rw [hsp]; exact h.empty
+  localHeads := h.localHeads.congr (by intro v; simp [Rd.slotVal, hvals]) hv
 
 /-- Growing the environment storage by `extend` keeps the invariant: a new
 environment takes the join of its parent's and value's origins, and the
@@ -569,7 +570,7 @@ theorem HandlesOK.setDom {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
     HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with dom := dom } }⟩ := by
   have hx := StoreExtends.memo R i slot hs dom
   have hsv := slotVal_setDom R i slot hs dom
-  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty⟩
+  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty, h.localHeads.congr hsv rfl⟩
   · have hval : ∃ s0, R.s.vals.val[w.val]? = some s0 ∧ s0.val = s'.val := by
       rcases slot_setDom hs hw with ⟨hwi, rfl⟩ | ⟨_, hw⟩
       · exact ⟨slot, hwi ▸ hs, rfl⟩

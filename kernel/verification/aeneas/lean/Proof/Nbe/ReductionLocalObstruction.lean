@@ -78,7 +78,7 @@ theorem no_root_reading {R : Rd} (he : R.s.envs.val = []) :
 theorem empty_handle_arenas {W : World} {R : Rd}
     (hv : R.s.vals.val = []) (he : R.s.envs.val = []) (hs : R.s.spines.val = []) :
     HandlesOK W independentHandles R := by
-  refine ⟨?_, ?_, ?_, rfl, rfl⟩
+  refine ⟨?_, ?_, ?_, rfl, rfl, ?_⟩
   · intro v slot h
     simp [hv] at h
   · intro e node h
@@ -86,5 +86,7 @@ theorem empty_handle_arenas {W : World} {R : Rd}
   · intro sp node _ h
     simp [hs] at h
 
+  · intro v i sp hs
+    simp [Rd.slotVal, hv] at hs
 
 end Kernel.Proof.Nbe.ReductionLocalObstruction
