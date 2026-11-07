@@ -38,7 +38,7 @@ theorem DeclarationCheck.reading {t e r n out image pinned}
       Spec.CNameReads r.input.env b nm → a = b) :
     ∃ nm a b, Spec.CNameReads r.input.env n nm ∧
       image.find? nm = some a ∧ pinned.find? nm = some b ∧ BoundReadingEq a b := by
-  obtain ⟨actualId, actual, expected, memo, typed, he, ha, hmemo,
+  obtain ⟨actualId, actual, expected, memo, typed, _, _, _, he, ha, hmemo,
     hlen, _, _, hn, ht, hk⟩ := h
   obtain ⟨a, hA⟩ := environment_declaration_readable hr ha
   obtain ⟨b, hB, hname, hb, hkey⟩ := hp.lookup hi he

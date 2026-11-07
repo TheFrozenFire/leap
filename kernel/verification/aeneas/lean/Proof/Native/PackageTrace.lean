@@ -1,4 +1,5 @@
 import Proof.Native.DeclarationReading
+import Proof.Reader.NameCoherence
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
 
@@ -21,7 +22,10 @@ def DeclarationCheck (t : term.Terms) (e : env.Environment) (r : native.Referenc
     (n : U32) (out : native.Match) : Prop :=
   ∃ (actualId : U32) (actual expected : env.Decl)
     (memo : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global)
-    (typed : native.Match),
+    (typed : native.Match) (display : alloc.sync.Arc Str),
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index r.input.env.names
+      (UScalar.cast .Usize n) = ok display ∧
+    e.name_map.contents.lookup display = some actualId ∧
     r.declarations.contents.lookup n = some expected ∧
     Spec.lookupDecl e actualId = ok (some actual) ∧ cacheKeys memo = [] ∧
     actual.params.val.length = expected.params.val.length ∧
@@ -219,7 +223,8 @@ theorem matches_loop_trace : ∀ todo r t e nm root seen,
             | (have tail := ih _ _ _ _ _ _ _ (by assumption)
                apply PackageTrace.checked (out := packageOut) hp hins
                · unfold DeclarationCheck
-                 refine ⟨actualId, actual, expected, packageMemo, packageTyped, ?_, ha, ?_, ?_, ?_, ?_, packageName, packageType, packageKind⟩
+                 refine ⟨actualId, actual, expected, packageMemo, packageTyped, display, hd, ?_, ?_, ha, ?_, ?_, ?_, ?_, packageName, packageType, packageKind⟩
+                 · exact Result.ok_injective ((Terms.map_get_lookup Reader.display_eq_spec _ _).symm.trans hi)
                  · exact Result.ok_injective ((Terms.map_get_lookup Terms.u32_eq_spec _ _).symm.trans he)
                  · exact default_cache_empty packageEmpty
                  · scalar_tac
