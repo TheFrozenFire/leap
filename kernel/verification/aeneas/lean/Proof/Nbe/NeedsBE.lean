@@ -88,4 +88,14 @@ def FreeMetadataSpec (W : World) (names : verified_arena.Arena env.NameKey) : Pr
     nbe.Engine.view self = ok view → nbe.View.free view e = ok count →
     (0 < count.val ↔ HasFree W e)
 
+/-- Environment-pruning obligation: the key preserves exactly what its term observes. -/
+def KeyEnvSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self env e out, nbe.Engine.key_env self env e = ok out → ∀ G Δ σ,
+    Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+    σ.Below Δ.depth → G.UsableEnv Δ env →
+    EnginePost W names G Δ self out (fun _ G' R key =>
+      ∃ τ, EnvRep R key τ ∧ (∀ k, σ.Below k → τ.Below k) ∧
+        (G'.handles.env key).Refines (G.handles.env env) ∧ Agree W e τ σ ∧
+        key.val < U32.max)
+
 end Kernel.Proof.Nbe.NeedsBE
