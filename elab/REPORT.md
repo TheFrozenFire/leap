@@ -57,6 +57,7 @@ Elaboration does what Lean does, so instructions are saved by doing each step wi
 - Lean's quick predicates (`isProofQuick`, `isPropQuick`) avoid type inference in proof irrelevance checks.
 - `build.sh` compiles with profile guidance from the declarations 5, 15, 25, … of the corpus; on declarations outside that tenth it saves about a sixth of the instructions.
 - Instance answers are shared across declarations: a problem is keyed by its goal and local instances with free variables and metavariables numbered by first occurrence, the types and values of those variables, the scoped and local instances in scope, the options and the `synthPending` depth, and its answer is reused unless it mentions metavariables or the declaration being elaborated is an instance. On the term-mode Mathlib corpus this is a quarter of all instructions, nearly all of it reuse between declarations of the same module.
+- Instantiating a delayed assignment abstracts only the subterms whose free variables are not all older than the assignment's, by a per-declaration bound on each term's newest free variable; nested `obtain` and `intro` otherwise walk their whole value at every level.
 
 ### Gate
 
