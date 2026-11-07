@@ -76,6 +76,8 @@ Proved acceptance cases (`SemanticCases.lean`): the rigid-head case of `VTypeSou
 
 `SemanticObstruction.lean` shows that the infer-only premise does not license evaluation (`inferOnly_eval_unsound`): with locals `t : Prop` and `T : t → Type`, the well-denoted, infer-only-typed term `T ((λ h : t, h) Prop)` denotes `univ 0`, not the point, and evaluates to the ungraded neutral `T Prop`. Con-leche's grading constrains nothing at an application of the proof point, and its reduction keeps the argument term, whose reading is the point; evaluation binds the argument's value instead.
 
+The fundamental theorem is being restated on a step-indexed binary logical relation (`LogicalRelation.lean`): two sides and a typed correspondence reading source rigid variables as related values; `El`/`TyOK` relate values and type pairs whose candidate is the pair of codes itself; costs are the sizes of `DerivesS` derivations (`Sized.lean`, generated from `Judgments.lean` by `../gen-sized.py`). `LogicalCases.lean` proves the universe-identity case: the fibre of `Π X : Type, X` at a related universe element is that element's pair of codes, so equal carriers do not force equal candidates.
+
 ## Readiness of infer-only callers
 
 Infer-only typing (`infer(false)`, `value_type`) evaluates eagerly: an application's argument is evaluated (`appIOUses`), and a lambda's type is instantiated by inferring its body at the actual argument (`instantiate`, `instLamType`). Each caller's subject is ready on an accepting run as follows.
