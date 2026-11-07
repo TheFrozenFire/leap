@@ -214,4 +214,119 @@ theorem eval_compound_body (W : World) (names : verified_arena.Arena env.NameKey
         ((hat2.restrict ho2) Δ'' hc ho hp hs)
   | _ => simp at h
 
+/-- Existing environments retain their origins as the ghost state grows. -/
+theorem GhostExtends.envOrigin {G G' : Ghost} {R : Rd} (h : GhostExtends G G' R)
+    {env σ} (hr : EnvRep R env σ) : G'.handles.env env = G.handles.env env := by
+  obtain ⟨node, hn⟩ := Option.isSome_iff_exists.mp hr.isSome
+  exact h.envs env node hn
+
+/-- The lambda-argument loop consumes consecutive binders with evaluated
+arguments, preserving scoped environments and replayable consumption evidence. -/
+theorem eval_lam_args_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.eval_lam_args_loop W names (Proof.Core.body fs) := by
+  intro args self env i lenv body out h G Δ σ τ hinv hσ hτ hbσ hbτ huσ huτ hi
+  have huo := lamArgsOrigin_allows (W := W) (args := args.val) (body := body) huσ huτ
+  have hoτ : (G.handles.env lenv).Refines (lamArgsOrigin G W Δ env lenv args.val body) :=
+    (LocalOrigin.Refines.join_left _ _).trans
+      (LocalOrigin.Refines.join_right huσ
+        (LocalOrigin.join_allows huτ (termsOrigin_allows _ _ _)))
+  have hdone : EnginePost W names G Δ self (.Ok (lenv, body, i), self)
+      (LamArgsOut W σ τ (lamArgsOrigin G W Δ env lenv args.val body) args.val body i.val) := by
+    refine ⟨G, Δ, .refl _ _, .refl _, hinv, .refl _, fun r hr => ?_⟩
+    cases hr
+    exact ⟨τ, hτ, fun _ _ ht => ht, hoτ, fun _ _ _ _ _ => .done⟩
+  dsimp only [Proof.Core.eval_lam_args_loop, Proof.Core.body] at h
+  split at h
+  · obtain ⟨view, hv, h⟩ := bind_eq_ok h
+    obtain ⟨node, hn, h⟩ := bind_eq_ok h
+    have hW := hinv.world.terms view body node hv hn
+    cases node with
+    | Lam d b =>
+      obtain ⟨i1, hsub, h⟩ := bind_eq_ok h
+      have hminus : i.val = i1.val + 1 := by
+        have he := UScalar.sub_equiv i 1#usize
+        rw [hsub] at he
+        have := he.2.1
+        have h1 : (1#usize : Usize).val = 1 := rfl
+        omega
+      obtain ⟨term, ht, h⟩ := bind_eq_ok h
+      have ht' : args.val[i1.val]? = some term := by
+        simp only [Slice.index_usize, Slice.getElem?_Usize_eq] at ht
+        split at ht
+        · simp at ht
+        · rename_i x hx
+          cases Result.ok_injective ht
+          exact hx
+      have hmem := List.mem_of_getElem? ht'
+      obtain ⟨⟨r, self1⟩, he, h⟩ := bind_eq_ok h
+      obtain ⟨G1, Δ1, hg1, hf1, hinv1, hs1, hq1⟩ :=
+        ih.eval self env term _ he G Δ σ hinv hσ hbσ huσ
+      cases r with
+      | Err err =>
+        cases Result.ok_injective h
+        exact ⟨G1, Δ1, hg1, hf1, hinv1, hs1, fun _ h => by cases h⟩
+      | Ok val =>
+        obtain ⟨a, ha, hsc, huse, hat⟩ := hq1 val rfl
+        have hoEval : (G.termOrigin W Δ env term).Refines
+            (lamArgsOrigin G W Δ env lenv args.val body) :=
+          LocalOrigin.Refines.join (LocalOrigin.Refines.join_left _ _)
+            (termOrigin_refines huo (fun hf => lamArgsOrigin_ne_independent ⟨term, by simp [hmem], hf⟩))
+        have huenv1 : G1.UsableEnv Δ1 env := by
+          change (G1.handles.env env).Allows Δ1
+          rw [hg1.envOrigin hσ]
+          exact hf1.allows huσ
+        have hulenv1 : G1.UsableEnv Δ1 lenv := by
+          change (G1.handles.env lenv).Allows Δ1
+          rw [hg1.envOrigin hτ]
+          exact hf1.allows huτ
+        have huval1 : G1.UsableVal Δ1 val := huse Δ1
+          (hf1.allows (LocalOrigin.join_allows huσ (termOrigin_allows _ _ _)))
+        obtain ⟨⟨lenv1, self2⟩, hext, h⟩ := bind_eq_ok h
+        obtain ⟨hs2, hok2, hr2, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
+          extend_spec names self1 lenv val lenv1 self2 τ a hinv1.store.extended hext
+            (hτ.mono hs1) ha
+        obtain ⟨G2, hinv2, hg2, -, -, -, hulenv2, href2⟩ :=
+          hinv1.extend hs2 hok2 hold hnew hext2 hret
+            (EnvRep.isSome (hτ.mono hs1)) (Reads.isSome ha) hulenv1 huval1
+        have hge := (hg1.trans hg2 hs1).envOrigin hσ
+        have huenv2 : G2.UsableEnv Δ1 env := by
+          change (G2.handles.env env).Allows Δ1
+          rw [hge]
+          exact hf1.allows huσ
+        have hoL : (G2.handles.env lenv1).Refines
+            (lamArgsOrigin G W Δ env lenv args.val body) := by
+          apply href2.trans
+          apply LocalOrigin.Refines.join
+          · rw [hg1.envOrigin hτ]; exact hoτ
+          · exact huse.trans hoEval
+        have ho2 : (lamArgsOrigin G2 W Δ1 env lenv1 args.val b).Refines
+            (lamArgsOrigin G W Δ env lenv args.val body) := by
+          apply LocalOrigin.Refines.join
+          · rw [hge]; exact LocalOrigin.Refines.join_left _ _
+          · apply LocalOrigin.Refines.join hoL
+            apply termsOrigin_refines (hf1.allows huo)
+            intro term hm hfree
+            rcases List.mem_cons.mp hm with rfl | hm
+            · exact lamArgsOrigin_ne_independent ⟨body, by simp,
+                HasFree.sub hW (by simp [nodeChildren]) hfree⟩
+            · exact lamArgsOrigin_ne_independent ⟨term, by simp [hm], hfree⟩
+        obtain ⟨G3, Δ3, hg3, hf3, hinv3, hs3, hq3⟩ :=
+          ih.eval_lam_args_loop args _ env i1 lenv1 b out h G2 Δ1 σ (τ.push a) hinv2
+            (hσ.mono (hs1.trans hs2)) hr2 (by rw [hf1.depth]; exact hbσ)
+            (by rw [hf1.depth]; exact hbτ.push (hsc _ hbσ)) huenv2 hulenv2 (by omega)
+        refine ⟨G3, Δ3, hg1.trans (hg2.trans hg3 hs2) hs1, hf1.trans hf3,
+          hinv3, hs1.trans (hs2.trans hs3), fun result hresult => ?_⟩
+        obtain ⟨τ', hτ', hsc', huse', hpath⟩ := hq3 result hresult
+        refine ⟨τ', hτ', fun k hσ hτ => hsc' k hσ (hτ.push (hsc k hσ)), huse'.trans ho2, ?_⟩
+        have hat1 := (hat.restrict hoEval).grow (hg2.trans hg3 hs2).locals
+        intro Δ'' hc ho hp hs
+        rw [hminus]
+        exact .next hW ht'
+          (hat1 Δ'' hc ho (hp.trans hf3.extends_.params) (hs.trans hf3.scope))
+          ((hpath.restrict ho2) Δ'' hc ho hp hs)
+    | _ => cases Result.ok_injective h; exact hdone
+  · cases Result.ok_injective h
+    exact hdone
+
 end Kernel.Proof.Nbe

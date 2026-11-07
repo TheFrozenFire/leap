@@ -1,5 +1,6 @@
 import Proof.Nbe.Lookup
 import Proof.Nbe.Use
+import Proof.Nbe.EvaluationCodeBE
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
 
@@ -382,10 +383,24 @@ def eval_app (W : World) (names : verified_arena.Arena env.NameKey)
   EvalContract W names (Proof.Core.eval_app fs)
 def eval_app_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def eval_lam_args (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def eval_lam_args_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_lam_args (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (self : nbe.Engine) env (args : Slice U32) i lenv body out,
+    Proof.Core.eval_lam_args fs self env args i lenv body = ok out →
+    ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      EnginePost W names G Δ self out
+        (LamArgsOut W σ τ (lamArgsOrigin G W Δ env lenv args.val body) args.val body i.val)
+def eval_lam_args_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (args : Slice U32) (self : nbe.Engine) env i lenv body out,
+    Proof.Core.eval_lam_args_loop fs args self env i lenv body = ok out →
+    ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      EnginePost W names G Δ self out
+        (LamArgsOut W σ τ (lamArgsOrigin G W Δ env lenv args.val body) args.val body i.val)
 def eval_memo_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   EvalContract W names (fun self env e =>
@@ -737,9 +752,25 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.eval_lam_args.admissible
+      (fun f => ∀ (self : nbe.Engine) env (args : Slice U32) i lenv body out,
+    f self env args i lenv body = ok out →
+    ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      EnginePost W names G Δ self out
+        (LamArgsOut W σ τ (lamArgsOrigin G W Δ env lenv args.val body) args.val body i.val))
+      (by admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.eval_lam_args_loop.admissible
+      (fun f => ∀ (args : Slice U32) (self : nbe.Engine) env i lenv body out,
+    f args self env i lenv body = ok out →
+    ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      EnginePost W names G Δ self out
+        (LamArgsOut W σ τ (lamArgsOrigin G W Δ env lenv args.val body) args.val body i.val))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once.admissible
       (fun f => EvalContract W names (fun self env e => f (env, e) self))
