@@ -74,6 +74,39 @@ theorem reference_load_loop_trace (text : Str) (bytes : Slice U8) :
   · cases Result.ok_injective h
     exact .done (by assumption)
 
+/-- The generated loop factors through the exact line operation used by its
+finite certificates. -/
+theorem reference_load_loop_step (text : Str) (reference : native.Reference)
+    (doc : json.Document) (bytes : Slice U8) (start : Usize) :
+    native.Reference.load_loop text reference doc bytes start =
+      (if start < Slice.len bytes then do
+        let (line, stop) ← referenceLine text bytes start
+        let (after, doc') ← native.Reference.record reference doc line
+        let next ← stop + 1#usize
+        native.Reference.load_loop text after doc' bytes next
+      else ok reference) := by
+  rw [native.Reference.load_loop]
+  simp only [referenceLine, Aeneas.Std.bind_assoc, bind_ok]
+  dsimp! only
+  rfl
+
+/-- A checked finite record trace proves the generated loop's successful
+result, so fixed certificates establish execution rather than only describe
+an execution already assumed to return. -/
+theorem ReferenceLoadTrace.realizes {text : Str} {bytes : Slice U8}
+    {before doc start after} (h : ReferenceLoadTrace text bytes before doc start after) :
+    native.Reference.load_loop text before doc bytes start = ok after := by
+  induction h with
+  | done h =>
+    rw [reference_load_loop_step]
+    simp only [h, ↓reduceIte]
+  | step hstart hline hrecord hnext _ ih =>
+    rw [reference_load_loop_step]
+    simp only [hstart, ↓reduceIte, hline, bind_ok]
+    dsimp! only
+    simp only [hrecord, bind_ok, hnext]
+    exact ih
+
 /-- A successful top-level load starts from the generated fresh input and
 empty private maps and follows the exact byte slices of the supplied source.
 This is the refinement interface for checked fixed-source layout data. -/
