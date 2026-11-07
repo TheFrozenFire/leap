@@ -62,10 +62,10 @@ theorem CacheOK.grow {W G G'} {R : Rd} (h : CacheOK W G R) (hs : G'.scopes = G.s
     obtain ⟨us, d, value, hints, a, hus, ha, hb, hd, hk, hsf, hlen, hi, hev⟩ := h.unfolded n l t ht
     exact ⟨us, d, value, hints, a, hus, ha, hb, hd, hk, hsf, hlen,
       by rw [hv _ ha.isSome]; exact hi, hev.grow hl⟩
-  rules := fun rhs l t ht => by
-    obtain ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hlen, ha, hb, hi, hev⟩ :=
-      h.rules rhs l t ht
-    exact ⟨n, d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hlen, ha, hb,
+  rules := fun recursor rhs l t ht => by
+    obtain ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hlen, ha, hb, hi, hev⟩ :=
+      h.rules recursor rhs l t ht
+    exact ⟨d, np, ni, nm, nmin, rs, k, induct, us, a, hd, hk, hr, hus, hlen, ha, hb,
       by rw [hv _ ha.isSome]; exact hi, hev.grow hl⟩
   native := h.native
   signatures := fun n sig i hsg hi =>

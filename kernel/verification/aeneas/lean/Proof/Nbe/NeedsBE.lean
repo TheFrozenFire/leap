@@ -1,4 +1,5 @@
 import Proof.Nbe.Contracts
+import Proof.Terms.IndexBound
 
 open Aeneas Aeneas.Std Result
 
@@ -134,9 +135,22 @@ def KeyEnvPrefixSpec (W : World) (names : verified_arena.Arena env.NameKey) : Pr
 def EntryPrefixSpec (W : World) (names : verified_arena.Arena env.NameKey)
     (self : nbe.Engine) : Prop := StorePrefixInv W (Rd.ofEngine names self)
 
-/-- Term-store allocation reserves the largest source-term index. -/
-def TermIndexBelowMax (W : World) : Prop :=
-  ∀ e node, W.node e = some node → e.val < U32.max
+/-- The term-store index bound on the evaluator world's node reading. -/
+abbrev TermIndexBelowMax (W : World) : Prop := Terms.TermIndexBelowMax W.node
+
+/-- Reachable source storage supplies the leaf-cache handle bound for its world reading. -/
+theorem termIndexBelowMax_of_reachable {W : World} {env locals t}
+    (hr : Terms.StoreReachable env locals t)
+    (hn : W.node = fun e => (Spec.arenaData t.scope.nodes)[e.val]?) :
+    TermIndexBelowMax W := by
+  simpa only [TermIndexBelowMax, hn] using hr.termIndexBelowMax
+
+/-- A frozen view of reachable storage supplies the leaf-cache handle bound. -/
+theorem termIndexBelowMax_of_frozen {W : World} {env locals t frozen}
+    (hr : Terms.StoreReachable env locals t) (hf : term.Terms.frozen t = ok frozen)
+    (hn : W.node = fun e => (alloc.sync.Arc.deref frozen.nodes).val[e.val]?) :
+    TermIndexBelowMax W := by
+  simpa only [TermIndexBelowMax, hn] using hr.frozen_termIndexBelowMax hf
 
 /-- A store primitive preserves the engine invariant and creates no term-level locals. -/
 def StoreOpPost (W : World) (names : verified_arena.Arena env.NameKey) (G : Ghost) (Δ : Ctx)
