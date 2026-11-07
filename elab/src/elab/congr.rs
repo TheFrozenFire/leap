@@ -4,6 +4,7 @@ use super::Elab;
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::meta::{MKind, R, Transparency as T, err};
+use crate::name::Name;
 use crate::syntax::Syntax;
 
 impl<C: Core> Elab<C> {
@@ -69,7 +70,14 @@ impl<C: Core> Elab<C> {
             return self.congr_finish(g, bang, out);
         }
         let s = self.save_elab();
-        let step = if bang { self.congr_core(g).or_else(|_| self.obvious_funext(g)) } else { self.congr_core(g) };
+        let step = if bang {
+            match self.congr_user_lemma(g)? {
+                Some(gs) => Ok(gs),
+                None => self.congr_core(g).or_else(|_| self.obvious_funext(g)),
+            }
+        } else {
+            self.congr_core(g)
+        };
         match step {
             Ok(gs) => {
                 for g in gs {
@@ -106,6 +114,38 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(())
+    }
+
+    /// Mathlib's `userCongr?`: the `@[congr]` theorems of the head of the left side, then of the
+    /// right side, of an equation or `Iff`, in decreasing priority, applied at reducible
+    /// transparency. `None` when none applies.
+    fn congr_user_lemma(&mut self, g: u32) -> R<Option<Goals>> {
+        let t = self.goal_type(g);
+        let t = self.m.whnf_r(t);
+        let (f, args) = self.m.st_ref().app_args(t);
+        let (eq, iff) = (self.m.k().eq, self.m.n("Iff"));
+        let sides = match self.m.st_ref().const_name(f) {
+            Some(c) if c == eq && args.len() == 3 => [args[1], args[2]],
+            Some(c) if c == iff && args.len() == 2 => [args[0], args[1]],
+            _ => return Ok(None),
+        };
+        for side in sides {
+            let Some(head) = self.m.st_ref().head_const(side) else { continue };
+            let thms: Vec<Name> = self.m.info().congr_thms.get(&head).map(|ts| ts.iter().map(|t| t.name).collect()).unwrap_or_default();
+            for thm in thms {
+                let s = self.save_elab();
+                let c = self.const_fresh(thm);
+                let old = self.m.transparency();
+                self.m.set_transparency(T::Reducible);
+                let r = self.apply_core(g, c);
+                self.m.set_transparency(old);
+                match r {
+                    Ok(gs) => return Ok(Some(gs)),
+                    Err(_) => self.restore_elab(&s),
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// `obviousFunext?`: `funext` on an equation with a `fun` on one side.

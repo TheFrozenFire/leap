@@ -5,7 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 use std::io::BufRead;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Red {
     Reducible,
     Semireducible,
@@ -14,7 +14,7 @@ pub enum Red {
     InstanceReducible,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct InstEntry {
     pub name: Name,
     pub class: Name,
@@ -23,12 +23,12 @@ pub struct InstEntry {
     pub scope: Option<Name>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ClassInfo {
     pub out_params: Vec<u32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FieldInfo {
     pub name: Name,
     pub proj_fn: Name,
@@ -38,14 +38,14 @@ pub struct FieldInfo {
     pub inherited_default: Option<Name>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ParentInfo {
     pub struct_name: Name,
     pub subobject: bool,
     pub proj_fn: Name,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct StructInfo {
     pub field_names: Vec<Name>,
     pub fields: Vec<FieldInfo>,
@@ -62,7 +62,7 @@ impl StructInfo {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ProjInfo {
     pub ctor: Name,
     pub nparams: u32,
@@ -70,7 +70,7 @@ pub struct ProjInfo {
     pub from_class: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MatcherInfo {
     pub num_params: u32,
     pub num_discrs: u32,
@@ -78,20 +78,21 @@ pub struct MatcherInfo {
     pub uelim_pos: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CoeKind {
     Coe,
     CoeFun,
     CoeSort,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CoeInfo {
     pub kind: CoeKind,
     pub num_args: u32,
     pub coercee: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SimpThm {
     /// The declaration the theorem comes from (what `-x` erases).
     pub origin: Name,
@@ -109,7 +110,7 @@ pub struct SimpThm {
 }
 
 /// A simp set (`@[simp]` and the sets registered with `register_simp_attr`).
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct SimpSet {
     pub thms: Vec<SimpThm>,
     pub pre: crate::meta::discr::Trie,
@@ -120,6 +121,73 @@ pub struct SimpSet {
     pub unfold_thms: FxHashMap<Name, Vec<Name>>,
 }
 
+/// The simp sets by name, each decoded from the elaboration data the first time it is used: most declarations
+/// use few or none.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct SimpSets(FxHashMap<Name, LazySet>);
+
+struct LazySet {
+    bytes: Vec<u8>,
+    set: std::cell::OnceCell<SimpSet>,
+}
+
+impl LazySet {
+    fn get(&self) -> &SimpSet {
+        self.set.get_or_init(|| bincode::deserialize(&self.bytes).expect("simp set"))
+    }
+}
+
+impl serde::Serialize for LazySet {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let bytes = bincode::serialize(self.get()).map_err(serde::ser::Error::custom)?;
+        s.serialize_bytes(&bytes)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for LazySet {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an encoded simp set")
+            }
+            fn visit_bytes<E: serde::de::Error>(self, b: &[u8]) -> Result<Vec<u8>, E> {
+                Ok(b.to_vec())
+            }
+            fn visit_byte_buf<E: serde::de::Error>(self, b: Vec<u8>) -> Result<Vec<u8>, E> {
+                Ok(b)
+            }
+        }
+        Ok(LazySet { bytes: d.deserialize_byte_buf(V)?, set: std::cell::OnceCell::new() })
+    }
+}
+
+impl SimpSets {
+    pub fn get(&self, n: &Name) -> Option<&SimpSet> {
+        self.0.get(n).map(LazySet::get)
+    }
+    pub fn contains_key(&self, n: &Name) -> bool {
+        self.0.contains_key(n)
+    }
+    pub fn values(&self) -> impl Iterator<Item = &SimpSet> {
+        self.0.values().map(LazySet::get)
+    }
+    /// The set `n`, made empty if missing, while the data is read.
+    fn entry(&mut self, n: Name) -> &mut SimpSet {
+        let l = self.0.entry(n).or_insert_with(|| LazySet { bytes: Vec::new(), set: std::cell::OnceCell::from(SimpSet::default()) });
+        l.set.get_mut().expect("sets read from the data are decoded")
+    }
+}
+
+impl std::ops::Index<&Name> for SimpSets {
+    type Output = SimpSet;
+    fn index(&self, n: &Name) -> &SimpSet {
+        self.get(n).expect("simp set")
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SimprocEntry {
     pub name: Name,
     pub set: Name,
@@ -128,16 +196,18 @@ pub struct SimprocEntry {
     pub scope: Option<Name>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Info {
     /// The literals beyond `u64` in discrimination tree keys, numbered.
     pub big_lits: FxHashMap<num_bigint::BigUint, u32>,
-    pub simp_sets: FxHashMap<Name, SimpSet>,
+    pub simp_sets: SimpSets,
     pub simprocs: Vec<SimprocEntry>,
     pub red: FxHashMap<Name, Red>,
     pub instances: Vec<InstEntry>,
-    /// Discrimination tree keys of `instances`, as exported.
-    pub inst_keys: Vec<Vec<crate::meta::discr::Key>>,
+    /// Discrimination tree keys of `instances`, as exported, while the data is read.
+    inst_keys: Vec<Vec<crate::meta::discr::Key>>,
+    /// The instance index: the discrimination tree of `instances` by their keys.
+    pub inst_trie: crate::meta::discr::Trie,
     pub inst_index: FxHashMap<Name, u32>,
     pub default_instances: FxHashMap<Name, Vec<(Name, u32)>>,
     pub classes: FxHashMap<Name, ClassInfo>,
@@ -180,13 +250,14 @@ pub struct Info {
 }
 
 /// A user congruence theorem: its name, the positions of its hypotheses, its priority.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct CongrThm {
     pub name: Name,
     pub hyps: Vec<u32>,
     pub prio: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 /// An `@[ext]` theorem with its priority and the discrimination tree keys of the type it is about.
 pub struct ExtEntry {
     pub name: Name,
@@ -214,6 +285,20 @@ fn u(v: &Value) -> u32 {
 }
 
 impl Info {
+    /// Write the data to `path`, after the stamp of the snapshot whose name table holds its names.
+    pub fn save(&self, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
+        let mut w = std::io::BufWriter::new(std::fs::File::create(path)?);
+        std::io::Write::write_all(&mut w, &stamp.to_le_bytes())?;
+        bincode::serialize_into(&mut w, self).map_err(std::io::Error::other)?;
+        std::io::Write::flush(&mut w)
+    }
+    /// The data `save` wrote to `path`, for the snapshot with `stamp`.
+    pub fn read(path: &std::path::Path, stamp: u64) -> Info {
+        let data = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let saved = u64::from_le_bytes(data[..8].try_into().expect("elaboration data stamp"));
+        assert_eq!(saved, stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
+        bincode::deserialize(&data[8..]).expect("elaboration data")
+    }
     pub fn load(names: &mut Names, input: impl BufRead) -> Info {
         let mut info = Info::default();
         for line in input.lines() {
@@ -227,7 +312,30 @@ impl Info {
         for (i, e) in info.instances.iter().enumerate() {
             info.inst_index.insert(e.name, i as u32);
         }
+        info.build_instance_trie();
         info
+    }
+    /// The instance index from the exported keys. Re-registered instances keep their first slot with the last
+    /// priority.
+    fn build_instance_trie(&mut self) {
+        let mut first: FxHashMap<Name, u32> = FxHashMap::default();
+        for (i, e) in self.instances.iter().enumerate() {
+            first.entry(e.name).or_insert(i as u32);
+        }
+        let mut last_prio: FxHashMap<Name, u32> = FxHashMap::default();
+        for e in &self.instances {
+            last_prio.insert(e.name, e.prio);
+        }
+        for (i, ks) in std::mem::take(&mut self.inst_keys).iter().enumerate() {
+            let e = &self.instances[i];
+            if first[&e.name] != i as u32 {
+                continue;
+            }
+            self.inst_trie.insert(ks, i as u32);
+        }
+        for e in self.instances.iter_mut() {
+            e.prio = last_prio[&e.name];
+        }
     }
     fn record(&mut self, names: &mut Names, v: &Value) {
         let o = v.as_object().unwrap();
@@ -265,17 +373,17 @@ impl Info {
                         keys: v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect(),
                     };
                     let keys = thm.keys.clone();
-                    let s = self.simp_sets.entry(set).or_default();
+                    let s = self.simp_sets.entry(set);
                     let i = s.thms.len() as u32;
                     if thm.post { s.post.insert(&keys, i) } else { s.pre.insert(&keys, i) }
                     s.thms.push(thm);
                 } else if let Some(n) = v.get("unfold") {
                     let n = name(names, n);
-                    self.simp_sets.entry(set).or_default().unfold.push((n, scope));
+                    self.simp_sets.entry(set).unfold.push((n, scope));
                 } else if let Some(n) = v.get("unfoldThms") {
                     let n = name(names, n);
                     let thms = v["thms"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
-                    self.simp_sets.entry(set).or_default().unfold_thms.insert(n, thms);
+                    self.simp_sets.entry(set).unfold_thms.insert(n, thms);
                 }
             }
             "simproc" => {

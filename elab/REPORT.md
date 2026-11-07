@@ -67,7 +67,7 @@ Elaboration does what Lean does, so instructions are saved by doing each step wi
 
 ## Query log
 
-`leap-elab run … --qlog DIR` records every query the elaborator puts to the core (`isDefEq`, `whnf`, `inferType`, `instantiateMVars` of terms with metavariables, instance synthesis), one binary file per declaration ([qlog.rs](src/qlog.rs)): the terms, local contexts and metavariable context the query depends on, its configuration, its answer and the state changes it made. `leap-elab replay ENV META DIR` resets the core to the logged state before each query, runs it, checks the answer and the state changes, and reports instructions per query kind. The reference core is the one tagged `elab-reference`; it replays its own log of the corpus exactly.
+`leap-elab run … --qlog DIR` records every query the elaborator puts to the core (`isDefEq`, `whnf`, `inferType`, `instantiateMVars` of terms with metavariables, instance synthesis), one binary file per declaration ([qlog.rs](src/qlog.rs)): the terms, local contexts and metavariable context the query depends on, its configuration, its answer and the state changes it made. `leap-elab replay ENV DIR` resets the core to the logged state before each query, runs it, checks the answer and the state changes, and reports instructions per query kind. The reference core is the one tagged `elab-reference`; it replays its own log of the corpus exactly.
 
 | query | count | instructions | per query |
 | --- | --- | --- | --- |

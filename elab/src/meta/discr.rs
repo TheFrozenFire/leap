@@ -17,7 +17,7 @@ pub fn dfs_order(a: &[Key], b: &[Key]) -> std::cmp::Ordering {
     Ordering::Equal
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Key {
     Star,
     Other,
@@ -42,7 +42,7 @@ impl Key {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Node {
     vals: Vec<u32>,
     star: Option<u32>,
@@ -54,6 +54,7 @@ struct Node {
 /// Nodes with at least this many children also index them by key.
 const INDEX_MIN: usize = 8;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Trie {
     nodes: Vec<Node>,
 }

@@ -1078,29 +1078,4 @@ impl Meta {
             Err(e) => Err(e),
         }
     }
-
-    /// Build the instance index from the exported keys.
-    pub fn build_instance_index(&mut self, keys: &[Vec<super::discr::Key>]) {
-        let mut trie = super::discr::Trie::new();
-        // Re-registered instances keep their first slot with the last priority.
-        let mut first: FxHashMap<Name, u32> = FxHashMap::default();
-        for (i, e) in self.info.instances.iter().enumerate() {
-            first.entry(e.name).or_insert(i as u32);
-        }
-        let mut last_prio: FxHashMap<Name, u32> = FxHashMap::default();
-        for e in &self.info.instances {
-            last_prio.insert(e.name, e.prio);
-        }
-        for (i, ks) in keys.iter().enumerate() {
-            let e = &self.info.instances[i];
-            if first[&e.name] != i as u32 {
-                continue;
-            }
-            trie.insert(ks, i as u32);
-        }
-        for e in self.info.instances.iter_mut() {
-            e.prio = last_prio[&e.name];
-        }
-        self.inst_trie = trie;
-    }
 }
