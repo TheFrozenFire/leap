@@ -39,6 +39,15 @@ theorem apps_head (head : Expr) (args : List Expr) :
   | cons first rest ih =>
     simpa only [apps, List.foldl_cons, Expr.getAppFn] using ih (.app head first)
 
+/-- Appending arguments extends the mathematical argument list in source order. -/
+theorem apps_arguments (head : Expr) (args : List Expr) :
+    (apps head args).getAppArgs = head.getAppArgs ++ args := by
+  induction args generalizing head with
+  | nil => simp [apps]
+  | cons first rest ih =>
+    simpa only [apps, List.foldl_cons, Expr.getAppArgs, List.append_assoc, List.singleton_append] using
+      ih (.app head first)
+
 /-- A restoration's ordinary-head condition is unchanged when one application argument is removed. -/
 theorem ordinary_app_function {m : Restoration} {f a : Expr}
     (ordinary : m.Ordinary (.app f a)) : m.Ordinary f := by
