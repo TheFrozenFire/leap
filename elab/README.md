@@ -7,6 +7,7 @@ cargo build --release && ./target/release/leap-elab build-env EXPORT ENV_DIR   #
 ./build.sh                                                     # profile-guided build, trained on a tenth of the corpus
 ./target/release/leap-elab run ENV_DIR META CORPUS OUT [-Dname=value]... [--only 0-99] [-v]   # elaborate the corpus
 ./score.sh OUT                                                 # build, elaborate, gate and print the scoreboard
+./verif.sh CORPUS OUT                                          # the same for a verification corpus, by project and by term and tactic part
 ```
 
 `EXPORT` is Mathlib exported by [bench/term-elab/export](../bench/term-elab/export), lean4export with expressions deduplicated up to binder names and binder infos (stock lean4export merges alpha-equivalent terms, which loses the binder infos elaboration depends on). `META` is the elaboration data written by `TermElab.lean meta`. `-D` sets the project's Lean options as the harness's `-D` arguments do (Lean's defaults otherwise; `score.sh` passes Mathlib's). `LEAP_TRACE=1` traces term elaboration, `LEAP_TRACE_TC=1` instance search, `LEAP_TRACE_DEFEQ=1` unification problems, `LEAP_TC_STATS=1` prints each instance problem with the instructions it took, and `LEAP_TRACE_OMEGA=1` the facts, atoms and constraints of each `omega`.
@@ -18,6 +19,7 @@ cargo build --release && ./target/release/leap-elab build-env EXPORT ENV_DIR   #
 | [`src/meta/`](src/meta) | Lean's `MetaM` on the store: local contexts and metavariables (`mod.rs`), instantiation and abstraction (`inst.rs`), `whnf`, `inferType`, `isDefEq` and level unification, the discrimination tree and tabled instance synthesis |
 | [`src/elab/`](src/elab) | Lean's `TermElabM`: postponement and synthetic metavariables (`mod.rs`), applications and field notation (`app.rs`), binders (`binders.rs`), notations (`notation.rs`), name resolution (`resolve.rs`), scope commands and declarations (`decl.rs`) |
 | [`src/export.rs`, `src/run.rs`](src) | the corpus driver and the fragments it writes for the gate |
+| [`score.sh`, `score.py`, `verif.sh`, `verif.py`](.) | the term-elab benchmark's scoreboard, and a verification corpus's (`corpus.jsonl`, `baseline.jsonl` and each project's `P-env/` with its export and `TermElab.lean` meta) |
 | [`gate/`](gate) | the benchmark's gate: leap-kernel's sources, unchanged, checking each elaborated declaration against Mathlib, within a budget of CPU time per declaration (verdict `timeout` over it) |
 
 [REPORT.md](REPORT.md) has the current numbers and the design.
