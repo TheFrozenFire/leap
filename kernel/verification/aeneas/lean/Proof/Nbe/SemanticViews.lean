@@ -48,8 +48,9 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     have hrf : ∀ i l, Δ.locals i = some l → l.ty.Below 0 := fun i l hl => (hFS i l hl).1
     obtain ⟨u, ι, hr, hent⟩ := hτ
     obtain ⟨⟨u', hdc⟩, hbody⟩ := hPP.1 Δ d σ b u ι hr dc hd
-    have hcells : ∀ i c, σ.cell i = some c → LeafSat W R Δ θ c := fun _ _ hc => hL.pi_cell hc
-    have hLdc := (hLS Δ θ σ hFS hcells).1 d dc hd
+    have hcells : ∀ i c, ClosureMentions W d b i → σ.cell i = some c → LeafSat W R Δ θ c :=
+      fun _ _ hi hc => hL.pi_cell hi hc
+    have hLdc := (hLS Δ θ σ d hFS fun i c hi hc => hcells i c (Or.inl hi) hc).1 dc hd
     have hRdc : ReadyTypeSat W R Δ θ dc := ⟨u', ι, hdc, hent⟩
     have hDg := ihD Δ θ dc D rfl hFS hLdc hRdc
     obtain ⟨⟨ydc, hydc⟩, hreldc⟩ := hRS Δ θ dc _ hSW hFS ⟨hdc, hent⟩ hLdc
@@ -69,18 +70,18 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
       rw [hRD Δ θ dc T' ydc hSW hFS hLdc hgdc hRdc hT'θ hydc, ← hDm]
       exact hx
     have hLv₂ := LeafSat.rigidVar hHS hLdc₂
-    have hcells₂ : ∀ i c, (σ.push (.rigidVar k dc)).cell i = some c →
+    have hcells₂ : ∀ i c, Mentions W b i → (σ.push (.rigidVar k dc)).cell i = some c →
         LeafSat W R Δ (θ.bind k dc x) c := by
-      intro i c hc
+      intro i c hi hc
       cases i with
       | zero =>
         simp only [CEnv.cell_push_zero, Option.some.injEq] at hc
         subst hc; exact hLv₂
       | succ i =>
         simp only [CEnv.cell_push_succ] at hc
-        exact ((hFI Δ θ k dc x c hrf (hσk.cell hc)).2.2.2).mp (hcells i c hc)
+        exact ((hFI Δ θ k dc x c hrf (hσk.cell hc)).2.2.2).mp (hcells i c (Or.inr hi) hc)
     have hβk := hβ k hσk hdck
-    have hLβ := (hLS Δ _ _ hFS₂ hcells₂).1 b (β k) hβk
+    have hLβ := (hLS Δ _ _ b hFS₂ hcells₂).1 (β k) hβk
     obtain ⟨u'', ι', hβr, hsub⟩ := hbody k (β k) hσk hdck hβk
     have hRβ : ReadyTypeSat W R Δ (θ.bind k dc x) (β k) := ⟨u'', ι', hβr, fun e he => by
       rcases hsub e he with he' | he'
@@ -94,8 +95,8 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     have hrf : ∀ i l, Δ.locals i = some l → l.ty.Below 0 := fun i l hl => (hFS i l hl).1
     obtain ⟨u, ι, hr, hent⟩ := hτ
     obtain ⟨⟨u', hdr⟩, hbody⟩ := hPP.2 Δ d σ b u ι hr
-    have hcells : ∀ i c, σ.cell i = some c → LeafSat W R Δ θ c :=
-      fun _ _ hc => hL.lamType_cell hc
+    have hcells : ∀ i c, Mentions W b (i + 1) → σ.cell i = some c → LeafSat W R Δ θ c :=
+      fun _ _ hi hc => hL.lamType_cell hi hc
     have hLd := hL.lamType_dom
     have hRd : ReadyTypeSat W R Δ θ d := ⟨u', ι, hdr, hent⟩
     have hDg := ihD Δ θ d D rfl hFS hLd hRd
@@ -116,18 +117,18 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
       rw [hRD Δ θ d T' yd hSW hFS hLd hgd hRd hT'θ hyd, ← hDm]
       exact hx
     have hLv₂ := LeafSat.rigidVar hHS hLd₂
-    have hcells₂ : ∀ i c, (σ.push (.rigidVar k d)).cell i = some c →
+    have hcells₂ : ∀ i c, Mentions W b i → (σ.push (.rigidVar k d)).cell i = some c →
         LeafSat W R Δ (θ.bind k d x) c := by
-      intro i c hc
+      intro i c hi hc
       cases i with
       | zero =>
         simp only [CEnv.cell_push_zero, Option.some.injEq] at hc
         subst hc; exact hLv₂
       | succ i =>
         simp only [CEnv.cell_push_succ] at hc
-        exact ((hFI Δ θ k d x c hrf (hσk.cell hc)).2.2.2).mp (hcells i c hc)
+        exact ((hFI Δ θ k d x c hrf (hσk.cell hc)).2.2.2).mp (hcells i c hi hc)
     have hβk := hβ k hdk hσk
-    have hLβ := (hLS Δ _ _ hFS₂ hcells₂).2 b (β k) hβk
+    have hLβ := (hLS Δ _ _ b hFS₂ hcells₂).2 (β k) hβk
     obtain ⟨u'', ι', hβr, hsub⟩ := hbody k (β k) hσk hdk hβk
     have hRβ : ReadyTypeSat W R Δ (θ.bind k d x) (β k) := ⟨u'', ι', hβr, fun e he => by
       rcases hsub e he with he' | he'

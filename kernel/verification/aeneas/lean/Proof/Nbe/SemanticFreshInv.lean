@@ -47,21 +47,20 @@ end
 
 mutual
 
-theorem HeadIn.fresh {k : Nat} {h : CHead} : ∀ {a}, HeadIn h a → a.Fresh k → h.Fresh k
+theorem HeadIn.fresh {W : World} {k : Nat} {h : CHead} : ∀ {a}, HeadIn W h a → a.Fresh k →
+    h.Fresh k
   | _, .head, ha => ha.1
   | _, .headTy hh, ha => HeadInHead.fresh hh ha.1
-  | _, .arg hin hm, ha => HeadIn.fresh hin (CElim.FreshAll.mem ha.2 hm)
-  | _, .lam he, ha => HeadInEnv.fresh he ha
-  | _, .pi he, ha => HeadInEnv.fresh he ha
+  | _, .arg hm hin, ha => HeadIn.fresh hin (CElim.FreshAll.mem ha.2 hm)
+  | _, .lam _ hc hin, ha => HeadIn.fresh hin (CEnv.Fresh.cell ha hc)
+  | _, .pi _ hc hin, ha => HeadIn.fresh hin (CEnv.Fresh.cell ha hc)
   | _, .lamTypeDom hin, ha => HeadIn.fresh hin ha.1
-  | _, .lamTypeEnv he, ha => HeadInEnv.fresh he ha.2
+  | _, .lamTypeEnv _ hc hin, ha => HeadIn.fresh hin (CEnv.Fresh.cell ha.2 hc)
 
-theorem HeadInHead.fresh {k : Nat} {h : CHead} : ∀ {h'}, HeadInHead h h' → h'.Fresh k → h.Fresh k
+theorem HeadInHead.fresh {W : World} {k : Nat} {h : CHead} : ∀ {h'}, HeadInHead W h h' →
+    h'.Fresh k → h.Fresh k
   | _, .rigid hin, ha => HeadIn.fresh hin ha.2
   | _, .loc hin, ha => HeadIn.fresh hin ha
-
-theorem HeadInEnv.fresh {k : Nat} {h : CHead} : ∀ {σ}, HeadInEnv h σ → σ.Fresh k → h.Fresh k
-  | _, .cell hc hin, hσ => HeadIn.fresh hin (CEnv.Fresh.cell hσ hc)
 
 end
 

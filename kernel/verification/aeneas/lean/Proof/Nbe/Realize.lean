@@ -200,25 +200,25 @@ def EnvSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (g : Grade)
 
 mutual
 
-/-- Head `h` occurs in value `a`: as its neutral head, inside a spine
-argument, a captured cell, a lambda type's domain, or the type of a head. -/
-inductive HeadIn : CHead → CVal → Prop
-  | head {h es} : HeadIn h (.neutral h es)
-  | headTy {h h' es} : HeadInHead h h' → HeadIn h (.neutral h' es)
-  | arg {h h' es a} : HeadIn h a → CElim.app a ∈ es → HeadIn h (.neutral h' es)
-  | lam {h d σ b} : HeadInEnv h σ → HeadIn h (.lam d σ b)
-  | pi {h d σ b} : HeadInEnv h σ → HeadIn h (.pi d σ b)
-  | lamTypeDom {h d σ b} : HeadIn h d → HeadIn h (.lamType d σ b)
-  | lamTypeEnv {h d σ b} : HeadInEnv h σ → HeadIn h (.lamType d σ b)
+/-- Head `h` occurs in value `a` where a computation can reach it: as its
+neutral head, inside a spine argument, a captured cell its closure's terms
+mention, a lambda type's domain, or the type of a head. -/
+inductive HeadIn (W : World) : CHead → CVal → Prop
+  | head {h es} : HeadIn W h (.neutral h es)
+  | headTy {h h' es} : HeadInHead W h h' → HeadIn W h (.neutral h' es)
+  | arg {h h' es a} : CElim.app a ∈ es → HeadIn W h a → HeadIn W h (.neutral h' es)
+  | lam {h d σ b i a} : ClosureMentions W d b i → σ.cell i = some a → HeadIn W h a →
+      HeadIn W h (.lam d σ b)
+  | pi {h d σ b i a} : ClosureMentions W d b i → σ.cell i = some a → HeadIn W h a →
+      HeadIn W h (.pi d σ b)
+  | lamTypeDom {h d σ b} : HeadIn W h d → HeadIn W h (.lamType d σ b)
+  | lamTypeEnv {h d σ b i a} : Mentions W b (i + 1) → σ.cell i = some a → HeadIn W h a →
+      HeadIn W h (.lamType d σ b)
 
 /-- Head `h` occurs in the type of head `h'`. -/
-inductive HeadInHead : CHead → CHead → Prop
-  | rigid {h k ty} : HeadIn h ty → HeadInHead h (.rigid k ty)
-  | loc {h id i ty val} : HeadIn h ty → HeadInHead h (.loc id i ty val)
-
-/-- Head `h` occurs in a captured cell of `σ`. -/
-inductive HeadInEnv : CHead → CEnv → Prop
-  | cell {h σ i a} : σ.cell i = some a → HeadIn h a → HeadInEnv h σ
+inductive HeadInHead (W : World) : CHead → CHead → Prop
+  | rigid {h k ty} : HeadIn W h ty → HeadInHead W h (.rigid k ty)
+  | loc {h id i ty val} : HeadIn W h ty → HeadInHead W h (.loc id i ty val)
 
 end
 
@@ -231,10 +231,10 @@ def HeadSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : CHead �
       ∀ t, val = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc id)
   | .const .. => True
 
-/-- Every rigid and local head of value `a`, including those embedded in its
-captures, spine arguments and head types, is satisfied. -/
+/-- Every rigid and local head a computation can reach in value `a`, including
+those in its mentioned captures, spine arguments and head types, is satisfied. -/
 def LeafSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (a : CVal) : Prop :=
-  ∀ h, HeadIn h a → HeadSat W R Δ θ h
+  ∀ h, HeadIn W h a → HeadSat W R Δ θ h
 
 theorem LeafSat.head {W : World} {R : Reading V} {Δ θ h es} (hs : LeafSat W R Δ θ (.neutral h es)) :
     HeadSat W R Δ θ h := hs h .head

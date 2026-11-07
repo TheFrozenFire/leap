@@ -114,11 +114,11 @@ structure SemWorld (W : World) (R : Reading V) : Prop where
     s = appN C (ps ++ (List.range fields.val).map fun i => field (i + 1) s)
 
 /-- The term-level locals of the frame are satisfied: each local's type
-mentions no rigid variable (`FrameMatches.rigidFree`), its value lies in the
-meaning of every type view its type realizes, and a let-local equals its
-defining term's denotation. -/
+mentions no rigid variable (`FrameMatches.rigidFree`) and has satisfied leaves,
+its value lies in the meaning of every type view its type realizes, and a
+let-local equals its defining term's denotation. -/
 def FrameSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : Prop :=
-  ∀ i l, Δ.locals i = some l → l.ty.Below 0 ∧
+  ∀ i l, Δ.locals i = some l → l.ty.Below 0 ∧ LeafSat W R Δ θ l.ty ∧
     (∀ T, TypeRealizes W Δ R θ l.ty T → θ.loc l.id ∈ˢ T.meaning) ∧ ∀ t, l.value = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc l.id)
 
 /-- The cells a term mentions denote the corresponding values of `ρ` and carry
@@ -265,14 +265,15 @@ def ReadyPiParts (W : World) : Prop :=
     ∀ k β, σ.Fresh k → D.Fresh k → InferD W Δ .io (σ.push (.rigidVar k D)) b β →
       ∃ u' ι', ReadyVal W Δ β ⟨.code (.sort u'), ι'⟩ ∧ ∀ e ∈ ι', e ∈ ι ∨ e.val = .rigidVar k D
 
-/-- **Evaluation and inference keep leaves satisfied**: the values and
-infer-only types computed under an environment whose cells have satisfied
-leaves, in a satisfied frame, have satisfied leaves. Their heads are the
-cells', the frame locals' and constants'. -/
+/-- **Evaluation and inference keep leaves satisfied**: the value and
+infer-only type of a term whose mentioned cells have satisfied leaves, in a
+satisfied frame, have satisfied leaves. Their heads are the cells', the frame
+locals' and constants'. Cells the term does not mention may be anything
+(`EvalObstruction.not_leafSatPreserved`). -/
 def LeafSatPreserved (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ σ, FrameSat W R Δ θ → (∀ i c, σ.cell i = some c → LeafSat W R Δ θ c) →
-    (∀ e v, EvalD W Δ σ e v → LeafSat W R Δ θ v) ∧
-      ∀ e τ, InferD W Δ .io σ e τ → LeafSat W R Δ θ τ
+  ∀ Δ θ σ e, FrameSat W R Δ θ → (∀ i c, Mentions W e i → σ.cell i = some c → LeafSat W R Δ θ c) →
+    (∀ v, EvalD W Δ σ e v → LeafSat W R Δ θ v) ∧
+      ∀ τ, InferD W Δ .io σ e τ → LeafSat W R Δ θ τ
 
 /-- **Fresh variables are invisible**: in a frame whose local types mention no
 rigid variable, binding a rigid variable a code is fresh for changes none of its denotations, realizations, grading or leaf
