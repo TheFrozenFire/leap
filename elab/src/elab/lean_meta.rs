@@ -311,7 +311,19 @@ impl<C: Core> Meta<C> {
         let scope = rt.host.next_scope;
         rt.host.runs += 1;
         let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
-        let args = [tac as u64, stx as u64, env as u64, opts, module as u64, ns as u64, bx(0) as u64, lctx as u64, insts as u64, mctx as u64, gl as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        // `LEAP_TRACE_META_CLASSES` names trace classes to enable (`Meta.Tactic.simp.rewrite,...`).
+        let mut traces = bx(0);
+        if let Ok(cs) = std::env::var("LEAP_TRACE_META_CLASSES") {
+            for c in cs.split(',').rev() {
+                unsafe {
+                    let cell = alloc_ctor(1, 2, 0);
+                    ctor_set(cell, 0, mk_name(c));
+                    ctor_set(cell, 1, traces);
+                    traces = cell;
+                }
+            }
+        }
+        let args = [tac as u64, stx as u64, env as u64, opts, traces as u64, module as u64, ns as u64, bx(0) as u64, lctx as u64, insts as u64, mctx as u64, gl as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
         let r = match rt.call(rt.host.fns.run_tactic, &args) {
             Ok(r) => r as O,
             Err(Trap(t)) => return Err(format!("meta layer: {t} (in {})", rt.trap_frames())),
@@ -328,7 +340,11 @@ impl<C: Core> Meta<C> {
             }
             let t = ctor_get(ex, 0);
             let (gs, rest) = (ctor_get(t, 0), ctor_get(t, 1));
-            let (m, scope) = (ctor_get(rest, 0), ctor_get(rest, 1));
+            let (m, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
+            let (scope, msgs) = (ctor_get(rest, 0), ctor_get(rest, 1));
+            if !str_ref(msgs).is_empty() {
+                eprintln!("[meta] traces:\n{}", str_ref(msgs));
+            }
             rt.host.next_scope = unbx(scope);
             state::sync(rt, m).map_err(tr)?;
             let out = goals_of(&mut rt.host, gs).map_err(tr)?;
@@ -448,6 +464,7 @@ impl<C: Core> Elab<C> {
             for v in meta.rt.host.sync.versions.drain(..) {
                 dec(v.obj);
             }
+            debug_assert_eq!(meta.rt.host.sync.depth, 0, "the engine back at the tactic's depth");
             match r {
                 Ok(Some(gs)) => {
                     *goals = gs;

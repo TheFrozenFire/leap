@@ -43,6 +43,9 @@ pub struct Version<S> {
 
 pub struct Sync<C: Core> {
     pub versions: Vec<Version<C::Saved>>,
+    /// The engine's metavariable context depth relative to the first version's (the engine's `restore` keeps
+    /// the depth, so the synchronization sets it).
+    pub depth: usize,
     /// Lean local contexts of engine contexts, and back (Lean objects held).
     lctx_of: FxHashMap<u32, O>,
     ctx_of: FxHashMap<usize, Ctx>,
@@ -68,7 +71,7 @@ pub struct Fns {
 
 impl<C: Core> Sync<C> {
     pub fn new(f: Fns) -> Self {
-        Sync { versions: Vec::new(), lctx_of: FxHashMap::default(), ctx_of: FxHashMap::default(), insts_of: FxHashMap::default(), f }
+        Sync { versions: Vec::new(), depth: 0, lctx_of: FxHashMap::default(), ctx_of: FxHashMap::default(), insts_of: FxHashMap::default(), f }
     }
     /// Forget everything of the declaration.
     pub fn end_declaration(&mut self) {
@@ -427,6 +430,18 @@ fn depth_of(m: O) -> usize {
     unbx(unsafe { ctor_get(m, mctx::DEPTH) })
 }
 
+/// Put the engine at depth `d` (relative to the first version's).
+fn set_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, d: usize) {
+    while rt.host.sync.depth < d {
+        rt.host.elab().m.enter_depth();
+        rt.host.sync.depth += 1;
+    }
+    while rt.host.sync.depth > d {
+        rt.host.elab().m.exit_depth();
+        rt.host.sync.depth -= 1;
+    }
+}
+
 /// Bring the engine in line with Lean's metavariable context `m` (borrowed).
 pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     let top = rt.host.sync.versions.len() - 1;
@@ -440,6 +455,8 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         // A context Lean restored.
         let saved = rt.host.sync.versions[i].saved.clone();
         rt.host.elab().m.restore(saved);
+        let d = rt.host.sync.versions[i].depth;
+        set_depth(rt, d);
         for v in rt.host.sync.versions.drain(i + 1..) {
             dec(v.obj);
         }
@@ -477,16 +494,10 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let mut assigned = rt.host.sync.versions[i].assigned.clone();
         let mut lmvars = rt.host.sync.versions[i].lmvars.clone();
         let mut lassigned = rt.host.sync.versions[i].lassigned.clone();
-        let base_depth = rt.host.sync.versions[i].depth;
         let depth = depth_of(m);
-        for _ in base_depth..depth {
-            rt.host.elab().m.enter_depth();
-        }
-        for _ in depth..base_depth {
-            rt.host.elab().m.exit_depth();
-        }
+        set_depth(rt, depth);
         if std::env::var_os("LEAP_TRACE_META").is_some() {
-            eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {base_depth} -> {depth}", decls.len(), assigns.len(), ldecls.len(), lassigns.len());
+            eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {depth}", decls.len(), assigns.len(), ldecls.len(), lassigns.len());
         }
         for (k, _) in ldecls {
             if rt.host.hs.lmvar_of.contains_key(&NameKey(k)) {

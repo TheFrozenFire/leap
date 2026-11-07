@@ -13,11 +13,14 @@ public section
 namespace Leap
 open Lean Elab Meta
 
-/-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context and
-the next macro scope, or the error message. Fresh names start with `namePrefix`, distinct for each run. -/
-def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : Options) (mainModule currNamespace : Name)
+/-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
+next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
+each run; `traces` names the trace classes to enable. -/
+def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
     (openDecls : List OpenDecl) (lctx : LocalContext) (localInstances : LocalInstances) (mctx : MetavarContext)
-    (goals : List MVarId) (nextMacroScope : Nat) (namePrefix : Name) : IO (Except String (List MVarId × MetavarContext × Nat)) := do
+    (goals : List MVarId) (nextMacroScope : Nat) (namePrefix : Name) :
+    IO (Except String (List MVarId × MetavarContext × Nat × String)) := do
+  let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) opts
   let coreCtx : Core.Context := {
     fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls, maxHeartbeats := 0,
     quotContext := mainModule, currMacroScope := nextMacroScope }
@@ -29,11 +32,12 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
   let r ← ((m.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
   | .ok ((gs, ms), s) =>
+    let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
     if s.messages.hasErrors then
       let msgs ← s.messages.toList.filterMapM fun m =>
         if m.severity == .error then some <$> m.data.toString else pure none
       return .error (String.intercalate "\n" msgs)
-    return .ok (gs, ms.mctx, s.nextMacroScope)
+    return .ok (gs, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs)
   | .error e => return .error (toString e)
 
 /-- The exception `throwError msg` raises. -/
