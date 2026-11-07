@@ -551,8 +551,17 @@ def conv_pis (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def conv_pis_closure_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def checked_type_closure_closure_2_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def checked_type_closure_closure_2_call_once (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  ∀ self p a out,
+    Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once
+      fs p (self, a) = ok out →
+    ∀ G Δ cp ca, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p cp →
+      ReadsVal (Rd.ofEngine names self) a ca → cp.Below Δ.depth → ca.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ a →
+      EnginePost W names G Δ self out (fun Δ' G' R l =>
+        ∃ u, R.LvlReads l u ∧ AtOrigin G' (G.pairOrigin p a) Δ' fun Δ'' =>
+          ∃ B, InstD W Δ'' cp ca B ∧ ∃ T, VTypeD W Δ'' .full B T ∧ WhnfD W Δ'' T (.sort u))
 def checked_type_closure_closure_1_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   InferLevelContractBT W names true (fun self env body a =>
@@ -955,7 +964,15 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once.admissible
+      (fun f => ∀ self p a out, f p (self, a) = ok out →
+        ∀ G Δ cp ca, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p cp →
+          ReadsVal (Rd.ofEngine names self) a ca → cp.Below Δ.depth → ca.Below Δ.depth →
+          G.UsableVal Δ p → G.UsableVal Δ a →
+          EnginePost W names G Δ self out (fun Δ' G' R l =>
+            ∃ u, R.LvlReads l u ∧ AtOrigin G' (G.pairOrigin p a) Δ' fun Δ'' =>
+              ∃ B, InstD W Δ'' cp ca B ∧ ∃ T, VTypeD W Δ'' .full B T ∧ WhnfD W Δ'' T (.sort u)))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Error.call_once.admissible
       (fun f => InferLevelContractBT W names true (fun self env body a => f (env, body) (self, a)))

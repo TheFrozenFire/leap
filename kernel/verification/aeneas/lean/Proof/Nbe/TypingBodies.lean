@@ -405,4 +405,46 @@ theorem value_type_closure_call_once_body (W : World)
   intro self h sp out hcall G Δ v ch es hinv hv hh hsp hb hu
   exact ih.spine_type false self h sp out hcall G Δ v ch es hinv hv hh hsp hb hu
 
+/-- The delayed-lambda binder closure instantiates, checks the resulting
+body type fully, and reads its sort level. -/
+theorem checked_type_closure_closure_2_call_once_body (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
+    (ih : CoreSpec W names fs) :
+    Contract.checked_type_closure_closure_2_call_once W names (Proof.Core.body fs) := by
+  intro self p a out h G Δ cp ca hinv hp ha hbp hba hup hua
+  dsimp only [Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once,
+    Proof.Core.body] at h
+  obtain ⟨⟨r, en⟩, hi, h⟩ := bind_eq_ok h
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
+    ih.instantiate self p a _ hi G Δ cp ca hinv hp ha hbp hba hup hua
+  cases r with
+  | Err err =>
+    cases Result.ok_injective h
+    exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
+  | Ok b =>
+    obtain ⟨B, hB, hsc, hu, hat⟩ := hq1 b rfl
+    have hub : G1.UsableVal Δ1 b :=
+      hu _ (LocalOrigin.allows_frameBT (LocalOrigin.join_allows hup hua) hf1)
+    obtain ⟨⟨r2, en2⟩, ht, h⟩ := bind_eq_ok h
+    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
+      ih.checked_type en b _ ht G1 Δ1 B hi1 hB (hsc _ ⟨hf1.depth ▸ hbp, hf1.depth ▸ hba⟩) hub
+    cases r2 with
+    | Err err =>
+      cases Result.ok_injective h
+      exact ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun _ h => by cases h⟩
+    | Ok t =>
+      obtain ⟨T, hT, hscT, huT, hatT⟩ := hq2 t rfl
+      have hut : G2.UsableVal Δ2 t := huT _ (LocalOrigin.allows_frameBT hub hf2)
+      obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ :=
+        ih.sort_level en2 t out h G2 Δ2 T hi2 hT
+          (hscT _ (hsc _ ⟨(hf1.trans hf2).depth ▸ hbp, (hf1.trans hf2).depth ▸ hba⟩)) hut
+      refine ⟨G3, Δ3, (hg1.trans hg2 hs1).trans hg3 (hs1.trans hs2),
+        (hf1.trans hf2).trans hf3, hi3, (hs1.trans hs2).trans hs3, fun l hl => ?_⟩
+      obtain ⟨u, hlu, hatSort⟩ := hq3 l hl
+      have hi3 := ((hat.grow hg2.locals).grow hg3.locals).frameBT (hf2.trans hf3)
+      have ht3 := ((hatT.restrict hu).grow hg3.locals).frameBT hf3
+      have hs3 := hatSort.restrict (huT.trans hu)
+      exact ⟨u, hlu, fun Δ'' hc ho hps hscope =>
+        ⟨B, hi3 Δ'' hc ho hps hscope, T, ht3 Δ'' hc ho hps hscope, hs3 Δ'' hc ho hps hscope⟩⟩
+
 end Kernel.Proof.Nbe
