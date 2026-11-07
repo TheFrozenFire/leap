@@ -205,8 +205,12 @@ impl<C: Core> Elab<C> {
         if k == kk.conv_congr {
             return self.conv_congr_tac(goals);
         }
-        if k == kk.conv_rewrite || k == kk.conv_rw {
-            return self.with_rw_rules(&stx.arg(2), goals, |me, rule, symm, gs| {
+        if k == kk.conv_rewrite || k == kk.conv_rw || k == kk.conv_erw {
+            // `erw` is `rw (transparency := .default)`.
+            if k == kk.conv_erw {
+                self.rw_transparency = T::Default;
+            }
+            let r = self.with_rw_rules(&stx.arg(2), goals, |me, rule, symm, gs| {
                 let g = me.main_goal(gs)?;
                 let (lhs, _) = me.conv_sides(g)?;
                 let (lhs2, prf, new) = me.with_synthesize(|el| el.rewrite_core(lhs, rule, symm))?;
@@ -214,6 +218,8 @@ impl<C: Core> Elab<C> {
                 gs.splice(1..1, new);
                 Ok(())
             });
+            self.rw_transparency = T::Reducible;
+            return r;
         }
         if k == kk.conv_unfold {
             for id in stx.arg(1).args() {

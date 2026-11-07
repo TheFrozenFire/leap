@@ -112,6 +112,10 @@ pub struct Elab<C: Core> {
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
     pub trace_simp: bool,
+    /// `Rewrite.Config.transparency` of the running rewrite: reducible, default for `erw`.
+    pub rw_transparency: crate::meta::Transparency,
+    /// `Rewrite.Config.occs` of the running rewrite: all occurrences, or the given ones (`nth_rw`).
+    pub rw_occs: Option<Vec<u32>>,
     pub trace_omega: bool,
     pub module: Name,
     /// Errors raised while resuming postponed problems with `postponeOnError` off.
@@ -142,6 +146,8 @@ impl<C: Core> Elab<C> {
             may_postpone: true,
             run_tactics: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
+            rw_transparency: crate::meta::Transparency::Reducible,
+            rw_occs: None,
             trace_omega: std::env::var_os("LEAP_TRACE_OMEGA").is_some(),
             module: Name::ANON,
             errors: Vec::new(),
