@@ -434,8 +434,20 @@ def conv_structure_eta_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def conv_lambdas (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def conv_lambdas_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+/-- Lambda continuations compare applied bodies with the full body-type check. -/
+def conv_lambdas_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ p q self x out,
+    Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once fs
+      (p, q) (self, x) = ok out →
+    ∀ G Δ P Q a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
+      ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) x a →
+      P.Below Δ.depth → Q.Below Δ.depth → a.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ x → IsLam P → IsLam Q →
+      EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
+        AtOrigin G' ((G.pairOrigin p q).join (G.handles.val x)) Δ' fun Δ'' =>
+          ∃ B C, Derives W Δ'' (.apply P a B) ∧ Derives W Δ'' (.apply Q a C) ∧
+            Derives W Δ'' (.lamBodies P Q a B C) ∧ ConvD W Δ'' B C)
 /-- A lambda's body type is inferred at full grade under its captured
   environment extended by the supplied argument. -/
 def body_type (W : World) (names : verified_arena.Arena env.NameKey)
@@ -839,7 +851,20 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once.admissible
+      (fun f =>
+  ∀ p q self x out,
+    f
+      (p, q) (self, x) = ok out →
+    ∀ G Δ P Q a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
+      ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) x a →
+      P.Below Δ.depth → Q.Below Δ.depth → a.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ x → IsLam P → IsLam Q →
+      EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
+        AtOrigin G' ((G.pairOrigin p q).join (G.handles.val x)) Δ' fun Δ'' =>
+          ∃ B C, Derives W Δ'' (.apply P a B) ∧ Derives W Δ'' (.apply Q a C) ∧
+            Derives W Δ'' (.lamBodies P Q a B C) ∧ ConvD W Δ'' B C))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.body_type.admissible
       (Val2Contract W names (fun Δ a v τ => match a with
