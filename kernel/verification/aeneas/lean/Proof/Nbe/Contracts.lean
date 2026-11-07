@@ -182,6 +182,18 @@ def Val2Contract (W : World) (names : verified_arena.Arena env.NameKey)
         (fun Δ' G' => ValOut (fun k => a.Below k ∧ b.Below k) (G.pairOrigin v w)
           (fun Δ'' c => rel Δ'' a b c) Δ' G')
 
+/-- A positive spine comparison derives conversion under its matching-head premise. -/
+def SpineContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → nbe.V → Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self x y out, f self x y = ok out →
+    ∀ G Δ hx ex hy ey, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) x (.neutral hx ex) →
+      ReadsVal (Rd.ofEngine names self) y (.neutral hy ey) →
+      (CVal.neutral hx ex).Below Δ.depth → (CVal.neutral hy ey).Below Δ.depth →
+      G.UsableVal Δ x → G.UsableVal Δ y → SameHead hx hy →
+      EnginePost W names G Δ self out (fun d g _ b => b = true →
+        AtOrigin g (G.pairOrigin x y) d fun d' => ConvD W d' (.neutral hx ex) (.neutral hy ey))
+
 /-- The contract of conversion: a positive verdict is a conversion derivation. -/
 def ConvContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → nbe.V →
@@ -830,8 +842,9 @@ def telescope_signature_closure_call_once (W : World)
             ∃ B, InstD W Δ'' P a B ∧ Derives W Δ'' (.teleArg B (k.val + 1) i))
 def conv_delta (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def conv_spines (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_spines (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  SpineContract W names (Proof.Core.conv_spines fs)
 def conv_spines_loop1 (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ iter self x y sx sy ignored pairs sx1 sy1 slice env nodes metadata env1 out,
@@ -1358,7 +1371,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_spines.admissible (SpineContract W names)
+      (by unfold SpineContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.conv_spines_loop1.admissible
       (fun f =>
