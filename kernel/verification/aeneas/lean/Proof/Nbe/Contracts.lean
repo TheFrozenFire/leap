@@ -7,7 +7,8 @@ namespace Kernel.Proof.Nbe
 
 set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
-set_option synthInstance.maxSize 1048576
+set_option synthInstance.maxSize 1000000000000000
+set_option maxSynthPendingDepth 128
 
 /-! ## The evaluator's invariant -/
 
@@ -447,6 +448,134 @@ def SpineLoopContractBT (W : World) (names : verified_arena.Arena env.NameKey)
         ValOut (CVal.neutral ch es).Below (G.handles.val v)
           (fun Δ'' T => VTypeD W Δ'' (if check then .full else .io) (.neutral ch es) T) Δ' G')
 
+/-- Materializing a constructor's remaining field telescope supplies the traversed
+fields, its final Π view, the projected domain, and the Prop restriction. -/
+def ProjectionFieldsBT (W : World) (Δ : Ctx) (S : CVal) (n : Std.U32) (prop : Bool)
+    (f i : Nat) (tc : TyCodeBT) (D : CVal) : Prop :=
+  ∃ T U P, MaterializesBT W Δ tc T ∧ Derives W Δ (.projFields S n prop f i T U) ∧
+    WhnfD W Δ U P ∧ IsPi P ∧ Derives W Δ (.dom P D) ∧ Derives W Δ (.propGuard prop D)
+
+/-- Constructor parameter instantiation precedes projection-field traversal. -/
+def ProjectionParamsBT (W : World) (Δ : Ctx) (S : CVal) (n : Std.U32) (prop : Bool)
+    (args : List CVal) (i : Nat) (tc : TyCodeBT) (D : CVal) : Prop :=
+  ∃ T U, MaterializesBT W Δ tc T ∧ Derives W Δ (.instMany T args U) ∧
+    ProjectionFieldsBT W Δ S n prop 0 i (.value U) D
+
+/-- Projection loops return either a Rust result or their successful domain handle. -/
+def projectionLoopResultBT : Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
+    (nbe.V × nbe.Engine) → core.result.Result nbe.V error_ast.Error × nbe.Engine
+  | .inl out => out
+  | .inr (v, en) => (.Ok v, en)
+
+/-- Field traversal preserves the suspended constructor telescope. -/
+def ProjectionFieldsContractBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : (iter : core.ops.range.Range Std.U32) →
+      (self : nbe.Engine) →
+      (s : nbe.V) →
+      (st : nbe.V) →
+      (n : Std.U32) →
+      (i : Std.U32) →
+      (check1 : Bool) →
+      (st1 : nbe.V) →
+      (sn : Std.U32) →
+      (ls : nbe.List) →
+      (sp : Std.U32) →
+      (params : Std.Usize) →
+      (indices : Std.Usize) →
+      (ctors : alloc.vec.Vec Std.U32) →
+      (i1 : Std.U32) →
+      (v : alloc.vec.Vec Std.U32) →
+      (i2 : Std.U32) →
+      (params1 : Std.Usize) →
+      (indices1 : Std.Usize) →
+      (b : Bool) →
+      (v1 : alloc.vec.Vec Std.U32) →
+      (b1 : Bool) →
+      (b2 : Bool) →
+      (prop : Bool) →
+      (ty : nbe.Ty) →
+      (type_args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) →
+      (s1 : Slice expr_ast.Node) →
+      (s2 : Slice scope_backend.Meta) →
+      (e : env.Environment) →
+      (s3 : Slice expr_ast.Node) →
+      (s4 : Slice scope_backend.Meta) →
+      (e1 : env.Environment) →
+      (s5 : Slice expr_ast.Node) →
+      (s6 : Slice scope_backend.Meta) →
+      (e2 : env.Environment) →
+      (s7 : Slice expr_ast.Node) →
+      (s8 : Slice scope_backend.Meta) →
+      (e3 : env.Environment) →
+      (s9 : Slice expr_ast.Node) →
+      (s10 : Slice scope_backend.Meta) →
+      (e4 : env.Environment) →
+      Result (_root_.Sum ((core.result.Result nbe.V error_ast.Error) × nbe.Engine)
+    (nbe.V × nbe.Engine))) : Prop :=
+  ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out,
+    f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 = ok out →
+    ∀ G Δ S key o tc, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) s S → ScopedBy key S → (G.handles.val s).Refines o →
+      key Δ.depth → o.Allows Δ →
+      TyRepBT W G Δ (Rd.ofEngine names self) key o ty tc →
+      iter.end = i → iter.start.val ≤ i.val →
+      EnginePost W names G Δ self (projectionLoopResultBT out) (fun Δ' G' =>
+        ValOut key o (fun Δ'' D => ProjectionFieldsBT W Δ'' S n prop iter.start.val i.val tc D) Δ' G')
+
+/-- Parameter traversal preserves the suspended constructor telescope. -/
+def ProjectionParamsContractBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : (iter : core.slice.iter.Iter nbe.V) →
+      (self : nbe.Engine) →
+      (s : nbe.V) →
+      (st : nbe.V) →
+      (n : Std.U32) →
+      (i : Std.U32) →
+      (check1 : Bool) →
+      (st1 : nbe.V) →
+      (sn : Std.U32) →
+      (ls : nbe.List) →
+      (sp : Std.U32) →
+      (params : Std.Usize) →
+      (indices : Std.Usize) →
+      (ctors : alloc.vec.Vec Std.U32) →
+      (i1 : Std.U32) →
+      (v : alloc.vec.Vec Std.U32) →
+      (i2 : Std.U32) →
+      (params1 : Std.Usize) →
+      (indices1 : Std.Usize) →
+      (b : Bool) →
+      (v1 : alloc.vec.Vec Std.U32) →
+      (b1 : Bool) →
+      (b2 : Bool) →
+      (prop : Bool) →
+      (ty : nbe.Ty) →
+      (type_args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) →
+      (s1 : Slice nbe.V) →
+      (s2 : Slice expr_ast.Node) →
+      (s3 : Slice scope_backend.Meta) →
+      (e : env.Environment) →
+      (s4 : Slice expr_ast.Node) →
+      (s5 : Slice scope_backend.Meta) →
+      (e1 : env.Environment) →
+      (s6 : Slice expr_ast.Node) →
+      (s7 : Slice scope_backend.Meta) →
+      (e2 : env.Environment) →
+      (s8 : Slice expr_ast.Node) →
+      (s9 : Slice scope_backend.Meta) →
+      (e3 : env.Environment) →
+      Result (_root_.Sum ((core.result.Result nbe.V error_ast.Error) × nbe.Engine)
+    (nbe.V × nbe.Engine))) : Prop :=
+  ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out,
+    f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 = ok out →
+    ∀ G Δ S key o tc As, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) s S → ScopedBy key S → (G.handles.val s).Refines o →
+      key Δ.depth → o.Allows Δ →
+      TyRepBT W G Δ (Rd.ofEngine names self) key o ty tc →
+      List.Forall₂ (fun a A => ReadsVal (Rd.ofEngine names self) a A ∧
+        ScopedBy key A ∧ (G.handles.val a).Refines o) (iter.slice.val.drop iter.i) As →
+      EnginePost W names G Δ self (projectionLoopResultBT out) (fun Δ' G' =>
+        ValOut key o (fun Δ'' D => ProjectionParamsBT W Δ'' S n prop As i.val tc D) Δ' G')
+
 /-! ## The contracts of the shared fixed point
 
 Each function of the 116-function block has its own contract, `True` where it
@@ -475,8 +604,8 @@ def infer_compound (W : World) (names : verified_arena.Arena env.NameKey)
 def projection_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ProjTypeContract W names (Proof.Core.projection_type fs)
-def projection_type_loop0 (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def projection_type_loop0 (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop := ProjectionParamsContractBT W names (Proof.Core.projection_type_loop0 fs)
 def pi_apply (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   (∀ d, ApplyTermContractBT W names (fun self env b a => Proof.Core.pi_apply fs self (.Term env d b) a)) ∧
@@ -767,8 +896,8 @@ def as_nat (W : World) (names : verified_arena.Arena env.NameKey)
    AsNatContract W names (Proof.Core.as_nat fs)
 def as_nat_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def projection_type_loop0_loop0 (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def projection_type_loop0_loop0 (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop := ProjectionFieldsContractBT W names (Proof.Core.projection_type_loop0_loop0 fs)
 def infer_compound_closure_1_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ∀ check, InferLevelContractBT W names check (fun self env body a =>
@@ -892,7 +1021,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.projection_type.admissible (ProjTypeContract W names)
       (by unfold ProjTypeContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.projection_type_loop0.admissible (ProjectionParamsContractBT W names)
+      (by unfold ProjectionParamsContractBT; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.pi_apply.admissible
       (fun f => (∀ d, ApplyTermContractBT W names (fun self env b a => f self (.Term env d b) a)) ∧
@@ -1204,7 +1334,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.projection_type_loop0_loop0.admissible (ProjectionFieldsContractBT W names)
+      (by unfold ProjectionFieldsContractBT; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Error.call_once.admissible
       (fun f => ∀ check, InferLevelContractBT W names check

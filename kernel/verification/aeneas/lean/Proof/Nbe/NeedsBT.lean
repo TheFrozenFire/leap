@@ -413,4 +413,37 @@ def NeutralAppBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :
     EnginePost W names G Δ self (.Ok v, en) (fun _ G' R v =>
       ReadsVal R v (.neutral ch (done ++ [ce])) ∧ (G'.handles.val v).Refines o)
 
+/-- Binder-use inspection preserves the engine and certifies both support verdicts. -/
+def PiUsesBinderBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self p b en G Δ P, nbe.Engine.pi_uses_binder self p = ok (b, en) →
+    Inv W G Δ names self → PiReadsBT (Rd.ofEngine names self) p P →
+    en = self ∧ (b = true → PiUses W P) ∧ (b = false → PiAvoids W P)
+
+/-- The reserved unused value is closed and has an independent origin. -/
+def UnusedValueBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self G Δ, Inv W G Δ names self →
+    ReadsVal (Rd.ofEngine names self) nbe.UNUSED .unused ∧
+      G.handles.val nbe.UNUSED = .independent
+
+/-- The stored spine length is the length of its represented eliminations. -/
+def SpineLengthBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self view sp es len G Δ, nbe.Engine.view self = ok view →
+    nbe.View.spine_len view sp = ok len → Inv W G Δ names self →
+    Reads (Rd.ofEngine names self) .spine sp es → es.length = len.val
+
+/-- Extracting neutral arguments certifies their order, readings, and inherited origins. -/
+def NeutralArgsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self view v h sp es args G Δ, nbe.Engine.view self = ok view →
+    nbe.View.args view sp = ok args → Inv W G Δ names self →
+    (Rd.ofEngine names self).slotVal v = some (.Neutral h sp) →
+    Reads (Rd.ofEngine names self) .spine sp es →
+    ∃ As, appArgs es = some As ∧
+      List.Forall₂ (fun a A => ReadsVal (Rd.ofEngine names self) a A ∧
+        (G.handles.val a).Refines (G.handles.val v)) args.data.val As
+
+/-- Declaration viewing preserves the declaration's complete world record. -/
+def DeclKindBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self view n d G Δ, nbe.Engine.view self = ok view → nbe.View.decl view n = ok (.Ok d) →
+    Inv W G Δ names self → ∃ di, W.decl n = some di ∧ di.kind = d.kind
+
 end Kernel.Proof.Nbe
