@@ -24,10 +24,9 @@ theorem RecursiveArgument.rename {source target rename block params context fiel
   refine ⟨renameLocals rename result, opened.rename transport, ?_⟩
   simpa only [Recursion.rename, rename_fixed_arguments fixedParams] using family.rename rename
 
-/-- A nonrecursive classification remains negative under invertible checking transport; recursive descriptors retain their exact telescope and indices. -/
+/-- Field classification transports its actual telescope witness and syntactic family test; recursive descriptors retain their exact arguments and indices. -/
 theorem FieldClassification.rename {source target rename block params context field tag}
     (forward : CheckingRenaming source target rename)
-    (backward : CheckingRenaming target source rename.symm)
     (fixedParams : params.map (Local.rename rename) = params)
     (classified : FieldClassification source block params context field tag) :
     FieldClassification target block params (context.map (Local.rename rename))
@@ -35,11 +34,15 @@ theorem FieldClassification.rename {source target rename block params context fi
   cases tag with
   | some recursion => exact RecursiveArgument.rename forward fixedParams classified
   | none =>
-    intro ⟨recursion, recursive⟩
-    have reflected := RecursiveArgument.rename backward (rename_fixed_inverse fixedParams) recursive
-    have original : RecursiveArgument source block params context field (recursion.rename rename.symm) := by
-      simpa only [rename_context_inverse, Local.rename_inverse] using reflected
-    exact classified ⟨_, original⟩
+    obtain ⟨xs, result, opened, failed⟩ := classified
+    refine ⟨xs.map (Local.rename rename), renameLocals rename result, opened.rename forward, ?_⟩
+    intro ⟨member, indices, family⟩
+    have reflected := family.rename rename.symm
+    have inverse : renameLocals rename.symm (renameLocals rename result) = result := by
+      rw [renameLocals_comp, show (rename.symm ∘ rename : Nat → Nat) = id by funext i; simp,
+        renameLocals_id]
+    rw [inverse, rename_fixed_arguments (rename_fixed_inverse fixedParams)] at reflected
+    exact failed ⟨member, indices.map (renameLocals rename.symm), reflected⟩
 
 /-- Filtering recursive fields commutes with renaming, retaining the pairing and order used for induction hypotheses. -/
 theorem Minor.recursive_rename (rename : Nat → Nat) (minor : Minor) :
@@ -72,7 +75,6 @@ theorem rename_minorType (rename : Nat ≃ Nat) (block : Block) (params : List L
 /-- Every minor-premise check transports to renamed constructor fields, including negative classifications and exact hypothesis and minor types. -/
 theorem MinorChecked.rename {source target rename block params motives ctor view minor}
     (forward : CheckingRenaming source target rename)
-    (backward : CheckingRenaming target source rename.symm)
     (fixedParams : params.map (Local.rename rename) = params)
     (checked : MinorChecked source block params motives ctor view minor) :
     MinorChecked target block params (fun n => renameLocals rename (motives n)) ctor
@@ -87,7 +89,7 @@ theorem MinorChecked.rename {source target rename block params motives ctor view
     obtain ⟨original, entry, rfl⟩ := Option.map_eq_some_iff.mp fieldEntry
     obtain ⟨originalTag, originalTagEntry, rfl⟩ := Option.map_eq_some_iff.mp tagEntry
     simpa only [List.map_append, fixedParams, List.map_take, Minor.rename] using
-      (classification position original originalTag entry originalTagEntry).rename forward backward fixedParams
+      (classification position original originalTag entry originalTagEntry).rename forward fixedParams
   · rw [Minor.recursive_rename]
     apply List.rel_map (fun h fr equality => ?_) hypotheses
     change renameLocals rename h.type = _

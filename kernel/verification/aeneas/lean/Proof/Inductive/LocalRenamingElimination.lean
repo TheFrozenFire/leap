@@ -36,16 +36,44 @@ theorem LargeElimination.rename_iff {source target rename block params result vi
     simpa [List.map_map, Function.comp_def, ConstructorView.rename_inverse] using reflected
   · exact fun large => large.rename forward fixedParams
 
-/-- Renaming preserves the exact elimination-universe choice, including the branch that rejects large elimination. -/
+/-- An actual unfixed-field witness retains its inferred universe and failed syntactic membership test after renaming. -/
+theorem UnfixedDataField.rename {source target rename params view}
+    (transport : CheckingRenaming source target rename)
+    (fixedParams : params.map (Local.rename rename) = params)
+    (unfixed : UnfixedDataField source params view) :
+    UnfixedDataField target params (view.rename rename) := by
+  obtain ⟨field, member, u, typed, nonzero, absent⟩ := unfixed
+  refine ⟨field.rename rename, List.mem_map.mpr ⟨field, member, rfl⟩, u, ?_, nonzero, ?_⟩
+  · simpa only [List.map_append, fixedParams, ConstructorView.rename, Local.rename, renameLocals]
+      using transport.typing typed
+  · change renameLocals rename field.expr ∉ (renameLocals rename view.result).getAppArgs
+    rw [rename_getAppArgs]
+    intro present
+    obtain ⟨original, oldMember, equal⟩ := List.mem_map.mp present
+    exact absent ((renameLocals_injective rename equal) ▸ oldMember)
+
+/-- Restricted elimination transports the actual field-classification witness without reflecting any checking relation. -/
+theorem RestrictedElimination.rename {source target rename block params result views}
+    (transport : CheckingRenaming source target rename)
+    (fixedParams : params.map (Local.rename rename) = params)
+    (restricted : RestrictedElimination source block params result views) :
+    RestrictedElimination target block params result (views.map (ConstructorView.rename rename)) := by
+  obtain ⟨nonpositive, cases⟩ := restricted
+  refine ⟨nonpositive, ?_⟩
+  rcases cases with multiple | many | ⟨ctor, view, constructors, views, unfixed⟩
+  · exact .inl multiple
+  · exact .inr (.inl many)
+  · exact .inr (.inr ⟨ctor, view.rename rename, constructors, by simp only [views, List.map_singleton],
+      unfixed.rename transport fixedParams⟩)
+
+/-- Renaming preserves the exact elimination-universe choice, with the actual restricted or large-elimination witnesses. -/
 theorem EliminationScope.rename {source target rename block params result views universes elimination}
     (forward : CheckingRenaming source target rename)
-    (backward : CheckingRenaming target source rename.symm)
     (fixedParams : params.map (Local.rename rename) = params)
     (scope : EliminationScope source block params result views universes elimination) :
     EliminationScope target block params result (views.map (ConstructorView.rename rename)) universes elimination := by
   rcases scope with ⟨small, universes, elimination⟩ | ⟨large, extension⟩
-  · exact .inl ⟨fun forbidden => small ((LargeElimination.rename_iff forward backward fixedParams).mp forbidden),
-      universes, elimination⟩
+  · exact .inl ⟨small.rename forward fixedParams, universes, elimination⟩
   · exact .inr ⟨large.rename forward fixedParams, extension⟩
 
 end Kernel.Proof.Inductive
