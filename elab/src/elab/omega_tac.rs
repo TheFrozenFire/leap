@@ -79,6 +79,9 @@ struct State {
     problem: Problem,
     /// The assumptions, in the order `Just::Assumption` refers to them.
     assumptions: Vec<Assumption>,
+    /// The proofs of the assumptions built so far (the cases of a split number their own assumptions from the
+    /// split on, so each case has its own copy).
+    built: std::cell::RefCell<rustc_hash::FxHashMap<usize, Expr>>,
     facts: Vec<Expr>,
     disjunctions: Vec<Expr>,
     processed: Vec<Expr>,
@@ -843,7 +846,14 @@ impl<C: Core> Elab<C> {
     /// The proof of `s.sat' x atoms` a fact's justification makes.
     fn just_proof(&mut self, st: &State, f: &Rc<Fact>, atoms: Expr) -> R<Expr> {
         Ok(match &f.just {
-            Just::Assumption(i) => self.assumption_term(&st.assumptions[*i], atoms)?,
+            Just::Assumption(i) => {
+                if let Some(&p) = st.built.borrow().get(i) {
+                    return Ok(p);
+                }
+                let p = self.assumption_term(&st.assumptions[*i], atoms)?;
+                st.built.borrow_mut().insert(*i, p);
+                p
+            }
             Just::Tidy(g) => {
                 let p = self.just_proof(st, g, atoms)?;
                 let (s, x) = (self.constraint_expr(&g.constraint), self.list_int(&g.coeffs));
@@ -1027,6 +1037,7 @@ impl<C: Core> Elab<C> {
             atoms: Vec::new(),
             problem: Problem::default(),
             assumptions: Vec::new(),
+            built: Default::default(),
             facts: hyps,
             disjunctions: Vec::new(),
             processed: Vec::new(),
