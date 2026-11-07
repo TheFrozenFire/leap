@@ -527,8 +527,15 @@ def congruent_step (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def congruent_step_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def conv_pis (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+/-- Conversion of two Π codes compares their domains and codomains. -/
+def conv_pis (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self x y out, Proof.Core.conv_pis fs self x y = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
+      ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ x → G.UsableVal Δ y → IsPi a → IsPi b →
+      EnginePost W names G Δ self out (fun Δ' G' _ r =>
+        r = true → AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => ConvD W Δ'' a b)
 /-- A Π comparison continuation compares both instantiated codomains. -/
 def conv_pis_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
@@ -922,7 +929,15 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_pis.admissible
+      (fun f =>
+  ∀ self x y out, f self x y = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
+      ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ x → G.UsableVal Δ y → IsPi a → IsPi b →
+      EnginePost W names G Δ self out (fun Δ' G' _ r =>
+        r = true → AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => ConvD W Δ'' a b))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once.admissible
       (fun f =>

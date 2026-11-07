@@ -68,4 +68,23 @@ def TelescopeBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
               InstD W Δ'' P (.rigidVar x D) B ∧
               Derives W Δ'' (.teleArg B (k.val + 1) i))
 
+/-- The binder primitive lifts a verified codomain comparison at a variable
+ fresh for both Π codes and both domains. -/
+def PiBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.conv_pis_closure_call_once W names fs →
+  ∀ self dom p q out,
+    nbe.Engine.under
+      ⟨Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once fs⟩
+      self dom (p, q) = ok out →
+    ∀ G Δ P Q D (E : CVal), Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
+      ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) dom D →
+      P.Below Δ.depth → Q.Below Δ.depth → D.Below Δ.depth → E.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ dom →
+      EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
+        AtOrigin G' ((G.pairOrigin p q).join (G.handles.val dom)) Δ' fun Δ'' =>
+          ∃ x B C, P.Fresh x ∧ Q.Fresh x ∧ D.Fresh x ∧ E.Fresh x ∧
+            InstD W Δ'' P (.rigidVar x D) B ∧ InstD W Δ'' Q (.rigidVar x D) C ∧
+            ConvD W Δ'' B C)
+
 end Kernel.Proof.Nbe.NeedsBC
