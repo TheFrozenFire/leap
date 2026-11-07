@@ -39,21 +39,31 @@ macro "cursor_step" h:ident : tactic => `(tactic|
   | dsimp! (config := {zeta := true, iota := true, proj := true}) only at $h:ident
   | simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at $h:ident
   | (guard_cursor_call $h ingest.Exact.literal
-     obtain ⟨⟨matched, next⟩, hr, $h⟩ := bind_eq_ok $h
+     have hsplit := bind_eq_ok $h
+     clear $h
+     obtain ⟨⟨matched, next⟩, hr, $h⟩ := hsplit
      have hbytes := (literal_result hr).1
      have hcursor := literal_beforeNewline (by assumption) (by decide) hr)
   | (guard_cursor_call $h ingest.Exact.natural
-     obtain ⟨⟨number, next⟩, hr, $h⟩ := bind_eq_ok $h
+     have hsplit := bind_eq_ok $h
+     clear $h
+     obtain ⟨⟨number, next⟩, hr, $h⟩ := hsplit
      obtain ⟨hbytes, hcursor⟩ := natural_beforeNewline (by assumption) hr)
   | (guard_cursor_call $h ingest.Exact.plain_string
-     obtain ⟨⟨text, next⟩, hr, $h⟩ := bind_eq_ok $h
+     have hsplit := bind_eq_ok $h
+     clear $h
+     obtain ⟨⟨text, next⟩, hr, $h⟩ := hsplit
      obtain ⟨hbytes, hcursor⟩ := plain_string_beforeNewline (by assumption) hr)
   | (guard_cursor_call $h ingest.Exact.binder_info
-     obtain ⟨⟨matched, next⟩, hr, $h⟩ := bind_eq_ok $h
+     have hsplit := bind_eq_ok $h
+     clear $h
+     obtain ⟨⟨matched, next⟩, hr, $h⟩ := hsplit
      obtain ⟨hbytes, hcursor⟩ := binder_info_beforeNewline (by assumption) hr)
   | split at $h:ident
   | (guard_cursor_bind $h
-     obtain ⟨value, hr, $h⟩ := bind_eq_ok $h))
+     have hsplit := bind_eq_ok $h
+     clear $h
+     obtain ⟨value, hr, $h⟩ := hsplit))
 
 /-- Binder field probes preserve the source bytes and consume no newline. -/
 theorem binder_fields_beforeNewline {input : parse.Input} {c : ingest.Exact}
