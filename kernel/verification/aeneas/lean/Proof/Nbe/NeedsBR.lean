@@ -79,4 +79,16 @@ def ApplyManySpec (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out (fun d g =>
         ValOut key o (fun d' r => Derives W d' (.applyElims a (appElims codes) r)) d g)
 
+/-- The nonrecursive-structure reader recognizes the world's declaration metadata. -/
+def NonrecStructureSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self G Δ n, Inv W G Δ names self →
+    ∀ b, nbe.View.nonrec_structure
+      ⟨self.t, self.s, self.nodes, self.meta, self.env, self.locals.deref, self.known⟩ n = ok b →
+      b = true → NonrecStructure W n
+
+/-- Installed constructor field counts fit the projection-index representation. -/
+def ConstructorFieldsBound (W : World) : Prop :=
+  ∀ n d parent params fields, W.decl n = some d → d.kind = .Constructor parent params fields →
+    fields.val ≤ U32.max
+
 end Kernel.Proof.Nbe.NeedsBR

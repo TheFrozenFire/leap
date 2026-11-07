@@ -479,6 +479,16 @@ def ProofOnlyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
         (fun d g _ b => b = true → AtOrigin g o d fun d' =>
           ∃ B, Derives W d' (.instMany T args B) ∧ Derives W d' (.fieldsProofs B))
 
+/-- Structure eta either retains the major or expands a non-constructor major. -/
+def StructureEtaContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → Std.U32 → nbe.V →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self induct major out, f self induct major = ok out →
+    ∀ G Δ m, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) major m →
+      m.Below Δ.depth → G.UsableVal Δ major → ¬ IsCtorV m →
+      EnginePost W names G Δ self out (fun d g =>
+        ValOut m.Below (G.handles.val major) (fun d' r => Derives W d' (.iotaEta induct m r)) d g)
+
 /-- The structure-eta loop projects and applies the remaining fields. -/
 def StructureEtaLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : core.ops.range.Range Std.Usize →
@@ -796,8 +806,9 @@ def major_premise_loop (W : World)
 def iota (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ConstStepContract W names (fun cls => cls = .Recursor) (Proof.Core.iota fs)
-def structure_eta (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def structure_eta (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  StructureEtaContract W names (Proof.Core.structure_eta fs)
 def structure_eta_loop (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   StructureEtaLoopContract W names (Proof.Core.structure_eta_loop fs)
@@ -1153,7 +1164,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.iota.admissible (ConstStepContract W names (fun cls => cls = .Recursor))
       (by unfold ConstStepContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.structure_eta.admissible (StructureEtaContract W names)
+      (by unfold StructureEtaContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.structure_eta_loop.admissible (StructureEtaLoopContract W names)
       (by unfold StructureEtaLoopContract; admissible_ok_imp)
