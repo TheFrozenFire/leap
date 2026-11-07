@@ -244,6 +244,21 @@ def RealizesDenote (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ τ T y, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ValGraded W R Δ θ τ →
     ReadyTypeSat W R Δ θ τ → TypeRealizes W Δ R θ τ T → ValDenotes W R Δ θ τ y → T.meaning = y
 
+/-- **Ready types have views**: a satisfied, graded type ready at a sort, with
+satisfied leaves, realizes some type view. Full-grade result realization
+(`RealizeFull`) is its instance at inferred types. -/
+def ReadyRealizes (W : World) (R : Reading V) : Prop :=
+  ∀ Δ θ τ, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ValGraded W R Δ θ τ →
+    ReadyTypeSat W R Δ θ τ → ∃ T, TypeRealizes W Δ R θ τ T
+
+/-- **The fundamental theorem**, proved by one structural induction: evaluation,
+the typed fundamental lemma, realization existence and meaning, the readiness
+of ready terms' denotations and of Π types' parts, and weak head reduction,
+given conversion soundness. -/
+def Fundamental (W : World) (R : Reading V) : Prop :=
+  ConvSound W R → EvalSound W R ∧ ReadySound W R ∧ RealizesDenote W R ∧ ReadyRealizes W R ∧
+    ReadyWellDenoted W R ∧ ReadyPiParts W ∧ WhnfSound W R
+
 /-- **The views of a ready type are graded.** -/
 def ReadyViewsGraded (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ τ T, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ReadyTypeSat W R Δ θ τ →
