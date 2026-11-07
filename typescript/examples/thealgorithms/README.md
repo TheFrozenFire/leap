@@ -2,7 +2,7 @@
 
 These sources come from [TheAlgorithms/TypeScript](https://github.com/TheAlgorithms/TypeScript) at commit [`19b4ced86c99815f142d4a46a028f55487b8038a`](https://github.com/TheAlgorithms/TypeScript/tree/19b4ced86c99815f142d4a46a028f55487b8038a), abbreviated **U** below. The upstream checkout is outside leap, at `/home/agent/code/thealgorithms-typescript`. [LICENSE](LICENSE) preserves its MIT notice. No upstream dependencies or tests are vendored.
 
-The experiment keeps algorithm names, comparisons, and control structure wherever the generator permits them. It does not replace an imperative algorithm by an unrelated recursive sort to make verification easier. Two algorithms have generated, kernel-checked semantic links and full functional correctness proofs. The other thirteen algorithms are explicit generator blockers, not verified examples. Their lightly adapted sources live in `blocked/` so their limitations are reproducible and do not prevent the Lean package from building.
+The experiment keeps algorithm names, comparisons, and control structure wherever the generator permits them. It does not replace an imperative algorithm by an unrelated recursive sort to make verification easier. With `verify_ts`, two algorithms have generated, kernel-checked semantic links and full functional correctness proofs, and the other thirteen are explicit generator blockers, not verified examples. With `verify_shallow`, nine of the thirteen have generated links and five of them have correctness proofs ([Shallow models with explicit state](#shallow-models-with-explicit-state)). Their lightly adapted sources live in `blocked/` so their limitations are reproducible and do not prevent the Lean package from building.
 
 ## Patches and coverage
 
@@ -74,3 +74,28 @@ The script also compares both adapted algorithms against source read by `git sho
 Recorded single-worker checks on the shared host: generated model/link elaboration 23.90 s with 1,755,980 KiB peak RSS; `LinearSearch.lean` 8.80 s with 1,642,652 KiB peak RSS; `MergeSort.lean` 4.10 s with 1,646,796 KiB peak RSS. Both packages pass `lake --wfail build`. An axiom audit of the three public search theorems, `mergeSort_correct`, and both generated entry-point link theorems reports only Lean's standard `propext`, `Classical.choice`, and `Quot.sound`. The proofs use neither `sorry` nor `native_decide`.
 
 The complete check script, including fresh link elaboration, thirteen expected `verify_ts` rejections, and differential execution, took 120.90 s with 1,765,020 KiB peak RSS in the recorded run.
+
+## Shallow models with explicit state
+
+[`shallow/`](shallow) holds the algorithms for [`verify_shallow`](../../parse/README.md#shallow-models-over-explicit-state), whose models are Lean functions over an explicit state with the TS variable names and whose link proofs apply one simulation lemma per construct. The sources keep in-place writes, swaps, nested loops, early returns and calls between helpers. Every source change, relative to U: arrow functions bound by `const` become same-named `function` declarations; `shellSort<T>(arr: T[]): T[]` is specialized to `number[]`; the default initializers of the binary searches' `start` and `end` are removed; `@decreases` JSDoc tags give the measures of `heapify` (`size - index`), `binarySearchRecursive` (`end - start + 1`) and jump search's first loop (`array.length - nextIdx`). [`TheAlgorithmsShallow/`](../TheAlgorithmsShallow) generates and checks the models and link theorems.
+
+| Algorithm | Model and link | Hand proof on the model |
+| --- | --- | --- |
+| `bubbleSort` | checked | `bubbleSort_correct` |
+| `insertionSort` | checked | `insertionSort_correct` |
+| `selectionSort` | checked | `selectionSort_correct` |
+| `gnomeSort` | checked; the derived measure `arr.length - i` does not decrease when the loop steps back, so the model is stuck on every input that needs a swap | none |
+| `shellSort` | checked | none |
+| `interpolationSearch` | checked | none |
+| `HeapSort`, `buildMaxHeap`, `heapify`, `swap` | checked: four functions with `void` helpers, argument-array effects composed through calls, and recursion | none |
+| `binarySearchIterative`, `binarySearchRecursive` | checked | `binarySearchIterative_correct`, `binarySearchRecursive_correct` |
+| `jumpSearch` | checked | none |
+| `QuickSort`, `partition`, `choosePivot` | not generated: `while (array[++i] < pivot);` updates the counter inside the loop condition, `array[--j]` reads key -1 when the pivot is the subarray's minimum, and `choosePivot` calls `Math.random` | none |
+| `cycleSort` | not generated: the cycle-rotation loop `while (nextChangeIndex != startIndex)` has no measure over the program's variables | none |
+| `countingSort` | not generated: it allocates arrays (`[]`, `new Array(n).fill(0)`), writes beyond the end of an array and iterates with `for-of` | none |
+
+The link theorem `«f_link»` of a function holds whenever its model returns `some r`; a model that is stuck on an input says nothing about that input. The hand proofs in [`TheAlgorithmsShallowProofs/`](../TheAlgorithmsShallowProofs) show the models return a result and that it is correct.
+
+The sort theorems state that for an array without NaN of at most `2^32 - 1` elements, the JavaScript array capacity, the model returns a result whose returned array and final argument contents are one sorted permutation of the input. The search theorems state that for a sorted array without NaN of at most `2^30` elements and a target other than NaN, the search over `0` to `array.length - 1` returns a result; an index holds an element strictly equal to the target, and `null` means no element is. The bound `2^30` is needed: `(start + end) >> 1` is the floor of the half only while the sum is below `2^31`, and the models are stuck beyond it. Each proof splits the generated body into named pieces with an equation by `rfl` and proves each loop by induction on its measure; it is 220–360 lines and elaborates in 3–7 s. The link theorems and the five correctness theorems depend only on `propext`, `Classical.choice` and `Quot.sound`.
+
+Measured on the shared host under load, single file with `lake env lean`, including 2.5–3.3 s of imports: the body proofs are 1.1–2.1k characters per TypeScript statement, the link proof 2.3–3.3k characters per function, and a module elaborates in 6–14 s. On the three examples both generators accept, `verify_shallow` against `verify_ts`: `counterFor` 174 against 264 lines (8.4 s against 10.0 s), `isEmpty` 116 against 115 lines (7.9 s against 5.9 s), `linearSearch` 196 against 252 lines (7.7 s against 10.1 s).

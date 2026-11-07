@@ -194,7 +194,7 @@ theorem pure_isar1 {f₁ : σ → Option Int} (h₁ : SimPure Δ scs e₁ f₁) 
   subst hn
   simp only [binaryQ, Enc.enc, toNumberP, Option.bind_some, Option.map_some, Option.some.injEq,
     Value.number.injEq, Number.signedRightShift, toInt32Int_ofInt h1 h2,
-    toUint32Nat_ofInt_nat (c := 1) (by omega)]
+    ]
   rfl
 
 /-! ## Comparisons -/

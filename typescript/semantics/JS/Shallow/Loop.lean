@@ -213,6 +213,7 @@ theorem forLoop_next {μ : σ → Nat} {c : SM σ ρ Bool} {u b : SM σ ρ Unit}
   | cont l s₃ => obtain ⟨_, h⟩ := hu (by simp [hu']); rw [hu'] at h; cases h
   | ret r s₃ => obtain ⟨_, h⟩ := hu (by simp [hu']); rw [hu'] at h; cases h
 
+omit [RetEnc ρ ν] in
 theorem SimEff.ok_or_stuck {scs : List (Scope ν)} {e : Expr} {m : SM σ ρ Unit} (h : SimEff Δ scs e m)
     {s : σ} (hne : m s ≠ .stuck) {E : EnvLoc} {es : List EnvLoc} {st : State}
     (hr : Rep Δ (E :: es) scs s st) : ∃ s', m s = .ok () s' := by
@@ -227,6 +228,7 @@ section forLoops
 
 variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [DecidableEq ν] [RetEnc ρ ν] {Δ : Fn ν}
 
+omit [DecidableEq ν] in
 /-- The body of a `for` loop: its completions, in the scopes `scsB` at the records `EsB`, either
 continue the loop through `next` or end it as the shallow loop does, in the loop's scopes `scs`
 at `Es`, which `exit` derives from the body's. -/
@@ -262,14 +264,14 @@ theorem forBody_post {Es EsB : List EnvLoc} {scs scsB : List (Scope ν)} {μ : �
       rw [hx] at hrep
       subst hl
       simp only [SM.afterBody] at hR
-      simp only [StmtPost.loopBody, ← hR, outPost]; exact exit _ _ hrep
+      simp only [StmtPost.loopBody, ← hR]; exact exit _ _ hrep
     | some l =>
       cases cpl <;> simp only [outPost, StmtPost.post] at h ⊢
       obtain ⟨hl, x, hx, hrep⟩ := h
       rw [hx] at hrep
       subst hl
       simp only [SM.afterBody] at hR
-      simp only [StmtPost.loopBody, ← hR, outPost]; exact ⟨trivial, scs, rfl, exit _ _ hrep⟩
+      simp only [StmtPost.loopBody, ← hR]; exact ⟨trivial, scs, rfl, exit _ _ hrep⟩
   | cont l s₂ =>
     rw [hm] at h hR
     cases l with
@@ -289,17 +291,18 @@ theorem forBody_post {Es EsB : List EnvLoc} {scs scsB : List (Scope ν)} {μ : �
       subst hl
       simp only [SM.afterBody, SM.continues, List.contains_nil, Bool.false_eq_true, ↓reduceIte] at hR
       simp only [StmtPost.loopBody, loopContinues, List.contains_nil, Bool.false_eq_true, ↓reduceIte,
-        ← hR, outPost]
+        ← hR]
       exact ⟨trivial, scs, rfl, exit _ _ hrep⟩
   | ret r s₂ =>
     rw [hm] at h hR
     cases cpl <;> simp only [outPost, StmtPost.post] at h ⊢
     simp only [SM.afterBody] at hR
-    simp only [StmtPost.loopBody, ← hR, outPost]
+    simp only [StmtPost.loopBody, ← hR]
     obtain ⟨L, x, hx, hrep, hv, ho⟩ := h
     rw [hx] at hrep
     exact ⟨L, scs, rfl, exitL L _ _ hrep, hv, ho⟩
 
+omit [DecidableEq ν] in
 /-- `for (; c; u) b` with the measure `μ`. -/
 theorem sim_for {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → Option Bool}
     (hc : SimPure Δ scs c fc) {mu : SM σ ρ Unit} (hu : SimEff Δ scs u mu) {mb : SM σ ρ Unit}
@@ -323,10 +326,10 @@ theorem sim_for {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → 
     refine Total.of_converges (evalP_converges c ev) ?_
     simp only [SM.lift, hf] at hR'
     cases bv
-    · simp only [Enc.enc, toBoolean, Bool.false_eq_true, ↓reduceIte] at hR' ⊢
+    · simp only [Enc.enc, toBoolean] at hR' ⊢
       show (outPost Δ (env :: es) scs (· = scs) R).normal st
       rw [← hR']; exact ⟨L, hr⟩
-    · simp only [Enc.enc, toBoolean, ↓reduceIte]
+    · simp only [Enc.enc, toBoolean]
       have hc' : SM.lift (ρ := ρ) fc s = .ok true s := by simp [SM.lift, hf]
       have hnb : mb s ≠ .stuck := by
         intro e; rw [forLoop_step hc', e] at hR; exact hns₀ (by simp [SM.afterBody] at hR; exact hR.symm)
@@ -397,10 +400,10 @@ theorem sim_for_let {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = tru
       refine Total.of_converges (evalP_converges c evc) ?_
       simp only [SM.lift, hf'] at hR'
       cases bv
-      · simp only [Enc.enc, toBoolean, Bool.false_eq_true, ↓reduceIte] at hR' ⊢
+      · simp only [Enc.enc, toBoolean] at hR' ⊢
         show (outPost Δ (E :: es) scs (· = scs) R).normal st
         rw [← hR']; exact ⟨L', hr'.tail⟩
-      · simp only [Enc.enc, toBoolean, ↓reduceIte]
+      · simp only [Enc.enc, toBoolean]
         have hc' : SM.lift (ρ := ρ) fc s = .ok true s := by simp [SM.lift, hf']
         have hnb : mb s ≠ .stuck := by
           intro e; rw [forLoop_step hc', e] at hR; exact hns (by simp [SM.afterBody] at hR; exact hR.symm)

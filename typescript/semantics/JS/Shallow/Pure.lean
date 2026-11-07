@@ -153,7 +153,7 @@ theorem run_compare {x y : Value} {a b : Number} (ha : toNumberP x = some a) (hb
   rcases hop with rfl | rfl | rfl | rfl <;>
   · simp only [binaryOp, run_bind, run_toPrimitive_P (hint := .number) ha,
       run_toPrimitive_P (hint := .number) hb]
-    cases x <;> cases y <;> simp_all [toNumberP, isLessThan, toNumber, run_bind]
+    cases x <;> cases y <;> simp_all [toNumberP, isLessThan, toNumber]
 
 theorem run_add {x y : Value} {a b : Number} (ha : toNumberP x = some a) (hb : toNumberP y = some b) :
     run (binaryOp call .add x y) s = (.ok (.number (Number.add a b)), s) := by
@@ -161,7 +161,7 @@ theorem run_add {x y : Value} {a b : Number} (ha : toNumberP x = some a) (hb : t
   have hy := toNumberP_ne_string hb
   simp only [binaryOp, run_bind, run_toPrimitive_P (hint := .default) ha,
     run_toPrimitive_P (hint := .default) hb]
-  cases x <;> cases y <;> simp_all [toNumberP, toNumber, run_bind]
+  cases x <;> cases y <;> simp_all [toNumberP, toNumber]
 
 theorem run_binaryQ {op : BinaryOp} {x y v : Value} (h : binaryQ op x y = some v) :
     run (binaryOp call op x y) s = (.ok v, s) := by
@@ -230,7 +230,7 @@ theorem run_round {x : Number} {rest : List Value} :
 
 theorem run_sqrt {x : Number} {rest : List Value} :
     run (Builtins.Math.sqrt call thisV (.number x :: rest)) s = (.ok (.number (Number.sqrt x)), s) := by
-  simp [Builtins.Math.sqrt, toNumber, arg, run_bind, run_map]
+  simp [Builtins.Math.sqrt, toNumber, arg]
 
 /-- A comparison of non-NaN Numbers has a Boolean result. -/
 theorem lessThan_some {a b : Number} (ha : a.isNaN = false) (hb : b.isNaN = false) :
@@ -248,13 +248,13 @@ theorem run_max {a b : Number} :
   simp only [toNumber, List.forIn_cons, List.forIn_nil, run_bind, pure_bind]
   cases ha : a.isNaN <;> cases hb : b.isNaN <;> simp [ha, hb, hz, run_bind]
   all_goals try (obtain ⟨c1, h1⟩ := lessThan_some hn ha; cases c1 <;> cases haz : a.isZero <;>
-    cases han : a.isNegative <;> simp [ha, hb, h1, haz, han, hz, run_bind]; done)
+    cases han : a.isNegative <;> simp [h1, haz, hz, run_bind]; done)
   obtain ⟨c1, h1⟩ := lessThan_some hn ha
   obtain ⟨c2, h2⟩ := lessThan_some ha hb
   obtain ⟨c3, h3⟩ := lessThan_some hn hb
   cases c1 <;> cases c2 <;> cases c3 <;> cases hbz : b.isZero <;> cases haz : a.isZero <;>
     cases hbn : b.isNegative <;> cases han : a.isNegative <;>
-    simp [ha, hb, h1, h2, h3, hbz, haz, hbn, han, hz, run_bind]
+    simp [h1, h2, h3, haz, hz]
 
 end math
 

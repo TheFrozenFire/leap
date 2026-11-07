@@ -358,7 +358,7 @@ theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2
   -- objects of the original state other than the new ones are kept
   have hold3 : ∀ l', l' < st.objs.size → st3.obj? l' = st.obj? l' := by
     intro l' hl'
-    rw [hst3, Iterating.obj?_stepped hit2l, if_neg (by lomega), if_neg (by rw [hr2]; lomega)]
+    rw [hst3, Iterating.obj?_stepped hit2l, ite_eq_right (by lomega), ite_eq_right (by rw [hr2]; lomega)]
     rw [← hst2, ← hst1]
     have h1 : l' ≠ st.objs.size := by lomega
     have h2 : l' ≠ st.objs.size + 1 := by lomega
@@ -378,7 +378,7 @@ theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hv
     by_cases hj1 : j = i1
     · subst hj1; simp; exact Value.Valid.mono (by have := hit3.kept.objs_size; rw [hst3]; simp; lomega) hx1
-    · simp [List.getElem_set, Ne.symm hj1]
+    · simp [Ne.symm hj1]
       exact hd3.valid hw3 _ (List.getElem_mem _)
   have hit4 := hit3.setOther (l' := l) hlr (by lomega) (by rw [hr2]; lomega) (fun o' n ho' hk' => by
     rw [hd3] at ho'; cases ho'; simp [denseArray, arrayPrefix] at hk') hwf4
@@ -405,9 +405,9 @@ theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2
   have hint4 : st4.intrinsics = st.intrinsics := by rw [← hst4]; exact hint3
   have hl4o : st4.obj? l = some (denseArray st.intrinsics.arrayPrototype (vals.set i1 x1)) := by
     rw [← hst4]; simp only [hint3]
-    simp [State.obj?, Array.getElem?_setIfInBounds, Array.set!_eq_setIfInBounds, show l < st3.objs.size by lomega]
+    simp [State.obj?, Array.set!_eq_setIfInBounds, show l < st3.objs.size by lomega]
   have hd5 : DenseArray st5 l (vals.set i1 x1) := by
-    rw [hst5, DenseArray, Iterating.obj?_stepped hit4l, if_neg (by lomega), if_neg (by rw [hr2]; lomega)]
+    rw [hst5, DenseArray, Iterating.obj?_stepped hit4l, ite_eq_right (by lomega), ite_eq_right (by rw [hr2]; lomega)]
     simp [hint4, hl4o]
   have hpk2 : propertyKeyP (.number (.ofNat i2)) = some (.ofNat i2) := by
     simp [propertyKeyP, Number.toJSString_ofNat (show i2 < 2^52 by omega)]; rfl
@@ -428,7 +428,7 @@ theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2
     rw [hd5] at ho'; cases ho'; simp [denseArray, arrayPrefix] at hk') hwf6
   generalize hst6 : ({ st5 with objs := st5.objs.set! l (denseArray st5.intrinsics.arrayPrototype ((vals.set i1 x1).set i2 x2)) } : State) = st6 at hit6 ⊢
   show Total _ _ st6
-  simp only [Bool.false_eq_true, ↓reduceIte]
+  simp only []
   refine Total.of_forall (fun k => hit6.close _) ?_
   show Total (fun _ => pure _) Q st6
   refine Total.pure (hq _ st6 hit6.world (fun e => ?_) ?_ ?_ (fun l' hl' hne => ?_) ?_ ?_ ?_)
@@ -436,16 +436,16 @@ theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2
   · rw [← hst6, hst5, ← hst4, hst3, ← hst2, ← hst1]; simp [stepped]
   · rw [← hst6]; simp [hsz5]
   · have h1 : st6.obj? l' = st5.obj? l' := by
-      rw [← hst6]; simp [State.obj?, Array.getElem?_setIfInBounds, Array.set!_eq_setIfInBounds, Ne.symm hne]
+      rw [← hst6]; simp [State.obj?, Array.set!_eq_setIfInBounds, Ne.symm hne]
     have h2 : st5.obj? l' = st4.obj? l' := by
-      rw [hst5, Iterating.obj?_stepped hit4l, if_neg (by lomega), if_neg (by rw [hr2]; lomega)]
+      rw [hst5, Iterating.obj?_stepped hit4l, ite_eq_right (by lomega), ite_eq_right (by rw [hr2]; lomega)]
     have h3 : st4.obj? l' = st3.obj? l' := by
-      rw [← hst4]; simp [State.obj?, Array.getElem?_setIfInBounds, Array.set!_eq_setIfInBounds, Ne.symm hne]
+      rw [← hst4]; simp [State.obj?, Array.set!_eq_setIfInBounds, Ne.symm hne]
     rw [h1, h2, h3, hold3 l' hl']
   · rw [← hst6]; exact hint5
   · rw [← hst6, hst5, ← hst4, hst3, ← hst2, ← hst1]; rfl
   · rw [← hst6]
-    simp [DenseArray, State.obj?, Array.getElem?_setIfInBounds, Array.set!_eq_setIfInBounds,
+    simp [DenseArray, State.obj?, Array.set!_eq_setIfInBounds,
       show l < st5.objs.size by lomega, hint5]
 
 section eff

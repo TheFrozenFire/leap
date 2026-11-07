@@ -108,6 +108,7 @@ theorem step_some {f : σ → Option σ} {s : σ} (h : (SM.step (ρ := ρ) f) s 
   · exact ⟨_, by assumption⟩
   · exact absurd rfl h
 
+omit [RetEnc ρ ν] in
 /-- `x = e` for a scalar variable `x`. -/
 theorem eff_assign {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
     (hmut : sl.mutable = true) {e : Expr} {f : σ → Option α} (he : SimPure Δ scs e f)
@@ -126,6 +127,7 @@ theorem eff_assign {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.fla
   rw [hval, Slotted.enc_toS] at hrun
   exact total_assign_ident ev hf hc hrun ⟨_, by simp [SM.step, ha], L, hr'⟩
 
+omit [RetEnc ρ ν] in
 /-- `x op= e` for a scalar variable `x`, with `x op e` without effects. -/
 theorem eff_compound {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
     (hmut : sl.mutable = true) {op : BinaryOp} {e : Expr} {f : σ → Option α}
@@ -149,6 +151,7 @@ theorem eff_compound {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.f
     rw [hval, Slotted.enc_toS] at hrun
     exact total_compound_ident hold hv hb hrun ⟨_, by simp [SM.step, ha], L, hr'⟩
 
+omit [RetEnc ρ ν] in
 /-- `x++`, `x--`, `++x`, `--x` for an integer variable `x`, evaluated for the effect. -/
 theorem eff_update {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true) (hmut : sl.mutable = true)
     (increment pre : Bool) (get : σ → Int) (hget : ∀ s, Vars.val s sl.var = .int (get s))
@@ -182,6 +185,7 @@ theorem eff_update {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = 
   refine total_update_ident (n := .ofInt (get s)) hx (by rw [hn]; exact hrun) ⟨_, ?_, L, hr'⟩
   simp only [SM.step, ha, Option.map_some]
 
+omit [RetEnc ρ ν] in
 /-- `a[k] = e` for an array variable `a`, inside the array. -/
 theorem eff_index_assign {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true) (hwr : sl.var ∈ Δ.writable)
     (get : σ → Array Number) (hget : ∀ s, Vars.val s sl.var = .arr (get s))
@@ -381,6 +385,7 @@ section blocks
 variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [DecidableEq ν] [RetEnc ρ ν] {Δ : Fn ν}
   {scs : List (Scope ν)}
 
+omit [DecidableEq ν] in
 /-- Leaving a block: a completion of its body in the block's scope is one of the block in the
 enclosing scopes. -/
 theorem outPost_tail {E E' : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {r : Res σ ρ Unit} {c : Completion}
@@ -393,6 +398,7 @@ theorem outPost_tail {E E' : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {r : Res
     | (obtain ⟨h1, x, ⟨sc', rfl⟩, L, hL⟩ := h; exact ⟨h1, scs, rfl, L, hL.tail⟩)
     | (obtain ⟨L, x, ⟨sc', rfl⟩, hL, hv, ho⟩ := h; exact ⟨L, scs, rfl, hL.tail, hv, ho⟩)
 
+omit [DecidableEq ν] in
 theorem blockRec_lexical {L : ν → Loc} {s : σ} {sc : Scope ν} (E : EnvLoc) (hun : ∀ sl ∈ sc, sl.init = false) :
     ({ (({ outer := some E } : EnvRec)) with
         vars := ([] : List (String × Binding)) ++ (sc.map fun sl => (VarNames.name sl.var, sl.mutable)).map
@@ -401,6 +407,7 @@ theorem blockRec_lexical {L : ν → Loc} {s : σ} {sc : Scope ν} (E : EnvLoc) 
   simp only [blockRec, List.nil_append, List.map_map, EnvRec.mk.injEq, and_true]
   exact List.map_congr_left fun sl hsl => by simp [bindingOf, hun sl hsl]
 
+omit [DecidableEq ν] in
 /-- A block whose declarations are the slots of `sc`. -/
 theorem sim_block {body : List Stmt} (sc : Scope ν)
     (hlex : lexicalNames body = sc.map fun sl => (VarNames.name sl.var, sl.mutable))
@@ -452,6 +459,7 @@ def SimDecls (Δ : Fn ν) (scs : List (Scope ν)) (kind : DeclKind) (sc : Scope 
   ∀ L E es s st s', RepL Δ L (E :: es) (sc :: scs) s st → m s = some s' →
     Total (evalDecls · E kind decls) ⟨fun _ st' => Rep Δ (E :: es) (sc' :: scs) s' st', fun _ _ => False⟩ st
 
+omit [DecidableEq ν] in
 theorem simDecls_nil {scs : List (Scope ν)} {kind : DeclKind} {sc : Scope ν} :
     SimDecls (σ := σ) Δ scs kind sc [] (fun s => some s) sc := by
   intro L E es s st s' hr hm
@@ -477,6 +485,7 @@ theorem simDecls_cons {α : Type} [Slotted α] {scs : List (Scope ν)} {kind : D
   refine evalDecls_cons hk ?_
   exact Total.of_converges (evalNamed_P ev hf hc) (bindPattern_ident hrE hlk (hrest L E es _ _ s' hr' hm))
 
+omit [DecidableEq ν] in
 /-- A declaration list. -/
 theorem sim_decls {scs : List (Scope ν)} {kind : DeclKind} {sc sc' : Scope ν}
     {decls : List (Pattern × Option Expr)} {m : σ → Option σ} (h : SimDecls Δ scs kind sc decls m sc')
@@ -516,10 +525,10 @@ theorem sim_while {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) 
     refine Total.of_converges (evalP_converges c ev) ?_
     simp only [SM.lift, hf] at hR'
     cases b
-    · simp only [Enc.enc, toBoolean, Bool.false_eq_true, ↓reduceIte] at hR' ⊢
+    · simp only [Enc.enc, toBoolean] at hR' ⊢
       show (outPost Δ (E :: es) scs (· = scs) R).normal st
       rw [← hR']; exact ⟨L, hr⟩
-    · simp only [Enc.enc, toBoolean, ↓reduceIte] at hR' ⊢
+    · simp only [Enc.enc, toBoolean] at hR' ⊢
       have hnb : mb s ≠ .stuck := by
         intro e; rw [e] at hR'; exact hns₀ (by simp [SM.afterBody] at hR'; exact hR'.symm)
       refine Total.mono (hb E es s st ⟨L, hr⟩ hnb) (fun cpl st' hcpl => ?_) (fun v st' hv => ?_)

@@ -74,7 +74,7 @@ theorem run_putV_index {s : State} {call : CallFn} {l : Loc} {vals : List Value}
   simp only [Nat.zero_add] at hset
   simp only [putV, objSet, run_bind, run_findProperty hf, setWithOwnDescriptor, Option.getD_some]
   simp [getOwnProperty?, run_bind, run_getObj h, denseArray, hown, defineOwnProperty,
-    PropertyKey.ofNat_ne_lengthKey hi', PropertyKey.isArrayIndex?_ofNat hi', hi, defineInProps, hlk,
+    PropertyKey.ofNat_ne_lengthKey hi', PropertyKey.isArrayIndex?_ofNat hi', defineInProps, hlk,
     validateAndApply, Descriptor.isAccessor, setObj, run_map, Property.configurable, Id.run,
     show ¬ vals.length ≤ i by omega]
   simp only [arrayPrefix] at hset ⊢

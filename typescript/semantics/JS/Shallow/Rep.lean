@@ -637,6 +637,7 @@ theorem names_initSlot (sc : Scope ν) (scs : List (Scope ν)) (x : ν) :
   simp only [names, List.flatten_cons, List.map_append]
   rw [initSlot_names]
 
+omit [VarNames ν] in
 theorem mem_initSlot {sc : Scope ν} {x : ν} {sl : Slot ν} (h : sl ∈ sc.initSlot x) :
     (sl.var = x ∧ sl.init = true) ∨ (sl.var ≠ x ∧ sl ∈ sc) := by
   simp only [Scope.initSlot, List.mem_map] at h
@@ -688,6 +689,7 @@ theorem Chain.declare {Δ : Fn ν} {L : ν → Loc} {s : σ} {st : State} {E : E
     · refine (hc.mono fun e h1 h2 => ?_).congr htail
       rw [writeBinding_env?]; simp [show E ≠ e by lomega]
 
+omit [VarNames ν] in
 /-- A live variable after a declaration is the declared one or was live before. -/
 theorem Live.of_initSlot {sc : Scope ν} {scs : List (Scope ν)} {x y : ν} (h : Live (sc.initSlot x :: scs) y) :
     y = x ∨ Live (sc :: scs) y := by
@@ -746,6 +748,7 @@ theorem declare {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (Sco
     exact h.distinct y z (hlive y hy hye) (hlive z hz hze) a b ((hother y hye).symm.trans ha)
       ((hother z hze).symm.trans hb) hne
 
+omit [DecidableEq ν] in
 /-- Entering a block whose declarations are the uninitialized slots of `sc`. -/
 theorem push {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L (E :: es) scs s st)
     (sc : Scope ν) (hun : ∀ sl ∈ sc, sl.init = false) (hnd : ("arguments" :: names (sc :: scs)).Nodup) :

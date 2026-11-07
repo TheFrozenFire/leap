@@ -72,10 +72,10 @@ theorem simE_cond {α : Type} [Enc α] {c t e : Expr} {fc : σ → Option Bool} 
   refine evalExpr_cond (Total.of_converges (evalP_converges c ec) ?_)
   cases b
   · simp only [Bool.false_eq_true, ↓reduceIte] at hm
-    simp only [Enc.enc, toBoolean, Bool.false_eq_true, ↓reduceIte]
+    simp only [Enc.enc, toBoolean]
     exact he L E es s st a s' hrep hm
   · simp only [↓reduceIte] at hm
-    simp only [Enc.enc, toBoolean, ↓reduceIte]
+    simp only [Enc.enc, toBoolean]
     exact ht L E es s st a s' hrep hm
 
 /-! ## Arguments and calls -/

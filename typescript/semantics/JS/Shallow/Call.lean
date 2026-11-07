@@ -85,8 +85,8 @@ theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : L
     simp only [Ctx.call, Ctx.record, bodyVars, paramBindings_map params hp] at this
     show σ'.env? s.envs.size = _
     rw [this]
-    simp only [Δ, fnCtx, Fn.record, List.map_append, List.singleton_append, List.cons.injEq, Option.some.injEq,
-      EnvRec.mk.injEq, true_and, and_true]
+    simp only [Δ, fnCtx, Fn.record, List.map_append, List.singleton_append, Option.some.injEq,
+      EnvRec.mk.injEq, and_true]
     rw [hlex, List.map_map, List.cons_append]
     congr 2
     exact List.map_congr_left fun sl hsl => by simp [bindingOf, hlinit sl hsl]
