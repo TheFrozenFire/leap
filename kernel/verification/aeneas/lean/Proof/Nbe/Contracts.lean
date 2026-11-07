@@ -64,14 +64,14 @@ structure StoreInv (W : World) (R : Rd) : Prop where
   classes : ∀ v n l c sp, R.slotVal v = some (.Neutral (.Const n l c) sp) → W.ClassFits n c
 
 /-- The evaluator's invariant in frame `Δ`: the frame, current for the ghost
-local table and with its checking scope issued at its universe parameters; the
+local table and with its positive checking scope below `ANY_SCOPE`, issued at its universe parameters; the
 world agreeing with the engine; the store facts; the context-tagged cache
 evidence; and coherent handle origins. -/
 structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena env.NameKey)
     (en : nbe.Engine) : Prop where
   frame : FrameMatches W names Δ en
   current : Δ.Current G.locals
-  scope : G.scopes Δ.scope = some Δ.params
+  scope : G.scopes Δ.scope = some Δ.params ∧ 0 < Δ.scope ∧ Δ.scope < anyScope
   world : WorldMatches W names en
   store : StoreInv W (Rd.ofEngine names en)
   cache : CacheOK W G (Rd.ofEngine names en)
