@@ -5,6 +5,7 @@ use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::meta::{Ex, MKind, R, Transparency as T, err};
 use crate::name::Name;
+use rustc_hash::FxHashSet;
 use crate::syntax::Syntax;
 
 #[derive(Clone, Debug)]
@@ -604,18 +605,26 @@ impl<C: Core> Elab<C> {
         Ok(None)
     }
 
-    /// The path of parent projections from structure `s` to its ancestor `base`.
+    /// The path of parent projections from structure `s` to its ancestor `base` (Lean's
+    /// `getPathToBaseStructure?`): subobject parents first, then the other parents.
     fn path_to_base(&self, base: Name, s: Name) -> Option<Vec<Name>> {
+        self.path_to_base_go(base, s, &mut FxHashSet::default())
+    }
+
+    fn path_to_base_go(&self, base: Name, s: Name, seen: &mut FxHashSet<Name>) -> Option<Vec<Name>> {
         if base == s {
             return Some(Vec::new());
         }
+        if !seen.insert(s) {
+            return None;
+        }
         let si = self.m.info().structures.get(&s)?;
-        for p in &si.parents {
-            if p.subobject
-                && let Some(mut rest) = self.path_to_base(base, p.struct_name)
-            {
-                rest.insert(0, p.proj_fn);
-                return Some(rest);
+        for subobject in [true, false] {
+            for p in si.parents.iter().filter(|p| p.subobject == subobject) {
+                if let Some(mut rest) = self.path_to_base_go(base, p.struct_name, seen) {
+                    rest.insert(0, p.proj_fn);
+                    return Some(rest);
+                }
             }
         }
         None
