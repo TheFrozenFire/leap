@@ -170,6 +170,15 @@ impl AsMut<Meta> for Nbe {
     }
 }
 
+/// Empty a memo table: clearing costs its capacity, so one that a large query grew is dropped.
+fn empty<K, X>(m: &mut FxHashMap<K, X>) {
+    if m.capacity() > 1024 {
+        *m = FxHashMap::default();
+    } else {
+        m.clear();
+    }
+}
+
 impl Arena {
     fn clear(&mut self) {
         self.nodes.clear();
@@ -177,10 +186,10 @@ impl Arena {
         self.alt_sets.clear();
         self.quoted.clear();
         self.flags.clear();
-        self.flag_memo.clear();
-        self.whnf.clear();
-        self.infer.clear();
-        self.same.clear();
+        empty(&mut self.flag_memo);
+        empty(&mut self.whnf);
+        empty(&mut self.infer);
+        empty(&mut self.same);
         self.spine.clear();
         self.envs.truncate(1);
         self.env_flags.truncate(1);
