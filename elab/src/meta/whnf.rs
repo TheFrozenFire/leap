@@ -318,13 +318,21 @@ impl Meta {
         let E::Const(ctor, _) = self.st.get(mf) else { return None };
         let ci = self.find(rec)?;
         let Kind::Rec { ref rules, .. } = ci.kind else { return None };
-        let rule = rules.iter().find(|r| r.ctor == ctor)?.clone();
-        let ps = ci.lparams.clone();
-        let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
-        let rhs = self.st.instantiate_lparams(rule.rhs, &ps, &usv);
+        let rule = rules.iter().find(|r| r.ctor == ctor)?;
+        let (rule_rhs, nfields) = (rule.rhs, rule.nfields);
+        let rhs = match self.caches.rec_rhs.get(&(rule_rhs, us)) {
+            Some(&r) => r,
+            None => {
+                let ps = ci.lparams.clone();
+                let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+                let r = self.st.instantiate_lparams(rule_rhs, &ps, &usv);
+                self.caches.rec_rhs.insert((rule_rhs, us), r);
+                r
+            }
+        };
         let pre = (nparams + nmotives + nminors) as usize;
         let mut rhs = self.st.apps(rhs, &args[..pre]);
-        let np = margs.len() - rule.nfields as usize;
+        let np = margs.len() - nfields as usize;
         rhs = self.st.apps(rhs, &margs[np..]);
         Some(self.st.apps(rhs, &args[major_idx + 1..]))
     }

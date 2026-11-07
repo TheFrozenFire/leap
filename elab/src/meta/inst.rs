@@ -13,6 +13,8 @@ pub struct Caches {
     pub infer: FxHashMap<Expr, Expr>,
     pub const_type: FxHashMap<(Expr, Levels), Expr>,
     pub const_value: FxHashMap<(Name, Levels), Expr>,
+    /// Recursor rules' right sides with the recursor's universe parameters instantiated, by right side and levels.
+    pub rec_rhs: FxHashMap<(Expr, Levels), Expr>,
     pub unfold: FxHashMap<(Expr, Transparency), Option<Expr>>,
     pub delta: FxHashMap<(Name, Expr), Expr>,
     /// The alternative taken by a matcher's application to its parameters, motive and discriminants, and its
@@ -48,6 +50,7 @@ impl Caches {
         self.infer.clear();
         self.const_type.clear();
         self.const_value.clear();
+        self.rec_rhs.clear();
         self.unfold.clear();
         self.delta.clear();
         self.matcher.clear();
@@ -71,6 +74,7 @@ impl Default for Caches {
             infer: FxHashMap::default(),
             const_type: FxHashMap::default(),
             const_value: FxHashMap::default(),
+            rec_rhs: FxHashMap::default(),
             unfold: FxHashMap::default(),
             delta: FxHashMap::default(),
             matcher: FxHashMap::default(),
