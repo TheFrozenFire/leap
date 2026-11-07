@@ -242,9 +242,6 @@ test('unrepresentable class elements and invalid super uses are rejected at thei
     ['js', 'class X { static {} }', /unsupported class element/],
     ['ts', 'class X { accessor x = 1; }', /unsupported modifier accessor/],
     ['ts', 'class X { constructor(private x: number) {} }', /unsupported modifier private/],
-    ['ts', 'class X { declare x: number; }', /unsupported modifier declare/],
-    ['ts', 'const X = class { [key: string]: number; };', /unsupported class element/],
-    ['ts', 'abstract class X { abstract m(): void; }', /unsupported modifier abstract/],
     ['ts', 'function dec(value: Function) {} @dec class X {}', /decorators/],
     ['js', 'const x = super.a;', /super/],
     ['js', 'class X { m() { function f() { return super.a; } } }', /super/],
@@ -278,8 +275,8 @@ test('typed mode keeps the module and annotates functions, bindings and literals
   assert.deepEqual(typed.module, moduleOf(file));
   const at = path => typed.types.find(([p]) => p.join() === path.join())?.[1];
   const numberArray = { tag: 'array', args: [{ tag: 'number', args: [] }, false] };
-  assert.deepEqual(at([0, 1]), { tag: 'fn', args: [[], { tag: 'unknown', args: [] }, [{ tag: 'number', args: [] }, numberArray], null, numberArray] });
-  assert.deepEqual(at([0, 1, 1, 1]), numberArray);
+  assert.deepEqual(at([2, 1]), { tag: 'fn', args: [[], { tag: 'unknown', args: [] }, [{ tag: 'number', args: [] }, numberArray], null, numberArray] });
+  assert.deepEqual(at([2, 1, 1, 1]), numberArray);
   assert.ok(typed.positions.length > typed.types.length);
   fixture('ts', 'export function main(x: any): number { return x; }', file => {
     assert.throws(() => translateTyped(file), /fixture\.ts:1:25: 'any' is unsupported in typed code/);

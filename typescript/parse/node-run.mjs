@@ -24,8 +24,8 @@ process.on('exit', () => {
 });
 
 // Every module of the program is an ECMAScript module, whatever the surrounding package type;
-// TypeScript modules are erased with verbatimModuleSyntax, and a `.js` specifier in one names the
-// `.ts` file when there is no `.js` file, as in the frontend.
+// TypeScript modules are erased as the frontend erases them without a project, imports unused as
+// values included, and a `.js` specifier in one names the `.ts` file when there is no `.js` file.
 const ts = (await import('typescript')).default;
 registerHooks({
   resolve(specifier, context, next) {
@@ -40,7 +40,7 @@ registerHooks({
     let source = readFileSync(new URL(url), 'utf8');
     if (url.endsWith('.ts')) {
       source = ts.transpileModule(source, {
-        compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: true },
+        compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
       }).outputText;
     }
     return { format: 'module', source, shortCircuit: true };

@@ -466,33 +466,6 @@ impl<C: Core> Elab<C> {
     }
 
     /// `obtain pat (: ty)? (:= vals)?`.
-    /// The tactic `have pat := e` with a pattern (a `letPatDecl`): `e` destructured by the pattern,
-    /// as `rcases`, its anonymous constructors as tuples.
-    pub(super) fn tac_have_pattern(&mut self, decl: &Syntax, goals: &mut Goals) -> R<()> {
-        let g = self.main_goal_pub(goals)?;
-        let Some(p) = self.term_pat(&decl.arg(0)) else { return err("have: unsupported pattern") };
-        let p = if decl.arg(2).nargs() > 0 { Pat::Typed(Box::new(p), decl.arg(2).arg(0).arg(1)) } else { p };
-        let gs = self.rcases_targets(g, &[(None, decl.arg(4))], p)?;
-        goals.splice(0..1, gs);
-        Ok(())
-    }
-
-    /// A term pattern as an `rcases` pattern: names, `_` and anonymous constructors.
-    fn term_pat(&mut self, stx: &Syntax) -> Option<Pat> {
-        if let Some(n) = stx.ident_name() {
-            return Some(Pat::One(n));
-        }
-        if stx.kind() == self.k.hole {
-            return Some(Pat::blank(&mut |s| self.m.n(s)));
-        }
-        if stx.kind() == self.k.anonymous_ctor {
-            let items: Vec<Syntax> = stx.arg(1).args().iter().filter(|a| a.atom_val() != Some(",")).cloned().collect();
-            let ps: Option<Vec<Pat>> = items.iter().map(|a| self.term_pat(a)).collect();
-            return ps.map(Pat::Tuple);
-        }
-        None
-    }
-
     pub(super) fn tac_obtain(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let pat = if stx.arg(1).nargs() > 0 { Some(self.parse_pat(&stx.arg(1).arg(0))?) } else { None };

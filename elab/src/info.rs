@@ -165,6 +165,17 @@ pub struct Info {
     /// `@[refl]` lemmas (Lean's `reflExt`) with the discrimination tree keys of their relation, in
     /// import order.
     pub refl_lemmas: Vec<(Name, Vec<crate::meta::discr::Key>)>,
+    /// `@[congr]` theorems (Lean's `congrExtension`) by the function they are for, in the order
+    /// simp tries them: higher priority first, among equal ones the later first.
+    pub congr_thms: FxHashMap<Name, Vec<CongrThm>>,
+}
+
+/// A user congruence theorem: its name, the positions of its hypotheses, its priority.
+#[derive(Clone)]
+pub struct CongrThm {
+    pub name: Name,
+    pub hyps: Vec<u32>,
+    pub prio: u32,
 }
 
 /// An `@[ext]` theorem with its priority and the discrimination tree keys of the type it is about.
@@ -353,6 +364,15 @@ impl Info {
                 if v["scope"].is_null() {
                     let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
                     self.ext_theorems.push(ExtEntry { name: name(names, x), prio: u(&v["priority"]), keys });
+                }
+            }
+            "congr" => {
+                if v["scope"].is_null() {
+                    let c = CongrThm { name: name(names, x), hyps: v["hyps"].as_array().unwrap().iter().map(u).collect(), prio: u(&v["priority"]) };
+                    // `addSimpCongrTheoremEntry`'s insertion: before the first of no higher priority.
+                    let es = self.congr_thms.entry(name(names, &v["fun"])).or_default();
+                    let at = es.iter().position(|e| c.prio >= e.prio).unwrap_or(es.len());
+                    es.insert(at, c);
                 }
             }
             "refl" => {

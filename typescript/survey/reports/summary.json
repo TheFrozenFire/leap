@@ -1,0 +1,1054 @@
+{
+  "metrics": {
+    "thealgorithms": {
+      "modules": 105,
+      "callables": 248,
+      "kinds": {
+        "function": 95,
+        "instance-method": 153
+      },
+      "modules_by_stage": {
+        "frontend": {
+          "accepted": 79,
+          "rejected": 26
+        },
+        "typedFrontend": {
+          "accepted": 60,
+          "blocked": 26,
+          "rejected": 19
+        },
+        "typechecker": {
+          "rejected": 49,
+          "accepted": 11,
+          "blocked": 45
+        },
+        "generator": {
+          "rejected": 79,
+          "blocked": 26
+        },
+        "verify": {
+          "blocked": 105
+        }
+      },
+      "callables_by_stage": {
+        "frontend": {
+          "accepted": 146,
+          "rejected": 102
+        },
+        "typedFrontend": {
+          "accepted": 60,
+          "blocked": 102,
+          "rejected": 86
+        },
+        "typechecker": {
+          "rejected": 52,
+          "accepted": 8,
+          "blocked": 188
+        },
+        "generator": {
+          "rejected": 146,
+          "blocked": 102
+        },
+        "verify": {
+          "blocked": 248
+        }
+      },
+      "probes_by_stage": {
+        "frontend": {
+          "accepted": 147,
+          "rejected": 101
+        },
+        "typedFrontend": {
+          "accepted": 65,
+          "blocked": 101,
+          "rejected": 82
+        },
+        "typechecker": {
+          "rejected": 56,
+          "accepted": 9,
+          "blocked": 183
+        },
+        "generator": {
+          "rejected": 147,
+          "blocked": 101
+        },
+        "verify": {
+          "blocked": 248
+        }
+      }
+    },
+    "es-toolkit": {
+      "modules": 856,
+      "callables": 801,
+      "kinds": {
+        "function": 745,
+        "instance-method": 9,
+        "callable-member": 47
+      },
+      "modules_by_stage": {
+        "frontend": {
+          "rejected": 538,
+          "accepted": 318
+        },
+        "typedFrontend": {
+          "blocked": 538,
+          "rejected": 191,
+          "accepted": 127
+        },
+        "typechecker": {
+          "blocked": 729,
+          "accepted": 66,
+          "rejected": 61
+        },
+        "generator": {
+          "blocked": 538,
+          "rejected": 318
+        },
+        "verify": {
+          "blocked": 856
+        }
+      },
+      "callables_by_stage": {
+        "frontend": {
+          "rejected": 547,
+          "accepted": 254
+        },
+        "typedFrontend": {
+          "blocked": 547,
+          "rejected": 156,
+          "accepted": 98
+        },
+        "typechecker": {
+          "blocked": 703,
+          "rejected": 58,
+          "accepted": 40
+        },
+        "generator": {
+          "blocked": 547,
+          "rejected": 254
+        },
+        "verify": {
+          "blocked": 801
+        }
+      },
+      "probes_by_stage": {
+        "frontend": {
+          "rejected": 550,
+          "accepted": 251
+        },
+        "typedFrontend": {
+          "blocked": 550,
+          "rejected": 153,
+          "accepted": 98
+        },
+        "typechecker": {
+          "blocked": 703,
+          "rejected": 58,
+          "accepted": 40
+        },
+        "generator": {
+          "blocked": 550,
+          "rejected": 251
+        },
+        "verify": {
+          "blocked": 801
+        }
+      }
+    },
+    "scure-base": {
+      "modules": 1,
+      "callables": 58,
+      "kinds": {
+        "callable-member": 56,
+        "function": 2
+      },
+      "modules_by_stage": {
+        "frontend": {
+          "rejected": 1
+        },
+        "typedFrontend": {
+          "blocked": 1
+        },
+        "typechecker": {
+          "blocked": 1
+        },
+        "generator": {
+          "blocked": 1
+        },
+        "verify": {
+          "blocked": 1
+        }
+      },
+      "callables_by_stage": {
+        "frontend": {
+          "rejected": 58
+        },
+        "typedFrontend": {
+          "blocked": 58
+        },
+        "typechecker": {
+          "blocked": 58
+        },
+        "generator": {
+          "blocked": 58
+        },
+        "verify": {
+          "blocked": 58
+        }
+      },
+      "probes_by_stage": {
+        "frontend": {
+          "accepted": 36,
+          "rejected": 22
+        },
+        "typedFrontend": {
+          "rejected": 36,
+          "blocked": 22
+        },
+        "typechecker": {
+          "blocked": 58
+        },
+        "generator": {
+          "rejected": 36,
+          "blocked": 22
+        },
+        "verify": {
+          "blocked": 58
+        }
+      }
+    }
+  },
+  "ranked_categories": [
+    {
+      "category": "module-linking",
+      "label": "Imports and re-exports",
+      "first_function_blockers": {
+        "thealgorithms": 68,
+        "es-toolkit": 516,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 19,
+        "es-toolkit": 512,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 584,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 82,
+        "es-toolkit": 526,
+        "scure-base": 0
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "data_structures/list/doubly_linked_list.ts",
+          "name": "DoublyLinkedList.isEmpty",
+          "line": 25,
+          "stage": "frontend",
+          "reason": "unsupported statement ImportDeclaration"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/_internal/isMergeableValue.ts",
+          "name": "isMergeableValue",
+          "line": 13,
+          "stage": "frontend",
+          "reason": "unsupported statement ImportDeclaration"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "data_structures/list/doubly_linked_list.ts",
+          "name": "DoublyLinkedList.get",
+          "line": 36,
+          "stage": "frontend",
+          "reason": "unsupported statement ImportDeclaration"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/filterAsync.ts",
+          "name": "filterAsync",
+          "line": 36,
+          "stage": "frontend",
+          "reason": "unsupported statement ImportDeclaration"
+        }
+      ]
+    },
+    {
+      "category": "type-features",
+      "label": "Type features and typing restrictions",
+      "first_function_blockers": {
+        "thealgorithms": 13,
+        "es-toolkit": 126,
+        "scure-base": 36
+      },
+      "first_module_blockers": {
+        "thealgorithms": 16,
+        "es-toolkit": 161,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 154,
+        "typechecker": 12,
+        "generator": 90,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 60,
+        "es-toolkit": 522,
+        "scure-base": 58
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "dynamic_programming/knapsack.ts",
+          "name": "knapsack",
+          "line": 12,
+          "stage": "typedFrontend",
+          "reason": "'any' is unsupported in typed code"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/_internal/compareValues.ts",
+          "name": "compareValues",
+          "line": 41,
+          "stage": "typedFrontend",
+          "reason": "'any' is unsupported in typed code"
+        },
+        {
+          "corpus": "scure-base",
+          "file": "index.ts",
+          "name": "base16.encode",
+          "line": 493,
+          "stage": "typedFrontend",
+          "reason": "conditional types are unsupported in typed code"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "dynamic_programming/lcs.ts",
+          "name": "longestCommonSubsequence",
+          "line": 8,
+          "stage": "typedFrontend",
+          "reason": "'any' is unsupported in typed code"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/_internal/isUnsafeProperty.ts",
+          "name": "isUnsafeProperty",
+          "line": 14,
+          "stage": "typedFrontend",
+          "reason": "type 'symbol' is unsupported in typed code"
+        },
+        {
+          "corpus": "scure-base",
+          "file": "index.ts",
+          "name": "base16.decode",
+          "line": 493,
+          "stage": "typedFrontend",
+          "reason": "conditional types are unsupported in typed code"
+        }
+      ]
+    },
+    {
+      "category": "builtins",
+      "label": "Built-ins and method contracts",
+      "first_function_blockers": {
+        "thealgorithms": 36,
+        "es-toolkit": 58,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 31,
+        "es-toolkit": 62,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 23,
+        "typechecker": 71,
+        "generator": 3,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 222,
+        "es-toolkit": 476,
+        "scure-base": 58
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "bit_manipulation/add_binary.ts",
+          "name": "addBinary",
+          "line": 8,
+          "stage": "typechecker",
+          "reason": "cannot find name 'parseInt'"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/at.ts",
+          "name": "at",
+          "line": 16,
+          "stage": "typechecker",
+          "reason": "'new' is unsupported in typed code"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "dynamic_programming/coin_change.ts",
+          "name": "coinChange",
+          "line": 13,
+          "stage": "typechecker",
+          "reason": "cannot find name 'Array'"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/cartesianProduct.ts",
+          "name": "cartesianProduct",
+          "line": 83,
+          "stage": "typechecker",
+          "reason": "cannot find name 'Array'"
+        }
+      ]
+    },
+    {
+      "category": "classes",
+      "label": "Classes and object invariants",
+      "first_function_blockers": {
+        "thealgorithms": 83,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 6,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 17,
+        "typedFrontend": 66,
+        "typechecker": 0,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 155,
+        "es-toolkit": 10,
+        "scure-base": 0
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "data_structures/disjoint_set/disjoint_set.ts",
+          "name": "DisjointSet.find",
+          "line": 33,
+          "stage": "typedFrontend",
+          "reason": "classes are unsupported in typed code"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "data_structures/disjoint_set/disjoint_set.ts",
+          "name": "DisjointSet.join",
+          "line": 44,
+          "stage": "typedFrontend",
+          "reason": "classes are unsupported in typed code"
+        }
+      ]
+    },
+    {
+      "category": "frontend-syntax",
+      "label": "Rejected source syntax",
+      "first_function_blockers": {
+        "thealgorithms": 2,
+        "es-toolkit": 25,
+        "scure-base": 22
+      },
+      "first_module_blockers": {
+        "thealgorithms": 2,
+        "es-toolkit": 22,
+        "scure-base": 1
+      },
+      "stage_failures": {
+        "frontend": 49,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 2,
+        "es-toolkit": 42,
+        "scure-base": 22
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "ciphers/xor_cipher.ts",
+          "name": "XORCipher",
+          "line": 12,
+          "stage": "frontend",
+          "reason": "unsupported expression RegularExpressionLiteral"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/_internal/bigIntRangeLength.ts",
+          "name": "bigIntRangeLength",
+          "line": 12,
+          "stage": "frontend",
+          "reason": "unsupported expression BigIntLiteral"
+        },
+        {
+          "corpus": "scure-base",
+          "file": "index.ts",
+          "name": "base32crockford.encode",
+          "line": 574,
+          "stage": "frontend",
+          "reason": "unsupported expression RegularExpressionLiteral"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "maths/zellers_congruence.ts",
+          "name": "getWeekday",
+          "line": 17,
+          "stage": "frontend",
+          "reason": "unsupported export"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/pull.ts",
+          "name": "pull",
+          "line": 17,
+          "stage": "frontend",
+          "reason": "unsupported expression DeleteExpression"
+        },
+        {
+          "corpus": "scure-base",
+          "file": "index.ts",
+          "name": "base32crockford.decode",
+          "line": 574,
+          "stage": "frontend",
+          "reason": "unsupported expression RegularExpressionLiteral"
+        }
+      ]
+    },
+    {
+      "category": "declaration-shape",
+      "label": "Declaration forms and explicit signatures",
+      "first_function_blockers": {
+        "thealgorithms": 9,
+        "es-toolkit": 21,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 8,
+        "es-toolkit": 32,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 223,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 136,
+        "es-toolkit": 87,
+        "scure-base": 0
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "backtracking/generateparentheses.ts",
+          "name": "generateParentheses",
+          "line": 8,
+          "stage": "generator",
+          "reason": "verification requires named, typed function declarations"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/head.ts",
+          "name": "head",
+          "line": 50,
+          "stage": "generator",
+          "reason": "verification requires named, typed function declarations"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "bit_manipulation/is_power_of_2.ts",
+          "name": "isPowerOfTwo",
+          "line": 25,
+          "stage": "generator",
+          "reason": "verification requires named, typed function declarations"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/initial.ts",
+          "name": "initial",
+          "line": 70,
+          "stage": "generator",
+          "reason": "verification requires named, typed function declarations"
+        }
+      ]
+    },
+    {
+      "category": "bounds-refinement",
+      "label": "Bounds, narrowing and safe typing",
+      "first_function_blockers": {
+        "thealgorithms": 19,
+        "es-toolkit": 8,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 17,
+        "es-toolkit": 8,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 27,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 19,
+        "es-toolkit": 8,
+        "scure-base": 0
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "backtracking/all_combinations_of_size_k.ts",
+          "name": "generateCombinations",
+          "line": 12,
+          "stage": "typechecker",
+          "reason": "the declaration of 'n' shadows a binding in scope; typed code does not shadow bindings"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/chunkBy.ts",
+          "name": "chunkBy",
+          "line": 29,
+          "stage": "typechecker",
+          "reason": "type 'T[] | undefined' has no method 'push'"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "graph/bipartite_graph.ts",
+          "name": "isBipartite",
+          "line": 33,
+          "stage": "typechecker",
+          "reason": "the index may be out of bounds; write elements within 'colors.length' or use push"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/dropRightWhile.ts",
+          "name": "dropRightWhile",
+          "line": 19,
+          "stage": "typechecker",
+          "reason": "argument 1: type 'T | undefined' is not assignable to type 'T'"
+        }
+      ]
+    },
+    {
+      "category": "map-set",
+      "label": "Map and Set",
+      "first_function_blockers": {
+        "thealgorithms": 3,
+        "es-toolkit": 23,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 3,
+        "es-toolkit": 25,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 26,
+        "typechecker": 0,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 30,
+        "es-toolkit": 79,
+        "scure-base": 0
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "maths/factors.ts",
+          "name": "findFactors",
+          "line": 11,
+          "stage": "typedFrontend",
+          "reason": "type 'Set<number>' from the standard library is unsupported in typed code"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/difference.ts",
+          "name": "difference",
+          "line": 23,
+          "stage": "typedFrontend",
+          "reason": "type 'Set<T>' from the standard library is unsupported in typed code"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "maths/prime_factorization.ts",
+          "name": "factorize",
+          "line": 9,
+          "stage": "typedFrontend",
+          "reason": "type 'Map<number, number>' from the standard library is unsupported in typed code"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/differenceBy.ts",
+          "name": "differenceBy",
+          "line": 33,
+          "stage": "typedFrontend",
+          "reason": "type 'Set<unknown>' from the standard library is unsupported in typed code"
+        }
+      ]
+    },
+    {
+      "category": "strict-typescript",
+      "label": "Strict TypeScript/compiler environment",
+      "first_function_blockers": {
+        "thealgorithms": 14,
+        "es-toolkit": 9,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 2,
+        "es-toolkit": 3,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 23,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 14,
+        "es-toolkit": 9,
+        "scure-base": 0
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "data_structures/set/hash_map_set.ts",
+          "name": "HashMapSet.initMap",
+          "line": 21,
+          "stage": "frontend",
+          "reason": "Cannot find module './map' or its corresponding type declarations."
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/compat/function/bind.ts",
+          "name": "bind",
+          "line": 26,
+          "stage": "frontend",
+          "reason": "Property 'placeholder' does not exist on type '(func: (...args: any[]) => any, thisObj: any, ...partialArgs: any[]) => (...args: any[]) => any'."
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "data_structures/set/hash_map_set.ts",
+          "name": "HashMapSet.add",
+          "line": 11,
+          "stage": "frontend",
+          "reason": "Cannot find module './map' or its corresponding type declarations."
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/compat/function/bindKey.ts",
+          "name": "bindKey",
+          "line": 79,
+          "stage": "frontend",
+          "reason": "Property 'placeholder' does not exist on type '(object: object, key: string, ...partialArgs: any[]) => (...args: any[]) => any'."
+        }
+      ]
+    },
+    {
+      "category": "generics",
+      "label": "Generics and constraints",
+      "first_function_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 9,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 9,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 1,
+        "typechecker": 0,
+        "generator": 99,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 148,
+        "es-toolkit": 453,
+        "scure-base": 58
+      },
+      "examples": [
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/drop.ts",
+          "name": "drop",
+          "line": 17,
+          "stage": "generator",
+          "reason": "verification requires ordinary first-order functions"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/dropRight.ts",
+          "name": "dropRight",
+          "line": 17,
+          "stage": "generator",
+          "reason": "verification requires ordinary first-order functions"
+        }
+      ]
+    },
+    {
+      "category": "numeric-model",
+      "label": "Numeric operators and binary64 obligations",
+      "first_function_blockers": {
+        "thealgorithms": 1,
+        "es-toolkit": 3,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 1,
+        "es-toolkit": 3,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 2,
+        "generator": 4,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 129,
+        "es-toolkit": 41,
+        "scure-base": 56
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "maths/perfect_cube.ts",
+          "name": "perfectCube",
+          "line": 7,
+          "stage": "typechecker",
+          "reason": "'**' is unsupported: the semantics does not model exponentiation exactly"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/compat/_internal/compareValues.ts",
+          "name": "compareValues",
+          "line": 21,
+          "stage": "typechecker",
+          "reason": "operator cannot be applied to types 'V' and 'V'"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/math/inverseLerp.ts",
+          "name": "inverseLerp",
+          "line": 25,
+          "stage": "generator",
+          "reason": "verification does not support operator /"
+        }
+      ]
+    },
+    {
+      "category": "typed-arrays",
+      "label": "Typed arrays and byte codecs",
+      "first_function_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 3,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 3,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 1,
+        "typechecker": 2,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 0,
+        "es-toolkit": 14,
+        "scure-base": 58
+      },
+      "examples": [
+        {
+          "corpus": "es-toolkit",
+          "file": "src/predicate/isArrayBuffer.ts",
+          "name": "isArrayBuffer",
+          "line": 19,
+          "stage": "typechecker",
+          "reason": "cannot find name 'ArrayBuffer'"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/predicate/isTypedArray.ts",
+          "name": "isTypedArray",
+          "line": 16,
+          "stage": "typechecker",
+          "reason": "cannot find name 'ArrayBuffer'"
+        }
+      ]
+    },
+    {
+      "category": "heap-effects",
+      "label": "Mutation, ownership and effects",
+      "first_function_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 16,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 11,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 1,
+        "es-toolkit": 10,
+        "scure-base": 0
+      },
+      "examples": []
+    },
+    {
+      "category": "higher-order",
+      "label": "Callbacks and closures",
+      "first_function_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 3,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 154,
+        "es-toolkit": 392,
+        "scure-base": 58
+      },
+      "examples": []
+    },
+    {
+      "category": "loop-invariants",
+      "label": "Loop scope, measures and invariants",
+      "first_function_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 1,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 179,
+        "es-toolkit": 238,
+        "scure-base": 58
+      },
+      "examples": []
+    },
+    {
+      "category": "proof-obligations",
+      "label": "Generated Lean proof obligations",
+      "first_function_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "examples": []
+    },
+    {
+      "category": "resource-limit",
+      "label": "Resource budget",
+      "first_function_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "examples": []
+    }
+  ]
+}

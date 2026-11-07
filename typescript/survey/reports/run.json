@@ -1,0 +1,63 @@
+{
+  "schema": 2,
+  "leap": "c77df6b91c23e19ccc1d6a959bcc43ed7a6dc5d4",
+  "node": "v26.12.1",
+  "typescript": "5.9.3",
+  "lean": "leanprover/lean4:v4.35.0",
+  "workers": 3,
+  "lean_memory_mib": 14336,
+  "lean_address_space_bytes": 17179869184,
+  "subprocess_timeout_seconds": 60,
+  "worker_timeout_seconds": 240,
+  "heartbeat_limit": 2000000,
+  "corpora": [
+    {
+      "name": "thealgorithms",
+      "url": "https://github.com/TheAlgorithms/TypeScript",
+      "commit": "19b4ced86c99815f142d4a46a028f55487b8038a",
+      "include": [
+        "."
+      ],
+      "rationale": "Educational algorithms with sorting, searching, graph and dynamic-programming invariants."
+    },
+    {
+      "name": "es-toolkit",
+      "url": "https://github.com/toss/es-toolkit",
+      "commit": "c70e15eab45a4b6e34a3c29041ded945266a20d7",
+      "include": [
+        "src"
+      ],
+      "rationale": "Production utility library, including compat, with tests excluded."
+    },
+    {
+      "name": "scure-base",
+      "url": "https://github.com/paulmillr/scure-base",
+      "commit": "aa43a49a52dee13a9f431096cfba9b4f3b345dbc",
+      "include": [
+        "index.ts"
+      ],
+      "rationale": "Pure TypeScript binary/text codecs: round trips, canonical encodings, checksum detection and bit-width bounds."
+    }
+  ],
+  "tool_sha256": {
+    "typescript/parse/package-lock.json": "d88403679e9e7b623db2045451ce9456984cd53a3d755cd262873890c97755c9",
+    "typescript/parse/project.ts": "3313845f2e499d1219ed2082d5e824caccc16444a9e39cdc640537bc05250233",
+    "typescript/parse/ts2ast.ts": "b10493dd3bfea011b5883602b0bb0731708107803b09fffca81845965781d855",
+    "typescript/parse/typed.ts": "63ec218a0038a66e83067c3140aa8d9a211cba2112b8dd601f2235764a3769ef",
+    "typescript/parse/verify.ts": "d5b841007d9bb04dea122502b7c648903bfd810b08c64988ec7227479c68b411",
+    "typescript/semantics/JS/Types/Library.lean": "80dd997d8a3ad61e3b2ba1f8915724ea2e749689decc83afbfb35f52cfedf49d",
+    "typescript/semantics/JSTypeCheck.lean": "9923a9794c990668fa605495b8b4792e81b56b1071f6f6a957afc074f2aac08e",
+    "typescript/survey/inventory.ts": "f62012bea517c70c85bd5ea8820106bd7ec81007daddaf127b94384c7d5077cb",
+    "typescript/survey/worker.ts": "665f55359b9ed6f376977864bf6e7fe7f4aa1f8f45a466020a31218e6ac16642"
+  },
+  "project_sha256": {
+    "es-toolkit/tests/types/tsconfig.json": "9504735dc6337ef26a46be6c516a1e346f972438c4b83065952c5af8d0a3ac38",
+    "es-toolkit/tsconfig.json": "ea6258e33bdc4d97aef35bcf973f5971ffb9ab4bc100e61015c7d1319e701382",
+    "scure-base/node_modules/@paulmillr/jsbt/tsconfig.cjs.json": "06dfcac3ad29c6c50f4b6835fd20ddd6ab489091d2d4a15de6d41c34e9c6dbb5",
+    "scure-base/node_modules/@paulmillr/jsbt/tsconfig.json": "be47d0e8938ae5896bbd69348b22fc5e756e5a820480229035d3ac06861875ac",
+    "scure-base/node_modules/@paulmillr/jsbt/tsconfig.test.json": "d44de52a4891e451a45a69e8f04fee7ec7357663b900bc9d5a9361b57a9cf60f",
+    "scure-base/test/tsconfig.json": "183086c1c3460e9527c07b340d42a0baf834a6f31afeac75449a060c45b7b121",
+    "scure-base/tsconfig.json": "ebec9aca42cae90dab7554a111a3bef9187e0ec6de29877b1ee39c3d6d45d419",
+    "thealgorithms/tsconfig.json": "b68f8cf7926fe65c9142a51350a97663bb6d0646a47a2fe5586c0fd944a6b8f9"
+  }
+}

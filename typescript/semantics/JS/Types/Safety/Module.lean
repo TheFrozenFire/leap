@@ -59,13 +59,13 @@ theorem moduleOuter_WF (cw : List String) : (moduleOuter cw).WF := by
   have hmem := lookup_mem_beq hx
   simp only [moduleOuter, moduleCtx, globals, List.mem_cons, List.not_mem_nil, or_false] at hmem
   show moduleCtx.wf vt.ty = true
-  rcases hmem with h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h <;>
+  rcases hmem with h | h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h <;>
     simp [Ctx.wf, moduleCtx, mathFields, numberFn, Ty.freeVars]
 
 theorem globals_immutable {x : String} {vt : VarTy} (h : globals.lookup x = some vt) : vt.mutable = false := by
   have hmem := lookup_mem_beq h
   simp only [globals, List.mem_cons, List.not_mem_nil, or_false] at hmem
-  rcases hmem with h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h <;> rfl
+  rcases hmem with h | h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h <;> rfl
 
 /-! ## The promise of the evaluation -/
 

@@ -102,6 +102,7 @@ Total instructions over the verification logs (CompPoly / CompStark / Aeneas, va
 | `whnf` unfolds without the cache by term (tactic parts 1.06 / 1.02 / 1.09, Mathlib 1.09) | 1.05 / 1.02 / 1.06 |
 | whether a value is stuck on a metavariable decided from its head before its spine (logs recorded again with Lean's simp) | 1.04 / 1.02 / 1.05 |
 | the types of terms inferred inside a query kept in the caches by term, as the reference keeps them (tactic parts 1.02 / 1.00 / 1.05, Mathlib 1.05) | 1.03 / 0.99 / 1.05 |
+| structure eta projects a term as a term, for the caches by term (logs recorded again) | 1.03 / 0.99 / 1.05 |
 
 What did not work:
 
@@ -138,4 +139,39 @@ The value core substitutes bound variables 35 to 40% less, and pays it back in q
 - Instance search: the type of each new subgoal metavariable is a term (`MVarDecl`), so every binder of a candidate's type is instantiated with its universe levels and the earlier subgoals (Mathlib 3.4% of query instructions); the table keys are instantiated, normalized terms (`table_key`, 4.0%). Of `synthInstance`'s 9.0 G on Mathlib, 6.3 G is the `isDefEq` of the goal with a candidate's conclusion (202 k tries, 85% succeed), 0.42 G instantiating binder types and 0.34 G the conclusion.
 - Universe levels of constants' types and values, instantiated once per constant and levels (lazily, it lost, see above); levels with metavariables are new at every use.
 - The trait's `instantiateMVars` and binder abstraction (`mkLambdaFVars`, `mkForallFVars`) return terms (Mathlib 1.4% and 1.2%, CompStark's tactic part 4.6% and 3.3%).
+
+## Work shared on values
+
+The value core quotes both sides of every expensive `isDefEq` step and keys its caches by the instantiated terms, so it pays for values and for terms. The alternative, built on the branch `nbe-native` (`LEAP_NBE_NATIVE`), shares work on values instead, as smalltt does: the arena lives for the declaration; `whnf`, unfolding and `inferType` are memoized by value (in the assignment epoch when metavariables may occur); `isDefEq` results are keyed by the pair of values (for the declaration when neither has metavariables, until an assignment is undone when all their metavariables are solved, until the next checkpoint and only in their assignment epoch otherwise, as the reference's transient cache); nodes and environment cells are hash-consed, so equal structure is one value; values are quoted only at the trait's boundary and in assignments. Its climb, value core over reference (CompPoly, CompStark, Aeneas, their tactic parts, Mathlib):
+
+| step | ratio |
+| --- | --- |
+| the value core as on `main` | 1.03 / 0.99 / 1.05 / 1.02 / 1.00 / 1.06 / 1.05 |
+| memoized by value, `isDefEq` keyed by the pair of values | 1.48 / 4.77 / 1.16 / 1.93 / 7.79 / 1.18 / 4.52 |
+| hash-consed nodes and environment cells | 1.46 / 4.38 / 1.18 |
+| pairs whose metavariables are all solved kept until an undo | 1.45 / 2.28 / 1.19 |
+| universe levels counted as solved, and a term with metavariables identified by its instantiation | 1.13 / 1.21 / 1.11 / 1.11 / 1.37 / 1.11 / 1.12 |
+
+It gives the same answers as the reference, exactly or up to definitional equality, and end to end passes the same declarations (891/1036 on the verification corpus, at `b99c45c`): 8.56 against 7.68 G (1.11; geometric means over stock 14.7× against 15.9× on the term part, 10.3× against 11.1× on the tactic part). It stays behind for two reasons, both about identity:
+
+- The elaborator's problems arrive as terms with chains of solved metavariables: the same problem comes with different metavariables solved to the same thing. Keyed by the values as they come, 2% of CompPoly's expensive `isDefEq` steps on terms with solved metavariables hit, and the reference's caches, keyed by the instantiated terms, held 89% of the misses (`isDefEq` 2.0 times the reference); identifying a term with metavariables by its instantiation, which is the reference's substitution, brought it to 1.19. Values cannot identify a problem without that substitution.
+- A term has one representation; a value has several: a suspended term in an environment, its evaluated node, a node made by application, the term itself, each with its own identity. Memoized by identity, the same term reached by another route is a miss, and is evaluated and compared again. Against the value core on `main`, on CompStark's tactic part, native sharing saves 0.3 G of quoting and substitution and spends 1 G more on evaluation and comparison (`eval`, `apply`, forcing, structural equality `v_same` +0.2 G) and 0.25 G on hash-consing. Turning results into terms, which the value core on `main` does, is what gives them one identity, and hash-consed terms are the reference's representation.
+
+The flag itself costs the default path 0.3 to 0.5% (the hash-consing branch at every node, the universe flag), so it stays on its branch.
+
+## Where the remaining gap is
+
+By query kind and the reference's cost of the query, over the seven logs (value core minus reference, M instructions, with the ratio; at `4fb9453`):
+
+| | under 1,000 | 1,000 to 10,000 | 10,000 and over |
+| --- | ---: | ---: | ---: |
+| `isDefEq` | +16.5 (1.38) | +36.2 (1.11) | +219.7 (1.06) |
+| `whnf` | −15.3 (0.86) | +20.9 (1.35) | −49.7 (0.84) |
+| `inferType` | +16.9 (1.14) | +9.9 (1.04) | +0.5 (1.00) |
+| `synthInstance` | +0.2 (1.07) | +0.4 (1.01) | +300.5 (1.03) |
+| all | +18.7 (1.05) | +67.8 (1.06) | +471.1 (1.03) |
+
+Of the gap of 558 M (3.5%), none is in the heavy reductions: there the value core wins (`whnf` of 10,000 instructions and more, 0.84, 50 M saved, 34 M of it on CompStark's tactic part). Unification carries it all, `isDefEq` (+272 M) and the unifications of instance search (+301 M), most of it in large problems, which are many small steps each paying the value core's overhead (taking values apart, quoting them back for the caches); Mathlib's log holds 488 M of it. `whnf` loses only on reductions of 1,000 to 10,000 instructions (1.35), too short for evaluation to pay for the arena.
+
+Where values belong if the term core wins: in reduction only, entered by what a reduction costs as it runs rather than by a prediction of it. The term core's `whnf` runs as it does; a reduction that goes on past a budget of steps (unfoldings, matcher and recursor steps) continues on values from there, and its result is quoted into the caches by term, where `isDefEq` and later queries find it. That keeps values where they win (CompStark's reductions, `decide`-style computation, structural recursion, long matcher chains), keeps them out of the medium reductions where they lose, and needs no rule fitted to logs (the hybrid's routing by head kind lost 4% on held-out code). Unification, instance search and `inferType` stay on terms: their work sharing is keyed by terms (see the section above), and their steps are too small for evaluation to pay.
 

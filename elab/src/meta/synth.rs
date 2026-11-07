@@ -430,7 +430,11 @@ impl Meta {
         let mut next = 0u32;
         let mut emap: FxHashMap<u32, Expr> = FxHashMap::default();
         let mut lmap: FxHashMap<u32, Level> = FxHashMap::default();
-        self.tk_go(ty, &mut next, &mut emap, &mut lmap)
+        // A subterm met again normalizes as it did the first time: its metavariables are numbered by then.
+        let mut seen = self.st.pool.take();
+        let r = self.tk_go(ty, &mut next, &mut emap, &mut lmap, &mut seen);
+        self.st.pool.give(seen);
+        r
     }
     fn tk_level(&mut self, l: Level, next: &mut u32, lmap: &mut FxHashMap<u32, Level>) -> Level {
         use crate::level::LNode;
@@ -469,19 +473,29 @@ impl Meta {
             _ => l,
         }
     }
-    fn tk_go(&mut self, e: Expr, next: &mut u32, emap: &mut FxHashMap<u32, Expr>, lmap: &mut FxHashMap<u32, Level>) -> Expr {
+    fn tk_go(
+        &mut self,
+        e: Expr,
+        next: &mut u32,
+        emap: &mut FxHashMap<u32, Expr>,
+        lmap: &mut FxHashMap<u32, Level>,
+        seen: &mut crate::env::TCache,
+    ) -> Expr {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
-        match self.st.get(e) {
+        if let Some(r) = seen.get(e, 0) {
+            return r;
+        }
+        let r = match self.st.get(e) {
             E::Sort(l) => {
-                let l = self.tk_level(l, next, lmap);
-                self.st.sort(l)
+                let l2 = self.tk_level(l, next, lmap);
+                if l2 == l { e } else { self.st.sort(l2) }
             }
             E::Const(c, us) => {
-                let v: Vec<Level> = self.st.lv.list_get(us).to_vec();
-                let v: Vec<Level> = v.into_iter().map(|l| self.tk_level(l, next, lmap)).collect();
-                self.st.cnst(c, &v)
+                let v: smallvec::SmallVec<[Level; 4]> = smallvec::SmallVec::from_slice(self.st.lv.list_get(us));
+                let w: smallvec::SmallVec<[Level; 4]> = v.iter().map(|&l| self.tk_level(l, next, lmap)).collect();
+                if w == v { e } else { self.st.cnst(c, &w) }
             }
             E::MVar(m) => {
                 if !self.is_assignable(m) || self.mvars[m as usize].kind == MKind::SyntheticOpaque {
@@ -496,32 +510,34 @@ impl Meta {
                 x
             }
             E::App(f, a) => {
-                let f = self.tk_go(f, next, emap, lmap);
-                let a = self.tk_go(a, next, emap, lmap);
-                self.st.app(f, a)
+                let f2 = self.tk_go(f, next, emap, lmap, seen);
+                let a2 = self.tk_go(a, next, emap, lmap, seen);
+                if f2 == f && a2 == a { e } else { self.st.app(f2, a2) }
             }
             E::Lam(x, bi, t, b) => {
-                let t = self.tk_go(t, next, emap, lmap);
-                let b = self.tk_go(b, next, emap, lmap);
-                self.st.lam(x, bi, t, b)
+                let t2 = self.tk_go(t, next, emap, lmap, seen);
+                let b2 = self.tk_go(b, next, emap, lmap, seen);
+                if t2 == t && b2 == b { e } else { self.st.lam(x, bi, t2, b2) }
             }
             E::Pi(x, bi, t, b) => {
-                let t = self.tk_go(t, next, emap, lmap);
-                let b = self.tk_go(b, next, emap, lmap);
-                self.st.pi(x, bi, t, b)
+                let t2 = self.tk_go(t, next, emap, lmap, seen);
+                let b2 = self.tk_go(b, next, emap, lmap, seen);
+                if t2 == t && b2 == b { e } else { self.st.pi(x, bi, t2, b2) }
             }
             E::Let(x, t, v, b, nd) => {
-                let t = self.tk_go(t, next, emap, lmap);
-                let v = self.tk_go(v, next, emap, lmap);
-                let b = self.tk_go(b, next, emap, lmap);
-                self.st.mk(E::Let(x, t, v, b, nd))
+                let t2 = self.tk_go(t, next, emap, lmap, seen);
+                let v2 = self.tk_go(v, next, emap, lmap, seen);
+                let b2 = self.tk_go(b, next, emap, lmap, seen);
+                if t2 == t && v2 == v && b2 == b { e } else { self.st.mk(E::Let(x, t2, v2, b2, nd)) }
             }
             E::Proj(s, i, x) => {
-                let x = self.tk_go(x, next, emap, lmap);
-                self.st.mk(E::Proj(s, i, x))
+                let x2 = self.tk_go(x, next, emap, lmap, seen);
+                if x2 == x { e } else { self.st.mk(E::Proj(s, i, x2)) }
             }
             _ => e,
-        }
+        };
+        seen.put(e, 0, r);
+        r
     }
 
     /// Introduce the binders of `t` (reducing to expose them) as locals.

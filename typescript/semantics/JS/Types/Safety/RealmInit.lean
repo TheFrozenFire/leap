@@ -5,7 +5,7 @@ import JS.Logic.Initial
 # The initial realm is typed
 
 The store typing of the initial realm types the global environment with the globals the library
-admits, the `Math` object with its record type and its methods with their contracts. A checker
+admits, the `Math` object with its record type and admitted built-in functions with their contracts. A checker
 decides the finite facts of `RealmOK` on a state, and the kernel evaluates it on `initialState`.
 -/
 
@@ -142,14 +142,17 @@ def mathMethodTy : String → Option Ty
   | "Math.max" | "Math.min" => some (.fn [] .unknown [] (some .number) .number)
   | _ => none
 
+/-- The admitted namespace methods and callable globals. -/
+def realmBuiltinTy (name : String) : Option Ty := (mathMethodTy name).or (globalFnTy name)
+
 /-- The store typing of a realm: the global environment has the types of the globals, the `Math`
-object its record type, and the `Math` methods their types. -/
+object its record type, and admitted built-in functions their contracts. -/
 def realmStoreTy (s : State) : StoreTy where
   objs l :=
     if mathLoc s = some l then some (.record mathFields)
     else match s.obj? l with
       | some o => match o.kind with
-        | .builtin name => (mathMethodTy name).map (.builtin name)
+        | .builtin name => (realmBuiltinTy name).map (.builtin name)
         | _ => none
       | none => none
   envs e := if e = s.globalEnv then some (globals.map fun xv => (xv.1, xv.2.ty)) else none
@@ -161,7 +164,7 @@ variable {s : State}
 
 theorem realmStoreTy_objs {l : Loc} {d : ObjTy} (h : (realmStoreTy s).objs l = some d) :
     (mathLoc s = some l ∧ d = .record mathFields) ∨
-      ∃ o name F, mathLoc s ≠ some l ∧ s.obj? l = some o ∧ o.kind = .builtin name ∧ mathMethodTy name = some F ∧
+      ∃ o name F, mathLoc s ≠ some l ∧ s.obj? l = some o ∧ o.kind = .builtin name ∧ realmBuiltinTy name = some F ∧
         d = .builtin name F := by
   simp only [realmStoreTy] at h
   split at h
@@ -171,7 +174,7 @@ theorem realmStoreTy_objs {l : Loc} {d : ObjTy} (h : (realmStoreTy s).objs l = s
     · rename_i o ho
       split at h
       · rename_i name hk
-        cases hF : mathMethodTy name with
+        cases hF : realmBuiltinTy name with
         | none => rw [hF] at h; cases h
         | some F =>
           rw [hF] at h
@@ -206,17 +209,18 @@ def mathOK? (s : State) : Bool :=
   | none => false
 
 /-- The value of a global binding has its type. -/
-def globalValue? : String → Option Value → Bool
+def globalValue? (s : State) : String → Option Value → Bool
   | "Math", some (.object _) => true
   | "NaN", some (.number _) => true
   | "Infinity", some (.number _) => true
-  | _, _ => false
+  | name, some v => (globalFnTy name).isSome && Logic.builtinAt? s v name
+  | _, none => false
 
 /-- The globals are bound in the global environment record, with values of their types. -/
 def globals? (s : State) : Bool :=
   match s.env? s.globalEnv with
   | some g => g.indirect.isEmpty && globals.all fun xv => match g.vars.lookup xv.1 with
-    | some b => globalValue? xv.1 b.value
+    | some b => globalValue? s xv.1 b.value
     | none => false
   | none => false
 
@@ -345,6 +349,38 @@ theorem mathMethodTy_field {f : Field} (hf : f ∈ mathFields) : mathMethodTy ("
     List.not_mem_nil, or_false] at hf
   rcases hf with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
+theorem realmBuiltinTy_contract {name : String} {F : Ty} (h : realmBuiltinTy name = some F) :
+    (∃ a r ps rest res, F = .fn a r ps rest res) ∧ BuiltinOK name F := by
+  unfold realmBuiltinTy at h
+  cases hm : mathMethodTy name with
+  | none =>
+    simp only [hm, Option.or] at h
+    exact globalFnTy_contract h
+  | some G =>
+    simp only [hm, Option.or, Option.some.injEq] at h
+    subst h
+    rcases mathMethodTy_cases hm with ⟨x, hx, rfl, rfl⟩ | ⟨hn, rfl⟩
+    · exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_exactUnary hx⟩
+    · rcases hn with rfl | rfl
+      · exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_extremum true⟩
+      · exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_extremum false⟩
+
+/-- A callable global has its contract in the realm store typing. -/
+theorem globalFn_value (hm : mathOK? s = true) {name : String} {F : Ty} {v : Value}
+    (hF : globalFnTy name = some F) (hv : Logic.builtinAt? s v name = true) :
+    ValueHasType (realmStoreTy s) v F := by
+  obtain ⟨l, o, rfl, ho, hk⟩ := Logic.builtinAt?_sound hv
+  obtain ⟨m, mo, hml, hmo, hmk, _⟩ := mathOK?_sound hm
+  have hne : mathLoc s ≠ some l := by
+    rw [hml]; intro he; cases he; rw [ho] at hmo; cases hmo; rw [hk] at hmk; cases hmk
+  have hmath : mathMethodTy name = none := by
+    unfold globalFnTy at hF
+    split at hF <;> simp_all [mathMethodTy]
+  have hW : (realmStoreTy s).objs l = some (.builtin name F) := by
+    simp [realmStoreTy, hne, ho, hk, realmBuiltinTy, hmath, hF]
+  obtain ⟨a, r, ps, rest, res, rfl⟩ := (globalFnTy_contract hF).1
+  exact ⟨l, .builtin name _, rfl, hW, sub_refl _⟩
+
 end sound
 
 /-! ## Soundness of the checker -/
@@ -367,7 +403,7 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
   obtain ⟨hmath, hglob, hop, hap, hsp, hex, hvals, hnext, haip, hip, hsvals, hsnext, hsip, harr, hstr, hcl⟩ := h
   obtain ⟨m, mo, hml, hmo, hmk, hme, hmp, hmlib, hmf⟩ := mathOK?_sound hmath
   obtain ⟨g, hg, hgi, hgv⟩ : ∃ g, s.env? s.globalEnv = some g ∧ g.indirect = [] ∧
-      ∀ xv ∈ globals, ∃ b, g.vars.lookup xv.1 = some b ∧ globalValue? xv.1 b.value = true := by
+      ∀ xv ∈ globals, ∃ b, g.vars.lookup xv.1 = some b ∧ globalValue? s xv.1 b.value = true := by
     unfold globals? at hglob
     split at hglob
     · rename_i g hg
@@ -401,7 +437,7 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
         have hfm : mathLoc s ≠ some f := by
           rw [hml]; intro he; cases he; rw [hf] at hmo; cases hmo; rw [hfk] at hmk; cases hmk
         have hW : (realmStoreTy s).objs f = some (.builtin ("Math." ++ n) t) := by
-          simp [realmStoreTy, hfm, hf, hfk, mathMethodTy_field hmem]
+          simp [realmStoreTy, hfm, hf, hfk, realmBuiltinTy, mathMethodTy_field hmem]
         have hfn : ∃ a r ps rest res, t = .fn a r ps rest res := by
           rcases mathMethodTy_cases (mathMethodTy_field hmem) with ⟨_, _, _, h⟩ | ⟨_, h⟩ <;>
             exact ⟨_, _, _, _, _, h⟩
@@ -412,9 +448,7 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
           rcases hmem with h | h | h | h | h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> rw [h.2.1] at hro <;>
             cases hro
       · refine ⟨o, ho, ?_, hk⟩
-        rcases mathMethodTy_cases hF with ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩
-        · exact ⟨_, _, _, _, _, rfl⟩
-        · exact ⟨_, _, _, _, _, rfl⟩
+        exact (realmBuiltinTy_contract hF).1
     · simp only [realmStoreTy] at hb
       split at hb
       · rename_i hl
@@ -428,8 +462,8 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
         refine ⟨b, hb, fun v hv => ?_⟩
         rw [hv] at hbv
         simp only [globals, List.mem_cons, List.not_mem_nil, or_false] at hxv
-        rcases hxv with rfl | rfl | rfl
-        · cases v <;> simp [globalValue?] at hbv
+        rcases hxv with rfl | rfl | rfl | rfl | rfl
+        · cases v <;> simp [globalValue?, globalFnTy, Logic.builtinAt?] at hbv
           rename_i m'
           have : m' = m := by
             unfold mathLoc at hml
@@ -438,10 +472,14 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
             exact hml
           subst this
           exact hmathTy
-        · cases v <;> simp [globalValue?] at hbv
+        · cases v <;> simp [globalValue?, globalFnTy, Logic.builtinAt?] at hbv
           exact ⟨_, rfl⟩
-        · cases v <;> simp [globalValue?] at hbv
+        · cases v <;> simp [globalValue?, globalFnTy, Logic.builtinAt?] at hbv
           exact ⟨_, rfl⟩
+        · have hvb : Logic.builtinAt? s v "Number" = true := by simpa [globalValue?, globalFnTy] using hbv
+          exact globalFn_value hmath rfl hvb
+        · have hvb : Logic.builtinAt? s v "Boolean" = true := by simpa [globalValue?, globalFnTy] using hbv
+          exact globalFn_value hmath rfl hvb
       · cases hb
   -- the prototypes
   obtain ⟨oo, hoo, hoo1, hoo2⟩ := objAt?_and hop
@@ -476,7 +514,7 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
         builtin_not_storage hmath hg' hgk⟩, fun l hl o ho => ?_⟩
     · obtain ⟨b, hb, hbv⟩ := hgv (x, vt) (lookup_mem_beq hx)
       refine ⟨b, ⟨.here hg (by simp [hb]), g, hg, hb⟩, ?_⟩
-      cases hv : b.value <;> simp_all [globalValue?]
+      cases hv : b.value <;> simp_all [globalValue?, globalFnTy, Logic.builtinAt?]
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hl
       rcases hl with rfl | rfl
       · rw [hoo] at ho; cases ho; exact hoNat
@@ -485,11 +523,7 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
   · rcases realmStoreTy_objs hl with ⟨_, h⟩ | ⟨_, _, _, _, _, _, hF, h⟩
     · cases h
     · cases h
-      rcases mathMethodTy_cases hF with ⟨x, hx, rfl, rfl⟩ | ⟨hn, rfl⟩
-      · exact builtinOK_exactUnary hx
-      · rcases hn with rfl | rfl
-        · exact builtinOK_extremum true
-        · exact builtinOK_extremum false
+      exact (realmBuiltinTy_contract hF).2
   · refine ⟨"Array.prototype." ++ m, ?_, builtinOK_arrayMethod hm⟩
     have := List.all_eq_true.mp harr m (by rcases arrayMethod_name hm with rfl | rfl | rfl | rfl <;> simp)
     exact methodAt?_sound hmath this
