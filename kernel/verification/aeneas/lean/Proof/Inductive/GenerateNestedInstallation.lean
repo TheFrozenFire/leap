@@ -4,6 +4,8 @@ import Proof.Inductive.RollbackDeclarations
 import Proof.Inductive.ConstructorCheckingFrame
 import Proof.Inductive.RestoredCheckingFrame
 import Proof.Inductive.ComputationCheckingFrame
+import Proof.Inductive.GenerationDeclarations
+import Proof.Inductive.NestedPreparationFrame
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -15,7 +17,7 @@ set_option maxHeartbeats 2000000
 /-- The nested generator's installation boundary: auxiliary recursors are generated and restored, the saved declaration map is recovered, and only the original formers, constructors and restored recursors are installed afterwards. -/
 def NestedReinstallation (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (recnames : Slice U32) (decls : alloc.vec.Vec env.Decl)
-    (recursive reflexive : Bool) (after : parse.Input) : Prop :=
+    (recursive reflexive : Bool) (before after : parse.Input) : Prop :=
   ∃ nested naming prepared temporary restored auxiliaryNames recmap auxiliaryDecls saved first names,
     inductive.Nested.recursor_names nested naming inds recnames =
       ok (.Ok (auxiliaryNames, recmap), prepared) ∧
@@ -24,6 +26,7 @@ def NestedReinstallation (inds : Slice inductive.Ind) (ctors : Slice inductive.C
     inductive.Nested.restore_recursors nested temporary auxiliaryDecls recmap.deref =
       ok (.Ok decls, restored) ∧
     saved.contents = prepared.env.decls.contents ∧
+    prepared.env.decls.contents = before.env.decls.contents ∧
     Slice.index_usize inds 0#usize = ok first ∧ names.val = inds.val.map (·.d.name) ∧
     Insertions {restored.env with decls := saved} after.env
       ((inds.val.map (formerDeclaration first.params names recursive) ++
@@ -32,15 +35,16 @@ def NestedReinstallation (inds : Slice inductive.Ind) (ctors : Slice inductive.C
 /-- A successful nested generator either uses ordinary generation directly or performs the exact rollback and installation boundary certified by `NestedReinstallation`. The checks after reinstallation retain its declaration environment. -/
 theorem generate_nested_installation {before after inds ctors recnames decls recursive reflexive}
     (h : inductive.generate_nested before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
-    (∃ expanded, inductive.generate expanded inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) ∨
-      NestedReinstallation inds ctors recnames decls recursive reflexive after := by
+    (∃ expanded, expanded.env.decls.contents = before.env.decls.contents ∧
+      inductive.generate expanded inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) ∨
+      NestedReinstallation inds ctors recnames decls recursive reflexive before after := by
   unfold inductive.generate_nested at h
-  obtain ⟨⟨created, expanded⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨created, expanded⟩, creation, h⟩ := bind_eq_ok h
   cases created with
   | Err error => simp at h
   | Ok initial =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-    obtain ⟨⟨replaced, nested, translated⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨replaced, nested, translated⟩, replacement, h⟩ := bind_eq_ok h
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     cases replaced with
     | Err error => simp at h
@@ -56,7 +60,9 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at h
         split at h
-        · exact .inl ⟨translated, h⟩
+        · refine .inl ⟨translated, ?_, h⟩
+          exact congrArg (·.contents) ((replace_ctors_declarations replacement).trans
+            (congrArg env.Environment.decls (nested_new_environment creation)))
         · obtain ⟨counted, _, h⟩ := bind_eq_ok h
           obtain ⟨⟨named, prepared⟩, naming, h⟩ := bind_eq_ok h
           dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
@@ -122,19 +128,40 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
                             refine .inr ⟨counted, translated, prepared, temporary, restored,
                               auxiliaryNames, recmap, auxiliaryDecls, saved, first, names,
                               naming, generation, restoration, declaration_map_clone_contents snapshot,
-                              head, namesEq, ?_⟩
-                            have ctrace : Insertions formerEnv ctorEnv
-                                (ctors.val.map (constructorDeclaration first.params)) := by
-                              simpa only [formerFrame] using ctorTrace
-                            have rtrace : Insertions ctorEnv recEnv decls.val := by
-                              simpa only [ctorFrame, alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using recTrace
-                            have combined := (formerTrace.append ctrace).append rtrace
-                            have finalEnv : after.env = recEnv :=
-                              (congrArg parse.Input.env rulesFrame).trans
-                                ((congrArg parse.Input.env restoredFrame).trans
-                                  ((congrArg parse.Input.env typeFrame).trans
-                                    (congrArg parse.Input.env recFrame)))
-                            rw [finalEnv]
-                            simpa only [alloc.vec.Vec.deref] using combined
+                              ?_, head, namesEq, ?_⟩
+                            · exact congrArg (·.contents) ((nested_recursor_names_declarations naming).trans
+                                ((replace_ctors_declarations replacement).trans
+                                  (congrArg env.Environment.decls (nested_new_environment creation))))
+                            ·
+                              have ctrace : Insertions formerEnv ctorEnv
+                                  (ctors.val.map (constructorDeclaration first.params)) := by
+                                simpa only [formerFrame] using ctorTrace
+                              have rtrace : Insertions ctorEnv recEnv decls.val := by
+                                simpa only [ctorFrame, alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using recTrace
+                              have combined := (formerTrace.append ctrace).append rtrace
+                              have finalEnv : after.env = recEnv :=
+                                (congrArg parse.Input.env rulesFrame).trans
+                                  ((congrArg parse.Input.env restoredFrame).trans
+                                    ((congrArg parse.Input.env typeFrame).trans
+                                      (congrArg parse.Input.env recFrame)))
+                              rw [finalEnv]
+                              simpa only [alloc.vec.Vec.deref] using combined
+
+/-- Nested generation installs exactly the original formers, original constructors and returned restored recursors. Every binding in the original input survives, and no temporary auxiliary declaration leaks through rollback. -/
+theorem generate_nested_declarations {before after inds ctors recnames decls recursive reflexive}
+    (h : inductive.generate_nested before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
+    ∃ first names, Slice.index_usize inds 0#usize = ok first ∧
+      names.val = inds.val.map (·.d.name) ∧
+      DeclarationAdditions before.env after.env
+        ((inds.val.map (formerDeclaration first.params names recursive) ++
+          ctors.val.map (constructorDeclaration first.params)) ++ decls.val) := by
+  rcases generate_nested_installation h with ⟨expanded, mapEq, ordinary⟩ | nested
+  · obtain ⟨first, names, head, namesEq, effect⟩ := generate_declarations ordinary
+    exact ⟨first, names, head, namesEq, effect.maps mapEq.symm rfl⟩
+  · obtain ⟨nested, naming, prepared, temporary, restored, auxiliaryNames, recmap,
+      auxiliaryDecls, saved, first, names, namingCall, generation, restoration,
+      snapshot, baseline, head, namesEq, trace⟩ := nested
+    refine ⟨first, names, head, namesEq, trace.effect.maps ?_ rfl⟩
+    exact (snapshot.trans baseline).symm
 
 end Kernel.Proof.Inductive
