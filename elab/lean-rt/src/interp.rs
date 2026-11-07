@@ -35,6 +35,40 @@ impl<H: Host> Rt<H> {
 
 pub type Prim<H> = fn(&mut Rt<H>, &[u64]) -> R<u64>;
 
+/// Every `every` calls, the clock's advance since the last sample is charged to each function on the stack
+/// (inclusive) and to the innermost one (self).
+pub struct Profile {
+    pub every: u64,
+    pub clock: fn() -> u64,
+    last: u64,
+    pub incl: FxHashMap<u32, u64>,
+    pub own: FxHashMap<u32, u64>,
+}
+
+impl Profile {
+    pub fn new(every: u64, clock: fn() -> u64) -> Profile {
+        Profile { every, clock, last: clock(), incl: FxHashMap::default(), own: FxHashMap::default() }
+    }
+    fn sample(&mut self, frames: &[u32]) {
+        let now = (self.clock)();
+        let d = now - self.last;
+        self.last = now;
+        let mut seen = rustc_hash::FxHashSet::default();
+        for &f in frames {
+            if seen.insert(f) {
+                *self.incl.entry(f).or_default() += d;
+            }
+        }
+        if let Some(&f) = frames.last() {
+            *self.own.entry(f).or_default() += d;
+        }
+    }
+    /// Restart the clock (after time spent outside the interpreter).
+    pub fn reset(&mut self) {
+        self.last = (self.clock)();
+    }
+}
+
 /// How a primitive treats its arguments.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Own {
@@ -87,6 +121,8 @@ pub struct Rt<H: Host> {
     pub trace: bool,
     /// Print every frame of a trap's context to stderr.
     pub trace_frames: bool,
+    /// A sampling profile of the IR functions running, when set.
+    pub profile: Option<Profile>,
     /// The IR functions running, innermost last, for the context of a trap.
     pub frames: Vec<u32>,
     /// The number of `[init]` initializers running (`IO.initializing`).
@@ -99,7 +135,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Vec::with_capacity(1 << 20), host, calls: 0, trace: false, trace_frames: false, frames: Vec::new(), initializing: 0, io_inits: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Vec::with_capacity(1 << 20), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, io_inits: Vec::new(), io: Default::default() }
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
@@ -206,6 +242,11 @@ impl<H: Host> Rt<H> {
     /// Call function `f` with arguments as its declaration takes them (owned or borrowed).
     pub fn call(&mut self, f: u32, args: &[u64]) -> R<u64> {
         self.calls += 1;
+        if let Some(p) = &mut self.profile
+            && self.calls % p.every == 0
+        {
+            p.sample(&self.frames);
+        }
         let fun = &self.fns[f as usize];
         match fun.kind {
             Kind::Prim(p, own) => {
@@ -214,6 +255,10 @@ impl<H: Host> Rt<H> {
                 }
                 self.frames.push(f);
                 let r = p(self, args)?;
+                // A primitive may run the host for long without calls: charge it on return.
+                if let Some(p) = &mut self.profile {
+                    p.sample(&self.frames);
+                }
                 self.frames.pop();
                 if own == Own::Borrow {
                     if let Some(h) = &self.fns[f as usize].head {

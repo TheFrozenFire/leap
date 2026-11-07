@@ -8,6 +8,9 @@
 mod boundary;
 mod env;
 mod handles;
+mod phm;
+mod simp;
+pub use simp::{LeanDisch, LeanSimproc};
 mod state;
 mod syntax;
 mod terms;
@@ -32,6 +35,7 @@ pub struct HostFns {
     phm_empty: u32,
     pexts_ref: u32,
     io_error_to_string: u32,
+    exception_to_string: u32,
 }
 
 /// The interpreter's host: the elaborator it runs on behalf of.
@@ -52,6 +56,8 @@ pub struct MetaHost<C: Core> {
     runs: usize,
     /// The images the interpreter's objects live in.
     im: Images,
+    /// `Simp.mainCore` calls on the native simp, and those that ran from IR by reason.
+    simp_counts: simp::Counts,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -133,6 +139,7 @@ impl<C: Core> Meta<C> {
             exts: env::Exts::default(),
             runs: 0,
             im: Images::new(Vec::new()),
+            simp_counts: simp::Counts::default(),
         };
         let (mut rt, mut im) = lean_rt::load::load(host, path.split(':').map(Into::into).collect(), &roots, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
@@ -141,6 +148,7 @@ impl<C: Core> Meta<C> {
             rt.over("leap.macro.resolveNamespace", m_resolve_namespace::<C>, Own::Decl);
             rt.over("leap.macro.resolveGlobalName", m_resolve_global_name::<C>, Own::Decl);
             boundary::register(rt);
+            simp::register(rt);
             env::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
@@ -169,7 +177,7 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString") };
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
         rt.io.app_path = path
@@ -190,6 +198,9 @@ impl<C: Core> Meta<C> {
         }
         rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();
         rt.trace_frames = std::env::var_os("LEAP_TRACE_META").is_some();
+        if std::env::var_os("LEAP_PROFILE_META").is_some() {
+            rt.profile = Some(lean_rt::interp::Profile::new(64, crate::instr::count));
+        }
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
             m.rt.install_segv_backtrace();
@@ -299,7 +310,8 @@ impl<C: Core> Meta<C> {
     fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> Result<Option<Goals>, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
-        let mctx = state::initial(rt).map_err(tr)?;
+        let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
+        let mctx = state::initial(rt, &roots).map_err(tr)?;
         let g0 = goals.iter().copied().find(|&g| !rt.host.elab().m.is_assigned(g));
         let c = match g0 {
             Some(g) => rt.host.elab().m.mdecl(g).lctx,
@@ -335,6 +347,9 @@ impl<C: Core> Meta<C> {
             }
         }
         let args = [tac as u64, stx as u64, env as u64, opts, traces as u64, module as u64, ns as u64, bx(0) as u64, lctx as u64, insts as u64, mctx as u64, gl as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        if let Some(p) = &mut rt.profile {
+            p.reset();
+        }
         let r = match rt.call(rt.host.fns.run_tactic, &args) {
             Ok(r) => r as O,
             Err(Trap(t)) => return Err(format!("meta layer: {t} (in {})", rt.trap_frames())),
@@ -414,6 +429,15 @@ pub fn preload<C: Core>() {
 /// Forget the declaration's terms, metavariables and contexts: the store discards them.
 pub fn end_declaration<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
+        if let Some(p) = m.rt.profile.take() {
+            let top = |t: &FxHashMap<u32, u64>, k: usize| {
+                let mut v: Vec<_> = t.iter().map(|(&f, &n)| (n, f)).collect();
+                v.sort_unstable_by(|a, b| b.cmp(a));
+                v.into_iter().take(k).map(|(n, f)| format!("  {:8.1}M {}", n as f64 / 1e6, m.rt.name_of(f))).collect::<Vec<_>>().join("\n")
+            };
+            eprintln!("meta layer profile, inclusive:\n{}\nself:\n{}", top(&p.incl, 60), top(&p.own, 30));
+            m.rt.profile = Some(lean_rt::interp::Profile::new(p.every, p.clock));
+        }
         if m.rt.host.exts.excluded > 0 {
             eprintln!("meta layer: {} instructions building environment extension states, excluded from the declaration", m.rt.host.exts.excluded);
             m.rt.host.exts.excluded = 0;
@@ -422,6 +446,13 @@ pub fn end_declaration<C: Core>() {
         m.rt.host.sync.end_declaration();
         m.rt.host.exts.end_declaration();
         m.rt.io.end_declaration();
+        let c = std::mem::take(&mut m.rt.host.simp_counts);
+        if c.native.0 > 0 || !c.fallback.is_empty() {
+            let mut f: Vec<_> = c.fallback.into_iter().collect();
+            f.sort_by(|a, b| b.1.1.cmp(&a.1.1));
+            let f: Vec<String> = f.into_iter().map(|(w, (n, i))| format!("{n} {w} ({:.1} M)", i as f64 / 1e6)).collect();
+            eprintln!("meta layer: Simp.mainCore {} native ({:.1} M instructions, mapping {:.1} M; {} callbacks: {:.1} M before, {:.1} M in Lean, {:.1} M after), from IR: {}", c.native.0, c.native.1 as f64 / 1e6, c.mapping as f64 / 1e6, c.callbacks.0, c.callbacks.1 as f64 / 1e6, c.callbacks.2 as f64 / 1e6, c.callbacks.3 as f64 / 1e6, if f.is_empty() { "none".into() } else { f.join(", ") });
+        }
         let (solver, runs) = m.rt.io.take_child_instructions();
         if runs > 0 {
             eprintln!("meta layer: {runs} SAT solver runs, {solver} instructions in the solver (outside the declaration's count)");

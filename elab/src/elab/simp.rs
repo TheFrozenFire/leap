@@ -131,12 +131,25 @@ pub struct SimpCtx {
     pub disch: Option<Syntax>,
     /// `split_ifs`'s discharger (`SplitIf.mkDischarge?` and `True`), with the hypotheses it uses.
     pub split_disch: Option<Vec<u32>>,
-    discharge_depth: u32,
+    /// The discharger of Lean code that calls `Simp.main` (`lean_meta`), which replaces the default one.
+    pub lean_disch: Option<super::lean_meta::LeanDisch>,
+    /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
+    /// the native ones; `lean_simproc_pre`/`post` index them by their keys.
+    pub lean_simprocs: Vec<super::lean_meta::LeanSimproc>,
+    pub lean_simproc_pre: Trie,
+    pub lean_simproc_post: Trie,
+    pub(crate) discharge_depth: u32,
     cache: FxHashMap<Expr, SRes>,
     steps: u32,
 }
 
 impl SimpCtx {
+    pub fn add_lean_simproc(&mut self, sp: super::lean_meta::LeanSimproc) {
+        let i = self.lean_simprocs.len() as u32;
+        if sp.post { self.lean_simproc_post.insert(&sp.keys, i) } else { self.lean_simproc_pre.insert(&sp.keys, i) }
+        self.lean_simprocs.push(sp);
+    }
+
     pub fn new(sets: Vec<Name>, cfg: SimpCfg) -> SimpCtx {
         SimpCtx {
             sets,
@@ -156,6 +169,10 @@ impl SimpCtx {
             simproc_only: None,
             disch: None,
             split_disch: None,
+            lean_disch: None,
+            lean_simprocs: Vec::new(),
+            lean_simproc_pre: Trie::new(),
+            lean_simproc_post: Trie::new(),
             discharge_depth: 0,
             cache: FxHashMap::default(),
             steps: 0,
@@ -353,6 +370,9 @@ impl<C: Core> Elab<C> {
         if let Some(s) = self.simproc(ctx, e, false)? {
             return Ok(s);
         }
+        if let Some(s) = self.lean_simproc(ctx, e, false)? {
+            return Ok(s);
+        }
         Ok(Step::Continue(None))
     }
 
@@ -368,6 +388,9 @@ impl<C: Core> Elab<C> {
             return Ok(Step::Visit(r));
         }
         if let Some(s) = self.simproc(ctx, e, true)? {
+            return Ok(s);
+        }
+        if let Some(s) = self.lean_simproc(ctx, e, true)? {
             return Ok(s);
         }
         // Lean's `postDefault` continues when nothing applies, so a term the step changed is
@@ -1660,6 +1683,9 @@ impl<C: Core> Elab<C> {
         }
     }
     fn discharge_default(&mut self, ctx: &mut SimpCtx, ty: Expr) -> R<Option<Expr>> {
+        if let Some(h) = ctx.lean_disch.clone() {
+            return self.lean_meta_discharge(&h, ctx.discharge_depth, ty);
+        }
         if let Some(hs) = ctx.split_disch.clone() {
             // `SplitIf.discharge?`: a hypothesis of the type, or `¬¬a` by one of type `a`; `True`.
             let prop = self.m.instantiate_mvars(ty);
@@ -1930,6 +1956,9 @@ impl<C: Core> Elab<C> {
         if let Some(v) = self.lit_dsimproc(ctx, e1) {
             return Ok(v);
         }
+        if let Some((v, done)) = self.lean_dsimproc(ctx, e1)? {
+            return if done { Ok(v) } else { self.dsimp_go(ctx, v, depth + 1, cache) };
+        }
         let e2 = self.reduce_step(ctx, e1)?;
         if e2 != e1 {
             return self.dsimp_go(ctx, e2, depth + 1, cache);
@@ -1944,6 +1973,46 @@ impl<C: Core> Elab<C> {
         (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
             && ctx.simproc_only.is_none_or(|o| o == n)
             && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n)
+    }
+
+    /// The Lean simprocs of `ctx` whose keys match `e`, in the order given, up to the first that applies.
+    fn lean_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
+        if ctx.lean_simprocs.is_empty() {
+            return Ok(None);
+        }
+        let trie: *const Trie = if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre };
+        // SAFETY: the tries are not modified while simp runs.
+        let mut found: Vec<u32> = self.m.dt_get_match_with_extra(unsafe { &*trie }, e)?.into_iter().filter(|&(_, extra)| extra == 0).map(|(i, _)| i).collect();
+        found.sort_unstable();
+        for i in found {
+            let h = ctx.lean_simprocs[i as usize].clone();
+            match self.lean_meta_simproc(&h, ctx.discharge_depth, e)? {
+                Step::Continue(None) => {}
+                s => return Ok(Some(s)),
+            }
+        }
+        Ok(None)
+    }
+
+    /// The Lean `dsimproc`s of `ctx` (post) whose keys match `e`: the result and whether it is final.
+    fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<(Expr, bool)>> {
+        if ctx.lean_simprocs.is_empty() {
+            return Ok(None);
+        }
+        let trie: *const Trie = &ctx.lean_simproc_post;
+        // SAFETY: the tries are not modified while simp runs.
+        let mut found: Vec<u32> = self.m.dt_get_match_with_extra(unsafe { &*trie }, e)?.into_iter().filter(|&(_, extra)| extra == 0).map(|(i, _)| i).collect();
+        found.sort_unstable();
+        for i in found {
+            let h = ctx.lean_simprocs[i as usize].clone();
+            if !h.dsimp {
+                continue;
+            }
+            if let Some(r) = self.lean_meta_dsimproc(&h, ctx.discharge_depth, e)? {
+                return Ok(Some(r));
+            }
+        }
+        Ok(None)
     }
 
     /// The default simprocs leap-elab implements, by Lean's names.
@@ -2254,7 +2323,7 @@ impl<C: Core> Elab<C> {
         self.add_local_thm(ctx, c, false, false, Some(c))
     }
 
-    fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>) -> R<()> {
+    pub(crate) fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>) -> R<()> {
         ctx.erased_dir.insert((c, !inv));
         // A constant's theorems depend on the environment only, so they are shared with later declarations.
         let thms = match self.simp_const_thms.get(&(c, inv)) {
@@ -2347,7 +2416,7 @@ impl<C: Core> Elab<C> {
         self.add_hyp_thm_as(ctx, h, inv, pre, origin)
     }
 
-    fn add_hyp_thm_as(&mut self, ctx: &mut SimpCtx, h: Expr, inv: bool, pre: bool, origin: Option<Name>) -> R<()> {
+    pub(crate) fn add_hyp_thm_as(&mut self, ctx: &mut SimpCtx, h: Expr, inv: bool, pre: bool, origin: Option<Name>) -> R<()> {
         for p in self.preprocess(h, inv)? {
             let Some((keys, perm)) = self.thm_keys(p)? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`: the arguments of

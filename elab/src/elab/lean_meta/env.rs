@@ -268,6 +268,19 @@ fn exts_version(exts: O) -> R<usize> {
     }
 }
 
+/// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
+pub fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>> {
+    let exts = unsafe { ctor_get(ctor_get(ctor_get(env, 0), 0), 3) };
+    let v = exts_version(exts)?;
+    let i = ext_idx(ext);
+    if v > 0
+        && let Some(&s) = rt.host.exts.versions[v - 1].get(&i)
+    {
+        return Ok(Some(s));
+    }
+    Ok(rt.host.exts.base.get(&i).copied())
+}
+
 fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<O> {
     let i = ext_idx(ext);
     if version > 0

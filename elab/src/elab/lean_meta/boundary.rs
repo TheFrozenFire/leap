@@ -33,7 +33,7 @@ fn transparency(cfg_with_key: O) -> R<Transparency> {
 }
 
 /// Set the engine up for a call from `MetaM`: local context, transparency, metavariable context.
-fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O) -> R<Transparency> {
+pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O) -> R<Transparency> {
     let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
     let c = state::to_ctx(rt, lctx)?;
     rt.host.elab().m.set_lctx(c);
@@ -45,13 +45,14 @@ fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O) -> R<Transparency> 
     Ok(old)
 }
 
-/// After the call: write what the engine added into `Meta.State`.
-fn leave<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Transparency) -> R<()> {
+/// After the call: write what the engine added that Lean reaches from `roots` (the call's results) into
+/// `Meta.State`.
+pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Transparency, roots: &[Expr]) -> R<()> {
     rt.host.elab().m.set_transparency(old);
     let st = unsafe { *cell_val(ms_ref) };
     let m = unsafe { ctor_get(st, 0) };
     inc(m);
-    let m2 = state::write_back(rt, m)?;
+    let m2 = state::write_back(rt, m, roots)?;
     if m2 == m {
         dec(m2);
         return Ok(());
@@ -74,7 +75,7 @@ fn ok(v: O) -> R<u64> {
 }
 
 /// The error `throwError msg` raises: `Exception.error ref (MessageData.ofFormat (format msg))`.
-fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
+pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
     let f = rt.host.fns.mk_error;
     let m = mk_string(msg);
     let e = rt.call(f, &[m as u64])? as O;
@@ -98,7 +99,7 @@ fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O)?;
     let e = to_expr(&mut rt.host, a[0] as O)?;
     let r = rt.host.elab().m.whnf(e);
-    leave(rt, a[2] as O, old)?;
+    leave(rt, a[2] as O, old, &[r])?;
     ok(expr(&mut rt.host, r))
 }
 fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -108,11 +109,11 @@ fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
-            leave(rt, a[2] as O, old)?;
+            leave(rt, a[2] as O, old, &[])?;
             return e;
         }
     };
-    leave(rt, a[2] as O, old)?;
+    leave(rt, a[2] as O, old, &[r])?;
     ok(expr(&mut rt.host, r))
 }
 fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -123,11 +124,11 @@ fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
-            leave(rt, a[3] as O, old)?;
+            leave(rt, a[3] as O, old, &[])?;
             return e;
         }
     };
-    leave(rt, a[3] as O, old)?;
+    leave(rt, a[3] as O, old, &[])?;
     ok(bx(r as usize))
 }
 fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -137,7 +138,7 @@ fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let sx = rt.host.elab().m.st().sort(x);
     let sy = rt.host.elab().m.st().sort(y);
     let r = rt.host.elab().m.is_def_eq(sx, sy).unwrap_or(false);
-    leave(rt, a[3] as O, old)?;
+    leave(rt, a[3] as O, old, &[])?;
     ok(bx(r as usize))
 }
 /// `synthPending (mvarId)`: the engine resumes postponed problems itself; Lean's pending instance
@@ -153,11 +154,11 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
-            leave(rt, a[3] as O, old)?;
+            leave(rt, a[3] as O, old, &[])?;
             return e;
         }
     };
-    leave(rt, a[3] as O, old)?;
+    leave(rt, a[3] as O, old, r.as_slice())?;
     let v = match r {
         None => bx(0),
         Some(e) => unsafe {
@@ -538,7 +539,8 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
     let r = rt.host.elab().eval_tactic(&stx, &mut goals);
-    leave(rt, ms_ref, old)?;
+    let roots: Vec<Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
+    leave(rt, ms_ref, old, &roots)?;
     match r {
         Ok(()) => {
             let gl = super::lean_goals(&mut rt.host, &goals);
@@ -568,7 +570,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     let expected = if is_scalar(a[1] as O) { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(a[1] as O, 0) })?) };
     let r = rt.host.elab().elab_term(&stx, expected, a[2] != 0, a[3] != 0);
-    leave(rt, ms_ref, old)?;
+    leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e)),
         Err(e) => ex_error(rt, e),
@@ -585,7 +587,7 @@ fn postpone(b: u64) -> crate::elab::Postpone {
 fn synthesize<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[4] as O, a[5] as O)?;
     let r = rt.host.elab().synthesize(postpone(a[0]));
-    leave(rt, a[5] as O, old)?;
+    leave(rt, a[5] as O, old, &[])?;
     match r {
         Ok(()) => ok(bx(0)),
         Err(e) => ex_error(rt, e),
@@ -594,7 +596,7 @@ fn synthesize<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn synthesize_no_postponing<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[3] as O, a[4] as O)?;
     let r = rt.host.elab().synthesize(crate::elab::Postpone::No);
-    leave(rt, a[4] as O, old)?;
+    leave(rt, a[4] as O, old, &[])?;
     match r {
         Ok(()) => ok(bx(0)),
         Err(e) => ex_error(rt, e),
@@ -624,14 +626,14 @@ fn binding<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], lambda: bool, defaults: bool, 
                 .collect();
             if let Some(ids) = ids {
                 let r = rt.host.elab().m.mk_binding(lambda, &ids, v[xs.len()], used_only);
-                leave(rt, a[ctx + 1] as O, old)?;
+                leave(rt, a[ctx + 1] as O, old, r.as_ref().ok().copied().as_slice())?;
                 return match r {
                     Ok(e) => ok(expr(&mut rt.host, e)),
                     Err(e) => ex_error(rt, e),
                 };
             }
         }
-        leave(rt, a[ctx + 1] as O, old)?;
+        leave(rt, a[ctx + 1] as O, old, &[])?;
     }
     let f = rt.current();
     inc(a[1] as O);

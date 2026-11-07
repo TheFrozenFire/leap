@@ -11,6 +11,7 @@ use super::MetaHost;
 use super::handles::{expr, fvar_name, mvar_name, to_expr};
 use super::syntax::lean_name;
 use crate::core::Core;
+use crate::expr::{E, Expr};
 use crate::meta::{Ctx, MKind};
 use lean_rt::interp::{R, Rt, trap};
 use lean_rt::name::{NameKey, name_string};
@@ -32,13 +33,17 @@ pub struct Version<S> {
     /// The Lean object (one reference held).
     pub obj: O,
     pub saved: S,
-    /// The engine's metavariables it declares and those it assigns, and its depth.
+    /// The engine's metavariables below `mvars` it may declare, those it declares without an assignment, and
+    /// its depth.
     pub mvars: usize,
-    pub assigned: FxHashSet<u32>,
+    pub open: im::HashSet<u32>,
     /// The engine's universe metavariables it declares and those it assigns.
     pub lmvars: FxHashSet<u32>,
     pub lassigned: FxHashSet<u32>,
     pub depth: usize,
+    /// The engine's metavariables below `mvars` that Lean's context does not declare: none of Lean's terms
+    /// reached them when it was written.
+    pub skipped: im::HashSet<u32>,
 }
 
 pub struct Sync<C: Core> {
@@ -141,7 +146,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
 }
 
 /// The Lean `LocalInstances` of engine context `c` (borrowed).
-fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
+pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
     if let Some(&o) = rt.host.sync.insts_of.get(&c.0) {
         return Ok(o);
     }
@@ -274,31 +279,63 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
 }
 
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
-pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
+pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let f = rt.host.sync.f;
-    let mut m = call(rt, f.mctx_empty, &[])?;
+    let m = call(rt, f.mctx_empty, &[])?;
     let n = rt.host.elab().m.num_mvars();
-    let mut assigned = FxHashSet::default();
-    for i in 0..n as u32 {
-        m = add_decl(rt, m, i)?;
-    }
-    for i in 0..n as u32 {
-        if let Some(v) = rt.host.elab().m.assignment(i) {
-            let name = mvar_name(&mut rt.host, i);
-            let v = expr(&mut rt.host, v);
-            m = call(rt, f.assign, &[m as u64, name as u64, v as u64])?;
-            assigned.insert(i);
-        }
-        if rt.host.elab().m.delayed(i).is_some() {
-            m = add_delayed(rt, m, i)?;
-            assigned.insert(i);
-        }
-    }
-    let (m, lmvars, lassigned) = add_levels(rt, m, &FxHashSet::default(), &FxHashSet::default())?;
     let saved = rt.host.elab().m.save();
+    // A version that declares nothing: the write-back adds what Lean's terms reach.
+    let skipped: im::HashSet<u32> = (0..n as u32).collect();
     inc(m);
-    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, assigned, lmvars, lassigned, depth: 0 });
-    Ok(m)
+    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open: im::HashSet::new(), lmvars: FxHashSet::default(), lassigned: FxHashSet::default(), depth: 0, skipped });
+    write_back(rt, m, roots)
+}
+
+/// The engine's metavariables Lean code reaches from `roots` and from the values of `fresh` (new assignments):
+/// through occurrences, assignments, types, local contexts and delayed assignments.
+fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -> FxHashSet<u32> {
+    let m = &mut rt.host.elab().m;
+    let mut stack: Vec<Expr> = roots.to_vec();
+    let mut out = FxHashSet::default();
+    for &i in fresh {
+        let e = m.st().mvar(i);
+        stack.push(e);
+    }
+    let mut seen = FxHashSet::default();
+    let mut ctxs = FxHashSet::default();
+    while let Some(e) = stack.pop() {
+        if !m.st_ref().has_mvar(e) || !seen.insert(e) {
+            continue;
+        }
+        match m.st_ref().get(e) {
+            E::MVar(j) => {
+                if out.insert(j) {
+                    let (ty, c) = (m.mdecl(j).ty, m.mdecl(j).lctx);
+                    stack.push(ty);
+                    if ctxs.insert(c.0) {
+                        for x in m.ctx_fvars(c) {
+                            let d = m.fdecl(x);
+                            stack.push(d.ty);
+                            stack.extend(d.val);
+                        }
+                    }
+                    if let Some(v) = m.assignment(j) {
+                        stack.push(v);
+                    }
+                    if let Some(p) = m.delayed(j).map(|d| d.pending) {
+                        let pe = m.st().mvar(p);
+                        stack.push(pe);
+                    }
+                }
+            }
+            E::App(f, x) => stack.extend([f, x]),
+            E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
+            E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+            E::Proj(_, _, x) => stack.push(x),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Add to `m` (consumed) the engine's universe metavariables Lean code has seen (those with Lean names) and
@@ -377,53 +414,12 @@ fn add_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
     call(rt, f.add_mvar_decl, &[m as u64, name as u64, un as u64, lctx as u64, insts as u64, ty as u64, kind_byte(d.kind), bx(d.num_scope_args as usize) as u64])
 }
 
-/// The entries of a `PersistentHashMap` node that are not in `old` (by node identity, then key): new keys and
-/// changed values.
+/// The entries of map `new` that map `old` lacks or maps to another value (keys are names); `removed` when
+/// `old` has keys `new` lacks.
 unsafe fn phm_added(old: O, new: O, out: &mut Vec<(O, O)>, removed: &mut bool) {
-    unsafe {
-        if old == new {
-            return;
-        }
-        let mut a = Vec::new();
-        let mut b = Vec::new();
-        phm_entries(old, &mut a);
-        phm_entries(new, &mut b);
-        if a.len() > b.len() {
-            *removed = true;
-        }
-        let olds: FxHashMap<NameKey, O> = a.into_iter().map(|(k, v)| (NameKey(k), v)).collect();
-        for (k, v) in b {
-            match olds.get(&NameKey(k)) {
-                Some(&w) if w == v => {}
-                _ => out.push((k, v)),
-            }
-        }
-    }
-}
-
-/// All entries of a `PersistentHashMap` node.
-unsafe fn phm_entries(n: O, out: &mut Vec<(O, O)>) {
-    unsafe {
-        if tag(n) == 0 {
-            let es = ctor_get(n, 0);
-            for i in 0..array_size(es) {
-                let e = array_get(es, i);
-                if is_scalar(e) {
-                    continue;
-                }
-                if tag(e) == 0 {
-                    out.push((ctor_get(e, 0), ctor_get(e, 1)));
-                } else {
-                    phm_entries(ctor_get(e, 0), out);
-                }
-            }
-        } else {
-            let (ks, vs) = (ctor_get(n, 0), ctor_get(n, 1));
-            for i in 0..array_size(ks) {
-                out.push((array_get(ks, i), array_get(vs, i)));
-            }
-        }
-    }
+    let mut d = Vec::new();
+    unsafe { super::phm::phm_diff(Some(old), new, &|x, y| lean_rt::name::name_eq(x, y), &mut d, removed) };
+    out.extend(d.into_iter().map(|(k, v, _)| (k, v)));
 }
 
 fn depth_of(m: O) -> usize {
@@ -491,9 +487,14 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 dec(v.obj);
             }
         }
-        let mut assigned = rt.host.sync.versions[i].assigned.clone();
+        let mut open = rt.host.sync.versions[i].open.clone();
         let mut lmvars = rt.host.sync.versions[i].lmvars.clone();
         let mut lassigned = rt.host.sync.versions[i].lassigned.clone();
+        // The engine keeps the declarations of metavariables made after the base version, which Lean lacks.
+        let mut skipped = rt.host.sync.versions[i].skipped.clone();
+        for j in rt.host.sync.versions[i].mvars as u32..rt.host.elab().m.num_mvars() as u32 {
+            skipped.insert(j);
+        }
         let depth = depth_of(m);
         set_depth(rt, depth);
         if std::env::var_os("LEAP_TRACE_META").is_some() {
@@ -544,6 +545,7 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             mark_persistent(k);
             rt.host.hs.mvar_name.insert(idx, k);
             rt.host.hs.mvar_of.insert(NameKey(k), idx);
+            open.insert(idx);
         }
         for (k, v) in assigns {
             let Some(&j) = rt.host.hs.mvar_of.get(&NameKey(k)) else {
@@ -553,59 +555,86 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             if rt.host.elab().m.assignment(j) != Some(v) {
                 rt.host.elab().m.assign(j, v);
             }
-            assigned.insert(j);
+            open.remove(&j);
         }
         let saved = rt.host.elab().m.save();
         let mvars = rt.host.elab().m.num_mvars();
         inc(m);
-        rt.host.sync.versions.push(Version { obj: m, saved, mvars, assigned, lmvars, lassigned, depth });
+        rt.host.sync.versions.push(Version { obj: m, saved, mvars, open, lmvars, lassigned, depth, skipped });
         return Ok(());
     }
     trap("a metavariable context that extends none synchronized before")
 }
 
-/// After an engine call: `m` (the synchronized context, consumed) with what the engine added, as a new
-/// version.
-pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<O> {
-    let top = rt.host.sync.versions.len() - 1;
-    let (known, mut assigned, lknown, lassigned0) = {
-        let v = &rt.host.sync.versions[top];
-        (v.mvars, v.assigned.clone(), v.lmvars.clone(), v.lassigned.clone())
-    };
-    let n = rt.host.elab().m.num_mvars();
-    let mut fresh = Vec::new();
-    for i in 0..n as u32 {
-        if (rt.host.elab().m.assignment(i).is_some() || rt.host.elab().m.delayed(i).is_some()) && !assigned.contains(&i) {
-            fresh.push(i);
-        }
+/// Drop the versions after the first `n`: the engine continues from the `n`-th (a native step that called Lean
+/// code may have undone what later ones hold).
+pub fn truncate<C: Core>(rt: &mut Rt<MetaHost<C>>, n: usize) {
+    for v in rt.host.sync.versions.drain(n..) {
+        dec(v.obj);
     }
-    let ls: Vec<u32> = rt.host.hs.lmvar_name.keys().copied().collect();
-    let levels_new = ls.iter().any(|i| !lknown.contains(i) || (!lassigned0.contains(i) && rt.host.elab().m.lassignment(*i).is_some()));
-    if n == known && fresh.is_empty() && !levels_new {
+}
+
+/// After an engine call: `m` (the synchronized context, consumed) with what the engine added that Lean code
+/// reaches from `roots` (the terms and goals it receives) or from what it has, as a new version.
+pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
+    let top = rt.host.sync.versions.len() - 1;
+    let known = rt.host.sync.versions[top].mvars;
+    let n = rt.host.elab().m.num_mvars();
+    let assigned_now = |rt: &Rt<MetaHost<C>>, i: u32| {
+        let el = unsafe { &*rt.host.elab };
+        el.m.assignment(i).is_some() || el.m.delayed(i).is_some()
+    };
+    let mut fresh: Vec<u32> = rt.host.sync.versions[top].open.iter().copied().filter(|&i| assigned_now(rt, i)).collect();
+    fresh.sort_unstable();
+    let levels_new = {
+        let (v, el) = (&rt.host.sync.versions[top], unsafe { &*rt.host.elab });
+        rt.host.hs.lmvar_name.keys().any(|i| !v.lmvars.contains(i) || (!v.lassigned.contains(i) && el.m.lassignment(*i).is_some()))
+    };
+    if fresh.is_empty() && !levels_new && roots.iter().all(|&e| !rt.host.elab().m.st_ref().has_mvar(e)) {
         return Ok(m);
+    }
+    let reach = reachable(rt, roots, &fresh);
+    let mut decls: Vec<u32> = reach.iter().copied().filter(|&i| i as usize >= known || rt.host.sync.versions[top].skipped.contains(&i)).collect();
+    decls.sort_unstable();
+    if decls.is_empty() && fresh.is_empty() && !levels_new {
+        return Ok(m);
+    }
+    let (mut open, lknown, lassigned0) = {
+        let v = &rt.host.sync.versions[top];
+        (v.open.clone(), v.lmvars.clone(), v.lassigned.clone())
+    };
+    let mut skipped = rt.host.sync.versions[top].skipped.clone();
+    for i in known as u32..n as u32 {
+        skipped.insert(i);
+    }
+    for i in &decls {
+        skipped.remove(i);
     }
     let f = rt.host.sync.f;
     let mut m = m;
-    for i in known as u32..n as u32 {
+    for &i in &decls {
         m = add_decl(rt, m, i)?;
     }
-    for i in fresh {
+    for &i in &decls {
+        open.insert(i);
+    }
+    let writes: Vec<u32> = fresh.iter().copied().chain(decls.iter().copied().filter(|&i| assigned_now(rt, i))).collect();
+    for i in writes {
+        open.remove(&i);
         if rt.host.elab().m.delayed(i).is_some() {
             m = add_delayed(rt, m, i)?;
-            assigned.insert(i);
             continue;
         }
         let v = rt.host.elab().m.assignment(i).unwrap();
         let name = mvar_name(&mut rt.host, i);
         let v = expr(&mut rt.host, v);
         m = call(rt, f.assign, &[m as u64, name as u64, v as u64])?;
-        assigned.insert(i);
     }
     let (m, lmvars, lassigned) = add_levels(rt, m, &lknown, &lassigned0)?;
     let depth = rt.host.sync.versions[top].depth;
     let saved = rt.host.elab().m.save();
     inc(m);
-    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, assigned, lmvars, lassigned, depth });
+    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open, lmvars, lassigned, depth, skipped });
     Ok(m)
 }
 
