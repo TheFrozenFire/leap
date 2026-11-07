@@ -1,4 +1,4 @@
-import Proof.Nbe.Cache
+import Proof.Nbe.LocalContext
 
 open Aeneas Aeneas.Std
 
@@ -28,8 +28,8 @@ def function : CVal := .neutral (.loc 7 1 localType none) []
 def captures : CEnv := root.push function
 def localCode : LocalCode := ⟨3, .sort (fun _ => 0), none⟩
 def frame : Ctx := ⟨0, [], 1, fun i => if i = 0 then some localCode
-  else if i = 1 then some ⟨7, localType, none⟩ else none⟩
-def emptyFrame : Ctx := ⟨0, [], 1, fun _ => none⟩
+  else if i = 1 then some ⟨7, localType, none⟩ else none, 1⟩
+def emptyFrame : Ctx := ⟨0, [], 1, fun _ => none, 2⟩
 
 theorem free_node : world.node 0#u32 = some (.Free 0#u32) := by simp [world]
 theorem bound_node : world.node 1#u32 = some (.Bound 0#u32) := by simp [world]
@@ -116,13 +116,42 @@ theorem infer_empty {Δ g τ} (hΔ : Δ.locals = emptyFrame.locals) :
     | _ => simp_all [world]
   | _ => simp_all [world]
 
-/-- Successful inference alone cannot justify insertion with the frozen
+/-- Successful inference alone cannot justify insertion with independent
 all-frames evidence: its depth bound does not constrain local lookups in
 captured types. -/
 theorem successful_infer_without_cache_evidence (scopes : Scopes) :
     InferD world frame .io captures 2#u32 (localCode.code 0) ∧
-    ¬ InferEvidence world scopes 0 captures 2#u32 (localCode.code 0) := by
+    ¬ InferEvidence world scopes .independent 0 captures 2#u32 (localCode.code 0) := by
   refine ⟨infer_with_local, fun h => ?_⟩
-  exact infer_empty rfl (h.1 rfl emptyFrame (captures_below _))
+  exact infer_empty rfl (h.1 rfl emptyFrame trivial (captures_below _))
+
+/-- The entry has replayable evidence in extensions of its creation context. -/
+theorem dependent_cache_evidence (scopes : Scopes) :
+    InferEvidence world scopes (.dependent frame.localContext) 0 captures 2#u32
+      (localCode.code 0) := by
+  have hne : (0 : Nat) ≠ anyScope := by
+    simp [anyScope, nbe.ANY_SCOPE, core.num.U32.MAX, U32.rMax]
+  refine ⟨fun _ Δ ho _ => ?_, fun h => (hne h).elim, fun h _ => (h rfl).elim⟩
+  refine .appIO (T := localType) (P := localType) (A := .unused) app_node ?_ rfl
+    trivial (Or.inr ⟨Avoids.free free_node, rfl⟩) ?_
+  · exact .bound bound_node rfl (.vNeutral rfl .spineNil)
+  · exact .instPi (.free free_node (ho.2 0 localCode rfl))
+
+/-- A different context cannot use the dependent entry, even at the same
+rigid depth, checking scope and universe parameters. -/
+theorem cross_context_rejected :
+    ¬ (LocalOrigin.dependent frame.localContext).Allows emptyFrame := by
+  intro h
+  have hi : (2 : Nat) = 1 := h.1
+  omega
+
+/-- Matching the context id alone does not authorize a frame missing locals
+that existed when the entry was created. -/
+theorem missing_locals_rejected :
+    ¬ (LocalOrigin.dependent frame.localContext).Allows
+      { emptyFrame with context := frame.context } := by
+  intro h
+  have hl := h.2 0 localCode rfl
+  cases hl
 
 end Kernel.Proof.Nbe.LocalCacheObstruction

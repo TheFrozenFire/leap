@@ -263,60 +263,109 @@ abbrev Scopes := Nat → Option (List ConLeche.Name)
 /-- The checking scope of terms whose checks no declaration context affects. -/
 def anyScope : Nat := nbe.ANY_SCOPE.val
 
-/-- What an inference cache entry certifies, for every frame that can look it
-up: an unchecked entry (stamp 0) an infer-only derivation; an `ANY_SCOPE`
-entry a full derivation in every scope; any other entry a full derivation in
-the scope it was checked in. Frames vary in depth, as long as the fresh
-variable is fresh for the captured cells. -/
-def InferEvidence (W : World) (scopes : Scopes) (stamp : Nat) (σ : CEnv) (e : Std.U32)
-    (τ : CVal) : Prop :=
-  (stamp = 0 → ∀ Δ : Ctx, σ.Below Δ.depth → InferD W Δ .io σ e τ) ∧
-  (stamp = anyScope → ∀ Δ : Ctx, σ.Below Δ.depth → InferD W Δ .full σ e τ) ∧
+/-- A cached evaluation replays in every compatible frame, at any rigid depth
+fresh for the captured cells. -/
+def EvalEvidence (W : World) (origin : LocalOrigin) (σ : CEnv) (e : Std.U32)
+    (a : CVal) : Prop :=
+  ∀ Δ : Ctx, origin.Allows Δ → σ.Below Δ.depth → EvalD W Δ σ e a
+
+/-- A cached value type replays in every compatible frame. -/
+def TypeEvidence (W : World) (origin : LocalOrigin) (a τ : CVal) : Prop :=
+  ∀ Δ : Ctx, origin.Allows Δ → a.Below Δ.depth → VTypeD W Δ .io a τ
+
+/-- A binder's cached domain is computed from its source domain, or is the
+stored domain of a delayed lambda type. -/
+def DomainD (W : World) (Δ : Ctx) : CVal → CVal → Prop
+  | .lam d σ _, D | .pi d σ _, D => EvalD W Δ σ d D
+  | .lamType d _ _, D => D = d
+  | _, _ => False
+
+/-- A domain memo replays in every compatible frame. -/
+def DomainEvidence (W : World) (origin : LocalOrigin) (a D : CVal) : Prop :=
+  ∀ Δ : Ctx, origin.Allows Δ → a.Below Δ.depth → DomainD W Δ a D
+
+/-- An unchecked entry certifies infer-only inference in compatible frames;
+an `ANY_SCOPE` entry full inference in every checking scope of those frames;
+another checked entry full inference in its recorded checking scope. -/
+def InferEvidence (W : World) (scopes : Scopes) (origin : LocalOrigin) (stamp : Nat)
+    (σ : CEnv) (e : Std.U32) (τ : CVal) : Prop :=
+  (stamp = 0 → ∀ Δ : Ctx, origin.Allows Δ → σ.Below Δ.depth → InferD W Δ .io σ e τ) ∧
+  (stamp = anyScope → ∀ Δ : Ctx, origin.Allows Δ → σ.Below Δ.depth → InferD W Δ .full σ e τ) ∧
   (stamp ≠ 0 → stamp ≠ anyScope → ∃ ps, scopes stamp = some ps ∧
-    ∀ Δ : Ctx, Δ.params = ps → Δ.scope = stamp → σ.Below Δ.depth → InferD W Δ .full σ e τ)
+    ∀ Δ : Ctx, Δ.params = ps → Δ.scope = stamp → origin.Allows Δ → σ.Below Δ.depth →
+      InferD W Δ .full σ e τ)
 
 /-- A stored pair of an open-addressing table. -/
 def TableHas {α : Type} (t : table.Table α) (k : Std.U64) (x : α) : Prop :=
   (k, x) ∈ t.slots.val ∧ k ≠ table.EMPTY
 
-/-- The `types` and `infer` caches hold replayable typing evidence: each entry's
-key and result read as codes, and the evidence is the cache-free judgment
-itself, for every frame that can consult the entry. -/
-structure CacheOK (W : World) (scopes : Scopes) (R : Rd) : Prop where
+/-- The insertion-time local-context snapshots of cache entries and domain
+memos. These are ghost records indexed by the runtime keys. A memo forced
+from an older closure records the locals present when the memo is written. -/
+structure CacheOrigins where
+  infer : Std.U64 → LocalOrigin
+  eval : Std.U64 → LocalOrigin
+  types : nbe.V → LocalOrigin
+  domains : nbe.V → LocalOrigin
+
+/-- The inference, evaluation, value-type and domain caches hold replayable
+evidence: their keys and results read as codes with cache-free derivations
+in every frame compatible with the insertion-time local context. -/
+structure CacheOK (W : World) (scopes : Scopes) (origins : CacheOrigins) (R : Rd) : Prop where
   types : ∀ v t, Kernel.Model.FiniteMap.lookup R.s.types.contents v = some t →
-    ∃ a τ, ReadsVal R v a ∧ ReadsVal R t τ ∧ ∀ Δ : Ctx, a.Below Δ.depth → VTypeD W Δ .io a τ
+    ∃ a τ, ReadsVal R v a ∧ ReadsVal R t τ ∧ TypeEvidence W (origins.types v) a τ
   infer : ∀ (k : Std.U64) (t : nbe.V) (stamp : Std.U32), TableHas R.s.infer k (t, stamp) →
     ∃ (env : nbe.EnvId) (e : Std.U32) (σ : CEnv) (τ : CVal), k.val = env.val * 2 ^ 32 + e.val ∧
-      EnvRep R env σ ∧ ReadsVal R t τ ∧ InferEvidence W scopes stamp.val σ e τ
+      EnvRep R env σ ∧ ReadsVal R t τ ∧ InferEvidence W scopes (origins.infer k) stamp.val σ e τ
+  eval : ∀ (k : Std.U64) (v : nbe.V), TableHas R.s.eval k v →
+    ∃ (env : nbe.EnvId) (e : Std.U32) (σ : CEnv) (a : CVal),
+      k.val = env.val * 2 ^ 32 + e.val ∧ EnvRep R env σ ∧ ReadsVal R v a ∧
+      EvalEvidence W (origins.eval k) σ e a
+  domains : ∀ (v : nbe.V) (slot : nbe.Slot), R.s.vals.val[v.val]? = some slot →
+    slot.dom ≠ nbe.NONE → ∃ a D, ReadsVal R v a ∧ ReadsVal R slot.dom D ∧
+      DomainEvidence W (origins.domains v) a D
 
-/-- Every entry serves infer-only lookups in any frame: a checked entry by
-forgetting its checks, without re-running infer-only inference. -/
-theorem InferEvidence.io {W scopes stamp σ e τ} (h : InferEvidence W scopes stamp σ e τ)
-    (Δ : Ctx) (hb : σ.Below Δ.depth) : InferD W Δ .io σ e τ := by
+/-- Every compatible frame can use a checked entry for infer-only inference
+by forgetting its checks. Rescoping preserves its local context. -/
+theorem InferEvidence.io {W scopes origin stamp σ e τ}
+    (h : InferEvidence W scopes origin stamp σ e τ)
+    (Δ : Ctx) (ho : origin.Allows Δ) (hb : σ.Below Δ.depth) : InferD W Δ .io σ e τ := by
   obtain ⟨h0, hany, hs⟩ := h
   by_cases z : stamp = 0
-  · exact h0 z Δ hb
+  · exact h0 z Δ ho hb
   by_cases a : stamp = anyScope
-  · exact .ioOfFull (ps := Δ.params) (sc := Δ.scope) (hany a _ hb)
+  · exact .ioOfFull (ps := Δ.params) (sc := Δ.scope) (hany a _ ho hb)
   · obtain ⟨ps, _, hf⟩ := hs z a
-    exact .ioOfFull (hf (Δ.rescope ps stamp) rfl rfl hb)
+    have ho' : origin.Allows (Δ.rescope ps stamp) := by cases origin <;> exact ho
+    exact .ioOfFull (hf (Δ.rescope ps stamp) rfl rfl ho' hb)
 
-theorem InferEvidence.replay {W W' scopes stamp σ e τ} (hx : WorldExtends W W') (hc : W.Closed)
-    (h : InferEvidence W scopes stamp σ e τ) : InferEvidence W' scopes stamp σ e τ := by
+theorem InferEvidence.replay {W W' scopes origin stamp σ e τ}
+    (hx : WorldExtends W W') (hc : W.Closed)
+    (h : InferEvidence W scopes origin stamp σ e τ) :
+    InferEvidence W' scopes origin stamp σ e τ := by
   obtain ⟨h0, hany, hs⟩ := h
-  refine ⟨fun z Δ hb => hx.derives hc (h0 z Δ hb), fun a Δ hb => hx.derives hc (hany a Δ hb),
-    fun z a => ?_⟩
+  refine ⟨fun z Δ ho hb => hx.derives hc (h0 z Δ ho hb),
+    fun a Δ ho hb => hx.derives hc (hany a Δ ho hb), fun z a => ?_⟩
   obtain ⟨ps, hps, hf⟩ := hs z a
-  exact ⟨ps, hps, fun Δ hp hsc hb => hx.derives hc (hf Δ hp hsc hb)⟩
+  exact ⟨ps, hps, fun Δ hp hsc ho hb => hx.derives hc (hf Δ hp hsc ho hb)⟩
 
-/-- The same store's cache entries remain certified in a later declaration
-world: every entry replays with its own result code and derivation. -/
-theorem CacheOK.replay {W W' scopes R} (hx : WorldExtends W W') (hc : W.Closed)
-    (h : CacheOK W scopes R) : CacheOK W' scopes R := by
-  refine ⟨fun v t ht => ?_, fun k t stamp ht => ?_⟩
+/-- Cache entries retain their exact readings and compatible-frame derivations
+in a later declaration world. -/
+theorem CacheOK.replay {W W' scopes origins R} (hx : WorldExtends W W') (hc : W.Closed)
+    (h : CacheOK W scopes origins R) : CacheOK W' scopes origins R := by
+  refine ⟨fun v t ht => ?_, fun k t stamp ht => ?_, fun k v ht => ?_, fun v slot hs hd => ?_⟩
   · obtain ⟨a, τ, ha, hτ, hd⟩ := h.types v t ht
-    exact ⟨a, τ, ha, hτ, fun Δ hb => hx.derives hc (hd Δ hb)⟩
+    exact ⟨a, τ, ha, hτ, fun Δ ho hb => hx.derives hc (hd Δ ho hb)⟩
   · obtain ⟨env, e, σ, τ, hk, he, hτ, hev⟩ := h.infer k t stamp ht
     exact ⟨env, e, σ, τ, hk, he, hτ, hev.replay hx hc⟩
+  · obtain ⟨env, e, σ, a, hk, he, ha, hev⟩ := h.eval k v ht
+    exact ⟨env, e, σ, a, hk, he, ha, fun Δ ho hb => hx.evals hc (hev Δ ho hb)⟩
+  · obtain ⟨a, D, ha, hD, hev⟩ := h.domains v slot hs hd
+    refine ⟨a, D, ha, hD, fun Δ ho hb => ?_⟩
+    have hd := hev Δ ho hb
+    cases a <;> simp only [DomainD] at hd ⊢
+    · exact hx.evals hc hd
+    · exact hx.evals hc hd
+    · exact hd
 
 end Kernel.Proof.Nbe

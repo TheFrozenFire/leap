@@ -63,7 +63,7 @@ def idWorld : World where
   projType _ _ _ _ _ _ := False
   strChecked _ := False
 
-def idFrame : Ctx := ⟨2, [], 0, fun _ => none⟩
+def idFrame : Ctx := ⟨2, [], 0, fun _ => none, 0⟩
 
 /-- Two rigid captures: of types `Sort 0` and `Sort 1`. -/
 def capture₀ : CVal := .neutral (.rigid 0 (.sort fun _ => 0)) []
@@ -137,17 +137,18 @@ theorem delayed_identity_two_captures (M : Model V) (hg : M.graded empty) (d : C
 
 /-- **Milestone 1.** One exact inference cache entry of a store certified in
 declaration world `W` is certified in a later world `W'` by its own key,
-result code and derivation: infer-only in every frame, and fully checked in
-every frame of its scope, or of every scope for an `ANY_SCOPE` entry. -/
-theorem cache_entry_replays {W W' : World} {scopes R} (hx : WorldExtends W W') (hc : W.Closed)
-    (h : CacheOK W scopes R) {k : Std.U64} {t : nbe.V} {stamp : Std.U32}
+result code and derivation: infer-only in every compatible frame, and fully
+checked in compatible frames of its scope, or of every scope for an
+`ANY_SCOPE` entry. -/
+theorem cache_entry_replays {W W' : World} {scopes origins R} (hx : WorldExtends W W') (hc : W.Closed)
+    (h : CacheOK W scopes origins R) {k : Std.U64} {t : nbe.V} {stamp : Std.U32}
     (he : TableHas R.s.infer k (t, stamp)) :
     ∃ (env : nbe.EnvId) (e : Std.U32) (σ : CEnv) (τ : CVal), k.val = env.val * 2 ^ 32 + e.val ∧
       EnvRep R env σ ∧ ReadsVal R t τ ∧
-      (∀ Δ : Ctx, σ.Below Δ.depth → InferD W' Δ .io σ e τ) ∧
-      (stamp.val = anyScope → ∀ Δ : Ctx, σ.Below Δ.depth → InferD W' Δ .full σ e τ) ∧
+      (∀ Δ : Ctx, (origins.infer k).Allows Δ → σ.Below Δ.depth → InferD W' Δ .io σ e τ) ∧
+      (stamp.val = anyScope → ∀ Δ : Ctx, (origins.infer k).Allows Δ → σ.Below Δ.depth → InferD W' Δ .full σ e τ) ∧
       (stamp.val ≠ 0 → stamp.val ≠ anyScope → ∃ ps, scopes stamp.val = some ps ∧
-        ∀ Δ : Ctx, Δ.params = ps → Δ.scope = stamp.val → σ.Below Δ.depth →
+        ∀ Δ : Ctx, Δ.params = ps → Δ.scope = stamp.val → (origins.infer k).Allows Δ → σ.Below Δ.depth →
           InferD W' Δ .full σ e τ) := by
   obtain ⟨env, e, σ, τ, hk, hr, ht, hev⟩ := (h.replay hx hc).infer k t stamp he
   exact ⟨env, e, σ, τ, hk, hr, ht, hev.io, hev.2.1, hev.2.2⟩
