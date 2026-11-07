@@ -234,8 +234,16 @@ impl Meta {
             return err("invalid projection: structure mismatch");
         }
         let Some((ctor, nparams, _)) = self.is_structure_like(c) else { return err("invalid projection: not a structure") };
-        let cf = self.st.cnst_l(ctor, us);
-        let mut ct = self.infer_app(cf, &targs[..nparams as usize])?;
+        // The constructor's type starts with a binder for each parameter, so this is substitution alone.
+        let mut ct = match self.caches.ctor_type.get(&t) {
+            Some(&ct) => ct,
+            None => {
+                let cf = self.st.cnst_l(ctor, us);
+                let ct = self.infer_app(cf, &targs[..nparams as usize])?;
+                self.caches.ctor_type.insert(t, ct);
+                ct
+            }
+        };
         for k in 0..i {
             ct = self.whnf(ct);
             let E::Pi(_, _, _, b) = self.st.get(ct) else { return err("invalid projection") };

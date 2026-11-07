@@ -29,6 +29,8 @@ pub struct Caches {
     /// Discrimination-tree keys and arguments of metavariable-free terms, by term, root position, match mode,
     /// transparency and configuration.
     pub dt_key: FxHashMap<(Expr, u32), (super::discr::Key, Vec<Expr>)>,
+    /// The constructor's type instantiated with the parameters, by structure type (of a projected term).
+    pub ctor_type: FxHashMap<Expr, Expr>,
     pub fuel: u64,
 }
 
@@ -53,6 +55,7 @@ impl Caches {
         self.defeq.clear();
         self.inst_pos.clear();
         self.dt_key.clear();
+        self.ctor_type.clear();
         self.fuel = FUEL;
     }
 }
@@ -74,6 +77,7 @@ impl Default for Caches {
             defeq: FxHashMap::default(),
             inst_pos: FxHashMap::default(),
             dt_key: FxHashMap::default(),
+            ctor_type: FxHashMap::default(),
             fuel: FUEL,
         }
     }
