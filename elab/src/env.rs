@@ -90,7 +90,7 @@ const TCACHE_BITS: u32 = 14;
 /// A direct-mapped memo table from `(term, binder offset)` to term for one traversal. Entries of earlier traversals
 /// are told apart by a generation number; a colliding entry is overwritten, so a traversal may recompute a subterm.
 pub struct TCache {
-    slots: Box<[(u64, u32, u32)]>,
+    slots: Box<[(u64, u32, u32); 1 << TCACHE_BITS]>,
     generation: u32,
     /// Level lists already substituted in this traversal (universe instantiation).
     pub lists: Vec<(u32, u32)>,
@@ -98,7 +98,7 @@ pub struct TCache {
 
 impl TCache {
     fn new() -> Box<TCache> {
-        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_BITS].into_boxed_slice(), generation: 0, lists: Vec::new() })
+        Box::new(TCache { slots: vec![(0, 0, 0); 1 << TCACHE_BITS].into_boxed_slice().try_into().unwrap(), generation: 0, lists: Vec::new() })
     }
     fn begin(&mut self) {
         self.lists.clear();
