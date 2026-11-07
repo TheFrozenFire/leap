@@ -1,4 +1,4 @@
-import Proof.Nbe.Bodies
+import Proof.Nbe.TypingSupportBT
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -154,5 +154,15 @@ theorem checked_type_closure_closure_call_once_body (W : World)
     (ih : CoreSpec W names fs) :
     Contract.checked_type_closure_closure_call_once W names (Proof.Core.body fs) := by
   exact infer_compound_closure_call_once_body W names fs ih
+
+/-- The type-level entry point guards its level-computation closure. -/
+theorem type_level_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.type_level W names (Proof.Core.body fs) := by
+  intro self v out h G Δ a hinv ha hb hu
+  dsimp only [Proof.Core.type_level, Proof.Core.body] at h
+  apply guarded_postBT hinv h
+  intro depth out hc
+  exact ih.type_level_closure_call_once _ v out hc G Δ a (hinv.setDepthBT depth) ha hb hu
 
 end Kernel.Proof.Nbe

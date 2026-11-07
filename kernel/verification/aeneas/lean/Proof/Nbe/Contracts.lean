@@ -401,8 +401,10 @@ def value_type (W : World) (names : verified_arena.Arena env.NameKey)
 def type_level (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    LevelContract W names (fun Δ a u => Derives W Δ (.level a u)) (Proof.Core.type_level fs)
-def type_level_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def type_level_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  LevelContract W names (fun Δ a u => Derives W Δ (.level a u))
+    (fun self v => Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Error.call_once fs v self)
 def type_level_closure_closure_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def lam_domain (W : World) (names : verified_arena.Arena env.NameKey)
@@ -766,7 +768,9 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (LevelContract W names (fun Δ a u => Derives W Δ (.level a u)))
       (by unfold LevelContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Error.call_once.admissible
+      (fun f => LevelContract W names (fun Δ a u => Derives W Δ (.level a u)) (fun self v => f v self))
+      (by unfold LevelContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
