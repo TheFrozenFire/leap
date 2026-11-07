@@ -54,7 +54,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Drop solved goals.
-    fn prune(&mut self, goals: &mut Goals) {
+    pub(super) fn prune(&mut self, goals: &mut Goals) {
         goals.retain(|&g| !self.m.is_assigned(g));
     }
 
@@ -66,7 +66,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The main goal (Lean's `getMainGoal`, which drops solved goals in front).
-    fn main_goal(&mut self, goals: &mut Goals) -> R<u32> {
+    pub(super) fn main_goal(&mut self, goals: &mut Goals) -> R<u32> {
         while let Some(&g) = goals.first() {
             if !self.m.is_assigned(g) {
                 return Ok(g);
@@ -77,7 +77,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The instantiated target of goal `g`, with the local context set to the goal's.
-    fn enter_goal(&mut self, g: u32) -> Expr {
+    pub(super) fn enter_goal(&mut self, g: u32) -> Expr {
         let d = self.m.mdecl(g);
         let (ty, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
@@ -159,6 +159,21 @@ impl<C: Core> Elab<C> {
                 }
             }
             return Ok(());
+        }
+        if k == kk.tactic_simp_all {
+            return self.tac_simp_all(stx, goals);
+        }
+        if k == kk.tactic_generalize {
+            return self.tac_generalize(stx, goals);
+        }
+        if k == kk.tactic_contradiction {
+            return self.tac_contradiction(goals);
+        }
+        if k == kk.tactic_trivial {
+            return self.tac_trivial(goals);
+        }
+        if k == kk.tactic_conv || k == kk.tactic_conv_lhs || k == kk.tactic_conv_rhs {
+            return self.tac_conv(stx, goals);
         }
         if k == kk.tactic_rwa || k == kk.tactic_rwa_at {
             return self.tac_rwa(stx, k == kk.tactic_rwa_at, goals);
@@ -663,6 +678,52 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(ng))
     }
 
+    /// `applyRfl` for `t = rel lhs rhs` other than equality: `lhs =?= rhs`, then the goal as
+    /// `rel lhs lhs` closed by `apply` with a `@[refl]` lemma keyed by `rel`.
+    fn apply_refl_lemma(&mut self, g: u32, t: Expr, goals: &mut Goals) -> R<()> {
+        let (f, args) = self.m.st_ref().app_args(t);
+        let n = args.len();
+        let (lhs, rhs) = (args[n - 2], args[n - 1]);
+        if !self.m.is_def_eq(lhs, rhs)? {
+            return err("rfl: the two sides are not definitionally equal");
+        }
+        let rel = self.m.st().apps(f, &args[..n - 2]);
+        let mut trie = crate::meta::discr::Trie::new();
+        for (i, (_, keys)) in self.m.info().refl_lemmas.iter().enumerate() {
+            trie.insert(keys, i as u32);
+        }
+        let cands: Vec<u32> = self.m.dt_get_match_with_extra(&trie, rel)?.into_iter().filter(|&(_, extra)| extra == 0).map(|(i, _)| i).collect();
+        if cands.is_empty() {
+            return err("rfl: no @[refl] lemma for the relation");
+        }
+        let s0 = self.save_elab();
+        let ty = self.m.st().app(rel, lhs);
+        let ty = self.m.st().app(ty, lhs);
+        let ng = self.m.new_mvar(ty, MKind::SyntheticOpaque);
+        self.m.assign(g, ng);
+        let ng = self.mvar_id(ng);
+        let mut first = None;
+        for i in cands {
+            let lem = self.m.info().refl_lemmas[i as usize].0;
+            let s = self.save_elab();
+            let c = self.const_fresh(lem);
+            match self.apply_core(ng, c) {
+                Ok(gs) if gs.iter().all(|&h| self.m.is_assigned(h)) => {
+                    goals.remove(0);
+                    return Ok(());
+                }
+                r => {
+                    if first.is_none() {
+                        first = Some(r.err().unwrap_or_else(|| crate::meta::Ex::Error("rfl: unsolved goals".into())));
+                    }
+                }
+            }
+            self.restore_elab(&s);
+        }
+        self.restore_elab(&s0);
+        Err(first.unwrap())
+    }
+
     /// The given name, or an inaccessible one for none or `_` (Lean's `mkAuxNameImp`).
     fn intro_name(&mut self, given: Option<Name>, binder: Name) -> Name {
         let underscore = self.m.n("_");
@@ -672,8 +733,10 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// `rfl` for `Eq`, `Iff` and `HEq`: the two sides unify (at the ambient transparency).
-    fn tac_rfl(&mut self, goals: &mut Goals) -> R<()> {
+    /// `rfl` (Lean's `MVarId.applyRfl`): the two sides unify (at the ambient transparency), then
+    /// `Eq.refl`, `Iff.refl` or `HEq.refl`, or else the first `@[refl]` lemma for the relation
+    /// that `apply` closes the goal with.
+    pub(super) fn tac_rfl(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let t = self.enter_goal(g);
         let t = self.m.whnf_r(t);
@@ -688,6 +751,7 @@ impl<C: Core> Elab<C> {
             ("Eq", 3) => ("Eq.refl", args[1], args[2], vec![args[0], args[1]]),
             ("Iff", 2) => ("Iff.refl", args[0], args[1], vec![args[0]]),
             ("HEq", 4) => ("HEq.refl", args[1], args[3], vec![args[0], args[1]]),
+            _ if args.len() >= 2 => return self.apply_refl_lemma(g, t, goals),
             _ => return err(format!("rfl: no reflexivity lemma for {cname}")),
         };
         if cname == "HEq" && !self.m.is_def_eq(args[0], args[2])? {
@@ -840,6 +904,12 @@ impl<C: Core> Elab<C> {
     /// `rewrite [rules] (at loc)?`: each rule in turn, at each location (Lean's `withRWRulesSeq`
     /// and `withLocation`).
     fn tac_rewrite(&mut self, rules: &Syntax, loc: &Syntax, goals: &mut Goals) -> R<()> {
+        self.with_rw_rules(rules, goals, |me, rule, symm, gs| me.rewrite_at(rule, symm, loc, gs))
+    }
+
+    /// Lean's `withRWRulesSeq`: `one` on each rule of `rules` in turn, a definition's name by the
+    /// first of its equation lemmas that succeeds.
+    pub(super) fn with_rw_rules(&mut self, rules: &Syntax, goals: &mut Goals, mut one: impl FnMut(&mut Self, Rule, bool, &mut Goals) -> R<()>) -> R<()> {
         let rs: Vec<Syntax> = rules.arg(1).args().iter().filter(|r| r.atom_val().is_none()).cloned().collect();
         for r in rs {
             let symm = r.arg(0).nargs() > 0;
@@ -850,7 +920,7 @@ impl<C: Core> Elab<C> {
                 for eqn in eqns {
                     let s = self.save_elab();
                     let mut gs = goals.clone();
-                    last = self.rewrite_at(Rule::Term(eqn), symm, loc, &mut gs);
+                    last = one(self, Rule::Term(eqn), symm, &mut gs);
                     if last.is_ok() {
                         *goals = gs;
                         break;
@@ -860,7 +930,7 @@ impl<C: Core> Elab<C> {
                 last?;
                 continue;
             }
-            self.rewrite_at(Rule::Stx(&term), symm, loc, goals)?;
+            one(self, Rule::Stx(&term), symm, goals)?;
         }
         Ok(())
     }
@@ -968,7 +1038,28 @@ impl<C: Core> Elab<C> {
     /// One rule at `loc` (the target if empty).
     fn rewrite_at(&mut self, rule: Rule, symm: bool, loc: &Syntax, goals: &mut Goals) -> R<()> {
         {
-            let Some((hyps, target)) = self.expand_location(loc) else { return err("rewrite at *: not supported") };
+            let Some((hyps, target)) = self.expand_location(loc) else {
+                // Lean's `withLocation` at `*`: the target, then every hypothesis from the last.
+                let mut worked = self.backtracking(goals, |me, gs| me.rewrite_target(rule, symm, gs)).is_ok();
+                let Ok(g) = self.main_goal(goals) else { return Ok(()) };
+                self.enter_goal(g);
+                for x in self.m.ctx_fvars(self.m.lctx()).into_iter().rev() {
+                    worked |= self
+                        .backtracking(goals, |me, gs| {
+                            let g = me.main_goal(gs)?;
+                            me.enter_goal(g);
+                            if !me.m.ctx_fvars(me.m.lctx()).contains(&x) {
+                                return err("rewrite: hypothesis replaced");
+                            }
+                            me.rewrite_hyp(rule, symm, x, gs)
+                        })
+                        .is_ok();
+                }
+                if !worked {
+                    return err("rewrite: did not find instance of the pattern in the current goal");
+                }
+                return Ok(());
+            };
             for h in &hyps {
                 let g = self.main_goal(goals)?;
                 self.enter_goal(g);
@@ -986,7 +1077,7 @@ impl<C: Core> Elab<C> {
 
     /// The rewrite of `e` by the equation `stx` (Lean's `MVarId.rewrite`): the new term, the proof of
     /// `e = eNew`, and the new goals.
-    fn rewrite_core(&mut self, e: Expr, rule: Rule, symm: bool) -> R<(Expr, Expr, Goals)> {
+    pub(super) fn rewrite_core(&mut self, e: Expr, rule: Rule, symm: bool) -> R<(Expr, Expr, Goals)> {
         let heq_in = match rule {
             Rule::Stx(stx) => self.with_synthesize_partial(|el| el.elab_term(stx, None, true, true))?,
             Rule::Term(t) => t,
@@ -1078,7 +1169,12 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let (t_new, prf, new) = self.with_synthesize(|el| el.rewrite_core(target, rule, symm))?;
-        // `replaceTargetEq`: `Eq.mpr prf ?g'`.
+        self.replace_target_eq(g, target, t_new, prf, new, goals)
+    }
+
+    /// Lean's `replaceTargetEq` on the main goal `g`: `Eq.mpr prf ?g'` with `prf : target = t_new`,
+    /// then the goals `new`.
+    pub(super) fn replace_target_eq(&mut self, g: u32, target: Expr, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
         let ng = self.m.new_mvar(t_new, MKind::SyntheticOpaque);
         let u = self.m.get_level(target)?;
         let mpr = self.m.n("Eq.mpr");
@@ -1096,11 +1192,18 @@ impl<C: Core> Elab<C> {
     pub(super) fn rewrite_hyp(&mut self, rule: Rule, symm: bool, x: u32, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
+        let xty = self.m.fdecl(x).ty;
+        let (t_new, prf, new) = self.with_synthesize(|el| el.rewrite_core(xty, rule, symm))?;
+        self.replace_hyp_eq(g, target, x, t_new, prf, new, goals)
+    }
+
+    /// Lean's `replaceLocalDecl` on the main goal `g`: hypothesis `x` replaced by `Eq.mp prf x` with
+    /// `prf : type of x = t_new`, then the goals `new`.
+    pub(super) fn replace_hyp_eq(&mut self, g: u32, target: Expr, x: u32, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
         let (xname, xty) = {
             let d = self.m.fdecl(x);
             (d.name, d.ty)
         };
-        let (t_new, prf, new) = self.with_synthesize(|el| el.rewrite_core(xty, rule, symm))?;
         let u = self.m.get_level(xty)?;
         let mp = self.m.n("Eq.mp");
         let mp = self.m.st().cnst(mp, &[u]);

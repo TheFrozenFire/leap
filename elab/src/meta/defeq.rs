@@ -4,6 +4,7 @@ use crate::env::{Hints, Kind};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::name::Name;
+use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -1477,23 +1478,102 @@ impl Meta {
         }
     }
 
-    fn eval_nat(&mut self, e: Expr) -> Option<u64> {
-        if let Some(k) = self.nat_lit_value(e) {
-            return Some(k);
+    /// Lean's `evalNat`: the value of a `Nat` expression of literals, `Nat.zero`, `Nat.succ` and the
+    /// arithmetic operations at the `Nat` instances (tested structurally), powers up to the
+    /// exponent 256 (`exponentiation.threshold`).
+    pub(crate) fn eval_nat(&mut self, e: Expr) -> Option<BigUint> {
+        match self.st.get(e) {
+            E::Nat(k) => return Some(BigUint::from(k)),
+            E::BigNat(_) => return self.nat_value(e),
+            E::Const(c, _) => return (c == self.k.nat_zero).then(BigUint::default),
+            E::App(..) => {}
+            _ => return None,
         }
-        if self.st.is_const_of(e, self.k.nat_zero) {
-            return Some(0);
+        let c = self.st.head_const(e)?;
+        let (_, args) = self.st.app_args(e);
+        let k = &self.k;
+        let is = |me: &Self, i: Expr, c: Name| me.st.is_const_of(i, c);
+        // `instHOp _ i` with `i` the given instance constant.
+        let is_h = |me: &Self, i: Expr, h: Name, c: Name| {
+            let (f, xs) = me.st.app_args(i);
+            me.st.is_const_of(f, h) && xs.len() == 2 && me.st.is_const_of(xs[1], c)
+        };
+        let bin = |me: &mut Self, a: Expr, b: Expr| -> Option<(BigUint, BigUint)> { Some((me.eval_nat(a)?, me.eval_nat(b)?)) };
+        let (op, a, b) = match args.len() {
+            1 if c == k.nat_succ => return Some(self.eval_nat(args[0])? + 1u32),
+            2 if c == k.nat_add => ('+', args[0], args[1]),
+            2 if c == k.nat_sub => ('-', args[0], args[1]),
+            2 if c == k.nat_mul => ('*', args[0], args[1]),
+            2 if c == k.nat_div => ('/', args[0], args[1]),
+            2 if c == k.nat_mod => ('%', args[0], args[1]),
+            2 if c == k.nat_pow => ('^', args[0], args[1]),
+            3 if c == k.of_nat => {
+                let (f, xs) = self.st.app_args(args[2]);
+                return (self.st.is_const_of(f, self.k.inst_of_nat_nat) && xs.len() == 1).then(|| self.eval_nat(args[1])).flatten();
+            }
+            4 if c == k.add_add && is(self, args[1], k.inst_add_nat) => ('+', args[2], args[3]),
+            4 if c == k.sub_sub && is(self, args[1], k.inst_sub_nat) => ('-', args[2], args[3]),
+            4 if c == k.mul_mul && is(self, args[1], k.inst_mul_nat) => ('*', args[2], args[3]),
+            4 if c == k.div_div && is(self, args[1], k.inst_div_nat) => ('/', args[2], args[3]),
+            4 if c == k.mod_mod && is(self, args[1], k.inst_mod_nat) => ('%', args[2], args[3]),
+            4 if c == k.nat_pow_pow && is(self, args[1], k.inst_nat_pow_nat) => ('^', args[2], args[3]),
+            5 if c == k.pow_pow && {
+                let (f, xs) = self.st.app_args(args[2]);
+                self.st.is_const_of(f, k.inst_pow_nat) && xs.len() == 2 && self.st.is_const_of(xs[1], k.inst_nat_pow_nat)
+            } => ('^', args[3], args[4]),
+            6 if c == k.hadd && is_h(self, args[3], k.inst_hadd, k.inst_add_nat) => ('+', args[4], args[5]),
+            6 if c == k.hsub && is_h(self, args[3], k.inst_hsub, k.inst_sub_nat) => ('-', args[4], args[5]),
+            6 if c == k.hmul && is_h(self, args[3], k.inst_hmul, k.inst_mul_nat) => ('*', args[4], args[5]),
+            6 if c == k.hdiv && is_h(self, args[3], k.inst_hdiv, k.inst_div_nat) => ('/', args[4], args[5]),
+            6 if c == k.hmod && is_h(self, args[3], k.inst_hmod, k.inst_mod_nat) => ('%', args[4], args[5]),
+            6 if c == k.hpow && {
+                let (f, xs) = self.st.app_args(args[3]);
+                let (g, ys) = if xs.len() == 3 { self.st.app_args(xs[2]) } else { (f, Vec::new().into()) };
+                self.st.is_const_of(f, k.inst_hpow) && xs.len() == 3 && self.st.is_const_of(g, k.inst_pow_nat) && ys.len() == 2 && self.st.is_const_of(ys[1], k.inst_nat_pow_nat)
+            } => ('^', args[4], args[5]),
+            _ => return None,
+        };
+        if op == '^' {
+            let n = self.eval_nat(b)?;
+            let n = u32::try_from(&n).ok().filter(|&n| n <= 256)?;
+            return Some(self.eval_nat(a)?.pow(n));
         }
-        None
+        let (x, y) = bin(self, a, b)?;
+        Some(match op {
+            '+' => x + y,
+            '-' => if x >= y { x - y } else { BigUint::default() },
+            '*' => x * y,
+            '/' => if y == BigUint::default() { y } else { x / y },
+            _ => if y == BigUint::default() { x } else { x % y },
+        })
     }
-    fn mk_offset(&mut self, e: Expr, k: u64) -> Expr {
+    /// Lean's `mkNatLit`: `OfNat.ofNat Nat k (instOfNatNat k)`.
+    pub(crate) fn mk_nat_lit(&mut self, k: BigUint) -> Expr {
+        let raw = self.mk_nat_big(k);
+        let nat = self.st.cnst(self.k.nat, &[]);
+        let inst = self.st.cnst(self.k.inst_of_nat_nat, &[]);
+        let inst = self.st.app(inst, raw);
+        let z = crate::level::LevelStore::ZERO;
+        let of_nat = self.st.cnst(self.k.of_nat, &[z]);
+        self.st.apps(of_nat, &[nat, raw, inst])
+    }
+    /// Lean's `mkOffset`: `e + k` as `HAdd.hAdd Nat Nat Nat (instHAdd Nat instAddNat) e k`, `k`
+    /// itself when `e` evaluates to zero.
+    pub(crate) fn mk_offset(&mut self, e: Expr, k: u64) -> Expr {
         if k == 0 {
             return e;
         }
-        let add = self.k.nat_add;
-        let add = self.st.cnst(add, &[]);
-        let lit = self.st.nat_lit(k);
-        self.st.apps(add, &[e, lit])
+        let lit = self.mk_nat_lit(BigUint::from(k));
+        if self.eval_nat(e).is_some_and(|v| v == BigUint::default()) {
+            return lit;
+        }
+        let nat = self.st.cnst(self.k.nat, &[]);
+        let add = self.st.cnst(self.k.inst_add_nat, &[]);
+        let inst = self.st.cnst(self.k.inst_hadd, &[crate::level::LevelStore::ZERO]);
+        let inst = self.st.apps(inst, &[nat, add]);
+        let z = crate::level::LevelStore::ZERO;
+        let hadd = self.st.cnst(self.k.hadd, &[z, z, z]);
+        self.st.apps(hadd, &[nat, nat, nat, inst, e, lit])
     }
     fn defeq_offset(&mut self, s: Expr, t: Expr) -> R<LB> {
         let is_nat = |me: &mut Self, e: Expr| -> R<bool> {
@@ -1525,8 +1605,8 @@ impl Meta {
                     if !is_nat(self, s)? {
                         return Ok(LB::Undef);
                     }
-                    if v >= k1 {
-                        let lit = self.st.nat_lit(v - k1);
+                    if v >= BigUint::from(k1) {
+                        let lit = self.mk_nat_lit(v - k1);
                         Ok(lb(self.defeq(s1, lit)?))
                     } else {
                         Ok(LB::False)
@@ -1539,8 +1619,8 @@ impl Meta {
                     if !is_nat(self, t)? {
                         return Ok(LB::Undef);
                     }
-                    if v >= k2 {
-                        let lit = self.st.nat_lit(v - k2);
+                    if v >= BigUint::from(k2) {
+                        let lit = self.mk_nat_lit(v - k2);
                         Ok(lb(self.defeq(lit, t1)?))
                     } else {
                         Ok(LB::False)
@@ -1549,8 +1629,7 @@ impl Meta {
                 None => Ok(LB::Undef),
             },
             (None, None) => match (self.eval_nat(s), self.eval_nat(t)) {
-                (Some(a), Some(b)) if matches!(self.st.get(s), E::Nat(_)) || matches!(self.st.get(t), E::Nat(_)) => {
-                    // Both numerals of type Nat.
+                (Some(a), Some(b)) => {
                     if !is_nat(self, s)? {
                         return Ok(LB::Undef);
                     }

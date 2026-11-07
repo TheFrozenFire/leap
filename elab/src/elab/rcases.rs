@@ -180,6 +180,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.cases` for a type with independent variable indices: `casesOn` (or
     /// `Nat.casesAuxOn`) on the reverted major premise, one goal per constructor with its fields
     /// introduced by `names`.
+    /// Whether `cases` on `x` closes `g`, leaving no alternatives.
+    pub(super) fn cases_closes(&mut self, g: u32, x: u32) -> bool {
+        self.meta_cases(g, x, &[], false).is_ok_and(|subs| subs.is_empty())
+    }
+
     fn meta_cases(&mut self, g: u32, major: u32, names: &[(bool, Vec<Name>)], nat_aux: bool) -> R<Vec<CasesSub>> {
         self.goal_type(g);
         let mt = self.m.fdecl(major).ty;

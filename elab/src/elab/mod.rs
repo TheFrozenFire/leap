@@ -2,6 +2,7 @@
 pub mod app;
 pub mod binders;
 pub mod congr;
+pub mod conv;
 pub mod decl;
 pub mod elim;
 pub mod ext;

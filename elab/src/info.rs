@@ -160,6 +160,9 @@ pub struct Info {
     pub custom_eliminators: FxHashMap<(bool, Vec<Name>), Name>,
     /// `@[ext]` theorems (Lean's `extExtension`), in import order.
     pub ext_theorems: Vec<ExtEntry>,
+    /// `@[refl]` lemmas (Lean's `reflExt`) with the discrimination tree keys of their relation, in
+    /// import order.
+    pub refl_lemmas: Vec<(Name, Vec<crate::meta::discr::Key>)>,
 }
 
 /// An `@[ext]` theorem with its priority and the discrimination tree keys of the type it is about.
@@ -347,6 +350,12 @@ impl Info {
                 if v["scope"].is_null() {
                     let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
                     self.ext_theorems.push(ExtEntry { name: name(names, x), prio: u(&v["priority"]), keys });
+                }
+            }
+            "refl" => {
+                if v["scope"].is_null() {
+                    let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
+                    self.refl_lemmas.push((name(names, x), keys));
                 }
             }
             "matchPattern" => {
