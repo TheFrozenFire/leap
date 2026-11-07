@@ -884,7 +884,7 @@ impl<C: Core> Elab<C> {
             let eq = self.m.st().names.str(c, &format!("eq_{i}"));
             let Some(ci) = self.m.find(eq) else { break };
             let k = ci.lparams.len();
-            let us: Vec<crate::level::Level> = (0..k).map(|_| self.m.new_lmvar()).collect();
+            let us = self.fresh_levels(k);
             out.push(self.m.st().cnst(eq, &us));
         }
         if !out.is_empty() {

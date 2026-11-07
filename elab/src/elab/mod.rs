@@ -473,7 +473,7 @@ impl<C: Core> Elab<C> {
                 let s = self.m.save();
                 let Some(ci) = self.m.find(inst) else { continue };
                 let n = ci.lparams.len();
-                let us: Vec<Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
+                let us = self.fresh_levels(n);
                 let mut cand = self.m.st().cnst(inst, &us);
                 let mut ct = self.m.infer(cand)?;
                 let mut inst_mvars = Vec::new();
