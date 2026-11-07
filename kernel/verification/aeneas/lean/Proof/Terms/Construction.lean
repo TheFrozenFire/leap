@@ -6,18 +6,90 @@ open Kernel.Proof.Levels (arena_len arena_push)
 
 namespace Kernel.Proof.Terms
 
-private theorem checked_index {n : Usize} {i : U32}
-    (h : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from n = ok (.Ok i)) :
-    i.val = n.val := by
-  have hs := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec n
-  rw [h] at hs
-  simp only [WP.spec_ok] at hs
-  by_cases hn : n.val ≤ U32.max
-  · obtain ⟨j, hj, hv⟩ := hs.1 hn
-    cases core.result.Result.Ok.inj hj
-    exact hv
-  · have he := hs.2 (Nat.lt_of_not_ge hn)
-    contradiction
+/-- The next node handle exists exactly below the reserved sentinel. -/
+theorem next_index_some {len : Usize} {i : U32} :
+    scope_backend.next_index len = ok (some i) ↔ len.val < U32.max ∧ i.val = len.val := by
+  unfold scope_backend.next_index
+    core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from core.num.tryFromUScalar
+  split
+  · next hle =>
+    have hv := UScalar.cast_inBounds_spec (src_ty := .Usize) (tgt_ty := .U32) len (by scalar_tac)
+    simp only [lift, WP.spec_ok] at hv
+    simp only [bind_ok, core.result.Result.ok, core.option.Option.filter,
+      scope_backend.next_index.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once]
+    simp only [bne_iff_ne]
+    split
+    · next hne =>
+      simp only [ok.injEq, Option.some.injEq]
+      constructor
+      · intro he
+        subst i
+        have hb : (UScalar.cast .U32 len).val ≤ U32.max := by scalar_tac
+        have hn : (UScalar.cast .U32 len).val ≠ U32.max := by
+          simpa [UScalar.eq_equiv, U32.max_eq, U32.rMax] using hne
+        exact ⟨by omega, hv⟩
+      · intro ⟨_, hi⟩
+        exact UScalar.eq_of_val_eq (hv.trans hi.symm)
+    · next he =>
+      simp only [ok.injEq]
+      simp
+      intro hlt _
+      have hm : (UScalar.cast .U32 len).val = U32.max := by
+        simpa [UScalar.eq_equiv, U32.max_eq, U32.rMax] using he
+      omega
+  · next hle =>
+    simp only [bind_ok, core.result.Result.ok, core.option.Option.filter, ok.injEq]
+    simp
+    intro hlt _
+    exact hle (by simpa using Nat.le_of_lt hlt)
+
+/-- A full or oversized store has no next node handle. -/
+theorem next_index_none {len : Usize} :
+    scope_backend.next_index len = ok none ↔ U32.max ≤ len.val := by
+  unfold scope_backend.next_index
+    core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from core.num.tryFromUScalar
+  split
+  · next hle =>
+    have hv := UScalar.cast_inBounds_spec (src_ty := .Usize) (tgt_ty := .U32) len (by scalar_tac)
+    simp only [lift, WP.spec_ok] at hv
+    simp only [bind_ok, core.result.Result.ok, core.option.Option.filter,
+      scope_backend.next_index.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once,
+      bne_iff_ne]
+    split
+    · next hne =>
+      have hn : len.val ≠ U32.max := by
+        simpa [UScalar.eq_equiv, hv, U32.max_eq, U32.rMax] using hne
+      simp
+      have hb : len.val ≤ U32.max := by simpa using hle
+      omega
+    · next he =>
+      have hm : len.val = U32.max := by
+        simpa [UScalar.eq_equiv, hv, U32.max_eq, U32.rMax] using he
+      simp [hm]
+  · next hle =>
+    have hb : ¬len.val ≤ U32.max := by simpa using hle
+    simp only [bind_ok, core.result.Result.ok, core.option.Option.filter]
+    simp
+    omega
+
+/-- Node allocation returns precisely the handle determined by the strict size bound. -/
+@[step] theorem next_index_spec (len : Usize) :
+    scope_backend.next_index len ⦃ result =>
+      (∀ i, result = some i ↔ len.val < U32.max ∧ i.val = len.val) ∧
+      (result = none ↔ U32.max ≤ len.val) ⦄ := by
+  have total : ∃ result, scope_backend.next_index len = ok result := by
+    unfold scope_backend.next_index
+      core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from core.num.tryFromUScalar
+    split
+    · simp only [bind_ok, core.result.Result.ok, core.option.Option.filter,
+        scope_backend.next_index.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once]
+      split <;> exact ⟨_, rfl⟩
+    · exact ⟨none, by simp [core.result.Result.ok, core.option.Option.filter]⟩
+  obtain ⟨result, hr⟩ := total
+  rw [hr, WP.spec_ok]
+  refine ⟨fun i => ?_, ?_⟩
+  · simpa only [hr, ok.injEq] using (next_index_some (len := len) (i := i))
+  · simpa only [hr, ok.injEq] using (next_index_none (len := len))
 
 /-- Appending stores the requested node and metadata at the same fresh handle. -/
 theorem append_spec {s s' node metadata i}
@@ -33,11 +105,29 @@ theorem append_spec {s s' node metadata i}
   obtain ⟨metas, hm, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   cases converted with
-  | Err err => simp [core.result.Result.expect] at hi
-  | Ok index' =>
-    simp only [core.result.Result.expect] at hi
+  | none => simp [core.option.Option.expect] at hi
+  | some index' =>
+    simp only [core.option.Option.expect, Result.ofOption] at hi
     cases Result.ok_injective hi
-    exact ⟨(checked_index hc).trans (arena_len hl), arena_push hn, arena_push hm⟩
+    exact ⟨(next_index_some.mp hc).2.trans (arena_len hl), arena_push hn, arena_push hm⟩
+
+/-- Successful append allocates below the reserved node-index sentinel. -/
+theorem append_index_below_max {s s' node metadata i}
+    (h : scope_backend.Storage.append s node metadata = ok (i, s')) : i.val < U32.max := by
+  unfold scope_backend.Storage.append at h
+  obtain ⟨length, _, h⟩ := bind_eq_ok h
+  obtain ⟨converted, hc, h⟩ := bind_eq_ok h
+  obtain ⟨index, hi, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  cases converted with
+  | none => simp [core.option.Option.expect] at hi
+  | some index' =>
+    simp only [core.option.Option.expect, Result.ofOption] at hi
+    cases Result.ok_injective hi
+    obtain ⟨hb, he⟩ := next_index_some.mp hc
+    omega
 
 /-- Constructor append preserves every existing reading and realizes the immediate node expression. -/
 theorem append_reads {t env locals node x metadata i s'}
