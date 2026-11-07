@@ -280,6 +280,28 @@ def PendingConversions (W : World) (G : Ghost) (R : Rd) (o : LocalOrigin)
   ∀ G' R', GhostExtends G G' R → StoreExtends R R' →
     Evidence W G'.locals o (.conv a b) → ConversionBatch W G' R' keys
 
+/-- A runtime spine comparison pair, with its argument position. -/
+abbrev SpinePair := U32 × nbe.Elim × nbe.Elim
+
+/-- Elimination pairs read as codes with scope bounds and usable arguments. -/
+def ElimPairsIn (R : Rd) (G : Ghost) (key : Nat → Prop) (o : LocalOrigin)
+    (pairs : List SpinePair) (codes : List (CElim × CElim)) : Prop :=
+  List.Forall₂ (fun p c => Reads R .elim p.2.1 c.1 ∧ Reads R .elim p.2.2 c.2 ∧
+    (∀ k, key k → CElim.BelowAll k [c.1]) ∧ (∀ k, key k → CElim.BelowAll k [c.2]) ∧
+    (∀ v, p.2.1 = .App v → UsableBy o (G.handles.val v)) ∧
+    (∀ v, p.2.2 = .App v → UsableBy o (G.handles.val v))) pairs codes
+
+/-- A positive elimination comparison converts arguments and matches projections. -/
+def ElimPairD (W : World) (Δ : Ctx) : CElim × CElim → Prop
+  | (.app a, .app b) => ConvD W Δ a b
+  | (.proj n i, .proj m j) => n = m ∧ i = j
+  | _ => False
+
+/-- Every remaining elimination pair has a positive comparison. -/
+def ElimPairsD (W : World) (Δ : Ctx) : List (CElim × CElim) → Prop
+  | [] => True
+  | c :: cs => ElimPairD W Δ c ∧ ElimPairsD W Δ cs
+
 /-- The contract of the proposition test: either verdict is derived. -/
 def PropContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result Bool error_ast.Error × nbe.Engine)) :
@@ -809,8 +831,16 @@ def conv_delta (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def conv_spines (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def conv_spines_loop1 (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_spines_loop1 (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ iter self x y sx sy ignored pairs sx1 sy1 slice env nodes metadata env1 out,
+    Proof.Core.conv_spines_loop1 fs iter self x y sx sy ignored pairs sx1 sy1 slice env nodes metadata env1 = ok out →
+    ∀ G Δ codes key o, Inv W G Δ names self → key Δ.depth → o.Allows Δ →
+      ElimPairsIn (Rd.ofEngine names self) G key o
+        (iter.iter.slice.val.drop iter.iter.i).reverse codes →
+      EnginePost W names G Δ self
+        (match out with | .inl en => (.Ok true, en) | .inr p => p)
+        (fun Δ' G' _ result => result = true → AtOrigin G' o Δ' fun Δ'' => ElimPairsD W Δ'' codes)
 def probe_spines (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def probe_spines_loop1 (_W : World)
@@ -1319,8 +1349,19 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_spines_loop1.admissible
+      (fun f =>
+        ∀ iter self x y sx sy ignored pairs sx1 sy1 slice env nodes metadata env1 out,
+          f iter self x y sx sy ignored pairs sx1 sy1 slice env nodes metadata env1 = ok out →
+          ∀ G Δ codes key o, Inv W G Δ names self → key Δ.depth → o.Allows Δ →
+            ElimPairsIn (Rd.ofEngine names self) G key o
+              (iter.iter.slice.val.drop iter.iter.i).reverse codes →
+            EnginePost W names G Δ self
+              (match out with | .inl en => (.Ok true, en) | .inr p => p)
+              (fun Δ' G' _ result => result = true → AtOrigin G' o Δ' fun Δ'' => ElimPairsD W Δ'' codes))
+      (by admissible_ok_imp)
   apply admissible_and
+  · exact admissible_const_true
   · exact admissible_const_true
   apply admissible_and
   · exact admissible_const_true
