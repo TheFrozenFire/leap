@@ -115,4 +115,11 @@ theorem eval_let_loop_body (W : World) (names : verified_arena.Arena env.NameKey
       (hat1 Δ'' hc ho (hp.trans hf3.extends_.params) (hs.trans hf3.scope))
       ((hat3.restrict ho2) Δ'' hc ho hp hs)
 
+/-- The let entry point delegates to its loop with the same environment and bindings. -/
+theorem eval_let_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.eval_let W names (Proof.Core.body fs) := by
+  intro self env value body out h
+  exact ih.eval_let_loop value self env body out h
+
 end Kernel.Proof.Nbe
