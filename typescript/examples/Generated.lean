@@ -24,4 +24,19 @@ verify_ts "generated/records.ts"
 verify_ts "generated/inPlace.ts"
 verify_ts "generated/mutual.ts"
 
+/-- `ts_auto` does not induct over mutual recursion: the residual postcondition of `evenLength`, by strong induction on the length. -/
+theorem evenLength.ensures_1 := by
+  generalize hn : xs.size = n
+  induction n using Nat.strongRecOn generalizing xs with
+  | _ n ih =>
+    conv => lhs; rw [evenLength]
+    conv => rhs; rw [oddLength]
+    by_cases h : xs.size = 0
+    · simp only [h, ↓reduceDIte, Bool.not_false]
+    · simp only [h, ↓reduceDIte]
+      have ht : (xs.extract 1 xs.size).size < n := by simp [Array.size_extract]; omega
+      have hi := ih _ ht (xs.extract 1 xs.size) rfl
+      cases he : evenLength (xs.extract 1 xs.size) <;>
+        cases ho : oddLength (xs.extract 1 xs.size) <;> simp_all only [Bool.not_false, Bool.not_true]
+
 end Generated

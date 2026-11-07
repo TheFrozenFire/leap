@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { translateModule } from './ts2ast.ts';
 import { projectArgs } from './project.ts';
+import { checkContracts, readContracts, type FunctionContract, type Tag } from './contracts.ts';
 
 type Ty = 'array' | 'booleans' | 'strings' | 'number' | 'nat' | 'boolean' | 'string' | `record:${string}` | `records:${string}`;
 type E = { code: string; type: Ty; prop: string };
@@ -39,7 +40,7 @@ export function generate(file: string, project?: string): string {
   const { source } = tr;
   const fail: (node: ts.Node, message: string) => never = tr.fail;
   const position = (n: ts.Node) => {
-    const p = source.getLineAndCharacterOfPosition(n.getStart(source));
+    const p = source.getLineAndCharacterOfPosition(n.getStart());
     return `${tr.file}:${p.line + 1}:${p.character + 1}`;
   };
   const at = (n: ts.Node, code: string) => `ts_source ${str(position(n))} in\n${code}`;
@@ -83,6 +84,12 @@ export function generate(file: string, project?: string): string {
     fns.set(s.name.text, { node: s, name: s.name.text, params, result: typeOf(s.type), calls: new Set(), recursive: false, group: -1, effect: '', loops: [], each: [], size: 0 });
   }
   if (!fns.size) fail(source, 'verification requires at least one function');
+  const contracts = readContracts(source, fail);
+  checkContracts(tr.file, source, contracts);
+  const noContract: FunctionContract = { requires: [], ensures: [], decreases: undefined, spec: false };
+  const contractOf = (f: Fn) => contracts.functions.get(f.node) ?? noContract;
+  const loopContract = (node: ts.Node) => contracts.loops.get(node as ts.WhileStatement | ts.ForStatement);
+  for (const f of fns.values()) if (contractOf(f).ensures.length && f.params.some(([n]) => n === 'result')) fail(f.node, 'a function with @ensures cannot name a parameter result');
   const stem = source.fileName.split('/').pop()!.replace(/\.ts$/, '');
   const envName = `${stem[0].toUpperCase()}${stem.slice(1)}Env`;
   let serial = 0;
@@ -95,8 +102,80 @@ export function generate(file: string, project?: string): string {
     return fail(n, `expected ${t}, found ${e.type}`);
   };
   const asText = (e: E, n: ts.Node) => e.type === 'string' ? e.code : e.type === 'number' ? `${e.code}.toJSString` : e.type === 'nat' ? `(JS.Number.ofNat ${e.code}).toJSString` : fail(n, 'template substitutions require numbers or strings');
+  /** The translation mode: code, or a contract proposition (`@requires`, `@ensures`, `@invariant`), or a `@decreases` measure; `oldVars` is the pre-state of an `@ensures`. */
+  let contract: '' | 'logic' | 'measure' = '';
+  let oldVars: Vars | undefined;
+  function translate(mode: 'logic' | 'measure', n: ts.Expression, vs: Vars, old: Vars | undefined, f: Fn): E {
+    const saved: [typeof contract, typeof oldVars] = [contract, oldVars];
+    [contract, oldVars] = [mode, old];
+    try {
+      const want: Ty = mode === 'logic' ? 'boolean' : 'nat';
+      return coerce(expr(n, vs, want, { ...f, calls: new Set(), loops: [], each: [] }), want, n);
+    } finally {
+      [contract, oldVars] = saved;
+    }
+  }
+  const proposition = (n: ts.Expression, vs: Vars, old: Vars | undefined, f: Fn) => cond(translate('logic', n, vs, old, f));
+  /** The contract vocabulary of `spec.d.ts`, `!`, `Number.isNaN`, `String` and `toReversed`. */
+  function vocabulary(n: ts.Expression, vs: Vars, f: Fn): E | undefined {
+    const decided = (p: string) => pure(`(decide (${p}))`, 'boolean', p);
+    if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken) {
+      const a = coerce(expr(n.operand, vs, 'boolean', f), 'boolean', n.operand);
+      return pure(`(!${a.code})`, 'boolean', `¬(${cond(a)})`);
+    }
+    if (!ts.isCallExpression(n)) return undefined;
+    const c = n.expression, args = n.arguments;
+    const arity = (k: number) => { if (args.length !== k) fail(n, `${c.getText()} takes ${k} arguments`); };
+    if (ts.isIdentifier(c) && !fns.has(c.text)) {
+      if (c.text === 'forall' || c.text === 'exists') {
+        arity(3);
+        const i = args[0];
+        if (!ts.isIdentifier(i) || vs.has(i.text) || fns.has(i.text)) return fail(i, 'a quantified variable must be a fresh identifier');
+        const inner = new Map(vs);
+        inner.set(i.text, makeV(pure(q(i.text), 'nat'), false, false));
+        const range = cond(coerce(expr(args[1], inner, 'boolean', f), 'boolean', args[1]));
+        const body = cond(coerce(expr(args[2], inner, 'boolean', f), 'boolean', args[2]));
+        return decided(`${c.text === 'forall' ? '∀' : '∃'} ${q(i.text)} : Nat, ${c.text === 'forall' ? '∀' : '∃'} ${q('h_' + i.text)} : ${range}, ${body}`);
+      }
+      if (c.text === 'same') {
+        arity(2);
+        const a = expr(args[0], vs, undefined, f);
+        return decided(`${a.code} = ${coerce(expr(args[1], vs, a.type, f), a.type, args[1]).code}`);
+      }
+      if (c.text === 'permutation') {
+        arity(2);
+        const a = expr(args[0], vs, undefined, f);
+        if (!isArray(a.type)) return fail(args[0], 'permutation compares arrays');
+        return decided(`${a.code}.toList.Perm ${coerce(expr(args[1], vs, a.type, f), a.type, args[1]).code}.toList`);
+      }
+      if (c.text === 'old') {
+        arity(1);
+        if (!oldVars) return fail(n, 'old(e) is available in @ensures');
+        return expr(args[0], oldVars, undefined, f);
+      }
+      if (c.text === 'String') {
+        arity(1);
+        return pure(asText(expr(args[0], vs, 'number', f), args[0]), 'string');
+      }
+    }
+    if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Number' && c.name.text === 'isNaN') {
+      arity(1);
+      return pure(`(JS.Number.isNaN ${coerce(expr(args[0], vs, 'number', f), 'number', args[0]).code})`, 'boolean');
+    }
+    if (ts.isPropertyAccessExpression(c) && c.name.text === 'toReversed') {
+      arity(0);
+      const a = expr(c.expression, vs, undefined, f);
+      if (!isArray(a.type)) return fail(c.expression, 'toReversed requires an array');
+      return pure(`${a.code}.reverse`, a.type);
+    }
+    return undefined;
+  }
   function expr(n: ts.Expression, vs: Vars, want: Ty | undefined, f: Fn): E {
     if (ts.isParenthesizedExpression(n)) return expr(n.expression, vs, want, f);
+    if (contract) {
+      const e = vocabulary(n, vs, f);
+      if (e) return e;
+    }
     if (ts.isIdentifier(n)) {
       const v = vs.get(n.text);
       if (!v) return fail(n, 'unbound verification variable');
@@ -121,7 +200,7 @@ export function generate(file: string, project?: string): string {
       const values = new Map<string, E>();
       for (const p of n.properties) {
         if (!ts.isPropertyAssignment(p) || !ts.isIdentifier(p.name) || !isPure(p.initializer)) return fail(p, 'record initializers require fixed keys and pure primitive values');
-        const field = fields.find(([key]) => key === p.name.getText(source));
+        const field = fields.find(([key]) => key === p.name.getText());
         if (!field || values.has(field[0])) return fail(p, 'record literal keys must match its declared shape');
         values.set(field[0], coerce(expr(p.initializer, vs, field[1], f), field[1], p.initializer));
       }
@@ -149,16 +228,25 @@ export function generate(file: string, project?: string): string {
     }
     if (assignment(n)) return assigned(n, vs, f)[1];
     if (ts.isBinaryExpression(n)) {
-      const op = n.operatorToken.getText(source);
+      const op = n.operatorToken.getText();
       if (op === '&&' || op === '||') {
-        const a = coerce(expr(n.left, vs, 'boolean', f), 'boolean', n.left);
         const b = coerce(expr(n.right, vs, 'boolean', f), 'boolean', n.right);
+        if (contract && op === '||' && ts.isPrefixUnaryExpression(n.left) && n.left.operator === ts.SyntaxKind.ExclamationToken) {
+          const p = `(${cond(coerce(expr(n.left.operand, vs, 'boolean', f), 'boolean', n.left.operand))}) → (${cond(b)})`;
+          return pure(`(decide (${p}))`, 'boolean', p);
+        }
+        const a = coerce(expr(n.left, vs, 'boolean', f), 'boolean', n.left);
         const p = `(${cond(a)}) ${op === '&&' ? '∧' : '∨'} (${cond(b)})`;
         return pure(`(decide (${p}))`, 'boolean', p);
       }
       let a = expr(n.left, vs, want, f), b = expr(n.right, vs, a.type, f);
       if (a.type === 'nat' && b.type === 'number') a = coerce(a, 'number', n.left);
       if (a.type === 'number' && b.type === 'nat') b = coerce(b, 'number', n.right);
+      if (contract && op === '*') {
+        if (a.type !== 'nat' || b.type !== 'nat') return fail(n, 'contract multiplication requires lengths, counters and nonnegative integer literals');
+        return pure(`(${a.code} * ${b.code})`, 'nat');
+      }
+      if (contract === 'logic' && op === '-' && a.type === 'nat') return fail(n, 'contracts subtract lengths and counters only in @decreases; add on the other side instead');
       return binary(n, a, b);
     }
 
@@ -183,7 +271,7 @@ export function generate(file: string, project?: string): string {
       if (ts.isPropertyAccessExpression(c)) {
         if (ts.isIdentifier(c.expression) && c.expression.text === 'Math' && c.name.text === 'floor') {
           const a = n.arguments[0];
-          if (n.arguments.length !== 1 || !ts.isBinaryExpression(a) || a.operatorToken.kind !== ts.SyntaxKind.SlashToken || a.right.getText(source) !== '2') return fail(n, 'verification supports Math.floor(n / 2)');
+          if (n.arguments.length !== 1 || !ts.isBinaryExpression(a) || a.operatorToken.kind !== ts.SyntaxKind.SlashToken || a.right.getText() !== '2') return fail(n, 'verification supports Math.floor(n / 2)');
           return pure(`(${coerce(expr(a.left, vs, 'nat', f), 'nat', a.left).code} / 2)`, 'nat');
         }
         const receiver = expr(c.expression, vs, undefined, f);
@@ -222,7 +310,7 @@ export function generate(file: string, project?: string): string {
     return fail(n, `verification does not support ${ts.SyntaxKind[n.kind]}`);
   }
   function binary(n: ts.BinaryExpression, a: E, b: E): E {
-    const op = n.operatorToken.getText(source).replace(/=$/, m => ['+=', '-='].includes(n.operatorToken.getText(source)) ? '' : m);
+    const op = n.operatorToken.getText().replace(/=$/, m => ['+=', '-='].includes(n.operatorToken.getText()) ? '' : m);
       if (op === '+' && a.type === 'string' && b.type === 'string') return pure(`(${a.code} ++ ${b.code})`, 'string');
       if (op === '+' || op === '-') {
         if (a.type !== b.type || !['nat', 'number'].includes(a.type)) return fail(n, 'arithmetic requires numeric operands');
@@ -242,7 +330,7 @@ export function generate(file: string, project?: string): string {
       else return fail(n, 'verification comparison has incompatible operands');
       return pure(`(decide (${p}))`, 'boolean', p);
   }
-  const assignment = (n: ts.Expression): n is ts.BinaryExpression => ts.isBinaryExpression(n) && ['=', '+=', '-='].includes(n.operatorToken.getText(source));
+  const assignment = (n: ts.Expression): n is ts.BinaryExpression => ts.isBinaryExpression(n) && ['=', '+=', '-='].includes(n.operatorToken.getText());
   function assigned(n: ts.BinaryExpression, vs: Vars, f: Fn): [string, E] {
     if (!ts.isIdentifier(n.left)) return fail(n.left, 'verification assignment requires a local identifier');
     const name = n.left.text, old = vs.get(name);
@@ -259,7 +347,7 @@ export function generate(file: string, project?: string): string {
       return [e, next];
     }
     if (ts.isBinaryExpression(n) && !isPure(n)) {
-      if (['&&', '||'].includes(n.operatorToken.getText(source))) return fail(n, 'effectful short-circuit operands require branch state joining');
+      if (['&&', '||'].includes(n.operatorToken.getText())) return fail(n, 'effectful short-circuit operands require branch state joining');
       const [a, vs1] = stateExpr(n.left, vs, want, f);
       const [b, vs2] = stateExpr(n.right, vs1, a.type, f);
       return [binary(n, a, b), vs2];
@@ -320,10 +408,11 @@ export function generate(file: string, project?: string): string {
     return fail(s, 'verification assignment rule is not available for this statement');
   }
   type ModelControl = { brk: (vs: Vars) => string; cont: (vs: Vars) => string } | undefined;
-  function model(ss: ts.Statement[], vs: Vars, f: Fn, done: (v: Vars) => string, control: ModelControl): string {
+  /** The shallow model of statements; with `site`, the proposition `site` gives at the function's loop instead of the loop and what follows it. */
+  function model(ss: ts.Statement[], vs: Vars, f: Fn, done: (v: Vars) => string, control: ModelControl, site: ((vs: Vars) => string) | undefined): string {
     const [s, ...rest] = ss;
     if (!s) return done(vs);
-    const next = (v: Vars) => model(rest, v, f, done, control);
+    const next = (v: Vars) => model(rest, v, f, done, control, site);
     if (ts.isReturnStatement(s) && s.expression) return coerce(stateExpr(s.expression, vs, f.result, f)[0], f.result, s.expression).code;
     if (ts.isVariableStatement(s)) {
       const [c, v] = decl(s, vs, f);
@@ -335,7 +424,7 @@ export function generate(file: string, project?: string): string {
     }
     if (ts.isIfStatement(s)) {
       const c = cond(expr(s.expression, vs, 'boolean', f));
-      return `if h : ${c} then\n${indent(model(statements(s.thenStatement), vs, f, next, control))}\nelse\n${indent(s.elseStatement ? model(statements(s.elseStatement), vs, f, next, control) : next(vs))}`;
+      return `if h : ${c} then\n${indent(model(statements(s.thenStatement), vs, f, next, control, site))}\nelse\n${indent(s.elseStatement ? model(statements(s.elseStatement), vs, f, next, control, site) : next(vs))}`;
     }
     if (ts.isForOfStatement(s)) {
       if (!ts.isIdentifier(s.initializer) || !ts.isIdentifier(s.expression)) return fail(s, 'verified for-of requires an enclosing target binding and a named dense array');
@@ -350,12 +439,13 @@ export function generate(file: string, project?: string): string {
       scan(s.statement);
       if ([...changed].some(n => isArray(vs.get(n)!.type))) return fail(s, 'for-of body must keep its arrays');
       const names = [...vs.keys()], writes = names.filter(n => changed.has(n));
-      const reads = names.filter(n => !changed.has(n) && (n === array || new RegExp(`\\b${n}\\b`).test(s.getText(source))));
+      const reads = names.filter(n => !changed.has(n) && (n === array || new RegExp(`\\b${n}\\b`).test(s.getText())));
       const loop: Each = { node: s, name: f.name + 'Each', target, array, params: [...reads, ...writes], changed: writes, vars: new Map(vs) };
       f.each.push(loop);
       return `let ${tuple(writes.map(q))} := (${q(loop.name)} 0 ${loop.params.map(n => vs.get(n)!.code).join(' ')})\n${next(vs)}`;
     }
     if ((ts.isBreakStatement(s) || ts.isContinueStatement(s)) && control && !s.label) return (ts.isBreakStatement(s) ? control.brk : control.cont)(vs);
+    if ((ts.isWhileStatement(s) || ts.isForStatement(s)) && site) return site(vs);
     if (ts.isWhileStatement(s) || ts.isForStatement(s)) {
       if (ts.isForStatement(s) && (s.initializer || !s.condition || !s.incrementor)) return fail(s, 'verified for loops require an enclosing counter, a test, and an update');
       const changed = new Set<string>();
@@ -366,7 +456,9 @@ export function generate(file: string, project?: string): string {
       scan(s.statement);
       if (ts.isForStatement(s)) changed.add(change(ts.factory.createExpressionStatement(s.incrementor!), vs, f)[0]);
       const names = [...vs.keys()], writes = names.filter(n => changed.has(n));
-      const reads = names.filter(n => !changed.has(n) && new RegExp(`\\b${n}\\b`).test(s.getText(source)));
+      const tags = loopContract(s);
+      const text = [s.getText(), ...(tags ? [...tags.invariant, ...(tags.decreases ? [tags.decreases] : [])].map(t => t.text) : [])].join(' ');
+      const reads = names.filter(n => !changed.has(n) && new RegExp(`\\b${n}\\b`).test(text));
       const counters: [string, string][] = [];
       const bounds = (n: ts.Expression) => {
         if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) { bounds(n.left); bounds(n.right); return; }
@@ -390,14 +482,14 @@ export function generate(file: string, project?: string): string {
     if (ts.isExpressionStatement(first) && ts.isCallExpression(first.expression) && ts.isPropertyAccessExpression(first.expression.expression) && first.expression.expression.name.text === 'push' && ts.isIdentifier(first.expression.expression.expression)) {
       const name = first.expression.expression.expression.text;
       if (f.params.some(([n, t]) => n === name && t === 'array')) {
-        if (ss.length !== 2 || !ts.isReturnStatement(ss[1]) || !ss[1].expression || ss[1].expression.getText(source) !== name) fail(f.node, 'argument-array effects require a push followed by return of that array');
+        if (ss.length !== 2 || !ts.isReturnStatement(ss[1]) || !ss[1].expression || ss[1].expression.getText() !== name) fail(f.node, 'argument-array effects require a push followed by return of that array');
         f.effect = name;
       }
     }
   }
   for (const f of fns.values()) {
     const vs = new Map(f.params.map(([n, t]) => [n, makeV(pure(q(n), t), true, false)]));
-    modelBodies.set(f.name, model([...f.node.body!.statements], vs, f, () => fail(f.node, 'function can finish without returning'), undefined));
+    modelBodies.set(f.name, model([...f.node.body!.statements], vs, f, () => fail(f.node, 'function can finish without returning'), undefined, undefined));
     if (f.recursive && !f.params.some(p => isArray(p[1]))) fail(f.node, 'recursive termination requires array arguments');
     if (f.loops.length + f.each.length > 1) fail(f.node, 'verification supports one loop per function');
     // Array sizes are affine candidates; each candidate is separately proved by Lean.
@@ -427,14 +519,34 @@ export function generate(file: string, project?: string): string {
   };
   for (const f of fns.values()) if (!indexes.has(f.name)) visit(f);
   const mutual = (f: Fn) => groups[f.group].length > 1;
-  function loopMeasure(l: Loop, vs: Vars): string {
+  for (const f of fns.values()) {
+    const d = contractOf(f).decreases;
+    if (!d) continue;
+    if (!f.recursive || mutual(f)) fail(d.expr, '@decreases annotates a function that calls itself and no other function of its cycle');
+    const scalars = new Set(f.params.filter(p => !isArray(p[1])).map(p => p[0]));
+    const check = (n: ts.Node) => {
+      if (ts.isIdentifier(n) && scalars.has(n.text)) fail(n, 'a function measure can mention only array parameters');
+      ts.forEachChild(n, check);
+    };
+    check(d.expr);
+  }
+  /** The termination measure of a recursive function at the arguments `vs`: its `@decreases`, or the sum of its array arguments' sizes. */
+  function measure(f: Fn, vs: Vars): string {
+    const d = contractOf(f).decreases;
+    if (d) return translate('measure', d.expr, vs, undefined, f).code;
+    return f.params.filter(p => isArray(p[1])).map(([n]) => `${vs.get(n)!.code}.size`).join(' + ') || '0';
+  }
+  const paramVars = (f: Fn): Vars => new Map(f.params.map(([n, t]) => [n, makeV(pure(q(n), t), false, false)]));
+  function loopMeasure(l: Loop, vs: Vars, f: Fn): string {
+    const d = loopContract(l.node)?.decreases;
+    if (d) return translate('measure', d.expr, vs, undefined, f).code;
     return l.counters.map(([i, a]) => `(${vs.get(a)!.code}.size - ${vs.get(i)!.code})`).join(' + ');
   }
   for (const f of order) {
     if (mutual(f) && groups[f.group][0] === f) models.push("mutual");
     for (const l of f.each) {
       const iterate = (vs: Vars) => `(${q(l.name)} (index + 1) ${l.params.map(n => vs.get(n)!.code).join(' ')})`;
-      const body = model(statements(l.node.statement), l.vars, f, iterate, { brk: vs => tuple(l.changed.map(n => vs.get(n)!.code)), cont: iterate });
+      const body = model(statements(l.node.statement), l.vars, f, iterate, { brk: vs => tuple(l.changed.map(n => vs.get(n)!.code)), cont: iterate }, undefined);
       models.push(at(l.node, `def ${q(l.name)} (index : Nat) ${l.params.map(n => `(${q(n)} : ${typ(l.vars.get(n)!.type)})`).join(' ')} : ${l.changed.map(n => typ(l.vars.get(n)!.type)).join(' × ')} :=\n  if h : index < ${q(l.array)}.size then\n    let ${q(l.target)} := ${q(l.array)}[index]\n${indent(body, 4)}\n  else ${tuple(l.changed.map(q))}\ntermination_by ${q(l.array)}.size - index\ndecreasing_by all_goals omega`));
     }
     for (const l of f.loops) {
@@ -445,10 +557,10 @@ export function generate(file: string, project?: string): string {
         const next = new Map(vs); next.set(name, { ...next.get(name)!, ...e });
         return `(${q(l.name)} ${l.params.map(n => next.get(n)!.code).join(' ')})`;
       };
-      const body = model(statements(l.node.statement), l.vars, f, iterate, { brk: vs => tuple(l.changed.map(n => vs.get(n)!.code)), cont: iterate });
-      models.push(at(l.node, `def ${q(l.name)} ${l.params.map(n => `(${q(n)} : ${typ(l.vars.get(n)!.type)})`).join(' ')} : ${l.changed.map(n => typ(l.vars.get(n)!.type)).join(' × ')} :=\n  if h : ${cond(expr(ts.isWhileStatement(l.node) ? l.node.expression : l.node.condition!, l.vars, 'boolean', f))} then\n${indent(body, 4)}\n  else ${tuple(l.changed.map(q))}\ntermination_by ${loopMeasure(l, l.vars)}\ndecreasing_by all_goals omega\n`));
+      const body = model(statements(l.node.statement), l.vars, f, iterate, { brk: vs => tuple(l.changed.map(n => vs.get(n)!.code)), cont: iterate }, undefined);
+      models.push(at(l.node, `def ${q(l.name)} ${l.params.map(n => `(${q(n)} : ${typ(l.vars.get(n)!.type)})`).join(' ')} : ${l.changed.map(n => typ(l.vars.get(n)!.type)).join(' × ')} :=\n  if h : ${cond(expr(ts.isWhileStatement(l.node) ? l.node.expression : l.node.condition!, l.vars, 'boolean', f))} then\n${indent(body, 4)}\n  else ${tuple(l.changed.map(q))}\ntermination_by ${loopMeasure(l, l.vars, f)}\ndecreasing_by all_goals omega\n`));
     }
-    models.push((mutual(f) ? (code: string) => code : (code: string) => at(f.node, code))(`def ${q(f.name)} ${f.params.map(([n, t]) => `(${q(n)} : ${typ(t)})`).join(' ')} : ${typ(f.result)} :=\n${indent(modelBodies.get(f.name)!)}\n${f.recursive || mutual(f) ? `termination_by ${f.params.filter(p => isArray(p[1])).map(([n]) => `${q(n)}.size`).join(' + ')}\ndecreasing_by all_goals simp [Array.size_extract]; ts_omega ${str(position(f.node))}\n` : ''}`));
+    models.push((mutual(f) ? (code: string) => code : (code: string) => at(f.node, code))(`def ${q(f.name)} ${f.params.map(([n, t]) => `(${q(n)} : ${typ(t)})`).join(' ')} : ${typ(f.result)} :=\n${indent(modelBodies.get(f.name)!)}\n${f.recursive || mutual(f) ? `termination_by ${measure(f, paramVars(f))}\ndecreasing_by all_goals simp [Array.size_extract]; ts_omega ${str(position(f.node))}\n` : ''}`));
     if (mutual(f) && groups[f.group].at(-1) === f) models.push('end');
   }
   type PC = { vars: Vars; arrays: V[]; frame: string; state: string; env: string; hyps: string[]; f: Fn; iterator?: string; control?: { brk: (c: PC) => string; cont: (c: PC) => string } };
@@ -494,10 +606,10 @@ export function generate(file: string, project?: string): string {
         const v = c.vars.get(n.expression.text)!;
         facts.push(v.type === 'string' ? `getMemberP_string_index ${c.state} ${v.code} (i := ${expr(n.argumentExpression, c.vars, 'nat', c.f).code}) (by ${arith(c)}) (by ${arith(c)})` : `${dense(c, v)}.getMemberP_index (i := ${expr(n.argumentExpression, c.vars, 'nat', c.f).code}) (${dense(c, v)}.size_le ${c.frame}.world) (by ${arith(c)})`);
       }
-      if (ts.isBinaryExpression(n) && !['&&', '||'].includes(n.operatorToken.getText(source))) {
+      if (ts.isBinaryExpression(n) && !['&&', '||'].includes(n.operatorToken.getText())) {
         let a = expr(n.left, c.vars, undefined, c.f), b = expr(n.right, c.vars, a.type, c.f);
         if (a.type === 'nat' && b.type === 'nat') {
-          const op = n.operatorToken.getText(source);
+          const op = n.operatorToken.getText();
           if (['<', '<=', '>', '>='].includes(op)) {
             if (op === '<=' || op === '>') [a, b] = [b, a];
             natFact(`Number.lessThan_ofNat (a := ${a.code}) (b := ${b.code}) (by ${arith(c)}) (by ${arith(c)})`);
@@ -511,7 +623,7 @@ export function generate(file: string, project?: string): string {
     };
     scan(n);
     let split = '';
-    if (ts.isBinaryExpression(n) && ['&&', '||'].includes(n.operatorToken.getText(source))) {
+    if (ts.isBinaryExpression(n) && ['&&', '||'].includes(n.operatorToken.getText())) {
       const h = fresh('hshort'); split = `by_cases ${h} : ${cond(expr(n.left, c.vars, 'boolean', c.f))} <;> `; facts.push(h);
     }
     return `by\n  as_aux_lemma =>\n${indent(`${lookups.join('\n')}\n${c.arrays.filter(a => isArray(a.type)).map(a => `have := ${a.dense}.size_le ${c.frame}.world`).join('\n')}\n${numFacts.join('\n')}\n${split}simp ${leanSimp(facts)}\n${` <;> first | rfl | (ts_omega ${str(position(n))})`}`, 4)}`;
@@ -528,7 +640,7 @@ export function generate(file: string, project?: string): string {
     if (ts.isPropertyAccessExpression(n)) return `(.member ${deep(n.expression)} ${str(n.name.text)})`;
     if (ts.isElementAccessExpression(n)) return `(.index ${deep(n.expression)} ${deep(n.argumentExpression)})`;
     if (ts.isBinaryExpression(n)) {
-      const op = ({ '+': 'add', '-': 'sub', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '===': 'strictEq', '!==': 'strictNe' } as Record<string, string>)[n.operatorToken.getText(source)];
+      const op = ({ '+': 'add', '-': 'sub', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '===': 'strictEq', '!==': 'strictNe' } as Record<string, string>)[n.operatorToken.getText()];
       if (op) return `(.binary .${op} ${deep(n.left)} ${deep(n.right)})`;
     }
     return fail(n, 'cannot encode a pure expression');
@@ -564,7 +676,7 @@ export function generate(file: string, project?: string): string {
           const next: PC = { ...cur, arrays: [...cur.arrays, v] };
           return `refine recordParts_nil ?_\nhave ${hd} : ${denseType(e.type)} ${cur.state} ${loc} ${e.code} := by\n  simpa [RecordValues, ${codec(e.type)}, recordObject] using ${objProof}\n${k(v, next)}`;
         }
-        const prop = props[i], key = prop.name.getText(source), ty = fields.find(([name]) => name === key)![1];
+        const prop = props[i], key = prop.name.getText(), ty = fields.find(([name]) => name === key)![1];
         return `refine recordParts_cons (by decide) (by simp) (by simp) ?_\n${evaluate(prop.initializer, ty, cur, (v, cur1) => {
           const nextState = fresh('σ'), nextFrame = fresh('hF'), nextKeep = fresh('hk'), nextObj = fresh('ho');
           const nextValues = [...values, `(.string (ofString ${str(key)}), .data (${value(v, '')}))`];
@@ -573,7 +685,7 @@ export function generate(file: string, project?: string): string {
           return `refine ⟨${object(values)}, ${objProof}, rfl, rfl, rfl, (by simp [recordObject] <;> decide +kernel), ?_⟩\nlet ${nextState} : State := { ${cur1.state} with objs := ${cur1.state}.objs.set! (${loc}) (${object(nextValues)}) }\nhave ${nextFrame} : Frame _ _ ${cur1.env} ${nextState} := ${cur1.frame}.setObj ${c.frame}.ext.objs_size (ObjWF.recordObject (by rw [${keep}.intrinsics]; exact ${c.frame}.world.objectPrototype_lt) (${valid}))\nhave ${nextKeep} : Kept ${c.state} ${nextState} := ${keep}.setObj (Nat.le_refl _) _\nhave ${nextObj} : ${nextState}.obj? (${loc}) = some (${object(nextValues)}) := by\n  simp [${nextState}, lt_of_obj? ${objProof}]\nchange Total (fun k => recordParts k ${cur1.env} (${loc}) _) _ ${nextState}\n${build(i + 1, next, nextObj, nextValues, nextKeep)}`;
         })}`;
       };
-      return `have ${fresh('halloc')} := ${c.frame}.ext.objs_size\n${c.arrays.map(old => `have ${fresh('hne')} : ${old.loc} ≠ ${loc} := by have := lt_of_obj? ${old.dense}${isRecordArray(old.type) ? ".dense" : ""}; ts_omega ${str(position(n))}`).join('\n')}\nrefine evalExpr_record (parts := [${props.map(p => `(${jsString(p.name.getText(source))}, ${deep(p.initializer)})`).join(', ')}]) ?_\nlet ${state} : State := { ${c.state} with objs := ${c.state}.objs.push (${object([])}) }\nhave ${frame} : Frame _ _ ${c.env} ${state} := ${c.frame}.alloc (ObjWF.recordObject ${c.frame}.world.objectPrototype_lt (by simp [recordObject]))\nhave ${kept} : Kept ${c.state} ${state} := (Extends.pushObj _).kept\nhave ${ho} : ${state}.obj? (${loc}) = some (${object([])}) := by simp [${state}]\nchange Total (fun k => recordParts k ${c.env} (${loc}) _) _ ${state}\n${build(0, c1, ho, [], kept)}`;
+      return `have ${fresh('halloc')} := ${c.frame}.ext.objs_size\n${c.arrays.map(old => `have ${fresh('hne')} : ${old.loc} ≠ ${loc} := by have := lt_of_obj? ${old.dense}${isRecordArray(old.type) ? ".dense" : ""}; ts_omega ${str(position(n))}`).join('\n')}\nrefine evalExpr_record (parts := [${props.map(p => `(${jsString(p.name.getText())}, ${deep(p.initializer)})`).join(', ')}]) ?_\nlet ${state} : State := { ${c.state} with objs := ${c.state}.objs.push (${object([])}) }\nhave ${frame} : Frame _ _ ${c.env} ${state} := ${c.frame}.alloc (ObjWF.recordObject ${c.frame}.world.objectPrototype_lt (by simp [recordObject]))\nhave ${kept} : Kept ${c.state} ${state} := (Extends.pushObj _).kept\nhave ${ho} : ${state}.obj? (${loc}) = some (${object([])}) := by simp [${state}]\nchange Total (fun k => recordParts k ${c.env} (${loc}) _) _ ${state}\n${build(0, c1, ho, [], kept)}`;
     }
     if (ts.isTemplateExpression(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
       const spans = ts.isTemplateExpression(n) ? n.templateSpans : [];
@@ -664,7 +776,7 @@ export function generate(file: string, project?: string): string {
       return `have ${hl} : lookupVar ${c.state} _ ${str(g.name)} = some (.object ${q(g.name + 'L')}) :=\n  (${c.frame}.lookupVar_outer rfl).trans (by simpa [hcenv] using henv.${q(g.name)})\nrefine evalExpr_call_ident ${hl} (evalArgs_total ?_)\n${args([...n.arguments], g.params.map(p => p[1]), c, [], (av, c1) => {
         const arrays = av.filter(v => isHeap(v.type));
         const argv = arrays.map(a => a.code).join(' ');
-        const link = g === c.f && !mutual(g) ? `ih (${arrays.filter(a => isArray(a.type)).map(a => `${a.code}.size`).join(' + ')}) (by ${arith(c1)})` : q(g.name + '_link') + ' _';
+        const link = g === c.f && !mutual(g) ? `ih (${measure(g, new Map(g.params.map(([name], i) => [name, av[i]])))}) (by ${arith(c1)})` : q(g.name + '_link') + ' _';
         const invocation = `${link} ${argv} rfl (s := ${c1.state}) (menv := menv) ${av.filter(v => !isHeap(v.type)).map((v, i) => {
           const name = g.params.filter(p => !isHeap(p[1]))[i][0]; return `(${q(name)} := ${coerce(v, g.params.find(p => p[0] === name)![1], n).code})`;
         }).join(' ')} ${c1.frame}.world (henv.extends ${c1.frame}.ext) ${av.filter(v => v.type === 'string').map(() => `(by ${arith(c1)})`).join(' ')} ${arrays.map(a => dense(c1, a)).join(' ')}${capacity(g) ? ` (by ${arith(c1)})` : ''}`;
@@ -706,7 +818,7 @@ export function generate(file: string, project?: string): string {
         return { condition: cond(expr(s.expression, vs, 'boolean', f)), param: name };
       }
     }
-    if (f.node.body!.statements.length === 1 && ts.isReturnStatement(s) && s.expression && ts.isIdentifier(s.expression) && f.params.some(p => p[0] === s.expression!.getText(source) && isHeap(p[1]))) return { condition: 'True', param: s.expression.text };
+    if (f.node.body!.statements.length === 1 && ts.isReturnStatement(s) && s.expression && ts.isIdentifier(s.expression) && f.params.some(p => p[0] === s.expression!.getText() && isHeap(p[1]))) return { condition: 'True', param: s.expression.text };
     return undefined;
   }
   function freshContract(f: Fn): string {
@@ -752,7 +864,7 @@ export function generate(file: string, project?: string): string {
         const c1 = move(c, state, frame, kept);
         const hv = makeV(pure(`(${a.code}[0]'(by ${arith(c)}))`, 'number'), false, false);
         const tv: V = { ...makeV(pure(`(${a.code}.extract 1 ${a.code}.size)`, 'array'), false, true), loc, dense: hdt, fresh: `Nat.le_trans ${c.frame}.ext.objs_size ${hf}` };
-        c1.vars.set(h.name.getText(source), hv); c1.vars.set(t.name.getText(source), tv); c1.arrays.push(tv);
+        c1.vars.set(h.name.getText(), hv); c1.vars.set(t.name.getText(), tv); c1.arrays.push(tv);
         return `refine ${c.frame}.declHeadRest (v₀ := .number ${hv.code}) (by decide) rfl rfl (by simp) (by simp)\n  (${pureProof(d.initializer, c)}) ${dense(c, a)}.dense (by simp [show 0 < ${a.code}.size by ${arith(c)}]) ?_\nintro ${loc} ${state} ${frame} ${kept} ${hf} ${hd}\nhave ${hdt} := DenseNumbers.of_drop ${hd}\n${next(c1)}`;
       }
       return fail(d, 'no verification declaration rule');
@@ -826,7 +938,7 @@ export function generate(file: string, project?: string): string {
       if (!ts.isVariableStatement(s)) return [];
       const mutable = !!(s.declarationList.flags & ts.NodeFlags.Let);
       const d = s.declarationList.declarations[0];
-      return (ts.isIdentifier(d.name) ? [d.name.text] : (d.name as ts.ArrayBindingPattern).elements.map(e => (e as ts.BindingElement).name.getText(source))).map(n => [n, mutable] as [string, boolean]);
+      return (ts.isIdentifier(d.name) ? [d.name.text] : (d.name as ts.ArrayBindingPattern).elements.map(e => (e as ts.BindingElement).name.getText())).map(n => [n, mutable] as [string, boolean]);
     });
   }
   const invariants: string[] = [];
@@ -842,12 +954,12 @@ export function generate(file: string, project?: string): string {
     for (const n of l.changed) invVars.set(n, { ...c.vars.get(n)!, code: q(n + '_loop') });
     for (const n of allArrays) invVars.set(n, { ...invVars.get(n)!, dense: q('hd_' + n), fresh: changedArrays.includes(n) ? q('hf_' + n) : '' });
     const cv: PC = { ...c, vars: invVars, state, frame, env: 's.envs.size', hyps: [], arrays: allArrays.map(n => invVars.get(n)!) };
-    const start = loopMeasure(l, c.vars);
+    const start = loopMeasure(l, c.vars, c.f);
     const call = (vs: Vars) => `(${q(l.name)} ${l.params.map(n => vs.get(n)!.code).join(' ')})`;
     const entryVars = new Map([...c.vars].map(([name, v]) => [name, { ...v, code: q(name + '_entry'), loc: q(name + '_loc') }]));
     const currentVars = new Map(entryVars);
     for (const name of l.changed) currentVars.set(name, { ...entryVars.get(name)!, code: q(name + '_loop') });
-    const invMeasure = loopMeasure(l, currentVars);
+    const invMeasure = loopMeasure(l, currentVars, c.f);
     const invBounds = l.counters.map(([i, a]) => `${currentVars.get(i)!.code} ≤ ${currentVars.get(a)!.code}.size`);
     const invCount = l.counters.map(([i]) => currentVars.get(i)!.code).join(' + ');
     const bounded = l.changed.filter(n => isArray(c.vars.get(n)!.type) || (c.vars.get(n)!.type === 'nat' && !l.counters.some(([i]) => i === n)));
@@ -865,7 +977,7 @@ export function generate(file: string, project?: string): string {
     const destruct = [...l.changed.map(n => cv.vars.get(n)!.code), 'hnloop', ...l.counters.map((_, i) => 'hbound' + i), ...bounded.map(n => q('hsize_' + n)), 'hloop', frame, ...allArrays.map(n => q('hd_' + n)), ...changedArrays.map(n => q('hf_' + n)), ...pairs.map((_, i) => 'hne' + i)];
     const test = expr(ts.isWhileStatement(l.node) ? l.node.expression : l.node.condition!, cv.vars, 'boolean', c.f), hc = fresh('hcondition');
     const continuation = (c1: PC): string => {
-      const nextM = loopMeasure(l, c1.vars);
+      const nextM = loopMeasure(l, c1.vars, c.f);
       const witnesses = l.changed.map(n => c1.vars.get(n)!.code);
       return `have hstep : ${call(cv.vars)} = ${call(c1.vars)} := by\n  rw [${q(l.name)}]\n  simp only ${leanSimp([...c1.hyps, 'and_self', 'true_and', 'and_true', 'Bool.false_eq_true', '↓reduceDIte', '↓reduceIte'])}\n` +
         `have hframe : Frame (Ctx.call s cl ${q(c.f.name + 'L')} .undefined) ${bindings(c1, 's.objs.size')} s.envs.size ${c1.state} := by\n  as_aux_lemma =>\n  exact ${c1.frame}.top.congr (by simp [updateVars])\nchange ∃ m < n, (${I}) m ${c1.state}\nas_aux_lemma =>\nrefine ⟨${nextM}, by ${arith(c1)}, ${witnesses.join(', ')}, rfl, ${[...l.counters.map(() => `by ${arith(c1)}`), ...bounded.map(() => `by ${arith(c1)}`), 'hstep.symm.trans hloop', 'hframe', ...allArrays.map(n => dense(c1, c1.vars.get(n)!)), ...changedArrays.map(n => q('hf_' + n)), ...pairs.map((_, i) => 'hne' + i)].join(', ')}⟩`;
@@ -951,7 +1063,7 @@ export function generate(file: string, project?: string): string {
     const c: PC = { vars, arrays: [...vars.values()].filter(v => isHeap(v.type)), frame: 'hF', state: 'σ', env: 's.envs.size', hyps: [], f };
     const valid = f.params.map(([n, t]) => isHeap(t) ? `exact lt_of_obj? ${q('h' + n)}${isRecordArray(t) ? ".dense" : ""}` : 'trivial');
     const cap = capacity(f);
-    return (mutual(f) ? (code: string) => code : (code: string) => at(f.node, code))(`theorem ${q(f.name + '_link')} ${mutual(f) ? '(n : Nat)' : ''} : ∀ ${mutual(f) ? '' : '(n : Nat)'} ${arrays.map(([n, t]) => `(${q(n)} : ${typ(t)})`).join(' ')},\n    ${arrays.filter(([, t]) => isArray(t)).map(([n]) => `${q(n)}.size`).join(' + ') || '0'} = n →\n    ∀ {s : State} ${f.effect ? '{realm : State}' : ''} {menv : EnvLoc} {${[...locs, ...arrays.map(([n]) => q(n + 'L'))].join(' ')} : Loc}\n      ${scalars.map(([n, t]) => `{${q(n)} : ${typ(t)}}`).join(' ')},\n    World s → ${q(envName)} s menv ${locs.join(' ')} →\n    ${f.effect ? `World realm → Extends realm s → realm.objs.size ≤ ${q(f.effect + 'L')} →` : ''}\n    ${scalars.filter(p => p[1] === 'string').map(([n]) => `${q(n)}.length ≤ 2^32 - 1 →`).join(' ')}\n    ${arrays.map(([n, t]) => `${denseType(t)} s ${q(n + 'L')} ${q(n)} →`).join(' ')}\n    ${cap ? cap + ' →' : ''}\n    Total (callFunction · (.object ${q(f.name + 'L')}) .undefined [${argv}]) (${post}) s := by\n  ${mutual(f) ? '' : 'intro n'}\n${f.recursive && !mutual(f) ? '  induction n using Nat.strongRecOn with\n  | _ n ih =>\n' : ''}  intro ${[...arrays.map(([n]) => q(n)), 'hn', 's', ...(f.effect ? ['realm'] : []), 'menv', ...locs, ...arrays.map(([n]) => q(n + 'L')), ...scalars.map(([n]) => q(n)), 'hw', 'henv', ...(f.effect ? ['hr', 'hxrealm', 'hborrow'] : []), ...scalars.filter(p => p[1] === 'string').map(([n]) => q('hsize_' + n)), ...arrays.map(([n]) => q('h' + n)), ...(cap ? ['hcapacity'] : [])].join(' ')}\n${arrays.filter(([, t]) => isArray(t)).map(([n]) => `  have hsize_${n} := ${q('h' + n)}.size_le hw`).join('\n')}\n${arrays.map(([n, t]) => `  have hloc_${n} := lt_of_obj? ${q('h' + n)}${isRecordArray(t) ? '.dense' : ''}`).join('\n')}\n  obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(f.name + 'Closure')}\n  refine callFunction_frame hw ho hk (${q(f.name + '_simple')} hcode hkind) trivial\n    (by\n      simp only [List.mem_cons, List.mem_nil_iff, or_false]\n      rintro a (${valid.map(() => 'rfl').join(' | ')})\n${valid.map(v => '      · ' + v).join('\n')}) fun σ hF => ?_\n${indent(proof([...f.node.body!.statements], c, () => fail(f.node, 'missing return')))}`);
+    return (mutual(f) ? (code: string) => code : (code: string) => at(f.node, code))(`theorem ${q(f.name + '_link')} ${mutual(f) ? '(n : Nat)' : ''} : ∀ ${mutual(f) ? '' : '(n : Nat)'} ${arrays.map(([n, t]) => `(${q(n)} : ${typ(t)})`).join(' ')},\n    ${measure(f, paramVars(f))} = n →\n    ∀ {s : State} ${f.effect ? '{realm : State}' : ''} {menv : EnvLoc} {${[...locs, ...arrays.map(([n]) => q(n + 'L'))].join(' ')} : Loc}\n      ${scalars.map(([n, t]) => `{${q(n)} : ${typ(t)}}`).join(' ')},\n    World s → ${q(envName)} s menv ${locs.join(' ')} →\n    ${f.effect ? `World realm → Extends realm s → realm.objs.size ≤ ${q(f.effect + 'L')} →` : ''}\n    ${scalars.filter(p => p[1] === 'string').map(([n]) => `${q(n)}.length ≤ 2^32 - 1 →`).join(' ')}\n    ${arrays.map(([n, t]) => `${denseType(t)} s ${q(n + 'L')} ${q(n)} →`).join(' ')}\n    ${cap ? cap + ' →' : ''}\n    Total (callFunction · (.object ${q(f.name + 'L')}) .undefined [${argv}]) (${post}) s := by\n  ${mutual(f) ? '' : 'intro n'}\n${f.recursive && !mutual(f) ? '  induction n using Nat.strongRecOn with\n  | _ n ih =>\n' : ''}  intro ${[...arrays.map(([n]) => q(n)), 'hn', 's', ...(f.effect ? ['realm'] : []), 'menv', ...locs, ...arrays.map(([n]) => q(n + 'L')), ...scalars.map(([n]) => q(n)), 'hw', 'henv', ...(f.effect ? ['hr', 'hxrealm', 'hborrow'] : []), ...scalars.filter(p => p[1] === 'string').map(([n]) => q('hsize_' + n)), ...arrays.map(([n]) => q('h' + n)), ...(cap ? ['hcapacity'] : [])].join(' ')}\n${arrays.filter(([, t]) => isArray(t)).map(([n]) => `  have hsize_${n} := ${q('h' + n)}.size_le hw`).join('\n')}\n${arrays.map(([n, t]) => `  have hloc_${n} := lt_of_obj? ${q('h' + n)}${isRecordArray(t) ? '.dense' : ''}`).join('\n')}\n  obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(f.name + 'Closure')}\n  refine callFunction_frame hw ho hk (${q(f.name + '_simple')} hcode hkind) trivial\n    (by\n      simp only [List.mem_cons, List.mem_nil_iff, or_false]\n      rintro a (${valid.map(() => 'rfl').join(' | ')})\n${valid.map(v => '      · ' + v).join('\n')}) fun σ hF => ?_\n${indent(proof([...f.node.body!.statements], c, () => fail(f.node, 'missing return')))}`);
   }
   function corollaries(f: Fn): string {
     const arrays = f.params.filter(p => isHeap(p[1])), scalars = f.params.filter(p => !isHeap(p[1])), locs = [...fns.keys()].map(n => q(n + 'L'));
@@ -960,6 +1072,69 @@ export function generate(file: string, project?: string): string {
     const cap = capacity(f);
     const post = isHeap(f.result) ? `${denseType(f.result)} s' out ${result} ∧ ${freshContract(f)} out` : `v = ${value(pure(result, f.result), '')}`;
     return at(f.node, `theorem ${q(f.name + '_call')} {s : State} ${f.effect ? '{realm : State}' : ''} {menv : EnvLoc}\n    {${[...locs, ...arrays.map(([n]) => q(n + 'L'))].join(' ')} : Loc}\n    ${[...arrays, ...scalars].map(([n, t]) => `{${q(n)} : ${typ(t)}}`).join(' ')}\n    (hw : World s) (henv : ${q(envName)} s menv ${locs.join(' ')})\n    ${f.effect ? `(hr : World realm) (hxrealm : Extends realm s) (hborrow : realm.objs.size ≤ ${q(f.effect + 'L')})` : ''}\n    ${scalars.filter(p => p[1] === 'string').map(([n]) => `(${q('hsize_' + n)} : ${q(n)}.length ≤ 2^32 - 1)`).join(' ')}\n    ${arrays.map(([n, t]) => `(${q('h' + n)} : ${denseType(t)} s ${q(n + 'L')} ${q(n)})`).join(' ')}\n    ${cap ? `(hcapacity : ${cap})` : ''} :\n    ∃ k₀ ${isHeap(f.result) ? 'out' : 'v'} s', (∀ k, k₀ ≤ k → run (callFunction k (.object ${q(f.name + 'L')}) .undefined [${argv}]) s =\n      (.ok ${isHeap(f.result) ? '(.object out)' : 'v'}, s')) ∧\n      ${post} ∧ World s' ∧ Extends ${f.effect ? `(arrayEffect s ${q(f.effect + 'L')} ${result})` : 's'} s' := by\n  exact (${q(f.name + '_link')} _ ${arrays.map(([n]) => q(n)).join(' ')} rfl ${scalars.map(([n]) => `(${q(n)} := ${q(n)})`).join(' ')} hw henv ${f.effect ? 'hr hxrealm hborrow' : ''} ${scalars.filter(p => p[1] === 'string').map(([n]) => q('hsize_' + n)).join(' ')} ${arrays.map(([n]) => q('h' + n)).join(' ')} ${cap ? 'hcapacity' : ''}).${isHeap(f.result) ? returnsMethod(f.result) : 'returnsScalar'}`);
+  }
+  const hasBreak = (n: ts.Node): boolean => ts.isBreakStatement(n) || (!ts.isFunctionLike(n) && !!ts.forEachChild(n, c => hasBreak(c) || undefined));
+  const unique = (names: string[]) => names.map((n, i) => names.indexOf(n) === i ? n : `${n}_${names.slice(0, i).filter(m => m === n).length + 1}`);
+  const lineOf = (n: ts.Node) => source.getLineAndCharacterOfPosition(n.getStart()).line + 1;
+  /** The contract layer: per contract tag a `ts_obligation`, per contracted function its `_spec` theorem, per loop with `@invariant` its invariant, summary and entry theorems. */
+  function contractCommands(): string[] {
+    const out: string[] = [];
+    const spec = order.filter(g => contractOf(g).spec);
+    const specModels = spec.filter(g => !g.recursive && !mutual(g)).map(g => q(g.name));
+    // A recursive model's equation would make `simp` loop; `grind` instantiates it boundedly.
+    const eqs = spec.filter(g => g.recursive || mutual(g)).map(g => `${q(g.name)}.eq_1`).join(', ');
+    for (const f of order) {
+      const c = contractOf(f), params = paramVars(f);
+      const args = f.params.map(([n]) => q(n)).join(' ');
+      const binders = f.params.map(([n, t]) => `(${q(n)} : ${typ(t)})`).join(' ');
+      const reqNames = unique(c.requires.map(t => `requires_${lineOf(t.expr)}`));
+      const reqBinders = c.requires.map((t, i) => `(${reqNames[i]} : ${proposition(t.expr, params, undefined, f)})`).join(' ');
+      const reqArgs = reqNames.join(' ');
+      const callees = [...f.calls].map(n => fns.get(n)!).filter(g => contractOf(g).ensures.length);
+      const facts = [...callees.map(g => q(g.name + '_spec')), ...specModels];
+      const deps = callees.map(g => q(g.name + '_spec'));
+      const l = f.loops[0], tags = l ? loopContract(l.node)?.invariant ?? [] : [];
+      if (tags.length) {
+        const body = [...f.node.body!.statements], index = body.indexOf(l.node);
+        if (index < 0 || body.slice(0, index).some(s => !ts.isVariableStatement(s) && !ts.isExpressionStatement(s))) fail(l.node, 'a loop with @invariant follows only declarations and assignments at the top level of its function');
+        const scratch: Fn = { ...f, calls: new Set(), loops: [], each: [] };
+        const inv = `${q(l.name)}.invariant`, largs = l.params.map(q).join(' ');
+        const lbinders = l.params.map(n => `(${q(n)} : ${typ(l.vars.get(n)!.type)})`).join(' ');
+        const invAt = (vs: Vars) => `(${inv} ${l.params.map(n => vs.get(n)!.code).join(' ')})`;
+        const iterate = (vs: Vars) => {
+          if (ts.isWhileStatement(l.node)) return invAt(vs);
+          const [name, e] = change(ts.factory.createExpressionStatement(l.node.incrementor!), vs, scratch);
+          const next = new Map(vs); next.set(name, { ...next.get(name)!, ...e });
+          return invAt(next);
+        };
+        const guard = cond(expr(ts.isWhileStatement(l.node) ? l.node.expression : l.node.condition!, l.vars, 'boolean', scratch));
+        const step = model(statements(l.node.statement), l.vars, scratch, iterate, { brk: invAt, cont: iterate }, undefined);
+        const after = `let ${tuple(l.changed.map(q))} := (${q(l.name)} ${largs})\n${inv} ${largs}${hasBreak(l.node.statement) ? '' : ` ∧ ¬(${guard})`}`;
+        const prefix = (site: (vs: Vars) => string) => model(body, params, scratch, () => 'True', undefined, site);
+        const L = lineOf(l.node), pos = str(position(l.node));
+        const init = `${q(l.name)}.invariant_init_${L}`, preserved = `${q(l.name)}.invariant_preserved_${L}`;
+        const loopFacts = `[${[inv, ...facts].join(', ')}] [${eqs}]`;
+        out.push(at(l.node, `def ${inv} ${lbinders} : Prop :=\n  ${tags.map(t => par(proposition(t.expr, l.vars, undefined, f))).join(' ∧ ')}`));
+        out.push(at(l.node, `ts_obligation ${init} ${str(tr.file)} ${pos} "loop invariant on entry" [${deps.join(', ')}] ${binders} ${reqBinders} :\n${indent(prefix(invAt))} := by\n  ts_auto ${loopFacts}`));
+        out.push(at(l.node, `ts_obligation ${preserved} ${str(tr.file)} ${pos} "loop invariant preservation" [${deps.join(', ')}] ${lbinders} (hinv : ${inv} ${largs}) :\n  if h : ${guard} then\n${indent(step, 4)}\n  else True := by\n  repeat' split\n  all_goals ts_auto ${loopFacts}`));
+        out.push(at(l.node, `ts_theorem ${q(l.name + '_invariant')} ${pos} [${preserved}] ${lbinders} :\n  ${inv} ${largs} →\n${indent(after)} := by\n  fun_induction ${q(l.name)} ${largs} <;> intro hinv <;> have hstep := ${preserved} ${l.params.map(() => '_').join(' ')} hinv\n  all_goals first\n    | exact ⟨hinv, by assumption⟩\n    | exact hinv\n    | (simp only [↓reduceDIte, *] at hstep; first | exact hstep | (apply_assumption; exact hstep))`));
+        out.push(at(l.node, `ts_theorem ${q(l.name + '_entry')} ${pos} [${init}, ${q(l.name + '_invariant')}] ${binders} ${reqBinders} :\n${indent(prefix(() => after))} := by\n  exact ${q(l.name + '_invariant')} ${l.params.map(() => '_').join(' ')} (${init} ${args} ${reqArgs})`));
+        facts.push(inv);
+        deps.push(q(l.name + '_entry'));
+      }
+      const post = new Map(params), result = pure(`(${q(f.name)} ${args})`, f.result);
+      post.set('result', makeV(result, false, false));
+      if (f.effect) post.set(f.effect, makeV(result, false, false));
+      const ensNames = unique(c.ensures.map(t => `${q(f.name)}.ensures_${lineOf(t.expr)}`));
+      const concls = c.ensures.map(t => proposition(t.expr, post, params, f));
+      const auto = `ts_auto [${facts.join(', ')}] [${eqs}]`;
+      const steps = [
+        ...(tags.length ? [`have hloop := ${q(l.name + '_entry')} ${args} ${reqArgs}`] : []),
+        f.recursive && !mutual(f) ? `fun_induction ${q(f.name)} ${args} <;> ${auto}` : `unfold ${q(f.name)}\n  ${tags.length ? `ts_loop_result ${q(l.name)} (${l.changed.map(q).join(' ')})\n  ` : ''}${auto}`];
+      c.ensures.forEach((t, i) => out.push(at(t.expr, `ts_obligation ${ensNames[i]} ${str(tr.file)} ${str(position(t.expr))} ${str('postcondition `' + t.text + '`')} [${deps.join(', ')}] ${binders} ${reqBinders} :\n  ${concls[i]} := by\n  ${steps.join('\n  ')}`)));
+      if (c.ensures.length) out.push(at(f.node, `ts_theorem ${q(f.name + '_spec')} ${str(position(f.node))} [${ensNames.join(', ')}] ${binders} ${reqBinders} :\n  ${concls.map(par).join(' ∧ ')} := by\n  exact ${c.ensures.length === 1 ? `${ensNames[0]} ${args} ${reqArgs}` : `⟨${ensNames.map(n => `${n} ${args} ${reqArgs}`).join(', ')}⟩`}`));
+    }
+    return out;
   }
   function emit(): string {
     const list = [...fns.values()], locs = list.map(f => q(f.name + 'L'));
@@ -986,6 +1161,12 @@ export function generate(file: string, project?: string): string {
     }
     commands.push(at(source, `theorem ${q(stem + '_module')} {s : State} (hw : World s) :\n    ∃ s', Converges (evalModule · ${q(stem)}.module) s (.ok s.envs.size, s') ∧ World s' ∧ Extends s s' ∧\n      ${q(envName)} s' s.envs.size ${list.map((_, i) => `(s.objs.size + ${2 * i})`).join(' ')} := by\n  obtain ⟨s', hc, hw', hx, hrec, hb⟩ := evalModule_functions (fs := ${fs}) hw ${q(stem + '_module_body')} (by decide) (by\n    intro p hp\n    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hp\n    rcases hp with ${list.map(() => 'rfl').join(' | ')}\n${list.map(f => `    · exact ⟨_, _, _, _, ${q(f.name + 'Fn_eq')}⟩`).join('\n')})\n${list.map((_, i) => `  obtain ⟨h${i}, hc${i}⟩ := hb ${i} (by decide)`).join('\n')}\n${math ? '  obtain ⟨g, b, m, f, fo, hg, hgb, hbv, hf, hfo, hk⟩ := hw\'.mathFloor\n  have hglob : s.globalEnv < s.envs.size := by\n    obtain ⟨g\', _, _, _, hg\', _⟩ := hw.realm.math; exact lt_of_env? hg\'\n  have hmath : lookupVar s\' s.envs.size "Math" = some (.object m) := by\n    rw [lookupVar_outer hrec rfl rfl rfl hglob, ← hx.globalEnv, lookupVar_here hg hgb, hbv]\n' : ''}  exact ⟨s', hc, hw', hx, ⟨${[...list.map((_, i) => 'h' + i), ...list.map((_, i) => 'hc' + i), ...(math ? ['⟨m, f, fo, hmath, hf, hfo, hk⟩'] : [])].join(', ')}⟩⟩`));
     commands.push(`theorem ${q(stem + '_initial')} :\n    ∃ s', Converges (evalModule · ${q(stem)}.module) initialState (.ok initialState.envs.size, s') ∧ World s' ∧\n      ${q(envName)} s' initialState.envs.size ${list.map((_, i) => `(initialState.objs.size + ${2 * i})`).join(' ')} := by\n  obtain ⟨s', hc, hw, _, he⟩ := ${q(stem + '_module')} world_initialState\n  exact ⟨s', hc, hw, he⟩`);
+    // Recursive models and loop models are well-founded definitions, irreducible already.
+    const opaque = order.filter(f => !contractOf(f).spec && !f.recursive && !mutual(f)).map(f => q(f.name));
+    if (opaque.length) commands.push(`attribute [irreducible] ${opaque.join(' ')}`);
+    const sizes = order.filter(f => isArray(f.result) && (f.recursive || f.loops.length)).map(f => q(f.name + '_size'));
+    if (sizes.length) commands.push(`attribute [ts_simp] ${sizes.join(' ')}`);
+    commands.push(...contractCommands());
     return `verify_commands\n${commands.join('\n\n')}\nend\nend_verify\n`;
   }
   return 'import JS.Verify\n\n' + emit();

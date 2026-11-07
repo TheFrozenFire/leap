@@ -9,7 +9,7 @@
     "@types/node": "26.6.6"
   },
   "scripts": {
-    "check": "tsc --noEmit --allowJs --strict --module nodenext --target esnext --allowImportingTsExtensions ts2ast.ts typed.ts verify.ts",
+    "check": "tsc --noEmit --allowJs --strict --module nodenext --target esnext --allowImportingTsExtensions ts2ast.ts typed.ts verify.ts contracts.ts",
     "test": "node --test test.mjs project.test.mjs",
     "test:verify": "node --test verify.test.mjs"
   }
