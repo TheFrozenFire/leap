@@ -304,7 +304,12 @@ impl<C: Core> Elab<C> {
             }
         }
         st.atoms.push(e);
-        let i = st.atoms.len() - 1;
+        let facts = self.atom_facts(e)?;
+        Ok((st.atoms.len() - 1, facts))
+    }
+
+    /// Lean's `analyzeAtom`: the facts a new atom brings.
+    fn atom_facts(&mut self, e: Expr) -> R<Vec<Expr>> {
         let mut facts = Vec::new();
         let (h, a) = self.head_args(e);
         let zero = self.int_expr(&Int::zero());
@@ -365,7 +370,7 @@ impl<C: Core> Elab<C> {
             }
             _ => {}
         }
-        Ok((i, facts))
+        Ok(facts)
     }
     /// Lean's `natCast?`: the value of `((n : Nat) : Int)` for a numeral `n`, or of an integer numeral.
     fn nat_cast_val(&mut self, k: Expr) -> Option<Int> {
@@ -401,7 +406,7 @@ impl<C: Core> Elab<C> {
             return Ok((lc, p, Vec::new()));
         }
         if let E::FVar(x) = self.m.st_ref().get(e) {
-            if let Some(v) = self.m.fdecl(x).val {
+            if let Some(v) = self.fvar_value(x) {
                 let rw = self.eq_refl_hint(e, v)?;
                 return self.lc_rewrite(st, rw, atoms, depth);
             }
@@ -511,6 +516,12 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `FVarId.getValue?`: the value of a `let` variable, not of a nondependent one (`have`).
+    fn fvar_value(&self, x: u32) -> Option<Expr> {
+        let d = self.m.fdecl(x);
+        if d.nondep { None } else { d.val }
+    }
+
     /// Lean's `succ?`: `n` of `n.succ` or `n + 1`.
     fn succ_of(&mut self, e: Expr) -> Option<Expr> {
         let (h, a) = self.head_args(e);
@@ -532,7 +543,7 @@ impl<C: Core> Elab<C> {
     /// `handleNatCast`: push the cast through `+`, `*`, `/`, `%`, numerals, and others.
     fn nat_cast_lc(&mut self, st: &mut State, e: Expr, i: Expr, n: Expr, atoms: Expr, depth: u32) -> R<(Lc, Expr, Vec<Expr>)> {
         if let E::FVar(x) = self.m.st_ref().get(n) {
-            if let Some(v) = self.m.fdecl(x).val {
+            if let Some(v) = self.fvar_value(x) {
                 let it = self.int_ty();
                 let c = self.mk_const_app("Nat.cast", &[LevelStore::ZERO], &[it, i, v]);
                 let rw = self.eq_refl_hint(e, c)?;
@@ -810,7 +821,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `omegaImpl`: close `g : False` from the facts, splitting disjunctions.
-    fn omega_impl(&mut self, mut st: State, g: u32, atoms_mv: u32, depth: u32) -> R<()> {
+    /// Closes `g`; the atoms, which grow across the case splits (one atom list for every case, as
+    /// Lean's `OmegaM` state), are returned for the caller to assign to `atoms_mv` at the end.
+    fn omega_impl(&mut self, mut st: State, g: u32, atoms_mv: u32, depth: u32) -> R<Vec<Expr>> {
         if depth > 32 {
             return err("omega: too many case splits");
         }
@@ -843,11 +856,8 @@ impl<C: Core> Elab<C> {
             let eq = self.mk_const_app("Eq", &[one], &[bt, imp, tr]);
             let hi = self.decide_proof(eq)?;
             let v = self.oapp("Constraint.not_sat'_of_isImpossible", &[s, hi, x, atoms, p]);
-            // The atoms are now known.
-            let list = self.list_expr(&st.atoms);
-            self.m.assign(atoms_mv, list);
             self.m.assign(g, v);
-            return Ok(());
+            return Ok(st.atoms);
         }
         // `splitDisjunction`.
         loop {
@@ -862,9 +872,16 @@ impl<C: Core> Elab<C> {
             self.goal_type(g1);
             let n = self.omega_process(&mut st1, atoms)?;
             if n > 0 {
-                self.omega_impl(st1, g1, atoms_mv, depth + 1)?;
+                let atoms1 = self.omega_impl(st1, g1, atoms_mv, depth + 1)?;
+                // The second case continues the atom list; the atoms the first case found are new
+                // to it, with their facts.
                 let mut st2 = st.clone();
                 st2.facts = vec![h2];
+                for &a in &atoms1[st.atoms.len()..] {
+                    let f = self.atom_facts(a)?;
+                    st2.facts.extend(f);
+                }
+                st2.atoms = atoms1;
                 return self.omega_impl(st2, g2, atoms_mv, depth + 1);
             }
             self.m.restore(s);
@@ -955,7 +972,9 @@ impl<C: Core> Elab<C> {
             disjunctions: Vec::new(),
             processed: Vec::new(),
         };
-        self.omega_impl(st, g, atoms_mv, 0)?;
+        let atoms = self.omega_impl(st, g, atoms_mv, 0)?;
+        let list = self.list_expr(&atoms);
+        self.m.assign(atoms_mv, list);
         goals.remove(0);
         Ok(())
     }
