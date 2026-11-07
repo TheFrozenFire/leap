@@ -299,32 +299,70 @@ impl<T: Copy> Drop for Slab<T> {
 }
 
 /// Big numbers or strings: those of the environment and the current declaration, from 0, and the persisted
-/// ones, from `PERSIST_BASE`.
+/// ones, from `PERSIST_BASE`. Each value has one index, so that equal literals are one term, as Lean's `Expr`
+/// equality compares literals by value.
 pub struct Pool<T> {
     local: Vec<T>,
     persisted: Vec<T>,
+    /// The index of each value, made on the first `intern` (the environment's entries are distinct already).
+    index: Option<rustc_hash::FxHashMap<T, u32>>,
 }
 
-impl<T> Pool<T> {
+impl<T: Clone + Eq + std::hash::Hash> Pool<T> {
     pub fn new(local: Vec<T>) -> Pool<T> {
-        Pool { local, persisted: Vec::new() }
+        Pool { local, persisted: Vec::new(), index: None }
     }
-    /// The number of entries outside the persistent segment, the index the next `push` gets.
+    /// The number of entries outside the persistent segment.
     pub fn len(&self) -> usize {
         self.local.len()
     }
-    pub fn push(&mut self, x: T) {
-        self.local.push(x)
+    fn index(&mut self) -> &mut rustc_hash::FxHashMap<T, u32> {
+        let (local, persisted) = (&self.local, &self.persisted);
+        self.index.get_or_insert_with(|| {
+            let mut m = rustc_hash::FxHashMap::default();
+            for (i, x) in local.iter().enumerate() {
+                m.insert(x.clone(), i as u32);
+            }
+            for (i, x) in persisted.iter().enumerate() {
+                m.insert(x.clone(), PERSIST_BASE + i as u32);
+            }
+            m
+        })
+    }
+    /// The index of `x`, added if it is new.
+    pub fn intern(&mut self, x: T) -> u32 {
+        if let Some(&i) = self.index().get(&x) {
+            return i;
+        }
+        let i = self.local.len() as u32;
+        self.local.push(x.clone());
+        self.index().insert(x, i);
+        i
     }
     pub fn truncate(&mut self, n: usize) {
+        if let Some(m) = &mut self.index {
+            for (i, x) in self.local.iter().enumerate().skip(n) {
+                // A value persisted since keeps its persisted index.
+                if m.get(x) == Some(&(i as u32)) {
+                    m.remove(x);
+                }
+            }
+        }
         self.local.truncate(n)
     }
     pub fn iter(&self) -> std::slice::Iter<'_, T> {
         self.local.iter()
     }
     fn persist(&mut self, x: T) -> u32 {
-        self.persisted.push(x);
-        PERSIST_BASE + self.persisted.len() as u32 - 1
+        if let Some(&i) = self.index().get(&x)
+            && i >= PERSIST_BASE
+        {
+            return i;
+        }
+        self.persisted.push(x.clone());
+        let i = PERSIST_BASE + self.persisted.len() as u32 - 1;
+        self.index().insert(x, i);
+        i
     }
 }
 

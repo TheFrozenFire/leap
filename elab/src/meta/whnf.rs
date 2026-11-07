@@ -295,8 +295,7 @@ impl Meta {
         match n.to_u64() {
             Some(k) => self.st.nat_lit(k),
             None => {
-                let i = self.st.ex.bignats.len() as u32;
-                self.st.ex.bignats.push(n);
+                let i = self.st.ex.bignats.intern(n);
                 self.st.mk(E::BigNat(i))
             }
         }
