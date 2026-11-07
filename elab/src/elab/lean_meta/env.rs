@@ -185,12 +185,43 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     Some(o)
 }
 
+/// That `env` (borrowed) is an `Environment` (8 fields, a base of two kernel environments) or a
+/// `Kernel.Environment` (6 fields): a primitive that hands Lean code something else where it expects an environment
+/// (a `BaseIO` result wrapped in `EST.Out`, say) traps at the next lookup instead of corrupting later ones.
+fn check_env(env: O) -> R<()> {
+    unsafe {
+        let shaped = |o: O, n: usize| !is_scalar(o) && tag(o) == 0 && ctor_num_objs(o) == n;
+        if shaped(env, 6) {
+            return Ok(());
+        }
+        if shaped(env, 8) {
+            let b = ctor_get(env, 0);
+            if shaped(b, 2) && shaped(ctor_get(b, 0), 6) && shaped(ctor_get(b, 1), 6) {
+                return Ok(());
+            }
+        }
+    }
+    trap("an environment that is not an Environment object")
+}
+
+/// The extension states of environment `env` (borrowed).
+fn env_exts(env: O) -> R<O> {
+    check_env(env)?;
+    unsafe {
+        if ctor_num_objs(env) == 6 {
+            return Ok(ctor_get(env, 3));
+        }
+        Ok(ctor_get(ctor_get(ctor_get(env, 0), 0), 3))
+    }
+}
+
 fn some(o: O) -> O {
     mk(1, &[o], 0)
 }
 
 // `Environment.find? (env) (n) (skipRealize)`, `Kernel.Environment.find? (env) (n)`.
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    check_env(a[0] as O)?;
     let n = native_name(&mut rt.host, a[1] as O);
     Ok(match constant_info(&mut rt.host, n) {
         Some(c) => some(c) as u64,
@@ -202,6 +233,7 @@ fn constant_val(ci: O) -> O {
     unsafe { ctor_get(ctor_get(ci, 0), 0) }
 }
 fn find_const_val<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    check_env(a[0] as O)?;
     let n = native_name(&mut rt.host, a[1] as O);
     Ok(match constant_info(&mut rt.host, n) {
         Some(c) => some(constant_val(c)) as u64,
@@ -214,6 +246,7 @@ fn find_task<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 /// `findAsync?`: an `AsyncConstantInfo` { name, sig, constInfo; kind } with finished tasks.
 fn find_async<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    check_env(a[0] as O)?;
     let n = native_name(&mut rt.host, a[1] as O);
     let Some(c) = constant_info(&mut rt.host, n) else { return Ok(bx(0) as u64) };
     let kind = match unsafe { tag(c) } {
@@ -235,6 +268,7 @@ fn is_imported<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     contains(rt, a)
 }
 fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    check_env(a[0] as O)?;
     let n = native_name(&mut rt.host, a[1] as O);
     Ok(rt.host.elab().m.find(n).is_some() as u64)
 }
@@ -270,7 +304,7 @@ fn exts_version(exts: O) -> R<usize> {
 
 /// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
 pub fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>> {
-    let exts = unsafe { ctor_get(ctor_get(ctor_get(env, 0), 0), 3) };
+    let exts = env_exts(env)?;
     let v = exts_version(exts)?;
     let i = ext_idx(ext);
     if v > 0
@@ -390,7 +424,7 @@ fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: O, ext: O, s: O) -> R<O> {
 // environment's extension states, whatever the extension's async mode.
 fn get_state_unsafe<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let env = a[3] as O;
-    let exts = unsafe { ctor_get(ctor_get(ctor_get(env, 0), 0), 3) };
+    let exts = env_exts(env)?;
     let v = exts_version(exts)?;
     let s = state(rt, a[2] as O, v)?;
     inc(s);

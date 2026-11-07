@@ -15,7 +15,7 @@ open Lean Elab Meta
 
 /-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
 next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
-each run; `traces` names the trace classes to enable. Messages print terms raw (`pp.raw`): their text is only
+each run; `traces` names the trace classes to enable. The environment the tactic leaves is checked to be one. Messages print terms raw (`pp.raw`): their text is only
 reported, and the delaborator would need the unexpanders of the whole import closure. -/
 def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
     (openDecls : List OpenDecl) (lctx : LocalContext) (localInstances : LocalInstances) (mctx : MetavarContext)
@@ -33,6 +33,10 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
   let r ← ((m.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
   | .ok ((gs, ms), s) =>
+    -- The lookup checks that the environment the tactic leaves is one (the meta layer's lookups trap on
+    -- anything else).
+    unless s.env.contains ``Nat do
+      return .error "the environment the tactic leaves lacks Nat"
     let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
     if s.messages.hasErrors then
       let msgs ← s.messages.toList.filterMapM fun m =>
