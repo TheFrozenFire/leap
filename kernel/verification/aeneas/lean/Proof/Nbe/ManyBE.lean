@@ -131,4 +131,11 @@ theorem apply_many_loop_body (W : World) (names : verified_arena.Arena env.NameK
     exact ⟨a, ha, fun _ hk => hk.1, huf, fun _ _ _ _ _ => by
       simpa [List.drop_eq_nil_iff.mpr hge, appElims] using (Derives.elimsNil (W := W) (f := a))⟩
 
+/-- Applying a value argument slice starts the proved loop at its first argument. -/
+theorem apply_many_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.apply_many W names (Proof.Core.body fs) := by
+  intro self f args out h G Δ a xs o hinv ha has hba hbas huo huf huas
+  exact ih.apply_many_loop args self f 0#usize out h G Δ a xs o hinv ha has hba hbas huo huf huas
+
 end Kernel.Proof.Nbe
