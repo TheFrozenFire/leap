@@ -334,4 +334,101 @@ theorem Sem.rename {W : World} {R : Reading V} (π : Equiv.Perm Nat) {f : SForm 
   | gNat => intro r _; simp only [SForm.rename, CVal.rename_nat]; exact .gNat
   | gStr => intro r _; simp only [SForm.rename, CVal.rename_str]; exact .gStr
 
+/-! ## Alpha-invariance of realization -/
+
+mutual
+
+theorem Occ.fresh_pair {W : World} {k : Nat} : ∀ {a l ty}, Occ W a l ty → a.Fresh k →
+    l ≠ k ∧ ty.Fresh k
+  | _, _, _, .head, h => h.1
+  | _, _, _, .headTy hh, h => OccHead.fresh_pair hh h.1
+  | _, _, _, .arg hm ho, h => Occ.fresh_pair ho (CElim.FreshAll.mem h.2 hm)
+  | _, _, _, .lam _ hc ho, h => Occ.fresh_pair ho (CEnv.Fresh.cell h hc)
+  | _, _, _, .pi _ hc ho, h => Occ.fresh_pair ho (CEnv.Fresh.cell h hc)
+  | _, _, _, .lamTypeDom ho, h => Occ.fresh_pair ho h.1
+  | _, _, _, .lamTypeEnv _ hc ho, h => Occ.fresh_pair ho (CEnv.Fresh.cell h.2 hc)
+
+theorem OccHead.fresh_pair {W : World} {k : Nat} : ∀ {h l ty}, OccHead W h l ty → h.Fresh k →
+    l ≠ k ∧ ty.Fresh k
+  | _, _, _, .rigid ho, h => Occ.fresh_pair ho h.2
+  | _, _, _, .loc ho, h => Occ.fresh_pair ho h
+
+end
+
+/-- The swap of two levels fixes a code fresh for both. -/
+theorem CVal.rename_swap_eq {a : CVal} {k k' : Nat} (h : a.Fresh k) (h' : a.Fresh k') :
+    a.rename (Equiv.swap k k') = a :=
+  CVal.rename_eq_self fun j hj => by rcases swap_moved hj with rfl | rfl <;> assumption
+
+theorem CEnv.rename_swap_eq {σ : CEnv} {k k' : Nat} (h : σ.Fresh k) (h' : σ.Fresh k') :
+    σ.rename (Equiv.swap k k') = σ :=
+  CEnv.rename_eq_self fun j hj => by rcases swap_moved hj with rfl | rfl <;> assumption
+
+/-- Swapping the binder level reads the variables a fibre reaches alike. -/
+theorem swap_bind_rigid {W : World} {θ : Valuation V} {k k' : Nat} {σ : CEnv} {dc : CVal} {x : V}
+    {b : Std.U32} (hσ : σ.Fresh k) (hσ' : σ.Fresh k') (hdc : dc.Fresh k) (hdc' : dc.Fresh k')
+    {l ty} (ho : EnvOcc W (σ.push (.rigidVar k dc)) b l ty) :
+    (θ.bind k' dc x).rigid (Equiv.swap k k' l) (ty.rename (Equiv.swap k k')) =
+      (θ.bind k dc x).rigid l ty := by
+  have fixed : ∀ {l ty}, l ≠ k → l ≠ k' → ty.Fresh k → ty.Fresh k' →
+      (θ.bind k' dc x).rigid (Equiv.swap k k' l) (ty.rename (Equiv.swap k k')) =
+        (θ.bind k dc x).rigid l ty := fun h1 h2 h3 h4 => by
+    rw [Equiv.swap_apply_of_ne_of_ne h1 h2, CVal.rename_swap_eq h3 h4]
+    simp [Valuation.bind, h1, h2]
+  rcases envOcc_push ho with h' | ⟨i, a, -, hc, ha⟩
+  · cases h' with
+    | head =>
+      rw [Equiv.swap_apply_left, CVal.rename_swap_eq hdc hdc']
+      simp [Valuation.bind]
+    | headTy hh =>
+      cases hh with
+      | rigid ho' =>
+        obtain ⟨h1, h3⟩ := ho'.fresh_pair hdc
+        obtain ⟨h2, h4⟩ := ho'.fresh_pair hdc'
+        exact fixed h1 h2 h3 h4
+    | arg hm => simp at hm
+  · obtain ⟨h1, h3⟩ := ha.fresh_pair (CEnv.Fresh.cell hσ hc)
+    obtain ⟨h2, h4⟩ := ha.fresh_pair (CEnv.Fresh.cell hσ' hc)
+    exact fixed h1 h2 h3 h4
+
+/-- **Alpha-invariance of realization**: a Π whose fibres are realized at one
+level fresh for it is realized, with the same fibre family, at every fresh
+level. -/
+theorem TypeRealizes.pi_of_one {W : World} {R : Reading V} {Δ θ d σ b dc D k β}
+    {B : V → TypeShape CVal V} (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
+    (hd : EvalD W Δ σ d dc) (hD : TypeRealizes W Δ R θ dc D) (hσ : σ.Fresh k) (hdc : dc.Fresh k)
+    (hβ : EvalD W Δ (σ.push (.rigidVar k dc)) b β)
+    (hB : ∀ x, x ∈ˢ D.meaning → TypeRealizes W Δ R (θ.bind k dc x) β (B x)) :
+    TypeRealizes W Δ R θ (.pi d σ b) (.pi (.pi d σ b) D.meaning B) := by
+  have hΔ : ∀ π : Equiv.Perm Nat, Δ.rename π = Δ := fun π => Ctx.rename_rigidFree π hfr
+  refine .rPi (β := fun k' => β.rename (Equiv.swap k k'))
+    (Bk := fun k' x => (B x).mapCode (CVal.rename (Equiv.swap k k'))) hd hD
+    (fun k' hσ' hdc' => ?_) (fun k' hσ' hdc' x hx => ?_)
+    (fun k' _ _ x _ => TypeShape.mapCode_equivalent _ _)
+  · have := hβ.rename (Equiv.swap k k').injective
+    rw [hΔ] at this
+    simpa [Form.rename, CEnv.rename_swap_eq hσ hσ', CVal.rename_swap_eq hdc hdc'] using this
+  · have h := (hB x hx).rename (Equiv.swap k k') hfr (θ.bind k' dc x).rigid fun l ty ho =>
+      swap_bind_rigid hσ hσ' hdc hdc' (hβ.occ hfr l ty ho)
+    exact h
+
+/-- **Alpha-invariance of a lambda type's realization.** -/
+theorem TypeRealizes.lamType_of_one {W : World} {R : Reading V} {Δ θ d σ b D k β}
+    {B : V → TypeShape CVal V} (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
+    (hD : TypeRealizes W Δ R θ d D) (hd : d.Fresh k) (hσ : σ.Fresh k)
+    (hβ : InferD W Δ .io (σ.push (.rigidVar k d)) b β)
+    (hB : ∀ x, x ∈ˢ D.meaning → TypeRealizes W Δ R (θ.bind k d x) β (B x)) :
+    TypeRealizes W Δ R θ (.lamType d σ b) (.pi (.lamType d σ b) D.meaning B) := by
+  have hΔ : ∀ π : Equiv.Perm Nat, Δ.rename π = Δ := fun π => Ctx.rename_rigidFree π hfr
+  refine .rLamType (β := fun k' => β.rename (Equiv.swap k k'))
+    (Bk := fun k' x => (B x).mapCode (CVal.rename (Equiv.swap k k'))) hD
+    (fun k' hd' hσ' => ?_) (fun k' hd' hσ' x hx => ?_)
+    (fun k' _ _ x _ => TypeShape.mapCode_equivalent _ _)
+  · have := hβ.rename (Equiv.swap k k').injective
+    rw [hΔ] at this
+    simpa [Form.rename, CEnv.rename_swap_eq hσ hσ', CVal.rename_swap_eq hd hd'] using this
+  · have h := (hB x hx).rename (Equiv.swap k k') hfr (θ.bind k' d x).rigid fun l ty ho =>
+      swap_bind_rigid hσ hσ' hd hd' (hβ.occ hfr l ty ho)
+    exact h
+
 end Kernel.Proof.Nbe
