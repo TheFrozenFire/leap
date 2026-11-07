@@ -7,3 +7,5 @@ import JS.Shallow.Expr
 import JS.Shallow.Stmt
 import JS.Shallow.Loop
 import JS.Shallow.Call
+import JS.Shallow.Math
+import JS.Shallow.Swap
