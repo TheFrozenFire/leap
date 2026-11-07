@@ -417,8 +417,12 @@ def spine_type (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def spine_type_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def pi_domain (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def pi_domain (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  (∀ b, EvalContract W names (fun self env d => Proof.Core.pi_domain fs self (.Term env d b))) ∧
+  (∀ env b, DomainContract W names
+    (fun self p => Proof.Core.pi_domain fs self (.Closure p env b))) ∧
+  DomainContract W names (fun self p => Proof.Core.pi_domain fs self (.Value p))
 def ty_value (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ValContract W names (fun _ a b => b = a)
@@ -759,7 +763,17 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.pi_domain.admissible
+      (fun f => (∀ b, EvalContract W names (fun self env d => f self (.Term env d b))) ∧
+        (∀ env b, DomainContract W names (fun self p => f self (.Closure p env b))) ∧
+        DomainContract W names (fun self p => f self (.Value p)))
+      (by
+        apply admissible_and
+        · apply admissible_pi; intro b; unfold EvalContract; admissible_ok_imp
+        · apply admissible_and
+          · apply admissible_pi; intro env; apply admissible_pi; intro b
+            unfold DomainContract ValContract; admissible_ok_imp
+          · unfold DomainContract ValContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.ty_value.admissible
       (fun f => ValContract W names (fun _ a b => b = a) (fun self v => f self (.Value v)) ∧

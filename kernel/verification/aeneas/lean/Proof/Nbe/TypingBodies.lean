@@ -110,4 +110,17 @@ theorem ty_value_body (W : World) (names : verified_arena.Arena env.NameKey)
   · intro self env e out h G Δ σ hinv henv hb hu
     exact ih.eval self env e out h G Δ σ hinv henv hb hu
 
+/-- A syntactic Π evaluates its domain term; a materialized binder returns
+its derived domain, using the domain memo when present. -/
+theorem pi_domain_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.pi_domain W names (Proof.Core.body fs) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro b self env d out h G Δ σ hinv henv hb hu
+    exact ih.eval self env d out h G Δ σ hinv henv hb hu
+  · intro env b self p out h G Δ a hinv ha hb hu
+    exact ih.lam_domain self p out h G Δ a hinv ha hb hu
+  · intro self p out h G Δ a hinv ha hb hu
+    exact ih.lam_domain self p out h G Δ a hinv ha hb hu
+
 end Kernel.Proof.Nbe
