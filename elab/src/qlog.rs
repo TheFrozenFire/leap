@@ -1303,8 +1303,22 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
             m.lassign[i] = None;
             lens.3 = lens.3.max(i + 1);
         }
-        Change::Assign(i, v) => m.massign[i as usize] = v,
-        Change::LAssign(i, v) => m.lassign[i as usize] = v,
+        Change::Assign(i, v) => {
+            if std::env::var_os("LEAP_QTRACE").is_some() {
+                eprintln!("apply ?m{i} := {}", v.map_or("none".to_string(), |e| crate::pp::pp(m, e, 4)));
+            }
+            m.massign[i as usize] = v
+        }
+        Change::LAssign(i, v) => {
+            if std::env::var_os("LEAP_QTRACE").is_some() {
+                let shown = v.map(|l| {
+                    let e = m.st.sort(l);
+                    crate::pp::pp(m, e, 4)
+                });
+                eprintln!("apply ?u{i} := {shown:?}");
+            }
+            m.lassign[i as usize] = v
+        }
         Change::Delayed(i, v) => match v {
             Some(v) => {
                 m.dassign.insert(i, v);
@@ -1399,7 +1413,7 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
     let mut state_checks = 0;
     for (&i, &v) in &logged_m {
         let ours = m.massign.get(i as usize).copied().flatten();
-        if ours != v {
+        if !same_assignment(m, ours, v) {
             problems.push(format!("?m{i} assigned {ours:?}, logged {v:?}"));
             if let (Some(a), Some(b)) = (ours, v) {
                 let a = m.instantiate_mvars(a);
@@ -1409,28 +1423,34 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
         }
     }
     for (&i, &v) in &logged_l {
-        if m.lassign.get(i as usize).copied().flatten() != v {
+        let ours = m.lassign.get(i as usize).copied().flatten();
+        if !same_lassignment(m, ours, v) {
             problems.push(format!("?u{i} assigned {:?}, logged {v:?}", m.lassign.get(i as usize).copied().flatten()));
         }
     }
     let extra_m: Vec<(u32, Option<Expr>)> = m.dirty_m.iter().filter(|i| !logged_m.contains_key(i)).map(|&i| (i, m.massign.get(i as usize).copied().flatten())).collect();
     let extra_l: Vec<(u32, Option<Level>)> = m.dirty_l.iter().filter(|i| !logged_l.contains_key(i)).map(|&i| (i, m.lassign.get(i as usize).copied().flatten())).collect();
     m.restore(saved);
+    // A change the log does not have must leave the logged state after the query as it is.
+    for c in changes {
+        apply(m, c, lens);
+    }
     for (i, v) in extra_m {
-        if (i as usize) < lens.2 && m.massign[i as usize] != v {
+        if (i as usize) < lens.2 && !same_assignment(m, m.massign[i as usize], v) {
+            if std::env::var_os("LEAP_QSTATS").is_some() {
+                let show = |m: &Meta, x: Option<Expr>| x.map_or("none".to_string(), |e| crate::pp::pp(m, e, 4));
+                eprintln!("not logged ?m{i}: logged {} ours {}", show(m, m.massign[i as usize]), show(m, v));
+            }
             problems.push(format!("?m{i} assigned {v:?}, not logged"));
         }
     }
     for (i, v) in extra_l {
-        if (i as usize) < lens.3 && m.lassign[i as usize] != v {
+        if (i as usize) < lens.3 && !same_lassignment(m, m.lassign[i as usize], v) {
             problems.push(format!("?u{i} assigned {v:?}, not logged"));
         }
     }
     let _ = logged_mvars;
     let state_problems = problems.len() - (got != logged) as usize;
-    for c in changes {
-        apply(m, c, lens);
-    }
     // Up to definitional equality, in the logged state, by the reference.
     let ok: Vec<bool> = checks.iter().map(|&(a, b)| defeq_in_logged_state(m, a, b, lens.2)).collect();
     let result_ok = result_check && ok[0];
@@ -1466,6 +1486,23 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
     m.bump_epoch();
     m.dirty_m.clear();
     m.dirty_l.clear();
+}
+
+/// Whether two assignments of a metavariable (or level metavariable) are the same up to instantiating
+/// the assignments they mention: instantiation compresses an assignment's path only when its memo
+/// misses, and the memo depends on the assignment epochs, which a replay does not reproduce.
+fn same_assignment(m: &mut Meta, a: Option<Expr>, b: Option<Expr>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => x == y || m.instantiate_mvars(x) == m.instantiate_mvars(y),
+        _ => a == b,
+    }
+}
+
+fn same_lassignment(m: &mut Meta, a: Option<Level>, b: Option<Level>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => x == y || m.instantiate_level(x) == m.instantiate_level(y),
+        _ => a == b,
+    }
 }
 
 /// Whether the reference core finds `a` (with metavariables below `nmvars`) and `b` definitionally equal
