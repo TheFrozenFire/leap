@@ -220,8 +220,9 @@ impl Meta {
     pub fn collect_mvars(&mut self, e: Expr) -> Vec<u32> {
         let e = self.instantiate_mvars(e);
         let mut out = Vec::new();
-        let mut seen = rustc_hash::FxHashSet::default();
+        let mut seen = self.take_set();
         self.collect_mvars_go(e, &mut out, &mut seen);
+        self.give_set(seen);
         out
     }
     fn collect_mvars_go(&mut self, e: Expr, out: &mut Vec<u32>, seen: &mut rustc_hash::FxHashSet<Expr>) {
@@ -273,8 +274,9 @@ impl Meta {
         if xs.is_empty() {
             return Ok(e);
         }
-        let mut cache = FxHashMap::default();
+        let mut cache = self.take_map();
         let e = self.elim(xs, e, &mut cache)?;
+        self.give_map(cache);
         let mut r = self.st.abstract_fvars(e, xs);
         for i in (0..xs.len()).rev() {
             let d = self.fvars[xs[i] as usize].clone();
@@ -317,8 +319,10 @@ impl Meta {
 
     /// Eliminate dependencies of metavariables of `e` on `xs` (`elimMVarDeps`).
     pub fn elim_mvar_deps(&mut self, xs: &[u32], e: Expr) -> R<Expr> {
-        let mut cache = FxHashMap::default();
-        self.elim(xs, e, &mut cache)
+        let mut cache = self.take_map();
+        let r = self.elim(xs, e, &mut cache);
+        self.give_map(cache);
+        r
     }
     fn elim(&mut self, xs: &[u32], e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         if !self.st.has_mvar(e) {

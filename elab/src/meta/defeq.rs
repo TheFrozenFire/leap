@@ -591,8 +591,10 @@ impl Meta {
         let fv: Vec<u32> = fvars.iter().map(|&x| self.fvar_id(x)).collect();
         let has_ctx_locals = fv.iter().any(|&x| self.ctx_contains(decl_lctx, x));
         let v = self.instantiate_mvars(v);
-        let mut cache = FxHashMap::default();
-        match self.ca_check(m, decl_lctx, &fv, has_ctx_locals, v, &mut cache) {
+        let mut cache = self.take_map();
+        let r = self.ca_check(m, decl_lctx, &fv, has_ctx_locals, v, &mut cache);
+        self.give_map(cache);
+        match r {
             Ok(v) => {
                 if self.type_occurs(m, v) {
                     return Ok(None);
@@ -609,8 +611,10 @@ impl Meta {
             return false;
         }
         let e = self.instantiate_mvars(e);
-        let mut seen = rustc_hash::FxHashSet::default();
-        self.occurs_go(m, e, &mut seen)
+        let mut seen = self.take_set();
+        let r = self.occurs_go(m, e, &mut seen);
+        self.give_set(seen);
+        r
     }
     fn occurs_go(&mut self, m: u32, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> bool {
         if !self.st.has_mvar(e) || !seen.insert(e) {
