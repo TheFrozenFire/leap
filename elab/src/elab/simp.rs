@@ -29,7 +29,7 @@ impl SRes {
     }
 }
 
-pub(super) enum Step {
+pub(crate) enum Step {
     Done(SRes),
     Visit(SRes),
     Continue(Option<SRes>),
@@ -1923,9 +1923,12 @@ impl<C: Core> Elab<C> {
             }
             _ => e,
         };
-        // post: `rfl` lemmas, then reduction.
+        // post: `rfl` lemmas, the literal `dsimprocs` (a `done` step), then reduction.
         if let Some(r) = self.rewrite(ctx, e1, true, true)? {
             return self.dsimp_go(ctx, r.expr, depth + 1, cache);
+        }
+        if let Some(v) = self.lit_dsimproc(ctx, e1) {
+            return Ok(v);
         }
         let e2 = self.reduce_step(ctx, e1)?;
         if e2 != e1 {
@@ -1936,7 +1939,7 @@ impl<C: Core> Elab<C> {
 
     // Simprocs.
 
-    fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
+    pub(super) fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
         (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
             && ctx.simproc_only.is_none_or(|o| o == n)
@@ -1978,6 +1981,13 @@ impl<C: Core> Elab<C> {
                 return Ok(Some(Step::Visit(SRes { expr: res, proof: Some(proof) })));
             }
             return Ok(None);
+        }
+        // The `Nat` and `Int` literal simprocs.
+        if let Some(v) = self.lit_dsimproc(ctx, e) {
+            return Ok(Some(Step::Done(SRes { expr: v, proof: None })));
+        }
+        if let Some(r) = self.lit_simproc(ctx, e)? {
+            return Ok(Some(Step::Done(r)));
         }
         // `USize.reduceToNat`: `USize.toNat n` is `n` for a literal `n < 2^32`.
         if c == self.m.n("USize.toNat") && args.len() == 1 && self.simproc_on(ctx, "USize.reduceToNat")
@@ -2159,7 +2169,8 @@ impl<C: Core> Elab<C> {
                             // Lean's `mkSimpEntryOfDeclToUnfold`: the equation lemmas of a definition
                             // by pattern matching or recursion (unfolded too with smart unfolding),
                             // else unfolding.
-                            let in_sets = self.m.info().simp_sets.values().find_map(|s| s.unfold_thms.get(&c).cloned());
+                            let in_sets = self.m.info().eqns.get(&c).cloned()
+                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms.get(&c).cloned()));
                             let eqns = in_sets.or_else(|| self.recursive_eqns(c));
                             match eqns {
                                 Some(thms) if !inv => {
@@ -2194,6 +2205,7 @@ impl<C: Core> Elab<C> {
             // `elabSimpTheorem`, `synthesizeSyntheticMVars (postpone := .no) (ignoreStuckTC := true)`).
             let e = self.with_synthesize_as(super::Postpone::Partial, |el| el.elab_term(&term, None, true, true))?;
             let e = self.m.instantiate_mvars(e);
+            let e = self.abstract_term_mvars(e)?;
             self.add_hyp_thm(&mut ctx, e, inv, !post)?;
         }
         let _ = goal;
@@ -2328,6 +2340,53 @@ impl<C: Core> Elab<C> {
     }
 
     /// Add a proof term (a hypothesis or an elaborated term) as the equations `preprocess` makes of it.
+    /// Lean's `abstractMVars` on a simp term argument: its unassigned metavariables become the
+    /// binders of `fun xs => e`, each after those its type mentions; `e` itself when there are none.
+    fn abstract_term_mvars(&mut self, e: Expr) -> R<Expr> {
+        let ms = self.mvars_no_delayed_pub(e);
+        if ms.is_empty() {
+            return Ok(e);
+        }
+        let saved = self.m.lctx();
+        let mut map: FxHashMap<u32, Expr> = FxHashMap::default();
+        let mut xs = Vec::new();
+        let mut todo: Vec<(u32, bool)> = ms.iter().rev().map(|&m| (m, false)).collect();
+        while let Some((m, ready)) = todo.pop() {
+            if map.contains_key(&m) {
+                continue;
+            }
+            let ty = self.m.mdecl(m).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            if !ready {
+                todo.push((m, true));
+                for d in self.mvars_no_delayed_pub(ty).into_iter().rev() {
+                    if !map.contains_key(&d) {
+                        todo.push((d, false));
+                    }
+                }
+                continue;
+            }
+            let ty = self.replace_mvars(ty, &map);
+            let xn = self.m.n("x");
+            let x = self.m.push_local(xn, ty, None, BI::Default, false);
+            map.insert(m, x);
+            xs.push(x);
+        }
+        let body = self.replace_mvars(e, &map);
+        let r = self.m.mk_lambda(&xs, body);
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// `e` with the metavariables of `map` replaced.
+    fn replace_mvars(&mut self, e: Expr, map: &FxHashMap<u32, Expr>) -> Expr {
+        let ids: FxHashMap<Expr, Expr> = map.iter().map(|(&m, &x)| (self.m.st().mvar(m), x)).collect();
+        self.m.st().replace(e, &mut |st, sub, _| match st.get(sub) {
+            E::MVar(_) => ids.get(&sub).copied(),
+            _ => None,
+        })
+    }
+
     fn add_hyp_thm(&mut self, ctx: &mut SimpCtx, h: Expr, inv: bool, pre: bool) -> R<()> {
         let origin = match self.m.st_ref().get(h) {
             E::FVar(x) => Some(self.m.fdecl(x).name),
@@ -2427,15 +2486,8 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.mdecl(g).lctx;
         self.m.set_lctx(lctx);
         if location.is_none() {
-            for x in self.m.ctx_fvars(lctx) {
-                let (ty, name) = {
-                    let d = self.m.fdecl(x);
-                    (d.ty, d.name)
-                };
-                if self.m.is_prop(ty) && !self.m.st_ref().names.display(name).contains('✝') {
-                    hyps.push(x);
-                }
-            }
+            // Lean's `simpLocation` at `*`: `getNondepPropHyps`, inaccessible ones included.
+            hyps = self.nondep_prop_hyps(g);
             target = true;
         } else {
             let (hs, t) = location.unwrap();
