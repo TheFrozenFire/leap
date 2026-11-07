@@ -49,4 +49,36 @@ theorem body_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     rw [Option.some.inj (hx.symm.trans hv)] at h
     simp at h
 
+/-- Probe controls do not affect the evaluator invariant. -/
+theorem Inv.probeControls {W G Δ names} {self : nbe.Engine}
+    (h : Inv W G Δ names self) (probe : Option Std.U32) (exhausted : Bool) :
+    Inv W G Δ names { self with probe, exhausted } :=
+  ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
+      h.frame.locals, h.frame.created⟩, h.current, h.scope,
+    ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
+      h.world.installer, h.world.known, h.world.natOp, h.world.authorized⟩,
+    h.store, h.cache, h.handles⟩
+
+/-- Type conversion preserves the invariant while saving and restoring the
+ probe controls, and derives conversion on every positive return. -/
+theorem conv_types_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.conv_types W names (Proof.Core.body fs) := by
+  intro self x y out h G Δ a b hinv ha hb hba hbb hux huy
+  dsimp only [Proof.Core.conv_types, Proof.Core.body] at h
+  simp only [nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok, core.option.Option.take] at h
+  split at h
+  · rename_i heq
+    have hxy : x = y := of_decide_eq_true heq
+    subst y
+    cases Result.ok_injective h
+    rw [Reads.functional ha hb]
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+      fun _ hv _ => by cases hv; exact fun _ _ _ _ _ => .convRefl⟩
+  · obtain ⟨⟨r, self1⟩, hc, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨G1, Δ1, hg, hfg, hi, hs, hq⟩ :=
+      ih.conv _ x y _ hc G Δ a b (hinv.probeControls none false) ha hb hba hbb hux huy
+    exact ⟨G1, Δ1, hg, hfg, hi.probeControls self.probe self.exhausted, hs, hq⟩
+
 end Kernel.Proof.Nbe
