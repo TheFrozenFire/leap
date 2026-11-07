@@ -4,7 +4,7 @@
 //! world token (an erased argument) and return `EST.Out.ok a` (tag 0) or `EST.Out.error e` (tag 1);
 //! `BaseIO` actions, which cannot fail, return their value directly.
 use super::num::mk_nat_u64;
-use crate::interp::{Host, Own, R, Rt, trap};
+use crate::interp::{Host, Own, R, Rt};
 use crate::obj::*;
 
 fn o(x: O) -> R<u64> {
@@ -177,31 +177,30 @@ fn io_cancel<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
 fn io_check_canceled<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
     Ok(0)
 }
+/// A promise is the task of its `Option` result: `none` until resolved. Tasks run eagerly, so a promise still
+/// unresolved when its result is read is one stock would drop, and reads as `none`.
 fn promise_new<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(unsafe { alloc_cell(TASK, bx(0), bx(1)) })
+    o(unsafe { alloc_cell(TASK, bx(0), bx(0)) })
 }
-/// `IO.Promise.resolve (v) (p : @&) (world)`.
+/// `IO.Promise.resolve (v) (p : @&) (world)`: the first resolution wins.
 fn promise_resolve<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     unsafe {
         let p = a[2] as O;
-        dec(*cell_val(p));
-        *cell_val(p) = a[1] as O;
-        *cell_fun(p) = bx(0);
+        if *cell_val(p) != bx(0) {
+            dec(a[1] as O);
+            return o(bx(0));
+        }
+        let r = alloc_ctor(1, 1, 0);
+        ctor_set(r, 0, a[1] as O);
+        *cell_val(p) = r;
     }
     o(bx(0))
 }
+/// `IO.Promise.result? (p : @&)`: the promise itself.
 fn promise_result_opt<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    unsafe {
-        let p = a[1] as O;
-        if *cell_fun(p) == bx(1) {
-            return o(bx(0));
-        }
-        let v = *cell_val(p);
-        inc(v);
-        let r = alloc_ctor(1, 1, 0);
-        ctor_set(r, 0, v);
-        o(alloc_cell(TASK, r, bx(0)))
-    }
+    let p = a[1] as O;
+    inc(p);
+    o(p)
 }
 
 // `IO`.
@@ -303,9 +302,6 @@ fn profileit<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     dec(a[4] as O);
     o(rt.apply(a[3] as O, &[bx(0)])?)
 }
-fn unsupported<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    trap("unsupported runtime operation")
-}
 
 pub fn register<H: Host>(rt: &mut Rt<H>) {
     let b = Own::Borrow;
@@ -370,9 +366,6 @@ pub fn register<H: Host>(rt: &mut Rt<H>) {
         ("Lean.version.getSpecialDesc", empty_string, b),
         ("Lean.getGithash", githash, b),
         ("Lean.profileit", profileit, d),
-        ("IO.Process.spawn", unsupported, b),
-        ("IO.FS.Handle.mk", unsupported, b),
-        ("IO.FS.createTempFile", unsupported, b),
     ];
     for (n, f, own) in ps {
         rt.prim(n, *f, *own);

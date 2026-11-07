@@ -246,6 +246,14 @@ fn kernel_diag<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(0)
 }
 
+// `replayConsts (dest oldEnv newEnv) (skipExisting) (world)`: Lean code adds no constants here, so `newEnv` has
+// none `oldEnv` lacks and the result is `dest`.
+fn replay_consts<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let dest = a[0] as O;
+    inc(dest);
+    Ok(lean_rt::prims::sys::io_ok(dest) as u64)
+}
+
 /// The index of an `EnvExtension` (borrowed).
 fn ext_idx(ext: O) -> usize {
     unbx(unsafe { ctor_get(ext, 0) })
@@ -298,7 +306,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         let init = unsafe { ctor_get(ext, 1) };
         inc(init);
         let out = rt.apply(init, &[bx(0)])?;
-        return est_value(out, "the initial state of an environment extension");
+        return est_value(rt, out, "the initial state of an environment extension");
     };
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
     if std::env::var_os("LEAP_TRACE_META").is_some() {
@@ -322,16 +330,21 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     inc(add);
     inc(entries);
     let out = rt.apply(add, &[entries, ctx, bx(0)])?;
-    let st = est_value(out, &format!("the state of {name}"))?;
+    let st = est_value(rt, out, &format!("the state of {name}"))?;
     Ok(mk(0, &[entries, st], 0))
 }
 
-/// The value of an `EST.Out` (consumed), or a trap for an error.
-fn est_value(out: O, what: &str) -> R<O> {
+/// The value of an `IO` result (consumed), or a trap with its error.
+fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> {
     unsafe {
         if tag(out) != 0 {
+            let e = ctor_get(out, 0);
+            inc(e);
             dec(out);
-            return trap(format!("building {what} failed"));
+            let s = rt.call(rt.host.fns.io_error_to_string, &[e as u64])? as O;
+            let m = format!("building {what} failed: {}", str_ref(s));
+            dec(s);
+            return trap(m);
         }
         let v = ctor_get(out, 0);
         inc(v);
@@ -424,6 +437,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.getModuleIdxFor?", module_idx),
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag),
         ("Lean.Environment.areRealizationsEnabledForConst", kernel_diag),
+        ("Lean.Environment.replayConsts", replay_consts),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl", get_state_impl),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe),
         ("_private.Lean.Environment.0.Lean.Environment.evalConstCore", eval_const),

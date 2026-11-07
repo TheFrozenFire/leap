@@ -23,8 +23,12 @@ pub fn trap<T>(s: impl Into<String>) -> R<T> {
 impl<H: Host> Rt<H> {
     /// The innermost IR functions of the last trap, and reset the record.
     pub fn trap_frames(&mut self) -> String {
-        let fs: Vec<String> = self.frames.iter().rev().take(8).map(|&f| self.name_of(f)).collect();
+        let mut fs: Vec<String> = self.frames.iter().rev().map(|&f| self.name_of(f)).collect();
         self.frames.clear();
+        if self.trace_frames {
+            eprintln!("[frames] {}", fs.join(" < "));
+        }
+        fs.truncate(8);
         fs.join(" < ")
     }
 }
@@ -81,17 +85,21 @@ pub struct Rt<H: Host> {
     /// Calls made, for the trace of what ran.
     pub calls: u64,
     pub trace: bool,
+    /// Print every frame of a trap's context to stderr.
+    pub trace_frames: bool,
     /// The IR functions running, innermost last, for the context of a trap.
     pub frames: Vec<u32>,
     /// The number of `[init]` initializers running (`IO.initializing`).
     pub initializing: u32,
     /// The `IO Unit` initializers, in the order stock Lean runs them.
     pub io_inits: Vec<u32>,
+    /// Open files and child processes.
+    pub io: crate::prims::io::Io,
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Vec::with_capacity(1 << 20), host, calls: 0, trace: false, frames: Vec::new(), initializing: 0, io_inits: Vec::new() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Vec::with_capacity(1 << 20), host, calls: 0, trace: false, trace_frames: false, frames: Vec::new(), initializing: 0, io_inits: Vec::new(), io: Default::default() }
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.

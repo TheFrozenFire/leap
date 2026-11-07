@@ -406,7 +406,7 @@ fn level_beq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 fn dbg_to_string<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let e = to_expr(&mut rt.host, a[0] as O)?;
-    let s = format!("{e:?}");
+    let s = rt.host.elab().show(e);
     Ok(mk_string(&s) as u64)
 }
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
@@ -495,28 +495,56 @@ fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(bx(0) as u64)
 }
 
+/// `findExtImpl? (p : Expr → FindStep) (e)`: the first subterm `p` finds (`found`), pre-order, not entering
+/// subterms where `p` says `done`.
+fn find_ext<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let p = a[0] as O;
+    let e = to_expr(&mut rt.host, a[1] as O)?;
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut todo = vec![e];
+    while let Some(x) = todo.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        let h = expr(&mut rt.host, x);
+        inc(p);
+        // `FindStep.found` (0), `visit` (1), `done` (2).
+        match unbx(rt.apply(p, &[h])?) {
+            0 => unsafe {
+                let s = alloc_ctor(1, 1, 0);
+                ctor_set(s, 0, h);
+                return Ok(s as u64);
+            },
+            2 => continue,
+            _ => {}
+        }
+        match rt.host.elab().m.st_ref().get(x) {
+            E::App(g, y) => todo.extend([y, g]),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
+            E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+            E::Proj(_, _, y) => todo.push(y),
+            _ => {}
+        }
+    }
+    Ok(bx(0) as u64)
+}
+
 /// `evalTactic (stx)` with the tactic, term, meta and core contexts and state references (all borrowed but
 /// `stx`): the elaborator's tactic, on the goals of `Tactic.State`.
 fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (ts_ref, meta_ctx, ms_ref) = (a[2] as O, a[5] as O, a[6] as O);
     let old = enter(rt, meta_ctx, ms_ref)?;
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
-    let goals_l = unsafe { ctor_get(*cell_val(ts_ref), 0) };
-    let mut goals = super::goals_of(&mut rt.host, goals_l)?;
+    // `Tactic.State` has one field, so its reference holds the goal list itself.
+    let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
     let r = rt.host.elab().eval_tactic(&stx, &mut goals);
     leave(rt, ms_ref, old)?;
     match r {
         Ok(()) => {
             let gl = super::lean_goals(&mut rt.host, &goals);
             unsafe {
-                let ts = *cell_val(ts_ref);
-                let ts2 = if is_exclusive(ts) { ts } else { copy_ctor(ts) };
-                if ts2 != ts {
-                    dec(ts);
-                }
-                dec(ctor_get(ts2, 0));
-                ctor_set(ts2, 0, gl);
-                *cell_val(ts_ref) = ts2;
+                dec(*cell_val(ts_ref));
+                *cell_val(ts_ref) = gl;
             }
             ok(bx(0))
         }
@@ -662,6 +690,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Expr.dbgToString", dbg_to_string),
         ("Lean.Expr.replaceImpl", replace),
         ("Lean.Expr.findImpl?", find),
+        ("Lean.Expr.findExtImpl?", find_ext),
         ("Lean.Elab.Tactic.evalTactic", eval_tactic),
         ("Lean.Elab.Term.elabTerm", elab_term),
         ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize),
