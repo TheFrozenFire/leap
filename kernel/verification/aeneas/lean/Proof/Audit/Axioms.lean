@@ -24,6 +24,7 @@ import Proof.Inductive.CheckerProposition
 import Proof.Inductive.GenerationRecursorMetadata
 import Proof.Inductive.LocalRenamingRecursor
 import Proof.Inductive.RestoredDeclarationReading
+import Proof.Inductive.GenerationFreshNames
 import Proof.Levels
 import Proof.Native.Matching
 import Proof.Native.Numerals
