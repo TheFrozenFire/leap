@@ -56,16 +56,11 @@ theorem storage_node_scope_frame {s node leaf hints out}
                 exact ⟨rfl, rfl, rfl, rfl⟩
       | inl _ =>
         obtain ⟨converted, hconv, h⟩ := bind_eq_ok h
-        obtain ⟨index, hi, h⟩ := bind_eq_ok h
         cases converted with
-        | Err err =>
-          simp only [core.result.Result.ok] at hi
-          cases Result.ok_injective hi
+        | none =>
           cases Result.ok_injective h
           exact ⟨rfl, rfl, rfl, rfl⟩
-        | Ok id =>
-          simp only [core.result.Result.ok] at hi
-          cases Result.ok_injective hi
+        | some id =>
           obtain ⟨metadata, hm, h⟩ := bind_eq_ok h
           cases metadata with
           | none => cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl⟩

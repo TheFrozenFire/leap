@@ -42,16 +42,11 @@ theorem storage_node_mode {s node leaf hints out}
               | some i => cases Result.ok_injective hc; exact ⟨rfl, rfl⟩
       | inl ignored =>
         obtain ⟨converted, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, hi, h⟩ := bind_eq_ok h
         cases converted with
-        | Err err =>
-          simp only [core.result.Result.ok] at hi
-          cases Result.ok_injective hi
+        | none =>
           cases Result.ok_injective h
           exact ⟨rfl, rfl⟩
-        | Ok i =>
-          simp only [core.result.Result.ok] at hi
-          cases Result.ok_injective hi
+        | some i =>
           obtain ⟨metadata, _, h⟩ := bind_eq_ok h
           cases metadata with
           | none => cases Result.ok_injective h; exact ⟨rfl, rfl⟩
@@ -74,7 +69,7 @@ theorem InternerOwned.storage_node {s node leaf hints out} (hw : InternerOwned s
 
 instance ownedRequestInvariant : RequestInvariant InternerOwned where
   node := fun hw h => hw.storage_node h
-  frame := fun hw hf => by simpa [InternerOwned, hf.base, hf.hints] using hw
+  frame := fun hw hf _ => by simpa [InternerOwned, hf.base, hf.hints] using hw
 
 private theorem interner_freeze_private {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
     {copy : core.marker.Copy K} {clone : core.clone.Clone V} {m m'} {flag}
@@ -246,7 +241,7 @@ theorem StoreReachable.interner_owned {env locals t} (hr : StoreReachable env lo
   | import_node _ _ h ih => exact request_import_node ih h
   | append _ _ _ _ _ h ih =>
     have hf := append_hint_frame h
-    exact RequestInvariant.frame ih hf
+    simpa [InternerOwned, hf.base, hf.hints] using ih
   | shift _ _ h ih => exact request_shift ih h
   | subst _ _ _ h ih => exact request_subst ih h
   | set_arguments _ _ h ih => exact request_set_arguments ih h

@@ -89,7 +89,7 @@ theorem CacheOK.of_reset {W : World} {G : Ghost} {R : Rd} (he : CachesEmpty R)
   props v b hp := by rw [he.props v] at hp; cases hp
   constTypes n l t ht := by rw [he.constTypes _] at ht; cases ht
   unfolded n l t ht := by rw [he.unfolded _] at ht; cases ht
-  rules rhs l t ht := by rw [he.rules _] at ht; cases ht
+  rules recursor rhs l t ht := by rw [he.rules _] at ht; cases ht
   native := hs.native
   signatures := hs.signatures
   consts k v hk := absurd hk (he.consts k _)
