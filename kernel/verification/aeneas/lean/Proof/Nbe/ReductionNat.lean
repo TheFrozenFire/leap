@@ -157,4 +157,16 @@ theorem as_nat_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
       simp only [hv1, nbe.View.nat_value, hv2, bind_ok] at h
       exact finishNone (Result.ok_injective h).symm
 
+/-- Numeral recognition starts with an empty successor accumulator. -/
+theorem as_nat_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.as_nat W names (Proof.Core.body fs) := by
+  intro self v out h G Δ a hinv ha hb hu
+  dsimp only [Proof.Core.as_nat, Proof.Core.body] at h
+  obtain ⟨G', Δ', hg, hfg, hinv', hx, hq⟩ :=
+    ih.as_nat_loop v self 0#u64 out h G Δ a hinv ha hb hu
+  refine ⟨G', Δ', hg, hfg, hinv', hx, fun o ho b hb => ?_⟩
+  obtain ⟨k, hk, hat⟩ := hq o ho b hb
+  exact ⟨k, by simpa using hk, hat⟩
+
 end Kernel.Proof.Nbe
