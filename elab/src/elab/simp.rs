@@ -127,6 +127,8 @@ pub struct SimpCtx {
     pub simproc_only: Option<&'static str>,
     /// The tactic of `(disch := tac)`, which discharges side conditions instead of simp.
     pub disch: Option<Syntax>,
+    /// `split_ifs`'s discharger (`SplitIf.mkDischarge?` and `True`), with the hypotheses it uses.
+    pub split_disch: Option<Vec<u32>>,
     discharge_depth: u32,
     cache: FxHashMap<Expr, SRes>,
     steps: u32,
@@ -150,6 +152,7 @@ impl SimpCtx {
             norm_cast: None,
             simproc_only: None,
             disch: None,
+            split_disch: None,
             discharge_depth: 0,
             cache: FxHashMap::default(),
             steps: 0,
@@ -1630,6 +1633,34 @@ impl<C: Core> Elab<C> {
         }
     }
     fn discharge_default(&mut self, ctx: &mut SimpCtx, ty: Expr) -> R<Option<Expr>> {
+        if let Some(hs) = ctx.split_disch.clone() {
+            // `SplitIf.discharge?`: a hypothesis of the type, or `¬¬a` by one of type `a`; `True`.
+            let prop = self.m.instantiate_mvars(ty);
+            let (nf, na) = self.m.st_ref().app_args(prop);
+            let not = self.m.n("Not");
+            let not_not = (self.m.st_ref().const_name(nf) == Some(not) && na.len() == 1)
+                .then(|| na[0])
+                .and_then(|inner| {
+                    let (f2, a2) = self.m.st_ref().app_args(inner);
+                    (self.m.st_ref().const_name(f2) == Some(not) && a2.len() == 1).then(|| a2[0])
+                });
+            for &x in hs.iter().rev() {
+                let xt = self.m.fdecl(x).ty;
+                if self.m.is_def_eq(prop, xt)? {
+                    return Ok(Some(self.m.st().fvar(x)));
+                }
+                if let Some(a) = not_not
+                    && self.m.is_def_eq(a, xt)?
+                {
+                    let xe = self.m.st().fvar(x);
+                    return Ok(Some(self.mk_const_app("not_not_intro", &[], &[a, xe])));
+                }
+            }
+            if self.m.st_ref().is_const_of(prop, self.m.k().true_) {
+                return Ok(Some(self.mk_const_app("True.intro", &[], &[])));
+            }
+            return Ok(None);
+        }
         if let Some(tac) = ctx.disch.clone() {
             // Lean's `tacticToDischarge`: the tactic on a goal of the side condition.
             let g = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
@@ -2151,6 +2182,10 @@ impl<C: Core> Elab<C> {
             }
         }
         false
+    }
+
+    pub(super) fn add_local_thm_pub(&mut self, ctx: &mut SimpCtx, c: Name) -> R<()> {
+        self.add_local_thm(ctx, c, false, false, Some(c))
     }
 
     fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>) -> R<()> {
