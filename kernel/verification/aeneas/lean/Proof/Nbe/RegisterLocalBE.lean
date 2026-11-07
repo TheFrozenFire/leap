@@ -45,6 +45,7 @@ theorem Inv.registerLocal {W G Δ names self} (h : Inv W G Δ names self)
       ReadsVal (Rd.ofEngine names self) info.ty l.ty)
     (hlval : l.value = value)
     (heval : EvalD W Δ (.mk id []) ty l.ty)
+    (hclosed : l.ty.Below 0)
     (hv : ReadsVal (Rd.ofEngine names self) v (l.code i.val))
     (ho : G.handles.val v = .dependent Δ.context) :
     Inv W (G.withLocal Δ.context i.val l) (Δ.withLocal i.val l) names
@@ -63,13 +64,13 @@ theorem Inv.registerLocal {W G Δ names self} (h : Inv W G Δ names self)
     · exact Or.inr (by simpa [hput, Model.FiniteMap.lookup_put_other _ _ _ _ heq] using hw)
   have hx := StoreExtends.localIdTable (Rd.ofEngine names self) table
   have hcache := h.cache.grow (G' := G.withLocal Δ.context i.val l) rfl hg (fun _ _ => rfl) (fun _ _ => rfl)
-  refine ⟨?_, ?_, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx⟩,
+  refine ⟨?_, ?_, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines⟩,
     hcache.setLocalId hput hv.isSome ?_,
     ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty⟩,
     ⟨h.termScopes.declarations, fun w val hw hu => h.termScopes.closures w val hw (by
       cases horig : G.handles.val w <;>
         simpa [Ghost.UsableVal, Ghost.withLocal, Ctx.withLocal, LocalOrigin.Allows, horig] using hu)⟩, h.prefixes.transfer hx rfl rfl⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals, ?_⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, ?_, h.frame.termLocals, ?_⟩
     · intro j old hj
       by_cases hji : j = i.val
       · subst j
@@ -81,6 +82,14 @@ theorem Inv.registerLocal {W G Δ names self} (h : Inv W G Δ names self)
       · have hj' : Δ.locals j = some old := by simpa [Ctx.withLocal, Function.update_of_ne hji] using hj
         obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals j old hj'
         exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he.locals_mono hf.extends_⟩
+    · intro j old hj
+      by_cases hji : j = i.val
+      · subst j
+        have hold : old = l := by simpa [Ctx.withLocal] using hj.symm
+        subst old
+        exact hclosed
+      · exact h.frame.rigidFree j old (by
+          simpa [Ctx.withLocal, Function.update_of_ne hji] using hj)
     · intro j rawTy rawVal w hw
       rcases hlook _ _ _ _ _ hw with ⟨heq, rfl⟩ | hold
       · obtain ⟨_, heq⟩ := Prod.mk.inj heq

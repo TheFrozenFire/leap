@@ -8,7 +8,7 @@ namespace Kernel.Proof.Nbe
 theorem Inv.recursionDepth {W G Δ names self} (h : Inv W G Δ names self) (d : U32) :
     Inv W G Δ names { self with depth := d } := by
   refine ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
-    h.frame.locals, h.frame.created, h.frame.termLocals, h.frame.recorded⟩,
+    h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩,
     h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes⟩
   refine { h.world with terms := ?_ }
   intro view e node hv hn

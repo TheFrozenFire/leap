@@ -140,7 +140,7 @@ theorem Inv.setConst {W G Δ names self subst e key v t f a}
     Inv W G Δ names { self with s := { self.s with consts := t } } where
   frame := by
     have hx := StoreExtends.constTable (Rd.ofEngine names self) t
-    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals, h.frame.recorded⟩
+    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
@@ -155,7 +155,7 @@ theorem Inv.setConst {W G Δ names self subst e key v t f a}
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   store := ⟨h.store.extended, h.store.classes, h.store.emptySpine,
-    h.store.rootEnv.mono (StoreExtends.constTable (Rd.ofEngine names self) t)⟩
+    h.store.rootEnv.mono (StoreExtends.constTable (Rd.ofEngine names self) t), h.store.spines⟩
   handles := ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty⟩
   termScopes := ⟨h.termScopes.declarations, h.termScopes.closures⟩
   cache := h.cache.setConst hi hk hf ha hsc hu hev

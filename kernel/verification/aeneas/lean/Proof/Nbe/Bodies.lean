@@ -459,11 +459,11 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     have hl := hlenR env henv
     simp only [Rd.envAt, Rd.ofEngine, nbe.ROOT]
     rw [List.getElem?_eq_getElem (by simp; omega)]; rfl
-  refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx⟩, ?_, ?_, ?_, h.prefixes.transfer hx rfl rfl⟩,
+  refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines⟩, ?_, ?_, ?_, h.prefixes.transfer hx rfl rfl⟩,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
     rfl, rfl, rfl, hret' Δ hJ, hret'⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals, h.frame.recorded⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
@@ -611,7 +611,7 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     Inv W G Δ names { en with s := { en.s with vals := en.s.vals.set i { slot with dom := dom } } } where
   frame := by
     have hx := StoreExtends.memo (Rd.ofEngine names en) i slot hs dom
-    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals, h.frame.recorded⟩
+    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro j l hl
       obtain ⟨info, term, ht, hj, hidx, hv, hr, he⟩ := h.frame.locals j l hl
       exact ⟨info, term, ht, hj, hidx, hv, hr.mono hx, he⟩
@@ -628,7 +628,7 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     exact h.world.terms _ e n rfl hn
   store := by
     refine ⟨h.store.extended, fun w n l c sp hw => h.store.classes w n l c sp ?_, h.store.emptySpine,
-      h.store.rootEnv.mono (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom)⟩
+      h.store.rootEnv.mono (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom), h.store.spines⟩
     rw [← slotVal_setDom (Rd.ofEngine names en) i slot hs dom w]
     exact hw
   cache := h.cache.setDom hi hs ha hd hsc hu hev

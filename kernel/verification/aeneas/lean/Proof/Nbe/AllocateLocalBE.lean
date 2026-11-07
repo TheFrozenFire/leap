@@ -69,7 +69,7 @@ theorem allocate_local {W G Δ names self self2} (h : Inv W G Δ names self)
       (localCode.code i.val) :=
     .neutral hslot (.loc (info := ⟨i, typeVal, value, v⟩) hinfo (ha.mono (hs0.trans hs1))) .nil
   have hnew := hinv1.registerLocal i ty value localCode v table hput hn ht
-    ⟨⟨i, typeVal, value, v⟩, hinfo, rfl, rfl, ha.mono (hs0.trans hs1)⟩ rfl hev hr
+    ⟨⟨i, typeVal, value, v⟩, hinfo, rfl, rfl, ha.mono (hs0.trans hs1)⟩ rfl hev (hclosed 0) hr
     (by simp [Ghost.withVal])
   have hgl := Ghost.withLocal_grows (l := localCode) hinv1.current hn
   have hg2 : GhostExtends (G.withVal v (.dependent Δ.context))
