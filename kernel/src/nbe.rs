@@ -430,13 +430,12 @@ impl Store {
         checked.clear();
         string_types.clear();
         props.clear();
-        for t in equal
-            .iter_mut()
-            .chain(unequal.iter_mut())
-            .chain(incongruent.iter_mut())
-        {
-            t.clear();
-        }
+        equal[0].clear();
+        equal[1].clear();
+        unequal[0].clear();
+        unequal[1].clear();
+        incongruent[0].clear();
+        incongruent[1].clear();
         scopes.clear();
         self.init();
     }
@@ -463,6 +462,17 @@ impl Store {
         });
         self.lists.push(Box::new([]));
         self.list_ids.insert(Box::new([]), List(0));
+    }
+
+    /// Record what `congruent` found for the pair `key`: equal structure is
+    /// conversion; a difference found with budget to spare (`decided`) is
+    /// found again.
+    fn record_congruence(&mut self, eager: usize, key: u64, equal: bool, decided: bool) {
+        if equal {
+            self.equal[eager].insert(key, ());
+        } else if decided {
+            self.incongruent[eager].insert(key, ());
+        }
     }
 
     /// The bytes the store's table entries occupy.
@@ -565,7 +575,10 @@ enum NatOp {
 }
 
 fn nat_op(name: &str) -> Option<NatOp> {
-    Some(match name.strip_prefix("Nat.")? {
+    if !name.as_bytes().starts_with(b"Nat.") {
+        return None;
+    }
+    Some(match &name["Nat.".len()..] {
         "add" => NatOp::Add,
         "sub" => NatOp::Sub,
         "mul" => NatOp::Mul,
@@ -593,14 +606,15 @@ enum Step {
 }
 
 pub struct Engine<'a> {
-    pub t: &'a mut Terms,
+    pub t: Terms,
     /// The frozen terms, indexed directly; later terms are read through `t`.
     nodes: &'a [Node],
     meta: &'a [Meta],
     pub env: &'a Environment,
-    s: &'a mut Store,
-    params: &'a [Name],
-    locals: &'a [(Expr, Option<Expr>)],
+    s: Store,
+    params: Vec<Name>,
+    /// The locals of the term-level interface, which `Node::Free` refers to.
+    pub locals: Vec<(Expr, Option<Expr>)>,
     scope: u32,
     known: Known,
     /// Conversion may compute Nat arithmetic on terms with variables
@@ -618,32 +632,432 @@ pub struct Engine<'a> {
     aborted: bool,
 }
 
+/// Shared access to an engine's state, for its read-only operations. The
+/// term storage, the store and the locals are borrowed for `'v`; the frozen
+/// terms and the environment keep the engine's lifetime `'a`.
+#[derive(Clone, Copy)]
+struct View<'v, 'a: 'v> {
+    t: &'v Terms,
+    s: &'v Store,
+    nodes: &'a [Node],
+    meta: &'a [Meta],
+    env: &'a Environment,
+    locals: &'v [(Expr, Option<Expr>)],
+    known: &'v Known,
+}
+
+impl<'v, 'a> View<'v, 'a> {
+    #[inline(always)]
+    fn val(self, v: V) -> Val {
+        self.s.vals[v.0 as usize].val
+    }
+
+    fn levels(self, l: List) -> &'v [Level] {
+        &self.s.lists[l.0 as usize]
+    }
+
+    fn decl(self, n: Name) -> Result<&'a Decl> {
+        self.env.get(n)
+    }
+
+    fn name(self, n: Name) -> &'a str {
+        &self.env.names[n as usize]
+    }
+
+    fn known(self, n: Option<Name>, what: &str) -> Result<Name> {
+        let n = n.ok_or_else(|| format!("missing literal support: {what}"))?;
+        self.decl(n)?;
+        Ok(n)
+    }
+
+    fn nat_value(self, v: V) -> Option<&'v BigUint> {
+        match self.val(v) {
+            Val::Nat(i) => Some(&self.s.nats[i as usize]),
+            _ => None,
+        }
+    }
+
+    fn class(self, n: Name) -> Class {
+        match self.env.decls.get(&n).map(|d| &d.kind) {
+            Some(Kind::Definition { .. }) => Class::Definition,
+            Some(Kind::Recursor { .. }) => Class::Recursor,
+            Some(Kind::Constructor { .. }) => Class::Constructor,
+            Some(Kind::Inductive { .. }) => Class::Inductive,
+            Some(Kind::Quot(kind)) => match kind.as_str() {
+                "lift" => Class::QuotLift,
+                "ind" => Class::QuotInd,
+                "ctor" => Class::QuotMk,
+                _ => Class::Opaque,
+            },
+            _ => Class::Opaque,
+        }
+    }
+
+    fn spine(self, v: V) -> (Head, u32) {
+        match self.val(v) {
+            Val::Neutral(h, sp) => (h, sp),
+            _ => unreachable!("spine of a non-neutral value"),
+        }
+    }
+
+    fn spine_len(self, sp: u32) -> u32 {
+        self.s.spines[sp as usize].len
+    }
+
+    fn has_projections(self, sp: u32) -> bool {
+        self.s.spines[sp as usize].projections > 0
+    }
+
+    /// The eliminations of a spine, oldest first.
+    fn elims(self, mut sp: u32) -> Elims {
+        let mut out = Elims::new();
+        while sp != 0 {
+            let node = self.s.spines[sp as usize];
+            out.push(node.elim);
+            sp = node.prev;
+        }
+        out.reverse();
+        out
+    }
+
+    fn args(self, sp: u32) -> SmallVec<[V; 8]> {
+        self.elims(sp)
+            .into_iter()
+            .map(|e| match e {
+                Elim::App(a) => a,
+                Elim::Proj(..) => unreachable!("arguments of a spine with projections"),
+            })
+            .collect()
+    }
+
+    /// The arguments before a spine's first projection, and the eliminations
+    /// from there on.
+    fn leading_args(self, sp: u32) -> (SmallVec<[V; 8]>, Elims) {
+        let elims = self.elims(sp);
+        let split = elims
+            .iter()
+            .position(|e| matches!(e, Elim::Proj(..)))
+            .unwrap_or(elims.len());
+        let args = elims[..split]
+            .iter()
+            .map(|e| match e {
+                Elim::App(a) => *a,
+                Elim::Proj(..) => unreachable!(),
+            })
+            .collect();
+        (args, Elims::from_slice(&elims[split..]))
+    }
+
+    #[inline(always)]
+    fn lookup(self, mut env: EnvId, mut i: u32) -> Result<V> {
+        if i >= self.s.envs[env.0 as usize].len {
+            return Err("loose bound variable".into());
+        }
+        loop {
+            let node = self.s.envs[env.0 as usize];
+            if node.frame != NONE {
+                let frame = &self.s.frames[node.frame as usize];
+                if i >= 64 || frame.mask & (1 << i) == 0 {
+                    return Err("variable outside its pruned environment".into());
+                }
+                let below = frame.mask & ((1u64 << i) - 1);
+                return Ok(self.s.frame_values[(frame.start + below.count_ones()) as usize]);
+            }
+            if i == 0 {
+                return Ok(node.value);
+            }
+            i -= 1;
+            env = node.parent;
+        }
+    }
+
+    #[inline(always)]
+    fn meta(self, e: Expr) -> Meta {
+        match self.meta.get(e as usize) {
+            Some(&m) => m,
+            None => self.t.meta[e as usize],
+        }
+    }
+
+    /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
+    #[inline]
+    fn mask(self, e: Expr) -> u64 {
+        self.meta(e).mask
+    }
+
+    #[inline(always)]
+    fn node(self, e: Expr) -> &'v Node {
+        match self.nodes.get(e as usize) {
+            Some(n) => n,
+            None => &self.t.nodes[e as usize],
+        }
+    }
+
+    /// The universe arguments of constant `e`.
+    fn universe_args(self, e: Expr) -> SmallVec<[Level; 4]> {
+        let Node::Const(_, us) = self.node(e) else {
+            unreachable!("universe arguments of a non-constant")
+        };
+        SmallVec::from_slice(us)
+    }
+
+    #[inline]
+    fn loose(self, e: Expr) -> u64 {
+        self.meta(e).loose
+    }
+
+    /// Whether `e` mentions a local; only an engine with locals evaluates
+    /// such terms.
+    #[inline]
+    fn has_free(self, e: Expr) -> bool {
+        !self.locals.is_empty() && self.free(e) > 0
+    }
+
+    #[inline]
+    fn free(self, e: Expr) -> u32 {
+        self.meta(e).free
+    }
+
+    #[inline]
+    fn polymorphic(self, e: Expr) -> bool {
+        self.meta(e).polymorphic
+    }
+
+    /// The head of an application and its arguments, last to first: in
+    /// `buf` when there are at most `SPINE`, otherwise in `spill`.
+    #[inline(always)]
+    fn peel_apps<'b>(
+        self,
+        mut e: Expr,
+        buf: &'b mut [Expr; SPINE],
+        spill: &'b mut Vec<Expr>,
+    ) -> (Expr, &'b [Expr]) {
+        let mut n = 0;
+        while let Node::App(f, a) = *self.node(e) {
+            if n == SPINE {
+                spill.extend_from_slice(buf);
+                while let Node::App(f, a) = *self.node(e) {
+                    spill.push(a);
+                    e = f;
+                }
+                return (e, spill);
+            }
+            buf[n] = a;
+            n += 1;
+            e = f;
+        }
+        (e, &buf[..n])
+    }
+
+    fn root_of(self, env: EnvId) -> EnvId {
+        match self.s.envs[env.0 as usize].subst {
+            NONE => ROOT,
+            s => self.s.substs[s as usize].root,
+        }
+    }
+
+    fn is_pi(self, v: V) -> bool {
+        matches!(self.val(v), Val::Pi(..) | Val::LamType(..))
+    }
+
+    fn reducible(self, v: V) -> bool {
+        match self.val(v) {
+            Val::Neutral(Head::Const(_, _, c), _) => matches!(
+                c,
+                Class::Definition | Class::Recursor | Class::QuotLift | Class::QuotInd
+            ),
+            Val::Neutral(Head::Local(id), _) => self.s.locals[id as usize].value.is_some(),
+            _ => false,
+        }
+    }
+
+    fn is_constructor(self, v: V) -> bool {
+        matches!(
+            self.val(v),
+            Val::Neutral(Head::Const(_, _, Class::Constructor), _)
+        )
+    }
+
+    fn is_definition(self, v: V) -> bool {
+        matches!(
+            self.val(v),
+            Val::Neutral(Head::Const(_, _, Class::Definition), _)
+        )
+    }
+
+    /// Whether `v` is an application of a recursor or a quotient eliminator.
+    fn is_eliminator(self, v: V) -> bool {
+        matches!(
+            self.val(v),
+            Val::Neutral(
+                Head::Const(_, _, Class::Recursor | Class::QuotLift | Class::QuotInd),
+                _
+            )
+        )
+    }
+
+    /// Whether `v` is a let-bound local or a projection out of a definition,
+    /// which reduce before any comparison of heads.
+    fn reduces_first(self, v: V) -> bool {
+        match self.val(v) {
+            Val::Neutral(Head::Local(_), _) => self.reducible(v),
+            Val::Neutral(Head::Const(_, _, Class::Definition), sp) => self.has_projections(sp),
+            _ => false,
+        }
+    }
+
+    /// Whether `v` is a sort or a function type.
+    fn is_type(self, v: V) -> bool {
+        matches!(self.val(v), Val::Sort(_) | Val::Pi(..) | Val::LamType(..))
+    }
+
+    /// Whether `v` is a sort, a function type or a literal, none of which
+    /// is a proof.
+    fn is_type_or_literal(self, v: V) -> bool {
+        matches!(
+            self.val(v),
+            Val::Sort(_) | Val::Pi(..) | Val::LamType(..) | Val::Nat(_) | Val::Str(_)
+        )
+    }
+
+    /// Pushes the arguments of spine `sp`.
+    fn push_spine_args(self, mut sp: u32, todo: &mut Vec<V>) {
+        while sp != 0 {
+            let node = self.s.spines[sp as usize];
+            if let Elim::App(a) = node.elim {
+                todo.push(a);
+            }
+            sp = node.prev;
+        }
+    }
+
+    /// Pushes the values `env` holds.
+    fn push_env_values(self, mut e: EnvId, todo: &mut Vec<V>) {
+        while self.s.envs[e.0 as usize].len > 0 {
+            let node = self.s.envs[e.0 as usize];
+            if node.frame != NONE {
+                let frame = &self.s.frames[node.frame as usize];
+                let start = frame.start as usize;
+                let len = frame.mask.count_ones() as usize;
+                todo.extend_from_slice(&self.s.frame_values[start..start + len]);
+                return;
+            }
+            todo.push(node.value);
+            e = node.parent;
+        }
+    }
+
+    /// Whether a value mentions no bound variable.
+    fn closed(self, v: V) -> bool {
+        let mut todo = vec![v];
+        let mut seen = FxHashSet::default();
+        while let Some(v) = todo.pop() {
+            if !seen.insert(v) {
+                continue;
+            }
+            match self.val(v) {
+                Val::Neutral(Head::Var(..), _) => return false,
+                Val::Neutral(_, sp) => self.push_spine_args(sp, &mut todo),
+                Val::Lam(_, env, _) | Val::Pi(_, env, _) | Val::LamType(_, env, _) => {
+                    self.push_env_values(env, &mut todo);
+                    if let Val::LamType(d, ..) = self.val(v) {
+                        todo.push(d);
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
+    fn nonrec_structure(self, n: Name) -> bool {
+        matches!(&self.env.decls.get(&n).map(|d| &d.kind),
+            Some(Kind::Inductive { indices: 0, ctors, recursive: false, .. }) if ctors.len() == 1)
+    }
+
+    fn delta_rank(self, v: V) -> (u8, u32) {
+        let Val::Neutral(Head::Const(n, _, Class::Definition), _) = self.val(v) else {
+            return (0, 0);
+        };
+        match self.env.decls.get(&n).map(|d| &d.kind) {
+            Some(Kind::Definition { hints, .. }) => match hints {
+                Hints::Abbrev => (2, 0),
+                Hints::Opaque => (0, 0),
+                Hints::Regular(h) => (1, *h),
+            },
+            _ => (0, 0),
+        }
+    }
+
+    fn show_expr(self, e: Expr, depth: usize) -> String {
+        if depth == 0 {
+            return format!("#{e}");
+        }
+        let sub = |e| self.show_expr(e, depth - 1);
+        match self.node(e) {
+            Node::Bound(i) => format!("b{i}"),
+            Node::Free(i) => format!("x{i}"),
+            Node::Sort(l) => format!("Sort({l})"),
+            Node::Const(n, _) => self.name(*n).to_string(),
+            Node::App(f, a) => format!("({} {})", sub(*f), sub(*a)),
+            Node::Pi(a, b) => format!("(Pi {} {})", sub(*a), sub(*b)),
+            Node::Lam(a, b) => format!("(fun {} {})", sub(*a), sub(*b)),
+            Node::Let(a, v, b) => format!("(let {} := {}; {})", sub(*a), sub(*v), sub(*b)),
+            Node::Proj(n, i, a) => format!("{}.{}({})", self.name(*n), i, sub(*a)),
+            Node::Nat(n) => n.to_string(),
+            Node::Str(s) => format!("{s:?}"),
+        }
+    }
+
+    /// Whether `a` is `eagerReduce _ x`.
+    fn is_eager_argument(self, a: Expr) -> bool {
+        let Node::App(f, _) = *self.node(a) else {
+            return false;
+        };
+        let Node::App(head, _) = *self.node(f) else {
+            return false;
+        };
+        matches!(*self.node(head), Node::Const(n, _) if Some(n) == self.known.eager_reduce)
+    }
+
+    fn nat_zero(self, v: V) -> bool {
+        match self.val(v) {
+            Val::Nat(i) => self.s.nats[i as usize].is_zero(),
+            Val::Neutral(Head::Const(c, _, Class::Constructor), 0) => {
+                Some(c) == self.known.nat_zero
+            }
+            _ => false,
+        }
+    }
+}
+
 impl<'a> Engine<'a> {
-    /// An engine checking under universe parameters `params`; `locals` are the
-    /// locals of the term-level interface, which `Node::Free` refers to.
+    /// An engine owning the term storage `t` and the store `s`, checking
+    /// under universe parameters `params`, with no locals. `nodes` and `meta`
+    /// are the frozen prefix of `t`, read directly.
     pub fn new(
-        t: &'a mut Terms,
-        frozen: &'a Frozen,
+        t: Terms,
+        nodes: &'a [Node],
+        meta: &'a [Meta],
         env: &'a Environment,
-        s: &'a mut Store,
-        params: &'a [Name],
-        locals: &'a [(Expr, Option<Expr>)],
+        mut s: Store,
+        params: Vec<Name>,
         unsafe_: bool,
         partial: bool,
     ) -> Self {
         let next = id(s.scopes.len()) + 1;
         let scope = *s
             .scopes
-            .entry((params.to_vec(), unsafe_, partial))
+            .entry((params.clone(), unsafe_, partial))
             .or_insert(next);
         Self {
             t,
-            nodes: &frozen.nodes,
-            meta: &frozen.meta,
+            nodes,
+            meta,
             env,
             s,
             params,
-            locals,
+            locals: Vec::new(),
             scope,
             known: Known::new(env),
             eager: false,
@@ -655,7 +1069,25 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// The term storage and the store, handed back to their owner.
+    pub fn into_parts(self) -> (Terms, Store) {
+        (self.t, self.s)
+    }
+
     // ------------------------------------------------------------ plumbing
+
+    #[inline(always)]
+    fn view(&self) -> View<'_, 'a> {
+        View {
+            t: &self.t,
+            s: &self.s,
+            nodes: self.nodes,
+            meta: self.meta,
+            env: self.env,
+            locals: &self.locals,
+            known: &self.known,
+        }
+    }
 
     fn guarded<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.depth += 1;
@@ -677,10 +1109,6 @@ impl<'a> Engine<'a> {
         r
     }
 
-    fn val(&self, v: V) -> Val {
-        self.s.vals[v.0 as usize].val
-    }
-
     fn push(&mut self, val: Val) -> V {
         let v = V(id(self.s.vals.len()));
         self.s.vals.push(Slot::new(val));
@@ -695,24 +1123,6 @@ impl<'a> Engine<'a> {
         self.s.lists.push(levels.into());
         self.s.list_ids.insert(levels.into(), l);
         l
-    }
-
-    fn levels(&self, l: List) -> &[Level] {
-        &self.s.lists[l.0 as usize]
-    }
-
-    fn decl(&self, n: Name) -> Result<&'a Decl> {
-        self.env.get(n)
-    }
-
-    fn name(&self, n: Name) -> &str {
-        &self.env.names[n as usize]
-    }
-
-    fn known(&self, n: Option<Name>, what: &str) -> Result<Name> {
-        let n = n.ok_or_else(|| format!("missing literal support: {what}"))?;
-        self.decl(n)?;
-        Ok(n)
     }
 
     // ------------------------------------------------------------ values
@@ -737,13 +1147,6 @@ impl<'a> Engine<'a> {
         v
     }
 
-    fn nat_value(&self, v: V) -> Option<&BigUint> {
-        match self.val(v) {
-            Val::Nat(i) => Some(&self.s.nats[i as usize]),
-            _ => None,
-        }
-    }
-
     fn fresh(&mut self, level: u32, ty: V) -> V {
         let key = pack(level, ty.0);
         match self.s.vars.probe(key) {
@@ -756,22 +1159,6 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn class(&self, n: Name) -> Class {
-        match self.env.decls.get(&n).map(|d| &d.kind) {
-            Some(Kind::Definition { .. }) => Class::Definition,
-            Some(Kind::Recursor { .. }) => Class::Recursor,
-            Some(Kind::Constructor { .. }) => Class::Constructor,
-            Some(Kind::Inductive { .. }) => Class::Inductive,
-            Some(Kind::Quot(kind)) => match kind.as_str() {
-                "lift" => Class::QuotLift,
-                "ind" => Class::QuotInd,
-                "ctor" => Class::QuotMk,
-                _ => Class::Opaque,
-            },
-            _ => Class::Opaque,
-        }
-    }
-
     /// A constant as a value: a neutral with an empty spine. A constant not
     /// (yet) declared is an opaque atom; inferring its type fails.
     fn constant(&mut self, n: Name, levels: List) -> V {
@@ -779,7 +1166,7 @@ impl<'a> Engine<'a> {
             return v;
         }
         let declared = self.env.decls.contains_key(&n);
-        let v = self.push(Val::Neutral(Head::Const(n, levels, self.class(n)), 0));
+        let v = self.push(Val::Neutral(Head::Const(n, levels, self.view().class(n)), 0));
         if declared {
             self.s.heads.insert(pack(n, levels.0), v);
         }
@@ -789,61 +1176,6 @@ impl<'a> Engine<'a> {
     fn named(&mut self, n: Name, levels: &[Level]) -> V {
         let l = self.list(levels);
         self.constant(n, l)
-    }
-
-    fn spine(&self, v: V) -> (Head, u32) {
-        match self.val(v) {
-            Val::Neutral(h, sp) => (h, sp),
-            _ => unreachable!("spine of a non-neutral value"),
-        }
-    }
-
-    fn spine_len(&self, sp: u32) -> u32 {
-        self.s.spines[sp as usize].len
-    }
-
-    fn has_projections(&self, sp: u32) -> bool {
-        self.s.spines[sp as usize].projections > 0
-    }
-
-    /// The eliminations of a spine, oldest first.
-    fn elims(&self, mut sp: u32) -> Elims {
-        let mut out = Elims::new();
-        while sp != 0 {
-            let node = self.s.spines[sp as usize];
-            out.push(node.elim);
-            sp = node.prev;
-        }
-        out.reverse();
-        out
-    }
-
-    fn args(&self, sp: u32) -> SmallVec<[V; 8]> {
-        self.elims(sp)
-            .into_iter()
-            .map(|e| match e {
-                Elim::App(a) => a,
-                Elim::Proj(..) => unreachable!("arguments of a spine with projections"),
-            })
-            .collect()
-    }
-
-    /// The arguments before a spine's first projection, and the eliminations
-    /// from there on.
-    fn leading_args(&self, sp: u32) -> (SmallVec<[V; 8]>, Elims) {
-        let elims = self.elims(sp);
-        let split = elims
-            .iter()
-            .position(|e| matches!(e, Elim::Proj(..)))
-            .unwrap_or(elims.len());
-        let args = elims[..split]
-            .iter()
-            .map(|e| match e {
-                Elim::App(a) => *a,
-                Elim::Proj(..) => unreachable!(),
-            })
-            .collect();
-        (args, elims[split..].iter().copied().collect())
     }
 
     fn neutral_app(&mut self, f: V, elim: Elim) -> V {
@@ -859,7 +1191,7 @@ impl<'a> Engine<'a> {
                 None
             }
         };
-        let (head, prev) = self.spine(f);
+        let (head, prev) = self.view().spine(f);
         let node = self.s.spines[prev as usize];
         let sp = id(self.s.spines.len());
         self.s.spines.push(SpineNode {
@@ -911,108 +1243,15 @@ impl<'a> Engine<'a> {
         e
     }
 
-    #[inline]
-    fn lookup(&self, mut env: EnvId, mut i: u32) -> Result<V> {
-        if i >= self.s.envs[env.0 as usize].len {
-            return Err("loose bound variable".into());
-        }
-        loop {
-            let node = self.s.envs[env.0 as usize];
-            if node.frame != NONE {
-                let frame = &self.s.frames[node.frame as usize];
-                if i >= 64 || frame.mask & (1 << i) == 0 {
-                    return Err("variable outside its pruned environment".into());
-                }
-                let below = frame.mask & ((1u64 << i) - 1);
-                return Ok(self.s.frame_values[(frame.start + below.count_ones()) as usize]);
-            }
-            if i == 0 {
-                return Ok(node.value);
-            }
-            i -= 1;
-            env = node.parent;
-        }
-    }
-
-    #[inline]
-    fn meta(&self, e: Expr) -> Meta {
-        match self.meta.get(e as usize) {
-            Some(&m) => m,
-            None => self.t.meta[e as usize],
-        }
-    }
-
-    /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
-    #[inline]
-    fn mask(&self, e: Expr) -> u64 {
-        self.meta(e).mask
-    }
-
-    #[inline]
-    fn node(&self, e: Expr) -> &Node {
-        match self.nodes.get(e as usize) {
-            Some(n) => n,
-            None => &self.t.nodes[e as usize],
-        }
-    }
-
-    #[inline]
-    fn loose(&self, e: Expr) -> u64 {
-        self.meta(e).loose
-    }
-
-    /// Whether `e` mentions a local; only an engine with locals evaluates
-    /// such terms.
-    #[inline]
-    fn has_free(&self, e: Expr) -> bool {
-        !self.locals.is_empty() && self.free(e) > 0
-    }
-
-    #[inline]
-    fn free(&self, e: Expr) -> u32 {
-        self.meta(e).free
-    }
-
-    #[inline]
-    fn polymorphic(&self, e: Expr) -> bool {
-        self.meta(e).polymorphic
-    }
-
-    /// The head of an application and its arguments, last to first: in
-    /// `buf` when there are at most `SPINE`, otherwise in `spill`.
-    #[inline(always)]
-    fn peel_apps<'b>(
-        &self,
-        mut e: Expr,
-        buf: &'b mut [Expr; SPINE],
-        spill: &'b mut Vec<Expr>,
-    ) -> (Expr, &'b [Expr]) {
-        let mut n = 0;
-        while let Node::App(f, a) = *self.node(e) {
-            if n == SPINE {
-                spill.extend_from_slice(buf);
-                while let Node::App(f, a) = *self.node(e) {
-                    spill.push(a);
-                    e = f;
-                }
-                return (e, spill);
-            }
-            buf[n] = a;
-            n += 1;
-            e = f;
-        }
-        (e, &buf[..n])
-    }
-
     /// The environment to evaluate (and key) `e` under: just the values of
     /// the variables `e` mentions, so that every context agreeing on them
     /// shares the result.
     #[inline]
     fn key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
-        if self.loose(e) == 0 {
-            return Ok(self.root_of(env));
+        if self.view().loose(e) == 0 {
+            return Ok(self.view().root_of(env));
         }
-        let m = self.mask(e);
+        let m = self.view().mask(e);
         let node = self.s.envs[env.0 as usize];
         if m == ALL_VARIABLES || m == node.presence {
             return Ok(env);
@@ -1087,6 +1326,16 @@ impl<'a> Engine<'a> {
 
     /// Append the values of the variables of `m` in `env` to the frame table,
     /// in increasing order, from one walk down the environment.
+    /// Pushes the values of `frame` at the positions in `bits`.
+    #[inline]
+    fn push_frame_values(&mut self, frame: Frame, mut bits: u64) {
+        while bits != 0 {
+            let below = frame.mask & ((1u64 << bits.trailing_zeros()) - 1);
+            let v = self.s.frame_values[(frame.start + below.count_ones()) as usize];
+            self.s.frame_values.push(v);
+            bits &= bits - 1;
+        }
+    }
     fn push_values(&mut self, env: EnvId, m: u64) -> Result<()> {
         if 64 - m.leading_zeros() > self.s.envs[env.0 as usize].len {
             return Err("loose bound variable".into());
@@ -1099,13 +1348,7 @@ impl<'a> Engine<'a> {
                 if rest & !frame.mask != 0 {
                     return Err("variable outside its pruned environment".into());
                 }
-                let mut bits = rest;
-                while bits != 0 {
-                    let below = frame.mask & ((1u64 << bits.trailing_zeros()) - 1);
-                    let v = self.s.frame_values[(frame.start + below.count_ones()) as usize];
-                    self.s.frame_values.push(v);
-                    bits &= bits - 1;
-                }
+                self.push_frame_values(frame, rest);
                 break;
             }
             if bits & 1 << base != 0 {
@@ -1118,20 +1361,13 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    fn root_of(&self, env: EnvId) -> EnvId {
-        match self.s.envs[env.0 as usize].subst {
-            NONE => ROOT,
-            s => self.s.substs[s as usize].root,
-        }
-    }
-
     /// The root environment of constant `n`'s universe substitution.
     fn subst_root(&mut self, n: Name, levels: List) -> Result<EnvId> {
-        let d = self.decl(n)?;
-        let identity = d.params.len() == self.levels(levels).len()
+        let d = self.view().decl(n)?;
+        let identity = d.params.len() == self.view().levels(levels).len()
             && d.params
                 .iter()
-                .zip(self.levels(levels))
+                .zip(self.view().levels(levels))
                 .all(|(&p, &l)| matches!(self.s.u.levels[l as usize], Univ::Param(q) if q == p));
         if identity {
             return Ok(ROOT);
@@ -1170,7 +1406,7 @@ impl<'a> Engine<'a> {
         }
         let subst = &self.s.substs[s as usize];
         let params = subst.params.clone();
-        let levels: Vec<Level> = self.levels(subst.levels).to_vec();
+        let levels: Vec<Level> = self.view().levels(subst.levels).to_vec();
         let r = if params.len() == levels.len() {
             self.s.u.subst_level(l, &params, &levels)
         } else {
@@ -1188,8 +1424,11 @@ impl<'a> Engine<'a> {
         if let Some(&r) = self.s.subst_lists.get(&(s, list)) {
             return r;
         }
-        let levels = self.levels(list).to_vec();
-        let substituted: Vec<Level> = levels.iter().map(|&l| self.subst_level(env, l)).collect();
+        let levels = self.view().levels(list).to_vec();
+        let mut substituted = Vec::with_capacity(levels.len());
+        for &l in &levels {
+            substituted.push(self.subst_level(env, l));
+        }
         let r = self.list(&substituted);
         self.s.subst_lists.insert((s, list), r);
         r
@@ -1231,12 +1470,11 @@ impl<'a> Engine<'a> {
         if let Some(&l) = self.s.const_lists.get(&e) {
             return l;
         }
-        let Node::Const(_, us) = self.node(e) else {
-            unreachable!("universe arguments of a non-constant")
-        };
-        let levels: SmallVec<[Level; 4]> = us.iter().copied().collect();
-        let levels: SmallVec<[Level; 4]> =
-            levels.into_iter().map(|l| self.import_level(l)).collect();
+        let us = self.view().universe_args(e);
+        let mut levels = SmallVec::<[Level; 4]>::with_capacity(us.len());
+        for &l in &us {
+            levels.push(self.import_level(l));
+        }
         let l = self.list(&levels);
         if (e as usize) < self.t.nodes.base_len() {
             self.s.const_lists.insert(e, l);
@@ -1246,10 +1484,10 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ evaluation
 
-    #[inline]
+    #[inline(always)]
     fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match *self.node(e) {
-            Node::Bound(i) => self.lookup(env, i),
+        match *self.view().node(e) {
+            Node::Bound(i) => self.view().lookup(env, i),
             Node::App(..) | Node::Lam(..) | Node::Pi(..) | Node::Let(..) | Node::Proj(..) => {
                 self.eval_memo(env, e)
             }
@@ -1259,7 +1497,7 @@ impl<'a> Engine<'a> {
 
     #[inline(never)]
     fn eval_leaf(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match *self.node(e) {
+        match *self.view().node(e) {
             Node::Free(i) => self.local(i),
             Node::Sort(l) => {
                 let key = pack(self.s.envs[env.0 as usize].subst, e);
@@ -1298,7 +1536,7 @@ impl<'a> Engine<'a> {
     /// variables it mentions.
     #[inline(never)]
     fn eval_memo(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        if self.has_free(e) {
+        if self.view().has_free(e) {
             return self.guarded(|en| en.eval_compound(env, e));
         }
         let key = self.key_env(env, e)?;
@@ -1314,7 +1552,7 @@ impl<'a> Engine<'a> {
         if let Some(&v) = self.s.literals.get(&e) {
             return v;
         }
-        let v = match self.node(e) {
+        let v = match self.view().node(e) {
             Node::Nat(n) => {
                 let n = (**n).clone();
                 self.nat(n)
@@ -1348,47 +1586,11 @@ impl<'a> Engine<'a> {
     }
 
     fn eval_compound(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        match *self.node(e) {
-            Node::App(..) => {
-                let (mut buf, mut spill) = ([0; SPINE], Vec::new());
-                let (head, args) = self.peel_apps(e, &mut buf, &mut spill);
-                let mut f = self.eval(env, head)?;
-                // The arguments are last to first.
-                let mut i = args.len();
-                while i > 0 {
-                    i -= 1;
-                    let a = self.eval(env, args[i])?;
-                    let Val::Lam(_, lenv, mut body) = self.val(f) else {
-                        f = self.apply(f, a)?;
-                        continue;
-                    };
-                    // Consecutive lambdas take their arguments at once.
-                    let mut lenv = self.extend(lenv, a);
-                    while i > 0
-                        && let Node::Lam(_, b) = *self.node(body)
-                    {
-                        i -= 1;
-                        let a = self.eval(env, args[i])?;
-                        lenv = self.extend(lenv, a);
-                        body = b;
-                    }
-                    f = self.eval(lenv, body)?;
-                }
-                Ok(f)
-            }
+        match *self.view().node(e) {
+            Node::App(..) => self.eval_app(env, e),
             Node::Lam(d, b) => Ok(self.push(Val::Lam(d, env, b))),
             Node::Pi(d, b) => Ok(self.push(Val::Pi(d, env, b))),
-            Node::Let(_, mut value, mut body) => {
-                let mut env = env;
-                loop {
-                    let v = self.eval(env, value)?;
-                    env = self.extend(env, v);
-                    match *self.node(body) {
-                        Node::Let(_, v, b) => (value, body) = (v, b),
-                        _ => return self.eval(env, body),
-                    }
-                }
-            }
+            Node::Let(_, value, body) => self.eval_let(env, value, body),
             Node::Proj(n, i, s) => {
                 let s = self.eval(env, s)?;
                 self.project(s, n, i)
@@ -1398,15 +1600,15 @@ impl<'a> Engine<'a> {
     }
 
     fn apply(&mut self, f: V, a: V) -> Result<V> {
-        match self.val(f) {
+        match self.view().val(f) {
             Val::Lam(_, env, body) => {
                 let env = self.extend(env, a);
                 self.eval(env, body)
             }
             Val::Neutral(Head::Const(n, _, Class::Constructor), 0)
-                if Some(n) == self.known.nat_succ && self.nat_value(a).is_some() =>
+                if Some(n) == self.known.nat_succ && self.view().nat_value(a).is_some() =>
             {
-                let n = self.nat_value(a).unwrap() + BigUint::one();
+                let n = self.view().nat_value(a).unwrap() + BigUint::one();
                 Ok(self.nat(n))
             }
             Val::Neutral(..) => Ok(self.neutral_app(f, Elim::App(a))),
@@ -1414,19 +1616,68 @@ impl<'a> Engine<'a> {
         }
     }
 
+    #[inline]
+    fn eval_app(&mut self, env: EnvId, e: Expr) -> Result<V> {
+        let (mut buf, mut spill) = ([0; SPINE], Vec::new());
+        let (head, args) = self.view().peel_apps(e, &mut buf, &mut spill);
+        let mut f = self.eval(env, head)?;
+        // The arguments are last to first.
+        let mut i = args.len();
+        while i > 0 {
+            i -= 1;
+            let a = self.eval(env, args[i])?;
+            let Val::Lam(_, lenv, body) = self.view().val(f) else {
+                f = self.apply(f, a)?;
+                continue;
+            };
+            let lenv = self.extend(lenv, a);
+            let (lenv, body, next) = self.eval_lam_args(env, args, i, lenv, body)?;
+            i = next;
+            f = self.eval(lenv, body)?;
+        }
+        Ok(f)
+    }
+    /// Extends `lenv` by the arguments before `args[i]`, last to first,
+    /// while `body` is a λ, as consecutive λs take their arguments at once.
+    /// Returns the environment, the remaining body and the number of
+    /// arguments left.
+    #[inline]
+    fn eval_lam_args(
+        &mut self,
+        env: EnvId,
+        args: &[Expr],
+        mut i: usize,
+        mut lenv: EnvId,
+        mut body: Expr,
+    ) -> Result<(EnvId, Expr, usize)> {
+        while i > 0
+            && let Node::Lam(_, b) = *self.view().node(body)
+        {
+            i -= 1;
+            let a = self.eval(env, args[i])?;
+            lenv = self.extend(lenv, a);
+            body = b;
+        }
+        Ok((lenv, body, i))
+    }
+    /// Evaluates a chain of `let`s, the first binding `value` in `body`.
+    #[inline]
+    fn eval_let(&mut self, mut env: EnvId, mut value: Expr, mut body: Expr) -> Result<V> {
+        loop {
+            let v = self.eval(env, value)?;
+            env = self.extend(env, v);
+            match *self.view().node(body) {
+                Node::Let(_, v, b) => (value, body) = (v, b),
+                _ => return self.eval(env, body),
+            }
+        }
+    }
     fn apply_many(&mut self, mut f: V, args: &[V]) -> Result<V> {
         let mut i = 0;
         while i < args.len() {
-            if let Val::Lam(_, env, mut body) = self.val(f) {
-                let mut env = self.extend(env, args[i]);
-                i += 1;
-                while i < args.len()
-                    && let Node::Lam(_, b) = *self.node(body)
-                {
-                    env = self.extend(env, args[i]);
-                    body = b;
-                    i += 1;
-                }
+            if let Val::Lam(_, env, body) = self.view().val(f) {
+                let (env, body, next) = self.enter_lams(env, body, args, i);
+                i = next;
                 f = self.eval(env, body)?;
             } else {
                 f = self.apply(f, args[i])?;
@@ -1434,6 +1685,28 @@ impl<'a> Engine<'a> {
             }
         }
         Ok(f)
+    }
+    /// Extends `env` by `args[i]` and the following arguments while `body`
+    /// is a λ, as consecutive λs take their arguments at once. Returns the
+    /// environment, the remaining body and the index of the next argument.
+    #[inline]
+    fn enter_lams(
+        &mut self,
+        env: EnvId,
+        mut body: Expr,
+        args: &[V],
+        mut i: usize,
+    ) -> (EnvId, Expr, usize) {
+        let mut env = self.extend(env, args[i]);
+        i += 1;
+        while i < args.len()
+            && let Node::Lam(_, b) = *self.view().node(body)
+        {
+            env = self.extend(env, args[i]);
+            body = b;
+            i += 1;
+        }
+        (env, body, i)
     }
 
     fn apply_elims(&mut self, mut f: V, elims: &[Elim]) -> Result<V> {
@@ -1446,7 +1719,7 @@ impl<'a> Engine<'a> {
                     args.clear();
                     // A reduction projects out of the structure's weak head
                     // normal form; evaluation leaves projections lazy.
-                    if self.reducible(f) {
+                    if self.view().reducible(f) {
                         f = self.whnf(f)?;
                     }
                     f = self.project(f, n, i)?;
@@ -1457,23 +1730,23 @@ impl<'a> Engine<'a> {
     }
 
     fn project(&mut self, s: V, n: Name, i: u32) -> Result<V> {
-        let s = match self.val(s) {
+        let s = match self.view().val(s) {
             Val::Str(_) => {
                 let c = self.string_constructor(s)?;
                 self.whnf(c)?
             }
             _ => s,
         };
-        let Val::Neutral(head, sp) = self.val(s) else {
+        let Val::Neutral(head, sp) = self.view().val(s) else {
             return Err("projection of a non-structure value".into());
         };
         if let Head::Const(c, _, Class::Constructor) = head
-            && !self.has_projections(sp)
-            && let Kind::Constructor { induct, params, .. } = self.decl(c)?.kind
+            && !self.view().has_projections(sp)
+            && let Kind::Constructor { induct, params, .. } = self.view().decl(c)?.kind
             && induct == n
-            && ((params + i as usize) as u32) < self.spine_len(sp)
+            && ((params + i as usize) as u32) < self.view().spine_len(sp)
         {
-            return Ok(self.args(sp)[params + i as usize]);
+            return Ok(self.view().args(sp)[params + i as usize]);
         }
         Ok(self.neutral_app(s, Elim::Proj(n, i)))
     }
@@ -1482,17 +1755,13 @@ impl<'a> Engine<'a> {
         if self.s.vals[v.0 as usize].dom != NONE {
             return Ok(V(self.s.vals[v.0 as usize].dom));
         }
-        let d = match self.val(v) {
+        let d = match self.view().val(v) {
             Val::Lam(d, env, _) | Val::Pi(d, env, _) => self.eval(env, d)?,
             Val::LamType(d, ..) => d,
             _ => unreachable!("domain of a non-binder"),
         };
         self.s.vals[v.0 as usize].dom = d.0;
         Ok(d)
-    }
-
-    fn is_pi(&self, v: V) -> bool {
-        matches!(self.val(v), Val::Pi(..) | Val::LamType(..))
     }
 
     /// A type as a value, evaluating it if it is still a term.
@@ -1507,13 +1776,13 @@ impl<'a> Engine<'a> {
     /// term, otherwise its weak head normal form.
     fn ty_pi(&mut self, t: Ty) -> Result<Pi> {
         if let Ty::Term(env, e) = t
-            && let Node::Pi(d, b) = *self.node(e)
+            && let Node::Pi(d, b) = *self.view().node(e)
         {
             return Ok(Pi::Term(env, d, b));
         }
         let v = self.ty_value(t)?;
         let p = self.whnf(v)?;
-        match self.val(p) {
+        match self.view().val(p) {
             Val::Pi(_, env, b) => Ok(Pi::Closure(p, env, b)),
             Val::LamType(..) => Ok(Pi::Value(p)),
             _ => Err("function type expected".into()),
@@ -1530,7 +1799,7 @@ impl<'a> Engine<'a> {
     /// Whether the codomain mentions the bound variable.
     fn pi_uses_binder(&mut self, pi: Pi) -> bool {
         match pi {
-            Pi::Term(_, _, b) | Pi::Closure(_, _, b) => self.mask(b) & 1 != 0,
+            Pi::Term(_, _, b) | Pi::Closure(_, _, b) => self.view().mask(b) & 1 != 0,
             Pi::Value(p) => !self.binds_unused(p),
         }
     }
@@ -1545,7 +1814,7 @@ impl<'a> Engine<'a> {
 
     /// Instantiate a Pi (or a lambda's type) with argument `a`.
     fn instantiate(&mut self, p: V, a: V) -> Result<V> {
-        match self.val(p) {
+        match self.view().val(p) {
             Val::Pi(_, env, body) => {
                 let env = self.extend(env, a);
                 self.eval(env, body)
@@ -1562,25 +1831,25 @@ impl<'a> Engine<'a> {
 
     fn string_parts(&mut self) -> Result<(Name, Name, Name, Name, Name)> {
         Ok((
-            self.known(self.known.char_, "Char")?,
-            self.known(self.known.list_nil, "List.nil")?,
-            self.known(self.known.list_cons, "List.cons")?,
-            self.known(self.known.char_of_nat, "Char.ofNat")?,
-            self.known(self.known.string_of_list, "String.ofList")?,
+            self.view().known(self.known.char_, "Char")?,
+            self.view().known(self.known.list_nil, "List.nil")?,
+            self.view().known(self.known.list_cons, "List.cons")?,
+            self.view().known(self.known.char_of_nat, "Char.ofNat")?,
+            self.view().known(self.known.string_of_list, "String.ofList")?,
         ))
     }
 
-    /// The list of characters of a string literal, built from the tail; each
-    /// prefix is passed to `visit` as it is built.
+    /// The list of characters of a string literal, built from the tail; with
+    /// `check`, each prefix is type-checked as it is built.
     fn string_list(
         &mut self,
         s: V,
-        mut visit: impl FnMut(&mut Self, V) -> Result<()>,
+        check: bool,
     ) -> Result<V> {
-        let Val::Str(e) = self.val(s) else {
+        let Val::Str(e) = self.view().val(s) else {
             unreachable!("string_list of a non-string")
         };
-        let Node::Str(text) = self.node(e).clone() else {
+        let Node::Str(text) = self.view().node(e).clone() else {
             unreachable!("string literal term")
         };
         let (char_, nil, cons, of_nat, _) = self.string_parts()?;
@@ -1589,21 +1858,25 @@ impl<'a> Engine<'a> {
         let cons = self.named(cons, &[0]);
         let of_nat = self.named(of_nat, &[]);
         let mut list = self.apply(nil, char_ty)?;
-        visit(self, list)?;
+        if check {
+            self.checked_type(list)?;
+        }
         let cons = self.apply(cons, char_ty)?;
         for c in text.chars().rev() {
             let code = self.nat(BigUint::from(c as u32));
             let ch = self.apply(of_nat, code)?;
             let partial = self.apply(cons, ch)?;
             list = self.apply(partial, list)?;
-            visit(self, list)?;
+            if check {
+                self.checked_type(list)?;
+            }
         }
         Ok(list)
     }
 
     /// A string literal's constructor form `String.ofList [c₁, …]`.
     fn string_constructor(&mut self, s: V) -> Result<V> {
-        let list = self.string_list(s, |_, _| Ok(()))?;
+        let list = self.string_list(s, false)?;
         let (.., of_list) = self.string_parts()?;
         let of_list = self.named(of_list, &[]);
         self.apply(of_list, list)
@@ -1612,19 +1885,19 @@ impl<'a> Engine<'a> {
     /// The type of a string literal: `String`, after checking (in checking
     /// mode) that its constructor form has type `String`.
     fn string_type(&mut self, s: V, check: bool) -> Result<V> {
-        let string = self.known(self.known.string, "String")?;
+        let string = self.view().known(self.known.string, "String")?;
         let string = self.named(string, &[]);
         if !check {
             return Ok(string);
         }
-        let Val::Str(e) = self.val(s) else {
+        let Val::Str(e) = self.view().val(s) else {
             unreachable!("string_type of a non-string")
         };
         if self.s.string_types.contains_key(&(e, self.scope)) {
             return Ok(string);
         }
         // Check from the tail outward, so each step finds its tail's type cached.
-        let list = self.string_list(s, |en, l| en.checked_type(l).map(|_| ()))?;
+        let list = self.string_list(s, true)?;
         let (.., of_list) = self.string_parts()?;
         let of_list = self.named(of_list, &[]);
         let constructor = self.apply(of_list, list)?;
@@ -1638,12 +1911,12 @@ impl<'a> Engine<'a> {
 
     /// A natural number as a constructor application, for iota reduction.
     fn nat_constructor(&mut self, v: V) -> Result<V> {
-        let n = self.nat_value(v).unwrap().clone();
+        let n = self.view().nat_value(v).unwrap().clone();
         if n.is_zero() {
-            let zero = self.known(self.known.nat_zero, "Nat.zero")?;
+            let zero = self.view().known(self.known.nat_zero, "Nat.zero")?;
             Ok(self.named(zero, &[]))
         } else {
-            let succ = self.known(self.known.nat_succ, "Nat.succ")?;
+            let succ = self.view().known(self.known.nat_succ, "Nat.succ")?;
             let succ = self.named(succ, &[]);
             let pred = self.nat(n - BigUint::one());
             Ok(self.neutral_app(succ, Elim::App(pred)))
@@ -1656,21 +1929,21 @@ impl<'a> Engine<'a> {
         let mut succs = 0u64;
         loop {
             v = self.whnf(v)?;
-            if let Some(n) = self.nat_value(v) {
+            if let Some(n) = self.view().nat_value(v) {
                 return Ok(Some(n + succs));
             }
-            let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.val(v) else {
+            let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.view().val(v) else {
                 return Ok(None);
             };
             if Some(c) == self.known.nat_zero && sp == 0 {
                 return Ok(Some(BigUint::from(succs)));
             }
             if Some(c) == self.known.nat_succ
-                && self.spine_len(sp) == 1
-                && !self.has_projections(sp)
+                && self.view().spine_len(sp) == 1
+                && !self.view().has_projections(sp)
             {
                 succs += 1;
-                v = self.args(sp)[0];
+                v = self.view().args(sp)[0];
                 continue;
             }
             return Ok(None);
@@ -1680,7 +1953,7 @@ impl<'a> Engine<'a> {
     // ------------------------------------------------------------ reduction
 
     pub fn whnf(&mut self, v: V) -> Result<V> {
-        if !matches!(self.val(v), Val::Neutral(..)) {
+        if !matches!(self.view().val(v), Val::Neutral(..)) {
             return Ok(v);
         }
         if self.s.vals[v.0 as usize].whnf != NONE {
@@ -1693,7 +1966,7 @@ impl<'a> Engine<'a> {
                 break;
             }
             match self.step(cur)? {
-                Some(r) if matches!(self.val(r), Val::Neutral(..)) => cur = r,
+                Some(r) if matches!(self.view().val(r), Val::Neutral(..)) => cur = r,
                 Some(r) => {
                     cur = r;
                     break;
@@ -1705,20 +1978,9 @@ impl<'a> Engine<'a> {
         Ok(cur)
     }
 
-    fn reducible(&self, v: V) -> bool {
-        match self.val(v) {
-            Val::Neutral(Head::Const(_, _, c), _) => matches!(
-                c,
-                Class::Definition | Class::Recursor | Class::QuotLift | Class::QuotInd
-            ),
-            Val::Neutral(Head::Local(id), _) => self.s.locals[id as usize].value.is_some(),
-            _ => false,
-        }
-    }
-
     /// One head reduction step (delta, iota, quotient, let-local), if any.
     fn step(&mut self, v: V) -> Result<Option<V>> {
-        let Val::Neutral(head, sp) = self.val(v) else {
+        let Val::Neutral(head, sp) = self.view().val(v) else {
             return Ok(None);
         };
         match self.s.vals[v.0 as usize].red {
@@ -1740,7 +2002,7 @@ impl<'a> Engine<'a> {
             Head::Local(id) => match en.s.locals[id as usize].value {
                 Some(value) => {
                     let h = en.eval(ROOT, value)?;
-                    let elims = en.elims(sp);
+                    let elims = en.view().elims(sp);
                     en.apply_elims(h, &elims).map(Some)
                 }
                 None => Ok(None),
@@ -1759,11 +2021,11 @@ impl<'a> Engine<'a> {
         if let Some(&v) = self.s.unfolded.get(&(n, levels)) {
             return Ok(Some(v));
         }
-        let d = self.decl(n)?;
+        let d = self.view().decl(n)?;
         let Kind::Definition { value, .. } = d.kind else {
             return Ok(None);
         };
-        if d.unsafe_ || d.partial || d.params.len() != self.levels(levels).len() {
+        if d.unsafe_ || d.partial || d.params.len() != self.view().levels(levels).len() {
             return Ok(None);
         }
         let root = self.subst_root(n, levels)?;
@@ -1779,23 +2041,23 @@ impl<'a> Engine<'a> {
         let Some(h) = self.definition(n, levels)? else {
             return Ok(None);
         };
-        let elims = self.elims(sp);
+        let elims = self.view().elims(sp);
         self.apply_elims(h, &elims).map(Some)
     }
 
     /// Binary Nat operations on numerals, computed with big integers when the
     /// operation's whole defining package is the pinned reference.
     fn native_arithmetic(&mut self, n: Name, sp: u32) -> Result<Option<V>> {
-        if self.spine_len(sp) != 2 || self.has_projections(sp) {
+        if self.view().spine_len(sp) != 2 || self.view().has_projections(sp) {
             return Ok(None);
         }
-        let Some(op) = nat_op(self.name(n)) else {
+        let Some(op) = nat_op(self.view().name(n)) else {
             return Ok(None);
         };
         let authorized = match self.s.native.get(&n) {
             Some(&yes) => yes,
             None => {
-                let yes = crate::native::authorized(self.t, self.env, n);
+                let yes = crate::native::authorized(&self.t, self.env, n);
                 self.s.native.insert(n, yes);
                 yes
             }
@@ -1803,8 +2065,8 @@ impl<'a> Engine<'a> {
         if !authorized {
             return Ok(None);
         }
-        let args = self.args(sp);
-        if !self.eager && !(self.closed(args[0]) && self.closed(args[1])) {
+        let args = self.view().args(sp);
+        if !self.eager && !(self.view().closed(args[0]) && self.view().closed(args[1])) {
             return Ok(None);
         }
         let Some(a) = self.as_nat(args[0])? else {
@@ -1817,9 +2079,9 @@ impl<'a> Engine<'a> {
             NatOp::Beq | NatOp::Ble => {
                 let yes = if op == NatOp::Beq { a == b } else { a <= b };
                 let k = if yes {
-                    self.known(self.known.bool_true, "Bool.true")?
+                    self.view().known(self.known.bool_true, "Bool.true")?
                 } else {
-                    self.known(self.known.bool_false, "Bool.false")?
+                    self.view().known(self.known.bool_false, "Bool.false")?
                 };
                 return Ok(Some(self.named(k, &[])));
             }
@@ -1871,51 +2133,8 @@ impl<'a> Engine<'a> {
         Ok(Some(self.nat(result)))
     }
 
-    /// Whether a value mentions no bound variable.
-    fn closed(&self, v: V) -> bool {
-        let mut todo = vec![v];
-        let mut seen = FxHashSet::default();
-        while let Some(v) = todo.pop() {
-            if !seen.insert(v) {
-                continue;
-            }
-            match self.val(v) {
-                Val::Neutral(Head::Var(..), _) => return false,
-                Val::Neutral(_, mut sp) => {
-                    while sp != 0 {
-                        let node = self.s.spines[sp as usize];
-                        if let Elim::App(a) = node.elim {
-                            todo.push(a);
-                        }
-                        sp = node.prev;
-                    }
-                }
-                Val::Lam(_, env, _) | Val::Pi(_, env, _) | Val::LamType(_, env, _) => {
-                    let mut e = env;
-                    while self.s.envs[e.0 as usize].len > 0 {
-                        let node = self.s.envs[e.0 as usize];
-                        if node.frame != NONE {
-                            let frame = &self.s.frames[node.frame as usize];
-                            let start = frame.start as usize;
-                            let len = frame.mask.count_ones() as usize;
-                            todo.extend(self.s.frame_values[start..start + len].iter().copied());
-                            break;
-                        }
-                        todo.push(node.value);
-                        e = node.parent;
-                    }
-                    if let Val::LamType(d, ..) = self.val(v) {
-                        todo.push(d);
-                    }
-                }
-                _ => {}
-            }
-        }
-        true
-    }
-
     fn iota(&mut self, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
-        let d = self.decl(n)?;
+        let d = self.view().decl(n)?;
         let Kind::Recursor {
             params,
             indices,
@@ -1928,10 +2147,10 @@ impl<'a> Engine<'a> {
         else {
             return Ok(None);
         };
-        if d.params.len() != self.levels(levels).len() {
+        if d.params.len() != self.view().levels(levels).len() {
             return Ok(None);
         }
-        let (args, rest) = self.leading_args(sp);
+        let (args, rest) = self.view().leading_args(sp);
         let major_index = params + motives + minors + indices;
         if args.len() <= major_index {
             return Ok(None);
@@ -1950,17 +2169,11 @@ impl<'a> Engine<'a> {
         // A structure's major premise is expanded into its projections before
         // it is reduced: the result is the same (eta holds for structures),
         // and a major premise without a weak head normal form needs none.
-        let constructor = |en: &Self, v: V| {
-            matches!(
-                en.val(v),
-                Val::Neutral(Head::Const(_, _, Class::Constructor), _)
-            )
-        };
-        if !constructor(self, major) {
+        if !self.view().is_constructor(major) {
             major = self.structure_eta(induct, major)?;
         }
         major = self.whnf(major)?;
-        major = match self.val(major) {
+        major = match self.view().val(major) {
             Val::Nat(_) => self.nat_constructor(major)?,
             Val::Str(_) => {
                 let c = self.string_constructor(major)?;
@@ -1968,7 +2181,7 @@ impl<'a> Engine<'a> {
             }
             _ => major,
         };
-        let Val::Neutral(Head::Const(c, _, Class::Constructor), csp) = self.val(major) else {
+        let Val::Neutral(Head::Const(c, _, Class::Constructor), csp) = self.view().val(major) else {
             return Ok(None);
         };
         let Some(rule) = rules.iter().find(|r| r.ctor == c) else {
@@ -1978,13 +2191,13 @@ impl<'a> Engine<'a> {
             params: ctor_params,
             fields,
             ..
-        } = self.decl(c)?.kind
+        } = self.view().decl(c)?.kind
         else {
             return Ok(None);
         };
-        if self.has_projections(csp)
+        if self.view().has_projections(csp)
             || fields != rule.nfields
-            || self.spine_len(csp) as usize != ctor_params + fields
+            || self.view().spine_len(csp) as usize != ctor_params + fields
         {
             return Ok(None);
         }
@@ -2013,9 +2226,8 @@ impl<'a> Engine<'a> {
                 v
             }
         };
-        let ctor_args = self.args(csp);
-        let mut applied: SmallVec<[V; 16]> =
-            args[..params + motives + minors].iter().copied().collect();
+        let ctor_args = self.view().args(csp);
+        let mut applied = SmallVec::<[V; 16]>::from_slice(&args[..params + motives + minors]);
         applied.extend_from_slice(&ctor_args[ctor_args.len() - rule.nfields..]);
         applied.extend_from_slice(&args[major_index + 1..]);
         let r = self.apply_many(rhs, &applied)?;
@@ -2026,20 +2238,20 @@ impl<'a> Engine<'a> {
     fn k_constructor(&mut self, induct: Name, params: usize, major: V) -> Result<Option<V>> {
         let ty = self.value_type(major)?;
         let ty = self.whnf(ty)?;
-        let Val::Neutral(Head::Const(i, ls, _), sp) = self.val(ty) else {
+        let Val::Neutral(Head::Const(i, ls, _), sp) = self.view().val(ty) else {
             return Ok(None);
         };
-        if i != induct || self.has_projections(sp) || (self.spine_len(sp) as usize) < params {
+        if i != induct || self.view().has_projections(sp) || (self.view().spine_len(sp) as usize) < params {
             return Ok(None);
         }
-        let Kind::Inductive { ref ctors, .. } = self.decl(i)?.kind else {
+        let Kind::Inductive { ref ctors, .. } = self.view().decl(i)?.kind else {
             return Ok(None);
         };
         let Some(&ctor) = ctors.first() else {
             return Ok(None);
         };
         let c = self.constant(ctor, ls);
-        let type_args = self.args(sp);
+        let type_args = self.view().args(sp);
         let c = self.apply_many(c, &type_args[..params])?;
         let ct = self.value_type(c)?;
         Ok(if self.conv_types(ct, ty)? {
@@ -2049,23 +2261,18 @@ impl<'a> Engine<'a> {
         })
     }
 
-    fn nonrec_structure(&self, n: Name) -> bool {
-        matches!(&self.env.decls.get(&n).map(|d| &d.kind),
-            Some(Kind::Inductive { indices: 0, ctors, recursive: false, .. }) if ctors.len() == 1)
-    }
-
     /// A structure's major premise as its constructor applied to projections,
     /// when the structure is not a proposition or has only proof fields.
     fn structure_eta(&mut self, induct: Name, major: V) -> Result<V> {
-        if !self.nonrec_structure(induct) || !matches!(self.val(major), Val::Neutral(..)) {
+        if !self.view().nonrec_structure(induct) || !matches!(self.view().val(major), Val::Neutral(..)) {
             return Ok(major);
         }
         let ty = self.value_type(major)?;
         let ty = self.whnf(ty)?;
-        let Val::Neutral(Head::Const(i, ls, _), sp) = self.val(ty) else {
+        let Val::Neutral(Head::Const(i, ls, _), sp) = self.view().val(ty) else {
             return Ok(major);
         };
-        if i != induct || self.has_projections(sp) {
+        if i != induct || self.view().has_projections(sp) {
             return Ok(major);
         }
         if self.is_prop_type(ty)? && !self.proof_only_structure(induct, ls, sp)? {
@@ -2073,15 +2280,15 @@ impl<'a> Engine<'a> {
         }
         let Kind::Inductive {
             params, ref ctors, ..
-        } = self.decl(induct)?.kind
+        } = self.view().decl(induct)?.kind
         else {
             return Ok(major);
         };
         let ctor = ctors[0];
-        let Kind::Constructor { fields, .. } = self.decl(ctor)?.kind else {
+        let Kind::Constructor { fields, .. } = self.view().decl(ctor)?.kind else {
             return Ok(major);
         };
-        let type_args = self.args(sp);
+        let type_args = self.view().args(sp);
         if type_args.len() < params {
             return Ok(major);
         }
@@ -2099,15 +2306,15 @@ impl<'a> Engine<'a> {
     fn proof_only_structure(&mut self, induct: Name, ls: List, sp: u32) -> Result<bool> {
         let Kind::Inductive {
             params, ref ctors, ..
-        } = self.decl(induct)?.kind
+        } = self.view().decl(induct)?.kind
         else {
             return Ok(false);
         };
         let mut ty = self.const_type(ctors[0], ls)?;
-        let type_args = self.args(sp);
+        let type_args = self.view().args(sp);
         for &a in &type_args[..params] {
             let p = self.whnf(ty)?;
-            if !self.is_pi(p) {
+            if !self.view().is_pi(p) {
                 return Ok(false);
             }
             ty = self.instantiate(p, a)?;
@@ -2118,7 +2325,7 @@ impl<'a> Engine<'a> {
     /// Whether every binder of the telescope `ty` has a proposition as its type.
     fn fields_are_proofs(&mut self, ty: V) -> Result<bool> {
         let p = self.whnf(ty)?;
-        if !self.is_pi(p) {
+        if !self.view().is_pi(p) {
             return Ok(true);
         }
         let dom = self.lam_domain(p)?;
@@ -2137,13 +2344,13 @@ impl<'a> Engine<'a> {
         let mut ty = self.const_type(n, levels)?;
         for &a in prefix {
             let p = self.whnf(ty)?;
-            if !self.is_pi(p) {
+            if !self.view().is_pi(p) {
                 return Err("function type expected".into());
             }
             ty = self.instantiate(p, a)?;
         }
         let p = self.whnf(ty)?;
-        if !self.is_pi(p) {
+        if !self.view().is_pi(p) {
             return Err("function type expected".into());
         }
         self.lam_domain(p)
@@ -2154,19 +2361,19 @@ impl<'a> Engine<'a> {
         let actual = self.whnf(actual)?;
         let expected = self.whnf(expected)?;
         let (Val::Neutral(Head::Const(an, al, _), asp), Val::Neutral(Head::Const(en, el, _), esp)) =
-            (self.val(actual), self.val(expected))
+            (self.view().val(actual), self.view().val(expected))
         else {
             return Ok(false);
         };
         if an != en
-            || self.has_projections(asp)
-            || self.has_projections(esp)
-            || self.spine_len(asp) != self.spine_len(esp)
+            || self.view().has_projections(asp)
+            || self.view().has_projections(esp)
+            || self.view().spine_len(asp) != self.view().spine_len(esp)
             || !self.levels_eq(al, el)
         {
             return Ok(false);
         }
-        let (aa, ea) = (self.args(asp), self.args(esp));
+        let (aa, ea) = (self.view().args(asp), self.view().args(esp));
         for (&a, &e) in aa.iter().zip(ea.iter()) {
             if !self.conv_types(a, e)? {
                 return Ok(false);
@@ -2176,22 +2383,22 @@ impl<'a> Engine<'a> {
     }
 
     fn quot(&mut self, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
-        let major_index = match self.class(n) {
+        let major_index = match self.view().class(n) {
             Class::QuotLift => 5,
             _ => 4,
         };
-        let (args, rest) = self.leading_args(sp);
+        let (args, rest) = self.view().leading_args(sp);
         if args.len() <= major_index {
             return Ok(None);
         }
         let m = self.whnf(args[major_index])?;
-        let Val::Neutral(Head::Const(_, _, Class::QuotMk), msp) = self.val(m) else {
+        let Val::Neutral(Head::Const(_, _, Class::QuotMk), msp) = self.view().val(m) else {
             return Ok(None);
         };
-        if self.spine_len(msp) != 3 || self.has_projections(msp) {
+        if self.view().spine_len(msp) != 3 || self.view().has_projections(msp) {
             return Ok(None);
         }
-        let level = self.levels(levels).first().copied();
+        let level = self.view().levels(levels).first().copied();
         if let Some(level) = level
             && !self.s.u.positive(level)
         {
@@ -2201,7 +2408,7 @@ impl<'a> Engine<'a> {
                 return Err("quotient constructor does not inhabit the major premise".into());
             }
         }
-        let rep = self.args(msp)[2];
+        let rep = self.view().args(msp)[2];
         let r = self.apply(args[3], rep)?;
         let r = self.apply_many(r, &args[major_index + 1..])?;
         self.apply_elims(r, &rest).map(Some)
@@ -2213,9 +2420,9 @@ impl<'a> Engine<'a> {
         if let Some(&v) = self.s.const_types.get(&(n, levels)) {
             return Ok(v);
         }
-        let d = self.decl(n)?;
-        if d.params.len() != self.levels(levels).len() {
-            return Err(format!("universe arity mismatch for {}", self.name(n)).into());
+        let d = self.view().decl(n)?;
+        if d.params.len() != self.view().levels(levels).len() {
+            return Err(format!("universe arity mismatch for {}", self.view().name(n)).into());
         }
         let root = self.subst_root(n, levels)?;
         let v = self.eval(root, d.ty)?;
@@ -2233,14 +2440,14 @@ impl<'a> Engine<'a> {
 
     /// The type of a value, trusting its applications to be well typed.
     fn value_type(&mut self, v: V) -> Result<V> {
-        match self.val(v) {
+        match self.view().val(v) {
             Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => {
                 let l = self.s.u.succ(l);
                 Ok(self.sort(l))
             }
             Val::Nat(_) => {
-                let nat = self.known(self.known.nat, "Nat")?;
+                let nat = self.view().known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
             Val::Str(_) => self.string_type(v, false),
@@ -2273,9 +2480,9 @@ impl<'a> Engine<'a> {
             self.head_type(h)?
         };
         // The prefix of the spine, needed only to type projections.
-        let mut cur = self.has_projections(sp).then(|| self.head_value(h));
+        let mut cur = self.view().has_projections(sp).then(|| self.head_value(h));
         let mut ty = Ty::Value(t);
-        for e in self.elims(sp) {
+        for e in self.view().elims(sp) {
             match e {
                 Elim::App(a) => {
                     let pi = self.ty_pi(ty)?;
@@ -2309,17 +2516,18 @@ impl<'a> Engine<'a> {
     }
 
     fn check_constant(&mut self, n: Name, levels: List) -> Result<()> {
-        let d = self.decl(n)?;
-        if d.params.len() != self.levels(levels).len() {
-            return Err(format!("universe arity mismatch for {}", self.name(n)).into());
+        let d = self.view().decl(n)?;
+        if d.params.len() != self.view().levels(levels).len() {
+            return Err(format!("universe arity mismatch for {}", self.view().name(n)).into());
         }
         if d.unsafe_ || d.partial {
             return Err("safe declaration uses unsafe or partial constant".into());
         }
         if self
+            .view()
             .levels(levels)
             .iter()
-            .any(|&l| !self.s.u.level_allowed(l, self.params))
+            .any(|&l| !self.s.u.level_allowed(l, &self.params))
         {
             return Err("undeclared universe parameter".into());
         }
@@ -2332,10 +2540,10 @@ impl<'a> Engine<'a> {
         if let Some(t) = self.s.checked.get(pack(v.0, self.scope)) {
             return Ok(t);
         }
-        let t = self.guarded(|en| match en.val(v) {
+        let t = self.guarded(|en| match en.view().val(v) {
             Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => {
-                if !en.s.u.level_allowed(l, en.params) {
+                if !en.s.u.level_allowed(l, &en.params) {
                     return Err("undeclared universe parameter".into());
                 }
                 en.value_type(v)
@@ -2383,7 +2591,7 @@ impl<'a> Engine<'a> {
 
     fn sort_level(&mut self, t: V) -> Result<Level> {
         let s = self.whnf(t)?;
-        match self.val(s) {
+        match self.view().val(s) {
             Val::Sort(l) => Ok(l),
             _ => Err("type expected".into()),
         }
@@ -2393,7 +2601,7 @@ impl<'a> Engine<'a> {
     fn type_level(&mut self, ty: V) -> Result<Level> {
         self.guarded(|en| {
             let ty = en.whnf(ty)?;
-            match en.val(ty) {
+            match en.view().val(ty) {
                 Val::Sort(l) => Ok(en.s.u.succ(l)),
                 Val::Pi(..) | Val::LamType(..) => {
                     let dom = en.lam_domain(ty)?;
@@ -2419,7 +2627,7 @@ impl<'a> Engine<'a> {
         if let Some(&r) = self.s.props.get(&ty) {
             return Ok(r);
         }
-        let r = self.guarded(|en| match en.val(ty) {
+        let r = self.guarded(|en| match en.view().val(ty) {
             Val::Sort(_) => Ok(false),
             Val::Pi(..) | Val::LamType(..) => {
                 let dom = en.lam_domain(ty)?;
@@ -2441,10 +2649,10 @@ impl<'a> Engine<'a> {
 
     fn projection_type(&mut self, s: V, st: V, n: Name, i: u32, check: bool) -> Result<V> {
         let st = self.whnf(st)?;
-        let Val::Neutral(Head::Const(sn, ls, _), sp) = self.val(st) else {
+        let Val::Neutral(Head::Const(sn, ls, _), sp) = self.view().val(st) else {
             return Err("projection from non-structure".into());
         };
-        if sn != n || self.has_projections(sp) {
+        if sn != n || self.view().has_projections(sp) {
             return Err("projection structure name mismatch".into());
         }
         let Kind::Inductive {
@@ -2452,17 +2660,17 @@ impl<'a> Engine<'a> {
             indices,
             ref ctors,
             ..
-        } = self.decl(n)?.kind
+        } = self.view().decl(n)?.kind
         else {
             return Err("projection from non-inductive".into());
         };
-        if ctors.len() != 1 || self.spine_len(sp) as usize != params + indices {
+        if ctors.len() != 1 || self.view().spine_len(sp) as usize != params + indices {
             return Err("invalid structure projection".into());
         }
         let prop = check && self.is_prop_type(st)?;
         let invalid = |_| Error::from("invalid structure projection");
         let mut ty = Ty::Value(self.const_type(ctors[0], ls)?);
-        let type_args = self.args(sp);
+        let type_args = self.view().args(sp);
         for &a in &type_args[..params] {
             let pi = self.ty_pi(ty).map_err(invalid)?;
             ty = self.pi_apply(pi, a)?;
@@ -2493,8 +2701,8 @@ impl<'a> Engine<'a> {
     /// Whether a Pi's (or lambda type's) body certainly does not mention its
     /// bound variable.
     fn binds_unused(&mut self, p: V) -> bool {
-        match self.val(p) {
-            Val::Pi(_, _, body) | Val::LamType(_, _, body) => self.mask(body) & 1 == 0,
+        match self.view().val(p) {
+            Val::Pi(_, _, body) | Val::LamType(_, _, body) => self.view().mask(body) & 1 == 0,
             _ => false,
         }
     }
@@ -2504,9 +2712,9 @@ impl<'a> Engine<'a> {
     /// Infer the type of term `e` under `env`; with `check`,
     /// fully check it.
     fn infer(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
-        match *self.node(e) {
+        match *self.view().node(e) {
             Node::Bound(i) => {
-                let v = self.lookup(env, i)?;
+                let v = self.view().lookup(env, i)?;
                 if check {
                     self.checked_type(v)
                 } else {
@@ -2520,7 +2728,7 @@ impl<'a> Engine<'a> {
             Node::Sort(l) => {
                 let l = self.import_level(l);
                 let l = self.subst_level(env, l);
-                if check && !self.s.u.level_allowed(l, self.params) {
+                if check && !self.s.u.level_allowed(l, &self.params) {
                     return Err("undeclared universe parameter".into());
                 }
                 let l = self.s.u.succ(l);
@@ -2548,7 +2756,7 @@ impl<'a> Engine<'a> {
                 Ok(t)
             }
             Node::Nat(_) => {
-                let nat = self.known(self.known.nat, "Nat")?;
+                let nat = self.view().known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
             Node::Str(_) => {
@@ -2556,7 +2764,7 @@ impl<'a> Engine<'a> {
                 self.string_type(s, check)
             }
             _ => {
-                let cacheable = !self.has_free(e);
+                let cacheable = !self.view().has_free(e);
                 let key = if cacheable {
                     self.key_env(env, e)?
                 } else {
@@ -2567,7 +2775,7 @@ impl<'a> Engine<'a> {
                 // has scope 0.
                 let scope = if !check {
                     0
-                } else if self.loose(e) == 0 && !self.polymorphic(e) {
+                } else if self.view().loose(e) == 0 && !self.view().polymorphic(e) {
                     ANY_SCOPE
                 } else {
                     self.scope
@@ -2588,10 +2796,10 @@ impl<'a> Engine<'a> {
     }
 
     fn infer_compound(&mut self, check: bool, env: EnvId, e: Expr) -> Result<V> {
-        match *self.node(e) {
+        match *self.view().node(e) {
             Node::App(..) => {
                 let (mut buf, mut spill) = ([0; SPINE], Vec::new());
-                let (head, args) = self.peel_apps(e, &mut buf, &mut spill);
+                let (head, args) = self.view().peel_apps(e, &mut buf, &mut spill);
                 let mut t = Ty::Value(self.infer(check, env, head)?);
                 for &a in args.iter().rev() {
                     let pi = self.ty_pi(t)?;
@@ -2660,40 +2868,31 @@ impl<'a> Engine<'a> {
     /// Check argument `a` of application `e` against domain `dom`.
     fn check_argument(&mut self, e: Expr, env: EnvId, a: Expr, dom: V) -> Result<()> {
         let previous = self.eager;
-        self.eager |= self.is_eager_argument(a);
-        let r = self
-            .infer(true, env, a)
-            .and_then(|at| self.conv_types(dom, at));
+        self.eager |= self.view().is_eager_argument(a);
+        let r = match self.infer(true, env, a) {
+            Ok(at) => self.conv_types(dom, at),
+            Err(e) => Err(e),
+        };
         self.eager = previous;
         if r? {
             return Ok(());
         }
         let at = self.infer(true, env, a)?;
         let (qd, qa) = (self.quote(dom), self.quote(at));
+        let w = self.view();
         let (qd, qa) = (
-            qd.map(|x| self.show_expr(x, 12)),
-            qa.map(|x| self.show_expr(x, 12)),
+            qd.map(|x| w.show_expr(x, 12)),
+            qa.map(|x| w.show_expr(x, 12)),
         );
         Err(format!(
             "application type mismatch at {}: argument {} expected {:?} got {:?} (depth {})",
-            self.show_expr(e, 6),
-            self.show_expr(a, 6),
+            self.view().show_expr(e, 6),
+            self.view().show_expr(a, 6),
             qd,
             qa,
             self.d
         )
         .into())
-    }
-
-    /// Whether `a` is `eagerReduce _ x`.
-    fn is_eager_argument(&self, a: Expr) -> bool {
-        let Node::App(f, _) = *self.node(a) else {
-            return false;
-        };
-        let Node::App(head, _) = *self.node(f) else {
-            return false;
-        };
-        matches!(*self.node(head), Node::Const(n, _) if Some(n) == self.known.eager_reduce)
     }
 
     // ------------------------------------------------------------ conversion
@@ -2760,7 +2959,7 @@ impl<'a> Engine<'a> {
     /// Two closures of the same terms whose environments give the variables
     /// those terms mention the same values.
     fn same_closure(&mut self, x: V, y: V) -> Result<bool> {
-        let ((d1, e1, b1), (d2, e2, b2)) = match (self.val(x), self.val(y)) {
+        let ((d1, e1, b1), (d2, e2, b2)) = match (self.view().val(x), self.view().val(y)) {
             (Val::Lam(a, e, b), Val::Lam(c, f, d)) | (Val::Pi(a, e, b), Val::Pi(c, f, d)) => {
                 ((a, e, b), (c, f, d))
             }
@@ -2775,14 +2974,14 @@ impl<'a> Engine<'a> {
         if self.s.envs[e1.0 as usize].subst != self.s.envs[e2.0 as usize].subst {
             return Ok(false);
         }
-        let (md, mb) = (self.mask(d1), self.mask(b1));
+        let (md, mb) = (self.view().mask(d1), self.view().mask(b1));
         if md == ALL_VARIABLES || mb == ALL_VARIABLES {
             return Ok(false);
         }
         let mut bits = md | (mb >> 1);
         while bits != 0 {
             let i = bits.trailing_zeros();
-            if self.lookup(e1, i)? != self.lookup(e2, i)? {
+            if self.view().lookup(e1, i)? != self.view().lookup(e2, i)? {
                 return Ok(false);
             }
             bits &= bits - 1;
@@ -2791,7 +2990,7 @@ impl<'a> Engine<'a> {
     }
 
     fn conv_step(&mut self, x: V, y: V) -> Result<Step> {
-        match (self.val(x), self.val(y)) {
+        match (self.view().val(x), self.view().val(y)) {
             (Val::Sort(a), Val::Sort(b)) => return Ok(Step::Done(self.level_eq(a, b))),
             (Val::Nat(a), Val::Nat(b)) => {
                 return Ok(Step::Done(
@@ -2799,53 +2998,43 @@ impl<'a> Engine<'a> {
                 ));
             }
             (Val::Str(a), Val::Str(b)) => {
-                return Ok(Step::Done(*self.node(a) == *self.node(b)));
+                return Ok(Step::Done(*self.view().node(a) == *self.view().node(b)));
             }
             (Val::Lam(..), Val::Lam(..)) => return self.conv_lambdas(x, y).map(Step::Done),
             _ => {}
         }
-        if self.is_pi(x) && self.is_pi(y) {
+        if self.view().is_pi(x) && self.view().is_pi(y) {
             return self.conv_pis(x, y).map(Step::Done);
         }
         if let (Some(px), Some(py)) = (self.nat_predecessor(x), self.nat_predecessor(y)) {
             return Ok(Step::Next(px, py));
         }
-        if self.nat_zero(x) && self.nat_zero(y) {
+        if self.view().nat_zero(x) && self.view().nat_zero(y) {
             return Ok(Step::Done(true));
         }
         let neutrals =
-            matches!(self.val(x), Val::Neutral(..)) && matches!(self.val(y), Val::Neutral(..));
-        if neutrals && !self.reducible(x) && self.same_head(x, y) && self.conv_spines(x, y)? {
+            matches!(self.view().val(x), Val::Neutral(..)) && matches!(self.view().val(y), Val::Neutral(..));
+        if neutrals && !self.view().reducible(x) && self.same_head(x, y) && self.conv_spines(x, y)? {
             return Ok(Step::Done(true));
         }
-        if self.reducible(x) || self.reducible(y) {
+        if self.view().reducible(x) || self.view().reducible(y) {
             return self.conv_delta(x, y);
         }
         self.conv_cold(x, y)
     }
 
-    fn nat_zero(&self, v: V) -> bool {
-        match self.val(v) {
-            Val::Nat(i) => self.s.nats[i as usize].is_zero(),
-            Val::Neutral(Head::Const(c, _, Class::Constructor), 0) => {
-                Some(c) == self.known.nat_zero
-            }
-            _ => false,
-        }
-    }
-
     fn nat_predecessor(&mut self, v: V) -> Option<V> {
-        match self.val(v) {
+        match self.view().val(v) {
             Val::Nat(i) if !self.s.nats[i as usize].is_zero() => {
                 let n = &*self.s.nats[i as usize] - BigUint::one();
                 Some(self.nat(n))
             }
             Val::Neutral(Head::Const(c, _, Class::Constructor), sp)
                 if Some(c) == self.known.nat_succ
-                    && self.spine_len(sp) == 1
-                    && !self.has_projections(sp) =>
+                    && self.view().spine_len(sp) == 1
+                    && !self.view().has_projections(sp) =>
             {
-                Some(self.args(sp)[0])
+                Some(self.view().args(sp)[0])
             }
             _ => None,
         }
@@ -2869,16 +3058,21 @@ impl<'a> Engine<'a> {
         if a == b {
             return true;
         }
-        let n = self.levels(a).len();
-        n == self.levels(b).len()
-            && (0..n).all(|i| {
-                let (u, v) = (self.levels(a)[i], self.levels(b)[i]);
-                self.level_eq(u, v)
-            })
+        let n = self.view().levels(a).len();
+        if n != self.view().levels(b).len() {
+            return false;
+        }
+        for i in 0..n {
+            let (u, v) = (self.view().levels(a)[i], self.view().levels(b)[i]);
+            if !self.level_eq(u, v) {
+                return false;
+            }
+        }
+        true
     }
 
     fn same_head(&mut self, x: V, y: V) -> bool {
-        let (Val::Neutral(hx, _), Val::Neutral(hy, _)) = (self.val(x), self.val(y)) else {
+        let (Val::Neutral(hx, _), Val::Neutral(hy, _)) = (self.view().val(x), self.view().val(y)) else {
             return false;
         };
         match (hx, hy) {
@@ -2912,20 +3106,14 @@ impl<'a> Engine<'a> {
             return Ok(false);
         }
         let r = self.congruent_step(x, y, budget)?;
-        // Equal structure is conversion; a difference found with budget to
-        // spare is found again.
-        if r {
-            self.s.equal[eager].insert(key, ());
-        } else if *budget > 0 {
-            self.s.incongruent[eager].insert(key, ());
-        }
+        self.s.record_congruence(eager, key, r, *budget > 0);
         Ok(r)
     }
 
     fn congruent_step(&mut self, x: V, y: V, budget: &mut u32) -> Result<bool> {
-        match (self.val(x), self.val(y)) {
+        match (self.view().val(x), self.view().val(y)) {
             (Val::Neutral(_, sx), Val::Neutral(_, sy)) => {
-                if !self.same_head(x, y) || self.spine_len(sx) != self.spine_len(sy) {
+                if !self.same_head(x, y) || self.view().spine_len(sx) != self.view().spine_len(sy) {
                     return Ok(false);
                 }
                 // From the last elimination to the first; a shared prefix is
@@ -2952,7 +3140,7 @@ impl<'a> Engine<'a> {
                 if !self.congruent(dx, dy, budget)? {
                     return Ok(false);
                 }
-                let lambda = matches!(self.val(x), Val::Lam(..));
+                let lambda = matches!(self.view().val(x), Val::Lam(..));
                 self.under(dx, |en, v| {
                     let (bx, by) = if lambda {
                         (en.apply(x, v)?, en.apply(y, v)?)
@@ -2968,11 +3156,11 @@ impl<'a> Engine<'a> {
 
     /// Compare two spines of equal heads.
     fn conv_spines(&mut self, x: V, y: V) -> Result<bool> {
-        let ((_, sx), (_, sy)) = (self.spine(x), self.spine(y));
+        let ((_, sx), (_, sy)) = (self.view().spine(x), self.view().spine(y));
         if sx == sy {
             return Ok(true);
         }
-        if self.spine_len(sx) != self.spine_len(sy) {
+        if self.view().spine_len(sx) != self.view().spine_len(sy) {
             return Ok(false);
         }
         // Ignorable arguments need no comparison: proofs, of the same
@@ -2980,7 +3168,7 @@ impl<'a> Engine<'a> {
         // definition never uses. Past a shared prefix, arguments are compared
         // from the first to the last: a pair that differs is usually found
         // among the smaller leading arguments.
-        let ignorable = match self.val(x) {
+        let ignorable = match self.view().val(x) {
             Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).ignorable(),
             _ => 0,
         };
@@ -3015,11 +3203,11 @@ impl<'a> Engine<'a> {
         if self.probe.is_some() {
             return self.conv_spines(x, y);
         }
-        let ((_, sx), (_, sy)) = (self.spine(x), self.spine(y));
-        if self.spine_len(sx) != self.spine_len(sy) {
+        let ((_, sx), (_, sy)) = (self.view().spine(x), self.view().spine(y));
+        if self.view().spine_len(sx) != self.view().spine_len(sy) {
             return Ok(false);
         }
-        let ignorable = match self.val(x) {
+        let ignorable = match self.view().val(x) {
             Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).ignorable(),
             _ => 0,
         };
@@ -3065,34 +3253,15 @@ impl<'a> Engine<'a> {
         Ok(decided)
     }
 
-    fn delta_rank(&self, v: V) -> (u8, u32) {
-        let Val::Neutral(Head::Const(n, _, Class::Definition), _) = self.val(v) else {
-            return (0, 0);
-        };
-        match self.env.decls.get(&n).map(|d| &d.kind) {
-            Some(Kind::Definition { hints, .. }) => match hints {
-                Hints::Abbrev => (2, 0),
-                Hints::Opaque => (0, 0),
-                Hints::Regular(h) => (1, *h),
-            },
-            _ => (0, 0),
-        }
-    }
-
     fn conv_delta(&mut self, x: V, y: V) -> Result<Step> {
         // Let-bound locals, and projections out of definitions, reduce
         // before any comparison of heads.
-        let first = |en: &Self, v: V| match en.val(v) {
-            Val::Neutral(Head::Local(_), _) => en.reducible(v),
-            Val::Neutral(Head::Const(_, _, Class::Definition), sp) => en.has_projections(sp),
-            _ => false,
-        };
-        if first(self, x)
+        if self.view().reduces_first(x)
             && let Some(r) = self.step(x)?
         {
             return Ok(Step::Next(r, y));
         }
-        if first(self, y)
+        if self.view().reduces_first(y)
             && let Some(r) = self.step(y)?
         {
             return Ok(Step::Next(x, r));
@@ -3103,7 +3272,7 @@ impl<'a> Engine<'a> {
         // costly to unfold, then have their arguments compared in full, both
         // under a budget.
         let same = self.same_head(x, y);
-        let rank = self.delta_rank(x).0;
+        let rank = self.view().delta_rank(x).0;
         let mut budget = PROBE_BUDGET;
         if same
             && rank > 0
@@ -3114,34 +3283,19 @@ impl<'a> Engine<'a> {
         if let Some(r) = self.proof_irrelevant(x, y)? {
             return Ok(Step::Done(r));
         }
-        let elim = |en: &Self, v: V| {
-            matches!(
-                en.val(v),
-                Val::Neutral(
-                    Head::Const(_, _, Class::Recursor | Class::QuotLift | Class::QuotInd),
-                    _
-                )
-            )
-        };
-        if elim(self, x)
+        if self.view().is_eliminator(x)
             && let Some(r) = self.step(x)?
         {
             return Ok(Step::Next(r, y));
         }
-        if elim(self, y)
+        if self.view().is_eliminator(y)
             && let Some(r) = self.step(y)?
         {
             return Ok(Step::Next(x, r));
         }
-        let def = |en: &Self, v: V| {
-            matches!(
-                en.val(v),
-                Val::Neutral(Head::Const(_, _, Class::Definition), _)
-            )
-        };
-        match (def(self, x), def(self, y)) {
+        match (self.view().is_definition(x), self.view().is_definition(y)) {
             (true, true) => {
-                let (rx, ry) = (self.delta_rank(x), self.delta_rank(y));
+                let (rx, ry) = (self.view().delta_rank(x), self.view().delta_rank(y));
                 let (sx, sy) = if self.same_head(x, y) || rx == ry {
                     (self.step(x)?, self.step(y)?)
                 } else if rx > ry {
@@ -3182,7 +3336,7 @@ impl<'a> Engine<'a> {
         if let Some(r) = self.proof_irrelevant(x, y)? {
             return Ok(Step::Done(r));
         }
-        match (self.val(x), self.val(y)) {
+        match (self.view().val(x), self.view().val(y)) {
             (Val::Lam(..), Val::Lam(..)) => return self.conv_lambdas(x, y).map(Step::Done),
             (Val::Lam(..), Val::Neutral(..)) => return self.conv_eta(x, y).map(Step::Done),
             (Val::Neutral(..), Val::Lam(..)) => return self.conv_eta(y, x).map(Step::Done),
@@ -3214,14 +3368,8 @@ impl<'a> Engine<'a> {
 
     /// `Some(verdict)` when `x` is a proof: proofs of the same proposition are equal.
     fn proof_irrelevant(&mut self, x: V, y: V) -> Result<Option<bool>> {
-        let not_proof = |en: &Self, v: V| {
-            matches!(
-                en.val(v),
-                Val::Sort(_) | Val::Pi(..) | Val::LamType(..) | Val::Nat(_) | Val::Str(_)
-            )
-        };
-        if not_proof(self, x)
-            || not_proof(self, y)
+        if self.view().is_type_or_literal(x)
+            || self.view().is_type_or_literal(y)
             || self.static_proof(x) == Some(false)
             || self.static_proof(y) == Some(false)
         {
@@ -3237,11 +3385,11 @@ impl<'a> Engine<'a> {
 
     /// Whether a constant application is a proof, when its type decides it.
     fn static_proof(&mut self, v: V) -> Option<bool> {
-        let Val::Neutral(Head::Const(n, _, _), sp) = self.val(v) else {
+        let Val::Neutral(Head::Const(n, _, _), sp) = self.view().val(v) else {
             return None;
         };
-        let k = self.spine_len(sp);
-        if k >= 64 || self.has_projections(sp) {
+        let k = self.view().spine_len(sp);
+        if k >= 64 || self.view().has_projections(sp) {
             return None;
         }
         let sig = self.signature(n);
@@ -3258,19 +3406,7 @@ impl<'a> Engine<'a> {
             return sig;
         }
         let saved = (self.probe.take(), self.exhausted);
-        let sig = self
-            .decl(n)
-            .map(|d| d.params.clone())
-            .and_then(|params| {
-                let levels: Vec<Level> = params
-                    .iter()
-                    .map(|&p| self.s.u.level(Univ::Param(p)))
-                    .collect();
-                let l = self.list(&levels);
-                self.const_type(n, l)
-            })
-            .and_then(|t| self.telescope_signature(t, 0))
-            .unwrap_or_default();
+        let sig = self.declared_signature(n).unwrap_or_default();
         let sig = Signature {
             absent: self.absent_arguments(n),
             ..sig
@@ -3280,11 +3416,20 @@ impl<'a> Engine<'a> {
         sig
     }
 
+    /// The signature computed from constant `n`'s type at its own universe
+    /// parameters.
+    fn declared_signature(&mut self, n: Name) -> Result<Signature> {
+        let levels = self.s.u.param_levels(&self.view().decl(n)?.params);
+        let l = self.list(&levels);
+        let t = self.const_type(n, l)?;
+        self.telescope_signature(t, 0)
+    }
+
     /// The arguments below 64 of a definition that its value, a function of
     /// them, and the rest of its type after them never mention. The
     /// definition must be one `definition` unfolds.
     fn absent_arguments(&mut self, n: Name) -> u64 {
-        let Ok(d) = self.decl(n) else {
+        let Ok(d) = self.view().decl(n) else {
             return 0;
         };
         let Kind::Definition { value, .. } = d.kind else {
@@ -3295,21 +3440,21 @@ impl<'a> Engine<'a> {
         }
         let (mut body, mut arity) = (value, 0);
         while arity < 64
-            && let Node::Lam(_, b) = *self.node(body)
+            && let Node::Lam(_, b) = *self.view().node(body)
         {
             body = b;
             arity += 1;
         }
-        let used = self.mask(body);
+        let used = self.view().mask(body);
         if used == ALL_VARIABLES {
             return 0;
         }
         let (mut ty, mut absent) = (d.ty, 0);
         for i in 0..arity {
-            let Node::Pi(_, rest) = *self.node(ty) else {
+            let Node::Pi(_, rest) = *self.view().node(ty) else {
                 break;
             };
-            if used >> (arity - 1 - i) & 1 == 0 && self.mask(rest) & 1 == 0 {
+            if used >> (arity - 1 - i) & 1 == 0 && self.view().mask(rest) & 1 == 0 {
                 absent |= 1 << i;
             }
             ty = rest;
@@ -3330,7 +3475,7 @@ impl<'a> Engine<'a> {
             sig.known |= 1 << k;
         }
         let w = self.whnf(t)?;
-        if !self.is_pi(w) {
+        if !self.view().is_pi(w) {
             return Ok(sig);
         }
         let dom = self.lam_domain(w)?;
@@ -3363,7 +3508,7 @@ impl<'a> Engine<'a> {
 
     /// The type of a lambda's body at variable `v`, by full inference.
     fn body_type(&mut self, lam: V, v: V) -> Result<V> {
-        let Val::Lam(_, env, body) = self.val(lam) else {
+        let Val::Lam(_, env, body) = self.view().val(lam) else {
             unreachable!("body_type of a non-lambda")
         };
         let env = self.extend(env, v);
@@ -3382,7 +3527,7 @@ impl<'a> Engine<'a> {
         self.under(dx, |en, v| {
             let bx = en.apply(x, v)?;
             let by = en.apply(y, v)?;
-            if !matches!((en.val(bx), en.val(by)), (Val::Lam(..), Val::Lam(..))) {
+            if !matches!((en.view().val(bx), en.view().val(by)), (Val::Lam(..), Val::Lam(..))) {
                 let tx = en.body_type(x, v)?;
                 let ty = en.body_type(y, v)?;
                 if !en.conv_types(tx, ty)? {
@@ -3398,7 +3543,7 @@ impl<'a> Engine<'a> {
     fn conv_eta(&mut self, lam: V, other: V) -> Result<bool> {
         let t = self.value_type(other)?;
         let t = self.whnf(t)?;
-        if !self.is_pi(t) {
+        if !self.view().is_pi(t) {
             return Ok(false);
         }
         let dl = self.lam_domain(lam)?;
@@ -3421,11 +3566,10 @@ impl<'a> Engine<'a> {
     /// Eta for structures: a constructor application `y` against any `x` of
     /// the same structure type.
     fn conv_structure_eta(&mut self, x: V, y: V) -> Result<bool> {
-        let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.val(y) else {
+        let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.view().val(y) else {
             return Ok(false);
         };
-        if matches!(self.val(x), Val::Sort(_) | Val::Pi(..) | Val::LamType(..))
-            || self.has_projections(sp)
+        if self.view().is_type(x) || self.view().has_projections(sp)
         {
             return Ok(false);
         }
@@ -3433,11 +3577,11 @@ impl<'a> Engine<'a> {
             induct,
             params,
             fields,
-        } = self.decl(c)?.kind
+        } = self.view().decl(c)?.kind
         else {
             return Ok(false);
         };
-        if !self.nonrec_structure(induct) || self.spine_len(sp) as usize != params + fields {
+        if !self.view().nonrec_structure(induct) || self.view().spine_len(sp) as usize != params + fields {
             return Ok(false);
         }
         let tx = self.value_type(x)?;
@@ -3445,7 +3589,7 @@ impl<'a> Engine<'a> {
         if !self.conv_types(tx, ty)? {
             return Ok(false);
         }
-        let args = self.args(sp);
+        let args = self.view().args(sp);
         for f in 0..fields {
             let p = self.project(x, induct, f as u32)?;
             if !self.conv(p, args[params + f])? {
@@ -3457,24 +3601,22 @@ impl<'a> Engine<'a> {
 
     /// Terms of a field-free, index-free, non-recursive structure are equal.
     fn conv_unit(&mut self, x: V, y: V) -> Result<bool> {
-        let not_term =
-            |en: &Self, v: V| matches!(en.val(v), Val::Sort(_) | Val::Pi(..) | Val::LamType(..));
-        if not_term(self, x) || not_term(self, y) {
+        if self.view().is_type(x) || self.view().is_type(y) {
             return Ok(false);
         }
         let t = self.value_type(x)?;
         let t = self.whnf(t)?;
-        let Val::Neutral(Head::Const(i, _, Class::Inductive), _) = self.val(t) else {
+        let Val::Neutral(Head::Const(i, _, Class::Inductive), _) = self.view().val(t) else {
             return Ok(false);
         };
-        if !self.nonrec_structure(i) {
+        if !self.view().nonrec_structure(i) {
             return Ok(false);
         }
-        let Kind::Inductive { ref ctors, .. } = self.decl(i)?.kind else {
+        let Kind::Inductive { ref ctors, .. } = self.view().decl(i)?.kind else {
             return Ok(false);
         };
         if !matches!(
-            self.decl(ctors[0])?.kind,
+            self.view().decl(ctors[0])?.kind,
             Kind::Constructor { fields: 0, .. }
         ) {
             return Ok(false);
@@ -3487,7 +3629,7 @@ impl<'a> Engine<'a> {
 
     /// The term a value denotes at the current binder depth.
     pub fn quote(&mut self, v: V) -> Result<Expr> {
-        self.guarded(|en| match en.val(v) {
+        self.guarded(|en| match en.view().val(v) {
             Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => {
                 let l = en.export_level(l);
@@ -3499,14 +3641,14 @@ impl<'a> Engine<'a> {
                 let dom = en.lam_domain(v)?;
                 let de = en.quote(dom)?;
                 let be = en.under(dom, |en, x| {
-                    let body = if matches!(en.val(v), Val::Lam(..)) {
+                    let body = if matches!(en.view().val(v), Val::Lam(..)) {
                         en.apply(v, x)?
                     } else {
                         en.instantiate(v, x)?
                     };
                     en.quote(body)
                 })?;
-                Ok(en.t.node(if matches!(en.val(v), Val::Lam(..)) {
+                Ok(en.t.node(if matches!(en.view().val(v), Val::Lam(..)) {
                     Node::Lam(de, be)
                 } else {
                     Node::Pi(de, be)
@@ -3525,13 +3667,14 @@ impl<'a> Engine<'a> {
                         en.t.node(Node::Free(index))
                     }
                     Head::Const(n, l, _) => {
-                        let levels = en.levels(l).to_vec();
-                        let levels: Vec<Level> =
-                            levels.into_iter().map(|l| en.export_level(l)).collect();
+                        let mut levels = en.view().levels(l).to_vec();
+                        for i in 0..levels.len() {
+                            levels[i] = en.export_level(levels[i]);
+                        }
                         en.t.constant(n, &levels)
                     }
                 };
-                for elim in en.elims(sp) {
+                for elim in en.view().elims(sp) {
                     e = match elim {
                         Elim::App(a) => {
                             let a = en.quote(a)?;
@@ -3543,26 +3686,6 @@ impl<'a> Engine<'a> {
                 Ok(e)
             }
         })
-    }
-
-    fn show_expr(&self, e: Expr, depth: usize) -> String {
-        if depth == 0 {
-            return format!("#{e}");
-        }
-        let sub = |e| self.show_expr(e, depth - 1);
-        match self.node(e) {
-            Node::Bound(i) => format!("b{i}"),
-            Node::Free(i) => format!("x{i}"),
-            Node::Sort(l) => format!("Sort({l})"),
-            Node::Const(n, _) => self.name(*n).to_string(),
-            Node::App(f, a) => format!("({} {})", sub(*f), sub(*a)),
-            Node::Pi(a, b) => format!("(Pi {} {})", sub(*a), sub(*b)),
-            Node::Lam(a, b) => format!("(fun {} {})", sub(*a), sub(*b)),
-            Node::Let(a, v, b) => format!("(let {} := {}; {})", sub(*a), sub(*v), sub(*b)),
-            Node::Proj(n, i, a) => format!("{}.{}({})", self.name(*n), i, sub(*a)),
-            Node::Nat(n) => n.to_string(),
-            Node::Str(s) => format!("{s:?}"),
-        }
     }
 
     // ------------------------------------------------------------ entry points
@@ -3585,6 +3708,6 @@ impl<'a> Engine<'a> {
     /// Whether `v` reduces to `Prop`.
     pub fn is_sort_zero(&mut self, v: V) -> Result<bool> {
         let w = self.whnf(v)?;
-        Ok(matches!(self.val(w), Val::Sort(l) if self.level_eq(l, 0)))
+        Ok(matches!(self.view().val(w), Val::Sort(l) if self.level_eq(l, 0)))
     }
 }

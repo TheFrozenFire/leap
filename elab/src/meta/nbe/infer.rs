@@ -134,6 +134,7 @@ impl Nbe {
         if v.term().is_none()
             && let Ok(t) = r
         {
+            self.a.used = true;
             self.a.infer.insert(v.0, (t, epoch));
         }
         r

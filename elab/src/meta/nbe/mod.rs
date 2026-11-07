@@ -125,6 +125,8 @@ pub struct Arena {
     envs: Vec<(V, Env)>,
     /// Nesting of the queries in progress; the arena is emptied when the outermost one ends.
     depth: u32,
+    /// Whether the outermost query put anything in the arena.
+    used: bool,
     /// Alternatives of matchers being reduced: their matcher, and their index in it.
     alts: Vec<(u32, u32)>,
     /// Matchers being reduced: their value applied to their parameters, motive and discriminants, and
@@ -187,6 +189,10 @@ fn empty<K, X>(m: &mut FxHashMap<K, X>) {
 
 impl Arena {
     fn clear(&mut self) {
+        if !self.used {
+            return;
+        }
+        self.used = false;
         self.nodes.clear();
         self.alts.clear();
         self.alt_sets.clear();
@@ -299,6 +305,7 @@ impl Nbe {
             N::Bind(e, env) | N::Thunk(e, env, _) | N::Forced(e, env, _, _) => self.term_vflags(e) | self.a.env_flags[env as usize],
         };
         let v = V(self.a.nodes.len() as u32);
+        self.a.used = true;
         self.a.nodes.push(n);
         self.a.quoted.push(NOT_QUOTED);
         self.a.flags.push(f);
@@ -337,6 +344,7 @@ impl Nbe {
     pub(crate) fn cons(&mut self, v: V, env: Env) -> Env {
         let i = self.a.envs.len() as Env;
         let f = self.vflags(v) | self.a.env_flags[env as usize];
+        self.a.used = true;
         self.a.envs.push((v, env));
         self.a.env_flags.push(f);
         i
@@ -714,6 +722,7 @@ impl Nbe {
             return r;
         }
         let r = self.v_same_go(a, b);
+        self.a.used = true;
         self.a.same.insert(key, r);
         r
     }

@@ -25,7 +25,7 @@ impl Input {
         self.count.put(w);
         self.dependencies.put(w);
     }
-    pub fn get_snapshot(r: &mut Rd, threads: usize) -> Input {
+    pub fn get_snapshot(r: &mut Rd, threads: std::num::NonZeroUsize) -> Input {
         let mut input = Input::new(threads);
         input.t = Snap::get(r);
         input.env = Snap::get(r);

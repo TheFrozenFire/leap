@@ -48,14 +48,14 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
     let threads = match std::env::var("KERNEL_THREADS") {
-        Ok(v) => match v.parse::<usize>() {
-            Ok(n) if n > 0 => n,
-            _ => {
+        Ok(v) => match v.parse::<std::num::NonZeroUsize>() {
+            Ok(n) => n,
+            Err(_) => {
                 eprintln!("KERNEL_THREADS must be a positive integer");
                 std::process::exit(1)
             }
         },
-        Err(_) => std::thread::available_parallelism().map_or(1, usize::from),
+        Err(_) => std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN),
     };
     let worker = std::thread::Builder::new()
         .name("commit".into())

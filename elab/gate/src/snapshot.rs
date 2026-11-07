@@ -433,7 +433,7 @@ impl Snap for crate::ingest::Index {
 
 /// The trusted environment of `export`: loaded from its snapshot `EXPORT.<VERSION>.gatesnap` when
 /// that is current, otherwise read from the export and snapshotted (older snapshots of it removed).
-pub fn environment(export: &str, threads: usize) -> Result<crate::parse::Input, String> {
+pub fn environment(export: &str, threads: std::num::NonZeroUsize) -> Result<crate::parse::Input, String> {
     let path = format!("{export}.{VERSION}.gatesnap");
     if let Some(mut r) = Rd::open(&path, export) {
         return Ok(crate::parse::Input::get_snapshot(&mut r, threads));
