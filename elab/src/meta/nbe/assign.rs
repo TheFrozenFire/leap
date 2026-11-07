@@ -1,7 +1,7 @@
 //! Metavariable assignment on values (Lean's `processAssignment`). A solution is stored as a term:
 //! the value is quoted, which gives its unreduced form, and Lean's `checkAssignment` checks scope
 //! and occurrences on that term.
-use super::{Head, Nbe, Sp, V, W};
+use super::{H, Head, Nbe, Sp, V, W};
 use crate::expr::{BI, E, Expr};
 use crate::meta::{Ex, R, Transparency as T};
 
@@ -34,12 +34,13 @@ impl Nbe {
             let mut a = args[i];
             // A solved metavariable at the head is instantiated, a let-variable followed.
             let x = loop {
-                match self.view(a) {
-                    W::App(Head::MVar(n), sp) if self.is_assigned(n) => {
+                match self.hview(a) {
+                    H::App(Head::MVar(n), _) if self.is_assigned(n) => {
                         let val = self.assignment(n).unwrap();
+                        let sp = self.spine(a);
                         a = self.apply(V::ex(val), &sp);
                     }
-                    W::App(Head::FVar(x), sp) if sp.is_empty() => match self.fvars[x as usize].val {
+                    H::App(Head::FVar(x), 0) => match self.fvars[x as usize].val {
                         Some(val) if !self.fvars[x as usize].nondep => a = V::ex(val),
                         _ => break Some(x),
                     },
@@ -53,9 +54,12 @@ impl Nbe {
             }
         }
         let mut w = v;
-        while let W::App(Head::MVar(n), sp) = self.view(w) {
+        while let H::App(Head::MVar(n), _) = self.hview(w) {
             match self.assignment(n) {
-                Some(val) => w = self.apply(V::ex(val), &sp),
+                Some(val) => {
+                    let sp = self.spine(w);
+                    w = self.apply(V::ex(val), &sp);
+                }
                 None => {
                     if n == m {
                         return self.v_use_fo(m, &args, args.len(), v);

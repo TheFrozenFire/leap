@@ -129,14 +129,14 @@ impl Nbe {
 
     /// Field `i` of a constructor application (a literal counts as one).
     pub(crate) fn v_project(&mut self, v: V, i: u32) -> Option<V> {
-        match self.view(v) {
-            W::App(Head::Const(c, _), sp) => {
+        match self.hview(v) {
+            H::App(Head::Const(c, _), _) => {
                 let Kind::Ctor { nparams, .. } = self.find(c)?.kind else {
                     return None;
                 };
-                sp.get((nparams + i) as usize).copied()
+                self.spine(v).get((nparams + i) as usize).copied()
             }
-            W::Atom(e) => {
+            H::Atom(e) => {
                 let e2 = self.to_ctor_if_lit(e);
                 if e2 == e {
                     return None;
@@ -197,8 +197,8 @@ impl Nbe {
     }
 
     fn v_to_ctor_if_lit(&mut self, v: V) -> V {
-        match self.view(v) {
-            W::Atom(e) => {
+        match self.hview(v) {
+            H::Atom(e) => {
                 let e2 = self.to_ctor_if_lit(e);
                 if e2 == e { v } else { V::ex(e2) }
             }
@@ -304,17 +304,17 @@ impl Nbe {
     }
 
     pub(crate) fn v_is_ctor_app(&mut self, v: V) -> Option<Name> {
-        match self.view(v) {
-            W::Atom(e) => match self.st.get(e) {
+        match self.hview(v) {
+            H::Atom(e) => match self.st.get(e) {
                 E::Nat(k) => Some(if k == 0 { self.k.nat_zero } else { self.k.nat_succ }),
                 E::BigNat(_) => Some(self.k.nat_succ),
                 _ => None,
             },
-            W::App(Head::Const(c, _), sp) => {
+            H::App(Head::Const(c, _), n) => {
                 let Kind::Ctor { nparams, nfields, .. } = self.find(c)?.kind else {
                     return None;
                 };
-                (sp.len() as u32 == nparams + nfields).then_some(c)
+                (n == nparams + nfields).then_some(c)
             }
             _ => None,
         }

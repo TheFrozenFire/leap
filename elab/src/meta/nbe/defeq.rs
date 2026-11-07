@@ -672,7 +672,7 @@ impl Nbe {
         }
         let v = self.v_unfold(v)?;
         let v = self.v_whnf_core(v);
-        let W::App(Head::Const(c2, _), _) = self.view(v) else {
+        let H::App(Head::Const(c2, _), _) = self.hview(v) else {
             return None;
         };
         if c2 == target {
@@ -1075,7 +1075,7 @@ impl Nbe {
     fn v_unit_like(&mut self, t: V, s: V) -> R<bool> {
         let tt = self.v_infer(t)?;
         let tt = self.v_whnf(tt);
-        let W::App(Head::Const(c, _), _) = self.view(tt) else {
+        let H::App(Head::Const(c, _), _) = self.hview(tt) else {
             return Ok(false);
         };
         let Some((_, _, nf)) = self.is_structure_like(c) else {
@@ -1089,9 +1089,13 @@ impl Nbe {
     }
 
     fn v_unfold_proj_inst_any(&mut self, v: V) -> Option<V> {
-        let W::App(Head::Const(c, us), sp) = self.view(v) else {
+        let H::App(Head::Const(c, us), _) = self.hview(v) else {
             return None;
         };
+        if !self.is_proj_inst(c) {
+            return None;
+        }
+        let sp = self.spine(v);
         self.v_unfold_proj_inst(c, us, &sp)
     }
 
