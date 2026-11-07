@@ -19,7 +19,9 @@ def SuppliedMetadataAgrees (actual : inductive.Rec) (expected : env.Decl)
 /-- Success of the public supplied-recursor checker proves all source metadata guards and identifies a matching generated declaration. -/
 theorem verify_rec_metadata {input after actual generated names}
     (h : inductive.verify_rec input actual generated names = ok (.Ok (), after)) :
-    ∃ expected ∈ generated.val, SuppliedMetadataAgrees actual expected names.val := by
+    ∃ expected ∈ generated.val,
+      generated.val.find? (fun d => decide (d.name = actual.d.name)) = some expected ∧
+      SuppliedMetadataAgrees actual expected names.val := by
   unfold inductive.verify_rec at h
   obtain ⟨different, hgroup, h⟩ := bind_eq_ok h
   cases different with
@@ -78,7 +80,7 @@ theorem verify_rec_metadata {input after actual generated names}
                   have success : out.elim Prod.fst Prod.fst = .Ok () := by
                     cases out <;> cases Result.ok_injective h <;> rfl
                   have rules := verify_rec_loop0_rules_metadata _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
-                  refine ⟨expected, member, group, safe, nameEq, ?_, _, _, _, _, ar, er, _, parent, expectedParent, actualKind, expectedKind, ?_⟩
+                  refine ⟨expected, member, foundEq.symm, group, safe, nameEq, ?_, _, _, _, _, ar, er, _, parent, expectedParent, actualKind, expectedKind, ?_⟩
                   · exact arity
                   · apply List.forall₂_iff_zip.mpr
                     constructor

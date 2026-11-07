@@ -17,7 +17,9 @@ inductive SuppliedVerifications (generated : Slice env.Decl) (names : Slice U32)
 /-- Every declaration in a successful verification sequence satisfies the generated recursor's complete metadata guards. -/
 theorem SuppliedVerifications.metadata {generated names before after recs}
     (h : SuppliedVerifications generated names before recs after) :
-    ∀ actual ∈ recs, ∃ expected ∈ generated.val, SuppliedMetadataAgrees actual expected names.val := by
+    ∀ actual ∈ recs, ∃ expected ∈ generated.val,
+      generated.val.find? (fun d => decide (d.name = actual.d.name)) = some expected ∧
+      SuppliedMetadataAgrees actual expected names.val := by
   induction h with
   | nil => simp
   | cons checked _ ih =>
