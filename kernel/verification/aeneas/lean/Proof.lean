@@ -3,6 +3,7 @@ import Proof.Reader.FastPaths
 import Proof.Reader.Initialization
 import Proof.Reader.LevelRecords
 import Proof.Reader.ExprRecords
+import Proof.Reader.ExprConstructors
 import Proof.Reader.DeclarationCapture
 import Proof.Reader.NameCoherence
 import Proof.Reader.NameRecords
