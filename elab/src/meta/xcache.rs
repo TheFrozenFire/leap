@@ -222,7 +222,7 @@ impl Meta {
                 if self.st.has_mvar(c.expr) {
                     return;
                 }
-                let mut toks = Vec::new();
+                let mut toks = Vec::with_capacity(64);
                 let mut vars = k.vars.clone();
                 let mut lvars = k.lvars.clone();
                 let (n, ln) = (vars.len(), lvars.len());
