@@ -46,21 +46,21 @@ fn command() {
             }
         }
         Some("run") => {
-            // run ENV META CORPUS OUT [--only RANGES] [--qlog DIR] [--core nbe] [-Dname=value] [-v]
+            // run ENV META CORPUS OUT [--only RANGES] [--qlog DIR] [--core term|nbe|hybrid] [-Dname=value] [-v]
             let m = load(&args[2], &args[3]);
-            if core_arg(&args) {
-                run(elab::Elab::new(meta::nbe::Nbe::new(m)), &args);
-            } else {
-                run(elab::Elab::new(m), &args);
+            match core_arg(&args) {
+                "nbe" => run(elab::Elab::new(meta::nbe::Nbe::new(m)), &args),
+                "hybrid" => run(elab::Elab::new(meta::nbe::hybrid::Hybrid::new(m)), &args),
+                _ => run(elab::Elab::new(m), &args),
             }
         }
         Some("replay") => {
-            // replay ENV META LOGDIR [--only RANGES] [--core nbe] [--repeat N] [-v]: run a core over a query log.
+            // replay ENV META LOGDIR [--only RANGES] [--core term|nbe|hybrid] [--repeat N] [-v]: run a core over a query log.
             let m = load(&args[2], &args[3]);
-            if core_arg(&args) {
-                replay(elab::Elab::new(meta::nbe::Nbe::new(m)), &args);
-            } else {
-                replay(elab::Elab::new(m), &args);
+            match core_arg(&args) {
+                "nbe" => replay(elab::Elab::new(meta::nbe::Nbe::new(m)), &args),
+                "hybrid" => replay(elab::Elab::new(meta::nbe::hybrid::Hybrid::new(m)), &args),
+                _ => replay(elab::Elab::new(m), &args),
             }
         }
         Some("type") => {
@@ -92,11 +92,11 @@ fn command() {
     }
 }
 
-/// Whether `--core nbe` selects the value core (the reference core is the default).
-fn core_arg(args: &[String]) -> bool {
+/// The core `--core` selects: `term` (the reference, the default), `nbe` or `hybrid`.
+fn core_arg(args: &[String]) -> &str {
     match args.iter().position(|a| a == "--core").map(|i| args[i + 1].as_str()) {
-        None | Some("ref") => false,
-        Some("nbe") => true,
+        None => "term",
+        Some(c @ ("term" | "nbe" | "hybrid")) => c,
         Some(c) => panic!("unknown core {c}"),
     }
 }

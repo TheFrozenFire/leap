@@ -17,6 +17,7 @@
 pub mod assign;
 pub mod core;
 pub mod defeq;
+pub mod hybrid;
 pub mod infer;
 pub mod synth;
 pub mod whnf;
