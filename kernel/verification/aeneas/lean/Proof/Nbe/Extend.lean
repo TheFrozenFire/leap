@@ -9,13 +9,13 @@ set_option maxHeartbeats 2000000
 
 /-! ## Vectors -/
 
-private theorem vec_index {α : Type} {s : alloc.vec.Vec α} {i : Usize} {x : α}
+theorem vec_index {α : Type} {s : alloc.vec.Vec α} {i : Usize} {x : α}
     (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) s i = ok x) :
     s.val[i.val]? = some x := by
   simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize] at h
   split at h <;> simp_all
 
-private theorem vec_push {α : Type} {v v' : alloc.vec.Vec α} {x : α}
+theorem vec_push {α : Type} {v v' : alloc.vec.Vec α} {x : α}
     (h : alloc.vec.Vec.push v x = ok v') : v'.val = v.val ++ [x] := by
   unfold alloc.vec.Vec.push at h
   dsimp only at h
@@ -24,7 +24,7 @@ private theorem vec_push {α : Type} {v v' : alloc.vec.Vec α} {x : α}
   · simp at h
 
 /-- Writing through a mutable index leaves every other element and adds only the written one. -/
-private theorem vec_index_mut_mem {α : Type} {s : alloc.vec.Vec α} {i : Usize} {x : α}
+theorem vec_index_mut_mem {α : Type} {s : alloc.vec.Vec α} {i : Usize} {x : α}
     {back : α → alloc.vec.Vec α}
     (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) s i = ok (x, back))
     (y z : α) (hz : z ∈ (back y).val) : z = y ∨ z ∈ s.val := by
