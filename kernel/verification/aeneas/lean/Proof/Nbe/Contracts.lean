@@ -275,6 +275,17 @@ def AsNatContract (W : World) (names : verified_arena.Arena env.NameKey)
         ∀ b, o = some b → ∃ k, Spec.NatReads b k ∧
           AtOrigin G' (G.handles.val v) Δ' fun Δ'' => Derives W Δ'' (.asNat a k)
 
+/-- Numeral recognition with the number of constructor successors already traversed. -/
+def AsNatLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.V → nbe.Engine → Std.U64 →
+      Result (core.result.Result (Option num_bigint.biguint.BigUint) error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ v self succs out, f v self succs = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
+      G.UsableVal Δ v →
+      EnginePost W names G Δ self out fun Δ' G' _ o =>
+        ∀ b, o = some b → ∃ k, Spec.NatReads b (k + succs.val) ∧
+          AtOrigin G' (G.handles.val v) Δ' fun Δ'' => Derives W Δ'' (.asNat a k)
+
 /-- The contract of a binder's domain. -/
 def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
@@ -538,8 +549,8 @@ def native_arithmetic (_W : World)
 def as_nat (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    AsNatContract W names (Proof.Core.as_nat fs)
-def as_nat_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def as_nat_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop := AsNatLoopContract W names (Proof.Core.as_nat_loop fs)
 def projection_type_loop0_loop0 (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def infer_compound_closure_1_call_once (_W : World)
@@ -876,7 +887,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.as_nat.admissible (AsNatContract W names)
       (by unfold AsNatContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.as_nat_loop.admissible (AsNatLoopContract W names)
+      (by unfold AsNatLoopContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
