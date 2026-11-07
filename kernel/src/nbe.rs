@@ -269,7 +269,9 @@ pub struct Store {
     const_lists: FxHashMap<Expr, List>,
     const_types: FxHashMap<(Name, List), V>,
     unfolded: FxHashMap<(Name, List), V>,
-    rules: FxHashMap<(Expr, u32), V>,
+    /// Evaluated recursor rule right-hand sides, by recursor, rule and
+    /// universe arguments: the rule's universe parameters are its recursor's.
+    rules: FxHashMap<(Name, Expr, u32), V>,
     infer: Table<(V, u32)>,
     types: FxHashMap<V, V>,
     checked: Table<V>,
@@ -2225,12 +2227,12 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        let rhs = match self.s.rules.get(&(rule.rhs, levels.0)) {
+        let rhs = match self.s.rules.get(&(n, rule.rhs, levels.0)) {
             Some(&v) => v,
             None => {
                 let root = self.subst_root(n, levels)?;
                 let v = self.eval(root, rule.rhs)?;
-                self.s.rules.insert((rule.rhs, levels.0), v);
+                self.s.rules.insert((n, rule.rhs, levels.0), v);
                 v
             }
         };
@@ -3189,7 +3191,7 @@ impl<'a> Engine<'a> {
         while sx != sy {
             let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
             let i = nx.len - 1;
-            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0) {
+            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0 && ny.projections == 0) {
                 pairs.push((i, nx.elim, ny.elim));
             }
             (sx, sy) = (nx.prev, ny.prev);
@@ -3230,7 +3232,7 @@ impl<'a> Engine<'a> {
         while sx != sy {
             let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
             let i = nx.len - 1;
-            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0) {
+            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0 && ny.projections == 0) {
                 pairs.push((i, nx.elim, ny.elim));
             }
             (sx, sy) = (nx.prev, ny.prev);
