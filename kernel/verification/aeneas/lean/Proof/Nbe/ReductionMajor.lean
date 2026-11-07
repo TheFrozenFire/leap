@@ -168,4 +168,39 @@ theorem major_premise_loop_body (W : World) (names : verified_arena.Arena env.Na
           repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
           exact herror e (Result.ok_injective h).symm
 
+/-- A constant's telescope yields the type expected for its major premise. -/
+theorem major_premise_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.major_premise W names (Proof.Core.body fs) := by
+  intro self n levels pre out h G Δ us args key o hinv hl hk hu hargs
+  dsimp only [Proof.Core.major_premise, Proof.Core.body] at h
+  obtain ⟨⟨r, en⟩, ht, h⟩ := bind_eq_ok h
+  obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
+    ih.const_type self n levels _ ht G Δ us hinv hl
+  cases r with
+  | Err e =>
+    dsimp! at h
+    cases Result.ok_injective h
+    exact ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, fun _ hv => by cases hv⟩
+  | Ok val =>
+    obtain ⟨T, hT, hbT, huT, hatT⟩ := hq1 val rfl
+    dsimp! at h
+    simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter,
+      core.slice.Slice.iter, bind_ok] at h
+    obtain ⟨tail, htail, h⟩ := bind_eq_ok h
+    obtain ⟨G2, Δ2, hg2, hfg2, hinv2, hx2, hq2⟩ :=
+      ih.major_premise_loop ⟨pre, 0⟩ en n levels val tail htail G1 Δ1 T args key o
+        hinv1 hT (fun k _ => hbT k trivial)
+        (huT.trans (LocalOrigin.Refines.independent o))
+        (by rw [hfg1.depth]; exact hk) (hfg1.usable hu) (hargs.grow hx1 hg1)
+    cases tail <;> dsimp! at h <;> cases Result.ok_injective h
+    all_goals
+      refine ⟨G2, Δ2, hg1.trans hg2 hx1, hfg1.trans hfg2, hinv2, hx1.trans hx2, fun v hv => ?_⟩
+      obtain ⟨D, hD, hbD, huD, hatD⟩ := hq2 v hv
+      have hatT' := ((hatT.restrict (LocalOrigin.Refines.independent o)).grow hg2.locals).frameGrows hfg2
+      refine ⟨D, hD, hbD, huD, ?_⟩
+      intro d hc ho hps hss
+      obtain ⟨R, P, hm, hw, hp, hd⟩ := hatD d hc ho hps hss
+      exact .majorPremise (hatT' d hc ho hps hss) hm hw hp hd
+
 end Kernel.Proof.Nbe

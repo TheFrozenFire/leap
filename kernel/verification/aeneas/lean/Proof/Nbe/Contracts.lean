@@ -309,6 +309,17 @@ def MajorLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self (match out with | .inl p | .inr p => p)
         (fun d g => ValOut key o (fun d' D => MajorTailD W d' T args D) d g)
 
+/-- The major premise of a constant applied to a prefix of its arguments. -/
+def MajorContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → Std.U32 → nbe.List → Slice nbe.V →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self n levels pre out, f self n levels pre = ok out →
+    ∀ G Δ us args key o, Inv W G Δ names self →
+      (Rd.ofEngine names self).LvlsReads levels us → key Δ.depth → o.Allows Δ →
+      ArgsIn (Rd.ofEngine names self) G key o pre.val args →
+      EnginePost W names G Δ self out
+        (fun d g => ValOut key o (fun d' D => Derives W d' (.majorPremise n us args D)) d g)
+
 /-- The contract of a binder's domain. -/
 def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
@@ -543,8 +554,9 @@ def same_family_instance (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def same_family_instance_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def major_premise (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def major_premise (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  MajorContract W names (Proof.Core.major_premise fs)
 def major_premise_loop (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   MajorLoopContract W names (Proof.Core.major_premise_loop fs)
@@ -882,7 +894,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.major_premise.admissible (MajorContract W names)
+      (by unfold MajorContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.major_premise_loop.admissible (MajorLoopContract W names)
       (by unfold MajorLoopContract; admissible_ok_imp)
