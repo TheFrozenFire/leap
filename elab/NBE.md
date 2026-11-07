@@ -18,14 +18,14 @@ The metavariable context, local contexts, saved states and caches keyed by terms
 
 `leap-elab replay ENV META LOG --core nbe` runs the value core over a [query log](REPORT.md#query-log), checks each answer and state change exactly, and checks mismatches up to definitional equality with the reference in the logged state. The logs are the reference's, recorded on the term-mode part of the [verification corpus](../bench/verif-elab.md) (CompPoly 159, CompStark 153 and Aeneas 196 declarations) and on the [term-mode Mathlib corpus](../bench/term-elab.md) (991 declarations, Mathlib's options). Instructions are counted in-process, without profile guidance, which would favor the code it was trained on.
 
-Current numbers, reference → value core (M instructions), on the logs recorded with Lean's `evalNat` in `isDefEq`'s offset step:
+Current numbers, reference → value core (M instructions):
 
 | log | isDefEq | whnf | inferType | synthInstance | all |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| CompPoly | 100.5 → 107.6 | 7.8 → 7.6 | 21.1 → 22.3 | 120.5 → 126.6 | 280.6 → 294.8 (1.05) |
-| CompStark | 124.7 → 130.9 | 43.0 → 36.2 | 17.2 → 18.5 | 163.0 → 167.4 | 369.8 → 374.7 (1.01) |
-| Aeneas | 18.8 → 20.5 | 5.2 → 5.8 | 6.8 → 7.1 | 28.6 → 29.7 | 66.3 → 70.1 (1.06) |
-| Mathlib | 2,049 → 2,372 | 119 → 134 | 163 → 167 | 8,412 → 9,050 | 11,057 → 12,037 (1.09) |
+| CompPoly | 98.6 → 104.9 | 7.3 → 6.9 | 21.1 → 22.3 | 119.1 → 124.9 | 277.1 → 290.0 (1.05) |
+| CompStark | 124.2 → 131.0 | 40.1 → 33.3 | 17.1 → 18.2 | 161.8 → 166.8 | 365.1 → 371.2 (1.02) |
+| Aeneas | 18.4 → 20.2 | 4.8 → 5.1 | 6.7 → 7.1 | 28.4 → 29.5 | 65.3 → 68.9 (1.06) |
+| Mathlib | 1,962 → 2,272 | 104 → 113 | 160 → 165 | 8,289 → 8,924 | 10,830 → 11,791 (1.09) |
 
 `instantiateMVars` is the reference's in both cores. Every answer agrees with the reference's; the state changes that are not definitionally equal to the logged ones are 12 on CompStark and 1 on Mathlib, universe assignments the reference leaves open and solutions with metavariables made in a different order.
 
@@ -97,6 +97,7 @@ Total instructions over the verification logs (CompPoly / CompStark / Aeneas, va
 | heads of terms from the store's spine table, in both cores | 1.05 / 1.04 / 1.06 |
 | `whnf` of a term whose head no step reduces cached as the reference caches it | 1.04 / 1.03 / 1.05 |
 | Lean's `evalNat` and `mkNatLit` in the offset step, in both cores (logs recorded again) | 1.05 / 1.01 / 1.06 |
+| `whnf` unfolds without the cache by term (tactic parts 1.06 / 1.02 / 1.09, Mathlib 1.09) | 1.05 / 1.02 / 1.06 |
 
 What did not work:
 
@@ -110,7 +111,26 @@ What did not work:
 - A per-declaration table of term heads reallocated at every declaration: the allocation costs more than it saves on many small declarations (Aeneas 1.22); stamping entries with the declaration instead fixes it.
 - Routing each top-level `whnf` of the hybrid to the core that its features predict cheaper, without memoizing the head's kind: computing the features (six table lookups) costs as much as an average `whnf` query, and the routed hybrid's `whnf` was slower than with every query on values.
 - In the hybrid, unfolding the value core's values through the caches by term, so that its `whnf` leaves the reference's chain of `whnf` and unfolding entries behind: the hybrid's `isDefEq` does not change, and the value core loses 8 to 18% in `isDefEq` and instance search.
+- `whnf` of terms inside a query reading the cache by term without quoting its own results into it, and `isDefEq`'s lazy delta unfolding without that cache: `isDefEq` reuses both (Mathlib's `isDefEq` 1.16 → 1.19 and 1.26).
 
 ## Where the cost is
 
 Profiles of the replays (frame pointers, `perf`) show the same sequence of problems in both cores. The value core saves substitution: unfolding, instantiating `∀`-types and beta-reducing evaluate instead of rebuilding terms, and on reduction-heavy work (CompStark's `whnf`) it is faster than the reference. It pays for that in the steps around it: values taken apart (the head of a value, a thunk forced, a node made), values quoted for the caches by term, which the results of unfolding would otherwise miss and solve again, and the reference's caches by term missed by values that stay values. Most of the elaborator's queries are shallow unifications of instance types and short reductions of terms the caches have seen, where the reference's hash-consed terms already give the value core's savings for free; changes to the shared store and caches help both cores, and the reference, which reads more of them, gains as much or more.
+
+Substitution and quoting, from frame-pointer profiles of the replays (shares of each core's query samples, scaled to its query instructions; M instructions):
+
+| | reference, Mathlib | value core, Mathlib | reference, CompStark tactic part | value core, CompStark tactic part |
+| --- | ---: | ---: | ---: | ---: |
+| bound variables instantiated | 1,079 | 670 | 605 | 372 |
+| universe levels instantiated | 1,357 | 1,279 | 143 | 141 |
+| `instantiateMVars` | 1,880 | 2,046 | 271 | 279 |
+| abstraction | 156 | 146 | 79 | 123 |
+| quoting and evaluation | | 621 | | 264 |
+
+The value core substitutes bound variables 35 to 40% less, and pays it back in quoting and evaluation; taking values apart (views and heads of values and terms, nodes, thunks, application) costs it about 1.3 G of exclusive instructions on Mathlib, against the reference's 0.34 G more in substitution and interning. The kinds that are the same in both cores are forced by what both share:
+
+- `instantiateMVars` at every step of `isDefEq` before the caches, as the reference (Mathlib 6.9%): the caches are keyed by instantiated terms. Values see through solved metavariables without it.
+- Instance search: the type of each new subgoal metavariable is a term (`MVarDecl`), so every binder of a candidate's type is instantiated with its universe levels and the earlier subgoals (Mathlib 3.4% of query instructions); the table keys are instantiated, normalized terms (`table_key`, 4.0%). Of `synthInstance`'s 9.0 G on Mathlib, 6.3 G is the `isDefEq` of the goal with a candidate's conclusion (202 k tries, 85% succeed), 0.42 G instantiating binder types and 0.34 G the conclusion.
+- Universe levels of constants' types and values, instantiated once per constant and levels (lazily, it lost, see above); levels with metavariables are new at every use.
+- The trait's `instantiateMVars` and binder abstraction (`mkLambdaFVars`, `mkForallFVars`) return terms (Mathlib 1.4% and 1.2%, CompStark's tactic part 4.6% and 3.3%).
+
