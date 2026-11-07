@@ -403,4 +403,14 @@ def NeutralElimsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop
     List.Forall₂ (fun x ce => Reads (Rd.ofEngine names self) .elim x ce ∧ ElimUseBT G (G.handles.val v) x)
       elims.data.val es
 
+/-- Neutral-prefix interning retains the elimination reading and its inherited origin. -/
+def NeutralAppBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self c e v en G Δ ch done ce o,
+    nbe.Engine.neutral_app self c e = ok (v, en) → Inv W G Δ names self →
+    ReadsVal (Rd.ofEngine names self) c (.neutral ch done) →
+    Reads (Rd.ofEngine names self) .elim e ce →
+    (G.handles.val c).Refines o → ElimUseBT G o e → o.Allows Δ →
+    EnginePost W names G Δ self (.Ok v, en) (fun _ G' R v =>
+      ReadsVal R v (.neutral ch (done ++ [ce])) ∧ (G'.handles.val v).Refines o)
+
 end Kernel.Proof.Nbe
