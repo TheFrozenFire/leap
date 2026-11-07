@@ -616,7 +616,7 @@ impl Meta {
             E::App(f, a) => self.mff_go(f, first, seen) || self.mff_go(a, first, seen),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.mff_go(t, first, seen) || self.mff_go(b, first, seen),
             E::Let(_, t, v, b, _) => self.mff_go(t, first, seen) || self.mff_go(v, first, seen) || self.mff_go(b, first, seen),
-            E::Proj(_, _, x) => self.mff_go(x, first, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.mff_go(x, first, seen),
             _ => false,
         };
         if !r {
@@ -844,7 +844,7 @@ impl Meta {
             E::Let(_, t, v, b, _) => {
                 self.rec_arg_bound_inside_go(t, f, pos, d, memo) || self.rec_arg_bound_inside_go(v, f, pos, d, memo) || self.rec_arg_bound_inside_go(b, f, pos, d + 1, memo)
             }
-            E::Proj(_, _, x) => self.rec_arg_bound_inside_go(x, f, pos, d, memo),
+            E::Proj(_, _, x) | E::MData(_, x) => self.rec_arg_bound_inside_go(x, f, pos, d, memo),
             _ => false,
         };
         memo.insert((e, d, f), r);
@@ -872,7 +872,7 @@ impl Meta {
             E::Let(_, t, v, b, _) => {
                 self.sunfold_contains_marked(t, f, pos) || self.sunfold_contains_marked(v, f, pos) || self.sunfold_contains_marked(b, f, pos)
             }
-            E::Proj(_, _, x) => self.sunfold_contains_marked(x, f, pos),
+            E::Proj(_, _, x) | E::MData(_, x) => self.sunfold_contains_marked(x, f, pos),
             _ => false,
         }
     }

@@ -4,9 +4,11 @@ use crate::env::TCache;
 use crate::expr::{E, Expr};
 
 impl Meta {
+    /// Lean's `toHeadIndex`, through metadata.
     fn head_index(&self, e: Expr) -> (u8, u32) {
         let f = self.st.app_fn(e);
         match self.st.get(f) {
+            E::MData(_, x) => self.head_index(x),
             E::Const(c, _) => (1, c.0),
             E::FVar(x) => (2, x),
             E::MVar(m) => (3, m),
@@ -20,6 +22,15 @@ impl Meta {
         }
     }
 
+    /// Lean's `headNumArgs`, through metadata.
+    fn head_num_args(&self, e: Expr) -> usize {
+        let (f, n) = (self.st.app_fn(e), self.st.app_nargs(e));
+        match self.st.get(f) {
+            E::MData(_, x) => n + self.head_num_args(x),
+            _ => n,
+        }
+    }
+
     /// `e` with the subterms definitionally equal to `p` (with the same head)
     /// replaced by a loose bound variable.
     pub fn kabstract(&mut self, e: Expr, p: Expr) -> R<Expr> {
@@ -28,7 +39,7 @@ impl Meta {
         if let E::FVar(x) = self.st.get(p) {
             return Ok(self.st.abstract_fvars(e, &[x]));
         }
-        let mut k = Kabs { p, ph: self.head_index(p), pn: self.st.app_nargs(p), tries: 0, plain: self.st.pool.take() };
+        let mut k = Kabs { p, ph: self.head_index(p), pn: self.head_num_args(p), tries: 0, plain: self.st.pool.take() };
         let r = self.kabs_go(e, 0, &mut k);
         self.st.pool.give(k.plain);
         r
@@ -38,7 +49,7 @@ impl Meta {
             return Ok(e);
         }
         let tries = k.tries;
-        if self.st.ex.lbr(e) == 0 && self.st.app_nargs(e) == k.pn && self.head_index(e) == k.ph {
+        if self.st.ex.lbr(e) == 0 && self.head_num_args(e) == k.pn && self.head_index(e) == k.ph {
             k.tries += 1;
             if self.is_def_eq(e, k.p)? {
                 return Ok(self.st.bvar(off));

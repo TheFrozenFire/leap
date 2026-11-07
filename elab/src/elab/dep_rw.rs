@@ -449,6 +449,10 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r
             }
+            E::MData(kv, b) => {
+                let b2 = self.dr_visit_cast(cx, b, et)?;
+                Ok(self.m.st().mdata(kv, b2))
+            }
             _ => Ok(e),
         }
     }
@@ -516,6 +520,10 @@ impl<C: Core> Elab<C> {
             E::Proj(n, i, x) => {
                 let x2 = self.cleanup_go(x, cache)?;
                 if x2 == x { cur } else { self.m.st().mk(E::Proj(n, i, x2)) }
+            }
+            E::MData(kv, x) => {
+                let x2 = self.cleanup_go(x, cache)?;
+                if x2 == x { cur } else { self.m.st().mdata(kv, x2) }
             }
             _ => cur,
         };

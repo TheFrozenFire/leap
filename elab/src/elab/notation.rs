@@ -349,6 +349,9 @@ impl<C: Core> Elab<C> {
             return self.elab_infer_instance_as(&stx.arg(stx.nargs() - 1), expected);
         }
         if k == kk.no_implicit_lambda {
+            // `mkNoImplicitLambdaAnnotation`.
+            let nil = self.m.k().no_implicit_lambda;
+            let expected = expected.map(|t| if self.annotation(nil, t).is_some() { t } else { self.mk_annotation(nil, t) });
             return self.elab_term(&stx.arg(1), expected, true, false);
         }
         if k == kk.by_tactic || k == kk.by_tactic_ {

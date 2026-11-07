@@ -692,7 +692,7 @@ impl<C: Core> Elab<C> {
                 E::App(f, a) => stack.extend([f, a]),
                 E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
                 E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-                E::Proj(_, _, x) => stack.push(x),
+                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
                 _ => {}
             }
         }
