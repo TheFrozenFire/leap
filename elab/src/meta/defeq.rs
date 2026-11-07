@@ -1977,7 +1977,7 @@ impl Meta {
     fn eta_struct(&mut self, a: Expr, b: Expr) -> R<bool> {
         let (bf, bargs) = self.st.app_args(b);
         let E::Const(c, us) = self.st.get(bf) else { return Ok(false) };
-        let Some(Kind::Ctor { induct, nparams, nfields, .. }) = self.find(c).map(|x| x.kind.clone()) else { return Ok(false) };
+        let Some(&Kind::Ctor { induct, nparams, nfields, .. }) = self.find(c).map(|x| &x.kind) else { return Ok(false) };
         let af = self.st.app_fn(a);
         if let E::Const(ac, _) = self.st.get(af)
             && matches!(self.find(ac).map(|x| &x.kind), Some(Kind::Ctor { .. }))

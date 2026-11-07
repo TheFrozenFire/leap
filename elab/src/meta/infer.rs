@@ -4,6 +4,7 @@ use crate::env::{Kind, TCache};
 use crate::expr::{E, Expr, BI};
 use crate::level::{Level, LNode};
 use crate::name::Name;
+use smallvec::SmallVec;
 
 impl Meta {
     /// `instantiateBetaRevRange`: instantiate loose bvars with `args`
@@ -334,8 +335,8 @@ impl Meta {
         match self.st.get(e) {
             E::Const(c, us) => {
                 let ci = self.find(c)?;
-                let (ty, ps) = (ci.ty, ci.lparams.clone());
-                let us = self.st.lv.list_get(us).to_vec();
+                let (ty, ps) = (ci.ty, SmallVec::from_slice(&ci.lparams));
+                let us = SmallVec::from_slice(self.st.lv.list_get(us));
                 (ps.len() == us.len()).then_some((ty, LSub(ps, us)))
             }
             E::FVar(x) => Some((self.fvars[x as usize].ty, LSub::default())),
@@ -555,4 +556,4 @@ pub enum LB3 {
 
 /// A universe substitution (parameters, levels) still to be applied to a constant's type.
 #[derive(Default)]
-pub struct LSub(Vec<crate::name::Name>, Vec<Level>);
+pub struct LSub(SmallVec<[Name; 4]>, SmallVec<[Level; 4]>);
