@@ -1374,11 +1374,21 @@ impl<C: Core> Elab<C> {
                 }
             }
             _ if inv => return err("simp: invalid `←` modifier, the lemma is not an equation"),
-            ("Ne", 3) => {
-                let eq = self.mk_eq(args[1], args[2])?;
-                self.mk_const_app("eq_false", &[], &[eq, e])
+            ("Ne", 3) => match self.bool_not_eq(args[1], args[2], e) {
+                Some(p) => p,
+                None => {
+                    let eq = self.mk_eq(args[1], args[2])?;
+                    self.mk_const_app("eq_false", &[], &[eq, e])
+                }
+            },
+            ("Not", 1) => {
+                let (f, xs) = self.m.st_ref().app_args(args[0]);
+                let eq = self.m.st_ref().is_const_of(f, self.m.k().eq) && xs.len() == 3;
+                match eq.then(|| self.bool_not_eq(xs[1], xs[2], e)).flatten() {
+                    Some(p) => p,
+                    None => self.mk_const_app("eq_false", &[], &[args[0], e]),
+                }
             }
-            ("Not", 1) => self.mk_const_app("eq_false", &[], &[args[0], e]),
             ("And", 2) => {
                 let and = self.m.n("And");
                 let l = self.m.st().mk(E::Proj(and, 0, e));
@@ -1395,6 +1405,18 @@ impl<C: Core> Elab<C> {
         };
         out.push(p);
         Ok(())
+    }
+
+    /// `¬(b = true)` as `b = false` (`Bool.of_not_eq_true`), and `¬(b = false)` as `b = true`.
+    fn bool_not_eq(&mut self, b: Expr, rhs: Expr, e: Expr) -> Option<Expr> {
+        let (t, f) = (self.m.n("Bool.true"), self.m.n("Bool.false"));
+        if self.m.st_ref().is_const_of(rhs, t) {
+            Some(self.mk_const_app("Bool.of_not_eq_true", &[], &[b, e]))
+        } else if self.m.st_ref().is_const_of(rhs, f) {
+            Some(self.mk_const_app("Bool.of_not_eq_false", &[], &[b, e]))
+        } else {
+            None
+        }
     }
 
     fn has_assignable_mvar(&mut self, e: Expr) -> bool {
@@ -1660,6 +1682,14 @@ impl<C: Core> Elab<C> {
                 let x2 = self.dsimp_go(ctx, x, depth + 1, cache)?;
                 if x2 == x { e } else { self.m.st().mk(E::Proj(sn, i, x2)) }
             }
+            // `reduceFVar`: a `let` variable given as an argument.
+            E::FVar(x) if ctx.unfold_fvars.contains(&x) => {
+                let d = self.m.fdecl(x);
+                match d.val {
+                    Some(v) if !d.nondep => return self.dsimp_go(ctx, v, depth + 1, cache),
+                    _ => e,
+                }
+            }
             _ => e,
         };
         // post: `rfl` lemmas, then reduction.
@@ -1838,7 +1868,9 @@ impl<C: Core> Elab<C> {
             let inv = it.arg(1).nargs() > 0;
             let term = it.arg(2);
             if let Some(n) = term.ident_name() {
-                if let Some((x, _)) = self.resolve_local(n) {
+                if let Some((x, fs)) = self.resolve_local(n)
+                    && fs.is_empty()
+                {
                     let id = self.m.fvar_id(x);
                     let (ty, val) = {
                         let d = self.m.fdecl(id);

@@ -362,13 +362,26 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `generalize (h :)? e = x, …` on the target (Lean's `evalGeneralize`).
+    /// `generalize (h :)? e = x, … (at loc)?` (Lean's `evalGeneralize` and `generalizeHyp`): the
+    /// hypotheses of `loc` that mention one of the terms are reverted, generalized with the target,
+    /// and introduced again.
     pub(super) fn tac_generalize(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        if stx.arg(2).nargs() > 0 {
-            return err("generalize: locations are not supported");
-        }
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
+        let hyps: Vec<u32> = match self.expand_location(&stx.arg(2)) {
+            _ if stx.arg(2).nargs() == 0 => Vec::new(),
+            Some((hs, _)) => {
+                let mut out = Vec::new();
+                for h in &hs {
+                    let Some(n) = h.ident_name() else { return err("generalize at: hypothesis expected") };
+                    let Some((x, _)) = self.resolve_local(n) else { return err("generalize at: unknown hypothesis") };
+                    out.push(self.m.fvar_id(x));
+                }
+                out
+            }
+            // `at *`: every hypothesis (`getLocalHyps`).
+            None => self.m.ctx_fvars(self.m.lctx()),
+        };
         let mut args = Vec::new();
         for (i, a) in stx.arg(1).args().iter().enumerate() {
             if i % 2 == 1 {
@@ -378,8 +391,30 @@ impl<C: Core> Elab<C> {
             let e = self.with_synthesize(|el| el.elab_term(&a.arg(1), None, true, true))?;
             args.push((e, a.arg(3).ident_name(), h));
         }
-        let (_, g2) = self.generalize(g, &args)?;
-        goals[0] = g2;
+        let mut revert = Vec::new();
+        for x in hyps {
+            let t = self.m.fdecl(x).ty;
+            let t = self.m.instantiate_mvars(t);
+            let mut found = false;
+            for &(e, _, _) in &args {
+                let e = self.m.instantiate_mvars(e);
+                let a = self.m.with_transparency(T::Reducible, |m| m.kabstract(t, e))?;
+                found |= self.m.st_ref().ex.lbr(a) > 0;
+            }
+            if found {
+                revert.push(x);
+            }
+        }
+        if revert.is_empty() {
+            let (_, g2) = self.generalize(g, &args)?;
+            goals[0] = g2;
+            return Ok(());
+        }
+        let (reverted, g1) = self.revert(g, &revert, true)?;
+        let (_, g2) = self.generalize(g1, &args)?;
+        let names: Vec<Name> = reverted.iter().map(|&x| self.m.fdecl(x).name).collect();
+        let (_, g3) = self.intro_n(g2, reverted.len(), &names, false, true)?;
+        goals[0] = g3;
         Ok(())
     }
 
