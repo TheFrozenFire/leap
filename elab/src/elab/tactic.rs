@@ -175,6 +175,9 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_classical {
             return self.tac_classical(stx, goals);
         }
+        if k == kk.tactic_convert {
+            return self.tac_convert(stx, goals);
+        }
         if k == kk.tactic_simp_rw {
             // Mathlib's `simp_rw [rules] (at loc)?`: `simp only [rule] (at loc)?` for each rule.
             let rules: Vec<Syntax> = stx.arg(2).arg(1).args().iter().filter(|r| r.atom_val().is_none()).cloned().collect();
