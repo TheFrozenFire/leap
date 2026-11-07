@@ -54,7 +54,7 @@ Every field of `nbe::Store` and every memo field, with what a reader returns fro
 - `literals`: the literal's evaluation under every environment.
 - `const_infer`: the constant's type at the substituted levels, the stored levels, and infer evidence by stamp (the reader re-checks the constant in a new scope).
 - `string_types`: full string-literal typing in the recorded scope, for every fitting class of `String` (the reader returns a fresh `named(String)`).
-- `level_eqs`: `LevelEqCacheWF` (true entries equal at every valuation; false entries only refuse).
+- `level_eqs`: `LevelEqCacheWF` (true entries equal at every valuation; false zero comparisons have a natural countervaluation).
 - `scopes`: issued scope identities read as the ghost's parameters (`Engine::new`); `Inv.scope` ties the frame's scope to them.
 - `native`, `signatures`: the native gate, proof-argument bits and absent-argument bits (`static_proof`'s `known`/`proofs` bits only refuse).
 - Interning tables, read as representations: `sorts`, `nat_ids`, `vars`, `heads`, `apps`, `proj_apps`, `extended` (with `ExtendedOK` in `StoreInv`), `frame_ids`, environment `pruned` memos (agreement on the mask's cells), `subst_ids`, `subst_levels`, `subst_lists`, `imported`, `const_lists`, `list_ids`, `local_ids` (current-context entries in `FrameMatches.created`, every entry's origin is its context).
@@ -116,3 +116,24 @@ Proved: `eval`, `lam_domain`, and the lambda-type case of `instantiate` (`Bodies
 Cross-cutting obligations: `FrameSat`'s readiness clause (each local's type is a graded type ready at a sort under no source variables; the installer/checker package, where `Checker::local` is called after checking the type); `FrameMatches.rigidFree` (a local's type is `Engine::local`'s evaluation under `ROOT`, of a local created outside every binder; the evaluation package); `Inv` at engine creation (`WorldMatches`, `Engine::new`'s scope entry and `new_local_context`, with the ghost table empty for the new context; installer and native packages); `DefaultStoreSpec` and `StoreClearSpec`; `ClearCarries` for the declaration loop; and the theorems of `SemanticSpec.lean`, starting with `RealizesDenote`, `FreshInvariant`, `BinderSat` and `EvalSound`.
 
 Body packages allocating handles assign their origins as `Inv.extend` does (the join of the parts' origins for a new handle, the existing origin for an interned hit) and record memos at the slot's origin from the callee's `AtOrigin` evidence (`Inv.setDom`).
+
+## Universe comparisons
+
+`Levels.level_eq_zero_complete`, `Levels.terms_level_eq_zero_complete`, and `Levels.engine_level_eq_zero_spec` certify `answer = true ↔ ∀ φ, Level.eval φ u = 0`, including `imax u 0 = 0`. The premises are an actual arena reading, `UniversesWF`, a returning generated call, and, for the engine, `LevelEqCacheWF`. Every occupied handle has a reading by `LevelArenaWF.reads`. Zero completeness requires neither injective name handles nor arithmetic or allocation bounds: a level vanishing at the all-one valuation normalizes to the singleton constant-zero polynomial under any branch assignment. `LevelEqCacheWF` certifies equality for true entries and forbids false entries between two universally zero levels. Its negative guarantee concerns zero comparisons; it does not assert general semantic disequality for arbitrary pairs of nonzero levels. `NeedsBC.LevelEqZeroSpec` exposes the equivalence to evaluator body proofs.
+
+The level-answer branches in `nbe.rs` and `inductive.rs` have the following proof requirements:
+
+| Consumer | Effect of a negative answer | Required fact |
+| --- | --- | --- |
+| `is_prop_type` | A false proposition classification can allow structure eta or bypass the projection guards for propositions. | Zero completeness, including cache hits; `engine_level_eq_zero_spec`. The `props` cache already requires derivation evidence for both boolean verdicts (`CacheOK.props`); the enclosing proposition-test body additionally requires its term-typing invariants. |
+| `sort_level` | It rejects a value whose weak-head form is not a sort; it performs no level comparison. | No negative level contract. |
+| `eliminates_only_into_prop` | A false universe-positivity answer starts with the restricted recursor; the singleton-field criterion can independently justify unrestricted elimination. | Only positivity soundness for a true answer. In the singleton-field criterion, true proposition classifications justify skipping proof fields; false classifications can only impose the restriction. |
+| `is_prop` in `has_unfixed_data_field` | A false proposition classification can mark an unfixed data field and restrict elimination. | Only true proposition classifications justify skipping proof fields. |
+| Constructor field universes | A false zero comparison requires a successful `level_le`; a false inequality then rejects the constructor. | Soundness of successful zero and inequality answers; negative inequality completeness is unnecessary. |
+| Inductive result universes | A false equality with the block result rejects the block. | Equality soundness suffices for accepted blocks. |
+| K flag | A false zero equality disables K reduction. | Only a true zero verdict enables K; equality soundness suffices. |
+| Iota and quotient reductions | A false universe-positivity answer requires the extra major-premise family-instance check. | Only positivity soundness for a true answer that skips this check. |
+| Sort conversion and universe-list conversion | A false equality rejects that conversion route. | Equality soundness suffices for a successful route. |
+| `proof_irrelevant`, `fields_are_proofs`, `telescope_signature` | False zero answers disable proof-specific conversion or signature bits; a nonproof signature bit additionally requires a true positivity answer. | True zero and positivity soundness suffice for those optimizations. |
+
+Universes that are not identically zero can still vanish at particular valuations. A false zero verdict certifies a countervaluation, not positivity at every valuation. `engine_level_eq_zero_false` supplies the all-one valuation explicitly. The universe positivity predicate is distinct from the strict term-positivity checker in `inductive.rs`; the latter rejects on failure.
