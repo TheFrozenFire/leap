@@ -97,4 +97,17 @@ theorem infer_closure_call_once_body (W : World) (names : verified_arena.Arena e
   intro self check env e out h G Δ σ hinv henv hb hu
   exact ih.infer_compound self check env e out h G Δ σ hinv henv hb hu
 
+/-- A materialized type returns its value; a suspended type evaluates its
+captured term. Both branches preserve the engine invariant. -/
+theorem ty_value_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.ty_value W names (Proof.Core.body fs) := by
+  constructor
+  · intro self v out h G Δ a hinv ha hb hu
+    cases Result.ok_injective h
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+      fun _ hv => by cases hv; exact ⟨a, ha, fun _ h => h, fun _ h => h, fun _ _ _ _ _ => rfl⟩⟩
+  · intro self env e out h G Δ σ hinv henv hb hu
+    exact ih.eval self env e out h G Δ σ hinv henv hb hu
+
 end Kernel.Proof.Nbe
