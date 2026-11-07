@@ -22,10 +22,10 @@ Current numbers, reference → value core (M instructions):
 
 | log | isDefEq | whnf | inferType | synthInstance | all |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| CompPoly | 106 → 110 | 7.2 → 8.7 | 20.0 → 21.5 | 128 → 133 | 291 → 303 (1.04) |
-| CompStark | 125 → 134 | 40.8 → 36.1 | 16.1 → 17.7 | 172 → 176 | 374 → 385 (1.03) |
-| Aeneas | 19.6 → 21.1 | 5.0 → 6.0 | 6.4 → 6.8 | 30.4 → 31.1 | 67.9 → 71.6 (1.05) |
-| Mathlib | 2,233 → 2,466 | 117 → 149 | 156 → 162 | 9,095 → 9,648 | 11,906 → 12,731 (1.07) |
+| CompPoly | 104 → 110 | 6.9 → 7.9 | 20.0 → 21.2 | 125 → 132 | 286 → 301 (1.05) |
+| CompStark | 122 → 133 | 40.7 → 35.9 | 16.2 → 17.5 | 168 → 174 | 368 → 382 (1.04) |
+| Aeneas | 19.2 → 20.8 | 4.9 → 5.5 | 6.4 → 6.7 | 29.4 → 30.6 | 66.5 → 70.2 (1.06) |
+| Mathlib | 2,175 → 2,439 | 115 → 129 | 157 → 161 | 8,964 → 9,520 | 11,715 → 12,555 (1.07) |
 
 `instantiateMVars` is the reference's in both cores. Every answer agrees with the reference's; the state changes that are not definitionally equal to the logged ones are 12 on CompStark and 1 on Mathlib, universe assignments the reference leaves open and solutions with metavariables made in a different order.
 
@@ -66,6 +66,8 @@ Total instructions over the verification logs (CompPoly / CompStark / Aeneas, va
 | every `isDefEq` step keyed by its quoted terms, not only cheap ones | 1.04 / 1.03 / 1.05 |
 | instance search as the reference's (universe lists per candidate, inductive conclusions), in both cores | 1.04 / 1.03 / 1.06 |
 | redex heads from the head memo; `whnf` recursing through unfolded terms | 1.04 / 1.03 / 1.05 |
+| constants at universe levels with metavariables unfolded by one substitution of levels and arguments, cached by the application (Mathlib `whnf` 1.27 → 1.13) | 1.04 / 1.03 / 1.04 |
+| heads of terms from the store's spine table, in both cores | 1.05 / 1.04 / 1.06 |
 
 What did not work:
 
@@ -79,4 +81,4 @@ What did not work:
 
 ## Where the cost is
 
-Profiles of the replays (frame pointers, `perf`) show the same sequence of problems in both cores; the value core's own costs are taking values apart (the head and spine of a term, a thunk forced), and the caches keyed by terms that a value which is not a term misses (`inferType` of a node, the K-like and structure-eta steps of recursor reduction, proof irrelevance). Instance candidate retrieval, a quarter of instance synthesis, is shared.
+Profiles of the replays (frame pointers, `perf`) show the same sequence of problems in both cores. The value core saves substitution: unfolding, instantiating `∀`-types and beta-reducing evaluate instead of rebuilding terms, and on reduction-heavy work (CompStark's `whnf`) it is faster than the reference. It pays for that in the steps around it: values taken apart (the head of a value, a thunk forced, a node made), values quoted for the caches by term, which the results of unfolding would otherwise miss and solve again, and the reference's caches by term missed by values that stay values. Most of the elaborator's queries are shallow unifications of instance types and short reductions of terms the caches have seen, where the reference's hash-consed terms already give the value core's savings for free; changes to the shared store and caches help both cores, and the reference, which reads more of them, gains as much or more.
