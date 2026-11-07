@@ -70,7 +70,7 @@ Property: Insertion preserves the heap-order representation invariant and adds e
 
 Needs: Inherited methods and this, generic comparator contract, private/protected store fields, ownership of the backing array, push/swap effects, a parent-index decrease and a bubble-up path invariant. Specify comparator order laws explicitly and allow duplicate priorities.
 
-Measured first blocker: frontend / Classes and object invariants: unsupported modifier abstract
+Measured first blocker: typedFrontend / Classes and object invariants: classes are unsupported in typed code
 
 ## 8. thealgorithms: MinHeap.extract
 
@@ -80,7 +80,7 @@ Property: On a nonempty valid heap, return a minimal element and preserve heap o
 
 Needs: Class/ownership support, pop and indexed swaps, shrinking-array typing, child-index bounds and sink-down invariants. The loop uses truthiness of child values rather than child-index bounds; check zero-valued children with executable counterexamples before attempting a universal theorem.
 
-Measured first blocker: frontend / Classes and object invariants: unsupported modifier abstract
+Measured first blocker: typedFrontend / Classes and object invariants: classes are unsupported in typed code
 
 ## 9. es-toolkit: chunk
 
@@ -90,7 +90,7 @@ Property: For positive integer size, flattening the chunks reconstructs the inpu
 
 Needs: Parametric readonly element arrays and nested results, Number.isInteger, Error/throw, Array allocation, Math.ceil, multiplication/division and header-loop scope. Prove slice-interval coverage and capacity/rounding bounds; include an empty-input branch and explicit resource limits.
 
-Measured first blocker: typechecker / Built-ins and method contracts: cannot find name 'Number'
+Measured first blocker: typechecker / Built-ins and method contracts: type '(this: unknown, number) => number' has no method 'isInteger'
 
 ## 10. es-toolkit: sortedIndex
 
@@ -100,7 +100,7 @@ Property: For a sorted dense NoNaN number array, return the least valid insertio
 
 Needs: Module imports, overloads, ArrayLike/nullable types, type predicates and assertions, interval loops and >>> arithmetic. Separate the bounded numeric fast path from the general sortedIndexBy callback/order semantics, preserving null, undefined, NaN and Symbol handling when broadening the theorem.
 
-Measured first blocker: frontend / Strict TypeScript/compiler environment: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+Measured first blocker: frontend / Imports and re-exports: unsupported statement ImportDeclaration
 
 ## 11. es-toolkit: partition
 
@@ -110,7 +110,7 @@ Property: The two outputs are stable complementary subsequences, jointly preserv
 
 Needs: Overloads/type predicates, parametric arrays, callback contracts, tuple results, two fresh accumulators and a header-loop invariant. Require a total deterministic predicate with no mutation of the input or captured relevant state for a pure extensional partition theorem; otherwise specify the actual callback trace.
 
-Measured first blocker: frontend / Declaration forms and explicit signatures: a function must have a body
+Measured first blocker: generator / Declaration forms and explicit signatures: verification requires named, typed function declarations
 
 ## 12. es-toolkit: unzip
 
@@ -140,7 +140,7 @@ Property: decode(encode(bytes)) equals the original bytes, including every leadi
 
 Needs: Ambient-declaration erasure with explicit TextDecoder host contracts, typed-array semantics and view ownership, codec object/factory closures, composed callback contracts, constrained/conditional types, alphabet validation, Array/Uint8Array built-ins and nested radix-conversion loops. Prove carry/digit bounds for grouped base-58 arithmetic and preserve leading-zero counts.
 
-Measured first blocker: frontend / Rejected source syntax: unsupported modifier declare
+Measured first blocker: typedFrontend / Type features and typing restrictions: conditional types are unsupported in typed code
 
 ## 15. scure-base: bech32.decode
 
@@ -150,4 +150,4 @@ Property: Decode after encode recovers valid 5-bit words and the lowercase human
 
 Needs: The byte-codec foundation plus bitwise Number rules, 30-bit polymod invariants, regular-expression/case-folding specifications, string methods, optional limits, overloaded generic signatures and factory-returned records. Checksum acceptance needs a polynomial theorem; do not infer cryptographic collision resistance or arbitrary corruption detection from a round-trip proof.
 
-Measured first blocker: frontend / Rejected source syntax: unsupported modifier declare
+Measured first blocker: frontend / Rejected source syntax: unsupported expression RegularExpressionLiteral

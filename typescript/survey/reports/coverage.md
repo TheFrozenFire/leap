@@ -20,9 +20,9 @@ Every cell gives accepted original modules / accepted exported callables in thei
 
 | Corpus | Frontend | Typed frontend | jstypecheck | Link generated | verify_ts checked |
 | --- | --- | --- | --- | --- | --- |
-| thealgorithms | 79 / 96 / 97 | 60 / 60 / 65 | 11 / 8 / 9 | 0 / 0 / 0 | 0 / 0 / 0 |
-| es-toolkit | 251 / 198 / 200 | 82 / 57 / 57 | 48 / 26 / 26 | 0 / 0 / 0 | 0 / 0 / 0 |
-| scure-base | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| thealgorithms | 79 / 146 / 147 | 60 / 60 / 65 | 11 / 8 / 9 | 0 / 0 / 0 | 0 / 0 / 0 |
+| es-toolkit | 318 / 254 / 251 | 127 / 98 / 98 | 66 / 40 / 40 | 0 / 0 / 0 | 0 / 0 / 0 |
+| scure-base | 0 / 0 / 36 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
 
 ## Ranked first blockers
 
@@ -30,18 +30,18 @@ Ranking uses the first measured failure per callable dependency probe, in fronte
 
 | Rank | Category | thealgorithms | es-toolkit | scure-base | Total | Example |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Strict TypeScript/compiler environment | 14 | 524 | 0 | 538 | thealgorithms:HashMapSet.initMap, es-toolkit:isMergeableValue |
-| 2 | Type features and typing restrictions | 12 | 103 | 0 | 115 | thealgorithms:knapsack, es-toolkit:compareValues |
-| 3 | Classes and object invariants | 83 | 0 | 0 | 83 | thealgorithms:DisjointSet.find, thealgorithms:DisjointSet.join |
-| 4 | Rejected source syntax | 2 | 23 | 58 | 83 | thealgorithms:XORCipher, es-toolkit:bigIntRangeLength |
-| 5 | Built-ins and method contracts | 36 | 44 | 0 | 80 | thealgorithms:addBinary, es-toolkit:at |
-| 6 | Imports and re-exports | 68 | 7 | 0 | 75 | thealgorithms:DoublyLinkedList.isEmpty, es-toolkit:pipe |
-| 7 | Declaration forms and explicit signatures | 10 | 59 | 0 | 69 | thealgorithms:generateParentheses, es-toolkit:cartesianProduct |
+| 1 | Imports and re-exports | 68 | 516 | 0 | 584 | thealgorithms:DoublyLinkedList.isEmpty, es-toolkit:isMergeableValue |
+| 2 | Type features and typing restrictions | 13 | 126 | 36 | 175 | thealgorithms:knapsack, es-toolkit:compareValues |
+| 3 | Built-ins and method contracts | 36 | 58 | 0 | 94 | thealgorithms:addBinary, es-toolkit:at |
+| 4 | Classes and object invariants | 83 | 0 | 0 | 83 | thealgorithms:DisjointSet.find, thealgorithms:DisjointSet.join |
+| 5 | Rejected source syntax | 2 | 25 | 22 | 49 | thealgorithms:XORCipher, es-toolkit:bigIntRangeLength |
+| 6 | Declaration forms and explicit signatures | 9 | 21 | 0 | 30 | thealgorithms:generateParentheses, es-toolkit:head |
+| 7 | Bounds, narrowing and safe typing | 19 | 8 | 0 | 27 | thealgorithms:generateCombinations, es-toolkit:chunkBy |
 | 8 | Map and Set | 3 | 23 | 0 | 26 | thealgorithms:findFactors, es-toolkit:difference |
-| 9 | Bounds, narrowing and safe typing | 19 | 5 | 0 | 24 | thealgorithms:generateCombinations, es-toolkit:chunkBy |
+| 9 | Strict TypeScript/compiler environment | 14 | 9 | 0 | 23 | thealgorithms:HashMapSet.initMap, es-toolkit:bind |
 | 10 | Generics and constraints | 0 | 9 | 0 | 9 | es-toolkit:drop, es-toolkit:dropRight |
 | 11 | Numeric operators and binary64 obligations | 1 | 3 | 0 | 4 | thealgorithms:perfectCube, es-toolkit:compareValues |
-| 12 | Typed arrays and byte codecs | 0 | 1 | 0 | 1 | es-toolkit:sha256 |
+| 12 | Typed arrays and byte codecs | 0 | 3 | 0 | 3 | es-toolkit:isArrayBuffer, es-toolkit:isTypedArray |
 | 13 | Mutation, ownership and effects | 0 | 0 | 0 | 0 |  |
 | 14 | Callbacks and closures | 0 | 0 | 0 | 0 |  |
 | 15 | Loop scope, measures and invariants | 0 | 0 | 0 | 0 |  |
@@ -54,26 +54,26 @@ These are the actual first reasons before grouping into categories. Long message
 
 | Stage | First reason | thealgorithms | es-toolkit | scure-base |
 | --- | --- | --- | --- | --- |
-| frontend | An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled. | 0 | 512 | 0 |
-| frontend | unsupported statement ImportDeclaration | 68 | 7 | 0 |
-| frontend | unsupported modifier declare | 0 | 2 | 58 |
-| frontend | unsupported modifier abstract | 58 | 0 | 0 |
-| typedFrontend | 'any' is unsupported in typed code | 10 | 40 | 0 |
-| frontend | a function must have a body | 1 | 47 | 0 |
-| typedFrontend | type predicates are unsupported in typed code | 0 | 24 | 0 |
-| generator | verification requires named, typed function declarations | 9 | 12 | 0 |
-| typedFrontend | type assertions ('as') are unsupported in typed code | 0 | 18 | 0 |
-| typedFrontend | classes are unsupported in typed code | 17 | 0 | 0 |
-| typechecker | cannot find name 'Number' | 13 | 3 | 0 |
-| frontend | Cannot find module './map'. Did you mean to set the 'moduleResolution' option to 'nodenext', or to add aliases to the 'paths' option? | 14 | 0 | 0 |
+| frontend | unsupported statement ImportDeclaration | 68 | 516 | 0 |
+| typedFrontend | 'any' is unsupported in typed code | 11 | 68 | 0 |
+| typedFrontend | classes are unsupported in typed code | 66 | 0 | 0 |
+| typedFrontend | conditional types are unsupported in typed code | 0 | 0 | 36 |
+| frontend | unsupported expression RegularExpressionLiteral | 1 | 12 | 22 |
+| generator | verification requires named, typed function declarations | 9 | 21 | 0 |
+| typedFrontend | type assertions ('as') are unsupported in typed code | 0 | 22 | 0 |
+| typechecker | type '(this: unknown, number) => number' has no method 'isInteger' | 13 | 3 | 0 |
+| frontend | Cannot find module './map' or its corresponding type declarations. | 14 | 0 | 0 |
 | typedFrontend | type 'Iterator<T, any, any>' from the standard library is unsupported in typed code | 0 | 12 | 0 |
-| frontend | unsupported expression RegularExpressionLiteral | 1 | 9 | 0 |
+| typechecker | loose equality is unsupported in typed code; use === or !== | 1 | 10 | 0 |
 | typechecker | 'new' is unsupported in typed code | 8 | 2 | 0 |
 | typedFrontend | type 'Set<T>' from the standard library is unsupported in typed code | 0 | 10 | 0 |
+| frontend | assignment-style class field initialization is unsupported | 9 | 0 | 0 |
+| generator | verification supports number, boolean, string, and primitive arrays | 0 | 9 | 0 |
 | typedFrontend | type 'Map<K, V>' from the standard library is unsupported in typed code | 0 | 9 | 0 |
 | frontend | unsupported modifier public | 8 | 0 | 0 |
 | generator | verification requires ordinary first-order functions | 0 | 8 | 0 |
-| frontend | A declaration file cannot be imported without 'import type'. Did you mean to import an implementation file './IsWritable.js' instead? | 0 | 5 | 0 |
+| typedFrontend | type 'bigint' is unsupported in typed code | 0 | 6 | 0 |
+| frontend | private names are unsupported | 0 | 5 | 0 |
 
 ### Original-module first blockers
 
@@ -81,19 +81,19 @@ These count complete original modules, including barrels and modules without exp
 
 | Category | thealgorithms | es-toolkit | scure-base |
 | --- | --- | --- | --- |
-| Strict TypeScript/compiler environment | 2 | 512 | 0 |
-| Type features and typing restrictions | 15 | 126 | 0 |
-| Declaration forms and explicit signatures | 9 | 72 | 0 |
-| Built-ins and method contracts | 31 | 48 | 0 |
-| Imports and re-exports | 19 | 21 | 0 |
+| Imports and re-exports | 19 | 512 | 0 |
+| Type features and typing restrictions | 16 | 161 | 0 |
+| Built-ins and method contracts | 31 | 62 | 0 |
+| Declaration forms and explicit signatures | 8 | 32 | 0 |
 | Map and Set | 3 | 25 | 0 |
-| Rejected source syntax | 2 | 21 | 1 |
-| Bounds, narrowing and safe typing | 17 | 5 | 0 |
-| Mutation, ownership and effects | 0 | 13 | 0 |
+| Bounds, narrowing and safe typing | 17 | 8 | 0 |
+| Rejected source syntax | 2 | 22 | 1 |
+| Mutation, ownership and effects | 0 | 16 | 0 |
 | Generics and constraints | 0 | 9 | 0 |
 | Classes and object invariants | 6 | 0 | 0 |
+| Strict TypeScript/compiler environment | 2 | 3 | 0 |
 | Numeric operators and binary64 obligations | 1 | 3 | 0 |
-| Typed arrays and byte codecs | 0 | 1 | 0 |
+| Typed arrays and byte codecs | 0 | 3 | 0 |
 
 ## Stage-specific rejection counts
 
@@ -101,19 +101,19 @@ Counts are callable-weighted dependency probes. A callable can contribute at bot
 
 | Category | frontend | typedFrontend | typechecker | generator | verify |
 | --- | --- | --- | --- | --- | --- |
-| Strict TypeScript/compiler environment | 538 | 0 | 0 | 0 | 0 |
-| Type features and typing restrictions | 0 | 107 | 4 | 53 | 0 |
-| Classes and object invariants | 66 | 17 | 0 | 0 | 0 |
-| Rejected source syntax | 83 | 0 | 0 | 0 | 0 |
-| Built-ins and method contracts | 0 | 23 | 57 | 3 | 0 |
-| Imports and re-exports | 75 | 0 | 0 | 0 | 0 |
-| Declaration forms and explicit signatures | 48 | 0 | 0 | 126 | 0 |
+| Imports and re-exports | 584 | 0 | 0 | 0 | 0 |
+| Type features and typing restrictions | 0 | 154 | 12 | 90 | 0 |
+| Built-ins and method contracts | 0 | 23 | 71 | 3 | 0 |
+| Classes and object invariants | 17 | 66 | 0 | 0 | 0 |
+| Rejected source syntax | 49 | 0 | 0 | 0 | 0 |
+| Declaration forms and explicit signatures | 0 | 0 | 0 | 223 | 0 |
+| Bounds, narrowing and safe typing | 0 | 0 | 27 | 0 | 0 |
 | Map and Set | 0 | 26 | 0 | 0 | 0 |
-| Bounds, narrowing and safe typing | 0 | 0 | 24 | 0 | 0 |
+| Strict TypeScript/compiler environment | 23 | 0 | 0 | 0 | 0 |
 | Generics and constraints | 0 | 1 | 0 | 99 | 0 |
 | Numeric operators and binary64 obligations | 0 | 0 | 2 | 4 | 0 |
-| Typed arrays and byte codecs | 0 | 1 | 0 | 0 | 0 |
-| Mutation, ownership and effects | 0 | 0 | 0 | 8 | 0 |
+| Typed arrays and byte codecs | 0 | 1 | 2 | 0 | 0 |
+| Mutation, ownership and effects | 0 | 0 | 0 | 11 | 0 |
 | Callbacks and closures | 0 | 0 | 0 | 3 | 0 |
 | Loop scope, measures and invariants | 0 | 0 | 0 | 1 | 0 |
 
@@ -123,37 +123,37 @@ For every category and corpus, `next / exposure` means measured functions whose 
 
 | Category | thealgorithms next / exposure | es-toolkit next / exposure | scure-base next / exposure |
 | --- | --- | --- | --- |
-| Strict TypeScript/compiler environment | 14 / 14 (6%) | 524 / 524 (65%) | 0 / 0 (0%) |
-| Type features and typing restrictions | 12 / 60 (24%) | 103 / 515 (64%) | 0 / 58 (100%) |
+| Imports and re-exports | 68 / 82 (33%) | 516 / 526 (66%) | 0 / 0 (0%) |
+| Type features and typing restrictions | 13 / 60 (24%) | 126 / 522 (65%) | 36 / 58 (100%) |
+| Built-ins and method contracts | 36 / 222 (90%) | 58 / 476 (59%) | 0 / 58 (100%) |
 | Classes and object invariants | 83 / 155 (62%) | 0 / 10 (1%) | 0 / 0 (0%) |
-| Rejected source syntax | 2 / 2 (1%) | 23 / 44 (5%) | 58 / 58 (100%) |
-| Built-ins and method contracts | 36 / 222 (90%) | 44 / 469 (59%) | 0 / 58 (100%) |
-| Imports and re-exports | 68 / 82 (33%) | 7 / 526 (66%) | 0 / 0 (0%) |
-| Declaration forms and explicit signatures | 10 / 87 (35%) | 59 / 87 (11%) | 0 / 0 (0%) |
+| Rejected source syntax | 2 / 2 (1%) | 25 / 42 (5%) | 22 / 22 (38%) |
+| Declaration forms and explicit signatures | 9 / 136 (55%) | 21 / 87 (11%) | 0 / 0 (0%) |
+| Bounds, narrowing and safe typing | 19 / 19 (8%) | 8 / 8 (1%) | 0 / 0 (0%) |
 | Map and Set | 3 / 30 (12%) | 23 / 79 (10%) | 0 / 0 (0%) |
-| Bounds, narrowing and safe typing | 19 / 19 (8%) | 5 / 5 (1%) | 0 / 0 (0%) |
+| Strict TypeScript/compiler environment | 14 / 14 (6%) | 9 / 9 (1%) | 0 / 0 (0%) |
 | Generics and constraints | 0 / 148 (60%) | 9 / 453 (57%) | 0 / 58 (100%) |
 | Numeric operators and binary64 obligations | 1 / 129 (52%) | 3 / 41 (5%) | 0 / 56 (97%) |
-| Typed arrays and byte codecs | 0 / 0 (0%) | 1 / 14 (2%) | 0 / 58 (100%) |
-| Mutation, ownership and effects | 0 / 1 (0%) | 0 / 7 (1%) | 0 / 0 (0%) |
+| Typed arrays and byte codecs | 0 / 0 (0%) | 3 / 14 (2%) | 0 / 58 (100%) |
+| Mutation, ownership and effects | 0 / 1 (0%) | 0 / 10 (1%) | 0 / 0 (0%) |
 | Callbacks and closures | 0 / 154 (62%) | 0 / 392 (49%) | 0 / 58 (100%) |
 | Loop scope, measures and invariants | 0 / 179 (72%) | 0 / 238 (30%) | 0 / 58 (100%) |
 | Generated Lean proof obligations | 0 / 0 (0%) | 0 / 0 (0%) | 0 / 0 (0%) |
 | Resource budget | 0 / 0 (0%) | 0 / 0 (0%) | 0 / 0 (0%) |
 
-### Strict TypeScript/compiler environment
+### Imports and re-exports
 
-Semantics: No semantics change fixes a compiler diagnostic; establish a supported source/library/compiler baseline first.
+Semantics: Specify module graphs, live bindings, instantiation/evaluation order and cycles; the current interpreter evaluates a single module.
 
-Typing: The frontend runs pinned TypeScript 5.9.3 strict checking with no ambient packages and no corpus tsconfig; source annotations or a justified compiler/library update may be needed.
+Typing: Check imported signatures against proved module summaries and preserve safety across graph evaluation.
 
-Generator: Only run on source accepted by the actual frontend; retain imported-dependency diagnostics and distinguish compiler errors from sound-checker errors.
+Generator: Resolve pinned dependencies, generate per-module environments and compose cross-module call links; do not erase imports.
 
-Example: [thealgorithms `HashMapSet.initMap`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/data_structures/set/hash_map_set.ts#L21), frontend: `Cannot find module './map'. Did you mean to set the 'moduleResolution' option to 'nodenext', or to add aliases to the 'paths' option?`.
+Example: [thealgorithms `DoublyLinkedList.isEmpty`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/data_structures/list/doubly_linked_list.ts#L25), frontend: `unsupported statement ImportDeclaration`.
 
-Example: [es-toolkit `isMergeableValue`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/_internal/isMergeableValue.ts#L13), frontend: `An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.`.
+Example: [es-toolkit `isMergeableValue`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/_internal/isMergeableValue.ts#L13), frontend: `unsupported statement ImportDeclaration`.
 
-Example: [thealgorithms `HashMapSet.add`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/data_structures/set/hash_map_set.ts#L11), frontend: `Cannot find module './map'. Did you mean to set the 'moduleResolution' option to 'nodenext', or to add aliases to the 'paths' option?`.
+Example: [thealgorithms `DoublyLinkedList.get`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/data_structures/list/doubly_linked_list.ts#L36), frontend: `unsupported statement ImportDeclaration`.
 
 ### Type features and typing restrictions
 
@@ -167,7 +167,21 @@ Example: [thealgorithms `knapsack`](https://github.com/TheAlgorithms/TypeScript/
 
 Example: [es-toolkit `compareValues`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/_internal/compareValues.ts#L41), typedFrontend: `'any' is unsupported in typed code`.
 
-Example: [thealgorithms `longestCommonSubsequence`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/dynamic_programming/lcs.ts#L8), typedFrontend: `'any' is unsupported in typed code`.
+Example: [scure-base `base16.encode`](https://github.com/paulmillr/scure-base/blob/aa43a49a52dee13a9f431096cfba9b4f3b345dbc/index.ts#L493), typedFrontend: `conditional types are unsupported in typed code`.
+
+### Built-ins and method contracts
+
+Semantics: Check each named operation against JS/Builtins and its unsupported branches; add missing host/ECMAScript behavior and certified reusable specifications.
+
+Typing: Extend JS.Types.Library with proved constructor/global/method contracts; shrinking arrays and callbacks must invalidate affected refinements.
+
+Generator: Add shallow operations and total-correctness rules per observed name, receiver, arity and effect; a built-in's existence in the interpreter is insufficient.
+
+Example: [thealgorithms `addBinary`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/bit_manipulation/add_binary.ts#L8), typechecker: `cannot find name 'parseInt'`.
+
+Example: [es-toolkit `at`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/array/at.ts#L16), typechecker: `'new' is unsupported in typed code`.
+
+Example: [thealgorithms `coinChange`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/dynamic_programming/coin_change.ts#L13), typechecker: `cannot find name 'Array'`.
 
 ### Classes and object invariants
 
@@ -193,35 +207,7 @@ Example: [thealgorithms `XORCipher`](https://github.com/TheAlgorithms/TypeScript
 
 Example: [es-toolkit `bigIntRangeLength`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/_internal/bigIntRangeLength.ts#L12), frontend: `unsupported expression BigIntLiteral`.
 
-Example: [scure-base `base16.encode`](https://github.com/paulmillr/scure-base/blob/aa43a49a52dee13a9f431096cfba9b4f3b345dbc/index.ts#L493), frontend: `unsupported modifier declare`.
-
-### Built-ins and method contracts
-
-Semantics: Check each named operation against JS/Builtins and its unsupported branches; add missing host/ECMAScript behavior and certified reusable specifications.
-
-Typing: Extend JS.Types.Library with proved constructor/global/method contracts; shrinking arrays and callbacks must invalidate affected refinements.
-
-Generator: Add shallow operations and total-correctness rules per observed name, receiver, arity and effect; a built-in's existence in the interpreter is insufficient.
-
-Example: [thealgorithms `addBinary`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/bit_manipulation/add_binary.ts#L8), typechecker: `cannot find name 'parseInt'`.
-
-Example: [es-toolkit `at`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/array/at.ts#L16), typechecker: `'new' is unsupported in typed code`.
-
-Example: [thealgorithms `coinChange`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/dynamic_programming/coin_change.ts#L13), typechecker: `cannot find name 'Array'`.
-
-### Imports and re-exports
-
-Semantics: Specify module graphs, live bindings, instantiation/evaluation order and cycles; the current interpreter evaluates a single module.
-
-Typing: Check imported signatures against proved module summaries and preserve safety across graph evaluation.
-
-Generator: Resolve pinned dependencies, generate per-module environments and compose cross-module call links; do not erase imports.
-
-Example: [thealgorithms `DoublyLinkedList.isEmpty`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/data_structures/list/doubly_linked_list.ts#L25), frontend: `unsupported statement ImportDeclaration`.
-
-Example: [es-toolkit `pipe`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/fp/pipe.ts#L418), frontend: `unsupported statement ImportDeclaration`.
-
-Example: [thealgorithms `DoublyLinkedList.get`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/data_structures/list/doubly_linked_list.ts#L36), frontend: `unsupported statement ImportDeclaration`.
+Example: [scure-base `base32crockford.encode`](https://github.com/paulmillr/scure-base/blob/aa43a49a52dee13a9f431096cfba9b4f3b345dbc/index.ts#L574), frontend: `unsupported expression RegularExpressionLiteral`.
 
 ### Declaration forms and explicit signatures
 
@@ -233,9 +219,23 @@ Generator: Handle inferred results, arrow/function-expression bindings, local ex
 
 Example: [thealgorithms `generateParentheses`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/backtracking/generateparentheses.ts#L8), generator: `verification requires named, typed function declarations`.
 
-Example: [es-toolkit `cartesianProduct`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/array/cartesianProduct.ts#L83), frontend: `a function must have a body`.
+Example: [es-toolkit `head`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/array/head.ts#L50), generator: `verification requires named, typed function declarations`.
 
 Example: [thealgorithms `isPowerOfTwo`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/bit_manipulation/is_power_of_2.ts#L25), generator: `verification requires named, typed function declarations`.
+
+### Bounds, narrowing and safe typing
+
+Semantics: Out-of-bounds reads return undefined; preserve this behavior in specifications.
+
+Typing: Strengthen numeric/index relations, loop joins and initialized-array reasoning, and maintain the existing invariant mutable-array policy.
+
+Generator: Generate conditional bounds, interval/length facts and initialized-prefix invariants, including empty-input and partial-result branches.
+
+Example: [thealgorithms `generateCombinations`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/backtracking/all_combinations_of_size_k.ts#L12), typechecker: `the declaration of 'n' shadows a binding in scope; typed code does not shadow bindings`.
+
+Example: [es-toolkit `chunkBy`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/array/chunkBy.ts#L29), typechecker: `type 'T[] | undefined' has no method 'push'`.
+
+Example: [thealgorithms `isBipartite`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/graph/bipartite_graph.ts#L33), typechecker: `the index may be out of bounds; write elements within 'colors.length' or use push`.
 
 ### Map and Set
 
@@ -251,19 +251,19 @@ Example: [es-toolkit `difference`](https://github.com/toss/es-toolkit/blob/c70e1
 
 Example: [thealgorithms `factorize`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/maths/prime_factorization.ts#L9), typedFrontend: `type 'Map<number, number>' from the standard library is unsupported in typed code`.
 
-### Bounds, narrowing and safe typing
+### Strict TypeScript/compiler environment
 
-Semantics: Out-of-bounds reads return undefined; preserve this behavior in specifications.
+Semantics: No semantics change fixes a compiler diagnostic; establish a supported source/library/compiler baseline first.
 
-Typing: Strengthen numeric/index relations, loop joins and initialized-array reasoning, and maintain the existing invariant mutable-array policy.
+Typing: The frontend runs pinned TypeScript 5.9.3 strict checking with no ambient packages and no corpus tsconfig; source annotations or a justified compiler/library update may be needed.
 
-Generator: Generate conditional bounds, interval/length facts and initialized-prefix invariants, including empty-input and partial-result branches.
+Generator: Only run on source accepted by the actual frontend; retain imported-dependency diagnostics and distinguish compiler errors from sound-checker errors.
 
-Example: [thealgorithms `generateCombinations`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/backtracking/all_combinations_of_size_k.ts#L12), typechecker: `the declaration of 'n' shadows a binding in scope; typed code does not shadow bindings`.
+Example: [thealgorithms `HashMapSet.initMap`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/data_structures/set/hash_map_set.ts#L21), frontend: `Cannot find module './map' or its corresponding type declarations.`.
 
-Example: [es-toolkit `chunkBy`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/array/chunkBy.ts#L29), typechecker: `type 'T[] | undefined' has no method 'push'`.
+Example: [es-toolkit `bind`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/compat/function/bind.ts#L26), frontend: `Property 'placeholder' does not exist on type '(func: (...args: any[]) => any, thisObj: any, ...partialArgs: any[]) => (...args: any[]) => any'.`.
 
-Example: [thealgorithms `isBipartite`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/graph/bipartite_graph.ts#L33), typechecker: `the index may be out of bounds; write elements within 'colors.length' or use push`.
+Example: [thealgorithms `HashMapSet.add`](https://github.com/TheAlgorithms/TypeScript/blob/19b4ced86c99815f142d4a46a028f55487b8038a/data_structures/set/hash_map_set.ts#L11), frontend: `Cannot find module './map' or its corresponding type declarations.`.
 
 ### Generics and constraints
 
@@ -299,7 +299,9 @@ Typing: Admit the observed typed-array types, generic buffer parameters and thei
 
 Generator: Link byte-vector models to typed-array views, track byte ranges and bit-buffer widths, and prove encoding/decoding loop invariants.
 
-Example: [es-toolkit `sha256`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/util/hash/sha256.ts#L24), typedFrontend: `type 'Int32Array<ArrayBuffer>' from the standard library is unsupported in typed code`.
+Example: [es-toolkit `isArrayBuffer`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/predicate/isArrayBuffer.ts#L19), typechecker: `cannot find name 'ArrayBuffer'`.
+
+Example: [es-toolkit `isTypedArray`](https://github.com/toss/es-toolkit/blob/c70e15eab45a4b6e34a3c29041ded945266a20d7/src/predicate/isTypedArray.ts#L16), typechecker: `cannot find name 'ArrayBuffer'`.
 
 ### Mutation, ownership and effects
 

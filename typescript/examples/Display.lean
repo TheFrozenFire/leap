@@ -1,5 +1,5 @@
 import Generated
-import Sorting.Model
+import Sorting.Merge
 import Sorting.Order
 
 namespace DisplayDefaults
@@ -58,9 +58,9 @@ set_option ts.pp true
 #guard_msgs in
 #check fun (a b : Number) => Number.mul (Number.add a b) a
 
-/-- info: fun left right => Sorting.merge(left, right) : Array Number → Array Number → Array Number -/
+/-- info: fun left right => Sorting.Merge.merge(left, right) : Array Number → Array Number → Array Number -/
 #guard_msgs in
-#check fun (left right : Array Number) => Sorting.merge left right
+#check fun (left right : Array Number) => Sorting.Merge.merge left right
 
 /-- info: {x: 1, y: 2} : Generated.Point -/
 #guard_msgs in
@@ -90,12 +90,12 @@ set_option ts.pp false in
 /--
 trace: xs : Array Number
 h : xs.length ≤ 1
-⊢ Sorting.mergeSort(xs) = xs
+⊢ Sorting.Merge.mergeSort(xs) = xs
 -/
 #guard_msgs in
-example (xs : Array Number) (h : xs.size ≤ 1) : Sorting.mergeSort xs = xs := by
+example (xs : Array Number) (h : xs.size ≤ 1) : Sorting.Merge.mergeSort xs = xs := by
   trace_state
-  unfold Sorting.mergeSort
+  unfold Sorting.Merge.mergeSort
   split
   · rfl
   · contradiction
@@ -107,18 +107,18 @@ right = [1]
 -/
 #guard_msgs in
 #ts_check ∀ left right : Array Number,
-  Sorting.Sorted left → Sorting.Sorted right → Sorting.Sorted (Sorting.merge left right)
+  Sorting.Sorted left → Sorting.Sorted right → Sorting.Sorted (Sorting.Merge.merge left right)
 
 /--
 info: Counterexample (test 4/512):
 xs = [1, NaN, 0]
 -/
 #guard_msgs in
-#ts_check ∀ xs : Array Number, Sorting.Sorted (Sorting.mergeSort xs)
+#ts_check ∀ xs : Array Number, Sorting.Sorted (Sorting.Merge.mergeSort xs)
 
 /-- info: No counterexample found in 512 tests (not a proof). -/
 #guard_msgs in
-#ts_check ∀ xs : Array Number, (Sorting.mergeSort xs).size = xs.size
+#ts_check ∀ xs : Array Number, (Sorting.Merge.mergeSort xs).size = xs.size
 
 /-- info: No counterexample found in 512 tests (not a proof). -/
 #guard_msgs in
@@ -148,11 +148,11 @@ error: unsolved goals
 left right : Array Number
 hl : Sorting.Sorted left
 hr : Sorting.Sorted right
-⊢ Sorting.Sorted (Sorting.merge(left, right))
+⊢ Sorting.Sorted (Sorting.Merge.merge(left, right))
 -/
 #guard_msgs in
 example (left right : Array Number) (hl : Sorting.Sorted left) (hr : Sorting.Sorted right) :
-    Sorting.Sorted (Sorting.merge left right) := by
+    Sorting.Sorted (Sorting.Merge.merge left right) := by
   ts_counterexample
 
 /-- info: fun xs h => xs[0] : (xs : Array Number) → 0 < xs.length → Number -/

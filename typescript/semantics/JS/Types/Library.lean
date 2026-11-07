@@ -26,11 +26,19 @@ def mathFields : List Field :=
     [("max", ⟨true, false⟩, .fn [] .unknown [] (some .number) .number),
      ("min", ⟨true, false⟩, .fn [] .unknown [] (some .number) .number)]
 
+/-- The admitted callable globals and their contracts. -/
+def globalFnTy : String → Option Ty
+  | "Number" => some numberFn
+  | "Boolean" => some (.fn ["T"] .unknown [.var "T"] none .boolean)
+  | _ => none
+
 /-- The global bindings typed code may use: their types and that they are immutable. -/
 def globals : List (String × VarTy) := [
   ("Math", ⟨.object mathFields, false⟩),
   ("NaN", ⟨.number, false⟩),
-  ("Infinity", ⟨.number, false⟩)]
+  ("Infinity", ⟨.number, false⟩),
+  ("Number", ⟨numberFn, false⟩),
+  ("Boolean", ⟨.fn ["T"] .unknown [.var "T"] none .boolean, false⟩)]
 
 /-- The context of a module's top level. -/
 def moduleCtx : Ctx where

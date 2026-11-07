@@ -140,3 +140,22 @@ The value core substitutes bound variables 35 to 40% less, and pays it back in q
 - Universe levels of constants' types and values, instantiated once per constant and levels (lazily, it lost, see above); levels with metavariables are new at every use.
 - The trait's `instantiateMVars` and binder abstraction (`mkLambdaFVars`, `mkForallFVars`) return terms (Mathlib 1.4% and 1.2%, CompStark's tactic part 4.6% and 3.3%).
 
+## Work shared on values
+
+The value core quotes both sides of every expensive `isDefEq` step and keys its caches by the instantiated terms, so it pays for values and for terms. The alternative, built on the branch `nbe-native` (`LEAP_NBE_NATIVE`), shares work on values instead, as smalltt does: the arena lives for the declaration; `whnf`, unfolding and `inferType` are memoized by value (in the assignment epoch when metavariables may occur); `isDefEq` results are keyed by the pair of values (for the declaration when neither has metavariables, until an assignment is undone when all their metavariables are solved, until the next checkpoint and only in their assignment epoch otherwise, as the reference's transient cache); nodes and environment cells are hash-consed, so equal structure is one value; values are quoted only at the trait's boundary and in assignments. Its climb, value core over reference (CompPoly, CompStark, Aeneas, their tactic parts, Mathlib):
+
+| step | ratio |
+| --- | --- |
+| the value core as on `main` | 1.03 / 0.99 / 1.05 / 1.02 / 1.00 / 1.06 / 1.05 |
+| memoized by value, `isDefEq` keyed by the pair of values | 1.48 / 4.77 / 1.16 / 1.93 / 7.79 / 1.18 / 4.52 |
+| hash-consed nodes and environment cells | 1.46 / 4.38 / 1.18 |
+| pairs whose metavariables are all solved kept until an undo | 1.45 / 2.28 / 1.19 |
+| universe levels counted as solved, and a term with metavariables identified by its instantiation | 1.13 / 1.21 / 1.11 / 1.11 / 1.37 / 1.11 / 1.12 |
+
+It gives the same answers as the reference, exactly or up to definitional equality, and end to end passes the same declarations (891/1036 on the verification corpus, at `b99c45c`): 8.56 against 7.68 G (1.11; geometric means over stock 14.7× against 15.9× on the term part, 10.3× against 11.1× on the tactic part). It stays behind for two reasons, both about identity:
+
+- The elaborator's problems arrive as terms with chains of solved metavariables: the same problem comes with different metavariables solved to the same thing. Keyed by the values as they come, 2% of CompPoly's expensive `isDefEq` steps on terms with solved metavariables hit, and the reference's caches, keyed by the instantiated terms, held 89% of the misses (`isDefEq` 2.0 times the reference); identifying a term with metavariables by its instantiation, which is the reference's substitution, brought it to 1.19. Values cannot identify a problem without that substitution.
+- A term has one representation; a value has several: a suspended term in an environment, its evaluated node, a node made by application, the term itself, each with its own identity. Memoized by identity, the same term reached by another route is a miss, and is evaluated and compared again. Against the value core on `main`, on CompStark's tactic part, native sharing saves 0.3 G of quoting and substitution and spends 1 G more on evaluation and comparison (`eval`, `apply`, forcing, structural equality `v_same` +0.2 G) and 0.25 G on hash-consing. Turning results into terms, which the value core on `main` does, is what gives them one identity, and hash-consed terms are the reference's representation.
+
+The flag itself costs the default path 0.3 to 0.5% (the hash-consing branch at every node, the universe flag), so it stays on its branch.
+

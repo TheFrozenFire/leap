@@ -1,4 +1,5 @@
-import JS.Types
+import JS.Types.Check
+import JS.Types.Json
 
 open JS JS.Types
 
