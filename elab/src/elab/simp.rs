@@ -29,7 +29,7 @@ impl SRes {
     }
 }
 
-pub(super) enum Step {
+pub(crate) enum Step {
     Done(SRes),
     Visit(SRes),
     Continue(Option<SRes>),
@@ -1923,9 +1923,12 @@ impl<C: Core> Elab<C> {
             }
             _ => e,
         };
-        // post: `rfl` lemmas, then reduction.
+        // post: `rfl` lemmas, the literal `dsimprocs` (a `done` step), then reduction.
         if let Some(r) = self.rewrite(ctx, e1, true, true)? {
             return self.dsimp_go(ctx, r.expr, depth + 1, cache);
+        }
+        if let Some(v) = self.lit_dsimproc(ctx, e1) {
+            return Ok(v);
         }
         let e2 = self.reduce_step(ctx, e1)?;
         if e2 != e1 {
@@ -1936,7 +1939,7 @@ impl<C: Core> Elab<C> {
 
     // Simprocs.
 
-    fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
+    pub(super) fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
         (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
             && ctx.simproc_only.is_none_or(|o| o == n)
@@ -1978,6 +1981,13 @@ impl<C: Core> Elab<C> {
                 return Ok(Some(Step::Visit(SRes { expr: res, proof: Some(proof) })));
             }
             return Ok(None);
+        }
+        // The `Nat` and `Int` literal simprocs.
+        if let Some(v) = self.lit_dsimproc(ctx, e) {
+            return Ok(Some(Step::Done(SRes { expr: v, proof: None })));
+        }
+        if let Some(r) = self.lit_simproc(ctx, e)? {
+            return Ok(Some(Step::Done(r)));
         }
         // `USize.reduceToNat`: `USize.toNat n` is `n` for a literal `n < 2^32`.
         if c == self.m.n("USize.toNat") && args.len() == 1 && self.simproc_on(ctx, "USize.reduceToNat")
@@ -2159,7 +2169,9 @@ impl<C: Core> Elab<C> {
                             // Lean's `mkSimpEntryOfDeclToUnfold`: the equation lemmas of a definition
                             // by pattern matching or recursion (unfolded too with smart unfolding),
                             // else unfolding.
-                            let eqns = self.m.info().simp_sets.values().find_map(|s| s.unfold_thms.get(&c).cloned()).or_else(|| self.recursive_eqns(c));
+                            let eqns = self.m.info().eqns.get(&c).cloned()
+                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms.get(&c).cloned()))
+                                .or_else(|| self.recursive_eqns(c));
                             match eqns {
                                 Some(thms) if !inv => {
                                     for t in thms {
@@ -2426,15 +2438,8 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.mdecl(g).lctx;
         self.m.set_lctx(lctx);
         if location.is_none() {
-            for x in self.m.ctx_fvars(lctx) {
-                let (ty, name) = {
-                    let d = self.m.fdecl(x);
-                    (d.ty, d.name)
-                };
-                if self.m.is_prop(ty) && !self.m.st_ref().names.display(name).contains('✝') {
-                    hyps.push(x);
-                }
-            }
+            // Lean's `simpLocation` at `*`: `getNondepPropHyps`, inaccessible ones included.
+            hyps = self.nondep_prop_hyps(g);
             target = true;
         } else {
             let (hs, t) = location.unwrap();

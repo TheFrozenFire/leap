@@ -18,6 +18,7 @@ pub mod omega_tac;
 pub mod rcases;
 pub mod resolve;
 pub mod simp;
+pub mod simp_lit;
 pub mod split;
 pub mod structinst;
 pub mod tactic;
