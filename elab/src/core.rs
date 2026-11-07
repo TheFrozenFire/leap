@@ -47,6 +47,8 @@ pub trait Core {
     // The declaration being elaborated.
     fn reset(&mut self);
     fn set_hidden(&mut self, n: Option<Name>);
+    /// The open namespaces, the local instances with their priorities in the order they were added, and the
+    /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
