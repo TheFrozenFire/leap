@@ -366,7 +366,7 @@ theorem inferOnly_eval_unsound :
 /-- `λ h : t, h` denotes the proof point. -/
 theorem lam_denotes : ValDenotes world (reading (V := V)) frame val (.lam 2#u32 σ0 4#u32) pt := by
   rw [← lamId_eq_pt]
-  refine .lam (ρ := fun _ => pt) (fun _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h)
+  refine .lam (ρ := fun _ => pt) (fun _ _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h)
     ⟨_, .free (j := 0#u32) (by simp [reading_nodes, nodeList]) rfl, .fvar⟩ fun x _ =>
       ⟨_, .bound (j := 0#u32) (by simp [reading_nodes, nodeList]), .bvar⟩
 

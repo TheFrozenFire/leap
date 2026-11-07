@@ -147,10 +147,10 @@ inductive InstVal (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) :
   | cons {ι θ' e x} : InstVal W R Δ θ ι θ' → ValDenotes W R Δ θ e.val x →
       InstVal W R Δ θ (e :: ι) (θ'.bind e.level e.dom x)
 
-/-- The meaning of a descriptor type: its term's denotation under its captured
-cells' denotations, or its code's denotation. -/
+/-- The meaning of a descriptor type: its term's denotation under the
+denotations of the captured cells it mentions, or its code's denotation. -/
 def DescrTy.Den (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : DescrTy → V → Prop
-  | .term σ t, X => ∃ ρ, CellsDenote (ValDenotes W R Δ θ) σ ρ ∧
+  | .term σ t, X => ∃ ρ, (∀ i a, Mentions W t i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) ∧
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ t X
   | .code τ, X => ValDenotes W R Δ θ τ X
 

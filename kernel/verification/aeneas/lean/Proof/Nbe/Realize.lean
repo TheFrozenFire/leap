@@ -70,18 +70,23 @@ inductive SForm (V : Type v) where
   | realizes (Δ : Ctx) (θ : Valuation V) (τ : CVal) (T : TypeShape CVal V)
   | graded (Δ : Ctx) (θ : Valuation V) (a : CVal)
 
+/-- A closure of domain `d` and body `b` reads cell `i`: the domain mentions it,
+or the body mentions it under the binder. -/
+def ClosureMentions (W : World) (d b : Std.U32) (i : Nat) : Prop :=
+  Mentions W d i ∨ Mentions W b (i + 1)
+
 /-- A closure's captured cells denote the corresponding values of `ρ`. -/
 def CellsDenote (P : CVal → V → Prop) (σ : CEnv) (ρ : Nat → V) : Prop :=
   ∀ i a, σ.cell i = some a → P a (ρ i)
 
-/-- Denotation follows a value's structure, its captured environment and its
-body term's meaning; it never runs the evaluator. Realization is
+/-- Denotation follows a value's structure, the captured cells its terms mention
+and its body term's meaning; it never runs the evaluator. Realization is
 constructor-directed: a Π evaluates its body under every rigid variable fresh
 for the binder, a lambda's type infers its body there, each open code fixed
 before the fresh variable's value varies, and the fibre views at every such
 level agree structurally with the view's fibre family. Grading is con-leche's
 well-denotedness read on codes: a neutral spine applies members of function
-spaces to members of their domains, a closure's captures are graded and its
+spaces to members of their domains, a closure's mentioned captures are graded and its
 terms well-denoted on its domain, a lambda's type has a graded view; heads
 and literals are graded. -/
 inductive Sem (W : World) (R : Reading V) : SForm V → Prop
@@ -92,11 +97,13 @@ inductive Sem (W : World) (R : Reading V) : SForm V → Prop
       Sem W R (.val Δ θ (.neutral h (es ++ [.app a])) (app F A))
   | spineProj {Δ θ h es n i S} : Sem W R (.val Δ θ (.neutral h es) S) → R.ProjAt n i →
       Sem W R (.val Δ θ (.neutral h (es ++ [.proj n i])) (field (i + 1) S))
-  | lam {Δ θ d σ b ρ D F} : (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+  | lam {Δ θ d σ b ρ D F} :
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D →
       (∀ x, x ∈ˢ D → TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (F x)) →
       Sem W R (.val Δ θ (.lam d σ b) (lamV D F))
-  | pi {Δ θ d σ b ρ D B} : (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+  | pi {Δ θ d σ b ρ D B} :
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D →
       (∀ x, x ∈ˢ D → TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (B x)) →
       Sem W R (.val Δ θ (.pi d σ b) (piV D B))
@@ -128,16 +135,18 @@ inductive Sem (W : World) (R : Reading V) : SForm V → Prop
       Sem W R (.graded Δ θ (.neutral h (es ++ [.app a])))
   | gProj {Δ θ h es n i} : Sem W R (.graded Δ θ (.neutral h es)) →
       Sem W R (.graded Δ θ (.neutral h (es ++ [.proj n i])))
-  | gLam {Δ θ d σ b ρ} : (∀ i a, σ.cell i = some a → Sem W R (.graded Δ θ a)) →
-      (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+  | gLam {Δ θ d σ b ρ} :
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.graded Δ θ a)) →
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
       TermWD R (σ.subst θ.φ) (θ.free Δ) ρ d →
       (∀ D, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → IsTy D ∧
         (∀ x, x ∈ˢ D → TermWD R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b) ∧
         ∃ B : V → V, (∀ x, x ∈ˢ D → ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b y →
           y ∈ˢ B x) ∧ ∀ x, x ∈ˢ D → IsTy (B x)) →
       Sem W R (.graded Δ θ (.lam d σ b))
-  | gPi {Δ θ d σ b ρ} : (∀ i a, σ.cell i = some a → Sem W R (.graded Δ θ a)) →
-      (∀ i a, σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
+  | gPi {Δ θ d σ b ρ} :
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.graded Δ θ a)) →
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → Sem W R (.val Δ θ a (ρ i))) →
       TermWD R (σ.subst θ.φ) (θ.free Δ) ρ d →
       (∀ D, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → IsTy D ∧
         (∀ x, x ∈ˢ D → TermWD R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b) ∧
