@@ -62,7 +62,9 @@ impl Nbe {
         if !self.tick() {
             return Err(Ex::Error("isDefEq: out of fuel".into()));
         }
-        match self.v_quick(t, s)? {
+        // The heads, taken once for the steps below.
+        let (mut ht, mut hs) = (self.hview(t), self.hview(s));
+        match self.v_quick_h(t, s, ht, hs)? {
             LB::True => return Ok(true),
             LB::False => return Ok(false),
             LB::Undef => {}
@@ -72,18 +74,26 @@ impl Nbe {
             LB::False => return Ok(false),
             LB::Undef => {}
         }
-        let t2 = self.v_whnf_core_defeq(t);
-        let s2 = self.v_whnf_core_defeq(s);
+        let t2 = self.v_whnf_core_defeq(t, ht);
+        let s2 = self.v_whnf_core_defeq(s, hs);
         if t2 != t || s2 != s {
             return self.v_defeq(t2, s2);
         }
-        let t = self.v_zonk(t);
-        let s = self.v_zonk(s);
-        let tq = self.quote_cheap(t).map(|e| self.instantiate_mvars(e));
-        let sq = self.quote_cheap(s).map(|e| self.instantiate_mvars(e));
-        // As the reference, go on with the terms with solved metavariables instantiated.
-        let t = tq.map_or(t, V::ex);
-        let s = sq.map_or(s, V::ex);
+        let t0 = self.v_zonk(t);
+        let s0 = self.v_zonk(s);
+        let tq = self.quote_cheap(t0).map(|e| self.instantiate_mvars(e));
+        let sq = self.quote_cheap(s0).map(|e| self.instantiate_mvars(e));
+        // As the reference, go on with the terms with solved metavariables instantiated. Instantiating
+        // the arguments of an application keeps its head; other heads are taken again.
+        let t2 = tq.map_or(t0, V::ex);
+        let s2 = sq.map_or(s0, V::ex);
+        if t2 != t && !matches!(ht, H::App(..)) {
+            ht = self.hview(t2);
+        }
+        if s2 != s && !matches!(hs, H::App(..)) {
+            hs = self.hview(s2);
+        }
+        let (t, s) = (t2, s2);
         let key = match (tq, sq) {
             (Some(a), Some(b)) => {
                 let perm = !self.st.ex.has_any_mvar(a) && !self.st.ex.has_any_mvar(b);
@@ -100,7 +110,7 @@ impl Nbe {
         };
         let np = self.postponed.len();
         let epoch = self.m.assign_epoch;
-        let r = self.v_expensive(t, s)?;
+        let r = self.v_expensive(t, s, ht, hs)?;
         if np == self.postponed.len()
             && let Some((a, b, perm)) = key
         {
@@ -119,6 +129,9 @@ impl Nbe {
     fn v_quick(&mut self, t: V, s: V) -> R<LB> {
         let tw = self.hview(t);
         let sw = self.hview(s);
+        self.v_quick_h(t, s, tw, sw)
+    }
+    fn v_quick_h(&mut self, t: V, s: V, tw: H, sw: H) -> R<LB> {
         match (&tw, &sw) {
             (H::Atom(a), H::Atom(b)) => match (self.st.get(*a), self.st.get(*b)) {
                 (E::Nat(_) | E::BigNat(_) | E::Str(_), E::Nat(_) | E::BigNat(_) | E::Str(_)) => {
@@ -329,8 +342,11 @@ impl Nbe {
         r
     }
 
-    fn v_whnf_core_defeq(&mut self, v: V) -> V {
-        if matches!(self.hview(v), H::Proj(..)) {
+    fn v_whnf_core_defeq(&mut self, v: V, h: H) -> V {
+        if !self.v_may_whnf_core(h) && !self.v_head_redex(v) {
+            return v;
+        }
+        if matches!(h, H::Proj(..)) {
             let old = self.transparency;
             self.transparency = old.min(T::Instances);
             let r = self.v_whnf_core(v);
@@ -342,9 +358,8 @@ impl Nbe {
 
     // The main steps.
 
-    fn v_expensive(&mut self, t: V, s: V) -> R<bool> {
+    fn v_expensive(&mut self, t: V, s: V, ht: H, hs: H) -> R<bool> {
         // The heads decide which steps apply; each step takes them again only when it applies.
-        let (ht, hs) = (self.hview(t), self.hview(s));
         let lam = |me: &Self, h: H| matches!(h, H::Bind(e, _) if matches!(me.st.get(e), E::Lam(..)));
         let (lt, ls) = (lam(self, ht), lam(self, hs));
         if lt && !ls {
@@ -391,7 +406,7 @@ impl Nbe {
                 LB::Undef => {}
             }
         }
-        match self.v_delta_defeq(t, s)? {
+        match self.v_delta_defeq(t, s, ht, hs)? {
             LB::True => return Ok(true),
             LB::False => return Ok(false),
             LB::Undef => {}
@@ -533,7 +548,11 @@ impl Nbe {
     // Lazy delta reduction.
 
     fn v_delta_candidate(&mut self, v: V) -> Option<(Name, Hints)> {
-        let H::App(Head::Const(c, _), _) = self.hview(v) else {
+        let h = self.hview(v);
+        self.v_delta_candidate_h(h)
+    }
+    fn v_delta_candidate_h(&mut self, h: H) -> Option<(Name, Hints)> {
+        let H::App(Head::Const(c, _), _) = h else {
             return None;
         };
         self.unfoldable_value(c)?;
@@ -703,9 +722,9 @@ impl Nbe {
         }
     }
 
-    fn v_delta_defeq(&mut self, t: V, s: V) -> R<LB> {
-        let ti = self.v_delta_candidate(t);
-        let si = self.v_delta_candidate(s);
+    fn v_delta_defeq(&mut self, t: V, s: V, ht: H, hs: H) -> R<LB> {
+        let ti = self.v_delta_candidate_h(ht);
+        let si = self.v_delta_candidate_h(hs);
         match (ti, si) {
             (None, None) => Ok(LB::Undef),
             (Some(_), None) => match self.v_unfold(t) {

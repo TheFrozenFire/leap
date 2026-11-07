@@ -18,14 +18,15 @@ The metavariable context, local contexts, saved states and caches keyed by terms
 
 `leap-elab replay ENV META LOG --core nbe` runs the value core over a [query log](REPORT.md#query-log), checks each answer and state change exactly, and checks mismatches up to definitional equality with the reference in the logged state. The logs are the reference's, recorded on the term-mode part of the [verification corpus](../bench/verif-elab.md) (CompPoly 159, CompStark 153 and Aeneas 196 declarations) and on the [term-mode Mathlib corpus](../bench/term-elab.md) (991 declarations, Mathlib's options). Instructions are counted in-process, without profile guidance, which would favor the code it was trained on.
 
-Current numbers, reference → value core (M instructions):
+Current numbers on the verification logs, reference → value core (M instructions):
 
 | log | isDefEq | whnf | inferType | synthInstance | all |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| CompPoly | 119 → 145 | 8.0 → 10.6 | 23.6 → 39.0 | 171 → 190 | 356 → 418 (1.18) |
-| CompStark | 172 → 205 | 51.2 → 58.0 | 18.8 → 31.6 | 215 → 240 | 481 → 559 (1.16) |
-| Aeneas | 21.2 → 24.5 | 5.5 → 6.8 | 7.1 → 10.3 | 42.5 → 46.1 | 83.5 → 95.1 (1.14) |
-| Mathlib | 2,568 → 3,668 | 134 → 168 | 194 → 264 | 11,219 → 13,223 | 14,463 → 17,671 (1.22) |
+| CompPoly | 108 → 123 | 7.3 → 9.9 | 20.3 → 21.9 | 148 → 156 | 312 → 340 (1.09) |
+| CompStark | 127 → 148 | 41.0 → 45.9 | 16.2 → 17.5 | 189 → 196 | 395 → 428 (1.09) |
+| Aeneas | 19.8 → 21.2 | 5.0 → 6.4 | 6.5 → 6.9 | 38.2 → 39.5 | 76.0 → 80.6 (1.06) |
+
+The Mathlib log, last measured at 1.22 (14.46 G → 17.67 G), is measured again at the next plateau.
 
 `instantiateMVars` is the reference's in both cores. Every answer agrees with the reference's; the state changes that are not definitionally equal to the logged ones are 2 on CompPoly, 13 on CompStark and 1 on Mathlib, universe assignments the reference leaves open and solutions with metavariables made in a different order.
 
@@ -42,10 +43,19 @@ Total instructions over the verification logs (CompPoly / CompStark / Aeneas, va
 | heads of terms memoized per declaration | 1.16 / 1.12 / 1.12 |
 | smart-unfolding markers memoized per term in the shared helper, `instantiateMVars` memo, in both cores | 1.19 / 1.18 / 1.13 |
 | `whnf` and `inferType` of values memoized per arena | 1.18 / 1.16 / 1.14 |
+| memo tables that a large query grew are dropped instead of cleared | 1.17 / 1.14 / 1.14 |
+| `inferType` of an application term by one substitution of the arguments | 1.15 / 1.14 / 1.12 |
+| `isDefEq` runs eta, projection, `whnfCore`, literal and offset steps only for heads they apply to | 1.12 / 1.11 / 1.09 |
+| more checks take only the head | 1.12 / 1.11 / 1.09 |
+| top-level `whnf` of terms with metavariables in the epoch-stamped memo | 1.12 / 1.10 / 1.08 |
+| cheaper interning and substitution in the shared store, in both cores | 1.13 / 1.12 / 1.10 |
+| `isDefEq` takes both heads once per step; whether `whnfCore` reduces a constant memoized | 1.09 / 1.09 / 1.06 |
 
 What did not work:
 
 - Turning an application term into an arena node the first time it is viewed, so later views read the node: most terms are viewed a few times, and making the node costs more than the walks it saves (1.26 / 1.19 / 1.21).
+- Skipping `toCtorWhenK` when the major premise already is the constructor: the cost is in majors that are not (no change).
+- Values whose terms are cheap to make taking the caches by term in `whnf` and `inferType`: the quoting costs more than the hits save (CompPoly 1.24, and 1.16 for `inferType` alone).
 - A per-declaration table of term heads reallocated at every declaration: the allocation costs more than it saves on many small declarations (Aeneas 1.22); stamping entries with the declaration instead fixes it.
 
 ## Where the cost is

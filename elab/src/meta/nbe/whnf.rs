@@ -70,11 +70,17 @@ impl Nbe {
     }
     /// Whether `whnfCore` may reduce an application of `c`: a matcher, recursor, quotient
     /// operation or auxiliary recursor.
+    /// It only routes to the reduction, which looks the constant up, so it reads the environment
+    /// directly and is memoized for the session.
     fn v_whnf_core_head(&mut self, c: Name) -> bool {
-        if self.info.matchers.contains_key(&c) || self.info.aux_recursors.contains(&c) {
-            return true;
+        if let Some(&r) = self.a.core_heads.get(&c) {
+            return r;
         }
-        matches!(self.find(c).map(|ci| &ci.kind), Some(Kind::Rec { .. } | Kind::Quot(_)))
+        let r = self.info.matchers.contains_key(&c)
+            || self.info.aux_recursors.contains(&c)
+            || matches!(self.env.get(c).map(|ci| &ci.kind), Some(Kind::Rec { .. } | Kind::Quot(_)));
+        self.a.core_heads.insert(c, r);
+        r
     }
 
     /// A delayed assignment applied to enough arguments, once its pending metavariable is solved.
