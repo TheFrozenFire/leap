@@ -92,6 +92,11 @@ pub struct Elab<C: Core> {
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
     pub may_postpone: bool,
+    /// Global simp lemmas, with the arguments left out, whose left side did not unify with a metavariable-free
+    /// term in this declaration: unification at reducible transparency fails again on the same term.
+    pub simp_unify_failed: rustc_hash::FxHashSet<(Name, u32, Expr)>,
+    /// Whether the last simp theorem tried failed at unifying its left side.
+    pub simp_last_unify_failed: bool,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
     pub trace_simp: bool,
@@ -133,6 +138,8 @@ impl<C: Core> Elab<C> {
             named_mvars: Vec::new(),
             expr_stx: Vec::new(),
             auto_bound: None,
+            simp_unify_failed: Default::default(),
+            simp_last_unify_failed: false,
         }
     }
 
@@ -148,6 +155,7 @@ impl<C: Core> Elab<C> {
         self.named_mvars.clear();
         self.expr_stx.clear();
         self.auto_bound = None;
+        self.simp_unify_failed.clear();
     }
 
     /// Syntax standing for an elaborated term.

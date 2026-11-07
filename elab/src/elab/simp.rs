@@ -961,8 +961,17 @@ impl<C: Core> Elab<C> {
                 if self.m.find(proof).is_none() {
                     continue;
                 }
+                let key = (proof, extra, e);
+                let mvar_free = !self.m.st_ref().ex.has_any_mvar(e);
+                if mvar_free && self.simp_unify_failed.contains(&key) {
+                    continue;
+                }
+                self.simp_last_unify_failed = false;
                 if let Some(r) = self.try_theorem(ctx, e, LocalProof::Const(proof), perm, rfl, extra)? {
                     return Ok(Some(r));
+                }
+                if mvar_free && self.simp_last_unify_failed {
+                    self.simp_unify_failed.insert(key);
                 }
             }
         }
@@ -1030,9 +1039,13 @@ impl<C: Core> Elab<C> {
             eprintln!("  try {} =?= {} : {}", self.show(lhs), self.show(e), ok);
         }
         if !ok {
+            self.simp_last_unify_failed = true;
             return Ok(None);
         }
-        if !self.synthesize_args(ctx, &ms, &bis)? {
+        let args_ok = self.synthesize_args(ctx, &ms, &bis)?;
+        // Discharging may have run simp again, which sets the flag for its own theorems.
+        self.simp_last_unify_failed = false;
+        if !args_ok {
             return Ok(None);
         }
         let rhs = self.m.instantiate_mvars(rhs0);
