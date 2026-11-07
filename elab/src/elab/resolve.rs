@@ -188,10 +188,11 @@ impl<C: Core> Elab<C> {
         if explicit.len() > n {
             return err(format!("too many explicit universe levels for {}", self.m.st().names.display(c)));
         }
+        // Lean's `mkFreshLevelMVars` builds its list by prepending: the last parameter gets the
+        // first metavariable, which decides the names `levelMVarToParam` gives them.
+        let fresh: Vec<Level> = (explicit.len()..n).map(|_| self.m.new_lmvar()).collect();
         let mut us: Vec<Level> = explicit.to_vec();
-        while us.len() < n {
-            us.push(self.m.new_lmvar());
-        }
+        us.extend(fresh.into_iter().rev());
         Ok(self.m.st().cnst(c, &us))
     }
 

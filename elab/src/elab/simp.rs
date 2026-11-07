@@ -2113,12 +2113,89 @@ impl<C: Core> Elab<C> {
     }
 
     /// `dsimp (only)? [args] (at loc)?` on the target.
+    /// Lean's `dsimpGoal` at a location: each hypothesis's type dsimplified, the goal closed when
+    /// one becomes `False`, a hypothesis cleared when it becomes `True`, its type replaced otherwise;
+    /// then the target as `dsimp` does it.
+    fn dsimp_at(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<()> {
+        let mut g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        let (hyps, target) = match self.expand_location(loc) {
+            Some((hs, t)) => {
+                let mut xs = Vec::new();
+                for h in &hs {
+                    let Some(n) = h.ident_name() else { return err("dsimp at: hypothesis expected") };
+                    let Some((x, _)) = self.resolve_local(n) else { return err("dsimp at: unknown hypothesis") };
+                    xs.push(self.m.fdecl(self.m.fvar_id(x)).name);
+                }
+                (xs, t)
+            }
+            None => {
+                let lctx = self.m.lctx();
+                let mut xs = Vec::new();
+                for x in self.m.ctx_fvars(lctx) {
+                    let (ty, name) = {
+                        let d = self.m.fdecl(x);
+                        (d.ty, d.name)
+                    };
+                    if !self.m.st_ref().names.display(name).contains('✝') && self.m.is_prop(ty) {
+                        xs.push(name);
+                    }
+                }
+                (xs, true)
+            }
+        };
+        let mut progress = false;
+        for n in hyps {
+            self.goal_type(g);
+            let Some((x, _)) = self.resolve_local(n) else { continue };
+            let x = self.m.fvar_id(x);
+            let t = self.m.fdecl(x).ty;
+            let t = self.m.instantiate_mvars(t);
+            let t2 = self.dsimp(ctx, t)?;
+            if t2 == t {
+                continue;
+            }
+            progress = true;
+            if self.m.st_ref().is_const_of(t2, self.m.k().false_) {
+                let target = self.goal_type(g);
+                let u = self.m.get_level(target)?;
+                let xe = self.m.st().fvar(x);
+                let v = self.mk_const_app("False.elim", &[u], &[target, xe]);
+                self.m.assign(g, v);
+                goals.remove(0);
+                return Ok(());
+            }
+            g = if self.m.st_ref().is_const_of(t2, self.m.k().true_) { self.clear(g, x)? } else { self.replace_local_defeq(g, x, t2)? };
+        }
+        goals[0] = g;
+        if target {
+            let t = self.goal_type(g);
+            let t2 = self.dsimp(ctx, t)?;
+            if t2 != t {
+                progress = true;
+                if self.m.st_ref().is_const_of(t2, self.m.k().true_) {
+                    let v = self.mk_const_app("True.intro", &[], &[]);
+                    self.m.assign(g, v);
+                    goals.remove(0);
+                    return Ok(());
+                }
+                let ng = self.m.new_mvar(t2, crate::meta::MKind::SyntheticOpaque);
+                self.m.assign(g, ng);
+                goals[0] = self.mvar_id(ng);
+            }
+        }
+        if !progress {
+            return err("dsimp made no progress");
+        }
+        Ok(())
+    }
+
     pub(super) fn tac_dsimp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
         let mut ctx = self.simp_ctx(only, &stx.arg(4), g)?;
         if stx.arg(5).nargs() > 0 {
-            return err("dsimp at: not supported");
+            return self.dsimp_at(&mut ctx, &stx.arg(5), goals);
         }
         let d = self.m.mdecl(g);
         let (t, lctx) = (d.ty, d.lctx);

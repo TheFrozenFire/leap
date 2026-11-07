@@ -158,19 +158,7 @@ impl<C: Core> Elab<C> {
                 self.m.assign(g, ng);
                 goals[0] = self.mvar_id(ng);
             }
-            [h] => {
-                // Lean's `replaceLocalDeclDefEq`: the same variable with the new type.
-                let (reverted, g2) = self.revert(g, &[*h], true)?;
-                let gt = self.goal_type(g2);
-                let E::Pi(n, bi, _, b) = self.m.st_ref().get(gt) else { return err("change: unexpected goal") };
-                let nt = self.m.st().pi(n, bi, t, b);
-                let ng = self.m.new_mvar(nt, MKind::SyntheticOpaque);
-                self.m.assign(g2, ng);
-                let ng = self.mvar_id(ng);
-                let names: Vec<Name> = reverted.iter().map(|&x| self.m.fdecl(x).name).collect();
-                let (_, g3) = self.intro_n(ng, reverted.len(), &names, false, true)?;
-                goals[0] = g3;
-            }
+            [h] => goals[0] = self.replace_local_defeq(g, *h, t)?,
             _ => unreachable!(),
         }
         Ok(())
@@ -196,6 +184,19 @@ impl<C: Core> Elab<C> {
         let (gp, gn) = self.by_cases_core(g, p, name)?;
         goals.splice(0..1, [gp, gn]);
         Ok(())
+    }
+
+    /// Lean's `replaceLocalDeclDefEq`: hypothesis `h` with the definitionally equal type `t`.
+    pub(super) fn replace_local_defeq(&mut self, g: u32, h: u32, t: Expr) -> R<u32> {
+        let (reverted, g2) = self.revert(g, &[h], true)?;
+        let gt = self.goal_type(g2);
+        let E::Pi(n, bi, _, b) = self.m.st_ref().get(gt) else { return err("replaceLocalDeclDefEq: unexpected goal") };
+        let nt = self.m.st().pi(n, bi, t, b);
+        let ng = self.m.new_mvar(nt, MKind::SyntheticOpaque);
+        self.m.assign(g2, ng);
+        let ng = self.mvar_id(ng);
+        let names: Vec<Name> = reverted.iter().map(|&x| self.m.fdecl(x).name).collect();
+        Ok(self.intro_n(ng, reverted.len(), &names, false, true)?.1)
     }
 
     /// `if (h :)? c then pos else neg` (Lean's `expandIfThenElse`): `open Classical in refine if h : c

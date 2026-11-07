@@ -234,6 +234,8 @@ impl<C: Core> Elab<C> {
         let mut t = self.m.infer(app)?;
         let mut subs = Vec::new();
         for (k, &ctor) in ctors.iter().enumerate() {
+            // Each alternative's goal is in the goal's context, not the last alternative's.
+            self.goal_type(g3);
             t = self.m.whnf(t);
             let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { return err("cases: ill-formed recursor") };
             let d = self.m.st().head_beta(d);
@@ -389,7 +391,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `RCases.rcases`.
-    fn rcases_targets(&mut self, g: u32, tgts: &[Syntax], pat: Pat) -> R<Goals> {
+    /// Lean's `RCases.rcases`: the targets elaborated, those that are not variables or are named
+    /// `h : e` generalized (`generalizeExceptFVar`, the variable named by its pattern), then the
+    /// patterns matched.
+    fn rcases_targets(&mut self, g: u32, tgts: &[(Option<Name>, Syntax)], pat: Pat) -> R<Goals> {
         let us = self.m.n("_");
         let rfl = self.m.n("rfl");
         let pats: Vec<Pat> = match tgts.len() {
@@ -402,7 +407,7 @@ impl<C: Core> Elab<C> {
         };
         let mut g = g;
         let mut pairs = Vec::new();
-        for (t, p) in tgts.iter().zip(pats) {
+        for ((h, t), p) in tgts.iter().zip(pats) {
             self.goal_type(g);
             let (p, ty) = match p {
                 Pat::Typed(p2, ty_stx) => {
@@ -413,8 +418,14 @@ impl<C: Core> Elab<C> {
             };
             let e = self.with_synthesize(|el| el.elab_ensuring(t, ty))?;
             let e = self.m.instantiate_mvars(e);
-            let x = match self.m.st_ref().get(e) {
-                E::FVar(x) => x,
+            let x = match (self.m.st_ref().get(e), h) {
+                (E::FVar(x), None) => x,
+                (_, Some(h)) => {
+                    let n = p.name(us, rfl);
+                    let (vars, g2) = self.generalize(g, &[(e, n, Some(*h))])?;
+                    g = g2;
+                    vars[0]
+                }
                 _ => {
                     let n = p.name(us, rfl).unwrap_or_else(|| {
                         let x = self.m.n("x");
@@ -437,10 +448,12 @@ impl<C: Core> Elab<C> {
         let pat = if stx.arg(2).nargs() > 0 { self.parse_pat(&stx.arg(2).arg(1))? } else { Pat::Tuple(Vec::new()) };
         let mut tgts = Vec::new();
         for t in stx.arg(1).args().iter().filter(|a| a.atom_val().is_none()) {
-            if t.arg(0).nargs() > 0 {
-                return err("rcases: named targets are not supported");
-            }
-            tgts.push(t.arg(1));
+            // `h : e`, the name a `binderIdent`.
+            let h = (t.arg(0).nargs() > 0).then(|| t.arg(0).arg(0).arg(0).ident_name().unwrap_or_else(|| {
+                let h = self.m.n("h");
+                self.inaccessible(h)
+            }));
+            tgts.push((h, t.arg(1)));
         }
         let gs = self.rcases_targets(g, &tgts, pat)?;
         goals.splice(0..1, gs);
@@ -457,7 +470,7 @@ impl<C: Core> Elab<C> {
             if let Some(t) = ty {
                 p = Pat::Typed(Box::new(p), t);
             }
-            let vals: Vec<Syntax> = stx.arg(3).arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
+            let vals: Vec<(Option<Name>, Syntax)> = stx.arg(3).arg(1).args().iter().filter(|a| a.atom_val().is_none()).map(|a| (None, a.clone())).collect();
             let gs = self.rcases_targets(g, &vals, p)?;
             goals.splice(0..1, gs);
             return Ok(());

@@ -8,9 +8,9 @@
 //! A declaration must not see its target, which is hidden. An answer is stored with the constants the
 //! declaration that found it had looked up (by then or later, with all their prefixes), which include all its
 //! search consulted directly or through the declaration's own caches, and a declaration whose target is among
-//! them does not read it. A search that tried to look up its own declaration's target is not stored, and a
-//! declaration whose target is an instance, which would change the instances every search sees, neither reads
-//! nor writes the cache.
+//! them does not read it: a search elsewhere depends on an instance only by trying it, which looks it up. A
+//! search that tried to look up its own declaration's target is not stored, nor one that had a hidden instance
+//! among its candidates, which elsewhere it would have had.
 //!
 //! The key assumes a fixed environment, as in the benchmark, where every declaration is elaborated against the
 //! same snapshot. Where the environment grows, as when a file declares instances or changes reducibility,
@@ -95,11 +95,6 @@ impl Meta {
         !self.hidden.is_some_and(|h| found.borrow().contains(h))
     }
 
-    /// Whether instance answers may be shared with other declarations.
-    fn xcache_usable(&mut self) -> bool {
-        !self.hidden_may_be_instance()
-    }
-
     /// Whether the hidden target is an instance or a prefix of one, so that it may hide instances.
     pub(crate) fn hidden_may_be_instance(&mut self) -> bool {
         let Some(h) = self.hidden else { return false };
@@ -114,9 +109,6 @@ impl Meta {
     }
 
     pub(crate) fn xkey(&mut self, key_ty: Expr, insts: &[u32]) -> Option<XKey> {
-        if !self.xcache_usable() {
-            return None;
-        }
         // The local instances and the variables they mention, the same for every problem in this context, then
         // the goal and the variables it adds.
         if !Rc::ptr_eq(&self.xcache.blocks_of, &self.found) {
