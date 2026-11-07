@@ -37,6 +37,14 @@ theorem Checking.interpretation_defeq {environment parameters active left right}
     show Local.rename id = id from local_identity, List.map_id] using
     (Checking.interpretation_include environment parameters).defeq converted
 
+/-- Raw proposition classification enters the α-closed phase with its actual verdict and original local names. -/
+theorem Checking.interpretation_isProp {environment parameters active expr verdict}
+    (classified : (Checking.codeDerived environment parameters).isProp active expr verdict) :
+    (Checking.interpretation environment parameters).isProp active expr verdict := by
+  simpa only [show (Equiv.refl Nat : Nat → Nat) = id from rfl, renameLocals_id,
+    show Local.rename id = id from local_identity, List.map_id] using
+    (Checking.interpretation_include environment parameters).isProp classified
+
 /-- The evaluator invariant and a readable active embedding realize a checking phase; inactive retained locals need not occur in the mathematical telescope. -/
 def CodeCheckingFrame.ofInv {world ghost frame names engine parameters active context}
     (invariant : Inv world ghost frame names engine)
@@ -115,6 +123,17 @@ theorem CodeCheckingFrame.defeq {environment parameters active left right a b x 
     (Checking.interpretation environment parameters).defeq active left right := by
   exact Checking.interpretation_defeq
     ⟨leftSupport, rightSupport, realization, a, b, x, y, leftRead, rightRead, leftEval, rightEval, conversion⟩
+
+/-- Inference and the actual weak-head witness establish either proposition-test verdict directly. The witness is not quoted and a negative verdict permits non-sort codes. -/
+theorem CodeCheckingFrame.isProp {environment parameters active expr input inferred normal verdict}
+    (realization : CodeCheckingFrame environment parameters active)
+    (support : LocalSupport (active.map Local.id) expr)
+    (reading : ExprReads realization.engine.t environment (localTypes realization.context) input expr)
+    (typing : InferD realization.world realization.frame .io (.mk id []) input inferred)
+    (reduction : WhnfD realization.world realization.frame inferred normal)
+    (test : SortZeroWitness normal verdict) :
+    (Checking.interpretation environment parameters).isProp active expr verdict := by
+  exact Checking.interpretation_isProp ⟨support, realization, input, inferred, normal, reading, typing, reduction, test⟩
 
 /-- Full checking-sequence evidence yields an interpreted typing, for ordinary terms as well as terms required to inhabit a sort. -/
 theorem CodeCheckingFrame.checkEvidence {environment parameters active kind input expr}

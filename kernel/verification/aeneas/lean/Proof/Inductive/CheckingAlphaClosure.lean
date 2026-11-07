@@ -10,6 +10,8 @@ def Checking.alphaClosure (source : Checking) : Checking where
     source.whnf (context.map (Local.rename rename)) (renameLocals rename expr) (renameLocals rename result)
   defeq context left right := ∃ rename : Nat ≃ Nat,
     source.defeq (context.map (Local.rename rename)) (renameLocals rename left) (renameLocals rename right)
+  isProp context expr verdict := ∃ rename : Nat ≃ Nat,
+    source.isProp (context.map (Local.rename rename)) (renameLocals rename expr) verdict
 
 /-- Raw phase evidence is mathematical phase evidence with the identity local naming. -/
 theorem Checking.alphaClosure_include (source : Checking) :
@@ -51,6 +53,10 @@ theorem Checking.alphaClosure_transport (source : Checking) (rename : Nat ≃ Na
     obtain ⟨original, equal⟩ := equal
     refine ⟨rename.symm.trans original, ?_⟩
     simpa only [renamed_context_comp, renameLocals_comp, cancel] using equal
+  · intro context expr verdict classified
+    obtain ⟨original, classified⟩ := classified
+    refine ⟨rename.symm.trans original, ?_⟩
+    simpa only [renamed_context_comp, renameLocals_comp, cancel] using classified
 
 /-- Constructor evidence in a mathematical phase transports under local permutations without a separate equivariance assumption. -/
 theorem ConstructorChecked.rename_alpha {source : Checking} {rename : Nat ≃ Nat} {block params result ctor view}

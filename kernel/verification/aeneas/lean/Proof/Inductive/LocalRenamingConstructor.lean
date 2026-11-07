@@ -44,7 +44,7 @@ theorem ConstructorChecked.rename {source target rename block params result ctor
     · simpa only [List.map_append, fixedParams, List.map_take, ConstructorView.rename,
         Local.rename, renameLocals] using transport.typing typed
 
-/-- Every data field fixed by a result argument stays fixed after renaming the constructor's opened locals. Proposition fields retain their checked universe. -/
+/-- Every data field fixed by a result argument stays fixed after renaming the constructor's opened locals. Proposition fields retain their actual inferred type and classification witness. -/
 theorem FieldsFixed.rename {source target rename params view}
     (transport : CheckingRenaming source target rename)
     (fixedParams : params.map (Local.rename rename) = params)
@@ -55,8 +55,12 @@ theorem FieldsFixed.rename {source target rename params view}
   subst field
   rcases fixed original originalMember with proposition | argument
   · left
-    simpa only [List.map_append, fixedParams, ConstructorView.rename, Local.rename, renameLocals]
-      using transport.typing proposition
+    obtain ⟨type, typing, classification⟩ := proposition
+    refine ⟨renameLocals rename type, ?_, ?_⟩
+    · simpa only [List.map_append, fixedParams, ConstructorView.rename, Local.rename_expr]
+        using transport.typing typing
+    · simpa only [List.map_append, fixedParams, ConstructorView.rename]
+        using transport.isProp classification
   · right
     have renamed : renameLocals rename original.expr ∈
         view.result.getAppArgs.map (renameLocals rename) := List.mem_map.mpr ⟨original.expr, argument, rfl⟩

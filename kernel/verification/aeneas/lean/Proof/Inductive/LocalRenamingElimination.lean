@@ -36,16 +36,18 @@ theorem LargeElimination.rename_iff {source target rename block params result vi
     simpa [List.map_map, Function.comp_def, ConstructorView.rename_inverse] using reflected
   · exact fun large => large.rename forward fixedParams
 
-/-- An actual unfixed-field witness retains its inferred universe and failed syntactic membership test after renaming. -/
+/-- An actual unfixed-field witness retains its inferred type and negative proposition classification and failed syntactic membership test after renaming. -/
 theorem UnfixedDataField.rename {source target rename params view}
     (transport : CheckingRenaming source target rename)
     (fixedParams : params.map (Local.rename rename) = params)
     (unfixed : UnfixedDataField source params view) :
     UnfixedDataField target params (view.rename rename) := by
-  obtain ⟨field, member, u, typed, nonzero, absent⟩ := unfixed
-  refine ⟨field.rename rename, List.mem_map.mpr ⟨field, member, rfl⟩, u, ?_, nonzero, ?_⟩
-  · simpa only [List.map_append, fixedParams, ConstructorView.rename, Local.rename, renameLocals]
+  obtain ⟨field, member, type, typed, classification, absent⟩ := unfixed
+  refine ⟨field.rename rename, List.mem_map.mpr ⟨field, member, rfl⟩, renameLocals rename type, ?_, ?_, ?_⟩
+  · simpa only [List.map_append, fixedParams, ConstructorView.rename, Local.rename_expr]
       using transport.typing typed
+  · simpa only [List.map_append, fixedParams, ConstructorView.rename]
+      using transport.isProp classification
   · change renameLocals rename field.expr ∉ (renameLocals rename view.result).getAppArgs
     rw [rename_getAppArgs]
     intro present

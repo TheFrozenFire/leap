@@ -96,6 +96,14 @@ theorem is_prop_type {W names} (h : EvaluatorCore W names) :
     PropContract W names nbe.Engine.is_prop_type := by
   simpa only [Nbe.Contract.is_prop_type, Proof.Core.is_prop_type.eq_functions] using Nbe.CoreSpec.is_prop_type h
 
+/-- Comparing an evaluator-store level with canonical zero returns `true` exactly when that level is zero at every universe valuation. Both cached and computed answers satisfy the equivalence; a false answer certifies that some valuation is nonzero. The level package supplies this premise with its complete zero test and semantic invariant for negative cache entries. -/
+def ExactZeroTest (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ before level answer after G Δ u,
+    Inv W G Δ names before →
+    (Rd.ofEngine names before).LvlReads level u →
+    nbe.Engine.level_eq before level 0#u32 = ok (answer, after) →
+    (answer = true ↔ ∀ valuation, u valuation = 0)
+
 /-- The exact read-back obligation for installer clients. On either Rust verdict the world gains only appended terms, the environment is unchanged, and the evaluator invariant and store extension are retained. On success the returned term reads as the constructor-directed read-back of the input code in that extended world. -/
 def Readback (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ W G Δ before handle code out context (ambient : AmbientLocals context),

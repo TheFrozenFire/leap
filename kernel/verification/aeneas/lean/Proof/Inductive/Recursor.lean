@@ -121,11 +121,11 @@ def generatedRecursor (b : Block) (recnames : Name → Name) (recuniverses : Lis
     ((constructors.filter (fun cm => cm.1.parent == i.signature.name)).map fun (c, m) =>
       generatedRule recnames (recuniverses.map Level.param) params motives minors c m), k, i.signature.name⟩
 
-/-- An unfixed data field is witnessed by the actual inferred universe and a failed syntactic result-argument test. No assertion excludes other inference or normalization witnesses. -/
+/-- An unfixed field has an actual inferred type whose proposition test returned false, and fails the syntactic result-argument test. The negative weak-head witness may be a sort or a non-sort; no assertion excludes other inference or normalization witnesses. -/
 def UnfixedDataField (J : Checking) (params : List Local) (view : ConstructorView) : Prop :=
-  ∃ field ∈ view.fields, ∃ u,
-    J.hasType (params ++ view.fields) false field.type (.sort u) ∧
-    ¬ LevelEq u .zero ∧ field.expr ∉ view.result.getAppArgs
+  ∃ field ∈ view.fields, ∃ type,
+    J.hasType (params ++ view.fields) false field.expr type ∧
+    J.isProp (params ++ view.fields) type false ∧ field.expr ∉ view.result.getAppArgs
 
 /-- Restricted elimination records the run's universe test, constructor counts, and an actual unfixed-field witness when required. It does not negate existential checking judgments. -/
 def RestrictedElimination (J : Checking) (b : Block) (params : List Local) (result : Level)

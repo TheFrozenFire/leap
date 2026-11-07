@@ -4,7 +4,7 @@ namespace Kernel.Proof.Inductive
 
 open ConLeche (Expr)
 
-/-- Transport of the three primitive mathematical checking judgments through a change of explicit local levels. -/
+/-- Transport of the primitive mathematical checking judgments through a change of explicit local levels. -/
 structure CheckingRenaming (source target : Checking) (rename : Nat ≃ Nat) : Prop where
   typing : ∀ {context check expr type}, source.hasType context check expr type →
     target.hasType (context.map (Local.rename rename)) check (renameLocals rename expr) (renameLocals rename type)
@@ -12,6 +12,8 @@ structure CheckingRenaming (source target : Checking) (rename : Nat ≃ Nat) : P
     target.whnf (context.map (Local.rename rename)) (renameLocals rename expr) (renameLocals rename result)
   defeq : ∀ {context left right}, source.defeq context left right →
     target.defeq (context.map (Local.rename rename)) (renameLocals rename left) (renameLocals rename right)
+  isProp : ∀ {context expr verdict}, source.isProp context expr verdict →
+    target.isProp (context.map (Local.rename rename)) (renameLocals rename expr) verdict
 
 /-- Typed locals recover their exact levels and annotations after inverse renaming. -/
 theorem Local.rename_inverse (rename : Nat ≃ Nat) (binder : Local) :
@@ -35,6 +37,8 @@ def Checking.rename (source : Checking) (rename : Nat ≃ Nat) : Checking where
     (renameLocals rename.symm expr) (renameLocals rename.symm result)
   defeq context left right := source.defeq (context.map (Local.rename rename.symm))
     (renameLocals rename.symm left) (renameLocals rename.symm right)
+  isProp context expr verdict := source.isProp (context.map (Local.rename rename.symm))
+    (renameLocals rename.symm expr) verdict
 
 /-- The pulled-back checking relation transports each primitive judgment without an additional evaluator hypothesis. -/
 theorem Checking.rename_transport (source : Checking) (rename : Nat ≃ Nat) :

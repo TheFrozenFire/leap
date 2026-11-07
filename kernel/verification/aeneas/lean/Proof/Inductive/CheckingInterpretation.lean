@@ -23,7 +23,13 @@ structure CodeCheckingFrame (environment : env.Environment) (parameters : List C
   telescope : LocalContextReads engine.t environment engine.locals.val context
   activeTypes : ∀ binder ∈ active, context[binder.id]? = some ⟨binder.type, none⟩
 
-/-- Raw phase judgments are code-derived NbE judgments with exact expression readings. Typing permits the actual inferred code to weak-head reduce before read-back, covering both ordinary inference and sort inference. Reduction has an identity fast path and an evaluated weak-head witness. Conversion compares evaluations in the same world and frame. All expressions, including local annotations, use only the active telescope. -/
+/-- The actual weak-head witness passes the sort-zero test exactly when it is `Sort 0`. A negative verdict includes every non-sort code and every sort at another universe. The test asserts nothing about other weak-head derivations. -/
+def SortZeroWitness (normal : CVal) (verdict : Bool) : Prop :=
+  match normal with
+  | .sort level => (verdict = true ↔ level = Lvl.zero)
+  | _ => verdict = false
+
+/-- Raw phase judgments are code-derived NbE judgments with exact expression readings. Typing permits the actual inferred code to weak-head reduce before read-back, covering both ordinary inference and sort inference. Reduction has an identity fast path and an evaluated weak-head witness. Conversion compares evaluations in the same world and frame. Proposition classification uses the actual inference and weak-head code witness directly, without requiring a quoted normal form. All expressions, including local annotations, use only the active telescope. -/
 def Checking.codeDerived (environment : env.Environment) (parameters : List ConLeche.Name) : Checking where
   hasType active checking expr type :=
     LocalSupport (active.map Local.id) expr ∧ LocalSupport (active.map Local.id) type ∧
@@ -50,6 +56,12 @@ def Checking.codeDerived (environment : env.Environment) (parameters : List ConL
       EvalD realization.world realization.frame (.mk id []) a x ∧
       EvalD realization.world realization.frame (.mk id []) b y ∧
       ConvD realization.world realization.frame x y
+  isProp active expr verdict :=
+    LocalSupport (active.map Local.id) expr ∧
+    ∃ realization : CodeCheckingFrame environment parameters active, ∃ input inferred normal,
+      ExprReads realization.engine.t environment (localTypes realization.context) input expr ∧
+      InferD realization.world realization.frame .io (.mk id []) input inferred ∧
+      WhnfD realization.world realization.frame inferred normal ∧ SortZeroWitness normal verdict
 
 /-- The mathematical interpretation of a checking phase is the α-closure of its code-derived NbE judgments (`Derives`). Negative and classifying inductive tests quantify over the actual run's weak-head witness and test that witness syntactically. They do not assume normalization determinism: `whnfRefl` permits derivations to stop early. The semantic inductive package uses reduction soundness, expressing source ≡ witness, to transfer the meaning of each syntactic test. -/
 def Checking.interpretation (environment : env.Environment) (parameters : List ConLeche.Name) : Checking :=
