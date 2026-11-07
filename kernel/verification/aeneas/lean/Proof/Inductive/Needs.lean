@@ -14,6 +14,36 @@ open Nbe
 def EvaluatorCore (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   Nbe.CoreSpec W names Proof.Core.functions
 
+/-- Actual evaluator entry-point calls made by the term-level checker. The term-store supplement applies to executions of these generated methods. -/
+inductive EvaluatorCall : {α : Type} → nbe.Engine → (core.result.Result α error_ast.Error × nbe.Engine) → Prop
+  | eval {before env term out} : nbe.Engine.eval before env term = ok out → EvaluatorCall before out
+  | infer {before check env term out} : nbe.Engine.infer before check env term = ok out → EvaluatorCall before out
+  | whnf {before value out} : nbe.Engine.whnf before value = ok out → EvaluatorCall before out
+  | convTypes {before left right out} : nbe.Engine.conv_types before left right = ok out → EvaluatorCall before out
+  | sortLevel {before value out} : nbe.Engine.sort_level before value = ok out → EvaluatorCall before out
+  | isPropType {before value out} : nbe.Engine.is_prop_type before value = ok out → EvaluatorCall before out
+  | quote {before value out} : nbe.Engine.quote before value = ok out → EvaluatorCall before out
+
+/-- An evaluator call may append term nodes and term-universe levels while leaving its declaration environment fixed. Its final world extends only those term arenas, and its term-store and evaluator invariants hold in that world. The evaluator postcondition retains its code-level evidence. -/
+def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.NameKey)
+    (G : Ghost) (Δ : Ctx) (before : nbe.Engine)
+    (out : core.result.Result α error_ast.Error × nbe.Engine)
+    (locals : U32 → Option ConLeche.Expr)
+    (Q : Ctx → Ghost → Rd → α → Prop) : Prop :=
+  ∃ W', TermsWorldExtends W W' before.t out.2.t before.env ∧
+    out.2.env = before.env ∧
+    arenaData before.t.scope.nodes <+: arenaData out.2.t.scope.nodes ∧
+    arenaData before.t.u.levels <+: arenaData out.2.t.u.levels ∧
+    Terms.TermsWF out.2.t out.2.env locals ∧
+    EnginePost W' names G Δ before out Q
+
+/-- The term-store extension supplement for every evaluator entry-point call used by checker clients, on both Rust success and error. It preserves the full evaluator postcondition, including `StoreInv`, in a terms-only extended world, appends the engine's term arenas, and preserves `TermsWF`. -/
+def EnginePostTermsExtend (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ {α : Type} W G Δ before (out : core.result.Result α error_ast.Error × nbe.Engine) locals Q,
+    Inv W G Δ names before → Terms.TermsWF before.t before.env locals →
+    EvaluatorCall before out → EnginePost W names G Δ before out Q →
+    TermsEnginePost W names G Δ before out locals Q
+
 /-- The evaluator's inference contract applies to the generated method called by `Checker.infer` and `Checker.infer_sort`. -/
 theorem infer {W names} (h : EvaluatorCore W names) :
     InferContract W names nbe.Engine.infer := by
