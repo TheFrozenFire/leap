@@ -316,6 +316,7 @@ export function generate(file: string): string {
       if (ts.isBinaryExpression(n) && ts.isIdentifier(n.left) && isAssign(n.operatorToken.kind)) {
         defs.set(n.left.text, [...(defs.get(n.left.text) ?? []), n.right]);
       }
+      if (ts.isForOfStatement(n) && ts.isIdentifier(strip(n.initializer as ts.Expression))) fixed.add((strip(n.initializer as ts.Expression) as ts.Identifier).text);
       if (ts.isElementAccessExpression(n)) demandInt(n.argumentExpression);
       if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.GreaterThanGreaterThanToken) demandInt(n.left);
       if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && ts.isIdentifier(n.operand) &&
@@ -952,6 +953,7 @@ export function generate(file: string): string {
     }
 
     // Statements.
+    let inForOf = false;
     const setter = (v: Var) => `set_${v.name}`;
     const hother = (v: Var) => `set_${v.name}_other`;
     const upd = (v: Var, x: string) => `{ s with ${q(v.name)} := ${x} }`;
@@ -1327,6 +1329,26 @@ export function generate(file: string): string {
         return {
           model: `SM.seq (SM.step fun (s : State) => (${e.model}).map fun ${x} => ${upd(v, x)})\n${indent(`(SM.forLoop [] ${mu} (SM.lift fun (s : State) => ${c.model})\n${indent(`(${u.model})\n(${b.model})`)})`)}`,
           proof: mono(`(sim_for_let (ρ := R) (scs := ${scsLit(scs)}) (j := ${slotLit(j)}) rfl rfl (by decide) (α := ${leanType(v.ty)})\n  ${e.proof}\n  ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn}\n  ${c.proof}\n  ${u.proof}\n${indent(b.proof)}\n  ${mu})`),
+          after: scs,
+        };
+      }
+      if (ts.isForOfStatement(st)) {
+        if (ts.isVariableDeclarationList(st.initializer)) fail(st.initializer, 'a for-of loop assigns an enclosing let variable');
+        const xi = strip(st.initializer as ts.Expression), xa = strip(st.expression);
+        if (!ts.isIdentifier(xi) || !ts.isIdentifier(xa)) fail(st, 'a for-of loop assigns a variable the elements of an array variable');
+        const sx = find(scs, xi), sa = find(scs, xa);
+        if (sa.v.ty.k !== 'arr' || sx.v.ty.k !== sa.v.ty.el || !sx.mutable) fail(st, 'the loop variable is a mutable variable of the element type');
+        if (inForOf) fail(st, 'nested for-of loops are not supported');
+        inForOf = true;
+        const b = stmt(st.statement, scs);
+        inForOf = false;
+        const toS = { num: '.num', bool: '.bool', str: '.str' }[sa.v.ty.el];
+        const ctx = `(Δ.forOfCtx ${varLit(sa.v)} l ts)`;
+        const pinsList = `[${[sa.v, ...arrParams.map(sl => sl.v)].map(varLit).join(', ')}]`;
+        const bodyProof = b.proof.split('(Δ := Δ)').join(`(Δ := ${ctx})`);
+        return {
+          model: `SM.forOf [] (fun (s : State) => s.${q(sa.v.name)}) ${setter(sx.v)}\n${indent(`(${b.model}) 0`)}`,
+          proof: mono(`(sim_forOf ${S} (ρ := R) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget} (sx := ${slotLit(sx)}) ${inScope} rfl rfl ${toS} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(sx.v)} (fun _ _ => rfl) ${hother(sx.v)}\n  (fun l ts => by\n    have hwr : ${ctx}.writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : ${ctx}.pins.map Prod.fst = ${pinsList} := by simp [Fn.forOfCtx, hpins]\n    exact\n${indent(bodyProof, 4)}))`),
           after: scs,
         };
       }
