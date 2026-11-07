@@ -461,6 +461,14 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
   for e in PersistentEnvExtension.getModuleEntries Elab.deprecatedArgExt env i do
     o.emit [("deprecatedArg", nameToJson e.declName), ("oldArg", nameToJson e.oldArg),
       ("newArg", optName e.newArg?)]
+  for e in Meta.customEliminatorExt.ext.getModuleEntries env i do
+    let (scope, e) := scopeOf e
+    o.emit [("customEliminator", nameToJson e.elimName), ("induction", toJson e.induction),
+      ("typeNames", Json.arr (e.typeNames.map nameToJson)), ("scope", scope)]
+  for e in Meta.Ext.extExtension.ext.getModuleEntries env i do
+    let (scope, e) := scopeOf e
+    o.emit [("ext", nameToJson e.declName), ("priority", e.priority),
+      ("keys", toJson (e.keys.map keyToString)), ("scope", scope)]
   let keyed := Elab.Term.termElabAttribute.ext.ext.getModuleEntries env i |>.map (("termElab", ·))
     |>.append (Elab.macroAttribute.ext.ext.getModuleEntries env i |>.map (("macro", ·)))
   for (kind, e) in keyed do

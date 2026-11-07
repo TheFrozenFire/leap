@@ -150,6 +150,19 @@ pub struct Info {
     pub protected: FxHashSet<Name>,
     pub namespaces: FxHashSet<Name>,
     pub structural_rec: FxHashMap<Name, u32>,
+    /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
+    /// eliminator by whether it is for `induction` and the head constants of the targets' types,
+    /// later entries replacing earlier ones. Scoped entries are left out.
+    pub custom_eliminators: FxHashMap<(bool, Vec<Name>), Name>,
+    /// `@[ext]` theorems (Lean's `extExtension`), in import order.
+    pub ext_theorems: Vec<ExtEntry>,
+}
+
+/// An `@[ext]` theorem with its priority and the discrimination tree keys of the type it is about.
+pub struct ExtEntry {
+    pub name: Name,
+    pub prio: u32,
+    pub keys: Vec<crate::meta::discr::Key>,
 }
 
 pub fn name(names: &mut Names, v: &Value) -> Name {
@@ -318,6 +331,18 @@ impl Info {
                     uelim_pos: v["uElimPos"].as_u64().map(|k| k as u32),
                 };
                 self.matchers.insert(name(names, x), m);
+            }
+            "customEliminator" => {
+                if v["scope"].is_null() {
+                    let types = v["typeNames"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
+                    self.custom_eliminators.insert((v["induction"].as_bool().unwrap(), types), name(names, x));
+                }
+            }
+            "ext" => {
+                if v["scope"].is_null() {
+                    let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
+                    self.ext_theorems.push(ExtEntry { name: name(names, x), prio: u(&v["priority"]), keys });
+                }
             }
             "auxRecursor" => {
                 self.aux_recursors.insert(name(names, x));
