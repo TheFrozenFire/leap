@@ -172,6 +172,55 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_simp_all {
             return self.tac_simp_all(stx, goals);
         }
+        if k == kk.tactic_classical {
+            return self.tac_classical(stx, goals);
+        }
+        if k == kk.tactic_simp_rw {
+            // Mathlib's `simp_rw [rules] (at loc)?`: `simp only [rule] (at loc)?` for each rule.
+            let rules: Vec<Syntax> = stx.arg(2).arg(1).args().iter().filter(|r| r.atom_val().is_none()).cloned().collect();
+            for r in rules {
+                let lemma = Syntax::node(self.k.simp_lemma, vec![Syntax::node(self.k.null, vec![]), r.arg(0), r.arg(1)]);
+                let args = Syntax::node(self.k.null, vec![Syntax::atom("["), Syntax::node(self.k.null, vec![lemma]), Syntax::atom("]")]);
+                let only = Syntax::node(self.k.null, vec![Syntax::atom("only")]);
+                let none = Syntax::node(self.k.null, vec![]);
+                let simp = Syntax::node(self.k.tactic_simp, vec![Syntax::atom("simp"), stx.arg(1), none, only, args, stx.arg(3)]);
+                self.eval_tactic(&simp, goals)?;
+            }
+            return Ok(());
+        }
+        if k == kk.tactic_replace {
+            // Lean's `evalReplace`: `have d`, then the hypotheses of the old context named like
+            // the variables `d` binds are cleared where possible.
+            let g = self.main_goal(goals)?;
+            self.enter_goal(g);
+            let mut olds = Vec::new();
+            for n in self.have_decl_vars(&stx.arg(1)) {
+                if let Some((x, fs)) = self.resolve_local(n)
+                    && fs.is_empty()
+                {
+                    olds.push(self.m.fvar_id(x));
+                }
+            }
+            let have = Syntax::node(self.k.tactic_have, vec![Syntax::atom("have"), stx.arg(1)]);
+            self.eval_tactic(&have, goals)?;
+            for x in olds {
+                let g = self.main_goal(goals)?;
+                if let Ok(g2) = self.clear(g, x) {
+                    goals[0] = g2;
+                }
+            }
+            return Ok(());
+        }
+        if k == kk.tactic_exists {
+            // `exists xs,*` is `refine ⟨xs,*, ?_⟩; try trivial`.
+            let mut items = stx.arg(1).args().to_vec();
+            items.push(Syntax::atom(","));
+            items.push(Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]));
+            let t = Syntax::node(self.k.anonymous_ctor, vec![Syntax::atom("⟨"), Syntax::node(self.k.null, items), Syntax::atom("⟩")]);
+            self.tac_refine(&t, goals)?;
+            let _ = self.backtracking(goals, |me, gs| me.tac_trivial(gs));
+            return Ok(());
+        }
         if k == kk.tactic_generalize {
             return self.tac_generalize(stx, goals);
         }
@@ -343,6 +392,10 @@ impl<C: Core> Elab<C> {
                 goals.splice(0..1, inner);
                 return Ok(());
             }
+            // `next xs => tac` is `case _ xs => tac`: the last inaccessible hypotheses named `xs`.
+            if stx.arg(1).nargs() > 0 {
+                self.tac_rename_i(stx, goals)?;
+            }
             return self.tac_focus(&seq, goals);
         }
         if k == kk.tactic_done {
@@ -368,6 +421,9 @@ impl<C: Core> Elab<C> {
             let t = Syntax::node(kind, vec![Syntax::atom(kw), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
             let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
             return self.tac_refine(&t, goals);
+        }
+        if k == kk.tactic_have && [self.m.n("Lean.Parser.Term.letPatDecl"), self.m.n("Lean.Parser.Term.havePatDecl")].contains(&stx.arg(1).arg(0).kind()) {
+            return self.tac_have_pattern(&stx.arg(1).arg(0), goals);
         }
         if k == kk.tactic_have {
             // `have d` is `refine_lift have d; ?_`.
@@ -688,6 +744,36 @@ impl<C: Core> Elab<C> {
         let v = self.m.mk_lambda(&[x], ng)?;
         self.m.assign(g, v);
         Ok(self.mvar_id(ng))
+    }
+
+    /// Lean's `getDoHaveVars` for a `have` declaration: its name (`this` without one), or the
+    /// variables of its pattern.
+    fn have_decl_vars(&mut self, decl: &Syntax) -> Vec<Name> {
+        let d = decl.arg(0);
+        let pat = self.m.n("Lean.Parser.Term.letPatDecl");
+        let hpat = self.m.n("Lean.Parser.Term.havePatDecl");
+        if d.kind() == pat || d.kind() == hpat {
+            let mut out = Vec::new();
+            let mut stack = vec![d.arg(0)];
+            while let Some(s) = stack.pop() {
+                match s.ident_name() {
+                    Some(n) => out.push(n),
+                    None => stack.extend(s.args().iter().cloned()),
+                }
+            }
+            return out;
+        }
+        let mut stack = vec![d.arg(0)];
+        while let Some(s) = stack.pop() {
+            if let Some(n) = s.ident_name() {
+                return vec![n];
+            }
+            stack.extend(s.args().iter().rev().cloned());
+            if s.kind() == self.k.hole {
+                break;
+            }
+        }
+        vec![self.m.n("this")]
     }
 
     /// `applyRfl` for `t = rel lhs rhs` other than equality: `lhs =?= rhs`, then the goal as
