@@ -31,6 +31,7 @@ pub struct HostFns {
     options_empty: u32,
     phm_empty: u32,
     pexts_ref: u32,
+    io_error_to_string: u32,
 }
 
 /// The interpreter's host: the elaborator it runs on behalf of.
@@ -168,7 +169,16 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef") };
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString") };
+        // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
+        // toolchain's `lib/lean` is on the search path.
+        rt.io.app_path = path
+            .split(':')
+            .map(std::path::Path::new)
+            .filter_map(|d| d.parent().and_then(|p| p.parent()).map(|p| p.join("bin/lean")))
+            .find(|p| p.exists())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let t = std::time::Instant::now();
         let n = rt.io_inits.len();
         let failed = rt.run_io_inits();
@@ -179,6 +189,7 @@ impl<C: Core> Meta<C> {
             }
         }
         rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();
+        rt.trace_frames = std::env::var_os("LEAP_TRACE_META").is_some();
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
             m.rt.install_segv_backtrace();
@@ -410,6 +421,11 @@ pub fn end_declaration<C: Core>() {
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
         m.rt.host.exts.end_declaration();
+        m.rt.io.end_declaration();
+        let (solver, runs) = m.rt.io.take_child_instructions();
+        if runs > 0 {
+            eprintln!("meta layer: {runs} SAT solver runs, {solver} instructions in the solver (outside the declaration's count)");
+        }
     }
 }
 
