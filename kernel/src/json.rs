@@ -255,8 +255,17 @@ fn unicode_escape(bytes: &[u8], at: usize) -> Result<u32> {
         return Err(invalid());
     }
     let hex = bytes.get(at + 2..at + 6).ok_or_else(invalid)?;
-    let hex = std::str::from_utf8(hex).map_err(|_| invalid())?;
-    u32::from_str_radix(hex, 16).map_err(|_| invalid())
+    let mut unit = 0;
+    for &b in hex {
+        let digit = match b {
+            b'0'..=b'9' => b - b'0',
+            b'a'..=b'f' => b - b'a' + 10,
+            b'A'..=b'F' => b - b'A' + 10,
+            _ => return Err(invalid()),
+        };
+        unit = unit * 16 + u32::from(digit);
+    }
+    Ok(unit)
 }
 
 /// Scan a number token, enforcing JSON's number grammar.
@@ -488,6 +497,7 @@ mod tests {
             r#"{"a":tru}"#,
             r#"{"a":"\x"}"#,
             r#"{"a":"\ud800"}"#,
+            r#"{"a":"\u+041"}"#,
             r#"{"a":1}{"#,
             r#"{"a":1,}"#,
             "[\"\u{1}\"]",
