@@ -247,7 +247,8 @@ end InstCounterexample
 
 theorem ValDenotes.lam_inv {W : World} {R : Reading V} {Δ θ d σ b f}
     (h : ValDenotes W R Δ θ (.lam d σ b) f) :
-    ∃ ρ D F, CellsDenote (ValDenotes W R Δ θ) σ ρ ∧ TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D ∧
+    ∃ ρ D F, (∀ i a, ClosureMentions W d b i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) ∧
+      TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D ∧
       (∀ x, x ∈ˢ D → TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (F x)) ∧ f = lamV D F := by
   generalize ha : (CVal.lam d σ b : CVal) = c at h
   cases h with
@@ -272,9 +273,11 @@ relation supplies (`ReadyVal.app`'s argument ready at the domain) is what the
 (`EvalObstruction.beta_off_domain`). -/
 theorem typed_beta {W : World} {R : Reading V} {Δ θ d σ b f a X r}
     (hf : ValDenotes W R Δ θ (.lam d σ b) f)
-    (hdom : ∀ ρ D, CellsDenote (ValDenotes W R Δ θ) σ ρ →
+    (hdom : ∀ ρ D, (∀ i a, ClosureMentions W d b i → σ.cell i = some a →
+      ValDenotes W R Δ θ a (ρ i)) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → X ∈ˢ D)
-    (hbody : ∀ ρ y, CellsDenote (ValDenotes W R Δ θ) σ ρ →
+    (hbody : ∀ ρ y, (∀ i a, ClosureMentions W d b i → σ.cell i = some a →
+      ValDenotes W R Δ θ a (ρ i)) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) (push X ρ) b y → EvalD W Δ (σ.push a) b r →
       ValDenotes W R Δ θ r y)
     (hr : Derives W Δ (.apply (.lam d σ b) a r)) : ValDenotes W R Δ θ r (app f X) := by

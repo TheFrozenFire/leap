@@ -1,5 +1,6 @@
 import Proof.Nbe.SemanticSpec
 import Proof.Nbe.SemanticStorage
+import Proof.Nbe.SemanticAgree
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -218,13 +219,57 @@ theorem eval_type {Δ σ v} (h : EvalD world Δ σ 1#u32 v) : v = .sort (Lvl.und
     exact hv
   | _ => simp_all [world, nodes]
 
+/-- The frame's local types have no heads. -/
+theorem frame_types_headless : ∀ i l, frame.locals i = some l → ∀ h, ¬ HeadIn world h l.ty := by
+  intro i l hl h hin
+  by_cases h0 : i = 0
+  · subst h0; simp only [frame, ↓reduceIte] at hl; cases hl; cases hin
+  by_cases h1 : i = 1
+  · subst h1; simp only [frame, Nat.one_ne_zero, ↓reduceIte] at hl; cases hl
+    cases hin with | pi _ hc _ => simp [σ0, CEnv.cell, CEnv.cells] at hc
+  · simp [frame, h0, h1] at hl
+
+theorem ready_lt : ∃ u, ReadyVal world frame lt.ty ⟨.code (.sort u), []⟩ :=
+  ⟨_, .inst (ps := []) (sc := 0) .nil (.vSortFull fun _ _ _ => rfl)
+    (.same fun _ h => by simp [instLevels] at h)⟩
+
+theorem ready_lT : ∃ u, ReadyVal world frame lT.ty ⟨.code (.sort u), []⟩ := by
+  have hl : world.level 1#u32 = some fun _ => 1 := by simp [world]
+  have hfr : (σ0 : CEnv).Fresh 0 := by simp [σ0, CEnv.Fresh, CEnv.FreshCells]
+  have hdf : (lt.code 0).Fresh 0 := by
+    simp [lt, LocalCode.code, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
+  exact ⟨_, .inst (ps := []) (sc := 0) .nil
+    (.vPiFull (.inferFree node2 rfl (.vNeutral .headLoc .spineNil)) .whnfRefl (.domPi (.free node2 rfl))
+      hfr hdf (.inferSort node1 hl (fun _ _ _ _ => rfl) rfl) .whnfRefl)
+    (.same fun _ h => by simp [instLevels] at h)⟩
+
+theorem graded_lT : ValGraded world (reading (V := V)) frame val lT.ty := by
+  have hn : ∀ i : Nat, (Spec.arenaData (reading (V := V)).t.scope.nodes)[i]? = nodeList[i]? := by
+    simp [reading_nodes]
+  refine .gPi (ρ := fun _ => pt) (fun _ _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h)
+    (fun _ _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h)
+    ⟨_, .free (j := 0#u32) (hn 2) rfl, .fvar⟩ fun D hD => ?_
+  have hD' := TermDen.free_inv reads node2 hD
+  have hD1 : D = unitSet := hD'
+  subst hD1
+  have hs : ∀ x, TermWD (reading (V := V)) (σ0.subst (val (V := V)).φ) ((val (V := V)).free frame)
+      (push x fun _ => pt) 1#u32 := fun x =>
+    ⟨_, .sort (j := 1#u32) (hn 1) (.succ (j := 0#u32) (by simp [reading_levels])
+      (.zero (by simp [reading_levels]))), .sort⟩
+  refine ⟨unitSet_isTy, fun x _ => hs x, fun x _ y hy => ?_⟩
+  have hl : world.level 1#u32 = some fun _ => 1 := by simp [world]
+  have hy' := TermDen.sort_inv reads node1 hl hy
+  subst hy'
+  exact IsTy_univ _
+
 theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   intro i l hl
   by_cases h0 : i = 0
   · subst h0
     simp only [frame, ↓reduceIte] at hl
     cases hl
-    refine ⟨trivial, fun T hT => ?_, fun _ h => by cases h⟩
+    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 0 lt rfl h), ⟨ready_lt, .gSort⟩,
+      fun T hT => ?_, fun _ h => by cases h⟩
     rw [TypeRealizes.sort_inv hT]
     show (unitSet : V) ∈ˢ univ 0
     rw [univ_zero]
@@ -233,7 +278,8 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   · subst h1
     simp only [frame, Nat.one_ne_zero, ↓reduceIte] at hl
     cases hl
-    refine ⟨trivial, fun T hT => ?_, fun _ h => by cases h⟩
+    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 1 lT rfl h), ⟨ready_lT, graded_lT⟩,
+      fun T hT => ?_, fun _ h => by cases h⟩
     cases hT with
     | @rPi _ _ _ _ _ dc D β Bk B hd hD hβ hB he =>
       obtain rfl := eval_free0 rfl hd
@@ -366,7 +412,7 @@ theorem inferOnly_eval_unsound :
 /-- `λ h : t, h` denotes the proof point. -/
 theorem lam_denotes : ValDenotes world (reading (V := V)) frame val (.lam 2#u32 σ0 4#u32) pt := by
   rw [← lamId_eq_pt]
-  refine .lam (ρ := fun _ => pt) (fun _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h)
+  refine .lam (ρ := fun _ => pt) (fun _ _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h)
     ⟨_, .free (j := 0#u32) (by simp [reading_nodes, nodeList]) rfl, .fvar⟩ fun x _ =>
       ⟨_, .bound (j := 0#u32) (by simp [reading_nodes, nodeList]), .bvar⟩
 
@@ -385,6 +431,66 @@ theorem beta_off_domain :
       ¬ (univ 0 : V) ∈ˢ unitSet ∧ app (pt : V) (univ 0) ≠ univ 0 :=
   ⟨.beta (.bound node4 rfl), lam_denotes, prop_denotes,
    fun h => univ0_ne_pt (mem_unitSet_iff.mp h), by rw [app_pt]; exact univ0_ne_pt.symm⟩
+
+/-! ### Evaluation does not keep every captured leaf satisfied -/
+
+/-- `λ h : t, h` mentions no captured cell. -/
+theorem lam_mentions_none (i : Nat) : ¬ Mentions world 5#u32 i := by
+  intro h
+  cases h with
+  | lamD hn hd => rw [node5] at hn; cases hn; cases hd <;> simp_all [world, nodes]
+  | lamB hn hb =>
+    rw [node5] at hn; cases hn
+    generalize hj : i + 1 = j at hb
+    cases hb with
+    | bound hn' => rw [node4] at hn'; cases hn'; simp at hj
+    | _ => simp_all [world, nodes]
+  | _ => simp_all [world, nodes]
+
+/-- A captured variable of type `Prop` whose value is not a proposition. -/
+def junk : CEnv := σ0.push (.rigidVar 0 (.sort Lvl.zero))
+
+noncomputable def junkVal : Valuation V := { val with rigid := fun _ _ => univ 0 }
+
+theorem junk_frameSat : FrameSat world (reading (V := V)) frame junkVal := by
+  intro i l hl
+  obtain ⟨hb, hls, ⟨hr, hg⟩, hm, hv⟩ := frameSat (V := V) i l hl
+  have back : ∀ {τ T}, τ.Below 0 → TypeRealizes world frame (reading (V := V)) junkVal τ T →
+      TypeRealizes world frame reading val τ T := fun hτ hT =>
+    hT.agree (fun i l hl => (frameSat (V := V) i l hl).1) (val (V := V)).rigid
+      fun _ _ ho => absurd ho (Occ.not_below_zero hτ)
+  refine ⟨hb, fun h hin => absurd hin (frame_types_headless i l hl h), ⟨hr, ?_⟩,
+    fun T hT => hm T (back hb hT), hv⟩
+  exact hg.agree (fun i l hl => (frameSat (V := V) i l hl).1) (junkVal (V := V)).rigid
+    fun _ _ ho => absurd ho (Occ.not_below_zero hb)
+
+/-- **Evaluation may capture unsatisfied cells it does not mention.** In a
+satisfied frame, under an environment without cells, `λ h : t, h` evaluates to a
+closure that captures, in a cell its terms do not mention, a variable of type
+`Prop` whose value is not a proposition. Leaf satisfaction therefore reads only
+the cells a closure's terms mention. -/
+theorem eval_unmentioned_leaf :
+    FrameSat world (reading (V := V)) frame junkVal ∧
+      EvalD world frame σ0 5#u32 (.lam 2#u32 junk 4#u32) ∧
+      junk.cell 0 = some (.rigidVar 0 (.sort Lvl.zero)) ∧
+      ¬ LeafSat world (reading (V := V)) frame junkVal (.rigidVar 0 (.sort Lvl.zero)) := by
+  refine ⟨junk_frameSat, .lam node5 ⟨rfl, fun i hi => absurd hi (lam_mentions_none i)⟩, rfl,
+    fun h => ?_⟩
+  have hs := h (.rigid 0 (.sort Lvl.zero)) .head
+  have hm := hs (.atom (univ 0)) .rSort
+  have hn := univ_not_mem_univZero (V := V) 0
+  rw [← univ_zero] at hn
+  exact hn hm
+
+/-- Satisfaction of every captured cell is not preserved by evaluation. -/
+theorem not_leafSatPreserved :
+    ¬ ∀ Δ (θ : Valuation V) σ e d σ' b, FrameSat world reading Δ θ →
+      (∀ i c, σ.cell i = some c → LeafSat world reading Δ θ c) →
+      EvalD world Δ σ e (.lam d σ' b) → ∀ i c, σ'.cell i = some c → LeafSat world reading Δ θ c := by
+  intro h
+  obtain ⟨hFS, hev, hc, hng⟩ := eval_unmentioned_leaf (V := V)
+  exact hng (h frame junkVal σ0 _ _ _ _ hFS (fun _ _ hc => by simp [σ0, CEnv.cell, CEnv.cells] at hc)
+    hev 0 _ hc)
 
 end EvalObstruction
 
