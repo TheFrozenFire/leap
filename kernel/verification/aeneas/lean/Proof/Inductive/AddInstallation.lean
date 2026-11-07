@@ -2,6 +2,7 @@ import Proof.Inductive.GenerateInstallation
 import Proof.Inductive.SuppliedCheckingFrame
 import Proof.Inductive.ValidationFrame
 import Proof.Inductive.IteratorQuantifiers
+import Proof.Inductive.InputPreparationFrame
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -33,7 +34,8 @@ theorem add_installation {before after value}
       Overrides generatedState.env after.env ds ∧
       (∀ former ∈ inds.val, former.recursive = recursive ∧ former.reflexive = reflexive) ∧
       (∀ declaration ∈ generated.val,
-        lookupDecl generatedState.env declaration.name = ok (some declaration)) := by
+        lookupDecl generatedState.env declaration.name = ok (some declaration)) ∧
+      prepared.env.decls.contents = before.env.decls.contents := by
   unfold inductive.add at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -45,7 +47,7 @@ theorem add_installation {before after value}
     cases types with
     | Err error => simp at h
     | Ok types =>
-      obtain ⟨⟨readTypes, parsedTypes⟩, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨readTypes, parsedTypes⟩, readTypesCall, h⟩ := bind_eq_ok h
       cases readTypes with
       | Err error => simp at h
       | Ok inds =>
@@ -64,7 +66,7 @@ theorem add_installation {before after value}
           cases ctorRecords with
           | Err error => simp at h
           | Ok ctorRecords =>
-            obtain ⟨⟨readCtors, parsedCtors⟩, _, h⟩ := bind_eq_ok h
+            obtain ⟨⟨readCtors, parsedCtors⟩, readCtorsCall, h⟩ := bind_eq_ok h
             cases readCtors with
             | Err error => simp at h
             | Ok ctors =>
@@ -86,7 +88,7 @@ theorem add_installation {before after value}
                   cases recRecords with
                   | Err error => simp at h
                   | Ok recRecords =>
-                    obtain ⟨⟨readRecs, parsedRecs⟩, _, h⟩ := bind_eq_ok h
+                    obtain ⟨⟨readRecs, parsedRecs⟩, readRecsCall, h⟩ := bind_eq_ok h
                     cases readRecs with
                     | Err error => simp at h
                     | Ok supplied =>
@@ -106,7 +108,7 @@ theorem add_installation {before after value}
                             cases nestedNames with
                             | Err error => simp at h
                             | Ok _ =>
-                              obtain ⟨⟨recnames, prepared⟩, _, h⟩ := bind_eq_ok h
+                              obtain ⟨⟨recnames, prepared⟩, namingCall, h⟩ := bind_eq_ok h
                               obtain ⟨namesChecked, _, h⟩ := bind_eq_ok h
                               cases namesChecked with
                               | Err error => simp at h
@@ -138,12 +140,18 @@ theorem add_installation {before after value}
                                       have finalFrame := congrArg parse.Input.env (validate_all_frame h)
                                       refine ⟨prepared, generatedState, verified, _, _, _, _, _, generated,
                                         recursive, reflexive, used, ds, generation, verification, h,
-                                        ?_, ?_, ?_, generate_nested_recursors_installed generation⟩
+                                        ?_, ?_, ?_, generate_nested_recursors_installed generation, ?_⟩
                                       · simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using declarations
                                       · simpa only [finalFrame] using replacements
                                       · intro former member
                                         have result := List.any_eq_false.mp flags.symm former
                                           (by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using member)
                                         exact flags_guard (by simpa only [Bool.not_eq_true] using result)
+                                      · have typeFrame := read_inds_frame readTypesCall
+                                        have ctorFrame := read_ctors_frame readCtorsCall
+                                        have recFrame := read_recs_frame readRecsCall
+                                        have namingFrame := reserved_recursor_names_declarations namingCall
+                                        simpa only [recFrame, ctorFrame, typeFrame] using
+                                          congrArg (·.contents) namingFrame
 
 end Kernel.Proof.Inductive
