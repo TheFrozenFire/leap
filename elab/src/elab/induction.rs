@@ -524,22 +524,46 @@ impl<C: Core> Elab<C> {
         Ok(Some(g))
     }
 
-    /// Lean's `elabElimTargets` without generalization: the targets, which must be variables.
-    fn elim_targets(&mut self, stx: &Syntax) -> R<Vec<Expr>> {
-        let mut out = Vec::new();
+    /// Lean's `elabElimTargets`: the targets of goal `g`, where a target that is not a variable, a
+    /// let variable or a named target `h : e` is generalized (`h : e = x`); the targets and the
+    /// goal.
+    fn elim_targets(&mut self, g: u32, stx: &Syntax) -> R<(Vec<Expr>, u32)> {
+        let mut es = Vec::new();
+        let mut to_gen: Vec<Option<Option<Name>>> = Vec::new();
         for t in stx.args().iter().filter(|t| t.atom_val().is_none()) {
-            if t.arg(0).nargs() > 0 {
-                return err("induction: named targets (`h : e`) are not supported");
-            }
+            self.goal_type(g);
+            let h = if t.arg(0).nargs() > 0 {
+                // `binderIdent`: an identifier or `_`.
+                let hs = t.arg(0).arg(0).arg(0);
+                Some(match hs.ident_name() {
+                    Some(n) => n,
+                    None => {
+                        let h = self.m.n("h");
+                        self.inaccessible(h)
+                    }
+                })
+            } else {
+                None
+            };
             let e = self.with_synthesize(|el| el.elab_term(&t.arg(1), None, true, true))?;
             let e = self.m.instantiate_mvars(e);
             let is_var = matches!(self.m.st_ref().get(e), E::FVar(x) if self.m.fdecl(x).val.is_none());
-            if !is_var {
-                return err("induction: a target that is not a variable needs generalization, not supported");
-            }
-            out.push(e);
+            to_gen.push(if h.is_some() || !is_var { Some(h) } else { None });
+            es.push(e);
         }
-        Ok(out)
+        if to_gen.iter().all(|a| a.is_none()) {
+            return Ok((es, g));
+        }
+        let args: Vec<(Expr, Option<Name>)> = es.iter().zip(&to_gen).filter_map(|(&e, a)| a.map(|h| (e, h))).collect();
+        let (vars, g) = self.generalize(g, &args)?;
+        let mut j = 0;
+        for (e, a) in es.iter_mut().zip(&to_gen) {
+            if a.is_some() {
+                *e = self.m.st().fvar(vars[j]);
+                j += 1;
+            }
+        }
+        Ok((es, g))
     }
 
     /// The default eliminator: `T.rec` for `induction`, `T.casesOn` for `cases`.
@@ -565,7 +589,9 @@ impl<C: Core> Elab<C> {
         if stx.arg(2).nargs() > 0 {
             return err("induction: `using` is not supported");
         }
-        let targets = self.elim_targets(&stx.arg(1))?;
+        let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
+        goals[0] = g;
+        self.goal_type(g);
         if targets.len() != 1 {
             return err("induction: several targets need an eliminator");
         }
@@ -609,7 +635,9 @@ impl<C: Core> Elab<C> {
         if stx.arg(2).nargs() > 0 {
             return err("cases: `using` is not supported");
         }
-        let targets = self.elim_targets(&stx.arg(1))?;
+        let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
+        goals[0] = g;
+        self.goal_type(g);
         if targets.len() != 1 {
             return err("cases: several targets need an eliminator");
         }

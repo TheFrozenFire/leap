@@ -716,12 +716,15 @@ impl Meta {
         self.rec_arg_bound_inside(e, f, pos, 0)
     }
 
-    fn rec_arg_bound_inside(&self, e: Expr, f: Name, pos: usize, d: u32) -> bool {
-        self.rec_arg_bound_inside_go(e, f, pos, d, &mut rustc_hash::FxHashMap::default())
+    fn rec_arg_bound_inside(&mut self, e: Expr, f: Name, pos: usize, d: u32) -> bool {
+        let mut memo = std::mem::take(&mut self.caches.rec_arg_bound);
+        let r = self.rec_arg_bound_inside_go(e, f, pos, d, &mut memo);
+        self.caches.rec_arg_bound = memo;
+        r
     }
-    /// Memoized on (term, depth): the terms are shared, and a walk without memo is exponential.
-    fn rec_arg_bound_inside_go(&self, e: Expr, f: Name, pos: usize, d: u32, memo: &mut rustc_hash::FxHashMap<(Expr, u32), bool>) -> bool {
-        if let Some(&r) = memo.get(&(e, d)) {
+    /// Memoized for the declaration: the terms are shared, and a walk without memo is exponential.
+    fn rec_arg_bound_inside_go(&self, e: Expr, f: Name, pos: usize, d: u32, memo: &mut rustc_hash::FxHashMap<(Expr, u32, Name), bool>) -> bool {
+        if let Some(&r) = memo.get(&(e, d, f)) {
             return r;
         }
         let r = match self.st.get(e) {
@@ -740,7 +743,7 @@ impl Meta {
             E::Proj(_, _, x) => self.rec_arg_bound_inside_go(x, f, pos, d, memo),
             _ => false,
         };
-        memo.insert((e, d), r);
+        memo.insert((e, d, f), r);
         r
     }
 

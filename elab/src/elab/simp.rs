@@ -71,6 +71,8 @@ pub enum LocalProof {
     Const(Name),
     /// The `i`-th equation `preprocess` makes of a constant (reversed when the flag is set).
     ConstPre(Name, u32, bool),
+    /// The equation theorem `f.eq_1 : ∀ xs, f xs = body` of a non-recursive definition.
+    Eqn1(Name),
     Term(Expr),
 }
 
@@ -368,6 +370,13 @@ impl<C: Core> Elab<C> {
                     return Ok(r);
                 }
             }
+            // `reduceRecMatcher?`: auxiliary definitions (`casesOn`, `recOn`, `brecOn`, `noConfusion`)
+            // unfold, for the recursor step to follow.
+            if (self.m.info().aux_recursors.contains(&c) || self.m.info().no_confusion.contains(&c))
+                && let Some(r) = self.m.with_transparency(T::All, |m| m.unfold_definition(e))
+            {
+                return Ok(r);
+            }
             if ctx.unfold.contains(&c) && !self.m.info().projections.contains_key(&c) {
                 // `unfoldDefinitionAny?`, not for partial applications.
                 if let Some(ci) = self.m.find(c)
@@ -647,18 +656,22 @@ impl<C: Core> Elab<C> {
         let mut proof: Option<Expr> = None;
         for (i, r) in changes {
             let deps: Vec<usize> = (i + 1..args.len()).filter(|&k| infos[k].back.contains(&i)).collect();
-            if deps.iter().any(|&k| kinds[k] != Kind::Subsingleton) {
+            // A dependent proof is cast along the rewrite; its type may not depend on another
+            // dependent argument.
+            if deps.iter().any(|&k| kinds[k] != Kind::Subsingleton && (kinds[k] != Kind::Cast || deps.iter().any(|j| infos[k].back.contains(j)))) {
                 return err("simp: unsupported congruence (a proof depends on a rewritten argument)");
             }
             let h = self.get_proof(r)?;
             let mut next = cur.clone();
             next[i] = r.expr;
-            // The dependent instances at the new argument.
+            // The dependent instances and proofs at the new argument.
             for &k in &deps {
                 let d = self.simp_param_type(f, &next, k)?;
                 let at = self.m.infer(cur[k])?;
                 next[k] = if self.m.is_def_eq(at, d)? {
                     cur[k]
+                } else if kinds[k] == Kind::Cast {
+                    self.cast_dep_proof(f, &cur, i, k, r.expr, h)?
                 } else {
                     match self.m.synth_instance(d)? {
                         Some(v) => v,
@@ -670,7 +683,7 @@ impl<C: Core> Elab<C> {
                 let lam = self.abstract_arg(f, &cur, i)?;
                 self.mk_congr_arg(lam, h)?
             } else {
-                self.dep_inst_step(f, &cur, i, r.expr, h, &deps, &next)?
+                self.dep_inst_step(f, &cur, i, r.expr, h, &deps, kinds, &next)?
             };
             proof = Some(match proof {
                 None => step,
@@ -698,6 +711,25 @@ impl<C: Core> Elab<C> {
         Ok(d)
     }
 
+    /// The proof argument `k` cast along `h : args[i] = b`: `@Eq.ndrec _ args[i] (fun x => T x) args[k] b h`,
+    /// where `T x` is the type of parameter `k` with `args[i] := x`.
+    fn cast_dep_proof(&mut self, f: Expr, args: &[Expr], i: usize, k: usize, b: Expr, h: Expr) -> R<Expr> {
+        let alpha = self.m.infer(args[i])?;
+        let saved = self.m.lctx();
+        let motive = (|| {
+            let xn = self.m.n("x");
+            let xv = self.m.push_local(xn, alpha, None, BI::Default, false);
+            let mut a = args.to_vec();
+            a[i] = xv;
+            let t = self.simp_param_type(f, &a, k)?;
+            self.m.mk_lambda(&[xv], t)
+        })();
+        self.m.set_lctx(saved);
+        let motive = motive?;
+        let u2 = self.m.get_level(alpha)?;
+        Ok(self.mk_const_app("Eq.ndrec", &[crate::level::LevelStore::ZERO, u2], &[alpha, args[i], motive, args[k], b, h]))
+    }
+
     /// `fun x => f args[i := x]`.
     fn abstract_arg(&mut self, f: Expr, args: &[Expr], i: usize) -> R<Expr> {
         let ty = self.m.infer(args[i])?;
@@ -713,10 +745,11 @@ impl<C: Core> Elab<C> {
     }
 
     /// `f cur = f next` where `next` changes argument `i` (by `h : cur[i] = b`) and the `Decidable`
-    /// instances `deps` that depend on it: `@Eq.ndrec _ a (fun x => ∀ ds, f cur = f cur[i := x, deps := ds])
-    /// base b h next[deps]`, the base case equating the instances by `Subsingleton.elim`.
+    /// instances and proofs `deps` that depend on it: `@Eq.ndrec _ a (fun x => ∀ ds, f cur = f cur[i := x, deps := ds])
+    /// base b h next[deps]`, the base case equating the instances by `Subsingleton.elim` and the
+    /// proofs by proof irrelevance.
     #[allow(clippy::too_many_arguments)]
-    fn dep_inst_step(&mut self, f: Expr, cur: &[Expr], i: usize, b: Expr, h: Expr, deps: &[usize], next: &[Expr]) -> R<Expr> {
+    fn dep_inst_step(&mut self, f: Expr, cur: &[Expr], i: usize, b: Expr, h: Expr, deps: &[usize], kinds: &[Kind], next: &[Expr]) -> R<Expr> {
         let lhs = self.m.st().apps(f, cur);
         let alpha = self.m.infer(cur[i])?;
         let saved = self.m.lctx();
@@ -750,6 +783,10 @@ impl<C: Core> Elab<C> {
             }
             let mut p: Option<Expr> = None;
             for &(k, dv) in &ds {
+                if kinds[k] == Kind::Cast {
+                    a[k] = dv;
+                    continue;
+                }
                 let lam = self.abstract_arg(f, &a, k)?;
                 let d = self.m.infer(dv)?;
                 let u = self.m.get_level(d)?;
@@ -1040,7 +1077,35 @@ impl<C: Core> Elab<C> {
                 let ps = self.preprocess(e, inv)?;
                 ps[i as usize]
             }
+            LocalProof::Eqn1(c) => self.simple_eq_thm(c)?,
         })
+    }
+
+    /// Lean's `mkSimpleEqThm`: `f.eq_1 : ∀ xs, f xs = body`, proved by `rfl`, at fresh universe
+    /// levels, as the type hint `@id (∀ xs, f xs = body) (fun xs => Eq.refl (f xs))`.
+    fn simple_eq_thm(&mut self, c: Name) -> R<Expr> {
+        let f = self.const_fresh_levels(c);
+        let E::Const(_, us) = self.m.st_ref().get(f) else { unreachable!() };
+        let Some(v) = self.m.instantiate_value(c, us) else { return err("simp: a definition without a value") };
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut xs = Vec::new();
+            let mut b = v;
+            while let E::Lam(x, bi, d, body) = self.m.st_ref().get(b) {
+                let d = self.m.st().instantiate_rev(d, &xs);
+                xs.push(self.m.push_local(x, d, None, bi, false));
+                b = body;
+            }
+            let body = self.m.st().instantiate_rev(b, &xs);
+            let lhs = self.m.st().apps(f, &xs);
+            let eq = self.mk_eq(lhs, body)?;
+            let refl = self.mk_eq_refl(lhs)?;
+            let ty = self.m.mk_forall(&xs, eq)?;
+            let pf = self.m.mk_lambda(&xs, refl)?;
+            Ok(self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[ty, pf]))
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     fn const_fresh_levels(&mut self, c: Name) -> Expr {
@@ -1058,7 +1123,8 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let t = self.m.infer(h)?;
             let t = self.m.instantiate_mvars(t);
-            let (xs, body) = self.m.forall_telescope_reducing(t);
+            // At reducible transparency (`withSimpGlobalConfig`): `¬p` stays a negation.
+            let (xs, body) = self.m.with_transparency(T::Reducible, |m| m.forall_telescope_reducing(t));
             let hx = self.m.st().apps(h, &xs);
             let mut out = Vec::new();
             self.preprocess_go(hx, body, inv, &mut out)?;
@@ -1316,9 +1382,19 @@ impl<C: Core> Elab<C> {
         if !ctx.cfg.dsimp {
             return Ok(e);
         }
-        self.dsimp_go(ctx, e, 0)
+        self.dsimp_go(ctx, e, 0, &mut FxHashMap::default())
     }
-    fn dsimp_go(&mut self, ctx: &mut SimpCtx, e: Expr, depth: u32) -> R<Expr> {
+    /// Cached by term within one `dsimp` (`Meta.transform`'s cache): the binders it enters add
+    /// fresh variables, so a term means the same throughout.
+    fn dsimp_go(&mut self, ctx: &mut SimpCtx, e: Expr, depth: u32, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
+        if let Some(&r) = cache.get(&e) {
+            return Ok(r);
+        }
+        let r = self.dsimp_visit(ctx, e, depth, cache)?;
+        cache.insert(e, r);
+        Ok(r)
+    }
+    fn dsimp_visit(&mut self, ctx: &mut SimpCtx, e: Expr, depth: u32, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         if depth > 512 || !self.m.tick() {
             return err("dsimp: maximum recursion depth");
         }
@@ -1327,19 +1403,19 @@ impl<C: Core> Elab<C> {
         }
         // pre: `rfl` lemmas marked `↓`.
         if let Some(r) = self.rewrite(ctx, e, false, true)? {
-            return self.dsimp_go(ctx, r.expr, depth + 1);
+            return self.dsimp_go(ctx, r.expr, depth + 1, cache);
         }
         let e1 = match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
                 let infos = self.inst_params(f, args.len());
-                let f2 = self.dsimp_go(ctx, f, depth + 1)?;
+                let f2 = self.dsimp_go(ctx, f, depth + 1, cache)?;
                 let mut a2 = Vec::with_capacity(args.len());
                 for (i, &a) in args.iter().enumerate() {
                     if infos.get(i).copied().unwrap_or(false) {
                         a2.push(a);
                     } else {
-                        a2.push(self.dsimp_go(ctx, a, depth + 1)?);
+                        a2.push(self.dsimp_go(ctx, a, depth + 1, cache)?);
                     }
                 }
                 self.m.st().apps(f2, &a2)
@@ -1357,26 +1433,30 @@ impl<C: Core> Elab<C> {
                             _ => break,
                         };
                         let d = self.m.st().instantiate_rev(d, &xs);
-                        let d = self.dsimp_go(ctx, d, depth + 1)?;
+                        let d = self.dsimp_go(ctx, d, depth + 1, cache)?;
                         xs.push(self.m.push_local(x, d, None, bi, false));
                         b = body;
                     }
                     let body = self.m.st().instantiate_rev(b, &xs);
-                    let body = self.dsimp_go(ctx, body, depth + 1)?;
+                    let body = self.dsimp_go(ctx, body, depth + 1, cache)?;
                     if lam { self.m.mk_lambda(&xs, body) } else { self.m.mk_forall(&xs, body) }
                 })();
                 self.m.set_lctx(saved);
                 r?
             }
+            E::Proj(sn, i, x) => {
+                let x2 = self.dsimp_go(ctx, x, depth + 1, cache)?;
+                if x2 == x { e } else { self.m.st().mk(E::Proj(sn, i, x2)) }
+            }
             _ => e,
         };
         // post: `rfl` lemmas, then reduction.
         if let Some(r) = self.rewrite(ctx, e1, true, true)? {
-            return self.dsimp_go(ctx, r.expr, depth + 1);
+            return self.dsimp_go(ctx, r.expr, depth + 1, cache);
         }
         let e2 = self.reduce_step(ctx, e1)?;
         if e2 != e1 {
-            return self.dsimp_go(ctx, e2, depth + 1);
+            return self.dsimp_go(ctx, e2, depth + 1, cache);
         }
         Ok(e1)
     }
@@ -1423,7 +1503,44 @@ impl<C: Core> Elab<C> {
             }
             return Ok(None);
         }
+        // `reduceCtorEq`: an equation between applications of different constructors is `False`.
+        if cname == "Eq" && args.len() == 3 && self.simproc_on(ctx, "reduceCtorEq")
+            && let Some(r) = self.reduce_ctor_eq(e, args[0], args[1], args[2])?
+        {
+            return Ok(Some(Step::Done(r)));
+        }
         Ok(None)
+    }
+
+    /// `a = b ↦ False` by `eq_false' (fun h => T.noConfusion h)` when `a` and `b` are, at instances
+    /// transparency, applications of different constructors of an inductive type without indices.
+    fn reduce_ctor_eq(&mut self, e: Expr, alpha: Expr, a: Expr, b: Expr) -> R<Option<SRes>> {
+        let (aw, bw) = self.m.with_transparency(T::Instances, |m| (m.whnf(a), m.whnf(b)));
+        let (Some(ac), Some(bc)) = (self.m.is_constructor_app(aw), self.m.is_constructor_app(bw)) else { return Ok(None) };
+        if ac == bc {
+            return Ok(None);
+        }
+        let alpha = self.m.whnf(alpha);
+        let (ind, iargs) = self.m.st_ref().app_args(alpha);
+        let E::Const(iname, us) = self.m.st_ref().get(ind) else { return Ok(None) };
+        if !matches!(self.m.const_kind(iname), Some(crate::env::Kind::Induct { nindices: 0, .. })) {
+            return Ok(None);
+        }
+        let mut levels = vec![crate::level::LevelStore::ZERO];
+        levels.extend_from_slice(self.m.st_ref().lv.list_get(us));
+        let nc = self.m.st().names.str(iname, "noConfusion");
+        let nc = self.m.st().cnst(nc, &levels);
+        let fls = self.mk_const_app("False", &[], &[]);
+        let saved = self.m.lctx();
+        let hn = self.m.n("h");
+        let h = self.m.push_local(hn, e, None, BI::Default, false);
+        let mut all = iargs.to_vec();
+        all.extend([fls, a, b, h]);
+        let val = self.m.st().apps(nc, &all);
+        let lam = self.m.mk_lambda(&[h], val);
+        self.m.set_lctx(saved);
+        let proof = self.mk_const_app("eq_false'", &[], &[e, lam?]);
+        Ok(Some(SRes { expr: fls, proof: Some(proof) }))
     }
 
     // Front end.
@@ -1550,6 +1667,11 @@ impl<C: Core> Elab<C> {
                                 }
                                 _ => {
                                     ctx.unfold.insert(c);
+                                    // Lean also rewrites with `f.eq_1`, which matters where unfolding
+                                    // does not apply: at an irreducible definition.
+                                    if !inv && self.m.info().red(c) == crate::info::Red::Irreducible && !self.m.info().matchers.contains_key(&c) {
+                                        self.add_eqn1_thm(&mut ctx, c, !post)?;
+                                    }
                                 }
                             }
                             continue;
@@ -1589,6 +1711,15 @@ impl<C: Core> Elab<C> {
             if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
             ctx.local.push(LocalThm { proof, perm, rfl: false, origin });
         }
+        Ok(())
+    }
+
+    fn add_eqn1_thm(&mut self, ctx: &mut SimpCtx, c: Name, pre: bool) -> R<()> {
+        let proof = LocalProof::Eqn1(c);
+        let Some((keys, perm)) = self.local_proof_keys_val(proof)? else { return Ok(()) };
+        let i = ctx.local.len() as u32;
+        if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
+        ctx.local.push(LocalThm { proof, perm, rfl: false, origin: Some(c) });
         Ok(())
     }
 

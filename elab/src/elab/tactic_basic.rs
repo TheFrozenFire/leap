@@ -1,10 +1,10 @@
 //! Tactics over hypotheses and the target (Lean's `BuiltinTactic.lean`, `Change.lean` and the
-//! `by_cases`, `exfalso`, `left`/`right` macros).
+//! `by_cases`, `exfalso`, `left`/`right` and `funext` macros).
 use super::Elab;
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{MKind, R, err};
+use crate::meta::{MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -167,7 +167,7 @@ impl<C: Core> Elab<C> {
     /// `by_cases h : p`: `open Classical in refine (dite p (fun h => ?pos) (fun h => ?neg))`.
     pub(super) fn tac_by_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
-        let target = self.goal_type(g);
+        self.goal_type(g);
         let name = match stx.arg(1).nargs() {
             0 => {
                 let h = self.m.n("h");
@@ -181,6 +181,15 @@ impl<C: Core> Elab<C> {
         };
         let p = self.with_synthesize(|el| el.elab_type(&stx.arg(2)))?;
         let p = self.m.instantiate_mvars(p);
+        let (gp, gn) = self.by_cases_core(g, p, name)?;
+        goals.splice(0..1, [gp, gn]);
+        Ok(())
+    }
+
+    /// The goals `name : p ⊢ target` and `name : ¬p ⊢ target` of goal `g`, by `dite p` at `p`'s
+    /// `Decidable` instance, else `Classical.propDecidable`.
+    pub(super) fn by_cases_core(&mut self, g: u32, p: Expr, name: Name) -> R<(u32, u32)> {
+        let target = self.goal_type(g);
         let dec = self.mk_const_app("Decidable", &[], &[p]);
         let inst = match self.m.synth_instance(dec)? {
             Some(i) => i,
@@ -200,7 +209,68 @@ impl<C: Core> Elab<C> {
         let (neg, gn) = branch(self, notp)?;
         let v = self.mk_const_app("dite", &[u], &[target, p, inst, pos, neg]);
         self.m.assign(g, v);
-        goals.splice(0..1, [gp, gn]);
+        Ok((gp, gn))
+    }
+
+    /// `decide (+kernel)?` (Lean's `evalDecideCore`): a closed target `p` by
+    /// `of_decide_eq_true (rfl : decide p = true)`, once `decide p` reduces to `true` at default
+    /// transparency; with `+kernel`, the kernel alone checks the reduction.
+    pub(super) fn tac_decide(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let kernel = match stx.arg(1).arg(0).args() {
+            [] => false,
+            [it] if it.arg(0).nargs() == 2 && it.arg(0).arg(0).atom_val() == Some("+") && it.arg(0).arg(1).ident_name() == Some(self.m.n("kernel")) => true,
+            _ => return err("decide: configuration not supported"),
+        };
+        let g = self.main_goal_pub(goals)?;
+        let p = self.goal_type(g);
+        if self.m.st_ref().has_mvar(p) {
+            return err("decide: expected type must not contain metavariables");
+        }
+        if self.m.st_ref().has_fvar(p) {
+            return err("decide: expected type must not contain free variables");
+        }
+        let dec = self.mk_const_app("Decidable", &[], &[p]);
+        let Some(inst) = self.m.synth_instance(dec)? else { return err("decide: failed to synthesize Decidable") };
+        let d = self.mk_const_app("Decidable.decide", &[], &[p, inst]);
+        let tru = self.mk_const_app("Bool.true", &[], &[]);
+        if !kernel {
+            let t = if self.m.transparency() == T::All { T::All } else { T::Default };
+            let r = self.m.with_transparency(t, |m| m.whnf(d));
+            if r != tru {
+                return err(format!("decide: the proposition did not reduce to true: {}", self.show(p)));
+            }
+        }
+        let one = self.m.st().lv.one();
+        let boolc = self.mk_const_app("Bool", &[], &[]);
+        let eq = self.mk_const_app("Eq", &[one], &[boolc, d, tru]);
+        let refl = self.mk_const_app("Eq.refl", &[one], &[boolc, tru]);
+        let hint = self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[eq, refl]);
+        let v = self.mk_const_app("of_decide_eq_true", &[], &[p, inst, hint]);
+        self.m.assign(g, v);
+        goals.remove(0);
+        Ok(())
+    }
+
+    /// `funext x y …`: `apply funext; intro x` per name; without names, `repeat (apply funext; intro)`.
+    pub(super) fn tac_funext(&mut self, names: &Syntax, goals: &mut Goals) -> R<()> {
+        let funext = self.m.n("funext");
+        if names.nargs() == 0 {
+            while self
+                .backtracking(goals, |me, goals| {
+                    me.apply_const_pub(funext, goals)?;
+                    let g = me.main_goal_pub(goals)?;
+                    goals[0] = me.intro1(g, None)?;
+                    Ok(())
+                })
+                .is_ok()
+            {}
+            return Ok(());
+        }
+        for x in names.args() {
+            self.apply_const_pub(funext, goals)?;
+            let g = self.main_goal_pub(goals)?;
+            goals[0] = self.intro1(g, x.ident_name())?;
+        }
         Ok(())
     }
 

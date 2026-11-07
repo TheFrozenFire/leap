@@ -335,11 +335,78 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn mk_eq_refl(&mut self, a: Expr) -> R<Expr> {
+    pub(super) fn mk_eq_refl(&mut self, a: Expr) -> R<Expr> {
         let t = self.m.infer(a)?;
         let u = self.m.get_level(t)?;
         let r = self.m.n("Eq.refl");
         let r = self.m.st().cnst(r, &[u]);
         Ok(self.m.st().apps(r, &[t, a]))
+    }
+
+    /// Lean's `MVarId.generalize`: each `(e, h?)` replaced by a new variable `x✝` in the target
+    /// (`kabstract` at implicit transparency), with `h : e = x✝` (`HEq` across types) when named. The
+    /// new variables, followed by the equations, and the new goal.
+    pub(super) fn generalize(&mut self, g: u32, args: &[(Expr, Option<Name>)]) -> R<(Vec<u32>, u32)> {
+        let target = self.goal_type(g);
+        let mut t = target;
+        for &(e, _) in args.iter().rev() {
+            let x = self.m.n("x");
+            let x = self.inaccessible(x);
+            let e = self.m.instantiate_mvars(e);
+            let ety = self.m.infer(e)?;
+            let ety = self.m.instantiate_mvars(ety);
+            let abst = self.m.with_transparency(crate::meta::Transparency::Implicit, |m| m.kabstract(t, e))?;
+            t = self.m.st().pi(x, BI::Default, ety, abst);
+        }
+        if !self.m.is_type_correct(t) {
+            return err(format!("generalize: result is not type correct: {}", self.show(t)));
+        }
+        let es: Vec<Expr> = args.iter().map(|&(e, _)| e).collect();
+        let named = args.iter().filter(|(_, h)| h.is_some()).count();
+        let mut new_t = t;
+        let mut rfls = Vec::new();
+        if named > 0 {
+            // `∀ xs, (h : e = x) → … → type`.
+            let saved = self.m.lctx();
+            let r = (|| {
+                let mut xs = Vec::new();
+                let mut b = t;
+                for _ in 0..args.len() {
+                    let E::Pi(n, bi, d, body) = self.m.st_ref().get(b) else { unreachable!() };
+                    let d = self.m.st().instantiate_rev(d, &xs);
+                    xs.push(self.m.push_local(n, d, None, bi, false));
+                    b = body;
+                }
+                let body = self.m.st().instantiate_rev(b, &xs);
+                let mut hyps = Vec::new();
+                for (i, &(e, h)) in args.iter().enumerate() {
+                    let Some(h) = h else { continue };
+                    let xty = self.m.infer(xs[i])?;
+                    let ety = self.m.infer(e)?;
+                    let (hty, r) = if self.m.is_def_eq(xty, ety)? {
+                        (self.mk_eq(e, xs[i])?, self.mk_eq_refl(e)?)
+                    } else {
+                        let ux = self.m.get_level(ety)?;
+                        let heq = self.mk_const_app("HEq", &[ux], &[ety, e, xty, xs[i]]);
+                        (heq, self.mk_const_app("HEq.refl", &[ux], &[ety, e]))
+                    };
+                    hyps.push((h, hty));
+                    rfls.push(r);
+                }
+                let mut body = body;
+                for &(h, hty) in hyps.iter().rev() {
+                    body = self.m.st().pi(h, BI::Default, hty, body);
+                }
+                self.m.mk_forall(&xs, body)
+            })();
+            self.m.set_lctx(saved);
+            new_t = r?;
+        }
+        let tag_goal = self.m.new_mvar(new_t, MKind::SyntheticOpaque);
+        let mut v = self.m.st().apps(tag_goal, &es);
+        v = self.m.st().apps(v, &rfls);
+        self.m.assign(g, v);
+        let ng = self.mvar_id(tag_goal);
+        self.intro_n(ng, args.len() + rfls.len(), &[], false, true)
     }
 }

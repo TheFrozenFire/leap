@@ -489,7 +489,35 @@ impl<C: Core> Elab<C> {
                 let rw = self.oapp("Int.negSucc_eq", &[a[0]]);
                 self.lc_rewrite(st, rw, atoms, depth)
             }
+            ("HPow.hPow", 6) => match self.succ_of(a[5]) {
+                Some(k) if self.ground_int(a[4]).is_some() => {
+                    let rw = self.oapp("Int.pow_succ", &[a[4], k]);
+                    self.lc_rewrite(st, rw, atoms, depth)
+                }
+                _ => self.atom_lc(st, e, atoms),
+            },
+            ("Prod.fst", 3) | ("Prod.snd", 3) => {
+                let (hp, ap) = self.head_args(a[2]);
+                let E::Const(_, us) = self.m.st_ref().get(self.m.st_ref().app_fn(a[2])) else { return self.atom_lc(st, e, atoms) };
+                if hp != "Prod.mk" || ap.len() != 4 {
+                    return self.atom_lc(st, e, atoms);
+                }
+                let us = self.m.st_ref().lv.list_get(us).to_vec();
+                let lemma = if h == "Prod.fst" { "Prod.fst_mk" } else { "Prod.snd_mk" };
+                let rw = self.oapp_l(lemma, &us, &[ap[0], ap[2], ap[1], ap[3]]);
+                self.lc_rewrite(st, rw, atoms, depth)
+            }
             _ => self.atom_lc(st, e, atoms),
+        }
+    }
+
+    /// Lean's `succ?`: `n` of `n.succ` or `n + 1`.
+    fn succ_of(&mut self, e: Expr) -> Option<Expr> {
+        let (h, a) = self.head_args(e);
+        match (h.as_str(), a.len()) {
+            ("Nat.succ", 1) => Some(a[0]),
+            ("HAdd.hAdd", 6) if self.nat_lit_val(a[5]).is_some_and(|v| v == Int::from(1)) => Some(a[4]),
+            _ => None,
         }
     }
 
@@ -546,6 +574,9 @@ impl<C: Core> Elab<C> {
     /// `addIntEquality`/`addIntInequality`: `h : x = 0` (or `0 ≤ y`).
     fn omega_add_int(&mut self, st: &mut State, h: Expr, x: Expr, exact: bool, atoms: Expr) -> R<()> {
         let (lc, prf, facts) = self.as_lc(st, x, atoms, 0)?;
+        if self.trace_omega {
+            eprintln!("omega add {}: {:?} atoms {}", if exact { "=" } else { "≥" }, lc, st.atoms.len());
+        }
         for f in facts {
             if !st.processed.contains(&f) {
                 st.facts.insert(0, f);
@@ -633,6 +664,9 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(h)?;
         let t = self.m.whnf_r(t);
         let t = self.m.instantiate_mvars(t);
+        if self.trace_omega {
+            eprintln!("omega fact: {}", self.show(t));
+        }
         if let E::Pi(_, _, x, y) = self.m.st_ref().get(t) {
             if self.m.st_ref().ex.lbr(y) == 0 && self.m.is_prop(x) && self.m.is_prop(y) {
                 let d = self.classical(x);
@@ -783,11 +817,22 @@ impl<C: Core> Elab<C> {
         self.goal_type(g);
         let atoms = self.m.st().mvar(atoms_mv);
         self.omega_process(&mut st, atoms)?;
-        if st.problem.possible() {
+        // Elimination works on a copy: disjunctions are split from the problem before it.
+        let mut eliminated = st.problem.clone();
+        if eliminated.possible() {
             let mut ba = BmodAtoms { el: self, atoms: &mut st.atoms };
-            st.problem.run(&mut ba);
+            eliminated.run(&mut ba);
         }
-        if let Some(f) = st.problem.contradiction.clone() {
+        if self.trace_omega {
+            let atoms: Vec<String> = st.atoms.iter().map(|&a| self.show(a)).collect();
+            eprintln!("omega atoms: {}", atoms.join(" | "));
+            for c in &st.problem.order {
+                let f = &st.problem.constraints[c];
+                eprintln!("omega constraint: {:?} in {:?}", f.coeffs, f.constraint);
+            }
+            eprintln!("omega: {} disjunctions, contradiction {}", st.disjunctions.len(), eliminated.contradiction.is_some());
+        }
+        if let Some(f) = eliminated.contradiction.clone() {
             let p = self.just_proof(&st, &f, atoms)?;
             let (s, x) = (self.constraint_expr(&f.constraint), self.list_int(&f.coeffs));
             let b = self.m.n("Bool");
