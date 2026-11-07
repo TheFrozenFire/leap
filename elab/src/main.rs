@@ -14,6 +14,7 @@ mod pp;
 mod qlog;
 mod probe;
 mod run;
+mod stack;
 mod syntax;
 mod term;
 
@@ -21,6 +22,10 @@ mod term;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    stack::run(command)
+}
+
+fn command() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("build-env") => {

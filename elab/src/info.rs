@@ -95,6 +95,8 @@ pub struct CoeInfo {
 pub struct SimpThm {
     /// The declaration the theorem comes from (what `-x` erases).
     pub origin: Name,
+    /// Whether the theorem is the declaration used right to left (`@[simp ←]`).
+    pub inv: bool,
     /// The equation's proof: the declaration or an auxiliary lemma from preprocessing.
     pub proof: Name,
     pub prio: u32,
@@ -226,6 +228,7 @@ impl Info {
                     }
                     let thm = SimpThm {
                         origin: name(names, t),
+                        inv: v["inv"].as_bool().unwrap(),
                         proof: name(names, &v["proof"]),
                         prio: u(&v["priority"]),
                         post: v["post"].as_bool().unwrap(),

@@ -93,6 +93,10 @@ pub struct SimpCtx {
     /// Simp sets, in order (`@[simp]` first unless `only`).
     pub sets: Vec<Name>,
     pub erased: FxHashSet<Name>,
+    /// Theorems of the simp sets erased in one direction: a declaration given as an argument erases
+    /// its use in the other direction (Lean's `eraseFwdIfBwd`), so that `simp [← c]` cannot loop
+    /// against `@[simp] c`.
+    pub erased_dir: FxHashSet<(Name, bool)>,
     /// Declarations to unfold.
     pub unfold: FxHashSet<Name>,
     pub local: Vec<LocalThm>,
@@ -113,6 +117,7 @@ impl SimpCtx {
         SimpCtx {
             sets,
             erased: FxHashSet::default(),
+            erased_dir: FxHashSet::default(),
             unfold: FxHashSet::default(),
             local: Vec::new(),
             local_pre: Trie::new(),
@@ -1004,11 +1009,11 @@ impl<C: Core> Elab<C> {
             }
             cands.sort_by(|a, b| b.2.cmp(&a.2));
             for (i, extra, _) in cands {
-                let (origin, proof, perm, rfl, scope) = {
+                let (origin, inv, proof, perm, rfl, scope) = {
                     let t = &self.m.info().simp_sets[&set].thms[i as usize];
-                    (t.origin, t.proof, t.perm, t.rfl, t.scope)
+                    (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope)
                 };
-                if ctx.erased.contains(&origin) || (rfl_only && !rfl) {
+                if ctx.erased.contains(&origin) || ctx.erased_dir.contains(&(origin, inv)) || (rfl_only && !rfl) {
                     continue;
                 }
                 if let Some(ns) = scope
@@ -1769,6 +1774,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>) -> R<()> {
+        ctx.erased_dir.insert((c, !inv));
         // A constant's theorems depend on the environment only, so they are shared with later declarations.
         let thms = match self.simp_const_thms.get(&(c, inv)) {
             Some((t, found)) if self.m.shared_readable(found) => t.clone(),
