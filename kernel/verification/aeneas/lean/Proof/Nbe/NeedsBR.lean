@@ -1,0 +1,33 @@
+import Proof.Nbe.Contracts
+
+open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
+
+namespace Kernel.Proof.Nbe.NeedsBR
+
+/-- A boolean binder callback relates its captured value to the fresh argument. -/
+def BinderBoolContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (rel : Ctx → CVal → CVal → Prop)
+    (f : nbe.V → (nbe.Engine × nbe.V) →
+      Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ P self x out, f P (self, x) = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) P a →
+      ReadsVal (Rd.ofEngine names self) x b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ P → G.UsableVal Δ x →
+      EnginePost W names G Δ self out (fun d g _ r => r = true →
+        AtOrigin g (G.pairOrigin P x) d fun d' => rel d' a b)
+
+/-- The binder helper preserves the invariant and invokes its callback at a fresh rigid variable.
+This is the allocation helper obligation used by Reduction's binder test. -/
+def UnderBoolSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ (inst : core.ops.function.FnOnce nbe.V (nbe.Engine × nbe.V)
+      (core.result.Result Bool error_ast.Error × nbe.Engine))
+    (rel : Ctx → CVal → CVal → Prop), BinderBoolContract W names rel inst.call_once →
+    ∀ self dom P out, nbe.Engine.under inst self dom P = ok out →
+    ∀ G Δ a D, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) P a →
+      ReadsVal (Rd.ofEngine names self) dom D → a.Below Δ.depth → D.Below Δ.depth →
+      G.UsableVal Δ P → G.UsableVal Δ dom →
+      EnginePost W names G Δ self out (fun d g _ r => r = true →
+        AtOrigin g (G.pairOrigin P dom) d fun d' =>
+          ∃ k, a.Fresh k ∧ D.Fresh k ∧ rel d' a (.rigidVar k D))
+
+end Kernel.Proof.Nbe.NeedsBR
