@@ -299,7 +299,7 @@ impl Meta {
                 out.extend([12, s.0, i]);
                 self.ser(x, out, vars, lvars)?;
             }
-            E::BigNat(_) | E::Str(_) => return None,
+            E::BigNat(_) | E::Str(_) | E::MData(..) => return None,
         }
         Some(())
     }

@@ -153,6 +153,7 @@ impl Meta {
                 self.whnf_core(r)
             }
             E::App(..) => self.whnf_core_app(e),
+            E::MData(_, x) => self.whnf_core(x),
             E::Proj(_, i, c) => {
                 let c2 = self.whnf(c);
                 match self.project_core(c2, i) {

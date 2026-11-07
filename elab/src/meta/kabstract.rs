@@ -54,6 +54,10 @@ impl Meta {
                 let b2 = self.kabs_go(b, off, k)?;
                 self.st.mk(E::Proj(s, i, b2))
             }
+            E::MData(kv, b) => {
+                let b2 = self.kabs_go(b, off, k)?;
+                self.st.mk(E::MData(kv, b2))
+            }
             E::Let(x, t, v, b, nd) => {
                 let t2 = self.kabs_go(t, off, k)?;
                 let v2 = self.kabs_go(v, off, k)?;

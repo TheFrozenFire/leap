@@ -10,11 +10,11 @@
 //! kinds are written whenever they change. A query record carries the core's configuration and
 //! inputs and is followed by its result and the state changes it made.
 use crate::core::Core;
-use crate::expr::{BI, E, Expr};
+use crate::expr::{BI, E, Expr, KVal, KV};
 use crate::level::{LNode, Level, Levels};
 use crate::meta::{Ctx, CtxNode, Delayed, Ex, FVarDecl, LMVarDecl, MKind, MVarDecl, Meta, Postponed, R, Transparency};
 use crate::name::{Name, Part};
-use num_bigint::BigUint;
+use num_bigint::{BigInt, BigUint, Sign};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::io::Write;
 
@@ -275,7 +275,7 @@ impl QLog {
                     E::App(f, a) => stack.extend([(a, false), (f, false)]),
                     E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([(b, false), (t, false)]),
                     E::Let(_, t, v, b, _) => stack.extend([(b, false), (v, false), (t, false)]),
-                    E::Proj(_, _, x) => stack.push((x, false)),
+                    E::Proj(_, _, x) | E::MData(_, x) => stack.push((x, false)),
                     _ => {}
                 }
                 continue;
@@ -287,6 +287,14 @@ impl QLog {
                     self.list(m, us);
                 }
                 E::Lam(n, ..) | E::Pi(n, ..) | E::Let(n, ..) | E::Proj(n, ..) => self.name(m, n),
+                E::MData(kv, _) => {
+                    for (k, v) in m.st.kv_entries(kv) {
+                        self.name(m, *k);
+                        if let KVal::Name(n) = v {
+                            self.name(m, *n);
+                        }
+                    }
+                }
                 _ => {}
             }
             self.exprs.insert(e.0);
@@ -363,6 +371,39 @@ impl QLog {
                     o.b(12);
                     o.u(n.0 as u64);
                     o.u(i as u64);
+                    o.u(x.0 as u64);
+                }
+                E::MData(kv, x) => {
+                    o.b(13);
+                    let es = m.st.kv_entries(kv);
+                    o.u(es.len() as u64);
+                    for (k, v) in es {
+                        o.u(k.0 as u64);
+                        match v {
+                            KVal::Str(s) => {
+                                o.b(0);
+                                o.bytes(s.as_bytes());
+                            }
+                            KVal::Bool(b) => {
+                                o.b(1);
+                                o.b(*b as u8);
+                            }
+                            KVal::Name(n) => {
+                                o.b(2);
+                                o.u(n.0 as u64);
+                            }
+                            KVal::Nat(k) => {
+                                o.b(3);
+                                o.bytes(&k.to_bytes_le());
+                            }
+                            KVal::Int(k) => {
+                                o.b(4);
+                                let (sign, mag) = k.to_bytes_le();
+                                o.b((sign == Sign::Minus) as u8);
+                                o.bytes(&mag);
+                            }
+                        }
+                    }
                     o.u(x.0 as u64);
                 }
             }
@@ -890,6 +931,7 @@ fn term_hash(m: &Meta, e: Expr, memo: &mut FxHashMap<Expr, u64>) -> u64 {
         E::BigNat(i) => mix(21, m.st.ex.bignats[i as usize].iter_u64_digits().fold(0, mix)),
         E::Str(i) => mix(22, m.st.ex.strs[i as usize].bytes().fold(0u64, |h, b| mix(h, b as u64))),
         E::Proj(n, i, x) => mix(mix(mix(23, n.0 as u64), i as u64), term_hash(m, x, memo)),
+        E::MData(kv, x) => mix(mix(24, kv_hash(m, kv)), term_hash(m, x, memo)),
     };
     memo.insert(e, h);
     h
@@ -926,8 +968,23 @@ fn canon_hash(m: &Meta, e: Expr, vars: &mut Vec<(bool, u32)>) -> u64 {
             mix(mix(mix(19, ht), hv), canon_hash(m, b, vars))
         }
         E::Proj(n, i, x) => mix(mix(mix(23, n.0 as u64), i as u64), canon_hash(m, x, vars)),
+        E::MData(kv, x) => mix(mix(24, kv_hash(m, kv)), canon_hash(m, x, vars)),
         _ => term_hash(m, e, &mut FxHashMap::default()),
     }
+}
+/// A hash of a metadata map's entries, in order.
+fn kv_hash(m: &Meta, kv: KV) -> u64 {
+    let bytes = |h: u64, b: &[u8]| b.iter().fold(h, |h, &b| mix(h, b as u64));
+    m.st.kv_entries(kv).iter().fold(25, |h, (k, v)| {
+        let h = mix(h, k.0 as u64);
+        match v {
+            KVal::Str(s) => bytes(mix(h, 0), s.as_bytes()),
+            KVal::Bool(b) => mix(mix(h, 1), *b as u64),
+            KVal::Name(n) => mix(mix(h, 2), n.0 as u64),
+            KVal::Nat(k) => bytes(mix(h, 3), &k.to_bytes_le()),
+            KVal::Int(k) => bytes(mix(h, 4), &k.to_signed_bytes_le()),
+        }
+    })
 }
 /// Universe metavariables count alike.
 fn level_canon(m: &Meta, l: Level) -> u64 {
@@ -1180,11 +1237,31 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
                         E::Str(m.st.ex.strs.intern(s.into()))
                     }
                 }
-                _ => {
+                12 => {
                     let n = ids.name(d.u32());
                     let i = d.u32();
                     E::Proj(n, i, ids.expr(d.u32()))
                 }
+                13 => {
+                    let es: Vec<(Name, KVal)> = (0..d.u())
+                        .map(|_| {
+                            let k = ids.name(d.u32());
+                            let v = match d.b() {
+                                0 => KVal::Str(std::str::from_utf8(d.bytes()).unwrap().into()),
+                                1 => KVal::Bool(d.b() != 0),
+                                2 => KVal::Name(ids.name(d.u32())),
+                                3 => KVal::Nat(BigUint::from_bytes_le(d.bytes())),
+                                _ => {
+                                    let sign = if d.b() != 0 { Sign::Minus } else { Sign::Plus };
+                                    KVal::Int(BigInt::from_bytes_le(sign, d.bytes()))
+                                }
+                            };
+                            (k, v)
+                        })
+                        .collect();
+                    E::MData(m.st.kv(&es), ids.expr(d.u32()))
+                }
+                _ => unreachable!("query log: bad term tag"),
             };
             let e = m.st.mk(node);
             ids.exprs.insert(id, e);

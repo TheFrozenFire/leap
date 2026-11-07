@@ -59,8 +59,10 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
         let tname = e.m.st().names.display(target);
         let header = |err: Option<String>| json!({"leapGate": {"index": i, "target": v["name"], "error": err}}).to_string();
         match r {
-            Ok(d) => {
+            Ok(mut d) => {
                 ok += 1;
+                d.ty = e.m.st().strip_mdata(d.ty);
+                d.value = e.m.st().strip_mdata(d.value);
                 let gate = e.m.st().names.of("leap.gate");
                 let me = e.m.st().names.str(gate, &format!("d{i}"));
                 let ty_name = e.m.st().names.str(me, "ty");

@@ -59,5 +59,6 @@ fn go<C: Core>(m: &C, e: Expr, depth: u32, s: &mut String) {
             go(m, x, depth - 1, s);
             s.push_str(&format!(".{}", i + 1));
         }
+        E::MData(_, x) => go(m, x, depth, s),
     }
 }
