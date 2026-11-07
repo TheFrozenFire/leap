@@ -149,8 +149,10 @@ impl<C: Core> Elab<C> {
             if erw {
                 self.rw_transparency = T::Default;
             }
+            self.rw_occs = self.rw_config_occs(&stx.arg(1))?;
             let r = self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals);
             self.rw_transparency = T::Reducible;
+            self.rw_occs = None;
             r?;
             if k != self.k.tactic_rewrite {
                 // `rw` is `rewrite` followed by `try (with_reducible rfl)`.
@@ -968,6 +970,36 @@ impl<C: Core> Elab<C> {
             }
         }
         err("use_discharger: failed")
+    }
+
+    /// The occurrences of `rw`'s configuration (`(occs := [n, …])`, a list being `.pos`); other
+    /// configuration items are not supported.
+    fn rw_config_occs(&mut self, cfg: &Syntax) -> R<Option<Vec<u32>>> {
+        let mut occs = None;
+        for item in cfg.arg(0).args() {
+            let it = item.arg(0);
+            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string());
+            if it.kind() != self.m.n("Lean.Parser.Tactic.valConfigItem") || key.as_deref() != Some("occs") {
+                return err("rw: unsupported configuration");
+            }
+            let mut v = it.arg(3);
+            let mut ns = Vec::new();
+            loop {
+                let head = if v.kind() == self.k.app { v.arg(0).ident_name() } else { v.ident_name() };
+                let head = head.map(|n| self.m.st().names.erase_macro_scopes(n)).map(|n| self.m.st_ref().names.display(n).to_string());
+                match head.as_deref() {
+                    Some("List.nil") if v.kind() != self.k.app => break,
+                    Some("List.cons") if v.kind() == self.k.app && v.arg(1).nargs() == 2 => {
+                        let Some(n) = v.arg(1).arg(0).arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("rw: occurrence expected") };
+                        ns.push(n);
+                        v = v.arg(1).arg(1);
+                    }
+                    _ => return err("rw: unsupported occurrences"),
+                }
+            }
+            occs = Some(ns);
+        }
+        Ok(occs)
     }
 
     /// Lean's `kabstract` with `occs := .pos occs`: the instances of `p` in `e`, counted from 1 in its
