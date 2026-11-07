@@ -47,7 +47,7 @@ impl Hybrid {
                     kind
                 }
             }
-            E::Lam(..) | E::Let(..) => HeadKind::Redex,
+            E::Lam(..) | E::Let(..) | E::MData(..) => HeadKind::Redex,
             E::FVar(x) if m.fvars[x as usize].val.is_some() => HeadKind::Redex,
             E::MVar(x) if m.massign.get(x as usize).copied().flatten().is_some() => HeadKind::Redex,
             _ => return false,
@@ -436,7 +436,7 @@ impl HeadKind {
                 HeadKind::Reducible | HeadKind::Instance | HeadKind::Regular if !m.can_unfold_name(c) => HeadKind::Stuck,
                 k => k,
             },
-            E::Lam(..) | E::Let(..) => HeadKind::Redex,
+            E::Lam(..) | E::Let(..) | E::MData(..) => HeadKind::Redex,
             E::FVar(x) if m.fvars[x as usize].val.is_some() => HeadKind::Redex,
             E::MVar(x) if m.massign.get(x as usize).copied().flatten().is_some() => HeadKind::Redex,
             E::Proj(..) => HeadKind::Proj,

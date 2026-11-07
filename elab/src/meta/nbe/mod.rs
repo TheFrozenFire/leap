@@ -383,6 +383,8 @@ impl Nbe {
                 let xv = self.thunk(x, env, false);
                 self.mk_proj(s, i, xv, &[])
             }
+            // Annotations are looked through, as `whnfCore` does.
+            E::MData(_, x) => self.eval(x, env),
             _ => unreachable!("a closed term has no loose bound variables"),
         }
     }
@@ -522,7 +524,7 @@ impl Nbe {
             E::MVar(m) => H::App(Head::MVar(m), n),
             E::Proj(s, i, x) => H::Proj(s, i, V::ex(x), n),
             E::Lam(..) | E::Pi(..) if n == 0 => H::Bind(e, 0),
-            E::Lam(..) | E::Let(..) => return None,
+            E::Lam(..) | E::Let(..) | E::MData(..) => return None,
             _ if n == 0 => H::Atom(e),
             _ => H::App(Head::Atom(f), n),
         })
@@ -560,7 +562,13 @@ impl Nbe {
                         let r = self.apply(V::ex(f), &sp);
                         return self.whnf_redex(r);
                     }
+                    if let E::MData(_, x) = self.st.get(f) {
+                        let (_, args) = self.st.app_args(e);
+                        let t = self.st.apps(x, &args);
+                        return self.whnf_redex(V::ex(t));
+                    }
                 }
+                E::MData(_, x) => return self.whnf_redex(V::ex(x)),
                 _ => {}
             }
             return v;
@@ -592,6 +600,10 @@ impl Nbe {
                         let r = self.apply(V::ex(f), &sp);
                         self.view(r)
                     }
+                    E::MData(_, x) => {
+                        let t = self.st.apps(x, &args);
+                        self.view_term(t)
+                    }
                     _ => W::App(Head::Atom(f), sp),
                 }
             }
@@ -605,6 +617,7 @@ impl Nbe {
                 self.view(r)
             }
             E::Proj(s, i, x) => W::Proj(s, i, V::ex(x), Sp::new()),
+            E::MData(_, x) => self.view_term(x),
             _ => W::Atom(e),
         }
     }
