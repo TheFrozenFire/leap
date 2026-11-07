@@ -1,33 +1,37 @@
-import Proof.Inductive.Install
+import Proof.Inductive.Declare
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
 namespace Kernel.Proof.Inductive
 
-/-- The reciprocal constructor-list, parent, index-count and rule-field facts of one installed declaration. Links are checked in the complete installation environment, allowing mutual packages. -/
-def MetadataGood (e : env.Environment) (id : U32) (d : env.Decl) : Prop :=
+/-- Reciprocal constructor-list, parent, index-count and rule-field facts, parameterized by declaration membership. This permits certification of a mutual package before it is installed. -/
+def MetadataLinks (declared : U32 → env.Decl → Prop) (id : U32) (d : env.Decl) : Prop :=
   match d.kind with
   | .Inductive np _ ctors _ _ => ∀ ctor ∈ ctors.val,
-      ∃ cd nf, lookupDecl e ctor = ok (some cd) ∧ cd.kind = .Constructor id np nf
+      ∃ cd nf, declared ctor cd ∧ cd.kind = .Constructor id np nf
   | .Constructor parent np _ =>
-      ∃ p ni ctors recursive all, lookupDecl e parent = ok (some p) ∧
+      ∃ p ni ctors recursive all, declared parent p ∧
         p.kind = .Inductive np ni ctors recursive all ∧ id ∈ ctors.val
   | .Recursor np ni _ _ rules _ parent =>
-      (∃ p ctors recursive all, lookupDecl e parent = ok (some p) ∧
+      (∃ p ctors recursive all, declared parent p ∧
         p.kind = .Inductive np ni ctors recursive all) ∧
       ∀ rule ∈ rules.val, ∃ ctor ctorParent ctorParams,
-        lookupDecl e rule.ctor = ok (some ctor) ∧ ctor.kind = .Constructor ctorParent ctorParams rule.nfields
+        declared rule.ctor ctor ∧ ctor.kind = .Constructor ctorParent ctorParams rule.nfields
   | _ => True
+
+/-- One installed declaration has reciprocal metadata links in its environment. -/
+def MetadataGood (e : env.Environment) (id : U32) (d : env.Decl) : Prop :=
+  MetadataLinks (fun n decl => lookupDecl e n = ok (some decl)) id d
 
 /-- Every stored declaration has reciprocal package metadata in the same environment. -/
 def MetadataInvariant (e : env.Environment) : Prop :=
   ∀ id d, lookupDecl e id = ok (some d) → MetadataGood e id d
 
-/-- Metadata links survive any declaration-map extension, independently of the term arenas. -/
-theorem MetadataGood.mono {before after id d}
-    (growth : ∀ n decl, lookupDecl before n = ok (some decl) → lookupDecl after n = ok (some decl))
-    (h : MetadataGood before id d) : MetadataGood after id d := by
-  unfold MetadataGood at *
+/-- Local package certificates survive enlargement of their declaration membership relation. -/
+theorem MetadataLinks.mono {before after : U32 → env.Decl → Prop} {id d}
+    (growth : ∀ n decl, before n decl → after n decl)
+    (h : MetadataLinks before id d) : MetadataLinks after id d := by
+  unfold MetadataLinks at *
   cases hk : d.kind <;> simp only [hk] at h ⊢
   case Inductive np ni ctors recursive all =>
     intro ctor hc
@@ -43,6 +47,11 @@ theorem MetadataGood.mono {before after id d}
     obtain ⟨ctor, parent, params, hc, hk⟩ := hr rule hm
     exact ⟨ctor, parent, params, growth _ _ hc, hk⟩
 
+/-- Metadata links survive any declaration-map extension, independently of the term arenas. -/
+theorem MetadataGood.mono {before after id d}
+    (growth : ∀ n decl, lookupDecl before n = ok (some decl) → lookupDecl after n = ok (some decl))
+    (h : MetadataGood before id d) : MetadataGood after id d := MetadataLinks.mono growth h
+
 /-- Old package metadata and the local certificates of newly installed declarations compose. No metadata of an old declaration is rechecked. -/
 theorem metadata_extend {before after : env.Environment}
     (old : MetadataInvariant before)
@@ -54,7 +63,7 @@ theorem metadata_extend {before after : env.Environment}
   · exact (old id d hold).mono growth
   · exact hnew
 
-/-- A new declaration's local metadata certificate growth all old metadata through generated `Environment.insert`. -/
+/-- A new declaration's local metadata certificate preserves all old metadata through generated `Environment.insert`. -/
 theorem metadata_insert {before after : env.Environment} {d : env.Decl}
     (old : MetadataInvariant before)
     (inserted : env.Environment.insert before d = ok (.Ok (), after))
@@ -74,6 +83,29 @@ theorem metadata_insert {before after : env.Environment} {d : env.Decl}
       subst id
       exact .inr new
     · exact .inl hd
+
+/-- All metadata links of a finite package resolve either in the original environment or within the package itself, with matching declaration names. This certificate contains no post-installation environment. -/
+def PackageMetadata (before : env.Environment) (declarations : List env.Decl) : Prop :=
+  ∀ d ∈ declarations, MetadataLinks
+    (fun n decl => lookupDecl before n = ok (some decl) ∨ decl ∈ declarations ∧ decl.name = n)
+    d.name d
+
+/-- Successful generated insertions turn an independently certified finite package into reciprocal metadata in the complete installation environment. -/
+theorem insertions_metadata {before after ds}
+    (old : MetadataInvariant before) (trace : Insertions before after ds)
+    (package : PackageMetadata before ds) : MetadataInvariant after := by
+  apply metadata_extend old trace.retains
+  intro id d hd
+  rcases trace.coverage id d hd with hold | ⟨hm, hn⟩
+  · exact .inl hold
+  · right
+    rw [← hn]
+    apply (package d hm).mono
+    intro n decl hdecl
+    rcases hdecl with hold | ⟨hm, hn⟩
+    · exact trace.retains _ _ hold
+    · rw [← hn]
+      exact trace.present decl hm
 
 /-- Projection tables derived from declaration readings have the stored constructor's actual parent and arities when package metadata is reciprocal. -/
 theorem metadata_projections {t e image} (metadata : MetadataInvariant e)
@@ -104,7 +136,7 @@ theorem metadata_projections {t e image} (metadata : MetadataInvariant e)
             rw [hctors] at hc
             cases hc with | cons h _ => exact h
           have hm := metadata id d hd
-          simp only [MetadataGood, hkind] at hm
+          simp only [MetadataGood, MetadataLinks, hkind] at hm
           obtain ⟨cd, nf, hcd, hcdkind⟩ := hm ctor (by simp [hctors])
           cases hfound : image.consts.find? (fun c => c.name == cn) with
           | none => simp [hfound] at ht
@@ -135,15 +167,22 @@ theorem metadata_installer_fields {t e image} (metadata : MetadataInvariant e)
   lookup := coherent
   constructors id d parent np nf hd hk := by
     have h := metadata id d hd
-    simpa only [MetadataGood, hk] using h
+    simpa only [MetadataGood, MetadataLinks, hk] using h
   recursors id d np ni nm minors rules k parent hd hk := by
     have h := metadata id d hd
-    simp only [MetadataGood, hk] at h
+    simp only [MetadataGood, MetadataLinks, hk] at h
     exact h.1
   rules id d np ni nm minors rules k parent hd hk := by
     have h := metadata id d hd
-    simp only [MetadataGood, hk] at h
+    simp only [MetadataGood, MetadataLinks, hk] at h
     exact h.2
   projections := metadata_projections metadata reading coherent
+
+/-- A certified finite package installed by the actual insertion API establishes every metadata and projection obligation of the evaluator's installer invariant. -/
+theorem insertions_installer_invariant {before after ds t image}
+    (old : MetadataInvariant before) (trace : Insertions before after ds)
+    (package : PackageMetadata before ds) (reading : EnvironmentReads t after image)
+    (coherent : LookupCoherent t after image) : InstallerInvariant t after image :=
+  metadata_installer_fields (insertions_metadata old trace package) reading coherent
 
 end Kernel.Proof.Inductive
