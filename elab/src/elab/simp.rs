@@ -29,7 +29,7 @@ impl SRes {
     }
 }
 
-pub(super) enum Step {
+pub(crate) enum Step {
     Done(SRes),
     Visit(SRes),
     Continue(Option<SRes>),
@@ -2159,7 +2159,9 @@ impl<C: Core> Elab<C> {
                             // Lean's `mkSimpEntryOfDeclToUnfold`: the equation lemmas of a definition
                             // by pattern matching or recursion (unfolded too with smart unfolding),
                             // else unfolding.
-                            let eqns = self.m.info().simp_sets.values().find_map(|s| s.unfold_thms.get(&c).cloned()).or_else(|| self.recursive_eqns(c));
+                            let eqns = self.m.info().eqns.get(&c).cloned()
+                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms.get(&c).cloned()))
+                                .or_else(|| self.recursive_eqns(c));
                             match eqns {
                                 Some(thms) if !inv => {
                                     for t in thms {
