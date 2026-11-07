@@ -133,6 +133,24 @@ end
 
 /-! ## The caller's view -/
 
+/-- The outcome of a function's model from the shallow state `s₀` of its arguments: what `onRet`
+makes of a returned value or `onOk` of a normal completion, with the final state. -/
+def runModel {σ ρ α : Type} (m : SM σ ρ Unit) (s₀ : σ) (onRet : ρ → σ → Option α) (onOk : σ → Option α) :
+    Option α :=
+  match m s₀ with
+  | .ret r s => onRet r s
+  | .ok () s => onOk s
+  | _ => none
+
+theorem runModel_some {σ ρ α : Type} {m : SM σ ρ Unit} {s₀ : σ} {onRet : ρ → σ → Option α}
+    {onOk : σ → Option α} {a : α} (h : runModel m s₀ onRet onOk = some a) :
+    (∃ r s, m s₀ = .ret r s ∧ onRet r s = some a) ∨ (∃ s, m s₀ = .ok () s ∧ onOk s = some a) := by
+  unfold runModel at h
+  split at h
+  · exact .inl ⟨_, _, by assumption, h⟩
+  · exact .inr ⟨_, by assumption, h⟩
+  · cases h
+
 /-- The contents of an array value. -/
 def arrOf : SVal → Array Number
   | .arr a => a

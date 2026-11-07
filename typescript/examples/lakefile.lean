@@ -46,3 +46,15 @@ lean_lib Lib where
 lean_lib TheAlgorithms where
   weakLeanArgs := #["-j1"]
   extraDepTargets := #[`theAlgorithmsSources, `generator, `parser, `serializer]
+
+input_dir shallowSources where
+  path := "thealgorithms/shallow"
+  text := true
+
+input_file shallowGenerator where
+  path := "../parse/shallow.ts"
+  text := true
+
+lean_lib TheAlgorithmsShallow where
+  weakLeanArgs := #["-j1"]
+  extraDepTargets := #[`shallowSources, `shallowGenerator, `parser, `serializer]

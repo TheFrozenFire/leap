@@ -32,6 +32,9 @@ class Enc (α : Type) where
 instance : Enc Number := ⟨.number, fun _ => True⟩
 instance : Enc Int := ⟨fun k => .number (.ofInt k), fun k => k.natAbs ≤ 2^53⟩
 instance : Enc Bool := ⟨.bool, fun _ => True⟩
+/-- An integer or `null`, the values of `number | null`. -/
+instance : Enc (Option Int) := ⟨fun | some k => .number (.ofInt k) | none => .null,
+  fun | some k => k.natAbs ≤ 2^53 | none => True⟩
 /-- An array read: `undefined` outside the array. -/
 instance : Enc (Option Number) := ⟨fun | some n => .number n | none => .undefined, fun _ => True⟩
 

@@ -41,7 +41,7 @@ export function generate(file: string): string {
   out.push(`import_js ${str(tr.file)}`);
   let index = 0;
   for (const s of source.statements) {
-    if (!ts.isFunctionDeclaration(s) || !s.name || !s.body || !s.type) fail(s, 'verification requires named, typed function declarations');
+    if (!ts.isFunctionDeclaration(s) || !s.name || !s.body) fail(s, 'verification requires named function declarations');
     out.push(fn(s, index++));
   }
   return `import JS.Shallow.Verify\n\nverify_commands\nsection\n\nset_option linter.unusedVariables false\n\nopen JS JS.Logic JS.Shallow\n\n${out.join('\n\n')}\nend\nend_verify\n`;
@@ -62,11 +62,23 @@ export function generate(file: string): string {
       if (ts.isArrayTypeNode(t) && t.elementType.kind === ts.SyntaxKind.NumberKeyword) return 'arr';
       return fail(node, 'verification supports number, boolean and number[] variables');
     };
+    /** The kind of a TypeScript type the checker infers. */
+    const checkedKind = (ty: ts.Type, node: ts.Node): VarKind => {
+      if (ty.flags & ts.TypeFlags.NumberLike) return 'num';
+      if (ty.flags & ts.TypeFlags.BooleanLike) return 'bool';
+      if (tr.checker.isArrayType(ty)) {
+        const [el] = tr.checker.getTypeArguments(ty as ts.TypeReference);
+        if (el && el.flags & ts.TypeFlags.NumberLike) return 'arr';
+      }
+      return fail(node, `verification supports number, boolean and number[] values, not ${tr.checker.typeToString(ty)}`);
+    };
     for (const p of f.parameters) {
       if (!ts.isIdentifier(p.name) || !p.type || p.initializer || p.questionToken || p.dotDotDotToken) fail(p, 'verification requires identifier parameters with explicit types');
       declare(p.name, typeKind(p.type, p)!, true);
     }
-    // Locals and the kinds of numeric variables: an integer unless some definition is not.
+    // Locals, and the kinds of numeric variables: an integer when it is used as an integer (an
+    // index, an operand of a shift, or a definition of such a variable) or when all its
+    // definitions are integers. Definitions of an integer that are not integers are converted.
     const defs = new Map<string, ts.Expression[]>();
     const intDemand = new Set<string>();
     const walk = (n: ts.Node) => {
@@ -74,8 +86,8 @@ export function generate(file: string): string {
         if (!(n.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) fail(n, 'verification requires let or const declarations');
         for (const d of n.declarations) {
           if (!ts.isIdentifier(d.name) || !d.initializer) fail(d, 'verification requires initialized identifier declarations');
-          const t = typeKind(d.type, d) ?? (isArrayInit(d.initializer) ? 'arr' : isBool(d.initializer) ? 'bool' : 'num');
-          declare(d.name, t, false);
+          const k = typeKind(d.type, d) ?? checkedKind(tr.checker.getTypeAtLocation(d.name), d);
+          declare(d.name, k, false);
           defs.set(d.name.text, [...(defs.get(d.name.text) ?? []), d.initializer]);
         }
       }
@@ -93,15 +105,16 @@ export function generate(file: string): string {
       else if (ts.isPrefixUnaryExpression(e) || ts.isPostfixUnaryExpression(e)) { if (ts.isIdentifier(e.operand)) intDemand.add(e.operand.text); }
     };
     walk(f.body!);
-    for (const v of vars.values()) if (v.kind === 'num' && !v.param) v.kind = 'int';
-    for (const v of vars.values()) if (v.kind === 'num' && v.param && intDemand.has(v.name)) v.kind = 'int';
+    for (let size = -1; size !== intDemand.size;) {
+      size = intDemand.size;
+      for (const n of [...intDemand]) for (const d of defs.get(n) ?? []) demandInt(d);
+    }
+    for (const v of vars.values()) if (v.kind === 'num' && (!v.param || intDemand.has(v.name))) v.kind = 'int';
     for (let changed = true; changed;) {
       changed = false;
       for (const v of vars.values()) {
-        if (v.kind !== 'int') continue;
-        for (const d of defs.get(v.name) ?? []) {
-          if (!intExpr(d)) { if (v.param || intDemand.has(v.name)) fail(d, `the integer variable ${v.name} is assigned a value that is not an integer`); v.kind = 'num'; changed = true; break; }
-        }
+        if (v.kind !== 'int' || v.param || intDemand.has(v.name)) continue;
+        if ((defs.get(v.name) ?? []).some(d => !intExpr(d))) { v.kind = 'num'; changed = true; }
       }
     }
     function intExpr(e: ts.Expression): boolean {
@@ -132,6 +145,7 @@ export function generate(file: string): string {
       return fail(n, `unknown variable ${n.text}`);
     };
     let fresh = 0;
+    let usesMath = false;
     const nm = () => `x${fresh++}`;
     const getter = (v: Var) => `(fun (s : State) => s.${q(v.name)})`;
     const hget = '(fun _ => rfl)';
@@ -142,7 +156,10 @@ export function generate(file: string): string {
       const S = SCS(scs);
       if (ts.isNumericLiteral(e) || (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand))) {
         const v = ts.isNumericLiteral(e) ? Number(e.text) : -Number((e.operand as ts.NumericLiteral).text);
-        if (ts.isPrefixUnaryExpression(e)) fail(e, 'negative literals are not supported yet');
+        if (ts.isPrefixUnaryExpression(e)) {
+          if (!Number.isInteger(v) || v === 0) fail(e, 'negative literals are nonzero integers');
+          return { kind: 'int', model: `some (${v} : Int)`, proof: `(pure_int_neg ${S} (${v}) (n := ${numberLit(-v)}) (by decide) (by decide))` };
+        }
         if (Number.isInteger(v) && Math.abs(v) <= 2 ** 53) return { kind: 'int', model: `some (${v} : Int)`, proof: `(pure_int ${S} ${v} (n := ${numberLit(v)}) (by decide) (by decide))` };
         return { kind: 'num', model: `some ${numberLit(v)}`, proof: `(pure_num ${S} ${numberLit(v)})` };
       }
@@ -166,6 +183,24 @@ export function generate(file: string): string {
         const k = asInt(pure(e.argumentExpression, scs), e.argumentExpression);
         const x = nm();
         return { kind: 'numU', model: `(${k.model}).bind fun ${x} => read s.${q(sl.v.name)} ${x}`, proof: `(pure_index ${S} (sl := ${slotLit(sl)}) (by decide) rfl ${getter(sl.v)} ${hget} ${k.proof})` };
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression) &&
+          e.expression.expression.text === 'Math') {
+        const m = e.expression.name.text;
+        usesMath = true;
+        const g1: Record<string, [string, string]> = { floor: ['JS.Number.floor', 'mathP_floor'], round: ['JS.Number.round', 'mathP_round'], sqrt: ['JS.Number.sqrt', 'mathP_sqrt'] };
+        if (m in g1 && e.arguments.length === 1) {
+          const a = asNum(pure(e.arguments[0], scs), e.arguments[0]);
+          const [g, h] = g1[m];
+          const x = nm();
+          return { kind: 'num', model: `(${a.model}).bind fun ${x} => some (${g} ${x})`, proof: `(pure_math1 hM (by decide) ${str(m)} (by decide) ${g} ${h} ${a.proof})` };
+        }
+        if (m === 'max' && e.arguments.length === 2) {
+          const a = asNum(pure(e.arguments[0], scs), e.arguments[0]), b = asNum(pure(e.arguments[1], scs), e.arguments[1]);
+          const x = nm(), y = nm();
+          return { kind: 'num', model: `(${a.model}).bind fun ${x} => (${b.model}).bind fun ${y} => some (maxP ${x} ${y})`, proof: `(pure_math2 hM (by decide) "max" (by decide) maxP mathP_max ${a.proof} ${b.proof})` };
+        }
+        fail(e, `unsupported Math.${m}`);
       }
       if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) {
         const a = pure(e.operand, scs);
@@ -230,7 +265,15 @@ export function generate(file: string): string {
       return fail(e, `unsupported expression ${ts.SyntaxKind[e.kind]}`);
     }
     function asInt(p: PE, n: ts.Node): PE {
+      if (p.kind === 'num') return { kind: 'int', model: `(${p.model}).bind toIntP`, proof: `(pure_ofNum ${p.proof})` };
       if (p.kind !== 'int') fail(n, 'expected an integer');
+      return p;
+    }
+    /** A value as a Number, for arithmetic and `Math`. */
+    function asNum(p: PE, n: ts.Node): PE {
+      if (p.kind === 'int') return toNum(p);
+      if (p.kind === 'numU') return { kind: 'num', model: `(${p.model}).bind id`, proof: `(pure_defined ${p.proof})` };
+      if (p.kind !== 'num') fail(n, 'expected a number');
       return p;
     }
     function numeric(p: PE, n: ts.Node) {
@@ -239,12 +282,29 @@ export function generate(file: string): string {
     function toNum(p: PE): PE {
       return { kind: 'num', model: `(${p.model}).map JS.Number.ofInt`, proof: `(pure_toNum ${p.proof})` };
     }
+    /** A value of `number | null`. */
+    function nullable(e: ts.Expression, scs: Scope[]): PE {
+      e = strip(e);
+      if (e.kind === ts.SyntaxKind.NullKeyword) return { kind: 'int', model: 'some none', proof: `(pure_null ${SCS(scs)})` };
+      if (ts.isConditionalExpression(e)) {
+        const c = pure(e.condition, scs);
+        if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
+        const a = nullable(e.whenTrue, scs), b = nullable(e.whenFalse, scs);
+        const x = nm();
+        return { kind: 'int', model: `(${c.model}).bind fun ${x} => if ${x} then ${a.model} else ${b.model}`, proof: `(pure_cond ${c.proof} ${a.proof} ${b.proof})` };
+      }
+      const v = stored(e, scs, result.kind as VarKind);
+      if (result.kind !== 'int') fail(e, 'a nullable result is an integer or null');
+      return { kind: 'int', model: `(${v.model}).map some`, proof: `(pure_some ${v.proof})` };
+    }
     /** An expression stored in a variable of kind `k`. */
     function stored(e: ts.Expression, scs: Scope[], k: VarKind): PE {
       const p = pure(e, scs);
       if (p.kind === k) return p;
       if (k === 'num' && p.kind === 'numU') return { kind: 'num', model: `(${p.model}).bind id`, proof: `(pure_defined ${p.proof})` };
       if (k === 'num' && p.kind === 'int') return toNum(p);
+      if (k === 'int' && p.kind === 'num') return { kind: 'int', model: `(${p.model}).bind toIntP`, proof: `(pure_ofNum ${p.proof})` };
+      if (k === 'int' && p.kind === 'numU') return { kind: 'int', model: `((${p.model}).bind id).bind toIntP`, proof: `(pure_ofNum (pure_defined ${p.proof}))` };
       return fail(e, `a ${p.kind} value is stored in a ${k} variable`);
     }
 
@@ -335,6 +395,22 @@ export function generate(file: string): string {
           return {
             model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => ${upd(sl.v, x)}`,
             proof: `(eff_compound ${S} (sl := ${slotLit(sl)}) (by decide) rfl rfl ${v.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
+          };
+        }
+        if (ts.isArrayLiteralExpression(e.left) && ts.isArrayLiteralExpression(e.right) && op === '=' &&
+            e.left.elements.length === 2 && e.right.elements.length === 2) {
+          const [t1, t2] = e.left.elements.map(strip);
+          if (!ts.isElementAccessExpression(t1) || !ts.isElementAccessExpression(t2) || !ts.isIdentifier(t1.expression) ||
+              !ts.isIdentifier(t2.expression) || t1.expression.text !== t2.expression.text) fail(e, 'destructuring assignment to two elements of one array');
+          const sl = find(scs, t1.expression);
+          if (sl.v.kind !== 'arr') fail(e, 'indexing a non-array');
+          for (const k of [t1.argumentExpression, t2.argumentExpression]) if (!envOnlyTs(k)) fail(k, 'a swapped key reads only variables');
+          const k1 = asInt(pure(t1.argumentExpression, scs), t1), k2 = asInt(pure(t2.argumentExpression, scs), t2);
+          const v1 = stored(e.right.elements[0], scs, 'num'), v2 = stored(e.right.elements[1], scs, 'num');
+          const [a, b, c, d, a1, a2] = [nm(), nm(), nm(), nm(), nm(), nm()];
+          return {
+            model: `SM.step fun (s : State) => (${v1.model}).bind fun ${a} => (${v2.model}).bind fun ${b} => (${k1.model}).bind fun ${c} => (${k2.model}).bind fun ${d} => (upd s.${q(sl.v.name)} ${c} ${a}).bind fun ${a1} => (upd ${a1} ${d} ${b}).map fun ${a2} => ${upd(sl.v, a2)}`,
+            proof: `(eff_swap ${S} (sl := ${slotLit(sl)}) (by decide) rfl ${getter(sl.v)} ${hget} ${k1.proof} ${k2.proof} ${v1.proof} ${v2.proof} (by decide) (by decide) ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
           };
         }
         if (ts.isElementAccessExpression(e.left) && ts.isIdentifier(e.left.expression) && op === '=') {
@@ -455,15 +531,14 @@ export function generate(file: string): string {
           if (result.kind !== 'arr') fail(st, 'the returned array does not match the result type');
           return { model: `SM.ret fun _ => some ${varLit(sl.v)}`, proof: mono(`(sim_return_arr ${S} (sl := ${slotLit(sl)}) (by decide) rfl (fun s => ⟨_, rfl⟩))`), after: scs };
         }
-        if (e.kind === ts.SyntaxKind.NullKeyword) {
-          if (!result.nullable) fail(st, 'null is not the result type');
-          return { model: `SM.ret fun _ => some none`, proof: mono(`(sim_return_null ${S} (τ := ${resultScalar()}))`), after: scs };
+        if (result.nullable) {
+          const v = nullable(e, scs);
+          return { model: `SM.ret fun (s : State) => ${v.model}`, proof: mono(`(sim_return ${v.proof} id (by intro L a; cases a <;> rfl))`), after: scs };
         }
         const k = result.kind as VarKind;
         if (k === 'arr') fail(st, 'returning an array that is not a variable');
         const v = stored(e, scs, k);
-        const g = result.nullable ? 'some' : 'id';
-        return { model: `SM.ret fun (s : State) => (${v.model}).map ${g}`, proof: mono(`(sim_return ${v.proof} ${g} (fun _ _ => rfl))`), after: scs };
+        return { model: `SM.ret fun (s : State) => (${v.model}).map id`, proof: mono(`(sim_return ${v.proof} id (fun _ _ => rfl))`), after: scs };
       }
       if (ts.isBreakStatement(st) || ts.isContinueStatement(st)) {
         if (st.label) fail(st, 'labels are not supported yet');
@@ -518,8 +593,17 @@ export function generate(file: string): string {
     }
 
     // The result type.
-    const resultType = f.type!;
+    const resultType = f.type;
     const result: { kind: VarKind; nullable: boolean } = (() => {
+      if (!resultType) {
+        const ty = tr.checker.getSignatureFromDeclaration(f)!.getReturnType();
+        if (ty.isUnion()) {
+          const parts = ty.types.filter(u => !(u.flags & ts.TypeFlags.Null));
+          if (parts.length !== 1 || parts.length === ty.types.length) fail(f, 'unions other than T | null are not supported');
+          return { kind: checkedKind(parts[0], f), nullable: true };
+        }
+        return { kind: checkedKind(ty, f), nullable: false };
+      }
       if (ts.isUnionTypeNode(resultType)) {
         const parts = resultType.types.filter(t => !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword));
         if (parts.length !== 1 || parts.length === resultType.types.length) fail(resultType, 'unions other than T | null are not supported');
@@ -530,7 +614,12 @@ export function generate(file: string): string {
     // A numeric result is an integer when every returned value is one.
     if (result.kind === 'num') {
       const returns: ts.Expression[] = [];
-      const collect = (n: ts.Node) => { if (ts.isReturnStatement(n) && n.expression && n.expression.kind !== ts.SyntaxKind.NullKeyword) returns.push(n.expression); ts.forEachChild(n, collect); };
+      const leaves = (e: ts.Expression) => {
+        e = strip(e);
+        if (ts.isConditionalExpression(e)) { leaves(e.whenTrue); leaves(e.whenFalse); }
+        else if (e.kind !== ts.SyntaxKind.NullKeyword) returns.push(e);
+      };
+      const collect = (n: ts.Node) => { if (ts.isReturnStatement(n) && n.expression) leaves(n.expression); ts.forEachChild(n, collect); };
       collect(f.body!);
       if (returns.length && returns.every(intExpr)) result.kind = 'int';
     }
@@ -568,7 +657,8 @@ export function generate(file: string): string {
     lines.push(`\ndef «fn» : JS.Function := match ${q(stem)}.module.body[${position}]? with\n  | some (JS.Stmt.funDecl _ f) => f\n  | _ => default`);
     lines.push(`\ndef stmts : List Stmt := match «fn» with | .mk _ _ _ b _ => b`);
     lines.push(`\ntheorem fn_eq : «fn» = .mk (some ${str(name)}) [${params.map(sl => `.ident ${str(sl.v.name)}`).join(', ')}] none stmts .normal := rfl`);
-    lines.push(`\nset_option maxHeartbeats 4000000 in\ntheorem body_sim (Δ : Fn Var) :\n    Sims (σ := State) Δ ${scsLit([fnScope])} stmts body ${scsLit(body.after)}\n      (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
+    const mathHyp = usesMath ? ' {mo : Loc} (hM : MathEnv Δ.s₀ Δ.menv Δ.realm mo)' : '';
+    lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var)${mathHyp} :\n    Sims (σ := State) Δ ${scsLit([fnScope])} stmts body ${scsLit(body.after)}\n      (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
     lines.push(`\nend ${q(name)}`);
     // The model as a function of the arguments, and its link.
     const arrParams = params.filter(sl => sl.v.kind === 'arr');
@@ -579,11 +669,10 @@ export function generate(file: string): string {
     const returnedArr = result.kind === 'arr' ? returnedParam() : undefined;
     const retTuple = (r: string) => `(${[r, ...effects].join(', ')})`;
     const okBranch = result.kind === 'arr' ? '' : '';
-    lines.push(`\n/-- \`${name}\`: the returned value${arrParams.length ? ` and the final contents of ${arrParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}; \`none\` where the model is stuck. -/\ndef ${q(name)} ${params.map(sl => `(${q(sl.v.name)} : ${leanType[sl.v.kind]})`).join(' ')} : Option (${outType}) :=\n  match ${q(name)}.body ${init} with\n` +
-      (result.kind === 'arr'
-        ? `  | .ret r s => if r = .${q(returnedArr!.name)} then some ${retTuple(`s.${q(returnedArr!.name)}`)} else none\n`
-        : `  | .ret r s => some ${retTuple('r')}\n`) +
-      `  | _ => none`);
+    const onRet = result.kind === 'arr'
+      ? `(fun r s => if r = .${q(returnedArr!.name)} then some ${retTuple(`s.${q(returnedArr!.name)}`)} else none)`
+      : `(fun r s => some ${retTuple('r')})`;
+    lines.push(`\n/-- \`${name}\`: the returned value${arrParams.length ? ` and the final contents of ${arrParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}; \`none\` where the model is stuck. -/\ndef ${q(name)} ${params.map(sl => `(${q(sl.v.name)} : ${leanType[sl.v.kind]})`).join(' ')} : Option (${outType}) :=\n  runModel ${q(name)}.body ${init}\n    ${onRet}\n    (fun _ => none)`);
     // Hypotheses of the link theorem.
     const hyps: string[] = [];
     const args: string[] = [];
@@ -602,6 +691,9 @@ export function generate(file: string): string {
     }
     for (let a = 0; a < arrParams.length; a++) for (let b = a + 1; b < arrParams.length; b++)
       hyps.push(`(${q('h' + arrParams[a].v.name + '_' + arrParams[b].v.name)} : ${q(arrParams[a].v.name + 'L')} ≠ ${q(arrParams[b].v.name + 'L')})`);
+    const intParams = params.filter(sl => sl.v.kind === 'int');
+    const distinct: string[] = [];
+    for (let a = 0; a < arrParams.length; a++) for (let b = a + 1; b < arrParams.length; b++) distinct.push(q('h' + arrParams[a].v.name + '_' + arrParams[b].v.name));
     const owned = `[${arrParams.map((sl, i) => `(${q(sl.v.name + 'L')}, r.${'2.'.repeat(i)}${i === arrParams.length - 1 ? '2' : '1'})`.replace(/\.$/, '')).join(', ')}]`;
     const component = (i: number) => i === 0 ? (arrParams.length ? 'r.1' : 'r') : `r${'.2'.repeat(i)}${i === arrParams.length ? '' : '.1'}`;
     const ownedList = `[${arrParams.map((sl, i) => `(${q(sl.v.name + 'L')}, ${component(i + 1)})`).join(', ')}]`;
@@ -609,35 +701,37 @@ export function generate(file: string): string {
       : `(fun v _ => v = RetEnc.renc (ν := ${q(name)}.Var) (fun _ => 0) ${component(0)})`;
     const Lfun = `(fun (v : ${q(name)}.Var) => match v with ${arrParams.map(sl => `| .${q(sl.v.name)} => ${q(sl.v.name + 'L')} `).join('')}| _ => 0)`;
     const pins = `([${arrParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
-    lines.push(`\ntheorem ${q(name + '_link')} {s realm : State} {menv : EnvLoc} {fL : Loc}
-    (hw : World s) (hrw : World realm) (hrx : Extends realm s) (hf : ClosureAt s fL ${q(name)}.fn menv)
+    lines.push(`\nset_option maxRecDepth 100000 in\ntheorem ${q(name + '_link')} {s realm : State} {menv : EnvLoc} {fL : Loc}
+    (hw : World s) (hrw : World realm) (hrx : Extends realm s) (hf : ClosureAt s fL ${q(name)}.fn menv)${usesMath ? '\n    {mo : Loc} (hmath : MathEnv s menv realm mo)' : ''}
     ${hyps.join('\n    ')}
     {r : ${outType}} (hm : ${q(name)} ${params.map(sl => q(sl.v.name)).join(' ')} = some r) :
     Total (callFunction · (.object fL) .undefined [${args.join(', ')}])
       (CallPost s realm ${ownedList} ${retPred}) s := by
-  obtain ⟨o, cl, ho, hk, hcode, -, hkind⟩ := hf
-  unfold ${q(name)} at hm
-  split at hm
-  case h_1 x s' hb =>
-    ${result.kind === 'arr' ? `split at hm
-    case isFalse => cases hm
-    case isTrue hx =>
-    subst hx
-    ` : ''}cases hm
-    refine link_call (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} : ${q(name)}.State)) (L := ${Lfun}) (owned := (${pins}).map Prod.snd) (pins := ${pins})
-      hw hrw hrx ho hk (${scopeLit(params)} : Scope ${q(name)}.Var) (${scopeLit(lex)} : Scope ${q(name)}.Var)
+  obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := hf
+  rcases runModel_some hm with ⟨x, s', hb, hout⟩ | ⟨s', hb, hout⟩
+  case inr => cases hout
+  ${result.kind === 'arr' ? `by_cases hx : x = .${q(returnedArr!.name)}
+  case neg => simp [hx] at hout
+  subst hx
+  simp only [↓reduceIte] at hout
+  ` : ''}cases hout
+  refine link_call (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} : ${q(name)}.State)) (L := ${Lfun}) (owned := (${pins}).map Prod.snd) (pins := ${pins})
+    hw hrw hrx ho hk (${scopeLit(params)} : Scope ${q(name)}.Var) (${scopeLit(lex)} : Scope ${q(name)}.Var)
       ⟨hkind, ⟨_, _, by rw [hcode, ${q(name)}.fn_eq]; rfl⟩, by rfl, by rfl, by decide, by decide⟩
       (by decide) (by rfl) (by decide) (by decide) (by simp)
-      (by intro sl hsl k hk; simp at hsl; rcases hsl with ${params.map(() => 'rfl').join(' | ') || 'h'} <;> cases hk <;> assumption)
-      (by intro sl hsl a ha; simp at hsl; rcases hsl with ${params.map(() => 'rfl').join(' | ') || 'h'} <;> cases ha <;> simp <;> constructor <;> assumption)
-      (by intro x hx y hy a b ha hb hne; simp at hx hy; rcases hx with ${params.map(() => 'rfl').join(' | ') || 'h'} <;> rcases hy with ${params.map(() => 'rfl').join(' | ') || 'h'} <;> simp_all)
-      (${q(name)}.body_sim _) (by rw [hb]; simp) ?_
-    rw [hb]
-    intro L sc st' hpre hr
-    exact callPost_exit (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) hr hpre
-      (by intro p hp; simp at hp; ${arrParams.length ? `rcases hp with ${arrParams.map(() => 'rfl').join(' | ')} <;> first ${arrParams.map(sl => `| exact ⟨${slotLit(sl)}, by simp, rfl, rfl, _, rfl⟩`).join(' ')}` : 'cases hp'})
-      ${result.kind === 'arr' ? `(by simp [RetEnc.renc, hr.pins (.${q(returnedArr!.name)}, ${q(returnedArr!.name + 'L')}) (by simp [fnCtx])])` : 'rfl'}
-  case h_2 => cases hm`);
+      (by intro sl hsl k hk; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
+          rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> cases hk${intParams.length ? ` <;> first ${intParams.map(sl => `| exact ${q('h' + sl.v.name)}`).join(' ')}` : ''})
+      (by intro sl hsl a ha; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
+          rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> cases ha${arrParams.length ? ` <;> first ${arrParams.map(sl => `| exact ⟨${q('h' + sl.v.name)}, ${q('h' + sl.v.name + '_own')}, by simp⟩`).join(' ')}` : ''})
+      (by intro x hx y hy a b ha hb hne; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
+          rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> rcases hy with ${params.map(() => 'rfl').join(' | ')} <;>
+            first | exact absurd rfl hne | (cases ha; done) | (cases hb; done)${distinct.map(h => ` | exact ${h} | exact Ne.symm ${h}`).join('')})
+      (${q(name)}.body_sim _${usesMath ? ' (hcenv ▸ hmath)' : ''}) (by rw [hb]; simp) ?_
+  rw [hb]
+  intro L sc st' hpre hr
+  exact callPost_exit (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) hr hpre
+    (by intro p hp; simp at hp; ${arrParams.length ? `rcases hp with ${arrParams.map(() => 'rfl').join(' | ')} <;> first ${arrParams.map(sl => `| exact ⟨${slotLit(sl)}, by simp, rfl, rfl, _, rfl⟩`).join(' ')}` : 'cases hp'})
+    ${result.kind === 'arr' ? `(by simp [RetEnc.renc, hr.pins (.${q(returnedArr!.name)}, ${q(returnedArr!.name + 'L')}) (by simp [fnCtx])])` : 'rfl'}`);
     return at(f, lines.join('\n'));
   }
 
@@ -652,6 +746,15 @@ export function generate(file: string): string {
     const m: Record<string, ts.BinaryOperator> = { '+': ts.SyntaxKind.PlusToken, '-': ts.SyntaxKind.MinusToken, '*': ts.SyntaxKind.AsteriskToken, '/': ts.SyntaxKind.SlashToken, '>>': ts.SyntaxKind.GreaterThanGreaterThanToken };
     return m[op] ?? fail(n, `unsupported compound assignment ${op}=`);
   }
+}
+
+/** Whether an expression reads only variables (`envOnly` in Lean). */
+function envOnlyTs(e: ts.Expression): boolean {
+  e = strip(e);
+  if (ts.isIdentifier(e) || ts.isNumericLiteral(e) || e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) return true;
+  if (ts.isBinaryExpression(e)) return envOnlyTs(e.left) && envOnlyTs(e.right);
+  if (ts.isPrefixUnaryExpression(e)) return envOnlyTs(e.operand);
+  return false;
 }
 
 function strip(e: ts.Expression): ts.Expression {

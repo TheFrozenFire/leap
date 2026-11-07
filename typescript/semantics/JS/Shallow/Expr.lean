@@ -63,6 +63,40 @@ theorem pure_int (k : Int) {n : Number} (hn : Number.ofInt k = n) (hk : k.natAbs
     SimPure Δ scs (.num n) (fun (_ : σ) => some k) := by
   intro L E es s st a h ha; cases ha; exact ⟨by simp [evalP, Enc.enc, hn], hk⟩
 
+/-- A negative integer literal `-n`. -/
+theorem pure_int_neg (k : Int) {n : Number} (hn : Number.neg n = Number.ofInt k) (hk : k.natAbs ≤ 2^53) :
+    SimPure Δ scs (.unary .neg (.num n)) (fun (_ : σ) => some k) := by
+  intro L E es s st a h ha; cases ha
+  exact ⟨by simp [evalP, unaryQ, toNumberP, Enc.enc, hn], hk⟩
+
+/-- `null`, as a value of `number | null`. -/
+theorem pure_null : SimPure Δ scs .null (fun (_ : σ) => some (none : Option Int)) := by
+  intro L E es s st a h ha; cases ha; exact ⟨by simp [evalP, Enc.enc], trivial⟩
+
+/-- An integer as a value of `number | null`. -/
+theorem pure_some {e : Expr} {f : σ → Option Int} (h : SimPure Δ scs e f) :
+    SimPure Δ scs e (fun s => (f s).map some) := by
+  intro L E es s st a hr ha
+  simp only [Option.map_eq_some_iff] at ha
+  obtain ⟨k, hk, rfl⟩ := ha
+  exact h L E es s st k hr hk
+
+/-- `c ? t : e`. -/
+theorem pure_cond {α : Type} [Enc α] {c t e : Expr} {fc : σ → Option Bool} {ft fe : σ → Option α}
+    (hc : SimPure Δ scs c fc) (ht : SimPure Δ scs t ft) (he : SimPure Δ scs e fe) :
+    SimPure Δ scs (.cond c t e) (fun s => (fc s).bind fun b => if b then ft s else fe s) := by
+  intro L E es s st a hr ha
+  simp only [Option.bind_eq_some_iff] at ha
+  obtain ⟨b, hb, ha⟩ := ha
+  have ec := (hc L E es s st b hr hb).1
+  cases b
+  · simp only [Bool.false_eq_true, ↓reduceIte] at ha
+    obtain ⟨ev, ok⟩ := he L E es s st a hr ha
+    exact ⟨by simp [evalP, ec, Enc.enc, toBoolean, ev], ok⟩
+  · simp only [↓reduceIte] at ha
+    obtain ⟨ev, ok⟩ := ht L E es s st a hr ha
+    exact ⟨by simp [evalP, ec, Enc.enc, toBoolean, ev], ok⟩
+
 /-- A literal Number. -/
 theorem pure_num (n : Number) : SimPure Δ scs (.num n) (fun (_ : σ) => some n) := by
   intro L E es s st a h ha; cases ha; exact ⟨by simp [evalP, Enc.enc], trivial⟩
