@@ -357,6 +357,31 @@ theorem inferOnly_eval_unsound :
   obtain ⟨hw, hf, hc, hi, hd, hwd, -, he, hng⟩ := counterexample (V := V)
   exact hng (h _ _ _ _ _ _ _ _ hw hf hc hi hd hwd he)
 
+/-! ### β past the domain -/
+
+/-- `λ h : t, h` denotes the proof point. -/
+theorem lam_denotes : ValDenotes world (reading (V := V)) frame val (.lam 2#u32 σ0 4#u32) pt := by
+  rw [← lamId_eq_pt]
+  refine .lam (ρ := fun _ => pt) (fun _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h)
+    ⟨_, .free (j := 0#u32) (by simp [reading_nodes, nodeList]) rfl, .fvar⟩ fun x _ =>
+      ⟨_, .bound (j := 0#u32) (by simp [reading_nodes, nodeList]), .bvar⟩
+
+/-- `Prop` as a value. -/
+def propV : CVal := .sort (Lvl.under σ0 Lvl.zero)
+
+theorem prop_denotes : ValDenotes world (reading (V := V)) frame val propV (univ 0) := .sort
+
+/-- **β outside the domain.** Applying `λ h : t, h`, which denotes the proof
+point, to `Prop`, which lies outside its domain `t`, β-reduces to `Prop`, whose
+denotation is not the application's. -/
+theorem beta_off_domain :
+    Derives world frame (.apply (.lam 2#u32 σ0 4#u32) propV propV) ∧
+      ValDenotes world (reading (V := V)) frame val (.lam 2#u32 σ0 4#u32) pt ∧
+      ValDenotes world (reading (V := V)) frame val propV (univ 0) ∧
+      ¬ (univ 0 : V) ∈ˢ unitSet ∧ app (pt : V) (univ 0) ≠ univ 0 :=
+  ⟨.beta (.bound node4 rfl), lam_denotes, prop_denotes,
+   fun h => univ0_ne_pt (mem_unitSet_iff.mp h), by rw [app_pt]; exact univ0_ne_pt.symm⟩
+
 end EvalObstruction
 
 end Kernel.Proof.Nbe

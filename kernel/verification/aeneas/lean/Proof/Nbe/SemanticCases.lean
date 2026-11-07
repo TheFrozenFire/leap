@@ -224,4 +224,50 @@ theorem inst_meaning_agrees {R : Reading V} (hR : ReadingMatches world R) (Δ : 
 
 end InstCounterexample
 
+/-! ## Typed β application -/
+
+theorem ValDenotes.lam_inv {W : World} {R : Reading V} {Δ θ d σ b f}
+    (h : ValDenotes W R Δ θ (.lam d σ b) f) :
+    ∃ ρ D F, CellsDenote (ValDenotes W R Δ θ) σ ρ ∧ TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D ∧
+      (∀ x, x ∈ˢ D → TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (F x)) ∧ f = lamV D F := by
+  generalize ha : (CVal.lam d σ b : CVal) = c at h
+  cases h with
+  | lam hc hd hb => cases ha; exact ⟨_, _, _, hc, hd, hb, rfl⟩
+  | rigid | loc | const => cases ha
+  | spineApp => cases ha
+  | spineProj => cases ha
+  | pi | lamType | sort | nat | str => cases ha
+
+/-- A closure applies by β. -/
+theorem apply_lam_inv {W : World} {Δ d σ b a r} (h : Derives W Δ (.apply (.lam d σ b) a r)) :
+    EvalD W Δ (σ.push a) b r := by
+  cases h with
+  | beta h => exact h
+
+/-- **Typed β application.** A closure applied to an argument whose
+denotation lies in the closure's domain denotes the application when its body's
+evaluation under the argument denotes the body's reading there. This holds also
+when the closure denotes the proof point: the domain membership the typed
+relation supplies (`ReadyVal.app`'s argument ready at the domain) is what the
+β step needs, and an argument outside the domain refutes it
+(`EvalObstruction.beta_off_domain`). -/
+theorem typed_beta {W : World} {R : Reading V} {Δ θ d σ b f a X r}
+    (hf : ValDenotes W R Δ θ (.lam d σ b) f)
+    (hdom : ∀ ρ D, CellsDenote (ValDenotes W R Δ θ) σ ρ →
+      TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → X ∈ˢ D)
+    (hbody : ∀ ρ y, CellsDenote (ValDenotes W R Δ θ) σ ρ →
+      TermDen R (σ.subst θ.φ) (θ.free Δ) (push X ρ) b y → EvalD W Δ (σ.push a) b r →
+      ValDenotes W R Δ θ r y)
+    (hr : Derives W Δ (.apply (.lam d σ b) a r)) : ValDenotes W R Δ θ r (app f X) := by
+  obtain ⟨ρ, D, F, hc, hD, hF, rfl⟩ := hf.lam_inv
+  have hX := hdom ρ D hc hD
+  rw [app_lamV hX]
+  exact hbody ρ (F X) hc (hF X hX) (apply_lam_inv hr)
+
+/-- The typed relation places a value in each view of its descriptor's type. -/
+theorem TypedRel.mem {W : World} {R : Reading V} {Δ θ A a X θ' T}
+    (h : TypedRel W R Δ θ A a X) (hi : InstVal W R Δ θ A.inst θ')
+    (hT : TypeRealizes W Δ R θ' A.ty T) : X ∈ˢ T.meaning :=
+  h.2.2.2 θ' hi T hT
+
 end Kernel.Proof.Nbe
