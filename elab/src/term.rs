@@ -116,19 +116,15 @@ impl Store {
     pub fn is_app(&self, e: Expr) -> bool {
         matches!(self.get(e), E::App(..))
     }
-    pub fn app_fn(&self, mut e: Expr) -> Expr {
-        while let E::App(f, _) = self.get(e) {
-            e = f;
-        }
-        e
+    /// The head of `e` and its number of arguments: a node read for terms made after the environment.
+    pub fn app_head(&self, e: Expr) -> (Expr, u32) {
+        self.ex.app_head(e)
     }
-    pub fn app_nargs(&self, mut e: Expr) -> usize {
-        let mut n = 0;
-        while let E::App(f, _) = self.get(e) {
-            e = f;
-            n += 1;
-        }
-        n
+    pub fn app_fn(&self, e: Expr) -> Expr {
+        self.ex.app_head(e).0
+    }
+    pub fn app_nargs(&self, e: Expr) -> usize {
+        self.ex.app_head(e).1 as usize
     }
     /// Head and arguments of an application.
     pub fn app_args(&self, mut e: Expr) -> (Expr, Args) {

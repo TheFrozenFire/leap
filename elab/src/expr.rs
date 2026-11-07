@@ -348,6 +348,9 @@ pub struct Exprs {
     base_table: &'static [u32],
     nodes: Slab<Node>,
     info: Slab<Info>,
+    /// The head and the number of arguments of each term made after the environment (a term that is not an
+    /// application is its own head).
+    spine: Slab<(u32, u32)>,
     local: LocalTable,
     /// The persistent segment's table: terms kept across declarations.
     ptable: LocalTable,
@@ -377,6 +380,7 @@ impl Exprs {
             base_table: base.table,
             nodes: Slab::new(),
             info: Slab::new(),
+            spine: Slab::new(),
             local: LocalTable::new(),
             ptable: LocalTable::new(),
             pbits: vec![0; PBITS_WORDS].into_boxed_slice(),
@@ -428,6 +432,29 @@ impl Exprs {
     #[inline]
     fn inst1_slot(e: Expr, v: Expr) -> usize {
         ((e.0 as u64 | (v.0 as u64) << 32).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - INST1_BITS)) as usize
+    }
+    /// The head of a node to be stored as `id`, and its number of arguments.
+    #[inline]
+    fn spine_of(&self, n: &Node, id: Expr) -> (u32, u32) {
+        if n.tag & 0xff != T_APP {
+            return (id.0, 0);
+        }
+        let (h, k) = self.app_head(Expr(n.a));
+        (h.0, k + 1)
+    }
+    /// The head of `e` and its number of arguments.
+    #[inline]
+    pub fn app_head(&self, e: Expr) -> (Expr, u32) {
+        if e.0 >= self.base_len {
+            let &(h, k) = self.spine.at((e.0 - self.base_len) as usize);
+            return (Expr(h), k);
+        }
+        let (mut e, mut k) = (e, 0);
+        while let E::App(f, _) = self.get(e) {
+            e = f;
+            k += 1;
+        }
+        (e, k)
     }
     /// The number of terms in the persistent segment.
     pub fn persisted_len(&self) -> usize {
@@ -578,8 +605,10 @@ impl Exprs {
         };
         let info = self.compute_info(lv, &n);
         let idx = self.nodes.len() as u32;
+        let sp = self.spine_of(&n, Expr(self.base_len + self.nodes.len() as u32));
         self.nodes.push(n);
         self.info.push(info);
+        self.spine.push(sp);
         self.local.insert(slot, h, idx, self.info.local());
         Expr(self.base_len + idx)
     }
@@ -615,8 +644,10 @@ impl Exprs {
         }
         let info = self.compute_info(lv, &n);
         let idx = self.nodes.plen as u32;
+        let sp = self.spine_of(&n, Expr(self.persist_start() + self.nodes.plen as u32));
         self.nodes.persist(n);
         self.info.persist(info);
+        self.spine.persist(sp);
         self.ptable.insert(slot, h, idx, self.info.persisted());
         self.pbits[(h >> (32 - PBITS)) as usize >> 6] |= 1 << ((h >> (32 - PBITS)) & 63);
         let e = Expr(self.persist_start() + idx);
@@ -656,6 +687,7 @@ impl Exprs {
         let (n, b, s) = self.checkpoint;
         self.nodes.truncate(n);
         self.info.truncate(n);
+        self.spine.truncate(n);
         // Keep the table's size unless it is far larger than what remains needs.
         let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
