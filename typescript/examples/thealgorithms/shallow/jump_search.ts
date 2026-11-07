@@ -26,6 +26,7 @@ export function jumpSearch(array: number[], target: number): number {
   let currentIdx: number = 0,
     nextIdx: number = stepSize
 
+  /** @decreases array.length - nextIdx */
   while (array[nextIdx - 1] < target) {
     currentIdx = nextIdx
     nextIdx += stepSize

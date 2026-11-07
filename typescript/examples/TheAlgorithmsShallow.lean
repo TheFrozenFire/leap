@@ -6,3 +6,4 @@ import TheAlgorithmsShallow.ShellSort
 import TheAlgorithmsShallow.InterpolationSearch
 import TheAlgorithmsShallow.HeapSort
 import TheAlgorithmsShallow.BinarySearch
+import TheAlgorithmsShallow.JumpSearch

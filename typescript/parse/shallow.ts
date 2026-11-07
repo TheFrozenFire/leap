@@ -348,6 +348,10 @@ export function generate(file: string): string {
             if (lhs.kind === 'num' && rhs.kind === 'num') return { kind: 'bool', model: `(${lhs.model}).bind fun ${x} => (${rhs.model}).bind fun ${y} => some (eq ${x} ${y} != ${neg})`, proof: `(pure_neq ${lhs.proof} ${rhs.proof} ${neg})` };
             if (lhs.kind === 'numU' && rhs.kind === 'num') return { kind: 'bool', model: `(${lhs.model}).bind fun ${x} => (${rhs.model}).bind fun ${y} => some (eqU ${x} ${y} != ${neg})`, proof: `(pure_ueq ${lhs.proof} ${rhs.proof} ${neg})` };
           }
+          if (op === '==' || op === '!=') {
+            const rhs = b.kind === 'int' ? toNum(b) : b;
+            if (a.kind === 'numU' && rhs.kind === 'num') return { kind: 'bool', model: `(${a.model}).bind fun ${x} => (${rhs.model}).bind fun ${y} => some (eqU ${x} ${y} != ${op === '!='})`, proof: `(pure_looseU ${a.proof} ${rhs.proof} ${op === '!='})` };
+          }
           fail(e, `unsupported operand kinds ${a.kind} and ${b.kind} of ${op}`);
         }
       }
@@ -659,7 +663,23 @@ export function generate(file: string): string {
       const A = listA ? listA.lit(scs) : `(· = ${scsLit(scs)})`;
       if (ts.isVariableStatement(st)) {
         const decls = st.declarationList.declarations;
-        if (decls.length !== 1) fail(st, 'one declaration per statement is supported');
+        if (decls.length > 1) {
+          const kind = st.declarationList.flags & ts.NodeFlags.Let ? '.let' : '.const';
+          let cur = scs;
+          const parts: { model: string; proof: string; v: Var }[] = [];
+          for (const d of decls) {
+            const v = V((d.name as ts.Identifier).text)!;
+            if (v.kind === 'arr') fail(d, 'array declarations are not supported yet');
+            if (hasModuleCall(d.initializer!)) fail(d, 'a call in a declaration list');
+            const sl = cur[0].find(sl => sl.v === v)!;
+            const e = stored(d.initializer!, cur, v.kind);
+            parts.push({ model: e.model, proof: `(simDecls_cons (σ := State) (scs := ${scsLit(scs.slice(1))}) (kind := ${kind}) (by decide) (sc := ${scopeLit(cur[0])}) (sl := ${slotLit(sl)}) (by decide) rfl\n  ${e.proof}\n  ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn}`, v });
+            cur = initHead(cur, v);
+          }
+          const model = parts.reduceRight((acc, p) => { const x = nm(); return `(${p.model}).bind fun ${x} => let s := ${setter(p.v)} s ${x}; ${acc}`; }, 'some s');
+          const proof = parts.reduceRight((acc, p) => `${p.proof}\n  ${acc})`, `(simDecls_nil (σ := State) (Δ := Δ) (scs := ${scsLit(scs.slice(1))}) (kind := ${kind}) (sc := ${scopeLit(cur[0])}))`);
+          return { model: `SM.step fun (s : State) => ${model}`, proof: `(sim_decls (ρ := R) ${proof}\n  ${A})`, after: cur };
+        }
         const d = decls[0];
         const v = V((d.name as ts.Identifier).text)!;
         if (v.kind === 'arr') fail(d, 'array declarations are not supported yet');
@@ -983,7 +1003,7 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
     lines.push(`\n/-- \`${name}\`: the returned value${effParams.length ? ` and the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}; \`none\` where the model is stuck. -/\ndef ${q(name)} ${pBinders} : Option (${outType}) :=\n  runModel (${q(name)}.body${recursive ? ` ${recArg}` : ''}) ${init}\n    ${onRet}\n    ${onOk}${recursive ? `\ntermination_by ${q(name)}.measure ${pNames}\ndecreasing_by all_goals simp_wf; assumption` : ''}`);
     // The link: the hypotheses of `link_call` from those of `Spec`.
     const intParams = params.filter(sl => sl.v.kind === 'int');
-    const Lfun = `(fun (v : ${q(name)}.Var) => match v with ${arrParams.map(sl => `| .${q(sl.v.name)} => ${q(sl.v.name + 'L')} `).join('')}| _ => 0)`;
+    const Lfun = `(fun (v : ${q(name)}.Var) => match v with ${arrParams.map(sl => `| .${q(sl.v.name)} => ${q(sl.v.name + 'L')} `).join('')}${arrParams.length < all.length ? '| _ => 0' : ''})`;
     const pins = `([${arrParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
     const wpins = `([${effParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
     const hownProof = effParams.length

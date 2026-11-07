@@ -445,6 +445,49 @@ theorem sim_decl {α : Type} [Slotted α] {kind : DeclKind} (hk : kind ≠ .var)
   refine evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk ?_))
   refine Total.of_converges (evalNamed_P ev hf hc) (bindPattern_ident hrE hlk (evalDecls_nil ⟨L, hr'⟩))
 
+/-- A list of `let` or `const` declarations of scalar variables of the innermost scope, which
+goes from `sc` to `sc'`, simulates `m`. -/
+def SimDecls (Δ : Fn ν) (scs : List (Scope ν)) (kind : DeclKind) (sc : Scope ν)
+    (decls : List (Pattern × Option Expr)) (m : σ → Option σ) (sc' : Scope ν) : Prop :=
+  ∀ L E es s st s', RepL Δ L (E :: es) (sc :: scs) s st → m s = some s' →
+    Total (evalDecls · E kind decls) ⟨fun _ st' => Rep Δ (E :: es) (sc' :: scs) s' st', fun _ _ => False⟩ st
+
+theorem simDecls_nil {scs : List (Scope ν)} {kind : DeclKind} {sc : Scope ν} :
+    SimDecls (σ := σ) Δ scs kind sc [] (fun s => some s) sc := by
+  intro L E es s st s' hr hm
+  cases hm
+  exact evalDecls_nil ⟨L, hr⟩
+
+theorem simDecls_cons {α : Type} [Slotted α] {scs : List (Scope ν)} {kind : DeclKind} (hk : kind ≠ .var)
+    {sc : Scope ν} {sl : Slot ν} (hsl : sl ∈ sc) (hun : sl.init = false) {e : Expr} {f : σ → Option α}
+    (he : SimPure Δ (sc :: scs) e f) (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Slotted.toS a)
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c)
+    {rest : List (Pattern × Option Expr)} {m : σ → Option σ} {sc' : Scope ν}
+    (hrest : SimDecls Δ scs kind (sc.initSlot sl.var) rest m sc') :
+    SimDecls Δ scs kind sc ((.ident (VarNames.name sl.var), some e) :: rest)
+      (fun s => (f s).bind fun a => m (upd s a)) sc' := by
+  intro L E es s st s' hr hm
+  simp only [Option.bind_eq_some_iff] at hm
+  obtain ⟨a, ha, hm⟩ := hm
+  obtain ⟨ev, ok⟩ := he L E es s st a hr ha
+  obtain ⟨r, hrE, hlk, hr'⟩ := hr.declare hsl hun (hother s a) (by rw [hval]; exact Slotted.scalar a)
+    (fun k hk => Slotted.ok_toS a ok k ((hval s a).symm.trans hk))
+  rw [hval, Slotted.enc_toS] at hr'
+  refine evalDecls_cons hk ?_
+  exact Total.of_converges (evalNamed_P ev hf hc) (bindPattern_ident hrE hlk (hrest L E es _ _ s' hr' hm))
+
+/-- A declaration list. -/
+theorem sim_decls {scs : List (Scope ν)} {kind : DeclKind} {sc sc' : Scope ν}
+    {decls : List (Pattern × Option Expr)} {m : σ → Option σ} (h : SimDecls Δ scs kind sc decls m sc')
+    (A : List (Scope ν) → Prop) :
+    Sim (ρ := ρ) Δ (sc :: scs) (.decl kind decls) (SM.step m) (sc' :: scs) A := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  have hm : (SM.step (ρ := ρ) m) s = .ok () s' := by simp [SM.step, hs']
+  rw [hm]
+  exact evalStmt_labeled (evalLabeled_decl (h L E es s st s' hr hs'))
+
 end blocks
 
 /-! ## Loops -/

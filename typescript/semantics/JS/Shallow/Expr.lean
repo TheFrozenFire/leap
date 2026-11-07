@@ -305,6 +305,19 @@ theorem pure_ueq {f₁ : σ → Option (Option Number)} {f₂ : σ → Option Nu
   refine ⟨?_, trivial⟩
   cases a <;> cases neg <;> simp [evalP, ea, eb, binaryQ, isStrictlyEqual, Enc.enc, eqU]
 
+/-- `==` and `!=` between an array read and a Number: `undefined` is loosely equal to no Number. -/
+theorem pure_looseU {f₁ : σ → Option (Option Number)} {f₂ : σ → Option Number} (h₁ : SimPure Δ scs e₁ f₁)
+    (h₂ : SimPure Δ scs e₂ f₂) (neg : Bool) :
+    SimPure Δ scs (.binary (if neg then .looseNe else .looseEq) e₁ e₂)
+      (fun s => (f₁ s).bind fun a => (f₂ s).bind fun b => some (eqU a b != neg)) := by
+  intro L E es s st c hr hc
+  simp only [Option.bind_eq_some_iff, Option.some.injEq] at hc
+  obtain ⟨a, ha, b, hb, rfl⟩ := hc
+  have ea := (h₁ L E es s st a hr ha).1
+  have eb := (h₂ L E es s st b hr hb).1
+  refine ⟨?_, trivial⟩
+  cases a <;> cases neg <;> simp [evalP, ea, eb, binaryQ, Enc.enc, eqU]
+
 /-! ## Number arithmetic -/
 
 /-- A Number operator on numeric operands. -/

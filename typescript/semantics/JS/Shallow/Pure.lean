@@ -30,6 +30,8 @@ def binaryQ : BinaryOp → Value → Value → Option Value
   | .strictNe, x, y => some (.bool !(isStrictlyEqual x y))
   | .looseEq, .number a, .number b => some (.bool (Number.equal a b))
   | .looseNe, .number a, .number b => some (.bool !(Number.equal a b))
+  | .looseEq, .undefined, .number _ => some (.bool false)
+  | .looseNe, .undefined, .number _ => some (.bool true)
   | .lt, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .bool (Number.lessThan a b == some true)
   | .gt, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .bool (Number.lessThan b a == some true)
   | .le, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .bool (Number.lessThan b a == some false)
@@ -167,11 +169,11 @@ theorem run_binaryQ {op : BinaryOp} {x y v : Value} (h : binaryQ op x y = some v
   case strictEq => simp only [binaryQ, Option.some.injEq] at h; subst h; simp [binaryOp]
   case strictNe => simp only [binaryQ, Option.some.injEq] at h; subst h; simp [binaryOp]
   case looseEq =>
-    cases x <;> cases y <;> simp only [binaryQ, Option.some.injEq, reduceCtorEq] at h
-    subst h; simp [binaryOp, isLooselyEqual, looselyEqualPrimitives, isStrictlyEqual]
+    cases x <;> cases y <;> simp only [binaryQ, Option.some.injEq, reduceCtorEq] at h <;>
+      subst h <;> simp [binaryOp, isLooselyEqual, looselyEqualPrimitives, isStrictlyEqual]
   case looseNe =>
-    cases x <;> cases y <;> simp only [binaryQ, Option.some.injEq, reduceCtorEq] at h
-    subst h; simp [binaryOp, isLooselyEqual, looselyEqualPrimitives, isStrictlyEqual]
+    cases x <;> cases y <;> simp only [binaryQ, Option.some.injEq, reduceCtorEq] at h <;>
+      subst h <;> simp [binaryOp, isLooselyEqual, looselyEqualPrimitives, isStrictlyEqual]
   case lt | gt | le | ge =>
     simp only [binaryQ, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
     obtain ⟨a, ha, b, hb, rfl⟩ := h
