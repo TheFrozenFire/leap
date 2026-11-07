@@ -12,65 +12,59 @@ open Nbe
 universe v
 variable {V : Type v} [SetTheory V]
 
-/-- The numeral-constructor clause of a clean world, independently of the
-native clause that the arithmetic package must establish. -/
-def NumeralConstructorLaw (W : World) (M : Model V) : Prop :=
-  ∀ k c Δ θ x, NatCtor W k c → ValDenotes W M Δ θ c x → M.nat k = x
+/-- Zero's constructor-form denotation is its named constructor's denotation. -/
+theorem natDen_zero {R : Reading V} {φ : Assign} {x : V} :
+    R.NatDen φ 0 x ↔
+      Denotes R.cval R.image φ (fun _ => pt) (.const natZeroName []) x := Iff.rfl
 
-/-- The clean literal law fixes zero at the declared zero constructor. -/
-theorem numeral_zero {W : World} {M : Model V} {z : U32}
-    (hc : NumeralConstructorLaw W M) (hz : W.Known W.known.nat_zero z)
-    (Δ : Ctx) (θ : Valuation V) : M.nat 0 = M.const z [] := by
-  apply hc 0 (.neutral (.const z [] .Opaque) []) Δ θ (M.const z [])
-  · exact ⟨z, hz, .Opaque, Or.inr rfl, rfl⟩
-  · exact .const
+/-- A successor numeral denotes the successor head applied to the preceding
+numeral's denotation. Both heads and numerals use con-leche's exact reading. -/
+theorem natDen_succ {R : Reading V} {φ : Assign} {k : Nat} {x : V}
+    (h : R.NatDen φ (k + 1) x) :
+    ∃ S A, Denotes R.cval R.image φ (fun _ => pt) (.const natSuccName []) S ∧
+      R.NatDen φ k A ∧ x = app S A := by
+  cases h with
+  | app hS hA =>
+    cases hA with
+    | natLit hA => exact ⟨_, _, hS, hA, rfl⟩
 
-/-- The clean literal law fixes successor at the declared successor applied
-to the preceding numeral. -/
-theorem numeral_succ {W : World} {M : Model V} {s : U32}
-    (hc : NumeralConstructorLaw W M) (hs : W.Known W.known.nat_succ s)
-    (Δ : Ctx) (θ : Valuation V) (k : Nat) :
-    M.nat (k + 1) = app (M.const s []) (M.nat k) := by
-  apply hc (k + 1) (.neutral (.const s [] .Opaque) [.app (.nat k)]) Δ θ
-    (app (M.const s []) (M.nat k))
-  · exact ⟨s, .Opaque, hs, Or.inr rfl, rfl⟩
-  · exact .spineApp .const .nat
-
-/-- Agreement on the two declared Nat constructors transports every kernel
-numeral to con-leche's `natLitT` spine. No arithmetic or native soundness law
-is a premise. `NatSem.natLit` uses this spine at its environment's heads. -/
-theorem numeral_spine {W : World} {M : Model V} {z s : U32}
-    (hc : NumeralConstructorLaw W M) (hz : W.Known W.known.nat_zero z)
-    (hs : W.Known W.known.nat_succ s) (Δ : Ctx) (θ : Valuation V)
+/-- The exact reading determines every numeral at any two interpreted
+constructor heads whose denotations agree with the named heads. No native
+semantic law or choice of an independent numeral interpretation is a premise. -/
+theorem numeral_spine {R : Reading V} {φ : Assign}
     (zero succ : ConLeche.Term.Term) (ρ : Nat → V)
-    (hzero : ConLeche.Semantics.interp V ρ zero = M.const z [])
-    (hsucc : ConLeche.Semantics.interp V ρ succ = M.const s []) :
-    ∀ k, M.nat k = ConLeche.Semantics.interp V ρ (ConLeche.Verify.natLitT zero succ k) := by
+    (hzero : Denotes R.cval R.image φ (fun _ => pt) (.const natZeroName [])
+      (ConLeche.Semantics.interp V ρ zero))
+    (hsucc : Denotes R.cval R.image φ (fun _ => pt) (.const natSuccName [])
+      (ConLeche.Semantics.interp V ρ succ)) :
+    ∀ k x, R.NatDen φ k x →
+      x = ConLeche.Semantics.interp V ρ (ConLeche.Verify.natLitT zero succ k) := by
   intro k
   induction k with
-  | zero => exact (numeral_zero hc hz Δ θ).trans hzero.symm
+  | zero => intro x hx; exact Denotes_functional hx hzero
   | succ k ih =>
-    rw [numeral_succ hc hs Δ θ k, ih]
-    simp only [ConLeche.Verify.natLitT, ConLeche.Semantics.interp_app, hsucc]
+    intro x hx
+    obtain ⟨S, A, hS, hA, rfl⟩ := natDen_succ hx
+    rw [Denotes_functional hS hsucc, ih A hA]
+    rfl
 
-/-- A con-leche binary numeral equation transports to the evaluator model
-under agreement of the operation head and numeral spine. The equation's
-supplier must establish its own `NatOps`, `NatHeads`, definition lookup and,
-for well-founded operations, `DivMod` premises in its own environment. -/
-theorem transport_binary_numerals {M : Model V} {f : V}
+/-- A con-leche binary numeral equation transports to the exact reading under
+agreement of its operation and constructor heads. The supplier of the source
+equation establishes its own `NatOps`, `NatHeads`, definition lookup and, for
+well-founded operations, `DivMod` premises in its own environment. -/
+theorem transport_binary_numerals {R : Reading V} {φ : Assign} {f : V}
     (zero succ operation : ConLeche.Term.Term) (ρ : Nat → V) (result : Nat → Nat → Nat)
     (hhead : f = ConLeche.Semantics.interp V ρ operation)
-    (hnums : ∀ k,
-      M.nat k = ConLeche.Semantics.interp V ρ (ConLeche.Verify.natLitT zero succ k))
+    (hnums : ∀ k x, R.NatDen φ k x →
+      x = ConLeche.Semantics.interp V ρ (ConLeche.Verify.natLitT zero succ k))
     (hop : ∀ a b,
       app (app (ConLeche.Semantics.interp V ρ operation)
         (ConLeche.Semantics.interp V ρ (ConLeche.Verify.natLitT zero succ a)))
         (ConLeche.Semantics.interp V ρ (ConLeche.Verify.natLitT zero succ b)) =
         ConLeche.Semantics.interp V ρ (ConLeche.Verify.natLitT zero succ (result a b))) :
-    ∀ a b, appN f [M.nat a, M.nat b] = M.nat (result a b) := by
-  intro a b
-  change app (app f (M.nat a)) (M.nat b) = M.nat (result a b)
-  rw [hhead, hnums a, hnums b, hnums (result a b)]
+    BinaryNumeralMeaning R φ f result := by
+  intro a b A B X hA hB hX
+  rw [hhead, hnums a A hA, hnums b B hB, hnums (result a b) X hX]
   exact hop a b
 
 end Kernel.Proof.Native

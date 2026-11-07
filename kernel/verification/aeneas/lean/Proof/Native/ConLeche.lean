@@ -30,96 +30,115 @@ def operationName : nbe.NatOp → ConLeche.Name
   | .ShiftLeft => natShiftLeftName
   | .ShiftRight => natShiftRightName
 
-/-- Agreement between an evaluator interpretation and a con-leche environment
-at one universe assignment and valuation. The constructor equations identify
-the result constants of comparisons, and numeral agreement is supplied by
-`numeral_spine` after agreement of the two Nat constructor heads. -/
-structure ConLecheAgreement (W : World) (M : Model V) {image : ConLeche.Env}
+/-- Agreement between the exact evaluator reading at `ψ` and a con-leche
+source environment at `φ` and `ρ`. Both numerals and Boolean constructor
+results are denotations of their named constructor forms. -/
+structure ConLecheAgreement (R : Reading V) (ψ : Assign) {image : ConLeche.Env}
     (m : ConLeche.Model.EnvModel V image) (φ : ConLeche.Name → Nat) (ρ : Nat → V) : Prop where
-  numerals : ∀ k, M.nat k = ConLeche.Semantics.interp V ρ (ConLeche.Model.natLit m φ k)
-  boolTrue : ∀ k, W.Known W.known.bool_true k →
-    M.const k [] = ConLeche.Semantics.interp V ρ (m.acval boolTrueName φ)
-  boolFalse : ∀ k, W.Known W.known.bool_false k →
-    M.const k [] = ConLeche.Semantics.interp V ρ (m.acval boolFalseName φ)
+  numerals : ∀ k x, R.NatDen ψ k x →
+    x = ConLeche.Semantics.interp V ρ (ConLeche.Model.natLit m φ k)
+  boolTrue : ∀ x, Denotes R.cval R.image ψ (fun _ => pt) (.const boolTrueName []) x →
+    x = ConLeche.Semantics.interp V ρ (m.acval boolTrueName φ)
+  boolFalse : ∀ x, Denotes R.cval R.image ψ (fun _ => pt) (.const boolFalseName []) x →
+    x = ConLeche.Semantics.interp V ρ (m.acval boolFalseName φ)
+
+/-- Four named constructor-head denotations establish all interpretation
+agreement needed by the source arithmetic theorems. Numeral agreement follows
+from the exact reading, without an independent literal law. -/
+theorem conLecheAgreement_of_heads {R : Reading V} {ψ : Assign} {image : ConLeche.Env}
+    (m : ConLeche.Model.EnvModel V image) (φ : ConLeche.Name → Nat) (ρ : Nat → V)
+    (hz : Denotes R.cval R.image ψ (fun _ => pt) (.const natZeroName [])
+      (ConLeche.Semantics.interp V ρ (m.acval natZeroName φ)))
+    (hs : Denotes R.cval R.image ψ (fun _ => pt) (.const natSuccName [])
+      (ConLeche.Semantics.interp V ρ (m.acval natSuccName φ)))
+    (ht : Denotes R.cval R.image ψ (fun _ => pt) (.const boolTrueName [])
+      (ConLeche.Semantics.interp V ρ (m.acval boolTrueName φ)))
+    (hf : Denotes R.cval R.image ψ (fun _ => pt) (.const boolFalseName [])
+      (ConLeche.Semantics.interp V ρ (m.acval boolFalseName φ))) :
+    ConLecheAgreement R ψ m φ ρ :=
+  ⟨numeral_spine _ _ ρ hz hs, fun _ hx => Denotes_functional hx ht,
+    fun _ hx => Denotes_functional hx hf⟩
 
 /-- The fourteen con-leche numeral theorems imply the evaluator's operation
 meanings under explicit interpretation agreement. `NatOps`, `NatHeads`,
 `DivMod` and the definition lookup concern `image`, not the Rust environment;
 they must be transported or established separately. -/
-theorem binaryMeaning_of_conLeche {W : World} {M : Model V} {image : ConLeche.Env}
+theorem binaryMeaning_of_conLeche {R : Reading V} {ψ : Assign} {image : ConLeche.Env}
     (m : ConLeche.Model.EnvModel V image) (φ : ConLeche.Name → Nat) (ρ : Nat → V)
     (hops : ConLeche.Model.NatOps m φ) (hheads : ConLeche.Model.NatHeads m φ)
-    (hdm : ConLeche.Model.DivMod m φ) (ha : ConLecheAgreement W M m φ ρ)
+    (hdm : ConLeche.Model.DivMod m φ) (ha : ConLecheAgreement R ψ m φ ρ)
     (op : nbe.NatOp) {cv : ConLeche.ConstantVal} {body : ConLeche.Expr}
     {hint : ConLeche.ReducibilityHint}
     (hf : image.find? (operationName op) = some (.defnInfo cv body hint)) :
-    BinaryMeaning W M (ConLeche.Semantics.interp V ρ (m.acval (operationName op) φ)) op := by
+    BinaryMeaning R ψ (ConLeche.Semantics.interp V ρ (m.acval (operationName op) φ)) op := by
   cases op with
   | Add =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (a + b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a + b) X hX]
     exact ConLeche.Model.natOpV_add m hops hheads hf ρ a b
   | Sub =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (a - b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a - b) X hX]
     exact ConLeche.Model.natOpV_sub m hops hheads hf ρ a b
   | Mul =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (a * b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a * b) X hX]
     exact ConLeche.Model.natOpV_mul m hops hheads hf ρ a b
   | Pow =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (a ^ b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a ^ b) X hX]
     exact ConLeche.Model.natOpV_pow m hops hheads hf ρ a b
   | Div =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (a / b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a / b) X hX]
     exact ConLeche.Model.natOpV_div hops hheads hdm hf ρ a b
   | Mod =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (a % b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a % b) X hX]
     exact ConLeche.Model.natOpV_mod hops hheads hdm hf ρ a b
   | Gcd =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (Nat.gcd a b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (Nat.gcd a b) X hX]
     exact ConLeche.Model.natOpV_gcd hops hheads hdm hf ρ a b
   | Land =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (a &&& b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a &&& b) X hX]
     exact ConLeche.Model.natOpV_land hops hheads hdm hf ρ a b
   | Lor =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (a ||| b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a ||| b) X hX]
     exact ConLeche.Model.natOpV_lor hops hheads hdm hf ρ a b
   | Xor =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (a ^^^ b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a ^^^ b) X hX]
     exact ConLeche.Model.natOpV_xor hops hheads hdm hf ρ a b
   | ShiftLeft =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (a <<< b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a <<< b) X hX]
     exact ConLeche.Model.natOpV_shiftLeft hops hheads hdm hf ρ a b
   | ShiftRight =>
-    intro a b
-    rw [ha.numerals a, ha.numerals b, ha.numerals (a >>> b)]
+    intro a b A B X hA hB hX
+    rw [ha.numerals a A hA, ha.numerals b B hB, ha.numerals (a >>> b) X hX]
     exact ConLeche.Model.natOpV_shiftRight hops hheads hdm hf ρ a b
   | Beq =>
-    intro a b k hk
+    intro a b A B X hA hB hX
     simp only [operationName]
-    rw [ha.numerals a, ha.numerals b, ConLeche.Model.natOpV_beq m hops hheads hf ρ a b]
+    rw [ha.numerals a A hA, ha.numerals b B hB,
+      ConLeche.Model.natOpV_beq m hops hheads hf ρ a b]
     by_cases h : a = b
-    · simp only [h, ite_true] at hk ⊢
-      exact (ha.boolTrue k hk).symm
-    · simp only [h, ite_false] at hk ⊢
-      exact (ha.boolFalse k hk).symm
+    · simp only [h, decide_true, ite_true] at hX ⊢
+      exact (ha.boolTrue X hX).symm
+    · simp only [h, decide_false, ite_false] at hX ⊢
+      exact (ha.boolFalse X hX).symm
   | Ble =>
-    intro a b k hk
+    intro a b A B X hA hB hX
     simp only [operationName]
-    rw [ha.numerals a, ha.numerals b, ConLeche.Model.natOpV_ble m hops hheads hf ρ a b]
+    rw [ha.numerals a A hA, ha.numerals b B hB,
+      ConLeche.Model.natOpV_ble m hops hheads hf ρ a b]
     by_cases h : a ≤ b
-    · simp only [h, ite_true] at hk ⊢
-      exact (ha.boolTrue k hk).symm
-    · simp only [h, ite_false] at hk ⊢
-      exact (ha.boolFalse k hk).symm
+    · simp only [h, decide_true, ite_true] at hX ⊢
+      exact (ha.boolTrue X hX).symm
+    · simp only [h, decide_false, ite_false] at hX ⊢
+      exact (ha.boolFalse X hX).symm
 
 end Kernel.Proof.Native

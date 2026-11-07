@@ -30,23 +30,23 @@ def NatConstructorCompleteness (W : World) (e : env.Environment) : Prop :=
     (Spec.CNameReads e n ConLeche.natZeroName → W.Known W.known.nat_zero n) ∧
     (Spec.CNameReads e n ConLeche.natSuccName → W.Known W.known.nat_succ n)
 
-/-- Named, declared Nat constructor heads determine the literal spine under
-engine-supplied constructor completeness and the clean literal law. -/
-theorem numeral_spine_of_named_constructors {V : Type u} [ConLeche.SetTheory V]
-    {W : World} {M : Model V} {e : env.Environment}
-    (hn : NatConstructorCompleteness W e) (hc : NumeralConstructorLaw W M)
-    {z s : U32} {zd sd : DeclInfo} {zp zf sp sf : Usize}
-    {zi si : U32}
-    (hz : W.decl z = some zd) (hzk : zd.kind = .Constructor zi zp zf)
-    (hs : W.decl s = some sd) (hsk : sd.kind = .Constructor si sp sf)
-    (hzn : Spec.CNameReads e z ConLeche.natZeroName)
-    (hsn : Spec.CNameReads e s ConLeche.natSuccName)
-    (Δ : Ctx) (θ : Valuation V) (zero succ : ConLeche.Term.Term) (ρ : Nat → V)
-    (hzero : ConLeche.Semantics.interp V ρ zero = M.const z [])
-    (hsucc : ConLeche.Semantics.interp V ρ succ = M.const s []) :
-    ∀ k, M.nat k = ConLeche.Semantics.interp V ρ (ConLeche.Verify.natLitT zero succ k) :=
-  numeral_spine hc ((hn z zd zi zp zf hz hzk).1 hzn)
-    ((hn s sd si sp sf hs hsk).2 hsn) Δ θ zero succ ρ hzero hsucc
+/-- Engine-supplied completeness makes a named zero constructor available
+as the constructor form used by the exact literal reading. -/
+theorem natCtor_zero_of_named_constructor {W : World} {e : env.Environment}
+    (hn : NatConstructorCompleteness W e) {z : U32} {d : DeclInfo} {i : U32} {p f : Usize}
+    (hd : W.decl z = some d) (hk : d.kind = .Constructor i p f)
+    (hz : Spec.CNameReads e z ConLeche.natZeroName) :
+    NatCtor W 0 (.neutral (.const z [] .Opaque) []) :=
+  ⟨z, (hn z d i p f hd hk).1 hz, .Opaque, Or.inr rfl, rfl⟩
+
+/-- Engine-supplied completeness makes a named successor constructor
+available as the constructor form used by the exact literal reading. -/
+theorem natCtor_succ_of_named_constructor {W : World} {e : env.Environment}
+    (hn : NatConstructorCompleteness W e) {s : U32} {d : DeclInfo} {i : U32} {p f : Usize}
+    (hd : W.decl s = some d) (hk : d.kind = .Constructor i p f)
+    (hs : Spec.CNameReads e s ConLeche.natSuccName) (k : Nat) :
+    NatCtor W (k + 1) (.neutral (.const s [] .Opaque) [.app (.nat k)]) :=
+  ⟨s, .Opaque, (hn s d i p f hd hk).2 hs, Or.inr rfl, rfl⟩
 
 /-- The denotation reading does not retain a recursor's owning family.
 Its counts and rules are retained, so an owner fact must come from the
@@ -62,10 +62,10 @@ theorem recursor_reading_ignores_owner {t : term.Terms} {e : env.Environment}
 /-- No recursor computation premise can hold when the rule's constructor
 and the recursor have different owning families. -/
 theorem recFires_owner_obstruction {V : Type u} [ConLeche.SetTheory V]
-    {W : World} {M : Model V} {parent : U32} {np : Nat} {indUs : List Nat}
-    {k : Bool} {ctor ctorParent : U32} {cus : List Nat} {pre idx cps fs : List V}
+    {R : Reading V} {parent : U32} {np : Nat} {indUs : List Lvl}
+    {k : Bool} {ctor ctorParent : U32} {cus : List Lvl} {φ : Assign} {pre idx cps fs : List V}
     {major : V} (h : ctorParent ≠ parent) :
-    ¬ RecFires W M parent np indUs k ctor ctorParent cus pre idx cps fs major :=
+    ¬ RecFires R parent np indUs k ctor ctorParent cus φ pre idx cps fs major :=
   fun hf => h hf.parent
 
 /-- Missing known Nat constructor entries make every literal-constructor
@@ -80,15 +80,6 @@ theorem natCtor_missing_known {W : World}
   | succ k =>
     rintro ⟨s, cl, hk, _, _⟩
     simp only [World.Known, hs, reduceCtorEq, false_and] at hk
-
-/-- Without known Nat constructors, the clean literal-constructor law imposes
-no restriction on the numeral interpretation of any model. Native semantics
-therefore needs known-head completeness in addition to that law. -/
-theorem numeral_law_missing_known {V : Type u} [ConLeche.SetTheory V]
-    {W : World} (hz : W.known.nat_zero = none) (hs : W.known.nat_succ = none)
-    (M : Model V) : NumeralConstructorLaw W M := by
-  intro k c Δ θ x hc _
-  exact (natCtor_missing_known hz hs k c hc).elim
 
 /-- The raw owner invariant supplies precisely the parent equality needed by
 the semantic recursor clause at an installed rule. -/

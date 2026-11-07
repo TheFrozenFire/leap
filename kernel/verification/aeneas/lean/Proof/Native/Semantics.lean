@@ -1,4 +1,4 @@
-import Proof.Nbe.SemanticSpec
+import Proof.Nbe.SemanticLiterals
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -10,77 +10,100 @@ open Nbe
 universe v
 variable {V : Type v} [SetTheory V]
 
-/-- The mathematical output of each arithmetic shortcut, with comparisons
-represented by the world's declared Boolean constructors. This is the value
-interface to the pinned-package numeral theorems, without resource limits. -/
-def BinaryMeaning (W : World) (M : Model V) (f : V) : nbe.NatOp → Prop
-  | .Add => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (a + b)
-  | .Sub => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (a - b)
-  | .Mul => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (a * b)
-  | .Pow => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (a ^ b)
-  | .Div => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (a / b)
-  | .Mod => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (a % b)
-  | .Gcd => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (Nat.gcd a b)
-  | .Beq => ∀ a b k, W.Known (if a = b then W.known.bool_true else W.known.bool_false) k →
-      app (app f (M.nat a)) (M.nat b) = M.const k []
-  | .Ble => ∀ a b k, W.Known (if a ≤ b then W.known.bool_true else W.known.bool_false) k →
-      app (app f (M.nat a)) (M.nat b) = M.const k []
-  | .Land => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (a &&& b)
-  | .Lor => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (a ||| b)
-  | .Xor => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (a ^^^ b)
-  | .ShiftLeft => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (a <<< b)
-  | .ShiftRight => ∀ a b, app (app f (M.nat a)) (M.nat b) = M.nat (a >>> b)
+/-- A binary arithmetic function computes the specified result on every
+reading of its input and output numeral constructor forms. -/
+def BinaryNumeralMeaning (R : Reading V) (φ : Assign) (f : V)
+    (result : Nat → Nat → Nat) : Prop :=
+  ∀ a b A B X, R.NatDen φ a A → R.NatDen φ b B → R.NatDen φ (result a b) X →
+    app (app f A) B = X
 
-private theorem nat_denotation {W : World} {M : Model V} {Δ θ k x}
-    (h : ValDenotes W M Δ θ (.nat k) x) : x = M.nat k := by
-  cases h; rfl
+/-- A comparison computes the denotation of the corresponding named Boolean
+constructor, with the universe assignment induced by its empty arguments. -/
+def BinaryBooleanMeaning (R : Reading V) (φ : Assign) (f : V)
+    (result : Nat → Nat → Bool) : Prop :=
+  ∀ a b A B X, R.NatDen φ a A → R.NatDen φ b B →
+    Denotes R.cval R.image φ (fun _ => pt)
+      (.const (if result a b then boolTrueName else boolFalseName) []) X →
+    app (app f A) B = X
 
-private theorem named_denotation {W : World} {M : Model V} {Δ θ n r x}
-    (hn : W.Named n [] r) (h : ValDenotes W M Δ θ r x) : x = M.const n [] := by
+/-- The mathematical output of each arithmetic shortcut, read through
+con-leche's `Denotes`. This interface to the pinned-package numeral theorems
+omits the evaluator's resource limits. -/
+def BinaryMeaning (R : Reading V) (φ : Assign) (f : V) : nbe.NatOp → Prop
+  | .Add => BinaryNumeralMeaning R φ f (· + ·)
+  | .Sub => BinaryNumeralMeaning R φ f (· - ·)
+  | .Mul => BinaryNumeralMeaning R φ f (· * ·)
+  | .Pow => BinaryNumeralMeaning R φ f (· ^ ·)
+  | .Div => BinaryNumeralMeaning R φ f (· / ·)
+  | .Mod => BinaryNumeralMeaning R φ f (· % ·)
+  | .Gcd => BinaryNumeralMeaning R φ f Nat.gcd
+  | .Beq => BinaryBooleanMeaning R φ f (fun a b => decide (a = b))
+  | .Ble => BinaryBooleanMeaning R φ f (fun a b => decide (a ≤ b))
+  | .Land => BinaryNumeralMeaning R φ f (· &&& ·)
+  | .Lor => BinaryNumeralMeaning R φ f (· ||| ·)
+  | .Xor => BinaryNumeralMeaning R φ f (· ^^^ ·)
+  | .ShiftLeft => BinaryNumeralMeaning R φ f (· <<< ·)
+  | .ShiftRight => BinaryNumeralMeaning R φ f (· >>> ·)
+
+private theorem named_denotation {W : World} {R : Reading V} {Δ θ n r x}
+    (hn : W.Named n [] r) (h : ValDenotes W R Δ θ r x) : R.ConstDen n [] θ.φ x := by
   obtain ⟨c, _, rfl⟩ := hn
-  generalize he : (CVal.neutral (.const n [] c) [] : CVal) = r at h
-  cases h with
-  | const => cases he; rfl
-  | spineApp => simp at he
-  | spineProj => simp at he
-  | rigid | loc | lam | pi | lamType | sort | nat | str => cases he
+  exact h.const_inv
 
 /-- All fourteen mathematical operation meanings imply exactly the result
-clause required by `SemWorld.native`, including Boolean results and the
-kernel's exponent and shift resource gates. -/
-theorem binaryMeaning_nativeResult {W : World} {M : Model V} {f : V}
-    {op : nbe.NatOp} {a b r} (hm : BinaryMeaning W M f op)
-    (hr : NativeResult W op a b r) {Δ θ x} (hx : ValDenotes W M Δ θ r x) :
-    appN f [M.nat a, M.nat b] = x := by
+clause required by `SemWorld.native`, including the known-name pins for Boolean
+results and the kernel's exponent and shift resource gates. -/
+theorem binaryMeaning_nativeResult {W : World} {R : Reading V} {f : V}
+    (hR : ReadingMatches W R) {op : nbe.NatOp} {a b r}
+    {Δ θ A B x} (hm : BinaryMeaning R θ.φ f op)
+    (hr : NativeResult W op a b r) (hA : R.NatDen θ.φ a A) (hB : R.NatDen θ.φ b B)
+    (hx : ValDenotes W R Δ θ r x) : appN f [A, B] = x := by
   cases op with
   | Add | Sub | Mul | Div | Mod | Gcd | Land | Lor | Xor | ShiftRight =>
     subst r
-    exact (hm a b).trans (nat_denotation hx).symm
+    exact hm a b A B x hA hB hx.nat_inv
   | Pow =>
     obtain ⟨_, rfl⟩ := hr
-    exact (hm a b).trans (nat_denotation hx).symm
+    exact hm a b A B x hA hB hx.nat_inv
   | ShiftLeft =>
     rcases hr with ⟨rfl, rfl⟩ | ⟨_, _, rfl⟩
-    · have hzero := hm 0 b
-      rw [Nat.zero_shiftLeft] at hzero
-      exact hzero.trans (nat_denotation hx).symm
-    · exact (hm a b).trans (nat_denotation hx).symm
-  | Beq | Ble =>
+    · apply hm 0 b A B x hA hB
+      simpa only [Nat.zero_shiftLeft] using hx.nat_inv
+    · exact hm a b A B x hA hB hx.nat_inv
+  | Beq =>
     obtain ⟨k, hk, hn⟩ := hr
-    exact (hm a b k hk).trans (named_denotation hn hx).symm
+    apply hm a b A B x hA hB
+    by_cases hab : a = b
+    · simp only [hab, ite_true] at hk
+      simpa only [hab, decide_true, ite_true] using
+        constDen_known hR (by simp [knownNames]) hk.1 (named_denotation hn hx)
+    · simp only [hab, ite_false] at hk
+      simpa only [hab, decide_false, ite_false] using
+        constDen_known hR (by simp [knownNames]) hk.1 (named_denotation hn hx)
+  | Ble =>
+    obtain ⟨k, hk, hn⟩ := hr
+    apply hm a b A B x hA hB
+    by_cases hab : a ≤ b
+    · simp only [hab, ite_true] at hk
+      simpa only [hab, decide_true, ite_true] using
+        constDen_known hR (by simp [knownNames]) hk.1 (named_denotation hn hx)
+    · simp only [hab, ite_false] at hk
+      simpa only [hab, decide_false, ite_false] using
+        constDen_known hR (by simp [knownNames]) hk.1 (named_denotation hn hx)
 
-/-- A package-level numeral theorem, transported to the world's constants and
-literals, supplies the native semantic law. Establishing `hm` from clean
-declaration, recursor and literal laws is a separate proof obligation. -/
-theorem native_of_binaryMeaning {W : World} {M : Model V}
-    (hm : ∀ n d op (us : List Lvl) (φ : Assign), W.authorized n → W.natOp n = some op →
-      W.decl n = some d → d.params.length = us.length →
-      BinaryMeaning W M (M.const n (us.map (· φ))) op) :
+/-- Operation meanings at the exact reading of each authorized constant
+supply `SemWorld.native`. `ConstDen` reads the constant through `cval` at the
+assignment induced by its declared parameters and supplied universe arguments.
+Establishing the operation meanings from clean laws is a separate obligation. -/
+theorem native_of_binaryMeaning {W : World} {R : Reading V} (hR : ReadingMatches W R)
+    (hm : ∀ n d op (us : List Lvl) (φ : Assign) C,
+      W.authorized n → W.natOp n = some op → W.decl n = some d →
+      d.params.length = us.length → R.ConstDen n us φ C → BinaryMeaning R φ C op) :
     ∀ n d op a b r (us : List Lvl), W.authorized n → W.natOp n = some op →
       W.decl n = some d → d.params.length = us.length → NativeResult W op a b r →
-      ∀ Δ θ x, ValDenotes W M Δ θ r x →
-        appN (M.const n (us.map (· θ.φ))) [M.nat a, M.nat b] = x := by
-  intro n d op a b r us ha ho hd hu hr Δ θ x hx
-  exact binaryMeaning_nativeResult (hm n d op us θ.φ ha ho hd hu) hr hx
+      ∀ Δ θ C A B x, R.ConstDen n us θ.φ C → R.NatDen θ.φ a A → R.NatDen θ.φ b B →
+        ValDenotes W R Δ θ r x → appN C [A, B] = x := by
+  intro n d op a b r us ha ho hd hu hr Δ θ C A B x hC hA hB hx
+  exact binaryMeaning_nativeResult hR (hm n d op us θ.φ C ha ho hd hu hC) hr hA hB hx
 
 end Kernel.Proof.Native
