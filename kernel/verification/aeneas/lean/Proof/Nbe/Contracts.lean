@@ -303,6 +303,19 @@ def InferLevelContractBT (W : World) (names : verified_arena.Arena env.NameKey) 
           fun Δ'' => ∃ T, InferD W Δ'' (if check then .full else .io) (σ.push ca) body T ∧
             WhnfD W Δ'' T (.sort u))
 
+/-- Typing a neutral's head and complete spine types the represented neutral. -/
+def SpineTypeContractBT (W : World) (names : verified_arena.Arena env.NameKey) (check : Bool)
+    (f : nbe.Engine → nbe.Head → Std.U32 →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self h sp out, f self h sp = ok out → ∀ G Δ v ch es,
+    Inv W G Δ names self →
+    (Rd.ofEngine names self).slotVal v = some (.Neutral h sp) →
+    Reads (Rd.ofEngine names self) .head h ch → Reads (Rd.ofEngine names self) .spine sp es →
+    (CVal.neutral ch es).Below Δ.depth → G.UsableVal Δ v →
+    EnginePost W names G Δ self out (fun Δ' G' =>
+      ValOut (CVal.neutral ch es).Below (G.handles.val v)
+        (fun Δ'' τ => VTypeD W Δ'' (if check then .full else .io) (.neutral ch es) τ) Δ' G')
+
 /-! ## The contracts of the shared fixed point
 
 Each function of the 116-function block has its own contract, `True` where it
@@ -447,10 +460,14 @@ def lam_domain (W : World) (names : verified_arena.Arena env.NameKey)
 def sort_level (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)) (Proof.Core.sort_level fs)
-def value_type_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def spine_type (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def value_type_closure_call_once (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  SpineTypeContractBT W names false (fun self h sp =>
+    Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once
+      fs (h, sp) self)
+def spine_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ check, SpineTypeContractBT W names check (fun self h sp => Proof.Core.spine_type fs self h sp check)
 def spine_type_loop (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def pi_domain (W : World) (names : verified_arena.Arena env.NameKey)
@@ -839,9 +856,13 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)))
       (by unfold LevelContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once.admissible
+      (fun f => SpineTypeContractBT W names false (fun self h sp => f (h, sp) self))
+      (by unfold SpineTypeContractBT; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.spine_type.admissible
+      (fun f => ∀ check, SpineTypeContractBT W names check (fun self h sp => f self h sp check))
+      (by unfold SpineTypeContractBT; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and

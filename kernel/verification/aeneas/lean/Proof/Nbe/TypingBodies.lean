@@ -397,4 +397,12 @@ theorem is_prop_type_closure_closure_call_once_body (W : World)
     exact fun Δ'' hc ho hps hscope =>
       ⟨B, hat2 Δ'' hc ho hps hscope, hprop2 Δ'' hc ho hps hscope⟩
 
+/-- The value-type closure checks the neutral spine in infer-only mode. -/
+theorem value_type_closure_call_once_body (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
+    (ih : CoreSpec W names fs) :
+    Contract.value_type_closure_call_once W names (Proof.Core.body fs) := by
+  intro self h sp out hcall G Δ v ch es hinv hv hh hsp hb hu
+  exact ih.spine_type false self h sp out hcall G Δ v ch es hinv hv hh hsp hb hu
+
 end Kernel.Proof.Nbe
