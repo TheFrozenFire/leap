@@ -64,7 +64,16 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(new_lctx);
         let ng = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         self.m.set_lctx(lctx);
-        let kept: Vec<u32> = to_revert.iter().copied().filter(|&x| self.m.fdecl(x).val.is_none()).collect();
+        // `mk_forall` makes binders of variables and of nondependent `let`s (`have`), the
+        // arguments of the new goal.
+        let kept: Vec<u32> = to_revert
+            .iter()
+            .copied()
+            .filter(|&x| {
+                let d = self.m.fdecl(x);
+                d.val.is_none() || d.nondep
+            })
+            .collect();
         let args: Vec<Expr> = kept.iter().map(|&x| self.m.st().fvar(x)).collect();
         let v = self.m.st().apps(ng, &args);
         self.m.assign(g, v);

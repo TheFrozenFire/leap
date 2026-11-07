@@ -13,6 +13,6 @@ CORPUS=${CORPUS:-$s/term-elab/run2/corpus.jsonl} EXPORT=${EXPORT:-$s/term-elab/m
 mkdir -p "$out"
 systemd-run --user --scope -q -p MemoryMax=16G "$here/target/release/leap-elab" run "$ENV" "$META" "$CORPUS" "$out" \
   -DmaxSynthPendingDepth=3 -DautoImplicit=false ${ONLY:+--only $ONLY}
-KERNEL_THREADS=${KERNEL_THREADS:-8} flock "$s/heavy.lock" systemd-run --user --scope -q -p MemoryMax=20G \
+KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G \
   "$here/gate/target/release/leap-gate" "$EXPORT" "$out/fragments.ndjson" "$out/gate.jsonl"
 python3 "$here/score.py" "$out" "$(dirname "$CORPUS")/baseline.jsonl"

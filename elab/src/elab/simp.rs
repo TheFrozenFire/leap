@@ -288,7 +288,8 @@ impl<C: Core> Elab<C> {
                     return Ok(Step::Done(SRes::same(self.delta_expand(e, c, &mut cache))));
                 }
                 UnfoldPre::Local(x) => {
-                    let v = self.m.fdecl(x).val.unwrap_or(e);
+                    let d = self.m.fdecl(x);
+                    let v = if d.nondep { e } else { d.val.unwrap_or(e) };
                     return Ok(Step::Done(SRes::same(self.replace_fvar(e, x, v))));
                 }
                 UnfoldPre::EqDef { .. } => {}
@@ -500,7 +501,8 @@ impl<C: Core> Elab<C> {
             E::FVar(x) => {
                 let d = self.m.fdecl(x);
                 match d.val {
-                    Some(v) if ctx.cfg.zeta_delta => Ok(SRes::same(v)),
+                    // `getValue?`: not the value of a nondependent `let` (`have`).
+                    Some(v) if ctx.cfg.zeta_delta && !d.nondep => Ok(SRes::same(v)),
                     _ => Ok(SRes::same(e)),
                 }
             }

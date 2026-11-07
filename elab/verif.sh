@@ -32,7 +32,7 @@ EOF
   for part in term tac; do
     d="$out/$part/$p"
     echo "$part $p: $(systemd-run --user --scope -q -p MemoryMax=16G "$here/target/release/leap-elab" run "$out/$p-env" "$corpus/$p-env/meta.jsonl" "$d/corpus.jsonl" "$d" 2>&1 | grep elaborated)"
-    KERNEL_THREADS=${KERNEL_THREADS:-8} flock "$s/heavy.lock" systemd-run --user --scope -q -p MemoryMax=30G \
+    KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G \
       "$here/gate/target/release/leap-gate" "$corpus/$p-env/export.ndjson" "$d/fragments.ndjson" "$d/gate.jsonl" 2>&1 | tail -1
   done
 done
