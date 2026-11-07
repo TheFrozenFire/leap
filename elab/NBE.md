@@ -56,7 +56,7 @@ The reduction-heavy log is the declarations chosen by the reference's side alone
 | synthInstance | 628.4 M | 672.6 M | 1.07 |
 | all | 2,222.5 M | 2,237.8 M | 1.007 |
 
-The value core wins the reductions and loses the instance search those declarations also do. A hybrid that answers top-level `whnf` with the value core and every other query with the reference takes 2,168.6 M on this log (0.976) and 0.994 / 0.985 / 0.958 of the reference on the three tactic parts; sending each query to whichever core is cheaper for it, which no router can know in advance, bounds it at 0.926 here and 0.93 to 0.96 on the tactic parts. On Mathlib the value core's `whnf` loses (1.13), by a hundredth of a percent of the total.
+The value core wins the reductions and loses the instance search those declarations also do. A hybrid that answers top-level `whnf` with the value core and every other query with the reference takes 2,168.6 M on this log (0.976) and 0.994 / 0.985 / 0.958 of the reference on the three tactic parts; sending each query to whichever core is cheaper for it, which no router can know in advance, bounds it at 0.926 here and 0.93 to 0.96 on the tactic parts. On Mathlib the value core's `whnf` loses (1.13), about a tenth of a percent of the total.
 
 ## Scoreboard
 
