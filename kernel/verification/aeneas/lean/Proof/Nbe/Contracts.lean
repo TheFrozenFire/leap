@@ -843,8 +843,17 @@ def conv_spines_loop1 (W : World) (names : verified_arena.Arena env.NameKey)
         (fun Δ' G' _ result => result = true → AtOrigin G' o Δ' fun Δ'' => ElimPairsD W Δ'' codes)
 def probe_spines (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def probe_spines_loop1 (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def probe_spines_loop1 (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ iter self x y sx sy ignored pairs sx1 sy1 decided slice env nodes metadata env1 out,
+    Proof.Core.probe_spines_loop1 fs iter self x y sx sy ignored pairs sx1 sy1 decided slice env nodes metadata env1 = ok out →
+    ∀ G Δ codes key o, Inv W G Δ names self → key Δ.depth → o.Allows Δ →
+      ElimPairsIn (Rd.ofEngine names self) G key o
+        (iter.iter.slice.val.drop iter.iter.i).reverse codes →
+      EnginePost W names G Δ self
+        (match out with | .inl p => (.Ok p.1, p.2) | .inr p => p)
+        (fun Δ' G' _ result => result = true → decided = true ∧
+          AtOrigin G' o Δ' fun Δ'' => ElimPairsD W Δ'' codes)
 def congruent (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   CongruentContract W names (Proof.Core.congruent fs)
@@ -1362,9 +1371,19 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (by admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
-  · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.probe_spines_loop1.admissible
+      (fun f =>
+        ∀ iter self x y sx sy ignored pairs sx1 sy1 decided slice env nodes metadata env1 out,
+          f iter self x y sx sy ignored pairs sx1 sy1 decided slice env nodes metadata env1 = ok out →
+          ∀ G Δ codes key o, Inv W G Δ names self → key Δ.depth → o.Allows Δ →
+            ElimPairsIn (Rd.ofEngine names self) G key o
+              (iter.iter.slice.val.drop iter.iter.i).reverse codes →
+            EnginePost W names G Δ self
+              (match out with | .inl p => (.Ok p.1, p.2) | .inr p => p)
+              (fun Δ' G' _ result => result = true → decided = true ∧
+                AtOrigin G' o Δ' fun Δ'' => ElimPairsD W Δ'' codes))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.congruent.admissible (CongruentContract W names)
       (by unfold CongruentContract; admissible_ok_imp)
