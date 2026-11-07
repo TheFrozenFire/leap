@@ -229,14 +229,47 @@ theorem frame_types_headless : ∀ i l, frame.locals i = some l → ∀ h, ¬ He
     cases hin with | pi _ hc _ => simp [σ0, CEnv.cell, CEnv.cells] at hc
   · simp [frame, h0, h1] at hl
 
+theorem ready_lt : ∃ u, ReadyVal world frame lt.ty ⟨.code (.sort u), []⟩ :=
+  ⟨_, .inst (ps := []) (sc := 0) .nil (.vSortFull fun _ _ _ => rfl)
+    (.same fun _ h => by simp [instLevels] at h)⟩
+
+theorem ready_lT : ∃ u, ReadyVal world frame lT.ty ⟨.code (.sort u), []⟩ := by
+  have hl : world.level 1#u32 = some fun _ => 1 := by simp [world]
+  have hfr : (σ0 : CEnv).Fresh 0 := by simp [σ0, CEnv.Fresh, CEnv.FreshCells]
+  have hdf : (lt.code 0).Fresh 0 := by
+    simp [lt, LocalCode.code, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
+  exact ⟨_, .inst (ps := []) (sc := 0) .nil
+    (.vPiFull (.inferFree node2 rfl (.vNeutral .headLoc .spineNil)) .whnfRefl (.domPi (.free node2 rfl))
+      hfr hdf (.inferSort node1 hl (fun _ _ _ _ => rfl) rfl) .whnfRefl)
+    (.same fun _ h => by simp [instLevels] at h)⟩
+
+theorem graded_lT : ValGraded world (reading (V := V)) frame val lT.ty := by
+  have hn : ∀ i : Nat, (Spec.arenaData (reading (V := V)).t.scope.nodes)[i]? = nodeList[i]? := by
+    simp [reading_nodes]
+  refine .gPi (ρ := fun _ => pt) (fun _ _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h)
+    (fun _ _ _ h => by simp [σ0, CEnv.cell, CEnv.cells] at h)
+    ⟨_, .free (j := 0#u32) (hn 2) rfl, .fvar⟩ fun D hD => ?_
+  have hD' := TermDen.free_inv reads node2 hD
+  have hD1 : D = unitSet := hD'
+  subst hD1
+  have hs : ∀ x, TermWD (reading (V := V)) (σ0.subst (val (V := V)).φ) ((val (V := V)).free frame)
+      (push x fun _ => pt) 1#u32 := fun x =>
+    ⟨_, .sort (j := 1#u32) (hn 1) (.succ (j := 0#u32) (by simp [reading_levels])
+      (.zero (by simp [reading_levels]))), .sort⟩
+  refine ⟨unitSet_isTy, fun x _ => hs x, fun x _ y hy => ?_⟩
+  have hl : world.level 1#u32 = some fun _ => 1 := by simp [world]
+  have hy' := TermDen.sort_inv reads node1 hl hy
+  subst hy'
+  exact IsTy_univ _
+
 theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   intro i l hl
   by_cases h0 : i = 0
   · subst h0
     simp only [frame, ↓reduceIte] at hl
     cases hl
-    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 0 lt rfl h), fun T hT => ?_,
-      fun _ h => by cases h⟩
+    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 0 lt rfl h), ⟨ready_lt, .gSort⟩,
+      fun T hT => ?_, fun _ h => by cases h⟩
     rw [TypeRealizes.sort_inv hT]
     show (unitSet : V) ∈ˢ univ 0
     rw [univ_zero]
@@ -245,8 +278,8 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   · subst h1
     simp only [frame, Nat.one_ne_zero, ↓reduceIte] at hl
     cases hl
-    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 1 lT rfl h), fun T hT => ?_,
-      fun _ h => by cases h⟩
+    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 1 lT rfl h), ⟨ready_lT, graded_lT⟩,
+      fun T hT => ?_, fun _ h => by cases h⟩
     cases hT with
     | @rPi _ _ _ _ _ dc D β Bk B hd hD hβ hB he =>
       obtain rfl := eval_free0 rfl hd
@@ -421,12 +454,15 @@ noncomputable def junkVal : Valuation V := { val with rigid := fun _ _ => univ 0
 
 theorem junk_frameSat : FrameSat world (reading (V := V)) frame junkVal := by
   intro i l hl
-  obtain ⟨hb, hls, hm, hv⟩ := frameSat (V := V) i l hl
+  obtain ⟨hb, hls, ⟨hr, hg⟩, hm, hv⟩ := frameSat (V := V) i l hl
   have back : ∀ {τ T}, τ.Below 0 → TypeRealizes world frame (reading (V := V)) junkVal τ T →
       TypeRealizes world frame reading val τ T := fun hτ hT =>
     hT.agree (fun i l hl => (frameSat (V := V) i l hl).1) (val (V := V)).rigid
       fun _ _ ho => absurd ho (Occ.not_below_zero hτ)
-  exact ⟨hb, fun h hin => absurd hin (frame_types_headless i l hl h), fun T hT => hm T (back hb hT), hv⟩
+  refine ⟨hb, fun h hin => absurd hin (frame_types_headless i l hl h), ⟨hr, ?_⟩,
+    fun T hT => hm T (back hb hT), hv⟩
+  exact hg.agree (fun i l hl => (frameSat (V := V) i l hl).1) (junkVal (V := V)).rigid
+    fun _ _ ho => absurd ho (Occ.not_below_zero hb)
 
 /-- **Evaluation may capture unsatisfied cells it does not mention.** In a
 satisfied frame, under an environment without cells, `λ h : t, h` evaluates to a

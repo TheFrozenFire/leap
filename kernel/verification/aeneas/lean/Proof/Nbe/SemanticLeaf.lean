@@ -418,7 +418,7 @@ theorem Derives.leafSat {W : World} {R : Reading V} {θ : Valuation V} {Δ f} (h
 theorem FrameSat.frameLeaf {W : World} {R : Reading V} {Δ θ} (h : FrameSat W R Δ θ) :
     FrameLeaf W R Δ θ := by
   intro i l hl hd hin
-  obtain ⟨_, hls, hm, hv⟩ := h i l hl
+  obtain ⟨_, hls, -, hm, hv⟩ := h i l hl
   cases hin with
   | head => exact ⟨hm, hv⟩
   | headTy hh => cases hh with | loc hin => exact hls _ hin

@@ -184,11 +184,15 @@ inductive SubVal (W : World) : CVal → CVal → Prop
 
 /-- **Goodness**, the logical relation: a value is graded with satisfied leaves,
 denotes, and is satisfied-ready at a descriptor whose typed relation every
-denotation is in; and every value it reaches is good. It is defined by the
-code's finite structure, independently of the semantic theorems. -/
+denotation is in; a closure's body is ready under its environment extended by
+every argument ready at its domain; and every value it reaches is good. It is
+defined by the code's finite structure, independently of the semantic
+theorems. -/
 inductive Good (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : CVal → Prop
   | mk {v} : ValGraded W R Δ θ v → LeafSat W R Δ θ v → (∃ x, ValDenotes W R Δ θ v x) →
       (∃ A, ReadySat W R Δ θ v A ∧ ∀ x, ValDenotes W R Δ θ v x → TypedRel W R Δ θ A v x) →
+      (∀ d σ b, v = .lam d σ b → ∀ a ι, ReadyVal W Δ a ⟨.term σ d, ι⟩ →
+        ∃ τ ι', ReadyTerm W Δ (σ.push a) b τ ι') →
       (∀ c, SubVal W v c → Good W R Δ θ c) → Good W R Δ θ v
 
 /-- **Ready captures**: every cell term `e` mentions denotes the corresponding

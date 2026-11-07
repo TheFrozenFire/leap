@@ -92,9 +92,9 @@ rigid variable. -/
 theorem FrameSat.bind {W : World} {R : Reading V} (hFI : FreshInvariant W R) {Δ θ}
     (h : FrameSat W R Δ θ) (k : Nat) (d : CVal) (x : V) : FrameSat W R Δ (θ.bind k d x) := by
   intro i l hl
-  obtain ⟨hb, hls, hm, hv⟩ := h i l hl
+  obtain ⟨hb, hls, ⟨hr, hg⟩, hm, hv⟩ := h i l hl
   have hfi := hFI Δ θ k d x l.ty (fun i l hl => (h i l hl).1) (hb.fresh (Nat.zero_le k))
-  exact ⟨hb, hfi.2.2.2.mp hls, fun T hT => hm T ((hfi.2.1 T).mpr hT), hv⟩
+  exact ⟨hb, hfi.2.2.2.mp hls, ⟨hr, hfi.2.2.1.mp hg⟩, fun T hT => hm T ((hfi.2.1 T).mpr hT), hv⟩
 
 /-- A satisfied instantiation has a valuation. -/
 theorem InstVal.exists {W : World} {R : Reading V} (hRS : ReadySound W R) {Δ θ}
