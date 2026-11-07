@@ -330,10 +330,32 @@ def step_closure_call_once (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def quot (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def apply_elims (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def apply_elims_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def apply_elims (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (self : nbe.Engine) f (elims : Slice nbe.Elim) out,
+    Proof.Core.apply_elims fs self f elims = ok out →
+    ∀ G Δ a es o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ ((Reads (Rd.ofEngine names self) .elim)) elims.val es →
+      a.Below Δ.depth → CElim.BelowAll Δ.depth es → o.Allows Δ →
+      (G.handles.val f).Refines o →
+      (∀ v, nbe.Elim.App v ∈ elims.val → (G.handles.val v).Refines o) →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut (fun k => a.Below k ∧ CElim.BelowAll k es) o
+          (fun Δ'' r => Derives W Δ'' (.applyElims a es r)) Δ' G')
+def apply_elims_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (iter : core.slice.iter.Iter nbe.Elim) (self : nbe.Engine) f
+      (args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) out,
+    Proof.Core.apply_elims_loop fs iter self f args = ok out →
+    ∀ G Δ a xs es o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.data.val xs →
+      List.Forall₂ ((Reads (Rd.ofEngine names self) .elim)) (iter.slice.val.drop iter.i) es →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → CElim.BelowAll Δ.depth es → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.data.val, (G.handles.val v).Refines o) →
+      (∀ v, nbe.Elim.App v ∈ iter.slice.val.drop iter.i → (G.handles.val v).Refines o) →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut (fun k => a.Below k ∧ (∀ a ∈ xs, a.Below k) ∧ CElim.BelowAll k es) o
+          (fun Δ'' r => Derives W Δ'' (.applyElims a (appElims xs ++ es) r)) Δ' G')
 def project (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ProjectContract W names (Proof.Core.project fs)
@@ -721,9 +743,33 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.apply_elims.admissible
+      (fun fn => ∀ (self : nbe.Engine) f (elims : Slice nbe.Elim) out,
+    fn self f elims = ok out →
+    ∀ G Δ a es o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ ((Reads (Rd.ofEngine names self) .elim)) elims.val es →
+      a.Below Δ.depth → CElim.BelowAll Δ.depth es → o.Allows Δ →
+      (G.handles.val f).Refines o →
+      (∀ v, nbe.Elim.App v ∈ elims.val → (G.handles.val v).Refines o) →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut (fun k => a.Below k ∧ CElim.BelowAll k es) o
+          (fun Δ'' r => Derives W Δ'' (.applyElims a es r)) Δ' G'))
+      (by admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.apply_elims_loop.admissible
+      (fun fn => ∀ (iter : core.slice.iter.Iter nbe.Elim) (self : nbe.Engine) f
+      (args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) out,
+    fn iter self f args = ok out →
+    ∀ G Δ a xs es o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.data.val xs →
+      List.Forall₂ ((Reads (Rd.ofEngine names self) .elim)) (iter.slice.val.drop iter.i) es →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → CElim.BelowAll Δ.depth es → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.data.val, (G.handles.val v).Refines o) →
+      (∀ v, nbe.Elim.App v ∈ iter.slice.val.drop iter.i → (G.handles.val v).Refines o) →
+      EnginePost W names G Δ self out
+        (fun Δ' G' => ValOut (fun k => a.Below k ∧ (∀ a ∈ xs, a.Below k) ∧ CElim.BelowAll k es) o
+          (fun Δ'' r => Derives W Δ'' (.applyElims a (appElims xs ++ es) r)) Δ' G'))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.project.admissible (ProjectContract W names)
       (by unfold ProjectContract; admissible_ok_imp)
