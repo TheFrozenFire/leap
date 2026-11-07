@@ -17,6 +17,14 @@ def SpineMetadata (R : Rd) : Prop :=
       node.len.val = es.length ∧ node.projections.val =
         (es.filter fun | .app _ => false | .proj .. => true).length
 
+/-- The shared store invariant certifies spine lengths and projection counts. -/
+theorem spineMetadata {W R} (h : StoreInv W R) : SpineMetadata R := by
+  intro sp node es hn hr
+  obtain ⟨hl, hp⟩ := h.spines.reads hn hr
+  refine ⟨hl, hp.trans ?_⟩
+  rw [List.countP_eq_length_filter]
+  congr 2
+
 /-- The absent-argument scanner certifies every bit it returns. -/
 def AbsentArgumentsSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self n mask self', nbe.Engine.absent_arguments self n = ok (mask, self') →

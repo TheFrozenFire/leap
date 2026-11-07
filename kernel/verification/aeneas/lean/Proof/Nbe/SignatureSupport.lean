@@ -140,7 +140,7 @@ theorem Inv.withSignatures {W G Δ names} {en : nbe.Engine}
         (sig.absent.val.testBit i = true → AbsentArg W n i)) :
     Inv W G Δ names {en with s := {en.s with signatures}} := by
   have hx := StoreExtends.signatures (Rd.ofEngine names en) signatures
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.spines⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.spines, h.store.universes⟩,
     h.cache.withSignatures signatures hsig, ?_, h.termStore⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_⟩
     · intro i l hl
