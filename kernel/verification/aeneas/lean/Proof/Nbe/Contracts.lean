@@ -462,8 +462,15 @@ def body_type (W : World) (names : verified_arena.Arena env.NameKey)
   Val2Contract W names (fun Δ a v τ => match a with
     | .lam _ σ b => InferD W Δ .full (σ.push v) b τ
     | _ => False) (Proof.Core.body_type fs)
-def conv_eta (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+/-- Eta conversion of a lambda and a neutral certifies both directions. -/
+def conv_eta (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self x y out, Proof.Core.conv_eta fs self x y = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
+      ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ x → G.UsableVal Δ y → IsLam a → b.IsNeutral →
+      EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
+        AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => ConvD W Δ'' a b ∧ ConvD W Δ'' b a)
 /-- Eta continuations compare fully checked applied bodies. -/
 def conv_eta_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
@@ -903,7 +910,15 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
         | _ => False))
       (by unfold Val2Contract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_eta.admissible
+      (fun f =>
+  ∀ self x y out, f self x y = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
+      ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ x → G.UsableVal Δ y → IsLam a → b.IsNeutral →
+      EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
+        AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => ConvD W Δ'' a b ∧ ConvD W Δ'' b a))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once.admissible
       (fun f =>

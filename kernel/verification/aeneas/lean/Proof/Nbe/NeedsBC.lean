@@ -107,4 +107,29 @@ def LambdaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
             Derives W Δ'' (.apply Q (.rigidVar x D) C) ∧
             Derives W Δ'' (.lamBodies P Q (.rigidVar x D) B C) ∧ ConvD W Δ'' B C)
 
+/-- The binder primitive lifts a verified eta continuation at a variable
+ fresh for the lambda, neutral, function type and both domains. -/
+def EtaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Contract.conv_eta_closure_call_once W names fs →
+  ∀ self dom p q out,
+    nbe.Engine.under
+      ⟨Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once fs⟩
+      self dom (p, q) = ok out →
+    ∀ G Δ d σ body h es (P D E : CVal), Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) p (.lam d σ body) →
+      ReadsVal (Rd.ofEngine names self) q (.neutral h es) → ReadsVal (Rd.ofEngine names self) dom D →
+      (CVal.lam d σ body).Below Δ.depth → (CVal.neutral h es).Below Δ.depth →
+      P.Below Δ.depth → D.Below Δ.depth → E.Below Δ.depth →
+      G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ dom →
+      EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
+        AtOrigin G' ((G.pairOrigin p q).join (G.handles.val dom)) Δ' fun Δ'' =>
+          ∃ x B C TL TC ps sc, σ.Fresh x ∧ (CVal.neutral h es).Fresh x ∧
+            P.Fresh x ∧ D.Fresh x ∧ E.Fresh x ∧
+            Derives W Δ'' (.apply (.lam d σ body) (.rigidVar x D) B) ∧
+            Derives W Δ'' (.apply (.neutral h es) (.rigidVar x D) C) ∧
+            InferD W (Δ''.rescope ps sc) .full (σ.push (.rigidVar x D)) body TL ∧
+            VTypeD W (Δ''.rescope ps sc) .full C TC ∧
+            ConvD W Δ'' TL TC ∧ ConvD W Δ'' B C)
+
 end Kernel.Proof.Nbe.NeedsBC
