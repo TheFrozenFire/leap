@@ -14,6 +14,14 @@ use crate::{
 /// The loose bound variables of every index from 64 on, as a bit set.
 pub const ALL_VARIABLES: u64 = u64::MAX;
 
+/// The index the next stored node gets, if the store has room. `u32::MAX` is
+/// never a node index: the engine's tables key on pairs packed with
+/// `u32::MAX` as the identity substitution, and the all-ones key marks their
+/// empty slots.
+fn next_index(len: usize) -> Option<u32> {
+    u32::try_from(len).ok().filter(|&index| index != u32::MAX)
+}
+
 /// What is known about a node without walking it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Meta {
@@ -180,7 +188,7 @@ impl Storage {
             return Some(index);
         }
         let free = var.checked_add(1)?;
-        let index = u32::try_from(self.nodes.len()).ok()?;
+        let index = next_index(self.nodes.len())?;
         self.nodes.push(Node::Free(var));
         self.meta.push(Meta {
             loose: 0,
@@ -294,7 +302,7 @@ impl Storage {
                 return Some(index);
             }
         }
-        let index = u32::try_from(self.nodes.len()).ok()?;
+        let index = next_index(self.nodes.len())?;
         let meta = self.meta_of(&node, leaf)?;
         let hint = use_hints.then(|| HintBucket::extend(self.hints.get_for_insert(&hash), index));
         self.nodes.push(node);
@@ -307,7 +315,7 @@ impl Storage {
     /// Append an imported compound node of stored children, with no lookup
     /// for an equal one.
     pub fn append(&mut self, node: Node, meta: Meta) -> u32 {
-        let index = u32::try_from(self.nodes.len()).expect("expression store exhausted");
+        let index = next_index(self.nodes.len()).expect("expression store exhausted");
         self.nodes.push(node);
         self.meta.push(meta);
         index

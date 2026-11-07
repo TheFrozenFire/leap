@@ -129,19 +129,6 @@ theorem node_append_reads {before after : term.Terms} {e : env.Environment}
   rw [hn, hi]
   simp
 
-private theorem expression_length_cast {length : Usize} {id : U32}
-    (h : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from length = ok (.Ok id)) :
-    id.val = length.val := by
-  have hs := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec length
-  rw [h] at hs
-  simp only [WP.spec_ok] at hs
-  by_cases hb : length.val ≤ U32.max
-  · obtain ⟨value, he, hv⟩ := hs.1 hb
-    cases core.result.Result.Ok.inj he
-    exact hv
-  · have he := hs.2 (Nat.lt_of_not_ge hb)
-    contradiction
-
 /-- Successful closed-syntax node construction preserves readings and validates every reused hint. -/
 theorem storage_node_reads {t : term.Terms} {e : env.Environment} {node leaf useHints x id storage}
     (hr : Terms.NodeReads t e noLocals node x)
@@ -175,10 +162,9 @@ theorem storage_node_reads {t : term.Terms} {e : env.Environment} {node leaf use
         clear h
         obtain ⟨converted, hcast, h⟩ := step
         cases converted with
-        | Err err => simp [core.result.Result.ok] at h
-        | Ok fresh =>
-          simp only [core.result.Result.ok, bind_ok] at h
-          have hf := (expression_length_cast hcast).trans (Levels.arena_len hlen)
+        | none => simp at h
+        | some fresh =>
+          have hf := (Terms.next_index_some.mp hcast).2.trans (Levels.arena_len hlen)
           have step := bind_eq_ok h
           clear h
           obtain ⟨metadata, _, h⟩ := step

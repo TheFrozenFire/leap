@@ -227,7 +227,7 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
     Inv W G Δ names { en with s := { en.s with vals := en.s.vals.set i { slot with whnf := whnf } } } where
   frame := by
     have hx := StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf
-    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_⟩
+    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro j l hl
       obtain ⟨info, term, ht, hj, hidx, hv, hr, he⟩ := h.frame.locals j l hl
       exact ⟨info, term, ht, hj, hidx, hv, hr.mono hx, he⟩
@@ -238,16 +238,21 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
   scope := h.scope
   world := by
     refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   store := by
-    refine ⟨h.store.extended, (fun w n l c sp hw => h.store.classes w n l c sp ?_), h.store.spines⟩
+    refine ⟨h.store.extended, (fun w n l c sp hw => h.store.classes w n l c sp ?_), h.store.emptySpine,
+      h.store.rootEnv.mono (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf), h.store.spines⟩
     rw [← slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w]
     exact hw
   cache := h.cache.setWhnf hi hs ha hd hsc hu hev
   handles := h.handles.setWhnf hs
+  termScopes := ⟨h.termScopes.declarations, fun w val hw huw => by
+    rw [slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf] at hw
+    exact h.termScopes.closures w val hw huw⟩
+  prefixes := h.prefixes.transfer (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf) rfl rfl
 
 
 /-- Weak-head reduction returns a derived reduct and records replayable memo evidence. -/

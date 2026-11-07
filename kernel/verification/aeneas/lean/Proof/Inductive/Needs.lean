@@ -20,7 +20,7 @@ theorem infer {W names} (h : EvaluatorCore W names) :
 /-- The evaluator's evaluation contract applies to the generated method called by `Checker.whnf`, `Checker.sort` and `Checker.defeq`. -/
 theorem eval {W names} (h : EvaluatorCore W names) :
     EvalContract W names nbe.Engine.eval := by
-  simpa only [Nbe.Contract.eval, Proof.Core.eval.eq_functions] using Nbe.CoreSpec.eval h
+  simpa only [Nbe.Contract.eval, Proof.Core.eval.eq_functions] using Nbe.CoreSpec.eval_contract h
 
 /-- Weak-head normalization has the evaluator's code-level derivation contract. -/
 theorem whnf {W names} (h : EvaluatorCore W names) :
