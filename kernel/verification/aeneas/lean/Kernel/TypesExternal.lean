@@ -2,6 +2,7 @@
 module
 public import Aeneas
 public import Kernel.Model.BigUintTypes
+public import Kernel.Model.StdTypes
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -24,27 +25,6 @@ set_option maxRecDepth 2048
     Visibility: public -/
 @[rust_type "core::mem::alignment::Alignment"]
 axiom core.mem.alignment.Alignment : Type
-
-/-- [core::array::iter::IntoIter]
-    Source: '/rustc/library/core/src/array/iter.rs', lines 20:0-20:38
-    Name pattern: [core::array::iter::IntoIter]
-    Visibility: public -/
-@[rust_type "core::array::iter::IntoIter"]
-axiom core.array.iter.IntoIter (T : Type _) (N : Std.Usize) : Type
-
-/-- [core::iter::adapters::filter::Filter]
-    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 21:0-21:23
-    Name pattern: [core::iter::adapters::filter::Filter]
-    Visibility: public -/
-@[rust_type "core::iter::adapters::filter::Filter"]
-axiom core.iter.adapters.filter.Filter (I : Type _) (P : Type _) : Type
-
-/-- [core::iter::adapters::chain::Chain]
-    Source: '/rustc/library/core/src/iter/adapters/chain.rs', lines 23:0-23:22
-    Name pattern: [core::iter::adapters::chain::Chain]
-    Visibility: public -/
-@[rust_type "core::iter::adapters::chain::Chain"]
-axiom core.iter.adapters.chain.Chain (A : Type _) (B : Type _) : Type
 
 /-- [std::collections::hash::map::HashMap]
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 245:0-250:1
@@ -99,27 +79,6 @@ axiom std.collections.hash.set.HashSet (T : Type _) (S : Type _) (A : Type _) :
     Visibility: public -/
 @[rust_type "core::mem::maybe_uninit::MaybeUninit"]
 axiom core.mem.maybe_uninit.MaybeUninit (T : Type _) : Type
-
-/-- [core::num::error::ParseIntError]
-    Source: '/rustc/library/core/src/num/error.rs', lines 69:0-69:24
-    Name pattern: [core::num::error::ParseIntError]
-    Visibility: public -/
-@[rust_type "core::num::error::ParseIntError"]
-axiom core.num.error.ParseIntError : Type
-
-/-- [core::str::error::Utf8Error]
-    Source: '/rustc/library/core/src/str/error.rs', lines 47:0-47:20
-    Name pattern: [core::str::error::Utf8Error]
-    Visibility: public -/
-@[rust_type "core::str::error::Utf8Error"]
-axiom core.str.error.Utf8Error : Type
-
-/-- [core::str::iter::Bytes]
-    Source: '/rustc/library/core/src/str/iter.rs', lines 284:0-284:20
-    Name pattern: [core::str::iter::Bytes]
-    Visibility: public -/
-@[rust_type "core::str::iter::Bytes"]
-axiom core.str.iter.Bytes : Type
 
 /-- [std::collections::hash::map::Iter]
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1575:0-1575:33
@@ -185,13 +144,6 @@ axiom std.sync.mpsc.SyncSender (T : Type _) : Type
     Visibility: public -/
 @[rust_type "std::sync::once_lock::OnceLock"]
 axiom std.sync.once_lock.OnceLock (T : Type _) : Type
-
-/-- [alloc::vec::drain::Drain]
-    Source: '/rustc/library/alloc/src/vec/drain.rs', lines 21:0-25:1
-    Name pattern: [alloc::vec::drain::Drain]
-    Visibility: public -/
-@[rust_type "alloc::vec::drain::Drain"]
-axiom alloc.vec.drain.Drain (T : Type _) (A : Type _) : Type
 
 /-- [rustc_hash::FxHasher]
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 65:0-65:19
