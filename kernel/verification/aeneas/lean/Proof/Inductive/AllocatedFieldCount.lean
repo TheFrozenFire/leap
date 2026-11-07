@@ -5,13 +5,13 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 namespace Kernel.Proof.Inductive
 
 /-- The field-allocation callback preserves every store invariant under a total ambient assignment. Its output always has a reading as a free local; counting fields does not depend on the ambient type of retained arena locals. -/
-theorem ctor_field_callback {environment locals}
+theorem ctor_field_callback {initialTerms environment locals}
     (names : Levels.NamesInjective environment.name_keys)
     (total : ∀ index, ∃ type, locals index = some type) :
     TelescopeCallback
       inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32ResultOptionU32Error
-      (fun _ _ => True) (fun _ _ value => value.isSome = true) environment locals := by
-  intro next accumulated before position domain raw after next' type valid environmentEq count invariant reading call
+      (fun _ _ => True) (fun _ _ value => value.isSome = true) initialTerms environment locals := by
+  intro next accumulated before position domain raw after next' type valid environmentEq count initialGrowth invariant reading call
   simp only [inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32ResultOptionU32Error.call_mut] at call
   obtain ⟨⟨verdict, middle, closure⟩, allocated, call⟩ := bind_eq_ok call
   dsimp! (config := {zeta := true, iota := true, proj := true}) only at allocated

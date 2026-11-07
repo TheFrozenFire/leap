@@ -17,15 +17,16 @@ inductive TelescopeOpened (accept : List ConLeche.Expr → ConLeche.Expr → Opt
       TelescopeOpened accept (accumulated ++ [value]) b suffix rest →
       TelescopeOpened accept accumulated (.forallE a b) (value :: suffix) rest
 
-/-- A telescope callback preserves declarations and all term-store invariants, retains existing readings, and supplies an exact mathematical reading and acceptance fact for its optional value. Its closure invariant follows the accumulated values. -/
+/-- A telescope callback over extensions of its captured term storage preserves declarations and all term-store invariants, retains existing readings, and supplies an exact mathematical reading and acceptance fact for its optional value. Its closure invariant follows the accumulated values. -/
 def TelescopeCallback {T : Type}
     (callback : core.ops.function.FnMut T (check.Checker × Usize × U32)
       ((core.result.Result (Option U32) error_ast.Error) × check.Checker))
     (valid : T → List ConLeche.Expr → Prop)
     (accept : List ConLeche.Expr → ConLeche.Expr → Option ConLeche.Expr → Prop)
-    (environment : env.Environment) (locals : U32 → Option ConLeche.Expr) : Prop :=
+    (initialTerms : term.Terms) (environment : env.Environment) (locals : U32 → Option ConLeche.Expr) : Prop :=
   ∀ next accumulated before position domain raw after next' type,
     valid next accumulated → before.en.env = environment → position.val = accumulated.length →
+    ReadingExtends initialTerms before.en.t environment environment →
     Terms.StoreInvariant before.en.t environment locals →
     ExprReads before.en.t environment locals domain type →
     callback.call_mut next (before, position, domain) = ok ((.Ok raw, after), next') →
@@ -47,9 +48,11 @@ theorem checker_telescope_loop_refines {T : Type}
     (valid : T → List ConLeche.Expr → Prop)
     (accept : List ConLeche.Expr → ConLeche.Expr → Option ConLeche.Expr → Prop)
     (environment : env.Environment) (locals : U32 → Option ConLeche.Expr)
-    (contract : TelescopeCallback callback valid accept environment locals) :
+    {initialTerms : term.Terms}
+    (contract : TelescopeCallback callback valid accept initialTerms environment locals) :
     ∀ before next values body out rest after accumulated source,
       before.en.env = environment → valid next accumulated →
+      ReadingExtends initialTerms before.en.t environment environment →
       Terms.StoreInvariant before.en.t environment locals →
       ExprReads before.en.t environment locals body source →
       List.Forall₂ (ExprReads before.en.t environment locals) values.val accumulated →
@@ -60,7 +63,7 @@ theorem checker_telescope_loop_refines {T : Type}
         List.Forall₂ (ExprReads after.en.t environment locals) out.val (accumulated ++ suffix) ∧
         ExprReads after.en.t environment locals rest result := by
   partial_induct check.Checker.telescope_loop
-  intro rec ih before next values body out rest after accumulated source envEq nextValid hw input inputs h
+  intro rec ih before next values body out rest after accumulated source envEq nextValid initialGrowth hw input inputs h
   have inputs' : List.Forall₂ (ExprReads before.en.t environment locals) values.deref.val accumulated := by
     simpa only [alloc.vec.Vec.deref, Slice.from_val] using inputs
   dsimp only at h
@@ -84,7 +87,8 @@ theorem checker_telescope_loop_refines {T : Type}
       obtain ⟨envMiddle, invMiddle, callbackGrowth, value, valueRead, accepted, validNext⟩ :=
         contract next accumulated {en := {before.en with t := terms}} (alloc.vec.Vec.len values)
           domain raw middle next' _ nextValid envEq
-          (by simpa only [alloc.vec.Vec.len_val] using inputs.length_eq) hw' domainRead' call
+          (by simpa only [alloc.vec.Vec.len_val] using inputs.length_eq)
+          (Terms.readingExtends_trans initialGrowth growth) hw' domainRead' call
       have firstGrowth := Terms.readingExtends_trans growth callbackGrowth
       cases raw with
       | none =>
@@ -112,7 +116,7 @@ theorem checker_telescope_loop_refines {T : Type}
             rw [Levels.vec_push_val push]
             exact List.rel_append (inputs.imp (fun _ _ r => r.mono firstGrowth)) (.cons valueRead .nil)
           obtain ⟨envAfter, invAfter, tailGrowth, suffix, result, opened, outputRead, resultRead⟩ :=
-            ih _ _ _ _ _ _ _ _ _ envMiddle validNext invMiddle inputTail valuesRead h
+            ih _ _ _ _ _ _ _ _ _ envMiddle validNext (Terms.readingExtends_trans initialGrowth firstGrowth) invMiddle inputTail valuesRead h
           exact ⟨envAfter, invAfter, Terms.readingExtends_trans firstGrowth tailGrowth,
             value :: suffix, result, .step accepted opened,
             by simpa only [Option.toList_some, List.append_assoc, List.singleton_append] using outputRead, resultRead⟩
@@ -131,7 +135,7 @@ theorem checker_telescope_refines {T : Type}
     {callback : core.ops.function.FnMut T (check.Checker × Usize × U32)
       ((core.result.Result (Option U32) error_ast.Error) × check.Checker)}
     {valid accept environment locals before next body out rest after source}
-    (contract : TelescopeCallback callback valid accept environment locals)
+    (contract : TelescopeCallback callback valid accept before.en.t environment locals)
     (envEq : before.en.env = environment) (nextValid : valid next [])
     (hw : Terms.StoreInvariant before.en.t environment locals)
     (input : ExprReads before.en.t environment locals body source)
@@ -142,7 +146,7 @@ theorem checker_telescope_refines {T : Type}
       List.Forall₂ (ExprReads after.en.t environment locals) out.val values ∧
       ExprReads after.en.t environment locals rest result := by
   simpa only [List.nil_append] using checker_telescope_loop_refines callback valid accept environment locals
-    contract before next _ body out rest after [] source envEq nextValid hw input
+    contract before next _ body out rest after [] source envEq nextValid ⟨.refl _, .refl _, .refl _⟩ hw input
     (by simp [alloc.vec.Vec.new]) h
 
 end Kernel.Proof.Inductive
