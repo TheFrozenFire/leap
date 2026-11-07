@@ -40,6 +40,15 @@ fn command() {
             let stamp = env::save(dir, &st, &env, env_names).expect("save");
             info.save(&dir.join("elab.bin"), stamp).expect("save elaboration data");
         }
+        Some("build-meta") => {
+            // build-meta META DIR: replace the elaboration data of the snapshot in DIR by META's.
+            let dir = std::path::Path::new(&args[3]);
+            let mut names = env::env_names(dir);
+            let m = std::fs::File::open(&args[2]).expect("open meta");
+            let info = info::Info::load(&mut names, std::io::BufReader::new(m));
+            let stamp = env::save_names(dir, &names).expect("save names");
+            info.save(&dir.join("elab.bin"), stamp).expect("save elaboration data");
+        }
         Some("rehash") => env::rehash(std::path::Path::new(&args[2])).expect("rehash"),
         Some("lparams") => {
             let (mut st, env, _) = env::load(std::path::Path::new(&args[2]));

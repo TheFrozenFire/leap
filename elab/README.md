@@ -4,6 +4,7 @@ An elaborator for Lean 4 terms in Rust, the first milestone of [a Lean stack in 
 
 ```sh
 cargo build --release && ./target/release/leap-elab build-env EXPORT META ENV_DIR   # environment snapshot from a lean4export stream and the elaboration data
+./target/release/leap-elab build-meta META ENV_DIR             # replace a snapshot's elaboration data (after META changes)
 ./build.sh                                                     # profile-guided build, trained on a tenth of the corpus
 ./target/release/leap-elab run ENV_DIR CORPUS OUT [-Dname=value]... [--only 0-99] [-v]   # elaborate the corpus
 ./score.sh OUT                                                 # build, elaborate, gate and print the scoreboard

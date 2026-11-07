@@ -197,10 +197,7 @@ impl R<'_> {
 /// against its name table records (see `load`).
 pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32) -> std::io::Result<u64> {
     std::fs::create_dir_all(dir)?;
-    st.names.save(dir)?;
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock");
-    let stamp = (t.as_nanos() as u64) ^ (std::process::id() as u64) << 48;
-    std::fs::write(dir.join("stamp.bin"), stamp.to_le_bytes())?;
+    let stamp = save_names(dir, &st.names)?;
     let mut w = W(Vec::new());
     w.u32(env_names);
     // Levels and level lists.
@@ -278,6 +275,32 @@ fn map(path: &Path) -> &'static [u8] {
     let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
     let m: &'static memmap2::Mmap = Box::leak(Box::new(m));
     &m[..]
+}
+
+/// Write the name table of the snapshot in `dir` with a new stamp, which it returns.
+pub fn save_names(dir: &Path, names: &Names) -> std::io::Result<u64> {
+    names.save(dir)?;
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock");
+    let stamp = (t.as_nanos() as u64) ^ (std::process::id() as u64) << 48;
+    std::fs::write(dir.join("stamp.bin"), stamp.to_le_bytes())?;
+    Ok(stamp)
+}
+
+/// The names the terms of the snapshot in `dir` mention, without those its elaboration data added.
+pub fn env_names(dir: &Path) -> Names {
+    let data = std::fs::read(dir.join("env.bin")).expect("env.bin");
+    let n = R(&data, 0).u32();
+    let all = Names::map_base(dir);
+    let mut names = Names::new();
+    for i in 1..n {
+        let part = match all.part(Name(i)) {
+            crate::name::Part::Str(s) => crate::name::Part::Str(names.sym(all.sym_str(s))),
+            p => p,
+        };
+        let m = names.mk(all.prefix(Name(i)), part);
+        assert_eq!(m, Name(i), "names of the environment in order");
+    }
+    names
 }
 
 /// The snapshot in `dir` and its stamp.
