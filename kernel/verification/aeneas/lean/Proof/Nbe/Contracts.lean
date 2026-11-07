@@ -617,8 +617,20 @@ def checked_head_type (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def conv_structure_eta (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def conv_structure_eta_loop (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_structure_eta_loop (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ iter self x y c sp induct params fields tx ty args e s s1 e1 s2 s3 e2 s4 s5 e3 out,
+    Proof.Core.conv_structure_eta_loop fs iter self x y c sp induct params fields tx ty args e
+      s s1 e1 s2 s3 e2 s4 s5 e3 = ok out →
+    ∀ G Δ X vs key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x X →
+      ScopedBy key X → UsableBy o (G.handles.val x) → key Δ.depth → o.Allows Δ →
+      ArgsIn (Rd.ofEngine names self) G key o args.data.val vs →
+      iter.end = fields → vs.length = params.val + fields.val → fields.val ≤ U32.max →
+      EnginePost W names G Δ self
+        (match out with | .inl en => (.Ok true, en) | .inr p => p)
+        (fun Δ' G' _ result => result = true → AtOrigin G' o Δ' fun Δ'' =>
+          Derives W Δ'' (.etaConvFields X induct iter.start.val
+            (vs.drop (params.val + iter.start.val))))
 /-- Conversion of two lambdas compares domains and fully checked bodies. -/
 def conv_lambdas (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
@@ -1079,7 +1091,21 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_structure_eta_loop.admissible
+      (fun f =>
+  ∀ iter self x y c sp induct params fields tx ty args e s s1 e1 s2 s3 e2 s4 s5 e3 out,
+    f iter self x y c sp induct params fields tx ty args e
+      s s1 e1 s2 s3 e2 s4 s5 e3 = ok out →
+    ∀ G Δ X vs key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x X →
+      ScopedBy key X → UsableBy o (G.handles.val x) → key Δ.depth → o.Allows Δ →
+      ArgsIn (Rd.ofEngine names self) G key o args.data.val vs →
+      iter.end = fields → vs.length = params.val + fields.val → fields.val ≤ U32.max →
+      EnginePost W names G Δ self
+        (match out with | .inl en => (.Ok true, en) | .inr p => p)
+        (fun Δ' G' _ result => result = true → AtOrigin G' o Δ' fun Δ'' =>
+          Derives W Δ'' (.etaConvFields X induct iter.start.val
+            (vs.drop (params.val + iter.start.val)))))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.conv_lambdas.admissible
       (fun f =>
