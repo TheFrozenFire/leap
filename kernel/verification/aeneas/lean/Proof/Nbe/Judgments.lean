@@ -895,8 +895,8 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.projType g s st n i τ)
   | projFieldsDone {Δ s n prop i T} : Derives W Δ (.projFields s n prop i i T T)
   | projFieldsUses {Δ s n prop f i T P D fv T' R} : f < i → Derives W Δ (.whnf T P) → IsPi P →
-      PiUses W P → Derives W Δ (.dom P D) → Derives W Δ (.propGuard prop D) →
-      Derives W Δ (.project s n f fv) → Derives W Δ (.inst P fv T') →
+      PiUses W P → (prop = true → Derives W Δ (.dom P D)) →
+      (prop = true → Derives W Δ (.propGuard prop D)) → Derives W Δ (.project s n f fv) → Derives W Δ (.inst P fv T') →
       Derives W Δ (.projFields s n prop (f + 1) i T' R) → Derives W Δ (.projFields s n prop f i T R)
   | projFieldsAvoids {Δ s n prop f i T P T' R} : f < i → Derives W Δ (.whnf T P) → IsPi P →
       PiAvoids W P → Derives W Δ (.inst P .unused T') →
