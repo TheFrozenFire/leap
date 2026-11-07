@@ -1,6 +1,6 @@
 import Proof.Nbe.Contracts
 
-open Aeneas Aeneas.Std
+open Aeneas Aeneas.Std Result
 
 namespace Kernel.Proof.Nbe.NeedsBE
 
@@ -36,5 +36,22 @@ theorem levelsComplete_of_construction {W en}
   have hex : ∃ u, Spec.LevelReads en.env.name_keys en.t.u.levels j u := ⟨u, hu⟩
   simp only [sourceLevels, dite_eq_left hex]
   rw [hu.functional hex.choose_spec]
+
+/-- Store construction obligation for interning a natural literal. -/
+def NatSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self n v self', nbe.Engine.nat self n = ok (v, self') → ∀ G Δ,
+    Inv W G Δ names self → EnginePost W names G Δ self (.Ok v, self')
+      (fun _ G' R r => ReadsVal R r (.nat n.val) ∧ G'.handles.val r = .independent)
+
+/-- Store construction obligation for extending a neutral by an elimination. -/
+def NeutralAppSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self f elim v self', nbe.Engine.neutral_app self f elim = ok (v, self') →
+    ∀ G Δ h es ce o, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) f (.neutral h es) →
+      Reads (Rd.ofEngine names self) .elim elim ce → o.Allows Δ →
+      (G.handles.val f).Refines o →
+      (∀ a, elim = .App a → (G.handles.val a).Refines o) →
+      EnginePost W names G Δ self (.Ok v, self')
+        (fun _ G' R r => ReadsVal R r (.neutral h (es ++ [ce])) ∧ (G'.handles.val r).Refines o)
 
 end Kernel.Proof.Nbe.NeedsBE
