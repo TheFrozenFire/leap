@@ -1,5 +1,4 @@
 import Proof.Reader.Cursor
-import Std.Tactic.BVDecide
 
 open Aeneas Aeneas.Std Result WP Proof.Fixpoint
 
@@ -28,13 +27,30 @@ private theorem trailingZeros_bit {width n i : Nat}
       | succ i => rw [Nat.testBit_succ]; exact ih (by omega)
     · omega
 
+private theorem newline_sub_bit (w : BitVec 64) (j : Nat) (hj : j < 8)
+    (h : w.extractLsb' (8 * j) 8 = 10#8) :
+    (w - 3472328296227680304#64).getLsbD (8 * j + 7) = true := by
+  have hs : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+  have hw := w.isLt
+  have he := congrArg BitVec.toNat h
+  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  all_goals
+    simp only [BitVec.extractLsb', BitVec.toNat_ofNat, Nat.shiftRight_eq_div_pow] at he
+    simp only [BitVec.getLsbD, BitVec.toNat_sub, Nat.testBit_eq_decide_div_mod_eq,
+      BitVec.toNat_ofNat, decide_eq_true_eq]
+    norm_num at he hw ⊢
+    omega
+
 /-- A newline byte sets the SWAR non-digit marker in its own byte, including subtraction borrows. -/
 private theorem newline_marker (w : BitVec 64) (j : Nat) (hj : j < 8)
     (h : w.extractLsb' (8 * j) 8 = 10#8) :
     ((((w - 3472328296227680304#64) + 8536140394893047414#64) |||
       (w - 3472328296227680304#64)) &&& 9259542123273814144#64).getLsbD (8 * j + 7) = true := by
-  have hs : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
-  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> bv_decide
+  have hsub := newline_sub_bit w j hj h
+  have hmask : (9259542123273814144#64).getLsbD (8 * j + 7) = true := by
+    have hs : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+    rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, hsub, hmask, Bool.or_true, Bool.and_self]
 
 private theorem from_le_bytes_extract (a : Array U8 8#usize) (j : Nat) (hj : j < 8) :
     (core.num.U64.from_le_bytes a).bv.extractLsb' (8 * j) 8 =
