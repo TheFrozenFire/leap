@@ -131,5 +131,16 @@ theorem declaration_names_coherent {before after : parse.Input} {decl value theo
           obtain ⟨⟨⟩, hs⟩ := hs
           exact hs))
 
+/-- Every successful ordinary constant record preserves structural interning, including immediate batch submission. -/
+theorem constant_names_coherent {before after : parse.Input} {value constant}
+    (hw : NamesCoherent before.env)
+    (h : parse.Input.constant before value constant = ok (.Ok (), after)) :
+    NamesCoherent after.env := by
+  unfold parse.Input.constant at h
+  repeat' (first
+    | exact declaration_names_coherent hw h
+    | (simp only [Result.ok.injEq, Prod.mk.injEq, reduceCtorEq, false_and] at h; done)
+    | dependency_step h)
+
 end
 end Kernel.Proof.Reader
