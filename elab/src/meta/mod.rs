@@ -236,8 +236,11 @@ pub struct Meta {
     snap_path: (usize, Vec<(Rc<Vec<SnapEntry>>, usize)>),
     /// Changes whenever an assignment is made or undone (not when one is replaced by an equivalent one).
     assign_epoch: u64,
-    /// Results of `instantiate_mvars` by term, valid in the epoch they were computed in.
-    imv_memo: Box<[(u32, u32, u64)]>,
+    /// Results of `instantiate_mvars` by term, with the assignment and undo epochs they were computed in.
+    imv_memo: Box<[(u32, u32, u64, u64)]>,
+    /// Changes on every change of the assignments other than a new assignment: undoing, overwriting, or a
+    /// change from outside. Between two values of `undo_epoch` assignments only grow.
+    pub undo_epoch: u64,
     /// Terms that `instantiate_mvars` returned or built, which are instantiated as of their epoch.
     imv_done: Box<[(u32, u64)]>,
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
@@ -337,7 +340,8 @@ impl Meta {
             snap_mark: None,
             snap_path: (0, Vec::new()),
             assign_epoch: 1,
-            imv_memo: vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
+            imv_memo: vec![(0, 0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
+            undo_epoch: 1,
             imv_done: vec![(0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
             whnf_memo: vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice(),
             infer_memo: vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
@@ -378,6 +382,7 @@ impl Meta {
         self.snap_mark = None;
         self.snap_path.1.clear();
         self.assign_epoch += 1;
+        self.undo_epoch += 1;
         self.postponed.clear();
         self.depth = 0;
         self.allow_level_assign = false;
@@ -582,6 +587,9 @@ impl Meta {
     }
     pub fn assign(&mut self, m: u32, v: Expr) {
         debug_assert!(self.massign[m as usize].is_none());
+        if self.massign[m as usize].is_some() {
+            self.undo_epoch += 1;
+        }
         self.assign_epoch += 1;
         self.massign[m as usize] = Some(v);
         self.trail.push(Undo::Assign(m));
@@ -602,6 +610,7 @@ impl Meta {
     /// Invalidate the memo tables after the state was changed from outside.
     pub fn bump_epoch(&mut self) {
         self.assign_epoch += 1;
+        self.undo_epoch += 1;
     }
     /// Replace an assignment by an equivalent one (path compression).
     pub fn reassign_pub(&mut self, m: u32, v: Expr) {
@@ -611,6 +620,9 @@ impl Meta {
         self.mark_m(m);
     }
     pub fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
+        if self.dassign.contains_key(&m) {
+            self.undo_epoch += 1;
+        }
         self.assign_epoch += 1;
         self.dassign.insert(m, Delayed { fvars, pending });
         self.trail.push(Undo::Delayed(m));
@@ -629,6 +641,9 @@ impl Meta {
         self.lassign[m as usize]
     }
     pub fn lassign_set(&mut self, m: u32, l: Level) {
+        if self.lassign[m as usize].is_some() {
+            self.undo_epoch += 1;
+        }
         self.assign_epoch += 1;
         self.lassign[m as usize] = Some(l);
         self.trail.push(Undo::LAssign(m));
@@ -655,6 +670,7 @@ impl Meta {
         }
         if self.trail.len() > s.trail {
             self.assign_epoch += 1;
+            self.undo_epoch += 1;
         }
         while self.trail.len() > s.trail {
             match self.trail.pop().unwrap() {

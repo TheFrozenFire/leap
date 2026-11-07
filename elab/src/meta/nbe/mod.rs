@@ -143,6 +143,8 @@ pub struct Arena {
     term_heads: Vec<(Expr, u32, H)>,
     /// The declaration's generation, which stamps `term_heads`.
     decl: u32,
+    /// Whether `whnfCore` may reduce applications of a constant, for the session.
+    core_heads: FxHashMap<Name, bool>,
     /// Matcher values with nested `dite` unfolded.
     dite: FxHashMap<Expr, Expr>,
 }

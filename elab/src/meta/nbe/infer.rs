@@ -253,9 +253,13 @@ impl Nbe {
     /// Strip `optParam`, `autoParam`, `outParam` and `semiOutParam`.
     fn v_consume_type_annotations(&mut self, mut v: V) -> V {
         loop {
-            let W::App(Head::Const(c, _), sp) = self.view(v) else {
+            let H::App(Head::Const(c, _), _) = self.hview(v) else {
                 return v;
             };
+            if c != self.k.opt_param && c != self.k.auto_param && c != self.k.out_param && c != self.k.semi_out_param {
+                return v;
+            }
+            let sp = self.spine(v);
             if (c == self.k.opt_param || c == self.k.auto_param) && sp.len() == 2 {
                 v = sp[0];
             } else if (c == self.k.out_param || c == self.k.semi_out_param) && sp.len() == 1 {
@@ -270,14 +274,14 @@ impl Nbe {
     pub(crate) fn v_is_proof(&mut self, v: V) -> bool {
         let q = match v.term() {
             Some(e) => self.is_proof_quick(e),
-            None => match self.view(v) {
-                W::App(Head::Alt(_), _) => LB3::Undef,
-                W::App(h, sp) => {
+            None => match self.hview(v) {
+                H::App(Head::Alt(_), _) => LB3::Undef,
+                H::App(h, n) => {
                     let f = self.head_expr(h);
-                    self.is_proof_quick_app(f, sp.len() as u32)
+                    self.is_proof_quick_app(f, n)
                 }
-                W::Bind(e, _) if matches!(self.st.get(e), E::Pi(..)) => LB3::False,
-                W::Atom(_) => LB3::False,
+                H::Bind(e, _) if matches!(self.st.get(e), E::Pi(..)) => LB3::False,
+                H::Atom(_) => LB3::False,
                 _ => LB3::Undef,
             },
         };
@@ -295,14 +299,14 @@ impl Nbe {
     pub(crate) fn v_is_prop(&mut self, t: V) -> bool {
         let q = match t.term() {
             Some(e) => self.is_prop_quick(e),
-            None => match self.view(t) {
-                W::App(Head::Alt(_), _) => LB3::Undef,
-                W::App(h, sp) => {
+            None => match self.hview(t) {
+                H::App(Head::Alt(_), _) => LB3::Undef,
+                H::App(h, n) => {
                     let f = self.head_expr(h);
-                    self.is_prop_quick_app(f, sp.len() as u32, &LSub::default())
+                    self.is_prop_quick_app(f, n, &LSub::default())
                 }
-                W::Bind(e, _) if matches!(self.st.get(e), E::Lam(..)) => LB3::False,
-                W::Atom(_) => LB3::False,
+                H::Bind(e, _) if matches!(self.st.get(e), E::Lam(..)) => LB3::False,
+                H::Atom(_) => LB3::False,
                 _ => LB3::Undef,
             },
         };

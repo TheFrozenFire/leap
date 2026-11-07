@@ -57,7 +57,7 @@ pub enum E {
 }
 
 /// The stored form of a node.
-#[derive(Clone, Copy, PartialEq, Eq, Pod, Zeroable, Hash, Debug)]
+#[derive(Clone, Copy, Eq, Pod, Zeroable, Hash, Debug)]
 #[repr(C)]
 pub struct Node {
     pub tag: u32,
@@ -65,6 +65,15 @@ pub struct Node {
     pub b: u32,
     pub c: u32,
     pub d: u32,
+}
+
+impl PartialEq for Node {
+    /// Field by field, compared in three words.
+    #[inline(always)]
+    fn eq(&self, o: &Node) -> bool {
+        let w = |n: &Node| (n.tag as u64 | (n.a as u64) << 32, n.b as u64 | (n.c as u64) << 32, n.d);
+        w(self) == w(o)
+    }
 }
 
 const T_BVAR: u32 = 0;
@@ -345,7 +354,7 @@ pub struct Exprs {
     /// One bit per hash slot, set for the hashes of persisted terms: most terms are not, and need no probe.
     pbits: Box<[u64]>,
     /// Direct-mapped cache in front of both tables: the last node interned per hash slot.
-    front: Box<[u32]>,
+    front: Box<[u32; FRONT_SIZE]>,
     pub bignats: Pool<BigUint>,
     pub strs: Pool<Box<str>>,
     base_len: u32,
@@ -357,6 +366,7 @@ pub struct Exprs {
 
 impl Exprs {
     pub fn new(base: Base<'static>, bignats: Vec<BigUint>, strs: Vec<Box<str>>) -> Exprs {
+        assert_eq!(base.nodes.len(), base.info.len(), "a base with a node count unlike its info count");
         let base_len = base.nodes.len() as u32;
         let mut e = Exprs {
             base_nodes: base.nodes,
@@ -367,7 +377,7 @@ impl Exprs {
             local: LocalTable::new(),
             ptable: LocalTable::new(),
             pbits: vec![0; PBITS_WORDS].into_boxed_slice(),
-            front: vec![FRONT_EMPTY; FRONT_SIZE].into_boxed_slice(),
+            front: vec![FRONT_EMPTY; FRONT_SIZE].into_boxed_slice().try_into().unwrap(),
             bignats: Pool::new(bignats),
             strs: Pool::new(strs),
             base_len,
@@ -380,7 +390,8 @@ impl Exprs {
     #[inline(always)]
     pub fn node(&self, e: Expr) -> &Node {
         if e.0 < self.base_len {
-            &self.base_nodes[e.0 as usize]
+            // SAFETY: `base_len` is the length of `base_nodes`.
+            unsafe { self.base_nodes.get_unchecked(e.0 as usize) }
         } else {
             self.nodes.at((e.0 - self.base_len) as usize)
         }
@@ -392,7 +403,8 @@ impl Exprs {
     #[inline(always)]
     pub fn info(&self, e: Expr) -> Info {
         if e.0 < self.base_len {
-            self.base_info[e.0 as usize]
+            // SAFETY: `base_len` is the length of `base_info`.
+            unsafe { *self.base_info.get_unchecked(e.0 as usize) }
         } else {
             *self.info.at((e.0 - self.base_len) as usize)
         }
@@ -513,6 +525,7 @@ impl Exprs {
         }
     }
 
+    #[inline]
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
         let h = hash_node(&n);
         let slot = (h >> (32 - FRONT_BITS)) as usize;
@@ -525,6 +538,7 @@ impl Exprs {
         e
     }
 
+    #[inline(never)]
     fn intern_slow(&mut self, lv: &LevelStore, n: Node, h: u32) -> Expr {
         if self.may_be_base(&n)
             && let Some(e) = self.base_find(&n, h)

@@ -86,14 +86,20 @@ impl Meta {
         if self.imv_done[slot] == (e.0, self.assign_epoch) {
             return e;
         }
-        let (k, v, ep) = self.imv_memo[slot];
-        if k == e.0 && ep == self.assign_epoch {
-            return Expr(v);
-        }
+        let (k, v, ep, uep) = self.imv_memo[slot];
+        // Instantiating an earlier instantiation gives the same term as long as assignments only grew.
+        let from = if k == e.0 && uep == self.undo_epoch {
+            if ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v)) {
+                return Expr(v);
+            }
+            Expr(v)
+        } else {
+            e
+        };
         let mut cache = self.st.pool.take();
-        let r = self.imv(e, &mut cache);
+        let r = self.imv(from, &mut cache);
         self.st.pool.give(cache);
-        self.imv_memo[slot] = (e.0, r.0, self.assign_epoch);
+        self.imv_memo[slot] = (e.0, r.0, self.assign_epoch, self.undo_epoch);
         r
     }
     pub fn instantiate_levels(&mut self, us: Levels) -> Levels {

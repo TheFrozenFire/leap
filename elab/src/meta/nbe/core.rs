@@ -325,15 +325,27 @@ impl Nbe {
         if !self.tick() {
             return e;
         }
-        if !self.st.has_mvar(e)
-            && let Some(&r) = self.caches.whnf.get(&(e, self.transparency))
-        {
-            return r;
+        // Results for terms with metavariables hold while no assignment changes.
+        let use_cache = !self.st.has_mvar(e);
+        let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - crate::meta::IMV_MEMO_BITS)) as usize;
+        if use_cache {
+            if let Some(&r) = self.caches.whnf.get(&(e, self.transparency)) {
+                return r;
+            }
+        } else {
+            let (k, r, ep, t) = self.m.whnf_memo[slot];
+            if k == e.0 && t == self.m.transparency && ep == self.m.assign_epoch {
+                return Expr(r);
+            }
         }
-        self.v_scope(|m| {
+        let r = self.v_scope(|m| {
             let v = m.v_whnf(V::ex(e));
             m.quote(v)
-        })
+        });
+        if !use_cache {
+            self.m.whnf_memo[slot] = (e.0, r.0, self.m.assign_epoch, self.m.transparency);
+        }
+        r
     }
     pub fn whnf_at(&mut self, t: Transparency, e: Expr) -> Expr {
         self.with_transparency(t, |m| m.whnf(e))
