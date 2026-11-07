@@ -92,14 +92,15 @@ Instruction counts are user-mode instructions of the whole process (`perf stat -
 
 For comparison on the same host, sokonanoda (revision `9a021b6`, built as the Arena builds it, for the native processor and profile-guided) executes 30.0 G instructions on init and 540 G on Mathlib. Wall times on this shared host vary with its load; the idle-machine figures in the summary are for revision `0bd12f8`, before the profile-guided build, run scheduling and the hash table.
 
-Two CompPoly declarations of the verification corpus, each checked alone by leap-elab's gate on CompPoly's environment (instructions net of loading the environment, within the gate's budget of 120 CPU seconds), once with stock Lean's own proof term from the export and once with leap-elab's:
+Three declarations of the verification corpus, each checked alone by leap-elab's gate on its project's environment (instructions net of loading the environment, within the gate's budget of 120 CPU seconds), once with stock Lean's own proof term from the export and once with leap-elab's. Where stock's proof is an auxiliary lemma (`_proof_1_1`, which the gate trusts), the lemma's value is the one checked:
 
 | Declaration | leap-kernel, stock's term | leap-kernel, leap-elab's term | stock Lean, elaborating and checking |
 | --- | ---: | ---: | ---: |
-| `KoalaBear.sextic_trace_chain`, a 258-step `by rfl` over KoalaBear field arithmetic | over 841 G (budget) | the same term | 0.31 G |
-| `Montgomery.Native64x4.subLimbs_borrow_eq_one_iff`, `omega` over `UInt64` limbs | 0.89 G | over 559 G (budget) | 0.098 G |
+| CompPoly `KoalaBear.sextic_trace_chain`, a 258-step `by rfl` over KoalaBear field arithmetic | over 841 G (budget) | the same term | 0.31 G |
+| CompPoly `Montgomery.Native64x4.subLimbs_borrow_eq_one_iff`, `omega` over `UInt64` limbs | over 699 G (budget) | over 559 G (budget) | 0.098 G |
+| CompStark `CompStark.Iop.wideBatch5Statement_secureRo`, `decide +kernel` | over 995 G (budget) | the same term | 0.009 G |
 
-The first is leap-kernel's: on stock's own term it is thousands of times slower than Lean's kernel at this field arithmetic by `rfl`. The second is leap-elab's proof term, not the kernel.
+On stock's own terms leap-kernel is thousands of times slower than Lean's kernel at this verification-style computation: arithmetic reduced by `rfl`, the `decide` evaluations of an `omega` proof, and a `Decidable` instance reduced by `decide +kernel`.
 
 ## What the semantic argument would prove
 

@@ -462,6 +462,20 @@ impl<C: Core> Elab<C> {
     /// The number of arguments `ty` expects (binders after `whnf`), and whether its result has a
     /// metavariable head (`getExpectedNumArgsAux`).
     pub(super) fn expected_num_args(&mut self, ty: Expr) -> (usize, bool) {
+        // Binders over an application of an inductive type: the telescope would end there, as it is its own weak
+        // head normal form.
+        let mut body = ty;
+        let mut n = 0;
+        while let E::Pi(_, _, _, b) = self.m.st_ref().get(body) {
+            body = b;
+            n += 1;
+        }
+        let h = self.m.st_ref().app_fn(body);
+        if let Some(c) = self.m.st_ref().const_name(h)
+            && matches!(self.m.const_kind(c), Some(crate::env::Kind::Induct { .. }))
+        {
+            return (n, false);
+        }
         let saved = self.m.lctx();
         let (xs, body) = self.m.forall_telescope_reducing(ty);
         self.m.set_lctx(saved);
@@ -475,16 +489,22 @@ impl<C: Core> Elab<C> {
         let mut t = ty;
         let mut ms = Vec::new();
         let mut bis = Vec::new();
+        // The binders of `t` refer to `ms[start..]`, substituted into each domain and, when reducing, the body.
+        let mut start = 0;
         while ms.len() < n {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                t = self.m.st().instantiate_rev(t, &ms[start..]);
+                start = ms.len();
                 t = self.m.whnf(t);
             }
             let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { break };
+            let d = self.m.st().instantiate_rev(d, &ms[start..]);
             let mv = self.m.new_mvar(d, MKind::Natural);
             ms.push(mv);
             bis.push(bi);
-            t = self.m.st().instantiate1(b, mv);
+            t = b;
         }
+        let t = self.m.st().instantiate_rev(t, &ms[start..]);
         (ms, bis, t)
     }
 

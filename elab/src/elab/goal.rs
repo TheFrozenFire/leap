@@ -409,4 +409,108 @@ impl<C: Core> Elab<C> {
         let ng = self.mvar_id(tag_goal);
         self.intro_n(ng, args.len() + rfls.len(), &[], false, true)
     }
+
+    /// Lean's `mkNoConfusion`: from `h : a = b` between constructor applications, a proof of `target`
+    /// when the constructors differ (`False.elim (noConfusion_of_Nat T.ctorIdx h)`), else, by the
+    /// constructor's `noConfusion`, a proof of `(field equations → target) → target`.
+    pub(super) fn mk_no_confusion(&mut self, target: Expr, h: Expr) -> R<Expr> {
+        let ht = self.m.infer(h)?;
+        let ht = self.m.whnf(ht);
+        let Some((alpha, a, b)) = self.match_eq(ht) else { return err("noConfusion: equality expected") };
+        let alpha = self.m.whnf(alpha);
+        let (ind, iargs) = self.m.st_ref().app_args(alpha);
+        let E::Const(iname, us) = self.m.st_ref().get(ind) else { return err("noConfusion: inductive type expected") };
+        let us = self.m.st_ref().lv.list_get(us).to_vec();
+        let u = self.m.get_level(target)?;
+        let (Some((ca, fa)), Some((cb, fb))) = (self.ctor_app(a), self.ctor_app(b)) else {
+            return err("noConfusion: no manifest constructors");
+        };
+        let (Some(crate::env::Kind::Ctor { cidx: ia, nparams, .. }), Some(crate::env::Kind::Ctor { cidx: ib, .. })) =
+            (self.m.const_kind(ca).cloned(), self.m.const_kind(cb).cloned())
+        else {
+            return err("noConfusion: constructor expected");
+        };
+        if ia != ib {
+            let ci = self.m.st().names.str(iname, "ctorIdx");
+            if self.m.find(ci).is_none() {
+                return err("noConfusion: missing ctorIdx");
+            }
+            let ci = self.m.st().cnst(ci, &us);
+            let ctor_idx = self.m.st().apps(ci, &iargs);
+            let v = self.m.get_level(alpha)?;
+            let nc = self.mk_const_app("noConfusion_of_Nat", &[v], &[alpha, ctor_idx, a, b, h]);
+            return Ok(self.mk_const_app("False.elim", &[u], &[target, nc]));
+        }
+        let (f1, f2) = (&fa[nparams as usize..], &fb[nparams as usize..]);
+        if f1.is_empty() {
+            let pn = self.m.n("P");
+            let saved = self.m.lctx();
+            let p = self.m.push_local(pn, target, None, BI::Default, false);
+            let r = self.m.mk_lambda(&[p], p);
+            self.m.set_lctx(saved);
+            return r;
+        }
+        let nc = self.m.st().names.str(ca, "noConfusion");
+        let Some(arity) = self.m.find(nc).map(|c| c.ty) else { return err("noConfusion: missing the constructor's noConfusion") };
+        let mut arity_n = 0;
+        let mut t = arity;
+        while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+            arity_n += 1;
+            t = b;
+        }
+        let mut lv = vec![u];
+        lv.extend(us);
+        let mut args: Vec<Expr> = iargs[..nparams as usize].to_vec();
+        args.push(target);
+        args.extend_from_slice(f1);
+        args.extend_from_slice(f2);
+        let nc = self.m.st().cnst(nc, &lv);
+        let mut e = self.m.st().apps(nc, &args);
+        let ind_eqs = arity_n - (nparams as usize + f1.len() + f2.len() + 3);
+        let next_domain = |me: &mut Self, e: Expr| -> R<Expr> {
+            let t = me.m.infer(e)?;
+            let t = me.m.whnf(t);
+            let E::Pi(_, _, d, _) = me.m.st_ref().get(t) else { return err("noConfusion: unexpected type") };
+            Ok(me.m.whnf(d))
+        };
+        for _ in 0..ind_eqs {
+            let eq = next_domain(self, e)?;
+            let (f, xs) = self.m.st_ref().app_args(eq);
+            let heq = self.m.st_ref().const_name(f) == Some(self.m.n("HEq"));
+            let refl = if heq {
+                let lv = self.m.get_level(xs[0])?;
+                self.mk_const_app("HEq.refl", &[lv], &[xs[0], xs[1]])
+            } else {
+                self.mk_eq_refl(xs[1])?
+            };
+            e = self.m.st().app(e, refl);
+        }
+        let eq = next_domain(self, e)?;
+        let heq = self.m.st_ref().const_name(self.m.st_ref().app_fn(eq)) == Some(self.m.n("HEq"));
+        let h = if heq {
+            let lv = self.m.get_level(alpha)?;
+            self.mk_const_app("heq_of_eq", &[lv], &[alpha, a, b, h])
+        } else {
+            h
+        };
+        Ok(self.m.st().app(e, h))
+    }
+
+    /// Lean's `constructorApp'?` after `whnf`: the constructor and the arguments of `e`, a numeral
+    /// as `Nat.zero` or `Nat.succ`.
+    fn ctor_app(&mut self, e: Expr) -> Option<(Name, Vec<Expr>)> {
+        let e = self.m.whnf(e);
+        match self.m.st_ref().get(e) {
+            E::Nat(0) => Some((self.m.k().nat_zero, Vec::new())),
+            E::Nat(k) => {
+                let p = self.m.st().nat_lit(k - 1);
+                Some((self.m.k().nat_succ, vec![p]))
+            }
+            E::BigNat(_) => None,
+            _ => {
+                let c = self.m.is_constructor_app(e)?;
+                Some((c, self.m.st_ref().app_args(e).1.to_vec()))
+            }
+        }
+    }
 }

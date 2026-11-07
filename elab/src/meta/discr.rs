@@ -253,6 +253,19 @@ impl Meta {
     /// The key of `e` and its arguments to visit (last first); in match mode (`getMatch`) a
     /// metavariable is `other`, so that only patterns' wildcards match it.
     fn dt_key_args_mode(&mut self, e: Expr, root: bool, is_match: bool) -> R<(Key, Vec<Expr>)> {
+        // Without metavariables the key depends only on the term and the reduction settings, fixed in a declaration.
+        if self.st.ex.has_any_mvar(e) {
+            return self.dt_key_args_mode_go(e, root, is_match);
+        }
+        let mk = (e, root as u32 | (is_match as u32) << 1 | (self.transparency as u32) << 2 | self.cfg.bits() << 8);
+        if let Some(r) = self.caches.dt_key.get(&mk) {
+            return Ok(r.clone());
+        }
+        let r = self.dt_key_args_mode_go(e, root, is_match)?;
+        self.caches.dt_key.insert(mk, r.clone());
+        Ok(r)
+    }
+    fn dt_key_args_mode_go(&mut self, e: Expr, root: bool, is_match: bool) -> R<(Key, Vec<Expr>)> {
         let e = self.dt_reduce(e, root);
         if !root && let Some(k) = self.numeral_key(e) {
             return Ok((k, Vec::new()));
