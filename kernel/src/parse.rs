@@ -1,10 +1,11 @@
-use crate::ingest::{Exact, ExprRecord, Index, LevelRecord, NamePart, Record};
+use crate::ingest::{Exact, ExprRecord, Index, LevelRecord, NamePart, Record, exactly, index};
+use crate::json::Value;
 use crate::nbe::Store;
 use crate::{check::Result, env::*, term::*};
 use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde_json::Value;
 use std::io::Read;
+use std::num::NonZeroUsize;
 
 /// Exporters normally number records consecutively from zero. Store that
 /// prefix directly; arbitrary sparse and unbounded indices keep their exact
@@ -66,25 +67,14 @@ impl FromIterator<(Index, u32)> for IndexMap {
         result
     }
 }
-fn natural(v: &Value) -> Result<BigUint> {
-    if let Some(n) = v.as_u64() {
-        return Ok(n.into());
+fn has_duplicates(names: &[Name]) -> bool {
+    let mut seen = FxHashSet::default();
+    for &n in names {
+        if !seen.insert(n) {
+            return true;
+        }
     }
-    let Some(n) = v.as_number() else {
-        return Err("expected natural number".into());
-    };
-    let text = n.to_string();
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("expected natural number".into());
-    }
-    text.parse().map_err(|_| "invalid natural number".into())
-}
-fn index(v: &Value) -> Result<Index> {
-    if let Some(n) = v.as_u64() {
-        Ok(Index::Small(n))
-    } else {
-        Ok(Index::Big(Box::new(natural(v)?)))
-    }
+    false
 }
 
 /// Check the initial record: format metadata and nothing else.
@@ -92,17 +82,31 @@ fn metadata(record: Record) -> Result<()> {
     let Record::Other(v) = record else {
         return Err("initial record must contain only metadata".into());
     };
-    if v.as_object().is_none_or(|object| object.len() != 1) {
+    if !v.is_object() || v.len() != 1 {
         return Err("initial record must contain only metadata".into());
     }
-    let version = string(field(field(field(&v, "meta")?, "format")?, "version")?)?;
-    if !version
-        .strip_prefix("3.1.")
-        .is_some_and(|patch| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()))
+    let version = v
+        .field("meta")?
+        .field("format")?
+        .field("version")?
+        .as_str()?;
+    let version = version.as_bytes();
+    if !(version.len() > 4
+        && version.starts_with(b"3.1.")
+        && version[4..].iter().all(u8::is_ascii_digit))
     {
         return Err("unsupported export format".into());
     }
     Ok(())
+}
+
+/// The kinds of declaration records besides inductives and quotients.
+#[derive(Clone, Copy, PartialEq)]
+enum Constant {
+    Axiom,
+    Definition,
+    Opaque,
+    Theorem,
 }
 
 pub struct Input {
@@ -112,9 +116,9 @@ pub struct Input {
     levels: IndexMap,
     exprs: IndexMap,
     pub count: usize,
-    threads: usize,
+    threads: NonZeroUsize,
     jobs: Vec<Job>,
-    pending: Vec<std::thread::JoinHandle<(Result<()>, Store)>>,
+    pending: Vec<std::thread::JoinHandle<Outcome>>,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
     /// The value store of the term-level checks of one inductive or
@@ -122,37 +126,21 @@ pub struct Input {
     pub checks: Store,
     dependencies: Vec<bool>,
 }
-pub fn number(v: &Value) -> Result<u64> {
-    v.as_u64()
-        .ok_or_else(|| "expected nonnegative integer".into())
-}
-/// Fail unless `v` is an object whose members are exactly `keys`.
-pub fn exactly(v: &Value, keys: &[&str]) -> Result<()> {
-    match v.as_object() {
-        Some(o) if o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)) => Ok(()),
-        _ => Err(format!("expected an object with exactly the members {keys:?}").into()),
-    }
-}
-pub fn field<'a>(v: &'a Value, k: &str) -> Result<&'a Value> {
-    v.get(k).ok_or_else(|| format!("missing field {k}").into())
-}
 /// A count from the input. Counts are at most `u32::MAX`, so sums of a few
 /// of them cannot overflow.
-pub fn uint(v: &Value, k: &str) -> Result<usize> {
-    u32::try_from(number(field(v, k)?)?)
+pub fn uint(v: Value<'_>, k: &str) -> Result<usize> {
+    let n = v
+        .field(k)?
+        .as_u64()
+        .map_err(|_| "expected nonnegative integer")?;
+    u32::try_from(n)
         .map(|n| n as usize)
         .map_err(|_| "integer too large".into())
 }
-pub fn flag(v: &Value, k: &str) -> Result<bool> {
-    field(v, k)?
+pub fn flag(v: Value<'_>, k: &str) -> Result<bool> {
+    v.field(k)?
         .as_bool()
-        .ok_or_else(|| format!("expected boolean {k}").into())
-}
-pub fn array(v: &Value) -> Result<&Vec<Value>> {
-    v.as_array().ok_or_else(|| "expected array".into())
-}
-pub fn string(v: &Value) -> Result<&str> {
-    v.as_str().ok_or_else(|| "expected string".into())
+        .map_err(|_| format!("expected boolean {k}").into())
 }
 impl Drop for Input {
     fn drop(&mut self) {
@@ -160,7 +148,7 @@ impl Drop for Input {
     }
 }
 impl Input {
-    pub fn new(threads: usize) -> Self {
+    pub fn new(threads: NonZeroUsize) -> Self {
         Self {
             t: Terms::new(),
             env: Environment::new(),
@@ -176,37 +164,42 @@ impl Input {
             dependencies: Vec::new(),
         }
     }
-    pub fn name(&self, v: &Value) -> Result<Name> {
+    pub fn name(&self, v: Value<'_>) -> Result<Name> {
         self.names
             .get(&index(v)?)
             .copied()
             .ok_or_else(|| "unknown name index".into())
     }
-    pub fn expr(&self, v: &Value) -> Result<Expr> {
+    pub fn expr(&self, v: Value<'_>) -> Result<Expr> {
         self.exprs
             .get(&index(v)?)
             .copied()
             .ok_or_else(|| "unknown expression index".into())
     }
-    pub fn names(&self, v: &Value) -> Result<Vec<Name>> {
-        array(v)?.iter().map(|v| self.name(v)).collect()
+    pub fn names(&self, v: Value<'_>) -> Result<Vec<Name>> {
+        let mut names = Vec::new();
+        for v in v.elements()? {
+            names.push(self.name(v)?);
+        }
+        Ok(names)
     }
-    pub fn base_decl(&self, v: &Value, kind: Kind) -> Result<Decl> {
-        let ps = self.names(field(v, "levelParams")?)?;
-        let mut seen = FxHashSet::default();
-        if ps.iter().any(|n| !seen.insert(*n)) {
+    pub fn base_decl(&self, v: Value<'_>, kind: Kind) -> Result<Decl> {
+        let ps = self.names(v.field("levelParams")?)?;
+        if has_duplicates(&ps) {
             return Err("duplicate universe parameters".into());
         }
+        let name = self.name(v.field("name")?)?;
+        let ty = self.expr(v.field("type")?)?;
+        let unsafe_ = match v.get("isUnsafe") {
+            Some(u) => u.as_bool().map_err(|_| "invalid isUnsafe")?,
+            None => false,
+        };
         Ok(Decl {
-            name: self.name(field(v, "name")?)?,
+            name,
             params: ps,
-            ty: self.expr(field(v, "type")?)?,
+            ty,
             kind,
-            unsafe_: v
-                .get("isUnsafe")
-                .map(|v| v.as_bool().ok_or("invalid isUnsafe"))
-                .transpose()?
-                .unwrap_or(false),
+            unsafe_,
             partial: false,
         })
     }
@@ -222,10 +215,6 @@ impl Input {
         }
         let mut lines = 0;
         let mut doc = crate::json::Document::default();
-        let mut decode = |line: &[u8]| {
-            let line = std::str::from_utf8(line).map_err(|_| "input is not valid UTF-8")?;
-            crate::ingest::decode(&mut doc, line)
-        };
         crate::ingest::lines(input, |line_no, rest| {
             lines = line_no;
             if line_no > 1 {
@@ -240,13 +229,7 @@ impl Input {
                 }
             }
             let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
-            let line = &rest[..len];
-            let result = if line_no == 1 {
-                decode(line).and_then(metadata)
-            } else {
-                decode(line).and_then(|record| self.commit(record))
-            };
-            result
+            self.general_line(&mut doc, line_no == 1, &rest[..len])
                 .map(|()| len)
                 .map_err(|e| e.context(&format!("line {line_no}")))
         })?;
@@ -280,18 +263,40 @@ impl Input {
         }
         self.flush()
     }
-    pub fn commit(&mut self, record: Record) -> Result<()> {
-        match record {
-            Record::Name(id, prefix, part) => self.name_record(id, prefix, part),
-            Record::Level(id, level) => self.level_record(id, level),
-            Record::Expr(id, expr) => self.expr_record(id, expr),
-            Record::Other(v) => {
-                let cp = self.t.checkpoint();
-                self.record(&v)?;
-                self.t.rewind(cp);
-                Ok(())
-            }
+    /// Read a line with the general reader and commit it; the first line is
+    /// the metadata.
+    fn general_line(
+        &mut self,
+        doc: &mut crate::json::Document,
+        first: bool,
+        line: &[u8],
+    ) -> Result<()> {
+        let line = std::str::from_utf8(line).map_err(|_| "input is not valid UTF-8")?;
+        let record = crate::ingest::decode(doc, line)?;
+        if first {
+            metadata(record)
+        } else {
+            self.commit(record)
         }
+    }
+    pub fn commit(&mut self, record: Record<'_>) -> Result<()> {
+        if let Some(v) = self.commit_term(record)? {
+            let cp = self.t.checkpoint();
+            self.record(v)?;
+            self.t.rewind(cp);
+        }
+        Ok(())
+    }
+    /// Commit a name, universe or expression record. Any other record is
+    /// handed back uncommitted.
+    pub fn commit_term<'a>(&mut self, record: Record<'a>) -> Result<Option<Value<'a>>> {
+        match record {
+            Record::Name(id, prefix, part) => self.name_record(id, prefix, part)?,
+            Record::Level(id, level) => self.level_record(id, level)?,
+            Record::Expr(id, expr) => self.expr_record(id, expr)?,
+            Record::Other(v) => return Ok(Some(v)),
+        }
+        Ok(None)
     }
     /// Commit the line at the start of `rest` if it has one of the layouts
     /// that make up nearly all of an export (applications, binders,
@@ -507,9 +512,11 @@ impl Input {
     }
     /// Add a declaration record (anything but a name, universe or
     /// expression record).
-    pub fn record(&mut self, v: &Value) -> Result<()> {
-        let object = v.as_object().ok_or("export record must be an object")?;
-        if object.len() != 1 {
+    pub fn record(&mut self, v: Value<'_>) -> Result<()> {
+        if !v.is_object() {
+            return Err("export record must be an object".into());
+        }
+        if v.len() != 1 {
             return Err("record must contain exactly one constructor".into());
         }
         if let Some(v) = v.get("inductive") {
@@ -522,10 +529,25 @@ impl Input {
             self.count += 1;
             return Ok(());
         }
-        for (key, members) in [
-            ("axiom", &["name", "levelParams", "type", "isUnsafe"][..]),
-            (
-                "def",
+        for (key, c) in [
+            ("axiom", Constant::Axiom),
+            ("def", Constant::Definition),
+            ("opaque", Constant::Opaque),
+            ("thm", Constant::Theorem),
+        ] {
+            if let Some(v) = v.get(key) {
+                return self.constant(v, c);
+            }
+        }
+        Err("unknown record".into())
+    }
+    /// Add the record `v` of an axiom, definition, opaque constant or
+    /// theorem.
+    fn constant(&mut self, v: Value<'_>, c: Constant) -> Result<()> {
+        match c {
+            Constant::Axiom => exactly(v, &["name", "levelParams", "type", "isUnsafe"])?,
+            Constant::Definition => exactly(
+                v,
                 &[
                     "name",
                     "levelParams",
@@ -535,59 +557,55 @@ impl Input {
                     "safety",
                     "all",
                 ],
-            ),
-            (
-                "opaque",
+            )?,
+            Constant::Opaque => exactly(
+                v,
                 &["name", "levelParams", "type", "value", "isUnsafe", "all"],
-            ),
-            ("thm", &["name", "levelParams", "type", "value", "all"]),
-        ] {
-            if let Some(v) = v.get(key) {
-                exactly(v, members)?;
-                let kind = if key == "def" {
-                    let value = self.expr(field(v, "value")?)?;
-                    let h = field(v, "hints")?;
-                    let hints = if h == "abbrev" {
-                        Hints::Abbrev
-                    } else if h == "opaque" {
-                        Hints::Opaque
-                    } else {
-                        exactly(h, &["regular"])?;
-                        Hints::Regular(
-                            u32::try_from(uint(h, "regular")?)
-                                .map_err(|_| "definition height too big")?,
-                        )
-                    };
-                    Kind::Definition { value, hints }
-                } else if key == "axiom" {
-                    Kind::Axiom
+            )?,
+            Constant::Theorem => exactly(v, &["name", "levelParams", "type", "value", "all"])?,
+        };
+        let kind = match c {
+            Constant::Definition => {
+                let value = self.expr(v.field("value")?)?;
+                let h = v.field("hints")?;
+                let hint = h.as_str().ok();
+                let hints = if hint.as_deref() == Some("abbrev") {
+                    Hints::Abbrev
+                } else if hint.as_deref() == Some("opaque") {
+                    Hints::Opaque
                 } else {
-                    Kind::Opaque
+                    exactly(h, &["regular"])?;
+                    Hints::Regular(
+                        u32::try_from(uint(h, "regular")?)
+                            .map_err(|_| "definition height too big")?,
+                    )
                 };
-                if matches!(key, "axiom" | "opaque") {
-                    flag(v, "isUnsafe")?;
-                }
-                if key != "axiom" {
-                    self.names(field(v, "all")?)?;
-                }
-                let mut d = self.base_decl(v, kind)?;
-                if key == "def" {
-                    match string(field(v, "safety")?)? {
-                        "safe" => {}
-                        "unsafe" => d.unsafe_ = true,
-                        "partial" => d.partial = true,
-                        _ => return Err("unknown definition safety".into()),
-                    }
-                }
-                let value = if key == "axiom" {
-                    None
-                } else {
-                    Some(self.expr(field(v, "value")?)?)
-                };
-                return self.declaration(d, value, key == "thm");
+                Kind::Definition { value, hints }
+            }
+            Constant::Axiom => Kind::Axiom,
+            Constant::Opaque | Constant::Theorem => Kind::Opaque,
+        };
+        if matches!(c, Constant::Axiom | Constant::Opaque) {
+            flag(v, "isUnsafe")?;
+        }
+        if c != Constant::Axiom {
+            self.names(v.field("all")?)?;
+        }
+        let mut d = self.base_decl(v, kind)?;
+        if c == Constant::Definition {
+            match &*v.field("safety")?.as_str()? {
+                "safe" => {}
+                "unsafe" => d.unsafe_ = true,
+                "partial" => d.partial = true,
+                _ => return Err("unknown definition safety".into()),
             }
         }
-        Err("unknown record".into())
+        let value = if c == Constant::Axiom {
+            None
+        } else {
+            Some(self.expr(v.field("value")?)?)
+        };
+        self.declaration(d, value, c == Constant::Theorem)
     }
     /// Add an axiom, definition, opaque constant or theorem and queue it for
     /// checking.
@@ -643,8 +661,7 @@ impl Input {
         };
         c.literal(b",\"levelParams\":[")?;
         let params = self.name_list(&mut c)?;
-        let mut seen = FxHashSet::default();
-        if params.iter().any(|n| !seen.insert(*n)) {
+        if has_duplicates(&params) {
             return None;
         }
         c.literal(b",\"name\":")?;
@@ -754,7 +771,9 @@ impl Input {
                     result.add(r);
                     self.stores.push(store);
                 }
-                Err(_) => result.add(Err("worker panic".into())),
+                // A worker catches the panics of its runs, so one that died
+                // did so before it claimed any.
+                Err(_) => result.add(Err((0, "worker panic".into()))),
             }
         }
         crate::verified_driver::Results::finish(result)
@@ -773,7 +792,7 @@ impl Input {
         // export share most of their subterms, and so the worker's caches.
         let jobs = std::sync::Arc::new(std::mem::take(&mut self.jobs));
         let env = std::sync::Arc::new(self.env.snapshot_for_checking());
-        let workers = crate::verified_driver::workers(self.threads, jobs.len());
+        let workers = crate::verified_driver::workers(self.threads.get(), jobs.len());
         let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         for _ in 0..workers {
             let mut terms = self.t.fork();
@@ -788,7 +807,9 @@ impl Input {
                 .stack_size(STACK_BYTES)
                 .spawn(move || {
                     let base = terms.checkpoint();
-                    let r = (|| {
+                    // The first job of the run being checked.
+                    let mut at = 0;
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         loop {
                             // Long runs while much of the batch is left, short
                             // ones towards its end, so that workers finish together.
@@ -803,24 +824,25 @@ impl Input {
                                 },
                             );
                             let Ok(start) = claim else { break };
+                            at = start;
                             let left = jobs.len() - start;
                             let end =
                                 start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
-                            for job in &jobs[start..end] {
-                                if std::env::var_os("KERNEL_PROGRESS").is_some() {
-                                    eprintln!("checking {}", env.names[job.decl.name as usize]);
-                                }
-                                check_job(&mut terms, &env, &mut store, job)
-                                    .map_err(|e| e.context(&env.names[job.decl.name as usize]))?;
-                                if store.size() > STORE_BYTES {
-                                    store.clear();
-                                    terms.rewind(base);
-                                }
-                            }
+                            check_run(&mut terms, &env, &mut store, &jobs[start..end], base)?;
                         }
                         Ok(())
-                    })();
-                    (r, store)
+                    }));
+                    // Runs are claimed in increasing order, and each worker
+                    // checks its runs in order and stops at its first error,
+                    // which it reports keyed by the first job of its run. So
+                    // every run before the earliest of the reported errors was
+                    // claimed and checked without error, and that error is the
+                    // one of the first failing job, as one worker would find.
+                    match r {
+                        Ok(r) => (r.map_err(|e| (at, e)), store),
+                        // A store left by a panic is not kept.
+                        Err(_) => (Err((at, "worker panic".into())), Store::default()),
+                    }
                 })
                 .map_err(|e| e.to_string())?;
             self.pending.push(handle);
@@ -841,19 +863,76 @@ const BATCH: usize = 32768;
 const MIN_RUN: usize = 16;
 const MAX_RUN: usize = 4096;
 
+/// What a worker yields: its first error, keyed by the first job of the run
+/// it occurred in, and its value store.
+type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store);
+
 struct Job {
     decl: Decl,
     value: Option<Expr>,
     theorem: bool,
 }
-fn check_job(t: &mut Terms, env: &Environment, store: &mut Store, job: &Job) -> Result<()> {
-    crate::builtins::validate(t, env, &job.decl)?;
+/// Check a run of jobs on one worker, clearing the store (and the terms
+/// added since `base`) when it outgrows its budget.
+fn check_run(
+    t: &mut Terms,
+    env: &Environment,
+    store: &mut Store,
+    jobs: &[Job],
+    base: (usize, usize),
+) -> Result<()> {
+    let (checked, kept, r) = check_jobs(std::mem::take(t), env, std::mem::take(store), jobs, base);
+    *t = checked;
+    *store = kept;
+    r
+}
+
+/// `check_run` on the term storage and store it owns, which it hands back
+/// with its verdict.
+fn check_jobs(
+    mut t: Terms,
+    env: &Environment,
+    mut store: Store,
+    jobs: &[Job],
+    base: (usize, usize),
+) -> (Terms, Store, Result<()>) {
+    for job in jobs {
+        if std::env::var_os("KERNEL_PROGRESS").is_some() {
+            eprintln!("checking {}", env.names[job.decl.name as usize]);
+        }
+        let (checked, kept, r) = check_job(t, env, store, job);
+        t = checked;
+        store = kept;
+        if let Err(e) = r {
+            return (t, store, Err(e.context(&env.names[job.decl.name as usize])));
+        }
+        if store.size() > STORE_BYTES {
+            store.clear();
+            t.rewind(base);
+        }
+    }
+    (t, store, Ok(()))
+}
+
+fn check_job(
+    mut t: Terms,
+    env: &Environment,
+    store: Store,
+    job: &Job,
+) -> (Terms, Store, Result<()>) {
+    if let Err(e) = crate::builtins::validate(&mut t, env, &job.decl) {
+        return (t, store, Err(e));
+    }
     crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn input_with(threads: usize) -> Input {
+        Input::new(NonZeroUsize::new(threads).unwrap())
+    }
 
     #[test]
     fn export_indices_match_an_exact_map_under_sparse_and_dense_updates() {
@@ -904,7 +983,7 @@ mod tests {
             r#"{"ie":7,"lam":{"binderInfo":"strictImplicit","body":6,"name":1,"type":2}}"#,
             r#"{"app":{"arg":7,"fn":6},"ie":8}"#,
         ];
-        let (mut fast, mut general) = (Input::new(1), Input::new(1));
+        let (mut fast, mut general) = (input_with(1), input_with(1));
         let mut doc = crate::json::Document::default();
         let mut fast_lines = 0;
         for line in lines {
@@ -968,7 +1047,7 @@ mod tests {
             r#"{"def":{"all":[2],"hints":"abbrev","levelParams":[],"name":2,"safety":"safe","type":1,"value":2}}"#,
             r#"{"thm":{"all":[4],"levelParams":[3],"name":4,"type":1,"value":2}}"#,
         ];
-        let (mut fast, mut general) = (Input::new(1), Input::new(1));
+        let (mut fast, mut general) = (input_with(1), input_with(1));
         let mut doc = crate::json::Document::default();
         for line in setup {
             for input in [&mut fast, &mut general] {
@@ -1013,15 +1092,18 @@ mod tests {
             format!(
                 "{metadata}{{\"in\":{{\"$serde_json::private::Number\":\"1\"}},\"str\":{{\"pre\":0,\"str\":\"A\"}}}}\n"
             ),
+            format!(
+                "{metadata}{{\"in\":1,\"str\":{{\"pre\":0,\"str\":\"A\"}}}}\n{{\"il\":1,\"succ\":0}}\n{{\"ie\":0,\"sort\":1}}\n{{\"axiom\":{{\"isUnsafe\":false,\"levelParams\":[],\"name\":{{\"$serde_json::private::Number\":\"1\"}},\"type\":0}}}}\n"
+            ),
         ];
         for source in bad {
-            assert!(Input::new(16).read(source.as_bytes(), None).is_err());
+            assert!(input_with(16).read(source.as_bytes(), None).is_err());
         }
         for source in [
             "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"left\":{\"shared\":0},\"right\":{\"shared\":1}}}\n".to_owned(),
             "{\"meta\":{\"format\":{\"version\":\"3.1.0\"},\"text\":\"{\\\"x\\\":1,\\\"x\\\":2}\"}}\n".to_owned(),
             format!("{metadata}{{\"in\":1,\"str\":{{\"pre\":0,\"str\":\"$serde_json::private::Number\"}}}}\n"),
-        ] {assert!(Input::new(16).read(source.as_bytes(), None).is_ok());}
+        ] {assert!(input_with(16).read(source.as_bytes(), None).is_ok());}
     }
 
     #[test]
@@ -1043,7 +1125,7 @@ mod tests {
             ),
         ] {
             let read =
-                |line: &str| Input::new(1).read(format!("{prefix}{line}\n").as_bytes(), None);
+                |line: &str| input_with(1).read(format!("{prefix}{line}\n").as_bytes(), None);
             assert!(read(valid).is_ok(), "{valid}");
             assert!(read(extended).is_err(), "{extended}");
         }
@@ -1063,7 +1145,7 @@ mod tests {
         ] {
             for threads in [1, 16] {
                 assert_eq!(
-                    Input::new(threads).read(source.as_bytes(), None).is_ok(),
+                    input_with(threads).read(source.as_bytes(), None).is_ok(),
                     valid
                 );
             }
@@ -1081,7 +1163,7 @@ mod tests {
                 include_str!("../verification/counterexamples/string-false.ndjson"),
                 include_str!("../verification/counterexamples/string-wrong-constructor.ndjson"),
             ] {
-                assert!(Input::new(threads).read(source.as_bytes(), None).is_err());
+                assert!(input_with(threads).read(source.as_bytes(), None).is_err());
             }
         }
     }
@@ -1093,7 +1175,7 @@ mod tests {
             include_str!("../verification/counterexamples/sorry-axiom.ndjson"),
         ] {
             for threads in [1, 2, 16] {
-                Input::new(threads).read(source.as_bytes(), None).unwrap();
+                input_with(threads).read(source.as_bytes(), None).unwrap();
             }
         }
     }
@@ -1102,29 +1184,34 @@ mod tests {
     fn custom_nat_definition_uses_its_supplied_computation_rules() {
         let source = include_str!("../verification/counterexamples/arithmetic-ordinary.ndjson");
         for threads in [1, 2, 16] {
-            Input::new(threads).read(source.as_bytes(), None).unwrap();
+            input_with(threads).read(source.as_bytes(), None).unwrap();
         }
     }
     #[test]
     fn literal_constructor_typing_accepts_valid_custom_string_definitions() {
         let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
         for threads in [1, 2, 16] {
-            Input::new(threads).read(source.as_bytes(), None).unwrap();
+            input_with(threads).read(source.as_bytes(), None).unwrap();
         }
     }
     #[test]
     fn long_string_constructor_inference_uses_checked_tail_results() {
         let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
         let mut generated = String::new();
+        let mut doc = crate::json::Document::default();
         for line in source.lines() {
-            let mut record: Value = serde_json::from_str(line).unwrap();
-            if let Some(value) = record.get_mut("strVal") {
-                *value = Value::String("a".repeat(20_000));
+            let record = doc.parse(line).unwrap();
+            match record.get("strVal") {
+                Some(_) => generated.push_str(&format!(
+                    "{{\"ie\":{},\"strVal\":\"{}\"}}",
+                    record.field("ie").unwrap().as_u64().unwrap(),
+                    "a".repeat(20_000)
+                )),
+                None => generated.push_str(line),
             }
-            generated.push_str(&serde_json::to_string(&record).unwrap());
             generated.push('\n');
         }
-        Input::new(2).read(generated.as_bytes(), None).unwrap();
+        input_with(2).read(generated.as_bytes(), None).unwrap();
     }
     #[test]
     fn indices_and_numeric_name_components_are_unbounded_naturals() {
@@ -1136,7 +1223,7 @@ mod tests {
 {"ie":1,"sort":1}
 {"def":{"name":2,"levelParams":[],"type":1,"value":184467440737095516161,"hints":"abbrev","safety":"safe","all":[2]}}
 "#;
-        let mut input = Input::new(1);
+        let mut input = input_with(1);
         input.read(source.as_bytes(), None).unwrap();
         assert_eq!(input.count, 1);
     }
@@ -1151,7 +1238,7 @@ mod tests {
 {"def":{"name":2,"levelParams":[],"type":0,"value":1,"hints":"abbrev","safety":"safe","all":[2]}}
 {"axiom":{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}
 "#;
-        let mut input = Input::new(2);
+        let mut input = input_with(2);
         assert!(
             input
                 .read(text.as_bytes(), None)
@@ -1159,5 +1246,31 @@ mod tests {
                 .to_string()
                 .contains("unknown constant")
         );
+    }
+
+    #[test]
+    fn the_first_failing_declaration_is_reported_whatever_the_schedule() {
+        let mut text = String::from(
+            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n{\"ie\":0,\"sort\":0}\n{\"il\":1,\"succ\":0}\n{\"ie\":1,\"sort\":1}\n",
+        );
+        // `Sort 0 : Sort 1` holds and `Sort 0 : Sort 0` fails, from the 1000th
+        // declaration on at every 50th.
+        for i in 1..4000 {
+            let ty = if i >= 1000 && i % 50 == 0 { 0 } else { 1 };
+            text.push_str(&format!(
+                "{{\"in\":{i},\"str\":{{\"pre\":0,\"str\":\"D{i}\"}}}}\n{{\"def\":{{\"name\":{i},\"levelParams\":[],\"type\":{ty},\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[{i}]}}}}\n"
+            ));
+        }
+        let first = input_with(1)
+            .read(text.as_bytes(), None)
+            .unwrap_err()
+            .to_string();
+        assert!(first.starts_with("D1000: "), "{first}");
+        for threads in [2, 16, 256] {
+            for _ in 0..4 {
+                let error = input_with(threads).read(text.as_bytes(), None).unwrap_err();
+                assert_eq!(error.to_string(), first);
+            }
+        }
     }
 }

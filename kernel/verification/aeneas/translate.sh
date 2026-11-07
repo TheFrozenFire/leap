@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Translate the kernel to Lean with Charon and Aeneas (github.com/zksecurity/aeneas-pp, branch leap-kernel, at the
+# revision lean/lakefile.lean requires). The generated Types.lean and Funs.lean land in the Lean project lean/, which
+# provides the external types and functions (lean/Kernel/*External.lean); `lake build` in lean/ checks them.
+# lean/Kernel/Generated.stamp records the inputs of the translation (see check.sh).
+# Usage: CHARON=<charon binary> AENEAS=<aeneas binary> translate.sh [aeneas options]
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+kernel=$(cd "$here/../.." && pwd)
+llbc=$kernel/target/aeneas/kernel.llbc
+mkdir -p "$(dirname "$llbc")"
+
+# The translation covers the sequential semantics of reading and checking an export. These items
+# are the concurrent and process-level shell around it, which Aeneas does not model; they stay
+# opaque and are trusted, under the contract lean/Kernel/Shell.lean states:
+# - main: process entry, thread and exit-status plumbing;
+# - ingest::lines: the reader thread handing blocks of lines to the line consumer in order;
+# - Input::submit and Input::finish: scheduling runs of jobs on worker threads (each run is
+#   checked by check_run) and joining the workers' results.
+opaque=(
+  leap_kernel::main
+  leap_kernel::ingest::lines
+  leap_kernel::parse::_::submit
+  leap_kernel::parse::_::finish
+)
+
+# The Aeneas binary must be the revision whose Lean library the project builds against.
+aeneas_rev=$("${AENEAS:?}" -version | awk '{print $2}')
+pinned_rev=$(sed -n 's/^require aeneas from git .* @ "\([0-9a-f]*\)".*/\1/p' "$here/lean/lakefile.lean")
+if [[ "$pinned_rev" != "$aeneas_rev"* ]]; then
+  echo "translate.sh: Aeneas is at $aeneas_rev, lean/lakefile.lean requires $pinned_rev" >&2
+  exit 1
+fi
+
+cd "$kernel"
+"${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
+  "${opaque[@]/#/--opaque=}" --dest-file "$llbc"
+# Aeneas translates the function bodies sequentially: in parallel the translation takes several
+# times longer.
+"${AENEAS:?}" -backend lean -split-files -strict-joins -loops-to-rec -filter-trait-methods -sequential \
+  -subdir Kernel -namespace Kernel \
+  "$@" -dest "$here/lean" "$llbc"
+{
+  echo "sources $("$here/sources-digest.sh")"
+  echo "generated $("$here/generated-digest.sh")"
+  echo "charon $("$CHARON" version)"
+  echo "aeneas $aeneas_rev"
+} > "$here/lean/Kernel/Generated.stamp"

@@ -30,7 +30,7 @@ impl Input {
                 record.and_then(metadata)
             } else {
                 record.and_then(|r| match r {
-                    Record::Other(v) => self.trusted_record(&v),
+                    Record::Other(v) => self.trusted_record(v),
                     r => self.commit(r),
                 })
             };
@@ -48,18 +48,19 @@ impl Input {
         Ok(())
     }
 
-    fn trusted_record(&mut self, v: &Value) -> Result<()> {
+    fn trusted_record(&mut self, v: Value<'_>) -> Result<()> {
         if v.get("inductive").is_some() || v.get("quot").is_some() {
             return self.record(v);
         }
         for key in ["axiom", "def", "opaque", "thm"] {
             if let Some(v) = v.get(key) {
                 let kind = if key == "def" {
-                    let value = self.expr(field(v, "value")?)?;
-                    let h = field(v, "hints")?;
-                    let hints = if h == "abbrev" {
+                    let value = self.expr(v.field("value")?)?;
+                    let h = v.field("hints")?;
+                    let hint = h.as_str().ok();
+                    let hints = if hint.as_deref() == Some("abbrev") {
                         Hints::Abbrev
-                    } else if h == "opaque" {
+                    } else if hint.as_deref() == Some("opaque") {
                         Hints::Opaque
                     } else {
                         Hints::Regular(u32::try_from(uint(h, "regular")?).map_err(|_| "definition height too big")?)

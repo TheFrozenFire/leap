@@ -7,6 +7,8 @@
   verdict (it declines, times out or crashes) we must decline or run out of time or memory too.
 - `catalog/`: langbench-eval's soundness-bug witnesses, which must be rejected.
 - `official-findings/`: inputs the official kernel wrongly accepts, which must be rejected.
+- `slices/`: valid proofs by computation from verification projects (`tests/slices/`, made by
+  `tests/slice.py`), which must be accepted within the timeout.
 
 A rejected input that declares unsafe or partial constants may be declined instead: this
 checker does not vouch for unsafe code, and declining does not accept it.
@@ -83,29 +85,43 @@ def rejected_cases():
             yield expected, f"{prefix}/{path.relative_to(root)}", path, TIMEOUT
 
 
-def run(case):
-    expected, name, path, timeout = case
+def slice_cases():
+    for path in sorted((ROOT / "tests/slices").glob("*.ndjson.gz")):
+        yield ACCEPT, f"slices/{path.name}", path, TIMEOUT
+
+
+def check(path, timeout, threads):
+    """Check the input at `path` with `threads` checking threads: the outcome (an exit code,
+    "timeout" or "out-of-memory") and what the checker wrote to standard error."""
     data = gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes()
     try:
         process = subprocess.run(
             ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={MEMORY}", "-p", "MemorySwapMax=0", str(BINARY)],
             input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            timeout=timeout, env={**os.environ, "KERNEL_THREADS": "2"},
+            timeout=timeout, env={**os.environ, "KERNEL_THREADS": str(threads)},
         )
         actual, detail = str(process.returncode), process.stderr.decode(errors="replace").strip()
         if process.returncode in (-9, 137):
             actual = "out-of-memory"
     except subprocess.TimeoutExpired:
         actual, detail = "timeout", ""
+    return actual, detail
+
+
+def cases():
+    return list(arena_cases()) + list(conleche_cases()) + list(rejected_cases()) + list(slice_cases())
+
+
+def run(case):
+    expected, name, path, timeout = case
+    actual, detail = check(path, timeout, 2)
     return actual in expected, "/".join(sorted(expected)), actual, name, detail.splitlines()[-1][:200] if detail else ""
 
 
 def main():
-    cases = list(arena_cases()) + list(conleche_cases()) + list(rejected_cases())
-    if len(sys.argv) > 1:
-        cases = [c for c in cases if any(f in c[1] for f in sys.argv[1:])]
+    selected = [c for c in cases() if len(sys.argv) == 1 or any(f in c[1] for f in sys.argv[1:])]
     with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get("REGRESS_JOBS", "4"))) as pool:
-        results = list(pool.map(run, cases))
+        results = list(pool.map(run, selected))
     failures = [r for r in results if not r[0]]
     for _, expected, actual, name, detail in failures:
         print(f"FAIL {name}: expected {expected}, got {actual}  {detail}")

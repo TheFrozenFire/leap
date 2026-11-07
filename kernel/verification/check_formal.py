@@ -236,10 +236,15 @@ with tempfile.TemporaryDirectory(prefix='verus-run-',dir=ROOT/'target') as temp:
         ('driver-zero-workers',driver_body.replace(
             '{if configured<jobs {configured} else {jobs}}','{0}'),error_body,
             driver_proof,1,'workers','verified_driver'),
-        ('driver-forget-first-error',driver_body.replace(
-            '{if self.result.is_ok() {self.result=next;}}','{self.result=next;}'),error_body,
+        ('driver-forget-error',driver_body.replace(
+            '(Ok(()),_)=>true,\n                (Err(_),Ok(()))=>false,',
+            '(Ok(()),_)=>true,\n                (Err(_),Ok(()))=>true,'),error_body,
             driver_proof,1,'add','verified_driver'),
-        ('driver-successful-finish',driver_body.replace('{this.result}','{Ok(())}'),error_body,
+        ('driver-later-error',driver_body.replace(
+            '(Err((k,_)),Err((j,_)))=>*j<*k,','(Err((k,_)),Err((j,_)))=>true,'),error_body,
+            driver_proof,1,'add','verified_driver'),
+        ('driver-successful-finish',driver_body.replace(
+            '{match this.result {Ok(())=>Ok(()),Err((_,e))=>Err(e)}}','{Ok(())}'),error_body,
             driver_proof,1,'finish','verified_driver'),
         ('driver-zero-error-status',driver_body,error_body.replace(
             '{match self {Self::Invalid(_)=>1i32,Self::Unsupported(_)=>2i32}}','{0}'),
