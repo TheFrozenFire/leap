@@ -45,4 +45,8 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
 def mkError (msg : String) : Exception :=
   .error .missing (MessageData.ofFormat (.text msg))
 
+/-- The message of exception `e`. -/
+def exceptionToString (e : Exception) : IO String :=
+  e.toMessageData.toString
+
 end Leap
