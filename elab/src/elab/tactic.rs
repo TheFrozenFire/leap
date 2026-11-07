@@ -444,6 +444,12 @@ impl<C: Core> Elab<C> {
             *goals = out;
             return Ok(());
         }
+        if k == kk.tactic_beta_reduce {
+            return self.tac_beta_reduce(stx, goals);
+        }
+        if k == kk.tactic_apply_at {
+            return self.tac_apply_at(stx, goals);
+        }
         if k == kk.tactic_swap {
             // Batteries' `swap` is `pick_goal 2`.
             if goals.len() < 2 {
@@ -789,11 +795,9 @@ impl<C: Core> Elab<C> {
         Ok(nondep)
     }
 
-    fn tac_apply(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let g = self.main_goal(goals)?;
-        self.enter_goal(g);
-        // `elabTermForApply`: an identifier as it resolves (`resolveId?`), otherwise the term without
-        // expected type.
+    /// `elabTermForApply`: an identifier as it resolves (`resolveId?`), otherwise the term without
+    /// expected type, its instances free to wait for a later unification (`mayPostpone`).
+    pub(super) fn elab_term_for_apply(&mut self, stx: &Syntax) -> R<Expr> {
         let resolved = match stx.ident_name() {
             Some(n) => match self.resolve_name(n, stx.pre(), &[]) {
                 Ok(mut cs) if cs.len() == 1 && cs[0].1.is_empty() => Some(cs.remove(0).0),
@@ -803,10 +807,15 @@ impl<C: Core> Elab<C> {
         };
         let e = match resolved {
             Some(e) => e,
-            // Instances may wait for the unification with the target (`mayPostpone`).
             None => self.with_synthesize_as(Postpone::Yes, |el| el.elab_term(stx, None, true, false))?,
         };
-        let e = self.m.instantiate_mvars(e);
+        Ok(self.m.instantiate_mvars(e))
+    }
+
+    fn tac_apply(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        self.enter_goal(g);
+        let e = self.elab_term_for_apply(stx)?;
         let new = self.apply_core(g, e)?;
         self.synthesize(Postpone::No)?;
         goals.splice(0..1, new);

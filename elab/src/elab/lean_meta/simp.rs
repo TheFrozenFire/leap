@@ -72,8 +72,6 @@ pub struct Counts {
     pub fallback: FxHashMap<String, (u64, u64)>,
 }
 
-const DEFAULT_PRIO: usize = 1000;
-
 /// Lean's `BEq Origin`: declarations by name and direction, the others by key.
 fn origin_eq(a: O, b: O) -> bool {
     unsafe {
@@ -253,9 +251,10 @@ fn closest(bases: &[(O, O)], t: O, set: usize, eq: &impl Fn(O, O) -> bool) -> (O
 /// What a `Simp.Context` and `Methods` map to, or why they do not.
 struct Mapped {
     ctx: SimpCtx,
-    decls: Vec<(Name, bool, bool)>,
-    /// Theorem terms (references held), whether post, and the key of their origin (what erases them).
-    terms: Vec<(O, bool, Name)>,
+    /// Declarations: name, direction, whether post, priority.
+    decls: Vec<(Name, bool, bool, u32)>,
+    /// Theorem terms (references held), whether post, the key of their origin (what erases them), priority.
+    terms: Vec<(O, bool, Name, u32)>,
 }
 
 fn unmapped<T>(why: &str) -> Result<T, String> {
@@ -266,7 +265,7 @@ fn unmapped<T>(why: &str) -> Result<T, String> {
 fn config(cfg: O, max_discharge: u32) -> Result<SimpCfg, String> {
     let b = |i: usize| unsafe { *ctor_scalar(cfg, 3, i) };
     // Fields the native simp has no counterpart for, at their defaults.
-    for (i, d, n) in [(0, 0, "contextual"), (2, 0, "singlePass"), (6, 0, "etaStruct"), (9, 0, "decide"), (10, 0, "arith"), (11, 0, "autoUnfold"), (14, 0, "ground"), (15, 0, "unfoldPartialApp"), (17, 1, "index"), (23, 1, "congrConsts"), (24, 1, "bitVecOfNat")] {
+    for (i, d, n) in [(2, 0, "singlePass"), (6, 0, "etaStruct"), (9, 0, "decide"), (10, 0, "arith"), (11, 0, "autoUnfold"), (14, 0, "ground"), (15, 0, "unfoldPartialApp"), (17, 1, "index"), (23, 1, "congrConsts"), (24, 1, "bitVecOfNat")] {
         if b(i) != d {
             return Err(format!("config {n}"));
         }
@@ -283,7 +282,7 @@ fn config(cfg: O, max_discharge: u32) -> Result<SimpCfg, String> {
         _ => return unmapped("config reductions"),
     };
     let max_steps = nat_value(unsafe { ctor_get(cfg, 0) }).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
-    Ok(SimpCfg { max_steps, max_discharge_depth: max_discharge, dsimp: b(12) == 1, fail_if_unchanged: b(13) == 1, zeta_delta: b(16) == 1, neutral })
+    Ok(SimpCfg { max_steps, max_discharge_depth: max_discharge, dsimp: b(12) == 1, fail_if_unchanged: b(13) == 1, zeta_delta: b(16) == 1, neutral, contextual: b(0) == 1 })
 }
 
 /// The closure's function name, when `c` is one with `fixed` arguments.
@@ -386,14 +385,14 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>) -> Result<Mapp
         }
         for th in added {
             let (prio, post, origin, lps, proof) = unsafe { (ctor_get(th, 3), *ctor_scalar(th, 5, 0) != 0, ctor_get(th, 4), ctor_get(th, 1), ctor_get(th, 2)) };
-            if nat_value(prio) != Some(DEFAULT_PRIO as u64) {
-                return unmapped("a theorem priority");
-            }
+            let Some(prio) = nat_value(prio).and_then(|p| u32::try_from(p).ok()) else {
+                return unmapped("a theorem priority beyond u32");
+            };
             if unsafe { tag(origin) } == 0 {
                 let n = native_name(&mut rt.host, unsafe { ctor_get(origin, 0) });
                 let inv = unsafe { *ctor_scalar(origin, 1, 1) != 0 };
-                if !decls.contains(&(n, inv, post)) {
-                    decls.push((n, inv, post));
+                if !decls.iter().any(|&(m, i, p, _)| (m, i, p) == (n, inv, post)) {
+                    decls.push((n, inv, post, prio));
                 }
             } else {
                 if unsafe { array_size(lps) } > 0 {
@@ -401,7 +400,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>) -> Result<Mapp
                 }
                 inc(proof);
                 let key = native_name(&mut rt.host, unsafe { ctor_get(origin, 0) });
-                terms.push((proof, post, key));
+                terms.push((proof, post, key, prio));
             }
         }
         let mut erased = Vec::new();
@@ -555,7 +554,7 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let t = crate::instr::count();
     let r = native_simp(rt, &mut m, a[0] as O);
     let t_simp = crate::instr::count();
-    for &(p, _, _) in &m.terms {
+    for &(p, _, _, _) in &m.terms {
         dec(p);
     }
     drop(m);
@@ -598,12 +597,12 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// The native simp of `e` (borrowed) with the theorems `m` adds.
 fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
     let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0));
-    for &(n, inv, post) in &m.decls {
-        rt.host.elab().add_local_thm(&mut m.ctx, n, inv, !post, Some(n))?;
+    for &(n, inv, post, prio) in &m.decls {
+        rt.host.elab().add_local_thm(&mut m.ctx, n, inv, !post, Some(n), prio)?;
     }
-    for &(p, post, key) in &m.terms {
+    for &(p, post, key, prio) in &m.terms {
         let h = to_expr(&mut rt.host, p).map_err(tr)?;
-        rt.host.elab().add_hyp_thm_as(&mut m.ctx, h, false, !post, Some(key))?;
+        rt.host.elab().add_hyp_thm_as(&mut m.ctx, h, false, !post, Some(key), prio)?;
     }
     let e = to_expr(&mut rt.host, e).map_err(tr)?;
     rt.host.elab().simp(&mut m.ctx, e)

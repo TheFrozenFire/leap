@@ -96,7 +96,7 @@ theorem inductive_Nested_replace_uncached_loop_names_coherent : ∀ {self : indu
 theorem inductive_Nested_replace_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)},
     inductive.Nested.replace self input e = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env := by
-  apply inductive.Nested.replace.fixpoint_induct 
+  apply inductive.Nested.replace.fixpoint_induct
     (motive_1 := fun callback => ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)},
     callback self input e = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env)
@@ -162,7 +162,7 @@ theorem inductive_Nested_replace_names_coherent : ∀ {self : inductive.Nested} 
 theorem inductive_Nested_replace_uncached_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)},
     inductive.Nested.replace_uncached self input e = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env := by
-  apply inductive.Nested.replace_uncached.fixpoint_induct 
+  apply inductive.Nested.replace_uncached.fixpoint_induct
     (motive_1 := fun callback => ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)},
     callback self input e = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env)

@@ -14,29 +14,31 @@ theorem swar_aligned_digit (word : BitVec 64) (run i : Nat)
     (hr : 1 ≤ run ∧ run ≤ 8) (hi : i < 8)
     (hd : ∀ j, j < run → word.extractLsb' (8 * j) 8 ≤ 9#8) :
     (word <<< (64 - 8 * run)).extractLsb' (8 * i) 8 ≤ 9#8 := by
-  have hs : run = 1 ∨ run = 2 ∨ run = 3 ∨ run = 4 ∨ run = 5 ∨ run = 6 ∨ run = 7 ∨ run = 8 := by omega
-  have ht : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 := by omega
-  rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    rcases ht with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  all_goals
-    try have h0 := hd 0 (by decide)
-    try have h1 := hd 1 (by decide)
-    try have h2 := hd 2 (by decide)
-    try have h3 := hd 3 (by decide)
-    try have h4 := hd 4 (by decide)
-    try have h5 := hd 5 (by decide)
-    try have h6 := hd 6 (by decide)
-    try have h7 := hd 7 (by decide)
-    bv_decide
+  rw [show 64 - 8 * run = 8 * (8 - run) by omega, swar_shift_byte word _ i hi]
+  split
+  · decide
+  · exact hd _ (by omega)
 
 /-- Alignment preserves the positional value of the original decimal prefix. -/
 theorem swar_aligned_decimal (word : BitVec 64) (run : Nat)
     (hr : 1 ≤ run ∧ run ≤ 8) :
     swarDecimalWord 8 (word <<< (64 - 8 * run)) = swarDecimalWord run word := by
+  have h0 := swar_shift_byte word (8 - run) 0 (by decide)
+  have h1 := swar_shift_byte word (8 - run) 1 (by decide)
+  have h2 := swar_shift_byte word (8 - run) 2 (by decide)
+  have h3 := swar_shift_byte word (8 - run) 3 (by decide)
+  have h4 := swar_shift_byte word (8 - run) 4 (by decide)
+  have h5 := swar_shift_byte word (8 - run) 5 (by decide)
+  have h6 := swar_shift_byte word (8 - run) 6 (by decide)
+  have h7 := swar_shift_byte word (8 - run) 7 (by decide)
   have hs : run = 1 ∨ run = 2 ∨ run = 3 ∨ run = 4 ∨ run = 5 ∨ run = 6 ∨ run = 7 ∨ run = 8 := by omega
   rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  all_goals simp only [swarDecimalWord]
-  all_goals bv_decide (config := {timeout := 60})
+  all_goals
+    simp only [Nat.reduceSub, Nat.reduceMul, Nat.reduceLT, ↓reduceIte] at h0 h1 h2 h3 h4 h5 h6 h7
+    simp only [swarDecimalWord, BitVec.ofNat_eq_ofNat, Nat.reduceMul, Nat.reduceSub]
+    simp only [swar_word_byte]
+    simp only [h0, h1, h2, h3, h4, h5, h6, h7]
+  all_goals simp
 
 /-- The packed reducer computes the exact decimal value for every supported nonempty prefix. -/
 theorem swar_prefix_value (word : BitVec 64) (run : Nat)

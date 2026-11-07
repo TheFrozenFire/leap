@@ -220,11 +220,15 @@ private theorem name_commit_spec {before after : env.Environment} {key : env.Nam
     (h : (do
       let keys ← verified_arena.Arena.push before.name_keys key
       let names ← verified_arena.Arena.push before.names text
+      let (borrowed, commit) ← env.copy_on_write
+        (std.collections.hash.map.HashMap.Insts.CoreCloneClone
+          (core.clone.CloneArc Str) core.clone.CloneU32
+          rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal) before.name_map
       let (_, display) ← std.collections.hash.map.HashMap.insert
         (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
         (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher before.name_map text fresh
-      ok (fresh, {before with name_keys := keys, names := names, name_map := display, name_intern := back (.Vacant {vacant with value := some fresh})})) = ok (id, after)) :
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher borrowed text fresh
+      ok (fresh, {before with name_keys := keys, names := names, name_map := commit display, name_intern := back (.Vacant {vacant with value := some fresh})})) = ok (id, after)) :
     NamesCoherent after ∧ ArenaExtends before.name_keys after.name_keys ∧
       NameReads after.name_keys id n := by
   have step := bind_eq_ok h
@@ -235,12 +239,15 @@ private theorem name_commit_spec {before after : env.Environment} {key : env.Nam
   obtain ⟨names, hn, h⟩ := step
   have step := bind_eq_ok h
   clear h
-  obtain ⟨⟨_, display⟩, hd, h⟩ := step
+  obtain ⟨⟨borrowed, commit⟩, hc, h⟩ := step
+  obtain ⟨contents, hcommit⟩ := Terms.copy_on_write_map (by intro k; rfl) (by intro v; rfl) hc
+  obtain ⟨⟨_, display⟩, hd, h⟩ := bind_eq_ok h
+  simp only [hcommit] at h
   cases Result.ok_injective h
   have he := Levels.arena_push_extends hk
   have hread := (hr.mono he).at_handle (id := id) (by rw [Levels.arena_push hk, hf]; simp)
   exact ⟨hw.append hf ha (Levels.arena_push hk) (Levels.arena_push hn) hb
-    (map_insert_contents display_eq_spec hd) hread, he, hread⟩
+    (by rw [map_insert_contents display_eq_spec hd, contents]) hread, he, hread⟩
 
 /-- Name interning preserves coherent structural identity and reads the requested component. -/
 theorem intern_name_spec {before after : env.Environment} {key : env.NameKey}
