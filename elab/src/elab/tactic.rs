@@ -444,6 +444,9 @@ impl<C: Core> Elab<C> {
             *goals = out;
             return Ok(());
         }
+        if k == kk.tactic_fin_cases {
+            return self.tac_fin_cases(stx, goals);
+        }
         if k == kk.tactic_beta_reduce {
             return self.tac_beta_reduce(stx, goals);
         }

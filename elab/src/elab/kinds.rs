@@ -212,6 +212,8 @@ kinds! {
     tactic_swap = "Batteries.Tactic.tacticSwap",
     tactic_apply_at = "Mathlib.Tactic.tacticApply_At_",
     tactic_beta_reduce = "Mathlib.Tactic.betaReduceStx",
+    tactic_fin_cases = "Lean.Elab.Tactic.finCases",
+    elim_target = "Lean.Parser.Tactic.elimTarget",
     tactic_split_ands = "Batteries.Tactic.tacticSplit_ands",
     tactic_skip = "Lean.Parser.Tactic.skip",
     tactic_paren = "Lean.Parser.Tactic.paren",
