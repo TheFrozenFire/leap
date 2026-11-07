@@ -126,6 +126,14 @@ impl Trie {
         }
         self.nodes[n as usize].vals.push(v);
     }
+    /// Remove `v`, the last value inserted at the leaf of `keys`.
+    pub fn pop(&mut self, keys: &[Key], v: u32) {
+        let mut n = 0u32;
+        for &k in keys {
+            n = if k == Key::Star { self.nodes[n as usize].star } else { self.child(n, k) }.expect("inserted keys");
+        }
+        assert_eq!(self.nodes[n as usize].vals.pop(), Some(v));
+    }
     fn child_or_new(&mut self, n: u32, k: Key) -> u32 {
         if k == Key::Star {
             if let Some(c) = self.nodes[n as usize].star {

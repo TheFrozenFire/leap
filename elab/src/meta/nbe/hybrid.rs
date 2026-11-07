@@ -126,7 +126,7 @@ impl Core for Hybrid {
     fn set_hidden(&mut self, n: Option<Name>) {
         self.n.m.hidden = n;
     }
-    fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]) {
+    fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(&mut self.n.m, active, local, erased)
     }
     fn opts(&self) -> &Opts {
