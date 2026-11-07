@@ -425,6 +425,18 @@ def FieldsClosureContract (W : World) (names : verified_arena.Arena env.NameKey)
         AtOrigin g (G.pairOrigin P x) d fun d' =>
           ∃ B, InstD W d' a b B ∧ Derives W d' (.fieldsProofs B))
 
+/-- The proof-only test certifies the application arguments of its stored spine. -/
+def ProofOnlyContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → Std.U32 → nbe.List → Std.U32 →
+      Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self induct levels sp out, f self induct levels sp = ok out →
+    ∀ G Δ us es (key : Nat → Prop) (o : LocalOrigin), Inv W G Δ names self →
+      (Rd.ofEngine names self).LvlsReads levels us → Reads (Rd.ofEngine names self) .spine sp es →
+      (∀ k, key k → CElim.BelowAll k es) → (G.handles.spine sp).Refines o →
+      key Δ.depth → o.Allows Δ →
+      EnginePost W names G Δ self out (fun d g _ b => b = true →
+        AtOrigin g o d fun d' => ∃ args, appArgs es = some args ∧ Derives W d' (.proofOnly induct us args))
+
 /-- Instantiating a constructor's parameters and testing its remaining fields. -/
 def ProofOnlyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : core.slice.iter.Iter nbe.V → nbe.Engine → Std.U32 → nbe.List → Std.U32 →
@@ -765,8 +777,9 @@ def structure_eta (_W : World)
 def structure_eta_loop (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   StructureEtaLoopContract W names (Proof.Core.structure_eta_loop fs)
-def proof_only_structure (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def proof_only_structure (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  ProofOnlyContract W names (Proof.Core.proof_only_structure fs)
 def proof_only_structure_loop (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ProofOnlyLoopContract W names (Proof.Core.proof_only_structure_loop fs)
@@ -1117,7 +1130,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.structure_eta_loop.admissible (StructureEtaLoopContract W names)
       (by unfold StructureEtaLoopContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.proof_only_structure.admissible (ProofOnlyContract W names)
+      (by unfold ProofOnlyContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.proof_only_structure_loop.admissible (ProofOnlyLoopContract W names)
       (by unfold ProofOnlyLoopContract; admissible_ok_imp)

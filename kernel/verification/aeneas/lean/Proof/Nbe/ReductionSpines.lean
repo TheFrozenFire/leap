@@ -178,4 +178,101 @@ theorem elims_origins {W H} {view : nbe.View} {names sp es out o}
   apply hm' v
   simpa [alloc.vec.Vec.val, core.slice.Slice.reverse] using hv
 
+private theorem args_iter_origins {P : nbe.V → Prop} {els : List nbe.Elim} :
+    ∀ (it : ArgsIterator) acc vs, it.iter.remaining = els →
+      (∀ v ∈ acc, P v) → (∀ v, .App v ∈ els → P v) →
+      alloc.vec.FromIteratorVec.iterToList argsIteratorInst it acc = ok vs → ∀ v ∈ vs, P v := by
+  induction els with
+  | nil =>
+    intro it acc vs hit ha ho h
+    rw [alloc.vec.FromIteratorVec.iterToList.eq_def] at h
+    simp only [argsIteratorInst, core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next,
+      StdModel.mapIterator, StdModel.mapNext,
+      smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, hit, bind_ok] at h
+    repeat' (first | dsimp! at h | simp only [bind_ok] at h)
+    cases Result.ok_injective h
+    intro v hv
+    exact ha v (List.mem_reverse.mp hv)
+  | cons el els ih =>
+    intro it acc vs hit ha ho h
+    rw [alloc.vec.FromIteratorVec.iterToList.eq_def] at h
+    simp only [argsIteratorInst, core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next,
+      StdModel.mapIterator, StdModel.mapNext,
+      smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next, hit, bind_ok,
+      nbe.View.args.closure.Insts.CoreOpsFunctionFnMutTupleElimV.call_mut] at h
+    cases el with
+    | App a =>
+      repeat' (first | dsimp! at h | simp only [bind_ok] at h)
+      exact ih _ _ vs rfl (fun v hv => by
+        rcases List.mem_cons.mp hv with rfl | hv
+        · exact ho _ (by simp)
+        · exact ha v hv) (fun v hv => ho v (List.mem_cons_of_mem _ hv)) h
+    | Proj n f => simp at h
+
+/-- Argument extraction preserves every argument's origin. -/
+theorem args_origins {W H} {view : nbe.View} {names sp es out o}
+    (hH : HandlesOK W H ⟨names, view.s⟩) (hr : Reads ⟨names, view.s⟩ .spine sp es)
+    (ho : (H.spine sp).Refines o) (h : nbe.View.args view sp = ok out) :
+    ∀ v ∈ out.data.val, (H.val v).Refines o := by
+  unfold nbe.View.args at h
+  obtain ⟨elims, helims, h⟩ := bind_eq_ok h
+  have he := elims_origins hH hr ho helims
+  simp only [smallvec.SmallVec.Insts.CoreIterTraitsCollectIntoIteratorClause0_ItemIntoIter.into_iter,
+    smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.map, bind_ok] at h
+  unfold core.iter.traits.iterator.Iterator.collect.default at h
+  dsimp only [smallvec.SmallVec.Insts.CoreIterTraitsCollectFromIterator] at h
+  unfold smallvec.SmallVec.Insts.CoreIterTraitsCollectFromIterator.from_iter
+    alloc.vec.FromIteratorVec.from_iter at h
+  simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok,
+    Aeneas.Std.bind_assoc] at h
+  obtain ⟨vs, hvs, h⟩ := bind_eq_ok h
+  have ha := args_iter_origins ⟨⟨elims.data.val⟩, ()⟩ [] vs rfl (by simp) he hvs
+  split at h
+  · obtain ⟨data, hd, h⟩ := bind_eq_ok h
+    cases Result.ok_injective hd
+    cases Result.ok_injective h
+    simpa [alloc.vec.Vec.from, alloc.vec.Vec.val] using ha
+  · simp at h
+
+/-- Application-only spines preserve the scoping of each argument. -/
+theorem appElims_below {k xs} : CElim.BelowAll k (appElims xs) ↔ ∀ a ∈ xs, a.Below k := by
+  induction xs with
+  | nil => simp [appElims, CElim.BelowAll]
+  | cons a xs ih =>
+    simp only [appElims, List.map_cons, CElim.BelowAll] at ih ⊢
+    simpa using and_congr (Iff.refl (a.Below k)) ih
+
+/-- Application-only eliminations read back to their argument list. -/
+theorem appArgs_appElims (xs : List CVal) : appArgs (appElims xs) = some xs := by
+  induction xs with
+  | nil => rfl
+  | cons a xs ih =>
+    change (appArgs (appElims xs)).map (a :: ·) = some (a :: xs)
+    rw [ih]; rfl
+
+theorem args_in_of_reads {R G key o vs args}
+    (hr : List.Forall₂ (ReadsVal R) vs args)
+    (hu : ∀ v ∈ vs, (G.handles.val v).Refines o)
+    (hb : ∀ a ∈ args, ScopedBy key a) : ArgsIn R G key o vs args := by
+  induction hr with
+  | nil => exact .nil
+  | @cons v a vs args hv hr ih =>
+    exact .cons ⟨hv, hb a (by simp), hu v (by simp)⟩
+      (ih (fun v hv => hu v (List.mem_cons_of_mem _ hv))
+        (fun a ha => hb a (List.mem_cons_of_mem _ ha)))
+
+/-- Argument extraction gives usable, scoped arguments for higher-order helpers. -/
+theorem args_in_spec {W G} {view : nbe.View} {names sp es out key o}
+    (hH : HandlesOK W G.handles ⟨names, view.s⟩) (hr : Reads ⟨names, view.s⟩ .spine sp es)
+    (ho : (G.handles.spine sp).Refines o)
+    (hb : ∀ k, key k → CElim.BelowAll k es) (h : nbe.View.args view sp = ok out) :
+    ∃ args, es = appElims args ∧ ArgsIn ⟨names, view.s⟩ G key o out.data.val args := by
+  obtain ⟨args, he, ha⟩ := args_spec hr h
+  have hu := args_origins hH hr ho h
+  refine ⟨args, he, ?_⟩
+  have hba : ∀ a ∈ args, ScopedBy key a := by
+    intro a ha k hk
+    exact appElims_below.mp (he ▸ hb k hk) a ha
+  exact args_in_of_reads ha hu hba
+
 end Kernel.Proof.Nbe
