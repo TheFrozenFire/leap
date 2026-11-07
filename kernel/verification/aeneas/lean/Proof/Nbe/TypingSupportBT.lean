@@ -273,6 +273,31 @@ theorem propBinder_specBT {W names fs} (ih : CoreSpec W names fs)
     obtain ⟨k, B, hpk, hdk, hi, hprop⟩ := hbody Δ'' hc ho hps hscope
     exact .propPi .whnfRefl hpi (hdom Δ'' hc ho hps hscope) hpk hdk hi hprop
 
+/-- A readable slot has the coherent origins recorded by the invariant. -/
+theorem Inv.slotOriginsBT {W G Δ names en v x} (h : Inv W G Δ names en)
+    (hv : (Rd.ofEngine names en).slotVal v = some x) :
+    SlotOrigins W G.handles (Rd.ofEngine names en) v x := by
+  obtain ⟨slot, hs, hval⟩ := Option.map_eq_some_iff.mp hv
+  have ho := h.handles.slots v slot hs
+  rwa [hval] at ho
+
+/-- A dependent result cannot refine an independent input origin. -/
+theorem LocalOrigin.Refines.nonindependentBT {a b : LocalOrigin} (h : a.Refines b)
+    (ha : a ≠ .independent) : b ≠ .independent := by
+  intro hb
+  subst b
+  cases a with
+  | independent => exact ha rfl
+  | dependent c =>
+    have he := h { depth := 0, params := [], scope := 0, context := c + 1, locals := fun _ => none } trivial
+    change c + 1 = c at he
+    omega
+
+/-- Captured-term dependency persists when an output origin refines its input. -/
+theorem PiCapturesBT.refines {W a b P} (h : PiCapturesBT W a P) (hab : a.Refines b) :
+    PiCapturesBT W b P := by
+  cases P <;> first | trivial | exact fun hf => hab.nonindependentBT (h hf)
+
 /-- Materializing a Π view after weak-head reduction. -/
 noncomputable def tyPiWhnfBT (fs : Proof.Core.Functions) (self : nbe.Engine) (v : nbe.V) :
     Result (core.result.Result nbe.Pi error_ast.Error × nbe.Engine) := do
@@ -315,7 +340,8 @@ theorem tyPiWhnf_specBT {W names fs} (ih : CoreSpec W names fs) :
       subst slot
       cases Result.ok_injective h
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1,
-        fun _ he => by cases he; exact ⟨_, .closure hp0 henv, hscP, huP, hatw⟩⟩
+        fun _ he => by cases he; exact ⟨_, .closure hp0 henv, hscP, huP, hatw,
+          fun hf => huP.nonindependentBT ((hi1.slotOriginsBT hv).2.2 hf)⟩⟩
     | lamType hv hd henv =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -324,7 +350,8 @@ theorem tyPiWhnf_specBT {W names fs} (ih : CoreSpec W names fs) :
       subst slot
       cases Result.ok_injective h
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1,
-        fun _ he => by cases he; exact ⟨_, .value hp0 trivial, hscP, huP, hatw⟩⟩
+        fun _ he => by cases he; exact ⟨_, .value hp0 trivial, hscP, huP, hatw,
+          fun hf => huP.nonindependentBT ((hi1.slotOriginsBT hv).2.2.2.2 hf)⟩⟩
     | neutral hv | lam hv | sort hv | nat hv | str hv | unused hv =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -349,12 +376,5 @@ theorem GhostExtends.envBT {G G' R e σ} (hg : GhostExtends G G' R)
     (h : EnvRep R e σ) : G'.handles.env e = G.handles.env e :=
   hg.envs e _ (Option.isSome_iff_exists.mp h.isSome).choose_spec
 
-/-- A readable slot has the coherent origins recorded by the invariant. -/
-theorem Inv.slotOriginsBT {W G Δ names en v x} (h : Inv W G Δ names en)
-    (hv : (Rd.ofEngine names en).slotVal v = some x) :
-    SlotOrigins W G.handles (Rd.ofEngine names en) v x := by
-  obtain ⟨slot, hs, hval⟩ := Option.map_eq_some_iff.mp hv
-  have ho := h.handles.slots v slot hs
-  rwa [hval] at ho
 
 end Kernel.Proof.Nbe

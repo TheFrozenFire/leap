@@ -340,11 +340,17 @@ def piOriginBT (G : Ghost) : nbe.Pi → LocalOrigin
   | .Term env .. => G.handles.env env
   | .Closure v .. | .Value v => G.handles.val v
 
+/-- Captured Π terms retain any dependency on term-level locals. -/
+def PiCapturesBT (W : World) (o : LocalOrigin) : CVal → Prop
+  | .pi dom _ body => HasFree W dom ∨ HasFree W body → o ≠ .independent
+  | .lamType _ _ body => HasFree W body → o ≠ .independent
+  | _ => True
+
 /-- A Π view is scoped, usable, and carries the requested weak-head evidence. -/
-def PiOutBT (key : Nat → Prop) (o : LocalOrigin) (rel : Ctx → CVal → Prop)
+def PiOutBT (W : World) (key : Nat → Prop) (o : LocalOrigin) (rel : Ctx → CVal → Prop)
     (Δ : Ctx) (G : Ghost) (R : Rd) (p : nbe.Pi) : Prop :=
   ∃ P, PiReadsBT R p P ∧ ScopedBy key P ∧ (piOriginBT G p).Refines o ∧
-    AtOrigin G o Δ fun Δ'' => rel Δ'' P
+    (AtOrigin G o Δ fun Δ'' => rel Δ'' P) ∧ PiCapturesBT W o P
 
 /-- Viewing a materialized type as a Π returns a weak-head Π view. -/
 def TyPiValueContractBT (W : World) (names : verified_arena.Arena env.NameKey)
@@ -352,7 +358,7 @@ def TyPiValueContractBT (W : World) (names : verified_arena.Arena env.NameKey)
   ∀ self v out, f self v = ok out → ∀ G Δ a, Inv W G Δ names self →
     ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
     EnginePost W names G Δ self out (fun Δ' G' =>
-      PiOutBT a.Below (G.handles.val v) (fun Δ'' P => WhnfD W Δ'' a P) Δ' G')
+      PiOutBT W a.Below (G.handles.val v) (fun Δ'' P => WhnfD W Δ'' a P) Δ' G')
 
 /-- Viewing a suspended type as a Π retains its evaluation and weak-head evidence. -/
 def TyPiTermContractBT (W : World) (names : verified_arena.Arena env.NameKey)
@@ -361,7 +367,7 @@ def TyPiTermContractBT (W : World) (names : verified_arena.Arena env.NameKey)
   ∀ self env e out, f self env e = ok out → ∀ G Δ σ, Inv W G Δ names self →
     EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth → G.UsableEnv Δ env →
     EnginePost W names G Δ self out (fun Δ' G' =>
-      PiOutBT σ.Below (G.termOrigin W Δ env e)
+      PiOutBT W σ.Below (G.termOrigin W Δ env e)
         (fun Δ'' P => ∃ A, EvalD W Δ'' σ e A ∧ WhnfD W Δ'' A P) Δ' G')
 
 /-! ## The contracts of the shared fixed point
