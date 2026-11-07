@@ -2842,4 +2842,3 @@ def Pair.Insts.CoreCmpPartialOrdPair.gt
   | some .eq => cmpPartialOrdInst1.gt a.2 b.2
   | some .gt => Std.Result.ok true
   | _ => Std.Result.ok false
-
