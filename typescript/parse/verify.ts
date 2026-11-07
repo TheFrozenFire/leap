@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { translateModule } from './ts2ast.ts';
+import { projectArgs } from './project.ts';
 
 type Ty = 'array' | 'booleans' | 'strings' | 'number' | 'nat' | 'boolean' | 'string' | `record:${string}` | `records:${string}`;
 type E = { code: string; type: Ty; prop: string };
@@ -33,8 +34,8 @@ const indent = (s: string, n = 2) => s.split('\n').map(l => ' '.repeat(n) + l).j
 const makeV = (e: E, mutable: boolean, local: boolean): V => ({ ...e, mutable, local, loc: '', dense: '', fresh: '' });
 
 /** Generates a Lean file. The kernel checks every emitted proof against the imported AST. */
-export function generate(file: string): string {
-  const tr = translateModule(file);
+export function generate(file: string, project?: string): string {
+  const tr = translateModule(file, project);
   const { source } = tr;
   const fail: (node: ts.Node, message: string) => never = tr.fail;
   const position = (n: ts.Node) => {
@@ -992,8 +993,8 @@ export function generate(file: string): string {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    if (process.argv.length !== 3) throw new Error('usage: node verify.ts FILE.ts');
-    process.stdout.write(generate(process.argv[2]));
+    const { file, project } = projectArgs(process.argv.slice(2));
+    process.stdout.write(generate(file, project));
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e)); process.exitCode = 1;
   }

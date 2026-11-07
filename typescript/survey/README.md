@@ -15,11 +15,13 @@ cd ../semantics
 LEAN_NUM_THREADS=1 prlimit --as=17179869184 -- lake build JS.Verify jstypecheck
 cd ../..
 python3 typescript/survey/fetch.py ~/code/leap-scratch/ts-corpora
+npm ci --ignore-scripts --prefix ~/code/leap-scratch/ts-corpora/scure-base
 python3 typescript/survey/survey.py ~/code/leap-scratch/ts-corpora /tmp/ts-survey-report
 python3 typescript/survey/report.py /tmp/ts-survey-report
+python3 typescript/survey/compare.py c7fbf1e13933c1b5c496464a35240eaf9fa9216b /tmp/ts-survey-report
 ```
 
-`fetch.py` checks existing revisions and refuses to replace a checkout at another revision. The runner requires the pins and unmodified tracked corpus files. It does not install corpus packages, read corpus tsconfigs, enable ambient types, or change the frontend's compiler options. In particular, TypeScript errors about `.ts` import extensions, module resolution or newer library APIs are part of the measured frontend result. These are compiler-environment blockers, distinct from the frontend's rejection of an import declaration after TypeScript accepts it.
+`fetch.py` checks existing revisions and refuses to replace a checkout at another revision. The runner requires the pins and unmodified tracked corpus files. The frontend discovers each file's project tsconfig and uses its compiler options, library declarations and module resolution. scure-base extends the pinned `@paulmillr/jsbt` configuration, so its locked development dependencies must be installed first. The other corpora do not require installed packages for the measured source files. Missing project dependencies and TypeScript errors remain compiler-environment blockers, distinct from the frontend's rejection of a runtime import declaration after TypeScript accepts it. `run.json` hashes the frontend sources and discovered project configurations, including installed extended configurations.
 
 The runner uses three subprocess workers. Each checker/Lean invocation has a 16 GiB address-space ceiling and a 60-second timeout; Lean also has a 14,336 MB allocation limit, one worker thread and 2,000,000 elaboration heartbeats. A worker has a 240-second total timeout. Resource failures are separate from unsupported-source failures. Generated proofs use the existing kernel-checked pipeline; the positive-control test actually runs `verify_ts`.
 
@@ -48,6 +50,7 @@ The first-failure ranking counts each callable once, including separate public c
 - `reports/summary.json`, `reports/calls.json`, `reports/coverage.md`: deterministic aggregations and positioned examples.
 - `candidates.json`, `reports/candidates.md`: fifteen proposed properties, assumptions, required extensions and measured first blockers.
 - `categories.json`: category-specific work in the semantics, typing layer and generator.
+- `reports/frontend-projects.md`: paired first-blocker counts against the survey baseline, with the same callable inventory.
 
 ## Validation
 

@@ -17,7 +17,7 @@ test('the emitted Lean file checks independently of verify_ts', () => {
     assert.doesNotMatch(output, /\b(sorry|native_decide)\b/);
     const lean = join(dir, 'Verify.lean');
     writeFileSync(lean, output);
-    const result = spawnSync('lake', ['env', 'lean', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+    const result = spawnSync('lake', ['env', 'lean', '-j', '1', '-M', '14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.doesNotMatch(result.stdout + result.stderr, /warning:/);
@@ -62,7 +62,7 @@ test('Lean rejects undischarged indexing, termination and safe integer obligatio
       writeFileSync(file, `export function ${name}(xs: number[]): ${type} {\n  ${body}\n}\n`);
       const lean = join(dir, 'Reject.lean');
       writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
-      const result = spawnSync('lake', ['env', 'lean', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+      const result = spawnSync('lake', ['env', 'lean', '-j', '1', '-M', '14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
       assert.equal(result.error, undefined);
       assert.notEqual(result.status, 0, `${name} must fail verification`);
       assert.match(result.stdout + result.stderr, new RegExp(`${name}\\.ts:[12]:\\d+:`));

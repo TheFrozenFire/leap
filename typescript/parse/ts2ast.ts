@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { translateTyped } from './typed.ts';
+import { compilerOptions, erasedDeclaration, formatDiagnostics, projectArgs } from './project.ts';
 
 type Node = { tag: string; args: unknown[] };
 type Chain = ts.PropertyAccessExpression | ts.ElementAccessExpression | ts.CallExpression;
@@ -22,17 +23,17 @@ type Module = { body: Node[]; exports: string[][] };
 from, and the program. */
 type Translation = { module: Module; origins: Map<Node, ts.Node>; checker: ts.TypeChecker; program: ts.Program; source: ts.SourceFile; file: string; fail: (node: ts.Node, message: string) => never };
 
-export function translate(file: string): Module {
-  return translateModule(file).module;
+export function translate(file: string, project?: string): Module {
+  return translateModule(file, project).module;
 }
 
-export function translateModule(file: string): Translation {
+export function translateModule(file: string, project?: string): Translation {
   file = resolve(file);
   const origins = new Map<Node, ts.Node>();
   const at = <T extends Node>(origin: ts.Node, node: T): T => { origins.set(node, origin); return node; };
   if (!/\.(ts|js)$/.test(file) || /\.d\.ts$/.test(file)) throw new Error(`${file}:1:1: expected a .ts or .js module`);
-  const options: ts.CompilerOptions = { strict: true, noEmit: true, types: [], target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleDetection: ts.ModuleDetectionKind.Force };
-  const program = ts.createProgram([file], { ...options, allowJs: file.endsWith('.js'), checkJs: false, noLib: file.endsWith('.js'), noResolve: file.endsWith('.js') });
+  const options = compilerOptions(file, project);
+  const program = ts.createProgram([file], file.endsWith('.ts') ? options : { ...options, allowJs: true, checkJs: false, noLib: true, noResolve: true });
   const source = program.getSourceFile(file)!;
   if (!source) throw new Error(`${file}:1:1: cannot read module`);
   const checker = program.getTypeChecker();
@@ -43,10 +44,7 @@ export function translateModule(file: string): Translation {
 
   const diagnostics = file.endsWith('.ts') ? ts.getPreEmitDiagnostics(program) : program.getSyntacticDiagnostics(source);
   if (diagnostics.length) {
-    throw new Error(diagnostics.map(d => {
-      const p = d.file?.getLineAndCharacterOfPosition(d.start ?? 0);
-      return `${d.file?.fileName ?? file}:${(p?.line ?? 0) + 1}:${(p?.character ?? 0) + 1}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n')}`;
-    }).join('\n'));
+    throw new Error(formatDiagnostics(diagnostics, file));
   }
   if (file.endsWith('.js')) {
     const check = spawnSync(process.execPath, ['--check', '--input-type=module'], { input: source.text, encoding: 'utf8' });
@@ -60,6 +58,7 @@ export function translateModule(file: string): Translation {
   function modifiers(node: ts.Node) {
     if (ts.canHaveModifiers(node)) for (const m of ts.getModifiers(node) ?? []) {
       const member = ts.isPropertyDeclaration(node) || ts.isMethodDeclaration(node) || ts.isAccessor(node) || ts.isConstructorDeclaration(node);
+      if (ts.isClassLike(node) && m.kind === ts.SyntaxKind.AbstractKeyword) continue;
       if (member && (m.kind === ts.SyntaxKind.PublicKeyword || m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword || m.kind === ts.SyntaxKind.OverrideKeyword)) continue;
       if (ts.isPropertyDeclaration(node) && m.kind === ts.SyntaxKind.ReadonlyKeyword) continue;
       if (member && m.kind === ts.SyntaxKind.StaticKeyword) continue;
@@ -162,6 +161,8 @@ export function translateModule(file: string): Translation {
     const ext = node.heritageClauses?.find(h => h.token === ts.SyntaxKind.ExtendsKeyword);
     let ctor: Node | null = null; const elems: Node[] = [];
     for (const m of node.members) {
+      if (ts.canHaveDecorators(m) && ts.getDecorators(m)?.length) fail(m, 'decorators are unsupported');
+      if (erasedDeclaration(m) || ts.isIndexSignatureDeclaration(m)) continue;
       modifiers(m);
       if (ts.isConstructorDeclaration(m)) {
         if (isStatic(m)) elems.push(n('method', true, n('method'), n('lit', units('constructor')), func(m)));
@@ -172,7 +173,16 @@ export function translateModule(file: string): Translation {
       if (ts.isMethodDeclaration(m)) elems.push(n('method', isStatic(m), n('method'), key(m.name), func(m)));
       else if (ts.isGetAccessorDeclaration(m)) elems.push(n('method', isStatic(m), n('get'), key(m.name), func(m)));
       else if (ts.isSetAccessorDeclaration(m)) elems.push(n('method', isStatic(m), n('set'), key(m.name), func(m)));
-      else if (ts.isPropertyDeclaration(m)) { elems.push(n('field', isStatic(m), key(m.name), m.initializer ? expr(m.initializer) : null)); }
+      else if (ts.isPropertyDeclaration(m)) {
+        if (ts.isPrivateIdentifier(m.name)) fail(m.name, 'private names are unsupported');
+        const defineFields = file.endsWith('.js') || (options.useDefineForClassFields ?? (options.target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2022);
+        if (!defineFields) {
+          if (m.initializer) fail(m, 'assignment-style class field initialization is unsupported');
+          if (ts.isComputedPropertyName(m.name)) fail(m, 'assignment-style computed class fields are unsupported');
+          continue;
+        }
+        elems.push(n('field', isStatic(m), key(m.name), m.initializer ? expr(m.initializer) : null));
+      }
       else fail(m, 'unsupported class element');
     }
     return n('mk', ext ? expr(ext.types[0].expression) : null, ctor, elems);
@@ -308,7 +318,11 @@ export function translateModule(file: string): Translation {
     return [n(kind), node.declarations.map(d => [pattern(d.name), d.initializer ? expr(d.initializer) : null])];
   }
   function statements(nodes: ts.NodeArray<ts.Statement>): Node[] {
-    return nodes.flatMap(s => ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s) ? (modifiers(s), []) : ts.isExportDeclaration(s) ? [] : [stmt(s)]);
+    return nodes.flatMap(s => erasedDeclaration(s) || ts.isImportDeclaration(s) && erasedImport(s) ? [] : ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s) ? (modifiers(s), []) : ts.isExportDeclaration(s) ? [] : [stmt(s)]);
+  }
+  function erasedImport(s: ts.ImportDeclaration): boolean {
+    const clause = s.importClause;
+    return !!clause && (clause.isTypeOnly || !options.verbatimModuleSyntax && !clause.name && !!clause.namedBindings && ts.isNamedImports(clause.namedBindings) && clause.namedBindings.elements.every(e => e.isTypeOnly));
   }
   function stmt(s: ts.Statement): Node {
     return at(s, stmtNode(s));
@@ -348,10 +362,13 @@ export function translateModule(file: string): Translation {
   }
   const exports: string[][] = [];
   for (const s of source.statements) {
+    if (erasedDeclaration(s)) continue;
     if (ts.isExportDeclaration(s)) {
-      if (s.moduleSpecifier || s.isTypeOnly || !s.exportClause || !ts.isNamedExports(s.exportClause)) fail(s, 'only local named value exports are supported');
+      if (s.isTypeOnly) continue;
+      if (!options.verbatimModuleSyntax && s.exportClause && ts.isNamedExports(s.exportClause) && s.exportClause.elements.every(e => e.isTypeOnly)) continue;
+      if (s.moduleSpecifier || !s.exportClause || !ts.isNamedExports(s.exportClause)) fail(s, 'only local named value exports are supported');
       for (const e of s.exportClause.elements) {
-        if (e.isTypeOnly) fail(e, 'type-only exports are unsupported');
+        if (e.isTypeOnly || !((checker.getExportSpecifierLocalTargetSymbol(e)?.flags ?? 0) & ts.SymbolFlags.Value)) continue;
         exports.push([e.name.text, (e.propertyName ?? e.name).text]);
       }
     } else if (ts.canHaveModifiers(s) && ts.getModifiers(s)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
@@ -368,9 +385,9 @@ export function translateModule(file: string): Translation {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const args = process.argv.slice(2);
-    if (args.length === 2 && args[0] === '--typed') console.log(JSON.stringify(translateTyped(args[1])));
-    else if (args.length === 1) console.log(JSON.stringify(translate(args[0])));
-    else throw new Error('usage: node ts2ast.ts [--typed] FILE.ts|FILE.js');
+    const typed = args[0] === '--typed';
+    const { file, project } = projectArgs(typed ? args.slice(1) : args);
+    console.log(JSON.stringify(typed ? translateTyped(file, project) : translate(file, project)));
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e)); process.exitCode = 1;
   }
