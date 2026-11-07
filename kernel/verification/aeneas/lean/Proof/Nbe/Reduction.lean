@@ -100,4 +100,205 @@ theorem whnf_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
              exact ih.whnf_loop self1 i next i1 env out h G1 Δ1 b hinv1 hr
                (by rw [hfg1.depth]; exact hsc _ hb) (hus _ (hfg1.usable hu)))
 
+theorem StoreExtends.whnfMemo (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
+    (h : R.s.vals.val[i.val]? = some slot) (whnf : Std.U32) :
+    StoreExtends R ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }⟩ := by
+  refine ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, ?_, fun _ _ h => h, fun _ _ h => h,
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+    fun _ _ h => h⟩
+  intro w x hw
+  simp only [Rd.slotVal, alloc.vec.Vec.set_val_eq] at hw ⊢
+  by_cases hi : w.val = i.val
+  · rw [hi] at hw ⊢
+    rw [h] at hw
+    have hb : i.val < R.s.vals.val.length := (List.getElem?_eq_some_iff.mp h).1
+    simp only [List.getElem?_set_self hb, Option.map_some] at hw ⊢
+    exact hw
+  · rw [List.getElem?_set_ne (Ne.symm hi)]
+    exact hw
+
+theorem slotVal_setWhnf (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
+    (hs : R.s.vals.val[i.val]? = some slot) (whnf : Std.U32) (w : nbe.V) :
+    Rd.slotVal ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }⟩ w =
+      R.slotVal w := by
+  simp only [Rd.slotVal, alloc.vec.Vec.set_val_eq]
+  by_cases hw : w.val = i.val
+  · have hb : i.val < R.s.vals.val.length := (List.getElem?_eq_some_iff.mp hs).1
+    rw [hw, List.getElem?_set_self hb, hs]; rfl
+  · rw [List.getElem?_set_ne (Ne.symm hw)]
+
+/-- The slots of a store whose slot `i` got a weak-head memo. -/
+theorem slot_setWhnf {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
+    (hs : R.s.vals.val[i.val]? = some slot) {whnf : Std.U32} {w : nbe.V} {s' : nbe.Slot}
+    (h : (R.s.vals.set i { slot with whnf := whnf }).val[w.val]? = some s') :
+    (w.val = i.val ∧ s' = { slot with whnf := whnf }) ∨ (w.val ≠ i.val ∧ R.s.vals.val[w.val]? = some s') := by
+  simp only [alloc.vec.Vec.set_val_eq] at h
+  by_cases hw : w.val = i.val
+  · have hb : i.val < R.s.vals.val.length := (List.getElem?_eq_some_iff.mp hs).1
+    rw [hw, List.getElem?_set_self hb] at h
+    exact Or.inl ⟨hw, (Option.some.inj h).symm⟩
+  · rw [List.getElem?_set_ne (Ne.symm hw)] at h
+    exact Or.inr ⟨hw, h⟩
+
+/-- Recording a weak-head reduct, with evidence valid wherever the value is
+usable, keeps the cache evidence. -/
+theorem CacheOK.setWhnf {W G} {R : Rd} {v : nbe.V} {i : Std.Usize} (hi : i.val = v.val)
+    {slot : nbe.Slot} (hs : R.s.vals.val[i.val]? = some slot) {whnf : Std.U32} {a D}
+    (h : CacheOK W G R) (ha : ReadsVal R v a) (hd : ReadsVal R whnf D)
+    (hsc : ScopedBy a.Below D) (hu : UsableBy (G.handles.val v) (G.handles.val whnf))
+    (hev : Evidence W G.locals (G.handles.val v) (.whnf a D)) :
+    CacheOK W G ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }⟩ := by
+  have hx := StoreExtends.whnfMemo R i slot hs whnf
+  have back : ∀ (w : nbe.V) s', (R.s.vals.set i { slot with whnf := whnf }).val[w.val]? = some s' →
+      (w = v ∧ s' = { slot with whnf := whnf }) ∨ (w ≠ v ∧ R.s.vals.val[w.val]? = some s') := by
+    intro w s' hw
+    rcases slot_setWhnf hs hw with ⟨hwi, rfl⟩ | ⟨hwi, hw⟩
+    · exact Or.inl ⟨UScalar.eq_of_val_eq (by omega), rfl⟩
+    · exact Or.inr ⟨fun he => hwi (by rw [he, hi]), hw⟩
+  have hsv : R.s.vals.val[v.val]? = some slot := hi ▸ hs
+  refine CacheOK.transfer (vals := R.s.vals.set i { slot with whnf := whnf }) (envs := R.s.envs)
+    (ext := R.s.extended) rfl h hx (fun w s' hw hne => ?_) (fun w s' r hw hm => ?_)
+    (fun w s' r hw hm hst => ?_) (fun k e hk => ?_) (fun e node hn hp => ?_)
+  · rcases back w s' hw with ⟨rfl, rfl⟩ | ⟨_, hw⟩
+    · obtain ⟨a', D', ha', hD', hsc', hu', hev'⟩ := h.domains w slot hsv hne
+      exact ⟨a', D', ha'.mono hx, hD'.mono hx, hsc', hu', hev'⟩
+    · obtain ⟨a', D', ha', hD', hsc', hu', hev'⟩ := h.domains w s' hw hne
+      exact ⟨a', D', ha'.mono hx, hD'.mono hx, hsc', hu', hev'⟩
+  · rcases back w s' hw with ⟨rfl, rfl⟩ | ⟨_, hw⟩
+    · have hr : whnf = r := by exact (show whnf ≠ nbe.NONE ∧ whnf = r by simpa [Memo] using hm).2
+      subst r
+      exact ⟨a, D, ha.mono hx, hd.mono hx, hsc, hu, hev⟩
+    · obtain ⟨a', b, ha', hb, hsc', hu', hev'⟩ := h.whnf w s' r hw hm
+      exact ⟨a', b, ha'.mono hx, hb.mono hx, hsc', hu', hev'⟩
+  · rcases back w s' hw with ⟨rfl, rfl⟩ | ⟨_, hw⟩
+    · obtain ⟨a', b, ha', hb, hsc', hu', hev'⟩ := h.red w slot r hsv hm hst
+      exact ⟨a', b, ha'.mono hx, hb.mono hx, hsc', hu', hev'⟩
+    · obtain ⟨a', b, ha', hb, hsc', hu', hev'⟩ := h.red w s' r hw hm hst
+      exact ⟨a', b, ha'.mono hx, hb.mono hx, hsc', hu', hev'⟩
+  · obtain ⟨parent, value, hkey, hp, hval, hen, hu'⟩ := h.extended k e hk
+    exact ⟨parent, value, hkey, hp, by rw [slotVal_setWhnf R i slot hs whnf]; exact hval, hen, hu'⟩
+  · obtain ⟨σ, σ', hσ, hσ', hsub, hcell, hu'⟩ := h.pruned e node hn hp
+    exact ⟨σ, σ', hσ.mono hx, hσ'.mono hx, hsub, hcell, hu'⟩
+
+/-- A memo write keeps handle coherence: the slots keep their values. -/
+theorem HandlesOK.setWhnf {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
+    (hs : R.s.vals.val[i.val]? = some slot) {whnf : Std.U32} (h : HandlesOK W H R) :
+    HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }⟩ := by
+  have hx := StoreExtends.whnfMemo R i slot hs whnf
+  have hsv := slotVal_setWhnf R i slot hs whnf
+  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty⟩
+  · have hval : ∃ s0, R.s.vals.val[w.val]? = some s0 ∧ s0.val = s'.val := by
+      rcases slot_setWhnf hs hw with ⟨hwi, rfl⟩ | ⟨_, hw⟩
+      · exact ⟨slot, hwi ▸ hs, rfl⟩
+      · exact ⟨s', hw, rfl⟩
+    obtain ⟨s0, hs0, heq⟩ := hval
+    have := h.slots w s0 hs0
+    rw [heq] at this
+    unfold SlotOrigins at this ⊢
+    split at this
+    · obtain ⟨h1, h2, h3⟩ := this
+      refine ⟨h1, h2, ?_⟩
+      unfold HeadOrigins at h3 ⊢
+      split at h3
+      · exact ⟨by rw [hsv]; exact h3.1, h3.2⟩
+      · obtain ⟨info, hi', h1, h2⟩ := h3
+        exact ⟨info, hi', by rw [hsv]; exact h1, h2⟩
+      · trivial
+    · exact this
+    · exact this
+    · exact ⟨by rw [hsv]; exact this.1, this.2⟩
+    all_goals trivial
+  · obtain ⟨h1, h2⟩ := h.envs e node hn
+    refine ⟨fun hf hl => ?_, fun hf fr hfr j w hb hfv => ?_⟩
+    · obtain ⟨a1, a2, a3, a4⟩ := h1 hf hl
+      exact ⟨a1, by rw [hsv]; exact a2, a3, a4⟩
+    · obtain ⟨a1, a2⟩ := h2 hf fr hfr j w hb hfv
+      exact ⟨by rw [hsv]; exact a1, a2⟩
+  · obtain ⟨h1, h2, h3⟩ := h.spines sp node hne hsp
+    exact ⟨h1, h2, fun a ha => ⟨by rw [hsv]; exact (h3 a ha).1, (h3 a ha).2⟩⟩
+
+/-- Recording a weak-head reduct with evidence keeps the invariant. -/
+theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} (hi : i.val = v.val)
+    {slot : nbe.Slot} (hs : en.s.vals.val[i.val]? = some slot) {whnf : Std.U32} {a D}
+    (h : Inv W G Δ names en) (ha : ReadsVal (Rd.ofEngine names en) v a)
+    (hd : ReadsVal (Rd.ofEngine names en) whnf D) (hsc : ScopedBy a.Below D)
+    (hu : UsableBy (G.handles.val v) (G.handles.val whnf))
+    (hev : Evidence W G.locals (G.handles.val v) (.whnf a D)) :
+    Inv W G Δ names { en with s := { en.s with vals := en.s.vals.set i { slot with whnf := whnf } } } where
+  frame := by
+    have hx := StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf
+    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_⟩
+    · intro j l hl
+      obtain ⟨info, term, ht, hj, hidx, hv, hr, he⟩ := h.frame.locals j l hl
+      exact ⟨info, term, ht, hj, hidx, hv, hr.mono hx, he⟩
+    · intro j ty value w hw
+      obtain ⟨l, hl, hr⟩ := h.frame.created j ty value w hw
+      exact ⟨l, hl, hr.mono hx⟩
+  current := h.current
+  scope := h.scope
+  world := by
+    refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
+      h.world.natOp, h.world.authorized⟩
+    intro view e n hv hn
+    cases Result.ok_injective hv
+    exact h.world.terms _ e n rfl hn
+  store := by
+    refine ⟨h.store.extended, fun w n l c sp hw => h.store.classes w n l c sp ?_⟩
+    rw [← slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w]
+    exact hw
+  cache := h.cache.setWhnf hi hs ha hd hsc hu hev
+  handles := h.handles.setWhnf hs
+
+
+/-- Weak-head reduction returns a derived reduct and records replayable memo evidence. -/
+theorem whnf_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.whnf W names (Proof.Core.body fs) := by
+  intro self v out h G Δ a hinv ha hb hu
+  obtain ⟨x, hx⟩ : ∃ x, Rd.slotVal (Rd.ofEngine names self) v = some x := by
+    cases ha <;> exact ⟨_, by assumption⟩
+  obtain ⟨slot, hs, rfl⟩ := Option.map_eq_some_iff.mp hx
+  obtain ⟨view, hv1, hv2⟩ := engine_view_val hx
+  have hcast := U32.cast_Usize_val_eq v
+  dsimp only [Proof.Core.whnf, Proof.Core.body] at h
+  simp only [hv1, hv2, bind_ok] at h
+  cases hv : slot.val <;> simp only [hv, bind_ok, ite_true, Bool.false_eq_true, ite_false] at h
+  all_goals try
+    cases Result.ok_injective h
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+      fun _ hr => by cases hr; exact
+        ⟨a, ha, fun _ h => h, LocalOrigin.Refines.refl _, fun _ _ _ _ _ => .whnfRefl⟩⟩
+  simp only [lift, alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, bind_ok,
+    alloc.vec.Vec.getElem?_Nat_eq, hcast, hs] at h
+  split at h
+  · rename_i hne
+    cases Result.ok_injective h
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+      fun _ hr => by cases hr; exact hinv.whnfMemo hs ha (by simpa using hne)⟩
+  · obtain ⟨res, hl, h⟩ := bind_eq_ok h
+    have hp := ih.whnf_loop self v v nbe.NONE self.env res hl G Δ a hinv ha hb hu
+    cases res with
+    | inr out1 =>
+      dsimp! at h
+      cases Result.ok_injective h
+      exact hp
+    | inl p =>
+      obtain ⟨en, cur⟩ := p
+      obtain ⟨G1, Δ1, hg, hfg, hinv1, hx1, hq⟩ := hp
+      obtain ⟨b, hr, hsc, hus, hat⟩ := hq cur rfl
+      obtain ⟨slot1, hs1, -⟩ := Option.map_eq_some_iff.mp (hx1.vals v _ hx)
+      have hs1' : en.s.vals.val[v.val]? = some slot1 := hs1
+      dsimp! at h
+      simp [alloc.vec.Vec.index_mut_usize, alloc.vec.Vec.index_usize, hcast, hs1'] at h
+      cases h
+      have hgo := hg.vals v _ hx
+      have hm := StoreExtends.whnfMemo (Rd.ofEngine names en) (UScalar.cast .Usize v) slot1
+        (by rw [hcast]; exact hs1) cur
+      refine ⟨G1, Δ1, hg, hfg,
+        hinv1.setWhnf hcast (by rw [hcast]; exact hs1) (ha.mono hx1) hr hsc
+          (by rw [hgo]; exact hus) (by rw [hgo]; exact hat.evidence trivial), hx1.trans hm,
+        fun _ hv => ?_⟩
+      cases hv
+      exact ⟨b, hr.mono hm, hsc, hus, hat⟩
+
 end Kernel.Proof.Nbe
