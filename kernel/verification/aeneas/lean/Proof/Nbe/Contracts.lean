@@ -209,6 +209,44 @@ def StepContract (W : World) (names : verified_arena.Arena env.NameKey)
         ∀ r, o = some r →
           ValOut a.Below (G.handles.val v) (fun Δ'' b => Derives W Δ'' (.step a b)) Δ' G' R r
 
+/-- A constant-headed helper derives a step at its source handle's origin. -/
+def ConstStepContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (classes : nbe.Class → Prop)
+    (f : nbe.Engine → Std.U32 → nbe.List → Std.U32 →
+      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self n levels sp out, f self n levels sp = ok out →
+    ∀ G Δ v us cls es, Inv W G Δ names self → classes cls →
+      (Rd.ofEngine names self).slotVal v = some (.Neutral (.Const n levels cls) sp) →
+      ReadsVal (Rd.ofEngine names self) v (.neutral (.const n us cls) es) →
+      (CVal.neutral (.const n us cls) es).Below Δ.depth → G.UsableVal Δ v →
+      EnginePost W names G Δ self out fun d g R opt => ∀ r, opt = some r →
+        ValOut (CVal.neutral (.const n us cls) es).Below (G.handles.val v)
+          (fun d' b => Derives W d' (.step (.neutral (.const n us cls) es) b)) d g R r
+
+/-- The unfolding helper retains the handle used to key its step memo. -/
+def UnfoldContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → Std.U32 → nbe.List → Std.U32 →
+      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self v n levels sp out, f self v n levels sp = ok out →
+    ∀ G Δ us es, Inv W G Δ names self →
+      (Rd.ofEngine names self).slotVal v = some (.Neutral (.Const n levels .Definition) sp) →
+      ReadsVal (Rd.ofEngine names self) v (.neutral (.const n us .Definition) es) →
+      (CVal.neutral (.const n us .Definition) es).Below Δ.depth → G.UsableVal Δ v →
+      EnginePost W names G Δ self out fun d g R opt => ∀ r, opt = some r →
+        ValOut (CVal.neutral (.const n us .Definition) es).Below (G.handles.val v)
+          (fun d' b => Derives W d' (.step (.neutral (.const n us .Definition) es) b)) d g R r
+
+/-- The step callback reads the same head and spine as its source handle. -/
+def StepClosureContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine.step.closure → nbe.Engine →
+      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ head sp v self out, f (head, sp, v) self = ok out →
+    ∀ G Δ a, Inv W G Δ names self →
+      (Rd.ofEngine names self).slotVal v = some (.Neutral head sp) →
+      ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
+      EnginePost W names G Δ self out fun d g R opt => ∀ r, opt = some r →
+        ValOut a.Below (G.handles.val v) (fun d' b => Derives W d' (.step a b)) d g R r
+
 /-- The contract of projection evaluation. -/
 def ProjectContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Std.U32 → Std.U32 →
@@ -512,10 +550,12 @@ def whnf_loop (W : World) (names : verified_arena.Arena env.NameKey)
 def step (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    StepContract W names (Proof.Core.step fs)
-def step_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def quot (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def step_closure_call_once (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  StepClosureContract W names (Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVError.call_once fs)
+def quot (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  ConstStepContract W names (fun cls => cls = .QuotLift ∨ cls = .QuotInd) (Proof.Core.quot fs)
 def apply_elims (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def apply_elims_loop (_W : World)
@@ -694,8 +734,9 @@ def major_premise (W : World)
 def major_premise_loop (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   MajorLoopContract W names (Proof.Core.major_premise_loop fs)
-def iota (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def iota (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  ConstStepContract W names (fun cls => cls = .Recursor) (Proof.Core.iota fs)
 def structure_eta (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def structure_eta_loop (W : World)
@@ -714,8 +755,9 @@ def fields_are_proofs_closure_call_once (W : World)
   FieldsClosureContract W names (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once fs)
 def k_constructor (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def unfold (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def unfold (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  UnfoldContract W names (Proof.Core.unfold fs)
 def definition (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def native_arithmetic (_W : World)
@@ -852,9 +894,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.step.admissible (StepContract W names)
       (by unfold StepContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVError.call_once.admissible (StepClosureContract W names)
+      (by unfold StepClosureContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.quot.admissible (ConstStepContract W names (fun cls => cls = .QuotLift ∨ cls = .QuotInd))
+      (by unfold ConstStepContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
@@ -1040,7 +1084,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.major_premise_loop.admissible (MajorLoopContract W names)
       (by unfold MajorLoopContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.iota.admissible (ConstStepContract W names (fun cls => cls = .Recursor))
+      (by unfold ConstStepContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
@@ -1061,7 +1106,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.unfold.admissible (UnfoldContract W names)
+      (by unfold UnfoldContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and

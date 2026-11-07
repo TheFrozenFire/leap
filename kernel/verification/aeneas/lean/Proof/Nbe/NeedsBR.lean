@@ -1,8 +1,20 @@
 import Proof.Nbe.Contracts
+import Proof.Nbe.ReductionSpines
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
 namespace Kernel.Proof.Nbe.NeedsBR
+
+/-- Applying stored eliminations preserves their common origin and scope bounds. -/
+def ApplyElimsSpec (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self v (els : Slice nbe.Elim) out, Proof.Core.apply_elims fs self v els = ok out →
+    ∀ G Δ a es key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      List.Forall₂ (Reads (Rd.ofEngine names self) .elim) els.val es →
+      ScopedBy key a → (∀ k, key k → CElim.BelowAll k es) →
+      UsableBy o (G.handles.val v) → ElimsOrigins G.handles o els.val → key Δ.depth → o.Allows Δ →
+      EnginePost W names G Δ self out
+        (fun d g => ValOut key o (fun d' r => Derives W d' (.applyElims a es r)) d g)
 
 /-- A boolean binder callback relates its captured value to the fresh argument. -/
 def BinderBoolContract (W : World) (names : verified_arena.Arena env.NameKey)
