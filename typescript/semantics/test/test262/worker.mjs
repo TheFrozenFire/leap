@@ -79,7 +79,12 @@ process.on('message', task => {
       return;
     }
     if (early) {
-      process.send({ category: 'early-negative', early: 'missed', reason: 'frontend accepted an early negative', expected: `${negative.phase}: ${negative.type}` });
+      // A negative for the Script goal, such as one using `import`, can be a valid module.
+      const check = spawnSync(process.execPath, ['--check', '--input-type=module'], { input: source, encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' });
+      if (check.error || check.signal) throw new Error(`early-error oracle: ${check.error?.code ?? check.signal}`);
+      process.send({ category: 'early-negative', early: check.status === 0 ? 'unsupported-or-module-only' : 'missed',
+        reason: 'frontend accepted an early negative', expected: `${negative.phase}: ${negative.type}`,
+        node: check.status === 0 ? 'syntax accepted' : 'syntax rejected' });
       return;
     }
     const astFile = join(temp, 'ast.json');
