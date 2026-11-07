@@ -1,9 +1,10 @@
--- [leap_kernel]: the external functions the translation leaves opaque, as
--- axioms but for `NonZero<usize>::MIN`, defined as in Rust. Aeneas
--- generates them in FunsExternal_Template.lean.
+-- [leap_kernel]: external functions left opaque by the translation.
+-- Collection definitions are imported from Kernel.Model.Collections.
+-- Aeneas generates their names in FunsExternal_Template.lean.
 module
 public import Aeneas
 public import Kernel.Types
+public import Kernel.Model.Collections
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -585,7 +586,9 @@ axiom Slice.Insts.CoreHashHash.hash
 @[rust_fun "core::hint::must_use"]
 axiom core.hint.must_use {T : Type _} : T → Result T
 
-/-- [core::io::error::{impl core::fmt::Display for core::io::error::Error}::fmt]:
+/-- Trusted I/O formatting in the reader thread; no call from the sequential semantic roots.
+
+    [core::io::error::{impl core::fmt::Display for core::io::error::Error}::fmt]:
     Source: '/rustc/library/core/src/io/error.rs', lines 521:4-521:62
     Name pattern: [core::io::error::{core::fmt::Display<core::io::error::Error>}::fmt]
     Visibility: public -/
@@ -1927,270 +1930,9 @@ axiom Pair.Insts.CoreCmpPartialOrdPair.gt
   (cmpPartialOrdInst1 : core.cmp.PartialOrd T T) :
   (U × T) → (U × T) → Result Bool
 
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::capacity]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 483:4-483:35
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::capacity]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::capacity"]
-axiom std.collections.hash.map.HashMap.capacity
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
-  std.collections.hash.map.HashMap K V S A → Result Std.Usize
+/-- Trusted process I/O: diagnostic flags are reachable from native matching, Input.read and check_jobs; their values are unspecified.
 
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::iter]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 675:4-675:40
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::iter]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::iter"]
-axiom std.collections.hash.map.HashMap.iter
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
-  std.collections.hash.map.HashMap K V S A → Result
-    (std.collections.hash.map.Iter K V)
-
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::len]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 727:4-727:30
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::len]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::len"]
-axiom std.collections.hash.map.HashMap.len
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
-  std.collections.hash.map.HashMap K V S A → Result Std.Usize
-
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::is_empty]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 745:4-745:34
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::is_empty]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::is_empty"]
-axiom std.collections.hash.map.HashMap.is_empty
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
-  std.collections.hash.map.HashMap K V S A → Result Bool
-
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::clear]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 866:4-866:27
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::clear]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::clear"]
-axiom std.collections.hash.map.HashMap.clear
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
-  std.collections.hash.map.HashMap K V S A → Result
-    (std.collections.hash.map.HashMap K V S A)
-
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::entry]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1012:4-1012:57
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::entry]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::entry"]
-axiom std.collections.hash.map.HashMap.entry
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} {Clause2_Hasher : Type _}
-  (corecmpEqInst : core.cmp.Eq K) (corehashHashInst : core.hash.Hash K)
-  (corehashBuildHasherInst : core.hash.BuildHasher S Clause2_Hasher) :
-  std.collections.hash.map.HashMap K V S A → K → Result
-    ((std.collections.hash.map.Entry K V A) × (std.collections.hash.map.Entry K
-    V A → std.collections.hash.map.HashMap K V S A))
-
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::get]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1034:4-1037:21
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::get]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::get"]
-axiom std.collections.hash.map.HashMap.get
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} {Q : Type _}
-  {Clause2_Hasher : Type _} (corecmpEqInst : core.cmp.Eq K) (corehashHashInst :
-  core.hash.Hash K) (corehashBuildHasherInst : core.hash.BuildHasher S
-  Clause2_Hasher) (coreborrowBorrowInst : core.borrow.Borrow K Q)
-  (corehashHashInst1 : core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
-  std.collections.hash.map.HashMap K V S A → Q → Result (Option V)
-
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::contains_key]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1268:4-1271:21
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::contains_key]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::contains_key"]
-axiom std.collections.hash.map.HashMap.contains_key
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} {Q : Type _}
-  {Clause2_Hasher : Type _} (corecmpEqInst : core.cmp.Eq K) (corehashHashInst :
-  core.hash.Hash K) (corehashBuildHasherInst : core.hash.BuildHasher S
-  Clause2_Hasher) (coreborrowBorrowInst : core.borrow.Borrow K Q)
-  (corehashHashInst1 : core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
-  std.collections.hash.map.HashMap K V S A → Q → Result Bool
-
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::insert]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1332:4-1332:53
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::insert]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::insert"]
-axiom std.collections.hash.map.HashMap.insert
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} {Clause2_Hasher : Type _}
-  (corecmpEqInst : core.cmp.Eq K) (corehashHashInst : core.hash.Hash K)
-  (corehashBuildHasherInst : core.hash.BuildHasher S Clause2_Hasher) :
-  std.collections.hash.map.HashMap K V S A → K → V → Result ((Option V) ×
-    (std.collections.hash.map.HashMap K V S A))
-
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::remove]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1390:4-1393:21
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::remove]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::remove"]
-axiom std.collections.hash.map.HashMap.remove
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} {Q : Type _}
-  {Clause2_Hasher : Type _} (corecmpEqInst : core.cmp.Eq K) (corehashHashInst :
-  core.hash.Hash K) (corehashBuildHasherInst : core.hash.BuildHasher S
-  Clause2_Hasher) (coreborrowBorrowInst : core.borrow.Borrow K Q)
-  (corehashHashInst1 : core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
-  std.collections.hash.map.HashMap K V S A → Q → Result ((Option V) ×
-    (std.collections.hash.map.HashMap K V S A))
-
-/-- [std::collections::hash::map::{impl core::clone::Clone for std::collections::hash::map::HashMap<K, V, S, A>}::clone]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1437:4-1437:27
-    Name pattern: [std::collections::hash::map::{core::clone::Clone<std::collections::hash::map::HashMap<@K, @V, @S, @A>>}::clone]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{core::clone::Clone<std::collections::hash::map::HashMap<@K, @V, @S, @A>>}::clone"]
-axiom std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} (corecloneCloneInst :
-  core.clone.Clone K) (corecloneCloneInst1 : core.clone.Clone V)
-  (corecloneCloneInst2 : core.clone.Clone S) (corecloneCloneInst3 :
-  core.clone.Clone A) :
-  std.collections.hash.map.HashMap K V S A → Result
-    (std.collections.hash.map.HashMap K V S A)
-
-/-- [std::collections::hash::map::{impl core::default::Default for std::collections::hash::map::HashMap<K, V, S, alloc::alloc::Global>}::default]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1494:4-1494:36
-    Name pattern: [std::collections::hash::map::{core::default::Default<std::collections::hash::map::HashMap<@K, @V, @S, alloc::alloc::Global>>}::default]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{core::default::Default<std::collections::hash::map::HashMap<@K, @V, @S, alloc::alloc::Global>>}::default"]
-axiom
-  std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-  (K : Type _) (V : Type _) {S : Type _} (coredefaultDefaultInst :
-  core.default.Default S) :
-  Result (std.collections.hash.map.HashMap K V S alloc.alloc.Global)
-
-/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::next]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2105:4-2105:48
-    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::next]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::next"]
-axiom
-  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next
-  {K : Type _} {V : Type _} :
-  std.collections.hash.map.Iter K V → Result ((Option (K × V)) ×
-    (std.collections.hash.map.Iter K V))
-
-/-- [std::collections::hash::map::{std::collections::hash::map::Entry<'a, K, V, A>}::or_insert]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2515:4-2515:51
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::Entry<'a, @K, @V, @A>}::or_insert]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::Entry<'a, @K, @V, @A>}::or_insert"]
-axiom std.collections.hash.map.Entry.or_insert
-  {K : Type _} {V : Type _} {A : Type _} :
-  std.collections.hash.map.Entry K V A → V → Result (V × (V →
-    std.collections.hash.map.Entry K V A))
-
-/-- [std::collections::hash::map::{std::collections::hash::map::OccupiedEntry<'a, K, V, A>}::get]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2806:4-2806:27
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::OccupiedEntry<'a, @K, @V, @A>}::get]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::OccupiedEntry<'a, @K, @V, @A>}::get"]
-axiom std.collections.hash.map.OccupiedEntry.get
-  {K : Type _} {V : Type _} {A : Type _} :
-  std.collections.hash.map.OccupiedEntry K V A → Result V
-
-/-- [std::collections::hash::map::{std::collections::hash::map::VacantEntry<'a, K, V, A>}::key]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2933:4-2933:27
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::VacantEntry<'a, @K, @V, @A>}::key]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::VacantEntry<'a, @K, @V, @A>}::key"]
-axiom std.collections.hash.map.VacantEntry.key
-  {K : Type _} {V : Type _} {A : Type _} :
-  std.collections.hash.map.VacantEntry K V A → Result K
-
-/-- [std::collections::hash::map::{std::collections::hash::map::VacantEntry<'a, K, V, A>}::insert]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2975:4-2975:46
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::VacantEntry<'a, @K, @V, @A>}::insert]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::VacantEntry<'a, @K, @V, @A>}::insert"]
-axiom std.collections.hash.map.VacantEntry.insert
-  {K : Type _} {V : Type _} {A : Type _} :
-  std.collections.hash.map.VacantEntry K V A → V → Result (V × (V →
-    std.collections.hash.map.VacantEntry K V A))
-
-/-- [std::collections::hash::set::{std::collections::hash::set::HashSet<T, S, A>}::contains]:
-    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 806:4-809:21
-    Name pattern: [std::collections::hash::set::{std::collections::hash::set::HashSet<@T, @S, @A>}::contains]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::set::{std::collections::hash::set::HashSet<@T, @S, @A>}::contains"]
-axiom std.collections.hash.set.HashSet.contains
-  {T : Type _} {S : Type _} {A : Type _} {Q : Type _} {Clause2_Hasher : Type _}
-  (corecmpEqInst : core.cmp.Eq T) (corehashHashInst : core.hash.Hash T)
-  (corehashBuildHasherInst : core.hash.BuildHasher S Clause2_Hasher)
-  (coreborrowBorrowInst : core.borrow.Borrow T Q) (corehashHashInst1 :
-  core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
-  std.collections.hash.set.HashSet T S A → Q → Result Bool
-
-/-- [std::collections::hash::set::{std::collections::hash::set::HashSet<T, S, A>}::insert]:
-    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1034:4-1034:46
-    Name pattern: [std::collections::hash::set::{std::collections::hash::set::HashSet<@T, @S, @A>}::insert]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::set::{std::collections::hash::set::HashSet<@T, @S, @A>}::insert"]
-axiom std.collections.hash.set.HashSet.insert
-  {T : Type _} {S : Type _} {A : Type _} {Clause2_Hasher : Type _}
-  (corecmpEqInst : core.cmp.Eq T) (corehashHashInst : core.hash.Hash T)
-  (corehashBuildHasherInst : core.hash.BuildHasher S Clause2_Hasher) :
-  std.collections.hash.set.HashSet T S A → T → Result (Bool ×
-    (std.collections.hash.set.HashSet T S A))
-
-/-- [std::collections::hash::set::{impl core::default::Default for std::collections::hash::set::HashSet<T, S, alloc::alloc::Global>}::default]:
-    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1285:4-1285:33
-    Name pattern: [std::collections::hash::set::{core::default::Default<std::collections::hash::set::HashSet<@T, @S, alloc::alloc::Global>>}::default]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::set::{core::default::Default<std::collections::hash::set::HashSet<@T, @S, alloc::alloc::Global>>}::default"]
-axiom std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
-  (T : Type _) {S : Type _} (coredefaultDefaultInst : core.default.Default S) :
-  Result (std.collections.hash.set.HashSet T S alloc.alloc.Global)
-
-/-- [std::collections::hash::set::{impl core::iter::traits::collect::IntoIterator<T, std::collections::hash::set::IntoIter<T, A>> for std::collections::hash::set::HashSet<T, S, A>}::into_iter]:
-    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1698:4-1698:40
-    Name pattern: [std::collections::hash::set::{core::iter::traits::collect::IntoIterator<std::collections::hash::set::HashSet<@T, @S, @A>, @T, std::collections::hash::set::IntoIter<@T, @A>>}::into_iter]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::set::{core::iter::traits::collect::IntoIterator<std::collections::hash::set::HashSet<@T, @S, @A>, @T, std::collections::hash::set::IntoIter<@T, @A>>}::into_iter"]
-axiom
-  std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
-  {T : Type _} {S : Type _} {A : Type _} :
-  std.collections.hash.set.HashSet T S A → Result
-    (std.collections.hash.set.IntoIter T A)
-
-/-- [std::collections::hash::set::{impl core::iter::traits::iterator::Iterator<K> for std::collections::hash::set::IntoIter<K, A>}::next]:
-    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1757:4-1757:35
-    Name pattern: [std::collections::hash::set::{core::iter::traits::iterator::Iterator<std::collections::hash::set::IntoIter<@K, @A>, @K>}::next]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::set::{core::iter::traits::iterator::Iterator<std::collections::hash::set::IntoIter<@K, @A>, @K>}::next"]
-axiom
-  std.collections.hash.set.IntoIter.Insts.CoreIterTraitsIteratorIterator.next
-  {K : Type _} {A : Type _} :
-  std.collections.hash.set.IntoIter K A → Result ((Option K) ×
-    (std.collections.hash.set.IntoIter K A))
-
-/-- [std::env::var_os]:
+    [std::env::var_os]:
     Source: '/rustc/library/std/src/env.rs', lines 264:0-264:58
     Name pattern: [std::env::var_os]
     Visibility: public -/
@@ -2200,15 +1942,6 @@ axiom std.env.var_os
   std.ffi.os_str.OsStr) :
   K → Result (Option std.ffi.os_str.OsString)
 
-/-- [std::ffi::os_str::{impl core::convert::AsRef<std::ffi::os_str::OsStr> for str}::as_ref]:
-    Source: '/rustc/library/std/src/ffi/os_str.rs', lines 1771:4-1771:30
-    Name pattern: [std::ffi::os_str::{core::convert::AsRef<str, std::ffi::os_str::OsStr>}::as_ref]
-    Visibility: public -/
-@[rust_fun
-  "std::ffi::os_str::{core::convert::AsRef<str, std::ffi::os_str::OsStr>}::as_ref"]
-axiom Str.Insts.CoreConvertAsRefOsStr.as_ref
-  : Str → Result std.ffi.os_str.OsStr
-
 /-- [std::io::stdio::_eprint]:
     Source: '/rustc/library/std/src/io/stdio.rs', lines 1326:0-1326:40
     Name pattern: [std::io::stdio::_eprint]
@@ -2216,7 +1949,9 @@ axiom Str.Insts.CoreConvertAsRefOsStr.as_ref
 @[rust_fun "std::io::stdio::_eprint"]
 axiom std.io.stdio._eprint : core.fmt.Arguments → Result Unit
 
-/-- [std::sync::mpsc::{std::sync::mpsc::SyncSender<T>}::send]:
+/-- Trusted reader-thread I/O, hidden behind the ingest.lines shell contract.
+
+    [std::sync::mpsc::{std::sync::mpsc::SyncSender<T>}::send]:
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 709:4-709:56
     Name pattern: [std::sync::mpsc::{std::sync::mpsc::SyncSender<@T>}::send]
     Visibility: public -/
@@ -2226,7 +1961,9 @@ axiom std.sync.mpsc.SyncSender.send
   std.sync.mpsc.SyncSender T → T → Result (core.result.Result Unit
     (std.sync.mpsc.SendError T))
 
-/-- [std::sync::mpsc::{std::sync::mpsc::Receiver<T>}::try_recv]:
+/-- Trusted reader-thread I/O, hidden behind the ingest.lines shell contract.
+
+    [std::sync::mpsc::{std::sync::mpsc::Receiver<T>}::try_recv]:
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 830:4-830:53
     Name pattern: [std::sync::mpsc::{std::sync::mpsc::Receiver<@T>}::try_recv]
     Visibility: public -/
@@ -2236,7 +1973,9 @@ axiom std.sync.mpsc.Receiver.try_recv
   std.sync.mpsc.Receiver T → Result (core.result.Result T
     std.sync.mpsc.TryRecvError)
 
-/-- [std::sync::once_lock::{std::sync::once_lock::OnceLock<T>}::new]:
+/-- Trusted translation boundary: the static aliases three cells. A sound sequential state model is Kernel.Model.onceInit; connecting it requires preserving cell identity and updates.
+
+    [std::sync::once_lock::{std::sync::once_lock::OnceLock<T>}::new]:
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 140:4-140:37
     Name pattern: [std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::new]
     Visibility: public -/
@@ -2244,7 +1983,9 @@ axiom std.sync.mpsc.Receiver.try_recv
 axiom std.sync.once_lock.OnceLock.new
   (T : Type _) : Result (std.sync.once_lock.OnceLock T)
 
-/-- [std::sync::once_lock::{std::sync::once_lock::OnceLock<T>}::get_or_init]:
+/-- Trusted interior-mutation boundary: this signature returns no updated cell. No cache-coherence assumption is asserted; see Kernel.Model.onceInit_at_most_once.
+
+    [std::sync::once_lock::{std::sync::once_lock::OnceLock<T>}::get_or_init]:
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 346:4-348:25
     Name pattern: [std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::get_or_init]
     Visibility: public -/
@@ -2901,7 +2642,9 @@ axiom memchr.memchr.memchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usiz
 @[rust_fun "memchr::memchr::memrchr"]
 axiom memchr.memchr.memrchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
 
-/-- [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::alloc]:
+/-- Trusted allocator ABI (mimalloc 0.1.52); no translated semantic function calls the allocator wrappers. Allocation is abstracted by the Aeneas container models.
+
+    [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::alloc]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mimalloc-0.1.52/src/lib.rs', lines 50:4-50:53
     Name pattern: [mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::alloc]
     Visibility: public -/
@@ -2910,7 +2653,9 @@ axiom memchr.memchr.memrchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usi
 axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.alloc
   : mimalloc.MiMalloc → core.alloc.layout.Layout → Result (MutRawPtr Std.U8)
 
-/-- [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::alloc_zeroed]:
+/-- Trusted allocator ABI (mimalloc 0.1.52); no translated semantic function calls the allocator wrappers. Allocation is abstracted by the Aeneas container models.
+
+    [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::alloc_zeroed]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mimalloc-0.1.52/src/lib.rs', lines 55:4-55:60
     Name pattern: [mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::alloc_zeroed]
     Visibility: public -/
@@ -2919,7 +2664,9 @@ axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.alloc
 axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.alloc_zeroed
   : mimalloc.MiMalloc → core.alloc.layout.Layout → Result (MutRawPtr Std.U8)
 
-/-- [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::dealloc]:
+/-- Trusted allocator ABI (mimalloc 0.1.52); no translated semantic function calls the allocator wrappers. Allocation is abstracted by the Aeneas container models.
+
+    [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::dealloc]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mimalloc-0.1.52/src/lib.rs', lines 60:4-60:59
     Name pattern: [mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::dealloc]
     Visibility: public -/
@@ -2929,7 +2676,9 @@ axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.dealloc
   :
   mimalloc.MiMalloc → MutRawPtr Std.U8 → core.alloc.layout.Layout → Result Unit
 
-/-- [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::realloc]:
+/-- Trusted allocator ABI (mimalloc 0.1.52); no translated semantic function calls the allocator wrappers. Allocation is abstracted by the Aeneas container models.
+
+    [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::realloc]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mimalloc-0.1.52/src/lib.rs', lines 65:4-65:86
     Name pattern: [mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::realloc]
     Visibility: public -/
@@ -3267,323 +3016,34 @@ axiom num_bigint.ParseBigIntError.Insts.CoreFmtDebug.fmt
   num_bigint.ParseBigIntError → core.fmt.Formatter → Result
     ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
 
-/-- [rustc_hash::{impl core::hash::Hasher for rustc_hash::FxHasher}::finish]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 166:4-166:27
-    Name pattern: [rustc_hash::{core::hash::Hasher<rustc_hash::FxHasher>}::finish]
-    Visibility: public -/
-@[rust_fun "rustc_hash::{core::hash::Hasher<rustc_hash::FxHasher>}::finish"]
-axiom rustc_hash.FxHasher.Insts.CoreHashHasher.finish
-  : rustc_hash.FxHasher → Result Std.U64
-
-/-- [rustc_hash::{impl core::hash::Hasher for rustc_hash::FxHasher}::write]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 104:4-104:37
-    Name pattern: [rustc_hash::{core::hash::Hasher<rustc_hash::FxHasher>}::write]
-    Visibility: public -/
-@[rust_fun "rustc_hash::{core::hash::Hasher<rustc_hash::FxHasher>}::write"]
-axiom rustc_hash.FxHasher.Insts.CoreHashHasher.write
-  : rustc_hash.FxHasher → Slice Std.U8 → Result rustc_hash.FxHasher
-
-/-- [rustc_hash::{impl core::clone::Clone for rustc_hash::FxBuildHasher}::clone]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 317:15-317:20
-    Name pattern: [rustc_hash::{core::clone::Clone<rustc_hash::FxBuildHasher>}::clone]
-    Visibility: public -/
-@[rust_fun
-  "rustc_hash::{core::clone::Clone<rustc_hash::FxBuildHasher>}::clone"]
-axiom rustc_hash.FxBuildHasher.Insts.CoreCloneClone.clone
-  : rustc_hash.FxBuildHasher → Result rustc_hash.FxBuildHasher
-
-/-- [rustc_hash::{impl core::default::Default for rustc_hash::FxBuildHasher}::default]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 318:44-318:51
-    Name pattern: [rustc_hash::{core::default::Default<rustc_hash::FxBuildHasher>}::default]
-    Visibility: public -/
-@[rust_fun
-  "rustc_hash::{core::default::Default<rustc_hash::FxBuildHasher>}::default"]
-axiom rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default
-  : Result rustc_hash.FxBuildHasher
-
-/-- [rustc_hash::{impl core::hash::BuildHasher<rustc_hash::FxHasher> for rustc_hash::FxBuildHasher}::build_hasher]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 324:4-324:38
-    Name pattern: [rustc_hash::{core::hash::BuildHasher<rustc_hash::FxBuildHasher, rustc_hash::FxHasher>}::build_hasher]
-    Visibility: public -/
-@[rust_fun
-  "rustc_hash::{core::hash::BuildHasher<rustc_hash::FxBuildHasher, rustc_hash::FxHasher>}::build_hasher"]
-axiom rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher.build_hasher
-  : rustc_hash.FxBuildHasher → Result rustc_hash.FxHasher
-
-/-- [smallvec::{smallvec::SmallVec<A, Clause0_Item>}::new]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 849:4-849:31
-    Name pattern: [smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::new]
-    Visibility: public -/
-@[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::new"]
-axiom smallvec.SmallVec.new
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) :
-  Result (smallvec.SmallVec A Clause0_Item)
-
-/-- [smallvec::{smallvec::SmallVec<A, Clause0_Item>}::with_capacity]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 878:4-878:42
-    Name pattern: [smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::with_capacity]
-    Visibility: public -/
-@[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::with_capacity"]
-axiom smallvec.SmallVec.with_capacity
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) :
-  Std.Usize → Result (smallvec.SmallVec A Clause0_Item)
-
-/-- [smallvec::{smallvec::SmallVec<A, Clause0_Item>}::len]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 1030:4-1030:30
-    Name pattern: [smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::len]
-    Visibility: public -/
-@[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::len"]
-axiom smallvec.SmallVec.len
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) :
-  smallvec.SmallVec A Clause0_Item → Result Std.Usize
-
-/-- [smallvec::{smallvec::SmallVec<A, Clause0_Item>}::push]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 1215:4-1215:42
-    Name pattern: [smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::push]
-    Visibility: public -/
-@[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::push"]
-axiom smallvec.SmallVec.push
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) :
-  smallvec.SmallVec A Clause0_Item → Clause0_Item → Result (smallvec.SmallVec A
-    Clause0_Item)
-
-/-- [smallvec::{smallvec::SmallVec<A, Clause0_Item>}::clear]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 1463:4-1463:27
-    Name pattern: [smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::clear]
-    Visibility: public -/
-@[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::clear"]
-axiom smallvec.SmallVec.clear
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) :
-  smallvec.SmallVec A Clause0_Item → Result (smallvec.SmallVec A Clause0_Item)
-
-/-- [smallvec::{smallvec::SmallVec<A, Clause0_Item>}::from_slice]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 1968:4-1968:48
-    Name pattern: [smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::from_slice]
-    Visibility: public -/
-@[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::from_slice"]
-axiom smallvec.SmallVec.from_slice
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) (coremarkerCopyInst : core.marker.Copy Clause0_Item) :
-  Slice Clause0_Item → Result (smallvec.SmallVec A Clause0_Item)
-
-/-- [smallvec::{smallvec::SmallVec<A, Clause0_Item>}::extend_from_slice]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2021:4-2021:58
-    Name pattern: [smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::extend_from_slice]
-    Visibility: public -/
-@[rust_fun
-  "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::extend_from_slice"]
-axiom smallvec.SmallVec.extend_from_slice
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) (coremarkerCopyInst : core.marker.Copy Clause0_Item) :
-  smallvec.SmallVec A Clause0_Item → Slice Clause0_Item → Result
-    (smallvec.SmallVec A Clause0_Item)
-
-/-- [smallvec::{impl core::ops::deref::Deref<[Clause0_Item]> for smallvec::SmallVec<A, Clause0_Item>}::deref]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2077:4-2077:33
-    Name pattern: [smallvec::{core::ops::deref::Deref<smallvec::SmallVec<@A, @Clause0_Item>, [@Clause0_Item]>}::deref]
-    Visibility: public -/
-@[rust_fun
-  "smallvec::{core::ops::deref::Deref<smallvec::SmallVec<@A, @Clause0_Item>, [@Clause0_Item]>}::deref"]
-axiom smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) :
-  smallvec.SmallVec A Clause0_Item → Result (Slice Clause0_Item)
-
-/-- [smallvec::{impl core::ops::deref::DerefMut<[Clause0_Item]> for smallvec::SmallVec<A, Clause0_Item>}::deref_mut]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2087:4-2087:45
-    Name pattern: [smallvec::{core::ops::deref::DerefMut<smallvec::SmallVec<@A, @Clause0_Item>, [@Clause0_Item]>}::deref_mut]
-    Visibility: public -/
-@[rust_fun
-  "smallvec::{core::ops::deref::DerefMut<smallvec::SmallVec<@A, @Clause0_Item>, [@Clause0_Item]>}::deref_mut"]
-axiom smallvec.SmallVec.Insts.CoreOpsDerefDerefMutSlice.deref_mut
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) :
-  smallvec.SmallVec A Clause0_Item → Result ((Slice Clause0_Item) × (Slice
-    Clause0_Item → smallvec.SmallVec A Clause0_Item))
-
-/-- [smallvec::{impl core::ops::index::Index<I, Clause1_Output> for smallvec::SmallVec<A, Clause0_Item>}::index]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2287:4-2287:43
-    Name pattern: [smallvec::{core::ops::index::Index<smallvec::SmallVec<@A, @Clause0_Item>, @I, @Clause1_Output>}::index]
-    Visibility: public -/
-@[rust_fun
-  "smallvec::{core::ops::index::Index<smallvec::SmallVec<@A, @Clause0_Item>, @I, @Clause1_Output>}::index"]
-axiom smallvec.SmallVec.Insts.CoreOpsIndexIndex.index
-  {A : Type _} {I : Type _} {Clause0_Item : Type _} {Clause1_Output : Type _}
-  (ArrayInst : smallvec.Array A Clause0_Item)
-  (coresliceindexSliceIndexISliceClause1_OutputInst :
-  core.slice.index.SliceIndex I (Slice Clause0_Item) Clause1_Output) :
-  smallvec.SmallVec A Clause0_Item → I → Result Clause1_Output
-
-/-- [smallvec::{impl core::iter::traits::collect::FromIterator<Clause0_Item> for smallvec::SmallVec<A, Clause0_Item>}::from_iter]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2310:4-2310:77
-    Name pattern: [smallvec::{core::iter::traits::collect::FromIterator<smallvec::SmallVec<@A, @Clause0_Item>, @Clause0_Item>}::from_iter]
-    Visibility: public -/
-@[rust_fun
-  "smallvec::{core::iter::traits::collect::FromIterator<smallvec::SmallVec<@A, @Clause0_Item>, @Clause0_Item>}::from_iter"]
-axiom smallvec.SmallVec.Insts.CoreIterTraitsCollectFromIterator.from_iter
-  {A : Type _} {I : Type _} {Clause0_Item : Type _} {Clause1_IntoIter : Type _}
-  (ArrayInst : smallvec.Array A Clause0_Item)
-  (coreitertraitscollectIntoIteratorInst :
-  core.iter.traits.collect.IntoIterator I Clause0_Item Clause1_IntoIter) :
-  I → Result (smallvec.SmallVec A Clause0_Item)
-
-/-- [smallvec::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for smallvec::IntoIter<A, Clause0_Item>}::next]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2494:4-2494:41
-    Name pattern: [smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::next]
-    Visibility: public -/
-@[rust_fun
-  "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::next"]
-axiom smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) :
-  smallvec.IntoIter A Clause0_Item → Result ((Option Clause0_Item) ×
-    (smallvec.IntoIter A Clause0_Item))
-
 /-- [smallvec::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for smallvec::IntoIter<A, Clause0_Item>}::chain]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2490:0-2490:39
     Name pattern: [smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::chain] -/
 @[rust_fun
   "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::chain"]
-axiom smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.chain
+noncomputable def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.chain
   {A : Type _} {Clause0_Item : Type _} {U : Type _} {Clause0_IntoIter : Type _}
   (ArrayInst : smallvec.Array A Clause0_Item)
   (coreitertraitscollectIntoIteratorInst :
   core.iter.traits.collect.IntoIterator U Clause0_Item Clause0_IntoIter) :
   smallvec.IntoIter A Clause0_Item → U → Result (core.iter.adapters.chain.Chain
-    (smallvec.IntoIter A Clause0_Item) Clause0_IntoIter)
-
-/-- [smallvec::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for smallvec::IntoIter<A, Clause0_Item>}::map]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2490:0-2490:39
-    Name pattern: [smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::map] -/
-@[rust_fun
-  "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::map"]
-axiom smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.map
-  {A : Type _} {Clause0_Item : Type _} {B : Type _} {F : Type _} (ArrayInst :
-  smallvec.Array A Clause0_Item) (coreopsfunctionFnMutFTupleClause0_ItemBInst :
-  core.ops.function.FnMut F Clause0_Item B) :
-  smallvec.IntoIter A Clause0_Item → F → Result (core.iter.adapters.map.Map
-    (smallvec.IntoIter A Clause0_Item) F)
+    (smallvec.IntoIter A Clause0_Item) Clause0_IntoIter) :=
+  fun it other => core.iter.traits.iterator.Iterator.chain.default
+    { next := smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next ArrayInst } coreitertraitscollectIntoIteratorInst it other
 
 /-- [smallvec::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for smallvec::IntoIter<A, Clause0_Item>}::filter]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2490:0-2490:39
     Name pattern: [smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::filter] -/
 @[rust_fun
   "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::filter"]
-axiom smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.filter
+noncomputable def smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.filter
   {A : Type _} {Clause0_Item : Type _} {P : Type _} (ArrayInst : smallvec.Array
   A Clause0_Item) (coreopsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
   core.ops.function.FnMut P Clause0_Item Bool) :
   smallvec.IntoIter A Clause0_Item → P → Result
-    (core.iter.adapters.filter.Filter (smallvec.IntoIter A Clause0_Item) P)
-
-/-- [smallvec::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for smallvec::IntoIter<A, Clause0_Item>}::all]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2490:0-2490:39
-    Name pattern: [smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::all] -/
-@[rust_fun
-  "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::all"]
-axiom smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.all
-  {A : Type _} {Clause0_Item : Type _} {F : Type _} (ArrayInst : smallvec.Array
-  A Clause0_Item) (coreopsfunctionFnMutFTupleClause0_ItemBoolInst :
-  core.ops.function.FnMut F Clause0_Item Bool) :
-  smallvec.IntoIter A Clause0_Item → F → Result (Bool × (smallvec.IntoIter A
-    Clause0_Item))
-
-/-- [smallvec::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for smallvec::IntoIter<A, Clause0_Item>}::any]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2490:0-2490:39
-    Name pattern: [smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::any] -/
-@[rust_fun
-  "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::any"]
-axiom smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.any
-  {A : Type _} {Clause0_Item : Type _} {F : Type _} (ArrayInst : smallvec.Array
-  A Clause0_Item) (coreopsfunctionFnMutFTupleClause0_ItemBoolInst :
-  core.ops.function.FnMut F Clause0_Item Bool) :
-  smallvec.IntoIter A Clause0_Item → F → Result (Bool × (smallvec.IntoIter A
-    Clause0_Item))
-
-/-- [smallvec::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for smallvec::IntoIter<A, Clause0_Item>}::find]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2490:0-2490:39
-    Name pattern: [smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::find] -/
-@[rust_fun
-  "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::find"]
-axiom smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.find
-  {A : Type _} {Clause0_Item : Type _} {P : Type _} (ArrayInst : smallvec.Array
-  A Clause0_Item) (coreopsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool) :
-  smallvec.IntoIter A Clause0_Item → P → Result ((Option Clause0_Item) ×
-    (smallvec.IntoIter A Clause0_Item))
-
-/-- [smallvec::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for smallvec::IntoIter<A, Clause0_Item>}::position]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2490:0-2490:39
-    Name pattern: [smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::position] -/
-@[rust_fun
-  "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::position"]
-axiom smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.position
-  {A : Type _} {Clause0_Item : Type _} {P : Type _} (ArrayInst : smallvec.Array
-  A Clause0_Item) (coreopsfunctionFnMutPTupleClause0_ItemBoolInst :
-  core.ops.function.FnMut P Clause0_Item Bool) :
-  smallvec.IntoIter A Clause0_Item → P → Result ((Option Std.Usize) ×
-    (smallvec.IntoIter A Clause0_Item))
-
-/-- [smallvec::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for smallvec::IntoIter<A, Clause0_Item>}::sum]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2490:0-2490:39
-    Name pattern: [smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::sum] -/
-@[rust_fun
-  "smallvec::{core::iter::traits::iterator::Iterator<smallvec::IntoIter<@A, @Clause0_Item>, @Clause0_Item>}::sum"]
-axiom smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.sum
-  {A : Type _} {Clause0_Item : Type _} {S : Type _} (ArrayInst : smallvec.Array
-  A Clause0_Item) (coreitertraitsaccumSumInst : core.iter.traits.accum.Sum S
-  Clause0_Item) :
-  smallvec.IntoIter A Clause0_Item → Result S
-
-/-- [smallvec::{impl core::iter::traits::collect::IntoIterator<Clause0_Item, smallvec::IntoIter<A, Clause0_Item>> for smallvec::SmallVec<A, Clause0_Item>}::into_iter]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2547:4-2547:44
-    Name pattern: [smallvec::{core::iter::traits::collect::IntoIterator<smallvec::SmallVec<@A, @Clause0_Item>, @Clause0_Item, smallvec::IntoIter<@A, @Clause0_Item>>}::into_iter]
-    Visibility: public -/
-@[rust_fun
-  "smallvec::{core::iter::traits::collect::IntoIterator<smallvec::SmallVec<@A, @Clause0_Item>, @Clause0_Item, smallvec::IntoIter<@A, @Clause0_Item>>}::into_iter"]
-axiom
-  smallvec.SmallVec.Insts.CoreIterTraitsCollectIntoIteratorClause0_ItemIntoIter.into_iter
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) :
-  smallvec.SmallVec A Clause0_Item → Result (smallvec.IntoIter A Clause0_Item)
-
-/-- [smallvec::{impl core::iter::traits::collect::IntoIterator<&'a Clause0_Item, core::slice::iter::Iter<'a, Clause0_Item>> for &'a smallvec::SmallVec<A, Clause0_Item>}::into_iter]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2565:4-2565:40
-    Name pattern: [smallvec::{core::iter::traits::collect::IntoIterator<&'a smallvec::SmallVec<@A, @Clause0_Item>, &'a @Clause0_Item, core::slice::iter::Iter<'a, @Clause0_Item>>}::into_iter]
-    Visibility: public -/
-@[rust_fun
-  "smallvec::{core::iter::traits::collect::IntoIterator<&'a smallvec::SmallVec<@A, @Clause0_Item>, &'a @Clause0_Item, core::slice::iter::Iter<'a, @Clause0_Item>>}::into_iter"]
-axiom
-  SharedASmallVec.Insts.CoreIterTraitsCollectIntoIteratorSharedAClause0_ItemIter.into_iter
-  {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
-  Clause0_Item) :
-  smallvec.SmallVec A Clause0_Item → Result (core.slice.iter.Iter Clause0_Item)
-
-/-- [smallvec::{impl smallvec::Array<T> for [T; 8usize]}::size]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2688:16-2688:34; this code is generated from a macro invocation at: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2695:0-2699:1
-    Name pattern: [smallvec::{smallvec::Array<[@T; 8], @T>}::size]
-    Visibility: public -/
-@[rust_fun "smallvec::{smallvec::Array<[@T; 8], @T>}::size"]
-axiom ArrayT8.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
-
-/-- [smallvec::{impl smallvec::Array<T> for [T; 4usize]}::size]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2688:16-2688:34; this code is generated from a macro invocation at: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2695:0-2699:1
-    Name pattern: [smallvec::{smallvec::Array<[@T; 4], @T>}::size]
-    Visibility: public -/
-@[rust_fun "smallvec::{smallvec::Array<[@T; 4], @T>}::size"]
-axiom ArrayT4.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
-
-/-- [smallvec::{impl smallvec::Array<T> for [T; 16usize]}::size]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2688:16-2688:34; this code is generated from a macro invocation at: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2695:0-2699:1
-    Name pattern: [smallvec::{smallvec::Array<[@T; 16], @T>}::size]
-    Visibility: public -/
-@[rust_fun "smallvec::{smallvec::Array<[@T; 16], @T>}::size"]
-axiom ArrayT16.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
+    (core.iter.adapters.filter.Filter (smallvec.IntoIter A Clause0_Item) P) :=
+  fun it p => core.iter.traits.iterator.Iterator.filter.default
+    { next := smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next ArrayInst } coreopsfunctionFnMutPTupleSharedClause0_ItemBoolInst it p
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::finish]:
     Source: 'src/parse.rs', lines 766:4-780:5 -/
