@@ -191,6 +191,34 @@ def ConvContract (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out fun Δ' G' _ r =>
         r = true → AtOrigin G' (G.pairOrigin v w) Δ' fun Δ'' => ConvD W Δ'' a b
 
+/-- Conversion of a successor pair implies conversion of the original pair,
+even after the local table grows. -/
+def ConvTransfer (W : World) (T : LocalTable) (o : LocalOrigin) (a b a' b' : CVal) : Prop :=
+  ∀ T', LocalTable.Grows T T' → ∀ Δ, Δ.Current T' → o.Allows Δ →
+    ConvD W Δ a' b' → ConvD W Δ a b
+
+/-- A conversion step either certifies its positive verdict, or supplies a
+scoped, usable successor pair with a persistent conversion continuation. -/
+def ConvStepOut (W : World) (key : Nat → Prop) (o : LocalOrigin) (a b : CVal)
+    (Δ : Ctx) (G : Ghost) (R : Rd) : nbe.Step → Prop
+  | .Done verdict => verdict = true → AtOrigin G o Δ fun Δ'' => ConvD W Δ'' a b
+  | .Next x y => ∃ a' b', ReadsVal R x a' ∧ ReadsVal R y b' ∧
+      ScopedBy key a' ∧ ScopedBy key b' ∧
+      UsableBy o (G.handles.val x) ∧ UsableBy o (G.handles.val y) ∧
+      ConvTransfer W G.locals o a b a' b'
+
+/-- A conversion transition preserves the evaluator invariant and certifies
+both final verdicts and the continuation represented by a successor pair. -/
+def ConvStepContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → nbe.V →
+      Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self x y out, f self x y = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
+      ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ x → G.UsableVal Δ y →
+      EnginePost W names G Δ self out
+        (ConvStepOut W (fun d => a.Below d ∧ b.Below d) (G.pairOrigin x y) a b)
+
 /-- The contract of the proposition test: either verdict is derived. -/
 def PropContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result Bool error_ast.Error × nbe.Engine)) :
@@ -512,10 +540,13 @@ def conv (W : World) (names : verified_arena.Arena env.NameKey)
    ConvContract W names (Proof.Core.conv fs)
 def conv_loop0 (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def conv_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def conv_step (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ConvStepContract W names (fun self x y =>
+    Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepError.call_once fs (x, y) self)
+def conv_step (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ConvStepContract W names (Proof.Core.conv_step fs)
 def conv_cold (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 /-- Unit-type conversion compares the inferred types after recognizing a unit structure. -/
@@ -966,9 +997,12 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepError.call_once.admissible
+      (fun f => ConvStepContract W names (fun self x y => f (x, y) self))
+      (by unfold ConvStepContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_step.admissible (ConvStepContract W names)
+      (by unfold ConvStepContract; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and
