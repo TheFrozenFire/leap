@@ -5,8 +5,19 @@ import Lean
 /-- The simp set of `ts_auto`: Number, Array, List and string lemmas over the shallow models' vocabulary, and each verified module's size theorems. -/
 register_simp_attr ts_simp
 
+/-- The unfolding lemmas of the shallow models' statements and partial operations, which run a model on a known state. -/
+register_simp_attr ts_model
+
+/-- The measures of recursive models, unfolded in side conditions only: unfolded in a model, they would change the tests of its recursion guards but not their `Decidable` instances. -/
+register_simp_attr ts_measure
+
 namespace JS.Contract
 open Lean Elab
+
+register_option ts.traceObligations : Bool := {
+  defValue := false
+  descr := "report why `verify_ts` fails to prove a contract obligation automatically"
+}
 
 /-- An obligation of a contract, or a generated theorem built from obligations, waiting for its dependencies. -/
 structure Obligation where

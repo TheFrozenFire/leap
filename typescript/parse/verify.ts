@@ -95,8 +95,9 @@ export function generate(file: string): string {
   const specFnNames = new Set(decls.filter(d => contractOf(d).spec).map(d => d.name!.text));
   const partOf = new Map<string, CPart>();
   // Strongly connected components of the call graph, callees first.
-  const calls = new Map(decls.map(d => [d.name!.text, callees(d)]));
-  const sccs = tarjan();
+  const calls = new Map(decls.map(d => [d.name!.text, callees(d, false)]));
+  const contractCalls = new Map(decls.map(d => [d.name!.text, callees(d, true)]));
+  const sccs = contractOrder(tarjan());
   const sccOf = new Map<string, string[]>();
   for (const c of sccs) for (const n of c) sccOf.set(n, c);
   let moduleMath = false;
@@ -137,15 +138,34 @@ export function generate(file: string): string {
   for (const c of sccs) out.push(...component(c.map(n => decls.find(d => d.name!.text === n)!)));
   return `import JS.Verify\n\nverify_commands\nsection\n\nset_option linter.unusedVariables false\n\nopen JS JS.Logic JS.Shallow\n\n${out.join('\n\n')}\nend\nend_verify\n`;
 
-  /** The module functions a declaration calls. */
-  function callees(d: ts.FunctionDeclaration): Set<string> {
+  /** The module functions a declaration calls in its body, or with `inContracts` in its contract tags. */
+  function callees(d: ts.FunctionDeclaration, inContracts: boolean): Set<string> {
     const r = new Set<string>();
     const walk = (n: ts.Node) => {
       if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && decls.some(e => e.name!.text === (n.expression as ts.Identifier).text)) r.add(n.expression.text);
       ts.forEachChild(n, walk);
     };
-    walk(d.body!);
+    if (!inContracts) { walk(d.body!); return r; }
+    const fc = contractOf(d);
+    for (const t of [...fc.requires, ...fc.ensures]) walk(t.expr);
+    for (const [st, lc] of contracts.loops) if (d.body!.pos <= st.pos && st.end <= d.body!.end) for (const t of lc.invariant) walk(t.expr);
     return r;
+  }
+
+  /** The components in an order where each comes after the components its functions call in their bodies or contracts. */
+  function contractOrder(sccs: string[][]): string[][] {
+    const sccOf = new Map(sccs.flatMap(c => c.map(n => [n, c] as const)));
+    const res: string[][] = [], state = new Map<string[], 'active' | 'done'>();
+    const visit = (c: string[]) => {
+      if (state.get(c) === 'done') return;
+      if (state.get(c) === 'active') fail(decls.find(d => d.name!.text === c[0])!, `the contracts of ${c.join(', ')} call a function that calls ${c.length > 1 ? 'them' : 'it'}`);
+      state.set(c, 'active');
+      for (const n of c) for (const g of [...calls.get(n)!, ...contractCalls.get(n)!]) if (sccOf.get(g) !== c) visit(sccOf.get(g)!);
+      state.set(c, 'done');
+      res.push(c);
+    };
+    for (const c of sccs) visit(c);
+    return res;
   }
 
   /** The strongly connected components of the call graph, each after the ones it calls. */
@@ -239,7 +259,8 @@ export function generate(file: string): string {
     for (const f of fs) infos.set(f.name!.text, signature(f, names));
     if (recursive) for (let pass = 0; pass < 3; pass++) fs.forEach(f => fn(f, names, recursive, pass === 0, true));
     const parts = fs.map(f => fn(f, names, recursive));
-    return [...parts.map(p => p.decls), ...parts.map(p => p.declsB), ...linkCommands(parts, recursive), ...contractCommands(parts as CPart[], recursive)];
+    const opaque = recursive ? [] : parts.filter(p => !specFnNames.has(p.name)).map(p => at(p.f, `attribute [irreducible] ${q(p.name)}`));
+    return [...parts.map(p => p.decls), ...parts.map(p => p.declsB), ...linkCommands(parts, recursive), ...contractCommands(parts as CPart[], recursive), ...opaque];
   }
 
   type CPart = Part & { contractInfo: { fc: FunctionContract; cspec: (xs: string[], r: string | undefined) => { ok: string[]; req: string[]; post: string[] };
@@ -977,6 +998,29 @@ export function generate(file: string): string {
     const topModels: string[] = [];
     const recBinders = () => recursive ? ' ' + scc.map(g => `(${q('rec_' + g)} : ${infos.get(g)!.params.map(p => leanType(p.ty)).join(' → ')} → Option (${infos.get(g)!.outType}))`).join(' ') : '';
     const recNames = () => recursive ? ' ' + scc.map(g => q('rec_' + g)).join(' ') : '';
+    /** The variables a loop writes: assigned, declared, written in place or passed to a function that writes them. */
+    function loopWrites(st: ts.Node): Set<string> {
+      const wr = new Set<string>();
+      const target = (x: ts.Expression) => {
+        x = strip(x);
+        if (ts.isIdentifier(x)) wr.add(x.text);
+        else if (ts.isArrayLiteralExpression(x)) x.elements.forEach(e => target(e as ts.Expression));
+        else if ((ts.isElementAccessExpression(x) || ts.isPropertyAccessExpression(x))) target(x.expression);
+      };
+      const scan = (n: ts.Node) => {
+        if (ts.isBinaryExpression(n) && isAssign(n.operatorToken.kind)) target(n.left);
+        if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) target(n.operand);
+        if (ts.isVariableDeclaration(n)) { const b = n.name; if (ts.isIdentifier(b)) wr.add(b.text); else b.elements.forEach(e => { if (ts.isBindingElement(e) && ts.isIdentifier(e.name)) wr.add(e.name.text); }); }
+        if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'push') target(n.expression.expression);
+        if (ts.isCallExpression(n) && isModuleCall(n)) {
+          const g = (n.expression as ts.Identifier).text;
+          n.arguments.forEach((a, i) => { if (scc.includes(g) || infos.get(g)?.writes[i]) target(a); });
+        }
+        ts.forEachChild(n, scan);
+      };
+      scan(st);
+      return wr;
+    }
     function loopPieces(st: ts.WhileStatement | ts.ForStatement, kind: 'while' | 'for', c: string, b: string, mu: string, u?: string): string | undefined {
       const tags = contracts.loops.get(st)?.invariant ?? [];
       if (!tags.length) return undefined;
@@ -985,6 +1029,10 @@ export function generate(file: string): string {
       const k = loops.length + 1;
       loops.push({ k, node: st, kind, tags, top });
       const L = `loop_${k}`;
+      const wr = loopWrites(st);
+      const ok = (v: Var) => v.ty.k === 'arr' || v.ty.k === 'recs' ? [`s.${q(v.name)}.size ≤ 4294967295`] : v.ty.k === 'int' ? [`s.${q(v.name)}.natAbs ≤ 2 ^ 53`] : [];
+      const frame = [...all.filter(v => !wr.has(v.name)).map(v => `s.${q(v.name)} = s₀.${q(v.name)}`), ...all.flatMap(ok)];
+      pieceDefs.push(`\n/-- What the loop ${k} of \`${name}\` keeps from the state \`s₀\` at its entry: the variables it does not write, and the bounds of arrays and integers. -/\ndef ${L}.frame (s₀ s : State) : Prop :=\n  ${frame.length ? frame.join(' ∧ ') : 'True'}`);
       pieceDefs.push(`\n/-- The test of the loop ${k} of \`${name}\`. -/\ndef ${L}.cond (s : State) : Option Bool := ${c}`);
       pieceDefs.push(`\n/-- The body of the loop ${k} of \`${name}\`. -/\ndef ${L}.body${recBinders()} : SM State R Unit :=\n${indent(b)}`);
       pieceDefs.push(`\n/-- The measure of the loop ${k} of \`${name}\`. -/\ndef ${L}.measure : State → Nat := ${mu}`);
@@ -1463,7 +1511,7 @@ export function generate(file: string): string {
     lines.push(`\nstructure State where\n${fields}`);
     lines.push(`\ninstance : Vars State Var := ⟨fun s v => match v with\n${all.map(v => `  | .${q(v.name)} => ${sval(v.ty, `s.${q(v.name)}`)}`).join('\n')}⟩`);
     for (const v of all) {
-      lines.push(`\ndef set_${v.name} (s : State) (a : ${leanType(v.ty)}) : State := { s with ${q(v.name)} := a }`);
+      lines.push(`\n@[ts_model] def set_${v.name} (s : State) (a : ${leanType(v.ty)}) : State := { s with ${q(v.name)} := a }`);
       lines.push(`theorem set_${v.name}_other (s : State) (a : ${leanType(v.ty)}) (y : Var) (hy : y ≠ .${q(v.name)}) :\n    Vars.val (set_${v.name} s a) y = Vars.val s y := by\n  cases y <;> first | rfl | exact absurd rfl hy`);
     }
     lines.push(`\nabbrev R := ${R}`);
@@ -1499,7 +1547,7 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
   ∀ (s : JS.State) ${arrParams.map(sl => `(${q(sl.v.name + 'L')} : Loc)`).join(' ')}, World s → World realm → Extends realm s → ${env} s menv realm ${locArgs} →
     ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${fnLoc(name)}) .undefined [${args.join(', ')}])
       (CallPost s realm ${ownedList} ${retPred}) s`);
-    if (recursive) lines.push(`\ndef measure ${pBinders} : Nat := ${measureBody}`);
+    if (recursive) lines.push(`\n@[ts_measure] def measure ${pBinders} : Nat := ${measureBody}`);
     lines.push(...pieceDefs);
     lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\ndef body ${recs.join(' ')} : SM State R Unit :=\n${indent(body.model)}`);
     lines.push(`\nend ${q(name)}`);
@@ -1705,6 +1753,8 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
         const numeric = (v: CV) => isIntish(v.ty) || tk(v.ty) === 'num';
         if (['===', '!==', '==', '!='].includes(op)) {
           const eq = op === '===' || op === '==';
+          const logical = (v: CV) => v.ty === 'prop' || tk(v.ty) === 'bool';
+          if (logical(a) && logical(b)) return { code: eq ? `(${asProp(a, e.left)} ↔ ${asProp(b, e.right)})` : `¬(${asProp(a, e.left)} ↔ ${asProp(b, e.right)})`, ty: 'prop' };
           if (isIntish(a.ty) && isIntish(b.ty)) {
             const [x, y] = a.ty === b.ty ? [asVal(a), asVal(b)] : [cInt(a), cInt(b)];
             return { code: `(${x} ${eq ? '=' : '≠'} ${y})`, ty: 'prop' };
@@ -1814,10 +1864,10 @@ ${cases.join('\n')}`));
     const factsOf = (p: CPart) => {
       const callees = [...new Set(p.contractInfo.callSites.map(c => c.g))].filter(g => !parts.some(x => x.name === g));
       const specs = callees.filter(g => specNames.has(g)).map(g => q(g + '_spec'));
-      const specFns = callees.filter(g => specFnNames.has(g)).map(g => q(g));
-      return { deps: specs, facts: [...specs, ...specFns, ...p.contractInfo.loops.map(l => `${q(p.name)}.loop_${l.k}.exit`)] };
+      const specFns = [...calls.get(p.name)!, ...contractCalls.get(p.name)!].filter((g, i, a) => specFnNames.has(g) && a.indexOf(g) === i).map(g => q(g));
+      return { deps: specs, facts: [...specs, ...specFns] };
     };
-    const unfoldModel = (p: CPart) => `${q(p.name)}, runModel, ${q(p.name)}.body, SM.seq, SM.bind, SM.step, SM.ite, SM.lift, SM.ret, SM.retWith, SM.skip`;
+    const unfoldModel = (p: CPart) => `ts_model, ${q(p.name)}.body`;
     for (const p of parts) {
       const ci = p.contractInfo;
       const xs = names(p);
@@ -1825,12 +1875,20 @@ ${cases.join('\n')}`));
       const ih = recursive ? parts.map(g => `(${q('ih_' + g.name)} : ${specProp(g, prime(g), measureOf(p, xs))})`).join(' ') : '';
       const binders = `${p.pBinders} ${c.ok.map((o, i) => `(${q('hok_' + i)} : ${o})`).join(' ')} ${c.req.map((r, i) => `(${q('requires_' + (i + 1))} : ${r})`).join(' ')} ${ih}`;
       const { deps, facts } = factsOf(p);
-      const auto = (pre: string) => `first\n    | (${pre}simp only [${unfoldModel(p)}] at *; ts_auto [${facts.join(', ')}] [])\n    | (${pre}ts_auto [${facts.join(', ')}] [])`;
+      const hypArgs = [...xs, ...c.ok.map((_, i) => q('hok_' + i)), ...c.req.map((_, i) => q('requires_' + (i + 1))), ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(' ');
+      /** Runs the loops `ls` of the model, each from its entry state by its `init` and `exit`. */
+      const runLoops = (ls: CPart['contractInfo']['loops']) => ls.map(l => {
+        const L = `${q(p.name)}.loop_${l.k}`;
+        return `ts_loop ${L}.measure (fun s h => ${L}.exit ${recursive ? hypArgs + ' ' : ''}s s (${L}.init ${hypArgs} s h)) [${L}.entry, ${L}.frame, ${L}.invariant, ${L}.cond, ${L}.body${l.kind === 'for' ? `, ${L}.update` : ''}, ${unfoldModel(p)}]; `;
+      }).join('');
+      /** The obligations and theorems the runs of the loops `ls` use. */
+      const loopDeps = (ls: CPart['contractInfo']['loops']) => [...deps, ...ls.flatMap(l => [`${q(p.name)}.loop_${l.k}.init`, `${q(p.name)}.loop_${l.k}.exit`])].join(', ');
+      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `${pre}simp only [${unfoldModel(p)}] at *\n  ${runLoops(ls).replace(/; $/, '\n  ').replace(/; ts_loop/g, '\n  ts_loop')}ts_exec [${[...facts, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  all_goals ts_auto [${facts.join(', ')}] []`;
       const prefixDef = (nm: string, j: number) => {
         const models = ci.topModels.slice(0, j);
         const prefix = models.reduceRight((acc, m) => `SM.seq (${m}) (${acc})`, 'SM.skip');
         const inst = recursive ? prefix.replace(/«rec_([^»]*)»/g, (_, g) => `(${ci.recArgs.split(/ (?=\(fun)/)[parts.findIndex(x => x.name === g)]})`) : prefix;
-        return `namespace ${q(p.name)}\n\n/-- The state at the top-level statement ${j + 1} of \`${p.name}\`. -/\ndef ${nm} ${p.pBinders} : Option State :=\n  match (${inst}) (${ci.init} : State) with\n  | .ok () s => some s\n  | _ => none\n\nend ${q(p.name)}`;
+        return `namespace ${q(p.name)}\n\n/-- The state at the top-level statement ${j + 1} of \`${p.name}\`. -/\ndef ${nm} ${p.pBinders} : Option State :=\n  match ((${inst} : SM State R Unit) (${ci.init} : State) : Res State R Unit) with\n  | .ok () s => some s\n  | _ => none\n\nend ${q(p.name)}`;
       };
       // Loops.
       for (const l of ci.loops) {
@@ -1839,17 +1897,18 @@ ${cases.join('\n')}`));
         out.push(at(l.node, `/-- The invariant of the loop ${l.k} of \`${p.name}\`. -/\ndef ${L}.invariant (s : ${q(p.name)}.State) : Prop :=\n  ${ci.invariant(l.tags)}`));
         out.push(at(l.node, prefixDef(`loop_${l.k}.entry`, l.top)));
         const body = `(${L}.body${recursive ? ' ' + ci.recArgs : ''})`;
-        out.push(at(l.node, `ts_obligation ${L}.init ${file} ${pos} "loop invariant on entry" [${deps.join(', ')}] ${binders} :\n  ∀ s, ${L}.entry ${xs.join(' ')} = some s → ${L}.invariant s := by\n  intro s hs\n  ${auto(`simp only [${L}.entry, ${L}.invariant] at *; `)}`));
-        const step = l.kind === 'while' ? `SM.LoopStep ${L}.cond ${body} ${L}.measure ${L}.invariant s` : `SM.ForStep ${L}.cond ${L}.update ${body} ${L}.measure ${L}.invariant s`;
-        out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${deps.join(', ')}] ${recursive ? binders : ''} (s : ${q(p.name)}.State) (hinv : ${L}.invariant s) :\n  ${step} := by\n  ${auto(`simp only [SM.LoopStep, SM.ForStep, ${L}.cond, ${L}.body, ${L}.measure, ${L}.invariant${l.kind === 'for' ? `, ${L}.update` : ''}] at *; `)}`));
+        out.push(at(l.node, `ts_obligation ${L}.init ${file} ${pos} "loop invariant on entry" [${loopDeps(ci.loops.filter(j => j.k < l.k))}] ${binders} :\n  ∀ s, ${L}.entry ${xs.join(' ')} = some s → ${L}.frame s s ∧ ${L}.invariant s := by\n  intro s hs\n  ${auto(`simp only [${L}.entry, ${L}.frame, ${L}.invariant] at *; `, ci.loops.filter(j => j.k < l.k))}`));
+        const I = `(fun s => ${L}.frame s₀ s ∧ ${L}.invariant s)`;
+        const step = l.kind === 'while' ? `SM.LoopStep ${L}.cond ${body} ${L}.measure ${I} s` : `SM.ForStep ${L}.cond ${L}.update ${body} ${L}.measure ${I} s`;
+        out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${deps.join(', ')}] ${recursive ? binders : ''} (s₀ s : ${q(p.name)}.State) (hframe : ${L}.frame s₀ s) (hinv : ${L}.invariant s) :\n  ${step} := by\n  ${auto(`simp only [SM.LoopStep, SM.ForStep, ${L}.cond, ${L}.body, ${L}.measure, ${L}.frame, ${L}.invariant${l.kind === 'for' ? `, ${L}.update` : ''}] at *; `, [])}`));
         const loopTerm = l.kind === 'while' ? `SM.whileLoop [] ${L}.measure (SM.lift ${L}.cond) ${body} s` : `SM.forLoop [] ${L}.measure (SM.lift ${L}.cond) ${L}.update ${body} s`;
-        const exit = l.kind === 'while' ? `SM.LoopExit ${L}.cond ${body} ${L}.invariant (${loopTerm})` : `SM.ForExit ${L}.cond ${body} ${L}.invariant (${loopTerm})`;
-        out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${recursive ? binders : ''} :\n  ∀ s, ${L}.invariant s → ${exit} := by\n  exact SM.${l.kind === 'while' ? 'whileLoop_inv' : 'forLoop_inv'} (fun s h => ${L}.preserved ${recursive ? `${xs.join(' ')} ${c.ok.map((_, i) => q('hok_' + i)).join(' ')} ${c.req.map((_, i) => q('requires_' + (i + 1))).join(' ')} ${parts.map(g => q('ih_' + g.name)).join(' ')} ` : ''}s h)`));
+        const exit = l.kind === 'while' ? `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})` : `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})`;
+        out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${recursive ? binders : ''} :\n  ∀ s₀ s, ${L}.frame s₀ s ∧ ${L}.invariant s → ${exit} := by\n  exact fun s₀ => SM.${l.kind === 'while' ? 'whileLoop_inv' : 'forLoop_inv'} (fun s h => ${L}.preserved ${recursive ? hypArgs + ' ' : ''}s₀ s h.1 h.2)`));
       }
       // Calls of functions with contracts.
       const counts = new Map<string, number>();
       for (const cs of ci.callSites) {
-        if (!contractNames.has(cs.g) || specFnNames.has(cs.g)) continue;
+        if (!contractNames.has(cs.g) || specFnNames.has(cs.g) || !(parts.find(x => x.name === cs.g) ?? partOf.get(cs.g))!.contractInfo.fc.requires.length) continue;
         const k = (counts.get(cs.g) ?? 0) + 1;
         counts.set(cs.g, k);
         const top = p.f.body!.statements.findIndex(st => st.pos <= cs.node.pos && cs.node.end <= st.end);
@@ -1861,15 +1920,15 @@ ${cases.join('\n')}`));
         const binds = cs.binds.map(b => {
           const m = /^\((.*)\)\.bind fun (\S+) =>$/s.exec(b)!;
           const model = recursive ? m[1].replace(/«rec_([^»]*)»/g, (_, g) => `(${ci.recArgs.split(/ (?=\(fun)/)[parts.findIndex(x => x.name === g)]})`) : m[1];
-          return `∀ ${m[2]}, ${model} = some ${m[2]} → `;
+          return `∀ ${m[2]}, (${model}) = some ${m[2]} → `;
         }).join('');
         const N = `${q(p.name)}.${q(cs.g + '_' + k)}.requires`;
-        out.push(at(cs.node, `ts_obligation ${N} ${file} ${str(position(cs.node))} "precondition of ${cs.g}" [${deps.join(', ')}] ${binders} :\n  ∀ s, ${q(p.name)}.${nmAt} ${xs.join(' ')} = some s → ${binds}${conj([...gc.ok, ...gc.req])} := by\n  intro s hs\n  ${auto(`simp only [${q(p.name)}.${nmAt}] at *; `)}`));
+        out.push(at(cs.node, `ts_obligation ${N} ${file} ${str(position(cs.node))} "precondition of ${cs.g}" [${loopDeps(ci.loops.filter(l => l.top < top))}] ${binders} :\n  ∀ s, ${q(p.name)}.${nmAt} ${xs.join(' ')} = some s → ${binds}${conj([...gc.ok, ...gc.req])} := by\n  intro s hs\n  ${auto(`simp only [${q(p.name)}.${nmAt}] at *; `, ci.loops.filter(l => l.top < top))}`));
       }
       // The function's contract.
       const pos = str(position(p.f));
-      out.push(at(p.f, `ts_obligation ${q(p.name)}.returns ${file} ${pos} "termination without leaving the model" [${deps.join(', ')}] ${binders} :\n  ∃ r, ${q(p.name)} ${xs.join(' ')} = some r := by\n  ${auto('')}`));
-      ci.fc.ensures.forEach((t, i) => out.push(at(t.expr, `ts_obligation ${q(p.name)}.ensures_${i + 1} ${file} ${str(position(t.expr))} ${str('postcondition `' + t.text + '`')} [${deps.join(', ')}] ${binders} :\n  ∀ r, ${q(p.name)} ${xs.join(' ')} = some r → ${c.post[i]} := by\n  intro r hr\n  ${auto('')}`)));
+      out.push(at(p.f, `ts_obligation ${q(p.name)}.returns ${file} ${pos} "termination without leaving the model" [${loopDeps(ci.loops)}] ${binders} :\n  ∃ r, ${q(p.name)} ${xs.join(' ')} = some r := by\n  ${auto(`unfold ${q(p.name)}\n  `, ci.loops)}`));
+      ci.fc.ensures.forEach((t, i) => out.push(at(t.expr, `ts_obligation ${q(p.name)}.ensures_${i + 1} ${file} ${str(position(t.expr))} ${str('postcondition `' + t.text + '`')} [${loopDeps(ci.loops)}] ${binders} :\n  ∀ r, ${q(p.name)} ${xs.join(' ')} = some r → ${c.post[i]} := by\n  intro r hr\n  ${auto(`unfold ${q(p.name)} at ${recursive ? 'hr' : '*'}\n  `, ci.loops)}`)));
     }
     // The `_spec` theorems.
     const oblig = (p: CPart) => [`${q(p.name)}.returns`, ...p.contractInfo.fc.ensures.map((_, i) => `${q(p.name)}.ensures_${i + 1}`)];

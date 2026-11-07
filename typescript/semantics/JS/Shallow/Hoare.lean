@@ -5,10 +5,10 @@ import JS.Shallow.Model
 
 The obligations of a loop's `@invariant` tags are stated over the loop's pieces: its test `c`, its
 body `b`, its measure `μ` and, for a `for` loop, its update `u`. `LoopStep` says that from a state
-of the invariant the test is defined, and when it holds the body runs without getting stuck,
-either to a state of the invariant with a smaller measure or out of the loop. `whileLoop_inv`
-and `forLoop_inv` give the loop's outcome from these facts: it is not stuck, and a normal
-completion ends in a state of the invariant whose test is false, or comes from a `break`.
+of the invariant the test is defined, and when it holds the body runs without getting stuck or
+leaving by a labelled `break` or `continue`, either to a state of the invariant with a smaller
+measure or out of the loop. `whileLoop_inv` and `forLoop_inv` give the loop's outcome from these
+facts: `LoopExit`.
 -/
 
 namespace JS.Shallow
@@ -23,8 +23,8 @@ def LoopStep (c : σ → Option Bool) (b : SM σ ρ Unit) (μ : σ → Nat) (I :
   | some true =>
     match b s with
     | .ok () s' | .cont none s' => I s' ∧ μ s' < μ s
-    | .stuck => False
-    | _ => True
+    | .brk none _ | .ret _ _ => True
+    | _ => False
   | some false => True
   | none => False
 
@@ -36,17 +36,19 @@ def ForStep (c : σ → Option Bool) (u b : SM σ ρ Unit) (μ : σ → Nat) (I 
     | .ok () s' | .cont none s' =>
       match u s' with
       | .ok () s'' => I s'' ∧ μ s'' < μ s
-      | .stuck => False
-      | _ => True
-    | .stuck => False
-    | _ => True
+      | _ => False
+    | .brk none _ | .ret _ _ => True
+    | _ => False
   | some false => True
   | none => False
 
-/-- The outcome of a loop from a state of the invariant: not stuck, and a normal completion is
-the exit at a false test or a `break` of the body. -/
-def LoopExit (c : σ → Option Bool) (b : SM σ ρ Unit) (I : σ → Prop) (r : Res σ ρ Unit) : Prop :=
-  r ≠ .stuck ∧ ∀ s', r = .ok () s' → (I s' ∧ c s' = some false) ∨ ∃ s₀, I s₀ ∧ c s₀ = some true ∧ b s₀ = .brk none s'
+/-- The outcome `r` of a loop from a state of the invariant: a normal completion at a state of
+the invariant whose test is false or by a `break` of the body, or a `return` of the body, each
+from a state of the invariant whose test holds. -/
+def LoopExit (c : σ → Option Bool) (b : SM σ ρ Unit) (I : σ → Prop) : Res σ ρ Unit → Prop
+  | .ok () s' => (I s' ∧ c s' = some false) ∨ ∃ s₀, I s₀ ∧ c s₀ = some true ∧ b s₀ = .brk none s'
+  | .ret v s' => ∃ s₀, I s₀ ∧ c s₀ = some true ∧ b s₀ = .ret v s'
+  | _ => False
 
 theorem whileLoop_inv {c : σ → Option Bool} {b : SM σ ρ Unit} {μ : σ → Nat} {I : σ → Prop}
     (h : ∀ s, I s → LoopStep c b μ I s) : ∀ s, I s → LoopExit c b I (whileLoop [] μ (lift c) b s) := by
@@ -64,7 +66,7 @@ theorem whileLoop_inv {c : σ → Option Bool} {b : SM σ ρ Unit} {μ : σ → 
       cases v with
       | false =>
         simp only [lift, hc]
-        exact ⟨by simp, fun s' h' => .inl (by cases h'; exact ⟨hI, hc⟩)⟩
+        exact .inl ⟨hI, hc⟩
       | true =>
         simp only [lift, hc]
         cases hb : b s with
@@ -81,27 +83,19 @@ theorem whileLoop_inv {c : σ → Option Bool} {b : SM σ ρ Unit} {μ : σ → 
             obtain ⟨hI', hlt⟩ := hs
             simp only [afterBody, continues, hlt, ↓reduceIte]
             exact ih _ (hn ▸ hlt) s' rfl hI'
-          | some l =>
-            simp only [afterBody, continues, List.contains_nil, Bool.false_eq_true, ↓reduceIte]
-            exact ⟨by simp, fun s' h' => by cases h'⟩
+          | some l => rw [hb] at hs; exact hs.elim
         | brk l s' =>
           cases l with
           | none =>
             simp only [afterBody]
-            exact ⟨by simp, fun s'' h' => .inr ⟨s, hI, hc, by cases h'; exact hb⟩⟩
-          | some l =>
-            simp only [afterBody]
-            exact ⟨by simp, fun s' h' => by cases h'⟩
+            exact .inr ⟨s, hI, hc, hb⟩
+          | some l => rw [hb] at hs; exact hs.elim
         | ret r s' =>
           simp only [afterBody]
-          exact ⟨by simp, fun s' h' => by cases h'⟩
-
-/-- The outcome of a `for` loop from a state of the invariant. -/
-def ForExit (c : σ → Option Bool) (b : SM σ ρ Unit) (I : σ → Prop) (r : Res σ ρ Unit) : Prop :=
-  r ≠ .stuck ∧ ∀ s', r = .ok () s' → (I s' ∧ c s' = some false) ∨ ∃ s₀, I s₀ ∧ c s₀ = some true ∧ b s₀ = .brk none s'
+          exact ⟨s, hI, hc, hb⟩
 
 theorem forLoop_inv {c : σ → Option Bool} {u b : SM σ ρ Unit} {μ : σ → Nat} {I : σ → Prop}
-    (h : ∀ s, I s → ForStep c u b μ I s) : ∀ s, I s → ForExit c b I (forLoop [] μ (lift c) u b s) := by
+    (h : ∀ s, I s → ForStep c u b μ I s) : ∀ s, I s → LoopExit c b I (forLoop [] μ (lift c) u b s) := by
   intro s
   induction hn : μ s using Nat.strongRecOn generalizing s with
   | _ n ih =>
@@ -116,47 +110,43 @@ theorem forLoop_inv {c : σ → Option Bool} {u b : SM σ ρ Unit} {μ : σ → 
       cases v with
       | false =>
         simp only [lift, hc]
-        exact ⟨by simp, fun s' h' => .inl (by cases h'; exact ⟨hI, hc⟩)⟩
+        exact .inl ⟨hI, hc⟩
       | true =>
         simp only [lift, hc]
-        have next : ∀ s', I s' → μ s' < μ s → ForExit c b I (forLoop [] μ (lift c) u b s') :=
+        have next : ∀ s', I s' → μ s' < μ s → LoopExit c b I (forLoop [] μ (lift c) u b s') :=
           fun s' hI' hlt => ih _ (hn ▸ hlt) s' rfl hI'
+        have step : ∀ s', (match u s' with | .ok () s'' => I s'' ∧ μ s'' < μ s | _ => False) →
+            LoopExit c b I (match u s' with
+              | .ok () s₃ => if μ s₃ < μ s then forLoop [] μ (lift c) u b s₃ else .stuck
+              | .brk l s₃ => .brk l s₃
+              | .cont l s₃ => .cont l s₃
+              | .ret r s₃ => .ret r s₃
+              | .stuck => .stuck) := by
+          intro s' hu
+          cases hu' : u s' with
+          | ok y s'' => rw [hu'] at hu; obtain ⟨hI', hlt⟩ := hu; simp only [hlt, ↓reduceIte]; exact next s'' hI' hlt
+          | _ => rw [hu'] at hu; exact hu.elim
         cases hb : b s with
         | stuck => simp only [hb] at hs
         | ok x s' =>
           simp only [hb] at hs
-          simp only [afterBody]
-          cases hu : u s' with
-          | ok y s'' => simp only [hu] at hs; obtain ⟨hI', hlt⟩ := hs; simp only [hlt, ↓reduceIte]; exact next s'' hI' hlt
-          | stuck => simp only [hu] at hs
-          | brk l s'' => exact ⟨by simp, fun _ h' => by cases h'⟩
-          | cont l s'' => exact ⟨by simp, fun _ h' => by cases h'⟩
-          | ret r s'' => exact ⟨by simp, fun _ h' => by cases h'⟩
+          exact step s' hs
         | cont l s' =>
           cases l with
           | none =>
             simp only [hb] at hs
             simp only [afterBody, continues, ↓reduceIte]
-            cases hu : u s' with
-            | ok y s'' => simp only [hu] at hs; obtain ⟨hI', hlt⟩ := hs; simp only [hlt, ↓reduceIte]; exact next s'' hI' hlt
-            | stuck => simp only [hu] at hs
-            | brk l s'' => exact ⟨by simp, fun _ h' => by cases h'⟩
-            | cont l s'' => exact ⟨by simp, fun _ h' => by cases h'⟩
-            | ret r s'' => exact ⟨by simp, fun _ h' => by cases h'⟩
-          | some l =>
-            simp only [afterBody, continues, List.contains_nil, Bool.false_eq_true, ↓reduceIte]
-            exact ⟨by simp, fun s' h' => by cases h'⟩
+            exact step s' hs
+          | some l => simp only [hb] at hs
         | brk l s' =>
           cases l with
           | none =>
             simp only [afterBody]
-            exact ⟨by simp, fun s'' h' => .inr ⟨s, hI, hc, by cases h'; exact hb⟩⟩
-          | some l =>
-            simp only [afterBody]
-            exact ⟨by simp, fun s' h' => by cases h'⟩
+            exact .inr ⟨s, hI, hc, hb⟩
+          | some l => simp only [hb] at hs
         | ret r s' =>
           simp only [afterBody]
-          exact ⟨by simp, fun s' h' => by cases h'⟩
+          exact ⟨s, hI, hc, hb⟩
 
 end SM
 
