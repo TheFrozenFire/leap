@@ -294,4 +294,22 @@ theorem apply_elims_loop_body (W : World) (names : verified_arena.Arena env.Name
     exact ⟨b, hb, fun k hk => hsc k ⟨hk.1, hk.2.1⟩, hu,
       hat.mono fun _ hd => by simpa using hd⟩
 
+/-- Elimination application initializes an empty argument buffer and an iterator at its first elimination. -/
+theorem apply_elims_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.apply_elims W names (Proof.Core.body fs) := by
+  intro self f elims out h G Δ a es o hinv ha hes hba hbes huo huf hues
+  dsimp only [Proof.Core.apply_elims, Proof.Core.body] at h
+  obtain ⟨args, hargs, h⟩ := bind_eq_ok h
+  cases Result.ok_injective hargs
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  cases Result.ok_injective hiter
+  obtain ⟨G1, Δ1, hg, hf, hinv1, hx, hq⟩ :=
+    ih.apply_elims_loop _ self f _ out h G Δ a [] es o hinv ha .nil
+      (by simpa using hes) hba (by simp) hbes huo huf (by simp) (by simpa using hues)
+  refine ⟨G1, Δ1, hg, hf, hinv1, hx, fun r hr => ?_⟩
+  obtain ⟨b, hb, hsc, hu, hat⟩ := hq r hr
+  exact ⟨b, hb, fun k hk => hsc k ⟨hk.1, by simp, hk.2⟩, hu,
+    hat.mono fun _ hd => by simpa [appElims] using hd⟩
+
 end Kernel.Proof.Nbe
