@@ -112,42 +112,55 @@ theorem infer_empty {Δ g τ} (hΔ : Δ.locals = emptyFrame.locals) :
     | _ => simp_all [world]
   | _ => simp_all [world]
 
+/-- A ghost state whose local table holds the frame's locals in its context and
+none in the empty frame's. -/
+def ghost : Ghost where
+  scopes _ := none
+  locals c := if c = frame.context then frame.locals else fun _ => none
+  handles := ⟨fun _ => .independent, fun _ => .independent, fun _ => .independent⟩
+
+theorem frame_current : frame.Current ghost.locals := by simp [Ctx.Current, ghost]
+
+theorem emptyFrame_current : emptyFrame.Current ghost.locals := by
+  simp [Ctx.Current, ghost, emptyFrame, frame]
+
 /-- Successful inference alone cannot justify insertion with independent
 all-frames evidence: its depth bound does not constrain local lookups in
 captured types. -/
-theorem successful_infer_without_cache_evidence (scopes : Scopes) :
+theorem successful_infer_without_cache_evidence :
     InferD world frame .io captures 2#u32 (localCode.code 0) ∧
-    ¬ InferEvidence world scopes .independent 0 captures 2#u32 (localCode.code 0) := by
+    ¬ InferEvidence world ghost .independent 0 captures 2#u32 (localCode.code 0) := by
   refine ⟨infer_with_local, fun h => ?_⟩
-  exact infer_empty rfl (h.1 rfl emptyFrame trivial)
+  exact infer_empty rfl (h.1 rfl emptyFrame emptyFrame_current trivial)
 
-/-- The entry has replayable evidence in extensions of its creation context. -/
-theorem dependent_cache_evidence (scopes : Scopes) :
-    InferEvidence world scopes (.dependent frame.localContext) 0 captures 2#u32
-      (localCode.code 0) := by
+/-- The entry has replayable evidence in the current frames of its local context. -/
+theorem dependent_cache_evidence :
+    InferEvidence world ghost (.dependent frame.context) 0 captures 2#u32 (localCode.code 0) := by
   have hne : (0 : Nat) ≠ anyScope := by
     simp [anyScope, nbe.ANY_SCOPE, core.num.U32.MAX, U32.rMax]
-  refine ⟨fun _ Δ ho => ?_, fun h => (hne h).elim, fun h _ => (h rfl).elim⟩
+  refine ⟨fun _ Δ hc ho => ?_, fun h => (hne h).elim, fun h _ => (h rfl).elim⟩
+  have ho : Δ.context = frame.context := ho
+  have hl : Δ.locals 0 = some localCode := by
+    rw [hc, ho]; simp [ghost, frame]
   refine .appIOAvoids (T := localType) (P := localType) app_node ?_ .whnfRefl
     trivial (Avoids.free free_node) ?_
   · exact .inferBound bound_node rfl (.vNeutral .headLoc .spineNil)
-  · exact .instPi (.free free_node (ho.2 0 localCode rfl))
+  · exact .instPi (.free free_node hl)
 
 /-- A different context cannot use the dependent entry, even at the same
 rigid depth, checking scope and universe parameters. -/
 theorem cross_context_rejected :
-    ¬ (LocalOrigin.dependent frame.localContext).Allows emptyFrame := by
+    ¬ (LocalOrigin.dependent frame.context).Allows emptyFrame := by
   intro h
-  have hi : (2 : Nat) = 1 := h.1
+  have hi : (2 : Nat) = 1 := h
   omega
 
-/-- Matching the context id alone does not authorize a frame missing locals
-that existed when the entry was created. -/
+/-- A frame of the entry's context missing locals the context created is not
+current, so no evidence applies to it. -/
 theorem missing_locals_rejected :
-    ¬ (LocalOrigin.dependent frame.localContext).Allows
-      { emptyFrame with context := frame.context } := by
+    ¬ ({ emptyFrame with context := frame.context } : Ctx).Current ghost.locals := by
   intro h
-  have hl := h.2 0 localCode rfl
-  cases hl
+  have hl := congrFun h 0
+  simp [ghost, frame, emptyFrame] at hl
 
 end Kernel.Proof.Nbe.LocalCacheObstruction

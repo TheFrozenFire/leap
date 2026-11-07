@@ -39,7 +39,10 @@ def ExtendedOK (R : Rd) : Prop :=
 /-- The contract of the generated `extend`: it returns an environment reading as
 the captured environment pushed with the value's code, changing only the
 environment storage and the extension table, growing the store append-only and
-keeping the extension table's invariant and the frame. -/
+keeping the extension table's invariant and the frame. Existing environment
+nodes are kept exactly; a new node is the returned extension, at the end; the
+extension table gains at most the returned entry, and the returned environment
+is new or the table's existing entry for its key. -/
 def ExtendSpec (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ (self : nbe.Engine) env a env' self' σ ca,
     ExtendedOK (Rd.ofEngine names self) →
@@ -48,7 +51,15 @@ def ExtendSpec (names : verified_arena.Arena env.NameKey) : Prop :=
     StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self') ∧
       ExtendedOK (Rd.ofEngine names self') ∧ EnvRep (Rd.ofEngine names self') env' (σ.push ca) ∧
       self'.d = self.d ∧ self'.scope = self.scope ∧
-      ∃ envs ext, self' = { self with s := { self.s with envs := envs, extended := ext } }
+      ∃ envs ext, self' = { self with s := { self.s with envs := envs, extended := ext } } ∧
+        (∀ (i : Nat) x, self.s.envs.val[i]? = some x → envs.val[i]? = some x) ∧
+        (∀ (i : Nat) x, envs.val[i]? = some x → self.s.envs.val.length ≤ i →
+          i = self.s.envs.val.length ∧ env'.val = i ∧ x.parent = env ∧ x.value = a ∧
+          x.frame = nbe.NONE ∧ x.pruned = nbe.ROOT ∧ x.len ≠ 0#u32) ∧
+        (∀ k e', TableHas ext k e' → TableHas self.s.extended k e' ∨
+          (k.val = env.val * 2 ^ 32 + a.val ∧ e' = env')) ∧
+        ((∃ k, k.val = env.val * 2 ^ 32 + a.val ∧ TableHas self.s.extended k env') ∨
+          env'.val = self.s.envs.val.length)
 
 /-! ## Memo fields -/
 

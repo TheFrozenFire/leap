@@ -82,7 +82,7 @@ theorem idType_inst (d a : CVal) (k : Nat) (ty : CVal) (ha : a = .neutral (.rigi
   exact .vNeutral .headRigid .spineNil
 
 /-- The capture of type `Sort u` carries a certificate with its own type. -/
-noncomputable def captureCert (M : Model V) (hg : M.graded empty) (k u : Nat) :
+noncomputable def captureCert (M : Model V) (k u : Nat) :
     CaptureCert idWorld idFrame M emptyValuation (.neutral (.rigid k (.sort fun _ => u)) []) where
   type := .sort fun _ => u
   shape := .atom (univ u)
@@ -90,7 +90,7 @@ noncomputable def captureCert (M : Model V) (hg : M.graded empty) (k u : Nat) :
   typing := .vNeutral .headRigid .spineNil
   realizes := .rSort
   denotes := .rigid
-  graded := hg
+  graded := .gHead
   claim := IORelN.of_mem ⟨IsTy_univ u, empty_mem_univ u⟩
 
 theorem univ_zero_ne_one : (univ 0 : V) ≠ univ 1 := by
@@ -101,52 +101,23 @@ theorem univ_zero_ne_one : (univ 0 : V) ≠ univ 1 := by
   rw [← univ_zero] at hn
   exact hn hm
 
-/-- **Milestone 1.** Two captures denote the same set but have distinct
-intrinsic types. Instantiating one delayed identity-lambda type with each
-yields exactly that capture's own type, which realizes a different set; each
-capture's certificate records its own type. A denotation-only environment
-could not tell the two instantiations apart. -/
-theorem delayed_identity_two_captures (M : Model V) (hg : M.graded empty) (d : CVal) :
-    let θ := (emptyValuation : Valuation V)
-    ValDenotes idWorld M idFrame θ capture₀ empty ∧ ValDenotes idWorld M idFrame θ capture₁ empty ∧
-      InstD idWorld idFrame (idType d) capture₀ (.sort fun _ => 0) ∧
-      InstD idWorld idFrame (idType d) capture₁ (.sort fun _ => 1) ∧
-      (∀ τ, InstD idWorld idFrame (idType d) capture₀ τ → τ = .sort fun _ => 0) ∧
-      (∀ τ, InstD idWorld idFrame (idType d) capture₁ τ → τ = .sort fun _ => 1) ∧
-      TypeRealizes idWorld idFrame M θ (.sort fun _ => 0) (.atom (univ 0)) ∧
-      TypeRealizes idWorld idFrame M θ (.sort fun _ => 1) (.atom (univ 1)) ∧
-      (univ 0 : V) ≠ univ 1 ∧
-      EnvSat idWorld M idFrame θ .full ((CEnv.mk id []).push capture₀) (· = 0) ∧
-      EnvSat idWorld M idFrame θ .full ((CEnv.mk id []).push capture₁) (· = 0) := by
-  intro θ
-  have sat : ∀ k u, EnvSat idWorld M idFrame θ .full
-      ((CEnv.mk id []).push (.neutral (.rigid k (.sort fun _ => u)) [])) (· = 0) := by
-    rintro k u i a rfl hc
-    simp only [CEnv.cell_push_zero, Option.some.injEq] at hc
-    subst hc
-    exact ⟨captureCert M hg k u, fun _ => ⟨IsTy_univ u, empty_mem_univ u⟩⟩
-  exact ⟨.rigid, .rigid, idType_inst d _ 0 _ rfl, idType_inst d _ 1 _ rfl,
-    fun τ h => inst_identity_rigid idWorld_body h, fun τ h => inst_identity_rigid idWorld_body h,
-    .rSort, .rSort, univ_zero_ne_one, sat 0 0, sat 1 1⟩
-
-/-! ## Milestone: replaying one cache entry in a later declaration world -/
-
 /-- **Milestone 1.** One exact inference cache entry of a store certified in
 declaration world `W` is certified in a later world `W'` by its own key,
-result code and derivation: infer-only in every compatible frame, and fully
-checked in compatible frames of its scope, or of every scope for an
-`ANY_SCOPE` entry, at every binder depth. -/
-theorem cache_entry_replays {W W' : World} {scopes origins R} (hx : WorldExtends W W') (hc : W.Closed)
-    (h : CacheOK W scopes origins R) {k : Std.U64} {t : nbe.V} {stamp : Std.U32}
+result code and derivation: infer-only in every current frame its key's origin
+allows, and fully checked in those frames of its scope, or of every scope for
+an `ANY_SCOPE` entry, at every binder depth. -/
+theorem cache_entry_replays {W W' : World} {G R} (hx : WorldExtends W W') (hc : W.Closed)
+    (h : CacheOK W G R) {k : Std.U64} {t : nbe.V} {stamp : Std.U32}
     (he : TableHas R.s.infer k (t, stamp)) :
     ∃ (env : nbe.EnvId) (e : Std.U32) (σ : CEnv) (τ : CVal), k.val = env.val * 2 ^ 32 + e.val ∧
       EnvRep R env σ ∧ ReadsVal R t τ ∧
-      (∀ Δ : Ctx, (origins.infer k).Allows Δ → InferD W' Δ .io σ e τ) ∧
-      (stamp.val = anyScope → ∀ Δ : Ctx, (origins.infer k).Allows Δ → InferD W' Δ .full σ e τ) ∧
-      (stamp.val ≠ 0 → stamp.val ≠ anyScope → ∃ ps, scopes stamp.val = some ps ∧
-        ∀ Δ : Ctx, Δ.params = ps → Δ.scope = stamp.val → (origins.infer k).Allows Δ →
-          InferD W' Δ .full σ e τ) := by
-  obtain ⟨env, e, σ, τ, hk, hr, ht, -, hev⟩ := (h.replay hx hc).infer k t stamp he
+      (∀ Δ : Ctx, Δ.Current G.locals → (G.handles.env env).Allows Δ → InferD W' Δ .io σ e τ) ∧
+      (stamp.val = anyScope → ∀ Δ : Ctx, Δ.Current G.locals → (G.handles.env env).Allows Δ →
+        InferD W' Δ .full σ e τ) ∧
+      (stamp.val ≠ 0 → stamp.val ≠ anyScope → ∃ ps, G.scopes stamp.val = some ps ∧
+        ∀ Δ : Ctx, Δ.Current G.locals → Δ.params = ps → Δ.scope = stamp.val →
+          (G.handles.env env).Allows Δ → InferD W' Δ .full σ e τ) := by
+  obtain ⟨env, e, σ, τ, hk, hr, ht, -, -, hev⟩ := (h.replay hx hc).infer k t stamp he
   exact ⟨env, e, σ, τ, hk, hr, ht, hev.io, hev.2.1, hev.2.2⟩
 
 end Kernel.Proof.Nbe
