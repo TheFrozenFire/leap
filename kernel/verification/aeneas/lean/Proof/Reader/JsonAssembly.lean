@@ -173,7 +173,8 @@ def JsonValueResult (text : Str) (bytes : Slice U8) (before : json.Document) (st
     (after : json.Document) (stop : Nat) (id : U32) : Prop :=
   start < stop ∧ stop ≤ bytes.val.length ∧ JsonBudget after stop ∧
     after.stack = before.stack ∧ JsonArenaExtends before after ∧
-    after.links.val.length + after.stack.val.length + 1 ≤ after.items.val.length ∧
+    after.links.val.length + after.stack.val.length + before.items.val.length + 1 ≤
+      after.items.val.length + before.links.val.length + before.stack.val.length ∧
     ∃ j, JsonValueReads ⟨text,after,id⟩ j ∧ JsonSpan bytes start stop j
 
 /-- A value parser contract covers arbitrary existing arenas and pending stacks. -/
