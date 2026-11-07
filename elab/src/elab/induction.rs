@@ -597,7 +597,7 @@ impl<C: Core> Elab<C> {
         self.default_elim(targets[0], induction)
     }
 
-    fn const_fresh(&mut self, c: Name) -> Expr {
+    pub(super) fn const_fresh(&mut self, c: Name) -> Expr {
         let n = self.m.find(c).map_or(0, |ci| ci.lparams.len());
         let us: Vec<crate::level::Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
         self.m.st().cnst(c, &us)

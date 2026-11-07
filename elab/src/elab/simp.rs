@@ -655,6 +655,14 @@ impl<C: Core> Elab<C> {
         if changes.is_empty() {
             return Ok(SRes::same(self.m.st().apps(f, &cur)));
         }
+        self.congr_steps(f, cur, infos, kinds, changes)
+    }
+
+    /// `f cur = f next`, rewriting the arguments of `changes` one at a time, by `congrArg`, or by
+    /// `Eq.ndrec` with the dependent instances equated by `Subsingleton.elim` (resynthesized at the
+    /// new argument) and the dependent proofs cast along.
+    fn congr_steps(&mut self, f: Expr, mut cur: Vec<Expr>, infos: &[ParamDeps], kinds: &[Kind], changes: Vec<(usize, SRes)>) -> R<SRes> {
+        let args = cur.clone();
         let mut proof: Option<Expr> = None;
         for (i, r) in changes {
             let deps: Vec<usize> = (i + 1..args.len()).filter(|&k| infos[k].back.contains(&i)).collect();
@@ -694,6 +702,53 @@ impl<C: Core> Elab<C> {
             cur = next;
         }
         Ok(SRes { expr: self.m.st().apps(f, &cur), proof })
+    }
+
+    /// Lean's `MVarId.congr?` on `f as = f' bs`: `f =?= f'`, the fixed arguments unified, a new goal
+    /// `aᵢ = bᵢ` for each other argument the congruence theorem equates, the target proved from
+    /// them as `simp` proves a congruence step. `None` when the theorem does not apply.
+    pub(super) fn congr_simp_goals(&mut self, g: u32) -> R<Option<Vec<u32>>> {
+        let t = self.goal_type(g);
+        let t = self.m.whnf(t);
+        let Some((_, lhs, rhs)) = self.match_eq(t) else { return Ok(None) };
+        let (f, xs) = self.m.st_ref().app_args(lhs);
+        let (f2, ys) = self.m.st_ref().app_args(rhs);
+        if xs.is_empty() || xs.len() != ys.len() || !self.m.is_def_eq(f, f2)? {
+            return Ok(None);
+        }
+        let infos = self.param_deps(f, xs.len());
+        let kinds = Self::congr_kinds(&infos);
+        if kinds.len() != xs.len() {
+            return Ok(None);
+        }
+        let mut changes = Vec::new();
+        let mut goals = Vec::new();
+        for i in 0..xs.len() {
+            match kinds[i] {
+                Kind::Fixed => {
+                    if !self.m.is_def_eq(xs[i], ys[i])? {
+                        return Ok(None);
+                    }
+                }
+                Kind::Eq => {
+                    let eq = self.mk_eq(xs[i], ys[i])?;
+                    let h = self.m.new_mvar(eq, crate::meta::MKind::SyntheticOpaque);
+                    goals.push(self.mvar_id(h));
+                    changes.push((i, SRes { expr: ys[i], proof: Some(h) }));
+                }
+                Kind::Cast | Kind::Subsingleton => {}
+            }
+        }
+        let r = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes)?;
+        if !self.m.is_def_eq(r.expr, rhs)? {
+            return Ok(None);
+        }
+        let proof = match r.proof {
+            Some(p) => p,
+            None => self.mk_eq_refl(lhs)?,
+        };
+        self.m.assign(g, proof);
+        Ok(Some(goals))
     }
 
     /// The type of parameter `k` of `f` given `args` for the earlier ones.

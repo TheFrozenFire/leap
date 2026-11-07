@@ -104,6 +104,12 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_exact {
             return self.tac_exact(&stx.arg(1), goals);
         }
+        if k == kk.tactic_congr {
+            return self.tac_congr(stx, goals);
+        }
+        if k == kk.tactic_ext {
+            return self.tac_ext(stx, goals);
+        }
         if k == kk.tactic_set {
             return self.tac_set(stx, goals);
         }
@@ -154,12 +160,8 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
-        if k == kk.tactic_rwa {
-            // `rwa rules at loc` is `rw rules at loc; assumption`.
-            let loc = if stx.nargs() > 2 { stx.arg(2) } else { Syntax::node(self.k.null, vec![]) };
-            let rw = Syntax::node(self.k.tactic_rw, vec![Syntax::atom("rw"), Syntax::node(self.k.null, vec![]), stx.arg(1), loc]);
-            self.eval_tactic(&rw, goals)?;
-            return self.tac_assumption(goals);
+        if k == kk.tactic_rwa || k == kk.tactic_rwa_at {
+            return self.tac_rwa(stx, k == kk.tactic_rwa_at, goals);
         }
         if k == kk.tactic_simp {
             return self.tac_simp(stx, goals);
@@ -510,7 +512,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `MVarId.apply`: the goal is `e` applied to new metavariables, as many as make its
     /// type unify with the target; the unassigned ones are the new goals, non-dependent first.
-    fn apply_core(&mut self, g: u32, e: Expr) -> R<Goals> {
+    pub(super) fn apply_core(&mut self, g: u32, e: Expr) -> R<Goals> {
         let target = self.enter_goal(g);
         let ety = self.m.infer(e)?;
         let (num, mvar_head) = self.expected_num_args(ety);
@@ -699,6 +701,75 @@ impl<C: Core> Elab<C> {
             self.m.restore(s);
         }
         err("constructor: no constructor applies")
+    }
+
+    /// `rwa rules (at h)?` (Lean's `evalRwaCore`), on the main goal: `rewrite rules (at h)`, then the
+    /// goal closed by `with_reducible rfl`, else by `assumption` (by the rewritten `h` with `at h`),
+    /// then each side goal closed by `with_reducible rfl` or `assumption` where it can be.
+    fn tac_rwa(&mut self, stx: &Syntax, at: bool, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let rest: Goals = goals[1..].to_vec();
+        let mut gs: Goals = vec![g];
+        let h = if at {
+            let Some(n) = stx.arg(3).ident_name() else { return err("rwa at: hypothesis expected") };
+            Some(n)
+        } else {
+            None
+        };
+        let loc = match h {
+            None => Syntax::node(self.k.null, vec![]),
+            Some(_) => {
+                let hyps = Syntax::node(self.k.null, vec![stx.arg(3)]);
+                let l = Syntax::node(self.k.null, vec![hyps]);
+                Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![Syntax::atom("at"), l])])
+            }
+        };
+        self.tac_rewrite(&stx.arg(1), &loc, &mut gs)?;
+        let reducible_rfl = |me: &mut Self, gs: &mut Goals| {
+            me.backtracking(gs, |me, gs| {
+                let old = me.m.transparency();
+                me.m.set_transparency(T::Reducible);
+                let r = me.tac_rfl(gs);
+                me.m.set_transparency(old);
+                r
+            })
+        };
+        if reducible_rfl(self, &mut gs).is_err() {
+            match h {
+                None => self.tac_assumption(&mut gs)?,
+                Some(n) => {
+                    // `closeUsingFVar`.
+                    let g = self.main_goal(&mut gs)?;
+                    let target = self.enter_goal(g);
+                    let Some((x, _)) = self.resolve_local(n) else { return err("rwa at: unknown hypothesis") };
+                    let xt = self.m.infer(x)?;
+                    let o = self.m.cfg_mut().assign_synthetic_opaque;
+                    self.m.cfg_mut().assign_synthetic_opaque = true;
+                    let ok = self.m.is_def_eq(xt, target);
+                    self.m.cfg_mut().assign_synthetic_opaque = o;
+                    if !ok? {
+                        return err("rwa: the rewritten hypothesis does not have the target's type");
+                    }
+                    self.m.assign(g, x);
+                    gs.remove(0);
+                }
+            }
+        }
+        // `all_goals (first | with_reducible rfl | assumption | skip)`.
+        let mut out = Vec::new();
+        for g in gs {
+            if self.m.is_assigned(g) {
+                continue;
+            }
+            let mut one = vec![g];
+            if reducible_rfl(self, &mut one).is_err() {
+                let _ = self.backtracking(&mut one, |me, gs| me.tac_assumption(gs));
+            }
+            out.extend(one.into_iter().filter(|&g| !self.m.is_assigned(g)));
+        }
+        out.extend(rest);
+        *goals = out;
+        Ok(())
     }
 
     /// `get_elem_tactic`: `first | done | assumption | get_elem_tactic_extensible`, of whose rules
