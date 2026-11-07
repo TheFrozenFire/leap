@@ -135,4 +135,55 @@ theorem engine_new_scope_boundsBT {t nodes metas env s params unsafe_ partial_ e
     cases Result.ok_injective ho
     exact hnext
 
+/-- The invariant-preservation obligation on read-back used by the argument
+checker's diagnostic path. -/
+def QuotePreservesBT (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self v out, Proof.Core.quote fs self v = ok out →
+    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+      a.Below Δ.depth → G.UsableVal Δ v →
+      EnginePost W names G Δ self out (fun _ _ _ _ => True)
+
+/-- The sort branch of read-back exports its level and installs a sort node
+in the returned engine's term storage. -/
+theorem quote_sort_closure_bodyBT (fs : Proof.Core.Functions)
+    {names : verified_arena.Arena env.NameKey} {self en : nbe.Engine} {v l l' e : Std.U32}
+    {t : term.Terms} (hv : (Rd.ofEngine names self).slotVal v = some (.Sort l))
+    (he : nbe.Engine.export_level self l = ok (l', en))
+    (hn : term.Terms.node en.t (.Sort l') = ok (e, t)) :
+    Proof.Core.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Error.call_once
+      (Proof.Core.body fs) v self = ok (.Ok e, { en with t }) := by
+  dsimp only [Proof.Core.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Error.call_once,
+    Proof.Core.body]
+  obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
+  simp only [hv1, hv2, he, bind_ok]
+  change (do
+    let (i, terms) ← term.Terms.node en.t (.Sort l')
+    ok (core.result.Result.Ok i, { en with t := terms })) = ok (core.result.Result.Ok e, { en with t })
+  rw [hn]
+  simp only [bind_ok]
+  rfl
+
+/-- A returned engine with a readable node absent from the fixed world cannot
+satisfy the engine postcondition, on either success or a Rust error. -/
+theorem enginePost_missing_nodeBT {α : Type} {W names G Δ self}
+    {out : core.result.Result α error_ast.Error × nbe.Engine}
+    {Q : Ctx → Ghost → Rd → α → Prop} {view : nbe.View} {e : Std.U32} {n : expr_ast.Node}
+    (hv : nbe.Engine.view out.2 = ok view) (hn : nbe.View.node view e = ok n)
+    (hmissing : W.node e = none) : ¬ EnginePost W names G Δ self out Q := by
+  rintro ⟨_, _, _, _, hinv, _, _⟩
+  have hnode := hinv.world.terms view e n hv hn
+  rw [hmissing] at hnode
+  cases hnode
+
+/-- Read-back preservation in a fixed world excludes every output with a new
+readable node the world does not describe. -/
+theorem quote_missing_nodeBT {W names fs self v out G Δ a view e n}
+    (hquote : QuotePreservesBT W names fs)
+    (hcall : Proof.Core.quote fs self v = ok out) (hinv : Inv W G Δ names self)
+    (ha : ReadsVal (Rd.ofEngine names self) v a) (hb : a.Below Δ.depth)
+    (hu : G.UsableVal Δ v) (hv : nbe.Engine.view out.2 = ok view)
+    (hn : nbe.View.node view e = ok n) (hmissing : W.node e = none) : False := by
+  exact enginePost_missing_nodeBT hv hn hmissing (hquote self v out hcall G Δ a hinv ha hb hu)
+
 end Kernel.Proof.Nbe
