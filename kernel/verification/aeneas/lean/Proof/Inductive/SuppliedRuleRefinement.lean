@@ -16,7 +16,9 @@ theorem SuppliedRuleChecks.refines {names}
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
     (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
-    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth) :
+    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
+    (scopeInput : ∀ entry ∈ entries, Needs.TermScoping W Δ entry.1.1 ∧
+      Needs.TermScoping W Δ entry.1.2.rhs) :
     CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
       (fun world d _ _ _ => List.Forall (fun entry => entry.2 = true ∨
         CheckedConversion world d σ after.en.t after.en.env (localTypes context)
@@ -28,7 +30,7 @@ theorem SuppliedRuleChecks.refines {names}
   | same tail ih =>
     obtain ⟨world, wx, environment, locals, nodes, levels, wf,
       ghost, frame, hg, hf, invariant, hs, checked⟩ :=
-      ih inv closed hw telescope root below
+      ih inv closed hw telescope root below (fun entry member => scopeInput entry (by simp [member]))
     refine ⟨world, wx, environment, locals, nodes, levels, wf,
       ghost, frame, hg, hf, invariant, hs, ?_⟩
     intro result positive
@@ -38,6 +40,8 @@ theorem SuppliedRuleChecks.refines {names}
     obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
       G1, Δ1, hg1, hf1, inv1, hx1, checked⟩ :=
       checker_checked_conversion core extension readback inference comparison inv closed hw telescope root below
+        (scopeInput ((rhs, expected), false) (by simp)).1
+        (scopeInput ((rhs, expected), false) (by simp)).2
     dsimp only at wx1 env1 locals1 nodes1 levels1 hw1
     have head := checked () rfl
     have closed1 := wx1.closed closed hw1 inv1.world
@@ -52,6 +56,8 @@ theorem SuppliedRuleChecks.refines {names}
     obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
       G2, Δ2, hg2, hf2, inv2, hx2, checkedTail⟩ :=
       ih inv1 closed1 hw1 telescope1 (root.mono hx1) below1
+        (fun entry member => ⟨(scopeInput entry (by simp [member])).1.transport wx1.toWorldExtends closed hf1,
+          (scopeInput entry (by simp [member])).2.transport wx1.toWorldExtends closed hf1⟩)
     dsimp only at wx2 env2 locals2 nodes2 levels2 hw2
     have growth2 : ReadingExtends next.en.t final.en.t next.en.env final.en.env := by
       refine ⟨arenaExtends_of_prefix nodes2, arenaExtends_of_prefix levels2, ?_⟩
@@ -78,11 +84,13 @@ theorem check_supplied_rules_refines {W names}
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
     (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
-    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth) :
+    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
+    (scopeInput : ∀ entry ∈ ((rhss.val.zip generated.val).zip same.val),
+      Needs.TermScoping W Δ entry.1.1 ∧ Needs.TermScoping W Δ entry.1.2.rhs) :
     CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
       (fun world d _ _ _ => List.Forall (fun entry => entry.2 = true ∨
         CheckedConversion world d σ after.en.t after.en.env (localTypes context)
           entry.1.1 entry.1.2.rhs) ((rhss.val.zip generated.val).zip same.val)) :=
-  (check_supplied_rules_spec h).refines core extension readback inv closed hw telescope root below
+  (check_supplied_rules_spec h).refines core extension readback inv closed hw telescope root below scopeInput
 
 end Kernel.Proof.Inductive

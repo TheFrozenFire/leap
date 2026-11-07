@@ -78,6 +78,7 @@ theorem Derives.unscoped {W Δ f} (h : Derives W Δ f) :
     | (exfalso; simp [Form.Unscoped] at hu; done)
     | exact Derives.locals_mono ‹Derives W (Ctx.rescope _ _ _) _› (hx.rescope _ _)
     | exact hx _ _ ‹_›
+    | (intro h; apply_hyp_to h trivial hx)
     | (intro h; simp only [Form.Unscoped] at hu; simp [h] at hu)
 
 /-- A local table grows: every created local persists. -/

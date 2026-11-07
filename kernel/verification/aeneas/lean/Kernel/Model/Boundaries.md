@@ -103,3 +103,7 @@ OnceLock tokens erase cell identity and state. The projection recomputes the ini
 - `Kernel.Shell.submit_spec` — universal process submit/scheduling contract against the sequential shell.
 
 Total: 56 explicit axioms in this inventory (52 external/model declarations and four existing Shell contracts).
+
+## Proof axiom gate
+
+The default `Proof` build includes `Proof/Audit/Axioms.lean`. Its package-root imports cover the proof library, and its audit checks the transitive axiom dependencies of every imported theorem and axiom whose defining module is under `Proof`, including private helpers. The explicit allowlist contains the three standard logical axioms (`propext`, `Classical.choice`, `Quot.sound`) and exactly the 56 Kernel boundaries in this inventory. New proof packages must be included in the audit imports. Any other axiom, including native evaluation certificates and proof holes, fails the build.

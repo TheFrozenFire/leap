@@ -15,9 +15,30 @@ theorem scopeKey_injective : Function.Injective scopeKey := by
       ((b.bv.setWidth 128) <<< 32) ||| c.bv.setWidth 128) =
     (((a'.bv.setWidth 128) <<< 64) |||
       ((b'.bv.setWidth 128) <<< 32) ||| c'.bv.setWidth 128) := congrArg UScalar.bv h
-  have ha : a.bv = a'.bv := by bv_decide
-  have hb : b.bv = b'.bv := by bv_decide
-  have hc : c.bv = c'.bv := by bv_decide
+  have ha : a.bv = a'.bv := by
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    change i < 32 at hi
+    have hb := congrArg (fun v : BitVec 128 => v.getLsbD (i + 64)) he
+    simpa (disch := omega) [BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft,
+      BitVec.getLsbD_setWidth, BitVec.getLsbD_of_ge,
+      show i < 32 from hi, show i < 64 by omega, show i + 32 < 64 by omega] using hb
+  have hb : b.bv = b'.bv := by
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    change i < 32 at hi
+    have hb := congrArg (fun v : BitVec 128 => v.getLsbD (i + 32)) he
+    simpa (disch := omega) [BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft,
+      BitVec.getLsbD_setWidth, BitVec.getLsbD_of_ge,
+      show i < 32 from hi, show i < 64 by omega, show i + 32 < 64 by omega] using hb
+  have hc : c.bv = c'.bv := by
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    change i < 32 at hi
+    have hb := congrArg (fun v : BitVec 128 => v.getLsbD (i + 0)) he
+    simpa (disch := omega) [BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft,
+      BitVec.getLsbD_setWidth, BitVec.getLsbD_of_ge,
+      show i < 32 from hi, show i < 64 by omega, show i + 32 < 64 by omega] using hb
   cases UScalar.eq_of_val_eq (congrArg BitVec.toNat ha)
   cases UScalar.eq_of_val_eq (congrArg BitVec.toNat hb)
   cases UScalar.eq_of_val_eq (congrArg BitVec.toNat hc)

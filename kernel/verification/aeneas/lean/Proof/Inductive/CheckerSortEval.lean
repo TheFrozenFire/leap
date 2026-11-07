@@ -14,7 +14,8 @@ theorem checker_sort_spec {W names}
     (h : check.Checker.sort before e = ok (.Ok result, after))
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
     (hw : Terms.TermsWF before.en.t before.en.env locals)
-    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth) :
+    (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
+    (scopeInput : Needs.TermScoping W Δ e) :
     CheckerPost W names G Δ before.en (.Ok result, after.en) locals
       (fun world d _ _ index => ∃ code level,
         EvalD world d σ e code ∧
@@ -42,7 +43,7 @@ theorem checker_sort_spec {W names}
       cases Result.ok_injective h
       obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
         G1, Δ1, hg1, hf1, inv1, hx1, inferredCode⟩ :=
-        checker_eval_term_terms (core W) extension inferCall inv hw root below
+        checker_eval_term_terms (core W) extension inferCall inv hw root below scopeInput.bound
       dsimp only at wx1 env1 locals1 nodes1 levels1 hw1
       obtain ⟨code, codeRead, codeScope, usable, typing⟩ := inferredCode handle rfl
       have origin := hf1.usable (checker_term_origin inv e)

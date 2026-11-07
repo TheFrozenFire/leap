@@ -14,6 +14,11 @@ open Nbe
 def EvaluatorCore (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   Nbe.CoreSpec W names Proof.Core.functions
 
+/-- A checker input already belongs to its world and mentions only the frame's term-level locals. Presence prevents later allocation from changing a vacuous scope certificate for an absent handle. -/
+structure TermScoping (W : World) (Δ : Ctx) (e : U32) : Prop where
+  present : (W.node e).isSome
+  bound : TermScoped W Δ.termLocals.length e
+
 /-- Actual evaluator entry-point calls made by the term-level checker. The term-store supplement applies to executions of these generated methods. -/
 inductive EvaluatorCall : {α : Type} → nbe.Engine → (core.result.Result α error_ast.Error × nbe.Engine) → Prop
   | eval {before env term out} : nbe.Engine.eval before env term = ok out → EvaluatorCall before out
