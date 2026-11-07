@@ -187,7 +187,7 @@ theorem pi_domain_stateBT {W names fs} (ih : CoreSpec W names fs)
     obtain ⟨D, hD, hscD, hud, hat⟩ := hq1 v hv
     exact ⟨D, hD, fun k hk => hscD k (hsc k hk), hud.trans hoe, (hat.restrict hoe).mono fun _ he => .domPi he⟩
   | @closure v env d b σ hv he =>
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.pi_domain.2.1 env b self v out h G Δ _ hi hv (hsc _ hk) (ho _ hu)
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.pi_domain.2.1 env b self v out h G Δ _ hi (.pi hv he) (hsc _ hk) (ho _ hu)
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun v hv => ?_⟩
     obtain ⟨D, hD, hscD, hud, hat⟩ := hq1 v hv
     exact ⟨D, hD, fun k hk => hscD k (hsc k hk), hud.trans ho, hat.restrict ho⟩
@@ -306,7 +306,7 @@ theorem spineRest_specBT {W names fs} (ih : CoreSpec W names fs)
 theorem PiReadsBT.monoBT {R R' p P} (h : PiReadsBT R p P) (hs : StoreExtends R R') : PiReadsBT R' p P := by
   cases h with
   | term he => exact .term (he.mono hs)
-  | closure hv he => exact .closure (hv.mono hs) (he.mono hs)
+  | closure hv he => exact .closure (hs.vals _ _ hv) (he.mono hs)
   | value hv hp => exact .value (hv.mono hs) hp
 
 /-- Readable Π views keep the origin of their retained handle. -/
@@ -314,7 +314,7 @@ theorem PiReadsBT.originBT {R G G' p P} (h : PiReadsBT R p P) (hg : GhostExtends
     piOriginBT G' p = piOriginBT G p := by
   cases h with
   | term he => exact hg.envBT he
-  | closure hv he => exact hg.valBT hv
+  | closure hv he => exact hg.valBT (.pi hv he)
   | value hv hp => exact hg.valBT hv
 
 /-- A represented Π is an ordinary Π or a delayed lambda type. -/
@@ -324,5 +324,45 @@ theorem PiReadsBT.isPiBT {R p P} (h : PiReadsBT R p P) : IsPi P := by
   | closure hv he => trivial
   | value hv hp => exact hp
 
+
+/-- Applying a represented Π retains the exact pending instantiation and all
+origins needed when its body is materialized. -/
+theorem pi_apply_stateBT {W names fs} (ih : CoreSpec W names fs)
+    {self p a out G Δ P A key o} (h : Proof.Core.pi_apply fs self p a = ok out)
+    (hi : Inv W G Δ names self) (hr : PiReadsBT (Rd.ofEngine names self) p P)
+    (hscP : ScopedBy key P) (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P)
+    (ha : ReadsVal (Rd.ofEngine names self) a A) (hscA : ScopedBy key A)
+    (hoa : (G.handles.val a).Refines o) (hk : key Δ.depth) (hu : o.Allows Δ) :
+    EnginePost W names G Δ self out (fun Δ' G' R ty =>
+      ∃ tc, TyRepBT W G' Δ' R key o ty tc ∧
+        AtOrigin G' o Δ' (fun Δ'' => InstResultBT W Δ'' P A tc)) := by
+  cases hr with
+  | @term env dom body σ he =>
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.pi_apply.1 dom self env body a out h G Δ σ A hi he ha
+      (hscP _ hk) (hscA _ hk) (hop _ hu) (hoa _ hu)
+    refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun ty ht => ?_⟩
+    obtain ⟨inner, rfl, hinner, hoinner⟩ := hq1 ty ht
+    refine ⟨.term (σ.push A) body, .term hinner (fun k hk => (hscP k hk).push (hscA k hk)) ?_,
+      fun _ _ _ _ _ => .term⟩
+    apply LocalOrigin.Refines.join (hoinner.trans (LocalOrigin.Refines.join hop hoa))
+    exact termOrigin_refines (LocalOrigin.allows_frameBT hu hf1) (fun hf => hcap (Or.inr hf))
+  | @closure v env dom body σ hv he =>
+    have hoe : (G.handles.env env).Refines o := (hi.slotOriginsBT hv).2.1.trans hop
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.pi_apply.2.1 v self env body a out h G Δ σ A hi he ha
+      (hscP _ hk) (hscA _ hk) (hoe _ hu) (hoa _ hu)
+    refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun ty ht => ?_⟩
+    obtain ⟨inner, rfl, hinner, hoinner⟩ := hq1 ty ht
+    refine ⟨.term (σ.push A) body, .term hinner (fun k hk => (hscP k hk).push (hscA k hk)) ?_,
+      fun _ _ _ _ _ => .term⟩
+    apply LocalOrigin.Refines.join (hoinner.trans (LocalOrigin.Refines.join hoe hoa))
+    exact termOrigin_refines (LocalOrigin.allows_frameBT hu hf1) (fun hf => hcap (Or.inr hf))
+  | value hv hp =>
+    have hopair : (G.pairOrigin _ a).Refines o := LocalOrigin.Refines.join hop hoa
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.pi_apply.2.2 self _ a out h G Δ P A hi hv ha
+      (hscP _ hk) (hscA _ hk) (hop _ hu) (hoa _ hu)
+    refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun ty ht => ?_⟩
+    obtain ⟨v, rfl, T, hT, hscT, huT, hat⟩ := hq1 ty ht
+    exact ⟨.value T, .value hT (fun k hk => hscT k ⟨hscP k hk, hscA k hk⟩) (huT.trans hopair),
+      (hat.restrict hopair).mono fun _ hi => .value hi⟩
 
 end Kernel.Proof.Nbe

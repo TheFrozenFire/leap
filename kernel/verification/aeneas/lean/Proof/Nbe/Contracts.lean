@@ -332,7 +332,7 @@ def ApplyTermContractBT (W : World) (names : verified_arena.Arena env.NameKey)
 /-- A Π view retains either a suspended syntactic Π or its materialized value. -/
 inductive PiReadsBT (R : Rd) : nbe.Pi → CVal → Prop
   | term {env d b σ} : EnvRep R env σ → PiReadsBT R (.Term env d b) (.pi d σ b)
-  | closure {v env d b σ} : ReadsVal R v (.pi d σ b) → EnvRep R env σ →
+  | closure {v env d b σ} : R.slotVal v = some (.Pi d env b) → EnvRep R env σ →
       PiReadsBT R (.Closure v env b) (.pi d σ b)
   | value {v P} : ReadsVal R v P → IsPi P → PiReadsBT R (.Value v) P
 
