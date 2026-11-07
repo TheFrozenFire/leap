@@ -139,7 +139,7 @@ pub trait Core {
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name>;
     /// The values of the patterns in `trie` that `e` is an instance of (`getMatchWithExtra`), with the
     /// number of trailing arguments of `e` left out.
-    fn dt_get_match_with_extra(&mut self, trie: &crate::meta::discr::Trie, e: Expr) -> R<Vec<(u32, u32)>>;
+    fn dt_get_match_with_extra<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(u32, u32)>>;
     /// The discrimination tree path of a pattern.
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>>;
 }
@@ -425,7 +425,7 @@ impl Core for Meta {
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name> {
         Meta::is_constructor_app(self, e)
     }
-    fn dt_get_match_with_extra(&mut self, trie: &crate::meta::discr::Trie, e: Expr) -> R<Vec<(u32, u32)>> {
+    fn dt_get_match_with_extra<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(u32, u32)>> {
         Meta::dt_get_match_with_extra(self, trie, e)
     }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {

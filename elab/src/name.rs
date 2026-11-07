@@ -4,7 +4,8 @@ use rustc_hash::FxHashMap;
 use std::path::Path;
 
 /// A name: an index into [`Names`]; 0 is the anonymous name.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, serde::Serialize, serde::Deserialize, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Name(pub u32);
 
 impl Name {

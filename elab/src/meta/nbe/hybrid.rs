@@ -374,7 +374,7 @@ impl Core for Hybrid {
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name> {
         Meta::is_constructor_app(&mut self.n.m, e)
     }
-    fn dt_get_match_with_extra(&mut self, trie: &crate::meta::discr::Trie, e: Expr) -> R<Vec<(u32, u32)>> {
+    fn dt_get_match_with_extra<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(u32, u32)>> {
         Meta::dt_get_match_with_extra(&mut self.n.m, trie, e)
     }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {

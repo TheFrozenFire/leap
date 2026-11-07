@@ -1364,15 +1364,12 @@ impl<C: Core> Elab<C> {
             // (the set and theorem, or the local theorem; extra arguments; priority; keys)
             let mut cands: Vec<(Option<Name>, u32, u32, u32, Vec<crate::meta::discr::Key>)> = Vec::new();
             if let Some(&set) = sets.get(gi) {
-                let info = self.m.info();
-                if let Some(s) = info.simp_sets.get(&set) {
-                    let trie: *const Trie = if post { &s.post } else { &s.pre };
-                    // SAFETY: the trie lives in the core's elaboration data, which simp does not modify.
-                    let found = self.m.dt_get_match_with_extra(unsafe { &*trie }, e)?;
+                if let Some(s) = self.m.info().simp_sets.get(&set) {
+                    let trie = if post { s.post } else { s.pre };
+                    let found = self.m.dt_get_match_with_extra(&trie, e)?;
                     let s = &self.m.info().simp_sets[&set];
                     for (i, extra) in found {
-                        let t = &s.thms[i as usize];
-                        cands.push((Some(set), i, extra, t.prio, t.keys.clone()));
+                        cands.push((Some(set), i, extra, s.thm(i).prio, s.keys(i)));
                     }
                 }
             }
@@ -1398,7 +1395,7 @@ impl<C: Core> Elab<C> {
             for (set, i, extra, _, _) in cands {
                 if let Some(set) = set {
                     let (origin, inv, proof, perm, rfl, scope) = {
-                        let t = &self.m.info().simp_sets[&set].thms[i as usize];
+                        let t = self.m.info().simp_sets[&set].thm(i);
                         (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope)
                     };
                     if ctx.erased.contains(&origin) || ctx.erased_dir.contains(&(origin, inv)) || (rfl_only && !rfl) {
@@ -2252,7 +2249,7 @@ impl<C: Core> Elab<C> {
                             // by pattern matching or recursion (unfolded too with smart unfolding),
                             // else unfolding.
                             let in_sets = self.m.info().eqns.get(&c).cloned()
-                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms.get(&c).cloned()));
+                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms(c).map(<[Name]>::to_vec)));
                             let eqns = in_sets.or_else(|| self.recursive_eqns(c));
                             match eqns {
                                 Some(thms) if !inv => {
@@ -2298,7 +2295,7 @@ impl<C: Core> Elab<C> {
     /// definition), those of inactive scopes left out.
     fn add_set_unfolds(&mut self, ctx: &mut SimpCtx, set: Name) {
         let Some(s) = self.m.info().simp_sets.get(&set) else { return };
-        let ns: Vec<Name> = s.unfold.iter().filter(|(_, scope)| scope.is_none_or(|ns| self.scope.active.contains(&ns))).map(|&(n, _)| n).collect();
+        let ns: Vec<Name> = s.unfold().filter(|(_, scope)| scope.is_none_or(|ns| self.scope.active.contains(&ns))).map(|(n, _)| n).collect();
         ctx.unfold.extend(ns);
     }
 
