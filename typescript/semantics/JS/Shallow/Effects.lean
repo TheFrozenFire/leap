@@ -80,34 +80,42 @@ theorem simE_cond {α : Type} [Enc α] {c t e : Expr} {fc : σ → Option Bool} 
 
 /-! ## Arguments and calls -/
 
-/-- The values of arguments that are expressions without effects. -/
-def evalPArgs (st : State) (E : EnvLoc) : List ArrayElem → Option (List Value)
-  | [] => some []
-  | .expr e :: es => (evalP st E e).bind fun v => (evalPArgs st E es).map (v :: ·)
-  | _ :: _ => none
+/-- Arguments evaluate, left to right, to values satisfying `Q`, in a later world that keeps
+every cell of the state. -/
+def ArgsK (E : EnvLoc) (st : State) (args : List ArrayElem) (Q : List Value → State → Prop) : Prop :=
+  Total (evalElems · E args) ⟨fun vals st' => World st' ∧ Extends st st' ∧ ∃ vs, vals = vs.map some ∧ Q vs st',
+    fun _ _ => False⟩ st
 
-theorem evalPArgs_nil {st : State} {E : EnvLoc} : evalPArgs st E [] = some [] := rfl
+theorem argsK_nil {E : EnvLoc} {st : State} {Q : List Value → State → Prop} (hw : World st) (hq : Q [] st) :
+    ArgsK E st [] Q :=
+  evalElems_nil ⟨hw, Extends.refl st, [], rfl, hq⟩
 
-theorem evalPArgs_cons {st : State} {E : EnvLoc} {e : Expr} {es : List ArrayElem} {v : Value} {vs : List Value}
-    (h : evalP st E e = some v) (hs : evalPArgs st E es = some vs) : evalPArgs st E (.expr e :: es) = some (v :: vs) := by
-  simp [evalPArgs, h, hs]
+/-- An argument without effects. -/
+theorem argsK_pure {E : EnvLoc} {st : State} {e : Expr} {v : Value} {rest : List ArrayElem}
+    {Q : List Value → State → Prop} (hv : evalP st E e = some v) (h : ArgsK E st rest fun vs => Q (v :: vs)) :
+    ArgsK E st (.expr e :: rest) Q := by
+  refine evalElems_expr (Total.of_converges (evalP_converges e hv) ?_)
+  exact Total.mono h (fun vals st' ⟨hw, hx, vs, hvs, hq⟩ => ⟨hw, hx, v :: vs, by simp [hvs], hq⟩) (fun _ _ h => h)
 
-theorem total_evalArgsP {st : State} {E : EnvLoc} {Q : Post (List Value)} :
-    ∀ {args : List ArrayElem} {vs : List Value}, evalPArgs st E args = some vs → Q.ok vs st →
-      Total (evalArgs · E args) Q st := by
-  intro args vs h hq
-  refine evalArgs_total ?_
-  induction args generalizing vs Q with
-  | nil => simp only [evalPArgs, Option.some.injEq] at h; subst h; exact evalElems_nil hq
-  | cons a es ih =>
-    cases a with
-    | spread _ => simp [evalPArgs] at h
-    | hole => simp [evalPArgs] at h
-    | expr e =>
-      simp only [evalPArgs, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
-      obtain ⟨v, hv, vs', hvs, rfl⟩ := h
-      refine evalElems_expr (Total.of_converges (evalP_converges e hv) ?_)
-      exact ih (Q := ⟨fun ws s => Q.ok (v :: ws) s, Q.throw⟩) hvs hq
+/-- An argument whose evaluation allocates objects or calls functions that write nothing. -/
+theorem argsK_eff {E : EnvLoc} {st : State} {e : Expr} {rest : List ArrayElem} {Q : List Value → State → Prop}
+    (h : Total (evalExpr · E e) ⟨fun v st1 => World st1 ∧ Extends st st1 ∧ ArgsK E st1 rest fun vs => Q (v :: vs),
+      fun _ _ => False⟩ st) :
+    ArgsK E st (.expr e :: rest) Q := by
+  refine evalElems_expr (Total.mono h (fun v st1 ⟨_, hx1, hk⟩ => ?_) (fun _ _ h => h))
+  exact Total.mono hk (fun vals st' ⟨hw, hx, vs, hvs, hq⟩ => ⟨hw, hx1.trans hx, v :: vs, by simp [hvs], hq⟩)
+    (fun _ _ h => h)
+
+theorem ArgsK.mono {E : EnvLoc} {st : State} {args : List ArrayElem} {Q Q' : List Value → State → Prop}
+    (h : ArgsK E st args Q) (hq : ∀ vs st', World st' → Extends st st' → Q vs st' → Q' vs st') :
+    ArgsK E st args Q' :=
+  Total.mono h (fun _ st' ⟨hw, hx, vs, hvs, h⟩ => ⟨hw, hx, vs, hvs, hq vs st' hw hx h⟩) (fun _ _ h => h)
+
+theorem ArgsK.evalArgs {E : EnvLoc} {st : State} {args : List ArrayElem} {Q : Post (List Value)}
+    (h : ArgsK E st args fun vs st' => Q.ok vs st') : Total (evalArgs · E args) Q st := by
+  refine evalArgs_total (Total.mono h (fun vals st' ⟨_, _, vs, hvs, hq⟩ => ?_) (fun _ _ h => h.elim))
+  subst hvs
+  simpa [Function.comp_def] using hq
 
 /-- A closure is callable. -/
 theorem ClosureAt.callable {st : State} {l : Loc} {f : Function} {env : EnvLoc} (h : ClosureAt st l f env) :
@@ -254,17 +262,16 @@ theorem RepL.ofCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
   intro p hp
   exact hd _ (List.mem_map_of_mem hp)
 
-/-- A call of a function bound to `g`, with arguments without effects: the callee's call behaves
-as the shallow computation `m`. -/
+/-- A call of a function bound to `g`: the callee's call behaves as the shallow computation `m`. -/
 theorem simE_call {α : Type} [Enc α] {g : String} {args : List ArrayElem} {m : σ → Option (α × σ)}
     (h : ∀ L E es s st a s', RepL Δ L (E :: es) scs s st → m s = some (a, s') →
-      ∃ fv vs, lookupVar st E g = some fv ∧ evalPArgs st E args = some vs ∧ Callable st fv ∧
+      ∃ fv, lookupVar st E g = some fv ∧ ArgsK E st args fun vs st1 => Callable st1 fv ∧
         Total (callFunction · fv .undefined vs)
-          ⟨fun v st' => v = Enc.enc a ∧ Enc.ok a ∧ RepL Δ L (E :: es) scs s' st', fun _ _ => False⟩ st) :
+          ⟨fun v st' => v = Enc.enc a ∧ Enc.ok a ∧ RepL Δ L (E :: es) scs s' st', fun _ _ => False⟩ st1) :
     SimE Δ scs (.call (.ident g) args) m := by
   intro L E es s st a s' hr hm
-  obtain ⟨fv, vs, hl, hv, hc, ht⟩ := h L E es s st a s' hr hm
-  exact evalExpr_call_ident hl (total_evalArgsP hv ⟨hc, ht⟩)
+  obtain ⟨fv, hl, hargs⟩ := h L E es s st a s' hr hm
+  exact evalExpr_call_ident hl hargs.evalArgs
 
 end effects
 
@@ -356,21 +363,21 @@ theorem simE_return [Enc ρ] {e : Expr} {m : σ → Option (ρ × σ)} (he : Sim
     exact evalStmt_labeled (evalLabeled_return (Total.mono (he L E es s st a s₁ hr hm)
       (fun v st' ⟨hv, ok, hr'⟩ => ⟨L, scs, rfl, hr', by rw [hv]; exact hg _ _ _ _ ok⟩) (fun _ _ h => h.elim)))
 
-/-- A call statement `g(args);` of a function bound to `g`, with arguments without effects: the
-callee's call keeps the representation with the shallow state `m` gives; its value is discarded. -/
+/-- A call statement `g(args);` of a function bound to `g`: the callee's call keeps the
+representation with the shallow state `m` gives; its value is discarded. -/
 theorem sim_call_stmt {g : String} {args : List ArrayElem} {m : σ → Option σ}
     (h : ∀ L E es s st s', RepL Δ L (E :: es) scs s st → m s = some s' →
-      ∃ fv vs, lookupVar st E g = some fv ∧ evalPArgs st E args = some vs ∧ Callable st fv ∧
-        Total (callFunction · fv .undefined vs) ⟨fun _ st' => RepL Δ L (E :: es) scs s' st', fun _ _ => False⟩ st)
+      ∃ fv, lookupVar st E g = some fv ∧ ArgsK E st args fun vs st1 => Callable st1 fv ∧
+        Total (callFunction · fv .undefined vs) ⟨fun _ st' => RepL Δ L (E :: es) scs s' st', fun _ _ => False⟩ st1)
     (A : List (Scope ν) → Prop) :
     Sim (ρ := ρ) Δ scs (.expr (.call (.ident g) args)) (SM.step m) scs A := by
   intro E es s st ⟨L, hr⟩ hns
   obtain ⟨s', hs'⟩ := step_some hns
   have hstep : (SM.step (ρ := ρ) m) s = .ok () s' := by simp [SM.step, hs']
   rw [hstep]
-  obtain ⟨fv, vs, hl, hv, hc, ht⟩ := h L E es s st s' hr hs'
-  exact evalStmt_labeled (evalLabeled_expr (evalExpr_call_ident hl (total_evalArgsP hv
-    ⟨hc, Total.mono ht (fun _ st' h => ⟨L, h⟩) (fun _ _ h => h.elim)⟩)))
+  obtain ⟨fv, hl, hargs⟩ := h L E es s st s' hr hs'
+  exact evalStmt_labeled (evalLabeled_expr (evalExpr_call_ident hl (hargs.mono fun vs st1 _ _ ⟨hc, ht⟩ =>
+    ⟨hc, Total.mono ht (fun _ st' h => ⟨L, h⟩) (fun _ _ h => h.elim)⟩).evalArgs))
 
 /-- An object is not a closure. -/
 theorem SVal.Holds.not_closure {st : State} {l : Loc} {v : SVal} (h : v.Holds st l) (hv : v.isObj = true)

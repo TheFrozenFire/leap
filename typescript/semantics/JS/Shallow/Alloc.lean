@@ -744,4 +744,41 @@ theorem simObj_records {α : Type} [Record α] {elems : List ArrayElem} {f : σ 
     have hlt := lt_of_obj? this
     simpa [State.obj?, Array.getElem?_push, Nat.ne_of_lt hlt] using this
 
+/-! ## Calls returning objects -/
+
+theorem KeepsBut.extends_nil {s s' : State} (h : KeepsBut s s' []) : Extends s s' :=
+  ⟨h.objs_size, h.envs_size, fun l hl => h.obj l hl (by simp), h.env, h.intrinsics, h.globalEnv⟩
+
+/-- A call of a function bound to `g` whose result is an object. -/
+theorem simObj_call {α : Type} [Shape α] {g : String} {args : List ArrayElem} {f : σ → Option α} {weak : Bool}
+    (h : ∀ L E es s st a, RepL Δ L (E :: es) scs s st → f s = some a →
+      ∃ fv, lookupVar st E g = some fv ∧ ArgsK E st args fun vs st1 => Callable st1 fv ∧
+        Total (callFunction · fv .undefined vs) ⟨fun v st' => World st' ∧ Extends st1 st' ∧ ∃ l, v = .object l ∧
+          (Shape.toS a).Holds st' l ∧ ObjFrom Δ L scs s st weak l, fun _ _ => False⟩ st1) :
+    SimObj Δ scs (.call (.ident g) args) f weak := by
+  intro L E es s st a hr ha
+  obtain ⟨fv, hl, hargs⟩ := h L E es s st a hr ha
+  refine evalExpr_call_ident hl (hargs.mono fun vs st1 _ hx1 ⟨hc, ht⟩ => ⟨hc, ?_⟩).evalArgs
+  exact Total.mono ht (fun v st' ⟨hw, hx, l, hv, hd, hf⟩ => ⟨hw, hx1.trans hx, l, hv, hd, hf⟩) (fun _ _ h => h)
+
+/-- The caller's view of a call that writes no object and returns an object: allocated by the
+call, or one of the objects `ps` passed to it. -/
+theorem callPost_obj {α : Type} [Shape α] {st st1 realm st' : State} {ps : List Loc} {a : α} {v : Value}
+    {L : ν → Loc} {s : σ} {weak : Bool}
+    (h : (CallPost st1 realm [] (fun v st' => Ret.rel (self := Ret.object) st1 ps a v st')).ok v st')
+    (hx : st.objs.size ≤ st1.objs.size) (hps : ∀ p ∈ ps, ObjFrom Δ L scs s st weak p) :
+    World st' ∧ Extends st1 st' ∧ ∃ l, v = .object l ∧ (Shape.toS a).Holds st' l ∧ ObjFrom Δ L scs s st weak l := by
+  obtain ⟨⟨l, hv, hd, hl⟩, hw, -, hk, -⟩ := h
+  refine ⟨hw, KeepsBut.extends_nil (by simpa using hk), l, hv, hd, ?_⟩
+  rcases hl with hl | hl
+  · exact .inl (Nat.le_trans hx hl)
+  · exact hps l hl
+
+/-- The caller's view of a call that writes no object and returns a scalar. -/
+theorem callPost_scalar {ρ : Type} [Enc ρ] {st1 realm st' : State} {r : ρ} {v : Value}
+    (h : (CallPost st1 realm [] (fun v _ => v = Enc.enc r ∧ Enc.ok r)).ok v st') :
+    v = Enc.enc r ∧ Enc.ok r ∧ World st' ∧ Extends st1 st' := by
+  obtain ⟨⟨hv, ho⟩, hw, -, hk, -⟩ := h
+  exact ⟨hv, ho, hw, KeepsBut.extends_nil (by simpa using hk)⟩
+
 end JS.Shallow

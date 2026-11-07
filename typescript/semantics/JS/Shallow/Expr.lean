@@ -337,7 +337,8 @@ theorem pure_narith {α β : Type} [Numeric α] [Numeric β] {f₁ : σ → Opti
     trivial⟩
 
 theorem binaryQ_add (x y : Value) (a b : Number) (ha : toNumberP x = some a) (hb : toNumberP y = some b) :
-    binaryQ .add x y = some (.number (Number.add a b)) := by simp [binaryQ, ha, hb]
+    binaryQ .add x y = some (.number (Number.add a b)) := by
+  cases x <;> cases y <;> simp_all [binaryQ, toNumberP]
 theorem binaryQ_sub (x y : Value) (a b : Number) (ha : toNumberP x = some a) (hb : toNumberP y = some b) :
     binaryQ .sub x y = some (.number (Number.sub a b)) := by simp [binaryQ, ha, hb]
 theorem binaryQ_mul (x y : Value) (a b : Number) (ha : toNumberP x = some a) (hb : toNumberP y = some b) :
