@@ -1,4 +1,5 @@
 import Proof.Reader.NameRecords
+import Proof.Reader.NameParent
 import Proof.Reader.DeclarationCapture
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
@@ -78,9 +79,9 @@ def NamePartReadable : ingest.NamePart → Prop
   | .Num _ => True
 
 /-- Every returning successful name record retains name coherence, independently of source-index freshness. -/
-theorem name_record_names_coherent {before after : parse.Input} {tables : RecordTables}
+theorem name_record_names_coherent {before after : parse.Input}
     {ix arg : ingest.Index} {part : ingest.NamePart}
-    (ht : RecordTablesRead before tables) (hw : NamesCoherent before.env)
+    (hw : NamesCoherent before.env)
     (hp : NamePartReadable part)
     (h : parse.Input.name_record before ix arg part = ok (.Ok (), after)) :
     NamesCoherent after.env := by
@@ -95,29 +96,23 @@ theorem name_record_names_coherent {before after : parse.Input} {tables : Record
     cases result with
     | Err error => simp at h
     | Ok parent =>
-      have harg : ∃ n, IndexValue arg n := by
-        cases arg with
-        | Small n => exact ⟨n.val, .small⟩
-        | Big n => exact ⟨n.val, .big rfl⟩
-      obtain ⟨argIndex, hv⟩ := harg
-      obtain ⟨source, _, parentName, hparent, _⟩ := name_index_reads ht hv hlookup
       cases part with
       | Str text =>
         obtain ⟨decoded, hs⟩ := hp
         obtain ⟨⟨id, environment⟩, hi, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        exact (str_name_spec hw hparent hs hi).1
+        exact str_name_names_coherent hw hs hi
       | Num value =>
         obtain ⟨⟨id, environment⟩, hi, h⟩ := bind_eq_ok h
         obtain ⟨_, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        exact (num_name_spec hw hparent rfl hi).1
+        exact num_name_names_coherent hw hi
 
 /-- The decoded term dispatcher preserves the name interner on every successful name, universe and expression record. -/
-theorem commit_term_names_coherent {before after : parse.Input} {tables : RecordTables}
+theorem commit_term_names_coherent {before after : parse.Input}
     {record : ingest.Record} {value : Option json.Value}
-    (ht : RecordTablesRead before tables) (hw : NamesCoherent before.env)
+    (hw : NamesCoherent before.env)
     (hp : ∀ ix arg part, record = .Name ix arg part → NamePartReadable part)
     (h : parse.Input.commit_term before record = ok (.Ok value, after)) :
     NamesCoherent after.env := by
@@ -130,7 +125,7 @@ theorem commit_term_names_coherent {before after : parse.Input} {tables : Record
     | Ok success =>
       cases success
       cases Result.ok_injective h
-      exact name_record_names_coherent ht hw (hp _ _ _ rfl) hn
+      exact name_record_names_coherent hw (hp _ _ _ rfl) hn
   | Level ix level =>
     unfold parse.Input.commit_term at h
     obtain ⟨⟨result, state⟩, hl, h⟩ := bind_eq_ok h
