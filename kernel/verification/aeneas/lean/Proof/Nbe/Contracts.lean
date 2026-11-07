@@ -262,6 +262,21 @@ def UnderCongruentContract (W : World) (names : verified_arena.Arena env.NameKey
             Derives W Δ'' (if useApply then .apply Q (.rigidVar Δ.depth D) C else .inst Q (.rigidVar Δ.depth D) C) ∧
             Derives W Δ'' (.cong B C))
 
+/-- A comparison-cache entry with conversion evidence at its pair's origin. -/
+def ConversionKey (W : World) (G : Ghost) (R : Rd) (key : U64) : Prop :=
+  ∃ x y a b, (key.val = x.val * 2 ^ 32 + y.val ∨ key.val = y.val * 2 ^ 32 + x.val) ∧
+    ReadsVal R x a ∧ ReadsVal R y b ∧ Evidence W G.locals (G.pairOrigin x y) (.conv a b)
+
+/-- Every visited cache key is justified by its own pair's conversion. -/
+def ConversionBatch (W : World) (G : Ghost) (R : Rd) (keys : List U64) : Prop :=
+  ∀ key ∈ keys, ConversionKey W G R key
+
+/-- Conversion of the current pair justifies every comparison awaiting a verdict. -/
+def PendingConversions (W : World) (G : Ghost) (R : Rd) (o : LocalOrigin)
+    (a b : CVal) (keys : List U64) : Prop :=
+  ∀ G' R', GhostExtends G G' R → StoreExtends R R' →
+    Evidence W G'.locals o (.conv a b) → ConversionBatch W G' R' keys
+
 /-- The contract of the proposition test: either verdict is derived. -/
 def PropContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result Bool error_ast.Error × nbe.Engine)) :
@@ -584,8 +599,20 @@ def conv_types (W : World) (names : verified_arena.Arena env.NameKey)
 def conv (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ConvContract W names (Proof.Core.conv fs)
-def conv_loop0 (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def conv_loop0 (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ self x y curX curY visited eager env out,
+    Proof.Core.conv_loop0 fs self x y curX curY visited eager env = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) curX a →
+      ReadsVal (Rd.ofEngine names self) curY b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ curX → G.UsableVal Δ curY →
+      PendingConversions W G (Rd.ofEngine names self) (G.pairOrigin curX curY) a b visited.data.val →
+      EnginePost W names G Δ self
+        (match out with | .inl t => (.Ok t.2.2.2.2, t.1) | .inr p => p)
+        (fun Δ' G' R result =>
+          (result = true → AtOrigin G' (G.pairOrigin curX curY) Δ' fun Δ'' => ConvD W Δ'' a b) ∧
+          ∀ en u v keys verdict, out = .inl (en, u, v, keys, verdict) → verdict = true →
+            ConversionBatch W G' R keys.data.val)
 def conv_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ConvStepContract W names (fun self x y =>
@@ -1073,7 +1100,21 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.conv.admissible (ConvContract W names)
       (by unfold ConvContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.conv_loop0.admissible
+      (fun f =>
+  ∀ self x y curX curY visited eager env out,
+    f self x y curX curY visited eager env = ok out →
+    ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) curX a →
+      ReadsVal (Rd.ofEngine names self) curY b → a.Below Δ.depth → b.Below Δ.depth →
+      G.UsableVal Δ curX → G.UsableVal Δ curY →
+      PendingConversions W G (Rd.ofEngine names self) (G.pairOrigin curX curY) a b visited.data.val →
+      EnginePost W names G Δ self
+        (match out with | .inl t => (.Ok t.2.2.2.2, t.1) | .inr p => p)
+        (fun Δ' G' R result =>
+          (result = true → AtOrigin G' (G.pairOrigin curX curY) Δ' fun Δ'' => ConvD W Δ'' a b) ∧
+          ∀ en u v keys verdict, out = .inl (en, u, v, keys, verdict) → verdict = true →
+            ConversionBatch W G' R keys.data.val))
+      (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepError.call_once.admissible
       (fun f => ConvStepContract W names (fun self x y => f (x, y) self))

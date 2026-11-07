@@ -199,4 +199,12 @@ def SameHeadSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :
       G.UsableVal Δ x → G.UsableVal Δ y →
       EnginePost W names G Δ self (.Ok same, self') (fun _ _ _ result => result = true → SameHead hx hy)
 
+/-- Recording the traversal's visited comparisons preserves the evaluator;
+ positive entries have conversion evidence for every visited key. -/
+def RecordComparisonsSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ iter self eager verdict self', nbe.Engine.conv_loop1 iter self eager verdict = ok self' →
+    ∀ G Δ, Inv W G Δ names self →
+      (verdict = true → ConversionBatch W G (Rd.ofEngine names self) iter.remaining) →
+      Inv W G Δ names self' ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self')
+
 end Kernel.Proof.Nbe.NeedsBC
