@@ -10,5 +10,6 @@ import Proof.Reader.NameRecords
 import Proof.Reader.NameFrames
 
 import Proof.Reader.FastComposition
+import Proof.Reader.FastDeclarationReads
 
 /-! The correctness proof of the translated kernel. The library builds every module under `Proof/`; this root imports the statements the proof is aiming at. -/
