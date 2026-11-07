@@ -331,7 +331,7 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
             E::App(f, x) => stack.extend([f, x]),
             E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
             E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-            E::Proj(_, _, x) => stack.push(x),
+            E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
             _ => {}
         }
     }

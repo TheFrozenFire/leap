@@ -12,7 +12,7 @@
 use super::MetaHost;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
-use crate::expr::{BI, E, Expr};
+use crate::expr::{BI, E, Expr, KV, KVal};
 use crate::level::{LNode, Level, Levels};
 use lean_rt::interp::{R, Rt, trap};
 use lean_rt::name::{NameKey, mk_name_num, mk_name_str};
@@ -206,6 +206,7 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<usize> {
             E::Let(..) => tags::LET,
             E::Nat(_) | E::BigNat(_) | E::Str(_) => tags::LIT,
             E::Proj(..) => tags::PROJ,
+            E::MData(..) => tags::MDATA,
         },
         K_LEVEL => match st.lv.get(Level(d as u32)) {
             LNode::Zero => 0,
@@ -247,6 +248,8 @@ pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
                 (E::Proj(s, _, _), 0) => lean_name(h, s),
                 (E::Proj(_, j, _), 1) => bx(j as usize),
                 (E::Proj(_, _, y), 2) => expr(h, y),
+                (E::MData(kv, _), 0) => kvmap(h, kv),
+                (E::MData(_, y), 1) => expr(h, y),
                 _ => return trap(format!("field {i} of {n:?}")),
             })
         }
@@ -447,14 +450,20 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Ex
                 let n = n.to_biguint().unwrap();
                 h.elab().m.mk_nat_big(n)
             } else {
-                let s = unsafe { str_ref(v) }.to_string();
+                let s = unsafe { str_ref(v) };
                 let st = h.elab().m.st();
-                let i = st.ex.strs.len() as u32;
-                st.ex.strs.push(s.into());
+                let i = st.ex.strs.intern(s.into());
                 st.mk(E::Str(i))
             }
         }
-        tags::MDATA => to_expr_go(h, f(1), memo)?,
+        tags::MDATA => {
+            let x = to_expr_go(h, f(1), memo)?;
+            match kv_of(h, f(0)) {
+                Some(kv) => h.elab().m.st().mdata(kv, x),
+                // The store has no `ofSyntax` values: such an annotation is dropped.
+                None => x,
+            }
+        }
         tags::PROJ => {
             let s = native_name(h, f(0));
             let i = f(1);
@@ -465,6 +474,68 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Ex
     };
     memo.insert(o as usize, e);
     Ok(e)
+}
+
+/// A Lean `KVMap` (a list of `(Name × DataValue)` pairs, borrowed) as the store's, `None` when it has an
+/// `ofSyntax` value.
+fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> Option<KV> {
+    let mut es = Vec::new();
+    while !is_scalar(l) {
+        let (k, v) = unsafe {
+            let p = ctor_get(l, 0);
+            (ctor_get(p, 0), ctor_get(p, 1))
+        };
+        let val = unsafe {
+            match tag(v) {
+                0 => KVal::Str(str_ref(ctor_get(v, 0)).into()),
+                1 => KVal::Bool(*ctor_scalar(v, 0, 0) != 0),
+                2 => KVal::Name(native_name(h, ctor_get(v, 0))),
+                3 => KVal::Nat(lean_rt::prims::num::big(ctor_get(v, 0)).to_biguint().unwrap()),
+                4 => KVal::Int(lean_rt::prims::num::int_big(ctor_get(v, 0))),
+                _ => return None,
+            }
+        };
+        es.push((native_name(h, k), val));
+        l = unsafe { ctor_get(l, 1) };
+    }
+    Some(h.elab().m.st().kv(&es))
+}
+
+/// The store's metadata map as Lean's `KVMap`.
+fn kvmap<C: Core>(h: &mut MetaHost<C>, kv: KV) -> O {
+    let es = h.elab().m.st_ref().kv_entries(kv).to_vec();
+    let mut l = bx(0);
+    for (k, v) in es.into_iter().rev() {
+        unsafe {
+            let dv = match v {
+                KVal::Str(s) => mk1(0, mk_string(&s)),
+                KVal::Bool(b) => {
+                    let o = alloc_ctor(1, 0, 1);
+                    *ctor_scalar(o, 0, 0) = b as u8;
+                    o
+                }
+                KVal::Name(n) => mk1(2, lean_name(h, n)),
+                KVal::Nat(n) => mk1(3, lean_rt::prims::num::mk_nat(n.into())),
+                KVal::Int(i) => mk1(4, lean_rt::prims::num::mk_int(i)),
+            };
+            let p = alloc_ctor(0, 2, 0);
+            ctor_set(p, 0, lean_name(h, k));
+            ctor_set(p, 1, dv);
+            let c = alloc_ctor(1, 2, 0);
+            ctor_set(c, 0, p);
+            ctor_set(c, 1, l);
+            l = c;
+        }
+    }
+    l
+}
+
+unsafe fn mk1(t: u8, x: O) -> O {
+    unsafe {
+        let o = alloc_ctor(t, 1, 0);
+        ctor_set(o, 0, x);
+        o
+    }
 }
 
 pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Level> {

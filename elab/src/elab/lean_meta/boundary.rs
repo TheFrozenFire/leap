@@ -375,6 +375,12 @@ fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool
                 }
                 todo.push((e, f));
             }
+            (E::MData(k, e), E::MData(l, f)) => {
+                if k != l {
+                    return false;
+                }
+                todo.push((e, f));
+            }
             (E::Str(i), E::Str(j)) => {
                 if st.ex.strs[i as usize] != st.ex.strs[j as usize] {
                     return false;
@@ -460,6 +466,10 @@ fn replace_go<C: Core>(rt: &mut Rt<H<C>>, f: O, e: Expr, memo: &mut rustc_hash::
                 let Some(y) = replace_go(rt, f, y, memo)? else { return Ok(None) };
                 rt.host.elab().m.st().mk(E::Proj(s, i, y))
             }
+            E::MData(kv, y) => {
+                let Some(y) = replace_go(rt, f, y, memo)? else { return Ok(None) };
+                rt.host.elab().m.st().mdata(kv, y)
+            }
             _ => e,
         }
     };
@@ -489,7 +499,7 @@ fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             E::App(g, y) => todo.extend([y, g]),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
             E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
-            E::Proj(_, _, y) => todo.push(y),
+            E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
             _ => {}
         }
     }
@@ -523,7 +533,7 @@ fn find_ext<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             E::App(g, y) => todo.extend([y, g]),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
             E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
-            E::Proj(_, _, y) => todo.push(y),
+            E::Proj(_, _, y) | E::MData(_, y) => todo.push(y),
             _ => {}
         }
     }
