@@ -1,5 +1,6 @@
 import Proof.Spec.History
 import Proof.Terms.Memo
+import Proof.Terms.CopyOnWrite
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -68,6 +69,7 @@ theorem environment_insert_spec {before after : env.Environment} {d : env.Decl}
     (∀ n, lookupDecl after n = if n = d.name then ok (some d) else lookupDecl before n) ∧
     after.name_keys = before.name_keys ∧ after.names = before.names := by
   unfold env.Environment.insert at h
+  simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
   obtain ⟨present, hp, h⟩ := bind_eq_ok h
   have hp' : present = (before.decls.contents.lookup d.name).isSome := by
     unfold std.collections.hash.map.HashMap.contains_key at hp
@@ -86,13 +88,16 @@ theorem environment_insert_spec {before after : env.Environment} {d : env.Decl}
     simp at h
   | false =>
     simp only [alloc.sync.Arc.new, lift, bind_ok] at h
+    obtain ⟨⟨borrowed, back⟩, hc, h⟩ := bind_eq_ok h
+    obtain ⟨contents, commit⟩ := Terms.copy_on_write_map (by intro k; rfl) (by intro v; rfl) hc
     obtain ⟨⟨old, updated⟩, hi, h⟩ := bind_eq_ok h
+    simp only [commit] at h
     cases Result.ok_injective h
     have hnone : before.decls.contents.lookup d.name = none := by
       simpa only [Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] using hp'.symm
     refine ⟨by rw [lookupDecl_eq, hnone], ?_, rfl, rfl⟩
     intro n
-    rw [lookupDecl_eq, declaration_map_insert hi n, lookupDecl_eq]
+    rw [lookupDecl_eq, declaration_map_insert hi n, contents, lookupDecl_eq]
     split <;> rfl
 
 end Kernel.Proof.Inductive

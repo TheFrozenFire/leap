@@ -1065,7 +1065,7 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(general.env.decls.len(), declarations.len());
-        for (n, d) in &general.env.decls {
+        for (n, d) in general.env.decls.iter() {
             assert_eq!(format!("{:?}", fast.env.decls[n]), format!("{d:?}"));
         }
         for other in [
