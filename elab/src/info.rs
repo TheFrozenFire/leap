@@ -168,6 +168,10 @@ pub struct Info {
     /// `@[congr]` theorems (Lean's `congrExtension`) by the function they are for, in the order
     /// simp tries them: higher priority first, among equal ones the later first.
     pub congr_thms: FxHashMap<Name, Vec<CongrThm>>,
+    /// The discrimination tree keys of the simp theorems `simp [c]` (`simp [← c]` when the flag
+    /// is set) makes of a theorem whose statement has `no_index` annotations, which the
+    /// environment export drops; one per theorem in `preprocess` order.
+    pub no_index_keys: FxHashMap<(Name, bool), Vec<Vec<crate::meta::discr::Key>>>,
 }
 
 /// A user congruence theorem: its name, the positions of its hypotheses, its priority.
@@ -380,6 +384,10 @@ impl Info {
                     let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
                     self.refl_lemmas.push((name(names, x), keys));
                 }
+            }
+            "noIndex" => {
+                let keys = v["keys"].as_array().unwrap().iter().map(|ks| ks.as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect()).collect();
+                self.no_index_keys.insert((name(names, x), v["inv"].as_bool().unwrap()), keys);
             }
             "matchPattern" => {
                 self.match_patterns.insert(name(names, x));
