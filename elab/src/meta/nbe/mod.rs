@@ -83,6 +83,7 @@ enum N {
 pub type Sp = SmallVec<[V; 8]>;
 
 const NOT_QUOTED: Expr = Expr(u32::MAX);
+const TERM_HEAD_BITS: u32 = 14;
 
 pub(crate) const VF_MVAR: u8 = 1;
 pub(crate) const VF_FVAR: u8 = 2;
@@ -144,7 +145,7 @@ pub struct Arena {
     /// The declaration's generation, which stamps `term_heads`.
     decl: u32,
     /// Whether `whnfCore` may reduce applications of a constant, for the session.
-    core_heads: FxHashMap<Name, bool>,
+    core_heads: Vec<(u32, bool)>,
     /// Matcher values with nested `dite` unfolded.
     dite: FxHashMap<Expr, Expr>,
 }
@@ -453,15 +454,10 @@ impl Nbe {
     /// The head of `v` and its number of arguments, as `view` gives them, without making the spine.
     pub(crate) fn hview(&mut self, v: V) -> H {
         if let Some(e) = v.term() {
-            const BITS: u32 = 14;
-            let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - BITS)) as usize;
-            if self.a.term_heads.is_empty() {
-                self.a.term_heads = vec![(NOT_QUOTED, 0, H::Atom(NOT_QUOTED)); 1 << BITS];
-            }
-            let (k, d, h) = self.a.term_heads[slot];
-            if k == e && d == self.a.decl {
+            if let Some(h) = self.term_head_memo(e) {
                 return h;
             }
+            let slot = Self::term_head_slot(e);
             return match self.hview_term(e) {
                 Some(h) => {
                     self.a.term_heads[slot] = (e, self.a.decl, h);
@@ -482,6 +478,17 @@ impl Nbe {
                 self.hview(r)
             }
         }
+    }
+    fn term_head_slot(e: Expr) -> usize {
+        (e.0.wrapping_mul(0x9E37_79B9) >> (32 - TERM_HEAD_BITS)) as usize
+    }
+    /// The memoized head of a term: only terms whose head is no redex have one.
+    pub(crate) fn term_head_memo(&mut self, e: Expr) -> Option<H> {
+        if self.a.term_heads.is_empty() {
+            self.a.term_heads = vec![(NOT_QUOTED, 0, H::Atom(NOT_QUOTED)); 1 << TERM_HEAD_BITS];
+        }
+        let (k, d, h) = self.a.term_heads[Self::term_head_slot(e)];
+        (k == e && d == self.a.decl).then_some(h)
     }
     /// The head of a term, unless its head is a redex.
     fn hview_term(&self, e: Expr) -> Option<H> {

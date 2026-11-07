@@ -18,17 +18,29 @@ The metavariable context, local contexts, saved states and caches keyed by terms
 
 `leap-elab replay ENV META LOG --core nbe` runs the value core over a [query log](REPORT.md#query-log), checks each answer and state change exactly, and checks mismatches up to definitional equality with the reference in the logged state. The logs are the reference's, recorded on the term-mode part of the [verification corpus](../bench/verif-elab.md) (CompPoly 159, CompStark 153 and Aeneas 196 declarations) and on the [term-mode Mathlib corpus](../bench/term-elab.md) (991 declarations, Mathlib's options). Instructions are counted in-process, without profile guidance, which would favor the code it was trained on.
 
-Current numbers on the verification logs, reference → value core (M instructions):
+Current numbers, reference → value core (M instructions):
 
 | log | isDefEq | whnf | inferType | synthInstance | all |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| CompPoly | 108 → 123 | 7.3 → 9.9 | 20.3 → 21.9 | 148 → 156 | 312 → 340 (1.09) |
-| CompStark | 127 → 148 | 41.0 → 45.9 | 16.2 → 17.5 | 189 → 196 | 395 → 428 (1.09) |
-| Aeneas | 19.8 → 21.2 | 5.0 → 6.4 | 6.5 → 6.9 | 38.2 → 39.5 | 76.0 → 80.6 (1.06) |
+| CompPoly | 106 → 110 | 7.2 → 8.7 | 20.0 → 21.5 | 128 → 133 | 291 → 303 (1.04) |
+| CompStark | 125 → 134 | 40.8 → 36.1 | 16.1 → 17.7 | 172 → 176 | 374 → 385 (1.03) |
+| Aeneas | 19.6 → 21.1 | 5.0 → 6.0 | 6.4 → 6.8 | 30.4 → 31.1 | 67.9 → 71.6 (1.05) |
+| Mathlib | 2,233 → 2,466 | 117 → 149 | 156 → 162 | 9,095 → 9,648 | 11,906 → 12,731 (1.07) |
 
-The Mathlib log, last measured at 1.22 (14.46 G → 17.67 G), is measured again at the next plateau.
+`instantiateMVars` is the reference's in both cores. Every answer agrees with the reference's; the state changes that are not definitionally equal to the logged ones are 12 on CompStark and 1 on Mathlib, universe assignments the reference leaves open and solutions with metavariables made in a different order.
 
-`instantiateMVars` is the reference's in both cores. Every answer agrees with the reference's; the state changes that are not definitionally equal to the logged ones are 2 on CompPoly, 13 on CompStark and 1 on Mathlib, universe assignments the reference leaves open and solutions with metavariables made in a different order.
+## End to end
+
+`leap-elab run … --core nbe`, gated as [verif.sh](verif.sh) and [score.sh](score.sh) gate, both cores built alike without profile guidance (at `adfefe7`):
+
+| corpus | pass (both cores) | reference | value core | ratio | geomean over stock, reference → value core |
+| --- | --- | ---: | ---: | ---: | --- |
+| verification, term part | 500/508 | 0.88 G | 0.91 G | 1.03 | 15.5× → 14.9× |
+| verification, tactic part | 302/528 | 7.16 G | 7.40 G | 1.03 | 9.8× → 9.4× |
+| verification, total | 802/1036 | 8.05 G | 8.31 G | 1.03 | 13.0× → 12.5× |
+| term-mode Mathlib | 972/991 | 12.83 G | 13.64 G | 1.06 | |
+
+The same declarations pass in both cores, with the same failures.
 
 ## Scoreboard
 
@@ -52,6 +64,8 @@ Total instructions over the verification logs (CompPoly / CompStark / Aeneas, va
 | `isDefEq` takes both heads once per step; whether `whnfCore` reduces a constant memoized | 1.09 / 1.09 / 1.06 |
 | top-level `whnf` returns a term whose head no step reduces without an arena | 1.08 / 1.08 / 1.05 |
 | every `isDefEq` step keyed by its quoted terms, not only cheap ones | 1.04 / 1.03 / 1.05 |
+| instance search as the reference's (universe lists per candidate, inductive conclusions), in both cores | 1.04 / 1.03 / 1.06 |
+| redex heads from the head memo; `whnf` recursing through unfolded terms | 1.04 / 1.03 / 1.05 |
 
 What did not work:
 
