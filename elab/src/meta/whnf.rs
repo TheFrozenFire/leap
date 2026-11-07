@@ -1068,6 +1068,11 @@ impl Meta {
             self.caches.fuel = 0;
             return false;
         }
+        // Recursion near the end of the stack spends the fuel, failing the declaration.
+        if self.caches.fuel & 0x3f == 0 && !crate::stack::ok() {
+            self.caches.fuel = 0;
+            return false;
+        }
         true
     }
 }

@@ -43,6 +43,7 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
         let preamble: Vec<syntax::Syntax> = v["preamble"].as_array().unwrap().iter().map(|p| syntax::of_json(&mut e.m.st().names, p)).collect();
         let decl = syntax::of_json(&mut e.m.st().names, &v["decl"]);
         e.reset();
+        crate::stack::take_exceeded();
         e.module = module;
         e.m.set_hidden(Some(target));
         e.m.qlog_start(i, target);
@@ -84,14 +85,17 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
                     w.thm(val_name, &d.lparams, vt, vv);
                 }
                 frag.write_all(w.out.as_bytes()).unwrap();
+                frag.flush().unwrap();
                 let r = json!({"index": i, "name": tname, "ok": true, "instructions": instr});
                 writeln!(res, "{r}").unwrap();
+                res.flush().unwrap();
                 if opts.verbose {
                     eprintln!("[{i}] ok {tname} ({} M) : {}", instr / 1_000_000, crate::pp::pp(&e.m, d.ty, 40));
                 }
             }
             Err(x) => {
                 let msg = match x {
+                    _ if crate::stack::take_exceeded() => "declined: recursion depth".to_string(),
                     Ex::Error(s) => s,
                     Ex::Postpone => "postponed".to_string(),
                     Ex::Stuck => "stuck".to_string(),
@@ -99,8 +103,10 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
                 };
                 frag.write_all(header(Some(msg.clone())).as_bytes()).unwrap();
                 frag.write_all(b"\n").unwrap();
+                frag.flush().unwrap();
                 let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr});
                 writeln!(res, "{r}").unwrap();
+                res.flush().unwrap();
                 if opts.verbose {
                     eprintln!("[{i}] FAIL {tname}: {}", msg.chars().take(300).collect::<String>());
                 }
