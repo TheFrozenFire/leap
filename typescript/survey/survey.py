@@ -93,8 +93,9 @@ def main():
         print(f"{spec['name']}: {len(inventory)} modules, {sum(len(m['functions']) for m in inventory)} exported callables", flush=True)
     cache_path = output / "measurements.jsonl"
     metadata_path = output / "run.json"
-    metadata = dict(schema=1, leap=git(REPO, "rev-parse", "HEAD"), node=subprocess.check_output(["node", "--version"], text=True).strip(), typescript="5.9.3", lean=(REPO / "typescript/semantics/lean-toolchain").read_text().strip(), workers=3, lean_memory_mib=14336, lean_address_space_bytes=17179869184, subprocess_timeout_seconds=60, worker_timeout_seconds=240, heartbeat_limit=2000000, corpora=specs,
-                    tool_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(HERE.glob("*.ts"))})
+    metadata = dict(schema=2, leap=git(REPO, "rev-parse", "HEAD"), node=subprocess.check_output(["node", "--version"], text=True).strip(), typescript="5.9.3", lean=(REPO / "typescript/semantics/lean-toolchain").read_text().strip(), workers=3, lean_memory_mib=14336, lean_address_space_bytes=17179869184, subprocess_timeout_seconds=60, worker_timeout_seconds=240, heartbeat_limit=2000000, corpora=specs,
+                    tool_sha256={str(p.relative_to(REPO)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted([*HERE.glob("*.ts"), *HERE.parent.joinpath("parse").glob("*.ts"), HERE.parent / "parse/package-lock.json", HERE.parent / "semantics/JS/Types/Library.lean", HERE.parent / "semantics/JSTypeCheck.lean"])},
+                    project_sha256={str(p.relative_to(corpus_root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(corpus_root.rglob("tsconfig*.json"))})
     cache = {}
     if cache_path.exists():
         if not metadata_path.exists() or json.loads(metadata_path.read_text()) != metadata:
