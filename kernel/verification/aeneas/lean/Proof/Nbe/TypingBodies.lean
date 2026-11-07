@@ -588,4 +588,47 @@ theorem is_prop_type_body (W : World) (names : verified_arena.Arena env.NameKey)
         exact ⟨G2, Δ2, hg2, hf2, hi3, hs2.trans (props_store_extendsBT _ props),
           fun _ he => by cases he; exact hprop⟩
 
+/-- Checked head typing additionally checks constant safety and its universe
+arguments; rigid and local heads keep their stored types. -/
+theorem checked_head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) (hcheck : CheckConstantBT W names) :
+    Contract.checked_head_type W names (Proof.Core.body fs) := by
+  intro self h out hcall G Δ ch v hinv hh hb ho hu
+  dsimp only [Proof.Core.checked_head_type, Proof.Core.body] at hcall
+  have hh0 := hh
+  cases hh with
+  | rigid hty | loc hi hty =>
+    obtain ⟨G', Δ', hg, hf, hi, hs, hq⟩ := ih.head_type self _ out hcall G Δ _ v hinv hh0 hb ho hu
+    refine ⟨G', Δ', hg, hf, hi, hs, fun t ht => ?_⟩
+    obtain ⟨T, hT, hsc, huse, hat⟩ := hq t ht
+    refine ⟨T, hT, hsc, huse, fun Δ'' hc ho hps hscope => ?_⟩
+    have hty := hat Δ'' hc ho hps hscope
+    cases hty
+    first | exact .headRigid | exact .headLoc
+  | @const n l c us hl =>
+    obtain ⟨⟨r, en1⟩, hcc, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨he, hsafe⟩ := hcheck self n l _ hcc G Δ us hinv hl
+    change en1 = self at he
+    subst en1
+    cases r with
+    | Err err =>
+      cases Result.ok_injective hcall
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+    | Ok unit =>
+      cases unit
+      obtain ⟨d, hd, hsafe, hallowed⟩ := hsafe rfl
+      obtain ⟨G', Δ', hg, hf, hi, hs, hq⟩ := ih.head_type self _ out hcall G Δ _ v hinv hh0 hb ho hu
+      refine ⟨G', Δ', hg, hf, hi, hs, fun t ht => ?_⟩
+      obtain ⟨T, hT, hsc, huse, hat⟩ := hq t ht
+      refine ⟨T, hT, hsc, huse, fun Δ'' hc ho hps hscope => ?_⟩
+      have hhead := hat Δ'' hc ho hps hscope
+      cases hhead with
+      | headConst hd' hlen _ hct =>
+        rw [hd] at hd'
+        cases Option.some.inj hd'
+        apply Derives.headConst hd hlen ?_ hct
+        intro _
+        refine ⟨hsafe, fun u hu => ?_⟩
+        simpa only [Ctx.Allows, hps, hf.extends_.params] using hallowed u hu
+
 end Kernel.Proof.Nbe

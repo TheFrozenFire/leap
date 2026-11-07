@@ -487,8 +487,9 @@ def head_type (W : World) (names : verified_arena.Arena env.NameKey)
 def const_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ConstTypeContract W names (Proof.Core.const_type fs)
-def checked_head_type (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def checked_head_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  HeadTypeContractBT W names .full (Proof.Core.checked_head_type fs)
 def conv_structure_eta (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 def conv_structure_eta_loop (_W : World)
@@ -903,7 +904,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.const_type.admissible (ConstTypeContract W names)
       (by unfold ConstTypeContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.checked_head_type.admissible (HeadTypeContractBT W names .full)
+      (by unfold HeadTypeContractBT; admissible_ok_imp)
   apply admissible_and
   · exact admissible_const_true
   apply admissible_and

@@ -243,4 +243,12 @@ def UnderPropBT (W : World) (names : verified_arena.Arena env.NameKey)
           ∃ k B, P.Fresh k ∧ D.Fresh k ∧ InstD W Δ'' P (.rigidVar k D) B ∧
             Derives W Δ'' (.isProp B b))
 
+/-- Constant checking leaves the engine unchanged and certifies declaration
+safety and allowed universe arguments whenever it succeeds. -/
+def CheckConstantBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self n l out, nbe.Engine.check_constant self n l = ok out →
+    ∀ G Δ us, Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads l us →
+      out.2 = self ∧ (out.1 = .Ok () →
+        ∃ d, W.decl n = some d ∧ d.Safe ∧ ∀ u ∈ us, Δ.Allows u)
+
 end Kernel.Proof.Nbe
