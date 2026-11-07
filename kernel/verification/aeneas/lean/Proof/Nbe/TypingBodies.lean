@@ -290,4 +290,44 @@ theorem type_level_closure_call_once_body (W : World)
       exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi1, StoreExtends.refl _,
         fun _ h => by cases h⟩
 
+/-- Rigid and local heads return their stored type; constant heads use
+constant typing, retaining the containing neutral's origin. -/
+theorem head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    Contract.head_type W names (Proof.Core.body fs) := by
+  intro self h out hcall G Δ ch v hinv hh hb ho hu
+  dsimp only [Proof.Core.head_type, Proof.Core.body] at hcall
+  cases hh with
+  | rigid hty =>
+    cases Result.ok_injective hcall
+    refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun t ht => ?_⟩
+    cases ht
+    exact ⟨_, hty, fun _ h => h.1.2, ho.2, fun _ _ _ _ _ => .headRigid⟩
+  | @loc i info τ hi hty =>
+    obtain ⟨j, hj, hcall⟩ := bind_eq_ok hcall
+    simp only [lift] at hj
+    cases Result.ok_injective hj
+    obtain ⟨info', hinfo, hcall⟩ := bind_eq_ok hcall
+    have hinfo' := vec_index hinfo
+    rw [U32.cast_Usize_val_eq] at hinfo'
+    rw [hi] at hinfo'
+    cases Option.some.inj hinfo'
+    cases Result.ok_injective hcall
+    obtain ⟨info'', hi'', hex, href⟩ := ho
+    rw [hi] at hi''
+    cases Option.some.inj hi''
+    refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun t ht => ?_⟩
+    cases ht
+    exact ⟨τ, hty, fun _ h => h.1, href, fun _ _ _ _ _ => .headLoc⟩
+  | const hlevels =>
+    obtain ⟨G', Δ', hg, hf, hi, hs, hq⟩ := ih.const_type self _ _ out hcall G Δ _ hinv hlevels
+    refine ⟨G', Δ', hg, hf, hi, hs, fun t ht => ?_⟩
+    obtain ⟨T, hT, hsc, huse, hat⟩ := hq t ht
+    refine ⟨T, hT, fun k _ => hsc k trivial,
+      huse.trans (LocalOrigin.Refines.independent _), ?_⟩
+    intro Δ'' hc ho hps hscope
+    have hct := hat Δ'' hc trivial hps hscope
+    cases hct with
+    | constType hd hlen he => exact .headConst hd hlen (by intro h; cases h) (.constType hd hlen he)
+
 end Kernel.Proof.Nbe

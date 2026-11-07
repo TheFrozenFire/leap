@@ -278,6 +278,17 @@ def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
     Prop := ValContract W names (fun Δ a D => Derives W Δ (.dom a D)) f
 
+/-- A usable neutral head returns its type at the requested checking grade. -/
+def HeadTypeContractBT (W : World) (names : verified_arena.Arena env.NameKey) (g : Grade)
+    (f : nbe.Engine → nbe.Head → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self h out, f self h = ok out → ∀ G Δ ch v,
+    Inv W G Δ names self → Reads (Rd.ofEngine names self) .head h ch →
+    (CVal.neutral ch []).Below Δ.depth → HeadOrigins G.handles (Rd.ofEngine names self) v h →
+    G.UsableVal Δ v →
+    EnginePost W names G Δ self out (fun Δ' G' =>
+      ValOut (CVal.neutral ch []).Below (G.handles.val v)
+        (fun Δ'' τ => Derives W Δ'' (.headTy g ch τ)) Δ' G')
+
 /-! ## The contracts of the shared fixed point
 
 Each function of the 116-function block has its own contract, `True` where it
@@ -439,8 +450,9 @@ def ty_value (W : World) (names : verified_arena.Arena env.NameKey)
   ValContract W names (fun _ a b => b = a)
     (fun self v => Proof.Core.ty_value fs self (.Value v)) ∧
   EvalContract W names (fun self env e => Proof.Core.ty_value fs self (.Term env e))
-def head_type (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def head_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  HeadTypeContractBT W names .io (Proof.Core.head_type fs)
 def const_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ConstTypeContract W names (Proof.Core.const_type fs)
@@ -824,7 +836,8 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
         · unfold ValContract; admissible_ok_imp
         · unfold EvalContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.head_type.admissible (HeadTypeContractBT W names .io)
+      (by unfold HeadTypeContractBT; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.const_type.admissible (ConstTypeContract W names)
       (by unfold ConstTypeContract; admissible_ok_imp)
