@@ -159,3 +159,19 @@ It gives the same answers as the reference, exactly or up to definitional equali
 
 The flag itself costs the default path 0.3 to 0.5% (the hash-consing branch at every node, the universe flag), so it stays on its branch.
 
+## Where the remaining gap is
+
+By query kind and the reference's cost of the query, over the seven logs (value core minus reference, M instructions, with the ratio; at `4fb9453`):
+
+| | under 1,000 | 1,000 to 10,000 | 10,000 and over |
+| --- | ---: | ---: | ---: |
+| `isDefEq` | +16.5 (1.38) | +36.2 (1.11) | +219.7 (1.06) |
+| `whnf` | −15.3 (0.86) | +20.9 (1.35) | −49.7 (0.84) |
+| `inferType` | +16.9 (1.14) | +9.9 (1.04) | +0.5 (1.00) |
+| `synthInstance` | +0.2 (1.07) | +0.4 (1.01) | +300.5 (1.03) |
+| all | +18.7 (1.05) | +67.8 (1.06) | +471.1 (1.03) |
+
+Of the gap of 558 M (3.5%), none is in the heavy reductions: there the value core wins (`whnf` of 10,000 instructions and more, 0.84, 50 M saved, 34 M of it on CompStark's tactic part). Unification carries it all, `isDefEq` (+272 M) and the unifications of instance search (+301 M), most of it in large problems, which are many small steps each paying the value core's overhead (taking values apart, quoting them back for the caches); Mathlib's log holds 488 M of it. `whnf` loses only on reductions of 1,000 to 10,000 instructions (1.35), too short for evaluation to pay for the arena.
+
+Where values belong if the term core wins: in reduction only, entered by what a reduction costs as it runs rather than by a prediction of it. The term core's `whnf` runs as it does; a reduction that goes on past a budget of steps (unfoldings, matcher and recursor steps) continues on values from there, and its result is quoted into the caches by term, where `isDefEq` and later queries find it. That keeps values where they win (CompStark's reductions, `decide`-style computation, structural recursion, long matcher chains), keeps them out of the medium reductions where they lose, and needs no rule fitted to logs (the hybrid's routing by head kind lost 4% on held-out code). Unification, instance search and `inferType` stay on terms: their work sharing is keyed by terms (see the section above), and their steps are too small for evaluation to pay.
+

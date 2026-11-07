@@ -1,0 +1,5 @@
+import TheAlgorithmsShallowProofs.BubbleSort
+import TheAlgorithmsShallowProofs.InsertionSort
+import TheAlgorithmsShallowProofs.SelectionSort
+import TheAlgorithmsShallowProofs.BinarySearchIterative
+import TheAlgorithmsShallowProofs.BinarySearchRecursive

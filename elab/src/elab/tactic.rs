@@ -189,14 +189,15 @@ impl<C: Core> Elab<C> {
             return self.tac_split_ifs(stx, goals);
         }
         if k == kk.tactic_nth_rw {
-            // Mathlib's `nth_rw ns [rules]` is `rw (occs := .pos ns) [rules]`.
+            // Mathlib's `nth_rw ns [rules]` is `rw (occs := .pos ns) [rules]`; its `ppSpace` is the
+            // empty node before the numbers.
             let mut occs = Vec::new();
-            for n in stx.arg(2).args() {
+            for n in stx.arg(3).args() {
                 let Some(v) = n.arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("nth_rw: occurrence expected") };
                 occs.push(v);
             }
             self.rw_occs = Some(occs);
-            let r = self.tac_rewrite(&stx.arg(3), &stx.arg(4), goals);
+            let r = self.tac_rewrite(&stx.arg(4), &stx.arg(5), goals);
             self.rw_occs = None;
             r?;
             let s = self.save_elab();
@@ -276,7 +277,8 @@ impl<C: Core> Elab<C> {
                     olds.push(self.m.fvar_id(x));
                 }
             }
-            let have = Syntax::node(self.k.tactic_have, vec![Syntax::atom("have"), stx.arg(1)]);
+            let config = Syntax::node(self.k.let_config, vec![Syntax::node(self.k.null, vec![])]);
+            let have = Syntax::node(self.k.tactic_have, vec![Syntax::atom("have"), config, stx.arg(1)]);
             self.eval_tactic(&have, goals)?;
             for x in olds {
                 let g = self.main_goal(goals)?;
@@ -496,9 +498,6 @@ impl<C: Core> Elab<C> {
             let t = Syntax::node(kind, vec![Syntax::atom(kw), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
             let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
             return self.tac_refine(&t, goals);
-        }
-        if k == kk.tactic_have && [self.m.n("Lean.Parser.Term.letPatDecl"), self.m.n("Lean.Parser.Term.havePatDecl")].contains(&stx.arg(1).arg(0).kind()) {
-            return self.tac_have_pattern(&stx.arg(1).arg(0), goals);
         }
         if k == kk.tactic_have {
             // `have d` is `refine_lift have d; ?_`.

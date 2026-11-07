@@ -1,0 +1,229 @@
+import JS.Shallow.Loop
+
+/-!
+# Calls
+
+`link_call`: a call of a simple function whose body simulates the shallow statement `m` from the
+shallow state of its arguments completes the way `m` does. The body runs in the function
+environment record of the call, which holds the function scope: the parameters, initialized to
+the encodings of the arguments, and the body's declarations, uninitialized. The caller's arrays
+passed as arguments are the call's `owned` cells, and its array parameters are pinned to them.
+-/
+
+namespace JS.Shallow
+
+open JS.Logic
+open JSString (ofString)
+
+section
+
+variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [RetEnc ρ ν]
+
+/-- The fixed parts of a call of the closure `cl` at `l` from `s`, with an earlier world `realm`. -/
+def fnCtx (s realm : State) (l : Loc) (cl : Closure) (owned : List Loc) (pins : List (ν × Loc))
+    (writable : List ν) : Fn ν :=
+  ⟨s, realm, s.envs.size, cl.env, { value := some .undefined, functionObject := some l, newTarget := .undefined },
+    s.objs.size, owned, pins, writable⟩
+
+/-- The scopes of a function body's abrupt completions: the function scope, whose parameters
+stay initialized. -/
+def FnA (params : Scope ν) (x : List (Scope ν)) : Prop :=
+  ∃ sc, x = [sc] ∧ sc.take params.length = params
+
+/-- What the caller's postcondition must accept from the shallow outcome `r` of the body: a normal
+completion returns `undefined`, a `return` the encoding of its value; either in a state the
+function scope represents. -/
+def FnExit (Δ : Fn ν) (params : Scope ν) (scN : Scope ν) (r : Res σ ρ Unit) (Q : Post Value) : Prop :=
+  match r with
+  | .ok () s' => ∀ L st', RepL Δ L [Δ.fenv] [scN] s' st' → Q.ok .undefined st'
+  | .ret v s' => ∀ L sc st', sc.take params.length = params → RepL Δ L [Δ.fenv] [sc] s' st' →
+      RetEnc.rok (ν := ν) v → Q.ok (RetEnc.renc L v) st'
+  | _ => False
+
+theorem paramBindings_map {L : ν → Loc} {s : σ} (params : Scope ν)
+    (hp : ∀ sl ∈ params, sl.init = true ∧ sl.mutable = true) :
+    paramBindings (params.map fun sl => VarNames.name sl.var)
+      (params.map fun sl => (Vars.val s sl.var).enc (L sl.var)) = params.map (bindingOf L s) := by
+  induction params with
+  | nil => rfl
+  | cons sl ps ih =>
+    obtain ⟨hi, hm⟩ := hp sl (by simp)
+    simp only [List.map_cons, paramBindings, bindingOf, hi, hm, ↓reduceIte]
+    rw [ih fun sl' h => hp sl' (by simp [h])]
+
+/-- A call of a simple function whose body simulates `m` from the shallow state `s₀` of the
+arguments. -/
+theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : List Stmt}
+    (hw : World s) (hrw : World realm) (hrx : Extends realm s)
+    (ho : s.obj? l = some o) (hk : o.kind = .closure cl) (params lex : Scope ν)
+    (hc : SimpleFunction cl (params.map fun sl => VarNames.name sl.var) body)
+    (hp : ∀ sl ∈ params, sl.init = true ∧ sl.mutable = true)
+    (hlex : lexicalNames body = lex.map fun sl => (VarNames.name sl.var, sl.mutable))
+    (hlinit : ∀ sl ∈ lex, sl.init = false)
+    (hnd : ("arguments" :: names [params ++ lex]).Nodup)
+    (L : ν → Loc) (s₀ : σ) (owned : List Loc) (pins : List (ν × Loc)) (writable : List ν)
+    (hpins : ∀ p ∈ pins, L p.1 = p.2)
+    (hints : ∀ sl ∈ params, ∀ k, Vars.val s₀ sl.var = .int k → k.natAbs ≤ 2^53)
+    (harrays : ∀ sl ∈ params, ∀ a, Vars.val s₀ sl.var = .arr a →
+      DenseNumbers s (L sl.var) a ∧ realm.objs.size ≤ L sl.var ∧ (sl.var ∈ writable → L sl.var ∈ owned))
+    (hdistinct : ∀ x ∈ params, ∀ y ∈ params, ∀ a b, Vars.val s₀ x.var = .arr a → Vars.val s₀ y.var = .arr b →
+      x.var ≠ y.var → L x.var ≠ L y.var)
+    {m : SM σ ρ Unit} {scN : Scope ν}
+    (hbody : Sims (fnCtx s realm l cl owned pins writable) [params ++ lex] body m [scN] (FnA params))
+    (hns : m s₀ ≠ .stuck) {Q : Post Value} (hq : FnExit (fnCtx s realm l cl owned pins writable) params scN (m s₀) Q) :
+    Total (callFunction · (.object l) .undefined (params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var))) Q s := by
+  let Δ : Fn ν := fnCtx s realm l cl owned pins writable
+  have hvalid : ∀ a ∈ params.map (fun sl => (Vars.val s₀ sl.var).enc (L sl.var)), a.Valid s := by
+    intro a ha
+    obtain ⟨sl, hsl, rfl⟩ := List.mem_map.1 ha
+    cases hv : Vars.val s₀ sl.var with
+    | arr a' => simp only [SVal.enc]; exact (harrays sl hsl a' hv).1.dense.lt
+    | _ => trivial
+  refine callFunction_frame hw ho hk hc trivial hvalid fun σ' hF => ?_
+  have hrec : σ'.env? Δ.fenv = some (Δ.record ((params ++ lex).map (bindingOf L s₀))) := by
+    have := hF.record
+    simp only [Ctx.call, Ctx.record, bodyVars, paramBindings_map params hp] at this
+    show σ'.env? s.envs.size = _
+    rw [this]
+    simp only [Δ, fnCtx, Fn.record, List.map_append, List.singleton_append, Option.some.injEq,
+      EnvRec.mk.injEq, and_true]
+    rw [hlex, List.map_map, List.cons_append]
+    congr 2
+    exact List.map_congr_left fun sl hsl => by simp [bindingOf, hlinit sl hsl]
+  have hlive : ∀ x, Live [params ++ lex] x → ∃ sl ∈ params, sl.var = x := by
+    rintro x ⟨sl, hsl, rfl, hi⟩
+    simp only [List.flatten_cons, List.flatten_nil, List.append_nil, List.mem_append] at hsl
+    rcases hsl with hsl | hsl
+    · exact ⟨sl, hsl, rfl⟩
+    · rw [hlinit sl hsl] at hi; cases hi
+  have hr : RepL Δ L [Δ.fenv] [params ++ lex] s₀ σ' := by
+    refine ⟨hrw, hF.world, hrx.trans hF.ext, KeepsBut.of_extends hF.ext, hrx, Nat.le_refl _,
+      hw.closure_env ho hk, .fn hrec, hnd, ?_, ?_, ?_, hpins⟩
+    · intro x hx k hk'
+      obtain ⟨sl, hsl, rfl⟩ := hlive x hx
+      exact hints sl hsl k hk'
+    · intro x hx a ha
+      obtain ⟨sl, hsl, rfl⟩ := hlive x hx
+      obtain ⟨hd, h1, h2⟩ := harrays sl hsl a ha
+      exact ⟨hd.kept hF.ext.kept, h1, fun hw => .inr (h2 hw)⟩
+    · intro x y hx hy a b ha hb hne
+      obtain ⟨sx, hsx, rfl⟩ := hlive x hx
+      obtain ⟨sy, hsy, rfl⟩ := hlive y hy
+      exact hdistinct sx hsx sy hsy a b ha hb hne
+  refine Total.mono (hbody Δ.fenv [] s₀ σ' ⟨L, hr⟩ hns) (fun cpl st' hcpl => ?_) (fun v st' hv => ?_)
+  · revert hq hcpl
+    cases m s₀ with
+    | ok u s' =>
+      intro hq hcpl
+      cases cpl <;> simp only [outPost, StmtPost.post] at hcpl
+      obtain ⟨L', hL'⟩ := hcpl
+      exact hq L' st' hL'
+    | ret r s' =>
+      intro hq hcpl
+      cases cpl <;> simp only [outPost, StmtPost.post] at hcpl
+      obtain ⟨L', x, ⟨sc, rfl, hpre⟩, hL', rfl, hok⟩ := hcpl
+      exact hq L' sc st' hpre hL' hok
+    | brk => intro hq; exact hq.elim
+    | cont => intro hq; exact hq.elim
+    | stuck => intro hq; exact hq.elim
+  · revert hq hv
+    cases m s₀ <;> intro hq hv <;> simp only [outPost, StmtPost.post, StmtPost.ofCall] at hv ⊢ <;>
+      first | exact hv.elim | exact hq.elim
+
+end
+
+/-! ## The caller's view -/
+
+/-- The outcome of a function's model from the shallow state `s₀` of its arguments: what `onRet`
+makes of a returned value or `onOk` of a normal completion, with the final state. -/
+def runModel {σ ρ α : Type} (m : SM σ ρ Unit) (s₀ : σ) (onRet : ρ → σ → Option α) (onOk : σ → Option α) :
+    Option α :=
+  match m s₀ with
+  | .ret r s => onRet r s
+  | .ok () s => onOk s
+  | _ => none
+
+theorem runModel_some {σ ρ α : Type} {m : SM σ ρ Unit} {s₀ : σ} {onRet : ρ → σ → Option α}
+    {onOk : σ → Option α} {a : α} (h : runModel m s₀ onRet onOk = some a) :
+    (∃ r s, m s₀ = .ret r s ∧ onRet r s = some a) ∨ (∃ s, m s₀ = .ok () s ∧ onOk s = some a) := by
+  unfold runModel at h
+  split at h
+  · exact .inl ⟨_, _, by assumption, h⟩
+  · exact .inr ⟨_, by assumption, h⟩
+  · cases h
+
+/-- `link_call` for a model whose outcome `runModel` turns into `some a`: the caller's postcondition
+must accept what `onRet` or `onOk` describes. -/
+theorem link_run {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [RetEnc ρ ν] {s realm : State} {l : Loc} {o : Obj}
+    {cl : Closure} {body : List Stmt}
+    (hw : World s) (hrw : World realm) (hrx : Extends realm s)
+    (ho : s.obj? l = some o) (hk : o.kind = .closure cl) (params lex : Scope ν)
+    (hc : SimpleFunction cl (params.map fun sl => VarNames.name sl.var) body)
+    (hp : ∀ sl ∈ params, sl.init = true ∧ sl.mutable = true)
+    (hlex : lexicalNames body = lex.map fun sl => (VarNames.name sl.var, sl.mutable))
+    (hlinit : ∀ sl ∈ lex, sl.init = false)
+    (hnd : ("arguments" :: names [params ++ lex]).Nodup)
+    (L : ν → Loc) (s₀ : σ) (owned : List Loc) (pins : List (ν × Loc)) (writable : List ν)
+    (hpins : ∀ p ∈ pins, L p.1 = p.2)
+    (hints : ∀ sl ∈ params, ∀ k, Vars.val s₀ sl.var = .int k → k.natAbs ≤ 2^53)
+    (harrays : ∀ sl ∈ params, ∀ a, Vars.val s₀ sl.var = .arr a →
+      DenseNumbers s (L sl.var) a ∧ realm.objs.size ≤ L sl.var ∧ (sl.var ∈ writable → L sl.var ∈ owned))
+    (hdistinct : ∀ x ∈ params, ∀ y ∈ params, ∀ a b, Vars.val s₀ x.var = .arr a → Vars.val s₀ y.var = .arr b →
+      x.var ≠ y.var → L x.var ≠ L y.var)
+    {m : SM σ ρ Unit} {scN : Scope ν}
+    (hbody : Sims (fnCtx s realm l cl owned pins writable) [params ++ lex] body m [scN] (FnA params))
+    {α : Type} {onRet : ρ → σ → Option α} {onOk : σ → Option α} {a : α} (hm : runModel m s₀ onRet onOk = some a)
+    {Q : Post Value}
+    (hret : ∀ r s', onRet r s' = some a → ∀ L sc st', sc.take params.length = params →
+      RepL (fnCtx s realm l cl owned pins writable) L [s.envs.size] [sc] s' st' → RetEnc.rok (ν := ν) r →
+        Q.ok (RetEnc.renc L r) st')
+    (hok : ∀ s', onOk s' = some a → ∀ L st',
+      RepL (fnCtx s realm l cl owned pins writable) L [s.envs.size] [scN] s' st' → Q.ok .undefined st') :
+    Total (callFunction · (.object l) .undefined (params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var))) Q s := by
+  rcases runModel_some hm with ⟨r, s', hb, hout⟩ | ⟨s', hb, hout⟩
+  · exact link_call hw hrw hrx ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hints harrays
+      hdistinct hbody (by rw [hb]; simp) (by rw [hb]; exact hret r s' hout)
+  · exact link_call hw hrw hrx ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hints harrays
+      hdistinct hbody (by rw [hb]; simp) (by rw [hb]; exact hok s' hout)
+
+/-- The contents of an array value. -/
+def arrOf : SVal → Array Number
+  | .arr a => a
+  | _ => #[]
+
+/-- A call returns a value satisfying `ret`, in a world that keeps the realm and every cell of the
+caller's state except the arrays `owned`, which hold the given contents. -/
+def CallPost (s realm : State) (owned : List (Loc × Array Number)) (ret : Value → State → Prop) : Post Value :=
+  ⟨fun v s' => ret v s' ∧ World s' ∧ Extends realm s' ∧ KeepsBut s s' (owned.map Prod.fst) ∧
+    ∀ p ∈ owned, DenseNumbers s' p.1 p.2, fun _ _ => False⟩
+
+section exit
+
+variable {σ ν : Type} [VarNames ν] [Vars σ ν]
+
+/-- The caller's view of a function exit: the function scope's parameters are live, and the
+pinned array parameters hold their final contents at the caller's locations. -/
+theorem callPost_exit {s realm : State} {l : Loc} {cl : Closure} {pins wpins : List (ν × Loc)} {writable : List ν}
+    {params : Scope ν} {L : ν → Loc} {sc : Scope ν} {s' : σ} {st' : State}
+    (h : RepL (fnCtx s realm l cl (wpins.map Prod.snd) pins writable) L [s.envs.size] [sc] s' st')
+    (hpre : sc.take params.length = params) (hw : ∀ p ∈ wpins, p ∈ pins)
+    (hpins : ∀ p ∈ wpins, ∃ sl ∈ params, sl.var = p.1 ∧ sl.init = true ∧ ∃ a, Vars.val s' p.1 = .arr a)
+    {ret : Value → State → Prop} {v : Value} (hret : ret v st') :
+    (CallPost s realm (wpins.map fun p => (p.2, arrOf (Vars.val s' p.1))) ret).ok v st' := by
+  refine ⟨hret, h.world, h.realm, ?_, fun p hp => ?_⟩
+  · have := h.keeps
+    simp only [fnCtx] at this
+    simpa [List.map_map, Function.comp_def] using this
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
+  obtain ⟨sl, hsl, hv, hi, a, ha⟩ := hpins q hq
+  have hmem : sl ∈ sc := by
+    rw [← hpre] at hsl
+    exact List.mem_of_mem_take hsl
+  have hlive : Live [sc] q.1 := ⟨sl, by simpa using hmem, hv, hi⟩
+  have := (h.arrays q.1 hlive a ha).1
+  rw [h.pins q (hw q hq)] at this
+  simpa [arrOf, ha] using this
+
+end exit
+
+end JS.Shallow
