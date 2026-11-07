@@ -346,8 +346,9 @@ def «local» (_W : World)
 def eval_memo (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    EvalContract W names (Proof.Core.eval_memo fs)
-def eval_memo_closure_1_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def eval_memo_closure_1_call_once (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  EvalContract W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs (env, e) self)
 def eval_compound (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    EvalContract W names (Proof.Core.eval_compound fs)
@@ -679,7 +680,9 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.eval_memo.admissible (EvalContract W names)
       (by unfold EvalContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · exact Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once.admissible
+      (fun f => EvalContract W names (fun self env e => f (env, e) self))
+      (by unfold EvalContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.eval_compound.admissible (EvalContract W names)
       (by unfold EvalContract; admissible_ok_imp)
