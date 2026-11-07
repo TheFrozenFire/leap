@@ -680,31 +680,6 @@ impl Nbe {
         if beta { self.instantiate_beta_rev(e, &sub) } else { self.st.instantiate_rev(e, &sub) }
     }
 
-    /// The term of `v` if it costs at most a node per argument to make: a term, a value already
-    /// quoted, or a head or projection applied to such values.
-    pub(crate) fn quote_cheap(&mut self, v: V) -> Option<Expr> {
-        if let Some(e) = v.term() {
-            return Some(e);
-        }
-        let q = self.a.quoted[v.idx()];
-        if q != NOT_QUOTED {
-            return Some(q);
-        }
-        let shallow = |me: &Self, x: V| x.term().is_some() || me.a.quoted[x.idx()] != NOT_QUOTED;
-        let ok = match self.a.nodes[v.idx()] {
-            N::App(h, a, n) => !matches!(h, Head::Alt(_)) && (a..a + n).all(|k| shallow(self, self.a.spine[k as usize])),
-            N::Proj(_, _, x, a, n) => shallow(self, x) && (a..a + n).all(|k| shallow(self, self.a.spine[k as usize])),
-            N::Bind(e, env) | N::Thunk(e, env, _) | N::Forced(e, env, _, _) => {
-                let mut c = env;
-                (0..self.st.ex.lbr(e)).all(|_| {
-                    let (x, next) = self.a.envs[c as usize];
-                    c = next;
-                    shallow(self, x)
-                })
-            }
-        };
-        ok.then(|| self.quote(v))
-    }
 
     /// Whether `a` and `b` are the same value: the same term or suspended term, or after reducing
     /// beta redexes and `let`s at their heads, the same head applied to the same spine (Lean's pointer

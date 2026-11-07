@@ -33,14 +33,6 @@ impl Nbe {
         self.checkpoint_defeq(true, f)
     }
 
-    /// The term of `v` with solved metavariables instantiated, when `v` is a term.
-    fn v_zonk(&mut self, v: V) -> V {
-        match v.term() {
-            Some(e) if self.st.ex.has_any_mvar(e) => V::ex(self.instantiate_mvars(e)),
-            _ => v,
-        }
-    }
-
     pub(crate) fn v_defeq(&mut self, t: V, s: V) -> R<bool> {
         let t = self.force_thunk(t);
         let s = self.force_thunk(s);
@@ -79,41 +71,31 @@ impl Nbe {
         if t2 != t || s2 != s {
             return self.v_defeq(t2, s2);
         }
-        let t0 = self.v_zonk(t);
-        let s0 = self.v_zonk(s);
-        let tq = self.quote_cheap(t0).map(|e| self.instantiate_mvars(e));
-        let sq = self.quote_cheap(s0).map(|e| self.instantiate_mvars(e));
-        // As the reference, go on with the terms with solved metavariables instantiated. Instantiating
-        // the arguments of an application keeps its head; other heads are taken again.
-        let t2 = tq.map_or(t0, V::ex);
-        let s2 = sq.map_or(s0, V::ex);
-        if t2 != t && !matches!(ht, H::App(..)) {
-            ht = self.hview(t2);
+        // As the reference, go on with the terms with solved metavariables instantiated, which key
+        // the caches. Instantiating the arguments of an application keeps its head; other heads are
+        // taken again.
+        let tq = self.quote(t);
+        let a = self.instantiate_mvars(tq);
+        let sq = self.quote(s);
+        let b = self.instantiate_mvars(sq);
+        if V::ex(a) != t && !matches!(ht, H::App(..)) {
+            ht = self.hview(V::ex(a));
         }
-        if s2 != s && !matches!(hs, H::App(..)) {
-            hs = self.hview(s2);
+        if V::ex(b) != s && !matches!(hs, H::App(..)) {
+            hs = self.hview(V::ex(b));
         }
-        let (t, s) = (t2, s2);
-        let key = match (tq, sq) {
-            (Some(a), Some(b)) => {
-                let perm = !self.st.ex.has_any_mvar(a) && !self.st.ex.has_any_mvar(b);
-                if perm {
-                    if let Some(&r) = self.caches.defeq.get(&(a, b, self.transparency)) {
-                        return Ok(r);
-                    }
-                } else if let Some(&r) = self.dq.transient.get(&(a, b)) {
-                    return Ok(r);
-                }
-                Some((a, b, perm))
+        let perm = !self.st.ex.has_any_mvar(a) && !self.st.ex.has_any_mvar(b);
+        if perm {
+            if let Some(&r) = self.caches.defeq.get(&(a, b, self.transparency)) {
+                return Ok(r);
             }
-            _ => None,
-        };
+        } else if let Some(&r) = self.dq.transient.get(&(a, b)) {
+            return Ok(r);
+        }
         let np = self.postponed.len();
         let epoch = self.m.assign_epoch;
-        let r = self.v_expensive(t, s, ht, hs)?;
-        if np == self.postponed.len()
-            && let Some((a, b, perm)) = key
-        {
+        let r = self.v_expensive(V::ex(a), V::ex(b), ht, hs)?;
+        if np == self.postponed.len() {
             if perm {
                 self.m.caches.defeq.insert((a, b, self.m.transparency), r);
             } else if self.m.assign_epoch == epoch {
@@ -415,7 +397,7 @@ impl Nbe {
     }
 
     /// Whether `v` is a term with a beta redex or `let` at its head.
-    fn v_head_redex(&self, v: V) -> bool {
+    pub(crate) fn v_head_redex(&self, v: V) -> bool {
         v.term().is_some_and(|e| match self.st.get(e) {
             E::Let(..) => true,
             E::App(..) => matches!(self.st.get(self.st.app_fn(e)), E::Lam(..) | E::Let(..)),

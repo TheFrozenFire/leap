@@ -18,6 +18,6 @@ cargo build --release && ./target/release/leap-elab build-env EXPORT ENV_DIR   #
 | [`src/meta/`](src/meta) | Lean's `MetaM` on the store: local contexts and metavariables (`mod.rs`), instantiation and abstraction (`inst.rs`), `whnf`, `inferType`, `isDefEq` and level unification, the discrimination tree and tabled instance synthesis |
 | [`src/elab/`](src/elab) | Lean's `TermElabM`: postponement and synthetic metavariables (`mod.rs`), applications and field notation (`app.rs`), binders (`binders.rs`), notations (`notation.rs`), name resolution (`resolve.rs`), scope commands and declarations (`decl.rs`) |
 | [`src/export.rs`, `src/run.rs`](src) | the corpus driver and the fragments it writes for the gate |
-| [`gate/`](gate) | the benchmark's gate: leap-kernel's sources, unchanged, checking each elaborated declaration against Mathlib |
+| [`gate/`](gate) | the benchmark's gate: leap-kernel's sources, unchanged, checking each elaborated declaration against Mathlib, within a budget of CPU time per declaration (verdict `timeout` over it) |
 
 [REPORT.md](REPORT.md) has the current numbers and the design.
