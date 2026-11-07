@@ -97,24 +97,10 @@ def PrefixValReads (W : World) (n : Nat) (R : Rd) (v : nbe.V) : Prop :=
 def PrefixEnvReads (W : World) (n : Nat) (R : Rd) (env : nbe.EnvId) : Prop :=
   ∃ σ, EnvRep R env σ ∧ σ.LocalPrefix W n
 
-/-- Term, environment, value and local-index roots observed by an evaluation helper. -/
-structure PrefixRoots where
-  terms : List U32 := []
-  envs : List nbe.EnvId := []
-  vals : List nbe.V := []
-  indices : List U32 := []
-
-/-- Every local reachable from a helper's roots belongs to the prefix. -/
-def PrefixRoots.Scoped (roots : PrefixRoots) (W : World) (n : Nat) (R : Rd) : Prop :=
-  (∀ e ∈ roots.terms, TermScoped W n e) ∧
-  (∀ env ∈ roots.envs, PrefixEnvReads W n R env) ∧
-  (∀ v ∈ roots.vals, PrefixValReads W n R v) ∧
-  (∀ i ∈ roots.indices, i.val < n)
-
 /-- Local types and evaluation memo results preserve the local prefix of their roots. -/
 structure StorePrefixInv (W : World) (R : Rd) : Prop where
   locals : ∀ (id : Nat) (info : nbe.LocalInfo), R.s.locals.val[id]? = some info →
-    ∃ (a : CVal), ReadsVal R info.ty a ∧ a.LocalPrefix W info.index.val ∧
+    ∃ (a : CVal), ReadsVal R info.ty a ∧ Closed a ∧ a.LocalPrefix W info.index.val ∧
       ∀ e, info.value = some e → TermScoped W info.index.val e
   eval : ∀ key v, TableHas R.s.eval key v →
     ∃ (env e : U32) (σ : CEnv) (a : CVal), key.val = env.val * 2^32 + e.val ∧
@@ -129,5 +115,19 @@ theorem LocalFootprint.trans {n self self1 self2} (h1 : LocalFootprint n self se
 /-- An unchanged local table has an empty creation footprint. -/
 theorem LocalFootprint.refl (n : Nat) (self : nbe.Engine) : LocalFootprint n self self :=
   fun _ _ _ _ _ => rfl
+
+/-- Store growth preserves prefix evidence when it preserves the local and evaluation tables. -/
+theorem StorePrefixInv.transfer {W R R'} (h : StorePrefixInv W R)
+    (hx : StoreExtends R R') (hl : R'.s.locals = R.s.locals) (he : R'.s.eval = R.s.eval) :
+    StorePrefixInv W R' where
+  locals := fun id info hi => by
+    rw [hl] at hi
+    obtain ⟨a, ha, hc, hp, hv⟩ := h.locals id info hi
+    exact ⟨a, ha.mono hx, hc, hp, hv⟩
+  eval := fun key v hv => by
+    rw [he] at hv
+    obtain ⟨env, e, σ, a, hk, hσ, ha, hp⟩ := h.eval key v hv
+    exact ⟨env, e, σ, a, hk, hσ.mono hx, ha.mono hx, hp⟩
+
 
 end Kernel.Proof.Nbe

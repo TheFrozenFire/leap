@@ -121,4 +121,17 @@ def StringIteratorSpec : Prop :=
       core.str.iter.Chars.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorChar chars = ok iter →
     RevCharsRead iter (alloc.sync.Arc.deref text).toList.reverse
 
+/-- Environment pruning changes no locals, preserves prefix evidence, and drops only captured cells. -/
+def KeyEnvPrefixSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self env e out, nbe.Engine.key_env self env e = ok out → ∀ G Δ σ,
+    Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+    σ.Below Δ.depth → G.UsableEnv Δ env →
+    ∀ n, StorePrefixInv W (Rd.ofEngine names self) → σ.LocalPrefix W n →
+      LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2) ∧
+      ∀ key, out.1 = .Ok key → PrefixEnvReads W n (Rd.ofEngine names out.2) key
+
+/-- Reader and installer entry points establish prefix evidence for stored locals and evaluation memos. -/
+def EntryPrefixSpec (W : World) (names : verified_arena.Arena env.NameKey)
+    (self : nbe.Engine) : Prop := StorePrefixInv W (Rd.ofEngine names self)
+
 end Kernel.Proof.Nbe.NeedsBE

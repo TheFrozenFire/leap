@@ -1,6 +1,7 @@
 import Proof.Nbe.Lookup
 import Proof.Nbe.TermScope
 import Proof.Nbe.EvaluationCodeBE
+import Proof.Nbe.PrefixCodeBE
 import Proof.Nbe.StringCodeBE
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
@@ -68,12 +69,17 @@ structure FrameMatches (W : World) (names : verified_arena.Arena env.NameKey) (�
     Kernel.Model.FiniteMap.lookup en.s.local_ids.contents (en.s.context, i, ty, value) = some v →
     ∃ l, Δ.locals i.val = some l ∧ ReadsVal (Rd.ofEngine names en) v (l.code i.val)
   termLocals : Δ.termLocals = en.locals.val
+  recorded : ∀ (i : U32) l, Δ.locals i.val = some l →
+    ∃ ty v, en.locals.val[i.val]? = some (ty, l.value) ∧
+      Kernel.Model.FiniteMap.lookup en.s.local_ids.contents (en.s.context, i, ty, l.value) = some v
 
 /-- Store facts outside the caches: the extension table, and the classes of
 constant heads, which fit the world. -/
 structure StoreInv (W : World) (R : Rd) : Prop where
   extended : ExtendedOK R
   classes : ∀ v n l c sp, R.slotVal v = some (.Neutral (.Const n l c) sp) → W.ClassFits n c
+  emptySpine : (R.s.spines.val[0]?).isSome
+  rootEnv : EnvRep R nbe.ROOT (.mk id [])
 
 /-- The evaluator's invariant in frame `Δ`: the frame, current for the ghost
 local table and with its checking scope issued at its universe parameters; the
@@ -89,6 +95,7 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   cache : CacheOK W G (Rd.ofEngine names en)
   handles : HandlesOK W G.handles (Rd.ofEngine names en)
   termScopes : FrameTermScopes W G Δ (Rd.ofEngine names en)
+  prefixes : StorePrefixInv W (Rd.ofEngine names en)
 
 /-- A frame after a call: the same depth, scope and local context, with more locals. -/
 structure FrameGrows (Δ Δ' : Ctx) : Prop where
@@ -142,7 +149,7 @@ def Ghost.pairOrigin (G : Ghost) (v w : nbe.V) : LocalOrigin :=
 /-- The contract of an evaluator entry point: from a usable environment reading
 as `σ`, scoped below the binder depth, a returned value is an evaluation of the
 term. -/
-def EvalContract (W : World) (names : verified_arena.Arena env.NameKey)
+def EvalSemantics (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.EnvId → Std.U32 →
       Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) env e out, f self env e = ok out →
@@ -150,6 +157,74 @@ def EvalContract (W : World) (names : verified_arena.Arena env.NameKey)
       G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
       EnginePost W names G Δ self out
         (fun Δ' G' => ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' a => EvalD W Δ'' σ e a) Δ' G')
+
+/-- Evaluation preserves the prefix of all term-level locals reachable from its roots.
+The store prefix invariant records this property for local types and evaluation memos. -/
+def EvalFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.EnvId → Std.U32 →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ (self : nbe.Engine) env e out, f self env e = ok out →
+    ∀ G Δ σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      σ.Below Δ.depth → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → TermScoped W n e → σ.LocalPrefix W n →
+      LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2) ∧
+        ∀ v, out.1 = .Ok v → PrefixValReads W n (Rd.ofEngine names out.2) v
+
+/-- Evaluation supplies both its judgment and its local-creation footprint. -/
+def EvalContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.EnvId → Std.U32 →
+      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  EvalSemantics W names f ∧ EvalFootprintContract W names f
+
+/-- The footprint and prefix invariant of a normal value result, including Rust errors. -/
+def PrefixPost (W : World) (names : verified_arena.Arena env.NameKey) (n : Nat)
+    (self : nbe.Engine) (out : core.result.Result nbe.V error_ast.Error × nbe.Engine) : Prop :=
+  LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2) ∧
+    ∀ v, out.1 = .Ok v → PrefixValReads W n (Rd.ofEngine names out.2) v
+
+/-- Lambda consumption preserves the bound of its captured environment and residual body. -/
+def PrefixLamPost (W : World) (names : verified_arena.Arena env.NameKey) (n : Nat)
+    (self : nbe.Engine)
+    (out : core.result.Result (nbe.EnvId × U32 × Usize) error_ast.Error × nbe.Engine) : Prop :=
+  LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2) ∧
+    ∀ r, out.1 = .Ok r → PrefixEnvReads W n (Rd.ofEngine names out.2) r.1 ∧ TermScoped W n r.2.1
+
+/-- A unary evaluation helper preserves the prefix of its input code. -/
+def ValFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self v out, f self v = ok out → ∀ G Δ a,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
+    ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → PrefixPost W names n self out
+
+/-- Binary evaluation preserves the common prefix of both operands. -/
+def Val2FootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self v w out, f self v w = ok out → ∀ G Δ a b,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → ReadsVal (Rd.ofEngine names self) w b →
+    a.Below Δ.depth → b.Below Δ.depth → G.UsableVal Δ v → G.UsableVal Δ w →
+    ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → b.LocalPrefix W n →
+      PrefixPost W names n self out
+
+/-- Projection preserves the prefix of the projected value. -/
+def ProjectFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → U32 → U32 → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self v decl field out, f self v decl field = ok out → ∀ G Δ a,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
+    ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → PrefixPost W names n self out
+
+/-- Lazy local lookup returns the current context's stored local at the requested index. -/
+def LocalSemantics (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → U32 → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self i out, f self i = ok out → ∀ G Δ, Inv W G Δ names self →
+    EnginePost W names G Δ self out (fun Δ' G' =>
+      ValOut (fun _ => True) (.dependent Δ.context)
+        (fun Δ'' a => ∃ l, Δ''.locals i.val = some l ∧ a = l.code i.val) Δ' G')
+
+/-- Lazy local creation changes only its own index and locals reachable from its type. -/
+def LocalFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → U32 → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+  ∀ self i out, f self i = ok out → ∀ G Δ, Inv W G Δ names self →
+    ∀ n, StorePrefixInv W (Rd.ofEngine names self) → i.val < n → PrefixPost W names n self out
 
 /-- The contract of inference: the grade is full when checking. -/
 def InferContract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -378,8 +453,10 @@ def eval (W : World) (names : verified_arena.Arena env.NameKey)
 def eval_leaf (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    EvalContract W names (Proof.Core.eval_leaf fs)
-def «local» (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
+def «local» (W : World)
+    (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
+  LocalSemantics W names (Proof.Core.«local» fs) ∧
+    LocalFootprintContract W names (Proof.Core.«local» fs)
 def eval_memo (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    EvalContract W names (Proof.Core.eval_memo fs)
@@ -671,6 +748,150 @@ def quote_closure_closure_call_once (_W : World)
 def quote_closure_call_once_loop1 (_W : World)
     (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 
+def eval_let_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (self : nbe.Engine) env value body out,
+    Proof.Core.eval_let fs self env value body = ok out →
+    ∀ G Δ σ e ty, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      σ.Below Δ.depth → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
+      W.node e = some (.Let ty value body) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → TermScoped W n e → σ.LocalPrefix W n →
+      PrefixPost W names n self out
+
+def eval_let_loop_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (value : Std.U32) (self : nbe.Engine) env body out,
+    Proof.Core.eval_let_loop fs value self env body = ok out →
+    ∀ G Δ σ e ty, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      σ.Below Δ.depth → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
+      W.node e = some (.Let ty value body) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → TermScoped W n e → σ.LocalPrefix W n →
+      PrefixPost W names n self out
+
+def eval_app_loop_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (self : nbe.Engine) env e head (args : Slice U32) f i out,
+    Proof.Core.eval_app_loop fs self env e head args f i = ok out →
+    ∀ G Δ σ a, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      ReadsVal (Rd.ofEngine names self) f a → σ.Below Δ.depth → a.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableVal Δ f → i.val ≤ args.val.length →
+      (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → σ.LocalPrefix W n → a.LocalPrefix W n → (∀ e ∈ args.val, TermScoped W n e) →
+      PrefixPost W names n self (appLoopResult out)
+
+def eval_lam_args_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (self : nbe.Engine) env (args : Slice U32) i lenv body out,
+    Proof.Core.eval_lam_args fs self env args i lenv body = ok out →
+    ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      TermScoped W Δ.termLocals.length body → (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → σ.LocalPrefix W n → τ.LocalPrefix W n → TermScoped W n body → (∀ e ∈ args.val, TermScoped W n e) →
+      PrefixLamPost W names n self out
+
+def eval_lam_args_loop_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (args : Slice U32) (self : nbe.Engine) env i lenv body out,
+    Proof.Core.eval_lam_args_loop fs args self env i lenv body = ok out →
+    ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      TermScoped W Δ.termLocals.length body → (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → σ.LocalPrefix W n → τ.LocalPrefix W n → TermScoped W n body → (∀ e ∈ args.val, TermScoped W n e) →
+      PrefixLamPost W names n self out
+
+def apply_many_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (self : nbe.Engine) f (args : Slice nbe.V) out,
+    Proof.Core.apply_many fs self f args = ok out →
+    ∀ G Δ a xs o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.val xs →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.val, (G.handles.val v).Refines o) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → (∀ a ∈ xs, a.LocalPrefix W n) →
+      PrefixPost W names n self out
+
+def apply_many_loop_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (args : Slice nbe.V) (self : nbe.Engine) f i out,
+    Proof.Core.apply_many_loop fs args self f i = ok out →
+    ∀ G Δ a xs o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.val xs →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.val, (G.handles.val v).Refines o) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → (∀ a ∈ xs, a.LocalPrefix W n) →
+      PrefixPost W names n self out
+
+def apply_elims_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (self : nbe.Engine) f (elims : Slice nbe.Elim) out,
+    Proof.Core.apply_elims fs self f elims = ok out →
+    ∀ G Δ a es o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ ((Reads (Rd.ofEngine names self) .elim)) elims.val es →
+      a.Below Δ.depth → CElim.BelowAll Δ.depth es → o.Allows Δ →
+      (G.handles.val f).Refines o →
+      (∀ v, nbe.Elim.App v ∈ elims.val → (G.handles.val v).Refines o) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → CElim.LocalPrefixAll W n es →
+      PrefixPost W names n self out
+
+def apply_elims_loop_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (iter : core.slice.iter.Iter nbe.Elim) (self : nbe.Engine) f
+      (args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) out,
+    Proof.Core.apply_elims_loop fs iter self f args = ok out →
+    ∀ G Δ a xs es o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.data.val xs →
+      List.Forall₂ ((Reads (Rd.ofEngine names self) .elim)) (iter.slice.val.drop iter.i) es →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → CElim.BelowAll Δ.depth es → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.data.val, (G.handles.val v).Refines o) →
+      (∀ v, nbe.Elim.App v ∈ iter.slice.val.drop iter.i → (G.handles.val v).Refines o) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → (∀ a ∈ xs, a.LocalPrefix W n) → CElim.LocalPrefixAll W n es →
+      PrefixPost W names n self out
+
+def string_list_loop_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ (iter : core.iter.adapters.rev.Rev core.str.iter.Chars) (self : nbe.Engine)
+  (s : nbe.V) (check1 : Bool) (e : Std.U32) (text : alloc.sync.Arc String)
+  (char_ : Std.U32) (nil : Std.U32) (cons : Std.U32) (of_nat : Std.U32)
+  (char_ty : nbe.V) (nil1 : nbe.V) (cons1 : nbe.V) (of_nat1 : nbe.V)
+  (list : nbe.V) (cons2 : nbe.V) (s1 : Str) (s2 : String)
+  (a : Array Std.U32 0#usize) (a1 : Array Std.U32 1#usize)
+  (a2 : Array Std.U32 1#usize) (a3 : Array Std.U32 0#usize)
+  (e1 : env.Environment) (s3 : Slice expr_ast.Node)
+  (s4 : Slice scope_backend.Meta) (e2 : env.Environment)
+  (s5 : Slice expr_ast.Node) (s6 : Slice scope_backend.Meta)
+  (e3 : env.Environment) (s7 : Slice expr_ast.Node)
+  (s8 : Slice scope_backend.Meta) (e4 : env.Environment)
+  (s9 : Slice expr_ast.Node) (s10 : Slice scope_backend.Meta)
+  (e5 : env.Environment) (s11 : Slice expr_ast.Node)
+  (s12 : Slice scope_backend.Meta) (e6 : env.Environment)
+  (s13 : Slice expr_ast.Node) (s14 : Slice scope_backend.Meta)
+  (e7 : env.Environment) out,
+    Proof.Core.string_list_loop fs iter self s check1 e text char_ nil cons of_nat
+      char_ty nil1 cons1 of_nat1 list cons2 s1 s2 a a1 a2 a3 e1 s3 s4 e2 s5 s6 e3 s7 s8
+      e4 s9 s10 e5 s11 s12 e6 s13 s14 e7 = ok out →
+    ∀ G Δ o chars suffix, Inv W G Δ names self → o.Allows Δ → RevCharsRead iter chars →
+      StringBuildState W check1 G Δ (Rd.ofEngine names self) o char_ty cons1 of_nat1 list cons2 suffix →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → (∀ v ∈ [char_ty, cons1, of_nat1, list, cons2], PrefixValReads W n (Rd.ofEngine names self) v) →
+      PrefixPost W names n self (stringLoopResult out)
+
+def apply_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  Val2FootprintContract W names (Proof.Core.apply fs)
+
+def project_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ProjectFootprintContract W names (Proof.Core.project fs)
+
+def string_constructor_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ValFootprintContract W names (Proof.Core.string_constructor fs)
+
+def string_list_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ∀ check, ValFootprintContract W names (fun self s => Proof.Core.string_list fs self s check)
+
 end Contract
 
 /-- The simultaneous specification of the shared fixed point: every function's contract. -/
@@ -737,7 +958,21 @@ def CoreSpec (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.
     Contract.infer_compound_loop W names fs ∧ Contract.check_argument W names fs ∧
     Contract.quote W names fs ∧ Contract.quote_closure_call_once W names fs ∧
     Contract.quote_closure_closure_call_once W names fs ∧
-    Contract.quote_closure_call_once_loop1 W names fs
+    Contract.quote_closure_call_once_loop1 W names fs ∧
+    Contract.eval_let_footprint W names fs ∧
+    Contract.eval_let_loop_footprint W names fs ∧
+    Contract.eval_app_loop_footprint W names fs ∧
+    Contract.eval_lam_args_footprint W names fs ∧
+    Contract.eval_lam_args_loop_footprint W names fs ∧
+    Contract.apply_many_footprint W names fs ∧
+    Contract.apply_many_loop_footprint W names fs ∧
+    Contract.apply_elims_footprint W names fs ∧
+    Contract.apply_elims_loop_footprint W names fs ∧
+    Contract.string_list_loop_footprint W names fs ∧
+    Contract.apply_footprint W names fs ∧
+    Contract.project_footprint W names fs ∧
+    Contract.string_constructor_footprint W names fs ∧
+    Contract.string_list_footprint W names fs
 
 theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKey) :
     admissible (CoreSpec W names) := by
@@ -821,22 +1056,46 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (by unfold Val2Contract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.eval.admissible (EvalContract W names)
-      (by unfold EvalContract; admissible_ok_imp)
+      (by
+        unfold EvalContract
+        apply admissible_and
+        · unfold EvalSemantics; admissible_ok_imp
+        · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.eval_leaf.admissible (EvalContract W names)
-      (by unfold EvalContract; admissible_ok_imp)
+      (by
+        unfold EvalContract
+        apply admissible_and
+        · unfold EvalSemantics; admissible_ok_imp
+        · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
-  · exact admissible_const_true
+  · apply admissible_and
+    · exact Proof.Core.«local».admissible (LocalSemantics W names)
+        (by unfold LocalSemantics; admissible_ok_imp)
+    · exact Proof.Core.«local».admissible (LocalFootprintContract W names)
+        (by unfold LocalFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.eval_memo.admissible (EvalContract W names)
-      (by unfold EvalContract; admissible_ok_imp)
+      (by
+        unfold EvalContract
+        apply admissible_and
+        · unfold EvalSemantics; admissible_ok_imp
+        · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once.admissible
       (fun f => EvalContract W names (fun self env e => f (env, e) self))
-      (by unfold EvalContract; admissible_ok_imp)
+      (by
+        unfold EvalContract
+        apply admissible_and
+        · unfold EvalSemantics; admissible_ok_imp
+        · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.eval_compound.admissible (EvalContract W names)
-      (by unfold EvalContract; admissible_ok_imp)
+      (by
+        unfold EvalContract
+        apply admissible_and
+        · unfold EvalSemantics; admissible_ok_imp
+        · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.eval_let.admissible
       (fun f => ∀ (self : nbe.Engine) env value body out,
@@ -861,7 +1120,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.eval_app.admissible (EvalContract W names)
-      (by unfold EvalContract; admissible_ok_imp)
+      (by
+        unfold EvalContract
+        apply admissible_and
+        · unfold EvalSemantics; admissible_ok_imp
+        · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.eval_app_loop.admissible
       (fun f => ∀ (self : nbe.Engine) env e head (args : Slice U32) v i out,
@@ -900,7 +1163,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once.admissible
       (fun f => EvalContract W names (fun self env e => f (env, e) self))
-      (by unfold EvalContract; admissible_ok_imp)
+      (by
+        unfold EvalContract
+        apply admissible_and
+        · unfold EvalSemantics; admissible_ok_imp
+        · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.string_list.admissible
       (fun fn => ∀ check, ValContract W names (StringListRel W check) (fun self s => fn self s check))
@@ -1132,7 +1399,152 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact admissible_const_true
   apply admissible_and
   · exact admissible_const_true
-  exact admissible_const_true
+  apply admissible_and
+  · exact admissible_const_true
+  apply admissible_and
+  · exact Proof.Core.eval_let.admissible
+      (fun fn => ∀ (self : nbe.Engine) env value body out,
+    fn self env value body = ok out →
+    ∀ G Δ σ e ty, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      σ.Below Δ.depth → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
+      W.node e = some (.Let ty value body) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → TermScoped W n e → σ.LocalPrefix W n →
+      PrefixPost W names n self out)
+      (by admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.eval_let_loop.admissible
+      (fun fn => ∀ (value : Std.U32) (self : nbe.Engine) env body out,
+    fn value self env body = ok out →
+    ∀ G Δ σ e ty, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      σ.Below Δ.depth → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
+      W.node e = some (.Let ty value body) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → TermScoped W n e → σ.LocalPrefix W n →
+      PrefixPost W names n self out)
+      (by admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.eval_app_loop.admissible
+      (fun fn => ∀ (self : nbe.Engine) env e head (args : Slice U32) f i out,
+    fn self env e head args f i = ok out →
+    ∀ G Δ σ a, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      ReadsVal (Rd.ofEngine names self) f a → σ.Below Δ.depth → a.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableVal Δ f → i.val ≤ args.val.length →
+      (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → σ.LocalPrefix W n → a.LocalPrefix W n → (∀ e ∈ args.val, TermScoped W n e) →
+      PrefixPost W names n self (appLoopResult out))
+      (by admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.eval_lam_args.admissible
+      (fun fn => ∀ (self : nbe.Engine) env (args : Slice U32) i lenv body out,
+    fn self env args i lenv body = ok out →
+    ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      TermScoped W Δ.termLocals.length body → (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → σ.LocalPrefix W n → τ.LocalPrefix W n → TermScoped W n body → (∀ e ∈ args.val, TermScoped W n e) →
+      PrefixLamPost W names n self out)
+      (by admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.eval_lam_args_loop.admissible
+      (fun fn => ∀ (args : Slice U32) (self : nbe.Engine) env i lenv body out,
+    fn args self env i lenv body = ok out →
+    ∀ G Δ σ τ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
+      EnvRep (Rd.ofEngine names self) lenv τ → σ.Below Δ.depth → τ.Below Δ.depth →
+      G.UsableEnv Δ env → G.UsableEnv Δ lenv → i.val ≤ args.val.length →
+      TermScoped W Δ.termLocals.length body → (∀ e ∈ args.val, TermScoped W Δ.termLocals.length e) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → σ.LocalPrefix W n → τ.LocalPrefix W n → TermScoped W n body → (∀ e ∈ args.val, TermScoped W n e) →
+      PrefixLamPost W names n self out)
+      (by admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.apply_many.admissible
+      (fun fn => ∀ (self : nbe.Engine) f (args : Slice nbe.V) out,
+    fn self f args = ok out →
+    ∀ G Δ a xs o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.val xs →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.val, (G.handles.val v).Refines o) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → (∀ a ∈ xs, a.LocalPrefix W n) →
+      PrefixPost W names n self out)
+      (by admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.apply_many_loop.admissible
+      (fun fn => ∀ (args : Slice nbe.V) (self : nbe.Engine) f i out,
+    fn args self f i = ok out →
+    ∀ G Δ a xs o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.val xs →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.val, (G.handles.val v).Refines o) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → (∀ a ∈ xs, a.LocalPrefix W n) →
+      PrefixPost W names n self out)
+      (by admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.apply_elims.admissible
+      (fun fn => ∀ (self : nbe.Engine) f (elims : Slice nbe.Elim) out,
+    fn self f elims = ok out →
+    ∀ G Δ a es o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ ((Reads (Rd.ofEngine names self) .elim)) elims.val es →
+      a.Below Δ.depth → CElim.BelowAll Δ.depth es → o.Allows Δ →
+      (G.handles.val f).Refines o →
+      (∀ v, nbe.Elim.App v ∈ elims.val → (G.handles.val v).Refines o) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → CElim.LocalPrefixAll W n es →
+      PrefixPost W names n self out)
+      (by admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.apply_elims_loop.admissible
+      (fun fn => ∀ (iter : core.slice.iter.Iter nbe.Elim) (self : nbe.Engine) f
+      (args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) out,
+    fn iter self f args = ok out →
+    ∀ G Δ a xs es o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) f a →
+      List.Forall₂ (ReadsVal (Rd.ofEngine names self)) args.data.val xs →
+      List.Forall₂ ((Reads (Rd.ofEngine names self) .elim)) (iter.slice.val.drop iter.i) es →
+      a.Below Δ.depth → (∀ a ∈ xs, a.Below Δ.depth) → CElim.BelowAll Δ.depth es → o.Allows Δ →
+      (G.handles.val f).Refines o → (∀ v ∈ args.data.val, (G.handles.val v).Refines o) →
+      (∀ v, nbe.Elim.App v ∈ iter.slice.val.drop iter.i → (G.handles.val v).Refines o) →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → (∀ a ∈ xs, a.LocalPrefix W n) → CElim.LocalPrefixAll W n es →
+      PrefixPost W names n self out)
+      (by admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.string_list_loop.admissible
+      (fun fn => ∀ (iter : core.iter.adapters.rev.Rev core.str.iter.Chars) (self : nbe.Engine)
+  (s : nbe.V) (check1 : Bool) (e : Std.U32) (text : alloc.sync.Arc String)
+  (char_ : Std.U32) (nil : Std.U32) (cons : Std.U32) (of_nat : Std.U32)
+  (char_ty : nbe.V) (nil1 : nbe.V) (cons1 : nbe.V) (of_nat1 : nbe.V)
+  (list : nbe.V) (cons2 : nbe.V) (s1 : Str) (s2 : String)
+  (a : Array Std.U32 0#usize) (a1 : Array Std.U32 1#usize)
+  (a2 : Array Std.U32 1#usize) (a3 : Array Std.U32 0#usize)
+  (e1 : env.Environment) (s3 : Slice expr_ast.Node)
+  (s4 : Slice scope_backend.Meta) (e2 : env.Environment)
+  (s5 : Slice expr_ast.Node) (s6 : Slice scope_backend.Meta)
+  (e3 : env.Environment) (s7 : Slice expr_ast.Node)
+  (s8 : Slice scope_backend.Meta) (e4 : env.Environment)
+  (s9 : Slice expr_ast.Node) (s10 : Slice scope_backend.Meta)
+  (e5 : env.Environment) (s11 : Slice expr_ast.Node)
+  (s12 : Slice scope_backend.Meta) (e6 : env.Environment)
+  (s13 : Slice expr_ast.Node) (s14 : Slice scope_backend.Meta)
+  (e7 : env.Environment) out,
+    fn iter self s check1 e text char_ nil cons of_nat
+      char_ty nil1 cons1 of_nat1 list cons2 s1 s2 a a1 a2 a3 e1 s3 s4 e2 s5 s6 e3 s7 s8
+      e4 s9 s10 e5 s11 s12 e6 s13 s14 e7 = ok out →
+    ∀ G Δ o chars suffix, Inv W G Δ names self → o.Allows Δ → RevCharsRead iter chars →
+      StringBuildState W check1 G Δ (Rd.ofEngine names self) o char_ty cons1 of_nat1 list cons2 suffix →
+      ∀ n, StorePrefixInv W (Rd.ofEngine names self) → (∀ v ∈ [char_ty, cons1, of_nat1, list, cons2], PrefixValReads W n (Rd.ofEngine names self) v) →
+      PrefixPost W names n self (stringLoopResult out))
+      (by admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.apply.admissible
+      (fun fn => Val2FootprintContract W names fn)
+      (by unfold Val2FootprintContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.project.admissible
+      (fun fn => ProjectFootprintContract W names fn)
+      (by unfold ProjectFootprintContract; admissible_ok_imp)
+  apply admissible_and
+  · exact Proof.Core.string_constructor.admissible
+      (fun fn => ValFootprintContract W names fn)
+      (by unfold ValFootprintContract; admissible_ok_imp)
+  exact Proof.Core.string_list.admissible
+      (fun fn => ∀ check, ValFootprintContract W names (fun self s => fn self s check))
+      (by unfold ValFootprintContract; intro chain hchain; apply admissible_pi; intro check; admissible_ok_imp)
+
 
 /-! ## The contracts of `CoreSpec` -/
 
@@ -1208,34 +1620,89 @@ theorem string_constructor (h : CoreSpec W names fs) : Contract.string_construct
 theorem apply (h : CoreSpec W names fs) : Contract.apply W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem eval (h : CoreSpec W names fs) : Contract.eval W names fs := by
+theorem eval_contract (h : CoreSpec W names fs) : Contract.eval W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem eval_leaf (h : CoreSpec W names fs) : Contract.eval_leaf W names fs := by
+
+theorem eval (h : CoreSpec W names fs) :
+    EvalSemantics W names (Proof.Core.eval fs) :=
+  h.eval_contract.1
+
+theorem eval_footprint (h : CoreSpec W names fs) :
+    EvalFootprintContract W names (Proof.Core.eval fs) :=
+  h.eval_contract.2
+theorem eval_leaf_contract (h : CoreSpec W names fs) : Contract.eval_leaf W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem «local» (h : CoreSpec W names fs) : Contract.«local» W names fs := by
+
+theorem eval_leaf (h : CoreSpec W names fs) :
+    EvalSemantics W names (Proof.Core.eval_leaf fs) :=
+  h.eval_leaf_contract.1
+
+theorem eval_leaf_footprint (h : CoreSpec W names fs) :
+    EvalFootprintContract W names (Proof.Core.eval_leaf fs) :=
+  h.eval_leaf_contract.2
+theorem local_contract (h : CoreSpec W names fs) : Contract.«local» W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem eval_memo (h : CoreSpec W names fs) : Contract.eval_memo W names fs := by
+
+theorem «local» (h : CoreSpec W names fs) : LocalSemantics W names (Proof.Core.«local» fs) :=
+  h.local_contract.1
+
+theorem local_footprint (h : CoreSpec W names fs) :
+    LocalFootprintContract W names (Proof.Core.«local» fs) := h.local_contract.2
+
+theorem eval_memo_contract (h : CoreSpec W names fs) : Contract.eval_memo W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem eval_memo_closure_1_call_once (h : CoreSpec W names fs) :
+
+theorem eval_memo (h : CoreSpec W names fs) :
+    EvalSemantics W names (Proof.Core.eval_memo fs) :=
+  h.eval_memo_contract.1
+
+theorem eval_memo_footprint (h : CoreSpec W names fs) :
+    EvalFootprintContract W names (Proof.Core.eval_memo fs) :=
+  h.eval_memo_contract.2
+theorem eval_memo_closure_1_call_once_contract (h : CoreSpec W names fs) :
     Contract.eval_memo_closure_1_call_once W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem eval_compound (h : CoreSpec W names fs) : Contract.eval_compound W names fs := by
+
+theorem eval_memo_closure_1_call_once (h : CoreSpec W names fs) :
+    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs (env, e) self) :=
+  h.eval_memo_closure_1_call_once_contract.1
+
+theorem eval_memo_closure_1_call_once_footprint (h : CoreSpec W names fs) :
+    EvalFootprintContract W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs (env, e) self) :=
+  h.eval_memo_closure_1_call_once_contract.2
+theorem eval_compound_contract (h : CoreSpec W names fs) : Contract.eval_compound W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem eval_compound (h : CoreSpec W names fs) :
+    EvalSemantics W names (Proof.Core.eval_compound fs) :=
+  h.eval_compound_contract.1
+
+theorem eval_compound_footprint (h : CoreSpec W names fs) :
+    EvalFootprintContract W names (Proof.Core.eval_compound fs) :=
+  h.eval_compound_contract.2
 theorem eval_let (h : CoreSpec W names fs) : Contract.eval_let W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
 theorem eval_let_loop (h : CoreSpec W names fs) : Contract.eval_let_loop W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem eval_app (h : CoreSpec W names fs) : Contract.eval_app W names fs := by
+theorem eval_app_contract (h : CoreSpec W names fs) : Contract.eval_app W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem eval_app (h : CoreSpec W names fs) :
+    EvalSemantics W names (Proof.Core.eval_app fs) :=
+  h.eval_app_contract.1
+
+theorem eval_app_footprint (h : CoreSpec W names fs) :
+    EvalFootprintContract W names (Proof.Core.eval_app fs) :=
+  h.eval_app_contract.2
 theorem eval_app_loop (h : CoreSpec W names fs) : Contract.eval_app_loop W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
@@ -1245,10 +1712,18 @@ theorem eval_lam_args (h : CoreSpec W names fs) : Contract.eval_lam_args W names
 theorem eval_lam_args_loop (h : CoreSpec W names fs) : Contract.eval_lam_args_loop W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem eval_memo_closure_call_once (h : CoreSpec W names fs) :
+theorem eval_memo_closure_call_once_contract (h : CoreSpec W names fs) :
     Contract.eval_memo_closure_call_once W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem eval_memo_closure_call_once (h : CoreSpec W names fs) :
+    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs (env, e) self) :=
+  h.eval_memo_closure_call_once_contract.1
+
+theorem eval_memo_closure_call_once_footprint (h : CoreSpec W names fs) :
+    EvalFootprintContract W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs (env, e) self) :=
+  h.eval_memo_closure_call_once_contract.2
 theorem string_list (h : CoreSpec W names fs) : Contract.string_list W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
@@ -1525,6 +2000,76 @@ theorem quote_closure_closure_call_once (h : CoreSpec W names fs) :
   repeat' (first | exact h.1 | exact h | replace h := h.2)
 theorem quote_closure_call_once_loop1 (h : CoreSpec W names fs) :
     Contract.quote_closure_call_once_loop1 W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem eval_let_footprint (h : CoreSpec W names fs) :
+    Contract.eval_let_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem eval_let_loop_footprint (h : CoreSpec W names fs) :
+    Contract.eval_let_loop_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem eval_app_loop_footprint (h : CoreSpec W names fs) :
+    Contract.eval_app_loop_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem eval_lam_args_footprint (h : CoreSpec W names fs) :
+    Contract.eval_lam_args_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem eval_lam_args_loop_footprint (h : CoreSpec W names fs) :
+    Contract.eval_lam_args_loop_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem apply_many_footprint (h : CoreSpec W names fs) :
+    Contract.apply_many_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem apply_many_loop_footprint (h : CoreSpec W names fs) :
+    Contract.apply_many_loop_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem apply_elims_footprint (h : CoreSpec W names fs) :
+    Contract.apply_elims_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem apply_elims_loop_footprint (h : CoreSpec W names fs) :
+    Contract.apply_elims_loop_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem string_list_loop_footprint (h : CoreSpec W names fs) :
+    Contract.string_list_loop_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem apply_footprint (h : CoreSpec W names fs) :
+    Contract.apply_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem project_footprint (h : CoreSpec W names fs) :
+    Contract.project_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem string_constructor_footprint (h : CoreSpec W names fs) :
+    Contract.string_constructor_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem string_list_footprint (h : CoreSpec W names fs) :
+    Contract.string_list_footprint W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
 

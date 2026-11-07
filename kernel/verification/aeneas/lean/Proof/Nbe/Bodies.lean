@@ -459,11 +459,11 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     have hl := hlenR env henv
     simp only [Rd.envAt, Rd.ofEngine, nbe.ROOT]
     rw [List.getElem?_eq_getElem (by simp; omega)]; rfl
-  refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes⟩, ?_, ?_, ?_⟩,
+  refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx⟩, ?_, ?_, ?_, h.prefixes.transfer hx rfl rfl⟩,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
     rfl, rfl, rfl, hret' Δ hJ, hret'⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
@@ -611,7 +611,7 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     Inv W G Δ names { en with s := { en.s with vals := en.s.vals.set i { slot with dom := dom } } } where
   frame := by
     have hx := StoreExtends.memo (Rd.ofEngine names en) i slot hs dom
-    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals⟩
+    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro j l hl
       obtain ⟨info, term, ht, hj, hidx, hv, hr, he⟩ := h.frame.locals j l hl
       exact ⟨info, term, ht, hj, hidx, hv, hr.mono hx, he⟩
@@ -627,7 +627,8 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   store := by
-    refine ⟨h.store.extended, fun w n l c sp hw => h.store.classes w n l c sp ?_⟩
+    refine ⟨h.store.extended, fun w n l c sp hw => h.store.classes w n l c sp ?_, h.store.emptySpine,
+      h.store.rootEnv.mono (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom)⟩
     rw [← slotVal_setDom (Rd.ofEngine names en) i slot hs dom w]
     exact hw
   cache := h.cache.setDom hi hs ha hd hsc hu hev
@@ -635,6 +636,7 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   termScopes := ⟨h.termScopes.declarations, fun w val hw huw => by
     rw [slotVal_setDom (Rd.ofEngine names en) i slot hs dom] at hw
     exact h.termScopes.closures w val hw huw⟩
+  prefixes := h.prefixes.transfer (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom) rfl rfl
 
 /-- The parts of a usable closure are usable: its environment, and the frame's
 local context for a term with a local. -/
@@ -649,8 +651,8 @@ theorem SlotOrigins.closure_origin {W : World} {H : Handles} {v : nbe.V} {d env 
 /-- The generated `eval` meets its contract, given the contracts of the entry
 points it dispatches compound and leaf terms to. A bound variable evaluates to
 its captured cell, usable wherever the environment is. -/
-theorem eval_body (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
-    (ih : CoreSpec W names fs) : Contract.eval W names (Proof.Core.body fs) := by
+theorem eval_semantics (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
+    (ih : CoreSpec W names fs) : EvalSemantics W names (Proof.Core.eval (Proof.Core.body fs)) := by
   intro self env e out h G Δ σ hinv henv hb hu hterms
   dsimp only [Proof.Core.eval, Proof.Core.body] at h
   obtain ⟨view, hview, h⟩ := bind_eq_ok h

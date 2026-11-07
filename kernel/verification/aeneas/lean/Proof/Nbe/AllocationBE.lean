@@ -178,10 +178,10 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     · intro e node hn hp
       obtain ⟨σ, σ', hσ, hσ', hsub, hcell, hu⟩ := hc.pruned e node hn hp
       exact ⟨σ, σ', hσ.mono hx, hσ'.mono hx, hsub, hcell, hu⟩
-  refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, ?_, ?_⟩,
+  refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, ?_, ?_, h.prefixes.transfer hx rfl rfl⟩,
     ⟨fun _ _ hs => hs, fun _ _ _ hl => hl,
       fun w x hw => hgv w (by rw [hw]; rfl), fun _ _ _ => rfl, fun _ _ _ => rfl⟩, hx, ?_⟩
-  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals⟩
+  · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
@@ -193,7 +193,7 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ _ _ rfl hn
-  · refine ⟨h.store.extended, ?_⟩
+  · refine ⟨h.store.extended, ?_, h.store.emptySpine, h.store.rootEnv.mono hx⟩
     intro w n l c sp hw
     obtain ⟨slot, hs, hsl⟩ := Option.map_eq_some_iff.mp hw
     by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome

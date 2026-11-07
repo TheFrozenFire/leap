@@ -9,9 +9,9 @@ set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
 
 /-- The application entry point evaluates the peeled head and its complete spine. -/
-theorem eval_app_body (W : World) (names : verified_arena.Arena env.NameKey)
+theorem eval_app_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.eval_app W names (Proof.Core.body fs) := by
+    EvalSemantics W names (Proof.Core.eval_app (Proof.Core.body fs)) := by
   intro self env e out h G Δ σ hinv hσ hbσ huσ hterms
   dsimp only [Proof.Core.eval_app, Proof.Core.body] at h
   obtain ⟨view, hv, h⟩ := bind_eq_ok h

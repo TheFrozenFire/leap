@@ -127,6 +127,25 @@ theorem CacheOK.setEval {W G R env e key v t σ a}
     obtain ⟨x, hx'⟩ := Option.isSome_iff_exists.mp hv
     exact ⟨by rw [hx.vals _ _ hx']; rfl, ho⟩ }
 
+/-- Updating the evaluation memo with prefix-preserving evidence preserves its prefix invariant. -/
+theorem StorePrefixInv.setEval {W R env e key v t σ a}
+    (h : StorePrefixInv W R)
+    (hi : table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
+      R.s.eval key v = ok t)
+    (hk : key.val = env.val * 2 ^ 32 + e.val) (hσ : EnvRep R env σ)
+    (ha : ReadsVal R v a)
+    (hp : ∀ n, TermScoped W n e → σ.LocalPrefix W n → a.LocalPrefix W n) :
+    StorePrefixInv W ⟨R.names, { R.s with eval := t }⟩ where
+  locals := fun id info hi => by
+    obtain ⟨a, ha, hc, hp, hv⟩ := h.locals id info hi
+    exact ⟨a, ha.mono (StoreExtends.evalTable R t), hc, hp, hv⟩
+  eval := fun k w hw => by
+    have hx := StoreExtends.evalTable R t
+    rcases table_insert_has hi hw with ⟨rfl, rfl⟩ | hold
+    · exact ⟨env, e, σ, a, hk, hσ.mono hx, ha.mono hx, hp⟩
+    · obtain ⟨env, e, σ, a, hk, hσ, ha, hp⟩ := h.eval k w hold
+      exact ⟨env, e, σ, a, hk, hσ.mono hx, ha.mono hx, hp⟩
+
 /-- Inserting evaluation evidence preserves every cache and representation invariant. -/
 theorem Inv.setEval {W G Δ names self env e key v t σ a}
     (h : Inv W G Δ names self)
@@ -136,11 +155,12 @@ theorem Inv.setEval {W G Δ names self env e key v t σ a}
     (hσ : EnvRep (Rd.ofEngine names self) env σ)
     (ha : ReadsVal (Rd.ofEngine names self) v a) (hsc : ScopedBy σ.Below a)
     (hu : UsableBy (G.handles.env env) (G.handles.val v))
-    (hev : EvalEvidence W G.locals (G.handles.env env) σ e a) :
+    (hev : EvalEvidence W G.locals (G.handles.env env) σ e a)
+    (hp : ∀ n, TermScoped W n e → σ.LocalPrefix W n → a.LocalPrefix W n) :
     Inv W G Δ names { self with s := { self.s with eval := t } } where
   frame := by
     have hx := StoreExtends.evalTable (Rd.ofEngine names self) t
-    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals⟩
+    refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr.mono hx, he⟩
@@ -154,9 +174,11 @@ theorem Inv.setEval {W G Δ names self env e key v t σ a}
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
-  store := ⟨h.store.extended, h.store.classes⟩
+  store := ⟨h.store.extended, h.store.classes, h.store.emptySpine,
+    h.store.rootEnv.mono (StoreExtends.evalTable (Rd.ofEngine names self) t)⟩
   handles := ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty⟩
   termScopes := ⟨h.termScopes.declarations, h.termScopes.closures⟩
   cache := h.cache.setEval hi hk hσ ha hsc hu hev
+  prefixes := h.prefixes.setEval hi hk hσ ha hp
 
 end Kernel.Proof.Nbe

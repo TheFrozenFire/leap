@@ -9,16 +9,16 @@ set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
 
 /-- The memo-miss closure evaluates the compound under its captured key environment. -/
-theorem eval_memo_closure_1_body (W : World) (names : verified_arena.Arena env.NameKey)
+theorem eval_memo_closure_1_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.eval_memo_closure_1_call_once W names (Proof.Core.body fs) := by
+    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once (Proof.Core.body fs) (env, e) self) := by
   intro self env e out h
   exact ih.eval_compound self env e out h
 
 /-- The closure for terms with locals evaluates the captured compound directly. -/
-theorem eval_memo_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
+theorem eval_memo_closure_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.eval_memo_closure_call_once W names (Proof.Core.body fs) := by
+    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once (Proof.Core.body fs) (env, e) self) := by
   intro self env e out h
   exact ih.eval_compound self env e out h
 
@@ -134,9 +134,9 @@ theorem Ghost.termOrigin_ne_independent {W : World} {G : Ghost} {Δ : Ctx} {env 
 
 /-- Compound evaluation dispatches applications and lets, allocates binder
 closures, and composes evaluation with projection. -/
-theorem eval_compound_body (W : World) (names : verified_arena.Arena env.NameKey)
+theorem eval_compound_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.eval_compound W names (Proof.Core.body fs) := by
+    EvalSemantics W names (Proof.Core.eval_compound (Proof.Core.body fs)) := by
   intro self env e out h G Δ σ hinv henv hb hu hterms
   dsimp only [Proof.Core.eval_compound, Proof.Core.body] at h
   obtain ⟨view, hview, h⟩ := bind_eq_ok h

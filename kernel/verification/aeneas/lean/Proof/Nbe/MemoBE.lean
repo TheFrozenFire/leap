@@ -24,10 +24,10 @@ theorem pack_ne_empty {a b : U32} {key : U64} (h : table.pack a b = ok key)
   omega
 
 /-- Memo evaluation bypasses context-dependent terms, replays hits, and records misses at the key origin. -/
-theorem eval_memo_body (W : World) (names : verified_arena.Arena env.NameKey)
+theorem eval_memo_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hmeta : NeedsBE.FreeMetadataSpec W names) (hkey : NeedsBE.KeyEnvSpec W names) :
-    Contract.eval_memo W names (Proof.Core.body fs) := by
+    EvalSemantics W names (Proof.Core.eval_memo (Proof.Core.body fs)) := by
   intro self env e out h G Δ σ hinv hσ hb hu hterms
   dsimp only [Proof.Core.eval_memo, Proof.Core.body] at h
   obtain ⟨view, hv, h⟩ := bind_eq_ok h
@@ -95,6 +95,16 @@ theorem eval_memo_body (W : World) (names : verified_arena.Arena env.NameKey)
           have hinv3 := hinv2.setEval hwrite (pack_val hpack) (hτ.mono hx2) ha hsc
             (by rw [henvOrigin]; exact hua)
             (by rw [henvOrigin]; exact hat.evidence trivial)
+            (by
+              intro n hn hτn
+              have hfp := guarded_eval_footprint
+                { call_once := Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs }
+                (fun env e => (env, e)) ih.eval_memo_closure_1_call_once_footprint
+                self1 keyenv e _ hguard G1 Δ1 τ hinv1 hτ
+                (by rw [hf1.depth]; exact hscτ _ hb) huτ1
+                (by rw [hf1.termLocals]; exact hterms) n hinv1.prefixes hn hτn
+              obtain ⟨a', ha', hp'⟩ := hfp.2.2 val rfl
+              exact Reads.functional ha' ha ▸ hp')
           have hx3 := StoreExtends.evalTable (Rd.ofEngine names self2) table
           refine ⟨G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, hinv3,
             hx1.trans (hx2.trans hx3), fun v hv => ?_⟩
