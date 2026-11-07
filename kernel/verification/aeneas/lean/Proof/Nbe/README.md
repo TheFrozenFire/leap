@@ -96,7 +96,7 @@ No accepting path found evaluates an infer-only subject without one of these wit
 - Local origins are context identities, and evidence quantifies over current frames of the ghost local table. Snapshot origins (a context and its locals at creation) cannot certify memos of a closure whose term's locals the store creates later, on evaluation; a context's locals are fixed once created, so every current frame of the context agrees on them.
 - Memo and cache origins are the origins of the handles they are keyed by, not of the frame that wrote them, so that independent values replay across contexts; writers therefore need evidence at the key's origin, which contracts provide through `AtOrigin`.
 - The `DomainContract` premise on the memo's origin is replaced by input usability, required of every contract.
-- Leaf satisfaction quantifies over every view a head's type realizes; the binder lemma (`BinderSat`) is where realization meanings are shown to agree.
+- Leaf satisfaction is membership in the meaning of every view a head's type realizes, which agree by `RealizesDenote`; grading of views comes from readiness (`readyViewsGraded`).
 - Open: a scope identity is keyed by the universe parameters and the unsafe/partial flags, while the ghost records parameters only and full-grade judgments require safe declarations, so unsafe or partial checks have no derivations yet; an issued scope identity equal to `ANY_SCOPE` (after 2³²−1 scopes) would be misread as scope-independent.
 
 ## Ownership
