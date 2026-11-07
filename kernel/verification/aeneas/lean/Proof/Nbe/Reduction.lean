@@ -243,7 +243,7 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   store := by
-    refine ⟨h.store.extended, fun w n l c sp hw => h.store.classes w n l c sp ?_⟩
+    refine ⟨h.store.extended, (fun w n l c sp hw => h.store.classes w n l c sp ?_), h.store.spines⟩
     rw [← slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w]
     exact hw
   cache := h.cache.setWhnf hi hs ha hd hsc hu hev

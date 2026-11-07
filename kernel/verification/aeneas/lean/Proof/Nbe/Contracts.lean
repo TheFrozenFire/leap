@@ -1,5 +1,6 @@
 import Proof.Nbe.Lookup
 import Proof.Nbe.Use
+import Proof.Nbe.SpineMetadata
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
 
@@ -57,11 +58,12 @@ structure FrameMatches (W : World) (names : verified_arena.Arena env.NameKey) (�
     Kernel.Model.FiniteMap.lookup en.s.local_ids.contents (en.s.context, i, ty, value) = some v →
     ∃ l, Δ.locals i.val = some l ∧ ReadsVal (Rd.ofEngine names en) v (l.code i.val)
 
-/-- Store facts outside the caches: the extension table, and the classes of
-constant heads, which fit the world. -/
+/-- Store facts outside the caches: the extension table, constant-head classes
+that fit the world, and spine length and projection metadata. -/
 structure StoreInv (W : World) (R : Rd) : Prop where
   extended : ExtendedOK R
   classes : ∀ v n l c sp, R.slotVal v = some (.Neutral (.Const n l c) sp) → W.ClassFits n c
+  spines : SpineMetadata R.s.spines
 
 /-- The evaluator's invariant in frame `Δ`: the frame, current for the ghost
 local table and with its checking scope issued at its universe parameters; the
