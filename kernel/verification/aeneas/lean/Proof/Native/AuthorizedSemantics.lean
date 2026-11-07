@@ -1,4 +1,5 @@
 import Proof.Native.PackageLayout
+import Proof.Native.LoaderNames
 
 open Aeneas Aeneas.Std Result ConLeche ConLeche.SetTheory ConLeche.SetModel
 
@@ -31,7 +32,6 @@ theorem native_of_authorizedWorld {W : World} {R : Reading V}
     (hl : ∀ version, NativeReferenceLayout (pins version).image)
     (hp : ∀ version, NativePackageLayout (pins version).reference (pins version).image)
     (ha : Reader.NamesCoherent R.env)
-    (hb : ∀ version, Reader.NamesCoherent (pins version).reference.input.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
     (hn : NativeDispatchNames W R)
@@ -50,6 +50,6 @@ theorem native_of_authorizedWorld {W : World} {R : Reading V}
   have hd' : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W'.natOp n) := hd
   exact native_of_conservative_support (readingMatches_authorizedWorld hR) pins sources hl clean hc
-    (nativePackagesRead_of_authorized pins ha hb hd' hn' hr hw (fun _ h => h) hp)
+    (nativePackagesRead_of_authorized pins ha (fun version => (pins version).names_coherent) hd' hn' hr hw (fun _ h => h) hp)
 
 end Kernel.Proof.Native
