@@ -31,29 +31,35 @@ theorem ValDenotes.rigid_inv {W : World} {R : Reading V} {Δ θ k ty x}
   | lam | pi | lamType | sort | nat | str => cases ha
 
 /-- **The rigid-head case of `VTypeSound`.** A rigid variable's derived type is
-its recorded type; its value is a member of every view that type realizes by
-leaf satisfaction, so it is graded and satisfies the membership and infer-only
-clauses, at either grade. -/
-theorem vtypeSound_rigid {W : World} {R : Reading V} {g : Grade} {Δ θ k ty τ x T}
+its recorded type; its value lies in every view that type realizes by leaf
+satisfaction, and the views of the ready type are graded, so it satisfies the
+membership and infer-only clauses, at either grade. -/
+theorem vtypeSound_rigid {W : World} {R : Reading V} (hGV : ReadyViewsGraded W R) {g : Grade}
+    {Δ θ k ty τ x T} (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ)
     (hleaf : LeafSat W R Δ θ (.neutral (.rigid k ty) []))
     (ht : VTypeD W Δ g (.neutral (.rigid k ty) []) τ)
-    (hx : ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x) (hT : TypeRealizes W Δ R θ τ T) :
+    (hx : ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x) (hτ : ReadyType W Δ τ)
+    (hT : TypeRealizes W Δ R θ τ T) :
     (g = .full → ValGraded W R Δ θ (.neutral (.rigid k ty) []) ∧ IOMem T x) ∧
       IORelN (CVal.neutral (.rigid k ty) []).IsNeutral T x := by
-  rw [vtype_rigid_inv ht] at hT
+  rw [vtype_rigid_inv ht] at hT hτ
   rw [hx.rigid_inv]
-  have hm : IOMem T (θ.rigid k ty) := hleaf.head T hT
+  have hty : LeafSat W R Δ θ ty := fun h hin => hleaf h (.headTy (.rigid hin))
+  have hm : IOMem T (θ.rigid k ty) := ⟨hGV Δ θ ty T hSW hFS hty hτ hT, hleaf.head T hT⟩
   exact ⟨fun _ => ⟨.gHead, hm⟩, IORelN.of_mem hm⟩
 
-/-- `VTypeSound` holds on every rigid variable, at either grade. -/
-theorem vtypeSound_rigid_case (W : World) (R : Reading V) (g : Grade) :
+/-- `VTypeSound` holds on every rigid variable, at either grade, given the
+graded-views lemma. -/
+theorem vtypeSound_rigid_case (W : World) (R : Reading V) (hGV : ReadyViewsGraded W R)
+    (g : Grade) :
     ∀ Δ θ k ty τ x T, SemWorld W R → FrameSat W R Δ θ →
       LeafSat W R Δ θ (.neutral (.rigid k ty) []) → VTypeD W Δ g (.neutral (.rigid k ty) []) τ →
       ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x →
-      (g = .io → ∃ A, ReadyVal W Δ (.neutral (.rigid k ty) []) A) → TypeRealizes W Δ R θ τ T →
+      (g = .io → ∃ A, ReadyVal W Δ (.neutral (.rigid k ty) []) A) → ReadyType W Δ τ →
+      TypeRealizes W Δ R θ τ T →
       (g = .full → ValGraded W R Δ θ (.neutral (.rigid k ty) []) ∧ IOMem T x) ∧
         IORelN (CVal.neutral (.rigid k ty) []).IsNeutral T x :=
-  fun _ _ _ _ _ _ _ _ _ hl ht hx _ hT => vtypeSound_rigid hl ht hx hT
+  fun _ _ _ _ _ _ _ hSW hFS hl ht hx _ hτ hT => vtypeSound_rigid hGV hSW hFS hl ht hx hτ hT
 
 /-! ## Instantiating `∀ A : Type, A` at a Π type -/
 

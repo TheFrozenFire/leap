@@ -226,7 +226,6 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
     cases hl
     refine ⟨fun T hT => ?_, fun _ h => by cases h⟩
     rw [TypeRealizes.sort_inv hT]
-    refine ⟨IsTy_univ 0, ?_⟩
     show (unitSet : V) ∈ˢ univ 0
     rw [univ_zero]
     exact unitSet_mem
@@ -243,7 +242,6 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
       rw [eval_type hβ] at hB
       have hB' : ∀ x, x ∈ˢ (unitSet : V) → B x = .atom (univ 1) := fun x hx =>
         TypeRealizes.sort_inv (hB x hx)
-      refine ⟨⟨unitSet_isTy, fun x hx => by rw [hB' x hx]; exact IsTy_univ 1⟩, ?_⟩
       simp only [TypeShape.meaning]
       rw [piV_congr fun x hx => by rw [hB' x hx]]
       exact tFam_mem

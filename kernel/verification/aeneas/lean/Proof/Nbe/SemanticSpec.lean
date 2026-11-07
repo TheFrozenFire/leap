@@ -114,10 +114,10 @@ structure SemWorld (W : World) (R : Reading V) : Prop where
     s = appN C (ps ++ (List.range fields.val).map fun i => field (i + 1) s)
 
 /-- The term-level locals of the frame are satisfied: each local's value lies
-in every type view its type realizes, and a let-local equals its defining
-term's denotation. -/
+in the meaning of every type view its type realizes, and a let-local equals its
+defining term's denotation. -/
 def FrameSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : Prop :=
-  ∀ i l, Δ.locals i = some l → (∀ T, TypeRealizes W Δ R θ l.ty T → IOMem T (θ.loc l.id)) ∧
+  ∀ i l, Δ.locals i = some l → (∀ T, TypeRealizes W Δ R θ l.ty T → θ.loc l.id ∈ˢ T.meaning) ∧
     ∀ t, l.value = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc l.id)
 
 /-- The cells a term mentions denote the corresponding values of `ρ` and carry
@@ -181,11 +181,12 @@ def ReadyWellDenoted (W : World) (R : Reading V) : Prop :=
       ∃ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y
 
 /-- **Value typing**, at grade `g`: a value with satisfied leaves belongs to
-every type view its derived type realizes (full) or, ready, satisfies it
+every type view its derived, ready type realizes (full) or, ready, satisfies it
 hereditarily (infer-only). -/
 def VTypeSound (W : World) (R : Reading V) (g : Grade) : Prop :=
   ∀ Δ θ a τ x T, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ a → VTypeD W Δ g a τ →
-    ValDenotes W R Δ θ a x → (g = .io → ∃ A, ReadyVal W Δ a A) → TypeRealizes W Δ R θ τ T →
+    ValDenotes W R Δ θ a x → (g = .io → ∃ A, ReadyVal W Δ a A) → ReadyType W Δ τ →
+    TypeRealizes W Δ R θ τ T →
     (g = .full → ValGraded W R Δ θ a ∧ IOMem T x) ∧ IORelN a.IsNeutral T x
 
 /-- **Weak head reduction**, con-leche's `RedSem`: at a valuation where a
@@ -249,6 +250,19 @@ def ReadyViewsGraded (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ τ T, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ReadyType W Δ τ →
     TypeRealizes W Δ R θ τ T → T.Graded
 
+/-- **Ready Π types have ready parts**: the domain of a ready Π type, and its
+body under a fresh variable of the domain, evaluate to ready types; a lambda's
+type's domain and inferred body are ready types. The provenance rules owe this
+where they construct Π types. -/
+def ReadyPiParts (W : World) : Prop :=
+  (∀ Δ d σ b, ReadyType W Δ (.pi d σ b) →
+    ∀ dc, EvalD W Δ σ d dc → ReadyType W Δ dc ∧
+      ∀ k β, σ.Fresh k → dc.Fresh k → EvalD W Δ (σ.push (.rigidVar k dc)) b β →
+        ReadyType W Δ β) ∧
+  ∀ Δ D σ b, ReadyType W Δ (.lamType D σ b) → ReadyType W Δ D ∧
+    ∀ k β, σ.Fresh k → D.Fresh k → InferD W Δ .io (σ.push (.rigidVar k D)) b β →
+      ReadyType W Δ β
+
 /-- **Fresh variables are invisible**: binding a rigid variable a code is fresh
 for changes none of its denotations, realizations, grading or leaf
 satisfaction. -/
@@ -260,13 +274,14 @@ def FreshInvariant (W : World) (R : Reading V) : Prop :=
     (LeafSat W R Δ θ a ↔ LeafSat W R Δ (θ.bind k d x) a)
 
 /-- **Binder extension of satisfaction**: binding a variable fresh for the
-frame's local types to a member of its domain's every view keeps the frame
+frame's local types to a member of the meaning of its domain's every view keeps
+the frame
 satisfied, and the variable itself is a satisfied, graded capture with its
 domain as its type. -/
 def BinderSat (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ k d x, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ d → d.Fresh k →
     (∀ i l, Δ.locals i = some l → l.ty.Fresh k) →
-    (∀ D, TypeRealizes W Δ R θ d D → IOMem D x) →
+    (∀ D, TypeRealizes W Δ R θ d D → x ∈ˢ D.meaning) →
     FrameSat W R Δ (θ.bind k d x) ∧ LeafSat W R Δ (θ.bind k d x) (.rigidVar k d) ∧
       ∀ g : Grade, ∃ c : CaptureCert W Δ R (θ.bind k d x) (.rigidVar k d),
         g = .full → IOMem c.shape c.meaning

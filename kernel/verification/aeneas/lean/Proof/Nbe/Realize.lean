@@ -205,11 +205,12 @@ inductive HeadInEnv : CHead → CEnv → Prop
 
 end
 
-/-- A rigid or local head's value lies in every type view its type realizes,
-and a let-local's value is its defining term's denotation. -/
+/-- A rigid or local head's value lies in the meaning of every type view its
+type realizes, and a let-local's value is its defining term's denotation.
+Grading of the views comes from the type's readiness, not from the leaf. -/
 def HeadSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : CHead → Prop
-  | .rigid k ty => ∀ T, TypeRealizes W Δ R θ ty T → IOMem T (θ.rigid k ty)
-  | .loc id _ ty val => (∀ T, TypeRealizes W Δ R θ ty T → IOMem T (θ.loc id)) ∧
+  | .rigid k ty => ∀ T, TypeRealizes W Δ R θ ty T → θ.rigid k ty ∈ˢ T.meaning
+  | .loc id _ ty val => (∀ T, TypeRealizes W Δ R θ ty T → θ.loc id ∈ˢ T.meaning) ∧
       ∀ t, val = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc id)
   | .const .. => True
 
