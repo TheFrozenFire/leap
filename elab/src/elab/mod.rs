@@ -4,6 +4,7 @@ pub mod binders;
 pub mod congr;
 pub mod conv;
 pub mod decl;
+pub mod dep_rw;
 pub mod elim;
 pub mod ext;
 pub mod goal;
@@ -726,6 +727,10 @@ impl<C: Core> Elab<C> {
         let k = stx.kind();
         let kk = &self.k;
         if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription && false || k == kk.hole || k == kk.synthetic_hole {
+            return true;
+        }
+        // `isTacticBlock` and `isExplicitApp`.
+        if k == kk.by_tactic || k == kk.app && stx.arg(0).kind() == kk.explicit {
             return true;
         }
         if k == kk.fun_ {

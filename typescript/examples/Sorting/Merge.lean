@@ -1,5 +1,5 @@
 import JS.Verify
-import Sorting.Order
+import Sorting.Proofs
 
 /-!
 # Merge sort
@@ -34,15 +34,6 @@ theorem bounds_iff {result left right : Array JS.Number} {i j : Nat} :
     refine ⟨fun b hb => h _ hx _ (List.mem_append_left _ ?_), fun b hb => h _ hx _ (List.mem_append_right _ ?_)⟩
     · exact List.mem_drop_iff_getElem.mpr ⟨b - i, by simp; omega, by simp [Nat.add_sub_cancel' hb.1]⟩
     · exact List.mem_drop_iff_getElem.mpr ⟨b - j, by simp; omega, by simp [Nat.add_sub_cancel' hb.1]⟩
-
-theorem sorted_drop_head {xs : Array JS.Number} (hs : Sorted xs) {i : Nat} (h : i < xs.size) :
-    ∀ b ∈ xs.toList.drop (i + 1), le xs[i] b := by
-  have := hs.sublist (List.drop_sublist i _)
-  rw [List.drop_eq_getElem_cons (by simpa using h), List.pairwise_cons] at this
-  simpa using this.1
-
-theorem mem_drop_succ {l : List α} {b : α} (hb : b ∈ l.drop (i + 1)) : b ∈ l.drop i := by
-  rw [← List.tail_drop] at hb; exact List.mem_of_mem_tail hb
 
 theorem mergeLoop.invariant_preserved_40 := by
   unfold mergeLoop.invariant at hinv ⊢

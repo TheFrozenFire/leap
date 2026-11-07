@@ -1,6 +1,7 @@
 import JS.Import
 import JS.Logic
 import JS.Verify.State
+import JS.Verify.Display
 
 namespace JS.Logic
 
@@ -169,10 +170,11 @@ open Command Term in
 @[command_elab Lean.Parser.Command.eoi] def elabEoi : CommandElab := fun _ => do
   let env ← Lean.getEnv
   for o in obligations.getState env do
-    if o.residual then
-      logErrorAt o.ref m!"{o.pos}: {o.what} not proved: prove `theorem {o.name} := …` in this file{indentExpr o.type}"
-    else if !o.generated then
-      logErrorAt o.ref m!"{o.pos}: {o.what} waits for {o.deps.filter (!env.contains ·)}"
+    withScope (fun _ => o.scope) do
+      if o.residual then
+        logErrorAt o.ref m!"{o.pos}: {o.what} not proved: prove `theorem {o.name} := …` in this file{indentExpr o.type}"
+      else if !o.generated then
+        logErrorAt o.ref m!"{o.pos}: {o.what} waits for {o.deps.filter (!env.contains ·)}"
 
 /-- Lists the open obligations of the contracts in a TypeScript module verified earlier in this file. -/
 elab "#ts_obligations " path:str : command => do
@@ -201,9 +203,13 @@ elab "verify_ts " path:str : command => withRef path do
   unless out.stdout.startsWith header do throwError "invalid generated Lean header"
   let commands := (out.stdout.drop header.length).toString
   let stx ← ofExcept (Parser.runParserCategory (← Lean.getEnv) `command commands file.toString)
+  let before ← Lean.getEnv
+  unless (← getOptions).contains `ts.pp do
+    modifyScope fun scope => { scope with opts := scope.opts.setBool `ts.pp true }
   modifyEnv fun env => Contract.verifyRef.setState env path
   withReader (fun ctx => { ctx with fileName := file.toString, fileMap := commands.toFileMap }) do
     elabCommand stx
+  liftCoreM (Verify.registerModels before)
 
 end JS
 

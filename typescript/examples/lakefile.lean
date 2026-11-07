@@ -13,6 +13,10 @@ input_dir generatedSources where
   path := "generated"
   text := true
 
+input_dir theAlgorithmsSources where
+  path := "thealgorithms"
+  text := true
+
 input_file generator where
   path := "../parse/verify.ts"
   text := true
@@ -40,3 +44,15 @@ lean_lib Sorting where
 @[default_target]
 lean_lib Generated where
   extraDepTargets := #[`generatedSources, `generator, `parser, `serializer, `contracts, `specDeclaration]
+
+lean_lib Lib where
+  weakLeanArgs := #["-j1"]
+
+@[default_target]
+lean_lib TheAlgorithms where
+  weakLeanArgs := #["-j1"]
+  extraDepTargets := #[`theAlgorithmsSources, `generator, `parser, `serializer, `contracts, `specDeclaration]
+
+@[default_target]
+lean_lib Display where
+  weakLeanArgs := #["-j1"]
