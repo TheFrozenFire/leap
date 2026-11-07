@@ -149,8 +149,10 @@ impl<C: Core> Elab<C> {
             if erw {
                 self.rw_transparency = T::Default;
             }
+            self.rw_occs = self.rw_config_occs(&stx.arg(1))?;
             let r = self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals);
             self.rw_transparency = T::Reducible;
+            self.rw_occs = None;
             r?;
             if k != self.k.tactic_rewrite {
                 // `rw` is `rewrite` followed by `try (with_reducible rfl)`.
@@ -442,6 +444,27 @@ impl<C: Core> Elab<C> {
             *goals = out;
             return Ok(());
         }
+        if k == kk.tactic_swap {
+            // Batteries' `swap` is `pick_goal 2`.
+            if goals.len() < 2 {
+                return err("swap: not enough goals");
+            }
+            let g = goals.remove(1);
+            goals.insert(0, g);
+            return Ok(());
+        }
+        if k == kk.tactic_split_ands {
+            // Batteries' `split_ands` is `repeat' refine And.intro ?_ ?_`.
+            let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
+            let intro = self.m.n("And.intro");
+            let t = Syntax::node(self.k.app, vec![Syntax::ident(intro), Syntax::node(self.k.null, vec![hole.clone(), hole])]);
+            let mut out = Vec::new();
+            for g in std::mem::take(goals) {
+                self.repeat_prime(&t, g, &mut out)?;
+            }
+            *goals = out;
+            return Ok(());
+        }
         if k == kk.tactic_repeat {
             // `repeat t`: `first | (t; repeat t) | skip`, on the main goal each time.
             for _ in 0..100_000 {
@@ -510,6 +533,20 @@ impl<C: Core> Elab<C> {
             return r;
         }
         err(format!("tactic not supported: {}", self.m.st_ref().names.display(k)))
+    }
+
+    /// Lean's `repeat'` of the `refine` term `t` from goal `g`: on each new goal again, a goal kept
+    /// where it fails.
+    fn repeat_prime(&mut self, t: &Syntax, g: u32, out: &mut Goals) -> R<()> {
+        let mut gs = vec![g];
+        if self.backtracking(&mut gs, |me, gs| me.tac_refine(t, gs)).is_err() {
+            out.push(g);
+            return Ok(());
+        }
+        for g2 in gs {
+            self.repeat_prime(t, g2, out)?;
+        }
+        Ok(())
     }
 
     /// Run `f` on the goals; on failure restore the state and the goals (Lean's tactic
@@ -971,6 +1008,36 @@ impl<C: Core> Elab<C> {
             }
         }
         err("use_discharger: failed")
+    }
+
+    /// The occurrences of `rw`'s configuration (`(occs := [n, …])`, a list being `.pos`); other
+    /// configuration items are not supported.
+    fn rw_config_occs(&mut self, cfg: &Syntax) -> R<Option<Vec<u32>>> {
+        let mut occs = None;
+        for item in cfg.arg(0).args() {
+            let it = item.arg(0);
+            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string());
+            if it.kind() != self.m.n("Lean.Parser.Tactic.valConfigItem") || key.as_deref() != Some("occs") {
+                return err("rw: unsupported configuration");
+            }
+            let mut v = it.arg(3);
+            let mut ns = Vec::new();
+            loop {
+                let head = if v.kind() == self.k.app { v.arg(0).ident_name() } else { v.ident_name() };
+                let head = head.map(|n| self.m.st().names.erase_macro_scopes(n)).map(|n| self.m.st_ref().names.display(n).to_string());
+                match head.as_deref() {
+                    Some("List.nil") if v.kind() != self.k.app => break,
+                    Some("List.cons") if v.kind() == self.k.app && v.arg(1).nargs() == 2 => {
+                        let Some(n) = v.arg(1).arg(0).arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("rw: occurrence expected") };
+                        ns.push(n);
+                        v = v.arg(1).arg(1);
+                    }
+                    _ => return err("rw: unsupported occurrences"),
+                }
+            }
+            occs = Some(ns);
+        }
+        Ok(occs)
     }
 
     /// Lean's `kabstract` with `occs := .pos occs`: the instances of `p` in `e`, counted from 1 in its

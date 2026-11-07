@@ -429,6 +429,8 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
       | .perCtor arity fields => [("arity", toJson arity), ("fields", toJson fields)]
   if let some info := Elab.Structural.eqnInfoExt.find? env n then
     o.emit [("structuralRec", j), ("recArgPos", info.recArgPos)]
+  if (Elab.WF.eqnInfoExt.find? env n).isSome then o.emit [("wfRec", j)]
+  if (Elab.PartialFixpoint.eqnInfoExt.find? env n).isSome then o.emit [("partialFixpoint", j)]
   -- A theorem whose statement has `no_index` annotations, which the kernel export drops: the keys
   -- of the simp theorems `simp [n]` and `simp [← n]` make of it.
   if let some (.thmInfo t) := env.find? n then

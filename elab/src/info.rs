@@ -261,6 +261,10 @@ pub struct Info {
     /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
     /// returns before Lean's own.
     pub eqns: FxHashMap<Name, Vec<Name>>,
+    /// Definitions by well-founded recursion and by `partial_fixpoint`, `inductive_fixpoint` or
+    /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
+    pub wf_rec: FxHashSet<Name>,
+    pub partial_fixpoint: FxHashSet<Name>,
 }
 
 /// A user congruence theorem: its name, the positions of its hypotheses, its priority.
@@ -519,6 +523,12 @@ impl Info {
             "eqns" => {
                 let thms = v["thms"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
                 self.eqns.insert(name(names, x), thms);
+            }
+            "wfRec" => {
+                self.wf_rec.insert(name(names, x));
+            }
+            "partialFixpoint" => {
+                self.partial_fixpoint.insert(name(names, x));
             }
             "defeq" => {
                 self.defeq.insert(name(names, x));
