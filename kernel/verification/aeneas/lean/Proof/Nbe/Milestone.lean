@@ -82,7 +82,7 @@ theorem idType_inst (d a : CVal) (k : Nat) (ty : CVal) (ha : a = .neutral (.rigi
   exact .vNeutral .headRigid .spineNil
 
 /-- The capture of type `Sort u` carries a certificate with its own type. -/
-noncomputable def captureCert (M : Model V) (hg : M.graded empty) (k u : Nat) :
+noncomputable def captureCert (M : Model V) (k u : Nat) :
     CaptureCert idWorld idFrame M emptyValuation (.neutral (.rigid k (.sort fun _ => u)) []) where
   type := .sort fun _ => u
   shape := .atom (univ u)
@@ -90,7 +90,7 @@ noncomputable def captureCert (M : Model V) (hg : M.graded empty) (k u : Nat) :
   typing := .vNeutral .headRigid .spineNil
   realizes := .rSort
   denotes := .rigid
-  graded := hg
+  graded := .gHead
   claim := IORelN.of_mem ⟨IsTy_univ u, empty_mem_univ u⟩
 
 theorem univ_zero_ne_one : (univ 0 : V) ≠ univ 1 := by
