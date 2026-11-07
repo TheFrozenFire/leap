@@ -34,3 +34,6 @@ lean_lib Generated where
 
 @[default_target]
 lean_lib GeneratedProperties
+
+@[default_target]
+lean_lib Display

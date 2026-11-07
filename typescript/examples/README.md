@@ -29,3 +29,19 @@ A link proof is what the frontend generates for a program. Per program it consis
 The record links state fresh-container or input-identity contracts and preserve caller cells. The argument-array effect instead preserves the caller state after replacing the designated array by the shallow result, retaining its original location. Its ownership hypotheses identify an earlier realm whose cells remain untouched. The generator documentation states the remaining syntax, ownership and invariant limits.
 
 The [generator documentation](../parse/README.md#generating-verified-shallow-models) describes the accepted syntax, invariant and size analysis, source diagnostics and rejection tests. Lake tracks the TypeScript sources and generator files as dependencies, so editing a program or the translator rechecks the generated links.
+
+## TypeScript display and counterexamples
+
+Import `JS.Verify` and use `set_option ts.pp true` to display the shallow model vocabulary in goals and hovers. `verify_ts` enables this option in its surrounding scope. Set `ts.pp false` to inspect the Lean representation. Proofs still use ordinary Lean syntax: the display translates comparisons to `<`, `<=`, `===` and `!==`, array sizes and extracts to `.length` and `.slice(...)`, immutable pushes to `[...xs, x]`, Number arithmetic to `+`, `-` and `*`, model applications to calls, and generated records to object literals. Number bit patterns print as round-tripping decimal literals, with `NaN`, infinities and `-0` preserved; UTF-16 strings preserve lone surrogates as `\uXXXX` escapes. Expressions outside this vocabulary retain their Lean notation.
+
+[`Display.lean`](Display.lean) checks the presentation on the generated models and a sort-proof goal. It also demonstrates `#ts_check`:
+
+```lean
+#ts_check ∀ left right : Array JS.Number,
+  Sorting.Sorted left → Sorting.Sorted right →
+    Sorting.Sorted (Sorting.merge left right)
+```
+
+The command evaluates executable models on 512 repeatable edge-case and pseudorandom inputs and reports the first falsifying assignment in TypeScript syntax. The merge conjecture fails because the singleton inputs can contain NaN, even though each input is sorted. `#ts_check ∀ xs : Array JS.Number, (Sorting.mergeSort xs).size = xs.size` exercises a true property and reports that no counterexample was found. This is bounded testing, not a proof; the kernel-checked correctness theorems remain in `Sorting/Proofs.lean`.
+
+Inputs may be `JS.Number`, `Nat`, `Int`, `Bool`, `JS.JSString`, small arrays of these, or generated records. Number cases include both zeros, NaN payloads, infinities, subnormals and safe-integer boundaries; string cases include lone and paired surrogates. State the property with leading universally quantified inputs followed by decidable preconditions and a decidable conclusion. An executable `Decidable` instance is required; unsupported input types and non-executable propositions produce an error. Inside a proof, `ts_counterexample` tests the current goal with local hypotheses as preconditions, reports the same diagnostic, and leaves the proof goal untouched.

@@ -1,5 +1,6 @@
 import JS.Import
 import JS.Logic
+import JS.Verify.Display
 
 namespace JS.Logic
 
@@ -80,8 +81,12 @@ elab "verify_ts " path:str : command => withRef path do
   unless out.stdout.startsWith header do throwError "invalid generated Lean header"
   let commands := (out.stdout.drop header.length).toString
   let stx ← ofExcept (Parser.runParserCategory (← Lean.getEnv) `command commands file.toString)
+  let before ← Lean.getEnv
+  unless (← getOptions).contains `ts.pp do
+    modifyScope fun scope => { scope with opts := scope.opts.setBool `ts.pp true }
   withReader (fun ctx => { ctx with fileName := file.toString, fileMap := commands.toFileMap }) do
     elabCommand stx
+  liftCoreM (Verify.registerModels before)
 
 end JS
 
