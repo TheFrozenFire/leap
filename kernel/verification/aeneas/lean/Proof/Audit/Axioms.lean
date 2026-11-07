@@ -19,6 +19,11 @@ import Proof.Inductive.RestoredTypeChecking
 import Proof.Inductive.SuppliedComparison
 import Proof.Inductive.SuppliedInstallation
 import Proof.Inductive.SuppliedStructuralRefinement
+import Proof.Inductive.AddInstallerInvariant
+import Proof.Inductive.CheckerProposition
+import Proof.Inductive.GenerationRecursorMetadata
+import Proof.Inductive.LocalRenamingRecursor
+import Proof.Inductive.RestoredDeclarationReading
 import Proof.Levels
 import Proof.Native.Matching
 import Proof.Native.Numerals
