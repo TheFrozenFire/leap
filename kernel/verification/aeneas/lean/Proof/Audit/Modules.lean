@@ -12,6 +12,7 @@ import Proof.Inductive.AddInstallation
 import Proof.Inductive.AddInstallerInvariant
 import Proof.Inductive.AllocatedFieldCount
 import Proof.Inductive.AmbientLocals
+import Proof.Inductive.AppendLocalInvariant
 import Proof.Inductive.AppendTermInvariant
 import Proof.Inductive.ArgumentSlices
 import Proof.Inductive.Arity
