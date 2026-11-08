@@ -748,6 +748,7 @@ import Proof.Nbe.InferLeavesBT
 import Proof.Nbe.InferLetBT
 import Proof.Nbe.InferLoopBT
 import Proof.Nbe.InferLoopSupportBT
+import Proof.Nbe.InferPiFootprintBT
 import Proof.Nbe.InferStampBT
 import Proof.Nbe.InferSupportBT
 import Proof.Nbe.InstantiatePrefix
