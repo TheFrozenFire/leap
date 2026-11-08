@@ -668,6 +668,7 @@ import Proof.Nbe.ConversionActions
 import Proof.Nbe.ConversionEffects
 import Proof.Nbe.CoreApplications
 import Proof.Nbe.CoreOrder
+import Proof.Nbe.CoreSpec
 import Proof.Nbe.DeclInversion
 import Proof.Nbe.DeclRules
 import Proof.Nbe.DeclSubst
