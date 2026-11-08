@@ -1,5 +1,6 @@
 import Proof.Nbe.SemanticSpec
 import Proof.Nbe.SemanticView
+import Proof.Nbe.SemanticCompleteRuns
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -15,8 +16,18 @@ one of the realizations its body admits, and its witnesses are not recorded.
 For codes that are not λ types the atom certificate is the denotation, so
 the restated statements give the raw ones there (`ConvSound.denotes`).
 
+The statements relating a type code to its views are restated over the
+selected views of directly witnessed certificates (`ViewCert.Direct`), where a
+view is a realization (`ViewDen.realizes`). An instantiation certificate
+records no typing of its argument, and its view, the instantiated code's
+fibre, need not mean the instantiated type's denotation
+(`EvalObstruction.inst_view_not_denotation`).
+
 - `ConvSound`: con-leche's `DefEqSem` on certified endpoints;
-- `Fundamental`: the fundamental theorem, given conversion soundness. -/
+- `Fundamental`: the fundamental theorem, given conversion soundness;
+- `InferSoundFull`, `VTypeSound`, `InstSound`, `ReadyViewsGraded`: full
+  inference, value typing, typed instantiation and the grading of views, over
+  selected views. -/
 
 universe v
 
@@ -46,5 +57,45 @@ given conversion soundness. -/
 def Fundamental (W : World) (R : Reading V) : Prop :=
   ConvSound W R → EvalSound W R ∧ ReadySound W R ∧ RealizesDenote W R ∧ ReadyRealizes W R ∧
     ReadyWellDenoted W R ∧ ReadyPiParts W ∧ WhnfSound W R
+
+/-- **Full inference.** A fully checked term is well-denoted and belongs to the
+selected view of its inferred type through every directly witnessed
+certificate; that view is graded. -/
+def InferSoundFull (W : World) (R : Reading V) : Prop :=
+  ∀ Δ θ σ e τ ρ y κ w T, SemWorld W R → FrameSat W R Δ θ → CapturesSat W R Δ θ .full σ e ρ →
+    InferD W Δ .full σ e τ → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
+    ViewCert.OK W Δ κ τ w → κ.Direct τ → ViewDen W R Δ κ θ τ T →
+    TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e ∧ T.Graded ∧ IOMem T y
+
+/-- **Value typing**, at grade `g`: a complete value with satisfied leaves, in
+a complete frame, belongs to the selected view of its derived, ready type
+through every directly witnessed certificate (full) or, ready, satisfies it
+hereditarily (infer-only). -/
+def VTypeSound (W : World) (R : Reading V) (g : Grade) : Prop :=
+  ∀ Δ θ a τ x κ w T, SemWorld W R → FrameSat W R Δ θ → FrameComplete W Δ → CVal.Complete W a →
+    LeafSat W R Δ θ a → VTypeD W Δ g a τ → ValDenotes W R Δ θ a x → (g = .io → ∃ A, ReadyVal W Δ a A) →
+    ReadyTypeSat W R Δ θ τ → ViewCert.OK W Δ κ τ w → κ.Direct τ → ViewDen W R Δ κ θ τ T →
+    (g = .full → ValGraded W R Δ θ a ∧ IOMem T x) ∧ IORelN a.IsNeutral T x
+
+/-- **Typed instantiation**: instantiating a Π-like code with typed captures,
+complete in a complete frame, through a directly witnessed certificate's
+selected view, by a checked, domain-compatible, complete argument in the
+view's domain, yields a type whose selected view through every directly
+witnessed certificate means the view's fibre at the argument. The views
+themselves may differ: a variable fibre is an atom while the instantiated
+type may be a Π (`SemanticCases.inst_views_differ`). -/
+def InstSound (W : World) (R : Reading V) : Prop :=
+  ∀ Δ θ p a τ κp wp code D B x κ w T, SemWorld W R → FrameSat W R Δ θ → FrameComplete W Δ →
+    CVal.Complete W p → ValComplete W a → LeafSat W R Δ θ p → LeafSat W R Δ θ a →
+    ViewCert.OK W Δ κp p wp → κp.Direct p → ViewDen W R Δ κp θ p (.pi code D B) → ValDenotes W R Δ θ a x →
+    x ∈ˢ D → PiCapturesSat W R Δ θ p → InstCompatible W Δ p a → InstD W Δ p a τ →
+    ViewCert.OK W Δ κ τ w → κ.Direct τ → ViewDen W R Δ κ θ τ T → T.meaning = (B x).meaning
+
+/-- **The selected views of a ready type are graded**, through directly
+witnessed certificates, for a complete type in a complete frame. -/
+def ReadyViewsGraded (W : World) (R : Reading V) : Prop :=
+  ∀ Δ θ τ κ w T, SemWorld W R → FrameSat W R Δ θ → FrameComplete W Δ → CVal.Complete W τ →
+    LeafSat W R Δ θ τ → ReadyTypeSat W R Δ θ τ → ViewCert.OK W Δ κ τ w → κ.Direct τ →
+    ViewDen W R Δ κ θ τ T → T.Graded
 
 end Kernel.Proof.Nbe

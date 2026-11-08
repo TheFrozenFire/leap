@@ -186,14 +186,6 @@ neutral value. A bound variable holding a lambda is not a neutral subject. -/
 def SubjectNeutral (W : World) (Δ : Ctx) (σ : CEnv) (e : Std.U32) : Prop :=
   ∃ v, EvalD W Δ σ e v ∧ v.IsNeutral
 
-/-- **Full inference.** A fully checked term is well-denoted and belongs to the
-type view its inferred type realizes; that view is graded. -/
-def InferSoundFull (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ σ e τ ρ y T, SemWorld W R → FrameSat W R Δ θ → CapturesSat W R Δ θ .full σ e ρ →
-    InferD W Δ .full σ e τ → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
-    TypeRealizes W Δ R θ τ T →
-    TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e ∧ T.Graded ∧ IOMem T y
-
 /-- **Full-grade realization.** The type a full check infers has a graded,
 usable type view, and the checked term has a denotation. Infer-only
 realization stays delayed: an unchecked lambda's type is a suspended inference. -/
@@ -235,15 +227,6 @@ def ReadyWellDenoted (W : World) (R : Reading V) : Prop :=
     ReadyTerm W Δ σ e τ ι → TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e ∧
       ∃ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y
 
-/-- **Value typing**, at grade `g`: a value with satisfied leaves belongs to
-every type view its derived, ready type realizes (full) or, ready, satisfies it
-hereditarily (infer-only). -/
-def VTypeSound (W : World) (R : Reading V) (g : Grade) : Prop :=
-  ∀ Δ θ a τ x T, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ a → VTypeD W Δ g a τ →
-    ValDenotes W R Δ θ a x → (g = .io → ∃ A, ReadyVal W Δ a A) → ReadyTypeSat W R Δ θ τ →
-    TypeRealizes W Δ R θ τ T →
-    (g = .full → ValGraded W R Δ θ a ∧ IOMem T x) ∧ IORelN a.IsNeutral T x
-
 /-- **Weak head reduction**, con-leche's `RedSem`: at a valuation where a good
 subject is not the proof point, its reduct is good with the same denotation. -/
 def WhnfSound (W : World) (R : Reading V) : Prop :=
@@ -264,19 +247,8 @@ def PiCapturesSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : CV
   | .pi _ σ _ | .lamType _ σ _ => ∀ i c, σ.cell i = some c → ∃ A, ReadySat W R Δ θ c A
   | _ => False
 
-/-- **Typed instantiation**: instantiating a realized Π view with typed
-captures by a checked, domain-compatible argument in its domain yields a type whose view means the
-view's fibre at the argument. The views themselves may differ: a variable
-fibre is an atom while the instantiated type may be a Π
-(`SemanticCases.inst_views_differ`). -/
-def InstSound (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ p a τ code D B x T, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ p →
-    LeafSat W R Δ θ a → TypeRealizes W Δ R θ p (.pi code D B) → ValDenotes W R Δ θ a x →
-    x ∈ˢ D → PiCapturesSat W R Δ θ p → InstCompatible W Δ p a → InstD W Δ p a τ → TypeRealizes W Δ R θ τ T →
-    T.meaning = (B x).meaning
-
 /-- **Directional view refinement** for infer-only transport: under the
-premises of `InstSound`, whatever satisfies the fibre's view hereditarily
+premises of typed instantiation, on realizations, whatever satisfies the fibre's view hereditarily
 satisfies the instantiated type's view. -/
 def InstRefines (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ p a τ code D B x T, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ p →
@@ -285,10 +257,14 @@ def InstRefines (W : World) (R : Reading V) : Prop :=
     ∀ y, IORel (B x) y → IORel T y
 
 /-- **Realization meets denotation**: a type view's meaning is every
-denotation of its code, for a ready, graded type code with satisfied leaves. -/
+denotation of its code, for a ready, graded type code with satisfied leaves
+that is not a λ type. A λ type denotes through any of the realizations its
+body admits; a directly witnessed one denotes its selected view's meaning
+(`ViewDen.lamType_denotes`). -/
 def RealizesDenote (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ τ T y, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ValGraded W R Δ θ τ →
-    ReadyTypeSat W R Δ θ τ → TypeRealizes W Δ R θ τ T → ValDenotes W R Δ θ τ y → T.meaning = y
+    ReadyTypeSat W R Δ θ τ → ¬ τ.IsLamType → TypeRealizes W Δ R θ τ T → ValDenotes W R Δ θ τ y →
+    T.meaning = y
 
 /-- **Ready types have views**: a satisfied, graded type ready at a sort, with
 satisfied leaves, realizes some type view. Full-grade result realization
@@ -296,11 +272,6 @@ satisfied leaves, realizes some type view. Full-grade result realization
 def ReadyRealizes (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ τ, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ValGraded W R Δ θ τ →
     ReadyTypeSat W R Δ θ τ → ∃ T, TypeRealizes W Δ R θ τ T
-
-/-- **The views of a ready type are graded.** -/
-def ReadyViewsGraded (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ τ T, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ReadyTypeSat W R Δ θ τ →
-    TypeRealizes W Δ R θ τ T → T.Graded
 
 /-- **Ready Π types have ready parts**: the domain of a Π type ready at a sort,
 and its body under a fresh variable of the domain, evaluate to types ready at

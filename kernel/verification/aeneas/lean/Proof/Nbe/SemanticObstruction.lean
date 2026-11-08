@@ -498,6 +498,65 @@ theorem not_leafSatPreserved :
   exact hng (h frame junkVal σ0 _ _ _ _ hFS (fun _ _ hc => by simp [σ0, CEnv.cell, CEnv.cells] at hc)
     hev 0 _ hc)
 
+/-! ### An instantiation certificate's view is not the instantiated type's denotation -/
+
+/-- The type of `λ x : Prop, x`. -/
+def idPropType : CVal := .lamType propV σ0 4#u32
+
+/-- A neutral type `T`, and an argument `a : T`. -/
+def nType : CVal := .rigidVar 7 propV
+def nArg : CVal := .rigidVar 8 nType
+
+/-- The certificate of `idPropType`'s view: its domain `Prop`, at level `0`. -/
+def idPropCert : ViewCert := .pi propV 0 propV propV .atom .atom
+
+/-- The certificate of `idPropType` instantiated at `a`. -/
+def nCert : ViewCert := .inst idPropType idPropCert nArg
+
+/-- Every rigid variable denotes the proposition `unitSet`. -/
+noncomputable def rigidVal : Valuation V := { val with rigid := fun _ _ => unitSet }
+
+/-- **An instantiation certificate's view need not mean the instantiated
+type's denotation.** Instantiating the type of `λ x : Prop, x` at an argument
+`a : T`, for a neutral type `T`, infers `T`; the certificate records the
+instantiation, not the argument's typing, so it fits `T`. Where `a` denotes a
+proposition, the view, the fibre `Prop`, means `univ 0`, while `T` denotes only
+`unitSet`. -/
+theorem inst_view_not_denotation :
+    (∃ w, ViewCert.OK world frame nCert nType w) ∧
+      Interp world (reading (V := V)) frame nCert rigidVal nType (univ 0) ∧
+      (∀ y, ValDenotes world (reading (V := V)) frame rigidVal nType y → y = unitSet) ∧
+      (univ 0 : V) ≠ unitSet := by
+  have hcell : ∀ c, (σ0.push c).cell (0#u32 : Std.U32).val = some c := fun c => rfl
+  have hinst : ∀ c τ, DerivesS world frame (.vtype .io c τ) 3 →
+      DerivesS world frame (.inst idPropType c τ) 5 := fun c τ h =>
+    .instLamType (.inferBound node4 (hcell c) h)
+  have hokP : ViewCert.OK world frame idPropCert idPropType 7 :=
+    .pi (P := idPropType) (D := propV) (k := 0) (A := propV) (β := propV) (dc := .atom) (bc := .atom)
+      trivial .domLamType ⟨trivial, trivial⟩ trivial
+      (hinst _ _ (.vNeutral .headRigid .spineNil)) (.atom fun h => h) (.atom fun h => h)
+  refine ⟨⟨_, .inst trivial hokP (fun h => h) (fun _ _ _ h => by cases h)
+    (hinst nArg nType (.vNeutral .headRigid .spineNil))⟩, ?_, ?_, ?_⟩
+  · have hP : ViewDen world (reading (V := V)) frame idPropCert rigidVal idPropType
+        (.pi idPropType (univ 0) fun _ => .atom (univ 0)) :=
+      .pi (DV := .atom (univ 0)) (.atom .sort) fun _ _ => .atom .sort
+    have hx : ValDenotes world (reading (V := V)) frame rigidVal nArg unitSet := .rigid
+    have hxD : (unitSet : V) ∈ˢ univ 0 := univ_zero (V := V) ▸ unitSet_mem
+    exact ⟨_, .instView hP hx hxD, rfl⟩
+  · intro y h
+    unfold ValDenotes at h
+    generalize ha : SForm.val frame rigidVal nType y = f at h
+    cases h with
+    | rigid =>
+      simp only [nType, CVal.rigidVar, SForm.val.injEq] at ha
+      obtain ⟨-, rfl, -, h⟩ := ha
+      exact h
+    | _ => simp [nType, CVal.rigidVar] at ha
+  · intro h
+    have hm := unitSet_mem (V := V)
+    rw [← h] at hm
+    exact univ_not_mem_univZero 0 hm
+
 end EvalObstruction
 
 end Kernel.Proof.Nbe
