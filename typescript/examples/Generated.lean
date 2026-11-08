@@ -57,7 +57,7 @@ theorem evenLength.ensures_1 := by
 open JS.Shallow in
 theorem forOfCopy.loop_1.preserved := by
   simp only [forOfCopy.loop_1.frame, forOfCopy.loop_1.invariant] at hframe hinv
-  obtain ⟨hxs, hs, _⟩ := hframe
+  obtain ⟨hxs, _hs, _⟩ := hframe
   obtain ⟨hi, hout⟩ := hinv
   constructor
   · exact hi

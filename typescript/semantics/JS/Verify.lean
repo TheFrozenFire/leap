@@ -202,7 +202,7 @@ attribute [ts_model] Shallow.SM.seq Shallow.SM.bind Shallow.SM.step Shallow.SM.s
   Shallow.isub Shallow.imul Shallow.iushr1 Shallow.isar1 Shallow.ihalf Shallow.idx Shallow.read Shallow.upd Shallow.len
   Shallow.toIntP_floor_half Shallow.lt Shallow.gt Shallow.le Shallow.ge Shallow.eq beq_iff_eq Shallow.arrayOf Shallow.sliceA Shallow.pushA Shallow.slen Shallow.sidx Shallow.headTail Shallow.tmpl List.zip_cons_cons
   List.zip_nil_left List.zip_nil_right JSString.length_append Option.bind_none Option.map_none Option.map_id' Option.map_id
-  List.size_toArray List.length_cons List.length_nil Array.size_extract Array.push_extract_getElem Array.size_empty Array.size_push Array.size_append Array.append_empty Array.empty_append Array.extract_size Nat.zero_le
+  List.size_toArray List.length_cons List.length_nil Array.push_extract_getElem Array.size_empty Array.size_push Array.size_append Array.append_empty Array.empty_append Array.extract_size Nat.zero_le
   Int.natAbs_zero Int.natAbs_neg Int.toNat_zero Int.toNat_one Int.toNat_natCast Option.getD_none Option.getD_some reduceIte reduceDIte
   Int.reduceAdd Int.reduceSub Int.reduceMul Int.reduceNeg Int.reduceLE Int.reduceLT Nat.reducePow Nat.reduceLeDiff
 
@@ -601,7 +601,7 @@ elab "ts_loop " μ:ident " (" exit:term ") " "[" eqs:term,* "]" : tactic => do
   let call ← Term.exprToSyntax loop
   let simps ← eqs.getElems.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:term)
   let h := mkIdent `hexit
-  evalTactic (← `(tactic| have $h := $exit $s (by simp (disch := omega) only [ts_model, $simps,*] <;> rfl)))
+  evalTactic (← `(tactic| have $h := $exit $s (by simp_all only [ts_model, $simps,*] <;> simp (disch := omega) only [ts_model, $simps,*] <;> rfl)))
   evalTactic (← `(tactic| generalize $call = r at *))
   evalTactic (← `(tactic| cases r <;> simp only [Shallow.SM.LoopExit, Shallow.SM.ForOfExit, reduceCtorEq, ne_eq, not_true_eq_false,
     false_and, true_and, and_false, exists_const, exists_false, or_false, Shallow.Res.ok.injEq, forall_eq', forall_const,

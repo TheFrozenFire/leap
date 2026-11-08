@@ -180,12 +180,12 @@ test('iterator invariants use the consumed prefix and reject false contracts', (
   const dir = mkdtempSync(join(tmpdir(), 'leap-iterator-contracts-'));
   try {
     for (const [name, invariant, ensures, succeeds] of [
-      ['count', 'count === iteration && iteration <= xs.length', 'result === xs.length', true],
+      ['iteratorCount', 'count === iteration && iteration <= xs.length', 'result === xs.length', true],
       ['badInvariant', 'count === iteration + 1', 'true', false],
       ['badPostcondition', 'count === iteration && iteration <= xs.length', 'result === xs.length + 1', false],
     ]) {
       const file = join(dir, `${name}.ts`);
-      writeFileSync(file, `/** @ensures ${ensures} */\nexport function ${name}(xs: number[]): number {\nlet count = 0;\n/** @invariant ${invariant} */\nfor (const x of xs) { count += 1; }\nreturn count;\n}\n`);
+      writeFileSync(file, `/** @ensures ${ensures} */\nexport function ${name}(xs: number[]): number {\nlet count = 0;\nlet x: number = 0;\n/** @invariant ${invariant} */\nfor (x of xs) { count += 1; }\nreturn count;\n}\n`);
       const lean = join(dir, 'Iterator.lean');
       writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
       const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
@@ -203,17 +203,17 @@ test('iterator invariants use the consumed prefix and reject false contracts', (
   }
 });
 
-test('unsatisfied preconditions inside nested blocks remain obligations', () => {
+test('preconditions in distinct branches have distinct execution prefixes', () => {
   const dir = mkdtempSync(join(tmpdir(), 'leap-block-contracts-'));
   try {
     const file = join(dir, 'Calls.ts');
-    writeFileSync(file, `/** @requires xs.length > 0 */\nexport function nonempty(xs: number[]): number { return xs.length; }\nexport function bad(xs: number[]): number {\nif (xs.length === 0) { { return nonempty(xs); } }\nreturn 0;\n}\n`);
+    writeFileSync(file, `/** @requires xs.length > 0 */\nexport function nonempty(xs: number[]): number { return xs.length; }\nexport function bad(xs: number[]): number {\nif (xs.length > 0) return nonempty(xs);\nelse return nonempty(xs);\n}\n`);
     const lean = join(dir, 'Calls.lean');
     writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
     const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
     assert.equal(result.error, undefined);
     assert.notEqual(result.status, 0);
-    assert.match(result.stdout + result.stderr, /precondition of nonempty not proved/);
+    assert.match(result.stdout + result.stderr, /precondition of nonempty not proved: prove `theorem bad\.nonempty_2\.requires/);
   } finally {
     rmSync(dir, { recursive: true });
   }

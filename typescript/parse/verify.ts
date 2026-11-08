@@ -44,7 +44,7 @@ type FnInfo = {
 type RecordType = { name: string; fields: [string, Prim][] };
 type CPart = Part & { contractInfo: { fc: FunctionContract; cspec: (xs: string[], r: string | undefined) => { ok: string[]; req: string[]; post: string[] };
   loops: { k: number; node: ts.WhileStatement | ts.ForStatement | ts.ForOfStatement; kind: 'while' | 'for' | 'forOf'; tags: Tag[]; init: string[] }[];
-  callSites: { g: string; node: ts.CallExpression; binds: string[]; args: string[]; scs: Scope[] }[];
+  callSites: { g: string; node: ts.CallExpression; binds: string[]; args: string[] }[];
   route: (node: ts.Node) => { outer?: number; models: string[] };
   init: string; recArgs: string; invariant: (loop: CPart['contractInfo']['loops'][number]) => string } };
 type Part = {
@@ -472,7 +472,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       }
       if (ts.isForOfStatement(n) && ts.isIdentifier(strip(n.initializer as ts.Expression))) fixed.add((strip(n.initializer as ts.Expression) as ts.Identifier).text);
       if (ts.isElementAccessExpression(n)) demandInt(n.argumentExpression);
-      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.GreaterThanGreaterThanToken) demandInt(n.left);
+      if (ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.GreaterThanGreaterThanToken || n.operatorToken.kind === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken)) demandInt(n.left);
       if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && ts.isIdentifier(n.operand) &&
           (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) intDemand.add(n.operand.text);
       if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'slice') n.arguments.forEach(demandInt);
@@ -983,7 +983,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const s1 = effs.length ? `{ s with ${effs.map((sl, i) => `${q(sl.v.name)} := ${comp(i + 1)}`).join(', ')} }` : 's';
       const callee = gi.scc.includes(name) ? q('rec_' + g) : modelOf(g);
       const model = `${binds.join(' ')} (${callee} ${callArgs.join(' ')}).map fun r => ${mode === 'stmt' ? s1 : mode === 'obj' ? comp(0) : `(${comp(0)}, ${s1})`}`.trim();
-      callSites.push({ g, node: e, binds: [...binds], args: [...callArgs], scs });
+      callSites.push({ g, node: e, binds: [...binds], args: [...callArgs] });
       const spec = gi.scc.includes(name) ? `(${q('hrec_' + g)} ${callArgs.map(() => '_').join(' ')} _ hcall)` : `(${linkOf(g)} hcall)`;
       const apply = `(${spec} ${st} ${objLocs.join(' ')} ${hr}.world ${hr}.realmWorld ${hr}.realm hc${envOf(g)} ${[...objHyps, ...specHyps, ...distinct].join(' ')})`;
       let final: string;
@@ -1110,7 +1110,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     }
 
     /** The calls of the body: the callee, the models of the arguments, which bind the names `args`. */
-    const callSites: { g: string; node: ts.CallExpression; binds: string[]; args: string[]; scs: Scope[] }[] = [];
+    const callSites: { g: string; node: ts.CallExpression; binds: string[]; args: string[] }[] = [];
 
     /** An annotated loop and the model of the declaration in its `for (let …)` head. */
     type LoopInfo = { k: number; node: ts.WhileStatement | ts.ForStatement | ts.ForOfStatement; kind: 'while' | 'for' | 'forOf'; tags: Tag[]; init: string[] };
@@ -2091,13 +2091,13 @@ ${cases.join('\n')}`));
         const parent = ci.loops.find(j => j.k === outer);
         const O = `${q(p.name)}.loop_${outer}`;
         const condProof = outer ? (parent?.kind === 'forOf' ? ' (by simpa only [] using hcond)' : ` (by simpa [${O}.cond, ts_model] using hcond)`) : '';
-        const initCall = outer ? `hinit_loop_${l.k}${condProof}` : `${L}.init ${hypArgs}`;
-        if (l.kind === 'forOf') return `all_goals try ts_loop ${L}.array (fun t h => ${L}.exit ${hypArgs} t 0 t (${initCall} t h)) [${L}.entry, ${L}.frame, ${L}.invariant, ${L}.array, ${L}.set, ${[...exits, ...body].join(', ')}, ${unfoldModel(p)}]; `;
-        return `all_goals try ts_loop ${L}.measure (fun t h => ${L}.exit ${hypArgs} t t (${initCall} t h)) [${[`${L}.entry`, `${L}.frame`, `${L}.invariant`, `${L}.cond`, ...exits, ...body, ...(l.kind === 'for' ? [`${L}.update`] : []), unfoldModel(p)].join(', ')}]; `;
+        const initCall = `hinit_loop_${l.k}${condProof}`;
+        if (l.kind === 'forOf') return `all_goals try ts_loop ${L}.array (fun t h => hexit_loop_${l.k} t 0 t (${initCall} t h)) [${L}.entry, ${L}.frame, ${L}.invariant, ${L}.array, ${L}.set, ${[...exits, ...body].join(', ')}, ${unfoldModel(p)}]; `;
+        return `all_goals try ts_loop ${L}.measure (fun t h => hexit_loop_${l.k} t t (${initCall} t h)) [${[`${L}.entry`, `${L}.frame`, `${L}.invariant`, `${L}.cond`, ...exits, ...body, ...(l.kind === 'for' ? [`${L}.update`] : []), unfoldModel(p)].join(', ')}]; `;
       }).join('');
       /** The obligations and theorems the runs of the loops `ls` use. */
       const loopDeps = (ls: CPart['contractInfo']['loops']) => [...deps, ...ls.flatMap(l => [`${q(p.name)}.loop_${l.k}.init`, `${q(p.name)}.loop_${l.k}.exit`])].join(', ');
-      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `ts_stage "model" =>\n    ${pre.replace(/\n  /g, '\n    ')}simp only [${unfoldModel(p)}] at *\n  ts_stage "loops" =>\n    skip${ls.some(l => ci.route(l.node).outer) ? '\n    all_goals ts_prepare [' + specs.join(', ') + ']' : ''}${ls.length ? '\n    ' + runLoops(ls).replace(/; $/, '').replace(/; all_goals/g, '\n    all_goals') : ''}\n  ts_stage "${ci.loops.length ? 'loop execution' : 'execution'}" =>\n    all_goals ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  ts_stage "closing" =>\n    all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
+      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `ts_stage "model" =>\n    ${ls.map(l => `have hexit_loop_${l.k} := ${q(p.name)}.loop_${l.k}.exit ${hypArgs}\n    ${ci.route(l.node).outer ? '' : `have hinit_loop_${l.k} := ${q(p.name)}.loop_${l.k}.init ${hypArgs}\n    `}`).join('')}${pre.replace(/\n  /g, '\n    ')}simp only [${unfoldModel(p)}] at *\n  ts_stage "loops" =>\n    skip${ls.length ? '\n    all_goals ts_prepare [' + specs.join(', ') + ']' : ''}${ls.length ? '\n    ' + runLoops(ls).replace(/; $/, '').replace(/; all_goals/g, '\n    all_goals') : ''}\n  ts_stage "${ci.loops.length ? 'loop execution' : 'execution'}" =>\n    all_goals ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  ts_stage "closing" =>\n    all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
       /** The state after the top-level statements before statement `j` and the models `after`. */
       const prefixDef = (nm: string, models: string[], outer: number | undefined, doc: string) => {
         const prefix = models.reduceRight((acc, m) => `SM.seq (${m}) (${acc})`, 'SM.skip');
@@ -2165,11 +2165,10 @@ ${cases.join('\n')}`));
         if (!contractNames.has(cs.g) || specFnNames.has(cs.g) || !(parts.find(x => x.name === cs.g) ?? partOf.get(cs.g))!.contractInfo.fc.requires.length) continue;
         const k = (counts.get(cs.g) ?? 0) + 1;
         counts.set(cs.g, k);
-        const top = p.f.body!.statements.findIndex(st => st.pos <= cs.node.pos && cs.node.end <= st.end);
         const ctx = context(cs.node);
         const gp = parts.find(x => x.name === cs.g) ?? partOf.get(cs.g)!;
         const gc = specAt(gp, cs.args, 'r');
-        const nmAt = ctx.outer || cs.scs.length !== 1 ? `at_${cs.g}_${k}` : `at_${top + 1}`;
+        const nmAt = `at_${cs.g}_${k}`;
         if (!out.some(o => o.includes(`def ${nmAt} `) && o.includes(`namespace ${q(p.name)}`))) out.push(at(p.f, prefixDef(nmAt, ctx.models, ctx.outer?.k, `The state at the call ${k} of \`${cs.g}\` in \`${p.name}\`.`)));
         const binds = cs.binds.map(b => {
           const m = /^\((.*)\)\.bind fun (\S+) =>$/s.exec(b)!;

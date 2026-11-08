@@ -84,7 +84,7 @@ theorem mergeSort.ensures_2 := by
 
 theorem mergeSort.merge_1.requires := by
   intro s hs x₁ h₁ x₂ h₂
-  simp only [mergeSort.at_5, ts_model] at *
+  simp only [mergeSort.at_merge_1, ts_model] at *
   ts_exec []
   obtain ⟨r₁, e₁, p₁, -⟩ := ih_mergeSort _ (by simp; omega) ‹mergeSort.measure (array.extract 0 _) < _›
   obtain ⟨r₂, e₂, p₂, -⟩ := ih_mergeSort _ (by simp; omega) ‹mergeSort.measure (array.extract _ array.size) < _›
