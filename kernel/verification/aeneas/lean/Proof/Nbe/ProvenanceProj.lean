@@ -268,17 +268,17 @@ field `F₀` to `x` inside its run: β against B's β goes through `beta_beta`; 
 neutral `F₀` gives an `appRel` link to B's result; a successor literal cannot
 reach a Π. -/
 theorem pi_projApp {W : World} {Δ arg} {h es m ctor cus ces n i F x x' r' nm sw sp nx sa P P' s s'}
-    (hpi : PiSim W Δ arg (nm + sw + sp + nx + sa + s + s'))
-    (hctor : CtorSim W Δ arg (nm + sw + sp + nx + sa + s + s'))
-    (hlam : LamSim W Δ arg (nm + sw + sp + nx + sa + s + s'))
-    (hstr : StrCtorExcl W Δ arg (nm + sw + sp + nx + sa + s + s'))
+    (hpi : PiSim W Δ arg (max (nm + sw + sp) nx + sa + s + s'))
+    (hctor : CtorSim W Δ arg (max (nm + sw + sp) nx + sa + s + s'))
+    (hlam : LamSim W Δ arg (max (nm + sw + sp) nx + sa + s + s'))
+    (hstr : StrCtorExcl W Δ arg (max (nm + sw + sp) nx + sa + s + s'))
     (hm : Prov W Δ arg (.neutral h es) m nm)
     (hw : DerivesS W Δ (.whnf m (.neutral (.const ctor cus .Constructor) ces)) sw)
     (hp : DerivesS W Δ (.project (.neutral (.const ctor cus .Constructor) ces) n i F) sp)
     (hx : Prov W Δ arg x x' nx) (hap : DerivesS W Δ (.apply F x' r') sa)
     (hA : DerivesS W Δ (.whnf (.neutral h ((es ++ [.proj n i]) ++ [.app x])) P) s)
     (hB : DerivesS W Δ (.whnf r' P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiCorrB W Δ arg P P' (nm + sw + sp + nx + sa + s + s') := by
+    PiCorrB W Δ arg P P' (max (nm + sw + sp) nx + sa + s + s') := by
   have hPn : ¬ P.IsNeutral := by cases P <;> simp_all [IsPi, CVal.IsNeutral]
   rw [List.append_assoc, List.singleton_append] at hA
   obtain ⟨K, F₀, v, sK, sp₀, sr, sq, hK, hpK, hshape, hr, hq, hle⟩ :=

@@ -21,7 +21,13 @@ congruence:
   of that major exposed;
 - `tag`: one constant recorded with two fitting classes, with linked spines;
 - `appRel`: a suspended application of a neutral linked to a function, and the
-  result of a supplied application of that function to a linked argument.
+  result of a supplied application of that function to a linked argument;
+- `sameInfer`: two supplied infer-only inferences of one source occurrence under
+  environments as for `sameOcc`, the instantiation of a lambda's type.
+
+Evidence combines linked parts by their maximum and adds the supplied
+derivations a link records, so a derivation shared by several linked parts is
+charged once.
 
 `ProvValid` is the validity the theorem interpreting `Prov` requires of the
 argument map: designated arguments are fresh for their variable, and every λ
@@ -54,7 +60,13 @@ inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVa
         Prov W Δ arg a a' (sz j)) → (∀ j, sz j ≤ m) →
       Prov W Δ arg (.neutral (.const n us c) es) (.neutral (.const n us c') es') m
   | appRel {h es F x x' r' nf nx s} : Prov W Δ arg (.neutral h es) F nf → Prov W Δ arg x x' nx →
-      DerivesS W Δ (.apply F x' r') s → Prov W Δ arg (.neutral h (es ++ [.app x])) r' (nf + nx + s)
+      DerivesS W Δ (.apply F x' r') s → Prov W Δ arg (.neutral h (es ++ [.app x])) r' (max nf nx + s)
+  | sameInfer {σ σ' : CEnv} {e c c' s s' n} {sz : Nat → Nat} : σ.subst = σ'.subst →
+      (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
+      (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
+        Prov W Δ arg c₀ c₀' (sz i)) → (∀ i, sz i ≤ n) →
+      DerivesS W Δ (.infer .io σ e c) s → DerivesS W Δ (.infer .io σ' e c') s' →
+      Prov W Δ arg c c' (n + s + s')
 
 /-- A designated argument's compatibility with its variable's type: every λ it
 reduces to by a supplied reduction is compatible with a Π-like reduct of the

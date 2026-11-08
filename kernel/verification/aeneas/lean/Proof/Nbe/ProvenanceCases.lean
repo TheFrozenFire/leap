@@ -12,7 +12,7 @@ namespace Kernel.Proof.Nbe
 arguments give linked results. The closures' λ correspondence comes from
 `LamSim` at the closures' own evidence; the result's evidence, the bound on the
 cell links plus both body evaluations, is strictly below the parent's budget
-`nF + nx + s₁ + s₂`. -/
+`max nF nx + s₁ + s₂`. -/
 
 open Classical in
 /-- A `sameOcc` link from per-cell links bounded by `n`. -/
@@ -46,12 +46,12 @@ theorem DerivesS.apply_lam_inv {W : World} {Δ d σ b a r s} (h : DerivesS W Δ 
 
 /-- **β against β**: two supplied applications of linked closures to linked
 arguments give linked results, with evidence strictly below the parent budget
-`nF + nx + s₁ + s₂`. -/
+`max nF nx + s₁ + s₂`. -/
 theorem beta_beta {W : World} {Δ arg N} (hlam : LamSim W Δ arg N) {F₁ F₂ x₁ x₂ r₁ r₂ nF nx s₁ s₂}
     (hF : Prov W Δ arg F₁ F₂ nF) (hl₁ : IsLam F₁) (hN : nF < N)
     (hx : Prov W Δ arg x₁ x₂ nx)
     (h₁ : DerivesS W Δ (.apply F₁ x₁ r₁) s₁) (h₂ : DerivesS W Δ (.apply F₂ x₂ r₂) s₂) :
-    ∃ n', Prov W Δ arg r₁ r₂ n' ∧ n' < nF + nx + s₁ + s₂ := by
+    ∃ n', Prov W Δ arg r₁ r₂ n' ∧ n' < max nF nx + s₁ + s₂ := by
   obtain ⟨d, σ, σ', b, rfl, rfl, hs, hsupp, hcells⟩ := hlam F₁ F₂ nF hF hl₁ hN
   obtain ⟨t₁, he₁, rfl⟩ := h₁.apply_lam_inv
   obtain ⟨t₂, he₂, rfl⟩ := h₂.apply_lam_inv
