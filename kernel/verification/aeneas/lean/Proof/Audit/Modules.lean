@@ -774,6 +774,7 @@ import Proof.Nbe.Phases
 import Proof.Nbe.PiClosure
 import Proof.Nbe.Pis
 import Proof.Nbe.PrefixCodeBE
+import Proof.Nbe.PrefixContracts
 import Proof.Nbe.PrefixSupportBE
 import Proof.Nbe.ProbeDispatch
 import Proof.Nbe.ProbePairs
@@ -929,6 +930,7 @@ import Proof.Nbe.UnderTelescope
 import Proof.Nbe.UnderTypeLevel
 import Proof.Nbe.Unit
 import Proof.Nbe.Use
+import Proof.Nbe.WhnfPrefix
 import Proof.QuoteBlock
 import Proof.Reader.BytewiseNatural
 import Proof.Reader.Cursor
