@@ -127,43 +127,25 @@ fn task_bind<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     dec(a[4] as O);
     o(r)
 }
-/// `BaseIO.asTask (act) (prio) (world)`: the task of `act`'s `Except` result.
+/// `BaseIO.asTask (act) (prio) (world)`: the task of `act`'s result (a `BaseIO` action returns its value).
 fn io_as_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let r = rt.apply(a[1] as O, &[bx(0)])?;
     dec(a[2] as O);
-    o(unsafe { alloc_cell(TASK, est_to_except(r), bx(0)) })
-}
-/// `EST.Out` to `Except`: `ok a` is `Except.ok a` (tag 1), `error e` is `Except.error e` (tag 0).
-fn est_to_except(r: O) -> O {
-    unsafe {
-        let v = ctor_get(r, 0);
-        inc(v);
-        let t = if tag(r) == 0 { 1 } else { 0 };
-        dec(r);
-        let e = alloc_ctor(t, 1, 0);
-        ctor_set(e, 0, v);
-        e
-    }
+    o(unsafe { alloc_cell(TASK, r, bx(0)) })
 }
 /// `BaseIO.mapTask (f) (t) (prio) (sync) (world)`.
 fn io_map_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let v = task_value(a[3] as O);
     let r = rt.apply(a[2] as O, &[v, bx(0)])?;
     dec(a[4] as O);
-    o(unsafe { alloc_cell(TASK, est_to_except(r), bx(0)) })
+    o(unsafe { alloc_cell(TASK, r, bx(0)) })
 }
 /// `BaseIO.bindTask (t) (f) (prio) (sync) (world)`: `f` returns the task.
 fn io_bind_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let v = task_value(a[2] as O);
     let r = rt.apply(a[3] as O, &[v, bx(0)])?;
     dec(a[4] as O);
-    unsafe {
-        // `f : α → BaseIO (Task (Except ε β))` returns the task directly.
-        if !is_scalar(r) && tag(r) == TASK {
-            return o(r);
-        }
-        o(alloc_cell(TASK, est_to_except(r), bx(0)))
-    }
+    o(r)
 }
 fn io_wait<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(task_value(a[1] as O))
@@ -277,7 +259,9 @@ fn dbg_trace_if_shared<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
 fn dbg_stack_trace<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(rt.apply(a[1] as O, &[bx(0)])?)
 }
+/// `dbgSleep (ms) (f)`: `IO.sleep`'s implementation, which polling loops such as bv_decide's wait on a solver measure time by.
 fn dbg_sleep<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    std::thread::sleep(std::time::Duration::from_millis(a[1] as u32 as u64));
     o(rt.apply(a[2] as O, &[bx(0)])?)
 }
 fn ptr_addr<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {

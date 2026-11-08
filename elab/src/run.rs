@@ -177,6 +177,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
             }
         }
     }
+    crate::elab::lean_meta::end_declaration::<crate::meta::Meta>();
     e.m.qlog_finish();
     frag.flush().unwrap();
     res.flush().unwrap();
