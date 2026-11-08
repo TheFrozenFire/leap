@@ -13,7 +13,7 @@ theorem sort_sorts {realm s : State} {menv imenv : EnvLoc} {sortL fromL sortedL 
     ∃ ys, Sorted ys ∧ ys.toList.Perm xs.toList ∧
       Total (callFunction · (.object sortL) .undefined [.object xsL])
         (CallPost s realm [] (fun v st' => Ret.rel s [xsL] ys v st')) s := by
-  obtain ⟨r, hm, hp, hs⟩ := sort_spec xs hok
-  exact ⟨r, (isSorted_sorted r).mp (hs (noNaN_bang_iff.mpr hn)), hp, sort_link hm s xsL hw hr hx henv ha hl⟩
+  obtain ⟨r, hm, hp, hs, _⟩ := sort_spec xs hok
+  exact ⟨r, (isSorted_sorted r).mp (hs (noNaN_contract_iff.mpr hn)), hp, sort_link hm s xsL hw hr hx henv ha hl⟩
 
 end Sorting.Insertion

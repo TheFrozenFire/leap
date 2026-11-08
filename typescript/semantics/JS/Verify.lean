@@ -282,12 +282,17 @@ elab "ts_lengths" : tactic => withMainContext do
   for d in ← getLCtx do
     if d.isImplementationDetail then continue
     if (← whnfR (← instantiateMVars d.type)).isAppOfArity ``List.Perm 3 then
-      evalTactic (← `(tactic| have := List.Perm.length_eq $(mkIdent d.userName)))
+      let name := Name.mkSimple s!"{d.userName}_length"
+      if ((← getMainDecl).lctx.findFromUserName? name).isSome then continue
+      evalTactic (← `(tactic| have $(mkIdent name) := List.Perm.length_eq $(mkIdent d.userName)))
+      evalTactic (← `(tactic| simp only [Array.length_toList, Array.toList_append, Array.toList_push,
+        List.length_append, List.length_cons, List.length_nil, Array.size_append, Array.size_push,
+        Array.size_extract] at $(mkIdent name):ident))
 
 /-- `simp` with `ts_model`, deciding the tests of `if`s by a hypothesis or `omega`. -/
 syntax "ts_model_simp" (Lean.Parser.Tactic.location)? : tactic
 macro_rules
-  | `(tactic| ts_model_simp $[$loc]?) => `(tactic| simp (config := { failIfUnchanged := true }) (disch := first | assumption | omega | (ts_lengths; simp only [ts_measure, Array.size_extract, Array.length_toList, List.length_append, List.length_cons, List.length_nil, Array.size_append, Array.size_empty] at *; omega)) only [ts_model, Shallow.ite_pos,
+  | `(tactic| ts_model_simp $[$loc]?) => `(tactic| simp (config := { failIfUnchanged := true }) (disch := first | assumption | omega | (ts_lengths; omega)) only [ts_model, Shallow.ite_pos,
       Shallow.ite_neg, Shallow.dite_pos, Shallow.dite_neg, decide_eq_true, decide_eq_false, decide_eq_true_eq, decide_eq_false_iff_not, Option.some.injEq, reduceCtorEq,
       Shallow.Res.ok.injEq, Shallow.Res.ret.injEq, Shallow.Res.brk.injEq, and_true, true_and, and_self, not_true_eq_false, not_false_eq_true,
       imp_false, false_implies, implies_true, Bool.true_eq_false, Bool.false_eq_true, exists_eq', exists_eq_left', and_imp,
@@ -353,7 +358,7 @@ elab "ts_side" : tactic => do
       | (subst_vars; simp only [ts_model, ts_measure, Array.size_extract, Array.size_push, Array.size_pop, Array.size_append] at *; omega)
       | (simp_all only [Array.size_push, Array.size_pop, Array.size_append, Array.size_extract, List.size_toArray,
           List.length_cons, List.length_nil]; omega)
-      | (simp_all [ts_simp, ts_model]; done)))
+      | (simp_all [ts_predicate, ts_simp, ts_model] <;> omega)))
 
 /-- The model at the head of a call contract's result equation. -/
 def factHead (f : Term) : TacticM (Option Name) := withMainContext do
@@ -364,6 +369,29 @@ def factHead (f : Term) : TacticM (Option Name) := withMainContext do
     unless post.isAppOfArity ``And 2 do return none
     let some (_, lhs, _) := (post.getArg! 0).eq? | return none
     return lhs.getAppFn.constName?
+
+/-- A readable stem for a symbolic test or computed value. -/
+partial def valueStem (e : Lean.Expr) : MetaM String := do
+  let e := e.consumeMData
+  if e.isFVar then return (← e.fvarId!.getUserName).toString
+  if let .proj _ i a := e then return s!"{← valueStem a}_{i}"
+  if e.isAppOfArity ``Eq 3 then return ← valueStem (e.getArg! 1)
+  if e.isAppOfArity ``Not 1 then return ← valueStem e.appArg!
+  if let some n := e.getAppFn.constName? then
+    let stem := n.getString!
+    if stem == "size" || stem == "length" then return stem
+    return stem
+  return "test"
+
+/-- A stable unused local name, with an ordinal only when its stem is repeated. -/
+def factName (stem : String) : TacticM Name := do
+  let ctx := (← getMainDecl).lctx
+  let mut n := Name.mkSimple stem
+  let mut k := 1
+  while (ctx.findFromUserName? n).isSome do
+    k := k + 1
+    n := Name.mkSimple s!"{stem}_{k}"
+  return n
 
 /-- Applies the fact `f`, a theorem `∀ xs, hyps → ∃ r, g xs = some r ∧ post`, to the call `call` of `g`, proving `hyps` by `ts_side`, and rewrites the call to its result everywhere. -/
 def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
@@ -380,14 +408,18 @@ def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
       let goals ← Term.withoutErrToSorry <| withoutRecover <|
         Tactic.run side.mvarId! (evalTactic (← `(tactic| ts_side)))
       let proof ← instantiateMVars side
-      unless goals.isEmpty && !proof.hasMVar && !proof.hasSorry do throwError "call precondition was not proved"
+      unless goals.isEmpty && !proof.hasMVar && !proof.hasSorry do throwError "call precondition was not proved: {premise}"
       applied := mkApp applied proof
     let contract ← mkFreshUserName `contract
     let (_, next) ← (← getMainGoal).note contract applied
     replaceMainGoal [next]
-    let r := mkIdent (← mkFreshUserName `r)
-    let hr := mkIdent (← mkFreshUserName `h)
-    let hp := mkIdent (← mkFreshUserName `h)
+    let callee := call.getAppFn.constName!.getString!
+    let mut k := 1
+    while ((← getMainDecl).lctx.findFromUserName? (Name.mkSimple s!"r_{callee}_{k}")).isSome do
+      k := k + 1
+    let r := mkIdent (Name.mkSimple s!"r_{callee}_{k}")
+    let hr := mkIdent (← factName s!"h_{callee}_{k}_result")
+    let hp := mkIdent (Name.mkSimple s!"h_{callee}_{k}")
     evalTactic (← `(tactic| rcases $(mkIdent contract):ident with ⟨$r, $hr, $hp⟩))
     let ok ← withMainContext do
       let some d := (← getLCtx).findFromUserName? hr.getId | return false
@@ -398,16 +430,39 @@ def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
       if d.isImplementationDetail || d.userName == hr.getId then hs else hs.push (mkIdent d.userName)
     evalTactic (← `(tactic| simp only [$hr:ident] at $(others.map (⟨·.raw⟩)):term* ⊢))
     evalTactic (← `(tactic| clear $hr:ident))
+    evalTactic (← `(tactic| try simp only [ts_predicate] at $hp:ident))
     return true
-  catch _ =>
+  catch e =>
     s.restore
+    if Contract.ts.traceObligations.get (← getOptions) then
+      logInfo m!"call contract failed: {e.toMessageData}"
     return false
+
+/-- Whether a fact contains an executable operation that model normalization can reduce. -/
+def modelFact (e : Lean.Expr) : Bool :=
+  (e.find? fun x =>
+    x.isAppOf ``ite || x.isAppOf ``dite ||
+    match x.getAppFn.constName? with
+    | some n => n == ``Option.bind || n == ``Option.map || n == ``Option.some || n == ``Option.none || n == ``Decidable.decide ||
+        n == ``Array.extract || n == ``Array.push || n == ``Array.append ||
+        (`JS.Shallow).isPrefixOf n || n.getString! == "Inv"
+    | none => false).isSome
 
 /-- One step of `ts_exec` on the main goal: `ts_model_simp` at the goal and the hypotheses, else introducing a leading binder, substituting an equation of a variable or taking apart a conjunction, existential or disjunction, else a case split on an open test or value, which the next steps decide by the new hypothesis. -/
 def tsExecStep (facts : Array Term) (keepVariables : Bool) : TacticM Bool := do
   let attempt (tac : Syntax) : TacticM Bool := do
     let s ← saveState
     try evalTactic tac; return true catch _ => s.restore; return false
+  for d in (← getMainDecl).lctx do
+    if d.isImplementationDetail then continue
+    let absurdity := if d.type.isConstOf ``False then some (mkFVar d.fvarId)
+      else if d.type.isAppOfArity ``Not 1 && d.type.appArg!.isConstOf ``True then
+        some (mkApp (mkFVar d.fvarId) (mkConst ``True.intro))
+      else none
+    if let some proof := absurdity then
+      (← getMainGoal).assign (← mkFalseElim (← getMainTarget) proof)
+      replaceMainGoal []
+      return true
   let mut g ← getMainGoal
   if (← g.getType).isForall then
     let (_, next) ← g.intro1P
@@ -422,22 +477,31 @@ def tsExecStep (facts : Array Term) (keepVariables : Bool) : TacticM Bool := do
     seen := seen.insert d.userName
   replaceMainGoal [g]
   let hyps := (← getMainDecl).lctx.foldl (init := #[]) fun hs d => if d.isImplementationDetail then hs else hs.push d
-  -- The simplifier detects unchanged targets and hypotheses without copying the context.
-  let simpAt (tac : Syntax) : TacticM Bool := attempt tac
-  -- One pass of `ts_model_simp` over the goal and every hypothesis.
-  let mut progress ← simpAt (← `(tactic| ts_model_simp))
   for d in hyps do
-    if (← getGoals).isEmpty then return true
-    if ((← getMainDecl).lctx.findFromUserName? d.userName).isNone then continue
-    if d.type.isForall then continue
-    if ← simpAt (← `(tactic| ts_model_simp at $(mkIdent d.userName):ident)) then progress := true
-  if progress then return true
+    let some (_, a, b) := (← instantiateMVars d.type).eq? | continue
+    let candidate := if b.isFVar && !a.containsFVar b.fvarId! then some b
+      else if a.isFVar && !b.containsFVar a.fvarId! then some a else none
+    if let some v := candidate then
+      let ty ← withMainContext do whnfR (← inferType v)
+      if !keepVariables || ty.isConstOf ``Int || ty.isConstOf ``Nat then
+        if ← attempt (← `(tactic| subst $(mkIdent d.userName):ident)) then return true
   for d in hyps do
-    let t ← whnfR (← instantiateMVars d.type)
+    let raw ← instantiateMVars d.type
+    if raw.isAppOfArity ``Contract.Tag 2 then
+      let stem := if d.userName.toString.startsWith "hexit" then "hexit_invariant" else "hinv"
+      let some index := (raw.getArg! 0).nat? | throwError "invariant tag requires a natural index"
+      let name := Name.mkSimple s!"{stem}_{index}"
+      let next ← (← getMainGoal).rename d.fvarId name
+      let next ← next.changeLocalDecl d.fvarId (raw.getArg! 1)
+      replaceMainGoal [next]
+      return true
+    let t ← whnfR raw
     let h := mkIdent d.userName
     if t.isAppOfArity ``And 2 || t.isAppOfArity ``Exists 2 then
-      let a := mkIdent (← mkFreshUserName `h)
-      let b := mkIdent (← mkFreshUserName `h)
+      let tagged := t.isAppOfArity ``And 2 && (t.getArg! 0).isAppOfArity ``Contract.Tag 2
+      let stem := if d.userName.toString.startsWith "hexit" then "hexit_invariant" else "hinv"
+      let a := mkIdent (← factName (if tagged then s!"{stem}_tag" else s!"{d.userName}_1"))
+      let b := mkIdent (← factName (if tagged then s!"{stem}_tail" else s!"{d.userName}_2"))
       if ← attempt (← `(tactic| obtain ⟨$a, $b⟩ := $h:ident)) then return true
     if let some (_, a, b) := t.eq? then
       let candidate := if b.isFVar && !a.containsFVar b.fvarId! then some b
@@ -447,8 +511,27 @@ def tsExecStep (facts : Array Term) (keepVariables : Bool) : TacticM Bool := do
         if !keepVariables || ty.isConstOf ``Int || ty.isConstOf ``Nat then
           if ← attempt (← `(tactic| subst $h:ident)) then return true
     if t.isAppOfArity ``Or 2 then
-      let a := mkIdent (← mkFreshUserName `h)
+      let a := mkIdent (← factName s!"{d.userName}_case")
       if ← attempt (← `(tactic| rcases $h:ident with $a:ident | $a:ident)) then return true
+  -- The simplifier detects unchanged targets and hypotheses without copying the context.
+  let simpAt (tac : Syntax) : TacticM Bool := do
+    let before ← getMainDecl
+    let saved ← saveState
+    unless ← attempt tac do return false
+    if (← getUnsolvedGoals).isEmpty then return true
+    let after ← getMainDecl
+    if before.type == after.type && (before.lctx.decls.toList.map (·.map LocalDecl.type)) == (after.lctx.decls.toList.map (·.map LocalDecl.type)) then
+      saved.restore
+      return false
+    return true
+  -- One pass of `ts_model_simp` over the goal and every hypothesis.
+  let mut progress ← simpAt (← `(tactic| ts_model_simp))
+  for d in hyps do
+    if (← getGoals).isEmpty then return true
+    if ((← getMainDecl).lctx.findFromUserName? d.userName).isNone then continue
+    if d.type.isForall || !modelFact d.type then continue
+    if ← simpAt (← `(tactic| ts_model_simp at $(mkIdent d.userName):ident)) then progress := true
+  if progress then return true
   let env ← Lean.getEnv
   -- Computed arguments can expose successful calls as equations without an executable branch.
   for d in hyps do
@@ -459,7 +542,8 @@ def tsExecStep (facts : Array Term) (keepVariables : Bool) : TacticM Bool := do
       if ← withMainContext (useFact f call) then return true
   let types := #[← instantiateMVars (← getMainTarget)] ++ (← hyps.mapM fun d => instantiateMVars d.type)
   let some (x, test) ← withMainContext <| types.findSomeM? (fun e => (splitCandidate env e : MetaM _)) | return false
-  let h := mkIdent (← mkFreshUserName `h)
+  let stem ← withMainContext <| valueStem x
+  let h := mkIdent (← factName ("h_" ++ stem))
   if !test && x.getAppFn.isConst then
     let mut blocked := false
     for f in facts do
@@ -474,8 +558,19 @@ def tsExecStep (facts : Array Term) (keepVariables : Bool) : TacticM Bool := do
   if test then
     attempt (← `(tactic| by_cases $h:ident : $x))
   else
-    let y := mkIdent (← mkFreshUserName `y)
-    attempt (← `(tactic| (generalize $h:ident : $x = $y at *; cases $y:ident)))
+    let y := mkIdent (← factName ("v_" ++ stem))
+    let before := (← getMainDecl).lctx
+    unless ← attempt (← `(tactic| (generalize $h:ident : $x = $y at *; cases $y:ident))) do return false
+    let mut goals := []
+    for goal in ← getGoals do
+      let mut goal := goal
+      for d in (← goal.getDecl).lctx do
+        if before.contains d.fvarId || d.isImplementationDetail then continue
+        if ← goal.withContext (isProp d.type) then continue
+        goal ← goal.rename d.fvarId y.getId
+      goals := goals ++ [goal]
+    setGoals goals
+    return true
 
 /-- Repeats `tsExecStep` on each goal, at most `fuel` times. -/
 partial def tsExec (facts : Array Term) (fuel : Nat) (budget : IO.Ref Nat) (keepVariables : Bool) : TacticM Unit := do
@@ -508,6 +603,7 @@ elab "ts_exec " "[" facts:term,* "]" : tactic => do
       unless d.isImplementationDetail do types := types.push d.type
     if types.any (fun t => (t.find? unsupported).isSome) then
       throwError "ts_exec: loop requires an invariant and ts_loop"
+  evalTactic (← `(tactic| all_goals try simp only [ts_predicate] at *))
   tsExec facts.getElems 64 (← IO.mkRef 512) false
 
 
@@ -580,9 +676,16 @@ elab "ts_spec_equations " f:ident : command => do
   liftTermElabM do
     discard <| cacheSpecEquation (← realizeGlobalConstNoOverloadWithInfo f)
 
+open Command in
+/-- Registers a proved specification bridge and retries the waiting contract obligations. -/
+elab "ts_spec_bridge " lemma:ident : command => do
+  elabCommand (← `(command| attribute [ts_predicate] $lemma:ident))
+  modifyEnv fun env => Contract.obligations.modifyState env (·.map fun o => { o with residual := false })
+  Contract.discharge
+
 /-- Closes symbolic executions with cheap simplification and arithmetic before bounded saturation. -/
 elab "ts_auto " "[" facts:term,* "]" " [" eqs:term,* "]" : tactic => do
-  let mut simps := #[← `(Lean.Parser.Tactic.simpLemma| ts_simp), ← `(Lean.Parser.Tactic.simpLemma| ts_measure),
+  let mut simps := #[← `(Lean.Parser.Tactic.simpLemma| ts_predicate), ← `(Lean.Parser.Tactic.simpLemma| ts_simp), ← `(Lean.Parser.Tactic.simpLemma| ts_measure),
     ← `(Lean.Parser.Tactic.simpLemma| getElem!_pos), ← `(Lean.Parser.Tactic.simpLemma| Shallow.len)]
   for f in facts.getElems ++ eqs.getElems do
     let e ← Term.elabTerm f none
@@ -601,6 +704,9 @@ elab "ts_auto " "[" facts:term,* "]" " [" eqs:term,* "]" : tactic => do
         ts_lengths
         try simp only [ts_model, ts_measure, Array.size_extract, Array.length_toList, List.length_append, List.length_cons, List.length_nil] at *
         omega)
+      | (
+        try simp only [ts_predicate, Contract.Tag] at *
+        solve | repeat first | assumption | apply And.intro | exact List.Perm.refl _ | omega)
       | (
         try simp only [Array.toList_append, List.cons_append, List.nil_append] at *
         grind (gen := 2) (splits := 0) only [Int.ofNat_eq_zero, Verify.Lib.perm_partition_trans,
@@ -665,8 +771,25 @@ elab "ts_loop " μ:ident " (" exit:term ") " "[" eqs:term,* "]" : tactic => do
   let simps ← eqs.getElems.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:term)
   let h := mkIdent `hexit
   evalTactic (← `(tactic| have $h := $exit $s (by ts_entry [$eqs,*])))
-  evalTactic (← `(tactic| generalize $call = r at *))
-  evalTactic (← `(tactic| cases r <;> simp only [Shallow.SM.LoopExit, Shallow.SM.ForOfExit, reduceCtorEq, ne_eq, not_true_eq_false,
+  let breaks := m.getPrefix ++ `breaks
+  if (← Lean.getEnv).contains breaks then
+    evalTactic (← `(tactic| replace $h := Shallow.SM.LoopExit.withBreak $h $(mkIdent breaks)))
+  let result := mkIdent (← factName "loop_result")
+  evalTactic (← `(tactic| generalize $call = $result:ident at *))
+  let before := (← getMainDecl).lctx
+  evalTactic (← `(tactic| cases $result:ident))
+  let mut goals := []
+  for goal in ← getGoals do
+    let mut goal := goal
+    for d in (← goal.getDecl).lctx do
+      if before.contains d.fvarId || d.isImplementationDetail then continue
+      if ← goal.withContext (isProp d.type) then continue
+      let stem := if d.type.isConstOf ``Unit || d.type.isConstOf ``PUnit then "loop_value"
+        else if d.type.isAppOf ``Option then "loop_label" else "loop_state"
+      goal ← goal.rename d.fvarId (Name.mkSimple stem)
+    goals := goals ++ [goal]
+  setGoals goals
+  evalTactic (← `(tactic| all_goals simp only [Shallow.SM.LoopExit, Shallow.SM.LoopExitWithBreak, Shallow.SM.ForOfExit, reduceCtorEq, ne_eq, not_true_eq_false,
     false_and, true_and, and_false, exists_const, exists_false, or_false, Shallow.Res.ok.injEq, forall_eq', forall_const,
     imp_false, not_false_eq_true, false_implies, implies_true, $simps,*] at $h:ident))
 
