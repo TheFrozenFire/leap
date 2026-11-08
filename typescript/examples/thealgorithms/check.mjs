@@ -270,7 +270,6 @@ end Unfixed
   const originalKnapsack = (await load(original('dynamic_programming/knapsack.ts'))).knapsack;
   const patchedKnapsack = (await load(readFileSync(join(here, 'dynamic_programming', 'knapsack.ts'), 'utf8'))).knapsack;
   const best = (await load(readFileSync(join(here, 'dynamic_programming', 'knapsack_spec.ts'), 'utf8'))).best;
-  const outcome = f => { try { return ['ok', f()]; } catch (e) { return ['throw', e.message]; } };
   let knapsackRuns = 0;
   const items = (n, xs) => n === 0 ? [[]] : items(n - 1, xs).flatMap(r => xs.map(x => [...r, x]));
   for (let n = 0; n <= 4; n++) {
