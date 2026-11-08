@@ -18,6 +18,8 @@ use crate::syntax::Syntax;
 /// The result of `wfRecursion` for `addPreDefinitions`: the non-recursive unary function and the functions defined
 /// from it.
 pub(super) struct WfNonRec {
+    /// The unary pre-definition, recursive calls as constants.
+    pub unary_pre: PreDef,
     pub unary: PreDef,
     pub preds: Vec<PreDef>,
 }
@@ -685,7 +687,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let unary_non_rec = PreDef { value: value?, ..unary.clone() };
         let preds_non_rec = self.preds_from_unary_non_rec(&perms, &ap, preds, &unary_non_rec)?;
-        Ok(WfNonRec { unary: unary_non_rec, preds: preds_non_rec })
+        Ok(WfNonRec { unary_pre: unary, unary: unary_non_rec, preds: preds_non_rec })
     }
 
     /// Lean's `preDefsFromUnaryNonRec`.
@@ -709,5 +711,100 @@ impl<C: Core> Elab<C> {
             out.push(PreDef { value: r?, ..p.clone() });
         }
         Ok(out)
+    }
+
+    /// Lean's `WF.mkUnfoldEq` where the fixpoint's one-step unfolding is the body definitionally (no matcher took
+    /// an extra argument): `c.eq_def : ∀ xs, c xs = body` proved by `fix_eq` and `rfl` (`rwFixEq`). `value` is
+    /// the non-recursive value of `c`. Returns whether it was made.
+    pub(super) fn wf_mk_unfold_eq(&mut self, pre: &PreDef, unary_name: Name, value: Expr, unary_value: Expr) -> R<bool> {
+        let name = self.m.st().names.str(pre.name, "eq_def");
+        let us: Vec<Level> = pre.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, body) = self.lambda_telescope(pre.value);
+            let c = self.cnst(pre.name, &us);
+            let lhs = self.m.st().apps(c, &xs);
+            let ty = self.mk_eq(lhs, body)?;
+            // `deltaLHS` for a function other than the unary one, then `rwFixEq` on the unary function's call.
+            let call = if pre.name == unary_name { lhs } else { self.m.st().beta(value, &xs) };
+            let (uh, uargs) = self.m.st_ref().app_args(call);
+            if self.m.st_ref().const_name(uh) != Some(unary_name) {
+                return Ok(None);
+            }
+            let fix = self.m.st().beta(unary_value, &uargs);
+            let (fh, fargs) = self.m.st_ref().app_args(fix);
+            let E::Const(fname, fus) = self.m.st_ref().get(fh) else { return Ok(None) };
+            let fus = self.m.st_ref().lv.list_get(fus).to_vec();
+            let eq_name = match self.m.st_ref().names.display(fname).as_str() {
+                "WellFounded.fix" if fargs.len() == 6 => "WellFounded.fix_eq",
+                "WellFounded.Nat.fix" if fargs.len() == 5 => "WellFounded.Nat.fix_eq",
+                _ => return Ok(None),
+            };
+            let eqc = self.m.n(eq_name);
+            let eqc = self.cnst(eqc, &fus);
+            let h = self.m.st().apps(eqc, &fargs);
+            let (ff, x) = (fargs[fargs.len() - 2], fargs[fargs.len() - 1]);
+            let fx = self.m.st().app(ff, x);
+            let fxt = self.m.infer(fx)?;
+            let fxt = self.m.whnf(fxt);
+            let E::Pi(_, _, ftype, _) = self.m.st_ref().get(fxt) else { return Ok(None) };
+            let ucall_fn = self.m.st().apps(uh, &uargs[..uargs.len() - 1]);
+            let saved2 = self.m.lctx();
+            let fp = (|| {
+                let (ys, _) = self.forall_bounded(ftype, 2);
+                let b = self.m.st().app(ucall_fn, ys[0]);
+                self.m.mk_lambda(&ys, b)
+            })();
+            self.m.set_lctx(saved2);
+            let lhs_new = self.m.st().apps(ff, &[x, fp?]);
+            if !self.m.is_def_eq(lhs_new, body)? {
+                return Ok(None);
+            }
+            let alpha = self.m.infer(lhs)?;
+            let u = self.m.get_level(alpha)?;
+            let refl = self.m.n("Eq.refl");
+            let refl = self.cnst(refl, &[u]);
+            let h2 = self.m.st().apps(refl, &[alpha, body]);
+            let trans = self.m.n("Eq.trans");
+            let trans = self.cnst(trans, &[u]);
+            let prf = self.m.st().apps(trans, &[alpha, lhs, lhs_new, body, h, h2]);
+            Ok(Some((self.m.mk_forall(&xs, ty)?, self.m.mk_lambda(&xs, prf)?)))
+        })();
+        self.m.set_lctx(saved);
+        let Some((ty, prf)) = r? else { return Ok(false) };
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm }, None, None);
+        Ok(true)
+    }
+
+    /// Lean's `WF.mkBinaryUnfoldEq`: `c.eq_def` of a function packed into the unary one, from the unary
+    /// function's `eq_def` at its packed arguments.
+    pub(super) fn wf_mk_binary_unfold_eq(&mut self, pre: &PreDef, value: Expr, unary_name: Name) -> R<bool> {
+        let name = self.m.st().names.str(pre.name, "eq_def");
+        let unary_eq = self.m.st().names.str(unary_name, "eq_def");
+        let us: Vec<Level> = pre.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, body) = self.lambda_telescope(pre.value);
+            let c = self.cnst(pre.name, &us);
+            let lhs = self.m.st().apps(c, &xs);
+            let ty = self.mk_eq(lhs, body)?;
+            let call = self.m.st().beta(value, &xs);
+            let (uh, uargs) = self.m.st_ref().app_args(call);
+            let E::Const(un, uus) = self.m.st_ref().get(uh) else { return Ok(None) };
+            if un != unary_name {
+                return Ok(None);
+            }
+            let eqc = self.m.st().cnst_l(unary_eq, uus);
+            let prf = self.m.st().apps(eqc, &uargs);
+            let pt = self.m.infer(prf)?;
+            if !self.m.is_def_eq(pt, ty)? {
+                return Ok(None);
+            }
+            Ok(Some((self.m.mk_forall(&xs, ty)?, self.m.mk_lambda(&xs, prf)?)))
+        })();
+        self.m.set_lctx(saved);
+        let Some((ty, prf)) = r? else { return Ok(false) };
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm }, None, None);
+        Ok(true)
     }
 }

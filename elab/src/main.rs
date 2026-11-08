@@ -95,6 +95,12 @@ fn command() {
             let mut m = load(&args[2]);
             elab::predef::dev::lines(&mut m, &args[3]);
         }
+        Some("match-eqs-check") => {
+            // match-eqs-check ENV: the match equations leap-elab makes against the stock ones in the environment.
+            let m = load(&args[2]);
+            let mut e = elab::Elab::new(m);
+            elab::predef::dev::match_eqs_check(&mut e);
+        }
         Some("parse-diff") => {
             // parse-diff STOCK P=ROOT... [--stock-state-scaffold]: leap's parser against stock's trees (bench/file-build).
             parse::diff::main(&args[2..]);

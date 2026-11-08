@@ -108,7 +108,8 @@ impl<C: Core> Elab<C> {
             return Ok(self.m.new_mvar(ty, MKind::Natural));
         }
         if k == kk.synthetic_hole {
-            if let Some(id) = stx.arg(1).ident_name()
+            if !self.in_pattern
+                && let Some(id) = stx.arg(1).ident_name()
                 && let Some(&(_, mv)) = self.named_mvars.iter().rev().find(|(n, _)| *n == id)
             {
                 return Ok(mv);
@@ -117,7 +118,13 @@ impl<C: Core> Elab<C> {
                 Some(t) => t,
                 None => self.m.new_type_mvar(),
             };
-            return Ok(self.m.new_mvar(ty, MKind::SyntheticOpaque));
+            let kind = if self.in_pattern { MKind::Natural } else { MKind::SyntheticOpaque };
+            return Ok(self.m.new_mvar(ty, kind));
+        }
+        if k == kk.inaccessible {
+            let e = self.elab_term(&stx.arg(1), expected, true, true)?;
+            let ia = self.m.n("_inaccessible");
+            return Ok(self.mk_annotation(ia, e));
         }
         if k == kk.num {
             return self.elab_num(stx, expected);

@@ -29,6 +29,17 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `runTactic`: run `code` on the goal `mvar`; every goal must be solved.
     pub(super) fn run_tactic(&mut self, mvar: u32, code: &Syntax) -> R<()> {
+        // A proof leaves the exporting context.
+        let gt = self.m.mdecl(mvar).ty;
+        let saved_exporting = self.exporting;
+        if self.exporting && self.m.is_prop(gt) {
+            self.exporting = false;
+        }
+        let r = self.run_tactic_core(mvar, code);
+        self.exporting = saved_exporting;
+        r
+    }
+    fn run_tactic_core(&mut self, mvar: u32, code: &Syntax) -> R<()> {
         let saved_lctx = self.m.lctx();
         let saved_pending = std::mem::take(&mut self.pending);
         // The enclosing synthesis step's permission to run tactic blocks is not the tactic's: its
