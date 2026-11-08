@@ -26,7 +26,7 @@ theorem view_decl_lookup {view : nbe.View} {n : Std.U32} {d : env.Decl}
     exact ho
 
 /-- A successful declaration reader agrees with the world's declaration record. -/
-theorem WorldMatches.declRead {W names en n d} (hm : WorldMatches W names en)
+theorem StructuralWorldMatches.declRead {W names en n d} (hm : StructuralWorldMatches W names en)
     (h : nbe.View.decl ⟨en.t, en.s, en.nodes, en.meta, en.env, en.locals.deref, en.known⟩ n = ok (.Ok d)) :
     ∃ di, W.decl n = some di ∧ DeclInfoReads en.env d di := by
   have hl := view_decl_lookup h

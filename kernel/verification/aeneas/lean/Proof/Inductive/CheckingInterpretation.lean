@@ -16,7 +16,7 @@ structure CodeCheckingFrame (environment : env.Environment) (parameters : List C
   frame : Ctx
   context : List Spec.LocalDecl
   environment_eq : engine.env = environment
-  worldMatches : WorldMatches world environment.name_keys engine
+  worldMatches : StructuralWorldMatches world environment.name_keys engine
   frameMatches : FrameMatches world environment.name_keys frame engine
   depth : frame.depth = 0
   params : frame.params = parameters

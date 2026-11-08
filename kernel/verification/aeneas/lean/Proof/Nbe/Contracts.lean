@@ -57,7 +57,7 @@ installer invariant, the known constants, which include every declared
 constructor named `Nat.zero` or `Nat.succ`, the native operations constant names
 identify, and the native gate. A call keeping its world keeps the engine's term
 storage and environment. -/
-structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
+structure StructuralWorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
     (en : nbe.Engine) : Prop where
   nameKeys : names = en.env.name_keys
   terms : TermsMatch W en
@@ -76,7 +76,7 @@ structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
   environment : en.env = W.environment
 
 /-- A declared constant's handle has the structural name read by its declaration. -/
-theorem WorldMatches.declName {W names en n di} (world : WorldMatches W names en)
+theorem StructuralWorldMatches.declName {W names en n di} (world : StructuralWorldMatches W names en)
     (declared : W.decl n = some di) : ∃ nm, Spec.CNameReads en.env n nm := by
   rcases world.decls n with ⟨d, info, lookup, _, _⟩ | ⟨lookup, absent⟩
   · obtain ⟨image, installer⟩ := world.installer
@@ -160,7 +160,7 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   frame : FrameMatches W names Δ en
   current : Δ.Current G.locals
   scope : G.scopes Δ.scope = some Δ.params ∧ 0 < Δ.scope ∧ Δ.scope < anyScope
-  world : WorldMatches W names en
+  world : StructuralWorldMatches W names en
   store : StoreInv W (Rd.ofEngine names en)
   cache : CacheOK W G (Rd.ofEngine names en)
   handles : HandlesOK W G.handles (Rd.ofEngine names en)
