@@ -8,7 +8,7 @@ namespace Kernel.Proof.Nbe.NeedsBE
 
 /-- World coverage gives an exact reading for every occupied source universe handle. -/
 theorem world_level_of_occupied {W names en j node}
-    (hm : WorldMatches W names en)
+    (hm : StructuralWorldMatches W names en)
     (hn : (Spec.arenaData en.t.u.levels)[j.val]? = some node) :
     ∃ u, Spec.LevelReads names en.t.u.levels j u ∧
       W.level j = some (fun φ => ConLeche.Level.eval φ u) := by

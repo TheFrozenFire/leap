@@ -42,11 +42,14 @@ import Proof.Inductive.CheckingAlphaClosure
 import Proof.Inductive.CheckingEvidence
 import Proof.Inductive.CheckingInterpretation
 import Proof.Inductive.CheckingStoreInvariant
+import Proof.Inductive.CheckingTemplates
 import Proof.Inductive.CloseDomain
 import Proof.Inductive.CloseInterval
 import Proof.Inductive.CloseLocals
 import Proof.Inductive.ComputationCheckingFrame
+import Proof.Inductive.ComputationPhase
 import Proof.Inductive.ConsecutiveLocals
+import Proof.Inductive.ConstructorArityBound
 import Proof.Inductive.ConstructorCheckingFrame
 import Proof.Inductive.ConstructorFieldArity
 import Proof.Inductive.ConstructorGenerationTransport
@@ -59,6 +62,7 @@ import Proof.Inductive.Declare
 import Proof.Inductive.DeclareConstructors
 import Proof.Inductive.DeclareInductives
 import Proof.Inductive.DeclareSupplied
+import Proof.Inductive.DefinitionChecking
 import Proof.Inductive.EvaluatorSequences
 import Proof.Inductive.Expansion
 import Proof.Inductive.ExportLevel
@@ -66,6 +70,7 @@ import Proof.Inductive.ExportLevelInvariant
 import Proof.Inductive.GenerateInstallation
 import Proof.Inductive.GenerateNestedInstallation
 import Proof.Inductive.GeneratedPackageMetadata
+import Proof.Inductive.GeneratedRuleCertificates
 import Proof.Inductive.GenerationConstructorMetadata
 import Proof.Inductive.GenerationDeclarations
 import Proof.Inductive.GenerationFreshNames
@@ -74,10 +79,13 @@ import Proof.Inductive.HistoryBridge
 import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
+import Proof.Inductive.InstallerTermScope
 import Proof.Inductive.InstantiateParameters
 import Proof.Inductive.IteratorFind
 import Proof.Inductive.IteratorQuantifiers
 import Proof.Inductive.IteratorRemaining
+import Proof.Inductive.KLikeMetadata
+import Proof.Inductive.KLikeRestoration
 import Proof.Inductive.LocalAllocationRenaming
 import Proof.Inductive.LocalRenamingConstructor
 import Proof.Inductive.LocalRenamingElimination
@@ -100,6 +108,7 @@ import Proof.Inductive.NodeEquality
 import Proof.Inductive.Package
 import Proof.Inductive.ParameterLevels
 import Proof.Inductive.ParameterTelescopeCount
+import Proof.Inductive.ProvisionalPhase
 import Proof.Inductive.RangeTelescope
 import Proof.Inductive.ReadbackTransport
 import Proof.Inductive.Readings
@@ -127,10 +136,13 @@ import Proof.Inductive.RestoreStructural
 import Proof.Inductive.RestoreTemplateRefinement
 import Proof.Inductive.RestoredCheckingFrame
 import Proof.Inductive.RestoredDeclarationReading
+import Proof.Inductive.RestoredRuleCertificates
 import Proof.Inductive.RestoredTypeChecking
 import Proof.Inductive.ReverseRange
 import Proof.Inductive.ReverseRemaining
 import Proof.Inductive.RollbackDeclarations
+import Proof.Inductive.RuleApplications
+import Proof.Inductive.RuleChecking
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SpineExpressions
 import Proof.Inductive.SuppliedChecking
@@ -142,6 +154,7 @@ import Proof.Inductive.SuppliedInstantiation
 import Proof.Inductive.SuppliedMetadata
 import Proof.Inductive.SuppliedMetadataLinks
 import Proof.Inductive.SuppliedRecursorRefinement
+import Proof.Inductive.SuppliedRuleCertificates
 import Proof.Inductive.SuppliedRuleRefinement
 import Proof.Inductive.SuppliedSignatureMetadata
 import Proof.Inductive.SuppliedStructuralRefinement
@@ -649,6 +662,9 @@ import Proof.Nbe.Bridge
 import Proof.Nbe.Cache
 import Proof.Nbe.CheckArgumentBT
 import Proof.Nbe.CheckConstantBT
+import Proof.Nbe.CheckedClosure
+import Proof.Nbe.CheckedDeclarations
+import Proof.Nbe.CheckedRuleCertificates
 import Proof.Nbe.CheckedTypePrefix
 import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
@@ -722,6 +738,7 @@ import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FrameGrowth
 import Proof.Nbe.Fresh
 import Proof.Nbe.FreshPrefix
+import Proof.Nbe.FullCheckTemplate
 import Proof.Nbe.GrowLocalsBE
 import Proof.Nbe.GuardBE
 import Proof.Nbe.HeadComparisonBC
@@ -815,6 +832,7 @@ import Proof.Nbe.MemoStoreReads
 import Proof.Nbe.Milestone
 import Proof.Nbe.NamedPrimitiveBE
 import Proof.Nbe.NatConstructorBC
+import Proof.Nbe.NatConstructorNames
 import Proof.Nbe.NatPredecessorBC
 import Proof.Nbe.NatPrimitiveBE
 import Proof.Nbe.NativeFootprint
@@ -889,6 +907,7 @@ import Proof.Nbe.Readback
 import Proof.Nbe.Reads
 import Proof.Nbe.Realize
 import Proof.Nbe.Rebuild
+import Proof.Nbe.RecursorOwners
 import Proof.Nbe.Reduction
 import Proof.Nbe.ReductionChoice
 import Proof.Nbe.ReductionClosedMemo
@@ -948,6 +967,7 @@ import Proof.Nbe.SemanticSupport
 import Proof.Nbe.SemanticViews
 import Proof.Nbe.ShiftRightBR
 import Proof.Nbe.Signature
+import Proof.Nbe.SignatureRewind
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
 import Proof.Nbe.SizedInversion
@@ -1032,6 +1052,7 @@ import Proof.Reader.BytewiseNatural
 import Proof.Reader.Cursor
 import Proof.Reader.CursorEncoding
 import Proof.Reader.DecimalBytes
+import Proof.Reader.DecimalRendering
 import Proof.Reader.DeclarationCapture
 import Proof.Reader.DeclarationHeight
 import Proof.Reader.DeclarationInterface
@@ -1093,6 +1114,7 @@ import Proof.Reader.NameAllocation
 import Proof.Reader.NameCoherence
 import Proof.Reader.NameDecoder
 import Proof.Reader.NameEnvironment
+import Proof.Reader.NameEscape
 import Proof.Reader.NameFast
 import Proof.Reader.NameFrames
 import Proof.Reader.NameLifecycle
@@ -1103,6 +1125,7 @@ import Proof.Reader.NamePackages
 import Proof.Reader.NameParent
 import Proof.Reader.NameReachability
 import Proof.Reader.NameRecords
+import Proof.Reader.NameRendering
 import Proof.Reader.NameSnapshots
 import Proof.Reader.NameStrings
 import Proof.Reader.Natural
@@ -1177,6 +1200,7 @@ import Proof.Terms.RangeMemo
 import Proof.Terms.Reachable
 import Proof.Terms.ReachableTraversal
 import Proof.Terms.Reading
+import Proof.Terms.Rebinding
 import Proof.Terms.Rewind
 import Proof.Terms.ScopeFrame
 import Proof.Terms.ScopeLifecycle

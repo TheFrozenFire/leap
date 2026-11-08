@@ -11,7 +11,7 @@ set_option backward.split false
 set_option maxHeartbeats 500000
 
 /-- The name reader identifies the world's native operation. -/
-theorem WorldMatches.nativeOpRead {W names en n s op} (hw : WorldMatches W names en)
+theorem StructuralWorldMatches.nativeOpRead {W names en n s op} (hw : StructuralWorldMatches W names en)
     (hn : nbe.View.name ⟨en.t, en.s, en.nodes, en.meta, en.env, en.locals.deref, en.known⟩ n = ok s)
     (ho : nbe.nat_op s = ok (some op)) : W.natOp n = some op := by
   unfold nbe.View.name at hn
@@ -24,7 +24,7 @@ theorem WorldMatches.nativeOpRead {W names en n s op} (hw : WorldMatches W names
 
 
 /-- A successful known-constant reader checks existence in the declaration world. -/
-theorem WorldMatches.knownRead {W names en k what n} (hw : WorldMatches W names en)
+theorem StructuralWorldMatches.knownRead {W names en k what n} (hw : StructuralWorldMatches W names en)
     (h : nbe.View.impl.known ⟨en.t, en.s, en.nodes, en.meta, en.env, en.locals.deref, en.known⟩ k what = ok (.Ok n)) :
     W.Known k n := by
   unfold nbe.View.impl.known at h
