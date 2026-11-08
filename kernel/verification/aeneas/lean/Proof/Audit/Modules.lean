@@ -741,6 +741,7 @@ import Proof.Nbe.LetLoopFootprintBE
 import Proof.Nbe.LevelListEquality
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.LevelSupport
+import Proof.Nbe.LiteralPrimitiveBE
 import Proof.Nbe.LocalBE
 import Proof.Nbe.LocalCacheObstruction
 import Proof.Nbe.LocalContext
