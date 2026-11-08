@@ -655,6 +655,7 @@ import Proof.Native.World
 import Proof.Nbe.AbsentArgumentsBC
 import Proof.Nbe.AllocateLocalBE
 import Proof.Nbe.AllocationBE
+import Proof.Nbe.AmbientAbstractionObstruction
 import Proof.Nbe.AppFootprintBE
 import Proof.Nbe.AppLoopFootprintBE
 import Proof.Nbe.AppendLocalBE
