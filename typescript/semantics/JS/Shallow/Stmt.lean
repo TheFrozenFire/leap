@@ -242,6 +242,8 @@ theorem Sim.mono {st : Stmt} {m : SM σ ρ Unit} {scsN : List (Scope ν)} {A A' 
   refine Total.mono (h E es s σ' hr hns) (fun c st' hc => ?_) (fun v st' hv => ?_)
   rotate_left
   · cases hm : m s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post] at hv ⊢
+    obtain ⟨ht, L, scs', h2, h3⟩ := hv
+    exact ⟨ht, L, scs', hA _ h2, h3⟩
   cases hm : m s <;> rw [hm] at hc <;> cases c <;>
     simp only [outPost, StmtPost.post] at hc ⊢ <;> first
       | exact hc
@@ -365,7 +367,10 @@ theorem sims_cons {st : Stmt} {rest : List Stmt} {m₁ m₂ : SM σ ρ Unit} {sc
   refine evalStmts_cons (Total.mono (h E es s σ' hrep hns₁) (fun c st' hc => ?_) (fun v st' hv => ?_))
   rotate_left
   · cases hm : m₁ s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post] at hv
-    exact absurd hm hns₁
+    · rename_i r s'
+      have hseq : SM.seq m₁ m₂ s = .ret r s' := by simp [SM.seq, SM.bind, hm]
+      rw [hseq]; exact hv
+    · exact absurd hm hns₁
   cases hm : m₁ s with
   | ok u s' =>
     rw [hm] at hc
@@ -440,7 +445,9 @@ theorem sim_block {body : List Stmt} (sc : Scope ν)
     (fun _ _ => rfl)) ?_
   rw [hlex, blockRec_lexical (L := L) (s := s) E hun]
   exact Total.mono (h _ _ s _ ⟨L, hpush⟩ hns) (fun c st' hc => outPost_tail hc) (fun v st' hv => by
-    cases hm : m s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post] at hv ⊢)
+    cases hm : m s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post] at hv ⊢
+    obtain ⟨ht, L', x, ⟨sc', rfl⟩, hL⟩ := hv
+    exact ⟨ht, L', scs, rfl, hL.tail⟩)
 
 /-- `let x = e;` or `const x = e;` for a scalar variable of the innermost scope. -/
 theorem sim_decl {α : Type} [Slotted α] {kind : DeclKind} (hk : kind ≠ .var) {sc : Scope ν} {sl : Slot ν}
@@ -602,7 +609,11 @@ theorem sim_while {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) 
           show Q.ret _ st'
           simp only [Q, ← hR', outPost]; exact hcpl
       · cases hm : mb s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post] at hv
-        exact absurd hm hnb
+        · rw [hm] at hR'
+          simp only [SM.afterBody] at hR'
+          show Q.throw _ st'
+          simp only [Q, ← hR', outPost]; exact hv
+        · exact absurd hm hnb
 
 end loops
 

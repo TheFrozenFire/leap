@@ -98,12 +98,12 @@ struct AltInfo {
 }
 
 /// Lean's `Closure.MkValueTypeClosureResult`.
-struct Closure {
-    level_params: Vec<Name>,
-    level_args: Vec<Level>,
-    ty: Expr,
-    value: Expr,
-    expr_args: Vec<Expr>,
+pub(super) struct Closure {
+    pub level_params: Vec<Name>,
+    pub level_args: Vec<Level>,
+    pub ty: Expr,
+    pub value: Expr,
+    pub expr_args: Vec<Expr>,
 }
 
 const MAX_COUNTER_EXAMPLES: usize = 5;
@@ -131,6 +131,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// `#[xs]` at type `t`: `List.toArray [xs]`.
+    pub(super) fn mk_array_lit_pub(&mut self, t: Expr, xs: &[Expr]) -> Expr {
+        self.mk_array_lit(t, xs)
+    }
     fn mk_array_lit(&mut self, t: Expr, xs: &[Expr]) -> Expr {
         let u = self.m.get_level(t).unwrap_or(crate::level::LevelStore::ZERO);
         let u = self.m.dec_level(u).unwrap_or(crate::level::LevelStore::ZERO);
@@ -1361,6 +1364,13 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// `HEq.refl a`.
+    fn mk_heq_refl(&mut self, a: Expr) -> R<Expr> {
+        let t = self.m.infer(a)?;
+        let u = self.m.get_level(t)?;
+        Ok(self.mk_const_app("HEq.refl", &[u], &[t, a]))
+    }
+
     /// Lean's `mkEqHEq`.
     pub(super) fn mk_eq_heq(&mut self, a: Expr, b: Expr) -> R<Expr> {
         let (at, bt) = (self.m.infer(a)?, self.m.infer(b)?);
@@ -1399,13 +1409,37 @@ impl<C: Core> Elab<C> {
         let motive_ty = self.m.mk_forall(&discrs, sort)?;
         let mn = self.m.n("motive");
         let motive = self.m.push_local(mn, motive_ty, None, BI::Default, false);
-        if input.discr_infos.iter().any(|i| i.h_name.is_some()) {
-            return err("match: discriminants with `h :` are not supported yet");
-        }
-        let mvar_ty = self.m.st().apps(motive, &discrs);
+        let has_eqs = input.discr_infos.iter().any(|i| i.h_name.is_some());
+        // With `h :` discriminants the goal is over fresh copies `discrs'` of the discriminants, under equations
+        // `h : discr = discr'`, and the body is applied to the discriminants and reflexivity proofs.
+        let (vars, mvar_ty, eq_mask) = if has_eqs {
+            let mut t2 = input.match_type;
+            let mut ds2 = Vec::new();
+            for _ in 0..num_discrs {
+                t2 = self.whnf_forall_pub(t2);
+                let E::Pi(n, bi, d, b) = self.m.st_ref().get(t2) else { return err("match: unexpected match type") };
+                let x = self.m.push_local(n, d, None, bi, false);
+                ds2.push(x);
+                t2 = self.m.st().instantiate1(b, x);
+            }
+            let saved = self.m.lctx();
+            let eqs = self.discr_eqs(&discrs, &ds2, &input.discr_infos)?;
+            let mut mask = Vec::new();
+            for &h in &eqs {
+                let t = self.m.infer(h)?;
+                let (f, _) = self.m.st_ref().app_args(t);
+                mask.push(self.m.st_ref().const_name(f) == Some(self.m.n("Eq")));
+            }
+            let body = self.m.st().apps(motive, &ds2);
+            let mt = self.m.mk_forall(&eqs, body)?;
+            self.m.set_lctx(saved);
+            (ds2, mt, mask)
+        } else {
+            (discrs.clone(), self.m.st().apps(motive, &discrs), Vec::new())
+        };
         let (alts, minors, alt_infos) = self.with_alts(motive, &discrs, &input.discr_infos, &input.lhss)?;
         let mv = self.m.new_mvar(mvar_ty, MKind::Natural);
-        let examples = discrs
+        let examples = vars
             .iter()
             .map(|&d| match self.m.st_ref().get(d) {
                 E::FVar(x) => Example::Var(x),
@@ -1413,12 +1447,27 @@ impl<C: Core> Elab<C> {
             })
             .collect();
         let mut st = MState::default();
-        self.process(Problem { g: self.mvar_id(mv), vars: discrs.clone(), alts, examples }, &mut st)?;
+        self.process(Problem { g: self.mvar_id(mv), vars: vars.clone(), alts, examples }, &mut st)?;
+        let mut body = mv;
+        if has_eqs {
+            body = self.m.mk_lambda(&vars, mv)?;
+            let mut rfls = Vec::new();
+            let mut k = 0;
+            for (d, info) in discrs.iter().zip(&input.discr_infos) {
+                if info.h_name.is_some() {
+                    rfls.push(if eq_mask[k] { self.mk_eq_refl(*d)? } else { self.mk_heq_refl(*d)? });
+                    k += 1;
+                }
+            }
+            body = self.m.st().apps(body, &discrs);
+            body = self.m.st().apps(body, &rfls);
+        }
         let mut args = vec![motive];
         args.extend(discrs.iter().copied());
         args.extend(minors.iter().copied());
-        let ty = self.m.mk_forall(&args, mvar_ty)?;
-        let val = self.m.mk_lambda(&args, mv)?;
+        let result_ty = self.m.st().apps(motive, &discrs);
+        let ty = self.m.mk_forall(&args, result_ty)?;
+        let val = self.m.mk_lambda(&args, body)?;
         let (matcher, added) = self.mk_matcher_aux_definition(input.name, ty, val)?;
         let (mf, margs) = self.m.st_ref().app_args(matcher);
         let num_params = margs.len();
@@ -1430,7 +1479,10 @@ impl<C: Core> Elab<C> {
         } else {
             match mlevels.iter().position(|&l| l == u_elim_gen) {
                 Some(p) => Some(p as u32),
-                None => return err("Dependent match elimination failed: Universe level not found"),
+                None => {
+                    let ls: Vec<String> = mlevels.iter().map(|&l| format!("{:?}", self.m.st_ref().lv.get(l))).collect();
+                    return err(format!("Dependent match elimination failed: Universe level not found {:?} in {:?}", self.m.st_ref().lv.get(u_elim_gen), ls));
+                }
             }
         };
         let (s1, s2) = (self.m.st().sort(u_elim_gen), self.m.st().sort(u_elim));
@@ -1503,8 +1555,10 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let d = self.m.fdecl(y).clone();
-                let mut deps = self.fvars_of(d.ty);
+                let t = self.m.instantiate_mvars(d.ty);
+                let mut deps = self.fvars_of(t);
                 if let Some(v) = d.val {
+                    let v = self.m.instantiate_mvars(v);
                     deps.extend(self.fvars_of(v));
                 }
                 for z in deps {
@@ -1523,11 +1577,17 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkMatcherAuxDefinition`: the matcher closed over its variables and universes, reusing an identical one
     /// the module made, else added as an auxiliary declaration; whether it was added.
     fn mk_matcher_aux_definition(&mut self, name: Name, ty: Expr, value: Expr) -> R<(Expr, bool)> {
-        let c = self.mk_value_type_closure(ty, value)?;
+        let c = self.mk_value_type_closure(ty, value, false)?;
         let mk = |me: &mut Self, n: Name| {
             let f = me.m.st().cnst(n, &c.level_args);
             me.m.st().apps(f, &c.expr_args)
         };
+        for e in [c.ty, c.value] {
+            if self.m.st_ref().has_fvar(e) || self.m.st_ref().ex.has_any_mvar(e) {
+                let shown = self.show(e);
+                return err(format!("match: the matcher is not closed: {shown}"));
+            }
+        }
         if let Some(n) = self.find_module_matcher(&c)? {
             return Ok((mk(self, n), false));
         }
@@ -1546,36 +1606,48 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `D.suffix_i` for the current declaration `D` and the first `i` not taken (Lean's `Term.mkAuxName`).
-    pub(super) fn mk_aux_name(&mut self, suffix: &str) -> Name {
-        let mut i = 1;
-        loop {
-            let n = self.m.st().names.str(self.decl_name, &format!("{suffix}_{i}"));
-            if self.aux_decls.iter().all(|d| d.name != n) && (self.m.is_hidden(n) || self.m.find(n).is_none()) {
-                return n;
-            }
-            i += 1;
-        }
-    }
-
-    /// An earlier matcher of the module with the same closed value (Lean's `matcherExt` lookup).
+    /// An earlier matcher of the module with the same closed value (Lean's `matcherExt` lookup). The environment's
+    /// values carry no metadata (the export drops it), so the values are compared without it.
     fn find_module_matcher(&mut self, c: &Closure) -> R<Option<Name>> {
+        let ours = self.m.st().strip_mdata(c.value);
         for n in self.module_matchers.clone() {
             if !self.m.info().matchers.contains_key(&n) {
                 continue;
             }
             let Some(k) = self.m.find(n) else { continue };
-            if k.lparams == c.level_params && k.value() == Some(c.value) {
+            let (lps, v) = (k.lparams.clone(), k.value());
+            let same = lps == c.level_params && v.is_some_and(|v| self.alpha_eq(v, ours));
+            if self.trace {
+                eprintln!("matcher reuse: {} {}", self.m.st_ref().names.display(n), if same { "same" } else { "differs" });
+            }
+            if same {
                 return Ok(Some(n));
             }
         }
         Ok(None)
     }
 
-    /// Lean's `Closure.mkValueTypeClosure` (no `zetaDelta`): `type` and `value` abstracted over the variables and
-    /// metavariables they mention, with universe parameters `u_1, …` for their levels in order of occurrence.
-    fn mk_value_type_closure(&mut self, ty: Expr, value: Expr) -> R<Closure> {
-        let mut cl = ClosureState::default();
+    /// Lean's `Expr.eqv`: equality up to binder names and binder annotations.
+    pub(super) fn alpha_eq(&self, a: Expr, b: Expr) -> bool {
+        if a == b {
+            return true;
+        }
+        let st = self.m.st_ref();
+        match (st.get(a), st.get(b)) {
+            (E::App(f1, a1), E::App(f2, a2)) => self.alpha_eq(f1, f2) && self.alpha_eq(a1, a2),
+            (E::Lam(_, _, t1, b1), E::Lam(_, _, t2, b2)) | (E::Pi(_, _, t1, b1), E::Pi(_, _, t2, b2)) => self.alpha_eq(t1, t2) && self.alpha_eq(b1, b2),
+            (E::Let(_, t1, v1, b1, n1), E::Let(_, t2, v2, b2, n2)) => n1 == n2 && self.alpha_eq(t1, t2) && self.alpha_eq(v1, v2) && self.alpha_eq(b1, b2),
+            (E::MData(k1, x1), E::MData(k2, x2)) => k1 == k2 && self.alpha_eq(x1, x2),
+            (E::Proj(s1, i1, x1), E::Proj(s2, i2, x2)) => s1 == s2 && i1 == i2 && self.alpha_eq(x1, x2),
+            _ => false,
+        }
+    }
+
+    /// Lean's `Closure.mkValueTypeClosure`: `type` and `value` abstracted over the variables and metavariables they
+    /// mention, with universe parameters `u_1, …` for their levels in order of occurrence; with `zeta_delta`, `let`
+    /// variables replaced by their values.
+    pub(super) fn mk_value_type_closure(&mut self, ty: Expr, value: Expr, zeta_delta: bool) -> R<Closure> {
+        let mut cl = ClosureState { zeta_delta, ..ClosureState::default() };
         let ty = self.m.instantiate_mvars(ty);
         let value = self.m.instantiate_mvars(value);
         let ty2 = self.closure_expr(&mut cl, ty)?;
@@ -1633,7 +1705,7 @@ impl<C: Core> Elab<C> {
 
     fn closure_visit(&mut self, cl: &mut ClosureState, e: Expr) -> R<Expr> {
         let st = self.m.st_ref();
-        if !st.has_fvar(e) && !st.has_mvar(e) && !st.ex.has_lparam(e) {
+        if !st.has_fvar(e) && !st.ex.has_any_mvar(e) && !st.ex.has_lparam(e) {
             return Ok(e);
         }
         if let Some(&r) = cl.visited.get(&e) {
@@ -1687,6 +1759,10 @@ impl<C: Core> Elab<C> {
                 cl.mvar_args.push(e);
                 x
             }
+            E::FVar(x) if cl.zeta_delta && self.m.fdecl(x).val.is_some() => {
+                let v = self.m.fdecl(x).val.unwrap();
+                self.closure_expr(cl, v)?
+            }
             E::FVar(x) => {
                 let d = self.m.fdecl(x).clone();
                 let saved = self.m.lctx();
@@ -1707,7 +1783,11 @@ impl<C: Core> Elab<C> {
     /// their types mention.
     fn closure_process(&mut self, cl: &mut ClosureState) -> R<()> {
         let lctx = self.m.lctx();
-        let order = self.m.ctx_fvars(lctx);
+        let order = self.dependency_order(self.m.ctx_fvars(lctx));
+        if let Some(&(x, _)) = cl.to_process.iter().find(|(x, _)| !order.contains(x)) {
+            let xe = self.m.st().fvar(x);
+            return err(format!("match: the matcher mentions a variable outside its context: {}", self.show(xe)));
+        }
         let pos = |x: u32| order.iter().position(|&y| y == x).unwrap_or(0);
         // `pickNextToProcess?`: the element of largest context index.
         while let Some(mut elem) = cl.to_process.pop() {
@@ -1728,6 +1808,37 @@ impl<C: Core> Elab<C> {
             cl.fvar_args.push(self.m.st().fvar(x));
         }
         Ok(())
+    }
+
+    /// The variables of a context, each after the variables its type and value mention once metavariables are
+    /// instantiated: the context order (Lean's `LocalDecl.index`) where it respects dependencies, as when variables
+    /// the header elaboration made from metavariables were added after the variables that use them.
+    fn dependency_order(&mut self, xs: Vec<u32>) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut visiting = rustc_hash::FxHashSet::default();
+        fn visit<C: Core>(me: &mut Elab<C>, x: u32, xs: &[u32], out: &mut Vec<u32>, visiting: &mut rustc_hash::FxHashSet<u32>) {
+            if out.contains(&x) || !visiting.insert(x) {
+                return;
+            }
+            let d = me.m.fdecl(x).clone();
+            let t = me.m.instantiate_mvars(d.ty);
+            let mut deps = me.fvars_of(t);
+            if let Some(v) = d.val {
+                let v = me.m.instantiate_mvars(v);
+                deps.extend(me.fvars_of(v));
+            }
+            deps.sort_by_key(|y| xs.iter().position(|z| z == y).unwrap_or(usize::MAX));
+            for y in deps {
+                if xs.contains(&y) {
+                    visit(me, y, xs, out, visiting);
+                }
+            }
+            out.push(x);
+        }
+        for &x in &xs {
+            visit(self, x, &xs, &mut out, &mut visiting);
+        }
+        out
     }
 
     /// `Closure.mkBinding`: the declarations abstracted around `b`.
@@ -1786,6 +1897,7 @@ struct ClosureState {
     mvar_args: Vec<Expr>,
     fvar_args: Vec<Expr>,
     to_process: Vec<(u32, u32)>,
+    zeta_delta: bool,
 }
 
 impl Default for ClosureState {
@@ -1803,6 +1915,7 @@ impl Default for ClosureState {
             mvar_args: Vec::new(),
             fvar_args: Vec::new(),
             to_process: Vec::new(),
+            zeta_delta: false,
         }
     }
 }

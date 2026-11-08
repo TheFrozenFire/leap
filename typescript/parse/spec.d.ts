@@ -22,3 +22,5 @@ declare const iteration: number;
 
 /** The value of an expression at entry to its annotated loop. */
 declare function snapshot<T>(value: T): T;
+/** In an `@ensures` of a function that may throw, whether the call threw; `result` is the returned value when it did not. */
+declare const thrown: boolean;

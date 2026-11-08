@@ -46,6 +46,16 @@ impl<'a> Writer<'a> {
         self.next += 1;
         self.next
     }
+    /// Start a part (the line `header`) that defines every name, level and term it uses, so that the gate may
+    /// skip any part. Indices stay fresh across parts.
+    pub fn part(&mut self, header: &str) {
+        self.names.clear();
+        self.names.insert(Name::ANON, 0);
+        self.levels.clear();
+        self.levels.insert(Level(0), 0);
+        self.exprs.clear();
+        self.line(header);
+    }
     pub fn line(&mut self, s: &str) {
         self.out.push_str(s);
         self.out.push('\n');
