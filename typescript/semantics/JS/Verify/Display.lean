@@ -28,7 +28,7 @@ private partial def modelType (env : Environment) (type : Expr) : Bool :=
     let name := type.getAppFn.constName?.getD .anonymous
     if name == ``Array || name == ``Prod || name == ``Option then type.getAppArgs.all (modelType env)
     else [``Number, ``JSString, ``Nat, ``Int, ``Bool, ``Unit].contains name ||
-      (isStructure env name && env.contains (name.appendAfter "_fields"))
+      (isStructure env name && (env.contains (name.appendAfter "_fields") || env.contains (name.appendAfter "_keys")))
 
 /-- Registers the shallow declarations after elaborating generated commands. -/
 def registerModels (before : Environment) : CoreM Unit := do
@@ -37,7 +37,7 @@ def registerModels (before : Environment) : CoreM Unit := do
     unless before.contains name do
       if (info matches .defnInfo _) && (env.getProjectionFnInfo? name).isNone && modelType env info.type then
         modifyEnv (models.addEntry · name)
-      if isStructure env name && env.contains (name.appendAfter "_fields") then
+      if isStructure env name && (env.contains (name.appendAfter "_fields") || env.contains (name.appendAfter "_keys")) then
         modifyEnv (models.addEntry · name)
 
 /-- Shortest round-tripping decimal, preserving the sign of zero. -/

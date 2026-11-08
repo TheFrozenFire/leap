@@ -4,6 +4,7 @@ Lean 4.35 and the LEAN_PATH of the project whose files it reads:
 
   lean --load-dynlib=libinstructions.so --run TermElab.lean OPTIONS extract MODULE FILE OUT
   lean --load-dynlib=libinstructions.so --run TermElab.lean OPTIONS replay CORPUS OUT MODULE...
+  lean --load-dynlib=libinstructions.so --run TermElab.lean OPTIONS survey MODULE FILE OUT
   lean --run TermElab.lean meta OUT_DIR MODULE... [-- MODULE...]
 
 OPTIONS are the project's Lean options from its lakefile, as `-Dname=value` arguments.
@@ -270,6 +271,84 @@ def extract (projectOpts : Options) (module : Name) (file : System.FilePath) (ou
   IO.FS.writeFile out (String.intercalate "\n" (st.out.map (·.compress)).toList ++
     (if st.out.isEmpty then "" else "\n"))
 
+/-! ## Survey -/
+
+/-- The features a declaration is surveyed for, by the syntax kinds that write them. -/
+def surveyFeatures : List (String × List Name) :=
+  [("match", [`Lean.Parser.Term.match, `Lean.Parser.Term.matchAlts, `Lean.Parser.Term.nomatch,
+     `Lean.Parser.Term.nofun, `Lean.Parser.Command.declValEqns]),
+   ("do", [`Lean.Parser.Term.do]),
+   ("let rec", [`Lean.Parser.Term.letrec]),
+   ("where", [`Lean.Parser.Term.whereDecls, `Lean.Parser.Command.whereStructInst]),
+   ("termination hint", [`Lean.Parser.Termination.terminationBy, `Lean.Parser.Termination.decreasingBy])]
+
+/-- How the constants a command added recurse: structurally, by well-founded recursion, as a partial
+fixpoint, or as a `partial` definition (`_unsafe_rec`). -/
+def recursionKinds (env : Environment) (new : List Name) : Array String := Id.run do
+  let mut out := #[]
+  for n in new do
+    let k? := if (Elab.Structural.eqnInfoExt.find? env n).isSome then some "structural"
+      else if (Elab.WF.eqnInfoExt.find? env n).isSome then some "wf"
+      else if (Elab.PartialFixpoint.eqnInfoExt.find? env n).isSome then some "partial fixpoint"
+      else if n matches .str _ "_unsafe_rec" then some "partial"
+      else none
+    if let some k := k? then
+      unless out.contains k do out := out.push k
+  return out
+
+partial def surveyLoop (module : Name) (file : System.FilePath) (inputCtx : Parser.InputContext)
+    (ps : Parser.ModuleParserState) (cs : Command.State) (out : Array Json) : IO (Array Json) := do
+  let scope := cs.scopes.head!
+  let pmctx := { env := cs.env, options := scope.opts, currNamespace := scope.currNamespace,
+                 openDecls := scope.openDecls }
+  let (cmd, ps, msgs) := Parser.parseCommand inputCtx pmctx ps cs.messages
+  let cs := { cs with messages := msgs }
+  if Parser.isTerminalCommand cmd then return out
+  let ctx : Command.Context := { fileName := file.toString, fileMap := inputCtx.fileMap,
+                                 snap? := none, cancelTk? := none }
+  let decl := if cmd.getKind == `Lean.Parser.Command.in then cmd[2] else cmd
+  let before := localConstants cs.env
+  let errs := errorCount cs.messages
+  let act : CommandElabM (Option Json) := do
+    let i₀ ← Leap.instructions
+    elabCommandTopLevel cmd
+    let i₁ ← Leap.instructions
+    let isMutual := decl.getKind == `Lean.Parser.Command.mutual
+    unless isMutual || (decl.getKind == `Lean.Parser.Command.declaration && declKinds.contains decl[1].getKind) do
+      return none
+    let env ← getEnv
+    let new := (localConstants env).toList.filter (!before.contains ·)
+    let features := surveyFeatures.filterMap fun (f, ks) => if hasKind ks decl then some f else none
+    let features := if isMutual then "mutual" :: features else features
+    let matchers := new.filter fun n => match n with | .str _ s => s.startsWith "match_" | _ => false
+    return some <| Json.mkObj [
+      ("module", toJson module.toString),
+      ("kind", toJson (if isMutual then "mutual" else decl[1].getKind.getString!)),
+      ("name", match ← mainConstant? decl[1] new with | some n => nameToJson n | none => Json.null),
+      ("features", toJson features), ("recursion", toJson (recursionKinds env new)),
+      ("matchers", toJson matchers.length), ("tactic", toJson (hasKind [`Lean.Parser.Term.byTactic] decl)),
+      ("candidate", toJson (candidateDecl? decl).isSome),
+      ("ok", toJson (errorCount (← get).messages == errs)), ("instructions", toJson (i₁ - i₀))]
+  match ← (act ctx |>.run cs).toBaseIO with
+  | .error e => throw <| IO.userError s!"{file}: {← e.toMessageData.toString}"
+  | .ok (json?, cs) =>
+    surveyLoop module file inputCtx ps cs (match json? with | some j => out.push j | none => out)
+
+/-- `survey`: elaborates FILE command by command as a build does (kernel checking skipped, `Elab.async` off)
+and writes a JSON line per declaration command, `mutual` blocks included: the features it is written with
+(`surveyFeatures`), how its constants recurse, the matchers it made, whether `extract` takes it, and the user
+instructions of its elaboration. -/
+def survey (projectOpts : Options) (module : Name) (file : System.FilePath) (out : System.FilePath) : IO Unit := do
+  let input ← IO.FS.readFile file
+  let inputCtx := Parser.mkInputContext input file.toString
+  let (header, parserState, messages) ← Parser.parseHeader inputCtx
+  let opts := projectOpts.setBool `Elab.async false |>.setBool `debug.skipKernelTC true
+  let (env, messages) ← processHeader header opts messages inputCtx (mainModule := module)
+  if errorCount messages > 0 then
+    throw <| IO.userError s!"{file}: header failed"
+  let js ← surveyLoop module file inputCtx parserState (Command.mkState env messages opts) #[]
+  IO.FS.writeFile out (String.intercalate "\n" (js.map (·.compress)).toList ++ (if js.isEmpty then "" else "\n"))
+
 /-! ## Replay -/
 
 /-- The declaration renamed with `suffix`, without attributes, and, for definitions,
@@ -376,9 +455,10 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
   | .error e => return Json.mkObj [("name", nameToJson name), ("ok", false),
       ("reason", s!"exception: {← e.toMessageData.toString}"), ("instructions", (0 : Nat))]
 
-def replay (projectOpts : Options) (corpus out : System.FilePath) (modules : List Name) : IO Unit := do
+def replay (projectOpts : Options) (corpus out : System.FilePath) (imports : Array Import)
+    (level := OLeanLevel.private) : IO Unit := do
   let opts := projectOpts.setBool `Elab.async false |>.setBool `debug.skipKernelTC true
-  let env ← importModules (modules.toArray.map ({ module := · })) opts (loadExts := true)
+  let env ← importModules imports opts (loadExts := true) (level := level)
   let h ← IO.FS.Handle.mk out .write
   for line in (← IO.FS.lines corpus) do
     if line.isEmpty then continue
@@ -686,9 +766,18 @@ unsafe def main (args : List String) : IO UInt32 := do
     enableInitializersExecution
     TermElab.extract opts module.toName file out
     return 0
+  | ["survey", module, file, out] => do
+    enableInitializersExecution
+    TermElab.survey opts module.toName file out
+    return 0
   | "replay" :: corpus :: out :: modules => do
     enableInitializersExecution
-    TermElab.replay opts corpus out (modules.map String.toName)
+    TermElab.replay opts corpus out (modules.toArray.map ({ module := ·.toName }))
+    return 0
+  | ["replay-module", corpus, out, module] => do
+    enableInitializersExecution
+    -- What a build of `module` sees: its own declarations in full, its imports as its header gives them.
+    TermElab.replay opts corpus out #[{ module := module.toName, importAll := true }] (level := .exported)
     return 0
   | "meta" :: out :: args => do
     enableInitializersExecution
@@ -696,5 +785,5 @@ unsafe def main (args : List String) : IO UInt32 := do
     TermElab.exportMeta out (modules.map String.toName) (only.tail?.map (·.map String.toName))
     return 0
   | _ => do
-    IO.eprintln "usage: TermElab.lean [-Dname=value...] (extract MODULE FILE OUT | replay CORPUS OUT MODULE... | meta OUT_DIR MODULE... [-- MODULE...])"
+    IO.eprintln "usage: TermElab.lean [-Dname=value...] (extract MODULE FILE OUT | survey MODULE FILE OUT | replay CORPUS OUT MODULE... | replay-module CORPUS OUT MODULE | meta OUT_DIR MODULE... [-- MODULE...])"
     return 2

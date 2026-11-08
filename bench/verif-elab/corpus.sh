@@ -5,11 +5,12 @@
 # the benchmark corpus, NAME-heldout-files.txt for the held-out one). Extracts every declaration of
 # FILES with ../term-elab/TermElab.lean, term-mode and tactic proofs alike, samples 400 of them (at
 # most 12 per file, seeded), replays each sampled declaration against what a build of its module M
-# sees (`import M`: M and its import closure), one process per module, and keeps the declarations
-# whose replay reproduces the original and passes the kernel. Writes to OUT: corpus.jsonl (each line
-# tagged with "project": NAME, grouped by module), baseline.jsonl (stock Lean's instructions per
-# declaration, in the same order) and imports.txt (the project's built modules, the environment
-# env.sh exports), and prints the totals and the tactics used.
+# sees (`import all M` at the exported level: the bodies and private declarations of the modules
+# imported with `import all` all the way, the exported part of the others), one process per module,
+# and keeps the declarations whose replay reproduces the original and passes the kernel. Writes to
+# OUT: corpus.jsonl (each line tagged with "project": NAME, grouped by module), baseline.jsonl (stock
+# Lean's instructions per declaration, in the same order) and imports.txt (the project's built
+# modules, the environment env.sh exports), and prints the totals and the tactics used.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 harness=$(cd "$here/../term-elab" && pwd)
@@ -57,7 +58,7 @@ for m, ls in groups.items():
 open(f'{out}/groups.txt', 'w').writelines(f'{m}\n' for m in sorted(groups))
 EOF
 mkdir -p "$out/replay"
-xargs -P3 -I{} bash -c 'm={}; run replay "$out/groups/$m.jsonl" "$out/replay/$m.jsonl" "$m" 2>"$out/replay/$m.err" || echo "replay failed: $m"' < "$out/groups.txt"
+xargs -P3 -I{} bash -c 'm={}; run replay-module "$out/groups/$m.jsonl" "$out/replay/$m.jsonl" "$m" 2>"$out/replay/$m.err" || echo "replay failed: $m"' < "$out/groups.txt"
 
 python3 - "$out" "$name" <<'EOF'
 import json, sys, collections
