@@ -14,7 +14,7 @@ The contracts of `insert`, `sort`, `merge` and `mergeSort` state that each retur
 
 [`Sorting/Safety.lean`](Sorting/Safety.lean) applies the [type system](../semantics/JS/Types)'s safety theorem to the programs of `sort.ts`, which imports `insert` and `isSorted` from `insert.ts`, and of `mergeSort.ts`. The type checker, evaluated in the kernel, accepts them (`sort_hasProgram`, `mergeSort_hasProgram`). So evaluating either program from the initial realm, for any fuel, never reaches unsupported behavior, and every module whose evaluation completes binds its exports to functions of their declared types; `sort_callSafety` calls the evaluated `sort` on number arrays.
 
-[`Generated.lean`](Generated.lean) verifies the modules in [`generated/`](generated), including recursive array operations, loop accumulators, assignment expressions, counter-loop exits, `for-of` iteration, boolean and string arrays, UTF-16 strings and templates, flat records and record arrays, an argument-array effect, and mutually recursive functions. Contracts in the sources state a functional specification for each extension: copying returns its input, reversal its reverse, concatenation the two inputs in order, the accumulator result is three times the input length (with a loop invariant), string copying preserves code units, formatted labels have the expected UTF-16 length, swapping record fields is an involution, in-place append adds the value after the old contents, and the mutually recursive length predicates are complementary. The nested counter-loop and guarded-call contracts are automatic. The residual proofs in `Generated.lean` are induction on length for the parity predicates and preservation of the consumed-prefix invariant for an exact iterator copy.
+[`Generated.lean`](Generated.lean) verifies the modules in [`generated/`](generated), including recursive array operations, loop accumulators, assignment expressions, counter-loop exits, `for-of` iteration, boolean and string arrays, UTF-16 strings and templates, flat records and record arrays, an argument-array effect, mutually recursive functions, and pairs: literals, their elements, destructuring declarations and arrays of pairs. Contracts in the sources state a functional specification for each extension: copying returns its input, reversal its reverse, concatenation the two inputs in order, the accumulator result is three times the input length (with a loop invariant), string copying preserves code units, formatted labels have the expected UTF-16 length, swapping record fields is an involution, in-place append adds the value after the old contents, the mutually recursive length predicates are complementary, and destructuring a pair literal returns the difference of its elements. The nested counter-loop and guarded-call contracts are automatic. The residual proofs in `Generated.lean` are induction on length for the parity predicates and preservation of the consumed-prefix invariant for an exact iterator copy.
 
 Lake tracks the TypeScript sources and generator files as dependencies, so editing a program or the translator rechecks the generated links.
 
@@ -160,7 +160,7 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 
 | Lean module | obligations | automatic | hand proofs |
 | --- | ---: | ---: | ---: |
-| `Generated` | 53 | 51 | 2 |
+| `Generated` | 55 | 53 | 2 |
 | `Sorting/Insert`, `Sorting/Insertion` | 7 | 5 | 2 |
 | `Sorting/Merge` | 9 | 6 | 3 |
 | `TheAlgorithms/LinearSearch` | 4 | 3 | 1 |
@@ -175,7 +175,7 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 | `TheAlgorithms/Heap` | 25 | 6 | 19 |
 | `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 | 3 |
 | `TheAlgorithms/Knapsack` | 7 | 0 | 7 |
-| total | 172 | 116 (67.4%) | 56 |
+| total | 174 | 118 (67.8%) | 56 |
 
 Bubble sort, selection sort and iterative binary search carry their loop invariants as tags. Their loop inductions and semantic models are generated; hand proofs discharge preservation and the remaining entry or finishing obligations. Insertion sort states its held-value hole using loop-entry snapshots in nested-loop contracts. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 

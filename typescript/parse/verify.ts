@@ -984,9 +984,18 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           if (ts.isArrayBindingPattern(d.name)) {
             if (!d.initializer) fail(d, 'a destructuring declaration has an initializer');
             const els = d.name.elements;
-            if (els.length !== 2 || !ts.isBindingElement(els[0]) || !ts.isBindingElement(els[1]) || els[0].dotDotDotToken || !els[1].dotDotDotToken ||
-                !ts.isIdentifier(els[0].name) || !ts.isIdentifier(els[1].name) || els[0].initializer || els[1].initializer) fail(d, 'destructuring declarations have the form [head, ...tail]');
+            if (els.length !== 2 || !ts.isBindingElement(els[0]) || !ts.isBindingElement(els[1]) || els[0].dotDotDotToken ||
+                !ts.isIdentifier(els[0].name) || !ts.isIdentifier(els[1].name) || els[0].initializer || els[1].initializer) fail(d, 'destructuring declarations have the form [head, ...tail] or [x, y]');
             const at = checkedType(tr.checker.getTypeAtLocation(d.initializer!), d.initializer!);
+            if (!els[1].dotDotDotToken) {
+              if (at.k !== 'pair') fail(d.initializer!, 'a destructured [x, y] is a pair');
+              const pt = at as { fst: Prim; snd: Prim };
+              [pt.fst, pt.snd].forEach((k, i) => {
+                declare((els[i] as ts.BindingElement).name as ts.Identifier, { k }, false);
+                fixed.add(((els[i] as ts.BindingElement).name as ts.Identifier).text);
+              });
+              continue;
+            }
             if (at.k !== 'arr') fail(d.initializer!, 'a destructured array is an array of primitives');
             declare(els[0].name as ts.Identifier, { k: at.el }, false);
             fixed.add((els[0].name as ts.Identifier).text);
@@ -1131,6 +1140,28 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     };
     let fresh = 0;
     const nm = () => `x${fresh++}`;
+    /** A pair without effects: a pair variable or an element `a[i]` of an array of pairs; its element
+    types, its shallow value as a Lean term of type `Option (α × β)`, and the proof of its `SimPair`
+    judgment. */
+    const pairExpr = (e: ts.Expression, scs: Scope[]): { fst: Prim; snd: Prim; model: string; proof: string } | undefined => {
+      e = strip(e);
+      const S = SCS(scs);
+      if (ts.isIdentifier(e) && V(e.text)?.ty.k === 'pair') {
+        const sl = find(scs, e);
+        const t = sl.v.ty as { fst: Prim; snd: Prim };
+        return { fst: t.fst, snd: t.snd, model: `some s.${q(sl.v.name)}`, proof: `(pair_var ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})` };
+      }
+      if (ts.isElementAccessExpression(e) && ts.isIdentifier(strip(e.expression))) {
+        const v = V((strip(e.expression) as ts.Identifier).text);
+        if (v?.ty.k !== 'nest' || v.ty.el.k !== 'pair') return undefined;
+        const sl = find(scs, strip(e.expression));
+        const t = v.ty.el as { fst: Prim; snd: Prim };
+        const k = asInt(pure(e.argumentExpression, scs), e.argumentExpression);
+        const x = nm();
+        return { fst: t.fst, snd: t.snd, model: `(${k.model}).bind fun ${x} => idx s.${q(sl.v.name)} ${x}`, proof: `(pair_elem ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${k.proof})` };
+      }
+      return undefined;
+    };
     const getter = (v: Var) => `(fun (s : State) => s.${q(v.name)})`;
     const hget = '(fun _ => rfl)';
     /** Constructs whose simulation lemmas the links do not have yet: modules with classes, which have no links, use them. */
@@ -1266,6 +1297,15 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const k = asInt(pure(e.argumentExpression, scs), e.argumentExpression);
         const x = nm();
         return { kind: `${r.el}U` as Kind, model: `(${k.model}).bind fun ${x} => read ${r.get} ${x}`, proof: `(pure_thisIndex ${S} ${str(r.field!.name)} ${k.proof})` };
+      }
+      if (ts.isElementAccessExpression(e) && pairExpr(e.expression, scs)) {
+        const pe = pairExpr(e.expression, scs)!;
+        const c = strip(e.argumentExpression);
+        if (!ts.isNumericLiteral(c) || (c.text !== '0' && c.text !== '1')) fail(e.argumentExpression, 'an element of a pair is read at 0 or 1');
+        const k = pure(c, scs);
+        return c.text === '0'
+          ? { kind: pe.fst, model: `(${pe.model}).map Prod.fst`, proof: `(pure_fst ${pe.proof} ${k.proof})` }
+          : { kind: pe.snd, model: `(${pe.model}).map Prod.snd`, proof: `(pure_snd ${pe.proof} ${k.proof})` };
       }
       if (ts.isElementAccessExpression(e) && nestRow(e.expression, scs)) {
         const row = nestRow(e.expression, scs)!;
@@ -1497,6 +1537,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const n = asInt(pure(filled.length, scs), filled.length), v = stored(filled.value, scs, { k: want.el });
         const x = nm(), y = nm();
         return { ty: want, model: `(${n.model}).bind fun ${x} => (${v.model}).bind fun ${y} => fillA ${x} ${y}`, proof: `(simObj_fill ${S} henv.${q('Array_env')} (by decide) ${filled.isNew} ${n.proof} ${v.proof})`, weak: false };
+      }
+      if (want.k === 'pair' && ts.isArrayLiteralExpression(e)) {
+        if (e.elements.length !== 2 || e.elements.some(x => ts.isSpreadElement(x) || ts.isOmittedExpression(x))) fail(e, 'a pair literal has two elements');
+        const a = stored(e.elements[0], scs, { k: want.fst }), b = stored(e.elements[1], scs, { k: want.snd });
+        const x = nm(), y = nm();
+        return { ty: want, model: `(${a.model}).bind fun ${x} => (${b.model}).map fun ${y} => (${x}, ${y})`, proof: `(simObj_pair ${a.proof} ${b.proof})`, weak: false };
       }
       if (want.k === 'arr' && ts.isArrayLiteralExpression(e)) {
         const el = want.el;
@@ -2293,6 +2339,17 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           return { model: `SM.step fun (s : State) => ${model}`, proof: `(sim_decls (ρ := R) ${proof}\n  ${A})`, after: cur };
         }
         const d = decls[0];
+        if (ts.isArrayBindingPattern(d.name) && !(d.name.elements[1] as ts.BindingElement).dotDotDotToken) {
+          const [x, y] = d.name.elements.map(e => V(((e as ts.BindingElement).name as ts.Identifier).text)!);
+          const pe = pairExpr(d.initializer!, scs) ?? fail(d.initializer!, 'a destructured [x, y] is a pair variable or an element of an array of pairs');
+          const sx = scs[0].find(sl => sl.v === x)!, sy = scs[0].find(sl => sl.v === y)!;
+          const toS = (v: Var) => ({ num: '.num', bool: '.bool', str: '.str' } as { [k: string]: string })[v.ty.k];
+          return {
+            model: `SM.step fun (s : State) => (${pe.model}).map fun p => ${setter(y)} (${setter(x)} s p.1) p.2`,
+            proof: `(sim_declPair ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sx := ${slotLit(sx)}) (sy := ${slotLit(sy)}) (by decide) (by decide) rfl rfl (by decide)\n  ${pe.proof}\n  ${toS(x)} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(x)} (fun _ _ => rfl) ${hother(x)}\n  ${toS(y)} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(y)} (fun _ _ => rfl) ${hother(y)} ${noFn} ${A})`,
+            after: initHead(initHead(scs, x), y),
+          };
+        }
         if (ts.isArrayBindingPattern(d.name)) {
           const [h, t] = d.name.elements.map(e => V(((e as ts.BindingElement).name as ts.Identifier).text)!);
           const xs = strip(d.initializer!);

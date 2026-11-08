@@ -30,5 +30,7 @@ Iterative binary search reads `array[middle]` before checking whether its window
 
 | Pinned source at U | Concrete blocker | Contract boundary |
 | --- | --- | --- |
+| `dynamic_programming/lcs.ts` | Its table `Array.from({ length: m + 1 }, () => Array(n + 1).fill(0))` and `lcs.unshift(...)`: the generator has the table `new Array(n).fill(v).map(() => new Array(m).fill(w))`, not `Array.from` with a callback. | No theorem is claimed. |
+| `graph/edmonds_karp.ts` | `Array.from({ length: n }, () => [])` and pushes of pairs into the rows of the residual graph, which the function writes; `for (const [v, w] of graph[u])` is supported over an array of rows the function does not write. | No theorem is claimed. |
 | `graph/dijkstra.ts` | A `PriorityQueue` class with a comparator closure and `forEach` callbacks. The upstream queue update `increasePriority(child, [child, weight])` keys a vertex by its edge weight, not by its new distance. | No theorem is claimed; the priority key would have to be `new_distance` for the usual correctness argument. |
 | `sorts/quick_sort.ts` | The shallow generator does not thread the host random oracle; effectful scans and interval recursion also require bounds and partition invariants. | No random pivot is replaced by a deterministic one, and no quicksort correctness theorem is claimed. |

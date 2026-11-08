@@ -1,5 +1,5 @@
 import JS.Shallow.ForOf
-import JS.Shallow.Nested
+import JS.Shallow.Pair
 
 /-!
 # `for-of` loops over rows of pairs
@@ -19,122 +19,6 @@ open JSString (ofString)
 
 variable {σ ν : Type} [VarNames ν] [Vars σ ν] [DecidableEq ν]
 
-section pair
-
-variable {ρ : Type} [Ret ρ] {Δ : Fn ν} {scs : List (Scope ν)}
-
-/-- Initializing `[x, y]` in the innermost scope, whose slots `sx` and `sy` are uninitialized,
-from a pair at `p`: through the pair's iterator, `x` gets its first element and `y` its second, and
-the iterator is closed. -/
-theorem RepL.bindPair {α β : Type} [Prim α] [Prim β] {E : EnvLoc} {es : List EnvLoc} {L : ν → Loc}
-    {s : σ} {st : State} {sx sy : Slot ν} (hr : RepL Δ L (E :: es) ([sx, sy] :: scs) s st)
-    (hxi : sx.init = false) (hyi : sy.init = false) (hne : sx.var ≠ sy.var)
-    {p : Loc} {a : α} {b : β} (hd : DenseArray st p [Enc.enc a, Enc.enc b])
-    (toX : α → SVal) (hencX : ∀ a l, (toX a).enc l = Enc.enc a) (hscalX : ∀ a, (toX a).isObj = false)
-    (hokX : ∀ a, (toX a).Ok)
-    (toY : β → SVal) (hencY : ∀ b l, (toY b).enc l = Enc.enc b) (hscalY : ∀ b, (toY b).isObj = false)
-    (hokY : ∀ b, (toY b).Ok)
-    {s₁ s₂ : σ} (hvx : Vars.val s₁ sx.var = toX a) (hox : ∀ v, v ≠ sx.var → Vars.val s₁ v = Vars.val s v)
-    (hvy : Vars.val s₂ sy.var = toY b) (hoy : ∀ v, v ≠ sy.var → Vars.val s₂ v = Vars.val s₁ v) :
-    ∃ st', (∀ k, run (bindPattern (k + 2) E .init
-        (.array [some (.ident (VarNames.name sx.var)), some (.ident (VarNames.name sy.var))] none) (.object p)) st =
-        (.ok ⟨⟩, st')) ∧ Kept st st' ∧
-      RepL Δ L (E :: es) (Scope.initSlot (Scope.initSlot [sx, sy] sx.var) sy.var :: scs) s₂ st' := by
-  have hw := hr.world
-  have hlen : [Enc.enc a, Enc.enc b].length = 2 := rfl
-  obtain ⟨r, σA, -, hgetI, hitA, heA⟩ := run_getIterator hw (Kept.refl st) hw.cells hd
-  obtain ⟨σB, -, hstepB, hitB, heB⟩ := hitA.step (by simp)
-  obtain ⟨rE, hrE⟩ : ∃ rE, st.env? E = some rE := by
-    cases hr.chain with
-    | fn he => exact ⟨_, he⟩
-    | blk he _ _ => exact ⟨_, he⟩
-  have hnd := nodup_cons_scope hr.nodup
-  have hsx : sx ∈ [sx, sy] := by simp
-  have hsy : sy ∈ [sx, sy] := by simp
-  have hlk : ∀ sl ∈ [sx, sy], sl.init = false → rE.vars.lookup (VarNames.name sl.var) = some ⟨none, sl.mutable⟩ := by
-    intro sl hsl hun
-    cases hr.chain with
-    | fn he =>
-      rw [hrE] at he; cases he
-      simp only [Fn.record]
-      rw [lookup_args_ne (hnd.2.2.2 sl hsl), lookup_scope hnd.2.1 hsl]; simp [bindingOf, hun]
-    | blk he _ _ =>
-      rw [hrE] at he; cases he
-      simp only [blockRec]
-      rw [lookup_scope hnd.2.1 hsl]; simp [bindingOf, hun]
-  have hnames : VarNames.name sy.var ≠ VarNames.name sx.var := fun e =>
-    hne (congrArg Slot.var (slot_eq_of_name hnd.2.1 hsx hsy e.symm))
-  have hRB : σB.env? E = some rE := by simp only [State.env?, heB, heA]; exact hrE
-  have hglob : E ≠ st.globalEnv := by
-    obtain ⟨g, -, -, -, hg, -⟩ := hr.realmWorld.realm.math
-    have := lt_of_env? hg
-    rw [hr.realm.globalEnv]
-    have := hr.chain.fenv_le; have := hr.fresh; have := hr.realm_s₀.envs_size; lomega
-  generalize hσC : writeBinding σB E rE (VarNames.name sx.var) ⟨some (Enc.enc a), sx.mutable⟩ = σC
-  have hitC : Iterating st σC r p [Enc.enc a, Enc.enc b] 1 := by
-    rw [← hσC]; exact hitB.write hRB hglob fun w hw' => by cases hw'; exact Prim.valid _ _
-  obtain ⟨σD, -, hstepD, hitD, heD⟩ := hitC.step (by simp)
-  let R' : EnvRec := { rE with vars := updateVars rE.vars (VarNames.name sx.var) ⟨some (Enc.enc a), sx.mutable⟩ }
-  have hlt : E < σB.envs.size := by rw [heB, heA]; exact lt_of_env? hrE
-  have hRD : σD.env? E = some R' := by
-    have : σD.env? E = σC.env? E := by simp [State.env?, heD]
-    rw [this, ← hσC, writeBinding_env?]
-    simp [hlt]; rfl
-  have hlky : R'.vars.lookup (VarNames.name sy.var) = some ⟨none, sy.mutable⟩ := by
-    simp only [R']; rw [lookup_updateVars_ne hnames]; exact hlk sy hsy hyi
-  generalize hσF : writeBinding σD E R' (VarNames.name sy.var) ⟨some (Enc.enc b), sy.mutable⟩ = σF
-  have hitF : Iterating st σF r p [Enc.enc a, Enc.enc b] 2 := by
-    rw [← hσF]; exact hitD.write hRD hglob fun w hw' => by cases hw'; exact Prim.valid _ _
-  have hrun : ∀ k, run (bindPattern (k + 2) E .init
-      (.array [some (.ident (VarNames.name sx.var)), some (.ident (VarNames.name sy.var))] none) (.object p)) st =
-      (.ok ⟨⟩, σF) := by
-    intro k
-    have h0 : [Enc.enc a, Enc.enc b][0] = Enc.enc a := rfl
-    have h1 : [Enc.enc a, Enc.enc b][1] = Enc.enc b := rfl
-    simp only [bindPattern, List.forIn_cons, List.forIn_nil, stepUnlessDone, closeUnlessDone, bind_assoc,
-      pure_bind, Bool.false_eq_true, ↓reduceIte, run_bind, hgetI k, hstepB k, h0, closeIfAbrupt,
-      run_tryCatch, run_initializeBinding hRB (hlk sx hsx hxi), hσC, hstepD k, h1, run_initializeBinding hRD hlky,
-      hσF, hitF.close]
-  -- the state after the declaration
-  have hkF : Kept st σF := hitF.kept
-  have hcF : CellsWF σF := hitF.cells
-  have hwF : World σF := hw.of_kept hkF hcF
-  have hEnvF : σF.envs = (st.envs.set! E R').set! E
-      { R' with vars := updateVars R'.vars (VarNames.name sy.var) ⟨some (Enc.enc b), sy.mutable⟩ } := by
-    rw [← hσF]; simp only [writeBinding, heD, ← hσC, heB, heA]; rfl
-  have hsize : σF.envs.size = st.envs.size := by rw [hEnvF]; simp
-  have hwX := World.revertEnvs hw hwF hkF hsize
-  have hxX : Extends st { σF with envs := st.envs } :=
-    ⟨hkF.objs_size, Nat.le_refl _, hkF.obj, fun _ _ => rfl, hkF.intrinsics, hkF.globalEnv⟩
-  have hrX := hr.extend hwX hxX
-  obtain ⟨r1, hr1, -, hrY⟩ := hrX.declare hsx hxi (s' := s₁) hox
-    (by rw [hvx]; exact hscalX _) (by rw [hvx]; exact hokX _)
-  have hr1e : r1 = rE := by
-    have : ({ σF with envs := st.envs } : State).env? E = st.env? E := rfl
-    rw [this, hrE] at hr1; exact (Option.some.inj hr1).symm
-  subst hr1e
-  rw [hvx, hencX] at hrY
-  have hsy1 : sy ∈ Scope.initSlot [sx, sy] sx.var := by
-    simp only [Scope.initSlot, List.mem_map]
-    exact ⟨sy, hsy, by simp [show sy.var ≠ sx.var from fun e => hne e.symm]⟩
-  obtain ⟨r2, hr2, -, hrZ⟩ := hrY.declare hsy1 hyi (s' := s₂) hoy
-    (by rw [hvy]; exact hscalY _) (by rw [hvy]; exact hokY _)
-  have hr2e : r2 = R' := by
-    rw [writeBinding_env?] at hr2
-    simp only [↓reduceIte, show E < st.envs.size from lt_of_env? hrE] at hr2
-    exact (Option.some.inj hr2).symm
-  subst hr2e
-  rw [hvy, hencY] at hrZ
-  have hZ : writeBinding (writeBinding { σF with envs := st.envs } E r1 (VarNames.name sx.var)
-      ⟨some (Enc.enc a), sx.mutable⟩) E R' (VarNames.name sy.var) ⟨some (Enc.enc b), sy.mutable⟩ =
-      { σF with envs := ((st.envs.set! E R').set! E
-        ({ R' with vars := updateVars R'.vars (VarNames.name sy.var) ⟨some (Enc.enc b), sy.mutable⟩ })) } := by
-    simp only [writeBinding]
-    rfl
-  rw [hZ, State.with_envs_eq hEnvF] at hrZ
-  exact ⟨σF, hrun, hkF, hrZ⟩
-
-end pair
 
 /-! ## The iteration -/
 
@@ -516,8 +400,8 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
         (([⟨x, false, false⟩, ⟨y, false, false⟩] : Scope ν).map (bindingOf L s)) E) } p
         [Enc.enc row₀[j].1, Enc.enc row₀[j].2] := by
       unfold DenseArray; show st'.obj? p = _; rw [hG' p hpG, hint']; exact hdp
-    obtain ⟨st'', hrun, hkept'', hr''⟩ := hrI.bindPair (sx := ⟨x, false, false⟩) (sy := ⟨y, false, false⟩) rfl rfl
-      hxy hdI toX hencX hscalX hokX toY hencY hscalY hokY (hvalX s _) (hotherX s _) (hvalY _ _) (hotherY _ _)
+    obtain ⟨st'', hrun, hkept'', hr''⟩ := hrI.bindPair (sx := ⟨x, false, false⟩) (sy := ⟨y, false, false⟩) (by simp)
+      (by simp) rfl rfl hxy hdI toX hencX hscalX hokX toY hencY hscalY hokY (hvalX s _) (hotherX s _) (hvalY _ _) (hotherY _ _)
     have hscP : Scope.initSlot (Scope.initSlot [⟨x, false, false⟩, ⟨y, false, false⟩] x) y =
         ([⟨x, false, true⟩, ⟨y, false, true⟩] : Scope ν) := by
       simp [Scope.initSlot, hxy, Ne.symm hxy]
