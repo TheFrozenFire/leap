@@ -9,10 +9,10 @@ set_option maxHeartbeats 2000000
 
 theorem StoreExtends.redMemo (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
     (h : R.s.vals.val[i.val]? = some slot) (red : Std.U32) :
-    StoreExtends R ⟨R.names, { R.s with vals := R.s.vals.set i { slot with red := red } }⟩ := by
+    StoreExtends R ⟨R.names, { R.s with vals := R.s.vals.set i { slot with red := red } }, R.environment⟩ := by
   refine ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, ?_, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h⟩
+    fun _ _ h => h, .refl _⟩
   intro w x hw
   simp only [Rd.slotVal, alloc.vec.Vec.set_val_eq] at hw ⊢
   by_cases hi : w.val = i.val
@@ -26,7 +26,7 @@ theorem StoreExtends.redMemo (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
 
 theorem slotVal_setRed (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
     (hs : R.s.vals.val[i.val]? = some slot) (red : Std.U32) (w : nbe.V) :
-    Rd.slotVal ⟨R.names, { R.s with vals := R.s.vals.set i { slot with red := red } }⟩ w =
+    Rd.slotVal ⟨R.names, { R.s with vals := R.s.vals.set i { slot with red := red } }, R.environment⟩ w =
       R.slotVal w := by
   simp only [Rd.slotVal, alloc.vec.Vec.set_val_eq]
   by_cases hw : w.val = i.val
@@ -50,7 +50,7 @@ theorem slot_setRed {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
 /-- A memo write keeps handle coherence: the slots keep their values. -/
 theorem HandlesOK.setRed {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
     (hs : R.s.vals.val[i.val]? = some slot) {red : Std.U32} (h : HandlesOK W H R) :
-    HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with red := red } }⟩ := by
+    HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with red := red } }, R.environment⟩ := by
   have hx := StoreExtends.redMemo R i slot hs red
   have hsv := slotVal_setRed R i slot hs red
   refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty, h.localHeads.congr hsv rfl⟩
@@ -93,7 +93,7 @@ theorem CacheOK.setRed {W G} {R : Rd} {v : nbe.V} {i : Std.Usize} (hi : i.val = 
       ∃ a b, ReadsVal R v a ∧ ReadsVal R r b ∧ ScopedBy a.Below b ∧
         UsableBy (G.handles.val v) (G.handles.val r) ∧
         Evidence W G.locals (G.handles.val v) (.step a b)) :
-    CacheOK W G ⟨R.names, { R.s with vals := R.s.vals.set i { slot with red := red } }⟩ := by
+    CacheOK W G ⟨R.names, { R.s with vals := R.s.vals.set i { slot with red := red } }, R.environment⟩ := by
   have hx := StoreExtends.redMemo R i slot hs red
   have back : ∀ (w : nbe.V) s', (R.s.vals.set i { slot with red := red }).val[w.val]? = some s' →
       (w = v ∧ s' = { slot with red := red }) ∨ (w ≠ v ∧ R.s.vals.val[w.val]? = some s') := by

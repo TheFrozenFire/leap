@@ -312,7 +312,7 @@ theorem extend_spec (names : verified_arena.Arena env.NameKey) : ExtendSpec name
         (Rd.ofEngine names { self with s := { self.s with extended := t } }) :=
       ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h, fun _ _ h => h,
         fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-        fun _ _ h => h, fun _ _ h => h⟩
+        fun _ _ h => h, fun _ _ h => h, .refl _⟩
     refine ⟨hx, fun k e' hk => hok k e' (hsub k e' hk), ?_, rfl, rfl, _, _, rfl,
       fun _ _ h => h, fun i x hi hle => absurd (List.getElem?_eq_some_iff.mp hi).1 (by omega),
       fun k e' hk => Or.inl (hsub k e' hk), Or.inl ⟨key, hkv, hsub key e (hfound e rfl)⟩⟩
@@ -352,7 +352,7 @@ theorem extend_spec (names : verified_arena.Arena env.NameKey) : ExtendSpec name
         (Rd.ofEngine names { self with s := { self.s with envs := v, extended := t1 } }) := by
       refine ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h, ?_,
         fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-        fun _ _ h => h, fun _ _ h => h⟩
+        fun _ _ h => h, fun _ _ h => h, .refl _⟩
       intro e x he
       simp only [Rd.envAt] at he ⊢
       obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.mp he

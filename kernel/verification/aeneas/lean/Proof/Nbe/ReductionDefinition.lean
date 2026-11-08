@@ -21,8 +21,8 @@ theorem name_list_eq_spec : Model.EqSpec
 
 /-- A level-list reader preserves its levelwise reading. -/
 theorem view_levels_spec {view : nbe.View} {names levels us ls}
-    (hr : Rd.LvlsReads ⟨names, view.s⟩ levels us) (h : nbe.View.levels view levels = ok ls) :
-    List.Forall₂ (Rd.LvlReads ⟨names, view.s⟩) ls.val us := by
+    (hr : Rd.LvlsReads ⟨names, view.s, view.env⟩ levels us) (h : nbe.View.levels view levels = ok ls) :
+    List.Forall₂ (Rd.LvlReads ⟨names, view.s, view.env⟩) ls.val us := by
   unfold nbe.View.levels at h
   simp only [lift, bind_ok] at h
   obtain ⟨ls', hl, hr⟩ := hr
@@ -33,10 +33,10 @@ theorem view_levels_spec {view : nbe.View} {names levels us ls}
 
 /-- Definition memos do not change any representation data. -/
 theorem StoreExtends.setUnfolded (R : Rd) (memo) :
-    StoreExtends R ⟨R.names, { R.s with unfolded := memo }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with unfolded := memo }, R.environment⟩ :=
   ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Recording an independently evaluated definition preserves the full invariant. -/
 theorem Inv.setUnfolded {W G Δ names} {en : nbe.Engine} {n levels value old memo}

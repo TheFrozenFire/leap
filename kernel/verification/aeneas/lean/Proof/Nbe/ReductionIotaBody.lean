@@ -33,7 +33,7 @@ theorem iota_body (W : World) (names : verified_arena.Arena env.NameKey)
   obtain ⟨_, _, heq, hh, hsp⟩ := reads_neutral hv hr
   obtain ⟨rfl, rfl⟩ := CVal.neutral.inj heq
   cases hh with
-  | const hus =>
+  | const hnm hus =>
     dsimp only [Proof.Core.iota, Proof.Core.body] at h
     obtain ⟨view, hview, h⟩ := bind_eq_ok h
     cases Result.ok_injective hview

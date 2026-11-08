@@ -10,10 +10,10 @@ set_option synthInstance.maxSize 1000000
 
 /-- Closure memo writes preserve representation data. -/
 theorem StoreExtends.setClosed (R : Rd) (memo) :
-    StoreExtends R ⟨R.names, { R.s with closed := memo }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with closed := memo }, R.environment⟩ :=
   ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Closure memo writes preserve the full invariant. -/
 theorem Inv.setClosed {W G Δ names} {en : nbe.Engine} (memo : alloc.vec.Vec (Option Bool))

@@ -11,11 +11,11 @@ set_option maxHeartbeats 2000000
 
 /-- The leading-argument reader preserves the codes and origins on both sides of its split. -/
 def NeedsBR.LeadingArgsSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ (view : nbe.View) G sp es key o args rest, HandlesOK W G.handles ⟨names, view.s⟩ →
-    Reads ⟨names, view.s⟩ .spine sp es → (G.handles.spine sp).Refines o →
+  ∀ (view : nbe.View) G sp es key o args rest, HandlesOK W G.handles ⟨names, view.s, view.env⟩ →
+    Reads ⟨names, view.s, view.env⟩ .spine sp es → (G.handles.spine sp).Refines o →
     (∀ k, key k → CElim.BelowAll k es) → nbe.View.leading_args view sp = ok (args, rest) →
-    ArgsIn ⟨names, view.s⟩ G key o args.data.val (leadingArgs es).1 ∧
-    List.Forall₂ (Reads ⟨names, view.s⟩ .elim) rest.data.val (leadingArgs es).2 ∧
+    ArgsIn ⟨names, view.s, view.env⟩ G key o args.data.val (leadingArgs es).1 ∧
+    List.Forall₂ (Reads ⟨names, view.s, view.env⟩ .elim) rest.data.val (leadingArgs es).2 ∧
     ElimsOrigins G.handles o rest.data.val ∧ (∀ k, key k → CElim.BelowAll k (leadingArgs es).2)
 
 /-- Stored elimination origins persist when their readings survive store growth. -/

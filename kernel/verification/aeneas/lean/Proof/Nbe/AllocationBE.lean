@@ -14,9 +14,9 @@ def Ghost.withVal (G : Ghost) (v : nbe.V) (o : LocalOrigin) : Ghost :=
 /-- Appending slots preserves readings of every existing value. -/
 theorem StoreExtends.appendVals (R : Rd) (vals : alloc.vec.Vec nbe.Slot)
     (hold : ∀ (i : Nat) slot, R.s.vals.val[i]? = some slot → vals.val[i]? = some slot) :
-    StoreExtends R ⟨R.names, { R.s with vals := vals }⟩ := by
+    StoreExtends R ⟨R.names, { R.s with vals := vals }, R.environment⟩ := by
   refine ⟨.refl _, .refl _, ?_, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
   intro v x hv
   obtain ⟨slot, hs, rfl⟩ := Option.map_eq_some_iff.mp hv
   exact Option.map_eq_some_iff.mpr ⟨slot, hold _ _ hs, rfl⟩
@@ -28,10 +28,10 @@ theorem HandlesOK.appendVals {W H H'} {R : Rd} {vals : alloc.vec.Vec nbe.Slot}
     (hval : ∀ v, (R.slotVal v).isSome → H'.val v = H.val v)
     (henv : H'.env = H.env) (hspine : H'.spine = H.spine)
     (hnew : ∀ v slot, vals.val[v.val]? = some slot → R.slotVal v = none →
-      SlotOrigins W H' ⟨R.names, { R.s with vals := vals }⟩ v slot.val)
-    (hlocal : ∀ v i sp, Rd.slotVal ⟨R.names, { R.s with vals := vals }⟩ v = some (.Neutral (.Local i) sp) →
+      SlotOrigins W H' ⟨R.names, { R.s with vals := vals }, R.environment⟩ v slot.val)
+    (hlocal : ∀ v i sp, Rd.slotVal ⟨R.names, { R.s with vals := vals }, R.environment⟩ v = some (.Neutral (.Local i) sp) →
       R.slotVal v = none → H'.val v ≠ .independent) :
-    HandlesOK W H' ⟨R.names, { R.s with vals := vals }⟩ := by
+    HandlesOK W H' ⟨R.names, { R.s with vals := vals }, R.environment⟩ := by
   have hx := StoreExtends.appendVals R vals hold
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro v slot hs

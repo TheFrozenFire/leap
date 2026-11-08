@@ -102,10 +102,10 @@ theorem whnf_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
 
 theorem StoreExtends.whnfMemo (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
     (h : R.s.vals.val[i.val]? = some slot) (whnf : Std.U32) :
-    StoreExtends R ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }⟩ := by
+    StoreExtends R ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }, R.environment⟩ := by
   refine ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, ?_, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h⟩
+    fun _ _ h => h, .refl _⟩
   intro w x hw
   simp only [Rd.slotVal, alloc.vec.Vec.set_val_eq] at hw ⊢
   by_cases hi : w.val = i.val
@@ -119,7 +119,7 @@ theorem StoreExtends.whnfMemo (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
 
 theorem slotVal_setWhnf (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
     (hs : R.s.vals.val[i.val]? = some slot) (whnf : Std.U32) (w : nbe.V) :
-    Rd.slotVal ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }⟩ w =
+    Rd.slotVal ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }, R.environment⟩ w =
       R.slotVal w := by
   simp only [Rd.slotVal, alloc.vec.Vec.set_val_eq]
   by_cases hw : w.val = i.val
@@ -147,7 +147,7 @@ theorem CacheOK.setWhnf {W G} {R : Rd} {v : nbe.V} {i : Std.Usize} (hi : i.val =
     (h : CacheOK W G R) (ha : ReadsVal R v a) (hd : ReadsVal R whnf D)
     (hsc : ScopedBy a.Below D) (hu : UsableBy (G.handles.val v) (G.handles.val whnf))
     (hev : Evidence W G.locals (G.handles.val v) (.whnf a D)) :
-    CacheOK W G ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }⟩ := by
+    CacheOK W G ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }, R.environment⟩ := by
   have hx := StoreExtends.whnfMemo R i slot hs whnf
   have back : ∀ (w : nbe.V) s', (R.s.vals.set i { slot with whnf := whnf }).val[w.val]? = some s' →
       (w = v ∧ s' = { slot with whnf := whnf }) ∨ (w ≠ v ∧ R.s.vals.val[w.val]? = some s') := by
@@ -183,7 +183,7 @@ theorem CacheOK.setWhnf {W G} {R : Rd} {v : nbe.V} {i : Std.Usize} (hi : i.val =
 /-- A memo write keeps handle coherence: the slots keep their values. -/
 theorem HandlesOK.setWhnf {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
     (hs : R.s.vals.val[i.val]? = some slot) {whnf : Std.U32} (h : HandlesOK W H R) :
-    HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }⟩ := by
+    HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with whnf := whnf } }, R.environment⟩ := by
   have hx := StoreExtends.whnfMemo R i slot hs whnf
   have hsv := slotVal_setWhnf R i slot hs whnf
   refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty, h.localHeads.congr hsv rfl⟩

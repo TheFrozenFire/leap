@@ -774,11 +774,15 @@ import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders
+import Proof.Nbe.QuoteBodies
 import Proof.Nbe.QuoteComposition
+import Proof.Nbe.QuoteConstant
+import Proof.Nbe.QuoteConstantLevels
 import Proof.Nbe.QuoteExportLevel
 import Proof.Nbe.QuoteGuard
 import Proof.Nbe.QuoteLeaves
 import Proof.Nbe.QuoteLoop
+import Proof.Nbe.QuoteNeutral
 import Proof.Nbe.QuoteNode
 import Proof.Nbe.QuoteNumeric
 import Proof.Nbe.QuoteSort
@@ -862,6 +866,7 @@ import Proof.Nbe.StringLoopBE
 import Proof.Nbe.StringLoopFootprintBE
 import Proof.Nbe.StringPrefixSupportBE
 import Proof.Nbe.StringSupportBE
+import Proof.Nbe.StructuralNames
 import Proof.Nbe.StructureEta
 import Proof.Nbe.Support
 import Proof.Nbe.TableBE
@@ -1021,6 +1026,7 @@ import Proof.Terms.Interning
 import Proof.Terms.Invariant
 import Proof.Terms.LeafFlags
 import Proof.Terms.LevelEquiv
+import Proof.Terms.LocalAssignment
 import Proof.Terms.Memo
 import Proof.Terms.Metadata
 import Proof.Terms.NodeEq
@@ -1053,6 +1059,7 @@ import Proof.Terms.SubstResult
 import Proof.Terms.Substitution
 import Proof.Terms.TermEffects
 import Proof.Terms.UniverseArgs
+import Proof.Terms.UniverseCopy
 import Proof.Terms.UniverseFrame
 import Proof.Terms.UniverseMemo
 import Proof.Terms.UniversePublic

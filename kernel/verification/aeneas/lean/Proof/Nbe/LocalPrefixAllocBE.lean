@@ -10,7 +10,7 @@ theorem StorePrefixInv.appendLocal {W R} (h : StorePrefixInv W R)
     (hl : locals.val = R.s.locals.val ++ [info])
     (a : CVal) (ha : ReadsVal R info.ty a) (hc : Closed a) (hp : a.LocalPrefix W info.index.val)
     (hv : ∀ e, info.value = some e → TermScoped W info.index.val e) :
-    StorePrefixInv W ⟨R.names, { R.s with locals := locals }⟩ := by
+    StorePrefixInv W ⟨R.names, { R.s with locals := locals }, R.environment⟩ := by
   have hold : ∀ (i : Nat) old, R.s.locals.val[i]? = some old → locals.val[i]? = some old := by
     intro i old hi
     rw [hl, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hi).1]

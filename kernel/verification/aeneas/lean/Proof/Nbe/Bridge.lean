@@ -18,7 +18,7 @@ theorem view_val_of_slot (view : nbe.View) (p : nbe.V) (slot : nbe.Slot)
 
 /-- The engine's view of a value is its slot's value. -/
 theorem engine_view_val {names} {self : nbe.Engine} {p : nbe.V} {x : nbe.Val}
-    (h : Rd.slotVal ⟨names, self.s⟩ p = some x) :
+    (h : Rd.slotVal ⟨names, self.s, self.env⟩ p = some x) :
     ∃ view, nbe.Engine.view self = ok view ∧ nbe.View.val view p = ok x := by
   obtain ⟨slot, hs, rfl⟩ := Option.map_eq_some_iff.mp h
   exact ⟨_, rfl, view_val_of_slot _ p slot hs⟩
@@ -27,7 +27,7 @@ theorem engine_view_val {names} {self : nbe.Engine} {p : nbe.V} {x : nbe.Val}
 
 /-- The reading of an engine's store. -/
 abbrev Rd.ofEngine (names : verified_arena.Arena env.NameKey) (self : nbe.Engine) : Rd :=
-  ⟨names, self.s⟩
+  ⟨names, self.s, self.env⟩
 
 /-- Every entry of the environment-extension table is the extension it is keyed by. -/
 def ExtendedOK (R : Rd) : Prop :=
@@ -66,10 +66,10 @@ def ExtendSpec (names : verified_arena.Arena env.NameKey) : Prop :=
 /-- Setting a slot's memo fields keeps every reading. -/
 theorem StoreExtends.memo (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
     (h : R.s.vals.val[i.val]? = some slot) (dom : Std.U32) :
-    StoreExtends R ⟨R.names, { R.s with vals := R.s.vals.set i { slot with dom := dom } }⟩ := by
+    StoreExtends R ⟨R.names, { R.s with vals := R.s.vals.set i { slot with dom := dom } }, R.environment⟩ := by
   refine ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, ?_, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h⟩
+    fun _ _ h => h, .refl _⟩
   intro w x hw
   simp only [Rd.slotVal, alloc.vec.Vec.set_val_eq] at hw ⊢
   by_cases hi : w.val = i.val

@@ -14,11 +14,11 @@ theorem PrefixValReads.code {W n R v a} (h : PrefixValReads W n R v) (ha : Reads
 /-- Named constants have empty local footprints and contain no reachable term-level local. -/
 theorem named_footprint {W names G Δ self n levels v self' us bound}
     (hnamed : NeedsBE.NamedSpec W names) (hnamedfp : NeedsBE.NamedFootprintSpec)
-    (hinv : Inv W G Δ names self)
+    (hinv : Inv W G Δ names self) (hnm : ∃ nm, Spec.CNameReads self.env n nm)
     (hus : List.Forall₂ (Rd.ofEngine names self).LvlReads levels.val us)
     (h : nbe.Engine.named self n levels = ok (v, self')) :
     PrefixPost W names bound self (.Ok v, self') := by
-  obtain ⟨G', Δ', hg, hf, hi, hx, hq⟩ := hnamed _ _ _ _ _ h G Δ us hinv hus
+  obtain ⟨G', Δ', hg, hf, hi, hx, hq⟩ := hnamed _ _ _ _ _ h G Δ us hinv hnm hus
   obtain ⟨a, ha, hc, ho, c, hfit, rfl⟩ := hq v rfl
   exact ⟨(hnamedfp _ _ _ _ _ h).mono (Nat.zero_le bound), hi.prefixes,
     fun w hw => by cases hw; exact ⟨_, ha, trivial, trivial⟩⟩

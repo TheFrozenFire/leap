@@ -6,10 +6,10 @@ namespace Kernel.Proof.Nbe
 
 /-- Writing the leaf table leaves every representation reading unchanged. -/
 theorem StoreExtends.constTable (R : Rd) (t : table.Table nbe.V) :
-    StoreExtends R ⟨R.names, { R.s with consts := t }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with consts := t }, R.environment⟩ :=
   ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Leaf table insertion carries the supplied evidence and all old cache evidence. -/
 theorem CacheOK.setConst {W G R subst e key v t f a}
@@ -20,7 +20,7 @@ theorem CacheOK.setConst {W G R subst e key v t f a}
     (ha : ReadsVal R v a) (hsc : Closed a)
     (hu : G.handles.val v = .independent)
     (hev : ∀ σ : CEnv, σ.subst = f → Evidence W G.locals .independent (.eval σ e a)) :
-    CacheOK W G ⟨R.names, { R.s with consts := t }⟩ := by
+    CacheOK W G ⟨R.names, { R.s with consts := t }, R.environment⟩ := by
   have hx := StoreExtends.constTable R t
   exact {
   types := fun v t ht => by

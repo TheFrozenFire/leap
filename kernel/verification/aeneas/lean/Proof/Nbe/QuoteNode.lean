@@ -1,6 +1,7 @@
 import Proof.Inductive.AppendTermInvariant
 import Proof.Nbe.QuoteComposition
 import Proof.Terms.NodePrefix
+import Proof.Terms.LocalAssignment
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Kernel.Proof.Spec
 
@@ -30,7 +31,7 @@ theorem QuotePost.failure {W names G Δ self after α β failure}
 /-- A node with readable immediate references preserves read-back storage and every term-store assignment. -/
 theorem quote_node {W G Δ names self node e t'}
     (gate : Inductive.Needs.NativeTermsFrame) (inv : Inv W G Δ names self)
-    (ready : ∀ locals, Terms.TermsWF self.t self.env locals →
+    (ready : ∀ locals, CoversLocals self locals → Terms.TermsWF self.t self.env locals →
       ∃ expr, Terms.NodeReads self.t self.env locals node expr)
     (call : term.Terms.node self.t node = ok (e, t')) :
     QuotePost W names G Δ self (.Ok e, {self with t := t'})
@@ -38,18 +39,19 @@ theorem quote_node {W G Δ names self node e t'}
         Spec.ExprReads t' self.env locals result expr) := by
   have namesValid := inv.world.namesInjective
   obtain ⟨locals, wf, _⟩ := inv.termStore
-  obtain ⟨expr, read⟩ := ready locals wf
-  have wellFormed := Terms.node_wf namesValid wf read call
+  obtain ⟨assignment, total, valid⟩ := wf.total_locals
+  obtain ⟨expr, read⟩ := ready assignment (fun i _ => total i) valid
+  have wellFormed := Terms.node_wf namesValid valid read call
   obtain ⟨nodes, metas, universes⟩ := Terms.node_prefix call
   have levels : arenaData self.t.u.levels <+: arenaData t'.u.levels := by rw [universes]
   obtain ⟨growth, invariant⟩ := Inductive.inv_withTerms gate inv nodes metas levels wellFormed
   refine ⟨Inductive.worldWithTerms W self t', growth, ⟨rfl, nodes, levels, rfl⟩,
     ?_, ?_, G, Δ, .refl _ _, .refl _, invariant, .refl _, ?_⟩
-  · intro assignment _ valid
-    obtain ⟨expr, read⟩ := ready assignment valid
+  · intro assignment covers valid
+    obtain ⟨expr, read⟩ := ready assignment covers valid
     exact Terms.node_wf namesValid valid read call
-  · intro assignment _ valid
-    obtain ⟨expr, read⟩ := ready assignment valid.terms
+  · intro assignment covers valid
+    obtain ⟨expr, read⟩ := ready assignment covers valid.terms
     exact valid.node namesValid read call
   · intro result returned
     cases returned

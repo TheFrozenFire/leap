@@ -26,10 +26,10 @@ def levelStore (s : nbe.Store) (u : term.Universes) (lists : alloc.vec.Vec (Slic
 theorem StoreExtends.levelStore (R : Rd) (u lists ids eqs)
     (hu : Spec.ArenaExtends R.s.u.levels u.levels)
     (hl : ∀ (i : Nat) l, R.s.lists.val[i]? = some l → lists.val[i]? = some l) :
-    StoreExtends R ⟨R.names, levelStore R.s u lists ids eqs⟩ :=
+    StoreExtends R ⟨R.names, levelStore R.s u lists ids eqs, R.environment⟩ :=
   ⟨Spec.ArenaExtends.refl _, hu, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, hl,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Universe primitive updates preserve every other cache certificate. -/
 theorem CacheOK.levelStore {W G R} (h : CacheOK W G R) (u lists ids eqs)
@@ -37,7 +37,7 @@ theorem CacheOK.levelStore {W G R} (h : CacheOK W G R) (u lists ids eqs)
     (hl : ∀ (i : Nat) l, R.s.lists.val[i]? = some l → lists.val[i]? = some l)
     (hids : ∀ b l, Model.FiniteMap.lookup ids.contents b = some l → lists.val[l.val]? = some b)
     (heq : Levels.LevelEqCacheWF R.names u.levels eqs) :
-    CacheOK W G ⟨R.names, levelStore R.s u lists ids eqs⟩ := by
+    CacheOK W G ⟨R.names, levelStore R.s u lists ids eqs, R.environment⟩ := by
   have hx := StoreExtends.levelStore R u lists ids eqs hu hl
   exact {
   types := fun v t ht => by

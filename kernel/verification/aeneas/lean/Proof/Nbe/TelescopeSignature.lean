@@ -10,7 +10,7 @@ set_option maxHeartbeats 2000000
 
 /-- A positive runtime Π test identifies a Π code. -/
 theorem isPi_of_test {names} {view : nbe.View} {p P}
-    (hr : ReadsVal ⟨names, view.s⟩ p P)
+    (hr : ReadsVal ⟨names, view.s, view.env⟩ p P)
     (h : nbe.View.is_pi view p = ok true) : IsPi P := by
   cases hr with
   | pi | lamType => trivial
