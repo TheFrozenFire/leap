@@ -4,7 +4,6 @@ use crate::expr::{self, Base, Expr, Exprs, Info, Node};
 use crate::level::{LNode, Level, LevelStore, Levels};
 use crate::name::{Name, Names};
 use num_bigint::BigUint;
-use std::io::Write;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -245,33 +244,38 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32) -> std::io::Resul
     for s in &st.ex.strs {
         w.bytes(s.as_bytes());
     }
-    std::fs::write(dir.join("env.bin"), &w.0)?;
+    replace(&dir.join("env.bin"), &w.0)?;
     // Constants and the constant of each name.
     let mut w = W(Vec::new());
     for c in &env.consts {
         write_const(&mut w, c);
     }
-    std::fs::write(dir.join("consts.bin"), &w.0)?;
-    std::fs::write(dir.join("const_index.bin"), bytemuck::cast_slice(env.index))?;
+    replace(&dir.join("consts.bin"), &w.0)?;
+    replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index))?;
 
     // Expression nodes, infos and their index.
     let n = st.ex.local_len();
     let nodes: Vec<Node> = (0..n).map(|i| *st.ex.node(Expr(i as u32))).collect();
     let info: Vec<Info> = (0..n).map(|i| st.ex.info(Expr(i as u32))).collect();
     let table = expr::build_table(&info);
-    let mut f = std::fs::File::create(dir.join("nodes.bin"))?;
-    f.write_all(bytemuck::cast_slice(&nodes))?;
-    let mut f = std::fs::File::create(dir.join("info.bin"))?;
-    f.write_all(bytemuck::cast_slice(&info))?;
-    let mut f = std::fs::File::create(dir.join("table.bin"))?;
-    f.write_all(bytemuck::cast_slice(&table))?;
+    replace(&dir.join("nodes.bin"), bytemuck::cast_slice(&nodes))?;
+    replace(&dir.join("info.bin"), bytemuck::cast_slice(&info))?;
+    replace(&dir.join("table.bin"), bytemuck::cast_slice(&table))?;
     Ok(stamp)
+}
+
+/// Write `bytes` to `path` as a new file renamed over the old one: snapshot files are never modified in place, so
+/// that processes which mapped the old file keep reading it.
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".new");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)
 }
 
 pub(crate) fn map(path: &Path) -> &'static [u8] {
     let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    // SAFETY: the snapshot files are written once by `save` and not modified
-    // while mapped.
+    // SAFETY: snapshot files are only ever replaced (`replace`), never modified in place.
     let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
     let m: &'static memmap2::Mmap = Box::leak(Box::new(m));
     &m[..]
@@ -282,7 +286,7 @@ pub fn save_names(dir: &Path, names: &Names) -> std::io::Result<u64> {
     names.save(dir)?;
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock");
     let stamp = (t.as_nanos() as u64) ^ (std::process::id() as u64) << 48;
-    std::fs::write(dir.join("stamp.bin"), stamp.to_le_bytes())?;
+    replace(&dir.join("stamp.bin"), &stamp.to_le_bytes())?;
     Ok(stamp)
 }
 
@@ -355,11 +359,8 @@ pub fn rehash(dir: &Path) -> std::io::Result<()> {
     let old: &[Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
     let info: Vec<Info> = nodes.iter().zip(old).map(|(n, i)| Info { hash: expr::hash_node(n), data: i.data }).collect();
     let table = expr::build_table(&info);
-    std::fs::File::create(dir.join("info.bin.new"))?.write_all(bytemuck::cast_slice(&info))?;
-    std::fs::File::create(dir.join("table.bin.new"))?.write_all(bytemuck::cast_slice(&table))?;
-    std::fs::rename(dir.join("info.bin.new"), dir.join("info.bin"))?;
-    std::fs::rename(dir.join("table.bin.new"), dir.join("table.bin"))?;
-    Ok(())
+    replace(&dir.join("info.bin"), bytemuck::cast_slice(&info))?;
+    replace(&dir.join("table.bin"), bytemuck::cast_slice(&table))
 }
 
 fn write_const(w: &mut W, c: &Const) {
