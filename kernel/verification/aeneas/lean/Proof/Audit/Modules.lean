@@ -678,6 +678,7 @@ import Proof.Nbe.ConvLoop
 import Proof.Nbe.Conversion
 import Proof.Nbe.ConversionActions
 import Proof.Nbe.ConversionEffects
+import Proof.Nbe.ConversionSymmetryObstruction
 import Proof.Nbe.CoreApplications
 import Proof.Nbe.CoreFootprints
 import Proof.Nbe.CoreOrder
@@ -722,6 +723,7 @@ import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.HeadFootprintBT
 import Proof.Nbe.IORel
 import Proof.Nbe.ImportLevelPrimitiveBE
+import Proof.Nbe.InferAgreement
 import Proof.Nbe.InferAppsBT
 import Proof.Nbe.InferBT
 import Proof.Nbe.InferBinderLevelPrefix
@@ -920,6 +922,7 @@ import Proof.Nbe.Signature
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
 import Proof.Nbe.SizedInversion
+import Proof.Nbe.SizedRename
 import Proof.Nbe.SortFootprintBT
 import Proof.Nbe.SortLevelPrefix
 import Proof.Nbe.SortPrimitiveBE

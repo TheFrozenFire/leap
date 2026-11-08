@@ -187,7 +187,6 @@ theorem stringLiteral_of_literalBT {W names} (h : NeedsBE.LiteralSpec W names) :
 structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop where
   btSubstList : ∀ W, SubstListBT W names
   btScopeIndependentInfer : ∀ W, ScopeIndependentInferBT W names
-  btInferAgreement : ∀ W, InferAgreementBT W
   beSubstList : ∀ W, NeedsBE.SubstListSpec W names
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
@@ -229,7 +228,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     under01Boolcongruent_stepclosure_body W names fs ih,
     congruent_step_closure_body W names fs ih,
     instantiate_body W names fs ih,
-    infer_body W names fs ih (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (h.btSubstList W) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (h.btScopeIndependentInfer W) (h.btInferAgreement W),
+    infer_body W names fs ih (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (h.btSubstList W) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (h.btScopeIndependentInfer W) (inferAgreement_of_rigidFreeBT W),
     infer_closure_call_once_body W names fs ih,
     infer_compound_body W names fs ih,
     projection_type_body W names fs ih,

@@ -138,6 +138,8 @@ structure StoreInv (W : World) (R : Rd) : Prop where
   classes : ∀ v n l c sp, R.slotVal v = some (.Neutral (.Const n l c) sp) → W.ClassFits n c
   emptySpine : (R.s.spines.val[0]?).isSome
   rootEnv : EnvRep R nbe.ROOT (.mk id [])
+  /-- The initialized level-list zero is empty. -/
+  emptyLevels : R.LvlsReads 0#u32 []
   spines : SpineMetadata R.s.spines
   /-- Canonical zero and readable, topologically ordered universe storage.
   Preservation is supplied by the constructor and substitution specifications in `Proof/Levels`. -/
@@ -171,6 +173,15 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   clearable : StoreClearable en.s
   /-- Domain memos preserve every local declaration prefix containing their closure key. -/
   domainPrefixes : DomainPrefixes W (Rd.ofEngine names en)
+  /-- Every recorded local context has rigid-free local types. -/
+  localFresh : ∀ c i l, G.locals c i = some l → l.ty.Below 0
+
+/-- Every current frame of the ghost table has rigid-free local types. -/
+theorem Inv.rigidFree_of_current {W G Δ names en} (hi : Inv W G Δ names en)
+    {δ : Ctx} (hc : δ.Current G.locals) : ∀ i l, δ.locals i = some l → l.ty.Below 0 := by
+  intro i l hl
+  rw [hc] at hl
+  exact hi.localFresh _ _ _ hl
 
 /-- A constant node's structural name is present in the engine's environment. -/
 theorem Inv.constName {W G Δ names en e n us} (inv : Inv W G Δ names en)

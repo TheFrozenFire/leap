@@ -148,9 +148,9 @@ theorem Inv.setSpines {W G Δ names} {en : nbe.Engine}
       (Rd.ofEngine names {en with s := {en.s with spines}})) :
     Inv W (G.withSpines origins) Δ names {en with s := {en.s with spines}} := by
   have hx := spines_store_extends (Rd.ofEngine names en) spines hold
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, hx.isSome_spine h.store.emptySpine, h.store.rootEnv.mono hx, hm, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, hb, h.store.bounds.lists⟩⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, hx.isSome_spine h.store.emptySpine, h.store.rootEnv.mono hx, h.store.emptyLevels, hm, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, hb, h.store.bounds.lists⟩⟩,
     h.cache.setSpines spines hold origins,
-    hh, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with }, h.domainPrefixes.of_eq hx rfl⟩
+    hh, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with }, h.domainPrefixes.of_eq hx rfl, h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -198,7 +198,7 @@ theorem Inv.pushSpine {W G Δ names en node parent sp spines}
     (horg 0#u32 hi.store.emptySpine).trans hi.handles.empty
   have hh : HandlesOK W (G.withSpines (Function.update G.handles.spine sp o)).handles
       (Rd.ofEngine names {en with s := {en.s with spines}}) := by
-    refine ⟨?_, hi.handles.envs, ?_, hi.handles.root, hempty, hi.handles.localHeads, hi.handles.unused⟩
+    refine ⟨?_, hi.handles.envs, ?_, hi.handles.root, hempty, hi.handles.localHeads, hi.handles.unused, hi.handles.substRoots⟩
     · intro v slot hv
       have hs := hi.handles.slots v slot hv
       cases he : slot.val <;> simp only [he, SlotOrigins] at hs ⊢

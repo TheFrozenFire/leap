@@ -54,7 +54,7 @@ private theorem initialized_caches {s s' : nbe.Store} {names environment}
       simp [hl] at hx
 
 private theorem initialized_handles {s s' : nbe.Store} {names environment} (W : World)
-    (hv : s.vals.val = []) (hn : s.envs.val = []) (hp : s.spines.val = [])
+    (hv : s.vals.val = []) (hn : s.envs.val = []) (hp : s.spines.val = []) (hsubsts : s.substs.val = [])
     (h : nbe.Store.init s = ok s') :
     HandlesOK W ⟨fun _ => .independent, fun _ => .independent, fun _ => .independent⟩
       ⟨names, s', environment⟩ := by
@@ -96,6 +96,8 @@ private theorem initialized_handles {s s' : nbe.Store} {names environment} (W : 
     by_cases hz : v.val = 0 <;>
       simp [Rd.slotVal, hvals, hz] at read
   · exact ⟨by simp [Rd.slotVal, nbe.UNUSED, hvals], rfl⟩
+  · intro i sb hs
+    simp [hsubsts] at hs
 
 private theorem initialized_fields {s s' : nbe.Store} (h : nbe.Store.init s = ok s') :
     s'.native = s.native ∧ s'.signatures = s.signatures ∧ s'.context = s.context ∧
@@ -108,7 +110,7 @@ private theorem initialized_fields {s s' : nbe.Store} (h : nbe.Store.init s = ok
 
 private theorem initialized_reset {s s' : nbe.Store} {names environment} (W : World)
     (he : CachesEmpty ⟨names, s, environment⟩)
-    (hv : s.vals.val = []) (hn : s.envs.val = []) (hp : s.spines.val = []) (hl : s.lists.val = [])
+    (hv : s.vals.val = []) (hn : s.envs.val = []) (hp : s.spines.val = []) (hl : s.lists.val = []) (hsubsts : s.substs.val = [])
     (h : nbe.Store.init s = ok s') :
     CachesEmpty ⟨names, s', environment⟩ ∧ s'.native = s.native ∧ s'.signatures = s.signatures ∧
       s'.context = s.context ∧
@@ -116,7 +118,7 @@ private theorem initialized_reset {s s' : nbe.Store} {names environment} (W : Wo
         ⟨names, s', environment⟩ ∧ ExtendedOK ⟨names, s', environment⟩ := by
   have fields := initialized_fields h
   refine ⟨initialized_caches he hv hn hl h, fields.1, fields.2.1, fields.2.2.1,
-    initialized_handles W hv hn hp h, ?_⟩
+    initialized_handles W hv hn hp hsubsts h, ?_⟩
   intro k e hk
   exact (he.extended k e (by simpa only [fields.2.2.2] using hk)).elim
 
@@ -139,7 +141,7 @@ theorem defaultStore_spec : DefaultStoreSpec := by
       constructor <;> simp [TableHas, Model.FiniteMap.lookup, Model.FiniteMap.empty, Array.repeat]
       intro i hi k
       have cases : i = 0 ∨ i = 1 := by omega
-      rcases cases with rfl | rfl <;> simp) rfl rfl rfl rfl h
+      rcases cases with rfl | rfl <;> simp) rfl rfl rfl rfl rfl h
   exact ⟨hr.1, by simp [hr.2.1, Model.FiniteMap.lookup, Model.FiniteMap.empty],
     by simp [hr.2.2.1, Model.FiniteMap.lookup, Model.FiniteMap.empty],
     hr.2.2.2.1, hr.2.2.2.2⟩
@@ -210,7 +212,7 @@ theorem storeClear_spec : StoreClearSpec := by
       have cases : i = 0 ∨ i = 1 := by omega
       rcases cases with rfl | rfl
       · simpa [TableHas] using eEq0 k ()
-      · simpa [TableHas] using eEq1 k ()) rfl rfl rfl rfl h
+      · simpa [TableHas] using eEq1 k ()) rfl rfl rfl rfl rfl h
   exact reset
 
 /-- A default store establishes the physical reset invariant. -/

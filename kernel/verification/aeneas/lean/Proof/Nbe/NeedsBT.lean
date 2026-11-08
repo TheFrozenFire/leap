@@ -8,6 +8,7 @@ import Proof.Nbe.SortPrimitiveBE
 import Proof.Nbe.TermGateBE
 import Proof.Nbe.StructuralNames
 import Proof.Nbe.ReductionDecl
+import Proof.Nbe.InferAgreement
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -578,7 +579,13 @@ def ScopeIndependentInferBT (W : World) (names : verified_arena.Arena env.NameKe
 /-- Inference of a term without free locals transports from its normalized
 key to an agreeing environment while retaining the returned captured type. -/
 def InferAgreementBT (W : World) : Prop :=
-  ∀ Δ g σ σ' e T, ¬ HasFree W e → Agree W e σ σ' → InferD W Δ g σ e T → InferD W Δ g σ' e T
+  ∀ Δ g σ σ' e T, (∀ i l, Δ.locals i = some l → l.ty.Below 0) →
+    ¬ HasFree W e → Agree W e σ σ' → InferD W Δ g σ e T → InferD W Δ g σ' e T
+
+/-- Syntax inference transports across captured-environment agreement. -/
+theorem inferAgreement_of_rigidFreeBT (W : World) : InferAgreementBT W := by
+  intro Δ g σ σ' e T hf _ hA h
+  exact h.agree_of_rigidFree hf hA
 
 /-- Allocating a delayed lambda type preserves its represented parts and occupied body. -/
 theorem pushLamType_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
