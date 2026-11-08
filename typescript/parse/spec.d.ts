@@ -22,3 +22,5 @@ declare const iteration: number;
 
 /** The elements of `a` occur in `b` in the same order: `a` is `b` with some elements removed. */
 declare function subsequence<T>(a: readonly T[], b: readonly T[]): boolean;
+/** The value of an expression at entry to its annotated loop. */
+declare function snapshot<T>(value: T): T;

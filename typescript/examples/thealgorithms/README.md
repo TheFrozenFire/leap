@@ -76,7 +76,7 @@ The script also compares both adapted algorithms against source read by `git sho
 | Algorithm | Model and link | Contract |
 | --- | --- | --- |
 | `bubbleSort` | checked | proved through generated loop contracts; hand preservation proofs |
-| `insertionSort` | checked | proved, from `insertionSort_correct` |
+| `insertionSort` | checked | proved through generated nested-loop contracts and loop-entry snapshots |
 | `selectionSort` | checked | proved through generated loop contracts; hand preservation proofs |
 | `gnomeSort` | checked; stuck on every input that needs a swap | none |
 | `shellSort` | checked | none |
@@ -88,7 +88,7 @@ The script also compares both adapted algorithms against source read by `git sho
 
 The link theorem `«f_link»` of a function holds whenever its model returns `some r`; a model that is stuck on an input says nothing about that input. The contracts show the models return a result and that it is correct; their obligations are discharged by hand proofs on the models, in the same files.
 
-The sort contracts state that for an array without NaN, the model returns a result whose returned array and final argument contents are one sorted permutation of the input. The search contracts state that for a sorted array without NaN of at most `2^30` elements, a target other than NaN and the interval `0` to `array.length - 1`, the result is `null` exactly when no element strictly equals the target, and otherwise an index of an element that does. The bound `2^30` is needed: `(start + end) >> 1` is the floor of the half only while the sum is below `2^31`, and the models are stuck beyond it. Bubble and selection sort put their nested loop invariants in the TypeScript sources; iterative binary search tags its bounded window and excluded regions. Their hand proofs establish one iteration of each generated preservation obligation, using `JS.Verify.Lib` for order, array operations and sorting invariants; generated exit theorems supply loop induction. Insertion sort carries its held-value hole in a hand-written logical invariant. The link theorems and the correctness theorems depend only on `propext`, `Classical.choice` and `Quot.sound`.
+The sort contracts state that for an array without NaN, the model returns a result whose returned array and final argument contents are one sorted permutation of the input. The search contracts state that for a sorted array without NaN of at most `2^30` elements, a target other than NaN and the interval `0` to `array.length - 1`, the result is `null` exactly when no element strictly equals the target, and otherwise an index of an element that does. The bound `2^30` is needed: `(start + end) >> 1` is the floor of the half only while the sum is below `2^31`, and the models are stuck beyond it. Bubble and selection sort put their nested loop invariants in the TypeScript sources; iterative binary search tags its bounded window and excluded regions. Their hand proofs establish one iteration of each generated preservation obligation, using `JS.Verify.Lib` for order, array operations and sorting invariants; generated exit theorems supply loop induction. Insertion sort carries its held-value hole in nested-loop contracts with loop-entry snapshots. The link theorems and the correctness theorems depend only on `propext`, `Classical.choice` and `Quot.sound`.
 
 ## Data structures
 

@@ -25,7 +25,7 @@ fn deps_under(m: &Meta, target: Name, es: &[Expr]) -> Vec<Name> {
             }
             match m.st.get(e) {
                 E::Const(c, _) => {
-                    if c != target && m.st.names.is_prefix_of(target, c) && !out.contains(&c) {
+                    if c != target && under_target(&m.st.names, target, c) && !out.contains(&c) {
                         let Some(k) = m.env.get(c) else { continue };
                         let (ty, v) = (k.ty, k.value());
                         visit(m, target, ty, out, seen);
@@ -110,20 +110,46 @@ pub fn lines(m: &mut Meta, out: &str) {
         writeln!(w, "{line}").unwrap();
         count += 1;
     }
-    // Well-founded recursion on one function: its pre-definition is the right side of `f.eq_def`.
+    // Well-founded recursion: each function's pre-definition is the right side of its `eq_def`; a mutual block,
+    // whose functions call the same `_mutual` function, appears once, under its first member.
     let mut wfs: Vec<Name> = m.info.wf_rec.iter().copied().collect();
     wfs.sort_by_key(|&n| m.st.names.display(n));
-    for n in wfs {
-        let ed = m.st.names.str(n, "eq_def");
-        let mutual = m.st.names.str(n, "_mutual");
-        let (Some(c), Some(eq)) = (m.env.get(n), m.env.get(ed)) else { continue };
-        if m.env.get(mutual).is_some() || !matches!(c.kind, Kind::Def { .. }) {
+    let heads: Vec<(Name, Option<Name>)> = wfs.iter().map(|&n| (n, wf_head(m, n))).collect();
+    for &(n, head) in &heads {
+        let Some(head) = head else { continue };
+        let group: Vec<Name> = if head == n { vec![n] } else { heads.iter().filter(|(_, h)| *h == Some(head)).map(|(g, _)| *g).collect() };
+        if group[0] != n {
             continue;
         }
-        let mut aux = deps_under(m, n, &[c.ty, eq.ty]);
-        let un = m.st.names.str(n, "_unary");
-        if m.env.get(un).is_some() {
-            aux.push(un);
+        let mut aux = Vec::new();
+        let mut ok = true;
+        for &g in &group {
+            let ed = m.st.names.str(g, "eq_def");
+            let (Some(c), Some(eq)) = (m.env.get(g), m.env.get(ed)) else {
+                ok = false;
+                break;
+            };
+            if g != n {
+                aux.push(g);
+            }
+            for d in deps_under(m, g, &[c.ty, eq.ty]) {
+                if !aux.contains(&d) {
+                    aux.push(d);
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        if head != n {
+            aux.push(head);
+        }
+        // The unfolding equations Lean proves eagerly.
+        for &g in group.iter().chain(std::iter::once(&head)) {
+            let ed = m.st.names.str(g, "eq_def");
+            if m.env.get(ed).is_some() && !aux.contains(&ed) {
+                aux.push(ed);
+            }
         }
         let aux: Vec<serde_json::Value> = aux.iter().map(|&a| crate::run::name_json(&m.st.names, a)).collect();
         let line = serde_json::json!({
@@ -181,19 +207,19 @@ impl<C: Core> Elab<C> {
         let p = preds[0].clone();
         self.copy_aux(consts)?;
         match measure {
-            Some(m) => {
-                // GuessLex first, as for a definition without `termination_by`; stock's measure when it fails.
+            Some(ms) => {
+                // GuessLex first, as for definitions without `termination_by`; stock's measures when it fails.
                 let aux0 = self.aux_decls.len();
                 let s = self.m.save();
                 let lctx = self.m.lctx();
-                let d = match self.wf_recursion(std::slice::from_ref(&p), vec![None], target) {
+                let d = match self.wf_recursion(&preds, vec![None; preds.len()], target) {
                     Ok(d) => d,
                     Err(e) => {
-                        eprintln!("predef-dev: {}: guessLex failed, using stock's measure: {e:?}", self.m.st_ref().names.display(target));
+                        eprintln!("predef-dev: {}: guessLex failed, using stock's measures: {e:?}", self.m.st_ref().names.display(target));
                         self.m.restore(s);
                         self.m.set_lctx(lctx);
                         self.aux_decls.truncate(aux0);
-                        self.wf_recursion(std::slice::from_ref(&p), vec![Some(m)], target)?
+                        self.wf_recursion(&preds, ms.into_iter().map(Some).collect(), target)?
                     }
                 };
                 let d = d.ok_or_else(|| crate::meta::Ex::Error("no target".into()))?;
@@ -214,7 +240,7 @@ impl<C: Core> Elab<C> {
 
     /// The stock pre-definition of `target`, the constants under it that it mentions, and for well-founded
     /// recursion its termination measure.
-    fn dev_read(&mut self, target: Name) -> R<(Vec<PreDef>, Vec<crate::env::Const>, Option<TerminationMeasure>)> {
+    fn dev_read(&mut self, target: Name) -> R<(Vec<PreDef>, Vec<crate::env::Const>, Option<Vec<TerminationMeasure>>)> {
         let Some(f) = self.m.find(target).cloned() else { return err("no target") };
         let mk = |value: Expr, partial: bool, num_section_vars: usize| PreDef {
             ref_: Syntax::missing(),
@@ -239,20 +265,8 @@ impl<C: Core> Elab<C> {
             return Ok((vec![mk(value, true, 0)], deps, None));
         }
         if self.m.info().wf_rec.contains(&target) {
-            let ed = self.m.st().names.str(target, "eq_def");
-            let Some(eq) = self.m.find(ed).cloned() else { return err("no eq_def") };
-            let saved = self.m.lctx();
-            let value = (|| {
-                let (xs, body) = self.m.forall_telescope(eq.ty);
-                let Some((_, _, rhs)) = self.match_eq(body) else { return err("eq_def is not an equation") };
-                self.m.mk_lambda(&xs, rhs)
-            })();
-            self.m.set_lctx(saved);
-            let value = value?;
-            let consts = deps_under_find(self, target, &[f.ty, value]);
-            let (value, consts, nsv) = self.dev_inline_proofs(target, value, consts);
-            let measure = self.dev_wf_measure(target, &f)?;
-            return Ok((vec![mk(value, false, nsv)], consts, Some(measure)));
+            let (preds, consts, measures) = self.dev_wf_group(target, &mk)?;
+            return Ok((preds, consts, Some(measures)));
         }
         // Structural recursion, with the other members of a mutual block in the order of their functionals in
         // the target's `.brecOn`.
@@ -329,7 +343,7 @@ impl<C: Core> Elab<C> {
             if let Some(c) = self.m.st_ref().const_name(h) {
                 for &a in args.iter() {
                     let (ah, aargs) = self.m.st_ref().app_args(a);
-                    if self.m.st_ref().const_name(ah) == Some(target) && consts.iter().any(|k| k.name == c) {
+                    if self.m.st_ref().const_name(ah) == Some(target) && matches!(self.m.find(c).map(|k| &k.kind), Some(Kind::Thm { .. })) {
                         num_section_vars = num_section_vars.max(aargs.len());
                         if !kept.contains(&c) {
                             kept.push(c);
@@ -364,15 +378,28 @@ impl<C: Core> Elab<C> {
         (value, consts, num_section_vars)
     }
 
-    /// The termination measure of a single well-founded definition, from stock's relation: the packed measure
-    /// of its `invImage` (or `WellFounded.Nat.fix`) applied to the packed parameters.
-    fn dev_wf_measure(&mut self, target: Name, f: &crate::env::Const) -> R<TerminationMeasure> {
-        let un = self.m.st().names.str(target, "_unary");
-        let unary = self.m.find(un).cloned().unwrap_or_else(|| f.clone());
-        let Some(v) = unary.value() else { return err("unary function without value") };
+    /// The pre-definitions of `target`'s block of well-founded recursion, in the order of their packing, with the
+    /// constants under them and their termination measures from stock's relation: the packed measure of its
+    /// `invImage` (or `WellFounded.Nat.fix`) applied to each function's packed parameters.
+    fn dev_wf_group(&mut self, target: Name, mk: &dyn Fn(Expr, bool, usize) -> PreDef) -> R<(Vec<PreDef>, Vec<crate::env::Const>, Vec<TerminationMeasure>)> {
+        let Some(head) = self.dev_wf_head(target) else { return err("no unary function") };
+        let mut members: Vec<(usize, Name)> = Vec::new();
+        if head == target {
+            members.push((0, target));
+        } else {
+            let wfs: Vec<Name> = self.m.info().wf_rec.iter().copied().collect();
+            for g in wfs {
+                if self.dev_wf_head(g) == Some(head) {
+                    let idx = self.dev_wf_index(g)?;
+                    members.push((idx, g));
+                }
+            }
+            members.sort_by_key(|&(i, _)| i);
+        }
+        let Some(hv) = self.m.find(head).and_then(|c| c.value()) else { return err("unary function without value") };
         let saved = self.m.lctx();
         let r = (|| {
-            let (fixed, body) = self.lambda_telescope(v);
+            let (fixed, body) = self.lambda_telescope(hv);
             let (h, args) = self.m.st_ref().app_args(body);
             let hn = self.m.st_ref().const_name(h).map(|n| self.m.st_ref().names.display(n));
             let packed = match hn.as_deref() {
@@ -388,39 +415,124 @@ impl<C: Core> Elab<C> {
                 _ => return err("unary value is not a fixpoint"),
             };
             let E::Lam(_, _, dom, _) = self.m.st_ref().get(packed) else { return err("packed measure is not a function") };
-            // The function's parameters after the fixed ones, packed as the measure expects.
-            let ft = self.instantiate_forall(f.ty, &fixed)?;
-            let saved2 = self.m.lctx();
-            let m = (|| {
-                let n = self.unary_arity(dom);
-                let (ys, _) = self.forall_bounded(ft, n);
-                let arg = self.dev_pack(dom, &ys)?;
-                let body = self.m.st().beta(packed, &[arg]);
-                let body = self.m.whnf_core(body);
-                let mut all = fixed.clone();
-                all.extend(ys);
-                self.m.mk_lambda(&all, body)
-            })();
-            self.m.set_lctx(saved2);
-            m
+            let n = members.len();
+            let mut preds = Vec::new();
+            let mut consts: Vec<crate::env::Const> = Vec::new();
+            let mut measures = Vec::new();
+            for (i, &(_, g)) in members.iter().enumerate() {
+                let Some(gc) = self.m.find(g).cloned() else { return err("no member") };
+                let ed = self.m.st().names.str(g, "eq_def");
+                let Some(eq) = self.m.find(ed).cloned() else { return err("no eq_def") };
+                let saved2 = self.m.lctx();
+                let value = (|| {
+                    let (xs, body) = self.m.forall_telescope(eq.ty);
+                    let Some((_, _, rhs)) = self.match_eq(body) else { return err("eq_def is not an equation") };
+                    self.m.mk_lambda(&xs, rhs)
+                })();
+                self.m.set_lctx(saved2);
+                let value = value?;
+                let cs = deps_under_find(self, g, &[gc.ty, value]);
+                let (value, cs, nsv) = self.dev_inline_proofs(g, value, cs);
+                for c in cs {
+                    if !consts.iter().any(|k| k.name == c.name) {
+                        consts.push(c);
+                    }
+                }
+                // The member's varying parameters, packed and injected as the measure expects.
+                let saved2 = self.m.lctx();
+                let arity = { let (xs, _) = self.lambda_telescope(value); xs.len() };
+                self.m.set_lctx(saved2);
+                let saved2 = self.m.lctx();
+                let m = (|| {
+                    let ft = self.instantiate_forall(gc.ty, &fixed)?;
+                    let (ys, _) = self.forall_bounded(ft, arity - fixed.len());
+                    let summand = self.dev_summand(dom, i, n)?;
+                    let tuple = self.dev_pack(summand, &ys)?;
+                    let arg = self.dev_inject(dom, i, n, tuple)?;
+                    let body = self.m.st().beta(packed, &[arg]);
+                    let body = self.m.whnf_core(body);
+                    let mut all = fixed.clone();
+                    all.extend(ys);
+                    self.m.mk_lambda(&all, body)
+                })();
+                self.m.set_lctx(saved2);
+                measures.push(TerminationMeasure { structural: false, fn_: m? });
+                preds.push(PreDef { name: g, lparams: gc.lparams.clone(), ty: gc.ty, ..mk(value, false, nsv) });
+            }
+            Ok((preds, consts, measures))
         })();
         self.m.set_lctx(saved);
-        Ok(TerminationMeasure { structural: false, fn_: r? })
+        r
     }
 
-    /// The number of components of a `PSigma` nest.
-    fn unary_arity(&mut self, mut t: Expr) -> usize {
-        let ps = self.m.n("PSigma");
-        let mut n = 1;
-        loop {
-            let (h, args) = self.m.st_ref().app_args(t);
-            if self.m.st_ref().const_name(h) != Some(ps) || args.len() != 2 {
-                return n;
-            }
-            let E::Lam(_, _, _, b) = self.m.st_ref().get(args[1]) else { return n };
-            n += 1;
-            t = b;
+    /// The unary function a well-founded definition's value calls (`_unary`, `_mutual`), or itself when its own
+    /// value is the fixpoint.
+    fn dev_wf_head(&mut self, c: Name) -> Option<Name> {
+        let v = self.m.find(c)?.value()?;
+        let mut b = v;
+        while let E::Lam(_, _, _, x) = self.m.st_ref().get(b) {
+            b = x;
         }
+        let h = self.m.st_ref().app_fn(b);
+        let hn = self.m.st_ref().const_name(h)?;
+        match self.m.st_ref().names.last_str(hn) {
+            Some("_unary" | "_mutual") => Some(hn),
+            _ => Some(c),
+        }
+    }
+
+    /// The position of a mutual block's function in the packing: the `PSum.inr`s around its argument.
+    fn dev_wf_index(&mut self, c: Name) -> R<usize> {
+        let Some(v) = self.m.find(c).and_then(|k| k.value()) else { return err("no value") };
+        let mut b = v;
+        while let E::Lam(_, _, _, x) = self.m.st_ref().get(b) {
+            b = x;
+        }
+        let (_, args) = self.m.st_ref().app_args(b);
+        let Some(&a) = args.last() else { return err("unary call without argument") };
+        let inr = self.m.n("PSum.inr");
+        let mut a = a;
+        let mut i = 0;
+        loop {
+            let (h, xs) = self.m.st_ref().app_args(a);
+            if self.m.st_ref().const_name(h) == Some(inr) && xs.len() == 3 {
+                i += 1;
+                a = xs[2];
+            } else {
+                return Ok(i);
+            }
+        }
+    }
+
+    /// Summand `i` of the `PSum` nest `t` of `n` summands.
+    fn dev_summand(&mut self, t: Expr, i: usize, n: usize) -> R<Expr> {
+        if n == 1 {
+            return Ok(t);
+        }
+        let (_, args) = self.m.st_ref().app_args(t);
+        if args.len() != 2 {
+            return err("expected PSum");
+        }
+        if i == 0 { Ok(args[0]) } else { self.dev_summand(args[1], i - 1, n - 1) }
+    }
+
+    /// `x` of summand `i` injected into the `PSum` nest `t` of `n` summands.
+    fn dev_inject(&mut self, t: Expr, i: usize, n: usize, x: Expr) -> R<Expr> {
+        if n == 1 {
+            return Ok(x);
+        }
+        let (h, args) = self.m.st_ref().app_args(t);
+        let E::Const(_, us) = self.m.st_ref().get(h) else { return err("expected PSum") };
+        let us = self.m.st_ref().lv.list_get(us).to_vec();
+        if i == 0 {
+            let c = self.m.n("PSum.inl");
+            let c = self.cnst(c, &us);
+            return Ok(self.m.st().apps(c, &[args[0], args[1], x]));
+        }
+        let inner = self.dev_inject(args[1], i - 1, n - 1, x)?;
+        let c = self.m.n("PSum.inr");
+        let c = self.cnst(c, &us);
+        Ok(self.m.st().apps(c, &[args[0], args[1], inner]))
     }
 
     /// `PSigma.mk` nest of `ys` of type `t`.
@@ -509,7 +621,7 @@ fn deps_under_find<C: Core>(e: &mut Elab<C>, target: Name, es: &[Expr]) -> Vec<c
         }
         match e.m.st_ref().get(x) {
             E::Const(c, _) => {
-                if c != target && e.m.st_ref().names.is_prefix_of(target, c) && !deps.contains(&c) {
+                if c != target && under_target(&e.m.st_ref().names, target, c) && !deps.contains(&c) {
                     let k = e.m.find(c).cloned().expect("dependency");
                     stack.push(k.ty);
                     stack.extend(k.value());
@@ -621,3 +733,102 @@ fn structural_group(n: Name, sunfold: &mut dyn FnMut(Name) -> Option<Expr>, st: 
     group
 }
 
+
+/// The components of `n` without the `_private.<module>.0` prefix of a private name.
+fn user_parts(names: &crate::name::Names, n: Name) -> Vec<crate::name::Part> {
+    let parts = names.parts(n);
+    if names.is_private(n)
+        && let Some(i) = parts.iter().position(|p| matches!(p, crate::name::Part::Num(_)))
+    {
+        return parts[i + 1..].to_vec();
+    }
+    parts
+}
+
+/// Whether `c` is strictly under `target`, private names compared by their user names.
+fn under_target(names: &crate::name::Names, target: Name, c: Name) -> bool {
+    let (t, c) = (user_parts(names, target), user_parts(names, c));
+    c.len() > t.len() && c[..t.len()] == t[..]
+}
+
+/// The unary function a well-founded definition's value calls (`_unary`, `_mutual`), or itself.
+fn wf_head(m: &Meta, c: Name) -> Option<Name> {
+    let v = m.env.get(c)?.value()?;
+    let mut b = v;
+    while let E::Lam(_, _, _, x) = m.st.get(b) {
+        b = x;
+    }
+    let h = m.st.app_fn(b);
+    let hn = m.st.const_name(h)?;
+    match m.st.names.last_str(hn) {
+        Some("_unary" | "_mutual") => Some(hn),
+        _ => Some(c),
+    }
+}
+
+/// `match-eqs-check ENV`: for each matcher whose equations some module realized, its equations as leap-elab makes
+/// them against stock's, statement by statement up to binder names.
+pub fn match_eqs_check<C: Core>(e: &mut Elab<C>) {
+    // Stock's realized equations: `_private.<module>.0.<matcher>.eq_i`, keyed by the matcher.
+    let mut stock: rustc_hash::FxHashMap<Name, Vec<Name>> = Default::default();
+    let n = e.m.st_ref().names.len() as u32;
+    for i in 0..n {
+        let c = Name(i);
+        if e.m.env().get(c).is_none() || !e.m.st_ref().names.is_private(c) {
+            continue;
+        }
+        let Some(last) = e.m.st_ref().names.last_str(c).map(|s| s.to_string()) else { continue };
+        let Some(k) = last.strip_prefix("eq_").and_then(|d| d.parse::<usize>().ok()) else { continue };
+        let base = e.m.st_ref().names.prefix(c);
+        let m = e.private_to_user(base);
+        if !e.m.info().matchers.contains_key(&m) {
+            continue;
+        }
+        let v = stock.entry(m).or_default();
+        if v.len() < k {
+            v.resize(k, Name::ANON);
+        }
+        v[k - 1] = c;
+    }
+    let mut ms: Vec<Name> = stock.keys().copied().collect();
+    ms.sort_by_key(|&m| e.m.st_ref().names.display(m));
+    let (mut same, mut differ, mut failed) = (0, 0, 0);
+    let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
+    for m in ms {
+        e.reset();
+        let r = e.match_eqns(m);
+        if let Err(x) = &r {
+            *reasons.entry(format!("{x:?}")).or_default() += 1;
+        }
+        let base = e.mk_private_name(m);
+        let names: Vec<Name> = (1..=stock[&m].len()).map(|i| e.m.st().names.str(base, &format!("eq_{i}"))).collect();
+        if e.m.find(names[0]).is_none() {
+            failed += 1;
+            continue;
+        }
+        let mut ok = true;
+        for (k, &s) in stock[&m].iter().enumerate() {
+            if s == Name::ANON {
+                continue;
+            }
+            let ours = e.m.find(names[k]).map(|c| c.ty);
+            let theirs = e.m.env().get(s).map(|c| c.ty);
+            if let (Some(a), Some(b)) = (ours, theirs)
+                && !alpha_eq(e.m.st_ref(), a, b, &mut rustc_hash::FxHashSet::default())
+            {
+                ok = false;
+                if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+                    let (x, y) = first_diff(e.m.st_ref(), a, b);
+                    eprintln!("{} eq_{}:\n  ours:  {}\n  stock: {}", e.m.st_ref().names.display(m), k + 1, e.show(x), e.show(y));
+                }
+            }
+        }
+        if ok { same += 1 } else { differ += 1 }
+    }
+    eprintln!("match equations: {same} matchers as stock, {differ} differ, {failed} not made; errors (splitters included):");
+    let mut rs: Vec<(String, usize)> = reasons.into_iter().collect();
+    rs.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
+    for (r, k) in rs.iter().take(8) {
+        eprintln!("  {k} {}", &r[..r.len().min(150)]);
+    }
+}
