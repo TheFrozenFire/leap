@@ -641,6 +641,7 @@ import Proof.Nbe.ApplyBE
 import Proof.Nbe.ApplyFootprintBE
 import Proof.Nbe.AsNatFootprint
 import Proof.Nbe.BetaCompatible
+import Proof.Nbe.BinderFootprintBT
 import Proof.Nbe.Bodies
 import Proof.Nbe.Bridge
 import Proof.Nbe.Cache
