@@ -1,3 +1,4 @@
+import Proof.Nbe.AbsentArgumentsBC
 import Proof.Nbe.AppFootprintBE
 import Proof.Nbe.AppLoopFootprintBE
 import Proof.Nbe.ApplyBE
@@ -190,7 +191,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   bcSameClosure : ∀ W, NeedsBC.SameClosureSpec W names
   bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
   btHeadValue : ∀ W, HeadValueBT W names
-  bcAbsentArguments : ∀ W, NeedsBC.AbsentArgumentsSpec W names
   brSubstRoot : ∀ W, NeedsBR.SubstRootSpec W names
   brRuleSyntax : ∀ W, NeedsBR.RuleSyntaxSpec W names
   brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
@@ -310,7 +310,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     is_prop_type_closure_call_once_body W names fs ih,
     is_prop_type_closure_closure_call_once_body W names fs ih,
     static_proof_body W names fs ih,
-    signature_body W names fs ih (h.bcAbsentArguments W),
+    signature_body W names fs ih (NeedsBC.absentArguments_spec W names),
     declared_signature_body W names fs ih,
     telescope_signature_body W names fs ih,
     telescope_signature_closure_body W names fs ih,

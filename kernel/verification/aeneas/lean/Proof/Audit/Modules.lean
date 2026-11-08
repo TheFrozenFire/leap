@@ -631,6 +631,7 @@ import Proof.Native.UniverseSequence
 import Proof.Native.Versions
 import Proof.Native.Worklist
 import Proof.Native.World
+import Proof.Nbe.AbsentArgumentsBC
 import Proof.Nbe.AllocateLocalBE
 import Proof.Nbe.AllocationBE
 import Proof.Nbe.AppFootprintBE
