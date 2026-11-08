@@ -308,8 +308,8 @@ theorem forBody_post {Es EsB : List EnvLoc} {scs scsB : List (Scope ν)} {μ : �
 
 omit [DecidableEq ν] in
 /-- `for (; c; u) b` with the measure `μ`. -/
-theorem sim_for {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → Option Bool}
-    (hc : SimPure Δ scs c fc) {mu : SM σ ρ Unit} (hu : SimEff Δ scs u mu) {mb : SM σ ρ Unit}
+theorem sim_forC {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → Option Bool}
+    (hc : SimC Δ scs c fc) {mu : SM σ ρ Unit} (hu : SimEff Δ scs u mu) {mb : SM σ ρ Unit}
     (hb : Sim Δ scs body mb scs (· = scs)) (μ : σ → Nat) :
     Sim Δ scs (.for none (some c) (some u) body) (SM.forLoop [] μ (SM.lift fc) mu mb) scs (· = scs) := by
   intro E es s₀ σ₀ hr₀ hns₀
@@ -326,15 +326,15 @@ theorem sim_for {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → 
   cases hf : fc s with
   | none => simp [SM.lift, hf] at hR'; exact absurd hR'.symm hns₀
   | some bv =>
-    obtain ⟨ev, -⟩ := hc L env es s st bv hr hf
-    refine Total.of_converges (evalP_converges c ev) ?_
+    refine Total.mono (hc L env es s st bv hr hf) (fun v st ⟨hv, hr⟩ => ?_) (fun _ _ h => h.elim)
+    dsimp only
+    rw [hv]
     simp only [SM.lift, hf] at hR'
     cases bv
-    · simp only [Enc.enc, toBoolean] at hR' ⊢
+    · simp only at hR' ⊢
       show (outPost Δ (env :: es) scs (· = scs) R).normal st
       rw [← hR']; exact ⟨L, hr⟩
-    · simp only [Enc.enc, toBoolean]
-      have hc' : SM.lift (ρ := ρ) fc s = .ok true s := by simp [SM.lift, hf]
+    · have hc' : SM.lift (ρ := ρ) fc s = .ok true s := by simp [SM.lift, hf]
       have hnb : mb s ≠ .stuck := by
         intro e; rw [forLoop_step hc', e] at hR; exact hns₀ (by simp [SM.afterBody] at hR; exact hR.symm)
       refine Total.mono (hb env es s st ⟨L, hr⟩ hnb) (fun cpl st' hcpl => ?_) (fun v st' hv => ?_)
@@ -348,16 +348,23 @@ theorem sim_for {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → 
       · cases hm : mb s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post, StmtPost.loopBody] at hv ⊢
         exact absurd hm hnb
 
+/-- `for (; c; u) b` with the measure `μ`. -/
+theorem sim_for {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → Option Bool}
+    (hc : SimPure Δ scs c fc) {mu : SM σ ρ Unit} (hu : SimEff Δ scs u mu) {mb : SM σ ρ Unit}
+    (hb : Sim Δ scs body mb scs (· = scs)) (μ : σ → Nat) :
+    Sim Δ scs (.for none (some c) (some u) body) (SM.forLoop [] μ (SM.lift fc) mu mb) scs (· = scs) :=
+  sim_forC (cond_pure hc) hu hb μ
+
 /-- `for (let j = e; c; u) b` with the measure `μ`: the loop scope is a record of its own, copied
 for every iteration. -/
-theorem sim_for_let {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = true) (hji : j.init = false)
+theorem sim_for_letC {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = true) (hji : j.init = false)
     (hnd : ("arguments" :: "this" :: names ([j] :: scs)).Nodup) {α : Type} [Slotted α] {e : Expr}
     {fe : σ → Option α} (he : SimPure Δ ([j] :: scs) e fe) (upd : σ → α → σ)
     (hval : ∀ s a, Vars.val (upd s a) j.var = Slotted.toS a)
     (hother : ∀ s a y, y ≠ j.var → Vars.val (upd s a) y = Vars.val s y)
     (hf : ∀ fn, e ≠ .function fn) (hcl : ∀ n c, e ≠ .class n c)
     {c u : Expr} {body : Stmt} {fc : σ → Option Bool}
-    (hc : SimPure Δ ([{ j with init := true }] :: scs) c fc) {mu : SM σ ρ Unit}
+    (hc : SimC Δ ([{ j with init := true }] :: scs) c fc) {mu : SM σ ρ Unit}
     (hu : SimEff Δ ([{ j with init := true }] :: scs) u mu) {mb : SM σ ρ Unit}
     (hb : Sim Δ ([{ j with init := true }] :: scs) body mb ([{ j with init := true }] :: scs)
       (· = [{ j with init := true }] :: scs)) (μ : σ → Nat) :
@@ -400,15 +407,15 @@ theorem sim_for_let {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = tru
     cases hf' : fc s with
     | none => simp [SM.lift, hf'] at hR'; exact absurd hR'.symm hns
     | some bv =>
-      obtain ⟨evc, -⟩ := hc L' env (E :: es) s st bv hr' hf'
-      refine Total.of_converges (evalP_converges c evc) ?_
+      refine Total.mono (hc L' env (E :: es) s st bv hr' hf') (fun v st ⟨hv, hr'⟩ => ?_) (fun _ _ h => h.elim)
+      dsimp only
+      rw [hv]
       simp only [SM.lift, hf'] at hR'
       cases bv
-      · simp only [Enc.enc, toBoolean] at hR' ⊢
+      · simp only at hR' ⊢
         show (outPost Δ (E :: es) scs (· = scs) R).normal st
         rw [← hR']; exact ⟨L', hr'.tail⟩
-      · simp only [Enc.enc, toBoolean]
-        have hc' : SM.lift (ρ := ρ) fc s = .ok true s := by simp [SM.lift, hf']
+      · have hc' : SM.lift (ρ := ρ) fc s = .ok true s := by simp [SM.lift, hf']
         have hnb : mb s ≠ .stuck := by
           intro e; rw [forLoop_step hc', e] at hR; exact hns (by simp [SM.afterBody] at hR; exact hR.symm)
         refine Total.mono (hb env (E :: es) s st ⟨L', hr'⟩ hnb) (fun cpl st' hcpl => ?_) (fun v st' hv => ?_)
@@ -443,6 +450,23 @@ theorem sim_for_let {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = tru
   rw [hnames] at hrun
   refine Total.bind_step (fun _ => hrun) ?_
   exact hiter _ _ _ ⟨upd s₀ a, rfl, ⟨L, hr₄⟩, rfl⟩
+
+/-- `for (let j = e; c; u) b` with the measure `μ`: the loop scope is a record of its own, copied
+for every iteration. -/
+theorem sim_for_let {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = true) (hji : j.init = false)
+    (hnd : ("arguments" :: "this" :: names ([j] :: scs)).Nodup) {α : Type} [Slotted α] {e : Expr}
+    {fe : σ → Option α} (he : SimPure Δ ([j] :: scs) e fe) (upd : σ → α → σ)
+    (hval : ∀ s a, Vars.val (upd s a) j.var = Slotted.toS a)
+    (hother : ∀ s a y, y ≠ j.var → Vars.val (upd s a) y = Vars.val s y)
+    (hf : ∀ fn, e ≠ .function fn) (hcl : ∀ n c, e ≠ .class n c)
+    {c u : Expr} {body : Stmt} {fc : σ → Option Bool}
+    (hc : SimPure Δ ([{ j with init := true }] :: scs) c fc) {mu : SM σ ρ Unit}
+    (hu : SimEff Δ ([{ j with init := true }] :: scs) u mu) {mb : SM σ ρ Unit}
+    (hb : Sim Δ ([{ j with init := true }] :: scs) body mb ([{ j with init := true }] :: scs)
+      (· = [{ j with init := true }] :: scs)) (μ : σ → Nat) :
+    Sim Δ scs (.for (some (.decl .let [(.ident (VarNames.name j.var), some e)])) (some c) (some u) body)
+      (SM.seq (SM.step fun s => (fe s).map (upd s)) (SM.forLoop [] μ (SM.lift fc) mu mb)) scs (· = scs) :=
+  sim_for_letC hjm hji hnd he upd hval hother hf hcl (cond_pure hc) hu hb μ
 
 end forLoops
 
