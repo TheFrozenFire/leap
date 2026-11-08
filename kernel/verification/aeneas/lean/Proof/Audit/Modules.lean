@@ -921,6 +921,7 @@ import Proof.Nbe.ProvenanceJoin
 import Proof.Nbe.ProvenanceLift
 import Proof.Nbe.ProvenanceLit
 import Proof.Nbe.ProvenanceNative
+import Proof.Nbe.ProvenanceObs
 import Proof.Nbe.ProvenanceOrder
 import Proof.Nbe.ProvenanceOrderCases
 import Proof.Nbe.ProvenanceProj
@@ -1008,6 +1009,7 @@ import Proof.Nbe.SemanticReading
 import Proof.Nbe.SemanticReady
 import Proof.Nbe.SemanticRename
 import Proof.Nbe.SemanticSpec
+import Proof.Nbe.SemanticSpecViews
 import Proof.Nbe.SemanticStorage
 import Proof.Nbe.SemanticSupport
 import Proof.Nbe.SemanticView

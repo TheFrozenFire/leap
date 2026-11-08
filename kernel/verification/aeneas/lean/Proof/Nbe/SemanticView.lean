@@ -79,6 +79,16 @@ def Interp (W : World) (R : Reading V) (Δ : Ctx) (cert : ViewCert) (θ : Valuat
     Prop :=
   ∃ T, ViewDen W R Δ cert θ c T ∧ T.meaning = X
 
+/-- A λ type code. -/
+def CVal.IsLamType : CVal → Prop
+  | .lamType .. => True
+  | _ => False
+
+/-- A certificate fits a code, with its recorded size: a fitting view
+certificate, or the atom certificate of a code that is not a λ type. -/
+def CertFits (W : World) (Δ : Ctx) (κ : ViewCert) (c : CVal) (w : Nat) : Prop :=
+  ViewCert.OK W Δ κ c w ∨ (κ = .atom ∧ ¬ c.IsLamType ∧ w = 0)
+
 /-- Through the atom certificate a code means its denotation. -/
 theorem Interp.atom_iff {W : World} {R : Reading V} {Δ θ c X} :
     Interp W R Δ .atom θ c X ↔ ValDenotes W R Δ θ c X := by
