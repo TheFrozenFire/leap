@@ -1,3 +1,4 @@
+import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.DeltaDefinitions
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -21,8 +22,7 @@ noncomputable def deltaTail (fs : Proof.Core.Functions) (same : Bool) (rank : U8
             (afterAction (spineAction fs same false) (Proof.Core.conv_cold fs))))))
 
 /-- The saved head certificate remains valid throughout the delta tail. -/
-theorem deltaTail_spec {W names fs} (ih : CoreSpec W names fs)
-    (hSame : NeedsBC.SameHeadGeneralSpec W names) (same : Bool) (rank : U8) :
+theorem deltaTail_spec {W names fs} (ih : CoreSpec W names fs) (same : Bool) (rank : U8) :
     ConvFor W names (fun a b => same = true → MatchingHeads a b) (deltaTail fs same rank) := by
   unfold deltaTail
   apply afterAction_for_spec
@@ -37,7 +37,7 @@ theorem deltaTail_spec {W names fs} (ih : CoreSpec W names fs)
   · apply afterAction_for_spec (.of_contract (proofAction_spec ih))
     apply afterAction_for_spec (.of_contract (testAction_spec (reduceAction_spec ih true)))
     apply afterAction_for_spec (.of_contract (testAction_spec (reduceAction_spec ih false)))
-    apply afterAction_for_spec (.of_contract (definitionAction_spec ih hSame))
+    apply afterAction_for_spec (.of_contract (definitionAction_spec ih))
     exact afterAction_for_spec (spineAction_spec ih same false) (.of_contract ih.conv_cold)
 
 /-- Head identity and rank are read once before the delta tail. -/
@@ -47,17 +47,16 @@ noncomputable def deltaHead (fs : Proof.Core.Functions) (self : nbe.Engine) (x y
   let (rank, _) ← nbe.View.delta_rank view x
   deltaTail fs same rank en x y
 
-theorem deltaHead_spec {W names fs} (ih : CoreSpec W names fs)
-    (hSame : NeedsBC.SameHeadGeneralSpec W names) :
+theorem deltaHead_spec {W names fs} (ih : CoreSpec W names fs) :
     ConvStepContract W names (deltaHead fs) := by
   intro self x y out hc G Δ a b hi hx hy hba hbb hux huy
   unfold deltaHead at hc
   obtain ⟨⟨same, en⟩, hcall, hc⟩ := bind_eq_ok hc
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hSame self x y same en hcall G Δ a b hi hx hy hux huy
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := NeedsBC.sameHeadGeneral_spec W names self x y same en hcall G Δ a b hi hx hy hux huy
   obtain ⟨view, _, hc⟩ := bind_eq_ok hc
   obtain ⟨⟨rank, index⟩, _, hc⟩ := bind_eq_ok hc
   exact convStep_prepend hx hy hg1 hf1 hs1
-    (deltaTail_spec ih hSame same rank en x y out hc G1 Δ1 a b hi1 (hx.mono hs1) (hy.mono hs1)
+    (deltaTail_spec ih same rank en x y out hc G1 Δ1 a b hi1 (hx.mono hs1) (hy.mono hs1)
       (by rw [hf1.depth]; exact hba) (by rw [hf1.depth]; exact hbb)
       (hg1.usableVal hf1 hx hux) (hg1.usableVal hf1 hy huy) (hq1 same rfl))
 
@@ -67,10 +66,9 @@ noncomputable def deltaEntry (fs : Proof.Core.Functions) :=
     (afterAction (testAction (valueTest nbe.View.reduces_first false) (reduceAction fs false))
       (deltaHead fs))
 
-theorem deltaEntry_spec {W names fs} (ih : CoreSpec W names fs)
-    (hSame : NeedsBC.SameHeadGeneralSpec W names) : ConvStepContract W names (deltaEntry fs) :=
+theorem deltaEntry_spec {W names fs} (ih : CoreSpec W names fs) : ConvStepContract W names (deltaEntry fs) :=
   afterAction_spec (testAction_spec (reduceAction_spec ih true))
-    (afterAction_spec (testAction_spec (reduceAction_spec ih false)) (deltaHead_spec ih hSame))
+    (afterAction_spec (testAction_spec (reduceAction_spec ih false)) (deltaHead_spec ih))
 
 /-- The action phases are the generated delta-conversion body. -/
 theorem conv_delta_body_eq (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) :
@@ -98,11 +96,10 @@ theorem conv_delta_body_eq (fs : Proof.Core.Functions) (self : nbe.Engine) (x y 
 
 /-- Delta conversion certifies each reduction continuation and every positive probe. -/
 theorem conv_delta_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hSame : NeedsBC.SameHeadGeneralSpec W names) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.conv_delta W names (Proof.Core.body fs) := by
   intro self x y out hc G Δ a b hi hx hy hba hbb hux huy
   rw [conv_delta_body_eq] at hc
-  exact deltaEntry_spec ih hSame self x y out hc G Δ a b hi hx hy hba hbb hux huy
+  exact deltaEntry_spec ih self x y out hc G Δ a b hi hx hy hba hbb hux huy
 
 end Kernel.Proof.Nbe

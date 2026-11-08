@@ -1,3 +1,4 @@
+import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.DeltaActions
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -30,8 +31,7 @@ noncomputable def definitionAction (fs : Proof.Core.Functions) : ConvAction := f
   else passAction self x y
 
 /-- Rank selection preserves both the preferred and the fallback reduction certificates. -/
-theorem definitionAction_spec {W names fs} (ih : CoreSpec W names fs)
-    (hSame : NeedsBC.SameHeadGeneralSpec W names) :
+theorem definitionAction_spec {W names fs} (ih : CoreSpec W names fs) :
     ActionContract W names (definitionAction fs) := by
   intro self x y out hc G Δ a b hi hx hy hba hbb hux huy
   unfold definitionAction at hc
@@ -58,7 +58,7 @@ theorem definitionAction_spec {W names fs} (ih : CoreSpec W names fs)
       obtain ⟨rx, _, hc⟩ := bind_eq_ok hc
       obtain ⟨ry, _, hc⟩ := bind_eq_ok hc
       obtain ⟨⟨same, en⟩, hcall, hc⟩ := bind_eq_ok hc
-      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, _⟩ := hSame self x y same en hcall G Δ a b hi hx hy hux huy
+      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, _⟩ := NeedsBC.sameHeadGeneral_spec W names self x y same en hcall G Δ a b hi hx hy hux huy
       have run : ∀ action, ActionContract W names action → action en x y = ok out →
           EnginePost W names G Δ self (actionOut out)
             (ConvStepOut W (fun d => a.Below d ∧ b.Below d) (G.pairOrigin x y) a b) := by

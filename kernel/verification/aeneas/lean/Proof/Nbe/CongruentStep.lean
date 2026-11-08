@@ -1,3 +1,4 @@
+import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.CongruentBinder
 import Proof.Nbe.CongruentSpines
 import Proof.Nbe.LevelPrimitives
@@ -308,8 +309,7 @@ theorem neutral_spine_origins {W G Δ names self v rh sp ch es}
 /-- Structural congruence compares neutral spines, binder domains and bodies,
  universe levels, and natural-number payloads. -/
 theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hSameHead : NeedsBC.SameHeadSpec W names) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.congruent_step W names (Proof.Core.body fs) := by
   intro self x y budget out h G Δ a b hi hx hy hba hbb hux huy
   dsimp only [Proof.Core.congruent_step, Proof.Core.body] at h
@@ -337,7 +337,7 @@ theorem congruent_step_body (W : World) (names : verified_arena.Arena env.NameKe
       repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
       obtain ⟨⟨same, en1⟩, hsame, h⟩ := bind_eq_ok h
       obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
-        hSameHead self x y same en1 hsame G Δ ch xs ch1 ys hi hx hy hux huy
+        NeedsBC.sameHead_spec W names self x y same en1 hsame G Δ ch xs ch1 ys hi hx hy hux huy
       repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
       split at h
       · rename_i hhead
