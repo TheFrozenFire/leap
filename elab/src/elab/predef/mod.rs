@@ -10,6 +10,7 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 
 pub mod dev;
+mod eqn_types;
 mod eqns;
 mod args_packer;
 mod fixed_params;
@@ -22,6 +23,7 @@ mod smart_unfolding;
 mod structural;
 pub(super) mod termination;
 mod wf;
+mod wf_preprocess;
 mod util;
 
 pub use matcher_app::MatcherApp;
