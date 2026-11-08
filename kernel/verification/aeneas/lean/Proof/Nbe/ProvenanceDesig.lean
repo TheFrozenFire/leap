@@ -79,9 +79,9 @@ theorem desig_typed_of_via {W : World} {R : Reading V} {Δ arg θs θ cert} {k D
 
 /-- **The paired designation**: a rigid variable `k' : dx` designated another
 rigid variable `kc : DG`, with `kc`'s value type and the recorded conversion
-of `dx` with `DG` as its evidence. -/
+of `dx` with `DG`, in either orientation, as its evidence. -/
 theorem Prov.rigidPair {W : World} {Δ arg k' dx kc DG s} (harg : arg k' dx = some (.rigidVar kc DG))
-    (hc : DerivesS W Δ (.conv dx DG) s) : Prov W Δ arg (.rigidVar k' dx) (.rigidVar kc DG) (3 + s) :=
+    (hc : ConvEither W Δ dx DG s) : Prov W Δ arg (.rigidVar k' dx) (.rigidVar kc DG) (3 + s) :=
   .rigidArg harg ⟨DG, 3, s, Or.inl (.vNeutral .headRigid .spineNil), hc, rfl⟩
 
 end Kernel.Proof.Nbe

@@ -31,7 +31,7 @@ open Classical in
 /-- A `rigidInst` designation from per-cell links bounded by `n`. -/
 theorem Prov.rigidInst_of_links {W : World} {Δ arg k D a} {σg σa : CEnv} {e ta si sc se n}
     (harg : arg k D = some a) (hi : DerivesS W Δ (.infer .full σg e ta) si)
-    (hc : DerivesS W Δ (.conv D ta) sc) (he : DerivesS W Δ (.eval σa e a) se)
+    (hc : ConvEither W Δ D ta sc) (he : DerivesS W Δ (.eval σa e a) se)
     (hs : σg.subst = σa.subst) (hsupp : ∀ i, Mentions W e i → ((σg.cell i).isSome ↔ (σa.cell i).isSome))
     (hl : ∀ i c₀ c₀', Mentions W e i → σg.cell i = some c₀ → σa.cell i = some c₀' →
       ∃ k', k' ≤ n ∧ Prov W Δ arg c₀ c₀' k') :
@@ -74,12 +74,13 @@ theorem desig_typed_of_inst {W : World} {R : Reading V} {Δ arg θs θ cert} {k 
     (hI : InstArgSound W R Δ arg θs θ (n + si + sc + se + 1))
     (hC : ConvInterp W R Δ θs cert (n + si + sc + se + 1)) (hbind : Binds W R Δ arg θs θ)
     (harg : arg k D = some a) (hcells : CellsLinked W Δ arg (Mentions W e) σg σa n)
-    (hi : DerivesS W Δ (.infer .full σg e ta) si) (hc : DerivesS W Δ (.conv D ta) sc)
+    (hi : DerivesS W Δ (.infer .full σg e ta) si) (hc : ConvEither W Δ D ta sc)
     (he : DerivesS W Δ (.eval σa e a) se) (hcD : cert D) (hcta : cert ta)
     (hX : ValDenotes W R Δ θs D X) (hT : ValDenotes W R Δ θs ta T) : θs.rigid k D ∈ˢ X := by
   have hmem := hI _ _ _ _ _ _ _ _ _ _ hcells hi he (by omega) hT (hbind.2.2.2 k D a harg)
-  rw [hC _ _ _ _ _ hcD hcta hc (by omega) hX hT]
-  exact hmem
+  rcases hc with hc | hc
+  · rw [hC _ _ _ _ _ hcD hcta hc (by omega) hX hT]; exact hmem
+  · rw [← hC _ _ _ _ _ hcta hcD hc (by omega) hT hX]; exact hmem
 
 /-- **The numeral run A's reduction gives is interpreted** by soundness of the
 reduction at the source valuation and the sub-link. -/
