@@ -18,6 +18,7 @@ import Proof.Nbe.Conversion
 import Proof.Nbe.CoreApplications
 import Proof.Nbe.CoreOrder
 import Proof.Nbe.DeclaredSignature
+import Proof.Nbe.DefinitionSyntax
 import Proof.Nbe.Delta
 import Proof.Nbe.ElimsBE
 import Proof.Nbe.ElimsFootprintBE
@@ -198,7 +199,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   brSubstRoot : ∀ W, NeedsBR.SubstRootSpec W names
   brRuleSyntax : ∀ W, NeedsBR.RuleSyntaxSpec W names
   brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
-  brDefinitionSyntax : ∀ W, NeedsBR.DefinitionSyntaxSpec W names
   brShiftRight : NeedsBR.ShiftRightSpec
   btPiUsesBinder : ∀ W, PiUsesBinderBT W names
   btUnusedValue : ∀ W, UnusedValueBT W names
@@ -348,7 +348,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     fields_are_proofs_closure_body W names fs ih,
     k_constructor_body W names fs ih (NeedsBR.constant_of_constant (h.beConstant W)) (applyMany_of_core ih),
     unfold_body W names fs ih (applyElims_of_core ih),
-    definition_body W names fs ih (h.brSubstRoot W) (h.brDefinitionSyntax W),
+    definition_body W names fs ih (h.brSubstRoot W) (NeedsBR.definitionSyntax_of_inv W names),
     native_arithmetic_body W names fs ih (NeedsBR.nat_of_nat (h.beNat W)) (NeedsBR.namedEmpty_of_named (h.beNamed W)) (h.brShiftRight),
     as_nat_body W names fs ih,
     as_nat_loop_body W names fs ih,
