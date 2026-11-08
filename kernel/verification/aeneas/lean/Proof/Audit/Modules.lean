@@ -898,6 +898,7 @@ import Proof.Nbe.StoreReset
 import Proof.Nbe.StringCodeBE
 import Proof.Nbe.StringConstructorBE
 import Proof.Nbe.StringConstructorFootprintBE
+import Proof.Nbe.StringIteratorBE
 import Proof.Nbe.StringListBE
 import Proof.Nbe.StringListFootprintBE
 import Proof.Nbe.StringLoopBE

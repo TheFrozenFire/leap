@@ -88,6 +88,7 @@ import Proof.Nbe.SpinePairs
 import Proof.Nbe.StepDispatch
 import Proof.Nbe.StringConstructorBE
 import Proof.Nbe.StringConstructorFootprintBE
+import Proof.Nbe.StringIteratorBE
 import Proof.Nbe.StringListBE
 import Proof.Nbe.StringListFootprintBE
 import Proof.Nbe.StringLoopBE
@@ -183,7 +184,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   beSubstList : ∀ W, NeedsBE.SubstListSpec W names
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
-  beStringIterator : NeedsBE.StringIteratorSpec
   btStringList : ∀ W, StringListBT W names Proof.Core.functions
   btConvNamed : ∀ W, ConvNamedBT W names Proof.Core.functions
   bcSameClosure : ∀ W, NeedsBC.SameClosureSpec W names
@@ -272,7 +272,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     eval_lam_args_body W names fs ih,
     eval_lam_args_loop_body W names fs ih,
     eval_memo_closure_body W names fs ih,
-    string_list_body W names fs ih (NeedsBE.named_spec W names) (h.beStringIterator),
+    string_list_body W names fs ih (NeedsBE.named_spec W names) (NeedsBE.stringIterator_spec),
     string_list_loop_body W names fs ih (NeedsBE.nat_spec W names),
     checked_type_body W names fs ih,
     checked_type_closure_body W names fs ih,
@@ -364,7 +364,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     apply_footprint_body W names fs ih (NeedsBE.nat_spec W names) (NeedsBE.neutralApp_spec W names),
     project_footprint_body W names fs ih (NeedsBE.neutralApp_spec W names) hwhnf,
     string_constructor_footprint_body W names fs ih (NeedsBE.named_spec W names),
-    string_list_footprint_body W names fs ih (NeedsBE.named_spec W names) (h.beStringIterator) hchecked⟩
+    string_list_footprint_body W names fs ih (NeedsBE.named_spec W names) (NeedsBE.stringIterator_spec) hchecked⟩
 
 /-- The generated evaluator satisfies all its contracts in every declaration world. -/
 theorem coreSpec (W : World) (names : verified_arena.Arena env.NameKey)
