@@ -705,6 +705,7 @@ import Proof.Nbe.Evaluation
 import Proof.Nbe.EvaluationBodiesBE
 import Proof.Nbe.EvaluationCodeBE
 import Proof.Nbe.Extend
+import Proof.Nbe.FamilyFootprint
 import Proof.Nbe.FootprintBE
 import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FrameGrowth
@@ -751,6 +752,7 @@ import Proof.Nbe.LeafValueBE
 import Proof.Nbe.LetFootprintBE
 import Proof.Nbe.LetLoopFootprintBE
 import Proof.Nbe.LevelListEquality
+import Proof.Nbe.LevelListFootprint
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.LevelSupport
 import Proof.Nbe.LocalBE
@@ -766,6 +768,7 @@ import Proof.Nbe.LogicalCases
 import Proof.Nbe.LogicalLemmas
 import Proof.Nbe.LogicalRelation
 import Proof.Nbe.Lookup
+import Proof.Nbe.MajorFootprint
 import Proof.Nbe.ManyBE
 import Proof.Nbe.ManyFootprintBE
 import Proof.Nbe.ManyLoopFootprintBE
