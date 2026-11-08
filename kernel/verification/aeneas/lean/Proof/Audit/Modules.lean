@@ -663,6 +663,7 @@ import Proof.Nbe.CongruentBinder
 import Proof.Nbe.CongruentClosure
 import Proof.Nbe.CongruentSpines
 import Proof.Nbe.CongruentStep
+import Proof.Nbe.ConstLevelsPrimitiveBE
 import Proof.Nbe.ConstantPrimitiveBE
 import Proof.Nbe.Contracts
 import Proof.Nbe.Conv
@@ -742,6 +743,7 @@ import Proof.Nbe.LetLoopFootprintBE
 import Proof.Nbe.LevelListEquality
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.LevelSupport
+import Proof.Nbe.ListPrimitiveBE
 import Proof.Nbe.LiteralPrimitiveBE
 import Proof.Nbe.LocalBE
 import Proof.Nbe.LocalCacheObstruction
