@@ -124,7 +124,7 @@ impl<C: Core> Elab<C> {
         } else {
             Some(self.regular_hints(p.value))
         };
-        self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, hints }, None);
+        self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, hints }, None, None);
         Ok(None)
     }
 
