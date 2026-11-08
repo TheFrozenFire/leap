@@ -14,7 +14,7 @@ The inventory below includes every explicit axiom in the external/model modules,
 
 ## Stateful and nondeterministic operations
 
-Vec capacity and allocation identity are absent from the content model. `reserve_contents_spec` proves content preservation under the requested count bound, following the allocation abstraction used by Aeneas containers; it does not specify a growth policy or establish cross-call capacity coherence. The capacity boundary asserts only the universal lower bound for one observed capacity. Arc reference counts and weak pointers are likewise erased. Its boundary specifies both possible mutable-borrow outcomes and the valid backward-borrow updates without selecting a branch for a proof.
+Vec capacity and allocation identity are absent from the content model. `reserve_contents_spec` proves content preservation under the requested count bound, following the allocation abstraction used by Aeneas containers; it does not specify a growth policy or establish cross-call capacity coherence. The capacity boundary asserts only the universal lower bound for one observed capacity. Arc reference counts and weak pointers are likewise erased. Its boundary specifies both possible mutable-borrow outcomes and the valid backward-borrow updates without selecting a branch for a proof. The copy-on-write helper preserves map contents across both outcomes; map cloning may change allocation capacity.
 
 Rust sort_by_key leaves the key-call count and order unspecified. For a pure state-preserving extractor and a total, transitive key comparison with coherent Ord::cmp and PartialOrd::lt, `SortWitness` fixes the ordering independently of that schedule. The model returns List.mergeSort's stable sorted permutation and proves permutation, sortedness and stability through `mergeSort_zipIdx`. Its effectful/unlawful domain remains opaque. The kernel's only sort_by_key call is the constructor-position sort in inductive.add; connecting its generated dictionary to SortWitness remains a bridge obligation. No sort_unstable function occurs among these external declarations.
 
@@ -103,3 +103,7 @@ OnceLock tokens erase cell identity and state. The projection recomputes the ini
 - `Kernel.Shell.submit_spec` — universal process submit/scheduling contract against the sequential shell.
 
 Total: 56 explicit axioms in this inventory (52 external/model declarations and four existing Shell contracts).
+
+## Proof axiom gate
+
+The default build includes `Proof/Audit/Axioms.lean`. It imports `Proof/Audit/Modules.lean`, the list of every module under `Proof/`, which the lakefile's `auditModules` target keeps complete (a build that finds the list stale rewrites it and fails), and its audit checks the transitive axiom dependencies of every imported theorem and axiom whose defining module is under `Proof`, including private helpers. The explicit allowlist contains the three standard logical axioms (`propext`, `Classical.choice`, `Quot.sound`) and exactly the 56 Kernel boundaries in this inventory. Any other axiom, including native evaluation certificates and proof holes, fails the build.

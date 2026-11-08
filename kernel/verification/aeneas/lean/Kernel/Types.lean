@@ -124,13 +124,13 @@ def inductive.check_ctor.closure :=
   Slice Std.U32 × Bool
 
 /-- [leap_kernel::nbe::V]
-    Source: 'src/nbe.rs', lines 50:0-50:18
+    Source: 'src/nbe.rs', lines 90:0-90:18
     Visibility: public -/
 @[reducible]
 def nbe.V := Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}]
-    Source: 'src/nbe.rs', lines 3156:31-3163:17 -/
+    Source: 'src/nbe.rs', lines 3232:31-3239:17 -/
 def nbe.Engine.congruent_step.closure := Bool × nbe.V × nbe.V × Std.U32
 
 /-- Trait declaration: [core::str::traits::FromStr]
@@ -340,7 +340,7 @@ structure verified_cache.Cache where
     rustc_hash.FxBuildHasher alloc.alloc.Global
 
 /-- [leap_kernel::scope_backend::Meta]
-    Source: 'src/scope_backend.rs', lines 19:0-29:1
+    Source: 'src/scope_backend.rs', lines 27:0-37:1
     Visibility: public -/
 structure scope_backend.Meta where
   loose : Std.U64
@@ -373,7 +373,7 @@ inductive expr_ast.Node where
 | Str : alloc.sync.Arc String → expr_ast.Node
 
 /-- [leap_kernel::scope_backend::Storage]
-    Source: 'src/scope_backend.rs', lines 31:0-41:1
+    Source: 'src/scope_backend.rs', lines 39:0-49:1
     Visibility: public -/
 structure scope_backend.Storage where
   nodes : verified_arena.Arena expr_ast.Node
@@ -408,7 +408,7 @@ structure table.Table (T : Type _) where
   filler : T
 
 /-- [leap_kernel::nbe::LocalInfo]
-    Source: 'src/nbe.rs', lines 210:0-216:1 -/
+    Source: 'src/nbe.rs', lines 250:0-256:1 -/
 structure nbe.LocalInfo where
   index : Std.U32
   ty : nbe.V
@@ -416,7 +416,7 @@ structure nbe.LocalInfo where
   head : nbe.V
 
 /-- [leap_kernel::nbe::Signature]
-    Source: 'src/nbe.rs', lines 195:0-200:1 -/
+    Source: 'src/nbe.rs', lines 235:0-240:1 -/
 structure nbe.Signature where
   argument_props : Std.U64
   absent : Std.U64
@@ -424,32 +424,32 @@ structure nbe.Signature where
   proofs : Std.U64
 
 /-- [leap_kernel::nbe::List]
-    Source: 'src/nbe.rs', lines 72:0-72:21
+    Source: 'src/nbe.rs', lines 112:0-112:21
     Visibility: public -/
 @[reducible]
 def nbe.List := Std.U32
 
 /-- [leap_kernel::nbe::EnvId]
-    Source: 'src/nbe.rs', lines 52:0-52:22
+    Source: 'src/nbe.rs', lines 92:0-92:22
     Visibility: public -/
 @[reducible]
 def nbe.EnvId := Std.U32
 
 /-- [leap_kernel::nbe::Subst]
-    Source: 'src/nbe.rs', lines 182:0-186:1 -/
+    Source: 'src/nbe.rs', lines 222:0-226:1 -/
 structure nbe.Subst where
   params : alloc.sync.Arc (Slice Std.U32)
   levels : nbe.List
   root : nbe.EnvId
 
 /-- [leap_kernel::nbe::Frame]
-    Source: 'src/nbe.rs', lines 177:0-180:1 -/
+    Source: 'src/nbe.rs', lines 217:0-220:1 -/
 structure nbe.Frame where
   mask : Std.U64
   start : Std.U32
 
 /-- [leap_kernel::nbe::EnvNode]
-    Source: 'src/nbe.rs', lines 159:0-172:1 -/
+    Source: 'src/nbe.rs', lines 199:0-212:1 -/
 structure nbe.EnvNode where
   parent : nbe.EnvId
   value : nbe.V
@@ -461,14 +461,14 @@ structure nbe.EnvNode where
   pruned : nbe.EnvId
 
 /-- [leap_kernel::nbe::Elim]
-    Source: 'src/nbe.rs', lines 83:0-86:1 -/
+    Source: 'src/nbe.rs', lines 123:0-126:1 -/
 @[discriminant isize]
 inductive nbe.Elim where
 | App : nbe.V → nbe.Elim
 | Proj : Std.U32 → Std.U32 → nbe.Elim
 
 /-- [leap_kernel::nbe::SpineNode]
-    Source: 'src/nbe.rs', lines 151:0-156:1 -/
+    Source: 'src/nbe.rs', lines 191:0-196:1 -/
 structure nbe.SpineNode where
   prev : Std.U32
   elim : nbe.Elim
@@ -476,7 +476,7 @@ structure nbe.SpineNode where
   projections : Std.U32
 
 /-- [leap_kernel::nbe::Class]
-    Source: 'src/nbe.rs', lines 90:0-99:1 -/
+    Source: 'src/nbe.rs', lines 130:0-139:1 -/
 @[discriminant isize]
 inductive nbe.Class where
 | Definition : nbe.Class
@@ -489,7 +489,7 @@ inductive nbe.Class where
 | Opaque : nbe.Class
 
 /-- [leap_kernel::nbe::Head]
-    Source: 'src/nbe.rs', lines 102:0-108:1 -/
+    Source: 'src/nbe.rs', lines 142:0-148:1 -/
 @[discriminant isize]
 inductive nbe.Head where
 | Var : Std.U32 → nbe.V → nbe.Head
@@ -497,7 +497,7 @@ inductive nbe.Head where
 | Const : Std.U32 → nbe.List → nbe.Class → nbe.Head
 
 /-- [leap_kernel::nbe::Val]
-    Source: 'src/nbe.rs', lines 111:0-127:1 -/
+    Source: 'src/nbe.rs', lines 151:0-167:1 -/
 @[discriminant isize]
 inductive nbe.Val where
 | Neutral : nbe.Head → Std.U32 → nbe.Val
@@ -510,7 +510,7 @@ inductive nbe.Val where
 | Unused : nbe.Val
 
 /-- [leap_kernel::nbe::Slot]
-    Source: 'src/nbe.rs', lines 132:0-137:1 -/
+    Source: 'src/nbe.rs', lines 172:0-177:1 -/
 structure nbe.Slot where
   val : nbe.Val
   whnf : Std.U32
@@ -518,7 +518,7 @@ structure nbe.Slot where
   dom : Std.U32
 
 /-- [leap_kernel::nbe::Store]
-    Source: 'src/nbe.rs', lines 223:0-286:1
+    Source: 'src/nbe.rs', lines 263:0-330:1
     Visibility: public -/
 structure nbe.Store where
   u : term.Universes
@@ -568,7 +568,7 @@ structure nbe.Store where
     rustc_hash.FxBuildHasher alloc.alloc.Global
   unfolded : std.collections.hash.map.HashMap (Std.U32 × nbe.List) nbe.V
     rustc_hash.FxBuildHasher alloc.alloc.Global
-  rules : std.collections.hash.map.HashMap (Std.U32 × Std.U32) nbe.V
+  rules : std.collections.hash.map.HashMap (Std.U32 × Std.U32 × Std.U32) nbe.V
     rustc_hash.FxBuildHasher alloc.alloc.Global
   infer : table.Table (nbe.V × Std.U32)
   types : std.collections.hash.map.HashMap nbe.V nbe.V rustc_hash.FxBuildHasher
@@ -578,6 +578,7 @@ structure nbe.Store where
     rustc_hash.FxBuildHasher alloc.alloc.Global
   props : std.collections.hash.map.HashMap nbe.V Bool rustc_hash.FxBuildHasher
     alloc.alloc.Global
+  closed : alloc.vec.Vec (Option Bool)
   equal : Array (table.Table Unit) 2#usize
   unequal : Array (table.Table Unit) 2#usize
   incongruent : Array (table.Table Unit) 2#usize
@@ -608,17 +609,17 @@ inductive env.NameKey where
     Source: 'src/env.rs', lines 65:0-71:1
     Visibility: public -/
 structure env.Environment where
-  decls : std.collections.hash.map.HashMap Std.U32 (alloc.sync.Arc env.Decl)
-    rustc_hash.FxBuildHasher alloc.alloc.Global
+  decls : alloc.sync.Arc (std.collections.hash.map.HashMap Std.U32
+    (alloc.sync.Arc env.Decl) rustc_hash.FxBuildHasher alloc.alloc.Global)
   names : verified_arena.Arena (alloc.sync.Arc Str)
-  name_map : std.collections.hash.map.HashMap (alloc.sync.Arc Str) Std.U32
-    rustc_hash.FxBuildHasher alloc.alloc.Global
+  name_map : alloc.sync.Arc (std.collections.hash.map.HashMap (alloc.sync.Arc
+    Str) Std.U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
   name_keys : verified_arena.Arena env.NameKey
   name_intern : std.collections.hash.map.HashMap env.NameKey Std.U32
     rustc_hash.FxBuildHasher alloc.alloc.Global
 
 /-- [leap_kernel::nbe::Known]
-    Source: 'src/nbe.rs', lines 524:0-537:1 -/
+    Source: 'src/nbe.rs', lines 572:0-585:1 -/
 structure nbe.Known where
   nat : Option Std.U32
   nat_zero : Option Std.U32
@@ -634,7 +635,7 @@ structure nbe.Known where
   eager_reduce : Option Std.U32
 
 /-- [leap_kernel::nbe::Engine]
-    Source: 'src/nbe.rs', lines 608:0-633:1
+    Source: 'src/nbe.rs', lines 656:0-681:1
     Visibility: public -/
 structure nbe.Engine where
   t : term.Terms
@@ -660,20 +661,25 @@ structure check.Checker where
   en : nbe.Engine
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Known}::new::{closure}]
-    Source: 'src/nbe.rs', lines 541:19-541:57 -/
+    Source: 'src/nbe.rs', lines 589:19-589:57 -/
 @[reducible]
 def nbe.Known.new.closure := env.Environment
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::node::{closure}]
-    Source: 'src/scope_backend.rs', lines 299:34-299:96 -/
+    Source: 'src/scope_backend.rs', lines 307:34-307:96 -/
 def scope_backend.Storage.node.closure :=
   verified_interner.Interner Std.U64 verified_interner.HintBucket × Std.U64 ×
   Std.U32
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::meta_of::{closure}]
-    Source: 'src/scope_backend.rs', lines 197:16-197:48 -/
+    Source: 'src/scope_backend.rs', lines 205:16-205:48 -/
 @[reducible]
 def scope_backend.Storage.meta_of.closure := scope_backend.Storage
+
+/-- [leap_kernel::scope_backend::next_index::{closure}]
+    Source: 'src/scope_backend.rs', lines 22:35-22:61 -/
+@[reducible]
+def scope_backend.next_index.closure := Unit
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::get::{closure}]
     Source: 'src/env.rs', lines 210:24-210:88 -/
@@ -727,51 +733,8 @@ structure term.Frozen where
   nodes : alloc.sync.Arc (alloc.vec.Vec expr_ast.Node)
   «meta» : alloc.sync.Arc (alloc.vec.Vec scope_backend.Meta)
 
-/-- [leap_kernel::verified_universe::Classification]
-    Source: 'src/verified_universe.rs', lines 17:4-17:57
-    Visibility: public -/
-@[discriminant isize]
-inductive verified_universe.Classification where
-| Positive : verified_universe.Classification
-| Zero : verified_universe.Classification
-| Variable : Std.U32 → verified_universe.Classification
-
-/-- [leap_kernel::table::Probe]
-    Source: 'src/table.rs', lines 21:0-24:1
-    Visibility: public -/
-@[discriminant isize]
-inductive table.Probe (T : Type _) where
-| Found : T → table.Probe T
-| Vacant : Std.Usize → table.Probe T
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}::{closure}]
-    Source: 'src/nbe.rs', lines 3655:39-3662:17 -/
-@[reducible]
-def nbe.Engine.quote.closure.closure := nbe.V
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}]
-    Source: 'src/nbe.rs', lines 3644:21-3700:9 -/
-@[reducible]
-def nbe.Engine.quote.closure := nbe.V
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{closure}]
-    Source: 'src/nbe.rs', lines 3566:23-3575:9 -/
-def nbe.Engine.conv_eta.closure := nbe.V × nbe.V
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}]
-    Source: 'src/nbe.rs', lines 3539:23-3550:9 -/
-def nbe.Engine.conv_lambdas.closure := nbe.V × nbe.V
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}]
-    Source: 'src/nbe.rs', lines 3514:23-3518:9 -/
-def nbe.Engine.conv_pis.closure := nbe.V × nbe.V
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{closure}]
-    Source: 'src/nbe.rs', lines 3498:35-3501:9 -/
-def nbe.Engine.telescope_signature.closure := nbe.V × Std.U32
-
 /-- [leap_kernel::nbe::View]
-    Source: 'src/nbe.rs', lines 639:0-647:1 -/
+    Source: 'src/nbe.rs', lines 687:0-695:1 -/
 structure nbe.View where
   t : term.Terms
   s : nbe.Store
@@ -781,114 +744,180 @@ structure nbe.View where
   locals : Slice (Std.U32 × (Option Std.U32))
   known : nbe.Known
 
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::render::{closure#1}]
+    Source: 'src/nbe.rs', lines 3807:19-3807:41 -/
+@[reducible]
+def nbe.Engine.render.closure_1 := nbe.View
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::show_expr::{closure}]
+    Source: 'src/nbe.rs', lines 1041:18-1041:50 -/
+def nbe.View.show_expr.closure := nbe.View × Std.Usize
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::render::{closure}]
+    Source: 'src/nbe.rs', lines 3806:19-3806:41 -/
+@[reducible]
+def nbe.Engine.render.closure := nbe.View
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}::{closure}]
+    Source: 'src/nbe.rs', lines 3731:39-3738:17 -/
+@[reducible]
+def nbe.Engine.quote.closure.closure := nbe.V
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}]
+    Source: 'src/nbe.rs', lines 3720:21-3776:9 -/
+@[reducible]
+def nbe.Engine.quote.closure := nbe.V
+
+/-- [leap_kernel::table::Probe]
+    Source: 'src/table.rs', lines 21:0-24:1
+    Visibility: public -/
+@[discriminant isize]
+inductive table.Probe (T : Type _) where
+| Found : T → table.Probe T
+| Vacant : Std.Usize → table.Probe T
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{closure}]
+    Source: 'src/nbe.rs', lines 3642:23-3651:9 -/
+def nbe.Engine.conv_eta.closure := nbe.V × nbe.V
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}]
+    Source: 'src/nbe.rs', lines 3615:23-3626:9 -/
+def nbe.Engine.conv_lambdas.closure := nbe.V × nbe.V
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}]
+    Source: 'src/nbe.rs', lines 3590:23-3594:9 -/
+def nbe.Engine.conv_pis.closure := nbe.V × nbe.V
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{closure}]
+    Source: 'src/nbe.rs', lines 3574:35-3577:9 -/
+def nbe.Engine.telescope_signature.closure := nbe.V × Std.U32
+
+/-- [leap_kernel::nbe::Mismatch]
+    Source: 'src/nbe.rs', lines 41:0-52:1
+    Visibility: public -/
+structure nbe.Mismatch where
+  e : Std.U32
+  a : Std.U32
+  dom : nbe.V
+  «at» : nbe.V
+  d : Std.U32
+  depth : Std.U32
+  eager : Bool
+  probe : Option Std.U32
+  exhausted : Bool
+  aborted : Bool
+
+/-- [leap_kernel::nbe::Failure]
+    Source: 'src/nbe.rs', lines 34:0-37:1
+    Visibility: public -/
+@[discriminant isize]
+inductive nbe.Failure where
+| Error : error_ast.Error → nbe.Failure
+| Mismatch : nbe.Mismatch → nbe.Failure
+
+/-- [leap_kernel::verified_universe::Classification]
+    Source: 'src/verified_universe.rs', lines 17:4-17:57
+    Visibility: public -/
+@[discriminant isize]
+inductive verified_universe.Classification where
+| Positive : verified_universe.Classification
+| Zero : verified_universe.Classification
+| Variable : Std.U32 → verified_universe.Classification
+
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::args::{closure}]
-    Source: 'src/nbe.rs', lines 739:17-742:13 -/
+    Source: 'src/nbe.rs', lines 787:17-790:13 -/
 @[reducible]
 def nbe.View.args.closure := Unit
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv::{closure}]
-    Source: 'src/nbe.rs', lines 2956:31-2956:54 -/
+    Source: 'src/nbe.rs', lines 3032:31-3032:54 -/
 def nbe.Engine.conv.closure := nbe.V × nbe.V
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_argument::{closure#1}]
-    Source: 'src/nbe.rs', lines 2897:19-2897:41 -/
-@[reducible]
-def nbe.Engine.check_argument.closure_1 := nbe.View
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::show_expr::{closure}]
-    Source: 'src/nbe.rs', lines 1009:18-1009:50 -/
-def nbe.View.show_expr.closure := nbe.View × Std.Usize
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_argument::{closure}]
-    Source: 'src/nbe.rs', lines 2896:19-2896:41 -/
-@[reducible]
-def nbe.Engine.check_argument.closure := nbe.View
-
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#1}]
-    Source: 'src/nbe.rs', lines 2849:40-2853:17 -/
+    Source: 'src/nbe.rs', lines 2928:40-2932:17 -/
 def nbe.Engine.infer_compound.closure_1 := nbe.EnvId × Bool × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure}]
-    Source: 'src/nbe.rs', lines 2838:35-2841:21 -/
+    Source: 'src/nbe.rs', lines 2917:35-2920:21 -/
 def nbe.Engine.infer_compound.closure := nbe.EnvId × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure}]
-    Source: 'src/nbe.rs', lines 2801:37-2801:74 -/
+    Source: 'src/nbe.rs', lines 2880:37-2880:74 -/
 def nbe.Engine.infer.closure := Bool × nbe.EnvId × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type::{closure}]
-    Source: 'src/nbe.rs', lines 2683:22-2683:69 -/
+    Source: 'src/nbe.rs', lines 2762:22-2762:69 -/
 @[reducible]
 def nbe.Engine.projection_type.closure := Unit
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{closure}]
-    Source: 'src/nbe.rs', lines 2646:30-2649:17 -/
+    Source: 'src/nbe.rs', lines 2725:30-2728:17 -/
 @[reducible]
 def nbe.Engine.is_prop_type.closure.closure := nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}]
-    Source: 'src/nbe.rs', lines 2642:29-2657:9 -/
+    Source: 'src/nbe.rs', lines 2721:29-2736:9 -/
 @[reducible]
 def nbe.Engine.is_prop_type.closure := nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{closure}]
-    Source: 'src/nbe.rs', lines 2621:43-2624:21 -/
+    Source: 'src/nbe.rs', lines 2700:43-2703:21 -/
 @[reducible]
 def nbe.Engine.type_level.closure.closure := nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}]
-    Source: 'src/nbe.rs', lines 2614:21-2633:9 -/
+    Source: 'src/nbe.rs', lines 2693:21-2712:9 -/
 @[reducible]
 def nbe.Engine.type_level.closure := nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#2}]
-    Source: 'src/nbe.rs', lines 2590:39-2594:17 -/
+    Source: 'src/nbe.rs', lines 2669:39-2673:17 -/
 @[reducible]
 def nbe.Engine.checked_type.closure.closure_2 := nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#1}]
-    Source: 'src/nbe.rs', lines 2579:38-2583:17 -/
+    Source: 'src/nbe.rs', lines 2658:38-2662:17 -/
 def nbe.Engine.checked_type.closure.closure_1 := nbe.EnvId × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure}]
-    Source: 'src/nbe.rs', lines 2569:29-2572:17 -/
+    Source: 'src/nbe.rs', lines 2648:29-2651:17 -/
 def nbe.Engine.checked_type.closure.closure := nbe.EnvId × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}]
-    Source: 'src/nbe.rs', lines 2555:29-2599:9 -/
+    Source: 'src/nbe.rs', lines 2634:29-2678:9 -/
 @[reducible]
 def nbe.Engine.checked_type.closure := nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure}]
-    Source: 'src/nbe.rs', lines 2542:17-2542:62 -/
+    Source: 'src/nbe.rs', lines 2621:17-2621:62 -/
 def nbe.Engine.check_constant.closure := term.Universes × alloc.vec.Vec Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{closure}]
-    Source: 'src/nbe.rs', lines 2475:37-2475:69 -/
+    Source: 'src/nbe.rs', lines 2554:37-2554:69 -/
 def nbe.Engine.value_type.closure := nbe.Head × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{closure}]
-    Source: 'src/nbe.rs', lines 2343:24-2346:9 -/
+    Source: 'src/nbe.rs', lines 2422:24-2425:9 -/
 @[reducible]
 def nbe.Engine.fields_are_proofs.closure := nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{closure}]
-    Source: 'src/nbe.rs', lines 2195:43-2195:58 -/
+    Source: 'src/nbe.rs', lines 2274:43-2274:58 -/
 @[reducible]
 def nbe.Engine.iota.closure := Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_arithmetic::{closure#1}]
-    Source: 'src/nbe.rs', lines 2133:52-2133:69 -/
+    Source: 'src/nbe.rs', lines 2212:52-2212:69 -/
 @[reducible]
 def nbe.Engine.native_arithmetic.closure_1 := Unit
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_arithmetic::{closure}]
-    Source: 'src/nbe.rs', lines 2124:48-2124:65 -/
+    Source: 'src/nbe.rs', lines 2203:48-2203:65 -/
 @[reducible]
 def nbe.Engine.native_arithmetic.closure := Unit
 
 /-- [leap_kernel::nbe::NatOp]
-    Source: 'src/nbe.rs', lines 560:0-575:1 -/
+    Source: 'src/nbe.rs', lines 608:0-623:1 -/
 @[discriminant isize]
 inductive nbe.NatOp where
 | Add : nbe.NatOp
@@ -907,26 +936,26 @@ inductive nbe.NatOp where
 | ShiftRight : nbe.NatOp
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure#1}]
-    Source: 'src/nbe.rs', lines 2023:56-2023:63 -/
+    Source: 'src/nbe.rs', lines 2055:56-2055:63 -/
 @[reducible]
 def nbe.Engine.step.closure_1 := Unit
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure}]
-    Source: 'src/nbe.rs', lines 2009:29-2022:9 -/
+    Source: 'src/nbe.rs', lines 2041:29-2054:9 -/
 def nbe.Engine.step.closure := nbe.Head × Std.U32 × nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::class::{closure}]
-    Source: 'src/nbe.rs', lines 681:41-681:52 -/
+    Source: 'src/nbe.rs', lines 729:41-729:52 -/
 @[reducible]
 def nbe.View.class.closure := Unit
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::known::{closure}]
-    Source: 'src/nbe.rs', lines 668:29-668:74 -/
+    Source: 'src/nbe.rs', lines 716:29-716:74 -/
 @[reducible]
 def nbe.View.known.closure := Str
 
 /-- [leap_kernel::nbe::Pi]
-    Source: 'src/nbe.rs', lines 64:0-68:1 -/
+    Source: 'src/nbe.rs', lines 104:0-108:1 -/
 @[discriminant isize]
 inductive nbe.Pi where
 | Term : nbe.EnvId → Std.U32 → Std.U32 → nbe.Pi
@@ -934,53 +963,53 @@ inductive nbe.Pi where
 | Value : nbe.V → nbe.Pi
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::local::{closure}]
-    Source: 'src/nbe.rs', lines 1578:24-1578:55 -/
+    Source: 'src/nbe.rs', lines 1610:24-1610:55 -/
 @[reducible]
 def nbe.Engine.local.closure := Unit
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure#1}]
-    Source: 'src/nbe.rs', lines 1554:29-1554:58 -/
+    Source: 'src/nbe.rs', lines 1586:29-1586:58 -/
 def nbe.Engine.eval_memo.closure_1 := nbe.EnvId × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure}]
-    Source: 'src/nbe.rs', lines 1548:32-1548:61 -/
+    Source: 'src/nbe.rs', lines 1580:32-1580:61 -/
 def nbe.Engine.eval_memo.closure := nbe.EnvId × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune::{closure}]
-    Source: 'src/nbe.rs', lines 1299:57-1306:9 -/
+    Source: 'src/nbe.rs', lines 1331:57-1338:9 -/
 def nbe.Engine.prune.closure :=
   alloc.vec.Vec nbe.EnvNode × alloc.vec.Vec nbe.Frame × alloc.vec.Vec nbe.V ×
   Std.U32 × Std.U64 × Std.Usize × Std.Usize
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::delta_rank::{closure}]
-    Source: 'src/nbe.rs', lines 995:41-995:52 -/
+    Source: 'src/nbe.rs', lines 1027:41-1027:52 -/
 @[reducible]
 def nbe.View.delta_rank.closure := Unit
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nonrec_structure::{closure}]
-    Source: 'src/nbe.rs', lines 987:45-987:56 -/
+    Source: 'src/nbe.rs', lines 1019:45-1019:56 -/
 @[reducible]
 def nbe.View.nonrec_structure.closure := Unit
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::leading_args::{closure#1}]
-    Source: 'src/nbe.rs', lines 756:17-759:13 -/
+    Source: 'src/nbe.rs', lines 804:17-807:13 -/
 @[reducible]
 def nbe.View.leading_args.closure_1 := Unit
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::leading_args::{closure}]
-    Source: 'src/nbe.rs', lines 752:22-752:53 -/
+    Source: 'src/nbe.rs', lines 800:22-800:53 -/
 @[reducible]
 def nbe.View.leading_args.closure := Unit
 
 /-- [leap_kernel::nbe::Step]
-    Source: 'src/nbe.rs', lines 603:0-606:1 -/
+    Source: 'src/nbe.rs', lines 651:0-654:1 -/
 @[discriminant isize]
 inductive nbe.Step where
 | Done : Bool → nbe.Step
 | Next : nbe.V → nbe.V → nbe.Step
 
 /-- [leap_kernel::nbe::Ty]
-    Source: 'src/nbe.rs', lines 56:0-59:1 -/
+    Source: 'src/nbe.rs', lines 96:0-99:1 -/
 @[discriminant isize]
 inductive nbe.Ty where
 | Value : nbe.V → nbe.Ty
@@ -1668,7 +1697,7 @@ def parse.Input.check_dependencies.closure :=
   alloc.vec.Vec Bool × alloc.vec.Vec Std.U32
 
 /-- [leap_kernel::scope_backend::{leap_kernel::scope_backend::Storage}::rewind::{closure}]
-    Source: 'src/scope_backend.rs', lines 366:26-366:67 -/
+    Source: 'src/scope_backend.rs', lines 374:26-374:67 -/
 @[reducible]
 def scope_backend.Storage.rewind.closure := Std.Usize
 

@@ -85,6 +85,8 @@ def world : World where
   known := ⟨none, none, none, none, none, none, none, none, none, none, none, none⟩
   natOp _ := none
   authorized _ := False
+  terms := Storage.terms [] [] (by simp) (by simp)
+  environment := Storage.environment
 
 theorem node0 : world.node 0#u32 = some (.Sort 0#u32) := rfl
 theorem node1 : world.node 1#u32 = some (.Sort 1#u32) := rfl
@@ -110,6 +112,7 @@ def frame : Ctx where
   scope := 0
   locals i := if i = 0 then some lt else if i = 1 then some lT else none
   context := 0
+  termLocals := []
 
 /-- `T`'s value: the constant family `Prop` on the proofs of `t`. -/
 noncomputable def tFam : V := lamV unitSet fun _ => univ 0

@@ -50,16 +50,11 @@ theorem free_variable_scope_frame {s var out}
       simp only [bind_ok] at h
       obtain ⟨length, hlen, h⟩ := bind_eq_ok h
       obtain ⟨converted, hconv, h⟩ := bind_eq_ok h
-      obtain ⟨index, hi, h⟩ := bind_eq_ok h
       cases converted with
-      | Err err =>
-        simp only [core.result.Result.ok, bind_ok] at hi
-        cases Result.ok_injective hi
+      | none =>
         cases Result.ok_injective h
         exact ⟨rfl, rfl, rfl, rfl⟩
-      | Ok index' =>
-        simp only [core.result.Result.ok] at hi
-        cases Result.ok_injective hi
+      | some index' =>
         obtain ⟨nodes, hn, h⟩ := bind_eq_ok h
         obtain ⟨metadata, hm, h⟩ := bind_eq_ok h
         obtain ⟨cache, _, h⟩ := bind_eq_ok h
@@ -113,15 +108,10 @@ theorem free_variable_records {s var result s'}
       simp only [bind_ok] at h
       obtain ⟨length, hlen, h⟩ := bind_eq_ok h
       obtain ⟨converted, hconv, h⟩ := bind_eq_ok h
-      obtain ⟨index, hi, h⟩ := bind_eq_ok h
       cases converted with
-      | Err err =>
-        simp only [core.result.Result.ok, bind_ok] at hi
-        cases Result.ok_injective hi
+      | none =>
         simp at h
-      | Ok index' =>
-        simp only [core.result.Result.ok] at hi
-        cases Result.ok_injective hi
+      | some index' =>
         obtain ⟨nodes, hn, h⟩ := bind_eq_ok h
         obtain ⟨metadata, hm, h⟩ := bind_eq_ok h
         obtain ⟨cache, hcache, h⟩ := bind_eq_ok h

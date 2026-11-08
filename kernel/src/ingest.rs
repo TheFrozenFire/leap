@@ -406,7 +406,7 @@ fn read_blocks(
     let mut block = Vec::new();
     let mut filled = 0;
     loop {
-        if block.len() < filled + BLOCK_BYTES {
+        if block.len() == filled {
             block.resize(filled + BLOCK_BYTES, 0);
         }
         let n = input

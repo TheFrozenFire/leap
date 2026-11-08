@@ -7,3 +7,4 @@ import Proof.Terms.Instantiation
 import Proof.Terms.NodeEq
 import Proof.Terms.Reading
 import Proof.Terms.Storage
+import Proof.Terms.IndexBound

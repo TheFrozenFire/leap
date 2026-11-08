@@ -63,6 +63,7 @@ theorem environment_new_root {e : env.Environment}
   obtain ⟨keys, hk, h⟩ := bind_eq_ok h
   obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   have hempty : arenaData initial.name_keys = [] := by
     unfold env.Environment.Insts.CoreDefaultDefault.default at hi

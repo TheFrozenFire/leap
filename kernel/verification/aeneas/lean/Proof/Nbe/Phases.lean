@@ -89,14 +89,14 @@ theorem CacheOK.of_reset {W : World} {G : Ghost} {R : Rd} (he : CachesEmpty R)
   props v b hp := by rw [he.props v] at hp; cases hp
   constTypes n l t ht := by rw [he.constTypes _] at ht; cases ht
   unfolded n l t ht := by rw [he.unfolded _] at ht; cases ht
-  rules rhs l t ht := by rw [he.rules _] at ht; cases ht
+  rules recursor rhs l t ht := by rw [he.rules _] at ht; cases ht
   native := hs.native
   signatures := hs.signatures
   consts k v hk := absurd hk (he.consts k _)
   literals e v hl := by rw [he.literals e] at hl; cases hl
   constInfer k t l c hk := absurd hk (he.constInfer k _)
   stringTypes e sc t hst := by rw [he.stringTypes _] at hst; cases hst
-  levelEqs := fun key hk => absurd hk (he.levelEqs key true)
+  levelEqs := fun key answer hk => absurd hk (he.levelEqs key answer)
   scopes ps u p s hsc := by rw [he.scopes _] at hsc; cases hsc
   sorts l v hl := by rw [he.sorts l] at hl; cases hl
   natIds b v hb := by rw [he.natIds b] at hb; cases hb

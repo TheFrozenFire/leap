@@ -21,11 +21,51 @@ use crate::{env::*, error::Error, term::*};
 use num_bigint::BigUint;
 use num_integer::Integer;
 use num_traits::{One, ToPrimitive, Zero};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::Arc;
 
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T> = std::result::Result<T, Failure>;
+
+/// Why an evaluation stops: a verdict error, or an argument whose type does not
+/// match its function's domain. A mismatch keeps the two types and the engine
+/// state it was found in, and the engine's entry points render it into its
+/// verdict error, so evaluation itself never reads values back.
+pub enum Failure {
+    Error(Error),
+    Mismatch(Box<Mismatch>),
+}
+
+/// Argument `a` of application `e` has type `at` where its function's domain
+/// is `dom`, found at binder depth `d` with the other control state shown.
+pub struct Mismatch {
+    e: Expr,
+    a: Expr,
+    dom: V,
+    at: V,
+    d: u32,
+    depth: u32,
+    eager: bool,
+    probe: Option<u32>,
+    exhausted: bool,
+    aborted: bool,
+}
+
+impl From<Error> for Failure {
+    fn from(e: Error) -> Self {
+        Self::Error(e)
+    }
+}
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Error(message.into())
+    }
+}
+impl From<&str> for Failure {
+    fn from(message: &str) -> Self {
+        Self::Error(message.into())
+    }
+}
 
 const NONE: u32 = u32::MAX;
 
@@ -269,12 +309,16 @@ pub struct Store {
     const_lists: FxHashMap<Expr, List>,
     const_types: FxHashMap<(Name, List), V>,
     unfolded: FxHashMap<(Name, List), V>,
-    rules: FxHashMap<(Expr, u32), V>,
+    /// Evaluated recursor rule right-hand sides, by recursor, rule and
+    /// universe arguments: the rule's universe parameters are its recursor's.
+    rules: FxHashMap<(Name, Expr, u32), V>,
     infer: Table<(V, u32)>,
     types: FxHashMap<V, V>,
     checked: Table<V>,
     string_types: FxHashMap<(Expr, u32), V>,
     props: FxHashMap<V, bool>,
+    /// Closedness of immutable value graphs, computed only when queried.
+    closed: Vec<Option<bool>>,
     /// Conversion verdicts by ordered pair, for lazy and eager comparison.
     equal: [Table<()>; 2],
     unequal: [Table<()>; 2],
@@ -327,6 +371,7 @@ impl Default for Store {
             checked: Default::default(),
             string_types: Default::default(),
             props: Default::default(),
+            closed: Default::default(),
             equal: Default::default(),
             unequal: Default::default(),
             incongruent: Default::default(),
@@ -384,6 +429,7 @@ impl Store {
             checked,
             string_types,
             props,
+            closed,
             equal,
             unequal,
             incongruent,
@@ -430,6 +476,7 @@ impl Store {
         checked.clear();
         string_types.clear();
         props.clear();
+        closed.clear();
         equal[0].clear();
         equal[1].clear();
         unequal[0].clear();
@@ -506,6 +553,7 @@ impl Store {
             + map(&self.types)
             + table(&self.checked)
             + map(&self.props)
+            + vec(&self.closed)
             + map(&self.const_types)
             + map(&self.unfolded)
             + self
@@ -657,7 +705,7 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     fn decl(self, n: Name) -> Result<&'a Decl> {
-        self.env.get(n)
+        Ok(self.env.get(n)?)
     }
 
     fn name(self, n: Name) -> &'a str {
@@ -934,53 +982,37 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     /// Pushes the arguments of spine `sp`.
-    fn push_spine_args(self, mut sp: u32, todo: &mut Vec<V>) {
+    fn push_spine_args(self, mut sp: u32, todo: &mut Vec<(V, bool)>) {
         while sp != 0 {
             let node = self.s.spines[sp as usize];
             if let Elim::App(a) = node.elim {
-                todo.push(a);
+                todo.push((a, false));
             }
             sp = node.prev;
         }
     }
 
     /// Pushes the values `env` holds.
-    fn push_env_values(self, mut e: EnvId, todo: &mut Vec<V>) {
+    fn push_env_values(self, mut e: EnvId, todo: &mut Vec<(V, bool)>) {
         while self.s.envs[e.0 as usize].len > 0 {
             let node = self.s.envs[e.0 as usize];
             if node.frame != NONE {
                 let frame = &self.s.frames[node.frame as usize];
-                let start = frame.start as usize;
-                let len = frame.mask.count_ones() as usize;
-                todo.extend_from_slice(&self.s.frame_values[start..start + len]);
+                self.push_closed_frame(*frame, todo);
                 return;
             }
-            todo.push(node.value);
+            todo.push((node.value, false));
             e = node.parent;
         }
     }
 
-    /// Whether a value mentions no bound variable.
-    fn closed(self, v: V) -> bool {
-        let mut todo = vec![v];
-        let mut seen = FxHashSet::default();
-        while let Some(v) = todo.pop() {
-            if !seen.insert(v) {
-                continue;
-            }
-            match self.val(v) {
-                Val::Neutral(Head::Var(..), _) => return false,
-                Val::Neutral(_, sp) => self.push_spine_args(sp, &mut todo),
-                Val::Lam(_, env, _) | Val::Pi(_, env, _) | Val::LamType(_, env, _) => {
-                    self.push_env_values(env, &mut todo);
-                    if let Val::LamType(d, ..) = self.val(v) {
-                        todo.push(d);
-                    }
-                }
-                _ => {}
-            }
+    /// Pushes the captured values of one compact environment frame.
+    fn push_closed_frame(self, frame: Frame, todo: &mut Vec<(V, bool)>) {
+        let start = frame.start as usize;
+        let len = frame.mask.count_ones() as usize;
+        for value in &self.s.frame_values[start..start + len] {
+            todo.push((*value, false));
         }
-        true
     }
 
     fn nonrec_structure(self, n: Name) -> bool {
@@ -1106,7 +1138,7 @@ impl<'a> Engine<'a> {
         self.depth += 1;
         if self.depth > DEPTH_LIMIT {
             self.depth -= 1;
-            return Err(Error::Unsupported("recursion depth limit exceeded".into()));
+            return Err(Error::Unsupported("recursion depth limit exceeded".into()).into());
         }
         let r = f(self);
         self.depth -= 1;
@@ -1960,7 +1992,7 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ reduction
 
-    pub fn whnf(&mut self, v: V) -> Result<V> {
+    fn whnf(&mut self, v: V) -> Result<V> {
         if !matches!(self.view().val(v), Val::Neutral(..)) {
             return Ok(v);
         }
@@ -2002,7 +2034,7 @@ impl<'a> Engine<'a> {
         if let Some(left) = self.probe {
             if left == 0 {
                 self.aborted = true;
-                return Err(Error::Unsupported("argument probe exhausted".into()));
+                return Err(Error::Unsupported("argument probe exhausted".into()).into());
             }
             self.probe = Some(left - 1);
         }
@@ -2053,6 +2085,53 @@ impl<'a> Engine<'a> {
         self.apply_elims(h, &elims).map(Some)
     }
 
+    /// Whether an immutable value graph contains no bound variable.
+    fn closed(&mut self, root: V) -> bool {
+        if let Some(&Some(closed)) = self.s.closed.get(root.0 as usize) {
+            return closed;
+        }
+        self.s.closed.resize(self.s.vals.len(), None);
+        self.closed_loop(root)
+    }
+
+    /// Computes dependencies before committing a closed value; stored values only reference earlier values.
+    fn closed_loop(&mut self, root: V) -> bool {
+        let mut todo = vec![(root, false)];
+        while let Some((v, done)) = todo.pop() {
+            if let Some(closed) = self.s.closed[v.0 as usize] {
+                if !closed {
+                    self.s.closed[root.0 as usize] = Some(false);
+                    return false;
+                }
+                continue;
+            }
+            if done {
+                self.s.closed[v.0 as usize] = Some(true);
+                continue;
+            }
+            match self.view().val(v) {
+                Val::Neutral(Head::Var(..), _) => {
+                    self.s.closed[v.0 as usize] = Some(false);
+                    self.s.closed[root.0 as usize] = Some(false);
+                    return false;
+                }
+                Val::Neutral(_, sp) => {
+                    todo.push((v, true));
+                    self.view().push_spine_args(sp, &mut todo);
+                }
+                Val::Lam(_, env, _) | Val::Pi(_, env, _) | Val::LamType(_, env, _) => {
+                    todo.push((v, true));
+                    self.view().push_env_values(env, &mut todo);
+                    if let Val::LamType(domain, ..) = self.view().val(v) {
+                        todo.push((domain, false));
+                    }
+                }
+                _ => self.s.closed[v.0 as usize] = Some(true),
+            }
+        }
+        true
+    }
+
     /// Binary Nat operations on numerals, computed with big integers when the
     /// operation's whole defining package is the pinned reference.
     fn native_arithmetic(&mut self, n: Name, sp: u32) -> Result<Option<V>> {
@@ -2074,7 +2153,7 @@ impl<'a> Engine<'a> {
             return Ok(None);
         }
         let args = self.view().args(sp);
-        if !self.eager && !(self.view().closed(args[0]) && self.view().closed(args[1])) {
+        if !self.eager && !(self.closed(args[0]) && self.closed(args[1])) {
             return Ok(None);
         }
         let Some(a) = self.as_nat(args[0])? else {
@@ -2225,12 +2304,12 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        let rhs = match self.s.rules.get(&(rule.rhs, levels.0)) {
+        let rhs = match self.s.rules.get(&(n, rule.rhs, levels.0)) {
             Some(&v) => v,
             None => {
                 let root = self.subst_root(n, levels)?;
                 let v = self.eval(root, rule.rhs)?;
-                self.s.rules.insert((rule.rhs, levels.0), v);
+                self.s.rules.insert((n, rule.rhs, levels.0), v);
                 v
             }
         };
@@ -2890,28 +2969,25 @@ impl<'a> Engine<'a> {
             return Ok(());
         }
         let at = self.infer(true, env, a)?;
-        let (qd, qa) = (self.quote(dom), self.quote(at));
-        let w = self.view();
-        let (qd, qa) = (
-            qd.map(|x| w.show_expr(x, 12)),
-            qa.map(|x| w.show_expr(x, 12)),
-        );
-        Err(format!(
-            "application type mismatch at {}: argument {} expected {:?} got {:?} (depth {})",
-            self.view().show_expr(e, 6),
-            self.view().show_expr(a, 6),
-            qd,
-            qa,
-            self.d
-        )
-        .into())
+        Err(Failure::Mismatch(Box::new(Mismatch {
+            e,
+            a,
+            dom,
+            at,
+            d: self.d,
+            depth: self.depth,
+            eager: self.eager,
+            probe: self.probe,
+            exhausted: self.exhausted,
+            aborted: self.aborted,
+        })))
     }
 
     // ------------------------------------------------------------ conversion
 
     /// Definitional equality of two types (or two terms of a common type),
     /// outside any argument probe.
-    pub fn conv_types(&mut self, x: V, y: V) -> Result<bool> {
+    fn conv_types(&mut self, x: V, y: V) -> Result<bool> {
         if x == y {
             return Ok(true);
         }
@@ -3189,7 +3265,7 @@ impl<'a> Engine<'a> {
         while sx != sy {
             let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
             let i = nx.len - 1;
-            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0) {
+            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0 && ny.projections == 0) {
                 pairs.push((i, nx.elim, ny.elim));
             }
             (sx, sy) = (nx.prev, ny.prev);
@@ -3230,7 +3306,7 @@ impl<'a> Engine<'a> {
         while sx != sy {
             let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
             let i = nx.len - 1;
-            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0) {
+            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0 && ny.projections == 0) {
                 pairs.push((i, nx.elim, ny.elim));
             }
             (sx, sy) = (nx.prev, ny.prev);
@@ -3640,7 +3716,7 @@ impl<'a> Engine<'a> {
     // ------------------------------------------------------------ read-back
 
     /// The term a value denotes at the current binder depth.
-    pub fn quote(&mut self, v: V) -> Result<Expr> {
+    fn quote(&mut self, v: V) -> Result<Expr> {
         self.guarded(|en| match en.view().val(v) {
             Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => {
@@ -3702,24 +3778,134 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ entry points
 
+    /// The verdict error of an evaluation result.
+    fn verdict<T>(&mut self, r: Result<T>) -> crate::check::Result<T> {
+        match r {
+            Ok(x) => Ok(x),
+            Err(f) => Err(self.render(f)),
+        }
+    }
+
+    /// The verdict error of a failure. A mismatch reads its two types back in
+    /// the engine state it was found in.
+    fn render(&mut self, f: Failure) -> Error {
+        let m = match f {
+            Failure::Error(e) => return e,
+            Failure::Mismatch(m) => m,
+        };
+        let saved = (self.d, self.depth, self.eager, self.probe, self.exhausted, self.aborted);
+        (self.d, self.depth, self.eager, self.probe, self.exhausted, self.aborted) =
+            (m.d, m.depth, m.eager, m.probe, m.exhausted, m.aborted);
+        let qd = self.quote(m.dom);
+        let qd = self.verdict(qd);
+        let qa = self.quote(m.at);
+        let qa = self.verdict(qa);
+        (self.d, self.depth, self.eager, self.probe, self.exhausted, self.aborted) = saved;
+        let w = self.view();
+        let (qd, qa) = (
+            qd.map(|x| w.show_expr(x, 12)),
+            qa.map(|x| w.show_expr(x, 12)),
+        );
+        format!(
+            "application type mismatch at {}: argument {} expected {:?} got {:?} (depth {})",
+            w.show_expr(m.e, 6),
+            w.show_expr(m.a, 6),
+            qd,
+            qa,
+            m.d
+        )
+        .into()
+    }
+
     /// The value of a term without loose bound variables.
-    pub fn eval_term(&mut self, e: Expr) -> Result<V> {
-        self.eval(ROOT, e)
+    pub fn eval_term(&mut self, e: Expr) -> crate::check::Result<V> {
+        let r = self.eval(ROOT, e);
+        self.verdict(r)
     }
 
     /// The type of a term without loose bound variables.
-    pub fn infer_term(&mut self, check: bool, e: Expr) -> Result<V> {
-        self.infer(check, ROOT, e)
+    pub fn infer_term(&mut self, check: bool, e: Expr) -> crate::check::Result<V> {
+        let r = self.infer(check, ROOT, e);
+        self.verdict(r)
     }
 
     /// The sort level of a type value.
-    pub fn level_of_sort(&mut self, v: V) -> Result<Level> {
-        self.sort_level(v)
+    pub fn level_of_sort(&mut self, v: V) -> crate::check::Result<Level> {
+        let r = self.sort_level(v);
+        self.verdict(r)
     }
 
     /// Whether `v` reduces to `Prop`.
-    pub fn is_sort_zero(&mut self, v: V) -> Result<bool> {
-        let w = self.whnf(v)?;
+    pub fn is_sort_zero(&mut self, v: V) -> crate::check::Result<bool> {
+        let r = self.whnf(v);
+        let w = self.verdict(r)?;
         Ok(matches!(self.view().val(w), Val::Sort(l) if self.level_eq(l, 0)))
+    }
+
+    /// The weak head normal form of a value.
+    pub fn weak_head(&mut self, v: V) -> crate::check::Result<V> {
+        let r = self.whnf(v);
+        self.verdict(r)
+    }
+
+    /// Whether two types are definitionally equal.
+    pub fn types_agree(&mut self, x: V, y: V) -> crate::check::Result<bool> {
+        let r = self.conv_types(x, y);
+        self.verdict(r)
+    }
+
+    /// The term a value denotes.
+    pub fn read_back(&mut self, v: V) -> crate::check::Result<Expr> {
+        let r = self.quote(v);
+        self.verdict(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closedness_cache_tracks_immutable_graphs_and_is_cleared_with_values() {
+        let environment = Environment::new();
+        let mut engine = Engine::new(
+            Terms::new(),
+            &[],
+            &[],
+            &environment,
+            Store::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let numeral = engine.nat(BigUint::zero());
+        let variable = engine.fresh(0, numeral);
+        let closed_env = engine.extend(ROOT, numeral);
+        let open_env = engine.extend(ROOT, variable);
+        let closed_lambda = engine.push(Val::Lam(0, closed_env, 0));
+        let open_lambda = engine.push(Val::Lam(0, open_env, 0));
+        let open_domain = engine.push(Val::LamType(variable, closed_env, 0));
+        let head = engine.push(Val::Neutral(Head::Local(0), 0));
+        let open_app = engine.neutral_app(head, Elim::App(variable));
+        let mixed = engine.push(Val::LamType(closed_lambda, open_env, 0));
+        assert!(!engine.closed(mixed));
+        assert_eq!(engine.s.closed[closed_lambda.0 as usize], Some(true));
+        for _ in 0..2 {
+            assert!(engine.closed(numeral));
+            assert!(engine.closed(closed_lambda));
+            assert!(!engine.closed(variable));
+            assert!(!engine.closed(open_lambda));
+            assert!(!engine.closed(open_domain));
+            assert!(!engine.closed(open_app));
+        }
+        let mut deep = closed_lambda;
+        for _ in 0..20_000 {
+            deep = engine.push(Val::LamType(deep, ROOT, 0));
+        }
+        assert!(engine.closed(deep));
+        engine.s.clear();
+        let reused = engine.fresh(0, V(0));
+        assert_eq!(reused, numeral);
+        assert!(!engine.closed(reused));
     }
 }

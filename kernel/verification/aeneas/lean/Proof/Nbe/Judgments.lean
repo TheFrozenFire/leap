@@ -38,7 +38,9 @@ def classOf : Option DeclInfo → nbe.Class
 declaration lookup, the engine's known constants, the native operation a
 constant's name identifies, and the native gate. `authorized` is abstract: the
 installer relates it to the kernel's `native::authorized`, and the native
-package proves the semantic fact it licenses. -/
+package proves the semantic fact it licenses. `terms` and `environment` are the
+engine's term storage and declaration environment the world is read from; the
+judgments read only the other fields. -/
 structure World where
   node : Std.U32 → Option expr_ast.Node
   level : Std.U32 → Option Lvl
@@ -46,6 +48,8 @@ structure World where
   known : nbe.Known
   natOp : Std.U32 → Option nbe.NatOp
   authorized : Std.U32 → Prop
+  terms : term.Terms
+  environment : env.Environment
 
 namespace World
 
@@ -103,6 +107,7 @@ structure Ctx where
   scope : Nat
   locals : Nat → Option LocalCode
   context : Nat
+  termLocals : List (Std.U32 × Option Std.U32)
 
 /-- The locals each local context has created, by context identity and index.
 A context's locals only grow, and a created local keeps its meaning. -/
@@ -895,8 +900,8 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.projType g s st n i τ)
   | projFieldsDone {Δ s n prop i T} : Derives W Δ (.projFields s n prop i i T T)
   | projFieldsUses {Δ s n prop f i T P D fv T' R} : f < i → Derives W Δ (.whnf T P) → IsPi P →
-      PiUses W P → Derives W Δ (.dom P D) → Derives W Δ (.propGuard prop D) →
-      Derives W Δ (.project s n f fv) → Derives W Δ (.inst P fv T') →
+      PiUses W P → (prop = true → Derives W Δ (.dom P D)) →
+      (prop = true → Derives W Δ (.propGuard prop D)) → Derives W Δ (.project s n f fv) → Derives W Δ (.inst P fv T') →
       Derives W Δ (.projFields s n prop (f + 1) i T' R) → Derives W Δ (.projFields s n prop f i T R)
   | projFieldsAvoids {Δ s n prop f i T P T' R} : f < i → Derives W Δ (.whnf T P) → IsPi P →
       PiAvoids W P → Derives W Δ (.inst P .unused T') →

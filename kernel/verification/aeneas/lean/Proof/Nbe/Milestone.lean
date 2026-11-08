@@ -1,5 +1,6 @@
 import Proof.Nbe.Realize
 import Proof.Nbe.Cache
+import Proof.Nbe.SemanticStorage
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -58,8 +59,10 @@ def idWorld : World where
   known := ⟨none, none, none, none, none, none, none, none, none, none, none, none⟩
   natOp _ := none
   authorized _ := False
+  terms := Storage.terms [] [] (by simp) (by simp)
+  environment := Storage.environment
 
-def idFrame : Ctx := ⟨2, [], 0, fun _ => none, 0⟩
+def idFrame : Ctx := ⟨2, [], 0, fun _ => none, 0, []⟩
 
 /-- Two rigid captures: of types `Sort 0` and `Sort 1`. -/
 def capture₀ : CVal := .neutral (.rigid 0 (.sort fun _ => 0)) []
