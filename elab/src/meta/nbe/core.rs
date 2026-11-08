@@ -66,8 +66,11 @@ impl Core for Nbe {
     fn reset(&mut self) {
         Nbe::reset(self)
     }
-    fn set_hidden(&mut self, n: Option<Name>) {
-        self.hidden = n;
+    fn set_hidden(&mut self, hidden: &[Name]) {
+        self.hidden = hidden.to_vec();
+    }
+    fn add_aux(&mut self, c: Const) {
+        self.m.aux.push(c);
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(&mut self.m, active, local, erased)
@@ -84,8 +87,8 @@ impl Core for Nbe {
     fn tick(&mut self) -> bool {
         Meta::tick(&mut self.m)
     }
-    fn qlog_start(&mut self, index: usize, target: Name) {
-        Meta::qlog_start(&mut self.m, index, target)
+    fn qlog_start(&mut self, index: usize) {
+        Meta::qlog_start(&mut self.m, index)
     }
     fn qlog_finish(&mut self) {
         Meta::qlog_finish(&mut self.m)
@@ -142,6 +145,9 @@ impl Core for Nbe {
     }
     fn delayed(&self, m: u32) -> Option<&Delayed> {
         self.dassign.get(&m)
+    }
+    fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
+        Meta::assign_delayed(&mut self.m, m, fvars, pending)
     }
     fn assign(&mut self, m: u32, v: Expr) {
         Meta::assign(&mut self.m, m, v)

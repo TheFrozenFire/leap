@@ -9,6 +9,7 @@ use crate::core::Core;
 use crate::env::{Hints, Kind};
 use crate::name::Name;
 use lean_rt::interp::{Own, Prim, R, Rt, trap};
+use lean_rt::name::NameKey;
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
 
@@ -33,6 +34,12 @@ pub struct Exts {
     pub initial: rustc_hash::FxHashSet<usize>,
     /// Instructions spent building extension states in this declaration (excluded from its count).
     pub excluded: u64,
+    /// The module (its index in the images, as `importedEntries` are) of each constant, built on first use.
+    pub module_of: Option<FxHashMap<NameKey, usize>>,
+    /// The modules (image indices) whose entries Lean code sees, each with whether it sees the private ones (its
+    /// `.olean.private` part) rather than the exported ones (its `.olean`); all when the declarations do not see their
+    /// modules' environments.
+    pub visible: Option<FxHashMap<usize, bool>>,
 }
 
 impl Exts {
@@ -41,7 +48,9 @@ impl Exts {
         // A non-persistent extension's state (often a cache updated in place) starts afresh in each environment
         // stock Lean elaborates in, so each declaration gets its initial state again.
         for i in self.initial.drain() {
-            self.base.remove(&i);
+            if let Some(s) = self.base.remove(&i) {
+                dec(s);
+            }
         }
     }
 }
@@ -108,7 +117,7 @@ fn names<C: Core>(h: &mut H<C>, ns: &[Name]) -> O {
     l
 }
 
-/// The Lean `ConstantInfo` of an engine constant (persistent).
+/// The Lean `ConstantInfo` of an engine constant, borrowed from the cache, which holds a reference until the module changes.
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
     let c = h.elab().m.find(n)?.clone();
@@ -180,7 +189,7 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
         }
     };
     let o = mk(tag, &[val], 0);
-    mark_persistent(o);
+    // The cache holds a reference; a module change drops it, since a constant's form depends on the module.
     h.exts.consts.insert(n.0, o);
     Some(o)
 }
@@ -224,7 +233,10 @@ fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
     let n = native_name(&mut rt.host, a[1] as O);
     Ok(match constant_info(&mut rt.host, n) {
-        Some(c) => some(c) as u64,
+        Some(c) => {
+            inc(c);
+            some(c) as u64
+        }
         None => bx(0) as u64,
     })
 }
@@ -236,7 +248,10 @@ fn find_const_val<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
     let n = native_name(&mut rt.host, a[1] as O);
     Ok(match constant_info(&mut rt.host, n) {
-        Some(c) => some(constant_val(c)) as u64,
+        Some(c) => {
+            inc(constant_val(c));
+            some(constant_val(c)) as u64
+        }
         None => bx(0) as u64,
     })
 }
@@ -259,8 +274,12 @@ fn find_async<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         6 => 6,
         _ => 7,
     };
+    let name = unsafe { ctor_get(constant_val(c), 0) };
+    for x in [constant_val(c), c, name] {
+        inc(x);
+    }
     let (sig, ci) = unsafe { (alloc_cell(TASK, constant_val(c), bx(0)), alloc_cell(TASK, c, bx(0))) };
-    let o = mk(0, &[unsafe { ctor_get(constant_val(c), 0) }, sig, ci], 1);
+    let o = mk(0, &[name, sig, ci], 1);
     unsafe { *ctor_scalar(o, 3, 0) = kind };
     Ok(some(o) as u64)
 }
@@ -272,8 +291,33 @@ fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
     Ok(rt.host.elab().m.find(n).is_some() as u64)
 }
-fn module_idx<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    Ok(bx(0) as u64)
+// `getModuleIdxFor? (env) (declName)`: the module that declares a constant, by which Lean code finds the constant's
+// entries in an extension's `importedEntries` (reducibility, `@[simp]`, equation lemmas...).
+fn module_idx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    check_env(a[0] as O)?;
+    if rt.host.exts.module_of.is_none() {
+        let (m, d) = crate::instr::excluding(|| module_map(rt));
+        rt.host.exts.excluded += d;
+        rt.host.exts.module_of = Some(m?);
+    }
+    let i = rt.host.exts.module_of.as_ref().unwrap().get(&NameKey(a[1] as O)).copied();
+    Ok(match i {
+        Some(i) => some(bx(i)) as u64,
+        None => bx(0) as u64,
+    })
+}
+
+/// Each constant's module: the constant names of every module's `.olean` (its private part, which lists them all).
+fn module_map<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<NameKey, usize>> {
+    let mut m = FxHashMap::default();
+    for i in 0..rt.host.im.modules.len() {
+        let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
+        let names = unsafe { ctor_get(parts[2].root, lean_rt::region::module_data::CONST_NAMES) };
+        for k in 0..unsafe { array_size(names) } {
+            m.insert(NameKey(unsafe { array_get(names, k) }), i);
+        }
+    }
+    Ok(m)
 }
 /// `false`: kernel diagnostics are off, and realizations (`realizeValue`, `realizeConst`) compute directly.
 fn kernel_diag<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
@@ -327,8 +371,8 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<O> {
     }
     let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
     rt.host.exts.excluded += d;
+    // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
     let s = r?;
-    mark_persistent(s);
     rt.host.exts.base.insert(i, s);
     Ok(s)
 }
@@ -363,7 +407,11 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let mut per_module = Vec::with_capacity(n);
     for m in 0..n {
         let parts = rt.host.im.olean(m).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
-        per_module.push(match lean_rt::images::Images::entries(parts[2].root, &name) {
+        let part = match rt.host.exts.visible.as_ref() {
+            None => Some(2),
+            Some(v) => v.get(&m).map(|&private| if private { 2 } else { 0 }),
+        };
+        per_module.push(match part.and_then(|p| lean_rt::images::Images::entries(parts[p].root, &name)) {
             Some(es) => es,
             None => lean_rt::prims::array::mk_array(&[]),
         });
@@ -379,6 +427,29 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let out = rt.apply(add, &[entries, ctx, bx(0)])?;
     let st = est_value(rt, out, &format!("the state of {name}"))?;
     Ok(mk(0, &[entries, st], 0))
+}
+
+/// See the entries of the modules of `view` from now on, each module's private ones when its flag is set (the
+/// engine's `module_view`, Lean's import rules): extension states and constants are made again on first access.
+pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
+    let index: FxHashMap<String, usize> = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
+    let mut visible = FxHashMap::default();
+    for (n, private) in view {
+        let Some(&i) = index.get(n) else { panic!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's") };
+        visible.insert(i, *private);
+    }
+    if rt.host.exts.visible.as_ref() == Some(&visible) {
+        return;
+    }
+    rt.host.exts.visible = Some(visible);
+    for (_, s) in rt.host.exts.base.drain() {
+        dec(s);
+    }
+    rt.host.exts.initial.clear();
+    // A constant's form (a hidden body is an axiom's) depends on the module.
+    for (_, o) in rt.host.exts.consts.drain() {
+        dec(o);
+    }
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.
