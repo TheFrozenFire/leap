@@ -82,6 +82,7 @@ import Proof.Nbe.ReductionQuotBody
 import Proof.Nbe.ReductionStep
 import Proof.Nbe.ReductionStepBody
 import Proof.Nbe.ReductionUnfold
+import Proof.Nbe.ShiftRightBR
 import Proof.Nbe.Signature
 import Proof.Nbe.SpineDispatch
 import Proof.Nbe.SpinePairs
@@ -194,7 +195,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   brRuleSyntax : ∀ W, NeedsBR.RuleSyntaxSpec W names
   brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
   brDefinitionSyntax : ∀ W, NeedsBR.DefinitionSyntaxSpec W names
-  brShiftRight : NeedsBR.ShiftRightSpec
   btUnusedValue : ∀ W, UnusedValueBT W names
   beWhnfFootprint : ∀ W, NeedsBE.WhnfFootprintSpec W names Proof.Core.functions
   beCheckedTypeFootprint : ∀ W, NeedsBE.CheckedTypeFootprintSpec W names Proof.Core.functions
@@ -343,7 +343,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     k_constructor_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih),
     unfold_body W names fs ih (applyElims_of_core ih),
     definition_body W names fs ih (h.brSubstRoot W) (h.brDefinitionSyntax W),
-    native_arithmetic_body W names fs ih (NeedsBR.nat_of_nat (NeedsBE.nat_spec W names)) (NeedsBR.namedEmpty_of_named (NeedsBE.named_spec W names)) (h.brShiftRight),
+    native_arithmetic_body W names fs ih (NeedsBR.nat_of_nat (NeedsBE.nat_spec W names)) (NeedsBR.namedEmpty_of_named (NeedsBE.named_spec W names)) (NeedsBR.shiftRight_spec),
     as_nat_body W names fs ih,
     as_nat_loop_body W names fs ih,
     projection_type_loop0_loop0_body W names fs ih (h.btUnusedValue W),
