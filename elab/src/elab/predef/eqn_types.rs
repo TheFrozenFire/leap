@@ -107,7 +107,7 @@ impl<C: Core> Elab<C> {
         let r = if let Some(ma) = self.match_matcher_app(e, false)
             && only.is_none_or(|(m, _, _)| m == ma.matcher_name)
             && self.m.st_ref().ex.lbr(e) == 0
-            && let Some(r) = match self.reduce_matcher_app(e, ma.matcher_name) {
+            && let Some(r) = match self.reduce_matcher_app(e) {
                 Some(r) => Some(r),
                 None => only.and_then(|(_, eqn, ctx)| self.rewrite_match_eqn(e, eqn, ctx)),
             }
@@ -151,14 +151,32 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// A matcher application reduced to the alternative it selects (Lean's `reduceMatcher`), beta-reduced, when it
-    /// selects one.
-    fn reduce_matcher_app(&mut self, e: Expr, m: Name) -> Option<Expr> {
-        let r = self.m.with_transparency(Transparency::Default, |me| me.whnf_core(e));
-        if r == e || self.m.st_ref().const_name(self.m.st_ref().app_fn(r)) == Some(m) {
-            return None;
-        }
-        Some(self.m.st().head_beta(r))
+    /// Lean's `reduceMatcher?`: the matcher applied to locals for its alternatives is reduced; when the result
+    /// is one of them applied to arguments, the alternative applied to those, beta-reduced.
+    fn reduce_matcher_app(&mut self, e: Expr) -> Option<Expr> {
+        let e = self.m.st().strip_mdata(e);
+        let ma = self.match_matcher_app(e, false)?;
+        let saved = self.m.lctx();
+        let r = (|| {
+            let f = self.m.st_ref().app_fn(e);
+            let mut pre = ma.params.to_vec();
+            pre.push(ma.motive);
+            pre.extend(ma.discrs.iter().copied());
+            let aux = self.m.st().apps(f, &pre);
+            let ty = self.m.infer(aux).ok()?;
+            let (hs, _) = self.forall_bounded(ty, ma.alts.len());
+            let app = self.m.st().apps(aux, &hs);
+            let r = self.m.with_transparency(Transparency::Default, |me| me.whnf_core(app));
+            let (h, rargs) = self.m.st_ref().app_args(r);
+            let j = hs.iter().position(|&x| x == h)?;
+            let rargs = rargs.to_vec();
+            Some((j, rargs))
+        })();
+        self.m.set_lctx(saved);
+        let (j, rargs) = r?;
+        let res = self.m.st().apps(ma.alts[j], &rargs);
+        let res = self.m.st().apps(res, &ma.remaining);
+        Some(self.m.st().head_beta(res))
     }
 
     /// Lean's `findMatchToSplit?`: a matcher application with a local discriminant, not under a binder it
@@ -203,10 +221,7 @@ impl<C: Core> Elab<C> {
             let s = self.m.save();
             match self.split_match_at(g, e) {
                 Ok(gs) => return Ok(Some(gs)),
-                Err(x) => {
-                    if std::env::var_os("LEAP_SPLIT_SHOW").is_some() {
-                        eprintln!("split failed: {x:?}");
-                    }
+                Err(_) => {
                     self.m.restore(s);
                     bad.push(e);
                 }

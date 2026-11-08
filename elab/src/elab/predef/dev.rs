@@ -375,6 +375,16 @@ impl<C: Core> Elab<C> {
                 Some(st.beta(v, &args))
             });
         }
+        // The export drops `nonDep`; the `let`s of stock's values are `have`s (Lean's `letToHave`).
+        let value = self.m.st().replace(value, &mut |st, e, _| match st.get(e) {
+            E::Let(n, t, v, b, false) => {
+                let t = to_have(st, t);
+                let v = to_have(st, v);
+                let b = to_have(st, b);
+                Some(st.mk(E::Let(n, t, v, b, true)))
+            }
+            _ => None,
+        });
         (value, consts, num_section_vars)
     }
 
@@ -604,6 +614,9 @@ impl<C: Core> Elab<C> {
                 if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
                     let (x, y) = first_diff(self.m.st_ref(), a, b);
                     eprintln!("  ours:  {}\n  stock: {}", self.show(x), self.show(y));
+                }
+                if std::env::var_os("LEAP_PREDEF_FULL").is_some() {
+                    eprintln!("  ours full:  {}\n  stock full: {}", crate::pp::pp(&self.m, a, 6), crate::pp::pp(&self.m, b, 6));
                 }
             }
         }
@@ -955,4 +968,16 @@ fn alpha_eq_levels<C: Core>(e: &mut Elab<C>, a: Expr, b: Expr, seen: &mut rustc_
         (_, E::MData(_, y)) => alpha_eq_levels(e, a, y, seen),
         _ => false,
     }
+}
+
+fn to_have(st: &mut crate::env::Store, e: Expr) -> Expr {
+    st.replace(e, &mut |st, x, _| match st.get(x) {
+        E::Let(n, t, v, b, false) => {
+            let t = to_have(st, t);
+            let v = to_have(st, v);
+            let b = to_have(st, b);
+            Some(st.mk(E::Let(n, t, v, b, true)))
+        }
+        _ => None,
+    })
 }

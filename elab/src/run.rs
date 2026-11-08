@@ -68,6 +68,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
         e.exporting = e.m.st_ref().names.display(e.m.st_ref().names.root(target)) != "_private";
         e.module_file = v["moduleFile"].as_bool().unwrap_or(false);
         e.module_matchers = v["matchers"].as_array().map_or(Vec::new(), |ms| ms.iter().map(|m| syntax::name_of_json(&mut e.m.st().names, m)).collect());
+        e.module_aux_lemmas = v["auxLemmas"].as_array().map_or(Vec::new(), |ms| ms.iter().map(|m| syntax::name_of_json(&mut e.m.st().names, m)).collect());
         e.m.qlog_start(i);
         let i0 = crate::instr::count();
         let r = (|| {
