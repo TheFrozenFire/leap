@@ -720,7 +720,7 @@ theorem loop_entry {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : Lis
     obtain ⟨v, hv, hvt⟩ := ht.flow.this
     exact ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv), hvt⟩
   obtain ⟨hen, hflow⟩ := scope_entry (r₀ := r₀) (body := [Stmt.decl kd ds]) (decls := decls)
-    (Ψ := Φ.declare (decls.map (·.1))) ht.store ht.library ht.env rfl rfl rfl hwf₀ ht.tvars ht.closed
+    (Ψ := Φ.declare (decls.map (·.1))) ht.store ht.library ht.env rfl rfl rfl rfl hwf₀ ht.tvars ht.closed
     (ht.wf.extend hwfd (fresh_arguments hfresh)) hfresh hlex
     (fun x vt hx => .inl (by rw [hlexn]; exact List.mem_map.mpr ⟨(x, vt), lookup_mem hx, rfl⟩))
     (fun p hp => by rw [hfdn] at hp; cases hp) hndl (fun p hp => by rw [hfdn] at hp; cases hp)
@@ -737,10 +737,10 @@ theorem loop_entry {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : Lis
     refine ⟨_, scopeState_env?_new, rfl, rfl, rfl, fun x => ⟨fun h => ?_, fun hx => ?_⟩⟩
     · by_cases hx : x ∈ decls.map (·.1)
       · exact hx
-      · rw [scopeRec_none (by rw [hlexn]; exact hx) (by rw [hfdn]; simp)] at h; cases h
+      · rw [scopeRec_none rfl (by rw [hlexn]; exact hx) (by rw [hfdn]; simp)] at h; cases h
     · rw [← hlexn] at hx
       obtain ⟨⟨y, m⟩, hm, rfl⟩ := List.mem_map.mp hx
-      rw [scopeRec_lexical (hnd := hndl) hm]; rfl
+      rw [scopeRec_lexical (hnd := hndl) rfl hm]; rfl
   have hWe : ((W.withEnv s.envs.size (blockTy σ decls) (blockShared Γ decls)).withFns σ decls s.objs.size
       (functionDecls [Stmt.decl kd ds])).envs s.envs.size = some (blockTy σ decls) := by
     rw [(withFns_envs _ _ _).1]; simp [StoreTy.withEnv]
