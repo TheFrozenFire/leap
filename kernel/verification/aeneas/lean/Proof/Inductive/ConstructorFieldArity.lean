@@ -40,7 +40,7 @@ theorem ctor_parameter_callback {initialTerms environment locals values} (params
   · simp only [ParameterTelescopeAccept, count]
 
 /-- Successful constructor-field extraction opens exactly the source's syntactic Π arity minus its supplied parameter prefix. This certificate follows from both actual telescope calls and their accepted length guard, preserving the full term-store invariant. -/
-theorem ctor_fields_arity {before after ctor params fields rest environment locals source values}
+theorem ctor_fields_refine {before after ctor params fields rest environment locals source values}
     (names : Levels.NamesInjective environment.name_keys)
     (total : ∀ index, ∃ type, locals index = some type)
     (environmentEq : before.en.env = environment)
@@ -51,7 +51,10 @@ theorem ctor_fields_arity {before after ctor params fields rest environment loca
     (h : inductive.ctor_fields before ctor params = ok (.Ok (fields, rest), after)) :
     fields.val.length + params.val.length = piArity source ∧ after.en.env = environment ∧
       Terms.StoreInvariant after.en.t environment locals ∧
-      ReadingExtends before.en.t after.en.t environment environment := by
+      ReadingExtends before.en.t after.en.t environment environment ∧
+      ∃ fieldValues result,
+        List.Forall₂ (ExprReads after.en.t environment locals) fields.val fieldValues ∧
+        ExprReads after.en.t environment locals rest result := by
   unfold inductive.ctor_fields at h
   obtain ⟨⟨verdict, middle⟩, parameters, h⟩ := bind_eq_ok h
   cases verdict with
@@ -73,10 +76,30 @@ theorem ctor_fields_arity {before after ctor params fields rest environment loca
         have usedCount := alloc.vec.Vec.len_val used
         have parameterCount := Slice.len_val params
         scalar_tac
-      obtain ⟨count, environmentAfter, preserved, lastGrowth⟩ := allocated_field_count names total
+      obtain ⟨environmentAfter, preserved, lastGrowth, fieldValues, result, _, fieldsRead, restRead, count⟩ :=
+        allocated_fields_refine names total
         environmentMiddle invariantMiddle tailRead h
       have arity := opened.parameter_arity nonPi
-      refine ⟨?_, environmentAfter, preserved, Terms.readingExtends_trans firstGrowth lastGrowth⟩
+      refine ⟨?_, environmentAfter, preserved, Terms.readingExtends_trans firstGrowth lastGrowth,
+        fieldValues, result, fieldsRead, restRead⟩
+      have fieldCount := fieldsRead.length_eq
       omega
+
+/-- The source and opened-field readings determine the extraction's exact arity while preserving the full term-store invariant. -/
+theorem ctor_fields_arity {before after ctor params fields rest environment locals source values}
+    (names : Levels.NamesInjective environment.name_keys)
+    (total : ∀ index, ∃ type, locals index = some type)
+    (environmentEq : before.en.env = environment)
+    (invariant : Terms.StoreInvariant before.en.t environment locals)
+    (reading : ExprReads before.en.t environment locals ctor.d.ty source)
+    (paramsRead : List.Forall₂ (ExprReads before.en.t environment locals) params.val values)
+    (nonPi : ∀ value ∈ values, piArity value = 0)
+    (h : inductive.ctor_fields before ctor params = ok (.Ok (fields, rest), after)) :
+    fields.val.length + params.val.length = piArity source ∧ after.en.env = environment ∧
+      Terms.StoreInvariant after.en.t environment locals ∧
+      ReadingExtends before.en.t after.en.t environment environment := by
+  obtain ⟨count, environmentAfter, invariantAfter, growth, _⟩ :=
+    ctor_fields_refine names total environmentEq invariant reading paramsRead nonPi h
+  exact ⟨count, environmentAfter, invariantAfter, growth⟩
 
 end Kernel.Proof.Inductive
