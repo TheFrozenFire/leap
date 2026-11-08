@@ -421,6 +421,77 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
       exact absurd hj (by show s1.objs.size + 1 + j ≠ s1.objs.size; omega)
     · exact List.Pairwise.map _ (fun a b h e => h (by simpa using e)) List.nodup_range
 
+omit [VarNames ν] in
+theorem updL_self [DecidableEq ν] (L : ν → Loc) (x : ν) (l : Loc) : updL L x l x = l := by simp [updL]
+
+/-- `let x = e;` or `const x = e;` for a variable of the innermost scope holding an array of
+arrays that `e` allocates. -/
+theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind : DeclKind} (hk : kind ≠ .var)
+    {sc : Scope ν} {sl : Slot ν} (hsl : sl ∈ sc) (hun : sl.init = false) {e : Expr} {f : σ → Option (Array α)}
+    (he : SimNest Δ (sc :: scs) e f) (hpin : sl.var ∉ Δ.pins.map Prod.fst)
+    (upd : σ → Array α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = .nest (Nest.of a))
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c) (A : List (Scope ν) → Prop) :
+    Sim (ρ := ρ) Δ (sc :: scs) (.decl kind [(.ident (VarNames.name sl.var), some e)])
+      (SM.step fun s => (f s).map (upd s)) (sc.initSlot sl.var :: scs) A := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  simp only [Option.map_eq_some_iff] at hs'
+  obtain ⟨a, ha, rfl⟩ := hs'
+  have hm : (SM.step (ρ := ρ) fun s => (f s).map (upd s)) s = .ok () (upd s a) := by simp [SM.step, ha]
+  rw [hm]
+  refine evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk ?_))
+  refine Total.mono (evalNamed_expr hf hc (he L E es s st a hr ha))
+    (fun v st1 ⟨hw1, hx1, l, hv, hd, hfr, hinr, hnd⟩ => ?_) (fun _ _ h => h)
+  subst hv
+  have hr1 := hr.extend hw1 hx1
+  have hobj' : (Vars.val (upd s a) sl.var).isObj = true := by rw [hval]; rfl
+  have hL' : ∀ y, y ≠ sl.var → updL L sl.var l y = L y := fun y hy => by simp [updL, hy]
+  have hLx := updL_self L sl.var l
+  have hst : Δ.s₀.objs.size ≤ st.objs.size := hr.keeps.objs_size
+  have hold : ∀ y, Live (sc :: scs) y → (Vars.val s y).isObj = true →
+      L y < st.objs.size ∧ ∀ m ∈ (Vars.val s y).inner st1 (L y), m < st.objs.size := by
+    intro y hy hoy
+    refine ⟨(hr.objs y hy hoy).1.lt hoy, fun m hm => ?_⟩
+    rw [SVal.inner_kept (hr.objs y hy hoy).1 hx1.kept] at hm
+    exact SVal.inner_lt (hr.objs y hy hoy).1 m hm
+  have hprem : (Vars.val (upd s a) sl.var).isObj = true →
+      (Vars.val (upd s a) sl.var).Holds st1 (updL L sl.var l sl.var) ∧
+        Δ.realm.objs.size ≤ updL L sl.var l sl.var ∧
+        (sl.var ∈ Δ.writable → Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
+          updL L sl.var l sl.var ∈ Δ.owned) ∧
+        (Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
+          updL L sl.var l sl.var ∈ Δ.pins.map Prod.snd) ∧
+        (∀ y, Live (sc :: scs) y → (Vars.val s y).isObj = true → (sl.var ∈ Δ.writable ∨ y ∈ Δ.writable) →
+          L y ≠ updL L sl.var l sl.var) ∧
+        (sl.var ∈ Δ.writable → ∀ p ∈ Δ.temps, updL L sl.var l sl.var ≠ p.1) := by
+    intro _
+    rw [hLx, hval]
+    refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), .inl (by omega), ?_, ?_⟩
+    · intro y hy hoy _ e
+      exact absurd e (Nat.ne_of_lt (Nat.lt_of_lt_of_le (hold y hy hoy).1 hfr))
+    · intro _ p hp e
+      exact absurd e.symm (Nat.ne_of_lt (Nat.lt_of_lt_of_le (lt_of_obj? (hr.temps p hp).1) hfr))
+  have hnest : (Vars.val (upd s a) sl.var).isObj = true →
+      NestNew Δ L (sc :: scs) s st1 sl.var (Vars.val (upd s a) sl.var) (updL L sl.var l sl.var) := by
+    intro _
+    rw [NestNew, hval, hLx]
+    refine ⟨fun y hy hoy _ hm => ?_, fun m hm => ?_, fun _ => hnd⟩
+    · exact absurd ((hold y hy hoy).2 l hm) (Nat.not_lt.2 hfr)
+    · have hm' := hinr m hm
+      refine ⟨by have := hr.realm.objs_size; omega, fun _ => ⟨by omega, fun p hp e => ?_⟩, fun y hy hoy _ => ?_⟩
+      · exact absurd e (Nat.ne_of_gt (Nat.lt_of_lt_of_le (lt_of_obj? (hr.temps p hp).1) hm'))
+      · exact ⟨Nat.ne_of_lt (Nat.lt_of_lt_of_le (hold y hy hoy).1 hm'),
+          fun hin => absurd ((hold y hy hoy).2 m hin) (Nat.not_lt.2 hm')⟩
+  obtain ⟨r, hrE, hlk, hr'⟩ := hr1.declareAt (L' := updL L sl.var l) hsl hun (hother s a) hL'
+    (by
+      rw [hLx, SVal.enc_obj hobj']
+      obtain ⟨_, h⟩ := Nested.arrAt_dense hd l (List.mem_cons_self ..)
+      exact lt_of_obj? h)
+    (by rw [hval]; trivial) hprem hnest (.inl hpin)
+  rw [SVal.enc_obj hobj', hLx] at hr'
+  exact bindPattern_ident hrE hlk (evalDecls_nil ⟨_, hr'⟩)
+
 end nest
 
 end JS.Shallow
