@@ -633,6 +633,7 @@ import Proof.Nbe.AppendLocalBE
 import Proof.Nbe.ApplicationBE
 import Proof.Nbe.ApplyBE
 import Proof.Nbe.ApplyFootprintBE
+import Proof.Nbe.BetaCompatible
 import Proof.Nbe.Bodies
 import Proof.Nbe.Bridge
 import Proof.Nbe.Cache
@@ -640,6 +641,9 @@ import Proof.Nbe.CheckArgumentBT
 import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
 import Proof.Nbe.Code
+import Proof.Nbe.CodeRep
+import Proof.Nbe.CodeRepCases
+import Proof.Nbe.CodeRepCoherence
 import Proof.Nbe.Cold
 import Proof.Nbe.ColdLiterals
 import Proof.Nbe.ColdSupport
@@ -656,6 +660,10 @@ import Proof.Nbe.ConvLoop
 import Proof.Nbe.Conversion
 import Proof.Nbe.ConversionActions
 import Proof.Nbe.ConversionEffects
+import Proof.Nbe.DeclInversion
+import Proof.Nbe.DeclRules
+import Proof.Nbe.DeclSubst
+import Proof.Nbe.DeclSyntax
 import Proof.Nbe.DeclaredSignature
 import Proof.Nbe.DelayedType
 import Proof.Nbe.Delta
@@ -722,6 +730,9 @@ import Proof.Nbe.LocalGapBE
 import Proof.Nbe.LocalIdBE
 import Proof.Nbe.LocalMapBE
 import Proof.Nbe.LocalPrefixAllocBE
+import Proof.Nbe.LogicalCases
+import Proof.Nbe.LogicalLemmas
+import Proof.Nbe.LogicalRelation
 import Proof.Nbe.Lookup
 import Proof.Nbe.ManyBE
 import Proof.Nbe.ManyFootprintBE
@@ -816,6 +827,7 @@ import Proof.Nbe.SemanticSupport
 import Proof.Nbe.SemanticViews
 import Proof.Nbe.Signature
 import Proof.Nbe.SignatureSupport
+import Proof.Nbe.Sized
 import Proof.Nbe.SpineCollect
 import Proof.Nbe.SpineCollectSupport
 import Proof.Nbe.SpineDispatch
