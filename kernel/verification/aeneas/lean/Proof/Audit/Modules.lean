@@ -778,6 +778,7 @@ import Proof.Nbe.MemoPrefixTables
 import Proof.Nbe.MemoPrefixWorld
 import Proof.Nbe.MemoStoreReads
 import Proof.Nbe.Milestone
+import Proof.Nbe.NativeFootprint
 import Proof.Nbe.NeedsBC
 import Proof.Nbe.NeedsBE
 import Proof.Nbe.NeedsBR
