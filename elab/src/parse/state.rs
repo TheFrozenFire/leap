@@ -2,21 +2,41 @@
 //! its import closure, from `bench/file-build/ParseExport.lean`'s output.
 use super::lex::{Kind, Lexer};
 use super::tokens::TokenTable;
+use crate::name::{Name, Names};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 
 #[derive(Default)]
 pub struct Module {
+    /// The modules it imports, in order.
+    pub imports: Vec<String>,
     /// The modules it imports and makes visible to its importers (Lean's `Import.isExported`).
     pub exported: Vec<String>,
     /// Tokens the module declares globally.
     pub tokens: Vec<String>,
+    /// Its parser-extension entries as `ParseExport.lean` writes them.
+    pub entries: Vec<Value>,
 }
 
 #[derive(Default)]
 pub struct Export {
     pub builtin_tokens: Vec<String>,
+    /// The builtin state as `ParseExport.lean` writes it.
+    pub builtin: Value,
     pub modules: FxHashMap<String, Module>,
+}
+
+/// A name as `ParseExport.lean` writes it (its components), interned.
+pub fn name_in(names: &mut Names, v: &Value) -> Name {
+    let mut n = Name::ANON;
+    for p in v.as_array().expect("name") {
+        n = match p {
+            Value::String(s) => names.str(n, s),
+            Value::Number(k) => names.num(n, k.as_u64().expect("name component")),
+            _ => panic!("name component {p}"),
+        };
+    }
+    n
 }
 
 pub fn name_of(v: &Value) -> String {
@@ -32,10 +52,12 @@ impl Export {
             let v: Value = serde_json::from_str(line).expect("export line");
             if let Some(b) = v.get("builtin") {
                 out.builtin_tokens = b["tokens"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect();
+                out.builtin = b.clone();
                 continue;
             }
+            let imports = v["imports"].as_array().unwrap().iter().map(|i| name_of(&i["module"])).collect();
             let exported = v["imports"].as_array().unwrap().iter().filter(|i| i["exported"].as_bool() == Some(true)).map(|i| name_of(&i["module"])).collect();
-            let mut m = Module { exported, tokens: Vec::new() };
+            let mut m = Module { imports, exported, tokens: Vec::new(), entries: v["entries"].as_array().unwrap().clone() };
             for e in v["entries"].as_array().unwrap() {
                 if let Some(t) = e.get("token").and_then(Value::as_str)
                     && e.get("scoped").is_none()
@@ -47,13 +69,10 @@ impl Export {
         }
         out
     }
-    /// The builtin tokens and the global tokens of the modules a file importing `imports` sees: those, and
-    /// transitively the imports each of them exports.
-    pub fn token_table(&self, imports: &[String]) -> TokenTable {
-        let mut t = TokenTable::default();
-        for tk in &self.builtin_tokens {
-            t.insert(tk);
-        }
+    /// The modules whose entries a file importing `imports` sees, in the order Lean imports them: the
+    /// imports and transitively the imports each of them exports, ordered as Lean's `importModules` visits
+    /// the whole import graph (each module after its imports).
+    pub fn visible<'s>(&'s self, imports: &'s [String]) -> Vec<&'s str> {
         let mut seen: FxHashSet<&str> = FxHashSet::default();
         let mut stack: Vec<&str> = imports.iter().map(String::as_str).collect();
         while let Some(m) = stack.pop() {
@@ -61,10 +80,37 @@ impl Export {
                 continue;
             }
             if let Some(md) = self.modules.get(m) {
-                for tk in &md.tokens {
-                    t.insert(tk);
-                }
                 stack.extend(md.exported.iter().map(String::as_str));
+            }
+        }
+        let mut order = Vec::new();
+        let mut done: FxHashSet<&str> = FxHashSet::default();
+        for m in imports {
+            self.post_order(m, &mut done, &mut order);
+        }
+        order.retain(|m| seen.contains(m));
+        order
+    }
+    fn post_order<'a>(&'a self, m: &'a str, done: &mut FxHashSet<&'a str>, out: &mut Vec<&'a str>) {
+        if !done.insert(m) {
+            return;
+        }
+        if let Some(md) = self.modules.get(m) {
+            for i in &md.imports {
+                self.post_order(i, done, out);
+            }
+        }
+        out.push(m);
+    }
+    /// The builtin tokens and the global tokens of the modules a file importing `imports` sees.
+    pub fn token_table(&self, imports: &[String]) -> TokenTable {
+        let mut t = TokenTable::default();
+        for tk in &self.builtin_tokens {
+            t.insert(tk);
+        }
+        for m in self.visible(imports) {
+            for tk in &self.modules[m].tokens {
+                t.insert(tk);
             }
         }
         t
@@ -104,7 +150,7 @@ pub fn header_imports(src: &str) -> Vec<String> {
         i = t.trail;
     }
     if !prelude {
-        out.push("Init".to_string());
+        out.insert(0, "Init".to_string());
     }
     out
 }
