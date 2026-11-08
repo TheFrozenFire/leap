@@ -90,3 +90,27 @@ theorem DomainPrefixes.congr {R} (hp : DomainPrefixes W R) (same : W'.node = W.n
     CVal.LocalPrefix.congr same (bounded n (CVal.LocalPrefix.congr same.symm within))⟩
 
 end Kernel.Proof.Nbe
+
+namespace Kernel.Proof.Nbe
+
+/-- Identical source nodes preserve all memo-prefix certificates. -/
+theorem MemoPrefixes.congr {W W' R} (hp : MemoPrefixes W R) (same : W'.node = W.node) :
+    MemoPrefixes W' R := by
+  have value : ∀ {v t}, MemoValuePrefix W R v t → MemoValuePrefix W' R v t := by
+    rintro v t ⟨a, b, ha, hb, bound⟩
+    exact ⟨a, b, ha, hb, fun n within =>
+      CVal.LocalPrefix.congr same (bound n (CVal.LocalPrefix.congr same.symm within))⟩
+  refine ⟨fun v t hit => value (hp.types v t hit), ?_,
+    fun v slot hs hn => value (hp.domains v slot hs hn),
+    fun v slot r hs hm => value (hp.whnf v slot r hs hm),
+    fun v slot r hs hm hn => value (hp.red v slot r hs hm hn), ?_⟩
+  · intro key t scope hit
+    obtain ⟨env, e, σ, b, packed, read, result, bound⟩ := hp.infer key t scope hit
+    exact ⟨env, e, σ, b, packed, read, result, fun n term within =>
+      CVal.LocalPrefix.congr same (bound n (term.congr same.symm)
+        (CEnv.LocalPrefix.congr same.symm within))⟩
+  · intro key t hit
+    obtain ⟨v, scope, packed, bound⟩ := hp.checked key t hit
+    exact ⟨v, scope, packed, value bound⟩
+
+end Kernel.Proof.Nbe

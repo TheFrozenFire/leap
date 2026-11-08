@@ -1,15 +1,9 @@
+import Proof.Nbe.TypingPrefixDefs
 import Proof.Nbe.UnderPrefix
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
 namespace Kernel.Proof.Nbe
-
-/-- A scalar or value result preserves its local footprint and a property of its final reading. -/
-def ReadFootprintPost {α : Type} (W : World) (names : verified_arena.Arena env.NameKey)
-    (n : Nat) (self : nbe.Engine) (out : core.result.Result α nbe.Failure × nbe.Engine)
-    (Q : Rd → α → Prop) : Prop :=
-  LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2) ∧
-    ∀ a, out.1 = .Ok a → Q (Rd.ofEngine names out.2) a
 
 /-- A binder preserves its callback's local footprint through fresh allocation and depth restoration. -/
 theorem under_footprint_contract {α β : Type} {W names G Δ self dom D capture out n}

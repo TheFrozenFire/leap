@@ -219,8 +219,8 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
       exact .inl ⟨i, raw⟩
     · intro i ty value raw
       exact .inl ⟨i, raw⟩
-  have hdomains : DomainPrefixes W (Rd.ofEngine names {self with s := {self.s with vals := vals}}) := by
-    apply h.domainPrefixes.appendVals vals hold
+  have hdomains : MemoPrefixes W (Rd.ofEngine names {self with s := {self.s with vals := vals}}) := by
+    apply h.memoPrefixes.appendVals vals hold
     intro i slot stored missing
     change vals.val[i]? = some slot at stored
     rw [hvals, List.getElem?_append_right (List.getElem?_eq_none_iff.mp missing)] at stored
@@ -229,7 +229,7 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
       simp [different] at stored
     simp only [index, List.getElem?_cons_zero, Option.some.injEq] at stored
     subst slot
-    rfl
+    exact ⟨rfl, rfl, rfl⟩
   refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, ?_, ?_, h.prefixes.transfer hx rfl rfl, h.termStore, rootPreserved, {h.clearable with }, hdomains, h.localFresh⟩,
     ⟨fun _ _ hs => hs, fun _ _ _ hl => hl,
       fun w x hw => hgv w (by rw [hw]; rfl), fun _ _ _ => rfl, fun _ _ _ => rfl⟩, hx, ?_⟩

@@ -47,7 +47,7 @@ theorem Inv.reoriginEnv {W G Δ names self} (h : Inv W G Δ names self)
   exact ⟨h.frame, h.current, h.scope, h.world, h.store,
     h.cache.ghost rfl rfl (fun _ _ => rfl) same, handles,
     ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩,
-    h.prefixes, h.termStore, h.termRoots, h.clearable, h.domainPrefixes, h.localFresh⟩
+    h.prefixes, h.termStore, h.termRoots, h.clearable, h.memoPrefixes, h.localFresh⟩
 
 /-- Capture storage updates retain all other store fields. -/
 def Rd.captureStore (R : Rd) (envs : alloc.vec.Vec nbe.EnvNode)
@@ -263,7 +263,7 @@ theorem Inv.captureStore {W G Δ names self} (h : Inv W G Δ names self)
       ⟨h.store.bounds.vals, bound, h.store.bounds.spines, h.store.bounds.lists⟩, storage⟩,
     cache, handles, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩,
     h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl,
-    {h.clearable with frameIds := ready}, h.domainPrefixes.of_eq hx rfl, h.localFresh⟩
+    {h.clearable with frameIds := ready}, h.memoPrefixes.of_eq hx rfl rfl rfl rfl, h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree,
       ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl

@@ -157,7 +157,7 @@ theorem Inv.setVars {W G Δ names self} (h : Inv W G Δ names self) (t : table.T
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl rfl rfl rfl
   clearable := { h.clearable with vars := ready }
-  domainPrefixes := h.domainPrefixes.of_eq (StoreExtends.varsTable (Rd.ofEngine names self) t) rfl
+  memoPrefixes := h.memoPrefixes.of_eq (StoreExtends.varsTable (Rd.ofEngine names self) t) rfl rfl rfl rfl
   localFresh := h.localFresh
   prefixes := h.prefixes.transfer (StoreExtends.varsTable (Rd.ofEngine names self) t) rfl rfl
 

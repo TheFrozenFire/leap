@@ -39,7 +39,7 @@ theorem inv_append_local {W G Δ names before} {locals : alloc.vec.Vec (U32 × O
     exact append_singleton_entry entry
   refine ⟨?_, invariant.current, invariant.scope, ?_, invariant.store, invariant.cache,
     invariant.handles, ?_, invariant.prefixes, invariant.termStore, ?_, invariant.clearable,
-    invariant.domainPrefixes, invariant.localFresh⟩
+    invariant.memoPrefixes, invariant.localFresh⟩
   · refine ⟨invariant.frame.depth, invariant.frame.scope, invariant.frame.params,
       invariant.frame.context, ?_, invariant.frame.rigidFree, invariant.frame.created, rfl, ?_⟩
     · intro i decl present

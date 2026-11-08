@@ -5,15 +5,6 @@ open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
 namespace Kernel.Proof.Nbe
 
-/-- Head typing preserves the prefix of the represented head, including its stored local type. -/
-def HeadTypeFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → nbe.Head → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
-  ∀ self head out, f self head = ok out → ∀ G Δ code v,
-    Inv W G Δ names self → Reads (Rd.ofEngine names self) .head head code →
-    (CVal.neutral code []).Below Δ.depth → HeadOrigins G.handles (Rd.ofEngine names self) v head →
-    G.UsableVal Δ v → ∀ n, StorePrefixInv W (Rd.ofEngine names self) →
-    code.LocalPrefix W n → PrefixPost W names n self out
-
 /-- Infer-only head typing returns a component of a local or rigid head, or an independent constant type. -/
 theorem head_type_footprint_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions)

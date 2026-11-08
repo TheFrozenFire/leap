@@ -20,7 +20,7 @@ theorem Inv.setClosed {W G Δ names} {en : nbe.Engine} (memo : alloc.vec.Vec (Op
     (hinv : Inv W G Δ names en) :
     Inv W G Δ names { en with s := { en.s with closed := memo } } := by
   have hx := StoreExtends.setClosed (Rd.ofEngine names en) memo
-  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl, { hinv.clearable with }, (by first | exact hinv.domainPrefixes | exact hinv.domainPrefixes.of_eq (by assumption) rfl), hinv.localFresh⟩
+  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl, { hinv.clearable with }, (by first | exact hinv.memoPrefixes | exact hinv.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), hinv.localFresh⟩
   · refine ⟨hinv.frame.depth, hinv.frame.scope, hinv.frame.params, hinv.frame.context,
       ?_, hinv.frame.rigidFree, ?_, hinv.frame.termLocals, hinv.frame.recorded⟩
     · intro i l hl

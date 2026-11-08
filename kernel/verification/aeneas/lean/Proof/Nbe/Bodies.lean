@@ -473,7 +473,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
           exact h.store.frameStorage e _ ho hf
         · obtain ⟨_, _, _, _, _, none, _⟩ := hnew _ _ hn (by omega)
           exact (hf none).elim)⟩, ?_, ?_, ?_,
-      h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with extended := ready }, (by first | exact h.domainPrefixes | exact h.domainPrefixes.of_eq (by assumption) rfl), h.localFresh⟩,
+      h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with extended := ready }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
     rfl, rfl, rfl, hret' Δ hJ, hret'⟩
@@ -666,7 +666,7 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setDom (Rd.ofEngine names en) i slot hs dom w) rfl rfl
   clearable := { h.clearable with }
-  domainPrefixes := h.domainPrefixes.setSlot hi hs rfl (fun _ => ⟨a, D, ha, hd, bounded⟩)
+  memoPrefixes := h.memoPrefixes.setDom hi hs ⟨a, D, ha, hd, bounded⟩
   localFresh := h.localFresh
 
 /-- The parts of a usable closure are usable: its environment, and the frame's
