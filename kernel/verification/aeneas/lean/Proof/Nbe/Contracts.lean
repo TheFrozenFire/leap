@@ -171,10 +171,14 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   termRoots : TermRoots W (Rd.ofEngine names en) Δ
   /-- Zero occupied-slot counters exclude stored entries in every table reset reads. -/
   clearable : StoreClearable en.s
-  /-- Domain memos preserve every local declaration prefix containing their closure key. -/
-  domainPrefixes : DomainPrefixes W (Rd.ofEngine names en)
+  /-- Replayed memos preserve every local declaration prefix containing their immutable keys. -/
+  memoPrefixes : MemoPrefixes W (Rd.ofEngine names en)
   /-- Every recorded local context has rigid-free local types. -/
   localFresh : ∀ c i l, G.locals c i = some l → l.ty.Below 0
+
+/-- The domain projection of the invariant's memo-prefix certificates. -/
+theorem Inv.domainPrefixes {W G Δ names en} (h : Inv W G Δ names en) :
+    DomainPrefixes W (Rd.ofEngine names en) := h.memoPrefixes.domains
 
 /-- Every current frame of the ghost table has rigid-free local types. -/
 theorem Inv.rigidFree_of_current {W G Δ names en} (hi : Inv W G Δ names en)
@@ -1335,6 +1339,47 @@ promises nothing yet. `CoreSpec` is their conjunction, so that body cases are
 proved separately under it for the recursive calls. -/
 
 
+/-- Constant typing creates no term-level locals and returns a type inside every local prefix. -/
+def ConstTypeFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → U32 → nbe.List →
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  ∀ self constant levels out, f self constant levels = ok out → ∀ G Δ us,
+    Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads levels us →
+    ∀ n, StorePrefixInv W (Rd.ofEngine names self) → PrefixPost W names n self out
+
+/-- Head typing preserves the prefix of the represented head, including its stored local type. -/
+def HeadTypeFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.Head → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  ∀ self head out, f self head = ok out → ∀ G Δ code v,
+    Inv W G Δ names self → Reads (Rd.ofEngine names self) .head head code →
+    (CVal.neutral code []).Below Δ.depth → HeadOrigins G.handles (Rd.ofEngine names self) v head →
+    G.UsableVal Δ v → ∀ n, StorePrefixInv W (Rd.ofEngine names self) →
+    code.LocalPrefix W n → PrefixPost W names n self out
+
+/-- Materializing a type preserves its value or suspended source's local prefix. -/
+def TyValueFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.Ty →
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  ValFootprintContract W names (fun self v => f self (.Value v)) ∧
+  EvalFootprintContract W names (fun self env e => f self (.Term env e))
+
+/-- A syntactic or materialized binder domain stays within its source's prefix. -/
+def PiDomainFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.Pi →
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  (∀ b, EvalFootprintContract W names (fun self env d => f self (.Term env d b))) ∧
+  (∀ env b, ValFootprintContract W names (fun self p => f self (.Closure p env b))) ∧
+  ValFootprintContract W names (fun self p => f self (.Value p))
+
+/-- A helper's state stays inside its input prefix on success and Rust error. -/
+def ScalarFootprintContract {α : Type} (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result α nbe.Failure × nbe.Engine)) : Prop :=
+  ∀ self v out, f self v = ok out → ∀ G Δ a,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
+    a.Below Δ.depth → G.UsableVal Δ v → ∀ n,
+    StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n →
+    LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2)
+
 namespace Contract
 
 def under01Boolcongruent_stepclosure (W : World) (names : verified_arena.Arena env.NameKey)
@@ -1604,9 +1649,14 @@ def type_level_closure_closure_call_once (W : World)
 def lam_domain (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    DomainContract W names (Proof.Core.lam_domain fs)
-def sort_level (W : World) (names : verified_arena.Arena env.NameKey)
+def sort_level_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)) (Proof.Core.sort_level fs)
+
+def sort_level (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  sort_level_semantics W names fs ∧ ScalarFootprintContract W names (Proof.Core.sort_level fs)
+
 def value_type_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   SpineTypeContractBT W names false (fun self h sp =>
@@ -1618,26 +1668,51 @@ def spine_type (W : World) (names : verified_arena.Arena env.NameKey)
 def spine_type_loop (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop := SpineLoopContractBT W names (Proof.Core.spine_type_loop fs)
 
-def pi_domain (W : World) (names : verified_arena.Arena env.NameKey)
+def pi_domain_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   (∀ b, EvalContract W names (fun self env d => Proof.Core.pi_domain fs self (.Term env d b))) ∧
   (∀ env b, DomainContract W names
     (fun self p => Proof.Core.pi_domain fs self (.Closure p env b))) ∧
   DomainContract W names (fun self p => Proof.Core.pi_domain fs self (.Value p))
-def ty_value (W : World) (names : verified_arena.Arena env.NameKey)
+
+def pi_domain (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  pi_domain_semantics W names fs ∧ PiDomainFootprintContract W names (Proof.Core.pi_domain fs)
+
+def ty_value_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ValContract W names (fun _ a b => b = a)
     (fun self v => Proof.Core.ty_value fs self (.Value v)) ∧
   EvalContract W names (fun self env e => Proof.Core.ty_value fs self (.Term env e))
-def head_type (W : World) (names : verified_arena.Arena env.NameKey)
+
+def ty_value (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ty_value_semantics W names fs ∧ TyValueFootprintContract W names (Proof.Core.ty_value fs)
+
+def head_type_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   HeadTypeContractBT W names .io (Proof.Core.head_type fs)
-def const_type (W : World) (names : verified_arena.Arena env.NameKey)
+
+def head_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  head_type_semantics W names fs ∧ HeadTypeFootprintContract W names (Proof.Core.head_type fs)
+
+def const_type_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    ConstTypeContract W names (Proof.Core.const_type fs)
-def checked_head_type (W : World) (names : verified_arena.Arena env.NameKey)
+
+def const_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  const_type_semantics W names fs ∧ ConstTypeFootprintContract W names (Proof.Core.const_type fs)
+
+def checked_head_type_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   HeadTypeContractBT W names .full (Proof.Core.checked_head_type fs)
+
+def checked_head_type (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  checked_head_type_semantics W names fs ∧ HeadTypeFootprintContract W names (Proof.Core.checked_head_type fs)
+
 def conv_structure_eta (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ self x y out, Proof.Core.conv_structure_eta fs self x y = ok out →
@@ -2572,9 +2647,12 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.lam_domain.admissible (DomainContract W names)
       (by unfold DomainContract ValContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.sort_level.admissible
-      (LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)))
-      (by unfold LevelContract; admissible_ok_imp)
+  · apply admissible_and
+    · exact Proof.Core.sort_level.admissible
+        (LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)))
+        (by unfold LevelContract; admissible_ok_imp)
+    · exact Proof.Core.sort_level.admissible (ScalarFootprintContract W names)
+        (by unfold ScalarFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.admissible
       (fun f => SpineTypeContractBT W names false (fun self h sp => f (h, sp) self))
@@ -2587,41 +2665,71 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.spine_type_loop.admissible (SpineLoopContractBT W names)
       (by unfold SpineLoopContractBT; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.pi_domain.admissible
-      (fun f => (∀ b, EvalContract W names (fun self env d => f self (.Term env d b))) ∧
-        (∀ env b, DomainContract W names (fun self p => f self (.Closure p env b))) ∧
-        DomainContract W names (fun self p => f self (.Value p)))
-      (by
-        apply admissible_and
-        · apply admissible_pi; intro b
-          unfold EvalContract
+  · apply admissible_and
+    · exact Proof.Core.pi_domain.admissible
+        (fun f => (∀ b, EvalContract W names (fun self env d => f self (.Term env d b))) ∧
+          (∀ env b, DomainContract W names (fun self p => f self (.Closure p env b))) ∧
+          DomainContract W names (fun self p => f self (.Value p)))
+        (by
           apply admissible_and
-          · unfold EvalSemantics; admissible_ok_imp
-          · unfold EvalFootprintContract; admissible_ok_imp
-        · apply admissible_and
+          · apply admissible_pi; intro b
+            unfold EvalContract
+            apply admissible_and
+            · unfold EvalSemantics; admissible_ok_imp
+            · unfold EvalFootprintContract; admissible_ok_imp
+          · apply admissible_and
+            · apply admissible_pi; intro env; apply admissible_pi; intro b
+              unfold DomainContract ValContract; admissible_ok_imp
+            · unfold DomainContract ValContract; admissible_ok_imp)
+    · exact Proof.Core.pi_domain.admissible
+        (fun fn => (∀ b, EvalFootprintContract W names (fun self env d => fn self (.Term env d b))) ∧
+          (∀ env b, ValFootprintContract W names (fun self p => fn self (.Closure p env b))) ∧
+          ValFootprintContract W names (fun self p => fn self (.Value p)))
+        (by
+          apply admissible_and
+          · apply admissible_pi; intro b
+            unfold EvalFootprintContract; admissible_ok_imp
+          apply admissible_and
           · apply admissible_pi; intro env; apply admissible_pi; intro b
-            unfold DomainContract ValContract; admissible_ok_imp
-          · unfold DomainContract ValContract; admissible_ok_imp)
+            unfold ValFootprintContract; admissible_ok_imp
+          · unfold ValFootprintContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.ty_value.admissible
-      (fun f => ValContract W names (fun _ a b => b = a) (fun self v => f self (.Value v)) ∧
-        EvalContract W names (fun self env e => f self (.Term env e)))
-      (by
-        apply admissible_and
-        · unfold ValContract; admissible_ok_imp
-        · unfold EvalContract
+  · apply admissible_and
+    · exact Proof.Core.ty_value.admissible
+        (fun f => ValContract W names (fun _ a b => b = a) (fun self v => f self (.Value v)) ∧
+          EvalContract W names (fun self env e => f self (.Term env e)))
+        (by
           apply admissible_and
-          · unfold EvalSemantics; admissible_ok_imp
+          · unfold ValContract; admissible_ok_imp
+          · unfold EvalContract
+            apply admissible_and
+            · unfold EvalSemantics; admissible_ok_imp
+            · unfold EvalFootprintContract; admissible_ok_imp)
+    · exact Proof.Core.ty_value.admissible
+        (fun fn => ValFootprintContract W names (fun self v => fn self (.Value v)) ∧
+          EvalFootprintContract W names (fun self env e => fn self (.Term env e)))
+        (by
+          apply admissible_and
+          · unfold ValFootprintContract; admissible_ok_imp
           · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.head_type.admissible (HeadTypeContractBT W names .io)
-      (by unfold HeadTypeContractBT; admissible_ok_imp)
+  · apply admissible_and
+    · exact Proof.Core.head_type.admissible (HeadTypeContractBT W names .io)
+        (by unfold HeadTypeContractBT; admissible_ok_imp)
+    · exact Proof.Core.head_type.admissible (HeadTypeFootprintContract W names)
+        (by unfold HeadTypeFootprintContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.const_type.admissible (ConstTypeContract W names)
-      (by unfold ConstTypeContract; admissible_ok_imp)
+  · apply admissible_and
+    · exact Proof.Core.const_type.admissible (ConstTypeContract W names)
+        (by unfold ConstTypeContract; admissible_ok_imp)
+    · exact Proof.Core.const_type.admissible (ConstTypeFootprintContract W names)
+        (by unfold ConstTypeFootprintContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.checked_head_type.admissible (HeadTypeContractBT W names .full)
-      (by unfold HeadTypeContractBT; admissible_ok_imp)
+  · apply admissible_and
+    · exact Proof.Core.checked_head_type.admissible (HeadTypeContractBT W names .full)
+        (by unfold HeadTypeContractBT; admissible_ok_imp)
+    · exact Proof.Core.checked_head_type.admissible (HeadTypeFootprintContract W names)
+        (by unfold HeadTypeFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.conv_structure_eta.admissible
       (fun f =>
@@ -3378,9 +3486,14 @@ theorem type_level_closure_closure_call_once (h : CoreSpec W names fs) :
 theorem lam_domain (h : CoreSpec W names fs) : Contract.lam_domain W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem sort_level (h : CoreSpec W names fs) : Contract.sort_level W names fs := by
+theorem sort_level_contract (h : CoreSpec W names fs) : Contract.sort_level W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem sort_level (h : CoreSpec W names fs) : Contract.sort_level_semantics W names fs :=
+  h.sort_level_contract.1
+theorem sort_level_footprint (h : CoreSpec W names fs) :
+    ScalarFootprintContract W names (Proof.Core.sort_level fs) := h.sort_level_contract.2
+
 theorem value_type_closure_call_once (h : CoreSpec W names fs) :
     Contract.value_type_closure_call_once W names fs := by
   unfold CoreSpec at h
@@ -3391,21 +3504,46 @@ theorem spine_type (h : CoreSpec W names fs) : Contract.spine_type W names fs :=
 theorem spine_type_loop (h : CoreSpec W names fs) : Contract.spine_type_loop W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem pi_domain (h : CoreSpec W names fs) : Contract.pi_domain W names fs := by
+theorem pi_domain_contract (h : CoreSpec W names fs) : Contract.pi_domain W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem ty_value (h : CoreSpec W names fs) : Contract.ty_value W names fs := by
+theorem pi_domain (h : CoreSpec W names fs) : Contract.pi_domain_semantics W names fs :=
+  h.pi_domain_contract.1
+theorem pi_domain_footprint (h : CoreSpec W names fs) :
+    PiDomainFootprintContract W names (Proof.Core.pi_domain fs) := h.pi_domain_contract.2
+
+theorem ty_value_contract (h : CoreSpec W names fs) : Contract.ty_value W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem head_type (h : CoreSpec W names fs) : Contract.head_type W names fs := by
+theorem ty_value (h : CoreSpec W names fs) : Contract.ty_value_semantics W names fs :=
+  h.ty_value_contract.1
+theorem ty_value_footprint (h : CoreSpec W names fs) :
+    TyValueFootprintContract W names (Proof.Core.ty_value fs) := h.ty_value_contract.2
+
+theorem head_type_contract (h : CoreSpec W names fs) : Contract.head_type W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem const_type (h : CoreSpec W names fs) : Contract.const_type W names fs := by
+theorem head_type (h : CoreSpec W names fs) : Contract.head_type_semantics W names fs :=
+  h.head_type_contract.1
+theorem head_type_footprint (h : CoreSpec W names fs) :
+    HeadTypeFootprintContract W names (Proof.Core.head_type fs) := h.head_type_contract.2
+
+theorem const_type_contract (h : CoreSpec W names fs) : Contract.const_type W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem checked_head_type (h : CoreSpec W names fs) : Contract.checked_head_type W names fs := by
+theorem const_type (h : CoreSpec W names fs) : Contract.const_type_semantics W names fs :=
+  h.const_type_contract.1
+theorem const_type_footprint (h : CoreSpec W names fs) :
+    ConstTypeFootprintContract W names (Proof.Core.const_type fs) := h.const_type_contract.2
+
+theorem checked_head_type_contract (h : CoreSpec W names fs) : Contract.checked_head_type W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
+theorem checked_head_type (h : CoreSpec W names fs) : Contract.checked_head_type_semantics W names fs :=
+  h.checked_head_type_contract.1
+theorem checked_head_type_footprint (h : CoreSpec W names fs) :
+    HeadTypeFootprintContract W names (Proof.Core.checked_head_type fs) := h.checked_head_type_contract.2
+
 theorem conv_structure_eta (h : CoreSpec W names fs) : Contract.conv_structure_eta W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
