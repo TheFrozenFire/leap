@@ -65,7 +65,7 @@ node thealgorithms/check.mjs /home/agent/code/thealgorithms-typescript
 
 The check script elaborates both accepted modules' Lean files afresh, with their contracts' obligations, and requires them to be warning-free. It invokes `verify_ts` separately on every blocked module and asserts its specific diagnostic. A rejected module is an expected failure, not a success counted as verification. Temporary source files are removed even if a check fails.
 
-The script also compares both adapted algorithms against source read by `git show U:path` from the pinned external checkout. It enumerates every array of length zero through four over `[-Infinity, -1, -0, +0, 1, Infinity, NaN]`: 2,801 arrays, 19,607 search calls, and 2,801 sort calls. Comparisons use `Object.is` elementwise, so signed-zero order and NaN placement are checked. It also checks fresh output and preservation of the input for merge sort. These execution checks support patch fidelity; they do not replace the universally quantified Lean proofs.
+The script also compares both adapted algorithms against source read by `git show U:path` from the pinned external checkout. It enumerates every array of length zero through four over `[-Infinity, -1, -0, +0, 1, Infinity, NaN]`: 2,801 arrays, 19,607 search calls, and 2,801 sort calls. Comparisons use `Object.is` elementwise, so signed-zero order and NaN placement are checked. It also compares bubble, insertion and selection sort against their upstream bodies, checks their in-place returns, compares iterative binary search on sorted NaN-free inputs, and checks fresh output and preservation of the input for merge sort. These execution checks support patch fidelity; they do not replace the universally quantified Lean proofs.
 
 ## The other algorithms
 
@@ -73,19 +73,20 @@ The script also compares both adapted algorithms against source read by `git sho
 
 | Algorithm | Model and link | Contract |
 | --- | --- | --- |
-| `bubbleSort` | checked | proved, from `bubbleSort_correct` |
+| `bubbleSort` | checked | proved through generated loop contracts; hand preservation proofs |
 | `insertionSort` | checked | proved, from `insertionSort_correct` |
-| `selectionSort` | checked | proved, from `selectionSort_correct` |
+| `selectionSort` | checked | proved through generated loop contracts; hand preservation proofs |
 | `gnomeSort` | checked; stuck on every input that needs a swap | none |
 | `shellSort` | checked | none |
 | `interpolationSearch` | checked | none |
 | `HeapSort`, `buildMaxHeap`, `heapify`, `swap` | checked | none |
-| `binarySearchIterative`, `binarySearchRecursive` | checked | proved, from `binarySearchIterative_correct` and `binarySearchRecursive_correct` |
+| `binarySearchIterative` | checked | proved through generated search-window contracts; hand entry, preservation and absence proofs |
+| `binarySearchRecursive` | checked | proved, from `binarySearchRecursive_correct` |
 | `jumpSearch` | checked | none |
 
 The link theorem `«f_link»` of a function holds whenever its model returns `some r`; a model that is stuck on an input says nothing about that input. The contracts show the models return a result and that it is correct; their obligations are discharged by hand proofs on the models, in the same files.
 
-The sort contracts state that for an array without NaN, the model returns a result whose returned array and final argument contents are one sorted permutation of the input. The search contracts state that for a sorted array without NaN of at most `2^30` elements, a target other than NaN and the interval `0` to `array.length - 1`, the result is `null` exactly when no element strictly equals the target, and otherwise an index of an element that does. The bound `2^30` is needed: `(start + end) >> 1` is the floor of the half only while the sum is below `2^31`, and the models are stuck beyond it. Each hand proof splits the generated body into named pieces with an equation by `rfl`, proves each loop by induction on its measure, and uses `JS.Verify.Lib` for order, array operations and sorting invariants. The link theorems and the correctness theorems depend only on `propext`, `Classical.choice` and `Quot.sound`.
+The sort contracts state that for an array without NaN, the model returns a result whose returned array and final argument contents are one sorted permutation of the input. The search contracts state that for a sorted array without NaN of at most `2^30` elements, a target other than NaN and the interval `0` to `array.length - 1`, the result is `null` exactly when no element strictly equals the target, and otherwise an index of an element that does. The bound `2^30` is needed: `(start + end) >> 1` is the floor of the half only while the sum is below `2^31`, and the models are stuck beyond it. Bubble and selection sort put their nested loop invariants in the TypeScript sources; iterative binary search tags its bounded window and excluded regions. Their hand proofs establish one iteration of each generated preservation obligation, using `JS.Verify.Lib` for order, array operations and sorting invariants; generated exit theorems supply loop induction. Insertion sort carries its held-value hole in a hand-written logical invariant. The link theorems and the correctness theorems depend only on `propext`, `Classical.choice` and `Quot.sound`.
 
 ## Data structures
 
