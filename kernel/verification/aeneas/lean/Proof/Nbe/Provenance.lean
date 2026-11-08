@@ -12,6 +12,8 @@ a code of run A to a code of run B by evidence of size `n`: the sizes of the
 supplied derivations it records, and of the links it builds on. Every link
 records supplied executions; none compares denotations or asserts a
 congruence:
+- `refl`: one code in both runs, fresh for every designated variable, so the
+  source and actual valuations agree on it (`DesigFresh`);
 - `rigidArg`: a fresh rigid variable and the actual argument designated for
   it by `arg`, with the argument's checking evidence (`ArgChecked`);
 - `sameOcc`: two supplied evaluations of one source occurrence, each in a
@@ -48,6 +50,11 @@ def CheckedTyping (W : World) (Δ : Ctx) (a ta : CVal) (s : Nat) : Prop :=
   DerivesS W Δ (.vtype .full a ta) s ∨
     ∃ σ e se si, DerivesS W Δ (.eval σ e a) se ∧ DerivesS W Δ (.infer .full σ e ta) si ∧ s = se + si
 
+/-- A code is fresh for every rigid variable `arg` designates: its denotation
+does not depend on the designations. -/
+def DesigFresh (arg : Nat → CVal → Option CVal) (c : CVal) : Prop :=
+  ∀ k D a, arg k D = some a → c.Fresh k
+
 /-- **Checking evidence of an argument at a domain**, of size `n`: a checked
 type `ta` of the argument and the recorded conversion of the domain `D` with
 `ta`. Checked applications record exactly this (`DerivesS.app_full_checked`,
@@ -57,7 +64,7 @@ def ArgChecked (W : World) (Δ : Ctx) (D a : CVal) (n : Nat) : Prop :=
 
 /-- **Provenance links** between codes of two runs, with evidence size. -/
 inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVal → CVal → Nat → Prop
-  | refl {c} : Prov W Δ arg c c 0
+  | refl {c} : DesigFresh arg c → Prov W Δ arg c c 0
   | rigidArg {k D a n} : arg k D = some a → ArgChecked W Δ D a n → Prov W Δ arg (.rigidVar k D) a n
   | sameOcc {σ σ' : CEnv} {e c c' s s' n ps sc ps' sc'} {sz : Nat → Nat} : σ.subst = σ'.subst →
       (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →

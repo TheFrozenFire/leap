@@ -9,10 +9,12 @@ namespace Kernel.Proof.Nbe.ProvenanceInterpGap
 
 `Binds` fixes the source valuation of a designated rigid variable `k : D` to
 its argument's denotation, but leaves the actual valuation of `k : D` free.
-A reflexive link on `rigidVar k D` asks the two to agree. Here the argument is
-another rigid variable denoting the proof point, while the actual valuation
-sends `k : D` to the empty set: the valuations bind the designation, and no
-interpretation of links across them holds (`refl_interp_false`). -/
+Here the argument is another rigid variable denoting the proof point, while
+the actual valuation sends `k : D` to the empty set: the valuations bind the
+designation and disagree on `k : D` (`valuations_differ`), so a reflexive
+link on `rigidVar k D` could not be interpreted across them. `Prov.refl`
+requires its code to be fresh for every designated variable (`DesigFresh`),
+which `rigidVar k D` is not (`refl_excluded`). -/
 
 universe v
 
@@ -49,12 +51,15 @@ theorem binds (W : World) (R : Reading V) (Δ : Ctx) (D : CVal) : Binds W R Δ (
     rw [this]
     exact .rigid
 
-/-- **Reflexivity across the valuations fails at the designated variable.** -/
-theorem refl_interp_false (W : World) (R : Reading V) (Δ : Ctx) (D : CVal) (N : Nat) (hN : 0 < N) :
-    ¬ ProvInterp W R Δ (arg D) (θs D) θ N := by
+/-- **The two valuations disagree on the designated variable.** -/
+theorem valuations_differ (D : CVal) : (θs (V := V) D).rigid 0 D ≠ (θ (V := V)).rigid 0 D := by
+  simp only [θs, θ, Valuation.bind]
+  simpa using pt_ne_empty
+
+/-- **Reflexivity excludes the designated variable.** -/
+theorem refl_excluded (D : CVal) : ¬ DesigFresh (arg D) (.rigidVar 0 D) := by
   intro h
-  have := (h (binds W R Δ D)).1 _ _ _ _ _ (Prov.refl (c := .rigidVar 0 D)) hN .rigid .rigid
-  simp [θs, θ, Valuation.bind] at this
-  exact pt_ne_empty this
+  have := h 0 D (a D) (by simp [arg])
+  simp [CVal.rigidVar, CVal.Fresh, CHead.Fresh] at this
 
 end Kernel.Proof.Nbe.ProvenanceInterpGap
