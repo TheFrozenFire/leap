@@ -538,8 +538,8 @@ public def dumpEnv
 
 /--
 Exports the constants of each module of `env`'s import closure to its own file in `dir`, `i.bin` for the
-`i`-th module in import order (whose names `modules.txt` lists), in binary; of the modules `only?` names if
-given. A file holds the module's constants and the names, levels and expressions they mention, numbered from
+`i`-th module in import order (whose names `modules.txt` lists and whose direct imports `imports.txt` lists by
+index), in binary; of the modules `only?` names if given. A file holds the module's constants and the names, levels and expressions they mention, numbered from
 its start; constants of other modules are referenced by name only.
 -/
 public def dumpModules (env : Environment) (dir : System.FilePath) (only? : Option (List Name))
@@ -547,6 +547,10 @@ public def dumpModules (env : Environment) (dir : System.FilePath) (only? : Opti
   IO.FS.createDirAll dir
   let modules := env.header.moduleNames
   IO.FS.writeFile (dir / "modules.txt") (String.join (modules.toList.map (s!"{·}\n")))
+  -- Line `i`: the indices of the `i`-th module's direct imports.
+  let index : NameMap Nat := modules.foldl (init := {}) fun (m : NameMap Nat) n => m.insert n m.size
+  IO.FS.writeFile (dir / "imports.txt") <| String.join <| env.header.moduleData.toList.map fun d =>
+    " ".intercalate (d.imports.toList.filterMap (index.find? ·.module) |>.map toString) ++ "\n"
   M.run env do
     let _ ← initState env cliOptions
     modify fun st => { st with binary := true }

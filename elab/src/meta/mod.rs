@@ -16,6 +16,7 @@ pub mod xcache;
 pub mod xcands;
 pub mod lasting;
 pub mod localinst;
+mod visible;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};
@@ -267,6 +268,10 @@ pub struct Meta {
     pub dirty_l: Vec<u32>,
     /// Instance answers shared across declarations.
     pub xcache: xcache::XCache,
+    /// The environment's modules, for per-module environments (`enter_module`).
+    pub modules: Option<crate::modules::Modules>,
+    /// The modules the current declaration sees, all when none.
+    pub visible: Option<crate::modules::ModuleSet>,
     /// Instance candidates shared across declarations.
     pub xcands: xcands::XCands,
     pub lasting: lasting::Lasting,
@@ -366,6 +371,8 @@ impl Meta {
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
+            modules: None,
+            visible: None,
             xcands: xcands::XCands::default(),
             lasting: lasting::Lasting::default(),
             fvbound: fvbound::FvBound::default(),
@@ -430,7 +437,12 @@ impl Meta {
             }
             return None;
         }
-        let c = self.env.get(n)?;
+        let (i, c) = self.env.get_indexed(n)?;
+        if let Some(v) = &self.visible
+            && !v.contains(self.modules.as_ref().expect("modules").of_const(i))
+        {
+            return None;
+        }
         let mut found = self.found.borrow_mut();
         let slot = (n.0 & 255) as usize;
         if found.recent[slot] != n {

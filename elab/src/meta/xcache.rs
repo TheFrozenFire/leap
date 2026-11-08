@@ -44,6 +44,13 @@ pub struct XCache {
 
 type InstBlock = (Vec<u32>, Vec<(bool, u32)>, Vec<u32>);
 
+impl XCache {
+    /// Drop the answers kept for later declarations.
+    pub fn clear_answers(&mut self) {
+        self.map.clear();
+    }
+}
+
 #[derive(Clone)]
 struct XAnswer {
     expr: Vec<u32>,

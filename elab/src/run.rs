@@ -15,6 +15,8 @@ use std::io::{BufRead, Write};
 pub struct Options {
     pub only: Option<Vec<usize>>,
     pub verbose: bool,
+    /// Whether each declaration sees its module's environment (`Meta::enter_module`) rather than the snapshot's.
+    pub module_env: bool,
 }
 
 pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options) {
@@ -46,6 +48,11 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
         crate::elab::lean_meta::end_declaration::<C>();
         e.reset();
         crate::stack::take_exceeded();
+        if opts.module_env && e.module != module {
+            e.m.enter_module(module);
+            // Theorems made of constants under one module's entries.
+            e.simp_const_thms.clear();
+        }
         e.module = module;
         e.m.set_hidden(Some(target));
         e.m.qlog_start(i, target);

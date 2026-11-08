@@ -50,7 +50,7 @@ impl Meta {
             let ty = c.ty;
             let synth_order = std::rc::Rc::new(self.inst_binder_positions(ty));
             let i = self.info.instances.len() as u32;
-            self.info.instances.push(crate::info::InstEntry { name: n, class, prio, synth_order, scope: None });
+            self.info.instances.push(crate::info::InstEntry { name: n, class, prio, synth_order, scope: None, module: crate::info::ALWAYS });
             self.push_instance_lparams(n);
             self.inst_trie.insert(&keys, i);
             self.local.entries.push(keys);
