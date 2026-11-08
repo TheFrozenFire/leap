@@ -71,7 +71,7 @@ theorem evalBody_arrow {s : State} {c : Closure} {names : List String} {body : L
   refine Total.bind_step (fun _ => run_forIn_declare_lexical s (lexicalNames body) R3 hnd.2.1
     (fun p hp => ?_)) ?_
   · apply lookup_none_of_not_mem
-    simp only [R3, R2, List.append_nil, List.nil_append, paramBindings_keys]
+    simp only [R3, List.append_nil, List.nil_append, paramBindings_keys]
     exact fun hm => hnd.2.2 _ hm _ (List.mem_map_of_mem hp) rfl
   · refine Total.state_eq (s := { s with
         envs := s.envs.push (arrowEnvRec c names args (lexicalNames body)) }) ?_
@@ -232,8 +232,8 @@ theorem run_makeFunctionExpression_arrow {s : State} {ps : List Pattern} {r : Op
     run (makeFunctionExpression (.mk none ps r b .arrow) env (JSString.ofString "")) s =
       (.ok (.object s.objs.size),
         { s with objs := s.objs.push (arrowObj (.mk none ps r b .arrow) env s.intrinsics.functionPrototype) }) := by
-  simp [makeFunctionExpression, makeClosure, run_bind, functionPrototypeOf, intrinsics, run_get, run_pure,
-    ordinaryFunctionCreate, run_allocObj, arrowObj, Function.nameOr]
+  simp [makeFunctionExpression, makeClosure, run_bind, functionPrototypeOf, intrinsics, run_get,
+    ordinaryFunctionCreate, arrowObj, Function.nameOr]
   rfl
 
 /-- An arrow function expression evaluates to a new closure of the current environment. -/
@@ -496,6 +496,25 @@ theorem simCb_arrow {α β : Type} [Args α] [Prim β] {ps : List Pattern} {r : 
   intro L E es s st hr
   have hE := hr.env_lt
   refine evalExpr_arrow ⟨World.pushArrow hr.world hE, Extends.pushObj _, _, rfl, ?_⟩
+  exact hcert s _ E _ (arrowObj (.mk none ps r b .arrow) E st.intrinsics.functionPrototype)
+    (World.pushArrow hr.world hE) (hPx s st _ E hE (hP L E es s st hr) (Extends.pushObj _))
+    (by simp [State.obj?]) rfl
+
+/-- An arrow function expression passed to a function: as `simCb_arrow`, with the closure at a
+new location. -/
+theorem simCb_arrow_fresh {α β : Type} [Args α] [Prim β] {ps : List Pattern} {r : Option Pattern} {b : List Stmt}
+    {P : σ → State → EnvLoc → Prop} {m : σ → α → β}
+    (hP : ∀ L E es s st, RepL Δ L (E :: es) scs s st → P s st E)
+    (hPx : ∀ s st st' E, E < st.envs.size → P s st E → Extends st st' → P s st' E)
+    (hcert : ∀ s st E l o, World st → P s st E → st.obj? l = some o →
+      o.kind = .closure { code := .function (.mk none ps r b .arrow), env := E, kind := .arrow, homeObject := none } →
+      Callback st [] l (m s)) :
+    ∀ L E es s st, RepL Δ L (E :: es) scs s st →
+      Total (evalExpr · E (.function (.mk none ps r b .arrow))) ⟨fun v st' => World st' ∧ Extends st st' ∧
+        ∃ l, v = .object l ∧ st.objs.size ≤ l ∧ Callback st' [] l (m s), fun _ _ => False⟩ st := by
+  intro L E es s st hr
+  have hE := hr.env_lt
+  refine evalExpr_arrow ⟨World.pushArrow hr.world hE, Extends.pushObj _, _, rfl, Nat.le_refl _, ?_⟩
   exact hcert s _ E _ (arrowObj (.mk none ps r b .arrow) E st.intrinsics.functionPrototype)
     (World.pushArrow hr.world hE) (hPx s st _ E hE (hP L E es s st hr) (Extends.pushObj _))
     (by simp [State.obj?]) rfl

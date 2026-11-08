@@ -1181,7 +1181,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (ts.isIdentifier(e) && captured(e, scs)) {
         const c = captured(e, scs)!;
         if (isObj(c.ty) || isFn(c.ty)) fail(e, 'an object is used as a value');
-        return { kind: c.ty.k as Kind, model: `some ${q(c.name)}`, proof: `(pure_outer ${S} (Δ := Δ) (x := ${str(c.name)}) (by decide) (by decide) hcap.${q(c.name)} hcap.${q(c.name + '_ok')})` };
+        return { kind: c.ty.k as Kind, model: `some ${q(c.name)}`, proof: `(pure_outer ${S} (Δ := Δ) (x := ${str(c.name)}) (by decide) (by decide) hcap.${q(c.name + '_var')} hcap.${q(c.name + '_ok')})` };
       }
       if (ts.isIdentifier(e)) {
         const sl = find(scs, e);
@@ -1552,7 +1552,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const sl = findName(scs, v.name);
         if (isFn(v.ty)) return `(cbName_var ${SCS(scs)} (Δ := Δ) (sl := ${slotLit(sl)}) ${inScope} rfl (fun _ => rfl) ${q('hpin_' + v.name)} ${q('hcb_' + v.name)} L E es s st hr)`;
         if (v.ty.k === 'arr') return `⟨L ${varLit(v)}, hr.read_obj (sl := ${slotLit(sl)}) ${inScope} rfl rfl rfl, hr.holds ⟨${slotLit(sl)}, ${inScope}, rfl, rfl⟩ rfl rfl⟩`;
-        return `(by rw [hr.read (sl := ${slotLit(sl)}) ${inScope} rfl]; rfl), (hr.oks _ ⟨${slotLit(sl)}, ${inScope}, rfl, rfl⟩)`;
+        return `hr.read (sl := ${slotLit(sl)}) ${inScope} rfl, (hr.oks _ ⟨${slotLit(sl)}, ${inScope}, rfl, rfl⟩)`;
       });
       return {
         model: `(${an}${capArgs ? ' ' + capArgs : ''})`,
@@ -1755,20 +1755,41 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (V(g)) fail(e, `the variable ${g} shadows the function`);
       const callArgsTs = [...(uc.recv ? [uc.recv] : []), ...uc.args];
       if (callArgsTs.length !== gi.params.length) fail(e, `${g} takes ${gi.params.length - (uc.recv ? 1 : 0)} arguments`);
-      const binds: string[] = [], callArgs: string[] = [], steps: string[] = [], specHyps: string[] = [], objLocs: string[] = [], objFrom: string[] = [];
-      const argObjs: { sl?: Slot; written: boolean; loc: string; holds: string; realm: string; tempIdx?: number }[] = [];
+      const binds: string[] = [], callArgs: string[] = [], steps: string[] = [], objLocs: string[] = [], objFrom: string[] = [];
+      const argObjs: { sl?: Slot; written: boolean; loc: string; holds: string; realm: string; tempIdx?: number; idx: number }[] = [];
+      /** The callback arguments: the location of the closure and the hypotheses of the callee's `Spec`. */
+      const fnArgs: { idx: number; loc: string; hyps: string[] }[] = [];
+      const intHyps: [number, string][] = [];
       let st = 'st', hr = 'hr', k = 0, hxs = '(Extends.refl st)';
       const temps: { holds: string; idx: number }[] = [];
       let weak = false;
       callArgsTs.forEach((a, i) => {
         const p = gi.params[i];
+        if (fnArgs.length && (isObj(p.ty) && !(ts.isIdentifier(strip(a)) && V((strip(a) as ts.Identifier).text)))) fail(a, 'the arguments after a callback are variables or scalars');
+        if (isFn(p.ty)) {
+          const x = strip(a);
+          if (!ts.isArrowFunction(x)) fail(a, 'a callback argument is an arrow function');
+          if (gi.writes.some(w => w)) fail(a, `${g} writes its arguments and takes no callback`);
+          const ft = p.ty as Extract<Ty, { k: 'fn' }>;
+          const ac = arrowCb(x as ts.ArrowFunction, scs, ft.params, ft.res);
+          const j = k++;
+          callArgs.push(ac.model);
+          steps.push(`refine argsK_eff (Total.mono (${ac.proof.replace('(simCb_arrow ', '(simCb_arrow_fresh ')} L E es s ${st} ${hr}) (fun v st${j} ⟨hw${j}, hx${j}, l${j}, hv${j}, hl${j}, hcb${j}⟩ => ⟨hw${j}, hx${j}, ?_⟩) (fun _ _ h => h))`);
+          steps.push(`subst hv${j}`);
+          for (const tp of temps) steps.push(`replace hd${tp.idx} := hd${tp.idx}.kept hx${j}.kept`);
+          steps.push(`have hr${j} := ${hr}.extend hw${j} hx${j}`);
+          fnArgs.push({ idx: i, loc: `l${j}`, hyps: [`hcb${j}`, `(Nat.le_trans (${hr}.realm.objs_size) hl${j})`] });
+          objFrom.push(`(.inl (Nat.le_trans ${hxs}.objs_size hl${j}))`);
+          st = `st${j}`; hr = `hr${j}`; hxs = `(${hxs}.trans hx${j})`;
+          return;
+        }
         if (isObj(p.ty)) {
           const x = strip(a);
           if ((ts.isIdentifier(x) && V(x.text)) || x.kind === ts.SyntaxKind.ThisKeyword) {
             const sl = find(scs, x);
             if (!tyEq(sl.v.ty, p.ty)) fail(a, `expected ${JSON.stringify(p.ty)}`);
             if (argObjs.some(o => o.sl?.v === sl.v)) fail(a, `the object ${sl.v.name} is passed twice`);
-            argObjs.push({ sl, written: gi.writes[i], loc: `(L ${varLit(sl.v)})`, holds: '', realm: '' });
+            argObjs.push({ sl, written: gi.writes[i], loc: `(L ${varLit(sl.v)})`, holds: '', realm: '', idx: i });
             callArgs.push(`s.${q(sl.v.name)}`);
             steps.push(`refine argsK_pure (evalP_objVar ${hr} (sl := ${slotLit(sl)}) ${inScope} rfl rfl) ?_`);
             objLocs.push(`(L ${varLit(sl.v)})`);
@@ -1789,7 +1810,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
             steps.push(`have hr${j} := ${hr}.extend hw${j} hx${j}`);
             steps.push(`have hfr${j} : ObjFrom Δ L ${scsLit(scs)} s st ${o.weak} l${j} := hf${j}.extend ${hxs}.objs_size`);
             temps.push({ holds: `hd${j}`, idx: j });
-            argObjs.push({ written: false, loc: `l${j}`, holds: `hd${j}`, realm: `(ObjFrom.realm hr hfr${j})`, tempIdx: j });
+            argObjs.push({ written: false, loc: `l${j}`, holds: `hd${j}`, realm: `(ObjFrom.realm hr hfr${j})`, tempIdx: j, idx: i });
             objLocs.push(`l${j}`);
             objFrom.push(`hfr${j}`);
             if (o.weak) weak = true;
@@ -1801,15 +1822,18 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           binds.push(`(${v.model}).bind fun ${x} =>`);
           callArgs.push(x);
           steps.push(`obtain ⟨${x}, h${x}, hm⟩ := Option.bind_eq_some_iff.1 hm`, `have e${x} := ${v.proof} L E es s ${st} ${x} ${hr} h${x}`, `refine argsK_pure e${x}.1 ?_`);
-          if (p.ty.k === 'int') specHyps.push(`e${x}.2`);
+          if (p.ty.k === 'int') intHyps.push([i, `e${x}.2`]);
         }
       });
       // The hypotheses of the callee's `Spec` for its object parameters, in the final state.
-      const objHyps: string[] = [];
+      // The hypotheses of the callee's `Spec`, in the order of its parameters.
+      const byParam: string[][] = callArgsTs.map(() => []);
       for (const o of argObjs) {
-        if (o.sl) objHyps.push(`(${hr}.holds ⟨${slotLit(o.sl)}, by decide, rfl, rfl⟩ rfl rfl)`, `(${hr}.objs ${varLit(o.sl.v)} ⟨${slotLit(o.sl)}, by decide, rfl, rfl⟩ rfl).2.1`);
-        else objHyps.push(o.holds, `(ObjFrom.realm hr hfr${o.tempIdx})`);
+        if (o.sl) byParam[o.idx].push(`(${hr}.holds ⟨${slotLit(o.sl)}, by decide, rfl, rfl⟩ rfl rfl)`, `(${hr}.objs ${varLit(o.sl.v)} ⟨${slotLit(o.sl)}, by decide, rfl, rfl⟩ rfl).2.1`);
+        else byParam[o.idx].push(o.holds, `(ObjFrom.realm hr hfr${o.tempIdx})`);
       }
+      for (const [i, h] of intHyps) byParam[i].push(h);
+      for (const fa of fnArgs) byParam[fa.idx].push(...fa.hyps);
       const distinct: string[] = [];
       for (let a = 0; a < argObjs.length; a++) for (let b = a + 1; b < argObjs.length; b++) {
         if (!argObjs[a].written && !argObjs[b].written) continue;
@@ -1823,7 +1847,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const model = `${binds.join(' ')} (${callee} ${callArgs.join(' ')}).map fun r => ${mode === 'stmt' ? s1 : mode === 'obj' ? comp(0) : `(${comp(0)}, ${s1})`}`.trim();
       callSites.push({ g, node: e, binds: [...binds], args: [...callArgs] });
       const spec = gi.scc.includes(name) ? `(${q('hrec_' + g)} ${callArgs.map(() => '_').join(' ')} _ hcall)` : `(${linkOf(g)} hcall)`;
-      const apply = `(${spec} ${st} ${objLocs.join(' ')} ${hr}.world ${hr}.realmWorld ${hr}.realm hc${envOf(g)} ${[...objHyps, ...specHyps, ...distinct].join(' ')})`;
+      const apply = `(${spec} ${st} ${[...objLocs, ...fnArgs.map(fa => fa.loc)].join(' ')} ${hr}.world ${hr}.realmWorld ${hr}.realm hc${envOf(g)} ${[...byParam.flat(), ...distinct].join(' ')})`;
       let final: string;
       if (effs.length) {
         const effList = `[${effs.map((sl, i) => `(${varLit(sl.v)}, ${comp(i + 1)}.toList.map Enc.enc)`).join(', ')}]`;
@@ -1835,7 +1859,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (mode === 'obj') fail(e, 'a call that writes its arguments returns no object');
         final = `exact RepL.ofCall ${hr} ${effList} ${hlive} ${hwr} ${hval}\n    (by intro y hy; cases y <;> first | rfl | exact (hy (by simp)).elim) ${hq}\n    ${apply}`;
       } else if (mode === 'obj') {
-        final = `exact Total.mono ${apply}\n    (fun v st' hp => callPost_obj hp ${hxs}.objs_size ${objLocs.length ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${objLocs.map(() => 'rfl').join(' | ')} <;> first ${objFrom.filter(x => x !== 'none').map(x => `| exact ${x}`).join(' ')})` : '(by intro p hp; simp at hp)'}) (fun _ _ h => h)`;
+        const locs = [...objLocs, ...fnArgs.map(fa => fa.loc)];
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => callPost_obj hp ${hxs}.objs_size ${locs.length ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${locs.map(() => 'rfl').join(' | ')} <;> first ${objFrom.filter(x => x !== 'none').map(x => `| exact ${x}`).join(' ')})` : '(by intro p hp; simp at hp)'}) (fun _ _ h => h)`;
         if (objFrom.includes('none')) fail(e, 'a call returning an object takes no object its caller writes');
       } else if (mode === 'stmt') {
         final = `exact Total.mono ${apply}\n    (fun v st' hp => ${hr}.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1))) (fun _ _ h => h)`;
@@ -2477,7 +2502,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const eff = effect(st.expression, scs);
         return { model: eff.model, proof: `(sim_expr (ρ := R) ${eff.proof} ${A})`, after: scs };
       }
-      if (ts.isThrowStatement(st)) return { model: 'SM.stuck', proof: mono(`(sim_throw ${S} (Δ := Δ) (ρ := R) ${A})`), after: scs };
+      if (ts.isThrowStatement(st)) return { model: 'SM.stuck', proof: mono(`(sim_throw ${S} (Δ := Δ) (ρ := R) (· = ${scsLit(scs)}))`), after: scs };
       if (ts.isEmptyStatement(st)) return { model: 'SM.skip', proof: `(sim_empty (σ := State) (ρ := R) (Δ := Δ) (scs := ${scsLit(scs)}) ${A})`, after: scs };
       if (ts.isBlock(st)) {
         const sc = lexical(st.statements);
@@ -2690,10 +2715,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const fieldsOf = (v: Var) => isFn(v.ty)
         ? [`  ${q(v.name)} : ∃ l, lookupVar st E ${str(v.name)} = some (.object l) ∧ Callback st [] l ${q(v.name)}`]
         : v.ty.k === 'arr' ? [`  ${q(v.name)} : ∃ l, lookupVar st E ${str(v.name)} = some (.object l) ∧ DenseArray st l (${q(v.name)}.toList.map Enc.enc)`]
-        : [`  ${q(v.name)} : lookupVar st E ${str(v.name)} = some (Enc.enc ${q(v.name)})`, `  ${q(v.name + '_ok')} : Enc.ok ${q(v.name)}`];
+        : [`  ${q(v.name + '_var')} : lookupVar st E ${str(v.name)} = some (Enc.enc ${q(v.name)})`, `  ${q(v.name + '_ok')} : Enc.ok ${q(v.name)}`];
       const kept = (v: Var) => isFn(v.ty) ? [`h.${q(v.name)}.elim fun l ⟨hl, hc⟩ => ⟨l, (lookupVar_extends hx hE _).trans hl, hc.later (KeepsBut.of_extends hx)⟩`]
         : v.ty.k === 'arr' ? [`h.${q(v.name)}.elim fun l ⟨hl, hd⟩ => ⟨l, (lookupVar_extends hx hE _).trans hl, hd.kept hx.kept⟩`]
-        : [`(lookupVar_extends hx hE _).trans h.${q(v.name)}`, `h.${q(v.name + '_ok')}`];
+        : [`(lookupVar_extends hx hE _).trans h.${q(v.name + '_var')}`, `h.${q(v.name + '_ok')}`];
       const af = f as ts.ArrowFunction;
       lines.push(`\n/-- The arrow function. -/\ndef stmts : List Stmt := [.return (some ${deep(af.body as ts.Expression)})]\n\ndef «fn» : JS.Function := .mk none [${af.parameters.map(p => `.ident ${str((p.name as ts.Identifier).text)}`).join(', ')}] none stmts .arrow`);
       lines.push(`\n/-- The variables the arrow function captures, as the records of its closure's environment \`E\` hold them in \`st\`. -/\nstructure Captured ${capB} (st : JS.State) (E : EnvLoc) : Prop where\n${arrowInfo.captured.flatMap(fieldsOf).join('\n')}`);

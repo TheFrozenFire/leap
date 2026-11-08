@@ -246,3 +246,30 @@ test('a class has a state structure, its invariant, and per member a model over 
     rmSync(dir, { recursive: true });
   }
 });
+
+test('a callback parameter is a function of its model with a Callback hypothesis; an arrow argument is its own unit; unsupported function values are rejected at their source', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
+  try {
+    for (const [name, source, diagnostic] of [
+      ['stored', 'export function stored(xs: number[]): number {\n  const f: (x: number) => boolean = x => x > 0;\n  return xs.length;\n}\n', /stored\.ts:2:\d+: a function value is a parameter or an argument/],
+      ['generic', 'export function generic(xs: number[], f: <T>(x: T) => boolean): number {\n  return xs.length;\n}\n', /generic\.ts:1:\d+: callback types are not generic/],
+      ['returns', 'export function returns(xs: number[], f: (x: number) => number[]): number {\n  return xs.length;\n}\n', /returns\.ts:1:\d+: a callback returns a number, a Boolean or a string/],
+    ]) {
+      const file = join(dir, `${name}.ts`);
+      writeFileSync(file, source);
+      assert.throws(() => generate(file, new Map()), error => {
+        assert.match(error.message, diagnostic);
+        return true;
+      });
+    }
+    const output = generate(fileURLToPath(new URL('../examples/generated/callbacks.ts', import.meta.url)), new Map());
+    assert.match(output, /def «countAll» \(«xs» : Array JS\.Number\) \(«pred» : \(JS\.Number → Bool\)\) : Option \(Int\) :=/);
+    assert.match(output, /Callback s \[\] «predL» «pred»/);
+    assert.match(output, /namespace «countAbove\.arrow_1»/);
+    assert.match(output, /structure Captured \(«bound» : JS\.Number\) \(st : JS\.State\) \(E : EnvLoc\) : Prop where/);
+    assert.match(output, /simCb_arrow_fresh/);
+    assert.match(output, /ts_obligation «countAbove»\.countAll_1\.requires /);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});

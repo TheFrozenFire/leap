@@ -139,7 +139,7 @@ variable {α β : Type} [Prim α] [Prim β] {s₀ : State} {l a : Loc} {xs : Arr
 theorem Callback.elem1 {m : α → β} (h : Callback s₀ [] l m) : ElemCallback s₀ l a xs fun x _ => m x :=
   ⟨h.closure, fun s hw hk hd k hk' thisV hv => h.call s hw hk _ _ thisV ⟨_, _, rfl, rfl⟩ hv (by
     intro v hv'
-    simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hv'
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv'
     rcases hv' with rfl | rfl | rfl
     · exact Prim.valid _ _
     · trivial
@@ -150,7 +150,7 @@ theorem Callback.elem2 {m : α × Number → β} (h : Callback s₀ [] l m) :
   ⟨h.closure, fun s hw hk hd k hk' thisV hv => h.call s hw hk _ _ thisV
     ⟨_, _, rfl, rfl, _, _, rfl, rfl⟩ hv (by
     intro v hv'
-    simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hv'
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv'
     rcases hv' with rfl | rfl | rfl
     · exact Prim.valid _ _
     · trivial
@@ -161,7 +161,7 @@ theorem Callback.elem3 {m : α × Number × Array α → β} (h : Callback s₀ 
   ⟨h.closure, fun s hw hk hd k hk' thisV hv => h.call s hw hk _ _ thisV
     ⟨_, _, rfl, rfl, _, _, rfl, rfl, _, _, rfl, a, rfl, hd⟩ hv (by
     intro v hv'
-    simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hv'
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv'
     rcases hv' with rfl | rfl | rfl
     · exact Prim.valid _ _
     · trivial
@@ -193,7 +193,7 @@ theorem total_elemCall {γ : Type} {s₀ st : State} {l cl : Loc} {xs : Array α
   have hval : (xs.toList.map Enc.enc)[i] = Enc.enc xs[i] := by simp
   simp only [hval, Builtins.Array.num, callValue, bind_assoc]
   refine Total.bind_run (fun _ => run_isCallable_closure ho' hc) ?_
-  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind]
+  simp only [↓reduceIte]
   refine Total.bind (Total.succ (Total.mono (hcb.2 st hw (KeepsBut.of_extends hx) hd i hi thisV hthis)
     (fun v st' hv => ?_) (fun _ _ h => h.elim)))
   obtain ⟨rfl, hw', hx'⟩ := hv
@@ -209,7 +209,7 @@ theorem run_hasIndex_dense {st : State} {l : Loc} {vals : List Value} (hw : Worl
 /-- Defining the next index of an array the call allocated after `s₀`, of length `n`, keeps a world. -/
 theorem createIndex_next {s₀ st : State} {R n : Nat} {vals : List Value} {v : Value}
     (hw₀ : World s₀) (hx : Extends s₀ st) (hw : World st) (hR : st.obj? R = some (arrayPrefix st.intrinsics.arrayPrototype n vals))
-    (hRge : s₀.objs.size ≤ R) (hn : vals.length < n ∨ n = vals.length) (hlen : vals.length < 2^32 - 1) (hvals : ∀ w ∈ vals, w.Valid st) (hv : v.Valid st) (k : Nat) :
+    (hRge : s₀.objs.size ≤ R) (hlen : vals.length < 2^32 - 1) (hvals : ∀ w ∈ vals, w.Valid st) (hv : v.Valid st) (k : Nat) :
     let st' : State := { st with objs := st.objs.set! R (arrayPrefix st.intrinsics.arrayPrototype (max n (vals.length + 1)) (vals ++ [v])) }
     run (Builtins.Array.createIndex (callFunction k) R vals.length v) st = (.ok (), st') ∧ World st' ∧ Extends s₀ st' := by
   intro st'
@@ -270,6 +270,7 @@ def someI (xs : Array α) (f : α → Nat → Bool) : Bool := (findIdxI xs f).is
 /-- `xs.every(f)`. -/
 def everyI (xs : Array α) (f : α → Nat → Bool) : Bool := (findIdxI xs fun x k => !f x k).isNone
 
+omit [Prim α] in
 theorem filterUpTo_size_le (xs : Array α) (f : α → Nat → Bool) : ∀ i, (filterUpTo xs f i).size ≤ i
   | 0 => by simp [filterUpTo]
   | i + 1 => by
@@ -279,10 +280,12 @@ theorem filterUpTo_size_le (xs : Array α) (f : α → Nat → Bool) : ∀ i, (f
     · split <;> simp <;> omega
     · omega
 
+omit [Prim α] [Prim β] in
 theorem mapUpTo_size (xs : Array α) (f : α → Nat → β) : ∀ i, i ≤ xs.size → (mapUpTo xs f i).size = i
   | 0, _ => by simp [mapUpTo]
   | i + 1, h => by simp [mapUpTo, show i < xs.size by omega, mapUpTo_size xs f i (by omega)]
 
+omit [Prim α] in
 theorem findIdxUpTo_some {xs : Array α} {f : α → Nat → Bool} {i k : Nat} (h : findIdxUpTo xs f i = some k) :
     ∀ j, i ≤ j → findIdxUpTo xs f j = some k := by
   intro j hj
@@ -310,7 +313,7 @@ theorem total_filter {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat �
   have hfind : (["find", "findIndex", "findLast", "findLastIndex"].contains "filter") = false := by decide
   apply Total.of_succ
   simp (config := { decide := true }) only [Builtins.Array.iterate, Builtins.Object.toObject, arg,
-    List.getD_cons_zero, List.getD_cons_succ, Bool.false_eq_true, ↓reduceIte, pure_bind, Bool.false_or, hfind]
+    List.getD_cons_zero, List.getD_cons_succ, ↓reduceIte, pure_bind, Bool.false_or, hfind]
   refine Total.bind_run (fun _ => run_lengthOfArrayLike hd (by simpa using hn)) ?_
   refine Total.bind_run (fun _ => run_isCallable_closure ho hc) ?_
   simp only [↓reduceIte, List.length_map, Array.length_toList]
@@ -341,7 +344,7 @@ theorem total_filter {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat �
       exact Total.pure ⟨by rw [hsucc, hfi]; rfl, hw', hxst.trans hx', by rw [hsucc, hfi]; exact hR'⟩
     · simp only [Enc.enc, toBoolean, ↓reduceIte]
       have hsz := filterUpTo_size_le xs f i
-      have hc := createIndex_next (v := Enc.enc xs[i]) hw (hxst.trans hx') hw' hR' (Nat.le_refl _) (.inr rfl)
+      have hc := createIndex_next (v := Enc.enc xs[i]) hw (hxst.trans hx') hw' hR' (Nat.le_refl _)
         (by simp; omega) (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid _ _)
         (Prim.valid _ _)
       simp only [List.length_map, Array.length_toList] at hc
@@ -365,8 +368,7 @@ theorem total_map {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → �
   have hfind : (["find", "findIndex", "findLast", "findLastIndex"].contains "map") = false := by decide
   apply Total.of_succ
   simp (config := { decide := true }) only [Builtins.Array.iterate, Builtins.Object.toObject, arg,
-    List.getD_cons_zero, List.getD_cons_succ, Bool.false_eq_true, ↓reduceIte, pure_bind, Bool.false_or, hfind,
-    Bool.or_true]
+    List.getD_cons_zero, List.getD_cons_succ, ↓reduceIte, pure_bind, Bool.false_or, hfind]
   refine Total.bind_run (fun _ => run_lengthOfArrayLike hd (by simpa using hn)) ?_
   refine Total.bind_run (fun _ => run_isCallable_closure ho hc) ?_
   simp only [↓reduceIte, List.length_map, Array.length_toList]
@@ -394,7 +396,7 @@ theorem total_map {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → �
       rw [hx'.obj R (lt_of_obj? hR), hR, hx'.intrinsics]
     have hsz := mapUpTo_size xs f i (by omega)
     have hc := createIndex_next (v := Enc.enc (f xs[i] i)) hw (hxst.trans hx') hw' hR' (Nat.le_refl _)
-      (.inl (by simp; omega)) (by simp; omega)
+      (by simp; omega)
       (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid _ _) (Prim.valid _ _)
     simp only [List.length_map, Array.length_toList, hsz] at hc
     refine Total.bind_step (fun k => (hc (k + 1)).1) (Total.pure ⟨rfl, (hc 0).2.1, (hc 0).2.2, ?_⟩)
@@ -420,7 +422,7 @@ theorem total_some {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → 
   apply Total.of_succ
   simp (config := { decide := true }) only [Builtins.Array.iterate, Builtins.Object.toObject, arg,
     List.getD_cons_zero, List.getD_cons_succ, Bool.false_eq_true, ↓reduceIte, pure_bind, Bool.false_or, hfind,
-    Bool.or_true, Bool.true_and, Bool.false_and]
+    Bool.false_and]
   refine Total.bind_run (fun _ => run_lengthOfArrayLike hd (by simpa using hn)) ?_
   refine Total.bind_run (fun _ => run_isCallable_closure ho hc) ?_
   simp only [↓reduceIte, List.length_map, Array.length_toList]
@@ -440,9 +442,9 @@ theorem total_some {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → 
     have hsucc : findIdxUpTo xs f (i + 1) = if f xs[i] i then some i else none := by
       simp [findIdxUpTo, hR, hi]
     cases hfi : f xs[i] i
-    · simp only [Enc.enc, toBoolean, Bool.false_eq_true, ↓reduceIte]
+    · simp only [Enc.enc, toBoolean]
       exact Total.pure ⟨rfl, hw', hxst.trans hx', by rw [hsucc, hfi]; rfl⟩
-    · simp only [Enc.enc, toBoolean, ↓reduceIte]
+    · simp only [Enc.enc, toBoolean]
       refine Total.pure (Total.pure ⟨?_, hw', hxst.trans hx'⟩)
       have := findIdxUpTo_some (k := i) (by rw [hsucc, hfi]; rfl) xs.size (by omega)
       simp [someI, findIdxI, this]
@@ -463,7 +465,7 @@ theorem total_every {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat →
   apply Total.of_succ
   simp (config := { decide := true }) only [Builtins.Array.iterate, Builtins.Object.toObject, arg,
     List.getD_cons_zero, List.getD_cons_succ, Bool.false_eq_true, ↓reduceIte, pure_bind, Bool.false_or, hfind,
-    Bool.or_true, Bool.true_and, Bool.false_and]
+    Bool.false_and]
   refine Total.bind_run (fun _ => run_lengthOfArrayLike hd (by simpa using hn)) ?_
   refine Total.bind_run (fun _ => run_isCallable_closure ho hc) ?_
   simp only [↓reduceIte, List.length_map, Array.length_toList]
@@ -483,7 +485,7 @@ theorem total_every {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat →
     have hsucc : findIdxUpTo xs (fun x k => !f x k) (i + 1) = if !f xs[i] i then some i else none := by
       simp [findIdxUpTo, hR, hi]
     cases hfi : f xs[i] i
-    · simp only [Enc.enc, toBoolean, Bool.not_false, Bool.and_true, ↓reduceIte]
+    · simp only [Enc.enc, toBoolean, Bool.not_false, Bool.and_true]
       refine Total.pure (Total.pure ⟨?_, hw', hxst.trans hx'⟩)
       have := findIdxUpTo_some (k := i) (by rw [hsucc, hfi]; rfl) xs.size (by omega)
       simp [everyI, findIdxI, this]
@@ -505,8 +507,8 @@ theorem total_find {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → 
   have hfind : (["find", "findIndex", "findLast", "findLastIndex"].contains "find") = true := by decide
   apply Total.of_succ
   simp (config := { decide := true }) only [Builtins.Array.iterate, Builtins.Object.toObject, arg,
-    List.getD_cons_zero, List.getD_cons_succ, Bool.false_eq_true, ↓reduceIte, pure_bind, Bool.false_or, hfind,
-    Bool.or_true, Bool.true_and, Bool.false_and]
+    List.getD_cons_zero, List.getD_cons_succ, ↓reduceIte, pure_bind, hfind,
+    Bool.true_and]
   refine Total.bind_run (fun _ => run_lengthOfArrayLike hd (by simpa using hn)) ?_
   refine Total.bind_run (fun _ => run_isCallable_closure ho hc) ?_
   simp only [↓reduceIte, List.length_map, Array.length_toList]
@@ -531,7 +533,7 @@ theorem total_find {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → 
     · simp only [Enc.enc, toBoolean, ↓reduceIte]
       refine Total.pure (Total.pure ⟨?_, hw', hxst.trans hx'⟩)
       have := findIdxUpTo_some (k := i) (by rw [hsucc, hfi]; rfl) xs.size (by omega)
-      simp [findI, findIdxI, this, Enc.enc, Array.getElem?_eq_getElem hi]
+      simp [findI, findIdxI, this, Array.getElem?_eq_getElem hi]
   · intro b st ⟨hb, hwst, hxst, hR⟩
     subst hb
     exact Total.pure ⟨by simp [findI, findIdxI, hR, Enc.enc], hwst, hxst⟩
@@ -548,8 +550,7 @@ theorem total_findIndex {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat
   have hfind : (["findIndex", "findIndex", "findLast", "findLastIndex"].contains "findIndex") = true := by decide
   apply Total.of_succ
   simp (config := { decide := true }) only [Builtins.Array.iterate, Builtins.Object.toObject, arg,
-    List.getD_cons_zero, List.getD_cons_succ, Bool.false_eq_true, ↓reduceIte, pure_bind, Bool.false_or, hfind,
-    Bool.or_true, Bool.true_and, Bool.false_and]
+    List.getD_cons_zero, List.getD_cons_succ, ↓reduceIte, pure_bind]
   refine Total.bind_run (fun _ => run_lengthOfArrayLike hd (by simpa using hn)) ?_
   refine Total.bind_run (fun _ => run_isCallable_closure ho hc) ?_
   simp only [↓reduceIte, List.length_map, Array.length_toList]
@@ -569,12 +570,12 @@ theorem total_findIndex {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat
     have hsucc : findIdxUpTo xs f (i + 1) = if f xs[i] i then some i else none := by
       simp [findIdxUpTo, hR, hi]
     cases hfi : f xs[i] i
-    · simp only [Enc.enc, toBoolean, Bool.false_eq_true, ↓reduceIte]
+    · simp only [Enc.enc, toBoolean]
       exact Total.pure ⟨rfl, hw', hxst.trans hx', by rw [hsucc, hfi]; rfl⟩
-    · simp only [Enc.enc, toBoolean, ↓reduceIte]
+    · simp only [Enc.enc, toBoolean]
       refine Total.pure (Total.pure ⟨?_, hw', hxst.trans hx'⟩)
       have := findIdxUpTo_some (k := i) (by rw [hsucc, hfi]; rfl) xs.size (by omega)
-      simp [findIndexI, findIdxI, this, Enc.enc, Builtins.Array.num, Number.ofNat_eq_ofInt]
+      simp [findIndexI, findIdxI, this, Builtins.Array.num, Number.ofNat_eq_ofInt]
   · intro b st ⟨hb, hwst, hxst, hR⟩
     subst hb
     exact Total.pure ⟨by simp [findIndexI, findIdxI, hR, Enc.enc], hwst, hxst⟩
@@ -631,7 +632,7 @@ theorem total_reduce {s : State} {l cl : Loc} {xs : Array α} {g : β → α →
   simp only [List.length_map, Array.length_toList] at hn
   obtain ⟨o, c, ho, hc⟩ := hcb.1
   simp (config := { decide := true }) only [Builtins.Array.reduce, Builtins.Object.toObject, arg,
-    List.getD_cons_zero, List.getD_cons_succ, Bool.false_eq_true, ↓reduceIte, pure_bind, List.length_cons]
+    List.getD_cons_zero, List.getD_cons_succ, ↓reduceIte, pure_bind, List.length_cons]
   refine Total.bind_run (fun _ => run_lengthOfArrayLike hd (by simpa using hn)) ?_
   refine Total.bind_run (fun _ => run_isCallable_closure ho hc) ?_
   simp only [↓reduceIte, List.length_map, Array.length_toList, show rest.length + 1 + 1 ≥ 2 by omega,
@@ -713,7 +714,7 @@ theorem total_forEach {γ : Type} {s : State} {l cl : Loc} {rest : List Value} {
     have hval : (xs.toList.map Enc.enc)[i] = Enc.enc xs[i] := by simp
     simp only [hval, Builtins.Array.num, callValue, bind_assoc]
     refine Total.bind_run (fun _ => run_isCallable_closure ho' hc') ?_
-    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind]
+    simp only [↓reduceIte]
     refine Total.bind (Total.succ (Total.mono (hcb.2 _ st i hi _ hPst (by simpa [arg] using hthis _ st hPst))
       (fun v st' hv => ?_) (fun _ _ h => h.elim)))
     exact Total.pure ⟨rfl, by simpa [stepUpTo, hi] using hv⟩
@@ -740,6 +741,7 @@ theorem run_integer_undefined {call : CallFn} {b : Nat} {s : State} :
     run (Builtins.Array.integer call .undefined b) s = (.ok 0, s) := by
   simp [Builtins.Array.integer, toNumber, nan_toIntegerOrInfinity_isZero]
 
+omit [Prim α] in
 theorem any_take_succ (xs : Array α) (p : α → Bool) {i : Nat} (hi : i < xs.size) :
     (xs.toList.take (i + 1)).any p = ((xs.toList.take i).any p || p xs[i]) := by
   rw [List.take_add_one, List.any_append]
@@ -755,15 +757,14 @@ theorem total_includes {s : State} {l : Loc} {xs : Array α} {v : α}
   have hm1 : ("includes" == "lastIndexOf") = false := by decide
   have hm2 : ("includes" == "includes") = true := by decide
   simp (config := { decide := true }) only [Builtins.Array.search, Builtins.Object.toObject, arg,
-    List.getD_cons_zero, List.getD_cons_succ, List.getD_nil, Bool.false_eq_true, ↓reduceIte, pure_bind,
-    Bool.false_and, Bool.true_or, Bool.not_false, Bool.true_and]
+    List.getD_cons_zero, List.getD_cons_succ, List.getD_nil, ↓reduceIte, pure_bind]
   refine Total.bind_run (fun _ => run_lengthOfArrayLike hd (by simpa using hn)) ?_
   simp only [List.length_map, Array.length_toList]
   by_cases h0 : xs.size = 0
   · have : xs = #[] := Array.eq_empty_of_size_eq_zero h0
     subst this
     exact Total.pure ⟨by simp [includesA, Enc.enc], rfl⟩
-  simp only [h0, beq_iff_eq, decide_false, Bool.false_eq_true, ↓reduceIte]
+  simp only [h0, beq_iff_eq, ↓reduceIte]
   refine Total.bind_run (fun _ => run_integer_undefined) ?_
   simp only [hm1, hm2, Int.ofNat_eq_natCast, Bool.false_and, Bool.not_false, Bool.true_and, Bool.false_eq_true,
     ↓reduceIte, show ¬ ((0 : Int) ≥ (xs.size : Int)) by omega, decide_false, show ¬ ((0 : Int) < 0) by omega,
@@ -809,15 +810,14 @@ theorem total_indexOf {s : State} {l : Loc} {xs : Array α} {v : α}
   have hm1 : ("indexOf" == "lastIndexOf") = false := by decide
   have hm2 : ("indexOf" == "includes") = false := by decide
   simp (config := { decide := true }) only [Builtins.Array.search, Builtins.Object.toObject, arg,
-    List.getD_cons_zero, List.getD_cons_succ, List.getD_nil, Bool.false_eq_true, ↓reduceIte, pure_bind,
-    Bool.false_and, Bool.false_or, Bool.not_false, Bool.true_and]
+    List.getD_cons_zero, List.getD_cons_succ, List.getD_nil, ↓reduceIte, pure_bind]
   refine Total.bind_run (fun _ => run_lengthOfArrayLike hd (by simpa using hn)) ?_
   simp only [List.length_map, Array.length_toList]
   by_cases h0 : xs.size = 0
   · have : xs = #[] := Array.eq_empty_of_size_eq_zero h0
     subst this
     exact Total.pure ⟨by simp [indexOfA, findIndexI, findIdxI, findIdxUpTo, Enc.enc], rfl⟩
-  simp only [h0, beq_iff_eq, decide_false, Bool.false_eq_true, ↓reduceIte]
+  simp only [h0, beq_iff_eq, ↓reduceIte]
   refine Total.bind_run (fun _ => run_integer_undefined) ?_
   simp only [hm1, hm2, Int.ofNat_eq_natCast, Bool.false_and, Bool.not_false, Bool.true_and, Bool.false_eq_true,
     Bool.false_or, ↓reduceIte, show ¬ ((0 : Int) ≥ (xs.size : Int)) by omega, decide_false,

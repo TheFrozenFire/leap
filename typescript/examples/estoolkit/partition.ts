@@ -31,7 +31,8 @@ export function partition(
   const falsy: number[] = [];
 
   /**
-   * @invariant i <= arr.length && same(truthy, arr.slice(0, i).filter((x, j) => isInTruthy(x, j, arr))) &&
+   * @invariant i <= arr.length && truthy.length + falsy.length === i &&
+   *   same(truthy, arr.slice(0, i).filter((x, j) => isInTruthy(x, j, arr))) &&
    *   same(falsy, arr.slice(0, i).filter((x, j) => !isInTruthy(x, j, arr)))
    */
   for (let i = 0; i < arr.length; i++) {
