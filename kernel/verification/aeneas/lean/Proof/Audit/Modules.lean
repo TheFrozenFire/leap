@@ -764,6 +764,7 @@ import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders
 import Proof.Nbe.QuoteComposition
+import Proof.Nbe.QuoteConstant
 import Proof.Nbe.QuoteConstantLevels
 import Proof.Nbe.QuoteExportLevel
 import Proof.Nbe.QuoteGuard
@@ -1045,6 +1046,7 @@ import Proof.Terms.SubstResult
 import Proof.Terms.Substitution
 import Proof.Terms.TermEffects
 import Proof.Terms.UniverseArgs
+import Proof.Terms.UniverseCopy
 import Proof.Terms.UniverseFrame
 import Proof.Terms.UniverseMemo
 import Proof.Terms.UniversePublic
