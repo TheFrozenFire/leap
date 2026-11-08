@@ -82,6 +82,13 @@ The meaning of a contract expression is its translation over the models, so a co
 | `Number.isNaN(x)` | `x.isNaN` |
 | `String(n)` | `n.toJSString` |
 | `xs.toReversed()` | `xs.reverse` |
+| `a[i][j]`, `a[i].length` on arrays of arrays | `a[i]![j]!`, `a[i]!.size` |
+| `Number.isSafeInteger(x)` | `JS.Shallow.isSafeInteger x` |
+| `thrown` | in `@ensures` of a function that may throw, `r = .throw`: the call threw |
+| `result` of a function that may throw | `r.result`, the returned value of `r = .ret v` |
+| `result === undefined`, `result !== undefined` | `r = none`, `r ≠ none` for a function returning `T \| undefined` |
+
+A function with a `throw` statement may throw: its model's result is `Thrown R`, `.ret v` for a returned value and `.throw` for a thrown exception, and its link's call postcondition has the exception case, a thrown value that leaves the caller's cells as they were. The thrown value is `new Error(message)` with a literal message, through the realm's `Error`; such a function returns no object or `undefined`, and has no `for-of` loop. Contracts say when the function throws with the reserved name `thrown`, and what it returns otherwise with `result`; calls of a function that may throw are not supported. A function returning `T | undefined` for an object type `T` returns `undefined` or an object variable, `Option T` in its model. JSDoc `@throws` stays prose.
 
 ### Obligations and their proofs
 
@@ -160,7 +167,8 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 | `EsToolkit/SortedIndex` | 6 | 5 | 1 |
 | `TheAlgorithms/Heap` | 25 | 6 | 19 |
 | `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 | 3 |
-| total | 161 | 108 | 53 |
+| `TheAlgorithms/Knapsack` | 7 | 0 | 7 |
+| total | 168 | 108 | 60 |
 
 Bubble sort, selection sort and iterative binary search carry their loop invariants as tags. Their loop inductions and semantic models are generated; hand proofs discharge preservation and the remaining entry or finishing obligations. Insertion sort uses a hand-written held-value hole invariant. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 
@@ -189,6 +197,7 @@ The hand proofs fall into the following groups. Names are relative to the namesp
 | `thealgorithms/data_structures/heap.ts` | `MinHeap.bubbleUp` (3), `MinHeap.sinkDown` (7) | Translate quantified contracts to heap-hole predicates; preserve heap order and permutations through swaps, child selection and loop exits. |
 | `thealgorithms/data_structures/heap.ts` | `MinHeap.insert` (4), `MinHeap.extract` (5) | Establish helper preconditions and transfer heap order, no-NaN and multiset facts through append, root removal and the helper contracts. |
 | `thealgorithms/data_structures/stack.ts`, `array_queue.ts` | `Stack.push.returns`, `Stack.push.ensures_1`, `ArrayQueue.dequeue.ensures_1` | Resolve bounded push branches and relate the shifted element and remainder to the original queue. |
+| `thealgorithms/dynamic_programming/knapsack.ts` | `knapsack.loop_1.init`, `knapsack.loop_1.preserved`, `knapsack.loop_2.init`, `knapsack.loop_2.preserved`, `knapsack.returns`, `knapsack.ensures_1`, `knapsack.ensures_2` | Evaluate the table's allocation, reads and writes at natural indices and unfold one step of the `best` model per cell; compose the outer iteration from the inner loop's entry and exit. The automation does not unfold `fill2`, `read2` and `upd2`, and its replay of the outer loop's entry produces a proof term the kernel rejects. |
 
 The hand proofs supply invariants or strengthened induction hypotheses, connect recursive specification models to the library's order predicates, and prove the merge invariant's order properties. They use the same execution tactics and `JS.Verify.Lib` lemmas as the automatic stages.
 

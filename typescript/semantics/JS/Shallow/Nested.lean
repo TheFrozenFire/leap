@@ -309,7 +309,7 @@ theorem Nested.rows {α : Type} [Prim α] {st : State} :
     obtain ⟨refs, rfl, hfl, hk⟩ := Nested.rows vs xs (by simpa using hlen)
       (fun p hp => hall p (List.mem_cons_of_mem _ hp))
     refine ⟨m :: refs, rfl, ?_, fun k h h' => ?_⟩
-    · simp only [List.map_cons, List.zip_cons_cons, List.flatMap_cons, hfl]; rfl
+    · simp only [List.zip_cons_cons, List.flatMap_cons, hfl]; rfl
     · cases k with
       | zero => exact hd
       | succ k => exact hk k (by simpa using h) (by simpa using h')
@@ -408,9 +408,9 @@ theorem eff_index2_assign {ρ α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ 
     refine Nested.arrAt_of_rows hdL (by simp; omega) fun k h h' => ?_
     by_cases hk : k = i.toNat
     · subst hk
-      simp only [Array.set!_eq_setIfInBounds, Array.getElem_setIfInBounds, ↓reduceIte]
+      simp only [Array.set!_eq_setIfInBounds]
       show st'.obj? _ = _
-      simp [st', hrow.lt, row', DenseArray]
+      simp [st', hrow.lt, row']
     · have h'' : k < (get s).size := by simpa using h'
       rw [show ((get s).set! i.toNat row')[k]'h' = (get s)[k] from by
         simp only [Array.set!_eq_setIfInBounds]
@@ -436,7 +436,7 @@ theorem eff_index2_assign {ρ α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ 
     rw [hd.getMemberP_index (by simpa using hsizeL) (by simpa using hik)]
     simp
   · rw [run_putV_index hrow (by simpa using hsize) (by simpa using hb.2)]
-    simp only [st', row', Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.map_set]
+    simp only [row', Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.map_set]
   · have hjs : j < ((get s)[i.toNat].size : Int) := by omega
     simp [SM.step, upd2, upd, hin, hb, hjs, hiv, hjv, hv, row']
 

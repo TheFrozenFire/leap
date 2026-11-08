@@ -34,11 +34,11 @@ export function knapsack(
     .map(() => new Array(capacity + 1).fill(0))
 
   // Loop traversing each state of dp
-  /** @invariant 1 <= itemIndex && itemIndex <= numberOfItems + 1 && numberOfItems === weights.length && dp.length === numberOfItems + 1 && forall(r, r <= numberOfItems, dp[r].length === capacity + 1) && forall(r, r < itemIndex, forall(c, c <= capacity, same(dp[r][c], best(c, weights, values, r)))) && forall(r, itemIndex <= r && r <= numberOfItems, same(dp[r][0], best(0, weights, values, r))) */
+  /** @invariant 1 <= itemIndex && itemIndex <= numberOfItems + 1 && numberOfItems === weights.length && numberOfItems === values.length && dp.length === numberOfItems + 1 && forall(r, r <= numberOfItems, dp[r].length === capacity + 1) && forall(r, r < itemIndex, forall(c, c <= capacity, same(dp[r][c], best(c, weights, values, r)))) && forall(r, itemIndex <= r && r <= numberOfItems, same(dp[r][0], best(0, weights, values, r))) */
   for (let itemIndex = 1; itemIndex <= numberOfItems; itemIndex++) {
     const weight = weights[itemIndex - 1]
     const value = values[itemIndex - 1]
-    /** @invariant 1 <= currentCapacity && currentCapacity <= capacity + 1 && weight === weights[itemIndex - 1] && same(value, values[itemIndex - 1]) && dp.length === numberOfItems + 1 && forall(r, r <= numberOfItems, dp[r].length === capacity + 1) && forall(r, r < itemIndex, forall(c, c <= capacity, same(dp[r][c], best(c, weights, values, r)))) && forall(c, c < currentCapacity, same(dp[itemIndex][c], best(c, weights, values, itemIndex))) && forall(r, itemIndex < r && r <= numberOfItems, same(dp[r][0], best(0, weights, values, r))) */
+    /** @invariant 1 <= currentCapacity && currentCapacity <= capacity + 1 && 1 <= itemIndex && itemIndex <= numberOfItems && numberOfItems === weights.length && numberOfItems === values.length && weight === weights[itemIndex - 1] && same(value, values[itemIndex - 1]) && dp.length === numberOfItems + 1 && forall(r, r <= numberOfItems, dp[r].length === capacity + 1) && forall(r, r < itemIndex, forall(c, c <= capacity, same(dp[r][c], best(c, weights, values, r)))) && forall(c, c < currentCapacity, same(dp[itemIndex][c], best(c, weights, values, itemIndex))) && forall(r, itemIndex < r && r <= numberOfItems, same(dp[r][0], best(0, weights, values, r))) */
     for (
       let currentCapacity = 1;
       currentCapacity <= capacity;

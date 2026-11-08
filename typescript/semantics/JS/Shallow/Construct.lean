@@ -63,7 +63,7 @@ theorem run_lengthOfArrayLike_prefix (h : PrefixArray s l n vals) (hn : n ≤ 2^
   simp [lengthOfArrayLike, run_bind, run_getProp h.getPropP_length, run_toLength_ofNat (show n ≤ 2^53 - 1 by omega)]
 
 theorem run_relativeIndex_undefined {len : Nat} : run (relativeIndex call .undefined len) s = (.ok 0, s) := by
-  simp [relativeIndex, integer, toNumber, run_bind]
+  simp [relativeIndex, integer, toNumber]
   rfl
 
 /-- `a.fill(v)` on an array of length `n` without elements puts `v` at each index. -/
@@ -100,7 +100,7 @@ theorem run_fill {realm : State} (hrw : World realm) (hx : Extends realm s) (hl 
   simp only [fill, toObject, pure_bind]
   rw [run_bind_ok (run_lengthOfArrayLike_prefix h hn)]
   simp only [arg, List.getD, List.getElem?_cons_succ, List.getElem?_nil, Option.getD_none, BEq.rfl, ↓reduceIte,
-    pure_bind, List.getElem?_cons_zero, Option.getD_some]
+    List.getElem?_cons_zero, Option.getD_some]
   rw [run_bind_ok run_relativeIndex_undefined]
   rw [Std.Legacy.Range.forIn_eq_forIn_range']
   simp only [Std.Legacy.Range.size, Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one]
@@ -135,7 +135,7 @@ theorem run_create_length {proto : Loc} (hn : n < 2^32) :
   rw [show ({ kind := ObjKind.array 0 true, proto := some proto } : Obj) = arrayPrefix proto 0 [] from rfl, hg]
   simp
 
-theorem PrefixArray.getPropP_method (hw : World s) (h : PrefixArray s l n vals) (hn : n ≤ 2^32 - 1)
+theorem PrefixArray.getPropP_method (hw : World s) (h : PrefixArray s l n vals)
     (hs : vals.length ≤ 2^32 - 1) {key : PropertyKey} {name : String} (hkey : key.isArrayIndex? = none)
     (hlen : key ≠ .string lengthKey) {ap : Obj} (hap : s.obj? s.intrinsics.arrayPrototype = some ap)
     (hm : HasBuiltinMethod s ap key name) :
@@ -340,7 +340,7 @@ theorem converges_fill {s realm : State} {env : EnvLoc} (hrw : World realm) (hx 
   have hap1 : ({ s with objs := s.objs.push (arrayPrefix s.intrinsics.arrayPrototype n []) } : State).obj?
       s.intrinsics.arrayPrototype = some ap := by
     rw [hx1.obj _ (lt_of_obj? hap)]; exact hap
-  obtain ⟨f, fo, hf, hfo, hk⟩ := hp1.getPropP_method hw1 (by omega) (by simp) (key := .string (ofString "fill"))
+  obtain ⟨f, fo, hf, hfo, hk⟩ := hp1.getPropP_method hw1 (by simp) (key := .string (ofString "fill"))
     (by decide) (by decide) hap1 (hfill.extend hx1.kept)
   refine Converges.of_total_ok (evalExpr_call_member_conv hconv hf ?_)
   refine Total.of_converges (converges_args₁ (evalP_converges eV hV)) ⟨⟨f, fo, rfl, hfo, .inr ⟨_, hk⟩⟩, ?_⟩
@@ -351,7 +351,7 @@ theorem converges_fill {s realm : State} {env : EnvLoc} (hrw : World realm) (hx 
   simp [Array.set!_eq_setIfInBounds, push_setIfInBounds]
 
 /-- The state after `Array(n).fill(v)` is a world that extends the state before it. -/
-theorem fill_world {s realm : State} (hrw : World realm) (hx : Extends realm s) (hw : World s) {n : Nat}
+theorem fill_world {s : State} (hw : World s) {n : Nat}
     {v : Value} (hn : n < 2^32) (hv : v.Valid s) (hpl : s.intrinsics.arrayPrototype < s.objs.size) :
     World { s with objs := s.objs.push (arrayPrefix s.intrinsics.arrayPrototype n (List.replicate n v)) } ∧
       Extends s { s with objs := s.objs.push (arrayPrefix s.intrinsics.arrayPrototype n (List.replicate n v)) } := by
@@ -396,7 +396,7 @@ theorem simObj_fill {α : Type} [Prim α] {ao : Loc} (hA : ArrayEnv Δ.s₀ Δ.m
   obtain ⟨evV, -⟩ := hV L E es s _ v hr1 hvv
   refine Total.of_converges (converges_fill hr.realmWorld hr.realm hr.world (isNew := isNew) hA' hR (by rw [evN, hkey])
     (show n.toNat < 2^32 by omega) evV (Prim.valid v _)) ?_
-  obtain ⟨hw2, hx2⟩ := fill_world hr.realmWorld hr.realm hr.world (show n.toNat < 2^32 by omega) (Prim.valid v st) hpl
+  obtain ⟨hw2, hx2⟩ := fill_world hr.world (show n.toNat < 2^32 by omega) (Prim.valid v st) hpl
   refine ⟨hw2, hx2, st.objs.size, rfl, ?_, .inl (Nat.le_refl _)⟩
   show DenseArray _ _ _
   simp [DenseArray, denseArray, Array.toList_replicate, List.map_replicate]

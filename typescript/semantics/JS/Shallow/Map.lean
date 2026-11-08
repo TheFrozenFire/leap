@@ -55,7 +55,7 @@ theorem converges_arrow {body : List Stmt} :
         objs := s.objs.push (arrowObj s.intrinsics.functionPrototype (.mk none [] none body .arrow) env) }) := by
   refine Converges.of_succ (Converges.of_forall fun _ => ?_)
   simp [evalExpr, makeFunctionExpression, makeClosure, ordinaryFunctionCreate, functionPrototypeOf, intrinsics,
-    run_bind, run_allocObj, expectedArgumentCount, Function.nameOr, arrowObj, arrowClosure]
+    run_bind, expectedArgumentCount, Function.nameOr, arrowObj, arrowClosure]
   rw [run_map, run_allocObj]
 
 /-- A call of an arrow function without parameters whose body is `return e`: `e` evaluates in a
@@ -167,8 +167,7 @@ theorem converges_map {s : State} (hw : World s) {o : Loc} {vals : List Value} (
         ((List.range i).map mapped)) := by rw [hR1, hRi, hint1]
     have hci := run_createDataProperty_next (call := callFunction (k + 1)) (v := mapped i) hR1'
       (by simp; omega)
-    simp only [List.length_map, List.length_range, show max vals.length (i + 1) = vals.length by omega,
-      ← List.map_append, ← List.range_succ] at hci
+    simp only [List.length_map, List.length_range, show max vals.length (i + 1) = vals.length by omega] at hci
     simp only [body, Nat.zero_add, run_bind, hhas, Bool.false_or, ↓reduceIte, hget, hcv, createIndex,
       createDataPropertyOrThrow]
     simp [hci, hint1, List.range_succ]
@@ -250,7 +249,7 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
     | _ => trivial
   have hconvX := converges_fill hr.realmWorld hr.realm hw (isNew := isNew) hA' hR (by rw [evN, hkeyN])
     (show n.toNat < 2^32 by omega) evV (hvv st)
-  obtain ⟨hw0, hx0⟩ := fill_world hr.realmWorld hr.realm hw (show n.toNat < 2^32 by omega) (hvv st) hpl
+  obtain ⟨hw0, hx0⟩ := fill_world hw (show n.toNat < 2^32 by omega) (hvv st) hpl
   generalize hs0 : ({ st with objs := st.objs.push (arrayPrefix st.intrinsics.arrayPrototype n.toNat
     (List.replicate n.toNat (Enc.enc v0))) } : State) = s0 at hconvX hw0 hx0
   have hd0 : DenseArray s0 st.objs.size (List.replicate n.toNat (Enc.enc v0)) := by
@@ -261,7 +260,7 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
     rw [hint0, hx0.obj _ (lt_of_obj? hap)]; exact hap
   have hn' : (List.replicate n.toNat (Enc.enc v0)).length ≤ 2^32 - 1 := by simp; omega
   obtain ⟨f, fo, hf, hfo, hk⟩ := PrefixArray.getPropP_method (n := (List.replicate n.toNat (Enc.enc v0)).length) hw0
-    hd0 hn' hn' (key := .string (ofString "map")) (by decide) (by decide) hap0 (hmap.extend hx0.kept)
+    hd0 hn' (key := .string (ofString "map")) (by decide) (by decide) hap0 (hmap.extend hx0.kept)
   refine evalExpr_call_member_conv hconvX hf ?_
   -- the arrow function
   have hfp : s0.intrinsics.functionPrototype < s0.objs.size := hw0.realm.functionPrototype

@@ -198,6 +198,9 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `toNum_number`, `toNum_option`, `num_some` | Numeric coercions preserve Numbers and successful reads. |
 | `JS.JSString.length_mk` | The length of a constructed JavaScript string is its number of UTF-16 code units. |
 | `popA_of_pos`, `shiftA_of_pos`, `pop_append_last`, `first_append_shift` | `pop` and `shift` of a nonempty array return its last and first element and the rest, which reassemble the array. |
+| `seq_seq_ok` | A sequence whose first statement is a sequence continues after the inner first statement. |
+| `fill2_of`, `read2_of`, `upd2_of` | The table `new Array(n).fill(0).map(() => new Array(m).fill(w))`, `a[i][j]` and `a[i][j] = v` at in-bounds integer indices. |
+| `getElem!_replicate`, `getElem!_set!_self`, `getElem!_set!_ne`, `size_set!` | Reads of replicated and updated arrays, and the size of an update. |
 
 ## Automation
 
@@ -206,3 +209,14 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 The default simp set handles NaN, signed zeros, reflexive equality, Boolean comparison bridges, array shape facts and structural sortedness rules. `grind` receives comparison implications, transitivity, no-NaN propagation, permutation lengths, sorted slices, and the inversion decrease. Expanding the index characterization of sortedness and restricting permutations to arbitrary slices remain explicit rewrites, so automation does not enumerate unrelated indices or assume slice permutations without outside agreement.
 
 Check the import and automation regression cases with `LEAN_NUM_THREADS=1 lake env lean -M15000 -j1 test/verify/Lib.lean` from `typescript/semantics`.
+
+## Knapsack
+
+`JS.Verify.Lib.Knapsack` states the 0-1 knapsack problem over integers: a selection of the first `n` items is a list of `n` Booleans, `selSum xs sel` the total of the selected entries, and `knap ws vs n c` the recurrence over the first `n` items at the capacity `c`.
+
+| Lemma in `JS.Verify.Lib` | Statement |
+| --- | --- |
+| `knap_achieved` | For a nonnegative capacity, some selection of weight at most the capacity has the value `knap ws vs n c`. |
+| `knap_optimal` | For nonnegative weights, no selection of weight at most the capacity has a larger value. |
+| `knap_abs_le` | The recurrence is bounded by the total magnitude of the first `n` values. |
+| `selSum_append`, `selSum_nonneg`, `take_succ_getElem!`, `sum_take_le` | Totals of extended selections, of nonnegative entries and of prefixes. |

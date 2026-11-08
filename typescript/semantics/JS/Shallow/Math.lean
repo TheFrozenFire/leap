@@ -176,6 +176,31 @@ theorem mathP_sqrt (x : Number) : mathP "sqrt" [.number x] = some (.number (Numb
 theorem mathP_max (x y : Number) : mathP "max" [.number x, .number y] = some (.number (maxP x y)) := rfl
 theorem mathP_min (x y : Number) : mathP "min" [.number x, .number y] = some (.number (minP x y)) := rfl
 
+theorem lessThan_negInf_ofInt (a : Int) (ha : a.natAbs ≤ 2^53) : Number.lessThan .negInf (.ofInt a) = some true := by
+  have hne : Number.negInf.bits ≠ (Number.ofInt a).bits := by
+    intro h
+    have := congrArg Number.toRat? ((Number.bits_eq_iff _ _).mp h)
+    rw [Number.toRat?_negInf, Number.toRat?_ofInt a ha] at this
+    cases this
+  simp [Number.lessThan, Number.toRat?_ofInt a ha, hne]
+
+/-- `Math.max` of safe integers is their maximum. -/
+theorem maxP_ofInt (a b : Int) (ha : a.natAbs ≤ 2^53) (hb : b.natAbs ≤ 2^53) :
+    maxP (.ofInt a) (.ofInt b) = .ofInt (max a b) := by
+  unfold maxP
+  simp only [Number.isNaN_ofInt, Bool.false_eq_true, ↓reduceIte, lessThan_negInf_ofInt a ha, beq_self_eq_true,
+    Number.lessThan_ofInt a b ha hb]
+  by_cases h : a < b
+  · simp [h, Int.max_eq_right (Int.le_of_lt h)]
+  · rw [Int.max_eq_left (by omega)]
+    simp only [h, decide_false, beq_iff_eq, Number.isZero_ofInt a ha, Number.isZero_ofInt b hb]
+    by_cases hz : b = 0 ∧ a = 0
+    · rw [hz.1, hz.2]; simp
+    · have : ¬ (decide (b = 0) && decide (a = 0) && !(Number.ofInt b).isNegative) = true := by
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true']
+        exact fun h' => hz h'.1
+      simp only [this, Option.some.injEq, Bool.false_eq_true, ↓reduceIte]
+
 /-! ## Numbers as integers -/
 
 /-- A Number that is a safe integer, as the integer; `none` otherwise, including `-0`. -/

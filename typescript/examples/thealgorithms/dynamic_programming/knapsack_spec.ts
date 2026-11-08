@@ -8,5 +8,6 @@ export function best(capacity: number, weights: number[], values: number[], n: n
   if (n <= 0) return 0
   const without = best(capacity, weights, values, n - 1)
   if (weights[n - 1] > capacity) return without
-  return Math.max(values[n - 1] + best(capacity - weights[n - 1], weights, values, n - 1), without)
+  const rest = best(capacity - weights[n - 1], weights, values, n - 1)
+  return Math.max(values[n - 1] + rest, without)
 }

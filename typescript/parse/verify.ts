@@ -1,5 +1,6 @@
 import ts from 'typescript';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { translateProgram } from './ts2ast.ts';
 import { numberBits } from './serialize.mjs';
@@ -11,7 +12,6 @@ type Prim = 'num' | 'bool' | 'str';
 type Ty =
   | { k: 'int' } | { k: 'num' } | { k: 'bool' } | { k: 'str' }
   | { k: 'arr'; el: Prim }
-  | { k: 'tup'; els: Prim[] }
   | { k: 'nest'; el: Ty }
   | { k: 'rec'; name: string }
   | { k: 'recs'; name: string }
@@ -77,7 +77,7 @@ const q = (s: string) => `«${s}»`;
 const str = JSON.stringify;
 const indent = (s: string, n = 2) => s.split('\n').map(l => l ? ' '.repeat(n) + l : l).join('\n');
 const numberLit = (v: number) => `(⟨0x${numberBits(v)}⟩ : JS.Number)`;
-const isObj = (t: Ty) => t.k === 'arr' || t.k === 'tup' || t.k === 'nest' || t.k === 'rec' || t.k === 'recs' || t.k === 'cls';
+const isObj = (t: Ty) => t.k === 'arr' || t.k === 'nest' || t.k === 'rec' || t.k === 'recs' || t.k === 'cls';
 const primLean: { [k in Prim]: string } = { num: 'JS.Number', bool: 'Bool', str: 'JS.JSString' };
 const tyEq = (a: Ty, b: Ty) => JSON.stringify(a) === JSON.stringify(b);
 const jsString = (s: string) => `(JS.JSString.ofString ${str(s)})`;
@@ -181,7 +181,9 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     const resolved = prog.resolved[0].find(([r]) => r === request);
     const runtime = (local: string) => tr.module.imports.some(e => e.localName === local);
     for (const [exportName, local] of specs) {
-      const target = resolved ? prog.modules[resolved[1]].file : undefined;
+      // An import that TypeScript erases is not in the program: its relative specifier names the module.
+      const erased = !resolved && !runtime(local) && /^\.\.?\//.test(request) ? resolve(dirname(tr.file), request) : undefined;
+      const target = resolved ? prog.modules[resolved[1]].file : erased && verified.has(realpathSync(erased)) ? realpathSync(erased) : undefined;
       if (!target && runtime(local)) fail(decl, `${request} does not resolve to a module`);
       if (!target) continue;
       const targetNs = verified.get(target);
@@ -407,11 +409,6 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (typeof t === 'object' && t.k === 'arr') return { code: `${asVal(a)}[${idx}]!`, ty: { k: t.el } };
       if (typeof t === 'object' && t.k === 'recs') return { code: `${asVal(a)}[${idx}]!`, ty: { k: 'rec', name: t.name } };
       if (typeof t === 'object' && t.k === 'nest') return { code: `${asVal(a)}[${idx}]!`, ty: t.el };
-      if (typeof t === 'object' && t.k === 'tup') {
-        const k = strip(e.argumentExpression);
-        if (!ts.isNumericLiteral(k) || (k.text !== '0' && k.text !== '1')) fail(e.argumentExpression, 'a pair is indexed by 0 or 1');
-        return { code: `${asVal(a)}.${(k as ts.NumericLiteral).text === '0' ? 1 : 2}`, ty: { k: t.els[Number((k as ts.NumericLiteral).text)] } };
-      }
       return fail(e, 'indexing in a contract reads arrays');
     }
     if (ts.isArrayLiteralExpression(e)) {
@@ -744,20 +741,15 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     if (t.kind === ts.SyntaxKind.StringKeyword) return { k: 'str' };
     if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && records.has(t.typeName.text)) return { k: 'rec', name: t.typeName.text };
     if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && classes.has(t.typeName.text)) return { k: 'cls', name: t.typeName.text };
-    if (ts.isTypeOperatorNode(t) && t.operator === ts.SyntaxKind.ReadonlyKeyword && (ts.isArrayTypeNode(t.type) || ts.isTupleTypeNode(t.type))) return typeOf(t.type, node);
-    if (ts.isTupleTypeNode(t)) {
-      const els = t.elements.map(x => typeOf(x, node));
-      if (els.length !== 2 || !els.every(x => x && (x.k === 'num' || x.k === 'bool' || x.k === 'str'))) fail(t, 'tuples are pairs of primitives');
-      return { k: 'tup', els: els.map(x => x!.k as Prim) };
-    }
+    if (ts.isTypeOperatorNode(t) && t.operator === ts.SyntaxKind.ReadonlyKeyword && ts.isArrayTypeNode(t.type)) return typeOf(t.type, node);
     const el = ts.isArrayTypeNode(t) ? t.elementType : ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && t.typeName.text === 'Array' && t.typeArguments?.length === 1 ? t.typeArguments[0] : undefined;
     if (el) {
       const e = typeOf(el, node);
       if (e && (e.k === 'num' || e.k === 'bool' || e.k === 'str')) return { k: 'arr', el: e.k };
       if (e && e.k === 'rec') return { k: 'recs', name: e.name };
-      if (e && (e.k === 'arr' || e.k === 'tup' || e.k === 'nest')) return { k: 'nest', el: e };
+      if (e && (e.k === 'arr' || e.k === 'nest')) return { k: 'nest', el: e };
     }
-    return fail(node, 'verification supports numbers, Booleans, strings, records, arrays of these, pairs of primitives and arrays of arrays');
+    return fail(node, 'verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays');
   }
   /** The type of a TypeScript type the checker infers. */
   function checkedType(ty: ts.Type, node: ts.Node): Ty {
@@ -767,19 +759,14 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const sym = ty.aliasSymbol ?? ty.getSymbol();
     if (sym && records.has(sym.name)) return { k: 'rec', name: sym.name };
     if (sym && classes.has(sym.name)) return { k: 'cls', name: sym.name };
-    if (tr.checker.isTupleType(ty)) {
-      const els = tr.checker.getTypeArguments(ty as ts.TypeReference).map(x => checkedType(x, node));
-      if (els.length !== 2 || !els.every(x => x.k === 'num' || x.k === 'bool' || x.k === 'str')) fail(node, 'tuples are pairs of primitives');
-      return { k: 'tup', els: els.map(x => x.k as Prim) };
-    }
     if (tr.checker.isArrayType(ty)) {
       const [el] = tr.checker.getTypeArguments(ty as ts.TypeReference);
       const e = el && checkedType(el, node);
       if (e && (e.k === 'num' || e.k === 'bool' || e.k === 'str')) return { k: 'arr', el: e.k };
       if (e && e.k === 'rec') return { k: 'recs', name: e.name };
-      if (e && (e.k === 'arr' || e.k === 'tup' || e.k === 'nest')) return { k: 'nest', el: e };
+      if (e && (e.k === 'arr' || e.k === 'nest')) return { k: 'nest', el: e };
     }
-    return fail(node, `verification supports numbers, Booleans, strings, records, arrays of these, pairs of primitives and arrays of arrays, not ${tr.checker.typeToString(ty)}`);
+    return fail(node, `verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays, not ${tr.checker.typeToString(ty)}`);
   }
   function leanType(t: Ty): string {
     switch (t.k) {
@@ -788,7 +775,6 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'bool': return 'Bool';
       case 'str': return 'JS.JSString';
       case 'arr': return `Array ${primLean[t.el]}`;
-      case 'tup': return `(${t.els.map(e => primLean[e]).join(' × ')})`;
       case 'nest': return `Array (${leanType(t.el)})`;
       case 'rec': case 'cls': return ref(t.name);
       case 'recs': return `Array ${ref(t.name)}`;
@@ -805,7 +791,6 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'rec': return `.record (JS.Shallow.Record.fields ${x})`;
       case 'recs': return `.records (${x}.toList.map JS.Shallow.Record.fields)`;
       case 'nest': return `.nest (Nest.of ${x})`;
-      case 'tup': return `.arr [Enc.enc ${x}.1, Enc.enc ${x}.2]`;
       case 'cls': return '.inst';
     }
   }
@@ -816,7 +801,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'bool': return 'false';
       case 'str': return '(JS.JSString.ofString "")';
       case 'arr': case 'recs': case 'nest': return '#[]';
-      case 'rec': case 'cls': case 'tup': return 'default';
+      case 'rec': case 'cls': return 'default';
     }
   }
 
@@ -915,18 +900,6 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (ts.isVariableDeclarationList(n)) {
         if (!(n.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) fail(n, 'verification requires let or const declarations');
         for (const d of n.declarations) {
-          if (ts.isArrayBindingPattern(d.name) && ts.isForOfStatement(n.parent)) {
-            // `for (const [x, y] of a[i])` over an array of pairs: the elements' types.
-            const at = checkedType(tr.checker.getTypeAtLocation(n.parent.expression), n.parent.expression);
-            const els = d.name.elements;
-            if (at.k !== 'nest' || at.el.k !== 'tup' || els.length !== 2 || els.some(e => !ts.isBindingElement(e) || e.dotDotDotToken || !ts.isIdentifier(e.name) || e.initializer))
-              fail(d, 'a for-of head destructures the pairs of an array of pairs into two variables');
-            els.forEach((e, i) => {
-              declare((e as ts.BindingElement).name as ts.Identifier, { k: (at.el as { els: Prim[] }).els[i] }, false);
-              fixed.add(((e as ts.BindingElement).name as ts.Identifier).text);
-            });
-            continue;
-          }
           if (ts.isArrayBindingPattern(d.name)) {
             if (!d.initializer) fail(d, 'a destructuring declaration has an initializer');
             const els = d.name.elements;
@@ -1524,6 +1497,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const g = uc.g;
       const gi = infos.get(g)!;
       if (V(g)) fail(e, `the variable ${g} shadows the function`);
+      if (gi.result.throws) fail(e, `${g} may throw; calls of functions that may throw are not supported`);
       const callArgsTs = [...(uc.recv ? [uc.recv] : []), ...uc.args];
       if (callArgsTs.length !== gi.params.length) fail(e, `${g} takes ${gi.params.length - (uc.recv ? 1 : 0)} arguments`);
       const binds: string[] = [], callArgs: string[] = [], steps: string[] = [], specHyps: string[] = [], objLocs: string[] = [], objFrom: string[] = [];
@@ -2389,30 +2363,6 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           after: scs,
         };
       }
-      if (ts.isForOfStatement(st) && ts.isVariableDeclarationList(st.initializer)) {
-        const dl = st.initializer;
-        const kindLet = !!(dl.flags & ts.NodeFlags.Let);
-        const d = dl.declarations[0];
-        if (dl.declarations.length !== 1 || !ts.isArrayBindingPattern(d.name)) fail(dl, 'a for-of head declares [x, y]');
-        const [vx, vy] = (d.name as ts.ArrayBindingPattern).elements.map(e => V(((e as ts.BindingElement).name as ts.Identifier).text)!);
-        const row = nestRow(st.expression, scs) ?? fail(st.expression, 'a for-of loop over a row of an array of arrays of pairs');
-        const nt = row.sl.v.ty as { el: Ty };
-        if (nt.el.k !== 'tup') fail(st.expression, 'a for-of loop over a row of an array of arrays of pairs');
-        if (written.has(row.sl.v.name)) fail(st.expression, 'a for-of loop over a row of an array of arrays that the function does not write');
-        if (result.throws) fail(st, 'a function that may throw has no for-of loop');
-        if (contracts.loops.get(st)?.invariant.length) fail(st, 'a for-of loop over a row has no invariant');
-        const sc0: Scope = [{ v: vx, mutable: kindLet, init: false }, { v: vy, mutable: kindLet, init: false }];
-        const scI: Scope = sc0.map(sl => ({ ...sl, init: true }));
-        const inner = [scI, ...scs];
-        const b = stmt(st.statement, inner);
-        const [toSx, toSy] = (nt.el as { els: Prim[] }).els.map(e => ({ num: '.num', bool: '.bool', str: '.str' }[e]));
-        const k = nm(), p = nm();
-        return {
-          model: `SM.bind (SM.lift fun (s : State) => (${row.key.model}).bind fun ${k} => rowIdx s.${q(row.sl.v.name)} ${k}) fun ${k} =>\n${indent(`SM.forOf [] (fun (s : State) => s.${q(row.sl.v.name)}[${k}]!) (fun s ${p} => ${setter(vy)} (${setter(vx)} s ${p}.1) ${p}.2)\n${indent(`(${b.model}) 0`)}`)}`,
-          proof: mono(`(sim_forOfRow ${S} (ρ := R) (sa := ${slotLit(row.sl)}) ${inScope} rfl ${getter(row.sl.v)} ${hget} (by rw [hwr]; decide) ${row.key.proof} (kind := ${kindLet ? '.let' : '.const'}) (by decide)\n  (sx := ${slotLit(sc0[0])}) (sy := ${slotLit(sc0[1])}) (by decide) (by decide) ${toSx} ${toSy} (fun _ _ => rfl) (fun _ _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => trivial) (fun _ => trivial)\n  ${setter(vx)} (fun _ _ => rfl) ${hother(vx)} ${setter(vy)} (fun _ _ => rfl) ${hother(vy)}\n  (fun tl => by\n    have hwr : (Δ.rowCtx tl).writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : (Δ.rowCtx tl).pins.map Prod.fst = [${arrParams.map(sl => varLit(sl.v)).join(', ')}] := hpins\n    exact\n${indent(b.proof.split('(Δ := Δ)').join('(Δ := Δ.rowCtx tl)'), 4)})\n  (fun _ h => (h : False)))`),
-          after: scs,
-        };
-      }
       if (ts.isForOfStatement(st)) {
         if (ts.isVariableDeclarationList(st.initializer)) fail(st.initializer, 'a for-of loop assigns an enclosing let variable');
         const xi = strip(st.initializer as ts.Expression), xa = strip(st.expression);
@@ -2744,14 +2694,18 @@ ${indent(p.proof, 2)}`));
     const models = ps.map(p => `${p.model}\ntermination_by ${p.measure}\ndecreasing_by all_goals simp_wf; assumption`);
     cmds.push(at(ps[0].f, ps.length > 1 ? `mutual\n${models.join('\n\n')}\nend` : models[0]));
     if (!linked) return cmds;
-    const stmtOf = (p: Part) => `(∀ ${p.pBinders} (r : ${p.info.outType}), ${p.measure} < n → ${q(p.name)} ${p.pNames} = some r → ${p.specArgs})`;
+    // The bound of the induction, named apart from the parameters.
+    const used = new Set(ps.flatMap(p => p.info.params.map(x => x.name)));
+    let nb = 'n';
+    while (used.has(nb)) nb += '_';
+    const stmtOf = (p: Part) => `(∀ ${p.pBinders} (r : ${p.info.outType}), ${p.measure} < ${nb} → ${q(p.name)} ${p.pNames} = some r → ${p.specArgs})`;
     const lt = q(ps[0].name + '_link_lt');
     const cases = ps.map((p, i) => `  · intro ${p.pNames} r hlt hm\n    rw [${q(p.name)}] at hm\n${indent(p.proof, 4)}`);
-    cmds.push(at(ps[0].f, `set_option maxRecDepth 100000 in\ntheorem ${lt} {realm : State} {menv : EnvLoc} ${locsImplicit} (n : Nat) :
+    cmds.push(at(ps[0].f, `set_option maxRecDepth 100000 in\ntheorem ${lt} {realm : State} {menv : EnvLoc} ${locsImplicit} (${nb} : Nat) :
     ${ps.map(stmtOf).join(' ∧\n    ')} := by
-  induction n with
+  induction ${nb} with
   | zero => exact ${ps.length > 1 ? '⟨' : ''}${ps.map(p => `fun ${p.pNames} r h => absurd h (Nat.not_lt_zero _)`).join(', ')}${ps.length > 1 ? '⟩' : ''}
-  | succ n ih =>
+  | succ ${nb} ih =>
   ${ps.length > 1 ? `refine ⟨${ps.map(() => '?_').join(', ')}⟩` : 'show _'}
 ${cases.join('\n')}`));
     ps.forEach((p, i) => cmds.push(at(p.f, `theorem ${q(p.name + '_link')} {realm : State} {menv : EnvLoc} ${locsImplicit} ${p.pBinders.replace(/\(/g, '{').replace(/\)/g, '}')} {r : ${p.info.outType}}
