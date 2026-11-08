@@ -232,6 +232,7 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
       · have hr := hf p hp
         have hne : p.1 ≠ L x := by intro e; rw [e] at hr; exact DenseArray.not_record hd0 p.2 hr
         rw [hobj p.1 (lt_of_obj? hr) hne, hint]; exact hr
+    | fn => obtain ⟨o, c, ho, hc⟩ := hv; exact ⟨⟨o, c, by rw [hobj l (lt_of_obj? ho) hl]; exact ho, hc⟩, rfl⟩
     | nest N =>
       refine N.frame hv (fun m hm => hobj m (N.lt hv m hm) ?_) hint
       rintro rfl

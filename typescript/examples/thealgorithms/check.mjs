@@ -34,12 +34,12 @@ const blocked = [
 ];
 
 try {
-  for (const file of ['TheAlgorithms/LinearSearch.lean', 'TheAlgorithms/MergeSort.lean']) {
+  for (const file of ['TheAlgorithms/LinearSearch.lean', 'TheAlgorithms/MergeSort.lean', 'TheAlgorithms/CalculateMean.lean']) {
     const accepted = runLean(readFileSync(join(examples, file), 'utf8'));
     assert.equal(accepted.status, 0, accepted.output);
     assert.equal(accepted.output.trim(), '', `${file}: accepted proofs must be warning-free`);
   }
-  console.log('Verified semantic links and contracts: linearSearch, mergeSort');
+  console.log('Verified semantic links and contracts: linearSearch, mergeSort, calculateMean');
   for (const file of ['TheAlgorithms/Heap.lean', 'TheAlgorithms/Stack.lean']) {
     const accepted = runLean(readFileSync(join(examples, file), 'utf8'));
     assert.equal(accepted.status, 0, accepted.output);
@@ -179,6 +179,19 @@ end Unfixed
   enumerate([], 4);
   console.log(`Differential checks against ${commit}: ${arrays} arrays, ${arrays * values.length} searches, ${arrays} merge sorts and ${arrays * sortCases.length} in-place sorts; iterative binary search on the NaN-free inputs`);
   console.log(`QuickSort differential checks: ${arrays * randomStreams.length} runs with matching random samples and consumption`);
+
+  // The mean, with its reducer callback: the same value, or the same error for an empty array.
+  const originalMean = (await load(original('maths/calculate_mean.ts'))).calculateMean;
+  const patchedMean = (await load(readFileSync(join(here, 'calculate_mean.ts'), 'utf8'))).calculateMean;
+  const outcome = (f, xs) => { try { return ['ok', f(xs)]; } catch (e) { return ['throw', e.message]; } };
+  let means = 0;
+  (function means_(xs, remaining) {
+    const [a, b] = [outcome(patchedMean, xs), outcome(originalMean, xs)];
+    assert.ok(a[0] === b[0] && Object.is(a[1], b[1]), `calculateMean mismatch for ${xs}`);
+    means++;
+    if (remaining > 0) for (const value of values) means_([...xs, value], remaining - 1);
+  })([], 4);
+  console.log(`calculateMean: ${means} differential checks against ${commit}`);
 
   // The data structures: every sequence of up to five operations, with the outcome of each
   // (its result or the thrown error's message) compared with the original class's.
