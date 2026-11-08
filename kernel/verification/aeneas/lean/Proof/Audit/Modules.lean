@@ -699,6 +699,7 @@ import Proof.Nbe.EnterFootprintBE
 import Proof.Nbe.Eta
 import Proof.Nbe.EtaClosure
 import Proof.Nbe.EtaFields
+import Proof.Nbe.EtaFieldsFootprint
 import Proof.Nbe.EvalCacheBE
 import Proof.Nbe.EvalMemoObstructionBE
 import Proof.Nbe.Evaluation
@@ -740,6 +741,7 @@ import Proof.Nbe.InferSupportBT
 import Proof.Nbe.InstantiatePrefix
 import Proof.Nbe.Joint
 import Proof.Nbe.Judgments
+import Proof.Nbe.KFootprint
 import Proof.Nbe.LamArgsFootprintBE
 import Proof.Nbe.LamArgsLoopFootprintBE
 import Proof.Nbe.LambdaClosure
