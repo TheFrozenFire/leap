@@ -1139,6 +1139,7 @@ structure LinkInv (p : Program) (D : List (List (String × VarTy))) (W : StoreTy
   records : RecordsOf p s.modules
   recs : ∀ j r, s.modules[j]? = some r → LinkRec p D W s L j r
   nodup : L.Nodup
+  promise : s.intrinsics.promisePrototype < s.objs.size
 
 /-- Linking a module whose rank is below that of the modules on the stack links it and the
 modules it reaches, keeping the stack. -/
@@ -1170,7 +1171,8 @@ theorem link_module {p : Program} {D : List (List (String × VarTy))} {sigs : Li
         obtain ⟨h1, h2, h3, h4⟩ := typed_withModules (s.modules.set! m r₁) hinv.store hinv.library hinv.closures
           hinv.global
         refine ⟨h1, h2, h3, h4, hinv.records.set hr rfl, fun j rj hj => ?_,
-          List.nodup_append.mpr ⟨hinv.nodup, by simp, fun a ha b hb => by simp at hb; subst hb; exact fun h => hnot (h ▸ ha)⟩⟩
+          List.nodup_append.mpr ⟨hinv.nodup, by simp, fun a ha b hb => by simp at hb; subst hb; exact fun h => hnot (h ▸ ha)⟩,
+          hinv.promise⟩
         by_cases hjm : j = m
         · subst hjm
           rw [hr₁] at hj
@@ -1331,11 +1333,16 @@ theorem link_module {p : Program} {D : List (List (String × VarTy))} {sigs : Li
             have h0 : (importRec σ.globalEnv ims).vars.lookup (functionDecls pm.module.body)[i'].1 = none :=
               hscope.importVars_none (List.mem_append_right _ (List.mem_map.mpr ⟨_, hq, rfl⟩))
             exact ⟨_, scopeRec_fn hscope.nd i' hi' h0, rfl⟩
+        have hprom : σ₃.intrinsics.promisePrototype < σ₃.objs.size := by
+          show (scopeState σ (importRec σ.globalEnv ims) rm.source.body).intrinsics.promisePrototype <
+            (scopeState σ (importRec σ.globalEnv ims) rm.source.body).objs.size
+          rw [hstep.preserves.intrinsics]
+          exact Nat.lt_of_lt_of_le hinvσ.promise hstep.preserves.objs_size
         have hrec₃ : RecordsOf p σ₃.modules :=
           (hinvσ.records.set (r' := rm₂) hrm rfl).set (r' := rm₃)
             (show (σ.modules.set! m rm₂)[m]? = some rm₂ from hrm₂) rfl
         refine ⟨rfl, W₂, hWσ.trans hstep.ext, ⟨h1, h2, h3, h4, hrec₃,
-          fun j rj hj => ?_, (List.nodup_append.mp hinvσ.nodup).1⟩, ⟨rm₃, hσ₃m, rfl⟩,
+          fun j rj hj => ?_, (List.nodup_append.mp hinvσ.nodup).1, hprom⟩, ⟨rm₃, hσ₃m, rfl⟩,
           fun j rj hj hl => ?_⟩
         · by_cases hjm : j = m
           · subst hjm
@@ -1883,5 +1890,385 @@ theorem eval_module {p : Program} {D : List (List (String × VarTy))} {sigs : Li
     · exact absurd (hrk m hin) (Nat.lt_irrefl _)
     · simp only [hdone, herr]
       exact ⟨rfl, W, WorldExtends.refl W, hinv, ⟨r, hr, hdone, hroot⟩, fun j rj h h' => ⟨rj, h, h'⟩⟩
+
+/-! ## Programs -/
+
+theorem initial_globalOuter : GlobalOuter initialState := by
+  have h : ((initialState.env? initialState.globalEnv).map fun g => g.outer.isNone) = some true := by
+    decide +kernel
+  obtain ⟨g, hg, hgo⟩ := Option.map_eq_some_iff.mp h
+  exact ⟨g, hg, Option.isNone_iff_eq_none.mp hgo⟩
+
+/-- A loop over the module records' indices whose body reads a record and may modify it keeps the
+records' number. -/
+theorem sat_modules_loop {f : Nat → PUnit → M (ForInStep PUnit)} {n : Nat}
+    (hf : ∀ i σ, i < n → σ.modules.size = n →
+      Sat (fun r σ' => r = .yield ⟨⟩ ∧ σ'.modules.size = n) (run (f i ⟨⟩) σ)) (σ : State)
+    (hσ : σ.modules.size = n) :
+    Sat (fun _ σ' => σ'.modules.size = n) (run (forIn (List.range n) ⟨⟩ f) σ) := by
+  have := sat_forIn (fun _ _ σ => σ.modules.size = n) (List.range n) f 0 (fun i hi b σ hσ => ?_) ⟨⟩ σ hσ
+  · exact this
+  · cases b
+    have hi' : i < n := by simpa using hi
+    refine (hf _ σ (by simpa using hi') hσ) |> fun h => ?_
+    simp only [List.getElem_range] at h ⊢
+    rcases hr : run (f i ⟨⟩) σ with ⟨e | r, σ'⟩
+    · rw [hr] at h; exact h
+    · rw [hr] at h; obtain ⟨rfl, h'⟩ := h; exact ⟨⟨⟩, rfl, h'⟩
+
+/-- Link of the entry module of a typed program links it, or throws. -/
+theorem link_program {p : Program} {D : List (List (String × VarTy))} {sigs : List (List (String × Ty))}
+    (hP : HasProgram p D sigs) (hrr : ReexportsRequested p) {rank : Nat → Nat}
+    (hrank : ∀ i pm, p.modules[i]? = some pm → ∀ r j, (r, j) ∈ pm.resolved → rank j < rank i) (fuel : Nat)
+    {W : StoreTy} {s : State} (hinv : LinkInv p D W s []) (h0 : 0 < p.modules.length) :
+    Sat (fun _ s' => ∃ W', W ≼ W' ∧ LinkInv p D W' s' [] ∧ ∃ r₀, s'.modules[0]? = some r₀ ∧ r₀.status = .linked)
+      (run (link fuel 0) s) := by
+  have hl := link_module hP hrr hrank fuel 0 [] 0 W s hinv h0 (fun _ h => by cases h)
+  unfold link Builtins.Promise.catchThrow
+  rw [run_bind, Logic.run_tryCatch, Logic.run_map]
+  rcases hr : run (innerModuleLinking fuel 0 [] 0) s with ⟨e | a, s'⟩ <;> rw [hr] at hl
+  · cases e with
+    | throw v =>
+      simp only [run_pure]
+      rw [run_bind, Logic.run_get]
+      dsimp only
+      refine sat_bind (sat_modules_loop (n := s'.modules.size) (fun i σ hi hσ => ?_) s' rfl) (fun _ σ _ => trivial)
+      rw [run_bind, run_getModule (Array.getElem?_eq_getElem (by omega))]
+      dsimp only
+      split
+      · simp only [↓reduceIte]
+        rw [run_bind, run_modifyModule (Array.getElem?_eq_getElem (by omega))]
+        exact ⟨rfl, by simp [hσ]⟩
+      · simp only [Bool.false_eq_true, ↓reduceIte, run_pure]
+        exact ⟨rfl, hσ⟩
+    | _ => simpa [Sat, Modelled] using hl
+  · obtain ⟨_, W', hW', hinv', hm0, _⟩ := hl
+    exact ⟨W', hW', hinv', hm0⟩
+
+/-- The promise capability of a program's evaluation keeps the state typed, its objects untyped. -/
+theorem capability_typed {W : StoreTy} {σ : State} (hs : StoreOK W σ) (hl : LibraryOK W σ)
+    (hfc : FragmentClosures σ) (hpp : σ.intrinsics.promisePrototype < σ.objs.size) :
+    StoreOK W (Logic.capabilityState σ) ∧ LibraryOK W (Logic.capabilityState σ) ∧
+      FragmentClosures (Logic.capabilityState σ) ∧ CapOK σ.objs.size W (Logic.capabilityState σ) := by
+  let X := σ
+  have hfp : X.intrinsics.functionPrototype < X.objs.size := hl.functionPrototype_lt
+  let t₁ : State := { X with objs := X.objs.push (Logic.promiseObj X.intrinsics .pending) }
+  let t₂ : State := { t₁ with objs := t₁.objs.push (Logic.alreadyResolvedObj false) }
+  let t₃ : State := { t₂ with objs := t₂.objs.push (Logic.resolvingObj X.intrinsics
+    (.promiseResolve X.objs.size (X.objs.size + 1))) }
+  let t₄ : State := { t₃ with objs := t₃.objs.push (Logic.resolvingObj X.intrinsics
+    (.promiseReject X.objs.size (X.objs.size + 1))) }
+  have hgρ : Grows X t₄ :=
+    ((Grows.push X _).trans (Grows.push t₁ _)).trans ((Grows.push t₂ _).trans (Grows.push t₃ _))
+  have hresolving : ∀ (t : State) (c : BuiltinClosure) (l : Loc), X.objs.size < l →
+      Logic.ObjWF t l (Logic.resolvingObj X.intrinsics c) := by
+    intro t c l hl'
+    refine ⟨fun q hq => ?_, fun kp hkp => ?_, trivial⟩
+    · simp only [Logic.resolvingObj, Option.some.injEq] at hq; subst hq; exact Nat.lt_trans hfp hl'
+    · simp only [Logic.resolvingObj, List.mem_cons, List.mem_nil_iff, or_false] at hkp
+      rcases hkp with rfl | rfl <;> trivial
+  have hc₁ : Logic.CellsWF t₁ := hs.cells.pushObj ⟨fun q hq => by
+    simp only [Logic.promiseObj, Option.some.injEq] at hq; subst hq; exact hpp,
+    fun _ h => by simp [Logic.promiseObj] at h, trivial⟩
+  have hc₂ : Logic.CellsWF t₂ := hc₁.pushObj ⟨fun q hq => by simp [Logic.alreadyResolvedObj] at hq,
+    fun _ h => by simp [Logic.alreadyResolvedObj] at h, trivial⟩
+  have hc₃ : Logic.CellsWF t₃ := hc₂.pushObj (hresolving _ _ _ (by simp only [t₂, t₁, Array.size_push]; omega))
+  have hc₄ : Logic.CellsWF t₄ := hc₃.pushObj (hresolving _ _ _ (by simp only [t₃, t₂, t₁, Array.size_push]; omega))
+  have hclρ : ClosuresFrom X t₄ := by
+    have h₁ := ClosuresFrom.push X (Logic.promiseObj X.intrinsics .pending) (fun c h => by simp [Logic.promiseObj] at h)
+    have h₂ := ClosuresFrom.push t₁ (Logic.alreadyResolvedObj false) (fun c h => by simp [Logic.alreadyResolvedObj] at h)
+    have h₃ := ClosuresFrom.push t₂ (Logic.resolvingObj X.intrinsics (.promiseResolve X.objs.size (X.objs.size + 1)))
+      (fun c h => by simp [Logic.resolvingObj] at h)
+    have h₄ := ClosuresFrom.push t₃ (Logic.resolvingObj X.intrinsics (.promiseReject X.objs.size (X.objs.size + 1)))
+      (fun c h => by simp [Logic.resolvingObj] at h)
+    intro l o c h hc
+    obtain ⟨o₃, h₃', hc₃⟩ := h₄ l o c h hc
+    obtain ⟨o₂, h₂', hc₂⟩ := h₃ l o₃ c h₃' hc₃
+    obtain ⟨o₁, h₁', hc₁⟩ := h₂ l o₂ c h₂' hc₂
+    exact h₁ l o₁ c h₁' hc₁
+  have hcap : CapabilityAt t₄ X.objs.size := by
+    refine ⟨?_, ?_, ?_, ?_⟩ <;> simp only [t₄, t₃, t₂, t₁, State.obj?, Array.getElem?_push, Array.size_push]
+    · rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left trivial]
+    · rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left trivial]
+    · rw [ite_eq_right (by omega), ite_eq_left trivial]
+    · rw [ite_eq_left trivial]
+  have hlib₀ : ∀ l ∈ libraryObjects σ, l < σ.objs.size := by
+    intro l hl'
+    simp only [libraryObjects, List.mem_cons, List.not_mem_nil, or_false] at hl'
+    rcases hl' with rfl | rfl | rfl | rfl | rfl | rfl
+    · obtain ⟨o, ho, _⟩ := hl.objectProto; exact Logic.lt_of_obj? ho
+    · obtain ⟨o, ho, _⟩ := hl.arrayProto; exact Logic.lt_of_obj? ho
+    · obtain ⟨o, ho, _⟩ := hl.stringProto; exact Logic.lt_of_obj? ho
+    · obtain ⟨o, ho, _⟩ := hl.arrayIterProto; exact Logic.lt_of_obj? ho
+    · obtain ⟨o, ho, _⟩ := hl.iterProto; exact Logic.lt_of_obj? ho
+    · obtain ⟨o, ho, _⟩ := hl.stringIterProto; exact Logic.lt_of_obj? ho
+  exact ⟨hgρ.storeOK hs hc₄, hl.grows hgρ, hclρ.fragment hfc,
+    ⟨hcap, fun i _ => hs.objs_none_of_le (by omega), fun l hl' => hlib₀ l hl', hpp,
+      by simp [Logic.capabilityState]⟩⟩
+
+/-- The local exports of a module evaluated without throwing hold values of their types. -/
+theorem exports_typed {p : Program} {D : List (List (String × VarTy))} {sigs : List (List (String × Ty))}
+    (hP : HasProgram p D sigs) {W : StoreTy} {s : State} (hs : StoreOK W s) {i : Nat} {pm : ProgramModule}
+    {sig : List (String × Ty)} {menv : EnvLoc} (hpm : p.modules[i]? = some pm) (hsig : sigs[i]? = some sig)
+    (hlk : Linked p D W s i menv) (hI : InitIn s menv (lexNames pm.module.body)) :
+    ∀ e l t, (e, l) ∈ pm.module.exports → (e, t) ∈ sig →
+      ∃ b v, BindingAt s menv l menv b ∧ b.value = some v ∧ ValueHasType W v t := by
+  intro e l t hel het
+  obtain ⟨decls, sig', hD, hsig', hmod⟩ := hP.modules i pm hpm
+  rw [hsig] at hsig'
+  cases hsig'
+  have hfo := hmod.fragment hpm
+  obtain ⟨pm', ds, er, hpm', hds, her, _, _, _, hW, _, hnd, hnames, _, hfn⟩ := hlk
+  rw [hpm] at hpm'
+  cases hpm'
+  cases hmod with
+  | mk hpm'' hm hreq hci hce hcs himps hx hsusp hn hmu hfresh hdw hΓ hfun hbody hsig hex hexn =>
+  rename_i pm'' m imps Γ Φend
+  rw [hpm] at hpm''
+  cases hpm''
+  subst hm
+  have hds' : ds = imps ++ decls := by
+    simp [moduleDecls, hpm, hD, himps] at hds; exact hds.symm
+  subst hds'
+  subst hsig
+  obtain ⟨⟨e', l'⟩, hel', heq⟩ := List.mem_map.mp het
+  simp only [Prod.mk.injEq] at heq
+  obtain ⟨rfl, rfl⟩ := heq
+  have hll : l' = l := nodup_keys_eq hexn hel' hel
+  subst hll
+  obtain ⟨vt, hvt⟩ : ∃ vt, decls.lookup l' = some vt := Option.isSome_iff_exists.mp (List.all_eq_true.mp hex _ hel')
+  rw [hvt]
+  have hmemd : (l', vt) ∈ imps ++ decls := List.mem_append_right _ (lookup_mem hvt)
+  have hdl := nodup_mem_lookup hnd hmemd
+  -- the export's binding is initialized
+  have hlm : l' ∈ (lexicalNames pm.module.body).map (·.1) ∨ l' ∈ (functionDecls pm.module.body).map (·.1) := by
+    have h1 : l' ∈ (scopeNames pm.module.body).map (·.1) := by
+      rw [← hn]; exact List.mem_map.mpr ⟨_, lookup_mem hvt, rfl⟩
+    have h2 := ((scopeNames_perm hfo).map (·.1)).mem_iff.mp h1
+    simp only [List.map_append, List.mem_append, List.map_map, Function.comp_def] at h2
+    exact h2
+  obtain ⟨e₁, he₁, hx₁⟩ : InitIn s menv [l'] := by
+    rcases hlm with h | h
+    · obtain ⟨e₁, he₁, hx⟩ := hI; exact ⟨e₁, he₁, fun y hy => by simp at hy; subst hy; exact hx _ h⟩
+    · obtain ⟨e₁, he₁, hx⟩ := hfn; exact ⟨e₁, he₁, fun y hy => by simp at hy; subst hy; exact hx _ h⟩
+  obtain ⟨b, hb, hbv⟩ := hx₁ l' (by simp)
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hbv
+  refine ⟨b, v, ⟨.here he₁ (by simp [hb]), e₁, he₁, hb⟩, hv, ?_⟩
+  have := hs.binding ⟨.here he₁ (by simp [hb]), e₁, he₁, hb⟩ hW (blockTy_mem hdl) (bindingValue_of_value hv)
+  simpa using this
+
+/-- The outcome of a program's evaluation in a typed state: its entry module evaluated unless it
+threw, and the modules evaluated without throwing binding their exports to values of their types. -/
+def ProgramState (p : Program) (sigs : List (List (String × Ty))) (s' : State) : Prop :=
+  ∃ W, StoreOK W s' ∧ LibraryOK W s' ∧ FragmentClosures s' ∧
+    ((s'.modules[0]?).bind (·.evaluationError) = none → (s'.modules[0]?).map (·.status) = some .evaluated) ∧
+    ∀ (i : Nat) (pm : ProgramModule) (sig : List (String × Ty)) (r : ModuleRecord), p.modules[i]? = some pm →
+      sigs[i]? = some sig → s'.modules[i]? = some r → r.status = .evaluated → r.evaluationError = none →
+      ∃ menv, r.environment = some menv ∧ ∀ e l t, (e, l) ∈ pm.module.exports → (e, t) ∈ sig →
+        ∃ b v, BindingAt s' menv l menv b ∧ b.value = some v ∧ ValueHasType W v t
+
+/-- Settling the capability of the evaluation after it, from a state where the modules evaluated
+without throwing are done, leaves a typed state with their exports. -/
+theorem settle_program {p : Program} {D : List (List (String × VarTy))} {sigs : List (List (String × Ty))}
+    (hP : HasProgram p D sigs) {n : Nat} {W : StoreTy} {σ : State} (ms : Array ModuleRecord) (st : PromiseState)
+    (hes : EvalState p D n W σ)
+    (hdone : ∀ (j : Nat) (r : ModuleRecord), ms[j]? = some r → r.status = .evaluated → r.evaluationError = none →
+      σ.modules[j]? = some r)
+    (hd : EvalDone p D W σ)
+    (h0 : (ms[0]?).bind (·.evaluationError) = none → (ms[0]?).map (·.status) = some .evaluated) :
+    ProgramState p sigs { ({ σ with modules := ms } : State) with
+      objs := (σ.objs.set! (n + 1) (Logic.alreadyResolvedObj true)).set! n (Logic.promiseObj σ.intrinsics st) } := by
+  obtain ⟨h1, h2, h3, hbind⟩ := finish_typed (n := n) ms st hes.store hes.library hes.closures hes.cap.capability
+    (hes.cap.untyped 0 (by omega)) (hes.cap.untyped 1 (by omega)) hes.cap.library hes.cap.promise
+  refine ⟨W, h1, h2, h3, h0, fun i pm sig r hpm hsig hr hst herr => ?_⟩
+  obtain ⟨menv, pm', he, hpm', hlk, hI⟩ := hd i r (hdone i r hr hst herr) hst herr
+  rw [hpm] at hpm'
+  cases hpm'
+  refine ⟨menv, he, fun e l t hel het => ?_⟩
+  obtain ⟨b, v, hb, hv, hvt⟩ := exports_typed hP hes.store hpm hsig hlk hI e l t hel het
+  exact ⟨b, v, hbind _ _ _ _ hb, hv, hvt⟩
+
+/-- Evaluate of the linked entry module of a typed program leaves a typed state with its modules'
+exports. -/
+theorem evaluate_program {p : Program} {D : List (List (String × VarTy))} {sigs : List (List (String × Ty))}
+    (hP : HasProgram p D sigs) {rank : Nat → Nat}
+    (hrank : ∀ i pm, p.modules[i]? = some pm → ∀ r j, (r, j) ∈ pm.resolved → rank j < rank i) (fuel : Nat)
+    {W : StoreTy} {σ : State} (hinv : LinkInv p D W σ []) {r₀ : ModuleRecord} (hr₀ : σ.modules[0]? = some r₀)
+    (hl₀ : r₀.status = .linked) (h0 : 0 < p.modules.length) :
+    Sat (fun _ s' => ProgramState p sigs s') (run (evaluate fuel 0) σ) := by
+  obtain ⟨⟨herr, hasync, hcap0, _⟩, hst⟩ := hinv.recs 0 r₀ hr₀
+  unfold evaluate
+  rw [run_bind, run_getModule hr₀]
+  simp only [hl₀, Bool.false_eq_true, ↓reduceIte]
+  rw [run_bind, run_pure]
+  dsimp only
+  rw [run_bind, run_getModule hr₀]
+  simp only [hcap0]
+  rw [run_bind, Logic.run_newIntrinsicPromiseCapability]
+  dsimp only
+  let n := σ.objs.size
+  let r₀' : ModuleRecord := { r₀ with topLevelCapability := some (Logic.capabilityAt σ.objs.size) }
+  let ρ : State := { Logic.capabilityState σ with modules := (Logic.capabilityState σ).modules.set! 0 r₀' }
+  rw [run_bind, run_modifyModule (show (Logic.capabilityState σ).modules[0]? = some r₀ from hr₀)]
+  dsimp only
+  obtain ⟨hc1, hc2, hc3, hcap⟩ := capability_typed hinv.store hinv.library hinv.closures hinv.promise
+  have hgrow : Grows σ (Logic.capabilityState σ) := by
+    have h1 := Grows.push σ (Logic.promiseObj σ.intrinsics .pending)
+    have h2 := Grows.push { σ with objs := σ.objs.push (Logic.promiseObj σ.intrinsics .pending) }
+      (Logic.alreadyResolvedObj false)
+    exact (h1.trans h2).trans ((Grows.push _ _).trans (Grows.push _ _))
+  have hpres : Preserves W σ (Logic.capabilityState σ) := hgrow.preserves W
+  obtain ⟨g, hg, hgo⟩ := hinv.global
+  obtain ⟨h1, h2, h3, h4⟩ := typed_withModules ((Logic.capabilityState σ).modules.set! 0 r₀') hc1 hc2 hc3
+    ⟨g, by rw [show (Logic.capabilityState σ).globalEnv = σ.globalEnv from rfl, hgrow.envs]; exact hg, hgo⟩
+  have hρ0 : ρ.modules[0]? = some r₀' := getElem?_set!_eq (show (Logic.capabilityState σ).modules[0]? = some r₀ from hr₀)
+  have hρj : ∀ j, j ≠ 0 → ρ.modules[j]? = σ.modules[j]? := fun j hj => getElem?_set!_ne hj
+  have hstatus : ∀ (k : Nat) (rk : ModuleRecord), σ.modules[k]? = some rk → rk.status = .linked →
+      ∃ rk', ρ.modules[k]? = some rk' ∧ Started rk'.status := by
+    intro k rk hk hkl
+    by_cases hk0 : k = 0
+    · subst hk0; rw [hr₀] at hk; cases hk; exact ⟨r₀', hρ0, .inl hkl⟩
+    · exact ⟨rk, by rw [hρj k hk0]; exact hk, .inl hkl⟩
+  have hinvρ : EvalInv p D n W ρ [] := by
+    refine ⟨⟨h1, h2, h3, h4, (show RecordsOf p (Logic.capabilityState σ).modules from hinv.records).set
+      (show (Logic.capabilityState σ).modules[0]? = some r₀ from hr₀) rfl, hcap.withModules _⟩, fun j rj hj => ?_,
+      List.nodup_nil,
+      fun _ h => by cases h⟩
+    have hrj : ∃ rj₀, σ.modules[j]? = some rj₀ ∧ (rj₀ = rj ∨ (rj₀ = r₀ ∧ rj = r₀')) := by
+      by_cases hj0 : j = 0
+      · subst hj0; rw [hρ0] at hj; cases hj; exact ⟨r₀, hr₀, .inr ⟨rfl, rfl⟩⟩
+      · rw [hρj j hj0] at hj; exact ⟨rj, hj, .inl rfl⟩
+    obtain ⟨rj₀, hrj₀, hrjeq⟩ := hrj
+    obtain ⟨⟨herrj, hasyncj, _⟩, hstj⟩ := hinv.recs j rj₀ hrj₀
+    have hsame : rj.evaluationError = rj₀.evaluationError ∧ rj.asyncEvaluationOrder = rj₀.asyncEvaluationOrder ∧
+        rj.status = rj₀.status ∧ rj.environment = rj₀.environment := by
+      rcases hrjeq with rfl | ⟨rfl, rfl⟩ <;> exact ⟨rfl, rfl, rfl, rfl⟩
+    refine ⟨by rw [hsame.1]; exact herrj, by rw [hsame.2.1]; exact hasyncj, ?_⟩
+    rcases hstj with ⟨a, _, c⟩ | ⟨_, _, c, _⟩ | ⟨a, _, menv, he, hlk, hreach⟩
+    · exact .inl ⟨by rw [hsame.2.2.1]; exact a, c⟩
+    · cases c
+    · have hjn : j < p.modules.length := by rw [← hinv.records.size]; exact (Array.getElem?_eq_some_iff.mp hrj₀).1
+      refine .inr ⟨menv, _, by rw [hsame.2.2.2]; exact he, List.getElem?_eq_getElem hjn,
+        (hlk.preserve hpres (WorldExtends.refl W)).withModules _, fun k hk => ?_, .inl ⟨by rw [hsame.2.2.1]; exact a, by simp⟩⟩
+      obtain ⟨rk, hrk, hrkl⟩ := hreach k hk
+      exact hstatus k rk hrk hrkl
+  rcases fuel with _ | f
+  · simp [innerModuleEvaluation, Builtins.Promise.catchThrow, run_bind, Logic.run_tryCatch, Sat,
+      Modelled]
+  have he := eval_module hP hrank (f + 1) 0 [] 0 W ρ hinvρ h0 (fun _ h => by cases h) ⟨r₀', hρ0, .inl hl₀⟩
+  unfold Builtins.Promise.catchThrow
+  rw [run_bind, Logic.run_tryCatch, Logic.run_map]
+  rcases hres : run (innerModuleEvaluation (f + 1) 0 [] 0) ρ with ⟨e | a, σ'⟩ <;> rw [hres] at he
+  · cases e with
+    | throw v =>
+      obtain ⟨W', _, hes, hdone, hev⟩ := he
+      obtain ⟨r0, hr0, hr0e⟩ := hev 0 (by simp)
+      simp only [run_pure]
+      rw [run_bind, Logic.run_get]
+      dsimp only
+      let P : Nat → PUnit → State → Prop := fun i _ σ'' => (∃ ms, σ'' = { σ' with modules := ms }) ∧
+        σ''.modules.size = σ'.modules.size ∧
+        (∀ (j : Nat) (r'' : ModuleRecord), σ''.modules[j]? = some r'' →
+          σ'.modules[j]? = some r'' ∨ r''.evaluationError = some v) ∧
+        (0 < i → ∃ r0', σ''.modules[0]? = some r0' ∧ r0'.evaluationError = some v)
+      refine sat_bind (sat_forIn P (List.range σ'.modules.size) _ 0 (fun i hi b σ'' hP => ?_) ⟨⟩ σ'
+        ⟨⟨σ'.modules, rfl⟩, rfl, fun j r h => .inl h, fun h => absurd h (Nat.lt_irrefl 0)⟩) (fun _ σ'' hP => ?_)
+      · obtain ⟨⟨ms, rfl⟩, hsz, hrel, h0'⟩ := hP
+        have hi' : i < σ'.modules.size := by simpa using hi
+        simp only [List.getElem_range, Nat.zero_add] at hi ⊢
+        have hri : ms[i]? = some ms[i] := Array.getElem?_eq_getElem (by simp at hsz; omega)
+        rw [run_bind, run_getModule hri]
+        dsimp only
+        split
+        · rename_i hevi
+          simp only [↓reduceIte]
+          rw [run_bind, run_modifyModule hri]
+          refine ⟨⟨⟩, rfl, ⟨_, rfl⟩, by simp [hsz], fun j r h => ?_, fun _ => ?_⟩
+          · by_cases hji : j = i
+            · subst hji
+              rw [getElem?_set!_eq hri] at h
+              cases h
+              exact .inr rfl
+            · rw [getElem?_set!_ne hji] at h
+              exact hrel j r h
+          · by_cases hi0 : i = 0
+            · subst hi0; exact ⟨_, getElem?_set!_eq hri, rfl⟩
+            · obtain ⟨r0', h0r, h0e⟩ := h0' (by omega)
+              exact ⟨r0', by rw [getElem?_set!_ne (Ne.symm hi0)]; exact h0r, h0e⟩
+        · rename_i hnevi
+          simp only [Bool.false_eq_true, ↓reduceIte, run_pure]
+          refine ⟨⟨⟩, rfl, ⟨ms, rfl⟩, hsz, hrel, fun _ => ?_⟩
+          by_cases hi0 : i = 0
+          · subst hi0
+            rcases hrel 0 _ hri with h | h
+            · rw [hr0] at h; cases h; simp [hr0e] at hnevi
+            · exact ⟨_, hri, h⟩
+          · exact h0' (by omega)
+      · obtain ⟨⟨ms, rfl⟩, _, hrel, h0'⟩ := hP
+        have hc := hes.cap.capability
+        rw [run_bind, show (Logic.capabilityAt σ.objs.size).reject = .object (σ.objs.size + 3) from rfl,
+          Logic.run_reject_capability (s := { σ' with modules := ms }) hc.promise hc.record hc.reject]
+        refine settle_program (σ := σ') hP ms (.rejected v) hes (fun j r h hst herr => ?_) hdone (fun h => ?_)
+        · rcases hrel j r h with h' | h'
+          · exact h'
+          · rw [herr] at h'; cases h'
+        · obtain ⟨r0', h0r, h0e⟩ := h0' (by simp only [List.length_range, Nat.zero_add]; rw [hes.records.size]; exact h0)
+          simp [h0r, h0e] at h
+    | outOfFuel => simp [Sat, Modelled]
+    | limit _ => simp [Sat, Modelled]
+    | unsupported _ => exact absurd he id
+  · obtain ⟨_, W', _, hinv', ⟨rm, hrm, hev, _⟩, _⟩ := he
+    dsimp only
+    rw [run_bind, run_getModule hrm]
+    simp only [hev, ↓reduceIte]
+    have hc := hinv'.cap.capability
+    rw [run_bind, show (Logic.capabilityAt σ.objs.size).resolve = .object (σ.objs.size + 2) from rfl,
+      Logic.run_resolve_capability hc.promise hc.record hc.resolve]
+    exact settle_program hP σ'.modules (.fulfilled .undefined) hinv'.toEvalState (fun j r h _ _ => h) hinv'.done
+      (fun _ => by simp [hrm, hev])
+
+/-- A typed program evaluates, from the initial realm, to exports of their types, in a state whose
+closures run functions of the fragment. -/
+theorem typed_programSafety {p : Program} {D : List (List (String × VarTy))} {sigs : List (List (String × Ty))}
+    (hP : HasProgram p D sigs) (k : Nat) :
+    ProgramOutcome p sigs ((evalProgram k p).run initialState) ∧
+      ∀ v s', (evalProgram k p).run initialState = (.ok v, s') → FragmentClosures s' := by
+  obtain ⟨rank, hrank⟩ := hP.acyclic
+  have hrr : ReexportsRequested p := fun m pm hpm => by
+    obtain ⟨_, _, _, _, hmod⟩ := hP.modules m pm hpm
+    cases hmod with
+    | mk hpm' hm' _ _ hce hcs => rw [hpm] at hpm'; cases hpm'; subst hm'; exact ⟨hce, hcs⟩
+  have h0 : 0 < p.modules.length := List.length_pos_iff.mpr hP.entry
+  obtain ⟨hs₀, hl₀, hfc₀⟩ := initial_realm
+  have hg₀ := initial_globalOuter
+  have hpp₀ : initialState.intrinsics.promisePrototype < initialState.objs.size :=
+    Logic.world_initialState.realm.promisePrototype
+  generalize initialState = s₀ at hs₀ hl₀ hfc₀ hg₀ hpp₀ ⊢
+  obtain ⟨h1, h2, h3, h4⟩ := typed_withModules p.records hs₀ hl₀ hfc₀ hg₀
+  have hinv₀ : LinkInv p D (realmStoreTy s₀) { s₀ with modules := p.records } [] := by
+    refine ⟨h1, h2, h3, h4, Program.records_static p, fun j r hj => ?_, List.nodup_nil, hpp₀⟩
+    rw [show ({ s₀ with modules := p.records } : State).modules = p.records from rfl,
+      p.records_getElem?] at hj
+    obtain ⟨pm, _, rfl⟩ := Option.map_eq_some_iff.mp hj
+    exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, .inl ⟨rfl, rfl, by simp⟩⟩
+  have hsat : Sat (fun _ s' => ProgramState p sigs s') ((evalProgram k p).run s₀) := by
+    show Sat _ (run (evalProgram k p) s₀)
+    unfold evalProgram loadProgram
+    rw [run_bind, Logic.run_modify]
+    dsimp only
+    exact sat_bind (link_program hP hrr hrank k hinv₀ h0)
+      (fun _ σ ⟨_, _, hinv', r₀, hr₀, hl₀'⟩ => evaluate_program hP hrank k hinv' hr₀ hl₀' h0)
+  rcases hr : (evalProgram k p).run s₀ with ⟨e | v, s'⟩ <;> rw [hr] at hsat
+  · cases e with
+    | throw _ => exact ⟨trivial, fun _ _ h => by cases h⟩
+    | outOfFuel => exact ⟨trivial, fun _ _ h => by cases h⟩
+    | limit _ => exact ⟨trivial, fun _ _ h => by cases h⟩
+    | unsupported _ => exact absurd hsat id
+  · obtain ⟨W, hs, hl, hfc, he, hex⟩ := hsat
+    exact ⟨⟨W, hs, hl, he, hex⟩, fun _ _ h => by cases h; exact hfc⟩
+
+/-- Every program all of whose modules the checker accepts evaluates, from the initial realm, for
+any fuel, without reaching an unmodelled case, to exports of their types. -/
+theorem programSafety : ProgramSafety := fun _ _ _ hP k => (typed_programSafety hP k).1
 
 end JS.Types
