@@ -117,7 +117,7 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   btHasFree : ∀ W, HasFreeBT W names
   btScopeIndependentInfer : ∀ W, ScopeIndependentInferBT W names
   btInferAgreement : ∀ W, InferAgreementBT W
-  beTermIndexBelowMax : ∀ W, NeedsBE.TermIndexBelowMax W
+  beTermIndexBelowMax : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBE.TermIndexBelowMax W
   btPushLamType : ∀ W, PushLamTypeBT W names
   btNeutralArgs : ∀ W, NeutralArgsBT W names
   brLeadingArgs : ∀ W, NeedsBR.LeadingArgsSpec W names
@@ -159,7 +159,7 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   brSubstRoot : ∀ W, NeedsBR.SubstRootSpec W names
   brRuleSyntax : ∀ W, NeedsBR.RuleSyntaxSpec W names
   brConstant : ∀ W, NeedsBR.ConstantSpec W names
-  brConstructorFieldsBound : ∀ W, NeedsBR.ConstructorFieldsBound W
+  brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
   brDefinitionSyntax : ∀ W, NeedsBR.DefinitionSyntaxSpec W names
   brNat : ∀ W, NeedsBR.NatSpec W names
   brNamedEmpty : ∀ W, NeedsBR.NamedEmptySpec W names
@@ -184,10 +184,21 @@ private theorem string_list_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
 private theorem conv_types_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
     Proof.Core.conv_types fs ⊑ Proof.Core.conv_types gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
+private theorem coreSpec_of_no_inv {W names fs}
+    (none : ¬ ∃ G Δ en, Inv W G Δ names en) : CoreSpec W names fs := by
+  unfold CoreSpec
+  repeat' first
+    | exact False.elim (none ⟨_, _, _, by assumption⟩)
+    | apply And.intro
+    | intro
+
 /-- Every evaluator body satisfies its contract under the simultaneous recursive contracts. -/
 theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObligations names)
     (fs : Proof.Core.Functions) (lower : fs ⊑ Proof.Core.functions)
     (W : World) (ih : CoreSpec W names fs) : CoreSpec W names (Proof.Core.body fs) := by
+  classical
+  by_cases valid : ∃ G Δ en, Inv W G Δ names en
+  case neg => exact coreSpec_of_no_inv valid
   have hwhnf : NeedsBE.WhnfFootprintSpec W names fs := by
     intro self v out call
     exact h.beWhnfFootprint W self v out (ok_of_le (whnf_le lower self v) call)
@@ -204,7 +215,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     under01Boolcongruent_stepclosure_body W names fs ih,
     congruent_step_closure_body W names fs ih,
     instantiate_body W names fs ih,
-    infer_body W names fs ih (h.btImportLevel W) (h.btSubstLevel W) (h.btLevelAllowed W) (h.btUniverseConstructors W) (h.btSortValue W) (h.btNamedEmpty W) (h.btStringLiteral W) (h.btConstLevels W) (h.btSubstList W) (h.btCheckConstant W) (h.btKeyEnv W) (h.btHasFree W) (h.btScopeIndependentInfer W) (h.btInferAgreement W) (h.beTermIndexBelowMax W),
+    infer_body W names fs ih (h.btImportLevel W) (h.btSubstLevel W) (h.btLevelAllowed W) (h.btUniverseConstructors W) (h.btSortValue W) (h.btNamedEmpty W) (h.btStringLiteral W) (h.btConstLevels W) (h.btSubstList W) (h.btCheckConstant W) (h.btKeyEnv W) (h.btHasFree W) (h.btScopeIndependentInfer W) (h.btInferAgreement W) (h.beTermIndexBelowMax W valid),
     infer_closure_call_once_body W names fs ih,
     infer_compound_body W names fs ih (h.btPushLamType W) (h.btUniverseConstructors W) (h.btSortValue W),
     projection_type_body W names fs ih (h.btNeutralArgs W),
@@ -222,7 +233,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     string_constructor_body W names fs ih (h.beNamed W),
     apply_body W names fs ih (h.beNat W) (h.beNeutralApp W),
     eval_body W names fs ih,
-    eval_leaf_body W names fs ih (h.beTermIndexBelowMax W) (h.beImportLevel W) (h.beSubstLevel W) (h.beSort W) (h.beConstLevels W) (h.beSubstList W) (h.beConstant W) (h.beLiteral W),
+    eval_leaf_body W names fs ih (h.beTermIndexBelowMax W valid) (h.beImportLevel W) (h.beSubstLevel W) (h.beSort W) (h.beConstLevels W) (h.beSubstList W) (h.beConstant W) (h.beLiteral W),
     local_body W names fs ih,
     eval_memo_body W names fs ih (h.beFreeMetadata W) (h.beKeyEnv W) (h.beKeyEnvPrefix W),
     eval_memo_closure_1_body W names fs ih,
@@ -296,7 +307,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     major_premise_body W names fs ih,
     major_premise_loop_body W names fs ih,
     iota_body W names fs ih (h.brLeadingArgs W) (h.brNatConstructor W) (h.brSubstRoot W) (h.brRuleSyntax W) (applyMany_of_core ih) (applyElims_of_core ih),
-    structure_eta_body W names fs ih (h.brConstant W) (applyMany_of_core ih) (h.brConstructorFieldsBound W),
+    structure_eta_body W names fs ih (h.brConstant W) (applyMany_of_core ih) (h.brConstructorFieldsBound W valid),
     structure_eta_loop_body W names fs ih,
     proof_only_structure_body W names fs ih,
     proof_only_structure_loop_body W names fs ih,
@@ -355,5 +366,10 @@ theorem quoteCore_of_obligations (W : World) (names : verified_arena.Arena env.N
 theorem quoteSpec_of_obligations (W : World) (names : verified_arena.Arena env.NameKey)
     (h : CoreObligations names) : QuoteSpec W names Proof.Quote.functions :=
   quote_functions_spec names (fun W => coreSpec W names h) W
+
+/-- Successful installer read-back follows from the generated evaluator and quotation proofs. -/
+theorem readback_of_obligations (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) : Inductive.Needs.Readback names :=
+  Inductive.Needs.readback (fun W => quoteCore_of_obligations W names h)
 
 end Kernel.Proof.Nbe
