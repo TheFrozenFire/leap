@@ -65,6 +65,22 @@ theorem CertificateEnrichment.definition {raw checked : Env} (he : CertificateEn
     all_goals try cases h
     exact ⟨_, rfl⟩
 
+/-- Metadata enrichment preserves each constructor declaration exactly:
+its complete signature, parameter count and field count have no erased
+evaluator metadata. -/
+theorem CertificateEnrichment.constructor {raw checked : Env}
+    (he : CertificateEnrichment raw checked) {n cv np nf}
+    (hf : raw.find? n = some (.ctorInfo cv np nf)) :
+    checked.find? n = some (.ctorInfo cv np nf) := by
+  have h := he.constants n
+  rw [hf] at h
+  cases hc : checked.find? n with
+  | none => simp only [hc, Option.map_none, Option.map_some] at h; cases h
+  | some ci =>
+    cases ci <;> simp only [hc, Option.map_some, certificateSkeleton, Option.some.injEq] at h
+    all_goals try cases h
+    simpa using congrArg some h
+
 /-- Metadata enrichment can be forgotten before fresh-copy transport. The
 certificate carrier and raw source use identical signatures and constant
 leaves, while the target's universe parameters still correspond by position. -/

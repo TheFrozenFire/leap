@@ -76,6 +76,9 @@ structure ModelConstructionHypothesis
   /-- Every inductive block installed in the accepted history has its
   declaration-keyed `BlockModelAt` in the constructed interpretation's
   `lfpBlocks`. Complete reading connects the actual image to the history.
+  The interpretation's carrier enriches the raw reading with evaluator
+  metadata and has the same declaration skeleton; it does not require the
+  raw denotation image to satisfy con-leche's evaluator-metadata invariants.
   Model construction establishes coverage at each block installation and
   preserves it thereafter, as required by iota soundness for all blocks. -/
   inductiveCoverage : Nonempty (InstalledInductiveModel actual cval)

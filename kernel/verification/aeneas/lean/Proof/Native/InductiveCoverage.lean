@@ -1,6 +1,7 @@
 module
 
 public import ConLeche.Model.Inductives.BlockRep
+public import Proof.Native.CertificateReading
 
 @[expose] public section
 
@@ -15,7 +16,7 @@ variable {V : Type v} [SetTheory V]
 mutual package, parameter count, constructor order, constructor signatures and
 field counts come from the actual image. The former's telescope and result
 sort, and each constructor's field readings, belong to those declarations. -/
-structure BlockDeclarationKey {image : Env} (model : Model.EnvModel V image)
+structure BlockDeclarationKey {image checked : Env} (model : Model.EnvModel V checked)
     (data : Model.BlockData V) : Prop where
   members : data.k = data.memberNames.length
   formers : ∀ i, i < data.k → ∃ cv caps,
@@ -23,7 +24,7 @@ structure BlockDeclarationKey {image : Env} (model : Model.EnvModel V image)
     caps.all = data.memberNames ∧ caps.nparams = data.nP ∧
     (data.ctorsM i).map (fun ctor => ctor.1.name) = caps.ctors ∧
     (∃ domains, cv.type.stripPis (data.nP + data.nIdxAt i) = some (domains, .sort data.resSort)) ∧
-    ∀ φ, Verify.denote model.acval image φ 0 cv.type =
+    ∀ φ, Verify.denote model.acval checked φ 0 cv.type =
       some (Semantics.mkPisAV (data.ppsM i φ) (.sort (data.w φ)))
   constructors : ∀ i, i < data.N → ∀ j ctor,
     (data.ctorsM i)[j]? = some ctor →
@@ -37,7 +38,12 @@ constructed `cval`, so these laws constrain the interpretation used by the
 semantic theorem. It imposes no membership obligation on unclean axioms. -/
 structure InstalledInductiveModel (image : Env)
     (cval : Name → (Name → Nat) → V) where
-  model : Model.EnvModel V image
+  /-- The interpretation carries the installer's evaluator metadata on a
+  carrier with exactly the actual declaration skeleton. The raw denotation
+  image does not assert con-leche's evaluator capabilities. -/
+  checked : Env
+  enrichment : CertificateEnrichment image checked
+  model : Model.EnvModel V checked
   frame : Nat → V
   lfpBlocks : List (Model.LfpDatum V)
   agrees : ∀ n φ, cval n φ = Semantics.interp V frame (model.acval n φ)
@@ -51,14 +57,14 @@ structure InstalledInductiveModel (image : Env)
   coverage : ∀ n cv caps, image.find? n = some (.indInfo cv caps) →
     ∃ data : Model.BlockData V, data.toLfp ∈ lfpBlocks ∧
       n ∈ data.memberNames ∧ data.memberNames = caps.all ∧
-      BlockDeclarationKey model data ∧ Model.BlockModelAt model data.memberNames data
+      BlockDeclarationKey (image := image) model data ∧ Model.BlockModelAt model data.memberNames data
 
 namespace BlockDeclarationKey
 
 /-- The block's semantic field telescope has exactly the field count in
 the stored constructor declaration. -/
-theorem fields_length {image : Env} {model : Model.EnvModel V image}
-    {data : Model.BlockData V} (key : BlockDeclarationKey model data)
+theorem fields_length {image checked : Env} {model : Model.EnvModel V checked}
+    {data : Model.BlockData V} (key : BlockDeclarationKey (image := image) model data)
     {i j ctor} (hi : i < data.N) (hj : (data.ctorsM i)[j]? = some ctor)
     (φ : Name → Nat) : ((data.Fss i φ).getD j []).length = ctor.2 := by
   have facts := (key.constructors i hi j ctor hj).2.2
@@ -84,15 +90,15 @@ theorem fieldless_owner {image : Env} {cval : Name → (Name → Nat) → V}
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hmem
   have member : i < data.k := by rw [key.members]; exact (List.getElem?_eq_some_iff.mp hi).1
   have component : i < data.N := by simp only [Model.BlockData.N]; omega
-  have name : data.memberName i = n := by
+  have hname : data.memberName i = n := by
     simp [Model.BlockData.memberName, List.getD_eq_getElem?_getD, hi]
   obtain ⟨cv', caps', lookup, _, _, constructors, _⟩ := key.formers i member
-  rw [name, hind] at lookup
+  rw [hname, hind] at lookup
   cases Option.some.inj lookup
   obtain ⟨ctor, hctor, hctorName⟩ := List.mem_map.mp (constructors ▸ ha)
   obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hctor
   have facts := key.constructors i component j ctor hj
-  have lookup := facts.1
+  have lookup := installed.enrichment.symm.constructor facts.1
   rw [hctorName, hca] at lookup
   obtain ⟨cvEq, parameters, fields⟩ := ConstantInfo.ctorInfo.inj (Option.some.inj lookup)
   obtain ⟨domains, indices, residual, _⟩ := facts.2.2.resid
@@ -101,14 +107,14 @@ theorem fieldless_owner {image : Env} {cval : Name → (Name → Nat) → V}
   have head := congrArg (fun pair : List Expr × Expr => pair.2.getAppFn)
     (Option.some.inj residual)
   have same : Expr.const result [] = Expr.const n [] := by
-    simpa [Expr.getAppFn_mkAppN, Expr.getAppFn, name] using head
+    simpa [Expr.getAppFn_mkAppN, Expr.getAppFn, hname] using head
   exact (Expr.const.inj same).1.symm
 
 /-- A fieldless constructor without parameters denotes its block's injection
 at the declared empty spine, through the constructed constant valuation. -/
 theorem fieldless_value {image : Env} {cval : Name → (Name → Nat) → V}
     (installed : InstalledInductiveModel image cval)
-    {data : Model.BlockData V} (key : BlockDeclarationKey installed.model data)
+    {data : Model.BlockData V} (key : BlockDeclarationKey (image := image) installed.model data)
     (block : Model.BlockModelAt installed.model data.memberNames data)
     (hp : data.nP = 0) {i j ctor} (hi : i < data.N)
     (hj : (data.ctorsM i)[j]? = some ctor) (hf : ctor.2 = 0) (φ : Name → Nat) :
@@ -126,7 +132,7 @@ meanings. Coverage provides the block law; the declaration key supplies the
 arities required by its constructor injection law. -/
 theorem fieldless_injective {image : Env} {cval : Name → (Name → Nat) → V}
     (installed : InstalledInductiveModel image cval)
-    {data : Model.BlockData V} (key : BlockDeclarationKey installed.model data)
+    {data : Model.BlockData V} (key : BlockDeclarationKey (image := image) installed.model data)
     (block : Model.BlockModelAt installed.model data.memberNames data)
     (hp : data.nP = 0) {i j j' : Nat} {ctor ctor' : ConstantVal × Nat} (hi : i < data.N)
     (hj : (data.ctorsM i)[j]? = some ctor)
@@ -165,8 +171,8 @@ theorem fieldless_names_injective {image : Env} {cval : Name → (Name → Nat) 
   have component : 0 < data.N := by simp only [Model.BlockData.N]; omega
   obtain ⟨cv', caps', lookup, _, params, constructors, ⟨domains, former⟩, _⟩ :=
     key.formers 0 member
-  have name : data.memberName 0 = n := by simp [Model.BlockData.memberName, names]
-  rw [name, hind] at lookup
+  have hname : data.memberName 0 = n := by simp [Model.BlockData.memberName, names]
+  rw [hname, hind] at lookup
   cases Option.some.inj lookup
   have parameters : data.nP = 0 := params.symm.trans hp
   have sort : data.resSort = .succ .zero := by
@@ -182,11 +188,11 @@ theorem fieldless_names_injective {image : Env} {cval : Name → (Name → Nat) 
   obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hctor
   obtain ⟨j', hj'⟩ := List.mem_iff_getElem?.mp hctor'
   have fields : ctor.2 = 0 := by
-    have lookup := (key.constructors 0 component j ctor hj).1
+    have lookup := installed.enrichment.symm.constructor (key.constructors 0 component j ctor hj).1
     rw [hctorName, hca] at lookup
     exact (ConstantInfo.ctorInfo.inj (Option.some.inj lookup)).2.2.symm
   have fields' : ctor'.2 = 0 := by
-    have lookup := (key.constructors 0 component j' ctor' hj').1
+    have lookup := installed.enrichment.symm.constructor (key.constructors 0 component j' ctor' hj').1
     rw [hctorName', hcb] at lookup
     exact (ConstantInfo.ctorInfo.inj (Option.some.inj lookup)).2.2.symm
   have same := installed.fieldless_injective key block parameters component hj hj' fields fields' φ

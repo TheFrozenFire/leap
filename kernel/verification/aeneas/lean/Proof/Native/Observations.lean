@@ -39,7 +39,7 @@ theorem InstalledInductiveModel.singleton_fieldless_type
   obtain ⟨ctor, hctor, hctorName⟩ := List.mem_map.mp (constructors ▸ ha)
   obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hctor
   have facts := key.constructors 0 component j ctor hj
-  have lookup := facts.1
+  have lookup := installed.enrichment.symm.constructor facts.1
   rw [hctorName, hca] at lookup
   obtain ⟨cvEq, _, fields⟩ := ConstantInfo.ctorInfo.inj (Option.some.inj lookup)
   obtain ⟨ds, is, residual, length⟩ := facts.2.2.resid
@@ -204,8 +204,9 @@ theorem InstalledInductiveModel.natZero_value
     (installed : InstalledInductiveModel image cval) {ci : ConstantInfo}
     (lookup : image.find? natZeroName = some ci) (φ : Name → Nat) :
     cval natZeroName φ = natzero := by
+  obtain ⟨checked, lookup', _⟩ := installed.enrichment.symm.signature lookup
   rw [installed.agrees,
-    installed.model.acval_pinned lookup (by decide +kernel) (by rfl)]
+    installed.model.acval_pinned lookup' (by decide +kernel) (by rfl)]
   rfl
 
 /-- A stored Nat successor leaf has the direct basis interpretation of
@@ -215,8 +216,9 @@ theorem InstalledInductiveModel.natSucc_value
     (installed : InstalledInductiveModel image cval) {ci : ConstantInfo}
     (lookup : image.find? natSuccName = some ci) (φ : Name → Nat) :
     cval natSuccName φ = natSuccV V := by
+  obtain ⟨checked, lookup', _⟩ := installed.enrichment.symm.signature lookup
   rw [installed.agrees,
-    installed.model.acval_pinned lookup (by decide +kernel) (by rfl)]
+    installed.model.acval_pinned lookup' (by decide +kernel) (by rfl)]
   rfl
 
 /-- Numeral denotation in the installed interpretation is exactly the finite
@@ -227,8 +229,12 @@ theorem natDen_iff_vnat {R : Reading V}
     (hz : R.image.find? natZeroName = some zero)
     (hs : R.image.find? natSuccName = some succ) (φ : Name → Nat) :
     ∀ k X, R.NatDen φ k X ↔ X = vnat k := by
-  have zp := (installed.model.basis_pinned natZeroName zero hz (by decide +kernel)).1
-  have sp := (installed.model.basis_pinned natSuccName succ hs (by decide +kernel)).1
+  obtain ⟨cz, hcz, ez⟩ := installed.enrichment.symm.signature hz
+  obtain ⟨cs, hcs, es⟩ := installed.enrichment.symm.signature hs
+  have zp := ez.symm.trans (congrArg ConstantInfo.toConstantVal
+    (installed.model.basis_pinned natZeroName cz hcz (by decide +kernel)).1)
+  have sp := es.symm.trans (congrArg ConstantInfo.toConstantVal
+    (installed.model.basis_pinned natSuccName cs hcs (by decide +kernel)).1)
   have zeroParams : zero.toConstantVal.levelParams = [] := by rw [zp]; rfl
   have succParams : succ.toConstantVal.levelParams = [] := by rw [sp]; rfl
   have zeroDen : ∀ ρ, Denotes R.cval R.image φ ρ (.const natZeroName []) (natzero : V) := by
