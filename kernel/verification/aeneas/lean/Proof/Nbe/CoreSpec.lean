@@ -4,6 +4,7 @@ import Proof.Nbe.ApplyBE
 import Proof.Nbe.ApplyFootprintBE
 import Proof.Nbe.Bodies
 import Proof.Nbe.CheckArgumentBT
+import Proof.Nbe.ComparisonCacheBC
 import Proof.Nbe.ConstantPrimitiveBE
 import Proof.Nbe.ConstLevelsPrimitiveBE
 import Proof.Nbe.Cold
@@ -183,14 +184,12 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   beStringIterator : NeedsBE.StringIteratorSpec
   btStringList : ∀ W, StringListBT W names Proof.Core.functions
   btConvNamed : ∀ W, ConvNamedBT W names Proof.Core.functions
-  bcRecordComparisons : ∀ W, NeedsBC.RecordComparisonsSpec W names
   bcSameClosure : ∀ W, NeedsBC.SameClosureSpec W names
   bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
   bcNatPredecessor : ∀ W, NeedsBC.NatPredecessorSpec W names
   bcNatConstructor : ∀ W, NeedsBC.NatConstructorSpec W names
   btHeadValue : ∀ W, HeadValueBT W names
   bcAbsentArguments : ∀ W, NeedsBC.AbsentArgumentsSpec W names
-  bcRecordCongruence : ∀ W, NeedsBC.RecordCongruenceSpec W names
   brNatConstructor : ∀ W, NeedsBR.NatConstructorSpec W names
   brSubstRoot : ∀ W, NeedsBR.SubstRootSpec W names
   brRuleSyntax : ∀ W, NeedsBR.RuleSyntaxSpec W names
@@ -280,7 +279,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     checked_type_closure_body W names fs ih,
     string_type_body W names fs ih (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) hstring hconv,
     conv_types_body W names fs ih,
-    conv_body W names fs ih (h.bcRecordComparisons W),
+    conv_body W names fs ih (NeedsBC.recordComparisons_spec W names),
     conv_loop0_body W names fs ih (h.bcSameClosure W) (h.bcEqualCacheReplay W),
     conv_closure_body W names fs ih,
     conv_step_body W names fs ih (h.bcNatPredecessor W),
@@ -321,7 +320,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     conv_spines_loop1_body W names fs ih,
     probe_spines_body W names fs ih,
     probe_spines_loop1_body W names fs ih,
-    congruent_body W names fs ih (h.bcSameClosure W) (h.bcEqualCacheReplay W) (h.bcRecordCongruence W),
+    congruent_body W names fs ih (h.bcSameClosure W) (h.bcEqualCacheReplay W) (NeedsBC.recordCongruence_spec W names),
     congruent_step_body W names fs ih,
     congruent_step_loop_body W names fs ih,
     conv_pis_body W names fs ih,

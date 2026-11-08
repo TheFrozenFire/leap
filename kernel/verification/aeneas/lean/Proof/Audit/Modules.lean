@@ -655,6 +655,7 @@ import Proof.Nbe.CodeRepCoherence
 import Proof.Nbe.Cold
 import Proof.Nbe.ColdLiterals
 import Proof.Nbe.ColdSupport
+import Proof.Nbe.ComparisonCacheBC
 import Proof.Nbe.Compat
 import Proof.Nbe.CompatSound
 import Proof.Nbe.CompoundFootprintBE
