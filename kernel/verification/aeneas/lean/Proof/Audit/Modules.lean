@@ -764,6 +764,7 @@ import Proof.Nbe.Lookup
 import Proof.Nbe.ManyBE
 import Proof.Nbe.ManyFootprintBE
 import Proof.Nbe.ManyLoopFootprintBE
+import Proof.Nbe.MaterializeFootprintBT
 import Proof.Nbe.MemoBE
 import Proof.Nbe.MemoClosure1FootprintBE
 import Proof.Nbe.MemoClosureFootprintBE
