@@ -13,7 +13,7 @@ set_option maxHeartbeats 2000000
 theorem congruent_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hSame : NeedsBC.SameClosureSpec W names)
-    (hReplay : NeedsBC.EqualCacheReplaySpec W names)
+    (hReplay : NeedsBC.OrientedCacheReplaySpec W names)
     (hRecord : NeedsBC.RecordCongruenceSpec W names) :
     Contract.congruent W names (Proof.Core.body fs) := by
   intro self x y budget out h G Δ a b hi hx hy hba hbb hux huy

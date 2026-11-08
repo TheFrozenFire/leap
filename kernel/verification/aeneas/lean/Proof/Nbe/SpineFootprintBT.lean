@@ -205,7 +205,7 @@ theorem spineFinish_footprint {W names fs}
 
 /-- Creating the optional projection prefix retains its represented head and typed-head prefix. -/
 theorem spineRest_footprint {W names fs}
-    (headValue : HeadValueBT W names)
+    (headValue : ProjectionHeadValueBT W names)
     (loop : SpineLoopFootprintContract W names (Proof.Core.spine_type_loop fs))
     {self h sp check t env out G Δ v ch es T n}
     (call : spineRestBT fs self h sp check t env = ok out)
@@ -229,8 +229,8 @@ theorem spineRest_footprint {W names fs}
   | true =>
     obtain ⟨⟨c, en1⟩, interned, created⟩ := bind_eq_ok created
     cases Result.ok_injective created
-    obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, typed1⟩ := headValue self h c _ G Δ v ch interned inv hh
-      (inv.slotOriginsBT hv).2.2 ⟨below.1, trivial⟩ usable
+    obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, typed1⟩ := headValue self h c _ G Δ v ch sp (if check then .full else .io) T interned inv hv hh
+      (inv.slotOriginsBT hv).2.2 ⟨below.1, trivial⟩ usable ⟨view, viewed, projected⟩ hhead
     obtain ⟨C, hC, scopeC, originC, codeC⟩ := typed1 c rfl
     have eq := codeC.here inv1.current (frame1.usable usable)
     subst C
@@ -246,7 +246,7 @@ theorem spineRest_footprint {W names fs}
 
 /-- The spine entry composes the requested head-typing grade with its prefix-bounded traversal. -/
 theorem spine_type_footprint_body {W names fs} (ih : CoreSpec W names fs)
-    (headValue : HeadValueBT W names)
+    (headValue : ProjectionHeadValueBT W names)
     (loop : SpineLoopFootprintContract W names (Proof.Core.spine_type_loop fs)) :
     ∀ check, SpineTypeFootprintContractBT W names check
       (fun self h sp => Proof.Core.spine_type (Proof.Core.body fs) self h sp check) := by

@@ -217,7 +217,7 @@ theorem typing_footprint_body_cases {W names fs} (ih : CoreSpec W names fs)
     (foot : TypingFootprints W names fs)
     (memos : ∀ G Δ en, Inv W G Δ names en → MemoPrefixes W (Rd.ofEngine names en))
     (named : NamedEmptyBT W names) (key : KeyEnvBT W names)
-    (keyPrefix : NeedsBE.KeyEnvPrefixSpec W names) (headValue : HeadValueBT W names)
+    (keyPrefix : NeedsBE.KeyEnvPrefixSpec W names) (headValue : ProjectionHeadValueBT W names)
     (neutralApp : NeutralAppBT W names)
     (whnf : ValFootprintContract W names (Proof.Core.whnf fs))
     (conv : Scalar2FootprintContract W names (Proof.Core.conv_types fs)) :

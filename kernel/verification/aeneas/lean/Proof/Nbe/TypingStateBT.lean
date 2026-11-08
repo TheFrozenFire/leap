@@ -268,7 +268,7 @@ noncomputable def spineRestBT (fs : Proof.Core.Functions) (self : nbe.Engine)
 /-- Initializing the optional prefix preserves the typed head and the original
 neutral before traversal begins. -/
 theorem spineRest_specBT {W names fs} (ih : CoreSpec W names fs)
-    (hheadValue : HeadValueBT W names)
+    (hheadValue : ProjectionHeadValueBT W names)
     {self h sp check t env out G Δ v ch es T}
     (hcall : spineRestBT fs self h sp check t env = ok out)
     (hi : Inv W G Δ names self) (hv : (Rd.ofEngine names self).slotVal v = some (.Neutral h sp))
@@ -290,8 +290,8 @@ theorem spineRest_specBT {W names fs} (ih : CoreSpec W names fs)
   | true =>
     obtain ⟨⟨c, en1⟩, hhv, hcur⟩ := bind_eq_ok hcur
     cases Result.ok_injective hcur
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hheadValue self h c _ G Δ v ch hhv hi hh
-      (hi.slotOriginsBT hv).2.2 ⟨hb.1, trivial⟩ hu
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hheadValue self h c _ G Δ v ch sp (if check then .full else .io) T hhv hi hv hh
+      (hi.slotOriginsBT hv).2.2 ⟨hb.1, trivial⟩ hu ⟨view, hvw, hproj⟩ hhead
     obtain ⟨C, hC, hscC, huC, hatC⟩ := hq1 c rfl
     have he := hatC.here hi1.current (LocalOrigin.allows_frameBT hu hf1)
     subst C
