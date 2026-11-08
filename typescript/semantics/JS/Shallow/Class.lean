@@ -28,6 +28,13 @@ def MethodAt (realm : State) (P : Loc) (name : String) (f : Loc) (fn : Function)
     po.ownProperty? (.string (ofString name)) = some (.data (.object f) true false true) ∧
     ∃ fo c, realm.obj? f = some fo ∧ fo.kind = .closure c ∧ c.code = .function fn ∧ c.env = cenv ∧ c.kind = .method
 
+/-- The getter `name` on the prototype `P` of a class, in the realm: an accessor property, as class
+definitions create it, whose getter is the closure at `f` of the function `fn` over `cenv`. -/
+def GetterAt (realm : State) (P : Loc) (name : String) (f : Loc) (fn : Function) (cenv : EnvLoc) : Prop :=
+  ∃ po, realm.obj? P = some po ∧ po.unmodelled = [] ∧
+    po.ownProperty? (.string (ofString name)) = some (.accessor (.object f) .undefined false true) ∧
+    ∃ fo c, realm.obj? f = some fo ∧ fo.kind = .closure c ∧ c.code = .function fn ∧ c.env = cenv ∧ c.kind = .method
+
 theorem instProps_lookup_none {fs : List (PropertyKey × SVal)} {ls : List Loc} {k : PropertyKey}
     (hk : ∀ q ∈ fs, q.1 ≠ k) : (instProps fs ls).lookup k = none := by
   induction fs generalizing ls with
@@ -88,6 +95,48 @@ theorem MethodAt.closure {realm st : State} {P : Loc} {name : String} {f : Loc} 
   obtain ⟨-, -, -, -, fo, c, hfo, h1, h2, h3, h4⟩ := hm
   exact ⟨fo, c, (hx.obj f (lt_of_obj? hfo)).trans hfo, h1, h2, h3, h4⟩
 
+/-- A getter of an instance variable's class is found on the class prototype. -/
+theorem RepL.findPropertyP_getter {L : ν → Loc} {s : σ} {st : State} {Es : List EnvLoc} {scs : List (Scope ν)}
+    (h : RepL Δ L Es scs s st) {x : ν} (hx : LiveR Δ scs x) {fs : List (PropertyKey × SVal)}
+    (hfs : Vars.val s x = .inst fs) {P : Loc} (hp : (x, P) ∈ Δ.protos) {name : String} {f : Loc}
+    {fn : Function} {cenv : EnvLoc} (hm : GetterAt Δ.realm P name f fn cenv)
+    (hkey : .string (ofString name) ∉ fs.map Prod.fst) :
+    findPropertyP st (L x) (.string (ofString name)) = some (some (.accessor (.object f) .undefined false true)) := by
+  have hkey : ∀ q ∈ fs, q.1 ≠ .string (ofString name) := fun q hq e => hkey (e ▸ List.mem_map_of_mem hq)
+  obtain ⟨hd, -, hproto, -⟩ := h.instAt hx hfs hp
+  obtain ⟨P', ls, hlen, ho, -⟩ := hd
+  obtain ⟨po, hpo, hpu, hpm, -⟩ := hm
+  have hP : P' = P := by
+    simp only [protoOf, ho, Option.bind_some, recordObject, Option.some.injEq] at hproto; exact hproto
+  subst hP
+  have hlt : P' < L x := (h.world.cells.objs _ _ ho).proto P' rfl
+  have hpo' : st.obj? P' = some po := (h.realm.obj P' (lt_of_obj? hpo)).trans hpo
+  rw [findPropertyP_proto ho (by simp [Obj.ownProperty?, recordObject, instProps_lookup_none hkey])
+    (by simp [recordObject]) rfl hlt, findPropertyP_own hpo' hpm]
+
+theorem GetterAt.closure {realm st : State} {P : Loc} {name : String} {f : Loc} {fn : Function}
+    {cenv : EnvLoc} (hm : GetterAt realm P name f fn cenv) (hx : Extends realm st) :
+    ∃ fo c, st.obj? f = some fo ∧ fo.kind = .closure c ∧ c.code = .function fn ∧ c.env = cenv ∧
+      c.kind = .method := by
+  obtain ⟨-, -, -, -, fo, c, hfo, h1, h2, h3, h4⟩ := hm
+  exact ⟨fo, c, (hx.obj f (lt_of_obj? hfo)).trans hfo, h1, h2, h3, h4⟩
+
+/-- A getter read: the call of the getter with the object as its `this`. -/
+theorem evalExpr_member_getter {s : State} {env : EnvLoc} {obj : Expr} {key : String} {l f : Loc}
+    {set : Value} {en co : Bool} {Q : Post Value} (hobj : evalP s env obj = some (.object l))
+    (hfind : findPropertyP s l (.string (ofString key)) = some (some (.accessor (.object f) set en co)))
+    (h : Total (callFunction · (.object f) (.object l) []) Q s) :
+    Total (evalExpr · env (.member obj key)) Q s := by
+  apply Total.of_succ
+  change Total (fun k => evalExpr k env obj >>= fun b => getMember (callFunction k) b (.string (ofString key))) Q s
+  apply Total.bind
+  refine ⟨_, evalP_converges obj hobj, ?_⟩
+  obtain ⟨o, ⟨k₀, hk⟩, hq⟩ := h
+  refine ⟨o, ⟨k₀, fun k hk' => ?_⟩, hq⟩
+  rw [← hk k hk']
+  simp [getMember, run_bind, run_toPropertyKey (v := .string (ofString key)) rfl, getV, getPropOf, objGet,
+    run_findProperty hfind, propertyValue]
+
 theorem MethodAt.callable {realm st : State} {P : Loc} {name : String} {f : Loc} {fn : Function}
     {cenv : EnvLoc} (hm : MethodAt realm P name f fn cenv) (hx : Extends realm st) :
     Callable st (.object f) := by
@@ -109,6 +158,19 @@ theorem simE_method {α : Type} [Enc α] {recvE : Expr} {name : String} {args : 
   intro L E es s st a s' hr hm
   obtain ⟨xl, fv, hx, hf, hargs⟩ := h L E es s st a s' hr hm
   exact evalExpr_call_memberP hx hf hargs.evalArgs
+
+/-- A read of a getter of the object an expression without effects evaluates to: the getter's call
+behaves as the shallow computation `m`. -/
+theorem simE_getter {α : Type} [Enc α] {recvE : Expr} {name : String} {m : σ → Option (α × σ)}
+    (h : ∀ L E es s st a s', RepL Δ L (E :: es) scs s st → m s = some (a, s') →
+      ∃ xl f, evalP st E recvE = some (.object xl) ∧
+        findPropertyP st xl (.string (ofString name)) = some (some (.accessor (.object f) .undefined false true)) ∧
+        Total (callFunction · (.object f) (.object xl) [])
+          ⟨fun v st' => v = Enc.enc a ∧ Enc.ok a ∧ RepL Δ L (E :: es) scs s' st', fun _ _ => False⟩ st) :
+    SimE Δ scs (.member recvE name) m := by
+  intro L E es s st a s' hr hm
+  obtain ⟨xl, f, hx, hf, ht⟩ := h L E es s st a s' hr hm
+  exact evalExpr_member_getter hx hf ht
 
 /-- A method call statement. -/
 theorem sim_method_stmt {recvE : Expr} {name : String} {args : List ArrayElem} {m : σ → Option σ}

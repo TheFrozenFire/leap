@@ -242,8 +242,10 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   /** The location parameters of the environment predicate: of the module's functions, `Math`,
   and for each imported module its environment record and its predicate's parameters. */
   const fnDecls = order.filter(d => ts.isFunctionDeclaration(d));
-  /** The methods of a class, on its prototype. */
-  const methodsOf = (c: ClassInfo) => c.units.filter(u => ts.isMethodDeclaration(u));
+  /** The methods and getters of a class, on its prototype. */
+  const methodsOf = (c: ClassInfo) => c.units.filter(u => ts.isMethodDeclaration(u) || ts.isGetAccessorDeclaration(u));
+  /** The name of a method's or getter's fact in its class's environment predicate. */
+  const memberFact = (c: ClassInfo, u: Unit) => q(nameOf(u).slice(c.name.length + 1) + (ts.isGetAccessorDeclaration(u) ? '_getter' : '_method'));
   /** The location parameters of a class's environment predicate: its prototype, its methods and `Math`. */
   const classLocRaw = (c: ClassInfo) => [`${c.name}_proto`, ...methodsOf(c).map(u => nameOf(u) + '_fn'), ...(moduleMath ? ['mo'] : [])];
   const locRaw = [...fnDecls.map(d => nameOf(d) + '_fn'), ...(moduleMath ? ['mo'] : []),
@@ -283,7 +285,7 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   for (const c of classes.values()) {
     const cl = classLocRaw(c).map(q);
     const cenvName = q(c.name + '_Env');
-    const fields: [string, string, string][] = methodsOf(c).map(u => [q(nameOf(u).slice(c.name.length + 1) + '_method'), `MethodAt realm ${q(c.name + '_proto')} ${str(nameOf(u).slice(c.name.length + 1))} ${q(nameOf(u) + '_fn')} ${q(nameOf(u))}.fn menv`, `h.${q(nameOf(u).slice(c.name.length + 1) + '_method')}`]);
+    const fields: [string, string, string][] = methodsOf(c).map(u => [memberFact(c, u), `${ts.isGetAccessorDeclaration(u) ? 'GetterAt' : 'MethodAt'} realm ${q(c.name + '_proto')} ${str(nameOf(u).slice(c.name.length + 1))} ${q(nameOf(u) + '_fn')} ${q(nameOf(u))}.fn menv`, `h.${memberFact(c, u)}`]);
     if (moduleMath) fields.push(['math', 'MathEnv s menv realm mo', 'MathEnv.keepsBut h.math hk hm']);
     out.push(`/-- The methods of \`${c.name}\` on its prototype \`${c.name}_proto\`, closures over the class environment \`menv\`, and the realm values they read. -/\nstructure ${cenvName} (s : State) (menv : EnvLoc) (realm : State) ${cl.map(l => `(${l} : Loc)`).join(' ')} : Prop where\n${fields.map(([n, t]) => `  ${n} : ${t}`).join('\n')}`);
     out.push(`theorem ${cenvName}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm : State} ${cl.map(l => `{${l} : Loc}`).join(' ')}
@@ -1604,7 +1606,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const s1 = writes ? `{ s with «this» := ${gi.result.ty.k === 'unit' ? 'r.2' : 'r.2'} }` : 's';
       const model = `${binds.join(' ')} (${modelOf(g)} ${callArgs.join(' ')}).map fun r => ${mode === 'stmt' ? s1 : `(${r}, ${s1})`}`.trim();
       callSites.push({ g, node: e, binds: [...binds], args: [...callArgs] });
-      const method = q(g.slice(c.name.length + 1) + '_method');
+      const calleeUnit = decls.find(d => nameOf(d) === g)!;
+      const getter = ts.isGetAccessorDeclaration(calleeUnit);
+      if (getter && mode === 'stmt') fail(e, 'a getter is read for its value');
+      const method = memberFact(c, calleeUnit);
       const apply = `(${linkOf(g)} hcall st (L .«this») hr.world hr.realmWorld hr.realm hc0 (hr.instAt (.inr hrecv.1) rfl (by rw [hprotos]; simp)) ${specHyps.join(' ')})`;
       const final = writes
         ? `exact RepL.ofInstCall hr (.inr hrecv.1) (by rw [hwr]; decide) rfl rfl (by intro y hy; cases y <;> first | rfl | exact absurd rfl hy)
@@ -1619,10 +1624,13 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
   have hc0 := ${q(c.name + '_Env')}.of_rep henv hr
   ${[...dests, ''].join('\n  ')}obtain ⟨r, hcall, hm⟩ := Option.map_eq_some_iff.1 hm
   cases hm
-  refine ⟨${ro ? 'rfl, ' : ''}L .«this», _, hr.evalP_recv hrecv, hr.getPropP_method (.inr hrecv.1) rfl (by rw [hprotos]; simp) henv.${method} (by rw [${q(c.name + '_inst_keys')}]; decide), ?_⟩
-  ${steps.map(t => t + '\n  ').join('')}refine argsK_nil hr.world ⟨henv.${method}.callable hr.realm, ?_⟩
+  ${getter
+    ? `refine ⟨${ro ? 'rfl, ' : ''}L .«this», _, hr.evalP_recv hrecv, hr.findPropertyP_getter (.inr hrecv.1) rfl (by rw [hprotos]; simp) henv.${method} (by rw [${q(c.name + '_inst_keys')}]; decide), ?_⟩`
+    : `refine ⟨${ro ? 'rfl, ' : ''}L .«this», _, hr.evalP_recv hrecv, hr.getPropP_method (.inr hrecv.1) rfl (by rw [hprotos]; simp) henv.${method} (by rw [${q(c.name + '_inst_keys')}]; decide), ?_⟩
+  ${steps.map(t => t + '\n  ').join('')}refine argsK_nil hr.world ⟨henv.${method}.callable hr.realm, ?_⟩`}
   ${final})`;
-      const judge = (A: string) => mode === 'stmt' ? `(sim_method_stmt (m := fun (s : State) => ${model}) ${proof}\n  ${A})` : `(${ro ? 'simER_method' : 'simE_method'} (m := fun (s : State) => ${model}) ${proof})`;
+      const kind = getter ? 'getter' : 'method';
+      const judge = (A: string) => mode === 'stmt' ? `(sim_method_stmt (m := fun (s : State) => ${model}) ${proof}\n  ${A})` : `(${ro ? `simER_${kind}` : `simE_${kind}`} (m := fun (s : State) => ${model}) ${proof})`;
       return { model, proof, info: gi, judge };
     }
     /** An expression with effects and a scalar value: its kind, its value with the state after it as
@@ -2386,7 +2394,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const arrParams = params.filter(sl => isObj(sl.v.ty));
     const effParams = params.filter((sl, i) => info.writes[i]);
     /** A method's link is over its class's environment; constructors and getters have models only. */
-    const isMethod = !!cls && ts.isMethodDeclaration(f);
+    const isMethod = !!cls && (ts.isMethodDeclaration(f) || ts.isGetAccessorDeclaration(f));
     const linkedUnit = !cls || isMethod;
     const cLocs = cls ? classLocRaw(cls).map(q) : [];
     const cEnv = cls ? q(cls.name + '_Env') : '';
@@ -2590,7 +2598,7 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
     (by intro p hp hne; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; subst hp; exact absurd rfl hne) (fun x hx => by simpa [ownedLocs, SVal.inner, ${q(name)}.val_this] using hx)`
       : `callPost_exitM (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) hr hpre ${wsThis} (by simp) (by simp) (by simp) (by simp)`;
     const methodProof = `intro s «thisL» hw hrw hrx henv hinst ${specHypNames.join(' ')}
-obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(name.slice((cls?.name.length ?? 0) + 1) + '_method')}.closure hrx
+obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${cls ? memberFact(cls, f) : ''}.closure hrx
 subst hcenv
 refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v : ${q(name)}.Var) => match v with | .«this» => «thisL»${all.length > 1 ? ' | _ => 0' : ''}))
     (s₀ := (${init} : ${q(name)}.State)) (owned := ${thisOwned}) (pins := ([(.«this», «thisL»)] : List (${q(name)}.Var × Loc)))

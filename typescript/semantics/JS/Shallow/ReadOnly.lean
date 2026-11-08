@@ -374,6 +374,19 @@ theorem simER_method {α : Type} [Enc α] {recvE : Expr} {name : String} {args :
   refine (hargs.mono fun vs st1 _ hx1 ⟨hc, ht⟩ => ⟨hc, Total.mono ht
     (fun v st' ⟨h1, h2, h3, h4⟩ => ⟨h1, h2, h3, hx1.trans h4⟩) (fun _ _ h => h)⟩).evalArgs
 
+/-- A read of a getter that writes nothing. -/
+theorem simER_getter {α : Type} [Enc α] {recvE : Expr} {name : String} {m : σ → Option (α × σ)}
+    (h : ∀ L E es s st a s', RepL Δ L (E :: es) scs s st → m s = some (a, s') → s' = s ∧
+      ∃ xl f, evalP st E recvE = some (.object xl) ∧
+        findPropertyP st xl (.string (ofString name)) = some (some (.accessor (.object f) .undefined false true)) ∧
+        Total (callFunction · (.object f) (.object xl) [])
+          ⟨fun v st' => v = Enc.enc a ∧ Enc.ok a ∧ RepL Δ L (E :: es) scs s st' ∧ Extends st st',
+            fun _ _ => False⟩ st) :
+    SimER Δ scs (.member recvE name) m := by
+  intro L E es s st a s' hr hm
+  obtain ⟨hs, xl, f, hx, hf, ht⟩ := h L E es s st a s' hr hm
+  exact ⟨hs, evalExpr_member_getter hx hf ht⟩
+
 /-- A call of a function bound to `g` that writes nothing. -/
 theorem simER_call {α : Type} [Enc α] {g : String} {args : List ArrayElem} {m : σ → Option (α × σ)}
     (h : ∀ L E es s st a s', RepL Δ L (E :: es) scs s st → m s = some (a, s') → s' = s ∧
