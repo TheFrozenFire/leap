@@ -9,6 +9,7 @@ use crate::core::Core;
 use crate::env::{Hints, Kind};
 use crate::name::Name;
 use lean_rt::interp::{Own, Prim, R, Rt, trap};
+use lean_rt::name::NameKey;
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
 
@@ -33,6 +34,8 @@ pub struct Exts {
     pub initial: rustc_hash::FxHashSet<usize>,
     /// Instructions spent building extension states in this declaration (excluded from its count).
     pub excluded: u64,
+    /// The module (its index in the images, as `importedEntries` are) of each constant, built on first use.
+    pub module_of: Option<FxHashMap<NameKey, usize>>,
 }
 
 impl Exts {
@@ -272,8 +275,33 @@ fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
     Ok(rt.host.elab().m.find(n).is_some() as u64)
 }
-fn module_idx<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    Ok(bx(0) as u64)
+// `getModuleIdxFor? (env) (declName)`: the module that declares a constant, by which Lean code finds the constant's
+// entries in an extension's `importedEntries` (reducibility, `@[simp]`, equation lemmas...).
+fn module_idx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    check_env(a[0] as O)?;
+    if rt.host.exts.module_of.is_none() {
+        let (m, d) = crate::instr::excluding(|| module_map(rt));
+        rt.host.exts.excluded += d;
+        rt.host.exts.module_of = Some(m?);
+    }
+    let i = rt.host.exts.module_of.as_ref().unwrap().get(&NameKey(a[1] as O)).copied();
+    Ok(match i {
+        Some(i) => some(bx(i)) as u64,
+        None => bx(0) as u64,
+    })
+}
+
+/// Each constant's module: the constant names of every module's `.olean` (its private part, which lists them all).
+fn module_map<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<NameKey, usize>> {
+    let mut m = FxHashMap::default();
+    for i in 0..rt.host.im.modules.len() {
+        let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
+        let names = unsafe { ctor_get(parts[2].root, lean_rt::region::module_data::CONST_NAMES) };
+        for k in 0..unsafe { array_size(names) } {
+            m.insert(NameKey(unsafe { array_get(names, k) }), i);
+        }
+    }
+    Ok(m)
 }
 /// `false`: kernel diagnostics are off, and realizations (`realizeValue`, `realizeConst`) compute directly.
 fn kernel_diag<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
