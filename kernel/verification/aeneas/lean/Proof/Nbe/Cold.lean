@@ -9,7 +9,7 @@ set_option maxHeartbeats 3000000
 
 /-- A string runtime value retains its term handle in the code reading. -/
 theorem str_of_runtime {names} {view : nbe.View} {v a e}
-    (ha : ReadsVal ⟨names, view.s⟩ v a)
+    (ha : ReadsVal ⟨names, view.s, view.env⟩ v a)
     (hc : nbe.View.val view v = ok (.Str e)) : a = .str e := by
   cases ha with
   | str hs =>

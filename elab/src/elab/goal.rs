@@ -25,7 +25,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether the declaration of `y` (its type or value) mentions `x`.
-    fn decl_depends_on(&mut self, y: u32, x: u32) -> bool {
+    pub(super) fn decl_depends_on(&mut self, y: u32, x: u32) -> bool {
         let d = self.m.fdecl(y);
         let (t, v) = (d.ty, d.val);
         self.depends_on(t, x) || v.is_some_and(|v| self.depends_on(v, x))

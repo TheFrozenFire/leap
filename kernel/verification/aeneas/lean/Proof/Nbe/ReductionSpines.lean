@@ -53,8 +53,8 @@ theorem elims_loop_spec {R : Rd} {sp : Std.U32} {es : List CElim}
 
 /-- The generated elimination reader returns exactly the spine's code. -/
 theorem elims_spec {view : nbe.View} {names sp es out}
-    (hr : Reads ⟨names, view.s⟩ .spine sp es) (h : nbe.View.elims view sp = ok out) :
-    List.Forall₂ (Reads ⟨names, view.s⟩ .elim) out.data.val es := by
+    (hr : Reads ⟨names, view.s, view.env⟩ .spine sp es) (h : nbe.View.elims view sp = ok out) :
+    List.Forall₂ (Reads ⟨names, view.s, view.env⟩ .elim) out.data.val es := by
   unfold nbe.View.elims at h
   simp only [smallvec.SmallVec.new, bind_ok] at h
   obtain ⟨mid, hm, h⟩ := bind_eq_ok h
@@ -102,8 +102,8 @@ private theorem args_iter_spec {R : Rd} {els es}
 
 /-- The argument reader succeeds only on application spines and returns their arguments. -/
 theorem args_spec {view : nbe.View} {names sp es out}
-    (hr : Reads ⟨names, view.s⟩ .spine sp es) (h : nbe.View.args view sp = ok out) :
-    ∃ args, es = appElims args ∧ List.Forall₂ (ReadsVal ⟨names, view.s⟩) out.data.val args := by
+    (hr : Reads ⟨names, view.s, view.env⟩ .spine sp es) (h : nbe.View.args view sp = ok out) :
+    ∃ args, es = appElims args ∧ List.Forall₂ (ReadsVal ⟨names, view.s, view.env⟩) out.data.val args := by
   unfold nbe.View.args at h
   obtain ⟨elims, helims, h⟩ := bind_eq_ok h
   have he := elims_spec hr helims
@@ -165,7 +165,7 @@ private theorem elims_loop_origins_aux {W H R} (hH : HandlesOK W H R) {k h c}
 
 /-- Reading a spine preserves the origins of all its application arguments. -/
 theorem elims_origins {W H} {view : nbe.View} {names sp es out o}
-    (hH : HandlesOK W H ⟨names, view.s⟩) (hr : Reads ⟨names, view.s⟩ .spine sp es)
+    (hH : HandlesOK W H ⟨names, view.s, view.env⟩) (hr : Reads ⟨names, view.s, view.env⟩ .spine sp es)
     (ho : (H.spine sp).Refines o) (h : nbe.View.elims view sp = ok out) :
     ElimsOrigins H o out.data.val := by
   unfold nbe.View.elims at h
@@ -211,7 +211,7 @@ private theorem args_iter_origins {P : nbe.V → Prop} {els : List nbe.Elim} :
 
 /-- Argument extraction preserves every argument's origin. -/
 theorem args_origins {W H} {view : nbe.View} {names sp es out o}
-    (hH : HandlesOK W H ⟨names, view.s⟩) (hr : Reads ⟨names, view.s⟩ .spine sp es)
+    (hH : HandlesOK W H ⟨names, view.s, view.env⟩) (hr : Reads ⟨names, view.s, view.env⟩ .spine sp es)
     (ho : (H.spine sp).Refines o) (h : nbe.View.args view sp = ok out) :
     ∀ v ∈ out.data.val, (H.val v).Refines o := by
   unfold nbe.View.args at h
@@ -263,10 +263,10 @@ theorem args_in_of_reads {R G key o vs args}
 
 /-- Argument extraction gives usable, scoped arguments for higher-order helpers. -/
 theorem args_in_spec {W G} {view : nbe.View} {names sp es out key o}
-    (hH : HandlesOK W G.handles ⟨names, view.s⟩) (hr : Reads ⟨names, view.s⟩ .spine sp es)
+    (hH : HandlesOK W G.handles ⟨names, view.s, view.env⟩) (hr : Reads ⟨names, view.s, view.env⟩ .spine sp es)
     (ho : (G.handles.spine sp).Refines o)
     (hb : ∀ k, key k → CElim.BelowAll k es) (h : nbe.View.args view sp = ok out) :
-    ∃ args, es = appElims args ∧ ArgsIn ⟨names, view.s⟩ G key o out.data.val args := by
+    ∃ args, es = appElims args ∧ ArgsIn ⟨names, view.s, view.env⟩ G key o out.data.val args := by
   obtain ⟨args, he, ha⟩ := args_spec hr h
   have hu := args_origins hH hr ho h
   refine ⟨args, he, ?_⟩

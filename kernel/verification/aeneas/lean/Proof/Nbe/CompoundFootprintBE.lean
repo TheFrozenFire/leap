@@ -59,7 +59,7 @@ theorem eval_compound_footprint_body (W : World) (names : verified_arena.Arena e
       have hua : G1.UsableVal Δ1 val :=
         huse Δ1 (hf1.allows (LocalOrigin.join_allows hu (termOrigin_allows W Δ s)))
       obtain ⟨hfp2, hp2, hpr2⟩ := ih.project_footprint self1 val decl field out h G1 Δ1 a hinv1 ha
-        (by rw [hf1.depth]; exact hsc _ hb) hua n hp1 happ
+        (by rw [hf1.depth]; exact hsc _ hb) hua (hinv1.projName hn) n hp1 happ
       exact ⟨hfp1.trans hfp2, hp2, hpr2⟩
   | _ => simp at h
 

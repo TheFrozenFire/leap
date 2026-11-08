@@ -1,5 +1,6 @@
 import Proof.Nbe.LambdaClosure
 import Proof.Nbe.NeedsBC
+import Proof.Nbe.UnderLambda
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -11,8 +12,7 @@ set_option maxHeartbeats 2000000
 /-- Lambda conversion compares domains and applied bodies, retaining full
  body-type evidence; errors and negative verdicts preserve the invariant. -/
 theorem conv_lambdas_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hUnder : NeedsBC.LambdaBinderSpec W names fs) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.conv_lambdas W names (Proof.Core.body fs) := by
   intro self x y out h G Δ a b hi hx hy hba hbb hux huy hpa hpb
   obtain ⟨dA, σA, bA, rfl⟩ := (isLam_iff a).mp hpa
@@ -62,7 +62,7 @@ theorem conv_lambdas_body (W : World) (names : verified_arena.Arena env.NameKey)
           exact ⟨G3, Δ3, hg03, hf03, hi3, hs03, fun _ hr ht => by cases hr; cases ht⟩
         | true =>
           obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ :=
-            hUnder ih.conv_lambdas_closure_call_once en3 dx x y out h G3 Δ3 _ _ D E hi3
+            under_lambda_spec W names fs ih.conv_lambdas_closure_call_once en3 dx x y out h G3 Δ3 _ _ D E hi3
               (hx.mono hs03) (hy.mono hs03) (hd.mono (hs2.trans hs3))
               (by rw [hf03.depth]; exact hba) (by rw [hf03.depth]; exact hbb)
               (by rw [hf03.depth]; exact hscD Δ.depth hba)

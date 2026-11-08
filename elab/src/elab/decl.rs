@@ -31,6 +31,12 @@ pub struct Elaborated {
     pub kind: DeclKind,
 }
 
+/// An entry of the elaboration data an auxiliary declaration replaced.
+pub enum AuxRestore {
+    Matcher(Name, Option<crate::info::MatcherInfo>),
+    Red(Name, Option<crate::info::Red>),
+}
+
 /// A declaration the elaboration of the current one added (a matcher, a `where` helper, an equation lemma), under
 /// the name Lean gives it.
 pub struct AuxDecl {
@@ -43,9 +49,10 @@ pub struct AuxDecl {
 }
 
 impl<C: Core> Elab<C> {
-    /// Add an auxiliary declaration of the current declaration (a matcher when `matcher` is given): later
-    /// elaboration sees it in place of the hidden stock constant of the same name, and the gate checks it.
-    pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>) {
+    /// Add an auxiliary declaration of the current declaration (a matcher when `matcher` is given, with the
+    /// reducibility `red`): later elaboration sees it in place of the hidden stock constant of the same name, and
+    /// the gate checks it.
+    pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
         let kind = match d.hints {
             None => crate::env::Kind::Thm { value: d.value },
             Some(hints) => crate::env::Kind::Def { value: d.value, hints },
@@ -53,9 +60,19 @@ impl<C: Core> Elab<C> {
         self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: false });
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
-            self.aux_matchers.push((d.name, prev));
+            self.aux_restore.push(AuxRestore::Matcher(d.name, prev));
+        }
+        if let Some(r) = red {
+            let prev = self.m.info_mut().red.insert(d.name, r);
+            self.aux_restore.push(AuxRestore::Red(d.name, prev));
         }
         self.aux_decls.push(d);
+    }
+
+    /// Add a constant realized for an older declaration (an equation lemma Lean makes on demand): later elaboration
+    /// of the current declaration sees it, and it is not the command's own, so the gate does not check it.
+    pub fn add_realized(&mut self, c: crate::env::Const) {
+        self.m.add_aux(c);
     }
 
     /// The hints Lean gives a definition it adds with `mkDefinitionValInferringUnsafe` and regular hints:

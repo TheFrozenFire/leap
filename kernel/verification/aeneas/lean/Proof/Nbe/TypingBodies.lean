@@ -1,5 +1,8 @@
 import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.LevelPrimitives
+import Proof.Nbe.StructuralNames
+import Proof.Nbe.UnderTypeLevel
+import Proof.Nbe.UnderProp
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -197,8 +200,7 @@ theorem type_level_closure_closure_call_once_body (W : World)
 /-- The level closure derives the level of neutral, sort and binder types. -/
 theorem type_level_closure_call_once_body (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
-    (ih : CoreSpec W names fs) (huniv : UniverseConstructorsBT W names)
-    (hunder : UnderTypeLevelBT W names fs) :
+    (ih : CoreSpec W names fs) (huniv : UniverseConstructorsBT W names) :
     Contract.type_level_closure_call_once W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once,
@@ -260,14 +262,14 @@ theorem type_level_closure_call_once_body (W : World)
       subst view0
       have he := Result.ok_injective (hslot.symm.trans hv2)
       subst slot
-      exact typeLevelBinder_specBT ih huniv hunder (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
+      exact typeLevelBinder_specBT ih huniv (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
     | lamType hv hd henv =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
       subst view0
       have he := Result.ok_injective (hslot.symm.trans hv2)
       subst slot
-      exact typeLevelBinder_specBT ih huniv hunder (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
+      exact typeLevelBinder_specBT ih huniv (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
     | sort hv hl =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -319,7 +321,7 @@ theorem head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun t ht => ?_⟩
     cases ht
     exact ⟨τ, hty, fun _ h => h.1, href, fun _ _ _ _ _ => .headLoc⟩
-  | const hlevels =>
+  | const hnm hlevels =>
     obtain ⟨G', Δ', hg, hf, hi, hs, hq⟩ := ih.const_type self _ _ out hcall G Δ _ hinv hlevels
     refine ⟨G', Δ', hg, hf, hi, hs, fun t ht => ?_⟩
     obtain ⟨T, hT, hsc, huse, hat⟩ := hq t ht
@@ -470,7 +472,7 @@ theorem levelEqZero_of_worldBT (W : World) (names : verified_arena.Arena env.Nam
 type shape, including equality and inequality with the zero universe. -/
 theorem is_prop_type_closure_call_once_body (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
-    (ih : CoreSpec W names fs) (hunder : UnderPropBT W names fs) :
+    (ih : CoreSpec W names fs) :
     Contract.is_prop_type_closure_call_once W names (Proof.Core.body fs) := by
   have heq := levelEqZero_of_worldBT W names
   intro self p out h G Δ P hinv hp hb hu
@@ -525,7 +527,7 @@ theorem is_prop_type_closure_call_once_body (W : World)
     subst view0
     have he := Result.ok_injective (hslot.symm.trans hv2)
     subst slot
-    exact propBinder_specBT ih hunder (by unfold propBinderBT; convert h using 1) hinv hp0 hb hu trivial
+    exact propBinder_specBT ih (by unfold propBinderBT; convert h using 1) hinv hp0 hb hu trivial
   | sort hv hl =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
     have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -625,7 +627,7 @@ theorem checked_head_type_body (W : World) (names : verified_arena.Arena env.Nam
     have hty := hat Δ'' hc ho hps hscope
     cases hty
     first | exact .headRigid | exact .headLoc
-  | @const n l c us hl =>
+  | @const n l c us hnm hl =>
     obtain ⟨⟨r, en1⟩, hcc, hcall⟩ := bind_eq_ok hcall
     obtain ⟨he, hsafe⟩ := hcheck self n l _ hcc G Δ us hinv hl
     change en1 = self at he
@@ -925,7 +927,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
         rfl
       obtain ⟨⟨t, en⟩, hnamedCall, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hnamed self n levels t en G Δ hnamedCall hempty hinv
+      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hnamed self n levels t en G Δ hnamedCall hempty hinv (hinv.world.declaredName hkn'.2)
       obtain ⟨T, hT, hsc, hut, hat⟩ := hq1 t rfl
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ he => by
         cases he

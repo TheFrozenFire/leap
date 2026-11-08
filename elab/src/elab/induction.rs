@@ -324,7 +324,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `Cases.unifyEqs?`: introduce and solve `n` equations; `None` when the goal is closed.
-    fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst) -> R<Option<(u32, FVarSubst)>> {
+    pub(super) fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst) -> R<Option<(u32, FVarSubst)>> {
         while n > 0 {
             let (h, g2) = self.intro_n(g, 1, &[], false, false)?;
             match self.unify_eq(g2, h[0], fsub)? {

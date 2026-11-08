@@ -30,9 +30,10 @@ impl Meta {
         Some(r)
     }
 
-    /// Note the instantiation `r` of `t` at `us`, for later declarations.
+    /// Note the instantiation `r` of `t` at `us`, for later declarations, when `t` outlives the declaration (it is
+    /// not the type or value of a constant the declaration itself made).
     pub(crate) fn lasting_note(&mut self, t: Expr, us: Levels, r: Expr) {
-        if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
+        if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 && self.st.ex.is_lasting(t) {
             self.lasting.pending.push((t, us, r));
         }
     }
