@@ -234,7 +234,7 @@ impl<C: Core> Elab<C> {
         if k == kk.conv_simp {
             let g = self.main_goal(goals)?;
             let only = stx.arg(3).nargs() > 0;
-            let mut ctx = self.simp_ctx(only, &stx.arg(4), g)?;
+            let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g)?;
             let (lhs, _) = self.conv_sides(g)?;
             let r = self.simp(&mut ctx, lhs)?;
             return self.conv_apply_simp(r, goals);
