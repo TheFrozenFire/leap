@@ -364,8 +364,8 @@ theorem stringParts_of_worldBT (W : World) (names : verified_arena.Arena env.Nam
   rcases parts with ⟨ch, ni, co, cn, ol⟩
   exact (hq ch ni co cn ol hp).2.2.2.2
 
-/-- Conversion against a named type certifies the comparison for every fitting
-class of that name, as required by the string-type cache's replay rule. -/
+/-- Conversion against a named type certifies the particular represented operand.
+The named type's class is the one used by the generated conversion call. -/
 def ConvNamedBT (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ self a b out, Proof.Core.conv_types fs self a b = ok out → ∀ G Δ A B n,
@@ -373,7 +373,12 @@ def ConvNamedBT (W : World) (names : verified_arena.Arena env.NameKey)
     ReadsVal (Rd.ofEngine names self) b B → W.Named n [] B →
     A.Below Δ.depth → B.Below Δ.depth → G.UsableVal Δ a → G.UsableVal Δ b →
     EnginePost W names G Δ self out (fun Δ' G' _ answer => answer = true →
-      AtOrigin G' (G.pairOrigin a b) Δ' fun Δ'' => ∀ T, W.Named n [] T → ConvD W Δ'' A T)
+      AtOrigin G' (G.pairOrigin a b) Δ' fun Δ'' => ConvD W Δ'' A B)
+
+/-- The recursive conversion contract certifies its actual named operand. -/
+theorem convNamed_of_coreBT {W names fs} (ih : CoreSpec W names fs) : ConvNamedBT W names fs := by
+  intro self a b out call G Δ A B n hi ha hb _ hda hdb hua hub
+  exact ih.conv_types self a b out call G Δ A B hi ha hb hda hdb hua hub
 
 /-- Head interning returns the represented neutral head and preserves its
 containing value's usable origin. -/

@@ -136,7 +136,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
   beStringIterator : NeedsBE.StringIteratorSpec
-  btConvNamed : ∀ W, ConvNamedBT W names Proof.Core.functions
   bcRecordComparisons : ∀ W, NeedsBC.RecordComparisonsSpec W names
   bcSameClosure : ∀ W, NeedsBC.SameClosureSpec W names
   bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
@@ -177,9 +176,6 @@ private theorem whnf_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
 private theorem checked_type_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
     Proof.Core.checked_type fs ⊑ Proof.Core.checked_type gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
-private theorem conv_types_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
-    Proof.Core.conv_types fs ⊑ Proof.Core.conv_types gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-
 private theorem coreSpec_of_no_inv {W names fs}
     (none : ¬ ∃ G Δ en, Inv W G Δ names en) : CoreSpec W names fs := by
   unfold CoreSpec
@@ -201,10 +197,6 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
   have hchecked : NeedsBE.CheckedTypeFootprintSpec W names fs := by
     intro self v out call
     exact h.beCheckedTypeFootprint W self v out (ok_of_le (checked_type_le lower self v) call)
-  have hstring := stringList_of_coreBT ih
-  have hconv : ConvNamedBT W names fs := by
-    intro self a b out call
-    exact h.btConvNamed W self a b out (ok_of_le (conv_types_le lower self a b) call)
   exact ⟨
     under01Boolcongruent_stepclosure_body W names fs ih,
     congruent_step_closure_body W names fs ih,
@@ -243,7 +235,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     string_list_loop_body W names fs ih (h.beNat W),
     checked_type_body W names fs ih,
     checked_type_closure_body W names fs ih (h.btUniverseConstructors W) (h.btSortValue W) (h.btPushLamType W) (h.btLevelAllowed W),
-    string_type_body W names fs ih (h.btNamedEmpty W) hstring hconv,
+    string_type_body W names fs ih (h.btNamedEmpty W),
     conv_types_body W names fs ih,
     conv_body W names fs ih (h.bcRecordComparisons W),
     conv_loop0_body W names fs ih (h.bcSameClosure W) (h.bcEqualCacheReplay W),

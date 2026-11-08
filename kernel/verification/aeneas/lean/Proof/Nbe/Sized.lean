@@ -141,7 +141,7 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       W.Known W.known.string n →
       W.Named n [] τ →
       DerivesS W Δ (.stringType .io (.str e) τ) (1)
-  | stringFull {Δ e s n τ L ol olC C A s1 s2 s3 s4} :
+  | stringFull {Δ e s n τ τ' L ol olC C A s1 s2 s3 s4} :
       W.Known W.known.string n →
       W.Named n [] τ →
       W.node e = some (.Str s) →
@@ -150,7 +150,8 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       W.Named ol [] olC →
       DerivesS W Δ (.apply olC L C) s2 →
       DerivesS W Δ (.vtype .full C A) s3 →
-      DerivesS W Δ (.conv A τ) s4 →
+      DerivesS W Δ (.conv A τ') s4 →
+      W.Named n [] τ' →
       DerivesS W Δ (.stringType .full (.str e) τ) (s1 + s2 + s3 + s4 + 1)
   | asLit {Δ v k s1} :
       DerivesS W Δ (.whnf v (.nat k)) s1 →
@@ -957,7 +958,7 @@ theorem DerivesS.derives {W : World} {Δ f s} (h : DerivesS W Δ f s) : Derives 
   | strCons h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih0 ih7 ih8 ih9 ih10 ih11 => exact .strCons ih0 h1 h2 h3 h4 h5 h6 ih7 ih8 ih9 ih10 ih11
   | strCtor h0 h1 h2 h3 h4 ih1 ih4 => exact .strCtor h0 ih1 h2 h3 ih4
   | stringIO h0 h1 => exact .stringIO h0 h1
-  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 ih3 ih6 ih7 ih8 => exact .stringFull h0 h1 h2 ih3 h4 h5 ih6 ih7 ih8
+  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih3 ih6 ih7 ih8 => exact .stringFull h0 h1 h2 ih3 h4 h5 ih6 ih7 ih8 h9
   | asLit h0 ih0 => exact .asLit ih0
   | asZero h0 h1 ih0 => exact .asZero ih0 h1
   | asSucc h0 h1 h2 ih0 ih2 => exact .asSucc ih0 h1 ih2
@@ -1181,12 +1182,12 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
     exact ⟨_, .strCtor h0 ih1 h2 h3 ih4⟩
   | stringIO h0 h1 =>
     exact ⟨_, .stringIO h0 h1⟩
-  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 ih3 ih6 ih7 ih8 =>
+  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih3 ih6 ih7 ih8 =>
     obtain ⟨_, ih3⟩ := ih3
     obtain ⟨_, ih6⟩ := ih6
     obtain ⟨_, ih7⟩ := ih7
     obtain ⟨_, ih8⟩ := ih8
-    exact ⟨_, .stringFull h0 h1 h2 ih3 h4 h5 ih6 ih7 ih8⟩
+    exact ⟨_, .stringFull h0 h1 h2 ih3 h4 h5 ih6 ih7 ih8 h9⟩
   | asLit h0 ih0 =>
     obtain ⟨_, ih0⟩ := ih0
     exact ⟨_, .asLit ih0⟩
