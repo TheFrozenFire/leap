@@ -469,9 +469,18 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `injectionCore`: `C as = D bs` closes the goal when the constructors differ, else
     /// `noConfusion` leaves the goal with the field equations as premises.
-    fn injection_core(&mut self, g: u32, h: u32) -> R<Option<(u32, usize)>> {
+    pub(super) fn injection_core(&mut self, g: u32, h: u32) -> R<Option<(u32, usize)>> {
         let target = self.goal_type(g);
         let hty = self.m.fdecl(h).ty;
+        let mut he = self.m.st().fvar(h);
+        let mut hty = self.m.whnf(hty);
+        if let Some((t, l, t2, r)) = self.match_heq(hty)
+            && self.m.is_def_eq(t, t2)?
+        {
+            let u = self.m.get_level(t)?;
+            he = self.mk_const_app("eq_of_heq", &[u], &[t, l, r, he]);
+            hty = self.mk_eq(l, r)?;
+        }
         let Some((_, a, b)) = self.match_eq(hty) else { return err("injection: equality expected") };
         let a = self.m.whnf(a);
         let b = self.m.whnf(b);
@@ -482,7 +491,6 @@ impl<C: Core> Elab<C> {
             Some(crate::env::Kind::Ctor { nfields, .. }) => *nfields as usize,
             _ => return err("injection: constructor expected"),
         };
-        let he = self.m.st().fvar(h);
         let val = self.mk_no_confusion(target, he)?;
         if ac != bc {
             self.m.assign(g, val);

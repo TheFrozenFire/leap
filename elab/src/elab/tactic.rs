@@ -579,7 +579,14 @@ impl<C: Core> Elab<C> {
         let saved_goals = goals.clone();
         let lctx = self.m.lctx();
         let r = f(self, goals);
-        if r.is_err() {
+        if let Err(e) = &r {
+            // A gap in native coverage would otherwise surface only as a later, different failure.
+            if self.trace
+                && let crate::meta::Ex::Error(msg) = e
+                && msg.contains("not supported")
+            {
+                eprintln!("{:w$}backtracked over: {msg}", "", w = self.depth * 2);
+            }
             self.restore_elab(&s);
             *goals = saved_goals;
             self.m.set_lctx(lctx);
