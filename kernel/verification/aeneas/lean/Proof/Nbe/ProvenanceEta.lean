@@ -12,27 +12,24 @@ to the projections `m0.f` (`structEta`, `etaFields`). Run B's major `m0'`,
 linked to `m0`, reduces to a constructor directly. The rule's right-hand side
 receives only the fields, so the parameters taken from the two types never
 need linking. Each projection `m0.f` is linked to B's field `f` by
-`projLinked`, with B's reduction of `m0'` and B's projection of its
-constructor, a one-node derivation from the facts B's iota step recorded
-(`eta_field_link`). Both steps select one rule: the structure has one
+`projRel`, with A's projection from its η-expansion, B's reduction of `m0'`,
+and B's projection of its constructor, a one-node derivation from the facts
+B's iota step recorded (`eta_field_link`). Both steps select one rule: the structure has one
 constructor, and every rule's constructor belongs to the recursor's inductive
 (`ReductionWF.ruleCtor`). The results are then linked as for constructor
 majors (`iota_eta_ctor_link`). -/
 
-/-- **A projection of A's η-expansion against B's field.** A neutral major that
-is not a constructor projects to a suspended projection, linked by
-`projLinked` to the field of the constructor B's linked major reduces to. -/
+/-- **A projection of A's η-expansion against B's field.** A's projection of
+its major is linked by `projRel` to the field of the constructor B's linked
+major reduces to. -/
 theorem eta_field_link {W : World} {Δ arg m m' nm induct f p ctor cus ces cd cparams fields F sp sw}
-    (hm : Prov W Δ arg m m' nm) (hnc : ¬ IsCtorV m) (hneu : m.IsNeutral)
+    (hm : Prov W Δ arg m m' nm)
     (hp : DerivesS W Δ (.project m induct f p) sp)
     (hw : DerivesS W Δ (.whnf m' (.neutral (.const ctor cus .Constructor) ces)) sw)
     (hd : W.decl ctor = some cd) (hk : cd.kind = .Constructor induct cparams fields)
     (hnp : NoProj ces) (hix : ces[cparams.val + f]? = some (.app F)) :
-    Prov W Δ arg p F (nm + sw + 1) := by
-  cases hp with
-  | ctorProj => exact absurd trivial hnc
-  | neutralProj => exact .projLinked hm hw (.ctorProj hd hk hnp hix)
-  | strProj => exact hneu.elim
+    Prov W Δ arg p F (nm + 1 + sp + sw + 1) :=
+  .projRel hm .whnfRefl hp hw (.ctorProj hd hk hnp hix)
 
 /-- Application-only eliminations of a neutral extend its spine, unless the
 successor applied to a literal gave a literal. -/
@@ -74,7 +71,7 @@ projection. -/
 theorem etaFields_spine {W : World} {Δ m induct} (hnc : ¬ IsCtorV m) (hneu : m.IsNeutral) :
     ∀ k {f h es r s}, DerivesS W Δ (.etaFields m induct f (f + k) (.neutral h es) r) s →
     ∃ ps : List CVal, ps.length = k ∧
-      (∀ (j : Nat) p, ps[j]? = some p → ∃ sp, DerivesS W Δ (.project m induct (f + j) p) sp) ∧
+      (∀ (j : Nat) p, ps[j]? = some p → ∃ sp, sp < s ∧ DerivesS W Δ (.project m induct (f + j) p) sp) ∧
       r = .neutral h (es ++ appElims ps)
   | 0, f, h, es, r, s, hd => by
     cases hd with
@@ -91,10 +88,10 @@ theorem etaFields_spine {W : World} {Δ m induct} (hnc : ¬ IsCtorV m) (hneu : m
         refine ⟨.neutral h' (es' ++ [.proj induct f]) :: ps, by simp [hlen], fun j p hj => ?_,
           by simp [appElims_cons]⟩
         cases j with
-        | zero => simp at hj; subst hj; exact ⟨_, hp⟩
+        | zero => simp at hj; subst hj; exact ⟨_, by omega, hp⟩
         | succ j =>
-          obtain ⟨sp, hsp⟩ := hps j p (by simpa using hj)
-          exact ⟨sp, by rwa [show f + (j + 1) = f + 1 + j by omega]⟩
+          obtain ⟨sp, hlt, hsp⟩ := hps j p (by simpa using hj)
+          exact ⟨sp, by omega, by rwa [show f + (j + 1) = f + 1 + j by omega]⟩
 
 theorem appElims_append (xs ys : List CVal) : appElims xs ++ appElims ys = appElims (xs ++ ys) := by
   simp [appElims]
@@ -144,10 +141,11 @@ theorem iota_eta_ctor_link {W : World} {Δ arg M} (hwf : ReductionWF W) (hlam : 
       cargs.drop (cargs.length - rule.nfields.val) ++ xs.drop post)) r) s7)
     (h7' : DerivesS W Δ (.applyElims rhs' (appElims (xs'.take pre ++
       cargs'.drop (cargs'.length - rule'.nfields.val) ++ xs'.drop post)) r') s7')
-    (hM : m + s3' + 1 + s6 + s6' + s7 + s7' < M) :
-    (∃ n', n' + 2 ≤ max (s6 + s6') (m + s3' + 1) + s7 + s7' ∧ Prov W Δ arg r r' n') ∨
+    (hM : m + s2 + s3' + 2 + s6 + s6' + s7 + s7' < M) :
+    (∃ n', n' + 2 ≤ max (s6 + s6') (m + s2 + s3' + 2) + s7 + s7' ∧ Prov W Δ arg r r' n') ∨
       ∃ k, r = .nat k := by
   obtain ⟨k₀, hk₀, hlink⟩ := hl.2 idx m0 m0' hm0 hm0'
+  generalize hS : s2 = S at hη
   cases hη with
   | structEta hns hneu _ _ _ _ hd₁ hk₁ hc0 hcd0 hk0 _ hcc ha0 hef =>
   -- The structure's one constructor is the rule's on both sides.
@@ -192,13 +190,13 @@ theorem iota_eta_ctor_link {W : World} {Δ arg M} (hwf : ReductionWF W) (hlam : 
       have hA : ∀ A : List CVal, (A ++ ps).drop ((A ++ ps).length - rule'.nfields.val) = ps := by
         intro A; rw [← hf, List.length_append, hpl, Nat.add_sub_cancel, List.drop_left]
       rw [hA] at h7
-      have hfld : ArgsLinked W Δ arg ps (cargs'.drop cparams.val) (k₀ + s3' + 1) := by
-        refine ⟨by simp [hpl, hlen'], fun j p F hp hF => ⟨k₀ + s3' + 1, le_refl _, ?_⟩⟩
-        obtain ⟨sp, hsp⟩ := hps j p hp
+      have hfld : ArgsLinked W Δ arg ps (cargs'.drop cparams.val) (k₀ + s2 + s3' + 2) := by
+        refine ⟨by simp [hpl, hlen'], fun j p F hp hF => ?_⟩
+        obtain ⟨sp, hlt, hsp⟩ := hps j p hp
         rw [List.getElem?_drop] at hF
-        exact eta_field_link hlink hnc hneu (by simpa using hsp) h3' hcd0 hk0 hnp'
-          (by rw [appArgs_eq hc', appElims_getElem?, hF]; rfl)
-      have hall := (((hl.take pre).mono (Nat.le_max_left _ (k₀ + s3' + 1))).append
+        exact ⟨k₀ + 1 + sp + s3' + 1, by omega, eta_field_link hlink (by simpa using hsp) h3' hcd0 hk0 hnp'
+          (by rw [appArgs_eq hc', appElims_getElem?, hF]; rfl)⟩
+      have hall := (((hl.take pre).mono (Nat.le_max_left _ (k₀ + s2 + s3' + 2))).append
         (hfld.mono (Nat.le_max_right m _))).append ((hl.drop post).mono (Nat.le_max_left _ _))
       rcases elims_sim_apps hlam hall (root_link (arg := arg) h6 h6') h7 h7' (by omega) with
         ⟨n', hle, hp⟩ | hnat
@@ -213,7 +211,7 @@ theorem iota_eta_ctor_link {W : World} {Δ arg M} (hwf : ReductionWF W) (hlam : 
     have hA : cargs.drop (cargs.length - rule'.nfields.val) = [] := by simp [← hf, hf0]
     have hB0 : cargs'.drop cparams.val = [] := by simp [hlen', hf0]
     rw [hA] at h7; rw [hB0] at h7'
-    have hall := (((hl.take pre).mono (Nat.le_max_left m (k₀ + s3' + 1))).append
+    have hall := (((hl.take pre).mono (Nat.le_max_left m (k₀ + s2 + s3' + 2))).append
       (show ArgsLinked W Δ arg [] [] _ from ⟨rfl, by simp⟩)).append
       ((hl.drop post).mono (Nat.le_max_left _ _))
     rcases elims_sim_apps hlam hall (root_link (arg := arg) h6 h6') h7 h7' (by omega) with

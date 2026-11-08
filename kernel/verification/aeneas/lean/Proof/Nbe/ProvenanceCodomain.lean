@@ -33,57 +33,45 @@ for `k`. Both reduce their instantiations to Π types.
   constructors, both select one rule, and the fields are linked.
 - **Structure η on a rigid structure** (`eta_field_link`): A's η-expansion
   projects each field of its neutral major; when B's major exposes a
-  constructor, each projection is linked to B's field by `projLinked`.
+  constructor, each projection is linked to B's field by `projRel`.
 
-The world premises the cases use are collected in `ReductionWF`. -/
-
-/-- **World premises of the reduction cases**, which the declarations the
-installer accepts satisfy: the Boolean constants native comparisons return are
-constructors; a K-like recursor has exactly one rule, whose constructor has no
-fields; and every recursor rule's constructor is a constructor of the
-recursor's inductive, recorded with that inductive as its parent. -/
-structure ReductionWF (W : World) : Prop where
-  boolCtor : ∀ k, W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k →
-    W.cls k = .Constructor
-  kLike : ∀ n d np ni nm nmin rules induct, W.decl n = some d →
-    d.kind = .Recursor np ni nm nmin rules true induct → ∃ rule, rules.val = [rule] ∧ rule.nfields.val = 0
-  ruleCtor : ∀ n d np ni nm nmin rules k induct rule, W.decl n = some d →
-    d.kind = .Recursor np ni nm nmin rules k induct → rule ∈ rules.val →
-    ∃ id inp ini ctors recursive all cd cparams fields, W.decl induct = some id ∧
-      id.kind = .Inductive inp ini ctors recursive all ∧ rule.ctor ∈ ctors.val ∧
-      W.decl rule.ctor = some cd ∧ cd.kind = .Constructor induct cparams fields
+The world premises the cases use are collected in `ReductionWF`
+(`Provenance.lean`). -/
 
 /-! ## Instantiation -/
 
 /-- Cells of environments extended by a rigid variable and by its designated
-argument: cell 0 is linked by `rigidArg`, the others as before. -/
-theorem push_cell_link {W : World} {Δ arg k D a B} {σ σ' : CEnv} {m : Nat → Prop}
-    (harg : arg k D = some a) (hc : CellsLinked W Δ arg m σ σ' B) :
+argument: cell 0 is linked by `rigidArg` with the argument's checking
+evidence, the others as before. -/
+theorem push_cell_link {W : World} {Δ arg k D a B nk} {σ σ' : CEnv} {m : Nat → Prop}
+    (harg : arg k D = some a) (hchk : ArgChecked W Δ D a nk) (hc : CellsLinked W Δ arg m σ σ' B) :
     ∀ i c₀ c₀', (∀ j, i = j + 1 → m j) → (σ.push (.rigidVar k D)).cell i = some c₀ →
-      (σ'.push a).cell i = some c₀' → ∃ k', k' ≤ B ∧ Prov W Δ arg c₀ c₀' k'
+      (σ'.push a).cell i = some c₀' → ∃ k', k' ≤ max B nk ∧ Prov W Δ arg c₀ c₀' k'
   | 0, c₀, c₀', _, h₀, h₀' => by
     simp only [CEnv.cell_push_zero, Option.some.injEq] at h₀ h₀'
     subst h₀ h₀'
-    exact ⟨0, Nat.zero_le _, .rigidArg harg⟩
+    exact ⟨nk, Nat.le_max_right _ _, .rigidArg harg hchk⟩
   | i + 1, c₀, c₀', hm, h₀, h₀' => by
     simp only [CEnv.cell_push_succ] at h₀ h₀'
-    exact hc.2.2 i c₀ c₀' (hm i rfl) h₀ h₀'
+    obtain ⟨k', hk', hp⟩ := hc.2.2 i c₀ c₀' (hm i rfl) h₀ h₀'
+    exact ⟨k', Nat.le_trans hk' (Nat.le_max_left _ _), hp⟩
 
 /-- **Instantiation at the designated argument.** Corresponding Π-like codes
 instantiated at a rigid variable in run A and at its designated argument in
 run B give linked codes, within the correspondence bound and both
 instantiations: a `sameOcc` link for a Π closure, a `sameInfer` link for a
 lambda's type. -/
-theorem inst_link {W : World} {Δ arg P P' k D a τ τ' B s s'} (hcorr : PiCorrB W Δ arg P P' B)
-    (harg : arg k D = some a) (h₁ : DerivesS W Δ (.inst P (.rigidVar k D) τ) s)
-    (h₂ : DerivesS W Δ (.inst P' a τ') s') : ∃ n', n' ≤ B + s + s' ∧ Prov W Δ arg τ τ' n' := by
+theorem inst_link {W : World} {Δ arg P P' k D a τ τ' B nk s s'} (hcorr : PiCorrB W Δ arg P P' B)
+    (harg : arg k D = some a) (hchk : ArgChecked W Δ D a nk)
+    (h₁ : DerivesS W Δ (.inst P (.rigidVar k D) τ) s)
+    (h₂ : DerivesS W Δ (.inst P' a τ') s') : ∃ n', n' ≤ max B nk + s + s' ∧ Prov W Δ arg τ τ' n' := by
   rcases hcorr with ⟨d, σ, σ', b, rfl, rfl, hc⟩ | ⟨D₁, D₂, σ, σ', b, _, rfl, rfl, _, _, hc⟩
   · cases h₁ with
     | instPi he₁ =>
       cases h₂ with
       | instPi he₂ =>
-        refine ⟨B + _ + _, by omega, Prov.sameOcc_of_links (n := B) (by simpa using hc.1)
-          (fun i hm => ?_) (fun i c₀ c₀' hm h₀ h₀' => push_cell_link harg hc i c₀ c₀'
+        refine ⟨max B nk + _ + _, by omega, Prov.sameOcc_of_links (n := max B nk) (by simpa using hc.1)
+          (fun i hm => ?_) (fun i c₀ c₀' hm h₀ h₀' => push_cell_link harg hchk hc i c₀ c₀'
             (fun j hj => by subst hj; exact Or.inr hm) h₀ h₀') he₁ he₂⟩
         cases i with
         | zero => simp
@@ -92,7 +80,7 @@ theorem inst_link {W : World} {Δ arg P P' k D a τ τ' B s s'} (hcorr : PiCorrB
     | instLamType he₁ =>
       cases h₂ with
       | instLamType he₂ =>
-        let Q : Nat → Nat → Prop := fun i k' => k' ≤ B ∧ ∀ c₀ c₀', Mentions W b i →
+        let Q : Nat → Nat → Prop := fun i k' => k' ≤ max B nk ∧ ∀ c₀ c₀', Mentions W b i →
           (σ.push (.rigidVar k D)).cell i = some c₀ → (σ'.push a).cell i = some c₀' →
           Prov W Δ arg c₀ c₀' k'
         have hQ : ∀ i, ∃ k', Q i k' := by
@@ -100,18 +88,44 @@ theorem inst_link {W : World} {Δ arg P P' k D a τ τ' B s s'} (hcorr : PiCorrB
           by_cases hi : ∃ c₀ c₀', Mentions W b i ∧ (σ.push (.rigidVar k D)).cell i = some c₀ ∧
               (σ'.push a).cell i = some c₀'
           · obtain ⟨c₀, c₀', hm, h₀, h₀'⟩ := hi
-            obtain ⟨k', hk', hp⟩ := push_cell_link harg hc i c₀ c₀'
+            obtain ⟨k', hk', hp⟩ := push_cell_link harg hchk hc i c₀ c₀'
               (fun j hj => by subst hj; exact hm) h₀ h₀'
             refine ⟨k', hk', fun c₁ c₁' _ h₁ h₁' => ?_⟩
             rw [h₀] at h₁; rw [h₀'] at h₁'; cases h₁; cases h₁'; exact hp
           · exact ⟨0, Nat.zero_le _, fun c₀ c₀' hm h₀ h₀' => absurd ⟨c₀, c₀', hm, h₀, h₀'⟩ hi⟩
-        refine ⟨B + _ + _, by omega, .sameInfer (sz := fun i => Classical.choose (hQ i)) (n := B)
+        refine ⟨max B nk + _ + _, by omega, .sameInfer (sz := fun i => Classical.choose (hQ i)) (n := max B nk)
           (by simpa using hc.1) (fun i hm => ?_)
           (fun i c₀ c₀' hm h₀ h₀' => (Classical.choose_spec (hQ i)).2 c₀ c₀' hm h₀ h₀')
           (fun i => (Classical.choose_spec (hQ i)).1) he₁ he₂⟩
         cases i with
         | zero => simp
         | succ i => simpa using hc.2.1 i hm
+
+/-- **A checked application records its argument's checking evidence**: the
+full inference of the argument term, its recorded conversion with the
+function's domain, and the argument's evaluation, which the instantiation
+receives. -/
+theorem DerivesS.app_full_checked {W : World} {Δ σ e f x τ s} (hn : W.node e = some (.App f x))
+    (h : DerivesS W Δ (.infer .full σ e τ) s) :
+    ∃ T P D sp, DerivesS W Δ (.whnf T P) sp ∧ IsPi P ∧ Derives W Δ (.dom P D) ∧
+      ((∃ A nk sa, ArgChecked W Δ D A nk ∧ DerivesS W Δ (.inst P A τ) sa) ∨
+        (PiAvoids W P ∧ ∃ sa, DerivesS W Δ (.inst P .unused τ) sa)) := by
+  cases h with
+  | appFullUses _ _ hw hpi hd hi hc _ he hinst =>
+    exact ⟨_, _, _, _, hw, hpi, hd.derives, Or.inl ⟨_, _, _, ⟨_, _, _, Or.inr ⟨_, _, _, _, he, hi, rfl⟩, hc, rfl⟩, hinst⟩⟩
+  | appFullAvoids _ _ hw hpi hd _ _ hav hinst =>
+    exact ⟨_, _, _, _, hw, hpi, hd.derives, Or.inr ⟨hav, _, hinst⟩⟩
+  | _ => simp_all
+
+/-- **A checked spine application records its argument's checking evidence**:
+the argument's full value type and its recorded conversion with the domain. -/
+theorem DerivesS.spine_full_checked {W : World} {Δ c T a es τ s}
+    (h : DerivesS W Δ (.spine .full c T (.app a :: es) τ) s) :
+    ∃ P D T' nk sa, IsPi P ∧ Derives W Δ (.whnf T P) ∧ Derives W Δ (.dom P D) ∧
+      ArgChecked W Δ D a nk ∧ DerivesS W Δ (.inst P a T') sa := by
+  cases h with
+  | spineAppFull hw hpi hd hv hc hinst _ =>
+    exact ⟨_, _, _, _, _, hpi, hw.derives, hd.derives, ⟨_, _, _, Or.inl hv, hc, rfl⟩, hinst⟩
 
 /-! ## Spines -/
 
@@ -142,8 +156,6 @@ theorem ArgsLinked.append {W : World} {Δ arg xs xs' ys ys' B} (h : ArgsLinked W
     · rw [if_pos ‹_›] at ha'; exact h.2 j a a' ha ha'
     · rw [if_neg ‹_›] at ha'; exact h'.2 _ a a' ha ha'⟩
 
-theorem appElims_cons (x : CVal) (xs : List CVal) : appElims (x :: xs) = .app x :: appElims xs := rfl
-
 theorem appElims_of_noProj : ∀ {es : List CElim}, NoProj es → ∃ xs, es = appElims xs
   | [], _ => ⟨[], rfl⟩
   | e :: es, h => by
@@ -158,9 +170,6 @@ theorem leadingArgs_appElims : ∀ xs : List CVal, leadingArgs (appElims xs) = (
 theorem appArgs_appElims : ∀ xs : List CVal, appArgs (appElims xs) = some xs
   | [] => rfl
   | x :: xs => by simp [appElims_cons, appArgs, appArgs_appElims xs]
-
-theorem appElims_getElem? (xs : List CVal) (j : Nat) : (appElims xs)[j]? = xs[j]?.map .app := by
-  simp [appElims]
 
 /-- **Linked spines**: application spines with arguments linked within `B`,
 applied to linked functions, give linked results within the larger bound plus
@@ -315,7 +324,7 @@ theorem pi_tag_def {W : World} {Δ arg} (hwf : ReductionWF W) {n us c c' es es' 
     (hpi : PiSim W Δ arg (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
     (hA : DerivesS W Δ (.whnf (.neutral (.const n us c) es) P) s)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') es') P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiCorrB W Δ arg P P' (m + s + s') := by
+    PiJoinB W Δ arg P P' (m + s + s') := by
   obtain ⟨xs, xs', rfl, rfl, hl⟩ := tag_args hnp hlen hshape hargs hsz
   cases hA with
   | whnfRefl => exact hP.elim
@@ -381,7 +390,7 @@ theorem pi_tag_iotaK {W : World} {Δ arg} (hwf : ReductionWF W)
     (hpi : PiSim W Δ arg (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
     (hA : DerivesS W Δ (.whnf (.neutral (.const n us c) es) P) s)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') es') P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiCorrB W Δ arg P P' (m + s + s') := by
+    PiJoinB W Δ arg P P' (m + s + s') := by
   obtain ⟨xs, xs', rfl, rfl, hl⟩ := tag_args hnp hlen hshape hargs hsz
   obtain ⟨rule, hrule, hnf⟩ := hwf.kLike _ _ _ _ _ _ _ _ hd hk
   have hl' := (hl.take (np.val + nm.val + nmin.val)).append (hl.drop (np.val + nm.val + nmin.val + ni.val + 1))

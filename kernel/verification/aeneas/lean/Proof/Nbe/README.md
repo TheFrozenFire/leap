@@ -107,13 +107,17 @@ At a positive universe the kernel fires iota and quotient eliminators without co
 
 ## The provenance simulation
 
-`Provenance.lean` relates codes of two runs by provenance links (`Prov`), each recording supplied derivations, with evidence sizes that combine linked parts by their maximum. The simulation statements (`PiSim`, `CtorSim`, `LamSim`, `StrCtorExcl`) are indexed by the measure evidence plus both runs and return correspondences bounded by it. Case lemmas take them as hypotheses at the parent measure, so every call is strictly below it, which `omega` checks:
+`Provenance.lean` relates codes of two runs by provenance links (`Prov`), each recording supplied derivations. A link's evidence is a proof rank: it bounds the rank of each link it builds on, combined by their maximum, plus the sizes of the derivations it records. The simulation statements (`PiSim`, `CtorSim`, `LamSim`, `StrCtorExcl`, `LitSim`, `QuotSim`, `ConvReach`, `TypeJoin`) are indexed by the measure evidence plus both runs and return correspondences bounded by it. `PiSim` concludes a join (`PiJoinB`): correspondences chained with recorded Π comparisons, since a designated argument is related to its variable's type by a recorded conversion. Case lemmas take them as hypotheses at the parent measure, so every call is strictly below it, which `omega` checks:
 - `ProvenanceCases.lean`: β against β (`beta_beta`).
-- `ProvenanceProj.lean`: a suspended projection against a projected field, alone or applied (`pi_projLinked`, `pi_projApp`); A's later constructor exposure is found in its supplied run (`proj_exposure`).
+- `ProvenanceLit.lean`: two conversions of one string literal to its constructor form are linked without evidence (`strList_link`, `str_field_link`).
+- `ProvenanceProj.lean`: two projections at one field of reductions of linked majors, either of them stuck (`projRel`: `pi_projRel`, `pi_projRelApp`); a stuck projection's later exposure is found in its run (`proj_exposure`, `proj_view`).
 - `ProvenanceCodomain.lean`: instantiation at a rigid variable against its designated argument (`inst_link`, `sameOcc` for Π closures, `sameInfer` for lambda types), linked application spines (`elims_sim_apps`), δ against δ with native steps excluded (`pi_tag_def`), K-like iota on any major (`pi_tag_iotaK`), iota on constructor majors (`iota_ctor_link`), under the world premises `ReductionWF`.
 - `ProvenanceEta.lean`: iota on A's η-expanded neutral major against B's constructor major (`iota_eta_ctor_link`, fields by `eta_field_link`).
+- `ProvenanceGap.lean`: a designated argument needs checking evidence (`ArgChecked`, recorded by `rigidArg`): a neutral argument of an unrelated Π type satisfies λ-only compatibility vacuously and would link Π types with different domains, but has no checking evidence (`unchecked`). Checked applications record the evidence (`DerivesS.app_full_checked`, `DerivesS.spine_full_checked`). A checked designation still links Π types with different domain terms, which a recorded comparison joins (`corr_too_strong`).
+- `ProvenanceInfer.lean`: the bound-variable case of `sameInfer` at a designated argument, joined through its checking evidence (`pi_sameInfer_bound`, from `ConvReach` and `TypeJoin`).
+- `ProvenanceNative.lean`: a native comparison against a δ run exposes the same Boolean constructor (`ctor_native_bool`), from the authorization's correctness (`AuthorizedMeaning`), B's run's soundness (`WhnfSound`) and the Boolean observation (`BoolObservation`).
 
-Open cases: the simulation statements themselves (the mutual evaluation, inference and reduction simulation, including the `sameOcc` and `sameInfer` cases); a native literal against a δ-computed constructor (`litNat` majors, Boolean results under `CtorSim`), which no provenance link relates; η-expansion of B's major or of both majors, and projections inside tag spines, which need projection links with a stuck B side; quotient iota (`QuotMk` exposure); literal majors on both sides.
+Open cases: the simulation statements themselves (the mutual evaluation, inference and reduction simulation, including the `sameOcc` and `sameInfer` cases); a native numeral against a δ-computed constructor (`litNat` majors); η-expansion of B's major or of both majors, and projections inside tag spines (through `projRel`); quotient iota (`QuotMk` exposure); literal majors on both sides.
 
 ## Readiness of infer-only callers
 
@@ -205,6 +209,8 @@ Remaining, by owner:
 - Installer and checker: `NeedsBR.DefinitionSyntaxSpec`, `ConstructorFieldsBound`, `NeedsBE.InstallerTermsScoped`, `Needs.StoreInvariantRebind`, `Needs.CheckerInitialization`, and `Inv` at engine creation, including `WorldMatches.natConstructors`, `storage` and `environment`.
 - Reader: `NeedsBE.ReaderTermsScoped`, `EntryPrefixSpec`.
 - Levels: `NeedsBE.WorldLevelConstruction`.
+- Native package (NAT), for the provenance simulation: the known-constant clauses of `ReductionWF` (`boolCtor`, `stringCtor`, `charNotSucc`); `AuthorizedMeaning` and `BoolObservation` (`ProvenanceNative.lean`).
+- Installer (IND1), for the provenance simulation: the recursor clauses of `ReductionWF` (`kLike`, `ruleCtor`).
 
 `fresh_spec` in `Fresh.lean` proves `NeedsBC.FreshSpec` against the generated allocator. Cache hits recover the rigid level, type and usable origin from `CacheOK.vars`; cache misses append a slot with the type handle's origin and preserve the variable interning table. Read-back and congruence binder bodies use this theorem directly.
 
