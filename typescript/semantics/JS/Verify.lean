@@ -140,11 +140,44 @@ open Command Term in
     liftTermElabM <| addDocString' o.name .missing (stx[0].getOptional?.map (⟨·⟩))
     discharge
 
+/-- Refutes the open obligation `name` of a `verify_ts` command earlier in this file: the term proves the negation of its statement, the theorem `name.refuted`. The obligations that wait for it, directly or through generated theorems, stay unproved without errors. -/
+syntax (name := tsRefute) (docComment)? "ts_refute " ident " := " term : command
+
+open Command Term in
+@[command_elab tsRefute] def elabRefute : CommandElab := fun stx => do
+  let id := stx[2].getId
+  let names := (← getCurrNamespace).components.foldl (fun ns c => (ns.head! ++ c) :: ns) [Name.anonymous] |>.map (· ++ id)
+  let some o := (obligations.getState (← Lean.getEnv)).find? fun o => !o.generated && names.contains o.name
+    | throwError "no open contract obligation named {id}"
+  let type := mkNot o.type
+  let proof : Term := ⟨stx[4]⟩
+  let value ← liftTermElabM do
+    let v ← elabTermEnsuringType proof type
+    synthesizeSyntheticMVarsNoPostponing
+    instantiateMVars v
+  if value.hasSorry || value.hasMVar then throwError "the refutation of {id} is incomplete"
+  modifyEnv fun env => obligations.modifyState env (·.filter (·.name != o.name))
+  modifyEnv fun env => refuted.modifyState env (·.push o.name)
+  addTheorem (o.name ++ `refuted) type value
+  liftTermElabM <| addDocString' (o.name ++ `refuted) .missing (stx[0].getOptional?.map (⟨·⟩))
+
+/-- The waiting obligations and generated theorems that use a refuted obligation, directly or through other waiting ones. -/
+partial def blocked (env : Environment) : NameSet :=
+  let os := obligations.getState env
+  let rec go (s : NameSet) : NameSet :=
+    let s' := os.foldl (fun s o => if o.deps.any s.contains then s.insert o.name else s) s
+    if s'.size == s.size then s else go s'
+  go ((refuted.getState env).foldl NameSet.insert {})
+
 @[command_elab Lean.Parser.Command.eoi] def elabEoi : CommandElab := fun _ => do
   let env ← Lean.getEnv
+  let blocked := blocked env
   for o in obligations.getState env do
     withScope (fun _ => o.scope) do
-      if o.residual then
+      if blocked.contains o.name then
+        if !o.generated then
+          logInfoAt o.ref m!"{o.pos}: {o.what} is not proved: it waits for {o.deps.filter (!env.contains ·)}, which use a refuted obligation"
+      else if o.residual then
         logErrorAt o.ref m!"{o.pos}: {o.what} not proved: prove `theorem {o.name} := …` in this file{indentExpr o.type}"
       else if !o.generated then
         logErrorAt o.ref m!"{o.pos}: {o.what} waits for {o.deps.filter (!env.contains ·)}"
@@ -315,10 +348,12 @@ elab "ts_side" : tactic => do
     first
       | assumption
       | omega
-      | (ts_lengths; simp only [ts_model, ts_measure, Array.size_extract,
+      | (ts_lengths; simp only [ts_model, ts_measure, Array.size_extract, Array.size_push, Array.size_pop, Array.size_append,
           Array.length_toList, List.length_append, Array.toList_append] at *; omega)
-      | (subst_vars; simp only [ts_model, ts_measure, Array.size_extract] at *; omega)
-      | (simp_all; done)))
+      | (subst_vars; simp only [ts_model, ts_measure, Array.size_extract, Array.size_push, Array.size_pop, Array.size_append] at *; omega)
+      | (simp_all only [Array.size_push, Array.size_pop, Array.size_append, Array.size_extract, List.size_toArray,
+          List.length_cons, List.length_nil]; omega)
+      | (simp_all [ts_simp, ts_model]; done)))
 
 /-- The model at the head of a call contract's result equation. -/
 def factHead (f : Term) : TacticM (Option Name) := withMainContext do
@@ -545,7 +580,7 @@ elab "ts_spec_equations " f:ident : command => do
 /-- Closes symbolic executions with cheap simplification and arithmetic before bounded saturation. -/
 elab "ts_auto " "[" facts:term,* "]" " [" eqs:term,* "]" : tactic => do
   let mut simps := #[← `(Lean.Parser.Tactic.simpLemma| ts_simp), ← `(Lean.Parser.Tactic.simpLemma| ts_measure),
-    ← `(Lean.Parser.Tactic.simpLemma| getElem!_pos)]
+    ← `(Lean.Parser.Tactic.simpLemma| getElem!_pos), ← `(Lean.Parser.Tactic.simpLemma| Shallow.len)]
   for f in facts.getElems ++ eqs.getElems do
     let e ← Term.elabTerm f none
     if let .const n _ := e then

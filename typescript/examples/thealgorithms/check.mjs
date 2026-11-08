@@ -39,6 +39,45 @@ try {
     assert.equal(accepted.output.trim(), '', `${file}: accepted proofs must be warning-free`);
   }
   console.log('Verified semantic links and contracts: linearSearch, mergeSort');
+  for (const file of ['TheAlgorithms/Heap.lean', 'TheAlgorithms/Stack.lean']) {
+    const accepted = runLean(readFileSync(join(examples, file), 'utf8'));
+    assert.equal(accepted.status, 0, accepted.output);
+    assert.equal(accepted.output.trim(), '', `${file}: accepted proofs must be warning-free`);
+  }
+  console.log('Verified class contracts: MinHeap, Stack, ArrayQueue');
+
+  // The upstream heap's loop condition: the postcondition of sinkDown is refuted at the input
+  // [1, 0], which #ts_check finds, and inserting 0, 0, 1 extracts 0, 1, 0.
+  const unfixed = runLean(`import JS.Verify
+namespace Unfixed
+verify_ts "../thealgorithms/data_structures/heap_unfixed.ts"
+def ordered (a : Array JS.Number) (k : Nat) : Bool :=
+  (List.range a.size).all fun i => (List.range a.size).all fun j =>
+    !(k ≤ i && (j == 2 * i + 1 || j == 2 * i + 2)) || JS.Number.lessThan a[j]! a[i]! == some false
+#ts_check ∀ h : MinHeap, ordered h.heap 1 → h.heap.all (!·.isNaN) → («MinHeap.sinkDown» h).all fun r => ordered r.2.heap 0
+theorem sinkDown_one_zero :
+    «MinHeap.sinkDown» ⟨#[JS.Number.ofNat 1, JS.Number.posZero]⟩ = some ((), ⟨#[JS.Number.ofNat 1, JS.Number.posZero]⟩) := by
+  unfold «MinHeap.sinkDown»; decide +kernel
+ts_refute «MinHeap.sinkDown».ensures_1 := by
+  intro h
+  have := h ⟨#[JS.Number.ofNat 1, JS.Number.posZero]⟩ (by decide) (fun i ⟨h1, _⟩ => by simp at h1; omega)
+    (fun i ⟨h1, _⟩ => by simp at h1; omega)
+    (fun i hi => by simp at hi; rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl <;> decide +kernel)
+    _ sinkDown_one_zero 0 (by decide)
+  revert this; decide +kernel
+theorem extracts :
+    («MinHeap.constructor».bind fun h => («MinHeap.insert» h JS.Number.posZero).bind fun r =>
+      («MinHeap.insert» r.2 JS.Number.posZero).bind fun r => («MinHeap.insert» r.2 (JS.Number.ofNat 1)).bind fun r =>
+      («MinHeap.extract» r.2).bind fun e1 => («MinHeap.extract» e1.2).bind fun e2 => («MinHeap.extract» e2.2).map fun e3 =>
+      [e1.1, e2.1, e3.1]) = some [JS.Number.posZero, JS.Number.ofNat 1, JS.Number.posZero] := by
+  unfold «MinHeap.constructor» «MinHeap.insert» «MinHeap.extract»; decide +kernel
+end Unfixed
+`);
+  assert.ok(unfixed.output.includes('Counterexample (test 7/512):\nh = {heap: [1, 0]}'), unfixed.output);
+  const errors = unfixed.output.split('\n').filter(l => l.includes('error'));
+  assert.ok(errors.every(l => /not proved|waits for/.test(l) && !l.includes('sinkDown».ensures_1')), errors.join('\n'));
+  assert.ok(!unfixed.output.includes('Check.lean:9:'), 'the refutation and the runs are accepted');
+  console.log('Refuted with the upstream loop condition: MinHeap.sinkDown.ensures_1 at h = {heap: [1, 0]}; [0, 0, 1] extracts [0, 1, 0]');
   for (const [file, diagnostic] of blocked) {
     const path = resolve(here, 'blocked', file);
     const result = runLean(`import JS.Verify\nverify_ts ${JSON.stringify(path)}\n`);
@@ -83,6 +122,74 @@ try {
   }
   enumerate([], 4);
   console.log(`Differential checks against ${commit}: ${arrays} arrays, ${arrays * values.length} searches, ${arrays} sorts`);
+
+  // The data structures: every sequence of up to five operations, with the outcome of each
+  // (its result or the thrown error's message) compared with the original class's.
+  const run = (make, ops, steps) => {
+    const o = make();
+    return steps.map(([op, arg]) => { try { return ['ok', ops[op](o, arg)]; } catch (e) { return ['throw', e.message]; } });
+  };
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x[0] === b[i][0] && Object.is(x[1], b[i][1]));
+  function sequences(names, args, n, visit, prefix = []) {
+    visit(prefix);
+    if (n === 0) return;
+    for (const op of names) for (const a of args[op]) sequences(names, args, n - 1, visit, [...prefix, [op, a]]);
+  }
+  const heapValues = [-1, -0, 0, 1, 2];
+  const originalHeap = (await load(original('data_structures/heap/heap.ts'))).MinHeap;
+  const fixedHeap = (await load(readFileSync(join(here, 'data_structures', 'heap.ts'), 'utf8'))).MinHeap;
+  const unfixedHeap = (await load(readFileSync(join(here, 'data_structures', 'heap_unfixed.ts'), 'utf8'))).MinHeap;
+  const heapOps = { insert: (h, x) => h.insert(x), extract: h => h.extract(), size: h => h.size(), isEmpty: h => h.isEmpty() };
+  // Whether every extraction returns a smallest element present, as the contracts state.
+  const extractsMinima = (steps, outcomes) => {
+    const present = [];
+    return steps.every(([op, x], i) => {
+      if (op === 'insert') { present.push(x); return true; }
+      if (op !== 'extract' || !present.length) return true;
+      const r = outcomes[i][1];
+      const k = present.findIndex(y => Object.is(y, r));
+      if (k < 0 || present.some(y => !(r <= y))) return false;
+      present.splice(k, 1);
+      return true;
+    });
+  };
+  let heapRuns = 0, heapBugs = 0;
+  sequences(Object.keys(heapOps), { insert: heapValues, extract: [0], size: [0], isEmpty: [0] }, 5, steps => {
+    heapRuns++;
+    const expected = run(() => new originalHeap(), heapOps, steps);
+    assert.ok(same(run(() => new unfixedHeap(), heapOps, steps), expected), `MinHeap mismatch for ${JSON.stringify(steps)}`);
+    const fixed = run(() => new fixedHeap(), heapOps, steps);
+    assert.ok(extractsMinima(steps, fixed), `the fixed MinHeap extracts a non-minimum for ${JSON.stringify(steps)}`);
+    // The fix may return the other one of two equal minima, `0` and `-0`.
+    const equal = fixed.every((x, i) => x[0] === expected[i][0] && x[1] === expected[i][1]);
+    if (!equal) {
+      heapBugs++;
+      assert.ok(!extractsMinima(steps, expected), `the fix changes a correct run ${JSON.stringify(steps)}`);
+    }
+  });
+  const bug = [['insert', 0], ['insert', 0], ['insert', 1], ['extract', 0], ['extract', 0], ['extract', 0]];
+  assert.deepEqual(run(() => new originalHeap(), heapOps, bug).slice(3).map(x => x[1]), [0, 1, 0]);
+  assert.deepEqual(run(() => new fixedHeap(), heapOps, bug).slice(3).map(x => x[1]), [0, 0, 1]);
+  const originalStack = (await load(original('data_structures/stack/stack.ts'))).Stack;
+  const patchedStack = (await load(readFileSync(join(here, 'data_structures', 'stack.ts'), 'utf8'))).Stack;
+  const stackOps = { push: (s, x) => s.push(x), pop: s => s.pop(), top: s => s.top(), length: s => s.length(), isEmpty: s => s.isEmpty() };
+  let stackRuns = 0;
+  for (const limit of [undefined, 0, 2]) {
+    sequences(Object.keys(stackOps), { push: [-0, 1], pop: [0], top: [0], length: [0], isEmpty: [0] }, 5, steps => {
+      stackRuns++;
+      assert.ok(same(run(() => new patchedStack(limit ?? Number.MAX_VALUE), stackOps, steps), run(() => new originalStack(limit), stackOps, steps)),
+        `Stack mismatch for ${limit} ${JSON.stringify(steps)}`);
+    });
+  }
+  const originalQueue = (await load(original('data_structures/queue/array_queue.ts'))).ArrayQueue;
+  const patchedQueue = (await load(readFileSync(join(here, 'data_structures', 'array_queue.ts'), 'utf8'))).ArrayQueue;
+  const queueOps = { enqueue: (q, x) => q.enqueue(x), dequeue: q => q.dequeue(), peek: q => q.peek(), length: q => q.length(), isEmpty: q => q.isEmpty() };
+  let queueRuns = 0;
+  sequences(Object.keys(queueOps), { enqueue: [-0, 1], dequeue: [0], peek: [0], length: [0], isEmpty: [0] }, 5, steps => {
+    queueRuns++;
+    assert.ok(same(run(() => new patchedQueue(), queueOps, steps), run(() => new originalQueue(), queueOps, steps)), `ArrayQueue mismatch for ${JSON.stringify(steps)}`);
+  });
+  console.log(`Differential checks of the data structures: ${heapRuns} MinHeap runs (the fix changes ${heapBugs}), ${stackRuns} Stack runs, ${queueRuns} ArrayQueue runs`);
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

@@ -218,3 +218,31 @@ test('preconditions in distinct branches have distinct execution prefixes', () =
     rmSync(dir, { recursive: true });
   }
 });
+
+test('a class has a state structure, its invariant, and per member a model over the instance state; unsupported class forms are rejected at their source', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
+  try {
+    for (const [name, source, diagnostic] of [
+      ['heritage', 'class A {}\nexport class B extends A {}\n', /heritage\.ts:2:\d+: classes do not extend other classes/],
+      ['generic', 'export class Box<T> {\n  x: number = 0\n}\n', /generic\.ts:1:\d+: generic classes are unsupported/],
+      ['statics', 'export class S {\n  static x = 0\n}\n', /statics\.ts:2:\d+: static members are unsupported/],
+      ['opt', '/** @invariant this.x >= 0 */\nexport class C {\n  x = 0\n  /** @noinvariant */\n  m(): void {}\n}\n', /opt\.ts:4:\d+: @noinvariant annotates private and protected methods/],
+    ]) {
+      const file = join(dir, `${name}.ts`);
+      writeFileSync(file, source);
+      assert.throws(() => generate(file, new Map()), error => {
+        assert.match(error.message, diagnostic);
+        return true;
+      });
+    }
+    const output = generate(fileURLToPath(new URL('../examples/generated/bag.ts', import.meta.url)), new Map());
+    assert.match(output, /structure «Bag» where\n  «items» : Array JS\.Number\n  «count» : Int/);
+    assert.match(output, /def «Bag»\.Inv \(«this» : «Bag»\) : Prop :=/);
+    assert.match(output, /def «Bag\.add» \(«this» : «Bag»\) \(«x» : JS\.Number\) : Option \(Unit × «Bag»\)/);
+    assert.match(output, /ts_obligation «Bag\.add»\.invariant /);
+    assert.match(output, /ts_obligation «addTwice»\.invariant_b /);
+    assert.match(output, /theorem «Bag\.size»\.eq /);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
