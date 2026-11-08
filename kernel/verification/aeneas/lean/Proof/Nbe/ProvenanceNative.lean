@@ -56,16 +56,26 @@ def IsBoolCtor (W : World) (k' : Std.U32) : Prop :=
   ∃ kb cd i p f dk p' f', KnownBool W kb ∧ W.decl k' = some cd ∧ cd.kind = .Constructor i p f ∧
     W.decl kb = some dk ∧ dk.kind = .Constructor i p' f'
 
+/-- A constructor exposure contains only applications, with exactly the
+parameter count plus field count of the declaration at its head. The typed
+run producing the exposure establishes this evidence alongside preservation
+of its inductive result type. -/
+def DeclaredCtorArity (W : World) (k : Std.U32) (es : List CElim) : Prop :=
+  ∃ d parent np nf args, W.decl k = some d ∧ d.kind = .Constructor parent np nf ∧
+    es = appElims args ∧ args.length = np.val + nf.val
+
 /-- The Boolean observation under an authorized native comparison: the
 pinned Boolean constructors denote, and a constructor of their Boolean type
-applied to fields denotes one of those values only as the same fieldless
-constructor. The model construction supplies the interpretation of the
+with a graded exposure denotes one of those values only as the same
+fieldless constructor at its declared arity. The model construction supplies the interpretation of the
 authorized pinned Boolean package; unrelated known names impose no obligation. -/
 structure BoolObservation (W : World) (R : Reading V) : Prop where
   denotes : ∀ n op, W.authorized n → W.natOp n = some op →
     (op = .Beq ∨ op = .Ble) → ∀ k φ, KnownBool W k → ∃ X, R.ConstDen k [] φ X
   distinct : ∀ n op, W.authorized n → W.natOp n = some op →
-    (op = .Beq ∨ op = .Ble) → ∀ Δ θ k k' us' es' Z, KnownBool W k → IsBoolCtor W k' → R.ConstDen k [] θ.φ Z →
+    (op = .Beq ∨ op = .Ble) → ∀ Δ θ k k' us' es' Z, KnownBool W k → IsBoolCtor W k' →
+    DeclaredCtorArity W k' es' → R.ConstDen k [] θ.φ Z →
+    ValGraded W R Δ θ (.neutral (.const k' us' .Constructor) es') →
     ValDenotes W R Δ θ (.neutral (.const k' us' .Constructor) es') Z → k' = k ∧ es' = []
 
 /-- **A native comparison against a δ run: the same Boolean constructor.**
@@ -83,10 +93,10 @@ theorem ctor_native_bool {W : World} {R : Reading V} {Δ θ arg B} (hsw : SemWor
     (hx : ∀ X, ValDenotes W R Δ θ a' X → R.NatDen θ.φ x X)
     (hy : ∀ X, ValDenotes W R Δ θ b' X → R.NatDen θ.φ y X)
     (hB : WhnfD W Δ (.neutral (.const n us c') [.app a', .app b']) (.neutral (.const k' us' .Constructor) es'))
-    (hsib : IsBoolCtor W k') :
+    (hsib : IsBoolCtor W k') (harity : DeclaredCtorArity W k' es') :
     CtorCorrB W Δ arg rA (.neutral (.const k' us' .Constructor) es') B := by
   -- B's run keeps the application's denotation.
-  obtain ⟨-, hr'⟩ := hws Δ θ _ _ Z hsw hfr hgood hden hpt hB
+  obtain ⟨hg, hr'⟩ := hws Δ θ _ _ Z hsw hfr hgood hden hpt hB
   -- The application denotes `C A' B'`.
   obtain ⟨F, B', hF, hB', rfl⟩ := ValDenotes.app_inv (es := [.app a']) hden
   obtain ⟨C, A', hC, hA', rfl⟩ := ValDenotes.app_inv (es := []) hF
@@ -104,7 +114,9 @@ theorem ctor_native_bool {W : World} {R : Reading V} {Δ θ arg B} (hsw : SemWor
       cases he
       exact hm x y k A' B' X hk₀ (hx _ hA') (hy _ hB') hX
   rw [hZ] at hr'
-  obtain ⟨rfl, rfl⟩ := hobs.distinct n op ha hop hcmp Δ θ k k' us' es' X hk hsib hX hr'
+  have graded : ValGraded W R Δ θ (.neutral (.const k' us' .Constructor) es') := by
+    cases hg with | mk h _ _ _ _ _ => exact h
+  obtain ⟨rfl, rfl⟩ := hobs.distinct n op ha hop hcmp Δ θ k k' us' es' X hk hsib harity hX graded hr'
   exact ⟨_, [], us', [], [], rfl, rfl, rfl, fun j e e' he => by simp at he⟩
 
 /-- A constructor of the natural numbers: a constructor recorded with the
@@ -118,14 +130,20 @@ def IsNatCtor (W : World) (k' : Std.U32) : Prop :=
 def NatRep (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (x : CVal) (j : Nat) : Prop :=
   ∀ X, ValDenotes W R Δ θ x X → R.NatDen θ.φ j X
 
-/-- **The numeral observation**, a model obligation: numerals denote, and
-injectively; a constructor of the natural numbers applied to fields denotes the
+/-- The numeral observation under a dispatched authorized native operation:
+numerals denote, and
+injectively; a graded constructor exposure of the natural numbers denotes the
 numeral `k` only as `Nat.zero` with no fields when `k = 0`, and as `Nat.succ`
-applied to one field representing the predecessor otherwise. -/
+applied at its declared arity to one field representing the predecessor otherwise.
+The exposure's grading is independent of how its supplied run is certified. -/
 structure NatObservation (W : World) (R : Reading V) : Prop where
-  denotes : ∀ φ k, ∃ X, R.NatDen φ k X
-  injective : ∀ φ k k' X, R.NatDen φ k X → R.NatDen φ k' X → k = k'
-  ctor : ∀ Δ θ k k' us' es' Z, IsNatCtor W k' →
+  denotes : ∀ n op, W.authorized n → W.natOp n = some op →
+    ∀ φ k, ∃ X, R.NatDen φ k X
+  injective : ∀ n op, W.authorized n → W.natOp n = some op →
+    ∀ φ k k' X, R.NatDen φ k X → R.NatDen φ k' X → k = k'
+  ctor : ∀ n op, W.authorized n → W.natOp n = some op →
+    ∀ Δ θ k k' us' es' Z, IsNatCtor W k' → DeclaredCtorArity W k' es' →
+    ValGraded W R Δ θ (.neutral (.const k' us' .Constructor) es') →
     ValDenotes W R Δ θ (.neutral (.const k' us' .Constructor) es') Z → R.NatDen θ.φ k Z →
     (k = 0 ∧ W.Known W.known.nat_zero k' ∧ es' = []) ∨
     (∃ j x, k = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x] ∧ NatRep W R Δ θ x j)
@@ -141,13 +159,14 @@ theorem native_delta_numeral {W : World} {R : Reading V} {Δ θ} (hsw : SemWorld
     (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
     (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
     (hB : WhnfD W Δ (.neutral (.const n us c') [.app a', .app b']) r') :
-    ValDenotes W R Δ θ r' Z ∧ R.NatDen θ.φ v Z := by
-  obtain ⟨-, hr'⟩ := hws Δ θ _ _ Z hsw hfr hgood hden hpt hB
-  refine ⟨hr', ?_⟩
+    ValGraded W R Δ θ r' ∧ ValDenotes W R Δ θ r' Z ∧ R.NatDen θ.φ v Z := by
+  obtain ⟨hg, hr'⟩ := hws Δ θ _ _ Z hsw hfr hgood hden hpt hB
+  have graded : ValGraded W R Δ θ r' := by cases hg with | mk h _ _ _ _ _ => exact h
+  refine ⟨graded, hr', ?_⟩
   obtain ⟨F, B', hF, hB', rfl⟩ := ValDenotes.app_inv (es := [.app a']) hden
   obtain ⟨C, A', hC, hA', rfl⟩ := ValDenotes.app_inv (es := []) hF
   have hm := hauth n d op us θ.φ C ha hop hd hl hC.const_inv
-  obtain ⟨X, hX⟩ := hobs.denotes θ.φ v
+  obtain ⟨X, hX⟩ := hobs.denotes n op ha hop θ.φ v
   have := Native.binaryMeaning_nativeResult (Δ := Δ) (θ := θ) hm hres (hx _ hA') (hy _ hB') (.nat hX)
   simp only [appN, List.foldl] at this
   rw [this]
@@ -163,8 +182,8 @@ theorem lit_native_nat {W : World} {R : Reading V} {Δ θ} (hsw : SemWorld W R)
     (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
     (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
     (hB : WhnfD W Δ (.neutral (.const n us c') [.app a', .app b']) (.nat v')) : v' = v := by
-  obtain ⟨hr', hv⟩ := native_delta_numeral hsw hws hfr hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB
-  exact hobs.injective _ _ _ _ hr'.nat_inv hv
+  obtain ⟨hg, hr', hv⟩ := native_delta_numeral hsw hws hfr hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB
+  exact hobs.injective n op ha hop _ _ _ _ hr'.nat_inv hv
 
 /-- **A native numeral against a δ run reaching a constructor: zero with no
 fields, or the successor of a field representing the predecessor.** -/
@@ -178,10 +197,10 @@ theorem ctor_native_nat {W : World} {R : Reading V} {Δ θ} (hsw : SemWorld W R)
     (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
     (hB : WhnfD W Δ (.neutral (.const n us c') [.app a', .app b'])
       (.neutral (.const k' us' .Constructor) es'))
-    (hnat : IsNatCtor W k') :
+    (hnat : IsNatCtor W k') (harity : DeclaredCtorArity W k' es') :
     (v = 0 ∧ W.Known W.known.nat_zero k' ∧ es' = []) ∨
       (∃ j x', v = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x'] ∧ NatRep W R Δ θ x' j) := by
-  obtain ⟨hr', hv⟩ := native_delta_numeral hsw hws hfr hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB
-  exact hobs.ctor Δ θ v k' us' es' Z hnat hr' hv
+  obtain ⟨hg, hr', hv⟩ := native_delta_numeral hsw hws hfr hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB
+  exact hobs.ctor n op ha hop Δ θ v k' us' es' Z hnat harity hg hr' hv
 
 end Kernel.Proof.Nbe
