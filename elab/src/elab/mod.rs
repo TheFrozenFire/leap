@@ -157,6 +157,9 @@ pub struct Elab<C: Core> {
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: Vec<Name>,
+    /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
+    /// from the corpus line, then the current declaration's.
+    pub module_aux_lemmas: Vec<Name>,
     /// The declaration being elaborated, which auxiliary declarations are named after (Lean's `declName?`).
     pub decl_name: Name,
     /// The declaration auxiliary declarations are named after (Lean's `declName?` and the name generator's prefix,
@@ -208,6 +211,7 @@ impl<C: Core> Elab<C> {
             aux_decls: Vec::new(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
+            module_aux_lemmas: Vec::new(),
             decl_name: Name::ANON,
             aux_name_base: Name::ANON,
             aux_name_idx: 1,

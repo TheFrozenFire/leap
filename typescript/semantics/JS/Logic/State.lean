@@ -125,13 +125,19 @@ def NoIndexProps (o : Obj) : Prop :=
 /-- String prototype methods certified by the logic. -/
 def stringMethodNames : List String := ["slice", "startsWith", "includes", "indexOf"]
 
+/-- Array prototype methods with callbacks or searches certified by the logic. -/
+def arrayMethodNames : List String :=
+  ["filter", "map", "some", "every", "find", "findIndex", "forEach", "reduce", "includes", "indexOf",
+   "concat", "join"]
+
 /-- The realm has the built-ins whose specifications the logic proves: `Object.prototype` ends
 prototype chains, `Array.prototype` inherits from it and has `push`, `slice`, `constructor`
 (`Array`, with its `@@species` getter) and `@@iterator` (`Array.prototype.values`), neither has
 array-index properties, `%ArrayIteratorPrototype%` has `next` and inherits from
 `%IteratorPrototype%`, which inherits from `Object.prototype`, none of the three having `return`;
-the global `Math` has `floor`; and the intrinsics an arguments object refers to and
-`%Promise.prototype%` exist. -/
+the global `Math` has `floor`; the intrinsics an arguments object refers to and
+`%Promise.prototype%` exist; `String.prototype` has the `stringMethodNames` and `Array.prototype`
+the `arrayMethodNames`. -/
 structure Realm (s : State) : Prop where
   objectPrototype : ∃ o, s.obj? s.intrinsics.objectPrototype = some o ∧ o.proto = none ∧
     NoIndexProps o
@@ -157,6 +163,8 @@ structure Realm (s : State) : Prop where
 
   stringPrototype : ∃ o, s.obj? s.intrinsics.stringPrototype = some o ∧
     ∀ name ∈ stringMethodNames, HasBuiltinMethod s o (ofString name) ("String.prototype." ++ name)
+  arrayMethods : ∃ o, s.obj? s.intrinsics.arrayPrototype = some o ∧
+    ∀ name ∈ arrayMethodNames, HasBuiltinMethod s o (ofString name) ("Array.prototype." ++ name)
 
 /-- A well-formed state whose realm has the certified built-ins. -/
 structure World (s : State) : Prop where
@@ -387,7 +395,7 @@ theorem HasArrayConstructor.extend {s s' : State} {o : Obj} (hx : Kept s s')
 theorem Realm.kept {s s' : State} (h : Realm s) (hx : Kept s s') : Realm s' := by
   obtain ⟨⟨oo, hoo, hop, hoi⟩, ⟨ao, hao, hap, hai, hpush, hslice, hctor, hiter⟩,
     ⟨io, hio, hnext, hiop, hior⟩, ⟨po, hpo, hpop, hpor⟩, hor, hfp, htt, hav, hpp,
-    ⟨g, b, m, mo, hg, hb, hbv, hm, hfloor⟩, ⟨so, hso, hsm⟩⟩ := h
+    ⟨g, b, m, mo, hg, hb, hbv, hm, hfloor⟩, ⟨so, hso, hsm⟩, ⟨am, ham, hamm⟩⟩ := h
   have ho : ∀ {l o}, s.obj? l = some o → s'.obj? l = some o :=
     fun hl => (hx.obj _ (lt_of_obj? hl)).trans hl
   have hlt : ∀ {l}, l < s.objs.size → l < s'.objs.size := fun hl => Nat.lt_of_lt_of_le hl hx.objs_size
@@ -408,6 +416,7 @@ theorem Realm.kept {s s' : State} (h : Realm s) (hx : Kept s s') : Realm s' := b
   · exact ⟨g, b, m, mo, hx.global g hg, hb, hbv, ho hm, hfloor.extend hx⟩
 
   · exact ⟨so, ho hso, fun name hn => (hsm name hn).extend hx⟩
+  · exact ⟨am, ho ham, fun name hn => (hamm name hn).extend hx⟩
 
 /-- A state that keeps the realm of a world and whose cells are well-formed is a world. -/
 theorem World.of_kept {s s' : State} (h : World s) (hx : Kept s s') (hc : CellsWF s') :

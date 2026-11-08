@@ -129,7 +129,7 @@ impl<C: Core> Elab<C> {
                     let y = self.m.push_local(x, t, Some(v), BI::Default, nd);
                     let b = self.m.st().instantiate1(b, y);
                     let b = self.pack_calls_visit(perms, ap, names, new_f, domain, b, memo)?;
-                    self.m.mk_lambda(&[y], b)
+                    Ok(self.let_close(y, b, false))
                 })();
                 self.m.set_lctx(saved);
                 r?
@@ -451,7 +451,7 @@ impl<C: Core> Elab<C> {
                     let y = self.m.push_local(x, t, Some(v), BI::Default, nd);
                     let b = self.m.st().instantiate1(b, y);
                     let b = self.wf_loop(fn_name, fixed, f, b, memo)?;
-                    self.m.mk_lambda(&[y], b)
+                    Ok(self.let_close(y, b, false))
                 })();
                 self.m.set_lctx(saved);
                 r?
