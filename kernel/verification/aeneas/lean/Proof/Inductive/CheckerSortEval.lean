@@ -9,7 +9,7 @@ open Nbe
 /-- Successful sort exposure evaluates its input, reduces the resulting code to a sort, and returns that sort's exact structural universe in the final term world. -/
 theorem checker_sort_spec {W names}
     (core : ∀ world, Needs.EvaluatorCore world names)
-    (extension : Needs.EnginePostTermsExtend names)
+    (gate : Needs.NativeTermsFrame)
     {before after : check.Checker} {e result G Δ σ locals}
     (h : check.Checker.sort before e = ok (.Ok result, after))
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
@@ -43,9 +43,9 @@ theorem checker_sort_spec {W names}
       cases Result.ok_injective h
       obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
         G1, Δ1, hg1, hf1, inv1, hx1, inferredCode⟩ :=
-        checker_eval_term_terms (core W) extension inferCall inv hw root below scopeInput.bound
+        checker_eval_term_terms (core W) inferCall inv hw root below scopeInput.bound handle rfl
       dsimp only at wx1 env1 locals1 nodes1 levels1 hw1
-      obtain ⟨code, codeRead, codeScope, usable, typing⟩ := inferredCode handle rfl
+      obtain ⟨code, codeRead, codeScope, usable, typing⟩ := inferredCode
       have origin := hf1.usable (checker_term_origin inv e)
       have below1 : σ.Below Δ1.depth := by rw [hf1.depth]; exact below
       have codeBelow : code.Below Δ1.depth := codeScope _ below1
@@ -53,13 +53,15 @@ theorem checker_sort_spec {W names}
       have typing1 : EvalD W1 Δ1 σ e code :=
         wx1.toWorldExtends.derives closed (typing.here inv1.current origin)
       have closed1 := wx1.closed closed hw1 inv1.world
-      have sortPost := Needs.sort_level (core W1) inferred handle _ sortCall
-        G1 Δ1 code inv1 codeRead codeBelow codeUsable
+      unfold nbe.Engine.level_of_sort at sortCall
+      obtain ⟨⟨blockResult, blockEngine⟩, blockCall, sortCall⟩ := bind_eq_ok sortCall
+      have sortPost := Needs.TermsEnginePost.of_verdict inv1 hw1
+        (Needs.sort_level (core W1) inferred handle _ blockCall G1 Δ1 code inv1 codeRead codeBelow codeUsable)
+        sortCall
       obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
-        G2, Δ2, hg2, hf2, inv2, hx2, sortLevel⟩ :=
-        extension.strengthen W1 G1 Δ1 inferred _ locals _ inv1 hw1 (.sortLevel sortCall) sortPost
+        G2, Δ2, hg2, hf2, inv2, hx2, sortLevel⟩ := sortPost storeLevel rfl
       dsimp only at wx2 env2 locals2 nodes2 levels2 hw2
-      obtain ⟨value, levelRead, reduction⟩ := sortLevel storeLevel rfl
+      obtain ⟨value, levelRead, reduction⟩ := sortLevel
       obtain ⟨level, structuralRead, valueEq⟩ := levelRead
       have typing2 : EvalD W2 Δ2 σ e code :=
         wx2.toWorldExtends.derives closed1 (typing1.locals_mono hf2.extends_)
@@ -70,8 +72,8 @@ theorem checker_sort_spec {W names}
       have closed2 := wx2.closed closed1 hw2 inv2.world
       obtain ⟨W3, wx3, env3, locals3, nodes3, levels3, hw3,
         G3, Δ3, hg3, hf3, inv3, hx3, exportedLevel⟩ :=
-        checker_export_level extension exportCall inv2 hw2
-          (by simpa only [inv2.world.nameKeys] using structuralRead)
+        checker_export_level gate exportCall inv2 hw2
+          (by simpa only [inv2.world.nameKeys] using structuralRead) _ rfl
       dsimp only at wx3 env3 locals3 nodes3 levels3 hw3
       have wx2' : TermsWorldExtends W1 W2 inferred.t sorted.t before.en.env := by
         simpa only [env1] using wx2
@@ -82,16 +84,17 @@ theorem checker_sort_spec {W names}
         simpa only [env2, env1] using wx3
       have growth3 : ReadingExtends sorted.t exported.t before.en.env before.en.env :=
         ⟨arenaExtends_of_prefix nodes3, arenaExtends_of_prefix levels3, .refl _⟩
+      intro index positive
+      cases positive
       refine ⟨W3, both.trans wx3' (nodes1.trans nodes2) (levels1.trans levels2) growth3,
         env3.trans (env2.trans env1), locals3.trans (locals2.trans locals1),
         (nodes1.trans nodes2).trans nodes3, (levels1.trans levels2).trans levels3, hw3,
         G3, Δ3, (hg1.trans hg2 hx1).trans hg3 (hx1.trans hx2),
         (hf1.trans hf2).trans hf3, inv3, (hx1.trans hx2).trans hx3, ?_⟩
-      intro index positive
       exact ⟨code, level,
         wx3.toWorldExtends.derives closed2 (typing2.locals_mono hf3.extends_),
         wx3.toWorldExtends.derives closed2 (reduction2.locals_mono hf3.extends_),
-        exportedLevel index positive⟩
+        exportedLevel⟩
 
 
 end Kernel.Proof.Inductive

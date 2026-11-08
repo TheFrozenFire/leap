@@ -14,7 +14,7 @@ theorem lamArgsPost_ok (i : Usize) (env : nbe.EnvId) (body : U32) (s : nbe.Engin
   cases h
   exact Nat.le_refl _
 
-theorem lamArgsPost_err (i : Usize) (e : error_ast.Error) (s : nbe.Engine) :
+theorem lamArgsPost_err (i : Usize) (e : nbe.Failure) (s : nbe.Engine) :
     LamArgsPost i (core.result.Result.Err e, s) := by
   refine ⟨stateBound s, ?_⟩
   intro env body remaining h

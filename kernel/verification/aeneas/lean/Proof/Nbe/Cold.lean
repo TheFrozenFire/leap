@@ -25,9 +25,9 @@ theorem str_of_runtime {names} {view : nbe.View} {v a e}
 
 /-- Lambda and eta verdicts map to final conversion transitions. -/
 noncomputable def coldBool (f : nbe.Engine → nbe.V → nbe.V →
-    Result (core.result.Result Bool error_ast.Error × nbe.Engine))
+    Result (core.result.Result Bool nbe.Failure × nbe.Engine))
     (self : nbe.Engine) (x y : nbe.V) :
-    Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine) := do
   let (r, en) ← f self x y
   let r1 ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r ()
   ok (r1, en)
@@ -35,7 +35,7 @@ noncomputable def coldBool (f : nbe.Engine → nbe.V → nbe.V →
 /-- The cold dispatcher uses literal expansion, binder comparisons, and its
  final eta and unit tests. -/
 noncomputable def coldRuntime (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) :
-    Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine) := do
   let view ← nbe.Engine.view self
   let vx ← nbe.View.val view x
   let vy ← nbe.View.val view y
@@ -51,7 +51,7 @@ noncomputable def coldRuntime (fs : Proof.Core.Functions) (self : nbe.Engine) (x
 
 /-- The proof-irrelevance phase precedes the runtime-shape dispatcher. -/
 noncomputable def coldEntry (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) :
-    Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine) := do
   let (r, en) ← Proof.Core.proof_irrelevant fs self x y
   match r with
   | .Err err => ok (.Err err, en)

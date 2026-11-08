@@ -110,10 +110,10 @@ elab "dispatch_head_step" : tactic => withMainContext do
 
 /-- A conversion action either continues with a grown engine or returns a certified step. -/
 abbrev ConvAction := nbe.Engine → nbe.V → nbe.V →
-  Result (Sum nbe.Engine (core.result.Result nbe.Step error_ast.Error × nbe.Engine))
+  Result (Sum nbe.Engine (core.result.Result nbe.Step nbe.Failure × nbe.Engine))
 
-def actionOut : Sum nbe.Engine (core.result.Result nbe.Step error_ast.Error × nbe.Engine) →
-    core.result.Result nbe.Step error_ast.Error × nbe.Engine
+def actionOut : Sum nbe.Engine (core.result.Result nbe.Step nbe.Failure × nbe.Engine) →
+    core.result.Result nbe.Step nbe.Failure × nbe.Engine
   | .inl en => (.Ok (.Done false), en)
   | .inr out => out
 
@@ -128,7 +128,7 @@ def ActionContract (W : World) (names : verified_arena.Arena env.NameKey) (f : C
 
 /-- A dispatcher tries its next action after an inconclusive result. -/
 noncomputable def afterAction (f : ConvAction)
-    (next : nbe.Engine → nbe.V → nbe.V → Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine))
+    (next : nbe.Engine → nbe.V → nbe.V → Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine))
     (self : nbe.Engine) (x y : nbe.V) := do
   let result ← f self x y
   match result with
@@ -155,7 +155,7 @@ theorem afterAction_spec {W names f next}
 
 /-- A conversion dispatcher under a persistent condition on its two input codes. -/
 def ConvFor (W : World) (names : verified_arena.Arena env.NameKey) (P : CVal → CVal → Prop)
-    (f : nbe.Engine → nbe.V → nbe.V → Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine)) : Prop :=
+    (f : nbe.Engine → nbe.V → nbe.V → Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self x y out, f self x y = ok out →
     ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
       ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
@@ -209,7 +209,7 @@ theorem passAction_spec (W names) : ActionContract W names passAction := by
 
 /-- A Boolean result may decide conversion immediately or continue after a negative verdict. -/
 noncomputable def boolAction (f : nbe.Engine → nbe.V → nbe.V →
-    Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : ConvAction := fun self x y => do
+    Result (core.result.Result Bool nbe.Failure × nbe.Engine)) : ConvAction := fun self x y => do
   let (r, en) ← f self x y
   match r with
   | .Err err => ok (.inr (.Err err, en))

@@ -31,7 +31,7 @@ theorem conv_lambdas_closure_body (W : World) (names : verified_arena.Arena env.
   intro p q self x out h G Δ P Q a hi hp hq hx hbP hbQ hba hup huq hux hlP hlQ
   obtain ⟨dP, σP, bP, rfl⟩ := (isLam_iff P).mp hlP
   obtain ⟨dQ, σQ, bQ, rfl⟩ := (isLam_iff Q).mp hlQ
-  dsimp only [Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once,
+  dsimp only [Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once,
     Proof.Core.body] at h
   let o := (G.pairOrigin p q).join (G.handles.val x)
   have ho : o.Allows Δ := LocalOrigin.join_allows (LocalOrigin.join_allows hup huq) hux

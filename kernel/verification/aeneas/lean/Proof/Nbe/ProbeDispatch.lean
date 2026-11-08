@@ -10,7 +10,7 @@ set_option maxHeartbeats 3000000
 /-- The collected tail compares all retained pairs and rebuilds its full spines. -/
 noncomputable def probeSpineTail (fs : Proof.Core.Functions) (self : nbe.Engine)
     (x y : nbe.V) (sx sy : U32) (mask : U64) (env0 : env.Environment) :
-    Result (core.result.Result Bool error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result Bool nbe.Failure × nbe.Engine) := do
   let pairs ← smallvec.SmallVec.new (ArrayT8.Insts.SmallvecArray SpinePair)
   let (pairs1, sx1, sy1) ← nbe.Engine.probe_spines_loop0 self mask pairs sx sy
   let slice ← smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref (ArrayT8.Insts.SmallvecArray SpinePair) pairs1
@@ -50,7 +50,7 @@ theorem probeSpineTail_spec {W names fs self G Δ x y sx sy mask ch ex ey o out 
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
     ih.probe_spines_loop1 _ self x y sx sy mask pairs sx1 sy1 true _ env0 self.nodes self.meta self.env
       result hloop G Δ codes key o hi hk ho (by simpa only [List.drop_zero, alloc.vec.Vec.val] using hpairs)
-  have finish : ∀ b, (match result with | .inl p => ((core.result.Result.Ok p.1 : core.result.Result Bool error_ast.Error), p.2) | .inr p => p).1 = .Ok b →
+  have finish : ∀ b, (match result with | .inl p => ((core.result.Result.Ok p.1 : core.result.Result Bool nbe.Failure), p.2) | .inr p => p).1 = .Ok b →
       b = true → AtOrigin G1 o Δ1 fun Δ' => Derives W Δ' (.spines ch ex ey) := by
     intro b hb ht Δ' hcurrent horigin hparams hscope
     exact hcomplete G1.locals hg1.locals Δ' hcurrent horigin
@@ -61,7 +61,7 @@ theorem probeSpineTail_spec {W names fs self G Δ x y sx sy mask ch ex ey o out 
 
 /-- Spine dispatch checks length before obtaining the signature and collecting pairs. -/
 noncomputable def probeSpinesDispatch (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) :
-    Result (core.result.Result Bool error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result Bool nbe.Failure × nbe.Engine) := do
     let view ← nbe.Engine.view self
     let (_, sx) ← nbe.View.spine view x
     let (_, sy) ← nbe.View.spine view y
@@ -75,7 +75,7 @@ noncomputable def probeSpinesDispatch (fs : Proof.Core.Functions) (self : nbe.En
 
 
 noncomputable def probeSpinesEntry (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) :
-    Result (core.result.Result Bool error_ast.Error × nbe.Engine) :=
+    Result (core.result.Result Bool nbe.Failure × nbe.Engine) :=
   if self.probe.isSome then Proof.Core.conv_spines fs self x y
   else probeSpinesDispatch fs self x y
 private theorem bind_cont_congr {α β : Type} (x : Result α) {f g : α → Result β}

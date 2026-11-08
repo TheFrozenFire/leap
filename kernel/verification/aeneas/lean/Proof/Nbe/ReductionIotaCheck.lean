@@ -12,7 +12,7 @@ noncomputable def iotaCheckChoice (fs : Proof.Core.Functions) (self : nbe.Engine
     (k : Bool) (n : U32) (levels : nbe.List)
     (args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V)
     (major_index : Usize) (major : nbe.V) :
-    Result (Sum nbe.Engine (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) := do
+    Result (Sum nbe.Engine (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) := do
   if k
   then ok (Sum.inl self)
   else
@@ -58,7 +58,7 @@ noncomputable def iotaCheckChoice (fs : Proof.Core.Functions) (self : nbe.Engine
                 else
                   let e ←
                     core.convert.IntoFrom.into
-                      error_ast.Error.Insts.CoreConvertFromShared0Str
+                      nbe.Failure.Insts.CoreConvertFromShared0Str
                       (toStr
                       "recursor constructor does not inhabit the major premise")
                   ok (Sum.inr
