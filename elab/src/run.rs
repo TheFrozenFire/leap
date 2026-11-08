@@ -50,6 +50,7 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
         crate::stack::take_exceeded();
         if opts.module_env && e.module != module {
             e.m.enter_module(module);
+            crate::elab::lean_meta::enter_module(e, module);
             // Theorems made of constants under one module's entries.
             e.simp_const_thms.clear();
         }

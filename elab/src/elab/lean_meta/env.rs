@@ -36,6 +36,9 @@ pub struct Exts {
     pub excluded: u64,
     /// The module (its index in the images, as `importedEntries` are) of each constant, built on first use.
     pub module_of: Option<FxHashMap<NameKey, usize>>,
+    /// The modules (image indices) whose entries Lean code sees: the current module and its import closure, or all
+    /// when the declarations do not see their modules' environments.
+    pub visible: Option<rustc_hash::FxHashSet<usize>>,
 }
 
 impl Exts {
@@ -44,7 +47,9 @@ impl Exts {
         // A non-persistent extension's state (often a cache updated in place) starts afresh in each environment
         // stock Lean elaborates in, so each declaration gets its initial state again.
         for i in self.initial.drain() {
-            self.base.remove(&i);
+            if let Some(s) = self.base.remove(&i) {
+                dec(s);
+            }
         }
     }
 }
@@ -355,8 +360,8 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<O> {
     }
     let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
     rt.host.exts.excluded += d;
+    // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
     let s = r?;
-    mark_persistent(s);
     rt.host.exts.base.insert(i, s);
     Ok(s)
 }
@@ -391,9 +396,10 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let mut per_module = Vec::with_capacity(n);
     for m in 0..n {
         let parts = rt.host.im.olean(m).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
+        let seen = rt.host.exts.visible.as_ref().is_none_or(|v| v.contains(&m));
         per_module.push(match lean_rt::images::Images::entries(parts[2].root, &name) {
-            Some(es) => es,
-            None => lean_rt::prims::array::mk_array(&[]),
+            Some(es) if seen => es,
+            _ => lean_rt::prims::array::mk_array(&[]),
         });
     }
     let entries = lean_rt::prims::array::mk_array(&per_module);
@@ -407,6 +413,36 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let out = rt.apply(add, &[entries, ctx, bx(0)])?;
     let st = est_value(rt, out, &format!("the state of {name}"))?;
     Ok(mk(0, &[entries, st], 0))
+}
+
+/// See the entries of module `module` and its import closure from now on: extension states are built again from
+/// those on first access.
+pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
+    let ms = &rt.host.im.modules;
+    let index: FxHashMap<String, usize> = ms.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
+    let Some(&m0) = index.get(module) else { panic!("meta layer: module {module} is not among LEAP_LEAN_IMPORTS's") };
+    let mut visible = rustc_hash::FxHashSet::default();
+    let mut todo = vec![m0];
+    while let Some(i) = todo.pop() {
+        if !visible.insert(i) {
+            continue;
+        }
+        let imports = unsafe { ctor_get(ms[i].ir.root, lean_rt::region::module_data::IMPORTS) };
+        for k in 0..unsafe { array_size(imports) } {
+            let n = lean_rt::name::name_string(unsafe { ctor_get(array_get(imports, k), 0) });
+            if let Some(&j) = index.get(&n) {
+                todo.push(j);
+            }
+        }
+    }
+    if rt.host.exts.visible.as_ref() == Some(&visible) {
+        return;
+    }
+    rt.host.exts.visible = Some(visible);
+    for (_, s) in rt.host.exts.base.drain() {
+        dec(s);
+    }
+    rt.host.exts.initial.clear();
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.

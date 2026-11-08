@@ -80,6 +80,7 @@ pub trait Core {
     fn is_assigned(&self, m: u32) -> bool;
     fn is_assignable(&self, m: u32) -> bool;
     fn delayed(&self, m: u32) -> Option<&Delayed>;
+    fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
     fn assign(&mut self, m: u32, v: Expr);
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
@@ -278,6 +279,9 @@ impl Core for Meta {
     }
     fn delayed(&self, m: u32) -> Option<&Delayed> {
         self.dassign.get(&m)
+    }
+    fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
+        Meta::assign_delayed(self, m, fvars, pending)
     }
     fn assign(&mut self, m: u32, v: Expr) {
         Meta::assign(self, m, v)

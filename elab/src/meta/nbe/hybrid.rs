@@ -200,6 +200,9 @@ impl Core for Hybrid {
     fn delayed(&self, m: u32) -> Option<&Delayed> {
         self.n.m.dassign.get(&m)
     }
+    fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
+        Meta::assign_delayed(&mut self.n.m, m, fvars, pending)
+    }
     fn assign(&mut self, m: u32, v: Expr) {
         Meta::assign(&mut self.n.m, m, v)
     }
