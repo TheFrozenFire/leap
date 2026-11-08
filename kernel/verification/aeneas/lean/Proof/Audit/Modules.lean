@@ -726,6 +726,7 @@ import Proof.Nbe.GrowLocalsBE
 import Proof.Nbe.GuardBE
 import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.HeadFootprintBT
+import Proof.Nbe.HeadMaterializationBT
 import Proof.Nbe.IORel
 import Proof.Nbe.IdentityLevelsBR
 import Proof.Nbe.ImportLevelPrimitiveBE
