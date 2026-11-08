@@ -38,6 +38,7 @@ import Proof.Nbe.LeafBE
 import Proof.Nbe.LetFootprintBE
 import Proof.Nbe.LetLoopFootprintBE
 import Proof.Nbe.LocalFootprintBE
+import Proof.Nbe.NatPrimitiveBE
 import Proof.Nbe.ManyBE
 import Proof.Nbe.ManyFootprintBE
 import Proof.Nbe.ManyLoopFootprintBE
@@ -174,7 +175,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   brLeadingArgs : ∀ W, NeedsBR.LeadingArgsSpec W names
   beNeutralApp : ∀ W, NeedsBE.NeutralAppSpec W names
   beNamed : ∀ W, NeedsBE.NamedSpec W names
-  beNat : ∀ W, NeedsBE.NatSpec W names
   beImportLevel : ∀ W, NeedsBE.ImportLevelSpec W names
   beSubstLevel : ∀ W, NeedsBE.SubstLevelSpec W names
   beConstLevels : ∀ W, NeedsBE.ConstLevelsSpec W names
@@ -263,7 +263,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     apply_elims_loop_body W names fs ih,
     project_body W names fs ih (h.beNeutralApp W),
     string_constructor_body W names fs ih (h.beNamed W),
-    apply_body W names fs ih (h.beNat W) (h.beNeutralApp W),
+    apply_body W names fs ih (NeedsBE.nat_spec W names) (h.beNeutralApp W),
     eval_body W names fs ih,
     eval_leaf_body W names fs ih (h.beImportLevel W) (h.beSubstLevel W) (h.beConstLevels W) (h.beSubstList W) (h.beConstant W) (h.beLiteral W),
     local_body W names fs ih,
@@ -278,7 +278,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     eval_lam_args_loop_body W names fs ih,
     eval_memo_closure_body W names fs ih,
     string_list_body W names fs ih (h.beNamed W) (h.beStringIterator),
-    string_list_loop_body W names fs ih (h.beNat W),
+    string_list_loop_body W names fs ih (NeedsBE.nat_spec W names),
     checked_type_body W names fs ih,
     checked_type_closure_body W names fs ih,
     string_type_body W names fs ih (namedEmpty_of_namedBT (h.beNamed W)) hstring hconv,
@@ -348,7 +348,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     k_constructor_body W names fs ih (NeedsBR.constant_of_constant (h.beConstant W)) (applyMany_of_core ih),
     unfold_body W names fs ih (applyElims_of_core ih),
     definition_body W names fs ih (h.brSubstRoot W) (h.brDefinitionSyntax W),
-    native_arithmetic_body W names fs ih (NeedsBR.nat_of_nat (h.beNat W)) (NeedsBR.namedEmpty_of_named (h.beNamed W)) (h.brShiftRight),
+    native_arithmetic_body W names fs ih (NeedsBR.nat_of_nat (NeedsBE.nat_spec W names)) (NeedsBR.namedEmpty_of_named (h.beNamed W)) (h.brShiftRight),
     as_nat_body W names fs ih,
     as_nat_loop_body W names fs ih,
     projection_type_loop0_loop0_body W names fs ih (h.btUnusedValue W),
@@ -365,8 +365,8 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     apply_many_loop_footprint_body W names fs ih,
     apply_elims_footprint_body W names fs ih,
     apply_elims_loop_footprint_body W names fs ih hwhnf,
-    string_list_loop_footprint_body W names fs ih (h.beNat W) hchecked,
-    apply_footprint_body W names fs ih (h.beNat W) (h.beNeutralApp W),
+    string_list_loop_footprint_body W names fs ih (NeedsBE.nat_spec W names) hchecked,
+    apply_footprint_body W names fs ih (NeedsBE.nat_spec W names) (h.beNeutralApp W),
     project_footprint_body W names fs ih (h.beNeutralApp W) hwhnf,
     string_constructor_footprint_body W names fs ih (h.beNamed W),
     string_list_footprint_body W names fs ih (h.beNamed W) (h.beStringIterator) hchecked⟩
