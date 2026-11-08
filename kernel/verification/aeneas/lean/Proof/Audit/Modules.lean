@@ -764,6 +764,7 @@ import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders
 import Proof.Nbe.QuoteComposition
+import Proof.Nbe.QuoteConstantLevels
 import Proof.Nbe.QuoteExportLevel
 import Proof.Nbe.QuoteGuard
 import Proof.Nbe.QuoteLeaves
