@@ -859,7 +859,8 @@ pub fn eqns_check<C: Core>(e: &mut Elab<C>) {
         let Some(last) = e.m.st_ref().names.last_str(c).map(|s| s.to_string()) else { continue };
         let Some(k) = last.strip_prefix("eq_").and_then(|d| d.parse::<usize>().ok()) else { continue };
         let base = e.m.st_ref().names.prefix(c);
-        let d = e.private_to_user(base);
+        // The definition under its own name: a private one under its private name.
+        let d = if matches!(e.m.env().get(base).map(|k| &k.kind), Some(Kind::Def { .. })) { base } else { e.private_to_user(base) };
         if e.m.info().matchers.contains_key(&d) || !matches!(e.m.env().get(d).map(|k| &k.kind), Some(Kind::Def { .. })) {
             continue;
         }
