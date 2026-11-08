@@ -166,7 +166,7 @@ theorem Inv.setNative {W G Δ names} {en : nbe.Engine} {n yes old memo}
       exact hinv.cache.native n' hn
 
   · exact ⟨hinv.handles.slots, hinv.handles.envs, hinv.handles.spines, hinv.handles.root,
-      hinv.handles.empty, hinv.handles.localHeads⟩
+      hinv.handles.empty, hinv.handles.localHeads, hinv.handles.unused⟩
 
 
 end Kernel.Proof.Nbe

@@ -140,7 +140,7 @@ theorem Inv.setClosed {W G Δ names} {en : nbe.Engine} (memo : alloc.vec.Vec (Op
       exact ⟨by rw [hx.vals _ _ hx']; rfl, ho⟩ }
 
   · exact ⟨hinv.handles.slots, hinv.handles.envs, hinv.handles.spines, hinv.handles.root,
-      hinv.handles.empty, hinv.handles.localHeads⟩
+      hinv.handles.empty, hinv.handles.localHeads, hinv.handles.unused⟩
 
 
 open Lean Elab Tactic Meta in

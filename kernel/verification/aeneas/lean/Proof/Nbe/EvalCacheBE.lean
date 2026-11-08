@@ -177,7 +177,7 @@ theorem Inv.setEval {W G Δ names self env e key v t σ a}
     exact h.world.terms _ e n rfl hn
   store := ⟨h.store.extended, h.store.classes, h.store.emptySpine,
     h.store.rootEnv.mono (StoreExtends.evalTable (Rd.ofEngine names self) t), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩
-  handles := ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩
+  handles := ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused⟩
   termScopes := ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩
   cache := h.cache.setEval hi hk hσ ha hsc hu hev
   termStore := h.termStore

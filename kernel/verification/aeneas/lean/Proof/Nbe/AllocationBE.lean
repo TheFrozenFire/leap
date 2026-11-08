@@ -24,7 +24,7 @@ theorem HandlesOK.appendVals {W H H'} {R : Rd} {vals : alloc.vec.Vec nbe.Slot}
       R.slotVal v = none → H'.val v ≠ .independent) :
     HandlesOK W H' ⟨R.names, { R.s with vals := vals }, R.environment⟩ := by
   have hx := StoreExtends.appendVals R vals hold
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro v slot hs
     by_cases hex : (R.slotVal v).isSome
     · obtain ⟨x, hv⟩ := Option.isSome_iff_exists.mp hex
@@ -75,6 +75,7 @@ theorem HandlesOK.appendVals {W H H'} {R : Rd} {vals : alloc.vec.Vec nbe.Slot}
       rw [hval _ hex]
       exact h.localHeads v i sp hv
     · exact hlocal v i sp hs (by simpa using hex)
+  · exact ⟨hx.vals _ _ h.unused.1, (hval _ (by rw [h.unused.1]; rfl)).trans h.unused.2⟩
 
 /-- Pushing a value appends one fresh slot with unset memos and returns its index. -/
 theorem push_structure {self self' : nbe.Engine} {val : nbe.Val} {v : nbe.V}

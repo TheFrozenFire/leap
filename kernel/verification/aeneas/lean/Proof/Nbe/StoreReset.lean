@@ -95,6 +95,7 @@ private theorem initialized_handles {s s' : nbe.Store} {names environment} (W : 
   · intro v i sp read
     by_cases hz : v.val = 0 <;>
       simp [Rd.slotVal, hvals, hz] at read
+  · exact ⟨by simp [Rd.slotVal, nbe.UNUSED, hvals], rfl⟩
 
 private theorem initialized_fields {s s' : nbe.Store} (h : nbe.Store.init s = ok s') :
     s'.native = s.native ∧ s'.signatures = s.signatures ∧ s'.context = s.context ∧

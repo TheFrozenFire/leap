@@ -96,6 +96,8 @@ structure HandlesOK (W : World) (H : Handles) (R : Rd) : Prop where
   root : H.env nbe.ROOT = .independent
   empty : H.spine 0#u32 = .independent
   localHeads : LocalHeads H R
+  /-- The initialized unused slot has an independent origin. -/
+  unused : R.slotVal nbe.UNUSED = some .Unused ∧ H.val nbe.UNUSED = .independent
 
 /-- Value `v` is usable in frame `Δ`. -/
 def Ghost.UsableVal (G : Ghost) (Δ : Ctx) (v : nbe.V) : Prop := (G.handles.val v).Allows Δ

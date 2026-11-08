@@ -156,7 +156,7 @@ theorem Inv.setConst {W G Δ names self subst e key v t f a}
     exact h.world.terms _ e n rfl hn
   store := ⟨h.store.extended, h.store.classes, h.store.emptySpine,
     h.store.rootEnv.mono (StoreExtends.constTable (Rd.ofEngine names self) t), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩
-  handles := ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩
+  handles := ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused⟩
   termScopes := ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩
   cache := h.cache.setConst hi hk hf ha hsc hu hev
   termStore := h.termStore

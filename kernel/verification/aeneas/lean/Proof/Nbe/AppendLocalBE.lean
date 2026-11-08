@@ -125,7 +125,7 @@ theorem CacheOK.appendLocals {W G R} (h : CacheOK W G R) (locals : alloc.vec.Vec
 theorem HandlesOK.appendLocals {W H R} (h : HandlesOK W H R) (locals : alloc.vec.Vec nbe.LocalInfo)
     (hold : ∀ (i : Nat) info, R.s.locals.val[i]? = some info → locals.val[i]? = some info) :
     HandlesOK W H ⟨R.names, { R.s with locals := locals }, R.environment⟩ := by
-  refine ⟨?_, h.envs, h.spines, h.root, h.empty, h.localHeads⟩
+  refine ⟨?_, h.envs, h.spines, h.root, h.empty, h.localHeads, h.unused⟩
   intro v slot hs
   have hp := h.slots v slot hs
   unfold SlotOrigins at hp ⊢

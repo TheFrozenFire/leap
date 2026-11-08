@@ -195,7 +195,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   btHeadValue : ∀ W, HeadValueBT W names
   brSubstRoot : ∀ W, NeedsBR.SubstRootSpec W names
   brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
-  btUnusedValue : ∀ W, UnusedValueBT W names
   beWhnfFootprint : ∀ W, NeedsBE.WhnfFootprintSpec W names Proof.Core.functions
   beCheckedTypeFootprint : ∀ W, NeedsBE.CheckedTypeFootprintSpec W names Proof.Core.functions
 
@@ -334,10 +333,10 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     native_arithmetic_body W names fs ih (NeedsBR.nat_of_nat (NeedsBE.nat_spec W names)) (NeedsBR.namedEmpty_of_named (NeedsBE.named_spec W names)) (NeedsBR.shiftRight_spec),
     as_nat_body W names fs ih,
     as_nat_loop_body W names fs ih,
-    projection_type_loop0_loop0_body W names fs ih (h.btUnusedValue W),
+    projection_type_loop0_loop0_body W names fs ih (unusedValue_of_invBT W names),
     infer_compound_closure_1_call_once_body W names fs ih,
     infer_compound_closure_call_once_body W names fs ih,
-    infer_compound_loop_body W names fs ih (h.btUnusedValue W),
+    infer_compound_loop_body W names fs ih (unusedValue_of_invBT W names),
     check_argument_body W names fs ih,
     eval_let_footprint_body W names fs ih,
     eval_let_loop_footprint_body W names fs ih,

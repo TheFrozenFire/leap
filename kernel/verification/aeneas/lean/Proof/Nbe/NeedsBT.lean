@@ -428,6 +428,12 @@ def UnusedValueBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
     ReadsVal (Rd.ofEngine names self) nbe.UNUSED .unused ∧
       G.handles.val nbe.UNUSED = .independent
 
+/-- Initialized handle coherence supplies the reserved unused reading. -/
+theorem unusedValue_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    UnusedValueBT W names := by
+  intro self G Δ hi
+  exact ⟨.unused hi.handles.unused.1, hi.handles.unused.2⟩
+
 /-- The stored spine length is the length of its represented eliminations. -/
 def SpineLengthBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self view sp es len G Δ, nbe.Engine.view self = ok view →

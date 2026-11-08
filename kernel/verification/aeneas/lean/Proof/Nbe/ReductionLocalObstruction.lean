@@ -74,19 +74,10 @@ theorem no_root_reading {R : Rd} (he : R.s.envs.val = []) :
   intro h
   cases h <;> simp_all [Rd.envAt]
 
-/-- Handle coherence permits an empty environment arena, despite requiring a root origin. -/
-theorem empty_handle_arenas {W : World} {R : Rd}
-    (hv : R.s.vals.val = []) (he : R.s.envs.val = []) (hs : R.s.spines.val = []) :
-    HandlesOK W independentHandles R := by
-  refine ⟨?_, ?_, ?_, rfl, rfl, ?_⟩
-  · intro v slot h
-    simp [hv] at h
-  · intro e node h
-    simp [he] at h
-  · intro sp node _ h
-    simp [hs] at h
-
-  · intro v i sp hs
-    simp [Rd.slotVal, hv] at hs
+/-- Initialized handle coherence excludes an empty value arena. -/
+theorem no_empty_handle_values {W : World} {H : Handles} {R : Rd}
+    (hv : R.s.vals.val = []) : ¬ HandlesOK W H R := by
+  intro h
+  simpa [Rd.slotVal, hv] using h.unused.1
 
 end Kernel.Proof.Nbe.ReductionLocalObstruction

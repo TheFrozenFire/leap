@@ -174,7 +174,7 @@ theorem Inv.setRules {W G Δ names} {en : nbe.Engine} {n levels rhs value old me
         ha.mono hx, hb, ho, hev⟩
 
   · exact ⟨hinv.handles.slots, hinv.handles.envs, hinv.handles.spines, hinv.handles.root,
-      hinv.handles.empty, hinv.handles.localHeads⟩
+      hinv.handles.empty, hinv.handles.localHeads, hinv.handles.unused⟩
 
 
 end Kernel.Proof.Nbe

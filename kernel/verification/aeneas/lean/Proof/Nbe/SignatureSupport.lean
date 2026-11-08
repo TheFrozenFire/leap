@@ -154,6 +154,6 @@ theorem Inv.withSignatures {W G Δ names} {en : nbe.Engine}
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
-  · exact ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩
+  · exact ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused⟩
 
 end Kernel.Proof.Nbe

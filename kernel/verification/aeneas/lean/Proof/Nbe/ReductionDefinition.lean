@@ -182,7 +182,7 @@ theorem Inv.setUnfolded {W G Δ names} {en : nbe.Engine} {n levels value old mem
       exact ⟨us, d, body, hints, a, hx.lvls hl, ha.mono hx, hb, hd, hk, hs, hn, ho, hev⟩
 
   · exact ⟨hinv.handles.slots, hinv.handles.envs, hinv.handles.spines, hinv.handles.root,
-      hinv.handles.empty, hinv.handles.localHeads⟩
+      hinv.handles.empty, hinv.handles.localHeads, hinv.handles.unused⟩
 
 /-- Definition evaluation and memo replay produce independent, scoped body evaluations. -/
 theorem definition_body (W : World) (names : verified_arena.Arena env.NameKey)

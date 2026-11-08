@@ -198,7 +198,7 @@ theorem Inv.pushSpine {W G Δ names en node parent sp spines}
     (horg 0#u32 hi.store.emptySpine).trans hi.handles.empty
   have hh : HandlesOK W (G.withSpines (Function.update G.handles.spine sp o)).handles
       (Rd.ofEngine names {en with s := {en.s with spines}}) := by
-    refine ⟨?_, hi.handles.envs, ?_, hi.handles.root, hempty, hi.handles.localHeads⟩
+    refine ⟨?_, hi.handles.envs, ?_, hi.handles.root, hempty, hi.handles.localHeads, hi.handles.unused⟩
     · intro v slot hv
       have hs := hi.handles.slots v slot hv
       cases he : slot.val <;> simp only [he, SlotOrigins] at hs ⊢
