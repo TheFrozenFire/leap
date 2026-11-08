@@ -147,7 +147,7 @@ error: unsolved goals
 left right : Array Number
 hl : Verify.Lib.Sorted left
 hr : Verify.Lib.Sorted right
-⊢ (Sorting.Merge.merge(left, right)).all fun x => decide (Verify.Lib.Sorted x)
+⊢ Option.all (fun x => decide (Verify.Lib.Sorted x)) (Sorting.Merge.merge(left, right)) = true
 -/
 #guard_msgs in
 example (left right : Array Number) (hl : JS.Verify.Lib.Sorted left) (hr : JS.Verify.Lib.Sorted right) :

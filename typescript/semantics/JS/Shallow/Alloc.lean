@@ -55,12 +55,14 @@ def SimObj {α : Type} [Shape α] (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr
     Total (evalExpr · E e) ⟨fun v st' => World st' ∧ Extends st st' ∧ ∃ l, v = .object l ∧
       (Shape.toS a).Holds st' l ∧ ObjFrom Δ L scs s st weak l, fun _ _ => False⟩ st
 
+omit [VarNames ν] in
 theorem ObjFrom.extend {L : ν → Loc} {s : σ} {st st' : State} {weak : Bool} {l : Loc}
     (h : ObjFrom Δ L scs s st' weak l) (hle : st.objs.size ≤ st'.objs.size) : ObjFrom Δ L scs s st weak l := by
   rcases h with h | h
   · exact .inl (Nat.le_trans hle h)
   · exact .inr h
 
+omit [VarNames ν] in
 theorem ObjFrom.var {L : ν → Loc} {s : σ} {st : State} {x : ν} (hx : Live scs x) (ho : (Vars.val s x).isObj = true)
     (hw : x ∉ Δ.writable) : ObjFrom Δ L scs s st true (L x) :=
   .inr ⟨rfl, x, hx, ho, hw, rfl⟩
@@ -613,7 +615,7 @@ theorem eff_field {α β : Type} [Record α] [Enc β] {sl : Slot ν} (hsl : sl �
     split
     · cases h : (Enc.enc b : Value) with
       | object m => exact absurd h (hprim b m)
-      | _ => simp [Property.Valid, h, Value.Valid]
+      | _ => simp [Property.Valid, Value.Valid]
     · exact (hr.world.cells.objs _ _ hd).props _ hm
   have hr' := hr.writeObj ⟨sl, hsl, rfl, hinit⟩ hwr (by rw [hget]; rfl) hwf (s' := set s (setF (get s) b))
     (by rw [hval]; rfl) (by rw [hval]; simp [SVal.Holds, lt_of_obj? hd]) (by rw [hval]; trivial) (hother s _)
@@ -781,6 +783,7 @@ theorem simObj_call {α : Type} [Shape α] {g : String} {args : List ArrayElem} 
   refine evalExpr_call_ident hl (hargs.mono fun vs st1 _ hx1 ⟨hc, ht⟩ => ⟨hc, ?_⟩).evalArgs
   exact Total.mono ht (fun v st' ⟨hw, hx, l, hv, hd, hf⟩ => ⟨hw, hx1.trans hx, l, hv, hd, hf⟩) (fun _ _ h => h)
 
+omit [VarNames ν] in
 /-- The caller's view of a call that writes no object and returns an object: allocated by the
 call, or one of the objects `ps` passed to it. -/
 theorem callPost_obj {α : Type} [Shape α] {st st1 realm st' : State} {ps : List Loc} {a : α} {v : Value}

@@ -193,6 +193,7 @@ theorem map_enc_set {α : Type} [Enc α] (a : Array α) (k : Nat) (v : α) :
     (a.set! k v).toList.map Enc.enc = (a.toList.map Enc.enc).set k (Enc.enc v) := by
   simp [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, List.map_set]
 
+omit [Ret ρ] in
 /-- `a[k] = e` for an array variable `a`, inside the array. -/
 theorem eff_index_assign {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
     (hwr : sl.var ∈ Δ.writable)

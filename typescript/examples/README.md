@@ -4,33 +4,21 @@ This Lean 4.35.0 Lake package contains TypeScript programs and correctness proof
 
 Run `lake build` in this directory to check all definitions and proofs.
 
-The [`sorting/`](sorting) sources contain insertion sort and merge sort, with their correctness stated as [contracts](#contracts) in JSDoc tags. [`Sorting/Insertion.lean`](Sorting/Insertion.lean) and [`Sorting/Merge.lean`](Sorting/Merge.lean) invoke `verify_ts` for them, in the namespaces `Sorting.Insertion` and `Sorting.Merge`, and prove the obligations the automation leaves open. The generated models mirror the statements with immutable Lean arrays: array lengths and counters are `Nat`, `Math.floor(xs.length / 2)` is `xs.size / 2`, and JavaScript's `a <= b` tests `JS.Number.lessThan b a = some false`. The recursive `mergeLoop left right result i j` models the `while` loop and returns its final `(result, i, j)`. For arrays of length at most one, `mergeSort` returns its input value; JavaScript returns the input array object.
+The [`sorting/`](sorting) sources contain insertion sort and merge sort, with their correctness stated as [contracts](#contracts) in JSDoc tags. [`Sorting/Insertion.lean`](Sorting/Insertion.lean) and [`Sorting/Merge.lean`](Sorting/Merge.lean) invoke `verify_ts` for them, in the namespaces `Sorting.Insertion` and `Sorting.Merge`, and prove the obligations the automation leaves open. The models are Lean functions over an explicit state with the programs' variable names ([the generator](../parse/README.md#generating-verified-models)): array lengths are naturals, counters are integers with checked arithmetic, and JavaScript's `a <= b` tests `JS.Number.lessThan b a = some false`. A model returns `some` of the program's result, or `none` where the program leaves the modelled fragment, for instance an allocation beyond the array capacity `2^32 - 1`.
 
-The semantics package's [`JS.Verify.Lib`](../semantics/JS/Verify/Lib/README.md) defines `le`, `Sorted` (all earlier elements compare `<=` all later elements), and `NoNaN` (every element's `isNaN` is false). Its Number lemmas cover infinities, signed zeros, NaN and strict/non-strict order bridges. Its array library relates sortedness to list, all-pairs index, adjacent-index and recursive contract-test forms. The shared merge invariant, prefix/suffix invariants, permutation counts, updates and inversion-count measure support both generators. Both verification commands import this library and its `ts_simp` set.
+The semantics package's [`JS.Verify.Lib`](../semantics/JS/Verify/Lib/README.md) defines `le`, `Sorted` (all earlier elements compare `<=` all later elements), and `NoNaN` (every element's `isNaN` is false), with the Number, array, sortedness, permutation and merge-invariant lemmas the hand proofs use, and bridges from the contracts' forms (`isSorted_some_iff`, `sorted_bang_iff`, `noNaN_bang_iff`, `bounds_bang_iff`).
 
-The contracts of `insert`, `sort`, `merge` and `mergeSort` state that each returns a permutation of its input, for every input including NaN, and a sorted array when no element is NaN (and, for `insert` and `merge`, when the inputs are sorted). The loop of `merge` has an invariant: what is in `result` and what remains of the inputs is a permutation of the inputs, and, under the same condition, `result` is sorted and no greater than anything that remains. `sort_spec`, `mergeSort_spec` and the other `_spec` theorems are generated from these contracts once their obligations are proved. For both sorts, the counterexample theorems prove that `[1, NaN, 0]` produces `[0, NaN, 1]` and that this output is not sorted. The counterexamples use kernel-checked reduction.
+The contracts of `insert`, `sort`, `merge` and `mergeSort` state that each returns a permutation of its input, for every input including NaN, and a sorted array when no element is NaN (and, for `insert` and `merge`, when the inputs are sorted). `insert` and `merge` require that their result fits in an array. The loop of `merge` has an invariant: what is in `result` and what remains of the inputs is a permutation of the inputs, and, under the same condition, `result` is sorted and no greater than anything that remains; its `@decreases` tag counts what remains of both inputs. `sort_spec`, `mergeSort_spec` and the other `_spec` theorems are generated from these contracts once their obligations are proved. For both sorts, the counterexample theorems prove that `[1, NaN, 0]` produces `[0, NaN, 1]` and that this output is not sorted, by kernel evaluation of the models.
 
-[`Sorting/LinkSort.lean`](Sorting/LinkSort.lean) and [`Sorting/LinkMergeSort.lean`](Sorting/LinkMergeSort.lean) link the programs, as the [reference semantics](../semantics) evaluates them, to the shallow models. Module evaluation in a world (a well-formed state whose realm has the built-ins the programs use; `world_initialState` proves the initial realm is one) binds the functions to closures of their declarations (`sort_module`, `mergeSort_module`, `sort_initial`, `mergeSort_initial`). In every world where they are so bound, a call on a dense array of Numbers returns, for all fuel above some bound, an array holding the shallow model's result, in a world that keeps every object and environment record of the caller's state; it neither throws, runs out of fuel nor reaches unsupported behavior (`sort_call`, `mergeSort_call`). `sort` returns a new array; `mergeSort` returns its input itself exactly when it has at most one element. `sort_sorts` and `mergeSort_sorts` combine this with the `_spec` theorems: the result is a sorted permutation of the input when no element is NaN.
+[`Sorting/LinkSort.lean`](Sorting/LinkSort.lean) and [`Sorting/LinkMergeSort.lean`](Sorting/LinkMergeSort.lean) combine the generated link theorems with the `_spec` theorems: a call of the deep `sort` or `mergeSort`, from a world whose closure environment binds the module's functions, on an array of at most `2^32 - 1` elements without NaN, returns an array holding a sorted permutation of it, and keeps every other cell of the caller.
 
-A link proof is what the frontend generates for a program. Per program it consists of:
+[`Sorting/Safety.lean`](Sorting/Safety.lean) applies the [type system](../semantics/JS/Types)'s safety theorem to both sorting modules. The type checker, evaluated in the kernel, accepts them (`sort_hasModule`, `mergeSort_hasModule`). So evaluating either module from the initial realm, for any fuel, never reaches unsupported behavior, and when it completes it binds the exports to functions of their declared types.
 
-- the declarations and bodies of the module (`insertFn`, `insertBody`, …) with their equations by `rfl`, the lexical declarations of each body (`lexicalNames … = …` by `rfl`), and a `SimpleFunction` instance per function (identifier parameters, no `var` or function declarations, no name `arguments`), whose fields are `rfl` or `decide`;
-- the module environment predicate (`SortEnv`, `MergeSortEnv`): the binding and the `ClosureAt` fact of each declared function and the realm values the bodies read (`Math.floor`), preserved by `Extends`, and the module theorem from `evalModule_functions`;
-- per function a link theorem stating `Total (callFunction · f .undefined args) (ReturnsNumbers s (model …) fresh) s` with the program's alias contract as `fresh`, proved by strong induction on the shallow model's measure: `callFunction_frame` enters the body, after which there is one rule per statement or expression (`evalLabeled_if` and `evalLabeled_return` with `Total.evalPure`, `Frame.declIdent`, `Frame.declHeadRest`, `Frame.array` with `evalElems_expr` and `Frame.spread`, `evalExpr_call_ident` with the callee's link theorem through `Total.returnsNumbers_frame`, `Frame.push`, `Frame.slice`, `evalExpr_call_floor`, `Frame.blockStmt`, `Frame.update`, `Frame.returnsNumbers`);
-- per loop the simulation invariant for `evalWhile_rule`: the bindings of the function environment record as a function of the arguments of the shallow loop, the contents of the arrays the loop writes, the equation between the shallow loop from this point and from its start, and the measure;
-- the side conditions: name lookups (`Frame.var rfl`, `Frame.lookupVar_outer rfl`), `evalPure` computations by `simp` with the lookups, `getMemberP_length`, `getMemberP_index` and the Number lemmas for the program's literals and operators (`number_zero`, `lessThan_ofNat`, `add_ofNat`, `floor_div_ofNat_two`, …), the shallow model's unfolding equation in each branch, and the array size bounds by `omega`.
+[`Generated.lean`](Generated.lean) verifies the modules in [`generated/`](generated), including recursive array operations, loop accumulators, assignment expressions, counter-loop exits, `for-of` iteration, boolean and string arrays, UTF-16 strings and templates, flat records and record arrays, an argument-array effect, and mutually recursive functions. Contracts in the sources state a functional specification for each extension: copying returns its input, reversal its reverse, concatenation the two inputs in order, the accumulator result is three times the input length (with a loop invariant), string copying preserves code units, formatted labels have the expected UTF-16 length, swapping record fields is an involution, in-place append adds the value after the old contents, and the mutually recursive length predicates are complementary. The automation proves all of them except the last, whose proof by induction on the length is in `Generated.lean`.
 
-`verify_ts` generates the shallow models and the entire link layer described above; `Sorting/LinkSort.lean` and `Sorting/LinkMergeSort.lean` combine the generated call corollaries with the `_spec` theorems. The loop simulation invariant, its decreasing measure, array-size conservation and recursive size equations are generated and checked without per-program proof input.
+Lake tracks the TypeScript sources and generator files as dependencies, so editing a program or the translator rechecks the generated links.
 
-[`Sorting/Safety.lean`](Sorting/Safety.lean) applies the [type system](../semantics/JS/Types)'s safety theorem to both sorting modules. The type checker, evaluated in the kernel, accepts them (`sort_hasModule`, `mergeSort_hasModule`). So evaluating either module from the initial realm, for any fuel, never reaches unsupported behavior, and when it completes it binds the exports to functions of their declared types (`sort_moduleSafety`, `mergeSort_moduleSafety`). Calling `sort` or `mergeSort` in the state the module leaves, on a number array, returns a number array, throws, or runs out of fuel or a resource limit, and never reaches unsupported behavior (`sort_callSafety`, `mergeSort_callSafety`).
-
-[`Generated.lean`](Generated.lean) verifies the modules in [`generated/`](generated), including recursive array operations, several loop accumulators, assignment expressions, counter-loop exits, protocol-based array iteration, boolean/string arrays, UTF-16 strings and templates, flat records and record arrays, an explicit argument-array effect, and mutually recursive functions. Contracts in the sources state a functional specification for each extension: copying returns its input, reversal its reverse, concatenation the two inputs in order, the accumulator result is three times the input length (with a loop invariant), string copying preserves code units, formatted labels have the expected UTF-16 length, swapping record fields is an involution, in-place append adds the value after the old contents, and the mutually recursive length predicates are complementary. `ts_auto` proves all of them except the last, whose proof by strong induction is in `Generated.lean`. Semantic equivalence and the generated invariants are kernel checked without per-program proof input. Numeric algorithms retain binary64 arithmetic.
-
-The record links state fresh-container or input-identity contracts and preserve caller cells. The argument-array effect instead preserves the caller state after replacing the designated array by the shallow result, retaining its original location. Its ownership hypotheses identify an earlier realm whose cells remain untouched. The generator documentation states the remaining syntax, ownership and invariant limits.
-
-The [generator documentation](../parse/README.md#generating-verified-shallow-models) describes the accepted syntax, invariant and size analysis, source diagnostics and rejection tests. Lake tracks the TypeScript sources and generator files as dependencies, so editing a program or the translator rechecks the generated links.
-
-The [TheAlgorithms case study](thealgorithms/README.md) pins fifteen real search/sort implementations, verifies adapted linear search and merge sort with `verify_ts`, and proves first-occurrence search and sorted-permutation correctness on their generated models. It retains thirteen blocked algorithms with reproducible diagnostics, records every source patch, and ranks proof/tool friction in [PAIN.md](thealgorithms/PAIN.md). Reusable model lemmas live in [`JS.Verify.Lib`](../semantics/JS/Verify/Lib/README.md); the first-occurrence search specification lives in [`Lib/Search.lean`](Lib/Search.lean).
+The [TheAlgorithms case study](thealgorithms/README.md) pins fifteen real search/sort implementations. [`TheAlgorithms/`](TheAlgorithms) verifies linear search and merge sort with contracts; [`TheAlgorithmsShallow/`](TheAlgorithmsShallow) generates the models and links of nine more algorithms with in-place writes, swaps, nested loops and calls between helpers, and states the correctness of bubble, insertion and selection sort and of both binary searches as contracts whose obligations their hand proofs discharge.
 
 ## TypeScript display and counterexamples
 
@@ -41,10 +29,10 @@ Import `JS.Verify` and use `set_option ts.pp true` to display the shallow model 
 ```lean
 #ts_check ∀ left right : Array JS.Number,
   JS.Verify.Lib.Sorted left → JS.Verify.Lib.Sorted right →
-    JS.Verify.Lib.Sorted (Sorting.Merge.merge left right)
+    (Sorting.Merge.merge left right).all (decide <| JS.Verify.Lib.Sorted ·)
 ```
 
-The command evaluates executable models on 512 repeatable edge-case and pseudorandom inputs and reports the first falsifying assignment in TypeScript syntax. The merge conjecture fails because the singleton inputs can contain NaN, even though each input is sorted. `#ts_check ∀ xs : Array JS.Number, (Sorting.Merge.mergeSort xs).size = xs.size` exercises a true property and reports that no counterexample was found. This is bounded testing, not a proof; the kernel-checked correctness theorems are the sorts' `_spec` theorems.
+The command evaluates executable models on 512 repeatable edge-case and pseudorandom inputs and reports the first falsifying assignment in TypeScript syntax. The merge conjecture fails because the singleton inputs can contain NaN, even though each input is sorted. `#ts_check ∀ xs : Array JS.Number, (Sorting.Merge.mergeSort xs).all (·.size = xs.size)` exercises a true property and reports that no counterexample was found. This is bounded testing, not a proof; the kernel-checked correctness theorems are the sorts' `_spec` theorems.
 
 Inputs may be `JS.Number`, `Nat`, `Int`, `Bool`, `JS.JSString`, small arrays of these, or generated records. Number cases include both zeros, NaN payloads, infinities, subnormals and safe-integer boundaries; string cases include lone and paired surrogates. State the property with leading universally quantified inputs followed by decidable preconditions and a decidable conclusion. An executable `Decidable` instance is required; unsupported input types and non-executable propositions produce an error. Inside a proof, `ts_counterexample` tests the current goal with local hypotheses as preconditions, reports the same diagnostic, and leaves the proof goal untouched.
 
@@ -54,46 +42,52 @@ A function's contract is a set of JSDoc tags on its declaration, and a loop's in
 
 | tag | on | Lean |
 | --- | --- | --- |
-| `@requires e` | function | the hypothesis `requires_L : ⟦e⟧` of each of the function's obligations and of its `_spec` theorem, where `L` is the tag's line |
-| `@ensures e` | function | the obligation `f.ensures_L : ∀ params, requires → ⟦e⟧`, with `result` the model applied to the parameters; `f_spec` is the conjunction of the function's postconditions under its preconditions |
-| `@invariant e` | `while` or `for` loop | the definition `fLoop.invariant`, the conjunction of the loop's invariant tags over the loop's variables; the obligations `fLoop.invariant_init_L` (it holds when the loop starts, after the declarations before it) and `fLoop.invariant_preserved_L` (an iteration that passes the test keeps it), where `L` is the loop's line; and the generated theorems `fLoop_invariant` (the loop's result satisfies it, and fails the test unless the body breaks) and `fLoop_entry` (the same at the function's call of the loop) |
-| `@decreases e` | recursive function or loop | the measure in the model's `termination_by` and in the link proof's induction, replacing the sum of the array arguments' sizes or the counters' distances to their bounds |
-| `@spec` | function | the model stays reducible, and the automation unfolds it in callers' contracts: a non-recursive model with `simp`, a recursive one through its equation in `grind` |
+| `@requires e` | function | the hypothesis `requires_k : ⟦e⟧` of each of the function's obligations and of its `_spec` theorem, where `k` is the tag's index among the function's `@requires` tags; a call of the function obliges its caller to establish it (below) |
+| `@ensures e` | function | the obligation `f.ensures_k : ∀ params, oks → requires → ∀ r, f params = some r → ⟦e⟧`, where `k` is the tag's index among the function's `@ensures` tags and `result` is `r`; with `f.returns : ∀ params, oks → requires → ∃ r, f params = some r`, the generated `f_spec` states that the model returns a result with every postcondition |
+| `@invariant e` | `while` or `for` loop at the top level of its function | the definitions `f.loop_k.invariant`, the conjunction of the loop's invariant tags over the state, and `f.loop_k.frame`, what the loop keeps (the variables it does not write, the parameters among them equal to the arguments, the size bounds of arrays and integers and the counters' signs), where `k` is the loop's index in its function; the obligations `f.loop_k.init` (both hold of the state at the loop, `f.loop_k.entry`) and `f.loop_k.preserved` (`SM.LoopStep`: from them an iteration whose test holds is not stuck, and keeps them and decreases the measure unless it leaves the loop); and the generated `f.loop_k.exit` (`SM.LoopExit`: the loop ends at a false test or by the body's `break` or `return`) |
+| `@decreases e` | recursive function or loop | the measure of the model's well-founded recursion or loop, replacing the sizes of the array parameters or the counter's distance to its bound |
+| `@spec` | function | the model stays reducible and has no obligations; contracts call it as a function |
 
-The meaning of a contract expression is its shallow translation, the one the generator gives the code, so a contract means what the code means: comparisons and arithmetic on numbers are binary64. Lengths, nonnegative integer literals, counters and quantified variables are naturals, as in the models; a comparison between a natural and a number converts the natural with `JS.Number.ofNat`, which is exact below `2^53`.
+Every obligation also has the implicit hypotheses `hok_i` of its parameters: arrays have at most `2^32 - 1` elements and integers are safe. The models' pieces for the automation and for hand proofs are named: a loop's `f.loop_k.cond`, `.body`, `.update` and `.measure`, and for a loop body without `break` or `return` the rewrites `f.loop_k.no_break` and `f.loop_k.no_return`.
+
+The meaning of a contract expression is its translation over the models, so a contract means what the code means: comparisons and arithmetic on numbers are binary64. Lengths and quantified variables are naturals, counters and integer variables are `Int`; a comparison between a natural and an integer converts the natural.
 
 | TypeScript | Lean |
 | --- | --- |
 | `xs.length`, `s.length` | `xs.size`, `s.length` (a natural) |
-| `a + b`, `a * b` on naturals | `a + b`, `a * b` on `Nat` |
-| `a - b` on naturals | `a - b` on `Nat`, in `@decreases` only; elsewhere write the sum on the other side |
+| `a + b`, `a - b`, `a * b` on naturals and integers | the same operations on `Int` |
 | `a + b`, `a - b` on numbers | `JS.Number.add a b`, `JS.Number.sub a b` |
 | `a < b`, `a <= b`, `a > b`, `a >= b` on numbers | `lessThan a b = some true`, `lessThan b a = some false`, `lessThan b a = some true`, `lessThan a b = some false` |
 | `a === b`, `a !== b` on numbers | `JS.Number.equal a b = true`, `= false` |
-| `===`, `!==`, `<`, `<=` on naturals, `===` on strings and booleans | `=`, `≠`, `<`, `≤` |
+| `===`, `!==`, `<`, `<=` on integers and strings | `=`, `≠`, `<`, `≤` |
+| `a === b` on Booleans | `⟦a⟧ ↔ ⟦b⟧` |
 | `!e`, `a && b`, `a \|\| b` | `¬⟦e⟧`, `⟦a⟧ ∧ ⟦b⟧`, `⟦a⟧ ∨ ⟦b⟧` |
 | `!a \|\| b` | `⟦a⟧ → ⟦b⟧` |
-| `xs[i]` | `xs[i]'(by ts_omega …)`, in bounds by the quantifier's range or the preconditions |
-| `xs.slice(i, j)`, `[...a, x]`, `c ? a : b`, `p.x`, `f(x)`, templates, string methods | as in code |
-| `result` | `f x₁ … xₙ` |
-| `forall(i, range, body)` | `∀ i : Nat, ∀ h_i : ⟦range⟧, ⟦body⟧` |
-| `exists(i, range, body)` | `∃ i : Nat, ∃ h_i : ⟦range⟧, ⟦body⟧` |
+| `xs[i]` | `xs[i]!` |
+| `xs.slice(i, j)`, `[...a, x]`, `c ? a : b`, `p.x`, templates, string methods | as in code |
+| `f(x)` | `f x = some ⟦…⟧` in a comparison with a value, `f x` otherwise |
+| `result` | the model's result `r`; of a function returning `T \| null`, `r.getD 0` |
+| `result === null`, `result !== null` | `r = none`, `r ≠ none` |
+| `forall(i, range, body)` | `∀ i : Nat, ⟦range⟧ → ⟦body⟧` |
+| `exists(i, range, body)` | `∃ i : Nat, ⟦range⟧ ∧ ⟦body⟧` |
 | `same(a, b)` | `⟦a⟧ = ⟦b⟧`: the same numbers bit for bit, arrays element by element, records field by field |
 | `permutation(a, b)` | `⟦a⟧.toList.Perm ⟦b⟧.toList` |
-| `old(e)` | `⟦e⟧` over the arguments as passed; in `@ensures`, a parameter the function writes (an argument-array effect) denotes its final contents, the model's result |
+| `old(e)` | `⟦e⟧` over the arguments as passed; in `@ensures`, a parameter the function writes denotes its final contents |
 | `Number.isNaN(x)` | `x.isNaN` |
 | `String(n)` | `n.toJSString` |
 | `xs.toReversed()` | `xs.reverse` |
 
 ### Obligations and their proofs
 
-`verify_ts` elaborates each obligation's statement and tries its generated proof. An obligation it proves becomes a theorem by its name; one it does not is a residual obligation. A residual obligation is proved in the Lean file of the `verify_ts` command, after it, by its name alone: `theorem merge.ensures_30 := by …`, whose statement is the generated one with its binders introduced under their TypeScript names. An obligation whose proof uses another function's `_spec` theorem waits until that theorem exists, and its generated proof is tried again then, so a callee's residual proof also closes its callers' obligations where the automation can. At the end of the file each obligation still open is an error at the `verify_ts` command, beginning with the TypeScript position of its contract and showing its statement; `#ts_obligations "file.ts"` lists the open ones with their statements. An obligation's name is its function or loop, its kind and the line of its tag or loop, so it changes when that line moves.
+`verify_ts` elaborates each obligation's statement and tries its generated proof. An obligation it proves becomes a theorem by its name; one it does not is a residual obligation. A residual obligation is proved in the Lean file of the `verify_ts` command, after it, by its name alone: `theorem merge.ensures_2 := by …`, whose statement is the generated one with its binders introduced under their TypeScript names. An obligation that uses another obligation or theorem waits until it exists, and its generated proof is tried again then, so a callee's residual proof also closes its callers' obligations where the automation can. At the end of the file each obligation still open is an error at the `verify_ts` command, beginning with the TypeScript position of its contract and showing its statement; `#ts_obligations "file.ts"` lists the open ones with their statements, and `set_option ts.traceObligations true` before `verify_ts` reports why each generated proof fails. Names do not depend on line numbers: they are the function, the kind, and the tag's index in its function (`f.ensures_2`), the loop's index for loop obligations (`f.loop_1.preserved`), and the callee and the index of the call among the function's calls of it for preconditions (`f.«g_1».requires`).
 
-After the link layer the models are `@[irreducible]`, except those of `@spec` functions: an obligation unfolds its own function's model, and sees its callees only through their `_spec` theorems and the generated size theorems.
+A call of a function with `@requires` tags at the top level of its caller obliges the caller to establish them: `f.«g_k».requires` states the callee's preconditions, and the bounds of its array and integer arguments, for the arguments the model computes at the call, from the caller's state there (`f.at_j`, the state at the caller's top-level statement `j`). Callers see a callee only through its `_spec` theorem: after its contract the models are `@[irreducible]`, except those of `@spec` functions; recursive models are well-founded definitions, irreducible already. An obligation of a recursive function has, for every function of its component, the hypothesis `ih_g`: `g`'s contract for arguments with a smaller measure. The generated `f_spec_lt` combines them by induction on the measure.
 
-### `ts_auto`
+### The automation
 
-The generated proof of a postcondition introduces the facts of the function's loop invariant (`fLoop_entry`), unfolds the model (by functional induction when it is recursive) and replaces the loop's call by its final variables (`ts_loop_result`); an invariant obligation splits on the loop's branches. Each ends with `ts_auto [facts] [eqs]`: `simp_all` with the simp set `ts_simp` and the facts, then `omega` or `grind` with the facts and the equations, and otherwise `grind` alone. The facts are the callees' `_spec` theorems, the non-recursive `@spec` models and the loop invariant; the equations are those of the recursive `@spec` models. `ts_simp` holds the curated lemmas over the models' vocabulary in [`JS.Verify`](../semantics/JS/Verify.lean) (string literal lengths, `[head, ...tail]` reassembled) and the generated size theorems, on top of the default simp set's Array, List and Number lemmas; `grind` also uses `equal_ofNat_of_eq`, which identifies equal naturals as Numbers.
+The generated proof of an obligation unfolds its function's model once and the model's statements with the simp set `ts_model`, runs each loop before the obligation's position from its entry state with `ts_loop`, which replaces the loop's outcome by what `f.loop_k.exit` says of it, runs the rest with `ts_exec`, and closes each remaining goal with `ts_auto`.
+
+`ts_exec [facts]` executes a model on a symbolic state: it simplifies with `ts_model`, deciding the tests of `if`s by a hypothesis or by `omega` (with the measures of recursive models, the simp set `ts_measure`), takes hypotheses apart, substitutes equations of variables, and case-splits on a test or a value that stays open. At a call `g args` it applies a fact `∀ xs, hyps → ∃ r, g xs = some r ∧ post` (a callee's `_spec` theorem, or `ih_g`), proving the hypotheses from the context and the lengths of permuted lists, and replaces the call by its result. `ts_auto [facts] [eqs]` is `simp_all` with the simp set `ts_simp` and the facts, then `omega` or `grind` with the facts, the equations of the recursive `@spec` models and the lengths of permuted lists, or `grind` alone. The facts are the callees' `_spec` theorems and the non-recursive `@spec` models. Residual proofs use the same tactics on the same goals.
 
 ### A worked example
 
@@ -119,39 +113,39 @@ export function accumulators(xs: number[]): number {
 }
 ```
 
-The generator emits `accumulatorsLoop.invariant xs left right i count total`, the conjunction `i ≤ xs.size ∧ left.size = i ∧ right.size = i ∧ count = i`, and three obligations. `accumulatorsLoop.invariant_init_9` states the invariant of `#[]`, `#[]`, `0`, `0`, `0`; `accumulatorsLoop.invariant_preserved_9` states that, when `i < xs.size`, it holds of the pushed arrays and incremented counters; and `accumulators.ensures_1` states `JS.Number.equal (accumulators xs) (JS.Number.ofNat (xs.size * 3)) = true`. `ts_auto` proves all three: the first two by `simp_all`, the last from `accumulatorsLoop_entry`, the invariant and the failed test at the loop's end, by `grind` with `equal_ofNat_of_eq`. `accumulators_spec` follows.
+The generator emits `accumulators.loop_1.invariant s`, the conjunction `s.i ≤ s.xs.size ∧ s.left.size = s.i ∧ s.right.size = s.i ∧ s.count = s.i` over the state `s`, its frame `accumulators.loop_1.frame xs s₀ s` (`s.xs = xs`, the arrays' sizes at most `2^32 - 1`, the integers safe, `0 ≤ s.i` and `0 ≤ s.count`), and four obligations. `accumulators.loop_1.init` and `accumulators.loop_1.preserved` are proved by running the declarations and the loop body: the pushes stay within capacity since `s.left.size = s.i < s.xs.size`, and the counters stay safe. `accumulators.returns` and `accumulators.ensures_1` run the declarations, replace the loop by its exit (the invariant with `s.i = s.xs.size`), and compute the result `3 * xs.size`. `accumulators_spec` follows.
 
-In [`sorting/mergeSort.ts`](sorting/mergeSort.ts) the invariant of `merge`'s loop holds on entry and implies `merge`'s permutation postcondition automatically, but its preservation, `mergeLoop.invariant_preserved_40`, is residual. `#ts_obligations` shows its statement, the loop body as a proposition, in the TypeScript display of the model vocabulary:
+In [`sorting/mergeSort.ts`](sorting/mergeSort.ts) the automation proves `merge`'s termination and its permutation postcondition from the invariant, but the invariant's preservation is residual. `#ts_obligations` shows its statement:
 
 ```lean
-theorem Sorting.Merge.mergeLoop.invariant_preserved_40 -- sorting/mergeSort.ts:40:3: loop invariant preservation
-  ∀ (left right result : Array JS.Number) (i j : Nat),
-    mergeLoop.invariant left right result i j →
-      if h : i < left.length ∧ j < right.length then
-        if h_1 : left[i] <= right[j] then
-          let result := [...result, left[i]];
-          let i := i + 1;
-          mergeLoop.invariant left right result i j
-        else
-          let result := [...result, right[j]];
-          let j := j + 1;
-          mergeLoop.invariant left right result i j
-      else True
+theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop invariant preservation
+  ∀ (left right : Array JS.Number),
+    left.length ≤ 4294967295 →
+      right.length ≤ 4294967295 →
+        left.length + right.length ≤ 4294967295 →
+          ∀ (s₀ s : merge.State),
+            merge.loop_1.frame left right s₀ s →
+              merge.loop_1.invariant s →
+                JS.Shallow.SM.LoopStep merge.loop_1.cond merge.loop_1.body merge.loop_1.measure
+                  (fun s => merge.loop_1.frame left right s₀ s ∧ merge.loop_1.invariant s) s
 ```
 
-[`Sorting/Merge.lean`](Sorting/Merge.lean) proves it as `theorem mergeLoop.invariant_preserved_40 := by …`, with `hinv` the invariant before the iteration. Once it is proved, `mergeLoop_invariant` and `mergeLoop_entry` follow, `merge.ensures_29` (the permutation) is proved automatically, and the residual `merge.ensures_30` (sortedness) uses `mergeLoop_entry` and `ts_loop_result` like the generated proofs.
+[`Sorting/Merge.lean`](Sorting/Merge.lean) proves it as `theorem merge.loop_1.preserved := by …`: `ts_exec` runs the body in each branch of the comparison, leaving the frame, the permutation and the sortedness of the new state, which the library's `invariant_left` and `invariant_right` give, and the capacity of `push`, which follows from the permutation's length and `merge`'s precondition.
 
 ### Coverage on the examples
 
-| module | obligations | proved by `ts_auto` | residual, proved in Lean |
+| module | obligations | proved automatically | residual, proved in Lean |
 | --- | --- | --- | --- |
-| `generated/` (nine modules) | 11 | 10: `copy`, `reverse`, `append`, `stringCopy`, `label`, `swapped`, `appendInPlace`, and `accumulators` with its invariant's two obligations | 1: `evenLength.ensures_1`, by strong induction over the mutual recursion |
-| `sorting/sort.ts` | 4 | 0 | 4: permutation and sortedness of `insert` and `sort` |
-| `sorting/mergeSort.ts` | 6 | 2: the loop invariant on entry, and `merge`'s permutation from it | 4: the invariant's preservation, `merge`'s sortedness, permutation and sortedness of `mergeSort` |
-| total | 21 | 12 | 9 |
+| `generated/` (nine modules) | 21 | 20: termination of every function, the postconditions of `copy`, `reverse`, `append`, `stringCopy`, `label`, `swapped`, `appendInPlace` and `accumulators`, and the invariant's two obligations | 1: `evenLength.ensures_1`, by induction over the mutual recursion |
+| `sorting/sort.ts` | 7 | 1: `sort`'s termination | 6: `insert`'s termination (its capacity follows from the permutation), the permutations and sortedness of `insert` and `sort`, and `insert`'s capacity at its call in `sort` |
+| `sorting/mergeSort.ts` | 9 | 3: termination of both functions, and `merge`'s permutation | 6: the invariant on entry (it needs `isSorted` of the empty array) and its preservation, `merge`'s sortedness, its capacity at its call in `mergeSort`, and `mergeSort`'s permutation and sortedness |
+| `thealgorithms/linear_search.ts` | 4 | 2: termination and the invariant on entry | 2: the invariant's preservation and the postcondition |
+| `thealgorithms/merge_sort.ts` | 9 | 4: termination of both functions, the invariant on entry, `merge`'s permutation | 5: as for `sorting/mergeSort.ts`, without the entry |
+| `thealgorithms/shallow/` (four modules) | 18 | 0 | 18: from the hand proofs of bubble, insertion and selection sort and of both binary searches |
+| total | 68 | 30 | 38 |
 
-The residual obligations are inductive arguments about permutations, recursive calls, and loop invariants. The hand proofs combine the generated equations with `JS.Verify.Lib`'s comparison, sortedness, permutation and invariant lemmas. The obligations `ts_auto` closes include array, string and record identities and counter/size arithmetic; `ts_simp` supplies the shared model-facing rewrites.
+Restricted to the obligations the contracts of `generated/` and `sorting/` had before termination and call-site preconditions were obligations (the postconditions and the invariant's two obligations), the automation proves 11 of 21; the invariant's entry in `merge` became residual, since its frame states the array bounds and its sortedness part needs `isSorted` of the empty array.
 
-The tags have these limits: a loop with `@invariant` is a `while` or `for` loop at the top level of its function, after declarations and assignments only; `for-of` loops take no tags; a function's `@decreases` mentions only its array parameters, and a mutually recursive function takes none. A call does not oblige its caller to establish the callee's `@requires`: the models are total, and a caller's proof can use the callee's `_spec` theorem only where it establishes them.
+The residual obligations are the inductive arguments about permutations and about order under the NaN condition, and capacities that follow from permutations' lengths. The hand proofs run the same tactics and finish with `JS.Verify.Lib`'s comparison, sortedness, permutation and invariant lemmas.
 
-[`TheAlgorithmsShallow/`](TheAlgorithmsShallow) runs [`verify_shallow`](../parse/README.md#shallow-models-over-explicit-state) on the case study's [`shallow/`](thealgorithms/shallow) sources: nine algorithms with in-place writes, swaps, nested loops and calls between helpers get models over an explicit state and link theorems. [`TheAlgorithmsShallowProofs/`](TheAlgorithmsShallowProofs) proves bubble, insertion and selection sort and both binary searches correct on their models.
+The tags have these limits: a loop with `@invariant` is a `while` or `for` loop at the top level of its function, and a nested loop takes no tags; `for-of` loops take no tags; a call that obliges its caller is at the top level of the caller and outside its loops.

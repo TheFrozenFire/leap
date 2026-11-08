@@ -88,7 +88,7 @@ theorem sort.insert_1.requires := by
   have hlt := ‹sort.measure _ < sort.measure _›
   rw [← hs] at hx3 hlt
   obtain ⟨r, hr, hp⟩ := ih_sort _ (by simp; omega) hlt
-  simp only [hr, Option.map_some, Option.some.injEq] at hx3
+  simp only [hr, Option.some.injEq] at hx3
   subst hx3
   have := hp.1.length_eq
   simp [sort.measure] at this hlt

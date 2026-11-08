@@ -179,6 +179,7 @@ section sim
 
 variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {Δ : Fn ν}
 
+omit [Ret ρ] in
 /-- One iteration of a shallow `for` loop: from the outcome of the body, the next state of the
 loop or the loop's own outcome. -/
 theorem forLoop_step {labels : List String} {μ : σ → Nat} {c : SM σ ρ Bool} {u b : SM σ ρ Unit} {s s₁ : σ}
@@ -192,6 +193,7 @@ theorem forLoop_step {labels : List String} {μ : σ → Nat} {c : SM σ ρ Bool
       | .stuck => .stuck) (b s₁) := by
   rw [SM.forLoop_eq, hc]; rfl
 
+omit [Ret ρ] in
 /-- The continuation of a `for` loop after a body that completes normally: the update, then the
 next iteration. -/
 theorem forLoop_next {μ : σ → Nat} {c : SM σ ρ Bool} {u b : SM σ ρ Unit} {s s₂ : σ} {R : Res σ ρ Unit}

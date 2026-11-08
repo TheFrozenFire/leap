@@ -31,7 +31,7 @@ theorem merge.loop_1.init := by
   intro s hs
   simp only [merge.loop_1.entry, merge.loop_1.frame, merge.loop_1.invariant] at *; simp only [ts_model] at *
   ts_exec []
-  exact ⟨⟨hok_0, hok_1, by decide⟩, List.Perm.refl _, fun _ _ _ _ =>
+  exact ⟨by omega, List.Perm.refl _, fun _ _ _ _ =>
     ⟨(isSorted_sorted _).mpr (sorted_of_size_le_one (by simp)), fun a ha => absurd ha (Nat.not_lt_zero _)⟩⟩
 
 -- The symbolic run of the loop body takes more than the default heartbeat budget.

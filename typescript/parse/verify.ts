@@ -118,7 +118,7 @@ export function generate(file: string): string {
   const infos = new Map<string, FnInfo>();
   for (const r of records.values()) {
     out.push(`structure ${q(r.name)} where\n${r.fields.map(([f, k]) => `  ${q(f)} : ${primLean[k]}`).join('\n')}\n  deriving DecidableEq, Inhabited`);
-    out.push(`instance : JS.Shallow.Record ${q(r.name)} := ⟨fun r => [${r.fields.map(([f]) => `(.string ${jsString(f)}, .data (Enc.enc r.${q(f)}))`).join(', ')}]⟩`);
+    out.push(`/-- The data properties of a \`${r.name}\` record. -/\ndef ${q(r.name + '_fields')} (r : ${q(r.name)}) : Fields :=\n  [${r.fields.map(([f]) => `(.string ${jsString(f)}, .data (Enc.enc r.${q(f)}))`).join(', ')}]\n\ninstance : JS.Shallow.Record ${q(r.name)} := ⟨${q(r.name + '_fields')}⟩`);
   }
   // The declarations of every function come first; the module environment refers to them.
   for (const d of decls) {
