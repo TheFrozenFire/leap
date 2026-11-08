@@ -162,7 +162,7 @@ Every evaluator body and closure has a proof against its `Contract` clause: `*BE
 
 `ClearCarries.refl`, `ClearCarries.of_worldExtends` and `ClearCarries.trans` carry native and signature certificates within a world and through append-only growth. The declaration loop's backward scratch rewind still needs its installer-specific `ClearCarries` proof: the native authorization and signature evidence must depend only on the declarations and syntax surviving that rewind. Forward replay does not establish this restriction theorem. `clear_then_rewind` consumes this certificate and the source table consistency premise.
 
-Other cross-cutting obligations are `FrameSat` readiness at checked-local creation; `Inv` at engine creation (`WorldMatches`, the issued scope and new local context); installer/checker initialization and rebinding; and the semantic theorems listed in `SemanticSpec.lean`. These are distinct from the completed evaluator body proofs.
+Other cross-cutting obligations are `FrameSat` readiness at checked-local creation; `Inv` at engine creation (`WorldMatches`, the issued scope and new local context); installer/checker initialization; and the semantic theorems listed in `SemanticSpec.lean`. These are distinct from the completed evaluator body proofs.
 
 ## Universe comparisons
 
@@ -206,7 +206,7 @@ Remaining, by owner:
 - Store primitives outside the fixed-point block: `NeedsBE.NatSpec`, `NeutralAppSpec`, `NamedSpec`, `KeyEnvSpec`, `KeyEnvPrefixSpec`, `ImportLevelSpec`, `SubstLevelSpec`, `ConstLevelsSpec`, `SubstListSpec`, `ConstantSpec`, `LiteralSpec`; `NeedsBR.SubstRootSpec`, `ShiftRightSpec`; `NeedsBC.AbsentArgumentsSpec`, `SameClosureSpec`, `EqualCacheReplaySpec`, `RecordCongruenceSpec`, `RecordComparisonsSpec`, `NatConstructorSpec`, `NatPredecessorSpec`; and the typing package's helper obligations for the same primitives: `NeedsBT.HeadValueBT`, `PiUsesBinderBT`, `UnusedValueBT`, `ImportLevelBT`, `SubstLevelBT`, `ConstLevelsBT`, `SubstListBT`, `ScopeIndependentInferBT`, `InferAgreementBT`.
 - Stronger recursive contracts: `NeedsBE.WhnfFootprintSpec`, `CheckedTypeFootprintSpec`, `StringListBT`, `ConvNamedBT`, as specified in `CoreObligations`. The common-key application specifications follow from `CoreSpec`.
 - String model: `NeedsBE.StringIteratorSpec`.
-- Installer and checker: `NeedsBR.DefinitionSyntaxSpec`, `ConstructorFieldsBound`, `NeedsBE.InstallerTermsScoped`, `Needs.StoreInvariantRebind`, `Needs.CheckerInitialization`, and `Inv` at engine creation, including `WorldMatches.natConstructors`, `storage` and `environment`.
+- Installer and checker: `NeedsBR.DefinitionSyntaxSpec`, `ConstructorFieldsBound`, `NeedsBE.InstallerTermsScoped`, `Needs.CheckerInitialization`, and `Inv` at engine creation, including `WorldMatches.natConstructors`, `storage` and `environment`.
 - Reader: `NeedsBE.ReaderTermsScoped`, `EntryPrefixSpec`.
 - Levels: `NeedsBE.WorldLevelConstruction`.
 - Native package (NAT), for the provenance simulation: the known-constant clauses of `ReductionWF` (`boolCtor`, `stringCtor`, `charNotSucc`); `AuthorizedMeaning`, `BoolObservation` and `NatObservation` (`ProvenanceNative.lean`).
@@ -219,3 +219,5 @@ Remaining, by owner:
 `PiUsesBinderBT` needs a conservative positive conclusion: a saturated codomain mask sets bit zero even when the term does not mention index zero (for example, a bound index of 64). Its positive `PiUses` conclusion and the judgment rules consuming that conclusion require a coordinated restatement; the negative avoidance conclusion is the sound optimization certificate.
 
 `Reader/NameRendering.lean` proves the exact structural-name rendering equation from `needs_escape`, string construction and both decimal writers, and preserves it through string and numeric interning. Rendering is injective when the display contains no `«`; distinct structural names can collide only at escaped displays. `NamesRendered.lookup_name` selects the structural owner of every escape-free display in the map used by `Known::new` and native dispatch. `NatConstructorNames.lean` uses this result and the computed displays of `Nat.zero` and `Nat.succ` to establish `NatConstructorCompleteness` for the actual known-name table.
+
+`Terms/Rebinding.lean` proves `Terms.StoreInvariant.rebind` for every total target assignment, including syntax metadata, scope caches, instance caches and canonical free names. `CheckerAmbientReset.lean` uses it at checker creation and ambient phase changes; active-input readings retain their separate telescope agreement.

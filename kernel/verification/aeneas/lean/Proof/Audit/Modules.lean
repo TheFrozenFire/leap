@@ -1081,6 +1081,7 @@ import Proof.Terms.RangeMemo
 import Proof.Terms.Reachable
 import Proof.Terms.ReachableTraversal
 import Proof.Terms.Reading
+import Proof.Terms.Rebinding
 import Proof.Terms.Rewind
 import Proof.Terms.ScopeFrame
 import Proof.Terms.ScopeLifecycle

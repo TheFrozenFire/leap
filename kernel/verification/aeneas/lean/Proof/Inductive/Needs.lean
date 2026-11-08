@@ -51,12 +51,6 @@ def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.Na
       Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
       Q Δ' G' (Rd.ofEngine names out.2) v
 
-/-- Rebinding a total ambient assignment outside the active telescope preserves the full term-store invariant: its structural fields are independent of the local types, and all retained free nodes have readings under either total assignment. Scope-cache, instance-cache and canonical-free-name invariants are included. -/
-def StoreInvariantRebind : Prop :=
-  ∀ context terms environment (before after : AmbientLocals context),
-    Terms.StoreInvariant terms environment before.assignment →
-    Terms.StoreInvariant terms environment after.assignment
-
 /-- The evaluator's inference contract applies to the generated method called by `Checker.infer` and `Checker.infer_sort`. -/
 theorem infer {W names} (h : EvaluatorCore W names) :
     InferContract W names nbe.Engine.infer := by
