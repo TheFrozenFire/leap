@@ -62,24 +62,14 @@ fn command() {
             }
         }
         Some("run") => {
-            // run ENV CORPUS OUT [--only RANGES] [--qlog DIR] [--core term|nbe|hybrid] [--module-env] [-Dname=value] [-v]:
+            // run ENV CORPUS OUT [--only RANGES] [--qlog DIR] [--module-env] [-Dname=value] [-v]:
             // with --module-env, each declaration sees its module's environment (its import closure and itself),
             // otherwise the whole snapshot's.
-            let m = load(&args[2]);
-            match core_arg(&args) {
-                "nbe" => run(elab::Elab::new(meta::nbe::Nbe::new(m)), &args),
-                "hybrid" => run(elab::Elab::new(meta::nbe::hybrid::Hybrid::new(m)), &args),
-                _ => run(elab::Elab::new(m), &args),
-            }
+            run(elab::Elab::new(load(&args[2])), &args);
         }
         Some("replay") => {
-            // replay ENV LOGDIR [--only RANGES] [--core term|nbe|hybrid] [--repeat N] [-v]: run a core over a query log.
-            let m = load(&args[2]);
-            match core_arg(&args) {
-                "nbe" => replay(elab::Elab::new(meta::nbe::Nbe::new(m)), &args),
-                "hybrid" => replay(elab::Elab::new(meta::nbe::hybrid::Hybrid::new(m)), &args),
-                _ => replay(elab::Elab::new(m), &args),
-            }
+            // replay ENV LOGDIR [--only RANGES] [-v]: run the core over a query log.
+            replay(elab::Elab::new(load(&args[2])), &args);
         }
         Some("type") => {
             let m = load(&args[2]);
@@ -115,16 +105,7 @@ fn command() {
     }
 }
 
-/// The core `--core` selects: `term` (the reference, the default), `nbe` or `hybrid`.
-fn core_arg(args: &[String]) -> &str {
-    match args.iter().position(|a| a == "--core").map(|i| args[i + 1].as_str()) {
-        None => "term",
-        Some(c @ ("term" | "nbe" | "hybrid")) => c,
-        Some(c) => panic!("unknown core {c}"),
-    }
-}
-
-fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String]) {
+fn run(mut e: elab::Elab<meta::Meta>, args: &[String]) {
     let mut only = None;
     let mut verbose = false;
     let mut module_env = false;
@@ -136,49 +117,47 @@ fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String])
                 i += 1;
             }
             "--qlog" => {
-                let m = e.m.as_mut();
+                let m = &mut e.m;
                 m.qlog = Some(Box::new(qlog::QLog::new(&args[i + 1], m)));
                 i += 1;
             }
             "-v" => verbose = true,
             "--module-env" => {
-                let m = e.m.as_mut();
+                let m = &mut e.m;
                 m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
                 module_env = true;
             }
             a if a.starts_with("-D") => {
                 let (k, v) = a[2..].split_once('=').expect("-Dname=value");
-                e.m.as_mut().project_opts.set(k, v);
+                e.m.project_opts.set(k, v);
             }
             _ => {}
         }
         i += 1;
     }
     run::run(&mut e, &args[3], &args[4], &run::Options { only, verbose, module_env });
-    let x = &e.m.as_mut().xcache;
+    let x = &e.m.xcache;
     eprintln!("instance answers from earlier declarations: {} reused, {} not read for the hidden target, {} stored", x.hits, x.refused, x.stores);
-    let x = &e.m.as_mut().xcands;
+    let x = &e.m.xcands;
     eprintln!("instance candidates from earlier declarations: {} reused, {} not read for the hidden target, {} stored", x.hits, x.refused, x.stores);
-    let x = &e.m.as_mut().lasting;
+    let x = &e.m.lasting;
     eprintln!("instantiated constants from earlier declarations: {} reused, {} stored", x.hits.get(), x.stores);
-    let st = &e.m.as_mut().st;
+    let st = &e.m.st;
     let (pl, pls) = st.lv.persisted_len();
     eprintln!("persistent segment: {} terms, {} levels, {} level lists", st.ex.persisted_len(), pl, pls);
-    if let Some(q) = &e.m.as_mut().qlog {
+    if let Some(q) = &e.m.qlog {
         eprintln!("query log: {} queries, {:.1} MB", q.queries, q.bytes as f64 / 1e6);
     }
     // The process ends here; tearing the environment down would only cost time.
     std::mem::forget(e);
 }
 
-fn replay<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String]) {
-    let names = e.m.as_mut().data_names;
+fn replay(mut e: elab::Elab<meta::Meta>, args: &[String]) {
+    let names = e.m.data_names;
     let only = args.iter().position(|a| a == "--only").map(|i| parse_ranges(&args[i + 1]));
     let verbose = args.iter().any(|a| a == "-v");
-    let repeat: usize = args.iter().position(|a| a == "--repeat").map_or(1, |i| args[i + 1].parse().unwrap());
     let mut files: Vec<_> = std::fs::read_dir(&args[3]).expect("log dir").map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "qlog")).collect();
     files.sort();
-    let files: Vec<_> = (0..repeat).flat_map(|_| files.iter().cloned()).collect();
     let mut stats = qlog::Stats::default();
     if std::env::var_os("LEAP_REUSE").is_some() {
         let mut r = qlog::Reuse::default();
