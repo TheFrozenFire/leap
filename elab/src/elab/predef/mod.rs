@@ -10,6 +10,7 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 
 pub mod dev;
+mod eqns;
 mod args_packer;
 mod fixed_params;
 mod guess_lex;

@@ -408,6 +408,12 @@ fn eqv<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn equal<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     eq_go(rt, a, true)
 }
+fn expr_lt<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    Ok(terms::lt(rt, a[0] as O, a[1] as O, false)? as u64)
+}
+fn expr_quick_lt<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    Ok(terms::lt(rt, a[0] as O, a[1] as O, true)? as u64)
+}
 fn level_beq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(terms::level_eq(rt, a[0] as O, a[1] as O)? as u64)
 }
@@ -698,6 +704,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Expr.hasLooseBVar", has_loose_bvar),
         ("Lean.Expr.eqv", eqv),
         ("Lean.Expr.equal", equal),
+        ("Lean.Expr.lt", expr_lt),
+        ("Lean.Expr.quickLt", expr_quick_lt),
         ("Lean.Level.beq", level_beq),
         ("Lean.Expr.dbgToString", dbg_to_string),
         ("Lean.Expr.replaceImpl", replace),

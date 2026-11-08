@@ -2,11 +2,12 @@
 # corpus.sh MATHLIB FILES OUT: build a term-mode corpus and stock Lean's baseline.
 #
 # MATHLIB is a Mathlib checkout at 56a005855e with all of Mathlib built (`lake exe cache get`).
-# Extracts term-mode declarations from the Mathlib files listed in FILES (files.txt for the
-# benchmark corpus, heldout-files.txt for the held-out one), samples 1,000 of them (at most 12 per
-# file, seeded), replays the sample against all of Mathlib, and keeps the declarations whose replay
-# reproduces the original. Writes OUT/corpus.jsonl (the benchmark input) and OUT/baseline.jsonl
-# (stock Lean's instructions per declaration), and prints the totals.
+# Extracts term-mode declarations of tier 1 (see ../verif-elab/corpus.sh) from the Mathlib files
+# listed in FILES (files.txt for the benchmark corpus, heldout-files.txt for the held-out one),
+# samples 1,000 of them (at most 12 per file, seeded), replays the sample against all of Mathlib,
+# and keeps the declarations whose replay reproduces the original. Writes OUT/corpus.jsonl (the
+# benchmark input) and OUT/baseline.jsonl (stock Lean's instructions per declaration), and prints
+# the totals.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 mathlib=$(cd "$1" && pwd)
@@ -29,7 +30,8 @@ out = sys.argv[1]
 by_file = collections.defaultdict(list)
 for path in sorted(glob.glob(f'{out}/extract/*.jsonl')):
     for line in open(path):
-        if not json.loads(line)['tactics']:
+        d = json.loads(line)
+        if d['tier'] == 1 and not d['tactics']:
             by_file[path].append(line)
 rng = random.Random(20261106)
 lines = []

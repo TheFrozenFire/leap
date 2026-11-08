@@ -263,9 +263,31 @@ impl Info {
                     num_params: u(&v["numParams"]),
                     num_discrs: u(&v["numDiscrs"]),
                     alt_num_params: v["altNumParams"].as_array().unwrap().iter().map(u).collect(),
+                    alt_infos: (v["altInfos"].as_array().unwrap().iter())
+                        .map(|a| AltInfo {
+                            num_fields: u(&a["numFields"]),
+                            num_overlaps: u(&a["numOverlaps"]),
+                            has_unit_thunk: a["hasUnitThunk"].as_bool().unwrap(),
+                        })
+                        .collect(),
                     uelim_pos: v["uElimPos"].as_u64().map(|k| k as u32),
+                    discr_hnames: (v["discrInfos"].as_array().unwrap().iter())
+                        .map(|d| (!d["hName"].is_null()).then(|| name(names, &d["hName"])))
+                        .collect(),
+                    overlaps: (v["overlaps"].as_array().unwrap().iter())
+                        .map(|o| (u(&o[0]), o[1].as_array().unwrap().iter().map(u).collect()))
+                        .collect(),
                 };
                 self.matchers.insert(name(names, x), m);
+            }
+            "sparseCasesOn" => {
+                let s = SparseCasesOnInfo {
+                    ind: name(names, &v["indName"]),
+                    major_pos: u(&v["majorPos"]),
+                    arity: u(&v["arity"]),
+                    ctors: v["ctors"].as_array().unwrap().iter().map(|c| name(names, c)).collect(),
+                };
+                self.sparse_cases_on.insert(name(names, x), s);
             }
             "customEliminator" => {
                 if v["scope"].is_null() {
