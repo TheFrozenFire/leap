@@ -67,7 +67,7 @@ Elaboration does what Lean does, so instructions are saved by doing each step wi
 
 ## Query log
 
-`leap-elab run … --qlog DIR` records every query the elaborator puts to the core (`isDefEq`, `whnf`, `inferType`, `instantiateMVars` of terms with metavariables, instance synthesis), one binary file per declaration ([qlog.rs](src/qlog.rs)): the terms, local contexts and metavariable context the query depends on, its configuration, its answer and the state changes it made. `leap-elab replay ENV DIR` resets the core to the logged state before each query, runs it, checks the answer and the state changes, and reports instructions per query kind. The reference core is the one tagged `elab-reference`; it replays its own log of the corpus exactly.
+`leap-elab run … --qlog DIR` records every query the elaborator puts to the core (`isDefEq`, `whnf`, `inferType`, `instantiateMVars` of terms with metavariables, instance synthesis), one binary file per declaration ([qlog.rs](src/qlog.rs)): the terms, local contexts and metavariable context the query depends on, its configuration, its answer and the state changes it made. `leap-elab replay ENV DIR` resets the core to the logged state before each query, runs it, checks the answer and the state changes, and reports instructions per query kind. The core replays its own log of the corpus exactly.
 
 | query | count | instructions | per query |
 | --- | --- | --- | --- |
@@ -79,3 +79,13 @@ Elaboration does what Lean does, so instructions are saved by doing each step wi
 | all | 452,559 | 20.00 G | 44 K |
 
 Replay counts are without profile guidance and with the core's memo tables invalidated between queries.
+
+## Why the engine is term-based
+
+A second core on values (normalization by evaluation, as [smalltt](../refs/smalltt.md)) raced this one over the query logs and end to end; it is in the history (branches `nbe-climb`, `nbe-native`, `nbe-handover`, and its write-up `NBE.md` at `50ce197`). At its best it passed the same declarations and took 1.03 times this core's instructions on the verification corpus and 1.04 on term-mode Mathlib (per query log 0.99 to 1.06; Mathlib 1.05).
+
+- Work sharing must be keyed by terms. The elaborator's problems arrive as terms with chains of solved metavariables, and the same problem comes with different metavariables solved to the same thing; a term has one identity, where a value has several (a term suspended in an environment, its evaluated node, a node made by application, the term itself). Keyed by values instead of terms, 2% of CompPoly's expensive `isDefEq` steps hit, where the term caches held 89% of the misses; with hash-consed values and terms identified by their instantiation the value core still took 1.11 to 1.37 times this core's instructions (verification corpus end to end 1.11).
+- Values substitute bound variables 35 to 40% less and pay it back in quoting and evaluation. The largest substitutions are the same in both cores: `instantiateMVars` at every `isDefEq` step for the cache keys (Mathlib 6.9% of query instructions), universe levels of constants at levels with metavariables, and the terms the engine stores (types of new metavariables in instance search 3.4%, instance table keys 4.0%, `mkLambdaFVars`/`mkForallFVars`).
+- Values win only on long reductions inside `whnf`: on queries of 10,000 instructions and more, 0.84 of this core's `whnf` (50 M over the seven logs, most on CompStark's tactic part). They lose on reductions of 1,000 to 10,000 instructions (1.35), and the whole remaining gap (3.5%) is unification, `isDefEq` and instance search, which are many small steps.
+- Routing each top-level `whnf` to the core a rule predicts faster reached parity on the development corpus and lost 4% on the held-out one: the rule was fitted to the logs. Handing a reduction to values once it passes a step budget, with answers quoted to this core's terms, was exact and saved 0.5% on the verification corpus and nothing on Mathlib, while counting the steps cost this core 0.25%: the expensive matcher steps run under `isDefEq`, which goes on with terms, and this core reuses within a declaration the alternative a matcher application took, which values cannot key.
+
