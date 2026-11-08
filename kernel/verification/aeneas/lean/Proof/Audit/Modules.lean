@@ -756,6 +756,7 @@ import Proof.Nbe.IotaRuleFootprint
 import Proof.Nbe.Joint
 import Proof.Nbe.Judgments
 import Proof.Nbe.KFootprint
+import Proof.Nbe.KeyEnvMemoPrefix
 import Proof.Nbe.LamArgsFootprintBE
 import Proof.Nbe.LamArgsLoopFootprintBE
 import Proof.Nbe.LambdaClosure
