@@ -16,9 +16,31 @@ structure CheckedTemplateBinder (W : World) (Δ : Ctx)
       InferD W Δ .full (.mk id []) annotation type ∧ WhnfD W Δ type (.sort level) ∧
       EvalD W Δ (.mk id []) annotation declaration.ty
 
+/-- Ambient locals precede every local being abstracted. The evaluator invariant scopes each ambient type and definition to its earlier raw declarations, excluding dependencies on the abstracted suffix. -/
+def TemplateAmbientPrefix (ambient : List Nat) (binders : List Local) : Prop :=
+  ∀ index ∈ ambient, ∀ binder ∈ binders, index < binder.id
+
+/-- Ordered ambient declarations keep their types and definitions scoped before every abstracted binder. -/
+theorem template_ambient_declarations_scoped {W G Δ names engine ambient binders}
+    (invariant : Inv W G Δ names engine) (ordered : TemplateAmbientPrefix ambient binders) :
+    ∀ index ∈ ambient, ∀ type value, Δ.termLocals[index]? = some (type, value) →
+      ∀ binder ∈ binders, TermScoped W binder.id type ∧
+        ∀ expression, value = some expression → TermScoped W binder.id expression := by
+  intro index member type value present binder abstracted
+  obtain ⟨typeScoped, valueScoped⟩ := invariant.termScopes.declarations index type value present
+  have bound := Nat.le_of_lt (ordered index member binder abstracted)
+  exact ⟨typeScoped.mono bound, fun expression defined => (valueScoped expression defined).mono bound⟩
+
+/-- The local arguments used by generation contain no loose term indices, so they satisfy the closed-argument substitution interface. -/
+theorem template_arguments_closed (binders : List Local) :
+    ∀ argument ∈ arguments binders, argument.bvarBound = 0 := by
+  intro argument member
+  obtain ⟨binder, _, rfl⟩ := List.mem_map.mp member
+  rfl
+
 namespace Needs
 
-/-- SP interface: replacing the innermost capture by its fully checked source term preserves full inference, up to conversion of the inferred type. Declaration syntax is index-free so substitution cannot capture a declaration's loose indices. -/
+/-- SP interface: replacing the innermost capture by its fully checked, bound-variable-closed source term preserves full inference, up to conversion of the inferred type. Declaration syntax is index-free so substitution cannot capture a declaration's loose indices. -/
 def TypedTermSubstitution (W : World) : Prop :=
   W.SyntaxStored → WorldComplete W →
   ∀ Δ G names engine assignment captured body argument substituted bodyExpr argumentExpr argumentType value bodyType,
@@ -26,16 +48,18 @@ def TypedTermSubstitution (W : World) : Prop :=
     ExprReads W.terms W.environment assignment body bodyExpr →
     ExprReads W.terms W.environment assignment argument argumentExpr →
     ExprReads W.terms W.environment assignment substituted (bodyExpr.instantiate1 argumentExpr) →
+    argumentExpr.bvarBound = 0 →
     InferD W Δ .full captured argument argumentType → EvalD W Δ captured argument value →
     InferD W Δ .full (captured.push value) body bodyType →
     ∃ resultType, InferD W Δ .full captured substituted resultType ∧ ConvD W Δ resultType bodyType
 
-/-- SP interface: full checks of an ordered local telescope's annotations and body supply the full check of its stored lambda closure. Every annotation uses only the preceding telescope; the body may also use the ambient prefix. -/
+/-- SP interface: full checks of an ordered local telescope's annotations and body supply the full check of its stored lambda closure. Every annotation uses only the preceding telescope; the body may also use an earlier ambient prefix whose types and definitions are independent of the abstracted suffix. -/
 def TypedLocalAbstraction (W : World) : Prop :=
   W.SyntaxStored → WorldComplete W →
   ∀ Δ G names engine assignment ambient binders body closed expression bodyType,
     Inv W G Δ names engine →
     (ambient ++ binders.map Local.id).Nodup →
+    TemplateAmbientPrefix ambient binders →
     (∀ index binder, binders[index]? = some binder →
       LocalSupport (ambient ++ (binders.take index).map Local.id) binder.type) →
     (∀ binder ∈ binders, CheckedTemplateBinder W Δ assignment binder) →
@@ -75,6 +99,7 @@ theorem fullCheckTemplate_of_typedLocalAbstraction {W G Δ names engine assignme
     (nodes : W.SyntaxStored) (complete : WorldComplete W)
     (invariant : Inv W G Δ names engine)
     (distinct : (ambient ++ binders.map Local.id).Nodup)
+    (independent : TemplateAmbientPrefix ambient binders)
     (ordered : ∀ index binder, binders[index]? = some binder →
       LocalSupport (ambient ++ (binders.take index).map Local.id) binder.type)
     (annotations : ∀ binder ∈ binders, CheckedTemplateBinder W Δ assignment binder)
@@ -84,7 +109,7 @@ theorem fullCheckTemplate_of_typedLocalAbstraction {W G Δ names engine assignme
     (checked : InferD W Δ .full (.mk id []) body bodyType)
     (params : Δ.params = parameters) : FullCheckTemplate W parameters closed := by
   obtain ⟨type, inference⟩ := abstraction nodes complete Δ G names engine assignment ambient binders body closed expression bodyType
-    invariant distinct ordered annotations supported source target checked
+    invariant distinct independent ordered annotations supported source target checked
   exact ⟨Δ, type, params, inference⟩
 
 end Kernel.Proof.Inductive
