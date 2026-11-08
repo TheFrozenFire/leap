@@ -1,5 +1,6 @@
 import Proof.Nbe.ReductionMajor
 import Proof.Nbe.NeedsBR
+import Proof.Nbe.UnderBool
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -122,8 +123,7 @@ theorem GhostExtends.val_read {G G' R v a} (h : GhostExtends G G' R) (hr : Reads
 
 /-- The fields test checks each domain is a proposition before traversing its binder. -/
 theorem fields_are_proofs_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hunder : NeedsBR.UnderBoolSpec W names) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.fields_are_proofs W names (Proof.Core.body fs) := by
   intro self ty out h G Δ T hinv hT hb hu
   dsimp only [Proof.Core.fields_are_proofs, Proof.Core.body] at h
@@ -178,7 +178,7 @@ theorem fields_are_proofs_body (W : World) (names : verified_arena.Arena env.Nam
               rw [hg3.val_read hD]; exact huD.trans hua
             have hu3 := (hfg1.trans (hfg2.trans hfg3)).usable hu
             obtain ⟨G4, Δ4, hg4, hfg4, hinv4, hx4, hq4⟩ :=
-              hunder { call_once := Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs }
+              under_bool_spec W names { call_once := Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs }
                 (fun d a b => ∃ B, InstD W d a b B ∧ Derives W d (.fieldsProofs B))
                 ih.fields_are_proofs_closure_call_once en3 dom P out h G3 Δ3 a D hinv3
                 ((ha.mono hx2).mono hx3) (hD.mono hx3)

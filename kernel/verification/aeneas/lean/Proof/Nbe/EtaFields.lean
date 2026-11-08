@@ -34,7 +34,7 @@ theorem conv_structure_eta_loop_body (W : World) (names : verified_arena.Arena e
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.conv_structure_eta_loop W names (Proof.Core.body fs) := by
   intro iter self x y c sp induct params fields tx ty args e s s1 e1 s2 s3 e2 s4 s5 e3
-    out h G Δ X vs key o hi hx hb hu hk ho hargs hend hlen hfields
+    out h G Δ X vs key o hi hx hb hu hk ho hargs hend hlen hfields hnm
   dsimp only [Proof.Core.conv_structure_eta_loop, Proof.Core.body] at h
   obtain ⟨⟨next, iter'⟩, hnext, h⟩ := bind_eq_ok h
   have hstep := range_usize_next hnext
@@ -66,7 +66,7 @@ theorem conv_structure_eta_loop_body (W : World) (names : verified_arena.Arena e
       omega
     obtain ⟨⟨rp, en1⟩, hproject, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
-      ih.project self x induct i _ hproject G Δ X hi hx (hb _ hk) (hu _ ho)
+      ih.project self x induct i _ hproject G Δ X hi hx (hb _ hk) (hu _ ho) hnm
     cases rp with
     | Err err =>
       repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
@@ -117,7 +117,7 @@ theorem conv_structure_eta_loop_body (W : World) (names : verified_arena.Arena e
                 rw [hg02.vals x slot hslot]
                 exact hu)
               (by rw [hf02.depth]; exact hk) (hf02.allows ho)
-              ((hargs.grow hs1 hg1).grow hs2 hg2) (hend'.trans hend) hlen hfields
+              ((hargs.grow hs1 hg1).grow hs2 hg2) (hend'.trans hend) hlen hfields (hnm.imp fun _ h => (hs1.trans hs2).cname h)
           refine ⟨G3, Δ3, hg02.trans hg3 hs02, hf02.trans hf3, hi3, hs02.trans hs3, ?_⟩
           intro b hr ht
           have hatp' := (((hatp.evidence trivial).grow hg2.locals).grow hg3.locals).restrict hu

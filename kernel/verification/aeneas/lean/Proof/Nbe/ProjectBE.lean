@@ -88,7 +88,7 @@ theorem project_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hneutral : NeedsBE.NeutralAppSpec W names) (hspines : NeedsBE.SpineViewSpec W names) :
     Contract.project W names (Proof.Core.body fs) := by
-  intro self s n i out h G Δ a hinv ha hba hu
+  intro self s n i out h G Δ a hinv ha hba hu hnm
   dsimp only [Proof.Core.project, Proof.Core.body] at h
   obtain ⟨view, hv, h⟩ := bind_eq_ok h
   obtain ⟨node, hn, h⟩ := bind_eq_ok h
@@ -124,7 +124,7 @@ theorem project_body (W : World) (names : verified_arena.Arena env.NameKey)
       cases Result.ok_injective hcall
       obtain ⟨G2, Δ2, hg2, hf2, hinv2, hx2, hq2⟩ :=
         hneutral self1 s1 (.Proj n i) v self2 happ G1 Δ1 ch es (.proj n i.val)
-          (G.handles.val s) hinv1 hb .proj (hf1.allows hu) hub (by intros; contradiction)
+          (G.handles.val s) hinv1 hb (.proj (hnm.imp fun _ h => hx1.cname h)) (hf1.allows hu) hub (by intros; contradiction)
       obtain ⟨hr, hur⟩ := hq2 v rfl
       refine ⟨G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, hinv2, hx1.trans hx2, fun r he => ?_⟩
       cases he
@@ -146,13 +146,13 @@ theorem project_body (W : World) (names : verified_arena.Arena env.NameKey)
           obtain ⟨projs, hprojs, h⟩ := bind_eq_ok h
           obtain ⟨ch, es, rfl, hh, hsp⟩ := hb.neutral_inv hslot1
           cases hh with
-          | const hlevels =>
+          | const hnm hlevels =>
             have hpn := hspines.projections hinv1 hv1 hsp hprojs
             cases projs with
             | true =>
               apply neutral _ _ rfl ?_ h
               intro ch es' hh' hsp'
-              have he := (Reads.const hlevels).functional hh'
+              have he := (Reads.const hnm hlevels).functional hh'
               have hes := hsp.functional hsp'
               subst ch; subst es'
               exact Or.inr (Or.inl (fun hnp => Bool.noConfusion (hpn.mpr hnp)))
@@ -176,7 +176,7 @@ theorem project_body (W : World) (names : verified_arena.Arena env.NameKey)
                   apply neutral _ _ rfl ?_ hcall
                   intro ch es' hh' hsp'
                   cases hh' with
-                  | const hls =>
+                  | const hnm hls =>
                     rw [← Rd.LvlsReads.functional hlevels hls, ← hsp.functional hsp']
                     exact Or.inr (Or.inr ⟨c, _, di, rfl, hdi, hnot⟩)
                 cases hk : decl.kind with

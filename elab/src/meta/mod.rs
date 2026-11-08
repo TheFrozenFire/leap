@@ -222,9 +222,10 @@ pub struct Meta {
     pub k: crate::known::Known,
     /// Global instances, indexed by their discrimination tree keys.
     pub inst_trie: discr::Trie,
-    /// Constants the elaborator must not see: the declaration being elaborated, then the constants its command
-    /// added (and, by `is_hidden`'s rule, the auxiliary constants Lean makes under its name).
-    pub hidden: Vec<Name>,
+    /// Constants the elaborator must not see: the declaration being elaborated, `hidden_added` (the constants its
+    /// command added), and by `is_hidden`'s rule the auxiliary constants Lean makes under its name.
+    pub hidden: Option<Name>,
+    pub hidden_added: Vec<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order, which `find` returns
     /// ahead of the hidden stock constants of the same names until `reset`.
     pub aux: Vec<crate::env::Const>,
@@ -350,7 +351,8 @@ impl Meta {
             dq: defeq::DefEqState::default(),
             k,
             inst_trie: discr::Trie::new(),
-            hidden: Vec::new(),
+            hidden: None,
+            hidden_added: Vec::new(),
             aux: Vec::new(),
             caches: inst::Caches::default(),
             synth: synth::State::default(),
@@ -438,12 +440,9 @@ impl Meta {
 
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
-        if let Some(c) = self.aux_const(n) {
-            // A result that read it must not be shared: later declarations see the stock constant.
-            if self.searching > 0 {
-                self.searched_hidden.set(true);
-            }
-            self.found.borrow_mut().aux = true;
+        if !self.aux.is_empty()
+            && let Some(c) = self.find_aux(n)
+        {
             return Some(c);
         }
         if self.is_hidden(n) {
@@ -464,6 +463,27 @@ impl Meta {
         }
         Some(c)
     }
+    /// `find` of an auxiliary declaration of the current declaration; out of line, so that `find` stays small where
+    /// every caller inlines it.
+    #[inline(never)]
+    fn find_aux(&self, n: Name) -> Option<&crate::env::Const> {
+        let c = self.aux_const(n)?;
+        // A result that read it must not be shared: later declarations see the stock constant.
+        if self.searching > 0 {
+            self.searched_hidden.set(true);
+        }
+        self.found.borrow_mut().aux = true;
+        Some(c)
+    }
+    /// The hidden constants: the target, then the constants its command added (`set_hidden`'s list).
+    pub fn hidden_names(&self) -> impl Iterator<Item = Name> + '_ {
+        self.hidden.into_iter().chain(self.hidden_added.iter().copied())
+    }
+    pub(crate) fn set_hidden_names(&mut self, hidden: &[Name]) {
+        self.hidden = hidden.first().copied();
+        self.hidden_added.clear();
+        self.hidden_added.extend_from_slice(hidden.get(1..).unwrap_or_default());
+    }
     /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping.
     pub fn aux_const(&self, n: Name) -> Option<&crate::env::Const> {
         self.aux.iter().find(|c| c.name == n)
@@ -471,10 +491,8 @@ impl Meta {
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
     /// (an internal name under it, a matcher, an abstracted proof, an equation lemma, ...).
     pub fn is_hidden(&self, n: Name) -> bool {
-        let Some((&h, added)) = self.hidden.split_first() else { return false };
-        if added.contains(&n) {
-            return true;
-        }
+        let Some(h) = self.hidden else { return false };
+        let added = &self.hidden_added;
         let names = &self.st.names;
         let depth = names.num_parts(h);
         let mut cur = n;
@@ -490,10 +508,10 @@ impl Meta {
             cur = names.prefix(cur);
         }
         if cur != h {
-            return false;
+            return !added.is_empty() && added.contains(&n);
         }
         match first {
-            Some(crate::name::Part::Str(s)) => internal || is_aux_component(names.sym_str(s)),
+            Some(crate::name::Part::Str(s)) => internal || is_aux_component(names.sym_str(s)) || added.contains(&n),
             _ => true,
         }
     }

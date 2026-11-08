@@ -9,7 +9,7 @@ set_option maxHeartbeats 2000000
 
 /-- The runtime lambda constructor agrees with a value's code. -/
 theorem isLam_runtime {names} {view : nbe.View} {p P val}
-    (hr : ReadsVal ⟨names, view.s⟩ p P) (hv : nbe.View.val view p = ok val) :
+    (hr : ReadsVal ⟨names, view.s, view.env⟩ p P) (hv : nbe.View.val view p = ok val) :
     IsLam P ↔ (match val with | .Lam .. => true | _ => false) = true := by
   cases hr with
   | neutral hs | lam hs | pi hs | lamType hs | sort hs | nat hs | str hs | unused hs =>

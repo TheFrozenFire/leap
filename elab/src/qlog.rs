@@ -657,12 +657,13 @@ impl Meta {
         }
         o.u(q.n_fvars as u64);
         o.u(q.n_ctx as u64);
-        for &h in &self.hidden {
+        let hidden: Vec<Name> = self.hidden_names().collect();
+        for &h in &hidden {
             q.name(self, h);
         }
         q.out.b(T_HIDDEN);
-        q.out.u(self.hidden.len() as u64);
-        for &h in &self.hidden {
+        q.out.u(hidden.len() as u64);
+        for &h in &hidden {
             q.out.u(h.0 as u64);
         }
         self.qlog = Some(q);
@@ -1148,7 +1149,8 @@ pub fn replay_file(c: &mut Meta, names: u32, bytes: &[u8], stats: &mut Stats) {
             run_query(c, &q, res.unwrap(), changes, &mut lens, stats, index);
         } else if t == T_HIDDEN {
             let n = d.u() as usize;
-            c.hidden = (0..n).map(|_| ids.name(d.u32())).collect();
+            let hidden: Vec<Name> = (0..n).map(|_| ids.name(d.u32())).collect();
+            c.set_hidden_names(&hidden);
         } else if let Some(ch) = read_rec(t, &mut d, c, &mut ids) {
             apply(c, ch, &mut lens);
         }

@@ -89,6 +89,11 @@ fn command() {
                 return;
             }
         }
+        Some("predef-lines") => {
+            // predef-lines ENV OUT: the development corpus of the definition machinery (elab/src/elab/predef/dev.rs).
+            let mut m = load(&args[2]);
+            elab::predef::dev::lines(&mut m, &args[3]);
+        }
         Some("probe") => {
             let mut m = load(&args[2]);
             probe::run(&mut m);

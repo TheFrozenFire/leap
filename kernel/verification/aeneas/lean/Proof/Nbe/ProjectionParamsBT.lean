@@ -14,7 +14,7 @@ then starts field traversal at zero. -/
 theorem projection_type_loop0_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.projection_type_loop0 W names (Proof.Core.body fs) := by
-  intro iter self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out h G Δ S key o tc As hi hS hscS hos hk hu ht hargs
+  intro iter self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out h G Δ S key o tc As hi hS hscS hos hk hu ht hargs hnm
   dsimp only [Proof.Core.projection_type_loop0, Proof.Core.body] at h
   obtain ⟨⟨next, iter1⟩, hn, h⟩ := bind_eq_ok h
   unfold core.slice.iter.IteratorSliceIter.next at hn
@@ -64,7 +64,7 @@ theorem projection_type_loop0_body (W : World) (names : verified_arena.Arena env
             G2 Δ2 S key o tc' As hi2 (hS.mono hs02) hscS
             (by rw [hg02.valBT hS]; exact hos) (hf02.depth ▸ hk)
             (LocalOrigin.allows_frameBT hu hf02) ht' (hAs.imp (fun a A ⟨ha, hsc, ho⟩ =>
-              ⟨ha.mono hs02, hsc, by rw [hg02.valBT ha]; exact ho⟩))
+              ⟨ha.mono hs02, hsc, by rw [hg02.valBT ha]; exact ho⟩)) (hnm.imp fun _ h => hs02.cname h)
           have hpi := (hatP.growPredBT (hg2.trans hg3 hs2).locals (fun _ _ hf h => by
             obtain ⟨T, hm, hw⟩ := h
             exact ⟨T, hm.locals_mono hf, hw.locals_mono hf⟩)).frameBT (hf2.trans hf3)
@@ -82,7 +82,7 @@ theorem projection_type_loop0_body (W : World) (names : verified_arena.Arena env
     cases hargs
     obtain ⟨res, hc, h⟩ := bind_eq_ok h
     have hpost := ih.projection_type_loop0_loop0 ⟨0#u32, i⟩ self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 self.nodes self.meta self.env res hc
-      G Δ S key o tc hi hS hscS hos hk hu ht rfl (by simp)
+      G Δ S key o tc hi hS hscS hos hk hu ht rfl (by simp) hnm
     have heq : res = out := by cases res <;> exact Result.ok_injective h
     subst res
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpost

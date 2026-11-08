@@ -204,7 +204,7 @@ impl Core for Meta {
         Meta::reset(self)
     }
     fn set_hidden(&mut self, hidden: &[Name]) {
-        self.hidden = hidden.to_vec();
+        self.set_hidden_names(hidden);
     }
     fn add_aux(&mut self, c: Const) {
         self.aux.push(c);
