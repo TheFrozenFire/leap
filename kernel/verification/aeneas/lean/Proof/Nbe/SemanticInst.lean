@@ -1,4 +1,5 @@
 import Proof.Nbe.SemanticLemmas
+import Proof.Nbe.SemanticCompleteRuns
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -114,17 +115,22 @@ variable {V : Type v} [SetTheory V]
 
 /-- **The ordinary-Π case of `InstSound`**, from evaluation soundness, the
 typed fundamental lemma, realization meeting denotation, ready terms'
-denotations and fresh-variable invariance, for a Π whose domain does not
-evaluate to a λ type. -/
+denotations and fresh-variable invariance, for a capture-complete Π in a
+complete frame of a world whose stored declaration terms are closed: its
+domain evaluates to a code that is not a λ type (`DerivesS.complete`). -/
 theorem instSound_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : ReadySound W R)
-    (hRD : RealizesDenote W R) (hWD : ReadyWellDenoted W R) (hFI : FreshInvariant W R) :
+    (hRD : RealizesDenote W R) (hWD : ReadyWellDenoted W R) (hFI : FreshInvariant W R)
+    (hW : WorldComplete W) :
     ∀ Δ θ d σ b a τ code D B x T, SemWorld W R → FrameSat W R Δ θ →
       LeafSat W R Δ θ (.pi d σ b) → LeafSat W R Δ θ a →
       TypeRealizes W Δ R θ (.pi d σ b) (.pi code D B) → ValDenotes W R Δ θ a x → x ∈ˢ D →
       PiCapturesSat W R Δ θ (.pi d σ b) → InstCompatible W Δ (.pi d σ b) a →
-      (∀ dc, EvalD W Δ σ d dc → ¬ dc.IsLamType) →
+      FrameComplete W Δ → CVal.Complete W (.pi d σ b) →
       InstD W Δ (.pi d σ b) a τ → TypeRealizes W Δ R θ τ T → T.meaning = (B x).meaning := by
-  intro Δ θ d σ b a τ code D B x T hSW hFS hLp hLa hp hx hxD hPC hc hdomL hi hT
+  intro Δ θ d σ b a τ code D B x T hSW hFS hLp hLa hp hx hxD hPC hc hΔc hPc hi hT
+  have hdomL : ∀ dc, EvalD W Δ σ d dc → ¬ dc.IsLamType := fun dc hd => by
+    obtain ⟨s, hs⟩ := hd.sized
+    exact ((hs.complete hW hΔc) (hPc.pi_env.mono fun _ hi => Or.inl hi)).2
   have hrf : ∀ i l, Δ.locals i = some l → l.ty.Below 0 := fun i l hl => (hFS i l hl).1
   cases hp with
   | @rPi _ _ _ _ _ dc D' β Bk _ hd hD' hβ hB he =>
