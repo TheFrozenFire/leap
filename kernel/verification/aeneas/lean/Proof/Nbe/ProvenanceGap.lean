@@ -5,17 +5,22 @@ open Aeneas Aeneas.Std
 
 namespace Kernel.Proof.Nbe.ProvenanceGap
 
-/-! # λ-only designated compatibility admits unrelated Π types
+/-! # Designated arguments need checking evidence
 
-`DesignatedCompat` constrains a designated argument only through the λs it
-reduces to. A designated argument that never reduces to a λ satisfies it
-vacuously, whatever its type. Here the rigid variable `r := k : P` is
-designated the rigid variable `a := j : Q`, with `P := Prop → Prop` and
-`Q := Type → Prop` (domain terms 1 and 2). Infer-only inference of `Bound 0`
-under `[r]` and under `[a]` gives `P` and `Q`, and `sameInfer` links them with
-`rigidArg` on the cell. Both are Π codes, reached by reflexive reductions, but
-their domain terms differ, so no Π correspondence holds: `ProvValid` and
-`ReductionWF` do not make `PiSim` inhabitable (`provValid_gap`). -/
+Compatibility of a designated argument only through the λs it reduces to is
+vacuous for a neutral argument, whatever its type. Here the rigid variable
+`r := k : P` is designated the rigid variable `a := j : Q`, with
+`P := Prop → Prop` and `Q := Type → Prop` (domain terms 1 and 2). `a` reduces
+to no λ (`lambda_vacuous`), yet infer-only inference of `Bound 0` under `[r]`
+and under `[a]` gives `P` and `Q` (`infer_bound`), two Π codes with different
+domain terms, so no Π correspondence can hold between them. With only that
+compatibility, `rigidArg` and `sameInfer` would link them.
+
+`rigidArg` records the argument's checking evidence instead (`ArgChecked`): a
+type the argument was checked at, converted with the variable's type. `a`'s
+only checked type is `Q` (`checked_type`), and no conversion relates `P` and
+`Q`, nor their domains (`no_conv`), so the designation has no checking evidence
+(`unchecked`) and its cell is not linked. -/
 
 /-- `Bound 0`, then the sorts `Prop` and `Type` (the domains of `P` and `Q`),
 then `Prop` (their body), at terms 0 to 3. -/
@@ -73,10 +78,13 @@ theorem valid : ProvValid world frame arg := by
   split_ifs at h with hk
   obtain ⟨rfl, rfl⟩ := hk
   cases h
-  refine ⟨by simp [a, Q, σ0, CVal.rigidVar, CVal.Fresh, CHead.Fresh, CElim.FreshAll, CEnv.Fresh,
-    CEnv.FreshCells], by simp [P, σ0, CVal.Fresh, CEnv.Fresh, CEnv.FreshCells], fun a' hw hl => ?_⟩
-  rw [whnf_rigid hw] at hl
-  exact hl.elim
+  exact ⟨by simp [a, Q, σ0, CVal.rigidVar, CVal.Fresh, CHead.Fresh, CElim.FreshAll, CEnv.Fresh,
+    CEnv.FreshCells], by simp [P, σ0, CVal.Fresh, CEnv.Fresh, CEnv.FreshCells]⟩
+
+/-- `a` reduces to no λ. -/
+theorem lambda_vacuous {a'} (hw : Derives world frame (.whnf a a') ) : ¬ IsLam a' := by
+  rw [whnf_rigid hw]
+  exact id
 
 theorem reductionWF : ReductionWF world where
   boolCtor _ h := by rcases h with h | h <;> exact absurd h.1 (by simp [world])
@@ -91,31 +99,131 @@ theorem infer_bound (k : Nat) (D : CVal) :
     DerivesS world frame (.infer .io (σ0.push (.rigidVar k D)) 0#u32 D) 4 :=
   .inferBound node0 rfl (.vNeutral .headRigid .spineNil)
 
-/-- `P` and `Q` are linked. -/
-theorem link : Prov world frame arg P Q 8 := by
-  have := Prov.sameInfer (W := world) (Δ := frame) (arg := arg) (sz := fun _ => 0) (n := 0)
-    (σ := σ0.push (.rigidVar 0 P)) (σ' := σ0.push a) (e := 0#u32) rfl
-    (fun i _ => by cases i <;> simp [σ0, CEnv.cell, CEnv.cells, CEnv.push])
-    (fun i c₀ c₀' _ h₀ h₀' => by
-      cases i with
-      | zero =>
-        simp only [CEnv.cell_push_zero, Option.some.injEq] at h₀ h₀'
-        subst h₀ h₀'
-        exact .rigidArg (by simp [arg])
-      | succ i => simp only [CEnv.cell_push_succ] at h₀; simp [σ0, CEnv.cell, CEnv.cells] at h₀)
-    (fun _ => Nat.le_refl _) (infer_bound 0 P) (infer_bound 1 Q)
-  simpa using this
+/-- The stored nodes are `Bound 0` and two sorts. -/
+theorem node_cases {e nd} (h : world.node e = some nd) :
+    nd = .Bound 0#u32 ∨ nd = .Sort 0#u32 ∨ nd = .Sort 1#u32 := by
+  simp only [world] at h
+  unfold nodes at h
+  split at h <;> simp_all
 
-/-- **The validity gap**: the designation is valid in the λ-only sense, the
-world meets the reduction premises, `P` and `Q` are linked, and no Π
-simulation above the link's measure holds. -/
-theorem provValid_gap : ProvValid world frame arg ∧ ReductionWF world ∧
-    Prov world frame arg P Q 8 ∧ ∀ N, 10 < N → ¬ PiSim world frame arg N := by
-  refine ⟨valid, reductionWF, link, fun N hN hsim => ?_⟩
-  rcases hsim P Q P Q 8 1 1 link .whnfRefl .whnfRefl trivial trivial (by omega) with
-    ⟨d, σ, σ', b, h₁, h₂, -⟩ | ⟨_, _, _, _, _, _, h₁, -⟩
-  · simp only [P, Q, CVal.pi.injEq] at h₁ h₂
-    exact absurd (h₁.1.trans h₂.1.symm) (by decide)
-  · simp [P] at h₁
+/-- A rigid variable's full value type is its type. -/
+theorem vtype_rigid {Δ k D τ s} (h : DerivesS world Δ (.vtype .full (.rigidVar k D) τ) s) : τ = D := by
+  cases h with
+  | vNeutral hh hs =>
+    cases hh
+    cases hs
+    rfl
+
+/-- **`a`'s only checked type is `Q`**: by its value type, or by the inference of
+a source occurrence that evaluates to it, the bound variable. -/
+theorem checked_type {Δ ta} :
+    (∃ s, DerivesS world Δ (.vtype .full a ta) s) ∨
+    (∃ σ e se si, DerivesS world Δ (.eval σ e a) se ∧ DerivesS world Δ (.infer .full σ e ta) si) →
+    ta = Q := by
+  rintro (⟨s, h⟩ | ⟨σ, e, se, si, he, hi⟩)
+  · exact vtype_rigid h
+  · cases he with
+    | bound hn hc =>
+      cases hi with
+      | inferBound hn' hc' hv =>
+        rw [hn] at hn'; cases hn'
+        rw [hc] at hc'; cases hc'
+        exact vtype_rigid hv
+      | _ => first | simp_all | (rcases node_cases ‹_› with h | h | h <;> simp_all)
+    | _ => (try simp_all [a, CVal.rigidVar]) <;>
+        (rcases node_cases ‹world.node _ = some _› with h | h | h <;> simp at h)
+
+
+/-- An evaluation of a stored sort is that sort. -/
+theorem eval_sort {Δ σ e j u v s} (hn : world.node e = some (.Sort j)) (hl : world.level j = some u)
+    (h : DerivesS world Δ (.eval σ e v) s) : v = .sort (u.under σ) := by
+  cases h <;> simp_all
+
+/-- The domains of `P` and `Q` evaluate to `Prop` and `Type`. -/
+theorem dom_P {Δ dx s} (h : DerivesS world Δ (.dom P dx) s) : dx = .sort (Lvl.zero.under σ0) := by
+  cases h with
+  | domPi he => exact eval_sort (j := 0#u32) rfl rfl he
+
+theorem dom_Q {Δ dx s} (h : DerivesS world Δ (.dom Q dx) s) : dx = .sort (Lvl.under σ0 fun _ => 1) := by
+  cases h with
+  | domPi he => exact eval_sort (j := 1#u32) rfl rfl he
+
+theorem sorts_ne : Lvl.zero.under σ0 ≠ Lvl.under σ0 fun _ => 1 := by
+  intro h
+  have := congrFun h (fun _ => 0)
+  simp [Lvl.under, Lvl.zero] at this
+
+/-- The pairs no conversion relates: `P` with `Q`, and two distinct sorts. -/
+def Bad (x y : CVal) : Prop := (x = P ∧ y = Q) ∨ ∃ u v, x = .sort u ∧ y = .sort v ∧ u ≠ v
+
+/-- **No conversion relates `P` and `Q`**, nor their domains. -/
+theorem no_conv : ∀ s, (∀ Δ x y, DerivesS world Δ (.conv x y) s → Bad x y → False) ∧
+    (∀ Δ x y, DerivesS world Δ (.cong x y) s → Bad x y → False) := by
+  intro s
+  induction s using Nat.strong_induction_on with
+  | _ s ih =>
+  constructor
+  · intro Δ x y h hb
+    rcases hb with ⟨rfl, rfl⟩ | ⟨u, v, rfl, rfl, huv⟩
+    · cases h with
+      | convPi _ _ hdx hdy hc =>
+        rw [dom_P hdx, dom_Q hdy] at hc
+        exact (ih _ (by omega)).1 _ _ _ hc (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩)
+      | convClosure hs =>
+        obtain ⟨_, _, _, _, h, -⟩ := hs
+        rcases h with ⟨h, -⟩ | ⟨h₁, h₂⟩
+        · simp [P] at h
+        · simp only [P, Q, CVal.pi.injEq] at h₁ h₂
+          exact absurd (h₁.1.trans h₂.1.symm) (by decide)
+      | convStepL hs => cases hs
+      | convStepR hs => cases hs
+      | convCong hc => exact (ih _ (by omega)).2 _ _ _ hc (Or.inl ⟨rfl, rfl⟩)
+      | convProof hx => exact hx trivial
+      | convNatSucc hp => simp [natPred, P] at hp
+      | convNatZero hz => simp [NatZero, P] at hz
+      | convStructEta he => cases he
+      | convStructEtaR he => cases he
+      | convUnit hx => exact hx trivial
+    · cases h with
+      | convRefl => exact huv rfl
+      | convClosure hs =>
+        obtain ⟨_, _, _, _, h, -⟩ := hs
+        rcases h with ⟨h, -⟩ | ⟨h, -⟩ <;> cases h
+      | convStepL hs => cases hs
+      | convStepR hs => cases hs
+      | convCong hc => exact (ih _ (by omega)).2 _ _ _ hc (Or.inr ⟨_, _, rfl, rfl, huv⟩)
+      | convProof hx => exact hx trivial
+      | convNatSucc hp => simp [natPred] at hp
+      | convNatZero hz => simp [NatZero] at hz
+      | convStructEta he => cases he
+      | convStructEtaR he => cases he
+      | convUnit hx => exact hx trivial
+      | convPi hx => exact hx
+  · intro Δ x y h hb
+    rcases hb with ⟨rfl, rfl⟩ | ⟨u, v, rfl, rfl, huv⟩
+    · cases h with
+      | congConv hc => exact (ih _ (by omega)).1 _ _ _ hc (Or.inl ⟨rfl, rfl⟩)
+      | congClosure hs =>
+        obtain ⟨_, _, _, _, h, -⟩ := hs
+        rcases h with ⟨h, -⟩ | ⟨h₁, h₂⟩
+        · simp [P] at h
+        · simp only [P, Q, CVal.pi.injEq] at h₁ h₂
+          exact absurd (h₁.1.trans h₂.1.symm) (by decide)
+      | congPi hdx hdy hc =>
+        rw [dom_P hdx, dom_Q hdy] at hc
+        exact (ih _ (by omega)).2 _ _ _ hc (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩)
+    · cases h with
+      | congConv hc => exact (ih _ (by omega)).1 _ _ _ hc (Or.inr ⟨_, _, rfl, rfl, huv⟩)
+      | congClosure hs =>
+        obtain ⟨_, _, _, _, h, -⟩ := hs
+        rcases h with ⟨h, -⟩ | ⟨h, -⟩ <;> cases h
+
+/-- **The designation has no checking evidence.** -/
+theorem unchecked (n : Nat) : ¬ ArgChecked world frame P a n := by
+  rintro ⟨ta, s₁, s₂, hty, hc, -⟩
+  have hta : ta = Q := checked_type (hty.imp (fun h => ⟨_, h⟩)
+    (fun ⟨σ, e, se, si, he, hi, _⟩ => ⟨σ, e, se, si, he, hi⟩))
+  subst hta
+  exact (no_conv s₂).1 _ _ _ hc (Or.inl ⟨rfl, rfl⟩)
 
 end Kernel.Proof.Nbe.ProvenanceGap

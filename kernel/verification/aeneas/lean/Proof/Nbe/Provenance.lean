@@ -13,7 +13,7 @@ supplied derivations it records, and of the links it builds on. Every link
 records supplied executions; none compares denotations or asserts a
 congruence:
 - `rigidArg`: a fresh rigid variable and the actual argument designated for
-  it by `arg`;
+  it by `arg`, with the argument's checking evidence (`ArgChecked`);
 - `sameOcc`: two supplied evaluations of one source occurrence under
   environments with the same cells on what it mentions, those cells linked;
 - `projRel`: the results of two supplied projections, at one field, of
@@ -30,18 +30,32 @@ on, combined by their maximum, plus the sizes of the supplied derivations it
 records. Every recursive call of the simulation decreases this rank.
 
 `ProvValid` is the validity the theorem interpreting `Prov` requires of the
-argument map: designated arguments are fresh for their variable, and every λ
-a designated argument reduces to is compatible with its variable's type.
+argument map: designated arguments are fresh for their variable. Their
+compatibility with the variable's type is the checking evidence `rigidArg`
+records: a type the argument was checked at, converted with the variable's
+type, as `check_argument` records it. It covers neutral arguments, which expose
+no λ (`ProvenanceGap.lean`).
 
 The simulation statements return **bounded** evidence: a correspondence of
 two exposures found from linked codes with evidence `n` and supplied runs of
 sizes `s`, `s'` links their parts by evidence at most `n + s + s'`, so a caller
 can prove `new evidence + remaining runs < parent evidence + parent runs`. -/
 
+/-- **Checking evidence of an argument at a domain**, of size `n`: a type `ta`
+the argument was checked at, by its full value type or by the full inference of
+a source occurrence it evaluates to, and the recorded conversion of the domain
+`D` with `ta`. Checked applications record exactly this
+(`argChecked_of_app`, `argChecked_of_spine`). -/
+def ArgChecked (W : World) (Δ : Ctx) (D a : CVal) (n : Nat) : Prop :=
+  ∃ ta s₁ s₂, (DerivesS W Δ (.vtype .full a ta) s₁ ∨
+      ∃ σ e se si, DerivesS W Δ (.eval σ e a) se ∧ DerivesS W Δ (.infer .full σ e ta) si ∧
+        s₁ = se + si) ∧
+    DerivesS W Δ (.conv D ta) s₂ ∧ n = s₁ + s₂
+
 /-- **Provenance links** between codes of two runs, with evidence size. -/
 inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVal → CVal → Nat → Prop
   | refl {c} : Prov W Δ arg c c 0
-  | rigidArg {k D a} : arg k D = some a → Prov W Δ arg (.rigidVar k D) a 0
+  | rigidArg {k D a n} : arg k D = some a → ArgChecked W Δ D a n → Prov W Δ arg (.rigidVar k D) a n
   | sameOcc {σ σ' : CEnv} {e c c' s s' n} {sz : Nat → Nat} : σ.subst = σ'.subst →
       (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
       (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
@@ -68,18 +82,10 @@ inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVa
       DerivesS W Δ (.infer .io σ e c) s → DerivesS W Δ (.infer .io σ' e c') s' →
       Prov W Δ arg c c' (n + s + s')
 
-/-- A designated argument's compatibility with its variable's type: every λ it
-reduces to by a supplied reduction is compatible with a Π-like reduct of the
-type. A neutral that later exposes a λ is covered; `Compat.data` is not
-enough. -/
-def DesignatedCompat (W : World) (Δ : Ctx) (a D : CVal) : Prop :=
-  ∀ a', WhnfD W Δ a a' → IsLam a' → ∃ P, WhnfD W Δ D P ∧ IsPi P ∧ CompatPi W Δ a' P
-
 /-- **Validity of an argument map**: each designated argument and its
-variable's type are fresh for the variable, and the argument is compatible with
-the type. -/
+variable's type are fresh for the variable. -/
 def ProvValid (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : Prop :=
-  ∀ k D a, arg k D = some a → a.Fresh k ∧ D.Fresh k ∧ DesignatedCompat W Δ a D
+  ∀ k D a, arg k D = some a → a.Fresh k ∧ D.Fresh k
 
 /-- Two environments have the same cells on what `m` selects, linked by
 evidence at most `B`. -/
