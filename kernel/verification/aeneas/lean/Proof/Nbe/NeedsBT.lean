@@ -320,11 +320,11 @@ def DeclViewBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
     Inv W G Δ names self → ∃ di, W.decl n = some di ∧
       di.params.length = d.params.val.length ∧ di.ty = d.ty ∧ ¬ HasFree W di.ty
 
-/-- The root substitution represents the declaration's universe instantiation
-and is independent of local contexts. -/
+/-- The root substitution at matching declaration arity represents its universe instantiation and is independent of local contexts. -/
 def SubstRootBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self n l out, nbe.Engine.subst_root self n l = ok out → ∀ G Δ us di,
     Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads l us → W.decl n = some di →
+    di.params.length = us.length →
     EnginePost W names G Δ self out (fun _ G' R root =>
       EnvRep R root (CEnv.root di.params us) ∧ G'.handles.env root = .independent)
 
