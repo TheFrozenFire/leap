@@ -564,8 +564,9 @@ theorem min_of_perm {rest : Array JS.Number} {m : JS.Number} {xs : List JS.Numbe
   refine ⟨hm, ?_, fun x hx => ?_⟩
   · exact (hp'.trans (List.perm_cons_erase hm)).cons_inv
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
-    have := hmin i (by simpa using hi)
-    simpa [Array.getElem!_eq_getD, Array.getD, hi] using this
+    have hi' : i < rest.size := by simpa using hi
+    have := hmin i hi'
+    simpa [hi'] using this
 
 theorem lessThan_zero_one : JS.Number.lessThan (JS.Number.ofInt 0) (JS.Number.ofInt 1) = some true := by
   rw [JS.Number.lessThan_ofInt 0 1 (by decide) (by decide)]; rfl
@@ -617,7 +618,7 @@ theorem insert_step {s : State} {l : Loc} {h : MinHeap} {x : JS.Number} {Q : Pos
       Q.ok .undefined st) :
     Total (callFunction · (.object f₄) (.object l) [.number x]) Q s := by
   obtain ⟨r, hr, hp, hi⟩ := «MinHeap.insert_spec» h x (by omega) ⟨hn, by simp [hnan]⟩ hinv
-  refine Total.mono («MinHeap.insert_link» hr s l hw hrw hx henv hinst) (fun v st hpost => ?_) (fun _ _ h => h)
+  refine Total.mono («MinHeap.insert_link» hr s l hw hrw hx henv hinst) (fun v st hpost => ?_) (fun _ _ h => h.elim)
   obtain ⟨hinst', ⟨hv, -⟩, hw', hx', hk⟩ := hinst.ofCallPost hpost
   subst hv
   exact hq st r.2 hw' hx' (henv.keepsBut hk hcenv) (Nat.lt_of_lt_of_le hcenv hk.envs_size) hinst' hp hi
@@ -644,7 +645,7 @@ theorem extract_step {s : State} {l : Loc} {h : MinHeap} {xs : List JS.Number} {
   have hrx : r.1 = x := hmin _ _ hp2 hm
   have hrest := (min_of_perm hp2 hm).2.1
   rw [hrx] at hrest
-  refine Total.mono («MinHeap.extract_link» hr s l hw hrw hx henv hinst) (fun v st hpost => ?_) (fun _ _ h => h)
+  refine Total.mono («MinHeap.extract_link» hr s l hw hrw hx henv hinst) (fun v st hpost => ?_) (fun _ _ h => h.elim)
   obtain ⟨hinst', ⟨hv, -⟩, hw', hx', hk⟩ := hinst.ofCallPost hpost
   rw [show v = .number x by rw [hv, hrx]; rfl]
   exact hq st r.2 hw' hx' (henv.keepsBut hk hcenv) (Nat.lt_of_lt_of_le hcenv hk.envs_size) hinst' hrest hi

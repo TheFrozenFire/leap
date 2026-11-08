@@ -61,7 +61,7 @@ type CPart = Part & { contractInfo: { fc: FunctionContract; cspec: (xs: string[]
 type Part = {
   f: Unit; name: string; info: FnInfo; decls: string; declsB: string;
   measure: string; pBinders: string; pNames: string; recArgs: string; proof: string; specArgs: string;
-  /** Whether the unit has a link theorem, and the implicit location binders of its link theorem. */
+  /** Whether the unit has a link theorem, and the implicit environment and location binders of its link theorem. */
   linked: boolean; linkLocs: string;
 };
 /** The modules `verify_ts` has verified: the real path of each, with the Lean namespace of its models. */
@@ -2684,7 +2684,7 @@ have hr : r = ⟨#[]⟩ := by
 subst hr
 simpa [${q(cls!.name + '_inst')}] using construct_newArray (key := ${str(ctorField.name)}) hw hx hctor (by rw [${q(name)}.fn_eq]; rfl)` : '';
     const specArgs = isMethod ? `${q(name)}.Spec realm menv ${cLocs.join(' ')} ${pNames} r` : ctorField ? `${q(name)}.Spec realm ${ctorLocs.join(' ')} r` : `${q(name)}.Spec realm menv ${locArgs} ${pNames} r`;
-    const linkLocs = isMethod ? cLocs.map(l => `{${l} : Loc}`).join(' ') : ctorField ? ctorLocs.map(l => `{${l} : Loc}`).join(' ') : locsImplicit;
+    const linkLocs = ctorField ? ctorLocs.map(l => `{${l} : Loc}`).join(' ') : `{menv : EnvLoc} ${isMethod ? cLocs.map(l => `{${l} : Loc}`).join(' ') : locsImplicit}`;
 
     // The contract layer.
     const fc = contractOf(f);
@@ -2780,7 +2780,7 @@ simpa [${q(cls!.name + '_inst')}] using construct_newArray (key := ${str(ctorFie
     if (!recursive) {
       const p = ps[0];
       cmds.push(at(p.f, p.model));
-      if (p.linked) cmds.push(at(p.f, `set_option maxRecDepth 100000 in\ntheorem ${q(p.name + '_link')} {realm : State} {menv : EnvLoc} ${p.linkLocs} ${p.pBinders.replace(/\(/g, '{').replace(/\)/g, '}')} {r : ${p.info.outType}}
+      if (p.linked) cmds.push(at(p.f, `set_option maxRecDepth 100000 in\ntheorem ${q(p.name + '_link')} {realm : State} ${p.linkLocs} ${p.pBinders.replace(/\(/g, '{').replace(/\)/g, '}')} {r : ${p.info.outType}}
     (hm : ${q(p.name)} ${p.pNames} = some r) : ${p.specArgs} := by
 ${indent(p.proof, 2)}`));
       return cmds;
