@@ -157,10 +157,10 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 | `TheAlgorithmsShallow/SelectionSort` | 4 | 0 | 4 |
 | `EsToolkit/Sum` | 4 | 4 | 0 |
 | `EsToolkit/Mean` | 2 | 1 | 1 |
-| `Generated` (`bag.ts`) | 14 | 14 | 0 |
+| `Generated` (`bag.ts`, `walker.ts`) | 19 | 19 | 0 |
 | `TheAlgorithms/Heap` | 25 | 6 | 19 |
 | `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 | 3 |
-| total | 127 | 74 | 53 |
+| total | 132 | 79 | 53 |
 
 In the shallow TheAlgorithms modules the loops carry no `@invariant`, so execution stops at them and the hand proofs supply the invariants. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 
@@ -187,7 +187,7 @@ The hand proofs fall into the following groups. Names are relative to the namesp
 
 The hand proofs supply invariants or strengthened induction hypotheses, connect recursive specification models to the library's order predicates, and prove the merge invariant's order properties. They use the same execution tactics and `JS.Verify.Lib` lemmas as the automatic stages.
 
-[`generated/bag.ts`](generated/bag.ts) has a class with an invariant relating its two fields, a getter, a function that writes an instance parameter and a client that constructs an instance and passes it; the automation proves all of their obligations. The `@spec` methods and getters that return an expression have an equation `C.m.eq` that the automation unfolds.
+[`generated/bag.ts`](generated/bag.ts) has a class with an invariant relating its two fields, a getter, a function that writes an instance parameter and a client that constructs an instance and passes it; [`generated/walker.ts`](generated/walker.ts) has a record field. The automation proves all of their obligations. The `@spec` methods and getters that return an expression have an equation `C.m.eq` that the automation unfolds.
 
 An obligation that is false is refuted by a proof of its negation, `ts_refute f.ensures_1 := …` after the `verify_ts` command: the theorem `f.ensures_1.refuted` records it, and the obligations and theorems that wait for it stay unproved without errors. The [heap bug](thealgorithms/HEAP_BUG.md) is refuted this way.
 

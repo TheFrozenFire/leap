@@ -987,6 +987,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const nm = () => `x${fresh++}`;
     const getter = (v: Var) => `(fun (s : State) => s.${q(v.name)})`;
     const hget = '(fun _ => rfl)';
+    /** Constructs whose simulation lemmas the links do not have yet: modules with classes, which have no links, use them. */
+    const unlinkedOnly = (n: ts.Node, what: string) => { if (linked) fail(n, `${what} is supported only in modules with classes, which have models without links`); };
     const inScope = '(by decide)';
 
     // Which variables the body writes: arrays it writes in place or passes to a function that
@@ -1057,6 +1059,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const fl = thisField(e)!;
         if (isObj(fl.ty)) fail(e, 'an object is used as a value');
         return { kind: fl.ty.k as Kind, model: `some s.«this».${q(fl.name)}`, proof: `(pure_thisField ${S} ${str(fl.name)})` };
+      }
+      if (ts.isPropertyAccessExpression(e) && thisField(e.expression)?.ty.k === 'rec') {
+        const fl = thisField(e.expression)!;
+        const rec = records.get((fl.ty as { name: string }).name)!;
+        const k = rec.fields.find(([n]) => n === e.name.text) ?? fail(e.name, `${rec.name} has no field ${e.name.text}`);
+        return { kind: k[1], model: `some s.«this».${q(fl.name)}.${q(k[0])}`, proof: `(pure_thisRecordField ${S} ${str(fl.name)} ${str(k[0])})` };
       }
       if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') {
         if (ts.isIdentifier(e.expression)) {
@@ -1221,6 +1229,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     whose model is a value of the state. */
     function condOf(e: ts.Expression, scs: Scope[]): PE {
       if (!hasEffects(e)) return cond(e, scs);
+      unlinkedOnly(e, 'a call in a condition');
       if (!readOnly(e)) fail(e, 'a condition calls only functions and methods that write nothing');
       const v = effV(e, scs);
       if (v.kind === 'bool') return { kind: 'bool', model: `(${v.model}).map Prod.fst`, proof: `(cond_readOnly ${v.proof})` };
@@ -1246,6 +1255,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       e = strip(e);
       const boolTyped = (x: ts.Expression) => !!(tr.checker.getTypeAtLocation(x).flags & ts.TypeFlags.BooleanLike);
       if (ts.isBinaryExpression(e) && ['&&', '||'].includes(e.operatorToken.getText(source)) && !(boolTyped(e.left) && boolTyped(e.right))) {
+        unlinkedOnly(e, 'the truthiness of a number');
         const a = cond(e.left, scs), b = cond(e.right, scs);
         const x = nm();
         return e.operatorToken.getText(source) === '&&'
@@ -1253,11 +1263,13 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           : { kind: 'bool', model: `(${a.model}).bind fun ${x} => if ${x} then some true else ${b.model}`, proof: `(cond_or ${a.proof} ${b.proof})` };
       }
       if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken && !boolTyped(e.operand)) {
+        unlinkedOnly(e, 'the truthiness of a number');
         const a = cond(e.operand, scs);
         return { kind: 'bool', model: `(${a.model}).map (!·)`, proof: `(cond_not ${a.proof})` };
       }
       const p = pure(e, scs);
       if (p.kind === 'bool') return p;
+      unlinkedOnly(e, 'the truthiness of a number');
       if (p.kind === 'numU') return { kind: 'bool', model: `(${p.model}).map truthyU`, proof: `(cond_truthyU ${p.proof})` };
       if (p.kind === 'num' || p.kind === 'int') { const n = p.kind === 'int' ? toNum(p) : p; return { kind: 'bool', model: `(${n.model}).map truthyN`, proof: `(cond_truthyN ${n.proof})` }; }
       return fail(e, 'a condition must be a Boolean or a number');
@@ -1521,6 +1533,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const p = pure(e, scs);
         return { kind: p.kind, model: `(${p.model}).map fun a => (a, s)`, proof: `(simE_pure ${p.proof})` };
       }
+      unlinkedOnly(e, 'a call or an array removal inside an expression');
       const uc = unitCall(e);
       if (uc) {
         const gi = infos.get(uc.g)!;
@@ -1577,6 +1590,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { model: c.model, proof: `(simE_call (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(c.info.name)}) ${c.proof})` };
       }
       if (ts.isConditionalExpression(e) && hasEffects(e.condition)) {
+        unlinkedOnly(e, 'a call in a condition');
         const c = effV(e.condition, scs);
         if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
         const a = effE(e.whenTrue, scs, t, nullableResult), b = effE(e.whenFalse, scs, t, nullableResult);
@@ -1829,12 +1843,22 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { model: `SM.step fun (s : State) => (${v.model}).bind fun ${x} => (pushA ${r.get} ${x}).map (${r.setter} s)`, proof: `(eff_thisPush ${S} ${str(r.field!.name)} ${v.proof})` };
       }
       if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ['pop', 'shift'].includes(e.expression.name.text)) {
+        unlinkedOnly(e, `${e.expression.name.text}`);
         const v = effV(e, scs);
         return { model: `SM.step fun (s : State) => (${v.model}).map Prod.snd`, proof: `(eff_effect ${v.proof})` };
       }
       if (ts.isExpression(e) && unitCall(e)) {
+        unlinkedOnly(e, 'a call in an update');
         const c = call(e, scs, 'stmt');
         return { model: `SM.step fun (s : State) => ${c.model}`, proof: `(eff_call ${c.proof})` };
+      }
+      if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(e.left) && thisField(e.left.expression)?.ty.k === 'rec') {
+        const fl = thisField(e.left.expression)!;
+        const rec = records.get((fl.ty as { name: string }).name)!;
+        const k = rec.fields.find(([n]) => n === (e.left as ts.PropertyAccessExpression).name.text) ?? fail(e.left, `${rec.name} has no field`);
+        const v = stored(e.right, scs, { k: k[1] });
+        const x = nm();
+        return { model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => { s with «this» := { s.«this» with ${q(fl.name)} := { s.«this».${q(fl.name)} with ${q(k[0])} := ${x} } } }`, proof: `(eff_thisRecordField ${S} ${str(fl.name)} ${str(k[0])} ${v.proof})` };
       }
       if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken && thisField(e.left)) {
         const fl = thisField(e.left)!;
@@ -2103,7 +2127,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const eff = effect(st.expression, scs);
         return { model: eff.model, proof: `(sim_expr (ρ := R) ${eff.proof} ${A})`, after: scs };
       }
-      if (ts.isThrowStatement(st)) return { model: 'SM.stuck', proof: mono(`(sim_stuck ${S} ${A})`), after: scs };
+      if (ts.isThrowStatement(st)) {
+        unlinkedOnly(st, '`throw`');
+        return { model: 'SM.stuck', proof: mono(`(sim_stuck ${S} ${A})`), after: scs };
+      }
       if (ts.isEmptyStatement(st)) return { model: 'SM.skip', proof: `(sim_empty (σ := State) (ρ := R) (Δ := Δ) (scs := ${scsLit(scs)}) ${A})`, after: scs };
       if (ts.isBlock(st)) {
         const sc = lexical(st.statements);
