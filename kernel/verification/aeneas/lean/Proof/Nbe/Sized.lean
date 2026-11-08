@@ -914,8 +914,8 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.whnf T P) s1 →
       IsPi P →
       PiUses W P →
-      DerivesS W Δ (.dom P D) s2 →
-      DerivesS W Δ (.propGuard prop D) s3 →
+      (prop = true → DerivesS W Δ (.dom P D) s2) →
+      (prop = true → DerivesS W Δ (.propGuard prop D) s3) →
       DerivesS W Δ (.project s n f fv) s4 →
       DerivesS W Δ (.inst P fv T') s5 →
       DerivesS W Δ (.projFields s n prop (f + 1) i T' R) s6 →
@@ -1747,8 +1747,8 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
     exact ⟨_, .projFieldsDone ⟩
   | projFieldsUses h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih4 ih5 ih6 ih7 ih8 =>
     obtain ⟨_, ih1⟩ := ih1
-    obtain ⟨_, ih4⟩ := ih4
-    obtain ⟨_, ih5⟩ := ih5
+    obtain ⟨_, ih4⟩ := cond_sized ih4
+    obtain ⟨_, ih5⟩ := cond_sized ih5
     obtain ⟨_, ih6⟩ := ih6
     obtain ⟨_, ih7⟩ := ih7
     obtain ⟨_, ih8⟩ := ih8

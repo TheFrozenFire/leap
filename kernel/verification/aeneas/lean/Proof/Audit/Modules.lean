@@ -656,6 +656,9 @@ import Proof.Nbe.ConvLoop
 import Proof.Nbe.Conversion
 import Proof.Nbe.ConversionActions
 import Proof.Nbe.ConversionEffects
+import Proof.Nbe.DeclRules
+import Proof.Nbe.DeclSubst
+import Proof.Nbe.DeclSyntax
 import Proof.Nbe.DeclaredSignature
 import Proof.Nbe.DelayedType
 import Proof.Nbe.Delta
@@ -722,6 +725,9 @@ import Proof.Nbe.LocalGapBE
 import Proof.Nbe.LocalIdBE
 import Proof.Nbe.LocalMapBE
 import Proof.Nbe.LocalPrefixAllocBE
+import Proof.Nbe.LogicalCases
+import Proof.Nbe.LogicalLemmas
+import Proof.Nbe.LogicalRelation
 import Proof.Nbe.Lookup
 import Proof.Nbe.ManyBE
 import Proof.Nbe.ManyFootprintBE
@@ -816,6 +822,7 @@ import Proof.Nbe.SemanticSupport
 import Proof.Nbe.SemanticViews
 import Proof.Nbe.Signature
 import Proof.Nbe.SignatureSupport
+import Proof.Nbe.Sized
 import Proof.Nbe.SpineCollect
 import Proof.Nbe.SpineCollectSupport
 import Proof.Nbe.SpineDispatch
