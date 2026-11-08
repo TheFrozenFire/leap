@@ -72,19 +72,23 @@ instance : Slotted Int := ⟨.int, fun _ _ => rfl, fun _ => Iff.rfl, fun _ => rf
 instance : Slotted Bool := ⟨.bool, fun _ _ => rfl, fun _ => Iff.rfl, fun _ => rfl⟩
 instance : Slotted JSString := ⟨.str, fun _ _ => rfl, fun _ => Iff.rfl, fun _ => rfl⟩
 
-/-- An object type of variables: arrays of primitives, records and arrays of records. -/
+/-- An object type of variables other than classes: arrays of primitives, records and arrays of
+records. -/
 class Shape (α : Type) where
   toS : α → SVal
   obj : ∀ a, (toS a).isObj = true
+  flat : ∀ a fs, toS a ≠ .inst fs
 
-instance {α : Type} [Prim α] : Shape (Array α) := ⟨fun a => .arr (a.toList.map Enc.enc), fun _ => rfl⟩
+instance {α : Type} [Prim α] : Shape (Array α) :=
+  ⟨fun a => .arr (a.toList.map Enc.enc), fun _ => rfl, fun _ _ h => by cases h⟩
 
 /-- A record, as a variable's value. -/
-instance (priority := low) Record.shape {α : Type} [Record α] : Shape α := ⟨fun a => .record (Record.fields a), fun _ => rfl⟩
+instance (priority := low) Record.shape {α : Type} [Record α] : Shape α :=
+  ⟨fun a => .record (Record.fields a), fun _ => rfl, fun _ _ h => by cases h⟩
 
 /-- An array of records, as a variable's value. -/
 instance (priority := low) Record.arrayShape {α : Type} [Record α] : Shape (Array α) :=
-  ⟨fun a => .records (a.toList.map Record.fields), fun _ => rfl⟩
+  ⟨fun a => .records (a.toList.map Record.fields), fun _ => rfl, fun _ _ h => by cases h⟩
 
 /-- How a returned value relates to the deep value of the call, from the call's state `s₀`, with
 the locations `ps` of the object parameters and the final state: a scalar is its encoding; an

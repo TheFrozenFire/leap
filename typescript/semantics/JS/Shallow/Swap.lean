@@ -219,31 +219,34 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
       hint.trans h.realm.intrinsics, hglob.trans h.realm.globalEnv⟩
     rw [hobj l (Nat.lt_of_lt_of_le hl h.realm.objs_size) (by lomega)]
     exact h.realm.obj l hl
-  have hkeep : ∀ (v : SVal) l, v.Holds st l → l ≠ L x → v.Holds st' l := by
-    intro v l hv hl
-    cases v with
-    | arr ws => simp only [SVal.Holds, DenseArray] at hv ⊢; rw [hobj l (lt_of_obj? hv) hl, hint]; exact hv
-    | record fs => simp only [SVal.Holds] at hv ⊢; rw [hobj l (lt_of_obj? hv) hl, hint]; exact hv
-    | records rs =>
-      obtain ⟨refs, hdr, hn, hf⟩ := hv
-      refine ⟨refs, ?_, hn, fun p hp => ?_⟩
-      · simp only [DenseArray] at hdr ⊢; rw [hobj l (lt_of_obj? hdr) hl, hint]; exact hdr
-      · have hr := hf p hp
-        have hne : p.1 ≠ L x := by intro e; rw [e] at hr; exact DenseArray.not_record hd0 p.2 hr
-        rw [hobj p.1 (lt_of_obj? hr) hne, hint]; exact hr
-    | _ => trivial
+  have hd0' : DenseArray st (L x) vs := hd0
+  have hkeep : ∀ y, Live scs y → (Vars.val s y).Holds st (L y) → L y ≠ L x →
+      (Vars.val s y).Holds st' (L y) := fun y hy hv hl =>
+    hv.frame (ms := [L x]) (fun k hk hn => hobj k hk (by simpa using hn)) hint (by simpa using hl)
+      (fun _ _ m hm fs => by simp at hm; subst hm; exact DenseArray.not_record hd0' fs)
+      fun m hm hm' => by simp at hm; subst hm; exact (h.inner y (.inl hy) _ hm').2.2.1 x (.inl hx) hox rfl
+  obtain ⟨hre, hin, hpr⟩ := h.ext_changes [x] (by simpa using ⟨hx, hwr, hox⟩) (by simp [hx'])
+    (fun y hy => hother y (by simpa using hy)) hkind (fun l hl hn => hobj l hl (by simpa using hn)) hint
+    (fun _ _ _ _ _ hm => by simp at hm; subst hm; exact DenseArray.not_record hd0')
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend henv, h.nodup, ?_, ?_, ?_, h.pins, ?_⟩
+    (h.chain.congr_bindings hbind).extend henv, h.nodup, ?_, ?_, ?_, h.pins, ?_, hre, hin, hpr⟩
   · refine ⟨Nat.le_trans h.keeps.objs_size hosize, Nat.le_trans h.keeps.envs_size hesize, fun l hl ho => ?_,
       fun e he => (henv e (Nat.lt_of_lt_of_le he h.keeps.envs_size)).trans (h.keeps.env e he),
-      hint.trans h.keeps.intrinsics, hglob.trans h.keeps.globalEnv⟩
-    have hne : l ≠ L x := by
-      rintro rfl
-      rcases hown hwr with h' | h'
-      · lomega
-      · exact ho h'
-    rw [hobj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) hne]
-    exact h.keeps.obj l hl ho
+      hint.trans h.keeps.intrinsics, hglob.trans h.keeps.globalEnv, fun l hl => ?_⟩
+    · have hne : l ≠ L x := by
+        rintro rfl
+        rcases hown hwr with h' | h'
+        · lomega
+        · exact ho h'
+      rw [hobj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) hne]
+      exact h.keeps.obj l hl ho
+    · rw [← h.keeps.proto l hl]
+      by_cases hne : l = L x
+      · subst hne
+        simp only [protoOf]
+        unfold DenseArray at hd hd0'
+        rw [hd, hd0', hint]; rfl
+      · simp only [protoOf, hobj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) hne]
   · intro y hy
     by_cases hye : y = x
     · subst hye; rw [hx']; trivial
@@ -256,7 +259,7 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
     · rw [hother y hye] at hoy ⊢
       obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
       have hne : L y ≠ L x := h.distinct y x hy hx hoy hox hye (.inr hwr)
-      exact ⟨hkeep _ _ hdy hne, h3, h4, h5⟩
+      exact ⟨hkeep y hy hdy hne, h3, h4, h5⟩
   · intro y z hy hz hoy hoz hne
     rw [hkind] at hoy hoz
     exact h.distinct y z hy hz hoy hoz hne

@@ -224,25 +224,29 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
     exact ⟨vs, h.holds (hlive p hp).1 hvs rfl⟩
   have hkept : ∀ m, m < st.objs.size → m ∉ eff.map (fun p => L p.1) → st'.obj? m = st.obj? m :=
     fun m hm hn => hk.obj m hm hn
-  have hkeep : ∀ (v : SVal) l, v.Holds st l → l ∉ eff.map (fun p => L p.1) → v.Holds st' l := by
-    intro v l hv hl
-    cases v with
-    | arr ws => simp only [SVal.Holds, DenseArray] at hv ⊢; rw [hkept l (lt_of_obj? hv) hl, hk.intrinsics]; exact hv
-    | record fs => simp only [SVal.Holds] at hv ⊢; rw [hkept l (lt_of_obj? hv) hl, hk.intrinsics]; exact hv
-    | records rs =>
-      obtain ⟨refs, hdr, hn, hf⟩ := hv
-      refine ⟨refs, ?_, hn, fun p hp => ?_⟩
-      · simp only [DenseArray] at hdr ⊢; rw [hkept l (lt_of_obj? hdr) hl, hk.intrinsics]; exact hdr
-      · have hr := hf p hp
-        have hpn : p.1 ∉ eff.map (fun p => L p.1) := by
-          intro hm; obtain ⟨vs, hvs⟩ := hdense _ hm; exact DenseArray.not_record hvs p.2 hr
-        rw [hkept p.1 (lt_of_obj? hr) hpn, hk.intrinsics]; exact hr
-    | _ => trivial
+  have hmap : eff.map (fun p => L p.1) = (eff.map Prod.fst).map L := by simp [List.map_map, Function.comp_def]
+  have hrecs : ∀ y, LiveR Δ scs y → ∀ rs, Vars.val s y = .records rs → ∀ x ∈ eff.map Prod.fst,
+      ∀ fs, st.obj? (L x) ≠ some (recordObject st.intrinsics.objectPrototype fs) := by
+    intro _ _ _ _ x hx fs
+    obtain ⟨vs, hvs⟩ := hdense (L x) (by rw [hmap]; exact List.mem_map_of_mem hx)
+    exact DenseArray.not_record hvs fs
+  have hkeep : ∀ y, Live scs y → (Vars.val s y).isObj = true → y ∉ eff.map Prod.fst →
+      (Vars.val s y).Holds st (L y) → (Vars.val s y).Holds st' (L y) := by
+    intro y hy hoy hy' hv
+    refine hv.frame hkept hk.intrinsics (hne y hy hoy hy') (fun rs e m hm => ?_) (fun m hm hm' => ?_)
+    · rw [hmap] at hm; obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hm; exact hrecs y (.inl hy) rs e x hx
+    · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hm
+      exact (h.inner y (.inl hy) _ hm').2.2.1 p.1 (.inl (hlive p hp).1) (hobjp p hp) rfl
+  obtain ⟨hre, hin, hpr⟩ := h.ext_changes (eff.map Prod.fst)
+    (fun x hx => by obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx; exact ⟨(hlive p hp).1, hwr p hp, hobjp p hp⟩)
+    (fun x hx fs => by obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx; rw [hval p hp]; intro e; cases e)
+    hother hkind (fun l hl hn => hkept l hl (by rw [hmap]; exact hn)) hk.intrinsics hrecs
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_⟩
+    (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_, hre, hin, hpr⟩
   · refine ⟨Nat.le_trans h.keeps.objs_size hk.objs_size, Nat.le_trans h.keeps.envs_size hk.envs_size,
       fun l hl ho => ?_, fun e he => (hk.env e (Nat.lt_of_lt_of_le he h.keeps.envs_size)).trans (h.keeps.env e he),
-      hk.intrinsics.trans h.keeps.intrinsics, hk.globalEnv.trans h.keeps.globalEnv⟩
+      hk.intrinsics.trans h.keeps.intrinsics, hk.globalEnv.trans h.keeps.globalEnv,
+      fun l hl => (hk.proto l (Nat.lt_of_lt_of_le hl h.keeps.objs_size)).trans (h.keeps.proto l hl)⟩
     have hnot : l ∉ eff.map fun p => L p.1 := by
       intro hm
       obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hm
@@ -264,7 +268,7 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
       exact ⟨hd p hp, h3, h4, h5⟩
     · rw [hother y hy'] at hoy ⊢
       obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
-      exact ⟨hkeep _ _ hdy (hne y hy hoy hy'), h3, h4, h5⟩
+      exact ⟨hkeep y hy hoy hy' hdy, h3, h4, h5⟩
   · intro y z hy hz hoy hoz hyz
     rw [hkind] at hoy hoz
     exact h.distinct y z hy hz hoy hoz hyz
@@ -289,9 +293,14 @@ theorem RepL.ofCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
       (CallPost st Δ.realm (eff.map fun p => (L p.1, .arr p.2)) ret) st) :
     Total (callFunction · fv .undefined vs) ⟨Q, fun _ _ => False⟩ st := by
   refine Total.mono ht (fun v st' ⟨hret, hw, hx, hk, hd⟩ => hq v st' hret ?_) (fun _ _ h => h)
-  refine h.afterCall eff hlive hwr hval hother hw hx (by simpa [List.map_map, Function.comp_def] using hk) ?_
+  refine h.afterCall eff hlive hwr hval hother hw hx (hk.mono fun l hl => ?_) ?_
+  · simp only [ownedLocs, List.mem_flatMap, List.mem_map] at hl
+    obtain ⟨_, ⟨p, hp, rfl⟩, hl⟩ := hl
+    simp only [SVal.inner, List.mem_cons, List.not_mem_nil, or_false] at hl
+    subst hl
+    exact List.mem_map_of_mem hp
   intro p hp
-  exact hd _ (List.mem_map_of_mem hp)
+  exact (hd _ (List.mem_map_of_mem hp)).1
 
 /-- A call of a function bound to `g`: the callee's call behaves as the shallow computation `m`. -/
 theorem simE_call {α : Type} [Enc α] {g : String} {args : List ArrayElem} {m : σ → Option (α × σ)}
@@ -417,6 +426,7 @@ theorem SVal.Holds.not_closure {st : State} {l : Loc} {v : SVal} (h : v.Holds st
   | arr vs => rw [show st.obj? l = _ from h] at ho; cases ho; simp [denseArray, arrayPrefix]
   | record fs => rw [show st.obj? l = _ from h] at ho; cases ho; simp [recordObject]
   | records rs => obtain ⟨_, hd, _⟩ := h; rw [show st.obj? l = _ from hd] at ho; cases ho; simp [denseArray, arrayPrefix]
+  | inst fs => obtain ⟨_, _, _, hd, _⟩ := h; rw [hd] at ho; cases ho; simp [recordObject]
   | _ => simp [SVal.isObj] at hv
 
 /-- `return;` from a function returning `undefined`. -/

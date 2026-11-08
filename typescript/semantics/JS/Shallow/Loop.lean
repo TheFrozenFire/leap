@@ -133,7 +133,7 @@ theorem RepL.copy {E e' : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List
       Chain Δ L s st (e' :: es) scs := by
     cases h.chain with
     | blk he hlt hc => exact ⟨he, hlt, hc⟩
-  have hn := nodup_cons_scope h.nodup
+  have hn := nodup_cons_scope h.nodup'
   have hE := lt_of_env? he
   have hnames : (sc.map fun sl => VarNames.name sl.var) = (sc.map (bindingOf L s)).map Prod.fst := by
     simp [List.map_map, bindingOf, Function.comp_def]
@@ -165,7 +165,8 @@ theorem RepL.copy {E e' : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List
   have hx := Extends.pushEnv (s := st) (blockRec (sc.map (bindingOf L s)) e')
   refine ⟨h.realmWorld, h.world.pushEnv hwf, h.realm.trans hx, h.keeps.trans (KeepsBut.of_extends hx),
     h.realm_s₀, h.fresh, h.menv, .blk (by simp) (by lomega) (hc.extend hx.env), h.nodup,
-    h.oks, fun y hy ho => ?_, h.distinct, h.pins, fun p hp => ?_⟩
+    h.oks, fun y hy ho => ?_, h.distinct, h.pins, fun p hp => ?_, (h.ext_objs rfl rfl).1,
+    (h.ext_objs rfl rfl).2.1, (h.ext_objs rfl rfl).2.2⟩
   · obtain ⟨hd, h3, h4, h5⟩ := h.objs y hy ho
     exact ⟨hd.of_objs rfl rfl, h3, h4, h5⟩
   · obtain ⟨h1, h3⟩ := h.temps p hp
@@ -350,7 +351,7 @@ theorem sim_for {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → 
 /-- `for (let j = e; c; u) b` with the measure `μ`: the loop scope is a record of its own, copied
 for every iteration. -/
 theorem sim_for_let {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = true) (hji : j.init = false)
-    (hnd : ("arguments" :: names ([j] :: scs)).Nodup) {α : Type} [Slotted α] {e : Expr}
+    (hnd : ("arguments" :: "this" :: names ([j] :: scs)).Nodup) {α : Type} [Slotted α] {e : Expr}
     {fe : σ → Option α} (he : SimPure Δ ([j] :: scs) e fe) (upd : σ → α → σ)
     (hval : ∀ s a, Vars.val (upd s a) j.var = Slotted.toS a)
     (hother : ∀ s a y, y ≠ j.var → Vars.val (upd s a) y = Vars.val s y)

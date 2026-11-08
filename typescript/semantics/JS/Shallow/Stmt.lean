@@ -423,14 +423,14 @@ omit [DecidableEq ν] in
 theorem sim_block {body : List Stmt} (sc : Scope ν)
     (hlex : lexicalNames body = sc.map fun sl => (VarNames.name sl.var, sl.mutable))
     (hfun : functionDecls body = []) (hun : ∀ sl ∈ sc, sl.init = false)
-    (hnd : ("arguments" :: names (sc :: scs)).Nodup) {m : SM σ ρ Unit} {scN : Scope ν}
+    (hnd : ("arguments" :: "this" :: names (sc :: scs)).Nodup) {m : SM σ ρ Unit} {scN : Scope ν}
     (h : Sims Δ (sc :: scs) body m (scN :: scs) (fun x => ∃ sc', x = sc' :: scs)) :
     Sim Δ scs (.block body) m scs (· = scs) := by
   intro E es s σ' ⟨L, hr⟩ hns
   have hpush := hr.push sc hun hnd
   have hnd' : ((lexicalNames body).map Prod.fst).Nodup := by
     rw [hlex, List.map_map]
-    exact (nodup_cons_scope hnd).2.1
+    exact (nodup_cons_scope (nodup_drop_this hnd)).2.1
   apply evalStmt_labeled
   apply Total.of_succ
   conv => enter [1, k]; simp only [evalLabeled, instantiateLexical, hfun, List.forIn_nil, bind_pure,
