@@ -38,7 +38,7 @@ theorem Inv.setNative {W G Δ names} {en : nbe.Engine} {n yes old memo}
     (hauth : yes = true → W.authorized n) :
     Inv W G Δ names { en with s := { en.s with native := memo } } := by
   have hx := StoreExtends.setNative (Rd.ofEngine names en) memo
-  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl⟩
+  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl, { hinv.clearable with }, (by first | exact hinv.domainPrefixes | exact hinv.domainPrefixes.of_eq (by assumption) rfl)⟩
   · refine ⟨hinv.frame.depth, hinv.frame.scope, hinv.frame.params, hinv.frame.context,
       ?_, hinv.frame.rigidFree, ?_, hinv.frame.termLocals, hinv.frame.recorded⟩
     · intro i l hl

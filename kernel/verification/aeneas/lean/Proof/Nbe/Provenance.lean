@@ -14,8 +14,9 @@ records supplied executions; none compares denotations or asserts a
 congruence:
 - `rigidArg`: a fresh rigid variable and the actual argument designated for
   it by `arg`, with the argument's checking evidence (`ArgChecked`);
-- `sameOcc`: two supplied evaluations of one source occurrence under
-  environments with the same cells on what it mentions, those cells linked;
+- `sameOcc`: two supplied evaluations of one source occurrence, each in a
+  rescoping of the frame (which keeps its locals), under environments with
+  the same cells on what it mentions, those cells linked;
 - `projRel`: the results of two supplied projections, at one field, of
   supplied weak head reductions of linked majors; a stuck projection leaves a
   suspended projection, and a successful one a field;
@@ -58,11 +59,11 @@ def ArgChecked (W : World) (Δ : Ctx) (D a : CVal) (n : Nat) : Prop :=
 inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVal → CVal → Nat → Prop
   | refl {c} : Prov W Δ arg c c 0
   | rigidArg {k D a n} : arg k D = some a → ArgChecked W Δ D a n → Prov W Δ arg (.rigidVar k D) a n
-  | sameOcc {σ σ' : CEnv} {e c c' s s' n} {sz : Nat → Nat} : σ.subst = σ'.subst →
+  | sameOcc {σ σ' : CEnv} {e c c' s s' n ps sc ps' sc'} {sz : Nat → Nat} : σ.subst = σ'.subst →
       (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
       (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
         Prov W Δ arg c₀ c₀' (sz i)) → (∀ i, sz i ≤ n) →
-      DerivesS W Δ (.eval σ e c) s → DerivesS W Δ (.eval σ' e c') s' →
+      DerivesS W (Δ.rescope ps sc) (.eval σ e c) s → DerivesS W (Δ.rescope ps' sc') (.eval σ' e c') s' →
       Prov W Δ arg c c' (n + s + s')
   | projRel {f f' K K' n i g g' nf sa sp sb sq} : Prov W Δ arg f f' nf →
       DerivesS W Δ (.whnf f K) sa → DerivesS W Δ (.project K n i g) sp →

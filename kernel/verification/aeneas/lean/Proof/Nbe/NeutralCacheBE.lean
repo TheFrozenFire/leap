@@ -138,12 +138,13 @@ theorem Inv.setApps {W G Δ names} {en : nbe.Engine}
     (happs : ∀ (k : Std.U64) (v : nbe.V), TableHas apps k v →
     ∃ (f a : nbe.V) (h : CHead) (es : List CElim) (ca : CVal), k.val = f.val * 2 ^ 32 + a.val ∧ ReadsVal (Rd.ofEngine names en) f (.neutral h es) ∧
       ReadsVal (Rd.ofEngine names en) a ca ∧ ReadsVal (Rd.ofEngine names en) v (.neutral h (es ++ [.app ca])) ∧
-      UsableBy ((G.handles.val f).join (G.handles.val a)) (G.handles.val v)) :
+      UsableBy ((G.handles.val f).join (G.handles.val a)) (G.handles.val v))
+    (hclear : TableClearable apps) :
     Inv W G Δ names { en with s := { en.s with apps } } := by
   have hx := apps_store_extends (Rd.ofEngine names en) apps
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setApps apps happs,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with apps := hclear}, h.domainPrefixes.of_eq hx rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -305,7 +306,7 @@ theorem Inv.setProjApps {W G Δ names} {en : nbe.Engine}
   have hx := projApps_store_extends (Rd.ofEngine names en) projApps
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setProjApps projApps hprojApps,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with }, h.domainPrefixes.of_eq hx rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl

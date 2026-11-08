@@ -375,6 +375,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     (hx : StoreExtends (Rd.ofEngine names en)
       (Rd.ofEngine names { en with s := { en.s with envs := envs, extended := ext } }))
     (hok : ExtendedOK (Rd.ofEngine names { en with s := { en.s with envs := envs, extended := ext } }))
+    (ready : TableClearable ext)
     (hold : ∀ (i : Nat) x, en.s.envs.val[i]? = some x → envs.val[i]? = some x)
     (hnew : ∀ (i : Nat) x, envs.val[i]? = some x → en.s.envs.val.length ≤ i →
       i = en.s.envs.val.length ∧ i < U32.max - 1 ∧ env'.val = i ∧ x.parent = env ∧ x.value = a ∧
@@ -459,7 +460,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     rw [List.getElem?_eq_getElem (by simp; omega)]; rfl
   refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings,
       ⟨h.store.bounds.vals, hbound, h.store.bounds.spines, h.store.bounds.lists⟩⟩, ?_, ?_, ?_,
-      h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩,
+      h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with extended := ready }, (by first | exact h.domainPrefixes | exact h.domainPrefixes.of_eq (by assumption) rfl)⟩,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
     rfl, rfl, rfl, hret' Δ hJ, hret'⟩
@@ -612,7 +613,8 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     (h : Inv W G Δ names en) (ha : ReadsVal (Rd.ofEngine names en) v a)
     (hd : ReadsVal (Rd.ofEngine names en) dom D) (hsc : ScopedBy a.Below D)
     (hu : UsableBy (G.handles.val v) (G.handles.val dom))
-    (hev : DomainEvidence W G.locals (G.handles.val v) a D) :
+    (hev : DomainEvidence W G.locals (G.handles.val v) a D)
+    (bounded : ∀ n, a.LocalPrefix W n → D.LocalPrefix W n) :
     Inv W G Δ names { en with s := { en.s with vals := en.s.vals.set i { slot with dom := dom } } } where
   frame := by
     have hx := StoreExtends.memo (Rd.ofEngine names en) i slot hs dom
@@ -650,6 +652,8 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   prefixes := h.prefixes.transfer (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom) rfl rfl
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setDom (Rd.ofEngine names en) i slot hs dom w) rfl rfl
+  clearable := { h.clearable with }
+  domainPrefixes := h.domainPrefixes.setSlot hi hs rfl (fun _ => ⟨a, D, ha, hd, bounded⟩)
 
 /-- The parts of a usable closure are usable: its environment, and the frame's
 local context for a term with a local. -/
@@ -717,7 +721,7 @@ theorem lam_domain_correct (W : World) (names : verified_arena.Arena env.NameKey
     simp only [hv1, hv2, bind_ok] at h
     have ha0 := ha
     cases ha with
-    | @lam _ _ _ bt _ hv henv =>
+    | @lam _ dom env bt σ hv henv =>
       have hsl : slot.val = .Lam _ _ bt := Option.some.inj (hx.symm.trans hv)
       rw [hsl] at h hso
       simp only [bind_ok] at h
@@ -742,16 +746,21 @@ theorem lam_domain_correct (W : World) (names : verified_arena.Arena env.NameKey
           (hat1.restrict ho).mono fun _ h => Derives.domLam (b := bt) h
         have huv : UsableBy (G1.handles.val v) (G1.handles.val val) := by
           rw [hGv]; exact huse1.trans ho
+        have bounded : ∀ m, (CVal.lam dom σ bt).LocalPrefix W m → D.LocalPrefix W m := by
+          intro m keyWithin
+          obtain ⟨B, readB, withinB⟩ := (ih.eval_footprint self _ _ _ he G Δ _ hinv henv hb hue
+            (hinv.termScopes.closures v _ hv hu).1 m hinv.prefixes keyWithin.1 keyWithin.2.1).2.2 val rfl
+          exact Reads.functional readB hr1 ▸ withinB
         have hm := StoreExtends.memo (Rd.ofEngine names self1) (UScalar.cast .Usize v) slot1
           (by rw [hcast]; exact hslot1) val
         refine ⟨G1, Δ1, hg, hfg,
           hinv1.setDom (slot := slot1) hcast (by rw [hcast]; exact hslot1) (ha0.mono hs1) hr1 hsc1
-            huv (by rw [hGv]; exact hat.evidence trivial),
+            huv (by rw [hGv]; exact hat.evidence trivial) bounded,
           hs1.trans hm, ?_⟩
         intro _ hv
         cases hv
         exact ⟨D, hr1.mono hm, hsc1, by rw [← hGv]; exact huv, hat⟩
-    | @pi _ _ _ bt _ hv henv =>
+    | @pi _ dom env bt σ hv henv =>
       have hsl : slot.val = .Pi _ _ bt := Option.some.inj (hx.symm.trans hv)
       rw [hsl] at h hso
       simp only [bind_ok] at h
@@ -776,11 +785,16 @@ theorem lam_domain_correct (W : World) (names : verified_arena.Arena env.NameKey
           (hat1.restrict ho).mono fun _ h => Derives.domPi (b := bt) h
         have huv : UsableBy (G1.handles.val v) (G1.handles.val val) := by
           rw [hGv]; exact huse1.trans ho
+        have bounded : ∀ m, (CVal.pi dom σ bt).LocalPrefix W m → D.LocalPrefix W m := by
+          intro m keyWithin
+          obtain ⟨B, readB, withinB⟩ := (ih.eval_footprint self _ _ _ he G Δ _ hinv henv hb hue
+            (hinv.termScopes.closures v _ hv hu).1 m hinv.prefixes keyWithin.1 keyWithin.2.1).2.2 val rfl
+          exact Reads.functional readB hr1 ▸ withinB
         have hm := StoreExtends.memo (Rd.ofEngine names self1) (UScalar.cast .Usize v) slot1
           (by rw [hcast]; exact hslot1) val
         refine ⟨G1, Δ1, hg, hfg,
           hinv1.setDom (slot := slot1) hcast (by rw [hcast]; exact hslot1) (ha0.mono hs1) hr1 hsc1
-            huv (by rw [hGv]; exact hat.evidence trivial),
+            huv (by rw [hGv]; exact hat.evidence trivial) bounded,
           hs1.trans hm, ?_⟩
         intro _ hv
         cases hv
@@ -795,7 +809,7 @@ theorem lam_domain_correct (W : World) (names : verified_arena.Arena env.NameKey
         (by rw [hcast]; exact hs) dv
       refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
         hinv.setDom (slot := slot) hcast (by rw [hcast]; exact hs) ha0 hd (fun k hk => hk.1)
-          hso.2.1 (fun _ _ _ => .domLamType),
+          hso.2.1 (fun _ _ _ => .domLamType) (fun _ keyWithin => keyWithin.1),
         hm, ?_⟩
       intro _ hv
       cases hv
@@ -831,7 +845,7 @@ theorem instantiate_lamType_exact {W names} {fs : Proof.Core.Functions} (ih : Co
     obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
       extend_spec names self _ a env2 self1 σ ca hinv.store.extended hx henv ha
     obtain ⟨G1, hinv1, hg1, -, -, hval1, huse1, href1⟩ :=
-      hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) (hco Δ hup) hua
+      hinv.extend hs1 hok1 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) (hco Δ hup) hua
     obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
       ih.infer _ false env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hσ.push hca) huse1 (hinv.termScopes.closures p _ hv hup)
     refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩

@@ -168,7 +168,7 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       W.Known W.known.string n →
       W.Named n [] τ →
       M Δ (.stringType .io (.str e) τ)
-  stringFull : ∀ {Δ e s n τ L ol olC C A},
+  stringFull : ∀ {Δ e s n τ τ' L ol olC C A},
       W.Known W.known.string n →
       W.Named n [] τ →
       W.node e = some (.Str s) →
@@ -180,8 +180,9 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.apply olC L C) →
       Derives W Δ (.vtype .full C A) →
       M Δ (.vtype .full C A) →
-      Derives W Δ (.conv A τ) →
-      M Δ (.conv A τ) →
+      Derives W Δ (.conv A τ') →
+      M Δ (.conv A τ') →
+      W.Named n [] τ' →
       M Δ (.stringType .full (.str e) τ)
   asLit : ∀ {Δ v k},
       Derives W Δ (.whnf v (.nat k)) →
@@ -1290,7 +1291,7 @@ theorem Derives.induction {W : World} {M : Ctx → Form → Prop} (hc : DerivesC
   | strCons h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih0 ih7 ih8 ih9 ih10 ih11 => exact hc.strCons h0 ih0 h1 h2 h3 h4 h5 h6 h7 ih7 h8 ih8 h9 ih9 h10 ih10 h11 ih11
   | strCtor h0 h1 h2 h3 h4 ih1 ih4 => exact hc.strCtor h0 h1 ih1 h2 h3 h4 ih4
   | stringIO h0 h1 => exact hc.stringIO h0 h1
-  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 ih3 ih6 ih7 ih8 => exact hc.stringFull h0 h1 h2 h3 ih3 h4 h5 h6 ih6 h7 ih7 h8 ih8
+  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih3 ih6 ih7 ih8 => exact hc.stringFull h0 h1 h2 h3 ih3 h4 h5 h6 ih6 h7 ih7 h8 ih8 h9
   | asLit h0 ih0 => exact hc.asLit h0 ih0
   | asZero h0 h1 ih0 => exact hc.asZero h0 ih0 h1
   | asSucc h0 h1 h2 ih0 ih2 => exact hc.asSucc h0 ih0 h1 h2 ih2

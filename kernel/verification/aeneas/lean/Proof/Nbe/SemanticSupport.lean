@@ -378,7 +378,7 @@ theorem Derives.occ {W Δ f} (h : Derives W Δ f) :
     · exact occ_named holC h
     · exact ihL hfr l ty h
   | stringIO _ hn => intro _ l ty hp; exact absurd hp (occ_named hn)
-  | stringFull _ hn _ _ _ _ _ _ _ _ _ _ _ => intro _ l ty hp; exact absurd hp (occ_named hn)
+  | stringFull _ hn _ _ _ _ _ _ _ _ _ _ _ _ => intro _ l ty hp; exact absurd hp (occ_named hn)
   | whnfRefl => intro _ l ty hp; exact hp
   | whnfStep _ _ ihs ihw => intro hfr l ty hp; exact ihs hfr l ty (ihw hfr l ty hp)
   | stepLocal _ _ ihev ihel =>

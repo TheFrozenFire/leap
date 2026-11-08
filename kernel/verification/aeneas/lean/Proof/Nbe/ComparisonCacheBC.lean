@@ -139,12 +139,13 @@ theorem Inv.setComparisons {W G Δ names} {en : nbe.Engine}
     (equal unequal incongruent : Array (table.Table Unit) 2#usize)
     (hentries : ∀ (i : Nat) (hi : i < 2) k,
       TableHas (equal.val[i]'(by simpa using hi)) k () →
-        ConversionKey W G (Rd.ofEngine names en) k) :
+        ConversionKey W G (Rd.ofEngine names en) k)
+    (hclear : ∀ (i : Nat) (hi : i < 2), TableClearable (equal.val[i]'(by simpa using hi))) :
     Inv W G Δ names { en with s := { en.s with equal, unequal, incongruent } } := by
   have hx := comparisons_store_extends (Rd.ofEngine names en) equal unequal incongruent
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setComparisons equal unequal incongruent hentries,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with equal := hclear}, h.domainPrefixes.of_eq hx rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -208,7 +209,12 @@ theorem equal_insert_inv {W G Δ names self eager t back key t'}
       · exact hi.cache.equal eager.val hib k hold
     · simp only [Array.set_val_eq, List.getElem_set_ne heq] at ht
       exact hi.cache.equal i hib k ht
-  exact ⟨hi.setComparisons _ self.s.unequal self.s.incongruent hentries,
+  exact ⟨hi.setComparisons _ self.s.unequal self.s.incongruent hentries (by
+    intro i hib
+    by_cases heq : eager.val = i
+    · subst i
+      simpa only [Array.set_val_eq, List.getElem_set_self] using (hi.clearable.equal eager.val hib).insert hins
+    · simpa only [Array.set_val_eq, List.getElem_set_ne heq] using hi.clearable.equal i hib),
     comparisons_store_extends _ _ _ _⟩
 
 /-- Recording a congruence verdict preserves the invariant and its equality evidence. -/
@@ -233,7 +239,7 @@ theorem NeedsBC.recordCongruence_spec (W : World) (names : verified_arena.Arena 
       obtain ⟨⟨t, back⟩, hindex, hc⟩ := bind_eq_ok hc
       obtain ⟨t', hins, hc⟩ := bind_eq_ok hc
       cases Result.ok_injective hc
-      exact ⟨hi.setComparisons self.s.equal self.s.unequal (back t') hi.cache.equal,
+      exact ⟨hi.setComparisons self.s.equal self.s.unequal (back t') hi.cache.equal hi.clearable.equal,
         comparisons_store_extends _ _ _ _⟩
 
 end Kernel.Proof.Nbe
@@ -273,7 +279,7 @@ theorem NeedsBC.recordComparisons_spec (W : World) (names : verified_arena.Arena
         · exact ih _ _ _ hc G Δ hi (by simp)
         · obtain ⟨⟨t, back⟩, hindex, hc⟩ := bind_eq_ok hc
           obtain ⟨t', hins, hc⟩ := bind_eq_ok hc
-          have hi' := hi.setComparisons self.s.equal (back t') self.s.incongruent hi.cache.equal
+          have hi' := hi.setComparisons self.s.equal (back t') self.s.incongruent hi.cache.equal hi.clearable.equal
           obtain ⟨hi'', hx'⟩ := ih _ _ _ hc G Δ hi' (by simp)
           exact ⟨hi'', (comparisons_store_extends _ _ _ _).trans hx'⟩
 

@@ -141,12 +141,13 @@ theorem Inv.setHeads {W G Δ names} {en : nbe.Engine}
     (heads : table.Table nbe.V)
     (hheads : ∀ k v, TableHas heads k v →
       ∃ n l us c, k.val = n.val * 2 ^ 32 + l.val ∧ (Rd.ofEngine names en).LvlsReads l us ∧
-        ReadsVal (Rd.ofEngine names en) v (.neutral (.const n us c) []) ∧ G.handles.val v = .independent) :
+        ReadsVal (Rd.ofEngine names en) v (.neutral (.const n us c) []) ∧ G.handles.val v = .independent)
+    (hclear : TableClearable heads) :
     Inv W G Δ names { en with s := { en.s with heads } } := by
   have hx := heads_store_extends (Rd.ofEngine names en) heads
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setHeads heads hheads,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with heads := hclear}, h.domainPrefixes.of_eq hx rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -220,7 +221,7 @@ theorem NeedsBE.constant_spec (W : World) (names : verified_arena.Arena env.Name
         · exact ⟨n, l, us, cls, pack_val hk, hx1.lvls hl, hr, ho⟩
         · exact hi1.cache.heads k r ht
       have hx2 := heads_store_extends (Rd.ofEngine names en1) heads
-      refine ⟨⟨G.withVal w .independent, Δ, hg1, .refl _, hi1.setHeads heads hentries,
+      refine ⟨⟨G.withVal w .independent, Δ, hg1, .refl _, hi1.setHeads heads hentries (hi1.clearable.heads.insert hins),
         hx1.trans hx2, fun _ h => by cases h; exact ⟨cls, hclass, hr.mono hx2, ho⟩⟩, ?_⟩
       obtain ⟨_, _, _, he⟩ := push_structure hp
       intro c i ty value ht

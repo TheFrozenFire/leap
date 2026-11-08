@@ -534,10 +534,10 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.strCtor (.str e) r)
   | stringIO {Δ e n τ} : W.Known W.known.string n → W.Named n [] τ →
       Derives W Δ (.stringType .io (.str e) τ)
-  | stringFull {Δ e s n τ L ol olC C A} : W.Known W.known.string n → W.Named n [] τ →
+  | stringFull {Δ e s n τ τ' L ol olC C A} : W.Known W.known.string n → W.Named n [] τ →
       W.node e = some (.Str s) → Derives W Δ (.strList true (alloc.sync.Arc.deref s).toList L) →
       W.Known W.known.string_of_list ol → W.Named ol [] olC → Derives W Δ (.apply olC L C) →
-      Derives W Δ (.vtype .full C A) → Derives W Δ (.conv A τ) →
+      Derives W Δ (.vtype .full C A) → Derives W Δ (.conv A τ') → W.Named n [] τ' →
       Derives W Δ (.stringType .full (.str e) τ)
   | asLit {Δ v k} : Derives W Δ (.whnf v (.nat k)) → Derives W Δ (.asNat v k)
   | asZero {Δ v c us} : Derives W Δ (.whnf v (.neutral (.const c us .Constructor) [])) →

@@ -235,7 +235,7 @@ theorem neutralAppMiss_spec {W names self f elim slot v en G Δ ch es ce o}
             exact .refl _
           · exact hi1.cache.apps k r ht
         have hx2 := apps_store_extends (Rd.ofEngine names en1) apps
-        exact ⟨G1, Δ1, hg1, hframe, hi1.setApps apps hentries, hx1.trans hx2,
+        exact ⟨G1, Δ1, hg1, hframe, hi1.setApps apps hentries (TableClearable.insert_at hins), hx1.trans hx2,
           fun _ h => by cases h; exact ⟨hr.mono hx2, hres⟩⟩
     | Proj n i =>
       obtain ⟨ids, hins, hc⟩ := bind_eq_ok hc
@@ -260,7 +260,7 @@ theorem NeedsBE.neutralApp_spec (W : World) (names : verified_arena.Arena env.Na
     obtain ⟨key, hk, hd⟩ := bind_eq_ok hd
     obtain ⟨⟨probe, apps⟩, hp, hd⟩ := bind_eq_ok hd
     obtain ⟨hsub, hfound⟩ := probe_has hp
-    have hi0 := hi.setApps apps (fun k r hr => hi.cache.apps k r (hsub k r hr))
+    have hi0 := hi.setApps apps (fun k r hr => hi.cache.apps k r (hsub k r hr)) (hi.clearable.apps.probe hp)
     have hx0 := apps_store_extends (Rd.ofEngine names self) apps
     cases probe with
     | Found w =>

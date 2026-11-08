@@ -8,14 +8,14 @@ namespace Kernel.Proof.Nbe
 set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
 
-/-- String typing validates the constructor form and stores scoped evidence
-that can replay against every fitting class of the known string type. -/
+/-- String typing validates the constructor form against its named operand and stores
+scoped evidence reusable by every fitting representation of the known string name. -/
 theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hnamed : NamedEmptyBT W names)
-    (hlist : StringListBT W names fs)
-    (hconv : ConvNamedBT W names fs) :
+    (hnamed : NamedEmptyBT W names) :
     Contract.string_type W names (Proof.Core.body fs) := by
+  have hlist := stringList_of_coreBT ih
+  have hconv := convNamed_of_coreBT ih
   intro self s check out h G Δ e hinv ha hb hu
   dsimp only [Proof.Core.string_type, Proof.Core.body] at h
   obtain ⟨view, hv, h⟩ := bind_eq_ok h
@@ -186,7 +186,7 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
                         have happ := ((hatC.grow hg6.locals).grow hg7.locals).frameBT (hf6.trans hf7)
                         have hvt := (hatA.grow hg7.locals).frameBT hf7
                         exact .stringFull hkn' hnτ hnode hd hkol hnOL (happ Δ'' hc trivial hp hs)
-                          (hvt Δ'' hc trivial hp hs) (hatConv Δ'' hc trivial hp hs τ hnτ)
+                          (hvt Δ'' hc trivial hp hs) (hatConv Δ'' hc trivial hp hs) hnamedT
                       obtain ⟨⟨old, string_types⟩, hc8, h⟩ := bind_eq_ok h
                       cases Result.ok_injective h
                       have hi8 : Inv W G7 Δ7 names { en7 with s := { en7.s with string_types } } := by

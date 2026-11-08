@@ -95,6 +95,82 @@ theorem push_rigid_link {W : World} {Δ arg k D a nk C} {σs σ : CEnv} {m : Nat
       (σ.push a).cell i = some c₀' → ∃ k', k' ≤ max C nk ∧ Prov W Δ arg c₀ c₀' k' :=
   push_cell_link harg hchk hc
 
+/-- The full inference of a λ occurrence is its type: the domain evaluated
+under the environment, the captures agreeing with it. -/
+theorem infer_full_lam {W : World} {Δ σ e T s d₂ b₂} (hn : W.node e = some (.Lam d₂ b₂))
+    (h : DerivesS W Δ (.infer .full σ e T) s) :
+    ∃ D σ' e₁, DerivesS W Δ (.eval σ d₂ D) e₁ ∧ e₁ < s ∧ Agree W e σ σ' ∧ T = .lamType D σ' b₂ := by
+  cases h with
+  | lamFull hn' _ _ he _ _ _ hag =>
+    rw [hn] at hn'; cases hn'
+    exact ⟨_, _, _, he, by omega, hag, rfl⟩
+  | _ => simp_all
+
+/-- The infer-only inference of a λ occurrence is its type, its domain
+evaluated in a rescoping of the frame. -/
+theorem infer_io_lam {W : World} {Δ σ e T s d₂ b₂} (hn : W.node e = some (.Lam d₂ b₂))
+    (h : DerivesS W Δ (.infer .io σ e T) s) :
+    ∃ ps sc D σ' e₁, DerivesS W (Δ.rescope ps sc) (.eval σ d₂ D) e₁ ∧ e₁ < s ∧ Agree W e σ σ' ∧
+      T = .lamType D σ' b₂ := by
+  cases h with
+  | lamIO hn' he hag =>
+    rw [hn] at hn'; cases hn'
+    exact ⟨Δ.params, Δ.scope, _, _, _, he, by omega, hag, rfl⟩
+  | ioOfFull hf =>
+    obtain ⟨D, σ', e₁, he, hlt, hag, rfl⟩ := infer_full_lam hn hf
+    exact ⟨_, _, D, σ', e₁, he, by omega, hag, rfl⟩
+  | _ => simp_all
+
+/-- **Left coherence, core.** A generic λ type — the inner λ's domain evaluated
+under generic captures extended by a rigid variable, in a rescoping of the
+frame — corresponds to the infer-only value type of the closure β produces
+from the actual captures extended by the variable's designated argument. -/
+theorem lam_result_corr_core {W : World} {Δ arg d σ b σg Ds k C a nk d₂ b₂ D₂ σg' e₁ ps sc r τ sr sv}
+    (hc : CellsLinked W Δ arg (ClosureMentions W d b) σg σ C)
+    (harg : arg k Ds = some a) (hchk : ArgChecked W Δ Ds a nk)
+    (hn : W.node b = some (.Lam d₂ b₂))
+    (he₁ : DerivesS W (Δ.rescope ps sc) (.eval (σg.push (.rigidVar k Ds)) d₂ D₂) e₁)
+    (hag : Agree W b (σg.push (.rigidVar k Ds)) σg')
+    (hβ : DerivesS W Δ (.eval (σ.push a) b r) sr) (hv : DerivesS W Δ (.vtype .io r τ) sv) :
+    PiCorrB W Δ arg (.lamType D₂ σg' b₂) τ (max C nk + e₁ + sv) := by
+  cases hβ with
+  | lam hn'' hag' =>
+    rw [hn] at hn''; cases hn''
+    cases hv with
+    | vLamIO hd =>
+      cases hd with
+      | domLam he₂ =>
+        have hcell := push_rigid_link harg hchk hc
+        have hlink : ∀ i c₀ c₀', Mentions W b i →
+            (σg.push (.rigidVar k Ds)).cell i = some c₀ → (σ.push a).cell i = some c₀' →
+            ∃ k', k' ≤ max C nk ∧ Prov W Δ arg c₀ c₀' k' :=
+          fun i c₀ c₀' hm h₀ h₀' => hcell i c₀ c₀' (fun j hj => by subst hj; exact Or.inr hm) h₀ h₀'
+        have hsupp : ∀ i, Mentions W b i →
+            (((σg.push (.rigidVar k Ds)).cell i).isSome ↔ ((σ.push a).cell i).isSome) := by
+          intro i hm
+          cases i with
+          | zero => simp
+          | succ i => simpa using hc.2.1 i (Or.inr hm)
+        have hsub : (σg.push (.rigidVar k Ds)).subst = (σ.push a).subst := by simpa using hc.1
+        refine Or.inr ⟨_, _, _, _, b₂, max C nk + _ + _, rfl, rfl, by omega,
+          Prov.sameOcc_of_links_rescope (n := max C nk) (ps' := Δ.params) (sc' := Δ.scope) ?_
+            (fun i hm => ?_) (fun i c₀ c₀' hm h₀ h₀' => ?_) he₁ he₂,
+          ⟨?_, fun i hm => ?_, fun i c₀ c₀' hm h₀ h₀' => ?_⟩⟩
+        · rw [hsub, hag'.1]
+        · rw [← hag'.2 i (.lamD hn hm)]
+          exact hsupp i (.lamD hn hm)
+        · rw [← hag'.2 i (.lamD hn hm)] at h₀'
+          exact hlink i c₀ c₀' (.lamD hn hm) h₀ h₀'
+        · rw [← hag.1, hsub, hag'.1]
+        · rw [← hag.2 i (.lamB hn hm), ← hag'.2 i (.lamB hn hm)]
+          exact hsupp i (.lamB hn hm)
+        · rw [← hag.2 i (.lamB hn hm)] at h₀
+          rw [← hag'.2 i (.lamB hn hm)] at h₀'
+          obtain ⟨k', hk', hp⟩ := hlink i c₀ c₀' (.lamB hn hm) h₀ h₀'
+          exact ⟨k', by omega, hp⟩
+    | vPiIO hpi => exact hpi.elim
+  | _ => simp_all
+
 /-- **Left coherence.** The generic body type of a closure whose body is a λ
 corresponds to the infer-only value type of the closure β produces. -/
 theorem lam_result_corr {W : World} {Δ arg d σ b σs Ds k bt sb C a nk d₂ b₂ r τ sr sv}
@@ -104,50 +180,9 @@ theorem lam_result_corr {W : World} {Δ arg d σ b σs Ds k bt sb C a nk d₂ b�
     (hn : W.node b = some (.Lam d₂ b₂))
     (hβ : DerivesS W Δ (.eval (σ.push a) b r) sr) (hv : DerivesS W Δ (.vtype .io r τ) sv) :
     PiCorrB W Δ arg bt τ (max C nk + sb + sv) := by
-  -- The generic body type is the inner λ's type.
-  cases hb with
-  | lamFull hn' _ _ he₁ _ _ _ hag =>
-    rw [hn] at hn'; cases hn'
-    -- β gives the inner closure.
-    cases hβ with
-    | lam hn'' hag' =>
-      rw [hn] at hn''; cases hn''
-      -- Its observed type evaluates the inner domain under its captures.
-      cases hv with
-      | vLamIO hd =>
-        cases hd with
-        | domLam he₂ =>
-          have hcell := push_rigid_link harg hchk hc
-          -- The captures are linked on what the inner λ mentions.
-          have hlink : ∀ i c₀ c₀', Mentions W b i →
-              (σs.push (.rigidVar k Ds)).cell i = some c₀ → (σ.push a).cell i = some c₀' →
-              ∃ k', k' ≤ max C nk ∧ Prov W Δ arg c₀ c₀' k' :=
-            fun i c₀ c₀' hm h₀ h₀' => hcell i c₀ c₀' (fun j hj => by subst hj; exact Or.inr hm) h₀ h₀'
-          have hsupp : ∀ i, Mentions W b i →
-              (((σs.push (.rigidVar k Ds)).cell i).isSome ↔ ((σ.push a).cell i).isSome) := by
-            intro i hm
-            cases i with
-            | zero => simp
-            | succ i => simpa using hc.2.1 i (Or.inr hm)
-          have hsub : (σs.push (.rigidVar k Ds)).subst = (σ.push a).subst := by simpa using hc.1
-          refine Or.inr ⟨_, _, _, _, b₂, max C nk + _ + _, rfl, rfl, by omega,
-            Prov.sameOcc_of_links (n := max C nk) ?_ (fun i hm => ?_) (fun i c₀ c₀' hm h₀ h₀' => ?_) he₁ he₂,
-            ⟨?_, fun i hm => ?_, fun i c₀ c₀' hm h₀ h₀' => ?_⟩⟩
-          · rw [hsub, hag'.1]
-          · rw [← hag'.2 i (.lamD hn hm)]
-            exact hsupp i (.lamD hn hm)
-          · rw [← hag'.2 i (.lamD hn hm)] at h₀'
-            exact hlink i c₀ c₀' (.lamD hn hm) h₀ h₀'
-          · rw [← hag.1, hsub, hag'.1]
-          · rw [← hag.2 i (.lamB hn hm), ← hag'.2 i (.lamB hn hm)]
-            exact hsupp i (.lamB hn hm)
-          · rw [← hag.2 i (.lamB hn hm)] at h₀
-            rw [← hag'.2 i (.lamB hn hm)] at h₀'
-            obtain ⟨k', hk', hp⟩ := hlink i c₀ c₀' (.lamB hn hm) h₀ h₀'
-            exact ⟨k', by omega, hp⟩
-      | vPiIO hpi => exact hpi.elim
-    | _ => simp_all
-  | _ => simp_all
+  obtain ⟨D, σ', e₁, he, hlt, hag, rfl⟩ := infer_full_lam hn hb
+  exact (lam_result_corr_core (ps := Δ.params) (sc := Δ.scope) hc harg hchk hn he hag hβ hv).mono
+    (by omega)
 
 open Classical in
 /-- A `sameInfer` link from per-cell links bounded by `n`. -/
@@ -212,27 +247,53 @@ def ProvInterp (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Op
     (∀ P P' B X Y, PiCorrB W Δ arg P P' B → B < N → ValDenotes W R Δ θs P X →
       ValDenotes W R Δ θ P' Y → X = Y)
 
+/-- **Inference soundness, denotation part, below measure `N`**, at a
+valuation: a supplied full inference below `N` under cells that denote infers
+a type that denotes. It is the joint induction's conclusion at smaller
+measure. -/
+def InferDenotes (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (N : Nat) : Prop :=
+  ∀ σ e τ s, (∀ i c, σ.cell i = some c → ∃ X, ValDenotes W R Δ θ c X) →
+    DerivesS W Δ (.infer .full σ e τ) s → s < N → ∃ X, ValDenotes W R Δ θ τ X
+
+/-- **A certificate's generic body type denotes** under a valuation of its
+rigid variable whose source captures denote, by inference soundness at the
+certificate's own size. -/
+theorem cert_denotes {W : World} {R : Reading V} {Δ θs N} {σs : CEnv} {k Ds b bt sb}
+    (hD : InferDenotes W R Δ θs N)
+    (hcells : ∀ i c, σs.cell i = some c → ∃ X, ValDenotes W R Δ θs c X)
+    (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar k Ds)) b bt) sb) (hN : sb < N) :
+    ∃ G, ValDenotes W R Δ θs bt G := by
+  refine hD _ _ _ _ (fun i c hc => ?_) hb hN
+  cases i with
+  | zero =>
+    simp only [CEnv.cell_push_zero, Option.some.injEq] at hc
+    subst hc
+    exact ⟨_, .rigid⟩
+  | succ i => exact hcells i c (by simpa using hc)
+
 /-- **The β-produced closure's observed type is the closure type's actual
 instantiation.** A checked closure (`ClosureCert` components) whose body is a
 λ, applied by β to an argument designated for its rigid variable with
 checking evidence, returns a closure whose infer-only value type `τ` denotes
 what the actual instantiation `ta` of the closure's type at the argument
-denotes. Both coherences are interpreted below the observation's measure
-`C + C' + nk + sb + si + sv + 2`: the certificate, the designation, the
-instantiation and the observation. -/
+denotes. Both coherences, and the certificate's denotation, are interpreted
+below the observation's measure `C + C' + nk + sb + si + sv + 2`: the
+certificate, the designation, the instantiation and the observation. -/
 theorem lam_result_coherent {W : World} {R : Reading V} {Δ arg θs θ}
     {d σ b σs σt Ds k bt sb C C' a nk d₂ b₂ r τ sr sv ta si}
-    (hI : ProvInterp W R Δ arg θs θ (C + C' + nk + sb + si + sv + 2)) (hbind : Binds W R Δ arg θs θ)
+    (hI : ProvInterp W R Δ arg θs θ (C + C' + nk + sb + si + sv + 2))
+    (hD : InferDenotes W R Δ θs (C + C' + nk + sb + si + sv + 2)) (hbind : Binds W R Δ arg θs θ)
+    (hcells : ∀ i c, σs.cell i = some c → ∃ X, ValDenotes W R Δ θs c X)
     (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar k Ds)) b bt) sb)
     (hc : CellsLinked W Δ arg (ClosureMentions W d b) σs σ C)
     (hct : CellsLinked W Δ arg (fun i => Mentions W b (i + 1)) σs σt C')
     (harg : arg k Ds = some a) (hchk : ArgChecked W Δ Ds a nk)
     (hn : W.node b = some (.Lam d₂ b₂))
     (hβ : DerivesS W Δ (.eval (σ.push a) b r) sr) (hv : DerivesS W Δ (.vtype .io r τ) sv)
-    (hi : DerivesS W Δ (.infer .io (σt.push a) b ta) si) (hbt : ∃ G, ValDenotes W R Δ θs bt G) :
+    (hi : DerivesS W Δ (.infer .io (σt.push a) b ta) si) :
     ∀ X Y, ValDenotes W R Δ θ τ X → ValDenotes W R Δ θ ta Y → X = Y := by
   intro X Y hX hY
-  obtain ⟨G, hG⟩ := hbt
+  obtain ⟨G, hG⟩ := cert_denotes hD hcells hb (by omega)
   obtain ⟨hlink, hcorr⟩ := hI hbind
   have hL := lam_result_corr hb hc harg hchk hn hβ hv
   obtain ⟨n, hn', hR⟩ := lam_inst_link hb hct harg hchk hi

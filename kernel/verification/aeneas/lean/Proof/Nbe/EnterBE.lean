@@ -135,7 +135,7 @@ theorem enter_lams_loop_spec (W : World) (names : verified_arena.Arena env.NameK
       obtain ⟨hx, hok, hr, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
         extend_spec names self env2 arg env3 self1 τ a hinv.store.extended hext hτ hra
       obtain ⟨G1, hinv1, hg1, -, -, -, huenv1, href1⟩ :=
-        hinv.extend hx hok hold hnew hext2 hret hτ.isSome hra.isSome
+        hinv.extend hx hok ((extend_clearable hinv.clearable hext).extended) hold hnew hext2 hret hτ.isSome hra.isSome
           (huτ _ huo) (huas arg (List.mem_of_getElem? ha') _ huo)
       have henv : (G1.handles.env env3).Refines o :=
         href1.trans (LocalOrigin.Refines.join huτ (huas arg (List.mem_of_getElem? ha')))
@@ -188,7 +188,7 @@ theorem enter_lams_spec {W : World} {names : verified_arena.Arena env.NameKey}
   obtain ⟨hx, hok, hr, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
     extend_spec names self env arg env1 self1 τ a hinv.store.extended hext hτ hra
   obtain ⟨G1, hinv1, hg1, -, -, -, huenv1, href1⟩ :=
-    hinv.extend hx hok hold hnew hext2 hret hτ.isSome hra.isSome
+    hinv.extend hx hok ((extend_clearable hinv.clearable hext).extended) hold hnew hext2 hret hτ.isSome hra.isSome
       (huτ _ huo) (huas arg (List.mem_of_getElem? ha') _ huo)
   have henv : (G1.handles.env env1).Refines o :=
     href1.trans (LocalOrigin.Refines.join huτ (huas arg (List.mem_of_getElem? ha')))
