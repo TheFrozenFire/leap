@@ -50,7 +50,7 @@ theorem Inv.setRules {W G Δ names} {en : nbe.Engine} {n levels rhs value old me
       obtain ⟨l, hl, hr⟩ := hinv.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨hinv.world.nameKeys, ?_, hinv.world.levels, hinv.world.decls,
-      hinv.world.installer, hinv.world.known, hinv.world.natOp, hinv.world.authorized, hinv.world.levelsComplete⟩
+      hinv.world.installer, hinv.world.known, hinv.world.natOp, hinv.world.authorized, hinv.world.levelsComplete, hinv.world.natConstructors⟩
     intro view e node hv hn
     cases Result.ok_injective hv
     exact hinv.world.terms _ e node rfl hn
