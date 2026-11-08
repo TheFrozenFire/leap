@@ -354,7 +354,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const recField = (n: ts.Node) => c && ts.isPropertyAccessExpression(n) && ts.isPropertyAccessExpression(strip(n.expression)) &&
       strip((strip(n.expression) as ts.PropertyAccessExpression).expression).kind === ts.SyntaxKind.ThisKeyword &&
       c.fields.find(fl => fl.name === (strip(n.expression) as ts.PropertyAccessExpression).name.text)?.ty.k === 'rec';
-    const scan = (n: ts.Node) => { if (ts.isNewExpression(n) || recField(n)) over = true; ts.forEachChild(n, scan); };
+    const scan = (n: ts.Node) => {
+      if ((ts.isNewExpression(n) && ts.isIdentifier(n.expression) && classes.has(n.expression.text)) || recField(n)) over = true;
+      ts.forEachChild(n, scan);
+    };
     unitRoots(d).forEach(scan);
     if (over || (c && isCtor(d) && !newArrayField(c))) unlinkedUnits.add(nameOf(d));
   }
