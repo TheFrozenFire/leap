@@ -27,9 +27,10 @@ function runLean(source) {
 }
 
 const blocked = [
-  ['counting_sort.ts', 'verification supports numbers, Booleans, strings, records and arrays of these, not any'],
+  ['counting_sort.ts', 'verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays, not any'],
   ['cycle_sort.ts', 'cannot find a measure for this loop; add a @decreases tag'],
   ['quick_sort.ts', 'unsupported Math.random'],
+  ['bellman_ford.ts', 'verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays'],
 ];
 
 try {
