@@ -29,9 +29,8 @@ fn command() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("build-env") => {
-            // build-env EXPORT META DIR: the snapshot of an exported environment with its elaboration data.
-            let f = std::fs::File::open(&args[2]).expect("open export");
-            let (mut st, env) = ingest::build(std::io::BufReader::with_capacity(1 << 22, f));
+            // build-env MODULES META DIR: the snapshot of an environment exported per module with its elaboration data.
+            let (mut st, env) = ingest::build(std::path::Path::new(&args[2]));
             let env_names = st.names.len() as u32;
             let m = std::fs::File::open(&args[3]).expect("open meta");
             let info = info::Info::load(&mut st.names, std::io::BufReader::new(m));
@@ -101,7 +100,7 @@ fn command() {
             probe::run(&mut m);
         }
         _ => {
-            eprintln!("usage: leap-elab build-env EXPORT META DIR");
+            eprintln!("usage: leap-elab build-env MODULES META DIR");
             std::process::exit(2);
         }
     }

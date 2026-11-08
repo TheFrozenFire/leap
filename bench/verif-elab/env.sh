@@ -2,7 +2,8 @@
 # env.sh PROJECT IMPORTS OUT: export the environment a verification corpus elaborates against.
 #
 # IMPORTS is the imports.txt that corpus.sh wrote. Writes OUT/export.ndjson (the environment's
-# constants, from ../term-elab/export, lean4export with binder names and infos kept), OUT/meta.jsonl
+# constants, from ../term-elab/export, lean4export with binder names and infos kept, which the gate's kernel
+# reads), OUT/modules (each module's records in binary, which leap-elab build-env reads), OUT/meta.jsonl
 # (the elaboration data of ../term-elab/TermElab.lean `meta`) and OUT/lean-path.txt (the project's
 # LEAN_PATH, where leap-elab's meta layer finds the IR, elab/META.md).
 set -euo pipefail
@@ -18,4 +19,5 @@ export LEAN_PATH=$(cd "$project" && lake env printenv LEAN_PATH)
 echo "$LEAN_PATH" > "$out/lean-path.txt"
 cd "$project"
 "$harness/export/.lake/build/bin/leapexport" $(cat "$imports") > "$out/export.ndjson"
+"$harness/export/.lake/build/bin/leapexport" --modules="$out/modules" $(cat "$imports")
 "$lean" --run "$harness/TermElab.lean" meta "$out/meta.jsonl" $(cat "$imports")
