@@ -101,7 +101,7 @@ def KeyEnvSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
 /-- Store construction obligation for named constants at represented universe arguments. -/
 def NamedSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self n (levels : Slice U32) v self', nbe.Engine.named self n levels = ok (v, self') →
-    ∀ G Δ us, Inv W G Δ names self →
+    ∀ G Δ us, Inv W G Δ names self → (∃ nm, Spec.CNameReads self.env n nm) →
       List.Forall₂ (Rd.ofEngine names self).LvlReads levels.val us →
       EnginePost W names G Δ self (.Ok v, self') (fun _ G' R r =>
         ∃ a, ReadsVal R r a ∧ Closed a ∧ G'.handles.val r = .independent ∧ W.Named n us a)
@@ -199,7 +199,8 @@ def SubstListSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
 /-- Constant interning returns an independent neutral with a class fitting the world. -/
 def ConstantSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self n l v self', nbe.Engine.constant self n l = ok (v, self') → ∀ G Δ us,
-    Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads l us →
+    Inv W G Δ names self → (∃ nm, Spec.CNameReads self.env n nm) →
+    (Rd.ofEngine names self).LvlsReads l us →
     StoreOpPost W names G Δ self v self' (fun _ G' R v =>
       ∃ c, W.ClassFits n c ∧ ReadsVal R v (.neutral (.const n us c) []) ∧
         G'.handles.val v = .independent)

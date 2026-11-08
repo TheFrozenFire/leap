@@ -21,8 +21,8 @@ theorem name_list_eq_spec : Model.EqSpec
 
 /-- A level-list reader preserves its levelwise reading. -/
 theorem view_levels_spec {view : nbe.View} {names levels us ls}
-    (hr : Rd.LvlsReads ⟨names, view.s⟩ levels us) (h : nbe.View.levels view levels = ok ls) :
-    List.Forall₂ (Rd.LvlReads ⟨names, view.s⟩) ls.val us := by
+    (hr : Rd.LvlsReads ⟨names, view.s, view.env⟩ levels us) (h : nbe.View.levels view levels = ok ls) :
+    List.Forall₂ (Rd.LvlReads ⟨names, view.s, view.env⟩) ls.val us := by
   unfold nbe.View.levels at h
   simp only [lift, bind_ok] at h
   obtain ⟨ls', hl, hr⟩ := hr
@@ -33,10 +33,10 @@ theorem view_levels_spec {view : nbe.View} {names levels us ls}
 
 /-- Definition memos do not change any representation data. -/
 theorem StoreExtends.setUnfolded (R : Rd) (memo) :
-    StoreExtends R ⟨R.names, { R.s with unfolded := memo }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with unfolded := memo }, R.environment⟩ :=
   ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Recording an independently evaluated definition preserves the full invariant. -/
 theorem Inv.setUnfolded {W G Δ names} {en : nbe.Engine} {n levels value old memo}
@@ -53,7 +53,7 @@ theorem Inv.setUnfolded {W G Δ names} {en : nbe.Engine} {n levels value old mem
       Evidence W G.locals .independent (.eval (CEnv.root d.params us) body a)) :
     Inv W G Δ names { en with s := { en.s with unfolded := memo } } := by
   have hx := StoreExtends.setUnfolded (Rd.ofEngine names en) memo
-  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore⟩
+  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨hinv.frame.depth, hinv.frame.scope, hinv.frame.params, hinv.frame.context,
       ?_, hinv.frame.rigidFree, ?_, hinv.frame.termLocals, hinv.frame.recorded⟩
     · intro i l hl

@@ -22,6 +22,8 @@ pub enum DeclKind {
     Def,
     Abbrev,
     Instance,
+    /// An opaque constant (a `partial def`).
+    Opaque,
 }
 
 pub struct Elaborated {
@@ -29,6 +31,14 @@ pub struct Elaborated {
     pub ty: Expr,
     pub value: Expr,
     pub kind: DeclKind,
+    /// The number of auxiliary declarations added before the declaration itself.
+    pub aux_before: usize,
+}
+
+/// An entry of the elaboration data an auxiliary declaration replaced.
+pub enum AuxRestore {
+    Matcher(Name, Option<crate::info::MatcherInfo>),
+    Red(Name, Option<crate::info::Red>),
 }
 
 /// A declaration the elaboration of the current one added (a matcher, a `where` helper, an equation lemma), under
@@ -38,24 +48,44 @@ pub struct AuxDecl {
     pub lparams: Vec<Name>,
     pub ty: Expr,
     pub value: Expr,
-    /// The reducibility hints of a definition, `None` for a theorem.
-    pub hints: Option<crate::env::Hints>,
+    pub kind: AuxKind,
+}
+
+/// What an auxiliary declaration is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuxKind {
+    Thm,
+    /// A definition with its reducibility hints.
+    Def(crate::env::Hints),
+    Opaque,
 }
 
 impl<C: Core> Elab<C> {
-    /// Add an auxiliary declaration of the current declaration (a matcher when `matcher` is given): later
-    /// elaboration sees it in place of the hidden stock constant of the same name, and the gate checks it.
-    pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>) {
-        let kind = match d.hints {
-            None => crate::env::Kind::Thm { value: d.value },
-            Some(hints) => crate::env::Kind::Def { value: d.value, hints },
+    /// Add an auxiliary declaration of the current declaration (a matcher when `matcher` is given, with the
+    /// reducibility `red`): later elaboration sees it in place of the hidden stock constant of the same name, and
+    /// the gate checks it.
+    pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
+        let kind = match d.kind {
+            AuxKind::Thm => crate::env::Kind::Thm { value: d.value },
+            AuxKind::Def(hints) => crate::env::Kind::Def { value: d.value, hints },
+            AuxKind::Opaque => crate::env::Kind::Opaque { value: d.value },
         };
         self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: false });
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
-            self.aux_matchers.push((d.name, prev));
+            self.aux_restore.push(AuxRestore::Matcher(d.name, prev));
+        }
+        if let Some(r) = red {
+            let prev = self.m.info_mut().red.insert(d.name, r);
+            self.aux_restore.push(AuxRestore::Red(d.name, prev));
         }
         self.aux_decls.push(d);
+    }
+
+    /// Add a constant realized for an older declaration (an equation lemma Lean makes on demand): later elaboration
+    /// of the current declaration sees it, and it is not the command's own, so the gate does not check it.
+    pub fn add_realized(&mut self, c: crate::env::Const) {
+        self.m.add_aux(c);
     }
 
     /// The hints Lean gives a definition it adds with `mkDefinitionValInferringUnsafe` and regular hints:
@@ -500,7 +530,7 @@ impl<C: Core> Elab<C> {
             return err(format!("elaborated term mentions free variables {}", names.join(", ")));
         }
         let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
-        Ok(Elaborated { lparams, ty: fty, value: fval, kind })
+        Ok(Elaborated { lparams, ty: fty, value: fval, kind, aux_before: self.aux_decls.len() })
     }
 
     /// Lean's `withAutoBoundImplicit`: run `k`; when it meets an unbound name that may be bound

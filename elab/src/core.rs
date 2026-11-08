@@ -59,8 +59,6 @@ pub trait Core {
     fn cfg_mut(&mut self) -> &mut Cfg;
     /// Fuel for the current declaration; false when it is spent.
     fn tick(&mut self) -> bool;
-    fn qlog_start(&mut self, index: usize);
-    fn qlog_finish(&mut self);
 
     // Local contexts.
     fn lctx(&self) -> Ctx;
@@ -71,6 +69,8 @@ pub trait Core {
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx;
+    /// The context `c` extended by the existing fvar `x`.
+    fn ctx_push(&mut self, c: Ctx, x: u32) -> Ctx;
 
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
@@ -149,8 +149,6 @@ pub trait Core {
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>>;
     /// Whether the current declaration sees entries module `m` added (see `Meta::visible_module`).
     fn visible_module(&self, m: u32) -> bool;
-    /// Elaborate the following declarations against `module`'s environment (see `Meta::enter_module`).
-    fn enter_module(&mut self, module: Name);
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -208,7 +206,7 @@ impl Core for Meta {
         Meta::reset(self)
     }
     fn set_hidden(&mut self, hidden: &[Name]) {
-        self.hidden = hidden.to_vec();
+        self.set_hidden_names(hidden);
     }
     fn add_aux(&mut self, c: Const) {
         self.aux.push(c);
@@ -227,12 +225,6 @@ impl Core for Meta {
     }
     fn tick(&mut self) -> bool {
         Meta::tick(self)
-    }
-    fn qlog_start(&mut self, index: usize) {
-        Meta::qlog_start(self, index)
-    }
-    fn qlog_finish(&mut self) {
-        Meta::qlog_finish(self)
     }
 
     fn lctx(&self) -> Ctx {
@@ -258,6 +250,9 @@ impl Core for Meta {
     }
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
         Meta::ctx_erase(self, c, xs)
+    }
+    fn ctx_push(&mut self, c: Ctx, x: u32) -> Ctx {
+        Meta::push_node_pub(self, c, x)
     }
 
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr {
@@ -445,9 +440,6 @@ impl Core for Meta {
     }
     fn visible_module(&self, m: u32) -> bool {
         Meta::visible_module(self, m)
-    }
-    fn enter_module(&mut self, module: Name) {
-        Meta::enter_module(self, module)
     }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
         Meta::dt_path(self, e)

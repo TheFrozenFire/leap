@@ -50,7 +50,7 @@ theorem apply_elims_loop_footprint_body (W : World) (names : verified_arena.Aren
           n hp hap (by intro b hm; rcases List.mem_append.mp hm with hm | hm
                        · exact hxp b hm
                        · obtain rfl := List.mem_singleton.mp hm; exact hep.1) hep.2
-      | @proj k i =>
+      | @proj k i hnm =>
         obtain ⟨slice, hslice, hstep⟩ := bind_eq_ok hstep
         cases Result.ok_injective hslice
         obtain ⟨⟨r, self1⟩, hmany, hstep⟩ := bind_eq_ok hstep
@@ -83,9 +83,9 @@ theorem apply_elims_loop_footprint_body (W : World) (names : verified_arena.Aren
             subst prep
             obtain ⟨⟨rproj, self3⟩, hproject, hstep⟩ := bind_eq_ok hstep
             obtain ⟨hfp3, hp3, hpr3⟩ := ih.project_footprint self2 val2 k i _ hproject G2 Δ2 b'
-              hinv2 hr hbr (hu _ ((hf1.trans hf2).allows huo)) n hinv2.prefixes hbp'
+              hinv2 hr hbr (hu _ ((hf1.trans hf2).allows huo)) (hnm.imp fun _ h => (hx1.trans hx2).cname h) n hinv2.prefixes hbp'
             obtain ⟨G3, Δ3, hg3, hf3, hinv3, hx3, hq3⟩ :=
-              ih.project self2 val2 k i _ hproject G2 Δ2 b' hinv2 hr hbr (hu _ ((hf1.trans hf2).allows huo))
+              ih.project self2 val2 k i _ hproject G2 Δ2 b' hinv2 hr hbr (hu _ ((hf1.trans hf2).allows huo)) (hnm.imp fun _ h => (hx1.trans hx2).cname h)
             cases rproj with
             | Err err =>
               cases Result.ok_injective hstep

@@ -50,10 +50,10 @@ theorem countOnes_masked (m i : Nat) (hi : i < 64) :
 
 theorem lookup_loop_spec (names : verified_arena.Arena env.NameKey) (t : term.Terms)
     (s : nbe.Store) (e : env.Environment) (k : nbe.Known) (v : nbe.V) {W : World} {H : Handles}
-    (hH : HandlesOK W H ⟨names, s⟩) :
+    (hH : HandlesOK W H ⟨names, s, e⟩) :
     ∀ env i, nbe.View.lookup_loop t s e k env i = ok (.Ok v) →
-      ∀ σ, EnvRep ⟨names, s⟩ env σ → i.val < σ.cells.length →
-        (∃ a, σ.cell i.val = some a ∧ ReadsVal ⟨names, s⟩ v a) ∧ (H.val v).Refines (H.env env) := by
+      ∀ σ, EnvRep ⟨names, s, e⟩ env σ → i.val < σ.cells.length →
+        (∃ a, σ.cell i.val = some a ∧ ReadsVal ⟨names, s, e⟩ v a) ∧ (H.val v).Refines (H.env env) := by
   partial_induct nbe.View.lookup_loop
   intro loop ih env i h σ hσ hi
   obtain ⟨j, hj, h⟩ := bind_eq_ok h
@@ -62,7 +62,7 @@ theorem lookup_loop_spec (names : verified_arena.Arena env.NameKey) (t : term.Te
   obtain ⟨node, hnode, h⟩ := bind_eq_ok h
   have hnode' := vec_index hnode
   rw [U32.cast_Usize_val_eq] at hnode'
-  have henv : Rd.envAt ⟨names, s⟩ env =
+  have henv : Rd.envAt ⟨names, s, e⟩ env =
       some ⟨node.parent, node.value, node.len, node.subst, node.frame⟩ := by
     simp [Rd.envAt, hnode']
   obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
@@ -193,9 +193,9 @@ theorem lookup_loop_spec (names : verified_arena.Arena env.NameKey) (t : term.Te
 a value reading as the variable's cell, usable wherever the environment is. -/
 theorem lookup_spec {names : verified_arena.Arena env.NameKey} {view : nbe.View} {env : nbe.EnvId}
     {i : Std.U32} {v : nbe.V} {σ : CEnv} {W : World} {H : Handles}
-    (hH : HandlesOK W H ⟨names, view.s⟩) (h : nbe.View.lookup view env i = ok (.Ok v))
-    (hσ : EnvRep ⟨names, view.s⟩ env σ) :
-    (∃ a, σ.cell i.val = some a ∧ ReadsVal ⟨names, view.s⟩ v a) ∧ (H.val v).Refines (H.env env) := by
+    (hH : HandlesOK W H ⟨names, view.s, view.env⟩) (h : nbe.View.lookup view env i = ok (.Ok v))
+    (hσ : EnvRep ⟨names, view.s, view.env⟩ env σ) :
+    (∃ a, σ.cell i.val = some a ∧ ReadsVal ⟨names, view.s, view.env⟩ v a) ∧ (H.val v).Refines (H.env env) := by
   unfold nbe.View.lookup at h
   obtain ⟨j, hj, h⟩ := bind_eq_ok h
   simp only [lift] at hj

@@ -1,5 +1,6 @@
 import Proof.Nbe.ConversionEffects
 import Proof.Nbe.LevelPrimitives
+import Proof.Nbe.UnderTelescope
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -10,7 +11,7 @@ set_option maxHeartbeats 2000000
 
 /-- A positive runtime Π test identifies a Π code. -/
 theorem isPi_of_test {names} {view : nbe.View} {p P}
-    (hr : ReadsVal ⟨names, view.s⟩ p P)
+    (hr : ReadsVal ⟨names, view.s, view.env⟩ p P)
     (h : nbe.View.is_pi view p = ok true) : IsPi P := by
   cases hr with
   | pi | lamType => trivial
@@ -35,8 +36,7 @@ theorem signature_shift_bit {k : U32} {bit : U64} (hk : k.val < 64)
 /-- Telescope scanning derives a certificate for every proof-argument bit;
  the binder primitive supplies its continuation specification. -/
 theorem telescope_signature_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hUnder : NeedsBC.TelescopeBinderSpec W names fs) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.telescope_signature W names (Proof.Core.body fs) := by
   intro self t k out h G Δ T hi ht hb hu
   dsimp only [Proof.Core.telescope_signature, Proof.Core.body] at h
@@ -175,7 +175,7 @@ theorem telescope_signature_body (W : World) (names : verified_arena.Arena env.N
               have hpair : (G7.pairOrigin p dom).Refines (G.handles.val t) :=
                 LocalOrigin.Refines.join huP7 huD7
               obtain ⟨G8, Δ8, hg8, hf8, hi8, hs8, hq8⟩ :=
-                hUnder ih.telescope_signature_closure_call_once en7 dom p k _ hc8 G7 Δ7 P D hi7
+                under_telescope_spec W names fs ih.telescope_signature_closure_call_once en7 dom p k _ hc8 G7 Δ7 P D hi7
                   (hp.mono hs47) (hd.mono (hs6.trans hs7))
                   (by rw [hf07.depth]; exact hscP Δ.depth hb)
                   (by rw [hf07.depth]; exact hscD Δ.depth (hscP Δ.depth hb))

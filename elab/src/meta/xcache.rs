@@ -111,18 +111,18 @@ impl Meta {
     /// and the declaration that stored it did not read an auxiliary declaration of its own.
     pub fn shared_readable(&self, found: &super::Found) -> bool {
         let f = found.borrow();
-        !f.aux && !self.hidden.iter().any(|&h| f.contains(h))
+        !f.aux && !self.hidden_names().any(|h| f.contains(h))
     }
 
     /// Whether a hidden constant is an instance or a prefix of one, so that it may hide instances.
     pub(crate) fn hidden_may_be_instance(&mut self) -> bool {
-        let Some(&h) = self.hidden.first() else { return false };
+        let Some(h) = self.hidden else { return false };
         if let Some((n, inst)) = self.xcache.hidden_inst
             && n == h
         {
             return inst;
         }
-        let inst = self.hidden.iter().any(|h| self.xcache.inst_prefixes.contains(h));
+        let inst = self.hidden_names().any(|h| self.xcache.inst_prefixes.contains(&h));
         self.xcache.hidden_inst = Some((h, inst));
         inst
     }

@@ -16,7 +16,7 @@ theorem unfold_body (W : World) (names : verified_arena.Arena env.NameKey)
   obtain ⟨_, _, heq, hh, hsp⟩ := reads_neutral hv ha
   obtain ⟨rfl, rfl⟩ := CVal.neutral.inj heq
   cases hh with
-  | const hus =>
+  | const hnm hus =>
     dsimp only [Proof.Core.unfold, Proof.Core.body] at h
     obtain ⟨⟨r, en1⟩, hnat, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=

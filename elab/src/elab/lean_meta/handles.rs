@@ -61,6 +61,8 @@ pub struct Handles {
     pub mvar_of: FxHashMap<NameKey, u32>,
     pub lmvar_name: FxHashMap<u32, O>,
     pub lmvar_of: FxHashMap<NameKey, u32>,
+    /// The engine's universe metavariables in the order they got Lean names.
+    pub lmvar_log: Vec<u32>,
     /// Lean's constructors of `Expr` (by tag) and `Level`, which compute `data`.
     pub expr_ctor: [u32; 12],
     pub level_ctor: [u32; 6],
@@ -87,6 +89,7 @@ impl Handles {
         self.mvar_of.clear();
         self.lmvar_name.clear();
         self.lmvar_of.clear();
+        self.lmvar_log.clear();
     }
 }
 
@@ -165,6 +168,9 @@ pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> O {
     var_name(&mut h.hs.mvar_name, &mut h.hs.mvar_of, "_leap_mvar", i)
 }
 pub fn lmvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> O {
+    if !h.hs.lmvar_name.contains_key(&i) {
+        h.hs.lmvar_log.push(i);
+    }
     var_name(&mut h.hs.lmvar_name, &mut h.hs.lmvar_of, "_leap_lmvar", i)
 }
 

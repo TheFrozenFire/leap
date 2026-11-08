@@ -113,7 +113,7 @@ theorem step_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
             exact .stepLocal (hatB' d hc ho hps hss) (hatC d hc ho hps hss)
   | Const n levels cls =>
     cases hh with
-    | const hus =>
+    | const hnm hus =>
       cases cls <;> dsimp! at h
       all_goals first
         | exact ih.unfold self v n levels sp out h G Δ _ es hinv hv ha hb hu
