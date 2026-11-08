@@ -115,9 +115,9 @@ At a positive universe the kernel fires iota and quotient eliminators without co
 - `ProvenanceEta.lean`: iota on A's η-expanded neutral major against B's constructor major (`iota_eta_ctor_link`, fields by `eta_field_link`).
 - `ProvenanceGap.lean`: a designated argument needs checking evidence (`ArgChecked`, recorded by `rigidArg`): a neutral argument of an unrelated Π type satisfies λ-only compatibility vacuously and would link Π types with different domains, but has no checking evidence (`unchecked`). Checked applications record the evidence (`DerivesS.app_full_checked`, `DerivesS.spine_full_checked`). A checked designation still links Π types with different domain terms, which a recorded comparison joins (`corr_too_strong`).
 - `ProvenanceInfer.lean`: the bound-variable case of `sameInfer` at a designated argument, joined through its checking evidence (`pi_sameInfer_bound`, from `ConvReach` and `TypeJoin`).
-- `ProvenanceNative.lean`: a native comparison against a δ run exposes the same Boolean constructor (`ctor_native_bool`), from the authorization's correctness (`AuthorizedMeaning`), B's run's soundness (`WhnfSound`) and the Boolean observation (`BoolObservation`).
+- `ProvenanceNative.lean`: a native comparison against a δ run exposes the same Boolean constructor (`ctor_native_bool`), from the authorization's correctness (`AuthorizedMeaning`), B's run's soundness (`WhnfSound`) and the Boolean observation (`BoolObservation`); a native numeral against a δ run is the same literal (`lit_native_nat`), or `Nat.zero`, or `Nat.succ` of a field representing the predecessor (`ctor_native_nat`), by the numeral observation (`NatObservation`).
 
-Open cases: the simulation statements themselves (the mutual evaluation, inference and reduction simulation, including the `sameOcc` and `sameInfer` cases); a native numeral against a δ-computed constructor (`litNat` majors); η-expansion of B's major or of both majors, and projections inside tag spines (through `projRel`); quotient iota (`QuotMk` exposure); literal majors on both sides.
+Open cases: the simulation statements themselves (the mutual evaluation, inference and reduction simulation, including the `sameOcc` and `sameInfer` cases); the use of numeral observations in iota on `litNat` majors (a field representing a numeral is a semantic observation, not a provenance link); η-expansion of B's major or of both majors, and projections inside tag spines (through `projRel`); quotient iota (`QuotMk` exposure); literal majors on both sides.
 
 ## Readiness of infer-only callers
 
@@ -209,7 +209,7 @@ Remaining, by owner:
 - Installer and checker: `NeedsBR.DefinitionSyntaxSpec`, `ConstructorFieldsBound`, `NeedsBE.InstallerTermsScoped`, `Needs.StoreInvariantRebind`, `Needs.CheckerInitialization`, and `Inv` at engine creation, including `WorldMatches.natConstructors`, `storage` and `environment`.
 - Reader: `NeedsBE.ReaderTermsScoped`, `EntryPrefixSpec`.
 - Levels: `NeedsBE.WorldLevelConstruction`.
-- Native package (NAT), for the provenance simulation: the known-constant clauses of `ReductionWF` (`boolCtor`, `stringCtor`, `charNotSucc`); `AuthorizedMeaning` and `BoolObservation` (`ProvenanceNative.lean`).
+- Native package (NAT), for the provenance simulation: the known-constant clauses of `ReductionWF` (`boolCtor`, `stringCtor`, `charNotSucc`); `AuthorizedMeaning`, `BoolObservation` and `NatObservation` (`ProvenanceNative.lean`).
 - Installer (IND1), for the provenance simulation: the recursor clauses of `ReductionWF` (`kLike`, `ruleCtor`).
 
 `fresh_spec` in `Fresh.lean` proves `NeedsBC.FreshSpec` against the generated allocator. Cache hits recover the rigid level, type and usable origin from `CacheOK.vars`; cache misses append a slot with the type handle's origin and preserve the variable interning table. Read-back and congruence binder bodies use this theorem directly.

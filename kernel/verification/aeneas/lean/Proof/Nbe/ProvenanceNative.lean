@@ -21,7 +21,15 @@ the denotation of the application (`WhnfSound`, for B's supplied run); the
 authorization's correctness theorem (`AuthorizedMeaning`, the native package's
 `Native.BinaryMeaning` for authorized constants) says the application denotes
 the native result's constructor; and distinct Boolean constructors, which
-take no fields, denote distinctly (`BoolObservation`). -/
+take no fields, denote distinctly (`BoolObservation`).
+
+Numeric results are observed in either representation. When the δ run reaches
+a literal, it is the native result (`lit_native_nat`); when it reaches a
+constructor of the natural numbers, it is `Nat.zero` with no fields for a zero
+result, or `Nat.succ` applied to one field representing the predecessor
+(`ctor_native_nat`). Typed injectivity of numerals and of the successor
+(`NatObservation`) recovers these observations. Neither lemma names a run:
+either run may be the native one. -/
 
 universe v
 
@@ -95,5 +103,82 @@ theorem ctor_native_bool {W : World} {R : Reading V} {Δ θ arg B} (hsw : SemWor
   rw [hZ] at hr'
   obtain ⟨rfl, rfl⟩ := hobs.distinct Δ θ k k' us' es' X hk hsib hX hr'
   exact ⟨_, [], us', [], [], rfl, rfl, rfl, fun j e e' he => by simp at he⟩
+
+/-- A constructor of the natural numbers: a constructor recorded with the
+parent of a known numeral constructor. -/
+def IsNatCtor (W : World) (k' : Std.U32) : Prop :=
+  ∃ kn cd i p f dk p' f', (W.Known W.known.nat_zero kn ∨ W.Known W.known.nat_succ kn) ∧
+    W.decl k' = some cd ∧ cd.kind = .Constructor i p f ∧ W.decl kn = some dk ∧
+    dk.kind = .Constructor i p' f'
+
+/-- A value represents the numeral `j`: every denotation of it is `j`'s. -/
+def NatRep (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (x : CVal) (j : Nat) : Prop :=
+  ∀ X, ValDenotes W R Δ θ x X → R.NatDen θ.φ j X
+
+/-- **The numeral observation**, a model obligation: numerals denote, and
+injectively; a constructor of the natural numbers applied to fields denotes the
+numeral `k` only as `Nat.zero` with no fields when `k = 0`, and as `Nat.succ`
+applied to one field representing the predecessor otherwise. -/
+structure NatObservation (W : World) (R : Reading V) : Prop where
+  denotes : ∀ φ k, ∃ X, R.NatDen φ k X
+  injective : ∀ φ k k' X, R.NatDen φ k X → R.NatDen φ k' X → k = k'
+  ctor : ∀ Δ θ k k' us' es' Z, IsNatCtor W k' →
+    ValDenotes W R Δ θ (.neutral (.const k' us' .Constructor) es') Z → R.NatDen θ.φ k Z →
+    (k = 0 ∧ W.Known W.known.nat_zero k' ∧ es' = []) ∨
+    (∃ j x, k = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x] ∧ NatRep W R Δ θ x j)
+
+/-- A δ run of an authorized constant on arguments representing `x` and `y`
+keeps the denotation of a native numeral result. -/
+theorem native_delta_numeral {W : World} {R : Reading V} {Δ θ} (hsw : SemWorld W R)
+    (hws : WhnfSound W R) (hfr : FrameSat W R Δ θ) (hauth : AuthorizedMeaning W R)
+    (hobs : NatObservation W R) {n us c' d op x y v a' b' Z r'}
+    (ha : W.authorized n) (hop : W.natOp n = some op) (hd : W.decl n = some d)
+    (hl : d.params.length = us.length) (hres : NativeResult W op x y (.nat v))
+    (hgood : Good W R Δ θ (.neutral (.const n us c') [.app a', .app b']))
+    (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
+    (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
+    (hB : WhnfD W Δ (.neutral (.const n us c') [.app a', .app b']) r') :
+    ValDenotes W R Δ θ r' Z ∧ R.NatDen θ.φ v Z := by
+  obtain ⟨-, hr'⟩ := hws Δ θ _ _ Z hsw hfr hgood hden hpt hB
+  refine ⟨hr', ?_⟩
+  obtain ⟨F, B', hF, hB', rfl⟩ := ValDenotes.app_inv (es := [.app a']) hden
+  obtain ⟨C, A', hC, hA', rfl⟩ := ValDenotes.app_inv (es := []) hF
+  have hm := hauth n d op us θ.φ C ha hop hd hl hC.const_inv
+  obtain ⟨X, hX⟩ := hobs.denotes θ.φ v
+  have := Native.binaryMeaning_nativeResult (Δ := Δ) (θ := θ) hm hres (hx _ hA') (hy _ hB') (.nat hX)
+  simp only [appN, List.foldl] at this
+  rw [this]
+  exact hX
+
+/-- **A native numeral against a δ run reaching a literal: the same literal.** -/
+theorem lit_native_nat {W : World} {R : Reading V} {Δ θ} (hsw : SemWorld W R)
+    (hws : WhnfSound W R) (hfr : FrameSat W R Δ θ) (hauth : AuthorizedMeaning W R)
+    (hobs : NatObservation W R) {n us c' d op x y v v' a' b' Z}
+    (ha : W.authorized n) (hop : W.natOp n = some op) (hd : W.decl n = some d)
+    (hl : d.params.length = us.length) (hres : NativeResult W op x y (.nat v))
+    (hgood : Good W R Δ θ (.neutral (.const n us c') [.app a', .app b']))
+    (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
+    (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
+    (hB : WhnfD W Δ (.neutral (.const n us c') [.app a', .app b']) (.nat v')) : v' = v := by
+  obtain ⟨hr', hv⟩ := native_delta_numeral hsw hws hfr hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB
+  exact hobs.injective _ _ _ _ hr'.nat_inv hv
+
+/-- **A native numeral against a δ run reaching a constructor: zero with no
+fields, or the successor of a field representing the predecessor.** -/
+theorem ctor_native_nat {W : World} {R : Reading V} {Δ θ} (hsw : SemWorld W R)
+    (hws : WhnfSound W R) (hfr : FrameSat W R Δ θ) (hauth : AuthorizedMeaning W R)
+    (hobs : NatObservation W R) {n us c' d op x y v a' b' Z k' us' es'}
+    (ha : W.authorized n) (hop : W.natOp n = some op) (hd : W.decl n = some d)
+    (hl : d.params.length = us.length) (hres : NativeResult W op x y (.nat v))
+    (hgood : Good W R Δ θ (.neutral (.const n us c') [.app a', .app b']))
+    (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
+    (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
+    (hB : WhnfD W Δ (.neutral (.const n us c') [.app a', .app b'])
+      (.neutral (.const k' us' .Constructor) es'))
+    (hnat : IsNatCtor W k') :
+    (v = 0 ∧ W.Known W.known.nat_zero k' ∧ es' = []) ∨
+      (∃ j x', v = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x'] ∧ NatRep W R Δ θ x' j) := by
+  obtain ⟨hr', hv⟩ := native_delta_numeral hsw hws hfr hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB
+  exact hobs.ctor Δ θ v k' us' es' Z hnat hr' hv
 
 end Kernel.Proof.Nbe
