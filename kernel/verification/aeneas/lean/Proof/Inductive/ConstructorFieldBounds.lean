@@ -16,13 +16,6 @@ def ConstructorFieldsInvariant (environment : env.Environment) : Prop :=
   ∀ handle declaration, lookupDecl environment handle = ok (some declaration) →
     ConstructorFieldsGood declaration
 
-/-- The accepted checking telescope bounds the declared count directly from its stored source type, independently of generation's separate field opening. -/
-theorem CheckedConstructorTelescope.fields_bound {before after ctor inds params levels result names source reflexive}
-    (witness : CheckedConstructorTelescope before ctor inds params levels result names source)
-    (checked : inductive.check_ctor before ctor inds params levels result names = ok (.Ok reflexive, after)) :
-    ctor.fields.val ≤ U32.max :=
-  constructor_fields_bound witness.sourceInvariant.terms witness.sourceRead (witness.count checked).symm
-
 /-- Exact fresh installation retains earlier constructor bounds and adds the package's bounds. -/
 theorem DeclarationAdditions.constructorFields {before after declarations}
     (effect : DeclarationAdditions before after declarations)

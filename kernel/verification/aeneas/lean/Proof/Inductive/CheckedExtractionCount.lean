@@ -45,6 +45,14 @@ theorem CheckedConstructorTelescope.count {before after ctor inds params levels 
   have openedCount := witness.opening.full_count (by intro accumulated domain impossible; cases impossible)
   exact openedCount.symm.trans (lengths.symm.trans count)
 
+/-- The accepted checking telescope's exact source arity bounds the constructor metadata independently of subsequent field extraction. -/
+theorem CheckedConstructorTelescope.fields_bound {before after ctor inds params levels result names source reflexive}
+    (witness : CheckedConstructorTelescope before ctor inds params levels result names source)
+    (checked : inductive.check_ctor before ctor inds params levels result names = ok (.Ok reflexive, after)) :
+    ctor.fields.val ≤ U32.max :=
+  constructor_fields_bound witness.sourceInvariant.terms witness.sourceRead (witness.count checked).symm
+
+
 /-- The accepted checking telescope and generation's actual extraction agree on the declared field count. Only their common source reading and the checked parameter count connect the two separately allocated telescopes. -/
 theorem ConstructorFieldsWitness.count_of_checked_telescope
     {params ctor arguments before after inds checkedParams levels result names reflexive}
