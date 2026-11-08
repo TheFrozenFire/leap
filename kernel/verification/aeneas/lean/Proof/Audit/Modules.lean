@@ -813,6 +813,7 @@ import Proof.Nbe.ProjectionSelectBT
 import Proof.Nbe.ProjectionSupportBT
 import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
+import Proof.Nbe.ProofOnlyFootprint
 import Proof.Nbe.PropFootprintBT
 import Proof.Nbe.Provenance
 import Proof.Nbe.ProvenanceBody
