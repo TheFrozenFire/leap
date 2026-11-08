@@ -317,7 +317,8 @@ impl<C: Core> Elab<C> {
             Some(((p, v), rest)) => {
                 let rest = rest.to_vec();
                 let body = body.clone();
-                self.destructure(p, *v, et, &mut |me, et| me.destructure_all(&rest, et, &body))
+                let v = self.pat_renamed(*v);
+                self.destructure(p, v, et, &mut |me, et| me.destructure_all(&rest, et, &body))
             }
         }
     }
@@ -387,17 +388,28 @@ impl<C: Core> Elab<C> {
         }
         let us_v: Vec<crate::level::Level> = self.m.st().lv.list_get(us).to_vec();
         let saved = self.m.lctx();
+        let renames = self.pat_renames.len();
         let r = (|| {
+            // A variable discriminant generalizes the later variables depending on it (`match`'s
+            // `generalizing := true`): the motive quantifies over them, the minor premise
+            // reintroduces them and `casesOn` is applied to them.
+            let deps: Vec<u32> = match self.m.st().get(v) {
+                E::FVar(x) => self.collect_forward_deps(&[x], true).into_iter().skip(1).collect(),
+                _ => Vec::new(),
+            };
+            let dep_fvars: Vec<Expr> = deps.iter().map(|&y| self.m.st().fvar(y)).collect();
+            let motive_ty = self.m.mk_forall(&dep_fvars, et)?;
             // The motive, abstracting the discriminant when it is a variable.
             let mn = self.m.fresh_name("x._@._hyg");
             let mx = self.m.push_local_raw(mn, vt, None, BI::Default);
             let mbody = match self.m.st().get(v) {
-                E::FVar(_) => self.m.kabstract(et, v)?,
+                E::FVar(_) => self.m.kabstract(motive_ty, v)?,
                 _ => et,
             };
             let mbody = if self.m.st().ex.lbr(mbody) > 0 { self.m.st().instantiate1(mbody, mx) } else { mbody };
             let motive = self.m.mk_lambda(&[mx], mbody)?;
-            self.m.set_lctx(saved);
+            let minor_lctx = self.m.ctx_erase(saved, &deps);
+            self.m.set_lctx(minor_lctx);
             // The minor premise.
             let c = self.m.st().cnst(ctor, &us_v);
             let capp = self.m.st().apps(c, &params[..nparams as usize]);
@@ -417,9 +429,33 @@ impl<C: Core> Elab<C> {
                 fs.push((a.clone(), f));
                 ct = self.m.st().instantiate1(b, f);
             }
-            let fvars: Vec<Expr> = fs.iter().map(|(_, f)| *f).collect();
+            let mut fvars: Vec<Expr> = fs.iter().map(|(_, f)| *f).collect();
             let ctor_app = self.m.st().apps(capp, &fvars);
-            let et2 = self.m.st().beta(motive, &[ctor_app]);
+            let mut et2 = self.m.st().beta(motive, &[ctor_app]);
+            let d_has_val = |me: &mut Self, y: u32| me.m.fdecl(y).val.is_some();
+            for &y in &deps {
+                let d = self.m.fdecl(y);
+                let (name, bi, nondep) = (d.name, d.bi, d.nondep);
+                let ny = match self.m.st().get(et2) {
+                    E::Pi(_, _, t, b) => {
+                        let ny = self.m.push_local(name, t, None, bi, false);
+                        et2 = self.m.st().instantiate1(b, ny);
+                        fvars.push(ny);
+                        ny
+                    }
+                    E::Let(_, t, val, b, _) => {
+                        let ny = self.m.push_local(name, t, Some(val), bi, nondep);
+                        et2 = self.m.st().instantiate1(b, ny);
+                        fvars.push(ny);
+                        ny
+                    }
+                    // A `let` nothing depends on, which the motive dropped.
+                    _ if d_has_val(self, y) => continue,
+                    _ => return err("pattern: generalized motive"),
+                };
+                let old = self.m.st().fvar(y);
+                self.pat_renames.push((old, ny));
+            }
             let nested: Vec<(Syntax, Expr)> = fs.into_iter().filter(|(a, _)| !a.is_ident() && a.kind() != self.k.hole).collect();
             let inner = if nested.is_empty() { k(self, et2)? } else { self.destructure_nested(&nested, et2, k)? };
             let minor = self.m.mk_lambda(&fvars, inner)?;
@@ -430,17 +466,35 @@ impl<C: Core> Elab<C> {
             let n_cases = cinfo.lparams.len();
             let mut cus = Vec::new();
             if n_cases > us_v.len() {
-                let mt = self.m.infer(et)?;
+                let mt = self.m.infer(motive_ty)?;
                 let mt = self.m.whnf(mt);
                 let E::Sort(l) = self.m.st().get(mt) else { return err("motive sort") };
                 cus.push(l);
             }
             cus.extend_from_slice(&us_v);
             let cc = self.m.st().cnst(cases, &cus);
-            Ok(self.m.st().apps(cc, &[&params[..nparams as usize], &[motive, v, minor]].concat()))
+            let kept: Vec<u32> = deps
+                .iter()
+                .copied()
+                .filter(|&y| {
+                    let d = self.m.fdecl(y);
+                    d.val.is_none() || d.nondep
+                })
+                .collect();
+            let args: Vec<Expr> = kept.iter().map(|&y| self.m.st().fvar(y)).collect();
+            Ok(self.m.st().apps(cc, &[&params[..nparams as usize], &[motive, v, minor], &args].concat()))
         })();
         self.m.set_lctx(saved);
+        self.pat_renames.truncate(renames);
         r
+    }
+
+    /// What a pattern variable became after the `casesOn`s that generalized it.
+    fn pat_renamed(&self, mut v: Expr) -> Expr {
+        while let Some(&(_, n)) = self.pat_renames.iter().rev().find(|(o, _)| *o == v) {
+            v = n;
+        }
+        v
     }
 
     /// `⟨p₁, …⟩`, or an application of an identifier (a constructor) to patterns.
@@ -453,7 +507,8 @@ impl<C: Core> Elab<C> {
             None => k(self, et),
             Some(((p, v), rest)) => {
                 let rest = rest.to_vec();
-                self.destructure(p, *v, et, &mut |me, et| me.destructure_nested(&rest, et, k))
+                let v = self.pat_renamed(*v);
+                self.destructure(p, v, et, &mut |me, et| me.destructure_nested(&rest, et, k))
             }
         }
     }
