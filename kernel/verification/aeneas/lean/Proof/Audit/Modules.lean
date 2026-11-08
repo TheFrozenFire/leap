@@ -784,6 +784,7 @@ import Proof.Nbe.PiClosure
 import Proof.Nbe.Pis
 import Proof.Nbe.PrefixCodeBE
 import Proof.Nbe.PrefixContracts
+import Proof.Nbe.PrefixOrigin
 import Proof.Nbe.PrefixSupportBE
 import Proof.Nbe.ProbeDispatch
 import Proof.Nbe.ProbePairs
