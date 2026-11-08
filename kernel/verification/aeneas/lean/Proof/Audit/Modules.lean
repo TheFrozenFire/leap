@@ -812,6 +812,7 @@ import Proof.Nbe.ProjectionSelectBT
 import Proof.Nbe.ProjectionSupportBT
 import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
+import Proof.Nbe.PropFootprintBT
 import Proof.Nbe.Provenance
 import Proof.Nbe.ProvenanceBody
 import Proof.Nbe.ProvenanceCases
@@ -883,6 +884,7 @@ import Proof.Nbe.ReductionUnfold
 import Proof.Nbe.RegisterLocalBE
 import Proof.Nbe.Rename
 import Proof.Nbe.RootEnv
+import Proof.Nbe.ScalarBinderFootprint
 import Proof.Nbe.Scope
 import Proof.Nbe.SemanticAgree
 import Proof.Nbe.SemanticCases
