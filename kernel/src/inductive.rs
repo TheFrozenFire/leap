@@ -1878,12 +1878,14 @@ fn generate_nested(
         generate(input, &nested.inds, &nested.ctors, &auxrecnames)?;
     let restored = nested.restore_recursors(input, generated, &recmap)?;
     input.env.decls = original;
-    // The group's recursors are declared again, with their own types.
+    // The group's recursors are declared again, with their own types. The
+    // constructor types, whose nested parameters no earlier stage checks, are
+    // checked before the recursors exist, so they cannot mention them.
     input.checks = Store::default();
     declare_inductives(input, inds, recursive)?;
     declare_constructors(input, ctors, inds[0].params)?;
-    declare(input, &restored)?;
     check_ctor_types(input, inds[0].d.params.clone(), ctors)?;
+    declare(input, &restored)?;
     check_all_restored(input, &restored)?;
     check_computation_rules(input, &restored)?;
     Ok((restored, recursive, reflexive))
@@ -1962,16 +1964,19 @@ mod tests {
     }
 
     #[test]
-    fn nested_parameters_are_checked_as_lean_checks_them() {
+    fn nested_parameters_are_checked_without_the_block_recursors() {
         rejected(
             include_str!("../tests/nested/nested-phantom-illtyped-parameter.ndjson"),
             "function type expected",
         );
-        rejected(
+        // Lean rejects this one too; the other two it accepts, typing the
+        // parameters with the restored recursor and its computation rule.
+        for source in [
             include_str!("../tests/nested/nested-phantom-recursor-iota-mismatch.ndjson"),
-            "application type mismatch",
-        );
-        check(include_str!("../tests/nested/nested-phantom-mentions-recursor.ndjson")).unwrap();
-        check(include_str!("../tests/nested/nested-phantom-recursor-iota.ndjson")).unwrap();
+            include_str!("../tests/nested/nested-phantom-mentions-recursor.ndjson"),
+            include_str!("../tests/nested/nested-phantom-recursor-iota.ndjson"),
+        ] {
+            rejected(source, "unknown constant T.rec");
+        }
     }
 }
