@@ -320,4 +320,11 @@ theorem NeedsBE.substList_spec (W : World) (names : verified_arena.Arena env.Nam
   obtain ⟨hi', hx, hr, hf⟩ := substList_inv hi he hl hc
   exact ⟨⟨G, Δ, .refl _ _, .refl _, hi', hx, fun _ h => by cases h; exact hr⟩, hf⟩
 
+/-- Typing uses the fixed-frame list-substitution theorem. -/
+theorem substList_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    SubstListBT W names := by
+  intro self env l r en G Δ σ us hc hi he hl
+  obtain ⟨hi', hx, hr, _⟩ := substList_inv hi he hl hc
+  exact ⟨hi', hx, hr⟩
+
 end Kernel.Proof.Nbe
