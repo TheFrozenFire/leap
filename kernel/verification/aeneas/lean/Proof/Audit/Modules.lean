@@ -878,6 +878,7 @@ import Proof.Nbe.SpineDispatch
 import Proof.Nbe.SpineMetadata
 import Proof.Nbe.SpinePairs
 import Proof.Nbe.StepDispatch
+import Proof.Nbe.StepPrefix
 import Proof.Nbe.StepShapes
 import Proof.Nbe.StepSupport
 import Proof.Nbe.StoreReset
