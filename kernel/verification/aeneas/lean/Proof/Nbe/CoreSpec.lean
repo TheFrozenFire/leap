@@ -111,6 +111,7 @@ import Proof.Nbe.TypingStringBT
 import Proof.Nbe.Unit
 import Proof.Nbe.LeadingArgsBR
 import Proof.Nbe.DefinitionSyntaxBR
+import Proof.Nbe.RuleSyntaxBR
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
 
@@ -193,7 +194,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
   btHeadValue : ∀ W, HeadValueBT W names
   brSubstRoot : ∀ W, NeedsBR.SubstRootSpec W names
-  brRuleSyntax : ∀ W, NeedsBR.RuleSyntaxSpec W names
   brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
   btUnusedValue : ∀ W, UnusedValueBT W names
   beWhnfFootprint : ∀ W, NeedsBE.WhnfFootprintSpec W names Proof.Core.functions
@@ -321,7 +321,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     same_family_instance_loop_body W names fs ih,
     major_premise_body W names fs ih,
     major_premise_loop_body W names fs ih,
-    iota_body W names fs ih (NeedsBR.leadingArgs_spec W names) (NeedsBC.natConstructor_spec W names) (h.brSubstRoot W) (h.brRuleSyntax W) (applyMany_of_core ih) (applyElims_of_core ih),
+    iota_body W names fs ih (NeedsBR.leadingArgs_spec W names) (NeedsBC.natConstructor_spec W names) (h.brSubstRoot W) (NeedsBR.ruleSyntax_spec W names) (applyMany_of_core ih) (applyElims_of_core ih),
     structure_eta_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih) (h.brConstructorFieldsBound W valid),
     structure_eta_loop_body W names fs ih,
     proof_only_structure_body W names fs ih,
