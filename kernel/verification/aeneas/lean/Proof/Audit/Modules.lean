@@ -663,6 +663,7 @@ import Proof.Nbe.CongruentBinder
 import Proof.Nbe.CongruentClosure
 import Proof.Nbe.CongruentSpines
 import Proof.Nbe.CongruentStep
+import Proof.Nbe.ConstantFootprintBT
 import Proof.Nbe.Contracts
 import Proof.Nbe.Conv
 import Proof.Nbe.ConvClosure
