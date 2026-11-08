@@ -38,11 +38,11 @@ theorem CEnv.Fresh.cell {σ : CEnv} {k i c} (h : σ.Fresh k) (hc : σ.cell i = s
 
 /-- Readiness carries its instantiation's readiness. -/
 theorem ReadyVal.readyInst {W : World} {Δ : Ctx} : ∀ {v A}, ReadyVal W Δ v A → ReadyInst W Δ A.inst
-  | _, _, .inst hι _ _ => hι
+  | _, _, .inst hι _ _ _ => hι
   | _, _, .code h _ => h.readyInst
-  | _, _, .app hf _ _ _ _ _ _ _ => hf.readyInst
-  | _, _, .proj hs _ _ _ _ => hs.readyInst
-  | _, _, .conv h _ _ => h.readyInst
+  | _, _, .app hf _ _ _ _ _ _ _ _ => hf.readyInst
+  | _, _, .proj hs _ _ _ _ _ => hs.readyInst
+  | _, _, .conv h _ _ _ => h.readyInst
 
 /-- A weak head normal form is convertible to its source. -/
 theorem whnf_conv {W : World} {Δ v r} (h : WhnfD W Δ v r) : ConvD W Δ v r := by
@@ -55,8 +55,9 @@ theorem whnf_conv {W : World} {Δ v r} (h : WhnfD W Δ v r) : ConvD W Δ v r := 
 
 /-- A value ready at a code reducing to a sort is a ready type. -/
 theorem ReadySat.type {V : Type v} [SetTheory V] {W : World} {R : Reading V} {Δ θ τ S u ι}
-    (h : ReadySat W R Δ θ τ ⟨.code S, ι⟩) (hS : WhnfD W Δ S (.sort u)) : ReadyTypeSat W R Δ θ τ :=
-  ⟨u, ι, .conv h.1 rfl (whnf_conv hS), h.2⟩
+    {κ : ViewCert} (h : ReadySat W R Δ θ τ ⟨.code S κ, ι⟩) (hS : WhnfD W Δ S (.sort u)) :
+    ReadyTypeSat W R Δ θ τ :=
+  ⟨u, ι, .conv (w := 0) h.1 rfl (whnf_conv hS) (.atom fun h => h), h.2⟩
 
 variable {V : Type v} [SetTheory V]
 
