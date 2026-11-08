@@ -1,11 +1,12 @@
 import JS.Shallow.Callback
+import JS.Shallow.Map
 
 /-!
 # Function values: arrow functions, callback parameters and the array methods
 
 An arrow function `(x, i) => e` passed as an argument is a closure of the current environment
 (`evalExpr_arrow`). Its call runs the body in a function environment record without `arguments`
-or `this` (`callFunction_arrow`), which `Fn.arrow` represents; `link_arrow` and
+or `this` (`callFunction_arrowFunction`), which `Fn.arrow` represents; `link_arrow` and
 `Callback.of_arrow` turn a simulation of the body, whose scope holds the parameters, into a
 `Callback` for its model, a total Lean function of the parameters. The variables the arrow
 captures are read from the closure's environment as constants of the model: scalars
@@ -82,7 +83,7 @@ theorem evalBody_arrow {s : State} {c : Closure} {names : List String} {body : L
 
 /-- A call of an arrow function: its body runs in a new function environment record with the
 parameters bound to the arguments. -/
-theorem callFunction_arrow {s : State} {l : Loc} {thisV : Value} {args : List Value} {Q : Post Value}
+theorem callFunction_arrowFunction {s : State} {l : Loc} {thisV : Value} {args : List Value} {Q : Post Value}
     {o : Obj} {c : Closure} {names : List String} {body : List Stmt}
     (ho : s.obj? l = some o) (hk : o.kind = .closure c) (hc : ArrowFunction c names body)
     (h : Total (evalStmts · s.envs.size body) (StmtPost.ofCall Q).post
@@ -133,7 +134,7 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
     (hbody : Sims (arrowCtx s cl) [params ++ lex] body m [scN] (FnA params))
     (hns : m s₀ ≠ .stuck) {Q : Post Value} (hq : FnExit (arrowCtx s cl) params scN (m s₀) Q) :
     Total (callFunction · (.object l) thisV args) Q s := by
-  refine callFunction_arrow ho hk hc ?_
+  refine callFunction_arrowFunction ho hk hc ?_
   let Δ : Fn ν := arrowCtx s cl
   let R := arrowEnvRec cl (params.map fun sl => VarNames.name sl.var) args (lexicalNames body)
   have hrec : R = Δ.record ((params ++ lex).map (bindingOf L s₀)) := by
@@ -158,7 +159,7 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
   have hr : RepL Δ L [Δ.fenv] [params ++ lex] s₀ { s with envs := s.envs.push R } := by
     refine ⟨hw, hw', Extends.pushEnv R, KeepsBut.of_extends (Extends.pushEnv R), Extends.refl s, Nat.le_refl _,
       hw.closure_env ho hk, .fn (by rw [← hrec]; exact env?_top), hnd, ?_, ?_, ?_, (fun p hp => by cases hp),
-      (fun p hp => by cases hp)⟩
+      (fun p hp => by cases hp), ?_⟩
     · intro x hx
       obtain ⟨sl, hsl, rfl⟩ := hlive x hx
       exact hoks sl hsl
@@ -167,6 +168,10 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
       rw [hscalar sl hsl] at hob; cases hob
     · intro x y hx _ _ _ _ hwr
       simp [Δ, arrowCtx] at hwr
+    · intro x hx
+      obtain ⟨sl, hsl, rfl⟩ := hlive x hx
+      rw [SVal.inner_of_not_obj (hscalar sl hsl)]
+      exact ⟨fun m hm => (by cases hm), fun _ => by simp⟩
   refine Total.mono (hbody Δ.fenv [] s₀ _ ⟨L, hr⟩ hns) (fun cpl st' hcpl => ?_) (fun v st' hv => ?_)
   · revert hq hcpl
     cases m s₀ with
@@ -179,13 +184,15 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
       intro hq hcpl
       cases cpl <;> simp only [outPost, StmtPost.post] at hcpl
       obtain ⟨L', x, ⟨sc, rfl, hpre⟩, hL', hrel⟩ := hcpl
-      exact hq L' sc st' _ hpre hL' hrel
+      exact hq.1 L' sc st' _ hpre hL' hrel
     | brk => intro hq; exact hq.elim
     | cont => intro hq; exact hq.elim
     | stuck => intro hq; exact hq.elim
   · revert hq hv
     cases m s₀ <;> intro hq hv <;> simp only [outPost, StmtPost.post, StmtPost.ofCall] at hv ⊢ <;>
-      first | exact hv.elim | exact hq.elim
+      first | exact hv.elim | exact hq.elim | skip
+    obtain ⟨ht, L', x, ⟨sc, rfl, hpre⟩, hL'⟩ := hv
+    exact hq.2 ht L' sc st' v hpre hL'
 
 /-- An arrow function's body simulates its model: the closure at `l` of the state `st₀` implements
 the model `mdl`, whose arguments are the initial shallow states `init a` of the body. -/
@@ -203,7 +210,7 @@ theorem Callback.of_arrow {α β : Type} [Args α] [Prim β] [Ret β] {st₀ : S
     {m : SM σ β Unit} {scN : Scope ν}
     (hbody : ∀ s, World s → KeepsBut st₀ s [] → Sims (arrowCtx s cl) [params ++ lex] body m [scN] (FnA params))
     (hm : ∀ a, ∃ s', m (init a) = .ret (mdl a) s')
-    (hret : ∀ s₀ ps (r : β) w st, Ret.rel s₀ ps r w st → w = Enc.enc r) :
+    (hret : ∀ s₀ ps (r : β) w st, Ret.rel s₀ ps r w st → w = Enc.enc r) (hthrown : ∀ r : β, ¬Ret.thrown r) :
     Callback st₀ [] l mdl := by
   refine ⟨⟨o, cl, ho, hk⟩, by simp, fun s hw hks a vs thisV hrel _ _ => ?_⟩
   have ho' : s.obj? l = some o := (hks.obj l (lt_of_obj? ho) (by simp)).trans ho
@@ -211,16 +218,15 @@ theorem Callback.of_arrow {α β : Type} [Args α] [Prim β] [Ret β] {st₀ : S
   refine link_arrow hw ho' hk params lex hc hlex hlinit hnd (fun _ => 0) (init a) (hscalar a) (hoks a)
     (hargs s a vs hrel _) (hbody s hw hks) (by rw [hms]; simp) ?_
   rw [hms]
-  intro L sc st' w _ hr hrel'
-  refine ⟨hret _ _ _ _ _ hrel', hr.world, ?_⟩
-  exact KeepsBut.extends_nil hr.keeps
+  exact ⟨fun L sc st' w _ hr hrel' => ⟨hret _ _ _ _ _ hrel', hr.world, KeepsBut.extends_nil hr.keeps⟩,
+    fun ht => (hthrown _ ht).elim⟩
 
 end link
 
 /-! ## Creating arrow functions -/
 
 /-- The function object an arrow function expression creates. -/
-def arrowObj (f : Function) (env : EnvLoc) (fp : Loc) : Obj :=
+def arrowFunctionObj (f : Function) (env : EnvLoc) (fp : Loc) : Obj :=
   { kind := .closure { code := .function f, env, kind := .arrow, homeObject := none },
     props := [(.string lengthKey, .data (.number (.ofNat (expectedArgumentCount (match f with
         | .mk _ ps _ _ _ => ps)))) false false),
@@ -231,37 +237,29 @@ theorem run_makeFunctionExpression_arrow {s : State} {ps : List Pattern} {r : Op
     {env : EnvLoc} :
     run (makeFunctionExpression (.mk none ps r b .arrow) env (JSString.ofString "")) s =
       (.ok (.object s.objs.size),
-        { s with objs := s.objs.push (arrowObj (.mk none ps r b .arrow) env s.intrinsics.functionPrototype) }) := by
+        { s with objs := s.objs.push (arrowFunctionObj (.mk none ps r b .arrow) env s.intrinsics.functionPrototype) }) := by
   simp [makeFunctionExpression, makeClosure, run_bind, functionPrototypeOf, intrinsics, run_get,
-    ordinaryFunctionCreate, arrowObj, Function.nameOr]
+    ordinaryFunctionCreate, arrowFunctionObj, Function.nameOr]
   rfl
 
 /-- An arrow function expression evaluates to a new closure of the current environment. -/
 theorem evalExpr_arrow {s : State} {E : EnvLoc} {ps : List Pattern} {r : Option Pattern} {b : List Stmt}
     {Q : Post Value}
     (h : Q.ok (.object s.objs.size)
-      { s with objs := s.objs.push (arrowObj (.mk none ps r b .arrow) E s.intrinsics.functionPrototype) }) :
+      { s with objs := s.objs.push (arrowFunctionObj (.mk none ps r b .arrow) E s.intrinsics.functionPrototype) }) :
     Total (evalExpr · E (.function (.mk none ps r b .arrow))) Q s := by
   apply Total.of_succ
   exact Total.of_forall (o := (.ok _, _)) (fun _ => by simp only [evalExpr]; exact run_makeFunctionExpression_arrow) h
 
 theorem World.pushArrow {s : State} {E : EnvLoc} {f : Function} (hw : World s) (hE : E < s.envs.size) :
-    World { s with objs := s.objs.push (arrowObj f E s.intrinsics.functionPrototype) } := by
+    World { s with objs := s.objs.push (arrowFunctionObj f E s.intrinsics.functionPrototype) } := by
   refine hw.pushObj ⟨fun q hq => ?_, fun kp hkp => ?_, ?_⟩
-  · simp [arrowObj] at hq; subst hq; exact hw.realm.functionPrototype
-  · simp only [arrowObj, List.mem_cons, List.not_mem_nil, or_false] at hkp
+  · simp [arrowFunctionObj] at hq; subst hq; exact hw.realm.functionPrototype
+  · simp only [arrowFunctionObj, List.mem_cons, List.not_mem_nil, or_false] at hkp
     rcases hkp with rfl | rfl <;> trivial
-  · simp only [arrowObj, KindWF, ClosureWF]
+  · simp only [arrowFunctionObj, KindWF, ClosureWF]
     exact ⟨hE, by simp⟩
 
-
-theorem lookupValue_of_lookupVar {s : State} {e : EnvLoc} {x : String} {v : Value} (h : lookupVar s e x = some v) :
-    lookupValue s e x = some v := by
-  unfold lookupVar at h
-  unfold lookupValue
-  cases hb : lookupBinding s e x with
-  | none => simp [hb] at h
-  | some p => obtain ⟨l, b⟩ := p; simp only [hb, Option.bind_some] at h; simp [h]
 
 theorem lookupVar_extends {s s' : State} (hx : Extends s s') {e : EnvLoc} (he : e < s.envs.size) (x : String) :
     lookupVar s' e x = lookupVar s e x := by
@@ -271,25 +269,25 @@ section dispatch
 
 set_option maxRecDepth 100000
 
-theorem findBuiltin_filter : findBuiltin ("Array.prototype." ++ "filter") =
+theorem findBuiltin_array_filter : findBuiltin ("Array.prototype." ++ "filter") =
     some { name := "Array.prototype.filter", call := fun _ => Builtins.Array.iterate "filter" } := rfl
-theorem findBuiltin_map : findBuiltin ("Array.prototype." ++ "map") =
+theorem findBuiltin_array_map : findBuiltin ("Array.prototype." ++ "map") =
     some { name := "Array.prototype.map", call := fun _ => Builtins.Array.iterate "map" } := rfl
-theorem findBuiltin_some : findBuiltin ("Array.prototype." ++ "some") =
+theorem findBuiltin_array_some : findBuiltin ("Array.prototype." ++ "some") =
     some { name := "Array.prototype.some", call := fun _ => Builtins.Array.iterate "some" } := rfl
-theorem findBuiltin_every : findBuiltin ("Array.prototype." ++ "every") =
+theorem findBuiltin_array_every : findBuiltin ("Array.prototype." ++ "every") =
     some { name := "Array.prototype.every", call := fun _ => Builtins.Array.iterate "every" } := rfl
-theorem findBuiltin_find : findBuiltin ("Array.prototype." ++ "find") =
+theorem findBuiltin_array_find : findBuiltin ("Array.prototype." ++ "find") =
     some { name := "Array.prototype.find", call := fun _ => Builtins.Array.iterate "find" } := rfl
-theorem findBuiltin_findIndex : findBuiltin ("Array.prototype." ++ "findIndex") =
+theorem findBuiltin_array_findIndex : findBuiltin ("Array.prototype." ++ "findIndex") =
     some { name := "Array.prototype.findIndex", call := fun _ => Builtins.Array.iterate "findIndex" } := rfl
-theorem findBuiltin_forEach : findBuiltin ("Array.prototype." ++ "forEach") =
+theorem findBuiltin_array_forEach : findBuiltin ("Array.prototype." ++ "forEach") =
     some { name := "Array.prototype.forEach", call := fun _ => Builtins.Array.iterate "forEach" } := rfl
-theorem findBuiltin_reduce : findBuiltin ("Array.prototype." ++ "reduce") =
+theorem findBuiltin_array_reduce : findBuiltin ("Array.prototype." ++ "reduce") =
     some { name := "Array.prototype.reduce", call := fun _ => Builtins.Array.reduce false } := rfl
-theorem findBuiltin_arrIncludes : findBuiltin ("Array.prototype." ++ "includes") =
+theorem findBuiltin_array_arrIncludes : findBuiltin ("Array.prototype." ++ "includes") =
     some { name := "Array.prototype.includes", call := fun _ => Builtins.Array.search "includes" } := rfl
-theorem findBuiltin_arrIndexOf : findBuiltin ("Array.prototype." ++ "indexOf") =
+theorem findBuiltin_array_arrIndexOf : findBuiltin ("Array.prototype." ++ "indexOf") =
     some { name := "Array.prototype.indexOf", call := fun _ => Builtins.Array.search "indexOf" } := rfl
 
 /-- A call of a method of `Array.prototype` that the realm certifies, on a dense array. -/
@@ -496,7 +494,7 @@ theorem simCb_arrow {α β : Type} [Args α] [Prim β] {ps : List Pattern} {r : 
   intro L E es s st hr
   have hE := hr.env_lt
   refine evalExpr_arrow ⟨World.pushArrow hr.world hE, Extends.pushObj _, _, rfl, ?_⟩
-  exact hcert s _ E _ (arrowObj (.mk none ps r b .arrow) E st.intrinsics.functionPrototype)
+  exact hcert s _ E _ (arrowFunctionObj (.mk none ps r b .arrow) E st.intrinsics.functionPrototype)
     (World.pushArrow hr.world hE) (hPx s st _ E hE (hP L E es s st hr) (Extends.pushObj _))
     (by simp [State.obj?]) rfl
 
@@ -515,7 +513,7 @@ theorem simCb_arrow_fresh {α β : Type} [Args α] [Prim β] {ps : List Pattern}
   intro L E es s st hr
   have hE := hr.env_lt
   refine evalExpr_arrow ⟨World.pushArrow hr.world hE, Extends.pushObj _, _, rfl, Nat.le_refl _, ?_⟩
-  exact hcert s _ E _ (arrowObj (.mk none ps r b .arrow) E st.intrinsics.functionPrototype)
+  exact hcert s _ E _ (arrowFunctionObj (.mk none ps r b .arrow) E st.intrinsics.functionPrototype)
     (World.pushArrow hr.world hE) (hPx s st _ E hE (hP L E es s st hr) (Extends.pushObj _))
     (by simp [State.obj?]) rfl
 
@@ -528,7 +526,7 @@ theorem simObj_filter {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (A
   obtain ⟨a, hfa, rfl⟩ := Option.map_eq_some_iff.1 hm
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod (name := "filter") (by decide) hr.world
-    (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_filter ?_
+    (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_array_filter ?_
   refine ArgsK.evalArgs (argsK_eff (Total.mono (hcb L E es s st hr)
     (fun v st1 ⟨hw1, hx1, cl, hv, hcl⟩ => ⟨hw1, hx1, argsK_nil hw1 ⟨hx1, ?_⟩⟩) (fun _ _ h => h)))
   subst hv
@@ -542,7 +540,7 @@ theorem simObj_map {α β : Type} [Prim α] [Prim β] {e cb : Expr} {fa : σ →
   obtain ⟨a, hfa, rfl⟩ := Option.map_eq_some_iff.1 hm
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod (name := "map") (by decide) hr.world
-    (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_map ?_
+    (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_array_map ?_
   refine ArgsK.evalArgs (argsK_eff (Total.mono (hcb L E es s st hr)
     (fun v st1 ⟨hw1, hx1, cl, hv, hcl⟩ => ⟨hw1, hx1, argsK_nil hw1 ⟨hx1, ?_⟩⟩) (fun _ _ h => h)))
   subst hv
@@ -576,21 +574,21 @@ theorem simE_arrSome {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Ar
     (ha : SimArr Δ scs e fa) (hcb : SimElemCb Δ scs cb fc) :
     SimE Δ scs (.call (.member e "some") [.expr cb])
       (fun s => ((fa s).map fun a => someI a (fc s)).map fun b => (b, s)) :=
-  simE_elemMethod (name := "some") (by decide) findBuiltin_some
+  simE_elemMethod (name := "some") (by decide) findBuiltin_array_some
     (fun _ _ _ _ _ hw hd hcb => total_some hw hd hcb [] trivial) (fun _ _ _ => trivial) ha hcb
 
 theorem simE_arrEvery {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → Bool}
     (ha : SimArr Δ scs e fa) (hcb : SimElemCb Δ scs cb fc) :
     SimE Δ scs (.call (.member e "every") [.expr cb])
       (fun s => ((fa s).map fun a => everyI a (fc s)).map fun b => (b, s)) :=
-  simE_elemMethod (name := "every") (by decide) findBuiltin_every
+  simE_elemMethod (name := "every") (by decide) findBuiltin_array_every
     (fun _ _ _ _ _ hw hd hcb => total_every hw hd hcb [] trivial) (fun _ _ _ => trivial) ha hcb
 
 theorem simE_arrFind {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → Bool}
     (ha : SimArr Δ scs e fa) (hcb : SimElemCb Δ scs cb fc) :
     SimE Δ scs (.call (.member e "find") [.expr cb])
       (fun s => ((fa s).map fun a => findI a (fc s)).map fun b => (b, s)) :=
-  simE_elemMethod (name := "find") (by decide) findBuiltin_find
+  simE_elemMethod (name := "find") (by decide) findBuiltin_array_find
     (fun _ _ _ _ _ hw hd hcb => total_find hw hd hcb [] trivial) (fun _ _ _ => trivial) ha hcb
 
 theorem findIdxUpTo_lt {α : Type} {xs : Array α} {f : α → Nat → Bool} :
@@ -617,7 +615,7 @@ theorem simE_arrFindIndex {α : Type} [Prim α] {e cb : Expr} {fa : σ → Optio
     (ha : SimArr Δ scs e fa) (hcb : SimElemCb Δ scs cb fc) :
     SimE Δ scs (.call (.member e "findIndex") [.expr cb])
       (fun s => ((fa s).map fun a => findIndexI a (fc s)).map fun b => (b, s)) :=
-  simE_elemMethod (name := "findIndex") (by decide) findBuiltin_findIndex
+  simE_elemMethod (name := "findIndex") (by decide) findBuiltin_array_findIndex
     (fun _ _ _ _ _ hw hd hcb => total_findIndex hw hd hcb [] trivial) findIndexI_ok ha hcb
 
 theorem simE_arrReduce {α β : Type} [Prim α] [Prim β] {e cb ie : Expr} {fa : σ → Option (Array α)}
@@ -631,7 +629,7 @@ theorem simE_arrReduce {α β : Type} [Prim α] [Prim β] {e cb ie : Expr} {fa :
   obtain ⟨a, hfa, i, hfi, rfl, rfl⟩ := hm
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod (name := "reduce") (by decide) hr.world
-    (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_reduce ?_
+    (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_array_reduce ?_
   refine ArgsK.evalArgs (argsK_eff (Total.mono (hcb L E es s st hr)
     (fun v st1 ⟨hw1, hx1, cl, hv, hcl⟩ => ⟨hw1, hx1, ?_⟩) (fun _ _ h => h)))
   subst hv
@@ -651,7 +649,7 @@ theorem simE_arrIncludes {α : Type} [Prim α] {e ve : Expr} {fa : σ → Option
   obtain ⟨a, hfa, v, hfv, rfl, rfl⟩ := hm
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod (name := "includes") (by decide) hr.world
-    (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_arrIncludes ?_
+    (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_array_arrIncludes ?_
   refine evalArgs_pure (vs := [Enc.enc v]) (evalPureArgs_one hp (hv L E es s st v hr hfv).1) ⟨Extends.refl st, ?_⟩
   exact Total.mono (total_includes hr.world hd) (fun r st' ⟨hr', hst⟩ => by subst hst; exact ⟨hr', trivial, hr⟩)
     (fun _ _ h => h)
@@ -667,7 +665,7 @@ theorem simE_arrIndexOf {α : Type} [Prim α] {e ve : Expr} {fa : σ → Option 
   obtain ⟨a, hfa, v, hfv, rfl, rfl⟩ := hm
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod (name := "indexOf") (by decide) hr.world
-    (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_arrIndexOf ?_
+    (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_array_arrIndexOf ?_
   refine evalArgs_pure (vs := [Enc.enc v]) (evalPureArgs_one hp (hv L E es s st v hr hfv).1) ⟨Extends.refl st, ?_⟩
   exact Total.mono (total_indexOf hr.world hd) (fun r st' ⟨hr', hst⟩ => by
     subst hst; exact ⟨hr', findIndexI_ok _ _ (by simpa using hd.length_le hr.world), hr⟩) (fun _ _ h => h)
@@ -797,7 +795,8 @@ instance {α : Type} [Prim α] : Ret (Array α × Array α) :=
       (Shape.toS r.1).Holds st la ∧ (Shape.toS r.2).Holds st lb ∧ s₀.objs.size ≤ l ∧
       (s₀.objs.size ≤ la ∨ la ∈ ps) ∧ (s₀.objs.size ≤ lb ∨ lb ∈ ps),
    fun _ _ _ _ _ _ hps ⟨l, la, lb, hv, hd, ha, hb, hl, hla, hlb⟩ =>
-    ⟨l, la, lb, hv, hd, ha, hb, hl, hla.elim .inl (fun h => hps _ h), hlb.elim .inl (fun h => hps _ h)⟩⟩
+    ⟨l, la, lb, hv, hd, ha, hb, hl, hla.elim .inl (fun h => hps _ h), hlb.elim .inl (fun h => hps _ h)⟩,
+   fun _ => False⟩
 
 section pair
 

@@ -4,3 +4,5 @@ import JS.Verify.Lib.Merge
 import JS.Verify.Lib.Invariants
 import JS.Verify.Lib.Inversions
 import JS.Verify.Lib.Callback
+import JS.Verify.Lib.Nested
+import JS.Verify.Lib.Knapsack

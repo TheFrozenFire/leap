@@ -92,6 +92,13 @@ The meaning of a contract expression is its translation over the models, so a co
 | `result[0]`, `result[1]` of a function returning a pair of arrays | `r.1`, `r.2` |
 
 A callback parameter's contract is a property of its model in the higher-order function's `@requires`, such as `forall(i, i < xs.length, pred(xs[i]))`, and the function's postconditions speak of the model: `partition`'s are `same(result[0], arr.filter((x, i) => isInTruthy(x, i, arr)))` and its complement. At a call with an arrow function, the model is the arrow's model applied to the values it captures, which unfolds to its body: the obligation `f.«g_k».requires` states the callee's preconditions of it, and the caller's facts from the callee's `_spec` theorem hold of it. The higher-order function and its contract are verified once, and every call site instantiates them; the arrow's certificate (`«f.arrow_k».callback`) discharges the callee's `Callback` hypothesis in the link.
+| `a[i][j]`, `a[i].length` on arrays of arrays | `a[i]![j]!`, `a[i]!.size` |
+| `Number.isSafeInteger(x)` | `JS.Shallow.isSafeInteger x` |
+| `thrown` | in `@ensures` of a function that may throw, `r = .throw`: the call threw |
+| `result` of a function that may throw | `r.result`, the returned value of `r = .ret v` |
+| `result === undefined`, `result !== undefined` | `r = none`, `r ≠ none` for a function returning `T \| undefined` |
+
+A function with a `throw new Error(message)` statement may throw: its model's result is `Thrown R`, `.ret v` for a returned value and `.throw` for a thrown exception, and its link's call postcondition has the exception case, a thrown value that leaves the caller's cells as they were. The thrown value is `new Error(message)` with a literal message, through the realm's `Error`; such a function returns no object or `undefined`, and has no `for-of` loop. Contracts say when the function throws with the reserved name `thrown`, and what it returns otherwise with `result`; calls of a function that may throw are not supported. A function returning `T | undefined` for an object type `T` returns `undefined` or an object variable, `Option T` in its model. JSDoc `@throws` stays prose. Any other `throw` leaves the modelled fragment: the model is stuck there.
 
 ### Obligations and their proofs
 
@@ -184,7 +191,8 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 | `EsToolkit/DropWhile` | 4 | 2 | 2 |
 | `TheAlgorithms/Heap` | 25 | 6 | 19 |
 | `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 | 3 |
-| total | 208 | 150 (72.1%) | 58 |
+| `TheAlgorithms/Knapsack` | 7 | 0 | 7 |
+| total | 215 | 150 (69.8%) | 65 |
 
 Bubble sort, selection sort and iterative binary search carry their loop invariants as tags. Their loop inductions and semantic models are generated; hand proofs discharge preservation and the remaining entry or finishing obligations. Insertion sort states its held-value hole using loop-entry snapshots in nested-loop contracts. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 
@@ -219,6 +227,7 @@ The hand proofs fall into the following groups. Names are relative to the namesp
 | `estoolkit/takeWhile.ts` | `takeWhile.loop_1.preserved`, `takeWhile.ensures_3` | Extend the prefix by the accepted element; distinguish the normal loop exit from the `break` at a rejected element. |
 | `estoolkit/dropWhile.ts` | `dropWhile.ensures_2`, `dropWhile.ensures_3` | Case on `findIndexI_spec`: no rejected element, or a first one at the start of the suffix. |
 | `thealgorithms/calculate_mean.ts` | `calculateMean.ensures_1` | `reduceI_eq` turns the model's `reduce` into the contract's `Array.foldl`. |
+| `thealgorithms/dynamic_programming/knapsack.ts` | `knapsack.loop_1.init`, `knapsack.loop_1.preserved`, `knapsack.loop_2.init`, `knapsack.loop_2.preserved`, `knapsack.returns`, `knapsack.ensures_1`, `knapsack.ensures_2` | Evaluate the table's allocation, reads and writes at natural indices and unfold one step of the `best` model per cell; compose the outer iteration from the inner loop's entry and exit. The automation does not unfold `fill2`, `read2` and `upd2`, and its replay of the outer loop's entry produces a proof term the kernel rejects. |
 
 The hand proofs supply invariants or strengthened induction hypotheses, connect recursive specification models to the library's order predicates, and prove the merge invariant's order properties. They use the same execution tactics and `JS.Verify.Lib` lemmas as the automatic stages.
 

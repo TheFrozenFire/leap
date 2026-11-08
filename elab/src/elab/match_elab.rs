@@ -1,0 +1,976 @@
+//! Lean's `match` elaborator (`Elab/Match`): discriminants and the match type, each alternative's patterns
+//! elaborated and turned into dependent-elimination patterns (`ToDepElimPattern`), its right-hand side elaborated,
+//! then the matcher compiled (`matcher.rs`) and applied.
+use super::Elab;
+use super::matcher::{AltLhs, DiscrInfo, MkMatcherInput, Pattern};
+use crate::core::Core;
+use crate::env::Kind;
+use crate::expr::{BI, E, Expr};
+use crate::meta::{R, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+/// Lean's `Discr`.
+#[derive(Clone)]
+struct Discr {
+    expr: Expr,
+    h: Option<Name>,
+}
+
+/// Lean's `MatchAltView`: the patterns and right-hand side of one alternative.
+#[derive(Clone)]
+struct AltView {
+    patterns: Vec<Syntax>,
+    rhs: Syntax,
+}
+
+/// Lean's `ToDepElimPattern` state: the pattern variables found, explicit ones as variables, implicit ones as
+/// metavariables.
+struct DepElim {
+    explicit: Vec<u32>,
+    vars: Vec<Expr>,
+}
+
+impl<C: Core> Elab<C> {
+    /// `match` (Lean's `elabMatch`).
+    pub(super) fn elab_match(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let alts = self.match_alt_views(stx);
+        let discrs: Vec<Syntax> = stx.arg(3).args().iter().filter(|d| d.kind() == self.k.match_discr).cloned().collect();
+        let motive = stx.arg(2);
+        // `match d with | y => rhs` with `y` a pattern variable: `let y := d; rhs`.
+        if discrs.len() == 1 && discrs[0].arg(0).nargs() == 0 && motive.nargs() == 0 && stx.arg(1).nargs() == 0 && alts.len() == 1 && alts[0].patterns.len() == 1 {
+            let y = &alts[0].patterns[0];
+            if y.is_ident() && self.is_pattern_var(y)? {
+                return self.expand_simple_match(&discrs[0].arg(1), y, &alts[0].rhs, expected);
+            }
+        }
+        if motive.nargs() == 0 && !discrs.iter().all(|d| self.is_atomic_discr(&d.arg(1))) {
+            return self.expand_non_atomic_discrs(stx, &discrs, expected);
+        }
+        if motive.nargs() > 0 && discrs.iter().any(|d| d.arg(0).nargs() > 0) {
+            return err("match motive should not be provided when discriminants with equality proofs are used");
+        }
+        // `waitExpectedTypeAndDiscrs`.
+        self.try_postpone_if_none_or_mvar(expected)?;
+        if motive.nargs() == 0 {
+            for d in &discrs {
+                let e = self.elab(&d.arg(1), None)?;
+                let t = self.m.infer(e)?;
+                self.try_postpone_if_mvar(t)?;
+            }
+        }
+        let expected = match expected {
+            Some(t) => t,
+            None => self.m.new_type_mvar(),
+        };
+        let generalizing = match stx.arg(1).arg(0).arg(3).atom_val() {
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            _ => None,
+        };
+        self.elab_match_aux(generalizing, &discrs, alts, &motive, expected)
+    }
+
+    /// Lean's `expandMatchAltsIntoMatch`: `fun x₁ … xₙ => match x₁, …, xₙ with alts` (`@fun` when `explicit`), one
+    /// fresh variable per pattern of the first alternative.
+    pub(super) fn expand_match_alts_into_match(&mut self, alts: &Syntax, explicit: bool) -> Syntax {
+        let n = alts.arg(0).arg(0).arg(1).arg(0).args().iter().filter(|p| p.atom_val() != Some(",")).count();
+        let xs: Vec<Name> = (0..n).map(|_| self.m.fresh_name("x._@._hyg")).collect();
+        let mut discrs = Vec::new();
+        for (i, &x) in xs.iter().enumerate() {
+            if i > 0 {
+                discrs.push(Syntax::atom(","));
+            }
+            discrs.push(Syntax::node(self.k.match_discr, vec![Syntax::node(self.k.null, vec![]), Syntax::ident(x)]));
+        }
+        let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
+        let mut body = Syntax::node(
+            self.k.match_,
+            vec![Syntax::atom("match"), null(self, vec![]), null(self, vec![]), null(self, discrs), Syntax::atom("with"), alts.clone()],
+        );
+        for &x in xs.iter().rev() {
+            let bf = Syntax::node(self.k.basic_fun, vec![null(self, vec![Syntax::ident(x)]), null(self, vec![]), Syntax::atom("=>"), body]);
+            let f = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf]);
+            body = if explicit { Syntax::node(self.k.explicit, vec![Syntax::atom("@"), f]) } else { f };
+        }
+        body
+    }
+
+    /// The alternatives of a `match`, `| p₁ | p₂ => rhs` as one alternative per pattern sequence (Lean's
+    /// `expandMatchAlts?`).
+    fn match_alt_views(&self, stx: &Syntax) -> Vec<AltView> {
+        let mut out = Vec::new();
+        for alt in stx.arg(5).arg(0).args() {
+            let rhs = alt.arg(3);
+            for group in alt.arg(1).args() {
+                if group.atom_val() == Some("|") {
+                    continue;
+                }
+                let patterns: Vec<Syntax> = group.args().iter().filter(|p| p.atom_val() != Some(",")).cloned().collect();
+                out.push(AltView { patterns, rhs: rhs.clone() });
+            }
+        }
+        out
+    }
+
+    /// Lean's `isPatternVar`.
+    fn is_pattern_var(&mut self, stx: &Syntax) -> R<bool> {
+        let atomic = |me: &mut Self| {
+            let n = stx.ident_name().unwrap_or(Name::ANON);
+            let n = me.m.st().names.erase_macro_scopes(n);
+            me.m.st_ref().names.num_parts(n) == 1
+        };
+        let Some(n) = stx.ident_name() else { return Ok(false) };
+        let cands = match self.resolve_name(n, stx.pre(), &[]) {
+            Ok(c) => c,
+            Err(_) => return Ok(atomic(self)),
+        };
+        let fs: Vec<Expr> = cands.into_iter().filter(|(_, p)| p.is_empty()).map(|(f, _)| f).collect();
+        match fs.as_slice() {
+            [f] => match self.m.st_ref().get(*f) {
+                E::Const(c, _) => Ok(match self.m.const_kind(c) {
+                    Some(Kind::Ctor { .. }) => false,
+                    Some(_) => !self.m.info().match_patterns.contains(&c),
+                    None => atomic(self),
+                }),
+                _ => Ok(atomic(self)),
+            },
+            _ => Ok(atomic(self)),
+        }
+    }
+
+    /// Lean's `expandSimpleMatch`: `let y := d; rhs`.
+    fn expand_simple_match(&mut self, d: &Syntax, y: &Syntax, rhs: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let null = |me: &Self, xs: Vec<Syntax>| Syntax::node(me.k.null, xs);
+        let id = null(self, vec![y.clone()]);
+        let decl = Syntax::node(self.k.let_id_decl, vec![id, null(self, vec![]), null(self, vec![]), Syntax::atom(":="), d.clone()]);
+        let decl = Syntax::node(self.k.let_decl, vec![decl]);
+        let stx = Syntax::node(self.k.let_, vec![Syntax::atom("let"), null(self, vec![]), decl, Syntax::atom(";"), rhs.clone()]);
+        self.elab_let(&stx, expected, false)
+    }
+
+    /// Lean's `isAtomicDiscr`.
+    fn is_atomic_discr(&self, d: &Syntax) -> bool {
+        d.is_ident() || (d.kind() == self.k.explicit && d.arg(1).is_ident()) || d.kind() == self.k.synthetic_hole
+    }
+
+    /// Lean's `expandNonAtomicDiscrs?`: each non-atomic discriminant `t` bound as `let_mvar% ?x := t`.
+    fn expand_non_atomic_discrs(&mut self, stx: &Syntax, discrs: &[Syntax], expected: Option<Expr>) -> R<Expr> {
+        let mut new_discrs = Vec::new();
+        let mut lets = Vec::new();
+        for d in discrs {
+            if self.is_atomic_discr(&d.arg(1)) {
+                new_discrs.push(d.clone());
+                continue;
+            }
+            let x = self.m.fresh_name("x._@._hyg");
+            let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(x)]);
+            new_discrs.push(Syntax::node(d.kind(), vec![d.arg(0), hole]));
+            lets.push((x, d.arg(1)));
+        }
+        let mut sep = Vec::new();
+        for (i, d) in new_discrs.into_iter().enumerate() {
+            if i > 0 {
+                sep.push(Syntax::atom(","));
+            }
+            sep.push(d);
+        }
+        let mut args = stx.args().to_vec();
+        args[3] = Syntax::node(self.k.null, sep);
+        let mut body = Syntax::node(stx.kind(), args);
+        for (x, t) in lets.into_iter().rev() {
+            body = Syntax::node(self.k.let_mvar, vec![Syntax::atom("let_mvar%"), Syntax::atom("?"), Syntax::ident(x), Syntax::atom(":="), t, Syntax::atom(";"), body]);
+        }
+        self.elab_term(&body, expected, true, true)
+    }
+
+    /// Lean's `elabMatchAux`.
+    fn elab_match_aux(&mut self, generalizing: Option<bool>, discr_stxs: &[Syntax], alts: Vec<AltView>, motive: &Syntax, expected: Expr) -> R<Expr> {
+        let generalizing = if motive.nargs() > 0 {
+            if generalizing == Some(true) {
+                return err("The '(generalizing := true)' parameter is not supported when the 'match' motive is explicitly provided");
+            }
+            Some(false)
+        } else {
+            generalizing
+        };
+        let (discrs, match_type, is_dep) = self.elab_match_type_and_discrs(discr_stxs, motive, expected)?;
+        let (discrs, match_type, alts, refined) = self.elab_match_alt_views(generalizing, discrs, match_type, alts)?;
+        let is_dep = is_dep || refined;
+        self.synthesize_using_defaults()?;
+        let rhss: Vec<Expr> = alts.iter().map(|(_, r)| *r).collect();
+        let match_type = self.m.instantiate_mvars(match_type);
+        let lhss = self.instantiate_alt_lhss(alts.into_iter().map(|(l, _)| l).collect())?;
+        if !is_dep && let Some(r) = self.is_match_unit(&lhss, &rhss) {
+            return Ok(r);
+        }
+        let num_discrs = discrs.len();
+        let name = self.mk_aux_decl_name("match");
+        let res = self.mk_matcher(MkMatcherInput {
+            name,
+            match_type,
+            discr_infos: discrs.iter().map(|d| DiscrInfo { h_name: d.h }).collect(),
+            lhss: lhss.clone(),
+        })?;
+        if !res.counter_examples.is_empty() {
+            let shown: Vec<String> = res.counter_examples.iter().take(5).cloned().collect();
+            return err(format!("Missing cases:\n{}", shown.join("\n")));
+        }
+        if !res.unused_alts.is_empty() {
+            return err("Redundant alternative: Any expression matching this pattern will match one of the preceding alternatives");
+        }
+        let saved = self.m.lctx();
+        let mut t = match_type;
+        let mut xs = Vec::new();
+        for _ in 0..num_discrs {
+            t = self.whnf_forall_pub(t);
+            let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("match: unexpected match type") };
+            let x = self.m.push_local(n, d, None, bi, false);
+            xs.push(x);
+            t = self.m.st().instantiate1(b, x);
+        }
+        let motive = self.m.mk_lambda(&xs, t)?;
+        self.m.set_lctx(saved);
+        let mut r = self.m.st().app(res.matcher, motive);
+        let des: Vec<Expr> = discrs.iter().map(|d| d.expr).collect();
+        r = self.m.st().apps(r, &des);
+        r = self.m.st().apps(r, &rhss);
+        Ok(r)
+    }
+
+    /// `synthesizeSyntheticMVarsUsingDefault`.
+    fn synthesize_using_defaults(&mut self) -> R<()> {
+        self.synthesize(super::Postpone::Yes)?;
+        while self.synthesize_using_default_pub()? {
+            self.synthesize(super::Postpone::Yes)?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `isMatchUnit?`: `| PUnit.unit => rhs` is `rhs`.
+    fn is_match_unit(&mut self, lhss: &[AltLhs], rhss: &[Expr]) -> Option<Expr> {
+        let [lhs] = lhss else { return None };
+        if !lhs.fvar_decls.is_empty() {
+            return None;
+        }
+        let [Pattern::Ctor(c, ..)] = lhs.patterns.as_slice() else { return None };
+        if self.m.st_ref().names.display(*c) != "PUnit.unit" {
+            return None;
+        }
+        match self.m.st_ref().get(rhss[0]) {
+            E::Lam(_, _, _, b) if !self.m.st_ref().has_loose_bvar(b, 0) => Some(self.m.st().lower_loose(b, 1, 1)),
+            _ => None,
+        }
+    }
+
+    /// Lean's `instantiateAltLHSs`: no metavariables left in the pattern variables' types or the patterns.
+    fn instantiate_alt_lhss(&mut self, lhss: Vec<AltLhs>) -> R<Vec<AltLhs>> {
+        let mut out = Vec::new();
+        for l in lhss {
+            for &x in &l.fvar_decls {
+                let t = self.m.fdecl(x).ty;
+                let t = self.m.instantiate_mvars(t);
+                if self.m.st_ref().has_mvar(t) {
+                    self.try_postpone()?;
+                    return err(format!("Invalid match expression: The type of pattern variable contains metavariables: {}", self.show(t)));
+                }
+            }
+            let mut pats = Vec::new();
+            for p in &l.patterns {
+                let p = self.instantiate_pattern(p);
+                let e = self.pattern_expr(&p);
+                if self.m.st_ref().has_mvar(e) {
+                    self.try_postpone()?;
+                    return err(format!("Invalid match expression: This pattern contains metavariables: {}", self.show(e)));
+                }
+                pats.push(p);
+            }
+            out.push(AltLhs { fvar_decls: l.fvar_decls, patterns: pats });
+        }
+        Ok(out)
+    }
+
+    fn instantiate_pattern(&mut self, p: &Pattern) -> Pattern {
+        match p {
+            Pattern::Inaccessible(e) => Pattern::Inaccessible(self.m.instantiate_mvars(*e)),
+            Pattern::Val(e) => Pattern::Val(self.m.instantiate_mvars(*e)),
+            Pattern::Ctor(c, us, ps, fs) => {
+                let ps = ps.iter().map(|&x| self.m.instantiate_mvars(x)).collect();
+                let fs = fs.iter().map(|f| self.instantiate_pattern(f)).collect();
+                Pattern::Ctor(*c, us.clone(), ps, fs)
+            }
+            Pattern::As(x, q, h) => Pattern::As(*x, Box::new(self.instantiate_pattern(q)), *h),
+            Pattern::ArrayLit(t, xs) => {
+                let t = self.m.instantiate_mvars(*t);
+                Pattern::ArrayLit(t, xs.iter().map(|x| self.instantiate_pattern(x)).collect())
+            }
+            Pattern::Var(x) => Pattern::Var(*x),
+        }
+    }
+
+    /// Lean's `elabMatchTypeAndDiscrs`: the discriminants and `(x₁ : D₁) → … → expected` abstracting them, and
+    /// whether the expected type depends on them.
+    fn elab_match_type_and_discrs(&mut self, discr_stxs: &[Syntax], motive: &Syntax, expected: Expr) -> R<(Vec<Discr>, Expr, bool)> {
+        if motive.nargs() > 0 {
+            let mt = self.elab_type(&motive.arg(0).arg(3))?;
+            let mut t = mt;
+            let mut discrs = Vec::new();
+            let mut is_dep = false;
+            for d in discr_stxs {
+                t = self.m.whnf(t);
+                let E::Pi(_, _, dom, b) = self.m.st_ref().get(t) else {
+                    return err(format!("Invalid motive provided to match-expression: Function type with arity {} expected", discr_stxs.len()));
+                };
+                let e = self.elab_ensuring(&d.arg(1), Some(dom))?;
+                if self.m.st_ref().has_loose_bvar(b, 0) {
+                    is_dep = true;
+                }
+                t = self.m.st().instantiate1(b, e);
+                discrs.push(Discr { expr: e, h: None });
+            }
+            return Ok((discrs, mt, is_dep));
+        }
+        let mut discrs = Vec::new();
+        for d in discr_stxs {
+            let e = self.elab(&d.arg(1), None)?;
+            let e = self.m.instantiate_mvars(e);
+            let h = if d.arg(0).nargs() == 0 {
+                None
+            } else {
+                let h = d.arg(0).arg(0);
+                Some(match h.ident_name() {
+                    Some(n) => n,
+                    None => self.m.fresh_name("h._@._hyg"),
+                })
+            };
+            discrs.push(Discr { expr: e, h });
+        }
+        let mut mt = expected;
+        let mut is_dep = false;
+        for d in discrs.iter().rev() {
+            let body = self.m.kabstract(mt, d.expr)?;
+            if self.m.st_ref().has_loose_bvar(body, 0) {
+                is_dep = true;
+            }
+            let dt = self.m.infer(d.expr)?;
+            let dt = self.m.instantiate_mvars(dt);
+            let dt = self.drop_unused_lets(dt);
+            let name = match self.m.st_ref().get(d.expr) {
+                E::FVar(x) => {
+                    let n = self.m.fdecl(x).name;
+                    self.inaccessible(n)
+                }
+                _ => {
+                    let x = self.m.n("x");
+                    self.inaccessible(x)
+                }
+            };
+            mt = self.m.st().pi(name, BI::Default, dt, body);
+        }
+        Ok((discrs, mt, is_dep))
+    }
+
+    /// `transform (usedLetOnly := true)`: `let`s whose variable is unused dropped.
+    fn drop_unused_lets(&mut self, e: Expr) -> Expr {
+        match self.m.st_ref().get(e) {
+            E::Let(n, t, v, b, nd) => {
+                let b2 = self.drop_unused_lets(b);
+                if !self.m.st_ref().has_loose_bvar(b2, 0) {
+                    self.m.st().lower_loose(b2, 1, 1)
+                } else {
+                    self.m.st().mk(E::Let(n, t, v, b2, nd))
+                }
+            }
+            _ => e,
+        }
+    }
+
+    /// Lean's `elabMatchAltViews` (without discriminant refinement): each alternative elaborated against the match
+    /// type, after generalizing the variables that depend on the discriminants.
+    #[allow(clippy::type_complexity)]
+    fn elab_match_alt_views(&mut self, generalizing: Option<bool>, discrs: Vec<Discr>, match_type: Expr, alts: Vec<AltView>) -> R<(Vec<Discr>, Expr, Vec<(AltLhs, Expr)>, bool)> {
+        let (discrs, to_clear, match_type, alts, refined) = self.match_generalize(discrs, match_type, alts, generalizing)?;
+        let mut out = Vec::new();
+        for alt in &alts {
+            out.push(self.elab_match_alt_view(&discrs, alt, match_type, &to_clear)?);
+        }
+        Ok((discrs, match_type, out, refined))
+    }
+
+    /// Lean's `generalize`: the variables that depend on the discriminants become further discriminants.
+    #[allow(clippy::type_complexity)]
+    fn match_generalize(&mut self, discrs: Vec<Discr>, match_type: Expr, alts: Vec<AltView>, generalizing: Option<bool>) -> R<(Vec<Discr>, Vec<u32>, Expr, Vec<AltView>, bool)> {
+        if generalizing == Some(false) {
+            return Ok((discrs, Vec::new(), match_type, alts, false));
+        }
+        let ys = self.fvars_to_generalize(&discrs);
+        if ys.is_empty() {
+            return Ok((discrs, Vec::new(), match_type, alts, false));
+        }
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut t = match_type;
+            let mut ds = Vec::new();
+            for _ in 0..discrs.len() {
+                t = self.whnf_forall_pub(t);
+                let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("match: unexpected match type") };
+                let x = self.m.push_local(n, d, None, bi, false);
+                ds.push(x);
+                t = self.m.st().instantiate1(b, x);
+            }
+            let yse: Vec<Expr> = ys.iter().map(|&y| self.m.st().fvar(y)).collect();
+            let mut ty = self.m.mk_forall(&yse, t)?;
+            let mut s = super::goal::FVarSubst::default();
+            for (d, &x) in discrs.iter().zip(&ds) {
+                if let E::FVar(df) = self.m.st_ref().get(d.expr) {
+                    s.insert(df, x);
+                }
+            }
+            ty = self.fsub_apply(&s, ty);
+            self.m.mk_forall(&ds, ty)
+        })();
+        self.m.set_lctx(saved);
+        let mt2 = r?;
+        if self.m.infer(mt2).is_err() || !self.type_correct(mt2) {
+            return Ok((discrs, Vec::new(), match_type, alts, false));
+        }
+        let mut discrs = discrs;
+        for &y in &ys {
+            discrs.push(Discr { expr: self.m.st().fvar(y), h: None });
+        }
+        let mut new_alts = Vec::new();
+        for a in alts {
+            let (_, pvars) = self.collect_pattern_vars(&a.patterns)?;
+            let mut names: Vec<Name> = Vec::new();
+            for &y in ys.iter().rev() {
+                let mut n = self.m.fdecl(y).name;
+                if names.contains(&n) || pvars.iter().any(|v| v.ident_name() == Some(n)) {
+                    n = self.inaccessible(n);
+                }
+                names.push(n);
+            }
+            names.reverse();
+            let mut pats = a.patterns.clone();
+            pats.extend(names.into_iter().map(Syntax::ident));
+            new_alts.push(AltView { patterns: pats, rhs: a.rhs });
+        }
+        Ok((discrs, ys, mt2, new_alts, true))
+    }
+
+    /// Lean's `isTypeCorrect`: whether `e` type checks (`Meta.check`), without changing the state.
+    fn type_correct(&mut self, e: Expr) -> bool {
+        let s = self.m.save();
+        let saved = self.m.lctx();
+        let ok = matches!(self.check_term(e), Ok(true));
+        self.m.set_lctx(saved);
+        self.m.restore(s);
+        ok
+    }
+
+    /// Lean's `Meta.check`: every application's argument has its function's domain type, under the binders.
+    fn check_term(&mut self, e: Expr) -> R<bool> {
+        match self.m.st_ref().get(e) {
+            E::App(..) => {
+                let (f, args) = self.m.st_ref().app_args(e);
+                let args = args.to_vec();
+                if !self.check_term(f)? {
+                    return Ok(false);
+                }
+                let mut ft = self.m.infer(f)?;
+                for a in args {
+                    if !self.check_term(a)? {
+                        return Ok(false);
+                    }
+                    ft = self.whnf_forall_pub(ft);
+                    let E::Pi(_, _, d, b) = self.m.st_ref().get(ft) else { return Ok(false) };
+                    let at = self.m.infer(a)?;
+                    if !self.m.is_def_eq(d, at)? {
+                        return Ok(false);
+                    }
+                    ft = self.m.st().instantiate1(b, a);
+                }
+                Ok(true)
+            }
+            E::Lam(n, bi, d, b) | E::Pi(n, bi, d, b) => {
+                if !self.check_term(d)? {
+                    return Ok(false);
+                }
+                let x = self.m.push_local(n, d, None, bi, false);
+                let b = self.m.st().instantiate1(b, x);
+                self.check_term(b)
+            }
+            E::Let(n, t, v, b, nd) => {
+                if !self.check_term(t)? || !self.check_term(v)? {
+                    return Ok(false);
+                }
+                let vt = self.m.infer(v)?;
+                if !self.m.is_def_eq(t, vt)? {
+                    return Ok(false);
+                }
+                let x = self.m.push_local(n, t, Some(v), BI::Default, nd);
+                let b = self.m.st().instantiate1(b, x);
+                self.check_term(b)
+            }
+            E::MData(_, x) | E::Proj(_, _, x) => self.check_term(x),
+            _ => Ok(true),
+        }
+    }
+
+    /// Lean's `getFVarsToGeneralize` (`ignoreLetDecls`): the variables of the context, other than the discriminants
+    /// and `let`s, whose declarations depend on a discriminant variable or on one of these.
+    fn fvars_to_generalize(&mut self, discrs: &[Discr]) -> Vec<u32> {
+        let ds: Vec<u32> = discrs.iter().filter_map(|d| match self.m.st_ref().get(d.expr) {
+            E::FVar(x) => Some(x),
+            _ => None,
+        }).collect();
+        if ds.is_empty() {
+            return Vec::new();
+        }
+        let all = self.m.ctx_fvars(self.m.lctx());
+        let mut deps: Vec<u32> = ds.clone();
+        let mut out = Vec::new();
+        for &y in &all {
+            if ds.contains(&y) {
+                continue;
+            }
+            let d = self.m.fdecl(y).clone();
+            if d.val.is_some() || self.is_aux_decl(y) {
+                continue;
+            }
+            let fv = self.fvars_of(d.ty);
+            if fv.iter().any(|x| deps.contains(x)) {
+                deps.push(y);
+                out.push(y);
+            }
+        }
+        out
+    }
+
+    /// Whether `x` is an auxiliary declaration of the context (the recursive function being defined).
+    fn is_aux_decl(&self, x: u32) -> bool {
+        let _ = x;
+        false
+    }
+
+    /// Lean's `elabMatchAltView`: the alternative's left-hand side and its right-hand side abstracted over the pattern
+    /// variables and the equations (a `Unit` thunk without them).
+    fn elab_match_alt_view(&mut self, discrs: &[Discr], alt: &AltView, match_type: Expr, to_clear: &[u32]) -> R<(AltLhs, Expr)> {
+        let saved = self.m.lctx();
+        let r = self.elab_match_alt_view_core(discrs, alt, match_type, to_clear);
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn elab_match_alt_view_core(&mut self, discrs: &[Discr], alt: &AltView, match_type: Expr, to_clear: &[u32]) -> R<(AltLhs, Expr)> {
+        let (patterns, pvars) = self.collect_pattern_vars(&alt.patterns)?;
+        // `withPatternVars`: the pattern variables with metavariable types.
+        let mut explicit = Vec::new();
+        for v in &pvars {
+            let t = self.m.new_type_mvar();
+            let n = v.ident_name().unwrap_or(Name::ANON);
+            let x = self.m.push_local(n, t, None, BI::Default, false);
+            let E::FVar(id) = self.m.st_ref().get(x) else { unreachable!() };
+            explicit.push(id);
+        }
+        // `elabPatterns`.
+        let (ps, mt) = self.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), match_type))?;
+        let (decls, pats, mt) = self.to_dep_elim_patterns(&explicit, &ps, mt)?;
+        let eqs = self.alt_eqs(discrs, &pats)?;
+        let mt = self.m.instantiate_mvars(mt);
+        let (h, _) = self.m.st_ref().app_args(mt);
+        let mt2 = if matches!(self.m.st_ref().get(h), E::MVar(_)) { self.m.new_type_mvar() } else { mt };
+        // `withToClear`.
+        let lctx = self.m.lctx();
+        let mut drop = Vec::new();
+        for &x in to_clear.iter().rev() {
+            if self.depends_on(mt2, x) {
+                continue;
+            }
+            let others = self.m.ctx_fvars(lctx);
+            if others.iter().any(|&y| y != x && !drop.contains(&y) && self.decl_depends_on(y, x)) {
+                continue;
+            }
+            drop.push(x);
+        }
+        let c = self.m.ctx_erase(lctx, &drop);
+        self.m.set_lctx(c);
+        let rhs = self.elab_ensuring(&alt.rhs, Some(mt2))?;
+        self.m.set_lctx(lctx);
+        if !self.m.is_def_eq(mt2, mt)? {
+            let (a, b) = (self.m.instantiate_mvars(mt2), self.m.instantiate_mvars(mt));
+            return err(format!("Type mismatch: Alternative has type {} but is expected to have type {}", self.show(a), self.show(b)));
+        }
+        let mut xs: Vec<Expr> = decls.iter().map(|&x| self.m.st().fvar(x)).collect();
+        xs.extend(eqs);
+        let rhs = if xs.is_empty() {
+            let unit = self.mk_const_app("Unit", &[], &[]);
+            let x = self.m.n("x");
+            let x = self.inaccessible(x);
+            let b = self.m.st().lift_loose(rhs, 0, 1);
+            self.m.st().lam(x, BI::Default, unit, b)
+        } else {
+            self.m.mk_lambda(&xs, rhs)?
+        };
+        Ok((AltLhs { fvar_decls: decls, patterns: pats }, rhs))
+    }
+
+    /// Lean's `withEqs`: `h : discr = pattern` for each discriminant named `h :`.
+    fn alt_eqs(&mut self, discrs: &[Discr], pats: &[Pattern]) -> R<Vec<Expr>> {
+        let mut out = Vec::new();
+        for (d, p) in discrs.iter().zip(pats) {
+            if let Some(h) = d.h {
+                let pe = self.pattern_expr(p);
+                let t = self.mk_eq_heq(d.expr, pe)?;
+                out.push(self.m.push_local(h, t, None, BI::Default, false));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Lean's `elabPatterns`: each pattern elaborated in pattern mode against the match type's next domain.
+    fn elab_patterns(&mut self, stxs: &[Syntax], num_discrs: usize, match_type: Expr) -> R<(Vec<Expr>, Expr)> {
+        let mut stxs = stxs.to_vec();
+        if stxs.len() < num_discrs {
+            return err(format!("Not enough patterns in match alternative: expected {num_discrs}, found {}", stxs.len()));
+        }
+        if stxs.len() > num_discrs {
+            return err(format!("Too many patterns in match alternative: expected {num_discrs}, found {}", stxs.len()));
+        }
+        let mut mt = match_type;
+        let mut out = Vec::new();
+        for p in stxs.drain(..) {
+            mt = self.m.whnf(mt);
+            let E::Pi(_, _, d, b) = self.m.st_ref().get(mt) else { return err("Failed to elaborate match expression: more discriminants were found") };
+            let saved_pattern = std::mem::replace(&mut self.in_pattern, true);
+            let r = self.with_synthesize(|me| me.elab_ensuring(&p, Some(d)));
+            self.in_pattern = saved_pattern;
+            let e = r?;
+            mt = self.m.st().instantiate1(b, e);
+            out.push(e);
+        }
+        Ok((out, mt))
+    }
+
+    // `ToDepElimPattern`.
+
+    /// Lean's `ToDepElimPattern.main`: the patterns normalized, their variables (explicit ones and the metavariables
+    /// left for implicit ones) redeclared in dependency order, and the patterns as `Pattern`s over them.
+    fn to_dep_elim_patterns(&mut self, explicit: &[u32], ps: &[Expr], match_type: Expr) -> R<(Vec<u32>, Vec<Pattern>, Expr)> {
+        let mut st = DepElim { explicit: explicit.to_vec(), vars: Vec::new() };
+        let mut ps2 = Vec::new();
+        for &p in ps {
+            ps2.push(self.dep_normalize(&mut st, p)?);
+        }
+        let vars = self.dep_top_sort(&st.vars);
+        for &x in explicit {
+            let xe = self.m.st().fvar(x);
+            if !vars.contains(&xe) {
+                return err(format!("Invalid pattern(s): `{}` is an explicit pattern variable, but it only occurs in positions that are inaccessible to pattern matching", self.show(xe)));
+            }
+        }
+        // `pack`/`unpack`: each pattern variable redeclared, in order, with the earlier ones substituted.
+        let lctx = self.m.lctx();
+        let base = self.m.ctx_erase(lctx, explicit);
+        self.m.set_lctx(base);
+        let mut s = super::goal::FVarSubst::default();
+        let mut decls = Vec::new();
+        for &v in &vars {
+            let (name, ty) = match self.m.st_ref().get(v) {
+                E::FVar(x) => {
+                    let d = self.m.fdecl(x);
+                    (d.name, d.ty)
+                }
+                E::MVar(m) => {
+                    let d = self.m.mdecl(m);
+                    (d.user_name, d.ty)
+                }
+                _ => unreachable!(),
+            };
+            let ty = self.m.instantiate_mvars(ty);
+            let ty = self.fsub_apply(&s, ty);
+            let ty = self.erase_pattern_annotations(ty);
+            let name = if name.is_anon() {
+                let x = self.m.n("x");
+                self.inaccessible(x)
+            } else {
+                name
+            };
+            let y = self.m.push_local(name, ty, None, BI::Default, false);
+            let E::FVar(yid) = self.m.st_ref().get(y) else { unreachable!() };
+            match self.m.st_ref().get(v) {
+                E::FVar(x) => {
+                    s.insert(x, y);
+                }
+                E::MVar(m) => self.m.assign(m, y),
+                _ => unreachable!(),
+            }
+            decls.push(yid);
+        }
+        let mut pats = Vec::new();
+        for p in ps2 {
+            let p = self.m.instantiate_mvars(p);
+            let p = self.fsub_apply(&s, p);
+            pats.push(self.dep_to_pattern(p)?);
+        }
+        let mt = self.m.instantiate_mvars(match_type);
+        let mt = self.fsub_apply(&s, mt);
+        let mt = self.erase_pattern_annotations(mt);
+        Ok((decls, pats, mt))
+    }
+
+    fn inaccessible_of(&mut self, e: Expr) -> Option<Expr> {
+        self.annotation_of("_inaccessible", e)
+    }
+    fn annotation_of(&mut self, kind: &str, e: Expr) -> Option<Expr> {
+        let k = self.m.n(kind);
+        self.annotation(k, e)
+    }
+    fn mk_inaccessible(&mut self, e: Expr) -> Expr {
+        let k = self.m.n("_inaccessible");
+        self.mk_annotation(k, e)
+    }
+
+    /// `eraseInaccessibleAnnotations` and `erasePatternRefAnnotations`.
+    fn erase_pattern_annotations(&mut self, e: Expr) -> Expr {
+        match self.m.st_ref().get(e) {
+            E::MData(_, x) if self.inaccessible_of(e).is_some() => self.erase_pattern_annotations(x),
+            E::App(f, a) => {
+                let (f2, a2) = (self.erase_pattern_annotations(f), self.erase_pattern_annotations(a));
+                if (f2, a2) == (f, a) { e } else { self.m.st().app(f2, a2) }
+            }
+            E::Lam(n, bi, t, b) => {
+                let (t2, b2) = (self.erase_pattern_annotations(t), self.erase_pattern_annotations(b));
+                if (t2, b2) == (t, b) { e } else { self.m.st().lam(n, bi, t2, b2) }
+            }
+            E::Pi(n, bi, t, b) => {
+                let (t2, b2) = (self.erase_pattern_annotations(t), self.erase_pattern_annotations(b));
+                if (t2, b2) == (t, b) { e } else { self.m.st().pi(n, bi, t2, b2) }
+            }
+            E::MData(kv, x) => {
+                let x2 = self.erase_pattern_annotations(x);
+                if x2 == x { e } else { self.m.st().mk(E::MData(kv, x2)) }
+            }
+            _ => e,
+        }
+    }
+
+    /// `Match.isNamedPattern?`: `namedPattern α x p h`.
+    fn named_pattern_args(&mut self, e: Expr) -> Option<Vec<Expr>> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let np = self.m.n("namedPattern");
+        (self.m.st_ref().const_name(f) == Some(np) && args.len() == 4).then(|| args.to_vec())
+    }
+
+    /// `arrayLit?`: the type and elements of `List.toArray [xs]` or `#[xs]`.
+    fn array_lit(&mut self, e: Expr) -> Option<(Expr, Vec<Expr>)> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let ta = self.m.n("List.toArray");
+        if self.m.st_ref().const_name(f) != Some(ta) || args.len() != 2 {
+            return None;
+        }
+        let (t, mut l) = (args[0], args[1]);
+        let (cons, nil) = (self.m.n("List.cons"), self.m.n("List.nil"));
+        let mut xs = Vec::new();
+        loop {
+            let (g, gargs) = self.m.st_ref().app_args(l);
+            match self.m.st_ref().const_name(g) {
+                Some(c) if c == cons && gargs.len() == 3 => {
+                    xs.push(gargs[1]);
+                    l = gargs[2];
+                }
+                Some(c) if c == nil && gargs.len() == 1 => return Some((t, xs)),
+                _ => return None,
+            }
+        }
+    }
+
+    fn is_explicit_pattern_var(&self, st: &DepElim, e: Expr) -> bool {
+        matches!(self.m.st_ref().get(e), E::FVar(x) if st.explicit.contains(&x))
+    }
+
+    /// Lean's `ToDepElimPattern.normalize`: where the inaccessible annotations go, and the pattern variables
+    /// (explicit variables and the metavariables left) collected.
+    fn dep_normalize(&mut self, st: &mut DepElim, e: Expr) -> R<Expr> {
+        if let Some(x) = self.inaccessible_of(e) {
+            return self.dep_process_inaccessible(st, x);
+        }
+        if let Some((t, xs)) = self.array_lit(e) {
+            let mut ys = Vec::new();
+            for x in xs {
+                ys.push(self.dep_normalize(st, x)?);
+            }
+            return Ok(self.mk_array_lit_pub(t, &ys));
+        }
+        if let Some(args) = self.named_pattern_args(e) {
+            let (x, p, h) = (args[1], args[2], args[3]);
+            let (xs, hs) = (self.m.st().strip_mdata(x), self.m.st().strip_mdata(h));
+            if !matches!(self.m.st_ref().get(xs), E::FVar(_)) || !matches!(self.m.st_ref().get(hs), E::FVar(_)) {
+                return err("Unexpected occurrence of auxiliary declaration 'namedPattern'");
+            }
+            self.dep_add_var(st, xs);
+            let p = self.dep_normalize(st, p)?;
+            self.dep_add_var(st, hs);
+            let (f, _) = self.m.st_ref().app_args(e);
+            return Ok(self.m.st().apps(f, &[args[0], x, p, h]));
+        }
+        if self.is_match_value(e) {
+            return Ok(e);
+        }
+        if let E::FVar(_) = self.m.st_ref().get(e) {
+            return if self.is_explicit_pattern_var(st, e) { Ok(self.dep_process_var(st, e)) } else { Ok(self.mk_inaccessible(e)) };
+        }
+        let (h, _) = self.m.st_ref().app_args(e);
+        if let E::MVar(_) = self.m.st_ref().get(h) {
+            let e2 = self.m.instantiate_mvars(e);
+            if e2 != e {
+                return self.dep_normalize(st, e2);
+            }
+            if matches!(self.m.st_ref().get(e), E::MVar(_)) {
+                return Ok(self.dep_process_var(st, e));
+            }
+            return err(format!("Invalid pattern {}", self.show(e)));
+        }
+        let e2 = self.m.whnf(e);
+        if e2 != e {
+            return self.dep_normalize(st, e2);
+        }
+        let Some(c) = self.m.st_ref().const_name(h) else {
+            let e2 = self.m.instantiate_mvars(e);
+            let e2 = self.erase_pattern_annotations(e2);
+            return Ok(self.mk_inaccessible(e2));
+        };
+        let Some(Kind::Ctor { nparams, nfields, .. }) = self.m.const_kind(c).cloned() else {
+            let e2 = self.m.instantiate_mvars(e);
+            let e2 = self.erase_pattern_annotations(e2);
+            return Ok(self.mk_inaccessible(e2));
+        };
+        let args = self.m.st_ref().app_args(e).1.to_vec();
+        if args.len() != (nparams + nfields) as usize {
+            return err(format!("Invalid pattern {}", self.show(e)));
+        }
+        let mut new_args = Vec::new();
+        for (i, &a) in args.iter().enumerate() {
+            new_args.push(if i < nparams as usize { self.m.instantiate_mvars(a) } else { self.dep_normalize(st, a)? });
+        }
+        Ok(self.m.st().apps(h, &new_args))
+    }
+
+    fn dep_add_var(&mut self, st: &mut DepElim, e: Expr) {
+        if !st.vars.contains(&e) {
+            st.vars.push(e);
+        }
+    }
+
+    fn dep_process_var(&mut self, st: &mut DepElim, e: Expr) -> Expr {
+        if st.vars.contains(&e) {
+            let e2 = self.erase_pattern_annotations(e);
+            return self.mk_inaccessible(e2);
+        }
+        st.vars.push(e);
+        e
+    }
+
+    fn dep_process_inaccessible(&mut self, st: &mut DepElim, e: Expr) -> R<Expr> {
+        if let E::FVar(_) = self.m.st_ref().get(e) {
+            return Ok(if self.is_explicit_pattern_var(st, e) { self.dep_process_var(st, e) } else { self.mk_inaccessible(e) });
+        }
+        let (h, _) = self.m.st_ref().app_args(e);
+        if let E::MVar(_) = self.m.st_ref().get(h) {
+            let e2 = self.m.instantiate_mvars(e);
+            if e2 != e {
+                return self.dep_process_inaccessible(st, e2);
+            }
+            if matches!(self.m.st_ref().get(e), E::MVar(_)) {
+                return Ok(self.dep_process_var(st, e));
+            }
+            return err(format!("Invalid pattern {}", self.show(e)));
+        }
+        let e2 = self.m.instantiate_mvars(e);
+        let e2 = self.erase_pattern_annotations(e2);
+        Ok(self.mk_inaccessible(e2))
+    }
+
+    /// Lean's `topSort`: the pattern variables ordered so that each comes after those its type mentions.
+    fn dep_top_sort(&mut self, vars: &[Expr]) -> Vec<Expr> {
+        let mut out = Vec::new();
+        let mut visited = rustc_hash::FxHashSet::default();
+        for &v in vars {
+            self.top_visit(v, vars, &mut visited, &mut out);
+        }
+        out
+    }
+    fn top_visit(&mut self, e: Expr, vars: &[Expr], visited: &mut rustc_hash::FxHashSet<Expr>, out: &mut Vec<Expr>) {
+        match self.m.st_ref().get(e) {
+            E::Proj(_, _, x) | E::MData(_, x) => self.top_visit(x, vars, visited, out),
+            E::Pi(_, _, d, b) | E::Lam(_, _, d, b) => {
+                self.top_visit(d, vars, visited, out);
+                self.top_visit(b, vars, visited, out);
+            }
+            E::Let(_, t, v, b, _) => {
+                self.top_visit(t, vars, visited, out);
+                self.top_visit(v, vars, visited, out);
+                self.top_visit(b, vars, visited, out);
+            }
+            E::App(f, a) => {
+                self.top_visit(f, vars, visited, out);
+                self.top_visit(a, vars, visited, out);
+            }
+            E::MVar(m) => {
+                let v = self.m.instantiate_mvars(e);
+                if !matches!(self.m.st_ref().get(v), E::MVar(_)) {
+                    self.top_visit(v, vars, visited, out);
+                } else if vars.contains(&e) && visited.insert(e) {
+                    let t = self.m.mdecl(m).ty;
+                    self.top_visit(t, vars, visited, out);
+                    out.push(e);
+                }
+            }
+            E::FVar(x) => {
+                if vars.contains(&e) && visited.insert(e) {
+                    let t = self.m.fdecl(x).ty;
+                    self.top_visit(t, vars, visited, out);
+                    out.push(e);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `ToDepElimPattern.toPattern`.
+    fn dep_to_pattern(&mut self, e: Expr) -> R<Pattern> {
+        if let Some(x) = self.inaccessible_of(e) {
+            return Ok(Pattern::Inaccessible(x));
+        }
+        if let Some((t, xs)) = self.array_lit(e) {
+            let mut ps = Vec::new();
+            for x in xs {
+                ps.push(self.dep_to_pattern(x)?);
+            }
+            return Ok(Pattern::ArrayLit(t, ps));
+        }
+        if let Some(args) = self.named_pattern_args(e) {
+            let p = self.dep_to_pattern(args[2])?;
+            return match (self.m.st_ref().get(args[1]), self.m.st_ref().get(args[3])) {
+                (E::FVar(x), E::FVar(h)) => Ok(Pattern::As(x, Box::new(p), h)),
+                _ => err("Unexpected occurrence of auxiliary declaration 'namedPattern'"),
+            };
+        }
+        if self.is_match_value(e) {
+            return Ok(Pattern::Val(self.m.instantiate_mvars(e)));
+        }
+        if let E::FVar(x) = self.m.st_ref().get(e) {
+            return Ok(Pattern::Var(x));
+        }
+        let (h, args) = self.m.st_ref().app_args(e);
+        let args = args.to_vec();
+        let E::Const(c, us) = self.m.st_ref().get(h) else { return err(format!("Invalid pattern {}", self.show(e))) };
+        let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(c).cloned() else { return err(format!("Invalid pattern {}", self.show(e))) };
+        let us = self.m.st_ref().lv.list_get(us).to_vec();
+        let params = args[..nparams as usize].iter().map(|&p| self.m.instantiate_mvars(p)).collect();
+        let mut fields = Vec::new();
+        for &a in &args[nparams as usize..] {
+            fields.push(self.dep_to_pattern(a)?);
+        }
+        Ok(Pattern::Ctor(c, us, params, fields))
+    }
+}

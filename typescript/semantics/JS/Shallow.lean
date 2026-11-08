@@ -17,6 +17,11 @@ import JS.Shallow.ForOf
 import JS.Shallow.Hoare
 import JS.Shallow.Callback
 import JS.Shallow.Closure
+import JS.Shallow.Nested
+import JS.Shallow.Construct
+import JS.Shallow.Throw
+import JS.Shallow.Map
+import JS.Shallow.Contract
 
 /-!
 # Shallow models over explicit state

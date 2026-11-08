@@ -27,9 +27,10 @@ function runLean(source) {
 }
 
 const blocked = [
-  ['counting_sort.ts', 'verification supports numbers, Booleans, strings, records and arrays of these, not any'],
+  ['counting_sort.ts', 'verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays, not any'],
   ['cycle_sort.ts', 'cannot find a measure for this loop; add a @decreases tag'],
   ['quick_sort.ts', 'unsupported Math.random'],
+  ['bellman_ford.ts', 'verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays'],
 ];
 
 try {
@@ -45,6 +46,12 @@ try {
     assert.equal(accepted.output.trim(), '', `${file}: accepted proofs must be warning-free`);
   }
   console.log('Verified class contracts: MinHeap, Stack, ArrayQueue');
+  {
+    const accepted = runLean(readFileSync(join(examples, 'TheAlgorithms/Knapsack.lean'), 'utf8'));
+    assert.equal(accepted.status, 0, accepted.output);
+    assert.equal(accepted.output.trim(), '', 'TheAlgorithms/Knapsack.lean: accepted proofs must be warning-free');
+  }
+  console.log('Verified semantic links, contracts and optimality: knapsack');
 
   // The upstream heap's loop condition: the postcondition of sinkDown is refuted at the input
   // [1, 0], which #ts_check finds, and inserting 0, 0, 1 extracts 0, 1, 0.
@@ -222,6 +229,40 @@ end Unfixed
     queueRuns++;
     assert.ok(same(run(() => new patchedQueue(), queueOps, steps), run(() => new originalQueue(), queueOps, steps)), `ArrayQueue mismatch for ${JSON.stringify(steps)}`);
   });
+  // Knapsack: every capacity up to 6 and weights in 1..3 with values in -1..3 for up to four items,
+  // compared with the original, with the spec function `best` and with the best selection; arrays of
+  // different lengths throw the original's error.
+  const originalKnapsack = (await load(original('dynamic_programming/knapsack.ts'))).knapsack;
+  const patchedKnapsack = (await load(readFileSync(join(here, 'dynamic_programming', 'knapsack.ts'), 'utf8'))).knapsack;
+  const best = (await load(readFileSync(join(here, 'dynamic_programming', 'knapsack_spec.ts'), 'utf8'))).best;
+  const outcome = f => { try { return ['ok', f()]; } catch (e) { return ['throw', e.message]; } };
+  let knapsackRuns = 0;
+  const items = (n, xs) => n === 0 ? [[]] : items(n - 1, xs).flatMap(r => xs.map(x => [...r, x]));
+  for (let n = 0; n <= 4; n++) {
+    for (const weights of items(n, [1, 2, 3])) {
+      for (const values of [...items(n, [-1, 0, 3]), ...items(n === 0 ? 0 : n - 1, [2])]) {
+        for (let capacity = 0; capacity <= 6; capacity++) {
+          knapsackRuns++;
+          const expected = outcome(() => originalKnapsack(capacity, weights.slice(), values.slice()));
+          const actual = outcome(() => patchedKnapsack(capacity, weights, values));
+          assert.ok(same([actual], [expected]), `knapsack mismatch for ${capacity} ${weights} ${values}`);
+          if (weights.length !== values.length) {
+            assert.equal(actual[0], 'throw');
+            continue;
+          }
+          assert.ok(Object.is(actual[1], best(capacity, weights, values, n)), `knapsack differs from best for ${capacity} ${weights} ${values}`);
+          let max = -Infinity;
+          for (let sel = 0; sel < 1 << n; sel++) {
+            let w = 0, v = 0;
+            for (let i = 0; i < n; i++) if (sel & (1 << i)) { w += weights[i]; v += values[i]; }
+            if (w <= capacity) max = Math.max(max, v);
+          }
+          assert.equal(actual[1], max, `knapsack is not optimal for ${capacity} ${weights} ${values}`);
+        }
+      }
+    }
+  }
+  console.log(`Differential checks of knapsack: ${knapsackRuns} runs against the original, the recurrence and the best selection`);
   console.log(`Differential checks of the data structures: ${heapRuns} MinHeap runs (the fix changes ${heapBugs}), ${stackRuns} Stack runs, ${queueRuns} ArrayQueue runs`);
 } finally {
   rmSync(temporary, { recursive: true, force: true });
